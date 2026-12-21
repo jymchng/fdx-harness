@@ -16,6 +16,29 @@ static int line_has(SegLine **lines, size_t n, size_t idx, const char *needle) {
     return hit;
 }
 
+/* render one assistant message containing `md` at `width`; returns the
+   joined display text (caller frees) */
+static char *render_md(const char *md, int width) {
+    Conv c;
+    conv_init(&c);
+    Msg *m = conv_add_agent(&c);
+    msg_append(m, md, strlen(md));
+    SegLine **lines = NULL;
+    size_t total = conv_build_lines(&c, width, NULL, 0, &lines);
+    Sb all; sb_init(&all);
+    for (size_t i = 0; i < total; i++) {
+        for (size_t s = 0; s < lines[i]->n; s++) sb_add(&all, lines[i]->segs[s].text);
+        sb_addch(&all, '\n');
+    }
+    free(lines);
+    conv_free(&c);
+    char *r = xstrdup(all.s);
+    sb_free(&all);
+    return r;
+}
+
+static int has(const char *hay, const char *needle) { return strstr(hay, needle) != NULL; }
+
 int main(void) {
     Conv c;
     conv_init(&c);
@@ -88,6 +111,101 @@ int main(void) {
 
     conv_free(&c);
     att_free(at);
+
+    /* ---- markdown rendering of assistant messages ---- */
+    {
+        /* heading: marker stripped, first line keeps the ● prefix, later
+           blocks use the 2-space indent */
+        char *o = render_md("# Mock heading\n\nbody text", 80);
+        CHECK(has(o, "● Mock heading\n"));
+        CHECK(!has(o, "# Mock heading"));
+        CHECK(has(o, "\n  body text\n"));
+        free(o);
+    }
+    {
+        /* inline markers: bold/italic/code/underscore stripped, link → label */
+        char *o = render_md("A **bold**, *italic*, `code`, [link](https://x.test) and __u__ _i_.", 80);
+        CHECK(has(o, "A bold, italic, code, link and u i."));
+        CHECK(!has(o, "**"));
+        CHECK(!has(o, "`"));
+        CHECK(!has(o, "]("));
+        free(o);
+    }
+    {
+        /* bullet + numbered lists; nested bullets 3 columns deeper */
+        char *o = render_md("- one\n- two\n  - nested\n\n1. first\n2. second", 80);
+        CHECK(has(o, "● - one\n"));
+        CHECK(has(o, "\n  - two\n"));
+        CHECK(has(o, "\n     - nested\n"));
+        CHECK(has(o, "\n  1. first\n"));
+        CHECK(has(o, "\n  2. second\n"));
+        free(o);
+    }
+    {
+        /* block quote gets the ▎ bar, not the raw > */
+        char *o = render_md("> A block quote with some text.", 80);
+        CHECK(has(o, "● ▎ A block quote with some text.\n"));
+        CHECK(!has(o, "> A block"));
+        free(o);
+    }
+    {
+        /* fenced code: fences dropped, 2-space indent plus own indentation */
+        char *o = render_md("```c\nint main(void) {\n    return 0;\n}\n```", 80);
+        CHECK(has(o, "● int main(void) {\n"));
+        CHECK(has(o, "\n      return 0;\n"));
+        CHECK(has(o, "\n  }\n"));
+        CHECK(!has(o, "```"));
+        free(o);
+    }
+    {
+        /* pipe table becomes a padded box-drawing table */
+        char *o = render_md("| col a | col b |\n|---|---|\n| 1 | 2 |", 80);
+        CHECK(has(o, "● ┌───────┬───────┐\n"));
+        CHECK(has(o, "\n  │ col a │ col b │\n"));
+        CHECK(has(o, "\n  ├───────┼───────┤\n"));
+        CHECK(has(o, "\n  │ 1     │ 2     │\n"));
+        CHECK(has(o, "\n  └───────┴───────┘\n"));
+        CHECK(!has(o, "| col a"));
+        free(o);
+    }
+    {
+        /* the full capture-50 sample renders exactly like the reference */
+        const char *src =
+            "# Mock heading\n\n"
+            "A paragraph with **bold**, *italic*, `inline code` and a [link](https://example.com).\n\n"
+            "A list\n\n"
+            "1. first item\n2. second item\n   - nested bullet\n   - another bullet\n\n"
+            "> A block quote with some text.\n\n"
+            "```c\nint main(void) {\n    return 0;\n}\n```\n\n"
+            "| col a | col b |\n|---|---|\n| 1 | 2 |\n";
+        const char *want =
+            "● Mock heading\n"
+            "\n"
+            "  A paragraph with bold, italic, inline code and a link.\n"
+            "\n"
+            "  A list\n"
+            "\n"
+            "  1. first item\n"
+            "  2. second item\n"
+            "     - nested bullet\n"
+            "     - another bullet\n"
+            "\n"
+            "  ▎ A block quote with some text.\n"
+            "\n"
+            "  int main(void) {\n"
+            "      return 0;\n"
+            "  }\n"
+            "\n"
+            "  ┌───────┬───────┐\n"
+            "  │ col a │ col b │\n"
+            "  ├───────┼───────┤\n"
+            "  │ 1     │ 2     │\n"
+            "  └───────┴───────┘\n";
+        char *o = render_md(src, 100);
+        if (!has(o, want)) fprintf(stderr, "markdown sample mismatch:\n--- got ---\n%s--- want ---\n%s", o, want);
+        CHECK(has(o, want));
+        free(o);
+    }
     if (fails == 0) { printf("test_conversation: OK\n"); return 0; }
     return 1;
 }

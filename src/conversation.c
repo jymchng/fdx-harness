@@ -206,6 +206,623 @@ static void build_attachment_box(SegLines *sl, int width, Attachment *a) {
     }
 }
 
+/* ---- markdown-lite rendering for assistant messages --------------------
+ * The reference renders assistant Markdown structurally instead of showing
+ * the raw markup: heading markers are stripped, inline emphasis/code/link
+ * markers become plain text, bullets and numbered items keep a hanging
+ * indent, quotes get a ▎ bar, fenced code drops the fence lines and keeps
+ * its own indentation, and pipe tables become box-drawing tables. The first
+ * line of the message keeps the ● prefix; every later block is indented by
+ * two columns. */
+
+typedef struct {
+    SegLines *out;
+    int width;
+    int first;   /* the next emitted line is the first line of the message */
+} Md;
+
+static const char *md_skip_ws(const char *s) {
+    while (*s == ' ' || *s == '\t') s++;
+    return s;
+}
+
+static int md_blank_line(const char *s) {
+    s = md_skip_ws(s);
+    return *s == 0 || *s == '\r';
+}
+
+static int md_word_char(char c) {
+    unsigned char u = (unsigned char)c;
+    return (u >= '0' && u <= '9') || (u >= 'a' && u <= 'z') ||
+           (u >= 'A' && u <= 'Z') || u >= 0x80;
+}
+
+static char *md_trim_dup(const char *s) {
+    const char *a = md_skip_ws(s);
+    size_t len = strlen(a);
+    while (len && (a[len - 1] == ' ' || a[len - 1] == '\t' || a[len - 1] == '\r')) len--;
+    return xstrndup(a, len);
+}
+
+/* split text into heap lines (\r dropped, a trailing newline yields a last
+   empty line like the original text) */
+static char **md_split(const char *text, size_t *n) {
+    size_t len = strlen(text), cnt = 1;
+    for (size_t i = 0; i < len; i++) if (text[i] == '\n') cnt++;
+    char **v = xmalloc(cnt * sizeof *v);
+    size_t k = 0, start = 0;
+    for (size_t i = 0; i <= len; i++) {
+        if (i == len || text[i] == '\n') {
+            size_t ll = i - start;
+            if (ll && text[start + ll - 1] == '\r') ll--;
+            v[k++] = xstrndup(text + start, ll);
+            start = i + 1;
+        }
+    }
+    *n = k;
+    return v;
+}
+
+static void md_push_text(Md *md, const char *text, int fg, int attr) {
+    SegLine l; memset(&l, 0, sizeof l);
+    if (md->first) seg_add(&l, "● ", ux_color(UXC_ACCENT), AT_BOLD);
+    else seg_add(&l, "  ", FG_DEFAULT, 0);
+    if (text && *text) seg_add(&l, text, fg, attr);
+    push_line(md->out, l);
+    md->first = 0;
+}
+
+static void md_push_blank(Md *md) {
+    if (md->first) { md_push_text(md, "", FG_DEFAULT, 0); return; }
+    SegLine l; memset(&l, 0, sizeof l);
+    push_line(md->out, l);
+}
+
+/* blank separator between blocks (never leading or trailing) */
+static void md_blank(Md *md) {
+    if (md->out->n == 0) return;
+    SegLine l; memset(&l, 0, sizeof l);
+    push_line(md->out, l);
+}
+
+/* wrap one block with its prefixes through the shared wrap_text engine */
+static void md_wrap_block(Md *md, const char *text, const char *prefix,
+                          const char *cont, int fg, int attr) {
+    char fbuf[160];
+    const char *fp = prefix;
+    if (md->first) {
+        const char *rest = prefix;
+        if (rest[0] == ' ' && rest[1] == ' ') rest += 2;
+        snprintf(fbuf, sizeof fbuf, "● %s", rest);
+        fp = fbuf;
+    }
+    SegLines tmp;
+    wrap_text(text, md->width, fp, fg, attr, cont, fg, attr, fg, attr, &tmp);
+    for (size_t i = 0; i < tmp.n; i++) {
+        push_line(md->out, tmp.lines[i]);
+        md->first = 0;
+    }
+    free(tmp.lines);   /* lines moved into out; segs stay owned by out */
+}
+
+/* ---- inline markers: **x** *x* __x__ _x_ `x` [label](url) ![alt](src) ---- */
+
+static void md_inline_range(Sb *b, const char *s, size_t from, size_t to, int depth);
+
+static size_t md_find_close(const char *s, size_t from, size_t to, char c, size_t run) {
+    size_t i = from;
+    while (i < to) {
+        if (s[i] != c) { i++; continue; }
+        size_t j = i;
+        while (j < to && s[j] == c) j++;
+        size_t rl = j - i;
+        int enough = run >= 2 ? rl >= 2 : rl >= 1;
+        int boundary = j >= to || !md_word_char(s[j]);
+        if (enough && boundary && i > from) return i;
+        i = j;
+    }
+    return (size_t)-1;
+}
+
+static void md_inline_range(Sb *b, const char *s, size_t from, size_t to, int depth) {
+    if (depth > 8) { sb_addn(b, s + from, to - from); return; }
+    size_t i = from;
+    while (i < to) {
+        char c = s[i];
+        if (c == '\\' && i + 1 < to) { sb_addch(b, s[i + 1]); i += 2; continue; }
+        if (c == '`') {
+            size_t j = i;
+            while (j < to && s[j] == '`') j++;
+            size_t run = j - i, k = j, close = (size_t)-1;
+            while (k < to) {
+                if (s[k] == '`') {
+                    size_t kk = k;
+                    while (kk < to && s[kk] == '`') kk++;
+                    if (kk - k == run) { close = k; break; }
+                    k = kk;
+                } else k++;
+            }
+            if (close != (size_t)-1) { sb_addn(b, s + j, close - j); i = close + run; }
+            else { sb_addn(b, s + i, run); i = j; }
+            continue;
+        }
+        if (c == '*' || c == '_') {
+            size_t j = i;
+            while (j < to && s[j] == c) j++;
+            size_t run = j - i;
+            int can_open = i == 0 || !md_word_char(s[i - 1]);
+            size_t close = can_open ? md_find_close(s, j, to, c, run) : (size_t)-1;
+            if (close != (size_t)-1) {
+                size_t cl = close;
+                while (cl < to && s[cl] == c) cl++;
+                size_t consume = run < cl - close ? run : cl - close;
+                md_inline_range(b, s, i + consume, close, depth + 1);
+                i = close + consume;
+                continue;
+            }
+            sb_addn(b, s + i, run);
+            i = j;
+            continue;
+        }
+        if (c == '[' || (c == '!' && i + 1 < to && s[i + 1] == '[')) {
+            size_t lb = c == '[' ? i + 1 : i + 2, q = lb;
+            while (q < to && s[q] != ']') q++;
+            if (q < to && q + 1 < to && s[q + 1] == '(') {
+                size_t e = q + 2;
+                while (e < to && s[e] != ')') e++;
+                if (e < to) {
+                    if (q == lb) sb_addn(b, s + q + 2, e - q - 2);   /* empty label: url */
+                    else md_inline_range(b, s, lb, q, depth + 1);
+                    i = e + 1;
+                    continue;
+                }
+            }
+            sb_addch(b, c);
+            i++;
+            continue;
+        }
+        sb_addch(b, c);
+        i++;
+    }
+}
+
+static char *md_inline(const char *s) {
+    Sb b; sb_init(&b);
+    md_inline_range(&b, s, 0, strlen(s), 0);
+    char *r = xstrdup(b.s);
+    sb_free(&b);
+    return r;
+}
+
+/* ---- line classification ---- */
+
+static int md_fence(const char *s, char *ch, size_t *len) {
+    s = md_skip_ws(s);
+    if (*s != '`' && *s != '~') return 0;
+    char c = *s;
+    size_t n = 0;
+    while (s[n] == c) n++;
+    if (n < 3) return 0;
+    *ch = c; *len = n;
+    return 1;
+}
+
+static int md_heading(const char *s, const char **text) {
+    s = md_skip_ws(s);
+    size_t n = 0;
+    while (s[n] == '#') n++;
+    if (n == 0 || n > 6) return 0;
+    if (s[n] != 0 && s[n] != ' ' && s[n] != '\t') return 0;
+    *text = md_skip_ws(s + n);
+    return 1;
+}
+
+static int md_list_item(const char *s, int *level, int *ordered, int *num, const char **text) {
+    int ind = 0;
+    while (s[ind] == ' ') ind++;
+    const char *p = s + ind;
+    if ((*p == '-' || *p == '*' || *p == '+') && (p[1] == ' ' || p[1] == '\t')) {
+        *level = ind / 2; *ordered = 0; *num = 0; *text = md_skip_ws(p + 1);
+        return 1;
+    }
+    if (*p >= '0' && *p <= '9') {
+        const char *q = p;
+        int v = 0;
+        while (*q >= '0' && *q <= '9') { v = v * 10 + (*q - '0'); q++; }
+        if ((*q == '.' || *q == ')') && (q[1] == ' ' || q[1] == '\t')) {
+            *level = ind / 2; *ordered = 1; *num = v; *text = md_skip_ws(q + 1);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int md_quote(const char *s) {
+    s = md_skip_ws(s);
+    return *s == '>';
+}
+
+static int md_hr(const char *s) {
+    s = md_skip_ws(s);
+    char c = *s;
+    if (c != '-' && c != '*' && c != '_') return 0;
+    int cnt = 0;
+    for (; *s; s++) {
+        if (*s == c) cnt++;
+        else if (*s != ' ' && *s != '\t' && *s != '\r') return 0;
+    }
+    return cnt >= 3;
+}
+
+/* ---- pipe tables ---- */
+
+typedef struct { char **cells; size_t n; int sep; } MdRow;
+
+static void md_row_split(const char *line, char ***cells, size_t *n) {
+    const char *s = md_skip_ws(line);
+    size_t len = strlen(s);
+    while (len && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r')) len--;
+    size_t start = 0, end = len;
+    if (start < end && s[start] == '|') start++;
+    if (end > start && s[end - 1] == '|') end--;
+    char **v = NULL;
+    size_t nv = 0, cap = 0;
+    Sb cur; sb_init(&cur);
+    for (size_t i = start; i < end; i++) {
+        if (s[i] == '\\' && i + 1 < end && s[i + 1] == '|') { sb_addch(&cur, '|'); i++; continue; }
+        if (s[i] == '|') {
+            if (nv == cap) { cap = cap ? cap * 2 : 4; v = xrealloc(v, cap * sizeof *v); }
+            v[nv++] = md_trim_dup(cur.s);
+            sb_clear(&cur);
+            continue;
+        }
+        sb_addch(&cur, s[i]);
+    }
+    if (nv == cap) { cap = cap ? cap * 2 : 4; v = xrealloc(v, cap * sizeof *v); }
+    v[nv++] = md_trim_dup(cur.s);
+    sb_free(&cur);
+    *cells = v; *n = nv;
+}
+
+static int md_row_sep(char **cells, size_t n) {
+    if (n == 0) return 0;
+    for (size_t i = 0; i < n; i++) {
+        const char *s = cells[i];
+        if (*s == ':') s++;
+        size_t d = 0;
+        while (*s == '-') { s++; d++; }
+        if (*s == ':') s++;
+        if (d == 0 || *s) return 0;
+    }
+    return 1;
+}
+
+static int md_table_start(char **lines, size_t n, size_t i) {
+    const char *s = md_skip_ws(lines[i]);
+    if (!strchr(s, '|')) return 0;
+    if (*s == '|') return 1;
+    if (i + 1 < n) {
+        char **cells; size_t nc;
+        md_row_split(lines[i + 1], &cells, &nc);
+        int sep = md_row_sep(cells, nc);
+        for (size_t k = 0; k < nc; k++) free(cells[k]);
+        free(cells);
+        return sep;
+    }
+    return 0;
+}
+
+static char *md_fit(const char *s, int maxw) {
+    if (str_disp_width(s) <= maxw) return xstrdup(s);
+    if (maxw <= 3) {
+        Sb b; sb_init(&b);
+        size_t i = 0, len = strlen(s);
+        int w = 0;
+        while (i < len) {
+            int cw; uint32_t cp = utf8_next(s, len, &i, &cw);
+            if (w + cw > maxw) break;
+            sb_add_cp(&b, cp); w += cw;
+        }
+        char *r = xstrdup(b.s);
+        sb_free(&b);
+        return r;
+    }
+    return ellipsize(s, maxw);
+}
+
+static void md_table_border(Md *md, const int *w, size_t ncol,
+                            const char *l, const char *mid, const char *right) {
+    Sb b; sb_init(&b);
+    sb_add(&b, l);
+    for (size_t c = 0; c < ncol; c++) {
+        if (c) sb_add(&b, mid);
+        for (int k = 0; k < w[c] + 2; k++) sb_add(&b, "─");
+    }
+    sb_add(&b, right);
+    md_push_text(md, b.s, FG_GRAY, 0);
+    sb_free(&b);
+}
+
+static void md_table_row(Md *md, const int *w, size_t ncol, MdRow *row) {
+    Sb b; sb_init(&b);
+    sb_add(&b, "│");
+    for (size_t c = 0; c < ncol; c++) {
+        const char *cell = c < row->n ? row->cells[c] : "";
+        char *fit = md_fit(cell, w[c]);
+        sb_addch(&b, ' ');
+        sb_add(&b, fit);
+        for (int k = str_disp_width(fit); k < w[c]; k++) sb_addch(&b, ' ');
+        sb_add(&b, " │");
+        free(fit);
+    }
+    md_push_text(md, b.s, FG_DEFAULT, 0);
+    sb_free(&b);
+}
+
+static size_t md_table(Md *md, char **lines, size_t n, size_t i) {
+    MdRow *rows = NULL;
+    size_t nr = 0, cap = 0;
+    while (i < n && !md_blank_line(lines[i]) && strchr(lines[i], '|')) {
+        if (nr > 0) {   /* a new non-table block ends the table */
+            char ch2; size_t fl2;
+            const char *ht2, *t2;
+            int lv2, or2, nm2;
+            if (md_fence(lines[i], &ch2, &fl2) || md_heading(lines[i], &ht2) ||
+                md_quote(lines[i]) || md_list_item(lines[i], &lv2, &or2, &nm2, &t2))
+                break;
+        }
+        char **cells; size_t nc;
+        md_row_split(lines[i], &cells, &nc);
+        if (nr == cap) { cap = cap ? cap * 2 : 8; rows = xrealloc(rows, cap * sizeof *rows); }
+        rows[nr].cells = cells; rows[nr].n = nc; rows[nr].sep = md_row_sep(cells, nc);
+        nr++;
+        i++;
+    }
+    for (size_t r = 0; r < nr; r++)
+        for (size_t c = 0; c < rows[r].n; c++) {
+            char *clean = md_inline(rows[r].cells[c]);
+            free(rows[r].cells[c]);
+            rows[r].cells[c] = clean;
+        }
+    size_t ncol = 0;
+    for (size_t r = 0; r < nr; r++) if (rows[r].n > ncol) ncol = rows[r].n;
+    if (ncol == 0) {
+        for (size_t r = 0; r < nr; r++) { for (size_t c = 0; c < rows[r].n; c++) free(rows[r].cells[c]); free(rows[r].cells); }
+        free(rows);
+        return i;
+    }
+    int *w = xcalloc(ncol, sizeof *w);
+    int have_sep = 0;
+    for (size_t r = 0; r < nr; r++) {
+        if (rows[r].sep) { have_sep = 1; continue; }
+        for (size_t c = 0; c < rows[r].n; c++) {
+            int cw = str_disp_width(rows[r].cells[c]);
+            if (cw > w[c]) w[c] = cw;
+        }
+    }
+    for (size_t c = 0; c < ncol; c++) if (w[c] < 1) w[c] = 1;
+    int avail = md->width - 2;
+    if (avail < 8) avail = 8;
+    int total = 1;
+    for (size_t c = 0; c < ncol; c++) total += w[c] + 3;
+    while (total > avail) {
+        size_t widest = 0; int any = 0;
+        for (size_t c = 0; c < ncol; c++)
+            if (w[c] > 1 && (!any || w[c] > w[widest])) { widest = c; any = 1; }
+        if (!any) break;
+        w[widest]--; total--;
+    }
+    md_table_border(md, w, ncol, "┌", "┬", "┐");
+    int last_data = -1;
+    for (size_t r = 0; r < nr; r++) {
+        if (rows[r].sep) {
+            size_t k = r + 1;
+            while (k < nr && rows[k].sep) k++;
+            if (last_data >= 0 && k < nr) md_table_border(md, w, ncol, "├", "┼", "┤");
+            continue;
+        }
+        md_table_row(md, w, ncol, &rows[r]);
+        if (last_data < 0 && !have_sep) {
+            size_t k = r + 1;
+            while (k < nr && rows[k].sep) k++;
+            if (k < nr) md_table_border(md, w, ncol, "├", "┼", "┤");
+        }
+        last_data = (int)r;
+    }
+    md_table_border(md, w, ncol, "└", "┴", "┘");
+    for (size_t r = 0; r < nr; r++) { for (size_t c = 0; c < rows[r].n; c++) free(rows[r].cells[c]); free(rows[r].cells); }
+    free(rows); free(w);
+    return i;
+}
+
+/* ---- block dispatch ---- */
+
+static int md_block_start(char **lines, size_t n, size_t i) {
+    const char *ln = lines[i], *ht;
+    char ch; size_t fl;
+    int lvl, ord, num;
+    const char *t;
+    if (md_fence(ln, &ch, &fl)) return 1;
+    if (md_heading(ln, &ht)) return 1;
+    if (md_quote(ln)) return 1;
+    if (md_list_item(ln, &lvl, &ord, &num, &t)) return 1;
+    if (md_hr(ln)) return 1;
+    return md_table_start(lines, n, i);
+}
+
+static void md_heading_block(Md *md, const char *t) {
+    char *copy = xstrdup(t);
+    size_t len = strlen(copy);
+    while (len && (copy[len - 1] == ' ' || copy[len - 1] == '\t' || copy[len - 1] == '\r')) copy[--len] = 0;
+    size_t h = len;
+    while (h && copy[h - 1] == '#') h--;
+    if (h < len && (h == 0 || copy[h - 1] == ' ')) copy[h] = 0;
+    char *clean = md_inline(copy);
+    md_wrap_block(md, clean, "  ", "  ", FG_DEFAULT, AT_BOLD);
+    free(clean); free(copy);
+}
+
+static size_t md_para(Md *md, char **lines, size_t n, size_t i) {
+    Sb b; sb_init(&b);
+    while (i < n && !md_blank_line(lines[i])) {
+        if (b.len) sb_addch(&b, ' ');
+        sb_add(&b, md_skip_ws(lines[i]));
+        i++;
+        if (i < n && md_block_start(lines, n, i)) break;
+    }
+    char *clean = md_inline(b.s);
+    md_wrap_block(md, clean, "  ", "  ", FG_DEFAULT, 0);
+    free(clean); sb_free(&b);
+    return i;
+}
+
+static size_t md_list_block(Md *md, char **lines, size_t n, size_t i) {
+    typedef struct { int level, indent; char *marker; char *text; } MdItem;
+    MdItem *its = NULL;
+    size_t ni = 0, cap = 0;
+    while (i < n) {
+        int lvl, ord, num;
+        const char *t;
+        if (md_list_item(lines[i], &lvl, &ord, &num, &t)) {
+            if (ni == cap) { cap = cap ? cap * 2 : 8; its = xrealloc(its, cap * sizeof *its); }
+            char mk[24];
+            if (ord) snprintf(mk, sizeof mk, "%d. ", num);
+            else snprintf(mk, sizeof mk, "- ");
+            int ind = 0;
+            while (lines[i][ind] == ' ') ind++;
+            its[ni].level = 0;
+            its[ni].indent = ind;
+            its[ni].marker = xstrdup(mk);
+            its[ni].text = xstrdup(t);
+            ni++;
+            i++;
+            continue;
+        }
+        if (ni && !md_blank_line(lines[i]) && (lines[i][0] == ' ' || lines[i][0] == '\t')) {
+            const char *cont_text = md_skip_ws(lines[i]);
+            Sb b; sb_init(&b);
+            sb_add(&b, its[ni - 1].text);
+            if (*cont_text) { sb_addch(&b, ' '); sb_add(&b, cont_text); }
+            free(its[ni - 1].text);
+            its[ni - 1].text = xstrdup(b.s);
+            sb_free(&b);
+            i++;
+            continue;
+        }
+        break;
+    }
+    /* nesting comes from relative indentation: a list that starts indented
+       (e.g. two spaces after a paragraph) is still the top level */
+    int stack[16];
+    size_t depth = 0;
+    for (size_t k = 0; k < ni; k++) {
+        while (depth > 0 && its[k].indent < stack[depth - 1]) depth--;
+        if (depth == 0) { stack[0] = its[k].indent; depth = 1; }
+        else if (its[k].indent > stack[depth - 1] && depth < 16) stack[depth++] = its[k].indent;
+        its[k].level = (int)depth - 1;
+    }
+    for (size_t k = 0; k < ni; k++) {
+        int indent = 2 + 3 * its[k].level;
+        Sb pre, con;
+        sb_init(&pre); sb_init(&con);
+        for (int s = 0; s < indent; s++) { sb_addch(&pre, ' '); sb_addch(&con, ' '); }
+        sb_add(&pre, its[k].marker);
+        for (size_t s = 0; s < strlen(its[k].marker); s++) sb_addch(&con, ' ');
+        char *clean = md_inline(its[k].text);
+        md_wrap_block(md, clean, pre.s, con.s, FG_DEFAULT, 0);
+        free(clean);
+        sb_free(&pre); sb_free(&con);
+    }
+    for (size_t k = 0; k < ni; k++) { free(its[k].marker); free(its[k].text); }
+    free(its);
+    return i;
+}
+
+static size_t md_quote_block(Md *md, char **lines, size_t n, size_t i) {
+    Sb b; sb_init(&b);
+    while (i < n && md_quote(lines[i])) {
+        const char *s = md_skip_ws(lines[i]);
+        s++;
+        if (*s == ' ') s++;
+        if (b.len) sb_addch(&b, ' ');
+        sb_add(&b, s);
+        i++;
+    }
+    char *clean = md_inline(b.s);
+    md_wrap_block(md, clean, "  ▎ ", "  ▎ ", FG_DEFAULT, 0);
+    free(clean); sb_free(&b);
+    return i;
+}
+
+static void md_code_line(Md *md, const char *s) {
+    if (md_blank_line(s)) { md_push_blank(md); return; }
+    int avail = md->width - 2;
+    if (avail < 4) avail = 4;
+    size_t len = strlen(s), pos = 0;
+    while (pos < len) {
+        size_t k = pos;
+        int w = 0;
+        while (k < len) {
+            int cw; size_t tmp = k;
+            utf8_next(s, len, &tmp, &cw);
+            if (w + cw > avail && w > 0) break;
+            w += cw; k = tmp;
+        }
+        char *chunk = xstrndup(s + pos, k - pos);
+        md_push_text(md, chunk, FG_DEFAULT, 0);
+        free(chunk);
+        pos = k;
+    }
+}
+
+static void md_render(SegLines *out, int width, const char *text) {
+    Md md = { out, width, 1 };
+    size_t n = 0;
+    char **lines = md_split(text ? text : "", &n);
+    size_t i = 0;
+    while (i < n) {
+        if (md_blank_line(lines[i])) { i++; continue; }
+        char ch; size_t flen;
+        if (md_fence(lines[i], &ch, &flen)) {
+            size_t body = i + 1, j = body;
+            while (j < n) {
+                char c2; size_t l2;
+                if (md_fence(lines[j], &c2, &l2) && c2 == ch && l2 >= flen) break;
+                j++;
+            }
+            if (j > body) {              /* an empty fence leaves no trace */
+                md_blank(&md);
+                for (size_t k = body; k < j; k++) md_code_line(&md, lines[k]);
+            }
+            i = j < n ? j + 1 : n;
+            continue;
+        }
+        const char *ht;
+        if (md_heading(lines[i], &ht)) { md_blank(&md); md_heading_block(&md, ht); i++; continue; }
+        if (md_table_start(lines, n, i)) { md_blank(&md); i = md_table(&md, lines, n, i); continue; }
+        int lvl, ord, num;
+        const char *it;
+        if (md_list_item(lines[i], &lvl, &ord, &num, &it)) { md_blank(&md); i = md_list_block(&md, lines, n, i); continue; }
+        if (md_quote(lines[i])) { md_blank(&md); i = md_quote_block(&md, lines, n, i); continue; }
+        if (md_hr(lines[i])) {
+            md_blank(&md);
+            int rw = width - 2;
+            if (rw < 4) rw = 4;
+            if (rw > 48) rw = 48;
+            Sb b; sb_init(&b);
+            for (int k = 0; k < rw; k++) sb_add(&b, "─");
+            md_push_text(&md, b.s, FG_GRAY, AT_DIM);
+            sb_free(&b);
+            i++;
+            continue;
+        }
+        md_blank(&md);
+        i = md_para(&md, lines, n, i);
+    }
+    for (size_t k = 0; k < n; k++) free(lines[k]);
+    free(lines);
+}
+
 static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
                             int expand_all) {
     seglines_free(&m->cache);
@@ -250,10 +867,12 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
             break;
         }
         case MSG_AGENT: {
-            wrap_text(m->text, width,
-                      "● ", ux_color(UXC_ACCENT), AT_BOLD,
-                      "  ", FG_DEFAULT, 0,
-                      FG_DEFAULT, 0, &m->cache);
+            md_render(&m->cache, width, m->text);
+            if (m->cache.n == 0) {
+                SegLine l; memset(&l, 0, sizeof l);
+                seg_add(&l, "● ", ux_color(UXC_ACCENT), AT_BOLD);
+                push_line(&m->cache, l);
+            }
             break;
         }
         case MSG_ACTIVITY: {

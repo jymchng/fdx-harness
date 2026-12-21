@@ -1,6 +1,6 @@
-  ⎿ Reading README.md
-● README.md — 8 lines, 0.1 KB.
-
+● Tell me what to do with it — e.g. 'search usage of it' or 'add a comment to
+  missing.txt'.
+[HH:MM] > read @README.md
   ❯ /help                            command · Show help and available commands
     /clear                           command · Clear conversation and start fr…
     /compact [focus]                 command · Clear history and keep a summar…
