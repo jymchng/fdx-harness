@@ -201,6 +201,19 @@ External providers run over HTTP through `src/agent/provider_http.c`: it spawns 
 
 The TOML equivalents are `[agent] default_model`, `provider` and `base_url`. Details: `docs/ux/provider-reference.md`.
 
+**Hooks** use the Claude Code `"hooks"` block in the same settings files: matcher groups per lifecycle event (`PreToolUse`, `PostToolUse`, `Stop`, ...), a regex matcher on the tool name, and `command` hooks with an optional `timeout` in seconds. Commands get a JSON payload on stdin and follow the exit-code contract (0 proceed, 2 block with stderr fed back to the model, other non-zero warn). Project and local hooks stay disabled until trusted with `"trustProjectHooks": true` (or `FDX_TRUST_PROJECT_HOOKS=1`); `/hooks` lists what is configured. Full reference: `docs/ux/hooks-reference.md`.
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash|Write",
+        "hooks": [ { "type": "command", "command": "scripts/guard.sh", "timeout": 30 } ] }
+    ]
+  }
+}
+```
+
 ### The built-in mock provider
 
 With no key configured, fdx uses the rule-based simulated provider (`provider_mock.c`), so the whole pipeline - streaming, tool calls, approvals, change tracking, the Agents Hub - works offline. It really reads, searches, creates and runs things in your project:

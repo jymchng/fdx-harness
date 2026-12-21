@@ -46,6 +46,7 @@ Visible commands (menu order):
 /resume      Open the session picker
 /export [file]           Export the conversation to a file
 /doctor      Check runtime and configuration health
+/hooks       View configured hooks
 /new         Create a new session
 /exit        Exit fdx (sessions keep running)
 /heapdump    (hidden — runs when typed in full; CC parity)
@@ -64,7 +65,8 @@ Argument hints render in the menu's left column exactly as shown above
 | `/rewind` | checkpoint picker — backlog (needs fdx snapshots) | Pending (P2) |
 | `:emoji:` shortcodes | pending (P3) | Pending |
 | `/usage` `/cost` `/login` `/logout` `/upgrade` `/teleport` `/remote-control` `/mobile` `/fast` `/effort` | Anthropic-account / provider-specific — no fdx equivalent (provider-independent runtime) | N/A |
-| `/install-github-app` `/ide` `/mcp` `/plugin` `/hooks` `/chrome` | integrations fdx does not have | N/A |
+| `/hooks` | read-only listing of the hooks configured in settings.json (see `docs/ux/hooks-reference.md`) | Exact |
+| `/install-github-app` `/ide` `/mcp` `/plugin` `/chrome` | integrations fdx does not have | N/A |
 | `/code-review` `/security-review` `/review` | fdx executes an adversarial review in its engine (`/diff` + review surface); not a bundled-skill clone | Adapted |
 | `/focus` `/recap` `/insights` `/export`-class reporting | `/export` implemented; reporting extras P3 | Partial |
 | `/copy [N]` `/todos` `/color` `/statusline` `/output-style` `/keybindings` `/loop` `/goal` `/btw` `/subtask` `/fork` `/branch` `/background` `/list-agents` `/notifications` `/changelog` `/bug` `/init` `/import` `/reload-*` `/autocompact` | not implemented; tracked in roadmap with notes | Unsupported |

@@ -6,6 +6,13 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- User-configurable lifecycle hooks from `settings.json` (Claude Code
+  parity): `PreToolUse`, `PostToolUse` and `Stop` matcher groups, JSON
+  stdin payloads, exit-code semantics (0 proceed, 2 block, other non-zero
+  warn), timeout kill, regex matchers on tool names, project-hook trust
+  gating and a `/hooks` listing. See `docs/ux/hooks-reference.md`.
+
 ## [4.0.2] - 2026-12-21
 
 ### Changed

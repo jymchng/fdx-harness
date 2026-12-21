@@ -57,16 +57,25 @@ int main(void) {
     {
         FILE *sf = fopen("/tmp/fdx_test_home/.config/fdx/settings.json", "w");
         fprintf(sf, "{\"model\":\"user-model\",\"provider\":\"user-prov\","
-                    "\"env\":{\"FDX_PROVIDER\":\"anthropic\"}}");
+                    "\"env\":{\"FDX_PROVIDER\":\"anthropic\"},"
+                    "\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":["
+                    "{\"type\":\"command\",\"command\":\"user-hook.sh\",\"timeout\":5}]}]}}");
         fclose(sf);
         sf = fopen("/tmp/fdx_test_proj/.fdx/settings.json", "w");
-        fprintf(sf, "{\"model\":\"project-model\"}");
+        fprintf(sf, "{\"model\":\"project-model\","
+                    "\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Write\",\"hooks\":["
+                    "{\"type\":\"command\",\"command\":\"project-hook.sh\",\"timeout\":7}]}]},"
+                    "\"trustProjectHooks\":true}");
         fclose(sf);
         sf = fopen("/tmp/fdx_test_proj/.fdx/settings.local.json", "w");
-        fprintf(sf, "{\"model\":\"local-model\",\"baseUrl\":\"http://local\"}");
+        fprintf(sf, "{\"model\":\"local-model\",\"baseUrl\":\"http://local\","
+                    "\"hooks\":{\"Stop\":[{\"hooks\":["
+                    "{\"type\":\"command\",\"command\":\"local-stop.sh\"}]}]}}");
         fclose(sf);
         sf = fopen("/tmp/fdx_test_settings.json", "w");
-        fprintf(sf, "{\"model\":\"flag-model\",\"baseUrl\":\"http://flag\"}");
+        fprintf(sf, "{\"model\":\"flag-model\",\"baseUrl\":\"http://flag\","
+                    "\"hooks\":{\"PostToolUse\":[{\"matcher\":\"Read\",\"hooks\":["
+                    "{\"type\":\"command\",\"command\":\"flag-hook.sh\"}]}]}}");
         fclose(sf);
     }
     setenv("FDX_SETTINGS", "/tmp/fdx_test_settings.json", 1);
@@ -75,6 +84,21 @@ int main(void) {
     CHECK(strcmp(c.default_model, "flag-model") == 0);      /* highest file */
     CHECK(strcmp(c.provider, "anthropic") == 0);            /* env block */
     CHECK(strcmp(c.provider_base_url, "http://flag") == 0);
+    /* hooks merge across all four sources, each tagged with its origin */
+    CHECK(c.hooks.ngroups == 4);
+    CHECK(c.hooks.trust_project == 1);                      /* project approved */
+    CHECK(hooks_configured(&c.hooks, HOOK_PRE_TOOL_USE));
+    CHECK(hooks_configured(&c.hooks, HOOK_POST_TOOL_USE));
+    CHECK(hooks_configured(&c.hooks, HOOK_STOP));
+    CHECK(!strcmp(c.hooks.groups[0].matcher, "Bash"));
+    CHECK(c.hooks.groups[0].source == HOOK_SRC_USER);
+    CHECK(c.hooks.groups[0].cmds[0].timeout_seconds == 5);
+    CHECK(c.hooks.groups[1].source == HOOK_SRC_PROJECT);
+    CHECK(!strcmp(c.hooks.groups[1].matcher, "Write"));
+    CHECK(c.hooks.groups[1].cmds[0].timeout_seconds == 7);
+    CHECK(c.hooks.groups[2].event == HOOK_STOP);
+    CHECK(c.hooks.groups[2].source == HOOK_SRC_LOCAL);
+    CHECK(c.hooks.groups[3].source == HOOK_SRC_EXPLICIT);
 
     unsetenv("FDX_SETTINGS"); unsetenv("FDX_PROVIDER");
     config_defaults(&c);
@@ -82,6 +106,10 @@ int main(void) {
     CHECK(strcmp(c.default_model, "local-model") == 0);     /* local wins */
     CHECK(strcmp(c.provider_base_url, "http://local") == 0);
     CHECK(strcmp(c.provider, "anthropic") == 0);            /* env block re-applied */
+    CHECK(c.hooks.ngroups == 3);                            /* no explicit file */
+    /* reloading the same files replaces, never duplicates, their hooks */
+    config_load_settings(&c, "/tmp/fdx_test_proj");
+    CHECK(c.hooks.ngroups == 3);
     unsetenv("FDX_PROVIDER");
 
     setenv("FDX_MODEL", "shell-model", 1);                   /* env wins */
