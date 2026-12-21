@@ -21,13 +21,20 @@ Three layers fit together:
  ▜██████▛  /data/tmp/fdx-hub-demo
   Completed
   Finished sessions wait here for review
-  ❯ ✓ session-d24a885f                                                                          DONE
+  ❯ ✓ session-8fb8923d                                                                          DONE
       audit the agents hub layout
 ...
-  ⏸ manual mode on (shift+tab to cycle) · enter to resume · space to reply · ? for shortcuts · ct...
+Details · session-8fb8923d                                                                 tab close
+  project  /data/tmp/fdx-hub-demo
+  task     audit the agents hub layout
+  status   DONE · process READY
+  agents · 1                                                                        A spawn subagent
+  lead-1          lead      Completed
+...
+  ⏸ manual mode on (shift+tab to cycle) · ↑↓ session · A spawn subagent · tab close details · ent...
 ```
 
-*(100×30 capture, blank rows trimmed. The hub groups sessions by lifecycle: Needs input, Working, Ready, Completed, Stopped.)*
+*(100×30 capture, blank rows trimmed. The hub groups sessions by lifecycle: Needs input, Working, Ready, Completed, Stopped; `Tab` opens the details pane.)*
 
 ## Quick start
 
@@ -42,7 +49,7 @@ Then verify the build:
 ```sh
 make test            # unit, IPC, session, engine, recovery and UX suites
 make smoke           # headless PTY end-to-end test of the full UI flow
-make visual-check    # visual regression: 24 screens (20 golden + 4 invariant runs)
+make visual-check    # visual regression: 27 screens (22 golden + 5 invariant runs)
 make milestone       # Phase 2 demo: two independent sessions
 make milestone3      # Phase 3 demo: multi-agent mission, integration, review gate
 ```
@@ -114,6 +121,9 @@ Limits are configurable (`[sessions]`, `[ipc]`, `[process]`). See `docs/PHASE2.m
   reason, detects stuck agents (repeated identical failures → nudge →
   reassign), restarts crashed agents and reassigns their tasks - never
   silently dropping an agent from the state.
+- **Subagents.** Agents delegate with the `spawn_agent` tool and collect
+  results with `wait_agent`; a child gets its own workspace and inherits its
+  parent's capabilities, and nesting is capped by `max_delegation_depth`.
 - **Approvals.** Destructive operations and non-allowlisted commands raise
   requests in the approval center (risk + expiry) that survive TUI
   disconnects; capability tiers deny outright and cannot be bypassed by
@@ -142,7 +152,7 @@ fdx 4.0 reimplements the Claude Code interaction model natively. The reference w
 - **Discovery.** Slash-command registry with argument hints, prefix+substring filtering and ghost completion; `@` file mentions with fuzzy suggestions; `?` help overlay; `Ctrl+O` transcript viewer with prompt jumps.
 - **Modes and permissions.** `Shift+Tab` cycles manual → accept edits → plan → bypass permissions, shown as a footer pill. Destructive operations always prompt, regardless of mode. Approval cards are numbered, support a `Tab` comment field and survive disconnects.
 - **Presentation.** State-driven spinner with status verbs, `⏺`/`⎿` tool blocks with `✓`/`✗`, collapse notes (`… +N lines (ctrl+o to expand)`), run grouping (`⏺ X ×N`), six ANSI-16 theme presets, model and theme pickers.
-- **Hub.** Lifecycle sections with descriptive subtitles, urgency ordering, responsive fallback on small terminals, `Space` to reply, `Ctrl+R` to rename, `Enter`/`→` to attach.
+- **Hub.** Lifecycle sections with descriptive subtitles, urgency ordering, responsive fallback on small terminals, `Space` to reply, `Ctrl+R` to rename, `Enter`/`→` to attach, `Tab` for the details pane (agents, project, status) and `A` there to spawn a subagent.
 
 Reference artifacts live in `research/` (tmux captures at matching sizes, frame sequences, per-key labs and side-by-side comparisons); the specifications, discrepancy report and implementation status are in `docs/ux/`, and Phase 4 scope and roadmap are in `docs/PHASE4.md`.
 
@@ -220,7 +230,7 @@ Add an entry to `CATALOG` in `src/agent/provider_registry.c` (provider id, label
 | `PgUp`/`PgDn`/`Home`/`End` | Scroll conversation |
 | `/` `@` `!` `#` `?` | Commands / file mention / shell mode / note / help |
 
-In the hub: `↑↓` navigate, `Enter`/`→` attach, `Space` reply, `Ctrl+R` rename, `N` new, `D` detach, `Q` quit.
+In the hub: `↑↓` navigate, `Enter`/`→` attach, `Space` reply, `Ctrl+R` rename, `Tab` details pane, `A` spawn subagent (details open), `N` new, `D` detach, `Q` quit.
 
 Slash commands: `/help /clear /compact /context /model /config /status /theme /permissions /agents /tasks /files /diff /undo /memory /rename /resume /export /doctor /new /exit` (plus the hidden `/heapdump`).
 
@@ -301,10 +311,10 @@ Destructive commands (`rm -rf`, `git reset --hard`, `sudo`, fork bombs, …) alw
 | Area | What ships |
 |---|---|
 | Multi-session runtime | Independent session process per session over UDS; filesystem discovery and stale cleanup; controller/observer/admin roles; versioned framed IPC with event replay; crash-safe restart |
-| Agents Hub | Live sessions grouped by lifecycle (Needs input / Working / Ready / Completed / Stopped), urgency ordering, responsive layouts, reply/rename/attach |
+| Agents Hub | Live sessions grouped by lifecycle (Needs input / Working / Ready / Completed / Stopped), urgency ordering, responsive layouts, reply/rename/attach, details pane with subagent spawn |
 | Conversation UI | Streaming agent text, consolidated tool activity, independent scrolling, multiline input, paste chips, history search, transcript viewer, help overlay, change review, approvals, undo |
 | Interaction layer | 22 slash commands (incl. hidden `/heapdump`), `@` mentions, `!` shell mode, `#` notes, kill ring/undo, permission modes, model/theme pickers, six theme presets |
-| Execution engine | Orchestrator + task board, isolated workspaces, tool runtime with audit log, approval center, agent messaging/shared context, integration with conflict detection, automated + adversarial review, stuck detection/repair, checkpoints |
+| Execution engine | Orchestrator + task board, isolated workspaces, subagent spawning (`spawn_agent`/`wait_agent`), tool runtime with audit log, approval center, agent messaging/shared context, integration with conflict detection, automated + adversarial review, stuck detection/repair, checkpoints |
 | Providers | Built-in mock plus the HTTP catalog (Anthropic, xAI, OpenCode, OpenAI, Google), per-dialect prompt caching, `/model` switching over IPC |
 | Persistence | SQLite when available (conversation, attachments, engine snapshots/events/tool audit), dependency-free flat-file fallback |
 | Platform | Linux/macOS, UTF-8 terminal, C17 + pthreads; tested down to 40×16; SGR mouse-wheel scrolling, no pointer clicks |
@@ -375,9 +385,9 @@ Controller and View run in the TUI process; Model and Service live in the indepe
 
 ## Testing
 
-- `make test` - 23 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_conversation`, `test_storage`, `test_ux`. Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_approvals`, `test_orchestrator`, `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`).
+- `make test` - 25 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_conversation`, `test_storage`, `test_ux`. Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_spawn` (session process spawning, CLI aliases, startup timeout), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_approvals`, `test_orchestrator`, `test_subagents` (spawn/wait, delegation depth, capability inheritance), `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`).
 - `make smoke` - `tests/pty_smoke.py` drives the real binary in a pseudo-terminal through a full multi-session flow (session creation, attach, tool runs, `@` references, approvals over IPC, hub of live sessions, second session, diff review, status, clean exit) and asserts on the reconstructed screen.
-- `make visual-check` - 24 screens (20 golden frames + 4 invariant runs) captured from the real binary in a PTY at 80×24 and 60×20; `make visual` regenerates the goldens.
+- `make visual-check` - 27 screens (22 golden frames + 5 invariant runs) captured from the real binary in a PTY at 80×24, 60×20, 100×30 and 40×16; `make visual` regenerates the goldens.
 - `make milestone` / `make milestone3` - CLI end-to-end demos: two independent Phase 2 sessions; the Phase 3 engine mission (multi-agent workspaces, integration, permission gate, interrupt/resume, TUI-disconnect survival, adversarial review gate).
 - Session logs land in `~/.local/state/fdx/sessions/<id>.log` (`FDX_LOG_LEVEL=debug` for detail).
 

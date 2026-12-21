@@ -3,15 +3,17 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 22 suites
+make test          # all 25 suites
 ```
+
+The suite list is the `TESTS` variable in the `Makefile` (25 entries).
 
 | Suite | Covers |
 | --- | --- |
 | test_util | string/path/fs helpers, xstrdupf |
 | test_text | UTF-8 width/decode, segments, wrap |
 | test_diff | diff parsing/rendering |
-| test_config | TOML config loading, defaults |
+| test_config | TOML config loading, defaults, Claude-style JSON settings + precedence |
 | test_conversation | message model, caches, render invariants |
 | test_ux | Phase 4 UX layer: commands, ghost completion, permission model, modes, spinner, paste chips, kill ring, word rules, tool-block rendering, grouping |
 | test_storage | SQLite/flat persistence |
@@ -21,16 +23,18 @@ make test          # all 22 suites
 | test_framing | length-prefixed frames |
 | test_ipc | UDS server/client |
 | test_sessions | session lifecycle |
+| test_spawn | robust session spawning: bad paths, concurrent distinct sockets, IPC, survival after creator exits, startup timeout, CLI aliases |
 | test_recovery / test_recovery2 | crash recovery, disconnect-during-mission |
 | test_security | permission enforcement, path boundaries |
 | test_stress | bounded queues under load |
-| test_taskboard / test_workspace / test_toolreg / test_approvals / test_orchestrator / test_engine_ipc | execution engine |
+| test_taskboard / test_workspace / test_toolreg / test_approvals / test_orchestrator / test_subagents / test_engine_ipc | execution engine (subagents: spawn/wait, delegation depth, capability inheritance) |
 
 ## End-to-end
 
 ```sh
 make smoke      # PTY-driven UI flow with on-screen assertions
 make milestone  # two independent sessions over UDS (PRD milestone)
+make shell-check # PTY regression: Ctrl+L during a running ! shell must not crash
 ```
 
 The smoke test reconstructs the visible screen from the ANSI stream and
@@ -41,33 +45,38 @@ emulator buffers incomplete sequences so read boundaries cannot corrupt
 frames; leaked session processes are cleaned up with
 `pkill -f -- '--runtime-dir …'`.
 
-## Visual regression (mission section 20 — 24 screens)
+## Visual regression (mission section 20 — 27 screen entries)
 
 ```sh
 make visual         # (re)capture goldens + invariant samples
-make visual-check   # verify (CI): 20 golden byte-diffs + 5 live invariants
+make visual-check   # verify (CI): 22 golden byte-diffs + 5 live invariants
 ```
 
-`tests/visual_capture.py` drives the real fdx binary in a PTY (80x24 main
-run + 60x20 narrow run) through all 24 directive screens: initial screen,
-empty conversation, user message, assistant streaming, long response, tool
-invocation/execution/completion/failure, permission request, command and
-mention autocomplete, model selector, help view, expanded/collapsed tool
-output, long/scrolled conversation, multiline input, pasted content,
-terminal resize (held state + during active generation), narrow terminal,
-interrupted response, completed response.
+`tests/visual_capture.py` drives the real fdx binary in a PTY (80×24 main
+run + 60×20 narrow run + 40×16 tiny run) through all 27 entries: initial
+screen, empty conversation, user message, assistant streaming, long
+response, tool invocation/execution/completion/failure, permission
+request, command and mention autocomplete, model selector, help view,
+expanded/collapsed tool output, long/scrolled conversation, multiline
+input, pasted content, terminal resize (held state + during active
+generation), narrow terminal, interrupted response, completed response,
+hub details at 80x24 / 60x20 / 40x16 (with subagent spawn).
 
 Two verification modes: deterministic screens are compared byte-for-byte
 against `tests/visual/golden/` (normalized for session ids, temp dirs,
-elapsed seconds, timestamps); streaming-timing screens (04, 06, 07,
-21-live, 23) are verified with repeated-sample invariant assertions. The
-harness gates captures on the runtime idle signal (header status glyph)
-and screen stability, making the check robust under machine load.
-Screens are documented in `docs/ux/visual-regression-tests.md`.
+elapsed seconds, timestamps); streaming-timing and live-list screens
+(04, 06, 21-live, 23, 27) are verified with repeated-sample invariant
+assertions. Screen 07 is covered deterministically by goldens 08/09.
+The harness gates captures on the working footer disappearing
+(`esc to interrupt`) and screen stability, making the check robust under
+machine load. Screens are documented in
+`docs/ux/visual-regression-tests.md`.
 
 ## Notes on flakiness
 
 All PTY tests tolerate slow CI machines (waits are generous); unit suites
 are deterministic. If `make smoke` fails once under heavy parallel load,
-re-run it serially before investigating. Session processes outlive the TUI
-by design (PRD Rule 2) — the test harness stops them explicitly.
+re-run it serially before investigating. `test_spawn` waits up to 10 s for
+a spawned session to answer IPC; a startup timeout has been observed once
+under load and passed standalone and on rerun. Session processes outlive
+the TUI by design (PRD Rule 2) — the test harness stops them explicitly.

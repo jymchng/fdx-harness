@@ -23,15 +23,15 @@ community-wide) and fdx's adoption status:
 | `↑ ↓` | scroll/selection hints | scroll hint row, menus `[FDX]` |
 | `+N` | extra-match count badge | command ghost completion `[FDX]` `[DOCS]` |
 
-`[INFERRED]` The reference's spinner frame glyph set could not be read
-from the v2.1.353 binary (no plain UTF-8 literals for the spinner; only
-`spinnerVerbs`/`spinnerTips` identifiers are recoverable). fdx uses the
-widely documented set `· ✢ ✳ ✿ ❀` (animated) with static `✻` — carried as
-an explicit `[ASSUMPTION]` in `animation-specification.md`.
+The reference's spinner frame glyphs are not plain UTF-8 literals in the
+v2.1.353 binary, but the tmux capture pass measured the live sequence:
+`· ✢ * ✶ ✻ ✽ ✻ ✶ * ✢` (ping-pong, ~250 ms). fdx uses the same set at
+240 ms with static `✻` when animation is off; see
+`animation-specification.md`.
 
 ## Typography rules `[FDX]`
 
-- **Bold**: message prefixes (`⏺`, `> `), markers (`✓`/`✗`), tool headers,
+- **Bold**: message prefixes (`●`, `⏺`, `> `), markers (`✓`/`✗`), tool headers,
   brand glyph.
 - **Dim**: tool result detail, hints, timestamps, collapse notes, footer
   hints, separators.

@@ -1206,6 +1206,8 @@ static void finish_session_create(App *ap) {
         ap->create_id[0] = 0;
     } else {
         if (ap->cur) sys_msg_error(ap, ap->create_err[0] ? ap->create_err : "Session creation failed.");
+        else snprintf(ap->hub_error, sizeof ap->hub_error, "Session creation failed: %s",
+                      ap->create_err[0] ? ap->create_err : "unknown error");
         ap->state = ST_AGENTS_HUB;
     }
     ap->create_err[0] = 0;

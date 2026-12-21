@@ -55,6 +55,7 @@ typedef struct {
     int next_att_id;
     int hub_sel;
     int rename_active;               /* Ctrl+R rename prompt in the hub */
+    char hub_error[256];             /* last hub action error (visible) */
     Editor rename_ed;
     char rename_id[16];
     /* Agents Hub details pane (Tab): a mirror of the selected session's

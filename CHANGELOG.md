@@ -6,6 +6,26 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.0.2] - 2026-12-21
+
+### Changed
+- Release workflow now always cuts a patch release on every merge to main.
+
+## [4.0.1] - 2026-12-21
+
+### Added
+- Subagent spawning (`spawn_agent` / `wait_agent`): parent linkage, isolated
+  workspaces, inherited capabilities and delegation-depth limits.
+- Agents Hub details pane (`Tab`) and inline subagent spawn (`A`).
+- PTY regression for the background-shell crash (`make shell-check`).
+- Repo-wide provider reference and mode-mapping documentation.
+
+### Fixed
+- Shell worker empty-output underflow and self-aliased summary use-after-free.
+- Shell and session-creation workers are joined before TUI teardown.
+- `fdx session attach <id>` CLI routing, Ctrl+End variants, wheel scrolling,
+  Shift+Tab dispatch and 3-byte UTF-8 input encoding.
+
 ## [4.0.0] - 2026-12-21
 
 Claude Code interaction-model parity on the Phase 3 execution engine and

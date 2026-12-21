@@ -71,6 +71,14 @@ security boundaries).
   continue — VERIFIED.
 - `make visual-check` — 8/8 golden frames identical.
 
+## 4.0.2 update
+
+The current release is 4.0.2 (`v4.0.2`; `fdx --version` prints `fdx 4.0`).
+What changed since the 4.0.0 Phase 4 delivery is in `CHANGELOG.md` (the
+4.0.1 and 4.0.2 entries), and the exact patch commits are in
+`git log v4.0.0..v4.0.2`. Current counts and verified status are kept in
+`docs/ux/implementation-status.md`.
+
 ## Architecture invariants preserved
 
 - One session = one process = one UDS socket; the TUI is a disposable client.

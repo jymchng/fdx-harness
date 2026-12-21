@@ -1,16 +1,19 @@
 # fdx UX — Implementation Status (Acceptance Checklist)
 
 Status as of this delivery (repo main). Every claim links to in-repo
-evidence: unit suites (`make test`, 22 suites), headless PTY smoke
-(`make smoke`), visual harness (`make visual-check`, 25 screens), or
-golden frames (`tests/visual/golden/`).
+evidence: unit suites (`make test`, 25 suites), headless PTY smoke
+(`make smoke`), visual harness (`make visual-check`, 27 screens: 22 golden
++ 5 invariant), or golden frames (`tests/visual/golden/`).
 
 > 2026-12-21 update: a fresh tmux-based reference audit and implementation
 > pass is documented in `docs/ux/implementation-report.md`. It adds
 > rule-framed input, a measured menu layout, a sectioned responsive Agents
 > Hub, a durable flat-storage fix (crash recovery), a runtime-directory
-> validation fix, and regenerated golden frames. The reference limitation
-> is unchanged: no Claude credentials are available in the sandbox.
+> validation fix, and regenerated golden frames. The 4.0.x patch set added
+> `test_spawn`/`test_subagents` and visual screens 25-27 (hub details at
+> 80×24 / 60×20 / 40×16 plus subagent spawn); the counts above are the
+> current Makefile and harness totals. The reference limitation is
+> unchanged: no Claude credentials are available in the sandbox.
 
 ## Visual fidelity (mission §22)
 
@@ -18,17 +21,18 @@ golden frames (`tests/visual/golden/`).
       goldens 01–03, 17, 24
 - [x] Typography (bold/dim/wrap/indent geometry) — `src/render.c`,
       `src/text.c`; goldens 03/05
-- [x] Symbols (`✻ ⏺ ⎿ ✓ ✗ ❯ ⏵⏵ ⏸ ╭─╮`) — `src/ux.c`, conversation
-      renderer; goldens 08/09/10
+- [x] Symbols (`✻ ● ⏺ ⎿ ✓ ✗ ❯ ⏵⏵ ⏸ ╭─╮`) — `src/ux.c`, conversation
+      renderer; goldens 03/08/09/10
 - [x] Spacing (message blank-lines, tool grouping, card padding) —
       goldens 08/10
-- [x] Message presentation (user `>`, agent `⏺`, system `·`) — goldens 03/17
+- [x] Message presentation (user `>`, assistant `●`, system `·`) — goldens 03/17
 - [x] Tool presentation — goldens 08/09/15/16
 - [x] Input presentation (bordered box, pills, chips) — goldens 19/20,
       mode pills in 21-part-A
-- [x] Selectors (model/theme/files/commands) — goldens 11–13
+- [x] Selectors (commands / mentions / model) — goldens 11–13
 - [x] Permission prompts — golden 10 (numbered card, comment hint)
-- [x] Status indicators — status row + header state glyphs (goldens 03 vs 04)
+- [x] Status indicators — status row + header state glyphs (golden 03 +
+      invariant 04)
 - [x] Responsive behavior — goldens 21/22/24 + live-resize invariant
 
 ## Interaction fidelity
@@ -43,20 +47,26 @@ golden frames (`tests/visual/golden/`).
 - [x] Autocomplete (commands + files) — goldens 11/12
 - [x] Mention interaction with real context resolution — smoke
       (`read @README.md` flows to the tool runtime)
-- [x] Scrolling (follow model, no auto-jump, hints) — goldens 05/18
+- [x] Scrolling (follow model, no auto-jump, hints, SGR wheel/touch) —
+      goldens 05/18; wheel dispatch in `src/app.c`
 - [x] Expansion/collapse — goldens 15/16
+- [x] Agents Hub (lifecycle sections, `Space` reply, `Ctrl+R` rename,
+      `Enter`/`→` attach, `Tab` details, `A` spawn subagent with details
+      open) — goldens 25/26, invariant 27; hub dispatch in `src/app.c`
 - [x] Permission interaction (1-3/↑↓/Tab/Esc/Shift+Tab) — golden 10;
       `test_approvals`
 
 ## Animation fidelity
 
 - [x] Thinking indicators — status row (invariant 04)
-- [x] Streaming behavior — goldens 03/24 + invariants 04/06/07
-- [x] Tool progress indicators — invariants 06/07 (`⏺` running → `✓`/`⎿`)
+- [x] Streaming behavior — goldens 03/24 + invariants 04/21-live
+- [x] Tool progress indicators — invariant 06 + goldens 08/09
+      (`⏺` running → `✓`/`⎿`; screen 07 is covered by the 08/09 goldens,
+      not a separate live invariant)
 - [x] Completion transitions — golden 08 (✓ + elapsed)
 - [x] Error transitions — golden 09 (✗ + error line)
-- [x] Timing comparable — 120 ms tick; frame set carried as documented
-      `[ASSUMPTION]` (reference glyphs unverifiable in this sandbox)
+- [x] Timing comparable — 240 ms tick; measured ping-pong frame set
+      `· ✢ * ✶ ✻ ✽ ✻ ✶ * ✢` (reference measured at ~250 ms)
 - [x] Animations stop correctly — invariant 23 asserts the spinner is
       GONE after interrupt; unit test: no frame advance when idle
 - [x] No unnecessary flicker — diff-flip renderer; single flip per tick
@@ -73,6 +83,13 @@ golden frames (`tests/visual/golden/`).
       `test_approvals`/`test_security`
 - [x] Model selection connects to the provider runtime — `/model`
       persists + switches
+- [x] Provider catalog and IPC switching — Anthropic, xAI, OpenCode,
+      OpenAI, Google and the built-in mock; `session.set_model` switches
+      the attached session
+- [x] HTTP provider runtime + JSON settings — Anthropic Messages and
+      OpenAI-compatible dialects; layered `settings.json` (user, project,
+      local, `$FDX_SETTINGS`). Real provider endpoints are **UNVERIFIED**
+      (no API keys in this sandbox) — see `provider-reference.md`
 - [x] Agent interactions connect to the execution engine — engine suites
 - [x] Session state correct — persistence/recovery suites
 - [x] IPC functional — IPC/framing/events/stress suites; **hardened this
@@ -101,12 +118,15 @@ golden frames (`tests/visual/golden/`).
   external editor; editor flow planned as Ctrl+X Ctrl+E (P3).
 - ANSI-16 theme palettes vs the reference's truecolor tokens; custom
   theme files P3.
-- Spinner frame set is the documented community set — exact reference
-  frames unverifiable without credentials (flagged, not fabricated).
+- Spinner cadence is 240 ms against the reference's measured ~250 ms; the
+  frame glyphs are the measured ping-pong set (see
+  `animation-specification.md` and `claude-code-animation-timelines.md`).
 - Destructive operations always prompt, even in bypass mode (fdx
   security rule takes precedence per mission §11).
-- No mouse; no fullscreen alternate-screen renderer (fdx owns the screen
-  with diff flips instead); `[`/`v` transcript export P3.
+- Mouse wheel/touch scrolling is supported (SGR, across transcript,
+  conversation, hub and menus); pointer clicks/drag are not, and there is
+  no fullscreen alternate-screen renderer (fdx owns the screen with diff
+  flips instead); `[`/`v` transcript export P3.
 - Vim mode, `/rewind` checkpointing, emoji shortcodes, custom
   keybindings — P2/P3 backlog with design sketches in
   `docs/research/fdx-implementation-roadmap.md`.
@@ -115,7 +135,13 @@ golden frames (`tests/visual/golden/`).
 
 ```sh
 make            # clean C17 build (-Wall -Wextra -Wshadow)
-make test       # 22 suites — ALL PASSED
-make smoke      # headless PTY end-to-end — PASSED
-make visual-check   # 25 screens (20 golden + 5 invariant) — PASSED
+make test       # 25 suites — ALL PASSED (verified 2026-12-21)
+make smoke      # headless PTY end-to-end
+make visual-check   # 27 screens (22 golden + 5 invariant)
 ```
+
+`make test` passed on 2026-12-21 with all 25 suites; one earlier run hit a
+`test_spawn` startup timeout under load, and the suite passed standalone
+and on the rerun. `make visual-check` also passed on 2026-12-21
+(27 screens: 22 golden + 5 invariant). `make smoke` was not re-run for
+this docs pass.

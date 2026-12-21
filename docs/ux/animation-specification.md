@@ -27,14 +27,14 @@ verb vocabulary (all classic CC verbs verified present, each exactly once:
 `Reticulating`, `Germinating`, `Moseying`, `Smooshing`, `Honking`, …) and
 the `spinnerVerbs`/`spinnerTips` identifiers, but the frame glyphs are not
 stored as plain UTF-8 literals (Bun-compiled bundle; glyph constants
-unrecoverable by string scan). The API gate blocks capturing the live
-spinner.
+unrecoverable by string scan).
 
-`[ASSUMPTION]` Therefore fdx uses the widely documented frame set
-`· ✢ ✳ ✿ ❀` (5 frames) with static `✻` for the non-animated state, at a
-120 ms frame cadence. This is the one animation claim NOT verifiable in
-this environment — flagged here and in the compatibility matrix; adjust
-after a credential-gated live comparison.
+The later tmux capture pass measured the live sequence from the mock-driven
+reference: `· ✢ * ✶ ✻ ✽ ✻ ✶ * ✢` (a ping-pong through six phases, ~250 ms
+per step; see `claude-code-animation-inventory.md` and
+`claude-code-animation-timelines.md`). fdx uses the same ping-pong set at a
+240 ms frame cadence. This supersedes the earlier five-frame
+`· ✢ ✳ ✿ ❀` / 120 ms assumption, which was not verifiable at the time.
 
 ## fdx animation architecture (§12.1) `[FDX]`
 
@@ -51,7 +51,7 @@ IDLE ──request──> THINKING/WORKING ──tool──> TOOL RUNNING
   session (`AG_WORKING`/`AG_WAITING`) or a local shell command actually
   runs (`working > 0`); with zero working sessions the frame index does
   not move (unit-tested in `test_ux` — "never animates when idle").
-- **Timing**: 120 ms frame tick (`ap->last_spin` gate) — no independent
+- **Timing**: 240 ms frame tick (`ap->last_spin` gate) — no independent
   spinner threads/loops anywhere.
 - **Stop conditions**: the row disappears when work stops (event-driven
   status, not timer); cancelled runs stop the spinner in the same tick
@@ -88,7 +88,7 @@ Visually equivalent "alive" feedback; not pixel-identical.
 
 ## Timing portability (§12.2) `[FDX]`
 
-The 120 ms tick is wall-clock gated (`now_ms()`), immune to terminal
+The 240 ms tick is wall-clock gated (`now_ms()`), immune to terminal
 speed; rendering uses synchronized diff flips so tmux/SSH/slow terminals
 see at most one flip per tick — no tear, no flicker (verified headless in
 PTY runs and under tmux).

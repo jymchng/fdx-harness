@@ -109,10 +109,12 @@ Ctrl+G Agents Hub ← 1 agent
 | Latest output | conversation mirror (only when attached) | not in hub |
 | Errors/blockers | `last_error`, approval pending | waiting/failed status only |
 | Completion | `AG_DONE` / `AG_STOPPED` | DONE / STOPPED |
-| Interaction | attach/new/detach | Enter / N / D |
+| Interaction | attach/reply/rename/details/spawn/new/detach | Enter or → / Space / Ctrl+R / Tab / A (details open) / N / D |
 
 Progressive disclosure is the rule: the row shows identity, status and
-task; everything else belongs to a detail view (planned).
+task; `Tab` opens the details pane (project, task, status, agent list) and
+`A` there spawns a subagent. Per-agent activity, progress and output are
+still not surfaced (see §10).
 
 ## 5. States
 
@@ -140,21 +142,30 @@ shows `dead` in the error color.
 
 ## 6. Navigation and interaction
 
-Implemented in the hub:
+Implemented in the hub (`src/app.c` dispatch, `draw_hub` in `src/render.c`):
 
-- `↑`/`↓` - move the selection (clamped, stable order).
-- `Enter` - attach to the selected session and open its conversation.
+- `↑`/`↓` - move the selection (clamped, stable order); the details mirror
+  refreshes when the pane is open.
+- `Enter` or `→` - attach to the selected session and open its conversation.
+- `Space` - reply: open the selected session (same attach path, reply
+  intent).
+- `Ctrl+R` - rename the selected session (persisted through session IPC).
+- `Tab` - toggle the details pane (status, project, task, agents).
+- `A` - with details open, open the spawn bar and create a subagent on the
+  selected session with `agent.create`.
 - `N` - new session form; `Esc` returns.
 - `D` - detach/stop following the selected session (hub action).
 - `Q` - quit the TUI (sessions keep running).
 - `Ctrl+G` - conversation <-> hub.
+- Wheel/touch scroll moves the selection (and scrolls the transcript or
+  menus outside the hub).
 - Resize - recompute layout, never lose the selection.
 
 Planned (not implemented, listed so they are not claimed):
 
-- `Tab`/`Enter` on a row to expand details (role, progress, activity,
-  latest output, errors).
-- Send a message or cancel an agent from the detail view.
+- Per-agent detail beyond the agent list: role, progress, activity,
+  latest output, errors.
+- Cancel an agent from the detail view (the spawn bar is create-only).
 - Paging for very long lists (the current fallback windows around the
   selection instead).
 
@@ -174,11 +185,10 @@ Planned (not implemented, listed so they are not claimed):
 
 ## 8. Agent output marker
 
-Requirement: agent response messages use `●`. The hub has no response
-view yet, so the marker is not implemented there. The main conversation
-uses `⏺` for assistant/tool blocks and `⎿` for results; changing it would
-affect the whole conversation renderer and is not justified by any observed
-Claude screen. This is recorded as an open decision, not silently ignored.
+Requirement: agent response messages use `●`. The main conversation now
+renders assistant text with `●`, and tool blocks with `⏺` / `⎿`. The hub
+has no response view; its details pane mirrors the session's agent list
+only.
 
 ## 9. Test matrix
 
@@ -188,8 +198,10 @@ Claude screen. This is recorded as an open decision, not silently ignored.
 | One agent | live tmux, golden 01 |
 | Multiple agents | smoke (`hub2` expects 2 sessions) |
 | Many agents | flat fallback + windowing (code path; not golden) |
-| Running / completed / failed | status mapping + goldens 03/04/08/09 |
+| Running / completed / failed | status mapping + golden 03 + invariant 04 + goldens 08/09 |
 | Waiting for approval | golden 10 |
+| Hub details pane | goldens 25 (80×24) / 26 (60×20), invariant 27 (40×16) |
+| Subagent spawn | invariant 27 (`A` → prompt → `agent.create` → `agents · 2`) |
 | Long names/tasks | ellipsis via display width |
 | Terminal resize | golden 21/22 + live resize |
 | Event-driven updates | PTY smoke and visual invariants |
@@ -197,8 +209,10 @@ Claude screen. This is recorded as an open decision, not silently ignored.
 
 ## 10. Known gaps
 
-- Per-agent detail, activity and output are not surfaced in the hub.
-- No message/cancel actions from the hub.
+- The details pane shows project, task, status and the agent list;
+  per-agent activity, progress and output are not surfaced.
+- The hub can open a session to reply (`Space`) but has no cancel action;
+  the spawn bar only creates subagents.
 - The twelve directive states collapse to six IPC statuses; extending the
   status event is a runtime change, not a TUI one.
 - The hub header is fdx's own compact brand rather than Claude's logo

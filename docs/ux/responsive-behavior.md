@@ -37,9 +37,10 @@ official docs (resize/rendering) `[DOCS]`; fdx code `src/term.c`
 
 | Size | Verification |
 | --- | --- |
-| 80×24 | all 20 golden frames (primary target, small-screen-first) |
-| 100×30 | screens 21 (resized card), 24 (reflowed conversation) |
-| 60×20 | screen 22 (narrow terminal full conversation) |
+| 80×24 | main run: 19 golden frames (all except 21, 22 and 26) |
+| 100×30 | screen 21 (approval card re-rendered after resize) |
+| 60×20 | screens 22 and 26 (narrow terminal conversation + hub details) |
+| 40×16 | screen 27 (compact hub details, subagent spawn) |
 | 120×40 | reference-side capture only (`ref-connect-120x40.txt`) |
 
 Minimum practical floor for fdx: ~56×16 (input + footer remain usable);

@@ -1,5 +1,4 @@
 
-
 ⏺ Created report.md  ✓
   ⎿ Creating file
 ● Created report.md.
@@ -15,10 +14,11 @@
 ● - list the files — inspect the project structure
   - read @path/file.c — read and outline a file
   - search term — find text across the project
-  - create notes.txt — create a fi
+  - create notes.txt — create a file (with approval)
+
 ✻ Thinking… (Ns)
 ────────────────────────────────────────────────────────────────────────────────
 >
 ────────────────────────────────────────────────────────────────────────────────
 
-  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt · 1 background task

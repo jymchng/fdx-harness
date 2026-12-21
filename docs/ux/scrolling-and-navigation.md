@@ -45,9 +45,12 @@ keys), `src/render.c` (`draw_conversation`, hint row), `src/conversation.h`
 
 ## Mouse `[DEVIATION]`
 
-The reference's fullscreen renderer supports mouse wheel + click in
-menus; fdx is keyboard-first (no mouse) — documented product decision
-(Compatibility matrix: Unsupported).
+fdx handles SGR mouse wheel/touch reports: wheel up/down scrolls the
+transcript viewer, the conversation, the Agents Hub selection and open
+menus. Pointer clicks, drag and text selection are not supported
+(keyboard-first; no fullscreen alternate-screen renderer). The reference's
+fullscreen renderer also supports click in menus, so full mouse parity
+remains Unsupported in the compatibility matrix.
 
 ## Testing `[FDX]`
 

@@ -1,17 +1,18 @@
 # fdx UX — Visual Regression Tests
 
-Implements mission §20: repeatable tests for 24 screens, checking both
-appearance and behavior. Harness: `tests/visual_capture.py` (wired as
-`make visual` / `make visual-check`), golden frames in
-`tests/visual/golden/`, invariant samples in `tests/visual/samples/`.
+Implements mission §20: repeatable tests for 27 screen entries (22 golden
+frames + 5 invariant runs), checking both appearance and behavior. Harness:
+`tests/visual_capture.py` (wired as `make visual` / `make visual-check`),
+golden frames in `tests/visual/golden/`, invariant samples in
+`tests/visual/samples/`.
 
 ## Method
 
 The harness runs the real fdx binary in a PTY (80×24 primary run + a
-60×20 narrow run), drives it through deterministic key scripts with the
-mock provider (real session processes, real IPC, real tool runs — no
-fakes), reconstructs the visible screen from the ANSI stream
-(`pty_smoke.Screen`), and verifies each screen in one of two modes:
+60×20 narrow run + a 40×16 tiny run), drives it through deterministic key
+scripts with the mock provider (real session processes, real IPC, real
+tool runs — no fakes), reconstructs the visible screen from the ANSI
+stream (`pty_smoke.Screen`), and verifies each screen in one of two modes:
 
 - **golden** — deterministic screens compared byte-for-byte against the
   stored frame (normalized: session ids, temp dirs, elapsed seconds,
@@ -21,11 +22,10 @@ fakes), reconstructs the visible screen from the ANSI stream
   satisfy needle assertions; the final sample is archived for reference.
 
 Idle-gating: after any completion needle the harness waits for the
-session header's `✓` (runtime-reported idle) and then for two equal
-screen samples (`settle`) — robust against machine-load variance.
-Volatile normalization + the idle gate make CI checks stable (verified:
-12+ consecutive clean runs; earlier instability found and fixed two real
-runtime bugs, see below).
+working footer (`esc to interrupt`) to appear and disappear and then for
+two equal screen samples (`settle`) — robust against machine-load
+variance. Volatile normalization + the idle gate keep CI checks stable;
+earlier instability found and fixed two real runtime bugs (see below).
 
 ## Screen coverage (directive numbering)
 
@@ -34,10 +34,10 @@ runtime bugs, see below).
 | 01 | Initial application screen | golden | hub layout, footer, empty state |
 | 02 | Empty conversation | golden | new-session form fields + keys |
 | 03 | User message | golden | `> hello` row + full streamed reply |
-| 04 | Assistant streaming | invariant(all) | `⏺` content + `esc to interrupt` in every sample |
+| 04 | Assistant streaming | invariant(all) | `●` content + `esc to interrupt` in every sample |
 | 05 | Long response | golden | wrapped paragraphs, scroll hint `↑ N lines above` |
-| 06 | Tool invocation | invariant(seen) | `⏺` block + `esc to interrupt` during run |
-| 07 | Tool execution | invariant(seen) | progression: `✓` + `⎿` land during window |
+| 06 | Tool invocation | invariant(seen) | `esc to interrupt` during run (tool rendering is pinned by 08/09) |
+| 07 | Tool execution | covered by 08/09 | `✓` + `⎿` progression is captured deterministically by the completion/failure goldens; no separate live invariant |
 | 08 | Tool completion | golden | `⏺ … ✓` + `⎿` result lines |
 | 09 | Tool failure | golden | `✗` marker + `cannot read file` error text |
 | 10 | Permission request | golden | numbered card, `❯` selection, Tab-comment hint |
@@ -55,10 +55,15 @@ runtime bugs, see below).
 | 22 | Narrow terminal | golden | full flow at 60×20 |
 | 23 | Interrupted response | invariant | `Interrupted — completed work is kept.` + spinner STOPPED (`esc to interrupt` absent) |
 | 24 | Completed response | golden | reflowed completed screen after live resize |
+| 25 | Agents Hub details pane | golden | details mirror at 80×24 (status, agents, `A spawn subagent`) |
+| 26 | Agents Hub details, narrow | golden | details stacked below the list at 60×20 with full labels |
+| 27 | Agents Hub details, tiny + spawn | invariant(all) | compact rows at 40×16; `A` opens the spawn bar and Enter creates a subagent (`agents · 2`) |
 
 Behavior checks ride on the same driver: submits actually create sessions
 over UDS, tool runs actually execute (files created on approval), the
-interrupt actually cancels the run, the paste actually carries 24 lines.
+interrupt actually cancels the run, the paste actually carries 24 lines,
+and the screen-27 spawn actually calls `agent.create` and refreshes the
+`agent.list` mirror.
 
 ## Running
 
@@ -90,9 +95,11 @@ two real fdx streaming-integrity bugs, both fixed in the runtime:
 
 ## Known limits (honesty) `[DEVIATION]`
 
-- Streaming-state pixels (04/06/07/21-live) are verified by invariants,
-  not byte-goldens — the reference's chunk cadence is inherently
-  variable; byte-golding them would flake.
+- Streaming-state and live-list pixels (04/06/21-live/23/27) are verified
+  by invariants, not byte-goldens — the reference's chunk cadence and live
+  agent state are inherently variable; byte-golding them would flake.
+  `tests/visual/samples/07-tool-execution.txt` is from an earlier harness
+  revision; screen 07 is now covered by goldens 08/09.
 - Reference-side comparison is asymmetric in this sandbox: the API gate
   blocks authenticated reference screens, so goldens encode fdx behavior
   verified against the documented reference model (see

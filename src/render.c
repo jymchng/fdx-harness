@@ -977,6 +977,11 @@ static void draw_hub(App *ap, int y0, int height) {
     if (ap->hub_sel >= (int)ap->nsess) ap->hub_sel = ap->nsess ? (int)ap->nsess - 1 : 0;
     if (ap->hub_sel < 0) ap->hub_sel = 0;
 
+    if (ap->hub_error[0]) {
+        char *er = ellipsize(ap->hub_error, W - 4);
+        put_text(2, y0 + rows - 1, er, ux_color(UXC_ERROR), 0, W - 4);
+        free(er);
+    }
     if (ap->nsess == 0) {
         put_text(2, y0, "No live sessions discovered.", FG_GRAY, AT_DIM, W - 2);
         put_text(2, y0 + 1, "Press N to create one - it runs as an independent process.",
