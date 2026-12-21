@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 160" role="img" aria-label="fdx">
+  <rect x="16" y="32" width="96" height="96" rx="24" fill="#171717"/>
+  <text x="64" y="80" font-size="52" fill="#ffffff" text-anchor="middle" dominant-baseline="central" font-family="ui-sans-serif, -apple-system, 'Segoe UI', sans-serif">✻</text>
+  <text x="136" y="80" font-size="76" font-weight="700" fill="#171717" dominant-baseline="central" letter-spacing="-2" font-family="ui-sans-serif, -apple-system, 'Segoe UI', sans-serif">fdx</text>
+</svg>
