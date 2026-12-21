@@ -6,6 +6,11 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Multi-entry kill ring in the prompt editors: consecutive kills append,
+  identical repeats are deduped, and `Alt+Y` yank-pops through older kills
+  (wrapping) after a `Ctrl+Y` yank.
+
 ## [4.0.2] - 2026-12-21
 
 ### Changed
