@@ -17,6 +17,8 @@ concurrency:
 jobs:
   patch:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,3 +56,33 @@ jobs:
           git tag -a "$TAG" -m "fdx $TAG"
           git push origin "$TAG"
           gh release create "$TAG" --generate-notes --title "$TAG"
+
+  binaries:
+    needs: patch
+    if: needs.patch.outputs.tag != ''
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: linux-x64
+          - os: macos-latest
+            asset: darwin-arm64
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        run: make -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
+      - name: package
+        run: |
+          mkdir -p dist
+          tar -czf "dist/fdx-${{ matrix.asset }}.tar.gz" fdx fdx-session
+      - name: checksums
+        if: matrix.asset == 'linux-x64'
+        run: cd dist && sha256sum *.tar.gz > SHA256SUMS
+      - name: upload to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.patch.outputs.tag }}
+        run: gh release upload "$TAG" dist/* --clobber
