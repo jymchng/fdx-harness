@@ -90,6 +90,16 @@ static long header_retry_after(const char *path) {
     return out;
 }
 
+/* Temp-file template for the request body and response headers. TMPDIR wins
+ * (tests point it at their sandbox), then the sandbox's /data/tmp, then the
+ * portable /tmp used on CI runners where /data does not exist. */
+static void http_tmp_template(char *out, size_t n, const char *name) {
+    const char *dir = getenv("TMPDIR");
+    if (!dir || !*dir)
+        dir = access("/data/tmp", W_OK) == 0 ? "/data/tmp" : "/tmp";
+    snprintf(out, n, "%s/%sXXXXXX", dir, name);
+}
+
 /* Run curl and stream stdout lines to `on_line`. `res` (optional) receives
  * the HTTP status, curl exit code and Retry-After of this attempt. Returns
  * the curl exit code: 0 means the transport completed. */
@@ -97,7 +107,8 @@ static int curl_stream(const char *url, const char *key, int anthropic,
                        const char *payload, int (*on_line)(void *, const char *),
                        void *ud, CurlResult *res) {
     if (res) { res->status = 0; res->curl_rc = 0; res->retry_after_ms = -1; }
-    char tmp[] = "/data/tmp/fdxhttpXXXXXX";
+    char tmp[512];
+    http_tmp_template(tmp, sizeof tmp, "fdxhttp");
     int tfd = mkstemp(tmp);
     if (tfd < 0) return -1;
     if (write(tfd, payload, strlen(payload)) != (ssize_t)strlen(payload)) {
@@ -107,7 +118,8 @@ static int curl_stream(const char *url, const char *key, int anthropic,
 
     /* Response headers go to a second temp file so Retry-After is readable
      * without mixing them into the SSE stream. */
-    char hdr[] = "/data/tmp/fdxhdrXXXXXX";
+    char hdr[512];
+    http_tmp_template(hdr, sizeof hdr, "fdxhdr");
     int hfd = mkstemp(hdr);
     if (hfd < 0) { unlink(tmp); return -1; }
     close(hfd);
@@ -127,7 +139,7 @@ static int curl_stream(const char *url, const char *key, int anthropic,
             snprintf(auth, sizeof auth, "x-api-key: %s", key ? key : "");
         else
             snprintf(auth, sizeof auth, "authorization: Bearer %s", key ? key : "");
-        char dataarg[320];
+        char dataarg[600];
         snprintf(dataarg, sizeof dataarg, "@%s", tmp);
         /* -w appends the final status as a marker line after the body; the
          * stream reader strips it before on_line ever sees it. */

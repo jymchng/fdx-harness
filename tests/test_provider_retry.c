@@ -63,8 +63,8 @@ static int noop_tool(void *ud, const char *name, const char *p, const char *q,
 typedef struct {
     pid_t pid;
     int port;
-    char tmpdir[256];
-    char request_log[320];
+    char tmpdir[512];
+    char request_log[600];
 } MockServer;
 
 static int free_port(void) {
@@ -97,7 +97,9 @@ static void server_script(const char *argv0, char *out, size_t outn) {
 
 static int server_start(MockServer *s, const char *argv0) {
     memset(s, 0, sizeof *s);
-    snprintf(s->tmpdir, sizeof s->tmpdir, "/data/tmp/fdxretryXXXXXX");
+    const char *base = getenv("TMPDIR");
+    if (!base || !*base) base = "/tmp";
+    snprintf(s->tmpdir, sizeof s->tmpdir, "%s/fdxretryXXXXXX", base);
     if (!mkdtemp(s->tmpdir)) return -1;
     snprintf(s->request_log, sizeof s->request_log, "%s/requests.log",
              s->tmpdir);
@@ -212,7 +214,7 @@ static void run_case(const Case *c, const char *argv0) {
         return;
     }
 
-    char provider_log[320];
+    char provider_log[600];
     snprintf(provider_log, sizeof provider_log, "%s/provider.log", srv.tmpdir);
     log_set_file(provider_log);
 
@@ -223,6 +225,8 @@ static void run_case(const Case *c, const char *argv0) {
     snprintf(cfg.provider_base_url, sizeof cfg.provider_base_url,
              "http://127.0.0.1:%d", srv.port);
     setenv("ANTHROPIC_API_KEY", "test-key", 1);
+    /* provider_http.c puts its curl temp files under TMPDIR */
+    setenv("TMPDIR", srv.tmpdir, 1);
 
     Provider *p = provider_http_new(&cfg);
     CHECK(p != NULL);
