@@ -24,3 +24,4 @@ core.*
 
 # ---- delivery archives ----
 *.zip
+!src/engine/core.c
