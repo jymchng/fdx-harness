@@ -1,0 +1,63 @@
+# Changelog
+
+All notable changes to fdx are documented here.
+The format follows [Keep a Changelog](https://keepachangelog.com/) and the
+project uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [4.0.0] - 2026-12-21
+
+Claude Code interaction-model parity on the Phase 3 execution engine and
+the Phase 2 multi-session runtime.
+
+### Added
+
+- Rule-framed input area with the input anchored between its separators.
+- Slash-command and file-mention menus with measured columns, overflow
+  badges (`↓ N more`), wrapped selected descriptions and `…` truncation.
+- Permission-mode pills in the footer and Shift+Tab cycling
+  (manual -> accept edits -> plan -> bypass permissions).
+- Help overlay (`?`), transcript viewer (`Ctrl+O`) with line/page/keyboard
+  scrolling and a `lines X-Y of Z` readout.
+- Agents Hub lifecycle sections (Needs input / Working / Ready / Completed /
+  Stopped), urgency ordering, responsive fallback, `Space` to reply and
+  `Ctrl+R` to rename a session (persisted through the session IPC).
+- `/model` provider catalog: Anthropic, xAI, OpenCode, OpenAI, Google and
+  the built-in mock, switchable on the running session over IPC.
+- HTTP provider runtime for the Anthropic Messages dialect and
+  OpenAI-compatible `chat/completions` endpoints, with per-dialect prompt
+  caching (explicit Anthropic breakpoints, stable prefixes elsewhere).
+- Claude-Code-style JSON settings support (`~/.config/fdx/settings.json`,
+  project and local `.fdx/settings*.json`, `$FDX_SETTINGS`).
+- fdx ASCII mascot header in the Claude Code header style.
+- SGR mouse-wheel/touch scrolling across transcript, conversation, hub and
+  menus.
+- Local mock Anthropic/OpenAI endpoint and tmux lab tooling for reference
+  capture (`tools/`).
+
+### Fixed
+
+- Flat-file storage now snapshots at turn boundaries, so a killed session
+  restores its conversation history on restart.
+- Runtime-directory validation no longer inspects or chmods ancestors of an
+  explicit `FDX_RUNTIME_DIR`.
+- 3-byte UTF-8 code points were mis-encoded in the input renderer.
+- Provider environment overrides were ignored when no config file existed.
+- Modified `~` key sequences (Ctrl+End/Ctrl+Home) were mis-parsed.
+- Shift+Tab was never dispatched.
+- New Session screen is framed and shows a placeholder; Right arrow
+  attaches from the Agents Hub.
+
+### Changed
+
+- Assistant responses use `●`; spinner frames and cadence match the
+  captured Claude Code sequence.
+- Conversation footer is a single Claude-style mode/hint row.
+
+## Earlier milestones
+
+- **3.0** - coding-agent execution engine: orchestrator, task board,
+  isolated workspaces, quality review, integration and persistence.
+- **2.0** - multi-session runtime: one independent session process per
+  session over Unix domain sockets, with a reattachable TUI client.

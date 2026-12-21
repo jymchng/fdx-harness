@@ -1,5 +1,10 @@
 # fdx
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
+![Language: C17](https://img.shields.io/badge/language-C17-blue.svg)
+![Platform: Linux | macOS](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey.svg)
+![Tests: passing](https://img.shields.io/badge/tests-passing-brightgreen.svg)
+
 **A lightweight, terminal-based agentic coding environment — single-column, keyboard-first, conversation-centric.** Version 4.0 (Phase 4: Claude Code interaction-model parity on the Phase 3 execution engine + Phase 2 multi-session runtime).
 
 fdx lets you interact with AI agents that build, modify, debug, understand and maintain software projects. The entire application revolves around a conversational interface: you describe what you want, the agent inspects the codebase, plans the work, executes tools, modifies files, runs commands and reports back — while you observe and stay in control.
