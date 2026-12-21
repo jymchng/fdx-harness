@@ -282,7 +282,7 @@ static void test_session_crash(void) {
     rmrf(proj);
     make_project(proj);
 
-    char binpath[600];
+    char binpath[4096];
     CHECK(realpath("./fdx-session", binpath) != NULL);
     setenv("FDX_RUNTIME_DIR", "/tmp/fdx-test-crash-rt", 1);
     setenv("FDX_SESSION_BIN", binpath, 1);

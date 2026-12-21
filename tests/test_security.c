@@ -22,7 +22,7 @@ static int fails = 0;
 
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
-    char binpath[600];
+    char binpath[4096];
     if (!realpath("./fdx-session", binpath)) { fprintf(stderr, "fdx-session not built\n"); return 1; }
 
     /* ---- peer credentials on a socketpair (PRD 15.2) ---- */
