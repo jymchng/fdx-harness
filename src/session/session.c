@@ -264,6 +264,15 @@ int sess_run(FdxSession *s) {
             log_msg(LOG_ERROR, "orchestrator thread failed to start");
     }
 
+    /* ---- MCP servers (slice 1: discovery only, no tool execution) ---- */
+    s->mcp = mcp_set_new();
+    mcp_config_load(s->mcp, s->project);
+    {
+        int mtools = mcp_discover(s->mcp, 0);
+        log_msg(LOG_INFO, "MCP: %d configured server(s), %d tool(s)",
+                s->mcp->n, mtools);
+    }
+
     /* metadata (PRD 21.3 atomic write) */
     FdxSessionMeta meta;
     meta_defaults(&meta);
@@ -357,6 +366,7 @@ int sess_run(FdxSession *s) {
     }
     mgr_reap_finished(&s->mgr);
     sagent_save_all(s);
+    if (s->mcp) { mcp_set_free(s->mcp); s->mcp = NULL; }
     if (s->eng) {
         engine_state_save(s->eng);       /* final checkpoint (PRD 12.5) */
         engine_free(s->eng);             /* joins the orchestrator */
@@ -383,6 +393,7 @@ int sess_run(FdxSession *s) {
 
 void sess_free(FdxSession *s) {
     if (!s) return;
+    if (s->mcp) { mcp_set_free(s->mcp); s->mcp = NULL; }
     if (s->srv) { ipc_server_free(s->srv); s->srv = NULL; }
     evlog_free(&s->evlog);
     mgr_free(&s->mgr);

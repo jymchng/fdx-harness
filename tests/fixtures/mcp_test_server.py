@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Tiny stdio MCP server used by tests/test_mcp.c.
+
+Options:
+  --tools N        number of tools to expose (default 3)
+  --page N         tools per tools/list page (default 2, exercises pagination)
+  --tool-name BASE tool name prefix (default "tool"; names are BASE_<k>)
+  --malformed      emit a non-JSON line before every response
+  --crash          exit immediately
+  --slow           sleep forever (initialize timeout test)
+  --touch PATH     create PATH at startup (proves the server was spawned)
+
+Speaks newline-delimited JSON-RPC 2.0 on stdin/stdout, like the real servers.
+"""
+import json
+import os
+import sys
+import time
+
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def main():
+    args = sys.argv[1:]
+    ntools, page, base = 3, 2, "tool"
+    malformed = crash = slow = False
+    touch = None
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--tools" and i + 1 < len(args):
+            ntools = int(args[i + 1]); i += 2
+        elif a == "--page" and i + 1 < len(args):
+            page = max(1, int(args[i + 1])); i += 2
+        elif a == "--tool-name" and i + 1 < len(args):
+            base = args[i + 1]; i += 2
+        elif a == "--malformed":
+            malformed = True; i += 1
+        elif a == "--crash":
+            crash = True; i += 1
+        elif a == "--slow":
+            slow = True; i += 1
+        elif a == "--touch" and i + 1 < len(args):
+            touch = args[i + 1]; i += 2
+        else:
+            i += 1
+
+    if crash:
+        sys.exit(3)
+    if touch:
+        with open(touch, "w") as f:
+            f.write("started\n")
+    if slow:
+        time.sleep(3600)
+
+    env_note = os.environ.get("FDX_MCP_TEST_ENV", "")
+    tools = [{
+        "name": "%s_%d" % (base, k),
+        "description": "test tool %d env=%s" % (k, env_note),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"x": {"type": "string"}},
+            "required": [],
+        },
+    } for k in range(ntools)]
+
+    while True:
+        line = sys.stdin.readline()
+        if not line:
+            break
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception:
+            continue
+        if malformed:
+            sys.stdout.write("this is not json\n")
+            sys.stdout.flush()
+        method = msg.get("method")
+        mid = msg.get("id")
+        if method == "initialize":
+            send({"jsonrpc": "2.0", "id": mid, "result": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "fixture", "version": "1"},
+            }})
+        elif method == "notifications/initialized":
+            pass
+        elif method == "tools/list":
+            params = msg.get("params") or {}
+            cursor = params.get("cursor")
+            start = int(cursor) if cursor else 0
+            chunk = tools[start:start + page]
+            res = {"tools": chunk}
+            if start + page < len(tools):
+                res["nextCursor"] = str(start + page)
+            send({"jsonrpc": "2.0", "id": mid, "result": res})
+        elif mid is not None:
+            send({"jsonrpc": "2.0", "id": mid, "error": {
+                "code": -32601, "message": "method not found"}})
+
+
+if __name__ == "__main__":
+    main()

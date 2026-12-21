@@ -13,6 +13,7 @@
 #include "../ipc/events.h"
 #include "../config.h"
 #include "../agent/agent.h"
+#include "../agent/mcp.h"
 #include "../engine/engine.h"
 #include <signal.h>
 
@@ -50,6 +51,7 @@ typedef struct FdxSession {
     AgentMgr mgr;                      /* agent manager (shared with engine) */
     Agent *agent;                      /* primary (lead) agent */
     Engine *eng;                       /* coding agent execution engine */
+    McpSet *mcp;                       /* stdio MCP servers + discovered tools */
 
     /* agent -> protocol event bridge state */
     int delta_msg_id;                  /* currently streamed agent message */

@@ -1,0 +1,83 @@
+/* fdx - mcp.h: Model Context Protocol client (slice 1: stdio discovery).
+ *
+ * Reads `mcpServers` from the same JSON settings chain as config.c, spawns
+ * stdio servers, performs the initialize handshake and registers their tools
+ * under `mcp__<server>__<tool>`. No tool execution yet: discovery only. */
+#ifndef FDX_MCP_H
+#define FDX_MCP_H
+
+#include <stddef.h>
+#include "../util.h"
+#include "../ipc/json.h"
+
+#define FDX_MCP_MAX_SERVERS          16
+#define FDX_MCP_MAX_TOOLS           256
+#define FDX_MCP_MAX_TOOLS_PER_SERVER 64
+#define FDX_MCP_MAX_ARGS             32
+#define FDX_MCP_MAX_MSG              (1024 * 1024)
+#define FDX_MCP_MAX_NAME            128
+#define FDX_MCP_MAX_PAGES            32
+#define FDX_MCP_DEFAULT_TIMEOUT_MS   5000
+
+/* One configured server. `env` entries are "KEY=VALUE" strings. */
+typedef struct McpServerCfg {
+    char name[64];
+    char scope[8];                /* user | project | local */
+    char command[512];
+    char *args[FDX_MCP_MAX_ARGS]; int nargs;
+    char *env[FDX_MCP_MAX_ARGS];  int nenv;
+    int  disabled;
+} McpServerCfg;
+
+/* One discovered tool. `full` is the callable fdx name. */
+typedef struct McpTool {
+    char server[64];              /* sanitized server name */
+    char remote[128];             /* tool name as the server declares it */
+    char full[FDX_MCP_MAX_NAME + 1]; /* mcp__<server>__<tool> */
+    char *description;            /* owned, never NULL */
+    char *schema_json;            /* owned inputSchema JSON, may be NULL */
+} McpTool;
+
+/* One running (or configured) stdio server. */
+typedef struct McpServer {
+    McpServerCfg cfg;
+    int  pid;                     /* -1 when not running */
+    int  in_fd, out_fd;           /* -1 when not running */
+    int  alive;
+    int  initialized;
+    long next_id;
+    int  ntools;
+    McpTool tools[FDX_MCP_MAX_TOOLS_PER_SERVER];
+    Sb   rbuf;                    /* buffered stdout */
+} McpServer;
+
+typedef struct McpSet {
+    McpServer srv[FDX_MCP_MAX_SERVERS];
+    int n;                        /* configured entries (incl. disabled) */
+    int ntool;                    /* discovered tools across servers */
+} McpSet;
+
+McpSet *mcp_set_new(void);
+/* Stops every child (SIGTERM, then SIGKILL) and frees the set. */
+void mcp_set_free(McpSet *m);
+
+/* Loads mcpServers from the settings chain: user, project, project-local,
+ * then $FDX_SETTINGS. Later files replace a whole entry of the same name.
+ * Returns the number of configured entries. */
+int mcp_config_load(McpSet *m, const char *project_root);
+
+/* Spawns enabled servers, initializes them and lists their tools.
+ * timeout_ms <= 0 reads $FDX_MCP_TIMEOUT_MS (default 5 s).
+ * Returns the total number of discovered tools; individual server failures
+ * are logged and skipped. */
+int mcp_discover(McpSet *m, int timeout_ms);
+
+int  mcp_tool_count(const McpSet *m);
+/* [{name, server, tool, description, input_schema}, ...] (owned array). */
+JVal *mcp_tools_json(const McpSet *m);
+const McpTool *mcp_find_tool(const McpSet *m, const char *full_name);
+
+/* Exposed for tests: replace characters outside [A-Za-z0-9_-] with '_'. */
+void mcp_sanitize_name(const char *in, char *out, size_t n);
+
+#endif

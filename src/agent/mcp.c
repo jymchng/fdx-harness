@@ -1,0 +1,587 @@
+/* fdx - mcp.c: stdio MCP client, slice 1 (discovery only).
+ *
+ * Transport: one JSON-RPC 2.0 object per line over the child's stdin/stdout.
+ * Flow: initialize -> notifications/initialized -> paginated tools/list.
+ * Every server is bounded by a timeout, a message-size cap and a tool cap;
+ * failures are logged and never take the session down. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "mcp.h"
+#include "../log.h"
+#include "../util.h"
+#include "../ipc/json.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+#include <errno.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
+#include <unistd.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
+
+extern char **environ;
+
+/* ---- small helpers -------------------------------------------------- */
+
+static void cfg_clear(McpServerCfg *c) {
+    for (int i = 0; i < c->nargs; i++) free(c->args[i]);
+    for (int i = 0; i < c->nenv; i++) free(c->env[i]);
+    c->nargs = c->nenv = 0;
+    c->command[0] = 0;
+    c->scope[0] = 0;
+    c->disabled = 0;
+}
+
+void mcp_sanitize_name(const char *in, char *out, size_t n) {
+    size_t j = 0;
+    if (!out || n == 0) return;
+    for (size_t i = 0; in && in[i] && j + 1 < n; i++) {
+        unsigned char c = (unsigned char)in[i];
+        int ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                 (c >= '0' && c <= '9') || c == '_' || c == '-';
+        out[j++] = ok ? (char)c : '_';
+    }
+    out[j] = 0;
+}
+
+/* ---- configuration -------------------------------------------------- */
+
+static McpServerCfg *cfg_find(McpSet *m, const char *name) {
+    for (int i = 0; i < m->n; i++)
+        if (!strcmp(m->srv[i].cfg.name, name)) return &m->srv[i].cfg;
+    return NULL;
+}
+
+static void cfg_apply(McpServerCfg *c, JVal *v, const char *scope) {
+    snprintf(c->scope, sizeof c->scope, "%s", scope ? scope : "");
+
+    const char *type = j_as_str(j_obj_get(v, "type"), "stdio");
+    const char *cmd = j_as_str(j_obj_get(v, "command"), "");
+    if (strcmp(type, "stdio") != 0) {
+        log_msg(LOG_WARN, "mcp: server '%s': transport '%s' not supported yet, disabled",
+                c->name, type);
+        c->disabled = 1;
+        return;
+    }
+    if (!cmd[0]) {
+        log_msg(LOG_WARN, "mcp: server '%s': missing command, disabled", c->name);
+        c->disabled = 1;
+        return;
+    }
+    snprintf(c->command, sizeof c->command, "%s", cmd);
+
+    JVal *args = j_obj_get(v, "args");
+    if (args && args->t == J_ARR) {
+        for (size_t i = 0; i < j_arr_len(args) && c->nargs < FDX_MCP_MAX_ARGS; i++) {
+            JVal *a = j_arr_get(args, i);
+            if (a && a->t == J_STR) c->args[c->nargs++] = xstrdup(a->str);
+        }
+    }
+    JVal *env = j_obj_get(v, "env");
+    if (env && env->t == J_OBJ) {
+        for (size_t i = 0; i < env->n && c->nenv < FDX_MCP_MAX_ARGS; i++) {
+            const char *k = env->keys[i];
+            const char *val = j_as_str(env->items[i], "");
+            if (!k || !k[0]) continue;
+            c->env[c->nenv++] = xstrdupf("%s=%s", k, val);
+        }
+    }
+    c->disabled = j_as_bool(j_obj_get(v, "disabled"), 0) ||
+                  !j_as_bool(j_obj_get(v, "enabled"), 1);
+}
+
+static void config_load_file(McpSet *m, const char *path, const char *scope) {
+    if (!path || !*path) return;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    Sb b; sb_init(&b);
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) sb_addn(&b, buf, n);
+    fclose(f);
+    size_t blen = b.len;
+    JVal *root = blen ? j_parse(b.s, blen) : NULL;
+    sb_free(&b);
+    if (!root) {
+        if (blen) log_msg(LOG_WARN, "mcp: invalid JSON in %s", path);
+        return;
+    }
+    JVal *servers = j_obj_get(root, "mcpServers");
+    if (servers && servers->t == J_OBJ) {
+        for (size_t i = 0; i < servers->n; i++) {
+            const char *name = servers->keys[i];
+            JVal *v = servers->items[i];
+            if (!name || !name[0] || !v || v->t != J_OBJ) continue;
+            McpServerCfg *c = cfg_find(m, name);
+            if (!c) {
+                if (m->n >= FDX_MCP_MAX_SERVERS) {
+                    log_msg(LOG_WARN, "mcp: server limit %d reached, ignoring '%s'",
+                            FDX_MCP_MAX_SERVERS, name);
+                    continue;
+                }
+                c = &m->srv[m->n++].cfg;
+                memset(c, 0, sizeof *c);
+                snprintf(c->name, sizeof c->name, "%s", name);
+            }
+            cfg_clear(c);           /* whole entry wins: later scope replaces */
+            cfg_apply(c, v, scope);
+        }
+    }
+    j_free(root);
+}
+
+int mcp_config_load(McpSet *m, const char *project_root) {
+    if (!m) return 0;
+    char user[1024] = "", proj[1024] = "", local[1024] = "";
+    char *home = fs_home_dir();
+    snprintf(user, sizeof user, "%s/.config/fdx/settings.json", home);
+    free(home);
+    if (project_root && project_root[0]) {
+        snprintf(proj, sizeof proj, "%s/.fdx/settings.json", project_root);
+        snprintf(local, sizeof local, "%s/.fdx/settings.local.json", project_root);
+    }
+    const char *explicit = getenv("FDX_SETTINGS");
+    config_load_file(m, user, "user");
+    config_load_file(m, proj, "project");
+    config_load_file(m, local, "local");
+    config_load_file(m, explicit, "local");
+    return m->n;
+}
+
+/* ---- process + transport -------------------------------------------- */
+
+static char **build_argv(McpServerCfg *cfg) {
+    char **argv = xcalloc((size_t)cfg->nargs + 2, sizeof *argv);
+    argv[0] = cfg->command;
+    for (int i = 0; i < cfg->nargs; i++) argv[i + 1] = cfg->args[i];
+    argv[cfg->nargs + 1] = NULL;
+    return argv;
+}
+
+/* environment = inherited environ, with the configured keys replaced */
+static char **build_envp(const McpServerCfg *cfg) {
+    size_t base = 0;
+    while (environ[base]) base++;
+    char **envp = xcalloc(base + (size_t)cfg->nenv + 1, sizeof *envp);
+    size_t n = 0;
+    for (size_t i = 0; i < base; i++) {
+        int overridden = 0;
+        for (int k = 0; k < cfg->nenv; k++) {
+            const char *e = cfg->env[k];
+            const char *eq = strchr(e, '=');
+            size_t kl = eq ? (size_t)(eq - e) : strlen(e);
+            if (!strncmp(environ[i], e, kl) && environ[i][kl] == '=') {
+                overridden = 1;
+                break;
+            }
+        }
+        if (!overridden) envp[n++] = environ[i];
+    }
+    for (int k = 0; k < cfg->nenv; k++) envp[n++] = cfg->env[k];
+    envp[n] = NULL;
+    return envp;
+}
+
+static int mcp_server_start(McpServer *s) {
+    int in[2], out[2];
+    if (pipe(in) != 0) return -1;
+    if (pipe(out) != 0) { close(in[0]); close(in[1]); return -1; }
+
+    char **argv = build_argv(&s->cfg);
+    char **envp = build_envp(&s->cfg);
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        free(argv); free(envp);
+        close(in[0]); close(in[1]); close(out[0]); close(out[1]);
+        return -1;
+    }
+    if (pid == 0) {
+        dup2(in[0], STDIN_FILENO);
+        dup2(out[1], STDOUT_FILENO);
+        /* stderr is inherited: in a session it is the session log file */
+        close(in[0]); close(in[1]);
+        close(out[0]); close(out[1]);
+        execvpe(s->cfg.command, argv, envp);
+        _exit(127);
+    }
+    free(argv);
+    free(envp);
+    close(in[0]);
+    close(out[1]);
+    s->pid = (int)pid;
+    s->in_fd = in[1];
+    s->out_fd = out[0];
+    s->alive = 1;
+    s->initialized = 0;
+    s->next_id = 0;
+    log_msg(LOG_INFO, "mcp: started '%s' (pid %d): %s", s->cfg.name, s->pid, s->cfg.command);
+    return 0;
+}
+
+static void mcp_server_stop(McpServer *s) {
+    if (s->in_fd >= 0) { close(s->in_fd); s->in_fd = -1; }
+    if (s->pid > 0) {
+        int st = 0;
+        pid_t w = waitpid((pid_t)s->pid, &st, WNOHANG);
+        if (w == 0) {
+            kill((pid_t)s->pid, SIGTERM);
+            int64_t deadline = now_ms() + 500;
+            while (now_ms() < deadline) {
+                w = waitpid((pid_t)s->pid, &st, WNOHANG);
+                if (w != 0) break;
+                msleep(10);
+            }
+            if (w == 0) {
+                kill((pid_t)s->pid, SIGKILL);
+                waitpid((pid_t)s->pid, &st, 0);
+            }
+        }
+        s->pid = -1;
+    }
+    if (s->out_fd >= 0) { close(s->out_fd); s->out_fd = -1; }
+    s->alive = 0;
+}
+
+/* write that never lets a closed server pipe kill the caller */
+static int mcp_write_all(McpServer *s, const char *buf, size_t n) {
+    sigset_t set, old, pending;
+    sigemptyset(&set);
+    sigaddset(&set, SIGPIPE);
+    pthread_sigmask(SIG_BLOCK, &set, &old);
+    size_t off = 0;
+    int rc = 0;
+    while (off < n) {
+        ssize_t w = write(s->in_fd, buf + off, n - off);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            if (errno == EPIPE) {
+                sigpending(&pending);
+                if (sigismember(&pending, SIGPIPE)) {
+                    struct timespec ts = { 0, 0 };
+                    sigtimedwait(&set, NULL, &ts);
+                }
+            }
+            rc = -1;
+            break;
+        }
+        off += (size_t)w;
+    }
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+    if (rc != 0) s->alive = 0;
+    return rc;
+}
+
+static int mcp_send(McpServer *s, JVal *msg) {
+    if (!s->alive || s->in_fd < 0) return -1;
+    char *js = j_dump(msg);
+    if (!js) return -1;
+    size_t n = strlen(js);
+    int rc = -1;
+    if (n + 1 <= FDX_MCP_MAX_MSG) {
+        Sb line; sb_init(&line);
+        sb_addn(&line, js, n);
+        sb_addch(&line, '\n');
+        rc = mcp_write_all(s, line.s, line.len);
+        sb_free(&line);
+    } else {
+        log_msg(LOG_WARN, "mcp: '%s': outgoing message too large (%zu bytes)",
+                s->cfg.name, n);
+    }
+    free(js);
+    return rc;
+}
+
+/* Next complete line from the server, waiting at most timeout_ms.
+ * Malformed/oversized lines are the caller's problem; this only frames. */
+static int mcp_next_line(McpServer *s, char **line, int timeout_ms) {
+    if (!s->alive) return -1;
+    int64_t deadline = now_ms() + timeout_ms;
+    for (;;) {
+        char *nl = s->rbuf.s ? strchr(s->rbuf.s, '\n') : NULL;
+        if (nl) {
+            size_t n = (size_t)(nl - s->rbuf.s);
+            if (n && s->rbuf.s[n - 1] == '\r') n--;
+            *line = xstrndup(s->rbuf.s, n);
+            size_t rest = s->rbuf.len - (size_t)(nl - s->rbuf.s) - 1;
+            memmove(s->rbuf.s, nl + 1, rest);
+            s->rbuf.len = rest;
+            s->rbuf.s[rest] = 0;
+            return 0;
+        }
+        if (s->rbuf.len > FDX_MCP_MAX_MSG) {
+            log_msg(LOG_WARN, "mcp: '%s': message exceeds %d bytes",
+                    s->cfg.name, FDX_MCP_MAX_MSG);
+            s->alive = 0;
+            return -1;
+        }
+        int64_t left = deadline - now_ms();
+        if (left <= 0) return -1;
+        struct pollfd p = { .fd = s->out_fd, .events = POLLIN, .revents = 0 };
+        int pr = poll(&p, 1, (int)left);
+        if (pr < 0) { if (errno == EINTR) continue; return -1; }
+        if (pr == 0) return -1;
+        char buf[4096];
+        ssize_t rn = read(s->out_fd, buf, sizeof buf);
+        if (rn < 0) { if (errno == EINTR) continue; s->alive = 0; return -1; }
+        if (rn == 0) { s->alive = 0; return -1; }
+        sb_addn(&s->rbuf, buf, (size_t)rn);
+    }
+}
+
+static void mcp_reply_error(McpServer *s, JVal *id, int code, const char *msg) {
+    JVal *o = j_obj();
+    j_obj_set(o, "jsonrpc", j_str("2.0"));
+    char *idj = j_dump(id);
+    JVal *idc = idj ? j_parse(idj, strlen(idj)) : j_null();
+    free(idj);
+    j_obj_set(o, "id", idc ? idc : j_null());
+    JVal *err = j_obj();
+    j_obj_set(err, "code", j_num(code));
+    j_obj_set(err, "message", j_str(msg));
+    j_obj_set(o, "error", err);
+    mcp_send(s, o);
+    j_free(o);
+}
+
+/* One synchronous JSON-RPC request. Takes ownership of params (may be NULL);
+ * returns an owned result on success. Notifications from the server are
+ * skipped, malformed lines are logged and skipped, and the whole request is
+ * bounded by timeout_ms. */
+static int mcp_request(McpServer *s, const char *method, JVal *params,
+                       int timeout_ms, JVal **result) {
+    if (result) *result = NULL;
+    long id = ++s->next_id;
+    JVal *req = j_obj();
+    j_obj_set(req, "jsonrpc", j_str("2.0"));
+    j_obj_set(req, "id", j_num((double)id));
+    j_obj_set(req, "method", j_str(method));
+    if (params) j_obj_set(req, "params", params);
+    int rc = mcp_send(s, req);
+    j_free(req);
+    if (rc != 0) return -1;
+
+    int64_t deadline = now_ms() + timeout_ms;
+    int bad = 0;
+    for (;;) {
+        int64_t left = deadline - now_ms();
+        if (left <= 0) return -1;
+        char *line = NULL;
+        if (mcp_next_line(s, &line, (int)left) != 0) return -1;
+        JVal *v = j_parse(line, strlen(line));
+        free(line);
+        if (!v) {
+            if (++bad <= 8)
+                log_msg(LOG_WARN, "mcp: '%s': skipping malformed JSON line", s->cfg.name);
+            continue;
+        }
+        JVal *idv = j_obj_get(v, "id");
+        const char *rm = j_as_str(j_obj_get(v, "method"), "");
+        if (!idv) {                       /* notification */
+            if (rm[0]) log_msg(LOG_DEBUG, "mcp: '%s': notification %s", s->cfg.name, rm);
+            j_free(v);
+            continue;
+        }
+        long rid = j_as_long(idv, -1);
+        if (rid != id) {                  /* server-initiated request */
+            if (rm[0]) mcp_reply_error(s, idv, -32601, "method not supported by fdx");
+            j_free(v);
+            continue;
+        }
+        JVal *err = j_obj_get(v, "error");
+        if (err) {
+            log_msg(LOG_WARN, "mcp: '%s': %s failed: %s (code %ld)", s->cfg.name, method,
+                    j_as_str(j_obj_get(err, "message"), "error"),
+                    j_as_long(j_obj_get(err, "code"), 0));
+            j_free(v);
+            return -1;
+        }
+        if (result) *result = j_obj_take(v, "result");
+        j_free(v);
+        return 0;
+    }
+}
+
+/* ---- discovery ------------------------------------------------------ */
+
+static int mcp_initialize(McpServer *s, int timeout_ms) {
+    JVal *params = j_obj();
+    j_obj_set(params, "protocolVersion", j_str("2025-06-18"));
+    j_obj_set(params, "capabilities", j_obj());
+    JVal *ci = j_obj();
+    j_obj_set(ci, "name", j_str("fdx"));
+    j_obj_set(ci, "version", j_str("2.0"));
+    j_obj_set(params, "clientInfo", ci);
+
+    JVal *res = NULL;
+    if (mcp_request(s, "initialize", params, timeout_ms, &res) != 0) {
+        log_msg(LOG_WARN, "mcp: '%s': initialize failed", s->cfg.name);
+        return -1;
+    }
+    const char *pv = j_as_str(j_obj_get(res, "protocolVersion"), "");
+    const char *name = j_as_str(j_obj_get(j_obj_get(res, "serverInfo"), "name"), "");
+    log_msg(LOG_INFO, "mcp: '%s': connected to %s (protocol %s)",
+            s->cfg.name, name[0] ? name : "?", pv[0] ? pv : "?");
+    j_free(res);
+
+    JVal *note = j_obj();
+    j_obj_set(note, "jsonrpc", j_str("2.0"));
+    j_obj_set(note, "method", j_str("notifications/initialized"));
+    int rc = mcp_send(s, note);
+    j_free(note);
+    if (rc != 0) return -1;
+    s->initialized = 1;
+    return 0;
+}
+
+static int mcp_add_tool(McpSet *m, McpServer *s, JVal *t) {
+    const char *name = j_as_str(j_obj_get(t, "name"), "");
+    if (!name[0] || s->ntools >= FDX_MCP_MAX_TOOLS_PER_SERVER) return 0;
+    if (m->ntool >= FDX_MCP_MAX_TOOLS) {
+        log_msg(LOG_WARN, "mcp: tool limit %d reached", FDX_MCP_MAX_TOOLS);
+        return 0;
+    }
+    char srv[64], tool[128], full[256];
+    mcp_sanitize_name(s->cfg.name, srv, sizeof srv);
+    mcp_sanitize_name(name, tool, sizeof tool);
+    snprintf(full, sizeof full, "mcp__%s__%s", srv, tool);
+    if (strlen(full) > FDX_MCP_MAX_NAME) {
+        log_msg(LOG_WARN, "mcp: '%s': tool name too long, skipped: %s", s->cfg.name, full);
+        return 0;
+    }
+    if (mcp_find_tool(m, full)) {
+        log_msg(LOG_WARN, "mcp: duplicate tool name, skipped: %s", full);
+        return 0;
+    }
+
+    McpTool *mt = &s->tools[s->ntools++];
+    memset(mt, 0, sizeof *mt);
+    snprintf(mt->server, sizeof mt->server, "%s", srv);
+    snprintf(mt->remote, sizeof mt->remote, "%s", name);
+    snprintf(mt->full, sizeof mt->full, "%s", full);
+    mt->description = xstrdup(j_as_str(j_obj_get(t, "description"), ""));
+    JVal *schema = j_obj_get(t, "inputSchema");
+    if (schema) mt->schema_json = j_dump(schema);
+    m->ntool++;
+    return 1;
+}
+
+static int mcp_fetch_tools(McpSet *m, McpServer *s, int timeout_ms) {
+    char cursor[512] = "";
+    int added = 0;
+    for (int page = 0; page < FDX_MCP_MAX_PAGES; page++) {
+        JVal *params = j_obj();
+        if (cursor[0]) j_obj_set(params, "cursor", j_str(cursor));
+        JVal *res = NULL;
+        if (mcp_request(s, "tools/list", params, timeout_ms, &res) != 0) {
+            log_msg(LOG_WARN, "mcp: '%s': tools/list failed", s->cfg.name);
+            return added;
+        }
+        JVal *tools = j_obj_get(res, "tools");
+        if (tools && tools->t == J_ARR)
+            for (size_t i = 0; i < j_arr_len(tools); i++)
+                added += mcp_add_tool(m, s, j_arr_get(tools, i));
+        snprintf(cursor, sizeof cursor, "%s",
+                 j_as_str(j_obj_get(res, "nextCursor"), ""));
+        j_free(res);
+        if (!cursor[0]) break;
+    }
+    return added;
+}
+
+int mcp_discover(McpSet *m, int timeout_ms) {
+    if (!m) return 0;
+    if (timeout_ms <= 0) {
+        const char *env = getenv("FDX_MCP_TIMEOUT_MS");
+        timeout_ms = env && *env ? atoi(env) : FDX_MCP_DEFAULT_TIMEOUT_MS;
+    }
+    if (timeout_ms < 100) timeout_ms = 100;
+
+    for (int i = 0; i < m->n; i++) {
+        McpServer *s = &m->srv[i];
+        if (s->cfg.disabled) {
+            log_msg(LOG_INFO, "mcp: '%s' disabled, skipped", s->cfg.name);
+            continue;
+        }
+        if (s->alive) continue;
+        if (mcp_server_start(s) != 0) {
+            log_msg(LOG_WARN, "mcp: '%s': could not start %s", s->cfg.name, s->cfg.command);
+            continue;
+        }
+        if (mcp_initialize(s, timeout_ms) != 0) {
+            mcp_server_stop(s);
+            continue;
+        }
+        int n = mcp_fetch_tools(m, s, timeout_ms);
+        log_msg(LOG_INFO, "mcp: '%s': %d tool(s)", s->cfg.name, n);
+    }
+    return m->ntool;
+}
+
+/* ---- queries -------------------------------------------------------- */
+
+int mcp_tool_count(const McpSet *m) { return m ? m->ntool : 0; }
+
+const McpTool *mcp_find_tool(const McpSet *m, const char *full_name) {
+    if (!m || !full_name) return NULL;
+    for (int i = 0; i < m->n; i++)
+        for (int k = 0; k < m->srv[i].ntools; k++)
+            if (!strcmp(m->srv[i].tools[k].full, full_name))
+                return &m->srv[i].tools[k];
+    return NULL;
+}
+
+JVal *mcp_tools_json(const McpSet *m) {
+    JVal *arr = j_arr();
+    if (!m) return arr;
+    for (int i = 0; i < m->n; i++) {
+        for (int k = 0; k < m->srv[i].ntools; k++) {
+            const McpTool *t = &m->srv[i].tools[k];
+            JVal *o = j_obj();
+            j_obj_set(o, "name", j_str(t->full));
+            j_obj_set(o, "server", j_str(t->server));
+            j_obj_set(o, "tool", j_str(t->remote));
+            j_obj_set(o, "description", j_str(t->description ? t->description : ""));
+            if (t->schema_json) {
+                JVal *sc = j_parse(t->schema_json, strlen(t->schema_json));
+                if (sc) j_obj_set(o, "input_schema", sc);
+            }
+            j_arr_add(arr, o);
+        }
+    }
+    return arr;
+}
+
+/* ---- lifecycle ------------------------------------------------------ */
+
+McpSet *mcp_set_new(void) {
+    McpSet *m = xcalloc(1, sizeof *m);
+    for (int i = 0; i < FDX_MCP_MAX_SERVERS; i++) {
+        m->srv[i].pid = -1;
+        m->srv[i].in_fd = -1;
+        m->srv[i].out_fd = -1;
+    }
+    return m;
+}
+
+void mcp_set_free(McpSet *m) {
+    if (!m) return;
+    for (int i = 0; i < m->n; i++) {
+        McpServer *s = &m->srv[i];
+        mcp_server_stop(s);
+        cfg_clear(&s->cfg);
+        for (int k = 0; k < s->ntools; k++) {
+            free(s->tools[k].description);
+            free(s->tools[k].schema_json);
+        }
+        s->ntools = 0;
+        sb_free(&s->rbuf);
+    }
+    free(m);
+}

@@ -712,7 +712,13 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             "diagnostics.collect", NULL
         };
         for (int i = 0; tools[i]; i++) j_arr_add(arr, j_str(tools[i]));
+        /* discovered MCP tools: names in the flat list (callers keep working),
+         * full schema/description in the parallel detail array */
+        JVal *mcp = mcp_tools_json(s->mcp);
+        for (size_t i = 0; i < j_arr_len(mcp); i++)
+            j_arr_add(arr, j_str(j_as_str(j_obj_get(j_arr_get(mcp, i), "name"), "")));
         j_obj_set(resp, "tools", arr);
+        j_obj_set(resp, "mcp_tools", mcp);
 
     } else if (!strcmp(method, "tool.get_invocations")) {
         long limit = j_as_long(j_obj_get(pl, "limit"), 50);

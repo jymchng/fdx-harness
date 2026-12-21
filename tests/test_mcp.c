@@ -1,0 +1,256 @@
+/* fdx - tests/test_mcp.c: stdio MCP discovery (slice 1).
+ *
+ * Uses tests/fixtures/mcp_test_server.py, so run from the repository root:
+ *   make tests/test_mcp && ./tests/test_mcp
+ */
+#include "../src/agent/mcp.h"
+#include "../src/log.h"
+#include "../src/util.h"
+#include "../src/ipc/json.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+static int fails = 0;
+#define CHECK(cond) do { \
+    if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } \
+} while (0)
+
+static char ROOT[256];
+static char HOME_DIR[320];
+static char PROJ[320];
+static char USER_SETTINGS[384];
+static char PROJ_SETTINGS[384];
+static char LOCAL_SETTINGS[384];
+static char FLAG_SETTINGS[384];
+
+static void write_text(const char *path, const char *text) {
+    FILE *f = fopen(path, "w");
+    if (!f) { fprintf(stderr, "cannot write %s\n", path); fails++; return; }
+    fputs(text, f);
+    fclose(f);
+}
+
+static void reset_dirs(void) {
+    snprintf(ROOT, sizeof ROOT, "/tmp/fdx_test_mcp");
+    char cmd[600];
+    snprintf(cmd, sizeof cmd, "rm -rf %s", ROOT);
+    if (system(cmd) != 0) { /* best effort */ }
+    snprintf(HOME_DIR, sizeof HOME_DIR, "%s/home", ROOT);
+    snprintf(PROJ, sizeof PROJ, "%s/proj", ROOT);
+    char p[600];
+    snprintf(p, sizeof p, "%s/.config/fdx", HOME_DIR);
+    fs_mkdir_p(p);
+    snprintf(p, sizeof p, "%s/.fdx", PROJ);
+    fs_mkdir_p(p);
+    snprintf(USER_SETTINGS, sizeof USER_SETTINGS, "%s/.config/fdx/settings.json", HOME_DIR);
+    snprintf(PROJ_SETTINGS, sizeof PROJ_SETTINGS, "%s/.fdx/settings.json", PROJ);
+    snprintf(LOCAL_SETTINGS, sizeof LOCAL_SETTINGS, "%s/.fdx/settings.local.json", PROJ);
+    snprintf(FLAG_SETTINGS, sizeof FLAG_SETTINGS, "%s/flag-settings.json", ROOT);
+    setenv("HOME", HOME_DIR, 1);
+    unsetenv("FDX_SETTINGS");
+    unsetenv("FDX_MCP_TIMEOUT_MS");
+}
+
+static McpServerCfg *find_cfg(McpSet *m, const char *name) {
+    for (int i = 0; i < m->n; i++)
+        if (!strcmp(m->srv[i].cfg.name, name)) return &m->srv[i].cfg;
+    return NULL;
+}
+
+/* ---- tests ---------------------------------------------------------- */
+
+static void test_config_precedence(void) {
+    reset_dirs();
+    write_text(USER_SETTINGS,
+        "{\"mcpServers\":{"
+        "\"alpha\":{\"command\":\"user-cmd\",\"args\":[\"u\"]},"
+        "\"beta\":{\"command\":\"beta-user\"},"
+        "\"remote\":{\"type\":\"http\",\"url\":\"http://example.invalid\"}}}");
+    write_text(PROJ_SETTINGS,
+        "{\"mcpServers\":{\"alpha\":{\"command\":\"proj-cmd\",\"args\":[\"p\",\"q\"]}}}");
+    write_text(LOCAL_SETTINGS,
+        "{\"mcpServers\":{\"beta\":{\"command\":\"beta-local\",\"disabled\":true}}}");
+    write_text(FLAG_SETTINGS,
+        "{\"mcpServers\":{\"gamma\":{\"command\":\"flag-cmd\",\"env\":{\"K\":\"V\"}}}}");
+    setenv("FDX_SETTINGS", FLAG_SETTINGS, 1);
+
+    McpSet *m = mcp_set_new();
+    CHECK(mcp_config_load(m, PROJ) == 4);
+    McpServerCfg *alpha = find_cfg(m, "alpha");
+    CHECK(alpha != NULL);
+    if (alpha) {
+        CHECK(strcmp(alpha->command, "proj-cmd") == 0);  /* project beats user */
+        CHECK(alpha->nargs == 2);
+        CHECK(alpha->args[0] && !strcmp(alpha->args[0], "p"));
+        CHECK(alpha->args[1] && !strcmp(alpha->args[1], "q"));
+        CHECK(strcmp(alpha->scope, "project") == 0);
+        CHECK(alpha->disabled == 0);
+    }
+    McpServerCfg *beta = find_cfg(m, "beta");
+    CHECK(beta != NULL);
+    if (beta) {
+        CHECK(strcmp(beta->command, "beta-local") == 0); /* local beats user */
+        CHECK(beta->disabled == 1);
+    }
+    McpServerCfg *remote = find_cfg(m, "remote");
+    CHECK(remote != NULL);
+    if (remote) CHECK(remote->disabled == 1);            /* unsupported transport */
+    McpServerCfg *gamma = find_cfg(m, "gamma");
+    CHECK(gamma != NULL);
+    if (gamma) {
+        CHECK(gamma->nenv == 1);
+        CHECK(gamma->env[0] && !strcmp(gamma->env[0], "K=V"));
+        CHECK(strcmp(gamma->scope, "local") == 0);
+    }
+    mcp_set_free(m);
+}
+
+static void test_discovery(void) {
+    reset_dirs();
+    write_text(PROJ_SETTINGS,
+        "{\"mcpServers\":{\"test.srv\":{\"command\":\"python3\","
+        "\"args\":[\"tests/fixtures/mcp_test_server.py\",\"--tools\",\"5\","
+        "\"--page\",\"2\",\"--tool-name\",\"do.thing\"],"
+        "\"env\":{\"FDX_MCP_TEST_ENV\":\"hello\"}}}}");
+    McpSet *m = mcp_set_new();
+    CHECK(mcp_config_load(m, PROJ) == 1);
+    CHECK(mcp_discover(m, 3000) == 5);
+    CHECK(mcp_tool_count(m) == 5);
+    CHECK(mcp_find_tool(m, "mcp__test_srv__do_thing_0") != NULL);
+    CHECK(mcp_find_tool(m, "mcp__test_srv__do_thing_4") != NULL);
+    CHECK(mcp_find_tool(m, "mcp__test_srv__nope") == NULL);
+
+    JVal *tj = mcp_tools_json(m);
+    CHECK(j_arr_len(tj) == 5);
+    JVal *first = j_arr_get(tj, 0);
+    CHECK(first != NULL);
+    if (first) {
+        CHECK(strcmp(j_as_str(j_obj_get(first, "server"), ""), "test_srv") == 0);
+        CHECK(strcmp(j_as_str(j_obj_get(first, "tool"), ""), "do.thing_0") == 0);
+        const char *desc = j_as_str(j_obj_get(first, "description"), "");
+        CHECK(strstr(desc, "test tool 0") != NULL);
+        CHECK(strstr(desc, "env=hello") != NULL);     /* env reached the child */
+        JVal *schema = j_obj_get(first, "input_schema");
+        CHECK(schema != NULL && schema->t == J_OBJ);
+    }
+    j_free(tj);
+    mcp_set_free(m);
+}
+
+static void test_malformed(void) {
+    reset_dirs();
+    write_text(PROJ_SETTINGS,
+        "{\"mcpServers\":{\"mal\":{\"command\":\"python3\","
+        "\"args\":[\"tests/fixtures/mcp_test_server.py\",\"--malformed\","
+        "\"--tools\",\"2\"]}}}");
+    McpSet *m = mcp_set_new();
+    CHECK(mcp_config_load(m, PROJ) == 1);
+    CHECK(mcp_discover(m, 3000) == 2);
+    CHECK(mcp_find_tool(m, "mcp__mal__tool_0") != NULL);
+    mcp_set_free(m);
+}
+
+static void test_crash(void) {
+    reset_dirs();
+    write_text(PROJ_SETTINGS,
+        "{\"mcpServers\":{\"crash\":{\"command\":\"python3\","
+        "\"args\":[\"tests/fixtures/mcp_test_server.py\",\"--crash\"]}}}");
+    McpSet *m = mcp_set_new();
+    CHECK(mcp_config_load(m, PROJ) == 1);
+    int64_t t0 = now_ms();
+    CHECK(mcp_discover(m, 2000) == 0);
+    CHECK(mcp_tool_count(m) == 0);
+    CHECK(now_ms() - t0 < 3000);          /* fails fast, no hang */
+    mcp_set_free(m);
+    int st = 0;
+    CHECK(waitpid(-1, &st, WNOHANG) == -1); /* no zombie left behind */
+}
+
+static void test_disabled(void) {
+    reset_dirs();
+    char marker_off[320], marker_on[320];
+    snprintf(marker_off, sizeof marker_off, "%s/off-started", ROOT);
+    snprintf(marker_on, sizeof marker_on, "%s/on-started", ROOT);
+    char settings[1600];
+    snprintf(settings, sizeof settings,
+        "{\"mcpServers\":{"
+        "\"off\":{\"command\":\"python3\",\"disabled\":true,"
+        "\"args\":[\"tests/fixtures/mcp_test_server.py\",\"--touch\",\"%s\"]},"
+        "\"on\":{\"command\":\"python3\","
+        "\"args\":[\"tests/fixtures/mcp_test_server.py\",\"--touch\",\"%s\","
+        "\"--tools\",\"1\"]}}}", marker_off, marker_on);
+    write_text(PROJ_SETTINGS, settings);
+    McpSet *m = mcp_set_new();
+    CHECK(mcp_config_load(m, PROJ) == 2);
+    CHECK(mcp_discover(m, 3000) == 1);
+    CHECK(access(marker_off, F_OK) != 0);  /* disabled server never spawned */
+    CHECK(access(marker_on, F_OK) == 0);    /* enabled one did */
+    mcp_set_free(m);
+}
+
+static void test_timeout(void) {
+    reset_dirs();
+    write_text(PROJ_SETTINGS,
+        "{\"mcpServers\":{\"slow\":{\"command\":\"python3\","
+        "\"args\":[\"tests/fixtures/mcp_test_server.py\",\"--slow\"]}}}");
+    setenv("FDX_MCP_TIMEOUT_MS", "200", 1);
+    McpSet *m = mcp_set_new();
+    CHECK(mcp_config_load(m, PROJ) == 1);
+    int64_t t0 = now_ms();
+    CHECK(mcp_discover(m, 0) == 0);
+    CHECK(mcp_tool_count(m) == 0);
+    CHECK(now_ms() - t0 < 5000);
+    mcp_set_free(m);
+    unsetenv("FDX_MCP_TIMEOUT_MS");
+}
+
+static void test_long_name(void) {
+    reset_dirs();
+    char base[121];
+    memset(base, 'x', sizeof base - 1);
+    base[sizeof base - 1] = 0;
+    char settings[1024];
+    snprintf(settings, sizeof settings,
+        "{\"mcpServers\":{\"long\":{\"command\":\"python3\","
+        "\"args\":[\"tests/fixtures/mcp_test_server.py\",\"--tools\",\"1\","
+        "\"--tool-name\",\"%s\"]}}}", base);
+    write_text(PROJ_SETTINGS, settings);
+    McpSet *m = mcp_set_new();
+    CHECK(mcp_config_load(m, PROJ) == 1);
+    CHECK(mcp_discover(m, 3000) == 0);     /* mcp__long__... > 128 chars */
+    mcp_set_free(m);
+}
+
+static void test_empty(void) {
+    reset_dirs();
+    McpSet *m = mcp_set_new();
+    CHECK(mcp_config_load(m, PROJ) == 0);
+    CHECK(mcp_tool_count(m) == 0);
+    JVal *arr = mcp_tools_json(m);
+    CHECK(j_arr_len(arr) == 0);
+    j_free(arr);
+    mcp_set_free(m);
+
+    char out[64];
+    mcp_sanitize_name("a.b c/d", out, sizeof out);
+    CHECK(strcmp(out, "a_b_c_d") == 0);
+}
+
+int main(void) {
+    log_set_level(LOG_ERROR);
+    test_config_precedence();
+    test_discovery();
+    test_malformed();
+    test_crash();
+    test_disabled();
+    test_timeout();
+    test_long_name();
+    test_empty();
+    if (fails == 0) { printf("test_mcp: OK\n"); return 0; }
+    fprintf(stderr, "test_mcp: %d failure(s)\n", fails);
+    return 1;
+}
