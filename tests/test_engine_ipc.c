@@ -15,6 +15,7 @@
 #include "../src/ipc/ipc.h"
 #include "../src/util.h"
 #include "../src/log.h"
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -83,7 +84,7 @@ static int wait_mission_state(FdxIpcClient *c, const char **states, size_t ns,
 
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
-    char binpath[600];
+    char binpath[PATH_MAX];
     if (!realpath("./fdx-session", binpath)) {
         fprintf(stderr, "FAIL: ./fdx-session not built\n");
         return 1;
