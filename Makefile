@@ -129,7 +129,7 @@ ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.
 	src/engine/procmgr.c src/engine/codeintel.c src/engine/approvals.c \
 	src/engine/comm.c src/engine/review.c src/engine/integration.c \
 	src/engine/persist.c src/engine/core.c src/engine/orchestrator.c \
-	src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
+	src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/prompt_cache.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
 	src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/ux.c \
 	src/input.c src/config.c src/events.c src/log.c src/ipc/json.c $(STORAGE_SRC)
 
