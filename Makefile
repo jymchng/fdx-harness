@@ -69,9 +69,10 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_conversation tests/test_storage \
 	tests/test_runtime_dir tests/test_registry tests/test_json \
 	tests/test_framing tests/test_ipc tests/test_sessions \
+	tests/test_spawn \
 	tests/test_recovery tests/test_security tests/test_stress \
 	tests/test_taskboard tests/test_workspace tests/test_toolreg \
-	tests/test_approvals tests/test_orchestrator \
+	tests/test_approvals tests/test_orchestrator tests/test_subagents \
 	tests/test_engine_ipc tests/test_recovery2 tests/test_ux
 
 test: $(TESTS)
@@ -108,6 +109,8 @@ tests/test_ipc: tests/test_ipc.c $(IPC) src/log.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_ipc.c $(IPC) src/log.c src/util.c $(LDLIBS)
 tests/test_sessions: tests/test_sessions.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c
 	$(CC) $(CFLAGS) -o $@ tests/test_sessions.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c $(LDLIBS)
+tests/test_spawn: tests/test_spawn.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c $(BIN) $(BIN_SESSION)
+	$(CC) $(CFLAGS) -o $@ tests/test_spawn.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c $(LDLIBS)
 tests/test_recovery: tests/test_recovery.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c
 	$(CC) $(CFLAGS) -o $@ tests/test_recovery.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c $(LDLIBS)
 tests/test_security: tests/test_security.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c
@@ -134,6 +137,8 @@ tests/test_approvals: tests/test_approvals.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_approvals.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_orchestrator: tests/test_orchestrator.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_orchestrator.c $(ENGINE_CORE) $(LDLIBS)
+tests/test_subagents: tests/test_subagents.c $(ENGINE_CORE)
+	$(CC) $(CFLAGS) -o $@ tests/test_subagents.c $(ENGINE_CORE) $(LDLIBS)
 IPC_NOJSON = src/ipc/framing.c src/ipc/socket.c src/ipc/server.c \
 	src/ipc/client.c src/ipc/protocol.c src/ipc/events.c
 tests/test_engine_ipc: tests/test_engine_ipc.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE)
@@ -165,3 +170,6 @@ clean:
 
 .PHONY: all test smoke milestone clean
 -include $(DEP)
+
+shell-check: ## PTY regression: Ctrl+L during a running ! shell must not crash
+	python3 tests/pty_shell_bg.py

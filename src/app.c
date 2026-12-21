@@ -80,6 +80,67 @@ void app_sync_sessions(App *ap) {
     pthread_mutex_unlock(&ap->smgr_mx);
 }
 
+/* ---- Agents Hub details pane ---- */
+
+static TuiSession *hub_selected(App *ap) {
+    if (ap->nsess == 0) return NULL;
+    if (ap->hub_sel < 0) ap->hub_sel = 0;
+    if (ap->hub_sel >= (int)ap->nsess) ap->hub_sel = (int)ap->nsess - 1;
+    return ap->sess[ap->hub_sel];
+}
+
+/* refresh the agent.list mirror for the selected session (details pane) */
+static void hub_fetch_agents(App *ap) {
+    j_free(ap->hub_agents);
+    ap->hub_agents = NULL;
+    ap->hub_agents_id[0] = 0;
+    ap->hub_agents_at = now_ms();
+    if (!ap->hub_details) return;
+    TuiSession *t = hub_selected(ap);
+    if (!t) return;
+    char sock[700];
+    pthread_mutex_lock(&ap->smgr_mx);
+    session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    ap->hub_agents = tui_hub_agents(t, sock);
+    snprintf(ap->hub_agents_id, sizeof ap->hub_agents_id, "%s", t->id);
+}
+
+/* Enter in the spawn bar: agent.create on the selected session, then
+ * refresh the details mirror. Failures keep the typed prompt. */
+static void hub_spawn_submit(App *ap) {
+    TuiSession *t = app_session_by_id(ap, ap->hub_spawn_id);
+    ap->hub_note[0] = 0;
+    ap->hub_note_err = 0;
+    if (!t) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "session is gone");
+        ap->hub_note_err = 1;
+        ap->hub_spawn_active = 0;
+        return;
+    }
+    if (ap->hub_spawn_ed.buf.len == 0) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "type a prompt first");
+        ap->hub_note_err = 1;
+        return;
+    }
+    char sock[700], name[64], err[256];
+    pthread_mutex_lock(&ap->smgr_mx);
+    session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    if (tui_hub_spawn(t, sock, "coder", ap->hub_spawn_ed.buf.s,
+                      name, sizeof name, err, sizeof err) == 0) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "spawned %s", name);
+        ed_clear(&ap->hub_spawn_ed);
+        ap->hub_spawn_active = 0;
+        hub_fetch_agents(ap);
+    } else {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "%s",
+                 err[0] ? err : "agent.create failed");
+        ap->hub_note_err = 1;
+    }
+    ap->dirty = 1;
+}
+
 /* attach helper: connect a session and open its conversation */
 static int attach_and_open(App *ap, TuiSession *t) {
     char sock[700], err[256];
@@ -341,7 +402,8 @@ static void *shell_thread_main(void *arg) {
     }
     sb_add(&out, "");
     sb_clear(&ap->shell_out);
-    sb_addn(&ap->shell_out, out.s, out.len - 1);
+    /* strip the trailing newline; an empty capture must not underflow */
+    if (out.len > 0) sb_addn(&ap->shell_out, out.s, out.len - 1);
     sb_free(&out);
     ap->shell_code = code;
     ap->shell_busy = 0;
@@ -365,11 +427,19 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
     if (pthread_create(&ap->shell_thread, NULL, shell_thread_main, ap) != 0) {
         shell_thread_main(ap);   /* fallback: inline */
         ap->shell_busy = 0;
+    } else {
+        ap->shell_thread_live = 1;
     }
 }
 
 static void finish_shell(App *ap) {
     if (ap->shell_busy) return;
+    /* the worker posted this event as its last action: join it before the
+     * activity update so a later shell can never reuse a live pthread_t */
+    if (ap->shell_thread_live) {
+        pthread_join(ap->shell_thread, NULL);
+        ap->shell_thread_live = 0;
+    }
     TuiSession *t = app_session_by_id(ap, ap->shell_id);
     if (!t) return;
     ActStatus st = ap->shell_code == 0 ? ACT_DONE : ACT_FAIL;
@@ -377,7 +447,9 @@ static void finish_shell(App *ap) {
     for (size_t i = t->conv.n; i > 0; i--) {
         Msg *m = t->conv.msgs[i - 1];
         if (m->type == MSG_ACTIVITY && m->act.status == ACT_RUNNING) {
-            conv_set_activity(m, m->act.summary,
+            /* NULL keeps the existing summary: passing m->act.summary here
+             * would be a use-after-free (conv_set_activity frees it first) */
+            conv_set_activity(m, NULL,
                               ap->shell_out.len ? ap->shell_out.s : "(no output)", st);
             break;
         }
@@ -909,7 +981,12 @@ static void dispatch_conversation(App *ap, Key *k) {
         case K_PGDN: ap->cur->conv.scroll_off -= rows + 20; if (ap->cur->conv.scroll_off < 0) ap->cur->conv.scroll_off = 0; return;
         case K_HOME: ap->cur->conv.scroll_off = 1000000; return;
         case K_END: ap->cur->conv.scroll_off = 0; return;
-        case CTRL_KEY('g'): app_sync_sessions(ap); ap->state = ST_AGENTS_HUB; ap->hub_sel = 0; return;
+        case CTRL_KEY('g'):
+            app_sync_sessions(ap);
+            ap->state = ST_AGENTS_HUB;
+            ap->hub_sel = 0;
+            if (ap->hub_details) hub_fetch_agents(ap);
+            return;
         case CTRL_KEY('o'):
             ap->state = ST_TRANSCRIPT;
             ap->transcript_off = 0;
@@ -1138,7 +1215,8 @@ static void finish_session_create(App *ap) {
 static void dispatch(App *ap, Key *k) {
     /* Shift+Tab cycles the permission mode everywhere except in the
      * approval dialog (Tab amends) and the hub rename prompt (text input) */
-    if (k->code == K_BTAB && ap->state != ST_APPROVAL && !ap->rename_active) {
+    if (k->code == K_BTAB && ap->state != ST_APPROVAL &&
+        !ap->rename_active && !ap->hub_spawn_active) {
         ap->mode = ux_mode_next(ap->mode);
         ap->dirty = 1;
         return;
@@ -1149,10 +1227,12 @@ static void dispatch(App *ap, Key *k) {
         if (ap->state == ST_TRANSCRIPT) {
             ap->transcript_off += 3 * dir;
             if (ap->transcript_off < 0) ap->transcript_off = 0;
-        } else if (ap->state == ST_AGENTS_HUB && !ap->rename_active) {
+        } else if (ap->state == ST_AGENTS_HUB && !ap->rename_active &&
+                   !ap->hub_spawn_active) {
             ap->hub_sel -= dir;
             if (ap->hub_sel < 0) ap->hub_sel = 0;
             if (ap->hub_sel >= (int)ap->nsess) ap->hub_sel = ap->nsess ? (int)ap->nsess - 1 : 0;
+            if (ap->hub_details) hub_fetch_agents(ap);
         } else if (ap->state == ST_CONVERSATION) {
             if (ap->popup.kind != POPUP_NONE) {
                 ap->popup.sel -= dir;
@@ -1170,6 +1250,31 @@ static void dispatch(App *ap, Key *k) {
         case ST_CONVERSATION: dispatch_conversation(ap, k); break;
         case ST_AGENTS_HUB: {
             size_t n = ap->nsess;
+            if (ap->hub_spawn_active) {       /* A prompt owns the keys */
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(&ap->hub_spawn_ed, k->cp); break;
+                    case K_BSP: ed_backspace(&ap->hub_spawn_ed); break;
+                    case K_DEL: ed_delete(&ap->hub_spawn_ed); break;
+                    case K_LEFT: ed_left(&ap->hub_spawn_ed); break;
+                    case K_RIGHT: ed_right(&ap->hub_spawn_ed); break;
+                    case K_HOME: ed_home(&ap->hub_spawn_ed); break;
+                    case K_END: ed_end(&ap->hub_spawn_ed); break;
+                    case CTRL_KEY('a'): ed_home(&ap->hub_spawn_ed); break;
+                    case CTRL_KEY('e'): ed_end(&ap->hub_spawn_ed); break;
+                    case CTRL_KEY('u'): ed_kill_home(&ap->hub_spawn_ed); break;
+                    case CTRL_KEY('k'): ed_kill_end(&ap->hub_spawn_ed); break;
+                    case CTRL_KEY('w'): ed_kill_word(&ap->hub_spawn_ed); break;
+                    case CTRL_KEY('y'): ed_yank(&ap->hub_spawn_ed); break;
+                    case K_ENTER: hub_spawn_submit(ap); break;
+                    case K_ESC:
+                        ap->hub_spawn_active = 0;
+                        ap->hub_note[0] = 0;
+                        break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
             if (ap->rename_active) {          /* Ctrl+R prompt owns the keys */
                 switch (k->code) {
                     case K_CHAR: ed_insert_cp(&ap->rename_ed, k->cp); break;
@@ -1207,8 +1312,27 @@ static void dispatch(App *ap, Key *k) {
             if (ap->hub_sel >= (int)n) ap->hub_sel = (int)n - 1;
             if (ap->hub_sel < 0) ap->hub_sel = 0;
             switch (k->code) {
-                case K_UP: if (ap->hub_sel > 0) ap->hub_sel--; break;
-                case K_DOWN: if (ap->hub_sel < (int)n - 1) ap->hub_sel++; break;
+                case K_UP:
+                    if (ap->hub_sel > 0) ap->hub_sel--;
+                    if (ap->hub_details) hub_fetch_agents(ap);
+                    break;
+                case K_DOWN:
+                    if (ap->hub_sel < (int)n - 1) ap->hub_sel++;
+                    if (ap->hub_details) hub_fetch_agents(ap);
+                    break;
+                case K_TAB: {                /* details pane on/off */
+                    ap->hub_details = !ap->hub_details;
+                    ap->hub_note[0] = 0;
+                    ap->hub_note_err = 0;
+                    if (ap->hub_details) hub_fetch_agents(ap);
+                    else {
+                        j_free(ap->hub_agents);
+                        ap->hub_agents = NULL;
+                        ap->hub_agents_id[0] = 0;
+                    }
+                    ap->dirty = 1;
+                    break;
+                }
                 case K_ENTER:
                 case K_RIGHT: {          /* → is equivalent to Attach */
                     if (n > 0) {
@@ -1237,6 +1361,16 @@ static void dispatch(App *ap, Key *k) {
                     } else if (k->cp == 'n' || k->cp == 'N') {
                         ap->state = ST_NEW_AGENT;
                         ed_clear(&ap->new_ed);
+                    } else if ((k->cp == 'a' || k->cp == 'A') && ap->hub_details) {
+                        if (n > 0) {     /* spawn a subagent from the details pane */
+                            TuiSession *t = ap->sess[ap->hub_sel];
+                            ap->hub_spawn_active = 1;
+                            snprintf(ap->hub_spawn_id, sizeof ap->hub_spawn_id,
+                                     "%s", t->id);
+                            ed_clear(&ap->hub_spawn_ed);
+                            ap->hub_note[0] = 0;
+                            ap->dirty = 1;
+                        }
                     } else if (k->cp == 'd' || k->cp == 'D') {
                         if (n > 0) {
                             TuiSession *t = ap->sess[ap->hub_sel];
@@ -1249,7 +1383,18 @@ static void dispatch(App *ap, Key *k) {
                 }
                 case CTRL_KEY('c'): ap->state = ap->cur ? ST_CONVERSATION : ST_EXIT; break;
                 case CTRL_KEY('g'): ap->state = ap->cur ? ST_CONVERSATION : ST_EXIT; break;
-                case K_ESC: ap->state = ap->cur ? ST_CONVERSATION : ST_EXIT; break;
+                case K_ESC:
+                    if (ap->hub_details) {   /* close the pane first */
+                        ap->hub_details = 0;
+                        ap->hub_note[0] = 0;
+                        j_free(ap->hub_agents);
+                        ap->hub_agents = NULL;
+                        ap->hub_agents_id[0] = 0;
+                        ap->dirty = 1;
+                    } else {
+                        ap->state = ap->cur ? ST_CONVERSATION : ST_EXIT;
+                    }
+                    break;
                 default: break;
             }
             break;
@@ -1584,6 +1729,11 @@ int app_run(App *ap) {
                 pthread_mutex_unlock(&ap->smgr_mx);
                 if (fs_exists(sock)) tui_refresh_status(t, sock);
             }
+            /* the details pane mirrors live agent status: refresh it on the
+             * same cadence while it is open (throttled to avoid IPC churn) */
+            if (ap->hub_details && ap->state == ST_AGENTS_HUB &&
+                now - ap->hub_agents_at > 2000)
+                hub_fetch_agents(ap);
             ap->dirty = 1;
         }
 
@@ -1621,5 +1771,7 @@ int app_run(App *ap) {
         tui_detach(ap->sess[i]);
     j_free(ap->team);
     ap->team = NULL;
+    j_free(ap->hub_agents);
+    ap->hub_agents = NULL;
     return 0;
 }

@@ -1,7 +1,8 @@
 /* fdx - manager.c: session process orchestration (PRD 6, 12, 16, 21.4).
  *
  * Spawning (PRD 5.4): fork() + setsid() + execve() with fds closed and
- * stdout/stderr redirected to the session log — never shell backgrounding.
+ * stdio detached (the session process re-opens its own log) — never shell
+ * backgrounding.
  * Startup (PRD 21.4): the manager waits for a completed handshake, not just
  * for the socket file to appear. Health (PRD 16.1): IPC pings on a bounded
  * schedule; stale entries are only cleaned when confirmed dead (Rule 7). */
@@ -28,9 +29,40 @@ int smgr_init(SessionManager *m, const Config *cfg) {
     m->cfg = cfg;
     if (runtime_dir_init(&m->rt) != 0) {
         log_msg(LOG_ERROR, "manager: runtime directory unavailable");
-        return -1;
+        return SMGR_ERR_RUNTIME;
     }
-    return 0;
+    return SMGR_OK;
+}
+
+const char *smgr_strerror(int rc) {
+    switch (rc) {
+        case SMGR_OK:          return "ok";
+        case SMGR_ERR_GENERIC: return "session creation failed";
+        case SMGR_ERR_LIMIT:   return "session limit reached";
+        case SMGR_ERR_SPAWN:   return "could not start the session process";
+        case SMGR_ERR_TIMEOUT: return "timed out waiting for the session to start";
+        case SMGR_ERR_SOCKET:  return "session socket validation failed";
+        case SMGR_ERR_RUNTIME: return "runtime directory unavailable";
+        case SMGR_ERR_PROJECT: return "project is not a directory";
+        default:              return "unknown error";
+    }
+}
+
+/* Canonical socket layout (PRD 4.6): <runtime>/sockets/<id>.sock. Refuse
+ * anything else so callers can never be handed an unexpected path. */
+int smgr_socket_path(const SessionManager *m, const char *id, char *out, size_t n) {
+    if (!m || !out || n == 0 || !session_id_valid(id)) return SMGR_ERR_GENERIC;
+    char p[700], want[700];
+    session_socket_path(&m->rt, id, p, sizeof p);
+    int w = snprintf(want, sizeof want, "%s/%s.sock", m->rt.sockets, id);
+    size_t bl = strlen(m->rt.sockets);
+    if (w < 0 || (size_t)w >= sizeof want ||
+        strcmp(p, want) != 0 ||
+        strncmp(p, m->rt.sockets, bl) != 0 || p[bl] != '/')
+        return SMGR_ERR_SOCKET;
+    if (strlen(p) >= n) return SMGR_ERR_SOCKET;
+    snprintf(out, n, "%s", p);
+    return SMGR_OK;
 }
 
 void smgr_free(SessionManager *m) {
@@ -91,9 +123,13 @@ int smgr_session_binary(char *buf, size_t n) {
 }
 
 static int id_in_use(SessionManager *m, const char *id) {
-    char sp[700];
-    session_socket_path(&m->rt, id, sp, sizeof sp);
-    if (fs_exists(sp)) return 1;
+    char sp[700], mp[700], lp[700];
+    if (smgr_socket_path(m, id, sp, sizeof sp) != 0) return 1;
+    session_meta_path(&m->rt, id, mp, sizeof mp);
+    session_lock_path(&m->rt, id, lp, sizeof lp);
+    /* a socket, metadata or lock entry means the id is taken even when the
+     * owning process is mid-startup and not answering yet */
+    if (fs_exists(sp) || fs_exists(mp) || fs_exists(lp)) return 1;
     for (size_t i = 0; i < m->n; i++)
         if (!strcmp(m->v[i].id, id)) return 1;
     return 0;
@@ -131,11 +167,49 @@ int smgr_query_status(SessionManager *m, const char *id, char *state, size_t n) 
     return rc;
 }
 
-/* spawn + bounded handshake wait; id provided or generated */
-static int smgr_spawn(SessionManager *m, const char *id, const char *project,
-                      const char *task, char *id_out) {
+/* Remove every trace of a failed spawn (Rule 7: only our own id/path).
+ * `alive` says whether pid still needs to be killed and reaped; a pid that
+ * already exited must never be signalled again (it could be recycled). */
+static void spawn_cleanup(SessionManager *m, pid_t pid, const char *id,
+                          const char *sp, int alive) {
+    if (pid > 0 && alive) {
+        kill(pid, SIGKILL);
+        waitpid(pid, NULL, 0);
+    }
+    if (sp && *sp) sock_unlink_own(sp);
+    meta_remove(&m->rt, id);
+    char lp[700];
+    session_lock_path(&m->rt, id, lp, sizeof lp);
+    unlink(lp);
+}
+
+/* spawn + bounded handshake wait; id provided or generated.
+ * The child is fully detached: own session (setsid), stdin/stdout/stderr on
+ * /dev/null (the session process re-opens its log), every other inherited fd
+ * closed. Only async-signal-safe calls happen between fork and exec. */
+static int spawn_session(SessionManager *m, const char *id, const char *project,
+                         const char *task, char *id_out) {
+    int timeout_ms = (m->cfg && m->cfg->startup_timeout_seconds > 0
+                      ? m->cfg->startup_timeout_seconds : 10) * 1000;
+
+    /* serialize the creation section across threads AND processes; another
+     * spawn may hold the lock for up to its own handshake timeout */
     FdxManagerLock lk;
-    manager_lock_acquire(&m->rt, &lk);   /* serialize creation section */
+    memset(&lk, 0, sizeof lk);
+    int64_t lock_deadline = now_ms() + timeout_ms + 2000;
+    while (manager_lock_acquire(&m->rt, &lk) != 0) {
+        if (now_ms() >= lock_deadline) {
+            log_msg(LOG_ERROR, "spawn: manager lock busy (another creation is stuck)");
+            return SMGR_ERR_SPAWN;
+        }
+        msleep(50);
+    }
+
+    char sp[700];
+    if (smgr_socket_path(m, id, sp, sizeof sp) != SMGR_OK) {
+        manager_lock_release(&lk);
+        return SMGR_ERR_SOCKET;
+    }
 
     char bin[800];
     smgr_session_binary(bin, sizeof bin);
@@ -143,57 +217,99 @@ static int smgr_spawn(SessionManager *m, const char *id, const char *project,
     char rtdir[600];
     snprintf(rtdir, sizeof rtdir, "%s", m->rt.base);
 
+    /* prepare argv before fork so the child only uses async-signal-safe calls */
+    char idbuf[FDX_SESSION_ID_LEN + 1];
+    snprintf(idbuf, sizeof idbuf, "%s", id);
+    char *argv[12];
+    int ac = 0;
+    argv[ac++] = (char *)"fdx-session";
+    argv[ac++] = (char *)"--id";      argv[ac++] = idbuf;
+    argv[ac++] = (char *)"--project"; argv[ac++] = (char *)project;
+    argv[ac++] = (char *)"--runtime-dir"; argv[ac++] = rtdir;
+    if (task && *task) {
+        argv[ac++] = (char *)"--task";
+        argv[ac++] = (char *)task;
+    }
+    argv[ac] = NULL;
+    int search_path = (strchr(bin, '/') == NULL);
+    long maxfd = sysconf(_SC_OPEN_MAX);
+    if (maxfd < 0 || maxfd > 65536) maxfd = 65536;
+
     pid_t pid = fork();
-    if (pid < 0) { manager_lock_release(&lk); return -1; }
+    if (pid < 0) {
+        manager_lock_release(&lk);
+        log_msg(LOG_ERROR, "spawn: fork failed: %s", strerror(errno));
+        return SMGR_ERR_SPAWN;
+    }
     if (pid == 0) {
-        /* child: independent session process (PRD 5.4) */
-        setsid();
-        for (int fd = 3; fd < 1024; fd++) close(fd);
-        char idbuf[9];
-        snprintf(idbuf, sizeof idbuf, "%s", id);
-        char *argv[12];
-        int ac = 0;
-        argv[ac++] = "fdx-session";
-        argv[ac++] = "--id";    argv[ac++] = idbuf;
-        argv[ac++] = "--project"; argv[ac++] = (char *)project;
-        argv[ac++] = "--runtime-dir"; argv[ac++] = rtdir;
-        if (task && *task) {
-            argv[ac++] = "--task";
-            argv[ac++] = (char *)task;
+        /* child: independent session process (PRD 5.4). Between fork and
+         * exec only async-signal-safe calls are used. */
+        if (setsid() < 0) _exit(127);
+        /* exec keeps ignored dispositions and the signal mask: reset both so
+         * the session does not inherit the caller's daemon/shell quirks */
+        sigset_t empty;
+        sigemptyset(&empty);
+        sigprocmask(SIG_SETMASK, &empty, NULL);
+        struct sigaction dfl;
+        memset(&dfl, 0, sizeof dfl);
+        dfl.sa_handler = SIG_DFL;
+        sigemptyset(&dfl.sa_mask);
+        for (int sig = 1; sig < NSIG; sig++) sigaction(sig, &dfl, NULL);
+        /* never hold the caller's terminal, pipe or log fd open */
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) {
+            dup2(nul, STDIN_FILENO);
+            dup2(nul, STDOUT_FILENO);
+            dup2(nul, STDERR_FILENO);
+            if (nul > STDERR_FILENO) close(nul);
         }
-        argv[ac] = NULL;
-        execv(bin, argv);
+        for (int fd = 3; fd < maxfd; fd++) close(fd);
+        if (search_path) execvp(bin, argv);
+        else execv(bin, argv);
         _exit(127);
     }
 
     /* parent: bounded startup wait for a real handshake (PRD 21.4) */
-    char sp[700];
-    session_socket_path(&m->rt, id, sp, sizeof sp);
-
-    int timeout_ms = (m->cfg->startup_timeout_seconds > 0 ? m->cfg->startup_timeout_seconds : 10) * 1000;
     int64_t deadline = now_ms() + timeout_ms;
-    int ready = 0;
+    int ready = 0, exited = 0;
     char state[64] = "";
     while (now_ms() < deadline) {
         int status;
         pid_t wr = waitpid(pid, &status, WNOHANG);
-        if (wr == pid) {
-            log_msg(LOG_ERROR, "session %s exited during startup", id);
-            manager_lock_release(&lk);
-            return -1;
-        }
+        if (wr == pid) { exited = 1; break; }
         if (query_status(sp, state, sizeof state, NULL) == 0) { ready = 1; break; }
         msleep(60);
     }
-    manager_lock_release(&lk);
+
     if (!ready) {
-        log_msg(LOG_ERROR, "session %s did not become ready in time; killing", id);
-        kill(pid, SIGKILL);
-        waitpid(pid, NULL, 0);
-        unlink(sp);
-        meta_remove(&m->rt, id);
-        return -1;
+        spawn_cleanup(m, pid, id, sp, exited ? 0 : 1);
+        manager_lock_release(&lk);
+        if (exited) {
+            log_msg(LOG_ERROR, "spawn: session %s exited during startup", id);
+            return SMGR_ERR_SPAWN;
+        }
+        log_msg(LOG_ERROR, "spawn: session %s not ready after %d ms; killed", id, timeout_ms);
+        return SMGR_ERR_TIMEOUT;
     }
+
+    /* The handshake proves a live server, but assert the invariants too:
+     * canonical <runtime>/sockets/<id>.sock, socket type, our uid, 0600,
+     * and metadata that names this id and this pid. */
+    struct stat st;
+    int sock_bad = (lstat(sp, &st) != 0 || !S_ISSOCK(st.st_mode) ||
+                    st.st_uid != getuid() || (st.st_mode & 0777) != 0600);
+    FdxSessionMeta meta;
+    int meta_bad = (meta_read(&m->rt, id, &meta) != 0 ||
+                    strcmp(meta.id, id) != 0 || meta.pid != pid);
+    if (sock_bad || meta_bad) {
+        spawn_cleanup(m, pid, id, sp, 1);
+        manager_lock_release(&lk);
+        log_msg(LOG_ERROR, "spawn: %s validation failed%s%s", id,
+                sock_bad ? " [socket]" : "", meta_bad ? " [metadata]" : "");
+        return SMGR_ERR_SOCKET;
+    }
+
+    manager_lock_release(&lk);
 
     ManagedSession rec;
     memset(&rec, 0, sizeof rec);
@@ -207,14 +323,16 @@ static int smgr_spawn(SessionManager *m, const char *id, const char *project,
     mgr_push(m, &rec);
     if (id_out) snprintf(id_out, FDX_SESSION_ID_LEN + 1, "%s", id);
     log_msg(LOG_INFO, "created session %s (pid %d, %s)", id, (int)pid, project);
-    return 0;
+    return SMGR_OK;
 }
 
 int smgr_create(SessionManager *m, const char *project, const char *task,
                 char *id_out) {
-    if (!fs_is_dir(project)) {
-        log_msg(LOG_ERROR, "create: project '%s' is not a directory", project);
-        return -1;
+    if (id_out) id_out[0] = 0;
+    if (!m || !project || !fs_is_dir(project)) {
+        log_msg(LOG_ERROR, "create: project '%s' is not a directory",
+                project ? project : "(null)");
+        return SMGR_ERR_PROJECT;
     }
 
     /* resource limit (PRD 17): count live sessions */
@@ -223,16 +341,16 @@ int smgr_create(SessionManager *m, const char *project, const char *task,
         if (m->v[i].responds) alive++;
     if (alive >= (m->cfg->max_sessions > 0 ? m->cfg->max_sessions : 8)) {
         log_msg(LOG_WARN, "create: max_sessions (%d) reached", m->cfg->max_sessions);
-        return -2;
+        return SMGR_ERR_LIMIT;
     }
 
     /* unique unpredictable id (PRD 4.5) */
     char id[FDX_SESSION_ID_LEN + 1];
     int tries = 0;
     do { session_id_new(id); tries++; } while (id_in_use(m, id) && tries < 64);
-    if (id_in_use(m, id)) return -1;
+    if (id_in_use(m, id)) return SMGR_ERR_GENERIC;
 
-    return smgr_spawn(m, id, project, task, id_out);
+    return spawn_session(m, id, project, task, id_out);
 }
 
 int smgr_discover(SessionManager *m) {
@@ -309,7 +427,11 @@ int smgr_stop(SessionManager *m, const char *id, int timeout_ms) {
     int64_t deadline = now_ms() + (timeout_ms > 0 ? timeout_ms : 5000);
     while (now_ms() < deadline) {
         if (!fs_exists(sp)) {
-            if (rec) rec->responds = 0;
+            if (rec) {
+                rec->responds = 0;
+                if (rec->pid > 0 && waitpid(rec->pid, NULL, WNOHANG) == rec->pid)
+                    rec->pid = 0;
+            }
             log_msg(LOG_INFO, "session %s stopped", id);
             return 0;
         }
@@ -330,7 +452,7 @@ int smgr_kill(SessionManager *m, const char *id) {
     }
     if (pid > 0 && process_is_fdx_session(pid)) {
         kill(pid, SIGKILL);
-        waitpid(pid, NULL, WNOHANG);
+        if (waitpid(pid, NULL, WNOHANG) == pid && rec) rec->pid = 0;
         msleep(100);
         log_msg(LOG_WARN, "session %s killed (pid %d)", id, (int)pid);
     }
@@ -359,13 +481,18 @@ int smgr_restart(SessionManager *m, const char *id, char *id_out) {
     if (smgr_stop(m, id, 5000) != 0) smgr_kill(m, id);
     /* identity + conversation history live in the per-session storage
      * namespace; respawning with the SAME id restores them (PRD 12.7) */
-    return smgr_spawn(m, id, project, task[0] ? task : NULL, id_out);
+    return spawn_session(m, id, project, task[0] ? task : NULL, id_out);
 }
 
 int smgr_ping_all(SessionManager *m) {
     int alive = 0;
     for (size_t i = 0; i < m->n; i++) {
         ManagedSession *rec = &m->v[i];
+        /* reap a child that exited since the last sweep (no zombies) */
+        if (rec->pid > 0 && waitpid(rec->pid, NULL, WNOHANG) == rec->pid) {
+            rec->pid = 0;
+            rec->responds = 0;
+        }
         char sp[700];
         session_socket_path(&m->rt, rec->id, sp, sizeof sp);
         if (!fs_exists(sp)) { rec->responds = 0; continue; }

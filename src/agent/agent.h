@@ -78,6 +78,10 @@ typedef struct Agent {
     int stuck_count;       /* consecutive identical tool failures (PRD 10.4) */
     char last_fail_sig[128];
     char ws_id[64];        /* workspace id (or "" for the shared project) */
+    /* subagent delegation (PRD 3.2D): parent-child linkage is kept on the
+     * child; 0/NULL parent means a root agent. depth 0 = root. */
+    int parent_id;         /* id of the spawning agent (0 = root) */
+    int delegation_depth;  /* 0 = root, 1 = direct subagent, ... */
 } Agent;
 
 typedef struct AgentMgr {

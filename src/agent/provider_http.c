@@ -251,6 +251,27 @@ static int run_tool(AgentOps *ops, const char *name, const char *args_json,
         rc = ops->tool(ops->ud, "edit", p1, old_s, new_s, out, &outlen, &fail);
     } else if (!strcasecmp(name, "Glob") || !strcasecmp(name, "LS")) {
         rc = ops->tool(ops->ud, "list", p1[0] ? p1 : ".", NULL, NULL, out, &outlen, &fail);
+    } else if (!strcasecmp(name, "Agent") || !strcasecmp(name, "Task")) {
+        /* Claude Code's Agent/Task tool -> fdx subagent delegation */
+        const char *desc = jstr(in, "description", "");
+        const char *prompt = jstr(in, "prompt", desc);
+        const char *type = jstr(in, "subagent_type", "coder");
+        rc = ops->tool(ops->ud, "spawn_agent", prompt, type, desc, out, &outlen, &fail);
+    } else if (!strcasecmp(name, "TaskOutput")) {
+        char tb[32];
+        snprintf(tb, sizeof tb, "%d", (int)j_as_long(j_obj_get(in, "timeout"), 30000));
+        rc = ops->tool(ops->ud, "wait_agent", jstr(in, "agent", "all"), tb, NULL,
+                       out, &outlen, &fail);
+    } else if (!strcasecmp(name, "spawn_agent")) {
+        rc = ops->tool(ops->ud, "spawn_agent",
+                       jstr(in, "prompt", jstr(in, "task", "")),
+                       jstr(in, "role", "coder"), jstr(in, "label", ""),
+                       out, &outlen, &fail);
+    } else if (!strcasecmp(name, "wait_agent")) {
+        char tb[32];
+        snprintf(tb, sizeof tb, "%d", (int)j_as_long(j_obj_get(in, "timeout"), 30000));
+        rc = ops->tool(ops->ud, "wait_agent", jstr(in, "agent", "all"), tb, NULL,
+                       out, &outlen, &fail);
     } else {
         *out = xstrdupf("unsupported tool: %s", name);
         rc = 0;

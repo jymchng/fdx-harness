@@ -491,3 +491,88 @@ int tui_team_op(TuiSession *t, const char *method, const char *agent_name) {
     j_free(resp);
     return (rc == 0 && ok) ? 0 : -1;
 }
+
+/* ---- Agents Hub details pane ---- */
+
+/* agent.list is observer-safe, so the hub can inspect a session it has not
+ * attached: reuse the live client when there is one, otherwise connect for
+ * this single request and disconnect again. */
+JVal *tui_hub_agents(TuiSession *t, const char *socket_path) {
+    if (!t) return NULL;
+    FdxIpcClient *c = t->cl;
+    int own = 0;
+    if (!c || !t->attached || !ipc_client_is_connected(c)) {
+        c = ipc_client_new(socket_path, FDX_DEFAULT_MAX_MSG);
+        if (ipc_client_connect(c, 900) != 0) { ipc_client_free(c); return NULL; }
+        char err[128];
+        JVal *hello = NULL;
+        if (ipc_client_hello(c, "fdx", "observer", &hello, err, sizeof err) != 0) {
+            ipc_client_free(c);
+            return NULL;
+        }
+        j_free(hello);
+        own = 1;
+    }
+    int ok = 0;
+    JVal *resp = NULL;
+    if (ipc_client_request(c, "agent.list", j_obj(), 2000, &ok, &resp) != 0 || !ok) {
+        j_free(resp);
+        resp = NULL;
+    }
+    if (own) ipc_client_free(c);
+    return resp;
+}
+
+/* agent.create needs the controller lease. Use the attached controller when
+ * this TUI owns one; otherwise claim it for one request (like tui_rename). */
+int tui_hub_spawn(TuiSession *t, const char *socket_path, const char *role,
+                  const char *task, char *name_out, size_t name_n,
+                  char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    if (name_out && name_n) name_out[0] = 0;
+    if (!t) { if (err && errn) snprintf(err, errn, "no session selected"); return -1; }
+    FdxIpcClient *c = t->cl;
+    int own = 0;
+    if (!c || !t->attached || !ipc_client_is_connected(c)) {
+        c = ipc_client_new(socket_path, FDX_DEFAULT_MAX_MSG);
+        if (ipc_client_connect(c, 900) != 0) {
+            ipc_client_free(c);
+            if (err && errn) snprintf(err, errn, "could not connect to session %s", t->id);
+            return -1;
+        }
+        JVal *hello = NULL;
+        if (ipc_client_hello(c, "fdx", "controller", &hello, err, errn) != 0) {
+            ipc_client_free(c);
+            return -1;
+        }
+        const char *got = j_as_str(j_obj_get(hello, "role"), "observer");
+        int isctl = !strcmp(got, "controller");
+        j_free(hello);
+        if (!isctl) {
+            ipc_client_free(c);
+            if (err && errn) snprintf(err, errn, "another client holds the controller lease");
+            return -1;
+        }
+        own = 1;
+    } else if (!t->is_controller) {
+        if (err && errn) snprintf(err, errn, "attached as observer: controller lease is held elsewhere");
+        return -1;
+    }
+    JVal *pl = j_obj();
+    j_obj_set(pl, "role", j_str(role && *role ? role : "coder"));
+    j_obj_set(pl, "task", j_str(task ? task : ""));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(c, "agent.create", pl, 4000, &ok, &resp);
+    if (rc == 0 && ok) {
+        if (name_out && name_n)
+            snprintf(name_out, name_n, "%s", j_as_str(j_obj_get(resp, "agent"), "agent"));
+    } else if (err && errn) {
+        const char *msg = j_as_str(j_obj_get(resp, "message"), NULL);
+        if (!msg || !*msg) msg = j_as_str(j_obj_get(resp, "error"), NULL);
+        snprintf(err, errn, "%s", msg && *msg ? msg : "agent.create failed");
+    }
+    j_free(resp);
+    if (own) ipc_client_free(c);
+    return rc == 0 && ok ? 0 : -1;
+}

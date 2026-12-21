@@ -79,6 +79,14 @@ void tui_refresh_status(TuiSession *t, const char *socket_path);
 JVal *tui_team_fetch(TuiSession *t);              /* owned JVal array or NULL */
 int  tui_team_op(TuiSession *t, const char *method, const char *agent_name);
 
+/* Agents Hub details pane: inspect a selected session that may not be
+ * attached (short-lived observer connection) and spawn a subagent into it
+ * (short-lived controller connection when no controller client is open). */
+JVal *tui_hub_agents(TuiSession *t, const char *socket_path);
+int  tui_hub_spawn(TuiSession *t, const char *socket_path, const char *role,
+                   const char *task, char *name_out, size_t name_n,
+                   char *err, size_t errn);
+
 AgentStatus tui_status_from_str(const char *s);
 const char *tui_session_socket(TuiSession *t, char *out, size_t n); /* via runtime dir */
 

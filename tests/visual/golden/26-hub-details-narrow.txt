@@ -1,0 +1,20 @@
+ ▟██████▙  fdx 4.0
+ █  ✻   █  Agents Hub · 1 session
+ ▜██████▛  /tmp/fdx_vis_TMP
+  Completed
+  ❯ ✓ session-XXXXXXXX                                  DONE
+      hello
+
+
+
+
+
+
+Details · session-XXXXXXXX                         tab close
+  project  /tmp/fdx_vis_TMP
+  task     hello
+  status   DONE · process READY
+  agents · 1                                A spawn subagent
+  lead-1          lead      Completed
+
+  ⏸ manual mode on (shift+tab to cycle) · ↑↓ session · A ...

@@ -24,8 +24,9 @@ static void usage(void) {
         "Usage:\n"
         "  fdx [project-dir]            open the TUI (Agents Hub of live sessions)\n"
         "  fdx session list             list discovered sessions\n"
-        "  fdx session create [--project DIR] [--task \"...\"]\n"
-        "                               create an independent session (headless)\n"
+        "  fdx session create [--project DIR] [--task \"...\"] [--json]\n"
+        "  fdx session spawn  [--project DIR] [--task \"...\"] [--json]\n"
+        "                               start a detached session (spawn = create)\n"
         "  fdx session attach <id>      open the TUI attached to a session\n"
         "  fdx session stop|kill|restart|inspect <id>\n"
         "  fdx runtime info             show runtime directory + discovery\n"
@@ -515,16 +516,52 @@ static int cmd_session_list(SessionManager *m) {
     return 0;
 }
 
-static int cmd_session_create(SessionManager *m, const char *project, const char *task) {
-    char id[9] = "";
+static int cmd_session_create(SessionManager *m, const char *project,
+                              const char *task, int json) {
+    /* count sessions already running from other CLI invocations too, so the
+     * configured limit and the id space are enforced across processes */
+    smgr_discover(m);
+
+    char id[FDX_SESSION_ID_LEN + 1] = "";
     int rc = smgr_create(m, project, task, id);
-    if (rc != 0) {
-        fprintf(stderr, "fdx: session creation failed (%s)\n",
-                rc == -2 ? "session limit reached" : "startup handshake timeout");
+    if (rc != SMGR_OK) {
+        fprintf(stderr, "fdx: session creation failed: %s\n", smgr_strerror(rc));
+        if (rc == SMGR_ERR_PROJECT)
+            fprintf(stderr, "fdx: '%s' is not a directory\n", project);
+        else if (rc == SMGR_ERR_TIMEOUT)
+            fprintf(stderr, "fdx: startup timed out; see ~/.local/state/fdx/sessions/<id>.log\n");
         return 1;
     }
-    printf("session %s created (project %s)\n", id, path_tilde(project));
-    printf("attach with: fdx session attach %s\n", id);
+
+    char sock[700] = "";
+    if (smgr_socket_path(m, id, sock, sizeof sock) != SMGR_OK) {
+        fprintf(stderr, "fdx: session %s started but its socket path is invalid; stopping it\n", id);
+        smgr_stop(m, id, 5000);
+        return 1;
+    }
+    ManagedSession *rec = smgr_find(m, id);
+
+    if (json) {
+        JVal *o = j_obj();
+        j_obj_set(o, "ok", j_bool(1));
+        j_obj_set(o, "id", j_str(id));
+        j_obj_set(o, "socket", j_str(sock));
+        j_obj_set(o, "project", j_str(project));
+        j_obj_set(o, "task", j_str(task ? task : ""));
+        j_obj_set(o, "pid", j_num(rec ? (double)rec->pid : 0));
+        j_obj_set(o, "state", j_str(rec ? rec->state : ""));
+        char *s = j_dump(o);
+        printf("%s\n", s ? s : "{}");
+        free(s);
+        j_free(o);
+    } else {
+        char *proj = path_tilde(project);
+        printf("session %s created (project %s)\n", id, proj);
+        free(proj);
+        printf("socket: %s\n", sock);
+        if (task && *task) printf("task:   %s\n", task);
+        printf("attach with: fdx session attach %s\n", id);
+    }
     return 0;
 }
 
@@ -610,7 +647,8 @@ static int cli_main(int argc, char **argv) {
     config_load(&cfg, NULL);
     SessionManager mgr;
     if (smgr_init(&mgr, &cfg) != 0) {
-        fprintf(stderr, "fdx: runtime directory unavailable\n");
+        fprintf(stderr, "fdx: runtime directory unavailable "
+                        "(check FDX_RUNTIME_DIR / XDG_RUNTIME_DIR)\n");
         return 1;
     }
     int rc = 0;
@@ -638,24 +676,28 @@ static int cli_main(int argc, char **argv) {
     } else if (!strcmp(group, "session")) {
         if (!strcmp(action, "list")) {
             rc = cmd_session_list(&mgr);
-        } else if (!strcmp(action, "create")) {
+        } else if (!strcmp(action, "create") || !strcmp(action, "spawn")) {
             const char *project = NULL, *task = NULL;
+            int json = 0;
             for (int i = 2; i < argc; i++) {
                 if (!strcmp(argv[i], "--project") && i + 1 < argc) project = argv[++i];
                 else if (!strcmp(argv[i], "--task") && i + 1 < argc) task = argv[++i];
+                else if (!strcmp(argv[i], "--json")) json = 1;
             }
             char pbuf[PATH_MAX];
+            int have_project = 0;
             if (!project) {
                 char cwd[PATH_MAX];
                 if (!getcwd(cwd, sizeof cwd)) strcpy(cwd, ".");
                 if (!realpath(cwd, pbuf)) strcpy(pbuf, cwd);
-                project = pbuf;
-            } else if (!realpath(project, pbuf)) {
+                have_project = 1;
+            } else if (!realpath(project, pbuf) || !fs_is_dir(pbuf)) {
                 fprintf(stderr, "fdx: '%s' is not a directory\n", project);
-                smgr_free(&mgr);
-                return 1;
+                rc = 1;
+            } else {
+                have_project = 1;
             }
-            rc = cmd_session_create(&mgr, pbuf, task);
+            if (have_project) rc = cmd_session_create(&mgr, pbuf, task, json);
         } else if (!strcmp(action, "stop")) {
             if (argc < 3) { fprintf(stderr, "usage: fdx session stop <id>\n"); rc = 2; }
             else rc = smgr_stop(&mgr, argv[2], 8000) == 0 ? 0 : 1;
@@ -709,6 +751,7 @@ static int tui_main(int argc, char **argv, const char *attach_id) {
         if (!strcmp(ap.cfg.theme, ux_theme_name(ti))) ux_theme_set(ti);
     ed_init(&ap.new_ed);
     ed_init(&ap.rename_ed);
+    ed_init(&ap.hub_spawn_ed);
     sb_init(&ap.stash);
     sb_init(&ap.appr_comment);
     sb_init(&ap.search_query);
@@ -767,8 +810,15 @@ static int tui_main(int argc, char **argv, const char *attach_id) {
     }
 
     int rc = app_run(&ap);
+    /* never free App/TuiSession under a worker that is still running */
+    if (ap.shell_thread_live) {
+        pthread_join(ap.shell_thread, NULL);
+        ap.shell_thread_live = 0;
+    }
+    if (ap.pending_create) pthread_join(ap.create_thread, NULL);
 
     ed_free(&ap.rename_ed);
+    ed_free(&ap.hub_spawn_ed);
     for (size_t i = 0; i < ap.nsess; i++) tui_free(ap.sess[i]);
     free(ap.sess);
     smgr_free(&ap.smgr);
@@ -788,7 +838,7 @@ int main(int argc, char **argv) {
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(); return 0; }
-        else if (!strcmp(argv[i], "--version")) { printf("fdx 3.0 (execution engine)\n"); return 0; }
+        else if (!strcmp(argv[i], "--version")) { printf("fdx 4.0\n"); return 0; }
     }
 
     /* subcommands: fdx session ... / fdx runtime ... / engine groups */
@@ -801,8 +851,12 @@ int main(int argc, char **argv) {
             if (!strcmp(argv[1], groups[i])) { is_group = 1; break; }
     if (is_group) {
         int rc = cli_main(argc - 1, argv + 1);
-        if (rc == 3)   /* attach: relaunch as TUI */
-            return tui_main(argc, argv, argv[3]);
+        if (rc == 3) {   /* attach: relaunch as TUI for an existing session */
+            if (argc < 4) { fprintf(stderr, "usage: fdx session attach <id>\n"); return 2; }
+            /* the id is a session id, not a project directory: pass no
+             * positional argument, let tui_main resolve the session */
+            return tui_main(1, argv, argv[3]);
+        }
         return rc;
     }
     return tui_main(argc, argv, NULL);

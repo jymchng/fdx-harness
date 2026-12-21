@@ -57,6 +57,17 @@ typedef struct {
     int rename_active;               /* Ctrl+R rename prompt in the hub */
     Editor rename_ed;
     char rename_id[16];
+    /* Agents Hub details pane (Tab): a mirror of the selected session's
+     * metadata plus its agent.list snapshot - never agent state. */
+    int hub_details;                 /* pane toggled on */
+    JVal *hub_agents;                /* agent.list snapshot (owned) */
+    char hub_agents_id[16];          /* session the snapshot belongs to */
+    int64_t hub_agents_at;           /* ms of the last fetch (throttle) */
+    char hub_note[256];              /* last spawn result / error */
+    int hub_note_err;
+    int hub_spawn_active;            /* A prompt owns the keys */
+    Editor hub_spawn_ed;
+    char hub_spawn_id[16];
     int appr_sel;
     int diff_sel, diff_open, diff_off;
     /* in-session agents panel (PRD 15.1) */
@@ -93,6 +104,7 @@ typedef struct {
     char shell_cmd[512];
     char shell_id[9];          /* session the shell ran against */
     pthread_t shell_thread;
+    volatile int shell_thread_live;  /* worker created and not yet joined */
 
     /* background session creation (PRD 6.2: TUI stays responsive) */
     volatile int pending_create;

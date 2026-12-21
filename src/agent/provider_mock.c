@@ -350,8 +350,9 @@ static void scenario_greet(AgentOps *o) {
  * The orchestrator hands workers structured prompts starting with "@do:".
  * The simulated backend executes them deterministically: worker tasks write
  * their target artifact, validation tasks run the detected build/test
- * commands, messages answer conversationally, "fail" is a test hook that
- * simulates a crashing agent so recovery can be exercised. */
+ * commands, messages answer conversationally, "spawn"/"wait" exercise
+ * subagent delegation, "fail" is a test hook that simulates a crashing agent
+ * so recovery can be exercised. */
 
 /* parse "@key: value" out of the directive body */
 static void directive_field(const char *body, const char *key, char *out, size_t n) {
@@ -513,6 +514,77 @@ static void do_task(AgentOps *o, const char *body) {
     emit(o, " written in this workspace.\n");
 }
 
+/* @do: spawn
+ * @role: coder          (optional, default coder)
+ * @target: src/x.c      (optional: the subagent produces this artifact)
+ * @label: alpha         (optional task label)
+ * @wait: 5000           (optional: wait for the result after spawning)
+ * free text = the subagent's task description */
+static void do_spawn(AgentOps *o, const char *body) {
+    char role[32] = "coder", target[192] = "", label[64] = "", waitms[32] = "";
+    directive_field(body, "role", role, sizeof role);
+    directive_field(body, "target", target, sizeof target);
+    directive_field(body, "label", label, sizeof label);
+    directive_field(body, "wait", waitms, sizeof waitms);
+    char text[1024];
+    directive_text(body, text, sizeof text);
+    if (!role[0]) snprintf(role, sizeof role, "coder");
+
+    Sb prompt; sb_init(&prompt);
+    sb_addf(&prompt, "@do: task\n");
+    sb_addf(&prompt, "@task: sub-%s\n", label[0] ? label : "task");
+    if (target[0]) sb_addf(&prompt, "@target: %s\n", target);
+    sb_addf(&prompt, "%s\n", text[0] ? text : "Subagent task");
+
+    emit(o, "Delegating to a subagent");
+    if (label[0]) { emit(o, " ("); emit(o, label); emit(o, ")"); }
+    emit(o, ".\n\n");
+    o->brk(o->ud);
+    o->op(o->ud, "Spawning subagent");
+    char *out = call_tool(o, "spawn_agent", prompt.s, role, label);
+    sb_free(&prompt);
+    if (is_cancelled(o)) { free(out); return; }
+    o->brk(o->ud);
+    if (out) { emit(o, out); emit(o, "\n"); }
+    else emit(o, "The subagent could not be spawned.\n");
+
+    char *name = out ? word_after(out, "spawned") : NULL;
+    int ms = waitms[0] ? atoi(waitms) : 0;
+    if (name && ms > 0) {
+        char tbuf[32];
+        snprintf(tbuf, sizeof tbuf, "%d", ms);
+        char *wout = call_tool(o, "wait_agent", name, tbuf, NULL);
+        if (!is_cancelled(o)) {
+            o->brk(o->ud);
+            emit(o, wout ? wout : "The subagent did not report back.\n");
+            emit(o, "\n");
+        }
+        free(wout);
+    }
+    free(name);
+    free(out);
+}
+
+/* @do: wait
+ * @agent: name|all      (optional, default all children)
+ * @timeout: 30000       (optional milliseconds) */
+static void do_wait(AgentOps *o, const char *body) {
+    char who[64] = "", timeout[32] = "";
+    directive_field(body, "agent", who, sizeof who);
+    directive_field(body, "timeout", timeout, sizeof timeout);
+    o->op(o->ud, "Waiting for subagent");
+    emit(o, "Waiting for ");
+    emit(o, who[0] ? who : "my subagents");
+    emit(o, " to finish.\n\n");
+    o->brk(o->ud);
+    char *out = call_tool(o, "wait_agent", who[0] ? who : "all",
+                          timeout[0] ? timeout : "30000", NULL);
+    if (is_cancelled(o)) { free(out); return; }
+    o->brk(o->ud);
+    emit(o, out ? out : "(no result)\n");
+    free(out);
+}
+
 static void do_message(AgentOps *o, const char *body) {
     /* body: "from <name> (<kind>)\n<text>" */
     const char *nl = strchr(body, '\n');
@@ -544,6 +616,8 @@ static int handle_directive(AgentOps *ops, const char *prompt) {
         return -1;
     }
     if (strcmp(kind, "task") == 0) { do_task(ops, after_kind); return 0; }
+    if (strcmp(kind, "spawn") == 0) { do_spawn(ops, after_kind); return 0; }
+    if (strcmp(kind, "wait") == 0) { do_wait(ops, after_kind); return 0; }
     if (strcmp(kind, "message") == 0) { do_message(ops, after_kind); return 0; }
     emit(ops, "Unknown engine directive ignored.");
     return 0;

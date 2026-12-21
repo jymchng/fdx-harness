@@ -28,6 +28,8 @@ typedef struct AgentOps {
          write  p=file q=content   create  p=file q=content
          edit   p=file q=old r=new  delete  p=file
          run    p=command
+         spawn_agent p=task prompt q=role r=label
+         wait_agent  p=agent name|all q=timeout ms
        On return *out owns a malloc'd string (may be NULL) and *fail is 1 when
        the tool failed or was denied. Returns 0, or -2 when cancelled. */
     int (*tool)(void *ud, const char *name, const char *p, const char *q,

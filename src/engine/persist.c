@@ -110,7 +110,17 @@ static JVal *engine_state_doc(Engine *e) {
         j_obj_set(o, "ws", j_str(a->ws_id));
         j_obj_set(o, "restarts", j_num(a->restarts));
         j_obj_set(o, "primary", j_bool(i == 0));
+        j_obj_set(o, "depth", j_num(a->delegation_depth));
+        int parent_id = a->parent_id;
         pthread_mutex_unlock(&a->mx);
+        if (parent_id) {
+            Agent *pa = mgr_by_id(e->mgr, parent_id);
+            if (pa) {
+                pthread_mutex_lock(&pa->mx);
+                j_obj_set(o, "parent", j_str(pa->name));
+                pthread_mutex_unlock(&pa->mx);
+            }
+        }
         j_arr_add(agents, o);
     }
     j_obj_set(doc, "agents", agents);
@@ -239,12 +249,22 @@ static int engine_state_apply(Engine *e, JVal *doc) {
         mgr_set_role(a, role, caps);
         a->caps = caps;
         a->restarts = (int)j_as_long(j_obj_get(o, "restarts"), 0);
+        a->delegation_depth = (int)j_as_long(j_obj_get(o, "depth"), 0);
         snprintf(a->ws_id, sizeof a->ws_id, "%s", j_as_str(j_obj_get(o, "ws"), ""));
         if (a->ws_id[0]) {
             Workspace *w = wsm_by_id(&e->wsm, a->ws_id);
             if (w && fs_exists(w->root)) free(a->root), a->root = xstrdup(w->root);
             else a->ws_id[0] = 0;
         }
+    }
+    /* parent-child linkage (second pass: parents may appear later) */
+    for (size_t i = 0; i < na; i++) {
+        JVal *o = j_arr_get(agents, i);
+        const char *pname = j_as_str(j_obj_get(o, "parent"), "");
+        if (!pname[0]) continue;
+        Agent *child = mgr_by_name(e->mgr, j_as_str(j_obj_get(o, "name"), ""));
+        Agent *parent = mgr_by_name(e->mgr, pname);
+        if (child && parent) child->parent_id = parent->id;
     }
 
     JVal *tasks = j_obj_get(doc, "tasks");

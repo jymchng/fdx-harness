@@ -26,13 +26,29 @@ typedef struct {
     const Config *cfg;
 } SessionManager;
 
+/* Result codes for smgr_init()/smgr_create(): 0 = success, < 0 = failure.
+ * The CLI maps these to user-facing messages via smgr_strerror(). */
+#define SMGR_OK             0
+#define SMGR_ERR_GENERIC   -1
+#define SMGR_ERR_LIMIT     -2
+#define SMGR_ERR_SPAWN     -3
+#define SMGR_ERR_TIMEOUT   -4
+#define SMGR_ERR_SOCKET    -5
+#define SMGR_ERR_RUNTIME   -6
+#define SMGR_ERR_PROJECT   -7
+
 int  smgr_init(SessionManager *m, const Config *cfg);
 void smgr_free(SessionManager *m);
+/* human-readable description of a SMGR_* result code */
+const char *smgr_strerror(int rc);
 
 /* spawn a detached fdx-session process and wait (bounded) for its handshake;
  * on success id_out receives the new session id */
 int  smgr_create(SessionManager *m, const char *project, const char *task,
                  char *id_out);
+/* canonical socket path for a session: <runtime>/sockets/<id>.sock.
+ * Returns 0 only when the path is exactly that layout. */
+int  smgr_socket_path(const SessionManager *m, const char *id, char *out, size_t n);
 /* scan runtime dir; adopt live sessions; returns number found */
 int  smgr_discover(SessionManager *m);
 /* live status via IPC (observer hello + session.status); fills state */

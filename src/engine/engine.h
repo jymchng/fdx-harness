@@ -366,6 +366,7 @@ typedef struct Engine {
     pthread_t th;
     int th_running;
     pthread_mutex_t mx;         /* guards mission + counters below */
+    pthread_mutex_t spawn_mx;   /* serializes agent creation from worker threads */
     pthread_cond_t cv;
     volatile int shutdown;
     volatile int pause_new_work; /* execution.interrupt (PRD 8.4/14.2) */
@@ -401,6 +402,19 @@ JVal *engine_agent_json(Engine *e, const char *name_or_id);
 int  engine_agent_create(Engine *e, const char *role, const char *task,
                          unsigned caps, char *name_out, size_t n,
                          char *err, size_t errn);
+/* subagent delegation (PRD 3.2D), modeled on Claude Code's Agent tool:
+ * creates a worker through AgentMgr, gives it its own workspace, records the
+ * parent-child link and starts it; returns immediately with the agent name.
+ * The child inherits (never exceeds) the parent's capabilities and the
+ * delegation depth is bounded by [agents] max_delegation_depth. */
+int  engine_agent_spawn(Engine *e, Agent *parent, const char *prompt,
+                        const char *role, const char *label,
+                        char *name_out, size_t n, char *err, size_t errn);
+/* wait for a subagent (name, numeric id, or "all" = the caller's children)
+ * and retrieve its status + last result message. timeout_ms 0 = poll only.
+ * Returns 0 with *out filled (malloc'd) or -1 on error. */
+int  engine_agent_wait(Engine *e, Agent *caller, const char *name,
+                       int timeout_ms, char **out, char *err, size_t errn);
 int  engine_agent_message(Engine *e, const char *to, const char *text,
                           char *err, size_t errn);
 int  engine_agent_pause(Engine *e, const char *name, char *err, size_t errn);

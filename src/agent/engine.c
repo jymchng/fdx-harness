@@ -210,6 +210,8 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
         *cls = PC_EXEC; *verb = "Terminal"; *title = "Terminal process"; *single_line = 1;
     }
     else if (!strcmp(name, "test.discover")) { *cls = PC_READ; *verb = "Found"; *title = "Discover tests"; }
+    else if (!strcmp(name, "spawn_agent")) { *cls = PC_READ; *verb = "Spawned"; *title = "Spawn subagent"; *single_line = 1; }
+    else if (!strcmp(name, "wait_agent")) { *cls = PC_READ; *verb = "Waited"; *title = "Wait for subagent"; *single_line = 1; }
     else { *cls = PC_READ; *verb = "Did"; *title = "Operation"; }
 }
 
@@ -236,6 +238,7 @@ static unsigned cap_for_tool(const char *name) {
     if (!strcmp(name, "write") || !strcmp(name, "create") || !strcmp(name, "edit") ||
         !strcmp(name, "delete")) return CAP_WRITE;
     if (!strcmp(name, "test.discover") || !strncmp(name, "ci.", 3)) return CAP_READ;
+    if (!strcmp(name, "spawn_agent") || !strcmp(name, "wait_agent")) return CAP_READ;
     return CAP_READ;
 }
 
@@ -296,6 +299,80 @@ static void note_fail(EngCtx *c, const char *tool, const char *target) {
     ev_post(EV_STATUS, a->id);
 }
 
+/* ---- subagent delegation tools (PRD 3.2D) ----
+ * spawn_agent starts a worker and returns its name immediately; wait_agent
+ * blocks (bounded) until it finishes and returns its result message. The
+ * worker's state lives in the AgentMgr/Engine, never in the tool. */
+static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
+                             const char *q, const char *r, char **out,
+                             size_t *outlen, int *fail) {
+    Agent *a = c->a;
+    Engine *e = a->mgr->eng;
+    *out = NULL; *outlen = 0; *fail = 0;
+    if (!e) {
+        *fail = 1;
+        *out = xstrdup("subagent tools require the execution engine");
+        *outlen = strlen(*out);
+        record_tool_call(c, name, p ? p : "", TI_FAILED, *out);
+        return 0;
+    }
+
+    char summary[256];
+    if (!strcmp(name, "spawn_agent"))
+        snprintf(summary, sizeof summary, "Spawning subagent%s%s",
+                 r && *r ? " · " : "", r && *r ? r : "");
+    else
+        snprintf(summary, sizeof summary, "Waiting for subagent %s",
+                 p && *p ? p : "all");
+
+    eng_lock(a);
+    Msg *live = conv_add_activity(&a->conv, summary, NULL, ACT_RUNNING);
+    eng_unlock(a);
+    ev_post(EV_ACT, a->id);
+
+    char err[256] = "";
+    char *result = NULL;
+    int ok = 0;
+    if (!strcmp(name, "spawn_agent")) {
+        char nm[32] = "";
+        if (engine_agent_spawn(e, a, p, q, r, nm, sizeof nm, err, sizeof err) == 0) {
+            Agent *child = mgr_by_name(c->mgr, nm);
+            char ws[80] = "shared";
+            if (child && child->ws_id[0]) snprintf(ws, sizeof ws, "%s", child->ws_id);
+            result = xstrdupf("spawned %s (workspace %s) - running in the background; "
+                              "use wait_agent to collect its result", nm, ws);
+            ok = 1;
+        }
+    } else {
+        int timeout = q && *q ? atoi(q) : 30000;
+        ok = engine_agent_wait(e, a, p && *p ? p : "all", timeout, &result,
+                               err, sizeof err) == 0;
+    }
+    if (!ok)
+        result = xstrdupf("error: %s", err[0] ? err : "subagent operation failed");
+
+    eng_lock(a);
+    conv_set_activity(live, summary, NULL, ok ? ACT_DONE : ACT_FAIL);
+    eng_unlock(a);
+    storage_note_activity(a, live);
+    ev_post(EV_ACT, a->id);
+
+    record_tool_call(c, name, p ? p : "", ok ? TI_OK : TI_FAILED,
+                     result ? result : "");
+    if (!ok) {
+        note_fail(c, name, p);
+    } else {
+        eng_lock(a);
+        a->stuck_count = 0;
+        a->last_fail_sig[0] = 0;
+        eng_unlock(a);
+    }
+    *out = result;
+    *outlen = result ? strlen(result) : 0;
+    *fail = ok ? 0 : 1;
+    return 0;
+}
+
 static int eng_tool(void *ud, const char *name, const char *p, const char *q,
                     const char *r, char **out, size_t *outlen, int *fail) {
     EngCtx *c = ud;
@@ -341,6 +418,11 @@ static int eng_tool(void *ud, const char *name, const char *p, const char *q,
         note_fail(c, name, p);
         return 0;
     }
+
+    /* --- subagent delegation (PRD 3.2D): no filesystem target, handled by
+     * the execution engine; permissions are inherited by the child --- */
+    if (!strcmp(name, "spawn_agent") || !strcmp(name, "wait_agent"))
+        return eng_subagent_tool(c, name, p, q, r, out, outlen, fail);
 
     /* --- permission gate (PRD section 14 / 6.3) ---
      * Combined policies: writes inside the agent's own isolated workspace

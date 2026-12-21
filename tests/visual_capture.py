@@ -31,6 +31,7 @@ Screens covered (directive numbering):
  10 permission request        22 narrow terminal (60x20 run)
  11 command autocomplete      23 interrupted response
  12 mention autocomplete      24 completed response
+ extra: 25 hub details pane · 26 hub details at 60x20 · 27 hub details at 40x16 (inv)
 """
 import os, sys, pty, time, select, subprocess, fcntl, termios, struct, signal, shutil, tempfile, re
 
@@ -393,6 +394,14 @@ def render_main():
         # 24 completed response (reflowed screen after the live resize)
         goldens["24-completed-response"] = frame(app)
 
+        # 25 Agents Hub details pane (Tab) for the selected session
+        send(app, "\x07", 0.8)                          # Ctrl+G hub
+        send(app, "\t", 0.8)                            # Tab details
+        settle(app)
+        goldens["25-hub-details"] = frame(app)
+        send(app, "\t", 0.4)                            # close details
+        send(app, "\x1b", 0.5)                          # back to conversation
+
         # 23 interrupted response — last screen so the timing-variable partial
         # stream text never lands in the background of any golden frame.
         # Esc lands mid-run; the kept-work notice is deterministic, the amount
@@ -415,7 +424,7 @@ def render_main():
 
 
 def render_narrow():
-    """22 narrow terminal (60x20): conversation after a full exchange."""
+    """22 narrow terminal (60x20): conversation, then the hub details pane."""
     goldens = {}
     app = start_app(NARROW_COLS, NARROW_ROWS)
     try:
@@ -426,15 +435,53 @@ def render_narrow():
         assert wait_idle(app), "idle narrow"
         settle(app)
         goldens["22-narrow-terminal"] = frame(app)
+        # 26 hub details pane at 60x20: stacked below the list, full labels
+        send(app, "\x07", 0.8)
+        send(app, "\t", 0.8)
+        settle(app)
+        goldens["26-hub-details-narrow"] = frame(app)
     finally:
         cleanup(app)
     return goldens
+
+
+TINY_COLS, TINY_ROWS = 40, 16
+
+
+def render_tiny():
+    """27 hub details pane at 40x16: compact rows stay usable, and A opens
+    the inline spawn bar whose Enter runs agent.create and refreshes the
+    agent.list mirror."""
+    invs = {}
+    app = start_app(TINY_COLS, TINY_ROWS)
+    try:
+        time.sleep(0.6)
+        send(app, "N", 0.6)
+        send(app, "hello\r", 0.5)
+        assert wait_for(app, "Anything else becomes a plan", 16.0), "greet tiny"
+        assert wait_idle(app), "idle tiny"
+        send(app, "\x07", 0.8)
+        send(app, "\t", 0.8)
+        settle(app)
+        invs["27-hub-details-tiny"] = invariant_all(
+            app, "27-hub-details-tiny",
+            ["Details · session-", "agents · 1", "lead-1", "stat "],
+            samples=2, gap=0.2)
+        send(app, "A", 0.4)
+        send(app, "summarize the readme", 0.4)
+        assert wait_for(app, "New subagent: summarize the readme", 3.0), "spawn bar"
+        send(app, "\r", 1.0)
+        assert wait_for(app, "agents · 2", 12.0), "spawned agent listed"
+    finally:
+        cleanup(app)
+    return invs
 
 
 def main():
     check = "--check" in sys.argv
     goldens, invs = render_main()
     goldens.update(render_narrow())
+    invs.update(render_tiny())
     fails = 0
 
     if not check:

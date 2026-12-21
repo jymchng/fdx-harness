@@ -5,58 +5,62 @@
 ![Platform: Linux | macOS](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey.svg)
 ![Tests: passing](https://img.shields.io/badge/tests-passing-brightgreen.svg)
 
-**A lightweight, terminal-based agentic coding environment — single-column, keyboard-first, conversation-centric.** Version 4.0 (Phase 4: Claude Code interaction-model parity on the Phase 3 execution engine + Phase 2 multi-session runtime).
+**A terminal-native coding agent with a multi-session runtime and a multi-agent execution engine.** fdx 4.0 is written in C17 and runs on Linux and macOS.
 
-fdx lets you interact with AI agents that build, modify, debug, understand and maintain software projects. The entire application revolves around a conversational interface: you describe what you want, the agent inspects the codebase, plans the work, executes tools, modifies files, runs commands and reports back — while you observe and stay in control.
+You describe what you want in a single-column terminal UI; the agent inspects the project, plans the work, runs tools, edits files, executes commands and reports back while you stay in control. Claude Code is the interaction reference for fdx 4.0, never a runtime dependency.
 
-**Phase 4 (Claude Code UX parity):** the interaction model was reverse-engineered from the installed Claude Code CLI v2.1.336 and its official documentation, then reimplemented natively — slash-command registry with argument hints and ghost completion, `!` shell mode, `#` notes, `@` file mentions, `[Pasted text #N]` chips, Ctrl+R history search, Ctrl+O transcript viewer, `?` help overlay, 3-stage Ctrl+C, Esc/Esc-Esc semantics, readline kill ring (Ctrl+K/U/W/Y, Alt+B/F/D), numbered permission prompts with a Tab comment field, Shift+Tab permission modes, state-driven spinner with status verbs, `⏺/⎿` tool-call presentation with collapse and run grouping, model/theme pickers, `/context`, `/compact`, `/doctor`, `/export` and friends. Research notes: `docs/research/` (11 documents incl. the compatibility matrix) and the UX deliverable set `docs/ux/` (16 documents: layout, typography, input, keyboard, slash commands, mentions, response/tool/permission presentation, animation, scrolling, responsive behavior, visual regression tests, compatibility matrix, implementation status — each tagging observed vs documented vs inferred behavior and known deviations). Visual regression: `make visual-check` (24 screens, 20 golden frames + 4 invariant runs). fdx remains fully provider-independent and multi-session — Claude Code is the UX reference, never a runtime dependency.
+Three layers fit together:
 
-**Phase 3:** every session now hosts a full **coding agent execution engine**: an orchestrator plans your objective into a task board, spawns specialized agents (coder / tester / researcher / reviewer / integration) in isolated workspaces (git worktrees or project copies), monitors them, integrates their changes with conflict detection, runs quality validation and an adversarial review, and keeps everything persistent and recoverable — while you supervise, interrupt, redirect or approve from the same small TUI.
-
-**Phase 2:** every coding session is an *independent process* with its own Unix Domain Socket, lifecycle and persisted conversation. The TUI is a disposable IPC client: close the terminal, come back later, and reattach to any session — it kept working the whole time.
+- **Multi-session runtime** - every coding session is an independent process with its own Unix domain socket, lifecycle, working directory and persisted conversation. The TUI is a disposable IPC client: detach, come back, reattach.
+- **Execution engine** - each session can host a full coding mission: an orchestrator plans an objective into a task board, spawns specialized agents in isolated workspaces, integrates their changes, validates and reviews the result, and survives crashes.
+- **Interaction layer** - a Claude Code-style UX built natively: slash commands with ghost completion, `@` mentions, `!` shell mode, `#` notes, paste chips, history search, transcript viewer, permission modes, approval cards, tool-call presentation, pickers and an Agents Hub with lifecycle sections.
 
 ```
-┌────────────────────────────────────────────────────────────┐
-│ fdx / Agents Hub                                   3 sessions│
-├────────────────────────────────────────────────────────────┤
-│ ACTIVE                                                     │
-│ › ● session-a91f4e2c                              RUNNING  │
-│     Build authentication                                   │
-│     ~/projects/api                                         │
-│                                                            │
-│   ● session-b82e1d7a                              RUNNING  │
-│     Refactor frontend                                      │
-│     ~/projects/web                                         │
-│                                                            │
-│   ! session-c73d9f10                              WAITING  │
-│     Review database migration                              │
-│     ~/projects/cli                                         │
-├────────────────────────────────────────────────────────────┤
-│ ↑↓ Navigate   ENTER Attach   N New   D Detach   Q Quit     │
-│ Ctrl+G Agents Hub ← 3 sessions      sessions over UDS      │
-└────────────────────────────────────────────────────────────┘
+ ▟██████▙  fdx 4.0
+ █  ✻   █  Agents Hub · 1 session
+ ▜██████▛  /data/tmp/fdx-hub-demo
+  Completed
+  Finished sessions wait here for review
+  ❯ ✓ session-d24a885f                                                                          DONE
+      audit the agents hub layout
+...
+  ⏸ manual mode on (shift+tab to cycle) · enter to resume · space to reply · ? for shortcuts · ct...
 ```
+
+*(100×30 capture, blank rows trimmed. The hub groups sessions by lifecycle: Needs input, Working, Ready, Completed, Stopped.)*
 
 ## Quick start
 
 ```sh
-make            # builds ./fdx (TUI + CLI) and ./fdx-session (session process)
-./fdx           # Agents Hub: attach to live sessions or press N to create one
-./fdx ~/code    # ...rooted at a specific project directory
-make test       # 17 suites: units, IPC, sessions, engine, recovery
-make smoke      # headless PTY end-to-end test of the full UI flow
-make milestone  # Phase 2 milestone demo (two independent sessions)
-make milestone3 # Phase 3 engine milestone demo (25 end-to-end checks)
+make                 # builds ./fdx (TUI + CLI) and ./fdx-session (session process)
+./fdx                # Agents Hub: attach to a live session or press N to create one
+./fdx ~/code         # ...rooted at a specific project directory
+```
 
-# headless session management
+Then verify the build:
+
+```sh
+make test            # unit, IPC, session, engine, recovery and UX suites
+make smoke           # headless PTY end-to-end test of the full UI flow
+make visual-check    # visual regression: 24 screens (20 golden + 4 invariant runs)
+make milestone       # Phase 2 demo: two independent sessions
+make milestone3      # Phase 3 demo: multi-agent mission, integration, review gate
+```
+
+Headless session management:
+
+```sh
 ./fdx session create --project ~/projects/api --task "Implement auth"
 ./fdx session list
-./fdx session attach a91f4e2c     # opens the TUI attached to that session
+./fdx session attach a91f4e2c      # opens the TUI attached to that session
 ./fdx session inspect a91f4e2c
 ./fdx session stop|kill|restart <id>
 ./fdx runtime info
+```
 
-# execution engine (per session)
+Execution engine (per session):
+
+```sh
 ./fdx execution start a91f4e2c "create src/auth.c and run the build and tests"
 ./fdx execution status|interrupt|resume a91f4e2c
 ./fdx agent list|create|message|pause|resume|stop a91f4e2c [...]
@@ -68,15 +72,14 @@ make milestone3 # Phase 3 engine milestone demo (25 end-to-end checks)
 ./fdx tool list|exec a91f4e2c [tool] [args...]
 ```
 
-Requires: a POSIX system (Linux/macOS), a UTF-8 terminal, C17 compiler, pthreads.
-SQLite is used for persistence when `sqlite3.h` is present at build time (auto-detected by the Makefile); otherwise a dependency-free session-file backend is compiled instead.
+Requires a POSIX system (Linux/macOS), a UTF-8 terminal, a C17 compiler and pthreads. SQLite is used for persistence when `sqlite3.h` is present at build time (auto-detected by the Makefile); otherwise a dependency-free file backend is compiled instead. HTTP providers use the host `curl` binary, so no HTTP library is linked.
 
-## The multi-session runtime (Phase 2)
+## The multi-session runtime
 
 - **One session = one process = one socket.** `fdx-session` binds its own
   endpoint under the runtime directory (`FDX_RUNTIME_DIR` →
   `$XDG_RUNTIME_DIR/fdx` → `/run/fdx/<uid>` → `/tmp/fdx-<uid>` fallback;
-  mode 0700, sockets 0600, symlinks rejected).
+  mode 0700, sockets 0600, symlinks rejected). Session ids are random 8-hex.
 - **Discovery is the filesystem.** `sockets/*.sock` + `sessions/*.json`
   metadata are independently verified (connect probe + lock-file flock +
   PID-reuse guard); stale entries are cleaned only when confirmed dead.
@@ -89,165 +92,152 @@ SQLite is used for persistence when `sqlite3.h` is present at build time (auto-d
   stop). Peer credentials (SO_PEERCRED) authenticate local clients.
 - **Protocol.** Length-prefixed JSON envelopes, 8 MiB cap, versioned
   handshake (`system.hello`), request/response + streamed events with
-  per-client bounded queues — a slow viewer never blocks an agent.
+  per-client bounded queues - a slow viewer never blocks an agent.
 - **Crash safety.** Session crash → stale entries cleaned, history preserved
   in per-session storage, `fdx session restart <id>` restores identity +
   conversation. TUI crash → nothing happens to the sessions.
 
-See `docs/PHASE2.md` for the Phase 2 PRD compliance map and
-`docs/PHASE3.md` for the execution engine map, honest real-vs-simulated
-account and validation evidence.
+Limits are configurable (`[sessions]`, `[ipc]`, `[process]`). See `docs/PHASE2.md` for the PRD compliance map.
 
-## The execution engine (Phase 3)
+## The execution engine
 
-- **Orchestrator.** Submit an objective (`execution.start`, a task from
-  the conversation, or `N` → task in the TUI); the planner splits it into
-  a task board with dependencies, selects a strategy
-  (`lead_workers` / `specialized` / `parallel`, config-overridable) and
-  spawns agents dynamically under `max_concurrent`.
+- **Orchestrator.** Submit an objective with `execution.start` (CLI or IPC);
+  the planner splits it into a task board with dependencies, selects a
+  strategy (`lead_workers` / `specialized` / `parallel`, config-overridable)
+  and spawns agents dynamically under `max_concurrent`.
 - **Isolated workspaces.** Every writable agent gets its own git worktree
-  with an own branch (or a project copy when the project is not a git
+  with its own branch (or a project copy when the project is not a git
   repo). All tool paths are validated against the workspace root; agents
   cannot leave it and cannot see each other's writes.
 - **Continuous execution.** The monitor loop observes tool results,
   evaluates acceptance criteria, repairs failed attempts with the failure
   reason, detects stuck agents (repeated identical failures → nudge →
-  reassign), restarts crashed agents and reassigns their tasks — never
+  reassign), restarts crashed agents and reassigns their tasks - never
   silently dropping an agent from the state.
 - **Approvals.** Destructive operations and non-allowlisted commands raise
   requests in the approval center (risk + expiry) that survive TUI
   disconnects; capability tiers deny outright and cannot be bypassed by
   delegation.
 - **Integration + review.** Completed contributions are collected,
-  conflicting paths detected (overlap and base drift — conflicting work
-  is preserved, never discarded), non-conflicting changes applied to the
-  shared project, then build/test validation and the adversarial review
-  run; a CRITICAL finding blocks completion until explicitly waived.
+  conflicting paths detected (overlap and base drift - conflicting work is
+  preserved, never discarded), non-conflicting changes applied to the shared
+  project, then build/test validation and the adversarial review run; a
+  CRITICAL finding blocks completion until explicitly waived.
 - **Persistence + recovery.** Engine state (mission, tasks, agents,
-  approvals, findings, workspaces, shared context) and the full event
-  stream are persisted (SQLite; dependency-free fallback). A killed
-  session process resumes its mission on restart — including integrating
-  work that was sitting in an agent workspace when the crash happened.
+  approvals, findings, workspaces, shared context) and the full event stream
+  are persisted (SQLite; dependency-free fallback). A killed session process
+  resumes its mission on restart - including integrating work that was
+  sitting in an agent workspace when the crash happened.
 
-```
-┌────────────────────────────────────────────────────────────┐
-│ fdx / Agents (Ctrl+T inside a session)                     │
-├────────────────────────────────────────────────────────────┤
-│ › ● coder-2      Working · coder                           │
-│     Inspecting workspace                                  │
-│     workspace: ~/proj/.fdx/workspaces/coder-2             │
-│   ● coder-3      Working · coder                           │
-│   ● tester-4     Working · tester                          │
-│   ✓ reviewer-5   Completed · reviewer                      │
-├────────────────────────────────────────────────────────────┤
-│ ↑↓ Agent   P Pause   R Resume   S Stop   F Refresh  Esc    │
-└────────────────────────────────────────────────────────────┘
-```
+Inside a session, `Ctrl+T` opens the Agents panel: a live table of agents
+(name, role, status) with `P` pause, `R` resume, `S` stop, `F` refresh and
+`Esc` back. See `docs/PHASE3.md` for the engine map and the honest
+real-vs-simulated account.
 
-## What works today
+## The interaction layer
 
-| Area | Status |
-|---|---|
-| Orchestrator: strategies, planner, task board, dynamic spawn | done (Phase 3) |
-| Agent lifecycle: roles, capability tiers, pause/resume/stop | done (Phase 3) |
-| Workspace isolation: worktrees + copies + hybrid, path safety | done (Phase 3) |
-| Tool runtime: fs/git/terminal/build/test/codeintel + audit log | done (Phase 3) |
-| Approval center: risk, expiry, persistence, per-agent caps | done (Phase 3) |
-| Agent messaging + searchable shared context | done (Phase 3) |
-| Integration: conflict detection, apply, never discard | done (Phase 3) |
-| Automated + adversarial review, findings, critical gate | done (Phase 3) |
-| Continuous execution: acceptance, repair, stuck detection | done (Phase 3) |
-| Recovery: restart/reassign, checkpoints, kill -9 resume | done (Phase 3) |
-| Engine persistence (SQLite) + persistent event replay | done (Phase 3) |
-| Engine CLI + in-session Agents panel (Ctrl+T) | done (Phase 3) |
-| Multi-session runtime: independent session processes over UDS | done (Phase 2) |
-| Filesystem discovery + stale detection + registry | done (Phase 2) |
-| Versioned framed IPC protocol + handshake + event streaming | done (Phase 2) |
-| Controller lease + observer/admin roles + peer auth | done (Phase 2) |
-| Agents Hub of real session processes; attach/detach/reconnect | done (Phase 2) |
-| Headless CLI: session list/create/stop/kill/restart/inspect | done (Phase 2) |
-| Single-column TUI (header / conversation / input / footer) | done |
-| Conversation: `>` user messages, `●` agent responses, wrapping | done |
-| Consolidated tool activity (`✓ Read 2 files · main.c, server.c`) | done |
-| Streaming-style incremental rendering + spinner (`⠋`) | done |
-| Independent scrolling (PgUp/PgDn/Home/End, auto-follow, scroll hint) | done |
-| Multiline input, history, Ctrl+A/E/U, bracketed paste | done |
-| Pasted text → compact `[Pasted Text #N · L lines]` refs, Ctrl+O expand | done |
-| Slash commands + `/` suggestion popup | done |
-| `@` file references with fuzzy suggestions | done |
-| Approval prompts (allow once / always / reject), destructive detection | done (over IPC in Phase 2) |
-| Agents Hub (Ctrl+G): statuses, create (N), switch, independent state | done (real processes in Phase 2) |
-| Change Review (`/diff`): unified diff, +/- stats, accept (A), revert (R) | done |
-| Persistence across restarts (SQLite or session files, per session) | done |
-| Agent engine: background threads, event queue, cancellation (Ctrl+C) | done (runs in session process) |
-| Tool registry: fs / search / execution / git with path-safety | done |
-| Provider abstraction + **simulated backend** (see below) | done |
-| Config file (`~/.config/fdx/config.toml`) | done |
-| 40×15 terminals, resize handling, no-color mode | done |
+fdx 4.0 reimplements the Claude Code interaction model natively. The reference was the official Claude Code CLI in tmux - v2.1.336 for the capture set, with the installed npm build reporting v2.1.353 during the Phase 4 verification - driven through a local mock Messages endpoint (`tools/mock_anthropic_server.py`), never a real API. Every claim in `docs/ux/` is tagged observed, documented, inferred or FDX, and known deviations are listed there.
 
-## The simulated backend
+- **Input.** Multiline editing, history, bracketed paste, paste chips (`[Pasted text #N +K lines]`, threshold 800 chars / 3 lines), kill ring (`Ctrl+K/U/W/Y`), word motion (`Alt+B/F/D`), undo (`Ctrl+_`), stash (`Ctrl+S`), reverse history search (`Ctrl+R`), 3-stage `Ctrl+C`, `Esc` interrupt / `Esc Esc` clear draft, `Ctrl+D` double-press exit.
+- **Discovery.** Slash-command registry with argument hints, prefix+substring filtering and ghost completion; `@` file mentions with fuzzy suggestions; `?` help overlay; `Ctrl+O` transcript viewer with prompt jumps.
+- **Modes and permissions.** `Shift+Tab` cycles manual → accept edits → plan → bypass permissions, shown as a footer pill. Destructive operations always prompt, regardless of mode. Approval cards are numbered, support a `Tab` comment field and survive disconnects.
+- **Presentation.** State-driven spinner with status verbs, `⏺`/`⎿` tool blocks with `✓`/`✗`, collapse notes (`… +N lines (ctrl+o to expand)`), run grouping (`⏺ X ×N`), six ANSI-16 theme presets, model and theme pickers.
+- **Hub.** Lifecycle sections with descriptive subtitles, urgency ordering, responsive fallback on small terminals, `Space` to reply, `Ctrl+R` to rename, `Enter`/`→` to attach.
 
-fdx ships with a **rule-based simulated provider** (`provider_mock.c`) so the entire pipeline — streaming responses, tool calls, approvals, change tracking, the Agents Hub — is fully usable **without any API key**. It really reads, searches, creates and runs things in your project:
-
-```
-list the files          inspect the project structure
-read @src/main.c        read and outline a file
-search TODO             search across the project
-create notes.txt        create a file (asks approval)
-add a comment to @src/main.c   edit a file (asks approval)
-run make                execute a command (asks approval)
-git status / git diff / git log
-anything else           grounded plan for the task
-```
-
-### Adding a real model provider
-
-`src/agent/provider.h` defines the abstraction (PRD §16.4): a provider drives the agent loop and emits `text` chunks, `op` status and tool calls through `AgentOps`; the engine handles permissions, execution, activity consolidation and change tracking. To add, say, an OpenAI-compatible provider:
-
-1. Add `src/agent/provider_openai.c` implementing `Provider *provider_openai_new(const Config*)`.
-2. Authenticate with `FDX_API_KEY`, stream SSE with libcurl, translate the model's tool-call JSON into `ops->tool(...)` calls, map token usage/errors.
-3. Register it in `mgr_create_idle()` (`src/agent/manager.c`) behind an env/config switch.
-
-No UI or engine changes are needed — consolidated activity, approvals and diffs work with any provider.
+Reference artifacts live in `research/` (tmux captures at matching sizes, frame sequences, per-key labs and side-by-side comparisons); the specifications, discrepancy report and implementation status are in `docs/ux/`, and Phase 4 scope and roadmap are in `docs/PHASE4.md`.
 
 ## Providers and settings
 
-`/model` lists the provider catalog (Anthropic, xAI, OpenCode, OpenAI, Google and the built-in mock) and switches the attached session over IPC. External providers run over HTTP through the provider runtime (`src/agent/provider_http.c`): the Anthropic Messages dialect for Anthropic, and OpenAI-compatible `/chat/completions` for xAI/OpenCode/OpenAI/Google. Prompt caching follows the dialect (explicit `cache_control` breakpoints for Anthropic, stable prefixes for the rest). API keys come from each provider's environment variable (`ANTHROPIC_API_KEY`, `XAI_API_KEY`, `OPENCODE_API_KEY`, ...); details in `docs/ux/provider-reference.md`.
+`/model` (or `Alt+P`) lists the provider catalog. Model ids are suggestions - the endpoint accepts whatever id it serves - and each row shows whether its API key is present.
 
-Configuration also accepts Claude-Code-style JSON settings, in precedence order: `~/.config/fdx/settings.json`, `<project>/.fdx/settings.json`, `<project>/.fdx/settings.local.json`, `$FDX_SETTINGS` (keys `model`, `provider`, `baseUrl`, `env`). Environment variables keep per-key precedence.
+| Provider | Catalog models | Dialect | Default base URL | API key |
+|---|---|---|---|---|
+| Anthropic | `claude-opus-5-5`, `claude-sonnet-5` | Anthropic Messages (`/v1/messages`) | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` |
+| xAI | `grok-4` | OpenAI-compatible (`/chat/completions`) | `https://api.x.ai/v1` | `XAI_API_KEY` |
+| OpenCode | `default` | OpenAI-compatible | none - configure `baseUrl`/`FDX_BASE_URL` | `OPENCODE_API_KEY` |
+| OpenAI | `gpt-5` | OpenAI-compatible | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
+| Google | `gemini-2.5-pro` | OpenAI-compatible | `https://generativelanguage.googleapis.com/v1beta/openai` | `GOOGLE_API_KEY` |
+| Built-in | `default` | mock (no HTTP) | - | none |
+
+External providers run over HTTP through `src/agent/provider_http.c`: it spawns the host `curl` binary with an argv vector (never a shell) and streams SSE. Selecting an entry sets provider/model/base URL for the process and, when a session is attached and idle, switches it over IPC with `session.set_model`. A busy or detached session keeps its model; the choice applies to sessions created next. `FDX_PROVIDER`, `FDX_MODEL` and `FDX_BASE_URL` are exported for spawned sessions.
+
+**Prompt caching** follows the dialect. Anthropic uses explicit `cache_control: {type: ephemeral}` breakpoints (max 4) on the last stable turn and the current turn. OpenAI-compatible endpoints cache automatically on a byte-stable prefix, so fdx keeps the prompt prefix stable and relies on the server-side cache.
+
+**JSON settings** are merged in this order (low to high precedence): `~/.config/fdx/settings.json`, `<project>/.fdx/settings.json`, `<project>/.fdx/settings.local.json`, then the file named by `$FDX_SETTINGS`. Recognized keys are `model`, `provider`, `baseUrl` (or `base_url`) and `env`, whose entries are exported into the session like Claude Code's env block. Environment variables keep per-key precedence.
+
+```json
+{
+  "model": "grok-4",
+  "provider": "xai",
+  "baseUrl": "https://api.x.ai/v1",
+  "env": { "XAI_API_KEY": "..." }
+}
+```
+
+The TOML equivalents are `[agent] default_model`, `provider` and `base_url`. Details: `docs/ux/provider-reference.md`.
+
+### The built-in mock provider
+
+With no key configured, fdx uses the rule-based simulated provider (`provider_mock.c`), so the whole pipeline - streaming, tool calls, approvals, change tracking, the Agents Hub - works offline. It really reads, searches, creates and runs things in your project:
+
+```
+list the files                inspect the project structure
+read @src/main.c              read and outline a file
+search TODO                   search across the project
+create notes.txt              create a file (asks approval)
+add a comment to @src/main.c   edit a file (asks approval)
+run make                      execute a command (asks approval)
+git status / git diff / git log
+anything else                 grounded plan for the task
+```
+
+### Adding a provider
+
+Add an entry to `CATALOG` in `src/agent/provider_registry.c` (provider id, label, suggested model, description, key env var, base URL, dialect). If it speaks one of the two existing dialects, no transport work is needed. Otherwise implement the dialect in `src/agent/provider_http.c`, or a new module behind `src/agent/provider.h`. The engine, UI and permission layers need no changes.
 
 ## Keys
 
 | Key | Action |
 |---|---|
-| `Enter` | Send message / accept popup item / attach in hub / start session |
-| `Alt+Enter` or `Ctrl+J` | Insert newline (Shift+Enter is terminal-dependent; most terminals cannot send it) |
-| `Ctrl+C` | Interrupt the running agent, reject an approval, or clear input |
-| `Ctrl+U` / `Ctrl+A` / `Ctrl+E` | Clear input / cursor to start / cursor to end |
+| `Enter` | Send message / accept popup item / attach in hub |
+| `Alt+Enter` or `Ctrl+J` | Insert newline (`Shift+Enter` is terminal-dependent) |
+| `Ctrl+C` | Interrupt the agent, reject an approval, clear input, or exit (3 stages) |
+| `Esc` / `Esc Esc` | Interrupt the agent (work is kept) / clear the draft |
+| `Ctrl+D` | Exit (press twice) |
 | `Ctrl+G` | Agents Hub |
-| `Ctrl+O` | Expand/collapse the most recent pasted text |
+| `Ctrl+B` | Back to the hub; the session keeps running |
+| `Ctrl+T` | Agents panel (task board) |
+| `Ctrl+O` | Transcript viewer |
+| `Ctrl+R` | Search prompt history (in hub: rename session) |
+| `Ctrl+S` | Stash / restore the prompt |
 | `Ctrl+L` | Redraw screen |
+| `Ctrl+U/K/W`, `Ctrl+Y` | Kill to start / end / word, paste last kill |
+| `Ctrl+_` | Undo input edit |
+| `Shift+Tab` | Cycle permission mode |
+| `Alt+P` | Model picker |
+| `Alt+B/F/D` | Word left / right / delete |
+| `↑`/`↓` | Move cursor, then input history |
 | `PgUp`/`PgDn`/`Home`/`End` | Scroll conversation |
-| `↑`/`↓` | Input history, popup/hub/diff navigation |
-| `N` / `D` / `Q` (in hub) | New session / detach / quit |
-| `@` | File reference popup (fuzzy) |
-| `/` | Command popup |
-| `Esc` | Close popup / leave screen / reject |
+| `/` `@` `!` `#` `?` | Commands / file mention / shell mode / note / help |
 
-Slash commands: `/help /clear /model /agents /new /files /diff /undo /status /exit`.
+In the hub: `↑↓` navigate, `Enter`/`→` attach, `Space` reply, `Ctrl+R` rename, `N` new, `D` detach, `Q` quit.
+
+Slash commands: `/help /clear /compact /context /model /config /status /theme /permissions /agents /tasks /files /diff /undo /memory /rename /resume /export /doctor /new /exit` (plus the hidden `/heapdump`).
 
 ## Configuration
 
-`~/.config/fdx/config.toml` (see `config/config.example.toml`):
+`~/.config/fdx/config.toml` (see `config/config.example.toml`). `FDX_CONFIG` selects another file; missing files are fine.
 
 ```toml
 [general]
-theme = "dark"            # "mono"/"none" disables colors
+theme = "dark"              # dark | light | *-daltonized | *-ansi; "mono"/"none" disables color
 show_timestamps = false
 auto_scroll = true
 
 [agent]
 default_model = "default"
+provider = "mock"           # anthropic | xai | opencode | openai | google | mock
+base_url = ""               # required for OpenCode; optional override otherwise
 max_iterations = 50
 max_concurrent_agents = 4
 
@@ -256,20 +246,38 @@ animation = true
 show_activity = true
 
 [permissions]
-auto_approve_reads = true    # file reads/searches/listings run without prompting
-auto_approve_writes = false  # writes/creates/edits/deletes ask for approval
-auto_approve_commands = false
+auto_approve_reads = true      # reads/searches/listings run without prompting
+auto_approve_writes = false    # writes/creates/edits/deletes ask
+auto_approve_commands = false  # shell commands ask
+mode = "autonomous"           # autonomous | allowlist | always_ask | tiers
+network = false               # network-capable tools are off by default
 
-# --- Phase 3: execution engine ---
+[sessions]
+max_sessions = 8
+max_clients_per_session = 4
+
+[ipc]
+max_message_size = 8388608    # 8 MiB framed message cap
+client_queue_limit = 1048576  # per-client outbound queue (backpressure)
+
+[process]
+startup_timeout_seconds = 10
+shutdown_timeout_seconds = 5
+heartbeat_interval_seconds = 10
+
 [agents]
-max_concurrent = 5           # agents running at once per session
+max_concurrent = 5
 dynamic_spawn = true
+max_delegation_depth = 4
 
 [orchestration]
-strategy = "dynamic"         # dynamic | lead_workers | specialized | parallel
+strategy = "dynamic"          # dynamic | lead_workers | specialized | parallel
+continuous_execution = true
 
 [workspace]
-strategy = "hybrid"          # hybrid (worktree, else copy) | worktree | copy | none
+strategy = "hybrid"           # hybrid | worktree | copy | none
+preserve_on_failure = true
+cleanup_completed = false
 
 [execution]
 max_runtime_seconds = 3600
@@ -277,54 +285,61 @@ detect_stuck_agents = true
 automatic_restart = true
 
 [review]
-adversarial = true           # scan changed files for defects
-block_on_critical = true     # CRITICAL findings block completion
+automated = true
+adversarial = true
+block_on_critical = true
+
+[integration]
+strategy = "agent"
+require_validation = true
 ```
 
-Destructive commands (`rm -rf`, `git reset --hard`, `sudo`, forks bombs, …) always require explicit approval, even when `auto_approve_commands = true`.
+Destructive commands (`rm -rf`, `git reset --hard`, `sudo`, fork bombs, …) always require explicit approval, even with auto-approve or bypass mode. Other environment overrides: `FDX_PROVIDER`, `FDX_MODEL`, `FDX_BASE_URL`, `FDX_SETTINGS`, `FDX_RUNTIME_DIR`, `FDX_LOG_LEVEL`.
+
+## What works today
+
+| Area | What ships |
+|---|---|
+| Multi-session runtime | Independent session process per session over UDS; filesystem discovery and stale cleanup; controller/observer/admin roles; versioned framed IPC with event replay; crash-safe restart |
+| Agents Hub | Live sessions grouped by lifecycle (Needs input / Working / Ready / Completed / Stopped), urgency ordering, responsive layouts, reply/rename/attach |
+| Conversation UI | Streaming agent text, consolidated tool activity, independent scrolling, multiline input, paste chips, history search, transcript viewer, help overlay, change review, approvals, undo |
+| Interaction layer | 22 slash commands (incl. hidden `/heapdump`), `@` mentions, `!` shell mode, `#` notes, kill ring/undo, permission modes, model/theme pickers, six theme presets |
+| Execution engine | Orchestrator + task board, isolated workspaces, tool runtime with audit log, approval center, agent messaging/shared context, integration with conflict detection, automated + adversarial review, stuck detection/repair, checkpoints |
+| Providers | Built-in mock plus the HTTP catalog (Anthropic, xAI, OpenCode, OpenAI, Google), per-dialect prompt caching, `/model` switching over IPC |
+| Persistence | SQLite when available (conversation, attachments, engine snapshots/events/tool audit), dependency-free flat-file fallback |
+| Platform | Linux/macOS, UTF-8 terminal, C17 + pthreads; tested down to 40×16; SGR mouse-wheel scrolling, no pointer clicks |
 
 ## Architecture
 
 ```
 src/
-├── main.c              entry point: TUI + session CLI (fdx session ...)
+├── main.c              entry point: TUI + CLI dispatch (fdx session ...)
 ├── app.c/h             state machine (ST_*), key dispatch, slash commands, event loop
+├── ux.c/h              UX layer: command registry, themes, modes, spinner, paste rules
 ├── tui_client.c/h      TUI-side IPC client: attach, event pump, conversation mirror
-├── render.c            single-column composition: header/conversation/input/footer,
-│                       Agents Hub, Approval, Change Review, New Session screens
+├── render.c/h          single-column composition: conversation, Agents Hub,
+│                       Agents panel, approval, change review, help, transcript
 ├── term.c/h            termios raw mode + ANSI cell-buffer renderer (double-buffered,
 │                       flicker-free diff repaint), key/bracketed-paste parsing
-├── text.c/h            UTF-8 decoding, display widths (CJK-aware), word wrap
+├── text.c/h            UTF-8 decoding/encoding, display widths (CJK-aware), word wrap
 ├── conversation.c/h    message model (user/agent/activity/pasted/error/system)
 │                       with per-message render caches
-├── input.c/h           line editor with history and multiline support
-├── config.c/h          TOML-subset parser for config.toml
+├── input.c/h           line editor: history, multiline, kill ring, undo
+├── config.c/h          TOML-subset parser + Claude-style JSON settings
 ├── permissions.c/h     approval requests + destructive-command detection
 ├── events.c/h          thread-safe event queue (agent threads → UI thread)
 ├── diffutil.c/h        Myers O(ND) diff → unified diffs + add/del stats
 ├── log.c/h             leveled logging (sessions: ~/.local/state/fdx/sessions/<id>.log)
 ├── storage.h           persistence API
-├── storage_sqlite.c    SQLite backend (agents/messages/attachments)
+├── storage_sqlite.c    SQLite backend
 ├── storage_flat.c      dependency-free session-file fallback
 ├── util.c/h            strbuf, paths, filesystem helpers, fuzzy match
-├── runtime/            Phase 2 runtime subsystem
-│   ├── runtime_dir.c   /run → XDG → /tmp resolution, 0700 + symlink safety
-│   ├── metadata.c      atomic session metadata JSON + manager/session locks
-│   └── discovery.c     registry scan, liveness probes, stale cleanup
-├── ipc/                Phase 2 IPC protocol
-│   ├── json.c          RFC 8259 parser/serializer
-│   ├── framing.c       [4B BE length][payload], partial r/w, 8 MiB cap
-│   ├── socket.c        UDS create/connect, 0600, peer credentials
-│   ├── server.c        poll() server, per-client bounded queues (backpressure)
-│   ├── client.c        connect + handshake + request/response + event buffer
-│   ├── protocol.c      envelope helpers
-│   └── events.c        session event log with sequence numbers + replay
-├── session/            Phase 2 session process + manager
-│   ├── session.c       socket-owning session core + lifecycle + graceful shutdown
-│   ├── session_ipc.c   PRD §9 method dispatch + role authorization
-│   ├── session_agent.c engine ↔ IPC bridge (deltas, activity, approvals)
-│   ├── session_main.c  fdx-session executable
-│   └── manager.c       spawn/discover/attach/stop/kill/restart + health pings
+├── runtime/            runtime_dir.c metadata.c discovery.c (+ runtime.h)
+├── ipc/                json.c framing.c socket.c server.c client.c protocol.c events.c
+├── session/            session.c session_ipc.c session_agent.c session_main.c manager.c
+├── engine/             task_board.c workspace.c toolreg.c procmgr.c codeintel.c
+│                       approvals.c comm.c review.c integration.c persist.c core.c
+│                       orchestrator.c (+ engine.h)
 └── agent/
     ├── agent.h         Agent/AgentMgr models and statuses
     ├── manager.c       lifecycle, per-agent queues, change tracking
@@ -332,80 +347,52 @@ src/
     │                   activity consolidation, cancellation
     ├── tools.c         filesystem/search/execution/git tools with path validation
     ├── provider.h      provider abstraction (AgentOps)
-    └── provider_mock.c simulated backend
+    ├── provider_mock.c built-in simulated backend
+    ├── provider_http.c HTTP runtime: Anthropic Messages + OpenAI-compatible
+    └── provider_registry.c  /model catalog
 ```
 
-**Execution engine model** (Phase 3): each session process hosts one
-`Engine` (`src/engine/`) next to the IPC server: task board, workspace
-manager, tool invocation log, background process manager, approval
-center, mailbox, shared context, review log and the orchestrator thread.
-Engine events are drained by the session loop into protocol events; agent
-workers are threads of the session process, each confined to its
-workspace root by the validated-path tool layer.
+**Process model:** `fdx` (TUI + manager + CLI) spawns detached `fdx-session` processes - one per coding session, each owning one UDS endpoint under the runtime directory. The TUI attaches as a controller (or observer) and mirrors the conversation from IPC events; agent execution, tools and persistence live entirely in the session process. Sessions survive TUI/manager exit.
 
-**Process model** (Phase 2, PRD §3/§5): `fdx` (TUI + manager + CLI) spawns detached
-`fdx-session` processes — one per coding session, each owning one UDS endpoint under
-the runtime directory. The TUI attaches as a controller (or observer) and mirrors the
-conversation from IPC events; agent execution, tools and persistence live entirely in
-the session process. Sessions survive TUI/manager exit.
+**Execution engine model:** each session process hosts one `Engine` (`src/engine/`) next to the IPC server: task board, workspace manager, tool invocation log, background process manager, approval center, mailbox, shared context, review log and the orchestrator thread. Engine events are drained by the session loop into protocol events; agent workers are threads of the session process, each confined to its workspace root by the validated-path tool layer.
 
-**Threading model**: inside a session, the IPC poll loop runs on the main thread and
-the agent engine executes in its own pthread, communicating through the internal
-event queue which the bridge translates into protocol events. Approval requests block
-the engine thread on a condition variable until a client resolves them over IPC.
+**Threading model:** inside a session, the IPC poll loop runs on the main thread, the agent engine runs in its own pthread, and the orchestrator drives agent workers through the internal event queue, which the bridge translates into protocol events. Approval requests block the requesting agent on a condition variable until a client resolves them over IPC.
 
-**Security** (PRD §23/§15): the runtime directory is 0700 and owned by the uid;
-sockets are 0600; symlinks are rejected; session ids are validated hex; peer
-credentials are checked; role authorization is enforced per method; project-relative
-path validation (lexical + `realpath` containment, symlink-aware) blocks traversal;
-writes/commands require approval per the permission policy; commands run via
-`/bin/sh -c` in the project directory with output caps, timeouts and process-group
-kill; no credentials are stored or logged.
+**Security:** the runtime directory is 0700 and owned by the uid; sockets are 0600; symlinks are rejected; session ids are validated hex; peer credentials are checked; role authorization is enforced per method; project-relative path validation (lexical + `realpath` containment, symlink-aware) blocks traversal; writes/commands require approval per the permission policy; commands run via `/bin/sh -c` in the project directory with output caps, timeouts and process-group kill; no credentials are stored or logged.
 
-**Persistence** (PRD §11): each session persists its conversation in a per-session
-storage namespace (SQLite when available, otherwise an atomic flat file); restarts
-restore identity + history; storage lives in `~/.local/share/fdx/`.
+**Persistence:** each session persists its conversation in a per-session storage namespace (SQLite when available, otherwise an atomic flat file); restarts restore identity + history. Storage lives in `~/.local/share/fdx/`, engine state in `~/.local/share/fdx/engine/` (`engine.db`, or atomic JSON snapshots/JSONL streams without SQLite).
+
+**Role mapping (MVC + Service):** fdx fits the classic roles, but not inside one process.
+
+| Role | Where it lives | What it does |
+|---|---|---|
+| Controller | `src/app.c` (IPC calls in `src/tui_client.c`) | event loop, key dispatch, screen/popup state |
+| View | `src/render.c`, `src/term.c`, `src/ux.c` | frame composition, cell diff + flip, visual primitives |
+| Model | `src/conversation.c`, `src/agent/*`, `src/engine/*`, `src/storage_*.c` | conversation, agent manager, execution engine/task board, storage |
+| Service | `src/session/*`, `src/agent/engine.c`, tool runtime, provider runtime | performs work, enforces permissions, persists state |
+
+Controller and View run in the TUI process; Model and Service live in the independent `fdx-session` process, connected by the versioned IPC protocol over its Unix domain socket. The TUI holds only a read mirror of the Model. That is not classic single-process MVC - and that split is exactly what makes the TUI disposable and lets sessions keep running after it exits.
 
 ## Testing
 
-- `make test` — unit tests (string/UTF-8/wrap, diff, config, conversation,
-  persistence) plus Phase 2 suites: runtime directory security
-  (`test_runtime_dir`), metadata/registry/discovery (`test_registry`), JSON
-  (`test_json`), framing (`test_framing`), protocol over real UDS
-  (`test_ipc`), the PRD milestone with two independent session processes
-  (`test_sessions`), crash recovery (`test_recovery`), security
-  (`test_security`) and load (10 sessions × 3 clients, `test_stress`) —
-  plus Phase 3 suites: task board (`test_taskboard`), workspaces
-  (`test_workspace`), tools/processes/code intel (`test_toolreg`),
-  approvals/messaging/findings (`test_approvals`), the in-process
-  multi-agent mission with integration + quality gate
-  (`test_orchestrator`), the PRD §21 end-to-end flows over real session
-  processes (`test_engine_ipc`) and failure recovery incl. kill -9
-  (`test_recovery2`).
-- `make smoke` — `tests/pty_smoke.py` drives the real binary in a
-  pseudo-terminal through a full multi-session flow (session creation,
-  attach, tool runs, `@` references, approvals over IPC, hub of live
-  sessions, second session, diff review, status, clean exit) and asserts on
-  the reconstructed screen.
-- `make milestone` — CLI end-to-end run of the PRD §29 milestone:
-  two independent sessions, separate UDS clients, messages to both,
-  disconnect, both sessions keep operating.
-- Session logs land in `~/.local/state/fdx/sessions/<id>.log`
-  (`FDX_LOG_LEVEL=debug` for detail).
+- `make test` - 23 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_conversation`, `test_storage`, `test_ux`. Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_approvals`, `test_orchestrator`, `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`).
+- `make smoke` - `tests/pty_smoke.py` drives the real binary in a pseudo-terminal through a full multi-session flow (session creation, attach, tool runs, `@` references, approvals over IPC, hub of live sessions, second session, diff review, status, clean exit) and asserts on the reconstructed screen.
+- `make visual-check` - 24 screens (20 golden frames + 4 invariant runs) captured from the real binary in a PTY at 80×24 and 60×20; `make visual` regenerates the goldens.
+- `make milestone` / `make milestone3` - CLI end-to-end demos: two independent Phase 2 sessions; the Phase 3 engine mission (multi-agent workspaces, integration, permission gate, interrupt/resume, TUI-disconnect survival, adversarial review gate).
+- Session logs land in `~/.local/state/fdx/sessions/<id>.log` (`FDX_LOG_LEVEL=debug` for detail).
 
 ## Known limitations
 
-- The bundled provider is simulated (see above); no HTTP client is bundled — wire a real provider through the abstraction.
+- The built-in provider is simulated and the engine's planner and adversarial reviewer are deterministic heuristics - see `docs/PHASE3.md` §3 for the honest real-vs-simulated account. The adversarial reviewer inspects changed files but cannot reason about intent.
+- Real Anthropic/xAI/OpenAI/Google/OpenCode endpoints are not verified in this sandbox (no keys). The Anthropic and OpenAI dialects were exercised end-to-end against local mock endpoints; OpenCode requires an explicit base URL.
 - `Shift+Enter` cannot be detected on most terminals; use `Alt+Enter` or `Ctrl+J` for multiline input.
 - The change-review screen tracks file changes made through agent tools in this session; unrelated working-tree changes belong to your normal git workflow (`git status`/`git diff` are available through the agent).
-- Expanded pasted text previews up to 10 lines with a `... (N more lines)` marker.
-- Mouse input is intentionally unsupported.
-- A future optional supervisor daemon (PRD §27) is not required; orphaned sessions keep running independently by design.
-- `/compact` is deferred until provider integration lands in the session process.
-- The bundled provider is simulated; the engine's planner and adversarial
-  reviewer are deterministic (see `docs/PHASE3.md` section 3 for the
-  honest real-vs-simulated account).
+- Pasted text becomes a `[Pasted text #N +K lines]` chip and is expanded into the prompt; the expanded box shows at most 10 lines, then a `... (N more lines)` marker.
+- Mouse wheel/touch scrolling is supported; pointer clicks, text selection and drag are not.
+- The execution engine runs one active mission per session, and agents are threads inside the session process - isolation is at the session boundary, as in Phase 2.
+- Code intelligence is heuristic and in-process; no LSP client or network-capable tool is bundled.
+- No supervisor daemon is required: orphaned sessions keep running independently by design.
 
 ## License
 
-MIT — see `LICENSE`.
+MIT - see `LICENSE`.

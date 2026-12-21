@@ -265,7 +265,7 @@ static int parse_one(Key *k, int allow_lone_esc) {
                 return 0; /* incomplete sequence, wait */
             }
             char fin = PEND.s[j];
-            char p1 = j > 2 ? PEND.s[j - 1] : 0;
+
             /* SGR mouse report: ESC [ < button ; x ; y M/m. Wheel up/down
              * (64/65) is what a touchpad/touchscreen scroll becomes. */
             if (fin == 'M' && n > 3 && PEND.s[2] == '<') {
