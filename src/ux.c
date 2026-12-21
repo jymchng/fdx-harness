@@ -42,55 +42,104 @@ const UxCmd UX_COMMANDS[] = {
     { NULL, NULL, NULL, 0 }
 };
 
-size_t ux_command_count(void) {
+/* ---------- dynamic command storage (skills) ---------- */
+/* Runtime-registered commands live after the static table. app.c fills this
+ * from discovered SKILL.md files; the strings are owned copies. */
+static UxCmd *g_dyn;
+static size_t g_ndyn, g_dyncap;
+
+static size_t static_command_count(void) {
     size_t n = 0;
     while (UX_COMMANDS[n].name) n++;
     return n;
+}
+
+void ux_command_clear_dynamic(void) {
+    for (size_t i = 0; i < g_ndyn; i++) {
+        free((char *)g_dyn[i].name);
+        free((char *)g_dyn[i].args);
+        free((char *)g_dyn[i].desc);
+    }
+    free(g_dyn);
+    g_dyn = NULL;
+    g_ndyn = g_dyncap = 0;
+}
+
+int ux_command_add_dynamic(const char *name, const char *args, const char *desc) {
+    if (!name || name[0] != '/' || name[1] == 0) return -1;
+    if (ux_command_find(name)) return -1;    /* built-ins and duplicates win */
+    if (g_ndyn == g_dyncap) {
+        g_dyncap = g_dyncap ? g_dyncap * 2 : 8;
+        g_dyn = xrealloc(g_dyn, g_dyncap * sizeof *g_dyn);
+    }
+    UxCmd *c = &g_dyn[g_ndyn++];
+    c->name = xstrdup(name);
+    c->args = xstrdup(args ? args : "");
+    c->desc = xstrdup(desc ? desc : "");
+    c->hidden = 0;
+    return 0;
+}
+
+size_t ux_command_count(void) {
+    return static_command_count() + g_ndyn;
+}
+
+const UxCmd *ux_command_at(size_t idx) {
+    size_t ns = static_command_count();
+    if (idx < ns) return &UX_COMMANDS[idx];
+    idx -= ns;
+    return idx < g_ndyn ? &g_dyn[idx] : NULL;
 }
 
 const UxCmd *ux_command_find(const char *name) {
     if (!name) return NULL;
     for (size_t i = 0; UX_COMMANDS[i].name; i++)
         if (strcmp(UX_COMMANDS[i].name, name) == 0) return &UX_COMMANDS[i];
+    for (size_t i = 0; i < g_ndyn; i++)
+        if (strcmp(g_dyn[i].name, name) == 0) return &g_dyn[i];
     return NULL;
 }
 
 const UxCmd **ux_command_filter(const char *token, size_t *n) {
     *n = 0;
     size_t tlen = token ? strlen(token) : 0;
-    const UxCmd **out = xmalloc((ux_command_count() + 1) * sizeof *out);
+    size_t total = ux_command_count();
+    const UxCmd **out = xmalloc((total + 1) * sizeof *out);
     /* pass 1: prefix matches (menu keeps registry order) */
-    for (size_t i = 0; UX_COMMANDS[i].name; i++) {
-        if (!UX_COMMANDS[i].hidden &&
-            strncasecmp(UX_COMMANDS[i].name + 1, token, tlen) == 0)
-            out[(*n)++] = &UX_COMMANDS[i];
+    for (size_t i = 0; i < total; i++) {
+        const UxCmd *c = ux_command_at(i);
+        if (!c->hidden && strncasecmp(c->name + 1, token, tlen) == 0)
+            out[(*n)++] = c;
     }
     if (*n) return out;
     /* pass 2: substring match anywhere (CC: fuzzy menu matching) */
-    for (size_t i = 0; UX_COMMANDS[i].name; i++) {
-        if (UX_COMMANDS[i].hidden) continue;
-        if (token[0] && strcasestr(UX_COMMANDS[i].name + 1, token))
-            out[(*n)++] = &UX_COMMANDS[i];
+    for (size_t i = 0; i < total; i++) {
+        const UxCmd *c = ux_command_at(i);
+        if (c->hidden) continue;
+        if (token[0] && strcasestr(c->name + 1, token))
+            out[(*n)++] = c;
     }
     return out;
 }
 
 static size_t count_prefix_matches(const char *token) {
-    size_t tlen = strlen(token), n = 0;
-    for (size_t i = 0; UX_COMMANDS[i].name; i++)
-        if (!UX_COMMANDS[i].hidden &&
-            strncasecmp(UX_COMMANDS[i].name + 1, token, tlen) == 0) n++;
+    size_t tlen = strlen(token), n = 0, total = ux_command_count();
+    for (size_t i = 0; i < total; i++) {
+        const UxCmd *c = ux_command_at(i);
+        if (!c->hidden && strncasecmp(c->name + 1, token, tlen) == 0) n++;
+    }
     return n;
 }
 
 const char *ux_command_ghost(const char *token) {
     if (!token || !*token) return NULL;
     if (count_prefix_matches(token) != 1) return NULL;  /* ambiguous: no ghost */
-    size_t tlen = strlen(token);
-    for (size_t i = 0; UX_COMMANDS[i].name; i++) {
-        if (UX_COMMANDS[i].hidden) continue;
-        if (strncasecmp(UX_COMMANDS[i].name + 1, token, tlen) == 0)
-            return UX_COMMANDS[i].name + 1 + tlen;
+    size_t tlen = strlen(token), total = ux_command_count();
+    for (size_t i = 0; i < total; i++) {
+        const UxCmd *c = ux_command_at(i);
+        if (c->hidden) continue;
+        if (strncasecmp(c->name + 1, token, tlen) == 0)
+            return c->name + 1 + tlen;
     }
     return NULL;
 }

@@ -21,14 +21,17 @@ typedef struct {
 
 extern const UxCmd UX_COMMANDS[];
 
-/* number of registered commands */
+/* number of registered commands (static built-ins + dynamic skills) */
 size_t ux_command_count(void);
+/* combined registry access: built-ins first, dynamic commands after.
+ * Returns NULL past the end. */
+const UxCmd *ux_command_at(size_t idx);
 /* exact lookup by name (case-sensitive, must include leading '/') */
 const UxCmd *ux_command_find(const char *name);
 /* filtered completion: prefix match first, then substring (Claude Code menu
- * rules). Returns malloc'd array of pointers into UX_COMMANDS; caller frees
- * the array only. *n receives the match count (>= matches_shown is possible
- * to compute separately). */
+ * rules). Returns malloc'd array of pointers into the combined registry;
+ * caller frees the array only. *n receives the match count (>= matches_shown
+ * is possible to compute separately). */
 const UxCmd **ux_command_filter(const char *token, size_t *n);
 /* ghost completion for classic inline style: returns the unmatched remainder
  * of the top prefix match (static storage), or NULL when 0 or >1 prefix
@@ -36,6 +39,15 @@ const UxCmd **ux_command_filter(const char *token, size_t *n);
 const char *ux_command_ghost(const char *token);
 /* "-N" count of additional matches beyond the ghost (>=0) */
 int ux_command_ghost_extra(const char *token);
+
+/* ---------- dynamic commands (skills) ---------- */
+
+/* Register a command at runtime (name includes the leading '/'). Rejected
+ * when the name already exists - built-ins always win - or when the name is
+ * malformed. Returns 0 on success. The registry owns copies of the strings. */
+int ux_command_add_dynamic(const char *name, const char *args, const char *desc);
+/* Drop every dynamic command (skills are re-discovered per app run). */
+void ux_command_clear_dynamic(void);
 
 /* ---------- permission prompt model ---------- */
 

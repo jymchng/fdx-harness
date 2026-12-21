@@ -8,6 +8,7 @@
 
 #include "config.h"
 #include "input.h"
+#include "skills.h"
 #include "ux.h"
 #include "agent/agent.h"
 #include "agent/provider.h"
@@ -42,6 +43,8 @@ typedef struct {
     Config cfg;
     char *root;
     char *root_label;    /* tilde-abbreviated */
+
+    SkillSet skills;                 /* discovered SKILL.md commands */
 
     SessionManager smgr;             /* discovery + lifecycle (PRD 6) */
     pthread_mutex_t smgr_mx;         /* smgr is touched by the create thread */
@@ -119,7 +122,7 @@ typedef struct {
 } App;
 
 int app_run(App *ap);            /* returns process exit code */
-void app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt);
+int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt);
 void app_do_command(App *ap, const char *line);
 void app_build_command_popup(App *ap);
 void app_build_files_popup(App *ap);

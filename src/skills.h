@@ -1,0 +1,58 @@
+/* fdx - skills.h: Agent Skills (SKILL.md) discovery and injection.
+ *
+ * A skill is a directory containing SKILL.md: YAML frontmatter (name,
+ * description) followed by markdown instructions. fdx discovers skills in
+ * ~/.config/fdx/skills and <project>/.fdx/skills, registers each as a slash
+ * command (project skills win on a duplicate name) and injects the body into
+ * the conversation when the command runs. See docs/ux/skills-reference.md. */
+#ifndef FDX_SKILLS_H
+#define FDX_SKILLS_H
+
+#include <stddef.h>
+
+/* Injected body cap: keeps one skill from flooding the context. A longer
+ * body is truncated at a UTF-8 boundary and the render adds a notice. */
+#define SKILL_MAX_BODY (16 * 1024)
+/* Menu description cap (the "/" popup renders one line per command). */
+#define SKILL_MAX_DESC 256
+/* Command-name cap (without the leading '/'). */
+#define SKILL_MAX_NAME 64
+
+typedef enum {
+    SKILL_SRC_USER = 0,     /* ~/.config/fdx/skills */
+    SKILL_SRC_PROJECT = 1   /* <project>/.fdx/skills */
+} SkillSource;
+
+typedef struct {
+    char *name;        /* command name, without the leading '/' */
+    char *desc;        /* one-line description for the "/" menu */
+    char *body;        /* markdown instructions, capped at SKILL_MAX_BODY */
+    size_t body_len;   /* original body length in bytes */
+    int truncated;     /* body_len > strlen(body) */
+    char *path;        /* SKILL.md path */
+    char *dir;         /* skill directory (supporting files live here) */
+    SkillSource source;
+} Skill;
+
+typedef struct {
+    Skill *v;
+    size_t n, cap;
+} SkillSet;
+
+void skills_init(SkillSet *s);
+void skills_free(SkillSet *s);
+
+/* Discover skills for this project. Missing directories are a no-op.
+ * Project skills shadow same-named user skills. Returns the number of
+ * skills loaded (s->n). */
+size_t skills_discover(SkillSet *s, const char *project_root);
+
+/* Exact lookup by command name (no leading slash). */
+const Skill *skills_find(const SkillSet *s, const char *name);
+
+/* Render the instruction message injected for a skill (malloc'd):
+ * "Skill: <name>" followed by the body, an optional truncation notice and
+ * the invocation arguments. */
+char *skills_render(const Skill *sk, const char *args);
+
+#endif

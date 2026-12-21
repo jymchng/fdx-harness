@@ -162,8 +162,8 @@ static int attach_and_open(App *ap, TuiSession *t) {
     return 0;
 }
 
-void app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt) {
-    if (!t) return;
+int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt) {
+    if (!t) return -1;
     /* expand pasted-text attachments into the prompt (PRD 14.1) */
     Sb prompt; sb_init(&prompt);
     sb_add(&prompt, text);
@@ -182,12 +182,13 @@ void app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment 
         j_free(payload);   /* freed by tui_send on success (consumed) */
         sb_free(&prompt);
         sys_msg_error(ap, "Failed to send: session not attached or not controller.");
-        return;
+        return -1;
     }
     sb_free(&prompt);
     if (queued)
         conv_add_system(&t->conv, "Message queued — it will run when the current task finishes.");
     ap->dirty = 1;
+    return 0;
 }
 
 Attachment *app_add_attachment(App *ap, const char *content) {
@@ -231,13 +232,14 @@ void app_build_command_popup(App *ap) {
     char **items = xmalloc((n + 1) * sizeof *items);
     char **descs = xmalloc((n + 1) * sizeof *descs);
     size_t k = 0;
-    for (size_t i = 0; UX_COMMANDS[i].name; i++) {
-        if (UX_COMMANDS[i].hidden) continue;
-        if (UX_COMMANDS[i].args && UX_COMMANDS[i].args[0])
-            items[k] = xstrdupf("%s %s", UX_COMMANDS[i].name, UX_COMMANDS[i].args);
+    for (size_t i = 0; i < n; i++) {
+        const UxCmd *c = ux_command_at(i);
+        if (!c || c->hidden) continue;
+        if (c->args && c->args[0])
+            items[k] = xstrdupf("%s %s", c->name, c->args);
         else
-            items[k] = xstrdup(UX_COMMANDS[i].name);
-        descs[k] = xstrdup(UX_COMMANDS[i].desc);
+            items[k] = xstrdup(c->name);
+        descs[k] = xstrdup(c->desc);
         k++;
     }
     popup_set_items(ap, items, descs, k);
@@ -467,14 +469,17 @@ void app_show_help(App *ap) {
 static void cmd_help(App *ap) {
     Sb b; sb_init(&b);
     sb_add(&b, "Commands:\n");
-    for (size_t i = 0; UX_COMMANDS[i].name; i++) {
-        if (UX_COMMANDS[i].hidden) continue;
-        if (UX_COMMANDS[i].args[0])
-            sb_addf(&b, "  %-22s %s\n",
-                    xstrdupf("%s %s", UX_COMMANDS[i].name, UX_COMMANDS[i].args),
-                    UX_COMMANDS[i].desc);
-        else
-            sb_addf(&b, "  %-22s %s\n", UX_COMMANDS[i].name, UX_COMMANDS[i].desc);
+    size_t total = ux_command_count();
+    for (size_t i = 0; i < total; i++) {
+        const UxCmd *c = ux_command_at(i);
+        if (!c || c->hidden) continue;
+        if (c->args[0]) {
+            char label[128];
+            snprintf(label, sizeof label, "%s %s", c->name, c->args);
+            sb_addf(&b, "  %-22s %s\n", label, c->desc);
+        } else {
+            sb_addf(&b, "  %-22s %s\n", c->name, c->desc);
+        }
     }
     sb_add(&b, "\nInput:  ! shell mode   @ file mention   # note   [paste chip]\n");
     sb_add(&b, "Keys:   Ctrl+C interrupt/clear/exit · Esc interrupt · Esc Esc clear draft\n");
@@ -585,6 +590,31 @@ static void cmd_memory(App *ap) {
         sys_msg(ap, "No notes yet. Start a line with # to save one.");
     }
     free(data);
+}
+
+static void app_run_skill(App *ap, const Skill *sk, const char *arg) {
+    TuiSession *t = ap->cur;
+    if (!t) {
+        sys_msg_error(ap, "No session attached - open one to use a skill.");
+        return;
+    }
+    if (!t->cl || !t->attached || !t->is_controller) {
+        sys_msg_error(ap, xstrdupf("Skill '%s': session is not attached as controller.",
+                                   sk->name));
+        return;
+    }
+    /* The injected instruction is a normal message on the wire (the provider
+     * protocol here has user/assistant turns only); it is prefixed with the
+     * skill name so the model can tell it apart from the user's own text. */
+    char *injected = skills_render(sk, arg);
+    int rc = app_send_user_message(ap, t, injected, NULL, 0);
+    free(injected);
+    if (rc != 0) return;
+    char *where = path_tilde(sk->path);
+    sys_msg(ap, xstrdupf("Skill '%s' loaded%s from %s.",
+                         sk->name, sk->truncated ? " (body truncated)" : "",
+                         where));
+    free(where);
 }
 
 void app_do_command(App *ap, const char *line) {
@@ -760,9 +790,14 @@ void app_do_command(App *ap, const char *line) {
     } else if (!strcmp(cmd, "/exit")) {
         ap->state = ST_EXIT;
     } else {
-        char msg[128];
-        snprintf(msg, sizeof msg, "Unknown command '%s' — try /help.", cmd);
-        sys_msg_error(ap, msg);
+        const Skill *sk = cmd[0] == '/' ? skills_find(&ap->skills, cmd + 1) : NULL;
+        if (sk) {
+            app_run_skill(ap, sk, arg);
+        } else {
+            char msg[128];
+            snprintf(msg, sizeof msg, "Unknown command '%s' — try /help.", cmd);
+            sys_msg_error(ap, msg);
+        }
     }
 }
 
@@ -1206,7 +1241,7 @@ static void finish_session_create(App *ap) {
         ap->create_id[0] = 0;
     } else {
         if (ap->cur) sys_msg_error(ap, ap->create_err[0] ? ap->create_err : "Session creation failed.");
-        else snprintf(ap->hub_error, sizeof ap->hub_error, "Session creation failed: %s",
+        else snprintf(ap->hub_error, sizeof ap->hub_error, "Session creation failed: %.200s",
                       ap->create_err[0] ? ap->create_err : "unknown error");
         ap->state = ST_AGENTS_HUB;
     }
@@ -1661,7 +1696,22 @@ static void dispatch(App *ap, Key *k) {
 }
 
 /* ---- main loop ---- */
+/* discover SKILL.md files and expose each as a "/" command */
+static void skills_load(App *ap) {
+    ux_command_clear_dynamic();
+    skills_free(&ap->skills);
+    skills_init(&ap->skills);
+    size_t n = skills_discover(&ap->skills, ap->root);
+    for (size_t i = 0; i < n; i++) {
+        const Skill *sk = &ap->skills.v[i];
+        char name[SKILL_MAX_NAME + 2];
+        snprintf(name, sizeof name, "/%s", sk->name);
+        ux_command_add_dynamic(name, "", sk->desc);
+    }
+}
+
 int app_run(App *ap) {
+    skills_load(ap);
     ap->dirty = 1;
     while (ap->state != ST_EXIT) {
         /* drain internal events (background creation, shell completion) */
@@ -1775,5 +1825,7 @@ int app_run(App *ap) {
     ap->team = NULL;
     j_free(ap->hub_agents);
     ap->hub_agents = NULL;
+    ux_command_clear_dynamic();
+    skills_free(&ap->skills);
     return 0;
 }
