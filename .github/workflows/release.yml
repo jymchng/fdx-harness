@@ -1,0 +1,63 @@
+name: release
+
+# Patch release on every merge to main: v4.0.N -> v4.0.N+1.
+# Skips when HEAD is already tagged, so re-runs never double-release.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: decide the next patch tag
+        id: next
+        run: |
+          git fetch --tags --force
+          if git describe --tags --exact-match HEAD >/dev/null 2>&1; then
+            echo "HEAD is already tagged - nothing to release"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          latest=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          if [ -z "$latest" ]; then
+            next=v4.0.0
+          else
+            base=${latest#v}
+            major=${base%%.*}; rest=${base#*.}
+            minor=${rest%%.*}; patch=${rest#*.}
+            next="v${major}.${minor}.$((patch + 1))"
+          fi
+          echo "tag=$next" >> "$GITHUB_OUTPUT"
+          echo "releasing $next"
+
+      - name: build and verify
+        if: steps.next.outputs.skip != 'true'
+        run: |
+          make -j"$(nproc)"
+          make test
+          make smoke
+          make visual-check
+
+      - name: tag and publish
+        if: steps.next.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.next.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "fdx $TAG"
+          git push origin "$TAG"
+          gh release create "$TAG" --generate-notes --title "$TAG"

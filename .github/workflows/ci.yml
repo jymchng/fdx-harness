@@ -1,0 +1,23 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        run: make -j"$(nproc)"
+      - name: unit and integration suites
+        run: make test
+      - name: pty smoke
+        run: make smoke
+      - name: visual regression
+        run: make visual-check
