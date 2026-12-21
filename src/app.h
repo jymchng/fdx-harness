@@ -89,6 +89,7 @@ typedef struct {
     Sb appr_comment;
     int esc_arm;               /* double-Esc arming (clear draft) */
     int64_t esc_arm_ms;
+    int ctrl_x_armed;          /* Ctrl+X prefix: next key is Ctrl+E (editor) */
     int64_t last_ctrlc_ms;     /* Ctrl+C 3-stage: interrupt -> clear -> exit */
     int ctrlc_stage;
     int64_t last_ctrld_ms;     /* Ctrl+D double-press exit (800 ms) */

@@ -58,4 +58,11 @@ size_t ed_word_start(Editor *e);
 /* byte offset of the end of the word after the cursor (rule A) */
 size_t ed_word_end(Editor *e);
 
+/* --- external editor handoff (Ctrl+X Ctrl+E) ---
+ * ed_draft_write() writes the draft to an open descriptor (0 = ok, -1 = error).
+ * ed_draft_load() reads an edited file back into the editor through the undo
+ * path: 1 = replaced, 0 = empty result (draft kept), -1 = unreadable. */
+int ed_draft_write(Editor *e, int fd);
+int ed_draft_load(Editor *e, const char *path);
+
 #endif

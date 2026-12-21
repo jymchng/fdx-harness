@@ -6,6 +6,11 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- External editor for the prompt (`Ctrl+X Ctrl+E`): opens the draft in
+  `$VISUAL`/`$EDITOR` (fallback `vi`) with the terminal suspended and
+  restored afterwards; a failing editor or an empty result keeps the draft.
+
 ## [4.0.2] - 2026-12-21
 
 ### Changed
