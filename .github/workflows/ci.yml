@@ -17,6 +17,8 @@ jobs:
         run: make -j"$(nproc)"
       - name: unit and integration suites
         run: make test
+      - name: mock API
+        run: make mock-check
       - name: pty smoke
         run: make smoke
       - name: visual regression

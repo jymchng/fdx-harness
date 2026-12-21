@@ -75,7 +75,7 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_taskboard tests/test_workspace tests/test_toolreg \
 	tests/test_approvals tests/test_orchestrator tests/test_subagents \
 	tests/test_engine_ipc tests/test_recovery2 tests/test_ux tests/test_skills \
-	tests/test_prompt_cache tests/test_mcp
+	tests/test_prompt_cache tests/test_mcp tests/test_provider_retry
 
 test: $(TESTS)
 	@fail=0; for t in $(TESTS); do \
@@ -100,6 +100,12 @@ tests/test_skills: tests/test_skills.c src/skills.c src/ux.c src/text.c src/util
 	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c src/ux.c src/text.c src/util.c $(LDLIBS)
 tests/test_mcp: tests/test_mcp.c src/agent/mcp.c src/util.c src/ipc/json.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_mcp.c src/agent/mcp.c src/util.c src/ipc/json.c src/log.c $(LDLIBS)
+tests/test_provider_retry: tests/test_provider_retry.c src/agent/provider_http.c \
+		src/agent/provider_registry.c src/agent/prompt_cache.c \
+		src/ipc/json.c src/util.c src/log.c
+	$(CC) $(CFLAGS) -o $@ tests/test_provider_retry.c src/agent/provider_http.c \
+		src/agent/provider_registry.c src/agent/prompt_cache.c \
+		src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 tests/test_storage: tests/test_storage.c $(CORE) src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_storage.c $(CORE) src/ipc/json.c $(LDLIBS)
 
@@ -129,7 +135,7 @@ ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.
 	src/engine/procmgr.c src/engine/codeintel.c src/engine/approvals.c \
 	src/engine/comm.c src/engine/review.c src/engine/integration.c \
 	src/engine/persist.c src/engine/core.c src/engine/orchestrator.c \
-	src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
+	src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c src/agent/prompt_cache.c \
 	src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/ux.c \
 	src/input.c src/config.c src/events.c src/log.c src/ipc/json.c $(STORAGE_SRC)
 

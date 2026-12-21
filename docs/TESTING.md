@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 25 suites
+make test          # all 29 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (25 entries).
+The suite list is the `TESTS` variable in the `Makefile` (29 entries).
 
 | Suite | Covers |
 | --- | --- |
@@ -28,11 +28,13 @@ The suite list is the `TESTS` variable in the `Makefile` (25 entries).
 | test_security | permission enforcement, path boundaries |
 | test_stress | bounded queues under load |
 | test_taskboard / test_workspace / test_toolreg / test_approvals / test_orchestrator / test_subagents / test_engine_ipc | execution engine (subagents: spawn/wait, delegation depth, capability inheritance) |
+| test_provider_retry | provider HTTP retry policy: 429/5xx retry-then-success, exhaustion, fail-fast 401, cancel during backoff (against the mock Messages API) |
 
 ## End-to-end
 
 ```sh
 make smoke      # PTY-driven UI flow with on-screen assertions
+make mock-check # mock Messages API: SSE, validation, MOCK_FAULT injection
 make milestone  # two independent sessions over UDS (PRD milestone)
 make shell-check # PTY regression: Ctrl+L during a running ! shell must not crash
 ```

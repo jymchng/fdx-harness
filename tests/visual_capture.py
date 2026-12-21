@@ -154,16 +154,24 @@ def wait_idle(app, seconds=20.0, must_see=False):
     end = time.time() + seconds
     seen_working = False
     absent = 0
+    start_text = app["scr"].text()
+    changed = False
     while time.time() < end:
         text = app["scr"].text()
+        if text != start_text:
+            changed = True
         if "esc to interrupt" in text:
             seen_working = True
             absent = 0
         else:
             absent += 1
-            # must_see: the turn has to be observed working first (used when
-            # the preceding needle can match the previous turn's text)
-            if (must_see and seen_working) or (not must_see and absent >= 5):
+            # must_see: prefer observing the working footer (used when the
+            # preceding needle can match the previous turn's text). A turn
+            # can also finish between samples - the mock streams
+            # synchronously - so a screen that changed and then stayed
+            # stable for a while counts as idle too.
+            if (must_see and seen_working) or (not must_see and absent >= 5) \
+                    or (must_see and changed and absent >= 10):
                 return True
         r, _, _ = select.select([app["master"]], [], [], 0.1)
         if r:

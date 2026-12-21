@@ -186,6 +186,8 @@ Reference artifacts live in `research/` (tmux captures at matching sizes, frame 
 
 External providers run over HTTP through `src/agent/provider_http.c`: it spawns the host `curl` binary with an argv vector (never a shell) and streams SSE. Selecting an entry sets provider/model/base URL for the process and, when a session is attached and idle, switches it over IPC with `session.set_model`. A busy or detached session keeps its model; the choice applies to sessions created next. `FDX_PROVIDER`, `FDX_MODEL` and `FDX_BASE_URL` are exported for spawned sessions.
 
+**Transient failures** (HTTP 429, retryable 5xx, curl transport errors) are retried up to 3 attempts with bounded exponential backoff, honoring `Retry-After` and cancellation. A failed attempt never enters the conversation history, so retries cannot duplicate a turn or resend truncated text. Details: `docs/ux/provider-reference.md`.
+
 **Prompt caching** follows the dialect. Anthropic uses explicit `cache_control: {type: ephemeral}` breakpoints (max 4) on the last stable turn and the current turn. OpenAI-compatible endpoints cache automatically on a byte-stable prefix, so fdx keeps the prompt prefix stable and relies on the server-side cache.
 
 **JSON settings** are merged in this order (low to high precedence): `~/.config/fdx/settings.json`, `<project>/.fdx/settings.json`, `<project>/.fdx/settings.local.json`, then the file named by `$FDX_SETTINGS`. Recognized keys are `model`, `provider`, `baseUrl` (or `base_url`) and `env`, whose entries are exported into the session like Claude Code's env block. Environment variables keep per-key precedence.
