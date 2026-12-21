@@ -19,6 +19,7 @@
 #endif
 #include "provider_http.h"
 #include "provider_registry.h"
+#include "prompt_cache.h"
 #include "../ipc/json.h"
 #include "../util.h"
 #include "../log.h"
@@ -123,7 +124,8 @@ typedef struct {
     struct { char id[128]; char name[64]; char *args; } tools[16];
     char stop[32];
     int error;
-    long cread, ccreate;     /* cache read / creation tokens reported */
+    PromptCacheUsage cache;  /* cache read / write tokens reported */
+    int cache_seen;
     Sb errmsg;
 } Stream;
 
@@ -150,8 +152,7 @@ static void handle_anthropic_event(Stream *s, JVal *v) {
     const char *type = jstr(v, "type", "");
     if (!strcmp(type, "message_start")) {
         JVal *u = j_obj_get(j_obj_get(v, "message"), "usage");
-        s->cread = j_as_long(j_obj_get(u, "cache_read_input_tokens"), 0);
-        s->ccreate = j_as_long(j_obj_get(u, "cache_creation_input_tokens"), 0);
+        if (prompt_cache_usage_anthropic(&s->cache, u)) s->cache_seen = 1;
     } else if (!strcmp(type, "content_block_start")) {
         JVal *cb = j_obj_get(v, "content_block");
         const char *bt = jstr(cb, "type", "");
@@ -179,10 +180,7 @@ static void handle_anthropic_event(Stream *s, JVal *v) {
 
 static void handle_openai_event(Stream *s, JVal *v) {
     JVal *usage = j_obj_get(v, "usage");
-    if (usage) {
-        JVal *det = j_obj_get(usage, "prompt_tokens_details");
-        s->cread = j_as_long(j_obj_get(det, "cached_tokens"), 0);
-    }
+    if (usage && prompt_cache_usage_openai(&s->cache, usage)) s->cache_seen = 1;
     if (jstr(v, "error", "")[0]) {
         s->error = 1;
         append_text(&s->errmsg, jstr(v, "error", "provider error"));
@@ -284,56 +282,25 @@ static int run_tool(AgentOps *ops, const char *name, const char *args_json,
 
 /* Cache control: Anthropic takes explicit ephemeral breakpoints (max 4);
  * OpenAI-compatible providers cache automatically on a byte-stable prefix,
- * which is why the history is only ever appended to. */
-static JVal *cache_ctl(void) {
-    JVal *cc = j_obj();
-    j_obj_set(cc, "type", j_str("ephemeral"));
-    return cc;
-}
-
-static void mark_cache(JVal *msg) {
-    if (!msg || msg->t != J_OBJ) return;
-    JVal *content = j_obj_get(msg, "content");
-    if (!content) return;
-    if (content->t == J_STR) {
-        JVal *arr = j_arr();
-        JVal *b = j_obj();
-        j_obj_set(b, "type", j_str("text"));
-        j_obj_set(b, "text", j_str(content->str ? content->str : ""));
-        j_obj_set(b, "cache_control", cache_ctl());
-        j_arr_add(arr, b);
-        j_obj_set(msg, "content", arr);
-    } else if (content->t == J_ARR && j_arr_len(content) > 0) {
-        JVal *last = j_arr_get(content, j_arr_len(content) - 1);
-        if (last && last->t == J_OBJ) j_obj_set(last, "cache_control", cache_ctl());
-    }
-}
-
-static void strip_cache(JVal *msgs) {
-    for (size_t i = 0; i < j_arr_len(msgs); i++) {
-        JVal *content = j_obj_get(j_arr_get(msgs, i), "content");
-        if (!content || content->t != J_ARR) continue;
-        for (size_t b = 0; b < j_arr_len(content); b++) {
-            JVal *blk = j_arr_get(content, b);
-            if (blk && blk->t == J_OBJ) j_free(j_obj_take(blk, "cache_control"));
-        }
-    }
-}
-
-static void prepare_cache(HttpCtx *h) {
-    if (h->dialect != PROV_DIALECT_ANTHROPIC) return;  /* automatic elsewhere */
-    strip_cache(h->msgs);
-    size_t n = j_arr_len(h->msgs);
-    if (n >= 2) mark_cache(j_arr_get(h->msgs, n - 2)); /* last stable turn */
-    if (n >= 1) mark_cache(j_arr_get(h->msgs, n - 1)); /* current turn      */
-}
-
+ * which is why the history is only ever appended to. Breakpoints are placed
+ * on a copy (prompt_cache.c): the stored history stays marker-free so both
+ * dialects keep the same prefix from one step to the next. */
 static JVal *build_request(HttpCtx *h) {
     JVal *req = j_obj();
     j_obj_set(req, "model", j_str(h->cfg.default_model));
     j_obj_set(req, "max_tokens", j_num(HTTP_MAX_TOKENS));
     j_obj_set(req, "stream", j_bool(1));
-    j_obj_set(req, "messages", h->msgs);
+    JVal *msgs = prompt_cache_clone(h->msgs);
+    j_obj_set(req, "messages", msgs ? msgs : j_arr());
+    if (h->dialect == PROV_DIALECT_ANTHROPIC) {
+        prompt_cache_anthropic_apply(req);
+    } else {
+        /* Without include_usage the stream carries no usage chunk at all,
+         * so cached_tokens could never be read (OpenAI/xAI document it). */
+        JVal *so = j_obj();
+        j_obj_set(so, "include_usage", j_bool(1));
+        j_obj_set(req, "stream_options", so);
+    }
     return req;
 }
 
@@ -350,10 +317,8 @@ static int http_run(AgentOps *ops, const char *prompt) {
 
     for (int step = 0; step < HTTP_MAX_STEPS; step++) {
         if (ops->cancel && *ops->cancel) return -1;
-        prepare_cache(h);
         JVal *req = build_request(h);
         char *payload = j_dump(req);
-        h->msgs = j_obj_take(req, "messages");   /* keep ownership */
         j_free(req);
 
         Stream s;
@@ -378,9 +343,14 @@ static int http_run(AgentOps *ops, const char *prompt) {
             j_arr_add(h->msgs, am);
         }
 
-        if (s.cread || s.ccreate)
-            log_msg(LOG_INFO, "provider cache: read=%ld creation=%ld",
-                    s.cread, s.ccreate);
+        if (s.cache.prompt_tokens || s.cache.cached_tokens ||
+            s.cache.cache_write_tokens)
+            log_msg(LOG_INFO, "provider %s cache: prompt=%ld read=%ld write=%ld",
+                    h->cfg.provider, s.cache.prompt_tokens,
+                    s.cache.cached_tokens, s.cache.cache_write_tokens);
+        else if (!s.cache_seen)
+            log_msg(LOG_DEBUG, "provider %s reported no cache usage",
+                    h->cfg.provider);
         int interrupted = (ops->cancel && *ops->cancel);
         if (s.error) {
             ops->text(ops->ud, "\n", 1);
