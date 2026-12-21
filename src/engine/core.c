@@ -1,0 +1,692 @@
+/* fdx - core.c: execution engine core (Execution Engine PRD 14).
+ * Lifecycle, the internal event queue that the session process translates
+ * into protocol events, and the agent-facing operations exposed over IPC
+ * (agent.list/create/message/pause/resume/stop, execution.status and
+ * friends). The engine is transport-agnostic: no socket code here. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "engine.h"
+#include "../util.h"
+#include "../log.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <unistd.h>
+#include <errno.h>
+
+#define ENGINE_EVQ_MAX 512
+
+int engine_init(Engine *e, AgentMgr *mgr, const Config *cfg,
+                const char *session_id, const char *project, char *err, size_t errn) {
+    (void)err; (void)errn;
+    memset(e, 0, sizeof *e);
+    e->mgr = mgr;
+    e->cfg = cfg;
+    snprintf(e->session_id, sizeof e->session_id, "%s", session_id);
+    snprintf(e->project, sizeof e->project, "%s", project);
+    tb_init(&e->board);
+    wsm_init(&e->wsm, project);
+    ac_init(&e->ac);
+    rl_init(&e->findings);
+    sctx_init(&e->sctx);
+    mail_init(&e->mail);
+    e->pm = pm_new();
+    pthread_mutex_init(&e->mx, NULL);
+    pthread_mutex_init(&e->spawn_mx, NULL);
+    pthread_cond_init(&e->cv, NULL);
+    pthread_mutex_init(&e->evmx, NULL);
+    e->mission.state = MS_IDLE;
+    mgr->eng = e;
+    for (size_t i = 0; i < mgr->n; i++)
+        mgr->a[i]->eng = e;
+    return 0;
+}
+
+void engine_free(Engine *e) {
+    orch_stop(e);
+    for (int i = 0; i < 3; i++) pm_pump(e->pm);
+    pm_free(e->pm);
+    tb_free(&e->board);
+    wsm_free(&e->wsm);
+    ac_free(&e->ac);
+    rl_free(&e->findings);
+    sctx_free(&e->sctx);
+    mail_free(&e->mail);
+    pthread_mutex_lock(&e->evmx);
+    for (size_t i = 0; i < e->evn; i++) free(e->ev[i].json);
+    free(e->ev);
+    pthread_mutex_unlock(&e->evmx);
+    pthread_mutex_destroy(&e->evmx);
+    pthread_mutex_destroy(&e->spawn_mx);
+    pthread_mutex_destroy(&e->mx);
+    pthread_cond_destroy(&e->cv);
+    memset(e, 0, sizeof *e);
+}
+
+/* ---- internal event queue (session bridge) ---- */
+
+void engev_post(Engine *e, const char *event, JVal *payload) {
+    if (!e) { j_free(payload); return; }
+    char *json = j_dump(payload);
+    j_free(payload);
+    pthread_mutex_lock(&e->evmx);
+    if (e->evn >= ENGINE_EVQ_MAX) {
+        /* bounded: drop the oldest (durable copies live in the event log) */
+        free(e->ev[e->evhead].json);
+        e->evhead = (e->evhead + 1) % ENGINE_EVQ_MAX;
+        e->evn--;
+    }
+    if (e->evn == 0) e->evhead = 0;
+    if (e->ev == NULL)
+        e->ev = xmalloc(ENGINE_EVQ_MAX * sizeof *e->ev);
+    size_t tail = (e->evhead + e->evn) % ENGINE_EVQ_MAX;
+    snprintf(e->ev[tail].event, sizeof e->ev[tail].event, "%s", event);
+    e->ev[tail].json = json;
+    e->evn++;
+    pthread_mutex_unlock(&e->evmx);
+}
+
+void engine_pump(Engine *e, EngPublishFn fn, void *ud) {
+    if (!e || !fn) return;
+    for (;;) {
+        pthread_mutex_lock(&e->evmx);
+        if (e->evn == 0) { pthread_mutex_unlock(&e->evmx); return; }
+        EngEv ev = e->ev[e->evhead];
+        e->ev[e->evhead].json = NULL;
+        e->evhead = (e->evhead + 1) % ENGINE_EVQ_MAX;
+        e->evn--;
+        pthread_mutex_unlock(&e->evmx);
+        JVal *payload = j_parse(ev.json, strlen(ev.json));
+        free(ev.json);
+        if (payload) fn(ud, ev.event, payload);
+        else j_free(payload);
+    }
+}
+
+/* ---- hooks used by the agent engine ---- */
+
+void engine_record_tool(Engine *e, Agent *a, const char *tool, const char *args,
+                        int status, const char *out_summary) {
+    if (!e) return;
+    char aname[32] = "?";
+    if (a) { pthread_mutex_lock(&a->mx); snprintf(aname, sizeof aname, "%s", a->name); pthread_mutex_unlock(&a->mx); }
+    ToolInv *inv = tlog_begin(&e->tlog, tool, aname, args);
+    tlog_end(&e->tlog, inv, status, out_summary);
+    epersist_log_tool(e->ep, inv);
+}
+
+ProcMgr *engine_procmgr(Engine *e) {
+    return e ? e->pm : NULL;
+}
+
+ApprovalRec *engine_approval_raise(Engine *e, Agent *a, const char *action,
+                                   const char *target, const char *reason, int risk) {
+    return ac_raise(e, a, action, target, reason, risk, 300);
+}
+
+const char *engine_agent_root(Engine *e, Agent *a) {
+    (void)e;
+    if (a && a->root && a->root[0]) return a->root;
+    return a && a->mgr ? a->mgr->root : ".";
+}
+
+/* ---- status / listing (PRD 14.2) ---- */
+
+static JVal *agent_json(Agent *a) {
+    pthread_mutex_lock(&a->mx);
+    JVal *o = j_obj();
+    char idbuf[16];
+    snprintf(idbuf, sizeof idbuf, "%d", a->id);
+    j_obj_set(o, "agent_id", j_str(idbuf));
+    j_obj_set(o, "name", j_str(a->name));
+    j_obj_set(o, "role", j_str(agent_role_str(a->role)));
+    j_obj_set(o, "status", j_str(agent_status_str(a->status)));
+    j_obj_set(o, "symbol", j_str(agent_status_sym(a->status)));
+    j_obj_set(o, "task", j_str(a->task ? a->task : ""));
+    j_obj_set(o, "operation", j_str(a->op ? a->op : ""));
+    j_obj_set(o, "changes", j_num((double)a->nch));
+    j_obj_set(o, "pending_messages", j_num((double)a->nq));
+    j_obj_set(o, "paused", j_bool(a->paused));
+    j_obj_set(o, "restarts", j_num(a->restarts));
+    j_obj_set(o, "stuck", j_bool(a->stuck_count >= 3));
+    j_obj_set(o, "delegation_depth", j_num(a->delegation_depth));
+    int parent_id = a->parent_id;
+    unsigned caps = a->caps;
+    pthread_mutex_unlock(&a->mx);
+    if (parent_id) {
+        /* parent-child linkage is visible in agent.list (PRD 3.2D) */
+        Agent *p = mgr_by_id(a->mgr, parent_id);
+        char pname[32] = "";
+        if (p) {
+            pthread_mutex_lock(&p->mx);
+            snprintf(pname, sizeof pname, "%s", p->name);
+            pthread_mutex_unlock(&p->mx);
+        }
+        j_obj_set(o, "parent_id", j_num(parent_id));
+        j_obj_set(o, "parent", j_str(pname));
+        j_obj_set(o, "subagent", j_bool(1));
+    } else {
+        j_obj_set(o, "subagent", j_bool(0));
+    }
+    JVal *ca = j_arr();
+    if (caps & CAP_READ) j_arr_add(ca, j_str("read"));
+    if (caps & CAP_WRITE) j_arr_add(ca, j_str("workspace-write"));
+    if (caps & CAP_SHELL) j_arr_add(ca, j_str("shell"));
+    if (caps & CAP_GIT) j_arr_add(ca, j_str("git"));
+    if (caps & CAP_NET) j_arr_add(ca, j_str("network"));
+    j_obj_set(o, "capabilities", ca);
+    if (a->ws_id[0]) j_obj_set(o, "workspace", j_str(a->ws_id));
+    if (a->root) j_obj_set(o, "workspace_path", j_str(a->root));
+    return o;
+}
+
+JVal *engine_agents_json(Engine *e) {
+    JVal *arr = j_arr();
+    for (size_t i = 0; i < e->mgr->n; i++)
+        j_arr_add(arr, agent_json(e->mgr->a[i]));
+    return arr;
+}
+
+JVal *engine_agent_json(Engine *e, const char *name_or_id) {
+    Agent *a = mgr_by_name(e->mgr, name_or_id);
+    if (!a) {
+        char *end = NULL;
+        long id = strtol(name_or_id, &end, 10);
+        if (end && *end == 0) a = mgr_by_id(e->mgr, (int)id);
+    }
+    return a ? agent_json(a) : NULL;
+}
+
+/* ---- mission control ---- */
+
+int engine_submit(Engine *e, const char *task, char *err, size_t errn) {
+    pthread_mutex_lock(&e->mx);
+    if (e->mission.state != MS_IDLE && e->mission.state != MS_COMPLETED &&
+        e->mission.state != MS_FAILED && e->mission.state != MS_CANCELLED) {
+        pthread_mutex_unlock(&e->mx);
+        snprintf(err, errn, "a mission is already running (%s)",
+                 mission_state_str(e->mission.state));
+        return -1;
+    }
+    snprintf(e->mission.goal, sizeof e->mission.goal, "%s", task);
+    e->mission.state = MS_PLANNING;
+    e->mission.started = e->mission.updated = time(NULL);
+    e->mission.report[0] = 0;
+    e->mission.integration_ok = 0;
+    e->agents_spawned = 0;
+    e->mission.deadline_ms = now_ms() + (int64_t)(e->cfg->exec_max_runtime_seconds) * 1000;
+    snprintf(e->mission.id, sizeof e->mission.id, "mission-%d", (int)(time(NULL) % 100000));
+    pthread_mutex_unlock(&e->mx);
+    pthread_cond_signal(&e->cv);
+    log_msg(LOG_INFO, "mission submitted: %s", task);
+    return 0;
+}
+
+int engine_interrupt(Engine *e) {
+    /* PRD 8.4: interrupt the whole agent team; workspaces and execution
+     * state are preserved; tasks return to the board for reassignment */
+    pthread_mutex_lock(&e->mx);
+    e->pause_new_work = 1;
+    pthread_mutex_unlock(&e->mx);
+    for (size_t i = 0; i < e->mgr->n; i++) {
+        Agent *a = e->mgr->a[i];
+        mgr_cancel(a);                    /* stops the current tool run */
+    }
+    pthread_mutex_lock(&e->board.mx);
+    for (size_t i = 0; i < e->board.n; i++) {
+        EngineTask *t = &e->board.t[i];
+        if (t->state == TK_ASSIGNED || t->state == TK_IN_PROGRESS) {
+            t->state = TK_READY;
+            t->assignee = -1;
+            t->updated = time(NULL);
+        }
+    }
+    pthread_mutex_unlock(&e->board.mx);
+    JVal *pl = j_obj();
+    j_obj_set(pl, "action", j_str("interrupt"));
+    engev_post(e, "execution.interrupted", pl);
+    log_msg(LOG_INFO, "execution interrupted (team paused)");
+    return 0;
+}
+
+int engine_resume_execution(Engine *e) {
+    pthread_mutex_lock(&e->mx);
+    int was_paused = e->pause_new_work;
+    e->pause_new_work = 0;
+    MissionState ms = e->mission.state;
+    pthread_mutex_unlock(&e->mx);
+
+    /* blocked missions: re-check the critical-findings gate (PRD 11.3) */
+    if (ms == MS_BLOCKED) {
+        int blocking = e->cfg->review_block_on_critical ? rl_critical_open(&e->findings) : 0;
+        pthread_mutex_lock(&e->mx);
+        if (!blocking) {
+            e->mission.state = MS_COMPLETED;
+            e->mission.updated = time(NULL);
+            pthread_mutex_unlock(&e->mx);
+            JVal *pl = j_obj();
+            j_obj_set(pl, "state", j_str("COMPLETED"));
+            j_obj_set(pl, "note", j_str("critical findings resolved or waived"));
+            engev_post(e, "mission.completed", pl);
+        } else {
+            pthread_mutex_unlock(&e->mx);
+        }
+    }
+
+    /* restart queued work on idle agents */
+    for (size_t i = 0; i < e->mgr->n; i++) {
+        Agent *a = e->mgr->a[i];
+        pthread_mutex_lock(&a->mx);
+        a->paused = 0;
+        int idle_queued = (a->thread_state != 1 && a->nq > 0);
+        pthread_mutex_unlock(&a->mx);
+        if (idle_queued) engine_start(e->mgr, a);
+    }
+    pthread_cond_signal(&e->cv);
+    JVal *pl = j_obj();
+    j_obj_set(pl, "action", j_str("resume"));
+    j_obj_set(pl, "was_paused", j_bool(was_paused));
+    engev_post(e, "execution.resumed", pl);
+    return 0;
+}
+
+JVal *engine_status_json(Engine *e) {
+    pthread_mutex_lock(&e->mx);
+    JVal *o = j_obj();
+    j_obj_set(o, "mission_id", j_str(e->mission.id));
+    j_obj_set(o, "goal", j_str(e->mission.goal));
+    j_obj_set(o, "state", j_str(mission_state_str(e->mission.state)));
+    j_obj_set(o, "strategy", j_str(e->mission.strategy));
+    j_obj_set(o, "paused", j_bool(e->pause_new_work));
+    j_obj_set(o, "agents_spawned", j_num(e->agents_spawned));
+    j_obj_set(o, "report", j_str(e->mission.report));
+    pthread_mutex_unlock(&e->mx);
+    pthread_mutex_lock(&e->board.mx);
+    int completed = 0, active = 0, failed = 0, total = 0;
+    for (size_t i = 0; i < e->board.n; i++) {
+        EngineTask *t = &e->board.t[i];
+        total++;
+        if (t->state == TK_COMPLETED) completed++;
+        else if (t->state == TK_FAILED || t->state == TK_CANCELLED) failed++;
+        else active++;
+    }
+    pthread_mutex_unlock(&e->board.mx);
+    j_obj_set(o, "tasks_total", j_num(total));
+    j_obj_set(o, "tasks_completed", j_num(completed));
+    j_obj_set(o, "tasks_active", j_num(active));
+    j_obj_set(o, "tasks_failed", j_num(failed));
+    j_obj_set(o, "agents", j_num((double)e->mgr->n));
+    j_obj_set(o, "agents_working", j_num((double)mgr_working_count(e->mgr)));
+    j_obj_set(o, "background_procs", j_num((double)pm_running_count(e->pm)));
+    j_obj_set(o, "findings", j_num((double)e->findings.n));
+    j_obj_set(o, "critical_findings", j_num((double)rl_critical_open(&e->findings)));
+    return o;
+}
+
+/* ---- agent-facing operations ---- */
+
+static WsKind ws_kind_for_role(const Config *cfg, AgentRole role) {
+    if (!strcmp(cfg->ws_strategy, "none")) return WS_NONE;
+    if (role == ROLE_REVIEWER || role == ROLE_INTEGRATOR || role == ROLE_PLANNER)
+        return WS_NONE;                     /* inspect the shared project */
+    if (!strcmp(cfg->ws_strategy, "worktree")) return WS_WORKTREE;
+    if (!strcmp(cfg->ws_strategy, "copy")) return WS_COPY;
+    return WS_WORKTREE;                     /* hybrid: falls back to copy */
+}
+
+int engine_agent_create(Engine *e, const char *role, const char *task,
+                        unsigned caps, char *name_out, size_t n,
+                        char *err, size_t errn) {
+    AgentRole r = ROLE_CODER;
+    if (role && *role && agent_role_from_str(role, &r) != 0) {
+        snprintf(err, errn, "unknown role '%s'", role);
+        return -1;
+    }
+    pthread_mutex_lock(&e->mx);
+    int at_limit = (int)e->mgr->n >= e->cfg->agents_max_concurrent ||
+                   e->agents_spawned >= e->cfg->agents_max_concurrent * 4;
+    pthread_mutex_unlock(&e->mx);
+    if (at_limit) {
+        snprintf(err, errn, "agent limit reached (max_concurrent=%d)",
+                 e->cfg->agents_max_concurrent);
+        return -1;
+    }
+    Agent *a = mgr_create_idle(e->mgr, task && *task ? task : NULL);
+    mgr_set_role(a, r, caps ? caps : CAP_DEFAULT);
+
+    /* workspace provisioning (PRD 4) */
+    WsKind kind = ws_kind_for_role(e->cfg, r);
+    char ws_id[64] = "";
+    if (kind != WS_NONE) {
+        if (wsm_create(&e->wsm, kind, a->name, ws_id, sizeof ws_id, err, errn) == 0) {
+            snprintf(a->ws_id, sizeof a->ws_id, "%s", ws_id);
+            Workspace *w = wsm_by_id(&e->wsm, ws_id);
+            if (w) {
+                free(a->root);
+                a->root = xstrdup(w->root);
+            }
+        } else {
+            log_msg(LOG_WARN, "workspace provisioning failed for %s: %s", a->name, err);
+        }
+    }
+
+    pthread_mutex_lock(&e->mx);
+    e->agents_spawned++;
+    pthread_mutex_unlock(&e->mx);
+
+    JVal *pl = agent_json(a);
+    j_obj_set(pl, "event", j_str("agent.created"));
+    engev_post(e, "agent.created", pl);
+    if (name_out && n) snprintf(name_out, n, "%s", a->name);
+
+    if (task && *task) {
+        pthread_mutex_lock(&a->mx);
+        agent_push_queue(a, task);
+        pthread_mutex_unlock(&a->mx);
+        engine_start(e->mgr, a);
+    }
+    return 0;
+}
+
+/* ---- subagent delegation (PRD 3.2D) ------------------------------------
+ * Modeled on Claude Code's Agent/Task tool: a running agent asks the engine
+ * for a worker, gets its own context (conversation) and isolated workspace,
+ * and keeps working while the worker runs. Linkage lives on the child Agent
+ * record, so agent.list is the single source of truth for the tree. */
+
+/* caller holds a->mx */
+static void subagent_result_text(Agent *a, Sb *sb) {
+    sb_addf(sb, "agent %s: %s\n", a->name, agent_status_str(a->status));
+    if (a->last_error && *a->last_error) sb_addf(sb, "error: %s\n", a->last_error);
+    Msg *last = NULL;
+    for (size_t i = a->conv.n; i > 0; i--) {
+        if (a->conv.msgs[i - 1]->type == MSG_AGENT) { last = a->conv.msgs[i - 1]; break; }
+    }
+    if (last && last->text && *last->text) sb_addf(sb, "result: %s\n", last->text);
+    else sb_add(sb, "result: (no agent message yet)\n");
+}
+
+static int subagent_terminal(AgentStatus st) {
+    return st == AG_DONE || st == AG_FAILED || st == AG_STOPPED;
+}
+
+/* wait for one agent; returns 1 when it reached a terminal state */
+static int subagent_wait_one(Agent *caller, Agent *a, int timeout_ms, Sb *sb) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += timeout_ms / 1000;
+    ts.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+    if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+
+    pthread_mutex_lock(&a->mx);
+    while (!subagent_terminal(a->status)) {
+        if (timeout_ms <= 0) break;
+        /* idle with no queued prompt and no running thread: nothing will move */
+        if (a->status == AG_IDLE && a->thread_state != 1 && a->nq == 0) break;
+        int rc = pthread_cond_timedwait(&a->cv, &a->mx, &ts);
+        if (rc == ETIMEDOUT) break;
+        if (caller && caller->cancel) break;
+    }
+    int done = subagent_terminal(a->status);
+    subagent_result_text(a, sb);
+    if (!done) sb_add(sb, "note: still running (wait timed out)\n");
+    pthread_mutex_unlock(&a->mx);
+    return done;
+}
+
+int engine_agent_wait(Engine *e, Agent *caller, const char *name,
+                      int timeout_ms, char **out, char *err, size_t errn) {
+    if (out) *out = NULL;
+    if (!e || !out) { snprintf(err, errn, "invalid wait request"); return -1; }
+    if (timeout_ms < 0) timeout_ms = 0;
+    if (timeout_ms > 120000) timeout_ms = 120000;
+
+    int all = !name || !*name || str_ieq(name, "all") || str_ieq(name, "subagents");
+    Sb sb; sb_init(&sb);
+
+    if (all) {
+        /* snapshot child names: the manager list may grow while we wait */
+        char names[64][32];
+        size_t nn = 0;
+        pthread_mutex_lock(&e->spawn_mx);
+        for (size_t i = 0; caller && i < e->mgr->n && nn < 64; i++) {
+            Agent *a = e->mgr->a[i];
+            pthread_mutex_lock(&a->mx);
+            int pid = a->parent_id;
+            if (pid == caller->id) snprintf(names[nn++], 32, "%s", a->name);
+            pthread_mutex_unlock(&a->mx);
+        }
+        pthread_mutex_unlock(&e->spawn_mx);
+        if (nn == 0) {
+            sb_addf(&sb, "no subagents spawned by %s\n", caller ? caller->name : "this agent");
+            *out = sb.s;
+            return 0;
+        }
+        int64_t deadline = now_ms() + timeout_ms;
+        for (size_t i = 0; i < nn; i++) {
+            Agent *a = mgr_by_name(e->mgr, names[i]);
+            if (!a) continue;
+            int left = (int)(deadline - now_ms());
+            if (left < 0) left = 0;
+            if (i) sb_addch(&sb, '\n');
+            subagent_wait_one(caller, a, left, &sb);
+        }
+    } else {
+        Agent *a = mgr_by_name(e->mgr, name);
+        if (!a) {
+            char *end = NULL;
+            long id = strtol(name, &end, 10);
+            if (end && *end == 0) a = mgr_by_id(e->mgr, (int)id);
+        }
+        if (!a) { sb_free(&sb); snprintf(err, errn, "no agent named '%s'", name); return -1; }
+        if (caller && a == caller) { sb_free(&sb); snprintf(err, errn, "an agent cannot wait on itself"); return -1; }
+        subagent_wait_one(caller, a, timeout_ms, &sb);
+    }
+    *out = sb.s;
+    return 0;
+}
+
+int engine_agent_spawn(Engine *e, Agent *parent, const char *prompt,
+                       const char *role, const char *label,
+                       char *name_out, size_t n, char *err, size_t errn) {
+    if (name_out && n) name_out[0] = 0;
+    if (!e || !prompt || !*prompt) {
+        snprintf(err, errn, "spawn_agent needs a task prompt");
+        return -1;
+    }
+    int depth = 0, parent_id = 0;
+    unsigned caps = 0;
+    if (parent) {
+        pthread_mutex_lock(&parent->mx);
+        depth = parent->delegation_depth;
+        parent_id = parent->id;
+        caps = parent->caps;
+        pthread_mutex_unlock(&parent->mx);
+        if (depth >= e->cfg->agents_max_delegation_depth) {
+            snprintf(err, errn, "delegation depth limit reached (%d)",
+                     e->cfg->agents_max_delegation_depth);
+            return -1;
+        }
+    }
+    char name[32] = "";
+    /* serialized: several workers may delegate at the same time */
+    pthread_mutex_lock(&e->spawn_mx);
+    int rc = engine_agent_create(e, role && *role ? role : "coder", NULL,
+                                 caps ? caps : (parent ? CAP_READ : 0),
+                                 name, sizeof name, err, errn);
+    Agent *child = rc == 0 ? mgr_by_name(e->mgr, name) : NULL;
+    if (child) {
+        pthread_mutex_lock(&child->mx);
+        child->parent_id = parent_id;
+        child->delegation_depth = depth + 1;
+        free(child->task);
+        child->task = xstrdup(label && *label ? label : prompt);
+        agent_push_queue(child, prompt);
+        pthread_mutex_unlock(&child->mx);
+        engine_start(e->mgr, child);
+        JVal *pl = j_obj();
+        j_obj_set(pl, "agent", j_str(child->name));
+        j_obj_set(pl, "parent", j_str(parent ? parent->name : ""));
+        j_obj_set(pl, "depth", j_num(child->delegation_depth));
+        j_obj_set(pl, "workspace", j_str(child->ws_id));
+        engev_post(e, "agent.spawned", pl);
+        if (name_out && n) snprintf(name_out, n, "%s", child->name);
+    }
+    pthread_mutex_unlock(&e->spawn_mx);
+    return child ? 0 : -1;
+}
+
+int engine_agent_message(Engine *e, const char *to, const char *text,
+                         char *err, size_t errn) {
+    return mail_send(e, "user", to, "message", text, err, errn);
+}
+
+int engine_agent_pause(Engine *e, const char *name, char *err, size_t errn) {
+    Agent *a = mgr_by_name(e->mgr, name);
+    if (!a) { snprintf(err, errn, "no agent named '%s'", name ? name : ""); return -1; }
+    mgr_pause(a);
+    return 0;
+}
+
+int engine_agent_resume(Engine *e, const char *name, char *err, size_t errn) {
+    Agent *a = mgr_by_name(e->mgr, name);
+    if (!a) { snprintf(err, errn, "no agent named '%s'", name ? name : ""); return -1; }
+    mgr_resume(e->mgr, a);
+    return 0;
+}
+
+int engine_agent_stop(Engine *e, const char *name, char *err, size_t errn) {
+    Agent *a = mgr_by_name(e->mgr, name);
+    if (!a) { snprintf(err, errn, "no agent named '%s'", name ? name : ""); return -1; }
+    mgr_cancel(a);
+    pthread_mutex_lock(&a->mx);
+    a->status = AG_STOPPED;
+    a->updated = time(NULL);
+    pthread_mutex_unlock(&a->mx);
+    /* its task returns to the board (PRD 12.2: never silently disappears) */
+    pthread_mutex_lock(&e->board.mx);
+    for (size_t i = 0; i < e->board.n; i++) {
+        EngineTask *t = &e->board.t[i];
+        if (t->assignee == a->id &&
+            (t->state == TK_ASSIGNED || t->state == TK_IN_PROGRESS)) {
+            t->state = TK_READY;
+            t->assignee = -1;
+            t->updated = time(NULL);
+        }
+    }
+    pthread_mutex_unlock(&e->board.mx);
+    JVal *pl = j_obj();
+    j_obj_set(pl, "agent", j_str(a->name));
+    engev_post(e, "agent.stopped", pl);
+    return 0;
+}
+
+/* ---- controller-invoked tools (PRD 14.2 tool.execute) ---- */
+
+static int tool_requires(const char *tool, unsigned *cap, PermClass *cls) {
+    if (!strncmp(tool, "fs.read", 8) || !strcmp(tool, "list") || !strcmp(tool, "read") ||
+        !strcmp(tool, "search") || !strcmp(tool, "fs.list") || !strcmp(tool, "fs.search") ||
+        !strcmp(tool, "fs.stat") || !strcmp(tool, "ci.symbols") ||
+        !strcmp(tool, "ci.definition") || !strcmp(tool, "ci.references") ||
+        !strcmp(tool, "git.status") || !strcmp(tool, "git.diff") || !strcmp(tool, "git.log") ||
+        !strcmp(tool, "git.branch") || !strcmp(tool, "test.discover") ||
+        !strcmp(tool, "spawn_agent") || !strcmp(tool, "wait_agent")) {
+        *cap = CAP_READ; *cls = PC_READ; return 0;
+    }
+    if (!strcmp(tool, "fs.write") || !strcmp(tool, "fs.create") || !strcmp(tool, "fs.edit") ||
+        !strcmp(tool, "fs.patch") || !strcmp(tool, "write") || !strcmp(tool, "create") ||
+        !strcmp(tool, "edit")) {
+        *cap = CAP_WRITE; *cls = PC_WRITE; return 0;
+    }
+    if (!strcmp(tool, "terminal.execute") || !strcmp(tool, "run") ||
+        !strcmp(tool, "test.run") || !strcmp(tool, "build.run") ||
+        !strcmp(tool, "lint.run") || !strcmp(tool, "format.run") ||
+        !strcmp(tool, "diagnostics.collect")) {
+        *cap = CAP_SHELL; *cls = PC_EXEC; return 0;
+    }
+    if (!strcmp(tool, "git.add") || !strcmp(tool, "git.commit") ||
+        !strcmp(tool, "git.stash") || !strcmp(tool, "git.checkout") ||
+        !strcmp(tool, "git.reset") || !strcmp(tool, "git")) {
+        *cap = CAP_GIT; *cls = PC_EXEC; return 0;
+    }
+    return -1;
+}
+
+int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
+                        const char *p, const char *q, const char *r,
+                        char **out, char *err, size_t errn) {
+    *out = NULL;
+    unsigned cap = 0; PermClass cls = PC_READ;
+    if (tool_requires(tool, &cap, &cls) != 0) {
+        snprintf(err, errn, "unknown tool '%s'", tool ? tool : "");
+        return -1;
+    }
+    Agent *a = agent_name && *agent_name ? mgr_by_name(e->mgr, agent_name) : NULL;
+    if (!a) a = e->mgr->n ? e->mgr->a[0] : NULL;
+    if (!a) { snprintf(err, errn, "no agent available"); return -1; }
+
+    pthread_mutex_lock(&a->mx);
+    unsigned acaps = a->caps;
+    pthread_mutex_unlock(&a->mx);
+    if (!(acaps & cap)) {
+        snprintf(err, errn, "agent '%s' does not hold the required capability", a->name);
+        engine_record_tool(e, a, tool, p ? p : "", TI_DENIED, err);
+        return -1;
+    }
+    if (cls == PC_EXEC && perm_is_destructive(p ? p : "")) {
+        snprintf(err, errn, "destructive operations require agent-mediated approval");
+        engine_record_tool(e, a, tool, p ? p : "", TI_DENIED, err);
+        return -1;
+    }
+    if (!perm_allows(e->cfg, cls)) {
+        snprintf(err, errn, "operation requires approval under the active policy");
+        engine_record_tool(e, a, tool, p ? p : "", TI_DENIED, err);
+        return -1;
+    }
+
+    const char *root = engine_agent_root(e, a);
+    ToolResult tr;
+    if (!strcmp(tool, "list")) tr = tool_list_dir(root, p ? p : ".");
+    else if (!strcmp(tool, "read")) tr = tool_read_file(root, p);
+    else if (!strcmp(tool, "search")) tr = tool_search_content(root, p, NULL);
+    else if (!strcmp(tool, "fs.stat")) tr = tool_stat_file(root, p);
+    else if (!strcmp(tool, "write")) tr = tool_write_file(root, p, q ? q : "");
+    else if (!strcmp(tool, "create")) tr = tool_create_file(root, p, q ? q : "");
+    else if (!strcmp(tool, "edit")) tr = tool_edit_file(root, p, q ? q : "", r ? r : "");
+    else if (!strcmp(tool, "fs.patch")) tr = tool_patch_file(root, p, q ? q : "[]");
+    else if (!strcmp(tool, "run")) tr = tool_run_command(root, p, 120, NULL, NULL);
+    else if (!strcmp(tool, "test.run")) tr = tool_test_run(root, NULL, NULL);
+    else if (!strcmp(tool, "build.run")) tr = tool_build_run(root, NULL, NULL);
+    else if (!strcmp(tool, "test.discover")) tr = tool_test_discover(root);
+    else if (!strcmp(tool, "ci.symbols")) tr = ci_symbols(root, p);
+    else if (!strcmp(tool, "ci.definition")) tr = ci_definition(root, p);
+    else if (!strcmp(tool, "ci.references")) tr = ci_references(root, p);
+    else if (!strcmp(tool, "git")) tr = tool_git(root, p ? p : "status");
+    else if (!strncmp(tool, "git.", 4)) tr = tool_git_ext(root, tool + 4, p);
+    else if (!strcmp(tool, "spawn_agent")) {
+        char nm[32] = "";
+        if (engine_agent_spawn(e, a, p ? p : "", q, r, nm, sizeof nm, err, errn) != 0)
+            tr = tr_err("%s", err);
+        else tr = tr_ok(xstrdupf("spawned %s", nm));
+    }
+    else if (!strcmp(tool, "wait_agent")) {
+        char *res = NULL;
+        int timeout = q && *q ? atoi(q) : 30000;
+        if (engine_agent_wait(e, a, p && *p ? p : "all", timeout, &res, err, errn) != 0)
+            tr = tr_err("%s", err);
+        else tr = tr_ok(res);
+    }
+    else tr = tr_err("tool '%s' is not invokable directly", tool);
+
+    int status = tr.ok ? TI_OK : TI_FAILED;
+    char summary[512];
+    if (tr.err) snprintf(summary, sizeof summary, "%s", tr.err);
+    else snprintf(summary, sizeof summary, "%s", tr.out ? tr.out : "");
+    engine_record_tool(e, a, tool, p ? p : "", status, summary);
+    if (tr.out) { *out = tr.out; tr.out = NULL; }
+    else if (tr.err) *out = xstrdup(tr.err);
+    tr_free(&tr);
+    return tr.ok ? 0 : 0;    /* tool ran; failure is conveyed in *out */
+}
