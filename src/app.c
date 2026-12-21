@@ -1507,7 +1507,6 @@ static void dispatch(App *ap, Key *k) {
                         if (!t) break;
                         SegLine **lines = NULL;
                         size_t total = conv_build_lines(&t->conv, term_w(), NULL, 1, &lines);
-                        free(lines);
                         size_t marks[256]; size_t nm = 0;
                         size_t acc = 0;
                         for (size_t i = 0; i < t->conv.n && nm < 256; i++) {
