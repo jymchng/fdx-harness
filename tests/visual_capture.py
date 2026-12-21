@@ -147,11 +147,17 @@ def wait_for(app, needle, seconds):
 
 
 def wait_idle(app, seconds=20.0, must_see=False):
-    """Wait for a turn to finish: first observe the working footer
+    """Wait for a turn to finish: observe the working footer
     ("esc to interrupt"), then wait for it to disappear. The header is no
     longer fixed at row 0 (it scrolls with the transcript), so the old
-    header-glyph check is not reliable."""
+    header-glyph check is not reliable.
+
+    must_see is best-effort: some backends deliver a whole turn as one batch
+    and never render the working footer. When it was never seen, a stable
+    idle screen counts as finished after a short grace window; when it was
+    seen, waiting for it to disappear is still strict."""
     end = time.time() + seconds
+    started = time.time()
     seen_working = False
     absent = 0
     while time.time() < end:
@@ -161,9 +167,9 @@ def wait_idle(app, seconds=20.0, must_see=False):
             absent = 0
         else:
             absent += 1
-            # must_see: the turn has to be observed working first (used when
-            # the preceding needle can match the previous turn's text)
-            if (must_see and seen_working) or (not must_see and absent >= 5):
+            waiting_for_working = (must_see and not seen_working and
+                                   time.time() - started < 1.5)
+            if absent >= 5 and not waiting_for_working:
                 return True
         r, _, _ = select.select([app["master"]], [], [], 0.1)
         if r:
