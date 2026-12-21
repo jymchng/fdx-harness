@@ -1,0 +1,32 @@
+✻ fdx / New Session
+Describe the task for the new session:
+❯ hello from the layout audit
+Enter create · Esc cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ENTER Create Session   ESC Back
+Ctrl+G Agents Hub

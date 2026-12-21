@@ -1,0 +1,1625 @@
+/* fdx - app.c: application state machine and the UI event loop.
+ *
+ * Phase 2 (PRD 13/14): the Agents Hub is a view of actual session processes.
+ * Attaching connects over UDS, takes (or requests) the controller lease,
+ * restores the conversation snapshot and subscribes to events. Detaching or
+ * quitting leaves every session process running (Rules 2, 8).
+ *
+ * Phase 4 (Claude Code UX parity): slash-command registry with argument
+ * hints and ghost completion, `!` shell mode, `#` notes, Ctrl+R reverse
+ * history search, Ctrl+O transcript viewer, "?" help overlay, 3-stage
+ * Ctrl+C, double-Esc draft clear, readline kill ring keys, numbered
+ * permission prompts with a Tab comment field, Shift+Tab permission-mode
+ * cycling and model/theme pickers. All UX state lives in the TUI; agent
+ * state stays in the session processes. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "app.h"
+#include "render.h"
+#include "term.h"
+#include "events.h"
+#include "util.h"
+#include "conversation.h"
+#include "agent/provider_registry.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <unistd.h>
+
+/* ---- helpers ---- */
+static void sys_msg(App *ap, const char *text) {
+    if (!ap->cur) return;
+    conv_add_system(&ap->cur->conv, text);
+    ap->dirty = 1;
+}
+
+static void sys_msg_error(App *ap, const char *text) {
+    if (!ap->cur) return;
+    conv_add_error(&ap->cur->conv, text);
+    ap->dirty = 1;
+}
+
+TuiSession *app_session_by_id(App *ap, const char *id) {
+    for (size_t i = 0; i < ap->nsess; i++)
+        if (strcmp(ap->sess[i]->id, id) == 0) return ap->sess[i];
+    return NULL;
+}
+
+int app_session_count(App *ap) {
+    int n = 0;
+    for (size_t i = 0; i < ap->nsess; i++)
+        if (ap->sess[i]->responds) n++;
+    return n;
+}
+
+TuiSession *app_pending_approval_session(App *ap) {
+    if (ap->cur && ap->cur->appr_pending) return ap->cur;
+    for (size_t i = 0; i < ap->nsess; i++)
+        if (ap->sess[i]->appr_pending) return ap->sess[i];
+    return NULL;
+}
+
+/* adopt discovered sessions as TuiSession records (metadata + tile state) */
+void app_sync_sessions(App *ap) {
+    pthread_mutex_lock(&ap->smgr_mx);
+    smgr_discover(&ap->smgr);
+    for (size_t i = 0; i < ap->smgr.n; i++) {
+        ManagedSession *r = &ap->smgr.v[i];
+        if (!r->responds) continue;
+        if (app_session_by_id(ap, r->id)) continue;
+        TuiSession *t = tui_new(r->id, r->project, r->task, r->pid);
+        snprintf(t->state, sizeof t->state, "%.23s", r->state);
+        if (ap->nsess == ap->sesscap) {
+            ap->sesscap = ap->sesscap ? ap->sesscap * 2 : 8;
+            ap->sess = xrealloc(ap->sess, ap->sesscap * sizeof *ap->sess);
+        }
+        ap->sess[ap->nsess++] = t;
+    }
+    pthread_mutex_unlock(&ap->smgr_mx);
+}
+
+/* attach helper: connect a session and open its conversation */
+static int attach_and_open(App *ap, TuiSession *t) {
+    char sock[700], err[256];
+    pthread_mutex_lock(&ap->smgr_mx);
+    session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    if (tui_attach(t, sock, err, sizeof err) != 0) {
+        if (ap->cur) sys_msg_error(ap, err);
+        t->responds = 0;
+        return -1;
+    }
+    ap->cur = t;
+    ap->state = ST_CONVERSATION;
+    app_popup_close(ap);
+    ap->search_active = 0;
+    ap->esc_arm = 0;
+    term_clear_screen();          /* never leave cells from the previous session */
+    ap->dirty = 1;
+    return 0;
+}
+
+void app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt) {
+    if (!t) return;
+    /* expand pasted-text attachments into the prompt (PRD 14.1) */
+    Sb prompt; sb_init(&prompt);
+    sb_add(&prompt, text);
+    JVal *payload = j_arr();
+    for (size_t i = 0; i < natt; i++) {
+        Attachment *at = atts[i];
+        sb_addf(&prompt, "\n\n--- Pasted text #%s (+%zu lines) ---\n%s\n--- end pasted text ---",
+                at->id, at->lines, at->content);
+        JVal *o = j_obj();
+        j_obj_set(o, "name", j_str(at->id));
+        j_obj_set(o, "content", j_str(at->content));
+        j_arr_add(payload, o);
+    }
+    int queued = 0;
+    if (tui_send(t, prompt.s, payload, &queued) != 0) {
+        j_free(payload);   /* freed by tui_send on success (consumed) */
+        sb_free(&prompt);
+        sys_msg_error(ap, "Failed to send: session not attached or not controller.");
+        return;
+    }
+    sb_free(&prompt);
+    if (queued)
+        conv_add_system(&t->conv, "Message queued — it will run when the current task finishes.");
+    ap->dirty = 1;
+}
+
+Attachment *app_add_attachment(App *ap, const char *content) {
+    char idbuf[16];
+    snprintf(idbuf, sizeof idbuf, "%d", ap->next_att_id++);
+    Attachment *at = att_new(idbuf, content);
+    if (ap->natt == ap->attcap) { ap->attcap = ap->attcap ? ap->attcap * 2 : 4; ap->atts = xrealloc(ap->atts, ap->attcap * sizeof *ap->atts); }
+    ap->atts[ap->natt++] = at;
+    return at;
+}
+
+/* ---- popups ---- */
+void app_popup_close(App *ap) {
+    fs_free_list(ap->popup.items, ap->popup.n);
+    if (ap->popup.descs) {
+        for (size_t i = 0; i < ap->popup.n; i++) free(ap->popup.descs[i]);
+        free(ap->popup.descs);
+    }
+    memset(&ap->popup, 0, sizeof ap->popup);
+    ap->popup.kind = POPUP_NONE;
+}
+
+static void popup_set_items(App *ap, char **items, char **descs, size_t n) {
+    ap->popup.items = items;
+    ap->popup.descs = descs;
+    ap->popup.n = n;
+    ap->popup.sel = 0;
+}
+
+/* build a picker popup (model / theme): items owned copies */
+static void popup_set_owned(App *ap, int kind, char **items, char **descs, size_t n) {
+    app_popup_close(ap);
+    ap->popup.kind = kind;
+    popup_set_items(ap, items, descs, n);
+}
+
+void app_build_command_popup(App *ap) {
+    app_popup_close(ap);          /* wipes popup state */
+    ap->popup.kind = POPUP_COMMANDS;
+    size_t n = ux_command_count();
+    char **items = xmalloc((n + 1) * sizeof *items);
+    char **descs = xmalloc((n + 1) * sizeof *descs);
+    size_t k = 0;
+    for (size_t i = 0; UX_COMMANDS[i].name; i++) {
+        if (UX_COMMANDS[i].hidden) continue;
+        if (UX_COMMANDS[i].args && UX_COMMANDS[i].args[0])
+            items[k] = xstrdupf("%s %s", UX_COMMANDS[i].name, UX_COMMANDS[i].args);
+        else
+            items[k] = xstrdup(UX_COMMANDS[i].name);
+        descs[k] = xstrdup(UX_COMMANDS[i].desc);
+        k++;
+    }
+    popup_set_items(ap, items, descs, k);
+    app_popup_filter(ap);
+}
+
+void app_build_files_popup(App *ap) {
+    app_popup_close(ap);          /* wipes popup state */
+    ap->popup.kind = POPUP_FILES;
+    size_t nf = 0;
+    char **files = fs_walk_files(ap->root, &nf, 4000);
+    popup_set_items(ap, files, NULL, nf);
+    app_popup_filter(ap);
+}
+
+void app_build_model_popup(App *ap) {
+    size_t n = 0;
+    const ProviderModel *cat = provider_catalog(&n);
+    char **items = xmalloc((n ? n : 1) * sizeof *items);
+    char **descs = xmalloc((n ? n : 1) * sizeof *descs);
+    size_t k = 0;
+    for (size_t i = 0; i < n; i++) {
+        const ProviderModel *p = &cat[i];
+        int active = !strcmp(p->model, ap->cfg.default_model) &&
+                     !strcmp(p->provider, ap->cfg.provider);
+        int key_ok = !p->key_env || getenv(p->key_env);
+        items[k] = xstrdupf("%s/%s%s", p->provider, p->model, active ? " ✔" : "");
+        descs[k] = xstrdupf("%s · %s%s", p->label, p->desc,
+                           p->key_env && !key_ok ? " · no API key" : "");
+        k++;
+    }
+    popup_set_owned(ap, POPUP_MODEL, items, descs, k);
+}
+
+void app_build_theme_popup(App *ap) {
+    size_t n = ux_theme_count();
+    char **items = xmalloc((n + 1) * sizeof *items);
+    char **descs = xmalloc((n + 1) * sizeof *descs);
+    for (size_t i = 0; i < n; i++) {
+        items[i] = xstrdup(ux_theme_name(i));
+        descs[i] = xstrdup(ux_theme_get() == i ? "active" : "");
+    }
+    popup_set_owned(ap, POPUP_THEME, items, descs, n);
+}
+
+void app_popup_filter(App *ap) {
+    if (ap->popup.kind == POPUP_NONE) return;
+    Editor *e = ap->cur ? &ap->cur->ed : &ap->new_ed;
+    size_t ts = ap->popup.token_start;
+    char *token = NULL;
+    if (e->cur > ts && ts <= e->buf.len)
+        token = xstrndup(e->buf.s + ts + 1, e->cur - ts - 1); /* skip '/', '@' */
+    if (!token) token = xstrdup("");
+    char **items = NULL, **descs = NULL;
+    size_t n = 0, cap = 0;
+    for (size_t i = 0; i < ap->popup.n; i++) {
+        const char *cand = ap->popup.items[i];
+        int match;
+        if (token[0] == 0) match = 1;
+        else if (ap->popup.kind == POPUP_COMMANDS)
+            match = str_starts_ci(cand, token) || strcasestr(cand, token);
+        else if (ap->popup.kind == POPUP_MODEL || ap->popup.kind == POPUP_THEME)
+            match = str_starts_ci(cand, token) || strcasestr(cand, token);
+        else
+            match = fuzzy_match(token, cand);
+        if (!match) continue;
+        if (ap->popup.kind == POPUP_FILES && token[0] && !strcasestr(cand, token)) continue;
+        if (n == cap) { cap = cap ? cap * 2 : 16; items = xrealloc(items, cap * sizeof *items); descs = xrealloc(descs, cap * sizeof *descs); }
+        items[n] = xstrdup(cand);
+        descs[n] = ap->popup.descs && ap->popup.descs[i] ? xstrdup(ap->popup.descs[i]) : NULL;
+        n++;
+        if (n >= 200) break;
+    }
+    fs_free_list(ap->popup.items, ap->popup.n);
+    if (ap->popup.descs) {
+        for (size_t i = 0; i < ap->popup.n; i++) free(ap->popup.descs[i]);
+        free(ap->popup.descs);
+    }
+    ap->popup.items = items;
+    ap->popup.descs = descs;
+    ap->popup.n = n;
+    if (ap->popup.sel >= (int)n) ap->popup.sel = n > 0 ? (int)n - 1 : 0;
+    free(token);
+}
+
+void app_popup_accept(App *ap) {
+    if (ap->popup.kind == POPUP_NONE || ap->popup.n == 0) return;
+    if (ap->popup.kind == POPUP_MODEL) {
+        char spec[128];
+        snprintf(spec, sizeof spec, "%s", ap->popup.items[ap->popup.sel]);
+        char *mark = strstr(spec, " ✔");
+        if (mark) *mark = 0;
+        const ProviderModel *pm = provider_catalog_find(spec);
+        if (pm) {
+            snprintf(ap->cfg.provider, sizeof ap->cfg.provider, "%s", pm->provider);
+            snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%s", pm->model);
+            if (pm->base_url[0])
+                snprintf(ap->cfg.provider_base_url, sizeof ap->cfg.provider_base_url, "%s", pm->base_url);
+            setenv("FDX_PROVIDER", pm->provider, 1);
+            setenv("FDX_MODEL", pm->model, 1);
+            if (pm->base_url[0]) setenv("FDX_BASE_URL", pm->base_url, 1);
+            int live = ap->cur ? tui_set_model(ap->cur, pm->provider, pm->model,
+                                               ap->cfg.provider_base_url) : -1;
+            sys_msg(ap, xstrdupf("Model set to %s/%s · %s", pm->provider, pm->model,
+                                 live == 0 ? "session updated"
+                                           : "applies to new sessions (session busy or detached)"));
+        }
+        app_popup_close(ap);
+        ap->dirty = 1;
+        return;
+    }
+    if (ap->popup.kind == POPUP_THEME) {
+        for (size_t i = 0; i < ux_theme_count(); i++)
+            if (strcmp(ux_theme_name(i), ap->popup.items[ap->popup.sel]) == 0) {
+                ux_theme_set(i);
+                snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%.15s", ux_theme_name(i));
+                sys_msg(ap, xstrdupf("Theme set to '%s'.", ux_theme_name(i)));
+                break;
+            }
+        app_popup_close(ap);
+        ap->dirty = 1;
+        return;
+    }
+    Editor *e = ap->cur ? &ap->cur->ed : &ap->new_ed;
+    const char *pick = ap->popup.items[ap->popup.sel];
+    size_t ts = ap->popup.token_start;
+    size_t remove = e->cur > ts ? e->cur - ts : 0;
+    if (remove) {
+        memmove(e->buf.s + ts, e->buf.s + e->cur, e->buf.len - e->cur);
+        e->buf.len -= remove;
+        e->buf.s[e->buf.len] = 0;
+        e->cur = ts;
+    }
+    /* insert only the command word (strip the argument hint) */
+    char pickword[96];
+    { const char *sp = strchr(pick, ' ');
+      size_t l = sp ? (size_t)(sp - pick) : strlen(pick);
+      if (l >= sizeof pickword) l = sizeof pickword - 1;
+      memcpy(pickword, pick, l); pickword[l] = 0; }
+    ed_insert(e, pickword, strlen(pickword));
+    ed_insert(e, " ", 1);
+    app_popup_close(ap);
+}
+
+/* ---- `!` shell mode (TUI-local; output added to the session mirror) ---- */
+
+static void *shell_thread_main(void *arg) {
+    App *ap = arg;
+    Sb out; sb_init(&out);
+    char cmdline[640];
+    snprintf(cmdline, sizeof cmdline, "sh -c %s", ap->shell_cmd);
+    FILE *fp = popen(cmdline, "r");
+    int code = -1;
+    if (fp) {
+        char buf[4096];
+        size_t r;
+        while ((r = fread(buf, 1, sizeof buf, fp)) > 0) {
+            if (out.len < 60000) sb_addn(&out, buf, r);   /* display cap ~30k chars */
+            else break;
+        }
+        code = pclose(fp);
+    }
+    sb_add(&out, "");
+    sb_clear(&ap->shell_out);
+    sb_addn(&ap->shell_out, out.s, out.len - 1);
+    sb_free(&out);
+    ap->shell_code = code;
+    ap->shell_busy = 0;
+    ev_post(EV_SHELL_DONE, 0);
+    return NULL;
+}
+
+void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
+    if (ap->shell_busy) { sys_msg_error(ap, "A shell command is already running."); return; }
+    if (!t) { sys_msg_error(ap, "No session attached — open one first (Ctrl+G)."); return; }
+    snprintf(ap->shell_cmd, sizeof ap->shell_cmd, "%s", cmd);
+    snprintf(ap->shell_id, sizeof ap->shell_id, "%s", t->id);
+    sb_clear(&ap->shell_out);
+    ap->shell_busy = 1;
+    /* local mirror: the command itself shows immediately */
+    char label[560];
+    snprintf(label, sizeof label, "Bash(%.*s)", (int)sizeof label - 16, cmd);
+    Msg *m = conv_add_activity(&t->conv, label, NULL, ACT_RUNNING);
+    (void)m;
+    ap->dirty = 1;
+    if (pthread_create(&ap->shell_thread, NULL, shell_thread_main, ap) != 0) {
+        shell_thread_main(ap);   /* fallback: inline */
+        ap->shell_busy = 0;
+    }
+}
+
+static void finish_shell(App *ap) {
+    if (ap->shell_busy) return;
+    TuiSession *t = app_session_by_id(ap, ap->shell_id);
+    if (!t) return;
+    ActStatus st = ap->shell_code == 0 ? ACT_DONE : ACT_FAIL;
+    /* find the running shell activity and complete it */
+    for (size_t i = t->conv.n; i > 0; i--) {
+        Msg *m = t->conv.msgs[i - 1];
+        if (m->type == MSG_ACTIVITY && m->act.status == ACT_RUNNING) {
+            conv_set_activity(m, m->act.summary,
+                              ap->shell_out.len ? ap->shell_out.s : "(no output)", st);
+            break;
+        }
+    }
+    ap->dirty = 1;
+}
+
+/* ---- help overlay ---- */
+void app_show_help(App *ap) {
+    ap->state = ST_HELP;
+    ap->dirty = 1;
+}
+
+/* ---- slash commands ---- */
+static void cmd_help(App *ap) {
+    Sb b; sb_init(&b);
+    sb_add(&b, "Commands:\n");
+    for (size_t i = 0; UX_COMMANDS[i].name; i++) {
+        if (UX_COMMANDS[i].hidden) continue;
+        if (UX_COMMANDS[i].args[0])
+            sb_addf(&b, "  %-22s %s\n",
+                    xstrdupf("%s %s", UX_COMMANDS[i].name, UX_COMMANDS[i].args),
+                    UX_COMMANDS[i].desc);
+        else
+            sb_addf(&b, "  %-22s %s\n", UX_COMMANDS[i].name, UX_COMMANDS[i].desc);
+    }
+    sb_add(&b, "\nInput:  ! shell mode   @ file mention   # note   [paste chip]\n");
+    sb_add(&b, "Keys:   Ctrl+C interrupt/clear/exit · Esc interrupt · Esc Esc clear draft\n");
+    sb_add(&b, "        Ctrl+R history search · Ctrl+O transcript · ? shortcuts\n");
+    sb_add(&b, "        Shift+Tab mode · Ctrl+G hub · PgUp/PgDn scroll\n");
+    sb_add(&b, "Sessions are independent processes: they keep running when you exit.");
+    sys_msg(ap, b.s);
+    sb_free(&b);
+}
+
+static void cmd_doctor(App *ap) {
+    Sb b; sb_init(&b);
+    pthread_mutex_lock(&ap->smgr_mx);
+    const char *rt = ap->smgr.rt.base[0] ? ap->smgr.rt.base : "(unset)";
+    sb_addf(&b, "✓ fdx runtime: %s", rt);
+    sb_add(&b, fs_is_dir(rt) ? "\n✓ runtime directory present"
+                             : "\n✗ runtime directory missing");
+    sb_addf(&b, "\n· sessions discovered: %d", app_session_count(ap));
+    pthread_mutex_unlock(&ap->smgr_mx);
+    sb_addf(&b, "\n· model: %s (provider: %s)", ap->cfg.default_model, ap->cfg.provider);
+    sb_addf(&b, "\n· theme: %s · animation: %s", ux_theme_name(ux_theme_get()),
+            ap->cfg.animation ? "on" : "off");
+    char cfgp[512];
+    snprintf(cfgp, sizeof cfgp, "%s/.config/fdx/config.toml", fs_home_dir());
+    sb_addf(&b, "\n· config: %s %s", fs_exists(cfgp) ? cfgp : "(defaults)",
+            fs_exists(cfgp) ? "" : "(none loaded)");
+    sys_msg(ap, b.s);
+    sb_free(&b);
+}
+
+static void cmd_context(App *ap) {
+    TuiSession *t = ap->cur;
+    if (!t) { sys_msg(ap, "No session attached."); return; }
+    /* rough token estimate: ~4 chars per token, grouped by message class */
+    size_t user = 0, agent = 0, tool = 0, sys = 0;
+    for (size_t i = 0; i < t->conv.n; i++) {
+        Msg *m = t->conv.msgs[i];
+        size_t l = m->text ? strlen(m->text) : 0;
+        if (m->type == MSG_ACTIVITY) l += m->act.summary ? strlen(m->act.summary) : 0;
+        switch (m->type) {
+            case MSG_USER: case MSG_PASTED: user += l; break;
+            case MSG_AGENT: agent += l; break;
+            case MSG_ACTIVITY: tool += l; break;
+            default: sys += l; break;
+        }
+    }
+    size_t total = user + agent + tool + sys;
+    Sb b; sb_init(&b);
+    sb_addf(&b, "Context (estimate, ~4 chars/token):\n");
+    sb_addf(&b, "  user     %6zu tok\n", user / 4);
+    sb_addf(&b, "  assistant%6zu tok\n", agent / 4);
+    sb_addf(&b, "  tool use %6zu tok\n", tool / 4);
+    sb_addf(&b, "  system   %6zu tok\n", sys / 4);
+    sb_addf(&b, "  total    %6zu tok across %zu messages\n", total / 4, t->conv.n);
+    sb_add(&b, "  /compact frees space; /clear starts fresh.");
+    sys_msg(ap, b.s);
+    sb_free(&b);
+}
+
+static void cmd_export(App *ap, const char *arg) {
+    TuiSession *t = ap->cur;
+    if (!t) { sys_msg(ap, "No session attached."); return; }
+    char def[600];
+    if (arg && *arg) snprintf(def, sizeof def, "%s", arg);
+    else snprintf(def, sizeof def, "%s/fdx-session-%s.txt", ap->root, t->id);
+    FILE *fp = fopen(def, "w");
+    if (!fp) { sys_msg_error(ap, "Could not open the export file."); return; }
+    for (size_t i = 0; i < t->conv.n; i++) {
+        Msg *m = t->conv.msgs[i];
+        const char *who = m->type == MSG_USER ? "You" :
+                          m->type == MSG_AGENT ? "fdx" :
+                          m->type == MSG_ACTIVITY ? "tool" :
+                          m->type == MSG_ERROR ? "error" : "system";
+        fprintf(fp, "[%s]\n%s%s\n\n", who,
+                m->act.summary && m->type == MSG_ACTIVITY ? m->act.summary : "",
+                m->type == MSG_ACTIVITY && m->act.detail ? m->act.detail :
+                (m->text ? m->text : ""));
+    }
+    fclose(fp);
+    sys_msg(ap, xstrdupf("Conversation exported to %s", path_tilde(def)));
+}
+
+static void cmd_permissions(App *ap) {
+    Sb b; sb_init(&b);
+    sb_addf(&b, "Permission mode: %s  (Shift+Tab cycles)\n", ux_mode_label(ap->mode));
+    sb_add(&b, "Engine: deny → ask → allow (config.toml [permissions])\n");
+    sb_addf(&b, "  auto-approve reads:     %s\n", ap->cfg.auto_approve_reads ? "on" : "off");
+    sb_addf(&b, "  auto-approve writes:    %s\n", ap->cfg.auto_approve_writes ? "on" : "off");
+    sb_addf(&b, "  auto-approve commands:  %s\n", ap->cfg.auto_approve_commands ? "on" : "off");
+    sb_add(&b, "Prompts offer: 1 Yes · 2 don't ask again (session) · 3 No (esc).");
+    sys_msg(ap, b.s);
+    sb_free(&b);
+}
+
+static void cmd_memory(App *ap) {
+    TuiSession *t = ap->cur;
+    if (!t) { sys_msg(ap, "No session attached."); return; }
+    char path[1024];
+    snprintf(path, sizeof path, "%s/.local/state/fdx/notes-%s.md",
+             fs_home_dir(), t->id);
+    char *data = NULL; size_t len = 0;
+    if (fs_read_file(path, &data, &len) == 0 && data && len) {
+        Sb b; sb_init(&b);
+        sb_addf(&b, "Session notes (%s):\n%s", path_tilde(path), data);
+        sys_msg(ap, b.s);
+        sb_free(&b);
+    } else {
+        sys_msg(ap, "No notes yet. Start a line with # to save one.");
+    }
+    free(data);
+}
+
+void app_do_command(App *ap, const char *line) {
+    char cmd[64] = "";
+    const char *sp = strchr(line, ' ');
+    const char *arg = "";
+    if (sp) {
+        size_t l = (size_t)(sp - line);
+        if (l >= sizeof cmd) l = sizeof cmd - 1;
+        memcpy(cmd, line, l); cmd[l] = 0;
+        arg = sp + 1;
+        while (*arg == ' ') arg++;
+    } else {
+        snprintf(cmd, sizeof cmd, "%s", line);
+    }
+
+    if (!strcmp(cmd, "/help")) cmd_help(ap);
+    else if (!strcmp(cmd, "/clear")) {
+        if (ap->cur) { tui_clear_history(ap->cur); sys_msg(ap, "Conversation cleared."); }
+    } else if (!strcmp(cmd, "/compact")) {
+        if (ap->cur) {
+            Sb s; sb_init(&s);
+            sb_add(&s, "Compacted. Earlier turns dropped; summary of the task kept.");
+            if (ap->cur->task[0]) sb_addf(&s, "\nTask: %.200s", ap->cur->task);
+            conv_compact(&ap->cur->conv, 4);
+            conv_add_system(&ap->cur->conv, s.s);
+            sb_free(&s);
+            ap->dirty = 1;
+        }
+    } else if (!strcmp(cmd, "/context")) cmd_context(ap);
+    else if (!strcmp(cmd, "/model")) {
+        if (arg[0]) {
+            const ProviderModel *pm = provider_catalog_find(arg);
+            if (pm) {
+                snprintf(ap->cfg.provider, sizeof ap->cfg.provider, "%s", pm->provider);
+                snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%s", pm->model);
+                if (pm->base_url[0])
+                    snprintf(ap->cfg.provider_base_url, sizeof ap->cfg.provider_base_url, "%s", pm->base_url);
+                setenv("FDX_PROVIDER", pm->provider, 1);
+                setenv("FDX_MODEL", pm->model, 1);
+            } else {
+                snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%.63s", arg);
+            }
+            sys_msg(ap, xstrdupf("Model set to %s/%s.",
+                                 ap->cfg.provider, ap->cfg.default_model));
+        } else {
+            app_build_model_popup(ap);
+        }
+    } else if (!strcmp(cmd, "/config")) {
+        if (arg[0]) {
+            char key[64] = "", val[128] = "";
+            const char *eq = strchr(arg, '=');
+            if (eq) {
+                size_t kl = (size_t)(eq - arg);
+                if (kl >= sizeof key) kl = sizeof key - 1;
+                memcpy(key, arg, kl); key[kl] = 0;
+                snprintf(val, sizeof val, "%s", eq + 1);
+            }
+            if (!strcmp(key, "animation") && (!strcmp(val, "on") || !strcmp(val, "off"))) {
+                ap->cfg.animation = !strcmp(val, "on");
+                sys_msg(ap, xstrdupf("animation = %s", ap->cfg.animation ? "on" : "off"));
+            } else if (!strcmp(key, "theme")) {
+                for (size_t i = 0; i < ux_theme_count(); i++)
+                    if (!strcasecmp(ux_theme_name(i), val)) {
+                        ux_theme_set(i);
+                        snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%.15s", val);
+                        sys_msg(ap, xstrdupf("theme = %s", ux_theme_name(i)));
+                        ap->dirty = 1;
+                        return;
+                    }
+                sys_msg_error(ap, "Unknown theme — try /theme for the list.");
+            } else if (!strcmp(key, "model")) {
+                snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%.63s", val);
+                sys_msg(ap, xstrdupf("model = %s", ap->cfg.default_model));
+            } else if (!strcmp(key, "timestamps")) {
+                ap->cfg.show_timestamps = !strcmp(val, "on");
+                sys_msg(ap, xstrdupf("show_timestamps = %s", ap->cfg.show_timestamps ? "on" : "off"));
+            } else {
+                sys_msg_error(ap, "Usage: /config animation=on|off theme=<name> model=<name> timestamps=on|off");
+            }
+        } else {
+            Sb b; sb_init(&b);
+            sb_addf(&b, "Settings:\n  theme = %s\n  animation = %s\n  model = %s\n  timestamps = %s\n  max_sessions = %d",
+                    ux_theme_name(ux_theme_get()),
+                    ap->cfg.animation ? "on" : "off",
+                    ap->cfg.default_model,
+                    ap->cfg.show_timestamps ? "on" : "off",
+                    ap->cfg.max_sessions);
+            sys_msg(ap, b.s);
+            sb_free(&b);
+        }
+    } else if (!strcmp(cmd, "/theme")) {
+        if (arg[0]) {
+            for (size_t i = 0; i < ux_theme_count(); i++)
+                if (!strcasecmp(ux_theme_name(i), arg)) {
+                    ux_theme_set(i);
+                    snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%.15s", ux_theme_name(i));
+                    sys_msg(ap, xstrdupf("Theme set to '%s'.", ux_theme_name(i)));
+                    ap->dirty = 1;
+                    return;
+                }
+            sys_msg_error(ap, "Unknown theme — try /theme for the list.");
+        } else app_build_theme_popup(ap);
+    } else if (!strcmp(cmd, "/status")) {
+        TuiSession *t = ap->cur;
+        if (!t) { sys_msg(ap, "No session attached."); return; }
+        char msg[1024];
+        snprintf(msg, sizeof msg,
+                 "session-%.8s · %s %s\nTask: %.300s\nCurrent: %.200s\nSession state: %.23s\nProject: %.300s\nMode: %s",
+                 t->id, agent_status_sym(t->status), agent_status_str(t->status),
+                 t->task[0] ? t->task : "(none)",
+                 t->op[0] ? t->op : "-",
+                 t->state, t->project, ux_mode_label(ap->mode));
+        sys_msg(ap, msg);
+    } else if (!strcmp(cmd, "/permissions")) cmd_permissions(ap);
+    else if (!strcmp(cmd, "/agents")) {
+        app_sync_sessions(ap);
+        ap->state = ST_AGENTS_HUB;
+        ap->hub_sel = 0;
+    } else if (!strcmp(cmd, "/tasks")) {
+        if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
+        j_free(ap->team);
+        ap->team = tui_team_fetch(ap->cur);
+        ap->team_sel = 0;
+        ap->state = ST_TEAM;
+    } else if (!strcmp(cmd, "/new")) {
+        ap->state = ST_NEW_AGENT;
+        ed_clear(&ap->new_ed);
+    } else if (!strcmp(cmd, "/files")) {
+        size_t n = 0;
+        char **files = fs_walk_files(ap->root, &n, 4000);
+        if (!files || n == 0) { sys_msg(ap, "No files found in the project."); }
+        else {
+            Sb b; sb_init(&b);
+            sb_addf(&b, "Project files (%zu):\n", n);
+            size_t show = n < 40 ? n : 40;
+            for (size_t i = 0; i < show; i++) { sb_addf(&b, "  %s\n", files[i]); }
+            if (n > show) sb_addf(&b, "  ... (%zu more)", n - show);
+            sys_msg(ap, b.s);
+            sb_free(&b);
+        }
+        fs_free_list(files, n);
+    } else if (!strcmp(cmd, "/diff")) {
+        if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
+        if (tui_refresh_changes(ap->cur, -1) != 0 || ap->cur->nch == 0)
+            sys_msg(ap, "No file changes recorded for this session yet.");
+        else { ap->state = ST_CHANGE_REVIEW; ap->diff_sel = 0; ap->diff_open = 0; ap->diff_off = 0; }
+    } else if (!strcmp(cmd, "/undo")) {
+        TuiSession *t = ap->cur;
+        if (!t) { sys_msg(ap, "No session attached."); return; }
+        if (tui_refresh_changes(t, -1) != 0) { sys_msg_error(ap, "Could not fetch changes."); return; }
+        int target = -1;
+        for (size_t i = t->nch; i > 0; i--)
+            if (!t->changes[i - 1].reverted) { target = (int)(i - 1); break; }
+        if (target >= 0 && tui_revert_change(t, target) == 0)
+            sys_msg(ap, "Reverted last file change.");
+        else
+            sys_msg(ap, "Nothing to undo.");
+    } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
+    else if (!strcmp(cmd, "/rename")) {
+        if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
+        if (!arg[0]) { sys_msg_error(ap, "Usage: /rename <name>"); return; }
+        snprintf(ap->cur->task, sizeof ap->cur->task, "%.511s", arg);
+        sys_msg(ap, xstrdupf("Session renamed to: %.100s", arg));
+    } else if (!strcmp(cmd, "/resume")) {
+        app_sync_sessions(ap);
+        ap->state = ST_AGENTS_HUB;
+        ap->hub_sel = 0;
+    } else if (!strcmp(cmd, "/export")) cmd_export(ap, arg);
+    else if (!strcmp(cmd, "/doctor")) cmd_doctor(ap);
+    else if (!strcmp(cmd, "/heapdump")) {
+        sys_msg(ap, "Heap dumps are not supported in fdx (no V8 runtime).");
+    } else if (!strcmp(cmd, "/exit")) {
+        ap->state = ST_EXIT;
+    } else {
+        char msg[128];
+        snprintf(msg, sizeof msg, "Unknown command '%s' — try /help.", cmd);
+        sys_msg_error(ap, msg);
+    }
+}
+
+/* ---- submit ---- */
+static void submit_input(App *ap) {
+    if (!ap->cur) return;
+    Editor *e = &ap->cur->ed;
+    char *text = ed_submit(e);
+    if (!text) return;
+
+    Attachment **picked = NULL; size_t npick = 0;
+    const char *p = text;
+    while ((p = strstr(p, "[Pasted text #")) != NULL) {
+        int num = atoi(p + strlen("[Pasted text #"));
+        for (size_t i = 0; i < ap->natt; i++) {
+            Attachment *at = ap->atts[i];
+            if (atoi(at->id) == num) {
+                int already = 0;
+                for (size_t k = 0; k < npick; k++) if (picked[k] == at) already = 1;
+                if (!already) {
+                    picked = xrealloc(picked, (npick + 1) * sizeof *picked);
+                    picked[npick++] = at;
+                }
+                break;
+            }
+        }
+        p += strlen("[Pasted text #");
+    }
+
+    if (text[0] == '/') {
+        app_do_command(ap, text);
+    } else if (text[0] == '!' && text[1] != 0) {
+        /* shell mode: run directly, add its output to the session */
+        app_start_shell(ap, ap->cur, text + 1);
+    } else if (text[0] == '#') {
+        /* note mode: save a session note (# memory equivalent) */
+        char path[1024];
+        snprintf(path, sizeof path, "%s/.local/state/fdx", fs_home_dir());
+        fs_mkdir_p(path);
+        snprintf(path, sizeof path, "%s/.local/state/fdx/notes-%s.md",
+                 fs_home_dir(), ap->cur->id);
+        FILE *fp = fopen(path, "a");
+        if (fp) {
+            fprintf(fp, "- %s\n", text + 1);
+            fclose(fp);
+            sys_msg(ap, "Note saved (see /memory).");
+        } else {
+            sys_msg_error(ap, "Could not write the note file.");
+        }
+    } else {
+        app_send_user_message(ap, ap->cur, text, picked, npick);
+    }
+    free(picked);
+    free(text);
+}
+
+/* ---- multi-row aware Up/Down (CC semantics: cursor rows first, then history) */
+static int cursor_logical_line(Editor *e) {
+    int line = 0;
+    for (size_t i = 0; i < e->cur && i < e->buf.len; i++)
+        if (e->buf.s[i] == '\n') line++;
+    return line;
+}
+static int total_logical_lines(Editor *e) {
+    int lines = 0;
+    for (size_t i = 0; i < e->buf.len; i++)
+        if (e->buf.s[i] == '\n') lines++;
+    return lines;
+}
+
+static void key_up(Editor *e) {
+    int l = cursor_logical_line(e);
+    if (l > 0) {
+        /* move to the same logical line above (simplified column keep) */
+        size_t line_start = 0, prev_start = 0;
+        int cur = 0;
+        for (size_t i = 0; i <= e->buf.len; i++) {
+            if (i == e->cur) { line_start = i; break; }
+            if (e->buf.s[i] == '\n') { prev_start = line_start; line_start = i + 1; cur++; }
+            if (cur == l) { line_start = i; break; }
+        }
+        (void)prev_start;
+        e->cur = line_start;
+    } else {
+        ed_history_prev(e);
+    }
+}
+
+static void key_down(Editor *e) {
+    int l = cursor_logical_line(e);
+    if (l < total_logical_lines(e)) {
+        size_t i = e->cur;
+        while (i < e->buf.len && e->buf.s[i] != '\n') i++;
+        if (i < e->buf.len) e->cur = i + 1;
+    } else {
+        ed_history_next(e);
+    }
+}
+
+/* ---- Ctrl+R inline reverse history search ---- */
+static void search_start(App *ap) {
+    Editor *e = ap->cur ? &ap->cur->ed : NULL;
+    if (!e || e->nh == 0) return;
+    ap->search_active = 1;
+    sb_clear(&ap->search_query);
+    sb_clear(&ap->search_orig);
+    sb_addn(&ap->search_orig, e->buf.s, e->buf.len);   /* save pre-search draft */
+    ap->search_pos = (int)e->nh;   /* newest entry index + 1 */
+    ed_clear(e);
+}
+
+static void search_stop(App *ap, int accept, int run) {
+    Editor *e = ap->cur ? &ap->cur->ed : NULL;
+    ap->search_active = 0;
+    if (!accept && e) ed_set_text(e, ap->search_orig.s);  /* restore original */
+    if (accept && run && e) {
+        char *text = ed_submit(e);
+        if (text && text[0] == '/') app_do_command(ap, text);
+        else if (text) { app_send_user_message(ap, ap->cur, text, NULL, 0); }
+        free(text);
+    }
+}
+
+/* find the next older history entry matching the query; puts it in editor */
+static void search_step(App *ap) {
+    Editor *e = ap->cur ? &ap->cur->ed : NULL;
+    if (!e) return;
+    for (int i = ap->search_pos - 1; i >= 0; i--) {
+        if (ux_hist_match(e->hist[i], ap->search_query.s)) {
+            ap->search_pos = i;
+            ed_set_text(e, e->hist[i]);
+            e->cur = e->buf.len;
+            return;
+        }
+    }
+}
+
+/* ---- key dispatch ---- */
+static void dispatch_conversation(App *ap, Key *k) {
+    if (!ap->cur) { ap->state = ST_AGENTS_HUB; return; }
+    Editor *e = &ap->cur->ed;
+    int W = term_w();
+    int rows = ui_input_rows(ap);
+    TuiSession *t = ap->cur;
+
+    /* empty prompt: arrow keys navigate instead of editing (Claude: ← for
+     * agents; fdx also accepts →) */
+    if (!ap->search_active && ap->popup.kind == POPUP_NONE && e->buf.len == 0 &&
+        (k->code == K_LEFT || k->code == K_RIGHT)) {
+        ap->state = ST_AGENTS_HUB;
+        ap->dirty = 1;
+        return;
+    }
+
+    /* Ctrl+R search mode swallows keys until accept/cancel */
+    if (ap->search_active) {
+        switch (k->code) {
+            case K_CHAR: {
+                char tmp[8]; int tl = 0;
+                uint32_t cp = k->cp;
+                if (cp < 0x80) tmp[tl++] = (char)cp;
+                else if (cp < 0x800) { tmp[tl++] = (char)(0xC0 | (cp >> 6)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
+                else if (cp < 0x10000) { tmp[tl++] = (char)(0xE0 | (cp >> 12)); tmp[tl++] = (char)(0x80 | ((cp >> 6) & 0x3F)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
+                else { tmp[tl++] = (char)(0xF0 | (cp >> 18)); tmp[tl++] = (char)(0x80 | ((cp >> 12) & 0x3F)); tmp[tl++] = (char)(0x80 | ((cp >> 6) & 0x3F)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
+                sb_addn(&ap->search_query, tmp, tl ? tl : 1);
+                search_step(ap);
+                return;
+            }
+            case K_BSP:
+                if (ap->search_query.len) {
+                    ap->search_query.len--;
+                    ap->search_query.s[ap->search_query.len] = 0;
+                    search_step(ap);
+                } else search_stop(ap, 0, 0);
+                return;
+            case CTRL_KEY('r'): search_step(ap); return;
+            case K_UP: search_step(ap); return;
+            case K_TAB: search_stop(ap, 1, 0); return;
+            case K_ESC: search_stop(ap, 0, 0); return;
+            case CTRL_KEY('c'): search_stop(ap, 0, 0); return;
+            case K_ENTER: search_stop(ap, 1, 1); return;
+            default: return;
+        }
+    }
+
+    if (ap->popup.kind != POPUP_NONE) {
+        switch (k->code) {
+            case K_UP: if (ap->popup.sel > 0) ap->popup.sel--; return;
+            case K_DOWN: if (ap->popup.sel < (int)ap->popup.n - 1) ap->popup.sel++; return;
+            case K_TAB: case K_ENTER: app_popup_accept(ap); return;
+            case K_ESC: app_popup_close(ap); return;
+            case K_CHAR: {
+                char tmp[8]; int tl = 0;
+                uint32_t cp = k->cp;
+                if (cp < 0x80) tmp[tl++] = (char)cp;
+                else if (cp < 0x800) { tmp[tl++] = (char)(0xC0 | (cp >> 6)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
+                else if (cp < 0x10000) { tmp[tl++] = (char)(0xE0 | (cp >> 12)); tmp[tl++] = (char)(0x80 | ((cp >> 6) & 0x3F)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
+                else { tmp[tl++] = (char)(0xF0 | (cp >> 18)); tmp[tl++] = (char)(0x80 | ((cp >> 12) & 0x3F)); tmp[tl++] = (char)(0x80 | ((cp >> 6) & 0x3F)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
+                ed_insert(e, tmp, tl ? tl : 1);
+                app_popup_filter(ap);
+                if (ap->popup.n == 0) app_popup_close(ap);
+                return;
+            }
+            case K_BSP:
+                ed_backspace(e);
+                if (e->cur <= ap->popup.token_start) { app_popup_close(ap); return; }
+                app_popup_filter(ap);
+                if (ap->popup.n == 0) app_popup_close(ap);
+                return;
+            default: return;
+        }
+    }
+
+    switch (k->code) {
+        case K_PGUP: ap->cur->conv.scroll_off += rows + 20; return;
+        case K_PGDN: ap->cur->conv.scroll_off -= rows + 20; if (ap->cur->conv.scroll_off < 0) ap->cur->conv.scroll_off = 0; return;
+        case K_HOME: ap->cur->conv.scroll_off = 1000000; return;
+        case K_END: ap->cur->conv.scroll_off = 0; return;
+        case CTRL_KEY('g'): app_sync_sessions(ap); ap->state = ST_AGENTS_HUB; ap->hub_sel = 0; return;
+        case CTRL_KEY('o'):
+            ap->state = ST_TRANSCRIPT;
+            ap->transcript_off = 0;
+            ap->transcript_help = 0;
+            ap->dirty = 1;
+            return;
+        case CTRL_KEY('r'): search_start(ap); return;
+        case CTRL_KEY('t'): {
+            j_free(ap->team);
+            ap->team = tui_team_fetch(ap->cur);
+            ap->team_sel = 0;
+            ap->state = ST_TEAM;
+            return;
+        }
+        case CTRL_KEY('l'): term_clear_screen(); return;
+        case CTRL_KEY('s'):
+            /* stash/restore prompt */
+            if (e->buf.len) {
+                sb_clear(&ap->stash);
+                sb_addn(&ap->stash, e->buf.s, e->buf.len);
+                ed_clear(e);
+                sys_msg(ap, "Prompt stashed (Ctrl+S restores).");
+            } else if (ap->stash.len) {
+                ed_set_text(e, ap->stash.s);
+                sb_clear(&ap->stash);
+            }
+            return;
+        case CTRL_KEY('c'):
+            /* 3-stage: interrupt -> clear input -> exit (Claude Code) */
+            if (t->status == AG_WORKING || t->status == AG_WAITING) {
+                tui_interrupt(t);
+                t->appr_pending = 0;
+                sys_msg(ap, "Interrupt sent — stopping the agent.");
+                ap->ctrlc_stage = 0;
+            } else if (e->buf.len) {
+                ed_clear(e);
+                ap->last_ctrlc_ms = now_ms();
+                ap->ctrlc_stage = 1;
+                sys_msg(ap, "Press Ctrl+C again to exit.");
+            } else if (ap->ctrlc_stage == 1 && now_ms() - ap->last_ctrlc_ms < 2000) {
+                ap->state = ST_EXIT;
+            } else {
+                ap->last_ctrlc_ms = now_ms();
+                ap->ctrlc_stage = 1;
+                sys_msg(ap, "Press Ctrl+C again to exit.");
+            }
+            return;
+        case CTRL_KEY('d'):
+            if (e->buf.len) { ed_delete(e); return; }        /* fwd delete with text */
+            if (ap->last_ctrld_ms && now_ms() - ap->last_ctrld_ms < 800)
+                ap->state = ST_EXIT;
+            else
+                sys_msg(ap, "Press Ctrl+D again to exit.");
+            ap->last_ctrld_ms = now_ms();
+            return;
+        case CTRL_KEY('u'): ed_kill_home(e); return;
+        case CTRL_KEY('k'): ed_kill_end(e); return;
+        case CTRL_KEY('w'): ed_kill_word(e); return;
+        case CTRL_KEY('y'): ed_yank(e); return;
+        case CTRL_KEY('_'): ed_undo(e); return;
+        case CTRL_KEY('b'):
+            /* background: return to the hub; the session keeps running */
+            app_sync_sessions(ap);
+            ap->state = ST_AGENTS_HUB;
+            ap->hub_sel = 0;
+            return;
+        case K_ALT:
+            if (k->cp == 'b') ed_word_left(e);
+            else if (k->cp == 'f') ed_word_right(e);
+            else if (k->cp == 'd') ed_kill_word_end(e);
+            else if (k->cp == 'p') app_build_model_popup(ap);
+            return;
+        case CTRL_KEY('a'): ed_home(e); return;
+        case CTRL_KEY('e'): ed_end(e); return;
+        case K_CTRLJ: ed_insert(e, "\n", 1); return;
+        case K_ALTENTER: ed_insert(e, "\n", 1); return;
+        case K_ESC:
+            /* Esc: interrupt work; Esc Esc: clear draft (saved to history) */
+            if (t->status == AG_WORKING || t->status == AG_WAITING) {
+                tui_interrupt(t);
+                sys_msg(ap, "Interrupted — completed work is kept.");
+                ap->esc_arm = 0;
+            } else if (e->buf.len && ap->esc_arm && now_ms() - ap->esc_arm_ms < 800) {
+                char *draft = xstrndup(e->buf.s, e->buf.len);
+                ed_clear(e);
+                /* push draft into history so Up recalls it */
+                if (e->nh == e->hcap) { e->hcap = e->hcap ? e->hcap * 2 : 16; e->hist = xrealloc(e->hist, e->hcap * sizeof *e->hist); }
+                e->hist[e->nh++] = draft;
+                ap->esc_arm = 0;
+            } else if (e->buf.len) {
+                ap->esc_arm = 1;
+                ap->esc_arm_ms = now_ms();
+            } else {
+                ap->esc_arm = 0;
+            }
+            return;
+        case K_ENTER: submit_input(ap); return;
+        case K_UP: key_up(e); return;
+        case K_DOWN: key_down(e); return;
+        case K_BSP: ed_backspace(e); return;
+        case K_DEL: ed_delete(e); return;
+        case K_LEFT: ed_left(e); return;
+        case K_RIGHT: ed_right(e); return;
+        case K_TAB:
+            /* mid-prompt bare '/'+Tab lists every command (CC) */
+            if (e->buf.len == 1 && e->buf.s[0] == '/') {
+                size_t ts = ed_token_start(e);
+                app_build_command_popup(ap);
+                ap->popup.token_start = ts;
+                return;
+            }
+            return;
+        case K_PASTE: {
+            size_t len = 0;
+            const char *paste = term_paste(&len);
+            if (paste && len) {
+                size_t lines = 1;
+                for (size_t i = 0; i < len; i++) if (paste[i] == '\n') lines++;
+                if (ux_paste_should_collapse(len, lines)) {
+                    Attachment *at = app_add_attachment(ap, paste);
+                    char ref[128];
+                    snprintf(ref, sizeof ref, "[Pasted text #%s +%zu lines]", at->id, at->lines);
+                    ed_insert(e, ref, strlen(ref));
+                } else {
+                    ed_insert(e, paste, len);
+                }
+            }
+            return;
+        }
+        case K_CHAR: {
+            if (k->cp == '/' && e->buf.len == 0) {
+                ed_insert_cp(e, k->cp);
+                size_t ts = ed_token_start(e);
+                app_build_command_popup(ap);
+                ap->popup.token_start = ts;
+                app_popup_filter(ap);
+                return;
+            }
+            if (k->cp == '@') {
+                size_t ts = ed_token_start(e);
+                if (ts == e->cur) {
+                    ed_insert_cp(e, k->cp);
+                    app_build_files_popup(ap);
+                    ap->popup.token_start = ts;
+                    app_popup_filter(ap);
+                    return;
+                }
+            }
+            if (k->cp == '?' && e->buf.len == 0) {
+                app_show_help(ap);
+                return;
+            }
+            if (k->cp == '!' && e->buf.len == 0) {
+                ed_insert_cp(e, k->cp);   /* shell-mode prefix; submit handles it */
+                return;
+            }
+            if (k->cp == '#' && e->buf.len == 0) {
+                ed_insert_cp(e, k->cp);   /* note-mode prefix */
+                return;
+            }
+            ed_insert_cp(e, k->cp);
+            return;
+        }
+        default: return;
+    }
+    (void)W;
+    (void)rows;
+}
+
+/* ---- background session creation (PRD 6.2: the TUI stays responsive) ---- */
+
+static void *create_thread_main(void *arg) {
+    App *ap = arg;
+    char id[9] = "";
+    pthread_mutex_lock(&ap->smgr_mx);
+    int rc = smgr_create(&ap->smgr, ap->root,
+                         ap->create_task[0] ? ap->create_task : NULL, id);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    snprintf(ap->create_id, sizeof ap->create_id, "%s", id);
+    if (rc != 0)
+        snprintf(ap->create_err, sizeof ap->create_err,
+                 rc == -2 ? "Session limit reached — stop one first (hub: D)."
+                          : "Session creation failed (see session log).");
+    ap->create_done = 1;
+    ev_post(EV_SESS_CREATED, 0);
+    return NULL;
+}
+
+static void start_session_create(App *ap, const char *task) {
+    if (ap->pending_create) return;
+    ap->pending_create = 1;
+    ap->create_done = 0;
+    ap->create_id[0] = 0;
+    ap->create_err[0] = 0;
+    snprintf(ap->create_task, sizeof ap->create_task, "%s", task ? task : "");
+    if (pthread_create(&ap->create_thread, NULL, create_thread_main, ap) != 0) {
+        create_thread_main(ap);   /* fallback: run inline */
+        ap->pending_create = 0;
+    }
+}
+
+static void finish_session_create(App *ap) {
+    if (!ap->create_done) return;
+    pthread_join(ap->create_thread, NULL);
+    ap->create_done = 0;
+    ap->pending_create = 0;
+    if (ap->create_id[0]) {
+        app_sync_sessions(ap);
+        TuiSession *t = app_session_by_id(ap, ap->create_id);
+        if (t) {
+            attach_and_open(ap, t);
+            snprintf(t->task, sizeof t->task, "%.511s", ap->create_task);
+            /* the session process auto-started --task at boot (PRD 20.2);
+             * the attach snapshot already carries the user message — do not
+             * send it again (that would queue a duplicate run) */
+        }
+        ap->create_id[0] = 0;
+    } else {
+        if (ap->cur) sys_msg_error(ap, ap->create_err[0] ? ap->create_err : "Session creation failed.");
+        ap->state = ST_AGENTS_HUB;
+    }
+    ap->create_err[0] = 0;
+    ap->dirty = 1;
+}
+
+static void dispatch(App *ap, Key *k) {
+    /* Shift+Tab cycles the permission mode everywhere except in the
+     * approval dialog (Tab amends) and the hub rename prompt (text input) */
+    if (k->code == K_BTAB && ap->state != ST_APPROVAL && !ap->rename_active) {
+        ap->mode = ux_mode_next(ap->mode);
+        ap->dirty = 1;
+        return;
+    }
+    /* wheel/touch scroll: same direction as Up/PgUp (older content) */
+    if (k->code == K_WHEELUP || k->code == K_WHEELDOWN) {
+        int dir = k->code == K_WHEELUP ? 1 : -1;
+        if (ap->state == ST_TRANSCRIPT) {
+            ap->transcript_off += 3 * dir;
+            if (ap->transcript_off < 0) ap->transcript_off = 0;
+        } else if (ap->state == ST_AGENTS_HUB && !ap->rename_active) {
+            ap->hub_sel -= dir;
+            if (ap->hub_sel < 0) ap->hub_sel = 0;
+            if (ap->hub_sel >= (int)ap->nsess) ap->hub_sel = ap->nsess ? (int)ap->nsess - 1 : 0;
+        } else if (ap->state == ST_CONVERSATION) {
+            if (ap->popup.kind != POPUP_NONE) {
+                ap->popup.sel -= dir;
+                if (ap->popup.sel < 0) ap->popup.sel = 0;
+                if (ap->popup.sel >= (int)ap->popup.n) ap->popup.sel = ap->popup.n ? (int)ap->popup.n - 1 : 0;
+            } else if (ap->cur) {
+                ap->cur->conv.scroll_off += 3 * dir;
+                if (ap->cur->conv.scroll_off < 0) ap->cur->conv.scroll_off = 0;
+            }
+        }
+        ap->dirty = 1;
+        return;
+    }
+    switch (ap->state) {
+        case ST_CONVERSATION: dispatch_conversation(ap, k); break;
+        case ST_AGENTS_HUB: {
+            size_t n = ap->nsess;
+            if (ap->rename_active) {          /* Ctrl+R prompt owns the keys */
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(&ap->rename_ed, k->cp); break;
+                    case K_BSP: ed_backspace(&ap->rename_ed); break;
+                    case K_DEL: ed_delete(&ap->rename_ed); break;
+                    case K_LEFT: ed_left(&ap->rename_ed); break;
+                    case K_RIGHT: ed_right(&ap->rename_ed); break;
+                    case K_HOME: ed_home(&ap->rename_ed); break;
+                    case K_END: ed_end(&ap->rename_ed); break;
+                    case CTRL_KEY('a'): ed_home(&ap->rename_ed); break;
+                    case CTRL_KEY('e'): ed_end(&ap->rename_ed); break;
+                    case CTRL_KEY('u'): ed_kill_home(&ap->rename_ed); break;
+                    case CTRL_KEY('k'): ed_kill_end(&ap->rename_ed); break;
+                    case CTRL_KEY('w'): ed_kill_word(&ap->rename_ed); break;
+                    case CTRL_KEY('y'): ed_yank(&ap->rename_ed); break;
+                    case K_ENTER: {
+                        TuiSession *t = app_session_by_id(ap, ap->rename_id);
+                        if (t && ap->rename_ed.buf.len) {
+                            char sock[700];
+                            pthread_mutex_lock(&ap->smgr_mx);
+                            session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
+                            pthread_mutex_unlock(&ap->smgr_mx);
+                            if (tui_rename(t, sock, ap->rename_ed.buf.s) == 0)
+                                snprintf(t->task, sizeof t->task, "%s", ap->rename_ed.buf.s);
+                        }
+                        ap->rename_active = 0;
+                        break;
+                    }
+                    case K_ESC: ap->rename_active = 0; break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
+            if (ap->hub_sel >= (int)n) ap->hub_sel = (int)n - 1;
+            if (ap->hub_sel < 0) ap->hub_sel = 0;
+            switch (k->code) {
+                case K_UP: if (ap->hub_sel > 0) ap->hub_sel--; break;
+                case K_DOWN: if (ap->hub_sel < (int)n - 1) ap->hub_sel++; break;
+                case K_ENTER:
+                case K_RIGHT: {          /* → is equivalent to Attach */
+                    if (n > 0) {
+                        TuiSession *t = ap->sess[ap->hub_sel];
+                        if (t->responds) attach_and_open(ap, t);
+                    }
+                    break;
+                }
+                case CTRL_KEY('r'): {
+                    if (n > 0) {
+                        TuiSession *t = ap->sess[ap->hub_sel];
+                        ap->rename_active = 1;
+                        snprintf(ap->rename_id, sizeof ap->rename_id, "%s", t->id);
+                        ed_set_text(&ap->rename_ed, t->task);
+                        ap->dirty = 1;
+                    }
+                    break;
+                }
+                case K_CHAR: {
+                    if (k->cp == ' ') {
+                        /* reply: open the selected session, input focused */
+                        if (n > 0) {
+                            TuiSession *t = ap->sess[ap->hub_sel];
+                            if (t->responds) attach_and_open(ap, t);
+                        }
+                    } else if (k->cp == 'n' || k->cp == 'N') {
+                        ap->state = ST_NEW_AGENT;
+                        ed_clear(&ap->new_ed);
+                    } else if (k->cp == 'd' || k->cp == 'D') {
+                        if (n > 0) {
+                            TuiSession *t = ap->sess[ap->hub_sel];
+                            tui_detach(t);   /* session keeps running (Rule 2) */
+                        }
+                    } else if (k->cp == 'q' || k->cp == 'Q') {
+                        ap->state = ST_EXIT;
+                    }
+                    break;
+                }
+                case CTRL_KEY('c'): ap->state = ap->cur ? ST_CONVERSATION : ST_EXIT; break;
+                case CTRL_KEY('g'): ap->state = ap->cur ? ST_CONVERSATION : ST_EXIT; break;
+                case K_ESC: ap->state = ap->cur ? ST_CONVERSATION : ST_EXIT; break;
+                default: break;
+            }
+            break;
+        }
+        case ST_TEAM: {
+            size_t n = ap->team ? j_arr_len(ap->team) : 0;
+            if (ap->team_sel >= (int)n) ap->team_sel = (int)n - 1;
+            if (ap->team_sel < 0) ap->team_sel = 0;
+            switch (k->code) {
+                case K_UP: if (ap->team_sel > 0) ap->team_sel--; break;
+                case K_DOWN: if (ap->team_sel < (int)n - 1) ap->team_sel++; break;
+                case K_CHAR: {
+                    if (!ap->cur || n == 0) break;
+                    JVal *a = j_arr_get(ap->team, (size_t)ap->team_sel);
+                    const char *name = j_as_str(j_obj_get(a, "name"), "");
+                    if (k->cp == 'p' || k->cp == 'P') {
+                        if (tui_team_op(ap->cur, "agent.pause", name) == 0)
+                            sys_msg(ap, "agent paused (finishes the current step)");
+                    } else if (k->cp == 'r' || k->cp == 'R') {
+                        if (tui_team_op(ap->cur, "agent.resume", name) == 0)
+                            sys_msg(ap, "agent resumed");
+                    } else if (k->cp == 's' || k->cp == 'S') {
+                        if (tui_team_op(ap->cur, "agent.stop", name) == 0)
+                            sys_msg(ap, "agent stopped; its task returned to the board");
+                    } else if (k->cp == 'f' || k->cp == 'F') {
+                        j_free(ap->team);
+                        ap->team = tui_team_fetch(ap->cur);
+                    }
+                    j_free(ap->team);
+                    ap->team = tui_team_fetch(ap->cur);
+                    ap->dirty = 1;
+                    break;
+                }
+                case CTRL_KEY('t'): case CTRL_KEY('g'): case K_ESC: case CTRL_KEY('c'):
+                    ap->state = ST_CONVERSATION;
+                    break;
+                default: break;
+            }
+            break;
+        }
+        case ST_HELP: {
+            switch (k->code) {
+                case K_ESC: case CTRL_KEY('c'): case K_CHAR:
+                    if (k->code == K_CHAR && k->cp != 'q' && k->cp != 'Q' && k->cp != '?') break;
+                    ap->state = ST_CONVERSATION;
+                    ap->dirty = 1;
+                    break;
+                default: break;
+            }
+            break;
+        }
+        case ST_TRANSCRIPT: {
+            TuiSession *t = ap->cur;
+            switch (k->code) {
+                case K_UP: ap->transcript_off += 1; break;
+                case K_DOWN: ap->transcript_off -= 1; if (ap->transcript_off < 0) ap->transcript_off = 0; break;
+                case K_PGUP: ap->transcript_off += term_h() - 6 > 3 ? term_h() - 6 : 3; break;
+                case K_PGDN:
+                    ap->transcript_off -= term_h() - 6 > 3 ? term_h() - 6 : 3;
+                    if (ap->transcript_off < 0) ap->transcript_off = 0;
+                    break;
+                case K_HOME: ap->transcript_off = 1000000; break;
+                case K_END: ap->transcript_off = 0; break;
+                case K_LEFT:                /* navigate back to the hub */
+                case CTRL_KEY('g'):
+                    ap->state = ST_AGENTS_HUB;
+                    ap->dirty = 1;
+                    break;
+                case K_RIGHT: ap->state = ST_CONVERSATION; ap->dirty = 1; break;
+                case K_CHAR: {
+                    if (k->cp == '{' || k->cp == '}') {
+                        /* jump to the previous/next user prompt header */
+                        if (!t) break;
+                        SegLine **lines = NULL;
+                        size_t total = conv_build_lines(&t->conv, term_w(), NULL, 1, &lines);
+                        free(lines);
+                        size_t marks[256]; size_t nm = 0;
+                        size_t acc = 0;
+                        for (size_t i = 0; i < t->conv.n && nm < 256; i++) {
+                            if (t->conv.msgs[i]->type == MSG_USER) marks[nm++] = acc;
+                            acc += t->conv.msgs[i]->cache.n;
+                        }
+                        if (nm) {
+                            int avail = term_h() - 6;
+                            if (avail < 3) avail = 3;
+                            size_t maxoff = total > (size_t)avail ? total - (size_t)avail : 0;
+                            size_t top = maxoff - (size_t)(ap->transcript_off < (int)maxoff ? ap->transcript_off : (int)maxoff);
+                            if (k->cp == '{') {
+                                size_t best = (size_t)-1;
+                                for (size_t m2 = 0; m2 < nm; m2++)
+                                    if (marks[m2] < top) best = marks[m2];
+                                if (best != (size_t)-1)
+                                    ap->transcript_off = (int)(maxoff - best);
+                            } else {
+                                size_t best = (size_t)-1;
+                                for (size_t m2 = nm; m2 > 0; m2--)
+                                    if (marks[m2 - 1] > top) best = marks[m2 - 1];
+                                if (best != (size_t)-1)
+                                    ap->transcript_off = (int)(maxoff - best);
+                            }
+                            if (ap->transcript_off < 0) ap->transcript_off = 0;
+                        }
+                        ap->dirty = 1;
+                    } else if (k->cp == 'k' || k->cp == 'j' || k->cp == ' ') {
+                        int page = term_h() - 6 > 3 ? term_h() - 6 : 3;
+                        if (k->cp == 'k') ap->transcript_off += 1;
+                        else ap->transcript_off -= (k->cp == ' ') ? page : 1;
+                        if (ap->transcript_off < 0) ap->transcript_off = 0;
+                        ap->dirty = 1;
+                    } else if (k->cp == '?') {
+                        ap->transcript_help = !ap->transcript_help;
+                        ap->dirty = 1;
+                    } else if (k->cp == 'q' || k->cp == 'Q') {
+                        ap->state = ST_CONVERSATION;
+                        ap->dirty = 1;
+                    }
+                    break;
+                }
+                case K_ESC: case CTRL_KEY('c'): case CTRL_KEY('o'):
+                    ap->state = ST_CONVERSATION;
+                    ap->dirty = 1;
+                    break;
+                default: break;
+            }
+            break;
+        }
+        case ST_APPROVAL: {
+            TuiSession *t = app_pending_approval_session(ap);
+            /* Tab opens/closes the comment field (Claude Code approval UX) */
+            if (ap->appr_comment_open) {
+                switch (k->code) {
+                    case K_TAB: ap->appr_comment_open = 0; return;
+                    case K_ENTER: {
+                        if (t) {
+                            if (ap->appr_sel == 2) tui_reject_ex(t, ap->appr_comment.s);
+                            else tui_approve_ex(t, ap->appr_sel == 1, ap->appr_comment.s);
+                        }
+                        sb_clear(&ap->appr_comment);
+                        ap->appr_comment_open = 0;
+                        ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
+                        ap->dirty = 1;
+                        return;
+                    }
+                    case K_BSP:
+                        if (ap->appr_comment.len) {
+                            ap->appr_comment.len--;
+                            ap->appr_comment.s[ap->appr_comment.len] = 0;
+                            ap->dirty = 1;
+                        }
+                        return;
+                    case K_CHAR: {
+                        char tmp[8]; int tl = 0;
+                        uint32_t cp = k->cp;
+                        if (cp < 0x80) tmp[tl++] = (char)cp;
+                        else if (cp < 0x800) { tmp[tl++] = (char)(0xC0 | (cp >> 6)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
+                        else { tmp[tl++] = (char)(0xE0 | (cp >> 12)); tmp[tl++] = (char)(0x80 | ((cp >> 6) & 0x3F)); tmp[tl++] = (char)(0x80 | ((cp >> 6) & 0x3F)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
+                        sb_addn(&ap->appr_comment, tmp, tl ? tl : 1);
+                        ap->dirty = 1;
+                        return;
+                    }
+                    case K_ESC: case CTRL_KEY('c'):
+                        sb_clear(&ap->appr_comment);
+                        ap->appr_comment_open = 0;
+                        if (t) tui_reject(t);
+                        ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
+                        ap->dirty = 1;
+                        return;
+                    default: return;
+                }
+            }
+            switch (k->code) {
+                case K_UP: if (ap->appr_sel > 0) ap->appr_sel--; break;
+                case K_DOWN: if (ap->appr_sel < UX_PERM_OPTION_COUNT - 1) ap->appr_sel++; break;
+                case K_TAB:
+                    ap->appr_comment_open = 1;
+                    sb_clear(&ap->appr_comment);
+                    ap->dirty = 1;
+                    break;
+                case K_CHAR: {
+                    if (k->cp >= '1' && k->cp <= (uint32_t)('0' + UX_PERM_OPTION_COUNT))
+                        ap->appr_sel = (int)(k->cp - '1');
+                    break;
+                }
+                case K_ENTER: {
+                    if (t) {
+                        if (ap->appr_sel == 2) tui_reject(t);
+                        else tui_approve(t, ap->appr_sel == 1);
+                    }
+                    ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
+                    break;
+                }
+                case K_ESC: case CTRL_KEY('c'): {
+                    if (t) tui_reject(t);
+                    ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
+                    break;
+                }
+                default: break;
+            }
+            ap->dirty = 1;
+            break;
+        }
+        case ST_CHANGE_REVIEW: {
+            TuiSession *t = ap->cur;
+            if (!t) { ap->state = ST_AGENTS_HUB; break; }
+            switch (k->code) {
+                case K_UP:
+                    if (ap->diff_open) { ap->diff_off -= 10; if (ap->diff_off < 0) ap->diff_off = 0; }
+                    else if (ap->diff_sel > 0) ap->diff_sel--;
+                    break;
+                case K_DOWN:
+                    if (ap->diff_open) ap->diff_off += 10;
+                    else if (ap->diff_sel < (int)t->nch - 1) ap->diff_sel++;
+                    break;
+                case K_ENTER:
+                    if (!ap->diff_open) tui_refresh_changes(t, ap->diff_sel); /* fetch diff text */
+                    ap->diff_open = !ap->diff_open;
+                    ap->diff_off = 0;
+                    break;
+                case CTRL_KEY('c'): ap->state = ST_CONVERSATION; break;
+                case K_ESC: ap->state = ST_CONVERSATION; break;
+                case CTRL_KEY('g'): ap->state = ST_AGENTS_HUB; break;
+                case K_CHAR: {
+                    if (k->cp == 'a' || k->cp == 'A') {
+                        if (ap->diff_sel < (int)t->nch) t->changes[ap->diff_sel].accepted = 1;
+                    } else if (k->cp == 'r' || k->cp == 'R') {
+                        if (ap->diff_sel < (int)t->nch) {
+                            if (tui_revert_change(t, ap->diff_sel) == 0)
+                                tui_refresh_changes(t, -1);
+                            char msg[512];
+                            snprintf(msg, sizeof msg, "Reverted %s", t->changes[ap->diff_sel].path);
+                            sys_msg(ap, msg);
+                        }
+                    }
+                    break;
+                }
+                default: break;
+            }
+            break;
+        }
+        case ST_NEW_AGENT: {
+            Editor *e = &ap->new_ed;
+            switch (k->code) {
+                case K_CHAR: ed_insert_cp(e, k->cp); break;
+                case K_BSP: ed_backspace(e); break;
+                case CTRL_KEY('u'): ed_clear(e); break;
+                case K_ENTER: {
+                    char *task = ed_submit(e);
+                    if (!task) break;
+                    start_session_create(ap, task);
+                    free(task);
+                    ap->state = ST_AGENTS_HUB;
+                    ap->dirty = 1;
+                    break;
+                }
+                case K_ESC: case CTRL_KEY('c'): ap->state = ST_AGENTS_HUB; break;
+                default: break;
+            }
+            break;
+        }
+        default: break;
+    }
+}
+
+/* ---- main loop ---- */
+int app_run(App *ap) {
+    ap->dirty = 1;
+    while (ap->state != ST_EXIT) {
+        /* drain internal events (background creation, shell completion) */
+        Ev e;
+        while (ev_poll(&e)) {
+            if (e.type == EV_SESS_CREATED) finish_session_create(ap);
+            if (e.type == EV_SHELL_DONE) finish_shell(ap);
+            if (e.type == EV_APPROVAL && app_pending_approval_session(ap)) {
+                if (ap->state == ST_CONVERSATION || ap->state == ST_AGENTS_HUB ||
+                    ap->state == ST_CHANGE_REVIEW || ap->state == ST_NEW_AGENT ||
+                    ap->state == ST_HELP || ap->state == ST_TRANSCRIPT) {
+                    ap->state = ST_APPROVAL;
+                    ap->appr_sel = 0;
+                    ap->appr_comment_open = 0;
+                    sb_clear(&ap->appr_comment);
+                }
+            }
+            ap->dirty = 1;
+        }
+
+        /* permission-mode auto responses (CC accept-edits / bypass parity;
+         * destructive operations always prompt — fdx security boundary) */
+        TuiSession *pending = app_pending_approval_session(ap);
+        if (pending && !ap->shell_busy) {
+            int auto_yes = 0;
+            if (ap->mode == UX_MODE_BYPASS && !pending->appr_destructive) auto_yes = 1;
+            if (ap->mode == UX_MODE_ACCEPT_EDITS && !pending->appr_destructive &&
+                (strcasestr(pending->appr_title, "file") ||
+                 strcasestr(pending->appr_title, "edit") ||
+                 strcasestr(pending->appr_title, "write")))
+                auto_yes = 1;
+            if (auto_yes) {
+                tui_approve(pending, 0);
+                if (ap->cur == pending)
+                    sys_msg(ap, xstrdupf("Auto-approved by %s mode.", ux_mode_label(ap->mode)));
+            }
+        }
+
+        /* pump IPC events for all attached sessions */
+        for (size_t i = 0; i < ap->nsess; i++)
+            if (tui_pump(ap->sess[i], 0)) ap->dirty = 1;
+
+        /* approval arrivals switch the screen */
+        if (app_pending_approval_session(ap) &&
+            (ap->state == ST_CONVERSATION || ap->state == ST_AGENTS_HUB)) {
+            ap->state = ST_APPROVAL;
+            ap->appr_sel = 0;
+            ap->appr_comment_open = 0;
+            sb_clear(&ap->appr_comment);
+            ap->dirty = 1;
+        }
+
+        /* periodic discovery refresh (PRD 13.3: footer shows real count) */
+        int64_t now = now_ms();
+        if (now - ap->last_discover > 2500) {
+            ap->last_discover = now;
+            app_sync_sessions(ap);
+            pthread_mutex_lock(&ap->smgr_mx);
+            smgr_ping_all(&ap->smgr);
+            pthread_mutex_unlock(&ap->smgr_mx);
+            for (size_t i = 0; i < ap->nsess; i++) {
+                TuiSession *t = ap->sess[i];
+                if (t->attached) continue;
+                char sock[700];
+                pthread_mutex_lock(&ap->smgr_mx);
+                session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
+                pthread_mutex_unlock(&ap->smgr_mx);
+                if (fs_exists(sock)) tui_refresh_status(t, sock);
+            }
+            ap->dirty = 1;
+        }
+
+        /* spinner tick — state-driven: advances only while a session or a
+         * local shell command is actually running (never when idle) */
+        int working = ap->shell_busy;
+        for (size_t i = 0; i < ap->nsess; i++)
+            if (ap->sess[i]->status == AG_WORKING || ap->sess[i]->status == AG_WAITING) working++;
+        if (working > 0 && ap->cfg.animation) {
+            if (now - ap->last_spin >= 240) {
+                ap->last_spin = now;
+                ap->spin++;
+                ap->dirty = 1;
+            }
+        }
+
+        if (term_check_resize()) { term_clear_screen(); ap->dirty = 1; }
+
+        if (ap->dirty) {
+            ui_render(ap);
+            ap->dirty = 0;
+        }
+
+        Key k;
+        int has = term_read_key(&k, 50);
+        if (term_eof()) break;
+        if (has) {
+            dispatch(ap, &k);
+            ap->dirty = 1;
+        }
+    }
+
+    /* detach: sessions keep running (Rule 2); nothing else to clean up */
+    for (size_t i = 0; i < ap->nsess; i++)
+        tui_detach(ap->sess[i]);
+    j_free(ap->team);
+    ap->team = NULL;
+    return 0;
+}

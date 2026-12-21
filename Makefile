@@ -1,0 +1,167 @@
+# fdx - Makefile
+# Zero required dependencies: the terminal backend is self-contained.
+# SQLite is used for persistence when sqlite3.h is present (auto-detected);
+# otherwise a dependency-free session-file backend is compiled instead.
+#
+# Phase 2 builds two binaries:
+#   fdx          TUI + session manager + CLI (a pure IPC client, PRD 14)
+#   fdx-session  independent session process owning its UDS endpoint (PRD 5)
+
+CC      ?= cc
+CFLAGS  ?= -O2 -std=c17 -Wall -Wextra -Wshadow -Wno-unused-parameter -Isrc -D_GNU_SOURCE -MMD -MP
+LDLIBS  ?= -pthread
+
+SQLITE_H := $(wildcard /usr/include/sqlite3.h)
+ifneq ($(SQLITE_H),)
+  CFLAGS  += -DFDX_HAVE_SQLITE
+  LDLIBS  += -lsqlite3
+  STORAGE_SRC = src/storage_sqlite.c
+else
+  STORAGE_SRC = src/storage_flat.c
+endif
+
+# ---- shared core (conversation, agent engine, tools, persistence) ----
+CORE = src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c \
+       src/input.c src/ux.c src/config.c src/events.c src/log.c \
+       src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/provider_mock.c \
+       src/agent/provider_registry.c \
+       src/agent/provider_http.c \
+       src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.c \
+       src/engine/procmgr.c src/engine/codeintel.c src/engine/approvals.c \
+       src/engine/comm.c src/engine/review.c src/engine/integration.c \
+       src/engine/persist.c src/engine/core.c src/engine/orchestrator.c \
+	$(STORAGE_SRC)
+
+# ---- runtime + IPC subsystems (PRD 4, 7-10) ----
+RUNTIME = src/runtime/runtime_dir.c src/runtime/metadata.c src/runtime/discovery.c
+IPC     = src/ipc/json.c src/ipc/framing.c src/ipc/socket.c src/ipc/server.c \
+	  src/ipc/client.c src/ipc/protocol.c src/ipc/events.c
+
+# ---- session process (PRD 5) ----
+SESSION_SRC = src/session/session.c src/session/session_ipc.c \
+	      src/session/session_agent.c src/session/session_main.c
+
+# ---- TUI + manager + CLI (PRD 6, 13, 14, 20) ----
+UI_SRC = src/main.c src/app.c src/render.c src/term.c src/tui_client.c \
+	 src/session/manager.c
+
+SRC = $(UI_SRC) $(CORE) $(RUNTIME) $(IPC)
+SESSION_OBJ = $(SESSION_SRC:.c=.o) $(CORE:.c=.o) $(RUNTIME:.c=.o) $(IPC:.c=.o)
+OBJ = $(SRC:.c=.o)
+DEP = $(OBJ:.o=.d)
+
+BIN = fdx
+BIN_SESSION = fdx-session
+
+all: $(BIN) $(BIN_SESSION)
+
+$(BIN): $(OBJ)
+	$(CC) $(CFLAGS) -o $@ $(OBJ) $(LDLIBS)
+
+$(BIN_SESSION): $(SESSION_OBJ)
+	$(CC) $(CFLAGS) -o $@ $(SESSION_OBJ) $(LDLIBS)
+
+%.o: %.c
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+# ---- tests ----
+TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
+	tests/test_conversation tests/test_storage \
+	tests/test_runtime_dir tests/test_registry tests/test_json \
+	tests/test_framing tests/test_ipc tests/test_sessions \
+	tests/test_recovery tests/test_security tests/test_stress \
+	tests/test_taskboard tests/test_workspace tests/test_toolreg \
+	tests/test_approvals tests/test_orchestrator \
+	tests/test_engine_ipc tests/test_recovery2 tests/test_ux
+
+test: $(TESTS)
+	@fail=0; for t in $(TESTS); do \
+	  ./$$t || fail=1; \
+	done; \
+	pkill -9 -x fdx-session >/dev/null 2>&1 || true; \
+	if [ $$fail = 0 ]; then echo "ALL TESTS PASSED"; else echo "TESTS FAILED"; exit 1; fi
+
+tests/test_util: tests/test_util.c src/util.c
+	$(CC) $(CFLAGS) -o $@ tests/test_util.c src/util.c $(LDLIBS)
+tests/test_text: tests/test_text.c src/text.c src/util.c
+	$(CC) $(CFLAGS) -o $@ tests/test_text.c src/text.c src/util.c $(LDLIBS)
+tests/test_diff: tests/test_diff.c src/diffutil.c src/util.c
+	$(CC) $(CFLAGS) -o $@ tests/test_diff.c src/diffutil.c src/util.c $(LDLIBS)
+tests/test_config: tests/test_config.c src/config.c src/util.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_config.c src/config.c src/util.c src/ipc/json.c $(LDLIBS)
+tests/test_conversation: tests/test_conversation.c src/conversation.c src/text.c src/util.c src/ux.c
+	$(CC) $(CFLAGS) -o $@ tests/test_conversation.c src/conversation.c src/text.c src/util.c src/ux.c $(LDLIBS)
+tests/test_ux: tests/test_ux.c src/ux.c src/input.c src/conversation.c src/text.c src/util.c
+	$(CC) $(CFLAGS) -o $@ tests/test_ux.c src/ux.c src/input.c src/conversation.c src/text.c src/util.c $(LDLIBS)
+tests/test_storage: tests/test_storage.c $(CORE) src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_storage.c $(CORE) src/ipc/json.c $(LDLIBS)
+
+tests/test_runtime_dir: tests/test_runtime_dir.c src/runtime/runtime_dir.c src/log.c src/util.c
+	$(CC) $(CFLAGS) -o $@ tests/test_runtime_dir.c src/runtime/runtime_dir.c src/log.c src/util.c $(LDLIBS)
+tests/test_registry: tests/test_registry.c $(RUNTIME) src/ipc/json.c src/log.c src/util.c
+	$(CC) $(CFLAGS) -o $@ tests/test_registry.c $(RUNTIME) src/ipc/json.c src/log.c src/util.c $(LDLIBS)
+tests/test_json: tests/test_json.c src/ipc/json.c src/util.c
+	$(CC) $(CFLAGS) -o $@ tests/test_json.c src/ipc/json.c src/util.c $(LDLIBS)
+tests/test_framing: tests/test_framing.c src/ipc/framing.c src/ipc/json.c src/log.c src/util.c
+	$(CC) $(CFLAGS) -o $@ tests/test_framing.c src/ipc/framing.c src/ipc/json.c src/log.c src/util.c $(LDLIBS)
+tests/test_ipc: tests/test_ipc.c $(IPC) src/log.c src/util.c
+	$(CC) $(CFLAGS) -o $@ tests/test_ipc.c $(IPC) src/log.c src/util.c $(LDLIBS)
+tests/test_sessions: tests/test_sessions.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c
+	$(CC) $(CFLAGS) -o $@ tests/test_sessions.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c $(LDLIBS)
+tests/test_recovery: tests/test_recovery.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c
+	$(CC) $(CFLAGS) -o $@ tests/test_recovery.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c $(LDLIBS)
+tests/test_security: tests/test_security.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c
+	$(CC) $(CFLAGS) -o $@ tests/test_security.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c $(LDLIBS)
+tests/test_stress: tests/test_stress.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c
+	$(CC) $(CFLAGS) -o $@ tests/test_stress.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c $(LDLIBS)
+
+# ---- Phase 3: execution engine tests ----
+ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.c \
+	src/engine/procmgr.c src/engine/codeintel.c src/engine/approvals.c \
+	src/engine/comm.c src/engine/review.c src/engine/integration.c \
+	src/engine/persist.c src/engine/core.c src/engine/orchestrator.c \
+	src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
+	src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/ux.c \
+	src/input.c src/config.c src/events.c src/log.c src/ipc/json.c $(STORAGE_SRC)
+
+tests/test_taskboard: tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
+tests/test_workspace: tests/test_workspace.c src/engine/workspace.c src/agent/tools.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c
+	$(CC) $(CFLAGS) -o $@ tests/test_workspace.c src/engine/workspace.c src/agent/tools.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c $(LDLIBS)
+tests/test_toolreg: tests/test_toolreg.c src/engine/toolreg.c src/engine/procmgr.c src/engine/codeintel.c src/agent/tools.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c
+	$(CC) $(CFLAGS) -o $@ tests/test_toolreg.c src/engine/toolreg.c src/engine/procmgr.c src/engine/codeintel.c src/agent/tools.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c $(LDLIBS)
+tests/test_approvals: tests/test_approvals.c $(ENGINE_CORE)
+	$(CC) $(CFLAGS) -o $@ tests/test_approvals.c $(ENGINE_CORE) $(LDLIBS)
+tests/test_orchestrator: tests/test_orchestrator.c $(ENGINE_CORE)
+	$(CC) $(CFLAGS) -o $@ tests/test_orchestrator.c $(ENGINE_CORE) $(LDLIBS)
+IPC_NOJSON = src/ipc/framing.c src/ipc/socket.c src/ipc/server.c \
+	src/ipc/client.c src/ipc/protocol.c src/ipc/events.c
+tests/test_engine_ipc: tests/test_engine_ipc.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE)
+	$(CC) $(CFLAGS) -o $@ tests/test_engine_ipc.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE) $(LDLIBS)
+tests/test_recovery2: tests/test_recovery2.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE)
+	$(CC) $(CFLAGS) -o $@ tests/test_recovery2.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE) $(LDLIBS)
+
+# ---- headless PTY smoke test ----
+smoke: $(BIN) $(BIN_SESSION)
+	python3 tests/pty_smoke.py
+
+# visual regression: capture golden frames (default) or verify against them
+visual: $(BIN) $(BIN_SESSION)
+	python3 tests/visual_capture.py
+visual-check: $(BIN) $(BIN_SESSION)
+	python3 tests/visual_capture.py --check
+
+# ---- PRD milestone demos ----
+milestone: $(BIN) $(BIN_SESSION)
+	FDX_SESSION_BIN=$(CURDIR)/fdx-session bash tests/milestone_demo.sh
+
+# Phase 3: execution engine milestone demo (PRD section 21)
+milestone3: $(BIN) $(BIN_SESSION)
+	FDX_SESSION_BIN=$(CURDIR)/fdx-session bash tests/milestone3_demo.sh
+
+clean:
+	rm -f $(OBJ) $(DEP) $(SESSION_OBJ) $(BIN) $(BIN_SESSION) $(TESTS)
+	rm -f tests/*.o tests/*.d
+
+.PHONY: all test smoke milestone clean
+-include $(DEP)

@@ -1,0 +1,40 @@
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Brewed for 2s · done 8:29 AM
+
+❯ SLOW
+
+● Mock heading
+
+  A paragraph with bold, italic, inline code and a link.
+
+  A list
+
+  1. first item
+  2. second item
+     - nested bullet
+     - another bullet
+
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ SLOW
+
+● This is a deliberately slow stream used to capture animation frames and to test interruption. This is a deliberately
+  slow stream used to capture animation frames and to test interruption. This is a deliberately slow stream used to
+  capture animation frames and to test interruption. This is a deliberately slow stream used to capture animation frames
+
+✽ Baking… (2s · ↓ 89 tokens)
+  ⎿  Tip: Run claude --continue or claude --resume to resume a session
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt

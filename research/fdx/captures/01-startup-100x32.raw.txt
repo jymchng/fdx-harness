@@ -1,0 +1,32 @@
+[1m✻ fdx / Agents Hub[0m                                                                        1 sessions
+› ✓ [1msession-e56b1310[0m                                                                           READY
+     hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m↑↓ Navigate   ENTER Attach   N New   D Detach   Q Quit[0m
+[2mCtrl+G Agents Hub[0m                                                          [2m~/fdx · sessions over UDS

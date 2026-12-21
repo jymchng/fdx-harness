@@ -1,0 +1,20 @@
+✻ fdx · session-ebd8e6c5 ✓            /data/tmp/fdx-lab-proj
+● Task: audit
+
+  Here is how I would proceed:
+
+
+● 1. Inspect the relevant files (reference them with @, e.g.
+  @src/main.c).
+  2. Make the changes (I will ask for your approval before
+  writing).
+  3. Run the project's checks and report the results.
+
+
+● fdx is running on the simulated backend, so I paused after
+  planning. Say 'read @file', 'create file.txt', 'search
+  term' or 'run make' to see real executed steps.
+────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────
+? shortcuts   ↵ Send   @ files   / commands

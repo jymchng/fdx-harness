@@ -1,0 +1,51 @@
+/* fdx - provider.h: model provider abstraction (PRD section 16.4).
+ *
+ * A provider drives the agent loop: it emits streamed text via ops->text(),
+ * requests operations ("current activity") via ops->op(), and calls tools
+ * through ops->tool() — the engine handles permissions, execution, activity
+ * consolidation and change tracking. A real LLM provider (e.g. an
+ * OpenAI-compatible HTTP/SSE backend built on libcurl) implements the same
+ * interface; see README "Adding a real model provider". */
+#ifndef FDX_PROVIDER_H
+#define FDX_PROVIDER_H
+
+#include <stddef.h>
+#include "config.h"
+
+typedef struct AgentOps {
+    void *ud; /* engine context */
+    void *prov_ctx; /* Provider.ctx of the provider driving this run */
+
+    /* streamed model text */
+    void (*text)(void *ud, const char *s, size_t n);
+    /* paragraph break: next text() starts a new agent message */
+    void (*brk)(void *ud);
+    /* current operation description (shows as "⠋ <desc>" while running) */
+    void (*op)(void *ud, const char *desc);
+    /* request a tool execution. name/p/q/r semantics per tool:
+         list   p=directory        read    p=file
+         search p=term             git     p=status|diff|log
+         write  p=file q=content   create  p=file q=content
+         edit   p=file q=old r=new  delete  p=file
+         run    p=command
+       On return *out owns a malloc'd string (may be NULL) and *fail is 1 when
+       the tool failed or was denied. Returns 0, or -2 when cancelled. */
+    int (*tool)(void *ud, const char *name, const char *p, const char *q,
+                const char *r, char **out, size_t *outlen, int *fail);
+
+    volatile int *cancel;
+    const char *root; /* project root */
+} AgentOps;
+
+typedef struct Provider {
+    const char *name;
+    const char *model;
+    void *ctx;    /* provider-private state */
+    /* run one turn for `prompt`; returns 0 on completion */
+    int (*run)(AgentOps *ops, const char *prompt);
+    void (*free)(struct Provider *p);
+} Provider;
+
+Provider *provider_mock_new(const struct Config *cfg);
+
+#endif

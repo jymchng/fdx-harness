@@ -1,0 +1,65 @@
+/* fdx - util.h: dynamic strings, filesystem helpers, misc utilities. */
+#ifndef FDX_UTIL_H
+#define FDX_UTIL_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdarg.h>
+#include <time.h>
+
+/* ---- growable string buffer ---- */
+typedef struct { char *s; size_t len, cap; } Sb;
+
+void sb_init(Sb *b);
+void sb_free(Sb *b);
+void sb_clear(Sb *b);
+void sb_addn(Sb *b, const char *s, size_t n);
+void sb_add(Sb *b, const char *s);
+void sb_addch(Sb *b, char c);
+void sb_addf(Sb *b, const char *fmt, ...);
+
+/* ---- allocation ---- */
+void *xmalloc(size_t n);
+void *xcalloc(size_t n, size_t sz);
+void *xrealloc(void *p, size_t n);
+char *xstrdup(const char *s);
+char *xstrdupf(const char *fmt, ...);   /* malloc'd formatted copy */
+char *xstrndup(const char *s, size_t n);
+
+/* ---- string helpers ---- */
+int  str_ieq(const char *a, const char *b);
+int  str_contains_ci(const char *hay, const char *needle);
+int  str_starts_ci(const char *s, const char *prefix);
+char *str_lower(const char *s);            /* malloc'd lowercase copy */
+char *str_trim(char *s);                   /* in place */
+int  str_ends_with(const char *s, const char *suffix);
+
+/* ---- filesystem ---- */
+int  fs_exists(const char *path);
+int  fs_is_dir(const char *path);
+long fs_size(const char *path);
+int  fs_read_file(const char *path, char **out, size_t *len);   /* 0 = ok, NUL terminated */
+int  fs_write_file(const char *path, const char *data, size_t len);
+int  fs_mkdir_p(const char *path);
+char **fs_list_dir(const char *path, size_t *count);            /* sorted entry names, dirs get '/' suffix */
+char **fs_walk_files(const char *root, size_t *count, size_t max_files); /* sorted relative paths */
+void fs_free_list(char **list, size_t n);
+char *fs_home_dir(void);
+
+/* ---- paths ---- */
+char *path_join(const char *a, const char *b);
+char *path_normalize(const char *path);    /* lexical, malloc'd */
+int   path_is_within(const char *root, const char *p); /* lexical containment after normalize */
+char *path_tilde(const char *path);        /* abbreviate $HOME to ~ */
+const char *path_base(const char *p);
+
+/* ---- fuzzy matching ---- */
+int fuzzy_match(const char *pattern, const char *text);  /* 1 = subsequence match */
+
+/* ---- misc ---- */
+int64_t now_ms(void);
+void msleep(int ms);
+void now_str(char *buf, size_t n);         /* "%Y-%m-%d %H:%M" */
+uint64_t hash_str(const char *s);
+
+#endif

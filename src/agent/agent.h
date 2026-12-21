@@ -1,0 +1,126 @@
+/* fdx - agent.h: agent model and manager. */
+#ifndef FDX_AGENT_H
+#define FDX_AGENT_H
+
+#include <pthread.h>
+#include <time.h>
+#include "conversation.h"
+#include "input.h"
+#include "permissions.h"
+
+typedef enum { AG_IDLE, AG_WORKING, AG_WAITING, AG_DONE, AG_FAILED, AG_STOPPED } AgentStatus;
+
+/* per-agent capability tiers (Execution Engine PRD 6.2/6.3). A missing
+ * capability denies the operation outright — no approval is offered and the
+ * denial cannot be bypassed through delegation (PRD 6.4/19). */
+#define CAP_READ   0x01u
+#define CAP_WRITE  0x02u
+#define CAP_SHELL  0x04u
+#define CAP_GIT    0x08u
+#define CAP_NET    0x10u
+#define CAP_DEFAULT (CAP_READ | CAP_WRITE | CAP_SHELL | CAP_GIT)
+
+/* agent roles (Execution Engine PRD 3.2 B) */
+typedef enum {
+    ROLE_LEAD, ROLE_PLANNER, ROLE_RESEARCHER, ROLE_ARCHITECT, ROLE_CODER,
+    ROLE_TESTER, ROLE_DEBUGGER, ROLE_REVIEWER, ROLE_INTEGRATOR
+} AgentRole;
+const char *agent_role_str(AgentRole r);
+int agent_role_from_str(const char *s, AgentRole *out);
+
+typedef struct Change {
+    char *path;
+    char *before; size_t before_len;
+    char *after;  size_t after_len;
+    char status;      /* 'M', 'A', 'D' */
+    int accepted;
+    int reverted;
+    char *diff_text;  /* lazily built */
+    int add, del;
+    int stats_done;
+} Change;
+
+struct Provider;
+
+typedef struct Agent {
+    int id;
+    char name[32];
+    char *task;
+    char *op;              /* current operation description (may be NULL) */
+    AgentStatus status;
+    time_t created, updated;
+
+    Conv conv;
+    Editor ed;             /* per-agent input draft (survives agent switching) */
+
+    Change *changes; size_t nch, chcap;
+
+    Approval *req;         /* unresolved approval request (or NULL) */
+
+    pthread_mutex_t mx;
+    pthread_cond_t cv;
+    volatile int cancel;
+    volatile int thread_state;  /* 0 = none, 1 = running, 2 = finished, needs join */
+    pthread_t th;
+
+    struct Provider *prov;
+    struct AgentMgr *mgr;  /* backpointer (stable: mgr owns Agent* pointers) */
+    struct Engine *eng;    /* execution engine backpointer (may be NULL) */
+    char **queue; size_t nq, qcap;
+    char *last_error;
+
+    /* ---- execution engine extensions (Phase 3) ---- */
+    char *root;            /* workspace root override (NULL = project root) */
+    AgentRole role;
+    unsigned caps;         /* CAP_* bitmask */
+    volatile int paused;   /* pause between prompts (PRD 8.2) */
+    int restarts;          /* automatic restart count (PRD 12.1) */
+    int stuck_count;       /* consecutive identical tool failures (PRD 10.4) */
+    char last_fail_sig[128];
+    char ws_id[64];        /* workspace id (or "" for the shared project) */
+} Agent;
+
+typedef struct AgentMgr {
+    Agent **a; size_t n, cap;  /* pointer-stable: agents live on the heap */
+    int next_id;
+    char *root;                 /* project root (absolute) */
+    const struct Config *cfg;
+    char **always; size_t nalways, acap;   /* session "always allow" targets */
+    struct Engine *eng;         /* execution engine (set by engine core) */
+} AgentMgr;
+
+void mgr_init(AgentMgr *m, const char *root, const struct Config *cfg);
+void mgr_free(AgentMgr *m);
+/* creates an agent (optionally with an initial task) and starts its thread */
+Agent *mgr_create(AgentMgr *m, const char *task);
+/* creates an agent without starting it (used at startup / session restore) */
+Agent *mgr_create_idle(AgentMgr *m, const char *task);
+Agent *mgr_by_id(AgentMgr *m, int id);
+Agent *mgr_by_name(AgentMgr *m, const char *name);
+Agent *mgr_pending_approval(AgentMgr *m);
+int    mgr_working_count(AgentMgr *m);
+int    mgr_always_allows(AgentMgr *m, const char *key);
+void   mgr_always_add(AgentMgr *m, const char *key);
+void   mgr_cancel(Agent *a);
+void   mgr_reap_finished(AgentMgr *m);
+/* role + capability assignment (Execution Engine PRD 3.2/6.3) */
+void   mgr_set_role(Agent *a, AgentRole role, unsigned caps);
+/* pause/resume between prompts (PRD 8.2); resume starts the engine if idle */
+void   mgr_pause(Agent *a);
+void   mgr_resume(AgentMgr *m, Agent *a);
+/* resolve the agent's pending approval (IPC/UI side); no-op when none */
+void   agent_resolve_approval(Agent *a, int allow, int always);
+
+void agent_push_queue(Agent *a, const char *msg);
+char *agent_pop_queue(Agent *a);        /* malloc'd, caller frees; NULL if empty */
+void agent_changes_add(Agent *a, const char *path,
+                       const char *before, size_t blen,
+                       const char *after, size_t alen);
+void agent_free(Agent *a);
+const char *agent_status_str(AgentStatus s);
+const char *agent_status_sym(AgentStatus s);
+
+/* engine (engine.c) */
+void engine_start(AgentMgr *m, Agent *a);
+
+#endif

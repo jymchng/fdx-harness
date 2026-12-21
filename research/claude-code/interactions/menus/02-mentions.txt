@@ -1,0 +1,136 @@
+=== type to (filter mention menu) | keys sent: to | cursor 5,29 | pane 100x32 ===
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Brewed for 2s · done 8:30 AM
+
+❯ line1
+  line2
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+
+    + tools/
+    + src/agent/tools.h
+    + src/agent/tools.d
+    + src/agent/tools.c
+    + src/agent/tools.o
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ @to
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== Down #1 | keys sent: Down | cursor 5,29 | pane 100x32 ===
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Brewed for 2s · done 8:30 AM
+
+❯ line1
+  line2
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+
+  ❯ + tools/
+    + src/agent/tools.h
+    + src/agent/tools.d
+    + src/agent/tools.c
+    + src/agent/tools.o
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ @to
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== Down #2 | keys sent: Down | cursor 5,29 | pane 100x32 ===
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Brewed for 2s · done 8:30 AM
+
+❯ line1
+  line2
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+
+    + tools/
+  ❯ + src/agent/tools.h
+    + src/agent/tools.d
+    + src/agent/tools.c
+    + src/agent/tools.o
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ @to
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== Escape (close mention menu) | keys sent: Escape | cursor 5,29 | pane 100x32 ===
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Brewed for 2s · done 8:30 AM
+
+❯ line1
+  line2
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Cogitated for 2s · done 8:30 AM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ @to
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+

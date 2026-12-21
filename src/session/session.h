@@ -1,0 +1,106 @@
+/* fdx - session.h: the independent session process (PRD sections 5, 7, 8, 9).
+ *
+ * One session = one process = one socket. The session process owns its UDS
+ * endpoint (creates, binds, listens, removes — Rule 1), runs its own agent
+ * engine, persists its own conversation, and keeps operating with no clients
+ * attached (Rules 2, 8). All interaction happens through the IPC protocol;
+ * connected clients get explicit roles with a single controller lease. */
+#ifndef FDX_SESSION_H
+#define FDX_SESSION_H
+
+#include "../runtime/runtime.h"
+#include "../ipc/ipc.h"
+#include "../ipc/events.h"
+#include "../config.h"
+#include "../agent/agent.h"
+#include "../engine/engine.h"
+#include <signal.h>
+
+/* session lifecycle (PRD 5.3) */
+typedef enum {
+    SS_CREATE, SS_INITIALIZING, SS_STARTING, SS_READY, SS_RUNNING,
+    SS_WAITING, SS_APPROVAL, SS_COMPLETED, SS_STOPPING, SS_STOPPED, SS_FAILED
+} SessState;
+const char *sess_state_str(SessState s);
+
+/* client roles (PRD 7.3): read-only observers; one controller lease;
+ * administrators manage lifecycle (stop/shutdown) without the lease */
+typedef enum { ROLE_OBSERVER = 0, ROLE_CONTROLLER = 1, ROLE_ADMIN = 2 } ClientRole;
+
+typedef struct SessClient {
+    IpcSrvClient *cl;      /* server handle (stable while connected) */
+    int cid;
+    uid_t uid;
+    ClientRole role;
+    int subscribed;
+    long last_seq;         /* last event the client confirmed */
+} SessClient;
+
+typedef struct FdxSession {
+    char id[FDX_SESSION_ID_LEN + 1];
+    char project[1024];
+    char task[512];
+    SessState state;
+    FdxRuntimeDir rt;
+    char socket_path[600];
+    int lock_fd;                       /* session lock held for lifetime */
+    FdxEventLog evlog;                 /* sequence-numbered event log */
+    IpcServer *srv;
+    Config cfg;
+    AgentMgr mgr;                      /* agent manager (shared with engine) */
+    Agent *agent;                      /* primary (lead) agent */
+    Engine *eng;                       /* coding agent execution engine */
+
+    /* agent -> protocol event bridge state */
+    int delta_msg_id;                  /* currently streamed agent message */
+    size_t delta_sent;
+    int delta_open;
+    char last_activity[512];
+
+    /* connected clients */
+    SessClient *clients; size_t ncli, ccap;
+    int controller_cid;                /* -1 = lease available */
+
+    volatile int shutdown;             /* graceful shutdown requested */
+    volatile sig_atomic_t sig_shutdown;/* set by signal handler */
+    pthread_mutex_t mx;                /* guards clients + controller lease */
+    time_t created_at;
+    int max_clients;
+} FdxSession;
+
+/* prepare (no side effects yet); returns 0 ok */
+int  sess_prepare(FdxSession *s, const char *id, const char *project,
+                  const char *task, const Config *cfg, char *err, size_t errn);
+/* full process loop: lock, socket, metadata, serve, shutdown.
+ * Returns process exit code. */
+int  sess_run(FdxSession *s);
+void sess_free(FdxSession *s);
+
+/* ---- IPC dispatch (session_ipc.c) ---- */
+void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
+                        size_t len, void *ud);
+void sess_on_server_accept(IpcServer *srv, IpcSrvClient *cl, void *ud);
+void sess_on_server_close(IpcServer *srv, IpcSrvClient *cl, void *ud);
+
+/* publish an event and fan out to subscribed clients */
+void sess_publish(FdxSession *s, const char *event, JVal *payload);
+/* update session state from the agent's status; emits session.status */
+void sess_sync_state(FdxSession *s);
+void sess_set_state(FdxSession *s, SessState st);
+
+/* ---- agent bridge (session_agent.c) ----
+ * Drains the in-process agent event queue and translates it into protocol
+ * events; also implements the agent-facing IPC operations. */
+void sagent_pump(FdxSession *s);
+int  sagent_send_message(FdxSession *s, const char *text, JVal *attachments, int *queued);
+void sagent_interrupt(FdxSession *s);
+char *sagent_history_json(FdxSession *s);      /* malloc'd JVal-ready JSON array */
+JVal *sagent_status_json(FdxSession *s);       /* owned payload */
+JVal *sagent_changes_json(FdxSession *s, int diff_index); /* owned payload */
+int  sagent_revert_change(FdxSession *s, int index);
+void sagent_clear_history(FdxSession *s);
+void sagent_save_all(FdxSession *s);
+/* engine internal-event bridge: publishes engine events via sess_publish */
+void sess_engine_bridge(void *ud, const char *event, JVal *payload);
+
+#endif

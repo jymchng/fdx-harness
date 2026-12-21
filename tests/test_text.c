@@ -1,0 +1,104 @@
+/* fdx - tests/test_text.c */
+#include "../src/text.h"
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+
+static int fails = 0;
+#define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
+
+int main(void) {
+    /* utf8 width */
+    CHECK(utf8_cp_width('a') == 1);
+    CHECK(utf8_cp_width(0x4E2D) == 2);      /* CJK */
+    CHECK(utf8_cp_width(0x25CF) == 1);      /* agent bullet */
+    CHECK(utf8_cp_width(0x2500) == 1);      /* box drawing */
+    CHECK(utf8_cp_width(0x280B) == 1);      /* braille spinner */
+    CHECK(str_disp_width("hllo") == 4);
+    CHECK(str_disp_width("中文") == 4);
+
+    /* decode */
+    {
+        size_t i = 0; int w = 0;
+        const char *s = "a中b";
+        utf8_next(s, strlen(s), &i, &w);
+        CHECK(w == 1);
+        utf8_next(s, strlen(s), &i, &w);
+        CHECK(w == 2);
+        utf8_next(s, strlen(s), &i, &w);
+        CHECK(w == 1);
+    }
+
+    /* encode: every codepoint round-trips through utf8_next (3- and 4-byte
+     * sequences used to be mis-encoded by a duplicated copy of this helper) */
+    {
+        static const uint32_t CPS[] = { 'a', 0x00E9, 0x2500, 0x4E2D, 0x1F600 };
+        for (size_t k = 0; k < sizeof CPS / sizeof CPS[0]; k++) {
+            Sb b; sb_init(&b);
+            sb_add_cp(&b, CPS[k]);
+            size_t i = 0; int w = 0;
+            uint32_t back = utf8_next(b.s, b.len, &i, &w);
+            CHECK(back == CPS[k]);
+            CHECK(i == b.len);
+            CHECK(w == utf8_cp_width(CPS[k]));
+            sb_free(&b);
+        }
+        Sb b; sb_init(&b);
+        sb_add_cp(&b, 0x2500);
+        CHECK(b.len == 3 && strcmp(b.s, "\xE2\x94\x80") == 0);
+        sb_free(&b);
+    }
+
+    /* ellipsize */
+    {
+        char *tr = ellipsize("abcdefghij", 7);
+        CHECK(str_disp_width(tr) <= 7 && tr[strlen(tr)-1] == '.');
+        free(tr);
+    }
+
+    /* wrap: basic with prefix */
+    {
+        SegLines sl;
+        wrap_text("hello world this is a fairly long line of text", 20,
+                  "> ", FG_DEFAULT, 0, "  ", FG_DEFAULT, 0, FG_DEFAULT, 0, &sl);
+        CHECK(sl.n >= 3);
+        for (size_t k = 0; k < sl.n; k++)
+            CHECK(segline_width(&sl.lines[k]) <= 20);
+        CHECK(strstr(sl.lines[0].segs[0].text, "> ") != NULL);
+        CHECK(strstr(sl.lines[1].segs[0].text, "  ") != NULL);
+        seglines_free(&sl);
+    }
+
+    /* wrap: long unbroken word is hard split */
+    {
+        SegLines sl;
+        wrap_text("onelongunbrokenwordthatdoesnotfit", 10,
+                  "> ", 0, 0, "  ", 0, 0, 0, 0, &sl);
+        CHECK(sl.n >= 2);
+        for (size_t k = 0; k < sl.n; k++)
+            CHECK(segline_width(&sl.lines[k]) <= 10);
+        seglines_free(&sl);
+    }
+
+    /* wrap: newlines preserved */
+    {
+        SegLines sl;
+        wrap_text("line one\nline two\n\nline four", 40,
+                  "> ", 0, 0, "  ", 0, 0, 0, 0, &sl);
+        CHECK(sl.n >= 4);
+        seglines_free(&sl);
+    }
+
+    /* wrap: CJK wide chars fit within width */
+    {
+        SegLines sl;
+        wrap_text("中文内容需要正确换行处理测试", 8,
+                  "> ", 0, 0, "  ", 0, 0, 0, 0, &sl);
+        for (size_t k = 0; k < sl.n; k++)
+            CHECK(segline_width(&sl.lines[k]) <= 8);
+        seglines_free(&sl);
+    }
+
+    if (fails == 0) { printf("test_text: OK\n"); return 0; }
+    return 1;
+}

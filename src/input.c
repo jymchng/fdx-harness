@@ -1,0 +1,276 @@
+/* fdx - input.c */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "input.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+static void ed_push_undo(Editor *e);   /* defined below (used by insert) */
+
+void ed_init(Editor *e) {
+    memset(e, 0, sizeof *e);
+    sb_init(&e->buf);
+    sb_init(&e->draft);
+    e->cur = 0;
+    e->hist_idx = -1;
+    e->browsing = 0;
+}
+void ed_free(Editor *e) {
+    sb_free(&e->buf);
+    sb_free(&e->draft);
+    for (size_t i = 0; i < e->nh; i++) free(e->hist[i]);
+    free(e->hist);
+    for (size_t i = 0; i < e->nu; i++) free(e->undo[i].text);
+    free(e->undo);
+    memset(e, 0, sizeof *e);
+}
+
+static int cp_len(unsigned char c) {
+    if ((c & 0xE0) == 0xC0) return 2;
+    if ((c & 0xF0) == 0xE0) return 3;
+    if ((c & 0xF8) == 0xF0) return 4;
+    return 1;
+}
+static int is_cont(unsigned char c) { return (c & 0xC0) == 0x80; }
+
+void ed_insert(Editor *e, const char *s, size_t n) {
+    if (!n) return;
+    ed_push_undo(e);
+    size_t rest = e->buf.len - e->cur;
+    while (e->buf.len + n + 1 > e->buf.cap) {
+        e->buf.cap = e->buf.cap ? e->buf.cap * 2 : 64; /* guard against cap=0 */
+        e->buf.s = xrealloc(e->buf.s, e->buf.cap);
+    }
+    memmove(e->buf.s + e->cur + n, e->buf.s + e->cur, rest);
+    memcpy(e->buf.s + e->cur, s, n);
+    e->buf.len += n;
+    e->buf.s[e->buf.len] = 0;
+    e->cur += n;
+    e->browsing = 0;
+    e->hist_idx = -1;
+}
+void ed_insert_cp(Editor *e, uint32_t cp) {
+    char tmp[8]; int tl = 0;
+    if (cp < 0x80) tmp[tl++] = (char)cp;
+    else if (cp < 0x800) { tmp[tl++] = (char)(0xC0 | (cp >> 6)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
+    else if (cp < 0x10000) { tmp[tl++] = (char)(0xE0 | (cp >> 12)); tmp[tl++] = (char)(0x80 | ((cp >> 6) & 0x3F)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
+    else { tmp[tl++] = (char)(0xF0 | (cp >> 18)); tmp[tl++] = (char)(0x80 | ((cp >> 12) & 0x3F)); tmp[tl++] = (char)(0x80 | ((cp >> 6) & 0x3F)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
+    ed_insert(e, tmp, (size_t)tl);
+}
+void ed_backspace(Editor *e) {
+    if (e->cur == 0) return;
+    ed_push_undo(e);
+    size_t i = e->cur - 1;
+    while (i > 0 && is_cont((unsigned char)e->buf.s[i])) i--;
+    size_t n = e->cur - i;
+    memmove(e->buf.s + i, e->buf.s + e->cur, e->buf.len - e->cur);
+    e->buf.len -= n;
+    e->buf.s[e->buf.len] = 0;
+    e->cur = i;
+    e->browsing = 0; e->hist_idx = -1;
+}
+void ed_delete(Editor *e) {
+    if (e->cur >= e->buf.len) return;
+    ed_push_undo(e);
+    size_t n = (size_t)cp_len((unsigned char)e->buf.s[e->cur]);
+    if (e->cur + n > e->buf.len) n = e->buf.len - e->cur;
+    memmove(e->buf.s + e->cur, e->buf.s + e->cur + n, e->buf.len - e->cur - n);
+    e->buf.len -= n;
+    e->buf.s[e->buf.len] = 0;
+    e->browsing = 0; e->hist_idx = -1;
+}
+void ed_left(Editor *e) {
+    if (e->cur == 0) return;
+    size_t i = e->cur - 1;
+    while (i > 0 && is_cont((unsigned char)e->buf.s[i])) i--;
+    e->cur = i;
+}
+void ed_right(Editor *e) {
+    if (e->cur >= e->buf.len) return;
+    e->cur += (size_t)cp_len((unsigned char)e->buf.s[e->cur]);
+    if (e->cur > e->buf.len) e->cur = e->buf.len;
+}
+void ed_home(Editor *e) { e->cur = 0; }
+void ed_end(Editor *e) { e->cur = e->buf.len; }
+void ed_clear(Editor *e) {
+    sb_clear(&e->buf);
+    e->cur = 0;
+    e->browsing = 0; e->hist_idx = -1;
+}
+void ed_set_text(Editor *e, const char *s) {
+    sb_clear(&e->buf);
+    sb_add(&e->buf, s ? s : "");
+    e->cur = e->buf.len;
+    e->browsing = 0; e->hist_idx = -1;
+}
+char *ed_submit(Editor *e) {
+    char *t = xstrdup(e->buf.s);
+    /* trim trailing whitespace for the emptiness check */
+    Sb tmp; sb_init(&tmp); sb_add(&tmp, t);
+    char *tt = str_trim(tmp.s);
+    if (!*tt) { sb_free(&tmp); free(t); return NULL; }
+    sb_free(&tmp);
+    if (e->nh == 0 || strcmp(e->hist[e->nh - 1], t) != 0) {
+        if (e->nh == e->hcap) { e->hcap = e->hcap ? e->hcap * 2 : 16; e->hist = xrealloc(e->hist, e->hcap * sizeof *e->hist); }
+        e->hist[e->nh++] = t; /* history owns it */
+        t = xstrdup(t);
+    }
+    ed_clear(e);
+    return t;
+}
+void ed_history_prev(Editor *e) {
+    if (e->nh == 0) return;
+    if (!e->browsing) {
+        e->browsing = 1;
+        sb_clear(&e->draft);
+        sb_add(&e->draft, e->buf.s);
+        e->hist_idx = (int)e->nh - 1;
+    } else if (e->hist_idx > 0) {
+        e->hist_idx--;
+    }
+    ed_set_text(e, e->hist[e->hist_idx]);
+}
+void ed_history_next(Editor *e) {
+    if (!e->browsing) return;
+    if (e->hist_idx < (int)e->nh - 1) {
+        e->hist_idx++;
+        ed_set_text(e, e->hist[e->hist_idx]);
+    } else {
+        e->browsing = 0; e->hist_idx = -1;
+        sb_clear(&e->buf);
+        sb_add(&e->buf, e->draft.s);
+        e->cur = e->buf.len;
+    }
+}
+int ed_count_lines(Editor *e, int width) {
+    int w = width - 2; /* "> " prefix */
+    if (w < 2) w = 2;
+    int lines = 1, x = 0;
+    size_t i = 0, len = e->buf.len;
+    const char *s = e->buf.s;
+    while (i < len) {
+        int cw; uint32_t cp = utf8_next(s, len, &i, &cw);
+        if (cp == '\n') { lines++; x = 0; continue; }
+        if (x + cw > w && x > 0) { lines++; x = 0; }
+        x += cw;
+    }
+    return lines;
+}
+size_t ed_token_start(Editor *e) {
+    size_t i = e->cur;
+    while (i > 0 && e->buf.s[i - 1] != ' ' && e->buf.s[i - 1] != '\n') i--;
+    return i;
+}
+
+/* ---- readline-style editing (Claude Code parity) ---- */
+
+/* kill ring: process-global, holds the last killed text (single slot, like
+ * a one-entry emacs kill ring; Alt+Y cycling is P3) */
+static char *g_kill = NULL;
+
+static void kill_set(const char *s, size_t n) {
+    free(g_kill);
+    g_kill = n ? xstrndup(s, n) : NULL;
+}
+
+static void ed_push_undo(Editor *e) {
+    if (e->nu == e->ucap) {
+        e->ucap = e->ucap ? e->ucap * 2 : 8;
+        e->undo = xrealloc(e->undo, e->ucap * sizeof *e->undo);
+    }
+    e->undo[e->nu].text = xstrndup(e->buf.s ? e->buf.s : "", e->buf.len);
+    e->undo[e->nu].cur = e->cur;
+    e->nu++;
+    if (e->nu > 64) { /* keep it bounded */
+        free(e->undo[0].text);
+        memmove(e->undo, e->undo + 1, (e->nu - 1) * sizeof *e->undo);
+        e->nu--;
+    }
+}
+
+/* erase [from,to) with optional kill capture; keeps buffer valid */
+static void ed_erase(Editor *e, size_t from, size_t to, int kill) {
+    if (to <= from || from > e->buf.len || to > e->buf.len) return;
+    ed_push_undo(e);
+    if (kill) kill_set(e->buf.s + from, to - from);
+    size_t n = to - from;
+    memmove(e->buf.s + from, e->buf.s + to, e->buf.len - to);
+    e->buf.len -= n;
+    e->buf.s[e->buf.len] = 0;
+    e->cur = from;
+    e->browsing = 0; e->hist_idx = -1;
+}
+
+static int is_word_byte(unsigned char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c >= 0x80; /* letters+digits+UTF-8 */
+}
+
+static int is_space_byte(unsigned char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+/* word start before cursor (rule A): skip alnum run, or skip a punctuation
+ * run and then the word before it — "src/utils/foo.ts": Alt+B stops at the
+ * starts of ts, foo, utils and src, one press each (Claude Code docs) */
+size_t ed_word_start(Editor *e) {
+    size_t i = e->cur;
+    while (i > 0 && is_space_byte((unsigned char)e->buf.s[i - 1])) i--;
+    if (i > 0 && is_word_byte((unsigned char)e->buf.s[i - 1])) {
+        while (i > 0 && is_word_byte((unsigned char)e->buf.s[i - 1])) i--;
+    } else if (i > 0) {
+        while (i > 0 && !is_word_byte((unsigned char)e->buf.s[i - 1]) &&
+               !is_space_byte((unsigned char)e->buf.s[i - 1])) i--;
+        while (i > 0 && is_word_byte((unsigned char)e->buf.s[i - 1])) i--;
+    }
+    return i;
+}
+
+/* word end after cursor (rule A) */
+size_t ed_word_end(Editor *e) {
+    size_t i = e->cur;
+    while (i < e->buf.len && is_space_byte((unsigned char)e->buf.s[i])) i++;
+    if (i < e->buf.len && is_word_byte((unsigned char)e->buf.s[i]))
+        while (i < e->buf.len && is_word_byte((unsigned char)e->buf.s[i])) i++;
+    else if (i < e->buf.len) i++;  /* one punctuation char */
+    return i;
+}
+
+void ed_word_left(Editor *e)  { e->cur = ed_word_start(e); }
+void ed_word_right(Editor *e) { e->cur = ed_word_end(e); }
+
+void ed_kill_end(Editor *e)  { ed_erase(e, e->cur, e->buf.len, 1); }
+
+void ed_kill_home(Editor *e) { ed_erase(e, 0, e->cur, 1); }
+
+void ed_kill_word(Editor *e) {           /* Ctrl+W: to previous whitespace */
+    size_t i = e->cur;
+    while (i > 0 && is_space_byte((unsigned char)e->buf.s[i - 1])) i--;
+    while (i > 0 && !is_space_byte((unsigned char)e->buf.s[i - 1])) i--;
+    ed_erase(e, i, e->cur, 1);
+}
+
+void ed_kill_word_end(Editor *e) {       /* Alt+D: to word end (rule A) */
+    size_t end = ed_word_end(e);
+    if (end > e->cur) ed_erase(e, e->cur, end, 1);
+}
+
+void ed_yank(Editor *e) {
+    if (!g_kill) return;
+    ed_insert(e, g_kill, strlen(g_kill));
+}
+
+void ed_undo(Editor *e) {
+    if (e->nu == 0) return;
+    char *txt = e->undo[e->nu - 1].text;
+    size_t cur = e->undo[e->nu - 1].cur;
+    e->nu--;
+    sb_clear(&e->buf);
+    sb_add(&e->buf, txt);
+    if (cur > e->buf.len) cur = e->buf.len;
+    e->cur = cur;
+    e->browsing = 0; e->hist_idx = -1;
+    free(txt);
+}

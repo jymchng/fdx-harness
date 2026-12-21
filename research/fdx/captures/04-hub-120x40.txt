@@ -1,0 +1,40 @@
+✻ fdx / Agents Hub                                                                                            1 sessions
+› ✓ session-e56b1310                                                                                               READY
+     hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+↑↓ Navigate   ENTER Attach   N New   D Detach   Q Quit
+Ctrl+G Agents Hub                                                                              ~/fdx · sessions over UDS

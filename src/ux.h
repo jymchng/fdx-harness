@@ -1,0 +1,112 @@
+/* fdx - ux.h: Claude Code-compatible UX primitives (Phase 4 UX parity work).
+ *
+ * Single source of truth for: the slash-command registry (names, arguments,
+ * descriptions), command completion/filtering, the permission-prompt model,
+ * permission-mode cycling, the state-driven spinner/verb system, and theme
+ * presets. Behavior mirrors the researched Claude Code interaction model
+ * (see docs/research/) while running entirely on fdx's own runtime. */
+#ifndef FDX_UX_H
+#define FDX_UX_H
+
+#include <stddef.h>
+
+/* ---------- slash command registry ---------- */
+
+typedef struct {
+    const char *name;   /* "/help" — includes the slash */
+    const char *args;   /* argument hint, "" when none */
+    const char *desc;   /* one-line description (menu right column) */
+    int hidden;         /* hidden from the menu; runs when typed in full */
+} UxCmd;
+
+extern const UxCmd UX_COMMANDS[];
+
+/* number of registered commands */
+size_t ux_command_count(void);
+/* exact lookup by name (case-sensitive, must include leading '/') */
+const UxCmd *ux_command_find(const char *name);
+/* filtered completion: prefix match first, then substring (Claude Code menu
+ * rules). Returns malloc'd array of pointers into UX_COMMANDS; caller frees
+ * the array only. *n receives the match count (>= matches_shown is possible
+ * to compute separately). */
+const UxCmd **ux_command_filter(const char *token, size_t *n);
+/* ghost completion for classic inline style: returns the unmatched remainder
+ * of the top prefix match (static storage), or NULL when 0 or >1 prefix
+ * matches. */
+const char *ux_command_ghost(const char *token);
+/* "-N" count of additional matches beyond the ghost (>=0) */
+int ux_command_ghost_extra(const char *token);
+
+/* ---------- permission prompt model ---------- */
+
+typedef enum {
+    UX_PERM_YES = 0,
+    UX_PERM_YES_ALWAYS,
+    UX_PERM_NO,
+    UX_PERM_OPTION_COUNT
+} UxPermOption;
+
+const char *ux_perm_label(UxPermOption o);      /* "Yes" / "Yes, and don't ask again (session)" / "No" */
+
+/* ---------- permission modes (Shift+Tab cycle) ---------- */
+
+typedef enum {
+    UX_MODE_MANUAL = 0,
+    UX_MODE_ACCEPT_EDITS,
+    UX_MODE_PLAN,
+    UX_MODE_BYPASS,
+    UX_MODE_COUNT
+} UxMode;
+
+const char *ux_mode_label(UxMode m);   /* "manual", "accept edits on", ... */
+const char *ux_mode_pill(UxMode m);    /* "⏵⏵ accept edits on" style pill or NULL */
+UxMode ux_mode_next(UxMode m);
+
+/* ---------- state-driven spinner & verbs ---------- */
+
+#define UX_SPIN_FRAMES 10
+/* frame glyph ("·" "✢" "✳" "✿" "❀"); animated=0 returns the static "✻" */
+const char *ux_spin(int frame, int animated);
+/* status verb for a session: op describes the current tool/operation.
+ * Returns e.g. "Thinking…", "Reading files…", "Editing…", "Running commands…" */
+const char *ux_verb(int agent_status, const char *op);
+
+/* ---------- display helpers ---------- */
+
+/* collapse note for tool detail: "… +N lines (ctrl+o to expand)" into buf */
+void ux_collapse_note(char *buf, size_t n, size_t extra_lines);
+/* paste collapse thresholds (Claude Code parity: 800 chars / 3 lines) */
+#define UX_PASTE_MAX_CHARS 800
+#define UX_PASTE_MAX_LINES 3
+/* returns 1 when a paste of len/lines must collapse to a chip */
+int ux_paste_should_collapse(size_t len, size_t lines);
+
+/* history reverse-search matcher: case-insensitive substring */
+int ux_hist_match(const char *entry, const char *query);
+
+/* ---------- themes ---------- */
+
+/* accent slots used by the renderer */
+typedef enum {
+    UXC_TEXT = 0,   /* default foreground */
+    UXC_DIM,        /* secondary/hints */
+    UXC_ACCENT,     /* brand accent (spinner, assistant label) */
+    UXC_SUCCESS,
+    UXC_ERROR,
+    UXC_WARNING,
+    UXC_PERMISSION, /* permission prompt border */
+    UXC_PLAN,       /* plan-mode accent */
+    UXC_MENTION,    /* file mentions / autocomplete */
+    UXC_SLOT_COUNT
+} UxColorSlot;
+
+size_t ux_theme_count(void);
+const char *ux_theme_name(size_t idx);
+/* active theme selection (persisted via config in the app layer) */
+void ux_theme_set(size_t idx);
+size_t ux_theme_get(void);
+/* resolve a slot to an FG_* constant honoring the active theme and
+ * terminal color availability (term_has_color is consulted in term.c) */
+int ux_color(UxColorSlot slot);
+
+#endif

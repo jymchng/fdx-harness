@@ -1,0 +1,24 @@
+✻ fdx / Transcript (ctrl+o to close)            lines 54-74 of 74 · ↑↓ PgUp/PgDn
+
+
+● - (no obvious top-level definitions found)
+
+● Tell me what to do with it — e.g. 'search usage of it' or 'add a comment to
+  missing.txt'.
+[HH:MM] > read @README.md
+● I'll read the referenced files and summarise what I find.
+
+
+⏺ Read README.md  ✓
+  ⎿ Reading README.md
+● README.md — 8 lines, 0.1 KB.
+
+  Outline of what I see:
+
+
+● - (no obvious top-level definitions found)
+
+● Tell me what to do with it — e.g. 'search usage of it' or 'add a comment to
+  README.md'.
+
+  ↑↓ scroll · { } prompts · ? help · Q close

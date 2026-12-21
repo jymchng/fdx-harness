@@ -1,0 +1,78 @@
+# fdx UX — Assistant Response Presentation
+
+Sources: official docs (streaming/interactive-mode behavior) `[DOCS]`;
+fdx code `src/conversation.c` (message model + render caches),
+`src/session/session_agent.c` (event bridge), `src/tui_client.c`
+(mirror) `[FDX]`; golden screens 03/05/17/24 `[FDX]`.
+
+## Message presentation
+
+| Element | Presentation |
+| --- | --- |
+| User message | `> ` bold prefix + text; 2-space wrapped continuation; paste chips inline; dim timestamp in transcript view |
+| Agent message | `⏺ ` accent-bold prefix + text; 2-space wrapped continuation; paragraph buckets → one message per brk; markdown-lite styling (code spans, bold) |
+| System notice | `· ` dim prefix (e.g. queued-message note, interrupt notice) |
+| Error | dedicated error styling (error color) |
+| Tool activity | see `tool-execution-presentation.md` |
+
+`[DOCS]` The reference prefixes assistant text turns with `⏺` in the
+conversation flow with tool results nested under `⎿`; fdx mirrors this
+`[FDX]` (verified against golden frames).
+
+## Streaming behavior (§9.1)
+
+Reference expectations `[DOCS]`: first-token appears promptly; text
+updates incrementally; the status row (spinner + verb + elapsed +
+`esc to interrupt`) runs while generating; completion transitions stop
+all animation; interruption keeps completed work.
+
+fdx streaming architecture `[FDX]`:
+
+1. The session process owns the provider stream. Chunks append to the
+   session's conversation (`eng_text`), the message closes on paragraph
+   breaks (`eng_brk`).
+2. The session publishes `agent.message.delta` events carrying **the full
+   unsent tail** of the streamed message; deltas are **coalesced per
+   drain burst** so a burst of tiny provider chunks never floods the
+   client queue (this session's fix — previously individual per-chunk
+   frames could be dropped under outbound backpressure, truncating the
+   mirrored text mid-message).
+3. The turn-end path **flushes the remaining tail before publishing
+   `agent.message.completed`** (ordering fix this session).
+4. The TUI mirror appends deltas into the mirrored message; a late tail
+   after `completed` reopens the same message instead of splitting it;
+   after a mid-stream attach the mirror adopts the session's streamed
+   message id (subscribe response now carries `delta_msg_id` /
+   `delta_open`) so the snapshot's last agent message continues instead
+   of splitting (fix this session; previously a mid-stream attach could
+   split text at a chunk boundary, e.g. `this pro` + `ject.`).
+5. Rendering is incremental: the message render cache rebuilds only for
+   dirty messages at the current width; the screen flips once per loop
+   tick (diff-based, no flicker) — matching the reference's incremental
+   rendering guidance `[DOCS]`.
+6. Scroll follows the bottom while the user is at the bottom; user
+   scrollback is respected (see `scrolling-and-navigation.md`).
+
+Interruption: Esc cancels the run; the transcript keeps completed work
+and appends `· Interrupted — completed work is kept.` `[FDX]` (visual
+screen 23; the reference documents the same keep-work semantics
+`[DOCS]`).
+
+## Long responses (§9.2) `[FDX]`
+
+- Wrapping is display-width aware; paragraphs bucket into separate
+  messages (blank line between).
+- The conversation viewport scrolls; nothing is silently truncated.
+- Tool detail inside long responses collapses (3 lines + note) and
+  expands in the Ctrl+O transcript viewer.
+- Visual screens: 05 (long response), 17 (long conversation), 24
+  (completed response).
+
+## Testing `[FDX]`
+
+`test_conversation`: message model + render-cache invariants.
+`test_ux`: collapse/group/elapsed formatting. PTY smoke: streamed reply
+renders fully; tool block appears with completion marker. Visual screens
+03/04/05/17/23/24. This session's regression harness caught two real
+streaming-integrity bugs (queue-drop truncation and attach-split); both
+fixed and covered by the harness's stable goldens.

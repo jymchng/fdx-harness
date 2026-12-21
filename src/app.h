@@ -1,0 +1,128 @@
+/* fdx - app.h: application state and event loop (PRD sections 13, 14, 20).
+ *
+ * Phase 2: the TUI is a pure IPC client. It owns no agent state; every
+ * visible session corresponds to a discoverable session process and all
+ * interaction flows through Unix Domain Sockets. */
+#ifndef FDX_APP_H
+#define FDX_APP_H
+
+#include "config.h"
+#include "input.h"
+#include "ux.h"
+#include "agent/agent.h"
+#include "agent/provider.h"
+#include "session/manager.h"
+#include "tui_client.h"
+#include <pthread.h>
+
+typedef enum {
+    ST_CONVERSATION,
+    ST_AGENTS_HUB,
+    ST_TEAM,               /* in-session agents panel (PRD 15.1) */
+    ST_APPROVAL,
+    ST_CHANGE_REVIEW,
+    ST_NEW_AGENT,
+    ST_HELP,               /* "?" shortcut help overlay (Claude Code) */
+    ST_TRANSCRIPT,         /* Ctrl+O transcript viewer */
+    ST_EXIT
+} AppState;
+
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME };
+
+typedef struct {
+    int kind;
+    char **items;      /* owned */
+    char **descs;      /* owned */
+    size_t n, cap;
+    int sel;
+    size_t token_start; /* byte offset of "/" or "@" token in the editor */
+} Popup;
+
+typedef struct {
+    Config cfg;
+    char *root;
+    char *root_label;    /* tilde-abbreviated */
+
+    SessionManager smgr;             /* discovery + lifecycle (PRD 6) */
+    pthread_mutex_t smgr_mx;         /* smgr is touched by the create thread */
+    TuiSession **sess; size_t nsess, sesscap;
+    TuiSession *cur;                 /* NULL when no sessions exist */
+
+    AppState state;
+    Popup popup;
+    Editor new_ed;                   /* New Session screen */
+    Attachment **atts; size_t natt, attcap;  /* pasted texts (owned) */
+    int next_att_id;
+    int hub_sel;
+    int rename_active;               /* Ctrl+R rename prompt in the hub */
+    Editor rename_ed;
+    char rename_id[16];
+    int appr_sel;
+    int diff_sel, diff_open, diff_off;
+    /* in-session agents panel (PRD 15.1) */
+    int team_sel;
+    JVal *team;            /* agent.list snapshot (owned) */
+    int spin;
+    int64_t last_spin;
+    int64_t last_flush;
+    int64_t last_discover;
+    int dirty;
+
+    /* Claude Code UX parity state (Phase 4) */
+    UxMode mode;               /* Shift+Tab permission-mode cycle */
+    int appr_comment_open;     /* Tab opens a comment field on approvals */
+    Sb appr_comment;
+    int esc_arm;               /* double-Esc arming (clear draft) */
+    int64_t esc_arm_ms;
+    int64_t last_ctrlc_ms;     /* Ctrl+C 3-stage: interrupt -> clear -> exit */
+    int ctrlc_stage;
+    int64_t last_ctrld_ms;     /* Ctrl+D double-press exit (800 ms) */
+    Sb stash;                  /* Ctrl+S stash/restore prompt */
+    /* Ctrl+R inline reverse history search */
+    int search_active;
+    Sb search_query;
+    int search_pos;            /* index into the editor history */
+    Sb search_orig;            /* pre-search draft (restored on cancel) */
+    /* transcript overlay (Ctrl+O) */
+    int transcript_off;
+    int transcript_help;
+    /* `!` shell mode (TUI-local execution, output added to the session) */
+    volatile int shell_busy;
+    Sb shell_out;
+    int shell_code;            /* popen exit status */
+    char shell_cmd[512];
+    char shell_id[9];          /* session the shell ran against */
+    pthread_t shell_thread;
+
+    /* background session creation (PRD 6.2: TUI stays responsive) */
+    volatile int pending_create;
+    pthread_t create_thread;
+    char create_task[512];
+    volatile int create_done;
+    char create_id[9];
+    char create_err[256];
+
+    char *attach_id;                 /* fdx session attach <id> */
+} App;
+
+int app_run(App *ap);            /* returns process exit code */
+void app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt);
+void app_do_command(App *ap, const char *line);
+void app_build_command_popup(App *ap);
+void app_build_files_popup(App *ap);
+void app_build_model_popup(App *ap);
+void app_build_theme_popup(App *ap);
+void app_popup_filter(App *ap);
+void app_popup_close(App *ap);
+void app_popup_accept(App *ap);
+Attachment *app_add_attachment(App *ap, const char *content);
+void app_start_shell(App *ap, TuiSession *t, const char *cmd);  /* `!` shell mode */
+void app_show_help(App *ap);
+
+/* helpers shared with render.c */
+TuiSession *app_session_by_id(App *ap, const char *id);
+TuiSession *app_pending_approval_session(App *ap);
+int  app_session_count(App *ap);          /* discovered sessions (PRD 13.3) */
+void app_sync_sessions(App *ap);          /* adopt discovered sessions */
+
+#endif

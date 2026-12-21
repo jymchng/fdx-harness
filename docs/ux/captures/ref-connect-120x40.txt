@@ -1,0 +1,40 @@
+export PATH=/home/z/.npm-global/bin:$PATH; claude
+z@c-6b28a4c5-1463cd94-3ec606a03bd4:~/my-project$ export PATH=/home/z/.npm-global/bin:$PATH; claude
+Welcome to Claude Code v2.1.353
+..........................................................
+
+     *                                       █████▓▓░
+                                 *         ███▓░     ░░
+            ░░░░░░                        ███▓░
+    ░░░   ░░░░░░░░░░                      ███▓░
+   ░░░░░░░░░░░░░░░░░░░    *                ██▓░░      ▓
+                                             ░▓▓███▓▓░
+ *                                 ░░░░
+                                 ░░░░░░░░
+                               ░░░░░░░░░░░░░░░░
+       █████████                                        *
+      ██▄█████▄██                        *
+       █████████      *
+.......█ █   █ █..........................................
+
+ Unable to connect to Anthropic services
+
+ Failed to connect to api.anthropic.com: Status 403
+
+ Check your internet connection and network settings.
+
+ Claude Code might not be available in your country. Check supported countries at
+ https://anthropic.com/supported-countries
+z@c-6b28a4c5-1463cd94-3ec606a03bd4:~/my-project$
+
+
+
+
+
+
+
+
+
+
+
+

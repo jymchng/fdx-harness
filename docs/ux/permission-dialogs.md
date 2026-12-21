@@ -1,0 +1,88 @@
+# fdx UX — Permission and Approval Dialogs
+
+Sources: official permissions reference `[DOCS]`; `--permission-mode`
+flag values `[OBSERVED --help]`; fdx code `src/permissions.c`,
+`src/engine/approvals.c`, approval UI in `src/app.c`/`src/render.c`
+`[FDX]`; golden screen 10 + visual screen 21-part-A `[FDX]`.
+
+## Reference prompt interaction `[DOCS]`
+
+- The prompt states what Claude is about to do (tool + parameters);
+  options typically: **Yes** / **Yes, and don't ask again** / **No**;
+  file-modification "don't ask again" lasts for the session; Bash/WebFetch
+  "don't ask again" saves a rule.
+- Keys: arrows move; **Tab on Yes/No opens a comment field**; Enter
+  submits; Tab again closes; Shift+Tab closes the field or selects
+  session-allow; **Esc = No (decline)**; Left/Right cycle dialog tabs.
+- Permission modes: `default (Manual)` / `acceptEdits` / `plan` /
+  `auto` / `dontAsk` / `bypassPermissions`; Shift+Tab cycles.
+- Rule evaluation: **deny → ask → allow**, first match wins; rules
+  `Tool` or `Tool(specifier)`, wildcards `Bash(npm run *)`,
+  `WebFetch(domain:example.com)`, `mcp__*`.
+
+## fdx permission card (measured, golden `10-permission-request.txt`) `[FDX]`
+
+```
+╭─ Permission required ──────────────────────────────────────────────────╮
+  Create file
+  notes.txt
+  The agent wants to create the file notes.txt.
+
+  ❯  1. Yes
+     2. Yes, and don't ask again (session)
+     3. No, tell fdx what to do differently (esc)
+  Tab to add a comment
+╰────────────────────────────────────────────────────────────────────────╯
+
+1-3 Select   ↑↓ Navigate   Tab Comment   ENTER Confirm   Esc Deny
+```
+
+- Placement: full-screen card in the reference's bordered style
+  (`permission`-token border color), opened immediately when the approval
+  arrives (mid-run approvals switch the screen without losing transcript
+  state).
+- Options: numbered 1–3 with the same semantics as the reference's
+  Yes / session-allow / No; `❯ ` marks the selection.
+- Keys: `1-3` direct select, ↑↓ navigate, Enter confirm, **Esc or
+  option 3 = decline**, **Tab opens a comment field** (stored with the
+  approval response, shown in the card), **Shift+Tab cycles the session
+  permission mode** (pill renders in the input area:
+  `⏵⏵ accept edits on` / `⏸ plan mode on` / `⏵⏵⏵ bypass permissions on`).
+- Footer mirrors the available actions contextually.
+
+## Remembered permissions `[FDX]`
+
+- "don't ask again (session)" persists for the session (file edits) —
+  same session-scope semantics as the reference `[DOCS]`.
+- Bash-pattern allows persist via fdx's `permissions.allow` config with
+  the same deny → ask → allow evaluation order (fdx engine, unit-tested
+  in `test_approvals`/`test_security`).
+
+## Mode behavior `[FDX]`
+
+| fdx mode | Auto-approves | Note |
+| --- | --- | --- |
+| manual | nothing | default |
+| accept edits | non-destructive file edits/writes | destructive ops still prompt |
+| plan | nothing (read-only exploration) | plan approval at the end |
+| bypass | everything non-destructive | destructive ops **always** prompt |
+
+`[DEVIATION]` (security rule, mission §11): fdx's security model stays
+authoritative — destructive operations (worktree deletion, `git push`,
+external network in tools) prompt in EVERY mode, including bypass. The
+reference's `bypassPermissions` skips prompts; fdx deliberately keeps
+the stronger rule while preserving the visual/interaction conventions.
+
+## Mid-run approval arrival `[FDX]`
+
+Approvals arrive over the session's event stream; the card opens without
+interrupting the rest of the run; declining (Esc/3) returns to the
+conversation with completed work kept; approving resumes the exact tool
+call (approval state machine unit-tested in `test_approvals`).
+
+## Testing `[FDX]`
+
+`test_approvals` (approval lifecycle over IPC), `test_security`
+(permission enforcement, path boundaries), PTY smoke (approval card with
+numbered options; allow-once flow creates the file), visual screens 10
+(card) and 21 (card after resize — held-state determinism).

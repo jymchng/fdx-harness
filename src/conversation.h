@@ -1,0 +1,69 @@
+/* fdx - conversation.h: conversation model (messages, tool activity, pasted
+ * attachments) with per-message render caches. */
+#ifndef FDX_CONVERSATION_H
+#define FDX_CONVERSATION_H
+
+#include "util.h"
+#include "text.h"
+
+typedef enum { MSG_USER, MSG_AGENT, MSG_ACTIVITY, MSG_PASTED, MSG_ERROR, MSG_SYSTEM } MsgType;
+typedef enum { ACT_PENDING, ACT_RUNNING, ACT_DONE, ACT_FAIL } ActStatus;
+
+typedef struct { char *summary; char *detail; ActStatus status; int elapsed; } Activity;
+
+typedef struct { char *id; char *content; size_t lines; int expanded; } Attachment;
+
+typedef struct Msg {
+    MsgType type;
+    int id;
+    char *text;
+    Activity act;                 /* MSG_ACTIVITY */
+    Attachment **atts; size_t natt; /* borrowed pointers, MSG_USER */
+    time_t ts;
+    /* render cache (owned by UI thread only) */
+    SegLines cache;
+    int cache_w;
+    int act_expand;               /* cache built with expand_all */
+    int dirty;
+} Msg;
+
+typedef struct {
+    Msg **msgs; size_t n, cap;  /* pointer-stable: messages live on the heap */
+    int next_msg_id;
+    int scroll_off; /* lines above viewport bottom; 0 = follow bottom */
+    /* synthetic grouped-tool rows (owned; rebuilt per build when needed) */
+    SegLines synth;
+} Conv;
+
+void conv_init(Conv *c);
+void conv_free(Conv *c);
+
+Attachment *att_new(const char *id, const char *content);
+void att_free(Attachment *a);
+size_t count_lines(const char *s);
+
+Msg *conv_add_user(Conv *c, const char *text, Attachment **atts, size_t natt);
+Msg *conv_add_agent(Conv *c);
+Msg *conv_add_activity(Conv *c, const char *summary, const char *detail, ActStatus st);
+Msg *conv_add_error(Conv *c, const char *text);
+Msg *conv_add_system(Conv *c, const char *text);
+void msg_append(Msg *m, const char *text, size_t n);
+void conv_set_activity(Msg *m, const char *summary, const char *detail, ActStatus st);
+void conv_clear(Conv *c);
+void conv_free_msgs(Conv *c);
+void conv_compact(Conv *c, size_t keep);
+void conv_toggle_last_attachment(Conv *c);
+
+/* Build (and cache) display lines for every message; returns total line count.
+   *out receives a malloc'd array of pointers into the per-message caches
+   (and, when tool-run grouping applies, into c->synth); caller frees the
+   array (not the lines). spin = current spinner glyph or NULL. When
+   expand_all is set (transcript view) nothing is collapsed and timestamps
+   are shown. */
+size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
+                        SegLine ***out);
+
+/* spinner glyph helper (declared here so app/render share one animation) */
+const char *spin_frame(int idx, int animated);
+
+#endif

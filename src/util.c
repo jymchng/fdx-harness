@@ -1,0 +1,330 @@
+/* fdx - util.c */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "util.h"
+
+#include <stdio.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <pwd.h>
+#include <unistd.h>
+#include <unistd.h>
+#include <errno.h>
+#include <ctype.h>
+
+void *xmalloc(size_t n) { void *p = malloc(n ? n : 1); if (!p) { fprintf(stderr, "fdx: out of memory\n"); exit(1); } return p; }
+void *xcalloc(size_t n, size_t sz) { void *p = calloc(n ? n : 1, sz ? sz : 1); if (!p) { fprintf(stderr, "fdx: out of memory\n"); exit(1); } return p; }
+void *xrealloc(void *p, size_t n) { void *q = realloc(p, n ? n : 1); if (!q) { fprintf(stderr, "fdx: out of memory\n"); exit(1); } return q; }
+char *xstrdup(const char *s) { if (!s) s = ""; char *d = xmalloc(strlen(s) + 1); strcpy(d, s); return d; }
+char *xstrndup(const char *s, size_t n) { char *d = xmalloc(n + 1); memcpy(d, s, n); d[n] = 0; return d; }
+
+/* ---- Sb ---- */
+void sb_init(Sb *b) { b->cap = 64; b->len = 0; b->s = xmalloc(b->cap); b->s[0] = 0; }
+void sb_free(Sb *b) { free(b->s); b->s = NULL; b->len = b->cap = 0; }
+void sb_clear(Sb *b) { b->len = 0; if (b->s) b->s[0] = 0; }
+
+static void sb_grow(Sb *b, size_t need) {
+    /* defensive: revive a freed buffer instead of looping forever on cap==0 */
+    if (b->cap == 0 || !b->s) { b->cap = 64; b->len = 0; b->s = xmalloc(b->cap); b->s[0] = 0; }
+    if (b->len + need + 1 <= b->cap) return;
+    while (b->len + need + 1 > b->cap) b->cap *= 2;
+    b->s = xrealloc(b->s, b->cap);
+}
+void sb_addn(Sb *b, const char *s, size_t n) {
+    if (!s || !n) return;
+    sb_grow(b, n);
+    memcpy(b->s + b->len, s, n);
+    b->len += n;
+    b->s[b->len] = 0;
+}
+void sb_add(Sb *b, const char *s) { if (s) sb_addn(b, s, strlen(s)); }
+void sb_addch(Sb *b, char c) { sb_grow(b, 1); b->s[b->len++] = c; b->s[b->len] = 0; }
+void sb_addf(Sb *b, const char *fmt, ...) {
+    va_list ap, ap2;
+    va_start(ap, fmt);
+    va_copy(ap2, ap);
+    int need = vsnprintf(NULL, 0, fmt, ap);
+    va_end(ap);
+    if (need < 0) { va_end(ap2); return; }
+    sb_grow(b, (size_t)need);
+    vsnprintf(b->s + b->len, (size_t)need + 1, fmt, ap2);
+    va_end(ap2);
+    b->len += (size_t)need;
+}
+
+/* ---- strings ---- */
+int str_ieq(const char *a, const char *b) { return a && b && strcasecmp(a, b) == 0; }
+int str_contains_ci(const char *hay, const char *needle) {
+    if (!hay || !needle || !*needle) return 0;
+    size_t nl = strlen(needle);
+    for (const char *p = hay; *p; p++)
+        if (strncasecmp(p, needle, nl) == 0) return 1;
+    return 0;
+}
+int str_starts_ci(const char *s, const char *prefix) {
+    if (!s || !prefix) return 0;
+    return strncasecmp(s, prefix, strlen(prefix)) == 0;
+}
+char *str_lower(const char *s) {
+    char *d = xstrdup(s ? s : "");
+    for (char *p = d; *p; p++) *p = (char)tolower((unsigned char)*p);
+    return d;
+}
+char *str_trim(char *s) {
+    char *p = s;
+    while (*p && isspace((unsigned char)*p)) p++;
+    size_t l = strlen(p);
+    while (l > 0 && isspace((unsigned char)p[l - 1])) l--;
+    memmove(s, p, l);
+    s[l] = 0;
+    return s;
+}
+int str_ends_with(const char *s, const char *suffix) {
+    if (!s || !suffix) return 0;
+    size_t ls = strlen(s), lf = strlen(suffix);
+    return ls >= lf && strcmp(s + ls - lf, suffix) == 0;
+}
+
+/* ---- filesystem ---- */
+int fs_exists(const char *path) { struct stat st; return path && stat(path, &st) == 0; }
+int fs_is_dir(const char *path) { struct stat st; return path && stat(path, &st) == 0 && S_ISDIR(st.st_mode); }
+long fs_size(const char *path) { struct stat st; return path && stat(path, &st) == 0 ? (long)st.st_size : -1; }
+
+int fs_read_file(const char *path, char **out, size_t *len) {
+    *out = NULL; *len = 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz < 0) { fclose(f); return -1; }
+    char *buf = xmalloc((size_t)sz + 1);
+    size_t rd = fread(buf, 1, (size_t)sz, f);
+    fclose(f);
+    buf[rd] = 0;
+    *out = buf; *len = rd;
+    return 0;
+}
+int fs_write_file(const char *path, const char *data, size_t len) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    size_t w = len ? fwrite(data, 1, len, f) : 0;
+    fclose(f);
+    return w == len ? 0 : -1;
+}
+int fs_mkdir_p(const char *path) {
+    char tmp[1024];
+    snprintf(tmp, sizeof tmp, "%s", path);
+    size_t l = strlen(tmp);
+    if (l && tmp[l - 1] == '/') tmp[l - 1] = 0;
+    for (char *p = tmp + 1; *p; p++) {
+        if (*p == '/') { *p = 0; mkdir(tmp, 0755); *p = '/'; }
+    }
+    return (mkdir(tmp, 0755) == 0 || errno == EEXIST) ? 0 : -1;
+}
+
+static int cmp_pstr(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
+
+char **fs_list_dir(const char *path, size_t *count) {
+    *count = 0;
+    DIR *d = opendir(path);
+    if (!d) return NULL;
+    char **list = NULL; size_t n = 0, cap = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+        char *full = path_join(path, e->d_name);
+        int isdir = fs_is_dir(full);
+        free(full);
+        if (n == cap) { cap = cap ? cap * 2 : 16; list = xrealloc(list, cap * sizeof *list); }
+        char *nm = xmalloc(strlen(e->d_name) + (isdir ? 2 : 1));
+        strcpy(nm, e->d_name);
+        if (isdir) strcat(nm, "/");
+        list[n++] = nm;
+    }
+    closedir(d);
+    if (n) qsort(list, n, sizeof *list, cmp_pstr);
+    *count = n;
+    return list;
+}
+
+static const char *SKIP_DIRS[] = {
+    ".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv",
+    "target", "dist", "build", ".next", ".cache", ".idea", ".vscode", NULL
+};
+static int skip_dir(const char *name) {
+    for (int i = 0; SKIP_DIRS[i]; i++)
+        if (strcmp(name, SKIP_DIRS[i]) == 0) return 1;
+    return 0;
+}
+static void walk_rec(const char *root, const char *rel, char ***list, size_t *n, size_t *cap,
+                     size_t max_files, int depth) {
+    if (depth > 8 || *n >= max_files) return;
+    char *dir = rel && *rel ? path_join(root, rel) : xstrdup(root);
+    DIR *d = opendir(dir);
+    if (!d) { free(dir); return; }
+    char **names = NULL; size_t nn = 0, ncap = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+        if (nn == ncap) { ncap = ncap ? ncap * 2 : 16; names = xrealloc(names, ncap * sizeof *names); }
+        names[nn++] = xstrdup(e->d_name);
+    }
+    closedir(d);
+    qsort(names, nn, sizeof *names, cmp_pstr);
+    for (size_t i = 0; i < nn; i++) {
+        if (*n >= max_files) { free(names[i]); continue; }
+        char *child = rel && *rel ? path_join(rel, names[i]) : xstrdup(names[i]);
+        char *full = path_join(root, child);
+        if (fs_is_dir(full)) {
+            if (!skip_dir(names[i]))
+                walk_rec(root, child, list, n, cap, max_files, depth + 1);
+            free(child);
+        } else {
+            if (*n == *cap) { *cap = *cap ? *cap * 2 : 64; *list = xrealloc(*list, *cap * sizeof **list); }
+            (*list)[(*n)++] = child; /* ownership transferred to the list */
+        }
+        free(full);
+        free(names[i]);
+    }
+    free(names);
+    free(dir);
+}
+char **fs_walk_files(const char *root, size_t *count, size_t max_files) {
+    char **list = NULL; size_t n = 0, cap = 0;
+    walk_rec(root, "", &list, &n, &cap, max_files, 0);
+    *count = n;
+    return list;
+}
+void fs_free_list(char **list, size_t n) {
+    if (!list) return;
+    for (size_t i = 0; i < n; i++) free(list[i]);
+    free(list);
+}
+char *fs_home_dir(void) {
+    const char *h = getenv("HOME");
+    if (h && *h) return xstrdup(h);
+    /* HOME unset: fall back to the passwd database (PRD 19 portability) */
+    struct passwd *pw = getpwuid(getuid());
+    if (pw && pw->pw_dir && *pw->pw_dir) return xstrdup(pw->pw_dir);
+    return xstrdup("/");
+}
+
+/* ---- paths ---- */
+char *path_join(const char *a, const char *b) {
+    if (!a || !*a) return xstrdup(b ? b : "");
+    if (!b || !*b) return xstrdup(a);
+    size_t la = strlen(a);
+    int need_sl = a[la - 1] != '/';
+    char *r = xmalloc(la + strlen(b) + 2);
+    strcpy(r, a);
+    if (need_sl) strcat(r, "/");
+    strcat(r, b);
+    return r;
+}
+char *path_normalize(const char *path) {
+    if (!path) return xstrdup("");
+    int abs = path[0] == '/';
+    char **parts = NULL; size_t n = 0, cap = 0;
+    char *copy = xstrdup(path);
+    char *save = NULL;
+    for (char *tok = strtok_r(copy, "/", &save); tok; tok = strtok_r(NULL, "/", &save)) {
+        if (strcmp(tok, ".") == 0 || !*tok) continue;
+        if (strcmp(tok, "..") == 0) {
+            if (n > 0 && strcmp(parts[n - 1], "..") != 0) { free(parts[--n]); continue; }
+            if (abs) continue; /* /.. -> / */
+        }
+        if (n == cap) { cap = cap ? cap * 2 : 8; parts = xrealloc(parts, cap * sizeof *parts); }
+        parts[n++] = xstrdup(tok);
+    }
+    free(copy);
+    Sb out; sb_init(&out);
+    if (abs) sb_addch(&out, '/');
+    for (size_t i = 0; i < n; i++) {
+        if (i) sb_addch(&out, '/');
+        sb_add(&out, parts[i]);
+        free(parts[i]);
+    }
+    free(parts);
+    if (!out.len && !abs) sb_add(&out, ".");
+    char *r = out.s ? out.s : xstrdup("");
+    out.s = NULL; /* ownership transferred to caller */
+    return r;
+}
+int path_is_within(const char *root, const char *p) {
+    char *nr = path_normalize(root);
+    char *np = path_normalize(p);
+    int lr = (int)strlen(nr);
+    int ok = strncmp(np, nr, (size_t)lr) == 0 && (np[lr] == '/' || np[lr] == 0);
+    /* treat equality as within */
+    if (!ok && strcmp(np, nr) == 0) ok = 1;
+    free(nr); free(np);
+    return ok;
+}
+char *path_tilde(const char *path) {
+    char *home = fs_home_dir();
+    size_t hl = strlen(home);
+    char *r = NULL;
+    if (strncmp(path, home, hl) == 0 && (path[hl] == '/' || path[hl] == 0)) {
+        if (path[hl] == 0) r = xstrdup("~");
+        else { r = xmalloc(strlen(path) - hl + 3); r[0] = '~'; strcpy(r + 1, path + hl); }
+    } else {
+        r = xstrdup(path);
+    }
+    free(home);
+    return r;
+}
+const char *path_base(const char *p) {
+    const char *b = p ? strrchr(p, '/') : NULL;
+    return b ? b + 1 : (p ? p : "");
+}
+
+/* ---- fuzzy ---- */
+int fuzzy_match(const char *pattern, const char *text) {
+    if (!pattern || !text) return 0;
+    if (!*pattern) return 1;
+    const char *t = text;
+    for (const char *p = pattern; *p; p++) {
+        char pc = (char)tolower((unsigned char)*p);
+        while (*t && tolower((unsigned char)*t) != pc) t++;
+        if (!*t) return 0;
+        t++;
+    }
+    return 1;
+}
+
+/* ---- misc ---- */
+int64_t now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+void msleep(int ms) {
+    struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };
+    nanosleep(&ts, NULL);
+}
+void now_str(char *buf, size_t n) {
+    time_t t = time(NULL);
+    struct tm tmv;
+    localtime_r(&t, &tmv);
+    strftime(buf, n, "%Y-%m-%d %H:%M", &tmv);
+}
+uint64_t hash_str(const char *s) {
+    uint64_t h = 1469598103934665603ULL;
+    for (; s && *s; s++) { h ^= (unsigned char)*s; h *= 1099511628211ULL; }
+    return h;
+}
+
+char *xstrdupf(const char *fmt, ...) {
+    char buf[2048];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    return xstrdup(buf);
+}

@@ -1,0 +1,394 @@
+/* fdx - session.c: session process core (PRD 5, 7.2, 21.1).
+ * The session owns its socket, runs the agent engine, keeps serving with
+ * zero clients, and shuts down gracefully: stop accepting, notify clients,
+ * persist, remove runtime entries, exit. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "session.h"
+#include "../storage.h"
+#include "../util.h"
+#include "../log.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <errno.h>
+#include <unistd.h>
+
+static const char *state_names[] = {
+    "CREATE", "INITIALIZING", "STARTING", "READY", "RUNNING",
+    "WAITING", "APPROVAL", "COMPLETED", "STOPPING", "STOPPED", "FAILED"
+};
+
+const char *sess_state_str(SessState s) {
+    if (s < 0 || (size_t)s >= sizeof state_names / sizeof *state_names) return "?";
+    return state_names[s];
+}
+
+static SessClient *sess_client_find(FdxSession *s, const IpcSrvClient *cl) {
+    for (size_t i = 0; i < s->ncli; i++)
+        if (s->clients[i].cl == cl) return &s->clients[i];
+    return NULL;
+}
+
+static SessClient *sess_client_add(FdxSession *s, IpcSrvClient *cl, uid_t uid) {
+    if (s->ncli == s->ccap) {
+        s->ccap = s->ccap ? s->ccap * 2 : 8;
+        s->clients = xrealloc(s->clients, s->ccap * sizeof *s->clients);
+    }
+    SessClient *c = &s->clients[s->ncli++];
+    memset(c, 0, sizeof *c);
+    c->cl = cl;
+    c->cid = ipc_srvclient_id(cl);
+    c->uid = uid;
+    c->role = ROLE_OBSERVER;
+    c->last_seq = 0;
+    return c;
+}
+
+static void sess_client_remove(FdxSession *s, const IpcSrvClient *cl) {
+    pthread_mutex_lock(&s->mx);
+    for (size_t i = 0; i < s->ncli; i++) {
+        if (s->clients[i].cl == cl) {
+            SessClient *c = &s->clients[i];
+            if (c->role == ROLE_CONTROLLER && s->controller_cid == c->cid) {
+                s->controller_cid = -1;   /* lease released on disconnect (PRD 7.4) */
+                log_msg(LOG_INFO, "controller lease released (client %d gone)", c->cid);
+            }
+            memmove(s->clients + i, s->clients + i + 1,
+                    (s->ncli - i - 1) * sizeof *s->clients);
+            s->ncli--;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&s->mx);
+}
+
+static int filter_subscribed(void *ud, IpcSrvClient *cl) {
+    FdxSession *s = ud;
+    pthread_mutex_lock(&s->mx);
+    SessClient *c = sess_client_find(s, cl);
+    int sub = c && c->subscribed;
+    pthread_mutex_unlock(&s->mx);
+    return sub;
+}
+
+void sess_publish(FdxSession *s, const char *event, JVal *payload) {
+    char *json = NULL;
+    long seq = evlog_publish(&s->evlog, event, payload, &json);   /* payload consumed */
+    /* persistent event stream (PRD 7.5: persistent and replayable): the
+     * engine's persistence backend retains envelopes across restarts */
+    if (s->eng && s->eng->ep)
+        epersist_log_event(s->eng->ep, seq, event, json);
+    size_t len = strlen(json);
+    ipc_server_broadcast(s->srv, json, len, filter_subscribed, s);
+    free(json);
+}
+
+void sess_set_state(FdxSession *s, SessState st) {
+    if (s->state == st) return;
+    s->state = st;
+    log_msg(LOG_INFO, "session %s state -> %s", s->id, sess_state_str(st));
+    JVal *pl = j_obj();
+    j_obj_set(pl, "state", j_str(sess_state_str(st)));
+    sess_publish(s, "session.status", pl);
+}
+
+/* map the primary agent status -> session state (PRD 5.3); when the
+ * execution engine has an active mission its lifecycle wins (PRD 14.1) */
+void sess_sync_state(FdxSession *s) {
+    if (s->eng) {
+        pthread_mutex_lock(&s->eng->mx);
+        MissionState ms = s->eng->mission.state;
+        pthread_mutex_unlock(&s->eng->mx);
+        if (ms == MS_PLANNING || ms == MS_EXECUTING ||
+            ms == MS_INTEGRATING || ms == MS_REVIEWING) {
+            sess_set_state(s, SS_RUNNING);
+            return;
+        }
+        if (ms == MS_BLOCKED) { sess_set_state(s, SS_WAITING); return; }
+        /* IDLE / terminal mission: fall through to agent status */
+    }
+    if (s->eng && mgr_pending_approval(s->eng->mgr)) {
+        sess_set_state(s, SS_APPROVAL);
+        return;
+    }
+    Agent *a = s->agent;
+    if (!a) return;
+    pthread_mutex_lock(&a->mx);
+    AgentStatus as = a->status;
+    pthread_mutex_unlock(&a->mx);
+    switch (as) {
+        case AG_IDLE:    sess_set_state(s, SS_READY); break;
+        case AG_WORKING: sess_set_state(s, SS_RUNNING); break;
+        case AG_WAITING: sess_set_state(s, SS_APPROVAL); break;
+        case AG_DONE:    sess_set_state(s, SS_READY); break;
+        case AG_FAILED:  sess_set_state(s, SS_FAILED); break;
+        case AG_STOPPED: sess_set_state(s, SS_READY); break;
+    }
+}
+
+void sess_on_server_accept(IpcServer *srv, IpcSrvClient *cl, void *ud) {
+    (void)srv;
+    FdxSession *s = ud;
+    uid_t uid = ipc_srvclient_uid(cl);
+    pthread_mutex_lock(&s->mx);
+    if (s->ncli >= (size_t)s->max_clients) {
+        pthread_mutex_unlock(&s->mx);
+        log_msg(LOG_WARN, "client limit %d reached, dropping connection", s->max_clients);
+        ipc_server_close_client(cl);
+        return;
+    }
+    SessClient *c = sess_client_add(s, cl, uid);
+    pthread_mutex_unlock(&s->mx);
+    log_msg(LOG_INFO, "client %d connected (uid %u)", c->cid, uid);
+}
+
+void sess_on_server_close(IpcServer *srv, IpcSrvClient *cl, void *ud) {
+    (void)srv;
+    FdxSession *s = ud;
+    sess_client_remove(s, cl);
+}
+
+/* ---- lifecycle ---- */
+
+int sess_prepare(FdxSession *s, const char *id, const char *project,
+                 const char *task, const Config *cfg, char *err, size_t errn) {
+    memset(s, 0, sizeof *s);
+    if (!session_id_valid(id)) {
+        snprintf(err, errn, "invalid session id '%s'", id ? id : "(null)");
+        return -1;
+    }
+    snprintf(s->id, sizeof s->id, "%s", id);
+    snprintf(s->project, sizeof s->project, "%s", project);
+    if (task) snprintf(s->task, sizeof s->task, "%s", task);
+    s->cfg = *cfg;
+    s->state = SS_CREATE;
+    s->lock_fd = -1;
+    s->controller_cid = -1;
+    s->max_clients = cfg->max_clients_per_session > 0 ? cfg->max_clients_per_session : 4;
+    s->delta_msg_id = -1;
+    pthread_mutex_init(&s->mx, NULL);
+    evlog_init(&s->evlog, 1024);
+    if (runtime_dir_init(&s->rt) != 0) {
+        snprintf(err, errn, "runtime directory unavailable");
+        return -1;
+    }
+    session_socket_path(&s->rt, s->id, s->socket_path, sizeof s->socket_path);
+    return 0;
+}
+
+static void sess_spawn_initial_task(FdxSession *s) {
+    if (!s->task[0] || !s->agent) return;
+    pthread_mutex_lock(&s->agent->mx);
+    Msg *m = conv_add_user(&s->agent->conv, s->task, NULL, 0);
+    pthread_mutex_unlock(&s->agent->mx);
+    storage_save_message(s->agent, m);
+    agent_push_queue(s->agent, s->task);
+    engine_start(&s->mgr, s->agent);
+    JVal *pl = j_obj();
+    j_obj_set(pl, "text", j_str(s->task));
+    sess_publish(s, "agent.user_message", pl);
+}
+
+int sess_run(FdxSession *s) {
+    /* lifecycle: CREATE -> INITIALIZING (PRD 5.3) */
+    sess_set_state(s, SS_INITIALIZING);
+
+    /* session lock: held for the whole process lifetime; proves liveness
+     * during discovery (PRD 6.4) */
+    s->lock_fd = session_lock_acquire(&s->rt, s->id);
+    if (s->lock_fd < 0) {
+        log_msg(LOG_ERROR, "session %s lock unavailable (already running?)", s->id);
+        return 2;
+    }
+
+    /* persistence namespace: this session's conversation lives under its id */
+    storage_set_namespace(s->id);
+    storage_open(s->project);
+    mgr_init(&s->mgr, s->project, &s->cfg);
+    int restored = 0;
+    if (storage_load(&s->mgr) <= 0) {
+        s->agent = mgr_create_idle(&s->mgr, s->task[0] ? s->task : NULL);
+        snprintf(s->agent->name, sizeof s->agent->name, "session-%s", s->id);
+        mgr_set_role(s->agent, ROLE_LEAD, CAP_DEFAULT);
+        storage_save_agent(s->agent);
+    } else {
+        s->agent = s->mgr.a[0];       /* restored: identity + history survive */
+        restored = 1;
+        log_msg(LOG_INFO, "restored conversation (%zu messages) for %s",
+                s->agent->conv.n, s->id);
+    }
+
+    /* ---- execution engine (Phase 3) ---- */
+    s->eng = xcalloc(1, sizeof *s->eng);
+    {
+        char eerr[256];
+        if (engine_init(s->eng, &s->mgr, &s->cfg, s->id, s->project,
+                        eerr, sizeof eerr) != 0) {
+            log_msg(LOG_ERROR, "engine init failed: %s", eerr);
+            free(s->eng);
+            s->eng = NULL;
+        }
+    }
+    if (s->eng) {
+        s->eng->ep = epersist_open(s->project, s->id);
+        int engine_restored = epersist_load(s->eng);
+        if (engine_restored)
+            log_msg(LOG_INFO, "engine state restored: mission in progress, "
+                              "unfinished tasks are re-assignable");
+        /* replay support across restarts (PRD 7.5): seed the in-memory
+         * event log from the persistent event stream */
+        if (s->eng->ep) {
+            long last = epersist_last_seq(s->eng->ep);
+            if (last > 0) {
+                char **envs = NULL;
+                size_t n = epersist_load_events(s->eng->ep, 0, &envs);
+                for (size_t i = 0; i < n; i++) {
+                    JVal *v = j_parse(envs[i], strlen(envs[i]));
+                    if (v) {
+                        long seq = (long)j_as_long(j_obj_get(v, "sequence"), 0);
+                        char *ev = j_dump(v);
+                        evlog_restore(&s->evlog, seq, ev);
+                        free(ev);
+                        j_free(v);
+                    }
+                    free(envs[i]);
+                }
+                free(envs);
+                log_msg(LOG_INFO, "replayed %zu persisted events into the session log", n);
+            }
+        }
+        if (orch_start(s->eng) != 0)
+            log_msg(LOG_ERROR, "orchestrator thread failed to start");
+    }
+
+    /* metadata (PRD 21.3 atomic write) */
+    FdxSessionMeta meta;
+    meta_defaults(&meta);
+    snprintf(meta.id, sizeof meta.id, "%s", s->id);
+    snprintf(meta.project_path, sizeof meta.project_path, "%s", s->project);
+    snprintf(meta.task, sizeof meta.task, "%s", s->task);
+    meta.pid = getpid();
+    meta.created_at = time(NULL);
+    meta.last_active = meta.created_at;
+    snprintf(meta.status, sizeof meta.status, "%s", sess_state_str(SS_STARTING));
+    if (meta_write(&s->rt, &meta) != 0) {
+        log_msg(LOG_ERROR, "could not write session metadata");
+        return 3;
+    }
+
+    /* session-owned socket (Rule 1): create, bind 0600, listen */
+    sess_set_state(s, SS_STARTING);
+    s->srv = ipc_server_new(s->socket_path,
+                            s->cfg.max_message_size > 0 ? (size_t)s->cfg.max_message_size
+                                                        : FDX_DEFAULT_MAX_MSG,
+                            s->cfg.client_queue_limit > 0 ? (size_t)s->cfg.client_queue_limit
+                                                          : FDX_DEFAULT_QUEUE,
+                            sess_on_server_msg, sess_on_server_accept,
+                            sess_on_server_close, s);
+    if (ipc_server_start(s->srv) != 0) {
+        log_msg(LOG_ERROR, "could not start IPC server on %s", s->socket_path);
+        return 4;
+    }
+
+    sess_set_state(s, SS_READY);
+    {
+        JVal *pl = j_obj();
+        j_obj_set(pl, "session_id", j_str(s->id));
+        sess_publish(s, "session.ready", pl);
+    }
+    snprintf(meta.status, sizeof meta.status, "%s", sess_state_str(s->state));
+    meta_write(&s->rt, &meta);
+
+    /* auto-start the initial task only on a fresh session; a restarted
+     * session already ran it and must not duplicate it (PRD 12.7) */
+    if (s->task[0] && !restored) sess_spawn_initial_task(s);
+
+    log_msg(LOG_INFO, "session %s serving (%s)", s->id, s->socket_path);
+
+    /* ---- main loop (PRD Rule 6: never block) ---- */
+    int64_t last_meta = now_ms();
+    while (!s->shutdown && !s->sig_shutdown) {
+        ipc_server_poll(s->srv, 40);
+        sagent_pump(s);
+        if (s->eng) {
+            engine_pump(s->eng, sess_engine_bridge, s);
+            pm_pump(s->eng->pm);
+        }
+        sess_sync_state(s);
+        /* Crash durability for the flat backend: snapshot at turn
+         * boundaries. Only when the session has a single agent and it is
+         * not working - then this thread cannot race the engine's
+         * conversation mutations. Mid-turn history is intentionally not
+         * flushed (the turn is incomplete anyway). */
+        if (s->mgr.n == 1 && (!s->agent || s->agent->status != AG_WORKING))
+            storage_flush();
+
+        int64_t now = now_ms();
+        if (now - last_meta > 4000) {
+            last_meta = now;
+            pthread_mutex_lock(&s->agent->mx);
+            s->agent->updated = time(NULL);
+            pthread_mutex_unlock(&s->agent->mx);
+            snprintf(meta.status, sizeof meta.status, "%s", sess_state_str(s->state));
+            snprintf(meta.task, sizeof meta.task, "%s", s->task);  /* renames win */
+            meta.last_active = time(NULL);
+            meta_write(&s->rt, &meta);
+        }
+        mgr_reap_finished(&s->mgr);
+    }
+
+    /* ---- graceful shutdown (PRD 21.1) ---- */
+    sess_set_state(s, SS_STOPPING);
+    {
+        JVal *pl = j_obj();
+        j_obj_set(pl, "reason", j_str(s->sig_shutdown ? "signal" : "requested"));
+        sess_publish(s, "session.shutdown", pl);
+    }
+    msleep(60);   /* give the event a moment to flush to clients */
+
+    if (s->agent) {
+        pthread_mutex_lock(&s->agent->mx);
+        int busy = s->agent->thread_state == 1;
+        pthread_mutex_unlock(&s->agent->mx);
+        if (busy) mgr_cancel(s->agent);
+    }
+    mgr_reap_finished(&s->mgr);
+    sagent_save_all(s);
+    if (s->eng) {
+        engine_state_save(s->eng);       /* final checkpoint (PRD 12.5) */
+        engine_free(s->eng);             /* joins the orchestrator */
+        if (s->eng->ep) epersist_close(s->eng->ep);
+        free(s->eng);
+        s->eng = NULL;
+    }
+    storage_flush();
+
+    ipc_server_stop(s->srv);          /* closes clients + removes socket file */
+    ipc_server_free(s->srv);
+    s->srv = NULL;
+
+    /* final state: metadata removed (identity + conversation live in storage),
+     * lock released; a restart can recreate the same session id */
+    meta_remove(&s->rt, s->id);
+    session_lock_release(s->lock_fd);
+    s->lock_fd = -1;
+    sess_set_state(s, SS_STOPPED);
+    storage_close();
+    log_msg(LOG_INFO, "session %s stopped cleanly", s->id);
+    return 0;
+}
+
+void sess_free(FdxSession *s) {
+    if (!s) return;
+    if (s->srv) { ipc_server_free(s->srv); s->srv = NULL; }
+    evlog_free(&s->evlog);
+    mgr_free(&s->mgr);
+    free(s->clients);
+    if (s->lock_fd >= 0) session_lock_release(s->lock_fd);
+    runtime_dir_destroy(&s->rt);
+    pthread_mutex_destroy(&s->mx);
+    memset(s, 0, sizeof *s);
+}

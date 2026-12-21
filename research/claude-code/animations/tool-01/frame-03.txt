@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/fdx
+
+▎ Debug mode enabled · logging to /data/tmp/claude-debug.log
+
+❯ /clear
+
+❯ TOOL
+
+● I'll read the README file now.
+
+
+
+
+
+
+
+
+
+
+
+
+
+✶ Beaming…
+  ⎿  Tip: Use /color and /rename to tell your sessions apart
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt

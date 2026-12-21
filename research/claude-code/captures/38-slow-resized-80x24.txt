@@ -1,0 +1,24 @@
+
+  A list
+
+  1. first item
+  2. second item
+     - nested bullet
+     - another bullet
+
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ SLOW
+
+● This is a deliberately slow stream used to capture animation frames and to
+  test interruption. This is a deliberately slow stream used to capture
+  animation frames and to test interruption. This is a deliberately slow stream
+  used to capture animation frames and to test interruption. This is a
+
+✻ Baking… (1s · ↓ 11 tokens)
+  ⎿  Tip: Run claude --continue or claude --resume to resume a session
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt

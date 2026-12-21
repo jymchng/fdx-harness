@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  New sessions: Opus 5.5 · medium effort · ~/fdx
+ ▝▝   ▝▝   nothing running
+
+
+
+
+
+
+
+  ❯ /add-dir                         command · Add a working directory
+    /autocompact                     command · Set how full the context gets before auto-summariz…
+    /background                      command · Send this session to the background and free the t…
+    /branch                          command · Create a branch of the current conversation at thi…
+    /btw                             command · Ask a side question without interrupting Claude
+    /bug                             command · Report a bug or share your session
+    /cd                              command · Move this session to a new working directory
+    /clear                           command · Start a new session with empty context; loops carr…
+    /color                           command · Set the prompt bar color for this session
+    /compact                         command · Free up context by summarizing the conversation so…
+    /config                          command · Open settings
+    /context                         command · Show what fills the context
+    /copy                            command · Copy the last response to clipboard (/copy 2 for t…
+    /design-login                    command · Authorize design-system access for /design-sync wi…
+    /diff                            command · View uncommitted changes and per-turn diffs
+    ↓ 50 more
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /[7m [0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+

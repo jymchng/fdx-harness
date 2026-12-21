@@ -1,0 +1,148 @@
+/* fdx - session_main.c: the fdx-session executable (PRD 5.1, 5.4, 21.4).
+ *
+ * A standalone session process:
+ *   fdx-session --id a91f4e2c --project ~/projects/api [--task "..."]
+ *
+ * Spawned detached (setsid, fds closed, stdout/stderr -> session log) by
+ * the session manager; survives TUI/manager exit (Rules 2, 3). Owns its
+ * socket end to end (Rule 1). */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "session.h"
+#include "../log.h"
+#include "../util.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <errno.h>
+#include <limits.h>
+
+/* crash diagnostics (FDX_CRASH_DEBUG=1): dump all thread backtraces when
+ * glibc raises a fatal error (SIGABRT), then re-raise for the core */
+#include <execinfo.h>
+static void crash_dump(int sig) {
+    (void)sig;
+    void *bt[64];
+    int n = backtrace(bt, 64);
+    log_msg(LOG_ERROR, "fatal signal %d, backtrace (%d frames):", sig, n);
+    char **syms = backtrace_symbols(bt, (int)n);
+    if (syms) {
+        for (int i = 0; i < n; i++) log_msg(LOG_ERROR, "  #%d %s", i, syms[i]);
+        free(syms);
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static FdxSession *G_SESS = NULL;
+
+static void on_signal(int sig) {
+    (void)sig;
+    if (G_SESS) G_SESS->sig_shutdown = 1;
+}
+
+static void usage(void) {
+    fprintf(stderr,
+        "fdx-session - independent fdx coding session process\n"
+        "\n"
+        "Usage: fdx-session --id <8-hex-id> --project <dir> [--task \"...\"]\n"
+        "                   [--runtime-dir <dir>] [--log-level LEVEL]\n"
+        "\n"
+        "Runs until stopped over IPC (system.shutdown) or signalled.\n");
+}
+
+/* redirect stdout/stderr into this session's log (PRD section 22) */
+static int redirect_output(const char *id) {
+    char *home = fs_home_dir();
+    char dir[1024];
+    snprintf(dir, sizeof dir, "%s/.local/state/fdx/sessions", home);
+    free(home);
+    if (fs_mkdir_p(dir) != 0) return -1;
+    char path[1200];
+    snprintf(path, sizeof path, "%s/%s.log", dir, id);
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (fd < 0) return -1;
+    /* keep stdin from the parent null device */
+    int nul = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    if (nul >= 0) { dup2(nul, STDIN_FILENO); close(nul); }
+    dup2(fd, STDOUT_FILENO);
+    dup2(fd, STDERR_FILENO);
+    if (fd > STDERR_FILENO) close(fd);
+    log_set_file(path);
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    const char *id = NULL, *project = NULL, *task = NULL, *rtdir = NULL, *loglevel = NULL;
+
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--id") && i + 1 < argc) id = argv[++i];
+        else if (!strcmp(argv[i], "--project") && i + 1 < argc) project = argv[++i];
+        else if (!strcmp(argv[i], "--task") && i + 1 < argc) task = argv[++i];
+        else if (!strcmp(argv[i], "--runtime-dir") && i + 1 < argc) rtdir = argv[++i];
+        else if (!strcmp(argv[i], "--log-level") && i + 1 < argc) loglevel = argv[++i];
+        else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(); return 0; }
+        else if (!strcmp(argv[i], "--version")) { printf("fdx-session 2.0\n"); return 0; }
+    }
+
+    if (!session_id_valid(id) || !project) {
+        usage();
+        return 2;
+    }
+
+    if (rtdir && *rtdir) setenv("FDX_RUNTIME_DIR", rtdir, 1);
+    if (loglevel && *loglevel) setenv("FDX_LOG_LEVEL", loglevel, 1);
+
+    /* detached process behaviour (PRD 5.4) */
+    signal(SIGPIPE, SIG_IGN);
+    if (getenv("FDX_CRASH_DEBUG")) {
+        struct sigaction cabt;
+        memset(&cabt, 0, sizeof cabt);
+        cabt.sa_handler = crash_dump;
+        sigaction(SIGABRT, &cabt, NULL);
+        sigaction(SIGSEGV, &cabt, NULL);
+    }
+    redirect_output(id);                 /* before anything logs */
+    log_level_from_env();
+    log_msg(LOG_INFO, "fdx-session starting: id=%s project=%s task=%s",
+            id, project, task ? task : "");
+
+    /* validate project directory */
+    char rpath[PATH_MAX];
+    if (!realpath(project, rpath) || !fs_is_dir(rpath)) {
+        log_msg(LOG_ERROR, "project directory invalid: %s", project);
+        fprintf(stderr, "fdx-session: '%s' is not a directory\n", project);
+        return 2;
+    }
+
+    Config cfg;
+    config_load(&cfg, NULL);
+    config_load_settings(&cfg, project ? project : NULL);
+
+    FdxSession sess;
+    char err[256];
+    if (sess_prepare(&sess, id, rpath, task, &cfg, err, sizeof err) != 0) {
+        log_msg(LOG_ERROR, "prepare failed: %s", err);
+        fprintf(stderr, "fdx-session: %s\n", err);
+        return 2;
+    }
+    G_SESS = &sess;
+
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_signal;
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGHUP, &sa, NULL);
+
+    int rc = sess_run(&sess);
+    log_msg(LOG_INFO, "fdx-session exit rc=%d", rc);
+    log_close();
+    sess_free(&sess);
+    return rc;
+}

@@ -1,0 +1,25 @@
+# ---- build outputs ----
+*.o
+*.d
+/fdx
+/fdx-session
+/bin/
+
+# ---- test binaries (sources stay tracked) ----
+/tests/test_*
+!/tests/test_*.c
+/tests/visual/golden/*.tmp
+
+# ---- python harness caches ----
+__pycache__/
+*.pyc
+
+# ---- runtime / editor state ----
+/.fdx/
+/.claude/
+*.log
+core
+core.*
+
+# ---- delivery archives ----
+*.zip

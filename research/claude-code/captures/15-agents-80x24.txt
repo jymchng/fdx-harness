@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  New sessions: Opus 5.5 · medium effort · ~/fdx
+ ▝▝   ▝▝   nothing running
+
+
+
+
+
+
+
+
+
+
+
+
+  A different way to work with Claude: hand off a bigger task than you would
+  chat through, and Claude organizes it in the sections above so you know when
+  it needs you.
+
+────────────────────────────────────────────────────────────────────────────────
+❯ describe a task for a new session
+────────────────────────────────────────────────────────────────────────────────
+  Cleared · ctrl+y to restore

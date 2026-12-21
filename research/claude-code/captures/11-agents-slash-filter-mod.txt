@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  New sessions: Opus 5.5 · medium effort · ~/fdx
+ ▝▝   ▝▝   nothing running
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ /model                           model · Set model for new sessions from this window (not
+                                     saved)
+    /model                           command · Switch model (currently Opus 5.5)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /mod
+────────────────────────────────────────────────────────────────────────────────────────────────────
+

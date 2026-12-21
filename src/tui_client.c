@@ -1,0 +1,493 @@
+/* fdx - tui_client.c: TUI-side session client. See tui_client.h. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "tui_client.h"
+#include "runtime/runtime.h"
+#include "util.h"
+#include "log.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+
+TuiSession *tui_new(const char *id, const char *project, const char *task, pid_t pid) {
+    TuiSession *t = xcalloc(1, sizeof *t);
+    snprintf(t->id, sizeof t->id, "%s", id);
+    snprintf(t->project, sizeof t->project, "%s", project ? project : "");
+    snprintf(t->task, sizeof t->task, "%s", task ? task : "");
+    t->pid = pid;
+    t->status = AG_IDLE;
+    t->responds = 1;
+    t->mirror_msg_id = -1;
+    conv_init(&t->conv);
+    ed_init(&t->ed);
+    snprintf(t->state, sizeof t->state, "READY");
+    return t;
+}
+
+void tui_free(TuiSession *t) {
+    if (!t) return;
+    tui_detach(t);
+    conv_free(&t->conv);
+    ed_free(&t->ed);
+    free(t->appr_title);
+    free(t->appr_target);
+    free(t->appr_reason);
+    for (size_t i = 0; i < t->nch; i++) {
+        free(t->changes[i].path);
+        free(t->changes[i].before);
+        free(t->changes[i].after);
+        free(t->changes[i].diff_text);
+    }
+    free(t->changes);
+    free(t);
+}
+
+void tui_detach(TuiSession *t) {
+    if (!t || !t->cl) return;
+    /* release the lease explicitly (PRD 7.4); session keeps running */
+    if (t->is_controller) {
+        int ok = 0;
+        JVal *resp = NULL;
+        if (ipc_client_request(t->cl, "session.detach", j_obj(), 1000, &ok, &resp) == 0)
+            j_free(resp);
+        t->is_controller = 0;
+    }
+    ipc_client_free(t->cl);
+    t->cl = NULL;
+    t->attached = 0;
+}
+
+int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
+    if (t->cl) { ipc_client_free(t->cl); t->cl = NULL; }
+    /* drop any mirror from a previous attach: a failed snapshot must show an
+     * empty conversation, never another session's transcript */
+    conv_free_msgs(&t->conv);
+    t->mirror_msg_id = -1;
+    t->text_open = 0;
+    t->conv.scroll_off = 0;
+    ed_clear(&t->ed);
+    t->cl = ipc_client_new(socket_path, FDX_DEFAULT_MAX_MSG);
+    if (ipc_client_connect(t->cl, 2000) != 0) {
+        snprintf(err, errn, "could not connect to session %s", t->id);
+        ipc_client_free(t->cl);
+        t->cl = NULL;
+        return -1;
+    }
+    JVal *hello = NULL;
+    if (ipc_client_hello(t->cl, "fdx", "controller", &hello, err, errn) != 0) {
+        ipc_client_free(t->cl);
+        t->cl = NULL;
+        return -1;
+    }
+    t->is_controller = strcmp(j_as_str(j_obj_get(hello, "role"), ""), "controller") == 0;
+    snprintf(t->state, sizeof t->state, "%s",
+             j_as_str(j_obj_get(hello, "status"), "READY"));
+    j_free(hello);
+    t->attached = 1;
+
+    /* snapshot: conversation history (PRD 12.3) */
+    int ok = 0;
+    JVal *hist = NULL;
+    if (ipc_client_request(t->cl, "agent.get_history", j_obj(), 3000, &ok, &hist) == 0 && ok) {
+        /* the mirror is owned by the UI thread: no locking needed */
+        conv_free_msgs(&t->conv);
+        size_t n = j_arr_len(hist);
+        for (size_t i = 0; i < n; i++) {
+            JVal *m = j_arr_get(hist, i);
+            const char *type = j_as_str(j_obj_get(m, "type"), "");
+            const char *text = j_as_str(j_obj_get(m, "text"), "");
+            if (!strcmp(type, "user")) conv_add_user(&t->conv, text, NULL, 0);
+            else if (!strcmp(type, "agent")) {
+                Msg *am = conv_add_agent(&t->conv);
+                msg_append(am, text, strlen(text));
+            } else if (!strcmp(type, "activity")) {
+                const char *sum = j_as_str(j_obj_get(m, "summary"), "");
+                const char *det = j_as_str(j_obj_get(m, "detail"), "");
+                const char *st = j_as_str(j_obj_get(m, "status"), "pending");
+                ActStatus as = !strcmp(st, "running") ? ACT_RUNNING
+                             : !strcmp(st, "done") ? ACT_DONE
+                             : !strcmp(st, "failed") ? ACT_FAIL : ACT_PENDING;
+                conv_add_activity(&t->conv, sum, det, as);
+            } else if (!strcmp(type, "error")) conv_add_error(&t->conv, text);
+            else conv_add_system(&t->conv, text);
+        }
+        j_free(hist);
+        t->mirror_msg_id = -1;
+        t->text_open = 0;
+    }
+
+    /* subscribe to live events (PRD 10, 12.3). The response also carries the
+     * session's delta-bridge state: when the session is mid-stream, the
+     * snapshot's last agent message IS the message being streamed, so the
+     * mirror must adopt its id instead of treating the next live delta as a
+     * new message (which would split the text mid-word). */
+    if (ipc_client_request(t->cl, "session.subscribe", j_obj(), 2000, &ok, &hist) == 0) {
+        t->last_seq = j_as_long(j_obj_get(hist, "last_seq"), 0);
+        t->mirror_msg_id = (int)j_as_long(j_obj_get(hist, "delta_msg_id"), -1);
+        t->text_open = j_as_bool(j_obj_get(hist, "delta_open"), 0);
+        j_free(hist);
+    }
+    return 0;
+}
+
+AgentStatus tui_status_from_str(const char *s) {
+    if (!s) return AG_IDLE;
+    if (!strcmp(s, "Working")) return AG_WORKING;
+    if (!strcmp(s, "Awaiting approval")) return AG_WAITING;
+    if (!strcmp(s, "Completed")) return AG_DONE;
+    if (!strcmp(s, "Failed")) return AG_FAILED;
+    if (!strcmp(s, "Stopped")) return AG_STOPPED;
+    return AG_IDLE;
+}
+
+/* ---- mirror helpers (UI thread only: no locking needed) ---- */
+
+static Msg *mirror_running_activity(TuiSession *t) {
+    for (size_t i = t->conv.n; i > 0; i--) {
+        Msg *m = t->conv.msgs[i - 1];
+        if (m->type == MSG_ACTIVITY && m->act.status == ACT_RUNNING) return m;
+        if (m->type == MSG_USER) break;
+    }
+    return NULL;
+}
+
+static void mirror_activity(TuiSession *t, const char *summary, const char *op,
+                            const char *status) {
+    ActStatus as = !strcmp(status, "running") ? ACT_RUNNING
+                 : !strcmp(status, "done") ? ACT_DONE
+                 : !strcmp(status, "failed") ? ACT_FAIL : ACT_PENDING;
+    if (!summary || !*summary) summary = "Working";
+    Msg *live = mirror_running_activity(t);
+    if (live) {
+        conv_set_activity(live, summary, op && *op ? op : NULL, as);
+    } else {
+        conv_add_activity(&t->conv, summary, op && *op ? op : NULL, as);
+    }
+}
+
+/* ---- event pump ---- */
+
+int tui_pump(TuiSession *t, int timeout_ms) {
+    if (!t->cl || !t->attached) return 0;
+    int changed = 0;
+    for (;;) {
+        char *ev = NULL;
+        JVal *pl = NULL;
+        long seq = 0;
+        int rc = ipc_client_poll_event(t->cl, timeout_ms, &ev, &pl, &seq);
+        if (rc <= 0) break;
+        if (seq) t->last_seq = seq;
+        timeout_ms = 0;   /* drain everything queued, then stop blocking */
+
+        if (!strcmp(ev, "agent.message.delta")) {
+            long mid = j_as_long(j_obj_get(pl, "message_id"), -1);
+            const char *delta = j_as_str(j_obj_get(pl, "delta"), "");
+            if (t->mirror_msg_id != (int)mid) {
+                t->mirror_msg_id = (int)mid;
+                conv_add_agent(&t->conv);
+                t->text_open = 1;
+            } else if (!t->text_open) {
+                /* late tail delta for the same message after a completed
+                 * event (turn-end ordering race or replay): keep appending
+                 * to the same message instead of splitting it */
+                t->text_open = 1;
+            }
+            /* append to the streamed agent message — if an activity row
+             * landed after it, walk back instead of corrupting the row */
+            Msg *dst = t->conv.n ? t->conv.msgs[t->conv.n - 1] : NULL;
+            if (!dst || dst->type != MSG_AGENT) {
+                for (size_t i = t->conv.n; i > 0; i--) {
+                    Msg *m = t->conv.msgs[i - 1];
+                    if (m->type == MSG_AGENT) { dst = m; break; }
+                    if (m->type == MSG_USER) break;
+                }
+            }
+            if (dst) msg_append(dst, delta, strlen(delta));
+            changed = 1;
+        } else if (!strcmp(ev, "agent.message.completed")) {
+            t->text_open = 0;
+            changed = 1;
+        } else if (!strcmp(ev, "agent.user_message")) {
+            const char *text = j_as_str(j_obj_get(pl, "text"), "");
+            int queued = j_as_bool(j_obj_get(pl, "queued"), 0);
+            /* self-echo: we already added it locally when sending */
+            int dup = 0;
+            for (size_t i = t->conv.n; i > 0 && i + 3 > t->conv.n; i--) {
+                Msg *m = t->conv.msgs[i - 1];
+                if (m->type == MSG_USER && strcmp(m->text ? m->text : "", text) == 0) { dup = 1; break; }
+                if (m->type == MSG_AGENT || m->type == MSG_ACTIVITY) break;
+            }
+            if (!dup) {
+                conv_add_user(&t->conv, text, NULL, 0);
+                changed = 1;
+            }
+            if (queued) {
+                conv_add_system(&t->conv, "Message queued — it will run when the current task finishes.");
+                changed = 1;
+            }
+        } else if (!strcmp(ev, "agent.activity")) {
+            mirror_activity(t,
+                            j_as_str(j_obj_get(pl, "description"), ""),
+                            j_as_str(j_obj_get(pl, "operation"), ""),
+                            j_as_str(j_obj_get(pl, "status"), "running"));
+            changed = 1;
+        } else if (!strcmp(ev, "agent.started") || !strcmp(ev, "agent.completed") ||
+                   !strcmp(ev, "agent.failed") || !strcmp(ev, "agent.interrupted")) {
+            AgentStatus prev = t->status;
+            t->status = tui_status_from_str(j_as_str(j_obj_get(pl, "status"), ""));
+            if (prev != AG_WORKING && t->status == AG_WORKING)
+                t->turn_started = now_ms();          /* elapsed timer for the status row */
+            if (t->status != AG_WORKING && t->status != AG_WAITING)
+                t->turn_started = 0;                 /* spinner must stop with the work */
+            if (t->task[0] == 0) {
+                /* first message becomes the tile task text */
+            }
+            changed = 1;
+        } else if (!strcmp(ev, "session.status")) {
+            snprintf(t->state, sizeof t->state, "%s",
+                     j_as_str(j_obj_get(pl, "state"), t->state));
+            changed = 1;
+        } else if (!strcmp(ev, "agent.approval_required")) {
+            free(t->appr_title); free(t->appr_target); free(t->appr_reason);
+            t->appr_title = xstrdup(j_as_str(j_obj_get(pl, "title"), ""));
+            t->appr_target = xstrdup(j_as_str(j_obj_get(pl, "target"), ""));
+            t->appr_reason = xstrdup(j_as_str(j_obj_get(pl, "reason"), ""));
+            t->appr_destructive = j_as_bool(j_obj_get(pl, "destructive"), 0);
+            t->appr_pending = 1;
+            t->status = AG_WAITING;
+            changed = 1;
+        } else if (!strcmp(ev, "context.updated")) {
+            t->changes_dirty = 1;
+            changed = 1;
+        } else if (!strcmp(ev, "session.shutdown")) {
+            t->responds = 0;
+            changed = 1;
+        }
+        free(ev);
+        j_free(pl);
+        if (rc < 0) { t->responds = 0; t->attached = 0; break; }
+    }
+    if (!t->cl || !ipc_client_is_connected(t->cl)) { t->responds = 0; t->attached = 0; }
+    return changed;
+}
+
+/* ---- control operations ---- */
+
+int tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued) {
+    if (!t->cl || !t->attached || !t->is_controller) return -1;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "text", j_str(text));
+    if (attachments && j_arr_len(attachments) > 0)
+        j_obj_set(pl, "attachments", attachments);   /* consumed */
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "agent.send_message", pl, 3000, &ok, &resp);
+    if (rc == 0 && ok) *queued = j_as_bool(j_obj_get(resp, "queued"), 0);
+    j_free(resp);
+    if (rc != 0 || !ok) return -1;
+    /* local mirror: user message + task capture */
+    conv_add_user(&t->conv, text, NULL, 0);
+    if (!t->task[0]) snprintf(t->task, sizeof t->task, "%s", text);
+    return 0;
+}
+
+int tui_interrupt(TuiSession *t) {
+    if (!t->cl || !t->attached) return -1;
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "agent.interrupt", j_obj(), 2000, &ok, &resp);
+    j_free(resp);
+    return (rc == 0 && ok) ? 0 : -1;
+}
+
+void tui_approve(TuiSession *t, int always) {
+    if (!t->cl || !t->attached) return;
+    tui_approve_ex(t, always, NULL);
+}
+
+void tui_approve_ex(TuiSession *t, int always, const char *comment) {
+    if (!t->cl || !t->attached) return;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "always", j_bool(always));
+    if (comment && *comment) j_obj_set(pl, "comment", j_str(comment));
+    int ok = 0;
+    JVal *resp = NULL;
+    if (ipc_client_request(t->cl, "agent.approve", pl, 2000, &ok, &resp) == 0) j_free(resp);
+    free(t->appr_title); free(t->appr_target); free(t->appr_reason);
+    t->appr_title = t->appr_target = t->appr_reason = NULL;
+    t->appr_pending = 0;
+}
+
+void tui_reject(TuiSession *t) {
+    tui_reject_ex(t, NULL);
+}
+
+void tui_reject_ex(TuiSession *t, const char *comment) {
+    if (!t->cl || !t->attached) return;
+    JVal *pl = j_obj();
+    if (comment && *comment) j_obj_set(pl, "comment", j_str(comment));
+    int ok = 0;
+    JVal *resp = NULL;
+    if (ipc_client_request(t->cl, "agent.reject", pl, 2000, &ok, &resp) == 0) j_free(resp);
+    free(t->appr_title); free(t->appr_target); free(t->appr_reason);
+    t->appr_title = t->appr_target = t->appr_reason = NULL;
+    t->appr_pending = 0;
+}
+
+int tui_refresh_changes(TuiSession *t, int diff_index) {
+    if (!t->cl || !t->attached) return -1;
+    JVal *pl = j_obj();
+    if (diff_index >= 0) j_obj_set(pl, "diff_index", j_num(diff_index));
+    int ok = 0;
+    JVal *resp = NULL;
+    if (ipc_client_request(t->cl, "agent.get_changes", pl, 3000, &ok, &resp) != 0 || !ok) {
+        j_free(resp);
+        return -1;
+    }
+    for (size_t i = 0; i < t->nch; i++) {
+        free(t->changes[i].path);
+        free(t->changes[i].before);
+        free(t->changes[i].after);
+        free(t->changes[i].diff_text);
+    }
+    t->nch = 0;
+    size_t n = j_arr_len(resp);
+    for (size_t i = 0; i < n; i++) {
+        JVal *c = j_arr_get(resp, i);
+        if (t->nch == t->chcap) {
+            t->chcap = t->chcap ? t->chcap * 2 : 8;
+            t->changes = xrealloc(t->changes, t->chcap * sizeof *t->changes);
+        }
+        Change *ch = &t->changes[t->nch++];
+        memset(ch, 0, sizeof *ch);
+        ch->path = xstrdup(j_as_str(j_obj_get(c, "path"), ""));
+        const char *st = j_as_str(j_obj_get(c, "status"), "M");
+        ch->status = st[0];
+        ch->add = (int)j_as_long(j_obj_get(c, "add"), 0);
+        ch->del = (int)j_as_long(j_obj_get(c, "del"), 0);
+        ch->accepted = j_as_bool(j_obj_get(c, "accepted"), 0);
+        ch->reverted = j_as_bool(j_obj_get(c, "reverted"), 0);
+        ch->stats_done = 1;
+        const char *diff = j_as_str(j_obj_get(c, "diff"), NULL);
+        ch->diff_text = diff ? xstrdup(diff) : NULL;
+    }
+    j_free(resp);
+    t->changes_dirty = 0;
+    return 0;
+}
+
+int tui_revert_change(TuiSession *t, int index) {
+    if (!t->cl || !t->attached || !t->is_controller) return -1;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "index", j_num(index));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "agent.revert_change", pl, 3000, &ok, &resp);
+    j_free(resp);
+    return (rc == 0 && ok) ? 0 : -1;
+}
+
+void tui_clear_history(TuiSession *t) {
+    if (!t->cl || !t->attached) return;
+    int ok = 0;
+    JVal *resp = NULL;
+    if (ipc_client_request(t->cl, "agent.clear_history", j_obj(), 2000, &ok, &resp) == 0)
+        j_free(resp);
+    conv_free_msgs(&t->conv);
+    t->mirror_msg_id = -1;
+    t->text_open = 0;
+}
+
+/* Ask the attached session to switch provider/model (must be idle). */
+int tui_set_model(TuiSession *t, const char *provider, const char *model,
+                  const char *base_url) {
+    if (!t->cl || !t->attached) return -1;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "provider", j_str(provider ? provider : ""));
+    j_obj_set(pl, "model", j_str(model ? model : ""));
+    if (base_url && base_url[0]) j_obj_set(pl, "base_url", j_str(base_url));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "session.set_model", pl, 1500, &ok, &resp);
+    j_free(resp);
+    return (rc == 0 && ok) ? 0 : -1;
+}
+
+/* Rename a session. Uses the attached client when there is one, otherwise a
+ * short-lived controller connection (the hub lists unattached sessions). */
+int tui_rename(TuiSession *t, const char *socket_path, const char *name) {
+    FdxIpcClient *c = t->cl;
+    int own = 0;
+    if (!c || !t->attached) {
+        c = ipc_client_new(socket_path, FDX_DEFAULT_MAX_MSG);
+        if (ipc_client_connect(c, 900) != 0) { ipc_client_free(c); return -1; }
+        char err[128];
+        JVal *hello = NULL;
+        if (ipc_client_hello(c, "fdx", "controller", &hello, err, sizeof err) != 0) {
+            ipc_client_free(c);
+            return -1;
+        }
+        j_free(hello);
+        own = 1;
+    }
+    JVal *pl = j_obj();
+    j_obj_set(pl, "name", j_str(name ? name : ""));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(c, "session.rename", pl, 1500, &ok, &resp);
+    j_free(resp);
+    if (own) ipc_client_free(c);
+    return (rc == 0 && ok) ? 0 : -1;
+}
+
+void tui_refresh_status(TuiSession *t, const char *socket_path) {
+    FdxIpcClient *c = ipc_client_new(socket_path, FDX_DEFAULT_MAX_MSG);
+    if (ipc_client_connect(c, 900) == 0) {
+        char err[128];
+        JVal *hello = NULL;
+        if (ipc_client_hello(c, "fdx", "observer", &hello, err, sizeof err) == 0) {
+            snprintf(t->state, sizeof t->state, "%s",
+                     j_as_str(j_obj_get(hello, "status"), t->state));
+            j_free(hello);
+        }
+        int ok = 0;
+        JVal *resp = NULL;
+        if (ipc_client_request(c, "session.status", j_obj(), 900, &ok, &resp) == 0 && ok) {
+            t->status = tui_status_from_str(j_as_str(j_obj_get(resp, "agent_status"), ""));
+            const char *op = j_as_str(j_obj_get(resp, "op"), "");
+            snprintf(t->op, sizeof t->op, "%s", op);
+            const char *task = j_as_str(j_obj_get(resp, "task"), "");
+            if (task[0] && !t->task[0]) snprintf(t->task, sizeof t->task, "%s", task);
+        }
+        j_free(resp);
+    } else {
+        t->responds = 0;
+    }
+    ipc_client_free(c);
+}
+
+/* ---- execution engine team panel (PRD 15.1) ---- */
+
+JVal *tui_team_fetch(TuiSession *t) {
+    if (!t->cl || !t->attached) return NULL;
+    int ok = 0;
+    JVal *resp = NULL;
+    if (ipc_client_request(t->cl, "agent.list", j_obj(), 3000, &ok, &resp) != 0 || !ok) {
+        j_free(resp);
+        return NULL;
+    }
+    return resp;
+}
+
+int tui_team_op(TuiSession *t, const char *method, const char *agent_name) {
+    if (!t->cl || !t->attached) return -1;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "agent", j_str(agent_name));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, method, pl, 3000, &ok, &resp);
+    j_free(resp);
+    return (rc == 0 && ok) ? 0 : -1;
+}

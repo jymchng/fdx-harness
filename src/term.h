@@ -1,0 +1,43 @@
+/* fdx - term.h: self-contained terminal backend (termios raw mode + ANSI
+ * double-buffered cell renderer + key/bracketed-paste parsing). */
+#ifndef FDX_TERM_H
+#define FDX_TERM_H
+
+#include <stdint.h>
+#include <stddef.h>
+
+typedef struct { uint32_t cp; uint8_t fg, attr, flags; } Cell; /* flags: 1=wide start, 2=wide cont */
+
+int  term_init(void);          /* 0 ok, -1 if not a tty */
+void term_restore(void);
+int  term_check_resize(void);  /* 1 if size changed */
+int  term_w(void);
+int  term_h(void);
+int  term_has_color(void);
+void term_set_color(int on);   /* runtime override (config theme) */
+int  term_eof(void);           /* stdin hit EOF */
+
+void put_cell(int x, int y, uint32_t cp, int fg, int attr);
+void put_text(int x, int y, const char *s, int fg, int attr, int max_w);
+void term_flip(void);          /* emit diff of back buffer vs front buffer */
+void term_clear_screen(void);  /* force full repaint next flip */
+Cell *term_back_buffer(void);  /* renderer clears this at frame start */
+size_t term_pending(void);     /* debug: pending input bytes */
+
+/* input */
+typedef struct { int code; uint32_t cp; } Key;
+enum {
+    K_NONE = 0, K_CHAR, K_ENTER, K_ALTENTER, K_CTRLJ, K_ESC, K_TAB, K_BTAB,
+    K_UP, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN,
+    K_BSP, K_DEL, K_PASTE, K_WHEELUP, K_WHEELDOWN,
+    K_ALT,                     /* Alt/Option + printable: cp holds the char */
+    K_CTRL = 100 /* K_CTRL + control byte, e.g. Ctrl+C arrives as byte 3 */
+};
+/* Ctrl+letter: the terminal sends byte (letter - 'a' + 1) */
+#define CTRL_KEY(c) (K_CTRL + ((c) - 'a' + 1))
+/* returns 1 when a key is available, 0 on timeout */
+int  term_read_key(Key *k, int timeout_ms);
+/* paste buffer of the last K_PASTE event (valid until the next key read) */
+const char *term_paste(size_t *len);
+
+#endif

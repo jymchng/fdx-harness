@@ -1,0 +1,27 @@
+COMPARISON: hub-60x20   (60x20)   responsive: Claude drops the logo art below 70 cols
+LEFT  = Claude Code v2.1.336  claude-code/captures/17-agents-sections-60x20.txt
+RIGHT = fdx                 fdx/captures/19-hub-60x20.txt
+
+CLAUDE CODE                                                  │ FDX
+─────────────────────────────────────────────────────────────┼─────────────────────────────────────────────────────────────
+                                                             │ ✻ fdx / Agents Hub                                 1 session
+Claude Code v2.1.336                                         │   Completed
+New sessions: Opus 5.5 · medium effort · ~/fdx               │   ❯ ✓ session-a4a5417d                                  DONE
+nothing running                                              │       audit the agents hub layout
+                                                             │ 
+  Needs input                                                │ 
+  Sessions that have a question or need your decision land   │ 
+  here                                                       │ 
+                                                             │ 
+  Working                                                    │ 
+  Sessions at work, even after you exit. New ones default to │ 
+                                                             │ 
+  A different way to work with Claude: hand off a bigger     │ 
+  task than you would chat through, and Claude organizes it  │ 
+  in the sections above so you know when it needs you.       │ 
+                                                             │ 
+──────────────────────────────────────────────────────────── │ 
+❯ describe a task for a new session                          │ 
+──────────────────────────────────────────────────────────── │ ↑↓ Nav   ↵ Attach   N New   Q Quit
+  ? for shortcuts                                            │ Ctrl+G Agents Hub ← 1 agent        ~/fdx · sessions over UDS
+                                                             │ 

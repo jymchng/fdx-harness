@@ -1,0 +1,39 @@
+COMPARISON: trust-vs-approval-100x32   (100x32)   Claude trust confirmation vs fdx permission card
+LEFT  = Claude Code v2.1.336  claude-code/captures/05-agents-view-100x32.txt
+RIGHT = fdx                 fdx/captures/20-approval-100x32.txt
+
+CLAUDE CODE                                                                                          │ FDX
+─────────────────────────────────────────────────────────────────────────────────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────
+user@instabox-cosmic-glacier-6220:~/fdx$ cd /data/home/fdx && claude agents                          │ ✻ fdx / Permission Required
+                                                                                                     │ 
+──────────────────────────────────────────────────────────────────────────────────────────────────── │  ╭─ Permission required ────────────────────────────────────────────────────────────────────────╮
+ Accessing workspace:                                                                                │    Create file
+                                                                                                     │    notes.txt
+ /data/home/fdx                                                                                      │    The agent wants to create the file notes.txt.
+                                                                                                     │ 
+ Quick safety check: Is this a project you created or one you trust? (Like your own code, a          │    ❯  1. Yes
+ well-known open source project, or work from your team). If not, take a moment to review what's in  │       2. Yes, and don't ask again (session)
+ this folder first.                                                                                  │       3. No, tell fdx what to do differently (esc)
+                                                                                                     │    Tab to add a comment
+ Claude Code'll be able to read, edit, and execute files here.                                       │  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                     │ 
+ Security guide                                                                                      │ 
+                                                                                                     │ 
+ ❯ No, exit                                                                                          │ 
+   Yes, I trust this folder                                                                          │ 
+                                                                                                     │ 
+ Enter to confirm · Esc to cancel                                                                    │ 
+                                                                                                     │ 
+                                                                                                     │ 
+                                                                                                     │ 
+                                                                                                     │ 
+                                                                                                     │ 
+                                                                                                     │ 
+                                                                                                     │ 
+                                                                                                     │ 
+                                                                                                     │ 
+                                                                                                     │ 
+                                                                                                     │ 
+                                                                                                     │ 1-3 Select   ↑↓ Navigate   Tab Comment   ENTER Confirm   Esc Deny
+                                                                                                     │ Ctrl+G Agents Hub
+                                                                                                     │ 

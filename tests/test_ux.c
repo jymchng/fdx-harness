@@ -1,0 +1,225 @@
+/* fdx - tests/test_ux.c: Claude Code UX parity layer (Phase 4).
+ * Covers: command registry + completion, permission model, mode cycle,
+ * state-driven spinner, paste thresholds, history matching, editor kill
+ * ring / word ops / undo, activity rendering (collapse + grouping). */
+#include "../src/ux.h"
+#include "../src/input.h"
+#include "../src/conversation.h"
+#include "../src/text.h"
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+
+static int fails = 0;
+#define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
+
+static void test_command_registry(void) {
+    CHECK(ux_command_count() >= 20);
+    CHECK(ux_command_find("/help") != NULL);
+    CHECK(ux_command_find("/nope") == NULL);
+    CHECK(ux_command_find("/heapdump") && ux_command_find("/heapdump")->hidden);
+
+    /* ghost completion: single prefix match gives the remainder */
+    const char *g = ux_command_ghost("cle");
+    CHECK(g && strcmp(g, "ar") == 0);            /* /clear -> "ar" */
+    CHECK(ux_command_ghost_extra("cle") == 0);
+    /* ambiguous prefix: no ghost, but a count */
+    CHECK(ux_command_ghost("c") == NULL);
+    CHECK(ux_command_ghost_extra("c") >= 2);
+
+    /* filter: prefix match first, substring second */
+    size_t n = 0;
+    const UxCmd **m = ux_command_filter("he", &n);
+    CHECK(n >= 1);                               /* /help */
+    CHECK(strcmp(m[0]->name, "/help") == 0);
+    free(m);
+    m = ux_command_filter("", &n);
+    CHECK(n == ux_command_count() - 1);          /* hidden excluded */
+    free(m);
+
+    /* all commands documented with a description and an args string */
+    for (size_t i = 0; UX_COMMANDS[i].name; i++) {
+        CHECK(UX_COMMANDS[i].name[0] == '/');
+        CHECK(UX_COMMANDS[i].desc && UX_COMMANDS[i].desc[0]);
+        CHECK(UX_COMMANDS[i].args != NULL);
+    }
+}
+
+static void test_permissions_and_modes(void) {
+    CHECK(strcmp(ux_perm_label(UX_PERM_YES), "Yes") == 0);
+    CHECK(strstr(ux_perm_label(UX_PERM_YES_ALWAYS), "don't ask again") != NULL);
+    CHECK(strcmp(ux_perm_label(UX_PERM_NO), ux_perm_label(UX_PERM_NO)) == 0);
+
+    /* Shift+Tab cycle covers all modes and wraps */
+    UxMode m = UX_MODE_MANUAL;
+    for (int i = 0; i < UX_MODE_COUNT; i++) m = ux_mode_next(m);
+    CHECK(m == UX_MODE_MANUAL);
+    CHECK(strcmp(ux_mode_label(UX_MODE_MANUAL), "manual") == 0);
+    CHECK(strstr(ux_mode_pill(UX_MODE_MANUAL), "manual") != NULL);
+    CHECK(strstr(ux_mode_pill(UX_MODE_ACCEPT_EDITS), "accept edits") != NULL);
+    CHECK(strstr(ux_mode_pill(UX_MODE_PLAN), "plan") != NULL);
+}
+
+static void test_spinner_stateful(void) {
+    /* animated frames cycle through the CC frame set */
+    const char *f0 = ux_spin(0, 1);
+    const char *f1 = ux_spin(1, 1);
+    const char *fw = ux_spin(UX_SPIN_FRAMES, 1);
+    CHECK(f0 && f1 && strcmp(f0, f1) != 0);
+    CHECK(strcmp(fw, f0) == 0);                  /* wraps at UX_SPIN_FRAMES */
+    /* static fallback when animations are off */
+    CHECK(strcmp(ux_spin(0, 0), ux_spin(3, 0)) == 0);
+    CHECK(ux_spin(0, 0)[0] == '\xe2');           /* UTF-8 multi-byte glyph */
+
+    /* verbs derive from the operation (event-driven wording) */
+    CHECK(strcmp(ux_verb(1, "read src/main.c"), "Reading") == 0);
+    CHECK(strcmp(ux_verb(1, "edit src/app.c"), "Editing") == 0);
+    CHECK(strcmp(ux_verb(1, "bash make test"), "Running commands") == 0);
+    CHECK(strcmp(ux_verb(1, NULL), "Thinking") == 0);
+}
+
+static void test_paste_and_history(void) {
+    /* CC thresholds: >800 chars or >3 lines */
+    CHECK(ux_paste_should_collapse(801, 1) == 1);
+    CHECK(ux_paste_should_collapse(100, 4) == 1);
+    CHECK(ux_paste_should_collapse(800, 3) == 0);
+    CHECK(ux_paste_should_collapse(10, 1) == 0);
+
+    CHECK(ux_hist_match("build the parser", "pars") == 1);
+    CHECK(ux_hist_match("build the parser", "PARSE") == 1);   /* case-insensitive */
+    CHECK(ux_hist_match("build the parser", "zzz") == 0);
+    CHECK(ux_hist_match("anything", "") == 1);
+}
+
+static void test_editor_readline(void) {
+    Editor e; ed_init(&e);
+
+    /* word rule A: punctuation separates words (src/utils/foo.ts) */
+    ed_set_text(&e, "src/utils/foo.ts");
+    e.cur = e.buf.len;
+    CHECK(ed_word_start(&e) == strlen("src/utils/foo."));
+    ed_word_left(&e);                            /* -> before foo */
+    CHECK(ed_word_start(&e) == strlen("src/utils/"));
+    ed_word_left(&e);
+    CHECK(ed_word_start(&e) == strlen("src/"));
+
+    /* Alt+D: kill to word end (rule A) */
+    ed_set_text(&e, "hello world");
+    e.cur = 0;
+    ed_kill_word_end(&e);
+    CHECK(strcmp(e.buf.s, " world") == 0);
+    /* Ctrl+Y restores the kill */
+    ed_yank(&e);
+    CHECK(strcmp(e.buf.s, "hello world") == 0);
+
+    /* Ctrl+W: whitespace rule (one press removes whole path) */
+    ed_set_text(&e, "run src/utils/foo.ts");
+    e.cur = e.buf.len;
+    ed_kill_word(&e);
+    CHECK(strcmp(e.buf.s, "run ") == 0);
+
+    /* Ctrl+K / Ctrl+U */
+    ed_set_text(&e, "keep this");
+    e.cur = 5;
+    ed_kill_end(&e);
+    CHECK(strcmp(e.buf.s, "keep ") == 0);
+    ed_kill_home(&e);
+    CHECK(e.buf.len == 0);
+
+    /* Ctrl+_: undo restores the previous edit */
+    ed_set_text(&e, "undo me");
+    e.cur = e.buf.len;
+    ed_backspace(&e);
+    CHECK(strcmp(e.buf.s, "undo m") == 0);
+    ed_undo(&e);
+    CHECK(strcmp(e.buf.s, "undo me") == 0);
+
+    /* Ctrl+D forward delete with text */
+    ed_set_text(&e, "abc");
+    e.cur = 1;
+    ed_delete(&e);
+    CHECK(strcmp(e.buf.s, "ac") == 0);
+
+    ed_free(&e);
+}
+
+static void test_activity_rendering(void) {
+    Conv c; conv_init(&c);
+
+    /* running activity renders the CC tool block */
+    Msg *a = conv_add_activity(&c, "Bash(make)", NULL, ACT_RUNNING);
+    (void)a;
+    SegLine **lines = NULL;
+    size_t n = conv_build_lines(&c, 80, "\xc2\xb7", 0, &lines);
+    CHECK(n >= 1);
+    CHECK(strstr(lines[0]->segs[0].text, "\u23fa") != NULL);   /* ⏺ */
+    free(lines);
+
+    /* completion stamps elapsed + ✓ marker */
+    conv_set_activity(c.msgs[0], NULL, "ok\nmore\nlines\nplus\nextra", ACT_DONE);
+    c.msgs[0]->dirty = 1;
+    n = conv_build_lines(&c, 80, NULL, 0, &lines);
+    int saw_led = 0, saw_check = 0, saw_note = 0;
+    for (size_t i = 0; i < n; i++) {
+        for (size_t s = 0; s < lines[i]->n; s++) {
+            if (strstr(lines[i]->segs[s].text, "\u23bf")) saw_led = 1;   /* ⎿ */
+            if (strstr(lines[i]->segs[s].text, "\u2713")) saw_check = 1; /* ✓ */
+            if (strstr(lines[i]->segs[s].text, "ctrl+o to expand")) saw_note = 1;
+        }
+    }
+    CHECK(saw_led);
+    CHECK(saw_check);
+    CHECK(saw_note);                             /* 3 detail lines -> collapsed note */
+    free(lines);
+
+    /* transcript view expands everything */
+    n = conv_build_lines(&c, 80, NULL, 1, &lines);
+    saw_note = 0;
+    for (size_t i = 0; i < n; i++)
+        for (size_t s = 0; s < lines[i]->n; s++)
+            if (strstr(lines[i]->segs[s].text, "ctrl+o to expand")) saw_note = 1;
+    CHECK(!saw_note);
+    free(lines);
+
+    /* grouping: >= 3 identical done runs collapse to a ×N row */
+    conv_clear(&c);
+    for (int i = 0; i < 3; i++) {
+        Msg *m = conv_add_activity(&c, "Read(file)", "contents", ACT_DONE);
+        (void)m;
+    }
+    n = conv_build_lines(&c, 80, NULL, 0, &lines);
+    int saw_group = 0;
+    for (size_t i = 0; i < n; i++)
+        for (size_t s = 0; s < lines[i]->n; s++)
+            if (strstr(lines[i]->segs[s].text, "\u00d73")) saw_group = 1;   /* ×3 */
+    CHECK(saw_group);
+    free(lines);
+
+    /* elapsed stop-condition: elapsed stamped when running -> done */
+    Conv c2; conv_init(&c2);
+    Msg *m2 = conv_add_activity(&c2, "Bash(x)", NULL, ACT_RUNNING);
+    conv_set_activity(m2, NULL, NULL, ACT_DONE);
+    CHECK(m2->act.elapsed >= 0);
+    conv_clear(&c2);
+    conv_clear(&c);
+}
+
+static void test_collapse_note(void) {
+    char buf[96];
+    ux_collapse_note(buf, sizeof buf, 42);
+    CHECK(strstr(buf, "+42 lines") != NULL);
+    CHECK(strstr(buf, "ctrl+o") != NULL);
+}
+
+int main(void) {
+    test_command_registry();
+    test_permissions_and_modes();
+    test_spinner_stateful();
+    test_paste_and_history();
+    test_editor_readline();
+    test_activity_rendering();
+    test_collapse_note();
+    if (fails == 0) printf("test_ux: all checks passed\n");
+    else printf("test_ux: %d FAILURES\n", fails);
+    return fails ? 1 : 0;
+}

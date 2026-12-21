@@ -1,0 +1,16 @@
+✻ fdx / Agents Hub            1 sessions
+› ✓ session-e56b1310               READY
+     hello
+
+
+
+
+
+
+
+
+
+
+
+↑↓ Navigate   ENTER Attach   N New   D D
+Ctrl+G Agents Hub

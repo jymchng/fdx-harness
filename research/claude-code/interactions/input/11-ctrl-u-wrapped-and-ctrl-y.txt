@@ -1,0 +1,102 @@
+=== type 250 w chars (wrapped) | keys sent: wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww | cursor 60,29 | pane 100x32 ===
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Brewed for 2s · done 8:30 AM
+
+❯ line1
+  line2
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Cogitated for 2s · done 8:30 AM
+
+❯ /model
+  ⎿  Kept model as Opus 5.5 (default)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+  wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+  wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== Ctrl+U | keys sent: C-u | cursor 98,29 | pane 100x32 ===
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Brewed for 2s · done 8:30 AM
+
+❯ line1
+  line2
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Cogitated for 2s · done 8:30 AM
+
+❯ /model
+  ⎿  Kept model as Opus 5.5 (default)
+                                                                      ctrl+y to paste deleted text
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+  wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== Ctrl+Y (paste deleted text) | keys sent: C-y | cursor 60,29 | pane 100x32 ===
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Brewed for 2s · done 8:30 AM
+
+❯ line1
+  line2
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Cogitated for 2s · done 8:30 AM
+
+❯ /model
+  ⎿  Kept model as Opus 5.5 (default)
+                                                                      ctrl+y to paste deleted text
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+  wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+  wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+

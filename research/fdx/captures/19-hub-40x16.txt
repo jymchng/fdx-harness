@@ -1,0 +1,16 @@
+✻ fdx                          1 session
+  ❯ ✓ session-a4a5417d              DONE
+
+
+
+
+
+
+
+
+
+
+
+
+↑↓   ↵   N   Q
+Ctrl+G Agents Hub ← 1 agent

@@ -1,0 +1,32 @@
+user@instabox-cosmic-glacier-6220:~/fdx$ ANTHROPIC_API_KEY=sk-ant-api03-testtesttest ANTHROPIC_BASE_
+URL=http://127.0.0.1:8977 claude --continue --bare
+
+Resume this session with:
+claude --bare --resume a366b17d-a94b-4865-a20d-5e137ad1ad70
+user@instabox-cosmic-glacier-6220:~/fdx$ ANTHROPIC_API_KEY=sk-ant-api03-testtesttest ANTHROPIC_BASE_
+URL=http://127.0.0.1:8977 claude --resume --bare
+user@instabox-cosmic-glacier-6220:~/fdx$ ANTHROPIC_API_KEY=sk-ant-api03-testtesttest ANTHROPIC_BASE_
+URL=http://127.0.0.1:8977 claude --bare
+user@instabox-cosmic-glacier-6220:~/fdx$ claude agents --json | tee /data/home/fdx/research/claude-c
+ode/interactions/lifecycle/25-agents-json.txt
+[
+  {
+    "pid": 108774,
+    "cwd": "/data/home/fdx",
+    "kind": "interactive",
+    "startedAt": 1797841685788,
+    "sessionId": "5ed2127b-704a-4f22-9294-bbca82c61ff7",
+    "name": "fdx-4f",
+    "status": "idle"
+  },
+  {
+    "pid": 109321,
+    "cwd": "/data/home/fdx",
+    "kind": "interactive",
+    "startedAt": 1797841747552,
+    "sessionId": "ec86516b-a8c5-4014-acf6-241c50276003",
+    "name": "fdx-13",
+    "status": "idle"
+  }
+]
+user@instabox-cosmic-glacier-6220:~/fdx$

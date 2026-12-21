@@ -1,0 +1,34 @@
+Claude Code doctor
+
+Running: npm-global (2.1.336)
+Commit: ad4c1fe6f953
+Platform: linux-x64
+Path: /opt/npm/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe
+Config install method: unknown
+Search: OK (bundled)
+Auto-updates: disabled (set by env: DISABLE_AUTOUPDATER)
+Auto-update channel: latest
+Last update attempt: none recorded
+Managed settings (remote): not fetched — no usable credentials for the settings fetch
+Organization policy: not fetched: no API key or claude.ai sign-in for the policy lookup (apiKeyHelper keys are not used for it)
+
+API connectivity
+- API (api.anthropic.com): answered HTTP 200 in 107 ms
+- Sign-in (platform.claude.com): answered HTTP 200 in 133 ms
+- ANTHROPIC_BASE_URL: not set · NODE_EXTRA_CA_CERTS: set · CLAUDE_CODE_CLIENT_CERT: not set
+
+Invalid settings
+- /data/home/.claude.json › mcpServers.computer-use: "computer-use" is a reserved MCP server name and was not loaded
+  Suggested fix: Rename this server in your MCP config — "computer-use" is reserved for internal use
+
+Remote Control
+Remote Control requires a claude.ai subscription. Run claude auth login to sign in with your claude.ai account.
+- Not signed in to claude.ai
+- claude.ai subscription auth not active
+- Sign-in is missing the user:profile scope
+- Organization not found
+- Remote Control availability could not be verified (no server response this session)
+
+No installation issues found.
+
+For a full setup checkup that can also fix issues, run /doctor in a Claude Code session on this machine.

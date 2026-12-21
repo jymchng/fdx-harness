@@ -1,0 +1,39 @@
+COMPARISON: slash-100x32   (100x32)   slash menu: marker, name column, description column
+LEFT  = Claude Code v2.1.336  claude-code/captures/09-agents-slash-100x32.txt
+RIGHT = fdx                 fdx/captures/13-slash-fixed-100x32.txt
+
+CLAUDE CODE                                                                                          │ FDX
+─────────────────────────────────────────────────────────────────────────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                     │ ✻ fdx · session-e65495ba ✓                                                                     ~/fdx
+ ▐▛███▛█   Claude Code v2.1.336                                                                      │ > hello from the layout audit
+▝▜██████▀  New sessions: Opus 5.5 · medium effort · ~/fdx                                            │ ⏺ Hi — I'm an fdx agent working in this project.
+ ▝▝   ▝▝   nothing running                                                                           │ 
+                                                                                                     │ 
+                                                                                                     │ ⏺ On the simulated backend you can ask me to:
+                                                                                                     │ 
+                                                                                                     │ 
+                                                                                                     │ ⏺ - list the files — inspect the project structure
+                                                                                                     │   - read @path/file.c — read and outline a file
+                                                                                                     │   - search term — find text across the project
+  ❯ /add-dir                         command · Add a working directory                               │   ❯ /help                            command · Show help and available commands
+    /autocompact                     command · Set how full the context gets before auto-summariz…   │     /clear                           command · Clear conversation and start fresh
+    /background                      command · Send this session to the background and free the t…   │     /compact [focus]                 command · Clear history and keep a summary line
+    /branch                          command · Create a branch of the current conversation at thi…   │     /context                         command · Show context usage breakdown
+    /btw                             command · Ask a side question without interrupting Claude       │     /model [name]                    command · Show or switch the AI model
+    /bug                             command · Report a bug or share your session                    │     /config [key=val]                command · Show or change settings
+    /cd                              command · Move this session to a new working directory          │     /status                          command · Show session and runtime status
+    /clear                           command · Start a new session with empty context; loops carr…   │     /theme [name]                    command · Change the color theme
+    /color                           command · Set the prompt bar color for this session             │     /permissions                     command · Show permission rules and mode
+    /compact                         command · Free up context by summarizing the conversation so…   │     /agents                          command · Open the Agents Hub
+    /config                          command · Open settings                                         │     /tasks                           command · Show the agent task board
+    /context                         command · Show what fills the context                           │     /files                           command · List project files
+    /copy                            command · Copy the last response to clipboard (/copy 2 for t…   │     /diff                            command · Review working-tree changes
+    /design-login                    command · Authorize design-system access for /design-sync wi…   │     /undo                            command · Undo the last file change
+    /diff                            command · View uncommitted changes and per-turn diffs           │     /memory                          command · Show session notes (# entries)
+    ↓ 50 more                                                                                        │     /rename <name>                   command · Rename this session
+                                                                                                     │     ↓ 5 more
+──────────────────────────────────────────────────────────────────────────────────────────────────── │ ────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /                                                                                                  │ > /
+──────────────────────────────────────────────────────────────────────────────────────────────────── │ ────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                     │ ↑↓ Select   Tab/Enter Accept   Esc Close
+                                                                                                     │ 

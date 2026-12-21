@@ -1,0 +1,82 @@
+# fdx UX — Keyboard Shortcuts
+
+Primary source: official interactive-mode reference (fetched live this
+session) `[DOCS]`; `claude --help` cross-check `[OBSERVED]`. fdx column
+verified against `src/app.c` / `src/input.c` / `src/term.c` and covered by
+`test_ux` + PTY smoke + visual screens `[FDX]`.
+
+Class legend: **Exact** = same behavior · **Equivalent** = same function,
+minor difference · **Adapted** = fdx-architecture variant ·
+**Unsupported** = not implemented (documented, roadmap-tracked) · **N/A**.
+
+## General controls
+
+| Key | Claude Code `[DOCS]` | fdx `[FDX]` | Class |
+| --- | --- | --- | --- |
+| Ctrl+C | interrupt running op; idle: 1st clears input, 2nd exits | same 3-stage (interrupt → clear → exit w/ hint) | Exact |
+| Ctrl+D | exit; 1st press shows confirm hint, 2nd within 800 ms exits; with text: forward-delete char | same | Exact |
+| Ctrl+L | force full redraw | same (`term_clear_screen`) | Exact |
+| Ctrl+O | toggle transcript viewer (tool detail; expands collapsed; timestamps + model per message) | same overlay (scroll, `?`, `{`/`}`, q/Esc/Ctrl+C exit) | Exact |
+| Ctrl+R | reverse search history (inline; dialog in fullscreen; Ctrl+S cycles scope) | same inline semantics | Equivalent |
+| Ctrl+V / Alt+V | paste clipboard image → `[Image #N]` chip | chip + provider notice | Adapted |
+| Ctrl+B | background running tasks (tmux users press twice) | backgrounds current tool run via session IPC | Equivalent |
+| Ctrl+T | toggle task checklist in status area | toggles fdx task-board strip | Equivalent |
+| Ctrl+S | stash/restore prompt (incl. mode + pastes) | stash text | Equivalent |
+| Ctrl+Z | suspend process (Unix) | same | Exact |
+| Ctrl+G / Ctrl+X Ctrl+E | open prompt in `$EDITOR` | Ctrl+G = Agents Hub (fdx multi-session core, kept); Ctrl+X Ctrl+E unsupported | Adapted `[DEVIATION]` |
+| Left/Right in dialogs | cycle dialog tabs | permission dialog tabs | Equivalent |
+| Tab | accept autocomplete; on permission prompt opens comment field | same | Exact |
+| Up/Down (Ctrl+P/N) | cursor in wrapped/multiline first, then history; Up takes back queued messages | same (multi-row aware; queued recall) | Exact |
+| Esc | interrupt mid-turn (work kept); close dialogs; on permission prompt = No; deselect footer items | same | Exact |
+| Esc Esc | clear draft (saved to history, Up recalls); empty input → rewind menu | same (rewind menu P2) | Equivalent |
+| Ctrl+Enter / Ctrl+X Ctrl+S | send queued messages now | Ctrl+X Ctrl+S in all terminals | Equivalent |
+| Shift+Tab | cycle permission modes default→acceptEdits→plan→bypass(→auto); on file prompts closes comment / session-allow; approves plan | cycles fdx modes manual→accept-edits→plan→bypass (fdx labels; destructive ops always prompt) | Adapted |
+| Alt+P / Option+P | switch model without clearing prompt | model picker overlay | Equivalent |
+| Alt+T / Option+T | toggle extended thinking | toggle provider reasoning when supported, else status notice | Adapted |
+| Alt+O / Option+O | toggle fast mode | unsupported (provider-specific) | Unsupported |
+| `?` on empty input | toggle shortcut help panel | same | Exact |
+| `!` / `/` / `@` / `#` / `:` | mode prefixes | same (see input spec; `:` emoji shortcodes P3) | Exact/Pending |
+
+## Text editing `[DOCS]` → `[FDX]`
+
+Ctrl+A/E (logical-line) Exact · Ctrl+K/U/W kill ring Exact · Ctrl+Y yank
+Exact · Alt+Y cycle kill history Equivalent · Alt+B/F/D word ops Exact ·
+Ctrl+_ undo Exact · word-boundary rules (punctuation vs whitespace split)
+Exact (unit-tested).
+
+## Multiline `[DOCS]` → `[FDX]`
+
+`\`+Enter Exact · Ctrl+J Exact · Alt+Enter Exact (ESC-prefixed parse) ·
+Shift+Enter terminal-dependent Exact (same constraint) · paste mode Exact.
+
+## Transcript viewer keys `[DOCS]` → `[FDX]`
+
+`?` help Equivalent · `{`/`}` jump prev/next user prompt Exact · Ctrl+E
+show-all Equivalent (fdx expands all detail in overlay) · `[` dump to
+native scrollback Unsupported (P3 — fdx owns the screen) · `v` open in
+$EDITOR Unsupported (P3) · `q`/Ctrl+C/Esc exit Exact.
+
+## fdx-specific keys (kept intentionally; nothing CC-defined is shadowed
+except Ctrl+G, documented above) `[DEVIATION]`
+
+`Ctrl+G` Agents Hub (multi-session core) · `N`/`D`/`Q` in the hub ·
+`P`/`R`/`S`/`F` in the team panel · `A`/`R` in change review · digits
+`1-3` in permission prompts (reference also numbers options `[DOCS]`).
+
+## Context sensitivity (mission §13) `[FDX]`
+
+The same key changes meaning by context — implemented and tested:
+`Esc` (interrupt vs close dialog vs decline permission vs clear draft vs
+deselect), `Tab` (autocomplete vs comment field vs pill close),
+`Up/Down` (cursor vs history vs popup selection vs queued recall),
+`Enter` (submit vs accept selection vs confirm permission vs run
+reverse-search match), `?` (insert char vs help overlay), digits (insert
+vs select permission option).
+
+## Known deviations `[DEVIATION]`
+
+1. `Ctrl+G` — fdx repurposes for the Agents Hub (CC: external editor).
+   The external-editor flow is P3 via `Ctrl+X Ctrl+E` only.
+2. Fast mode / effort flags (`Alt+O`, `/effort`) — provider-specific, N/A
+   to fdx's provider-independent runtime.
+3. Vim editing mode — P2/P3 backlog (documented in roadmap).

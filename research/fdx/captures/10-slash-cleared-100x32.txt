@@ -1,0 +1,32 @@
+✻ fdx · session-e65495ba ✓                                                                     ~/fdx
+> hello from the layout audit
+⏺ Hi — I'm an fdx agent working in this project.
+
+
+⏺ On the simulated backend you can ask me to:
+
+
+⏺ - list the files — inspect the project structure
+  - read @path/file.c — read and outline a file
+  - search term — find text across the project
+  ❯ /helpe notes.txt — create a file command · Show help and available commands
+    /clearcomment to @src/main.c — edcommand · Clear conversation and start fresh
+    /compact [focus]te a command (witcommand · Clear history and keep a summary line
+    /contextus / git diff / git log  command · Show context usage breakdown
+    /model [name]                    command · Show or switch the AI model
+    /config [key=val]                command · Show or change settings
+    /statuselse becomes a plan you cacommand · Show session and runtime status.
+    /theme [name] '/cd' — try /help. command · Change the color theme
+    /permissions                     command · Show permission rules and mode
+    /agents                          command · Open the Agents Hub
+    /tasks                           command · Show the agent task board
+    /files                           command · List project files
+    /diff                            command · Review working-tree changes
+    /undo                            command · Undo the last file change
+    /memory                          command · Show session notes (# entries)
+    /rename <name>                   command · Rename this session
+    ↓ 5 more
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> /
+────────────────────────────────────────────────────────────────────────────────────────────────────
+↑↓ Select   Tab/Enter Accept   Esc Close

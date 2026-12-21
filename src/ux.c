@@ -1,0 +1,237 @@
+/* fdx - ux.c: Claude Code-compatible UX primitives. See ux.h. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "ux.h"
+#include "text.h"
+#include "term.h"
+#include "agent/agent.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <strings.h>
+
+/* ---------- slash command registry ---------- */
+/* fdx command set: Claude Code names + fdx-native extensions. Descriptions
+ * follow the researched CC semantics adapted to fdx (provider-independent,
+ * multi-session). Order = menu order. */
+const UxCmd UX_COMMANDS[] = {
+    { "/help",        "",          "Show help and available commands", 0 },
+    { "/clear",       "",          "Clear conversation and start fresh", 0 },
+    { "/compact",     "[focus]",   "Clear history and keep a summary line", 0 },
+    { "/context",     "",          "Show context usage breakdown", 0 },
+    { "/model",       "[name]",    "Show or switch the AI model", 0 },
+    { "/config",      "[key=val]", "Show or change settings", 0 },
+    { "/status",      "",          "Show session and runtime status", 0 },
+    { "/theme",       "[name]",    "Change the color theme", 0 },
+    { "/permissions", "",          "Show permission rules and mode", 0 },
+    { "/agents",      "",          "Open the Agents Hub", 0 },
+    { "/tasks",       "",          "Show the agent task board", 0 },
+    { "/files",       "",          "List project files", 0 },
+    { "/diff",        "",          "Review working-tree changes", 0 },
+    { "/undo",        "",          "Undo the last file change", 0 },
+    { "/memory",      "",          "Show session notes (# entries)", 0 },
+    { "/rename",      "<name>",    "Rename this session", 0 },
+    { "/resume",      "",          "Open the session picker", 0 },
+    { "/export",      "[file]",    "Export the conversation to a file", 0 },
+    { "/doctor",      "",          "Check runtime and configuration health", 0 },
+    { "/new",         "",          "Create a new session", 0 },
+    { "/exit",        "",          "Exit fdx (sessions keep running)", 0 },
+    { "/heapdump",    "",          "internal", 1 },   /* hidden, CC parity */
+    { NULL, NULL, NULL, 0 }
+};
+
+size_t ux_command_count(void) {
+    size_t n = 0;
+    while (UX_COMMANDS[n].name) n++;
+    return n;
+}
+
+const UxCmd *ux_command_find(const char *name) {
+    if (!name) return NULL;
+    for (size_t i = 0; UX_COMMANDS[i].name; i++)
+        if (strcmp(UX_COMMANDS[i].name, name) == 0) return &UX_COMMANDS[i];
+    return NULL;
+}
+
+const UxCmd **ux_command_filter(const char *token, size_t *n) {
+    *n = 0;
+    size_t tlen = token ? strlen(token) : 0;
+    const UxCmd **out = xmalloc((ux_command_count() + 1) * sizeof *out);
+    /* pass 1: prefix matches (menu keeps registry order) */
+    for (size_t i = 0; UX_COMMANDS[i].name; i++) {
+        if (!UX_COMMANDS[i].hidden &&
+            strncasecmp(UX_COMMANDS[i].name + 1, token, tlen) == 0)
+            out[(*n)++] = &UX_COMMANDS[i];
+    }
+    if (*n) return out;
+    /* pass 2: substring match anywhere (CC: fuzzy menu matching) */
+    for (size_t i = 0; UX_COMMANDS[i].name; i++) {
+        if (UX_COMMANDS[i].hidden) continue;
+        if (token[0] && strcasestr(UX_COMMANDS[i].name + 1, token))
+            out[(*n)++] = &UX_COMMANDS[i];
+    }
+    return out;
+}
+
+static size_t count_prefix_matches(const char *token) {
+    size_t tlen = strlen(token), n = 0;
+    for (size_t i = 0; UX_COMMANDS[i].name; i++)
+        if (!UX_COMMANDS[i].hidden &&
+            strncasecmp(UX_COMMANDS[i].name + 1, token, tlen) == 0) n++;
+    return n;
+}
+
+const char *ux_command_ghost(const char *token) {
+    if (!token || !*token) return NULL;
+    if (count_prefix_matches(token) != 1) return NULL;  /* ambiguous: no ghost */
+    size_t tlen = strlen(token);
+    for (size_t i = 0; UX_COMMANDS[i].name; i++) {
+        if (UX_COMMANDS[i].hidden) continue;
+        if (strncasecmp(UX_COMMANDS[i].name + 1, token, tlen) == 0)
+            return UX_COMMANDS[i].name + 1 + tlen;
+    }
+    return NULL;
+}
+
+int ux_command_ghost_extra(const char *token) {
+    size_t n = count_prefix_matches(token);
+    return n > 0 ? (int)n - 1 : 0;
+}
+
+/* ---------- permission prompt model ---------- */
+
+const char *ux_perm_label(UxPermOption o) {
+    switch (o) {
+        case UX_PERM_YES:        return "Yes";
+        case UX_PERM_YES_ALWAYS: return "Yes, and don't ask again (session)";
+        case UX_PERM_NO:         return "No, tell fdx what to do differently (esc)";
+        default:                 return "?";
+    }
+}
+
+/* ---------- permission modes ---------- */
+
+const char *ux_mode_label(UxMode m) {
+    switch (m) {
+        case UX_MODE_MANUAL:      return "manual";
+        case UX_MODE_ACCEPT_EDITS:return "accept edits";
+        case UX_MODE_PLAN:        return "plan";
+        case UX_MODE_BYPASS:      return "bypass permissions";
+        default:                  return "?";
+    }
+}
+
+const char *ux_mode_pill(UxMode m) {
+    switch (m) {
+        case UX_MODE_MANUAL:      return "⏸ manual mode on";
+        case UX_MODE_ACCEPT_EDITS:return "⏵⏵ accept edits on";
+        case UX_MODE_PLAN:        return "⏸ plan mode on";
+        case UX_MODE_BYPASS:      return "⏵⏵⏵ bypass permissions on";
+        default:                  return NULL;
+    }
+}
+
+UxMode ux_mode_next(UxMode m) {
+    int n = (int)m + 1;
+    if (n >= UX_MODE_COUNT) n = 0;
+    return (UxMode)n;
+}
+
+/* ---------- spinner & verbs ---------- */
+
+/* measured in Claude Code v2.1.336: ping-pong through 6 phases */
+static const char *SPIN[] = { "·", "✢", "*", "✶", "✻", "✽", "✻", "✶", "*", "✢" };
+
+const char *ux_spin(int frame, int animated) {
+    if (!animated) return "✻";
+    return SPIN[((frame % UX_SPIN_FRAMES) + UX_SPIN_FRAMES) % UX_SPIN_FRAMES];
+}
+
+const char *ux_verb(int agent_status, const char *op) {
+    if (op && *op) {
+        /* derive the verb from the running operation string (event-driven:
+         * the wording always follows the actual tool state) */
+        if (strcasestr(op, "read") || strcasestr(op, "inspect") ||
+            strcasestr(op, "search") || strcasestr(op, "grep") ||
+            strcasestr(op, "list")) return "Reading";
+        if (strcasestr(op, "edit") || strcasestr(op, "write") ||
+            strcasestr(op, "patch")) return "Editing";
+        if (strcasestr(op, "bash") || strcasestr(op, "run") ||
+            strcasestr(op, "build") || strcasestr(op, "test") ||
+            strcasestr(op, "command")) return "Running commands";
+        return "Working";
+    }
+    (void)agent_status;
+    return "Thinking";
+}
+
+/* ---------- display helpers ---------- */
+
+void ux_collapse_note(char *buf, size_t n, size_t extra_lines) {
+    snprintf(buf, n, "… +%zu lines (ctrl+o to expand)", extra_lines);
+}
+
+int ux_paste_should_collapse(size_t len, size_t lines) {
+    return len > UX_PASTE_MAX_CHARS || lines > UX_PASTE_MAX_LINES;
+}
+
+int ux_hist_match(const char *entry, const char *query) {
+    if (!entry) return 0;
+    if (!query || !*query) return 1;
+    return strcasestr(entry, query) != NULL;
+}
+
+/* ---------- themes ---------- */
+/* ANSI-16 palette presets; dark/light variants accent-differentiate, the
+ * ansi presets pin the accent to the terminal default (max compatibility). */
+typedef struct { int slot[UXC_SLOT_COUNT]; } Theme;
+
+static const Theme THEMES[] = {
+    { /* dark: CC-like accents */
+      .slot = { FG_DEFAULT, FG_GRAY, FG_CYAN, FG_GREEN, FG_RED, FG_YELLOW,
+                FG_YELLOW, FG_BLUE, FG_CYAN } },
+    { /* light: blue accent reads better on light backgrounds */
+      .slot = { FG_DEFAULT, FG_GRAY, FG_BLUE, FG_GREEN, FG_RED, FG_YELLOW,
+                FG_YELLOW, FG_BLUE, FG_BLUE } },
+    { /* dark-daltonized: green->yellow accents for deuteranopia */
+      .slot = { FG_DEFAULT, FG_GRAY, FG_CYAN, FG_YELLOW, FG_RED, FG_YELLOW,
+                FG_YELLOW, FG_CYAN, FG_CYAN } },
+    { /* light-daltonized */
+      .slot = { FG_DEFAULT, FG_GRAY, FG_BLUE, FG_YELLOW, FG_RED, FG_YELLOW,
+                FG_YELLOW, FG_BLUE, FG_BLUE } },
+    { /* dark-ansi: pure 16-color, accent = default fg */
+      .slot = { FG_DEFAULT, FG_GRAY, FG_DEFAULT, FG_GREEN, FG_RED, FG_YELLOW,
+                FG_YELLOW, FG_DEFAULT, FG_DEFAULT } },
+    { /* light-ansi */
+      .slot = { FG_DEFAULT, FG_GRAY, FG_DEFAULT, FG_GREEN, FG_RED, FG_YELLOW,
+                FG_YELLOW, FG_DEFAULT, FG_DEFAULT } },
+};
+
+static const char *THEME_NAMES[] = {
+    "dark", "light", "dark-daltonized", "light-daltonized",
+    "dark-ansi", "light-ansi"
+};
+
+static size_t g_theme = 0;
+
+size_t ux_theme_count(void) {
+    return sizeof THEMES / sizeof THEMES[0];
+}
+
+const char *ux_theme_name(size_t idx) {
+    if (idx >= ux_theme_count()) return "?";
+    return THEME_NAMES[idx];
+}
+
+void ux_theme_set(size_t idx) {
+    if (idx < ux_theme_count()) g_theme = idx;
+}
+
+size_t ux_theme_get(void) { return g_theme; }
+
+int ux_color(UxColorSlot slot) {
+    if (slot >= UXC_SLOT_COUNT) return FG_DEFAULT;
+    return THEMES[g_theme].slot[slot];
+}

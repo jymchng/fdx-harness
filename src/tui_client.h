@@ -1,0 +1,85 @@
+/* fdx - tui_client.h: TUI-side client for session processes (PRD section 14).
+ *
+ * The TUI is a disposable pure-IPC client: it owns NO agent state. For each
+ * session it keeps a lightweight local mirror (conversation copy, status,
+ * pending approval, change list) that is updated from IPC events and rebuilt
+ * from snapshots on attach/reconnect (Rules 2, 5, 8, 10). */
+#ifndef FDX_TUI_CLIENT_H
+#define FDX_TUI_CLIENT_H
+
+#include "conversation.h"
+#include "input.h"
+#include "agent/agent.h"        /* AgentStatus + Change for the mirror */
+#include "ipc/ipc.h"
+#include "runtime/runtime.h"    /* FDX_SESSION_ID_LEN */
+
+typedef struct TuiSession {
+    char id[FDX_SESSION_ID_LEN + 1];
+    char project[1024];
+    char task[512];
+    char state[24];            /* session state string from IPC */
+    AgentStatus status;        /* mapped agent status */
+    char op[256];
+    pid_t pid;
+    int responds;
+
+    /* IPC connection (only while attached) */
+    FdxIpcClient *cl;
+    int attached;
+    int is_controller;
+    long last_seq;
+
+    /* local mirror of the server conversation */
+    Conv conv;
+    Editor ed;
+    int mirror_msg_id;         /* currently streamed agent message id */
+    int text_open;
+
+    /* pending approval payload (agent.approval_required) */
+    char *appr_title, *appr_target, *appr_reason;
+    int appr_destructive;
+    int appr_pending;
+    int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
+
+    /* change list mirror (agent.get_changes) */
+    Change *changes; size_t nch, chcap;
+    int changes_dirty;
+} TuiSession;
+
+/* allocate an unattached record (metadata only) */
+TuiSession *tui_new(const char *id, const char *project, const char *task, pid_t pid);
+void tui_free(TuiSession *t);
+
+/* attach: connect + controller hello + history snapshot + subscribe.
+ * Falls back to observer when the controller lease is taken. 0 = ok. */
+int  tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn);
+/* detach: release lease, disconnect. The session keeps running. */
+void tui_detach(TuiSession *t);
+
+/* pump inbound events into the mirror; returns 1 when anything changed */
+int  tui_pump(TuiSession *t, int timeout_ms);
+
+/* control operations (controller) */
+int  tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued);
+int  tui_interrupt(TuiSession *t);
+void tui_approve(TuiSession *t, int always);
+void tui_approve_ex(TuiSession *t, int always, const char *comment);  /* Tab comment */
+void tui_reject_ex(TuiSession *t, const char *comment);               /* decline w/ comment */
+void tui_reject(TuiSession *t);
+/* fetch the change list (and optionally the diff for one file) */
+int  tui_refresh_changes(TuiSession *t, int diff_index);
+int  tui_revert_change(TuiSession *t, int index);
+void tui_clear_history(TuiSession *t);
+/* one-shot live status refresh for hub tiles */
+int  tui_rename(TuiSession *t, const char *socket_path, const char *name);
+int  tui_set_model(TuiSession *t, const char *provider, const char *model,
+                   const char *base_url);
+void tui_refresh_status(TuiSession *t, const char *socket_path);
+/* execution engine team panel (PRD 15.1): agent.list + agent ops */
+JVal *tui_team_fetch(TuiSession *t);              /* owned JVal array or NULL */
+int  tui_team_op(TuiSession *t, const char *method, const char *agent_name);
+
+AgentStatus tui_status_from_str(const char *s);
+const char *tui_session_socket(TuiSession *t, char *out, size_t n); /* via runtime dir */
+
+#endif

@@ -1,0 +1,24 @@
+  ⎿ Reading README.md
+● README.md — 8 lines, 0.1 KB.
+
+  Outline of what I see:
+
+
+● - (no obvious top-level definitions found)
+
+● Tell me what to do with it — e.g. 'search usage of it' or 'add a comment to
+  README.md'.
+> create notes.txt
+● I'll create notes.txt with a starter template. This will ask for your approval
+  first.
+
+
+⏺ Created notes.txt  ✓
+  ⎿ Creating file
+  ❯ README.md                        file
+    notes.txt                        file
+    src/main.c                       file
+────────────────────────────────────────────────────────────────────────────────
+> @
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc ...

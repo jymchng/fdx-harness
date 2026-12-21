@@ -1,0 +1,340 @@
+=== type "alpha beta gamma" | keys sent: alpha beta gamma | cursor 22,29 | pane 100x32 ===
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/fdx
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ keepalpha beta gamma
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== Ctrl+W (word delete) | keys sent: C-w | cursor 17,29 | pane 100x32 ===
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/fdx
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ keepalpha beta
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== Ctrl+U with text | keys sent: C-u | cursor 2,29 | pane 100x32 ===
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/fdx
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                      ctrl+y to paste deleted text
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Try "fix lint errors"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== type "kill me now" | keys sent: kill me now | cursor 13,29 | pane 100x32 ===
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/fdx
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                      ctrl+y to paste deleted text
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ kill me now
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== Home | keys sent: Home | cursor 2,29 | pane 100x32 ===
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/fdx
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                      ctrl+y to paste deleted text
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ kill me now
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== Ctrl+K (kill to end) | keys sent: C-k | cursor 2,29 | pane 100x32 ===
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/fdx
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                      ctrl+y to paste deleted text
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Try "fix lint errors"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== Escape (clear hint) | keys sent: Escape | cursor 2,29 | pane 100x32 ===
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/fdx
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                      ctrl+y to paste deleted text
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Try "fix lint errors"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== Escape again (clear input) | keys sent: Escape | cursor 2,29 | pane 100x32 ===
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/fdx
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                      ctrl+y to paste deleted text
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Try "fix lint errors"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== type history probe | keys sent: history probe | cursor 15,29 | pane 100x32 ===
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/fdx
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                      ctrl+y to paste deleted text
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ history probe
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== Enter (submit) | keys sent: Enter | cursor 2,29 | pane 100x32 ===
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/fdx
+
+
+❯ history probe
+
+●
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✻ Actioning… (0s · ↓ 2 tokens)
+                                                                      ctrl+y to paste deleted text
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt
+

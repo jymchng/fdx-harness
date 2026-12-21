@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  New sessions: Opus 5.5 · medium effort · ~/fdx
+ ▝▝   ▝▝   1 completed
+
+  Your session moved to the background · enter opens it · esc returns to it · ctrl+c twice exits
+
+  Completed
+  ∙ [Request interrupted by…  No LLM gateway: session stopped. Run `claude daemon stop --any -…   0s
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /zzz
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode · enter to create · esc×2 to clear · ctrl+f to find

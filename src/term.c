@@ -1,0 +1,355 @@
+/* fdx - term.c: terminal backend. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "term.h"
+#include "text.h"
+#include "util.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <errno.h>
+#include <poll.h>
+#include <termios.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+
+#define ALT_ENTER_SEQ "\033\r"
+
+static struct termios ORIG;
+static int raw_on = 0, inited = 0, eof_flag = 0, have_color = 1;
+static Cell *front = NULL, *back = NULL;
+static int W = 80, H = 24;
+static Sb OUT;
+
+/* ---- input state ---- */
+static Sb PEND;
+static Sb PASTE;
+static int pasting = 0;
+
+static int g_fg = -1, g_attr = -1;
+static int last_x = -1, last_y = -1;
+
+int term_w(void) { return W; }
+int term_h(void) { return H; }
+int term_has_color(void) { return have_color; }
+void term_set_color(int on) { have_color = on; }
+int term_eof(void) { return eof_flag; }
+
+Cell *term_back_buffer(void) { return back; }
+size_t term_pending(void) { return PEND.len; }
+
+static void term_write(const char *s, size_t n) {
+    ssize_t ignored = write(1, s, n);
+    (void)ignored;
+}
+static void term_write_str(const char *s) { term_write(s, strlen(s)); }
+
+int term_init(void) {
+    if (!isatty(0) || !isatty(1)) return -1;
+    tcgetattr(0, &ORIG);
+    struct termios t = ORIG;
+    cfmakeraw(&t);
+    tcsetattr(0, TCSANOW, &t);
+    raw_on = 1;
+    /* discard anything buffered by the canonical-mode line discipline before
+       raw mode was enabled (e.g. eager keystrokes at startup) */
+    tcflush(0, TCIFLUSH);
+
+    const char *term = getenv("TERM");
+    if (!term || !*term || strcmp(term, "dumb") == 0 || getenv("NO_COLOR"))
+        have_color = 0;
+
+    struct winsize ws;
+    if (ioctl(1, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0 && ws.ws_row > 0) {
+        W = ws.ws_col; H = ws.ws_row;
+    }
+    front = xcalloc((size_t)W * H, sizeof(Cell));
+    back  = xcalloc((size_t)W * H, sizeof(Cell));
+    memset(front, 0xff, (size_t)W * H * sizeof(Cell));
+
+    sb_init(&OUT);
+    sb_init(&PEND);
+    sb_init(&PASTE);
+
+    term_write_str("\033[?1049h\033[?25l\033[?2004h\033[?1000h\033[?1006h\033[2J\033[H");
+    inited = 1;
+    return 0;
+}
+
+void term_restore(void) {
+    if (!inited) return;
+    term_write_str("\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1000l\033[?1049l");
+    if (raw_on) { tcsetattr(0, TCSANOW, &ORIG); raw_on = 0; }
+    inited = 0;
+}
+
+int term_check_resize(void) {
+    struct winsize ws;
+    if (ioctl(1, TIOCGWINSZ, &ws) != 0) return 0;
+    int nw = ws.ws_col > 0 ? ws.ws_col : W;
+    int nh = ws.ws_row > 0 ? ws.ws_row : H;
+    if (nw == W && nh == H) return 0;
+    W = nw; H = nh;
+    free(front); free(back);
+    front = xcalloc((size_t)W * H, sizeof(Cell));
+    back  = xcalloc((size_t)W * H, sizeof(Cell));
+    memset(front, 0xff, (size_t)W * H * sizeof(Cell));
+    term_write_str("\033[2J\033[H");
+    last_x = last_y = -1;
+    return 1;
+}
+
+void term_clear_screen(void) {
+    memset(front, 0xff, (size_t)W * H * sizeof(Cell));
+    term_write_str("\033[2J");
+    last_x = last_y = -1;
+}
+
+/* ---- rendering ---- */
+static void set_style(int fg, int attr) {
+    if (fg == g_fg && attr == g_attr) return;
+    g_fg = fg; g_attr = attr;
+    if (!have_color) {
+        sb_add(&OUT, "\033[0m");
+        if (attr & AT_BOLD) sb_add(&OUT, "\033[1m");
+        if (attr & AT_DIM) sb_add(&OUT, "\033[2m");
+        if (attr & AT_REV) sb_add(&OUT, "\033[7m");
+        return;
+    }
+    sb_add(&OUT, "\033[0");
+    if (attr & AT_BOLD) sb_add(&OUT, ";1");
+    if (attr & AT_DIM) sb_add(&OUT, ";2");
+    if (attr & AT_REV) sb_add(&OUT, ";7");
+    switch (fg) {
+        case FG_GRAY:   sb_add(&OUT, ";90"); break;
+        case FG_CYAN:   sb_add(&OUT, ";36"); break;
+        case FG_GREEN:  sb_add(&OUT, ";32"); break;
+        case FG_RED:    sb_add(&OUT, ";31"); break;
+        case FG_YELLOW: sb_add(&OUT, ";33"); break;
+        case FG_BLUE:   sb_add(&OUT, ";34"); break;
+        case FG_MAGENTA:sb_add(&OUT, ";35"); break;
+        default:        sb_add(&OUT, ";39"); break;
+    }
+    sb_addch(&OUT, 'm');
+}
+
+static void emit_goto(int x, int y) {
+    char buf[32];
+    snprintf(buf, sizeof buf, "\033[%d;%dH", y + 1, x + 1);
+    sb_add(&OUT, buf);
+}
+
+static void emit_cp(uint32_t cp) {
+    char tmp[8]; int tl = 0;
+    if (cp < 0x80) tmp[tl++] = (char)cp;
+    else if (cp < 0x800) { tmp[tl++] = (char)(0xC0 | (cp >> 6)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
+    else if (cp < 0x10000) { tmp[tl++] = (char)(0xE0 | (cp >> 12)); tmp[tl++] = (char)(0x80 | ((cp >> 6) & 0x3F)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
+    else { tmp[tl++] = (char)(0xF0 | (cp >> 18)); tmp[tl++] = (char)(0x80 | ((cp >> 12) & 0x3F)); tmp[tl++] = (char)(0x80 | ((cp >> 6) & 0x3F)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
+    sb_addn(&OUT, tmp, (size_t)tl);
+}
+
+void put_cell(int x, int y, uint32_t cp, int fg, int attr) {
+    if (x < 0 || y < 0 || x >= W || y >= H) return;
+    int w = utf8_cp_width(cp);
+    Cell *c = &back[y * W + x];
+    if (w == 2 && x + 1 < W) {
+        c->cp = cp; c->fg = (uint8_t)fg; c->attr = (uint8_t)attr; c->flags = 1;
+        Cell *c2 = &back[y * W + x + 1];
+        c2->cp = 0; c2->fg = (uint8_t)fg; c2->attr = (uint8_t)attr; c2->flags = 2;
+    } else {
+        if (w == 0) cp = ' '; /* control chars render as space */
+        c->cp = cp; c->fg = (uint8_t)fg; c->attr = (uint8_t)attr; c->flags = 0;
+    }
+}
+
+void put_text(int x, int y, const char *s, int fg, int attr, int max_w) {
+    if (!s || y < 0 || y >= H) return;
+    int xlim = max_w > 0 ? x + max_w : W;
+    if (xlim > W) xlim = W;
+    size_t i = 0, len = strlen(s);
+    while (i < len && x < xlim) {
+        int cw; uint32_t cp = utf8_next(s, len, &i, &cw);
+        if (cw == 2 && x + 1 >= xlim) break;
+        put_cell(x, y, cp, fg, attr);
+        x += cw ? cw : 1;
+    }
+}
+
+void term_flip(void) {
+    sb_clear(&OUT);
+    g_fg = -1; g_attr = -1;
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; ) {
+            Cell *b = &back[y * W + x];
+            if (b->flags & 2) { front[y * W + x] = *b; x++; continue; }
+            Cell *f = &front[y * W + x];
+            if (b->cp == f->cp && b->fg == f->fg && b->attr == f->attr && b->flags == f->flags) { x++; continue; }
+            if (last_x + 1 != x || last_y != y) emit_goto(x, y);
+            set_style(b->fg, b->attr);
+            emit_cp(b->cp ? b->cp : ' '); /* blank cells emit a real space */
+            *f = *b;
+            last_x = x; last_y = y;
+            if (b->flags & 1 && x + 1 < W) {
+                front[y * W + x + 1] = back[y * W + x + 1];
+                x += 2;
+            } else {
+                x++;
+            }
+        }
+    }
+    if (OUT.len) {
+        set_style(-2, 0);
+        term_write(OUT.s, OUT.len);
+    }
+}
+
+/* ---- key parsing ---- */
+static void pend_take(size_t n) {
+    if (n > PEND.len) n = PEND.len;
+    memmove(PEND.s, PEND.s + n, PEND.len - n);
+    PEND.len -= n;
+    PEND.s[PEND.len] = 0;
+}
+
+const char *term_paste(size_t *len) {
+    if (len) *len = PASTE.len;
+    return PASTE.s;
+}
+
+/* returns 1 when a full key was parsed into k */
+static int parse_one(Key *k, int allow_lone_esc) {
+    size_t n = PEND.len;
+    if (n == 0) return 0;
+    unsigned char c = (unsigned char)PEND.s[0];
+
+    /* bracketed paste */
+    if (!pasting && n >= 6 && memcmp(PEND.s, "\033[200~", 6) == 0) {
+        pasting = 1;
+        sb_clear(&PASTE);
+        pend_take(6);
+        return 0;
+    }
+    if (pasting) {
+        char *end = n >= 6 ? memmem(PEND.s, n, "\033[201~", 6) : NULL;
+        size_t take = end ? (size_t)(end - PEND.s) : n;
+        for (size_t i = 0; i < take; i++) {
+            char ch = PEND.s[i];
+            if (ch == '\r') ch = '\n';
+            sb_addch(&PASTE, ch);
+        }
+        pend_take(end ? take + 6 : take);
+        if (end) { pasting = 0; k->code = K_PASTE; k->cp = 0; return 1; }
+        return 0;
+    }
+
+    if (c == 0x1b) {
+        if (n == 1) {
+            if (allow_lone_esc) { pend_take(1); k->code = K_ESC; k->cp = 0; return 1; }
+            return 0;
+        }
+        char c1 = PEND.s[1];
+        if (c1 == '\r') { pend_take(2); k->code = K_ALTENTER; k->cp = 0; return 1; }
+        if (c1 == 0x1b) { pend_take(1); k->code = K_ESC; k->cp = 0; return 1; }
+        if (c1 == '[' || c1 == 'O') {
+            size_t j = 2;
+            while (j < n) {
+                char d = PEND.s[j];
+                if ((d >= 'A' && d <= 'Z') || d == '~' || d == 'H' || d == 'F') break;
+                j++;
+            }
+            if (j >= n) {
+                if (n > 16) { pend_take(n); k->code = K_ESC; k->cp = 0; return 1; }
+                return 0; /* incomplete sequence, wait */
+            }
+            char fin = PEND.s[j];
+            char p1 = j > 2 ? PEND.s[j - 1] : 0;
+            /* SGR mouse report: ESC [ < button ; x ; y M/m. Wheel up/down
+             * (64/65) is what a touchpad/touchscreen scroll becomes. */
+            if (fin == 'M' && n > 3 && PEND.s[2] == '<') {
+                int btn = -1, mx = 0, my = 0;
+                if (sscanf(PEND.s + 3, "%d;%d;%d", &btn, &mx, &my) == 3) {
+                    pend_take(j + 1);
+                    if (btn == 64) { k->code = K_WHEELUP; k->cp = 0; return 1; }
+                    if (btn == 65) { k->code = K_WHEELDOWN; k->cp = 0; return 1; }
+                    return 0;
+                }
+            }
+            int code = K_NONE;
+            if (fin == 'A') code = K_UP;
+            else if (fin == 'B') code = K_DOWN;
+            else if (fin == 'Z') code = K_BTAB;      /* Shift+Tab */
+            else if (fin == 'C') code = K_RIGHT;
+            else if (fin == 'D') code = K_LEFT;
+            else if (fin == 'H') code = K_HOME;
+            else if (fin == 'F') code = K_END;
+            else if (fin == '~') {
+                int num = atoi(PEND.s + 2);   /* leading number, modifiers ignored */
+                if (num == 1 || num == 7) code = K_HOME;
+                else if (num == 3) code = K_DEL;
+                else if (num == 4 || num == 8) code = K_END;
+                else if (num == 5) code = K_PGUP;
+                else if (num == 6) code = K_PGDN;
+            }
+            pend_take(j + 1);
+            if (code == K_NONE) return 0;
+            k->code = code; k->cp = 0;
+            return 1;
+        }
+        /* ESC + letter: Alt/Option chord (Alt+B/F/D word ops) */
+        if (n >= 2 && ((PEND.s[1] >= 'a' && PEND.s[1] <= 'z') ||
+                       (PEND.s[1] >= 'A' && PEND.s[1] <= 'Z'))) {
+            k->code = K_ALT; k->cp = (uint32_t)PEND.s[1];
+            pend_take(2);
+            return 1;
+        }
+        /* ESC + other: treat as plain ESC, leave rest for next parse */
+        pend_take(1);
+        k->code = K_ESC; k->cp = 0;
+        return 1;
+    }
+
+    if (c == '\r') { pend_take(1); k->code = K_ENTER; k->cp = 0; return 1; }
+    if (c == '\n') { pend_take(1); k->code = K_CTRLJ; k->cp = 0; return 1; }
+    if (c == '\t') { pend_take(1); k->code = K_TAB; k->cp = 0; return 1; }
+    if (c == 0x7f || c == 8) { pend_take(1); k->code = K_BSP; k->cp = 0; return 1; }
+    if (c < 0x20) { pend_take(1); k->code = K_CTRL + (int)c; k->cp = c; return 1; }
+
+    /* utf-8 character (handle sequences split across reads) */
+    int exp = 1;
+    if ((c & 0xE0) == 0xC0) exp = 2;
+    else if ((c & 0xF0) == 0xE0) exp = 3;
+    else if ((c & 0xF8) == 0xF0) exp = 4;
+    if (c >= 0x80 && (int)n < exp) return 0; /* wait for the rest */
+    size_t i = 0; int w;
+    uint32_t cp = utf8_next(PEND.s, n, &i, &w);
+    if (i == 0) i = 1;
+    pend_take(i);
+    k->code = K_CHAR; k->cp = cp;
+    return 1;
+}
+
+int term_read_key(Key *k, int timeout_ms) {
+    k->code = K_NONE; k->cp = 0;
+    int allow_lone = 0;
+    for (;;) {
+        if (parse_one(k, allow_lone)) return 1;
+        if (eof_flag) return 0;
+        struct pollfd p = { .fd = 0, .events = POLLIN, .revents = 0 };
+        int r = poll(&p, 1, timeout_ms);
+        if (r < 0) { if (errno == EINTR) continue; return 0; }
+        if (r == 0) {
+            if (PEND.len > 0) { allow_lone = 1; continue; }
+            return 0;
+        }
+        char buf[512];
+        ssize_t rn = read(0, buf, sizeof buf);
+        if (rn == 0) { eof_flag = 1; return 0; }
+        if (rn < 0) { if (errno == EINTR) continue; eof_flag = 1; return 0; }
+        sb_addn(&PEND, buf, (size_t)rn);
+        allow_lone = 0;
+        timeout_ms = 0; /* drain what is already buffered without blocking */
+    }
+}

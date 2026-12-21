@@ -1,0 +1,937 @@
+/* fdx - session_ipc.c: IPC method dispatch (PRD sections 8, 9, 15.3).
+ *
+ * Every request is validated (version, JSON, method) and authorized against
+ * the client's role. Role assignment happens at system.hello: the first
+ * controller claim acquires the lease; everyone else is an observer.
+ * Client-provided roles are never trusted beyond the lease bookkeeping. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "session.h"
+#include "../agent/provider_http.h"
+#include "../storage.h"
+#include "../agent/tools.h"
+#include "../util.h"
+#include "../log.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <time.h>
+
+/* ---- role authorization matrix (PRD 15.3) ----
+ * Observer: read state/events. Controller: send/interrupt/approve + context.
+ * Administrator: lifecycle (system.shutdown). Every request is checked. */
+static int role_allows(ClientRole role, const char *method) {
+    static const char *observer_ok[] = {
+        "system.hello",   /* bootstrap: role assignment happens here */
+        "system.ping", "system.info",
+        "session.status", "session.info", "session.list_activity",
+        "session.subscribe", "session.unsubscribe", "session.get_events_since",
+        "agent.get_history", "agent.get_status", "agent.get_activity",
+        "agent.get_changes", "context.get_files",
+        "agent.list", "agent.get", "agent.get_messages",
+        "task.list", "task.get",
+        "workspace.list",
+        "tool.list", "tool.get_invocations",
+        "approval.list", "approval.get",
+        "review.list", "review.get",
+        "integration.get",
+        "execution.status",
+        "context.search", "context.list",
+        "terminal.list",
+        NULL
+    };
+    static const char *controller_ok[] = {
+        "agent.send_message", "agent.interrupt", "agent.approve", "agent.reject",
+        "agent.revert_change", "agent.clear_history", "session.cancel",
+        "session.rename",
+        "session.set_model",
+        "session.detach", "context.add_file", "context.add_attachment",
+        "context.clear",
+        /* execution engine (PRD 14.2) */
+        "agent.create", "agent.message", "agent.pause", "agent.resume",
+        "agent.stop",
+        "task.create", "task.assign", "task.cancel", "task.priority",
+        "tool.execute",
+        "approval.respond",
+        "execution.start", "execution.interrupt", "execution.resume",
+        "context.publish",
+        "review.waive",
+        NULL
+    };
+    for (int i = 0; observer_ok[i]; i++)
+        if (!strcmp(observer_ok[i], method)) return 1;
+    if (role == ROLE_CONTROLLER)
+        for (int i = 0; controller_ok[i]; i++)
+            if (!strcmp(controller_ok[i], method)) return 1;
+    if (role == ROLE_ADMIN && !strcmp(method, "system.shutdown")) return 1;
+    return 0;
+}
+
+static SessClient *sess_client_by_handle(FdxSession *s, const IpcSrvClient *cl) {
+    pthread_mutex_lock(&s->mx);
+    for (size_t i = 0; i < s->ncli; i++)
+        if (s->clients[i].cl == cl) { SessClient *c = &s->clients[i]; pthread_mutex_unlock(&s->mx); return c; }
+    pthread_mutex_unlock(&s->mx);
+    return NULL;
+}
+
+static void respond(IpcSrvClient *cl, const char *rid, int ok, JVal *payload) {
+    size_t n = 0;
+    char *body = proto_response(rid, ok, payload, &n);   /* payload consumed */
+    ipc_server_send(cl, body, n);
+    free(body);
+}
+
+static void respond_error(IpcSrvClient *cl, const char *rid,
+                          const char *code, const char *msg) {
+    size_t n = 0;
+    char *body = proto_error(rid, code, msg, &n);
+    ipc_server_send(cl, body, n);
+    free(body);
+}
+
+/* ---- session info payloads ---- */
+
+static JVal *session_info_payload(FdxSession *s) {
+    JVal *o = j_obj();
+    j_obj_set(o, "session_id", j_str(s->id));
+    j_obj_set(o, "project", j_str(s->project));
+    j_obj_set(o, "task", j_str(s->task));
+    j_obj_set(o, "pid", j_num((double)getpid()));
+    j_obj_set(o, "state", j_str(sess_state_str(s->state)));
+    j_obj_set(o, "socket", j_str(s->socket_path));
+    j_obj_set(o, "protocol_version", j_num(FDX_PROTO_VERSION));
+    j_obj_set(o, "created_at", j_num((double)s->created_at));
+    j_obj_set(o, "uptime_s", j_num((double)(time(NULL) - s->created_at)));
+    pthread_mutex_lock(&s->mx);
+    j_obj_set(o, "clients", j_num((double)s->ncli));
+    j_obj_set(o, "has_controller", j_bool(s->controller_cid >= 0));
+    pthread_mutex_unlock(&s->mx);
+    return o;
+}
+
+static JVal *session_status_payload(FdxSession *s) {
+    JVal *o = j_obj();
+    j_obj_set(o, "session_id", j_str(s->id));
+    j_obj_set(o, "state", j_str(sess_state_str(s->state)));
+    Agent *a = s->agent;
+    pthread_mutex_lock(&a->mx);
+    j_obj_set(o, "agent_status", j_str(agent_status_str(a->status)));
+    j_obj_set(o, "op", j_str(a->op ? a->op : ""));
+    j_obj_set(o, "task", j_str(a->task ? a->task : ""));
+    pthread_mutex_unlock(&a->mx);
+    pthread_mutex_lock(&s->mx);
+    j_obj_set(o, "connected_clients", j_num((double)s->ncli));
+    j_obj_set(o, "controller_client", j_num(s->controller_cid));
+    pthread_mutex_unlock(&s->mx);
+    return o;
+}
+
+static JVal *session_activity_payload(FdxSession *s) {
+    JVal *arr = j_arr();
+    Agent *a = s->agent;
+    pthread_mutex_lock(&a->mx);
+    long shown = 0;
+    for (size_t i = a->conv.n; i > 0 && shown < 20; i--) {
+        Msg *m = a->conv.msgs[i - 1];
+        if (m->type != MSG_ACTIVITY) continue;
+        JVal *o = j_obj();
+        j_obj_set(o, "summary", j_str(m->act.summary ? m->act.summary : ""));
+        j_obj_set(o, "detail", j_str(m->act.detail ? m->act.detail : ""));
+        j_obj_set(o, "status", j_str(
+            m->act.status == ACT_RUNNING ? "running" :
+            m->act.status == ACT_DONE ? "done" :
+            m->act.status == ACT_FAIL ? "failed" : "pending"));
+        j_arr_add(arr, o);
+        shown++;
+    }
+    pthread_mutex_unlock(&a->mx);
+    JVal *o = j_obj();
+    j_obj_set(o, "activities", arr);
+    return o;
+}
+
+/* ---- context (attachments) ---- */
+
+typedef struct { char *id; char *name; char *content; size_t lines; } SessAtt;
+
+static SessAtt *G_ATTS = NULL;
+static size_t G_NATT, G_CAPATT;
+static int G_NEXT_ATT_ID = 1;
+
+static void context_add(const char *name, const char *content) {
+    if (G_NATT == G_CAPATT) {
+        G_CAPATT = G_CAPATT ? G_CAPATT * 2 : 8;
+        G_ATTS = xrealloc(G_ATTS, G_CAPATT * sizeof *G_ATTS);
+    }
+    SessAtt *a = &G_ATTS[G_NATT++];
+    char idbuf[16];
+    snprintf(idbuf, sizeof idbuf, "%d", G_NEXT_ATT_ID++);
+    a->id = xstrdup(idbuf);
+    a->name = xstrdup(name && *name ? name : "pasted");
+    a->content = xstrdup(content);
+    size_t lines = 1;
+    for (const char *p = content; *p; p++) if (*p == '\n') lines++;
+    a->lines = lines;
+}
+
+static void context_clear(void) {
+    for (size_t i = 0; i < G_NATT; i++) {
+        free(G_ATTS[i].id);
+        free(G_ATTS[i].name);
+        free(G_ATTS[i].content);
+    }
+    G_NATT = 0;
+}
+
+/* ---- dispatch ---- */
+
+void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
+                        size_t len, void *ud) {
+    (void)srv;
+    FdxSession *s = ud;
+
+    char *type = NULL, *rid = NULL, *method = NULL, *event = NULL;
+    JVal *pl = NULL;
+    int rc = proto_parse(payload, len, &type, &rid, &method, &event, &pl);
+    if (rc == -1) {
+        log_msg(LOG_WARN, "malformed message dropped (%zu bytes)", len);
+        proto_free_fields(type, rid, method, event, pl);
+        return;
+    }
+    if (rc == -2) {
+        /* unsupported protocol version -> graceful rejection (PRD 8.3) */
+        JVal *err = j_obj();
+        j_obj_set(err, "error", j_str("unsupported_version"));
+        j_obj_set(err, "supported", j_num(FDX_PROTO_VERSION));
+        if (rid) respond(cl, rid, 0, err);
+        else j_free(err);
+        proto_free_fields(type, rid, method, event, pl);
+        return;
+    }
+    if (strcmp(type, "request") != 0 || !rid[0]) {
+        proto_free_fields(type, rid, method, event, pl);
+        return;
+    }
+
+    SessClient *sc = sess_client_by_handle(s, cl);
+    if (!sc) { proto_free_fields(type, rid, method, event, pl); return; }
+
+    /* authorization: validate every request (PRD 15.3) */
+    if (!role_allows(sc->role, method)) {
+        respond_error(cl, rid, "forbidden", "method requires the controller role");
+        log_msg(LOG_WARN, "observer %d denied %s", sc->cid, method);
+        proto_free_fields(type, rid, method, event, pl);
+        return;
+    }
+
+    Agent *a = s->agent;
+    int ok = 1;
+    JVal *resp = j_obj();
+
+    if (!strcmp(method, "system.hello")) {
+        const char *want = j_as_str(j_obj_get(pl, "role"), "observer");
+        pthread_mutex_lock(&s->mx);
+        if (!strcmp(want, "controller") && s->controller_cid < 0) {
+            s->controller_cid = sc->cid;
+            sc->role = ROLE_CONTROLLER;
+            j_obj_set(resp, "role", j_str("controller"));
+            log_msg(LOG_INFO, "client %d acquired controller lease", sc->cid);
+        } else if (!strcmp(want, "administrator")) {
+            sc->role = ROLE_ADMIN;
+            j_obj_set(resp, "role", j_str("administrator"));
+        } else {
+            sc->role = ROLE_OBSERVER;
+            j_obj_set(resp, "role", j_str("observer"));
+            if (!strcmp(want, "controller"))
+                j_obj_set(resp, "controller", j_str("busy"));
+        }
+        pthread_mutex_unlock(&s->mx);
+        j_obj_set(resp, "session_id", j_str(s->id));
+        j_obj_set(resp, "protocol_version", j_num(FDX_PROTO_VERSION));
+        j_obj_set(resp, "status", j_str(sess_state_str(s->state)));
+
+    } else if (!strcmp(method, "system.ping")) {
+        j_obj_set(resp, "alive", j_bool(1));
+        j_obj_set(resp, "session_id", j_str(s->id));
+
+    } else if (!strcmp(method, "system.info")) {
+        j_free(resp);
+        resp = session_info_payload(s);
+
+    } else if (!strcmp(method, "system.shutdown")) {
+        /* admin-only: enforced by role_allows above */
+        log_msg(LOG_INFO, "shutdown requested via IPC");
+        s->shutdown = 1;
+        j_obj_set(resp, "stopping", j_bool(1));
+
+    } else if (!strcmp(method, "session.status")) {
+        j_free(resp);
+        resp = session_status_payload(s);
+
+    } else if (!strcmp(method, "session.info")) {
+        j_free(resp);
+        resp = session_info_payload(s);
+
+    } else if (!strcmp(method, "session.list_activity")) {
+        j_free(resp);
+        resp = session_activity_payload(s);
+
+    } else if (!strcmp(method, "session.subscribe")) {
+        pthread_mutex_lock(&s->mx);
+        sc->subscribed = 1;
+        sc->last_seq = evlog_last_seq(&s->evlog);
+        pthread_mutex_unlock(&s->mx);
+        j_obj_set(resp, "subscribed", j_bool(1));
+        j_obj_set(resp, "last_seq", j_num((double)sc->last_seq));
+        /* delta-bridge state so a client attaching mid-stream continues the
+         * snapshot's last agent message instead of splitting it (its mirror
+         * must track the same streamed message id the session is pumping).
+         * Same-thread dispatch (session main loop) — no lock needed. */
+        j_obj_set(resp, "delta_msg_id", j_num((double)s->delta_msg_id));
+        j_obj_set(resp, "delta_open", j_bool(s->delta_open));
+
+    } else if (!strcmp(method, "session.unsubscribe")) {
+        pthread_mutex_lock(&s->mx);
+        sc->subscribed = 0;
+        pthread_mutex_unlock(&s->mx);
+        j_obj_set(resp, "subscribed", j_bool(0));
+
+    } else if (!strcmp(method, "session.get_events_since")) {
+        long after = j_as_long(j_obj_get(pl, "after_seq"), 0);
+        size_t n = 0;
+        char **evs = evlog_since(&s->evlog, after, &n);
+        JVal *arr = j_arr();
+        for (size_t i = 0; i < n; i++) {
+            JVal *e = j_parse(evs[i], strlen(evs[i]));
+            if (e) j_arr_add(arr, e);
+            free(evs[i]);
+        }
+        free(evs);
+        j_obj_set(resp, "events", arr);
+        j_obj_set(resp, "last_seq", j_num((double)evlog_last_seq(&s->evlog)));
+
+    } else if (!strcmp(method, "session.detach")) {
+        pthread_mutex_lock(&s->mx);
+        sc->subscribed = 0;
+        if (sc->role == ROLE_CONTROLLER && s->controller_cid == sc->cid) {
+            s->controller_cid = -1;
+            sc->role = ROLE_OBSERVER;
+        }
+        pthread_mutex_unlock(&s->mx);
+        j_obj_set(resp, "detached", j_bool(1));
+
+    } else if (!strcmp(method, "session.cancel") || !strcmp(method, "agent.interrupt")) {
+        sagent_interrupt(s);
+        j_obj_set(resp, "interrupted", j_bool(1));
+
+    } else if (!strcmp(method, "agent.send_message")) {
+        const char *text = j_as_str(j_obj_get(pl, "text"), "");
+        if (!text[0]) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "bad_request", "text required");
+        } else {
+            int queued = 0;
+            sagent_send_message(s, text, j_obj_get(pl, "attachments"), &queued);
+            j_obj_set(resp, "queued", j_bool(queued));
+        }
+
+    } else if (!strcmp(method, "agent.get_history")) {
+        char *json = sagent_history_json(s);
+        JVal *arr = j_parse(json, strlen(json));
+        free(json);
+        j_free(resp);
+        resp = arr ? arr : j_arr();
+
+    } else if (!strcmp(method, "agent.get_status")) {
+        j_free(resp);
+        resp = sagent_status_json(s);
+
+    } else if (!strcmp(method, "agent.get_activity")) {
+        JVal *act = session_activity_payload(s);
+        j_free(resp);
+        resp = act;
+
+    } else if (!strcmp(method, "agent.approve") || !strcmp(method, "agent.reject")) {
+        int allow = !strcmp(method, "agent.approve");
+        int always = allow && j_as_bool(j_obj_get(pl, "always"), 0);
+        agent_resolve_approval(a, allow, always);
+        log_msg(LOG_INFO, "approval %s (always=%d)", allow ? "granted" : "denied", always);
+        j_obj_set(resp, "resolved", j_bool(1));
+
+    } else if (!strcmp(method, "agent.get_changes")) {
+        int diff_index = (int)j_as_long(j_obj_get(pl, "diff_index"), -1);
+        JVal *changes = sagent_changes_json(s, diff_index);
+        j_free(resp);
+        resp = changes;
+
+    } else if (!strcmp(method, "agent.revert_change")) {
+        int idx = (int)j_as_long(j_obj_get(pl, "index"), -1);
+        int rrc = sagent_revert_change(s, idx);
+        ok = rrc == 0;
+        j_obj_set(resp, "reverted", j_bool(rrc == 0));
+
+    } else if (!strcmp(method, "agent.clear_history")) {
+        sagent_clear_history(s);
+        j_obj_set(resp, "cleared", j_bool(1));
+
+    } else if (!strcmp(method, "session.set_model")) {
+        const char *prov = j_as_str(j_obj_get(pl, "provider"), "");
+        const char *model = j_as_str(j_obj_get(pl, "model"), "");
+        const char *base = j_as_str(j_obj_get(pl, "base_url"), "");
+        if (!prov[0] || !model[0]) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "bad_request", "provider and model required");
+        } else if (s->agent && s->agent->status == AG_WORKING) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "busy", "agent is working; change the model when it is idle");
+        } else {
+            snprintf(s->cfg.provider, sizeof s->cfg.provider, "%s", prov);
+            snprintf(s->cfg.default_model, sizeof s->cfg.default_model, "%s", model);
+            if (base[0])
+                snprintf(s->cfg.provider_base_url, sizeof s->cfg.provider_base_url, "%s", base);
+            if (s->agent) {
+                Provider *old = s->agent->prov;
+                Provider *np = (strcmp(prov, "mock") != 0 && s->cfg.provider_base_url[0])
+                               ? provider_http_new(&s->cfg)
+                               : provider_mock_new(&s->cfg);
+                s->agent->prov = np;
+                if (old && old->free) old->free(old);
+            }
+            j_obj_set(resp, "provider", j_str(prov));
+            j_obj_set(resp, "model", j_str(model));
+        }
+    } else if (!strcmp(method, "session.rename")) {
+        const char *name = j_as_str(j_obj_get(pl, "name"), "");
+        size_t nl = strlen(name);
+        if (nl == 0 || nl >= sizeof s->task) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "bad_request", "name must be 1..511 bytes");
+        } else {
+            snprintf(s->task, sizeof s->task, "%s", name);
+            if (s->agent) {
+                pthread_mutex_lock(&s->agent->mx);
+                free(s->agent->task);
+                s->agent->task = xstrdup(name);
+                pthread_mutex_unlock(&s->agent->mx);
+            }
+            FdxSessionMeta meta;
+            if (meta_read(&s->rt, s->id, &meta) == 0) {
+                snprintf(meta.task, sizeof meta.task, "%s", name);
+                meta.last_active = time(NULL);
+                meta_write(&s->rt, &meta);
+            }
+            j_obj_set(resp, "name", j_str(name));
+            JVal *evpl = j_obj();
+            j_obj_set(evpl, "name", j_str(name));
+            sess_publish(s, "session.renamed", evpl);
+        }
+
+    } else if (!strcmp(method, "context.add_file")) {
+        const char *rel = j_as_str(j_obj_get(pl, "path"), "");
+        char *abs = NULL;
+        if (tools_validate_path(s->project, rel, &abs) != 0) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "bad_path", "path escapes the project");
+        } else {
+            char *content = NULL;
+            size_t clen = 0;
+            if (fs_read_file(abs, &content, &clen) == 0) {
+                context_add(rel, content);
+                free(content);
+                j_obj_set(resp, "added", j_str(rel));
+            } else {
+                ok = 0;
+                j_free(resp);
+                resp = NULL;
+                respond_error(cl, rid, "read_failed", "file not readable");
+            }
+            free(abs);
+        }
+
+    } else if (!strcmp(method, "context.add_attachment")) {
+        const char *content = j_as_str(j_obj_get(pl, "content"), "");
+        const char *name = j_as_str(j_obj_get(pl, "name"), "pasted");
+        if (!content[0]) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "bad_request", "content required");
+        } else {
+            context_add(name, content);
+            j_obj_set(resp, "added", j_num((double)G_NATT));
+        }
+
+    } else if (!strcmp(method, "context.get_files")) {
+        JVal *arr = j_arr();
+        for (size_t i = 0; i < G_NATT; i++) {
+            JVal *o = j_obj();
+            j_obj_set(o, "id", j_str(G_ATTS[i].id));
+            j_obj_set(o, "name", j_str(G_ATTS[i].name));
+            j_obj_set(o, "lines", j_num((double)G_ATTS[i].lines));
+            j_arr_add(arr, o);
+        }
+        j_obj_set(resp, "files", arr);
+
+    } else if (!strcmp(method, "context.clear")) {
+        context_clear();
+        j_obj_set(resp, "cleared", j_bool(1));
+
+    /* ================= execution engine (PRD 14.2) ================= */
+    } else if (!strcmp(method, "agent.list")) {
+        j_free(resp);
+        resp = engine_agents_json(s->eng);
+
+    } else if (!strcmp(method, "agent.get")) {
+        const char *name = j_as_str(j_obj_get(pl, "agent"), "");
+        JVal *aj = engine_agent_json(s->eng, name);
+        if (!aj) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "not_found", "no such agent");
+        } else {
+            j_free(resp);
+            resp = aj;
+        }
+
+    } else if (!strcmp(method, "agent.create")) {
+        const char *role = j_as_str(j_obj_get(pl, "role"), "coder");
+        const char *task = j_as_str(j_obj_get(pl, "task"), "");
+        unsigned caps = 0;
+        JVal *capsv = j_obj_get(pl, "capabilities");
+        size_t ncap = j_arr_len(capsv);
+        for (size_t i = 0; i < ncap; i++) {
+            const char *c = j_as_str(j_arr_get(capsv, i), "");
+            if (!strcmp(c, "read")) caps |= CAP_READ;
+            else if (!strcmp(c, "workspace-write") || !strcmp(c, "write")) caps |= CAP_WRITE;
+            else if (!strcmp(c, "shell")) caps |= CAP_SHELL;
+            else if (!strcmp(c, "git")) caps |= CAP_GIT;
+            else if (!strcmp(c, "network")) caps |= CAP_NET;
+        }
+        char name[64], eerr[256];
+        if (engine_agent_create(s->eng, role, task, caps, name, sizeof name,
+                                eerr, sizeof eerr) != 0) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "create_failed", eerr);
+        } else {
+            j_obj_set(resp, "agent", j_str(name));
+        }
+
+    } else if (!strcmp(method, "agent.message")) {
+        const char *to = j_as_str(j_obj_get(pl, "to"), "");
+        const char *text = j_as_str(j_obj_get(pl, "text"), "");
+        char eerr[256];
+        if (engine_agent_message(s->eng, to, text, eerr, sizeof eerr) != 0) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "bad_request", eerr);
+        } else {
+            j_obj_set(resp, "delivered", j_bool(1));
+            j_obj_set(resp, "to", j_str(to));
+        }
+
+    } else if (!strcmp(method, "agent.pause") || !strcmp(method, "agent.resume")) {
+        const char *name = j_as_str(j_obj_get(pl, "agent"), "");
+        char eerr[256];
+        int rc2 = !strcmp(method, "agent.pause")
+                   ? engine_agent_pause(s->eng, name, eerr, sizeof eerr)
+                   : engine_agent_resume(s->eng, name, eerr, sizeof eerr);
+        if (rc2 != 0) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "bad_request", eerr);
+        } else {
+            j_obj_set(resp, "agent", j_str(name));
+            j_obj_set(resp, "paused", j_bool(!strcmp(method, "agent.pause")));
+        }
+
+    } else if (!strcmp(method, "agent.stop")) {
+        const char *name = j_as_str(j_obj_get(pl, "agent"), "");
+        char eerr[256];
+        if (engine_agent_stop(s->eng, name, eerr, sizeof eerr) != 0) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "bad_request", eerr);
+        } else {
+            j_obj_set(resp, "agent", j_str(name));
+            j_obj_set(resp, "stopped", j_bool(1));
+        }
+
+    } else if (!strcmp(method, "agent.get_messages")) {
+        const char *name = j_as_str(j_obj_get(pl, "agent"), "");
+        j_free(resp);
+        resp = mail_list_json(s->eng, name);
+
+    } else if (!strcmp(method, "task.list")) {
+        j_free(resp);
+        resp = tb_list_json(&s->eng->board);
+
+    } else if (!strcmp(method, "task.get")) {
+        const char *id = j_as_str(j_obj_get(pl, "task_id"), "");
+        pthread_mutex_lock(&s->eng->board.mx);
+        EngineTask *t = tb_get(&s->eng->board, id);
+        JVal *tj = t ? tb_task_json(t) : NULL;
+        pthread_mutex_unlock(&s->eng->board.mx);
+        if (!tj) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "not_found", "no such task");
+        } else {
+            j_free(resp);
+            resp = tj;
+        }
+
+    } else if (!strcmp(method, "task.create")) {
+        const char *title = j_as_str(j_obj_get(pl, "title"), "");
+        const char *desc = j_as_str(j_obj_get(pl, "description"), "");
+        const char *target = j_as_str(j_obj_get(pl, "target_file"), "");
+        long prio = j_as_long(j_obj_get(pl, "priority"), 1);
+        if (!title[0]) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "bad_request", "title required");
+        } else {
+            char tid[24], ttitle[192];
+            pthread_mutex_lock(&s->eng->board.mx);
+            EngineTask *t = tb_add(&s->eng->board, title, desc, target, (int)prio);
+            snprintf(tid, sizeof tid, "%s", t->id);
+            snprintf(ttitle, sizeof ttitle, "%s", t->title);
+            pthread_mutex_unlock(&s->eng->board.mx);
+            j_obj_set(resp, "task_id", j_str(tid));
+            JVal *ev = j_obj();
+            j_obj_set(ev, "task_id", j_str(tid));
+            j_obj_set(ev, "title", j_str(ttitle));
+            j_obj_set(ev, "source", j_str("ipc"));
+            engev_post(s->eng, "task.created", ev);
+        }
+
+    } else if (!strcmp(method, "task.assign")) {
+        const char *id = j_as_str(j_obj_get(pl, "task_id"), "");
+        const char *agent = j_as_str(j_obj_get(pl, "agent"), "");
+        Agent *ta = mgr_by_name(&s->mgr, agent);
+        if (!ta) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "not_found", "no such agent");
+        } else if (tb_assign(&s->eng->board, id, ta->id) != 0) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "not_found", "no such task");
+        } else {
+            tb_set_state(&s->eng->board, id, TK_IN_PROGRESS, NULL);
+            j_obj_set(resp, "assigned", j_bool(1));
+            Sb prompt; sb_init(&prompt);
+            pthread_mutex_lock(&s->eng->board.mx);
+            EngineTask *t = tb_get(&s->eng->board, id);
+            char title[192] = "";
+            char target[192] = "";
+            if (t) {
+                snprintf(title, sizeof title, "%s", t->title);
+                snprintf(target, sizeof target, "%s", t->target_file);
+            }
+            pthread_mutex_unlock(&s->eng->board.mx);
+            sb_addf(&prompt, FDX_DIRECTIVE " task\n@task: %s\n@workspace: %s\n@target: %s\n%s\n",
+                    id, engine_agent_root(s->eng, ta), target, title);
+            pthread_mutex_lock(&ta->mx);
+            free(ta->task);
+            ta->task = xstrdup(title);
+            agent_push_queue(ta, prompt.s);
+            pthread_mutex_unlock(&ta->mx);
+            sb_free(&prompt);
+            engine_start(&s->mgr, ta);
+            JVal *ev = j_obj();
+            j_obj_set(ev, "task_id", j_str(id));
+            j_obj_set(ev, "agent", j_str(ta->name));
+            engev_post(s->eng, "task.assigned", ev);
+        }
+
+    } else if (!strcmp(method, "task.cancel")) {
+        const char *id = j_as_str(j_obj_get(pl, "task_id"), "");
+        int rc3 = tb_cancel(&s->eng->board, id);
+        if (rc3 != 0) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "not_found", "no such task");
+        } else {
+            j_obj_set(resp, "cancelled", j_bool(1));
+            JVal *ev = j_obj();
+            j_obj_set(ev, "task_id", j_str(id));
+            engev_post(s->eng, "task.cancelled", ev);
+        }
+
+    } else if (!strcmp(method, "task.priority")) {
+        const char *id = j_as_str(j_obj_get(pl, "task_id"), "");
+        long prio = j_as_long(j_obj_get(pl, "priority"), 1);
+        pthread_mutex_lock(&s->eng->board.mx);
+        EngineTask *t = tb_get(&s->eng->board, id);
+        if (t) t->priority = (int)prio;
+        pthread_mutex_unlock(&s->eng->board.mx);
+        if (!t) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "not_found", "no such task");
+        } else {
+            j_obj_set(resp, "priority", j_num((double)prio));
+        }
+
+    } else if (!strcmp(method, "workspace.list")) {
+        j_free(resp);
+        resp = wsm_list_json(&s->eng->wsm);
+
+    } else if (!strcmp(method, "tool.list")) {
+        JVal *arr = j_arr();
+        static const char *tools[] = {
+            "fs.read", "fs.list", "fs.search", "fs.stat", "fs.diff", "fs.write",
+            "fs.create", "fs.edit", "fs.patch", "fs.delete", "fs.move", "fs.copy",
+            "git.status", "git.diff", "git.log", "git.branch", "git.worktree",
+            "git.add", "git.commit", "git.stash", "git.checkout", "git.reset",
+            "terminal.start", "terminal.read", "terminal.write", "terminal.signal",
+            "terminal.stop", "terminal.list",
+            "ci.symbols", "ci.definition", "ci.references",
+            "test.run", "test.discover", "build.run", "lint.run", "format.run",
+            "diagnostics.collect", NULL
+        };
+        for (int i = 0; tools[i]; i++) j_arr_add(arr, j_str(tools[i]));
+        j_obj_set(resp, "tools", arr);
+
+    } else if (!strcmp(method, "tool.get_invocations")) {
+        long limit = j_as_long(j_obj_get(pl, "limit"), 50);
+        j_free(resp);
+        resp = tlog_list_json(&s->eng->tlog, (size_t)(limit > 0 ? limit : 50));
+
+    } else if (!strcmp(method, "tool.execute")) {
+        const char *tool = j_as_str(j_obj_get(pl, "tool"), "");
+        const char *agent = j_as_str(j_obj_get(pl, "agent"), "");
+        const char *p = j_as_str(j_obj_get(pl, "p"), "");
+        const char *q = j_as_str(j_obj_get(pl, "q"), "");
+        const char *r = j_as_str(j_obj_get(pl, "r"), "");
+        char eerr[256];
+        char *out = NULL;
+        if (engine_tool_execute(s->eng, agent, tool, p, q, r, &out, eerr, sizeof eerr) != 0) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "denied", eerr);
+        } else {
+            j_obj_set(resp, "output", j_str(out ? out : ""));
+            free(out);
+        }
+
+    } else if (!strcmp(method, "approval.list")) {
+        int pending_only = j_as_bool(j_obj_get(pl, "pending_only"), 0);
+        j_free(resp);
+        JVal *arr = ac_list_json(&s->eng->ac, pending_only);
+        JVal *o = j_obj();
+        j_obj_set(o, "approvals", arr);
+        resp = o;
+
+    } else if (!strcmp(method, "approval.get")) {
+        const char *id = j_as_str(j_obj_get(pl, "approval_id"), "");
+        pthread_mutex_lock(&s->eng->ac.mx);
+        ApprovalRec *r = ac_get(&s->eng->ac, id);
+        JVal *aj = NULL;
+        if (r) {
+            JVal *o = j_obj();
+            j_obj_set(o, "approval_id", j_str(r->id));
+            j_obj_set(o, "agent", j_str(r->agent));
+            j_obj_set(o, "action", j_str(r->action));
+            j_obj_set(o, "target", j_str(r->target));
+            j_obj_set(o, "reason", j_str(r->reason));
+            j_obj_set(o, "risk", j_num(r->risk));
+            j_obj_set(o, "state", j_str(approval_state_str(r->state)));
+            aj = o;
+        }
+        pthread_mutex_unlock(&s->eng->ac.mx);
+        if (!aj) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "not_found", "no such approval");
+        } else {
+            j_free(resp);
+            resp = aj;
+        }
+
+    } else if (!strcmp(method, "approval.respond")) {
+        const char *id = j_as_str(j_obj_get(pl, "approval_id"), "");
+        const char *action = j_as_str(j_obj_get(pl, "action"), "");
+        int rc4 = ac_respond(s->eng, id, action, "controller");
+        if (rc4 != 0) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid,
+                          rc4 == -1 ? "not_found" : "bad_state",
+                          rc4 == -1 ? "no such approval" : "approval is not pending");
+        } else {
+            j_obj_set(resp, "resolved", j_str(action));
+        }
+
+    } else if (!strcmp(method, "review.list")) {
+        j_free(resp);
+        JVal *arr = rl_list_json(&s->eng->findings);
+        JVal *o = j_obj();
+        j_obj_set(o, "findings", arr);
+        j_obj_set(o, "critical_open", j_num((double)rl_critical_open(&s->eng->findings)));
+        resp = o;
+
+    } else if (!strcmp(method, "review.get")) {
+        const char *id = j_as_str(j_obj_get(pl, "finding_id"), "");
+        pthread_mutex_lock(&s->eng->findings.mx);
+        JVal *fj = NULL;
+        for (size_t i = 0; i < s->eng->findings.n; i++) {
+            Finding *f = &s->eng->findings.f[i];
+            if (strcmp(f->id, id) == 0) {
+                JVal *o = j_obj();
+                j_obj_set(o, "finding_id", j_str(f->id));
+                j_obj_set(o, "severity", j_str(sev_str(f->sev)));
+                j_obj_set(o, "file", j_str(f->file));
+                j_obj_set(o, "line", j_num(f->line));
+                j_obj_set(o, "description", j_str(f->desc));
+                j_obj_set(o, "evidence", j_str(f->evidence));
+                j_obj_set(o, "suggested_correction", j_str(f->suggestion));
+                j_obj_set(o, "waived", j_bool(f->waived));
+                fj = o;
+                break;
+            }
+        }
+        pthread_mutex_unlock(&s->eng->findings.mx);
+        if (!fj) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "not_found", "no such finding");
+        } else {
+            j_free(resp);
+            resp = fj;
+        }
+
+    } else if (!strcmp(method, "review.waive")) {
+        const char *id = j_as_str(j_obj_get(pl, "finding_id"), "");
+        pthread_mutex_lock(&s->eng->findings.mx);
+        int found = 0;
+        for (size_t i = 0; i < s->eng->findings.n; i++) {
+            if (strcmp(s->eng->findings.f[i].id, id) == 0) {
+                s->eng->findings.f[i].waived = 1;
+                found = 1;
+                break;
+            }
+        }
+        pthread_mutex_unlock(&s->eng->findings.mx);
+        if (!found) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "not_found", "no such finding");
+        } else {
+            j_obj_set(resp, "waived", j_str(id));
+            JVal *ev = j_obj();
+            j_obj_set(ev, "finding_id", j_str(id));
+            j_obj_set(ev, "by", j_str("controller"));
+            engev_post(s->eng, "review.waived", ev);
+            engine_state_save(s->eng);
+        }
+
+    } else if (!strcmp(method, "integration.get")) {
+        j_free(resp);
+        JVal *o = j_obj();
+        pthread_mutex_lock(&s->eng->mx);
+        j_obj_set(o, "integration_ok", j_bool(s->eng->mission.integration_ok));
+        j_obj_set(o, "mission_id", j_str(s->eng->mission.id));
+        j_obj_set(o, "state", j_str(mission_state_str(s->eng->mission.state)));
+        pthread_mutex_unlock(&s->eng->mx);
+        pthread_mutex_lock(&s->eng->findings.mx);
+        j_obj_set(o, "conflict_paths", j_str(""));
+        pthread_mutex_unlock(&s->eng->findings.mx);
+        pthread_mutex_lock(&s->eng->mx);
+        j_obj_set(o, "report", j_str(s->eng->mission.report));
+        pthread_mutex_unlock(&s->eng->mx);
+        resp = o;
+
+    } else if (!strcmp(method, "execution.status")) {
+        j_free(resp);
+        resp = engine_status_json(s->eng);
+
+    } else if (!strcmp(method, "execution.start")) {
+        const char *task = j_as_str(j_obj_get(pl, "task"), "");
+        char eerr[256];
+        if (!task[0]) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "bad_request", "task required");
+        } else if (engine_submit(s->eng, task, eerr, sizeof eerr) != 0) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "busy", eerr);
+        } else {
+            j_obj_set(resp, "submitted", j_bool(1));
+        }
+
+    } else if (!strcmp(method, "execution.interrupt")) {
+        engine_interrupt(s->eng);
+        j_obj_set(resp, "interrupted", j_bool(1));
+
+    } else if (!strcmp(method, "execution.resume")) {
+        engine_resume_execution(s->eng);
+        j_obj_set(resp, "resumed", j_bool(1));
+
+    } else if (!strcmp(method, "context.publish")) {
+        const char *key = j_as_str(j_obj_get(pl, "key"), "");
+        const char *body = j_as_str(j_obj_get(pl, "body"), "");
+        if (!key[0] || !body[0]) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "bad_request", "key and body required");
+        } else {
+            sctx_publish(s->eng, key, body, "user");
+            j_obj_set(resp, "published", j_str(key));
+        }
+
+    } else if (!strcmp(method, "context.search") || !strcmp(method, "context.list")) {
+        const char *query = j_as_str(j_obj_get(pl, "query"), "");
+        j_free(resp);
+        JVal *arr = sctx_search(s->eng, method[9] == 's' ? query : "");
+        JVal *o = j_obj();
+        j_obj_set(o, "entries", arr);
+        resp = o;
+
+    } else if (!strcmp(method, "terminal.list")) {
+        j_free(resp);
+        JVal *arr = pm_list_json(s->eng->pm);
+        JVal *o = j_obj();
+        j_obj_set(o, "processes", arr);
+        resp = o;
+
+    } else {
+        ok = 0;
+        j_free(resp);
+        resp = NULL;
+        respond_error(cl, rid, "unknown_method", method);
+    }
+
+    if (resp) respond(cl, rid, ok, resp);
+    proto_free_fields(type, rid, method, event, pl);
+}

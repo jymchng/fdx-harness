@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/fdx
+
+
+❯ SLOW
+
+● This is a deliberately slow stream used to capture animation frames and to test interruption. This
+  is a deliberately slow stream used to capture
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ SLOW
+
+● This is a deliberately slow stream used to capture animation frames and to test interruption. This
+
+
+
+
+
+
+
+
+
+
+* Dilly-dallying… (0s · ↓ 10 tokens)
+  ⎿  Tip: Just want the answer? Run /focus now to hide the steps along the way
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt

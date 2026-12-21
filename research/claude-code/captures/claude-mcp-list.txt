@@ -1,0 +1,12 @@
+Checking MCP server health…
+
+instabox: /usr/local/bin/instabox-mcp mcp - ✔ Connected
+
+MCP config diagnostics ⚠
+
+For help configuring MCP servers, see: ]8;id=c415zw;https://code.claude.com/docs/en/mcphttps://code.claude.com/docs/en/mcp]8;;
+
+[Has warnings] User config (available in all your projects)
+Location: /data/home/.claude.json
+ └ [Warning] [computer-use] mcpServers.computer-use: "computer-use" is a reserved MCP server name and was not loaded
+

@@ -1,0 +1,20 @@
+✻ fdx / Agents Hub                                0 sessions
+  No live sessions discovered.
+  Press N to create one - it runs as an independent process.
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Sessions keep running after you detach; reattach any time.
+
+↑↓ Nav   ↵ Attach   N New   Q Quit
+Ctrl+G Agents Hub ← 0 agents

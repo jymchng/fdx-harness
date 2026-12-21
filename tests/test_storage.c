@@ -1,0 +1,82 @@
+/* fdx - tests/test_storage.c: persistence round-trip (flat backend). */
+#include "../src/storage.h"
+#include "../src/events.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int fails = 0;
+#define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
+
+int main(void) {
+    Config cfg;
+    config_defaults(&cfg);
+
+    /* --- session 1: create agent + messages, flush --- */
+    setenv("HOME", "/tmp/fdx_test_home", 1);
+    fs_mkdir_p("/tmp/fdx_test_home");
+
+    AgentMgr m1;
+    mgr_init(&m1, "/tmp/fdx_test_project", &cfg);
+    CHECK(storage_open("/tmp/fdx_test_project") == 0);
+
+    Agent *a = mgr_create_idle(&m1, "Implement authentication");
+    pthread_mutex_lock(&a->mx);
+    Msg *um = conv_add_user(&a->conv, "Implement authentication", NULL, 0);
+    Msg *am = conv_add_agent(&a->conv);
+    msg_append(am, "I'll add JWT authentication.", strlen("I'll add JWT authentication."));
+    Msg *act = conv_add_activity(&a->conv, "Read 2 files · main.c, server.c", NULL, ACT_DONE);
+    a->status = AG_DONE;
+    pthread_mutex_unlock(&a->mx);
+    (void)um; (void)act;
+
+    Attachment *at = att_new("1", "log line one\nlog line two\n");
+    Msg *um2 = conv_add_user(&a->conv, "check this pasted-text-one", NULL, 0);
+    um2->atts = xrealloc(um2->atts, sizeof *um2->atts);
+    um2->atts[0] = at;
+    um2->natt = 1;
+
+    storage_save_agent(a);
+    storage_save_message(a, um);
+    storage_save_message(a, am);
+    storage_note_activity(a, act);
+    storage_save_message(a, um2);
+    storage_save_attachment(a, um2, at);
+    storage_flush();
+    storage_close();
+
+    /* --- session 2: load and verify --- */
+    AgentMgr m2;
+    mgr_init(&m2, "/tmp/fdx_test_project", &cfg);
+    storage_open("/tmp/fdx_test_project");
+    int n = storage_load(&m2);
+    CHECK(n == 1);
+    if (n == 1) {
+        Agent *b = m2.a[0];
+        fprintf(stderr, "debug: conv.n=%zu task=[%s]\n", b->conv.n, b->task ? b->task : "(null)");
+        for (size_t i = 0; i < b->conv.n; i++)
+            fprintf(stderr, "  msg %zu type=%d text=%.40s\n", i, b->conv.msgs[i]->type,
+                    b->conv.msgs[i]->text ? b->conv.msgs[i]->text : b->conv.msgs[i]->act.summary);
+        CHECK(strcmp(b->name, "agent-1") == 0);
+        CHECK(b->task && strcmp(b->task, "Implement authentication") == 0);
+        CHECK(b->status == AG_DONE);
+        CHECK(b->conv.n == 4);
+        if (b->conv.n == 4) {
+            CHECK(strcmp(b->conv.msgs[0]->text, "Implement authentication") == 0);
+            CHECK(strstr(b->conv.msgs[1]->text, "JWT") != NULL);
+            CHECK(b->conv.msgs[2]->type == MSG_ACTIVITY);
+            CHECK(strcmp(b->conv.msgs[2]->act.summary, "Read 2 files · main.c, server.c") == 0);
+            CHECK(b->conv.msgs[3]->natt == 1);
+            if (b->conv.msgs[3]->natt == 1) {
+                CHECK(strstr(b->conv.msgs[3]->atts[0]->content, "log line two") != NULL);
+            }
+        }
+    }
+    storage_close();
+    mgr_free(&m1);
+    mgr_free(&m2);
+    att_free(at);
+
+    if (fails == 0) { printf("test_storage: OK\n"); return 0; }
+    return 1;
+}

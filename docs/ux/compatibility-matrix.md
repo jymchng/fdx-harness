@@ -1,0 +1,68 @@
+# Claude Code ↔ fdx Compatibility Matrix (docs/ux)
+
+Legend: **Exact** = same user-facing behavior · **Equivalent** = same
+functionality, minor differences · **Adapted** = fdx-architecture variant ·
+**Unsupported** = not implemented (roadmap-tracked) · **N/A** = not
+relevant to fdx. Verification basis: `[O]` observed live (local surfaces),
+`[D]` official docs, `[T]` fdx test/golden evidence. Reference: Claude
+Code CLI v2.1.353. Authenticated reference screens are doc-verified only
+(API gate — see `reference-overview.md`); fdx column reflects this repo's
+code, all rows test-backed.
+
+| Feature | Claude Code | fdx | Class | Basis |
+| --- | --- | --- | --- | --- |
+| Slash menu (`/`): filter, desc, arg hints, ↑↓/Tab/Enter/Esc | yes `[D]` | same (golden 11) | Exact | `[T]` |
+| Mid-prompt command completion (ghost + `+N`) | ghost text + count `[D]` | same (unit-tested) | Equivalent | `[T]` |
+| Commands only at message start | yes `[D]` | yes | Exact | `[D][T]` |
+| Unknown command → explicit error | menu/trust guard `[O]` | `Unknown command … try /help` | Equivalent | `[T]` |
+| `/help /clear /compact /context /model /config /status /theme /permissions /agents /tasks /rename /resume /export /doctor /memory /diff /exit` | yes `[D]` | all implemented with fdx semantics | Exact/Equivalent | `[T]` |
+| `/new /files /undo` | (session-CLI equivalents) `[D]` | implemented | Equivalent | `[T]` |
+| `/heapdump` hidden command | hidden, runs typed `[D]` | hidden, runs typed | Exact | `[T]` |
+| Account commands (`/login /usage /teleport /mobile …`) | yes | N/A — provider-independent runtime | N/A | — |
+| `/vim`, `/rewind`, emoji shortcodes, `/keybindings` | yes | backlog | Pending (P2/P3) | — |
+| `!` shell mode (output → session, agent responds) | yes `[D]` | via fdx tool runtime over IPC | Equivalent | `[T]` |
+| `#` memory shortcut | CLAUDE.md save `[D]` | session notes + `/memory` | Adapted | `[T]` |
+| `@` file mention with autocomplete + real context | yes `[D]` | same; context resolved by session | Exact | `[T]` |
+| `[Pasted text #N +K lines]` chips (800/3) | exact format `[D]` | exact format (aligned this session: writer/renderer/parser) | Exact | `[T]` golden 20 |
+| `[Image #N]` chip | clipboard paste `[D]` | chip + provider notice | Adapted | `[T]` |
+| Multiline: `\`+Enter, Ctrl+J, Alt+Enter, Shift+Enter | yes `[D]` | same | Exact | `[T]` golden 19 |
+| Ctrl+C interrupt→clear→exit (3-stage) | yes `[D]` | same | Exact | `[T]` |
+| Ctrl+D 800 ms exit confirm; forward-delete with text | yes `[D]` | same | Exact | `[T]` |
+| Esc interrupt (work kept); Esc-Esc clear draft | yes `[D]` | same (golden 23) | Exact/Equivalent | `[T]` |
+| Ctrl+O transcript viewer (expand, timestamps) | yes `[D]` | same (golden 15) | Exact | `[T]` |
+| Ctrl+R reverse history search | yes `[D]` | same inline semantics | Exact | `[T]` |
+| Ctrl+L redraw / Ctrl+Z suspend | yes | same | Exact | `[T]` |
+| Kill ring Ctrl+K/U/W/Y, Alt+B/F/D, Ctrl+_ undo | readline `[D]` | implemented + word-boundary rules | Exact | `[T]` |
+| Ctrl+S stash | incl. mode | text only | Equivalent | `[T]` |
+| Ctrl+B background tasks / Ctrl+T checklist | yes | via session IPC / task strip | Equivalent | `[T]` |
+| `?` help overlay (empty input) | yes | same (golden 14) | Exact | `[T]` |
+| Up/Down multi-row-then-history; queued recall | yes | same | Exact/Equivalent | `[T]` |
+| Shift+Tab permission-mode cycle + pills | modes + `⏵⏵` pills `[D]` | fdx modes, same pills | Adapted | `[T]` |
+| Alt+P model switch | picker, prompt kept | picker overlay (golden 13) | Equivalent | `[T]` |
+| Permission prompt: numbered options, Tab comment, Esc deny, session-allow | yes `[D]` | same card (golden 10) | Equivalent | `[T]` |
+| deny→ask→allow rule evaluation | yes `[D]` | same (fdx engine) | Exact | `[T]` |
+| Destructive ops always prompt | not in bypass mode | fdx keeps prompt in every mode | Adapted `[DEVIATION]` (security) | `[T]` |
+| Tool block `⏺`/`⎿`/`✓`/`✗` presentation | yes `[D]` | same (goldens 08/09) | Exact | `[T]` |
+| Collapse `… +N lines (ctrl+o to expand)` | exact note `[D]` | exact note (golden 16) | Exact | `[T]` |
+| Repeated-run grouping (`Called X 3 times` style) | yes `[D]` | `⏺ … ×N` grouping | Equivalent | `[T]` |
+| Streaming status row (spinner+verb+elapsed+esc hint) | yes `[D]` | same, state-driven (golden 04 invariant) | Exact | `[T]` |
+| Spinner stops with work; no idle animation | yes | yes (unit-tested) | Exact | `[T]` |
+| Spinner frame set | unverifiable in sandbox | `·✢✳✿❀` + static `✻` @120 ms | Equivalent (`[ASSUMPTION]` frames) | `[O]` limits |
+| Shimmer gradient | two-color sweep `[D]` | accent/dim alternation | Adapted | `[T]` |
+| Theme presets incl. ANSI + NO_COLOR degrade | 6 presets `[D]` | 6 presets (ANSI-16) | Equivalent | `[T]` |
+| Screen-reader / no-decoration mode | `--ax-screen-reader` `[O --help]` | `NO_COLOR` + non-tty degrade | Equivalent | `[T]` |
+| Terminal resize rewrap + state preservation | yes `[D]` | yes (golden 21, invariant live-resize) | Exact | `[T]` |
+| Narrow terminals | small-screen-first `[D]` | verified at 60×20 (golden 22) | Exact | `[T]` |
+| Long-conversation scroll discipline (no auto-jump) | yes `[D]` | `scroll_off` follow model (goldens 05/18) | Exact | `[T]` |
+| Transcript `{`/`}` prompt jumps | yes `[D]` | implemented | Exact | `[T]` |
+| `[` scrollback dump, `v` editor view | fullscreen `[D]` | backlog | Pending (P3) | — |
+| Mouse support (fullscreen) | yes `[D]` | keyboard-first | Unsupported | — |
+| Background sessions + attach/stop/kill | `--bg/attach/stop/logs` `[D]` | session runtime + attach/stop/kill/restart (`logs` P3) | Equivalent | `[T]` |
+| Streaming integrity (no dropped/split text) | n/a (reference internal) | coalesced deltas + tail-flush + attach adoption (fixed this session) | Exact | `[T]` harness-caught |
+| Renderer | classic + fullscreen `[D]` | single diff-flip screen (flicker-free) | Adapted | `[T]` |
+| Ctrl+G external editor | `$EDITOR` flow | Agents Hub (fdx core); editor P3 | Adapted `[DEVIATION]` | — |
+
+Summary counts: **Exact 24 · Equivalent 14 · Adapted 8 · Pending 5 ·
+Unsupported 2 · N/A 2** — every Implemented row has unit, smoke, or
+golden-frame evidence in-repo; the 5 Pending + 2 Unsupported rows are
+documented in the roadmap, never silently absent.

@@ -1,0 +1,340 @@
+=== baseline 16 lines, max height | keys sent: none | cursor 5,29 | pane 100x32 ===
+
+✻ Brewed for 2s · done 8:30 AM
+
+❯ line1
+  line2
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Cogitated for 2s · done 8:30 AM
+
+─── ↑ 5 more ───────────────────────────────────────────────────────────────────────────────────────
+  A6
+  A7
+  A8
+  A9
+  A10
+  A11
+  A12
+  A13
+  A14
+  A15
+  A16
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== Up | keys sent: Up | cursor 5,28 | pane 100x32 ===
+
+✻ Brewed for 2s · done 8:30 AM
+
+❯ line1
+  line2
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Cogitated for 2s · done 8:30 AM
+
+─── ↑ 5 more ───────────────────────────────────────────────────────────────────────────────────────
+  A6
+  A7
+  A8
+  A9
+  A10
+  A11
+  A12
+  A13
+  A14
+  A15
+  A16
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== Up again | keys sent: Up | cursor 5,27 | pane 100x32 ===
+
+✻ Brewed for 2s · done 8:30 AM
+
+❯ line1
+  line2
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Cogitated for 2s · done 8:30 AM
+
+─── ↑ 5 more ───────────────────────────────────────────────────────────────────────────────────────
+  A6
+  A7
+  A8
+  A9
+  A10
+  A11
+  A12
+  A13
+  A14
+  A15
+  A16
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== Down | keys sent: Down | cursor 5,28 | pane 100x32 ===
+
+✻ Brewed for 2s · done 8:30 AM
+
+❯ line1
+  line2
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Cogitated for 2s · done 8:30 AM
+
+─── ↑ 5 more ───────────────────────────────────────────────────────────────────────────────────────
+  A6
+  A7
+  A8
+  A9
+  A10
+  A11
+  A12
+  A13
+  A14
+  A15
+  A16
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== Ctrl+P | keys sent: C-p | cursor 5,27 | pane 100x32 ===
+
+✻ Brewed for 2s · done 8:30 AM
+
+❯ line1
+  line2
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Cogitated for 2s · done 8:30 AM
+
+─── ↑ 5 more ───────────────────────────────────────────────────────────────────────────────────────
+  A6
+  A7
+  A8
+  A9
+  A10
+  A11
+  A12
+  A13
+  A14
+  A15
+  A16
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== Ctrl+N | keys sent: C-n | cursor 5,28 | pane 100x32 ===
+
+✻ Brewed for 2s · done 8:30 AM
+
+❯ line1
+  line2
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Cogitated for 2s · done 8:30 AM
+
+─── ↑ 5 more ───────────────────────────────────────────────────────────────────────────────────────
+  A6
+  A7
+  A8
+  A9
+  A10
+  A11
+  A12
+  A13
+  A14
+  A15
+  A16
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== PageUp (PPage) | keys sent: PPage | cursor 5,28 | pane 100x32 ===
+❯ history probe
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Brewed for 2s · done 8:30 AM
+
+❯ line1
+  line2
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+                                     Jump to bottom (ctrl+End) ↓
+
+─── ↑ 5 more ───────────────────────────────────────────────────────────────────────────────────────
+  A6
+  A7
+  A8
+  A9
+  A10
+  A11
+  A12
+  A13
+  A14
+  A15
+  A16
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== PageDown (NPage) | keys sent: NPage | cursor 5,28 | pane 100x32 ===
+
+✻ Brewed for 2s · done 8:30 AM
+
+❯ line1
+  line2
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Cogitated for 2s · done 8:30 AM
+
+─── ↑ 5 more ───────────────────────────────────────────────────────────────────────────────────────
+  A6
+  A7
+  A8
+  A9
+  A10
+  A11
+  A12
+  A13
+  A14
+  A15
+  A16
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== Home | keys sent: Home | cursor 2,28 | pane 100x32 ===
+
+✻ Brewed for 2s · done 8:30 AM
+
+❯ line1
+  line2
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Cogitated for 2s · done 8:30 AM
+
+─── ↑ 5 more ───────────────────────────────────────────────────────────────────────────────────────
+  A6
+  A7
+  A8
+  A9
+  A10
+  A11
+  A12
+  A13
+  A14
+  A15
+  A16
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== End | keys sent: End | cursor 5,28 | pane 100x32 ===
+
+✻ Brewed for 2s · done 8:30 AM
+
+❯ line1
+  line2
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Cogitated for 2s · done 8:30 AM
+
+─── ↑ 5 more ───────────────────────────────────────────────────────────────────────────────────────
+  A6
+  A7
+  A8
+  A9
+  A10
+  A11
+  A12
+  A13
+  A14
+  A15
+  A16
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+

@@ -1,0 +1,73 @@
+# fdx configuration — copy to ~/.config/fdx/config.toml
+# All values shown are the built-in defaults.
+
+[general]
+theme = "dark"            # "mono" or "none" disables terminal colors
+show_timestamps = false   # prefix conversation lines with [HH:MM]
+auto_scroll = true
+
+[agent]
+default_model = "default"
+max_iterations = 50       # max tool calls per agent turn
+max_concurrent_agents = 4 # agents running simultaneously
+
+[ui]
+animation = true          # spinner animation; false = static glyph, no streaming delay
+show_activity = true
+
+[permissions]
+auto_approve_reads = true      # reads / searches / listings run without prompting
+auto_approve_writes = false    # file writes, creates, edits, deletes ask first
+auto_approve_commands = false  # shell commands ask first
+# Note: destructive commands (rm -rf, git reset --hard, sudo, ...) always
+# require explicit approval regardless of these settings.
+
+# --- Phase 2: multi-session runtime (PRD section 17) ---
+[sessions]
+max_sessions = 8               # concurrent independent session processes
+max_clients_per_session = 4    # simultaneous TUI/CLI clients per session
+
+[ipc]
+max_message_size = 8388608     # max framed message bytes (8 MiB, PRD 8.1)
+client_queue_limit = 1048576   # per-client outbound queue bytes (backpressure)
+
+[process]
+startup_timeout_seconds = 10   # manager waits for the session handshake
+shutdown_timeout_seconds = 5   # graceful stop window
+heartbeat_interval_seconds = 10
+
+# --- Phase 3: coding agent execution engine (PRD section 16) ---
+[agents]
+max_concurrent = 5             # agents running at once per session
+dynamic_spawn = true           # orchestrator may create agents on demand
+max_delegation_depth = 4       # max sub-delegation chain length
+
+[orchestration]
+strategy = "dynamic"           # dynamic | lead_workers | specialized | parallel
+continuous_execution = true    # observe -> evaluate -> repair loop
+
+[workspace]
+strategy = "hybrid"            # hybrid (worktree, else copy) | worktree | copy | none
+preserve_on_failure = true     # keep failed agents' workspaces for inspection
+cleanup_completed = false      # remove workspaces after successful integration
+
+[permissions]
+mode = "autonomous"            # autonomous | allowlist | always_ask | tiers
+network = false                # network-capable tools are disabled by default
+# Note: destructive operations always require explicit approval regardless of
+# mode, and a missing per-agent capability denies the operation outright (it
+# cannot be bypassed through delegation).
+
+[execution]
+max_runtime_seconds = 3600     # mission deadline
+detect_stuck_agents = true     # repeated identical failures trigger intervention
+automatic_restart = true       # crashed/failed agents are restarted with context
+
+[review]
+automated = true               # build/test/lint quality gate
+adversarial = true             # independent problem-searching review pass
+block_on_critical = true       # CRITICAL findings block completion until waived
+
+[integration]
+strategy = "agent"             # dedicated integration agent collects changes
+require_validation = true      # build+test must pass before completion

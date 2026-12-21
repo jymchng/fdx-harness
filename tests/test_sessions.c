@@ -1,0 +1,251 @@
+/* fdx - tests/test_sessions.c
+ *
+ * THE PRD MILESTONE (section 29):
+ *   Create two independent fdx session processes, connect to both through
+ *   separate Unix Domain Sockets, send messages to both, disconnect, and
+ *   verify that both sessions continue operating independently.
+ *
+ * Plus session lifecycle tests (PRD 23.3): attach/detach, controller lease,
+ * crash isolation, stale cleanup, stop, restart with preserved history. */
+#include "../src/session/manager.h"
+#include "../src/session/session.h"
+#include "../src/ipc/ipc.h"
+#include "../src/util.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <signal.h>
+#include <sys/wait.h>
+
+static int fails = 0;
+#define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; fflush(stderr); } } while (0)
+
+#define PROJ_A "/tmp/fdx-test-proj-a"
+#define PROJ_B "/tmp/fdx-test-proj-b"
+#define PROJ_C "/tmp/fdx-test-proj-c"
+
+static void make_project(const char *path) {
+    char cmd[512];
+    snprintf(cmd, sizeof cmd, "rm -rf %s && mkdir -p %s", path, path);
+    system(cmd);
+    char f[600];
+    snprintf(f, sizeof f, "%s/hello.txt", path);
+    fs_write_file(f, "hello world\n", 12);
+}
+
+/* wait until agent status string matches; timeout ms */
+static int wait_status(FdxIpcClient *c, const char *want, int timeout_ms) {
+    int64_t deadline = now_ms() + timeout_ms;
+    while (now_ms() < deadline) {
+        int ok = 0;
+        JVal *resp = NULL;
+        if (ipc_client_request(c, "session.status", j_obj(), 1000, &ok, &resp) == 0 && ok) {
+            const char *st = j_as_str(j_obj_get(resp, "agent_status"), "");
+            int match = strcmp(st, want) == 0;
+            j_free(resp);
+            if (match) return 1;
+        } else {
+            j_free(resp);
+        }
+        msleep(60);
+    }
+    return 0;
+}
+
+int main(void) {
+    signal(SIGPIPE, SIG_IGN);
+    char rtdir[300];
+    snprintf(rtdir, sizeof rtdir, "/tmp/fdx-test-sessions-rt");
+    char binpath[600];
+    if (!realpath("./fdx-session", binpath)) {
+        fprintf(stderr, "FAIL: ./fdx-session not built\n");
+        return 1;
+    }
+    setenv("FDX_RUNTIME_DIR", rtdir, 1);
+    setenv("FDX_SESSION_BIN", binpath, 1);
+    system("rm -rf /tmp/fdx-test-sessions-rt");
+    make_project(PROJ_A);
+    make_project(PROJ_B);
+    make_project(PROJ_C);
+
+    Config cfg;
+    config_defaults(&cfg);
+    cfg.startup_timeout_seconds = 10;
+
+    SessionManager mgr;
+    CHECK(smgr_init(&mgr, &cfg) == 0);
+
+    /* ================= THE MILESTONE ================= */
+    char idA[9] = "", idB[9] = "";
+    CHECK(smgr_create(&mgr, PROJ_A, "Build authentication", idA) == 0);
+    CHECK(smgr_create(&mgr, PROJ_B, "Refactor frontend", idB) == 0);
+    CHECK(session_id_valid(idA) && session_id_valid(idB));
+    CHECK(strcmp(idA, idB) != 0);
+    fprintf(stderr, "milestone: sessions %s and %s created\n", idA, idB);
+
+    /* two distinct session processes, both alive, each with its own socket */
+    ManagedSession *ra = smgr_find(&mgr, idA);
+    ManagedSession *rb = smgr_find(&mgr, idB);
+    CHECK(ra && rb);
+    CHECK(ra->pid > 0 && rb->pid > 0 && ra->pid != rb->pid);
+    CHECK(process_is_fdx_session(ra->pid) && process_is_fdx_session(rb->pid));
+    char sockA[700], sockB[700];
+    session_socket_path(&mgr.rt, idA, sockA, sizeof sockA);
+    session_socket_path(&mgr.rt, idB, sockB, sizeof sockB);
+    CHECK(strcmp(sockA, sockB) != 0);
+    CHECK(fs_exists(sockA) && fs_exists(sockB));
+
+    /* connect to both through separate UDS endpoints */
+    FdxIpcClient *ca = ipc_client_new(sockA, FDX_DEFAULT_MAX_MSG);
+    FdxIpcClient *cb = ipc_client_new(sockB, FDX_DEFAULT_MAX_MSG);
+    CHECK(ipc_client_connect(ca, 2000) == 0);
+    CHECK(ipc_client_connect(cb, 2000) == 0);
+    char err[256];
+    JVal *hello = NULL;
+    CHECK(ipc_client_hello(ca, "fdx", "controller", &hello, err, sizeof err) == 0);
+    CHECK(strcmp(j_as_str(j_obj_get(hello, "role"), ""), "controller") == 0);
+    j_free(hello);
+    CHECK(ipc_client_hello(cb, "fdx", "controller", &hello, err, sizeof err) == 0);
+    /* session B is a different process: lease is per-session, so this one
+     * also gets the controller role for ITS session */
+    CHECK(strcmp(j_as_str(j_obj_get(hello, "role"), ""), "controller") == 0);
+    j_free(hello);
+
+    /* send messages to BOTH sessions */
+    int ok = 0;
+    JVal *resp = NULL;
+    JVal *msgA = j_obj();
+    j_obj_set(msgA, "text", j_str("list the files"));
+    CHECK(ipc_client_request(ca, "agent.send_message", msgA, 2000, &ok, &resp) == 0 && ok);
+    j_free(resp);
+    JVal *msgB = j_obj();
+    j_obj_set(msgB, "text", j_str("read hello.txt"));
+    CHECK(ipc_client_request(cb, "agent.send_message", msgB, 2000, &ok, &resp) == 0 && ok);
+    j_free(resp);
+
+    /* both conversations advance independently */
+    CHECK(wait_status(ca, "Completed", 15000));
+    CHECK(wait_status(cb, "Completed", 15000));
+
+    /* history contains user + agent text in both sessions */
+    const char *hist = NULL;
+    CHECK(ipc_client_request(ca, "agent.get_history", j_obj(), 3000, &ok, &resp) == 0 && ok);
+    hist = j_dump(resp);
+    CHECK(strstr(hist, "list the files") != NULL);
+    free((void *)hist);
+    long histA = j_arr_len(resp);
+    j_free(resp);
+    CHECK(histA >= 2);
+    CHECK(ipc_client_request(cb, "agent.get_history", j_obj(), 3000, &ok, &resp) == 0 && ok);
+    hist = j_dump(resp);
+    CHECK(strstr(hist, "hello.txt") != NULL);
+    free((void *)hist);
+    CHECK(j_arr_len(resp) >= 2);
+    j_free(resp);
+
+    /* ============ DISCONNECT: sessions must keep running (Rules 2, 8) ============ */
+    ipc_client_free(ca);
+    ipc_client_free(cb);
+    msleep(300);
+    CHECK(smgr_ping_all(&mgr) == 2);
+    CHECK(process_is_fdx_session(ra->pid));
+    CHECK(process_is_fdx_session(rb->pid));
+    fprintf(stderr, "milestone: clients disconnected, both sessions still alive\n");
+
+    /* controller lease was released on disconnect (PRD 7.4) */
+    FdxIpcClient *ca2 = ipc_client_new(sockA, FDX_DEFAULT_MAX_MSG);
+    CHECK(ipc_client_connect(ca2, 2000) == 0);
+    CHECK(ipc_client_hello(ca2, "fdx", "controller", &hello, err, sizeof err) == 0);
+    CHECK(strcmp(j_as_str(j_obj_get(hello, "role"), ""), "controller") == 0);
+    j_free(hello);
+    CHECK(ipc_client_request(ca2, "agent.get_history", j_obj(), 3000, &ok, &resp) == 0 && ok);
+    CHECK(j_arr_len(resp) >= 2);   /* conversation intact after reconnect */
+    j_free(resp);
+
+    /* observer role on the same session while controller exists */
+    FdxIpcClient *obs = ipc_client_new(sockA, FDX_DEFAULT_MAX_MSG);
+    CHECK(ipc_client_connect(obs, 2000) == 0);
+    CHECK(ipc_client_hello(obs, "fdx", "controller", &hello, err, sizeof err) == 0);
+    CHECK(strcmp(j_as_str(j_obj_get(hello, "role"), ""), "observer") == 0);
+    CHECK(strcmp(j_as_str(j_obj_get(hello, "controller"), ""), "busy") == 0);
+    j_free(hello);
+    /* observers may read but not control (PRD 15.3) */
+    CHECK(ipc_client_request(obs, "agent.get_status", j_obj(), 2000, &ok, &resp) == 0 && ok);
+    j_free(resp);
+    JVal *denied = j_obj();
+    j_obj_set(denied, "text", j_str("nope"));
+    CHECK(ipc_client_request(obs, "agent.send_message", denied, 2000, &ok, &resp) != 0 || !ok);
+    j_free(resp);
+    ipc_client_free(obs);
+
+    /* ============ crash isolation: A crashes, B unaffected (PRD 3.2) ============ */
+    kill(ra->pid, SIGKILL);
+    waitpid(ra->pid, NULL, 0);
+    msleep(300);
+    CHECK(process_is_fdx_session(rb->pid));      /* B survives A's crash */
+    CHECK(smgr_ping_all(&mgr) >= 1);
+    fprintf(stderr, "milestone: session %s crashed, session %s unaffected\n", idA, idB);
+
+    /* stale runtime entries of A are cleaned (PRD 6.4) */
+    CHECK(smgr_cleanup_stale(&mgr) >= 0);
+    CHECK(!fs_exists(sockA));
+    session_socket_path(&mgr.rt, idA, sockA, sizeof sockA);
+    CHECK(!fs_exists(sockA));
+
+    /* ============ stop: graceful shutdown (PRD 12.5, 21.1) ============ */
+    CHECK(smgr_stop(&mgr, idB, 8000) == 0);
+    msleep(200);
+    CHECK(!process_is_fdx_session(rb->pid));
+    CHECK(!fs_exists(sockB));                    /* socket removed on clean stop */
+    /* history remains in storage namespace (PRD 11.3) */
+
+    /* ============ restart preserves identity + history (PRD 12.7) ============ */
+    char idC[9] = "";
+    CHECK(smgr_create(&mgr, PROJ_C, "create notes.txt", idC) == 0);
+    session_socket_path(&mgr.rt, idC, sockA, sizeof sockA);
+    FdxIpcClient *cc = ipc_client_new(sockA, FDX_DEFAULT_MAX_MSG);
+    CHECK(ipc_client_connect(cc, 2000) == 0);
+    CHECK(ipc_client_hello(cc, "fdx", "controller", &hello, err, sizeof err) == 0);
+    j_free(hello);
+    /* this task requires a file write -> approval round-trip over IPC
+     * (PRD 9.3 agent.approve + 10.1 agent.approval_required) */
+    CHECK(wait_status(cc, "Awaiting approval", 10000));
+    CHECK(ipc_client_request(cc, "agent.approve", j_obj(), 3000, &ok, &resp) == 0 && ok);
+    j_free(resp);
+    CHECK(wait_status(cc, "Completed", 15000));
+    CHECK(ipc_client_request(cc, "agent.get_history", j_obj(), 3000, &ok, &resp) == 0 && ok);
+    long before = (long)j_arr_len(resp);
+    CHECK(before >= 2);
+    j_free(resp);
+    ipc_client_free(cc);
+    CHECK(smgr_stop(&mgr, idC, 8000) == 0);
+    msleep(200);
+
+    char idC2[9] = "";
+    CHECK(smgr_restart(&mgr, idC, idC2) == 0);
+    CHECK(strcmp(idC2, idC) == 0);               /* identity preserved */
+    cc = ipc_client_new(sockA, FDX_DEFAULT_MAX_MSG);
+    CHECK(ipc_client_connect(cc, 2000) == 0);
+    CHECK(ipc_client_hello(cc, "fdx", "observer", &hello, err, sizeof err) == 0);
+    j_free(hello);
+    CHECK(ipc_client_request(cc, "agent.get_history", j_obj(), 3000, &ok, &resp) == 0 && ok);
+    CHECK((long)j_arr_len(resp) == before);      /* history restored */
+    j_free(resp);
+    ipc_client_free(cc);
+    CHECK(smgr_stop(&mgr, idC, 8000) == 0);
+
+    /* ============ discovery reflects real processes (PRD 6.3) ============ */
+    CHECK(smgr_discover(&mgr) >= 0);
+    CHECK(smgr_ping_all(&mgr) == 0);             /* all stopped/killed */
+
+    smgr_free(&mgr);
+    system("rm -rf " PROJ_A " " PROJ_B " " PROJ_C " /tmp/fdx-test-sessions-rt");
+
+    if (fails == 0) {
+        printf("test_sessions: ALL PASSED (PRD milestone verified)\n");
+    } else {
+        printf("test_sessions: %d FAILURES\n", fails);
+    }
+    return fails ? 1 : 0;
+}

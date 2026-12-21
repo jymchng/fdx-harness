@@ -1,0 +1,32 @@
+
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Worked for 2s · done 8:42 AM
+
+❯ BASH5
+
+● I'll run a harmless command.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  We're changing auto mode to no longer charge for classifier requests in Claude Code.
+
+  However, this session isn't eligible because your requests go through 127.0.0.1:8978, which
+  isn't compatible with this update.
+
+  Auto mode works for now, and its classifier requests are billed as before. These classifier
+  requests will end. After that, in sessions like this one, you'll be asked to approve each action
+  that needs a check, or it will be denied.
+
+  To fix it and access the new version of auto mode, ask your gateway to implement:
+  https://code.claude.com/docs/en/auto-mode-classifier-billing
+
+  Enter to continue · Esc to cancel

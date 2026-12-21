@@ -1,0 +1,83 @@
+/* fdx - tests/test_util.c */
+#include "../src/util.h"
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+static int fails = 0;
+#define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
+
+int main(void) {
+    /* strbuf */
+    Sb b; sb_init(&b);
+    sb_add(&b, "hello");
+    sb_addch(&b, ' ');
+    sb_addf(&b, "%s %d", "world", 42);
+    CHECK(strcmp(b.s, "hello world 42") == 0);
+    sb_clear(&b);
+    CHECK(b.len == 0);
+    sb_addf(&b, "%s", "x");
+    CHECK(strcmp(b.s, "x") == 0);
+    sb_free(&b);
+
+    /* path normalize */
+    char *n = path_normalize("a/./b/../c");
+    CHECK(strcmp(n, "a/c") == 0);
+    free(n);
+    n = path_normalize("/foo//bar/");
+    CHECK(strcmp(n, "/foo/bar") == 0);
+    free(n);
+    n = path_normalize("../x");
+    CHECK(strcmp(n, "../x") == 0);
+    free(n);
+
+    /* path_is_within */
+    CHECK(path_is_within("/root/proj", "/root/proj/src/main.c"));
+    CHECK(path_is_within("/root/proj", "/root/proj"));
+    CHECK(!path_is_within("/root/proj", "/root/proj2/x"));
+    CHECK(!path_is_within("/root/proj", "/etc/passwd"));
+
+    /* path_tilde */
+    setenv("HOME", "/home/tester", 1);
+    n = path_tilde("/home/tester/code/project");
+    CHECK(strcmp(n, "~/code/project") == 0);
+    free(n);
+
+    /* fuzzy */
+    CHECK(fuzzy_match("mc", "src/main.c"));
+    CHECK(fuzzy_match("main", "src/main.c"));
+    CHECK(!fuzzy_match("zzz", "src/main.c"));
+
+    /* fs roundtrip */
+    const char *tmp = "/tmp/fdx_test_util_dir/f.txt";
+    unlink(tmp);
+    unlink("/tmp/fdx_test_util_dir/sub/a.txt");
+    fs_mkdir_p("/tmp/fdx_test_util_dir");
+    fs_mkdir_p("/tmp/fdx_test_util_dir/sub");
+    CHECK(fs_write_file(tmp, "hello\nworld\n", 12) == 0);
+    CHECK(fs_exists(tmp));
+    CHECK(!fs_is_dir(tmp));
+    char *data = NULL; size_t len = 0;
+    CHECK(fs_read_file(tmp, &data, &len) == 0);
+    CHECK(len == 12 && memcmp(data, "hello\nworld\n", 12) == 0);
+    free(data);
+
+    /* list + walk */
+    fs_write_file("/tmp/fdx_test_util_dir/sub/a.txt", "a", 1);
+    size_t cnt = 0;
+    char **lst = fs_list_dir("/tmp/fdx_test_util_dir", &cnt);
+    CHECK(lst && cnt == 2); /* f.txt + sub/ */
+    fs_free_list(lst, cnt);
+    lst = fs_walk_files("/tmp/fdx_test_util_dir", &cnt, 100);
+    CHECK(lst && cnt == 2); /* f.txt + sub/a.txt */
+    fs_free_list(lst, cnt);
+
+    /* misc */
+    CHECK(str_contains_ci("Hello World", "world"));
+    CHECK(str_starts_ci("README.md", "read"));
+    CHECK(hash_str("abc") != hash_str("abd"));
+
+    if (fails == 0) { printf("test_util: OK\n"); return 0; }
+    return 1;
+}

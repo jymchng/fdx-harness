@@ -1,0 +1,32 @@
+ ▟██████▙  fdx 4.0
+ █  ✻   █  Agents Hub · 2 sessions
+ ▜██████▛  /data/tmp/fdx-lab-proj3
+  Completed
+  Finished sessions wait here for review
+  ❯ ✓ session-359c09b0                                                                          DONE
+      durable name
+    ✓ session-8d613edd                                                                          DONE
+      model test
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+⏸ manual mode on · ↑↓ navigate · ↵ attach · space reply · ctrl+r rename · N new · Q quit

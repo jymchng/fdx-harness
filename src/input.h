@@ -1,0 +1,61 @@
+/* fdx - input.h: single-line editor with history (multiline content allowed). */
+#ifndef FDX_INPUT_H
+#define FDX_INPUT_H
+
+#include "util.h"
+#include "text.h"
+
+typedef struct {
+    Sb buf;
+    size_t cur;        /* byte offset, always on a codepoint boundary */
+    char **hist; size_t nh, hcap;
+    int hist_idx;      /* -1 = not browsing */
+    Sb draft;          /* saved draft while browsing */
+    int browsing;
+    /* undo stack (text + cursor snapshots), Claude Code Ctrl+_ */
+    struct { char *text; size_t cur; } *undo;
+    size_t nu, ucap;
+} Editor;
+
+void ed_init(Editor *e);
+void ed_free(Editor *e);
+void ed_insert(Editor *e, const char *s, size_t n);   /* raw bytes at cursor */
+void ed_insert_cp(Editor *e, uint32_t cp);
+void ed_backspace(Editor *e);
+void ed_delete(Editor *e);
+void ed_left(Editor *e);
+void ed_right(Editor *e);
+void ed_home(Editor *e);
+void ed_end(Editor *e);
+void ed_clear(Editor *e);
+void ed_set_text(Editor *e, const char *s);
+/* returns malloc'd text and resets editor (pushes to history), or NULL if empty */
+char *ed_submit(Editor *e);
+void ed_history_prev(Editor *e);
+void ed_history_next(Editor *e);
+/* number of hard-wrapped display lines the content needs at given width */
+int ed_count_lines(Editor *e, int width);
+/* word boundary before cursor (for @ token detection): returns byte offset of
+   the start of the token containing the cursor, stopping at whitespace */
+size_t ed_token_start(Editor *e);
+
+/* --- readline-style editing (Claude Code parity, Phase 4) ---
+ * Word rule A (Alt+B/F/D, Option+Delete): a word is a run of letters and
+ * digits; punctuation separates words (src/utils/foo.ts stops at ts, foo,
+ * utils, src). Word rule B (Ctrl+W): deletes back to previous whitespace,
+ * ignoring punctuation. Kill ring: Ctrl+K/U/W store deleted text, Ctrl+Y
+ * pastes it back. Ctrl+_ undoes the last input edit. */
+void ed_kill_end(Editor *e);        /* Ctrl+K: delete to end of line */
+void ed_kill_home(Editor *e);       /* Ctrl+U: delete to line start */
+void ed_kill_word(Editor *e);       /* Ctrl+W: delete to previous whitespace */
+void ed_yank(Editor *e);            /* Ctrl+Y: paste last kill */
+void ed_word_left(Editor *e);       /* Alt+B: back one word (rule A) */
+void ed_word_right(Editor *e);      /* Alt+F: forward one word (rule A) */
+void ed_kill_word_end(Editor *e);   /* Alt+D: delete to word end (rule A) */
+void ed_undo(Editor *e);            /* Ctrl+_: undo last input edit */
+/* byte offset of the start of the word before the cursor (rule A) */
+size_t ed_word_start(Editor *e);
+/* byte offset of the end of the word after the cursor (rule A) */
+size_t ed_word_end(Editor *e);
+
+#endif

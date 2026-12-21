@@ -1,0 +1,21 @@
+[
+  {
+    "pid": 108774,
+    "cwd": "/data/home/fdx",
+    "kind": "interactive",
+    "startedAt": 1797841685788,
+    "sessionId": "5ed2127b-704a-4f22-9294-bbca82c61ff7",
+    "name": "fdx-4f",
+    "status": "idle"
+  },
+  {
+    "pid": 109321,
+    "cwd": "/data/home/fdx",
+    "kind": "interactive",
+    "startedAt": 1797841747552,
+    "sessionId": "ec86516b-a8c5-4014-acf6-241c50276003",
+    "name": "fdx-13",
+    "status": "waiting",
+    "waitingFor": "dialog open"
+  }
+]

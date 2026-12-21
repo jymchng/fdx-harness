@@ -1,0 +1,16 @@
+
+           Claude Code v2.1.336
+ ▐▛███▛█   Opus 5.5
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   ~/fdx
+
+
+
+
+
+
+
+────────────────────────────────────────
+❯ Try "refactor <filepath>"
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

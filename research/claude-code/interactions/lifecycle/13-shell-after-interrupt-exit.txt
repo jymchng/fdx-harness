@@ -1,0 +1,32 @@
+user@instabox-cosmic-glacier-6220:~/fdx$ cd /data/home/fdx
+user@instabox-cosmic-glacier-6220:~/fdx$ echo SHELL-MARKER-BEFORE
+SHELL-MARKER-BEFORE
+user@instabox-cosmic-glacier-6220:~/fdx$ ANTHROPIC_API_KEY=sk-ant-api03-testtesttest ANTHROPIC_BASE_
+URL=http://127.0.0.1:8977 claude --bare
+user@instabox-cosmic-glacier-6220:~/fdx$ ANTHROPIC_API_KEY=sk-ant-api03-testtesttest ANTHROPIC_BASE_
+URL=http://127.0.0.1:8977 claude --bare
+user@instabox-cosmic-glacier-6220:~/fdx$ ANTHROPIC_API_KEY=sk-ant-api03-testtesttest ANTHROPIC_BASE_
+URL=http://127.0.0.1:8977 claude --bare
+user@instabox-cosmic-glacier-6220:~/fdx$ ANTHROPIC_API_KEY=sk-ant-api03-testtesttest ANTHROPIC_BASE_
+URL=http://127.0.0.1:8977 claude --bare
+
+Resume this session with:
+claude --bare --resume a366b17d-a94b-4865-a20d-5e137ad1ad70
+user@instabox-cosmic-glacier-6220:~/fdx$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

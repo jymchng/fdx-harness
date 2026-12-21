@@ -1,0 +1,727 @@
+/* fdx - engine.c: agent execution threads.
+ *
+ * The engine owns the agent loop: it feeds queued prompts to the provider,
+ * streams text into the conversation, executes tool calls (with the
+ * capability + approval gates), consolidates consecutive tool activity into
+ * compact lines, tracks file changes and reports status.
+ *
+ * Phase 3 additions (Execution Engine PRD):
+ *   - per-agent capability tiers gate every tool (PRD 6.2/6.3): a missing
+ *     capability denies outright and cannot be approved around
+ *   - tool calls run inside the agent's isolated workspace root (PRD 4)
+ *   - pause/resume between prompts (PRD 8.2)
+ *   - extended tool set: fs.move/copy/stat/patch/diff, git.*, build/test
+ *     runners, code intelligence, background terminal processes (PRD 5)
+ *   - stuck detection signals (PRD 10.4) and tool invocation auditing
+ *     (PRD 5.1) through the execution engine */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "agent.h"
+#include "provider.h"
+#include "tools.h"
+#include "events.h"
+#include "config.h"
+#include "../storage.h"
+#include "../util.h"
+#include "../log.h"
+#include "../engine/engine.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <unistd.h>
+#include <signal.h>
+#include <sys/stat.h>
+
+typedef struct {
+    char verb[16];
+    char **targets; size_t n, cap;
+    Msg *live;         /* running activity message (or NULL) */
+    int fail;
+    char *fail_note;
+} Bucket;
+
+typedef struct {
+    AgentMgr *mgr;
+    Agent *a;
+    const Config *cfg;
+    AgentOps ops;
+    Bucket bucket;
+    Msg *cur_msg;      /* streaming agent message */
+    int text_open;
+    int tool_calls;
+} EngCtx;
+
+static void eng_lock(Agent *a) { pthread_mutex_lock(&a->mx); }
+static void eng_unlock(Agent *a) { pthread_mutex_unlock(&a->mx); }
+static const char *a_root(EngCtx *c) { return engine_agent_root(c->a->mgr->eng, c->a); }
+
+/* ---- bucket (activity consolidation, PRD section 6.4) ---- */
+static void bucket_reset(EngCtx *c) {
+    for (size_t i = 0; i < c->bucket.n; i++) free(c->bucket.targets[i]);
+    free(c->bucket.targets);
+    free(c->bucket.fail_note);
+    memset(&c->bucket, 0, sizeof c->bucket);
+}
+
+static char *bucket_summary(EngCtx *c) {
+    Bucket *b = &c->bucket;
+    Sb s; sb_init(&s);
+    if (b->n == 0) { sb_free(&s); return xstrdup(""); }
+    if (b->n == 1) {
+        sb_addf(&s, "%s %s", b->verb, b->targets[0]);
+    } else {
+        sb_addf(&s, "%s %zu files · ", b->verb, b->n);
+        size_t show = b->n < 3 ? b->n : 3;
+        for (size_t i = 0; i < show; i++) {
+            if (i) sb_add(&s, ", ");
+            sb_add(&s, b->targets[i]);
+        }
+        if (b->n > show) sb_add(&s, ", ...");
+    }
+    if (b->fail_note) sb_addf(&s, " · %s", b->fail_note);
+    return s.s;
+}
+
+static void bucket_flush(EngCtx *c, ActStatus force_status) {
+    Bucket *b = &c->bucket;
+    if (b->n == 0 && !b->live) { bucket_reset(c); return; }
+    char *summary = bucket_summary(c);
+    ActStatus st = force_status != (ActStatus)-1 ? force_status
+                   : (b->fail ? ACT_FAIL : ACT_DONE);
+    Msg *m = NULL;
+    eng_lock(c->a);
+    if (b->live) {
+        if (b->n > 0) conv_set_activity(b->live, summary, NULL, st);
+        else conv_set_activity(b->live, NULL, NULL, st); /* keep shown summary */
+        m = b->live;
+    } else if (b->n > 0) {
+        m = conv_add_activity(&c->a->conv, summary, NULL, st);
+    }
+    eng_unlock(c->a);
+    if (m) {
+        storage_note_activity(c->a, m);
+        ev_post(EV_ACT, c->a->id);
+    }
+    free(summary);
+    bucket_reset(c);
+}
+
+static void bucket_ensure_live(EngCtx *c) {
+    Bucket *b = &c->bucket;
+    if (b->live) return;
+    char *summary = bucket_summary(c);
+    eng_lock(c->a);
+    b->live = conv_add_activity(&c->a->conv,
+                                summary && *summary ? summary : "Working",
+                                c->a->op, ACT_RUNNING);
+    eng_unlock(c->a);
+    free(summary);
+    ev_post(EV_ACT, c->a->id);
+}
+
+/* ---- ops callbacks ---- */
+static void eng_text(void *ud, const char *s, size_t n) {
+    EngCtx *c = ud;
+    if (c->bucket.n) bucket_flush(c, (ActStatus)-1);
+    eng_lock(c->a);
+    if (!c->text_open || !c->cur_msg) {
+        c->cur_msg = conv_add_agent(&c->a->conv);
+        c->text_open = 1;
+    }
+    msg_append(c->cur_msg, s, n);
+    eng_unlock(c->a);
+    ev_post(EV_MSG, c->a->id);
+}
+
+static void eng_brk(void *ud) {
+    EngCtx *c = ud;
+    bucket_flush(c, (ActStatus)-1);
+    eng_lock(c->a);
+    if (c->text_open && c->cur_msg) {
+        Msg *m = c->cur_msg;
+        c->text_open = 0;
+        c->cur_msg = NULL;
+        eng_unlock(c->a);
+        storage_save_message(c->a, m);
+        return;
+    }
+    eng_unlock(c->a);
+}
+
+static void eng_op(void *ud, const char *desc) {
+    EngCtx *c = ud;
+    int live_update = 0;
+    eng_lock(c->a);
+    free(c->a->op);
+    c->a->op = desc && *desc ? xstrdup(desc) : NULL;
+    /* update the live activity row under the agent lock: the conversation
+     * is also touched by the pump path and the approval resume path */
+    if (c->bucket.live && desc && *desc) {
+        conv_set_activity(c->bucket.live, NULL, desc, ACT_RUNNING);
+        live_update = 1;
+    }
+    eng_unlock(c->a);
+    ev_post(EV_ACT, c->a->id);
+    if (live_update) ev_post(EV_ACT, c->a->id);
+}
+
+/* classify tools (canonical engine names and short provider names) */
+static void classify_tool(const char *name, PermClass *cls, const char **verb,
+                          const char **title, int *single_line) {
+    *single_line = 0;
+    if (!strcmp(name, "read"))       { *cls = PC_READ;  *verb = "Read";     *title = "Read file"; }
+    else if (!strcmp(name, "list"))  { *cls = PC_READ;  *verb = "Listed";   *title = "List directory"; }
+    else if (!strcmp(name, "search")){ *cls = PC_READ;  *verb = "Searched"; *title = "Search code"; }
+    else if (!strcmp(name, "git"))   { *cls = PC_READ;  *verb = "Checked";  *title = "Run git"; }
+    else if (!strcmp(name, "write")) { *cls = PC_WRITE; *verb = "Modified"; *title = "Write file"; }
+    else if (!strcmp(name, "edit"))  { *cls = PC_WRITE; *verb = "Modified"; *title = "Edit file"; }
+    else if (!strcmp(name, "create")){ *cls = PC_WRITE; *verb = "Created";  *title = "Create file"; }
+    else if (!strcmp(name, "delete")){ *cls = PC_WRITE; *verb = "Deleted";  *title = "Delete file"; }
+    else if (!strcmp(name, "run"))   { *cls = PC_EXEC;  *verb = "Ran";      *title = "Execute command"; *single_line = 1; }
+    /* canonical engine tool names (PRD 5) */
+    else if (!strncmp(name, "fs.", 3)) {
+        const char *sub = name + 3;
+        if (!strcmp(sub, "read") || !strcmp(sub, "list") || !strcmp(sub, "search") ||
+            !strcmp(sub, "stat") || !strcmp(sub, "diff")) {
+            *cls = PC_READ; *verb = "Read"; *title = "Inspect file";
+        } else {
+            *cls = PC_WRITE; *verb = "Modified"; *title = "Modify file";
+        }
+    }
+    else if (!strncmp(name, "git.", 4)) {
+        const char *sub = name + 4;
+        if (!strcmp(sub, "status") || !strcmp(sub, "diff") || !strcmp(sub, "log") ||
+            !strcmp(sub, "branch") || !strcmp(sub, "worktree")) {
+            *cls = PC_READ; *verb = "Checked"; *title = "Run git";
+        } else {
+            *cls = PC_EXEC; *verb = "Committed"; *title = "Git operation";
+            *single_line = 1;
+        }
+    }
+    else if (!strncmp(name, "ci.", 3)) { *cls = PC_READ; *verb = "Analyzed"; *title = "Code intelligence"; }
+    else if (!strcmp(name, "test.run") || !strcmp(name, "build.run") ||
+             !strcmp(name, "lint.run") || !strcmp(name, "format.run") ||
+             !strcmp(name, "diagnostics.collect")) {
+        *cls = PC_EXEC; *verb = "Ran"; *title = "Validation"; *single_line = 1;
+    }
+    else if (!strncmp(name, "terminal.", 9)) {
+        *cls = PC_EXEC; *verb = "Terminal"; *title = "Terminal process"; *single_line = 1;
+    }
+    else if (!strcmp(name, "test.discover")) { *cls = PC_READ; *verb = "Found"; *title = "Discover tests"; }
+    else { *cls = PC_READ; *verb = "Did"; *title = "Operation"; }
+}
+
+/* capability required per tool (PRD 6.2); network tools would require
+ * CAP_NET (none are bundled; the capability is enforced when they land) */
+static unsigned cap_for_tool(const char *name) {
+    if (!strncmp(name, "git.", 4)) {
+        const char *sub = name + 4;
+        if (!strcmp(sub, "status") || !strcmp(sub, "diff") || !strcmp(sub, "log") ||
+            !strcmp(sub, "branch") || !strcmp(sub, "worktree"))
+            return CAP_READ;
+        return CAP_GIT;
+    }
+    if (!strncmp(name, "terminal.", 9)) return CAP_SHELL;
+    if (!strcmp(name, "run") || !strcmp(name, "test.run") || !strcmp(name, "build.run") ||
+        !strcmp(name, "lint.run") || !strcmp(name, "format.run") ||
+        !strcmp(name, "diagnostics.collect")) return CAP_SHELL;
+    if (!strncmp(name, "fs.", 3)) {
+        const char *sub = name + 3;
+        if (!strcmp(sub, "read") || !strcmp(sub, "list") || !strcmp(sub, "search") ||
+            !strcmp(sub, "stat") || !strcmp(sub, "diff")) return CAP_READ;
+        return CAP_WRITE;
+    }
+    if (!strcmp(name, "write") || !strcmp(name, "create") || !strcmp(name, "edit") ||
+        !strcmp(name, "delete")) return CAP_WRITE;
+    if (!strcmp(name, "test.discover") || !strncmp(name, "ci.", 3)) return CAP_READ;
+    return CAP_READ;
+}
+
+static void record_tool_call(EngCtx *c, const char *tool, const char *args,
+                             int status, const char *out) {
+    if (c->a->mgr->eng)
+        engine_record_tool(c->a->mgr->eng, c->a, tool, args, status, out ? out : "");
+}
+
+static int request_approval(EngCtx *c, const char *title, const char *target,
+                            const char *reason, int destructive) {
+    Agent *a = c->a;
+    Approval *ap = approval_new(title, target, reason, destructive);
+    eng_lock(a);
+    a->req = ap;
+    a->status = AG_WAITING;
+    a->updated = time(NULL);
+    eng_unlock(a);
+    ev_post(EV_APPROVAL, a->id);
+    ev_post(EV_STATUS, a->id);
+    /* approval center (PRD 6.4): persists beyond any UI, carries risk
+     * classification + expiry */
+    if (a->mgr->eng)
+        engine_approval_raise(a->mgr->eng, a, title, target, reason,
+                              destructive ? 2 : 1);
+
+    eng_lock(a);
+    while (!ap->resolved && !a->cancel)
+        pthread_cond_wait(&a->cv, &a->mx);
+    a->req = NULL;
+    int allow = ap->resolved && ap->allow;
+    int always = ap->always;
+    eng_unlock(a);
+
+    if (allow && always) mgr_always_add(c->mgr, target);
+
+    eng_lock(a);
+    if (!a->cancel) a->status = AG_WORKING;
+    a->updated = time(NULL);
+    eng_unlock(a);
+    ev_post(EV_STATUS, a->id);
+    approval_free(ap);
+    return allow;
+}
+
+static void note_fail(EngCtx *c, const char *tool, const char *target) {
+    Agent *a = c->a;
+    char sig[128];
+    snprintf(sig, sizeof sig, "%s:%s", tool, target ? target : "");
+    eng_lock(a);
+    if (strcmp(sig, a->last_fail_sig) == 0) {
+        if (a->stuck_count < 100) a->stuck_count++;
+    } else {
+        snprintf(a->last_fail_sig, sizeof a->last_fail_sig, "%s", sig);
+        a->stuck_count = 1;
+    }
+    eng_unlock(a);
+    ev_post(EV_STATUS, a->id);
+}
+
+static int eng_tool(void *ud, const char *name, const char *p, const char *q,
+                    const char *r, char **out, size_t *outlen, int *fail) {
+    EngCtx *c = ud;
+    Agent *a = c->a;
+    *out = NULL; *outlen = 0; *fail = 0;
+
+    if (a->cancel) return -2;
+    if (++c->tool_calls > c->cfg->max_iterations) {
+        *fail = 1;
+        *out = xstrdup("max tool-call iterations reached");
+        *outlen = strlen(*out);
+        record_tool_call(c, name, p ? p : "", TI_FAILED, *out);
+        note_fail(c, name, p);
+        return 0;
+    }
+
+    PermClass cls; const char *verb, *title; int single;
+    classify_tool(name, &cls, &verb, &title, &single);
+
+    /* --- capability gate (PRD 6.2/6.3): denied outright, no approval --- */
+    unsigned need = cap_for_tool(name);
+    int destructive = (cls == PC_EXEC && perm_is_destructive(p ? p : "")) ||
+                      (!strcmp(name, "delete")) ||
+                      (!strncmp(name, "git.", 4) &&
+                       (!strncmp(name, "git.reset", 9) || !strncmp(name, "git.checkout", 12)));
+    if (!(a->caps & need)) {
+        *fail = 1;
+        char msg[256];
+        snprintf(msg, sizeof msg,
+                 "denied: agent '%s' (role %s) does not hold the required capability",
+                 a->name, agent_role_str(a->role));
+        *out = xstrdup(msg);
+        *outlen = strlen(*out);
+        record_tool_call(c, name, p ? p : "", TI_DENIED, msg);
+        if (c->bucket.live || c->bucket.n) bucket_flush(c, (ActStatus)-1);
+        char summary[512];
+        snprintf(summary, sizeof summary, "Denied %s · %s (missing capability)", title, p ? p : "");
+        eng_lock(a);
+        Msg *m = conv_add_activity(&a->conv, summary, NULL, ACT_FAIL);
+        eng_unlock(a);
+        storage_note_activity(a, m);
+        ev_post(EV_ACT, a->id);
+        note_fail(c, name, p);
+        return 0;
+    }
+
+    /* --- permission gate (PRD section 14 / 6.3) ---
+     * Combined policies: writes inside the agent's own isolated workspace
+     * are automatic ("Write: automatic within workspace"); allowlisted
+     * validation commands (detected build/test runners, no arbitrary shell)
+     * run automatically; everything else follows the configured policy;
+     * destructive operations always require explicit approval. */
+    if (cls == PC_EXEC || cls == PC_WRITE) {
+        /* autonomous-with-guardrails applies inside a worker's OWN isolated
+         * workspace only (PRD 6.3 example: "Write: automatic within
+         * workspace"; local git ops on its own branch). The primary agent
+         * working on the shared project keeps the existing defaults. */
+        int in_own_workspace = (a->root && a->root[0]);
+        int allowlisted = in_own_workspace && !destructive &&
+                          (!strcmp(name, "test.run") || !strcmp(name, "build.run") ||
+                           !strcmp(name, "lint.run") || !strcmp(name, "format.run") ||
+                           !strcmp(name, "diagnostics.collect") ||
+                           !strncmp(name, "git.", 4));
+        Sb key; sb_init(&key);
+        sb_addf(&key, "%s:%s", name, p);
+        int allowed = (in_own_workspace && cls == PC_WRITE && !destructive) ||
+                      allowlisted ||
+                      (!destructive && perm_allows(c->cfg, cls));
+        if (!allowed && !mgr_always_allows(c->mgr, key.s)) {
+            Sb reason; sb_init(&reason);
+            if (cls == PC_EXEC) {
+                if (destructive) {
+                    const char *why = perm_destructive_reason(p);
+                    sb_addf(&reason, "%s", why ? why : "This command may be destructive.");
+                } else {
+                    sb_addf(&reason, "The agent wants to run this command in the project directory.");
+                }
+            } else {
+                sb_addf(&reason, "The agent wants to %s the file %s.",
+                        !strcmp(name, "create") ? "create" :
+                        !strcmp(name, "delete") ? "delete" : "modify", p);
+            }
+            int ok = request_approval(c, title, p, reason.s, destructive);
+            sb_free(&reason);
+            if (!ok) {
+                sb_free(&key);
+                *fail = 1;
+                *out = xstrdup("Operation denied by the user.");
+                *outlen = strlen(*out);
+                record_tool_call(c, name, p ? p : "", TI_DENIED, *out);
+                if (c->bucket.live || c->bucket.n) bucket_flush(c, (ActStatus)-1);
+                char summary[512];
+                snprintf(summary, sizeof summary, "Denied %s · %s", title, p);
+                eng_lock(a);
+                Msg *m = conv_add_activity(&a->conv, summary, NULL, ACT_FAIL);
+                eng_unlock(a);
+                storage_note_activity(a, m);
+                ev_post(EV_ACT, a->id);
+                note_fail(c, name, p);
+                return 0;
+            }
+        }
+        sb_free(&key);
+    }
+
+    /* --- activity bookkeeping --- */
+    if (single) {
+        if (c->bucket.live || c->bucket.n) bucket_flush(c, (ActStatus)-1);
+        Sb s; sb_init(&s);
+        sb_addf(&s, "Running `%s`", p);
+        eng_lock(a);
+        Msg *live = conv_add_activity(&a->conv, s.s, a->op, ACT_RUNNING);
+        eng_unlock(a);
+        free(s.s);
+        ev_post(EV_ACT, a->id);
+        snprintf(c->bucket.verb, sizeof c->bucket.verb, "%s", verb);
+        c->bucket.live = live;
+        c->bucket.n = 0;
+    } else {
+        if (c->bucket.n && strcmp(c->bucket.verb, verb) != 0)
+            bucket_flush(c, (ActStatus)-1);
+        snprintf(c->bucket.verb, sizeof c->bucket.verb, "%s", verb);
+        bucket_ensure_live(c);
+    }
+
+    /* --- capture "before" state for change tracking --- */
+    const char *root = a_root(c);
+    char *before = NULL; size_t before_len = 0;
+    int is_write = (cls == PC_WRITE);
+    if (is_write && p) {
+        char *abs = NULL;
+        if (tools_validate_path(root, p, &abs) == 0 && fs_exists(abs))
+            fs_read_file(abs, &before, &before_len);
+        free(abs);
+    }
+
+    /* --- execute --- */
+    ProcMgr *pm = a->mgr->eng ? engine_procmgr(a->mgr->eng) : NULL;
+    ToolResult tr;
+    if (!strcmp(name, "list")) tr = tool_list_dir(root, p);
+    else if (!strcmp(name, "read")) tr = tool_read_file(root, p);
+    else if (!strcmp(name, "search")) tr = tool_search_content(root, p, NULL);
+    else if (!strcmp(name, "git")) tr = tool_git(root, p);
+    else if (!strcmp(name, "write")) tr = tool_write_file(root, p, q ? q : "");
+    else if (!strcmp(name, "create")) tr = tool_create_file(root, p, q ? q : "");
+    else if (!strcmp(name, "edit")) tr = tool_edit_file(root, p, q ? q : "", r ? r : "");
+    else if (!strcmp(name, "delete")) tr = tool_delete_file(root, p);
+    else if (!strcmp(name, "run")) tr = tool_run_command(root, p, 60, &a->cancel, NULL);
+    /* canonical engine tools (PRD 5.2/5.4/5.5/5.6/5.3) */
+    else if (!strcmp(name, "fs.move")) tr = tool_move_file(root, p, q);
+    else if (!strcmp(name, "fs.copy")) tr = tool_copy_file(root, p, q);
+    else if (!strcmp(name, "fs.stat")) tr = tool_stat_file(root, p);
+    else if (!strcmp(name, "fs.patch")) tr = tool_patch_file(root, p, q ? q : "[]");
+    else if (!strcmp(name, "fs.diff")) tr = tool_diff_file(root, p, q ? q : "");
+    else if (!strcmp(name, "fs.write")) tr = tool_write_file(root, p, q ? q : "");
+    else if (!strcmp(name, "fs.create")) tr = tool_create_file(root, p, q ? q : "");
+    else if (!strcmp(name, "fs.edit")) tr = tool_edit_file(root, p, q ? q : "", r ? r : "");
+    else if (!strcmp(name, "fs.delete")) tr = tool_delete_file(root, p);
+    else if (!strcmp(name, "fs.read")) tr = tool_read_file(root, p);
+    else if (!strcmp(name, "fs.list")) tr = tool_list_dir(root, p);
+    else if (!strcmp(name, "fs.search")) tr = tool_search_content(root, p, NULL);
+    else if (!strcmp(name, "test.run")) tr = tool_test_run(root, &a->cancel, NULL);
+    else if (!strcmp(name, "test.discover")) tr = tool_test_discover(root);
+    else if (!strcmp(name, "build.run")) tr = tool_build_run(root, &a->cancel, NULL);
+    else if (!strcmp(name, "lint.run"))
+        tr = tool_run_command(root, "make lint 2>/dev/null || npm run lint --if-present", 120, &a->cancel, NULL);
+    else if (!strcmp(name, "format.run"))
+        tr = tool_run_command(root, "make fmt 2>/dev/null || npm run format --if-present", 120, &a->cancel, NULL);
+    else if (!strcmp(name, "diagnostics.collect")) {
+        char report[1024];
+        tr = tool_diagnostics_collect(root, report, sizeof report);
+    }
+    else if (!strcmp(name, "ci.symbols")) tr = ci_symbols(root, p);
+    else if (!strcmp(name, "ci.definition")) tr = ci_definition(root, p);
+    else if (!strcmp(name, "ci.references")) tr = ci_references(root, p);
+    else if (!strcmp(name, "terminal.start")) {
+        if (!pm) tr = tr_err("terminal tools require the execution engine");
+        else {
+            char err[256];
+            int id = pm_start(pm, root, p ? p : "", a->name, err, sizeof err);
+            if (id >= 0) {
+                char buf[32];
+                snprintf(buf, sizeof buf, "proc-%d", id);
+                tr = tr_ok(xstrdup(buf));
+            } else tr = tr_err("%s", err);
+        }
+    }
+    else if (!strcmp(name, "terminal.read")) {
+        if (!pm || strncmp(p, "proc-", 5) != 0) tr = tr_err("terminal.read needs a proc id");
+        else {
+            char buf[4096];
+            size_t n = pm_output(pm, atoi(p + 5), buf, sizeof buf);
+            tr = tr_ok(xstrndup(buf, n));
+        }
+    }
+    else if (!strcmp(name, "terminal.write")) {
+        if (!pm || strncmp(p, "proc-", 5) != 0) tr = tr_err("terminal.write needs a proc id");
+        else tr = pm_write_input(pm, atoi(p + 5), q ? q : "") == 0 ? tr_ok(NULL) : tr_err("write failed");
+    }
+    else if (!strcmp(name, "terminal.signal")) {
+        if (!pm || strncmp(p, "proc-", 5) != 0) tr = tr_err("terminal.signal needs a proc id");
+        else tr = pm_signal(pm, atoi(p + 5), q ? atoi(q) : SIGTERM) == 0 ? tr_ok(NULL) : tr_err("signal failed");
+    }
+    else if (!strcmp(name, "terminal.stop")) {
+        if (!pm || strncmp(p, "proc-", 5) != 0) tr = tr_err("terminal.stop needs a proc id");
+        else tr = pm_stop(pm, atoi(p + 5)) == 0 ? tr_ok(NULL) : tr_err("stop failed");
+    }
+    else if (!strcmp(name, "terminal.list")) {
+        if (!pm) tr = tr_err("terminal tools require the execution engine");
+        else {
+            JVal *arr = pm_list_json(pm);
+            char *json = j_dump(arr);
+            j_free(arr);
+            tr = tr_ok(json);
+        }
+    }
+    else if (!strcmp(name, "git.status") || !strcmp(name, "git.diff") ||
+             !strcmp(name, "git.log") || !strcmp(name, "git.branch") ||
+             !strcmp(name, "git.worktree"))
+        tr = tool_git_ext(root, name + 4, p);
+    else if (!strncmp(name, "git.", 4))
+        tr = tool_git_ext(root, name + 4, p);
+    else tr = tr_err("unknown tool '%s'", name);
+
+    if (a->cancel) {
+        record_tool_call(c, name, p ? p : "", TI_CANCELLED, "cancelled");
+        tr_free(&tr);
+        free(before);
+        if (c->bucket.live || c->bucket.n) bucket_flush(c, (ActStatus)-1);
+        return -2;
+    }
+
+    /* --- change tracking (PRD section 15) --- */
+    if (is_write && tr.ok) {
+        char *after = NULL; size_t after_len = 0;
+        if (strcmp(name, "delete") != 0 && strcmp(name, "fs.delete") != 0 && p) {
+            char *abs = NULL;
+            if (tools_validate_path(root, p, &abs) == 0 && fs_exists(abs))
+                fs_read_file(abs, &after, &after_len);
+            free(abs);
+        }
+        eng_lock(a);
+        agent_changes_add(a, p, before, before_len, after, after_len);
+        eng_unlock(a);
+        free(after);
+        ev_post(EV_CHANGES, a->id);
+    }
+    free(before);
+
+    log_msg(LOG_DEBUG, "tool %s by %s ok=%d%s%s", name, a->name, tr.ok ? 1 : 0,
+            tr.err ? " err=" : "", tr.err ? tr.err : "");
+    /* --- audit + stuck detection (PRD 5.1/10.4) --- */
+    record_tool_call(c, name, p ? p : "",
+                     tr.ok ? TI_OK : TI_FAILED,
+                     tr.err ? tr.err : (tr.out ? tr.out : ""));
+    if (!tr.ok) note_fail(c, name, p);
+    else {
+        eng_lock(a);
+        a->stuck_count = 0;
+        a->last_fail_sig[0] = 0;
+        eng_unlock(a);
+    }
+
+    /* --- record activity --- */
+    if (tr.ok) {
+        if (single) {
+            Sb s; sb_init(&s);
+            if (tr.code > 0) sb_addf(&s, "Ran `%s` · exit %d", p, tr.code);
+            else sb_addf(&s, "Ran `%s`", p);
+            eng_lock(a);
+            if (c->bucket.live) conv_set_activity(c->bucket.live, s.s, NULL, ACT_DONE);
+            eng_unlock(a);
+            storage_note_activity(a, c->bucket.live);
+            free(s.s);
+            ev_post(EV_ACT, a->id);
+            bucket_flush(c, (ActStatus)-1);
+        } else {
+            if (c->bucket.n == c->bucket.cap) {
+                c->bucket.cap = c->bucket.cap ? c->bucket.cap * 2 : 4;
+                c->bucket.targets = xrealloc(c->bucket.targets, c->bucket.cap * sizeof *c->bucket.targets);
+            }
+            c->bucket.targets[c->bucket.n++] = xstrdup(p);
+            char *summary = bucket_summary(c);
+            eng_lock(a);
+            if (c->bucket.live) conv_set_activity(c->bucket.live, summary, NULL, ACT_RUNNING);
+            eng_unlock(a);
+            free(summary);
+            ev_post(EV_ACT, a->id);
+        }
+    } else {
+        Sb s; sb_init(&s);
+        sb_addf(&s, "%s %s", verb, p);
+        if (tr.err) sb_addf(&s, " · %s", tr.err);
+        eng_lock(a);
+        if (c->bucket.live) {
+            conv_set_activity(c->bucket.live, s.s, NULL, ACT_FAIL);
+        } else {
+            Msg *m = conv_add_activity(&a->conv, s.s, NULL, ACT_FAIL);
+            eng_unlock(a);
+            storage_note_activity(a, m);
+            ev_post(EV_ACT, a->id);
+            eng_lock(a);
+        }
+        eng_unlock(a);
+        free(s.s);
+        ev_post(EV_ACT, a->id);
+        bucket_reset(c);
+    }
+
+    /* hand output to provider (ownership of *out transfers to caller) */
+    if (tr.out) {
+        *out = tr.out;
+        *outlen = strlen(tr.out);
+        tr.out = NULL;
+    } else if (!tr.ok && tr.err) {
+        *out = xstrdup(tr.err);
+        *outlen = strlen(*out);
+    }
+    *fail = !tr.ok;
+    tr_free(&tr);
+    return 0;
+}
+
+/* ---- thread body ---- */
+typedef struct { AgentMgr *mgr; Agent *a; } EngArg;
+
+static void *engine_main(void *arg) {
+    EngArg *earg = arg;
+    EngCtx c;
+    memset(&c, 0, sizeof c);
+    c.mgr = earg->mgr;
+    c.a = earg->a;
+    c.cfg = c.mgr->cfg;
+    free(earg);
+
+    c.ops.ud = &c;
+    c.ops.prov_ctx = c.a->prov ? c.a->prov->ctx : NULL;
+    c.ops.text = eng_text;
+    c.ops.brk = eng_brk;
+    c.ops.op = eng_op;
+    c.ops.tool = eng_tool;
+    c.ops.cancel = &c.a->cancel;
+    c.ops.root = a_root(&c);
+
+    int run_rc = 0;
+    for (;;) {
+        /* pause between prompts (PRD 8.2): wait until resumed */
+        eng_lock(c.a);
+        while (c.a->paused && !c.a->cancel)
+            pthread_cond_wait(&c.a->cv, &c.a->mx);
+        eng_unlock(c.a);
+
+        char *prompt = agent_pop_queue(c.a);
+        if (!prompt) {
+            /* paused with an empty queue: keep waiting instead of exiting */
+            eng_lock(c.a);
+            if (c.a->paused && !c.a->cancel) {
+                pthread_cond_wait(&c.a->cv, &c.a->mx);
+                eng_unlock(c.a);
+                continue;
+            }
+            eng_unlock(c.a);
+            break;
+        }
+        if (c.a->cancel) { free(prompt); break; }
+        c.ops.root = a_root(&c);
+        run_rc = c.a->prov->run(&c.ops, prompt);
+        free(prompt);
+        if (c.a->cancel) break;
+        eng_lock(c.a);
+        if (c.text_open && c.cur_msg) {
+            Msg *m = c.cur_msg;
+            c.cur_msg = NULL; c.text_open = 0;
+            eng_unlock(c.a);
+            storage_save_message(c.a, m);
+            eng_lock(c.a);
+        }
+        eng_unlock(c.a);
+    }
+    bucket_flush(&c, (ActStatus)-1);
+
+    eng_lock(c.a);
+    free(c.a->op); c.a->op = NULL;
+    AgentStatus st;
+    if (c.a->cancel) st = AG_STOPPED;
+    else if (run_rc != 0) {
+        st = AG_FAILED;
+        if (!c.a->last_error) c.a->last_error = xstrdup("provider error");
+        Msg *m = conv_add_activity(&c.a->conv, "Run failed", c.a->last_error, ACT_FAIL);
+        eng_unlock(c.a);
+        storage_note_activity(c.a, m);
+        eng_lock(c.a);
+    } else st = AG_DONE;
+    c.a->status = st;
+    c.a->updated = time(NULL);
+    eng_unlock(c.a);
+    ev_post(EV_STATUS, c.a->id);
+
+    eng_lock(c.a);
+    c.a->thread_state = 2;
+    pthread_cond_broadcast(&c.a->cv);
+    eng_unlock(c.a);
+    return NULL;
+}
+
+void engine_start(AgentMgr *m, Agent *a) {
+    eng_lock(a);
+    if (a->thread_state == 1) { eng_unlock(a); return; }
+    a->cancel = 0;
+    free(a->last_error); a->last_error = NULL;
+    a->status = AG_WORKING;
+    a->updated = time(NULL);
+    a->mgr = m;
+    eng_unlock(a);
+    ev_post(EV_STATUS, a->id);
+
+    EngArg *arg = xmalloc(sizeof *arg);
+    arg->mgr = m; arg->a = a;
+    if (pthread_create(&a->th, NULL, engine_main, arg) != 0) {
+        free(arg);
+        eng_lock(a);
+        a->status = AG_FAILED;
+        a->last_error = xstrdup("could not start agent thread");
+        eng_unlock(a);
+        ev_post(EV_STATUS, a->id);
+        return;
+    }
+    a->thread_state = 1;
+}

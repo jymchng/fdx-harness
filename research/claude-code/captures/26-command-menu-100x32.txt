@@ -1,0 +1,32 @@
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for
+▎ risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ hello
+
+● Streaming response ended before any complete data was received. Retrying without
+  streaming. If this keeps happening, check any proxy or gateway between Claude Code and
+  your model provider.
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Crunched for 59s · done 8:22 AM
+
+❯ hello
+
+  ❯ /clear                      Start a new session with empty context; loops carry over, and the
+                                old one stays in /resume
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /clear
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

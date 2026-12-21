@@ -1,0 +1,174 @@
+##### claude plugin --help #####
+Usage: claude plugin|plugins [options] [command]
+
+Manage Claude Code plugins
+
+Options:
+  -h, --help                            Display help for command
+
+Commands:
+  configure [options] <plugin>          Show a plugin's options and which are
+                                        unset, or save values from stdin with
+                                        --values-stdin
+  details [options] <name>              Show a plugin's component inventory and
+                                        projected token cost
+  disable [options] [plugin]            Disable an enabled plugin
+  enable [options] <plugin>             Enable a disabled plugin
+  eval [options] [target]               Run eval cases (<eval dir>/**/case.yaml
+                                        or prompt.md + graders/*.md; the eval
+                                        dir is evals/ unless --eval-dir or the
+                                        manifest says otherwise) against a
+                                        plugin and report scored results. Target
+                                        is a path, a plugin name, or a
+                                        `plugin@marketplace` id — installed and
+                                        skills-dir plugins both resolve (and add
+                                        a no-plugin baseline arm). It loads the
+                                        plugin and runs its eval suite (prompts,
+                                        graders; scaffold scripts and real MCP
+                                        servers only when you opt in) on your
+                                        machine, as you: only evaluate plugins
+                                        you trust — the run's sandboxing limits
+                                        what a malicious plugin can reach but is
+                                        not a guarantee, and a bundled suite
+                                        passing is not a security vetting. The
+                                        first run in an untrusted plugin
+                                        directory asks you to confirm
+                                        (--trust-plugin answers for CI)
+  help [command]                        display help for command
+  init|new [options] <name>             Scaffold a new plugin at
+                                        ~/.claude/skills/<name>/ (auto-loads
+                                        next session as <name>@skills-dir)
+  install|i [options] <plugin>          Install a plugin from available
+
+##### claude update --help #####
+Usage: claude update|upgrade [options]
+
+Check for updates and install if available; package-manager installs update
+through the package manager
+
+Options:
+  -h, --help  Display help for command
+
+##### claude install --help #####
+Usage: claude install [options] [target]
+
+Install the Claude Code native build. Use [target] to pick a version (stable,
+latest, or a version number)
+
+Options:
+  --force     Install even if already installed
+  -h, --help  Display help for command
+
+##### claude import --help #####
+Usage: claude import [options] [source]
+
+Import config from another AI coding agent into Claude Code
+
+Arguments:
+  source      Which agent to import from (codex, gemini, cursor)
+
+Options:
+  --dry-run   Show what would be imported without writing anything
+  -h, --help  Display help for command
+  --yes       Skip the interactive picker. In non-interactive mode, pass
+              --yes=<digest> from the `/import` preview.
+
+##### claude auto-mode --help #####
+Usage: claude auto-mode [options] [command]
+
+Inspect or reset auto mode configuration
+
+Options:
+  -h, --help          Display help for command
+
+Commands:
+  config              Print the auto mode config in use as JSON: your settings
+                      where set, defaults otherwise
+  critique [options]  Get AI feedback on your custom auto mode rules
+  defaults [options]  Print the default auto mode environment, allow, soft_deny,
+                      and hard_deny rules as JSON
+  help [command]      display help for command
+  reset [options]     Reset auto mode to its defaults by removing the autoMode
+                      section from your user settings file
+
+##### claude accept-program --help #####
+Usage: claude accept-program [options] [path]
+
+Let Claude Code run a moved or newly installed program, such as git or bwrap.
+With no path, list what changed.
+
+Options:
+  -h, --help  Display help for command
+
+##### claude attach --help #####
+Usage: claude attach <id|name>
+
+  Open the background session in this terminal (← to return to agent view · ctrl+z to drop back to your shell). The session keeps running either way. Part of the session name works in place of the id. Put a name with spaces in quotes.
+
+##### claude logs --help #####
+Usage: claude logs <id|name>
+
+  Print the background session's recent terminal output. Part of the session name works in place of the id. Put a name with spaces in quotes.
+
+##### claude stop --help #####
+Usage: claude stop <id>
+
+  Stop a background session. Its conversation is kept; resume it later with `claude attach <id>`.
+
+##### claude rm --help #####
+Usage: claude rm <id> [--discard-unpushed <commit>@<worktree-id>] [--force-remove-worktree <worktree-id>]
+
+  If it's safe, remove a background session from the list and delete its worktree. Its conversation is kept: `claude --resume` lists it. Unlike `stop`, works on already-exited sessions.
+  --discard-unpushed <commit>@<worktree-id>  also discard the worktree's unpushed commits (and any uncommitted changes) while it is still the same worktree at that commit — pass the value a previous 'claude rm <id>' reported
+  --force-remove-worktree <worktree-id>      delete the worktree directory even though the WorktreeRemove hook or git couldn't remove it (its repository must list it as a worktree, or have dropped it in a removal that couldn't delete it; no uncommitted changes to tracked files, submodules included; the branch is kept) — pass the value a previous 'claude rm <id>' reported
+
+##### claude respawn --help #####
+Usage: claude respawn <id>|--all
+
+  Restart a background session (or all of them) so it picks up the current Claude binary.
+
+##### claude purge --help #####
+Usage: claude purge [options] [path]
+
+Delete a project's Claude Code data (transcripts, tasks, file history, and its
+entry in ~/.claude.json) from this computer only
+
+Options:
+  --all              Delete data for every project (can't be used with [path])
+  --dry-run          List what would be deleted without deleting anything
+  -h, --help         Display help for command
+  -i, --interactive  Ask before deleting each item
+  -y, --yes          Skip confirmation prompt
+
+##### claude ultrareview --help #####
+Usage: claude ultrareview [target] [options]
+
+Run a cloud-hosted multi-agent code review of the current branch (or a PR number
+/ base branch) and print the findings
+
+Options:
+  -h, --help           Display help for command
+  --json               Print the raw bugs.json payload instead of formatted
+                       findings
+  --no-post            Don't post the findings to the PR (the default)
+  --post               Post the finished review's findings to the PR as you (PR
+                       targets only; one plain comment, not a review)
+  --timeout <minutes>  Maximum minutes to wait for the review to finish
+                       (default: 45)
+  --trust-workspace    Trust the current folder for this run only, without
+                       asking (for scripts and CI). Takes no value: put a PR
+                       number or base branch before it. Use it only on folders
+                       you trust: the folder's git configuration and Claude Code
+                       project settings can run programs
+
+##### claude gateway --help #####
+Usage: claude gateway [options]
+
+Run the enterprise auth/telemetry gateway
+
+Options:
+  --check <checks...>  Run these checks (comma or space-separated) and exit
+                       without starting. Available: config
+  --config <path>      Path to gateway YAML config
+  -h, --help           Display help for command
+

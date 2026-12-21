@@ -1,0 +1,16 @@
+
+Claude Code v2.1.336
+
+  ❯ /add-dir        command · Add a
+                    working directory
+    /autocompact    command · Set how…
+    /background     command · Send th…
+    /branch         command · Create …
+    /btw            command · Ask a s…
+    /bug            command · Report …
+    ↓ 59 more
+
+────────────────────────────────────────
+❯ /
+────────────────────────────────────────
+

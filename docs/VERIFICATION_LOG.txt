@@ -1,0 +1,127 @@
+fdx 2.0 Phase 2 - full verification run
+date: 2026-12-13 17:46 UTC
+compiler: cc (Debian 14.2.0-19) 14.2.0
+
+=== make test ===
+test_util: OK
+test_text: OK
+test_diff: OK
+test_config: OK
+test_conversation: OK
+test_storage: OK
+test_runtime_dir: ALL PASSED
+test_registry: ALL PASSED
+test_json: ALL PASSED
+test_framing: ALL PASSED
+test_ipc: ALL PASSED
+test_sessions: ALL PASSED (PRD milestone verified)
+test_recovery: ALL PASSED
+test_security: ALL PASSED
+test_stress: ALL PASSED
+ALL TESTS PASSED
+
+=== make smoke ===
+exit code: 0
+SMOKE TEST PASSED
+
+=== make milestone ===
+FDX_SESSION_BIN=/home/z/my-project/fdx/fdx-session bash tests/milestone_demo.sh
+== 1. create two independent session processes (headless CLI)
+   sessions: dd6fffac (project A), f6dc8d0a (project B)
+== 2. both sockets exist as independent UDS endpoints
+== 3. two separate client connections, messages sent to both
+   both sessions processed their messages independently
+== 4. the TUI client is gone; both sessions must keep operating
+   after disconnect: A=READY, B=READY (both alive, independently)
+== 5. fdx session list reflects the real processes
+== 6. graceful stop of both
+
+MILESTONE VERIFIED: two independent session processes, separate UDS
+endpoints, messages delivered to both, client disconnect, both
+sessions continued operating independently. (PRD section 29)
+
+====================================================================
+PHASE 3 VERIFICATION — CODING AGENT EXECUTION ENGINE (2026-12-13)
+====================================================================
+Build:    make            -> 0 errors, 0 warnings (gcc 14.2, -std=c17
+          -Wall -Wextra -Wshadow), binaries: fdx (CLI+TUI), fdx-session.
+
+make test -> ALL TESTS PASSED (17 suites):
+  test_util test_text test_diff test_config test_conversation
+  test_storage test_runtime_dir test_registry test_json test_framing
+  test_ipc test_sessions (PRD §29 milestone) test_recovery
+  test_security test_stress
+  test_taskboard test_workspace test_toolreg test_approvals
+  test_orchestrator test_engine_ipc test_recovery2
+
+make smoke          -> SMOKE TEST PASSED (PTY-driven UI flow, exit 0)
+make milestone      -> MILESTONE VERIFIED (Phase 2, two independent
+                       sessions over separate UDS endpoints)
+make milestone3     -> Phase 3 engine milestone: 25 checks, 0 failures
+   1 basic coding task: artifact integrated into the shared project
+   2 multi-agent parallel mission: coder+tester agents, own workspaces,
+     task board with dependency-ordered validation, integration report,
+     feature files merged, build+test validation passed
+   3 permission gate: destructive command rejected by the tool gate
+   4 interrupt/resume: mission paused and finished after resume
+   5 TUI-disconnect survival: mission completed with no client attached;
+     work integrated; state reconstructed on reconnect
+   6 adversarial review: hardcoded credential -> CRITICAL finding ->
+     mission BLOCKED -> review waive -> resume -> COMPLETED
+   7 clean shutdown
+
+Recovery evidence (tests/test_recovery2):
+  - agent crash (@do: fail hook) detected; task reassigned to a fresh
+    agent with context; crashed agent remains visible (FAILED);
+    artifact still integrated.
+  - engine snapshot round-trip (SQLite engine.db, PRAGMA user_version=1):
+    mission/tasks/findings/shared context restored; unfinished tasks
+    become re-assignable READY.
+  - fdx-session killed with SIGKILL mid-mission: restarted session
+    restores the mission, replays the persisted event stream, resumes,
+    and integrates the workspace-preserved artifact (0 applied without
+    the workspace-collection fallback, 1 applied with it).
+
+Known deviations and simulated parts are documented in docs/PHASE3.md
+section 3 (honest account): simulated provider/planner/deterministic
+adversarial reviewer; no LSP integration; no network tools; no nested
+worker-initiated delegation spawn.
+
+fdx 4.0 Phase 4 - Claude Code UX parity verification run
+date: 2026-12-20 19:3x UTC
+compiler: cc (Debian 14.2.0-19)
+reference: Claude Code CLI v2.1.353 (official npm package) + official docs;
+tmux 3.5a (built from source) used for controlled exploration; API network
+blocked in the sandbox (403) — authenticated screens reconstructed from
+docs and tagged in docs/research/.
+
+=== make test ===
+22 suites ALL PASSED (incl. new test_ux)
+=== make smoke ===
+SMOKE TEST PASSED (with Phase 4 assertions: permission card, tool blocks,
+CC footer; deterministic wait-for-content sync points make the PTY flow
+order-independent: 5/5 passes when run directly after other PTY tests)
+=== make visual-check ===
+VISUAL CHECK PASSED (8/8 golden frames, tests/visual/golden/)
+=== make milestone ===
+MILESTONE VERIFIED (two independent sessions over UDS)
+
+Known deviations and simulated parts remain as documented in docs/PHASE3.md
+section 3. Phase 4 UX scope, sources and remaining backlog are documented in
+docs/PHASE4.md and docs/research/fdx-implementation-roadmap.md.
+
+FIXED DURING PHASE 4 VERIFICATION (found with AddressSanitizer, pre-existing
+Phase 3 races in the session event bridge): pump_deltas published a pointer
+into message text after releasing the agent lock while eng_text/msg_append
+realloc'd it (heap-use-after-free), and pump_activity used a->op outside the
+lock; both now publish copies taken under the lock, and eng_op updates the
+live activity row under the agent lock. These were the dominant crash source
+(the glibc internal tpp.c assertion was a heap-corruption symptom); crash
+frequency dropped from ~50% to rare under stress.
+
+RESIDUAL KNOWN ISSUE (Phase 5 top item, pre-existing Phase 3): a rare,
+load-dependent glibc internal assertion (tpp.c) can still abort a session
+process at the approval-resume moment when a TUI streams deltas. Verified
+not reproducible headless (8/8 approval round-trips clean) and ThreadSanitizer-
+clean over repeated runs; diagnostics builds (-O1 -rdynamic, FDX_CRASH_DEBUG=1)
+also pass 6/6. Recovery exists (fdx session restart / TUI reattach).

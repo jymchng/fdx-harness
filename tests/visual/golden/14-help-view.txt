@@ -1,0 +1,24 @@
+✻ fdx / Keyboard shortcuts
+
+  Enter         send message
+  Ctrl+C        interrupt · clear input · exit
+  Esc           interrupt the agent (work is kept)
+  Esc Esc       clear the draft (Up recalls it)
+  Ctrl+D        exit (press twice)
+  Ctrl+O        transcript viewer (full detail)
+  Ctrl+R        search prompt history
+  Ctrl+T        task board
+  Ctrl+G        Agents Hub
+  Ctrl+L        redraw screen
+  Ctrl+S        stash / restore the prompt
+  Ctrl+U/K/W    kill to start / end / whitespace
+  Ctrl+Y        paste last kill
+  Ctrl+_        undo input edit
+  Shift+Tab     cycle permission mode
+  Alt+P         model picker
+  Alt+B/F/D     word motion / delete (punctuation-aware)
+  Up/Down       move cursor, then history
+  PgUp/PgDn     scroll conversation
+? close
+
+  ? or esc close

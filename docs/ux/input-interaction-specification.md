@@ -1,0 +1,107 @@
+# fdx UX — Input Interaction Specification
+
+Tags: `[DOCS]` official interactive-mode reference · `[OBSERVED]` where
+noted · `[FDX]` fdx implementation (code + tests) · `[DEVIATION]`.
+
+## Editor model `[FDX]`
+
+fdx uses a per-session line editor (`Editor`, `src/input.c`/`src/app.c`)
+with: cursor within a logical line buffer supporting embedded newlines;
+visual multi-row wrapping; cursor-first vertical movement (Up/Down move
+within the wrapped/multiline rows first, then walk command history —
+matching the reference `[DOCS]`); render cache rebuilt on width change.
+
+## Submission rules `[DOCS]`+`[FDX]`
+
+- `Enter` submits. With autocomplete open: Enter accepts the selection
+  (menu) or submits as typed when no row is highlighted (mid-prompt list).
+- Newline insertion (matching the reference's multiline table): `\`+Enter
+  (all terminals), `Ctrl+J` (any terminal), `Alt+Enter` (meta-capable
+  terminals), `Shift+Enter` (terminal-dependent, same constraint as the
+  reference), bracketed paste for blocks.
+- A command (`/…`) is recognized only at message start; `!` and `#`
+  likewise. Mid-prompt `/` triggers completion but submission runs the
+  command only when it starts the message `[DOCS]`.
+
+## Special prefixes `[FDX]`
+
+| Prefix | Behavior |
+| --- | --- |
+| `/` | slash command (registry: `src/ux.c`; menu + ghost completion) |
+| `!` | shell mode: runs through fdx's tool runtime in the session process; output enters the conversation; border label `! shell` |
+| `@` | file mention with path autocomplete; the resolved file context is attached to the message (not decorative) |
+| `#` | memory note: saved to the session's notes (`/memory` lists them) |
+| `[Pasted text #N +K lines]` | paste chip (see below) |
+
+## Pasted content (§6.2) `[DOCS]`+`[FDX]`
+
+- Bracketed-paste detection (`term.c`: `\x1b[200~…\x1b[201~`, CR→LF).
+- Collapse thresholds aligned to the reference: **>800 chars or >3 lines**
+  → chip `[Pasted text #N +K lines]` `[DOCS]` (thresholds `ux.h`:
+  `UX_PASTE_MAX_CHARS 800`, `UX_PASTE_MAX_LINES 3`; chip format fixed to
+  the reference's exact spelling this session — see compatibility matrix).
+- The displayed chip and the submitted content agree: on submit the chip
+  expands to the full paste in the message payload
+  (`app_send_user_message`), conversation renders the chip; deletion
+  removes the chip whole; expanding shows a boxed preview.
+- `[Image #N]` chip: Ctrl+V insert → chip + provider-capability notice
+  `[DEVIATION]` (fdx is provider-independent; image passthrough depends on
+  the configured provider).
+
+## Autocomplete interaction model (§6.3) `[DOCS]`+`[FDX]`
+
+- Commands: typing `/` (start or mid-prompt after space) opens the menu
+  with name, argument hint and description columns; filter as you type
+  (prefix first, then substring — the reference's menu rules); ↑↓ select,
+  Tab accepts (or opens the list when ambiguous), Enter accepts, Esc
+  closes. Ghost completion (classic renderer): the unmatched remainder of
+  the single prefix match renders inline with a `+N` count badge for
+  additional matches `[DOCS]`.
+- Files (`@`): partial path suggestions, fuzzy filtering, Tab accepts and
+  inserts with a trailing space (insertion replaces the typed token —
+  reference rule `[DOCS]`).
+- Empty input `?` toggles the keyboard-shortcut overlay (typing `?` with
+  text inserts the character) `[DOCS]`.
+
+## History `[DOCS]`+`[FDX]`
+
+- Per-session history; Up/Down recall after cursor reaches the first/last
+  visual row; consecutive duplicate submissions record once.
+- `Ctrl+R` reverse search: inline match renders in the input; `Ctrl+R`
+  again cycles older matches; Tab/Esc accept-and-edit; Enter accept-and-
+  run; Ctrl+C cancels and restores the original input; Backspace on empty
+  query cancels `[DOCS]`.
+- Cleared-draft recovery: a draft cleared by Ctrl+C is recalled with Up
+  (10 most recent, session-scoped) `[DOCS]` `[FDX]`.
+
+## Editing keys (readline semantics) `[DOCS]`+`[FDX]`
+
+`Ctrl+A/E` line start/end (logical line) · `Ctrl+K/U/W` kill-to-end /
+kill-to-start / kill-previous-whitespace-run (kill ring) · `Ctrl+Y` yank ·
+`Alt+Y` cycle kill history · `Alt+B/F` word motion · `Alt+D` delete-to-word-
+end · `Ctrl+_` undo input edit · `Ctrl+D` forward-delete when input has
+text (exit-confirm when empty).
+
+Word boundaries follow the reference exactly: Alt+B/F/D treat
+letters+digits as words (punctuation separates: `src/utils/foo.ts` stops
+at ts, foo, utils, src); `Ctrl+W` ignores punctuation (one press removes
+the whole path) `[DOCS]`. Unit-tested in `test_ux` (word-rule cases).
+
+## Stash and interrupt `[FDX]`
+
+- `Ctrl+S` stashes the draft (text) and clears the input; pressed again on
+  an empty prompt restores it. (Reference also restores mode/paste state;
+  fdx restores text — minor `[DEVIATION]`.)
+- `Esc` interrupts a running turn (work kept); `Esc Esc` clears the draft
+  (saved to history, Up recalls). With an input draft present, Esc-Esc
+  clears; rewind-menu (reference) is P2.
+
+## Functional-integrity notes `[FDX]`
+
+- Every input feature is wired to real behavior: shell mode executes via
+  the session's tool runtime over IPC; mentions resolve real file context
+  through the session; commands run the registry handlers; nothing is
+  simulated. Streaming deltas are mirrored from the session process with
+  delivery-ordering guarantees (see `assistant-response-presentation.md`).
+- Session state (input text, cursor, scroll) survives terminal resize
+  (visual screen 21) and detach/reattach.

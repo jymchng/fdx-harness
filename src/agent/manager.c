@@ -1,0 +1,278 @@
+/* fdx - manager.c: agent lifecycle, queue, change tracking. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "agent.h"
+#include "provider.h"
+#include "provider_http.h"
+#include "events.h"
+#include "config.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <unistd.h>
+
+static void agent_lock(Agent *a) { pthread_mutex_lock(&a->mx); }
+static void agent_unlock(Agent *a) { pthread_mutex_unlock(&a->mx); }
+
+const char *agent_role_str(AgentRole r) {
+    switch (r) {
+        case ROLE_LEAD: return "lead";
+        case ROLE_PLANNER: return "planner";
+        case ROLE_RESEARCHER: return "researcher";
+        case ROLE_ARCHITECT: return "architect";
+        case ROLE_CODER: return "coder";
+        case ROLE_TESTER: return "tester";
+        case ROLE_DEBUGGER: return "debugger";
+        case ROLE_REVIEWER: return "reviewer";
+        case ROLE_INTEGRATOR: return "integration";
+    }
+    return "coder";
+}
+
+int agent_role_from_str(const char *s, AgentRole *out) {
+    static const struct { const char *n; AgentRole r; } map[] = {
+        { "lead", ROLE_LEAD }, { "planner", ROLE_PLANNER },
+        { "researcher", ROLE_RESEARCHER }, { "architect", ROLE_ARCHITECT },
+        { "coder", ROLE_CODER }, { "tester", ROLE_TESTER },
+        { "debugger", ROLE_DEBUGGER }, { "reviewer", ROLE_REVIEWER },
+        { "integration", ROLE_INTEGRATOR }, { "integrator", ROLE_INTEGRATOR },
+    };
+    for (size_t i = 0; i < sizeof map / sizeof *map; i++)
+        if (str_ieq(map[i].n, s)) { *out = map[i].r; return 0; }
+    return -1;
+}
+
+void mgr_init(AgentMgr *m, const char *root, const struct Config *cfg) {
+    memset(m, 0, sizeof *m);
+    m->root = xstrdup(root);
+    m->cfg = cfg;
+    m->next_id = 1;
+}
+void mgr_free(AgentMgr *m) {
+    for (size_t i = 0; i < m->n; i++) {
+        agent_free(m->a[i]);
+        free(m->a[i]);
+    }
+    free(m->a);
+    free(m->root);
+    fs_free_list(m->always, m->nalways);
+    memset(m, 0, sizeof *m);
+}
+
+void agent_free(Agent *a) {
+    if (a->thread_state == 1) {
+        a->cancel = 1;
+        pthread_mutex_lock(&a->mx);
+        if (a->req) { a->req->resolved = 1; a->req->allow = 0; pthread_cond_broadcast(&a->cv); }
+        pthread_mutex_unlock(&a->mx);
+        pthread_join(a->th, NULL);
+        a->thread_state = 0;
+    }
+    free(a->task);
+    free(a->op);
+    free(a->root);
+    conv_free(&a->conv);
+    ed_free(&a->ed);
+    for (size_t i = 0; i < a->nch; i++) {
+        free(a->changes[i].path);
+        free(a->changes[i].before);
+        free(a->changes[i].after);
+        free(a->changes[i].diff_text);
+    }
+    free(a->changes);
+    if (a->req) approval_free(a->req);
+    for (size_t i = 0; i < a->nq; i++) free(a->queue[i]);
+    free(a->queue);
+    free(a->last_error);
+    if (a->prov && a->prov->free) a->prov->free(a->prov);
+    pthread_mutex_destroy(&a->mx);
+    pthread_cond_destroy(&a->cv);
+}
+
+Agent *mgr_create_idle(AgentMgr *m, const char *task) {
+    if (m->n == m->cap) { m->cap = m->cap ? m->cap * 2 : 4; m->a = xrealloc(m->a, m->cap * sizeof *m->a); }
+    Agent *a = xcalloc(1, sizeof *a);
+    m->a[m->n++] = a;
+    a->id = m->next_id++;
+    snprintf(a->name, sizeof a->name, "agent-%d", a->id);
+    a->task = task && *task ? xstrdup(task) : NULL;
+    a->status = AG_IDLE;
+    a->created = a->updated = time(NULL);
+    conv_init(&a->conv);
+    ed_init(&a->ed);
+    pthread_mutex_init(&a->mx, NULL);
+    pthread_cond_init(&a->cv, NULL);
+    if (m->cfg && strcmp(m->cfg->provider, "mock") != 0 && m->cfg->provider_base_url[0])
+        a->prov = provider_http_new(m->cfg);
+    else
+        a->prov = provider_mock_new(m->cfg);
+    a->mgr = m;
+    a->role = ROLE_CODER;
+    a->caps = CAP_DEFAULT;
+    if (m->eng) a->eng = m->eng;
+    return a;
+}
+
+Agent *mgr_create(AgentMgr *m, const char *task) {
+    Agent *a = mgr_create_idle(m, task);
+    agent_push_queue(a, task);
+    engine_start(m, a);
+    return a;
+}
+
+Agent *mgr_by_id(AgentMgr *m, int id) {
+    for (size_t i = 0; i < m->n; i++) if (m->a[i]->id == id) return m->a[i];
+    return NULL;
+}
+Agent *mgr_by_name(AgentMgr *m, const char *name) {
+    if (!name) return NULL;
+    for (size_t i = 0; i < m->n; i++)
+        if (strcmp(m->a[i]->name, name) == 0) return m->a[i];
+    return NULL;
+}
+void mgr_set_role(Agent *a, AgentRole role, unsigned caps) {
+    agent_lock(a);
+    a->role = role;
+    if (caps) a->caps = caps;
+    snprintf(a->name, sizeof a->name, "%.7s-%d", agent_role_str(role), a->id);
+    agent_unlock(a);
+}
+
+void mgr_pause(Agent *a) {
+    agent_lock(a);
+    a->paused = 1;
+    if (a->status == AG_WORKING) a->status = AG_WAITING;
+    a->updated = time(NULL);
+    agent_unlock(a);
+    ev_post(EV_STATUS, a->id);
+}
+
+void mgr_resume(AgentMgr *m, Agent *a) {
+    agent_lock(a);
+    a->paused = 0;
+    pthread_cond_broadcast(&a->cv);
+    int idle_and_queued = (a->thread_state != 1 && a->nq > 0);
+    if (a->status == AG_WAITING) a->status = AG_IDLE;
+    a->updated = time(NULL);
+    agent_unlock(a);
+    ev_post(EV_STATUS, a->id);
+    if (idle_and_queued) engine_start(m, a);
+}
+Agent *mgr_pending_approval(AgentMgr *m) {
+    for (size_t i = 0; i < m->n; i++) if (m->a[i]->req) return m->a[i];
+    return NULL;
+}
+int mgr_working_count(AgentMgr *m) {
+    int n = 0;
+    for (size_t i = 0; i < m->n; i++)
+        if (m->a[i]->status == AG_WORKING || m->a[i]->status == AG_WAITING) n++;
+    return n;
+}
+int mgr_always_allows(AgentMgr *m, const char *key) {
+    for (size_t i = 0; i < m->nalways; i++)
+        if (strcmp(m->always[i], key) == 0) return 1;
+    return 0;
+}
+void mgr_always_add(AgentMgr *m, const char *key) {
+    if (mgr_always_allows(m, key)) return;
+    if (m->nalways == m->acap) { m->acap = m->acap ? m->acap * 2 : 8; m->always = xrealloc(m->always, m->acap * sizeof *m->always); }
+    m->always[m->nalways++] = xstrdup(key);
+}
+
+void mgr_cancel(Agent *a) {
+    agent_lock(a);
+    a->cancel = 1;
+    if (a->req) { a->req->resolved = 1; a->req->allow = 0; }
+    pthread_cond_broadcast(&a->cv);
+    agent_unlock(a);
+}
+
+void agent_resolve_approval(Agent *a, int allow, int always) {
+    if (!a) return;
+    agent_lock(a);
+    if (a->req && !a->req->resolved) {
+        a->req->resolved = 1;
+        a->req->allow = allow ? 1 : 0;
+        a->req->always = always ? 1 : 0;
+        pthread_cond_broadcast(&a->cv);
+    }
+    agent_unlock(a);
+}
+
+void mgr_reap_finished(AgentMgr *m) {
+    for (size_t i = 0; i < m->n; i++) {
+        Agent *a = m->a[i];
+        if (a->thread_state == 2) {
+            pthread_join(a->th, NULL);
+            a->thread_state = 0;
+        }
+    }
+}
+
+void agent_push_queue(Agent *a, const char *msg) {
+    if (a->nq == a->qcap) { a->qcap = a->qcap ? a->qcap * 2 : 4; a->queue = xrealloc(a->queue, a->qcap * sizeof *a->queue); }
+    a->queue[a->nq++] = xstrdup(msg ? msg : "");
+}
+char *agent_pop_queue(Agent *a) {
+    if (a->nq == 0) return NULL;
+    char *m = a->queue[0];
+    memmove(a->queue, a->queue + 1, (a->nq - 1) * sizeof *a->queue);
+    a->nq--;
+    return m;
+}
+
+void agent_changes_add(Agent *a, const char *path,
+                       const char *before, size_t blen,
+                       const char *after, size_t alen) {
+    /* skip no-op */
+    if (before && after && blen == alen && memcmp(before, after, blen) == 0) return;
+    for (size_t i = 0; i < a->nch; i++) {
+        if (strcmp(a->changes[i].path, path) == 0) {
+            /* update existing entry with latest state */
+            free(a->changes[i].after);
+            a->changes[i].after = after ? xstrndup(after, alen) : NULL;
+            a->changes[i].after_len = alen;
+            if (!before && after) a->changes[i].status = 'A';
+            else if (before && !after) a->changes[i].status = 'D';
+            else a->changes[i].status = 'M';
+            a->changes[i].stats_done = 0;
+            a->updated = time(NULL);
+            return;
+        }
+    }
+    if (a->nch == a->chcap) { a->chcap = a->chcap ? a->chcap * 2 : 8; a->changes = xrealloc(a->changes, a->chcap * sizeof *a->changes); }
+    Change *c = &a->changes[a->nch++];
+    memset(c, 0, sizeof *c);
+    c->path = xstrdup(path);
+    c->before = before ? xstrndup(before, blen) : NULL;
+    c->before_len = blen;
+    c->after = after ? xstrndup(after, alen) : NULL;
+    c->after_len = alen;
+    c->status = !before ? 'A' : (!after ? 'D' : 'M');
+    a->updated = time(NULL);
+}
+
+const char *agent_status_str(AgentStatus s) {
+    switch (s) {
+        case AG_IDLE: return "Idle";
+        case AG_WORKING: return "Working";
+        case AG_WAITING: return "Awaiting approval";
+        case AG_DONE: return "Completed";
+        case AG_FAILED: return "Failed";
+        case AG_STOPPED: return "Stopped";
+    }
+    return "?";
+}
+const char *agent_status_sym(AgentStatus s) {
+    switch (s) {
+        case AG_IDLE: return "○";
+        case AG_WORKING: return "●";
+        case AG_WAITING: return "!";
+        case AG_DONE: return "✓";
+        case AG_FAILED: return "✗";
+        case AG_STOPPED: return "■";
+    }
+    return "?";
+}

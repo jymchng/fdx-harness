@@ -1,0 +1,32 @@
+✻ fdx / Agents Hub                                                                         1 session
+  Completed
+  Finished sessions wait here for review
+  ❯ ✓ session-f728c0f7                                                                          DONE
+      first task
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Rename session-f728c0f7: first task                                          enter save · esc cancel
+
+⏸ manual mode on · ↑↓ navigate · ↵ attach · space reply · ctrl+r rename · N new · Q quit

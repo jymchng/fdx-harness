@@ -1,0 +1,34 @@
+/* fdx - provider_http.h: external model provider over HTTP (next milestone).
+ *
+ * Contract for the implementation that follows this interface:
+ *
+ *   Provider *provider_http_new(const Config *cfg);
+ *
+ * - Endpoint: cfg->provider_base_url, model: cfg->default_model, key from the
+ *   provider's env var (see provider_registry.c).
+ * - Dialect: Anthropic Messages for "anthropic"; OpenAI-compatible chat
+ *   completions for xAI/OpenCode/OpenAI/Google.
+ * - Transport: no libcurl is required by fdx; the host `curl` binary is
+ *   spawned with argv (never a shell) and the request body written to a
+ *   temporary file, so provider/model strings cannot inject commands.
+ * - Streaming: SSE is parsed line by line from the child's stdout; text
+ *   deltas are forwarded through ops->text(), tool calls through
+ *   ops->tool(), and tool results are appended to the conversation before
+ *   the next request (the engine owns permissions and execution).
+ * - Caching: request bodies are built by prompt_cache.c so the Anthropic
+ *   dialect gets explicit cache_control breakpoints and every
+ *   OpenAI-compatible provider keeps a byte-stable cached prefix.
+ * - Every failure must surface as a visible error message in the
+ *   conversation; the provider must never silently fall back to the mock.
+ *
+ * The implementation lives in provider_http.c and is selected by
+ * mgr_create_idle() when cfg->provider is a known external provider.
+ */
+#ifndef FDX_PROVIDER_HTTP_H
+#define FDX_PROVIDER_HTTP_H
+
+#include "provider.h"
+
+Provider *provider_http_new(const Config *cfg);
+
+#endif

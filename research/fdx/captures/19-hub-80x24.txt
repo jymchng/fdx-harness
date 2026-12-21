@@ -1,0 +1,24 @@
+✻ fdx / Agents Hub                                                     1 session
+  Completed
+  Finished sessions wait here for review
+  ❯ ✓ session-a4a5417d                                                      DONE
+      audit the agents hub layout
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+↑↓ Navigate   ENTER Attach   N New   D Detach   Q Quit
+Ctrl+G Agents Hub ← 1 agent                            ~/fdx · sessions over UDS

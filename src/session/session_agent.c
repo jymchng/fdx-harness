@@ -1,0 +1,460 @@
+/* fdx - session_agent.c: bridges the in-process agent engine to the IPC
+ * protocol (PRD 9.3, 10, 14). The engine (agent/engine.c) keeps working
+ * unchanged: it mutates the conversation, posts internal events (events.c)
+ * and persists via storage. This bridge:
+ *   - drains the internal queue and publishes protocol events with deltas,
+ *     activity, tool and approval information
+ *   - implements agent.send_message / interrupt / approve / reject / history
+ *     / changes, so the TUI never touches agent state directly (Rule 5). */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "session.h"
+#include "../events.h"
+#include "../storage.h"
+#include "../diffutil.h"
+#include "../util.h"
+#include "../log.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <unistd.h>
+
+/* how many worker agents get status-event tracking (bounded memory, PRD 18) */
+#define FDX_WORKER_TRACK_MAX 16
+
+/* ---- history serialization (snapshot source for get_history, PRD 11.3) ---- */
+
+static JVal *msg_to_json(Msg *m) {
+    JVal *o = j_obj();
+    const char *type = "agent";
+    switch (m->type) {
+        case MSG_USER:     type = "user"; break;
+        case MSG_AGENT:    type = "agent"; break;
+        case MSG_ACTIVITY: type = "activity"; break;
+        case MSG_PASTED:   type = "pasted"; break;
+        case MSG_ERROR:    type = "error"; break;
+        case MSG_SYSTEM:   type = "system"; break;
+    }
+    j_obj_set(o, "type", j_str(type));
+    j_obj_set(o, "id", j_num(m->id));
+    const char *text = m->type == MSG_ACTIVITY ? m->act.summary : m->text;
+    j_obj_set(o, "text", j_str(text ? text : ""));
+    if (m->type == MSG_ACTIVITY) {
+        j_obj_set(o, "summary", j_str(m->act.summary ? m->act.summary : ""));
+        j_obj_set(o, "detail", j_str(m->act.detail ? m->act.detail : ""));
+        const char *st = m->act.status == ACT_RUNNING ? "running"
+                       : m->act.status == ACT_DONE ? "done"
+                       : m->act.status == ACT_FAIL ? "failed" : "pending";
+        j_obj_set(o, "status", j_str(st));
+    }
+    j_obj_set(o, "ts", j_num((double)m->ts));
+    return o;
+}
+
+char *sagent_history_json(FdxSession *s) {
+    JVal *arr = j_arr();
+    Agent *a = s->agent;
+    if (a) {
+        pthread_mutex_lock(&a->mx);
+        for (size_t i = 0; i < a->conv.n; i++)
+            j_arr_add(arr, msg_to_json(a->conv.msgs[i]));
+        pthread_mutex_unlock(&a->mx);
+    }
+    char *json = j_dump(arr);
+    j_free(arr);
+    return json;
+}
+
+JVal *sagent_status_json(FdxSession *s) {
+    Agent *a = s->agent;
+    JVal *o = j_obj();
+    pthread_mutex_lock(&a->mx);
+    j_obj_set(o, "status", j_str(agent_status_str(a->status)));
+    j_obj_set(o, "symbol", j_str(agent_status_sym(a->status)));
+    j_obj_set(o, "task", j_str(a->task ? a->task : ""));
+    j_obj_set(o, "op", j_str(a->op ? a->op : ""));
+    j_obj_set(o, "last_error", j_str(a->last_error ? a->last_error : ""));
+    j_obj_set(o, "changes", j_num((double)a->nch));
+    pthread_mutex_unlock(&a->mx);
+    j_obj_set(o, "session_state", j_str(sess_state_str(s->state)));
+    return o;
+}
+
+JVal *sagent_changes_json(FdxSession *s, int diff_index) {
+    Agent *a = s->agent;
+    JVal *arr = j_arr();
+    pthread_mutex_lock(&a->mx);
+    for (size_t i = 0; i < a->nch; i++) {
+        Change *ch = &a->changes[i];
+        if (!ch->stats_done) {
+            diff_stats(ch->before, ch->after, &ch->add, &ch->del);
+            if (!ch->diff_text)
+                ch->diff_text = diff_unified(ch->before, ch->after, NULL, ch->path);
+            ch->stats_done = 1;
+        }
+        JVal *o = j_obj();
+        j_obj_set(o, "index", j_num((double)i));
+        j_obj_set(o, "path", j_str(ch->path));
+        char st[2] = { ch->status, 0 };
+        j_obj_set(o, "status", j_str(st));
+        j_obj_set(o, "add", j_num(ch->add));
+        j_obj_set(o, "del", j_num(ch->del));
+        j_obj_set(o, "accepted", j_bool(ch->accepted));
+        j_obj_set(o, "reverted", j_bool(ch->reverted));
+        if (diff_index >= 0 && (size_t)diff_index == i)
+            j_obj_set(o, "diff", j_str(ch->diff_text ? ch->diff_text : ""));
+        j_arr_add(arr, o);
+    }
+    pthread_mutex_unlock(&a->mx);
+    return arr;
+}
+
+int sagent_revert_change(FdxSession *s, int index) {
+    Agent *a = s->agent;
+    if (index < 0 || (size_t)index >= a->nch) return -1;
+    pthread_mutex_lock(&a->mx);
+    Change *ch = &a->changes[index];
+    int rc = 0;
+    if (!ch->reverted) {
+        char *abs = path_join(s->project, ch->path);
+        if (ch->before) rc = fs_write_file(abs, ch->before, ch->before_len);
+        else rc = unlink(abs) == 0 ? 0 : -1;
+        free(abs);
+        if (rc == 0) ch->reverted = 1;
+    }
+    pthread_mutex_unlock(&a->mx);
+    return rc;
+}
+
+void sagent_clear_history(FdxSession *s) {
+    Agent *a = s->agent;
+    if (!a) return;
+    pthread_mutex_lock(&a->mx);
+    conv_clear(&a->conv);
+    pthread_mutex_unlock(&a->mx);
+    storage_clear_agent(a);
+}
+
+void sagent_save_all(FdxSession *s) {
+    Agent *a = s->agent;
+    if (!a) return;
+    storage_save_agent(a);
+    pthread_mutex_lock(&a->mx);
+    for (size_t i = 0; i < a->conv.n; i++)
+        storage_save_message(a, a->conv.msgs[i]);
+    pthread_mutex_unlock(&a->mx);
+}
+
+/* ---- agent-facing operations ---- */
+
+int sagent_send_message(FdxSession *s, const char *text, JVal *attachments, int *queued) {
+    Agent *a = s->agent;
+    if (!a) return -1;
+    *queued = 0;
+
+    /* build the full prompt: text + pasted-attachment sections */
+    Sb prompt; sb_init(&prompt);
+    sb_add(&prompt, text);
+    size_t natt = j_arr_len(attachments);
+    for (size_t i = 0; i < natt; i++) {
+        JVal *at = j_arr_get(attachments, i);
+        const char *name = j_as_str(j_obj_get(at, "name"), "");
+        const char *content = j_as_str(j_obj_get(at, "content"), "");
+        sb_addf(&prompt, "\n\n--- %s ---\n%s\n--- end ---",
+                name && *name ? name : "Attachment", content);
+    }
+
+    pthread_mutex_lock(&a->mx);
+    Msg *m = conv_add_user(&a->conv, prompt.s, NULL, 0);
+    int busy = (a->status == AG_WORKING || a->status == AG_WAITING);
+    agent_push_queue(a, prompt.s);
+    if (!a->task) a->task = xstrdup(text);
+    a->updated = time(NULL);
+    pthread_mutex_unlock(&a->mx);
+    if (!s->task[0]) snprintf(s->task, sizeof s->task, "%s", text);
+    storage_save_agent(a);
+    storage_save_message(a, m);
+    free(prompt.s);
+
+    if (busy) {
+        *queued = 1;
+    } else {
+        engine_start(&s->mgr, a);
+    }
+    log_msg(LOG_INFO, "user message accepted (queued=%d)", *queued);
+
+    /* notify every client (incl. this one's mirrors) */
+    JVal *pl = j_obj();
+    j_obj_set(pl, "text", j_str(text));
+    j_obj_set(pl, "queued", j_bool(*queued));
+    sess_publish(s, "agent.user_message", pl);
+    sess_sync_state(s);
+    return 0;
+}
+
+void sagent_interrupt(FdxSession *s) {
+    Agent *a = s->agent;
+    if (!a) return;
+    log_msg(LOG_INFO, "interrupt requested");
+    mgr_cancel(a);
+    sess_sync_state(s);
+}
+
+/* ---- event bridge ---- */
+
+/* current agent text message tail -> agent.message.delta events.
+ * Called once per drain burst (coalesced by sagent_pump): the published delta
+ * always carries EVERYTHING unsent for the streamed message(s), so a slow
+ * client that triggers outbound backpressure can never lose mid-message text
+ * — the next frame re-carries the full unsent tail. When the streamed
+ * message changed (paragraph break), the previous message's unsent tail is
+ * flushed first, then its completed event, then the new message's text. */
+static void pump_deltas(FdxSession *s) {
+    Agent *a = s->agent;
+    pthread_mutex_lock(&a->mx);
+    Msg *last = NULL;
+    for (size_t i = a->conv.n; i > 0; i--) {
+        if (a->conv.msgs[i - 1]->type == MSG_AGENT) { last = a->conv.msgs[i - 1]; break; }
+        if (a->conv.msgs[i - 1]->type == MSG_USER) break;
+    }
+    if (!last) { pthread_mutex_unlock(&a->mx); return; }
+    if (last->id != s->delta_msg_id) {
+        int prev_id = s->delta_msg_id;
+        /* remaining unsent tail of the previous message (under the lock) */
+        char *ptail = NULL;
+        if (prev_id >= 0) {
+            for (size_t i = a->conv.n; i > 0; i--) {
+                Msg *m = a->conv.msgs[i - 1];
+                if (m->type == MSG_USER) break;
+                if (m->type == MSG_AGENT && m->id == prev_id) {
+                    size_t plen = strlen(m->text);
+                    if (plen > s->delta_sent)
+                        ptail = xstrndup(m->text + s->delta_sent, plen - s->delta_sent);
+                    break;
+                }
+            }
+        }
+        s->delta_msg_id = last->id;
+        s->delta_sent = 0;
+        s->delta_open = 1;
+        /* copy the new message's full unsent text UNDER the lock: msg_append
+         * may realloc last->text concurrently (heap-use-after-free found by
+         * ASAN) */
+        int mid = last->id;
+        size_t len = strlen(last->text);
+        char *copy = len ? xstrndup(last->text, len) : NULL;
+        s->delta_sent = len;
+        pthread_mutex_unlock(&a->mx);
+        if (ptail) {
+            JVal *pl = j_obj();
+            j_obj_set(pl, "message_id", j_num(prev_id));
+            j_obj_set(pl, "delta", j_str(ptail));
+            free(ptail);
+            sess_publish(s, "agent.message.delta", pl);
+        }
+        if (prev_id >= 0) {
+            JVal *pl = j_obj();
+            j_obj_set(pl, "message_id", j_num(prev_id));
+            sess_publish(s, "agent.message.completed", pl);
+        }
+        if (copy) {
+            JVal *pl = j_obj();
+            j_obj_set(pl, "message_id", j_num(mid));
+            j_obj_set(pl, "delta", j_str(copy));
+            free(copy);
+            sess_publish(s, "agent.message.delta", pl);
+        }
+        return;
+    }
+    size_t len = strlen(last->text);
+    if (len > s->delta_sent) {
+        /* copy the delta UNDER the lock: msg_append may realloc last->text
+         * concurrently (heap-use-after-free found by ASAN) */
+        int mid = last->id;
+        char *copy = xstrndup(last->text + s->delta_sent, len - s->delta_sent);
+        s->delta_sent = len;
+        pthread_mutex_unlock(&a->mx);
+        JVal *pl = j_obj();
+        j_obj_set(pl, "message_id", j_num(mid));
+        j_obj_set(pl, "delta", j_str(copy));
+        free(copy);
+        sess_publish(s, "agent.message.delta", pl);
+        return;
+    }
+    pthread_mutex_unlock(&a->mx);
+}
+
+static void pump_activity(FdxSession *s) {
+    Agent *a = s->agent;
+    pthread_mutex_lock(&a->mx);
+    char summary[512] = "";
+    char opcopy[256] = "";
+    ActStatus st = ACT_PENDING;
+    for (size_t i = a->conv.n; i > 0; i--) {
+        Msg *m = a->conv.msgs[i - 1];
+        if (m->type == MSG_ACTIVITY) {
+            if (m->act.summary) snprintf(summary, sizeof summary, "%s", m->act.summary);
+            st = m->act.status;
+            break;
+        }
+        if (m->type == MSG_USER) break;
+    }
+    /* snapshot op under the same lock: eng_op may free/replace a->op
+     * concurrently (heap-use-after-free found by ASAN) */
+    if (a->op) snprintf(opcopy, sizeof opcopy, "%s", a->op);
+    pthread_mutex_unlock(&a->mx);
+
+    if (strcmp(summary, s->last_activity) == 0) return;
+    int had = s->last_activity[0] != 0;
+    snprintf(s->last_activity, sizeof s->last_activity, "%s", summary);
+
+    if (had && summary[0]) {
+        /* coarse tool events (PRD 9.5): activity transitions */
+        JVal *pl = j_obj();
+        j_obj_set(pl, "description", j_str(summary));
+        sess_publish(s, "tool.started", pl);
+    }
+    JVal *pl = j_obj();
+    j_obj_set(pl, "operation", j_str(opcopy));
+    j_obj_set(pl, "description", j_str(summary));
+    j_obj_set(pl, "status", j_str(
+        st == ACT_RUNNING ? "running" : st == ACT_DONE ? "done"
+      : st == ACT_FAIL ? "failed" : "pending"));
+    sess_publish(s, "agent.activity", pl);
+}
+
+static void pump_status(FdxSession *s) {
+    Agent *a = s->agent;
+    pthread_mutex_lock(&a->mx);
+    AgentStatus st = a->status;
+    pthread_mutex_unlock(&a->mx);
+
+    static AgentStatus last = (AgentStatus)-1;
+    if (st == last) return;
+    AgentStatus prev = last;
+    last = st;
+    (void)prev;
+
+    const char *ev = NULL;
+    switch (st) {
+        case AG_WORKING: ev = "agent.started"; break;
+        case AG_DONE:    ev = "agent.completed"; break;
+        case AG_FAILED:  ev = "agent.failed"; break;
+        case AG_STOPPED: ev = "agent.interrupted"; break;
+        default: ev = NULL; break;
+    }
+    if (ev) {
+        JVal *pl = j_obj();
+        j_obj_set(pl, "agent", j_str(a->name));
+        j_obj_set(pl, "status", j_str(agent_status_str(st)));
+        sess_publish(s, ev, pl);
+    }
+    /* close any open delta stream when the turn ends — after flushing the
+     * remaining unsent tail so the mirror never sees completed-before-tail */
+    if (st == AG_DONE || st == AG_FAILED || st == AG_STOPPED) {
+        if (s->delta_open) {
+            pump_deltas(s);          /* flush any unsent tail text first */
+            s->delta_open = 0;
+            JVal *pl = j_obj();
+            j_obj_set(pl, "message_id", j_num(s->delta_msg_id));
+            sess_publish(s, "agent.message.completed", pl);
+        }
+        s->last_activity[0] = 0;
+    }
+    sess_sync_state(s);
+}
+
+/* worker agents: emit lifecycle events with agent attribution (PRD 7.5/14.2) */
+static void pump_worker_status(FdxSession *s) {
+    static int last_seen[FDX_WORKER_TRACK_MAX];
+    static int initialized = 0;
+    if (!initialized) {
+        for (int i = 0; i < FDX_WORKER_TRACK_MAX; i++) last_seen[i] = -1;
+        initialized = 1;
+    }
+    AgentMgr *m = &s->mgr;
+    for (size_t i = 1; i < m->n && i < FDX_WORKER_TRACK_MAX; i++) {
+        Agent *a = m->a[i];
+        pthread_mutex_lock(&a->mx);
+        AgentStatus st = a->status;
+        pthread_mutex_unlock(&a->mx);
+        if ((int)st == last_seen[i]) continue;
+        last_seen[i] = (int)st;
+        const char *ev = NULL;
+        switch (st) {
+            case AG_WORKING: ev = "agent.started"; break;
+            case AG_DONE:    ev = "agent.completed"; break;
+            case AG_FAILED:  ev = "agent.failed"; break;
+            case AG_STOPPED: ev = "agent.interrupted"; break;
+            default: ev = NULL; break;
+        }
+        if (ev) {
+            JVal *pl = j_obj();
+            j_obj_set(pl, "agent", j_str(a->name));
+            j_obj_set(pl, "status", j_str(agent_status_str(st)));
+            sess_publish(s, ev, pl);
+        }
+    }
+}
+
+/* engine internal events -> protocol events (PRD 14.2 event streaming) */
+void sess_engine_bridge(void *ud, const char *event, JVal *payload) {
+    sess_publish((FdxSession *)ud, event, payload);
+}
+
+static void pump_approval(FdxSession *s) {
+    /* every agent can wait for approval (PRD 6.4/8.3): publish an event
+     * for each unresolved request; the approval center keeps it pending
+     * while the TUI is disconnected */
+    AgentMgr *m = &s->mgr;
+    for (size_t i = 0; i < m->n; i++) {
+        Agent *a = m->a[i];
+        pthread_mutex_lock(&a->mx);
+        Approval *req = a->req;
+        if (req && !req->published) {
+            req->published = 1;
+            JVal *pl = j_obj();
+            j_obj_set(pl, "agent", j_str(a->name));
+            j_obj_set(pl, "title", j_str(req->title));
+            j_obj_set(pl, "target", j_str(req->target));
+            j_obj_set(pl, "reason", j_str(req->reason));
+            j_obj_set(pl, "destructive", j_bool(req->destructive));
+            pthread_mutex_unlock(&a->mx);
+            sess_publish(s, "agent.approval_required", pl);
+            sess_set_state(s, SS_APPROVAL);
+            continue;
+        }
+        pthread_mutex_unlock(&a->mx);
+    }
+}
+
+void sagent_pump(FdxSession *s) {
+    Ev e;
+    int text_dirty = 0;
+    while (ev_poll(&e)) {
+        switch (e.type) {
+            /* delta frames are coalesced: one pump after the drain publishes
+             * the whole unsent tail, so a burst of tiny provider chunks never
+             * floods the client queue (backpressure drops would truncate the
+             * mirrored text mid-message). */
+            case EV_MSG:      text_dirty = 1; break;
+            case EV_ACT:      pump_activity(s); break;
+            case EV_STATUS:   pump_status(s); pump_worker_status(s); break;
+            case EV_APPROVAL: pump_approval(s); break;
+            case EV_CHANGES: {
+                Agent *a = s->agent;
+                pthread_mutex_lock(&a->mx);
+                size_t nch = a->nch;
+                pthread_mutex_unlock(&a->mx);
+                JVal *pl = j_obj();
+                j_obj_set(pl, "changes", j_num((double)nch));
+                sess_publish(s, "context.updated", pl);
+                break;
+            }
+            default: break;
+        }
+    }
+    if (text_dirty) pump_deltas(s);   /* one coalesced tail frame per burst */
+}

@@ -1,0 +1,446 @@
+/* fdx - engine.h: coding agent execution engine (Execution Engine PRD).
+ *
+ * Sits inside the session process on top of the Phase 2 multi-session
+ * runtime. One session hosts one Engine which owns:
+ *
+ *   - the shared task board            (PRD 7.2)
+ *   - the workspace manager            (PRD 4)
+ *   - the tool invocation log          (PRD 5.1)
+ *   - background terminal processes    (PRD 5.3)
+ *   - code intelligence helpers        (PRD 5.4)
+ *   - the approval center              (PRD 6.4)
+ *   - direct messaging + shared ctx    (PRD 7.2/7.3)
+ *   - the orchestrator (thread)        (PRD 3, 10, 12)
+ *   - integration + review             (PRD 9, 11)
+ *   - engine persistence (SQLite/flat) (PRD 13, 12.5)
+ *
+ * The engine never touches sockets or UI code directly: it emits internal
+ * events that the session process translates into protocol events (Rule 5:
+ * IPC is the only control boundary). */
+#ifndef FDX_ENGINE_H
+#define FDX_ENGINE_H
+
+#include <pthread.h>
+#include <time.h>
+#include <sys/types.h>
+#include "../config.h"
+#include "../agent/agent.h"
+#include "../ipc/json.h"
+#include "../agent/tools.h"
+#include "../runtime/runtime.h"    /* FDX_SESSION_ID_LEN */
+
+/* ------------------------------------------------------------------ */
+/* task board (PRD 7.2)                                                */
+/* ------------------------------------------------------------------ */
+
+typedef enum {
+    TK_PENDING, TK_READY, TK_ASSIGNED, TK_IN_PROGRESS, TK_BLOCKED,
+    TK_REVIEW, TK_COMPLETED, TK_FAILED, TK_CANCELLED
+} TaskState;
+const char *task_state_str(TaskState s);
+int task_state_from_str(const char *s, TaskState *out);
+
+#define FDX_TASK_MAX_DEPS 8
+
+typedef struct EngineTask {
+    char id[24];               /* "task-001" */
+    char title[192];
+    char desc[1024];
+    TaskState state;
+    int priority;              /* 0 = high, 1 = normal, 2 = low */
+    int assignee;              /* agent id or -1 */
+    char deps[FDX_TASK_MAX_DEPS][24];
+    size_t ndeps;
+    char target_file[192];     /* expected artifact (acceptance criteria) */
+    char ws_id[64];            /* workspace the task runs in ("" = shared) */
+    int attempts;              /* execution attempts (repair/reassign) */
+    char *result;              /* completion / failure report */
+    time_t created, updated;
+} EngineTask;
+
+typedef struct TaskBoard {
+    EngineTask *t; size_t n, cap;
+    int next_num;
+    pthread_mutex_t mx;
+} TaskBoard;
+
+void tb_init(TaskBoard *b);
+void tb_free(TaskBoard *b);
+EngineTask *tb_add(TaskBoard *b, const char *title, const char *desc,
+                   const char *target_file, int priority);
+EngineTask *tb_get(TaskBoard *b, const char *id);
+/* returns 0 ok, -1 unknown task, -2 circular dependency (PRD 7.2) */
+int tb_dep_add(TaskBoard *b, const char *id, const char *dep_id);
+int tb_set_state(TaskBoard *b, const char *id, TaskState st, const char *result);
+int tb_assign(TaskBoard *b, const char *id, int agent_id);
+int tb_cancel(TaskBoard *b, const char *id);
+/* 1 when every dependency is COMPLETED */
+int tb_deps_satisfied(TaskBoard *b, const char *id);
+/* next assignable task: READY/PENDING with satisfied deps, lowest priority number */
+EngineTask *tb_next_ready(TaskBoard *b);
+JVal *tb_task_json(EngineTask *t);
+JVal *tb_list_json(TaskBoard *b);
+
+/* ------------------------------------------------------------------ */
+/* workspace manager (PRD 4)                                           */
+/* ------------------------------------------------------------------ */
+
+typedef enum { WS_NONE = 0, WS_WORKTREE, WS_COPY } WsKind;
+const char *ws_kind_str(WsKind k);
+
+typedef struct Workspace {
+    char id[64];
+    char agent[32];
+    WsKind kind;
+    char root[1300];           /* absolute workspace root */
+    char branch[96];           /* git branch (worktree only) */
+    int active;
+    time_t created;
+} Workspace;
+
+typedef struct WorkspaceMgr {
+    Workspace *w; size_t n, cap;
+    char project[1024];
+    pthread_mutex_t mx;
+} WorkspaceMgr;
+
+void wsm_init(WorkspaceMgr *m, const char *project);
+void wsm_free(WorkspaceMgr *m);
+/* provisions a workspace under <project>/.fdx/workspaces/<agent>;
+ * 0 ok (ws_id_out filled), -1 failed (err filled). kind WS_NONE = shared. */
+int  wsm_create(WorkspaceMgr *m, WsKind kind, const char *agent,
+                char *ws_id_out, size_t n, char *err, size_t errn);
+int  wsm_destroy(WorkspaceMgr *m, const char *ws_id, int force);
+Workspace *wsm_by_id(WorkspaceMgr *m, const char *ws_id);
+Workspace *wsm_by_agent(WorkspaceMgr *m, const char *agent);
+/* files changed inside a workspace since creation, one per line as
+ * "<path>\t<base-hash|->" (worktree: git status; copy: content-hash
+ * manifest comparison, PRD 4.3). The base hash is the workspace
+ * snapshot's content hash, used by integration for base-drift detection. */
+int  wsm_changed_files(WorkspaceMgr *m, Workspace *w, Sb *out);
+JVal *wsm_list_json(WorkspaceMgr *m);
+/* FNV-1a content hash (8 hex chars + NUL), used for manifest baselines */
+void  wsm_content_hash8(const char *data, size_t n, char *out /*9 bytes*/);
+
+/* ------------------------------------------------------------------ */
+/* tool invocation log (PRD 5.1)                                       */
+/* ------------------------------------------------------------------ */
+
+#define TI_RUNNING 0
+#define TI_OK      1
+#define TI_FAILED  2
+#define TI_DENIED  3
+#define TI_CANCELLED 4
+
+typedef struct ToolInv {
+    char id[24];               /* "inv-42" */
+    char tool[32];
+    char agent[32];
+    char args[256];
+    int status;
+    char out_summary[512];
+    time_t started, finished;
+} ToolInv;
+
+typedef struct ToolLog {
+    ToolInv *v; size_t n, cap;
+    long next;
+    pthread_mutex_t mx;
+} ToolLog;
+
+ToolInv *tlog_begin(ToolLog *l, const char *tool, const char *agent, const char *args);
+void tlog_end(ToolLog *l, ToolInv *inv, int status, const char *out_summary);
+JVal *tlog_list_json(ToolLog *l, size_t limit);
+JVal *tlog_inv_json(ToolInv *t);
+
+/* ------------------------------------------------------------------ */
+/* background terminal processes (PRD 5.3)                             */
+/* ------------------------------------------------------------------ */
+
+typedef struct ProcMgr ProcMgr;
+ProcMgr *pm_new(void);
+void pm_free(ProcMgr *m);
+/* start /bin/sh -c cmd in cwd (own process group). Returns proc id >= 0. */
+int  pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
+              char *err, size_t errn);
+/* pump output + reap exits; call periodically from the owning thread */
+void pm_pump(ProcMgr *m);
+/* copy the last n bytes of output; returns number of bytes written */
+size_t pm_output(ProcMgr *m, int id, char *out, size_t n);
+int  pm_write_input(ProcMgr *m, int id, const char *data);
+int  pm_signal(ProcMgr *m, int id, int sig);
+int  pm_stop(ProcMgr *m, int id);
+int  pm_running_count(ProcMgr *m);
+JVal *pm_list_json(ProcMgr *m);
+
+/* ------------------------------------------------------------------ */
+/* code intelligence (PRD 5.4) — heuristic, dependency-free            */
+/* ------------------------------------------------------------------ */
+
+ToolResult ci_symbols(const char *root, const char *pattern);
+ToolResult ci_definition(const char *root, const char *symbol);
+ToolResult ci_references(const char *root, const char *symbol);
+
+/* ------------------------------------------------------------------ */
+/* approval center (PRD 6.4)                                           */
+/* ------------------------------------------------------------------ */
+
+typedef enum { AR_PENDING, AR_APPROVED, AR_REJECTED, AR_CANCELLED, AR_EXPIRED } ApprovalState;
+const char *approval_state_str(ApprovalState s);
+
+typedef struct ApprovalRec {
+    char id[24];               /* "apr-1" */
+    char agent[32];
+    int agent_id;
+    char action[64];
+    char target[512];
+    char reason[512];
+    int risk;                  /* 0 low, 1 medium, 2 high */
+    ApprovalState state;
+    time_t created, expires;
+    char resolved_by[32];
+} ApprovalRec;
+
+typedef struct ApprovalCenter {
+    ApprovalRec *r; size_t n, cap;
+    int next;
+    pthread_mutex_t mx;
+} ApprovalCenter;
+
+void ac_init(ApprovalCenter *c);
+void ac_free(ApprovalCenter *c);
+/* records the request and publishes approval.requested; returns the record */
+ApprovalRec *ac_raise(struct Engine *e, Agent *a, const char *action,
+                      const char *target, const char *reason, int risk, int ttl_s);
+/* approve|reject|cancel by id; also resolves the agent's blocking gate.
+ * 0 ok, -1 unknown id, -2 not pending. */
+int  ac_respond(struct Engine *e, const char *id, const char *action, const char *by);
+/* expire stale pending requests (agent gate resolves as denial) */
+void ac_expire(struct Engine *e, time_t now);
+ApprovalRec *ac_get(ApprovalCenter *c, const char *id);
+ApprovalRec *ac_pending_for_agent(ApprovalCenter *c, int agent_id);
+JVal *ac_list_json(ApprovalCenter *c, int pending_only);
+
+/* ------------------------------------------------------------------ */
+/* shared context + direct messaging (PRD 7.3 / 7.2)                   */
+/* ------------------------------------------------------------------ */
+
+typedef struct CtxEntry {
+    char id[24];
+    char key[128];
+    char body[1024];
+    char author[32];
+    time_t ts;
+} CtxEntry;
+
+typedef struct SharedCtx {
+    CtxEntry *e; size_t n, cap;
+    int next;
+    pthread_mutex_t mx;
+} SharedCtx;
+
+typedef struct AgentMsg {
+    char id[24];
+    char from[32];
+    char to[32];
+    char kind[16];             /* message|request_help|delegate|report|notify */
+    char body[1024];
+    time_t ts;
+} AgentMsg;
+
+typedef struct Mailbox {
+    AgentMsg *m; size_t n, cap;
+    long next;
+    pthread_mutex_t mx;
+} Mailbox;
+
+void sctx_init(SharedCtx *c);
+void sctx_free(SharedCtx *c);
+int  sctx_publish(struct Engine *e, const char *key, const char *body, const char *author);
+JVal *sctx_search(struct Engine *e, const char *query);
+
+void mail_init(Mailbox *mb);
+void mail_free(Mailbox *mb);
+/* record + deliver a message; delivers to the agent queue when it can run */
+int  mail_send(struct Engine *e, const char *from, const char *to,
+               const char *kind, const char *body, char *err, size_t errn);
+JVal *mail_list_json(struct Engine *e, const char *for_agent);
+
+/* ------------------------------------------------------------------ */
+/* review findings (PRD 11.3)                                          */
+/* ------------------------------------------------------------------ */
+
+typedef enum { SEV_INFO, SEV_LOW, SEV_MEDIUM, SEV_HIGH, SEV_CRITICAL } Severity;
+const char *sev_str(Severity s);
+
+typedef struct Finding {
+    char id[24];
+    Severity sev;
+    char file[256];
+    int line;
+    char desc[512];
+    char evidence[512];
+    char suggestion[512];
+    int waived;
+} Finding;
+
+typedef struct ReviewLog {
+    Finding *f; size_t n, cap;
+    int next;
+    pthread_mutex_t mx;
+} ReviewLog;
+
+void rl_init(ReviewLog *l);
+void rl_free(ReviewLog *l);
+Finding *rl_add(struct Engine *e, Severity sev, const char *file, int line,
+                const char *desc, const char *evidence, const char *suggestion);
+int  rl_critical_open(ReviewLog *l);
+JVal *rl_list_json(ReviewLog *l);
+/* adversarial scan over changed files (PRD 11.2); returns findings added */
+int  review_scan_files(struct Engine *e, char **paths, size_t npaths);
+/* automated validation: build + test via detected build system (PRD 11.1);
+ * fills report; returns 0 when validation passed. */
+int  review_validate(struct Engine *e, char *report, size_t rn);
+
+/* ------------------------------------------------------------------ */
+/* integration engine (PRD 9)                                          */
+/* ------------------------------------------------------------------ */
+
+typedef struct IntegResult {
+    int applied;
+    int conflicts;
+    int deleted;
+    char report[2048];
+    char conflict_paths[1024];  /* comma-separated conflicting paths */
+    char applied_paths[2048];   /* comma-separated applied paths (review input) */
+} IntegResult;
+
+/* collects every agent's tracked changes, detects conflicts (same path,
+ * different content / drifted base) and applies non-conflicting changes to
+ * the shared project root. Never silently discards work (PRD 9.4). */
+int integ_collect_and_apply(struct Engine *e, IntegResult *res);
+JVal *integ_status_json(struct Engine *e);
+
+/* ------------------------------------------------------------------ */
+/* engine core                                                         */
+/* ------------------------------------------------------------------ */
+
+typedef enum {
+    MS_IDLE, MS_PLANNING, MS_EXECUTING, MS_INTEGRATING, MS_REVIEWING,
+    MS_COMPLETED, MS_FAILED, MS_BLOCKED, MS_CANCELLED
+} MissionState;
+const char *mission_state_str(MissionState s);
+
+typedef struct Mission {
+    char id[24];
+    char goal[1024];
+    MissionState state;
+    char strategy[24];
+    int64_t deadline_ms;
+    char report[4096];
+    int integration_ok;
+    time_t started, updated;
+} Mission;
+
+typedef struct EngEv { char event[64]; char *json; } EngEv;  /* json owned */
+
+typedef void (*EngPublishFn)(void *ud, const char *event, JVal *payload);
+
+typedef struct Engine {
+    AgentMgr *mgr;              /* session's agent manager (shared owner) */
+    const Config *cfg;
+    char session_id[FDX_SESSION_ID_LEN + 1];
+    char project[1024];
+
+    TaskBoard board;
+    WorkspaceMgr wsm;
+    ApprovalCenter ac;
+    ReviewLog findings;
+    ToolLog tlog;
+    SharedCtx sctx;
+    Mailbox mail;
+    ProcMgr *pm;
+    Mission mission;
+
+    /* orchestrator thread */
+    pthread_t th;
+    int th_running;
+    pthread_mutex_t mx;         /* guards mission + counters below */
+    pthread_cond_t cv;
+    volatile int shutdown;
+    volatile int pause_new_work; /* execution.interrupt (PRD 8.4/14.2) */
+    int agents_spawned;          /* per-mission spawn counter (PRD 3.4) */
+
+    /* internal event queue -> session bridge */
+    EngEv *ev; size_t evn, evcap, evhead;
+    pthread_mutex_t evmx;
+
+    /* persistence handle (PRD 13) */
+    struct EPersist *ep;
+} Engine;
+
+/* lifecycle */
+int  engine_init(Engine *e, AgentMgr *mgr, const Config *cfg,
+                 const char *session_id, const char *project, char *err, size_t errn);
+void engine_free(Engine *e);
+void engine_set_persist(Engine *e, struct EPersist *ep);
+/* drain internal events; fn(ud, event, payload) is called per event */
+void engine_pump(Engine *e, EngPublishFn fn, void *ud);
+/* internal event producer (consumes payload) */
+void engev_post(Engine *e, const char *event, JVal *payload);
+
+/* mission control (PRD 10, 14.2) */
+int  engine_submit(Engine *e, const char *task, char *err, size_t errn);
+int  engine_interrupt(Engine *e);
+int  engine_resume_execution(Engine *e);
+JVal *engine_status_json(Engine *e);
+
+/* agent-facing operations (PRD 14.2) */
+JVal *engine_agents_json(Engine *e);
+JVal *engine_agent_json(Engine *e, const char *name_or_id);
+int  engine_agent_create(Engine *e, const char *role, const char *task,
+                         unsigned caps, char *name_out, size_t n,
+                         char *err, size_t errn);
+int  engine_agent_message(Engine *e, const char *to, const char *text,
+                          char *err, size_t errn);
+int  engine_agent_pause(Engine *e, const char *name, char *err, size_t errn);
+int  engine_agent_resume(Engine *e, const char *name, char *err, size_t errn);
+int  engine_agent_stop(Engine *e, const char *name, char *err, size_t errn);
+
+/* tool execution from IPC (controller only; goes through the same
+ * permission gate as agent tool calls, PRD 6/14.2) */
+int  engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
+                         const char *p, const char *q, const char *r,
+                         char **out, char *err, size_t errn);
+
+/* persistence glue (PRD 12.5/13) */
+void engine_state_save(Engine *e);
+
+/* persistence backend (persist.c) */
+typedef struct EPersist EPersist;
+EPersist *epersist_open(const char *project, const char *session_id);
+void  epersist_close(EPersist *p);
+void  epersist_save(Engine *e);
+int   epersist_load(Engine *e);
+void  epersist_log_event(EPersist *p, long seq, const char *event, const char *json);
+void  epersist_log_tool(EPersist *p, ToolInv *inv);
+long  epersist_last_seq(EPersist *p);
+size_t epersist_load_events(EPersist *p, long after, char ***out);
+
+/* orchestrator (orchestrator.c) */
+int  orch_start(Engine *e);
+void orch_stop(Engine *e);
+
+/* hooks used by the agent engine (agent/engine.c) */
+void engine_record_tool(Engine *e, Agent *a, const char *tool, const char *args,
+                        int status, const char *out_summary);
+ProcMgr *engine_procmgr(Engine *e);
+ApprovalRec *engine_approval_raise(Engine *e, Agent *a, const char *action,
+                                   const char *target, const char *reason,
+                                   int risk);
+const char *engine_agent_root(Engine *e, Agent *a);  /* workspace-aware root */
+
+/* provider-facing prompt directives understood by the simulated backend */
+#define FDX_DIRECTIVE "@do:"
+
+#endif /* FDX_ENGINE_H */

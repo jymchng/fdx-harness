@@ -1,0 +1,54 @@
+/* fdx - manager.h: the session manager (PRD section 6, 12, 16).
+ * Discovers, creates, attaches, monitors and terminates independent session
+ * processes. The manager never executes coding tasks and never creates a
+ * session's listening socket (Rule 1). */
+#ifndef FDX_SESSION_MANAGER_H
+#define FDX_SESSION_MANAGER_H
+
+#include "../runtime/runtime.h"
+#include "../ipc/ipc.h"
+#include "../config.h"
+
+typedef struct {
+    char id[FDX_SESSION_ID_LEN + 1];
+    char project[1024];
+    char task[512];
+    pid_t pid;             /* 0 = adopted (not our child) */
+    int responds;          /* socket probe succeeded */
+    char state[24];        /* last known session state */
+    time_t last_ping_ok;
+} ManagedSession;
+
+typedef struct {
+    FdxRuntimeDir rt;
+    ManagedSession *v;
+    size_t n, cap;
+    const Config *cfg;
+} SessionManager;
+
+int  smgr_init(SessionManager *m, const Config *cfg);
+void smgr_free(SessionManager *m);
+
+/* spawn a detached fdx-session process and wait (bounded) for its handshake;
+ * on success id_out receives the new session id */
+int  smgr_create(SessionManager *m, const char *project, const char *task,
+                 char *id_out);
+/* scan runtime dir; adopt live sessions; returns number found */
+int  smgr_discover(SessionManager *m);
+/* live status via IPC (observer hello + session.status); fills state */
+int  smgr_query_status(SessionManager *m, const char *id, char *state, size_t n);
+/* graceful stop (administrator hello + system.shutdown + wait) */
+int  smgr_stop(SessionManager *m, const char *id, int timeout_ms);
+/* explicit forceful kill + cleanup */
+int  smgr_kill(SessionManager *m, const char *id);
+/* restart a stopped/failed session preserving identity + history */
+int  smgr_restart(SessionManager *m, const char *id, char *id_out);
+/* health sweep: ping all known sessions (PRD 16.1); drop dead ones */
+int  smgr_ping_all(SessionManager *m);
+/* remove confirmed-stale runtime entries (PRD 6.4, Rule 7) */
+int  smgr_cleanup_stale(SessionManager *m);
+ManagedSession *smgr_find(SessionManager *m, const char *id);
+/* resolve the fdx-session binary (env override, self dir, PATH) */
+int  smgr_session_binary(char *buf, size_t n);
+
+#endif

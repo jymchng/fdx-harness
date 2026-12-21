@@ -1,0 +1,578 @@
+/* fdx - tools.c: filesystem / search / execution / git tools with security
+ * validation (path traversal protection, capped output, process timeouts). */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "tools.h"
+#include "../util.h"
+#include "../text.h"
+#include "../diffutil.h"
+#include "../ipc/json.h"
+
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <errno.h>
+#include <libgen.h>
+#include <sys/wait.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <poll.h>
+#include <signal.h>
+#include <limits.h>
+
+#define MAX_READ_SIZE   (256 * 1024)
+#define MAX_LIST        1000
+#define MAX_SEARCH      200
+#define MAX_CMD_OUTPUT  (256 * 1024)
+
+ToolResult tr_ok(char *out_owned) {
+    ToolResult t = { 1, out_owned, NULL, 0 };
+    return t;
+}
+ToolResult tr_err(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    char buf[512];
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    ToolResult t = { 0, NULL, xstrdup(buf), -1 };
+    return t;
+}
+void tr_free(ToolResult *t) {
+    if (!t) return;
+    free(t->out); free(t->err);
+    t->out = t->err = NULL;
+}
+
+int tools_validate_path(const char *root, const char *rel, char **abs_out) {
+    *abs_out = NULL;
+    if (!rel || !*rel) { errno = 0; return -1; }
+    if (rel[0] == '/') return -1;                       /* absolute paths not allowed */
+    if (strstr(rel, "..") == rel || strstr(rel, "/..") ||
+        strcmp(rel, "..") == 0) {
+        char *norm = path_normalize(rel);
+        int bad = strncmp(norm, "..", 2) == 0;
+        free(norm);
+        if (bad) return -1;
+    }
+    char *norm = path_normalize(rel);
+    if (!norm || !*norm || strcmp(norm, ".") == 0) { free(norm); return -1; }
+    char *full = path_join(root, norm);
+    if (!path_is_within(root, full)) { free(norm); free(full); return -1; }
+
+    char rootreal[PATH_MAX], fullreal[PATH_MAX], parentreal[PATH_MAX];
+    if (!realpath(root, rootreal)) { free(norm); free(full); return -1; }
+
+    if (fs_exists(full)) {
+        if (!realpath(full, fullreal)) { free(norm); free(full); return -1; }
+        if (!path_is_within(rootreal, fullreal)) { free(norm); free(full); return -1; }
+    } else {
+        /* target does not exist yet: the deepest EXISTING ancestor must be
+         * inside the root (symlink-safe). Missing components below it are
+         * newly created directories owned by the agent (PRD 5.2 create in
+         * new subdirectories such as docs/beta.md). */
+        char *fcopy = xstrdup(full);
+        char *probe = xstrdup(full);
+        int ok = 0;
+        for (;;) {
+            char *slash = strrchr(probe, '/');
+            if (!slash) break;
+            if (slash == probe) break;             /* reached root prefix */
+            *slash = 0;
+            if (fs_is_dir(probe)) {
+                if (realpath(probe, parentreal) &&
+                    path_is_within(rootreal, parentreal)) ok = 1;
+                break;
+            }
+        }
+        /* lexical containment was already checked above; the ancestor check
+         * guards against symlink escapes on the existing prefix */
+        (void)fcopy;
+        free(probe);
+        free(fcopy);
+        if (!ok) { free(norm); free(full); return -1; }
+    }
+    free(norm);
+    *abs_out = full;
+    return 0;
+}
+
+ToolResult tool_list_dir(const char *root, const char *rel) {
+    char *abs;
+    if (!rel || !*rel || strcmp(rel, ".") == 0) abs = xstrdup(root);
+    else if (tools_validate_path(root, rel, &abs) != 0)
+        return tr_err("invalid path '%s'", rel);
+    if (!fs_is_dir(abs)) { free(abs); return tr_err("not a directory: %s", rel); }
+    size_t n = 0;
+    char **names = fs_list_dir(abs, &n);
+    free(abs);
+    if (!names) return tr_err("cannot read directory: %s", rel);
+    Sb out; sb_init(&out);
+    size_t shown = n < MAX_LIST ? n : MAX_LIST;
+    for (size_t i = 0; i < shown; i++) {
+        sb_add(&out, names[i]);
+        sb_addch(&out, '\n');
+    }
+    if (n > shown) sb_addf(&out, "(%zu more entries)\n", n - shown);
+    fs_free_list(names, n);
+    return tr_ok(out.s);
+}
+
+ToolResult tool_read_file(const char *root, const char *rel) {
+    char *abs;
+    if (tools_validate_path(root, rel, &abs) != 0)
+        return tr_err("invalid path '%s'", rel);
+    if (fs_is_dir(abs)) { free(abs); return tr_err("is a directory: %s", rel); }
+    char *data = NULL; size_t len = 0;
+    if (fs_read_file(abs, &data, &len) != 0) { free(abs); return tr_err("cannot read file: %s", rel); }
+    free(abs);
+    if (len > MAX_READ_SIZE) {
+        Sb out; sb_init(&out);
+        sb_addn(&out, data, MAX_READ_SIZE);
+        sb_addf(&out, "\n(truncated: file is %zu bytes)\n", len);
+        free(data);
+        return tr_ok(out.s);
+    }
+    return tr_ok(data);
+}
+
+static int write_with_parents(const char *abs, const char *data, size_t len) {
+    char *tmp = xstrdup(abs);
+    char *slash = strrchr(tmp, '/');
+    if (slash && slash != tmp) {
+        *slash = 0;
+        fs_mkdir_p(tmp);          /* validated parent: stays inside the root */
+    }
+    free(tmp);
+    return fs_write_file(abs, data, len);
+}
+
+ToolResult tool_write_file(const char *root, const char *rel, const char *data) {
+    char *abs;
+    if (tools_validate_path(root, rel, &abs) != 0)
+        return tr_err("invalid path '%s'", rel);
+    int rc = write_with_parents(abs, data, strlen(data));
+    free(abs);
+    return rc == 0 ? tr_ok(NULL) : tr_err("cannot write file: %s", rel);
+}
+
+ToolResult tool_create_file(const char *root, const char *rel, const char *data) {
+    char *abs;
+    if (tools_validate_path(root, rel, &abs) != 0)
+        return tr_err("invalid path '%s'", rel);
+    if (fs_exists(abs)) { free(abs); return tr_err("file already exists: %s", rel); }
+    int rc = write_with_parents(abs, data, strlen(data));
+    free(abs);
+    return rc == 0 ? tr_ok(NULL) : tr_err("cannot create file: %s", rel);
+}
+
+ToolResult tool_edit_file(const char *root, const char *rel, const char *old, const char *new) {
+    char *abs;
+    if (tools_validate_path(root, rel, &abs) != 0)
+        return tr_err("invalid path '%s'", rel);
+    char *data = NULL; size_t len = 0;
+    if (fs_read_file(abs, &data, &len) != 0) { free(abs); return tr_err("cannot read file: %s", rel); }
+    free(abs);
+    char *pos = strstr(data, old);
+    if (!pos) { free(data); return tr_err("search text not found in %s", rel); }
+    Sb out; sb_init(&out);
+    sb_addn(&out, data, (size_t)(pos - data));
+    sb_add(&out, new);
+    sb_add(&out, pos + strlen(old));
+    free(data);
+    /* write via rel again */
+    char *abs2;
+    if (tools_validate_path(root, rel, &abs2) != 0) { sb_free(&out); return tr_err("invalid path '%s'", rel); }
+    int rc = fs_write_file(abs2, out.s, out.len);
+    free(abs2);
+    sb_free(&out);
+    return rc == 0 ? tr_ok(NULL) : tr_err("cannot write file: %s", rel);
+}
+
+ToolResult tool_delete_file(const char *root, const char *rel) {
+    char *abs;
+    if (tools_validate_path(root, rel, &abs) != 0)
+        return tr_err("invalid path '%s'", rel);
+    int rc = unlink(abs);
+    free(abs);
+    return rc == 0 ? tr_ok(NULL) : tr_err("cannot delete file: %s", rel);
+}
+
+ToolResult tool_search_content(const char *root, const char *term, int *nmatch) {
+    if (!term || !*term) return tr_err("empty search term");
+    size_t nf = 0;
+    char **files = fs_walk_files(root, &nf, 4000);
+    if (!files) return tr_err("cannot scan project");
+    Sb out; sb_init(&out);
+    int matches = 0;
+    for (size_t i = 0; i < nf && matches < MAX_SEARCH; i++) {
+        char *data = NULL; size_t len = 0;
+        if (fs_read_file(files[i], &data, &len) != 0) continue;
+        if (len > MAX_READ_SIZE) { free(data); continue; }
+        int lno = 0;
+        char *p = data;
+        while (p && *p) {
+            lno++;
+            char *nl = strchr(p, '\n');
+            size_t ll = nl ? (size_t)(nl - p) : strlen(p);
+            char *hit = NULL;
+            /* case-insensitive line search */
+            for (size_t k = 0; k + strlen(term) <= ll; k++) {
+                if (strncasecmp(p + k, term, strlen(term)) == 0) { hit = p + k; break; }
+            }
+            if (hit) {
+                matches++;
+                char *line = xstrndup(p, ll);
+                char *tr = ellipsize(line, 100);
+                sb_addf(&out, "%s:%d: %s\n", files[i], lno, tr);
+                free(tr); free(line);
+                if (matches >= MAX_SEARCH) break;
+            }
+            if (!nl) break;
+            p = nl + 1;
+        }
+        free(data);
+    }
+    fs_free_list(files, nf);
+    if (nmatch) *nmatch = matches;
+    if (matches == 0) { sb_free(&out); return tr_ok(xstrdup("no matches")); }
+    return tr_ok(out.s);
+}
+
+ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
+                            volatile int *cancel, int *exit_code) {
+    int fds[2];
+    if (pipe(fds) != 0) return tr_err("pipe failed");
+    pid_t pid = fork();
+    if (pid < 0) { close(fds[0]); close(fds[1]); return tr_err("fork failed"); }
+    if (pid == 0) {
+        setsid();
+        dup2(fds[1], 1);
+        dup2(fds[1], 2);
+        close(fds[0]); close(fds[1]);
+        if (chdir(cwd) != 0) _exit(127);
+        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        _exit(127);
+    }
+    close(fds[1]);
+
+    Sb out; sb_init(&out);
+    int status = 0, exited = 0, killed = 0;
+    int64_t deadline = now_ms() + (int64_t)timeout_s * 1000;
+    char buf[4096];
+    while (!exited) {
+        if (cancel && *cancel) { kill(-pid, SIGKILL); killed = 1; }
+        /* drain pipe */
+        struct pollfd p = { .fd = fds[0], .events = POLLIN, .revents = 0 };
+        int r = poll(&p, 1, 40);
+        if (r > 0) {
+            ssize_t rn = read(fds[0], buf, sizeof buf);
+            if (rn > 0) {
+                if ((size_t)out.len + (size_t)rn <= MAX_CMD_OUTPUT) sb_addn(&out, buf, (size_t)rn);
+            } else if (rn == 0) {
+                /* eof on pipe */
+            }
+        }
+        pid_t w = waitpid(pid, &status, WNOHANG);
+        if (w == pid) exited = 1;
+        else if (w < 0) { exited = 1; status = -1; }
+        if (!exited && now_ms() > deadline) {
+            kill(-pid, SIGKILL);
+            waitpid(pid, &status, 0);
+            exited = 1;
+            killed = 2;
+        }
+        if (!exited) msleep(10);
+    }
+    /* final drain */
+    for (;;) {
+        ssize_t rn = read(fds[0], buf, sizeof buf);
+        if (rn <= 0) break;
+        if ((size_t)out.len + (size_t)rn <= MAX_CMD_OUTPUT) sb_addn(&out, buf, (size_t)rn);
+    }
+    close(fds[0]);
+
+    int code = -1;
+    if (WIFEXITED(status)) code = WEXITSTATUS(status);
+    else if (WIFSIGNALED(status)) code = 128 + WTERMSIG(status);
+    if (exit_code) *exit_code = code;
+
+    ToolResult t = { code == 0 && !killed, out.s, NULL, code };
+    if (killed == 2) t.err = xstrdup("command timed out");
+    else if (killed == 1) t.err = xstrdup("command cancelled");
+    else if (code != 0) { char e[64]; snprintf(e, sizeof e, "exit %d", code); t.err = xstrdup(e); }
+    return t;
+}
+
+ToolResult tool_git(const char *root, const char *sub) {
+    Sb cmd; sb_init(&cmd);
+    if (strcmp(sub, "status") == 0) sb_add(&cmd, "git status --short");
+    else if (strcmp(sub, "diff") == 0) sb_add(&cmd, "git --no-pager diff --stat");
+    else if (strcmp(sub, "log") == 0) sb_add(&cmd, "git --no-pager log --oneline -10");
+    else { sb_free(&cmd); return tr_err("unsupported git subcommand: %s", sub); }
+    int code = 0;
+    ToolResult t = tool_run_command(root, cmd.s, 20, NULL, &code);
+    sb_free(&cmd);
+    return t;
+}
+
+/* ---- Phase 3: extended filesystem tools (PRD 5.2) ---- */
+
+ToolResult tool_move_file(const char *root, const char *from, const char *to) {
+    char *a = NULL, *b = NULL;
+    if (tools_validate_path(root, from, &a) != 0) return tr_err("invalid path '%s'", from);
+    if (tools_validate_path(root, to, &b) != 0) { free(a); return tr_err("invalid path '%s'", to); }
+    if (!fs_exists(a)) { free(a); free(b); return tr_err("no such file: %s", from); }
+    int rc = rename(a, b);          /* same-directory rename keeps the workspace */
+    if (rc != 0) {                  /* cross-directory: copy + delete */
+        char *data = NULL; size_t len = 0;
+        if (fs_read_file(a, &data, &len) != 0) {
+            free(a); free(b); return tr_err("cannot move %s", from);
+        }
+        rc = fs_write_file(b, data, len);
+        free(data);
+        if (rc == 0) unlink(a);
+    }
+    free(a); free(b);
+    return rc == 0 ? tr_ok(NULL) : tr_err("cannot move %s -> %s", from, to);
+}
+
+ToolResult tool_copy_file(const char *root, const char *from, const char *to) {
+    char *a = NULL, *b = NULL;
+    if (tools_validate_path(root, from, &a) != 0) return tr_err("invalid path '%s'", from);
+    if (tools_validate_path(root, to, &b) != 0) { free(a); return tr_err("invalid path '%s'", to); }
+    char *data = NULL; size_t len = 0;
+    if (fs_read_file(a, &data, &len) != 0) { free(a); free(b); return tr_err("cannot read %s", from); }
+    int rc = fs_write_file(b, data, len);
+    free(data); free(a); free(b);
+    return rc == 0 ? tr_ok(NULL) : tr_err("cannot write %s", to);
+}
+
+ToolResult tool_stat_file(const char *root, const char *rel) {
+    char *abs;
+    if (tools_validate_path(root, rel, &abs) != 0) return tr_err("invalid path '%s'", rel);
+    struct stat st;
+    if (stat(abs, &st) != 0) { free(abs); return tr_err("cannot stat: %s", rel); }
+    free(abs);
+    Sb out; sb_init(&out);
+    sb_addf(&out, "path: %s\n", rel);
+    sb_addf(&out, "type: %s\n", S_ISDIR(st.st_mode) ? "directory" : "file");
+    sb_addf(&out, "size: %ld bytes\n", (long)st.st_size);
+    sb_addf(&out, "mode: %o\n", (unsigned)(st.st_mode & 0777));
+    char tbuf[32];
+    struct tm tm;
+    localtime_r(&st.st_mtime, &tm);
+    strftime(tbuf, sizeof tbuf, "%Y-%m-%d %H:%M:%S", &tm);
+    sb_addf(&out, "mtime: %s\n", tbuf);
+    return tr_ok(out.s);
+}
+
+ToolResult tool_patch_file(const char *root, const char *rel, const char *ops_json) {
+    char *abs;
+    if (tools_validate_path(root, rel, &abs) != 0) return tr_err("invalid path '%s'", rel);
+    char *data = NULL; size_t len = 0;
+    if (fs_read_file(abs, &data, &len) != 0) { free(abs); return tr_err("cannot read file: %s", rel); }
+    free(abs);
+    JVal *ops = j_parse(ops_json, strlen(ops_json));
+    if (!ops || ops->t != J_ARR) { free(data); j_free(ops); return tr_err("patch must be a JSON array of ops"); }
+    Sb out; sb_init(&out);
+    sb_add(&out, data);
+    free(data);
+    size_t nops = j_arr_len(ops);
+    for (size_t i = 0; i < nops; i++) {
+        JVal *op = j_arr_get(ops, i);
+        const char *find = j_as_str(j_obj_get(op, "find"), NULL);
+        const char *replace = j_as_str(j_obj_get(op, "replace"), NULL);
+        const char *insert_after = j_as_str(j_obj_get(op, "insert_after"), NULL);
+        const char *text = j_as_str(j_obj_get(op, "text"), NULL);
+        const char *append = j_as_str(j_obj_get(op, "append"), NULL);
+        if (append) {
+            sb_add(&out, append);
+            if (append[0] && out.s[out.len - 1] != '\n') sb_addch(&out, '\n');
+            continue;
+        }
+        if (insert_after && text) {
+            char *pos = strstr(out.s, insert_after);
+            if (!pos) { sb_free(&out); j_free(ops); return tr_err("patch op %zu: anchor not found", i + 1); }
+            Sb nb; sb_init(&nb);
+            sb_addn(&nb, out.s, (size_t)(pos - out.s) + strlen(insert_after));
+            sb_add(&nb, text);
+            sb_add(&nb, pos + strlen(insert_after));
+            sb_free(&out);
+            out = nb;
+            continue;
+        }
+        if (find && replace) {
+            char *pos = strstr(out.s, find);
+            if (!pos) { sb_free(&out); j_free(ops); return tr_err("patch op %zu: text not found", i + 1); }
+            Sb nb; sb_init(&nb);
+            sb_addn(&nb, out.s, (size_t)(pos - out.s));
+            sb_add(&nb, replace);
+            sb_add(&nb, pos + strlen(find));
+            sb_free(&out);
+            out = nb;
+            continue;
+        }
+        sb_free(&out); j_free(ops);
+        return tr_err("patch op %zu: needs find/replace, insert_after/text or append", i + 1);
+    }
+    j_free(ops);
+    /* write back through the validated relative path */
+    char *abs2;
+    if (tools_validate_path(root, rel, &abs2) != 0) { sb_free(&out); return tr_err("invalid path '%s'", rel); }
+    int rc = fs_write_file(abs2, out.s, out.len);
+    free(abs2);
+    sb_free(&out);
+    return rc == 0 ? tr_ok(NULL) : tr_err("cannot write file: %s", rel);
+}
+
+ToolResult tool_diff_file(const char *root, const char *rel, const char *old_text) {
+    char *abs;
+    if (tools_validate_path(root, rel, &abs) != 0) return tr_err("invalid path '%s'", rel);
+    char *cur = NULL; size_t len = 0;
+    if (fs_read_file(abs, &cur, &len) != 0) { free(abs); return tr_err("cannot read file: %s", rel); }
+    free(abs);
+    int add = 0, del = 0;
+    diff_stats(old_text, cur, &add, &del);
+    extern char *diff_unified(const char *a, const char *b, const char *a_label, const char *b_label);
+    char *uni = diff_unified(old_text, cur, "before", rel);
+    Sb out; sb_init(&out);
+    sb_addf(&out, "+%d -%d\n", add, del);
+    if (uni) sb_add(&out, uni);
+    free(uni);
+    free(cur);
+    return tr_ok(out.s);
+}
+
+/* ---- Phase 3: extended git tools (PRD 5.5) ---- */
+
+ToolResult tool_git_ext(const char *root, const char *sub, const char *arg) {
+    Sb cmd; sb_init(&cmd);
+    if (!strcmp(sub, "status")) sb_add(&cmd, "git status --short");
+    else if (!strcmp(sub, "diff")) sb_add(&cmd, "git --no-pager diff");
+    else if (!strcmp(sub, "log")) sb_add(&cmd, "git --no-pager log --oneline -10");
+    else if (!strcmp(sub, "branch")) sb_add(&cmd, "git branch --list");
+    else if (!strcmp(sub, "worktree")) sb_add(&cmd, "git worktree list");
+    else if (!strcmp(sub, "add")) {
+        if (!arg || !*arg) { sb_free(&cmd); return tr_err("git.add needs a path (\".\" for all)"); }
+        sb_addf(&cmd, "git add -- %s", arg);
+    } else if (!strcmp(sub, "commit")) {
+        if (!arg || !*arg) { sb_free(&cmd); return tr_err("git.commit needs a message"); }
+        char *esc = xstrdup(arg);
+        for (char *p = esc; *p; p++) if (*p == '"' || *p == '`' || *p == '$') *p = ' ';
+        sb_addf(&cmd, "git commit -m \"%s\"", esc);
+        free(esc);
+    } else if (!strcmp(sub, "stash")) {
+        sb_add(&cmd, arg && *arg ? "git stash pop" : "git stash push -m fdx-agent");
+    } else if (!strcmp(sub, "checkout")) {
+        if (!arg || !*arg) { sb_free(&cmd); return tr_err("git.checkout needs a branch"); }
+        sb_addf(&cmd, "git checkout -- %s 2>/dev/null || git checkout %s", arg, arg);
+    } else if (!strcmp(sub, "reset")) {
+        sb_add(&cmd, "git reset");     /* mixed reset: unstage, no worktree loss */
+    } else {
+        sb_free(&cmd);
+        return tr_err("unsupported git subcommand: %s", sub);
+    }
+    int code = 0;
+    ToolResult t = tool_run_command(root, cmd.s, 30, NULL, &code);
+    sb_free(&cmd);
+    return t;
+}
+
+/* ---- Phase 3: build/test detection + execution (PRD 5.6) ---- */
+
+int tool_detect_build(const char *root, char *cmd, size_t n) {
+    char *p;
+    if ((p = path_join(root, "Makefile")) != NULL && fs_exists(p)) { free(p); snprintf(cmd, n, "make"); return 0; }
+    if ((p = path_join(root, "makefile")) != NULL && fs_exists(p)) { free(p); snprintf(cmd, n, "make"); return 0; }
+    if ((p = path_join(root, "package.json")) != NULL && fs_exists(p)) { free(p); snprintf(cmd, n, "npm run build --if-present"); return 0; }
+    if ((p = path_join(root, "Cargo.toml")) != NULL && fs_exists(p)) { free(p); snprintf(cmd, n, "cargo build"); return 0; }
+    if ((p = path_join(root, "meson.build")) != NULL && fs_exists(p)) { free(p); snprintf(cmd, n, "meson compile -C ."); return 0; }
+    if ((p = path_join(root, "CMakeLists.txt")) != NULL && fs_exists(p)) {
+        free(p);
+        snprintf(cmd, n, "cmake --build . 2>/dev/null || make");
+        return 0;
+    }
+    snprintf(cmd, n, "true");
+    return -1;
+}
+
+int tool_detect_test(const char *root, char *cmd, size_t n) {
+    char *p;
+    if ((p = path_join(root, "Makefile")) != NULL && fs_exists(p)) { free(p); snprintf(cmd, n, "make test"); return 0; }
+    if ((p = path_join(root, "package.json")) != NULL && fs_exists(p)) { free(p); snprintf(cmd, n, "npm test --if-present"); return 0; }
+    if ((p = path_join(root, "Cargo.toml")) != NULL && fs_exists(p)) { free(p); snprintf(cmd, n, "cargo test"); return 0; }
+    if ((p = path_join(root, "pyproject.toml")) != NULL && fs_exists(p)) { free(p); snprintf(cmd, n, "python3 -m pytest"); return 0; }
+    if ((p = path_join(root, "setup.py")) != NULL && fs_exists(p)) { free(p); snprintf(cmd, n, "python3 -m pytest"); return 0; }
+    snprintf(cmd, n, "true");
+    return -1;
+}
+
+static ToolResult run_detected(const char *root, int test, volatile int *cancel, int *exit_code) {
+    char cmd[128];
+    int rc = test ? tool_detect_test(root, cmd, sizeof cmd) : tool_detect_build(root, cmd, sizeof cmd);
+    if (rc != 0)
+        return tr_err("no %s system detected in this project", test ? "test" : "build");
+    return tool_run_command(root, cmd, 120, cancel, exit_code);
+}
+
+ToolResult tool_build_run(const char *root, volatile int *cancel, int *exit_code) {
+    return run_detected(root, 0, cancel, exit_code);
+}
+
+ToolResult tool_test_run(const char *root, volatile int *cancel, int *exit_code) {
+    return run_detected(root, 1, cancel, exit_code);
+}
+
+ToolResult tool_test_discover(const char *root) {
+    size_t nf = 0;
+    char **files = fs_walk_files(root, &nf, 4000);
+    Sb out; sb_init(&out);
+    int found = 0;
+    for (size_t i = 0; i < nf; i++) {
+        const char *b = path_base(files[i]);
+        if (str_starts_ci(b, "test_") || str_ends_with(b, "_test.c") ||
+            str_ends_with(b, "_test.go") || str_ends_with(b, "_test.py") ||
+            (str_starts_ci(b, "test") && str_ends_with(b, ".py")) ||
+            strstr(files[i], "tests/")) {
+            sb_add(&out, files[i]);
+            sb_addch(&out, '\n');
+            found++;
+        }
+    }
+    fs_free_list(files, nf);
+    if (!found) return tr_ok(xstrdup("no test files discovered"));
+    return tr_ok(out.s);
+}
+
+ToolResult tool_diagnostics_collect(const char *root, char *report, size_t rn) {
+    int code = 0;
+    report[0] = 0;
+    ToolResult t = tool_build_run(root, NULL, &code);
+    if (t.err && !t.ok && !t.out) {
+        snprintf(report, rn, "build: %s", t.err);
+        tr_free(&t);
+        return tr_ok(NULL);
+    }
+    const char *text = t.out ? t.out : "";
+    int warns = 0, errs = 0;
+    Sb diag; sb_init(&diag);
+    char *copy = xstrdup(text);
+    char *save = NULL;
+    for (char *line = strtok_r(copy, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        if (strstr(line, "warning:") || str_contains_ci(line, "warning")) warns++;
+        if (strstr(line, "error:") || str_contains_ci(line, "error")) errs++;
+        if ((strstr(line, "warning:") || strstr(line, "error:")) && diag.len < 2000) {
+            sb_addf(&diag, "%s\n", line);
+        }
+    }
+    free(copy);
+    snprintf(report, rn,
+             "build exit: %d | warnings: %d | errors: %d\n%s",
+             code, warns, errs, diag.len ? diag.s : "");
+    sb_free(&diag);
+    tr_free(&t);
+    return tr_ok(NULL);
+}

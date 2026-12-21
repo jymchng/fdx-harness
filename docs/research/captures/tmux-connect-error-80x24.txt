@@ -1,0 +1,26 @@
+Screen captured in tmux 80x24 after launching 'claude' (v2.1.353), 2026-12-20:
+
+z@c-6b281974-1463cd94-ce56500515d2:~/claude-study$ claude
+-bash: claude: command not found
+z@c-6b281974-1463cd94-ce56500515d2:~/claude-study$ /home/z/.npm-global/bin/claud
+e
+Welcome to Claude Code v2.1.353
+
+ Unable to connect to Anthropic services
+
+ Failed to connect to api.anthropic.com: Status 403
+
+ Check your internet connection and network settings.
+
+ Claude Code might not be available in your country. Check supported countries
+ at https://anthropic.com/supported-countries
+z@c-6b281974-1463cd94-ce56500515d2:~/claude-study$ /home/z/.npm-global/bin/claud
+e 2>&1 | cat > /home/z/build/launch2.txt
+z@c-6b281974-1463cd94-ce56500515d2:~/claude-study$
+
+
+
+
+
+
+
