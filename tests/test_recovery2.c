@@ -13,6 +13,7 @@
 #include "../src/util.h"
 #include "../src/log.h"
 #include <stdio.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -282,7 +283,7 @@ static void test_session_crash(void) {
     rmrf(proj);
     make_project(proj);
 
-    char binpath[600];
+    char binpath[PATH_MAX];
     CHECK(realpath("./fdx-session", binpath) != NULL);
     setenv("FDX_RUNTIME_DIR", "/tmp/fdx-test-crash-rt", 1);
     setenv("FDX_SESSION_BIN", binpath, 1);
