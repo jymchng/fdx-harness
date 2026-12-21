@@ -8,6 +8,7 @@
 # ---- test binaries (sources stay tracked) ----
 /tests/test_*
 !/tests/test_*.c
+!/tests/test_*.py
 /tests/visual/golden/*.tmp
 
 # ---- python harness caches ----

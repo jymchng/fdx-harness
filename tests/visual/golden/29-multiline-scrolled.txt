@@ -1,0 +1,24 @@
+● - list the files — inspect the project structure
+  - read @path/file.c — read and outline a file
+  - search term — find text across the project
+  - create notes.txt — create a file (with approval)
+  - add a comment to @src/main.c — edit a file (with approval)
+  - run make — execute a command (with approval)
+  - git status / git diff / git log
+
+
+● Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
+─── ↑ 1 more ───────────────────────────────────────────────────────────────────
+  second line
+  line 03
+  line 04
+  line 05
+  line 06
+  line 07
+  line 08
+  line 09
+  line 10
+  line 11
+  line 12
+─── ↓ 2 more ───────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

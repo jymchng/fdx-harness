@@ -4,23 +4,40 @@
 This is a test double: it never talks to Anthropic. Point Claude Code at it
 with ANTHROPIC_BASE_URL=http://127.0.0.1:<port> and any ANTHROPIC_API_KEY.
 
-Behaviour is scripted by the last user message:
-  - default: streams a few paragraphs slowly (so streaming is visible)
-  - contains "TOOL": emits a Read tool_use, then a final text on the
-    follow-up request that carries the tool result
-  - contains "SLOW": streams for ~10 s (interruption tests)
+Behaviour is scripted by the LAST user message only:
+  - default: streams a few paragraphs (so streaming is visible)
   - contains "MARKDOWN": streams a Markdown sample
-Every request is logged (method, path, body) to the log file.
+  - contains "SLOW": streams slowly (interruption tests)
+  - contains "TOOL": emits a Read tool_use; the follow-up request carrying the
+    tool result gets a final text turn
+  - contains "BASH": emits a Bash tool_use
+  - contains "TODO": emits a TodoWrite tool_use
+
+Every request is logged (method, path, body, API keys redacted) to MOCK_LOG.
+
+Usage:
+  python3 tools/mock_anthropic_server.py [--port N] [--host H] [--log FILE]
+                                         [--delay SECONDS]
+
+Environment defaults: MOCK_PORT (8977), MOCK_HOST (127.0.0.1),
+MOCK_LOG (/data/tmp/mock-anthropic.log), MOCK_DELAY (0.05),
+MOCK_MAX_BODY (1048576).
 """
+import argparse
 import json
 import os
+import re
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 PORT = int(os.environ.get("MOCK_PORT", "8977"))
+HOST = os.environ.get("MOCK_HOST", "127.0.0.1")
 LOG = os.environ.get("MOCK_LOG", "/data/tmp/mock-anthropic.log")
 DELAY = float(os.environ.get("MOCK_DELAY", "0.05"))
+MAX_BODY = int(os.environ.get("MOCK_MAX_BODY", str(1024 * 1024)))
 
 REPLY = (
     "I'm a local mock of the Anthropic API, so this response is scripted but "
@@ -56,8 +73,42 @@ int main(void) {
 """
 SLOW = ("This is a deliberately slow stream used to capture animation frames "
         "and to test interruption. " * 12)
+FINAL = (
+    "The tool result came back, so this is the final turn: the task is "
+    "complete and I will not call the same tool again."
+)
+
+# ---------------------------------------------------------------------------
+# API key redaction for the request log
+# ---------------------------------------------------------------------------
+_SECRET_PATTERNS = [
+    # Anthropic / OpenAI style keys: sk-ant-..., sk-proj-..., sk-...
+    (re.compile(r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_\-]{6,}"), "[REDACTED_API_KEY]"),
+    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-]+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)((?:x-)?api[_-]?key\"?\s*[:=]\s*\"?)[^\"\s,}]+"),
+     r"\1[REDACTED]"),
+]
+LOG_LOCK = threading.Lock()
 
 
+def redact(text):
+    for pattern, replacement in _SECRET_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def log_line(line):
+    directory = os.path.dirname(LOG)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    with LOG_LOCK:
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+
+# ---------------------------------------------------------------------------
+# SSE event builders
+# ---------------------------------------------------------------------------
 def sse(obj, event=None):
     out = ""
     event = event or obj.get("type")
@@ -75,43 +126,69 @@ def msg_start(model):
                    "cache_creation_input_tokens": 7, "cache_read_input_tokens": 42}}})
 
 
+def _split_text_blocks(text):
+    """Split at the first blank line so replies can exercise multiple blocks."""
+    cut = text.find("\n\n")
+    if cut <= 0 or cut + 2 >= len(text):
+        return [text]
+    return [text[:cut + 2], text[cut + 2:]]
+
+
+def message_events(model, blocks, stop_reason="end_turn", output_tokens=None):
+    """Build a complete, well-formed Anthropic SSE stream.
+
+    blocks is a list of {"type": "text", "text": ...} or
+    {"type": "tool_use", "id": ..., "name": ..., "input": {...}}.
+    """
+    events = [msg_start(model), sse({"type": "ping"})]
+    estimated = 0
+    for index, block in enumerate(blocks):
+        kind = block.get("type")
+        if kind == "text":
+            text = block.get("text") or ""
+            estimated += max(1, len(text) // 4)
+            events.append(sse({"type": "content_block_start", "index": index,
+                               "content_block": {"type": "text", "text": ""}}))
+            # stream in small chunks so the TUI redraw is observable
+            for i in range(0, len(text), 8):
+                events.append(sse({"type": "content_block_delta", "index": index,
+                                   "delta": {"type": "text_delta",
+                                             "text": text[i:i + 8]}}))
+        elif kind == "tool_use":
+            estimated += 20
+            events.append(sse({"type": "content_block_start", "index": index,
+                               "content_block": {"type": "tool_use",
+                                                 "id": block.get("id", "toolu_mock"),
+                                                 "name": block.get("name", "Read"),
+                                                 "input": {}}}))
+            payload = json.dumps(block.get("input") or {})
+            for i in range(0, len(payload), 24):
+                events.append(sse({"type": "content_block_delta", "index": index,
+                                   "delta": {"type": "input_json_delta",
+                                             "partial_json": payload[i:i + 24]}}))
+        else:
+            raise ValueError("unknown content block type %r" % (kind,))
+        events.append(sse({"type": "content_block_stop", "index": index}))
+    events.append(sse({"type": "message_delta",
+                       "delta": {"stop_reason": stop_reason,
+                                 "stop_sequence": None},
+                       "usage": {"output_tokens":
+                                 output_tokens or max(1, estimated)}}))
+    events.append(sse({"type": "message_stop"}))
+    return events
+
+
 def text_events(text, model):
-    ev = [msg_start(model),
-          sse({"type": "content_block_start", "index": 0,
-               "content_block": {"type": "text", "text": ""}})]
-    # stream in small chunks so the TUI redraw is observable
-    step = 8
-    for i in range(0, len(text), step):
-        chunk = text[i:i + step]
-        ev.append(sse({"type": "content_block_delta", "index": 0,
-                       "delta": {"type": "text_delta", "text": chunk}}))
-    ev.append(sse({"type": "content_block_stop", "index": 0}))
-    ev.append(sse({"type": "message_delta",
-                   "delta": {"stop_reason": "end_turn", "stop_sequence": None},
-                   "usage": {"output_tokens": max(1, len(text) // 4)}}))
-    ev.append(sse({"type": "message_stop"}))
-    return ev
+    blocks = [{"type": "text", "text": part} for part in _split_text_blocks(text)]
+    return message_events(model, blocks)
 
 
 def tool_events(model):
-    ev = [msg_start(model),
-          sse({"type": "content_block_start", "index": 0,
-               "content_block": {"type": "text", "text": ""}}),
-          sse({"type": "content_block_delta", "index": 0,
-               "delta": {"type": "text_delta", "text": "I'll read the README file now."}}),
-          sse({"type": "content_block_stop", "index": 0}),
-          sse({"type": "content_block_start", "index": 1,
-               "content_block": {"type": "tool_use", "id": "toolu_mock_1",
-                                 "name": "Read", "input": {}}}),
-          sse({"type": "content_block_delta", "index": 1,
-               "delta": {"type": "input_json_delta",
-                         "partial_json": json.dumps({"file_path": "README.md"})}}),
-          sse({"type": "content_block_stop", "index": 1}),
-          sse({"type": "message_delta",
-               "delta": {"stop_reason": "tool_use", "stop_sequence": None},
-               "usage": {"output_tokens": 20}}),
-          sse({"type": "message_stop"})]
-    return ev
+    return message_events(model, [
+        {"type": "text", "text": "I'll read the README file now."},
+        {"type": "tool_use", "id": "toolu_mock_1", "name": "Read",
+         "input": {"file_path": "README.md"}},
+    ], stop_reason="tool_use", output_tokens=20)
 
 
 def todo_events(model):
@@ -123,191 +200,331 @@ def todo_events(model):
         {"content": "Run the test suite", "status": "pending",
          "activeForm": "Running the test suite"},
     ]
-    ev = [msg_start(model),
-          sse({"type": "content_block_start", "index": 0,
-               "content_block": {"type": "text", "text": ""}}),
-          sse({"type": "content_block_delta", "index": 0,
-               "delta": {"type": "text_delta", "text": "I'll update the todo list."}}),
-          sse({"type": "content_block_stop", "index": 0}),
-          sse({"type": "content_block_start", "index": 1,
-               "content_block": {"type": "tool_use", "id": "toolu_mock_todo",
-                                 "name": "TodoWrite", "input": {}}}),
-          sse({"type": "content_block_delta", "index": 1,
-               "delta": {"type": "input_json_delta",
-                         "partial_json": json.dumps({"todos": todos})}}),
-          sse({"type": "content_block_stop", "index": 1}),
-          sse({"type": "message_delta",
-               "delta": {"stop_reason": "tool_use", "stop_sequence": None},
-               "usage": {"output_tokens": 30}}),
-          sse({"type": "message_stop"})]
-    return ev
+    return message_events(model, [
+        {"type": "text", "text": "I'll update the todo list."},
+        {"type": "tool_use", "id": "toolu_mock_todo", "name": "TodoWrite",
+         "input": {"todos": todos}},
+    ], stop_reason="tool_use", output_tokens=30)
 
 
 def bash_events(model):
-    ev = [msg_start(model),
-          sse({"type": "content_block_start", "index": 0,
-               "content_block": {"type": "text", "text": ""}}),
-          sse({"type": "content_block_delta", "index": 0,
-               "delta": {"type": "text_delta", "text": "I'll run a harmless command."}}),
-          sse({"type": "content_block_stop", "index": 0}),
-          sse({"type": "content_block_start", "index": 1,
-               "content_block": {"type": "tool_use", "id": "toolu_mock_bash",
-                                 "name": "Bash", "input": {}}}),
-          sse({"type": "content_block_delta", "index": 1,
-               "delta": {"type": "input_json_delta",
-                         "partial_json": json.dumps({"command": "touch /data/tmp/perm-demo",
-                                                     "description": "Create a marker file"})}}),
-          sse({"type": "content_block_stop", "index": 1}),
-          sse({"type": "message_delta",
-               "delta": {"stop_reason": "tool_use", "stop_sequence": None},
-               "usage": {"output_tokens": 20}}),
-          sse({"type": "message_stop"})]
-    return ev
+    return message_events(model, [
+        {"type": "text", "text": "I'll run a harmless command."},
+        {"type": "tool_use", "id": "toolu_mock_bash", "name": "Bash",
+         "input": {"command": "touch /data/tmp/perm-demo",
+                   "description": "Create a marker file"}},
+    ], stop_reason="tool_use", output_tokens=20)
 
 
+def last_user_turn(messages):
+    """Return (text, has_tool_result) for the last user message only."""
+    for message in reversed(messages):
+        if not isinstance(message, dict) or message.get("role") != "user":
+            continue
+        content = message.get("content")
+        texts = []
+        has_tool_result = False
+        if isinstance(content, str):
+            texts.append(content)
+        elif isinstance(content, list):
+            for block in content:
+                if isinstance(block, str):
+                    texts.append(block)
+                elif isinstance(block, dict):
+                    if block.get("type") == "text":
+                        texts.append(block.get("text") or "")
+                    elif block.get("type") == "tool_result":
+                        has_tool_result = True
+        return " ".join(texts), has_tool_result
+    return "", False
+
+
+def script_for(model, messages):
+    text, has_tool_result = last_user_turn(messages)
+    # A tool result is a continuation, never another tool call: otherwise a
+    # TOOL keyword kept in the history would loop forever.
+    if has_tool_result:
+        return text_events(FINAL, model)
+    low = text.lower()
+    if "todo" in low:
+        return todo_events(model)
+    if "bash" in low:
+        return bash_events(model)
+    if "tool" in low:
+        return tool_events(model)
+    if "markdown" in low:
+        return text_events(MARKDOWN, model)
+    if "slow" in low:
+        return text_events(SLOW, model)
+    return text_events(REPLY, model)
+
+
+# ---------------------------------------------------------------------------
+# HTTP handler
+# ---------------------------------------------------------------------------
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = 60
 
-    def log_message(self, *a):
+    def log_message(self, *args):
         pass
 
+    def _path(self):
+        try:
+            path = urlsplit(self.path).path
+        except Exception:
+            path = self.path
+        return path.rstrip("/") or "/"
+
     def _log(self, body):
-        with open(LOG, "a") as f:
-            f.write("%s %s %s\n" % (time.strftime("%H:%M:%S"), self.command, self.path))
-            if body:
-                f.write(body[:4000] + "\n")
+        line = "%s %s %s" % (time.strftime("%H:%M:%S"), self.command, self.path)
+        if body:
+            line += " " + body
+        line = redact(line)
+        log_line(line[:4000])
+
+    def _write(self, data):
+        try:
+            self.wfile.write(data)
+            self.wfile.flush()
+            return True
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError,
+                OSError):
+            self.close_connection = True
+            return False
 
     def _json(self, obj, code=200):
         data = json.dumps(obj).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-
-    def do_GET(self):
-        self._log("")
-        if self.path.startswith("/v1/models"):
-            return self._json({"data": [], "has_more": False})
-        self._json({"ok": True})
-
-    def do_POST(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(n).decode("utf-8", "replace")
-        self._log(raw)
         try:
-            body = json.loads(raw or "{}")
-        except Exception:
-            body = {}
-        if self.path.startswith("/v1/messages/count_tokens"):
-            return self._json({"input_tokens": max(1, len(raw) // 4)})
-        model = body.get("model") or "claude-mock"
-        if self.path.startswith("/v1/chat/completions") or self.path.startswith("/chat/completions"):
-            # OpenAI-compatible SSE (xAI / OpenCode / OpenAI dialect)
-            text = REPLY
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            if self.close_connection:
+                self.send_header("Connection", "close")
+            self.end_headers()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            self.close_connection = True
+            return
+        self._write(data)
+
+    def _error(self, code, message, err_type=None):
+        if err_type is None:
+            err_type = "not_found_error" if code == 404 else "invalid_request_error"
+        return self._json({"type": "error",
+                           "error": {"type": err_type, "message": message}}, code)
+
+    def _start_sse(self):
+        try:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
-            def ochunk(obj):
-                data = ("data: " + json.dumps(obj) + "\n\n").encode()
-                self.wfile.write(("%x\r\n" % len(data)).encode() + data + b"\r\n")
-                self.wfile.flush()
-            try:
-                first = {"id": "chatcmpl-mock", "object": "chat.completion.chunk",
-                         "model": model, "choices": [{"index": 0, "delta": {"role": "assistant"},
-                                                     "finish_reason": None}]}
-                ochunk(first)
-                for i in range(0, len(text), 8):
-                    ochunk({"id": "chatcmpl-mock", "object": "chat.completion.chunk",
-                            "model": model,
-                            "choices": [{"index": 0, "delta": {"content": text[i:i+8]},
-                                         "finish_reason": None}]})
-                    time.sleep(DELAY)
-                ochunk({"id": "chatcmpl-mock", "object": "chat.completion.chunk",
-                        "model": model,
-                        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
-                self.wfile.write(b"data: [DONE]\n\n")
-                self.wfile.write(b"0\r\n\r\n")
-                self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
-                pass
-            return
-        if not self.path.startswith("/v1/messages"):
-            return self._json({"ok": True})
+            return True
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            self.close_connection = True
+            return False
 
-        model = body.get("model") or "claude-mock"
-        msgs = body.get("messages") or []
-        # only the last user message drives the script (history can
-        # mention MARKDOWN/SLOW/TOOL from earlier turns)
-        text = ""
-        has_tool_result = False
-        for m in reversed(msgs):
-            if m.get("role") != "user":
-                continue
-            c = m.get("content")
-            if isinstance(c, list):
-                for b in c:
-                    if isinstance(b, dict):
-                        if b.get("type") == "text":
-                            text += b.get("text", "") + " "
-                        if b.get("type") == "tool_result":
-                            has_tool_result = True   # not used for keywords
-            elif isinstance(c, str):
-                text += c + " "
-            break
-        low = text.lower()
-        if "todo" in low:
-            events = todo_events(model)
-        elif "bash" in low:
-            events = bash_events(model)
-        elif "tool" in low:
-            events = tool_events(model)
-        elif "markdown" in low:
-            events = text_events(MARKDOWN, model)
-        elif "slow" in low:
-            events = text_events(SLOW, model)
+    def _chunk(self, data):
+        if data:
+            framed = ("%x\r\n" % len(data)).encode() + data + b"\r\n"
         else:
-            events = text_events(REPLY, model)
+            framed = b"0\r\n\r\n"
+        return self._write(framed)
 
-        if not body.get("stream"):
-            # non-streaming: collapse the event script into one message
-            content = []
-            for e in events:
-                if e.startswith("event: content_block_delta"):
-                    d = json.loads(e.split("data: ", 1)[1])
-                    if d["delta"].get("type") == "text_delta":
-                        if content and content[-1]["type"] == "text":
-                            content[-1]["text"] += d["delta"]["text"]
-                        else:
-                            content.append({"type": "text", "text": d["delta"]["text"]})
-            return self._json({"id": "msg_mock_0001", "type": "message",
-                               "role": "assistant", "model": model,
-                               "content": content or [{"type": "text", "text": REPLY}],
-                               "stop_reason": "end_turn", "stop_sequence": None,
-                               "usage": {"input_tokens": 12, "output_tokens": 20}})
-
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("Transfer-Encoding", "chunked")
-        self.end_headers()
-        def chunk(data):
-            self.wfile.write(("%x\r\n" % len(data)).encode() + data + b"\r\n")
-            self.wfile.flush()
-        try:
-            for e in events:
-                chunk(e.encode())
+    def _stream_events(self, events):
+        if not self._start_sse():
+            return
+        for event in events:
+            if not self._chunk(event.encode()):
+                return
+            if DELAY:
                 time.sleep(DELAY)
-            self.wfile.write(b"0\r\n\r\n")
-            self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+        self._chunk(b"")
+
+    def _stream_openai(self, model):
+        if not self._start_sse():
+            return
+
+        def send(obj):
+            return self._chunk(("data: " + json.dumps(obj) + "\n\n").encode())
+
+        first = {"id": "chatcmpl-mock", "object": "chat.completion.chunk",
+                 "model": model,
+                 "choices": [{"index": 0, "delta": {"role": "assistant"},
+                              "finish_reason": None}]}
+        if not send(first):
+            return
+        for i in range(0, len(REPLY), 8):
+            if not send({"id": "chatcmpl-mock",
+                         "object": "chat.completion.chunk", "model": model,
+                         "choices": [{"index": 0,
+                                      "delta": {"content": REPLY[i:i + 8]},
+                                      "finish_reason": None}]}):
+                return
+            if DELAY:
+                time.sleep(DELAY)
+        if not send({"id": "chatcmpl-mock", "object": "chat.completion.chunk",
+                     "model": model,
+                     "choices": [{"index": 0, "delta": {},
+                                  "finish_reason": "stop"}]}):
+            return
+        if not self._chunk(b"data: [DONE]\n\n"):
+            return
+        self._chunk(b"")
+
+    @staticmethod
+    def _collapse(events, model):
+        """Collapse an SSE script into a non-streaming Messages response."""
+        content = []
+        usage = {}
+        stop_reason = "end_turn"
+        for event in events:
+            if not event.startswith("data: "):
+                continue
+            data = json.loads(event.split("data: ", 1)[1])
+            kind = data.get("type")
+            if kind == "message_start":
+                usage.update(data.get("message", {}).get("usage") or {})
+            elif kind == "content_block_start":
+                content.append(dict(data.get("content_block") or {}))
+            elif kind == "content_block_delta":
+                index = data.get("index", 0)
+                delta = data.get("delta") or {}
+                if index >= len(content):
+                    continue
+                if delta.get("type") == "text_delta":
+                    content[index]["text"] = (content[index].get("text", "")
+                                             + delta.get("text", ""))
+                elif delta.get("type") == "input_json_delta":
+                    content[index]["_partial"] = (
+                        content[index].get("_partial", "")
+                        + delta.get("partial_json", ""))
+            elif kind == "content_block_stop":
+                index = data.get("index", 0)
+                if index < len(content) and content[index].get("type") == "tool_use":
+                    partial = content[index].pop("_partial", "") or "{}"
+                    try:
+                        content[index]["input"] = json.loads(partial)
+                    except json.JSONDecodeError:
+                        content[index]["input"] = {}
+            elif kind == "message_delta":
+                stop_reason = ((data.get("delta") or {}).get("stop_reason")
+                               or stop_reason)
+                usage.update(data.get("usage") or {})
+        usage.setdefault("input_tokens", 12)
+        usage.setdefault("output_tokens", 20)
+        return {"id": "msg_mock_0001", "type": "message", "role": "assistant",
+                "model": model,
+                "content": content or [{"type": "text", "text": REPLY}],
+                "stop_reason": stop_reason, "stop_sequence": None,
+                "usage": usage}
+
+    def do_GET(self):
+        path = self._path()
+        self._log("")
+        if path == "/v1/models":
+            return self._json({"data": [], "has_more": False})
+        return self._error(404, "Not found: %s" % path)
+
+    def do_POST(self):
+        path = self._path()
+        supported = ("/v1/messages", "/v1/messages/count_tokens",
+                     "/v1/chat/completions", "/chat/completions")
+        if path not in supported:
+            self._log("")
+            return self._error(404, "Not found: %s" % path)
+
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self._log("")
+            return self._error(400, "Invalid Content-Length header")
+        if length < 0:
+            self._log("")
+            return self._error(400, "Invalid Content-Length header")
+        if length > MAX_BODY:
+            self._log("<body too large: %d bytes>" % length)
+            self.close_connection = True
+            return self._error(413, "Request body too large (max %d bytes)"
+                               % MAX_BODY)
+
+        try:
+            raw_bytes = self.rfile.read(length) if length else b""
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            self.close_connection = True
+            return
+        raw = raw_bytes.decode("utf-8", "replace")
+        self._log(raw)
+
+        try:
+            body = json.loads(raw) if raw.strip() else None
+        except json.JSONDecodeError as exc:
+            return self._error(400, "Invalid JSON in request body: %s" % exc)
+        if not isinstance(body, dict):
+            return self._error(400, "Request body must be a JSON object")
+
+        model = body.get("model")
+        if not isinstance(model, str) or not model:
+            return self._error(400, "model: field required")
+        messages = body.get("messages")
+        if not isinstance(messages, list) or not messages:
+            return self._error(400, "messages: field required")
+
+        if path == "/v1/messages/count_tokens":
+            return self._json({"input_tokens": max(1, len(raw) // 4)})
+        if path in ("/v1/chat/completions", "/chat/completions"):
+            return self._stream_openai(model)
+
+        events = script_for(model, messages)
+        if not body.get("stream"):
+            return self._json(self._collapse(events, model))
+        self._stream_events(events)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError,
+                            ConnectionAbortedError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
+
+def main(argv=None):
+    global PORT, HOST, LOG, DELAY
+    parser = argparse.ArgumentParser(
+        description="Local mock of the Anthropic Messages API")
+    parser.add_argument("--port", type=int, default=PORT,
+                        help="listen port (default: $MOCK_PORT or 8977; "
+                             "0 picks a free port)")
+    parser.add_argument("--host", default=HOST,
+                        help="listen address (default: $MOCK_HOST or 127.0.0.1)")
+    parser.add_argument("--log", default=LOG,
+                        help="request log file (default: $MOCK_LOG)")
+    parser.add_argument("--delay", type=float, default=DELAY,
+                        help="seconds between SSE chunks (default: $MOCK_DELAY)")
+    args = parser.parse_args(argv)
+
+    PORT, HOST, LOG, DELAY = args.port, args.host, args.log, args.delay
+    directory = os.path.dirname(LOG)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    open(LOG, "w", encoding="utf-8").close()
+
+    server = Server((HOST, PORT), H)
+    print("mock anthropic listening on %d" % server.server_address[1],
+          flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
 
 
 if __name__ == "__main__":
-    open(LOG, "w").close()
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
-    print("mock anthropic listening on %d" % PORT, flush=True)
-    srv.serve_forever()
+    main()

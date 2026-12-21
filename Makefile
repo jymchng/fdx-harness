@@ -150,6 +150,10 @@ tests/test_recovery2: tests/test_recovery2.c $(RUNTIME) $(IPC_NOJSON) src/sessio
 smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/pty_smoke.py
 
+# mock Anthropic Messages API: SSE sequence, tool blocks, validation
+mock-check:
+	python3 tests/test_mock_api.py
+
 # visual regression: capture golden frames (default) or verify against them
 visual: $(BIN) $(BIN_SESSION)
 	python3 tests/visual_capture.py
@@ -168,7 +172,7 @@ clean:
 	rm -f $(OBJ) $(DEP) $(SESSION_OBJ) $(BIN) $(BIN_SESSION) $(TESTS)
 	rm -f tests/*.o tests/*.d
 
-.PHONY: all test smoke milestone clean
+.PHONY: all test smoke milestone clean mock-check
 -include $(DEP)
 
 shell-check: ## PTY regression: Ctrl+L during a running ! shell must not crash

@@ -32,8 +32,9 @@ Screens covered (directive numbering):
  11 command autocomplete      23 interrupted response
  12 mention autocomplete      24 completed response
  extra: 25 hub details pane · 26 hub details at 60x20 · 27 hub details at 40x16 (inv)
+        28 capped multiline input · 29 multiline input scrolled with both badges
 """
-import os, sys, pty, time, select, subprocess, fcntl, termios, struct, signal, shutil, tempfile, re
+import os, sys, pty, time, select, subprocess, fcntl, termios, struct, signal, shutil, tempfile, re, codecs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.path.join(HERE, "..", "fdx")
@@ -48,6 +49,21 @@ NARROW_COLS, NARROW_ROWS = 60, 20
 
 class Fail(Exception):
     pass
+
+
+class StreamScreen(Screen):
+    """Screen with UTF-8 boundary buffering: a PTY read can split a multibyte
+    glyph (the input rules are thousands of 3-byte U+2500), and decoding each
+    chunk independently would turn the split into U+FFFD."""
+
+    def __init__(self, rows, cols):
+        super().__init__(rows, cols)
+        self._utf8 = codecs.getincrementaldecoder("utf-8")("replace")
+
+    def feed(self, data):
+        text = self._utf8.decode(data)
+        if text:
+            super().feed(text.encode("utf-8"))
 
 
 def start_app(cols, rows):
@@ -73,7 +89,7 @@ def start_app(cols, rows):
                          env=env, preexec_fn=os.setsid, close_fds=True)
     os.close(slave)
     return {"proj": proj, "rtdir": rtdir, "cfg": cfg.name, "p": p,
-            "master": master, "scr": Screen(rows, cols), "rows": rows, "cols": cols}
+            "master": master, "scr": StreamScreen(rows, cols), "rows": rows, "cols": cols}
 
 
 def cleanup(app):
@@ -355,6 +371,15 @@ def render_main():
         send(app, "\n", 0.3)                            # Ctrl+J literal newline
         send(app, "second line", 0.3)
         goldens["19-multiline-input"] = frame(app)
+
+        # 28/29 capped multiline input: 14 lines grow the box to 11 rows;
+        # the hidden lines show as badges in the rules, and the badges
+        # rebalance as the cursor moves up through the scroll window.
+        send(app, "\n" + "\n".join("line %02d" % i for i in range(3, 15)), 0.5)
+        goldens["28-multiline-capped"] = frame(app)
+        send(app, "\x1b[A", 0.2)                        # Up
+        send(app, "\x1b[A", 0.2)                        # Up
+        goldens["29-multiline-scrolled"] = frame(app)
         send(app, "\x03", 0.4)                          # Ctrl+C clears draft
 
         # 20 pasted content (bracketed paste -> chip)

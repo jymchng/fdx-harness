@@ -31,6 +31,15 @@ static void draw_rule(int y) {
     for (int x = 0; x < W; x++) put_cell(x, y, 0x2500, FG_GRAY, 0);
 }
 
+/* rule with a scroll badge embedded at the left, as Claude Code draws it:
+ * `─── ↑ N more ───…` (top) / `─── ↓ N more ───…` (bottom) */
+static void draw_rule_more(int y, const char *label) {
+    draw_rule(y);
+    char left[64];
+    snprintf(left, sizeof left, "─── %s ", label);
+    put_text(0, y, left, FG_GRAY, 0, term_w());
+}
+
 /* working status for the current session (drives spinner + status row) */
 static int session_working(App *ap) {
     if (ap->shell_busy) return 1;
@@ -526,9 +535,22 @@ static void draw_input(App *ap, int y0, int rows) {
     InputRender ir;
     render_input_content(e, W, &ir);
     int n = (int)ir.n;
+    /* window follows the cursor: it stays visible while the view scrolls */
     int start = ir.cur_row - (rows - 1);
     if (start < 0) start = 0;
     if (start > n - rows) start = n - rows > 0 ? n - rows : 0;
+    int above = start;
+    int below = n - (start + rows);
+    if (below < 0) below = 0;
+
+    char badge[32];
+    if (above > 0) {
+        snprintf(badge, sizeof badge, "↑ %d more", above);
+        draw_rule_more(y0 - 1, badge);
+    } else {
+        draw_rule(y0 - 1);
+    }
+
     for (int r = 0; r < rows; r++) {
         int idx = start + r;
         if (idx >= n) {
@@ -577,6 +599,13 @@ static void draw_input(App *ap, int y0, int rows) {
             (void)full;
         }
     }
+    if (below > 0) {
+        snprintf(badge, sizeof badge, "↓ %d more", below);
+        draw_rule_more(y0 + rows, badge);
+    } else {
+        draw_rule(y0 + rows);
+    }
+
     for (size_t i = 0; i < ir.n; i++) segline_free(&ir.lines[i]);
     free(ir.lines);
 }
@@ -585,7 +614,16 @@ int ui_input_rows(App *ap) {
     int W = term_w();
     int rows = ap->cur ? ed_count_lines(&ap->cur->ed, W) : 1;
     if (rows < 1) rows = 1;
-    if (rows > 3) rows = 3;
+    if (rows > 11) rows = 11;
+    /* height budget: leave the conversation at least 3 rows between the
+     * header and the footer, with the input framed by two rules */
+    int H = term_h();
+    int header = (ap->state == ST_CONVERSATION && ap->cur && ap->cur->conv.n > 0)
+                 ? 0 : ui_header_rows(ap);
+    int budget = H - header - 1 /* footer */ - 2 /* rules */ - 3 /* conversation */;
+    if (budget > 11) budget = 11;
+    if (budget < 1) budget = 1;
+    if (rows > budget) rows = budget;
     return rows;
 }
 
@@ -1260,9 +1298,9 @@ void ui_render(App *ap) {
         /* menu overlays the conversation; the input stays anchored between
          * its two rules (measured: Claude Code never moves the input) */
         draw_popup(ap, header + conv_rows);
-        draw_rule(header + conv_rows);
+        /* the input draws its own top/bottom rules so scroll badges can be
+         * embedded in them */
         draw_input(ap, header + conv_rows + 1, input_rows);
-        draw_rule(header + conv_rows + 1 + input_rows);
     } else if (ap->state == ST_AGENTS_HUB) {
         draw_hub(ap, header, conv_rows);
     } else if (ap->state == ST_TEAM) {
