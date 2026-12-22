@@ -105,6 +105,7 @@ static void sb_add_scalar(Sb *b, const char *v, size_t n) {
 typedef struct {
     Sb name, desc;
     int have_name, have_desc;
+    int user_invocable, have_user_invocable;
     int key;    /* 0 none, 1 name, 2 description */
     int mode;   /* 0 none, 1 plain, 2 folded (>), 3 literal (|) */
     int chomp;  /* 0 clip, -1 strip, +1 keep */
@@ -120,6 +121,16 @@ static void fm_flush(Fm *fm) {
     fm->key = 0;
     fm->mode = 0;
     fm->chomp = 0;
+}
+
+static int yaml_bool(const char *s, int def) {
+    while (s && *s == ' ') s++;
+    if (!s || !*s) return def;
+    if (!strncasecmp(s, "true", 4) || !strncasecmp(s, "yes", 3) ||
+        !strncasecmp(s, "on", 2) || *s == '1') return 1;
+    if (!strncasecmp(s, "false", 5) || !strncasecmp(s, "no", 2) ||
+        !strncasecmp(s, "off", 3) || *s == '0') return 0;
+    return def;
 }
 
 static void fm_line(Fm *fm, const char *line, size_t n) {
@@ -145,6 +156,9 @@ static void fm_line(Fm *fm, const char *line, size_t n) {
                 fm->key = 2;
                 sb_clear(&fm->desc);
                 fm->have_desc = 0;
+            } else if (klen == 14 && memcmp(line, "user-invocable", 14) == 0) {
+                fm->user_invocable = yaml_bool(val, 1);
+                fm->have_user_invocable = 1;
             }
             if (!fm->key) return;
 
@@ -356,6 +370,7 @@ static void load_skill(SkillSet *s, const char *dir, const char *path,
     sk.path = xstrdup(path);
     sk.dir = xstrdup(dir);
     sk.source = src;
+    sk.user_invocable = fm.have_user_invocable ? fm.user_invocable : 1;
     skills_push(s, sk);
 
     fm_free(&fm);
@@ -442,6 +457,10 @@ const Skill *skills_find(const SkillSet *s, const char *name) {
     for (size_t i = 0; i < s->n; i++)
         if (strcmp(s->v[i].name, name) == 0) return &s->v[i];
     return NULL;
+}
+
+int skills_menu_visible(const Skill *sk) {
+    return sk && sk->user_invocable;
 }
 
 /* ---------- argument substitution ---------- */

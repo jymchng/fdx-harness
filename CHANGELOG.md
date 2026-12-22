@@ -29,6 +29,8 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Skills visibility parity: `user-invocable: false` in `SKILL.md` frontmatter
+  now hides the skill from the `/` menu, as Claude Code does.
 - Agents Hub grouping parity: lifecycle headers are selectable rows,
   `Alt+↑/↓` jumps between groups, `Enter` collapses or expands one (collapsed
   headers show their count), and the selection follows its row by identity

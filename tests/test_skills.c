@@ -270,6 +270,23 @@ static void test_command_lookup(void) {
     CHECK(ux_command_count() == base);
 }
 
+static void test_user_invocable(void) {
+    reset_dirs();
+    write_skill(g_home, ".config/fdx/skills/visible",
+        "---\nname: visible\ndescription: Visible.\n---\nbody\n");
+    write_skill(g_home, ".config/fdx/skills/hidden",
+        "---\nname: hidden\ndescription: Hidden from the menu.\n"
+        "user-invocable: false\n---\nhidden body\n");
+    SkillSet set;
+    skills_init(&set);
+    CHECK(skills_discover(&set, g_proj) == 2);
+    const Skill *sk = skills_find(&set, "visible");
+    CHECK(sk && sk->user_invocable == 1 && skills_menu_visible(sk));
+    sk = skills_find(&set, "hidden");
+    CHECK(sk && sk->user_invocable == 0 && !skills_menu_visible(sk));
+    skills_free(&set);
+}
+
 int main(void) {
     snprintf(g_home, sizeof g_home, "/tmp/fdx-test-skills-home-%ld", (long)getpid());
     snprintf(g_proj, sizeof g_proj, "/tmp/fdx-test-skills-proj-%ld", (long)getpid());
@@ -280,6 +297,7 @@ int main(void) {
     test_malformed();
     test_truncation();
     test_arguments_and_command_files();
+    test_user_invocable();
     test_command_lookup();
 
     char cmd[2200];
