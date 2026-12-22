@@ -515,10 +515,31 @@ static void popup_reopen_command(App *ap, Editor *e) {
     if (ap->popup.n == 0) app_popup_close(ap);
 }
 
+/* A custom "providers" definition carries the endpoint, dialect and key env
+ * for its id; selecting one of its models applies them to the session. */
+static void apply_custom_provider(App *ap, const char *prov) {
+    const CustomProvider *cp = config_provider_find(&ap->cfg, prov);
+    if (!cp) return;
+    if (cp->base_url[0]) {
+        snprintf(ap->cfg.provider_base_url, sizeof ap->cfg.provider_base_url,
+                 "%s", cp->base_url);
+        setenv("FDX_BASE_URL", cp->base_url, 1);
+    }
+    if (cp->dialect[0]) {
+        snprintf(ap->cfg.dialect, sizeof ap->cfg.dialect, "%s", cp->dialect);
+        setenv("FDX_DIALECT", cp->dialect, 1);
+    }
+    if (cp->api_key_env[0]) {
+        snprintf(ap->cfg.api_key_env, sizeof ap->cfg.api_key_env,
+                 "%s", cp->api_key_env);
+        setenv("FDX_API_KEY_ENV", cp->api_key_env, 1);
+    }
+}
+
 void app_popup_accept(App *ap) {
     if (ap->popup.kind == POPUP_NONE || ap->popup.n == 0) return;
     if (ap->popup.kind == POPUP_MODEL) {
-        char spec[128];
+        char spec[FDX_PROVIDER_ID_MAX + 72];
         snprintf(spec, sizeof spec, "%s", ap->popup.items[ap->popup.sel]);
         char *mark = strstr(spec, " ✔");
         if (mark) *mark = 0;
@@ -541,7 +562,7 @@ void app_popup_accept(App *ap) {
                                            : "applies to new sessions (session busy or detached)"));
         } else {
             const char *slash = strchr(spec, '/');
-            char prov[24] = "", model[64] = "";
+            char prov[FDX_PROVIDER_ID_MAX] = "", model[64] = "";
             if (slash) {
                 size_t pl = (size_t)(slash - spec);
                 if (pl >= sizeof prov) pl = sizeof prov - 1;
@@ -554,6 +575,7 @@ void app_popup_accept(App *ap) {
             if (prov[0] && model[0]) {
                 snprintf(ap->cfg.provider, sizeof ap->cfg.provider, "%s", prov);
                 snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%s", model);
+                apply_custom_provider(ap, prov);
                 setenv("FDX_PROVIDER", prov, 1);
                 setenv("FDX_MODEL", model, 1);
                 int live = ap->cur ? tui_set_model(ap->cur, prov, model,
@@ -1177,7 +1199,22 @@ void app_do_command(App *ap, const char *line) {
                 setenv("FDX_PROVIDER", pm->provider, 1);
                 setenv("FDX_MODEL", pm->model, 1);
             } else {
-                snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%.63s", arg);
+                const char *slash = strchr(arg, '/');
+                if (slash && slash != arg) {
+                    char prov[FDX_PROVIDER_ID_MAX];
+                    size_t pl = (size_t)(slash - arg);
+                    if (pl >= sizeof prov) pl = sizeof prov - 1;
+                    memcpy(prov, arg, pl); prov[pl] = 0;
+                    snprintf(ap->cfg.provider, sizeof ap->cfg.provider, "%s", prov);
+                    snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model,
+                             "%.63s", slash + 1);
+                    apply_custom_provider(ap, prov);
+                    setenv("FDX_PROVIDER", prov, 1);
+                    setenv("FDX_MODEL", ap->cfg.default_model, 1);
+                } else {
+                    snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model,
+                             "%.63s", arg);
+                }
             }
             sys_msg(ap, xstrdupf("Model set to %s/%s.",
                                  ap->cfg.provider, ap->cfg.default_model));

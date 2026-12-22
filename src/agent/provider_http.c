@@ -1116,25 +1116,21 @@ Provider *provider_http_new(const Config *cfg) {
     h->cfg = *cfg;
     pthread_mutex_init(&h->hx, NULL);
     h->msgs = j_arr();
-    h->dialect = !strcmp(cfg->provider, "anthropic") ? PROV_DIALECT_ANTHROPIC
-                                                     : PROV_DIALECT_OPENAI;
-    const char *key_env = h->dialect == PROV_DIALECT_ANTHROPIC
-                          ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY";
-    const char *default_url = "";
-    const char *provider_id = cfg->provider;
 
-    const ProviderModel *pm = provider_catalog_find(cfg->default_model);
-    if (pm && pm->dialect != PROV_DIALECT_MOCK) {
-        h->dialect = pm->dialect;
-        key_env = pm->key_env;
-        provider_id = pm->provider;
-        default_url = pm->base_url;
-    }
+    const ProviderModel *pm = provider_catalog_match(cfg->provider,
+                                                     cfg->default_model);
+    h->dialect = provider_dialect_resolve(cfg->provider, cfg->default_model,
+                                         cfg->dialect);
+    const char *catalog_env = pm ? pm->key_env : NULL;
+    const char *default_url = pm ? pm->base_url : "";
+    const char *provider_id = cfg->provider;
     const char *base = cfg->provider_base_url[0] ? cfg->provider_base_url : default_url;
-    /* Precedence (auth.c): environment variable > ~/.fdx/auth/credentials.json
-     * > none. The mock dialect never needs a key. */
+    /* Precedence (auth.c): explicit apiKeyEnv > catalog key env >
+     * <PROVIDER>_API_KEY > ~/.fdx/auth/credentials.json. The mock dialect
+     * never needs a key. */
     char *key = h->dialect == PROV_DIALECT_MOCK
-                ? NULL : auth_resolve_key(provider_id, key_env);
+                ? NULL : auth_resolve_key_chain(provider_id, cfg->api_key_env,
+                                                catalog_env);
     snprintf(h->key, sizeof h->key, "%s", key ? key : "");
     free(key);
     if (h->dialect == PROV_DIALECT_ANTHROPIC)
