@@ -37,6 +37,13 @@ matching the reference `[DOCS]`); render cache rebuilt on width change.
 ## Pasted content (§6.2) `[DOCS]`+`[FDX]`
 
 - Bracketed-paste detection (`term.c`: `\x1b[200~…\x1b[201~`, CR→LF).
+- The paste goes to the active surface: normally the input, but with the
+  `/` or `@` menu open it is inserted into that token and the menu
+  refilters, and during `Ctrl+R` search it becomes the search query
+  (reference behavior, verified in `research/fdx/parity-input/`, round AF).
+- The reference shows `paste again to expand` under a paste chip; a second
+  paste appended a new chip in 2.1.336 (both clients), so fdx does not show
+  that hint.
 - Collapse thresholds aligned to the reference: **>800 chars or >3 lines**
   → chip `[Pasted text #N]` (one line) or `[Pasted text #N +K lines]`
   (K = lines after the first) `[DOCS]` (thresholds `ux.h`:

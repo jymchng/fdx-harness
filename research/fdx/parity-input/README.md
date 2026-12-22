@@ -127,3 +127,32 @@ Other observations and decisions:
   (skills, agents, MCP topics from `~/.claude`); fdx shows up to 17 project
   rows plus its own agents/skills/topics. Row counts therefore differ, not
   the row semantics.
+
+## Bracketed paste (round AF)
+
+Captures: `claude-af/01-small-single..16b-enter-after` and
+`fdx-af/` (same tmux paste-buffer script). Unique socket
+`tmux -L fdx-parity-af`, 100x32, no secrets.
+
+| Behaviour | Reference (2.1.336) | fdx |
+|---|---|---|
+| Small single-line paste | inserted inline | same |
+| Multiline short paste (2-3 lines) | inserted inline | same |
+| 4-line paste | chip `[Pasted text #1 +3 lines]` | same |
+| 799 / 800 chars | inline | same |
+| 801 chars | chip `[Pasted text #2]` | same |
+| Chip ids | increment globally (`#1`, `#2`, ... even after clearing) | same |
+| `+K lines` | K = lines beyond the first | same |
+| Second paste while a chip exists | appends another chip (same text also gives a new id) | same |
+| Chip hint | `paste again to expand` shown under the input | no hint |
+| Trailing newline in a small paste | inserted, does not submit | same |
+| Enter after a chip | submits the expanded content and clears the input | same |
+| Paste with `/` menu open | text feeds the command token (e.g. `/help`) | paste was dropped |
+| Paste with `@` menu open | text feeds the mention token and the menu keeps filtering | text was inserted but the menu closed |
+| Paste during Ctrl+R search | text becomes the search query | paste was dropped |
+
+The chip hint is the only unexplained reference affordance: in these captures
+a second paste never expanded the existing chip in either client, so the hint
+is not backed by an observed action. The routing gap was fixed in
+`src/app.c` (`paste_insert` is shared by the normal input, popups and the
+history search); `tests/pty_file_picker.py` covers all three surfaces.
