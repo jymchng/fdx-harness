@@ -1,3 +1,7 @@
+● Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
+> hi
+● Hi — I'm an fdx agent working in this project.
+● On the simulated backend you can ask me to:
 ● - list the files — inspect the project structure
   - read @path/file.c — read and outline a file
   - search term — find text across the project
@@ -5,15 +9,11 @@
   - add a comment to @src/main.c — edit a file (with approval)
   - run make — execute a command (with approval)
   - git status / git diff / git log
-
-
 ● Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
 > list the files
 ● I'll inspect the project structure.
 
   Here is what the project contains:
-
-
 ⏺ Listed .  ✓
   ⎿ Listing project structure
 ● 2 top-level entries. Ask me to read a specific file (e.g. @README.md) for
