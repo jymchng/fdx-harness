@@ -1,4 +1,5 @@
 ✻ fdx / Background tasks                                               0 running
+filter: all · agent: all · sort: default · group: off
 No background tasks.
 Terminal tools (start/read/stop) appear here while they run.
 
@@ -20,5 +21,4 @@ Terminal tools (start/read/stop) appear here while they run.
 
 
 
-
-  ↑↓ select · x stop · r refresh · esc back
+  ↑↓ select · x stop · X stop visible · s status · a agent · o sort · g group...

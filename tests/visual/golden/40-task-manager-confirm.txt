@@ -1,9 +1,9 @@
-✻ fdx / Background tasks                                               1 running
-› proc-1  running Ns    lead-1  echo long running; sleep 30
-    long running
+✻ fdx / Background tasks                                               2 running
+filter: all · agent: all · sort: default · group: off
+› proc-1  running Ns    lead-1  echo first task; sleep 30
+    first task
     Stop proc-1?  y confirm · n cancel
-
-
+  proc-2  running Ns    lead-1  echo second task; sleep 25
 
 
 

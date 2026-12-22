@@ -16,6 +16,7 @@
 #define _GNU_SOURCE
 #endif
 #include "app.h"
+#include "engine/engine.h"
 #include "render.h"
 #include "term.h"
 #include "events.h"
@@ -2297,6 +2298,73 @@ static void resume_restore(App *ap) {
     ap->dirty = 1;
 }
 
+/* ---- background task manager ---- */
+static PmViewFilter tasks_filter(const App *ap) {
+    PmViewFilter f;
+    memset(&f, 0, sizeof f);
+    f.status = ap->tasks_status_filter;
+    snprintf(f.agent, sizeof f.agent, "%s", ap->tasks_agent_filter);
+    f.group = ap->tasks_group;
+    f.sort = ap->tasks_sort;
+    return f;
+}
+
+static void tasks_rebuild(App *ap) {
+    JVal *procs = ap->tasks ? j_obj_get(ap->tasks, "processes") : NULL;
+    PmViewFilter f = tasks_filter(ap);
+    free(ap->tasks_order);
+    ap->tasks_order = pm_view_order(procs, &f, &ap->tasks_order_n);
+    if (ap->tasks_sel >= (int)ap->tasks_order_n) ap->tasks_sel = (int)ap->tasks_order_n - 1;
+    if (ap->tasks_sel < 0) ap->tasks_sel = 0;
+}
+
+static void tasks_refresh(App *ap) {
+    j_free(ap->tasks);
+    ap->tasks = tui_terminal_list(ap->cur);
+    tasks_rebuild(ap);
+    ap->last_tasks_refresh = now_ms();
+}
+
+static void tasks_cycle_agent(App *ap) {
+    JVal *procs = ap->tasks ? j_obj_get(ap->tasks, "processes") : NULL;
+    char agents[32][64];
+    size_t na = 0;
+    for (size_t i = 0; procs && i < j_arr_len(procs) && na < 32; i++) {
+        const char *ag = j_as_str(j_obj_get(j_arr_get(procs, i), "agent"), "");
+        if (!*ag) continue;
+        int seen = 0;
+        for (size_t j = 0; j < na; j++) if (!strcmp(agents[j], ag)) { seen = 1; break; }
+        if (!seen) snprintf(agents[na++], sizeof agents[0], "%s", ag);
+    }
+    int cur = -1;
+    for (size_t i = 0; i < na; i++)
+        if (!strcmp(agents[i], ap->tasks_agent_filter)) { cur = (int)i; break; }
+    int next = cur + 1;
+    if (next >= (int)na) ap->tasks_agent_filter[0] = 0;
+    else snprintf(ap->tasks_agent_filter, sizeof ap->tasks_agent_filter, "%s", agents[next]);
+    ap->tasks_sel = 0;
+    tasks_rebuild(ap);
+}
+
+static void tasks_stop_order(App *ap, int selectedOnly) {
+    JVal *procs = ap->tasks ? j_obj_get(ap->tasks, "processes") : NULL;
+    if (!procs) return;
+    if (selectedOnly) {
+        if (ap->tasks_sel < (int)ap->tasks_order_n) {
+            JVal *p = j_arr_get(procs, (size_t)ap->tasks_order[ap->tasks_sel]);
+            if (j_as_bool(j_obj_get(p, "running"), 0))
+                tui_terminal_stop(ap->cur, j_as_str(j_obj_get(p, "proc_id"), ""));
+        }
+    } else {
+        for (size_t i = 0; i < ap->tasks_order_n; i++) {
+            JVal *p = j_arr_get(procs, (size_t)ap->tasks_order[i]);
+            if (j_as_bool(j_obj_get(p, "running"), 0))
+                tui_terminal_stop(ap->cur, j_as_str(j_obj_get(p, "proc_id"), ""));
+        }
+    }
+    tasks_refresh(ap);
+}
+
 static void dispatch(App *ap, Key *k) {
     /* Shift+Tab cycles the permission mode everywhere except in the
      * approval dialog (Tab amends) and the hub rename prompt (text input) */
@@ -2740,11 +2808,9 @@ static void dispatch(App *ap, Key *k) {
                 case K_DOWN: if (ap->team_sel < (int)n - 1) ap->team_sel++; break;
                 case K_CHAR: {
                     if (k->cp == 'b' || k->cp == 'B') {
-                        j_free(ap->tasks);
-                        ap->tasks = tui_terminal_list(ap->cur);
                         ap->tasks_sel = 0;
                         ap->tasks_confirm = 0;
-                        ap->last_tasks_refresh = now_ms();
+                        tasks_refresh(ap);
                         ap->state = ST_TASKS;
                         ap->dirty = 1;
                         break;
@@ -2779,9 +2845,6 @@ static void dispatch(App *ap, Key *k) {
         }
         case ST_TASKS: {
             JVal *procs = ap->tasks ? j_obj_get(ap->tasks, "processes") : NULL;
-            size_t n = procs ? j_arr_len(procs) : 0;
-            if (ap->tasks_sel >= (int)n) ap->tasks_sel = (int)n - 1;
-            if (ap->tasks_sel < 0) ap->tasks_sel = 0;
             if (ap->tasks_confirm) {
                 if (k->code == K_ESC || (k->code == K_CHAR && (k->cp == 'n' || k->cp == 'N'))) {
                     ap->tasks_confirm = 0;
@@ -2789,27 +2852,43 @@ static void dispatch(App *ap, Key *k) {
                 }
                 int confirm = k->code == K_ENTER ||
                               (k->code == K_CHAR && (k->cp == 'y' || k->cp == 'Y'));
-                if (confirm && n > 0) {
-                    JVal *p = j_arr_get(procs, (size_t)ap->tasks_sel);
-                    const char *pid = j_as_str(j_obj_get(p, "proc_id"), "");
-                    tui_terminal_stop(ap->cur, pid);
-                    j_free(ap->tasks);
-                    ap->tasks = tui_terminal_list(ap->cur);
+                if (confirm) {
+                    tasks_stop_order(ap, ap->tasks_confirm == 1);
                     ap->tasks_confirm = 0;
                 }
                 break;
             }
             switch (k->code) {
                 case K_UP: if (ap->tasks_sel > 0) ap->tasks_sel--; break;
-                case K_DOWN: if (ap->tasks_sel < (int)n - 1) ap->tasks_sel++; break;
+                case K_DOWN: if (ap->tasks_sel < (int)ap->tasks_order_n - 1) ap->tasks_sel++; break;
                 case K_CHAR:
-                    if ((k->cp == 'x' || k->cp == 'X') && n > 0) {
-                        JVal *p = j_arr_get(procs, (size_t)ap->tasks_sel);
+                    if (k->cp == 'x' && ap->tasks_order_n > 0) {
+                        JVal *p = j_arr_get(procs, (size_t)ap->tasks_order[ap->tasks_sel]);
                         if (j_as_bool(j_obj_get(p, "running"), 0)) ap->tasks_confirm = 1;
+                    } else if (k->cp == 'X') {
+                        int running = pm_view_running_count(procs, ap->tasks_order, ap->tasks_order_n);
+                        if (running > 0) { ap->tasks_stop_n = running; ap->tasks_confirm = 2; }
+                    } else if (k->cp == 's' || k->cp == 'S') {
+                        ap->tasks_status_filter = (ap->tasks_status_filter + 1) % 3;
+                        ap->tasks_sel = 0;
+                        tasks_rebuild(ap);
+                    } else if (k->cp == 'a' || k->cp == 'A') {
+                        tasks_cycle_agent(ap);
+                    } else if (k->cp == 'g' || k->cp == 'G') {
+                        ap->tasks_group = !ap->tasks_group;
+                        tasks_rebuild(ap);
+                    } else if (k->cp == 'o' || k->cp == 'O') {
+                        ap->tasks_sort = (ap->tasks_sort + 1) % 3;
+                        tasks_rebuild(ap);
+                    } else if (k->cp == 'c' || k->cp == 'C') {
+                        ap->tasks_status_filter = 0;
+                        ap->tasks_agent_filter[0] = 0;
+                        ap->tasks_group = 0;
+                        ap->tasks_sort = 0;
+                        ap->tasks_sel = 0;
+                        tasks_rebuild(ap);
                     } else if (k->cp == 'r' || k->cp == 'R') {
-                        j_free(ap->tasks);
-                        ap->tasks = tui_terminal_list(ap->cur);
-                        ap->last_tasks_refresh = now_ms();
+                        tasks_refresh(ap);
                     }
                     break;
                 case K_ESC: case CTRL_KEY('c'):
@@ -3211,9 +3290,7 @@ int app_run(App *ap) {
 
         /* the task manager shows live output while it is open */
         if (ap->state == ST_TASKS && now - ap->last_tasks_refresh > 700) {
-            ap->last_tasks_refresh = now;
-            j_free(ap->tasks);
-            ap->tasks = tui_terminal_list(ap->cur);
+            tasks_refresh(ap);
             ap->dirty = 1;
         }
 
@@ -3255,6 +3332,8 @@ int app_run(App *ap) {
     ap->team = NULL;
     j_free(ap->tasks);
     ap->tasks = NULL;
+    free(ap->tasks_order);
+    ap->tasks_order = NULL;
     j_free(ap->hub_agents);
     ap->hub_agents = NULL;
     ux_command_clear_dynamic();

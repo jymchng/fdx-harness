@@ -120,7 +120,14 @@ typedef struct {
     JVal *team;            /* agent.list snapshot (owned) */
     int tasks_sel;
     JVal *tasks;           /* terminal.list snapshot (owned) */
-    int tasks_confirm;     /* 1 while the selected process awaits kill confirmation */
+    int tasks_confirm;     /* 1 stop selected, 2 stop visible; 0 idle */
+    int tasks_stop_n;      /* running rows a batch stop will target */
+    int tasks_status_filter;  /* 0 all, 1 running, 2 finished */
+    char tasks_agent_filter[64];
+    int tasks_group;       /* group rows by agent */
+    int tasks_sort;        /* 0 default, 1 runtime, 2 status */
+    int *tasks_order;      /* filtered/sorted indices into tasks->processes */
+    size_t tasks_order_n;
     int64_t last_tasks_refresh;
     int spin;
     int64_t last_spin;

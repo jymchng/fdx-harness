@@ -93,3 +93,21 @@ Visual golden `37-background-terminal` pins the start → read → stop
 transitions, the collapsed output and the stopped status. The remaining
 larger gap is a live task-manager view with a kill action; fdx still exposes
 the process through the terminal tools rather than a dedicated pane.
+
+## Task-manager round 2
+
+The Claude Code task view captured earlier (`claude-q-09-tasks-kill.txt`)
+exposes Status, Runtime, Command, Output and the keys `x to stop`,
+`Enter/Space to close`, `Esc to close`; it does not expose status/agent
+filters, grouping, sorting or batch stop. fdx extends its pane with those
+controls anyway:
+
+- `s` cycles status (all/running/finished), `a` cycles the agent filter,
+  `g` groups by agent, `o` sorts by runtime/status, `c` clears.
+- `x` stops the selected task after confirmation; `X` stops every running
+  task in the current view after a batch confirmation.
+- Rows show runtime, agent, command, bounded output and exit status.
+
+Goldens: `38-task-manager-empty`, `39-task-manager-running`,
+`40-task-manager-confirm`, `41-task-manager-grouped`,
+`42-task-manager-batch-confirm`, `43-task-manager-batch-stopped`.
