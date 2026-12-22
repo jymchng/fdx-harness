@@ -53,3 +53,45 @@ highest-value gap for subagent navigation.
 
 Captures: `fdx-hub-agent-selected-100x32.ansi`,
 `fdx-hub-spawned-100x32.ansi`.
+
+## Follow-up study: metadata, actions and compact mode
+
+Second tmux run (`tmux -L fdx-parity-i`, 100x32) with three fresh Claude
+background sessions (`meta-long`, `meta-quick`, `meta-file`):
+
+- **Metadata.** The agents view itself shows name, one-line summary, age and
+  the Working/Completed counts, plus the model/effort/cwd header. Per-session
+  model and token details live inside an attached session: `/status` shows the
+  model, session id/kind, cwd and key source; `/context` shows
+  `55.4k/1m tokens (6%)` with a category breakdown and the autocompact buffer.
+- **Actions.** `Ctrl+R` renames inline (the cursor starts at the end of the
+  old name), `Space` opens an inline reply composer in the hub rather than
+  attaching, `Ctrl+S` toggles the compact flat view, `Ctrl+X` stops, and
+  `Enter` attaches. `/status` is refused in the agents view ("Open a session
+  and run it there"). `/compact` inside the session reports
+  `Compacted (ctrl+o to see full summary)`. Restart is CLI-only
+  (`claude respawn`), not a hub key.
+
+Captures: `claude-agents-metadata-initial-100x32.ansi`,
+`claude-agents-rename-prompt-100x32.ansi`, `claude-agents-renamed-100x32.ansi`,
+`claude-reply-meta-file-100x32.ansi`,
+`claude-agents-compact-metadata-100x32.ansi`,
+`claude-status-overlay-100x32.ansi`, `claude-attached-status-100x32.ansi`,
+`claude-attached-context-100x32.ansi`, `claude-attached-compact-100x32.ansi`,
+`claude-attached-compacted-100x32.ansi`.
+
+### Chosen gap
+
+fdx already has rename (`Ctrl+R`), reply-by-attach (`Space`) and `/context`
+in a conversation, but its hub had no compact view. Claude's `Ctrl+S` flattens
+the sections and puts `Working/Done · summary` on each row, which is the
+cheapest way to scan many sessions and the only hub action from the list that
+was missing entirely. Implemented as `hub_compact`: `Ctrl+S` toggles between
+lifecycle sections and one flat row per session with `STATUS · task` inline.
+Visual golden `35-hub-compact` covers it.
+
+Not implemented here: per-session model/token metadata in the hub (the session
+status IPC carries no model or usage, and context stats are only meaningful
+for an attached provider), an inline hub reply composer (Space already opens
+the session), and hub restart (a process-lifecycle action already available as
+`fdx session restart`).

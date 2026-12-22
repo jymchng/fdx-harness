@@ -89,6 +89,8 @@ Implemented in this delivery:
 - footer convention `Ctrl+G Agents Hub ← N agents`;
 - details-pane agent selection (`J`/`K`) and stop (`X` → `agent.stop`, the
   row turns `Stopped` and the `agent.list` mirror refreshes);
+- `Ctrl+S` compact view: one flat row per session with `STATUS · task`
+  inline, matching Claude's toggled view;
 - empty state explaining creation and detach persistence.
 
 ## Gaps against the directive

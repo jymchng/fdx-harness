@@ -1,0 +1,32 @@
+
+✻ Worked for 21s · done 1:19 PM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Settings [7m Status [0m  Config   Usage   Stats
+
+  Version:                    2.1.336
+  Session name:               meta-quick
+  Session ID:                 feec9a14-6f86-4398-aaf2-32c9a393207c
+  Session kind:               background job · attached
+  Peer address:               uds:/run/user/1000/cc-socks/474475.sock
+  cwd:                        /data/tmp/opencode/claude-hub-study
+  Auth token:                 none
+  API key:                    ANTHROPIC_API_KEY
+  Anthropic base URL:         http://127.0.0.1:8787
+  Additional CA cert(s):      /usr/local/share/ca-certificates/instabox-proxy.crt
+
+  Model:                      gpt-6-luna
+  MCP servers:                1 connected · /mcp
+  Setting sources:            User settings, Enterprise managed settings (file)
+  Managed settings (remote):  not fetched — not available with a custom ANTHROPIC_BASE_URL
+  Organization policy:        not fetched with a custom ANTHROPIC_BASE_URL
+  Auto mode server:           Disabled
+
+  System diagnostics
+  ⚠ Found invalid entries in: /data/home/.claude.json.
+
+  ←/→ to switch · Esc to close
+
+
+
+
+
