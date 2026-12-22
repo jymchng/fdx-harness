@@ -35,7 +35,12 @@ int main(void) {
         "\n"
         "[permissions]\n"
         "auto_approve_reads = false\n"
-        "auto_approve_writes = true\n");
+        "auto_approve_writes = true\n"
+        "mode = \"always_ask\"\n"
+        "network = true\n"
+        "default_mode = \"plan\"\n"
+        "disable_bypass = true\n"
+        "allow = \"Bash(git status)\"\n");
     fclose(f);
     CHECK(config_load(&c, "/tmp/fdx_test_config.toml") == 0);
     CHECK(strcmp(c.theme, "mono") == 0);
@@ -47,6 +52,12 @@ int main(void) {
     CHECK(c.animation == 0);
     CHECK(c.auto_approve_reads == 0);
     CHECK(c.auto_approve_writes == 1);
+    /* every [permissions] key goes through one block (no unreachable branch) */
+    CHECK(strcmp(c.perm_mode, "always_ask") == 0);
+    CHECK(c.perm_network == 1);
+    CHECK(strcmp(c.perm_default_mode, "plan") == 0);
+    CHECK(c.perm_disable_bypass == 1);
+    CHECK(c.perm_allow.n == 1 && !strcmp(c.perm_allow.v[0].text, "Bash(git status)"));
 
     /* ---- Claude-Code-style JSON settings + precedence ---- */
     unsetenv("FDX_MODEL"); unsetenv("FDX_PROVIDER"); unsetenv("FDX_BASE_URL");

@@ -177,8 +177,12 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "list"))  { *cls = PC_READ;  *verb = "Listed";   *title = "List directory"; }
     else if (!strcmp(name, "search")){ *cls = PC_READ;  *verb = "Searched"; *title = "Search code"; }
     else if (!strcmp(name, "git"))   { *cls = PC_READ;  *verb = "Checked";  *title = "Run git"; }
+    else if (!strcmp(name, "glob") || !strcmp(name, "grep")) {
+        *cls = PC_READ; *verb = "Searched"; *title = "Search files";
+    }
     else if (!strcmp(name, "write")) { *cls = PC_WRITE; *verb = "Modified"; *title = "Write file"; }
-    else if (!strcmp(name, "edit"))  { *cls = PC_WRITE; *verb = "Modified"; *title = "Edit file"; }
+    else if (!strcmp(name, "edit") || !strcmp(name, "edit_once") ||
+             !strcmp(name, "edit_all")) { *cls = PC_WRITE; *verb = "Modified"; *title = "Edit file"; }
     else if (!strcmp(name, "create")){ *cls = PC_WRITE; *verb = "Created";  *title = "Create file"; }
     else if (!strcmp(name, "delete")){ *cls = PC_WRITE; *verb = "Deleted";  *title = "Delete file"; }
     else if (!strcmp(name, "run"))   { *cls = PC_EXEC;  *verb = "Ran";      *title = "Execute command"; *single_line = 1; }
@@ -238,6 +242,7 @@ static unsigned cap_for_tool(const char *name) {
         return CAP_WRITE;
     }
     if (!strcmp(name, "write") || !strcmp(name, "create") || !strcmp(name, "edit") ||
+        !strcmp(name, "edit_once") || !strcmp(name, "edit_all") ||
         !strcmp(name, "delete")) return CAP_WRITE;
     if (!strcmp(name, "test.discover") || !strncmp(name, "ci.", 3)) return CAP_READ;
     if (!strcmp(name, "spawn_agent") || !strcmp(name, "wait_agent")) return CAP_READ;
@@ -250,8 +255,9 @@ static void record_tool_call(EngCtx *c, const char *tool, const char *args,
         engine_record_tool(c->a->mgr->eng, c->a, tool, args, status, out ? out : "");
 }
 
-static int request_approval(EngCtx *c, const char *title, const char *target,
-                            const char *reason, int destructive) {
+static int request_approval(EngCtx *c, const char *tool, const char *title,
+                            const char *target, const char *reason,
+                            int destructive, const char *remember_key) {
     Agent *a = c->a;
     Approval *ap = approval_new(title, target, reason, destructive);
     eng_lock(a);
@@ -265,7 +271,7 @@ static int request_approval(EngCtx *c, const char *title, const char *target,
      * classification + expiry */
     if (a->mgr->eng)
         engine_approval_raise(a->mgr->eng, a, title, target, reason,
-                              destructive ? 2 : 1);
+                              perm_risk_level(tool, target, destructive));
 
     eng_lock(a);
     while (!ap->resolved && !a->cancel)
@@ -275,7 +281,7 @@ static int request_approval(EngCtx *c, const char *title, const char *target,
     int always = ap->always;
     eng_unlock(a);
 
-    if (allow && always) mgr_always_add(c->mgr, target);
+    if (allow && always) mgr_always_add(c->mgr, remember_key ? remember_key : target);
 
     eng_lock(a);
     if (!a->cancel) a->status = AG_WORKING;
@@ -463,19 +469,24 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
          * workspace"; local git ops on its own branch). The primary agent
          * working on the shared project keeps the existing defaults. */
         int in_own_workspace = (a->root && a->root[0]);
-        int allowlisted = in_own_workspace && !destructive &&
+        /* network access is a sandbox boundary: without an explicit allow
+         * rule (or [permissions] network = true) it prompts even when
+         * commands are otherwise auto-approved */
+        int network = cls == PC_EXEC && !c->cfg->perm_network &&
+                      perm_is_network(p ? p : "");
+        int allowlisted = in_own_workspace && !destructive && !network &&
                           (!strcmp(name, "test.run") || !strcmp(name, "build.run") ||
                            !strcmp(name, "lint.run") || !strcmp(name, "format.run") ||
                            !strcmp(name, "diagnostics.collect") ||
                            !strncmp(name, "git.", 4));
-        Sb key; sb_init(&key);
-        sb_addf(&key, "%s:%s", name, p);
+        char remember_key[1024];
+        perm_remember_key(name, p, remember_key, sizeof remember_key);
         int allowed = (in_own_workspace && cls == PC_WRITE && !destructive) ||
                       allowlisted ||
-                      (!destructive && perm_allows(c->cfg, cls));
+                      (!destructive && !network && perm_allows(c->cfg, cls));
         if (pd == PERM_ALLOW && !destructive) allowed = 1;
         if (pd == PERM_ASK) allowed = 0;
-        int always_ok = mgr_always_allows(c->mgr, key.s);
+        int always_ok = mgr_always_allows(c->mgr, remember_key);
         if (pd == PERM_ASK) always_ok = 0;   /* ask always prompts */
         if (!allowed && !always_ok) {
             Sb reason; sb_init(&reason);
@@ -483,6 +494,10 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                 if (destructive) {
                     const char *why = perm_destructive_reason(p);
                     sb_addf(&reason, "%s", why ? why : "This command may be destructive.");
+                } else if (network) {
+                    sb_addf(&reason, "The agent wants to access the network. "
+                                     "Approve once, add an allow rule, or set "
+                                     "[permissions] network = true.");
                 } else {
                     sb_addf(&reason, "The agent wants to run this command in the project directory.");
                 }
@@ -493,10 +508,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                         !strcmp(name, "delete") ? "delete" : "modify",
                         cls == PC_READ ? "" : "the file ", p);
             }
-            int ok = request_approval(c, title, p, reason.s, destructive);
+            int ok = request_approval(c, name, title, p, reason.s, destructive, remember_key);
             sb_free(&reason);
             if (!ok) {
-                sb_free(&key);
                 *fail = 1;
                 *out = xstrdup("Operation denied by the user.");
                 *outlen = strlen(*out);
@@ -513,7 +527,6 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                 return 0;
             }
         }
-        sb_free(&key);
     }
 
     /* --- activity bookkeeping --- */
@@ -557,8 +570,44 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     else if (!strcmp(name, "write")) tr = tool_write_file(root, p, q ? q : "");
     else if (!strcmp(name, "create")) tr = tool_create_file(root, p, q ? q : "");
     else if (!strcmp(name, "edit")) tr = tool_edit_file(root, p, q ? q : "", r ? r : "");
+    else if (!strcmp(name, "edit_once")) tr = tool_edit_file_once(root, p, q ? q : "", r ? r : "");
+    else if (!strcmp(name, "edit_all")) tr = tool_edit_file_all(root, p, q ? q : "", r ? r : "");
     else if (!strcmp(name, "delete")) tr = tool_delete_file(root, p);
-    else if (!strcmp(name, "run")) tr = tool_run_command(root, p, 60, &a->cancel, NULL);
+    else if (!strcmp(name, "run")) {
+        int tmo = q && *q ? atoi(q) / 1000 : 60;   /* Bash timeout is in ms */
+        if (tmo < 1) tmo = 1;
+        if (tmo > 600) tmo = 600;
+        tr = tool_run_command(root, p, tmo, &a->cancel, NULL);
+    }
+    else if (!strcmp(name, "glob")) {
+        JVal *args = p ? j_parse(p, strlen(p)) : NULL;
+        if (args && args->t == J_OBJ)
+            tr = tool_glob(root, j_as_str(j_obj_get(args, "pattern"), ""),
+                           j_as_str(j_obj_get(args, "path"), NULL));
+        else
+            tr = tool_glob(root, p, q);
+        j_free(args);
+    }
+    else if (!strcmp(name, "grep")) {
+        JVal *args = p ? j_parse(p, strlen(p)) : NULL;
+        if (args && args->t == J_OBJ) {
+            GrepOpts o;
+            memset(&o, 0, sizeof o);
+            o.path = j_as_str(j_obj_get(args, "path"), NULL);
+            o.glob = j_as_str(j_obj_get(args, "glob"), NULL);
+            o.case_insensitive = j_as_bool(j_obj_get(args, "-i"), 0);
+            const char *mode = j_as_str(j_obj_get(args, "output_mode"), "content");
+            o.mode = !strcmp(mode, "files_with_matches") ? 1
+                   : !strcmp(mode, "count") ? 2 : 0;
+            o.line_numbers = j_obj_get(args, "-n")
+                            ? (j_as_bool(j_obj_get(args, "-n"), 1) ? 1 : 0) : -1;
+            o.head_limit = (int)j_as_long(j_obj_get(args, "head_limit"), 0);
+            tr = tool_grep(root, j_as_str(j_obj_get(args, "pattern"), ""), &o, NULL);
+        } else {
+            tr = tool_grep(root, p, NULL, NULL);
+        }
+        j_free(args);
+    }
     /* canonical engine tools (PRD 5.2/5.4/5.5/5.6/5.3) */
     else if (!strcmp(name, "fs.move")) tr = tool_move_file(root, p, q);
     else if (!strcmp(name, "fs.copy")) tr = tool_copy_file(root, p, q);
@@ -756,6 +805,9 @@ static void input_set(JVal *o, const char *key, const char *val) {
  * (command / file_path / content / old_string / new_string / ...). */
 static char *tool_input_json(const char *name, const char *p, const char *q,
                              const char *r) {
+    /* Glob/Grep already receive their full argument object as JSON. */
+    if ((!strcmp(name, "glob") || !strcmp(name, "grep")) && p && *p)
+        return xstrdup(p);
     JVal *in = j_obj();
     if (!strcmp(name, "run") || !strcmp(name, "test.run") ||
         !strcmp(name, "build.run") || !strcmp(name, "lint.run") ||
@@ -772,7 +824,8 @@ static char *tool_input_json(const char *name, const char *p, const char *q,
                !strcmp(name, "fs.write") || !strcmp(name, "fs.create")) {
         input_set(in, "file_path", p);
         input_set(in, "content", q);
-    } else if (!strcmp(name, "edit") || !strcmp(name, "fs.edit")) {
+    } else if (!strcmp(name, "edit") || !strcmp(name, "fs.edit") ||
+               !strcmp(name, "edit_once") || !strcmp(name, "edit_all")) {
         input_set(in, "file_path", p);
         input_set(in, "old_string", q);
         input_set(in, "new_string", r);
@@ -870,6 +923,13 @@ static int eng_tool(void *ud, const char *name, const char *p, const char *q,
     return rc;
 }
 
+/* Structured arguments: the tool dispatcher parses the JSON object itself
+ * (Glob, Grep). Everything else keeps using the positional tool() path. */
+static int eng_tool_json(void *ud, const char *name, const char *args_json,
+                         char **out, size_t *outlen, int *fail) {
+    return eng_tool(ud, name, args_json, NULL, NULL, out, outlen, fail);
+}
+
 /* ---- thread body ---- */
 typedef struct { AgentMgr *mgr; Agent *a; } EngArg;
 
@@ -888,6 +948,7 @@ static void *engine_main(void *arg) {
     c.ops.brk = eng_brk;
     c.ops.op = eng_op;
     c.ops.tool = eng_tool;
+    c.ops.tool_json = eng_tool_json;
     c.ops.cancel = &c.a->cancel;
     c.ops.root = a_root(&c);
 

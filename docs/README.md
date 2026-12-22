@@ -8,7 +8,7 @@ phase records.
 
 | Document | What it covers |
 | --- | --- |
-| [TESTING.md](TESTING.md) | Build/test entry points: 38 unit/integration suites, PTY smoke, visual harness, shell regression. |
+| [TESTING.md](TESTING.md) | Build/test entry points: 39 unit/integration suites, PTY smoke, visual harness, shell regression. |
 | [VERIFICATION_LOG.txt](VERIFICATION_LOG.txt) | Dated verification runs (Phase 2, Phase 3, Phase 4). |
 | [searxng-user-guide.md](searxng-user-guide.md) | Setting up and using SearXNG with fdx. |
 
@@ -29,6 +29,7 @@ throughout the set.
 | [visual-regression-tests.md](ux/visual-regression-tests.md) | The 27-entry visual harness (22 golden + 5 invariant) and what each screen asserts. |
 | [mode-mapping.md](ux/mode-mapping.md) | Why the permission-mode pills differ: Claude's cycle vs fdx's. |
 | [provider-reference.md](ux/provider-reference.md) | `/model` provider catalog, HTTP runtime, and JSON settings precedence. |
+| [model-discovery.md](ux/model-discovery.md) | Opt-in live `GET <baseUrl>/models` discovery for the `/model` picker: settings keys, parsing, fallback and caching. |
 | [auth.md](ux/auth.md) | `fdx auth`: credential store, masking, OAuth/token-paste login, runtime precedence. |
 
 ### Interaction and layout

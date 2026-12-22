@@ -19,7 +19,7 @@
 const UxCmd UX_COMMANDS[] = {
     { "/help",        "",          "Show help and available commands", 0 },
     { "/clear",       "",          "Clear conversation and start fresh", 0 },
-    { "/compact",     "[focus]",   "Clear history and keep a summary line", 0 },
+    { "/compact",     "[focus]",   "Compact the model history and keep a summary", 0 },
     { "/context",     "",          "Show context usage breakdown", 0 },
     { "/model",       "[name]",    "Show or switch the AI model", 0 },
     { "/config",      "[key=val]", "Show or change settings", 0 },
@@ -31,7 +31,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/files",       "",          "List project files", 0 },
     { "/diff",        "",          "Review working-tree changes", 0 },
     { "/undo",        "",          "Undo the last file change", 0 },
-    { "/memory",      "",          "Show session notes (# entries)", 0 },
+    { "/memory",      "",          "Show memory files and session notes", 0 },
     { "/rename",      "<name>",    "Rename this session", 0 },
     { "/resume",      "",          "Open the session picker", 0 },
     { "/rewind",      "",          "Restore conversation/code to a checkpoint", 0 },
@@ -42,6 +42,22 @@ const UxCmd UX_COMMANDS[] = {
     { "/exit",        "",          "Exit fdx (sessions keep running)", 0 },
     { "/heapdump",    "",          "internal", 1 },   /* hidden, CC parity */
     { NULL, NULL, NULL, 0 }
+};
+
+/* ---------- command aliases ---------- */
+/* Claude Code alias names that map onto an fdx command with the same
+ * behavior. Aliases dispatch like their target but stay out of the menu.
+ * /new is deliberately absent: fdx's /new creates a session while CC's
+ * /new is an alias of /clear. */
+static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
+    { "/reset",         "/clear" },
+    { "/quit",          "/exit" },
+    { "/settings",      "/config" },
+    { "/checkup",       "/doctor" },
+    { "/allowed-tools", "/permissions" },
+    { "/list-agents",   "/agents" },
+    { "/peers",         "/agents" },
+    { NULL, NULL }
 };
 
 /* ---------- dynamic command storage (skills) ---------- */
@@ -93,13 +109,48 @@ const UxCmd *ux_command_at(size_t idx) {
     return idx < g_ndyn ? &g_dyn[idx] : NULL;
 }
 
-const UxCmd *ux_command_find(const char *name) {
+static const UxCmd *find_exact(const char *name) {
     if (!name) return NULL;
     for (size_t i = 0; UX_COMMANDS[i].name; i++)
         if (strcmp(UX_COMMANDS[i].name, name) == 0) return &UX_COMMANDS[i];
     for (size_t i = 0; i < g_ndyn; i++)
         if (strcmp(g_dyn[i].name, name) == 0) return &g_dyn[i];
     return NULL;
+}
+
+const char *ux_command_alias(const char *name) {
+    if (!name) return NULL;
+    for (size_t i = 0; COMMAND_ALIASES[i].alias; i++)
+        if (strcmp(COMMAND_ALIASES[i].alias, name) == 0)
+            return COMMAND_ALIASES[i].target;
+    return NULL;
+}
+
+int ux_command_aliases(const char *name, char *buf, size_t n) {
+    int count = 0;
+    size_t used = 0;
+    if (buf && n) buf[0] = 0;
+    if (!name) return 0;
+    for (size_t i = 0; COMMAND_ALIASES[i].alias; i++) {
+        if (strcmp(COMMAND_ALIASES[i].target, name) != 0) continue;
+        if (buf && n) {
+            int w = snprintf(buf + used, n - used, "%s%s",
+                             count ? ", " : "", COMMAND_ALIASES[i].alias);
+            if (w > 0) {
+                used += (size_t)w;
+                if (used >= n) used = n - 1;   /* truncated */
+            }
+        }
+        count++;
+    }
+    return count;
+}
+
+const UxCmd *ux_command_find(const char *name) {
+    const UxCmd *c = find_exact(name);
+    if (c) return c;
+    const char *target = ux_command_alias(name);
+    return target ? find_exact(target) : NULL;
 }
 
 const UxCmd **ux_command_filter(const char *token, size_t *n) {
@@ -135,7 +186,6 @@ static size_t count_prefix_matches(const char *token) {
 
 const char *ux_command_ghost(const char *token) {
     if (!token || !*token) return NULL;
-    if (count_prefix_matches(token) != 1) return NULL;  /* ambiguous: no ghost */
     size_t tlen = strlen(token), total = ux_command_count();
     for (size_t i = 0; i < total; i++) {
         const UxCmd *c = ux_command_at(i);
@@ -170,6 +220,8 @@ const char *ux_mode_label(UxMode m) {
         case UX_MODE_ACCEPT_EDITS:return "accept edits";
         case UX_MODE_PLAN:        return "plan";
         case UX_MODE_BYPASS:      return "bypass permissions";
+        case UX_MODE_AUTO:        return "auto";
+        case UX_MODE_DONT_ASK:    return "don't ask";
         default:                  return "?";
     }
 }
@@ -180,14 +232,60 @@ const char *ux_mode_pill(UxMode m) {
         case UX_MODE_ACCEPT_EDITS:return "⏵⏵ accept edits on";
         case UX_MODE_PLAN:        return "⏸ plan mode on";
         case UX_MODE_BYPASS:      return "⏵⏵⏵ bypass permissions on";
+        case UX_MODE_AUTO:        return "⏵⏵ auto mode on";
+        case UX_MODE_DONT_ASK:    return "⏵⏵ don't ask mode on";
         default:                  return NULL;
     }
 }
 
+/* Shift+Tab cycle, matching the observed Claude Code cycle
+ * (auto -> manual -> accept edits -> plan -> auto). Bypass and dontAsk are
+ * reachable with --permission-mode, settings and /permissions. */
+static const UxMode MODE_CYCLE[] = {
+    UX_MODE_MANUAL, UX_MODE_ACCEPT_EDITS, UX_MODE_PLAN, UX_MODE_AUTO
+};
+#define MODE_CYCLE_N ((int)(sizeof MODE_CYCLE / sizeof MODE_CYCLE[0]))
+
 UxMode ux_mode_next(UxMode m) {
-    int n = (int)m + 1;
-    if (n >= UX_MODE_COUNT) n = 0;
-    return (UxMode)n;
+    for (int i = 0; i < MODE_CYCLE_N; i++)
+        if (MODE_CYCLE[i] == m) return MODE_CYCLE[(i + 1) % MODE_CYCLE_N];
+    return UX_MODE_MANUAL;   /* bypass/dontAsk jump back to the cycle */
+}
+
+int ux_mode_from_name(const char *name) {
+    if (!name || !*name) return -1;
+    struct { const char *n; UxMode m; } names[] = {
+        { "default",           UX_MODE_MANUAL },
+        { "manual",            UX_MODE_MANUAL },
+        { "acceptedits",       UX_MODE_ACCEPT_EDITS },
+        { "accept-edits",      UX_MODE_ACCEPT_EDITS },
+        { "accept edits",      UX_MODE_ACCEPT_EDITS },
+        { "accept_edits",      UX_MODE_ACCEPT_EDITS },
+        { "plan",              UX_MODE_PLAN },
+        { "auto",              UX_MODE_AUTO },
+        { "dontask",           UX_MODE_DONT_ASK },
+        { "dont-ask",          UX_MODE_DONT_ASK },
+        { "don't ask",         UX_MODE_DONT_ASK },
+        { "dont_ask",          UX_MODE_DONT_ASK },
+        { "bypasspermissions", UX_MODE_BYPASS },
+        { "bypass-permissions",UX_MODE_BYPASS },
+        { "bypass",            UX_MODE_BYPASS },
+        { NULL, UX_MODE_MANUAL }
+    };
+    for (int i = 0; names[i].n; i++)
+        if (strcasecmp(name, names[i].n) == 0) return (int)names[i].m;
+    return -1;
+}
+
+int ux_mode_decide(UxMode m, int is_edit, int destructive) {
+    if (destructive) return UX_DECIDE_ASK;   /* never auto-approved */
+    switch (m) {
+        case UX_MODE_ACCEPT_EDITS: return is_edit ? UX_DECIDE_APPROVE : UX_DECIDE_ASK;
+        case UX_MODE_AUTO:
+        case UX_MODE_BYPASS:       return UX_DECIDE_APPROVE;
+        case UX_MODE_DONT_ASK:     return UX_DECIDE_DECLINE;
+        default:                   return UX_DECIDE_ASK;
+    }
 }
 
 /* ---------- spinner & verbs ---------- */

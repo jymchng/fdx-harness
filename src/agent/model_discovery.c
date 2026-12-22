@@ -1,0 +1,405 @@
+/* fdx - model_discovery.c: GET <baseUrl>/models for the /model picker.
+ *
+ * Like provider_http.c, the host curl binary is spawned with an argv vector
+ * (never a shell) and the credential header is fed through stdin, so it never
+ * appears in the process table. The response is bounded, parsed defensively
+ * and cached per process; every failure leaves the caller with the static
+ * catalog. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "model_discovery.h"
+#include "provider_registry.h"
+#include "../auth.h"
+#include "../ipc/json.h"
+#include "../util.h"
+
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define MODELS_STATUS_MARKER "__FDX_MODELS_STATUS__:"
+#define MODELS_BODY_MAX      (1024 * 1024)   /* a model list is never this big */
+
+static int g_timeout_seconds = 5;
+
+void model_discovery_set_timeout(int seconds) {
+    if (seconds < 1) seconds = 1;
+    if (seconds > 60) seconds = 60;
+    g_timeout_seconds = seconds;
+}
+
+/* ---- process cache (base URL + key presence) ---- */
+
+typedef struct {
+    char *key;
+    char **items;
+    size_t n;
+} CacheEntry;
+
+static CacheEntry *g_cache;
+static size_t g_ncache;
+
+void model_discovery_reset_cache(void) {
+    for (size_t i = 0; i < g_ncache; i++) {
+        free(g_cache[i].key);
+        model_discovery_free(g_cache[i].items, g_cache[i].n);
+    }
+    free(g_cache);
+    g_cache = NULL;
+    g_ncache = 0;
+}
+
+static char **copy_list(char *const *v, size_t n) {
+    char **out = n ? xmalloc((n + 1) * sizeof *out) : NULL;
+    for (size_t i = 0; i < n; i++) out[i] = xstrdup(v[i]);
+    if (out) out[n] = NULL;
+    return out;
+}
+
+static CacheEntry *cache_find(const char *key) {
+    for (size_t i = 0; i < g_ncache; i++)
+        if (!strcmp(g_cache[i].key, key)) return &g_cache[i];
+    return NULL;
+}
+
+static void cache_store(const char *key, char *const *items, size_t n) {
+    CacheEntry *e = cache_find(key);
+    if (e) {
+        model_discovery_free(e->items, e->n);
+    } else {
+        g_cache = xrealloc(g_cache, (g_ncache + 1) * sizeof *g_cache);
+        e = &g_cache[g_ncache++];
+        e->key = xstrdup(key);
+    }
+    e->items = copy_list(items, n);
+    e->n = n;
+}
+
+/* ---- parsing ---- */
+
+static void push_id(char ***v, size_t *n, size_t *cap, const char *id) {
+    if (!id || !*id) return;
+    for (size_t i = 0; i < *n; i++)
+        if (!strcmp((*v)[i], id)) return;
+    if (*n == *cap) {
+        *cap = *cap ? *cap * 2 : 8;
+        *v = xrealloc(*v, *cap * sizeof **v);
+    }
+    (*v)[(*n)++] = xstrdup(id);
+}
+
+static int cmp_str(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+void model_discovery_free(char **models, size_t n) {
+    if (!models) return;
+    for (size_t i = 0; i < n; i++) free(models[i]);
+    free(models);
+}
+
+int model_discovery_parse(const char *body, char ***out, size_t *n) {
+    if (out) *out = NULL;
+    if (n) *n = 0;
+    if (!body) return -1;
+    JVal *root = j_parse(body, strlen(body));
+    if (!root) return -1;
+
+    JVal *arr = NULL;
+    if (root->t == J_ARR) {
+        arr = root;
+    } else if (root->t == J_OBJ) {
+        JVal *data = j_obj_get(root, "data");
+        if (data && data->t == J_ARR) {
+            arr = data;
+        } else {
+            JVal *models = j_obj_get(root, "models");
+            if (models && models->t == J_ARR) arr = models;
+        }
+    }
+    if (!arr) { j_free(root); return -1; }
+
+    char **v = NULL;
+    size_t cnt = 0, cap = 0;
+    for (size_t i = 0; i < j_arr_len(arr); i++) {
+        JVal *e = j_arr_get(arr, i);
+        if (!e || e->t != J_OBJ) continue;
+        push_id(&v, &cnt, &cap, j_as_str(j_obj_get(e, "id"), NULL));
+    }
+    j_free(root);
+    if (cnt) qsort(v, cnt, sizeof *v, cmp_str);
+    if (out) *out = v;
+    else model_discovery_free(v, cnt);
+    if (n) *n = cnt;
+    return 0;
+}
+
+/* ---- HTTP GET ---- */
+
+/* One GET request. Returns -1 when curl could not be started, otherwise 0
+ * with *curl_rc and *status filled and *body owning the response text. */
+static int http_get(const char *url, const char *key, int anthropic,
+                    int timeout_s, char **body, int *status, int *curl_rc) {
+    *body = NULL;
+    *status = 0;
+    *curl_rc = 0;
+
+    int op[2], ap[2];
+    if (pipe(op) != 0) return -1;
+    if (pipe(ap) != 0) { close(op[0]); close(op[1]); return -1; }
+
+    char auth[600];
+    snprintf(auth, sizeof auth, anthropic ? "x-api-key: %s\n"
+                                          : "authorization: Bearer %s\n",
+             key ? key : "");
+    ssize_t wrote = write(ap[1], auth, strlen(auth));
+    close(ap[1]);
+    if (wrote != (ssize_t)strlen(auth)) {
+        close(op[0]); close(op[1]); close(ap[0]);
+        return -1;
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(op[0]); close(op[1]); close(ap[0]);
+        return -1;
+    }
+    if (pid == 0) {
+        close(op[0]);
+        dup2(ap[0], 0);
+        close(ap[0]);
+        dup2(op[1], 1);
+        close(op[1]);
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) { dup2(devnull, 2); close(devnull); }
+        char timeout[16];
+        snprintf(timeout, sizeof timeout, "%d", timeout_s);
+        execlp("curl", "curl", "-sS", "--max-time", timeout, "-X", "GET", url,
+               "-H", "@-", "-H", "accept: application/json",
+               "-w", "\n" MODELS_STATUS_MARKER "%{http_code}\n", (char *)NULL);
+        _exit(127);
+    }
+    close(op[1]);
+    close(ap[0]);
+
+    Sb b;
+    sb_init(&b);
+    char buf[4096];
+    ssize_t r;
+    size_t stored = 0;
+    while ((r = read(op[0], buf, sizeof buf)) > 0) {
+        if (stored < MODELS_BODY_MAX) {
+            size_t take = (size_t)r;
+            if (take > MODELS_BODY_MAX - stored) take = MODELS_BODY_MAX - stored;
+            sb_addn(&b, buf, take);
+            stored += take;
+        }
+    }
+    close(op[0]);
+
+    int st = 0;
+    waitpid(pid, &st, 0);
+    *curl_rc = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+
+    char *marker = NULL;
+    if (b.s)
+        for (char *p = b.s; (p = strstr(p, MODELS_STATUS_MARKER)) != NULL; p++)
+            marker = p;
+    if (marker) {
+        *status = atoi(marker + strlen(MODELS_STATUS_MARKER));
+        b.len = (size_t)(marker - b.s);
+        while (b.len && (b.s[b.len - 1] == '\n' || b.s[b.len - 1] == '\r'))
+            b.len--;
+        b.s[b.len] = 0;
+    }
+    *body = b.s;
+    return 0;
+}
+
+/* ---- provider settings ---- */
+
+static const ProviderModel *catalog_for(const Config *cfg) {
+    const ProviderModel *pm = provider_catalog_find(cfg->default_model);
+    if (pm) return pm;
+    size_t n = 0;
+    const ProviderModel *cat = provider_catalog(&n);
+    for (size_t i = 0; i < n; i++)
+        if (!strcmp(cat[i].provider, cfg->provider)) return &cat[i];
+    return NULL;
+}
+
+/* cfg->provider_base_url wins, then the catalog entry's default. */
+static void resolve_base(const Config *cfg, const ProviderModel *pm,
+                         char *out, size_t n) {
+    out[0] = 0;
+    const char *base = cfg->provider_base_url[0] ? cfg->provider_base_url
+                       : pm && pm->base_url[0] ? pm->base_url : NULL;
+    if (!base) {
+        size_t cn = 0;
+        const ProviderModel *cat = provider_catalog(&cn);
+        for (size_t i = 0; i < cn && !base; i++)
+            if (!strcmp(cat[i].provider, cfg->provider) && cat[i].base_url[0])
+                base = cat[i].base_url;
+    }
+    if (base) snprintf(out, n, "%s", base);
+}
+
+static void seterr(char *err, size_t errn, const char *fmt, ...) {
+    if (!err || !errn) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(err, errn, fmt, ap);
+    va_end(ap);
+}
+
+int model_discovery_fetch(const Config *cfg, char ***out, size_t *n,
+                          char *err, size_t errn) {
+    if (out) *out = NULL;
+    if (n) *n = 0;
+    if (err && errn) err[0] = 0;
+    if (!cfg || !out || !n) { seterr(err, errn, "no configuration"); return -1; }
+
+    const ProviderModel *pm = catalog_for(cfg);
+    int anthropic = pm ? pm->dialect == PROV_DIALECT_ANTHROPIC
+                       : !strcmp(cfg->provider, "anthropic");
+    const char *provider_id = pm ? pm->provider : cfg->provider;
+    const char *key_env = pm && pm->key_env ? pm->key_env
+                          : anthropic ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY";
+
+    char base[512];
+    resolve_base(cfg, pm, base, sizeof base);
+    if (!base[0]) {
+        seterr(err, errn, "no base URL configured for %s", cfg->provider);
+        return -1;
+    }
+
+    char *key = auth_resolve_key(provider_id, key_env);
+    int has_key = key && *key;
+    char cache_key[600];
+    snprintf(cache_key, sizeof cache_key, "%s|%d", base, has_key ? 1 : 0);
+
+    CacheEntry *hit = cache_find(cache_key);
+    if (hit) {
+        *out = copy_list(hit->items, hit->n);
+        *n = hit->n;
+        free(key);
+        return 0;
+    }
+    if (!has_key) {
+        free(key);
+        seterr(err, errn, "no API key for %s", provider_id);
+        return -1;
+    }
+
+    char url[640];
+    size_t bl = strlen(base);
+    while (bl && base[bl - 1] == '/') bl--;
+    snprintf(url, sizeof url, "%.*s/models", (int)bl, base);
+
+    char *body = NULL;
+    int status = 0, curl_rc = 0;
+    int rc = http_get(url, key, anthropic, g_timeout_seconds, &body, &status, &curl_rc);
+    free(key);
+    if (rc != 0) {
+        seterr(err, errn, "could not run curl");
+        return -1;
+    }
+    if (curl_rc != 0) {
+        if (curl_rc == 28) seterr(err, errn, "request timed out");
+        else seterr(err, errn, "request failed (curl exit %d)", curl_rc);
+        free(body);
+        return -1;
+    }
+    if (status < 200 || status >= 300) {
+        seterr(err, errn, "HTTP %d from the model endpoint", status);
+        free(body);
+        return -1;
+    }
+
+    char **models = NULL;
+    size_t count = 0;
+    if (model_discovery_parse(body, &models, &count) != 0) {
+        free(body);
+        seterr(err, errn, "malformed /models response");
+        return -1;
+    }
+    free(body);
+    if (count == 0) {
+        model_discovery_free(models, count);
+        seterr(err, errn, "the provider returned no models");
+        return -1;
+    }
+
+    cache_store(cache_key, models, count);
+    *out = models;
+    *n = count;
+    return 0;
+}
+
+/* ---- picker rows ---- */
+
+void model_discovery_free_rows(char **items, char **descs, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        free(items ? items[i] : NULL);
+        free(descs ? descs[i] : NULL);
+    }
+    free(items);
+    free(descs);
+}
+
+size_t model_discovery_rows(const Config *cfg, char *const *live, size_t nlive,
+                            char ***items_out, char ***descs_out) {
+    size_t cn = 0;
+    const ProviderModel *cat = provider_catalog(&cn);
+    size_t cap = nlive + cn + 2;
+    char **items = xmalloc(cap * sizeof *items);
+    char **descs = xmalloc(cap * sizeof *descs);
+    size_t k = 0;
+
+    /* The configured model always comes first, catalog entry or not. */
+    items[k] = xstrdupf("%s/%s ✔", cfg->provider, cfg->default_model);
+    char base[512];
+    resolve_base(cfg, catalog_for(cfg), base, sizeof base);
+    descs[k] = base[0] ? xstrdupf("current · %s", base) : xstrdup("current");
+    k++;
+
+    for (size_t i = 0; i < nlive; i++) {
+        if (!live[i] || !live[i][0]) continue;
+        if (!strcmp(live[i], cfg->default_model)) continue;   /* current row */
+        char spec[128];
+        snprintf(spec, sizeof spec, "%s/%s", cfg->provider, live[i]);
+        int seen = 0;
+        for (size_t j = 0; j < k && !seen; j++)
+            seen = !strcmp(items[j], spec);
+        if (seen) continue;
+        items[k] = xstrdup(spec);
+        descs[k] = xstrdup("live · from the provider's /models endpoint");
+        k++;
+    }
+
+    for (size_t i = 0; i < cn; i++) {
+        const ProviderModel *p = &cat[i];
+        if (!strcmp(p->provider, cfg->provider) &&
+            !strcmp(p->model, cfg->default_model)) continue;   /* current row */
+        char spec[128];
+        snprintf(spec, sizeof spec, "%s/%s", p->provider, p->model);
+        int seen = 0;
+        for (size_t j = 0; j < k && !seen; j++)
+            seen = !strcmp(items[j], spec);
+        if (seen) continue;
+        int key_ok = !p->key_env || getenv(p->key_env);
+        items[k] = xstrdup(spec);
+        descs[k] = xstrdupf("%s · %s%s", p->label, p->desc,
+                            p->key_env && !key_ok ? " · no API key" : "");
+        k++;
+    }
+
+    *items_out = items;
+    *descs_out = descs;
+    return k;
+}

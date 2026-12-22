@@ -183,9 +183,10 @@ Shared observations:
   `h->msgs` array is handed to the request and taken back (`:351-357`). There
   is no copy, so a crash mid-request leaves markers in history and old
   markers move between messages every step.
-- No cache numbers reach the TUI. `/context` (`src/app.c:512-539`) is a
-  ~4-chars-per-token estimate of conversation text and knows nothing about
-  provider-reported tokens. The only output is the session log line.
+- Cache numbers reach the TUI through `/context`: the session keeps the last
+  request's `PromptCacheUsage` and answers `agent.context_stats`, so the
+  breakdown shows prompt / read / written tokens next to the window usage
+  (`src/app.c`, `src/agent/provider_http.c`). The session log line remains.
 - Tool results are recorded in Anthropic shape (`tool_result` blocks inside a
   `user` message, `:396-407`) for every dialect, including OpenAI-compatible
   ones. That is a protocol bug on its own and it also changes the prefix that
@@ -250,8 +251,10 @@ not to this source tree) implements P0 items 1-4 and the P2 tests:
   stripping, history immutability, per-dialect usage parsing, prefix-hash
   stability.
 
-The TUI display (P2 item 8) is still a follow-up: the cache numbers are only
-in the session log until the session status payload grows a field for them.
+The TUI display (P2 item 8) is done: `agent.context_stats` returns the last
+request's cache usage and `/context` renders it. The same payload carries the
+context-window accounting and the auto-compaction counters described in
+`src/agent/compact.h`.
 
 ## Doc URLs
 

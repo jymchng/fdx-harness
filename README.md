@@ -173,7 +173,7 @@ Reference artifacts live in `research/` (tmux captures at matching sizes, frame 
 
 ## Providers and settings
 
-`/model` (or `Alt+P`) lists the provider catalog. Model ids are suggestions - the endpoint accepts whatever id it serves - and each row shows whether its API key is present.
+`/model` (or `Alt+P`) lists the provider catalog. The configured `provider/model` is always the first row (marked `✔`, with its base URL), even when it is not in the catalog. Model ids are suggestions - the endpoint accepts whatever id it serves - and each row shows whether its API key is present. Opt-in live discovery (`discoverModels`) adds the provider's own `/models` list; see [docs/ux/model-discovery.md](docs/ux/model-discovery.md).
 
 | Provider | Catalog models | Dialect | Default base URL | API key |
 |---|---|---|---|---|
@@ -194,7 +194,7 @@ External providers run over HTTP through `src/agent/provider_http.c`: it spawns 
 
 **Prompt caching** follows the dialect. Anthropic uses explicit `cache_control: {type: ephemeral}` breakpoints (max 4) on the tools, the system prompt, the last stable turn and the current turn. OpenAI-compatible endpoints cache automatically on a byte-stable prefix, so fdx keeps the prompt prefix stable and relies on the server-side cache.
 
-**JSON settings** are merged in this order (low to high precedence): `~/.config/fdx/settings.json`, `<project>/.fdx/settings.json`, `<project>/.fdx/settings.local.json`, then the file named by `$FDX_SETTINGS`. Recognized keys are `model`, `provider`, `baseUrl` (or `base_url`) and `env`, whose entries are exported into the session like Claude Code's env block. Environment variables keep per-key precedence.
+**JSON settings** are merged in this order (low to high precedence): `~/.config/fdx/settings.json`, `<project>/.fdx/settings.json`, `<project>/.fdx/settings.local.json`, then the file named by `$FDX_SETTINGS`. Recognized keys are `model`, `provider`, `baseUrl` (or `base_url`), `discoverModels` (or `discover_models`, opt-in live `/models` discovery for the picker) and `env`, whose entries are exported into the session like Claude Code's env block. Environment variables keep per-key precedence.
 
 ```json
 {
@@ -298,8 +298,11 @@ auto_scroll = true
 default_model = "default"
 provider = "mock"           # anthropic | xai | opencode | openai | google | mock
 base_url = ""               # required for OpenCode; optional override otherwise
+discover_models = false     # ask <base_url>/models for the /model picker
 max_iterations = 50
 max_concurrent_agents = 4
+context_window = 200000     # model context window in tokens; 0 disables the limit
+autocompact = 90            # auto-compact at % of the window; false/off disables
 
 [ui]
 animation = true
@@ -435,7 +438,7 @@ Controller and View run in the TUI process; Model and Service live in the indepe
 
 ## Testing
 
-- `make test` - 41 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_permissions` (rule syntax, aliases, precedence), `test_conversation`, `test_storage`, `test_ux`, `test_input` (input modes: `!` shell mode routing), `test_skills`, `test_fileindex` (`@` picker index). Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_resume` (resume/continue saved conversations), `test_spawn` (session process spawning, CLI aliases, startup timeout), `test_sweep` (background session probes with a mute session), `test_headless` (print mode: text/json/stdin/errors), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_tools_exec` (command throughput, cap, timeout/cancel, background children), `test_hooks` (settings.json lifecycle hooks: matchers, JSON stdin, exit codes, timeouts, trust), `test_approvals`, `test_orchestrator`, `test_subagents` (spawn/wait, delegation depth, capability inheritance), `test_permissions_engine` (deny/ask/allow on real tool calls), `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`), `test_mcp`. Providers: `test_prompt_cache`, `test_provider_retry`, `test_agent_loop` (tool declarations, system prompt and paired tool history in both dialects), `test_auth` (credential store permissions/roundtrip, env > file precedence, masking, login exchange, no secret on any output path).
+- `make test` - 42 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_permissions` (rule syntax, aliases, precedence), `test_conversation`, `test_storage`, `test_ux`, `test_input` (input modes: `!` shell mode routing), `test_skills`, `test_fileindex` (`@` picker index). Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_resume` (resume/continue saved conversations), `test_rewind` (rewind checkpoint truncation, restore after restart, unknown checkpoint rejected), `test_spawn` (session process spawning, CLI aliases, startup timeout), `test_sweep` (background session probes with a mute session), `test_headless` (print mode: text/json/stdin/errors), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_tools_exec` (command throughput, cap, timeout/cancel, background children), `test_hooks` (settings.json lifecycle hooks: matchers, JSON stdin, exit codes, timeouts, trust), `test_approvals`, `test_orchestrator`, `test_subagents` (spawn/wait, delegation depth, capability inheritance), `test_permissions_engine` (deny/ask/allow on real tool calls), `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`), `test_mcp`. Providers: `test_prompt_cache`, `test_provider_retry`, `test_agent_loop` (tool declarations, system prompt and paired tool history in both dialects), `test_auth` (credential store permissions/roundtrip, env > file precedence, masking, login exchange, no secret on any output path), `test_model_discovery` (live `/models` discovery: settings key + alias + env, response shapes, dedupe/sort, fallback, timeout, picker rows against the mock API).
 - `make smoke` - `tests/pty_smoke.py` drives the real binary in a pseudo-terminal through a full multi-session flow (session creation, attach, tool runs, `@` references, approvals over IPC, hub of live sessions, second session, diff review, status, clean exit) and asserts on the reconstructed screen.
 - `make visual-check` - 32 screens (27 golden frames + 5 invariant runs) captured from the real binary in a PTY at 80×24, 60×20, 100×30 and 40×16; `make visual` regenerates the goldens.
 - `make milestone` / `make milestone3` - CLI end-to-end demos: two independent Phase 2 sessions; the Phase 3 engine mission (multi-agent workspaces, integration, permission gate, interrupt/resume, TUI-disconnect survival, adversarial review gate).

@@ -436,6 +436,43 @@ void tui_clear_history(TuiSession *t) {
     t->text_open = 0;
 }
 
+/* Context accounting from the attached session (/context). NULL when the
+ * session has no HTTP provider (mock) or is not attached. Owned JVal. */
+JVal *tui_context_stats(TuiSession *t) {
+    if (!t || !t->cl || !t->attached) return NULL;
+    int ok = 0;
+    JVal *resp = NULL;
+    if (ipc_client_request(t->cl, "agent.context_stats", j_obj(), 1500, &ok,
+                           &resp) != 0 || !ok) {
+        j_free(resp);
+        return NULL;
+    }
+    return resp;
+}
+
+/* Compact the attached session's provider history (/compact [focus]).
+ * Returns owned stats on success, or NULL with err filled. */
+JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    if (!t || !t->cl || !t->attached) {
+        if (err && errn) snprintf(err, errn, "no session attached");
+        return NULL;
+    }
+    JVal *pl = j_obj();
+    if (focus && *focus) j_obj_set(pl, "focus", j_str(focus));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "agent.compact", pl, 5000, &ok, &resp);
+    if (rc != 0 || !ok) {
+        if (err && errn)
+            snprintf(err, errn, "%s",
+                     j_as_str(j_obj_get(resp, "message"), "compact failed"));
+        j_free(resp);
+        return NULL;
+    }
+    return resp;
+}
+
 /* Ask the attached session to switch provider/model (must be idle). */
 int tui_set_model(TuiSession *t, const char *provider, const char *model,
                   const char *base_url) {

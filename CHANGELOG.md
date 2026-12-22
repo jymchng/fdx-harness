@@ -7,13 +7,28 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Tool suite parity with Claude Code (`docs/ux/tool-suite-parity.md`): a
+  `Glob` tool with `*`/`?`/`[...]`/`**` matching and newest-first results;
+  `Grep` gains regular expressions, `path`, `glob`, `-i`, `-n`, `output_mode`
+  and `head_limit`; `Edit` now requires a unique match and supports
+  `replace_all`; `Read` returns `cat -n` line numbers; `Bash` accepts a
+  `timeout`.
 - Working agent loop for external models: requests declare fdx's tools with
   JSON schemas and carry a system prompt, in both dialects. Tool calls and
   results are recorded as valid pairs, including parallel, failed, denied and
   cancelled calls.
-- Project memory: `~/.config/fdx/AGENTS.md` and `CLAUDE.md` (or `AGENTS.md`)
-  are sent with the system prompt, capped at 32 KB each and never read from
-  outside the project or the user's config directory.
+- Project memory with Claude Code's precedence: user memory
+  (`~/.config/fdx/AGENTS.md`/`CLAUDE.md`), project memory from every parent
+  directory down to the root (`CLAUDE.md` or `AGENTS.md`, nearest last), and
+  local memory (`CLAUDE.local.md`/`AGENTS.local.md`). Files may import others
+  with `@path` lines (depth 5, cycle-safe); each file is capped at 32 KB and
+  never read from outside the project (or `$HOME` for user memory).
+- Context management: provider history auto-compacts at a configurable share
+  of the context window (`[agent] context_window`, `autocompact`), first
+  shortening old tool results and then replacing the oldest turns with a
+  bounded summary. `/compact [focus]` does it on demand; `/context` shows the
+  live breakdown (system prompt, memory, tools, history, prompt cache, window)
+  and `/memory` lists the loaded memory files.
 - The Messages mock rejects unpaired tool history, gains `--strict` (tools and
   system prompt required) and `MOCK_STEPS` for scripted agent loops; covered by
   `tests/test_agent_loop`.

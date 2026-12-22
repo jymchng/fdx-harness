@@ -3,7 +3,7 @@
 [HH:MM] > read @README.md
   ❯ /help                            command · Show help and available commands
     /clear                           command · Clear conversation and start fr…
-    /compact [focus]                 command · Clear history and keep a summar…
+    /compact [focus]                 command · Compact the model history and k…
     /context                         command · Show context usage breakdown
     /model [name]                    command · Show or switch the AI model
     /config [key=val]                command · Show or change settings
@@ -15,7 +15,7 @@
     /files                           command · List project files
     /diff                            command · Review working-tree changes
     /undo                            command · Undo the last file change
-    /memory                          command · Show session notes (# entries)
+    /memory                          command · Show memory files and session n…
     /rename <name>                   command · Rename this session
     ↓ 7 more
 ────────────────────────────────────────────────────────────────────────────────

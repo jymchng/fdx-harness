@@ -38,8 +38,13 @@ typedef struct Config {
     char default_model[64];
     char provider[24];
     char provider_base_url[256];
+    int  discover_models;             /* GET <baseUrl>/models for the /model picker */
     int  max_iterations;
     int  max_concurrent_agents;
+
+    /* context management: provider history auto-compaction */
+    long context_window;              /* [agent] context_window, tokens; 0 = off */
+    int  autocompact_pct;             /* [agent] autocompact, percent; 0 = off */
 
     int  animation;
     int  show_activity;
@@ -71,6 +76,9 @@ typedef struct Config {
     char perm_mode[24];                /* [permissions] mode:
                                           autonomous|allowlist|always_ask|tiers */
     int  perm_network;                 /* [permissions] network */
+    char perm_default_mode[24];        /* permissions.defaultMode / --permission-mode:
+                                          manual|acceptEdits|plan|auto|dontAsk|bypassPermissions */
+    int  perm_disable_bypass;          /* permissions.disableBypassPermissionsMode */
     PermRuleSet perm_allow;            /* permissions.allow rules */
     PermRuleSet perm_deny;             /* permissions.deny rules */
     PermRuleSet perm_ask;              /* permissions.ask rules */
@@ -95,7 +103,8 @@ int  config_load(Config *c, const char *explicit_path);
 /* Claude-Code-style JSON settings, applied on top of the TOML config.
  * Precedence (low to high): ~/.config/fdx/settings.json,
  * <project>/.fdx/settings.json, <project>/.fdx/settings.local.json,
- * $FDX_SETTINGS. Recognized keys: "model", "provider", "baseUrl", an
+ * $FDX_SETTINGS. Recognized keys: "model", "provider", "baseUrl",
+ * "discoverModels" (or "discover_models"), an
  * "env" object (exported; FDX_* values also update the config), "hooks"
  * (lifecycle hook matcher groups, see engine/hooks.h) and
  * "trustProjectHooks" (allow project/local hooks to run). Environment

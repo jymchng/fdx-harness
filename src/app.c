@@ -22,6 +22,8 @@
 #include "util.h"
 #include "conversation.h"
 #include "agent/provider_registry.h"
+#include "agent/model_discovery.h"
+#include "agent/sysprompt.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -73,6 +75,7 @@ void app_sync_sessions(App *ap) {
         if (!r->responds) continue;
         if (app_session_by_id(ap, r->id)) continue;
         TuiSession *t = tui_new(r->id, r->project, r->task, r->pid);
+        if (ap->hist_path) ed_history_load(&t->ed, ap->hist_path);
         snprintf(t->state, sizeof t->state, "%.23s", r->state);
         if (ap->nsess == ap->sesscap) {
             ap->sesscap = ap->sesscap ? ap->sesscap * 2 : 8;
@@ -396,22 +399,24 @@ static void popup_files_refreshed(App *ap) {
 }
 
 void app_build_model_popup(App *ap) {
-    size_t n = 0;
-    const ProviderModel *cat = provider_catalog(&n);
-    char **items = xmalloc((n ? n : 1) * sizeof *items);
-    char **descs = xmalloc((n ? n : 1) * sizeof *descs);
-    size_t k = 0;
-    for (size_t i = 0; i < n; i++) {
-        const ProviderModel *p = &cat[i];
-        int active = !strcmp(p->model, ap->cfg.default_model) &&
-                     !strcmp(p->provider, ap->cfg.provider);
-        int key_ok = !p->key_env || getenv(p->key_env);
-        items[k] = xstrdupf("%s/%s%s", p->provider, p->model, active ? " ✔" : "");
-        descs[k] = xstrdupf("%s · %s%s", p->label, p->desc,
-                           p->key_env && !key_ok ? " · no API key" : "");
-        k++;
+    /* Live discovery is opt-in. The TUI has no async popup loading, so the
+     * short-timeout request runs before the picker is rendered; anything that
+     * goes wrong is reported and the static catalog is shown instead. */
+    char **live = NULL;
+    size_t nlive = 0;
+    if (ap->cfg.discover_models) {
+        char err[160];
+        if (model_discovery_fetch(&ap->cfg, &live, &nlive, err, sizeof err) != 0) {
+            if (ap->cur)
+                sys_msg_error(ap, xstrdupf(
+                    "/model discovery: %s; showing the catalog.", err));
+            nlive = 0;
+        }
     }
-    popup_set_owned(ap, POPUP_MODEL, items, descs, k);
+    char **items = NULL, **descs = NULL;
+    size_t n = model_discovery_rows(&ap->cfg, live, nlive, &items, &descs);
+    model_discovery_free(live, nlive);
+    popup_set_owned(ap, POPUP_MODEL, items, descs, n);
 }
 
 void app_build_theme_popup(App *ap) {
@@ -450,7 +455,10 @@ void app_popup_filter(App *ap) {
         }
     } else {
         for (size_t i = 0; i < p->nall; i++) {
-            if (token[0] && !strcasestr(p->all_items[i], token)) continue;
+            if (token[0] && !strcasestr(p->all_items[i], token) &&
+                !(p->kind == POPUP_COMMANDS && p->all_descs[i] &&
+                  strcasestr(p->all_descs[i], token)))
+                continue;
             p->items[p->n] = p->all_items[i];
             p->descs[p->n++] = p->all_descs[i];
         }
@@ -477,6 +485,13 @@ static void popup_after_edit(App *ap) {
     app_popup_filter(ap);
     if (ap->popup.n) return;
     char *token = popup_token(ap);
+    /* the command menu stays open with a "No commands match" row so the
+     * typed text is never silently swallowed (Claude Code behavior); once
+     * arguments follow the command word the menu closes */
+    if (ap->popup.kind == POPUP_COMMANDS && !strchr(token, ' ')) {
+        free(token);
+        return;
+    }
     if (ap->popup.kind != POPUP_FILES || strchr(token, ' ')) app_popup_close(ap);
     free(token);
 }
@@ -496,7 +511,10 @@ void app_popup_accept(App *ap) {
         snprintf(spec, sizeof spec, "%s", ap->popup.items[ap->popup.sel]);
         char *mark = strstr(spec, " ✔");
         if (mark) *mark = 0;
-        const ProviderModel *pm = provider_catalog_find(spec);
+        /* Live entries keep the configured base URL; catalog entries carry
+         * their own default endpoint. */
+        int is_live = !strncmp(ap->popup.descs[ap->popup.sel], "live", 4);
+        const ProviderModel *pm = is_live ? NULL : provider_catalog_find(spec);
         if (pm) {
             snprintf(ap->cfg.provider, sizeof ap->cfg.provider, "%s", pm->provider);
             snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%s", pm->model);
@@ -510,6 +528,29 @@ void app_popup_accept(App *ap) {
             sys_msg(ap, xstrdupf("Model set to %s/%s · %s", pm->provider, pm->model,
                                  live == 0 ? "session updated"
                                            : "applies to new sessions (session busy or detached)"));
+        } else {
+            const char *slash = strchr(spec, '/');
+            char prov[24] = "", model[64] = "";
+            if (slash) {
+                size_t pl = (size_t)(slash - spec);
+                if (pl >= sizeof prov) pl = sizeof prov - 1;
+                memcpy(prov, spec, pl); prov[pl] = 0;
+                snprintf(model, sizeof model, "%.63s", slash + 1);
+            } else {
+                snprintf(prov, sizeof prov, "%s", ap->cfg.provider);
+                snprintf(model, sizeof model, "%.63s", spec);
+            }
+            if (prov[0] && model[0]) {
+                snprintf(ap->cfg.provider, sizeof ap->cfg.provider, "%s", prov);
+                snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%s", model);
+                setenv("FDX_PROVIDER", prov, 1);
+                setenv("FDX_MODEL", model, 1);
+                int live = ap->cur ? tui_set_model(ap->cur, prov, model,
+                                                   ap->cfg.provider_base_url) : -1;
+                sys_msg(ap, xstrdupf("Model set to %s/%s · %s", prov, model,
+                                     live == 0 ? "session updated"
+                                               : "applies to new sessions (session busy or detached)"));
+            }
         }
         app_popup_close(ap);
         ap->dirty = 1;
@@ -715,12 +756,17 @@ static void cmd_help(App *ap) {
     for (size_t i = 0; i < total; i++) {
         const UxCmd *c = ux_command_at(i);
         if (!c || c->hidden) continue;
+        char abuf[96] = "";
+        int na = ux_command_aliases(c->name, abuf, sizeof abuf);
+        char desc[512];
+        if (na > 0) snprintf(desc, sizeof desc, "%s (also %s)", c->desc, abuf);
+        else        snprintf(desc, sizeof desc, "%s", c->desc);
         if (c->args[0]) {
             char label[128];
             snprintf(label, sizeof label, "%s %s", c->name, c->args);
-            sb_addf(&b, "  %-22s %s\n", label, c->desc);
+            sb_addf(&b, "  %-22s %s\n", label, desc);
         } else {
-            sb_addf(&b, "  %-22s %s\n", c->name, c->desc);
+            sb_addf(&b, "  %-22s %s\n", c->name, desc);
         }
     }
     sb_add(&b, "\nInput:  ! shell mode   @ file mention   # note   [paste chip]\n");
@@ -755,27 +801,76 @@ static void cmd_doctor(App *ap) {
 static void cmd_context(App *ap) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
-    /* rough token estimate: ~4 chars per token, grouped by message class */
-    size_t user = 0, agent = 0, tool = 0, sys = 0;
-    for (size_t i = 0; i < t->conv.n; i++) {
-        Msg *m = t->conv.msgs[i];
-        size_t l = m->text ? strlen(m->text) : 0;
-        if (m->type == MSG_ACTIVITY) l += m->act.summary ? strlen(m->act.summary) : 0;
-        switch (m->type) {
-            case MSG_USER: case MSG_PASTED: user += l; break;
-            case MSG_AGENT: agent += l; break;
-            case MSG_ACTIVITY: tool += l; break;
-            default: sys += l; break;
-        }
-    }
-    size_t total = user + agent + tool + sys;
     Sb b; sb_init(&b);
-    sb_addf(&b, "Context (estimate, ~4 chars/token):\n");
-    sb_addf(&b, "  user     %6zu tok\n", user / 4);
-    sb_addf(&b, "  assistant%6zu tok\n", agent / 4);
-    sb_addf(&b, "  tool use %6zu tok\n", tool / 4);
-    sb_addf(&b, "  system   %6zu tok\n", sys / 4);
-    sb_addf(&b, "  total    %6zu tok across %zu messages\n", total / 4, t->conv.n);
+    JVal *st = tui_context_stats(t);
+    if (st) {
+        /* the session's provider accounts for the request it actually sends:
+         * system prompt, memory files, tool declarations and full history */
+        long window = j_as_long(j_obj_get(st, "context_window"), 0);
+        long sys = j_as_long(j_obj_get(st, "system_tokens"), 0);
+        long mem = j_as_long(j_obj_get(st, "memory_tokens"), 0);
+        long tools = j_as_long(j_obj_get(st, "tools_tokens"), 0);
+        long msgs = j_as_long(j_obj_get(st, "message_tokens"), 0);
+        long hist = j_as_long(j_obj_get(st, "history_messages"), 0);
+        long total = j_as_long(j_obj_get(st, "total_tokens"), sys + tools + msgs);
+        long pct = j_as_long(j_obj_get(st, "autocompact_pct"), 0);
+        long threshold = j_as_long(j_obj_get(st, "autocompact_threshold"), 0);
+        sb_addf(&b, "Context  %s · %s\n",
+                j_as_str(j_obj_get(st, "provider"), "?"),
+                j_as_str(j_obj_get(st, "model"), "?"));
+        sb_addf(&b, "  system prompt   %8ld tok\n", sys);
+        sb_addf(&b, "    memory files  %8ld tok\n", mem);
+        sb_addf(&b, "  tools           %8ld tok\n", tools);
+        sb_addf(&b, "  messages        %8ld tok  (%ld in history)\n", msgs, hist);
+        sb_add(&b, "  -----------------------------\n");
+        if (window > 0) {
+            sb_addf(&b, "  used            %8ld tok of %ld (%ld%%)\n",
+                    total, window, total * 100 / window);
+            sb_addf(&b, "  free            %8ld tok\n",
+                    window > total ? window - total : 0);
+            if (pct > 0)
+                sb_addf(&b, "  autocompact at  %8ld tok (%ld%%)\n", threshold, pct);
+            else
+                sb_add(&b, "  autocompact     off\n");
+        } else {
+            sb_addf(&b, "  used            %8ld tok (no window limit configured)\n",
+                    total);
+        }
+        long cp = j_as_long(j_obj_get(st, "cache_prompt_tokens"), 0);
+        long cr = j_as_long(j_obj_get(st, "cache_read_tokens"), 0);
+        long cw = j_as_long(j_obj_get(st, "cache_write_tokens"), 0);
+        if (cp || cr || cw)
+            sb_addf(&b, "  prompt cache    last request: %ld prompt, %ld read, "
+                    "%ld written\n", cp, cr, cw);
+        long comp = j_as_long(j_obj_get(st, "compactions"), 0);
+        if (comp)
+            sb_addf(&b, "  compactions     %ld (last: %ld messages, %ld tool "
+                    "results)\n", comp,
+                    j_as_long(j_obj_get(st, "last_dropped"), 0),
+                    j_as_long(j_obj_get(st, "last_shortened"), 0));
+        j_free(st);
+    } else {
+        /* fallback: the TUI mirror only (mock provider or detached session) */
+        size_t user = 0, agent = 0, tool = 0, sys = 0;
+        for (size_t i = 0; i < t->conv.n; i++) {
+            Msg *m = t->conv.msgs[i];
+            size_t l = m->text ? strlen(m->text) : 0;
+            if (m->type == MSG_ACTIVITY) l += m->act.summary ? strlen(m->act.summary) : 0;
+            switch (m->type) {
+                case MSG_USER: case MSG_PASTED: user += l; break;
+                case MSG_AGENT: agent += l; break;
+                case MSG_ACTIVITY: tool += l; break;
+                default: sys += l; break;
+            }
+        }
+        size_t total = user + agent + tool + sys;
+        sb_addf(&b, "Context (TUI mirror estimate, ~4 chars/token):\n");
+        sb_addf(&b, "  user     %6zu tok\n", user / 4);
+        sb_addf(&b, "  assistant%6zu tok\n", agent / 4);
+        sb_addf(&b, "  tool use %6zu tok\n", tool / 4);
+        sb_addf(&b, "  system   %6zu tok\n", sys / 4);
+        sb_addf(&b, "  total    %6zu tok across %zu messages\n", total / 4, t->conv.n);
+    }
     sb_add(&b, "  /compact frees space; /clear starts fresh.");
     sys_msg(ap, b.s);
     sb_free(&b);
@@ -849,6 +944,34 @@ static void persist_approval_rule(App *ap, TuiSession *t) {
 
 static void cmd_permissions(App *ap, const char *arg) {
     if (arg && *arg) {
+        /* /permissions mode [name]: show or switch the permission mode */
+        if (!strncmp(arg, "mode", 4) && (!arg[4] || arg[4] == ' ' || arg[4] == '\t')) {
+            const char *p = arg + 4;
+            while (*p == ' ' || *p == '\t') p++;
+            char name[32] = "";
+            size_t n = 0;
+            while (*p && *p != ' ' && *p != '\t' && n + 1 < sizeof name) name[n++] = *p++;
+            name[n] = 0;
+            if (!name[0]) {
+                sys_msg(ap, xstrdupf("Permission mode: %s (Shift+Tab cycles the common modes).\n"
+                                     "Set: /permissions mode manual|acceptEdits|plan|auto|dontAsk|bypassPermissions",
+                                     ux_mode_label(ap->mode)));
+                return;
+            }
+            int m = ux_mode_from_name(name);
+            if (m < 0) {
+                sys_msg_error(ap, xstrdupf("Unknown permission mode '%s' (manual, acceptEdits, plan, auto, dontAsk, bypassPermissions).", name));
+                return;
+            }
+            if ((UxMode)m == UX_MODE_BYPASS && ap->cfg.perm_disable_bypass) {
+                sys_msg_error(ap, "Bypass permissions is disabled by settings (permissions.disableBypassPermissionsMode).");
+                return;
+            }
+            ap->mode = (UxMode)m;
+            ap->dirty = 1;
+            sys_msg(ap, xstrdupf("Permission mode set to %s.", ux_mode_label(ap->mode)));
+            return;
+        }
         /* /permissions allow|deny|ask [user|project|local] <rule> */
         char list[16] = "", tok[FDX_PERM_RULE_MAX] = "";
         const char *p = arg;
@@ -932,19 +1055,34 @@ static void cmd_hooks(App *ap) {
 static void cmd_memory(App *ap) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
+    Sb b; sb_init(&b);
+    /* project/user memory files, same walk the model's system prompt uses */
+    char *files = sysprompt_memory_list(ap->root);
+    if (files && *files) {
+        sb_add(&b, "Memory files (loaded in order):\n");
+        char *save = NULL;
+        for (char *ln = strtok_r(files, "\n", &save); ln;
+             ln = strtok_r(NULL, "\n", &save))
+            sb_addf(&b, "  %s\n", ln);
+    } else {
+        sb_add(&b, "No memory files (AGENTS.md / CLAUDE.md in the project, "
+               "or ~/.config/fdx/AGENTS.md).\n");
+    }
+    free(files);
     char path[1024];
     snprintf(path, sizeof path, "%s/.local/state/fdx/notes-%s.md",
              fs_home_dir(), t->id);
     char *data = NULL; size_t len = 0;
     if (fs_read_file(path, &data, &len) == 0 && data && len) {
-        Sb b; sb_init(&b);
-        sb_addf(&b, "Session notes (%s):\n%s", path_tilde(path), data);
-        sys_msg(ap, b.s);
-        sb_free(&b);
+        char *shown = path_tilde(path);
+        sb_addf(&b, "\nSession notes (%s):\n%s", shown, data);
+        free(shown);
     } else {
-        sys_msg(ap, "No notes yet. Start a line with # to save one.");
+        sb_add(&b, "\nSession notes: none yet. Start a line with # to save one.");
     }
     free(data);
+    sys_msg(ap, b.s);
+    sb_free(&b);
 }
 
 static void app_run_skill(App *ap, const Skill *sk, const char *arg) {
@@ -985,6 +1123,9 @@ void app_do_command(App *ap, const char *line) {
     } else {
         snprintf(cmd, sizeof cmd, "%s", line);
     }
+    /* aliases dispatch as their target (/reset -> /clear, /quit -> /exit …) */
+    const char *canon = ux_command_alias(cmd);
+    if (canon) snprintf(cmd, sizeof cmd, "%s", canon);
 
     if (!strcmp(cmd, "/help")) cmd_help(ap);
     else if (!strcmp(cmd, "/clear")) {
@@ -992,7 +1133,21 @@ void app_do_command(App *ap, const char *line) {
     } else if (!strcmp(cmd, "/compact")) {
         if (ap->cur) {
             Sb s; sb_init(&s);
-            sb_add(&s, "Compacted. Earlier turns dropped; summary of the task kept.");
+            char err[256] = "";
+            JVal *st = tui_compact(ap->cur, arg, err, sizeof err);
+            if (st) {
+                sb_addf(&s, "Compacted: %ld -> %ld tokens",
+                        j_as_long(j_obj_get(st, "before_tokens"), 0),
+                        j_as_long(j_obj_get(st, "after_tokens"), 0));
+                long dropped = j_as_long(j_obj_get(st, "dropped_messages"), 0);
+                long shortened = j_as_long(j_obj_get(st, "shortened_tool_results"), 0);
+                if (dropped) sb_addf(&s, " (%ld messages summarized)", dropped);
+                if (shortened) sb_addf(&s, ", %ld tool results shortened", shortened);
+                sb_addch(&s, '.');
+                j_free(st);
+            } else {
+                sb_addf(&s, "Compacted the transcript locally (%s).", err);
+            }
             if (ap->cur->task[0]) sb_addf(&s, "\nTask: %.200s", ap->cur->task);
             conv_compact(&ap->cur->conv, 4);
             conv_add_system(&ap->cur->conv, s.s);
@@ -1191,6 +1346,30 @@ static void submit_input(App *ap) {
         p += strlen("[Pasted text #");
     }
 
+    /* Persistent per-project history. Paste chips are expanded first so a
+     * prompt recalled in a later run keeps the pasted content (attachments
+     * are session-scoped). */
+    if (ap->hist_path) {
+        Sb hb; sb_init(&hb);
+        for (const char *q = text; *q; ) {
+            if (strncmp(q, "[Pasted text #", strlen("[Pasted text #")) == 0) {
+                int num = atoi(q + strlen("[Pasted text #"));
+                Attachment *at = NULL;
+                for (size_t i = 0; i < ap->natt; i++)
+                    if (atoi(ap->atts[i]->id) == num) { at = ap->atts[i]; break; }
+                if (at) {
+                    sb_add(&hb, at->content);
+                    const char *close = strchr(q, ']');
+                    q = close ? close + 1 : q + strlen("[Pasted text #");
+                    continue;
+                }
+            }
+            sb_addch(&hb, *q++);
+        }
+        ed_history_append(ap->hist_path, hb.s);
+        sb_free(&hb);
+    }
+
     switch (ed_send_kind(text)) {
     case ED_SEND_COMMAND:
         app_do_command(ap, text);
@@ -1226,46 +1405,12 @@ static void submit_input(App *ap) {
 }
 
 /* ---- multi-row aware Up/Down (CC semantics: cursor rows first, then history) */
-static int cursor_logical_line(Editor *e) {
-    int line = 0;
-    for (size_t i = 0; i < e->cur && i < e->buf.len; i++)
-        if (e->buf.s[i] == '\n') line++;
-    return line;
-}
-static int total_logical_lines(Editor *e) {
-    int lines = 0;
-    for (size_t i = 0; i < e->buf.len; i++)
-        if (e->buf.s[i] == '\n') lines++;
-    return lines;
-}
-
 static void key_up(Editor *e) {
-    int l = cursor_logical_line(e);
-    if (l > 0) {
-        /* move to the same logical line above (simplified column keep) */
-        size_t line_start = 0, prev_start = 0;
-        int cur = 0;
-        for (size_t i = 0; i <= e->buf.len; i++) {
-            if (i == e->cur) { line_start = i; break; }
-            if (e->buf.s[i] == '\n') { prev_start = line_start; line_start = i + 1; cur++; }
-            if (cur == l) { line_start = i; break; }
-        }
-        (void)prev_start;
-        e->cur = line_start;
-    } else {
-        ed_history_prev(e);
-    }
+    if (!ed_line_up(e)) ed_history_prev(e);
 }
 
 static void key_down(Editor *e) {
-    int l = cursor_logical_line(e);
-    if (l < total_logical_lines(e)) {
-        size_t i = e->cur;
-        while (i < e->buf.len && e->buf.s[i] != '\n') i++;
-        if (i < e->buf.len) e->cur = i + 1;
-    } else {
-        ed_history_next(e);
-    }
+    if (!ed_line_down(e)) ed_history_next(e);
 }
 
 /* ---- Ctrl+R inline reverse history search ---- */
@@ -1314,6 +1459,10 @@ static void dispatch_conversation(App *ap, Key *k) {
     int rows = ui_input_rows(ap);
     TuiSession *t = ap->cur;
 
+    /* the double-Esc arm only lives until the next key (the hint in the
+     * footer is shown while it is armed) */
+    if (k->code != K_ESC) ap->esc_arm = 0;
+
     /* empty prompt: arrow keys navigate instead of editing (Claude: ← for
      * agents; fdx also accepts →) */
     if (!ap->search_active && ap->popup.kind == POPUP_NONE && e->buf.len == 0 &&
@@ -1359,6 +1508,10 @@ static void dispatch_conversation(App *ap, Key *k) {
             case K_UP: if (ap->popup.sel > 0) ap->popup.sel--; return;
             case K_DOWN: if (ap->popup.sel < (int)ap->popup.n - 1) ap->popup.sel++; return;
             case K_ENTER:
+                if (ap->popup.kind == POPUP_COMMANDS && ap->popup.n == 0) {
+                    app_popup_close(ap);
+                    break;                      /* submit the text as typed */
+                }
                 if (ap->popup.kind == POPUP_FILES && popup_mention_done(ap)) {
                     app_popup_close(ap);
                     break;                      /* submit below */
@@ -1513,9 +1666,11 @@ static void dispatch_conversation(App *ap, Key *k) {
                 ap->esc_arm_ms = now_ms();
             }
             return;
-        case K_ENTER: submit_input(ap); return;
+        case K_ENTER: if (ed_backslash_newline(e)) return; submit_input(ap); return;
         case K_UP: key_up(e); return;
         case K_DOWN: key_down(e); return;
+        case CTRL_KEY('p'): key_up(e); return;
+        case CTRL_KEY('n'): key_down(e); return;
         case K_BSP:
             /* Backspace on the bare `!` prefix leaves shell mode */
             if (ed_shell_mode(e) && e->buf.len == 1 && e->cur > 0) {
@@ -2273,8 +2428,10 @@ static void dispatch(App *ap, Key *k) {
                 case K_BSP: ed_backspace(e); break;
                 case CTRL_KEY('u'): ed_clear(e); break;
                 case K_ENTER: {
+                    if (ed_backslash_newline(e)) break;
                     char *task = ed_submit(e);
                     if (!task) break;
+                    if (ap->hist_path) ed_history_append(ap->hist_path, task);
                     start_session_create(ap, task);
                     free(task);
                     ap->state = ST_AGENTS_HUB;
@@ -2376,28 +2533,31 @@ int app_run(App *ap) {
             ap->dirty = 1;
         }
 
-        /* permission-mode auto responses (CC accept-edits / bypass parity;
-         * destructive operations always prompt — fdx security boundary) */
+        /* permission-mode auto responses (CC parity; destructive operations
+         * always prompt in every mode except an explicit dontAsk decline --
+         * fdx security boundary) */
         TuiSession *pending = app_pending_approval_session(ap);
         if (pending && !ap->shell_busy) {
-            int auto_yes = 0;
-            if (ap->mode == UX_MODE_BYPASS && !pending->appr_destructive) auto_yes = 1;
-            if (ap->mode == UX_MODE_ACCEPT_EDITS && !pending->appr_destructive &&
-                (strcasestr(pending->appr_title, "file") ||
-                 strcasestr(pending->appr_title, "edit") ||
-                 strcasestr(pending->appr_title, "write")))
-                auto_yes = 1;
-            /* a deny rule wins over any auto-accept mode; ask always prompts */
-            if (auto_yes) {
-                PermDecision pd = perm_evaluate(&ap->cfg,
-                                                approval_tool_name(pending->appr_title),
-                                                pending->appr_target);
-                if (pd == PERM_DENY || pd == PERM_ASK) auto_yes = 0;
-            }
-            if (auto_yes) {
+            const char *tool = approval_tool_name(pending->appr_title);
+            int is_edit = !strcmp(tool, "edit") || !strcmp(tool, "create") ||
+                          !strcmp(tool, "delete") ||
+                          (!strcmp(tool, "run") && perm_is_fs_edit_command(pending->appr_target));
+            PermDecision pd = perm_evaluate(&ap->cfg, tool, pending->appr_target);
+            int decision;
+            if (pd == PERM_DENY) decision = UX_DECIDE_DECLINE;
+            else if (pd == PERM_ASK) decision = UX_DECIDE_ASK;   /* ask always prompts */
+            else if (pd == PERM_ALLOW) decision = UX_DECIDE_APPROVE;
+            else decision = ux_mode_decide(ap->mode, is_edit, pending->appr_destructive);
+            if (decision == UX_DECIDE_APPROVE) {
                 tui_approve(pending, 0);
                 if (ap->cur == pending)
                     sys_msg(ap, xstrdupf("Auto-approved by %s mode.", ux_mode_label(ap->mode)));
+            } else if (decision == UX_DECIDE_DECLINE) {
+                tui_reject_ex(pending, ap->mode == UX_MODE_DONT_ASK
+                                        ? "declined by don't ask mode"
+                                        : "declined by a deny rule");
+                if (ap->cur == pending)
+                    sys_msg(ap, xstrdupf("Auto-declined by %s mode.", ux_mode_label(ap->mode)));
             }
         }
 

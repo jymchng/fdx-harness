@@ -23,10 +23,11 @@ int main(void) {
     snprintf(proj, sizeof proj, "/tmp/fdx-test-toolreg");
     char cmd[600];
     snprintf(cmd, sizeof cmd,
-        "rm -rf %s && mkdir -p %s/src && printf 'int helper_x(int a){return a+1;}\\n' > %s/src/util.c && "
+        "rm -rf %s && mkdir -p %s/src %s/docs && printf 'int helper_x(int a){return a+1;}\\n' > %s/src/util.c && "
         "printf '#include <stdio.h>\\nint main(void){return helper_x(1);}\\n' > %s/src/main.c && "
+        "printf '# Guide\\nhelper usage here\\n' > %s/docs/guide.md && "
         "printf 'all:\\n\\t@echo built\\ntest: all\\n\\t@echo tests ok\\n' > %s/Makefile",
-        proj, proj, proj, proj, proj);
+        proj, proj, proj, proj, proj, proj, proj);
     system(cmd);
 
     /* ---------- tool invocation log (PRD 5.1) ---------- */
@@ -114,6 +115,83 @@ int main(void) {
     /* a failing op writes nothing */
     r = tool_patch_file(proj, "src/moved.c", "[{\"find\":\"not-present-text\",\"replace\":\"x\"}]");
     CHECK(!r.ok);
+    tr_free(&r);
+
+    /* ---------- Claude Code parity: Glob ---------- */
+    r = tool_glob(proj, "**/*.c", NULL);
+    CHECK(r.ok && strstr(r.out, "src/main.c") && strstr(r.out, "src/util.c"));
+    tr_free(&r);
+    r = tool_glob(proj, "*.c", NULL);       /* bare pattern: file name at any depth */
+    CHECK(r.ok && strstr(r.out, "src/main.c"));
+    tr_free(&r);
+    r = tool_glob(proj, "*.c", "src");      /* base directory */
+    CHECK(r.ok && strstr(r.out, "src/main.c") && !strstr(r.out, "docs/"));
+    tr_free(&r);
+    r = tool_glob(proj, "[mu]*.c", "src");  /* character class */
+    CHECK(r.ok && strstr(r.out, "src/main.c") && strstr(r.out, "src/util.c"));
+    tr_free(&r);
+    r = tool_glob(proj, "*.nomatch", NULL);
+    CHECK(r.ok && strstr(r.out, "no files found"));
+    tr_free(&r);
+    r = tool_glob(proj, "*.c", "../");
+    CHECK(!r.ok);
+    tr_free(&r);
+    r = tool_glob(proj, "", NULL);
+    CHECK(!r.ok);
+    tr_free(&r);
+
+    /* ---------- Claude Code parity: Grep ---------- */
+    int nm = 0;
+    r = tool_grep(proj, "helper_x", NULL, &nm);
+    CHECK(r.ok && nm == 3 && strstr(r.out, "src/util.c:1:") && strstr(r.out, "src/main.c:2:"));
+    tr_free(&r);
+    r = tool_grep(proj, "HELPER_X", NULL, &nm);   /* case-sensitive by default */
+    CHECK(r.ok && nm == 0 && strstr(r.out, "no matches"));
+    tr_free(&r);
+    GrepOpts go = { .case_insensitive = 1 };
+    r = tool_grep(proj, "HELPER_X", &go, &nm);
+    CHECK(r.ok && nm == 3);
+    tr_free(&r);
+    memset(&go, 0, sizeof go);
+    go.glob = "*.md"; go.mode = 1;                  /* files_with_matches */
+    r = tool_grep(proj, "helper", &go, &nm);
+    CHECK(r.ok && nm == 1 && strstr(r.out, "docs/guide.md"));
+    tr_free(&r);
+    memset(&go, 0, sizeof go);
+    go.mode = 2;                                    /* count */
+    r = tool_grep(proj, "helper_x", &go, &nm);
+    CHECK(r.ok && nm == 3 && strstr(r.out, "src/main.c:1"));
+    tr_free(&r);
+    memset(&go, 0, sizeof go);
+    go.path = "src"; go.head_limit = 1; go.line_numbers = -1;
+    r = tool_grep(proj, "helper_x", &go, &nm);
+    CHECK(r.ok && nm == 1 && strstr(r.out, "src/main.c:2:") && !strstr(r.out, "src/util.c"));
+    tr_free(&r);
+    r = tool_grep(proj, "(", NULL, &nm);
+    CHECK(!r.ok && strstr(r.err, "invalid regular expression"));
+    tr_free(&r);
+    r = tool_grep(proj, "helper_x", NULL, NULL);   /* line numbers by default */
+    CHECK(r.ok && strstr(r.out, ":1:int helper_x"));
+    tr_free(&r);
+
+    /* ---------- Claude Code parity: strict Edit ---------- */
+    r = tool_write_file(proj, "edit.txt", "a\nb\na\n");
+    CHECK(r.ok); tr_free(&r);
+    r = tool_edit_file_once(proj, "edit.txt", "a", "x");
+    CHECK(!r.ok && strstr(r.err, "2 matches"));
+    tr_free(&r);
+    r = tool_edit_file_all(proj, "edit.txt", "a", "x");
+    CHECK(r.ok); tr_free(&r);
+    char epath[300];
+    snprintf(epath, sizeof epath, "%s/edit.txt", proj);
+    data = NULL; len = 0;
+    CHECK(fs_read_file(epath, &data, &len) == 0);
+    CHECK(strstr(data, "x\nb\nx\n") != NULL);
+    free(data);
+    r = tool_edit_file_once(proj, "edit.txt", "b", "y");
+    CHECK(r.ok); tr_free(&r);
+    r = tool_edit_file_once(proj, "edit.txt", "zzz", "y");
+    CHECK(!r.ok && strstr(r.err, "not found"));
     tr_free(&r);
 
     /* ---------- build/test detection + runners (PRD 5.6) ---------- */

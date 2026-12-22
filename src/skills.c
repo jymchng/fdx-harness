@@ -269,7 +269,7 @@ static void skills_push(SkillSet *s, Skill sk) {
 }
 
 static void load_skill(SkillSet *s, const char *dir, const char *path,
-                       SkillSource src) {
+                       const char *fallback_name, SkillSource src) {
     char *data = NULL;
     size_t len = 0;
     if (fs_read_file(path, &data, &len) != 0 || !data) { free(data); return; }
@@ -319,8 +319,12 @@ static void load_skill(SkillSet *s, const char *dir, const char *path,
     while (blen && (b[blen - 1] == '\n' || b[blen - 1] == '\r' ||
                     b[blen - 1] == ' ' || b[blen - 1] == '\t')) blen--;
 
-    const char *base = path_base(dir);
-    char *name = fm.have_name && fm.name.s ? normalize_ws(fm.name.s) : NULL;
+    const char *base = fallback_name && *fallback_name ? fallback_name
+                                                      : path_base(dir);
+    /* command files are named by their file name: frontmatter name is
+     * ignored there (fallback_name set); SKILL.md keeps frontmatter name. */
+    char *name = fallback_name && *fallback_name ? xstrdup(fallback_name)
+                 : fm.have_name && fm.name.s ? normalize_ws(fm.name.s) : NULL;
     if (!valid_name(name)) {
         free(name);
         name = xstrdup(base);
@@ -368,9 +372,33 @@ static void discover_dir(SkillSet *s, const char *base, SkillSource src) {
         char *dir = path_join(base, ents[i]);
         dir[strlen(dir) - 1] = 0;                        /* drop trailing '/' */
         char *file = path_join(dir, "SKILL.md");
-        if (fs_exists(file)) load_skill(s, dir, file, src);
+        if (fs_exists(file)) load_skill(s, dir, file, NULL, src);
         free(file);
         free(dir);
+    }
+    fs_free_list(ents, n);
+}
+
+/* Legacy single-file commands: every markdown file in <base>. The file name
+ * is the command name (frontmatter `name:` is ignored, matching Claude
+ * Code); the body is a prompt template with $ARGUMENTS / $N substitution. */
+static void discover_commands_dir(SkillSet *s, const char *base, SkillSource src) {
+    if (!base || !*base || !fs_is_dir(base)) return;
+    size_t n = 0;
+    char **ents = fs_list_dir(base, &n);
+    for (size_t i = 0; i < n; i++) {
+        size_t l = strlen(ents[i]);
+        if (l <= 3 || strcmp(ents[i] + l - 3, ".md") != 0) continue;
+        char *path = path_join(base, ents[i]);
+        if (fs_exists(path) && !fs_is_dir(path)) {
+            char stem[SKILL_MAX_NAME + 1];
+            size_t k = l - 3;
+            if (k > SKILL_MAX_NAME) k = SKILL_MAX_NAME;
+            memcpy(stem, ents[i], k);
+            stem[k] = 0;
+            load_skill(s, base, path, stem, src);
+        }
+        free(path);
     }
     fs_free_list(ents, n);
 }
@@ -394,11 +422,17 @@ size_t skills_discover(SkillSet *s, const char *project_root) {
     char *userdir = path_join(home, ".config/fdx/skills");
     discover_dir(s, userdir, SKILL_SRC_USER);
     free(userdir);
+    char *usercmd = path_join(home, ".config/fdx/commands");
+    discover_commands_dir(s, usercmd, SKILL_SRC_USER);
+    free(usercmd);
     free(home);
     if (project_root && *project_root) {
         char *pdir = path_join(project_root, ".fdx/skills");
         discover_dir(s, pdir, SKILL_SRC_PROJECT);
         free(pdir);
+        char *pcmd = path_join(project_root, ".fdx/commands");
+        discover_commands_dir(s, pcmd, SKILL_SRC_PROJECT);
+        free(pcmd);
     }
     return s->n;
 }
@@ -410,6 +444,95 @@ const Skill *skills_find(const SkillSet *s, const char *name) {
     return NULL;
 }
 
+/* ---------- argument substitution ---------- */
+
+/* shell-style split: whitespace separates, single/double quotes group,
+ * backslash escapes the next character. Caller frees every token. */
+static char **split_args(const char *args, size_t *out_n) {
+    size_t n = 0, cap = 8;
+    char **v = xmalloc(cap * sizeof *v);
+    const char *p = args ? args : "";
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == '\n') p++;
+        if (!*p) break;
+        Sb t; sb_init(&t);
+        while (*p && *p != ' ' && *p != '\t' && *p != '\n') {
+            if (*p == '"' || *p == '\'') {
+                char q = *p++;
+                while (*p && *p != q) {
+                    if (q == '"' && *p == '\\' && p[1]) p++;
+                    sb_addch(&t, *p++);
+                }
+                if (*p == q) p++;
+            } else if (*p == '\\' && p[1]) {
+                p++;
+                sb_addch(&t, *p++);
+            } else {
+                sb_addch(&t, *p++);
+            }
+        }
+        if (n == cap) { cap *= 2; v = xrealloc(v, cap * sizeof *v); }
+        sb_add(&t, "");
+        v[n++] = t.s;
+    }
+    *out_n = n;
+    return v;
+}
+
+/* Claude Code argument interpolation for skills and command files:
+ *   $ARGUMENTS        the full argument string
+ *   $ARGUMENTS[N]     the N-th argument, 0-based (quotes group words)
+ *   $N                shorthand for $ARGUMENTS[N], one digit
+ *   \$                a literal dollar sign
+ * An indexed placeholder with no matching argument stays literal. When no
+ * placeholder receives the input, it is appended as "ARGUMENTS: <value>"
+ * so typed arguments are never silently dropped. */
+static char *render_arguments(const char *body, const char *args) {
+    size_t ntok = 0;
+    char **tok = split_args(args, &ntok);
+    Sb out; sb_init(&out);
+    int used = 0;
+    const char *p = body ? body : "";
+    while (*p) {
+        if (*p == '\\' && p[1] == '$') { sb_addch(&out, '$'); p += 2; continue; }
+        if (*p == '$') {
+            if (strncmp(p, "$ARGUMENTS[", 11) == 0) {
+                char *end = NULL;
+                long idx = strtol(p + 11, &end, 10);
+                if (end && end > p + 11 && *end == ']') {
+                    if (idx >= 0 && (size_t)idx < ntok) {
+                        sb_add(&out, tok[idx]);
+                        used = 1;
+                    } else {
+                        sb_addn(&out, p, (size_t)(end + 1 - p));
+                    }
+                    p = end + 1;
+                    continue;
+                }
+            }
+            if (strncmp(p, "$ARGUMENTS", 10) == 0) {
+                sb_add(&out, args ? args : "");
+                used = 1;
+                p += 10;
+                continue;
+            }
+            if (p[1] >= '0' && p[1] <= '9') {
+                long idx = p[1] - '0';
+                if ((size_t)idx < ntok) { sb_add(&out, tok[idx]); used = 1; }
+                else sb_addn(&out, p, 2);
+                p += 2;
+                continue;
+            }
+        }
+        sb_addch(&out, *p++);
+    }
+    if (args && *args && !used)
+        sb_addf(&out, "\n\nARGUMENTS: %s", args);
+    for (size_t i = 0; i < ntok; i++) free(tok[i]);
+    free(tok);
+    return out.s;
+}
+
 char *skills_render(const Skill *sk, const char *args) {
     Sb b; sb_init(&b);
     if (!sk) {
@@ -417,11 +540,12 @@ char *skills_render(const Skill *sk, const char *args) {
         return b.s;
     }
     sb_addf(&b, "Skill: %s\n\n", sk->name);
-    sb_add(&b, sk->body ? sk->body : "");
+    char *body = render_arguments(sk->body ? sk->body : "", args);
+    sb_add(&b, body);
+    free(body);
     if (sk->truncated)
         sb_addf(&b, "\n\n[skill truncated: showing %zu of %zu bytes]",
                 strlen(sk->body), sk->body_len);
-    if (args && *args) sb_addf(&b, "\n\nArguments: %s", args);
     sb_add(&b, "");
     return b.s;
 }
