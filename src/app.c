@@ -627,6 +627,7 @@ static void open_external_editor(App *ap, Editor *e) {
 
 /* ---- help overlay ---- */
 void app_show_help(App *ap) {
+    if (ap->state != ST_HELP) ap->help_return = ap->state;
     ap->state = ST_HELP;
     ap->dirty = 1;
 }
@@ -1920,7 +1921,7 @@ static void dispatch(App *ap, Key *k) {
             switch (k->code) {
                 case K_ESC: case CTRL_KEY('c'): case K_CHAR:
                     if (k->code == K_CHAR && k->cp != 'q' && k->cp != 'Q' && k->cp != '?') break;
-                    ap->state = ST_CONVERSATION;
+                    ap->state = ap->help_return;
                     ap->dirty = 1;
                     break;
                 default: break;
@@ -2123,7 +2124,10 @@ static void dispatch(App *ap, Key *k) {
         case ST_NEW_AGENT: {
             Editor *e = &ap->new_ed;
             switch (k->code) {
-                case K_CHAR: ed_insert_cp(e, k->cp); break;
+                case K_CHAR:
+                    if (k->cp == '?' && e->buf.len == 0) app_show_help(ap);
+                    else ed_insert_cp(e, k->cp);
+                    break;
                 case K_BSP: ed_backspace(e); break;
                 case CTRL_KEY('u'): ed_clear(e); break;
                 case K_ENTER: {

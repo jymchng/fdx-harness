@@ -323,6 +323,44 @@ static void test_activity_rendering(void) {
     conv_clear(&c);
 }
 
+static void test_prompt_geometry(void) {
+    /* empty buffer: the caret sits on the placeholder's first glyph */
+    UxPromptGeometry g = ux_prompt_geometry("", 80);
+    CHECK(g.text_x == 2);
+    CHECK(g.text_cols == 78);
+    CHECK(g.caret == 2);
+    CHECK(g.caret_on_placeholder == 1);
+
+    /* typed text: the caret follows the text and leaves the placeholder */
+    g = ux_prompt_geometry("hello", 80);
+    CHECK(g.caret == 7);
+    CHECK(g.caret_on_placeholder == 0);
+    /* multibyte text is measured in display columns, not bytes */
+    g = ux_prompt_geometry("héllo", 80);
+    CHECK(g.caret == 7);
+    g = ux_prompt_geometry("你好", 80);          /* two wide glyphs */
+    CHECK(g.caret == 6);
+
+    /* long input: the caret is clamped inside the line at every width */
+    char big[201];
+    memset(big, 'x', 200);
+    big[200] = 0;
+    int widths[] = { 120, 100, 80, 60, 40, 20, 5, 3, 2, 1 };
+    for (size_t i = 0; i < sizeof widths / sizeof widths[0]; i++) {
+        int W = widths[i];
+        g = ux_prompt_geometry(big, W);
+        CHECK(g.caret >= 0);
+        CHECK(g.caret <= W - 1);
+        CHECK(g.text_x >= 0);
+        CHECK(g.text_x <= W - 1);
+        CHECK(g.text_cols >= 1);
+        CHECK(g.text_x + g.text_cols <= W);
+        g = ux_prompt_geometry("", W);
+        CHECK(g.caret == g.text_x);
+        CHECK(g.caret <= W - 1);
+    }
+}
+
 static void test_collapse_note(void) {
     char buf[96];
     ux_collapse_note(buf, sizeof buf, 42);
@@ -339,6 +377,7 @@ int main(void) {
     test_editor_external_handoff();
     test_kill_ring();
     test_activity_rendering();
+    test_prompt_geometry();
     test_collapse_note();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
