@@ -1,0 +1,32 @@
+[1m ▟██████▙  fdx 4.0.38[0m
+[1m █  ✻   █  [0msession-89381e33 ✓
+[1m ▜██████▛  [0;2m/data/workspace/fdx-worktrees/parity-hub[0m
+
+[1m> [0mmodel picker study
+
+● I'll start by looking at the project so the plan is grounded in the real code.
+[1m⏺ Listed .[0;2m  ✓[0m
+  .claude/ .fdx/ .git/ README.md
+
+  Task: model picker study
+
+  Here is how I would proceed:
+
+  1. Inspect the relevant files (reference them with @, e.g. @src/main.c).
+  2. Make the changes (I will ask for your approval before writing).
+  3. Run the project's checks and report the results.
+
+  fdx is running on the simulated backend, so I paused after planning. Say 'read @file', 'create
+  file.txt', 'search term' or 'run make' to see real executed steps.
+
+
+
+
+
+
+  ❯ [1m/model [name][0m                    command · Show or switch the AI model
+    /compact [focus]                 [2mcommand · Compact the model history and keep a summary[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0m/model[7m [0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close[0m

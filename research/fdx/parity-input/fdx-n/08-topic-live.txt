@@ -1,0 +1,35 @@
+===== 08-topic-live =====
+keys: @topic (with mock MCP resources)
+---
+[1m ▟██████▙  fdx 4.0.41[0m
+[1m █  ✻   █  [0msession-c889eb2b ● · gpt-6-luna
+[1m ▜██████▛  [0;2m/data/workspace/parity-input-lab[0m
+
+[1m> [0mhi
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    [2mno matching files[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0m@topic[7m [0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+[2m  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt · 1 background task[0m

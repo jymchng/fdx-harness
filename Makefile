@@ -32,7 +32,7 @@ endif
 # ---- shared core (conversation, agent engine, tools, persistence) ----
 CORE = src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c \
        src/input.c src/ux.c src/skills.c src/config.c src/events.c src/log.c \
-       src/auth.c \
+       src/auth.c src/mention.c \
        src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/mcp.c src/agent/provider_mock.c \
        src/agent/provider_registry.c \
        src/agent/provider_http.c \
@@ -141,8 +141,8 @@ tests/test_model_discovery: tests/test_model_discovery.c src/agent/model_discove
 	$(CC) $(CFLAGS) -o $@ tests/test_model_discovery.c src/agent/model_discovery.c \
 		src/agent/provider_registry.c src/config.c src/engine/hooks.c \
 		src/auth.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
-tests/test_fileindex: tests/test_fileindex.c src/fileindex.c src/util.c
-	$(CC) $(CFLAGS) -o $@ tests/test_fileindex.c src/fileindex.c src/util.c $(LDLIBS)
+tests/test_fileindex: tests/test_fileindex.c src/fileindex.c src/mention.c src/util.c
+	$(CC) $(CFLAGS) -o $@ tests/test_fileindex.c src/fileindex.c src/mention.c src/util.c $(LDLIBS)
 tests/test_storage: tests/test_storage.c $(CORE) src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_storage.c $(CORE) src/ipc/json.c $(LDLIBS)
 

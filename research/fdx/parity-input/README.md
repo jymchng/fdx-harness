@@ -96,3 +96,34 @@ reference's menu is a 5-row window that also mixes in agent/skill/topic rows;
 fdx shows only project entries, and it lists every matching directory prefix
 (the reference omitted `src/main/` in these captures), which is the one
 remaining ranking nuance.
+
+## Row types and mixed ranking (round N)
+
+Captures: `claude-n/01-empty..21-empty-tall`, `fdx-n/01-empty..09-agent`
+(fdx captured after the change). The reference mixes three row types in one
+ranked menu; fdx now does the same.
+
+| Row type | Reference | fdx |
+|---|---|---|
+| File / directory | `+ README.md`, `+ src/` | `+ README.md`, `+ src/` (same) |
+| Agent | `* general-purpose (agent)` + description; `(agent)` is part of the matchable name, so `@a` and `@gen` list every agent | `* lead (agent)` + description for the nine `AgentRole` names; same suffix matching |
+| Skill | ordinary path rows under the skills directory (`+ /data/home/.claude/skills/instabox/`, `.../SKILL.md`) | ordinary path rows for every discovered skill (`<dir>/` and `<dir>/SKILL.md`); fdx skills live under `~/.config/fdx/skills` and `<project>/.fdx/skills` |
+| Topic (MCP resource) | `◇ instabox:instabox://topic/desktop` + description | `◇ <uri>` + description from `resources/list` on the session's MCP servers |
+
+Other observations and decisions:
+
+- Empty query: the reference lists paths (and a topic) but no agents. fdx
+  does the same: paths first, topics last, agents only for a non-empty query.
+- Ordering is one rank for every row type - basename prefix, basename
+  substring, path substring, subsequence, then shorter text and byte order -
+  so `src/` stays ahead of `src/main.c` and the `(agent)` suffix makes agents
+  match "agent" exactly like the reference.
+- Tab completes the longest common prefix of the visible rows when it is
+  longer than the typed token (`@topic` -> `@instabox://topic/topic_`), and
+  otherwise accepts the selected row; Enter always accepts the selection.
+  Agent rows are inserted quoted with their label (`@"lead (agent)"`), as the
+  reference does.
+- The reference menu shows at most 5 rows and mixes in Claude-only rows
+  (skills, agents, MCP topics from `~/.claude`); fdx shows up to 17 project
+  rows plus its own agents/skills/topics. Row counts therefore differ, not
+  the row semantics.

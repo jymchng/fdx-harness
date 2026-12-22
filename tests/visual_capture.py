@@ -406,8 +406,8 @@ def render_main():
         send(app, "\x1b", 0.3)                          # Escape leaves the mode
         send(app, "\x15", 0.3)
 
-        # 13 model selector
-        send(app, "/model\r", 0.6)
+        # 13 model selector (Alt+P opens the actual picker)
+        send(app, "\x1bp", 0.6)
         goldens["13-model-selector"] = frame(app)
         send(app, "\x1b", 0.4)
 
@@ -545,6 +545,29 @@ def render_main():
     return goldens, invs
 
 
+def render_model():
+    """37 model picker: Ctrl+S applies the pick to this session only and
+    leaves the process default (used by new sessions) alone. A fresh app keeps
+    the frame deterministic."""
+    goldens = {}
+    app = start_app(MAIN_COLS, MAIN_ROWS)
+    try:
+        time.sleep(0.6)
+        send(app, "N", 0.6)
+        send(app, "hello\r", 0.5)
+        assert wait_for(app, "Anything else becomes a plan", 16.0), "greet model run"
+        assert wait_idle(app), "idle model run"
+        settle(app)
+        send(app, "\x1bp", 0.6)                          # Alt+P model picker
+        send(app, "\x13", 0.5)                          # Ctrl+S session only
+        assert wait_for(app, "session only", 3.0), "session-only model note"
+        settle(app)
+        goldens["37-model-session-only"] = frame(app)
+    finally:
+        cleanup(app)
+    return goldens
+
+
 def render_narrow():
     """22 narrow terminal (60x20): conversation, then the hub details pane."""
     goldens = {}
@@ -624,6 +647,7 @@ def main():
     check = "--check" in sys.argv
     goldens, invs = render_main()
     goldens.update(render_narrow())
+    goldens.update(render_model())
     invs.update(render_tiny())
     fails = 0
 

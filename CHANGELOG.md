@@ -29,6 +29,10 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- `/model` parity: catalog rows show the model's context window (e.g.
+  `Anthropic · 200k ctx · ...`) and the current row shows its base URL plus
+  context; `Ctrl+S` applies the pick to the attached session only, leaving the
+  process default (new sessions) unchanged.
 - Agents Hub inline reply composer (`Space`): the message is addressed to the
   session it was opened on, `Enter` sends it through `agent.send_message`
   (claiming the controller lease when needed), and `Esc` cancels. Stopped,

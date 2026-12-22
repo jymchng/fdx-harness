@@ -21,7 +21,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_conversation | message model, caches, render invariants |
 | test_ux | Phase 4 UX layer: commands, ghost completion, permission model, modes, spinner, paste chips, kill ring, word rules, tool-block rendering, grouping |
 | test_input | input modes: `!` shell mode state + rule label, leaving via Escape/Backspace, submission routing (`/`, `!`, `#`, plain and mid-line `!`) |
-| test_fileindex | `@` picker index: git and plain projects, file+directory rows, ranking, limits, symlink containment, cancellation |
+| test_fileindex | `@` picker index: git and plain projects, file+directory rows, mention list (agents/topics/ranking), limits, symlink containment, cancellation |
 | test_storage | SQLite/flat persistence |
 | test_runtime_dir | runtime dir resolution + symlink rejection |
 | test_registry | session registry |
@@ -62,15 +62,15 @@ emulator buffers incomplete sequences so read boundaries cannot corrupt
 frames; leaked session processes are cleaned up with
 `pkill -f -- '--runtime-dir …'`.
 
-## Visual regression (mission section 20 — 40 screen entries)
+## Visual regression (mission section 20 — 41 screen entries)
 
 ```sh
 make visual         # (re)capture goldens + invariant samples
-make visual-check   # verify (CI): 34 golden byte-diffs + 6 live invariants
+make visual-check   # verify (CI): 35 golden byte-diffs + 6 live invariants
 ```
 
 `tests/visual_capture.py` drives the real fdx binary in a PTY (80×24 main
-run + 60×20 narrow run + 40×16 tiny run) through all 40 entries: initial
+run + 60×20 narrow run + 40×16 tiny run) through all 41 entries: initial
 screen, empty conversation, user message, assistant streaming, long
 response, tool invocation/execution/completion/failure, permission
 request, command and mention autocomplete, model selector, help view,
