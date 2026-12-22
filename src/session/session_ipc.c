@@ -292,6 +292,13 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
          * Same-thread dispatch (session main loop) — no lock needed. */
         j_obj_set(resp, "delta_msg_id", j_num((double)s->delta_msg_id));
         j_obj_set(resp, "delta_open", j_bool(s->delta_open));
+        /* live agent status: a session spawned with an initial task starts
+         * working before the client attaches, so its agent.started event is
+         * already in the past; the client adopts the status here instead. */
+        Agent *ag = s->agent;
+        pthread_mutex_lock(&ag->mx);
+        j_obj_set(resp, "agent_status", j_str(agent_status_str(ag->status)));
+        pthread_mutex_unlock(&ag->mx);
 
     } else if (!strcmp(method, "session.unsubscribe")) {
         pthread_mutex_lock(&s->mx);

@@ -106,7 +106,7 @@ typedef struct {
     volatile int shell_busy;
     Sb shell_out;
     int shell_code;            /* popen exit status */
-    char shell_cmd[512];
+    char shell_cmd[4096];
     char shell_id[9];          /* session the shell ran against */
     pthread_t shell_thread;
     volatile int shell_thread_live;  /* worker created and not yet joined */

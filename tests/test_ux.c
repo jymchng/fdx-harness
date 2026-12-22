@@ -181,6 +181,71 @@ static void test_editor_external_handoff(void) {
     ed_free(&e);
 }
 
+static void test_kill_ring(void) {
+    Editor e; ed_init(&e);
+
+    /* ring order: the newest kill is yanked first, Alt+Y goes older */
+    ed_set_text(&e, "ring-one"); e.cur = 0; ed_kill_end(&e);
+    ed_set_text(&e, "ring-two"); e.cur = 0; ed_kill_end(&e);
+    ed_yank(&e);
+    CHECK(strcmp(e.buf.s, "ring-two") == 0);
+    CHECK(e.cur == e.buf.len);
+    ed_yank_pop(&e);
+    CHECK(strcmp(e.buf.s, "ring-one") == 0);
+    CHECK(e.cur == e.buf.len);
+
+    /* identical consecutive kills are deduped: the older entry is next */
+    ed_set_text(&e, "dedupe-a"); e.cur = 0; ed_kill_end(&e);
+    ed_set_text(&e, "dedupe-b"); e.cur = 0; ed_kill_end(&e);
+    ed_set_text(&e, "dedupe-b"); e.cur = 0; ed_kill_end(&e);
+    ed_yank(&e);
+    CHECK(strcmp(e.buf.s, "dedupe-b") == 0);
+    ed_yank_pop(&e);
+    CHECK(strcmp(e.buf.s, "dedupe-a") == 0);
+
+    /* consecutive kills append to the head entry (emacs behavior) */
+    ed_set_text(&e, "XY"); e.cur = 1;
+    ed_kill_end(&e);                    /* kills "Y" */
+    ed_kill_home(&e);                   /* appends "X" -> "YX" */
+    ed_yank(&e);
+    CHECK(strcmp(e.buf.s, "YX") == 0);
+
+    /* yank-pop replaces exactly the yanked region, cursor at its end */
+    ed_set_text(&e, "hello"); e.cur = 0; ed_kill_end(&e);
+    ed_set_text(&e, "world"); e.cur = 0; ed_kill_end(&e);
+    ed_set_text(&e, "keep "); e.cur = e.buf.len;
+    ed_yank(&e);
+    CHECK(strcmp(e.buf.s, "keep world") == 0);
+    ed_yank_pop(&e);
+    CHECK(strcmp(e.buf.s, "keep hello") == 0);
+    CHECK(e.cur == e.buf.len);
+
+    /* no-op without a preceding yank, and after moving away from the yank */
+    ed_set_text(&e, "no-yank");
+    ed_yank_pop(&e);
+    CHECK(strcmp(e.buf.s, "no-yank") == 0);
+    ed_yank(&e);
+    char before[256];
+    snprintf(before, sizeof before, "%s", e.buf.s);
+    ed_left(&e);
+    ed_yank_pop(&e);
+    CHECK(strcmp(e.buf.s, before) == 0);
+
+    /* cycling wraps back to the entry we started from */
+    ed_set_text(&e, "wrap-a"); e.cur = 0; ed_kill_end(&e);
+    ed_set_text(&e, "wrap-b"); e.cur = 0; ed_kill_end(&e);
+    ed_yank(&e);
+    CHECK(strcmp(e.buf.s, "wrap-b") == 0);
+    int back = 0;
+    for (int i = 0; i < 32 && !back; i++) {
+        ed_yank_pop(&e);
+        if (strcmp(e.buf.s, "wrap-b") == 0) back = 1;
+    }
+    CHECK(back);
+
+    ed_free(&e);
+}
+
 static void test_activity_rendering(void) {
     Conv c; conv_init(&c);
 
@@ -256,6 +321,7 @@ int main(void) {
     test_paste_and_history();
     test_editor_readline();
     test_editor_external_handoff();
+    test_kill_ring();
     test_activity_rendering();
     test_collapse_note();
     if (fails == 0) printf("test_ux: all checks passed\n");

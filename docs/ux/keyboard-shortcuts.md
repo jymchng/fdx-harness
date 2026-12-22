@@ -40,7 +40,8 @@ minor difference · **Adapted** = fdx-architecture variant ·
 ## Text editing `[DOCS]` → `[FDX]`
 
 Ctrl+A/E (logical-line) Exact · Ctrl+K/U/W kill ring Exact · Ctrl+Y yank
-Exact · Alt+Y cycle kill history Equivalent · Alt+B/F/D word ops Exact ·
+Exact · Alt+Y yank-pop cycles the kill ring (wraps; unit-tested)
+Equivalent · Alt+B/F/D word ops Exact ·
 Ctrl+_ undo Exact · word-boundary rules (punctuation vs whitespace split)
 Exact (unit-tested).
 
