@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
+#include <sys/stat.h>
 
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; fflush(stderr); } } while (0)
@@ -323,12 +324,78 @@ static void test_critical_block(void) {
     rmrf(proj);
 }
 
+/* ============ PreToolUse hook blocks a tool call ==================== */
+static void test_hook_blocks_tool(void) {
+    fprintf(stderr, "== PreToolUse hook blocks a tool ==\n");
+    char proj[256];
+    snprintf(proj, sizeof proj, "/tmp/fdx-test-hook-engine");
+    make_project(proj);
+
+    char script[400];
+    snprintf(script, sizeof script, "%s/block-hook.sh", proj);
+    FILE *sf = fopen(script, "w");
+    CHECK(sf != NULL);
+    if (sf) {
+        fprintf(sf, "#!/bin/sh\ncat >/dev/null\necho \"engine hook says no\" >&2\nexit 2\n");
+        fclose(sf);
+        chmod(script, 0755);
+    }
+
+    Config cfg;
+    config_defaults(&cfg);
+    strcpy(cfg.ws_strategy, "none");       /* agent works in the project root */
+    JVal *groups = j_arr();
+    JVal *cmd = j_obj();
+    j_obj_set(cmd, "type", j_str("command"));
+    j_obj_set(cmd, "command", j_str(script));
+    JVal *cmds = j_arr();
+    j_arr_add(cmds, cmd);
+    JVal *grp = j_obj();
+    j_obj_set(grp, "matcher", j_str("Write"));   /* fdx "create" maps to Write */
+    j_obj_set(grp, "hooks", cmds);
+    j_arr_add(groups, grp);
+    CHECK(hooks_parse_event(&cfg.hooks, "PreToolUse", groups, HOOK_SRC_USER) == 1);
+    j_free(groups);
+
+    AgentMgr mgr;
+    mgr_init(&mgr, proj, &cfg);
+    Engine e;
+    char eerr[256];
+    CHECK(engine_init(&e, &mgr, &cfg, "hooktest1", proj, eerr, sizeof eerr) == 0);
+    char name[64];
+    CHECK(engine_agent_create(&e, "coder", "create blocked.txt", 0,
+                              name, sizeof name, eerr, sizeof eerr) == 0);
+    Agent *a = mgr_by_name(&mgr, name);
+    CHECK(a != NULL);
+    if (a) {
+        for (int i = 0; i < 400 && a->thread_state != 2; i++) msleep(25);
+        CHECK(a->thread_state == 2);
+        char target[600];
+        snprintf(target, sizeof target, "%s/blocked.txt", proj);
+        CHECK(!fs_exists(target));        /* the hook prevented the write */
+        int found = 0;
+        for (size_t i = 0; i < a->conv.n; i++) {
+            Msg *m = a->conv.msgs[i];
+            if (m->text && strstr(m->text, "engine hook says no")) found = 1;
+            if (m->type == MSG_ACTIVITY && m->act.summary &&
+                strstr(m->act.summary, "PreToolUse hook blocked")) found = 1;
+            if (m->type == MSG_ACTIVITY && m->act.detail &&
+                strstr(m->act.detail, "engine hook says no")) found = 1;
+        }
+        CHECK(found);                    /* stderr surfaced in the transcript */
+    }
+    engine_free(&e);
+    mgr_free(&mgr);
+    rmrf(proj);
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     /* keep INFO logs visible; FDX_LOG_LEVEL controls them */
     test_multi_agent();
     test_conflict();
     test_critical_block();
+    test_hook_blocks_tool();
     if (fails == 0) printf("test_orchestrator: ALL PASSED\n");
     else printf("test_orchestrator: %d FAILURES\n", fails);
     return fails ? 1 : 0;

@@ -14,6 +14,7 @@
 
 void config_defaults(Config *c) {
     memset(c, 0, sizeof *c);
+    hooks_init(&c->hooks);
     snprintf(c->theme, sizeof c->theme, "dark");
     c->show_timestamps = 0;
     c->auto_scroll = 1;
@@ -216,7 +217,7 @@ int config_load(Config *c, const char *explicit_path) {
 
 /* ---- Claude-Code-style JSON settings ---- */
 
-static void settings_apply_obj(Config *c, JVal *o) {
+static void settings_apply_obj(Config *c, JVal *o, HookSource src) {
     if (!o || o->t != J_OBJ) return;
     const char *model = j_as_str(j_obj_get(o, "model"), "");
     if (model[0]) snprintf(c->default_model, sizeof c->default_model, "%s", model);
@@ -240,9 +241,20 @@ static void settings_apply_obj(Config *c, JVal *o) {
             else if (!strcmp(k, "FDX_BASE_URL")) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", v);
         }
     }
+
+    /* "hooks": Claude Code's matcher-group map keyed by lifecycle event.
+     * All documented event names are parsed (so /hooks can show them);
+     * fdx dispatches PreToolUse, PostToolUse and Stop. */
+    JVal *hooks = j_obj_get(o, "hooks");
+    if (hooks && hooks->t == J_OBJ) {
+        for (size_t i = 0; i < hooks->n; i++)
+            hooks_parse_event(&c->hooks, hooks->keys[i], hooks->items[i], src);
+    }
+    JVal *trust = j_obj_get(o, "trustProjectHooks");
+    if (trust) c->hooks.trust_project = j_as_bool(trust, c->hooks.trust_project);
 }
 
-static void settings_load_file(Config *c, const char *path) {
+static void settings_load_file(Config *c, const char *path, HookSource src) {
     if (!path || !path[0]) return;
     FILE *f = fopen(path, "r");
     if (!f) return;
@@ -253,7 +265,9 @@ static void settings_load_file(Config *c, const char *path) {
     fclose(f);
     JVal *root = b.len ? j_parse(b.s, b.len) : NULL;
     sb_free(&b);
-    settings_apply_obj(c, root);
+    /* a reload of the same source replaces its previous hooks */
+    hooks_clear_source(&c->hooks, src);
+    settings_apply_obj(c, root, src);
     j_free(root);
 }
 
@@ -267,10 +281,10 @@ void config_load_settings(Config *c, const char *project_root) {
         snprintf(local, sizeof local, "%s/.fdx/settings.local.json", project_root);
     }
     const char *explicit = getenv("FDX_SETTINGS");
-    settings_load_file(c, user);
-    settings_load_file(c, proj);
-    settings_load_file(c, local);
-    settings_load_file(c, explicit);
+    settings_load_file(c, user, HOOK_SRC_USER);
+    settings_load_file(c, proj, HOOK_SRC_PROJECT);
+    settings_load_file(c, local, HOOK_SRC_LOCAL);
+    settings_load_file(c, explicit, HOOK_SRC_EXPLICIT);
     /* environment variables keep their per-key precedence (Claude: a paired
      * env var overrides the settings key) */
     apply_env_overrides(c);
