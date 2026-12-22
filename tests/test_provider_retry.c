@@ -382,6 +382,18 @@ static void test_config_errors(const char *argv0) {
     server_stop(&srv);
 }
 
+/* A dead endpoint must explain itself: curl codes are not user-facing. */
+static void test_network_error_text(void) {
+    fprintf(stderr, "-- unreachable provider\n");
+    setenv("GW_API_KEY", "test-key", 1);
+    Capture cap;
+    /* port 1 is reserved and nothing listens there */
+    CHECK(gateway_turns("http://127.0.0.1:1", "hello", 1, &cap) != 0);
+    CHECK(strstr(cap.text, "connection refused") != NULL);
+    CHECK(strstr(cap.text, "curl 7") != NULL);
+    CHECK(strstr(cap.text, "test-key") == NULL);
+}
+
 static void test_catalog_resolve(void) {
     const ProviderModel *m = provider_catalog_match("anthropic", "a-new-model");
     CHECK(m && !strcmp(m->base_url, "https://api.anthropic.com"));
@@ -421,6 +433,7 @@ int main(int argc, char **argv) {
         run_case(&CASES[i], argv0);
     test_limit_field(argv0);
     test_config_errors(argv0);
+    test_network_error_text();
     test_catalog_resolve();
 
     if (fails) {

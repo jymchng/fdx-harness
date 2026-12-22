@@ -991,12 +991,33 @@ static int adapt_limit_field(HttpCtx *h, const Stream *s, const CurlResult *cr) 
 
 /* Final, user-visible failure: keep a provider-reported message when the
  * stream carried one, otherwise name the HTTP status or curl exit code. */
+/* A curl exit code means nothing to most users: name what failed and what
+ * they can do about it, like the reference's "Connection refused - a
+ * firewall or proxy may be blocking it". NULL for unknown codes. */
+static const char *curl_error_text(int rc) {
+    switch (rc) {
+        case 5:  return "could not resolve the proxy";
+        case 6:  return "could not resolve the host - check the network or the base URL";
+        case 7:  return "connection refused - the provider may be down, or a firewall or proxy is blocking it";
+        case 28: return "timed out - the provider did not answer in time";
+        case 35: return "TLS handshake failed - check the certificate or proxy";
+        case 52: return "the provider closed the connection without a reply";
+        case 55: return "failed to send data to the provider";
+        case 56: return "connection lost while receiving - retry when the network is back";
+        case 60: return "the provider's certificate could not be verified";
+        default: return NULL;
+    }
+}
+
 static void report_failure(AgentOps *ops, Stream *s, const CurlResult *cr) {
-    char fallback[128];
+    char fallback[256];
     const char *msg = (s->errmsg.s && s->errmsg.s[0]) ? s->errmsg.s : NULL;
     if (!msg) {
         if (cr->status >= 400)
             snprintf(fallback, sizeof fallback, "provider error: HTTP %d", cr->status);
+        else if (cr->curl_rc && curl_error_text(cr->curl_rc))
+            snprintf(fallback, sizeof fallback, "provider error: %s (curl %d)",
+                     curl_error_text(cr->curl_rc), cr->curl_rc);
         else if (cr->curl_rc)
             snprintf(fallback, sizeof fallback, "provider error: curl exit %d",
                      cr->curl_rc);
