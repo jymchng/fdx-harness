@@ -20,9 +20,8 @@ __pycache__/
 /.claude/
 *.log
 core
-core.[0-9]*
-*.core
-vgcore.*
+core.*
+!src/engine/core.c
 
 # ---- delivery archives ----
 *.zip

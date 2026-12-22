@@ -138,7 +138,7 @@ def run_session(steps, final_wait=1.5):
         "created2":   "Created notes.txt",
         "runapproval":"Permission required",
         "ran":        "Ran `ls src`",
-        "bang":       "\u23bf  hi there",
+        "bang":       "\u23bf hi there",
         "bangpipe":   "X  Y",
         "agent2":     "session-",
         "hub2":       "2 sessions",
@@ -226,7 +226,7 @@ def main():
     expect("created2", "Created notes.txt")
     expect("runapproval", "Permission Required")
     expect("ran", "Ran `ls src`")
-    expect("bang", "\u23bf  hi there")
+    expect("bang", "\u23bf hi there")
     expect("bangpipe", "X  Y")                      # quotes and pipe intact
     expect("bangpipe", "oops")                      # stderr is captured
     expect("hub1", "sessions")

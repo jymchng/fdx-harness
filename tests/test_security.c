@@ -9,7 +9,6 @@
 #include "../src/session/session.h"
 #include "../src/ipc/ipc.h"
 #include "../src/util.h"
-#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,7 +22,7 @@ static int fails = 0;
 
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
-    char binpath[PATH_MAX];
+    char binpath[4096];
     if (!realpath("./fdx-session", binpath)) { fprintf(stderr, "fdx-session not built\n"); return 1; }
 
     /* ---- peer credentials on a socketpair (PRD 15.2) ---- */

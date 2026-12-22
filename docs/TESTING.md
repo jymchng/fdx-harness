@@ -3,10 +3,13 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 25 suites
+make test          # all 29 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (25 entries).
+The suite list is the `TESTS` variable in the `Makefile` (29 entries).
+
+`make docs-check` verifies that the suite and visual-screen counts quoted in
+the docs match the `Makefile` and `tests/visual_capture.py`.
 
 | Suite | Covers |
 | --- | --- |
@@ -27,6 +30,7 @@ The suite list is the `TESTS` variable in the `Makefile` (25 entries).
 | test_recovery / test_recovery2 | crash recovery, disconnect-during-mission |
 | test_security | permission enforcement, path boundaries |
 | test_stress | bounded queues under load |
+| test_tools_exec | command tool: 4 MB throughput, 256 KB cap + truncation line, background children, timeout/cancel, exit codes, fd leaks; search outside the cwd |
 | test_taskboard / test_workspace / test_toolreg / test_approvals / test_orchestrator / test_subagents / test_engine_ipc | execution engine (subagents: spawn/wait, delegation depth, capability inheritance) |
 
 ## End-to-end
@@ -40,20 +44,21 @@ make shell-check # PTY regression: Ctrl+L during a running ! shell must not cras
 The smoke test reconstructs the visible screen from the ANSI stream and
 asserts: hub contents, session creation, `/help` output, file mentions,
 the Claude Code-style permission card (numbered options), tool blocks
-(`⏺` header, `⎿` result), footer hints and the status panel. Its escape
+(`⏺` header, `⎿` result), `!` shell commands with arguments, quotes, a pipe and stderr, footer
+hints and the status panel. Its escape
 emulator buffers incomplete sequences so read boundaries cannot corrupt
 frames; leaked session processes are cleaned up with
 `pkill -f -- '--runtime-dir …'`.
 
-## Visual regression (mission section 20 — 27 screen entries)
+## Visual regression (mission section 20 — 29 screen entries)
 
 ```sh
 make visual         # (re)capture goldens + invariant samples
-make visual-check   # verify (CI): 22 golden byte-diffs + 5 live invariants
+make visual-check   # verify (CI): 24 golden byte-diffs + 5 live invariants
 ```
 
 `tests/visual_capture.py` drives the real fdx binary in a PTY (80×24 main
-run + 60×20 narrow run + 40×16 tiny run) through all 27 entries: initial
+run + 60×20 narrow run + 40×16 tiny run) through all 29 entries: initial
 screen, empty conversation, user message, assistant streaming, long
 response, tool invocation/execution/completion/failure, permission
 request, command and mention autocomplete, model selector, help view,
