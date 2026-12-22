@@ -15,7 +15,7 @@
   Type /diff to review the change, or ask me to edit it further.
 > hi
 ● Hi — I'm an fdx agent working in this project.
-● On the simulated backend you can ask me
+● On the simulated backend you can ask me to:
 ✻ Thinking… (Ns)
 ────────────────────────────────────────────────────────────────────────────────
 >
