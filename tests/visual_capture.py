@@ -247,6 +247,13 @@ def invariant_seen(app, name, needles, samples=6, gap=0.25):
 def normalize(text):
     t = "\n".join("".join(r).rstrip() for r in text) + "\n" if isinstance(text, list) else text
     t = re.sub(r"session-[0-9a-f]{8}", "session-XXXXXXXX", t)
+    # the cwd line is padded to the panel border: the real temp path length
+    # differs between machines, so rebuild it with a fixed token before the
+    # generic path normalization, keeping the box border at the same width
+    def _cwd_line(m):
+        head, token = m.group(1), "/tmp/fdx_vis_TMP"
+        return head + token + " " * (len(m.group(0)) - len(head) - len(token) - 1) + "│"
+    t = re.sub(r"(│ cwd: )\S+ +│", _cwd_line, t)
     t = re.sub(r"\S*fdx_vis_[A-Za-z0-9_]+", "/tmp/fdx_vis_TMP", t)
     t = re.sub(r"\d+s\)", "Ns)", t)                 # elapsed seconds
     t = re.sub(r"([✓✗]) \d+s\b", r"\1 Ns", t)      # tool elapsed suffix
@@ -272,6 +279,17 @@ def render_main():
         # 02 empty conversation (new-session form)
         send(app, "N", 0.6)
         goldens["02-empty-conversation"] = frame(app)
+
+        # 30 new-session prompt with typed text (caret follows the text)
+        send(app, "refactor the parser", 0.4)
+        goldens["30-new-session-typed"] = frame(app)
+        send(app, "\x15", 0.3)                          # Ctrl+U clears the task
+
+        # ? opens help from the new-session screen and returns to it
+        send(app, "?", 0.4)
+        assert "Keyboard shortcuts" in app["scr"].text(), "help from new session"
+        send(app, "?", 0.4)
+        assert "Welcome to fdx!" in app["scr"].text(), "help returns to new session"
 
         # 03 user message + full reply (long streamed greeting)
         send(app, "hello\r", 0.5)
@@ -352,6 +370,12 @@ def render_main():
         send(app, "@", 0.5)
         goldens["12-mention-autocomplete"] = frame(app)
         send(app, "\x1b", 0.3)
+        send(app, "\x15", 0.3)
+
+        # 30 shell mode input (`!` prefix): the input rule is labelled
+        send(app, "!echo shell mode", 0.5)
+        goldens["30-shell-mode"] = frame(app)
+        send(app, "\x1b", 0.3)                          # Escape leaves the mode
         send(app, "\x15", 0.3)
 
         # 13 model selector
@@ -469,6 +493,7 @@ def render_narrow():
     try:
         time.sleep(0.6)
         send(app, "N", 0.6)
+        goldens["31-new-session-narrow"] = frame(app)
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 16.0), "greet narrow"
         assert wait_idle(app), "idle narrow"
@@ -496,6 +521,9 @@ def render_tiny():
     try:
         time.sleep(0.6)
         send(app, "N", 0.6)
+        tiny = app["scr"].text()
+        assert "Welcome to fdx!" in tiny, "tiny welcome panel"
+        assert "what should the agent do?" in tiny, "tiny placeholder not clipped"
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 16.0), "greet tiny"
         assert wait_idle(app), "idle tiny"

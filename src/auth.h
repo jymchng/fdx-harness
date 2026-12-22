@@ -1,0 +1,99 @@
+/* fdx - auth.h: provider credential store and `fdx auth` CLI.
+ *
+ * Credentials live in ~/.fdx/auth/credentials.json (directory 0700, file
+ * 0600, written atomically). The store is keyed by provider id from the
+ * model catalog. Secrets are never printed: every display goes through
+ * auth_mask(), and the interactive prompt echoes a fixed `****` placeholder.
+ *
+ * Runtime precedence is environment variable > credentials.json > none,
+ * implemented by auth_resolve_key() and used by provider_http_new(). */
+#ifndef FDX_AUTH_H
+#define FDX_AUTH_H
+
+#include <stddef.h>
+
+#define AUTH_PROVIDER_MAX 64
+#define AUTH_SECRET_MAX   2048
+#define AUTH_TIME_MAX     40
+
+typedef struct {
+    char provider[AUTH_PROVIDER_MAX];
+    char kind[16];                    /* "api_key" or "oauth" */
+    char api_key[AUTH_SECRET_MAX];
+    char access_token[AUTH_SECRET_MAX];
+    char refresh_token[AUTH_SECRET_MAX];
+    char expires_at[AUTH_TIME_MAX];    /* ISO-8601 UTC, empty when unknown */
+    char updated_at[AUTH_TIME_MAX];
+} AuthCredential;
+
+/* ---- store ---- */
+
+/* Resolve the store path: $FDX_AUTH_FILE, else ~/.fdx/auth/credentials.json.
+ * Returns 0 on success. */
+int auth_store_path(char *out, size_t n);
+
+/* Load one provider's credential. 0 = found, -1 = absent/unreadable. */
+int auth_load(const char *provider, AuthCredential *out);
+/* Upsert a credential with an atomic temp-file + rename write. 0 = ok. */
+int auth_store(const AuthCredential *cred);
+/* Delete one provider. 0 = removed, -1 = absent. */
+int auth_remove(const char *provider);
+/* Provider ids present in the store, sorted. Caller frees with auth_free_list. */
+int auth_list(char ***providers, size_t *n);
+void auth_free_list(char **providers, size_t n);
+
+/* ---- helpers ---- */
+
+/* Mask a secret for display: `****`, or a short scheme prefix plus the last
+ * four characters (`sk-****abcd`). Never returns the full value. */
+void auth_mask(const char *secret, char *out, size_t n);
+
+/* 1 when expires_at is set, parseable and in the past. */
+int auth_credential_expired(const AuthCredential *c);
+
+/* 1 when the provider exists in the catalog and needs a credential. */
+int auth_provider_valid(const char *provider);
+
+/* Runtime key resolution: env var (when non-empty) > stored api_key >
+ * stored access_token > NULL. Returns a malloc'd string or NULL. */
+char *auth_resolve_key(const char *provider, const char *key_env);
+
+/* Read a secret from stdin with echo disabled on a TTY (plain read when
+ * piped). Always renders the input as `****`; the raw value is never
+ * echoed. 0 = ok, -1 = empty/EOF. */
+int auth_prompt_secret(const char *prompt, char *out, size_t n);
+
+/* ---- OAuth-style login ---- */
+
+/* Endpoints are configuration, never invented: they come from
+ * FDX_AUTH_<PROVIDER>_AUTH_URL and FDX_AUTH_<PROVIDER>_TOKEN_URL.
+ * Returns 0 when at least one is set. */
+int auth_oauth_endpoints(const char *provider, char *auth_url, size_t an,
+                         char *token_url, size_t tn);
+
+/* Token exchange hook: tests pass a stub, the CLI passes the curl one. */
+typedef int (*AuthExchanger)(const char *token_url, const char *code,
+                             char *access, size_t access_n,
+                             char *refresh, size_t refresh_n,
+                             char *expires_at, size_t expires_n,
+                             char *err, size_t err_n);
+
+/* Exchange a pasted code against a configured token endpoint and store the
+ * result. Without a token endpoint the pasted value is stored as the access
+ * token (token-paste path). Returns 0 = exchanged, 1 = stored pasted token,
+ * -1 = error (msg explains, never containing the secret). */
+int auth_login(const char *provider, const char *code, AuthExchanger exchange,
+               AuthCredential *out, char *msg, size_t msgn);
+
+/* Real exchanger: POST grant_type=authorization_code to token_url with curl
+ * (argv, no shell) and parse the JSON token response. */
+int auth_exchange_curl(const char *token_url, const char *code,
+                       char *access, size_t access_n,
+                       char *refresh, size_t refresh_n,
+                       char *expires_at, size_t expires_n,
+                       char *err, size_t err_n);
+
+/* `fdx auth ...` entry point (argv[0] == "auth"). 0 = ok. */
+int auth_cli(int argc, char **argv);
+
+#endif

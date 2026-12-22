@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "app.h"
+#include "auth.h"
 #include "headless.h"
 #include "render.h"
 #include "term.h"
@@ -36,6 +37,9 @@ static void usage(void) {
         "  fdx session attach <id>      open the TUI attached to a session\n"
         "  fdx session stop|kill|restart|inspect <id>\n"
         "  fdx runtime info             show runtime directory + discovery\n"
+        "  fdx auth set|login <provider> store a provider credential (hidden input)\n"
+        "  fdx auth list|status         show stored credentials (masked)\n"
+        "  fdx auth remove <provider>   delete a stored credential\n"
         "\n"
         "Execution engine (per session <id>):\n"
         "  fdx execution status|start|interrupt|resume <id> [\"task\"]\n"
@@ -945,6 +949,10 @@ int main(int argc, char **argv) {
         if (!realpath(cwd, proj)) strcpy(proj, cwd);
         return headless_main(proj, print_prompt, print_format);
     }
+
+    /* credential management needs no session runtime */
+    if (argc >= 2 && !strcmp(argv[1], "auth"))
+        return auth_cli(argc - 1, argv + 1);
 
     /* subcommands: fdx session ... / fdx runtime ... / engine groups */
     static const char *groups[] = { "session", "runtime", "execution", "agent",

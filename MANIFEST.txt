@@ -8,11 +8,11 @@ against Claude Code v2.1.336 running in tmux.
 
 Top level
 ---------
-- Makefile              build, 38 test suites, PTY smoke, visual regression
+- Makefile              build, 40 test suites, PTY smoke, visual regression
 - src/                  fdx C17 sources: TUI, session runtime, UDS IPC,
                         agent engine, provider runtime, UX layer
 - tests/                unit/integration suites, PTY smoke, visual harness,
-                        24 golden frames + 5 invariant runs
+                        27 golden frames + 5 invariant runs
 - tools/                mock_anthropic_server.py (local Messages API test
                         double), launch_cc_lab.sh (tmux lab launcher)
 - research/             Claude and fdx tmux captures at identical sizes,
@@ -23,7 +23,8 @@ Top level
                         inventory/timelines, keyboard, navigation, input,
                         conversation, tool, permission, session lifecycle,
                         Agents Hub, state machine, implementation plan,
-                        discrepancy report, implementation report)
+                        discrepancy report, implementation report);
+                        auth.md documents the provider credential store
 - docs/research/        earlier research set
 - README.md             product overview
 
@@ -44,9 +45,9 @@ streaming, tool-call, permission and lifecycle paths.
 Verification status at packaging time
 =====================================
 make                clean C17 build (-Wall -Wextra -Wshadow), 0 warnings
-make test           ALL TESTS PASSED (38 suites)
+make test           ALL TESTS PASSED (40 suites)
 make smoke          SMOKE TEST PASSED
-make visual-check   PASSED (29 screens: 24 golden + 5 invariant)
+make visual-check   PASSED (32 screens: 27 golden + 5 invariant)
 
 fdx changes in this delivery
 ============================

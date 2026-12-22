@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 38 suites
+make test          # all 40 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (38 entries).
+The suite list is the `TESTS` variable in the `Makefile` (40 entries).
 
 `make docs-check` verifies that the suite and visual-screen counts quoted in
 the docs match the `Makefile` and `tests/visual_capture.py`.
@@ -19,6 +19,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_config | TOML config loading, defaults, Claude-style JSON settings + precedence |
 | test_conversation | message model, caches, render invariants |
 | test_ux | Phase 4 UX layer: commands, ghost completion, permission model, modes, spinner, paste chips, kill ring, word rules, tool-block rendering, grouping |
+| test_input | input modes: `!` shell mode state + rule label, leaving via Escape/Backspace, submission routing (`/`, `!`, `#`, plain and mid-line `!`) |
 | test_fileindex | `@` picker index: git and plain projects, ranking, limits, symlink containment, cancellation |
 | test_storage | SQLite/flat persistence |
 | test_runtime_dir | runtime dir resolution + symlink rejection |
@@ -36,12 +37,13 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_hooks | settings.json lifecycle hooks: matchers, JSON stdin, exit codes, timeouts, trust |
 | test_taskboard / test_workspace / test_toolreg / test_approvals / test_orchestrator / test_subagents / test_engine_ipc | execution engine (subagents: spawn/wait, delegation depth, capability inheritance) |
 | test_provider_retry | provider HTTP retry policy: 429/5xx retry-then-success, exhaustion, fail-fast 401, cancel during backoff (against the mock Messages API) |
+| test_auth | credential store: roundtrip, 0600/0700 permissions, atomic rewrites, provider validation, masking, remove, env > file precedence, malformed/expired JSON, OAuth exchange stub + token paste, and no secret in any captured CLI output |
 | test_agent_loop | the agent loop for external models in both dialects against the strict mock: tool schemas, system prompt, project memory and its containment, paired tool history (parallel, failed, denied, cancelled calls), stable cache prefix, step limit |
 
 ## End-to-end
 
 ```sh
-make smoke      # PTY-driven UI flow with on-screen assertions, then the @ picker test
+make smoke      # PTY-driven UI flow with on-screen assertions, then the @ picker and ! shell-mode tests
 make mock-check # mock Messages API: SSE, validation, MOCK_FAULT injection
 python3 tests/pty_file_picker.py --bench 50000  # @ picker latency on a big tree
 make milestone  # two independent sessions over UDS (PRD milestone)
@@ -57,15 +59,15 @@ emulator buffers incomplete sequences so read boundaries cannot corrupt
 frames; leaked session processes are cleaned up with
 `pkill -f -- '--runtime-dir …'`.
 
-## Visual regression (mission section 20 — 29 screen entries)
+## Visual regression (mission section 20 — 32 screen entries)
 
 ```sh
 make visual         # (re)capture goldens + invariant samples
-make visual-check   # verify (CI): 24 golden byte-diffs + 5 live invariants
+make visual-check   # verify (CI): 27 golden byte-diffs + 5 live invariants
 ```
 
 `tests/visual_capture.py` drives the real fdx binary in a PTY (80×24 main
-run + 60×20 narrow run + 40×16 tiny run) through all 29 entries: initial
+run + 60×20 narrow run + 40×16 tiny run) through all 32 entries: initial
 screen, empty conversation, user message, assistant streaming, long
 response, tool invocation/execution/completion/failure, permission
 request, command and mention autocomplete, model selector, help view,
