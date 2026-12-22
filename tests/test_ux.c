@@ -83,6 +83,10 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_mode_from_name("dontAsk") == UX_MODE_DONT_ASK);
     CHECK(ux_mode_from_name("bypassPermissions") == UX_MODE_BYPASS);
     CHECK(ux_mode_from_name("nonsense") == -1);
+    /* every mode exposed by /config is a real UX mode */
+    const char *config_modes[] = { "manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions" };
+    for (size_t i = 0; i < sizeof config_modes / sizeof config_modes[0]; i++)
+        CHECK(ux_mode_from_name(config_modes[i]) >= 0);
 
     /* mode auto-responses: destructive requests are never auto-approved */
     CHECK(ux_mode_decide(UX_MODE_MANUAL, 1, 0) == UX_DECIDE_ASK);

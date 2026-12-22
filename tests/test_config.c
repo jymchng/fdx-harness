@@ -201,10 +201,26 @@ int main(void) {
     CHECK(config_setting_set(&c, mode_row, "not-a-mode") == 0);
     CHECK(config_setting_find("nope") == -1);
 
+    char err[192];
+    CHECK(config_setting_validate(mode_row, "not-a-mode", err, sizeof err) == -1);
+    CHECK(strstr(err, "permission_mode must be one of") != NULL);
+    CHECK(config_setting_validate(0, "maybe", err, sizeof err) == -1);
+    CHECK(strstr(err, "on or off") != NULL);
+    CHECK(config_setting_validate(0, "off", err, sizeof err) == 0);
+
+    /* per-key and reset-all restore defaults and clear the scope marker */
+    c.animation = 0;
+    snprintf(c.perm_default_mode, sizeof c.perm_default_mode, "auto");
+    CHECK(config_setting_reset(&c, 0) == 1);
+    CHECK(c.animation == 1);
+    CHECK(strcmp(config_setting_scope_label(&c, 0), "default") == 0);
+    CHECK(config_setting_reset_all(&c) >= 9);
+    CHECK(strcmp(c.perm_default_mode, "manual") == 0);
+
     system("mkdir -p /tmp/fdx_test_ui_home/.config/fdx");
     FILE *uf = fopen("/tmp/fdx_test_ui_home/.config/fdx/settings.json", "w");
     CHECK(uf != NULL);
-    fputs("{\"keep\":1,\"permissions\":{\"defaultMode\":\"manual\"}}", uf);
+    fputs("{\"keep\":1,\"unknown\":{\"nested\":true},\"permissions\":{\"defaultMode\":\"manual\",\"keepRule\":\"x\"}}", uf);
     fclose(uf);
     setenv("HOME", "/tmp/fdx_test_ui_home", 1);
     c.animation = 0;
@@ -215,7 +231,39 @@ int main(void) {
     config_load_settings(&c, "");
     CHECK(c.animation == 0);
     CHECK(strcmp(c.perm_default_mode, "auto") == 0);
-    system("rm -rf /tmp/fdx_test_ui_home");
+    CHECK(strcmp(config_setting_scope_label(&c, 0), "user") == 0);
+
+    /* unknown keys survive the atomic rewrite */
+    FILE *rf = fopen("/tmp/fdx_test_ui_home/.config/fdx/settings.json", "r");
+    CHECK(rf != NULL);
+    char raw[2048] = "";
+    size_t got = fread(raw, 1, sizeof raw - 1, rf);
+    raw[got] = 0;
+    fclose(rf);
+    CHECK(strstr(raw, "\"keep\"") != NULL);
+    CHECK(strstr(raw, "\"nested\"") != NULL);
+    CHECK(strstr(raw, "\"keepRule\"") != NULL);
+
+    /* project scope overrides user, and an explicit settings file is env scope */
+    system("mkdir -p /tmp/fdx_test_ui_proj/.fdx");
+    FILE *pf = fopen("/tmp/fdx_test_ui_proj/.fdx/settings.json", "w");
+    CHECK(pf != NULL);
+    fputs("{\"animation\":true}", pf);
+    fclose(pf);
+    config_load_settings(&c, "/tmp/fdx_test_ui_proj");
+    CHECK(c.animation == 1);
+    CHECK(strcmp(config_setting_scope_label(&c, 0), "project") == 0);
+
+    FILE *ef = fopen("/tmp/fdx_test_ui_env.json", "w");
+    CHECK(ef != NULL);
+    fputs("{\"animation\":false}", ef);
+    fclose(ef);
+    setenv("FDX_SETTINGS", "/tmp/fdx_test_ui_env.json", 1);
+    config_load_settings(&c, "/tmp/fdx_test_ui_proj");
+    CHECK(c.animation == 0);
+    CHECK(strcmp(config_setting_scope_label(&c, 0), "env-managed") == 0);
+    unsetenv("FDX_SETTINGS");
+    system("rm -rf /tmp/fdx_test_ui_home /tmp/fdx_test_ui_proj /tmp/fdx_test_ui_env.json");
 
     /* missing file keeps defaults */
     config_defaults(&c);

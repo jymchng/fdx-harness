@@ -284,7 +284,7 @@ In the hub: `↑↓` navigate, `Enter`/`→` attach, `Space` reply, `Ctrl+R` ren
 
 Slash commands: `/help /clear /compact /context /model /config /status /theme /permissions /agents /tasks /files /diff /undo /memory /rename /resume /export /doctor /new /exit` (plus the hidden `/heapdump`).
 
-`/config` opens a settings panel: `↑/↓` selects a row, `←/→`, `Space` or `Enter` changes it, and `Esc` closes. Changes apply immediately and persist in `~/.config/fdx/settings.json`. `/config key=value` still works for scripts (`animation`, `timestamps`, `auto_scroll`, `activity`, `auto_approve_reads`, `auto_approve_writes`, `auto_approve_commands`, `network`, `permission_mode`, `theme`, `model`).
+`/config` opens a settings panel: `↑/↓` selects a row, `←/→`, `Space` or `Enter` changes it, `r` resets the row, `R` resets everything and `Esc` closes. Each row shows its value and scope (`default`, `user`, `project`, `project (local)` or `env-managed`). Changes apply immediately and persist atomically in `~/.config/fdx/settings.json`, preserving unknown keys. `/config key=value` still works for scripts (`animation`, `timestamps`, `auto_scroll`, `activity`, `auto_approve_reads`, `auto_approve_writes`, `auto_approve_commands`, `network`, `permission_mode`, `theme`, `model`); invalid values are rejected with the allowed choices.
 
 ## Configuration
 

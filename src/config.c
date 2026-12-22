@@ -12,6 +12,7 @@
 #include <string.h>
 #include <strings.h>
 #include <ctype.h>
+#include <unistd.h>
 
 void config_defaults(Config *c) {
     memset(c, 0, sizeof *c);
@@ -370,6 +371,8 @@ static void settings_apply_providers(Config *c, JVal *provs) {
     }
 }
 
+static void setting_note_source(Config *c, const char *json_path, int source);
+
 static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_src) {
     if (!o || o->t != J_OBJ) return;
     const char *model = j_as_str(j_obj_get(o, "model"), "");
@@ -412,13 +415,22 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     const char *theme = j_as_str(j_obj_get(o, "theme"), "");
     if (theme[0]) snprintf(c->theme, sizeof c->theme, "%s", theme);
     JVal *v;
-    if ((v = j_obj_get(o, "animation"))) c->animation = j_as_bool(v, c->animation);
-    if ((v = j_obj_get(o, "showTimestamps")) || (v = j_obj_get(o, "show_timestamps")))
+    if ((v = j_obj_get(o, "animation"))) {
+        c->animation = j_as_bool(v, c->animation);
+        setting_note_source(c, "animation", source);
+    }
+    if ((v = j_obj_get(o, "showTimestamps")) || (v = j_obj_get(o, "show_timestamps"))) {
         c->show_timestamps = j_as_bool(v, c->show_timestamps);
-    if ((v = j_obj_get(o, "autoScroll")) || (v = j_obj_get(o, "auto_scroll")))
+        setting_note_source(c, "showTimestamps", source);
+    }
+    if ((v = j_obj_get(o, "autoScroll")) || (v = j_obj_get(o, "auto_scroll"))) {
         c->auto_scroll = j_as_bool(v, c->auto_scroll);
-    if ((v = j_obj_get(o, "showActivity")) || (v = j_obj_get(o, "show_activity")))
+        setting_note_source(c, "autoScroll", source);
+    }
+    if ((v = j_obj_get(o, "showActivity")) || (v = j_obj_get(o, "show_activity"))) {
         c->show_activity = j_as_bool(v, c->show_activity);
+        setting_note_source(c, "showActivity", source);
+    }
 
     /* Claude Code permission rules. Lists merge across scopes; evaluation
      * (deny -> ask -> allow) lives in permissions.c. */
@@ -428,11 +440,26 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
         settings_apply_rule_list(&c->perm_ask,   j_obj_get(perms, "ask"),   source);
         settings_apply_rule_list(&c->perm_allow, j_obj_get(perms, "allow"), source);
         const char *dm = j_as_str(j_obj_get(perms, "defaultMode"), "");
-        if (dm[0]) snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", dm);
-        if ((v = j_obj_get(perms, "autoApproveReads"))) c->auto_approve_reads = j_as_bool(v, c->auto_approve_reads);
-        if ((v = j_obj_get(perms, "autoApproveWrites"))) c->auto_approve_writes = j_as_bool(v, c->auto_approve_writes);
-        if ((v = j_obj_get(perms, "autoApproveCommands"))) c->auto_approve_commands = j_as_bool(v, c->auto_approve_commands);
-        if ((v = j_obj_get(perms, "network"))) c->perm_network = j_as_bool(v, c->perm_network);
+        if (dm[0]) {
+            snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", dm);
+            setting_note_source(c, "permissions.defaultMode", source);
+        }
+        if ((v = j_obj_get(perms, "autoApproveReads"))) {
+            c->auto_approve_reads = j_as_bool(v, c->auto_approve_reads);
+            setting_note_source(c, "permissions.autoApproveReads", source);
+        }
+        if ((v = j_obj_get(perms, "autoApproveWrites"))) {
+            c->auto_approve_writes = j_as_bool(v, c->auto_approve_writes);
+            setting_note_source(c, "permissions.autoApproveWrites", source);
+        }
+        if ((v = j_obj_get(perms, "autoApproveCommands"))) {
+            c->auto_approve_commands = j_as_bool(v, c->auto_approve_commands);
+            setting_note_source(c, "permissions.autoApproveCommands", source);
+        }
+        if ((v = j_obj_get(perms, "network"))) {
+            c->perm_network = j_as_bool(v, c->perm_network);
+            setting_note_source(c, "permissions.network", source);
+        }
         JVal *db = j_obj_get(perms, "disableBypassPermissionsMode");
         if (db) c->perm_disable_bypass =
             (db->t == J_STR && !strcmp(j_as_str(db, ""), "disable")) ||
@@ -566,6 +593,63 @@ int config_setting_find(const char *key) {
     return -1;
 }
 
+static unsigned char scope_from_source(int source) {
+    switch (source) {
+        case PERM_SRC_USER:    return CONFIG_SCOPE_USER;
+        case PERM_SRC_PROJECT: return CONFIG_SCOPE_PROJECT;
+        case PERM_SRC_LOCAL:   return CONFIG_SCOPE_LOCAL;
+        case PERM_SRC_ENV:     return CONFIG_SCOPE_ENV;
+        default:               return CONFIG_SCOPE_DEFAULT;
+    }
+}
+
+static void setting_note_source(Config *c, const char *json_path, int source) {
+    if (!c || !json_path) return;
+    for (int i = 0; i < config_setting_count(); i++) {
+        if (!strcmp(SETTINGS[i].json_path, json_path)) {
+            c->setting_source[i] = scope_from_source(source);
+            return;
+        }
+    }
+}
+
+const char *config_setting_scope_label(const Config *c, int index) {
+    if (!c || index < 0 || index >= config_setting_count()) return "default";
+    switch (c->setting_source[index]) {
+        case CONFIG_SCOPE_USER:    return "user";
+        case CONFIG_SCOPE_PROJECT: return "project";
+        case CONFIG_SCOPE_LOCAL:   return "project (local)";
+        case CONFIG_SCOPE_ENV:     return "env-managed";
+        default:                  return "default";
+    }
+}
+
+int config_setting_validate(int index, const char *value, char *err, size_t n) {
+    if (index < 0 || index >= config_setting_count() || !value) {
+        if (err && n) snprintf(err, n, "unknown setting");
+        return -1;
+    }
+    if (index == 8) {
+        if (config_perm_mode_index(value) < 0) {
+            if (err && n) {
+                snprintf(err, n, "permission_mode must be one of: ");
+                size_t used = strlen(err);
+                for (int i = 0; i < config_perm_mode_count() && used < n; i++)
+                    used += (size_t)snprintf(err + used, n - used, "%s%s", i ? ", " : "", config_perm_mode_name(i));
+            }
+            return -1;
+        }
+        return 0;
+    }
+    if (strcasecmp(value, "on") && strcasecmp(value, "off") &&
+        strcasecmp(value, "true") && strcasecmp(value, "false") &&
+        strcmp(value, "1") && strcmp(value, "0")) {
+        if (err && n) snprintf(err, n, "%s must be on or off", SETTINGS[index].key);
+        return -1;
+    }
+    return 0;
+}
+
 static int *setting_bool_ptr(Config *c, int index) {
     switch (index) {
         case 0: return &c->animation;
@@ -606,19 +690,39 @@ int config_setting_adjust(Config *c, int index, int delta) {
 }
 
 int config_setting_set(Config *c, int index, const char *value) {
-    if (index < 0 || index >= config_setting_count() || !value) return 0;
+    if (config_setting_validate(index, value, NULL, 0) != 0) return 0;
     if (index == 8) {
         int at = config_perm_mode_index(value);
-        if (at < 0) return 0;
         snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", PERM_MODES[at]);
         return 1;
     }
     int *target = setting_bool_ptr(c, index);
     if (!target) return 0;
-    if (!strcasecmp(value, "on") || !strcasecmp(value, "true") || !strcmp(value, "1")) *target = 1;
-    else if (!strcasecmp(value, "off") || !strcasecmp(value, "false") || !strcmp(value, "0")) *target = 0;
-    else return 0;
+    *target = !strcasecmp(value, "on") || !strcasecmp(value, "true") || !strcmp(value, "1");
     return 1;
+}
+
+int config_setting_reset(Config *c, int index) {
+    if (!c || index < 0 || index >= config_setting_count()) return 0;
+    Config defaults;
+    config_defaults(&defaults);
+    if (index == 8) {
+        snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", defaults.perm_default_mode);
+    } else {
+        int *target = setting_bool_ptr(c, index);
+        int *initial = setting_bool_ptr(&defaults, index);
+        if (!target || !initial) return 0;
+        *target = *initial;
+    }
+    c->setting_source[index] = CONFIG_SCOPE_DEFAULT;
+    return 1;
+}
+
+int config_setting_reset_all(Config *c) {
+    if (!c) return 0;
+    int n = 0;
+    for (int i = 0; i < config_setting_count(); i++) n += config_setting_reset(c, i);
+    return n;
 }
 
 /* Sets one dotted key in a JSON object, creating intermediate objects. */
@@ -638,10 +742,9 @@ static void json_set_dotted(JVal *obj, const char *path, JVal *value) {
     json_set_dotted(child, dot + 1, value);
 }
 
-int config_setting_save(const Config *c, int index, const char *path) {
-    if (!path || !*path || index < 0 || index >= config_setting_count()) return -1;
+static JVal *load_json_object(const char *path) {
     JVal *root = NULL;
-    FILE *f = fopen(path, "r");
+    FILE *f = path ? fopen(path, "r") : NULL;
     if (f) {
         Sb b; sb_init(&b);
         char buf[4096]; size_t n;
@@ -651,25 +754,61 @@ int config_setting_save(const Config *c, int index, const char *path) {
         sb_free(&b);
     }
     if (!root || root->t != J_OBJ) { j_free(root); root = j_obj(); }
+    return root;
+}
 
-    char value[64];
-    config_setting_value(c, index, value, sizeof value);
-    JVal *json = SETTINGS[index].kind == SETTING_MODE ? j_str(value) : j_bool(!strcmp(value, "on"));
-    json_set_dotted(root, SETTINGS[index].json_path, json);
-    char *dump = j_dump(root);
-    j_free(root);
-    if (!dump) return -1;
-
+/* Write via a same-directory temp file + rename so a crash never leaves a
+ * half-written settings file. */
+static int write_json_atomic(const char *path, const char *dump) {
     char dir[1024];
     snprintf(dir, sizeof dir, "%s", path);
     char *slash = strrchr(dir, '/');
     if (slash) { *slash = 0; if (dir[0]) fs_mkdir_p(dir); }
-    FILE *out = fopen(path, "w");
-    if (!out) { free(dump); return -1; }
+
+    char tmp[1100];
+    snprintf(tmp, sizeof tmp, "%s.XXXXXX", path);
+    int fd = mkstemp(tmp);
+    if (fd < 0) return -1;
+    FILE *out = fdopen(fd, "w");
+    if (!out) { close(fd); unlink(tmp); return -1; }
     int rc = fprintf(out, "%s\n", dump) < 0 ? -1 : 0;
+    if (rc == 0 && fflush(out) != 0) rc = -1;
+    if (rc == 0 && fsync(fd) != 0) rc = -1;
     if (fclose(out) != 0) rc = -1;
+    if (rc == 0 && rename(tmp, path) != 0) rc = -1;
+    if (rc != 0) unlink(tmp);
+    return rc;
+}
+
+static int save_settings_object(JVal *root, const char *path) {
+    char *dump = j_dump(root);
+    j_free(root);
+    if (!dump) return -1;
+    int rc = write_json_atomic(path, dump);
     free(dump);
     return rc;
+}
+
+int config_setting_save(const Config *c, int index, const char *path) {
+    if (!path || !*path || index < 0 || index >= config_setting_count()) return -1;
+    JVal *root = load_json_object(path);
+    char value[64];
+    config_setting_value(c, index, value, sizeof value);
+    JVal *json = SETTINGS[index].kind == SETTING_MODE ? j_str(value) : j_bool(!strcmp(value, "on"));
+    json_set_dotted(root, SETTINGS[index].json_path, json);
+    return save_settings_object(root, path);
+}
+
+int config_settings_save_all(const Config *c, const char *path) {
+    if (!path || !*path) return -1;
+    JVal *root = load_json_object(path);
+    for (int i = 0; i < config_setting_count(); i++) {
+        char value[64];
+        config_setting_value(c, i, value, sizeof value);
+        JVal *json = SETTINGS[i].kind == SETTING_MODE ? j_str(value) : j_bool(!strcmp(value, "on"));
+        json_set_dotted(root, SETTINGS[i].json_path, json);
+    }
+    return save_settings_object(root, path);
 }
 
 /* ---- permission rule storage (shared with permissions.c) ---- */

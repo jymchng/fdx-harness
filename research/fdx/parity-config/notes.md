@@ -177,3 +177,17 @@ discover or change from the command. The implementation keeps `/config
 key=value` working, opens the popup when no argument is given, supports
 Up/Down + Left/Right (and Space/Enter), applies changes immediately and writes
 the user setting to `~/.config/fdx/settings.json` so it survives a restart.
+
+## Hardening follow-up
+
+After the first parity pass:
+
+- Values are validated before they are applied; `/config permission_mode=...`
+  reports the full allowed list instead of a generic usage error.
+- `r` resets the focused row and `R` resets all rows to built-in defaults.
+- Rows show provenance: `default`, `user`, `project`, `project (local)` or
+  `env-managed` (from `FDX_SETTINGS`).
+- Settings writes go through a same-directory temp file plus `rename`, and the
+  JSON object is parsed/re-serialized so unknown keys at any depth survive.
+- `test_config` covers invalid values, reset/reset-all, scope precedence and
+  unknown-key preservation; `test_ux` checks the mode vocabulary stays valid.

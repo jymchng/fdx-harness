@@ -116,7 +116,19 @@ typedef struct Config {
 
     /* user-configurable lifecycle hooks (Claude Code settings.json shape) */
     HookSet hooks;
+
+    /* where each /config row's effective value came from (CONFIG_SCOPE_*) */
+    unsigned char setting_source[16];
 } Config;
+
+/* /config row provenance, low to high precedence like the settings files. */
+enum {
+    CONFIG_SCOPE_DEFAULT = 0,
+    CONFIG_SCOPE_USER,
+    CONFIG_SCOPE_PROJECT,
+    CONFIG_SCOPE_LOCAL,
+    CONFIG_SCOPE_ENV,
+};
 
 void config_defaults(Config *c);
 /* loads ~/.config/fdx/config.toml (or $FDX_CONFIG); missing file -> defaults.
@@ -147,10 +159,19 @@ void config_setting_value(const Config *c, int index, char *buf, size_t n);
 int config_setting_find(const char *key);
 /* Applies a left/right step (or a boolean toggle). Returns 1 when handled. */
 int config_setting_adjust(Config *c, int index, int delta);
+/* Validates a textual value; 0 = valid, -1 = invalid with a message. */
+int config_setting_validate(int index, const char *value, char *err, size_t n);
 /* Sets a row from a textual value ("on"/"off" or a mode name). */
 int config_setting_set(Config *c, int index, const char *value);
-/* Writes one row to a JSON settings file, preserving the other keys. */
+/* Resets one row / every row to its built-in default. */
+int config_setting_reset(Config *c, int index);
+int config_setting_reset_all(Config *c);
+/* "user" | "project" | "env-managed" | "default" for the scope indicator. */
+const char *config_setting_scope_label(const Config *c, int index);
+/* Writes one row / every row to a JSON settings file, atomically and while
+ * preserving unknown keys. */
 int config_setting_save(const Config *c, int index, const char *path);
+int config_settings_save_all(const Config *c, const char *path);
 
 /* Permission default-mode vocabulary shared with ux.c and the settings UI. */
 int config_perm_mode_count(void);

@@ -441,10 +441,11 @@ void app_build_settings_popup(App *ap) {
     char **items = xmalloc((size_t)(n + 1) * sizeof *items);
     char **descs = xmalloc((size_t)(n + 1) * sizeof *descs);
     for (int i = 0; i < n; i++) {
-        char value[64];
+        char value[64], desc[96];
         config_setting_value(&ap->cfg, i, value, sizeof value);
+        snprintf(desc, sizeof desc, "%s · %s", value, config_setting_scope_label(&ap->cfg, i));
         items[i] = xstrdup(config_setting_label(i));
-        descs[i] = xstrdup(value);
+        descs[i] = xstrdup(desc);
     }
     popup_set_owned(ap, POPUP_SETTINGS, items, descs, (size_t)n);
 }
@@ -456,6 +457,23 @@ static void app_settings_adjust(App *ap, int delta) {
     char path[1024];
     perm_scope_path(ap, "user", path, sizeof path);
     (void)config_setting_save(&ap->cfg, index, path);
+    app_build_settings_popup(ap);
+    ap->popup.sel = index;
+    ap->dirty = 1;
+}
+
+static void app_settings_reset(App *ap, int all) {
+    int index = ap->popup.sel;
+    char path[1024];
+    perm_scope_path(ap, "user", path, sizeof path);
+    if (all) {
+        config_setting_reset_all(&ap->cfg);
+        (void)config_settings_save_all(&ap->cfg, path);
+    } else {
+        if (index < 0 || index >= config_setting_count()) return;
+        config_setting_reset(&ap->cfg, index);
+        (void)config_setting_save(&ap->cfg, index, path);
+    }
     app_build_settings_popup(ap);
     ap->popup.sel = index;
     ap->dirty = 1;
@@ -1263,7 +1281,9 @@ void app_do_command(App *ap, const char *line) {
                 sys_msg(ap, xstrdupf("model = %s", ap->cfg.default_model));
             } else {
                 int setting = config_setting_find(key);
-                if (setting >= 0 && config_setting_set(&ap->cfg, setting, val)) {
+                char err[192] = "";
+                if (setting >= 0 && config_setting_validate(setting, val, err, sizeof err) == 0 &&
+                    config_setting_set(&ap->cfg, setting, val)) {
                     char path[1024];
                     perm_scope_path(ap, "user", path, sizeof path);
                     (void)config_setting_save(&ap->cfg, setting, path);
@@ -1271,6 +1291,8 @@ void app_do_command(App *ap, const char *line) {
                     config_setting_value(&ap->cfg, setting, shown, sizeof shown);
                     sys_msg(ap, xstrdupf("%s = %s", key, shown));
                     ap->dirty = 1;
+                } else if (err[0]) {
+                    sys_msg_error(ap, err);
                 } else {
                     sys_msg_error(ap, "Usage: /config [key=value] — animation, timestamps, auto_scroll, activity, auto_approve_reads, auto_approve_writes, auto_approve_commands, network, permission_mode, theme, model");
                 }
@@ -1590,6 +1612,8 @@ static void dispatch_conversation(App *ap, Key *k) {
             case K_CHAR: {
                 if (ap->popup.kind == POPUP_SETTINGS) {
                     if (k->cp == ' ') app_settings_adjust(ap, 1);
+                    else if (k->cp == 'r') app_settings_reset(ap, 0);
+                    else if (k->cp == 'R') app_settings_reset(ap, 1);
                     return;
                 }
                 char tmp[8]; int tl = 0;
