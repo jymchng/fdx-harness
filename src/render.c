@@ -731,6 +731,10 @@ static void draw_footer(App *ap, int y0) {
                 snprintf(line, sizeof line, "  ⏸ plan mode on (shift+tab to cycle)"); break;
             case UX_MODE_BYPASS:
                 snprintf(line, sizeof line, "  ⏵⏵⏵ bypass permissions on (shift+tab to cycle)"); break;
+            case UX_MODE_AUTO:
+                snprintf(line, sizeof line, "  ⏵⏵ auto mode on (shift+tab to cycle)"); break;
+            case UX_MODE_DONT_ASK:
+                snprintf(line, sizeof line, "  ⏵⏵ don't ask mode on (shift+tab to cycle)"); break;
             default:
                 snprintf(line, sizeof line, "  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts"); break;
         }

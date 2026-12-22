@@ -25,6 +25,18 @@ const char *perm_decision_name(PermDecision d);
 int perm_is_destructive(const char *command);
 const char *perm_destructive_reason(const char *command);
 
+/* 1 when the command reaches the network (curl, wget, ssh, ...). */
+int perm_is_network(const char *command);
+/* 1 for filesystem commands that accept-edits mode may auto-approve
+ * (mkdir, touch, mv, cp, ln); never true for destructive rm. */
+int perm_is_fs_edit_command(const char *command);
+/* Risk level recorded with an approval: 0 read-only, 1 write,
+ * 2 command/network, 3 destructive. */
+int perm_risk_level(const char *tool, const char *arg, int destructive);
+/* Session "don't ask again" key for one invocation ("tool:argument"),
+ * shared by the permission gate and the approval that remembers it. */
+void perm_remember_key(const char *tool, const char *arg, char *buf, size_t n);
+
 typedef struct Approval {
     char *title;    /* "Execute command", "Create file", ... */
     char *target;   /* the command line or path */

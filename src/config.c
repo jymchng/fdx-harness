@@ -48,6 +48,7 @@ void config_defaults(Config *c) {
     c->ws_cleanup_completed = 0;
     snprintf(c->perm_mode, sizeof c->perm_mode, "autonomous");
     c->perm_network = 0;
+    snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "manual");
     c->exec_max_runtime_seconds = 3600;
     c->exec_detect_stuck = 1;
     c->exec_auto_restart = 1;
@@ -81,7 +82,20 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         if (!strcmp(key, "animation")) c->animation = bval;
         else if (!strcmp(key, "show_activity")) c->show_activity = bval;
     } else if (!strcmp(section, "permissions")) {
-        if (!strcmp(key, "auto_approve_reads")) c->auto_approve_reads = bval;
+        /* one block for every [permissions] key: a second `else if` for the
+         * same section would be unreachable and silently drop keys */
+        if (!strcmp(key, "mode")) {
+            if (!strcmp(val, "autonomous") || !strcmp(val, "allowlist") ||
+                !strcmp(val, "always_ask") || !strcmp(val, "tiers"))
+                snprintf(c->perm_mode, sizeof c->perm_mode, "%s", val);
+        }
+        else if (!strcmp(key, "network")) c->perm_network = bval;
+        else if (!strcmp(key, "default_mode")) snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", val);
+        else if (!strcmp(key, "disable_bypass")) c->perm_disable_bypass = bval;
+        else if (!strcmp(key, "allow")) config_perm_add(&c->perm_allow, val, PERM_SRC_CONFIG);
+        else if (!strcmp(key, "deny")) config_perm_add(&c->perm_deny, val, PERM_SRC_CONFIG);
+        else if (!strcmp(key, "ask")) config_perm_add(&c->perm_ask, val, PERM_SRC_CONFIG);
+        else if (!strcmp(key, "auto_approve_reads")) c->auto_approve_reads = bval;
         else if (!strcmp(key, "auto_approve_writes")) c->auto_approve_writes = bval;
         else if (!strcmp(key, "auto_approve_commands")) c->auto_approve_commands = bval;
     } else if (!strcmp(section, "sessions")) {
@@ -114,19 +128,6 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         }
         else if (!strcmp(key, "preserve_on_failure")) c->ws_preserve_on_failure = bval;
         else if (!strcmp(key, "cleanup_completed")) c->ws_cleanup_completed = bval;
-    } else if (!strcmp(section, "permissions")) {
-        if (!strcmp(key, "mode")) {
-            if (!strcmp(val, "autonomous") || !strcmp(val, "allowlist") ||
-                !strcmp(val, "always_ask") || !strcmp(val, "tiers"))
-                snprintf(c->perm_mode, sizeof c->perm_mode, "%s", val);
-        }
-        else if (!strcmp(key, "network")) c->perm_network = bval;
-        else if (!strcmp(key, "allow")) config_perm_add(&c->perm_allow, val, PERM_SRC_CONFIG);
-        else if (!strcmp(key, "deny")) config_perm_add(&c->perm_deny, val, PERM_SRC_CONFIG);
-        else if (!strcmp(key, "ask")) config_perm_add(&c->perm_ask, val, PERM_SRC_CONFIG);
-        else if (!strcmp(key, "auto_approve_reads")) c->auto_approve_reads = bval;
-        else if (!strcmp(key, "auto_approve_writes")) c->auto_approve_writes = bval;
-        else if (!strcmp(key, "auto_approve_commands")) c->auto_approve_commands = bval;
     } else if (!strcmp(section, "execution")) {
         if (!strcmp(key, "max_runtime_seconds")) c->exec_max_runtime_seconds = ival > 0 ? ival : 3600;
         else if (!strcmp(key, "detect_stuck_agents")) c->exec_detect_stuck = bval;
@@ -162,6 +163,8 @@ static void apply_env_overrides(Config *c) {
     if (me && *me) snprintf(c->default_model, sizeof c->default_model, "%s", me);
     const char *be = getenv("FDX_BASE_URL");
     if (be && *be) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", be);
+    const char *pme = getenv("FDX_PERMISSION_MODE");
+    if (pme && *pme) snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", pme);
 }
 
 int config_load(Config *c, const char *explicit_path) {
@@ -267,6 +270,12 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
         settings_apply_rule_list(&c->perm_deny,  j_obj_get(perms, "deny"),  source);
         settings_apply_rule_list(&c->perm_ask,   j_obj_get(perms, "ask"),   source);
         settings_apply_rule_list(&c->perm_allow, j_obj_get(perms, "allow"), source);
+        const char *dm = j_as_str(j_obj_get(perms, "defaultMode"), "");
+        if (dm[0]) snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", dm);
+        JVal *db = j_obj_get(perms, "disableBypassPermissionsMode");
+        if (db) c->perm_disable_bypass =
+            (db->t == J_STR && !strcmp(j_as_str(db, ""), "disable")) ||
+            j_as_bool(db, c->perm_disable_bypass);
     }
     /* "hooks": Claude Code's matcher-group map keyed by lifecycle event.
      * All documented event names are parsed (so /hooks can show them);

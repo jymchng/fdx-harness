@@ -169,6 +169,8 @@ const char *ux_mode_label(UxMode m) {
         case UX_MODE_ACCEPT_EDITS:return "accept edits";
         case UX_MODE_PLAN:        return "plan";
         case UX_MODE_BYPASS:      return "bypass permissions";
+        case UX_MODE_AUTO:        return "auto";
+        case UX_MODE_DONT_ASK:    return "don't ask";
         default:                  return "?";
     }
 }
@@ -179,14 +181,60 @@ const char *ux_mode_pill(UxMode m) {
         case UX_MODE_ACCEPT_EDITS:return "⏵⏵ accept edits on";
         case UX_MODE_PLAN:        return "⏸ plan mode on";
         case UX_MODE_BYPASS:      return "⏵⏵⏵ bypass permissions on";
+        case UX_MODE_AUTO:        return "⏵⏵ auto mode on";
+        case UX_MODE_DONT_ASK:    return "⏵⏵ don't ask mode on";
         default:                  return NULL;
     }
 }
 
+/* Shift+Tab cycle, matching the observed Claude Code cycle
+ * (auto -> manual -> accept edits -> plan -> auto). Bypass and dontAsk are
+ * reachable with --permission-mode, settings and /permissions. */
+static const UxMode MODE_CYCLE[] = {
+    UX_MODE_MANUAL, UX_MODE_ACCEPT_EDITS, UX_MODE_PLAN, UX_MODE_AUTO
+};
+#define MODE_CYCLE_N ((int)(sizeof MODE_CYCLE / sizeof MODE_CYCLE[0]))
+
 UxMode ux_mode_next(UxMode m) {
-    int n = (int)m + 1;
-    if (n >= UX_MODE_COUNT) n = 0;
-    return (UxMode)n;
+    for (int i = 0; i < MODE_CYCLE_N; i++)
+        if (MODE_CYCLE[i] == m) return MODE_CYCLE[(i + 1) % MODE_CYCLE_N];
+    return UX_MODE_MANUAL;   /* bypass/dontAsk jump back to the cycle */
+}
+
+int ux_mode_from_name(const char *name) {
+    if (!name || !*name) return -1;
+    struct { const char *n; UxMode m; } names[] = {
+        { "default",           UX_MODE_MANUAL },
+        { "manual",            UX_MODE_MANUAL },
+        { "acceptedits",       UX_MODE_ACCEPT_EDITS },
+        { "accept-edits",      UX_MODE_ACCEPT_EDITS },
+        { "accept edits",      UX_MODE_ACCEPT_EDITS },
+        { "accept_edits",      UX_MODE_ACCEPT_EDITS },
+        { "plan",              UX_MODE_PLAN },
+        { "auto",              UX_MODE_AUTO },
+        { "dontask",           UX_MODE_DONT_ASK },
+        { "dont-ask",          UX_MODE_DONT_ASK },
+        { "don't ask",         UX_MODE_DONT_ASK },
+        { "dont_ask",          UX_MODE_DONT_ASK },
+        { "bypasspermissions", UX_MODE_BYPASS },
+        { "bypass-permissions",UX_MODE_BYPASS },
+        { "bypass",            UX_MODE_BYPASS },
+        { NULL, UX_MODE_MANUAL }
+    };
+    for (int i = 0; names[i].n; i++)
+        if (strcasecmp(name, names[i].n) == 0) return (int)names[i].m;
+    return -1;
+}
+
+int ux_mode_decide(UxMode m, int is_edit, int destructive) {
+    if (destructive) return UX_DECIDE_ASK;   /* never auto-approved */
+    switch (m) {
+        case UX_MODE_ACCEPT_EDITS: return is_edit ? UX_DECIDE_APPROVE : UX_DECIDE_ASK;
+        case UX_MODE_AUTO:
+        case UX_MODE_BYPASS:       return UX_DECIDE_APPROVE;
+        case UX_MODE_DONT_ASK:     return UX_DECIDE_DECLINE;
+        default:                   return UX_DECIDE_ASK;
+    }
 }
 
 /* ---------- spinner & verbs ---------- */
