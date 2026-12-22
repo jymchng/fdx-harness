@@ -112,6 +112,13 @@ static void test_permissions_and_modes(void) {
     CHECK(strstr(ux_mode_pill(UX_MODE_AUTO), "auto") != NULL);
     CHECK(strstr(ux_mode_pill(UX_MODE_DONT_ASK), "don't ask") != NULL);
 
+    /* hub header summary: nonzero sections only, in urgency order */
+    char summary[96];
+    ux_hub_count_line(1, 3, 0, 2, summary, sizeof summary);
+    CHECK(strcmp(summary, "1 waiting · 3 working · 2 completed") == 0);
+    ux_hub_count_line(0, 0, 0, 0, summary, sizeof summary);
+    CHECK(strcmp(summary, "no sessions") == 0);
+
     /* Claude Code mode names parse (and unknown names are rejected) */
     CHECK(ux_mode_from_name("default") == UX_MODE_MANUAL);
     CHECK(ux_mode_from_name("acceptEdits") == UX_MODE_ACCEPT_EDITS);
