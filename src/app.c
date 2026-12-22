@@ -201,33 +201,34 @@ Attachment *app_add_attachment(App *ap, const char *content) {
 }
 
 /* ---- popups ---- */
+#define POPUP_VIEW_MAX 200
+
 void app_popup_close(App *ap) {
-    fs_free_list(ap->popup.items, ap->popup.n);
-    if (ap->popup.descs) {
-        for (size_t i = 0; i < ap->popup.n; i++) free(ap->popup.descs[i]);
-        free(ap->popup.descs);
-    }
-    memset(&ap->popup, 0, sizeof ap->popup);
-    ap->popup.kind = POPUP_NONE;
+    Popup *p = &ap->popup;
+    fs_free_list(p->all_items, p->nall);
+    fs_free_list(p->all_descs, p->nall);
+    if (p->files) fileindex_release(ap->files, p->files);
+    free(p->items);
+    free(p->descs);
+    memset(p, 0, sizeof *p);
+    p->kind = POPUP_NONE;
 }
 
-static void popup_set_items(App *ap, char **items, char **descs, size_t n) {
-    ap->popup.items = items;
-    ap->popup.descs = descs;
-    ap->popup.n = n;
-    ap->popup.sel = 0;
-}
-
-/* build a picker popup (model / theme): items owned copies */
+/* build a picker popup: takes ownership of the lists and shows all of them */
 static void popup_set_owned(App *ap, int kind, char **items, char **descs, size_t n) {
     app_popup_close(ap);
-    ap->popup.kind = kind;
-    popup_set_items(ap, items, descs, n);
+    Popup *p = &ap->popup;
+    p->kind = kind;
+    p->all_items = items;
+    p->all_descs = descs;
+    p->n = p->nall = p->total = n;
+    p->items = xmalloc((n + 1) * sizeof *p->items);
+    p->descs = xmalloc((n + 1) * sizeof *p->descs);
+    memcpy(p->items, items, n * sizeof *items);
+    memcpy(p->descs, descs, n * sizeof *descs);
 }
 
 void app_build_command_popup(App *ap) {
-    app_popup_close(ap);          /* wipes popup state */
-    ap->popup.kind = POPUP_COMMANDS;
     size_t n = ux_command_count();
     char **items = xmalloc((n + 1) * sizeof *items);
     char **descs = xmalloc((n + 1) * sizeof *descs);
@@ -242,17 +243,38 @@ void app_build_command_popup(App *ap) {
         descs[k] = xstrdup(c->desc);
         k++;
     }
-    popup_set_items(ap, items, descs, k);
+    popup_set_owned(ap, POPUP_COMMANDS, items, descs, k);
     app_popup_filter(ap);
 }
 
+static void files_indexed(void *ud) {     /* index worker thread */
+    (void)ud;
+    ev_post(EV_FILES_INDEXED, 0);
+}
+
+/* Shows the cached list at once and refreshes it in the background. The
+ * caller sets token_start and filters. */
 void app_build_files_popup(App *ap) {
     app_popup_close(ap);          /* wipes popup state */
+    if (!ap->files)
+        ap->files = fileindex_new(ap->root, FILEINDEX_MAX_FILES, files_indexed, NULL);
     ap->popup.kind = POPUP_FILES;
-    size_t nf = 0;
-    char **files = fs_walk_files(ap->root, &nf, 4000);
-    popup_set_items(ap, files, NULL, nf);
+    ap->popup.files = fileindex_acquire(ap->files);
+    fileindex_refresh(ap->files);
+}
+
+/* a new file list arrived: swap it in, keeping the highlighted path */
+static void popup_files_refreshed(App *ap) {
+    Popup *p = &ap->popup;
+    if (p->kind != POPUP_FILES) return;
+    char *was = p->n ? xstrdup(p->items[p->sel]) : NULL;
+    FileList *old = p->files;
+    p->files = fileindex_acquire(ap->files);
     app_popup_filter(ap);
+    for (size_t i = 0; was && i < p->n; i++)
+        if (!strcmp(p->items[i], was)) { p->sel = (int)i; break; }
+    free(was);
+    fileindex_release(ap->files, old);
 }
 
 void app_build_model_popup(App *ap) {
@@ -285,44 +307,68 @@ void app_build_theme_popup(App *ap) {
     popup_set_owned(ap, POPUP_THEME, items, descs, n);
 }
 
-void app_popup_filter(App *ap) {
-    if (ap->popup.kind == POPUP_NONE) return;
+/* the text after the "/" or "@" up to the cursor; malloc'd */
+static char *popup_token(App *ap) {
     Editor *e = ap->cur ? &ap->cur->ed : &ap->new_ed;
     size_t ts = ap->popup.token_start;
-    char *token = NULL;
-    if (e->cur > ts && ts <= e->buf.len)
-        token = xstrndup(e->buf.s + ts + 1, e->cur - ts - 1); /* skip '/', '@' */
-    if (!token) token = xstrdup("");
-    char **items = NULL, **descs = NULL;
-    size_t n = 0, cap = 0;
-    for (size_t i = 0; i < ap->popup.n; i++) {
-        const char *cand = ap->popup.items[i];
-        int match;
-        if (token[0] == 0) match = 1;
-        else if (ap->popup.kind == POPUP_COMMANDS)
-            match = str_starts_ci(cand, token) || strcasestr(cand, token);
-        else if (ap->popup.kind == POPUP_MODEL || ap->popup.kind == POPUP_THEME)
-            match = str_starts_ci(cand, token) || strcasestr(cand, token);
-        else
-            match = fuzzy_match(token, cand);
-        if (!match) continue;
-        if (ap->popup.kind == POPUP_FILES && token[0] && !strcasestr(cand, token)) continue;
-        if (n == cap) { cap = cap ? cap * 2 : 16; items = xrealloc(items, cap * sizeof *items); descs = xrealloc(descs, cap * sizeof *descs); }
-        items[n] = xstrdup(cand);
-        descs[n] = ap->popup.descs && ap->popup.descs[i] ? xstrdup(ap->popup.descs[i]) : NULL;
-        n++;
-        if (n >= 200) break;
+    if (e->cur <= ts || ts > e->buf.len) return xstrdup("");
+    return xstrndup(e->buf.s + ts + 1, e->cur - ts - 1);
+}
+
+/* rebuild the visible view from the full list; safe after any edit */
+void app_popup_filter(App *ap) {
+    Popup *p = &ap->popup;
+    if (p->kind == POPUP_NONE) return;
+    char *token = popup_token(ap);
+    p->n = p->total = 0;
+    if (p->kind == POPUP_FILES) {
+        p->sel = 0;                       /* the best match */
+        if (p->files) {
+            uint32_t hit[POPUP_VIEW_MAX];
+            p->n = filelist_search(p->files, token, hit, POPUP_VIEW_MAX, &p->total);
+            p->items = xrealloc(p->items, (p->n + 1) * sizeof *p->items);
+            for (size_t i = 0; i < p->n; i++)
+                p->items[i] = (char *)filelist_path(p->files, hit[i]);
+        }
+    } else {
+        for (size_t i = 0; i < p->nall; i++) {
+            if (token[0] && !strcasestr(p->all_items[i], token)) continue;
+            p->items[p->n] = p->all_items[i];
+            p->descs[p->n++] = p->all_descs[i];
+        }
+        p->total = p->n;
+        if (p->sel >= (int)p->n) p->sel = p->n > 0 ? (int)p->n - 1 : 0;
     }
-    fs_free_list(ap->popup.items, ap->popup.n);
-    if (ap->popup.descs) {
-        for (size_t i = 0; i < ap->popup.n; i++) free(ap->popup.descs[i]);
-        free(ap->popup.descs);
-    }
-    ap->popup.items = items;
-    ap->popup.descs = descs;
-    ap->popup.n = n;
-    if (ap->popup.sel >= (int)n) ap->popup.sel = n > 0 ? (int)n - 1 : 0;
     free(token);
+}
+
+/* 1 when Enter should send the prompt instead of picking a file: nothing to
+ * pick, or the mention is already a complete path */
+static int popup_mention_done(App *ap) {
+    char *token = popup_token(ap);
+    int done = ap->popup.n == 0;
+    for (size_t i = 0; !done && i < ap->popup.n; i++)
+        done = !strcmp(ap->popup.items[i], token);
+    free(token);
+    return done;
+}
+
+/* after an edit: a file mention stays open without matches (so Backspace can
+ * recover) until a space shows that the text moved on */
+static void popup_after_edit(App *ap) {
+    app_popup_filter(ap);
+    if (ap->popup.n) return;
+    char *token = popup_token(ap);
+    if (ap->popup.kind != POPUP_FILES || strchr(token, ' ')) app_popup_close(ap);
+    free(token);
+}
+
+/* Backspace inside a command word whose menu closed for lack of matches */
+static void popup_reopen_command(App *ap, Editor *e) {
+    if (!e->buf.len || e->buf.s[0] != '/' || e->cur != e->buf.len ||
+        strpbrk(e->buf.s, " \n")) return;
+    app_build_command_popup(ap);          /* token_start 0 */
+    if (ap->popup.n == 0) app_popup_close(ap);
 }
 
 void app_popup_accept(App *ap) {
@@ -373,6 +419,15 @@ void app_popup_accept(App *ap) {
         e->buf.s[e->buf.len] = 0;
         e->cur = ts;
     }
+    if (ap->popup.kind == POPUP_FILES) {   /* @path, quoted when it has blanks */
+        int quote = strpbrk(pick, " \t\n") != NULL;
+        Sb ins; sb_init(&ins);
+        sb_addf(&ins, quote ? "@\"%s\" " : "@%s ", pick);
+        ed_insert(e, ins.s, ins.len);
+        sb_free(&ins);
+        app_popup_close(ap);
+        return;
+    }
     /* insert only the command word (strip the argument hint) */
     char pickword[96];
     { const char *sp = strchr(pick, ' ');
@@ -389,8 +444,11 @@ void app_popup_accept(App *ap) {
 static void *shell_thread_main(void *arg) {
     App *ap = arg;
     Sb out; sb_init(&out);
-    char cmdline[640];
-    snprintf(cmdline, sizeof cmdline, "sh -c %s", ap->shell_cmd);
+    /* popen() already runs `sh -c <string>`: pass the command line unchanged.
+     * The first line keeps stderr off the TUI screen and the command off its
+     * keyboard input. */
+    char cmdline[sizeof ap->shell_cmd + 32];
+    snprintf(cmdline, sizeof cmdline, "exec </dev/null 2>&1\n%s", ap->shell_cmd);
     FILE *fp = popen(cmdline, "r");
     int code = -1;
     if (fp) {
@@ -405,7 +463,8 @@ static void *shell_thread_main(void *arg) {
     sb_add(&out, "");
     sb_clear(&ap->shell_out);
     /* strip the trailing newline; an empty capture must not underflow */
-    if (out.len > 0) sb_addn(&ap->shell_out, out.s, out.len - 1);
+    if (out.len > 0)
+        sb_addn(&ap->shell_out, out.s, out.len - (out.s[out.len - 1] == '\n'));
     sb_free(&out);
     ap->shell_code = code;
     ap->shell_busy = 0;
@@ -416,6 +475,10 @@ static void *shell_thread_main(void *arg) {
 void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
     if (ap->shell_busy) { sys_msg_error(ap, "A shell command is already running."); return; }
     if (!t) { sys_msg_error(ap, "No session attached — open one first (Ctrl+G)."); return; }
+    if (strlen(cmd) >= sizeof ap->shell_cmd) {   /* never run a cut-off command */
+        sys_msg_error(ap, "Shell command too long.");
+        return;
+    }
     snprintf(ap->shell_cmd, sizeof ap->shell_cmd, "%s", cmd);
     snprintf(ap->shell_id, sizeof ap->shell_id, "%s", t->id);
     sb_clear(&ap->shell_out);
@@ -995,7 +1058,13 @@ static void dispatch_conversation(App *ap, Key *k) {
         switch (k->code) {
             case K_UP: if (ap->popup.sel > 0) ap->popup.sel--; return;
             case K_DOWN: if (ap->popup.sel < (int)ap->popup.n - 1) ap->popup.sel++; return;
-            case K_TAB: case K_ENTER: app_popup_accept(ap); return;
+            case K_ENTER:
+                if (ap->popup.kind == POPUP_FILES && popup_mention_done(ap)) {
+                    app_popup_close(ap);
+                    break;                      /* submit below */
+                }
+                /* fall through */
+            case K_TAB: app_popup_accept(ap); return;
             case K_ESC: app_popup_close(ap); return;
             case K_CHAR: {
                 char tmp[8]; int tl = 0;
@@ -1005,17 +1074,18 @@ static void dispatch_conversation(App *ap, Key *k) {
                 else if (cp < 0x10000) { tmp[tl++] = (char)(0xE0 | (cp >> 12)); tmp[tl++] = (char)(0x80 | ((cp >> 6) & 0x3F)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
                 else { tmp[tl++] = (char)(0xF0 | (cp >> 18)); tmp[tl++] = (char)(0x80 | ((cp >> 12) & 0x3F)); tmp[tl++] = (char)(0x80 | ((cp >> 6) & 0x3F)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
                 ed_insert(e, tmp, tl ? tl : 1);
-                app_popup_filter(ap);
-                if (ap->popup.n == 0) app_popup_close(ap);
+                popup_after_edit(ap);
                 return;
             }
             case K_BSP:
                 ed_backspace(e);
                 if (e->cur <= ap->popup.token_start) { app_popup_close(ap); return; }
-                app_popup_filter(ap);
-                if (ap->popup.n == 0) app_popup_close(ap);
+                popup_after_edit(ap);
                 return;
-            default: return;
+            default:
+                if (ap->popup.kind != POPUP_FILES) return;
+                app_popup_close(ap);            /* paste, cursor keys, Ctrl+U ... */
+                break;
         }
     }
 
@@ -1100,6 +1170,7 @@ static void dispatch_conversation(App *ap, Key *k) {
             if (k->cp == 'b') ed_word_left(e);
             else if (k->cp == 'f') ed_word_right(e);
             else if (k->cp == 'd') ed_kill_word_end(e);
+            else if (k->cp == 'y') ed_yank_pop(e);
             else if (k->cp == 'p') app_build_model_popup(ap);
             return;
         case CTRL_KEY('a'): ed_home(e); return;
@@ -1129,7 +1200,7 @@ static void dispatch_conversation(App *ap, Key *k) {
         case K_ENTER: submit_input(ap); return;
         case K_UP: key_up(e); return;
         case K_DOWN: key_down(e); return;
-        case K_BSP: ed_backspace(e); return;
+        case K_BSP: ed_backspace(e); popup_reopen_command(ap, e); return;
         case K_DEL: ed_delete(e); return;
         case K_LEFT: ed_left(e); return;
         case K_RIGHT: ed_right(e); return;
@@ -1310,6 +1381,9 @@ static void dispatch(App *ap, Key *k) {
                     case CTRL_KEY('k'): ed_kill_end(&ap->hub_spawn_ed); break;
                     case CTRL_KEY('w'): ed_kill_word(&ap->hub_spawn_ed); break;
                     case CTRL_KEY('y'): ed_yank(&ap->hub_spawn_ed); break;
+                    case K_ALT:
+                        if (k->cp == 'y') ed_yank_pop(&ap->hub_spawn_ed);
+                        break;
                     case K_ENTER: hub_spawn_submit(ap); break;
                     case K_ESC:
                         ap->hub_spawn_active = 0;
@@ -1335,6 +1409,9 @@ static void dispatch(App *ap, Key *k) {
                     case CTRL_KEY('k'): ed_kill_end(&ap->rename_ed); break;
                     case CTRL_KEY('w'): ed_kill_word(&ap->rename_ed); break;
                     case CTRL_KEY('y'): ed_yank(&ap->rename_ed); break;
+                    case K_ALT:
+                        if (k->cp == 'y') ed_yank_pop(&ap->rename_ed);
+                        break;
                     case K_ENTER: {
                         TuiSession *t = app_session_by_id(ap, ap->rename_id);
                         if (t && ap->rename_ed.buf.len) {
@@ -1727,6 +1804,7 @@ int app_run(App *ap) {
         while (ev_poll(&e)) {
             if (e.type == EV_SESS_CREATED) finish_session_create(ap);
             if (e.type == EV_SHELL_DONE) finish_shell(ap);
+            if (e.type == EV_FILES_INDEXED) popup_files_refreshed(ap);
             if (e.type == EV_APPROVAL && app_pending_approval_session(ap)) {
                 if (ap->state == ST_CONVERSATION || ap->state == ST_AGENTS_HUB ||
                     ap->state == ST_CHANGE_REVIEW || ap->state == ST_NEW_AGENT ||
@@ -1835,5 +1913,8 @@ int app_run(App *ap) {
     ap->hub_agents = NULL;
     ux_command_clear_dynamic();
     skills_free(&ap->skills);
+    app_popup_close(ap);
+    fileindex_free(ap->files);        /* cancels a running index build */
+    ap->files = NULL;
     return 0;
 }

@@ -12,6 +12,9 @@ project uses [Semantic Versioning](https://semver.org/).
   stdin payloads, exit-code semantics (0 proceed, 2 block, other non-zero
   warn), timeout kill, regex matchers on tool names, project-hook trust
   gating and a `/hooks` listing. See `docs/ux/hooks-reference.md`.
+- Multi-entry kill ring in the prompt editors: consecutive kills append,
+  identical repeats are deduped, and `Alt+Y` yank-pops through older kills
+  (wrapping) after a `Ctrl+Y` yank.
 - Provider HTTP retries: transient failures (HTTP 429, retryable 5xx and
   curl transport errors) are retried up to 3 attempts with bounded
   exponential backoff and jitter, honoring `Retry-After` and cancellation.
@@ -20,9 +23,32 @@ project uses [Semantic Versioning](https://semver.org/).
   Messages mock, covered by `make mock-check` and `tests/test_provider_retry`
   (part of `make test`).
 
+- `@` file picker backed by a background project index (up to 50,000 files):
+  `git ls-files` with ignore rules inside a work tree, a bounded walk
+  elsewhere. Matches are ranked, the true match count is shown, and partial
+  indexes are labelled.
+
+### Changed
+- Accepting a file mention keeps the `@` and quotes paths with blanks
+  (`@"my notes.txt"`); Enter on a complete or unmatched mention sends the
+  prompt.
+
 ### Fixed
+- `@` picker: files past the first 200 were unreachable, and the picker never
+  opened in the middle of a prompt.
+- Backspace in the `@` and `/` menus brings filtered-out entries back.
+- The `@` picker no longer follows symlinks out of the project.
 - `src/engine/core.c` is no longer hidden by the `core.*` ignore pattern, so
   a fresh checkout builds again (CI had been failing on the missing file).
+- Command tool (`run`, build, test, git) reads output as fast as the command
+  writes it; it was limited to about 150 KB/s, so large logs hit the timeout.
+- `server & echo started` returns when the shell exits instead of when the
+  background child does, and the child keeps running.
+- Output over 256 KB ends with a truncation line instead of being cut silently.
+- `!` shell mode runs the whole command line (only the first word was run) and
+  shows stderr in the transcript; over-long commands are refused, not cut off.
+- Content search works when the process cwd is not the project root, and no
+  longer reads through symlinks that leave the root.
 
 ## [4.0.2] - 2026-12-21
 

@@ -41,14 +41,27 @@ read) — the UI never fakes success.
 
 ## File mention autocomplete (`@`) `[FDX]`
 
-- Trigger: `@` typed anywhere in the input.
-- Candidates: workspace files/directories (relative paths, git-aware
-  listing, `src/` directories included), filtered as you type.
-- Selection: ↑↓ / Tab / Enter / Esc as above; acceptance replaces the
-  typed token and inserts `path` + trailing space (reference insertion
-  rule `[DOCS]`).
-- Preview/insertion: chip-free inline path (matches the reference's file
-  mention style); context loading happens at submit (see above).
+- Trigger: `@` at the start of a word, anywhere in the prompt.
+- Candidates (`src/fileindex.c`): in a git work tree, tracked plus untracked
+  files with ignore rules applied, including nested repositories and
+  submodules; elsewhere a directory walk that skips VCS metadata and common
+  build directories. Directories themselves are not offered (the reference
+  does offer them) `[DEVIATION]`.
+- The index is built on a worker thread, cached for the session and refreshed
+  each time the picker opens. The menu shows `indexing files…` until the first
+  list exists.
+- Limits: 50,000 files, 16 MB of path text and 30 s per build. When one is hit
+  the menu says that only the first N files are indexed.
+- Symlinked directories are never entered; a symlink is offered only if it
+  resolves to a regular file inside the project.
+- Ranking: basename prefix, basename substring, path substring, subsequence;
+  then shorter paths, then byte order. ASCII case is ignored. The best 200 are
+  selectable; the badge counts all matches.
+- Every edit filters the full list again, so Backspace widens the results.
+- Keys: ↑↓ select · Tab/Enter accept · Esc close. Enter sends the prompt when
+  the mention is already a complete path or nothing matches, as in the
+  reference. Other editing keys close the menu and act normally.
+- Insertion: `@path` plus a space; `@"my path"` when the path has blanks.
 - Cross-session mentions (reference v2.1.232+ suggests live sessions
   after `@`+letter): fdx's equivalent is the Agents Hub (Ctrl+G) —
   different surface, same capability class `[DEVIATION]`.
@@ -65,8 +78,8 @@ read) — the UI never fakes success.
 
 ## Error handling `[FDX]`
 
-- No candidates: menu closes (commands) or shows "no matches" state
-  (files) — never a dead popup.
+- No candidates: menu closes (commands) or shows "no matching files"
+  (files; typing a space closes it) — never a dead popup.
 - Failed mention resolution: visible tool-failure block (screen 09), not
   a silent drop.
 - Non-existent `@path` submitted: the agent's read tool fails visibly;

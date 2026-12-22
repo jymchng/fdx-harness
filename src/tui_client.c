@@ -127,6 +127,12 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
         t->last_seq = j_as_long(j_obj_get(hist, "last_seq"), 0);
         t->mirror_msg_id = (int)j_as_long(j_obj_get(hist, "delta_msg_id"), -1);
         t->text_open = j_as_bool(j_obj_get(hist, "delta_open"), 0);
+        /* adopt a turn that started before we attached (agent.started was
+         * published before the subscription): keep the working footer and
+         * the elapsed timer for the rest of it */
+        t->status = tui_status_from_str(j_as_str(j_obj_get(hist, "agent_status"), ""));
+        if (t->status == AG_WORKING || t->status == AG_WAITING)
+            t->turn_started = now_ms();
         j_free(hist);
     }
     return 0;

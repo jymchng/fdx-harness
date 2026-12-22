@@ -9,7 +9,8 @@ enum {
     EV_APPROVAL,     /* agent has an unresolved approval request */
     EV_CHANGES,      /* file-change list updated */
     EV_SESS_CREATED, /* background session creation finished (TUI) */
-    EV_SHELL_DONE    /* `!` shell-mode command finished (TUI-local) */
+    EV_SHELL_DONE,   /* `!` shell-mode command finished (TUI-local) */
+    EV_FILES_INDEXED /* the "@" picker has a new file list (TUI-local) */
 };
 
 typedef struct { int type; int agent_id; } Ev;

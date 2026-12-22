@@ -138,6 +138,8 @@ def run_session(steps, final_wait=1.5):
         "created2":   "Created notes.txt",
         "runapproval":"Permission required",
         "ran":        "Ran `ls src`",
+        "bang":       "\u23bf hi there",
+        "bangpipe":   "X  Y",
         "agent2":     "session-",
         "hub2":       "2 sessions",
         "diff":       "Modified files:",
@@ -191,6 +193,8 @@ def main():
         ("\r", 1.6, "created2"),                      # Allow once
         ("run ls src\r\r", 3.2, "runapproval"),
         ("\r", 5.0, "ran"),
+        ("!echo hi there\r", 1.0, "bang"),            # shell mode: full command line
+        ("!echo 'x  y' | tr xy XY; echo oops >&2\r", 1.0, "bangpipe"),
         ("\x07", 0.8, "hub1"),                        # Ctrl+G -> Agents Hub of live sessions
         ("N", 0.5, "newagent"),
         ("check the todo items\r", 6.0, "agent2"),    # second independent session
@@ -222,6 +226,9 @@ def main():
     expect("created2", "Created notes.txt")
     expect("runapproval", "Permission Required")
     expect("ran", "Ran `ls src`")
+    expect("bang", "\u23bf hi there")
+    expect("bangpipe", "X  Y")                      # quotes and pipe intact
+    expect("bangpipe", "oops")                      # stderr is captured
     expect("hub1", "sessions")
     expect("hub1", "session-")
     expect("newagent", "New Session")

@@ -8,6 +8,7 @@
 #include <string.h>
 
 static void ed_push_undo(Editor *e);   /* defined below (used by insert) */
+static void kill_break(void);          /* defined below (kill ring) */
 
 void ed_init(Editor *e) {
     memset(e, 0, sizeof *e);
@@ -37,6 +38,7 @@ static int is_cont(unsigned char c) { return (c & 0xC0) == 0x80; }
 
 void ed_insert(Editor *e, const char *s, size_t n) {
     if (!n) return;
+    kill_break();
     ed_push_undo(e);
     size_t rest = e->buf.len - e->cur;
     while (e->buf.len + n + 1 > e->buf.cap) {
@@ -61,6 +63,7 @@ void ed_insert_cp(Editor *e, uint32_t cp) {
 }
 void ed_backspace(Editor *e) {
     if (e->cur == 0) return;
+    kill_break();
     ed_push_undo(e);
     size_t i = e->cur - 1;
     while (i > 0 && is_cont((unsigned char)e->buf.s[i])) i--;
@@ -73,6 +76,7 @@ void ed_backspace(Editor *e) {
 }
 void ed_delete(Editor *e) {
     if (e->cur >= e->buf.len) return;
+    kill_break();
     ed_push_undo(e);
     size_t n = (size_t)cp_len((unsigned char)e->buf.s[e->cur]);
     if (e->cur + n > e->buf.len) n = e->buf.len - e->cur;
@@ -82,24 +86,28 @@ void ed_delete(Editor *e) {
     e->browsing = 0; e->hist_idx = -1;
 }
 void ed_left(Editor *e) {
+    kill_break();
     if (e->cur == 0) return;
     size_t i = e->cur - 1;
     while (i > 0 && is_cont((unsigned char)e->buf.s[i])) i--;
     e->cur = i;
 }
 void ed_right(Editor *e) {
+    kill_break();
     if (e->cur >= e->buf.len) return;
     e->cur += (size_t)cp_len((unsigned char)e->buf.s[e->cur]);
     if (e->cur > e->buf.len) e->cur = e->buf.len;
 }
-void ed_home(Editor *e) { e->cur = 0; }
-void ed_end(Editor *e) { e->cur = e->buf.len; }
+void ed_home(Editor *e) { kill_break(); e->cur = 0; }
+void ed_end(Editor *e) { kill_break(); e->cur = e->buf.len; }
 void ed_clear(Editor *e) {
+    kill_break();
     sb_clear(&e->buf);
     e->cur = 0;
     e->browsing = 0; e->hist_idx = -1;
 }
 void ed_set_text(Editor *e, const char *s) {
+    kill_break();
     sb_clear(&e->buf);
     sb_add(&e->buf, s ? s : "");
     e->cur = e->buf.len;
@@ -142,6 +150,7 @@ void ed_history_next(Editor *e) {
         sb_clear(&e->buf);
         sb_add(&e->buf, e->draft.s);
         e->cur = e->buf.len;
+        kill_break();
     }
 }
 int ed_count_lines(Editor *e, int width) {
@@ -166,13 +175,59 @@ size_t ed_token_start(Editor *e) {
 
 /* ---- readline-style editing (Claude Code parity) ---- */
 
-/* kill ring: process-global, holds the last killed text (single slot, like
- * a one-entry emacs kill ring; Alt+Y cycling is P3) */
-static char *g_kill = NULL;
+/* kill ring: process-global like emacs, newest entry at g_kill_head.
+ * Ctrl+K/U/W push killed text; consecutive kills append to the head entry
+ * instead of pushing (emacs behavior), and a kill identical to the head is
+ * not pushed at all. Ctrl+Y yanks the head; Alt+Y (ed_yank_pop) replaces a
+ * just-yanked region with older entries, cycling and wrapping. */
+#define KILL_RING_MAX 16
+static char *g_kill[KILL_RING_MAX];
+static size_t g_kill_len[KILL_RING_MAX];
+static int g_kill_count = 0;    /* filled entries, <= KILL_RING_MAX */
+static int g_kill_head = 0;     /* index of the newest entry */
+static int g_kill_append = 0;   /* previous command was a kill */
+
+/* the last yank, so Alt+Y can replace exactly that region */
+static int g_yank_valid = 0;
+static size_t g_yank_start = 0, g_yank_len = 0;
+static int g_yank_idx = 0;
+
+/* any non-kill, non-yank-pop command ends the kill chain and yank-pop run */
+static void kill_break(void) {
+    g_kill_append = 0;
+    g_yank_valid = 0;
+}
+
+/* previous (older) valid ring index; wraps over the filled entries */
+static int kill_prev(int idx) {
+    if (g_kill_count < KILL_RING_MAX) return idx > 0 ? idx - 1 : g_kill_count - 1;
+    return (idx - 1 + KILL_RING_MAX) % KILL_RING_MAX;
+}
 
 static void kill_set(const char *s, size_t n) {
-    free(g_kill);
-    g_kill = n ? xstrndup(s, n) : NULL;
+    if (!n) return;
+    if (g_kill_append && g_kill_count) {          /* consecutive kill: append */
+        size_t hl = g_kill_len[g_kill_head];
+        g_kill[g_kill_head] = xrealloc(g_kill[g_kill_head], hl + n + 1);
+        memcpy(g_kill[g_kill_head] + hl, s, n);
+        g_kill[g_kill_head][hl + n] = 0;
+        g_kill_len[g_kill_head] = hl + n;
+        g_yank_valid = 0;
+        return;
+    }
+    if (g_kill_count && g_kill_len[g_kill_head] == n &&
+        memcmp(g_kill[g_kill_head], s, n) == 0) {  /* same as head: dedupe */
+        g_kill_append = 1;
+        g_yank_valid = 0;
+        return;
+    }
+    g_kill_head = g_kill_count ? (g_kill_head + 1) % KILL_RING_MAX : 0;
+    if (g_kill_count < KILL_RING_MAX) g_kill_count++;
+    free(g_kill[g_kill_head]);
+    g_kill[g_kill_head] = xstrndup(s, n);
+    g_kill_len[g_kill_head] = n;
+    g_kill_append = 1;
+    g_yank_valid = 0;
 }
 
 static void ed_push_undo(Editor *e) {
@@ -258,11 +313,42 @@ void ed_kill_word_end(Editor *e) {       /* Alt+D: to word end (rule A) */
 }
 
 void ed_yank(Editor *e) {
-    if (!g_kill) return;
-    ed_insert(e, g_kill, strlen(g_kill));
+    if (!g_kill_count) return;
+    int idx = g_kill_head;
+    size_t n = g_kill_len[idx];
+    size_t start = e->cur;
+    ed_insert(e, g_kill[idx], n);   /* breaks the kill chain / yank run */
+    g_yank_start = start;
+    g_yank_len = n;
+    g_yank_idx = idx;
+    g_yank_valid = 1;
+}
+
+void ed_yank_pop(Editor *e) {
+    if (!g_yank_valid || !g_kill_count) return;
+    if (e->cur != g_yank_start + g_yank_len) return;  /* moved away: no-op */
+    int idx = kill_prev(g_yank_idx);
+    size_t n = g_kill_len[idx];
+    size_t tail = g_yank_start + g_yank_len;
+    size_t newlen = e->buf.len - g_yank_len + n;
+    while (newlen + 1 > e->buf.cap) {
+        e->buf.cap = e->buf.cap ? e->buf.cap * 2 : 64;
+        e->buf.s = xrealloc(e->buf.s, e->buf.cap);
+    }
+    ed_push_undo(e);
+    memmove(e->buf.s + g_yank_start + n, e->buf.s + tail, e->buf.len - tail);
+    memcpy(e->buf.s + g_yank_start, g_kill[idx], n);
+    e->buf.len = newlen;
+    e->buf.s[newlen] = 0;
+    e->cur = g_yank_start + n;
+    g_yank_len = n;
+    g_yank_idx = idx;
+    e->browsing = 0; e->hist_idx = -1;
+    g_kill_append = 0;
 }
 
 void ed_undo(Editor *e) {
+    kill_break();
     if (e->nu == 0) return;
     char *txt = e->undo[e->nu - 1].text;
     size_t cur = e->undo[e->nu - 1].cur;

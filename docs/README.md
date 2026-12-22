@@ -8,7 +8,7 @@ phase records.
 
 | Document | What it covers |
 | --- | --- |
-| [TESTING.md](TESTING.md) | Build/test entry points: 25 unit/integration suites, PTY smoke, visual harness, shell regression. |
+| [TESTING.md](TESTING.md) | Build/test entry points: 30 unit/integration suites, PTY smoke, visual harness, shell regression. |
 | [VERIFICATION_LOG.txt](VERIFICATION_LOG.txt) | Dated verification runs (Phase 2, Phase 3, Phase 4). |
 | [searxng-user-guide.md](searxng-user-guide.md) | Setting up and using SearXNG with fdx. |
 
