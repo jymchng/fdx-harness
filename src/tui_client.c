@@ -31,6 +31,7 @@ void tui_free(TuiSession *t) {
     tui_detach(t);
     conv_free(&t->conv);
     ed_free(&t->ed);
+    free(t->appr_tool);
     free(t->appr_title);
     free(t->appr_target);
     free(t->appr_reason);
@@ -272,8 +273,10 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                      j_as_str(j_obj_get(pl, "state"), t->state));
             changed = 1;
         } else if (!strcmp(ev, "agent.approval_required")) {
+            free(t->appr_tool);
             free(t->appr_title); free(t->appr_target); free(t->appr_reason);
             free(t->appr_plan);
+            t->appr_tool = xstrdup(j_as_str(j_obj_get(pl, "tool"), ""));
             t->appr_title = xstrdup(j_as_str(j_obj_get(pl, "title"), ""));
             t->appr_target = xstrdup(j_as_str(j_obj_get(pl, "target"), ""));
             t->appr_reason = xstrdup(j_as_str(j_obj_get(pl, "reason"), ""));
@@ -349,9 +352,9 @@ void tui_approve_ex(TuiSession *t, int always, const char *comment) {
     int ok = 0;
     JVal *resp = NULL;
     if (ipc_client_request(t->cl, "agent.approve", pl, 2000, &ok, &resp) == 0) j_free(resp);
-    free(t->appr_title); free(t->appr_target); free(t->appr_reason);
+    free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
     free(t->appr_plan);
-    t->appr_title = t->appr_target = t->appr_reason = t->appr_plan = NULL;
+    t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = t->appr_plan = NULL;
     t->appr_kind[0] = 0;
     t->appr_pending = 0;
 }
@@ -367,9 +370,9 @@ void tui_reject_ex(TuiSession *t, const char *comment) {
     int ok = 0;
     JVal *resp = NULL;
     if (ipc_client_request(t->cl, "agent.reject", pl, 2000, &ok, &resp) == 0) j_free(resp);
-    free(t->appr_title); free(t->appr_target); free(t->appr_reason);
+    free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
     free(t->appr_plan);
-    t->appr_title = t->appr_target = t->appr_reason = t->appr_plan = NULL;
+    t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = t->appr_plan = NULL;
     t->appr_kind[0] = 0;
     t->appr_pending = 0;
 }
@@ -509,13 +512,15 @@ JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn) {
 }
 
 /* Ask the attached session to switch provider/model (must be idle). */
-int tui_set_model(TuiSession *t, const char *provider, const char *model,
-                  const char *base_url) {
+int tui_set_model(TuiSession *t, const Config *c) {
     if (!t->cl || !t->attached) return -1;
     JVal *pl = j_obj();
-    j_obj_set(pl, "provider", j_str(provider ? provider : ""));
-    j_obj_set(pl, "model", j_str(model ? model : ""));
-    if (base_url && base_url[0]) j_obj_set(pl, "base_url", j_str(base_url));
+    j_obj_set(pl, "provider", j_str(c->provider));
+    j_obj_set(pl, "model", j_str(c->default_model));
+    if (c->provider_base_url[0])
+        j_obj_set(pl, "base_url", j_str(c->provider_base_url));
+    j_obj_set(pl, "dialect", j_str(c->dialect));
+    j_obj_set(pl, "api_key_env", j_str(c->api_key_env));
     int ok = 0;
     JVal *resp = NULL;
     int rc = ipc_client_request(t->cl, "session.set_model", pl, 1500, &ok, &resp);

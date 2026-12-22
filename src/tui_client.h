@@ -38,7 +38,7 @@ typedef struct TuiSession {
     int text_open;
 
     /* pending approval payload (agent.approval_required) */
-    char *appr_title, *appr_target, *appr_reason;
+    char *appr_tool, *appr_title, *appr_target, *appr_reason;
     int appr_destructive;
     int appr_pending;
     char appr_kind[16];        /* "tool" or "plan" */
@@ -81,8 +81,7 @@ JVal *tui_context_stats(TuiSession *t);
 /* compact the provider history for /compact [focus]; owned stats or NULL */
 JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn);
 int  tui_rename(TuiSession *t, const char *socket_path, const char *name);
-int  tui_set_model(TuiSession *t, const char *provider, const char *model,
-                   const char *base_url);
+int  tui_set_model(TuiSession *t, const Config *c);
 /* Set the session-owned permission mode; 0 only when the session accepted. */
 int  tui_set_mode(TuiSession *t, const char *mode);
 /* fold a background probe result into the record (UI thread); 1 = changed */

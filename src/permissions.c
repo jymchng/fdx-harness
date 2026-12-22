@@ -203,8 +203,10 @@ int perm_allows(const Config *cfg, PermClass cls) {
     return 0;
 }
 
-Approval *approval_new(const char *title, const char *target, const char *reason, int destructive) {
+Approval *approval_new(const char *tool, const char *title, const char *target,
+                       const char *reason, int destructive) {
     Approval *a = xcalloc(1, sizeof *a);
+    a->tool = xstrdup(tool ? tool : "");
     a->title = xstrdup(title);
     a->target = xstrdup(target ? target : "");
     a->reason = xstrdup(reason ? reason : "");
@@ -214,7 +216,7 @@ Approval *approval_new(const char *title, const char *target, const char *reason
 }
 
 Approval *approval_new_plan(const char *plan) {
-    Approval *a = approval_new("Ready to code?", "",
+    Approval *a = approval_new("ExitPlanMode", "Ready to code?", "",
                                "Review the plan below before any file is changed.",
                                0);
     snprintf(a->kind, sizeof a->kind, "plan");
@@ -224,7 +226,7 @@ Approval *approval_new_plan(const char *plan) {
 
 void approval_free(Approval *a) {
     if (!a) return;
-    free(a->title); free(a->target); free(a->reason);
+    free(a->tool); free(a->title); free(a->target); free(a->reason);
     free(a->plan); free(a->comment);
     free(a);
 }

@@ -1,0 +1,178 @@
+/* fdx - tests/test_background.c
+ * Background tasks and their cancellation, modeled on Claude Code's
+ * background Bash + BashOutput/KillShell:
+ *   - ProcMgr starts a shell in the background, buffers its output and
+ *     stops the whole process group on request,
+ *   - the engine's terminal.start/read/stop/list tools are reachable by the
+ *     model through engine_tool_execute,
+ *   - the model-facing declarations expose Bash run_in_background,
+ *     BashOutput, KillShell and TaskStop, and validate their arguments.
+ * No network, no model: the providers are deterministic. */
+#include "../src/engine/engine.h"
+#include "../src/agent/tool_schema.h"
+#include "../src/ipc/json.h"
+#include "../src/util.h"
+#include "../src/log.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <signal.h>
+
+static int fails = 0;
+#define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; fflush(stderr); } } while (0)
+
+static void rmrf(const char *p) {
+    char cmd[600];
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", p);
+    system(cmd);
+}
+
+static void make_project(const char *path) {
+    rmrf(path);
+    char cmd[800];
+    snprintf(cmd, sizeof cmd,
+        "mkdir -p %s/src && printf 'int main(void){return 0;}\\n' > %s/src/main.c",
+        path, path);
+    system(cmd);
+}
+
+/* ================= the process manager itself ================= */
+static void test_procmgr_lifecycle(void) {
+    fprintf(stderr, "== procmgr lifecycle ==\n");
+    ProcMgr *pm = pm_new();
+    char err[256];
+    int id = pm_start(pm, "/tmp", "printf 'hello-bg\\n'; sleep 5", "tester",
+                      err, sizeof err);
+    CHECK(id >= 0);
+    CHECK(pm_running_count(pm) == 1);
+
+    msleep(150);
+    pm_pump(pm);
+    char buf[256];
+    size_t n = pm_output(pm, id, buf, sizeof buf);
+    CHECK(n > 0);
+    CHECK(strstr(buf, "hello-bg") != NULL);
+
+    JVal *list = pm_list_json(pm);
+    CHECK(j_arr_len(list) == 1);
+    if (j_arr_len(list) == 1) {
+        JVal *o = j_arr_get(list, 0);
+        CHECK(j_as_bool(j_obj_get(o, "running"), 0) == 1);
+        CHECK(strcmp(j_as_str(j_obj_get(o, "agent"), ""), "tester") == 0);
+    }
+    j_free(list);
+
+    CHECK(pm_stop(pm, id) == 0);
+    CHECK(pm_running_count(pm) == 0);
+    pm_free(pm);
+}
+
+/* ================= terminal.* tools through the engine ================= */
+static void test_terminal_tools(void) {
+    fprintf(stderr, "== terminal tools ==\n");
+    char proj[256];
+    snprintf(proj, sizeof proj, "/tmp/fdx-test-background");
+    make_project(proj);
+
+    Config cfg;
+    config_defaults(&cfg);
+    strcpy(cfg.ws_strategy, "none");        /* shared root: quick */
+    cfg.agents_max_concurrent = 4;
+    cfg.auto_approve_commands = 1;         /* terminal tools are PC_EXEC */
+
+    AgentMgr mgr;
+    mgr_init(&mgr, proj, &cfg);
+    Agent *lead = mgr_create_idle(&mgr, NULL);
+    mgr_set_role(lead, ROLE_LEAD, CAP_DEFAULT);
+    snprintf(lead->name, sizeof lead->name, "lead");
+
+    Engine e;
+    char eerr[256];
+    CHECK(engine_init(&e, &mgr, &cfg, "bgtest", proj, eerr, sizeof eerr) == 0);
+
+    char *out = NULL;
+    char err[256];
+    CHECK(engine_tool_execute(&e, lead->name, "terminal.start", "sleep 5",
+                              NULL, NULL, &out, err, sizeof err) == 0);
+    CHECK(out && strncmp(out, "proc-", 5) == 0);
+    char id[32] = "";
+    if (out) snprintf(id, sizeof id, "%s", out);
+    free(out);
+    out = NULL;
+
+    CHECK(engine_tool_execute(&e, lead->name, "terminal.read", id, NULL, NULL,
+                              &out, err, sizeof err) == 0);
+    free(out);
+    out = NULL;
+
+    CHECK(engine_tool_execute(&e, lead->name, "terminal.list", NULL, NULL, NULL,
+                              &out, err, sizeof err) == 0);
+    CHECK(out && strstr(out, "proc_id") != NULL);
+    free(out);
+    out = NULL;
+
+    CHECK(engine_tool_execute(&e, lead->name, "terminal.stop", id, NULL, NULL,
+                              &out, err, sizeof err) == 0);
+    free(out);
+    out = NULL;
+
+    CHECK(engine_tool_execute(&e, lead->name, "terminal.list", NULL, NULL, NULL,
+                              &out, err, sizeof err) == 0);
+    CHECK(out && strstr(out, "\"running\":false") != NULL);
+    free(out);
+
+    engine_free(&e);
+    mgr_free(&mgr);
+    rmrf(proj);
+}
+
+/* ================= model-facing declarations ================= */
+static void test_schema(void) {
+    fprintf(stderr, "== background tool schema ==\n");
+    JVal *tools = tool_schema_build(0);
+    int bash = 0, bashout = 0, killshell = 0, taskstop = 0;
+    for (size_t i = 0; i < j_arr_len(tools); i++) {
+        JVal *fn = j_obj_get(j_arr_get(tools, i), "function");
+        const char *nm = j_as_str(j_obj_get(fn, "name"), "");
+        if (!strcmp(nm, "Bash")) bash = 1;
+        if (!strcmp(nm, "BashOutput")) bashout = 1;
+        if (!strcmp(nm, "KillShell")) killshell = 1;
+        if (!strcmp(nm, "TaskStop")) taskstop = 1;
+    }
+    CHECK(bash && bashout && killshell && taskstop);
+    j_free(tools);
+
+    char err[256];
+    const char *s;
+    s = "{\"command\":\"ls\",\"run_in_background\":true}";
+    JVal *in = j_parse(s, strlen(s));
+    CHECK(tool_schema_check("Bash", in, err, sizeof err) == 0);
+    j_free(in);
+    s = "{\"command\":\"ls\",\"run_in_background\":\"yes\"}";
+    in = j_parse(s, strlen(s));
+    CHECK(tool_schema_check("Bash", in, err, sizeof err) == -1);
+    CHECK(strstr(err, "boolean") != NULL);
+    j_free(in);
+    s = "{\"shell_id\":\"proc-1\"}";
+    in = j_parse(s, strlen(s));
+    CHECK(tool_schema_check("BashOutput", in, err, sizeof err) == 0);
+    CHECK(tool_schema_check("KillShell", in, err, sizeof err) == 0);
+    j_free(in);
+    in = j_parse("{}", 2);
+    CHECK(tool_schema_check("KillShell", in, err, sizeof err) == -1);
+    j_free(in);
+    s = "{\"agent\":\"coder-1\"}";
+    in = j_parse(s, strlen(s));
+    CHECK(tool_schema_check("TaskStop", in, err, sizeof err) == 0);
+    j_free(in);
+}
+
+int main(void) {
+    signal(SIGPIPE, SIG_IGN);
+    test_procmgr_lifecycle();
+    test_terminal_tools();
+    test_schema();
+    if (fails == 0) printf("test_background: ALL PASSED\n");
+    else printf("test_background: %d FAILURES\n", fails);
+    return fails ? 1 : 0;
+}

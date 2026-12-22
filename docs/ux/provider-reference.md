@@ -13,6 +13,16 @@ model ids; any id the endpoint serves is accepted.
 | Google | `gemini-2.5-pro` | OpenAI-compatible endpoint | `https://generativelanguage.googleapis.com/v1beta/openai` | `GOOGLE_API_KEY` | automatic server-side prefix cache |
 | Built-in | `default` | mock (no HTTP) | - | none | simulated |
 
+A provider outside the catalog (a gateway or local server) works with a
+`baseUrl`. It speaks the OpenAI-compatible dialect, unless the model is one the
+catalog lists for another dialect; set `"dialect": "anthropic"` for an
+Anthropic-format gateway. For a catalog provider, `baseUrl` is optional and any
+model id may be used; without a model, its first entry is.
+
+The simulator runs only when the provider is `mock`, which is the default when
+nothing is configured; `fdx -p` then says so on stderr. Any other incomplete
+configuration is an error in the conversation.
+
 ## Configuration
 
 Claude-style JSON settings are read in this order (low to high precedence):
@@ -29,10 +39,25 @@ keep per-key precedence.
 }
 ```
 
-The equivalent TOML keys are `[agent] default_model`, `provider`, `base_url`.
-Selecting an entry with `/model` updates the attached session over IPC
-(`session.set_model`) and exports `FDX_PROVIDER` / `FDX_MODEL` /
-`FDX_BASE_URL` for sessions spawned afterwards.
+The equivalent TOML keys are `[agent] default_model`, `provider`, `base_url`,
+`dialect` and `api_key_env`. Selecting an entry with `/model` updates the
+attached session over IPC (`session.set_model`) and exports `FDX_PROVIDER` /
+`FDX_MODEL` / `FDX_BASE_URL` / `FDX_DIALECT` / `FDX_API_KEY_ENV` for sessions
+spawned afterwards.
+
+### Provider ids, dialects and custom providers
+
+The provider id is a free-form slug and is independent of the wire dialect.
+`dialect` (`"anthropic"` | `"openai"`, env `FDX_DIALECT`) wins over the catalog
+match, which wins over the default `openai`. `apiKeyEnv` (env
+`FDX_API_KEY_ENV`) names an explicit key variable; the full key chain is
+`apiKeyEnv > catalog key env > <PROVIDER>_API_KEY > credentials.json`.
+
+`"providers": {"gw": {"baseUrl": "...", "dialect": "anthropic",
+"apiKeyEnv": "GW_API_KEY", "models": ["gpt-6-luna"]}}` defines a provider once:
+its endpoint/dialect/key env are applied at startup and its models are merged
+into the `/model` picker. Full schema, precedence and gateway examples:
+[custom-providers.md](custom-providers.md).
 
 ### Live model discovery
 
@@ -57,11 +82,30 @@ stable message and current message.
 | Read | `file_path`, `offset`, `limit` (default 2000 lines) | `read` |
 | Write | `file_path`, `content` (creates or replaces) | `write` |
 | Edit | `file_path`, `old_string`, `new_string` (first occurrence) | `edit` |
-| Bash | `command` | `run` |
+| Bash | `command`, `run_in_background` | `run` / `terminal.start` |
+| BashOutput | `shell_id`, `filter` | `terminal.read` |
+| KillShell | `shell_id` | `terminal.stop` |
 | Grep | `pattern` (literal, ignores case) | `search` |
 | LS | `path` | `list` |
 | Agent | `description`, `prompt`, `subagent_type` | `spawn_agent` |
-| TaskOutput | `agent`, `timeout` | `wait_agent` |
+| TaskOutput | `agent`/`task_id`, `block`, `timeout` | `wait_agent` |
+| TaskStop | `agent`/`task_id` | `stop_agent` |
+
+Background and delegation notes:
+
+- `Bash` with `run_in_background: true` starts the command through the
+  process manager and returns a shell id (`proc-N`). `BashOutput` reads the
+  buffered output (optionally filtered per line) and `KillShell` stops the
+  whole process group. The same processes are listed by the engine's
+  `terminal.list`.
+- `Agent` returns at once with the subagent's name; `TaskOutput` collects
+  its result. `block: false` returns the current status without waiting, and
+  `timeout` is capped at 600000 ms (10 minutes).
+- `TaskStop` cancels a subagent and its descendants recursively; their board
+  tasks return to `ready`.
+- Claude Code subagent types are mapped to fdx roles: `general-purpose` →
+  `coder`, `Explore` → `researcher`, `Plan` → `planner`, `code-reviewer` →
+  `reviewer`, `test-runner` → `tester`. An fdx role name passes through.
 
 Not declared: `ExitPlanMode` (there is no plan mode for external models yet)
 and MCP tools (discovery only). Absolute paths inside the project are accepted.
@@ -106,6 +150,10 @@ The final failure reports the provider's error message when the stream had
 one, otherwise `provider error: HTTP <status>` or `provider error: curl exit
 <code>`.
 
+OpenAI-compatible endpoints disagree on the output-limit field. fdx sends
+`max_tokens`; if a 400 names it, fdx switches to `max_completion_tokens` when
+the message suggests that, or drops the field, and remembers the choice.
+
 The local Messages mock injects faults for tests: put
 `MOCK_FAULT=<status>x<count>[:ra=<seconds>]` in the last user message and the
 next `<count>` requests fail with that status (optionally with `Retry-After`)
@@ -120,8 +168,14 @@ exhaustion, fail-fast and cancellation against it.
   mock (`POST /v1/messages`).
 - OpenAI-compatible dialect: executed end-to-end against a local
   OpenAI-format mock (`POST /chat/completions`).
+- A real gateway serving `gpt-6-luna` in both dialects: verified with print
+  mode (file read, edit and command) and an interactive turn, 2026-12-22.
 - Real xAI / Anthropic / OpenCode endpoints: **NOT VERIFIED** - this
   sandbox has no API keys for them. Set the key above (or configure
   `baseUrl`) and run one request per provider to verify.
 - OpenCode has no known default base URL in the catalog; it requires
   explicit configuration.
+- Free-form provider ids and explicit dialect selection are covered by
+  `tests/test_auth`, `tests/test_config` and `tests/test_model_discovery`
+  (including an Anthropic-dialect gateway reached through a non-catalog
+  provider id).

@@ -38,6 +38,7 @@ int perm_risk_level(const char *tool, const char *arg, int destructive);
 void perm_remember_key(const char *tool, const char *arg, char *buf, size_t n);
 
 typedef struct Approval {
+    char *tool;     /* fdx tool name that triggered it ("run", "create", ...) */
     char *title;    /* "Execute command", "Create file", ... */
     char *target;   /* the command line or path */
     char *reason;   /* human explanation */
@@ -55,7 +56,8 @@ typedef struct Approval {
     int choice;     /* plan: 1 = accept edits, 2 = manual, 0 = keep planning */
 } Approval;
 
-Approval *approval_new(const char *title, const char *target, const char *reason, int destructive);
+Approval *approval_new(const char *tool, const char *title, const char *target,
+                       const char *reason, int destructive);
 Approval *approval_new_plan(const char *plan);
 void approval_free(Approval *a);
 

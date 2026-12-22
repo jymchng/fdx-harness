@@ -455,11 +455,14 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             snprintf(s->cfg.default_model, sizeof s->cfg.default_model, "%s", model);
             if (base[0])
                 snprintf(s->cfg.provider_base_url, sizeof s->cfg.provider_base_url, "%s", base);
+            /* optional: how to speak to it, when the client says so */
+            JVal *dia = j_obj_get(pl, "dialect"), *env = j_obj_get(pl, "api_key_env");
+            if (dia) snprintf(s->cfg.dialect, sizeof s->cfg.dialect, "%s", j_as_str(dia, ""));
+            if (env) snprintf(s->cfg.api_key_env, sizeof s->cfg.api_key_env, "%s", j_as_str(env, ""));
             if (s->agent) {
                 Provider *old = s->agent->prov;
-                Provider *np = (strcmp(prov, "mock") != 0 && s->cfg.provider_base_url[0])
-                               ? provider_http_new(&s->cfg)
-                               : provider_mock_new(&s->cfg);
+                Provider *np = provider_new(&s->cfg);
+                provider_adopt_history(np, old);
                 s->agent->prov = np;
                 if (old && old->free) old->free(old);
             }
