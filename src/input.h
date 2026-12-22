@@ -49,6 +49,9 @@ EdSendKind ed_send_kind(const char *text);
 char *ed_submit(Editor *e);
 void ed_history_prev(Editor *e);
 void ed_history_next(Editor *e);
+/* When the editor is browsing history, write the `History N/M` rule label
+ * (N = 1-based position from the oldest, M = entries) and return 1. */
+int ed_history_label(const Editor *e, char *buf, size_t n);
 /* number of hard-wrapped display lines the content needs at given width */
 int ed_count_lines(Editor *e, int width);
 /* word boundary before cursor (for @ token detection): returns byte offset of

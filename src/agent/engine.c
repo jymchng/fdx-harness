@@ -260,7 +260,7 @@ static void record_tool_call(EngCtx *c, const char *tool, const char *args,
 static int request_approval(EngCtx *c, const char *tool, const char *title,
                             const char *target, const char *reason,
                             const char *preview, int destructive,
-                            const char *remember_key) {
+                            const char *remember_key, char **comment_out) {
     Agent *a = c->a;
     Approval *ap = approval_new(tool, title, target, reason, preview, destructive);
     eng_lock(a);
@@ -282,6 +282,8 @@ static int request_approval(EngCtx *c, const char *tool, const char *title,
     a->req = NULL;
     int allow = ap->resolved && ap->allow;
     int always = ap->always;
+    if (comment_out)
+        *comment_out = ap->comment && ap->comment[0] ? xstrdup(ap->comment) : NULL;
     eng_unlock(a);
 
     if (allow && always) mgr_always_add(c->mgr, remember_key ? remember_key : target);
@@ -680,14 +682,22 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                          !strcmp(name, "edit_once") || !strcmp(name, "edit_all"))
                     preview = perm_approval_preview(q, r);
             }
+            char *feedback = NULL;
             int ok = request_approval(c, name, title, p, reason.s, preview,
-                                      destructive, remember_key);
+                                      destructive, remember_key, &feedback);
             free(preview);
             sb_free(&reason);
             if (!ok) {
                 *fail = 1;
-                *out = xstrdup("Operation denied by the user.");
-                *outlen = strlen(*out);
+                /* The user's note on "No" is the retry hint the model needs;
+                 * dropping it (as before) made a denial a dead end. */
+                Sb denied; sb_init(&denied);
+                sb_add(&denied, "Operation denied by the user.");
+                if (feedback && feedback[0])
+                    sb_addf(&denied, " User feedback: %s", feedback);
+                *out = denied.s;
+                *outlen = denied.len;
+                free(feedback);
                 record_tool_call(c, name, p ? p : "", TI_DENIED, *out);
                 if (c->bucket.live || c->bucket.n) bucket_flush(c, (ActStatus)-1);
                 char summary[512];

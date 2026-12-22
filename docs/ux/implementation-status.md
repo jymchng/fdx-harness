@@ -127,8 +127,8 @@ evidence: unit suites (`make test`, 44 suites), headless PTY smoke
    mirrored message instead of splitting it; delta appends target the
    streamed agent message (never an activity row).
 4. `src/app.c` / `src/conversation.c` — paste chip format aligned to the
-   reference's exact `[Pasted text #N +K lines]` (writer, renderer,
-   parser).
+   reference: `[Pasted text #N]` for one line, `[Pasted text #N +K lines]`
+   with K = lines after the first, ids from 1 (writer, renderer, parser).
 
 ## Known deviations (documented, deliberate)
 

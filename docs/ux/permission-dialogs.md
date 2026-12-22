@@ -57,8 +57,11 @@ flag values `[OBSERVED --help]`; fdx code `src/permissions.c`,
   `research/fdx/parity-permissions/`.
 - Options: numbered 1–3 with the same semantics as the reference's
   Yes / session-allow / No; `❯ ` marks the selection.
-- Keys: `1-3` direct select, ↑↓ navigate, Enter confirm, **Esc or
-  option 3 = decline**, **Tab opens a comment field** (stored with the
+- Keys: `1-3` direct select, ↑↓ navigate, Enter confirm, **Esc =
+  decline**, **option 3 opens a feedback field first**: the note is
+  returned to the model with the denial (Enter sends it, empty Enter or
+  Esc declines without one), matching the reference's "What should Claude
+  do instead?" prompt. **Tab opens a comment field** (stored with the
   approval response, shown in the card), **Shift+Tab cycles the session
   permission mode** (pill renders in the input area:
   `⏵⏵ accept edits on` / `⏸ plan mode on` / `⏵⏵⏵ bypass permissions on`).

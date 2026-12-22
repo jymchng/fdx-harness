@@ -67,7 +67,7 @@ What this means for the documents in this directory:
   `[DOCS]`+`[OBSERVED --help]`.
 - Input grammar (order-sensitive, at message start): `/command`,
   `!shell`, `@mention`, `#memory`, `:emoji:`, paste chips
-  `[Pasted text #N +K lines]`, `[Image #N]` `[DOCS]`.
+  `[Pasted text #N]` / `[Pasted text #N +K lines]`, `[Image #N]` `[DOCS]`.
 - Permission engine with modes `default / acceptEdits / plan / auto /
   dontAsk / bypassPermissions`; per-tool rules `Tool(specifier)`;
   deny → ask → allow `[DOCS]`.

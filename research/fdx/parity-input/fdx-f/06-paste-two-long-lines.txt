@@ -1,0 +1,36 @@
+===== 06-paste-two-long-lines =====
+keys: bracketed paste, 2 lines, 1701 chars
+cursor: 35,29  pane: 100x32
+---
+[1m ▟██████▙  fdx 4.0.36[0m
+[1m █  ✻   █  [0msession-bd15e409 ✓ · gpt-6-luna
+[1m ▜██████▛  [0;2m/data/workspace/parity-input-lab[0m
+
+[1m> [0mhi
+
+● Hi! What can I help you with?
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0m[Pasted text #4 +2 lines][7m [0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

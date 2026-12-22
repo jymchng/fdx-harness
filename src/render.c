@@ -603,7 +603,10 @@ static void draw_input(App *ap, int y0, int rows) {
 
     char badge[64];
     const char *mode = ed_mode_label(e);
-    if (mode || above > 0) {
+    if (ed_history_label(e, badge, sizeof badge)) {
+        /* history browsing: Claude Code puts `History N/M` on the top rule */
+        draw_rule_more(y0 - 1, badge);
+    } else if (mode || above > 0) {
         /* mode label first, then the scroll badge (both live on the rule) */
         if (mode && above > 0)
             snprintf(badge, sizeof badge, "%s · ↑ %d more", mode, above);
@@ -1525,7 +1528,8 @@ static void draw_approval(App *ap, int y0, int rows) {
     }
     if (ap->appr_comment_open && y < ymax - 1) {
         char cf[256];
-        snprintf(cf, sizeof cf, "comment: %s█", ap->appr_comment.s);
+        const char *field = ap->appr_sel == UX_PERM_OPTION_COUNT - 1 ? "feedback" : "comment";
+        snprintf(cf, sizeof cf, "%s: %s█", field, ap->appr_comment.s);
         put_text(1, y, cf, FG_DEFAULT, 0, W - 2);
     } else if (y < ymax - 1) {
         put_text(1, y, "Tab to add a comment", FG_GRAY, AT_DIM, W - 2);

@@ -1,0 +1,36 @@
+===== r4-01-paste-single =====
+keys: single-line 900-char paste
+cursor: 35,29
+---
+[1m ▟██████▙  fdx 4.0.36[0m
+[1m █  ✻   █  [0msession-2e74fcc2 ✓ · gpt-6-luna
+[1m ▜██████▛  [0;2m/data/workspace/parity-input-lab[0m
+
+[1m> [0mhi
+
+● Hi! What can I help you with?
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0m[Pasted text #1][7m [0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

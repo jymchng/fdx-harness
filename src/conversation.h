@@ -60,6 +60,10 @@ void conv_free(Conv *c);
 
 Attachment *att_new(const char *id, const char *content);
 void att_free(Attachment *a);
+/* Reference chip as the input and transcript render it (Claude Code
+ * 2.1.336): `[Pasted text #N]` for a one-line paste, and
+ * `[Pasted text #N +K lines]` with K = lines beyond the first otherwise. */
+void att_ref(char *buf, size_t n, const Attachment *a);
 size_t count_lines(const char *s);
 
 Msg *conv_add_user(Conv *c, const char *text, Attachment **atts, size_t natt);

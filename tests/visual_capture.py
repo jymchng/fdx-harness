@@ -358,6 +358,13 @@ def render_main():
         assert wait_for(app, "Do you want to proceed?", 10.0), "approval card"
         settle(app)
         goldens["10-permission-request"] = frame(app)
+        # 10b denial feedback: "No" opens the note field before rejecting
+        send(app, "3", 0.3)                             # select No
+        send(app, "\r", 0.5)                            # opens the feedback field
+        send(app, "use a safer path", 0.4)
+        goldens["10b-denial-feedback"] = frame(app)
+        send(app, "\t", 0.3)                            # close the field
+        send(app, "1", 0.2)                             # back to Yes
         send(app, "\r", 2.0)                            # approve once
         assert wait_for(app, "Created notes.txt", 14.0), "file created"
         assert wait_idle(app), "idle after create"
