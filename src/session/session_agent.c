@@ -147,6 +147,50 @@ void sagent_save_all(FdxSession *s) {
     pthread_mutex_unlock(&a->mx);
 }
 
+int sagent_rewind(FdxSession *s, int to_msg_id, int code, int *nrev) {
+    if (nrev) *nrev = 0;
+    Agent *a = s->agent;
+    if (!a) return -1;
+    pthread_mutex_lock(&a->mx);
+    if (a->status == AG_WORKING || a->status == AG_WAITING) {
+        pthread_mutex_unlock(&a->mx);
+        return -2;
+    }
+    size_t keep = 0, left = 0;
+    int found = 0;
+    for (size_t i = 0; i < a->conv.n; i++) {
+        if (a->conv.msgs[i]->id == to_msg_id) { keep = i; found = 1; break; }
+    }
+    if (!found) { pthread_mutex_unlock(&a->mx); return -1; }
+    size_t ch_from = a->nch, ch_to = a->nch;
+    long ck = -1;
+    for (size_t i = 0; i < s->nckpt; i++)
+        if (s->ckpt[i].msg_id == to_msg_id) { ch_from = s->ckpt[i].nch; ck = (long)i; break; }
+    conv_truncate(&a->conv, keep);
+    left = a->conv.n;
+    if (ck >= 0) s->nckpt = (size_t)ck;   /* this checkpoint and later ones are gone */
+    pthread_mutex_unlock(&a->mx);
+
+    /* the agent is idle, so no engine turn can add changes while we revert */
+    int reverted = 0;
+    if (code)
+        for (size_t i = ch_from; i < ch_to; i++)
+            if (sagent_revert_change(s, (int)i) == 0) reverted++;
+
+    storage_clear_agent(a);
+    sagent_save_all(s);
+    storage_flush();
+
+    if (nrev) *nrev = reverted;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "to_msg_id", j_num(to_msg_id));
+    j_obj_set(pl, "messages_left", j_num((double)left));
+    j_obj_set(pl, "code_reverted", j_num(reverted));
+    sess_publish(s, "agent.rewound", pl);
+    sess_sync_state(s);
+    return 0;
+}
+
 /* ---- agent-facing operations ---- */
 
 int sagent_send_message(FdxSession *s, const char *text, JVal *attachments, int *queued) {
@@ -167,8 +211,18 @@ int sagent_send_message(FdxSession *s, const char *text, JVal *attachments, int 
     }
 
     pthread_mutex_lock(&a->mx);
+    size_t nch_before = a->nch;
     Msg *m = conv_add_user(&a->conv, prompt.s, NULL, 0);
     int busy = (a->status == AG_WORKING || a->status == AG_WAITING);
+    /* checkpoint: this user message is a rewind target, and the changes it
+     * causes start at the current count */
+    if (s->nckpt == s->ckptcap) {
+        s->ckptcap = s->ckptcap ? s->ckptcap * 2 : 8;
+        s->ckpt = xrealloc(s->ckpt, s->ckptcap * sizeof *s->ckpt);
+    }
+    s->ckpt[s->nckpt].msg_id = m->id;
+    s->ckpt[s->nckpt].nch = nch_before;
+    s->nckpt++;
     agent_push_queue(a, prompt.s);
     if (!a->task) a->task = xstrdup(text);
     a->updated = time(NULL);

@@ -44,7 +44,7 @@ static int role_allows(ClientRole role, const char *method) {
     };
     static const char *controller_ok[] = {
         "agent.send_message", "agent.interrupt", "agent.approve", "agent.reject",
-        "agent.revert_change", "agent.clear_history", "session.cancel",
+        "agent.revert_change", "agent.rewind", "agent.clear_history", "session.cancel",
         "session.rename",
         "session.set_model",
         "session.detach", "context.add_file", "context.add_attachment",
@@ -381,6 +381,22 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         int rrc = sagent_revert_change(s, idx);
         ok = rrc == 0;
         j_obj_set(resp, "reverted", j_bool(rrc == 0));
+
+    } else if (!strcmp(method, "agent.rewind")) {
+        int to = (int)j_as_long(j_obj_get(pl, "to_msg_id"), -1);
+        int code = j_as_bool(j_obj_get(pl, "code"), 0);
+        int nrev = 0;
+        int rrc = sagent_rewind(s, to, code, &nrev);
+        if (rrc == -2) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "busy", "agent is working; interrupt before rewinding");
+        } else if (rrc != 0) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "not_found", "no checkpoint with that message id");
+        } else {
+            j_obj_set(resp, "rewound", j_bool(1));
+            j_obj_set(resp, "code_reverted", j_num(nrev));
+        }
 
     } else if (!strcmp(method, "agent.clear_history")) {
         sagent_clear_history(s);

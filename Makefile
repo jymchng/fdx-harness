@@ -80,7 +80,7 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_skills \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
 	tests/test_tools_exec tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop \
-	tests/test_resume tests/test_auth
+	tests/test_resume tests/test_rewind tests/test_auth
 
 test: $(TESTS)
 	@fail=0; for t in $(TESTS); do \
@@ -129,6 +129,11 @@ tests/test_storage: tests/test_storage.c $(CORE) src/ipc/json.c
 tests/test_resume: tests/test_resume.c $(CORE) $(RUNTIME) $(IPC) \
                    src/session/manager.c src/session/persisted.c
 	$(CC) $(CFLAGS) -o $@ tests/test_resume.c $(CORE) $(RUNTIME) $(IPC) \
+	      src/session/manager.c src/session/persisted.c $(LDLIBS)
+
+tests/test_rewind: tests/test_rewind.c $(CORE) $(RUNTIME) $(IPC) \
+                   src/session/manager.c src/session/persisted.c
+	$(CC) $(CFLAGS) -o $@ tests/test_rewind.c $(CORE) $(RUNTIME) $(IPC) \
 	      src/session/manager.c src/session/persisted.c $(LDLIBS)
 
 tests/test_runtime_dir: tests/test_runtime_dir.c src/runtime/runtime_dir.c src/log.c src/util.c

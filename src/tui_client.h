@@ -71,6 +71,7 @@ void tui_reject(TuiSession *t);
 /* fetch the change list (and optionally the diff for one file) */
 int  tui_refresh_changes(TuiSession *t, int diff_index);
 int  tui_revert_change(TuiSession *t, int index);
+int  tui_rewind(TuiSession *t, int to_msg_id, int code, int *nrev);
 void tui_clear_history(TuiSession *t);
 int  tui_rename(TuiSession *t, const char *socket_path, const char *name);
 int  tui_set_model(TuiSession *t, const char *provider, const char *model,

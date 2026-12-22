@@ -40,6 +40,16 @@ project uses [Semantic Versioning](https://semver.org/).
   elsewhere. Matches are ranked, the true match count is shown, and partial
   indexes are labelled.
 
+- Session rewind/checkpoints: `/rewind` (or fast double Esc on empty input)
+  lists the conversation's user messages and restores the conversation to
+  just before one, putting that prompt back in the input; Tab also reverts
+  the file changes made since. `agent.rewind` is a controller IPC method,
+  covered by `tests/test_rewind`.
+- Saved-conversation picker: the selected entry's last message is previewed,
+  `Ctrl+R` renames it, `Ctrl+D` archives it and `Ctrl+A` shows archived
+  entries. The title/archive overlay is a sidecar, so it works for both
+  storage backends and never rewrites a conversation.
+
 ### Changed
 - External models: `Write` replaces existing files, `Read` takes `offset` and
   `limit`, `Grep` searches file content, and `Glob` is no longer mapped to a
@@ -51,6 +61,9 @@ project uses [Semantic Versioning](https://semver.org/).
   prompt.
 
 ### Fixed
+- `/rename` persists through `session.rename`, so a renamed session keeps its
+  title in the session metadata and the resume picker instead of only in the
+  TUI's local copy.
 - The provider API key is passed to `curl` through a pipe instead of its command
   line, where other local processes could read it.
 - `@` picker: files past the first 200 were unreachable, and the picker never

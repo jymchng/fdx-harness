@@ -41,3 +41,33 @@ process owning its UDS endpoint. Closing the TUI never stops a session;
 This is a stronger survival guarantee than Claude's foreground session and
 maps to Claude's background-session concept. fdx should keep the UI's
 detach/stop distinctions explicit; the Agents Hub is the natural place.
+
+## fdx implementation (parity status)
+
+- **Resume/continue:** `--continue` reopens the most recent saved
+  conversation of the directory; `--resume [<id>]` and `/resume` open the
+  picker. Live ids attach instead of spawning a duplicate.
+- **Picker quality:** each entry shows age and message count, the selected
+  entry's last-message preview, and supports `Ctrl+R` rename and `Ctrl+D`
+  archive (`Ctrl+A` shows archived entries again). The title/archive overlay
+  is a sidecar file, so it works for both storage backends and never rewrites
+  a conversation. `--continue` skips archived entries.
+- **Checkpoints / rewind:** every accepted user message is a checkpoint.
+  `/rewind` (or fast double Esc on empty input) lists them newest first and
+  restores the conversation to just before the chosen prompt, putting that
+  prompt back in the input; Tab also restores the file changes made since
+  (each change is reverted to its pre-change content). Code restore is
+  available for checkpoints of the running session process; the conversation
+  restore survives restarts because the truncated history is persisted.
+- **Rename:** `/rename <name>` now goes through `session.rename`, so the
+  title persists in the session metadata and the picker instead of only in
+  the TUI's local copy.
+- **Export:** `/export [file]` writes the conversation as plain text.
+- **Crash recovery:** the session snapshots its conversation at turn
+  boundaries and on shutdown; runtime entries of dead processes are cleaned
+  only when confirmed stale, and `fdx session restart` recreates the same id
+  (identity + history restored). A conversation is always resumable by id
+  even when its process died.
+- **Multi-session runtime:** one process and one socket per session; the
+  manager discovers, adopts, pings and reaps them, and the TUI can hold many
+  sessions (Agents Hub) while owning no agent state.

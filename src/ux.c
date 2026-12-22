@@ -34,6 +34,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/memory",      "",          "Show session notes (# entries)", 0 },
     { "/rename",      "<name>",    "Rename this session", 0 },
     { "/resume",      "",          "Open the session picker", 0 },
+    { "/rewind",      "",          "Restore conversation/code to a checkpoint", 0 },
     { "/export",      "[file]",    "Export the conversation to a file", 0 },
     { "/doctor",      "",          "Check runtime and configuration health", 0 },
     { "/hooks",       "",          "View configured hooks", 0 },

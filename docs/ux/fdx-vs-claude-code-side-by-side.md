@@ -104,7 +104,7 @@ not implement it; only tool/activity lines get any structural treatment.
 | Internal scroll anchor | Cursor row pinned at the top content row while the view scrolls up **[O]** (07 notes) | Window follows the cursor: `start = cur_row - (rows - 1)`, so the cursor sits on the bottom row while scrolling **[F]** (`draw_input`) | Close |
 | History | Up/Down recalls prompts, including prompts from earlier sessions in the same project directory **[O]** (03 notes; input notes preamble) | Up/Down recalls prompts from this TUI run only; `Editor.hist` is in memory and not persisted **[F]** (`src/input.c`) | Different |
 | Kill ring / undo / word motion | Ctrl+K/U/W/Y, Alt+B/F/D, Ctrl+_ **[O]** (01/02/11 notes) | Same set implemented **[F]** (`ed_kill_*`, `ed_yank`, `ed_undo`, `ed_word_*`) | Match |
-| Esc | First Esc shows `esc again to clear`, text kept; second clears; fast double-Esc on empty input opens Rewind **[O]** (08 notes) | Double Esc within 800 ms clears the draft into history; no hint and no Rewind **[F]** (`src/app.c` K_ESC) | Different |
+| Esc | First Esc shows `esc again to clear`, text kept; second clears; fast double-Esc on empty input opens Rewind **[O]** (08 notes) | Double Esc within 800 ms clears the draft into history; fast double Esc on empty input opens the Rewind menu; no `esc again to clear` hint yet **[F]** (`src/app.c` K_ESC) | Close |
 | Ctrl+U on a wrapped line | Killed only the last display row **[O]** (11 notes) | Kills to the start of the logical line **[F]** (`ed_kill_home`) | Different |
 | Newline keys | Ctrl+J; `\`+Enter advertised; Shift+Enter submitted in this tmux setup **[O]** (03 notes) | Ctrl+J and Alt+Enter only; no `\`+Enter **[F]** (`src/app.c` K_CTRLJ / K_ALTENTER) | Close |
 | Tab | Consumed for plain text; accepts a menu entry **[O]** (01 notes) | Same; `/`+Tab at message start lists all commands **[F]** (`src/app.c`) | Match |
@@ -256,7 +256,7 @@ not implement it; only tool/activity lines get any structural treatment.
 | `/exit` | Immediate exit **[O]** (04/05) | Immediate (`ST_EXIT`) **[F]** | Match |
 | Alternate screen | Restored on normal exit; terminal state identical **[O]** (29/30) | `?1049h` / `?1049l` restore **[F]** (`src/term.c`) | Match |
 | Mid-generation exit | Prints `Resume this session with: claude --bare --resume <id>`; no process survives **[O]** (26/27) | Prints `Resume this session with: fdx --resume <id>` on exit; the session process keeps running by design (the TUI is an IPC client) **[F]** (`src/main.c`) | Close |
-| Resume | `--continue` latest; `--resume` picker with search, preview, rename, archive **[O]** (15/16/17) | `--continue` latest; `--resume [<id>]` and `/resume` open a persisted-session picker (filter, title, age, message count; Tab reaches the live hub) **[F]** (`src/app.c`, `src/main.c`) | Close |
+| Resume | `--continue` latest; `--resume` picker with search, preview, rename, archive **[O]** (15/16/17) | `--continue` latest; `--resume [<id>]` and `/resume` open a persisted-session picker (filter, title, age, message count, last-message preview; Ctrl+R rename, Ctrl+D archive, Ctrl+A archived view; Tab reaches the live hub) **[F]** (`src/app.c`, `src/main.c`, `src/session/persisted.c`) | Close |
 | Session survival | The foreground session ends with the TUI (resumable by id) **[O]** (lifecycle notes) | Sessions survive TUI exit; the TUI is disposable **[F]** (architecture) | Different |
 
 ---
@@ -408,19 +408,21 @@ setters), `tests/visual/golden/`.
 
 ### 10. Esc-to-clear is silent, and there is no Rewind
 
-The reference shows `esc again to clear` after the first Esc and opens a
-Rewind menu (`Restore the code and/or conversation…`) on a fast double Esc
-with empty input. fdx clears the draft after a second Esc within 800 ms but
-never tells the user, and has no Rewind.
+**Rewind: resolved.** `/rewind` and fast double Esc on empty input open a
+checkpoint menu (user messages, newest first); Enter restores the
+conversation to just before the chosen prompt and puts it back in the input,
+and Tab toggles restoring the file changes made since. `agent.rewind` is a
+controller IPC method; `tests/test_rewind.c` covers truncation, rejection of
+an unknown checkpoint, continued use after a rewind and the persisted result
+after a restart. Code restore covers checkpoints of the running process.
 
-**Fix:** render the arm hint above the input while `esc_arm` is set, and add
-a Rewind menu that restores the draft (and, where the session keeps
-checkpoints, the file state). If file Rewind is out of scope, ship the draft
-restore first and label it.
+**Remaining:** the reference shows `esc again to clear` after the first Esc;
+fdx still clears silently.
 
-**Files:** `src/app.c` (`K_ESC`, `esc_arm` state), `src/render.c` (hint row
-and a rewind popup), `src/input.c` (draft restore), `src/session/` (file
-checkpoints, if included), `tests/test_ux.c`, a visual invariant.
+**Fix:** render the arm hint above the input while `esc_arm` is set.
+
+**Files:** `src/app.c` (`K_ESC`, `esc_arm` state), `src/render.c` (hint row),
+`tests/test_ux.c`, a visual invariant.
 
 ---
 
@@ -437,9 +439,9 @@ checkpoints, if included), `tests/test_ux.c`, a visual invariant.
   `src/render.c`).
 - **Model dialog depth** — no effort row, no prices, no session-only
   option, silent cancel (`src/app.c`).
-- **Resume picker** — fdx filters by title/id and restores a conversation;
-  the reference picker additionally previews, renames and archives entries
-  (`src/app.c`, `draw_resume`).
+- **Resume picker** — preview, rename and archive now match the reference
+  (`src/app.c`, `draw_resume`, `src/session/persisted.c`); the picker's
+  visual is still not covered by a golden.
 - **Placeholder clipping** — the cursor cell hides the first character of
   the New Session placeholder (`src/render.c`, `draw_new_agent`).
 
