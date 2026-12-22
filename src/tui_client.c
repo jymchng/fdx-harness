@@ -701,3 +701,53 @@ int tui_hub_spawn(TuiSession *t, const char *socket_path, const char *role,
     if (own) ipc_client_free(c);
     return rc == 0 && ok ? 0 : -1;
 }
+
+/* agent.stop for one agent in the details pane. Like the spawn path it uses
+ * the attached controller when there is one, otherwise claims the lease for
+ * this single request. */
+int tui_hub_stop(TuiSession *t, const char *socket_path, const char *agent_name,
+                 char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    if (!t) { if (err && errn) snprintf(err, errn, "no session selected"); return -1; }
+    if (!agent_name || !*agent_name) { if (err && errn) snprintf(err, errn, "no agent selected"); return -1; }
+    FdxIpcClient *c = t->cl;
+    int own = 0;
+    if (!c || !t->attached || !ipc_client_is_connected(c)) {
+        c = ipc_client_new(socket_path, FDX_DEFAULT_MAX_MSG);
+        if (ipc_client_connect(c, 900) != 0) {
+            ipc_client_free(c);
+            if (err && errn) snprintf(err, errn, "could not connect to session %s", t->id);
+            return -1;
+        }
+        JVal *hello = NULL;
+        if (ipc_client_hello(c, "fdx", "controller", &hello, err, errn) != 0) {
+            ipc_client_free(c);
+            return -1;
+        }
+        const char *got = j_as_str(j_obj_get(hello, "role"), "observer");
+        int isctl = !strcmp(got, "controller");
+        j_free(hello);
+        if (!isctl) {
+            ipc_client_free(c);
+            if (err && errn) snprintf(err, errn, "another client holds the controller lease");
+            return -1;
+        }
+        own = 1;
+    } else if (!t->is_controller) {
+        if (err && errn) snprintf(err, errn, "attached as observer: controller lease is held elsewhere");
+        return -1;
+    }
+    JVal *pl = j_obj();
+    j_obj_set(pl, "agent", j_str(agent_name));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(c, "agent.stop", pl, 4000, &ok, &resp);
+    if (!(rc == 0 && ok) && err && errn) {
+        const char *msg = j_as_str(j_obj_get(resp, "message"), NULL);
+        if (!msg || !*msg) msg = j_as_str(j_obj_get(resp, "error"), NULL);
+        snprintf(err, errn, "%s", msg && *msg ? msg : "agent.stop failed");
+    }
+    j_free(resp);
+    if (own) ipc_client_free(c);
+    return rc == 0 && ok ? 0 : -1;
+}

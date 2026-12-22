@@ -155,7 +155,7 @@ int main(void) {
     total = conv_build_lines(&c, 60, NULL, 0, &lines);
     int found_ref = 0;
     for (size_t i = 0; i < total; i++)
-        if (line_has(lines, total, i, "3 lines]")) found_ref = 1;
+        if (line_has(lines, total, i, "[Pasted text #1 +2 lines]")) found_ref = 1;
     CHECK(found_ref);
 
     at->expanded = 1;
