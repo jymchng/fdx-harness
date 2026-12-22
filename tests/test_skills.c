@@ -197,13 +197,22 @@ static void test_arguments_and_command_files(void) {
     write_command(g_home, ".config/fdx/commands", "deploy.md",
         "---\nname: ignored\ndescription: Deploy a build\n---\n"
         "Deploy $ARGUMENTS to production.\n");
+    /* declared named arguments: inline and block list forms */
+    write_skill(g_home, ".config/fdx/skills/named",
+        "---\nname: named\ndescription: named arguments\n"
+        "arguments: [first, second]\n---\n"
+        "F=$first S=$second ONE=$1 TWO=$2 ALL=$ARGUMENTS\n");
+    write_skill(g_home, ".config/fdx/skills/blockargs",
+        "---\nname: blockargs\ndescription: block arguments\n"
+        "arguments:\n  - left\n  - right\n---\n"
+        "L=$left R=$right\n");
     /* project command file: plain body, no placeholder -> args appended */
     write_command(g_proj, ".fdx/commands", "triage.md",
         "Triage this report.\n");
 
     SkillSet set;
     skills_init(&set);
-    CHECK(skills_discover(&set, g_proj) == 3);
+    CHECK(skills_discover(&set, g_proj) == 5);
     CHECK(skills_find(&set, "ignored") == NULL);
 
     const Skill *sk = skills_find(&set, "argy");
@@ -235,6 +244,25 @@ static void test_arguments_and_command_files(void) {
         char *r = skills_render(sk, "one two");
         CHECK(strstr(r, "Triage this report.") != NULL);
         CHECK(strstr(r, "ARGUMENTS: one two") != NULL);   /* fallback append */
+        free(r);
+    }
+    sk = skills_find(&set, "named");
+    CHECK(sk != NULL);
+    if (sk) {
+        CHECK(sk->narg_names == 2);
+        char *r = skills_render(sk, "\"alpha beta\" gamma");
+        CHECK(strstr(r, "F=alpha beta S=gamma ONE=gamma TWO=$2 ALL=\"alpha beta\" gamma") != NULL);
+        free(r);
+        r = skills_render(sk, "");
+        CHECK(strstr(r, "F= S= ONE=$1 TWO=$2 ALL=") != NULL);
+        free(r);
+    }
+    sk = skills_find(&set, "blockargs");
+    CHECK(sk != NULL);
+    if (sk) {
+        CHECK(sk->narg_names == 2);
+        char *r = skills_render(sk, "one two");
+        CHECK(strstr(r, "L=one R=two") != NULL);
         free(r);
     }
     skills_free(&set);

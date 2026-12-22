@@ -29,6 +29,10 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Skill named arguments: `arguments: [first, second]` (inline or block list)
+  in `SKILL.md` frontmatter maps typed words to `$first`/`$second`. Missing
+  names render empty, indexed `$N` still stays literal when absent, quoting
+  follows shell rules for both, and `$ARGUMENTS` keeps the raw typed string.
 - Agents Hub grouping parity: lifecycle headers are selectable rows,
   `Alt+↑/↓` jumps between groups, `Enter` collapses or expands one (collapsed
   headers show their count), and the selection follows its row by identity
