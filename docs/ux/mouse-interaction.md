@@ -64,6 +64,26 @@ internal yank register, with a kind-aware notice (`copied diff`, `pasted
 https link`, `error saved to the yank register (clipboard off)`). No external
 program is launched.
 
+## Visual selection
+
+`Alt+V` starts a selection over the current copyable text (the flattened
+conversation, or the recorded text of the help/transcript/task/approval pane).
+The footer switches to `VISUAL · N chars` with the keys:
+
+| key | effect |
+| --- | --- |
+| `h`/`l` or ←/→ | extend by one character |
+| `j`/`k` or ↓/↑ | extend by one line |
+| `w` / `b` | extend by one word |
+| `y` | copy the selection into the yank ring (kind `selection`) |
+| Esc | cancel |
+| any other key | leaves visual mode |
+
+A mouse click during selection extends to the line it landed on, using the
+same recorded row map as normal click routing. Copying follows the usual
+policy (OSC52 when enabled and supported, always the internal yank register)
+and the selection is not highlighted on screen - the footer shows its length.
+
 ## Not routed
 
 - **Task drawer:** there is no TUI task drawer; it exists only in the web app.

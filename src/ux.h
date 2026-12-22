@@ -190,6 +190,25 @@ void ux_paste_feedback(const char *kind, char *out, size_t n);
 /* Text of an approval dialog (or the plan itself) for the copy action. */
 char *ux_approval_copy(const char *title, const char *target, const char *reason,
                        const char *preview, const char *plan);
+/* ---- visual selection ---- */
+typedef enum { UX_SEL_CHAR = 0, UX_SEL_WORD, UX_SEL_LINE } UxSelUnit;
+typedef struct {
+    int active;
+    size_t anchor, head;   /* byte offsets into the source text */
+} UxSelection;
+
+void ux_selection_start(UxSelection *s, size_t pos);
+void ux_selection_cancel(UxSelection *s);
+int  ux_selection_active(const UxSelection *s);
+void ux_selection_head(UxSelection *s, size_t pos);
+/* Move the head one unit in dir (+1/-1) over text. */
+void ux_selection_move(UxSelection *s, const char *text, int dir, UxSelUnit unit);
+/* Normalized [start,end); 1 when active and non-empty. */
+int  ux_selection_range(const UxSelection *s, size_t *start, size_t *end);
+/* The selected bytes, malloc'd, or NULL when empty. */
+char *ux_selection_text(const UxSelection *s, const char *text);
+/* Byte offset of line `line` (0-based) in text, for click-to-extend. */
+size_t ux_line_offset(const char *text, int line);
 int ux_is_double_click(int64_t last_ms, int prev_idx, int idx, int64_t now_ms);
 
 /* ---------- permission modes (Shift+Tab cycle) ---------- */

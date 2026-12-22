@@ -235,6 +235,34 @@ static void test_permissions_and_modes(void) {
     CHECK(ac && strstr(ac, "Ready to code?") && strstr(ac, "1. Do it"));
     free(ac);
     CHECK(ux_approval_copy("", "", "", NULL, NULL) == NULL);
+
+    /* visual selection: units, normalization, extraction, cancel */
+    UxSelection sel;
+    memset(&sel, 0, sizeof sel);
+    const char *txt = "alpha beta\nsecond line\nthird";
+    ux_selection_start(&sel, 0);
+    CHECK(ux_selection_active(&sel));
+    CHECK(ux_selection_range(&sel, NULL, NULL) == 0);   /* empty until moved */
+    ux_selection_move(&sel, txt, 1, UX_SEL_WORD);
+    size_t sa = 0, sb = 0;
+    CHECK(ux_selection_range(&sel, &sa, &sb) && sa == 0 && sb == 5);
+    char *seltext = ux_selection_text(&sel, txt);
+    CHECK(seltext && !strcmp(seltext, "alpha"));
+    free(seltext);
+    ux_selection_move(&sel, txt, 1, UX_SEL_WORD);
+    CHECK(ux_selection_range(&sel, &sa, &sb) && sb == 10);
+    ux_selection_move(&sel, txt, 1, UX_SEL_LINE);
+    CHECK(ux_selection_range(&sel, &sa, &sb) && sb == 11);
+    ux_selection_move(&sel, txt, 1, UX_SEL_LINE);
+    CHECK(ux_selection_range(&sel, &sa, &sb) && sb == 23);
+    ux_selection_head(&sel, 0);
+    CHECK(ux_selection_range(&sel, &sa, &sb) == 0);
+    ux_selection_head(&sel, 5);
+    CHECK(ux_selection_range(&sel, &sa, &sb) && sa == 0 && sb == 5);
+    CHECK(ux_line_offset(txt, 2) == 23);
+    CHECK(ux_line_offset(txt, 9) == strlen(txt));
+    ux_selection_cancel(&sel);
+    CHECK(!ux_selection_active(&sel));
     CHECK(ux_is_double_click(1000, 2, 2, 1300));
     CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */

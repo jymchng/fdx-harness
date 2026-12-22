@@ -8,6 +8,7 @@
 #include "agent/agent.h"
 
 #include <stdlib.h>
+#include <ctype.h>
 #include <string.h>
 #include <stdio.h>
 #include <strings.h>
@@ -490,6 +491,89 @@ const char *ux_yank_next(UxYankRing *r, const char **kind) {
     r->next = (r->next + 1) % r->n;
     if (kind) *kind = r->kind[i];
     return r->text[i];
+}
+
+void ux_selection_start(UxSelection *s, size_t pos) {
+    if (!s) return;
+    s->active = 1;
+    s->anchor = s->head = pos;
+}
+
+void ux_selection_cancel(UxSelection *s) {
+    if (!s) return;
+    s->active = 0;
+    s->anchor = s->head = 0;
+}
+
+int ux_selection_active(const UxSelection *s) { return s && s->active; }
+
+void ux_selection_head(UxSelection *s, size_t pos) {
+    if (s && s->active) s->head = pos;
+}
+
+/* Byte length of the line starting at pos (without the newline). */
+static size_t line_len(const char *text, size_t pos) {
+    const char *nl = strchr(text + pos, '\n');
+    return nl ? (size_t)(nl - (text + pos)) : strlen(text + pos);
+}
+
+void ux_selection_move(UxSelection *s, const char *text, int dir, UxSelUnit unit) {
+    if (!s || !s->active || !text) return;
+    size_t len = strlen(text), pos = s->head;
+    if (unit == UX_SEL_CHAR) {
+        if (dir > 0) pos = pos < len ? pos + 1 : len;
+        else pos = pos > 0 ? pos - 1 : 0;
+    } else if (unit == UX_SEL_WORD) {
+        if (dir > 0) {
+            while (pos < len && isspace((unsigned char)text[pos])) pos++;
+            while (pos < len && !isspace((unsigned char)text[pos])) pos++;
+        } else {
+            while (pos > 0 && isspace((unsigned char)text[pos - 1])) pos--;
+            while (pos > 0 && !isspace((unsigned char)text[pos - 1])) pos--;
+        }
+    } else {  /* line */
+        if (dir > 0) {
+            size_t ll = line_len(text, pos);
+            pos += ll;
+            if (pos < len && text[pos] == '\n') pos++;
+        } else {
+            size_t start = pos;
+            while (start > 0 && text[start - 1] != '\n') start--;
+            if (start == pos && pos > 0) {          /* already at a line start */
+                start = pos - 1;
+                while (start > 0 && text[start - 1] != '\n') start--;
+            }
+            pos = start;
+        }
+    }
+    s->head = pos;
+}
+
+int ux_selection_range(const UxSelection *s, size_t *start, size_t *end) {
+    if (!s || !s->active) return 0;
+    size_t a = s->anchor < s->head ? s->anchor : s->head;
+    size_t b = s->anchor < s->head ? s->head : s->anchor;
+    if (a == b) return 0;
+    if (start) *start = a;
+    if (end) *end = b;
+    return 1;
+}
+
+char *ux_selection_text(const UxSelection *s, const char *text) {
+    size_t a, b;
+    if (!text || !ux_selection_range(s, &a, &b)) return NULL;
+    return xstrndup(text + a, b - a);
+}
+
+size_t ux_line_offset(const char *text, int line) {
+    if (!text || line <= 0) return 0;
+    const char *p = text;
+    for (int i = 0; i < line && *p; i++) {
+        const char *nl = strchr(p, '\n');
+        if (!nl) return strlen(text);
+        p = nl + 1;
+    }
+    return (size_t)(p - text);
 }
 
 char *ux_approval_copy(const char *title, const char *target, const char *reason,

@@ -2648,6 +2648,45 @@ static void paste_yank(App *ap) {
     ap->dirty = 1;
 }
 
+/* Snapshot the text a selection works on: the whole flattened conversation,
+ * or the current pane's recorded copy text. */
+static void selection_begin(App *ap) {
+    sb_clear(&ap->sel_text);
+    if (ap->state == ST_CONVERSATION && ap->cur) {
+        SegLine **lines = NULL;
+        size_t n = conv_build_lines(&ap->cur->conv, term_w(),
+                                   spin_frame(ap->spin, ap->cfg.animation), 0, &lines);
+        for (size_t i = 0; i < n && ap->sel_text.len < 65536; i++)
+            for (size_t q = 0; q < lines[i]->n; q++) {
+                sb_add(&ap->sel_text, lines[i]->segs[q].text);
+                if (ap->sel_text.len >= 65536) break;
+            }
+        sb_addch(&ap->sel_text, '\n');
+    } else if (ap->pane_copy.len) {
+        sb_addn(&ap->sel_text, ap->pane_copy.s, ap->pane_copy.len);
+    }
+    ux_selection_start(&ap->sel, 0);
+    ap->dirty = 1;
+}
+
+/* Copy the visual selection into the ring with the shared policy. */
+static void selection_copy(App *ap) {
+    char *text = ux_selection_text(&ap->sel, ap->sel_text.s);
+    if (!text) {
+        toast(ap, UX_TOAST_ERROR, "nothing selected");
+        return;
+    }
+    ux_yank_push(&ap->yank, text, "selection");
+    UxClipMode mode = ux_clip_mode(ap->cfg.clipboard, term_osc52_enabled());
+    if (mode == UX_CLIP_OSC52) term_copy(text);
+    char fb[128];
+    ux_copy_feedback("selection", mode, fb, sizeof fb);
+    toast(ap, UX_TOAST_TURN_DONE, fb);
+    free(text);
+    ux_selection_cancel(&ap->sel);
+    ap->dirty = 1;
+}
+
 /* Copy the block the user is looking at: the plan in an approval, otherwise
  * the newest copyable message. OSC52 when allowed, always the yank register. */
 static void copy_current_block(App *ap) {
@@ -2816,6 +2855,46 @@ static void dispatch(App *ap, Key *k) {
          ap->state == ST_TASKS || ap->state == ST_HELP ||
          ap->state == ST_TRANSCRIPT)) {
         copy_current_block(ap);
+        return;
+    }
+    if (ux_selection_active(&ap->sel)) {
+        char ch = k->code == K_CHAR ? (char)k->cp : 0;
+        if (k->code == K_ESC) {
+            ux_selection_cancel(&ap->sel);
+        } else if (ch == 'y' || ch == 'Y') {
+            selection_copy(ap);
+        } else if (k->code == K_LEFT || ch == 'h') {
+            ux_selection_move(&ap->sel, ap->sel_text.s, -1, UX_SEL_CHAR);
+        } else if (k->code == K_RIGHT || ch == 'l') {
+            ux_selection_move(&ap->sel, ap->sel_text.s, 1, UX_SEL_CHAR);
+        } else if (k->code == K_UP || ch == 'k') {
+            ux_selection_move(&ap->sel, ap->sel_text.s, -1, UX_SEL_LINE);
+        } else if (k->code == K_DOWN || ch == 'j') {
+            ux_selection_move(&ap->sel, ap->sel_text.s, 1, UX_SEL_LINE);
+        } else if (ch == 'w') {
+            ux_selection_move(&ap->sel, ap->sel_text.s, 1, UX_SEL_WORD);
+        } else if (ch == 'b') {
+            ux_selection_move(&ap->sel, ap->sel_text.s, -1, UX_SEL_WORD);
+        } else if (k->code == K_MOUSE) {
+            /* click extends to the line it landed on: same layout records as
+             * the normal mouse path, so both stay consistent */
+            int y = (int)(k->cp >> 16);
+            int line = -1;
+            if (ap->state == ST_CONVERSATION)
+                line = ux_hit_target(y, ap->conv_hit_y, ap->conv_hit_line, ap->conv_hit_n);
+            if (line >= 0)
+                ux_selection_head(&ap->sel, ux_line_offset(ap->sel_text.s, line));
+        } else {
+            ux_selection_cancel(&ap->sel);   /* any other key leaves visual mode */
+        }
+        ap->dirty = 1;
+        return;
+    }
+    if (k->code == K_ALT && k->cp == 'v' &&
+        (ap->state == ST_CONVERSATION || ap->state == ST_APPROVAL ||
+         ap->state == ST_TASKS || ap->state == ST_HELP ||
+         ap->state == ST_TRANSCRIPT)) {
+        selection_begin(ap);
         return;
     }
     if (k->code == K_ALT && (k->cp == 'l' || k->cp == 'L')) {
