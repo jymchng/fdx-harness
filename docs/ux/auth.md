@@ -86,7 +86,9 @@ derived from `expires_at`/`expires_in`.
 3. `<PROVIDER>_API_KEY`, uppercased with non-alphanumerics replaced by `_`
    (`gw` -> `GW_API_KEY`, `my-gateway` -> `MY_GATEWAY_API_KEY`);
 4. `credentials.json` (`api_key`, else `access_token`);
-5. no key - the mock dialect keeps working without one.
+5. no key: the request is sent without one (local endpoints often need none).
+   If the endpoint answers 401 or 403, the error says how to add a key. A key
+   stored later is used by the next message; no restart is needed.
 
 Empty environment values are skipped, so `GW_API_KEY=""` falls through to the
 store. The provider id used for the store is the configured one (`gw`), never

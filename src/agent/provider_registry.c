@@ -55,14 +55,18 @@ const ProviderModel *provider_catalog_find(const char *spec) {
 }
 
 const ProviderModel *provider_catalog_match(const char *provider, const char *model) {
-    const ProviderModel *pm = provider_catalog_find(model);
-    if (pm) return pm;
-    if (!provider || !*provider) return NULL;
     size_t n = 0;
-    const ProviderModel *c = provider_catalog(&n);
-    for (size_t i = 0; i < n; i++)
-        if (!strcmp(c[i].provider, provider)) return &c[i];
-    return NULL;
+    const ProviderModel *c = provider_catalog(&n), *first = NULL;
+    for (size_t i = 0; provider && i < n; i++) {
+        if (strcmp(c[i].provider, provider) != 0) continue;
+        if (model && !strcmp(c[i].model, model)) return &c[i];
+        if (!first) first = &c[i];
+    }
+    if (first) return first;
+    /* "default" is the unset model, not a request for a catalog entry */
+    if (!model || !strcmp(model, "default")) return NULL;
+    const ProviderModel *pm = provider_catalog_find(model);
+    return pm && pm->dialect != PROV_DIALECT_MOCK ? pm : NULL;
 }
 
 ProviderDialect provider_dialect_resolve(const char *provider, const char *model,

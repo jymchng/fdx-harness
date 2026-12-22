@@ -72,6 +72,9 @@ char *auth_resolve_key(const char *provider, const char *key_env);
 char *auth_resolve_key_chain(const char *provider, const char *explicit_env,
                              const char *catalog_env);
 
+/* <PROVIDER>_API_KEY, uppercased with non-alphanumerics replaced by '_'. */
+void auth_key_env(const char *provider, char *out, size_t n);
+
 /* Read a secret from stdin with echo disabled on a TTY (plain read when
  * piped). Always renders the input as `****`; the raw value is never
  * echoed. 0 = ok, -1 = empty/EOF. */

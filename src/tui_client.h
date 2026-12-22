@@ -78,8 +78,7 @@ JVal *tui_context_stats(TuiSession *t);
 /* compact the provider history for /compact [focus]; owned stats or NULL */
 JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn);
 int  tui_rename(TuiSession *t, const char *socket_path, const char *name);
-int  tui_set_model(TuiSession *t, const char *provider, const char *model,
-                   const char *base_url);
+int  tui_set_model(TuiSession *t, const Config *c);
 /* fold a background probe result into the record (UI thread); 1 = changed */
 int  tui_apply_probe(TuiSession *t, const SweepEntry *e);
 /* execution engine team panel (PRD 15.1): agent.list + agent ops */

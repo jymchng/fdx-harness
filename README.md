@@ -238,7 +238,7 @@ Tool names accept fdx's own names and the Claude Code aliases: `Bash` (`run`, `t
 
 ### The built-in mock provider
 
-With no key configured, fdx uses the rule-based simulated provider (`provider_mock.c`), so the whole pipeline - streaming, tool calls, approvals, change tracking, the Agents Hub - works offline. It really reads, searches, creates and runs things in your project:
+With no provider configured (`provider = "mock"`, the default), fdx uses the rule-based simulated provider (`provider_mock.c`), so the whole pipeline - streaming, tool calls, approvals, change tracking, the Agents Hub - works offline. It really reads, searches, creates and runs things in your project:
 
 ```
 list the files                inspect the project structure

@@ -308,6 +308,15 @@ static char *env_nonempty(const char *name) {
     return v && *v ? xstrdup(v) : NULL;
 }
 
+void auth_key_env(const char *provider, char *out, size_t n) {
+    size_t k = 0;
+    for (const char *p = provider; *p && k + sizeof "_API_KEY" < n; p++) {
+        unsigned char c = (unsigned char)*p;
+        out[k++] = isalnum(c) ? (char)toupper(c) : '_';
+    }
+    snprintf(out + k, n - k, "_API_KEY");
+}
+
 char *auth_resolve_key_chain(const char *provider, const char *explicit_env,
                              const char *catalog_env) {
     char *key = env_nonempty(explicit_env);
@@ -315,12 +324,7 @@ char *auth_resolve_key_chain(const char *provider, const char *explicit_env,
     if (!key && provider && *provider) {
         /* free-form providers get <PROVIDER>_API_KEY, e.g. gw -> GW_API_KEY */
         char name[128];
-        size_t k = 0;
-        for (const char *p = provider; *p && k + sizeof "_API_KEY" < sizeof name; p++) {
-            unsigned char c = (unsigned char)*p;
-            name[k++] = isalnum(c) ? (char)toupper(c) : '_';
-        }
-        memcpy(name + k, "_API_KEY", sizeof "_API_KEY");
+        auth_key_env(provider, name, sizeof name);
         if ((!explicit_env || strcmp(name, explicit_env)) &&
             (!catalog_env || strcmp(name, catalog_env)))
             key = env_nonempty(name);
