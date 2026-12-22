@@ -7,6 +7,7 @@
   J/K          select agent (details)
   X            stop agent (details)
   A            spawn subagent (details)
+  Ctrl+F       filter by name, task, project, state or section
   M            model for new sessions from this window
   Ctrl+S       compact / section view
   Ctrl+R       rename the selected session
@@ -15,7 +16,6 @@
   Q            quit the TUI
   Ctrl+G       back to the conversation
   ?            this help
-
 
 
 

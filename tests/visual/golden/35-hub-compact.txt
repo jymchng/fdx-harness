@@ -21,4 +21,4 @@
 
 
 
-  enter attach · space reply · tab details · ? help · m model · ↑↓ select
+  enter attach · space reply · tab details · ? help · ctrl+f filter · m model

@@ -21,4 +21,4 @@
 
 Filter: hello                                            enter apply · esc clear
 
-  ⏸ manual mode on (shift+tab to cycle) · type to filter · enter apply · esc ...
+  type to filter · enter apply · esc clear
