@@ -1,0 +1,36 @@
+===== 01b-16-lines-up11 =====
+keys: Up x11 from the last line
+cursor: 5,24  pane: 100x32
+---
+[1m ▟██████▙  fdx 4.0.36[0m
+[1m █  ✻   █  [0msession-d10d7124 ✓ · gpt-6-luna
+[1m ▜██████▛  [0;2m/data/workspace/parity-input-lab[0m
+
+[1m> [0mreply with OK
+
+● OK
+[1m> [0mreply with the single word OK2
+
+● OK2
+[1m> [0mreply with the single word OK2
+
+● OK2
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0mA1
+  A2
+  A3
+  A4
+  A5[7m [0m
+  A6
+  A7
+  A8
+  A9
+  A10
+  A11
+─── ↓ 5 more ───────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

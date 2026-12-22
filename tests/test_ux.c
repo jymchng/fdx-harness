@@ -166,6 +166,25 @@ static void test_editor_readline(void) {
     ed_kill_home(&e);
     CHECK(e.buf.len == 0);
 
+    /* multiline: the kills are scoped to the current logical line, like the
+     * reference (readline): Ctrl+U stops at the line start, Ctrl+K at the
+     * line end and joins the next line when already at EOL. */
+    ed_set_text(&e, "aa\nbb\ncc");
+    e.cur = 5;                          /* end of "bb" */
+    ed_kill_home(&e);
+    CHECK(strcmp(e.buf.s, "aa\n\ncc") == 0);
+    CHECK(e.cur == 3);                  /* start of the now-empty line */
+    CHECK(e.buf.len == 6);
+    ed_set_text(&e, "aa\nbb\ncc");
+    e.cur = 5;
+    ed_kill_end(&e);
+    CHECK(strcmp(e.buf.s, "aa\nbbcc") == 0);
+    CHECK(e.cur == 5);
+    ed_set_text(&e, "aa\nbb\ncc");
+    e.cur = 4;                          /* inside "bb": the newline stays */
+    ed_kill_end(&e);
+    CHECK(strcmp(e.buf.s, "aa\nb\ncc") == 0);
+
     /* Ctrl+_: undo restores the previous edit */
     ed_set_text(&e, "undo me");
     e.cur = e.buf.len;
