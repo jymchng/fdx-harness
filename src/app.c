@@ -2083,6 +2083,10 @@ static void dispatch(App *ap, Key *k) {
                     if (ap->hub_sel < (int)n - 1) ap->hub_sel++;
                     if (ap->hub_details) hub_fetch_agents(ap);
                     break;
+                case CTRL_KEY('s'):          /* compact list / sections */
+                    ap->hub_compact = !ap->hub_compact;
+                    ap->dirty = 1;
+                    break;
                 case K_TAB: {                /* details pane on/off */
                     ap->hub_details = !ap->hub_details;
                     ap->hub_note[0] = 0;

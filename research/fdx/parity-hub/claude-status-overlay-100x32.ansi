@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  New sessions: gpt-6-luna · high effort · /data/tmp/opencode/claude-hub-study
+ ▝▝   ▝▝   1 working · 5 completed
+
+  Working
+  ✢ meta-long     starting…                                                                       1m
+
+  Completed 5
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ /status                          command · Show version, account, model, MCP servers, and
+                                     setup warnings
+    /statusline                      skill · Set up the status line
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /status
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  /status isn't available in agent view. Open a session and run it there

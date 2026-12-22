@@ -1,0 +1,32 @@
+  without giving up the ability to write scripts that behaved consistently. ksh attempted to bridge
+  that divide.
+
+  Its influence spread through commercial Unix systems and professional computing environments. For
+  many years, the Korn shell was a standard or preferred shell on systems from major Unix vendors.
+  Its compatibility and features made it a common choice for scripts that needed more than the
+  original Bourne shell offered.
+
+  The broader family of Bourne-compatible shells grew because compatibility had practical value. A
+  script written for a Bourne-style shell could often run across multiple Unix systems with only
+  small changes. This portability became especially important as organizations operated
+  heterogeneous fleets of machines. A shell’s value was not only what it could do on one system, but
+  whether its scripts could travel.
+
+  The Shell as a Daily Environment
+
+  By the 1980s, the shell had become more than an interpreter for occasional commands. It was a
+  persistent working environment. Users expected to navigate directories, manage processes, search
+  files, edit commands, and launch programs without leaving the terminal. The shell increasingly had
+  to support not only program execution but also the practical rhythm of daily work.
+
+  Features that may seem modest were significant in this context. Filename completion reduced typing
+  and helped users discover what existed in a directory. History editing made experimentation
+  faster. Prompt customization could show the current directory, system name, or other context.
+  Aliases and functions helped individuals create a personalized command vocabulary.
+
+  These features also changed the shell’s social character. Two people could use the same underlying
+
+──────────────────────────────────────────────────────────────────────────────────────── meta-long ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents · esc to interrupt

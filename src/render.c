@@ -797,9 +797,9 @@ static void draw_footer(App *ap, int y0) {
             else if (app_session_count(ap) == 0)
                 hints = "N to create · ? for shortcuts";
             else if (ap->hub_details)
-                hints = "↑↓ session · A spawn subagent · tab close details · enter resume · space reply";
+                hints = "↑↓ session · A spawn subagent · tab close details · enter resume · space reply · ctrl+s view";
             else
-                hints = "enter to resume · space to reply · tab details · ? for shortcuts · ctrl+r rename";
+                hints = "enter to resume · space to reply · tab details · ctrl+s view · ? for shortcuts · ctrl+r rename";
         } else if (ap->state == ST_RESUME)
             hints = "type to filter · ↑↓ select · enter resume · ctrl+r rename · ctrl+d archive · tab agents hub · esc cancel";
         else if (ap->state == ST_REWIND)
@@ -929,6 +929,26 @@ static const char *hub_status_str(TuiSession *t, char *buf, size_t n) {
         default:         snprintf(buf, n, "READY"); break;
     }
     return buf;
+}
+
+/* Compact hub row: one line per session with the status and what it is doing,
+ * mirroring Claude's Ctrl+S view. */
+static void draw_hub_row_compact(App *ap, int y, size_t i, int W) {
+    TuiSession *t = ap->sess[i];
+    int sel = (int)i == ap->hub_sel;
+    put_text(0, y, sel ? "  ❯ " : "    ", sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
+    put_text(4, y, agent_status_sym(t->status), hub_status_color(t->status), 0, W - 4);
+    char idlabel[96];
+    snprintf(idlabel, sizeof idlabel, "session-%s", t->id);
+    put_text(6, y, idlabel, FG_DEFAULT, sel ? AT_BOLD : 0, W - 6);
+    char st[24];
+    hub_status_str(t, st, sizeof st);
+    const char *what = t->task[0] ? t->task : t->op;
+    char right[600];
+    snprintf(right, sizeof right, "%s%s%s", st, what[0] ? " · " : "", what);
+    char *cut = ellipsize(right, W - 8);
+    put_right(y, cut, FG_GRAY, 0);
+    free(cut);
 }
 
 static void draw_hub_row(App *ap, int y, size_t i, int with_task, int W) {
@@ -1309,8 +1329,8 @@ static void draw_hub(App *ap, int y0, int height) {
         items_rows += ap->sess[i]->task[0] ? 2 : 1;
     }
     int sec_rows = nsec * (with_desc ? 2 : 1) + (nsec > 0 ? nsec - 1 : 0);
-    int sections = H >= 18 && items_rows + sec_rows <= listrows;
-    if (!sections && H >= 18 && items_rows + nsec <= listrows) {
+    int sections = !ap->hub_compact && H >= 18 && items_rows + sec_rows <= listrows;
+    if (!ap->hub_compact && !sections && H >= 18 && items_rows + nsec <= listrows) {
         with_desc = 0;
         sec_rows = nsec + (nsec > 0 ? nsec - 1 : 0);
         sections = items_rows + sec_rows <= listrows;
@@ -1344,7 +1364,8 @@ static void draw_hub(App *ap, int y0, int height) {
             for (int r = 0; r < cap; r++) {
                 size_t idx = (size_t)(first + r);
                 if (idx >= ap->nsess) break;
-                draw_hub_row(ap, y0 + r, idx, 0, W);
+                if (ap->hub_compact) draw_hub_row_compact(ap, y0 + r, idx, W);
+                else draw_hub_row(ap, y0 + r, idx, 0, W);
             }
             if (first + cap < (int)ap->nsess) {
                 char badge[48];
