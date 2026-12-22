@@ -627,6 +627,23 @@ def render_narrow():
     return goldens
 
 
+def render_markdown():
+    """Nested markdown lists use the reference's 2-column nesting step."""
+    goldens = {}
+    app = start_app(MAIN_COLS, MAIN_ROWS)
+    try:
+        time.sleep(0.6)
+        send(app, "N", 0.6)
+        send(app, "markdown demo\r", 0.6)
+        assert wait_for(app, "deeper nested", 12.0), "markdown demo"
+        assert wait_idle(app), "idle after markdown demo"
+        settle(app)
+        goldens["44-markdown-nested-list"] = frame(app)
+    finally:
+        cleanup(app)
+    return goldens
+
+
 def render_background():
     """Background terminal tools: start, read output, stop, with approvals."""
     goldens = {}
@@ -761,6 +778,7 @@ def main():
     goldens.update(render_narrow())
     goldens.update(render_model())
     goldens.update(render_background())
+    goldens.update(render_markdown())
     goldens.update(render_tasks())
     invs.update(render_tiny())
     fails = 0

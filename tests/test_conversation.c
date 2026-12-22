@@ -255,11 +255,11 @@ int main(void) {
         free(o);
     }
     {
-        /* bullet + numbered lists; nested bullets 3 columns deeper */
+        /* bullet + numbered lists; nested bullets 2 columns deeper */
         char *o = render_md("- one\n- two\n  - nested\n\n1. first\n2. second", 80);
         CHECK(has(o, "● - one\n"));
         CHECK(has(o, "\n  - two\n"));
-        CHECK(has(o, "\n     - nested\n"));
+        CHECK(has(o, "\n    - nested\n"));
         CHECK(has(o, "\n  1. first\n"));
         CHECK(has(o, "\n  2. second\n"));
         free(o);
@@ -310,8 +310,8 @@ int main(void) {
             "\n"
             "  1. first item\n"
             "  2. second item\n"
-            "     - nested bullet\n"
-            "     - another bullet\n"
+            "    - nested bullet\n"
+            "    - another bullet\n"
             "\n"
             "  ▎ A block quote with some text.\n"
             "\n"

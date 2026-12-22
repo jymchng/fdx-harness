@@ -1,0 +1,40 @@
+
+● Markdown Showcase
+
+  Formatting Features
+
+  - Nested bullet list:
+    - First nested item
+    - Second nested item
+      - Deeper nested item
+  - Inline code example: print("Hello, world!")
+  - ]8;id=ags5vy;https://example.com\A sample link]8;;\
+
+  1. First ordered item
+  2. Second ordered item
+
+  ┌─────────┬───────────┐
+  │ Feature │  Example  │
+  ├─────────┼───────────┤
+  │ Heading │ # Title   │
+  ├─────────┼───────────┤
+  │ Code    │ ```python │
+  └─────────┴───────────┘
+
+  def greet(name):
+      return f"Hello, {name}!"
+
+  ▎ A short blockquote for emphasis.
+
+  ---
+
+  This is a deliberately long paragraph included to demonstrate how a continuous line of prose wraps naturally across
+  the available width of a terminal or document, without inserting manual line breaks, while remaining readable and
+  visually coherent as it spans multiple lines in the rendered view.
+
+✻ Sautéed for 21s · done 5:01 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

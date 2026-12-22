@@ -765,7 +765,7 @@ static size_t md_list_block(Md *md, char **lines, size_t n, size_t i) {
         its[k].level = (int)depth - 1;
     }
     for (size_t k = 0; k < ni; k++) {
-        int indent = 2 + 3 * its[k].level;
+        int indent = 2 + 2 * its[k].level;
         Sb pre, con;
         sb_init(&pre); sb_init(&con);
         for (int s = 0; s < indent; s++) { sb_addch(&pre, ' '); sb_addch(&con, ' '); }

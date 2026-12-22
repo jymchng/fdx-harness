@@ -431,6 +431,14 @@ static void scenario_default(AgentOps *o, const char *task) {
     emit(o, "fdx is running on the simulated backend, so I paused after planning. Say 'read @file', 'create file.txt', 'search term' or 'run make' to see real executed steps.");
 }
 
+static void scenario_markdown(AgentOps *o) {
+    emit(o, "# Markdown demo\n\n");
+    o->brk(o->ud);
+    emit(o, "- top level\n  - nested\n    - deeper nested\n\n");
+    emit(o, "1. first ordered\n2. second ordered\n\n");
+    emit(o, "> a quoted line\n\n---\n");
+}
+
 static void scenario_greet(AgentOps *o) {
     emit(o, "Hi — I'm an fdx agent working in this project.\n\n");
     o->brk(o->ud);
@@ -793,6 +801,8 @@ static int mock_run(AgentOps *ops, const char *prompt) {
         }
     } else if (str_starts_ci(prompt, "plan ") || str_ieq(prompt, "plan")) {
         scenario_plan(ops, prompt);
+    } else if (str_contains_ci(low, "markdown demo")) {
+        scenario_markdown(ops);
     } else if (str_contains_ci(low, "terminal long")) {
         scenario_terminal_long(ops);
     } else if (str_contains_ci(low, "terminal demo")) {
