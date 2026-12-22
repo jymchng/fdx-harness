@@ -276,6 +276,10 @@ int ux_perm_options(int exec, UxPermOption *out) {
 
 /* ---------- permission modes ---------- */
 
+UxMode ux_plan_approval_mode(int accept_edits) {
+    return accept_edits ? UX_MODE_ACCEPT_EDITS : UX_MODE_MANUAL;
+}
+
 const char *ux_mode_label(UxMode m) {
     switch (m) {
         case UX_MODE_MANUAL:      return "manual";

@@ -105,6 +105,9 @@ static void test_permissions_and_modes(void) {
     CHECK(strstr(ux_mode_pill(UX_MODE_PLAN), "plan") != NULL);
     CHECK(strstr(ux_mode_pill(UX_MODE_AUTO), "auto") != NULL);
     CHECK(strstr(ux_mode_pill(UX_MODE_DONT_ASK), "don't ask") != NULL);
+    /* plan approval transitions land in the same mode the engine applies */
+    CHECK(ux_plan_approval_mode(1) == UX_MODE_ACCEPT_EDITS);
+    CHECK(ux_plan_approval_mode(0) == UX_MODE_MANUAL);
 
     /* Claude Code mode names parse (and unknown names are rejected) */
     CHECK(ux_mode_from_name("default") == UX_MODE_MANUAL);
@@ -114,6 +117,10 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_mode_from_name("dontAsk") == UX_MODE_DONT_ASK);
     CHECK(ux_mode_from_name("bypassPermissions") == UX_MODE_BYPASS);
     CHECK(ux_mode_from_name("nonsense") == -1);
+    /* every mode round-trips through the wire name the TUI sends to the
+     * session, so /permissions and Shift+Tab cannot drift apart */
+    for (int i = 0; i < UX_MODE_COUNT; i++)
+        CHECK(ux_mode_from_name(ux_mode_ipc_name((UxMode)i)) == i);
 
     /* mode auto-responses: destructive requests are never auto-approved */
     CHECK(ux_mode_decide(UX_MODE_MANUAL, 1, 0) == UX_DECIDE_ASK);
