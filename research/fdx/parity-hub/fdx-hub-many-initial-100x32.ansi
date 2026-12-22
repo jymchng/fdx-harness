@@ -1,0 +1,32 @@
+[1m ▟██████▙[0m  [1mfdx 4.0.45[0m
+[1m █  ✻   █[0m  Agents Hub · 8 sessions
+[1m ▜██████▛[0m  [2m/data/workspace/fdx-worktrees/parity-hub[0m
+  [1mWorking[0m
+  [2mAgents at work, even while you are detached[0m
+  ❯ ● [1msession-070ed6ee[0m                                                                       RUNNING
+      list study zeta
+    ● session-5bd43b9b                                                                       RUNNING
+      list study theta
+    ● session-95b64055                                                                       RUNNING
+      list study eta
+
+  [1mCompleted[0m
+  [2mFinished sessions wait here for review[0m
+    ✓ session-47d2e2ca                                                                          DONE
+      list study alpha
+    ✓ session-ad169966                                                                          DONE
+      list study gamma
+    ✓ session-b5c90791                                                                          DONE
+      list study delta
+    ✓ session-b6a7c66d                                                                          DONE
+      list study epsilon
+    ✓ session-cf1cea43                                                                          DONE
+      list study beta
+
+
+
+
+
+
+
+[2m  ⏸ manual mode on (shift+tab to cycle) · enter to resume · space to reply · tab details · ctrl+f...

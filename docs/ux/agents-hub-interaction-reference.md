@@ -97,6 +97,9 @@ Implemented in this delivery:
 - hub-level model picker (`M`): applies only to new sessions from this window,
   with the catalog's context hints, a current marker and a
   `default · Reset to configured default` row;
+- hub filter (`Ctrl+F`): case-insensitive match over id, task, project, state
+  and lifecycle section, with an explicit empty state and selection preserved
+  across list reorders;
 - empty state explaining creation and detach persistence.
 
 ## Gaps against the directive
