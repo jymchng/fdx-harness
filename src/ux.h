@@ -251,7 +251,32 @@ const char *ux_transform_label(UxTransform kind);
 /* Applies the transform to text[start,end) and returns the whole new text
  * (caller frees), or NULL when the range is empty or out of bounds. ASCII
  * case mapping only; the byte length may change for sort/dedupe. */
+char *ux_transform(const char *text, size_t start, size_t end, UxTransform kind);/* Applies the transform to text[start,end) and returns the whole new text
+ * (caller frees), or NULL when the range is empty or out of bounds. ASCII
+ * case mapping only; the byte length may change for sort/dedupe. */
 char *ux_transform(const char *text, size_t start, size_t end, UxTransform kind);
+/* ---- bounded undo/redo for selection edits ---- */
+#define UX_UNDO_MAX 16
+typedef struct { char *text; size_t anchor, head; } UxUndoEntry;
+typedef struct {
+    UxUndoEntry undo[UX_UNDO_MAX];
+    int nundo;
+    UxUndoEntry redo[UX_UNDO_MAX];
+    int nredo;
+} UxUndoStack;
+
+void ux_undo_init(UxUndoStack *u);
+void ux_undo_free(UxUndoStack *u);
+/* Snapshot before an edit; clears redo and stays bounded (oldest dropped). */
+void ux_undo_record(UxUndoStack *u, const char *text, size_t anchor, size_t head);
+/* Undo/redo: returns the restored text (caller frees) and its range, pushing
+ * the current state onto the other stack. NULL when that stack is empty. */
+char *ux_undo_prev(UxUndoStack *u, const char *current, size_t anchor, size_t head,
+                   size_t *out_anchor, size_t *out_head);
+char *ux_redo_next(UxUndoStack *u, const char *current, size_t anchor, size_t head,
+                   size_t *out_anchor, size_t *out_head);
+int ux_undo_depth(const UxUndoStack *u);
+int ux_redo_depth(const UxUndoStack *u);
 /* Byte offset of line `line` (0-based) in text, for click-to-extend. */
 size_t ux_line_offset(const char *text, int line);
 /* Multi-click streak: 1 = single, 2 = double, 3+ = triple (500 ms, same row). */

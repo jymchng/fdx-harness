@@ -734,6 +734,73 @@ void ux_selection_all(UxSelection *s, const char *text) {
     s->head = text ? strlen(text) : 0;
 }
 
+void ux_undo_init(UxUndoStack *u) { if (u) memset(u, 0, sizeof *u); }
+
+static void undo_entries_free(UxUndoEntry *v, int n) {
+    for (int i = 0; i < n; i++) free(v[i].text);
+}
+
+void ux_undo_free(UxUndoStack *u) {
+    if (!u) return;
+    undo_entries_free(u->undo, u->nundo);
+    undo_entries_free(u->redo, u->nredo);
+    memset(u, 0, sizeof *u);
+}
+
+static void undo_push(UxUndoEntry *v, int *n, const char *text, size_t a, size_t h) {
+    if (*n == UX_UNDO_MAX) {          /* bounded: drop the oldest */
+        free(v[0].text);
+        memmove(v, v + 1, (UX_UNDO_MAX - 1) * sizeof *v);
+        (*n)--;
+    }
+    v[*n].text = xstrdup(text ? text : "");
+    v[*n].anchor = a;
+    v[*n].head = h;
+    (*n)++;
+}
+
+void ux_undo_record(UxUndoStack *u, const char *text, size_t anchor, size_t head) {
+    if (!u) return;
+    undo_entries_free(u->redo, u->nredo);   /* a new edit clears redo */
+    u->nredo = 0;
+    undo_push(u->undo, &u->nundo, text, anchor, head);
+}
+
+static char *undo_take(UxUndoEntry *v, int *n, size_t *a, size_t *h) {
+    if (*n == 0) return NULL;
+    UxUndoEntry e = v[--(*n)];
+    if (a) *a = e.anchor;
+    if (h) *h = e.head;
+    return e.text;
+}
+
+char *ux_undo_prev(UxUndoStack *u, const char *current, size_t anchor, size_t head,
+                   size_t *out_anchor, size_t *out_head) {
+    if (!u) return NULL;
+    size_t a = 0, h = 0;
+    char *text = undo_take(u->undo, &u->nundo, &a, &h);
+    if (!text) return NULL;
+    undo_push(u->redo, &u->nredo, current, anchor, head);
+    if (out_anchor) *out_anchor = a;
+    if (out_head) *out_head = h;
+    return text;
+}
+
+char *ux_redo_next(UxUndoStack *u, const char *current, size_t anchor, size_t head,
+                   size_t *out_anchor, size_t *out_head) {
+    if (!u) return NULL;
+    size_t a = 0, h = 0;
+    char *text = undo_take(u->redo, &u->nredo, &a, &h);
+    if (!text) return NULL;
+    undo_push(u->undo, &u->nundo, current, anchor, head);
+    if (out_anchor) *out_anchor = a;
+    if (out_head) *out_head = h;
+    return text;
+}
+
+int ux_undo_depth(const UxUndoStack *u) { return u ? u->nundo : 0; }
+int ux_redo_depth(const UxUndoStack *u) { return u ? u->nredo : 0; }
+
 const char *ux_transform_label(UxTransform kind) {
     switch (kind) {
         case UX_XFORM_UPPER:       return "uppercase";

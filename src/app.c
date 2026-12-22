@@ -2676,6 +2676,8 @@ static void selection_begin(App *ap) {
     } else if (ap->pane_copy.len) {
         sb_addn(&ap->sel_text, ap->pane_copy.s, ap->pane_copy.len);
     }
+    ux_undo_free(&ap->sel_undo);
+    ux_undo_init(&ap->sel_undo);
     ux_selection_start(&ap->sel, 0);
     ap->dirty = 1;
 }
@@ -2687,11 +2689,7 @@ static void selection_apply_transform(App *ap, char *next, size_t a, size_t b,
         toast(ap, UX_TOAST_ERROR, "nothing to transform");
         return;
     }
-    free(ap->sel_undo);
-    ap->sel_undo = xstrdup(ap->sel_text.s);
-    ap->sel_undo_anchor = ap->sel.anchor;
-    ap->sel_undo_head = ap->sel.head;
-    ap->sel_undo_valid = 1;
+    ux_undo_record(&ap->sel_undo, ap->sel_text.s, ap->sel.anchor, ap->sel.head);
     size_t old_total = ap->sel_text.len;
     sb_clear(&ap->sel_text);
     sb_add(&ap->sel_text, next);
@@ -2723,11 +2721,7 @@ static void selection_replace(App *ap, int all) {
         toast(ap, UX_TOAST_ERROR, err[0] ? err : "no match in the selection");
         return;
     }
-    free(ap->sel_undo);
-    ap->sel_undo = xstrdup(ap->sel_text.s);
-    ap->sel_undo_anchor = ap->sel.anchor;
-    ap->sel_undo_head = ap->sel.head;
-    ap->sel_undo_valid = 1;
+    ux_undo_record(&ap->sel_undo, ap->sel_text.s, ap->sel.anchor, ap->sel.head);
     size_t oldlen = ap->sel_text.len;
     sb_clear(&ap->sel_text);
     sb_add(&ap->sel_text, next);
@@ -3043,18 +3037,23 @@ static void dispatch(App *ap, Key *k) {
         } else if (ch == 'R') {
             if (!ap->sel_regex[0]) toast(ap, UX_TOAST_ERROR, "press r first to set a pattern");
             else { ap->sel_replace_active = 1; sb_clear(&ap->sel_replace); }
-        } else if (ch == 'u') {
-            if (ap->sel_undo_valid) {
+        } else if (ch == 'u' || k->code == CTRL_KEY('r')) {
+            /* u undoes, Ctrl+R redoes; both keep the saved range */
+            size_t ua = 0, ub = 0;
+            char *prev = ch == 'u'
+                ? ux_undo_prev(&ap->sel_undo, ap->sel_text.s, ap->sel.anchor,
+                               ap->sel.head, &ua, &ub)
+                : ux_redo_next(&ap->sel_undo, ap->sel_text.s, ap->sel.anchor,
+                               ap->sel.head, &ua, &ub);
+            if (prev) {
                 sb_clear(&ap->sel_text);
-                sb_add(&ap->sel_text, ap->sel_undo);
-                free(ap->sel_undo);
-                ap->sel_undo = NULL;
-                ap->sel_undo_valid = 0;
-                ux_selection_start(&ap->sel, ap->sel_undo_anchor);
-                ux_selection_head(&ap->sel, ap->sel_undo_head);
-                toast(ap, UX_TOAST_TURN_DONE, "replace undone");
+                sb_add(&ap->sel_text, prev);
+                free(prev);
+                ux_selection_start(&ap->sel, ua);
+                ux_selection_head(&ap->sel, ub);
+                toast(ap, UX_TOAST_TURN_DONE, ch == 'u' ? "undo" : "redo");
             } else {
-                toast(ap, UX_TOAST_ERROR, "nothing to undo");
+                toast(ap, UX_TOAST_ERROR, ch == 'u' ? "nothing to undo" : "nothing to redo");
             }
         } else if (ch == 'n' || ch == 'N') {
             if (!ap->sel_regex[0]) {

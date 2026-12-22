@@ -369,6 +369,31 @@ static void test_permissions_and_modes(void) {
     free(tv);
     CHECK(ux_transform("abc", 1, 1, UX_XFORM_UPPER) == NULL);
     CHECK(strcmp(ux_transform_label(UX_XFORM_SORT), "sorted lines") == 0);
+
+    /* bounded undo/redo stack for selection edits */
+    UxUndoStack us;
+    ux_undo_init(&us);
+    size_t ua = 0, ub = 0;
+    CHECK(ux_undo_depth(&us) == 0 && ux_redo_depth(&us) == 0);
+    CHECK(ux_undo_prev(&us, "a", 0, 0, &ua, &ub) == NULL);
+    ux_undo_record(&us, "v0", 1, 2);
+    ux_undo_record(&us, "v1", 3, 4);
+    char *un = ux_undo_prev(&us, "v2", 5, 6, &ua, &ub);
+    CHECK(un && !strcmp(un, "v1") && ua == 3 && ub == 4);
+    free(un);
+    CHECK(ux_redo_depth(&us) == 1);
+    un = ux_undo_prev(&us, "v1", 3, 4, &ua, &ub);
+    CHECK(un && !strcmp(un, "v0") && ua == 1 && ub == 2);
+    free(un);
+    char *rn = ux_redo_next(&us, "v0", 1, 2, &ua, &ub);
+    CHECK(rn && !strcmp(rn, "v1") && ua == 3 && ub == 4);
+    free(rn);
+    ux_undo_record(&us, "v9", 9, 9);       /* a new edit clears redo */
+    CHECK(ux_redo_depth(&us) == 0);
+    for (int i = 0; i < UX_UNDO_MAX * 2; i++) ux_undo_record(&us, "x", 0, 0);
+    CHECK(ux_undo_depth(&us) == UX_UNDO_MAX);   /* bounded */
+    ux_undo_free(&us);
+    CHECK(us.nundo == 0 && us.nredo == 0);
     CHECK(ux_is_double_click(1000, 2, 2, 1300));
     CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */
