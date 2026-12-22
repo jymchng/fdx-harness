@@ -256,7 +256,6 @@ static void test_activity_rendering(void) {
     size_t n = conv_build_lines(&c, 80, "\xc2\xb7", 0, &lines);
     CHECK(n >= 1);
     CHECK(strstr(lines[0]->segs[0].text, "\u23fa") != NULL);   /* ⏺ */
-    free(lines);
 
     /* completion stamps elapsed + ✓ marker */
     conv_set_activity(c.msgs[0], NULL, "ok\nmore\nlines\nplus\nextra", ACT_DONE);
@@ -273,7 +272,6 @@ static void test_activity_rendering(void) {
     CHECK(saw_led);
     CHECK(saw_check);
     CHECK(saw_note);                             /* 3 detail lines -> collapsed note */
-    free(lines);
 
     /* transcript view expands everything */
     n = conv_build_lines(&c, 80, NULL, 1, &lines);
@@ -282,7 +280,6 @@ static void test_activity_rendering(void) {
         for (size_t s = 0; s < lines[i]->n; s++)
             if (strstr(lines[i]->segs[s].text, "ctrl+o to expand")) saw_note = 1;
     CHECK(!saw_note);
-    free(lines);
 
     /* grouping: >= 3 identical done runs collapse to a ×N row */
     conv_clear(&c);
@@ -296,7 +293,6 @@ static void test_activity_rendering(void) {
         for (size_t s = 0; s < lines[i]->n; s++)
             if (strstr(lines[i]->segs[s].text, "\u00d73")) saw_group = 1;   /* ×3 */
     CHECK(saw_group);
-    free(lines);
 
     /* elapsed stop-condition: elapsed stamped when running -> done */
     Conv c2; conv_init(&c2);

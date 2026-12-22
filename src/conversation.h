@@ -31,8 +31,26 @@ typedef struct {
     Msg **msgs; size_t n, cap;  /* pointer-stable: messages live on the heap */
     int next_msg_id;
     int scroll_off; /* lines above viewport bottom; 0 = follow bottom */
-    /* synthetic grouped-tool rows (owned; rebuilt per build when needed) */
+    /* synthetic grouped-tool rows (owned; rebuilt with the flattened view) */
     SegLines synth;
+    /* flattened viewport index (owned by Conv; conv_build_lines returns it
+       borrowed). Cache invariants:
+       - flat[] points into msgs[]->cache.lines and synth.lines, so it stays
+         valid only until the next rebuild.
+       - It is reused while flat_gen == gen, flat_w == width and
+         flat_expand == expand_all.
+       - gen is bumped whenever a message cache is rebuilt (dirty message,
+         width change or expand_all change) or the message list mutates
+         (add, clear, compact). Per-message caches rebuild independently, so
+         one changed message does not re-render the rest.
+       - synth is rebuilt together with flat, never on its own. */
+    SegLine **flat;
+    size_t flat_n;
+    int flat_w;
+    int flat_expand;
+    unsigned flat_gen;
+    unsigned gen;
+    unsigned flat_builds;   /* flattened-view rebuilds so far (tests/diagnostics) */
 } Conv;
 
 void conv_init(Conv *c);
@@ -55,11 +73,12 @@ void conv_compact(Conv *c, size_t keep);
 void conv_toggle_last_attachment(Conv *c);
 
 /* Build (and cache) display lines for every message; returns total line count.
-   *out receives a malloc'd array of pointers into the per-message caches
-   (and, when tool-run grouping applies, into c->synth); caller frees the
-   array (not the lines). spin = current spinner glyph or NULL. When
-   expand_all is set (transcript view) nothing is collapsed and timestamps
-   are shown. */
+   *out receives a borrowed array of pointers into the per-message caches
+   (and, when tool-run grouping applies, into c->synth) owned by the Conv:
+   the caller must not free it, and it is invalidated by the next call that
+   rebuilds the view or by conv_clear/conv_free. spin = current spinner glyph
+   or NULL. When expand_all is set (transcript view) nothing is collapsed and
+   timestamps are shown. */
 size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
                         SegLine ***out);
 

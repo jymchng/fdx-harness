@@ -48,6 +48,7 @@ static Msg *conv_alloc_msg(Conv *c, MsgType type) {
     if (c->n == c->cap) { c->cap = c->cap ? c->cap * 2 : 16; c->msgs = xrealloc(c->msgs, c->cap * sizeof *c->msgs); }
     Msg *m = xcalloc(1, sizeof *m);
     c->msgs[c->n++] = m;
+    c->gen++;   /* the flattened view is stale */
     m->type = type;
     m->id = c->next_msg_id++;
     m->ts = time(NULL);
@@ -118,6 +119,10 @@ void conv_free_msgs(Conv *c) {
     c->n = 0;
     c->scroll_off = 0;
     seglines_free(&c->synth);
+    free(c->flat);
+    c->flat = NULL;
+    c->flat_n = 0;
+    c->gen++;   /* the flattened view is stale */
 }
 
 void conv_clear(Conv *c) {
@@ -130,6 +135,7 @@ void conv_compact(Conv *c, size_t keep) {
     memmove(c->msgs, c->msgs + drop, (c->n - drop) * sizeof *c->msgs);
     c->n -= drop;
     c->scroll_off = 0;
+    c->gen++;   /* the flattened view is stale */
 }
 void conv_toggle_last_attachment(Conv *c) {
     for (size_t i = c->n; i > 0; i--) {
@@ -978,11 +984,21 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
 size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
                         SegLine ***out) {
     size_t total = 0;
+    int rebuilt = 0;
     for (size_t i = 0; i < c->n; i++) {
         Msg *m = c->msgs[i];
-        if (m->dirty || m->cache_w != width || m->act_expand != expand_all)
+        if (m->dirty || m->cache_w != width || m->act_expand != expand_all) {
             msg_build_cache(m, width, spin, expand_all, expand_all);
+            rebuilt = 1;
+        }
         total += m->cache.n;
+    }
+    if (rebuilt) c->gen++;
+    /* reuse the flattened index while nothing that feeds it changed */
+    if (c->flat && c->flat_gen == c->gen && c->flat_w == width &&
+        c->flat_expand == expand_all) {
+        *out = c->flat;
+        return c->flat_n;
     }
     /* group runs of identical completed tool calls (Claude Code: "Called X
      * 3 times"): runs of >= 3 collapse to the first call followed by one
@@ -1035,6 +1051,13 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
         i += r - 1;
     }
     free(runlen);
+    free(c->flat);
+    c->flat = arr;
+    c->flat_n = k;
+    c->flat_w = width;
+    c->flat_expand = expand_all;
+    c->flat_gen = c->gen;
+    c->flat_builds++;
     *out = arr;
     return k;
 }
