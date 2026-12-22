@@ -11,6 +11,15 @@ CC      ?= cc
 CFLAGS  ?= -O2 -std=c17 -Wall -Wextra -Wshadow -Wno-unused-parameter -Isrc -D_GNU_SOURCE -MMD -MP
 LDLIBS  ?= -pthread
 
+# Release version shown by --version and the TUI header. Prefer the latest
+# git tag (v4.0.35 -> 4.0.35); a tarball or a build without git keeps the
+# major.minor fallback. Override with `make FDX_VERSION=...`.
+FDX_VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')
+ifeq ($(strip $(FDX_VERSION)),)
+override FDX_VERSION := 4.0
+endif
+override CFLAGS += -DFDX_VERSION='"$(FDX_VERSION)"'
+
 SQLITE_H := $(wildcard /usr/include/sqlite3.h)
 ifneq ($(SQLITE_H),)
   CFLAGS  += -DFDX_HAVE_SQLITE

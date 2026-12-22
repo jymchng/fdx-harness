@@ -1,4 +1,4 @@
- ▟██████▙  fdx 4.0
+ ▟██████▙  fdx X.Y.Z
  █  ✻   █  Agents Hub · 0 sessions
  ▜██████▛  /tmp/fdx_vis_TMP
   No live sessions discovered.

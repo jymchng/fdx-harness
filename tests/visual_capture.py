@@ -248,6 +248,7 @@ def invariant_seen(app, name, needles, samples=6, gap=0.25):
 def normalize(text):
     t = "\n".join("".join(r).rstrip() for r in text) + "\n" if isinstance(text, list) else text
     t = re.sub(r"session-[0-9a-f]{8}", "session-XXXXXXXX", t)
+    t = re.sub(r"\bfdx \d+\.\d+(?:\.\d+)?\b", "fdx X.Y.Z", t)
     # the cwd line is padded to the panel border: the real temp path length
     # differs between machines, so rebuild it with a fixed token before the
     # generic path normalization, keeping the box border at the same width

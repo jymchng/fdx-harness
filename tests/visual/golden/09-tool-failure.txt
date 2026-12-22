@@ -1,5 +1,3 @@
-> list the files
-
 ● I'll inspect the project structure.
 
   Here is what the project contains:
@@ -15,7 +13,9 @@
   missing.txt — 1 lines, 0.0 KB.
 
   Outline of what I see:
+
   - (no obvious top-level definitions found)
+
   Tell me what to do with it — e.g. 'search usage of it' or 'add a comment to
   missing.txt'.
 ────────────────────────────────────────────────────────────────────────────────

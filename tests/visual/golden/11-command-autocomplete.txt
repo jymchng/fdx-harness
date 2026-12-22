@@ -1,6 +1,6 @@
-  ⎿ Creating file
   Created notes.txt.
 
+  Type /diff to review the change, or ask me to edit it further.
   ❯ /help                            command · Show help and available commands
     /clear                           command · Clear conversation and start fr…
     /compact [focus]                 command · Compact the model history and k…

@@ -12,6 +12,7 @@
 #include "session.h"
 #include "../log.h"
 #include "../util.h"
+#include "../version.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,7 +88,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--runtime-dir") && i + 1 < argc) rtdir = argv[++i];
         else if (!strcmp(argv[i], "--log-level") && i + 1 < argc) loglevel = argv[++i];
         else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(); return 0; }
-        else if (!strcmp(argv[i], "--version")) { printf("fdx-session 2.0\n"); return 0; }
+        else if (!strcmp(argv[i], "--version")) { printf("fdx-session " FDX_VERSION "\n"); return 0; }
     }
 
     if (!session_id_valid(id) || !project) {

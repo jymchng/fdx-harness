@@ -11,6 +11,7 @@
 #include "session/session.h"
 #include "util.h"
 #include "log.h"
+#include "version.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,7 +22,7 @@
 
 static void usage(void) {
     fprintf(stderr,
-        "fdx 3.0 - multi-session agentic coding runtime + execution engine\n"
+        "fdx " FDX_VERSION " - multi-session agentic coding runtime + execution engine\n"
         "\n"
         "Usage:\n"
         "  fdx [project-dir]            open the TUI (Agents Hub of live sessions)\n"
@@ -963,7 +964,7 @@ int main(int argc, char **argv) {
     int resume_picker = 0, want_continue = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(); return 0; }
-        else if (!strcmp(argv[i], "--version")) { printf("fdx 4.0\n"); return 0; }
+        else if (!strcmp(argv[i], "--version")) { printf("fdx " FDX_VERSION "\n"); return 0; }
         else if (!strcmp(argv[i], "--continue") || !strcmp(argv[i], "-c")) {
             want_continue = 1;
         } else if (!strcmp(argv[i], "--resume") || !strcmp(argv[i], "-r")) {

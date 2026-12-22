@@ -1,14 +1,8 @@
-  2 top-level entries. Ask me to read a specific file (e.g. @README.md) for
-  details.
-[HH:MM] > read @missing.txt
-
-● I'll read the referenced files and summarise what I find.
-⏺ Read missing.txt · cannot read file: missing.txt  ✗
-  ⎿ Reading missing.txt
-  missing.txt — 1 lines, 0.0 KB.
 
   Outline of what I see:
+
   - (no obvious top-level definitions found)
+
   Tell me what to do with it — e.g. 'search usage of it' or 'add a comment to
   missing.txt'.
 [HH:MM] > read @README.md
@@ -17,7 +11,13 @@
 ⏺ Read README.md  ✓
   ⎿ Reading README.md
   README.md — 8 lines, 0.1 KB.
-                                                 ↑ 35 lines above · End = latest
+
+  Outline of what I see:
+
+  - (no obvious top-level definitions found)
+
+  Tell me what to do with it — e.g. 'search usage of it' or 'add a comment to
+                                                 ↑ 49 lines above · End = latest
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────
