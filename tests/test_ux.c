@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
@@ -140,6 +141,43 @@ static void test_editor_readline(void) {
     ed_delete(&e);
     CHECK(strcmp(e.buf.s, "ac") == 0);
 
+    ed_free(&e);
+}
+
+static void test_editor_external_handoff(void) {
+    Editor e; ed_init(&e);
+    char path[] = "/tmp/fdx_test_editor_XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+
+    /* draft -> file */
+    ed_set_text(&e, "first line");
+    CHECK(ed_draft_write(&e, fd) == 0);
+    close(fd);
+
+    /* edited file -> draft (trailing editor newline dropped) */
+    FILE *f = fopen(path, "w");
+    CHECK(f != NULL);
+    fputs("edited line\n", f);
+    fclose(f);
+    CHECK(ed_draft_load(&e, path) == 1);
+    CHECK(strcmp(e.buf.s, "edited line") == 0);
+    CHECK(e.cur == e.buf.len);
+    ed_undo(&e);                                 /* Ctrl+_ restores the draft */
+    CHECK(strcmp(e.buf.s, "first line") == 0);
+
+    /* an empty result keeps the draft */
+    f = fopen(path, "w");
+    CHECK(f != NULL);
+    fputs("\n", f);
+    fclose(f);
+    CHECK(ed_draft_load(&e, path) == 0);
+    CHECK(strcmp(e.buf.s, "first line") == 0);
+
+    /* unreadable path is an error */
+    CHECK(ed_draft_load(&e, "/nonexistent/fdx/editor") == -1);
+
+    unlink(path);
     ed_free(&e);
 }
 
@@ -282,6 +320,7 @@ int main(void) {
     test_spinner_stateful();
     test_paste_and_history();
     test_editor_readline();
+    test_editor_external_handoff();
     test_kill_ring();
     test_activity_rendering();
     test_collapse_note();

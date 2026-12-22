@@ -27,6 +27,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 /* ---- helpers ---- */
 static void sys_msg(App *ap, const char *text) {
@@ -521,6 +522,66 @@ static void finish_shell(App *ap) {
         }
     }
     ap->dirty = 1;
+}
+
+/* ---- external editor for the prompt (Ctrl+X Ctrl+E) ---- */
+
+/* POSIX shell single-quote (paths come from the runtime dir; still escape). */
+static void sh_quote(char *out, size_t n, const char *s) {
+    size_t o = 0;
+    if (n == 0) return;
+    out[o++] = '\'';
+    for (; *s && o + 5 < n; s++) {
+        if (*s == '\'') { memcpy(out + o, "'\\''", 4); o += 4; }
+        else out[o++] = *s;
+    }
+    out[o++] = '\'';
+    out[o < n ? o : n - 1] = 0;
+}
+
+/* Open the draft in $VISUAL/$EDITOR (fallback vi). The terminal is handed over
+ * while the editor runs and always restored afterwards; on failure or an empty
+ * result the draft is kept and the temp file is removed in every path. */
+static void open_external_editor(App *ap, Editor *e) {
+    const char *ed = getenv("VISUAL");
+    if (!ed || !*ed) ed = getenv("EDITOR");
+    if (!ed || !*ed) ed = "vi";
+
+    char tmpl[1024];
+    pthread_mutex_lock(&ap->smgr_mx);
+    const char *base = ap->smgr.rt.base;
+    snprintf(tmpl, sizeof tmpl, "%s/fdx-edit-XXXXXX", base[0] ? base : "/tmp");
+    pthread_mutex_unlock(&ap->smgr_mx);
+
+    int fd = mkstemp(tmpl);
+    if (fd < 0) { sys_msg_error(ap, "Editor: could not create a temp file."); return; }
+    (void)fchmod(fd, 0600);   /* mkstemp already uses 0600; keep it explicit */
+    int wrote = ed_draft_write(e, fd);
+    close(fd);
+    if (wrote != 0) {
+        unlink(tmpl);
+        sys_msg_error(ap, "Editor: could not write the draft.");
+        return;
+    }
+
+    char qpath[1200];
+    sh_quote(qpath, sizeof qpath, tmpl);
+    char cmd[1600];
+    snprintf(cmd, sizeof cmd, "%s %s", ed, qpath);
+
+    term_suspend();
+    int rc = system(cmd);
+    term_resume();
+    ap->dirty = 1;
+
+    int loaded = -1;
+    if (rc == 0) loaded = ed_draft_load(e, tmpl);
+    unlink(tmpl);
+
+    if (rc != 0) sys_msg_error(ap, "Editor exited with an error; draft kept.");
+    else if (loaded < 0) sys_msg_error(ap, "Editor: could not read the result; draft kept.");
+    else if (loaded == 0) sys_msg(ap, "Editor returned an empty draft; draft kept.");
+    else sys_msg(ap, "Draft updated in the editor (Ctrl+_ undoes).");
 }
 
 /* ---- help overlay ---- */
@@ -1082,6 +1143,14 @@ static void dispatch_conversation(App *ap, Key *k) {
         }
     }
 
+    /* Ctrl+X is a prefix: Ctrl+X Ctrl+E opens the draft in the external
+     * editor; any other key just consumes the prefix. */
+    if (ap->ctrl_x_armed) {
+        ap->ctrl_x_armed = 0;
+        if (k->code == CTRL_KEY('e')) open_external_editor(ap, e);
+        return;
+    }
+
     switch (k->code) {
         case K_PGUP: ap->cur->conv.scroll_off += rows + 20; return;
         case K_PGDN: ap->cur->conv.scroll_off -= rows + 20; if (ap->cur->conv.scroll_off < 0) ap->cur->conv.scroll_off = 0; return;
@@ -1153,6 +1222,7 @@ static void dispatch_conversation(App *ap, Key *k) {
         case CTRL_KEY('w'): ed_kill_word(e); return;
         case CTRL_KEY('y'): ed_yank(e); return;
         case CTRL_KEY('_'): ed_undo(e); return;
+        case CTRL_KEY('x'): ap->ctrl_x_armed = 1; return;
         case CTRL_KEY('b'):
             /* background: return to the hub; the session keeps running */
             app_sync_sessions(ap);

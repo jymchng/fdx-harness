@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- External editor for the prompt (`Ctrl+X Ctrl+E`): opens the draft in
+  `$VISUAL`/`$EDITOR` (fallback `vi`) with the terminal suspended and
+  restored afterwards; a failing editor or an empty result keeps the draft.
 - Multi-entry kill ring in the prompt editors: consecutive kills append,
   identical repeats are deduped, and `Alt+Y` yank-pops through older kills
   (wrapping) after a `Ctrl+Y` yank.
