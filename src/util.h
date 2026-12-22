@@ -33,6 +33,8 @@ int  str_starts_ci(const char *s, const char *prefix);
 char *str_lower(const char *s);            /* malloc'd lowercase copy */
 char *str_trim(char *s);                   /* in place */
 int  str_ends_with(const char *s, const char *suffix);
+/* malloc'd copy of s[0..n) (stops at NUL) with invalid UTF-8 replaced by U+FFFD */
+char *utf8_sanitize(const char *s, size_t n);
 
 /* ---- filesystem ---- */
 int  fs_exists(const char *path);

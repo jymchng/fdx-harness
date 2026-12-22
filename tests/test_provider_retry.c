@@ -144,10 +144,12 @@ static void server_stop(MockServer *s) {
 static int log_count(const char *path, const char *needle) {
     FILE *fp = fopen(path, "r");
     if (!fp) return -1;
-    char line[8192];
+    char *line = NULL;
+    size_t cap = 0;
     int n = 0;
-    while (fgets(line, sizeof line, fp))
+    while (getline(&line, &cap, fp) > 0)
         if (strstr(line, needle)) n++;
+    free(line);
     fclose(fp);
     return n;
 }
@@ -288,6 +290,8 @@ static void run_case(const Case *c, const char *argv0) {
 }
 
 int main(int argc, char **argv) {
+    /* requests now start with tools + system: log them in full */
+    setenv("MOCK_LOG_MAX", "1000000", 1);
     const char *argv0 = argc > 0 ? argv[0] : "tests/test_provider_retry";
     static const Case CASES[] = {
         /* 429 once then 200: one call succeeds and a follow-up turn sees

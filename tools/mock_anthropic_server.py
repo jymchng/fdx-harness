@@ -15,16 +15,26 @@ Behaviour is scripted by the LAST user message only:
   - contains "MOCK_FAULT=<status>x<count>[:ra=<seconds>]": the next <count>
     matching requests fail with that HTTP status (and optional Retry-After)
     before the scripted reply, so clients can exercise retry paths
+  - contains "MOCK_STEPS=<json>": a scripted agent loop, in both dialects. The
+    JSON is a list of steps, each a list of [tool name, arguments] calls sent
+    in one turn; after the last step the final text turn is sent. A string
+    instead of an arguments object is streamed as is (malformed arguments).
+
+Like the real APIs, requests whose tool calls and tool results are not paired
+get HTTP 400. With --strict (or MOCK_STRICT=1) a request must also declare
+valid tools and a system prompt; it is off by default because Claude Code
+itself sends side requests without tools.
 
 Every request is logged (method, path, body, API keys redacted) to MOCK_LOG.
 
 Usage:
   python3 tools/mock_anthropic_server.py [--port N] [--host H] [--log FILE]
-                                         [--delay SECONDS]
+                                         [--delay SECONDS] [--strict]
 
 Environment defaults: MOCK_PORT (8977), MOCK_HOST (127.0.0.1),
 MOCK_LOG (/data/tmp/mock-anthropic.log), MOCK_DELAY (0.05),
-MOCK_MAX_BODY (1048576).
+MOCK_MAX_BODY (1048576), MOCK_STRICT (0), MOCK_LOG_MAX (4000, characters
+logged per request).
 """
 import argparse
 import json
@@ -41,6 +51,8 @@ HOST = os.environ.get("MOCK_HOST", "127.0.0.1")
 LOG = os.environ.get("MOCK_LOG", "/data/tmp/mock-anthropic.log")
 DELAY = float(os.environ.get("MOCK_DELAY", "0.05"))
 MAX_BODY = int(os.environ.get("MOCK_MAX_BODY", str(1024 * 1024)))
+STRICT = os.environ.get("MOCK_STRICT", "0") == "1"
+LOG_MAX = int(os.environ.get("MOCK_LOG_MAX", "4000"))
 
 REPLY = (
     "I'm a local mock of the Anthropic API, so this response is scripted but "
@@ -204,7 +216,9 @@ def message_events(model, blocks, stop_reason="end_turn", output_tokens=None):
                                                  "id": block.get("id", "toolu_mock"),
                                                  "name": block.get("name", "Read"),
                                                  "input": {}}}))
-            payload = json.dumps(block.get("input") or {})
+            payload = block.get("input") or {}
+            if not isinstance(payload, str):
+                payload = json.dumps(payload)
             for i in range(0, len(payload), 24):
                 events.append(sse({"type": "content_block_delta", "index": index,
                                    "delta": {"type": "input_json_delta",
@@ -282,7 +296,137 @@ def last_user_turn(messages):
     return "", False
 
 
+# ---------------------------------------------------------------------------
+# request validation (the rules the real APIs enforce)
+# ---------------------------------------------------------------------------
+TOOL_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
+
+
+def blocks_of(message, kind):
+    content = message.get("content")
+    if not isinstance(content, list):
+        return []
+    return [b for b in content if isinstance(b, dict) and b.get("type") == kind]
+
+
+def pairing_error_anthropic(messages):
+    """Every tool_use needs one tool_result at the start of the next message."""
+    pending = []
+    for i, message in enumerate(messages):
+        where = "messages.%d" % i
+        if not isinstance(message, dict):
+            return "%s: must be an object" % where
+        if message.get("role") not in ("user", "assistant"):
+            return "%s: unexpected role %r" % (where, message.get("role"))
+        for block in blocks_of(message, "text"):
+            if not (block.get("text") or "").strip():
+                return "%s: text content blocks must be non-empty" % where
+        results = [b.get("tool_use_id") for b in blocks_of(message, "tool_result")]
+        if sorted(results, key=str) != sorted(pending, key=str):
+            return ("%s: tool_use ids %s need exactly one tool_result each in "
+                    "the next message, found %s" % (where, pending, results))
+        if results:
+            if message["role"] != "user":
+                return "%s: tool_result needs role user" % where
+            kinds = [b.get("type") for b in message["content"][:len(results)]]
+            if kinds != ["tool_result"] * len(results):
+                return "%s: tool_result blocks must come first" % where
+        uses = blocks_of(message, "tool_use")
+        if uses and message["role"] != "assistant":
+            return "%s: tool_use needs role assistant" % where
+        if any(not isinstance(b.get("input"), dict) for b in uses):
+            return "%s: tool_use input must be an object" % where
+        pending = [b.get("id") for b in uses]
+        if len(set(pending)) != len(pending):
+            return "%s: tool_use ids must be unique" % where
+    if pending:
+        return "tool_use ids without tool_result: %s" % pending
+    return None
+
+
+def pairing_error_openai(messages):
+    """assistant.tool_calls must be answered by role:"tool" messages at once."""
+    pending = []
+    for i, message in enumerate(messages):
+        where = "messages.%d" % i
+        if not isinstance(message, dict):
+            return "%s: must be an object" % where
+        role = message.get("role")
+        if role not in ("system", "developer", "user", "assistant", "tool"):
+            return "%s: unexpected role %r" % (where, role)
+        if blocks_of(message, "tool_result"):
+            return "%s: tool_result is not a chat completions block" % where
+        if role == "tool":
+            if message.get("tool_call_id") not in pending:
+                return "%s: tool message without a preceding tool_call" % where
+            pending.remove(message["tool_call_id"])
+            continue
+        if pending:
+            return "%s: tool_calls without a response: %s" % (where, pending)
+        for call in message.get("tool_calls") or []:
+            try:
+                json.loads(call["function"]["arguments"])
+            except (KeyError, TypeError, ValueError):
+                return "%s: invalid tool_calls entry" % where
+            pending.append(call.get("id"))
+    if pending:
+        return "tool_calls without a response: %s" % pending
+    return None
+
+
+def strict_error(body, openai):
+    """Missing or malformed tools, system prompt or cache breakpoints."""
+    tools = body.get("tools")
+    if not isinstance(tools, list) or not tools:
+        return "tools: field required"
+    for i, tool in enumerate(tools):
+        decl = tool.get("function") if openai else tool
+        if openai and tool.get("type") != "function" or not isinstance(decl, dict):
+            return "tools.%d: must be a function tool" % i
+        schema = decl.get("parameters" if openai else "input_schema")
+        if (not TOOL_NAME_RE.match(decl.get("name") or "")
+                or not isinstance(schema, dict) or schema.get("type") != "object"):
+            return "tools.%d: name and object schema required" % i
+        missing = set(schema.get("required") or []) - set(schema.get("properties") or {})
+        if missing:
+            return "tools.%d: required arguments not in properties" % i
+    if openai:
+        if body["messages"][0].get("role") != "system":
+            return "messages.0: system prompt required"
+        return None
+    if not body.get("system"):
+        return "system: field required"
+    if json.dumps(body).count('"cache_control"') > 4:
+        return "a maximum of 4 blocks with cache_control may be provided"
+    return None
+
+
+def scripted_step(messages):
+    """MOCK_STEPS: the calls of the next step, [] when done, None if unused."""
+    start = None
+    for i, message in enumerate(messages):
+        if message.get("role") == "user" and not blocks_of(message, "tool_result"):
+            start = i
+    if start is None:
+        return None
+    text, _ = last_user_turn(messages[start:start + 1])
+    at = text.find("MOCK_STEPS=")
+    if at < 0:
+        return None
+    steps, _ = json.JSONDecoder().raw_decode(text[at + len("MOCK_STEPS="):])
+    done = sum(1 for m in messages[start:] if m.get("role") == "assistant")
+    if done >= len(steps):
+        return []
+    return [{"type": "tool_use", "id": "toolu_%d_%d_%d" % (start, done, n),
+             "name": call[0], "input": call[1]}
+            for n, call in enumerate(steps[done])]
+
+
 def script_for(model, messages):
+    calls = scripted_step(messages)
+    if calls:
+        return message_events(model, [{"type": "text", "text": "Working on it."}]
+                              + calls, stop_reason="tool_use")
     text, has_tool_result = last_user_turn(messages)
     # A tool result is a continuation, never another tool call: otherwise a
     # TOOL keyword kept in the history would loop forever.
@@ -324,7 +468,7 @@ class H(BaseHTTPRequestHandler):
         if body:
             line += " " + body
         line = redact(line)
-        log_line(line[:4000])
+        log_line(line[:LOG_MAX])
 
     def _write(self, data):
         try:
@@ -388,7 +532,8 @@ class H(BaseHTTPRequestHandler):
                 time.sleep(DELAY)
         self._chunk(b"")
 
-    def _stream_openai(self, model):
+    def _stream_openai(self, model, calls=None):
+        reply = FINAL if calls == [] else REPLY
         if not self._start_sse():
             return
 
@@ -401,11 +546,31 @@ class H(BaseHTTPRequestHandler):
                               "finish_reason": None}]}
         if not send(first):
             return
-        for i in range(0, len(REPLY), 8):
+        if calls:
+            # parallel calls: ids first, then interleaved argument fragments
+            args = [c["input"] if isinstance(c["input"], str)
+                    else json.dumps(c["input"]) for c in calls]
+            deltas = [[{"index": n, "id": c["id"], "type": "function",
+                        "function": {"name": c["name"], "arguments": ""}}]
+                      for n, c in enumerate(calls)]
+            for i in range(0, max(map(len, args)), 16):
+                deltas += [[{"index": n, "function": {"arguments": a[i:i + 16]}}]
+                           for n, a in enumerate(args) if a[i:i + 16]]
+            for finish, delta in ([(None, {"tool_calls": d}) for d in deltas]
+                                  + [("tool_calls", {})]):
+                if not send({"id": "chatcmpl-mock",
+                             "object": "chat.completion.chunk", "model": model,
+                             "choices": [{"index": 0, "delta": delta,
+                                          "finish_reason": finish}]}):
+                    return
+            self._chunk(b"data: [DONE]\n\n")
+            self._chunk(b"")
+            return
+        for i in range(0, len(reply), 8):
             if not send({"id": "chatcmpl-mock",
                          "object": "chat.completion.chunk", "model": model,
                          "choices": [{"index": 0,
-                                      "delta": {"content": REPLY[i:i + 8]},
+                                      "delta": {"content": reply[i:i + 8]},
                                       "finish_reason": None}]}):
                 return
             if DELAY:
@@ -517,6 +682,14 @@ class H(BaseHTTPRequestHandler):
         if not isinstance(messages, list) or not messages:
             return self._error(400, "messages: field required")
 
+        openai = path in ("/v1/chat/completions", "/chat/completions")
+        problem = (pairing_error_openai if openai
+                   else pairing_error_anthropic)(messages)
+        if not problem and STRICT and not path.endswith("count_tokens"):
+            problem = strict_error(body, openai)
+        if problem:
+            return self._error(400, problem)
+
         fault = injected_fault(messages)
         if fault:
             status, retry_after = fault
@@ -527,8 +700,8 @@ class H(BaseHTTPRequestHandler):
 
         if path == "/v1/messages/count_tokens":
             return self._json({"input_tokens": max(1, len(raw) // 4)})
-        if path in ("/v1/chat/completions", "/chat/completions"):
-            return self._stream_openai(model)
+        if openai:
+            return self._stream_openai(model, scripted_step(messages))
 
         events = script_for(model, messages)
         if not body.get("stream"):
@@ -549,7 +722,7 @@ class Server(ThreadingHTTPServer):
 
 
 def main(argv=None):
-    global PORT, HOST, LOG, DELAY
+    global PORT, HOST, LOG, DELAY, STRICT
     parser = argparse.ArgumentParser(
         description="Local mock of the Anthropic Messages API")
     parser.add_argument("--port", type=int, default=PORT,
@@ -561,7 +734,10 @@ def main(argv=None):
                         help="request log file (default: $MOCK_LOG)")
     parser.add_argument("--delay", type=float, default=DELAY,
                         help="seconds between SSE chunks (default: $MOCK_DELAY)")
+    parser.add_argument("--strict", action="store_true", default=STRICT,
+                        help="reject requests without tools or system prompt")
     args = parser.parse_args(argv)
+    STRICT = args.strict
 
     PORT, HOST, LOG, DELAY = args.port, args.host, args.log, args.delay
     directory = os.path.dirname(LOG)

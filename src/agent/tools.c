@@ -209,7 +209,16 @@ ToolResult tool_search_content(const char *root, const char *term, int *nmatch) 
     int matches = 0;
     for (size_t i = 0; i < nf && matches < MAX_SEARCH; i++) {
         char *data = NULL; size_t len = 0;
-        if (fs_read_file(files[i], &data, &len) != 0) continue;
+        /* walked paths are root-relative: the process cwd may be elsewhere.
+         * Validation also keeps symlinks from leading out of the root. */
+        char *abs = NULL;
+        struct stat st;
+        if (tools_validate_path(root, files[i], &abs) != 0) continue;
+        int rc = -1;
+        if (stat(abs, &st) == 0 && S_ISREG(st.st_mode) && st.st_size <= MAX_READ_SIZE)
+            rc = fs_read_file(abs, &data, &len);
+        free(abs);
+        if (rc != 0) continue;
         if (len > MAX_READ_SIZE) { free(data); continue; }
         int lno = 0;
         char *p = data;

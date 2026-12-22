@@ -328,3 +328,23 @@ char *xstrdupf(const char *fmt, ...) {
     va_end(ap);
     return xstrdup(buf);
 }
+
+char *utf8_sanitize(const char *s, size_t n) {
+    Sb out; sb_init(&out);
+    const unsigned char *p = (const unsigned char *)s;
+    size_t i = 0;
+    while (p && i < n && p[i]) {
+        unsigned char c = p[i];
+        size_t len = c < 0x80 ? 1 : c >= 0xC2 && c <= 0xDF ? 2 :
+                     (c & 0xF0) == 0xE0 ? 3 : c >= 0xF0 && c <= 0xF4 ? 4 : 0;
+        int ok = len > 0 && i + len <= n;
+        for (size_t k = 1; ok && k < len; k++) ok = (p[i + k] & 0xC0) == 0x80;
+        /* overlong forms, surrogates and values above U+10FFFF */
+        if (ok && ((c == 0xE0 && p[i + 1] < 0xA0) || (c == 0xED && p[i + 1] > 0x9F) ||
+                   (c == 0xF0 && p[i + 1] < 0x90) || (c == 0xF4 && p[i + 1] > 0x8F)))
+            ok = 0;
+        if (ok) { sb_addn(&out, s + i, len); i += len; }
+        else { sb_add(&out, "\xEF\xBF\xBD"); i++; }
+    }
+    return out.s;
+}
