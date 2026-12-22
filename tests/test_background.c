@@ -60,11 +60,21 @@ static void test_procmgr_lifecycle(void) {
         JVal *o = j_arr_get(list, 0);
         CHECK(j_as_bool(j_obj_get(o, "running"), 0) == 1);
         CHECK(strcmp(j_as_str(j_obj_get(o, "agent"), ""), "tester") == 0);
+        CHECK(j_as_long(j_obj_get(o, "runtime_seconds"), -1) >= 0);
+        CHECK(strstr(j_as_str(j_obj_get(o, "output"), ""), "hello-bg") != NULL);
     }
     j_free(list);
 
     CHECK(pm_stop(pm, id) == 0);
     CHECK(pm_running_count(pm) == 0);
+    list = pm_list_json(pm);
+    CHECK(j_arr_len(list) == 1);
+    if (j_arr_len(list) == 1) {
+        JVal *o = j_arr_get(list, 0);
+        CHECK(j_as_bool(j_obj_get(o, "running"), 0) == 0);
+        CHECK(j_as_long(j_obj_get(o, "exit_code"), -1) >= 0);
+    }
+    j_free(list);
     pm_free(pm);
 }
 

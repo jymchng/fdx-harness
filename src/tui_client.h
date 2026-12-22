@@ -94,6 +94,10 @@ int  tui_apply_probe(TuiSession *t, const SweepEntry *e);
 /* execution engine team panel (PRD 15.1): agent.list + agent ops */
 JVal *tui_team_fetch(TuiSession *t);              /* owned JVal array or NULL */
 int  tui_team_op(TuiSession *t, const char *method, const char *agent_name);
+/* Background terminal manager: the terminal.list response (owned) and a
+ * stop request for one process id. */
+JVal *tui_terminal_list(TuiSession *t);
+int  tui_terminal_stop(TuiSession *t, const char *proc_id);
 
 /* Agents Hub details pane: inspect a selected session that may not be
  * attached (short-lived observer connection) and spawn a subagent into it

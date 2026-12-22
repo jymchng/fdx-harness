@@ -22,6 +22,7 @@ typedef enum {
     ST_CONVERSATION,
     ST_AGENTS_HUB,
     ST_TEAM,               /* in-session agents panel (PRD 15.1) */
+    ST_TASKS,              /* background terminal/shell manager */
     ST_APPROVAL,
     ST_CHANGE_REVIEW,
     ST_NEW_AGENT,
@@ -117,6 +118,10 @@ typedef struct {
     /* in-session agents panel (PRD 15.1) */
     int team_sel;
     JVal *team;            /* agent.list snapshot (owned) */
+    int tasks_sel;
+    JVal *tasks;           /* terminal.list snapshot (owned) */
+    int tasks_confirm;     /* 1 while the selected process awaits kill confirmation */
+    int64_t last_tasks_refresh;
     int spin;
     int64_t last_spin;
     int64_t last_flush;
