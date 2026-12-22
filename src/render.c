@@ -454,19 +454,25 @@ static int draw_popup(App *ap, int y_bottom) {
     int W = term_w();
     int avail = y_bottom - 1;              /* never overwrite the top row */
     if (avail < 2) return 0;
-    int maxrows = avail < 17 ? avail : 17;
+    /* the reference's slash menu is a fixed 5-row window; other pickers get
+     * up to 17 rows */
+    int cmd_menu = ap->popup.kind == POPUP_COMMANDS;
+    int cap = cmd_menu ? 5 : 17;
+    int maxrows = avail < cap ? avail : cap;
     int total = (int)ap->popup.n;
     int sel = ap->popup.sel;
     int desc_col = popup_desc_col(W);
     const char *group = popup_group(ap->popup.kind);
 
-    /* one row is reserved for the ↑/↓ overflow indicator when needed */
-    int rows_avail = total <= maxrows ? total : maxrows - 1;
+    /* one row is reserved for the ↑/↓ overflow indicator when needed (the
+     * reference's 5-row command window shows no badge) */
+    int rows_avail = total <= maxrows ? total : maxrows - (cmd_menu ? 0 : 1);
     int first = sel >= rows_avail ? sel - rows_avail + 1 : 0;
     int more_above = first > 0;
     int more_below = first + rows_avail < total;
     int partial = files && files->truncated;
     int indicator = more_above || more_below || partial;
+    if (cmd_menu) indicator = 0;
     if (indicator) rows_avail = maxrows - 1;
     if (rows_avail < 1) rows_avail = 1;
     if (sel >= rows_avail) first = sel - rows_avail + 1;

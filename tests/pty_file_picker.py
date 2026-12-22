@@ -169,7 +169,12 @@ def behaviour():
         check("/hel narrows", "/help" in app.scr.text() and "/clear" not in app.scr.text(), app)
         app.send("\x7f\x7f\x7f")
         check("Backspace widens the command menu",
-              app.wait(lambda t: "/clear" in t and "/help" in t, 3), app)
+              app.wait(lambda t: "/agents" in t and "/clear" in t, 3), app)
+        for _ in range(10):
+            app.send("\x1b[B")                     # Down: 5-row window scrolls
+        check("the 5-row command window scrolls to /help",
+              app.wait(lambda t: "/help" in t, 3), app)
+        app.send("\x15")
         app.send("hx")
         app.send("\x7f")
         check("Backspace after a command typo reopens the menu",

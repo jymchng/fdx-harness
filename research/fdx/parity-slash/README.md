@@ -17,8 +17,8 @@ Real terminal study behind the `/` menu parity work (FDX-PARITY-SLASH).
 
 | Behaviour | Claude Code 2.1.336 | fdx |
 |---|---|---|
-| Menu size | fixed 5-row window, even at 100x50 | up to 17 rows |
-| Ordering | flat list, alphabetical command names | registry order (`UX_COMMANDS`) |
+| Menu size | fixed 5-row window, even at 100x50 | up to 17 rows (now the same 5-row scrolling window) |
+| Ordering | flat list, alphabetical command names | registry order (now alphabetical base order) |
 | Group headers | none in this environment (no custom/MCP commands configured) | none |
 | Rows | `name` + description; aliases shown as `/clear (reset)`, `/exit (quit)`, `/config (settings)` | `name args` + `command · description`; aliases hidden |
 | Alias matching | yes: `/quit` finds `/exit (quit)`, `/res` finds `/clear (reset)`, `/set` finds `/config (settings)` | no: `/quit` and `/set` had no match |
@@ -42,9 +42,11 @@ Real terminal study behind the `/` menu parity work (FDX-PARITY-SLASH).
 
 ## Deferred
 
-- The reference's fixed 5-row window and alphabetical base order. fdx keeps
-  its 17-row view and registry order, which groups related commands; the
-  ranking within a filter now follows match quality.
-- The reference silently clears an unknown slash command on Enter, while fdx
-  keeps the explicit unknown-command error (documented as an intentional
-  difference in `docs/ux/slash-commands.md`).
+- None for menu geometry: the 5-row scrolling window and the alphabetical
+  base order are implemented (round Z), with the selection kept visible and
+  no overflow badge, matching the reference captures.
+- Unknown command: the reference silently clears on Enter, while fdx keeps
+  the explicit `Unknown command … try /help.` error. This is a deliberate UX
+  deviation (a typo should not vanish) documented with both captures
+  (`claude/19-zzz-enter.txt`, `fdx/19-zzz-enter.txt`) in
+  `docs/ux/slash-commands.md`.
