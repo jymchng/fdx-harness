@@ -111,6 +111,11 @@ def behaviour():
     git(proj, "add", "src", ".gitignore")
     fails = []
 
+    def query_of(t):
+        if "reverse-search" not in t:
+            return None
+        return t.split("reverse-search", 1)[1].split(":", 1)[1].split("(")[0].strip()
+
     def check(name, ok, app):
         print(("ok   " if ok else "FAIL ") + name)
         if not ok:
@@ -177,10 +182,29 @@ def behaviour():
         check("the 5-row command window scrolls to /help",
               app.wait(lambda t: "/help" in t, 3), app)
         app.send("\x15")
-        app.send("hx")
+        app.send("\x1b")                        # close the menu first
+        app.send("/hx")
         app.send("\x7f")
         check("Backspace after a command typo reopens the menu",
-              app.wait(lambda t: "❯ /help" in t, 3), app)
+              app.wait(lambda t: "❯ /help" in t, 5), app)
+
+        app.send("\x15")
+        app.send("/he")
+        app.send("\x17")                        # Ctrl+W in the command menu
+        check("Ctrl+W edits the command menu input",
+              app.wait(lambda t: app.input_line() == ">", 3), app)
+        app.send("\x15")
+        app.send("\x1b")                        # close the command menu
+
+        app.send("\x12")                        # Ctrl+R reverse search
+        app.send("hello")
+        app.send("\x17")                        # Ctrl+W kills the query word
+        check("Ctrl+W edits the search query",
+              app.wait(lambda t: query_of(t) == "", 3), app)
+        app.send("\x19")                        # Ctrl+Y restores it
+        check("Ctrl+Y restores the search query",
+              app.wait(lambda t: query_of(t) == "hello", 3), app)
+        app.send("\x1b")
     finally:
         app.close()
         shutil.rmtree(proj, ignore_errors=True)

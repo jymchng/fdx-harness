@@ -155,3 +155,24 @@ Scope captures: `claude-ab/14-scope-everywhere..17-scope-reopen` and
 The reference's full browser and scope switch are UI surfaces beyond the
 inline editor; the matching semantics (newest-first re-filter, bidirectional
 stepping, accept-without-run, no-match state, draft restore) are implemented.
+
+## Kill ring / yank (round AM)
+
+Captures: `claude-am/01-before-ck..32-xy-ck-cu-cy` and `fdx-am/` (same key
+script, unique socket `tmux -L fdx-parity-am`, 100x32).
+
+| Behaviour | Reference (2.1.336) | fdx |
+|---|---|---|
+| `Ctrl+K` / `Ctrl+U` / `Ctrl+W` then `Ctrl+Y` | restores the killed text | same |
+| `Alt+Y` after a yank | cycles older ring entries and wraps | same |
+| Consecutive backward kills then yank | `abc def` -> `C-w C-w C-y` gives `abc def` | gave `defabc` (kills appended newest-last) |
+| Mixed forward+backward kills | `XY` with cursor between, `C-k C-u C-y` gives `XY` | gave `YX` |
+| Multiline `Ctrl+K` at EOL | joins the next line; `Ctrl+Y` restores the newline | same (line-scoped kills from round AB) |
+| Kill keys with a menu open | `Ctrl+W` on `/he` clears the token; the menu updates | keys were swallowed |
+| Kill/yank during `Ctrl+R` | `Ctrl+W` clears the query, `Ctrl+Y` restores it | keys were swallowed |
+
+Fixed: backward kills now prepend to the kill-ring head (forward kills still
+append), so yanked text keeps buffer order; kill/yank keys are routed to the
+input while a popup is open and to the search query during `Ctrl+R`. The
+command menu also resets its selection to the best match when the filter
+changes (found by the PTY test).

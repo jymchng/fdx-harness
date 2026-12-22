@@ -389,12 +389,18 @@ static void test_kill_ring(void) {
     ed_yank_pop(&e);
     CHECK(strcmp(e.buf.s, "dedupe-a") == 0);
 
-    /* consecutive kills append to the head entry (emacs behavior) */
+    /* consecutive kills combine in buffer order: backward kills prepend
+     * (Ctrl+U after Ctrl+K) and forward kills append */
     ed_set_text(&e, "XY"); e.cur = 1;
     ed_kill_end(&e);                    /* kills "Y" */
-    ed_kill_home(&e);                   /* appends "X" -> "YX" */
+    ed_kill_home(&e);                   /* prepends "X" -> "XY" */
     ed_yank(&e);
-    CHECK(strcmp(e.buf.s, "YX") == 0);
+    CHECK(strcmp(e.buf.s, "XY") == 0);
+    ed_set_text(&e, "abc def"); e.cur = e.buf.len;
+    ed_kill_word(&e);                   /* kills "def" */
+    ed_kill_word(&e);                   /* prepends "abc " */
+    ed_yank(&e);
+    CHECK(strcmp(e.buf.s, "abc def") == 0);
 
     /* yank-pop replaces exactly the yanked region, cursor at its end */
     ed_set_text(&e, "hello"); e.cur = 0; ed_kill_end(&e);

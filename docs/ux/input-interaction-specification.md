@@ -100,11 +100,16 @@ matching the reference `[DOCS]`); render cache rebuilt on width change.
 multiline buffer (falls back to history at the edges, like Up/Down) ·
 `Ctrl+K/U/W` kill-to-end /
 kill-to-start / kill-previous-whitespace-run (multi-entry kill ring;
-consecutive kills append to the newest entry, identical repeats are not
+consecutive kills combine into the newest entry in buffer order - backward
+kills prepend, forward kills append - and identical repeats are not
 pushed) · `Ctrl+Y` yank newest kill · `Alt+Y` cycle older kills (yank-pop;
 wraps, only while the cursor is still at the end of the yanked text) ·
 `Alt+B/F` word motion · `Alt+D` delete-to-word-end · `Ctrl+_` undo input
 edit · `Ctrl+D` forward-delete when input has text (exit-confirm when empty).
+The same kill/yank keys work while a menu is open (the input is edited and
+the menu refilters) and during `Ctrl+R` search, where they edit the search
+query (verified against Claude Code 2.1.336 in
+`research/fdx/parity-input/`, round AM).
 
 Word boundaries follow the reference exactly: Alt+B/F/D treat
 letters+digits as words (punctuation separates: `src/utils/foo.ts` stops
