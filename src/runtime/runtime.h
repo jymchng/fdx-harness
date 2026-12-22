@@ -102,5 +102,8 @@ typedef struct {
 int discovery_scan(const FdxRuntimeDir *rt, FdxDiscoveryEntry **out, size_t *count);
 /* scan + remove confirmed-stale socket/metadata/lock files; returns removed count */
 int discovery_cleanup_stale(const FdxRuntimeDir *rt);
+/* both in one pass (one connect probe per session instead of two) */
+int discovery_scan_and_cleanup(const FdxRuntimeDir *rt, FdxDiscoveryEntry **out,
+                               size_t *count, int cleanup);
 
 #endif

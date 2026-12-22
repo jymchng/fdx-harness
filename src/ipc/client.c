@@ -44,6 +44,7 @@ struct FdxIpcClient {
     size_t ev_head, ev_count, ev_cap;
     size_t ev_bytes;
     long dropped_events;
+    const atomic_int *cancel;      /* optional, see ipc_client_set_cancel */
 };
 
 FdxIpcClient *ipc_client_new(const char *socket_path, size_t max_msg) {
@@ -53,6 +54,10 @@ FdxIpcClient *ipc_client_new(const char *socket_path, size_t max_msg) {
     c->fd = -1;
     fr_init(&c->in);
     return c;
+}
+
+void ipc_client_set_cancel(FdxIpcClient *c, const atomic_int *cancel) {
+    c->cancel = cancel;
 }
 
 int ipc_client_is_connected(FdxIpcClient *c) { return c && c->connected; }
@@ -177,6 +182,13 @@ int ipc_client_connect(FdxIpcClient *c, int timeout_ms) {
 
 int ipc_client_hello(FdxIpcClient *c, const char *client_name, const char *role,
                      JVal **hello_payload_out, char *err, size_t errn) {
+    return ipc_client_hello_timeout(c, client_name, role, 5000,
+                                    hello_payload_out, err, errn) == 0 ? 0 : -1;
+}
+
+int ipc_client_hello_timeout(FdxIpcClient *c, const char *client_name,
+                             const char *role, int timeout_ms,
+                             JVal **hello_payload_out, char *err, size_t errn) {
     JVal *payload = j_obj();
     j_obj_set(payload, "client", j_str(client_name));
     JVal *vers = j_arr();
@@ -186,7 +198,7 @@ int ipc_client_hello(FdxIpcClient *c, const char *client_name, const char *role,
 
     JVal *resp = NULL;
     int success = 0;
-    int rc = ipc_client_request(c, "system.hello", payload, 5000, &success, &resp);
+    int rc = ipc_client_request(c, "system.hello", payload, timeout_ms, &success, &resp);
     if (rc != 0) {
         snprintf(err, errn, "handshake failed: connection error");
         return -1;
@@ -195,7 +207,7 @@ int ipc_client_hello(FdxIpcClient *c, const char *client_name, const char *role,
         const char *ecode = j_as_str(j_obj_get(resp, "error"), "rejected");
         snprintf(err, errn, "handshake rejected: %s", ecode);
         j_free(resp);
-        return -1;
+        return -2;
     }
     int pv = (int)j_as_long(j_obj_get(resp, "protocol_version"), 0);
     if (pv != FDX_PROTO_VERSION) {
@@ -254,6 +266,10 @@ int ipc_client_request(FdxIpcClient *c, const char *method, JVal *payload,
             c->resp_payload = NULL;
             c->has_resp = 0;
             return 0;
+        }
+        if (c->cancel && atomic_load(c->cancel)) {
+            c->has_resp = 0;
+            return -1;
         }
         int64_t remain = deadline - now_ms();
         if (remain <= 0) {
