@@ -86,6 +86,28 @@ void term_restore(void) {
     inited = 0;
 }
 
+/* Leave the alternate screen and give the terminal back in cooked mode so an
+ * external editor can own it. Unlike term_restore() the backend stays
+ * initialized: term_resume() re-enters raw mode and repaints in place. */
+void term_suspend(void) {
+    if (!inited) return;
+    term_write_str("\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1000l\033[?1049l");
+    if (raw_on) { tcsetattr(0, TCSANOW, &ORIG); raw_on = 0; }
+}
+
+void term_resume(void) {
+    if (!inited) return;
+    struct termios t = ORIG;
+    cfmakeraw(&t);
+    tcsetattr(0, TCSANOW, &t);
+    raw_on = 1;
+    term_write_str("\033[?1049h\033[?25l\033[?2004h\033[?1000h\033[?1006h\033[2J\033[H");
+    /* the editor may have changed the size: term_check_resize() in the main
+     * loop reallocates if needed; repaint with the current grid either way */
+    memset(front, 0xff, (size_t)W * H * sizeof(Cell));
+    last_x = last_y = -1;
+}
+
 int term_check_resize(void) {
     struct winsize ws;
     if (ioctl(1, TIOCGWINSZ, &ws) != 0) return 0;

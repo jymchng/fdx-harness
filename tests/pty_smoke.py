@@ -89,10 +89,18 @@ def run_session(steps, final_wait=1.5):
     cfg.write("[ui]\nanimation = false\n[agent]\nmax_iterations = 40\n")
     cfg.close()
 
+    # external-editor case (Ctrl+X Ctrl+E): the "editor" appends a marker line
+    eddir = tempfile.mkdtemp(prefix="fdx_smoke_ed_")
+    edpath = os.path.join(eddir, "editor.sh")
+    with open(edpath, "w") as f:
+        f.write("#!/bin/sh\nprintf '\\nEDITED-BY-EDITOR\\n' >> \"$1\"\n")
+    os.chmod(edpath, 0o755)
+
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
     env = dict(os.environ, TERM="xterm-256color", FDX_CONFIG=cfg.name,
-               FDX_RUNTIME_DIR=rtdir, FDX_SESSION_BIN=os.environ.get("FDX_SESSION_BIN_OVERRIDE") or os.path.abspath(BIN + "-session"))
+               FDX_RUNTIME_DIR=rtdir, VISUAL="", EDITOR=edpath,
+               FDX_SESSION_BIN=os.environ.get("FDX_SESSION_BIN_OVERRIDE") or os.path.abspath(BIN + "-session"))
     p = subprocess.Popen([BIN, proj], stdin=slave, stdout=slave, stderr=slave,
                          env=env, preexec_fn=os.setsid, close_fds=True)
     os.close(slave)
@@ -179,6 +187,7 @@ def run_session(steps, final_wait=1.5):
     time.sleep(0.3)
     shutil.rmtree(proj, ignore_errors=True)
     shutil.rmtree(rtdir, ignore_errors=True)
+    shutil.rmtree(eddir, ignore_errors=True)
     os.unlink(cfg.name)
     return rc, snaps
 
@@ -205,6 +214,8 @@ def main():
         ("\r", 0.7, "diffopen"),
         ("\x1b", 0.4, "diffback"),
         ("\x15/status\r\r", 1.2, "status"),
+        ("draft for the editor", 0.4, "drafted"),
+        ("\x18\x05", 1.5, "edited"),                  # Ctrl+X Ctrl+E -> $EDITOR
     ]
 
     rc, snaps = run_session(steps)
@@ -245,6 +256,9 @@ def main():
     expect("approval", "don't ask again")
     expect("status", "Project:")                   # /status shows the cwd
     expect("status", "fdx_smoke")
+    # --- Ctrl+X Ctrl+E external editor ---
+    expect("edited", "EDITED-BY-EDITOR")           # edited text replaced the draft
+    expect("edited", "draft for the editor")       # original draft preserved as prefix
 
     print("exit code:", rc)
     for f in failures:

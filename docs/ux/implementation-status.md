@@ -115,7 +115,8 @@ evidence: unit suites (`make test`, 33 suites), headless PTY smoke
 ## Known deviations (documented, deliberate)
 
 - Ctrl+G = Agents Hub (fdx multi-session core) — CC uses it for the
-  external editor; editor flow planned as Ctrl+X Ctrl+E (P3).
+  external editor; the editor flow lives on Ctrl+X Ctrl+E ($VISUAL/$EDITOR,
+  fallback vi; terminal handed over and restored, draft kept on failure).
 - ANSI-16 theme palettes vs the reference's truecolor tokens; custom
   theme files P3.
 - Spinner cadence is 240 ms against the reference's measured ~250 ms; the
