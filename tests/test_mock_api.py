@@ -85,7 +85,8 @@ def stop_server():
 # ---------------------------------------------------------------------------
 # HTTP / SSE helpers
 # ---------------------------------------------------------------------------
-def http(path, payload=None, raw=None, method="POST"):
+def http_response(path, payload=None, raw=None, method="POST"):
+    """Like http(), but keeps the response headers: (status, headers, body)."""
     url = "http://127.0.0.1:%d%s" % (PORT, path)
     if raw is not None:
         data = raw.encode() if isinstance(raw, str) else raw
@@ -99,9 +100,16 @@ def http(path, payload=None, raw=None, method="POST"):
     request.add_header("x-api-key", "sk-ant-api03-testkey-not-real")
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
-            return response.status, response.read().decode("utf-8", "replace")
+            return (response.status, dict(response.headers),
+                    response.read().decode("utf-8", "replace"))
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read().decode("utf-8", "replace")
+        return (exc.code, dict(exc.headers),
+                exc.read().decode("utf-8", "replace"))
+
+
+def http(path, payload=None, raw=None, method="POST"):
+    status, _headers, body = http_response(path, payload, raw, method)
+    return status, body
 
 
 def message_request(text="hello", stream=True, messages=None):
@@ -357,6 +365,37 @@ def test_non_streaming_message():
     assert body["usage"]["input_tokens"] > 0, body
 
 
+def test_fault_injection():
+    # MOCK_FAULT=<status>x<count> fails once, then the scripted reply succeeds.
+    code, raw = message_request("MOCK_FAULT=429x1 please retry")
+    assert code == 429, (code, raw[:200])
+    body = json.loads(raw)
+    assert body["type"] == "error", body
+    assert body["error"]["type"] == "rate_limit_error", body
+    code, raw = message_request("MOCK_FAULT=429x1 please retry")
+    assert code == 200, (code, raw[:200])
+    assert_sequence(sse_data(raw))
+
+    # Retry-After is passed through on the injected response.
+    payload = {"model": "claude-mock", "max_tokens": 128, "stream": True,
+               "messages": [{"role": "user",
+                             "content": "MOCK_FAULT=529x1:ra=3 overload"}]}
+    code, headers, raw = http_response("/v1/messages", payload)
+    assert code == 529, (code, raw[:200])
+    assert headers.get("Retry-After") == "3", headers
+    assert json.loads(raw)["error"]["type"] == "overloaded_error", raw
+
+    code, raw = message_request("MOCK_FAULT=529x1:ra=3 overload")
+    assert code == 200, (code, raw[:200])
+
+    # A permanent status is injected the same way, once.
+    code, raw = message_request("MOCK_FAULT=401x1")
+    assert code == 401, (code, raw[:200])
+    assert json.loads(raw)["error"]["type"] == "authentication_error", raw
+    code, raw = message_request("MOCK_FAULT=401x1")
+    assert code == 200, (code, raw[:200])
+
+
 def test_log_redacts_api_keys():
     secret = "sk-ant-api03-SUPERSECRETVALUE123456"
     code, _ = message_request("my key is %s, please ignore it" % secret)
@@ -403,6 +442,7 @@ TESTS = [
     ("unknown path -> 404", test_unknown_path_is_404),
     ("OpenAI-compatible stream ends with [DONE]", test_openai_compatible_stream),
     ("non-streaming Messages response", test_non_streaming_message),
+    ("MOCK_FAULT injects transient and permanent statuses", test_fault_injection),
     ("MOCK_LOG redacts API keys", test_log_redacts_api_keys),
     ("oversized request body -> 413", test_body_size_cap),
 ]

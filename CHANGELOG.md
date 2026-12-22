@@ -12,6 +12,17 @@ project uses [Semantic Versioning](https://semver.org/).
   stdin payloads, exit-code semantics (0 proceed, 2 block, other non-zero
   warn), timeout kill, regex matchers on tool names, project-hook trust
   gating and a `/hooks` listing. See `docs/ux/hooks-reference.md`.
+- Provider HTTP retries: transient failures (HTTP 429, retryable 5xx and
+  curl transport errors) are retried up to 3 attempts with bounded
+  exponential backoff and jitter, honoring `Retry-After` and cancellation.
+  A failed attempt never appends a partial assistant turn to the history.
+- `MOCK_FAULT=<status>x<count>[:ra=<seconds>]` fault injection in the local
+  Messages mock, covered by `make mock-check` and `tests/test_provider_retry`
+  (part of `make test`).
+
+### Fixed
+- `src/engine/core.c` is no longer hidden by the `core.*` ignore pattern, so
+  a fresh checkout builds again (CI had been failing on the missing file).
 
 ## [4.0.2] - 2026-12-21
 
