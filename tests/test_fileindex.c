@@ -264,7 +264,7 @@ static void test_mention_list(void) {
     mention_extra_push(&ex, &ne, &cap, "instabox://topic/desktop", "Desktop topic", MENT_TOPIC);
     /* duplicate of the indexed src/ directory: the described extra wins */
     mention_extra_push(&ex, &ne, &cap, "src/", "source directory", MENT_DIR);
-    MentionList m;
+    MentionList m = { 0 };
     mention_list_build(&m, l, ex, ne);
     CHECK(m.n == 6);                       /* 4 index rows + 3 extras - 1 duplicate */
 

@@ -1,0 +1,36 @@
+===== 13-mcp =====
+keys: /mcp
+cursor: 7,29  pane: 100x32
+---
+[1m ▟██████▙  fdx 4.0.43[0m
+[1m █  ✻   █  [0msession-565081dd ✓ · gpt-6-luna
+[1m ▜██████▛  [0;2m/data/workspace/parity-input-lab[0m
+
+[1m> [0mhi
+
+● Hi! What would you like help with?
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    [2mNo commands match "/mcp"[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0m/mcp[7m [0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close[0m

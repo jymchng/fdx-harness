@@ -1,0 +1,36 @@
+===== 04-hel =====
+keys: /hel
+cursor: 7,29  pane: 100x32
+---
+[1m ▟██████▙  fdx 4.0.43[0m
+[1m █  ✻   █  [0msession-565081dd ✓ · gpt-6-luna
+[1m ▜██████▛  [0;2m/data/workspace/parity-input-lab[0m
+
+[1m> [0mhi
+
+● Hi! What would you like help with?
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ [1m/help[0m                            command · Show help and available commands
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0m/hel[7m [0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close[0m

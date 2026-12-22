@@ -39,6 +39,13 @@ static void test_command_registry(void) {
     CHECK(strstr(abuf, "/peers") && strstr(abuf, "/list-agents"));
     CHECK(ux_command_aliases("/help", abuf, sizeof abuf) == 0);
 
+    /* argument hint after Tab accepts a command (aliases resolve) */
+    CHECK(strcmp(ux_command_arg_hint("/rename"), "<name>") == 0);
+    CHECK(strcmp(ux_command_arg_hint("/model"), "[name]") == 0);
+    CHECK(strcmp(ux_command_arg_hint("/help"), "") == 0);
+    CHECK(strcmp(ux_command_arg_hint("/quit"), "") == 0);
+    CHECK(strcmp(ux_command_arg_hint("/nope"), "") == 0);
+
     /* filter: prefix match first, substring second */
     size_t n = 0;
     const UxCmd **m = ux_command_filter("he", &n);
