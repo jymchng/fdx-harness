@@ -28,5 +28,12 @@ typedef struct {
 const ProviderModel *provider_catalog(size_t *n);
 /* find an entry by "provider/model" (or by model alone); NULL if absent */
 const ProviderModel *provider_catalog_find(const char *spec);
+/* best catalog entry for a configured provider/model pair: an exact model
+ * match first, then the first entry for the provider; NULL if neither. */
+const ProviderModel *provider_catalog_match(const char *provider, const char *model);
+/* Wire dialect precedence: explicit dialect > catalog entry matching the
+ * model/provider > default openai. `explicit_dialect` may be NULL or "". */
+ProviderDialect provider_dialect_resolve(const char *provider, const char *model,
+                                         const char *explicit_dialect);
 
 #endif

@@ -160,6 +160,9 @@ static void unset_settings_env(void) {
     unsetenv("ANTHROPIC_API_KEY");
     unsetenv("OPENAI_API_KEY");
     unsetenv("XAI_API_KEY");
+    unsetenv("GW_API_KEY");
+    unsetenv("FDX_DIALECT");
+    unsetenv("FDX_API_KEY_ENV");
 }
 
 static void http_config(Config *c, const char *provider) {
@@ -208,6 +211,36 @@ static void test_config_parsing(void) {
     CHECK(c.discover_models == 1);
 
     unsetenv("FDX_DISCOVER_MODELS");
+
+    /* dialect and key env from settings and env */
+    write_settings("{\"dialect\":\"anthropic\",\"apiKeyEnv\":\"GW_ENV\"}");
+    config_defaults(&c);
+    config_load_settings(&c, NULL);
+    CHECK(!strcmp(c.dialect, "anthropic"));
+    CHECK(!strcmp(c.api_key_env, "GW_ENV"));
+    setenv("FDX_DIALECT", "openai", 1);
+    setenv("FDX_API_KEY_ENV", "ENV_KEY", 1);
+    config_defaults(&c);
+    config_load_settings(&c, NULL);
+    CHECK(!strcmp(c.dialect, "openai"));       /* env wins */
+    CHECK(!strcmp(c.api_key_env, "ENV_KEY"));
+    unsetenv("FDX_DIALECT");
+    unsetenv("FDX_API_KEY_ENV");
+
+    /* dialect precedence: explicit > catalog (model/provider) > openai */
+    CHECK(provider_dialect_resolve("gw", "gpt-6-luna", NULL) == PROV_DIALECT_OPENAI);
+    CHECK(provider_dialect_resolve("gw", "gpt-6-luna", "anthropic") ==
+          PROV_DIALECT_ANTHROPIC);
+    CHECK(provider_dialect_resolve("gw", "claude-opus-5-5", NULL) ==
+          PROV_DIALECT_ANTHROPIC);
+    CHECK(provider_dialect_resolve("anthropic", "unknown-model", NULL) ==
+          PROV_DIALECT_ANTHROPIC);
+    CHECK(provider_dialect_resolve("mock", "whatever", NULL) == PROV_DIALECT_MOCK);
+    CHECK(provider_dialect_resolve("gw", "gpt-6-luna", "openai") ==
+          PROV_DIALECT_OPENAI);
+    CHECK(provider_dialect_resolve("gw", "gpt-6-luna", "bogus") ==
+          PROV_DIALECT_OPENAI);
+
     write_settings("{}");
 }
 
@@ -329,6 +362,25 @@ static void test_fetch_cases(void) {
     static const char *const g[] = { "gpt-mock" };
     expect_fetch(&o, g, 1);
 
+    /* free-form provider: the dialect decides the auth header, the key comes
+     * from <PROVIDER>_API_KEY */
+    model_discovery_reset_cache();
+    Config gwc;
+    http_config(&gwc, "gw");
+    snprintf(gwc.default_model, sizeof gwc.default_model, "gpt-6-luna");
+    snprintf(gwc.dialect, sizeof gwc.dialect, "anthropic");
+    setenv("GW_API_KEY", "test-key", 1);
+    script_models("{\"status\":200,\"requireHeader\":\"x-api-key\","
+                  "\"body\":{\"data\":[{\"id\":\"gpt-6-luna\"}]}}");
+    static const char *const gl[] = { "gpt-6-luna" };
+    expect_fetch(&gwc, gl, 1);
+    model_discovery_reset_cache();
+    gwc.dialect[0] = 0;                     /* default openai */
+    script_models("{\"status\":200,\"requireHeader\":\"authorization\","
+                  "\"body\":{\"data\":[{\"id\":\"gpt-6-luna\"}]}}");
+    expect_fetch(&gwc, gl, 1);
+    unsetenv("GW_API_KEY");
+
     /* no key: no request, clear error */
     model_discovery_reset_cache();
     unsetenv("ANTHROPIC_API_KEY");
@@ -396,6 +448,28 @@ static void test_popup_rows(void) {
     for (size_t i = 1; i < n; i++)
         if (!strcmp(items[i], "anthropic/claude-opus-5-5")) has_catalog = 1;
     CHECK(has_catalog);
+    model_discovery_free_rows(items, descs, n);
+
+    /* Custom provider definitions: their models are listed, deduped, and the
+     * current one is the marked first row. */
+    write_settings("{\"provider\":\"gw\",\"model\":\"gpt-6-luna\","
+                   "\"providers\":{\"gw\":{\"baseUrl\":\"https://openai-agt.wasmer.app\","
+                   "\"dialect\":\"anthropic\",\"apiKeyEnv\":\"GW_API_KEY\","
+                   "\"models\":[\"gpt-6-luna\",\"gpt-6-luna\",\"gpt-7\"]}}}");
+    config_defaults(&c);
+    config_load_settings(&c, NULL);
+    CHECK(!strcmp(c.provider, "gw"));
+    CHECK(!strcmp(c.provider_base_url, "https://openai-agt.wasmer.app"));
+    CHECK(!strcmp(c.dialect, "anthropic"));
+    n = model_discovery_rows(&c, NULL, 0, &items, &descs);
+    CHECK(!strcmp(items[0], "gw/gpt-6-luna ✔"));
+    CHECK(count_model(items, n, "gw/gpt-6-luna") == 1);
+    CHECK(count_model(items, n, "gw/gpt-7") == 1);
+    CHECK(strstr(descs[0], "https://openai-agt.wasmer.app") != NULL);
+    int custom_desc = 0;
+    for (size_t i = 0; i < n; i++)
+        if (!strncmp(descs[i], "custom", 6)) custom_desc = 1;
+    CHECK(custom_desc);
     model_discovery_free_rows(items, descs, n);
 
     /* A configured catalog model is not duplicated. */
