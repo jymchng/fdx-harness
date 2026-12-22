@@ -1,0 +1,32 @@
+  This arrangement had major economic and social consequences. Universities and organizations could
+  make a powerful mainframe available to many people without buying each person a computer. Users
+  gained access to resources that would have been too expensive or complex to place on every desk.
+  At the same time, they depended on the host system, its administrators, its schedules, and its
+  access policies. The terminal democratized contact with computing while preserving centralized
+  control over the machine.
+
+  The teletype as a computer interface
+
+  In the early era of interactive computing, many terminals were electromechanical. The teletype was
+  an obvious choice because it already knew how to send typed characters and print received ones.
+  Instead of displaying output on a screen, it produced it on paper. This may seem primitive today,
+  but it offered several practical advantages. A printed session could be retained as a physical
+  record. The hardware was mature and relatively robust. And the underlying communications method
+  was well understood.
+
+  A common arrangement connected a teletype to a computer over a serial line. The user typed a
+  character; the terminal transmitted an encoded electrical signal; the computer interpreted the
+  character; and output traveled back in the other direction. The terminal might print the character
+  locally, wait for the computer to echo it, or use a combination of local and remote behavior. The
+  exact details mattered. If the computer echoed characters but the terminal also printed them
+  locally, text could appear twice. If neither did, the user might see nothing while typing.
+
+  This architecture introduced lasting ideas and conventions. The computer received a stream of
+  characters, not a fully formed visual document. Some characters represented letters and numbers;
+  others represented control functions. Carriage return moved the printing mechanism to the
+  beginning of a line. Line feed advanced the paper. Backspace moved the print position backward,
+
+─────────────────────────────────────────────────────────────────────────────────────── long-essay ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents · esc to interrupt

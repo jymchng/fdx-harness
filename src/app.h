@@ -84,6 +84,7 @@ typedef struct {
     int hub_details;                 /* pane toggled on */
     JVal *hub_agents;                /* agent.list snapshot (owned) */
     char hub_agents_id[16];          /* session the snapshot belongs to */
+    int hub_agent_sel;               /* selected agent row in the details pane */
     char hub_note[256];              /* last spawn result / error */
     int hub_note_err;
     int hub_spawn_active;            /* A prompt owns the keys */

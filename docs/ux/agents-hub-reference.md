@@ -153,6 +153,9 @@ Implemented in the hub (`src/app.c` dispatch, `draw_hub` in `src/render.c`):
 - `Tab` - toggle the details pane (status, project, task, agents).
 - `A` - with details open, open the spawn bar and create a subagent on the
   selected session with `agent.create`.
+- `J`/`K` - with details open, move the agent selection in the details list.
+- `X` - with details open, stop the selected agent (`agent.stop`); the row
+  shows `Stopped` and the pane refreshes.
 - `N` - new session form; `Esc` returns.
 - `D` - detach/stop following the selected session (hub action).
 - `Q` - quit the TUI (sessions keep running).
@@ -165,7 +168,6 @@ Planned (not implemented, listed so they are not claimed):
 
 - Per-agent detail beyond the agent list: role, progress, activity,
   latest output, errors.
-- Cancel an agent from the detail view (the spawn bar is create-only).
 - Paging for very long lists (the current fallback windows around the
   selection instead).
 
@@ -211,8 +213,8 @@ only.
 
 - The details pane shows project, task, status and the agent list;
   per-agent activity, progress and output are not surfaced.
-- The hub can open a session to reply (`Space`) but has no cancel action;
-  the spawn bar only creates subagents.
+- The hub can open a session to reply (`Space`) but has no cancel action for
+  the session itself; the details pane stops individual agents (`X`).
 - The twelve directive states collapse to six IPC statuses; extending the
   status event is a runtime change, not a TUI one.
 - The hub header is fdx's own compact brand rather than Claude's logo

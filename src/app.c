@@ -214,18 +214,57 @@ static TuiSession *hub_selected(App *ap) {
 
 /* refresh the agent.list mirror for the selected session (details pane) */
 static void hub_fetch_agents(App *ap) {
+    char prev_id[16];
+    snprintf(prev_id, sizeof prev_id, "%s", ap->hub_agents_id);
     j_free(ap->hub_agents);
     ap->hub_agents = NULL;
     ap->hub_agents_id[0] = 0;
-    if (!ap->hub_details) return;
+    if (!ap->hub_details) { ap->hub_agent_sel = 0; return; }
     TuiSession *t = hub_selected(ap);
-    if (!t || t->hung) return;
+    if (!t || t->hung) { ap->hub_agent_sel = 0; return; }
     char sock[700];
     pthread_mutex_lock(&ap->smgr_mx);
     session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
     pthread_mutex_unlock(&ap->smgr_mx);
     ap->hub_agents = tui_hub_agents(t, sock);
     snprintf(ap->hub_agents_id, sizeof ap->hub_agents_id, "%s", t->id);
+    if (strcmp(prev_id, t->id) != 0) ap->hub_agent_sel = 0;
+    size_t na = ap->hub_agents ? j_arr_len(ap->hub_agents) : 0;
+    if (ap->hub_agent_sel >= (int)na) ap->hub_agent_sel = na ? (int)na - 1 : 0;
+    if (ap->hub_agent_sel < 0) ap->hub_agent_sel = 0;
+}
+
+/* x in the details pane: stop the selected agent, then refresh the mirror. */
+static void hub_agent_stop(App *ap) {
+    ap->hub_note[0] = 0;
+    ap->hub_note_err = 0;
+    TuiSession *t = hub_selected(ap);
+    if (!t) return;
+    if (!ap->hub_agents || strcmp(ap->hub_agents_id, t->id) != 0) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "agent list unavailable");
+        ap->hub_note_err = 1;
+        ap->dirty = 1;
+        return;
+    }
+    size_t na = j_arr_len(ap->hub_agents);
+    if (ap->hub_agent_sel < 0 || (size_t)ap->hub_agent_sel >= na) return;
+    char name[128];
+    snprintf(name, sizeof name, "%s",
+             j_as_str(j_obj_get(j_arr_get(ap->hub_agents, (size_t)ap->hub_agent_sel), "name"), ""));
+    if (!name[0]) return;
+    char sock[700];
+    pthread_mutex_lock(&ap->smgr_mx);
+    session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    char err[160] = "";
+    if (tui_hub_stop(t, sock, name, err, sizeof err) == 0)
+        snprintf(ap->hub_note, sizeof ap->hub_note, "stopped %s", name);
+    else {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "%s", err[0] ? err : "agent.stop failed");
+        ap->hub_note_err = 1;
+    }
+    hub_fetch_agents(ap);
+    ap->dirty = 1;
 }
 
 /* Enter in the spawn bar: agent.create on the selected session, then
@@ -2022,6 +2061,7 @@ static void dispatch(App *ap, Key *k) {
                         j_free(ap->hub_agents);
                         ap->hub_agents = NULL;
                         ap->hub_agents_id[0] = 0;
+                        ap->hub_agent_sel = 0;
                     }
                     ap->dirty = 1;
                     break;
@@ -2064,6 +2104,15 @@ static void dispatch(App *ap, Key *k) {
                             ap->hub_note[0] = 0;
                             ap->dirty = 1;
                         }
+                    } else if ((k->cp == 'j' || k->cp == 'J') && ap->hub_details) {
+                        size_t na = ap->hub_agents ? j_arr_len(ap->hub_agents) : 0;
+                        if (na && ap->hub_agent_sel < (int)na - 1) ap->hub_agent_sel++;
+                        ap->dirty = 1;
+                    } else if ((k->cp == 'k' || k->cp == 'K') && ap->hub_details) {
+                        if (ap->hub_agent_sel > 0) ap->hub_agent_sel--;
+                        ap->dirty = 1;
+                    } else if ((k->cp == 'x' || k->cp == 'X') && ap->hub_details) {
+                        hub_agent_stop(ap);
                     } else if (k->cp == 'd' || k->cp == 'D') {
                         if (n > 0) {
                             TuiSession *t = ap->sess[ap->hub_sel];
@@ -2083,6 +2132,7 @@ static void dispatch(App *ap, Key *k) {
                         j_free(ap->hub_agents);
                         ap->hub_agents = NULL;
                         ap->hub_agents_id[0] = 0;
+                        ap->hub_agent_sel = 0;
                         ap->dirty = 1;
                     } else {
                         ap->state = ap->cur ? ST_CONVERSATION : ST_EXIT;

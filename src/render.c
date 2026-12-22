@@ -991,20 +991,21 @@ static int hub_agent_status_color(const char *s) {
 }
 
 /* one agent row: name, role, status (agent.list fields) */
-static void draw_hub_agent_row(int y, int W, JVal *a, int compact) {
+static void draw_hub_agent_row(int y, int W, JVal *a, int compact, int sel) {
     const char *name = j_as_str(j_obj_get(a, "name"), "?");
     const char *role = j_as_str(j_obj_get(a, "role"), "?");
     const char *status = j_as_str(j_obj_get(a, "status"), "?");
     int stfg = hub_agent_status_color(status);
     if (compact) {
         char line[256];
-        snprintf(line, sizeof line, " %s %s", name, role);
-        put_text(0, y, line, FG_DEFAULT, 0, W);
+        snprintf(line, sizeof line, "%s%s %s", sel ? "❯ " : " ", name, role);
+        put_text(0, y, line, FG_DEFAULT, sel ? AT_BOLD : 0, W);
         int lw = str_disp_width(line);
         int sw = str_disp_width(status);
         if (lw + sw + 2 <= W) put_text(lw + 1, y, status, stfg, 0, W - lw - 1);
     } else {
-        put_text(2, y, name, FG_DEFAULT, 0, W - 2);
+        if (sel) put_text(0, y, "❯", ux_color(UXC_ACCENT), 0, W);
+        put_text(2, y, name, FG_DEFAULT, sel ? AT_BOLD : 0, W - 2);
         if (W > 24) put_text(18, y, role, ux_color(UXC_ACCENT), 0, W - 18);
         if (W > 34) put_text(28, y, status, stfg, 0, W - 28);
     }
@@ -1064,8 +1065,10 @@ static void draw_hub_details(App *ap, int y0, int rows, int W) {
     if (have) snprintf(line, sizeof line, "  agents · %zu", na);
     else snprintf(line, sizeof line, "  agents · unavailable");
     put_text(0, y, line, FG_DEFAULT, AT_BOLD, W);
-    if (W >= 44 && !ap->hub_spawn_active)
-        put_right(y, compact ? "A spawn" : "A spawn subagent", FG_GRAY, AT_DIM);
+    if (W >= 72 && !ap->hub_spawn_active)
+        put_right(y, "A spawn · J/K select · x stop", FG_GRAY, AT_DIM);
+    else if (W >= 44 && !ap->hub_spawn_active)
+        put_right(y, "A spawn", FG_GRAY, AT_DIM);
     y++;
     if (ap->hub_note[0] && y < ymax) {
         cut = ellipsize(ap->hub_note, W);
@@ -1085,7 +1088,8 @@ static void draw_hub_details(App *ap, int y0, int rows, int W) {
     int badge = na > (size_t)avail;
     if (badge) show = avail > 1 ? (size_t)(avail - 1) : 0;
     for (size_t i = 0; i < show; i++)
-        draw_hub_agent_row(y++, W, j_arr_get(ap->hub_agents, i), compact);
+        draw_hub_agent_row(y++, W, j_arr_get(ap->hub_agents, i), compact,
+                           (int)i == ap->hub_agent_sel);
     if (badge && avail > 1) {
         char b[48];
         snprintf(b, sizeof b, "↓ %zu more", na - show);
