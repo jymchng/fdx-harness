@@ -27,7 +27,9 @@ Evidence: `research/claude-code/interactions/input/`.
 - `Ctrl+U` on a wrapped line removed only the last display row; on a
   single-line input it cleared the line. `Ctrl+Y` restored all of it.
 - History: Up/Down recalls prompts, including prompts from earlier sessions
-  in the same project directory.
+  in the same project directory. While browsing, the rule above the input
+  reads `─── History N/M ───` (N counts from the oldest, M is the total) and
+  updates on every Up/Down.
 - `Esc` arms a clear; a second `Esc` clears the entire buffer. On empty
   input, a fast double Esc opens Rewind.
 - `Ctrl+J` inserts a newline. `Shift+Enter` acted as Enter in tmux without

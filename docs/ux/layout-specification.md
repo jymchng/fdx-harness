@@ -59,7 +59,7 @@ rows, input 2 rows (border + content), footer 2 rows. `[FDX]`
 
 - User messages: `> ` bold prefix (timestamp dim-prefixed in transcript
   view), wrapped continuation with 2-space indent; paste chips render
-  cyan `[Pasted text #N +K lines]` inline, expandable.
+  cyan `[Pasted text #N]` / `[Pasted text #N +K lines]` inline, expandable.
 - Agent messages: `⏺ ` accent bold prefix + wrapped text (continuation
   indent 2 spaces); one message per paragraph bucket; markdown-lite
   (code spans, bold) styled.

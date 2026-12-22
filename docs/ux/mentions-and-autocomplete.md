@@ -15,7 +15,7 @@ Sources: official docs `[DOCS]`; fdx code `src/app.c` (`app_popup_*`),
 | `#` (start) | memory note | — | Adapted (session notes store) |
 | `:` | emoji shortcode | emoji table | Pending (P3) |
 | Ctrl+V | clipboard image chip | clipboard | Adapted (chip + provider notice) |
-| bracketed paste | `[Pasted text #N +K lines]` chip | clipboard stream | Exact (thresholds 800/3) |
+| bracketed paste | `[Pasted text #N]` / `[Pasted text #N +K lines]` chip (K = lines after the first) | clipboard stream | Exact (thresholds 800/3) |
 
 ## Mention → context resolution (must not be decorative) `[FDX]`
 
@@ -69,8 +69,9 @@ read) — the UI never fakes success.
 ## Paste chip behavior `[DOCS]`+`[FDX]`
 
 - Thresholds: >800 chars or >3 lines collapse to
-  `[Pasted text #N +K lines]` (exact reference format; aligned this
-  session — writer, conversation renderer and submit parser all use the
+  `[Pasted text #N]` (one line) or `[Pasted text #N +K lines]` (K = lines
+  after the first; reference format verified against 2.1.336; writer,
+  conversation renderer and submit parser all use the
   same string so history recall resends correctly).
 - Editing: deleting across a chip removes it whole; Ctrl+Y restores.
 - Expansion: toggling the last attachment expands a boxed preview in the

@@ -171,13 +171,20 @@ void ed_history_prev(Editor *e) {
     } else if (e->hist_idx > 0) {
         e->hist_idx--;
     }
-    ed_set_text(e, e->hist[e->hist_idx]);
+    /* ed_set_text leaves history browsing; keep the position across it so
+     * repeated Up walks the history instead of recalling the newest entry. */
+    int idx = e->hist_idx;
+    ed_set_text(e, e->hist[idx]);
+    e->browsing = 1;
+    e->hist_idx = idx;
 }
 void ed_history_next(Editor *e) {
     if (!e->browsing) return;
     if (e->hist_idx < (int)e->nh - 1) {
-        e->hist_idx++;
-        ed_set_text(e, e->hist[e->hist_idx]);
+        int idx = ++e->hist_idx;
+        ed_set_text(e, e->hist[idx]);
+        e->browsing = 1;
+        e->hist_idx = idx;
     } else {
         e->browsing = 0; e->hist_idx = -1;
         sb_clear(&e->buf);
@@ -185,6 +192,11 @@ void ed_history_next(Editor *e) {
         e->cur = e->buf.len;
         kill_break();
     }
+}
+int ed_history_label(const Editor *e, char *buf, size_t n) {
+    if (!e || !e->browsing || e->hist_idx < 0 || e->nh == 0) return 0;
+    snprintf(buf, n, "History %d/%zu", e->hist_idx + 1, e->nh);
+    return 1;
 }
 int ed_count_lines(Editor *e, int width) {
     int w = width - 2; /* "> " prefix */

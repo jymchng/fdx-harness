@@ -19,6 +19,6 @@
   Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
 · Press Ctrl+C again to exit.
 ────────────────────────────────────────────────────────────────────────────────
-> [Pasted text #0 +47 lines]
+> [Pasted text #1 +46 lines]
 ────────────────────────────────────────────────────────────────────────────────
   ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
