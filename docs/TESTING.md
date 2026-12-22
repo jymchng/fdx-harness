@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 31 suites
+make test          # all 32 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (31 entries).
+The suite list is the `TESTS` variable in the `Makefile` (32 entries).
 
 `make docs-check` verifies that the suite and visual-screen counts quoted in
 the docs match the `Makefile` and `tests/visual_capture.py`.
@@ -27,6 +27,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_framing | length-prefixed frames |
 | test_ipc | UDS server/client |
 | test_sessions | session lifecycle |
+| test_sweep | background session probes: a mute session never blocks the caller, back-off, recovery, full backlog, cancel on exit |
 | test_spawn | robust session spawning: bad paths, concurrent distinct sockets, IPC, survival after creator exits, startup timeout, CLI aliases |
 | test_recovery / test_recovery2 | crash recovery, disconnect-during-mission |
 | test_security | permission enforcement, path boundaries |

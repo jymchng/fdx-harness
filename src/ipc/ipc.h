@@ -11,6 +11,7 @@
 #ifndef FDX_IPC_H
 #define FDX_IPC_H
 
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/types.h>
@@ -105,6 +106,13 @@ int   ipc_client_is_connected(FdxIpcClient *c);
 /* perform system.hello handshake; 0 ok. role: "controller" or "observer" */
 int   ipc_client_hello(FdxIpcClient *c, const char *client_name, const char *role,
                        JVal **hello_payload_out, char *err, size_t errn);
+/* same with an explicit timeout. 0 ok, -1 no (usable) answer, -2 refused */
+int   ipc_client_hello_timeout(FdxIpcClient *c, const char *client_name,
+                               const char *role, int timeout_ms,
+                               JVal **hello_payload_out, char *err, size_t errn);
+/* requests give up within ~100 ms once *cancel is non-zero (another thread may
+ * set it); the flag must outlive the client. NULL = never */
+void  ipc_client_set_cancel(FdxIpcClient *c, const atomic_int *cancel);
 /* send request and wait for the matching response (events are buffered).
  * payload is consumed. 0 ok: *success set, *resp_out = response payload
  * (owned; NULL when success==0 carries error payload). */

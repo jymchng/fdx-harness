@@ -353,8 +353,8 @@ int smgr_create(SessionManager *m, const char *project, const char *task,
     return spawn_session(m, id, project, task, id_out);
 }
 
-int smgr_discover(SessionManager *m) {
-    discovery_cleanup_stale(&m->rt);          /* Rule 7-safe cleanup first */
+static int discover(SessionManager *m, int ask) {
+    if (ask) discovery_cleanup_stale(&m->rt); /* Rule 7-safe cleanup first */
     FdxDiscoveryEntry *ents = NULL;
     size_t n = 0;
     discovery_scan(&m->rt, &ents, &n);
@@ -373,10 +373,11 @@ int smgr_discover(SessionManager *m) {
             }
             rec.responds = 1;
             char st[64];
-            if (query_status(ents[i].socket_path, st, sizeof st, NULL) == 0)
+            if (ask && query_status(ents[i].socket_path, st, sizeof st, NULL) == 0)
                 snprintf(rec.state, sizeof rec.state, "%.23s", st);
             else
-                snprintf(rec.state, sizeof rec.state, "%s", "READY");
+                snprintf(rec.state, sizeof rec.state, "%.23s",
+                         !ask && ents[i].has_meta ? ents[i].meta.status : "READY");
             rec.last_ping_ok = time(NULL);
             mgr_push(m, &rec);
             log_msg(LOG_INFO, "discovered session %s (%s)", rec.id, rec.project);
@@ -401,6 +402,19 @@ int smgr_discover(SessionManager *m) {
         registry_write(&m->rt, ids, k);
     }
     return found;
+}
+
+int smgr_discover(SessionManager *m) { return discover(m, 1); }
+int smgr_adopt(SessionManager *m) { return discover(m, 0); }
+
+void smgr_reap(SessionManager *m) {
+    for (size_t i = 0; i < m->n; i++) {
+        ManagedSession *rec = &m->v[i];
+        if (rec->pid > 0 && waitpid(rec->pid, NULL, WNOHANG) == rec->pid) {
+            rec->pid = 0;
+            rec->responds = 0;
+        }
+    }
 }
 
 int smgr_stop(SessionManager *m, const char *id, int timeout_ms) {
@@ -486,13 +500,9 @@ int smgr_restart(SessionManager *m, const char *id, char *id_out) {
 
 int smgr_ping_all(SessionManager *m) {
     int alive = 0;
+    smgr_reap(m);          /* children that exited since the last sweep */
     for (size_t i = 0; i < m->n; i++) {
         ManagedSession *rec = &m->v[i];
-        /* reap a child that exited since the last sweep (no zombies) */
-        if (rec->pid > 0 && waitpid(rec->pid, NULL, WNOHANG) == rec->pid) {
-            rec->pid = 0;
-            rec->responds = 0;
-        }
         char sp[700];
         session_socket_path(&m->rt, rec->id, sp, sizeof sp);
         if (!fs_exists(sp)) { rec->responds = 0; continue; }
