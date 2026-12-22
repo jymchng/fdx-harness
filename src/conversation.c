@@ -792,8 +792,10 @@ static void md_code_line(Md *md, const char *s) {
     }
 }
 
-static void md_render(SegLines *out, int width, const char *text) {
-    Md md = { out, width, 1 };
+static void md_render(SegLines *out, int width, const char *text, int cont) {
+    /* A continued reply block keeps the 2-column indent instead of a new
+     * ● bullet: the reference marks the start of a reply once (CC 29/32). */
+    Md md = { out, width, cont ? 0 : 1 };
     size_t n = 0;
     char **lines = md_split(text ? text : "", &n);
     size_t i = 0;
@@ -841,7 +843,7 @@ static void md_render(SegLines *out, int width, const char *text) {
 }
 
 static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
-                            int expand_all) {
+                            int expand_all, int cont, int sep) {
     seglines_free(&m->cache);
     memset(&m->cache, 0, sizeof m->cache);
     char tsbuf[16] = "";
@@ -884,12 +886,20 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
             break;
         }
         case MSG_AGENT: {
-            md_render(&m->cache, width, m->text);
-            if (m->cache.n == 0) {
+            /* render into a scratch list so a leading separator blank can be
+             * prepended without md_blank() adding a second one */
+            SegLines tmp; memset(&tmp, 0, sizeof tmp);
+            md_render(&tmp, width, m->text, cont);
+            if (tmp.n == 0) {
                 SegLine l; memset(&l, 0, sizeof l);
-                seg_add(&l, "● ", ux_color(UXC_ACCENT), AT_BOLD);
-                push_line(&m->cache, l);
+                seg_add(&l, cont ? "  " : "● ",
+                        cont ? FG_DEFAULT : ux_color(UXC_ACCENT),
+                        cont ? 0 : AT_BOLD);
+                push_line(&tmp, l);
             }
+            if (sep) { SegLine l; memset(&l, 0, sizeof l); push_line(&m->cache, l); }
+            for (size_t i = 0; i < tmp.n; i++) push_line(&m->cache, tmp.lines[i]);
+            free(tmp.lines);
             break;
         }
         case MSG_ACTIVITY: {
@@ -901,7 +911,7 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
             const char *summ = m->act.summary && *m->act.summary ? m->act.summary : "Working";
             if (m->act.status == ACT_RUNNING) {
                 seg_add(&l, "⏺ ", ux_color(UXC_ACCENT), AT_BOLD);
-                seg_add(&l, summ, ux_color(UXC_ACCENT), 0);
+                seg_add(&l, summ, ux_color(UXC_ACCENT), AT_BOLD);
                 if (spin) {
                     seg_add(&l, " ", ux_color(UXC_ACCENT), 0);
                     seg_add(&l, spin, ux_color(UXC_ACCENT), AT_BOLD);
@@ -917,7 +927,7 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
             }
             /* pending / done / fail */
             seg_add(&l, "⏺ ", m->act.status == ACT_FAIL ? ux_color(UXC_ERROR) : ux_color(UXC_ACCENT), AT_BOLD);
-            seg_add(&l, summ, bodyfg, 0);
+            seg_add(&l, summ, bodyfg, AT_BOLD);
             if (m->act.status == ACT_DONE && m->act.elapsed >= 0) {
                 char eb[24];
                 if (m->act.elapsed > 0) snprintf(eb, sizeof eb, "  ✓ %ds", m->act.elapsed);
@@ -989,6 +999,8 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
         }
     }
     m->cache_w = width;
+    m->cache_cont = cont;
+    m->cache_sep = sep;
     m->dirty = 0;
 }
 
@@ -998,8 +1010,18 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
     int rebuilt = 0;
     for (size_t i = 0; i < c->n; i++) {
         Msg *m = c->msgs[i];
-        if (m->dirty || m->cache_w != width || m->act_expand != expand_all) {
-            msg_build_cache(m, width, spin, expand_all, expand_all);
+        Msg *pv = i ? c->msgs[i - 1] : NULL;
+        /* A reply is one visual block: later agent text (directly after
+         * another block of the reply, or after its tool results) is indented
+         * as a continuation, and a blank line separates the prompt from the
+         * reply. Both depend on the neighbour, so they are part of the cache
+         * key. */
+        int cont = pv && m->type == MSG_AGENT &&
+                   (pv->type == MSG_AGENT || pv->type == MSG_ACTIVITY);
+        int sep = pv && m->type == MSG_AGENT && pv->type == MSG_USER;
+        if (m->dirty || m->cache_w != width || m->act_expand != expand_all ||
+            m->cache_cont != cont || m->cache_sep != sep) {
+            msg_build_cache(m, width, spin, expand_all, expand_all, cont, sep);
             rebuilt = 1;
         }
         total += m->cache.n;

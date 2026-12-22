@@ -1,24 +1,24 @@
-  - run make — execute a command (with approval)
-  - git status / git diff / git log
-● Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
-[HH:MM] > hi
-● Hi — I'm an fdx agent working in this project.
-● On the simulated backend you can ask me to:
-● - list the files — inspect the project structure
+  On the simulated backend you can ask me to:
+  - list the files — inspect the project structure
   - read @path/file.c — read and outline a file
   - search term — find text across the project
   - create notes.txt — create a file (with approval)
   - add a comment to @src/main.c — edit a file (with approval)
   - run make — execute a command (with approval)
   - git status / git diff / git log
-● Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
+  Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
 [HH:MM] > list the files
+
 ● I'll inspect the project structure.
 
   Here is what the project contains:
 ⏺ Listed .  ✓
-                                                 ↑ 12 lines above · End = latest
+  ⎿ Listing project structure
+  2 top-level entries. Ask me to read a specific file (e.g. @README.md) for
+  details.
+[HH:MM] > read @missing.txt
+                                                 ↑ 19 lines above · End = latest
 ────────────────────────────────────────────────────────────────────────────────
->
+> Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────
   ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
