@@ -2287,7 +2287,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 const char *paste = term_paste(&len);
                 if (paste && len) {
                     sb_addn(&ap->search_query, paste, len);
-                    search_step(ap);
+                    search_refresh(ap);   /* query changed: restart from the newest entry */
                 }
                 return;
             }
