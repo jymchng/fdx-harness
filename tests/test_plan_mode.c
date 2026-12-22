@@ -226,6 +226,19 @@ static void run_plan_case(const char *name, int allow, int choice,
     else {
         CHECK(conv_count(lead, "Plan rejected") >= 1);
         if (comment) CHECK(conv_count(lead, comment) >= 1);
+        /* the plan stays visible as a bordered block, and the mode above
+         * stayed plan: the next message is the planning feedback */
+        SegLine **lines = NULL;
+        size_t nl = conv_build_lines(&lead->conv, 80, NULL, 0, &lines);
+        int box = 0, plan = 0;
+        for (size_t i = 0; i < nl; i++)
+            for (size_t j = 0; j < lines[i]->n; j++) {
+                const char *txt = lines[i]->segs[j].text;
+                if (txt && (strstr(txt, "╭") || strstr(txt, "╰"))) box = 1;
+                if (txt && strstr(txt, "plan write a demo file")) plan = 1;
+            }
+        CHECK(box);
+        CHECK(plan);
     }
 
     engine_free(&e);

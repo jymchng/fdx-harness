@@ -632,7 +632,8 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
         *fail = 0;   /* the tool ran; the plan was declined */
         record_tool_call(c, "ExitPlanMode", plan, TI_OK, *out);
         eng_lock(a);
-        Msg *m = conv_add_activity(&a->conv, "Plan kept for revision", NULL, ACT_DONE);
+        Msg *m = conv_add_activity(&a->conv, "Rejected the plan", plan, ACT_DONE);
+        conv_set_activity_kind(m, ACT_DETAIL_PLAN);
         eng_unlock(a);
         storage_note_activity(a, m);
     }

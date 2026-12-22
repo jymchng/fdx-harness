@@ -128,6 +128,13 @@ feedback as the next message; fdx keeps that feedback path and adds the edit.
 It also shows the plan in the dialog (scrollable) and offers the extra
 accept-edits choice, but defaults to the same conservative manual approval.
 
+A rejection leaves the plan visible in the transcript as a bordered block under
+`Rejected the plan` (golden-tested in `test_plan_mode`), so the next message can
+refer to it. The mode stays `plan`, which makes that next message planning
+feedback: the model revises instead of acting. This mirrors the reference
+capture (`cc-plan-02-rejected`, `research/fdx/parity-plan/`), which boxes the
+plan and stays in plan mode after `No`.
+
 Subagents inherit the mode, so a delegated worker cannot write either.
 | auto | everything non-destructive | fdx has no classifier; same guard as bypass |
 | don't ask | nothing — auto-declines whatever would prompt | allow rules still run |
