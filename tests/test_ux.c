@@ -302,6 +302,26 @@ static void test_permissions_and_modes(void) {
     ux_selection_start(&sel, 0);
     ux_selection_head(&sel, 3);
     CHECK(ux_selection_find(&sel, none, &fa, &fb) == 0);
+
+    /* bounded regex search: next/previous, wrap, count, invalid pattern */
+    const char *rxtext = "a1 bb 22 ccc 333";
+    size_t ra = 0, rb = 0;
+    char rerr[128];
+    CHECK(ux_regex_find(rxtext, "[0-9]+", 0, 1, &ra, &rb, rerr, sizeof rerr) == 1);
+    CHECK(ra == 1 && rb == 2);
+    CHECK(ux_regex_find(rxtext, "[0-9]+", 3, 1, &ra, &rb, rerr, sizeof rerr) == 1);
+    CHECK(ra == 6 && rb == 8);
+    CHECK(ux_regex_find(rxtext, "[0-9]+", 99, 1, &ra, &rb, rerr, sizeof rerr) == 1);
+    CHECK(ra == 1);                             /* wraps */
+    CHECK(ux_regex_find(rxtext, "[0-9]+", 9, -1, &ra, &rb, rerr, sizeof rerr) == 1);
+    CHECK(rb == 8);                             /* previous match */
+    CHECK(ux_regex_find(rxtext, "zzz", 0, 1, &ra, &rb, rerr, sizeof rerr) == 0);
+    CHECK(ux_regex_find(rxtext, "(", 0, 1, &ra, &rb, rerr, sizeof rerr) == -1);
+    CHECK(rerr[0] != 0);
+    CHECK(ux_regex_count(rxtext, "[0-9]", 100) == 6);
+    CHECK(ux_regex_count(rxtext, "[0-9]", 2) == 2);
+    ux_selection_all(&sel, rxtext);
+    CHECK(ux_selection_active(&sel) && sel.anchor == 0 && sel.head == strlen(rxtext));
     CHECK(ux_is_double_click(1000, 2, 2, 1300));
     CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */

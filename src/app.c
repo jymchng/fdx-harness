@@ -2893,6 +2893,32 @@ static void dispatch(App *ap, Key *k) {
 
     if (ux_selection_active(&ap->sel)) {
         char ch = k->code == K_CHAR ? (char)k->cp : 0;
+        if (ap->sel_pattern_active) {    /* regex prompt owns the keys */
+            if (k->code == K_ESC) {
+                ap->sel_pattern_active = 0;
+            } else if (k->code == K_ENTER) {
+                snprintf(ap->sel_regex, sizeof ap->sel_regex, "%s",
+                         ap->sel_pattern.s ? ap->sel_pattern.s : "");
+                ap->sel_match_count = ux_regex_count(ap->sel_text.s, ap->sel_regex, 200);
+                size_t ma = 0, mb = 0;
+                char rerr[128] = "";
+                int r = ux_regex_find(ap->sel_text.s, ap->sel_regex, ap->sel.head, 1,
+                                      &ma, &mb, rerr, sizeof rerr);
+                if (r == 1) { ux_selection_start(&ap->sel, ma); ux_selection_head(&ap->sel, mb); }
+                else if (r < 0) toast(ap, UX_TOAST_ERROR, rerr);
+                else toast(ap, UX_TOAST_ERROR, "no match");
+                ap->sel_pattern_active = 0;
+            } else if (k->code == K_BSP) {
+                if (ap->sel_pattern.len) {
+                    ap->sel_pattern.len--;
+                    ap->sel_pattern.s[ap->sel_pattern.len] = 0;
+                }
+            } else if (k->code == K_CHAR) {
+                sb_add_cp(&ap->sel_pattern, k->cp);
+            }
+            ap->dirty = 1;
+            return;
+        }
         if (k->code == K_ESC) {
             ux_selection_cancel(&ap->sel);
         } else if (ch == 'y' || ch == 'Y') {
@@ -2909,7 +2935,28 @@ static void dispatch(App *ap, Key *k) {
             ux_selection_move(&ap->sel, ap->sel_text.s, 1, UX_SEL_WORD);
         } else if (ch == 'b') {
             ux_selection_move(&ap->sel, ap->sel_text.s, -1, UX_SEL_WORD);
-        } else if (ch == 'a' || ch == 'A') {
+        } else if (ch == 'r' || ch == 'R') {
+            ap->sel_pattern_active = 1;
+            sb_clear(&ap->sel_pattern);
+            char *sel = ux_selection_text(&ap->sel, ap->sel_text.s);
+            if (sel) { sb_add(&ap->sel_pattern, sel); free(sel); }
+        } else if (ch == 'n' || ch == 'N') {
+            if (!ap->sel_regex[0]) {
+                toast(ap, UX_TOAST_ERROR, "no regex yet: press r to enter one");
+            } else {
+                size_t ma = 0, mb = 0;
+                char rerr[128] = "";
+                int dir = ch == 'n' ? 1 : -1;
+                size_t from = dir > 0 ? ap->sel.head : ap->sel.anchor;
+                int r = ux_regex_find(ap->sel_text.s, ap->sel_regex, from, dir,
+                                      &ma, &mb, rerr, sizeof rerr);
+                if (r == 1) { ux_selection_start(&ap->sel, ma); ux_selection_head(&ap->sel, mb); }
+                else if (r < 0) toast(ap, UX_TOAST_ERROR, rerr);
+                else toast(ap, UX_TOAST_ERROR, "no match");
+            }
+        } else if (ch == 'A') {
+            ux_selection_all(&ap->sel, ap->sel_text.s);
+        } else if (ch == 'a') {
             char *text = ux_selection_text(&ap->sel, ap->sel_text.s);
             if (text) {
                 ed_insert(active_editor(ap), text, strlen(text));

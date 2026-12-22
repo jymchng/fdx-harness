@@ -907,10 +907,18 @@ static void draw_footer(App *ap, int y0) {
     if (ux_selection_active(&ap->sel)) {
         size_t a = 0, b = 0;
         ux_selection_range(&ap->sel, &a, &b);
-        char vline[256];
-        snprintf(vline, sizeof vline,
-                 "  VISUAL %zu chars │ y copy │ a append │ s search │ h/j/k/l move │ w/b word │ esc cancel",
-                 b > a ? b - a : 0);
+        char vline[384];
+        if (ap->sel_pattern_active)
+            snprintf(vline, sizeof vline, "  REGEX: %s█ · enter search · esc cancel",
+                     ap->sel_pattern.s ? ap->sel_pattern.s : "");
+        else if (ap->sel_regex[0])
+            snprintf(vline, sizeof vline,
+                     "  VISUAL %zu chars │ %zu matches │ n/N match │ y copy │ a append │ esc cancel",
+                     b > a ? b - a : 0, ap->sel_match_count);
+        else
+            snprintf(vline, sizeof vline,
+                     "  VISUAL %zu chars │ y copy │ a append │ r regex │ A all │ esc cancel",
+                     b > a ? b - a : 0);
         char *vcut = ellipsize(vline, W);
         put_text(0, y0, vcut, ux_color(UXC_ACCENT), AT_BOLD, W);
         free(vcut);

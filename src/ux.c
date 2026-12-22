@@ -9,6 +9,7 @@
 
 #include <stdlib.h>
 #include <ctype.h>
+#include <regex.h>
 #include <string.h>
 #include <stdio.h>
 #include <strings.h>
@@ -628,6 +629,73 @@ int ux_selection_find(const UxSelection *s, const char *text,
         }
     }
     return 0;
+}
+
+/* All matches, bounded; (size_t)-1 for a bad pattern. */
+static size_t regex_matches(const char *text, const char *pattern,
+                            size_t *starts, size_t *ends, size_t max,
+                            char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    if (!text || !pattern) return (size_t)-1;
+    if (strlen(pattern) > UX_REGEX_MAX_PATTERN) {
+        if (err && errn) snprintf(err, errn, "pattern is too long (max %d)", UX_REGEX_MAX_PATTERN);
+        return (size_t)-1;
+    }
+    regex_t re;
+    int rc = regcomp(&re, pattern, REG_EXTENDED);
+    if (rc != 0) {
+        if (err && errn) regerror(rc, &re, err, errn);
+        regfree(&re);
+        return (size_t)-1;
+    }
+    size_t len = strlen(text), n = 0, off = 0;
+    while (off <= len && n < max) {
+        regmatch_t m;
+        if (regexec(&re, text + off, 1, &m, 0) != 0 || m.rm_so < 0) break;
+        starts[n] = off + (size_t)m.rm_so;
+        ends[n] = off + (size_t)m.rm_eo;
+        n++;
+        off += (size_t)m.rm_eo;
+        if (m.rm_eo == m.rm_so) off++;   /* zero-length match: make progress */
+    }
+    regfree(&re);
+    return n;
+}
+
+int ux_regex_find(const char *text, const char *pattern, size_t from, int dir,
+                  size_t *start, size_t *end, char *err, size_t errn) {
+    size_t starts[UX_REGEX_MAX_MATCHES], ends[UX_REGEX_MAX_MATCHES];
+    size_t n = regex_matches(text, pattern, starts, ends, UX_REGEX_MAX_MATCHES, err, errn);
+    if (n == (size_t)-1) return -1;
+    if (n == 0) return 0;
+    size_t pick = (size_t)-1;
+    if (dir >= 0) {
+        for (size_t i = 0; i < n; i++)
+            if (starts[i] >= from) { pick = i; break; }
+        if (pick == (size_t)-1) pick = 0;               /* wrap */
+    } else {
+        for (size_t i = n; i > 0; i--)
+            if (ends[i - 1] <= from) { pick = i - 1; break; }
+        if (pick == (size_t)-1) pick = n - 1;           /* wrap */
+    }
+    if (start) *start = starts[pick];
+    if (end) *end = ends[pick];
+    return 1;
+}
+
+size_t ux_regex_count(const char *text, const char *pattern, size_t max) {
+    size_t starts[UX_REGEX_MAX_MATCHES], ends[UX_REGEX_MAX_MATCHES];
+    if (max > UX_REGEX_MAX_MATCHES) max = UX_REGEX_MAX_MATCHES;
+    if (max == 0) return 0;
+    size_t n = regex_matches(text, pattern, starts, ends, max, NULL, 0);
+    return n == (size_t)-1 ? 0 : n;
+}
+
+void ux_selection_all(UxSelection *s, const char *text) {
+    if (!s) return;
+    s->active = 1;
+    s->anchor = 0;
+    s->head = text ? strlen(text) : 0;
 }
 
 size_t ux_line_offset(const char *text, int line) {

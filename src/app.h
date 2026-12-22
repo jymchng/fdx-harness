@@ -142,6 +142,10 @@ typedef struct {
     Sb pane_copy;              /* text of the current pane for Alt+C */
     UxSelection sel;           /* visual selection over sel_text */
     Sb sel_text;               /* snapshot the selection works on */
+    Sb sel_pattern;            /* regex prompt while selecting */
+    int sel_pattern_active;
+    char sel_regex[UX_REGEX_MAX_PATTERN + 1];
+    size_t sel_match_count;
     char pane_copy_kind[24];
     int appr_plan_off;         /* plan dialog scroll offset (lines) */
     int diff_sel, diff_open, diff_off;

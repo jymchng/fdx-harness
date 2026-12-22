@@ -78,6 +78,9 @@ The footer switches to `VISUAL · N chars` with the keys:
 | `y` | copy the selection into the yank ring (kind `selection`) |
 | `a` | append the selection to the active prompt |
 | `s` | search the buffer for the next occurrence of the selection |
+| `r` | enter a bounded POSIX regex (prefilled with the selection); Enter searches |
+| `n` / `N` | next / previous regex match |
+| `A` | select the whole buffer |
 | Esc | cancel |
 | any other key | leaves visual mode |
 
@@ -91,7 +94,11 @@ Mouse and keyboard share one selection:
 - **Double click** selects the word under the pointer; **triple click** selects
   the whole line (500 ms window on the same row).
 - Keyboard extension (`h/j/k/l`, arrows, `w/b`) and the yank-ring copy are
-  unchanged. The footer action bar lists the keys while a selection is active.
+  unchanged. The footer action bar lists the keys while a selection is active,
+  and the regex match count once a pattern has run. Regexes are bounded
+  (128-byte pattern, 256 matches, the already-capped buffer) and compiled with
+  POSIX extended syntax; an invalid pattern is reported instead of matching
+  nothing silently.
 
 Copying follows the usual policy (OSC52 when enabled and supported, always
 the internal yank register) and the selection is not highlighted on screen -

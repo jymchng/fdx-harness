@@ -210,7 +210,20 @@ char *ux_selection_text(const UxSelection *s, const char *text);
 /* Search text for the next occurrence of the selected string, after the
  * current head and wrapping around. 1 = found (*start and *end set). */
 int ux_selection_find(const UxSelection *s, const char *text,
+                      size_t *start, size_t *end);int ux_selection_find(const UxSelection *s, const char *text,
                       size_t *start, size_t *end);
+/* ---- bounded regex search over the selection buffer ---- */
+#define UX_REGEX_MAX_PATTERN 128
+#define UX_REGEX_MAX_MATCHES 256
+/* Finds a match of pattern in text from `from`, forward (dir >= 0, wrapping)
+ * or backward (dir < 0). 1 = found, 0 = none, -1 = invalid/oversized pattern
+ * (err filled). Matches and the pattern size are bounded. */
+int ux_regex_find(const char *text, const char *pattern, size_t from, int dir,
+                  size_t *start, size_t *end, char *err, size_t errn);
+/* Count matches, bounded by max (and UX_REGEX_MAX_MATCHES); 0 on bad input. */
+size_t ux_regex_count(const char *text, const char *pattern, size_t max);
+/* Select the whole buffer. */
+void ux_selection_all(UxSelection *s, const char *text);
 /* Byte offset of line `line` (0-based) in text, for click-to-extend. */
 size_t ux_line_offset(const char *text, int line);
 /* Multi-click streak: 1 = single, 2 = double, 3+ = triple (500 ms, same row). */
