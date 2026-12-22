@@ -774,6 +774,34 @@ static void persist_approval_rule(App *ap, TuiSession *t) {
 
 static void cmd_permissions(App *ap, const char *arg) {
     if (arg && *arg) {
+        /* /permissions mode [name]: show or switch the permission mode */
+        if (!strncmp(arg, "mode", 4) && (!arg[4] || arg[4] == ' ' || arg[4] == '\t')) {
+            const char *p = arg + 4;
+            while (*p == ' ' || *p == '\t') p++;
+            char name[32] = "";
+            size_t n = 0;
+            while (*p && *p != ' ' && *p != '\t' && n + 1 < sizeof name) name[n++] = *p++;
+            name[n] = 0;
+            if (!name[0]) {
+                sys_msg(ap, xstrdupf("Permission mode: %s (Shift+Tab cycles the common modes).\n"
+                                     "Set: /permissions mode manual|acceptEdits|plan|auto|dontAsk|bypassPermissions",
+                                     ux_mode_label(ap->mode)));
+                return;
+            }
+            int m = ux_mode_from_name(name);
+            if (m < 0) {
+                sys_msg_error(ap, xstrdupf("Unknown permission mode '%s' (manual, acceptEdits, plan, auto, dontAsk, bypassPermissions).", name));
+                return;
+            }
+            if ((UxMode)m == UX_MODE_BYPASS && ap->cfg.perm_disable_bypass) {
+                sys_msg_error(ap, "Bypass permissions is disabled by settings (permissions.disableBypassPermissionsMode).");
+                return;
+            }
+            ap->mode = (UxMode)m;
+            ap->dirty = 1;
+            sys_msg(ap, xstrdupf("Permission mode set to %s.", ux_mode_label(ap->mode)));
+            return;
+        }
         /* /permissions allow|deny|ask [user|project|local] <rule> */
         char list[16] = "", tok[FDX_PERM_RULE_MAX] = "";
         const char *p = arg;
@@ -2206,28 +2234,31 @@ int app_run(App *ap) {
             ap->dirty = 1;
         }
 
-        /* permission-mode auto responses (CC accept-edits / bypass parity;
-         * destructive operations always prompt — fdx security boundary) */
+        /* permission-mode auto responses (CC parity; destructive operations
+         * always prompt in every mode except an explicit dontAsk decline --
+         * fdx security boundary) */
         TuiSession *pending = app_pending_approval_session(ap);
         if (pending && !ap->shell_busy) {
-            int auto_yes = 0;
-            if (ap->mode == UX_MODE_BYPASS && !pending->appr_destructive) auto_yes = 1;
-            if (ap->mode == UX_MODE_ACCEPT_EDITS && !pending->appr_destructive &&
-                (strcasestr(pending->appr_title, "file") ||
-                 strcasestr(pending->appr_title, "edit") ||
-                 strcasestr(pending->appr_title, "write")))
-                auto_yes = 1;
-            /* a deny rule wins over any auto-accept mode; ask always prompts */
-            if (auto_yes) {
-                PermDecision pd = perm_evaluate(&ap->cfg,
-                                                approval_tool_name(pending->appr_title),
-                                                pending->appr_target);
-                if (pd == PERM_DENY || pd == PERM_ASK) auto_yes = 0;
-            }
-            if (auto_yes) {
+            const char *tool = approval_tool_name(pending->appr_title);
+            int is_edit = !strcmp(tool, "edit") || !strcmp(tool, "create") ||
+                          !strcmp(tool, "delete") ||
+                          (!strcmp(tool, "run") && perm_is_fs_edit_command(pending->appr_target));
+            PermDecision pd = perm_evaluate(&ap->cfg, tool, pending->appr_target);
+            int decision;
+            if (pd == PERM_DENY) decision = UX_DECIDE_DECLINE;
+            else if (pd == PERM_ASK) decision = UX_DECIDE_ASK;   /* ask always prompts */
+            else if (pd == PERM_ALLOW) decision = UX_DECIDE_APPROVE;
+            else decision = ux_mode_decide(ap->mode, is_edit, pending->appr_destructive);
+            if (decision == UX_DECIDE_APPROVE) {
                 tui_approve(pending, 0);
                 if (ap->cur == pending)
                     sys_msg(ap, xstrdupf("Auto-approved by %s mode.", ux_mode_label(ap->mode)));
+            } else if (decision == UX_DECIDE_DECLINE) {
+                tui_reject_ex(pending, ap->mode == UX_MODE_DONT_ASK
+                                        ? "declined by don't ask mode"
+                                        : "declined by a deny rule");
+                if (ap->cur == pending)
+                    sys_msg(ap, xstrdupf("Auto-declined by %s mode.", ux_mode_label(ap->mode)));
             }
         }
 

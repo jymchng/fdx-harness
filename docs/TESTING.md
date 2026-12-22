@@ -17,6 +17,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_text | UTF-8 width/decode, segments, wrap |
 | test_diff | diff parsing/rendering |
 | test_config | TOML config loading, defaults, Claude-style JSON settings + precedence |
+| test_permissions | rule syntax, tool aliases, wildcards, deny→ask→allow precedence, destructive/network classification, settings persistence |
 | test_conversation | message model, caches, render invariants |
 | test_ux | Phase 4 UX layer: commands, ghost completion, permission model, modes, spinner, paste chips, kill ring, word rules, tool-block rendering, grouping |
 | test_input | input modes: `!` shell mode state + rule label, leaving via Escape/Backspace, submission routing (`/`, `!`, `#`, plain and mid-line `!`) |
@@ -36,6 +37,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_tools_exec | command tool: 4 MB throughput, 256 KB cap + truncation line, background children, timeout/cancel, exit codes, fd leaks; search outside the cwd |
 | test_hooks | settings.json lifecycle hooks: matchers, JSON stdin, exit codes, timeouts, trust |
 | test_taskboard / test_workspace / test_toolreg / test_approvals / test_orchestrator / test_subagents / test_engine_ipc | execution engine (subagents: spawn/wait, delegation depth, capability inheritance) |
+| test_permissions_engine | allow/ask/deny rules applied to real tool calls through the engine |
 | test_provider_retry | provider HTTP retry policy: 429/5xx retry-then-success, exhaustion, fail-fast 401, cancel during backoff (against the mock Messages API) |
 | test_auth | credential store: roundtrip, 0600/0700 permissions, atomic rewrites, provider validation, masking, remove, env > file precedence, malformed/expired JSON, OAuth exchange stub + token paste, and no secret in any captured CLI output |
 | test_agent_loop | the agent loop for external models in both dialects against the strict mock: tool schemas, system prompt, project memory and its containment, paired tool history (parallel, failed, denied, cancelled calls), stable cache prefix, step limit |

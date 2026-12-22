@@ -18,16 +18,22 @@ pill differs; it is a mode-set difference, not a formatting difference.
 
 In the agents view the pill is shortened to `⏵⏵ auto mode`.
 
-## fdx cycle (OBSERVED)
+## fdx cycle (current)
 
-`manual` -> `accept edits` -> `plan` -> `bypass permissions` -> `manual`
+`manual` -> `accept edits` -> `plan` -> `auto` -> `manual`
 
 | mode | footer pill |
 |---|---|
 | manual (default) | `⏸ manual mode on · ? for shortcuts` |
 | accept edits | `⏵⏵ accept edits on (shift+tab to cycle)` |
 | plan | `⏸ plan mode on (shift+tab to cycle)` |
+| auto | `⏵⏵ auto mode on (shift+tab to cycle)` |
 | bypass permissions | `⏵⏵⏵ bypass permissions on (shift+tab to cycle)` |
+| don't ask | `⏵⏵ don't ask mode on (shift+tab to cycle)` |
+
+`bypass permissions` and `don't ask` are outside the Shift+Tab cycle,
+like the reference's non-cycled modes; reach them with
+`--permission-mode`, `permissions.defaultMode` or `/permissions mode`.
 
 ## Mapping
 
@@ -37,15 +43,17 @@ In the agents view the pill is shortened to `⏵⏵ auto mode`.
 | accept edits | accept edits | yes - same label and behaviour |
 | plan | plan | yes - same label |
 | bypassPermissions (a real Claude mode, not in the observed cycle) | bypass permissions | yes - both skip prompts |
-| auto (risk classifier) | **none** | no - fdx has no classifier |
+| auto (risk classifier) | auto | partial - fdx has the mode but no classifier; destructive calls still prompt |
+| dontAsk | don't ask | yes - both decline whatever would prompt (allow rules still run) |
 
-## Why `bypass permissions` is not renamed `auto mode`
+## Why `bypass permissions` and `auto` stay distinct
 
 Claude's auto mode runs a classifier that assesses each tool call and
-blocks risky ones. fdx's bypass mode skips the prompt path entirely, and
-fdx still forces a prompt for destructive operations. Labelling bypass as
-"auto" would overstate its safety and misrepresent fdx's permission
-semantics, so the names stay distinct. fdx's default is `manual`.
+blocks risky ones. fdx has both names, but neither has a classifier:
+`auto` and `bypass` both run non-destructive calls and still force a
+prompt for destructive operations. Keeping them separate preserves the
+reference vocabulary while fdx's security guard stays in place. fdx's
+default is `manual`.
 
 ## Footer format
 

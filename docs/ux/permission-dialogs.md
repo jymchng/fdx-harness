@@ -15,7 +15,11 @@ flag values `[OBSERVED --help]`; fdx code `src/permissions.c`,
   submits; Tab again closes; Shift+Tab closes the field or selects
   session-allow; **Esc = No (decline)**; Left/Right cycle dialog tabs.
 - Permission modes: `default (Manual)` / `acceptEdits` / `plan` /
-  `auto` / `dontAsk` / `bypassPermissions`; Shift+Tab cycles.
+  `auto` / `dontAsk` / `bypassPermissions`; Shift+Tab cycles the common
+  four in the observed order (`manual -> accept edits -> plan -> auto`),
+  and the other two are reachable with `--permission-mode`, the
+  `permissions.defaultMode` setting or `/permissions mode <name>`.
+  `permissions.disableBypassPermissionsMode: "disable"` refuses bypass.
 - Rule evaluation: **deny → ask → allow**, first match wins; rules
   `Tool` or `Tool(specifier)`, wildcards `Bash(npm run *)`,
   `WebFetch(domain:example.com)`, `mcp__*`.
@@ -52,20 +56,30 @@ flag values `[OBSERVED --help]`; fdx code `src/permissions.c`,
 
 ## Remembered permissions `[FDX]`
 
-- "don't ask again (session)" persists for the session (file edits) —
-  same session-scope semantics as the reference `[DOCS]`.
+- "don't ask again (session)" persists for the session: the approval
+  stores the exact invocation key (`tool:argument`, one shared
+  `perm_remember_key` format) so a repeated identical call stops
+  prompting. Same session-scope semantics as the reference `[DOCS]`.
 - Bash-pattern allows persist via fdx's `permissions.allow` config with
   the same deny → ask → allow evaluation order (fdx engine, unit-tested
-  in `test_approvals`/`test_security`).
+  in `test_permissions`/`test_permissions_engine`).
 
 ## Mode behavior `[FDX]`
 
 | fdx mode | Auto-approves | Note |
 | --- | --- | --- |
 | manual | nothing | default |
-| accept edits | non-destructive file edits/writes | destructive ops still prompt |
+| accept edits | non-destructive file edits/writes and `mkdir`/`touch`/`mv`/`cp`/`ln` | destructive ops still prompt |
 | plan | nothing (read-only exploration) | plan approval at the end |
+| auto | everything non-destructive | fdx has no classifier; same guard as bypass |
+| don't ask | nothing — auto-declines whatever would prompt | allow rules still run |
 | bypass | everything non-destructive | destructive ops **always** prompt |
+
+An explicit `deny` rule wins over every mode; an `ask` rule always
+prompts, even in auto/bypass; an `allow` rule skips the prompt. Network
+commands (`curl`, `wget`, `ssh`, `git push`, ...) prompt even when
+commands are auto-approved, unless `[permissions] network = true` or an
+allow rule covers them.
 
 `[DEVIATION]` (security rule, mission §11): fdx's security model stays
 authoritative — destructive operations (worktree deletion, `git push`,

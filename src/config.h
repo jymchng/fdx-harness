@@ -71,6 +71,9 @@ typedef struct Config {
     char perm_mode[24];                /* [permissions] mode:
                                           autonomous|allowlist|always_ask|tiers */
     int  perm_network;                 /* [permissions] network */
+    char perm_default_mode[24];        /* permissions.defaultMode / --permission-mode:
+                                          manual|acceptEdits|plan|auto|dontAsk|bypassPermissions */
+    int  perm_disable_bypass;          /* permissions.disableBypassPermissionsMode */
     PermRuleSet perm_allow;            /* permissions.allow rules */
     PermRuleSet perm_deny;             /* permissions.deny rules */
     PermRuleSet perm_ask;              /* permissions.ask rules */

@@ -67,12 +67,25 @@ typedef enum {
     UX_MODE_ACCEPT_EDITS,
     UX_MODE_PLAN,
     UX_MODE_BYPASS,
+    UX_MODE_AUTO,
+    UX_MODE_DONT_ASK,
     UX_MODE_COUNT
 } UxMode;
 
 const char *ux_mode_label(UxMode m);   /* "manual", "accept edits on", ... */
 const char *ux_mode_pill(UxMode m);    /* "⏵⏵ accept edits on" style pill or NULL */
 UxMode ux_mode_next(UxMode m);
+/* Parse a Claude Code mode name (default/manual, acceptEdits, plan, auto,
+ * dontAsk, bypassPermissions) or an fdx label. Returns -1 when unknown. */
+int ux_mode_from_name(const char *name);
+
+/* Automatic answer for a pending approval under a permission mode.
+ * 1 = approve, -1 = decline, 0 = ask the user. Destructive operations are
+ * never auto-approved (fdx keeps this guard in every mode). */
+#define UX_DECIDE_ASK      0
+#define UX_DECIDE_APPROVE  1
+#define UX_DECIDE_DECLINE -1
+int ux_mode_decide(UxMode m, int is_edit, int destructive);
 
 /* ---------- state-driven spinner & verbs ---------- */
 

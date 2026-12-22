@@ -250,8 +250,9 @@ static void record_tool_call(EngCtx *c, const char *tool, const char *args,
         engine_record_tool(c->a->mgr->eng, c->a, tool, args, status, out ? out : "");
 }
 
-static int request_approval(EngCtx *c, const char *title, const char *target,
-                            const char *reason, int destructive) {
+static int request_approval(EngCtx *c, const char *tool, const char *title,
+                            const char *target, const char *reason,
+                            int destructive, const char *remember_key) {
     Agent *a = c->a;
     Approval *ap = approval_new(title, target, reason, destructive);
     eng_lock(a);
@@ -265,7 +266,7 @@ static int request_approval(EngCtx *c, const char *title, const char *target,
      * classification + expiry */
     if (a->mgr->eng)
         engine_approval_raise(a->mgr->eng, a, title, target, reason,
-                              destructive ? 2 : 1);
+                              perm_risk_level(tool, target, destructive));
 
     eng_lock(a);
     while (!ap->resolved && !a->cancel)
@@ -275,7 +276,7 @@ static int request_approval(EngCtx *c, const char *title, const char *target,
     int always = ap->always;
     eng_unlock(a);
 
-    if (allow && always) mgr_always_add(c->mgr, target);
+    if (allow && always) mgr_always_add(c->mgr, remember_key ? remember_key : target);
 
     eng_lock(a);
     if (!a->cancel) a->status = AG_WORKING;
@@ -463,19 +464,24 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
          * workspace"; local git ops on its own branch). The primary agent
          * working on the shared project keeps the existing defaults. */
         int in_own_workspace = (a->root && a->root[0]);
-        int allowlisted = in_own_workspace && !destructive &&
+        /* network access is a sandbox boundary: without an explicit allow
+         * rule (or [permissions] network = true) it prompts even when
+         * commands are otherwise auto-approved */
+        int network = cls == PC_EXEC && !c->cfg->perm_network &&
+                      perm_is_network(p ? p : "");
+        int allowlisted = in_own_workspace && !destructive && !network &&
                           (!strcmp(name, "test.run") || !strcmp(name, "build.run") ||
                            !strcmp(name, "lint.run") || !strcmp(name, "format.run") ||
                            !strcmp(name, "diagnostics.collect") ||
                            !strncmp(name, "git.", 4));
-        Sb key; sb_init(&key);
-        sb_addf(&key, "%s:%s", name, p);
+        char remember_key[1024];
+        perm_remember_key(name, p, remember_key, sizeof remember_key);
         int allowed = (in_own_workspace && cls == PC_WRITE && !destructive) ||
                       allowlisted ||
-                      (!destructive && perm_allows(c->cfg, cls));
+                      (!destructive && !network && perm_allows(c->cfg, cls));
         if (pd == PERM_ALLOW && !destructive) allowed = 1;
         if (pd == PERM_ASK) allowed = 0;
-        int always_ok = mgr_always_allows(c->mgr, key.s);
+        int always_ok = mgr_always_allows(c->mgr, remember_key);
         if (pd == PERM_ASK) always_ok = 0;   /* ask always prompts */
         if (!allowed && !always_ok) {
             Sb reason; sb_init(&reason);
@@ -483,6 +489,10 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                 if (destructive) {
                     const char *why = perm_destructive_reason(p);
                     sb_addf(&reason, "%s", why ? why : "This command may be destructive.");
+                } else if (network) {
+                    sb_addf(&reason, "The agent wants to access the network. "
+                                     "Approve once, add an allow rule, or set "
+                                     "[permissions] network = true.");
                 } else {
                     sb_addf(&reason, "The agent wants to run this command in the project directory.");
                 }
@@ -493,10 +503,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                         !strcmp(name, "delete") ? "delete" : "modify",
                         cls == PC_READ ? "" : "the file ", p);
             }
-            int ok = request_approval(c, title, p, reason.s, destructive);
+            int ok = request_approval(c, name, title, p, reason.s, destructive, remember_key);
             sb_free(&reason);
             if (!ok) {
-                sb_free(&key);
                 *fail = 1;
                 *out = xstrdup("Operation denied by the user.");
                 *outlen = strlen(*out);
@@ -513,7 +522,6 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                 return 0;
             }
         }
-        sb_free(&key);
     }
 
     /* --- activity bookkeeping --- */

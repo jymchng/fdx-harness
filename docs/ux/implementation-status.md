@@ -55,6 +55,11 @@ evidence: unit suites (`make test`, 40 suites), headless PTY smoke
       open) — goldens 25/26, invariant 27; hub dispatch in `src/app.c`
 - [x] Permission interaction (1-3/↑↓/Tab/Esc/Shift+Tab) — golden 10;
       `test_approvals`
+- [x] Permission modes (manual/acceptEdits/plan/auto/dontAsk/bypass)
+      with `--permission-mode`, `permissions.defaultMode`,
+      `/permissions mode`; allow/deny/ask rules, session "don't ask
+      again", network gating and token-aware destructive detection —
+      `test_permissions`, `test_permissions_engine`, `test_ux`
 
 ## Animation fidelity
 
