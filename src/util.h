@@ -45,6 +45,7 @@ int  fs_write_file(const char *path, const char *data, size_t len);
 int  fs_mkdir_p(const char *path);
 char **fs_list_dir(const char *path, size_t *count);            /* sorted entry names, dirs get '/' suffix */
 char **fs_walk_files(const char *root, size_t *count, size_t max_files); /* sorted relative paths */
+int  fs_skip_dir(const char *name);        /* 1 = build output / VCS metadata directory */
 void fs_free_list(char **list, size_t n);
 char *fs_home_dir(void);
 

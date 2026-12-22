@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 31 suites
+make test          # all 32 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (31 entries).
+The suite list is the `TESTS` variable in the `Makefile` (32 entries).
 
 `make docs-check` verifies that the suite and visual-screen counts quoted in
 the docs match the `Makefile` and `tests/visual_capture.py`.
@@ -19,6 +19,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_config | TOML config loading, defaults, Claude-style JSON settings + precedence |
 | test_conversation | message model, caches, render invariants |
 | test_ux | Phase 4 UX layer: commands, ghost completion, permission model, modes, spinner, paste chips, kill ring, word rules, tool-block rendering, grouping |
+| test_fileindex | `@` picker index: git and plain projects, ranking, limits, symlink containment, cancellation |
 | test_storage | SQLite/flat persistence |
 | test_runtime_dir | runtime dir resolution + symlink rejection |
 | test_registry | session registry |
@@ -38,8 +39,9 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 ## End-to-end
 
 ```sh
-make smoke      # PTY-driven UI flow with on-screen assertions
+make smoke      # PTY-driven UI flow with on-screen assertions, then the @ picker test
 make mock-check # mock Messages API: SSE, validation, MOCK_FAULT injection
+python3 tests/pty_file_picker.py --bench 50000  # @ picker latency on a big tree
 make milestone  # two independent sessions over UDS (PRD milestone)
 make shell-check # PTY regression: Ctrl+L during a running ! shell must not crash
 ```
