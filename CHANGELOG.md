@@ -29,6 +29,9 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Agents Hub filter (`Ctrl+F`): narrows the session list by id, task,
+  project, state or lifecycle section, keeps the selection on its session
+  when the list reorders, and shows an explicit "no sessions match" state.
 - Agents Hub model picker (`M`): the same catalog rows as `/model` (context
   hints, current `✔`) plus `default · Reset to configured default`, applying
   only to new sessions started from that window and never to the attached

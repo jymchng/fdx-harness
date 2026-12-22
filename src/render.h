@@ -6,5 +6,8 @@
 
 void ui_render(App *ap);
 int  ui_input_rows(App *ap);
+/* Re-sort the hub list and rebuild the filtered view; keeps the selected
+ * session across reorders when it is still visible. */
+void hub_refresh(App *ap);
 
 #endif
