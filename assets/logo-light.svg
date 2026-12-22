@@ -1,5 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 160" role="img" aria-label="fdx">
-  <rect x="16" y="32" width="96" height="96" rx="24" fill="#171717"/>
-  <text x="64" y="80" font-size="52" fill="#ffffff" text-anchor="middle" dominant-baseline="central" font-family="ui-sans-serif, -apple-system, 'Segoe UI', sans-serif">✻</text>
-  <text x="136" y="80" font-size="76" font-weight="700" fill="#171717" dominant-baseline="central" letter-spacing="-2" font-family="ui-sans-serif, -apple-system, 'Segoe UI', sans-serif">fdx</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="fdx">
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#0B0B0C"/>
+  <rect x="4.75" y="4.75" width="118.5" height="118.5" rx="27.25" fill="none" stroke="#FFFFFF" stroke-opacity=".09" stroke-width="1.5"/>
+  <path d="M38 40 68 64 38 88" fill="none" stroke="#F5F5F4" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M54 48 72 64 54 80" fill="none" stroke="#F5F5F4" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" opacity=".45"/>
+  <path d="M82 88H98" stroke="#F5F5F4" stroke-width="10" stroke-linecap="round"/>
+  <path d="M96 26c.9 6 2.4 7.5 8.4 8.4-6 .9-7.5 2.4-8.4 8.4-.9-6-2.4-7.5-8.4-8.4 6-.9 7.5-2.4 8.4-8.4Z" fill="#F59E0B"/>
 </svg>
