@@ -138,8 +138,7 @@ typedef struct {
     int conv_hit_y[256];       /* conversation rows -> flattened line index */
     int conv_hit_line[256];
     int conv_hit_n;
-    char copied_link[1024];    /* last copied link: yank-register fallback */
-    Sb copied_block;           /* last copied block (Alt+C/Alt+L) */
+    UxYankRing yank;           /* copied blocks/links, most recent first */
     int appr_plan_off;         /* plan dialog scroll offset (lines) */
     int diff_sel, diff_open, diff_off;
     /* in-session agents panel (PRD 15.1) */

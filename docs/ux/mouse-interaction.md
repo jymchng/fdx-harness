@@ -50,11 +50,15 @@ notice says the link was saved to the register. The notice names the scheme:
 
 `Alt+C` copies the block being viewed: the plan in a plan approval,
 otherwise the newest copyable message (expanded tool detail, diff, error
-text, agent text or code fence). `Alt+L` pastes the last copied block or link
-into the prompt. Both follow the same policy as link copying: OSC52 when the
-clipboard is enabled and supported, always the internal yank register, with a
-notice naming what was copied (`copied diff`, `error saved to the yank
-register (clipboard off)`). No external program is launched.
+text, agent text or code fence). Copies go into a bounded ring (up to eight
+entries, most recent first; an identical text is moved to the front instead of
+duplicated). `Alt+L` pastes the next ring entry and cycles through them;
+`Alt+Shift+L` clears the ring. Pasting targets the prompt, the inline history
+search and the hub/rename prompts. Both follow the same policy as link
+copying: OSC52 when the clipboard is enabled and supported, always the
+internal yank register, with a kind-aware notice (`copied diff`, `pasted
+https link`, `error saved to the yank register (clipboard off)`). No external
+program is launched.
 
 ## Not routed
 

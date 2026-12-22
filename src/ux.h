@@ -166,6 +166,27 @@ UxClipMode ux_clip_mode(int clipboard_enabled, int osc52_available);
 void ux_clip_feedback(const char *url, UxClipMode mode, char *out, size_t n);
 /* Same feedback for an arbitrary copied block ("tool output", "diff"...). */
 void ux_copy_feedback(const char *kind, UxClipMode mode, char *out, size_t n);
+/* ---- copy / yank ring ---- */
+#define UX_YANK_MAX 8
+typedef struct {
+    char *text[UX_YANK_MAX];   /* owned, most recent first */
+    char kind[UX_YANK_MAX][24];
+    int n;
+    int next;                  /* next entry Alt+L takes (cycles) */
+} UxYankRing;
+
+void ux_yank_init(UxYankRing *r);
+void ux_yank_free(UxYankRing *r);
+void ux_yank_clear(UxYankRing *r);              /* empties the ring */
+/* Push an entry: an identical text is moved to the front (kind refreshed)
+ * instead of duplicated, and the ring stays capped. */
+void ux_yank_push(UxYankRing *r, const char *text, const char *kind);
+/* The most recent entry, or NULL; kind receives its label. */
+const char *ux_yank_top(const UxYankRing *r, const char **kind);
+/* Cycle to the next entry (wraps) and return it, or NULL when empty. */
+const char *ux_yank_next(UxYankRing *r, const char **kind);
+/* Feedback for a paste: "pasted diff", "pasted https link", ... */
+void ux_paste_feedback(const char *kind, char *out, size_t n);
 int ux_is_double_click(int64_t last_ms, int prev_idx, int idx, int64_t now_ms);
 
 /* ---------- permission modes (Shift+Tab cycle) ---------- */

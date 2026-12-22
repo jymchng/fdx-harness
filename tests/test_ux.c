@@ -198,6 +198,34 @@ static void test_permissions_and_modes(void) {
     CHECK(strcmp(clipmsg, "copied tool output") == 0);
     ux_copy_feedback("diff", UX_CLIP_REGISTER, clipmsg, sizeof clipmsg);
     CHECK(strstr(clipmsg, "diff saved to the yank register") != NULL);
+
+    /* yank ring: dedupe to the front, bounded, cycling, clear */
+    UxYankRing ring;
+    ux_yank_init(&ring);
+    const char *rk = NULL;
+    CHECK(ux_yank_top(&ring, &rk) == NULL);
+    CHECK(ux_yank_next(&ring, &rk) == NULL);
+    ux_yank_push(&ring, "one", "diff");
+    ux_yank_push(&ring, "two", "https link");
+    CHECK(strcmp(ux_yank_top(&ring, &rk), "two") == 0 && strcmp(rk, "https link") == 0);
+    ux_yank_push(&ring, "one", "tool output");   /* duplicate moves to the front */
+    CHECK(ring.n == 2);
+    CHECK(strcmp(ring.text[0], "one") == 0 && strcmp(ring.kind[0], "tool output") == 0);
+    for (int i = 0; i < 12; i++) {
+        char b[16]; snprintf(b, sizeof b, "e%d", i);
+        ux_yank_push(&ring, b, "text");
+    }
+    CHECK(ring.n == UX_YANK_MAX);
+    CHECK(strcmp(ux_yank_next(&ring, &rk), "e11") == 0);
+    CHECK(strcmp(ux_yank_next(&ring, &rk), "e10") == 0);
+    for (int i = 0; i < UX_YANK_MAX; i++) CHECK(ux_yank_next(&ring, &rk) != NULL);
+    CHECK(ux_yank_next(&ring, &rk) != NULL);      /* wraps */
+    ux_yank_clear(&ring);
+    CHECK(ring.n == 0 && ux_yank_top(&ring, &rk) == NULL);
+    ux_yank_free(&ring);
+    char pfb[64];
+    ux_paste_feedback("diff", pfb, sizeof pfb);
+    CHECK(strcmp(pfb, "pasted diff") == 0);
     CHECK(ux_is_double_click(1000, 2, 2, 1300));
     CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */

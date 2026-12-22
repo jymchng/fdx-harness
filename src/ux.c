@@ -436,6 +436,67 @@ void ux_copy_feedback(const char *kind, UxClipMode mode, char *out, size_t n) {
         snprintf(out, n, "%s saved to the yank register (clipboard off)", k);
 }
 
+void ux_yank_init(UxYankRing *r) {
+    if (r) memset(r, 0, sizeof *r);
+}
+
+void ux_yank_free(UxYankRing *r) {
+    if (!r) return;
+    for (int i = 0; i < r->n; i++) free(r->text[i]);
+    memset(r, 0, sizeof *r);
+}
+
+void ux_yank_clear(UxYankRing *r) {
+    if (!r) return;
+    for (int i = 0; i < r->n; i++) free(r->text[i]);
+    r->n = 0;
+    r->next = 0;
+}
+
+void ux_yank_push(UxYankRing *r, const char *text, const char *kind) {
+    if (!r || !text || !*text) return;
+    int at = -1;
+    for (int i = 0; i < r->n; i++)
+        if (!strcmp(r->text[i], text)) { at = i; break; }
+    char *copy = xstrdup(text);
+    if (at >= 0) {                 /* dedupe: pull it to the front */
+        free(r->text[at]);
+        memmove(&r->text[1], &r->text[0], (size_t)at * sizeof r->text[0]);
+        memmove(&r->kind[1], &r->kind[0], (size_t)at * sizeof r->kind[0]);
+    } else {
+        if (r->n == UX_YANK_MAX) {
+            free(r->text[UX_YANK_MAX - 1]);
+            r->n--;
+        }
+        memmove(&r->text[1], &r->text[0], (size_t)r->n * sizeof r->text[0]);
+        memmove(&r->kind[1], &r->kind[0], (size_t)r->n * sizeof r->kind[0]);
+        r->n++;
+    }
+    r->text[0] = copy;
+    snprintf(r->kind[0], sizeof r->kind[0], "%s", kind && *kind ? kind : "text");
+    r->next = 0;
+}
+
+const char *ux_yank_top(const UxYankRing *r, const char **kind) {
+    if (!r || r->n == 0) return NULL;
+    if (kind) *kind = r->kind[0];
+    return r->text[0];
+}
+
+const char *ux_yank_next(UxYankRing *r, const char **kind) {
+    if (!r || r->n == 0) return NULL;
+    if (r->next >= r->n) r->next = 0;
+    int i = r->next;
+    r->next = (r->next + 1) % r->n;
+    if (kind) *kind = r->kind[i];
+    return r->text[i];
+}
+
+void ux_paste_feedback(const char *kind, char *out, size_t n) {
+    if (!out || n == 0) return;
+    snprintf(out, n, "pasted %s", kind && *kind ? kind : "text");
+}
+
 UxClipMode ux_clip_mode(int clipboard_enabled, int osc52_available) {
     return clipboard_enabled && osc52_available ? UX_CLIP_OSC52 : UX_CLIP_REGISTER;
 }

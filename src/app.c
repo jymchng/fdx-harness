@@ -2316,10 +2316,6 @@ static void dispatch_conversation(App *ap, Key *k) {
             if (k->cp == 'b') ed_word_left(e);
             else if (k->cp == 'f') ed_word_right(e);
             else if (k->cp == 'd') ed_kill_word_end(e);
-            else if (k->cp == 'l') {          /* paste the last copied block/link */
-                const char *paste = ap->copied_block.len ? ap->copied_block.s : ap->copied_link;
-                if (paste && *paste) ed_insert(e, paste, strlen(paste));
-            }
             else if (k->cp == 'y') ed_yank_pop(e);
             else if (k->cp == 'p') app_build_model_popup(ap);
             return;
@@ -2624,6 +2620,34 @@ static void tasks_stop_order(App *ap, int selectedOnly) {
     tasks_refresh(ap);
 }
 
+/* Insert the next yank-ring entry into whatever editor is active: the
+ * prompt, the inline search, or one of the hub/rename prompts. */
+static void paste_yank(App *ap) {
+    const char *kind = NULL;
+    const char *text = ux_yank_next(&ap->yank, &kind);
+    if (!text) {
+        toast(ap, UX_TOAST_ERROR, "the yank ring is empty");
+        return;
+    }
+    if (ap->search_active) {
+        sb_add(&ap->search_query, text);
+        search_refresh(ap);
+    } else {
+        Editor *e = NULL;
+        if (ap->hub_filter_active) e = &ap->hub_filter_ed;
+        else if (ap->hub_reply_active) e = &ap->hub_reply_ed;
+        else if (ap->hub_spawn_active) e = &ap->hub_spawn_ed;
+        else if (ap->rename_active) e = &ap->rename_ed;
+        else if (ap->state == ST_NEW_AGENT) e = &ap->new_ed;
+        else e = ap->cur ? &ap->cur->ed : &ap->new_ed;
+        ed_insert(e, text, strlen(text));
+    }
+    char fb[128];
+    ux_paste_feedback(kind, fb, sizeof fb);
+    toast(ap, UX_TOAST_TURN_DONE, fb);
+    ap->dirty = 1;
+}
+
 /* Copy the block the user is looking at: the plan in an approval, otherwise
  * the newest copyable message. OSC52 when allowed, always the yank register. */
 static void copy_current_block(App *ap) {
@@ -2647,9 +2671,7 @@ static void copy_current_block(App *ap) {
         free(owned);
         return;
     }
-    sb_clear(&ap->copied_block);
-    sb_add(&ap->copied_block, text);
-    ap->copied_link[0] = 0;
+    ux_yank_push(&ap->yank, text, kind);
     UxClipMode mode = ux_clip_mode(ap->cfg.clipboard, term_osc52_enabled());
     if (mode == UX_CLIP_OSC52) term_copy(text);
     char fb[128];
@@ -2704,11 +2726,14 @@ static void dispatch(App *ap, Key *k) {
                 const char *link = conv_line_link(&ap->cur->conv, (size_t)line);
                 int mi = conv_line_msg(&ap->cur->conv, (size_t)line);
                 if (link && *link && ux_link_scheme_allowed(link)) {
-                    snprintf(ap->copied_link, sizeof ap->copied_link, "%s", link);
+                    const char *scheme = ux_link_scheme(link);
+                    char kind[24];
+                    snprintf(kind, sizeof kind, "%s link", scheme ? scheme : "text");
+                    ux_yank_push(&ap->yank, link, kind);
                     UxClipMode mode = ux_clip_mode(ap->cfg.clipboard, term_osc52_enabled());
                     if (mode == UX_CLIP_OSC52) term_copy(link);
                     char fb[128];
-                    ux_clip_feedback(link, mode, fb, sizeof fb);
+                    ux_copy_feedback(kind, mode, fb, sizeof fb);
                     toast(ap, UX_TOAST_TURN_DONE, fb);
                     return;
                 }
@@ -2777,6 +2802,16 @@ static void dispatch(App *ap, Key *k) {
     if (k->code == K_ALT && k->cp == 'c' &&
         (ap->state == ST_CONVERSATION || ap->state == ST_APPROVAL)) {
         copy_current_block(ap);
+        return;
+    }
+    if (k->code == K_ALT && (k->cp == 'l' || k->cp == 'L')) {
+        if (k->cp == 'L') {
+            ux_yank_clear(&ap->yank);
+            toast(ap, UX_TOAST_TURN_DONE, "yank ring cleared");
+            ap->dirty = 1;
+        } else {
+            paste_yank(ap);
+        }
         return;
     }
     /* Shift+Tab cycles the permission mode everywhere except in the
