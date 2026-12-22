@@ -478,6 +478,10 @@ def render_main():
 
         # 25 Agents Hub details pane (Tab) for the selected session
         send(app, "\x07", 0.8)                          # Ctrl+G hub
+        send(app, "\x13", 0.5)                          # Ctrl+S compact view
+        settle(app)
+        goldens["35-hub-compact"] = frame(app)
+        send(app, "\x13", 0.5)                          # Ctrl+S back to sections
         send(app, "\t", 0.8)                            # Tab details
         send(app, "j", 0.4)                             # select the first agent
         settle(app)
