@@ -55,6 +55,10 @@ evidence: unit suites (`make test`, 38 suites), headless PTY smoke
       open) — goldens 25/26, invariant 27; hub dispatch in `src/app.c`
 - [x] Permission interaction (1-3/↑↓/Tab/Esc/Shift+Tab) — golden 10;
       `test_approvals`
+- [x] Non-interactive surface — `-p/--print` with text/json/stream-json
+      output, `--input-format stream-json`, `--max-turns`, tool allow/deny
+      policy, print-mode session id/resume; `test_headless`; reference in
+      `docs/ux/headless-sdk-reference.md`
 
 ## Animation fidelity
 

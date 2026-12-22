@@ -4,8 +4,12 @@
  * isolated runtime directory with the deterministic mock provider and checks:
  *   - text output (default) and exit code 0
  *   - json output: type/result/session_id/is_error/usage/num_turns
+ *   - stream-json output: init first, assistant events, result last
+ *   - stream-json input: one turn per NDJSON user message, --max-turns
+ *   - tool policy: allowed tools auto-approve, an explicit deny wins
+ *   - print-mode --session-id / --resume
  *   - prompt from stdin (`echo hi | fdx -p` and `fdx -p -`)
- *   - error exit codes: bad --output-format, empty stdin, spawn failure
+ *   - error exit codes: bad formats, empty stdin, spawn failure
  */
 #include "../src/ipc/json.h"
 #include "../src/util.h"
@@ -61,6 +65,43 @@ static int is_hex_id(const char *s) {
     for (const char *p = s; *p; p++)
         if (!((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f'))) return 0;
     return 1;
+}
+
+static int count_str(const char *hay, const char *needle) {
+    int n = 0;
+    for (const char *p = hay; (p = strstr(p, needle)) != NULL; p += strlen(needle)) n++;
+    return n;
+}
+
+/* walk an NDJSON stream; returns the number of valid object lines, copies the
+ * first object's type/subtype and the last "result" object's subtype out */
+static int ndjson_scan(const char *out, char *first_type, size_t ftn,
+                       char *first_subtype, size_t fsn,
+                       char *subtype, size_t subn, int *assistant_n) {
+    int lines = 0, first = 1;
+    char *copy = xstrdup(out), *save = NULL;
+    if (subtype && subn) subtype[0] = 0;
+    if (first_type && ftn) first_type[0] = 0;
+    if (first_subtype && fsn) first_subtype[0] = 0;
+    if (assistant_n) *assistant_n = 0;
+    for (char *line = strtok_r(copy, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        JVal *o = j_parse(line, strlen(line));
+        if (!o || o->t != J_OBJ) { j_free(o); continue; }
+        lines++;
+        const char *type = j_as_str(j_obj_get(o, "type"), "");
+        if (first) {
+            if (first_type && ftn) snprintf(first_type, ftn, "%s", type);
+            if (first_subtype && fsn)
+                snprintf(first_subtype, fsn, "%s", j_as_str(j_obj_get(o, "subtype"), ""));
+            first = 0;
+        }
+        if (assistant_n && !strcmp(type, "assistant")) (*assistant_n)++;
+        if (subtype && subn && !strcmp(type, "result"))
+            snprintf(subtype, subn, "%s", j_as_str(j_obj_get(o, "subtype"), ""));
+        j_free(o);
+    }
+    free(copy);
+    return lines;
 }
 
 int main(void) {
@@ -137,6 +178,81 @@ int main(void) {
     CHECK(strstr(terr, "timed out") != NULL);
     free(terr);
 
+    /* ---- 3c. stream-json output: init first, assistant events, result last ---- */
+    snprintf(cmd, sizeof cmd,
+             "cd %s && %s %s -p hello --output-format stream-json", proj, env, fdx);
+    run_cmd(cmd, out, sizeof out, &rc);
+    CHECK(rc == 0);
+    char ftype[32], fsub[32], sub[64];
+    int nassistant = 0;
+    int lines = ndjson_scan(out, ftype, sizeof ftype, fsub, sizeof fsub,
+                            sub, sizeof sub, &nassistant);
+    CHECK(lines >= 3);
+    CHECK(strcmp(ftype, "system") == 0);
+    CHECK(strcmp(fsub, "init") == 0);
+    CHECK(nassistant >= 1);
+    CHECK(strcmp(sub, "success") == 0);
+    CHECK(strstr(out, "\"session_id\"") != NULL);
+
+    /* ---- 3d. stream-json input: one turn per NDJSON user message ---- */
+    snprintf(cmd, sizeof cmd,
+             "cd %s && printf '{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hello\"}}\\n"
+             "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hello again\"}]}}\\n' "
+             "| %s %s -p --input-format stream-json --output-format stream-json",
+             proj, env, fdx);
+    run_cmd(cmd, out, sizeof out, &rc);
+    CHECK(rc == 0);
+    CHECK(count_str(out, "\"type\":\"result\"") == 2);
+    ndjson_scan(out, ftype, sizeof ftype, fsub, sizeof fsub, sub, sizeof sub, &nassistant);
+    CHECK(strcmp(sub, "success") == 0);
+
+    /* ---- 3e. max-turns: a second message is refused with error_max_turns ---- */
+    snprintf(cmd, sizeof cmd,
+             "cd %s && printf '{\"type\":\"user\",\"content\":\"hello\"}\\n"
+             "{\"type\":\"user\",\"content\":\"hello again\"}\\n' "
+             "| %s %s -p --input-format stream-json --output-format stream-json --max-turns 1",
+             proj, env, fdx);
+    run_cmd(cmd, out, sizeof out, &rc);
+    CHECK(rc != 0);
+    ndjson_scan(out, ftype, sizeof ftype, fsub, sizeof fsub, sub, sizeof sub, &nassistant);
+    CHECK(strcmp(sub, "error_max_turns") == 0);
+
+    /* ---- 3f. tool policy: allowed Write auto-approves, an explicit deny wins ---- */
+    char notes[512];
+    snprintf(notes, sizeof notes, "%s/notes.txt", proj);
+    unlink(notes);
+    snprintf(cmd, sizeof cmd,
+             "cd %s && %s %s -p 'create notes.txt' --allowed-tools Write", proj, env, fdx);
+    run_cmd(cmd, out, sizeof out, &rc);
+    CHECK(rc == 0);
+    CHECK(access(notes, F_OK) == 0);
+    unlink(notes);
+    snprintf(cmd, sizeof cmd,
+             "cd %s && %s %s -p 'create notes.txt' --allowed-tools Write --disallowed-tools Write",
+             proj, env, fdx);
+    run_cmd(cmd, out, sizeof out, &rc);
+    CHECK(access(notes, F_OK) != 0);
+
+    /* ---- 3g. print-mode session id + resume ---- */
+    snprintf(cmd, sizeof cmd,
+             "cd %s && %s %s -p hello --session-id deadbeef --output-format json",
+             proj, env, fdx);
+    run_cmd(cmd, out, sizeof out, &rc);
+    CHECK(rc == 0);
+    CHECK(strstr(out, "\"session_id\":\"deadbeef\"") != NULL);
+    snprintf(cmd, sizeof cmd,
+             "cd %s && %s %s -p hello --resume deadbeef --output-format json",
+             proj, env, fdx);
+    run_cmd(cmd, out, sizeof out, &rc);
+    CHECK(rc == 0);
+    CHECK(strstr(out, "\"session_id\":\"deadbeef\"") != NULL);
+
+    /* ---- 3h. bad input-format is a usage error ---- */
+    snprintf(cmd, sizeof cmd,
+             "cd %s && %s %s -p hello --input-format bogus", proj, env, fdx);
+    run_cmd(cmd, out, sizeof out, &rc);
+    CHECK(rc == 2);
+
     /* ---- 4. errors: bad format, empty prompt, unstartable session ---- */
     snprintf(cmd, sizeof cmd, "cd %s && %s %s -p hello --output-format bogus", proj, env, fdx);
     run_cmd(cmd, out, sizeof out, &rc);
@@ -165,6 +281,6 @@ int main(void) {
     if (system(cmd) != 0) { /* best effort */ }
 
     if (fails) { fprintf(stderr, "%d check(s) failed\n", fails); return 1; }
-    printf("ok - headless print mode (text, json, stdin, errors)\n");
+    printf("ok - headless print mode (text, json, stream-json, input, policy, resume)\n");
     return 0;
 }

@@ -38,7 +38,7 @@ typedef struct TuiSession {
     int text_open;
 
     /* pending approval payload (agent.approval_required) */
-    char *appr_title, *appr_target, *appr_reason;
+    char *appr_tool, *appr_title, *appr_target, *appr_reason;
     int appr_destructive;
     int appr_pending;
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */

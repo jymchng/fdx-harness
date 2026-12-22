@@ -250,10 +250,10 @@ static void record_tool_call(EngCtx *c, const char *tool, const char *args,
         engine_record_tool(c->a->mgr->eng, c->a, tool, args, status, out ? out : "");
 }
 
-static int request_approval(EngCtx *c, const char *title, const char *target,
-                            const char *reason, int destructive) {
+static int request_approval(EngCtx *c, const char *tool, const char *title,
+                            const char *target, const char *reason, int destructive) {
     Agent *a = c->a;
-    Approval *ap = approval_new(title, target, reason, destructive);
+    Approval *ap = approval_new(tool, title, target, reason, destructive);
     eng_lock(a);
     a->req = ap;
     a->status = AG_WAITING;
@@ -464,7 +464,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                         !strcmp(name, "delete") ? "delete" : "modify",
                         cls == PC_READ ? "" : "the file ", p);
             }
-            int ok = request_approval(c, title, p, reason.s, destructive);
+            int ok = request_approval(c, name, title, p, reason.s, destructive);
             sb_free(&reason);
             if (!ok) {
                 sb_free(&key);

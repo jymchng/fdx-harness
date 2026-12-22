@@ -417,6 +417,7 @@ static void pump_approval(FdxSession *s) {
             req->published = 1;
             JVal *pl = j_obj();
             j_obj_set(pl, "agent", j_str(a->name));
+            j_obj_set(pl, "tool", j_str(req->tool ? req->tool : ""));
             j_obj_set(pl, "title", j_str(req->title));
             j_obj_set(pl, "target", j_str(req->target));
             j_obj_set(pl, "reason", j_str(req->reason));
