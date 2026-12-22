@@ -8,6 +8,8 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <signal.h>
+#include <execinfo.h>
 
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
@@ -307,7 +309,17 @@ static void test_mention_list(void) {
     free(root);
 }
 
+static void on_crash(int sig) {
+    void *bt[64];
+    int n = backtrace(bt, 64);
+    backtrace_symbols_fd(bt, n, 2);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
 int main(void) {
+    signal(SIGSEGV, on_crash);
+    signal(SIGABRT, on_crash);
     const char *tmp = getenv("TMPDIR");
     snprintf(top, sizeof top, "%s/fdx_fidx_XXXXXX", tmp && *tmp ? tmp : "/tmp");
     if (!mkdtemp(top)) { perror("mkdtemp"); return 1; }
