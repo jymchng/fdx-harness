@@ -44,6 +44,11 @@ typedef struct TuiSession {
     char appr_kind[16];        /* "tool" or "plan" */
     char *appr_plan;          /* plan text for plan approvals */
     char mode[24];            /* session-owned permission mode */
+    char model[96];          /* model reported by the session, "" = unknown */
+    long context_tokens;     /* estimated context use, 0 = unknown */
+    long context_window;     /* model window, 0 = unknown */
+    int context_pct;         /* used percentage, valid with context_known */
+    int context_known;       /* a session reported context metadata */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
 
     /* change list mirror (agent.get_changes) */

@@ -32,6 +32,8 @@ typedef struct {
     char agent_status[32];
     char op[256];
     char task[512];
+    char model[96];     /* optional metadata; empty/zero when the session omits it */
+    long context_tokens, context_window, context_pct;
     int has_agents;     /* this was the focus session and it answered */
     JVal *agents;       /* its agent.list; owned by the entry, may be NULL */
 } SweepEntry;
