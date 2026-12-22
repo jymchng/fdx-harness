@@ -3,10 +3,13 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 25 suites
+make test          # all 29 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (25 entries).
+The suite list is the `TESTS` variable in the `Makefile` (29 entries).
+
+`make docs-check` verifies that the suite and visual-screen counts quoted in
+the docs match the `Makefile` and `tests/visual_capture.py`.
 
 | Suite | Covers |
 | --- | --- |
@@ -23,6 +26,7 @@ The suite list is the `TESTS` variable in the `Makefile` (25 entries).
 | test_framing | length-prefixed frames |
 | test_ipc | UDS server/client |
 | test_sessions | session lifecycle |
+| test_sweep | background session probes: a mute session never blocks the caller, back-off, recovery, full backlog, cancel on exit |
 | test_spawn | robust session spawning: bad paths, concurrent distinct sockets, IPC, survival after creator exits, startup timeout, CLI aliases |
 | test_recovery / test_recovery2 | crash recovery, disconnect-during-mission |
 | test_security | permission enforcement, path boundaries |
@@ -45,15 +49,15 @@ emulator buffers incomplete sequences so read boundaries cannot corrupt
 frames; leaked session processes are cleaned up with
 `pkill -f -- '--runtime-dir …'`.
 
-## Visual regression (mission section 20 — 27 screen entries)
+## Visual regression (mission section 20 — 29 screen entries)
 
 ```sh
 make visual         # (re)capture goldens + invariant samples
-make visual-check   # verify (CI): 22 golden byte-diffs + 5 live invariants
+make visual-check   # verify (CI): 24 golden byte-diffs + 5 live invariants
 ```
 
 `tests/visual_capture.py` drives the real fdx binary in a PTY (80×24 main
-run + 60×20 narrow run + 40×16 tiny run) through all 27 entries: initial
+run + 60×20 narrow run + 40×16 tiny run) through all 29 entries: initial
 screen, empty conversation, user message, assistant streaming, long
 response, tool invocation/execution/completion/failure, permission
 request, command and mention autocomplete, model selector, help view,

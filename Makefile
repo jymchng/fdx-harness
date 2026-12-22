@@ -134,7 +134,8 @@ ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.
 	src/engine/procmgr.c src/engine/codeintel.c src/engine/approvals.c \
 	src/engine/comm.c src/engine/review.c src/engine/integration.c \
 	src/engine/persist.c src/engine/core.c src/engine/orchestrator.c \
-	src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/prompt_cache.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
+	src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
+	src/agent/prompt_cache.c \
 	src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/ux.c \
 	src/input.c src/config.c src/events.c src/log.c src/ipc/json.c $(STORAGE_SRC)
 
@@ -167,6 +168,10 @@ smoke: $(BIN) $(BIN_SESSION)
 mock-check:
 	python3 tests/test_mock_api.py
 
+# documentation counts: suite and visual-screen numbers match the harness
+docs-check:
+	python3 tools/check_counts.py
+
 # visual regression: capture golden frames (default) or verify against them
 visual: $(BIN) $(BIN_SESSION)
 	python3 tests/visual_capture.py
@@ -185,7 +190,7 @@ clean:
 	rm -f $(OBJ) $(DEP) $(SESSION_OBJ) $(BIN) $(BIN_SESSION) $(TESTS)
 	rm -f tests/*.o tests/*.d
 
-.PHONY: all test smoke milestone clean mock-check
+.PHONY: all test smoke milestone clean mock-check docs-check
 -include $(DEP)
 
 shell-check: ## PTY regression: Ctrl+L during a running ! shell must not crash

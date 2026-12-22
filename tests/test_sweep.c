@@ -29,7 +29,9 @@ static void on_msg(IpcServer *srv, IpcSrvClient *cl, char *data, size_t len, voi
     Fake *f = ud;
     char *type, *rid, *method, *event;
     JVal *pl;
-    if (proto_parse(data, len, &type, &rid, &method, &event, &pl) != 0) return;
+    int bad = proto_parse(data, len, &type, &rid, &method, &event, &pl);
+    free(data);
+    if (bad) return;
     int hello = !strcmp(method, "system.hello");
     if (hello) atomic_fetch_add(&f->hellos, 1);
     if (!atomic_load(&f->mute)) {

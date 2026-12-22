@@ -64,7 +64,7 @@ Then verify the build:
 ```sh
 make test            # unit, IPC, session, engine, recovery and UX suites
 make smoke           # headless PTY end-to-end test of the full UI flow
-make visual-check    # visual regression: 27 screens (22 golden + 5 invariant runs)
+make visual-check    # visual regression: 29 screens (24 golden + 5 invariant runs)
 make milestone       # Phase 2 demo: two independent sessions
 make milestone3      # Phase 3 demo: multi-agent mission, integration, review gate
 ```
@@ -361,7 +361,7 @@ src/
 ├── util.c/h            strbuf, paths, filesystem helpers, fuzzy match
 ├── runtime/            runtime_dir.c metadata.c discovery.c (+ runtime.h)
 ├── ipc/                json.c framing.c socket.c server.c client.c protocol.c events.c
-├── session/            session.c session_ipc.c session_agent.c session_main.c manager.c
+├── session/            session.c session_ipc.c session_agent.c session_main.c manager.c sweep.c
 ├── engine/             task_board.c workspace.c toolreg.c procmgr.c codeintel.c
 │                       approvals.c comm.c review.c integration.c persist.c core.c
 │                       orchestrator.c (+ engine.h)
@@ -400,9 +400,9 @@ Controller and View run in the TUI process; Model and Service live in the indepe
 
 ## Testing
 
-- `make test` - 25 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_conversation`, `test_storage`, `test_ux`. Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_spawn` (session process spawning, CLI aliases, startup timeout), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_approvals`, `test_orchestrator`, `test_subagents` (spawn/wait, delegation depth, capability inheritance), `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`).
+- `make test` - 29 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_conversation`, `test_storage`, `test_ux`. Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_spawn` (session process spawning, CLI aliases, startup timeout), `test_sweep` (background session probes with a mute session), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_approvals`, `test_orchestrator`, `test_subagents` (spawn/wait, delegation depth, capability inheritance), `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`).
 - `make smoke` - `tests/pty_smoke.py` drives the real binary in a pseudo-terminal through a full multi-session flow (session creation, attach, tool runs, `@` references, approvals over IPC, hub of live sessions, second session, diff review, status, clean exit) and asserts on the reconstructed screen.
-- `make visual-check` - 27 screens (22 golden frames + 5 invariant runs) captured from the real binary in a PTY at 80×24, 60×20, 100×30 and 40×16; `make visual` regenerates the goldens.
+- `make visual-check` - 29 screens (24 golden frames + 5 invariant runs) captured from the real binary in a PTY at 80×24, 60×20, 100×30 and 40×16; `make visual` regenerates the goldens.
 - `make milestone` / `make milestone3` - CLI end-to-end demos: two independent Phase 2 sessions; the Phase 3 engine mission (multi-agent workspaces, integration, permission gate, interrupt/resume, TUI-disconnect survival, adversarial review gate).
 - Session logs land in `~/.local/state/fdx/sessions/<id>.log` (`FDX_LOG_LEVEL=debug` for detail).
 
