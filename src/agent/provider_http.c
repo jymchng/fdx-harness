@@ -271,6 +271,18 @@ static long retry_delay_ms(int attempt, long retry_after_ms) {
     return delay;
 }
 
+/* Short label for the visible retry line: what failed and whether the wait
+ * came from the server. */
+static void retry_reason(const CurlResult *cr, char *buf, size_t n) {
+    if (cr->status >= 400)
+        snprintf(buf, n, "HTTP %d%s", cr->status,
+                 cr->retry_after_ms >= 0 ? " · Retry-After" : "");
+    else if (cr->curl_rc)
+        snprintf(buf, n, "network error %d", cr->curl_rc);
+    else
+        snprintf(buf, n, "transient error");
+}
+
 /* Sleep in short slices so a cancel flag ends the wait promptly instead of
  * after a full Retry-After. Returns -1 when cancelled. */
 static int wait_cancel(AgentOps *ops, long ms) {
@@ -1182,6 +1194,11 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
             int transient = status_retryable(cr.status) || curl_rc_retryable(cr.curl_rc);
             if (!transient || attempt >= HTTP_MAX_ATTEMPTS) break;
             long delay = retry_delay_ms(attempt, cr.retry_after_ms);
+            if (ops && ops->retry) {
+                char reason[80];
+                retry_reason(&cr, reason, sizeof reason);
+                ops->retry(ops->ud, attempt + 1, HTTP_MAX_ATTEMPTS, delay, reason);
+            }
             stream_clear_turn(&st);
             if (ops) { if (wait_cancel(ops, delay) != 0) break; }
             else msleep((int)delay);
@@ -1385,6 +1402,11 @@ static int http_run(AgentOps *ops, const char *prompt) {
                     h->cfg.provider, cr.status, cr.curl_rc,
                     attempt + 1, HTTP_MAX_ATTEMPTS, delay);
             stream_clear_turn(&s);
+            if (ops->retry) {
+                char reason[80];
+                retry_reason(&cr, reason, sizeof reason);
+                ops->retry(ops->ud, attempt + 1, HTTP_MAX_ATTEMPTS, delay, reason);
+            }
             if (wait_cancel(ops, delay) != 0) break;
         }
         free(payload);

@@ -37,6 +37,10 @@ static int fails = 0;
 typedef struct {
     char text[8192];
     size_t len;
+    /* retry progress reported through AgentOps.retry */
+    int retries, last_attempt, last_max;
+    long last_delay;
+    char last_reason[96];
 } Capture;
 
 static void cap_text(void *ud, const char *s, size_t n) {
@@ -49,6 +53,16 @@ static void cap_text(void *ud, const char *s, size_t n) {
 
 static void noop_brk(void *ud) { (void)ud; }
 static void noop_op(void *ud, const char *desc) { (void)ud; (void)desc; }
+
+static void cap_retry(void *ud, int attempt, int max_attempts, long delay_ms,
+                      const char *reason) {
+    Capture *c = ud;
+    c->retries++;
+    c->last_attempt = attempt;
+    c->last_max = max_attempts;
+    c->last_delay = delay_ms;
+    snprintf(c->last_reason, sizeof c->last_reason, "%s", reason ? reason : "");
+}
 
 static int noop_tool(void *ud, const char *name, const char *p, const char *q,
                      const char *r, char **out, size_t *outlen, int *fail) {
@@ -250,6 +264,7 @@ static void run_case(const Case *c, const char *argv0) {
     ops.text = cap_text;
     ops.brk = noop_brk;
     ops.op = noop_op;
+    ops.retry = cap_retry;
     ops.tool = noop_tool;
     ops.cancel = &cancel;
     ops.root = ".";
@@ -281,6 +296,15 @@ static void run_case(const Case *c, const char *argv0) {
     CHECK(requests == c->expect_requests);
     CHECK(assistant == c->expect_assistant_msgs);
     CHECK(retry_logs == c->expect_retry_logs);
+    /* every retry is reported to the UI with the upcoming attempt, the
+     * bounded delay and a reason */
+    CHECK(cap.retries == retry_logs);
+    if (retry_logs > 0) {
+        CHECK(cap.last_attempt == retry_logs + 1);
+        CHECK(cap.last_max >= cap.last_attempt);
+        CHECK(cap.last_delay >= 0);
+        CHECK(strstr(cap.last_reason, "HTTP ") != NULL);
+    }
     if (c->max_elapsed_ms > 0) CHECK(took < c->max_elapsed_ms);
     if (c->expect_error_text) CHECK(cap.len > 0);
     if (rc != c->expect_rc || requests != c->expect_requests ||
