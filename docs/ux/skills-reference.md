@@ -231,13 +231,11 @@ Behavior:
   maps (`metadata:`, `hooks:`) are skipped. `name` defaults to the directory
   name; `description` defaults to the first non-empty body line. An unclosed
   frontmatter block is treated as malformed and the file is skipped; a
-  closed but garbage block loads with
-  defaults.
-- **Precedence:** project skills replace same-named user skills
-  (`repo/.fdx/skills` wins). This deliberately differs from Claude Code's
-  personal-over-project order because fdx treats the project as the more
-  specific scope; within one root, the first sorted directory keeps the
-  name.
+  closed but garbage block loads with defaults.
+- **Precedence:** Claude Code's order is kept: personal/user skills win over
+  project skills (`~/.config/fdx/skills` over `repo/.fdx/skills`), and within
+  one root the first sorted directory keeps the name. The `/` menu labels the
+  winner's source (`(user)` or `(project)`).
 - **Limits:** body capped at `SKILL_MAX_BODY` (16 KiB) on a UTF-8 boundary;
   the injected text ends with a `[skill truncated: showing N of M bytes]`
   notice. Descriptions cap at 256 bytes. Names cap at 64 bytes and reject

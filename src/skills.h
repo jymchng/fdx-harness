@@ -3,7 +3,7 @@
  * A skill is a directory containing SKILL.md: YAML frontmatter (name,
  * description) followed by markdown instructions. fdx discovers skills in
  * ~/.config/fdx/skills and <project>/.fdx/skills, registers each as a slash
- * command (project skills win on a duplicate name) and injects the body into
+ * command (user skills win on a duplicate name, like Claude Code) and injects the body into
  * the conversation when the command runs. See docs/ux/skills-reference.md. */
 #ifndef FDX_SKILLS_H
 #define FDX_SKILLS_H
@@ -47,7 +47,8 @@ void skills_init(SkillSet *s);
 void skills_free(SkillSet *s);
 
 /* Discover skills for this project. Missing directories are a no-op.
- * Project skills shadow same-named user skills. Returns the number of
+ * Same-named skills follow Claude Code precedence (user over project).
+ * Returns the number of
  * skills loaded (s->n). */
 size_t skills_discover(SkillSet *s, const char *project_root);
 

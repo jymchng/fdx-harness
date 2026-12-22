@@ -1,14 +1,14 @@
 [1m ▟██████▙  fdx 4.0.55[0m
-[1m █  ✻   █  [0msession-5803010e ✓
+[1m █  ✻   █  [0msession-b3a6823a ✓
 [1m ▜██████▛  [0;2m/data/tmp/opencode/skills-trust-study[0m
 
-[1m> [0mskills trust study
+[1m> [0mprecedence study
 
 ● I'll start by looking at the project so the plan is grounded in the real code.
 [1m⏺ Listed .[0;2m  ✓[0m
   .claude/ .fdx/ .git/ README.md
 
-  Task: skills trust study
+  Task: precedence study
 
   Here is how I would proceed:
 
@@ -25,7 +25,7 @@
 
 
 
-  ❯ [1m/dup-skill[0m                       command · PROJECT version of the duplicate.
+  ❯ [1m/dup-skill[0m                       command · USER version of the duplicate. (user)
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 [1m> [0m/dup[7m [0m
 ────────────────────────────────────────────────────────────────────────────────────────────────────

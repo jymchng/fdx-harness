@@ -282,12 +282,12 @@ static void skill_fields_free(Skill *sk) {
     memset(sk, 0, sizeof *sk);
 }
 
-/* insert or replace: project skills shadow user skills; within one source
- * the first (directory-sorted) skill keeps the name */
+/* insert or replace: Claude Code's precedence is user over project; within
+ * one source the first (directory-sorted) skill keeps the name */
 static void skills_push(SkillSet *s, Skill sk) {
     for (size_t i = 0; i < s->n; i++) {
         if (strcmp(s->v[i].name, sk.name) != 0) continue;
-        if (s->v[i].source >= sk.source) {
+        if (s->v[i].source <= sk.source) {
             skill_fields_free(&sk);
             return;
         }
