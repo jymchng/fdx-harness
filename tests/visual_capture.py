@@ -354,6 +354,12 @@ def render_main():
         send(app, "\x1b", 0.3)
         send(app, "\x15", 0.3)
 
+        # 30 shell mode input (`!` prefix): the input rule is labelled
+        send(app, "!echo shell mode", 0.5)
+        goldens["30-shell-mode"] = frame(app)
+        send(app, "\x1b", 0.3)                          # Escape leaves the mode
+        send(app, "\x15", 0.3)
+
         # 13 model selector
         send(app, "/model\r", 0.6)
         goldens["13-model-selector"] = frame(app)
