@@ -255,6 +255,25 @@ int main(void) {
         free(o);
     }
     {
+        /* with OSC 8 enabled the label keeps its URL on the segment */
+        setenv("FDX_HYPERLINKS", "1", 1);
+        Conv c; conv_init(&c);
+        Msg *m = conv_add_agent(&c);
+        msg_append(m, "see [the docs](https://example.test/x)", 38);
+        SegLine **lines = NULL;
+        size_t total = conv_build_lines(&c, 80, NULL, 0, &lines);
+        int found = 0;
+        for (size_t i = 0; i < total; i++)
+            for (size_t j = 0; j < lines[i]->n; j++)
+                if (strstr(lines[i]->segs[j].text, "the docs") &&
+                    lines[i]->segs[j].link &&
+                    !strcmp(lines[i]->segs[j].link, "https://example.test/x"))
+                    found = 1;
+        CHECK(found);
+        conv_free(&c);
+        unsetenv("FDX_HYPERLINKS");
+    }
+    {
         /* bullet + numbered lists; nested bullets 2 columns deeper */
         char *o = render_md("- one\n- two\n  - nested\n\n1. first\n2. second", 80);
         CHECK(has(o, "● - one\n"));

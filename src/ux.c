@@ -374,6 +374,34 @@ const char *ux_verb_rot(int agent_status, const char *op, int tick) {
     return THINK_VERBS[i];
 }
 
+int ux_hyperlinks_supported(void) {
+    const char *e = getenv("FDX_HYPERLINKS");
+    if (e && *e) {
+        if (!strcmp(e, "0") || !strcasecmp(e, "false") || !strcasecmp(e, "off") ||
+            !strcasecmp(e, "no"))
+            return 0;
+        if (!strcmp(e, "1") || !strcasecmp(e, "true") || !strcasecmp(e, "on") ||
+            !strcasecmp(e, "yes"))
+            return 1;
+    }
+    const char *t = getenv("TERM");
+    if (!t || !*t || !strcasecmp(t, "dumb")) return 0;
+    if (getenv("TMUX")) return 1;   /* tmux 3.x passes OSC 8 through */
+    const char *prog = getenv("TERM_PROGRAM");
+    if (prog) {
+        if (strstr(prog, "iTerm") || strstr(prog, "WezTerm") ||
+            strstr(prog, "vscode") || strstr(prog, "Hyper") ||
+            strstr(prog, "ghostty") || strstr(prog, "kitty"))
+            return 1;
+        if (strstr(prog, "Apple_Terminal")) return 0;
+    }
+    if (strstr(t, "kitty") || strstr(t, "wezterm") || strstr(t, "alacritty") ||
+        strstr(t, "foot") || strstr(t, "xterm") || strstr(t, "256color"))
+        return 1;
+    const char *ct = getenv("COLORTERM");
+    return ct && *ct;
+}
+
 /* ---------- display helpers ---------- */
 
 void ux_collapse_note(char *buf, size_t n, size_t extra_lines) {

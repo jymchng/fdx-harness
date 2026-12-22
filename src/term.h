@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-typedef struct { uint32_t cp; uint8_t fg, attr, flags; } Cell; /* flags: 1=wide start, 2=wide cont */
+typedef struct { uint32_t cp; uint8_t fg, attr, flags; uint16_t link; } Cell; /* flags: 1=wide start, 2=wide cont; link = OSC 8 id */
 
 int  term_init(void);          /* 0 ok, -1 if not a tty */
 void term_restore(void);
@@ -24,6 +24,9 @@ int  term_eof(void);           /* stdin hit EOF */
 
 void put_cell(int x, int y, uint32_t cp, int fg, int attr);
 void put_text(int x, int y, const char *s, int fg, int attr, int max_w);
+/* Same, but every cell carries an OSC 8 hyperlink (NULL clears it). */
+void put_text_link(int x, int y, const char *s, int fg, int attr, int max_w,
+                   const char *url);
 void term_flip(void);          /* emit diff of back buffer vs front buffer */
 void term_clear_screen(void);  /* force full repaint next flip */
 Cell *term_back_buffer(void);  /* renderer clears this at frame start */
