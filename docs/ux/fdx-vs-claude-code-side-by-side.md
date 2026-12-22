@@ -255,8 +255,8 @@ not implement it; only tool/activity lines get any structural treatment.
 | Ctrl+C | First press (idle) shows `Press Ctrl-C again to exit`; second exits **[O]** (06/07) | 3-stage interrupt → clear input → exit, 2 s window; hints as system lines **[F]** (`src/app.c`) | Close |
 | `/exit` | Immediate exit **[O]** (04/05) | Immediate (`ST_EXIT`) **[F]** | Match |
 | Alternate screen | Restored on normal exit; terminal state identical **[O]** (29/30) | `?1049h` / `?1049l` restore **[F]** (`src/term.c`) | Match |
-| Mid-generation exit | Prints `Resume this session with: claude --bare --resume <id>`; no process survives **[O]** (26/27) | No resume hint; the session process keeps running by design (the TUI is an IPC client) **[F]** (`claude-code-launch-lifecycle.md` §fdx) | Different |
-| Resume | `--continue` latest; `--resume` picker with search, preview, rename, archive **[O]** (15/16/17) | `/resume` opens the Agents Hub; `fdx session attach` from the CLI **[F]** (`src/app.c` `/resume`) | Different |
+| Mid-generation exit | Prints `Resume this session with: claude --bare --resume <id>`; no process survives **[O]** (26/27) | Prints `Resume this session with: fdx --resume <id>` on exit; the session process keeps running by design (the TUI is an IPC client) **[F]** (`src/main.c`) | Close |
+| Resume | `--continue` latest; `--resume` picker with search, preview, rename, archive **[O]** (15/16/17) | `--continue` latest; `--resume [<id>]` and `/resume` open a persisted-session picker (filter, title, age, message count; Tab reaches the live hub) **[F]** (`src/app.c`, `src/main.c`) | Close |
 | Session survival | The foreground session ends with the TUI (resumable by id) **[O]** (lifecycle notes) | Sessions survive TUI exit; the TUI is disposable **[F]** (architecture) | Different |
 
 ---
@@ -437,8 +437,9 @@ checkpoints, if included), `tests/test_ux.c`, a visual invariant.
   `src/render.c`).
 - **Model dialog depth** — no effort row, no prices, no session-only
   option, silent cancel (`src/app.c`).
-- **Resume picker** — fdx `/resume` opens the hub; the reference picker has
-  search, preview, rename and archive (`src/app.c`).
+- **Resume picker** — fdx filters by title/id and restores a conversation;
+  the reference picker additionally previews, renames and archives entries
+  (`src/app.c`, `draw_resume`).
 - **Placeholder clipping** — the cursor cell hides the first character of
   the New Session placeholder (`src/render.c`, `draw_new_agent`).
 

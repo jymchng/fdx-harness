@@ -44,6 +44,7 @@ const char *smgr_strerror(int rc) {
         case SMGR_ERR_SOCKET:  return "session socket validation failed";
         case SMGR_ERR_RUNTIME: return "runtime directory unavailable";
         case SMGR_ERR_PROJECT: return "project is not a directory";
+        case SMGR_ERR_NOTFOUND: return "no saved conversation with that id";
         default:              return "unknown error";
     }
 }
@@ -350,6 +351,23 @@ int smgr_create(SessionManager *m, const char *project, const char *task,
     do { session_id_new(id); tries++; } while (id_in_use(m, id) && tries < 64);
     if (id_in_use(m, id)) return SMGR_ERR_GENERIC;
 
+    return spawn_session(m, id, project, task, id_out);
+}
+
+int smgr_start_id(SessionManager *m, const char *project, const char *task,
+                  const char *id, char *id_out) {
+    if (id_out) id_out[0] = 0;
+    if (!m || !project || !fs_is_dir(project) || !session_id_valid(id))
+        return SMGR_ERR_PROJECT;
+    /* a live session always wins: attach instead of running a duplicate */
+    smgr_discover(m);
+    ManagedSession *rec = smgr_find(m, id);
+    if (rec && rec->responds) {
+        if (id_out) snprintf(id_out, FDX_SESSION_ID_LEN + 1, "%s", id);
+        return SMGR_OK;
+    }
+    /* same id => the session process reopens its storage namespace and
+     * restores the conversation (identity + history preserved) */
     return spawn_session(m, id, project, task, id_out);
 }
 

@@ -83,6 +83,47 @@ void app_sync_sessions(App *ap) {
     pthread_mutex_unlock(&ap->smgr_mx);
 }
 
+/* ---- persisted-conversation picker (--resume, /resume) ---- */
+
+static void resume_filter(App *ap) {
+    free(ap->resume_idx);
+    ap->resume_idx = NULL;
+    ap->resume_m = 0;
+    const char *q = ap->resume_ed.buf.s;
+    size_t cap = 0;
+    for (size_t i = 0; i < ap->resume_n; i++) {
+        StoredSession *s = &ap->resume_v[i];
+        int match = 1;
+        if (q[0]) {
+            char hay[640];
+            snprintf(hay, sizeof hay, "%s %s", s->id, s->title);
+            match = fuzzy_match(q, hay) || strcasestr(hay, q) != NULL;
+        }
+        if (!match) continue;
+        if (ap->resume_m == cap) {
+            cap = cap ? cap * 2 : 16;
+            ap->resume_idx = xrealloc(ap->resume_idx, cap * sizeof *ap->resume_idx);
+        }
+        ap->resume_idx[ap->resume_m++] = (int)i;
+    }
+    if (ap->resume_sel >= (int)ap->resume_m)
+        ap->resume_sel = ap->resume_m ? (int)ap->resume_m - 1 : 0;
+    if (ap->resume_sel < 0) ap->resume_sel = 0;
+}
+
+void app_open_resume_picker(App *ap) {
+    free(ap->resume_v);
+    ap->resume_v = NULL;
+    ap->resume_n = 0;
+    smgr_list_persisted(&ap->smgr, ap->root, &ap->resume_v, &ap->resume_n);
+    ed_clear(&ap->resume_ed);
+    ap->resume_sel = 0;
+    ap->resume_note[0] = 0;
+    resume_filter(ap);
+    ap->state = ST_RESUME;
+    ap->dirty = 1;
+}
+
 /* ---- Agents Hub details pane ---- */
 
 static TuiSession *hub_selected(App *ap) {
@@ -1019,9 +1060,7 @@ void app_do_command(App *ap, const char *line) {
         snprintf(ap->cur->task, sizeof ap->cur->task, "%.511s", arg);
         sys_msg(ap, xstrdupf("Session renamed to: %.100s", arg));
     } else if (!strcmp(cmd, "/resume")) {
-        app_sync_sessions(ap);
-        ap->state = ST_AGENTS_HUB;
-        ap->hub_sel = 0;
+        app_open_resume_picker(ap);   /* Tab in the picker opens the live hub */
     } else if (!strcmp(cmd, "/export")) cmd_export(ap, arg);
     else if (!strcmp(cmd, "/doctor")) cmd_doctor(ap);
     else if (!strcmp(cmd, "/heapdump")) {
@@ -1454,14 +1493,21 @@ static void *create_thread_main(void *arg) {
     char id[9] = "";
     pthread_mutex_lock(&ap->smgr_mx);
     smgr_adopt(&ap->smgr);     /* the session limit counts what is live now */
-    int rc = smgr_create(&ap->smgr, ap->root,
+    int rc;
+    if (ap->create_resume_id[0])
+        rc = smgr_resume(&ap->smgr, ap->root, ap->create_resume_id, id);
+    else
+        rc = smgr_create(&ap->smgr, ap->root,
                          ap->create_task[0] ? ap->create_task : NULL, id);
     pthread_mutex_unlock(&ap->smgr_mx);
     snprintf(ap->create_id, sizeof ap->create_id, "%s", id);
-    if (rc != 0)
-        snprintf(ap->create_err, sizeof ap->create_err,
-                 rc == -2 ? "Session limit reached — stop one first (hub: D)."
-                          : "Session creation failed (see session log).");
+    if (rc != 0) {
+        if (rc == SMGR_ERR_LIMIT)
+            snprintf(ap->create_err, sizeof ap->create_err,
+                     "Session limit reached — stop one first (hub: D).");
+        else
+            snprintf(ap->create_err, sizeof ap->create_err, "%s", smgr_strerror(rc));
+    }
     ap->create_done = 1;
     ev_post(EV_SESS_CREATED, 0);
     return NULL;
@@ -1473,9 +1519,25 @@ static void start_session_create(App *ap, const char *task) {
     ap->create_done = 0;
     ap->create_id[0] = 0;
     ap->create_err[0] = 0;
+    ap->create_resume_id[0] = 0;
     snprintf(ap->create_task, sizeof ap->create_task, "%s", task ? task : "");
     if (pthread_create(&ap->create_thread, NULL, create_thread_main, ap) != 0) {
         create_thread_main(ap);   /* fallback: run inline */
+        ap->pending_create = 0;
+    }
+}
+
+/* reopen a persisted conversation (or attach when it is already live) */
+static void start_session_resume(App *ap, const char *id) {
+    if (ap->pending_create) return;
+    ap->pending_create = 1;
+    ap->create_done = 0;
+    ap->create_id[0] = 0;
+    ap->create_err[0] = 0;
+    ap->create_task[0] = 0;
+    snprintf(ap->create_resume_id, sizeof ap->create_resume_id, "%s", id);
+    if (pthread_create(&ap->create_thread, NULL, create_thread_main, ap) != 0) {
+        create_thread_main(ap);
         ap->pending_create = 0;
     }
 }
@@ -1485,24 +1547,47 @@ static void finish_session_create(App *ap) {
     pthread_join(ap->create_thread, NULL);
     ap->create_done = 0;
     ap->pending_create = 0;
+    int was_resume = ap->create_resume_id[0] != 0;
     if (ap->create_id[0]) {
         app_sync_sessions(ap);
         TuiSession *t = app_session_by_id(ap, ap->create_id);
         if (t) {
             attach_and_open(ap, t);
-            snprintf(t->task, sizeof t->task, "%.511s", ap->create_task);
+            if (!was_resume)
+                snprintf(t->task, sizeof t->task, "%.511s", ap->create_task);
             /* the session process auto-started --task at boot (PRD 20.2);
              * the attach snapshot already carries the user message — do not
              * send it again (that would queue a duplicate run) */
         }
         ap->create_id[0] = 0;
     } else {
-        if (ap->cur) sys_msg_error(ap, ap->create_err[0] ? ap->create_err : "Session creation failed.");
-        else snprintf(ap->hub_error, sizeof ap->hub_error, "Session creation failed: %.200s",
-                      ap->create_err[0] ? ap->create_err : "unknown error");
-        ap->state = ST_AGENTS_HUB;
+        const char *err = ap->create_err[0] ? ap->create_err : "Session creation failed.";
+        if (ap->cur) sys_msg_error(ap, err);
+        if (was_resume) {
+            snprintf(ap->resume_note, sizeof ap->resume_note, "%.200s", err);
+            ap->state = ST_RESUME;
+        } else {
+            if (!ap->cur) snprintf(ap->hub_error, sizeof ap->hub_error,
+                                   "Session creation failed: %.200s", err);
+            ap->state = ST_AGENTS_HUB;
+        }
     }
+    ap->create_resume_id[0] = 0;
     ap->create_err[0] = 0;
+    ap->dirty = 1;
+}
+
+/* Enter in the picker: attach when live, otherwise reopen the persisted id */
+static void resume_restore(App *ap) {
+    if (ap->resume_m == 0) return;
+    StoredSession *s = &ap->resume_v[ap->resume_idx[ap->resume_sel]];
+    TuiSession *t = app_session_by_id(ap, s->id);
+    if (t && t->responds) {
+        attach_and_open(ap, t);
+        return;
+    }
+    ap->resume_note[0] = 0;
+    start_session_resume(ap, s->id);
     ap->dirty = 1;
 }
 
@@ -1527,6 +1612,11 @@ static void dispatch(App *ap, Key *k) {
             if (ap->hub_sel < 0) ap->hub_sel = 0;
             if (ap->hub_sel >= (int)ap->nsess) ap->hub_sel = ap->nsess ? (int)ap->nsess - 1 : 0;
             if (ap->hub_details) hub_fetch_agents(ap);
+        } else if (ap->state == ST_RESUME) {
+            ap->resume_sel -= dir;
+            if (ap->resume_sel < 0) ap->resume_sel = 0;
+            if (ap->resume_sel >= (int)ap->resume_m)
+                ap->resume_sel = ap->resume_m ? (int)ap->resume_m - 1 : 0;
         } else if (ap->state == ST_CONVERSATION) {
             if (ap->popup.kind != POPUP_NONE) {
                 ap->popup.sel -= dir;
@@ -1697,6 +1787,53 @@ static void dispatch(App *ap, Key *k) {
                     break;
                 default: break;
             }
+            break;
+        }
+        case ST_RESUME: {
+            Editor *e = &ap->resume_ed;
+            switch (k->code) {
+                case K_CHAR: ed_insert_cp(e, k->cp); resume_filter(ap); break;
+                case K_BSP: ed_backspace(e); resume_filter(ap); break;
+                case K_DEL: ed_delete(e); resume_filter(ap); break;
+                case K_LEFT: ed_left(e); break;
+                case K_RIGHT: ed_right(e); break;
+                case K_HOME: ed_home(e); break;
+                case K_END: ed_end(e); break;
+                case CTRL_KEY('a'): ed_home(e); break;
+                case CTRL_KEY('e'): ed_end(e); break;
+                case CTRL_KEY('u'): ed_kill_home(e); resume_filter(ap); break;
+                case CTRL_KEY('k'): ed_kill_end(e); resume_filter(ap); break;
+                case CTRL_KEY('w'): ed_kill_word(e); resume_filter(ap); break;
+                case CTRL_KEY('y'): ed_yank(e); resume_filter(ap); break;
+                case K_UP:
+                    if (ap->resume_sel > 0) ap->resume_sel--;
+                    break;
+                case K_DOWN:
+                    if (ap->resume_sel < (int)ap->resume_m - 1) ap->resume_sel++;
+                    break;
+                case K_PGUP:
+                    ap->resume_sel -= 10;
+                    if (ap->resume_sel < 0) ap->resume_sel = 0;
+                    break;
+                case K_PGDN:
+                    ap->resume_sel += 10;
+                    if (ap->resume_sel >= (int)ap->resume_m)
+                        ap->resume_sel = ap->resume_m ? (int)ap->resume_m - 1 : 0;
+                    break;
+                case K_ENTER:
+                    resume_restore(ap);
+                    break;
+                case K_TAB:                 /* the live Agents Hub stays reachable */
+                    app_sync_sessions(ap);
+                    ap->state = ST_AGENTS_HUB;
+                    ap->hub_sel = 0;
+                    break;
+                case K_ESC: case CTRL_KEY('c'): case CTRL_KEY('g'):
+                    ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
+                    break;
+                default: break;
+            }
+            ap->dirty = 1;
             break;
         }
         case ST_TEAM: {

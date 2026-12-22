@@ -224,3 +224,116 @@ int storage_load(AgentMgr *m) {
     pthread_mutex_unlock(&MX);
     return n;
 }
+
+/* --- listing persisted conversations (resume picker, --continue) --- */
+static int cmp_stored(const void *a, const void *b) {
+    const StoredSession *x = a, *y = b;
+    if (x->last_active != y->last_active) return x->last_active < y->last_active ? 1 : -1;
+    return strcmp(x->id, y->id);
+}
+
+/* parse one session file into a summary; 0 = ok */
+static int read_session_summary(const char *path, const char *id, StoredSession *out) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    char hdr[64];
+    if (!fgets(hdr, sizeof hdr, f) || strncmp(hdr, "FDXSESSION1", 11) != 0) {
+        fclose(f);
+        return -1;
+    }
+    memset(out, 0, sizeof *out);
+    snprintf(out->id, sizeof out->id, "%s", id);
+    char line[512];
+    int first_agent = 1;
+    while (fgets(line, sizeof line, f)) {
+        if (strncmp(line, "END", 3) == 0) break;
+        if (line[0] == 'A') {
+            int aid, status; long created, updated;
+            size_t nl, tl;
+            if (sscanf(line, "A %d %d %ld %ld %zu %zu", &aid, &status,
+                       &created, &updated, &nl, &tl) != 6) continue;
+            char *name = read_payload(f, nl);
+            fgetc(f);
+            char *task = read_payload(f, tl);
+            fgetc(f);
+            if (first_agent) {
+                snprintf(out->title, sizeof out->title, "%s",
+                         task[0] ? task : name);
+                first_agent = 0;
+            }
+            if (updated > out->last_active) out->last_active = updated;
+            free(name); free(task);
+        } else if (line[0] == 'M') {
+            int mid, type; long ts; size_t len;
+            if (sscanf(line, "M %d %d %ld %zu", &mid, &type, &ts, &len) != 4) continue;
+            char *content = read_payload(f, len);
+            fgetc(f);
+            free(content);
+            out->msg_count++;
+            if (ts > out->last_active) out->last_active = ts;
+        } else if (line[0] == 'D') {
+            size_t len;
+            if (sscanf(line, "D %zu", &len) != 1) continue;
+            char *d = read_payload(f, len);
+            fgetc(f);
+            free(d);
+        } else if (line[0] == 'X') {
+            char idbuf[64]; size_t lines, len;
+            if (sscanf(line, "X %63s %zu %zu", idbuf, &lines, &len) != 3) continue;
+            char *c = read_payload(f, len);
+            fgetc(f);
+            free(c);
+        }
+    }
+    fclose(f);
+    return 0;
+}
+
+int storage_list_sessions(const char *project_root, StoredSession **out, size_t *n) {
+    if (out) *out = NULL;
+    if (n) *n = 0;
+    if (!project_root || !out || !n) return -1;
+
+    char *home = fs_home_dir();
+    char dir[1024];
+    snprintf(dir, sizeof dir, "%s/.local/share/fdx/sessions", home);
+    free(home);
+
+    char prefix[32];
+    snprintf(prefix, sizeof prefix, "%016llx-",
+             (unsigned long long)hash_str(project_root));
+    size_t plen = strlen(prefix);
+
+    size_t cnt = 0;
+    char **names = fs_list_dir(dir, &cnt);
+    if (!names) return 0;
+
+    StoredSession *v = NULL;
+    size_t nv = 0, cap = 0;
+    for (size_t i = 0; i < cnt; i++) {
+        const char *nm = names[i];
+        size_t l = strlen(nm);
+        if (l <= plen + 4 || strncmp(nm, prefix, plen) != 0) continue;
+        if (strcmp(nm + l - 4, ".fdx") != 0) continue;
+        char id[64];
+        size_t idl = l - plen - 4;
+        if (idl == 0 || idl >= sizeof id) continue;
+        memcpy(id, nm + plen, idl);
+        id[idl] = 0;
+
+        char path[1300];
+        snprintf(path, sizeof path, "%s/%s", dir, nm);
+        StoredSession s;
+        if (read_session_summary(path, id, &s) != 0) continue;
+        if (nv == cap) {
+            cap = cap ? cap * 2 : 8;
+            v = xrealloc(v, cap * sizeof *v);
+        }
+        v[nv++] = s;
+    }
+    fs_free_list(names, cnt);
+    if (nv > 1) qsort(v, nv, sizeof *v, cmp_stored);
+    *out = v;
+    *n = nv;
+    return (int)nv;
+}

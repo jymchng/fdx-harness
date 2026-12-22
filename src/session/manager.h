@@ -8,6 +8,7 @@
 #include "../runtime/runtime.h"
 #include "../ipc/ipc.h"
 #include "../config.h"
+#include "../storage.h"
 
 typedef struct {
     char id[FDX_SESSION_ID_LEN + 1];
@@ -36,6 +37,7 @@ typedef struct {
 #define SMGR_ERR_SOCKET    -5
 #define SMGR_ERR_RUNTIME   -6
 #define SMGR_ERR_PROJECT   -7
+#define SMGR_ERR_NOTFOUND  -8
 
 int  smgr_init(SessionManager *m, const Config *cfg);
 void smgr_free(SessionManager *m);
@@ -45,6 +47,16 @@ const char *smgr_strerror(int rc);
 /* spawn a detached fdx-session process and wait (bounded) for its handshake;
  * on success id_out receives the new session id */
 int  smgr_create(SessionManager *m, const char *project, const char *task,
+                 char *id_out);
+/* start (or adopt, when live) a session under an explicit id */
+int  smgr_start_id(SessionManager *m, const char *project, const char *task,
+                   const char *id, char *id_out);
+/* persisted conversations of a project, most recent first */
+int  smgr_list_persisted(SessionManager *m, const char *project,
+                         StoredSession **out, size_t *n);
+/* attach to a live session or start it again under the same id so its
+ * persisted history is restored; never runs a duplicate process */
+int  smgr_resume(SessionManager *m, const char *project, const char *id,
                  char *id_out);
 /* canonical socket path for a session: <runtime>/sockets/<id>.sock.
  * Returns 0 only when the path is exactly that layout. */
