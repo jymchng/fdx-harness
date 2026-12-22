@@ -192,6 +192,21 @@ int config_settings_import_save(Config *c, const char *json, const char *conflic
                                 const char *path, char *preview, size_t n,
                                 char *err, size_t errn);
 
+/* Named profiles in the user config dir (profiles.json, atomic + validated).
+ * Applying a profile goes through config_settings_import_save, so it gets the
+ * same preview, conflict and rollback behavior as a JSON import. */
+#define FDX_PROFILE_MAX 32
+#define FDX_PROFILE_NAME_MAX 64
+int config_profile_save(const Config *c, const char *profiles_path, const char *name,
+                        char *err, size_t errn);
+int config_profile_list(const char *profiles_path, char names[][FDX_PROFILE_NAME_MAX],
+                        int max, char *active, size_t active_n, char *err, size_t errn);
+int config_profile_apply(Config *c, const char *profiles_path, const char *name,
+                         const char *settings_path, char *preview, size_t n,
+                         char *err, size_t errn);
+int config_profile_delete(const char *profiles_path, const char *name, char *err, size_t errn);
+int config_profile_clear_active(const char *profiles_path);
+
 /* Permission default-mode vocabulary shared with ux.c and the settings UI. */
 int config_perm_mode_count(void);
 const char *config_perm_mode_name(int index);

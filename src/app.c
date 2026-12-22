@@ -435,6 +435,7 @@ void app_build_theme_popup(App *ap) {
 
 /* defined with the permission scope helpers below */
 static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n);
+static void profiles_path(char *buf, size_t n);
 
 static int app_settings_changed_count(App *ap) {
     Popup *p = &ap->popup;
@@ -541,9 +542,11 @@ static void app_settings_adjust(App *ap, int delta) {
     if (p->sel < 0 || p->sel >= p->settings_count) return;
     int row = p->settings_rows[p->sel];
     if (!config_setting_adjust(&ap->cfg, row, delta)) return;
-    char path[1024];
+    char path[1024], ppath[1024];
     perm_scope_path(ap, "user", path, sizeof path);
     (void)config_setting_save(&ap->cfg, row, path);
+    profiles_path(ppath, sizeof ppath);
+    (void)config_profile_clear_active(ppath);
     app_build_settings_popup(ap);
     ap->dirty = 1;
 }
@@ -551,7 +554,7 @@ static void app_settings_adjust(App *ap, int delta) {
 static void app_settings_reset(App *ap, int all) {
     Popup *p = &ap->popup;
     int row = p->sel >= 0 && p->sel < p->settings_count ? p->settings_rows[p->sel] : -1;
-    char path[1024];
+    char path[1024], ppath[1024];
     perm_scope_path(ap, "user", path, sizeof path);
     if (all) {
         config_setting_reset_all(&ap->cfg);
@@ -561,6 +564,8 @@ static void app_settings_reset(App *ap, int all) {
         config_setting_reset(&ap->cfg, row);
         (void)config_setting_save(&ap->cfg, row, path);
     }
+    profiles_path(ppath, sizeof ppath);
+    (void)config_profile_clear_active(ppath);
     app_build_settings_popup(ap);
     ap->dirty = 1;
 }
@@ -1085,6 +1090,12 @@ static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n) {
     }
 }
 
+static void profiles_path(char *buf, size_t n) {
+    char *home = fs_home_dir();
+    snprintf(buf, n, "%s/.config/fdx/profiles.json", home);
+    free(home);
+}
+
 static const char *approval_tool_name(const char *title) {
     if (!title) return "run";
     if (strcasestr(title, "create")) return "create";
@@ -1386,6 +1397,9 @@ void app_do_command(App *ap, const char *line) {
             if (applied < 0) {
                 sys_msg_error(ap, xstrdupf("Import failed and was rolled back: %s", err));
             } else {
+                char ppath[1024];
+                profiles_path(ppath, sizeof ppath);
+                (void)config_profile_clear_active(ppath);
                 char summary[96];
                 ux_settings_import_summary(applied, summary, sizeof summary);
                 sys_msg(ap, xstrdupf("%s:\n%s", summary, ap->config_import_preview));
@@ -1397,6 +1411,57 @@ void app_do_command(App *ap, const char *line) {
             ap->config_import_ready = 0;
             ap->config_import_preview[0] = 0;
             sys_msg(ap, "Pending settings import discarded.");
+            return;
+        }
+        if (!strcmp(arg, "profiles")) {
+            char path[1024], active[FDX_PROFILE_NAME_MAX] = "", err[192] = "";
+            char names[FDX_PROFILE_MAX][FDX_PROFILE_NAME_MAX];
+            profiles_path(path, sizeof path);
+            int count = config_profile_list(path, names, FDX_PROFILE_MAX, active, sizeof active, err, sizeof err);
+            if (count < 0) { sys_msg_error(ap, xstrdupf("Could not read profiles: %s", err)); return; }
+            Sb b; sb_init(&b);
+            char active_label[96];
+            ux_settings_profile_label(active, active_label, sizeof active_label);
+            sb_addf(&b, "Profiles (%s):", active_label);
+            for (int i = 0; i < count && i < FDX_PROFILE_MAX; i++) sb_addf(&b, "\n  %s%s", names[i],
+                !strcmp(names[i], active) ? " (active)" : "");
+            if (count == 0) sb_add(&b, "\n  (none)");
+            sys_msg(ap, b.s);
+            sb_free(&b);
+            return;
+        }
+        if (!strncmp(arg, "profile=", 8)) {
+            char path[1024], err[192] = "";
+            profiles_path(path, sizeof path);
+            if (config_profile_save(&ap->cfg, path, arg + 8, err, sizeof err) != 0)
+                sys_msg_error(ap, xstrdupf("Could not save profile: %s", err));
+            else
+                sys_msg(ap, xstrdupf("Saved profile \"%s\".", arg + 8));
+            return;
+        }
+        if (!strncmp(arg, "profile_apply=", 14)) {
+            char profiles[1024], settings[1024], preview[512], err[192] = "";
+            profiles_path(profiles, sizeof profiles);
+            perm_scope_path(ap, "user", settings, sizeof settings);
+            int changes = config_profile_apply(&ap->cfg, profiles, arg + 14, settings,
+                                               preview, sizeof preview, err, sizeof err);
+            if (changes < 0) {
+                sys_msg_error(ap, xstrdupf("Could not apply profile (rolled back): %s", err));
+            } else {
+                char summary[96];
+                ux_settings_import_summary(changes, summary, sizeof summary);
+                sys_msg(ap, xstrdupf("Profile \"%s\" applied. %s:\n%s", arg + 14, summary, preview));
+                ap->dirty = 1;
+            }
+            return;
+        }
+        if (!strncmp(arg, "profile_delete=", 15)) {
+            char path[1024], err[192] = "";
+            profiles_path(path, sizeof path);
+            if (config_profile_delete(path, arg + 15, err, sizeof err) != 0)
+                sys_msg_error(ap, xstrdupf("Could not delete profile: %s", err));
+            else
+                sys_msg(ap, xstrdupf("Deleted profile \"%s\".", arg + 15));
             return;
         }
         if (arg[0]) {
@@ -1429,6 +1494,9 @@ void app_do_command(App *ap, const char *line) {
                     char path[1024];
                     perm_scope_path(ap, "user", path, sizeof path);
                     (void)config_setting_save(&ap->cfg, setting, path);
+                    char ppath[1024];
+                    profiles_path(ppath, sizeof ppath);
+                    (void)config_profile_clear_active(ppath);
                     char shown[64];
                     config_setting_value(&ap->cfg, setting, shown, sizeof shown);
                     sys_msg(ap, xstrdupf("%s = %s", key, shown));

@@ -86,6 +86,8 @@ const char *ux_mode_pill(UxMode m);    /* "⏵⏵ accept edits on" style pill or
 void ux_settings_leave_prompt(int changed, char *buf, size_t n);
 /* Import confirmation line for the /config command. */
 void ux_settings_import_summary(int applied, char *buf, size_t n);
+/* "active: <name>" or "active: custom". */
+void ux_settings_profile_label(const char *active, char *buf, size_t n);
 UxMode ux_mode_next(UxMode m);
 /* Canonical Claude Code name for the session IPC ("default", "acceptEdits",
  * "plan", "auto", "dontAsk", "bypassPermissions"). */

@@ -228,3 +228,19 @@ The command surface now also supports:
 
 Focus tests cover export redaction, preview/replace/keep, invalid JSON and
 values, unknown-key preservation and rollback on a failed write.
+
+## Named profiles
+
+Profiles are stored in `~/.config/fdx/profiles.json` as
+`{"version":1,"active":"focus","profiles":{"focus":{...settings...}}}`.
+The file is written atomically and every entry is validated before it is
+listed or applied.
+
+- `profile=<name>` saves the current effective rows and marks it active.
+- `profiles` lists names and `active: <name>` (or `active: custom`).
+- `profile_apply=<name>` turns the profile into the same
+  `{"settings":...}` import document and goes through
+  `config_settings_import_save`, so preview and rollback are shared.
+- `profile_delete=<name>` removes it and clears the active marker if needed.
+- Any direct settings edit/reset/import clears the active marker, so the
+  display honestly becomes `custom`.

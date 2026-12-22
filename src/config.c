@@ -1000,6 +1000,220 @@ int config_settings_import_save(Config *c, const char *json, const char *conflic
     return changes;
 }
 
+/* ---- named config profiles ---- */
+
+static JVal *profiles_load(const char *path, char *err, size_t errn) {
+    FILE *f = path ? fopen(path, "r") : NULL;
+    JVal *root = NULL;
+    if (f) {
+        Sb b; sb_init(&b);
+        char buf[4096]; size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) sb_addn(&b, buf, n);
+        fclose(f);
+        root = b.len ? j_parse(b.s, b.len) : NULL;
+        sb_free(&b);
+    } else {
+        root = j_obj();
+    }
+    if (!root || root->t != J_OBJ) {
+        j_free(root);
+        snprintf(err, errn, "profiles file is not a JSON object");
+        return NULL;
+    }
+    JVal *version = j_obj_get(root, "version");
+    if (version && j_as_num(version, 1) != 1) {
+        j_free(root);
+        snprintf(err, errn, "unsupported profiles version");
+        return NULL;
+    }
+    JVal *profiles = j_obj_get(root, "profiles");
+    if (!profiles || profiles->t != J_OBJ) {
+        profiles = j_obj();
+        j_obj_set(root, "profiles", profiles);
+    }
+    return root;
+}
+
+static int profiles_store(const char *path, JVal *root) {
+    char *dump = j_dump(root);
+    j_free(root);
+    if (!dump) return -1;
+    int rc = write_json_atomic(path, dump);
+    free(dump);
+    return rc;
+}
+
+static int profile_name(const char *name, char *out, size_t n) {
+    if (!name) return -1;
+    char *clean = trim_dup(name, strlen(name));
+    int ok = clean[0] && strlen(clean) < n;
+    for (const char *p = clean; ok && *p; p++)
+        if ((unsigned char)*p < 32) ok = 0;
+    if (ok) snprintf(out, n, "%s", clean);
+    free(clean);
+    return ok ? 0 : -1;
+}
+
+static JVal *settings_obj_from_config(const Config *c) {
+    JVal *settings = j_obj();
+    for (int i = 0; i < config_setting_count(); i++) {
+        char value[64];
+        config_setting_value(c, i, value, sizeof value);
+        j_obj_set(settings, SETTINGS[i].key,
+                  SETTINGS[i].kind == SETTING_MODE ? j_str(value) : j_bool(!strcmp(value, "on")));
+    }
+    return settings;
+}
+
+static int profile_validate(JVal *settings, char *err, size_t errn) {
+    if (!settings || settings->t != J_OBJ) {
+        snprintf(err, errn, "profile settings must be an object");
+        return -1;
+    }
+    for (size_t i = 0; i < settings->n; i++) {
+        const char *key = settings->keys[i];
+        JVal *raw = settings->items[i];
+        int index = config_setting_find(key);
+        if (index < 0) {
+            snprintf(err, errn, "unknown setting \"%s\"", key);
+            return -1;
+        }
+        char value[64] = "";
+        if (raw->t == J_BOOL) snprintf(value, sizeof value, "%s", raw->boolean ? "on" : "off");
+        else if (raw->t == J_STR) snprintf(value, sizeof value, "%s", raw->str);
+        else {
+            snprintf(err, errn, "%s must be a string or boolean", key);
+            return -1;
+        }
+        char reason[160];
+        if (config_setting_validate(index, value, reason, sizeof reason) != 0) {
+            snprintf(err, errn, "%s", reason);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+int config_profile_save(const Config *c, const char *profiles_path, const char *name,
+                        char *err, size_t errn) {
+    char clean[FDX_PROFILE_NAME_MAX];
+    if (profile_name(name, clean, sizeof clean) != 0) {
+        snprintf(err, errn, "profile name must be 1-%d printable characters", FDX_PROFILE_NAME_MAX - 1);
+        return -1;
+    }
+    JVal *root = profiles_load(profiles_path, err, errn);
+    if (!root) return -1;
+    JVal *profiles = j_obj_get(root, "profiles");
+    j_obj_set(profiles, clean, settings_obj_from_config(c));
+    j_obj_set(root, "active", j_str(clean));
+    int rc = profiles_store(profiles_path, root);
+    if (rc != 0) snprintf(err, errn, "could not write profiles file");
+    return rc;
+}
+
+int config_profile_list(const char *profiles_path, char names[][FDX_PROFILE_NAME_MAX],
+                        int max, char *active, size_t active_n, char *err, size_t errn) {
+    JVal *root = profiles_load(profiles_path, err, errn);
+    if (!root) return -1;
+    JVal *profiles = j_obj_get(root, "profiles");
+    int count = 0;
+    for (size_t i = 0; i < profiles->n; i++) {
+        char reason[160];
+        if (profile_validate(profiles->items[i], reason, sizeof reason) != 0) {
+            snprintf(err, errn, "profile \"%s\": %s", profiles->keys[i], reason);
+            j_free(root);
+            return -1;
+        }
+        if (names && count < max)
+            snprintf(names[count], FDX_PROFILE_NAME_MAX, "%s", profiles->keys[i]);
+        count++;
+    }
+    if (active && active_n) snprintf(active, active_n, "%s", j_as_str(j_obj_get(root, "active"), ""));
+    j_free(root);
+    return count;
+}
+
+int config_profile_apply(Config *c, const char *profiles_path, const char *name,
+                         const char *settings_path, char *preview, size_t n,
+                         char *err, size_t errn) {
+    char clean[FDX_PROFILE_NAME_MAX];
+    if (profile_name(name, clean, sizeof clean) != 0) {
+        snprintf(err, errn, "invalid profile name");
+        return -1;
+    }
+    JVal *root = profiles_load(profiles_path, err, errn);
+    if (!root) return -1;
+    JVal *profiles = j_obj_get(root, "profiles");
+    JVal *target = j_obj_get(profiles, clean);
+    if (!target) {
+        snprintf(err, errn, "profile \"%s\" not found", clean);
+        j_free(root);
+        return -1;
+    }
+    char reason[160];
+    if (profile_validate(target, reason, sizeof reason) != 0) {
+        snprintf(err, errn, "profile \"%s\": %s", clean, reason);
+        j_free(root);
+        return -1;
+    }
+    char *settings_dump = j_dump(target);
+    if (!settings_dump) { j_free(root); return -1; }
+    Sb document; sb_init(&document);
+    sb_addf(&document, "{\"settings\":%s}", settings_dump);
+    free(settings_dump);
+
+    Config backup = *c;
+    int changes = config_settings_import_save(c, document.s, "replace", settings_path,
+                                              preview, n, err, errn);
+    sb_free(&document);
+    if (changes < 0) {
+        *c = backup;
+        j_free(root);
+        return -1;
+    }
+    j_obj_set(root, "active", j_str(clean));
+    if (profiles_store(profiles_path, root) != 0) {
+        *c = backup;
+        (void)config_settings_save_all(&backup, settings_path);
+        snprintf(err, errn, "could not update the active profile");
+        return -1;
+    }
+    return changes;
+}
+
+int config_profile_delete(const char *profiles_path, const char *name, char *err, size_t errn) {
+    char clean[FDX_PROFILE_NAME_MAX];
+    if (profile_name(name, clean, sizeof clean) != 0) {
+        snprintf(err, errn, "invalid profile name");
+        return -1;
+    }
+    JVal *root = profiles_load(profiles_path, err, errn);
+    if (!root) return -1;
+    JVal *profiles = j_obj_get(root, "profiles");
+    JVal *removed = j_obj_take(profiles, clean);
+    if (!removed) {
+        snprintf(err, errn, "profile \"%s\" not found", clean);
+        j_free(root);
+        return -1;
+    }
+    j_free(removed);
+    if (!strcmp(j_as_str(j_obj_get(root, "active"), ""), clean))
+        j_obj_set(root, "active", j_str(""));
+    int rc = profiles_store(profiles_path, root);
+    if (rc != 0) snprintf(err, errn, "could not write profiles file");
+    return rc;
+}
+
+int config_profile_clear_active(const char *profiles_path) {
+    if (!profiles_path || access(profiles_path, F_OK) != 0) return 0;
+    char err[160];
+    JVal *root = profiles_load(profiles_path, err, sizeof err);
+    if (!root) return -1;
+    if (!strcmp(j_as_str(j_obj_get(root, "active"), ""), "")) { j_free(root); return 0; }
+    j_obj_set(root, "active", j_str(""));
+    return profiles_store(profiles_path, root);
+}
+
 /* ---- permission rule storage (shared with permissions.c) ---- */
 
 const char *config_perm_source_name(int source) {

@@ -288,6 +288,8 @@ Slash commands: `/help /clear /compact /context /model /config /status /theme /p
 
 `/config export` prints the effective settings as JSON: env-managed values are redacted and provider credentials/hooks are omitted. `/config import=<json>` validates and previews an import without writing (`import=keep:<json>` keeps non-default current values); `/config import_apply` commits it atomically with rollback on failure, and `/config import_cancel` discards the preview.
 
+Named profiles live in `~/.config/fdx/profiles.json` (atomic writes, validated on read): `/config profile=<name>` saves the current settings, `/config profiles` lists them with the active one (or `custom`), `/config profile_apply=<name>` applies one through the import preview/rollback path, and `/config profile_delete=<name>` removes it. Editing settings directly marks the active profile as custom.
+
 ## Configuration
 
 `~/.config/fdx/config.toml` (see `config/config.example.toml`). `FDX_CONFIG` selects another file; missing files are fine.

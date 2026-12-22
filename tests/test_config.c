@@ -339,6 +339,61 @@ int main(void) {
     CHECK(strcmp(before_rollback, after_rollback) == 0);
     system("rm -f /tmp/fdx_test_import.json");
 
+    /* ---- named config profiles ---- */
+    const char *profiles = "/tmp/fdx_test_profiles.json";
+    const char *profile_settings = "/tmp/fdx_test_profile_settings.json";
+    system("rm -f /tmp/fdx_test_profiles.json /tmp/fdx_test_profile_settings.json");
+    config_defaults(&c);
+    c.animation = 0;
+    snprintf(c.perm_default_mode, sizeof c.perm_default_mode, "plan");
+    char perr[192] = "";
+    CHECK(config_profile_save(&c, profiles, "focus", perr, sizeof perr) == 0);
+    char pnames[FDX_PROFILE_MAX][FDX_PROFILE_NAME_MAX], pactive[FDX_PROFILE_NAME_MAX];
+    CHECK(config_profile_list(profiles, pnames, FDX_PROFILE_MAX, pactive, sizeof pactive, perr, sizeof perr) == 1);
+    CHECK(strcmp(pnames[0], "focus") == 0 && strcmp(pactive, "focus") == 0);
+
+    Config d;
+    config_defaults(&d);
+    char ppreview[512];
+    int pchanges = config_profile_apply(&d, profiles, "focus", profile_settings,
+                                        ppreview, sizeof ppreview, perr, sizeof perr);
+    CHECK(pchanges >= 2);
+    CHECK(d.animation == 0 && strcmp(d.perm_default_mode, "plan") == 0);
+    CHECK(strstr(ppreview, "animation: on → off") != NULL);
+
+    CHECK(config_profile_delete(profiles, "focus", perr, sizeof perr) == 0);
+    CHECK(config_profile_list(profiles, pnames, FDX_PROFILE_MAX, pactive, sizeof pactive, perr, sizeof perr) == 0);
+    CHECK(strcmp(pactive, "") == 0);
+
+    FILE *prof_file = fopen(profiles, "w");
+    CHECK(prof_file != NULL);
+    fputs("{broken", prof_file);
+    fclose(prof_file);
+    CHECK(config_profile_list(profiles, pnames, FDX_PROFILE_MAX, pactive, sizeof pactive, perr, sizeof perr) == -1);
+    CHECK(strstr(perr, "not a JSON object") != NULL);
+
+    prof_file = fopen(profiles, "w");
+    CHECK(prof_file != NULL);
+    fputs("{\"version\":1,\"profiles\":{\"bad\":{\"permission_mode\":\"nope\"}}}", prof_file);
+    fclose(prof_file);
+    CHECK(config_profile_list(profiles, pnames, FDX_PROFILE_MAX, pactive, sizeof pactive, perr, sizeof perr) == -1);
+    CHECK(strstr(perr, "permission_mode must be one of") != NULL);
+
+    config_defaults(&c);
+    c.animation = 0;
+    CHECK(config_profile_save(&c, profiles, "focus", perr, sizeof perr) == 0);
+    config_defaults(&d);
+    char before_profile[64];
+    config_setting_value(&d, 0, before_profile, sizeof before_profile);
+    CHECK(config_profile_apply(&d, profiles, "focus", "/proc/fdx-no-write/settings.json",
+                               ppreview, sizeof ppreview, perr, sizeof perr) == -1);
+    char after_profile[64];
+    config_setting_value(&d, 0, after_profile, sizeof after_profile);
+    CHECK(strcmp(before_profile, after_profile) == 0);
+    CHECK(config_profile_apply(&d, profiles, "missing", profile_settings,
+                               ppreview, sizeof ppreview, perr, sizeof perr) == -1);
+    system("rm -f /tmp/fdx_test_profiles.json /tmp/fdx_test_profile_settings.json");
+
     /* missing file keeps defaults */
     config_defaults(&c);
     CHECK(config_load(&c, "/tmp/definitely_missing_fdx.toml") == 0);
