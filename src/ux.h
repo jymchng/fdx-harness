@@ -109,7 +109,6 @@ typedef enum {
 
 const char *ux_mode_label(UxMode m);   /* "manual", "accept edits on", ... */
 const char *ux_mode_pill(UxMode m);
-
 /* Note sent to the model when a plan is approved or rejected: the user's
  * comment, and the edited plan when they changed it. NULL when neither. */
 char *ux_plan_note(const char *comment, const char *plan, int edited);
@@ -130,6 +129,9 @@ size_t ux_plan_history_push(UxPlanHistory *h, const char *plan);
 const char *ux_plan_history_current(const UxPlanHistory *h);
 /* Moves the selection by delta (clamped). Returns 1 when it moved. */
 int ux_plan_history_step(UxPlanHistory *h, int delta);
+
+/* mode a plan approval leaves the session in (accept edits or manual) */
+UxMode ux_plan_approval_mode(int accept_edits);
 UxMode ux_mode_next(UxMode m);
 /* Canonical Claude Code name for the session IPC ("default", "acceptEdits",
  * "plan", "auto", "dontAsk", "bypassPermissions"). */

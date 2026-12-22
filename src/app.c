@@ -1605,6 +1605,29 @@ static char *plan_decision_note(App *ap, TuiSession *t) {
     return s.s;
 }
 
+/* A plan approval changes the mode in the engine; mirror it in the TUI so the
+ * pill and the session record agree without waiting for another event. */
+static void plan_approval_mode(App *ap, TuiSession *t, int accept_edits) {
+    ap->mode = ux_plan_approval_mode(accept_edits);
+    if (t) snprintf(t->mode, sizeof t->mode, "%s", accept_edits ? "acceptEdits" : "manual");
+    ap->dirty = 1;
+}
+
+/* Every mode-changing path goes through here: the session owns the mode, so
+ * a TUI-only change leaves the engine enforcing the old one. Returns 0 when
+ * the mode took effect. */
+static int app_set_mode(App *ap, UxMode mode) {
+    if (ap->cur && ap->cur->attached) {
+        if (tui_set_mode(ap->cur, ux_mode_ipc_name(mode)) != 0) {
+            sys_msg_error(ap, "Could not change the session permission mode.");
+            return -1;
+        }
+    }
+    ap->mode = mode;
+    ap->dirty = 1;
+    return 0;
+}
+
 static void cmd_permissions(App *ap, const char *arg) {
     if (arg && *arg) {
         /* /permissions mode [name]: show or switch the permission mode */
@@ -1630,9 +1653,8 @@ static void cmd_permissions(App *ap, const char *arg) {
                 sys_msg_error(ap, "Bypass permissions is disabled by settings (permissions.disableBypassPermissionsMode).");
                 return;
             }
-            ap->mode = (UxMode)m;
-            ap->dirty = 1;
-            sys_msg(ap, xstrdupf("Permission mode set to %s.", ux_mode_label(ap->mode)));
+            if (app_set_mode(ap, (UxMode)m) == 0)
+                sys_msg(ap, xstrdupf("Permission mode set to %s.", ux_mode_label(ap->mode)));
             return;
         }
         /* /permissions allow|deny|ask [user|project|local] <rule> */
@@ -2869,16 +2891,7 @@ static void dispatch(App *ap, Key *k) {
      * approval dialog (Tab amends) and the hub rename prompt (text input) */
     if (k->code == K_BTAB && ap->state != ST_APPROVAL &&
         !ap->rename_active && !ap->hub_spawn_active && !ap->hub_reply_active && !ap->hub_filter_active) {
-        UxMode next = ux_mode_next(ap->mode);
-        if (ap->cur && ap->cur->attached) {
-            /* the session owns the mode: show it only when it accepted */
-            if (tui_set_mode(ap->cur, ux_mode_ipc_name(next)) != 0) {
-                sys_msg_error(ap, "Could not change the session permission mode.");
-                return;
-            }
-        }
-        ap->mode = next;
-        ap->dirty = 1;
+        app_set_mode(ap, ux_mode_next(ap->mode));
         return;
     }
     /* wheel/touch scroll: same direction as Up/PgUp (older content) */
@@ -3535,7 +3548,11 @@ static void dispatch(App *ap, Key *k) {
                             if (is_plan) {
                                 char *note = plan_decision_note(ap, t);
                                 if (ap->appr_sel == UX_PLAN_KEEP) tui_reject_ex(t, note);
-                                else tui_approve_ex(t, ap->appr_sel == UX_PLAN_ACCEPT_EDITS, note);
+                                else {
+                                    int accept = ap->appr_sel == UX_PLAN_ACCEPT_EDITS;
+                                    tui_approve_ex(t, accept, note);
+                                    plan_approval_mode(ap, t, accept);
+                                }
                                 free(note);
                             } else {
                                 apply_perm_option(ap, t, opts[ap->appr_sel], ap->appr_comment.s);
@@ -3637,7 +3654,11 @@ static void dispatch(App *ap, Key *k) {
                         if (is_plan) {
                             char *note = plan_decision_note(ap, t);
                             if (ap->appr_sel == UX_PLAN_KEEP) tui_reject_ex(t, note);
-                            else tui_approve_ex(t, ap->appr_sel == UX_PLAN_ACCEPT_EDITS, note);
+                            else {
+                                int accept = ap->appr_sel == UX_PLAN_ACCEPT_EDITS;
+                                tui_approve_ex(t, accept, note);
+                                plan_approval_mode(ap, t, accept);
+                            }
                             free(note);
                         } else {
                             apply_perm_option(ap, t, opts[ap->appr_sel], NULL);
