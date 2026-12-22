@@ -274,6 +274,15 @@ int ux_perm_options(int exec, UxPermOption *out) {
     return n;
 }
 
+const char *ux_plan_label(UxPlanOption o) {
+    switch (o) {
+        case UX_PLAN_MANUAL:       return "Yes, manually approve edits";
+        case UX_PLAN_ACCEPT_EDITS: return "Yes, and accept edits";
+        case UX_PLAN_KEEP:         return "No, keep planning";
+        default:                   return "?";
+    }
+}
+
 /* ---------- permission modes ---------- */
 
 const char *ux_mode_label(UxMode m) {

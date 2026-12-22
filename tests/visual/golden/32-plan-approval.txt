@@ -9,8 +9,8 @@
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
 
  Would you like to proceed?
- ❯ 1. Yes, and accept edits
-   2. Yes, manually approve edits
+ ❯ 1. Yes, manually approve edits
+   2. Yes, and accept edits
    3. No, keep planning
  Tab to add a comment · PgUp/PgDn scroll
 
