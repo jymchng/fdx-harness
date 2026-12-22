@@ -35,7 +35,6 @@ int main(void) {
     config_perm_add(&cfg.perm_deny,  "Bash(touch *)", PERM_SRC_RUNTIME);
     config_perm_add(&cfg.perm_allow, "Bash(echo *)",  PERM_SRC_RUNTIME);
     config_perm_add(&cfg.perm_ask,   "Bash(whoami)",  PERM_SRC_RUNTIME);
-    config_perm_add(&cfg.perm_deny,  "WebFetch",      PERM_SRC_RUNTIME);
     /* project/dir scope: what "always allow access to <dir>" writes */
     char dirrule[400];
     snprintf(dirrule, sizeof dirrule, "Bash(*%s*)", proj);
@@ -97,15 +96,6 @@ int main(void) {
     CHECK(access(scopeddir, F_OK) == 0);
     free(out);
     CHECK(perm_evaluate(&cfg, "run", "mkdir -p /elsewhere/dir") != PERM_ALLOW);
-
-    /* the read-only network tool goes through the same deny rules (no
-     * request is made: the rule stops it before execution) */
-    out = NULL;
-    rc = engine_tool_execute(&e, "lead", "web.fetch", "https://example.com", NULL, NULL,
-                             &out, err, sizeof err);
-    CHECK(rc == -1);
-    CHECK((out && strstr(out, "permission rule")) || strstr(err, "permission rule"));
-    free(out);
 
     engine_free(&e);
     mgr_free(&mgr);

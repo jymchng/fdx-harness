@@ -61,7 +61,6 @@ ToolResult tool_edit_file_all(const char *root, const char *rel,
 ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
                             volatile int *cancel, int *exit_code);
 ToolResult tool_git(const char *root, const char *sub); /* "status" | "diff" | "log" */
-ToolResult tool_web_fetch(const char *url); /* http(s) GET, read-only */
 
 /* ---- Phase 3: extended filesystem tools (PRD 5.2) ---- */
 ToolResult tool_move_file(const char *root, const char *from, const char *to);
