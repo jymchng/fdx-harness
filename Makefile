@@ -69,6 +69,7 @@ $(BIN_SESSION): $(SESSION_OBJ)
 
 # ---- tests ----
 TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
+	tests/test_permissions tests/test_permissions_engine \
 	tests/test_conversation tests/test_storage \
 	tests/test_runtime_dir tests/test_registry tests/test_json \
 	tests/test_framing tests/test_ipc tests/test_sessions \
@@ -97,6 +98,8 @@ tests/test_diff: tests/test_diff.c src/diffutil.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_diff.c src/diffutil.c src/util.c $(LDLIBS)
 tests/test_config: tests/test_config.c src/config.c src/engine/hooks.c src/util.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_config.c src/config.c src/engine/hooks.c src/util.c src/ipc/json.c $(LDLIBS)
+tests/test_permissions: tests/test_permissions.c src/config.c src/engine/hooks.c src/permissions.c src/util.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_permissions.c src/config.c src/engine/hooks.c src/permissions.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_conversation: tests/test_conversation.c src/conversation.c src/text.c src/util.c src/ux.c
 	$(CC) $(CFLAGS) -o $@ tests/test_conversation.c src/conversation.c src/text.c src/util.c src/ux.c $(LDLIBS)
 tests/test_ux: tests/test_ux.c src/ux.c src/input.c src/conversation.c src/text.c src/util.c
@@ -185,6 +188,8 @@ tests/test_tools_exec: tests/test_tools_exec.c src/agent/tools.c src/util.c src/
 	$(CC) $(CFLAGS) -o $@ tests/test_tools_exec.c src/agent/tools.c src/util.c src/text.c src/diffutil.c src/ipc/json.c $(LDLIBS)
 tests/test_approvals: tests/test_approvals.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_approvals.c $(ENGINE_CORE) $(LDLIBS)
+tests/test_permissions_engine: tests/test_permissions_engine.c $(ENGINE_CORE)
+	$(CC) $(CFLAGS) -o $@ tests/test_permissions_engine.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_agent_loop: tests/test_agent_loop.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_agent_loop.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_orchestrator: tests/test_orchestrator.c $(ENGINE_CORE)

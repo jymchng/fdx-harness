@@ -67,6 +67,7 @@ typedef struct {
     TuiSession *cur;                 /* NULL when no sessions exist */
 
     AppState state;
+    AppState help_return;  /* screen to restore when the help overlay closes */
     Popup popup;
     FileIndex *files;                /* "@" candidates; created on first use */
     Editor new_ed;                   /* New Session screen */

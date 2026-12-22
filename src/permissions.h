@@ -6,8 +6,20 @@
 
 typedef enum { PC_READ, PC_WRITE, PC_EXEC } PermClass;
 
+/* Result of evaluating the allow/deny/ask rule lists for one tool call. */
+typedef enum { PERM_NONE = 0, PERM_ALLOW, PERM_ASK, PERM_DENY } PermDecision;
+
 /* 1 = this class of operation may run without prompting (per config) */
 int perm_allows(const Config *cfg, PermClass cls);
+
+/* Does `pattern` (a rule's tool part, e.g. "Bash", "mcp__*") match this fdx
+ * tool name? Both the fdx name and its Claude Code alias are considered. */
+int perm_tool_matches(const char *pattern, const char *tool);
+/* Does one rule ("Tool" or "Tool(spec)") match a concrete invocation? */
+int perm_rule_matches(const char *rule, const char *tool, const char *arg);
+/* Evaluate deny -> ask -> allow, first match wins. PERM_NONE = no rule. */
+PermDecision perm_evaluate(const Config *cfg, const char *tool, const char *arg);
+const char *perm_decision_name(PermDecision d);
 
 /* destructive-command detection */
 int perm_is_destructive(const char *command);
