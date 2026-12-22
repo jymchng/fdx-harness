@@ -21,7 +21,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_conversation | message model, caches, render invariants |
 | test_ux | Phase 4 UX layer: commands, ghost completion, permission model, modes, spinner, paste chips, kill ring, word rules, tool-block rendering, grouping |
 | test_input | input modes: `!` shell mode state + rule label, leaving via Escape/Backspace, submission routing (`/`, `!`, `#`, plain and mid-line `!`) |
-| test_fileindex | `@` picker index: git and plain projects, file+directory rows, ranking, limits, symlink containment, cancellation |
+| test_fileindex | `@` picker index: git and plain projects, file+directory rows, mention list (agents/topics/ranking), limits, symlink containment, cancellation |
 | test_storage | SQLite/flat persistence |
 | test_runtime_dir | runtime dir resolution + symlink rejection |
 | test_registry | session registry |

@@ -1,0 +1,35 @@
+===== 03-agent =====
+keys: @agent
+---
+[1m ▟██████▙  fdx 4.0.41[0m
+[1m █  ✻   █  [0msession-f0ee10ef ✓ · gpt-6-luna
+[1m ▜██████▛  [0;2m/data/workspace/parity-input-lab[0m
+
+[1m> [0mhi
+
+● Hi! What can I help you with?
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ * [1mlead (agent)[0m                   Coordinates the mission and delegates work to other agents.
+    * coder (agent)                  [2mWrites and edits code in an isolated workspace.[0m
+    * tester (agent)                 [2mRuns tests and verifies that a change behaves as intended.[0m
+    * planner (agent)                [2mBreaks an objective into an ordered task plan.[0m
+    * debugger (agent)               [2mDiagnoses failures and fixes their root cause.[0m
+    * reviewer (agent)               [2mReviews changes adversarially before they are integrated.[0m
+    * architect (agent)              [2mDesigns the implementation approach before code is written.[0m
+    * researcher (agent)             [2mExplores the project and gathers the context a task needs.[0m
+    * integration (agent)            [2mIntegrates agent changes back into the project.[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0m@agent[7m [0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close[0m

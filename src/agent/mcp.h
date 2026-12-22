@@ -17,6 +17,9 @@
 #define FDX_MCP_MAX_MSG              (1024 * 1024)
 #define FDX_MCP_MAX_NAME            128
 #define FDX_MCP_MAX_PAGES            32
+#define FDX_MCP_MAX_RESOURCES       128
+#define FDX_MCP_MAX_RESOURCES_PER_SERVER 64
+#define FDX_MCP_MAX_URI             512
 #define FDX_MCP_DEFAULT_TIMEOUT_MS   5000
 
 /* One configured server. `env` entries are "KEY=VALUE" strings. */
@@ -38,6 +41,15 @@ typedef struct McpTool {
     char *schema_json;            /* owned inputSchema JSON, may be NULL */
 } McpTool;
 
+/* One MCP resource (a "topic" in the @ picker). */
+typedef struct McpResource {
+    char server[64];
+    char uri[FDX_MCP_MAX_URI];
+    char *name;                   /* owned, never NULL */
+    char *description;            /* owned, may be NULL */
+    char *mime;                   /* owned, may be NULL */
+} McpResource;
+
 /* One running (or configured) stdio server. */
 typedef struct McpServer {
     McpServerCfg cfg;
@@ -48,6 +60,8 @@ typedef struct McpServer {
     long next_id;
     int  ntools;
     McpTool tools[FDX_MCP_MAX_TOOLS_PER_SERVER];
+    int  nresources;
+    McpResource resources[FDX_MCP_MAX_RESOURCES_PER_SERVER];
     Sb   rbuf;                    /* buffered stdout */
 } McpServer;
 
@@ -55,6 +69,7 @@ typedef struct McpSet {
     McpServer srv[FDX_MCP_MAX_SERVERS];
     int n;                        /* configured entries (incl. disabled) */
     int ntool;                    /* discovered tools across servers */
+    int nresource;                /* discovered resources across servers */
 } McpSet;
 
 McpSet *mcp_set_new(void);
@@ -76,6 +91,10 @@ int  mcp_tool_count(const McpSet *m);
 /* [{name, server, tool, description, input_schema}, ...] (owned array). */
 JVal *mcp_tools_json(const McpSet *m);
 const McpTool *mcp_find_tool(const McpSet *m, const char *full_name);
+
+int  mcp_resource_count(const McpSet *m);
+/* [{server, uri, name, description, mime}, ...] (owned array). */
+JVal *mcp_resources_json(const McpSet *m);
 
 /* Exposed for tests: replace characters outside [A-Za-z0-9_-] with '_'. */
 void mcp_sanitize_name(const char *in, char *out, size_t n);

@@ -114,7 +114,8 @@ static void test_discovery(void) {
     write_text(PROJ_SETTINGS,
         "{\"mcpServers\":{\"test.srv\":{\"command\":\"python3\","
         "\"args\":[\"tests/fixtures/mcp_test_server.py\",\"--tools\",\"5\","
-        "\"--page\",\"2\",\"--tool-name\",\"do.thing\"],"
+        "\"--page\",\"2\",\"--resources\",\"3\",\"--resource-page\",\"2\","
+        "\"--tool-name\",\"do.thing\"],"
         "\"env\":{\"FDX_MCP_TEST_ENV\":\"hello\"}}}}");
     McpSet *m = mcp_set_new();
     CHECK(mcp_config_load(m, PROJ) == 1);
@@ -138,6 +139,21 @@ static void test_discovery(void) {
         CHECK(schema != NULL && schema->t == J_OBJ);
     }
     j_free(tj);
+
+    /* MCP resources ("topics") are discovered and exposed next to tools */
+    CHECK(mcp_resource_count(m) == 3);
+    JVal *rj = mcp_resources_json(m);
+    CHECK(j_arr_len(rj) == 3);
+    JVal *r0 = j_arr_get(rj, 0);
+    CHECK(r0 != NULL);
+    if (r0) {
+        CHECK(strcmp(j_as_str(j_obj_get(r0, "server"), ""), "test_srv") == 0);
+        CHECK(strcmp(j_as_str(j_obj_get(r0, "uri"), ""), "instabox://topic/topic_0") == 0);
+        CHECK(strcmp(j_as_str(j_obj_get(r0, "name"), ""), "topic 0") == 0);
+        CHECK(strcmp(j_as_str(j_obj_get(r0, "description"), ""), "test topic 0") == 0);
+        CHECK(strcmp(j_as_str(j_obj_get(r0, "mime"), ""), "text/plain") == 0);
+    }
+    j_free(rj);
     mcp_set_free(m);
 }
 

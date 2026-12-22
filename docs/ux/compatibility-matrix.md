@@ -22,7 +22,7 @@ code, all rows test-backed.
 | `/vim`, `/rewind`, emoji shortcodes, `/keybindings` | yes | backlog | Pending (P2/P3) | — |
 | `!` shell mode (output → session, agent responds) | yes `[D]` | via fdx tool runtime over IPC | Equivalent | `[T]` |
 | `#` memory shortcut | CLAUDE.md save `[D]` | session notes + `/memory` | Adapted | `[T]` |
-| `@` file mention with autocomplete + real context | yes `[D]` | same; context resolved by session | Exact | `[T]` |
+| `@` mention with autocomplete (files, dirs, agents, MCP topics) | yes `[D]` | same sources; context resolved by session | Exact | `[T]` |
 | `[Pasted text #N]` / `[Pasted text #N +K lines]` chips (800/3, K = extra lines) | same format, ids from 1 `[D]` | same (writer/renderer/parser via `att_ref`) | Exact | `[T]` golden 20 |
 | `[Image #N]` chip | clipboard paste `[D]` | chip + provider notice | Adapted | `[T]` |
 | Multiline: `\`+Enter, Ctrl+J, Alt+Enter, Shift+Enter | yes `[D]` | same | Exact | `[T]` golden 19 |

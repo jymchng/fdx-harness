@@ -42,7 +42,7 @@ Evidence: `research/claude-code/interactions/input/`.
 | trigger | observed |
 |---|---|
 | `/` | command menu (fuzzy, includes description matches) |
-| `@` | file mention menu after ~2 s indexing; cwd entries with `+ ` prefix, `/` for directories |
+| `@` | mention menu after ~2 s indexing; `+` files/directories (skills are paths), `*` agents, `◇` MCP topics |
 | `?` (empty input) | help panel |
 | `Esc Esc` | clear / rewind |
 

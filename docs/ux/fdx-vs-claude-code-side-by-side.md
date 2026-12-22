@@ -132,7 +132,7 @@ not implement it; only tool/activity lines get any structural treatment.
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
 |---|---|---|---|
 | Trigger | `@` in the main input **[O]** (02-mentions) | `@` anywhere in the input **[F]** (`src/app.c`) | Match |
-| Listing | cwd entries, directories with a trailing `/`, every row prefixed `+ ` **[O]** (02-mentions) | Recursive walk of files and directories; directories carry a trailing `/` **[F]** (`src/fileindex.c`; golden 12) | Match |
+| Listing | cwd entries, directories with a trailing `/`, every row prefixed `+ `; agents (`*`) and MCP topics (`◇`) share the ranked menu **[O]** (02/05/07 mentions, round N) | One ranked list of project files/directories (`+`), agent roles (`*`), skill paths and MCP resource topics (`◇`) **[F]** (`src/mention.c`; golden 12) | Match |
 | Group label | None **[O]** (02-mentions) | `file` or `directory` in the description column **[F]** (`popup_group`) | Different |
 | Filtering | Type-to-filter | Fuzzy first, then substring **[F]** (`app_popup_filter`) | Close |
 | Keys | Up/Down, Enter, Esc **[O]** (02-mentions) | Up/Down, Tab/Enter, Esc **[F]** (`app_popup_accept`) | Match |

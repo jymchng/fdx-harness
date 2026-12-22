@@ -396,7 +396,9 @@ static int mcp_request(McpServer *s, const char *method, JVal *params,
         }
         JVal *err = j_obj_get(v, "error");
         if (err) {
-            log_msg(LOG_WARN, "mcp: '%s': %s failed: %s (code %ld)", s->cfg.name, method,
+            /* resources/list is optional: a server without resources is normal */
+            int lvl = !strcmp(method, "resources/list") ? LOG_DEBUG : LOG_WARN;
+            log_msg(lvl, "mcp: '%s': %s failed: %s (code %ld)", s->cfg.name, method,
                     j_as_str(j_obj_get(err, "message"), "error"),
                     j_as_long(j_obj_get(err, "code"), 0));
             j_free(v);
@@ -495,6 +497,49 @@ static int mcp_fetch_tools(McpSet *m, McpServer *s, int timeout_ms) {
     return added;
 }
 
+static int mcp_add_resource(McpSet *m, McpServer *s, JVal *r) {
+    const char *uri = j_as_str(j_obj_get(r, "uri"), "");
+    if (!uri[0] || s->nresources >= FDX_MCP_MAX_RESOURCES_PER_SERVER) return 0;
+    if (m->nresource >= FDX_MCP_MAX_RESOURCES) {
+        log_msg(LOG_WARN, "mcp: resource limit %d reached", FDX_MCP_MAX_RESOURCES);
+        return 0;
+    }
+    for (int k = 0; k < s->nresources; k++)
+        if (!strcmp(s->resources[k].uri, uri)) return 0;
+    McpResource *mr = &s->resources[s->nresources++];
+    memset(mr, 0, sizeof *mr);
+    mcp_sanitize_name(s->cfg.name, mr->server, sizeof mr->server);
+    snprintf(mr->uri, sizeof mr->uri, "%s", uri);
+    mr->name = xstrdup(j_as_str(j_obj_get(r, "name"), uri));
+    const char *d = j_as_str(j_obj_get(r, "description"), "");
+    if (d[0]) mr->description = xstrdup(d);
+    const char *mt = j_as_str(j_obj_get(r, "mimeType"), "");
+    if (mt[0]) mr->mime = xstrdup(mt);
+    m->nresource++;
+    return 1;
+}
+
+static int mcp_fetch_resources(McpSet *m, McpServer *s, int timeout_ms) {
+    char cursor[512] = "";
+    int added = 0;
+    for (int page = 0; page < FDX_MCP_MAX_PAGES; page++) {
+        JVal *params = j_obj();
+        if (cursor[0]) j_obj_set(params, "cursor", j_str(cursor));
+        JVal *res = NULL;
+        if (mcp_request(s, "resources/list", params, timeout_ms, &res) != 0)
+            return added;
+        JVal *list = j_obj_get(res, "resources");
+        if (list && list->t == J_ARR)
+            for (size_t i = 0; i < j_arr_len(list); i++)
+                added += mcp_add_resource(m, s, j_arr_get(list, i));
+        snprintf(cursor, sizeof cursor, "%s",
+                 j_as_str(j_obj_get(res, "nextCursor"), ""));
+        j_free(res);
+        if (!cursor[0]) break;
+    }
+    return added;
+}
+
 int mcp_discover(McpSet *m, int timeout_ms) {
     if (!m) return 0;
     if (timeout_ms <= 0) {
@@ -519,7 +564,8 @@ int mcp_discover(McpSet *m, int timeout_ms) {
             continue;
         }
         int n = mcp_fetch_tools(m, s, timeout_ms);
-        log_msg(LOG_INFO, "mcp: '%s': %d tool(s)", s->cfg.name, n);
+        int nr = mcp_fetch_resources(m, s, timeout_ms);
+        log_msg(LOG_INFO, "mcp: '%s': %d tool(s), %d resource(s)", s->cfg.name, n, nr);
     }
     return m->ntool;
 }
@@ -558,6 +604,26 @@ JVal *mcp_tools_json(const McpSet *m) {
     return arr;
 }
 
+int mcp_resource_count(const McpSet *m) { return m ? m->nresource : 0; }
+
+JVal *mcp_resources_json(const McpSet *m) {
+    JVal *arr = j_arr();
+    if (!m) return arr;
+    for (int i = 0; i < m->n; i++) {
+        for (int k = 0; k < m->srv[i].nresources; k++) {
+            const McpResource *r = &m->srv[i].resources[k];
+            JVal *o = j_obj();
+            j_obj_set(o, "server", j_str(r->server));
+            j_obj_set(o, "uri", j_str(r->uri));
+            j_obj_set(o, "name", j_str(r->name ? r->name : r->uri));
+            j_obj_set(o, "description", j_str(r->description ? r->description : ""));
+            j_obj_set(o, "mime", j_str(r->mime ? r->mime : ""));
+            j_arr_add(arr, o);
+        }
+    }
+    return arr;
+}
+
 /* ---- lifecycle ------------------------------------------------------ */
 
 McpSet *mcp_set_new(void) {
@@ -581,6 +647,12 @@ void mcp_set_free(McpSet *m) {
             free(s->tools[k].schema_json);
         }
         s->ntools = 0;
+        for (int k = 0; k < s->nresources; k++) {
+            free(s->resources[k].name);
+            free(s->resources[k].description);
+            free(s->resources[k].mime);
+        }
+        s->nresources = 0;
         sb_free(&s->rbuf);
     }
     free(m);
