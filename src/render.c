@@ -74,8 +74,12 @@ static void draw_logo_header(App *ap) {
         int ns = app_session_count(ap);
         snprintf(l2, sizeof l2, "Agents Hub · %d session%s", ns, ns == 1 ? "" : "s");
     } else if (ap->cur) {
-        snprintf(l2, sizeof l2, "session-%s %s", ap->cur->id,
-                 agent_status_sym(ap->cur->status));
+        if (ap->cfg.default_model[0] && strcmp(ap->cfg.default_model, "default") != 0)
+            snprintf(l2, sizeof l2, "session-%s %s · %s", ap->cur->id,
+                     agent_status_sym(ap->cur->status), ap->cfg.default_model);
+        else
+            snprintf(l2, sizeof l2, "session-%s %s", ap->cur->id,
+                     agent_status_sym(ap->cur->status));
     } else {
         snprintf(l2, sizeof l2, "no session attached");
     }
@@ -191,7 +195,7 @@ static void draw_status_row(App *ap, int y) {
     if (ap->shell_busy) {
         verb = "Running commands";
     } else if (ap->cur) {
-        verb = ux_verb(ap->cur->status, ap->cur->op);
+        verb = ux_verb_rot(ap->cur->status, ap->cur->op, ap->spin);
         if (ap->cur->turn_started)
             elapsed = (int)((now_ms() - ap->cur->turn_started) / 1000);
     } else {
@@ -218,8 +222,12 @@ static int build_header_lines(App *ap, SegLine *out, int max) {
             int ns = app_session_count(ap);
             snprintf(t2, sizeof t2, "Agents Hub · %d session%s", ns, ns == 1 ? "" : "s");
         } else if (ap->cur) {
-            snprintf(t2, sizeof t2, "session-%s %s", ap->cur->id,
-                     agent_status_sym(ap->cur->status));
+            if (ap->cfg.default_model[0] && strcmp(ap->cfg.default_model, "default") != 0)
+                snprintf(t2, sizeof t2, "session-%s %s · %s", ap->cur->id,
+                         agent_status_sym(ap->cur->status), ap->cfg.default_model);
+            else
+                snprintf(t2, sizeof t2, "session-%s %s", ap->cur->id,
+                         agent_status_sym(ap->cur->status));
         } else snprintf(t2, sizeof t2, "no session attached");
         snprintf(t3, sizeof t3, "%s", ap->root_label);
         const char *txt[3] = { t1, t2, t3 };
@@ -623,6 +631,17 @@ static void draw_input(App *ap, int y0, int rows) {
         if (idx == ir.cur_row) {
             uint32_t cp = ir.cur_cp ? ir.cur_cp : ' ';
             put_cell(ir.cur_col, y0 + r, cp, FG_DEFAULT, AT_REV);
+        }
+        /* Empty prompt: show a dim placeholder with the caret on its first
+         * glyph, like the reference's rotating "Try ..." hint. */
+        if (r == 0 && idx == ir.cur_row && e->buf.len == 0 && !ap->search_active) {
+            const char *ph = "Try \"how does this project work?\"";
+            char *cut = ellipsize(ph, W - 2);
+            put_text(2, y0, cut, FG_GRAY, AT_DIM, W - 2);
+            size_t ci = 0; int cw = 0;
+            uint32_t cp = utf8_next(cut, strlen(cut), &ci, &cw);
+            put_cell(2, y0, cp, FG_DEFAULT, AT_REV);
+            free(cut);
         }
         if (r == 0 && ap->search_active) {
             char sr[96];

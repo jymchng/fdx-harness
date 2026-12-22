@@ -66,6 +66,7 @@ typedef struct Config {
 
     /* context management: provider history auto-compaction */
     long context_window;              /* [agent] context_window, tokens; 0 = off */
+    int  context_window_set;          /* 1 when context_window came from config */
     int  autocompact_pct;             /* [agent] autocompact, percent; 0 = off */
 
     int  animation;

@@ -456,19 +456,21 @@ void app_popup_filter(App *ap) {
             for (size_t i = 0; i < p->n; i++)
                 p->items[i] = (char *)filelist_path(p->files, hit[i]);
         }
-    } else if (p->kind == POPUP_COMMANDS && token[0]) {
-        /* Name matches first (the command being typed), then commands that
-         * only matched through their description. Without this, /compact
-         * ("Compact the model history ...") outranks /model for "/model". */
+    } else if (p->kind == POPUP_COMMANDS) {
+        /* Command-name matches rank before description-only matches: typing
+         * /model must offer /model before /compact, whose description also
+         * contains the word "model". An empty token matches every name. */
         for (int pass = 0; pass < 2; pass++) {
             for (size_t i = 0; i < p->nall; i++) {
-                int name_hit = strcasestr(p->all_items[i], token) != NULL;
+                int name_hit = !token[0] || strcasestr(p->all_items[i], token);
                 int desc_hit = p->all_descs[i] && strcasestr(p->all_descs[i], token);
                 if (pass == 0 ? !name_hit : (name_hit || !desc_hit)) continue;
                 p->items[p->n] = p->all_items[i];
                 p->descs[p->n++] = p->all_descs[i];
             }
         }
+        p->total = p->n;
+        if (p->sel >= (int)p->n) p->sel = p->n > 0 ? (int)p->n - 1 : 0;
     } else {
         for (size_t i = 0; i < p->nall; i++) {
             if (token[0] && !strcasestr(p->all_items[i], token))
@@ -848,16 +850,21 @@ static void cmd_context(App *ap) {
         sb_addf(&b, "Context  %s · %s\n",
                 j_as_str(j_obj_get(st, "provider"), "?"),
                 j_as_str(j_obj_get(st, "model"), "?"));
-        sb_addf(&b, "  system prompt   %8ld tok\n", sys);
-        sb_addf(&b, "    memory files  %8ld tok\n", mem);
-        sb_addf(&b, "  tools           %8ld tok\n", tools);
-        sb_addf(&b, "  messages        %8ld tok  (%ld in history)\n", msgs, hist);
+        long real = j_as_long(j_obj_get(st, "input_tokens"), 0);
+        long used = real > 0 ? real : total;
+        sb_addf(&b, "  system prompt   %8ld tok (est.)\n", sys);
+        sb_addf(&b, "    memory files  %8ld tok (est.)\n", mem);
+        sb_addf(&b, "  tools           %8ld tok (est.)\n", tools);
+        sb_addf(&b, "  messages        %8ld tok (est.)  (%ld in history)\n", msgs, hist);
         sb_add(&b, "  -----------------------------\n");
+        if (real > 0)
+            sb_addf(&b, "  last request    %8ld input tok (provider-reported)\n", real);
         if (window > 0) {
-            sb_addf(&b, "  used            %8ld tok of %ld (%ld%%)\n",
-                    total, window, total * 100 / window);
+            sb_addf(&b, "  used            %8ld tok of %ld (%ld%%)%s\n",
+                    used, window, used * 100 / window,
+                    real > 0 ? " · measured" : " · estimated");
             sb_addf(&b, "  free            %8ld tok\n",
-                    window > total ? window - total : 0);
+                    window > used ? window - used : 0);
             if (pct > 0)
                 sb_addf(&b, "  autocompact at  %8ld tok (%ld%%)\n", threshold, pct);
             else
@@ -1162,27 +1169,25 @@ void app_do_command(App *ap, const char *line) {
         if (ap->cur) { tui_clear_history(ap->cur); sys_msg(ap, "Conversation cleared."); }
     } else if (!strcmp(cmd, "/compact")) {
         if (ap->cur) {
-            Sb s; sb_init(&s);
             char err[256] = "";
             JVal *st = tui_compact(ap->cur, arg, err, sizeof err);
-            if (st) {
-                sb_addf(&s, "Compacted: %ld -> %ld tokens",
-                        j_as_long(j_obj_get(st, "before_tokens"), 0),
-                        j_as_long(j_obj_get(st, "after_tokens"), 0));
-                long dropped = j_as_long(j_obj_get(st, "dropped_messages"), 0);
-                long shortened = j_as_long(j_obj_get(st, "shortened_tool_results"), 0);
-                if (dropped) sb_addf(&s, " (%ld messages summarized)", dropped);
-                if (shortened) sb_addf(&s, ", %ld tool results shortened", shortened);
-                sb_addch(&s, '.');
-                j_free(st);
+            const char *perr = st ? j_as_str(j_obj_get(st, "error"), "") : "";
+            if (st && j_as_bool(j_obj_get(st, "compacted"), 0)) {
+                /* history is now the model summary plus recent turns; the
+                 * full summary stays in the transcript (Ctrl+O) */
+                sys_msg(ap, "Compacted (ctrl+o to see full summary).");
+                conv_compact(&ap->cur->conv, 4);
+                Sb s; sb_init(&s);
+                sb_add(&s, "[compaction summary]\n");
+                sb_add(&s, j_as_str(j_obj_get(st, "summary"), ""));
+                conv_add_system(&ap->cur->conv, s.s);
+                sb_free(&s);
+                ap->dirty = 1;
             } else {
-                sb_addf(&s, "Compacted the transcript locally (%s).", err);
+                sys_msg_error(ap, perr[0] ? perr
+                                         : (err[0] ? err : "Compaction failed."));
             }
-            if (ap->cur->task[0]) sb_addf(&s, "\nTask: %.200s", ap->cur->task);
-            conv_compact(&ap->cur->conv, 4);
-            conv_add_system(&ap->cur->conv, s.s);
-            sb_free(&s);
-            ap->dirty = 1;
+            j_free(st);
         }
     } else if (!strcmp(cmd, "/context")) cmd_context(ap);
     else if (!strcmp(cmd, "/model")) {

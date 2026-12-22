@@ -33,6 +33,7 @@
 #include "../util.h"
 #include "../log.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <pthread.h>
 #include <fcntl.h>
@@ -81,11 +82,14 @@ typedef struct {
      * thread while the agent thread appends to the history) */
     pthread_mutex_t hx;
     PromptCacheUsage last_cache;
+    long last_input_tokens;  /* real input tokens of the last completed request */
     long system_tokens;
     long tools_tokens;
     int compactions;
     size_t last_dropped;
     int last_shortened;
+    unsigned long hist_gen;  /* bumped whenever the history changes */
+    int compacting;          /* a /compact summary request is in flight */
 } HttpCtx;
 
 /* ---- small helpers ---- */
@@ -768,6 +772,7 @@ static void add_result(HttpCtx *h, JVal *blocks, const char *id,
         j_obj_set(m, "tool_call_id", j_str(id));
         pthread_mutex_lock(&h->hx);
         j_arr_add(h->msgs, m);
+        h->hist_gen++;
         pthread_mutex_unlock(&h->hx);
         sb_free(&t);
     }
@@ -1029,31 +1034,254 @@ static void load_key(HttpCtx *h) {
     free(key);
 }
 
+/* ---- model-written compaction ---- */
+
+/* Asked of the model instead of dropping messages silently: the summary is
+ * what survives, so it must carry the facts a continuation needs. */
+#define COMPACT_INSTRUCTION \
+    "[fdx compact] Summarize this conversation so work can continue in a fresh context. " \
+    "Reply with short numbered sections: 1. Goal, 2. Decisions, 3. Files " \
+    "touched, 4. Current state, 5. Next step. Keep exact file paths, " \
+    "commands, errors and open questions. Reply with text only."
+
+typedef struct { Sb text; } SumCap;
+
+static void sum_text(void *ud, const char *s, size_t n) {
+    SumCap *c = ud;
+    sb_addn(&c->text, s, n);
+}
+static void sum_brk(void *ud) { (void)ud; }
+static void sum_op(void *ud, const char *desc) { (void)ud; (void)desc; }
+static int sum_tool(void *ud, const char *name, const char *p, const char *q,
+                    const char *r, char **out, size_t *outlen, int *fail) {
+    (void)ud; (void)name; (void)p; (void)q; (void)r;
+    if (out) *out = NULL;
+    if (outlen) *outlen = 0;
+    if (fail) *fail = 1;
+    return 0;
+}
+
+/* One request without tools: the history being summarized plus the
+ * instruction (and optional focus text). Tools are omitted on purpose so the
+ * model cannot act while summarizing. */
+static JVal *compact_request(HttpCtx *h, const JVal *old, const char *focus) {
+    Sb ins;
+    sb_init(&ins);
+    sb_add(&ins, COMPACT_INSTRUCTION);
+    if (focus && *focus) {
+        char *f = utf8_sanitize(focus, strlen(focus));
+        sb_addf(&ins, "\nFocus for the summary: %s", f);
+        free(f);
+    }
+    JVal *req = j_obj();
+    j_obj_set(req, "model", j_str(h->cfg.default_model));
+    j_obj_set(req, "max_tokens", j_num(2048));
+    j_obj_set(req, "stream", j_bool(1));
+    if (h->dialect == PROV_DIALECT_ANTHROPIC) {
+        j_obj_set(req, "system", j_str(h->system ? h->system : ""));
+        JVal *msgs = prompt_cache_clone(old);
+        j_arr_add(msgs, message("user", j_str(ins.s)));
+        j_obj_set(req, "messages", msgs);
+    } else {
+        JVal *msgs = j_arr();
+        j_arr_add(msgs, message("system", j_str(h->system ? h->system : "")));
+        for (size_t i = 0; i < j_arr_len(old); i++)
+            j_arr_add(msgs, prompt_cache_clone(j_arr_get(old, i)));
+        j_arr_add(msgs, message("user", j_str(ins.s)));
+        j_obj_set(req, "messages", msgs);
+    }
+    sb_free(&ins);
+    return req;
+}
+
+static int plain_user_msg(const JVal *m) {
+    if (!m || m->t != J_OBJ) return 0;
+    if (strcmp(j_as_str(j_obj_get(m, "role"), ""), "user")) return 0;
+    const JVal *c = j_obj_get(m, "content");
+    return c && c->t == J_STR;
+}
+
+/* Ask the model for a summary of the oldest part of the history and, only on
+ * success, replace the history with that summary plus the newest complete
+ * turns. A failed, cancelled or empty summary leaves h->msgs untouched.
+ * Returns 0 when the operation ran (see `out` for the outcome), -1 when the
+ * provider has no history to compact. */
+static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
+                                AgentOps *ops) {
+    pthread_mutex_lock(&h->hx);
+    if (h->compacting) {
+        pthread_mutex_unlock(&h->hx);
+        j_obj_set(out, "compacted", j_bool(0));
+        j_obj_set(out, "error", j_str("a compaction is already running"));
+        return 0;
+    }
+    if (!h->msgs || h->msgs->n < 3) {
+        pthread_mutex_unlock(&h->hx);
+        j_obj_set(out, "compacted", j_bool(0));
+        j_obj_set(out, "error", j_str("nothing to compact yet"));
+        return 0;
+    }
+    JVal *snap = prompt_cache_clone(h->msgs);
+    unsigned long gen = h->hist_gen;
+    long window = h->cfg.context_window;
+    long sys = h->system_tokens, tools = h->tools_tokens;
+    h->compacting = 1;
+    pthread_mutex_unlock(&h->hx);
+
+    long before = compact_estimate_messages(snap);
+    long keep = window > 0 ? window / 4 : before / 4;
+    if (keep < 1000) keep = 1000;
+    if (keep > 32000) keep = 32000;
+    size_t cut = compact_cut_index(snap, keep);
+    /* below the keep budget nothing would be dropped: cut at the second
+     * plain user message so at least the opening turn is summarized */
+    if (cut == 0) {
+        for (size_t i = 1; i < snap->n; i++)
+            if (plain_user_msg(snap->items[i])) { cut = i; break; }
+    }
+
+    JVal *old = j_arr();
+    for (size_t i = 0; i < cut; i++) j_arr_add(old, prompt_cache_clone(snap->items[i]));
+
+    char *summary = NULL;
+    char err[256] = "";
+    if (cut == 0) {
+        snprintf(err, sizeof err, "nothing to compact yet");
+    } else {
+        JVal *req = compact_request(h, old, focus);
+        char *payload = j_dump(req);
+        j_free(req);
+        SumCap cap;
+        memset(&cap, 0, sizeof cap);
+        sb_init(&cap.text);
+        AgentOps mine = { 0 };
+        mine.ud = &cap;
+        mine.text = sum_text;
+        mine.brk = sum_brk;
+        mine.op = sum_op;
+        mine.tool = sum_tool;
+        mine.cancel = ops ? ops->cancel : NULL;
+
+        Stream st;
+        memset(&st, 0, sizeof st);
+        st.ops = &mine;
+        st.h = h;
+        sb_init(&st.text);
+        sb_init(&st.errmsg);
+        int done = 0;
+        CurlResult cr = { 0, 0, -1 };
+        for (int attempt = 1; attempt <= HTTP_MAX_ATTEMPTS && payload; attempt++) {
+            if (mine.cancel && *mine.cancel) break;
+            int rc = curl_stream(h->url, h->key,
+                                 h->dialect == PROV_DIALECT_ANTHROPIC,
+                                 payload, sse_line, &st, &cr);
+            if (rc == 0 && (cr.status == 0 || (cr.status >= 200 && cr.status < 300))) {
+                done = 1;
+                break;
+            }
+            int transient = status_retryable(cr.status) || curl_rc_retryable(cr.curl_rc);
+            if (!transient || attempt >= HTTP_MAX_ATTEMPTS) break;
+            long delay = retry_delay_ms(attempt, cr.retry_after_ms);
+            stream_clear_turn(&st);
+            if (ops) { if (wait_cancel(ops, delay) != 0) break; }
+            else msleep((int)delay);
+        }
+        free(payload);
+
+        if (!done) {
+            const char *m = st.errmsg.s && st.errmsg.s[0] ? st.errmsg.s : NULL;
+            if (mine.cancel && *mine.cancel)
+                snprintf(err, sizeof err, "compaction cancelled");
+            else if (m)
+                snprintf(err, sizeof err, "%s", m);
+            else if (cr.status >= 400)
+                snprintf(err, sizeof err, "provider error: HTTP %d", cr.status);
+            else
+                snprintf(err, sizeof err, "provider error");
+        } else if (!st.text.s || !st.text.s[0]) {
+            snprintf(err, sizeof err, "the model returned an empty summary");
+        } else {
+            while (st.text.len && isspace((unsigned char)st.text.s[st.text.len - 1]))
+                st.text.s[--st.text.len] = 0;
+            if (!st.text.len) snprintf(err, sizeof err, "the model returned an empty summary");
+            else summary = xstrdup(st.text.s);
+        }
+        stream_free(&st);
+        sb_free(&cap.text);
+    }
+
+    long after = before;
+    size_t dropped = 0;
+    int summarized = 0;
+    pthread_mutex_lock(&h->hx);
+    h->compacting = 0;
+    if (summary) {
+        if (h->hist_gen != gen) {
+            snprintf(err, sizeof err, "history changed during compaction");
+        } else {
+            JVal *nh = j_arr();
+            j_arr_add(nh, message("user", j_str(summary)));
+            for (size_t i = cut; i < snap->n; i++)
+                j_arr_add(nh, prompt_cache_clone(snap->items[i]));
+            j_free(h->msgs);
+            h->msgs = nh;
+            h->hist_gen++;
+            h->compactions++;
+            h->last_dropped = cut;
+            h->last_shortened = 0;
+            h->last_input_tokens = 0;  /* stale: the next prompt is smaller */
+            dropped = cut;
+            summarized = 1;
+            after = sys + tools + compact_estimate_messages(h->msgs);
+        }
+    }
+    if (out) {
+        j_obj_set(out, "before_tokens", j_num((double)before));
+        j_obj_set(out, "after_tokens", j_num((double)after));
+        j_obj_set(out, "dropped_messages", j_num((double)dropped));
+        j_obj_set(out, "shortened_tool_results", j_num(0));
+        j_obj_set(out, "summarized", j_num((double)summarized));
+        j_obj_set(out, "history_messages", j_num(h->msgs ? (double)h->msgs->n : 0));
+        j_obj_set(out, "context_window", j_num((double)window));
+        j_obj_set(out, "compacted", j_bool(summarized));
+        if (summary) j_obj_set(out, "summary", j_str(summary));
+        if (err[0]) j_obj_set(out, "error", j_str(err));
+    }
+    pthread_mutex_unlock(&h->hx);
+    free(summary);
+    j_free(old);
+    j_free(snap);
+    return 0;
+}
+
 /* Auto-compact before a request when the history has reached the configured
- * share of the context window. Runs on the agent thread; takes hx briefly. */
-static void maybe_autocompact(HttpCtx *h) {
+ * share of the context window. Runs on the agent thread once per turn, so a
+ * large summary cannot trigger a second pass. */
+static void maybe_autocompact(HttpCtx *h, AgentOps *ops) {
     if (h->cfg.context_window <= 0 || h->cfg.autocompact_pct <= 0) return;
     pthread_mutex_lock(&h->hx);
     long sys = h->system_tokens, tools = h->tools_tokens;
     long total = sys + tools + compact_estimate_messages(h->msgs);
-    if (compact_over_budget(total, h->cfg.context_window, h->cfg.autocompact_pct)) {
-        long budget = (long)((long long)h->cfg.context_window *
-                             h->cfg.autocompact_pct / 100) - sys - tools;
-        if (budget < 1000) budget = 1000;
-        JVal *stats = j_obj();
-        if (compact_history(h->msgs, budget, NULL, stats)) {
-            h->compactions++;
-            h->last_dropped = (size_t)j_as_long(j_obj_get(stats, "dropped_messages"), 0);
-            h->last_shortened = (int)j_as_long(j_obj_get(stats, "shortened_tool_results"), 0);
-            log_msg(LOG_INFO, "context auto-compacted: %ld -> %ld tokens "
-                    "(dropped %ld messages, shortened %ld tool results)",
-                    (long)j_as_long(j_obj_get(stats, "before_tokens"), 0),
-                    (long)j_as_long(j_obj_get(stats, "after_tokens"), 0),
-                    (long)h->last_dropped, (long)h->last_shortened);
-        }
-        j_free(stats);
-    }
+    int over = compact_over_budget(total, h->cfg.context_window, h->cfg.autocompact_pct);
     pthread_mutex_unlock(&h->hx);
+    if (!over) return;
+
+    JVal *stats = j_obj();
+    compact_with_summary(h, NULL, stats, ops);
+    if (j_as_bool(j_obj_get(stats, "compacted"), 0)) {
+        long b = (long)j_as_long(j_obj_get(stats, "before_tokens"), 0);
+        long a = (long)j_as_long(j_obj_get(stats, "after_tokens"), 0);
+        char line[256];
+        int n = snprintf(line, sizeof line,
+                         "\n(Context auto-compacted at %d%%: %ld -> %ld tokens.)\n",
+                         h->cfg.autocompact_pct, b, a);
+        ops->text(ops->ud, line, (size_t)n);
+        log_msg(LOG_INFO, "context auto-compacted: %ld -> %ld tokens", b, a);
+    } else if (j_as_str(j_obj_get(stats, "error"), "")[0]) {
+        log_msg(LOG_INFO, "context auto-compaction skipped: %s",
+                j_as_str(j_obj_get(stats, "error"), ""));
+    }
+    j_free(stats);
 }
 
 static int http_run(AgentOps *ops, const char *prompt) {
@@ -1096,9 +1324,10 @@ static int http_run(AgentOps *ops, const char *prompt) {
     char *user = utf8_sanitize(prompt ? prompt : "", prompt ? strlen(prompt) : 0);
     pthread_mutex_lock(&h->hx);
     j_arr_add(h->msgs, message("user", j_str(user)));
+    h->hist_gen++;
     pthread_mutex_unlock(&h->hx);
     free(user);
-    maybe_autocompact(h);
+    maybe_autocompact(h, ops);
 
     int max_steps = h->cfg.max_iterations > 0 ? h->cfg.max_iterations : HTTP_MAX_STEPS;
     for (int step = 0; step < max_steps; step++) {
@@ -1169,6 +1398,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
 
         pthread_mutex_lock(&h->hx);
         h->last_cache = s.cache;
+        if (s.cache.prompt_tokens > 0) h->last_input_tokens = s.cache.prompt_tokens;
         pthread_mutex_unlock(&h->hx);
         if (s.cache.prompt_tokens || s.cache.cached_tokens ||
             s.cache.cache_write_tokens)
@@ -1201,7 +1431,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
         }
         JVal *am = assistant_message(h, &s, inputs);
         pthread_mutex_lock(&h->hx);
-        if (am) j_arr_add(h->msgs, am);
+        if (am) { j_arr_add(h->msgs, am); h->hist_gen++; }
         pthread_mutex_unlock(&h->hx);
 
         int interrupted = 0;
@@ -1221,7 +1451,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
         }
         free(inputs);
         pthread_mutex_lock(&h->hx);
-        if (j_arr_len(blocks)) j_arr_add(h->msgs, message("user", blocks));
+        if (j_arr_len(blocks)) { j_arr_add(h->msgs, message("user", blocks)); h->hist_gen++; }
         else j_free(blocks);
         pthread_mutex_unlock(&h->hx);
 
@@ -1267,51 +1497,57 @@ void provider_context_stats(Provider *p, JVal *out) {
     pthread_mutex_lock(&h->hx);
     long sys = h->system_tokens, tools = h->tools_tokens;
     long msgs = compact_estimate_messages(h->msgs);
+    long est = sys + tools + msgs;
+    long window = h->cfg.context_window;
+    long real = h->last_input_tokens;
     j_obj_set(out, "provider", j_str(h->cfg.provider));
     j_obj_set(out, "model", j_str(h->cfg.default_model));
-    j_obj_set(out, "context_window", j_num((double)h->cfg.context_window));
+    j_obj_set(out, "context_window", j_num((double)window));
+    j_obj_set(out, "context_limit", j_num((double)window));
     j_obj_set(out, "autocompact_pct", j_num(h->cfg.autocompact_pct));
     j_obj_set(out, "autocompact_threshold",
-              j_num((double)((long long)h->cfg.context_window *
-                             h->cfg.autocompact_pct / 100)));
+              j_num((double)((long long)window * h->cfg.autocompact_pct / 100)));
+    /* rows are estimates from the request fdx would send (labelled as such
+     * by /context); input_tokens is what the provider actually billed */
     j_obj_set(out, "system_tokens", j_num((double)sys));
     j_obj_set(out, "memory_tokens", j_num((double)memory_tokens(h->system)));
     j_obj_set(out, "tools_tokens", j_num((double)tools));
     j_obj_set(out, "message_tokens", j_num((double)msgs));
-    j_obj_set(out, "total_tokens", j_num((double)(sys + tools + msgs)));
+    j_obj_set(out, "total_tokens", j_num((double)est));
+    j_obj_set(out, "estimated", j_bool(1));
+    j_obj_set(out, "input_tokens", j_num((double)real));
+    if (window > 0 && real > 0)
+        j_obj_set(out, "used_pct", j_num((double)(real * 100 / window)));
+    else if (window > 0)
+        j_obj_set(out, "used_pct", j_num((double)(est * 100 / window)));
     j_obj_set(out, "history_messages", j_num(h->msgs ? (double)h->msgs->n : 0));
     j_obj_set(out, "cache_prompt_tokens", j_num((double)h->last_cache.prompt_tokens));
     j_obj_set(out, "cache_read_tokens", j_num((double)h->last_cache.cached_tokens));
     j_obj_set(out, "cache_write_tokens", j_num((double)h->last_cache.cache_write_tokens));
     j_obj_set(out, "compactions", j_num(h->compactions));
     j_obj_set(out, "last_dropped", j_num((double)h->last_dropped));
-    j_obj_set(out, "last_shortened", j_num(h->last_shortened));
+    j_obj_set(out, "last_shortened", j_num((double)h->last_shortened));
     pthread_mutex_unlock(&h->hx);
 }
 
 int provider_compact(Provider *p, const char *focus, JVal *out) {
     HttpCtx *h = http_ctx(p);
     if (!h) return -1;
+    return compact_with_summary(h, focus, out, NULL);
+}
+
+int provider_reset(Provider *p) {
+    HttpCtx *h = http_ctx(p);
+    if (!h) return -1;
     pthread_mutex_lock(&h->hx);
-    long sys = h->system_tokens, tools = h->tools_tokens;
-    long now = sys + tools + compact_estimate_messages(h->msgs);
-    long budget;
-    if (h->cfg.context_window > 0) {
-        int pct = h->cfg.autocompact_pct > 0 ? h->cfg.autocompact_pct : 90;
-        budget = (long)((long long)h->cfg.context_window * pct / 100) - sys - tools;
-    } else {
-        budget = now * 3 / 4;
-    }
-    /* a manual compact always shrinks something, even below the threshold */
-    if (budget > now * 3 / 4) budget = now * 3 / 4;
-    if (budget < 1000) budget = 1000;
-    int changed = compact_history(h->msgs, budget, focus, out);
-    if (changed) h->compactions++;
-    if (out) {
-        j_obj_set(out, "compacted", j_bool(changed));
-        j_obj_set(out, "history_messages", j_num(h->msgs ? (double)h->msgs->n : 0));
-        j_obj_set(out, "context_window", j_num((double)h->cfg.context_window));
-    }
+    if (h->msgs) j_free(h->msgs);
+    h->msgs = j_arr();
+    h->hist_gen++;
+    h->compactions = 0;
+    h->last_dropped = 0;
+    h->last_shortened = 0;
+    h->last_input_tokens = 0;
+    prompt_cache_usage_clear(&h->last_cache);
     pthread_mutex_unlock(&h->hx);
     return 0;
 }
@@ -1348,6 +1584,13 @@ Provider *provider_http_new(const Config *cfg) {
             snprintf(h->cfg.default_model, sizeof h->cfg.default_model, "%s",
                      pm->model);
     }
+    /* the catalog knows the model's window; an explicit
+     * [agent] context_window always wins (unknown models keep it) */
+    const ProviderModel *wm = provider_catalog_find(cfg->default_model);
+    if (!cfg->context_window_set && wm && wm->dialect != PROV_DIALECT_MOCK &&
+        wm->context_limit > 0)
+        h->cfg.context_window = wm->context_limit;
+
     load_key(h);
     if (!base[0])
         h->url[0] = 0;          /* reported by http_run */
@@ -1362,5 +1605,8 @@ Provider *provider_http_new(const Config *cfg) {
     p->ctx = h;
     p->run = http_run;
     p->free = http_free;
+    p->reset = provider_reset;
+    p->compact = provider_compact;
+    p->usage = provider_context_stats;
     return p;
 }

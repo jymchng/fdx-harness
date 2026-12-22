@@ -10,6 +10,7 @@
 #define _GNU_SOURCE
 #endif
 #include "session.h"
+#include "../agent/provider.h"
 #include "../events.h"
 #include "../storage.h"
 #include "../diffutil.h"
@@ -133,8 +134,12 @@ void sagent_clear_history(FdxSession *s) {
     if (!a) return;
     pthread_mutex_lock(&a->mx);
     conv_clear(&a->conv);
+    int idle = a->status != AG_WORKING && a->status != AG_WAITING;
     pthread_mutex_unlock(&a->mx);
     storage_clear_agent(a);
+    /* /clear must empty the model's context too, not only the display:
+     * otherwise the next request still carries (and bills) the old turns. */
+    if (idle && a->prov && a->prov->reset) a->prov->reset(a->prov);
 }
 
 void sagent_save_all(FdxSession *s) {

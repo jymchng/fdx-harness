@@ -1,13 +1,13 @@
-⏺ Created notes.txt  ✓
   ⎿ Creating file
-● Created notes.txt.
+  Created notes.txt.
 
   Type /diff to review the change, or ask me to edit it further.
 > plan write a demo file
+
 ● I'll research the project first, then present a plan.
 ⏺ Listed .  ✓
   ⎿ Inspecting project structure
-● Here is the plan I would like to run:
+  Here is the plan I would like to run:
 
   Plan for: plan write a demo file
 
@@ -16,8 +16,8 @@
   3. Report what changed.
 ⏺ Plan kept for revision  ✓
   ⎿ Inspecting project structure
-● Plan decision: Plan rejected; keep planning.
-● I'll keep planning and wait for your direction.
+  Plan decision: Plan rejected; keep planning.
+  I'll keep planning and wait for your direction.
 ────────────────────────────────────────────────────────────────────────────────
 > /model
 ────────────────────────────────────────────────────────────────────────────────

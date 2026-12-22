@@ -1,6 +1,6 @@
-⏺ Created notes.txt  ✓
   ⎿ Creating file
-● Created notes.txt.
+  Created notes.txt.
+
   ❯ /help                            command · Show help and available commands
     /clear                           command · Clear conversation and start fr…
     /compact [focus]                 command · Compact the model history and k…

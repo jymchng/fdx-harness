@@ -106,6 +106,10 @@ const char *ux_spin(int frame, int animated);
 /* status verb for a session: op describes the current tool/operation.
  * Returns e.g. "Thinking…", "Reading files…", "Editing…", "Running commands…" */
 const char *ux_verb(int agent_status, const char *op);
+/* Same, but the generic (no operation) case rotates through whimsical
+ * thinking verbs as `tick` advances, like the reference's status spinner.
+ * An operation-derived verb always wins, so tool wording stays truthful. */
+const char *ux_verb_rot(int agent_status, const char *op, int tick);
 
 /* ---------- display helpers ---------- */
 

@@ -328,6 +328,24 @@ const char *ux_verb(int agent_status, const char *op) {
     return "Thinking";
 }
 
+/* Whimsical present-tense verbs for the generic thinking state (the
+ * reference rotates short gerunds while it waits). One changes every
+ * THINK_VERB_TICKS frames so a 240 ms spinner does not flicker words. */
+static const char *THINK_VERBS[] = {
+    "Thinking", "Pondering", "Brewing", "Cogitating",
+    "Noodling", "Musing", "Percolating", "Ruminating",
+};
+#define THINK_VERB_TICKS 8
+#define THINK_VERB_N ((int)(sizeof THINK_VERBS / sizeof THINK_VERBS[0]))
+
+const char *ux_verb_rot(int agent_status, const char *op, int tick) {
+    if (op && *op) return ux_verb(agent_status, op);
+    int i = tick / THINK_VERB_TICKS;
+    i %= THINK_VERB_N;
+    if (i < 0) i += THINK_VERB_N;
+    return THINK_VERBS[i];
+}
+
 /* ---------- display helpers ---------- */
 
 void ux_collapse_note(char *buf, size_t n, size_t extra_lines) {

@@ -108,6 +108,14 @@ static void test_spinner_stateful(void) {
     CHECK(strcmp(ux_verb(1, "edit src/app.c"), "Editing") == 0);
     CHECK(strcmp(ux_verb(1, "bash make test"), "Running commands") == 0);
     CHECK(strcmp(ux_verb(1, NULL), "Thinking") == 0);
+
+    /* rotating thinking verbs: change as the tick advances, wrap after a
+     * full cycle, and never override an operation-derived verb */
+    const char *r0 = ux_verb_rot(1, NULL, 0);
+    const char *r1 = ux_verb_rot(1, NULL, 8);
+    CHECK(r0 && r1 && strcmp(r0, r1) != 0);
+    CHECK(strcmp(ux_verb_rot(1, NULL, 8 * 8), r0) == 0);
+    CHECK(strcmp(ux_verb_rot(1, "read src/main.c", 8), "Reading") == 0);
 }
 
 static void test_paste_and_history(void) {
