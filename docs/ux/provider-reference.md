@@ -82,11 +82,30 @@ stable message and current message.
 | Read | `file_path`, `offset`, `limit` (default 2000 lines) | `read` |
 | Write | `file_path`, `content` (creates or replaces) | `write` |
 | Edit | `file_path`, `old_string`, `new_string` (first occurrence) | `edit` |
-| Bash | `command` | `run` |
+| Bash | `command`, `run_in_background` | `run` / `terminal.start` |
+| BashOutput | `shell_id`, `filter` | `terminal.read` |
+| KillShell | `shell_id` | `terminal.stop` |
 | Grep | `pattern` (literal, ignores case) | `search` |
 | LS | `path` | `list` |
 | Agent | `description`, `prompt`, `subagent_type` | `spawn_agent` |
-| TaskOutput | `agent`, `timeout` | `wait_agent` |
+| TaskOutput | `agent`/`task_id`, `block`, `timeout` | `wait_agent` |
+| TaskStop | `agent`/`task_id` | `stop_agent` |
+
+Background and delegation notes:
+
+- `Bash` with `run_in_background: true` starts the command through the
+  process manager and returns a shell id (`proc-N`). `BashOutput` reads the
+  buffered output (optionally filtered per line) and `KillShell` stops the
+  whole process group. The same processes are listed by the engine's
+  `terminal.list`.
+- `Agent` returns at once with the subagent's name; `TaskOutput` collects
+  its result. `block: false` returns the current status without waiting, and
+  `timeout` is capped at 600000 ms (10 minutes).
+- `TaskStop` cancels a subagent and its descendants recursively; their board
+  tasks return to `ready`.
+- Claude Code subagent types are mapped to fdx roles: `general-purpose` →
+  `coder`, `Explore` → `researcher`, `Plan` → `planner`, `code-reviewer` →
+  `reviewer`, `test-runner` → `tester`. An fdx role name passes through.
 
 Not declared: `ExitPlanMode` (there is no plan mode for external models yet)
 and MCP tools (discovery only). Absolute paths inside the project are accepted.

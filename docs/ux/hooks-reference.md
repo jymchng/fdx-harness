@@ -55,7 +55,7 @@ these are dispatched:
 
 | Event | When | Can block |
 | :- | :- | :- |
-| `PreToolUse` | before every tool execution (including `spawn_agent` / `wait_agent`) | yes, exit 2 |
+| `PreToolUse` | before every tool execution (including `spawn_agent` / `wait_agent` / `stop_agent`) | yes, exit 2 |
 | `PostToolUse` | after the tool returned | no |
 | `Stop` | when the agent's turn ends | yes, exit 2 |
 
@@ -76,7 +76,7 @@ tool names map as follows:
 | `edit`, `fs.edit`, `fs.patch` | `Edit` |
 | `list`, `fs.list` | `Glob` |
 | `search`, `fs.search` | `Grep` |
-| `spawn_agent`, `wait_agent` | unchanged |
+| `spawn_agent`, `wait_agent`, `stop_agent` | unchanged |
 | `mcp__<server>__<tool>` | unchanged |
 
 So `"matcher": "Bash|Write"` also covers fdx's `run` and `create`.

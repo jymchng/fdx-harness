@@ -490,6 +490,49 @@ static char *slice_lines(char *data, long offset, long limit) {
     return out.s;
 }
 
+/* Normalize a shell id: Bash returns "proc-N"; older clients may pass just
+ * N. The engine's terminal tools expect the "proc-" prefix. */
+static void shell_id_arg(char *buf, size_t n, const char *v) {
+    if (!v) v = "";
+    while (*v == ' ') v++;
+    if (!strncmp(v, "proc-", 5)) snprintf(buf, n, "%s", v);
+    else if (*v) snprintf(buf, n, "proc-%s", v);
+    else buf[0] = 0;
+}
+
+/* Claude Code subagent types -> fdx roles. Unknown values pass through so the
+ * engine can report a precise error for a genuinely bad role. */
+static const char *map_subagent_type(const char *t) {
+    if (!t || !*t) return "coder";
+    if (str_ieq(t, "general-purpose") || str_ieq(t, "general") ||
+        str_ieq(t, "default")) return "coder";
+    if (str_ieq(t, "explore") || str_ieq(t, "explorer") ||
+        str_ieq(t, "search")) return "researcher";
+    if (str_ieq(t, "plan") || str_ieq(t, "planning")) return "planner";
+    if (str_ieq(t, "code-reviewer") || str_ieq(t, "review")) return "reviewer";
+    if (str_ieq(t, "test") || str_ieq(t, "testing") ||
+        str_ieq(t, "test-runner")) return "tester";
+    if (str_ieq(t, "debug") || str_ieq(t, "debugger")) return "debugger";
+    if (str_ieq(t, "integrate") || str_ieq(t, "integration")) return "integrator";
+    return t;
+}
+
+/* Keep only the lines of text that contain needle (BashOutput filter). */
+static char *filter_lines(const char *text, const char *needle) {
+    if (!needle || !*needle) return xstrdup(text ? text : "");
+    Sb b; sb_init(&b);
+    const char *p = text ? text : "";
+    while (*p) {
+        const char *nl = strchr(p, '\n');
+        size_t l = nl ? (size_t)(nl - p) + 1 : strlen(p);
+        char *line = xstrndup(p, l);
+        if (strstr(line, needle)) sb_add(&b, line);
+        free(line);
+        p += l;
+    }
+    return b.s;
+}
+
 /* Execute one model-requested call. Everything goes through ops->tool(), so
  * the engine's capability and approval gates decide. *out is always set and
  * *fail is 1 when the call failed or was denied. Returns -2 on cancel. */
@@ -520,11 +563,39 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
                                j_as_long(j_obj_get(in, "offset"), 1),
                                j_as_long(j_obj_get(in, "limit"), 0));
     } else if (!strcasecmp(name, "Bash")) {
-        char tbuf[32];
-        long tmo = j_as_long(j_obj_get(in, "timeout"), 0);
-        snprintf(tbuf, sizeof tbuf, "%ld", tmo);
-        rc = ops->tool(ops->ud, "run", j_as_str(j_obj_get(in, "command"), ""),
-                       tmo > 0 ? tbuf : NULL, NULL, out, &outlen, fail);
+        const char *cmd = j_as_str(j_obj_get(in, "command"), "");
+        if (j_as_bool(j_obj_get(in, "run_in_background"), 0)) {
+            rc = ops->tool(ops->ud, "terminal.start", cmd, NULL, NULL,
+                           out, &outlen, fail);
+        } else {
+            char tbuf[32];
+            long tmo = j_as_long(j_obj_get(in, "timeout"), 0);
+            snprintf(tbuf, sizeof tbuf, "%ld", tmo);
+            rc = ops->tool(ops->ud, "run", cmd, tmo > 0 ? tbuf : NULL, NULL,
+                           out, &outlen, fail);
+        }
+    } else if (!strcasecmp(name, "BashOutput")) {
+        char sid[32];
+        shell_id_arg(sid, sizeof sid,
+                     j_as_str(j_obj_get(in, "shell_id"),
+                              j_as_str(j_obj_get(in, "task_id"), "")));
+        rc = ops->tool(ops->ud, "terminal.read", sid, NULL, NULL, out, &outlen, fail);
+        if (rc == 0 && !*fail) {
+            char *filtered = filter_lines(*out ? *out : "",
+                                          j_as_str(j_obj_get(in, "filter"), ""));
+            free(*out);
+            *out = filtered;
+        }
+    } else if (!strcasecmp(name, "KillShell")) {
+        char sid[32];
+        shell_id_arg(sid, sizeof sid,
+                     j_as_str(j_obj_get(in, "shell_id"),
+                              j_as_str(j_obj_get(in, "task_id"), "")));
+        rc = ops->tool(ops->ud, "terminal.stop", sid, NULL, NULL, out, &outlen, fail);
+    } else if (!strcasecmp(name, "TaskStop")) {
+        const char *who = j_as_str(j_obj_get(in, "agent"),
+                                   j_as_str(j_obj_get(in, "task_id"), ""));
+        rc = ops->tool(ops->ud, "stop_agent", who, NULL, NULL, out, &outlen, fail);
     } else if (!strcasecmp(name, "Write")) {
         rc = ops->tool(ops->ud, "write", path, j_as_str(j_obj_get(in, "content"), ""),
                        NULL, out, &outlen, fail);
@@ -563,17 +634,21 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
         /* Claude Code's Agent/Task tool -> fdx subagent delegation */
         const char *desc = j_as_str(j_obj_get(in, "description"), "");
         rc = ops->tool(ops->ud, "spawn_agent", j_as_str(j_obj_get(in, "prompt"), desc),
-                       j_as_str(j_obj_get(in, "subagent_type"), "coder"), desc,
-                       out, &outlen, fail);
+                       map_subagent_type(j_as_str(j_obj_get(in, "subagent_type"), "")),
+                       desc, out, &outlen, fail);
     } else if (!strcasecmp(name, "spawn_agent")) {
         rc = ops->tool(ops->ud, "spawn_agent",
                        j_as_str(j_obj_get(in, "prompt"), j_as_str(j_obj_get(in, "task"), "")),
-                       j_as_str(j_obj_get(in, "role"), "coder"),
+                       map_subagent_type(j_as_str(j_obj_get(in, "role"), "")),
                        j_as_str(j_obj_get(in, "label"), ""), out, &outlen, fail);
     } else if (!strcasecmp(name, "TaskOutput") || !strcasecmp(name, "wait_agent")) {
         char tb[32];
-        snprintf(tb, sizeof tb, "%d", (int)j_as_long(j_obj_get(in, "timeout"), 30000));
-        rc = ops->tool(ops->ud, "wait_agent", j_as_str(j_obj_get(in, "agent"), "all"),
+        long timeout = j_as_long(j_obj_get(in, "timeout"), 30000);
+        if (!j_as_bool(j_obj_get(in, "block"), 1)) timeout = 0;
+        snprintf(tb, sizeof tb, "%ld", timeout);
+        rc = ops->tool(ops->ud, "wait_agent",
+                       j_as_str(j_obj_get(in, "agent"),
+                                j_as_str(j_obj_get(in, "task_id"), "all")),
                        tb, NULL, out, &outlen, fail);
     } else {
         *fail = 1;

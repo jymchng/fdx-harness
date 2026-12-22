@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <errno.h>
+#include <signal.h>
 
 #define ENGINE_EVQ_MAX 512
 
@@ -405,6 +406,7 @@ static void subagent_result_text(Agent *a, Sb *sb) {
         if (a->conv.msgs[i - 1]->type == MSG_AGENT) { last = a->conv.msgs[i - 1]; break; }
     }
     if (last && last->text && *last->text) sb_addf(sb, "result: %s\n", last->text);
+    else if (a->status == AG_STOPPED) sb_add(sb, "result: (stopped before finishing)\n");
     else sb_add(sb, "result: (no agent message yet)\n");
 }
 
@@ -441,7 +443,7 @@ int engine_agent_wait(Engine *e, Agent *caller, const char *name,
     if (out) *out = NULL;
     if (!e || !out) { snprintf(err, errn, "invalid wait request"); return -1; }
     if (timeout_ms < 0) timeout_ms = 0;
-    if (timeout_ms > 120000) timeout_ms = 120000;
+    if (timeout_ms > 600000) timeout_ms = 600000;
 
     int all = !name || !*name || str_ieq(name, "all") || str_ieq(name, "subagents");
     Sb sb; sb_init(&sb);
@@ -560,26 +562,60 @@ int engine_agent_resume(Engine *e, const char *name, char *err, size_t errn) {
 int engine_agent_stop(Engine *e, const char *name, char *err, size_t errn) {
     Agent *a = mgr_by_name(e->mgr, name);
     if (!a) { snprintf(err, errn, "no agent named '%s'", name ? name : ""); return -1; }
-    mgr_cancel(a);
-    pthread_mutex_lock(&a->mx);
-    a->status = AG_STOPPED;
-    a->updated = time(NULL);
-    pthread_mutex_unlock(&a->mx);
-    /* its task returns to the board (PRD 12.2: never silently disappears) */
+
+    /* Stopping a subagent stops its whole subtree: a worker left running by
+     * a stopped parent would be an orphan no one can collect. The manager
+     * list only grows under spawn_mx, so walk it there (same lock order as
+     * engine_agent_spawn: spawn_mx, then the agent mutex). */
+    char names[64][32];
+    int ids[64];
+    size_t n = 0;
+    pthread_mutex_lock(&e->spawn_mx);
+    ids[n] = a->id;
+    snprintf(names[n], sizeof names[n], "%s", a->name);
+    n++;
+    for (size_t i = 0; i < n; i++) {
+        for (size_t j = 0; j < e->mgr->n && n < 64; j++) {
+            Agent *c = e->mgr->a[j];
+            pthread_mutex_lock(&c->mx);
+            int child = c->parent_id == ids[i];
+            if (child) {
+                ids[n] = c->id;
+                snprintf(names[n], sizeof names[n], "%s", c->name);
+                n++;
+            }
+            pthread_mutex_unlock(&c->mx);
+        }
+    }
+    for (size_t i = 0; i < n; i++) {
+        Agent *x = mgr_by_id(e->mgr, ids[i]);
+        if (!x) continue;
+        mgr_cancel(x);
+        pthread_mutex_lock(&x->mx);
+        x->status = AG_STOPPED;
+        x->updated = time(NULL);
+        pthread_mutex_unlock(&x->mx);
+    }
+    pthread_mutex_unlock(&e->spawn_mx);
+
+    /* their tasks return to the board (PRD 12.2: never silently disappears) */
     pthread_mutex_lock(&e->board.mx);
     for (size_t i = 0; i < e->board.n; i++) {
         EngineTask *t = &e->board.t[i];
-        if (t->assignee == a->id &&
-            (t->state == TK_ASSIGNED || t->state == TK_IN_PROGRESS)) {
+        int stopped = 0;
+        for (size_t k = 0; k < n && !stopped; k++) stopped = t->assignee == ids[k];
+        if (stopped && (t->state == TK_ASSIGNED || t->state == TK_IN_PROGRESS)) {
             t->state = TK_READY;
             t->assignee = -1;
             t->updated = time(NULL);
         }
     }
     pthread_mutex_unlock(&e->board.mx);
-    JVal *pl = j_obj();
-    j_obj_set(pl, "agent", j_str(a->name));
-    engev_post(e, "agent.stopped", pl);
+    for (size_t i = 0; i < n; i++) {
+        JVal *pl = j_obj();
+        j_obj_set(pl, "agent", j_str(names[i]));
+        engev_post(e, "agent.stopped", pl);
+    }
     return 0;
 }
 
@@ -592,7 +628,8 @@ static int tool_requires(const char *tool, unsigned *cap, PermClass *cls) {
         !strcmp(tool, "ci.definition") || !strcmp(tool, "ci.references") ||
         !strcmp(tool, "git.status") || !strcmp(tool, "git.diff") || !strcmp(tool, "git.log") ||
         !strcmp(tool, "git.branch") || !strcmp(tool, "test.discover") ||
-        !strcmp(tool, "spawn_agent") || !strcmp(tool, "wait_agent")) {
+        !strcmp(tool, "spawn_agent") || !strcmp(tool, "wait_agent") ||
+        !strcmp(tool, "stop_agent")) {
         *cap = CAP_READ; *cls = PC_READ; return 0;
     }
     if (!strcmp(tool, "fs.write") || !strcmp(tool, "fs.create") || !strcmp(tool, "fs.edit") ||
@@ -601,6 +638,7 @@ static int tool_requires(const char *tool, unsigned *cap, PermClass *cls) {
         *cap = CAP_WRITE; *cls = PC_WRITE; return 0;
     }
     if (!strcmp(tool, "terminal.execute") || !strcmp(tool, "run") ||
+        !strncmp(tool, "terminal.", 9) ||
         !strcmp(tool, "test.run") || !strcmp(tool, "build.run") ||
         !strcmp(tool, "lint.run") || !strcmp(tool, "format.run") ||
         !strcmp(tool, "diagnostics.collect")) {
@@ -669,6 +707,38 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
     else if (!strcmp(tool, "edit")) tr = tool_edit_file(root, p, q ? q : "", r ? r : "");
     else if (!strcmp(tool, "fs.patch")) tr = tool_patch_file(root, p, q ? q : "[]");
     else if (!strcmp(tool, "run")) tr = tool_run_command(root, p, 120, NULL, NULL);
+    else if (!strncmp(tool, "terminal.", 9)) {
+        ProcMgr *pm = e->pm;
+        char perr[256] = "";
+        if (!pm) tr = tr_err("terminal tools require the process manager");
+        else if (!strcmp(tool, "terminal.start")) {
+            int id = pm_start(pm, root, p ? p : "", a->name, perr, sizeof perr);
+            tr = id >= 0 ? tr_ok(xstrdupf("proc-%d", id)) : tr_err("%s", perr);
+        } else if (!strcmp(tool, "terminal.read")) {
+            if (!p || strncmp(p, "proc-", 5)) tr = tr_err("terminal.read needs a proc id");
+            else {
+                char buf[4096];
+                size_t n = pm_output(pm, atoi(p + 5), buf, sizeof buf);
+                tr = tr_ok(xstrndup(buf, n));
+            }
+        } else if (!strcmp(tool, "terminal.write")) {
+            if (!p || strncmp(p, "proc-", 5)) tr = tr_err("terminal.write needs a proc id");
+            else tr = pm_write_input(pm, atoi(p + 5), q ? q : "") == 0
+                      ? tr_ok(NULL) : tr_err("write failed");
+        } else if (!strcmp(tool, "terminal.signal")) {
+            if (!p || strncmp(p, "proc-", 5)) tr = tr_err("terminal.signal needs a proc id");
+            else tr = pm_signal(pm, atoi(p + 5), q ? atoi(q) : SIGTERM) == 0
+                      ? tr_ok(NULL) : tr_err("signal failed");
+        } else if (!strcmp(tool, "terminal.stop")) {
+            if (!p || strncmp(p, "proc-", 5)) tr = tr_err("terminal.stop needs a proc id");
+            else tr = pm_stop(pm, atoi(p + 5)) == 0 ? tr_ok(NULL) : tr_err("stop failed");
+        } else if (!strcmp(tool, "terminal.list")) {
+            JVal *arr = pm_list_json(pm);
+            char *json = j_dump(arr);
+            j_free(arr);
+            tr = tr_ok(json);
+        } else tr = tr_err("tool '%s' is not invokable directly", tool);
+    }
     else if (!strcmp(tool, "test.run")) tr = tool_test_run(root, NULL, NULL);
     else if (!strcmp(tool, "build.run")) tr = tool_build_run(root, NULL, NULL);
     else if (!strcmp(tool, "test.discover")) tr = tool_test_discover(root);
@@ -689,6 +759,11 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
         if (engine_agent_wait(e, a, p && *p ? p : "all", timeout, &res, err, errn) != 0)
             tr = tr_err("%s", err);
         else tr = tr_ok(res);
+    }
+    else if (!strcmp(tool, "stop_agent")) {
+        if (engine_agent_stop(e, p ? p : "", err, errn) != 0)
+            tr = tr_err("%s", err);
+        else tr = tr_ok(xstrdupf("stopped %s", p ? p : ""));
     }
     else tr = tr_err("tool '%s' is not invokable directly", tool);
 
