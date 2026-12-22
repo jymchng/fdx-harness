@@ -43,6 +43,8 @@ project uses [Semantic Versioning](https://semver.org/).
   in `SKILL.md` frontmatter maps typed words to `$first`/`$second`. Missing
   names render empty, indexed `$N` still stays literal when absent, quoting
   follows shell rules for both, and `$ARGUMENTS` keeps the raw typed string.
+- Skills visibility parity: `user-invocable: false` in `SKILL.md` frontmatter
+  now hides the skill from the `/` menu, as Claude Code does.
 - Agents Hub grouping parity: lifecycle headers are selectable rows,
   `Alt+↑/↓` jumps between groups, `Enter` collapses or expands one (collapsed
   headers show their count), and the selection follows its row by identity

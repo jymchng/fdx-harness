@@ -29,6 +29,7 @@ typedef struct {
     char *arg_hint;    /* frontmatter argument-hint, may be NULL */
     char **arg_names;  /* declared "arguments" names, in order (may be NULL) */
     size_t narg_names;
+    int user_invocable; /* frontmatter user-invocable, default 1 */
     char *body;        /* markdown instructions, capped at SKILL_MAX_BODY */
     size_t body_len;   /* original body length in bytes */
     int truncated;     /* body_len > strlen(body) */
@@ -57,6 +58,8 @@ const Skill *skills_find(const SkillSet *s, const char *name);
 const char *skills_source_label(SkillSource src);
 /* Menu text: "<description> (<source>)", malloc'd. */
 char *skills_menu_desc(const Skill *sk);
+/* 1 when the skill is offered in the "/" menu (user-invocable). */
+int skills_menu_visible(const Skill *sk);
 
 /* Render the instruction message injected for a skill (malloc'd):
  * "Skill: <name>" followed by the body, an optional truncation notice and

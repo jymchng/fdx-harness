@@ -224,13 +224,14 @@ Behavior:
   immediate skill directories are scanned. Command files are named by their
   file name (`deploy.md` is `/deploy`, frontmatter `name:` is ignored) and a
   `SKILL.md` wins over a command file with the same name.
-- **Parsing:** top-level `name:`, `description:`, `argument-hint:` and
-  `arguments:` entries. Scalars are plain, quoted or folded/literal block
-  (`>`/`|` with chomping); `arguments:` is a list (inline `[first, second]`
-  or a `- first` block). Unknown keys and nested maps (`metadata:`, `hooks:`)
-  are skipped. `name` defaults to the directory name; `description` defaults
-  to the first non-empty body line. An unclosed frontmatter block is treated
-  as malformed and the file is skipped; a closed but garbage block loads with
+- **Parsing:** top-level `name:`, `description:`, `argument-hint:`,
+  `arguments:` and the boolean `user-invocable:`. Scalars are plain, quoted
+  or folded/literal block (`>`/`|` with chomping); `arguments:` is a list
+  (inline `[first, second]` or a `- first` block). Unknown keys and nested
+  maps (`metadata:`, `hooks:`) are skipped. `name` defaults to the directory
+  name; `description` defaults to the first non-empty body line. An unclosed
+  frontmatter block is treated as malformed and the file is skipped; a
+  closed but garbage block loads with
   defaults.
 - **Precedence:** project skills replace same-named user skills
   (`repo/.fdx/skills` wins). This deliberately differs from Claude Code's
@@ -244,8 +245,10 @@ Behavior:
 - **Command registration:** skills are appended to the slash registry as
   visible commands. Menu rows read `<description> (<project|user>)` and show
   the frontmatter `argument-hint` beside the name (`/arg-skill [name]`).
-  Built-in names always win; a colliding skill is not registered (Claude Code
-  would let some user skills replace built-ins).
+  `user-invocable: false` keeps a skill out of the `/` menu
+  (`skills_menu_visible`), matching Claude Code. Built-in names always win;
+  a colliding skill is not registered (Claude Code would let some user
+  skills replace built-ins).
 - **Execution:** `/name [args]` requires an attached controller session. The
   body is rendered with Claude Code argument interpolation (`$ARGUMENTS`,
   `$ARGUMENTS[N]`, `$N` 0-based, `$name` for names declared by `arguments:`,

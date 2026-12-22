@@ -3582,6 +3582,7 @@ static void skills_load(App *ap) {
     size_t n = skills_discover(&ap->skills, ap->root);
     for (size_t i = 0; i < n; i++) {
         const Skill *sk = &ap->skills.v[i];
+        if (!skills_menu_visible(sk)) continue;
         char name[SKILL_MAX_NAME + 2];
         snprintf(name, sizeof name, "/%s", sk->name);
         char *menu = skills_menu_desc(sk);
