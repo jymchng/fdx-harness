@@ -313,6 +313,20 @@ static void test_editor_readline(void) {
     ed_kill_end(&e);
     CHECK(strcmp(e.buf.s, "aa\nb\ncc") == 0);
 
+    /* multiline: Ctrl+A/E are line-scoped, like the reference */
+    ed_set_text(&e, "aa\nbb\ncc");
+    e.cur = 4;                          /* inside "bb" */
+    ed_home(&e);
+    CHECK(e.cur == 3);                  /* start of "bb" */
+    ed_end(&e);
+    CHECK(e.cur == 5);                  /* end of "bb", before the newline */
+    e.cur = 7;                          /* end of "cc" */
+    ed_home(&e);
+    CHECK(e.cur == 6);
+    e.cur = 0;
+    ed_end(&e);
+    CHECK(e.cur == 2);                  /* end of "aa" */
+
     /* Ctrl+_: undo restores the previous edit */
     ed_set_text(&e, "undo me");
     e.cur = e.buf.len;
