@@ -39,8 +39,8 @@ typedef struct {
     size_t n;
 } MentionList;
 
-/* Releases the list and leaves it empty; safe on a zeroed list. A caller
- * that builds into a stack value must zero it first: {0}. */
+/* A MentionList must start zeroed (`MentionList m = { 0 };`):
+ * mention_list_build frees any previous contents. */
 void mention_list_free(MentionList *m);
 
 /* Builds the sorted candidate list. File paths are borrowed from `files`,

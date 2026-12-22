@@ -653,19 +653,34 @@ def render_tasks():
         time.sleep(0.6)
         send(app, "N", 0.6)
         send(app, "terminal long\r", 0.6)
-        assert wait_for(app, "Do you want to proceed?", 12.0), "approval for long terminal"
-        send(app, "\r", 1.5)
+        for step in ("first", "second"):
+            assert wait_for(app, "Do you want to proceed?", 12.0), "approval for " + step
+            send(app, "\r", 1.2)
         assert wait_idle(app), "idle after long terminal start"
         send(app, "\x14", 0.5)
         send(app, "b", 0.6)
+        assert wait_for(app, "proc-", 5.0), "task rows"
         settle(app)
         goldens["39-task-manager-running"] = frame(app)
 
         send(app, "x", 0.4)
         goldens["40-task-manager-confirm"] = frame(app)
-        send(app, "y", 1.2)
+        send(app, "n", 0.4)                             # cancel the single stop
+
+        send(app, "g", 0.3)                             # group by agent
+        send(app, "o", 0.3)                             # sort by runtime
+        send(app, "s", 0.3)                             # running only
+        assert wait_for(app, "filter: running", 2.0), "filter bar"
         settle(app)
-        goldens["41-task-manager-stopped"] = frame(app)
+        goldens["41-task-manager-grouped"] = frame(app)
+
+        send(app, "X", 0.4)                             # batch stop visible
+        goldens["42-task-manager-batch-confirm"] = frame(app)
+        send(app, "y", 1.5)
+        send(app, "c", 0.4)                             # clear filters to see done rows
+        assert wait_for(app, "done", 5.0), "stopped rows"
+        settle(app)
+        goldens["43-task-manager-batch-stopped"] = frame(app)
     finally:
         cleanup(app)
     return goldens

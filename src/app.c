@@ -16,6 +16,7 @@
 #define _GNU_SOURCE
 #endif
 #include "app.h"
+#include "engine/engine.h"
 #include "render.h"
 #include "term.h"
 #include "events.h"
@@ -481,10 +482,23 @@ void app_build_command_popup(App *ap) {
     for (size_t i = 0; i < n; i++) {
         const UxCmd *c = ux_command_at(i);
         if (!c || c->hidden) continue;
+        char abuf[96] = "";
+        int na = ux_command_aliases(c->name, abuf, sizeof abuf);
+        /* the menu shows the reference's `/clear (reset)` annotation; the
+         * leading slash of each alias is dropped */
+        char aliases[96] = "";
+        if (na > 0) {
+            size_t w = 0;
+            for (size_t j = 0; abuf[j] && w + 1 < sizeof aliases; j++)
+                if (abuf[j] != '/') aliases[w++] = abuf[j];
+            aliases[w] = 0;
+        }
         if (c->args && c->args[0])
-            items[k] = xstrdupf("%s %s", c->name, c->args);
+            items[k] = aliases[0] ? xstrdupf("%s %s (%s)", c->name, c->args, aliases)
+                                 : xstrdupf("%s %s", c->name, c->args);
         else
-            items[k] = xstrdup(c->name);
+            items[k] = aliases[0] ? xstrdupf("%s (%s)", c->name, aliases)
+                                 : xstrdup(c->name);
         descs[k] = xstrdup(c->desc);
         k++;
     }
@@ -632,6 +646,26 @@ static char *popup_token(App *ap) {
     return xstrndup(e->buf.s + ts + 1, e->cur - ts - 1);
 }
 
+/* Command-menu match quality: prefix of the command word, then a substring
+ * of it (or of an alias), then the rest of the row (argument hint), then the
+ * description. -1 = no match. */
+static int command_match_score(const char *item, const char *desc, const char *token) {
+    if (!token[0]) return 0;
+    const char *name = item[0] == '/' ? item + 1 : item;
+    size_t nl = strcspn(name, " ");
+    size_t tl = strlen(token);
+    if (strncasecmp(name, token, tl) == 0) return 0;
+    for (size_t i = 0; i + tl <= nl; i++)
+        if (!strncasecmp(name + i, token, tl)) return 1;
+    char cmd[96], abuf[96];
+    snprintf(cmd, sizeof cmd, "/%.*s", (int)nl, name);
+    if (ux_command_aliases(cmd, abuf, sizeof abuf) > 0 && strcasestr(abuf, token))
+        return 1;
+    if (strcasestr(item, token)) return 2;
+    if (desc && strcasestr(desc, token)) return 3;
+    return -1;
+}
+
 /* rebuild the visible view from the full list; safe after any edit */
 void app_popup_filter(App *ap) {
     Popup *p = &ap->popup;
@@ -655,19 +689,34 @@ void app_popup_filter(App *ap) {
             }
         }
     } else if (p->kind == POPUP_COMMANDS) {
-        /* Command-name matches rank before description-only matches: typing
-         * /model must offer /model before /compact, whose description also
-         * contains the word "model". An empty token matches every name. */
-        for (int pass = 0; pass < 2; pass++) {
-            for (size_t i = 0; i < p->nall; i++) {
-                int name_hit = !token[0] || strcasestr(p->all_items[i], token);
-                int desc_hit = p->all_descs[i] && strcasestr(p->all_descs[i], token);
-                if (pass == 0 ? !name_hit : (name_hit || !desc_hit)) continue;
-                p->items[p->n] = p->all_items[i];
-                p->descs[p->n++] = p->all_descs[i];
+        /* One ranked pass: command-name prefix, name/alias substring, the
+         * rest of the row, then description. Stable within a score, so the
+         * registry order is kept for equal matches. The reference also
+         * matches descriptions even when a name match exists. */
+        size_t *idx = xmalloc((p->nall + 1) * sizeof *idx);
+        int *score = xmalloc((p->nall + 1) * sizeof *score);
+        size_t nh = 0;
+        for (size_t i = 0; i < p->nall; i++) {
+            int sc = command_match_score(p->all_items[i], p->all_descs[i], token);
+            if (sc < 0) continue;
+            size_t j = nh++;
+            while (j > 0 && score[j - 1] > sc) {
+                score[j] = score[j - 1];
+                idx[j] = idx[j - 1];
+                j--;
             }
+            score[j] = sc;
+            idx[j] = i;
         }
-        p->total = p->n;
+        p->items = xrealloc(p->items, (nh + 1) * sizeof *p->items);
+        p->descs = xrealloc(p->descs, (nh + 1) * sizeof *p->descs);
+        for (size_t i = 0; i < nh; i++) {
+            p->items[i] = p->all_items[idx[i]];
+            p->descs[i] = p->all_descs[idx[i]];
+        }
+        p->n = p->total = nh;
+        free(idx);
+        free(score);
         if (p->sel >= (int)p->n) p->sel = p->n > 0 ? (int)p->n - 1 : 0;
     } else {
         for (size_t i = 0; i < p->nall; i++) {
@@ -689,6 +738,20 @@ static int popup_mention_done(App *ap) {
     int done = ap->popup.n == 0;
     for (size_t i = 0; !done && i < ap->popup.n; i++)
         done = !strcmp(ap->popup.items[i], token);
+    free(token);
+    return done;
+}
+
+/* 1 when Enter should run the command instead of accepting the menu row:
+ * the typed token is already an exact command name (or alias). */
+static int popup_command_done(App *ap) {
+    char *token = popup_token(ap);
+    int done = 0;
+    if (token[0] && !strchr(token, ' ')) {
+        char name[160];
+        snprintf(name, sizeof name, "/%s", token);
+        done = ux_command_find(name) != NULL;
+    }
     free(token);
     return done;
 }
@@ -930,7 +993,7 @@ void app_popup_accept(App *ap) {
       if (l >= sizeof pickword) l = sizeof pickword - 1;
       memcpy(pickword, pick, l); pickword[l] = 0; }
     ed_insert(e, pickword, strlen(pickword));
-    ed_insert(e, " ", 1);
+    ed_insert(e, "  ", 2);            /* room for the argument hint */
     app_popup_close(ap);
 }
 
@@ -1887,6 +1950,10 @@ static void dispatch_conversation(App *ap, Key *k) {
                     app_popup_close(ap);
                     break;                      /* submit the text as typed */
                 }
+                if (ap->popup.kind == POPUP_COMMANDS && popup_command_done(ap)) {
+                    app_popup_close(ap);
+                    break;                      /* exact command: run it */
+                }
                 if (ap->popup.kind == POPUP_FILES && popup_mention_done(ap)) {
                     app_popup_close(ap);
                     break;                      /* submit below */
@@ -2229,6 +2296,73 @@ static void resume_restore(App *ap) {
     ap->resume_note[0] = 0;
     start_session_resume(ap, s->id);
     ap->dirty = 1;
+}
+
+/* ---- background task manager ---- */
+static PmViewFilter tasks_filter(const App *ap) {
+    PmViewFilter f;
+    memset(&f, 0, sizeof f);
+    f.status = ap->tasks_status_filter;
+    snprintf(f.agent, sizeof f.agent, "%s", ap->tasks_agent_filter);
+    f.group = ap->tasks_group;
+    f.sort = ap->tasks_sort;
+    return f;
+}
+
+static void tasks_rebuild(App *ap) {
+    JVal *procs = ap->tasks ? j_obj_get(ap->tasks, "processes") : NULL;
+    PmViewFilter f = tasks_filter(ap);
+    free(ap->tasks_order);
+    ap->tasks_order = pm_view_order(procs, &f, &ap->tasks_order_n);
+    if (ap->tasks_sel >= (int)ap->tasks_order_n) ap->tasks_sel = (int)ap->tasks_order_n - 1;
+    if (ap->tasks_sel < 0) ap->tasks_sel = 0;
+}
+
+static void tasks_refresh(App *ap) {
+    j_free(ap->tasks);
+    ap->tasks = tui_terminal_list(ap->cur);
+    tasks_rebuild(ap);
+    ap->last_tasks_refresh = now_ms();
+}
+
+static void tasks_cycle_agent(App *ap) {
+    JVal *procs = ap->tasks ? j_obj_get(ap->tasks, "processes") : NULL;
+    char agents[32][64];
+    size_t na = 0;
+    for (size_t i = 0; procs && i < j_arr_len(procs) && na < 32; i++) {
+        const char *ag = j_as_str(j_obj_get(j_arr_get(procs, i), "agent"), "");
+        if (!*ag) continue;
+        int seen = 0;
+        for (size_t j = 0; j < na; j++) if (!strcmp(agents[j], ag)) { seen = 1; break; }
+        if (!seen) snprintf(agents[na++], sizeof agents[0], "%s", ag);
+    }
+    int cur = -1;
+    for (size_t i = 0; i < na; i++)
+        if (!strcmp(agents[i], ap->tasks_agent_filter)) { cur = (int)i; break; }
+    int next = cur + 1;
+    if (next >= (int)na) ap->tasks_agent_filter[0] = 0;
+    else snprintf(ap->tasks_agent_filter, sizeof ap->tasks_agent_filter, "%s", agents[next]);
+    ap->tasks_sel = 0;
+    tasks_rebuild(ap);
+}
+
+static void tasks_stop_order(App *ap, int selectedOnly) {
+    JVal *procs = ap->tasks ? j_obj_get(ap->tasks, "processes") : NULL;
+    if (!procs) return;
+    if (selectedOnly) {
+        if (ap->tasks_sel < (int)ap->tasks_order_n) {
+            JVal *p = j_arr_get(procs, (size_t)ap->tasks_order[ap->tasks_sel]);
+            if (j_as_bool(j_obj_get(p, "running"), 0))
+                tui_terminal_stop(ap->cur, j_as_str(j_obj_get(p, "proc_id"), ""));
+        }
+    } else {
+        for (size_t i = 0; i < ap->tasks_order_n; i++) {
+            JVal *p = j_arr_get(procs, (size_t)ap->tasks_order[i]);
+            if (j_as_bool(j_obj_get(p, "running"), 0))
+                tui_terminal_stop(ap->cur, j_as_str(j_obj_get(p, "proc_id"), ""));
+        }
+    }
+    tasks_refresh(ap);
 }
 
 static void dispatch(App *ap, Key *k) {
@@ -2676,11 +2810,9 @@ static void dispatch(App *ap, Key *k) {
                 case K_DOWN: if (ap->team_sel < (int)n - 1) ap->team_sel++; break;
                 case K_CHAR: {
                     if (k->cp == 'b' || k->cp == 'B') {
-                        j_free(ap->tasks);
-                        ap->tasks = tui_terminal_list(ap->cur);
                         ap->tasks_sel = 0;
                         ap->tasks_confirm = 0;
-                        ap->last_tasks_refresh = now_ms();
+                        tasks_refresh(ap);
                         ap->state = ST_TASKS;
                         ap->dirty = 1;
                         break;
@@ -2715,9 +2847,6 @@ static void dispatch(App *ap, Key *k) {
         }
         case ST_TASKS: {
             JVal *procs = ap->tasks ? j_obj_get(ap->tasks, "processes") : NULL;
-            size_t n = procs ? j_arr_len(procs) : 0;
-            if (ap->tasks_sel >= (int)n) ap->tasks_sel = (int)n - 1;
-            if (ap->tasks_sel < 0) ap->tasks_sel = 0;
             if (ap->tasks_confirm) {
                 if (k->code == K_ESC || (k->code == K_CHAR && (k->cp == 'n' || k->cp == 'N'))) {
                     ap->tasks_confirm = 0;
@@ -2725,27 +2854,43 @@ static void dispatch(App *ap, Key *k) {
                 }
                 int confirm = k->code == K_ENTER ||
                               (k->code == K_CHAR && (k->cp == 'y' || k->cp == 'Y'));
-                if (confirm && n > 0) {
-                    JVal *p = j_arr_get(procs, (size_t)ap->tasks_sel);
-                    const char *pid = j_as_str(j_obj_get(p, "proc_id"), "");
-                    tui_terminal_stop(ap->cur, pid);
-                    j_free(ap->tasks);
-                    ap->tasks = tui_terminal_list(ap->cur);
+                if (confirm) {
+                    tasks_stop_order(ap, ap->tasks_confirm == 1);
                     ap->tasks_confirm = 0;
                 }
                 break;
             }
             switch (k->code) {
                 case K_UP: if (ap->tasks_sel > 0) ap->tasks_sel--; break;
-                case K_DOWN: if (ap->tasks_sel < (int)n - 1) ap->tasks_sel++; break;
+                case K_DOWN: if (ap->tasks_sel < (int)ap->tasks_order_n - 1) ap->tasks_sel++; break;
                 case K_CHAR:
-                    if ((k->cp == 'x' || k->cp == 'X') && n > 0) {
-                        JVal *p = j_arr_get(procs, (size_t)ap->tasks_sel);
+                    if (k->cp == 'x' && ap->tasks_order_n > 0) {
+                        JVal *p = j_arr_get(procs, (size_t)ap->tasks_order[ap->tasks_sel]);
                         if (j_as_bool(j_obj_get(p, "running"), 0)) ap->tasks_confirm = 1;
+                    } else if (k->cp == 'X') {
+                        int running = pm_view_running_count(procs, ap->tasks_order, ap->tasks_order_n);
+                        if (running > 0) { ap->tasks_stop_n = running; ap->tasks_confirm = 2; }
+                    } else if (k->cp == 's' || k->cp == 'S') {
+                        ap->tasks_status_filter = (ap->tasks_status_filter + 1) % 3;
+                        ap->tasks_sel = 0;
+                        tasks_rebuild(ap);
+                    } else if (k->cp == 'a' || k->cp == 'A') {
+                        tasks_cycle_agent(ap);
+                    } else if (k->cp == 'g' || k->cp == 'G') {
+                        ap->tasks_group = !ap->tasks_group;
+                        tasks_rebuild(ap);
+                    } else if (k->cp == 'o' || k->cp == 'O') {
+                        ap->tasks_sort = (ap->tasks_sort + 1) % 3;
+                        tasks_rebuild(ap);
+                    } else if (k->cp == 'c' || k->cp == 'C') {
+                        ap->tasks_status_filter = 0;
+                        ap->tasks_agent_filter[0] = 0;
+                        ap->tasks_group = 0;
+                        ap->tasks_sort = 0;
+                        ap->tasks_sel = 0;
+                        tasks_rebuild(ap);
                     } else if (k->cp == 'r' || k->cp == 'R') {
-                        j_free(ap->tasks);
-                        ap->tasks = tui_terminal_list(ap->cur);
-                        ap->last_tasks_refresh = now_ms();
+                        tasks_refresh(ap);
                     }
                     break;
                 case K_ESC: case CTRL_KEY('c'):
@@ -3147,9 +3292,7 @@ int app_run(App *ap) {
 
         /* the task manager shows live output while it is open */
         if (ap->state == ST_TASKS && now - ap->last_tasks_refresh > 700) {
-            ap->last_tasks_refresh = now;
-            j_free(ap->tasks);
-            ap->tasks = tui_terminal_list(ap->cur);
+            tasks_refresh(ap);
             ap->dirty = 1;
         }
 
@@ -3191,6 +3334,8 @@ int app_run(App *ap) {
     ap->team = NULL;
     j_free(ap->tasks);
     ap->tasks = NULL;
+    free(ap->tasks_order);
+    ap->tasks_order = NULL;
     j_free(ap->hub_agents);
     ap->hub_agents = NULL;
     ux_command_clear_dynamic();

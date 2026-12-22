@@ -1,0 +1,24 @@
+✻ fdx / Background tasks                                               2 running
+filter: running · agent: all · sort: runtime · group: by agent
+─ lead-1 ────────────────────────────────────────
+› proc-1  running Ns    lead-1  echo first task; sleep 30
+    first task
+    Stop 2 running task(s) shown?  y confirm · n cancel
+  proc-2  running Ns    lead-1  echo second task; sleep 25
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  y confirm stop · n cancel

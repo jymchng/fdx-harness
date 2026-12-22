@@ -1,0 +1,36 @@
+===== 13-mcp =====
+keys: /mcp
+cursor: 6,29  pane: 100x32
+---
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  gpt-6-luna with low effort · API Usage Billing
+ ▝▝   ▝▝   /data/workspace/parity-input-lab
+
+⚠ Model "gpt-6-luna" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see
+  ]8;id=6mdv8p;https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id\the docs]8;;\
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ /mcp                        Manage MCP servers
+    /fewer-permission-prompts   Pre-approve safe read-only commands based on your usage
+    /doctor                     Health-check your setup and fix issues: installation, unused
+                                extensions, duplicated or bloated memory files, slow hooks, updat…
+    /claude-api                 Build and debug apps that use the Claude API
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /mcp
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

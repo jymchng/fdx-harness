@@ -1,0 +1,36 @@
+===== 17-help-enter =====
+keys: /help then Enter
+cursor: 8,15  pane: 100x32
+---
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  gpt-6-luna with low effort · API Usage Billing
+ ▝▝   ▝▝   /data/workspace/parity-input-lab
+
+⚠ Model "gpt-6-luna" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see
+  ]8;id=6mdv8p;https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id\the docs]8;;\
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ ctrl+y to paste deleted text ▔
+  Help [7m General [0m  Commands   Custom commands
+
+  Claude understands your codebase, makes edits with your permission, and runs commands — right
+  from your terminal.
+
+  Shortcuts
+  ! for shell mode        esc esc to clear input             ctrl+shift+_ to undo
+  / for commands          shift+tab to cycle modes           ctrl+z to suspend
+  @ for file paths        ctrl+x =/- to change effort        ctrl+v to paste images
+  /btw for side question  ctrl+o to see full transcript      alt+p to switch model
+                          ctrl+t to toggle tasks             ctrl+s to stash prompt
+                          \ then enter for newline           ctrl+g to edit in $EDITOR
+                                                             /keybindings to customize
+
+  For more help: ]8;id=sdguk7;https://code.claude.com/docs/en/overview\https://code.claude.com/docs/en/overview]8;;\
+
+  ←/→ to switch · Esc to close

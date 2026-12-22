@@ -188,10 +188,73 @@ static void test_schema(void) {
     j_free(in);
 }
 
+/* ================= task-manager view ================= */
+static int view_id(JVal *procs, int idx) {
+    return atoi(j_as_str(j_obj_get(j_arr_get(procs, (size_t)idx), "proc_id"), "0"));
+}
+
+static void test_task_view(void) {
+    fprintf(stderr, "== task manager view ==\n");
+    JVal *procs = j_arr();
+    struct { const char *id, *agent; int running; int runtime; } rows[] = {
+        {"1", "b", 1, 30}, {"2", "a", 0, 50}, {"3", "a", 1, 10}, {"4", "b", 1, 20},
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+        JVal *o = j_obj();
+        j_obj_set(o, "proc_id", j_str(rows[i].id));
+        j_obj_set(o, "agent", j_str(rows[i].agent));
+        j_obj_set(o, "running", j_bool(rows[i].running));
+        j_obj_set(o, "runtime_seconds", j_num(rows[i].runtime));
+        j_obj_set(o, "exit_code", j_num(rows[i].running ? -1 : 0));
+        j_arr_add(procs, o);
+    }
+    PmViewFilter f;
+    memset(&f, 0, sizeof f);
+    size_t n = 0;
+    int *order = pm_view_order(procs, &f, &n);
+    CHECK(n == 4 && view_id(procs, order[0]) == 1 && view_id(procs, order[3]) == 4);
+    CHECK(pm_view_running_count(procs, order, n) == 3);
+    free(order);
+
+    f.status = 1;                                    /* running only */
+    order = pm_view_order(procs, &f, &n);
+    CHECK(n == 3);
+    for (size_t i = 0; i < n; i++)
+        CHECK(j_as_bool(j_obj_get(j_arr_get(procs, (size_t)order[i]), "running"), 0));
+    free(order);
+
+    f.status = 0;
+    snprintf(f.agent, sizeof f.agent, "a");           /* one agent */
+    order = pm_view_order(procs, &f, &n);
+    CHECK(n == 2 && view_id(procs, order[0]) == 2 && view_id(procs, order[1]) == 3);
+    free(order);
+
+    f.agent[0] = 0;
+    f.group = 1;                                     /* grouped by agent */
+    order = pm_view_order(procs, &f, &n);
+    CHECK(n == 4 && view_id(procs, order[0]) == 2 && view_id(procs, order[1]) == 3 &&
+          view_id(procs, order[2]) == 1 && view_id(procs, order[3]) == 4);
+    free(order);
+
+    f.group = 0; f.sort = 1;                          /* runtime desc */
+    order = pm_view_order(procs, &f, &n);
+    CHECK(n == 4 && view_id(procs, order[0]) == 2 && view_id(procs, order[1]) == 1 &&
+          view_id(procs, order[2]) == 4 && view_id(procs, order[3]) == 3);
+    free(order);
+
+    f.sort = 2;                                      /* running first, then runtime */
+    order = pm_view_order(procs, &f, &n);
+    CHECK(n == 4 && view_id(procs, order[0]) == 1 && view_id(procs, order[1]) == 4 &&
+          view_id(procs, order[2]) == 3 && view_id(procs, order[3]) == 2);
+    free(order);
+    j_free(procs);
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     test_procmgr_lifecycle();
     test_terminal_tools();
+    test_task_view();
     test_schema();
     if (fails == 0) printf("test_background: ALL PASSED\n");
     else printf("test_background: %d FAILURES\n", fails);

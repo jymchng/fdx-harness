@@ -48,6 +48,9 @@ const char *ux_command_ghost(const char *token);
 /* count of additional prefix matches beyond the ghost (0 when none) */
 int ux_command_ghost_extra(const char *token);
 
+/* argument hint shown after Tab accepts a command ("" when it takes none) */
+const char *ux_command_arg_hint(const char *name);
+
 /* ---------- dynamic commands (skills) ---------- */
 
 /* Register a command at runtime (name includes the leading '/'). Rejected

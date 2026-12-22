@@ -1,0 +1,36 @@
+===== 07-cl =====
+keys: /cl
+cursor: 5,29  pane: 100x32
+---
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  gpt-6-luna with low effort · API Usage Billing
+ ▝▝   ▝▝   /data/workspace/parity-input-lab
+
+⚠ Model "gpt-6-luna" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see
+  ]8;id=6mdv8p;https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id\the docs]8;;\
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ /clear                      Start a new session with empty context; loops carry over, and the
+                                old one stays in /resume
+    /claude-api                 Build and debug apps that use the Claude API
+    /claude-approvals           Edit, explain, or tune a Claude Approvals policy file or
+                                classifier
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /cl
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

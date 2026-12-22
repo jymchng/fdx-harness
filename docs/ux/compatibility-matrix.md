@@ -13,6 +13,8 @@ code, all rows test-backed.
 | --- | --- | --- | --- | --- |
 | Slash menu (`/`): filter, desc, arg hints, ↑↓/Tab/Enter/Esc | yes `[D]` | same (golden 11) | Exact | `[T]` |
 | Mid-prompt command completion (ghost + `+N`) | ghost text + count `[D]` | same (unit-tested) | Equivalent | `[T]` |
+| Command menu aliases | shown as `/clear (reset)` and matched while filtering `[O]` | same annotation and alias-aware ranking | Exact | `[T]` golden 11 |
+| Argument hint after Tab | dim `[args]` after two spaces `[O]` | same (`ux_command_arg_hint`) | Exact | `[T]` test_ux |
 | Commands only at message start | yes `[D]` | yes | Exact | `[D][T]` |
 | Unknown command → explicit error | menu/trust guard `[O]` | `Unknown command … try /help` | Equivalent | `[T]` |
 | `/help /clear /compact /context /model /config /status /theme /permissions /agents /tasks /rename /resume /export /doctor /memory /diff /exit` | yes `[D]` | all implemented with fdx semantics | Exact/Equivalent | `[T]` |
