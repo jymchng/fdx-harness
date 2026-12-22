@@ -12,8 +12,7 @@ project uses [Semantic Versioning](https://semver.org/).
   or reports what is missing. OpenAI-compatible endpoints that reject
   `max_tokens` work. A listed provider keeps its own dialect and key variable
   for models outside the catalog. Error messages spread over several lines are
-  shown, and 401/403 explain how to set the key. `fdx auth set` accepts the
-  configured gateway, `fdx -p` warns when the answer is simulated, and a typed
+  shown, and 401/403 explain how to set the key. `fdx -p` warns when the answer is simulated, and a typed
   `/model NAME` switches the attached session and keeps a configured base URL.
   Switching the model keeps the conversation; the model used to start blank.
 

@@ -979,13 +979,8 @@ int main(int argc, char **argv) {
     }
 
     /* credential management needs no session runtime */
-    if (argc >= 2 && !strcmp(argv[1], "auth")) {
-        Config cfg;
-        config_load(&cfg, NULL);
-        config_load_settings(&cfg, ".");
-        auth_allow_provider(cfg.provider);
+    if (argc >= 2 && !strcmp(argv[1], "auth"))
         return auth_cli(argc - 1, argv + 1);
-    }
 
     /* subcommands: fdx session ... / fdx runtime ... / engine groups */
     static const char *groups[] = { "session", "runtime", "execution", "agent",

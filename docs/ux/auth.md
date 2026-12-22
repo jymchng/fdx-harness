@@ -49,10 +49,7 @@ fdx auth remove <provider>           delete a stored credential
 
 `<provider>` is validated against the model catalog
 (`src/agent/provider_registry.c`), so `anthropic`, `openai`, `xai`,
-`opencode` and `google` work and `mock` is rejected (it needs no key). The
-provider named in your own configuration is accepted too, so a gateway can
-have a stored key: set `"provider": "my-gw"` and its `baseUrl` in
-`settings.json`, then run `fdx auth set my-gw`.
+`opencode` and `google` work and `mock` is rejected (it needs no key).
 
 `set` reads the key from the hidden prompt (TTY) or stdin (piped). `--key` is
 opt-in and prints a warning because argv is visible in the process list.
