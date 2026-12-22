@@ -106,6 +106,31 @@ static void test_permissions_and_modes(void) {
     CHECK(strstr(ux_mode_pill(UX_MODE_AUTO), "auto") != NULL);
     CHECK(strstr(ux_mode_pill(UX_MODE_DONT_ASK), "don't ask") != NULL);
 
+    /* plan revisions: kept, deduped, selectable and bounded */
+    UxPlanHistory hist;
+    memset(&hist, 0, sizeof hist);
+    CHECK(ux_plan_history_current(&hist) == NULL);
+    CHECK(ux_plan_history_step(&hist, 1) == 0);
+    CHECK(ux_plan_history_push(&hist, "rev one") == 0);
+    CHECK(ux_plan_history_push(&hist, "rev two") == 1);
+    CHECK(ux_plan_history_push(&hist, "rev two") == 1);   /* consecutive duplicate */
+    CHECK(hist.n == 2);
+    CHECK(strcmp(ux_plan_history_current(&hist), "rev two") == 0);
+    CHECK(ux_plan_history_step(&hist, -1) == 1);
+    CHECK(strcmp(ux_plan_history_current(&hist), "rev one") == 0);
+    CHECK(ux_plan_history_step(&hist, -1) == 0);          /* clamped */
+    CHECK(ux_plan_history_step(&hist, 9) == 1);
+    CHECK(strcmp(ux_plan_history_current(&hist), "rev two") == 0);
+    for (int i = 3; i < 30; i++) {
+        char rev[16]; snprintf(rev, sizeof rev, "rev %d", i);
+        ux_plan_history_push(&hist, rev);
+    }
+    CHECK(hist.n == UX_PLAN_HISTORY_MAX);
+    CHECK(strcmp(hist.v[0], "rev 14") == 0);               /* oldest dropped */
+    CHECK(strcmp(ux_plan_history_current(&hist), "rev 29") == 0);
+    ux_plan_history_free(&hist);
+    CHECK(hist.n == 0 && hist.v == NULL);
+
     /* Claude Code mode names parse (and unknown names are rejected) */
     CHECK(ux_mode_from_name("default") == UX_MODE_MANUAL);
     CHECK(ux_mode_from_name("acceptEdits") == UX_MODE_ACCEPT_EDITS);

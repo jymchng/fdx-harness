@@ -98,7 +98,24 @@ typedef enum {
 } UxMode;
 
 const char *ux_mode_label(UxMode m);   /* "manual", "accept edits on", ... */
-const char *ux_mode_pill(UxMode m);    /* "⏵⏵ accept edits on" style pill or NULL */
+const char *ux_mode_pill(UxMode m);
+
+/* ---- plan revision history ---- */
+#define UX_PLAN_HISTORY_MAX 16
+typedef struct {
+    char **v;      /* owned revisions, oldest first */
+    size_t n, cap;
+    size_t sel;    /* the revision on screen */
+} UxPlanHistory;
+
+void ux_plan_history_free(UxPlanHistory *h);
+/* Adds a revision (an identical consecutive one is not stored), selects it
+ * and returns its index. Keeps the newest UX_PLAN_HISTORY_MAX entries. */
+size_t ux_plan_history_push(UxPlanHistory *h, const char *plan);
+/* The selected revision, or NULL when empty. */
+const char *ux_plan_history_current(const UxPlanHistory *h);
+/* Moves the selection by delta (clamped). Returns 1 when it moved. */
+int ux_plan_history_step(UxPlanHistory *h, int delta);    /* "⏵⏵ accept edits on" style pill or NULL */
 UxMode ux_mode_next(UxMode m);
 /* Canonical Claude Code name for the session IPC ("default", "acceptEdits",
  * "plan", "auto", "dontAsk", "bypassPermissions"). */

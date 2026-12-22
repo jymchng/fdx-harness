@@ -22,6 +22,7 @@
 #include "events.h"
 #include "util.h"
 #include "conversation.h"
+#include "diffutil.h"
 #include "agent/provider_registry.h"
 #include "auth.h"
 #include "agent/model_discovery.h"
@@ -1439,6 +1440,19 @@ static void apply_perm_option(App *ap, TuiSession *t, UxPermOption option, const
             tui_reject_ex(t, comment);
             break;
     }
+}
+
+/* What the model receives with a plan decision: the note, and the shown
+ * revision when it is not the newest one (approval applies to what is shown). */
+static char *plan_decision_note(App *ap, TuiSession *t) {
+    const char *comment = ap->appr_comment.s;
+    int older = t && t->plan_hist.n > 0 && t->plan_hist.sel + 1 != t->plan_hist.n;
+    if (!older) return comment && comment[0] ? xstrdup(comment) : NULL;
+    Sb s; sb_init(&s);
+    if (comment && comment[0]) sb_addf(&s, "%s\n\n", comment);
+    sb_addf(&s, "Selected plan (revision %zu/%zu):\n%s",
+            t->plan_hist.sel + 1, t->plan_hist.n, t->appr_plan ? t->appr_plan : "");
+    return s.s;
 }
 
 static void cmd_permissions(App *ap, const char *arg) {
@@ -3190,8 +3204,10 @@ static void dispatch(App *ap, Key *k) {
                     case K_ENTER: {
                         if (t) {
                             if (is_plan) {
-                                if (ap->appr_sel == nopts - 1) tui_reject_ex(t, ap->appr_comment.s);
-                                else tui_approve_ex(t, ap->appr_sel == 0, ap->appr_comment.s);
+                                char *note = plan_decision_note(ap, t);
+                                if (ap->appr_sel == nopts - 1) tui_reject_ex(t, note);
+                                else tui_approve_ex(t, ap->appr_sel == 0, note);
+                                free(note);
                             } else {
                                 apply_perm_option(ap, t, opts[ap->appr_sel], ap->appr_comment.s);
                             }
@@ -3232,6 +3248,18 @@ static void dispatch(App *ap, Key *k) {
             switch (k->code) {
                 case K_UP: if (ap->appr_sel > 0) ap->appr_sel--; break;
                 case K_DOWN: if (ap->appr_sel < nopts - 1) ap->appr_sel++; break;
+                case K_LEFT: case K_RIGHT:
+                    if (is_plan && t &&
+                        ux_plan_history_step(&t->plan_hist, k->code == K_LEFT ? -1 : 1)) {
+                        free(t->appr_plan);
+                        t->appr_plan = xstrdup(ux_plan_history_current(&t->plan_hist));
+                        free(t->appr_plan_diff);
+                        t->appr_plan_diff = NULL;
+                        t->plan_diff = 0;
+                        ap->appr_plan_off = 0;
+                        ap->dirty = 1;
+                    }
+                    break;
                 case K_PGUP: if (is_plan && ap->appr_plan_off > 0) ap->appr_plan_off--; break;
                 case K_PGDN: if (is_plan) ap->appr_plan_off++; break;
                 case K_TAB:
@@ -3240,6 +3268,20 @@ static void dispatch(App *ap, Key *k) {
                     ap->dirty = 1;
                     break;
                 case K_CHAR: {
+                    if (is_plan && t && (k->cp == 'd' || k->cp == 'D')) {
+                        if (t->plan_hist.sel > 0) {
+                            t->plan_diff = !t->plan_diff;
+                            free(t->appr_plan_diff);
+                            t->appr_plan_diff = NULL;
+                            if (t->plan_diff)
+                                t->appr_plan_diff = diff_unified(
+                                    t->plan_hist.v[t->plan_hist.sel - 1], t->appr_plan,
+                                    "previous revision", "shown revision");
+                            ap->appr_plan_off = 0;
+                            ap->dirty = 1;
+                        }
+                        break;
+                    }
                     if (k->cp >= '1' && k->cp <= (uint32_t)('0' + nopts))
                         ap->appr_sel = (int)(k->cp - '1');
                     break;
@@ -3256,8 +3298,10 @@ static void dispatch(App *ap, Key *k) {
                     }
                     if (t) {
                         if (is_plan) {
-                            if (ap->appr_sel == nopts - 1) tui_reject(t);
-                            else tui_approve(t, ap->appr_sel == 0);
+                            char *note = plan_decision_note(ap, t);
+                            if (ap->appr_sel == nopts - 1) tui_reject_ex(t, note);
+                            else tui_approve_ex(t, ap->appr_sel == 0, note);
+                            free(note);
                         } else {
                             apply_perm_option(ap, t, opts[ap->appr_sel], NULL);
                         }

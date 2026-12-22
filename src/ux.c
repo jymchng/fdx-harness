@@ -276,6 +276,50 @@ int ux_perm_options(int exec, UxPermOption *out) {
 
 /* ---------- permission modes ---------- */
 
+void ux_plan_history_free(UxPlanHistory *h) {
+    if (!h) return;
+    for (size_t i = 0; i < h->n; i++) free(h->v[i]);
+    free(h->v);
+    h->v = NULL; h->n = h->cap = h->sel = 0;
+}
+
+size_t ux_plan_history_push(UxPlanHistory *h, const char *plan) {
+    if (!h || !plan) return h ? h->sel : 0;
+    if (h->n && !strcmp(h->v[h->n - 1], plan)) { h->sel = h->n - 1; return h->sel; }
+    if (h->n == UX_PLAN_HISTORY_MAX) {
+        free(h->v[0]);
+        memmove(h->v, h->v + 1, (h->n - 1) * sizeof *h->v);
+        h->n--;
+    }
+    if (h->n == h->cap) {
+        h->cap = h->cap ? h->cap * 2 : 4;
+        h->v = xrealloc(h->v, h->cap * sizeof *h->v);
+    }
+    h->v[h->n++] = xstrdup(plan);
+    h->sel = h->n - 1;
+    return h->sel;
+}
+
+const char *ux_plan_history_current(const UxPlanHistory *h) {
+    if (!h || h->n == 0) return NULL;
+    return h->v[h->sel < h->n ? h->sel : h->n - 1];
+}
+
+int ux_plan_history_step(UxPlanHistory *h, int delta) {
+    if (!h || h->n == 0 || delta == 0) return 0;
+    size_t want = h->sel;
+    if (delta < 0) {
+        size_t d = (size_t)(-delta);
+        want = d > h->sel ? 0 : h->sel - d;
+    } else {
+        size_t d = (size_t)delta;
+        want = d >= h->n - h->sel ? h->n - 1 : h->sel + d;
+    }
+    if (want == h->sel) return 0;
+    h->sel = want;
+    return 1;
+}
+
 const char *ux_mode_label(UxMode m) {
     switch (m) {
         case UX_MODE_MANUAL:      return "manual";
