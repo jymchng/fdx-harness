@@ -1,6 +1,7 @@
 /* fdx - tests/test_fileindex.c: "@" picker index (git and plain projects),
  * ranking, limits, symlink containment and cancellation. */
 #include "../src/fileindex.h"
+#include "../src/mention.h"
 #include "../src/util.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -242,6 +243,70 @@ static void test_cancel(void) {
     free(old); free(path); free(bin); free(root);
 }
 
+/* ---- the "@" candidate list: files, dirs, agents, topics ---- */
+
+static const MentionItem *mention_nth(const MentionList *m, const char *q, size_t nth) {
+    uint32_t hit[64]; size_t total;
+    size_t n = mention_search(m, q, hit, 64, &total);
+    return nth < n ? mention_item(m, hit[nth]) : NULL;
+}
+
+static void test_mention_list(void) {
+    char *root = project("mention");
+    touch(root, "README.md");
+    touch(root, "src/main.c");
+    touch(root, "src/zeta.c");
+    FileIndex *ix = fileindex_new(root, FILEINDEX_MAX_FILES, NULL, NULL);
+    FileList *l = index_now(ix);
+
+    MentionExtra *ex = NULL; size_t ne = 0, cap = 0;
+    mention_extra_push(&ex, &ne, &cap, "main.c (agent)", "An agent row", MENT_AGENT);
+    mention_extra_push(&ex, &ne, &cap, "instabox://topic/desktop", "Desktop topic", MENT_TOPIC);
+    /* duplicate of the indexed src/ directory: the described extra wins */
+    mention_extra_push(&ex, &ne, &cap, "src/", "source directory", MENT_DIR);
+    MentionList m;
+    mention_list_build(&m, l, ex, ne);
+    CHECK(m.n == 6);                       /* 4 index rows + 3 extras - 1 duplicate */
+
+    const MentionItem *it = mention_nth(&m, "", 0);
+    CHECK(it && !strcmp(it->text, "README.md") && it->kind == MENT_FILE);
+    it = mention_nth(&m, "", 1);
+    CHECK(it && !strcmp(it->text, "src/") && it->kind == MENT_DIR);
+    CHECK(it && it->desc && !strcmp(it->desc, "source directory"));
+    it = mention_nth(&m, "", 2);
+    CHECK(it && !strcmp(it->text, "src/main.c"));
+    it = mention_nth(&m, "", 3);
+    CHECK(it && !strcmp(it->text, "src/zeta.c"));
+    it = mention_nth(&m, "", 4);           /* topics last, agents not offered */
+    CHECK(it && !strcmp(it->text, "instabox://topic/desktop") && it->kind == MENT_TOPIC);
+    CHECK(mention_nth(&m, "", 5) == NULL);
+
+    /* a directory outranks its children on a prefix match */
+    it = mention_nth(&m, "src", 0);
+    CHECK(it && !strcmp(it->text, "src/"));
+    it = mention_nth(&m, "src", 1);
+    CHECK(it && !strcmp(it->text, "src/main.c"));
+    it = mention_nth(&m, "src", 2);
+    CHECK(it && !strcmp(it->text, "src/zeta.c"));
+
+    it = mention_nth(&m, "main", 0);       /* shorter file path before the agent */
+    CHECK(it && !strcmp(it->text, "src/main.c"));
+    it = mention_nth(&m, "main", 1);
+    CHECK(it && !strcmp(it->text, "main.c (agent)") && it->kind == MENT_AGENT);
+    CHECK(mention_nth(&m, "main", 2) == NULL);
+
+    it = mention_nth(&m, "agent", 0);      /* the "(agent)" suffix matches too */
+    CHECK(it && it->kind == MENT_AGENT);
+    it = mention_nth(&m, "topic", 0);
+    CHECK(it && it->kind == MENT_TOPIC);
+
+    mention_list_free(&m);
+    mention_extra_free(ex, ne);
+    fileindex_release(ix, l);
+    fileindex_free(ix);
+    free(root);
+}
+
 int main(void) {
     const char *tmp = getenv("TMPDIR");
     snprintf(top, sizeof top, "%s/fdx_fidx_XXXXXX", tmp && *tmp ? tmp : "/tmp");
@@ -252,6 +317,7 @@ int main(void) {
     test_names("names-git");
     test_git();
     test_plain_links_and_empty();
+    test_mention_list();
     test_cancel();
     sh(top, "rm -rf \"$PWD\"");
     printf("test_fileindex: %s\n", fails ? "FAILED" : "ok");

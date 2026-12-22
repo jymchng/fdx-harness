@@ -123,25 +123,31 @@ def behaviour():
               app.wait(lambda t: "lib/mod_1.txt" in t and "290 more" in t, 5), app)
         app.send("zeta")
         check("@zeta offers src/zeta_main.c",
-              app.wait(lambda t: "❯ src/zeta_main.c" in t, 3), app)
+              app.wait(lambda t: "❯ + src/zeta_main.c" in t, 3), app)
         check("gitignored file is not offered", "secret_zeta" not in app.scr.text(), app)
         app.send("\x7f\x7f\x7f\x7f")
         check("Backspace restores the wider list",
               app.wait(lambda t: "lib/mod_1.txt" in t and "290 more" in t, 3), app)
         app.send("zmain")
         check("subsequence @zmain matches",
-              app.wait(lambda t: "❯ src/zeta_main.c" in t, 3), app)
+              app.wait(lambda t: "❯ + src/zeta_main.c" in t, 3), app)
         app.send("qq")
         check("no match is stated", app.wait(lambda t: "no matching files" in t, 3), app)
         app.send("\x7f\x7f")
         check("Backspace recovers from no match",
-              app.wait(lambda t: "❯ src/zeta_main.c" in t, 3), app)
+              app.wait(lambda t: "❯ + src/zeta_main.c" in t, 3), app)
         app.send("\t")
         check("Tab inserts the path", app.input_line() == "> @src/zeta_main.c", app)
 
         app.send("\x15")
+        app.send("@lib")
+        app.send("\t")
+        check("Tab completes the common path prefix",
+              app.wait(lambda t: app.input_line() == "> @lib/" and "lib/mod_1.txt" in t, 3), app)
+
+        app.send("\x15")
         app.send("open @notes")
-        check("@ works mid-prompt", app.wait(lambda t: "❯ docs/my notes.txt" in t, 3), app)
+        check("@ works mid-prompt", app.wait(lambda t: "❯ + docs/my notes.txt" in t, 3), app)
         app.send("\t")
         check("a path with a space is quoted",
               app.input_line() == '> open @"docs/my notes.txt"', app)
@@ -150,7 +156,7 @@ def behaviour():
         write(proj + "/src/later.c")
         app.send("@later")
         check("a file created after the first index is found",
-              app.wait(lambda t: "❯ src/later.c" in t, 5), app)
+              app.wait(lambda t: "❯ + src/later.c" in t, 5), app)
         app.send("\x15")
         app.send("open @nosuch.txt")
         app.send("\r")

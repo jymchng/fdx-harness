@@ -1,0 +1,32 @@
+[1m✻ fdx / Rewind[0m                                                                         3 checkpoints
+  ❯ [1mWhat is the codeword? Reply with just the word.[0m
+    Remember the codeword MANGO. Reply OK.
+    Reply with exactly PARITY-HELLO and nothing else.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2mRestore: conversation + code  ·  tab toggles  ·  enter rewind  ·  esc cancel[0m
+[2mThe selected prompt is put back in the input.[0m
+
+[2m  ↑↓ checkpoint · tab code on/off · enter rewind · esc cancel[0m

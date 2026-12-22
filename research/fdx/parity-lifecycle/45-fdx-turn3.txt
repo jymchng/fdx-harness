@@ -1,0 +1,32 @@
+[1m ▟██████▙  fdx 4.0.40[0m
+[1m █  ✻   █  [0msession-79a45900 ✓ · gpt-6-luna
+[1m ▜██████▛  [0;2m/data/tmp/parity-e-project[0m
+
+[1m> [0mReply with exactly PARITY-HELLO and nothing else.
+
+● PARITY-HELLO
+[1m> [0mRemember the codeword MANGO. Reply OK.
+
+● OK
+[1m> [0mWhat is the codeword? Reply with just the word.
+
+● MANGO
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0;7mT[0;2mry "how does this project work?"[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

@@ -4,6 +4,8 @@
 Options:
   --tools N        number of tools to expose (default 3)
   --page N         tools per tools/list page (default 2, exercises pagination)
+  --resources N    number of MCP resources to expose (default 0)
+  --resource-page N resources per resources/list page (default = page)
   --tool-name BASE tool name prefix (default "tool"; names are BASE_<k>)
   --malformed      emit a non-JSON line before every response
   --crash          exit immediately
@@ -26,6 +28,7 @@ def send(obj):
 def main():
     args = sys.argv[1:]
     ntools, page, base = 3, 2, "tool"
+    nres, rpage = 0, None
     malformed = crash = slow = False
     touch = None
     i = 0
@@ -35,6 +38,10 @@ def main():
             ntools = int(args[i + 1]); i += 2
         elif a == "--page" and i + 1 < len(args):
             page = max(1, int(args[i + 1])); i += 2
+        elif a == "--resources" and i + 1 < len(args):
+            nres = int(args[i + 1]); i += 2
+        elif a == "--resource-page" and i + 1 < len(args):
+            rpage = max(1, int(args[i + 1])); i += 2
         elif a == "--tool-name" and i + 1 < len(args):
             base = args[i + 1]; i += 2
         elif a == "--malformed":
@@ -66,6 +73,14 @@ def main():
             "required": [],
         },
     } for k in range(ntools)]
+    if rpage is None:
+        rpage = page
+    resources = [{
+        "uri": "instabox://topic/topic_%d" % k,
+        "name": "topic %d" % k,
+        "description": "test topic %d" % k,
+        "mimeType": "text/plain",
+    } for k in range(nres)]
 
     while True:
         line = sys.stdin.readline()
@@ -86,7 +101,8 @@ def main():
         if method == "initialize":
             send({"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": "2025-06-18",
-                "capabilities": {"tools": {}},
+                "capabilities": ({"tools": {}} if not nres
+                                 else {"tools": {}, "resources": {}}),
                 "serverInfo": {"name": "fixture", "version": "1"},
             }})
         elif method == "notifications/initialized":
@@ -99,6 +115,15 @@ def main():
             res = {"tools": chunk}
             if start + page < len(tools):
                 res["nextCursor"] = str(start + page)
+            send({"jsonrpc": "2.0", "id": mid, "result": res})
+        elif method == "resources/list":
+            params = msg.get("params") or {}
+            cursor = params.get("cursor")
+            start = int(cursor) if cursor else 0
+            chunk = resources[start:start + rpage]
+            res = {"resources": chunk}
+            if start + rpage < len(resources):
+                res["nextCursor"] = str(start + rpage)
             send({"jsonrpc": "2.0", "id": mid, "result": res})
         elif mid is not None:
             send({"jsonrpc": "2.0", "id": mid, "error": {

@@ -7,6 +7,10 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- The exit hint (`Resume this session with: fdx --resume <id>`) printed a
+  garbled id because it read `ap.cur->id` after the session array had been
+  freed. The id is copied before the frees; `tests/pty_smoke.py` now asserts
+  the hint names a valid session.
 - Real endpoints (FDX-FIX-REAL-LLM): fdx no longer answers from the simulator
   when a provider is configured but incomplete; it uses the catalog's base URL
   or reports what is missing. OpenAI-compatible endpoints that reject
@@ -20,6 +24,10 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- `/model` parity: catalog rows show the model's context window (e.g.
+  `Anthropic · 200k ctx · ...`) and the current row shows its base URL plus
+  context; `Ctrl+S` applies the pick to the attached session only, leaving the
+  process default (new sessions) unchanged.
 - Agents Hub inline reply composer (`Space`): the message is addressed to the
   session it was opened on, `Enter` sends it through `agent.send_message`
   (claiming the controller lease when needed), and `Esc` cancels. Stopped,
