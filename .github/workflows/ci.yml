@@ -19,6 +19,8 @@ jobs:
         run: make docs-check
       - name: unit and integration suites
         run: make test
+      - name: mock API
+        run: make mock-check
       - name: pty smoke
         run: make smoke
       - name: visual regression
