@@ -57,6 +57,7 @@ typedef struct {
     Msg *cur_msg;      /* streaming agent message */
     int text_open;
     int tool_calls;
+    int retry_note;    /* the live row currently shows a retry line */
 } EngCtx;
 
 static void eng_lock(Agent *a) { pthread_mutex_lock(&a->mx); }
@@ -296,9 +297,12 @@ static void bucket_ensure_live(EngCtx *c) {
 }
 
 /* ---- ops callbacks ---- */
+static void clear_retry_note(EngCtx *c);
+
 static void eng_text(void *ud, const char *s, size_t n) {
     EngCtx *c = ud;
     if (c->bucket.n) bucket_flush(c, (ActStatus)-1);
+    clear_retry_note(c);
     eng_lock(c->a);
     if (!c->text_open || !c->cur_msg) {
         c->cur_msg = conv_add_agent(&c->a->conv);
@@ -327,6 +331,7 @@ static void eng_brk(void *ud) {
 static void eng_op(void *ud, const char *desc) {
     EngCtx *c = ud;
     int live_update = 0;
+    clear_retry_note(c);
     eng_lock(c->a);
     free(c->a->op);
     c->a->op = desc && *desc ? xstrdup(desc) : NULL;
@@ -339,6 +344,35 @@ static void eng_op(void *ud, const char *desc) {
     eng_unlock(c->a);
     ev_post(EV_ACT, c->a->id);
     if (live_update) ev_post(EV_ACT, c->a->id);
+}
+
+/* The retry line is transient: the first sign of a successful attempt (text
+ * or the next operation) removes it again. */
+static void clear_retry_note(EngCtx *c) {
+    if (!c->retry_note) return;
+    c->retry_note = 0;
+    free(c->a->op);
+    c->a->op = NULL;
+    if (c->bucket.live) conv_set_activity(c->bucket.live, NULL, "", ACT_RUNNING);
+}
+
+/* Visible retry progress (attempt, delay, reason), matching the reference's
+ * "retrying in Ns · attempt X/Y" line. The provider's wait stays cancellable
+ * (Esc sets the agent's cancel flag), so this never traps the user. */
+static void eng_retry(void *ud, int attempt, int max_attempts, long delay_ms,
+                      const char *reason) {
+    EngCtx *c = ud;
+    char msg[256];
+    snprintf(msg, sizeof msg, "retrying in %lds · attempt %d/%d%s%s",
+             (delay_ms + 999) / 1000, attempt, max_attempts,
+             reason && reason[0] ? " · " : "", reason ? reason : "");
+    eng_lock(c->a);
+    free(c->a->op);
+    c->a->op = xstrdup(msg);
+    if (c->bucket.live) conv_set_activity(c->bucket.live, NULL, msg, ACT_RUNNING);
+    c->retry_note = 1;
+    eng_unlock(c->a);
+    ev_post(EV_ACT, c->a->id);
 }
 
 /* classify tools (canonical engine names and short provider names) */
@@ -1352,6 +1386,7 @@ static void *engine_main(void *arg) {
     c.ops.text = eng_text;
     c.ops.brk = eng_brk;
     c.ops.op = eng_op;
+    c.ops.retry = eng_retry;
     c.ops.tool = eng_tool;
     c.ops.tool_json = eng_tool_json;
     c.ops.cancel = &c.a->cancel;
