@@ -7,6 +7,13 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Headless/SDK surface (`docs/ux/headless-sdk-reference.md`):
+  `--output-format stream-json` (init, assistant and result events),
+  `--input-format stream-json` (NDJSON user messages, one turn each),
+  `--max-turns`, `--allowed-tools`/`--disallowed-tools` and
+  `--permission-mode` (headless approvals answered by policy), and
+  `--session-id`/`--resume`/`--continue` in print mode. Covered by
+  `tests/test_headless`.
 - Tool suite parity with Claude Code (`docs/ux/tool-suite-parity.md`): a
   `Glob` tool with `*`/`?`/`[...]`/`**` matching and newest-first results;
   `Grep` gains regular expressions, `path`, `glob`, `-i`, `-n`, `output_mode`

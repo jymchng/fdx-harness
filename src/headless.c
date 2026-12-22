@@ -1,8 +1,17 @@
 /* fdx - headless.c: non-interactive print mode (Claude-Code parity).
  *
- * Runs one turn against a fresh session in the project directory, reusing the
- * TUI's IPC client (attach / send / pump) but never touching the terminal:
- * no term_init, no alternate screen, no TERM/DISPLAY requirement. */
+ * Runs turns against a session in the project directory, reusing the TUI's
+ * IPC client (attach / send / pump) but never touching the terminal: no
+ * term_init, no alternate screen, no TERM/DISPLAY requirement.
+ *
+ * Surface:
+ *   -p/--print                 one-shot prompt (argument or stdin text)
+ *   --output-format            text | json | stream-json
+ *   --input-format             text | stream-json (NDJSON user messages)
+ *   --max-turns                cap the number of turns
+ *   --allowed/--disallowed-tools  answer approval requests by policy
+ *   --permission-mode          bypassPermissions / acceptEdits / dontAsk
+ *   --session-id/--resume/--continue  continue a saved conversation */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -14,6 +23,7 @@
 #include "permissions.h"
 #include "ux.h"
 #include "util.h"
+#include "engine/hooks.h"
 #include "ipc/json.h"
 
 #include <errno.h>
@@ -22,10 +32,30 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #define HEADLESS_TIMEOUT_MS_DEFAULT 120000
 #define HEADLESS_PUMP_MS 100
+#define HEADLESS_MAX_RULES 64
+#define HEADLESS_MAX_DENIALS 64
+
+typedef struct { char *tool; char *target; } Denial;
+
+typedef struct {
+    const HeadlessOpts *o;
+    const Config *cfg;
+    const char *project;
+    TuiSession *t;
+    int stream_out;
+    int turns;
+    int64_t started;
+    unsigned uuid_seq;
+    char session_id[FDX_SESSION_ID_LEN + 1];
+    char *allow[HEADLESS_MAX_RULES]; size_t nallow;
+    char *deny[HEADLESS_MAX_RULES];  size_t ndeny;
+    Denial denials[HEADLESS_MAX_DENIALS]; size_t ndenial;
+} Run;
 
 static volatile sig_atomic_t g_interrupted = 0;
 
@@ -34,11 +64,238 @@ static void on_sigint(int sig) {
     g_interrupted = 1;
 }
 
+void headless_opts_init(HeadlessOpts *o) {
+    if (!o) return;
+    memset(o, 0, sizeof *o);
+    o->format = "text";
+    o->input_format = "text";
+}
+
 static long timeout_ms(void) {
     const char *e = getenv("FDX_PRINT_TIMEOUT_MS");
     long v = e && *e ? atol(e) : 0;
     return v > 0 ? v : HEADLESS_TIMEOUT_MS_DEFAULT;
 }
+
+/* ------------------------------------------------------------------ */
+/* tool policy: Claude-style rules ("Bash(git *)", "Edit", "mcp__s__t") */
+/* ------------------------------------------------------------------ */
+
+/* Split on commas/whitespace, but keep "Name(spec with spaces)" intact. */
+static void rules_parse(const char *list, char **out, size_t *n) {
+    if (!list || !out || !n) return;
+    const char *p = list;
+    while (*p && *n < HEADLESS_MAX_RULES) {
+        while (*p == ' ' || *p == '\t' || *p == ',' || *p == '\n') p++;
+        if (!*p) break;
+        const char *start = p;
+        int depth = 0;
+        while (*p) {
+            if (*p == '(') depth++;
+            else if (*p == ')') { if (depth) depth--; }
+            else if (depth == 0 &&
+                     (*p == ',' || *p == ' ' || *p == '\t' || *p == '\n')) break;
+            p++;
+        }
+        out[(*n)++] = xstrndup(start, (size_t)(p - start));
+    }
+}
+
+static void rules_free(char **v, size_t n) {
+    for (size_t i = 0; i < n; i++) free(v[i]);
+    return;
+}
+
+/* glob with * (any run) and ? (one char) */
+static int glob_match(const char *pat, const char *s) {
+    const char *star = NULL, *ss = s;
+    while (*s) {
+        if (*pat == '?' || *pat == *s) { pat++; s++; }
+        else if (*pat == '*') { star = pat++; ss = s; }
+        else if (star) { pat = star + 1; s = ++ss; }
+        else return 0;
+    }
+    while (*pat == '*') pat++;
+    return *pat == 0;
+}
+
+static int rule_match(const char *rule, const char *tool, const char *cc,
+                      const char *target) {
+    if (!rule || !*rule) return 0;
+    char name[160];
+    const char *open = strchr(rule, '(');
+    size_t nl = open ? (size_t)(open - rule) : strlen(rule);
+    if (nl >= sizeof name) nl = sizeof name - 1;
+    memcpy(name, rule, nl);
+    name[nl] = 0;
+
+    if (strcmp(name, "*") != 0 && strcmp(name, tool) != 0 && strcmp(name, cc) != 0)
+        return 0;
+    if (!open) return 1;
+
+    char spec[512];
+    size_t sl = strlen(open + 1);
+    if (sl && open[1 + sl - 1] == ')') sl--;
+    if (sl >= sizeof spec) sl = sizeof spec - 1;
+    memcpy(spec, open + 1, sl);
+    spec[sl] = 0;
+    return glob_match(spec, target ? target : "");
+}
+
+static int rules_match(char **rules, size_t n, const char *tool,
+                       const char *cc, const char *target) {
+    for (size_t i = 0; i < n; i++)
+        if (rule_match(rules[i], tool, cc, target)) return 1;
+    return 0;
+}
+
+static int approval_rule_decision(Run *r) {
+    TuiSession *t = r->t;
+    const char *tool = t->appr_tool ? t->appr_tool : "";
+    const char *target = t->appr_target ? t->appr_target : "";
+    const char *cc = hooks_tool_name(tool);
+
+    /* an explicit deny always wins */
+    if (rules_match(r->deny, r->ndeny, tool, cc, target)) return 0;
+    if (rules_match(r->allow, r->nallow, tool, cc, target)) return 1;
+    return -1;   /* no explicit rule: fall back to the permission mode */
+}
+
+static void record_denial(Run *r) {
+    if (r->ndenial >= HEADLESS_MAX_DENIALS) return;
+    TuiSession *t = r->t;
+    Denial *d = &r->denials[r->ndenial++];
+    d->tool = xstrdup(hooks_tool_name(t->appr_tool ? t->appr_tool : ""));
+    d->target = xstrdup(t->appr_target ? t->appr_target : "");
+}
+
+/* ------------------------------------------------------------------ */
+/* output events                                                       */
+/* ------------------------------------------------------------------ */
+
+static void out_line(JVal *o) {
+    char *s = j_dump(o);
+    if (s) {
+        fputs(s, stdout);
+        fputc('\n', stdout);
+        fflush(stdout);
+        free(s);
+    }
+    j_free(o);
+}
+
+/* UUID-shaped opaque id (SDK consumers treat it as opaque) */
+static void uuid_for(Run *r, char *buf, size_t n) {
+    unsigned seq = ++r->uuid_seq;
+    snprintf(buf, n, "%08lx-%04lx-4%03x-8%03x-%012llx",
+             (unsigned long)time(NULL), (unsigned long)getpid(),
+             seq & 0xfff, (seq >> 12) & 0xfff,
+             (unsigned long long)(((unsigned long long)now_ms() << 20) ^ seq));
+}
+
+static void emit_init(Run *r) {
+    if (!r->stream_out) return;
+    JVal *o = j_obj();
+    j_obj_set(o, "type", j_str("system"));
+    j_obj_set(o, "subtype", j_str("init"));
+    j_obj_set(o, "session_id", j_str(r->session_id));
+    j_obj_set(o, "cwd", j_str(r->project));
+    j_obj_set(o, "model", j_str("fdx"));
+    j_obj_set(o, "permissionMode",
+              j_str(r->o->permission_mode ? r->o->permission_mode : "dontAsk"));
+    JVal *tools = j_arr();
+    static const char *names[] = { "Bash", "Read", "Write", "Edit", "Glob",
+                                   "Grep", "LS", "Agent", "TaskOutput", NULL };
+    for (int i = 0; names[i]; i++) j_arr_add(tools, j_str(names[i]));
+    j_obj_set(o, "tools", tools);
+    j_obj_set(o, "mcp_servers", j_arr());
+    j_obj_set(o, "apiKeySource", j_str("none"));
+    char u[48];
+    uuid_for(r, u, sizeof u);
+    j_obj_set(o, "uuid", j_str(u));
+    out_line(o);
+}
+
+static void emit_assistant(Run *r, const char *text, int idx) {
+    if (!r->stream_out || !text || !*text) return;
+    JVal *msg = j_obj();
+    char mid[64];
+    snprintf(mid, sizeof mid, "msg_%s_%d", r->session_id, idx);
+    j_obj_set(msg, "id", j_str(mid));
+    j_obj_set(msg, "type", j_str("message"));
+    j_obj_set(msg, "role", j_str("assistant"));
+    j_obj_set(msg, "model", j_str("fdx"));
+    JVal *content = j_arr();
+    JVal *block = j_obj();
+    j_obj_set(block, "type", j_str("text"));
+    j_obj_set(block, "text", j_str(text));
+    j_arr_add(content, block);
+    j_obj_set(msg, "content", content);
+    j_obj_set(msg, "stop_reason", j_str("end_turn"));
+    JVal *usage = j_obj();
+    j_obj_set(usage, "input_tokens", j_num(0));
+    j_obj_set(usage, "output_tokens", j_num(0));
+    j_obj_set(msg, "usage", usage);
+
+    JVal *o = j_obj();
+    j_obj_set(o, "type", j_str("assistant"));
+    j_obj_set(o, "message", msg);
+    j_obj_set(o, "parent_tool_use_id", j_null());
+    j_obj_set(o, "session_id", j_str(r->session_id));
+    char u[48];
+    uuid_for(r, u, sizeof u);
+    j_obj_set(o, "uuid", j_str(u));
+    out_line(o);
+}
+
+static void emit_result(Run *r, const char *subtype, const char *text,
+                        int is_error, int num_turns) {
+    if (!strcmp(r->o->format, "text")) {
+        if (text && *text) {
+            fputs(text, stdout);
+            size_t n = strlen(text);
+            if (text[n - 1] != '\n') fputc('\n', stdout);
+        }
+        fflush(stdout);
+        return;
+    }
+
+    JVal *o = j_obj();
+    j_obj_set(o, "type", j_str("result"));
+    j_obj_set(o, "subtype", j_str(subtype));
+    j_obj_set(o, "result", j_str(text ? text : ""));
+    j_obj_set(o, "session_id", j_str(r->session_id));
+    j_obj_set(o, "is_error", j_bool(is_error));
+    JVal *usage = j_obj();
+    j_obj_set(usage, "input_tokens", j_num(0));
+    j_obj_set(usage, "output_tokens", j_num(0));
+    j_obj_set(o, "usage", usage);
+    j_obj_set(o, "num_turns", j_num(num_turns));
+    if (r->stream_out) {
+        int64_t dur = now_ms() - r->started;
+        j_obj_set(o, "duration_ms", j_num((double)dur));
+        j_obj_set(o, "duration_api_ms", j_num((double)dur));
+        j_obj_set(o, "total_cost_usd", j_num(0));
+        JVal *pd = j_arr();
+        for (size_t i = 0; i < r->ndenial; i++) {
+            JVal *d = j_obj();
+            j_obj_set(d, "tool_name", j_str(r->denials[i].tool));
+            JVal *in = j_obj();
+            j_obj_set(in, "target", j_str(r->denials[i].target));
+            j_obj_set(d, "tool_input", in);
+            j_arr_add(pd, d);
+        }
+        j_obj_set(o, "permission_denials", pd);
+        char u[48];
+        uuid_for(r, u, sizeof u);
+        j_obj_set(o, "uuid", j_str(u));
+    }
+    out_line(o);
+}
+
+/* ------------------------------------------------------------------ */
+/* prompt input                                                        */
+/* ------------------------------------------------------------------ */
 
 /* read all of stdin into a malloc'd string (trailing newline trimmed) */
 static char *read_stdin_all(void) {
@@ -54,6 +311,49 @@ static char *read_stdin_all(void) {
     return sb.s;   /* caller frees; Sb buffer is a plain malloc'd string */
 }
 
+/* Extract a user prompt from one stream-json input line.
+ * 1 = user message (*out owned), 0 = valid JSON but not a user message,
+ * -1 = invalid JSON. */
+static int user_text_from_line(const char *line, char **out) {
+    *out = NULL;
+    JVal *o = j_parse(line, strlen(line));
+    if (!o) return -1;
+    if (o->t != J_OBJ) { j_free(o); return 0; }
+
+    JVal *msg = j_obj_get(o, "message");
+    JVal *content = msg ? j_obj_get(msg, "content") : j_obj_get(o, "content");
+    const char *type = j_as_str(j_obj_get(o, "type"), "");
+    if (!*type && msg) type = j_as_str(j_obj_get(msg, "role"), "");
+    if (strcmp(type, "user") != 0 && strcmp(type, "human") != 0) {
+        j_free(o);
+        return 0;
+    }
+    if (!content) { j_free(o); return 0; }
+
+    Sb sb;
+    sb_init(&sb);
+    if (content->t == J_STR) {
+        sb_add(&sb, j_as_str(content, ""));
+    } else if (content->t == J_ARR) {
+        size_t n = j_arr_len(content);
+        for (size_t i = 0; i < n; i++) {
+            JVal *b = j_arr_get(content, i);
+            if (b->t == J_STR) { sb_add(&sb, j_as_str(b, "")); continue; }
+            if (b->t != J_OBJ) continue;
+            if (strcmp(j_as_str(j_obj_get(b, "type"), ""), "text") != 0) continue;
+            sb_add(&sb, j_as_str(j_obj_get(b, "text"), ""));
+        }
+    }
+    j_free(o);
+    if (!sb.s) sb_add(&sb, "");
+    *out = sb.s;
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* one turn                                                            */
+/* ------------------------------------------------------------------ */
+
 /* Concatenate every assistant message added after `base` in the mirror. */
 static char *collect_answer_mirror(TuiSession *t, size_t base) {
     Sb sb;
@@ -68,8 +368,10 @@ static char *collect_answer_mirror(TuiSession *t, size_t base) {
 }
 
 /* Authoritative final text: the session's own history (the live delta stream
- * can still have an unsent tail when the completed event is observed). */
-static char *collect_answer(TuiSession *t, size_t base) {
+ * can still have an unsent tail when the completed event is observed). Also
+ * emits one assistant event per agent message for stream-json output. */
+static char *collect_answer(Run *r, size_t base) {
+    TuiSession *t = r->t;
     JVal *hist = NULL;
     int ok = 0;
     if (t->cl &&
@@ -81,10 +383,13 @@ static char *collect_answer(TuiSession *t, size_t base) {
         }
         Sb sb;
         sb_init(&sb);
+        int idx = 0;
         for (size_t i = start; i < n; i++) {
             JVal *m = j_arr_get(hist, i);
             if (strcmp(j_as_str(j_obj_get(m, "type"), ""), "agent")) continue;
-            sb_add(&sb, j_as_str(j_obj_get(m, "text"), ""));
+            const char *text = j_as_str(j_obj_get(m, "text"), "");
+            sb_add(&sb, text);
+            emit_assistant(r, text, ++idx);
         }
         j_free(hist);
         if (!sb.s) sb_add(&sb, "");
@@ -94,148 +399,54 @@ static char *collect_answer(TuiSession *t, size_t base) {
     return collect_answer_mirror(t, base);
 }
 
-static void print_result(const char *format, const char *text, const char *session_id,
-                         int is_error, int num_turns) {
-    if (!strcmp(format, "json")) {
-        JVal *o = j_obj();
-        JVal *usage = j_obj();
-        j_obj_set(usage, "input_tokens", j_num(0));
-        j_obj_set(usage, "output_tokens", j_num(0));
-        j_obj_set(o, "type", j_str("result"));
-        j_obj_set(o, "subtype", j_str(is_error ? "error" : "success"));
-        j_obj_set(o, "result", j_str(text ? text : ""));
-        j_obj_set(o, "session_id", j_str(session_id ? session_id : ""));
-        j_obj_set(o, "is_error", j_bool(is_error));
-        j_obj_set(o, "usage", usage);
-        j_obj_set(o, "num_turns", j_num(num_turns));
-        char *s = j_dump(o);
-        if (s) { printf("%s\n", s); free(s); }
-        j_free(o);
-    } else {
-        if (text && *text) {
-            fputs(text, stdout);
-            size_t n = strlen(text);
-            if (text[n - 1] != '\n') fputc('\n', stdout);
-        }
-        fflush(stdout);
-    }
-}
-
-int headless_main(const char *project, const char *prompt_arg, const char *format) {
-    if (!format || !*format) format = "text";
-    if (strcmp(format, "text") != 0 && strcmp(format, "json") != 0) {
-        fprintf(stderr, "fdx: unknown --output-format '%s' (expected text or json)\n", format);
-        return 2;
-    }
-
-    /* ---- resolve the prompt: argument, or stdin when piped ---- */
-    char *prompt = NULL;
-    if (prompt_arg && strcmp(prompt_arg, "-") != 0) {
-        prompt = xstrdup(prompt_arg);
-    } else {
-        if (isatty(STDIN_FILENO)) {
-            fprintf(stderr, "fdx: no prompt given (pass one as an argument or pipe it on stdin)\n");
-            return 2;
-        }
-        prompt = read_stdin_all();
-    }
-    if (!prompt || !*prompt) {
-        fprintf(stderr, "fdx: empty prompt\n");
-        free(prompt);
-        return 2;
-    }
-
-    /* ---- project directory ---- */
-    char proj[PATH_MAX];
-    if (!project || !*project) project = ".";
-    if (!realpath(project, proj) || !fs_is_dir(proj)) {
-        fprintf(stderr, "fdx: '%s' is not a directory\n", project);
-        free(prompt);
-        return 1;
-    }
-
-    /* ---- runtime + session ---- */
-    Config cfg;
-    config_load(&cfg, NULL);
-    SessionManager mgr;
-    if (smgr_init(&mgr, &cfg) != 0) {
-        fprintf(stderr, "fdx: runtime directory unavailable "
-                        "(check FDX_RUNTIME_DIR / XDG_RUNTIME_DIR)\n");
-        free(prompt);
-        return 1;
-    }
-
-    char id[FDX_SESSION_ID_LEN + 1] = "";
-    int src = smgr_create(&mgr, proj, NULL, id);
-    if (src != SMGR_OK) {
-        fprintf(stderr, "fdx: session creation failed: %s\n", smgr_strerror(src));
-        smgr_free(&mgr);
-        free(prompt);
-        return 1;
-    }
-
-    char sock[700] = "";
-    if (smgr_socket_path(&mgr, id, sock, sizeof sock) != SMGR_OK) {
-        fprintf(stderr, "fdx: session %s has an invalid socket path\n", id);
-        smgr_stop(&mgr, id, 5000);
-        smgr_free(&mgr);
-        free(prompt);
-        return 1;
-    }
-
-    TuiSession *t = tui_new(id, proj, "", 0);
-    char err[256] = "";
-    if (tui_attach(t, sock, err, sizeof err) != 0) {
-        fprintf(stderr, "fdx: %s\n", err[0] ? err : "could not attach to the session");
-        tui_free(t);
-        smgr_stop(&mgr, id, 5000);
-        smgr_free(&mgr);
-        free(prompt);
-        return 1;
-    }
-
-    /* Ctrl+C interrupts the turn instead of killing us mid-cleanup */
-    struct sigaction sa, old_sa;
-    memset(&sa, 0, sizeof sa);
-    sa.sa_handler = on_sigint;
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGINT, &sa, &old_sa);
-    g_interrupted = 0;
-
+static int run_turn(Run *r, const char *prompt, int turn_no) {
+    TuiSession *t = r->t;
     size_t base = t->conv.n;
     int queued = 0;
     int send_rc = tui_send(t, prompt, NULL, &queued);
 
     int done = 0, failed = 0, interrupted = 0, timed_out = 0, lost = 0;
-    long limit = timeout_ms();
-    int64_t deadline = now_ms() + limit;
-
     if (send_rc != 0) {
         failed = 1;
     } else {
+        int64_t deadline = now_ms() + timeout_ms();
         while (now_ms() < deadline) {
             if (g_interrupted) { interrupted = 1; tui_interrupt(t); break; }
             tui_pump(t, HEADLESS_PUMP_MS);
-            /* headless mode cannot ask a human: apply the permission mode
-             * (auto/bypass/acceptEdits may approve, dontAsk declines) */
+            /* headless mode has no human to ask: explicit tool rules first,
+             * then the permission mode (bypass/acceptEdits may approve,
+             * dontAsk declines) */
             if (t->appr_pending) {
-                int pm = ux_mode_from_name(cfg.perm_default_mode);
-                if (pm == UX_MODE_BYPASS && cfg.perm_disable_bypass) pm = UX_MODE_MANUAL;
-                int is_edit = (t->appr_title &&
-                               (strcasestr(t->appr_title, "file") ||
-                                strcasestr(t->appr_title, "edit") ||
-                                strcasestr(t->appr_title, "write") ||
-                                strcasestr(t->appr_title, "create"))) ||
-                              perm_is_fs_edit_command(t->appr_target);
-                int dec = pm >= 0
-                    ? ux_mode_decide((UxMode)pm, is_edit, t->appr_destructive)
-                    : UX_DECIDE_ASK;
-                if (dec == UX_DECIDE_APPROVE)
-                    tui_approve(t, 0);
-                else
-                    tui_reject_ex(t, dec == UX_DECIDE_DECLINE
-                                         ? "declined by permission mode"
-                                         : "headless mode: approval not available");
+                int rule = approval_rule_decision(r);
+                if (rule == 1) {
+                    tui_approve_ex(t, 0, "allowed by headless policy");
+                } else if (rule == 0) {
+                    record_denial(r);
+                    tui_reject_ex(t, "denied by headless policy");
+                } else {
+                    const char *mode = r->o->permission_mode;
+                    int pm = ux_mode_from_name(mode && *mode ? mode
+                                                             : r->cfg->perm_default_mode);
+                    if (pm == UX_MODE_BYPASS && r->cfg->perm_disable_bypass)
+                        pm = UX_MODE_MANUAL;
+                    int is_edit = (t->appr_title &&
+                                   (strcasestr(t->appr_title, "file") ||
+                                    strcasestr(t->appr_title, "edit") ||
+                                    strcasestr(t->appr_title, "write") ||
+                                    strcasestr(t->appr_title, "create"))) ||
+                                  perm_is_fs_edit_command(t->appr_target);
+                    int dec = pm >= 0
+                        ? ux_mode_decide((UxMode)pm, is_edit, t->appr_destructive)
+                        : UX_DECIDE_ASK;
+                    if (dec == UX_DECIDE_APPROVE) {
+                        tui_approve(t, 0);
+                    } else {
+                        record_denial(r);
+                        tui_reject_ex(t, dec == UX_DECIDE_DECLINE
+                                             ? "declined by permission mode"
+                                             : "headless mode: approval not available");
+                    }
+                }
             }
             if (t->status == AG_DONE) { done = 1; break; }
             if (t->status == AG_FAILED) { failed = 1; break; }
@@ -251,8 +462,7 @@ int headless_main(const char *project, const char *prompt_arg, const char *forma
         if (timed_out) tui_interrupt(t);
     }
 
-    char *answer = collect_answer(t, base);
-    int is_error = !done;
+    char *answer = collect_answer(r, base);
     const char *why = send_rc != 0 ? "could not send the prompt"
                     : timed_out   ? "timed out waiting for the agent"
                     : lost        ? "the session stopped responding"
@@ -261,16 +471,243 @@ int headless_main(const char *project, const char *prompt_arg, const char *forma
                     : NULL;
     if (why) fprintf(stderr, "fdx: %s\n", why);
 
-    print_result(format, answer, id, is_error, send_rc == 0 ? 1 : 0);
-
+    emit_result(r, done ? "success" : "error_during_execution",
+                answer, !done, turn_no);
     free(answer);
-    sigaction(SIGINT, &old_sa, NULL);
-    tui_detach(t);
-    tui_free(t);
-    smgr_stop(&mgr, id, 5000);
-    smgr_free(&mgr);
-    free(prompt);
-
     if (interrupted) return 130;
     return done ? 0 : 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* session setup                                                       */
+/* ------------------------------------------------------------------ */
+
+static int open_session(Run *r, SessionManager *mgr) {
+    const HeadlessOpts *o = r->o;
+    char id[FDX_SESSION_ID_LEN + 1] = "";
+    int src;
+
+    if (o->session_id && *o->session_id) {
+        if (!session_id_valid(o->session_id)) {
+            fprintf(stderr, "fdx: invalid --session-id '%s' "
+                            "(expected %d hex characters)\n",
+                    o->session_id, FDX_SESSION_ID_LEN);
+            return 2;
+        }
+        src = smgr_start_id(mgr, r->project, NULL, o->session_id, id);
+    } else if (o->resume_id && *o->resume_id) {
+        if (!session_id_valid(o->resume_id)) {
+            fprintf(stderr, "fdx: invalid --resume id '%s' "
+                            "(expected %d hex characters)\n",
+                    o->resume_id, FDX_SESSION_ID_LEN);
+            return 2;
+        }
+        src = smgr_resume(mgr, r->project, o->resume_id, id);
+    } else if (o->continue_latest) {
+        StoredSession *v = NULL;
+        size_t n = 0;
+        if (smgr_list_persisted(mgr, r->project, &v, &n) < 0 || n == 0) {
+            free(v);
+            fprintf(stderr, "fdx: no saved conversation to continue in %s\n",
+                    r->project);
+            return 1;
+        }
+        src = smgr_resume(mgr, r->project, v[0].id, id);
+        free(v);
+    } else {
+        src = smgr_create(mgr, r->project, NULL, id);
+    }
+
+    if (src != SMGR_OK) {
+        fprintf(stderr, "fdx: session creation failed: %s\n", smgr_strerror(src));
+        return 1;
+    }
+    snprintf(r->session_id, sizeof r->session_id, "%s", id);
+
+    char sock[700] = "";
+    if (smgr_socket_path(mgr, id, sock, sizeof sock) != SMGR_OK) {
+        fprintf(stderr, "fdx: session %s has an invalid socket path\n", id);
+        smgr_stop(mgr, id, 5000);
+        return 1;
+    }
+
+    r->t = tui_new(id, r->project, "", 0);
+    char err[256] = "";
+    if (tui_attach(r->t, sock, err, sizeof err) != 0) {
+        fprintf(stderr, "fdx: %s\n", err[0] ? err : "could not attach to the session");
+        tui_free(r->t);
+        r->t = NULL;
+        smgr_stop(mgr, id, 5000);
+        return 1;
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* entry point                                                         */
+/* ------------------------------------------------------------------ */
+
+int headless_main(const char *project, const char *prompt_arg,
+                  const HeadlessOpts *opts) {
+    HeadlessOpts defaults;
+    if (!opts) { headless_opts_init(&defaults); opts = &defaults; }
+
+    Run r;
+    memset(&r, 0, sizeof r);
+    r.o = opts;
+    r.started = now_ms();
+    r.stream_out = opts->format && !strcmp(opts->format, "stream-json");
+    const char *format = opts->format && *opts->format ? opts->format : "text";
+    const char *input_format = opts->input_format && *opts->input_format
+                             ? opts->input_format : "text";
+
+    if (strcmp(format, "text") != 0 && strcmp(format, "json") != 0 &&
+        strcmp(format, "stream-json") != 0) {
+        fprintf(stderr, "fdx: unknown --output-format '%s' "
+                        "(expected text, json or stream-json)\n", format);
+        return 2;
+    }
+    if (strcmp(input_format, "text") != 0 && strcmp(input_format, "stream-json") != 0) {
+        fprintf(stderr, "fdx: unknown --input-format '%s' "
+                        "(expected text or stream-json)\n", input_format);
+        return 2;
+    }
+    if (opts->max_turns < 0) {
+        fprintf(stderr, "fdx: --max-turns must be a positive number\n");
+        return 2;
+    }
+
+    rules_parse(opts->allowed_tools, r.allow, &r.nallow);
+    rules_parse(opts->disallowed_tools, r.deny, &r.ndeny);
+
+    /* ---- resolve the prompt up front in text mode ---- */
+    char *prompt = NULL;
+    int stream_in = !strcmp(input_format, "stream-json");
+    if (!stream_in) {
+        if (prompt_arg && strcmp(prompt_arg, "-") != 0) {
+            prompt = xstrdup(prompt_arg);
+        } else {
+            if (isatty(STDIN_FILENO)) {
+                fprintf(stderr, "fdx: no prompt given "
+                                "(pass one as an argument or pipe it on stdin)\n");
+                rules_free(r.allow, r.nallow);
+                rules_free(r.deny, r.ndeny);
+                return 2;
+            }
+            prompt = read_stdin_all();
+        }
+        if (!prompt || !*prompt) {
+            fprintf(stderr, "fdx: empty prompt\n");
+            free(prompt);
+            rules_free(r.allow, r.nallow);
+            rules_free(r.deny, r.ndeny);
+            return 2;
+        }
+    } else if (isatty(STDIN_FILENO)) {
+        fprintf(stderr, "fdx: --input-format stream-json needs piped stdin\n");
+        rules_free(r.allow, r.nallow);
+        rules_free(r.deny, r.ndeny);
+        return 2;
+    }
+
+    /* ---- project directory ---- */
+    char proj[PATH_MAX];
+    if (!project || !*project) project = ".";
+    if (!realpath(project, proj) || !fs_is_dir(proj)) {
+        fprintf(stderr, "fdx: '%s' is not a directory\n", project);
+        free(prompt);
+        rules_free(r.allow, r.nallow);
+        rules_free(r.deny, r.ndeny);
+        return 1;
+    }
+    r.project = proj;
+
+    /* ---- runtime + session ---- */
+    Config cfg;
+    config_load(&cfg, NULL);
+    r.cfg = &cfg;
+    SessionManager mgr;
+    if (smgr_init(&mgr, &cfg) != 0) {
+        fprintf(stderr, "fdx: runtime directory unavailable "
+                        "(check FDX_RUNTIME_DIR / XDG_RUNTIME_DIR)\n");
+        free(prompt);
+        rules_free(r.allow, r.nallow);
+        rules_free(r.deny, r.ndeny);
+        return 1;
+    }
+    int rc = open_session(&r, &mgr);
+    if (rc != 0) {
+        smgr_free(&mgr);
+        free(prompt);
+        rules_free(r.allow, r.nallow);
+        rules_free(r.deny, r.ndeny);
+        return rc;
+    }
+
+    /* Ctrl+C interrupts the turn instead of killing us mid-cleanup */
+    struct sigaction sa, old_sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_sigint;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, &old_sa);
+    g_interrupted = 0;
+
+    emit_init(&r);
+
+    if (!stream_in) {
+        r.turns = 1;
+        rc = run_turn(&r, prompt, 1);
+    } else {
+        rc = 0;
+        int turns = 0;
+        char *line = NULL;
+        size_t cap = 0;
+        ssize_t len;
+        while (!g_interrupted && (len = getline(&line, &cap, stdin)) >= 0) {
+            while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
+                line[--len] = 0;
+            if (len == 0) continue;
+            char *text = NULL;
+            int kind = user_text_from_line(line, &text);
+            if (kind < 0) {
+                fprintf(stderr, "fdx: invalid stream-json input line\n");
+                free(text);
+                rc = 2;
+                break;
+            }
+            if (kind == 0) continue;   /* control/other message: ignore */
+            if (opts->max_turns > 0 && turns >= opts->max_turns) {
+                fprintf(stderr, "fdx: reached --max-turns (%d)\n", opts->max_turns);
+                emit_result(&r, "error_max_turns", "", 1, turns);
+                free(text);
+                rc = 1;
+                break;
+            }
+            turns++;
+            r.turns = turns;
+            rc = run_turn(&r, text, turns);
+            free(text);
+            if (rc != 0) break;
+        }
+        free(line);
+        if (rc == 0 && turns == 0) {
+            fprintf(stderr, "fdx: empty prompt\n");
+            rc = 2;
+        }
+        if (g_interrupted) rc = 130;
+    }
+
+    sigaction(SIGINT, &old_sa, NULL);
+    tui_detach(r.t);
+    tui_free(r.t);
+    smgr_stop(&mgr, r.session_id, 5000);
+    smgr_free(&mgr);
+    free(prompt);
+    rules_free(r.allow, r.nallow);
+    rules_free(r.deny, r.ndeny);
+    for (size_t i = 0; i < r.ndenial; i++) {
+        free(r.denials[i].tool);
+        free(r.denials[i].target);
+    }
+    return rc;
 }
