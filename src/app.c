@@ -379,13 +379,20 @@ void app_popup_filter(App *ap) {
                 p->items[i] = (char *)filelist_path(p->files, hit[i]);
         }
     } else {
-        for (size_t i = 0; i < p->nall; i++) {
-            if (token[0] && !strcasestr(p->all_items[i], token) &&
-                !(p->kind == POPUP_COMMANDS && p->all_descs[i] &&
-                  strcasestr(p->all_descs[i], token)))
-                continue;
-            p->items[p->n] = p->all_items[i];
-            p->descs[p->n++] = p->all_descs[i];
+        /* Two passes: name matches first, then description-only matches.
+         * Otherwise a command whose help text mentions the token (e.g.
+         * /compact's "model history") can outrank the command actually
+         * being typed, and Enter would run the wrong one. */
+        for (int pass = 0; pass < 2; pass++) {
+            for (size_t i = 0; i < p->nall; i++) {
+                int name_hit = !token[0] || strcasestr(p->all_items[i], token);
+                int desc_hit = p->kind == POPUP_COMMANDS && p->all_descs[i] &&
+                               strcasestr(p->all_descs[i], token);
+                if (pass == 0 ? !name_hit : (name_hit || !desc_hit))
+                    continue;
+                p->items[p->n] = p->all_items[i];
+                p->descs[p->n++] = p->all_descs[i];
+            }
         }
         p->total = p->n;
         if (p->sel >= (int)p->n) p->sel = p->n > 0 ? (int)p->n - 1 : 0;
