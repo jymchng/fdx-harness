@@ -2,6 +2,33 @@
 #ifndef FDX_CONFIG_H
 #define FDX_CONFIG_H
 
+#include <stddef.h>
+
+/* Claude-Code-style permission rules: "Tool" or "Tool(specifier)" with `*`
+ * wildcards, stored per decision list (allow / deny / ask). */
+#define FDX_PERM_MAX_RULES 64
+#define FDX_PERM_RULE_MAX  256
+
+/* where a rule came from (low to high precedence for the settings files) */
+enum {
+    PERM_SRC_CONFIG = 0,   /* config.toml [permissions] */
+    PERM_SRC_USER,         /* ~/.config/fdx/settings.json */
+    PERM_SRC_PROJECT,      /* <project>/.fdx/settings.json */
+    PERM_SRC_LOCAL,        /* <project>/.fdx/settings.local.json */
+    PERM_SRC_ENV,          /* $FDX_SETTINGS */
+    PERM_SRC_RUNTIME       /* added at runtime (/permissions, "don't ask again") */
+};
+
+typedef struct PermRule {
+    char text[FDX_PERM_RULE_MAX];
+    unsigned char source;
+} PermRule;
+
+typedef struct PermRuleSet {
+    int n;
+    PermRule v[FDX_PERM_MAX_RULES];
+} PermRuleSet;
+
 typedef struct Config {
     char theme[16];
     int  show_timestamps;
@@ -43,6 +70,9 @@ typedef struct Config {
     char perm_mode[24];                /* [permissions] mode:
                                           autonomous|allowlist|always_ask|tiers */
     int  perm_network;                 /* [permissions] network */
+    PermRuleSet perm_allow;            /* permissions.allow rules */
+    PermRuleSet perm_deny;             /* permissions.deny rules */
+    PermRuleSet perm_ask;              /* permissions.ask rules */
     int  exec_max_runtime_seconds;     /* [execution] max_runtime_seconds */
     int  exec_detect_stuck;            /* [execution] detect_stuck_agents */
     int  exec_auto_restart;            /* [execution] automatic_restart */
@@ -65,5 +95,25 @@ int  config_load(Config *c, const char *explicit_path);
  * "env" object (exported; FDX_* values also update the config). Environment
  * variables keep their per-key precedence after the files are applied. */
 void config_load_settings(Config *c, const char *project_root);
+
+/* ---- permission rules (shared by the settings parser and permissions.c) ---- */
+
+/* Split "Tool" or "Tool(specifier)" into its parts. Returns 0 on success and
+ * fills tool (always) and spec (empty when the rule has no parenthesized
+ * specifier); -1 when the rule is malformed. */
+int  config_perm_split(const char *rule, char *tool, size_t tooln,
+                       char *spec, size_t specn);
+/* Syntax check for one rule ("*" and wildcards are valid). */
+int  config_perm_valid(const char *rule);
+/* Append a rule to a set. Returns 0 on success (duplicates are ignored),
+ * -1 when the rule is malformed or the set is full. Malformed rules are
+ * reported on stderr and never fatal. */
+int  config_perm_add(PermRuleSet *set, const char *rule, int source);
+const char *config_perm_source_name(int source);
+/* Persist one rule into a JSON settings file ("allow" | "deny" | "ask"),
+ * creating the file (and its parent directory) when needed. The existing
+ * JSON object is preserved; the array is appended to. Returns 0 on success. */
+int  config_perm_settings_add(const char *path, const char *list,
+                              const char *rule);
 
 #endif

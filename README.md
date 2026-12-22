@@ -203,6 +203,22 @@ External providers run over HTTP through `src/agent/provider_http.c`: it spawns 
 
 The TOML equivalents are `[agent] default_model`, `provider` and `base_url`. Details: `docs/ux/provider-reference.md`.
 
+### Permission rules
+
+`permissions.allow`, `permissions.deny` and `permissions.ask` accept string arrays in any of the settings files above (and in `[permissions]` in `config.toml`, one rule per key). Rules use Claude Code's syntax: `Tool` or `Tool(specifier)`, with `*` wildcards and `"*"` for every tool. They are evaluated **deny → ask → allow, first match wins**, before the mode/class policy; a `deny` stops the tool even in bypass mode, `ask` always prompts and `allow` skips the prompt (destructive commands still prompt). With no matching rule the normal mode/class behaviour applies. Malformed rules are reported on stderr and ignored.
+
+```json
+{
+  "permissions": {
+    "allow": ["Bash(git diff:*)", "Bash(npm run *)", "Read(./docs/**)"],
+    "ask":   ["Edit(./src/**)"],
+    "deny":  ["Bash(rm -rf *)", "mcp__github__delete_*"]
+  }
+}
+```
+
+Tool names accept fdx's own names and the Claude Code aliases: `Bash` (`run`, `terminal.*`, `test.run`, `build.run`, `git.*`), `Read` (`read`, `list`, `search`, `fs.stat`, `ci.*`), `Edit` (`edit`, `fs.patch`), `Write` (`write`, `create`), `Delete` (`delete`), `Task` (`spawn_agent`, `wait_agent`) and `WebFetch` (`web.*`). MCP tools keep their `mcp__server__tool` names, so `mcp__github__get_*` works directly. A `Bash(...)` specifier matches the command line (`git diff:*` is the legacy prefix form); `Read`/`Edit`/`Write` specifiers match the path. `/permissions` lists the effective rules with their source and `/permissions allow|deny|ask [user|project|local] <rule>` adds one and persists it to that settings scope.
+
 ### The built-in mock provider
 
 With no key configured, fdx uses the rule-based simulated provider (`provider_mock.c`), so the whole pipeline - streaming, tool calls, approvals, change tracking, the Agents Hub - works offline. It really reads, searches, creates and runs things in your project:

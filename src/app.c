@@ -626,14 +626,120 @@ static void cmd_export(App *ap, const char *arg) {
     sys_msg(ap, xstrdupf("Conversation exported to %s", path_tilde(def)));
 }
 
-static void cmd_permissions(App *ap) {
+/* settings file for a /permissions scope: user | project | local */
+static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n) {
+    if (!strcmp(scope, "user") || !(ap->root && ap->root[0])) {
+        char *home = fs_home_dir();
+        snprintf(buf, n, "%s/.config/fdx/settings.json", home);
+        free(home);
+    } else if (!strcmp(scope, "project")) {
+        snprintf(buf, n, "%s/.fdx/settings.json", ap->root);
+    } else {
+        snprintf(buf, n, "%s/.fdx/settings.local.json", ap->root);
+    }
+}
+
+static const char *approval_tool_name(const char *title) {
+    if (!title) return "run";
+    if (strcasestr(title, "create")) return "create";
+    if (strcasestr(title, "delete")) return "delete";
+    if (strcasestr(title, "file") || strcasestr(title, "edit") ||
+        strcasestr(title, "write")) return "edit";
+    if (strcasestr(title, "validation")) return "test.run";
+    return "run";
+}
+
+/* "don't ask again" for a shell approval persists a Bash(target) allow rule
+ * (file edits stay session-scoped, like Claude Code). */
+static void persist_approval_rule(App *ap, TuiSession *t) {
+    if (!t || t->appr_destructive) return;
+    const char *title = t->appr_title ? t->appr_title : "";
+    if (strcasestr(title, "file") || strcasestr(title, "edit") ||
+        strcasestr(title, "write") || strcasestr(title, "delete"))
+        return;
+    const char *tool = approval_tool_name(title);
+    if (strcmp(tool, "run") && strcmp(tool, "test.run")) return;
+    char rule[FDX_PERM_RULE_MAX];
+    snprintf(rule, sizeof rule, "Bash(%s)", t->appr_target ? t->appr_target : "");
+    if (!config_perm_valid(rule)) return;
+    config_perm_add(&ap->cfg.perm_allow, rule, PERM_SRC_RUNTIME);
+    char path[1024];
+    perm_scope_path(ap, ap->root && ap->root[0] ? "local" : "user", path, sizeof path);
+    if (config_perm_settings_add(path, "allow", rule) == 0)
+        sys_msg(ap, xstrdupf("Saved permission rule %s to %s", rule, path_tilde(path)));
+}
+
+static void cmd_permissions(App *ap, const char *arg) {
+    if (arg && *arg) {
+        /* /permissions allow|deny|ask [user|project|local] <rule> */
+        char list[16] = "", tok[FDX_PERM_RULE_MAX] = "";
+        const char *p = arg;
+        while (*p == ' ' || *p == '\t') p++;
+        size_t n = 0;
+        while (*p && *p != ' ' && *p != '\t' && n + 1 < sizeof list) list[n++] = *p++;
+        list[n] = 0;
+        while (*p == ' ' || *p == '\t') p++;
+        const char *rest = p;
+        n = 0;
+        while (*p && *p != ' ' && *p != '\t' && n + 1 < sizeof tok) tok[n++] = *p++;
+        tok[n] = 0;
+        char scope[16] = "";
+        if (!strcmp(tok, "user") || !strcmp(tok, "project") || !strcmp(tok, "local")) {
+            snprintf(scope, sizeof scope, "%s", tok);
+            while (*p == ' ' || *p == '\t') p++;
+            rest = p;
+        }
+        if (strcmp(list, "allow") && strcmp(list, "deny") && strcmp(list, "ask")) {
+            sys_msg_error(ap, "Usage: /permissions [allow|deny|ask] [user|project|local] <rule>");
+            return;
+        }
+        if (!rest[0]) {
+            sys_msg_error(ap, "Usage: /permissions [allow|deny|ask] [user|project|local] <rule>");
+            return;
+        }
+        if (!config_perm_valid(rest)) {
+            sys_msg_error(ap, xstrdupf("Malformed rule '%s' (use Tool or Tool(specifier)).", rest));
+            return;
+        }
+        PermRuleSet *set = !strcmp(list, "deny") ? &ap->cfg.perm_deny :
+                           !strcmp(list, "ask") ? &ap->cfg.perm_ask : &ap->cfg.perm_allow;
+        config_perm_add(set, rest, PERM_SRC_RUNTIME);
+        if (!scope[0])
+            snprintf(scope, sizeof scope, "%s",
+                     ap->root && ap->root[0] ? "local" : "user");
+        char path[1024];
+        perm_scope_path(ap, scope, path, sizeof path);
+        if (config_perm_settings_add(path, list, rest) == 0)
+            sys_msg(ap, xstrdupf("Added %s rule %s to %s settings (%s).",
+                                 list, rest, scope, path_tilde(path)));
+        else
+            sys_msg_error(ap, xstrdupf("Added %s rule %s for this session, but could not write %s.",
+                                       list, rest, path_tilde(path)));
+        return;
+    }
+
     Sb b; sb_init(&b);
     sb_addf(&b, "Permission mode: %s  (Shift+Tab cycles)\n", ux_mode_label(ap->mode));
-    sb_add(&b, "Engine: deny → ask → allow (config.toml [permissions])\n");
+    sb_add(&b, "Engine: deny → ask → allow, first match wins\n");
     sb_addf(&b, "  auto-approve reads:     %s\n", ap->cfg.auto_approve_reads ? "on" : "off");
     sb_addf(&b, "  auto-approve writes:    %s\n", ap->cfg.auto_approve_writes ? "on" : "off");
     sb_addf(&b, "  auto-approve commands:  %s\n", ap->cfg.auto_approve_commands ? "on" : "off");
-    sb_add(&b, "Prompts offer: 1 Yes · 2 don't ask again (session) · 3 No (esc).");
+    const struct { const char *name; const PermRuleSet *set; } lists[] = {
+        { "deny",  &ap->cfg.perm_deny },
+        { "ask",   &ap->cfg.perm_ask },
+        { "allow", &ap->cfg.perm_allow },
+    };
+    int total = 0;
+    for (size_t i = 0; i < sizeof lists / sizeof lists[0]; i++) {
+        sb_addf(&b, "%s (%d)\n", lists[i].name, lists[i].set->n);
+        total += lists[i].set->n;
+        for (int j = 0; j < lists[i].set->n; j++)
+            sb_addf(&b, "  %-44s %s\n", lists[i].set->v[j].text,
+                    config_perm_source_name(lists[i].set->v[j].source));
+    }
+    if (!total) sb_add(&b, "  (no allow/deny/ask rules loaded)\n");
+    sb_add(&b, "Add: /permissions allow|deny|ask [user|project|local] <rule>\n");
+    sb_add(&b, "Prompts offer: 1 Yes · 2 don't ask again · 3 No (esc).");
     sys_msg(ap, b.s);
     sb_free(&b);
 }
@@ -793,7 +899,7 @@ void app_do_command(App *ap, const char *line) {
                  t->op[0] ? t->op : "-",
                  t->state, t->project, ux_mode_label(ap->mode));
         sys_msg(ap, msg);
-    } else if (!strcmp(cmd, "/permissions")) cmd_permissions(ap);
+    } else if (!strcmp(cmd, "/permissions")) cmd_permissions(ap, arg);
     else if (!strcmp(cmd, "/agents")) {
         app_sync_sessions(ap);
         ap->state = ST_AGENTS_HUB;
@@ -1646,7 +1752,10 @@ static void dispatch(App *ap, Key *k) {
                     case K_ENTER: {
                         if (t) {
                             if (ap->appr_sel == 2) tui_reject_ex(t, ap->appr_comment.s);
-                            else tui_approve_ex(t, ap->appr_sel == 1, ap->appr_comment.s);
+                            else {
+                                if (ap->appr_sel == 1) persist_approval_rule(ap, t);
+                                tui_approve_ex(t, ap->appr_sel == 1, ap->appr_comment.s);
+                            }
                         }
                         sb_clear(&ap->appr_comment);
                         ap->appr_comment_open = 0;
@@ -1697,7 +1806,10 @@ static void dispatch(App *ap, Key *k) {
                 case K_ENTER: {
                     if (t) {
                         if (ap->appr_sel == 2) tui_reject(t);
-                        else tui_approve(t, ap->appr_sel == 1);
+                        else {
+                            if (ap->appr_sel == 1) persist_approval_rule(ap, t);
+                            tui_approve(t, ap->appr_sel == 1);
+                        }
                     }
                     ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
                     break;
@@ -1871,6 +1983,13 @@ int app_run(App *ap) {
                  strcasestr(pending->appr_title, "edit") ||
                  strcasestr(pending->appr_title, "write")))
                 auto_yes = 1;
+            /* a deny rule wins over any auto-accept mode; ask always prompts */
+            if (auto_yes) {
+                PermDecision pd = perm_evaluate(&ap->cfg,
+                                                approval_tool_name(pending->appr_title),
+                                                pending->appr_target);
+                if (pd == PERM_DENY || pd == PERM_ASK) auto_yes = 0;
+            }
             if (auto_yes) {
                 tui_approve(pending, 0);
                 if (ap->cur == pending)

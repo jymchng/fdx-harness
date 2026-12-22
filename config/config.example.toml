@@ -54,6 +54,11 @@ cleanup_completed = false      # remove workspaces after successful integration
 [permissions]
 mode = "autonomous"            # autonomous | allowlist | always_ask | tiers
 network = false                # network-capable tools are disabled by default
+# Claude-Code-style rule lists (also accepted in settings.json as arrays).
+# deny -> ask -> allow, first match wins; * wildcards, e.g. "Bash(git diff:*)".
+# allow = "Bash(git status)"
+# deny  = "Bash(rm -rf *)"
+# ask   = "Edit(./src/*)"
 # Note: destructive operations always require explicit approval regardless of
 # mode, and a missing per-agent capability denies the operation outright (it
 # cannot be bypassed through delegation).
