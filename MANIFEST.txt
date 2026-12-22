@@ -8,7 +8,7 @@ against Claude Code v2.1.336 running in tmux.
 
 Top level
 ---------
-- Makefile              build, 37 test suites, PTY smoke, visual regression
+- Makefile              build, 38 test suites, PTY smoke, visual regression
 - src/                  fdx C17 sources: TUI, session runtime, UDS IPC,
                         agent engine, provider runtime, UX layer
 - tests/                unit/integration suites, PTY smoke, visual harness,
@@ -23,7 +23,8 @@ Top level
                         inventory/timelines, keyboard, navigation, input,
                         conversation, tool, permission, session lifecycle,
                         Agents Hub, state machine, implementation plan,
-                        discrepancy report, implementation report)
+                        discrepancy report, implementation report);
+                        auth.md documents the provider credential store
 - docs/research/        earlier research set
 - README.md             product overview
 
@@ -44,7 +45,7 @@ streaming, tool-call, permission and lifecycle paths.
 Verification status at packaging time
 =====================================
 make                clean C17 build (-Wall -Wextra -Wshadow), 0 warnings
-make test           ALL TESTS PASSED (37 suites)
+make test           ALL TESTS PASSED (38 suites)
 make smoke          SMOKE TEST PASSED
 make visual-check   PASSED (32 screens: 27 golden + 5 invariant)
 

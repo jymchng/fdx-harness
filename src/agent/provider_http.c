@@ -27,6 +27,7 @@
 #include "prompt_cache.h"
 #include "sysprompt.h"
 #include "tool_schema.h"
+#include "../auth.h"
 #include "../ipc/json.h"
 #include "../util.h"
 #include "../log.h"
@@ -885,16 +886,22 @@ Provider *provider_http_new(const Config *cfg) {
     const char *key_env = h->dialect == PROV_DIALECT_ANTHROPIC
                           ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY";
     const char *default_url = "";
+    const char *provider_id = cfg->provider;
 
     const ProviderModel *pm = provider_catalog_find(cfg->default_model);
     if (pm && pm->dialect != PROV_DIALECT_MOCK) {
         h->dialect = pm->dialect;
         key_env = pm->key_env;
+        provider_id = pm->provider;
         default_url = pm->base_url;
     }
     const char *base = cfg->provider_base_url[0] ? cfg->provider_base_url : default_url;
-    const char *key = key_env ? getenv(key_env) : NULL;
+    /* Precedence (auth.c): environment variable > ~/.fdx/auth/credentials.json
+     * > none. The mock dialect never needs a key. */
+    char *key = h->dialect == PROV_DIALECT_MOCK
+                ? NULL : auth_resolve_key(provider_id, key_env);
     snprintf(h->key, sizeof h->key, "%s", key ? key : "");
+    free(key);
     if (h->dialect == PROV_DIALECT_ANTHROPIC)
         snprintf(h->url, sizeof h->url, "%s/v1/messages", base);
     else

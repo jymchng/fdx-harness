@@ -1,0 +1,708 @@
+/* fdx - auth.c: provider credential store and `fdx auth` CLI.
+ *
+ * Security rules baked in here:
+ *   - the store is ~/.fdx/auth/credentials.json, directory 0700, file 0600,
+ *     written atomically (mkstemp + fsync + rename) so a crash never leaves a
+ *     half-written file;
+ *   - a secret is never printed: the prompt echoes a fixed `****`, and every
+ *     confirmation/listing/error path goes through auth_mask();
+ *   - environment variables keep precedence over the store at runtime.
+ */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "auth.h"
+#include "agent/provider_registry.h"
+#include "ipc/json.h"
+#include "util.h"
+
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
+
+/* ---- paths and time ---- */
+
+int auth_store_path(char *out, size_t n) {
+    if (!out || !n) return -1;
+    const char *env = getenv("FDX_AUTH_FILE");
+    if (env && *env) { snprintf(out, n, "%s", env); return 0; }
+    char *home = fs_home_dir();
+    if (!home) return -1;
+    snprintf(out, n, "%s/.fdx/auth/credentials.json", home);
+    free(home);
+    return 0;
+}
+
+static void iso_now(char *out, size_t n) {
+    time_t t = time(NULL);
+    struct tm tm;
+    gmtime_r(&t, &tm);
+    if (!strftime(out, n, "%Y-%m-%dT%H:%M:%SZ", &tm)) out[0] = 0;
+}
+
+static int iso_parse(const char *s, time_t *out) {
+    if (!s || !*s) return -1;
+    struct tm tm;
+    memset(&tm, 0, sizeof tm);
+    const char *end = strptime(s, "%Y-%m-%dT%H:%M:%S", &tm);
+    if (!end) end = strptime(s, "%Y-%m-%d", &tm);
+    if (!end) return -1;
+    *out = timegm(&tm);
+    return 0;
+}
+
+int auth_credential_expired(const AuthCredential *c) {
+    if (!c || !c->expires_at[0]) return 0;
+    time_t t;
+    if (iso_parse(c->expires_at, &t) != 0) return 0;
+    return t <= time(NULL);
+}
+
+/* ---- masking ---- */
+
+void auth_mask(const char *secret, char *out, size_t n) {
+    if (!out || !n) return;
+    if (!secret || !*secret) { snprintf(out, n, "****"); return; }
+    size_t len = strlen(secret);
+    /* keep a short scheme prefix (sk-, xai-, ...) when it is clearly a prefix */
+    size_t pre = 0;
+    const char *dash = strchr(secret, '-');
+    if (dash && dash != secret && (size_t)(dash - secret) <= 4)
+        pre = (size_t)(dash - secret) + 1;
+    /* short secrets reveal nothing at all */
+    if (len <= pre + 8) { snprintf(out, n, "****"); return; }
+    snprintf(out, n, "%.*s****%s", (int)pre, secret, secret + len - 4);
+}
+
+/* ---- store ---- */
+
+static JVal *store_load(int *malformed) {
+    if (malformed) *malformed = 0;
+    char path[1024];
+    if (auth_store_path(path, sizeof path) != 0) return NULL;
+    char *data = NULL;
+    size_t len = 0;
+    if (fs_read_file(path, &data, &len) != 0) return NULL;   /* absent is fine */
+    JVal *root = j_parse(data, len);
+    free(data);
+    if (!root || root->t != J_OBJ) { j_free(root); if (malformed) *malformed = 1; return NULL; }
+    JVal *ver = j_obj_get(root, "version");
+    if (ver && j_as_long(ver, 1) != 1) { j_free(root); if (malformed) *malformed = 1; return NULL; }
+    JVal *provs = j_obj_get(root, "providers");
+    if (provs && provs->t != J_OBJ) { j_free(root); if (malformed) *malformed = 1; return NULL; }
+    return root;
+}
+
+static JVal *root_providers(JVal *root, int create) {
+    JVal *p = j_obj_get(root, "providers");
+    if (p && p->t == J_OBJ) return p;
+    if (!create) return NULL;
+    p = j_obj();
+    j_obj_set(root, "providers", p);
+    return p;
+}
+
+static void copy_field(char *dst, size_t n, const char *src) {
+    snprintf(dst, n, "%s", src ? src : "");
+}
+
+int auth_load(const char *provider, AuthCredential *out) {
+    if (!provider || !*provider || !out) return -1;
+    JVal *root = store_load(NULL);
+    if (!root) return -1;
+    JVal *provs = root_providers(root, 0);
+    JVal *o = provs ? j_obj_get(provs, provider) : NULL;
+    int rc = -1;
+    if (o && o->t == J_OBJ) {
+        memset(out, 0, sizeof *out);
+        copy_field(out->provider, sizeof out->provider, provider);
+        copy_field(out->kind, sizeof out->kind, j_as_str(j_obj_get(o, "kind"), ""));
+        copy_field(out->api_key, sizeof out->api_key, j_as_str(j_obj_get(o, "api_key"), ""));
+        copy_field(out->access_token, sizeof out->access_token, j_as_str(j_obj_get(o, "access_token"), ""));
+        copy_field(out->refresh_token, sizeof out->refresh_token, j_as_str(j_obj_get(o, "refresh_token"), ""));
+        copy_field(out->expires_at, sizeof out->expires_at, j_as_str(j_obj_get(o, "expires_at"), ""));
+        copy_field(out->updated_at, sizeof out->updated_at, j_as_str(j_obj_get(o, "updated_at"), ""));
+        if (!out->kind[0])
+            copy_field(out->kind, sizeof out->kind, out->api_key[0] ? "api_key" : "oauth");
+        rc = 0;
+    }
+    j_free(root);
+    return rc;
+}
+
+static int ensure_parent_dir(const char *path) {
+    char dir[1024];
+    const char *slash = strrchr(path, '/');
+    if (!slash) {
+        snprintf(dir, sizeof dir, ".");
+    } else {
+        size_t l = (size_t)(slash - path);
+        if (l == 0) l = 1;
+        if (l >= sizeof dir) return -1;
+        memcpy(dir, path, l);
+        dir[l] = 0;
+    }
+    int existed = fs_is_dir(dir);
+    if (fs_mkdir_p(dir) != 0) return -1;
+    if (!existed) {
+        if (chmod(dir, 0700) != 0) return -1;
+    } else {
+        /* repair permissions only on our own default directory, never on an
+         * arbitrary parent that $FDX_AUTH_FILE happens to point into */
+        char *home = fs_home_dir();
+        char want[1024];
+        snprintf(want, sizeof want, "%s/.fdx/auth", home ? home : "");
+        free(home);
+        if (!strcmp(dir, want) && chmod(dir, 0700) != 0) return -1;
+    }
+    return 0;
+}
+
+static int atomic_write(const char *path, const char *data, size_t len) {
+    if (ensure_parent_dir(path) != 0) return -1;
+    char tmp[2048];
+    snprintf(tmp, sizeof tmp, "%s.tmpXXXXXX", path);
+    int fd = mkstemp(tmp);
+    if (fd < 0) return -1;
+    if (fchmod(fd, 0600) != 0) { close(fd); unlink(tmp); return -1; }
+    size_t off = 0;
+    while (off < len) {
+        ssize_t w = write(fd, data + off, len - off);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            close(fd); unlink(tmp); return -1;
+        }
+        off += (size_t)w;
+    }
+    if (fsync(fd) != 0 || close(fd) != 0) { unlink(tmp); return -1; }
+    if (rename(tmp, path) != 0) { unlink(tmp); return -1; }
+    return 0;
+}
+
+static int store_save(JVal *root) {
+    char path[1024];
+    if (auth_store_path(path, sizeof path) != 0) return -1;
+    char *json = j_dump(root);
+    if (!json) return -1;
+    int rc = atomic_write(path, json, strlen(json));
+    free(json);
+    return rc;
+}
+
+int auth_store(const AuthCredential *cred) {
+    if (!cred || !cred->provider[0]) return -1;
+    JVal *root = store_load(NULL);
+    if (!root) {
+        root = j_obj();
+        j_obj_set(root, "version", j_num(1));
+    }
+    if (!j_obj_get(root, "version")) j_obj_set(root, "version", j_num(1));
+    JVal *provs = root_providers(root, 1);
+    JVal *o = j_obj();
+    if (cred->kind[0]) j_obj_set(o, "kind", j_str(cred->kind));
+    if (cred->api_key[0]) j_obj_set(o, "api_key", j_str(cred->api_key));
+    if (cred->access_token[0]) j_obj_set(o, "access_token", j_str(cred->access_token));
+    if (cred->refresh_token[0]) j_obj_set(o, "refresh_token", j_str(cred->refresh_token));
+    if (cred->expires_at[0]) j_obj_set(o, "expires_at", j_str(cred->expires_at));
+    char now[AUTH_TIME_MAX];
+    if (cred->updated_at[0]) copy_field(now, sizeof now, cred->updated_at);
+    else iso_now(now, sizeof now);
+    if (now[0]) j_obj_set(o, "updated_at", j_str(now));
+    j_obj_set(provs, cred->provider, o);
+    int rc = store_save(root);
+    j_free(root);
+    return rc;
+}
+
+int auth_remove(const char *provider) {
+    if (!provider || !*provider) return -1;
+    JVal *root = store_load(NULL);
+    if (!root) return -1;
+    JVal *provs = root_providers(root, 0);
+    JVal *taken = provs ? j_obj_take(provs, provider) : NULL;
+    int rc = -1;
+    if (taken) {
+        j_free(taken);
+        rc = store_save(root);
+    }
+    j_free(root);
+    return rc;
+}
+
+void auth_free_list(char **providers, size_t n) {
+    if (!providers) return;
+    for (size_t i = 0; i < n; i++) free(providers[i]);
+    free(providers);
+}
+
+static int cmp_str(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+int auth_list(char ***providers, size_t *n) {
+    if (!providers || !n) return -1;
+    *providers = NULL;
+    *n = 0;
+    JVal *root = store_load(NULL);
+    if (!root) return 0;
+    JVal *provs = root_providers(root, 0);
+    size_t count = provs ? provs->n : 0;
+    char **v = count ? xcalloc(count, sizeof *v) : NULL;
+    for (size_t i = 0; i < count; i++) v[i] = xstrdup(provs->keys[i]);
+    j_free(root);
+    if (count > 1) qsort(v, count, sizeof *v, cmp_str);
+    *providers = v;
+    *n = count;
+    return 0;
+}
+
+/* ---- provider catalog ---- */
+
+int auth_provider_valid(const char *provider) {
+    if (!provider || !*provider) return 0;
+    size_t n = 0;
+    const ProviderModel *c = provider_catalog(&n);
+    for (size_t i = 0; i < n; i++)
+        if (c[i].key_env && !strcmp(c[i].provider, provider)) return 1;
+    return 0;
+}
+
+static void print_providers(FILE *f) {
+    size_t n = 0;
+    const ProviderModel *c = provider_catalog(&n);
+    fprintf(f, "known providers:");
+    for (size_t i = 0; i < n; i++) {
+        if (!c[i].key_env) continue;
+        int dup = 0;
+        for (size_t j = 0; j < i; j++)
+            if (!strcmp(c[j].provider, c[i].provider)) { dup = 1; break; }
+        if (!dup) fprintf(f, " %s", c[i].provider);
+    }
+    fprintf(f, "\n");
+}
+
+/* ---- runtime resolution ---- */
+
+char *auth_resolve_key(const char *provider, const char *key_env) {
+    if (key_env && *key_env) {
+        const char *env = getenv(key_env);
+        if (env && *env) return xstrdup(env);
+    }
+    AuthCredential c;
+    if (provider && auth_load(provider, &c) == 0) {
+        if (c.api_key[0]) return xstrdup(c.api_key);
+        if (c.access_token[0]) return xstrdup(c.access_token);
+    }
+    return NULL;
+}
+
+/* ---- secret input ---- */
+
+static int read_line(FILE *in, char *out, size_t n) {
+    clearerr(in);   /* a previous EOF must not poison a new input source */
+    char *line = NULL;
+    size_t cap = 0;
+    ssize_t r = getline(&line, &cap, in);
+    if (r < 0) { free(line); return -1; }
+    while (r > 0 && (line[r - 1] == '\n' || line[r - 1] == '\r')) line[--r] = 0;
+    if (r == 0 || (size_t)r >= n) { free(line); return -1; }
+    memcpy(out, line, (size_t)r + 1);
+    free(line);
+    return 0;
+}
+
+int auth_prompt_secret(const char *prompt, char *out, size_t n) {
+    if (!out || n == 0) return -1;
+    out[0] = 0;
+    fprintf(stderr, "%s", prompt ? prompt : "secret: ");
+    fflush(stderr);
+    int tty = isatty(STDIN_FILENO);
+    struct termios old, noecho;
+    int changed = 0;
+    if (tty && tcgetattr(STDIN_FILENO, &old) == 0) {
+        noecho = old;
+        noecho.c_lflag &= ~(tcflag_t)ECHO;
+        if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &noecho) == 0) changed = 1;
+    }
+    int rc = read_line(stdin, out, n);
+    if (changed) tcsetattr(STDIN_FILENO, TCSAFLUSH, &old);
+    /* the only thing ever echoed is the placeholder, never the value */
+    fprintf(stderr, rc == 0 ? "****\n" : "\n");
+    fflush(stderr);
+    if (rc != 0) out[0] = 0;
+    return rc;
+}
+
+/* ---- OAuth-style login ---- */
+
+static void env_name(const char *provider, const char *suffix, char *out, size_t n) {
+    Sb b;
+    sb_init(&b);
+    sb_add(&b, "FDX_AUTH_");
+    for (const char *p = provider; p && *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        sb_addch(&b, (isalnum(c) ? (char)toupper(c) : '_'));
+    }
+    sb_addch(&b, '_');
+    sb_add(&b, suffix);
+    snprintf(out, n, "%s", b.s ? b.s : "");
+    sb_free(&b);
+}
+
+int auth_oauth_endpoints(const char *provider, char *auth_url, size_t an,
+                         char *token_url, size_t tn) {
+    if (auth_url && an) auth_url[0] = 0;
+    if (token_url && tn) token_url[0] = 0;
+    if (!provider || !*provider) return -1;
+    char name[128];
+    if (auth_url && an) {
+        env_name(provider, "AUTH_URL", name, sizeof name);
+        const char *v = getenv(name);
+        if (v && *v) snprintf(auth_url, an, "%s", v);
+    }
+    if (token_url && tn) {
+        env_name(provider, "TOKEN_URL", name, sizeof name);
+        const char *v = getenv(name);
+        if (v && *v) snprintf(token_url, tn, "%s", v);
+    }
+    int have = (auth_url && auth_url[0]) || (token_url && token_url[0]);
+    return have ? 0 : -1;
+}
+
+int auth_login(const char *provider, const char *code, AuthExchanger exchange,
+               AuthCredential *out, char *msg, size_t msgn) {
+    if (!auth_provider_valid(provider)) {
+        snprintf(msg, msgn, "unknown provider '%s'", provider ? provider : "");
+        return -1;
+    }
+    if (!code || !*code) {
+        snprintf(msg, msgn, "empty code or token");
+        return -1;
+    }
+    AuthCredential c;
+    memset(&c, 0, sizeof c);
+    copy_field(c.provider, sizeof c.provider, provider);
+
+    char auth_url[512] = "", token_url[512] = "";
+    auth_oauth_endpoints(provider, auth_url, sizeof auth_url, token_url, sizeof token_url);
+
+    int pasted = 1;
+    if (token_url[0] && exchange) {
+        char access[AUTH_SECRET_MAX] = "", refresh[AUTH_SECRET_MAX] = "";
+        char expires[AUTH_TIME_MAX] = "", err[256] = "";
+        if (exchange(token_url, code, access, sizeof access, refresh, sizeof refresh,
+                     expires, sizeof expires, err, sizeof err) != 0) {
+            snprintf(msg, msgn, "%s", err[0] ? err : "token exchange failed");
+            memset(access, 0, sizeof access);
+            memset(refresh, 0, sizeof refresh);
+            return -1;
+        }
+        copy_field(c.kind, sizeof c.kind, "oauth");
+        copy_field(c.access_token, sizeof c.access_token, access);
+        copy_field(c.refresh_token, sizeof c.refresh_token, refresh);
+        copy_field(c.expires_at, sizeof c.expires_at, expires);
+        memset(access, 0, sizeof access);
+        memset(refresh, 0, sizeof refresh);
+        pasted = 0;
+    } else {
+        copy_field(c.kind, sizeof c.kind, "oauth");
+        copy_field(c.access_token, sizeof c.access_token, code);
+    }
+    iso_now(c.updated_at, sizeof c.updated_at);
+    if (auth_store(&c) != 0) {
+        snprintf(msg, msgn, "could not write the credential store");
+        return -1;
+    }
+    if (out) *out = c;
+    char masked[64];
+    auth_mask(c.access_token, masked, sizeof masked);
+    snprintf(msg, msgn, pasted ? "stored pasted token for %s (%s)"
+                               : "stored OAuth token for %s (%s)", provider, masked);
+    return pasted ? 1 : 0;
+}
+
+static void urlencode(Sb *b, const char *s) {
+    for (; s && *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~')
+            sb_addch(b, (char)c);
+        else
+            sb_addf(b, "%%%02X", c);
+    }
+}
+
+int auth_exchange_curl(const char *token_url, const char *code,
+                       char *access, size_t access_n,
+                       char *refresh, size_t refresh_n,
+                       char *expires_at, size_t expires_n,
+                       char *err, size_t err_n) {
+    if (access && access_n) access[0] = 0;
+    if (refresh && refresh_n) refresh[0] = 0;
+    if (expires_at && expires_n) expires_at[0] = 0;
+    if (err && err_n) err[0] = 0;
+    if (!token_url || !*token_url) {
+        snprintf(err, err_n, "no token endpoint configured");
+        return -1;
+    }
+
+    Sb body;
+    sb_init(&body);
+    sb_add(&body, "grant_type=authorization_code&code=");
+    urlencode(&body, code);
+
+    int inp[2] = { -1, -1 }, outp[2] = { -1, -1 };
+    if (pipe(inp) != 0 || pipe(outp) != 0) {
+        if (inp[0] >= 0) { close(inp[0]); close(inp[1]); }
+        if (outp[0] >= 0) { close(outp[0]); close(outp[1]); }
+        sb_free(&body);
+        snprintf(err, err_n, "could not start the token exchange");
+        return -1;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(inp[0]); close(inp[1]); close(outp[0]); close(outp[1]);
+        sb_free(&body);
+        snprintf(err, err_n, "could not start the token exchange");
+        return -1;
+    }
+    if (pid == 0) {
+        dup2(inp[0], STDIN_FILENO);
+        dup2(outp[1], STDOUT_FILENO);
+        close(inp[0]); close(inp[1]); close(outp[0]); close(outp[1]);
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) { dup2(devnull, STDERR_FILENO); close(devnull); }
+        execlp("curl", "curl", "-sS", "--max-time", "30", "-X", "POST", token_url,
+               "-H", "content-type: application/x-www-form-urlencoded",
+               "-H", "accept: application/json",
+               "--data-binary", "@-", (char *)NULL);
+        _exit(127);
+    }
+    close(inp[0]);
+    close(outp[1]);
+    size_t off = 0;
+    while (off < body.len) {
+        ssize_t w = write(inp[1], body.s + off, body.len - off);
+        if (w < 0) { if (errno == EINTR) continue; break; }
+        off += (size_t)w;
+    }
+    close(inp[1]);
+    sb_free(&body);
+
+    Sb resp;
+    sb_init(&resp);
+    char buf[4096];
+    ssize_t r;
+    while ((r = read(outp[0], buf, sizeof buf)) > 0) {
+        if (resp.len < 65536) sb_addn(&resp, buf, (size_t)r);
+    }
+    close(outp[0]);
+    int st = 0;
+    waitpid(pid, &st, 0);
+    int code_exit = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+    if (code_exit != 0) {
+        snprintf(err, err_n, "token exchange failed (curl exit %d)", code_exit);
+        sb_free(&resp);
+        return -1;
+    }
+    JVal *v = j_parse(resp.s ? resp.s : "", resp.len);
+    sb_free(&resp);
+    if (!v || v->t != J_OBJ) {
+        j_free(v);
+        snprintf(err, err_n, "token endpoint returned an invalid response");
+        return -1;
+    }
+    const char *at = j_as_str(j_obj_get(v, "access_token"), "");
+    const char *rt = j_as_str(j_obj_get(v, "refresh_token"), "");
+    const char *ea = j_as_str(j_obj_get(v, "expires_at"), "");
+    JVal *ei = j_obj_get(v, "expires_in");
+    long expires_in = ei && ei->t == J_STR ? atol(ei->str) : j_as_long(ei, 0);
+    if (!at[0]) {
+        JVal *e = j_obj_get(v, "error");
+        const char *desc = j_as_str(e, j_as_str(j_obj_get(e, "message"), ""));
+        snprintf(err, err_n, "token endpoint returned no access_token%s%s",
+                 desc[0] ? ": " : "", desc);
+        j_free(v);
+        return -1;
+    }
+    if (access && access_n) snprintf(access, access_n, "%s", at);
+    if (refresh && refresh_n) snprintf(refresh, refresh_n, "%s", rt);
+    if (expires_at && expires_n) {
+        if (ea[0]) {
+            snprintf(expires_at, expires_n, "%s", ea);
+        } else if (expires_in > 0) {
+            time_t t = time(NULL) + expires_in;
+            struct tm tm;
+            gmtime_r(&t, &tm);
+            if (!strftime(expires_at, expires_n, "%Y-%m-%dT%H:%M:%SZ", &tm))
+                expires_at[0] = 0;
+        }
+    }
+    j_free(v);
+    return 0;
+}
+
+/* ---- CLI ---- */
+
+static void auth_usage(FILE *f) {
+    fprintf(f,
+        "usage: fdx auth <command> [provider]\n"
+        "\n"
+        "  fdx auth set <provider> [--key KEY]   store an API key\n"
+        "                                      (prompted/hidden by default;\n"
+        "                                      --key is visible in the process list)\n"
+        "  fdx auth login <provider>            OAuth/subscription login or token paste\n"
+        "  fdx auth list | status               show stored credentials (masked)\n"
+        "  fdx auth remove <provider>           delete a stored credential\n"
+        "\n"
+        "The store is ~/.fdx/auth/credentials.json (0600). Environment variables\n"
+        "(e.g. ANTHROPIC_API_KEY) take precedence over stored credentials.\n");
+}
+
+static int auth_cmd_set(int argc, char **argv) {
+    const char *provider = argc > 2 ? argv[2] : NULL;
+    if (!provider) { auth_usage(stderr); return 2; }
+    if (!auth_provider_valid(provider)) {
+        fprintf(stderr, "fdx: unknown provider '%s'\n", provider);
+        print_providers(stderr);
+        return 1;
+    }
+    const char *key = NULL;
+    for (int i = 3; i < argc; i++) {
+        if (!strcmp(argv[i], "--key") && i + 1 < argc) key = argv[++i];
+        else if (!strncmp(argv[i], "--key=", 6)) key = argv[i] + 6;
+    }
+    char buf[AUTH_SECRET_MAX];
+    if (key) {
+        fprintf(stderr, "warning: --key is visible in the process list; "
+                        "prefer the hidden prompt or piped stdin\n");
+    } else {
+        if (auth_prompt_secret("API key: ", buf, sizeof buf) != 0) {
+            fprintf(stderr, "fdx: no API key given\n");
+            return 1;
+        }
+        key = buf;
+    }
+    if (!key || !*key) {
+        fprintf(stderr, "fdx: no API key given\n");
+        memset(buf, 0, sizeof buf);
+        return 1;
+    }
+    AuthCredential c;
+    memset(&c, 0, sizeof c);
+    copy_field(c.provider, sizeof c.provider, provider);
+    copy_field(c.kind, sizeof c.kind, "api_key");
+    copy_field(c.api_key, sizeof c.api_key, key);
+    memset(buf, 0, sizeof buf);
+    if (auth_store(&c) != 0) {
+        fprintf(stderr, "fdx: could not write the credential store\n");
+        return 1;
+    }
+    char masked[64];
+    auth_mask(c.api_key, masked, sizeof masked);
+    printf("stored %s API key %s\n", provider, masked);
+    return 0;
+}
+
+static int auth_cmd_login(int argc, char **argv) {
+    const char *provider = argc > 2 ? argv[2] : NULL;
+    if (!provider) { auth_usage(stderr); return 2; }
+    if (!auth_provider_valid(provider)) {
+        fprintf(stderr, "fdx: unknown provider '%s'\n", provider);
+        print_providers(stderr);
+        return 1;
+    }
+    char auth_url[512] = "", token_url[512] = "";
+    auth_oauth_endpoints(provider, auth_url, sizeof auth_url, token_url, sizeof token_url);
+    if (auth_url[0]) {
+        printf("open this URL to authorize %s:\n  %s\n", provider, auth_url);
+        if (!token_url[0])
+            printf("no token endpoint is configured; paste the resulting token.\n");
+    } else if (token_url[0]) {
+        printf("paste the authorization code for %s.\n", provider);
+    } else {
+        printf("no OAuth endpoint is known for %s; paste an access token instead.\n",
+               provider);
+    }
+    char code[AUTH_SECRET_MAX];
+    if (auth_prompt_secret("code/token: ", code, sizeof code) != 0) {
+        fprintf(stderr, "fdx: no code or token given\n");
+        return 1;
+    }
+    AuthCredential c;
+    char msg[256];
+    int rc = auth_login(provider, code, auth_exchange_curl, &c, msg, sizeof msg);
+    memset(code, 0, sizeof code);
+    if (rc < 0) {
+        fprintf(stderr, "fdx: %s\n", msg);
+        return 1;
+    }
+    printf("%s\n", msg);
+    return 0;
+}
+
+static int auth_cmd_list(void) {
+    char **provs = NULL;
+    size_t n = 0;
+    auth_list(&provs, &n);
+    if (n == 0) {
+        printf("no stored credentials\n");
+        auth_free_list(provs, n);
+        return 0;
+    }
+    printf("%-14s %-8s %-20s %-22s %s\n",
+           "PROVIDER", "KIND", "CREDENTIAL", "EXPIRES", "UPDATED");
+    for (size_t i = 0; i < n; i++) {
+        AuthCredential c;
+        if (auth_load(provs[i], &c) != 0) continue;
+        const char *secret = c.api_key[0] ? c.api_key : c.access_token;
+        char masked[64];
+        auth_mask(secret, masked, sizeof masked);
+        char expires[64];
+        if (c.expires_at[0])
+            snprintf(expires, sizeof expires, "%s%s", c.expires_at,
+                     auth_credential_expired(&c) ? " (expired)" : "");
+        else
+            snprintf(expires, sizeof expires, "-");
+        printf("%-14s %-8s %-20s %-22s %s\n", provs[i],
+               c.kind[0] ? c.kind : "?", masked, expires, c.updated_at);
+        memset(&c, 0, sizeof c);
+    }
+    auth_free_list(provs, n);
+    return 0;
+}
+
+static int auth_cmd_remove(int argc, char **argv) {
+    const char *provider = argc > 2 ? argv[2] : NULL;
+    if (!provider) { auth_usage(stderr); return 2; }
+    if (auth_remove(provider) == 0)
+        printf("removed credential for %s\n", provider);
+    else
+        printf("no stored credential for %s\n", provider);
+    return 0;
+}
+
+int auth_cli(int argc, char **argv) {
+    const char *action = argc > 1 ? argv[1] : "";
+    if (!*action) { auth_usage(stderr); return 2; }
+    if (!strcmp(action, "help") || !strcmp(action, "--help") || !strcmp(action, "-h")) {
+        auth_usage(stdout);
+        return 0;
+    }
+    if (!strcmp(action, "set")) return auth_cmd_set(argc, argv);
+    if (!strcmp(action, "login")) return auth_cmd_login(argc, argv);
+    if (!strcmp(action, "list") || !strcmp(action, "status")) return auth_cmd_list();
+    if (!strcmp(action, "remove") || !strcmp(action, "rm")) return auth_cmd_remove(argc, argv);
+    fprintf(stderr, "fdx: unknown auth command '%s'\n", action);
+    auth_usage(stderr);
+    return 2;
+}

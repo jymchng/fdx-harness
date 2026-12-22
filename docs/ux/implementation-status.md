@@ -1,7 +1,7 @@
 # fdx UX — Implementation Status (Acceptance Checklist)
 
 Status as of this delivery (repo main). Every claim links to in-repo
-evidence: unit suites (`make test`, 37 suites), headless PTY smoke
+evidence: unit suites (`make test`, 38 suites), headless PTY smoke
 (`make smoke`), visual harness (`make visual-check`, 32 screens: 27 golden
 + 5 invariant), or golden frames (`tests/visual/golden/`).
 
@@ -136,7 +136,7 @@ evidence: unit suites (`make test`, 37 suites), headless PTY smoke
 
 ```sh
 make            # clean C17 build (-Wall -Wextra -Wshadow)
-make test       # 37 suites
+make test       # 38 suites
 make smoke      # headless PTY end-to-end
 make visual-check   # 32 screens (27 golden + 5 invariant)
 ```
