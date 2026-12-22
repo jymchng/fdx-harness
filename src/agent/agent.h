@@ -20,6 +20,20 @@ typedef enum { AG_IDLE, AG_WORKING, AG_WAITING, AG_DONE, AG_FAILED, AG_STOPPED }
 #define CAP_NET    0x10u
 #define CAP_DEFAULT (CAP_READ | CAP_WRITE | CAP_SHELL | CAP_GIT)
 
+/* permission mode, owned by the session/agent (not just the TUI). The
+ * numbering matches the TUI's UxMode so labels convert losslessly by name. */
+typedef enum {
+    AGM_MANUAL = 0,
+    AGM_ACCEPT_EDITS,
+    AGM_PLAN,
+    AGM_BYPASS,
+    AGM_AUTO,
+    AGM_DONT_ASK,
+    AGM_COUNT
+} AgentMode;
+const char *agent_mode_str(AgentMode m);   /* Claude Code name: "plan", ... */
+int agent_mode_from_str(const char *s, AgentMode *out);
+
 /* agent roles (Execution Engine PRD 3.2 B) */
 typedef enum {
     ROLE_LEAD, ROLE_PLANNER, ROLE_RESEARCHER, ROLE_ARCHITECT, ROLE_CODER,
@@ -82,6 +96,7 @@ typedef struct Agent {
      * child; 0/NULL parent means a root agent. depth 0 = root. */
     int parent_id;         /* id of the spawning agent (0 = root) */
     int delegation_depth;  /* 0 = root, 1 = direct subagent, ... */
+    AgentMode mode;        /* permission mode (guarded by mx); plan = read-only */
 } Agent;
 
 typedef struct AgentMgr {
@@ -91,10 +106,16 @@ typedef struct AgentMgr {
     const struct Config *cfg;
     char **always; size_t nalways, acap;   /* session "always allow" targets */
     struct Engine *eng;         /* execution engine (set by engine core) */
+    AgentMode mode;             /* session permission mode (mode_mx) */
+    pthread_mutex_t mode_mx;
 } AgentMgr;
 
-void mgr_init(AgentMgr *m, const char *root, const struct Config *cfg);
-void mgr_free(AgentMgr *m);
+void   mgr_init(AgentMgr *m, const char *root, const struct Config *cfg);
+void   mgr_free(AgentMgr *m);
+/* session-owned permission mode: every agent carries it under its own lock;
+ * subagents inherit it when they are created. */
+AgentMode mgr_mode(AgentMgr *m);
+void   mgr_set_mode(AgentMgr *m, AgentMode mode);
 /* creates an agent (optionally with an initial task) and starts its thread */
 Agent *mgr_create(AgentMgr *m, const char *task);
 /* creates an agent without starting it (used at startup / session restore) */
@@ -114,6 +135,10 @@ void   mgr_pause(Agent *a);
 void   mgr_resume(AgentMgr *m, Agent *a);
 /* resolve the agent's pending approval (IPC/UI side); no-op when none */
 void   agent_resolve_approval(Agent *a, int allow, int always);
+/* plan-aware variant: also records a comment for the model and the selected
+ * follow-up mode (1 = accept edits, 2 = manual, 0 = keep planning). */
+void   agent_resolve_approval_ex(Agent *a, int allow, int always,
+                                 const char *comment, int choice);
 
 void agent_push_queue(Agent *a, const char *msg);
 char *agent_pop_queue(Agent *a);        /* malloc'd, caller frees; NULL if empty */

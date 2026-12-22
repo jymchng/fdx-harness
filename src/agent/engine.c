@@ -294,6 +294,142 @@ static int request_approval(EngCtx *c, const char *tool, const char *title,
     return allow;
 }
 
+/* ---- plan mode (read-only until the plan is approved) ---- */
+
+static void note_fail(EngCtx *c, const char *tool, const char *target);
+
+static int agent_plan_mode(Agent *a) {
+    eng_lock(a);
+    int plan = a->mode == AGM_PLAN;
+    eng_unlock(a);
+    return plan;
+}
+
+/* Tools the engine knows are harmless without a filesystem write. Unknown
+ * MCP tools are not on this list: their read-only intent is not known. */
+static int tool_known_read_only(const char *name) {
+    static const char *ro[] = {
+        "read", "list", "search", "glob", "grep",
+        "fs.read", "fs.list", "fs.search", "fs.stat", "fs.diff",
+        "git.status", "git.diff", "git.log", "git.branch", "git.worktree",
+        "ci.symbols", "ci.definition", "ci.references", "test.discover",
+        "spawn_agent", "wait_agent", "terminal.list", "terminal.read",
+        NULL
+    };
+    if (!strcmp(name, "git")) return 1;   /* tool_git runs a read subcommand */
+    for (int i = 0; ro[i]; i++)
+        if (!strcmp(ro[i], name)) return 1;
+    return 0;
+}
+
+static int is_mcp_tool(const char *name) {
+    return !strncmp(name, "mcp__", 5) || !strncmp(name, "mcp.", 4);
+}
+
+/* Refuse one tool call in plan mode: no prompt, no side effect. */
+static int plan_refuse(EngCtx *c, const char *name, const char *p,
+                       const char *title, char **out, size_t *outlen, int *fail) {
+    Agent *a = c->a;
+    const char *msg = "plan mode: read-only; present a plan with ExitPlanMode";
+    *fail = 1;
+    *out = xstrdup(msg);
+    *outlen = strlen(*out);
+    record_tool_call(c, name, p ? p : "", TI_DENIED, msg);
+    if (c->bucket.live || c->bucket.n) bucket_flush(c, (ActStatus)-1);
+    char summary[512];
+    snprintf(summary, sizeof summary, "Denied %s · %s (plan mode)", title, p ? p : "");
+    eng_lock(a);
+    Msg *m = conv_add_activity(&a->conv, summary, NULL, ACT_FAIL);
+    eng_unlock(a);
+    storage_note_activity(a, m);
+    ev_post(EV_ACT, a->id);
+    note_fail(c, name, p);
+    return 0;
+}
+
+/* ExitPlanMode: present the plan through the ordinary approval channel with
+ * kind "plan". Approval leaves plan mode (accept edits / manual); rejection
+ * keeps planning and hands the user's comment back to the model. */
+static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
+                         int *fail) {
+    Agent *a = c->a;
+    const char *plan = p ? p : "";
+    char *parsed = NULL;
+    if (plan[0] == '{') {
+        JVal *args = j_parse(plan, strlen(plan));
+        if (args && args->t == J_OBJ) {
+            const char *t = j_as_str(j_obj_get(args, "plan"), NULL);
+            if (t) parsed = xstrdup(t);
+        }
+        j_free(args);
+        if (parsed) plan = parsed;
+    }
+    if (!agent_plan_mode(a)) {
+        free(parsed);
+        *fail = 1;
+        *out = xstrdup("ExitPlanMode is only available in plan mode");
+        *outlen = strlen(*out);
+        record_tool_call(c, "ExitPlanMode", plan, TI_FAILED, *out);
+        return 0;
+    }
+
+    Approval *ap = approval_new_plan(plan);
+    eng_lock(a);
+    a->req = ap;
+    a->status = AG_WAITING;
+    a->updated = time(NULL);
+    eng_unlock(a);
+    ev_post(EV_APPROVAL, a->id);
+    ev_post(EV_STATUS, a->id);
+    if (a->mgr->eng)
+        engine_approval_raise(a->mgr->eng, a, "ExitPlanMode", "",
+                              "Plan ready for review", 1);
+
+    eng_lock(a);
+    while (!ap->resolved && !a->cancel)
+        pthread_cond_wait(&a->cv, &a->mx);
+    int allow = ap->resolved && ap->allow;
+    int choice = ap->choice;
+    char *comment = ap->comment ? xstrdup(ap->comment) : NULL;
+    a->req = NULL;
+    if (!a->cancel) a->status = AG_WORKING;
+    a->updated = time(NULL);
+    eng_unlock(a);
+    ev_post(EV_STATUS, a->id);
+    approval_free(ap);
+
+    if (allow) {
+        AgentMode next = choice == 2 ? AGM_MANUAL : AGM_ACCEPT_EDITS;
+        mgr_set_mode(c->mgr, next);
+        Sb s; sb_init(&s);
+        sb_addf(&s, "Plan approved; proceeding in %s mode.", agent_mode_str(next));
+        if (comment && *comment) sb_addf(&s, "\nUser note: %s", comment);
+        *out = s.s;
+        *outlen = s.len;
+        record_tool_call(c, "ExitPlanMode", plan, TI_OK, *out);
+        eng_lock(a);
+        Msg *m = conv_add_activity(&a->conv, "Plan approved", NULL, ACT_DONE);
+        eng_unlock(a);
+        storage_note_activity(a, m);
+    } else {
+        Sb s; sb_init(&s);
+        sb_add(&s, "Plan rejected; keep planning.");
+        if (comment && *comment) sb_addf(&s, "\nUser comment: %s", comment);
+        *out = s.s;
+        *outlen = s.len;
+        *fail = 0;   /* the tool ran; the plan was declined */
+        record_tool_call(c, "ExitPlanMode", plan, TI_OK, *out);
+        eng_lock(a);
+        Msg *m = conv_add_activity(&a->conv, "Plan kept for revision", NULL, ACT_DONE);
+        eng_unlock(a);
+        storage_note_activity(a, m);
+    }
+    ev_post(EV_ACT, a->id);
+    free(comment);
+    free(parsed);
+    return a->cancel ? -2 : 0;
+}
+
 static void note_fail(EngCtx *c, const char *tool, const char *target) {
     Agent *a = c->a;
     char sig[128];
@@ -409,6 +545,19 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
 
     PermClass cls; const char *verb, *title; int single;
     classify_tool(name, &cls, &verb, &title, &single);
+
+    /* --- plan mode gate: read-only until the plan is approved. Runs before
+     * capability/always-allow/auto-approve so no configuration can bypass it.
+     * Subagents inherit the mode, so the same check covers them. --- */
+    if (agent_plan_mode(a)) {
+        if (!strcmp(name, "ExitPlanMode"))
+            return eng_plan_tool(c, p, out, outlen, fail);
+        int refuse = (cls == PC_WRITE || cls == PC_EXEC);
+        if (!refuse && is_mcp_tool(name) && !tool_known_read_only(name))
+            refuse = 1;
+        if (refuse)
+            return plan_refuse(c, name, p, title, out, outlen, fail);
+    }
 
     /* --- capability gate (PRD 6.2/6.3): denied outright, no approval --- */
     unsigned need = cap_for_tool(name);

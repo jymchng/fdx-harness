@@ -308,6 +308,61 @@ static void scenario_git(AgentOps *o, const char *sub) {
     free(out);
 }
 
+/* plan mode: research, present a plan through ExitPlanMode, then act only
+ * when the plan was approved. */
+static void scenario_plan(AgentOps *o, const char *task) {
+    emit(o, "I'll research the project first, then present a plan.\n\n");
+    o->brk(o->ud);
+    o->op(o->ud, "Inspecting project structure");
+    char *out = call_tool(o, "list", ".", NULL, NULL);
+    if (is_cancelled(o)) { free(out); return; }
+    if (out) { indent_output(o, out, 10); o->brk(o->ud); free(out); }
+
+    Sb plan; sb_init(&plan);
+    sb_addf(&plan, "## Plan for: %s\n\n", task && *task ? task : "the task");
+    sb_add(&plan, "1. Inspect the project structure and the relevant files.\n");
+    sb_add(&plan, "2. Create plan-demo.txt with a short summary.\n");
+    sb_add(&plan, "3. Report what changed.\n");
+    emit(o, "Here is the plan I would like to run:\n\n");
+    emit(o, plan.s);
+    o->brk(o->ud);
+
+    char *res = call_tool(o, "ExitPlanMode", plan.s, NULL, NULL);
+    sb_free(&plan);
+    if (is_cancelled(o)) { free(res); return; }
+    emit(o, "Plan decision: ");
+    emit(o, res ? res : "(no answer)");
+    emit(o, "\n\n");
+    o->brk(o->ud);
+    int approved = res && strstr(res, "Plan approved") != NULL;
+    free(res);
+    if (approved) {
+        o->op(o->ud, "Writing plan-demo.txt");
+        char *w = call_tool(o, "create", "plan-demo.txt",
+                            "created after the plan was approved\n", NULL);
+        if (w) { indent_output(o, w, 5); free(w); }
+    } else {
+        emit(o, "I'll keep planning and wait for your direction.");
+    }
+}
+
+/* probe <tool> <arg>: deterministic hook for engine gate tests. Calls the
+ * named tool once with positional arguments and reports the result. */
+static void scenario_probe(AgentOps *o, const char *rest) {
+    char tool[64] = "", arg[512] = "";
+    sscanf(rest ? rest : "", "%63s %511[^\n]", tool, arg);
+    if (!tool[0]) { emit(o, "probe: no tool given"); return; }
+    o->op(o->ud, "Probing tool");
+    char *out = call_tool(o, tool, arg, "probe content", "probe new content");
+    if (is_cancelled(o)) { free(out); return; }
+    emit(o, "probe ");
+    emit(o, tool);
+    emit(o, ": ");
+    emit(o, out ? out : "(no output)");
+    emit(o, "\n");
+    free(out);
+}
+
 static void scenario_default(AgentOps *o, const char *task) {
     emit(o, "I'll start by looking at the project so the plan is grounded in the real code.\n\n");
     o->brk(o->ud);
@@ -645,7 +700,9 @@ static int mock_run(AgentOps *ops, const char *prompt) {
     char **refs = extract_refs(prompt, &nref);
 
     /* decide scenario */
-    if (nref > 0 && (str_contains_ci(low, "read") || str_contains_ci(low, "explain") ||
+    if (str_starts_ci(prompt, "probe ")) {
+        scenario_probe(ops, prompt + 6);
+    } else if (nref > 0 && (str_contains_ci(low, "read") || str_contains_ci(low, "explain") ||
                      str_contains_ci(low, "review") || str_contains_ci(low, "analyze") ||
                      str_contains_ci(low, "analyse") || str_contains_ci(low, "understand"))) {
         scenario_read(ops, refs, nref);
@@ -688,6 +745,8 @@ static int mock_run(AgentOps *ops, const char *prompt) {
         } else {
             emit(ops, "What should I search for?");
         }
+    } else if (str_starts_ci(prompt, "plan ") || str_ieq(prompt, "plan")) {
+        scenario_plan(ops, prompt);
     } else if (str_contains_ci(low, "git status")) {
         scenario_git(ops, "status");
     } else if (str_contains_ci(low, "git diff")) {

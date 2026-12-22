@@ -83,6 +83,9 @@ typedef enum {
 const char *ux_mode_label(UxMode m);   /* "manual", "accept edits on", ... */
 const char *ux_mode_pill(UxMode m);    /* "⏵⏵ accept edits on" style pill or NULL */
 UxMode ux_mode_next(UxMode m);
+/* Canonical Claude Code name for the session IPC ("default", "acceptEdits",
+ * "plan", "auto", "dontAsk", "bypassPermissions"). */
+const char *ux_mode_ipc_name(UxMode m);
 /* Parse a Claude Code mode name (default/manual, acceptEdits, plan, auto,
  * dontAsk, bypassPermissions) or an fdx label. Returns -1 when unknown. */
 int ux_mode_from_name(const char *name);

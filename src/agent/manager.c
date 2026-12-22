@@ -44,11 +44,42 @@ int agent_role_from_str(const char *s, AgentRole *out) {
     return -1;
 }
 
+const char *agent_mode_str(AgentMode m) {
+    switch (m) {
+        case AGM_MANUAL:       return "default";
+        case AGM_ACCEPT_EDITS: return "acceptEdits";
+        case AGM_PLAN:         return "plan";
+        case AGM_BYPASS:       return "bypassPermissions";
+        case AGM_AUTO:         return "auto";
+        case AGM_DONT_ASK:     return "dontAsk";
+        default:               return "default";
+    }
+}
+
+int agent_mode_from_str(const char *s, AgentMode *out) {
+    static const struct { const char *n; AgentMode m; } map[] = {
+        { "default", AGM_MANUAL }, { "manual", AGM_MANUAL },
+        { "acceptedits", AGM_ACCEPT_EDITS }, { "accept-edits", AGM_ACCEPT_EDITS },
+        { "accept edits", AGM_ACCEPT_EDITS }, { "accept_edits", AGM_ACCEPT_EDITS },
+        { "plan", AGM_PLAN },
+        { "auto", AGM_AUTO },
+        { "dontask", AGM_DONT_ASK }, { "dont-ask", AGM_DONT_ASK },
+        { "don't ask", AGM_DONT_ASK }, { "dont_ask", AGM_DONT_ASK },
+        { "bypasspermissions", AGM_BYPASS }, { "bypass-permissions", AGM_BYPASS },
+        { "bypass", AGM_BYPASS },
+    };
+    for (size_t i = 0; i < sizeof map / sizeof *map; i++)
+        if (str_ieq(map[i].n, s ? s : "")) { if (out) *out = map[i].m; return 0; }
+    return -1;
+}
+
 void mgr_init(AgentMgr *m, const char *root, const struct Config *cfg) {
     memset(m, 0, sizeof *m);
     m->root = xstrdup(root);
     m->cfg = cfg;
     m->next_id = 1;
+    m->mode = AGM_MANUAL;
+    pthread_mutex_init(&m->mode_mx, NULL);
 }
 void mgr_free(AgentMgr *m) {
     for (size_t i = 0; i < m->n; i++) {
@@ -58,7 +89,29 @@ void mgr_free(AgentMgr *m) {
     free(m->a);
     free(m->root);
     fs_free_list(m->always, m->nalways);
+    pthread_mutex_destroy(&m->mode_mx);
     memset(m, 0, sizeof *m);
+}
+
+AgentMode mgr_mode(AgentMgr *m) {
+    pthread_mutex_lock(&m->mode_mx);
+    AgentMode mode = m->mode;
+    pthread_mutex_unlock(&m->mode_mx);
+    return mode;
+}
+
+/* The canonical copy lives on each agent (read by the engine under the agent
+ * lock); the manager copy seeds newly created agents. */
+void mgr_set_mode(AgentMgr *m, AgentMode mode) {
+    if (mode < 0 || mode >= AGM_COUNT) mode = AGM_MANUAL;
+    pthread_mutex_lock(&m->mode_mx);
+    m->mode = mode;
+    pthread_mutex_unlock(&m->mode_mx);
+    for (size_t i = 0; i < m->n; i++) {
+        pthread_mutex_lock(&m->a[i]->mx);
+        m->a[i]->mode = mode;
+        pthread_mutex_unlock(&m->a[i]->mx);
+    }
 }
 
 void agent_free(Agent *a) {
@@ -114,6 +167,7 @@ Agent *mgr_create_idle(AgentMgr *m, const char *task) {
     a->mgr = m;
     a->role = ROLE_CODER;
     a->caps = CAP_DEFAULT;
+    a->mode = mgr_mode(m);
     if (m->eng) a->eng = m->eng;
     return a;
 }
@@ -193,12 +247,20 @@ void mgr_cancel(Agent *a) {
 }
 
 void agent_resolve_approval(Agent *a, int allow, int always) {
+    agent_resolve_approval_ex(a, allow, always, NULL, 0);
+}
+
+void agent_resolve_approval_ex(Agent *a, int allow, int always,
+                               const char *comment, int choice) {
     if (!a) return;
     agent_lock(a);
     if (a->req && !a->req->resolved) {
         a->req->resolved = 1;
         a->req->allow = allow ? 1 : 0;
         a->req->always = always ? 1 : 0;
+        a->req->choice = choice;
+        free(a->req->comment);
+        a->req->comment = comment && *comment ? xstrdup(comment) : NULL;
         pthread_cond_broadcast(&a->cv);
     }
     agent_unlock(a);

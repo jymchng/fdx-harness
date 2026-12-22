@@ -47,6 +47,7 @@ static int role_allows(ClientRole role, const char *method) {
         "agent.revert_change", "agent.rewind", "agent.clear_history", "agent.compact", "session.cancel",
         "session.rename",
         "session.set_model",
+        "session.set_mode",
         "session.detach", "context.add_file", "context.add_attachment",
         "context.clear",
         /* execution engine (PRD 14.2) */
@@ -112,8 +113,16 @@ static JVal *session_info_payload(FdxSession *s) {
     return o;
 }
 
-static JVal *session_status_payload(FdxSession *s) {
-    JVal *o = j_obj();
+/* current permission mode: the primary agent owns the canonical copy */
+static AgentMode session_mode(FdxSession *s) {
+    if (!s->agent) return mgr_mode(&s->mgr);
+    pthread_mutex_lock(&s->agent->mx);
+    AgentMode m = s->agent->mode;
+    pthread_mutex_unlock(&s->agent->mx);
+    return m;
+}
+
+static JVal *session_status_payload(FdxSession *s) {    JVal *o = j_obj();
     j_obj_set(o, "session_id", j_str(s->id));
     j_obj_set(o, "state", j_str(sess_state_str(s->state)));
     Agent *a = s->agent;
@@ -121,6 +130,7 @@ static JVal *session_status_payload(FdxSession *s) {
     j_obj_set(o, "agent_status", j_str(agent_status_str(a->status)));
     j_obj_set(o, "op", j_str(a->op ? a->op : ""));
     j_obj_set(o, "task", j_str(a->task ? a->task : ""));
+    j_obj_set(o, "mode", j_str(agent_mode_str(a->mode)));
     pthread_mutex_unlock(&a->mx);
     pthread_mutex_lock(&s->mx);
     j_obj_set(o, "connected_clients", j_num((double)s->ncli));
@@ -252,6 +262,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         j_obj_set(resp, "session_id", j_str(s->id));
         j_obj_set(resp, "protocol_version", j_num(FDX_PROTO_VERSION));
         j_obj_set(resp, "status", j_str(sess_state_str(s->state)));
+        j_obj_set(resp, "mode", j_str(agent_mode_str(session_mode(s))));
 
     } else if (!strcmp(method, "system.ping")) {
         j_obj_set(resp, "alive", j_bool(1));
@@ -366,7 +377,13 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     } else if (!strcmp(method, "agent.approve") || !strcmp(method, "agent.reject")) {
         int allow = !strcmp(method, "agent.approve");
         int always = allow && j_as_bool(j_obj_get(pl, "always"), 0);
-        agent_resolve_approval(a, allow, always);
+        const char *comment = j_as_str(j_obj_get(pl, "comment"), NULL);
+        int choice = 0;
+        if (allow) {
+            const char *m = j_as_str(j_obj_get(pl, "mode"), "");
+            choice = !strcmp(m, "manual") ? 2 : !strcmp(m, "acceptEdits") ? 1 : 0;
+        }
+        agent_resolve_approval_ex(a, allow, always, comment, choice);
         log_msg(LOG_INFO, "approval %s (always=%d)", allow ? "granted" : "denied", always);
         j_obj_set(resp, "resolved", j_bool(1));
 
@@ -451,6 +468,19 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             }
             j_obj_set(resp, "provider", j_str(prov));
             j_obj_set(resp, "model", j_str(model));
+        }
+    } else if (!strcmp(method, "session.set_mode")) {
+        const char *name = j_as_str(j_obj_get(pl, "mode"), "");
+        AgentMode mode;
+        if (agent_mode_from_str(name, &mode) != 0) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "bad_request", "unknown permission mode");
+        } else {
+            mgr_set_mode(&s->mgr, mode);
+            j_obj_set(resp, "mode", j_str(agent_mode_str(mode)));
+            JVal *evpl = j_obj();
+            j_obj_set(evpl, "mode", j_str(agent_mode_str(mode)));
+            sess_publish(s, "session.mode_changed", evpl);
         }
     } else if (!strcmp(method, "session.rename")) {
         const char *name = j_as_str(j_obj_get(pl, "name"), "");

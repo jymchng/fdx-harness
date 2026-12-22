@@ -1355,12 +1355,76 @@ static void draw_fence(int y, int W) {
     for (int x = 0; x < W; x++) put_cell(x, y, 0x254C, FG_GRAY, 0);
 }
 
+static void draw_plan_approval(App *ap, TuiSession *t, int y0, int rows) {
+    int W = term_w();
+    int y = y0, ymax = y0 + rows;
+    put_text(1, y++, "Ready to code?", FG_DEFAULT, AT_BOLD, W - 2);
+    if (y >= ymax) return;
+    draw_fence(y++, W);
+
+    /* scrollable plan body: one source line per row, offset by PgUp/PgDn */
+    int avail = ymax - y - 9;
+    if (avail < 1) avail = 1;
+    const char *p = t->appr_plan ? t->appr_plan : "";
+    int line = 0, shown = 0, total = 0;
+    for (const char *q = p; *q; ) {
+        const char *nl = strchr(q, '\n');
+        size_t ll = nl ? (size_t)(nl - q) : strlen(q);
+        if (line++ >= ap->appr_plan_off && shown < avail) {
+            char *src = xstrndup(q, ll);
+            char *cut = ellipsize(src, W - 2);
+            put_text(1, y++, cut, FG_DEFAULT, 0, W - 2);
+            free(cut); free(src);
+            shown++;
+        }
+        total = line;
+        if (!nl) break;
+        q = nl + 1;
+    }
+    if (!total) {
+        put_text(1, y++, "(the plan is empty)", FG_GRAY, AT_DIM, W - 2);
+        total = 1;
+    }
+    if (ap->appr_plan_off + shown < total && y < ymax - 7)
+        put_text(1, y++, "… PgDn for more", FG_GRAY, AT_DIM, W - 2);
+    else if (ap->appr_plan_off > 0 && y < ymax - 7)
+        put_text(1, y++, "… PgUp for earlier lines", FG_GRAY, AT_DIM, W - 2);
+
+    if (y < ymax) draw_fence(y++, W);
+    if (y < ymax - 5) y++;
+    put_text(1, y++, "Would you like to proceed?", FG_DEFAULT, 0, W - 2);
+
+    static const char *opts[] = {
+        "Yes, and accept edits",
+        "Yes, manually approve edits",
+        "No, keep planning",
+    };
+    for (int i = 0; i < 3 && y < ymax - 2; i++) {
+        int sel = ap->appr_sel == i;
+        char opt[160];
+        snprintf(opt, sizeof opt, "%s %d. %s", sel ? "❯" : " ", i + 1, opts[i]);
+        put_text(1, y, opt, sel ? FG_DEFAULT : FG_GRAY, sel ? AT_BOLD : 0, W - 2);
+        y++;
+    }
+    if (ap->appr_comment_open && y < ymax - 1) {
+        char cf[256];
+        snprintf(cf, sizeof cf, "comment: %s█", ap->appr_comment.s);
+        put_text(1, y, cf, FG_DEFAULT, 0, W - 2);
+    } else if (y < ymax - 1) {
+        put_text(1, y, "Tab to add a comment · PgUp/PgDn scroll", FG_GRAY, AT_DIM, W - 2);
+    }
+}
+
 static void draw_approval(App *ap, int y0, int rows) {
     int W = term_w();
     TuiSession *t = app_pending_approval_session(ap);
     int y = y0;
     int ymax = y0 + rows;
     if (y >= ymax) return;
+    if (t && !strcmp(t->appr_kind, "plan")) {
+        draw_plan_approval(ap, t, y0, rows);
+        return;
+    }
 
     /* action headline + one-line subject */
     const char *title = t && t->appr_title[0] ? t->appr_title : "Permission required";

@@ -76,12 +76,13 @@ def start_app(cols, rows):
     with open(os.path.join(proj, "src", "main.c"), "w") as f:
         f.write("#include <stdio.h>\n\nint main(void) {\n    return 0;   /* TODO */\n}\n")
     cfg = tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False)
-    cfg.write("[ui]\nanimation = false\n[agent]\nmax_iterations = 40\n")
+    cfg.write("[ui]\nanimation = false\n[agent]\nmax_iterations = 40\nprovider = mock\n")
     cfg.close()
 
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     env = dict(os.environ, TERM="xterm-256color", FDX_CONFIG=cfg.name,
+               FDX_PROVIDER="mock",
                FDX_RUNTIME_DIR=rtdir,
                FDX_SESSION_BIN=os.environ.get("FDX_SESSION_BIN_OVERRIDE")
                or os.path.abspath(BIN + "-session"))
@@ -359,6 +360,21 @@ def render_main():
         assert wait_idle(app), "idle after create"
         settle(app)
 
+        # 32 plan approval dialog: Shift+Tab to plan, ask for a plan, the
+        # model calls ExitPlanMode and the dialog waits for a decision
+        send(app, "\x15", 0.3)
+        send(app, "\x1b[Z", 0.3)                        # manual -> accept edits
+        send(app, "\x1b[Z", 0.3)                        # -> plan
+        assert "plan mode on" in app["scr"].text(), "plan mode pill"
+        send(app, "plan write a demo file\r", 0.5)
+        assert wait_for(app, "Ready to code?", 14.0), "plan approval dialog"
+        settle(app)
+        goldens["32-plan-approval"] = frame(app)
+        send(app, "\x1b", 0.5)                          # Esc = keep planning
+        assert wait_idle(app), "idle after plan rejection"
+        send(app, "\x1b[Z", 0.3)                        # plan -> auto
+        send(app, "\x1b[Z", 0.3)                        # -> manual
+
         # 11 command autocomplete
         send(app, "\x15", 0.3)                          # Ctrl+U clears input
         send(app, "/", 0.5)
@@ -527,6 +543,19 @@ def render_tiny():
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 16.0), "greet tiny"
         assert wait_idle(app), "idle tiny"
+        # plan approval dialog at 40 columns: every row still fits the width
+        send(app, "\x1b[Z", 0.3)
+        send(app, "\x1b[Z", 0.3)
+        send(app, "plan tiny plan\r", 0.5)
+        assert wait_for(app, "Ready to code?", 14.0), "tiny plan dialog"
+        invs["32-plan-approval-tiny"] = invariant_all(
+            app, "32-plan-approval-tiny",
+            ["Ready to code?", "Yes, and accept edits", "No, keep planning"],
+            samples=2, gap=0.2)
+        send(app, "\x1b", 0.5)
+        assert wait_idle(app), "idle tiny after plan"
+        send(app, "\x1b[Z", 0.3)
+        send(app, "\x1b[Z", 0.3)
         send(app, "\x07", 0.8)
         send(app, "\t", 0.8)
         settle(app)

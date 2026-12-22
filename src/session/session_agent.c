@@ -481,6 +481,8 @@ static void pump_approval(FdxSession *s) {
             j_obj_set(pl, "target", j_str(req->target));
             j_obj_set(pl, "reason", j_str(req->reason));
             j_obj_set(pl, "destructive", j_bool(req->destructive));
+            j_obj_set(pl, "kind", j_str(req->kind[0] ? req->kind : "tool"));
+            if (req->plan) j_obj_set(pl, "plan", j_str(req->plan));
             pthread_mutex_unlock(&a->mx);
             sess_publish(s, "agent.approval_required", pl);
             sess_set_state(s, SS_APPROVAL);

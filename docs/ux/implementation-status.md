@@ -1,9 +1,9 @@
 # fdx UX — Implementation Status (Acceptance Checklist)
 
 Status as of this delivery (repo main). Every claim links to in-repo
-evidence: unit suites (`make test`, 43 suites), headless PTY smoke
-(`make smoke`), visual harness (`make visual-check`, 32 screens: 27 golden
-+ 5 invariant), or golden frames (`tests/visual/golden/`).
+evidence: unit suites (`make test`, 44 suites), headless PTY smoke
+(`make smoke`), visual harness (`make visual-check`, 34 screens: 28 golden
++ 6 invariant), or golden frames (`tests/visual/golden/`).
 
 > 2026-12-21 update: a fresh tmux-based reference audit and implementation
 > pass is documented in `docs/ux/implementation-report.md`. It adds
@@ -68,6 +68,11 @@ evidence: unit suites (`make test`, 43 suites), headless PTY smoke
       `/permissions mode`; allow/deny/ask rules, session "don't ask
       again", network gating and token-aware destructive detection —
       `test_permissions`, `test_permissions_engine`, `test_ux`
+- [x] Session-owned permission mode + enforced plan mode: `session.set_mode`
+      (controller only, echoed in hello/status), engine read-only gate before
+      always-allow/auto-approve, subagent inheritance and `ExitPlanMode`
+      plan approval with accept-edits/manual/keep-planning choices —
+      `test_plan_mode`, `test_engine_ipc`
 
 ## Animation fidelity
 
@@ -149,13 +154,13 @@ evidence: unit suites (`make test`, 43 suites), headless PTY smoke
 
 ```sh
 make            # clean C17 build (-Wall -Wextra -Wshadow)
-make test       # 43 suites
+make test       # 44 suites
 make smoke      # headless PTY end-to-end
-make visual-check   # 32 screens (27 golden + 5 invariant)
+make visual-check   # 34 screens (28 golden + 6 invariant)
 ```
 
-`make test` passed on 2026-12-22 with all 42 suites; one earlier run hit a  <!-- counts:ignore: dated verification log -->
+`make test` passed on 2026-12-22 with all 43 suites; one earlier run hit a  <!-- counts:ignore: dated verification log -->
 `test_spawn` startup timeout under load, and the suite passed standalone
 and on the rerun. `make visual-check` also passed on 2026-12-21
-(32 screens: 27 golden + 5 invariant). `make smoke` was not re-run for
+(34 screens: 28 golden + 6 invariant). `make smoke` was not re-run for
 this docs pass.

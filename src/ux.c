@@ -252,6 +252,18 @@ UxMode ux_mode_next(UxMode m) {
     return UX_MODE_MANUAL;   /* bypass/dontAsk jump back to the cycle */
 }
 
+const char *ux_mode_ipc_name(UxMode m) {
+    switch (m) {
+        case UX_MODE_MANUAL:       return "default";
+        case UX_MODE_ACCEPT_EDITS: return "acceptEdits";
+        case UX_MODE_PLAN:         return "plan";
+        case UX_MODE_BYPASS:       return "bypassPermissions";
+        case UX_MODE_AUTO:         return "auto";
+        case UX_MODE_DONT_ASK:     return "dontAsk";
+        default:                   return "default";
+    }
+}
+
 int ux_mode_from_name(const char *name) {
     if (!name || !*name) return -1;
     struct { const char *n; UxMode m; } names[] = {

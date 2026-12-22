@@ -1,6 +1,6 @@
-[HH:MM] > read @README.md
+  ⎿ Creating file
+  Created notes.txt.
 
-● I'll read the referenced files and summarise what I find.
   ❯ /help                            command · Show help and available commands
     /clear                           command · Clear conversation and start fr…
     /compact [focus]                 command · Compact the model history and k…

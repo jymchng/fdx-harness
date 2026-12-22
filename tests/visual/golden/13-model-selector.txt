@@ -1,23 +1,23 @@
-[HH:MM] > read @README.md
-
-● I'll read the referenced files and summarise what I find.
-⏺ Read README.md  ✓
-  ⎿ Reading README.md
-  README.md — 8 lines, 0.1 KB.
-
-  Outline of what I see:
-  - (no obvious top-level definitions found)
-  Tell me what to do with it — e.g. 'search usage of it' or 'add a comment to
-  README.md'.
-> create notes.txt
-
-● I'll create notes.txt with a starter template. This will ask for your approval
-  first.
-⏺ Created notes.txt  ✓
   ⎿ Creating file
   Created notes.txt.
 
   Type /diff to review the change, or ask me to edit it further.
+> plan write a demo file
+
+● I'll research the project first, then present a plan.
+⏺ Listed .  ✓
+  ⎿ Inspecting project structure
+  Here is the plan I would like to run:
+
+  Plan for: plan write a demo file
+
+  1. Inspect the project structure and the relevant files.
+  2. Create plan-demo.txt with a short summary.
+  3. Report what changed.
+⏺ Plan kept for revision  ✓
+  ⎿ Inspecting project structure
+  Plan decision: Plan rejected; keep planning.
+  I'll keep planning and wait for your direction.
 ────────────────────────────────────────────────────────────────────────────────
 > /model
 ────────────────────────────────────────────────────────────────────────────────

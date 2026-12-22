@@ -41,6 +41,9 @@ typedef struct TuiSession {
     char *appr_tool, *appr_title, *appr_target, *appr_reason;
     int appr_destructive;
     int appr_pending;
+    char appr_kind[16];        /* "tool" or "plan" */
+    char *appr_plan;          /* plan text for plan approvals */
+    char mode[24];            /* session-owned permission mode */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
 
     /* change list mirror (agent.get_changes) */
@@ -79,6 +82,8 @@ JVal *tui_context_stats(TuiSession *t);
 JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn);
 int  tui_rename(TuiSession *t, const char *socket_path, const char *name);
 int  tui_set_model(TuiSession *t, const Config *c);
+/* Set the session-owned permission mode; 0 only when the session accepted. */
+int  tui_set_mode(TuiSession *t, const char *mode);
 /* fold a background probe result into the record (UI thread); 1 = changed */
 int  tui_apply_probe(TuiSession *t, const SweepEntry *e);
 /* execution engine team panel (PRD 15.1): agent.list + agent ops */

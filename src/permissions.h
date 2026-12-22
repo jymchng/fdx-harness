@@ -48,10 +48,17 @@ typedef struct Approval {
     int allow;
     int always;     /* always allow this exact target */
     int published;  /* approval_required event already sent (session IPC) */
+    /* plan approval (ExitPlanMode): kind "plan" carries the plan text; the
+     * response may pick a follow-up mode and return a comment to the model. */
+    char kind[16];  /* "tool" (default) or "plan" */
+    char *plan;
+    char *comment;
+    int choice;     /* plan: 1 = accept edits, 2 = manual, 0 = keep planning */
 } Approval;
 
 Approval *approval_new(const char *tool, const char *title, const char *target,
                        const char *reason, int destructive);
+Approval *approval_new_plan(const char *plan);
 void approval_free(Approval *a);
 
 #endif

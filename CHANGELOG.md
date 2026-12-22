@@ -20,6 +20,13 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Enforced plan mode with plan approval: the permission mode is owned by the
+  session (`session.set_mode`, shown in hello/status so reattach reflects it)
+  and the engine refuses writes, commands, `git.commit` and non-read-only MCP
+  tools while in plan mode - before always-allow rules or auto-approve config,
+  and for subagents, which inherit the mode. `ExitPlanMode` presents the plan
+  through the approval channel; approving switches to accept-edits or manual,
+  rejecting keeps planning and returns the user's comment to the model.
 - Headless/SDK surface (`docs/ux/headless-sdk-reference.md`):
   `--output-format stream-json` (init, assistant and result events),
   `--input-format stream-json` (NDJSON user messages, one turn each),
