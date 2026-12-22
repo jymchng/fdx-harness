@@ -103,7 +103,7 @@ Implemented in this delivery:
 - selectable lifecycle headers: `Alt+↑/↓` jumps groups, `Enter` collapses or
   expands one (collapsed headers show the count), and the selection follows
   its row by identity when the list re-sorts;
-- empty state explaining creation and detach persistence.
+- empty state keeps the lifecycle blocks visible with their explanations and explains creation/detach persistence.
 
 ## Gaps against the directive
 
