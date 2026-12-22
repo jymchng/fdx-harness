@@ -91,6 +91,9 @@ typedef struct {
     int hub_spawn_active;            /* A prompt owns the keys */
     Editor hub_spawn_ed;
     char hub_spawn_id[16];
+    int hub_reply_active;            /* Space composer owns the keys */
+    Editor hub_reply_ed;
+    char hub_reply_id[16];           /* session the composer was opened on */
     int appr_sel;
     int appr_plan_off;         /* plan dialog scroll offset (lines) */
     int diff_sel, diff_open, diff_off;

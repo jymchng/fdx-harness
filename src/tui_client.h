@@ -101,6 +101,10 @@ int  tui_hub_spawn(TuiSession *t, const char *socket_path, const char *role,
  * is claimed for the request when no controller client is attached. */
 int  tui_hub_stop(TuiSession *t, const char *socket_path, const char *agent_name,
                   char *err, size_t errn);
+/* agent.send_message for the hub reply composer (no attach); queued reports
+ * whether the session queued it behind a running turn. */
+int  tui_hub_reply(TuiSession *t, const char *socket_path, const char *text,
+                   int *queued, char *err, size_t errn);
 
 AgentStatus tui_status_from_str(const char *s);
 const char *tui_session_socket(TuiSession *t, char *out, size_t n); /* via runtime dir */
