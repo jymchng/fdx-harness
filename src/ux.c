@@ -39,7 +39,8 @@ const UxCmd UX_COMMANDS[] = {
     { "/doctor",      "",          "Check runtime and configuration health", 0 },
     { "/hooks",       "",          "View configured hooks", 0 },
     { "/new",         "",          "Create a new session", 0 },
-    { "/exit",        "",          "Exit fdx (sessions keep running)", 0 },
+    { "/exit",        "",          "Detach from fdx (sessions keep running)", 0 },
+    { "/stop",        "",          "End this session and exit", 0 },
     { "/heapdump",    "",          "internal", 1 },   /* hidden, CC parity */
     { NULL, NULL, NULL, 0 }
 };
@@ -52,6 +53,7 @@ const UxCmd UX_COMMANDS[] = {
 static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
     { "/reset",         "/clear" },
     { "/quit",          "/exit" },
+    { "/detach",        "/exit" },
     { "/settings",      "/config" },
     { "/checkup",       "/doctor" },
     { "/allowed-tools", "/permissions" },
