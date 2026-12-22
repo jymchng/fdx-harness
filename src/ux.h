@@ -128,6 +128,10 @@ const char *ux_verb(int agent_status, const char *op);
  * An operation-derived verb always wins, so tool wording stays truthful. */
 const char *ux_verb_rot(int agent_status, const char *op, int tick);
 
+/* Detects a pasted/dropped image file path (png/jpg/jpeg/gif/webp/bmp),
+ * trimming whitespace and matching quotes. Copies the path into out. */
+int ux_image_path(const char *s, char *out, size_t n);
+
 /* Whether the terminal understands OSC 8 hyperlinks. FDX_HYPERLINKS=0/1
  * overrides; otherwise common terminal programs and tmux are accepted. */
 int ux_hyperlinks_supported(void);
