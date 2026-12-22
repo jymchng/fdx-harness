@@ -863,6 +863,48 @@ ToolResult tool_web_fetch(const char *url) {
     return t;
 }
 
+/* Read-only web search against an endpoint from the environment/config (not
+ * from the model). The query is form-encoded by curl and never interpolated
+ * into the shell. */
+ToolResult tool_web_search(const char *endpoint, const char *query) {
+    if (!query || !*query) return tr_err("WebSearch needs a query");
+    if (!endpoint || !*endpoint)
+        return tr_err("WebSearch is not configured: set FDX_WEB_SEARCH_URL "
+                      "(or [web] search_url in settings) to a search endpoint");
+    if (strncmp(endpoint, "http://", 7) != 0 && strncmp(endpoint, "https://", 8) != 0)
+        return tr_err("WebSearch endpoint must be an http(s) URL");
+    for (const char *c = endpoint; *c; c++)
+        if ((unsigned char)*c < 0x20 || *c == 0x7f) return tr_err("invalid WebSearch endpoint");
+    char key[1024];
+    snprintf(key, sizeof key, "search:%s", query);
+    char *cached = web_cache_get(key);
+    if (cached) return tr_ok(cached);
+    Sb pair; sb_init(&pair);
+    sb_addf(&pair, "q=%s", query);
+    Sb quoted; sb_init(&quoted);
+    for (const char *c = pair.s; *c; c++) {
+        if (*c == '\'') sb_add(&quoted, "'\\''");
+        else sb_addch(&quoted, *c);
+    }
+    sb_free(&pair);
+    char cmd[4096];
+    snprintf(cmd, sizeof cmd,
+             "curl -fsSL --proto '=http,https' --proto-redir '=http,https' "
+             "--max-redirs 3 --max-time 20 --max-filesize 2000000 --get "
+             "--data-urlencode '%s' -- '%s'", quoted.s, endpoint);
+    sb_free(&quoted);
+    int code = 0;
+    ToolResult t = tool_run_command(".", cmd, 25, NULL, &code);
+    if (!t.err && t.out) {
+        char *text = web_html_to_text(t.out);
+        free(t.out);
+        t.out = text;
+        if (t.out && strlen(t.out) > 100000) t.out[100000] = 0;
+        if (t.out) web_cache_put(key, t.out);
+    }
+    return t;
+}
+
 ToolResult tool_git(const char *root, const char *sub) {
     Sb cmd; sb_init(&cmd);
     if (strcmp(sub, "status") == 0) sb_add(&cmd, "git status --short");

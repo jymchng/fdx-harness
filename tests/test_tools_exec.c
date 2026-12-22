@@ -241,6 +241,17 @@ int main(void) {
         CHECK(txt && !strcmp(txt, "plain text stays"));
         free(txt);
 
+        /* WebSearch: unconfigured and bad endpoints fail before any network */
+        ToolResult ws = tool_web_search(NULL, "fdx");
+        CHECK(ws.err && strstr(ws.err, "FDX_WEB_SEARCH_URL"));
+        tr_free(&ws);
+        ws = tool_web_search("ftp://example.com", "fdx");
+        CHECK(ws.err != NULL);
+        tr_free(&ws);
+        ws = tool_web_search("https://example.com/search", "");
+        CHECK(ws.err != NULL);
+        tr_free(&ws);
+
         web_fetch_cache_clear();
         CHECK(web_fetch_cache_count() == 0);
     }

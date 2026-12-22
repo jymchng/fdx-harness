@@ -69,6 +69,9 @@ char *web_html_to_text(const char *html);   /* owned */
 void web_fetch_cache_clear(void);
 size_t web_fetch_cache_count(void);
 ToolResult tool_web_fetch(const char *url);
+/* WebSearch: read-only query against a configured endpoint ("" = not
+ * configured -> an actionable error). Same cache and text framing as fetch. */
+ToolResult tool_web_search(const char *endpoint, const char *query);
 
 /* ---- Phase 3: extended filesystem tools (PRD 5.2) ---- */
 ToolResult tool_move_file(const char *root, const char *from, const char *to);

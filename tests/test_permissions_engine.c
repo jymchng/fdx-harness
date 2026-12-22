@@ -26,6 +26,7 @@ int main(void) {
     config_perm_add(&cfg.perm_allow, "Bash(echo *)",  PERM_SRC_RUNTIME);
     config_perm_add(&cfg.perm_ask,   "Bash(whoami)",  PERM_SRC_RUNTIME);
     config_perm_add(&cfg.perm_deny,  "WebFetch",      PERM_SRC_RUNTIME);
+    config_perm_add(&cfg.perm_deny,  "WebSearch",     PERM_SRC_RUNTIME);
     /* project/dir scope: what "always allow access to <dir>" writes */
     char dirrule[400];
     snprintf(dirrule, sizeof dirrule, "Bash(*%s*)", proj);
@@ -92,6 +93,12 @@ int main(void) {
      * request is made: the rule stops it before execution) */
     out = NULL;
     rc = engine_tool_execute(&e, "lead", "web.fetch", "https://example.com", NULL, NULL,
+                             &out, err, sizeof err);
+    CHECK(rc == -1);
+    CHECK((out && strstr(out, "permission rule")) || strstr(err, "permission rule"));
+    free(out);
+    out = NULL;
+    rc = engine_tool_execute(&e, "lead", "web.search", "fdx parity", NULL, NULL,
                              &out, err, sizeof err);
     CHECK(rc == -1);
     CHECK((out && strstr(out, "permission rule")) || strstr(err, "permission rule"));
