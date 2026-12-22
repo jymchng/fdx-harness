@@ -22,6 +22,7 @@
 #include "util.h"
 #include "conversation.h"
 #include "agent/provider_registry.h"
+#include "agent/model_discovery.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -321,22 +322,24 @@ static void popup_files_refreshed(App *ap) {
 }
 
 void app_build_model_popup(App *ap) {
-    size_t n = 0;
-    const ProviderModel *cat = provider_catalog(&n);
-    char **items = xmalloc((n ? n : 1) * sizeof *items);
-    char **descs = xmalloc((n ? n : 1) * sizeof *descs);
-    size_t k = 0;
-    for (size_t i = 0; i < n; i++) {
-        const ProviderModel *p = &cat[i];
-        int active = !strcmp(p->model, ap->cfg.default_model) &&
-                     !strcmp(p->provider, ap->cfg.provider);
-        int key_ok = !p->key_env || getenv(p->key_env);
-        items[k] = xstrdupf("%s/%s%s", p->provider, p->model, active ? " ✔" : "");
-        descs[k] = xstrdupf("%s · %s%s", p->label, p->desc,
-                           p->key_env && !key_ok ? " · no API key" : "");
-        k++;
+    /* Live discovery is opt-in. The TUI has no async popup loading, so the
+     * short-timeout request runs before the picker is rendered; anything that
+     * goes wrong is reported and the static catalog is shown instead. */
+    char **live = NULL;
+    size_t nlive = 0;
+    if (ap->cfg.discover_models) {
+        char err[160];
+        if (model_discovery_fetch(&ap->cfg, &live, &nlive, err, sizeof err) != 0) {
+            if (ap->cur)
+                sys_msg_error(ap, xstrdupf(
+                    "/model discovery: %s; showing the catalog.", err));
+            nlive = 0;
+        }
     }
-    popup_set_owned(ap, POPUP_MODEL, items, descs, k);
+    char **items = NULL, **descs = NULL;
+    size_t n = model_discovery_rows(&ap->cfg, live, nlive, &items, &descs);
+    model_discovery_free(live, nlive);
+    popup_set_owned(ap, POPUP_MODEL, items, descs, n);
 }
 
 void app_build_theme_popup(App *ap) {
@@ -421,7 +424,10 @@ void app_popup_accept(App *ap) {
         snprintf(spec, sizeof spec, "%s", ap->popup.items[ap->popup.sel]);
         char *mark = strstr(spec, " ✔");
         if (mark) *mark = 0;
-        const ProviderModel *pm = provider_catalog_find(spec);
+        /* Live entries keep the configured base URL; catalog entries carry
+         * their own default endpoint. */
+        int is_live = !strncmp(ap->popup.descs[ap->popup.sel], "live", 4);
+        const ProviderModel *pm = is_live ? NULL : provider_catalog_find(spec);
         if (pm) {
             snprintf(ap->cfg.provider, sizeof ap->cfg.provider, "%s", pm->provider);
             snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%s", pm->model);
@@ -435,6 +441,29 @@ void app_popup_accept(App *ap) {
             sys_msg(ap, xstrdupf("Model set to %s/%s · %s", pm->provider, pm->model,
                                  live == 0 ? "session updated"
                                            : "applies to new sessions (session busy or detached)"));
+        } else {
+            const char *slash = strchr(spec, '/');
+            char prov[24] = "", model[64] = "";
+            if (slash) {
+                size_t pl = (size_t)(slash - spec);
+                if (pl >= sizeof prov) pl = sizeof prov - 1;
+                memcpy(prov, spec, pl); prov[pl] = 0;
+                snprintf(model, sizeof model, "%.63s", slash + 1);
+            } else {
+                snprintf(prov, sizeof prov, "%s", ap->cfg.provider);
+                snprintf(model, sizeof model, "%.63s", spec);
+            }
+            if (prov[0] && model[0]) {
+                snprintf(ap->cfg.provider, sizeof ap->cfg.provider, "%s", prov);
+                snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%s", model);
+                setenv("FDX_PROVIDER", prov, 1);
+                setenv("FDX_MODEL", model, 1);
+                int live = ap->cur ? tui_set_model(ap->cur, prov, model,
+                                                   ap->cfg.provider_base_url) : -1;
+                sys_msg(ap, xstrdupf("Model set to %s/%s · %s", prov, model,
+                                     live == 0 ? "session updated"
+                                               : "applies to new sessions (session busy or detached)"));
+            }
         }
         app_popup_close(ap);
         ap->dirty = 1;

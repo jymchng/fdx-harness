@@ -12,6 +12,7 @@ typedef struct Config {
     char default_model[64];
     char provider[24];
     char provider_base_url[256];
+    int  discover_models;             /* GET <baseUrl>/models for the /model picker */
     int  max_iterations;
     int  max_concurrent_agents;
 
@@ -66,7 +67,8 @@ int  config_load(Config *c, const char *explicit_path);
 /* Claude-Code-style JSON settings, applied on top of the TOML config.
  * Precedence (low to high): ~/.config/fdx/settings.json,
  * <project>/.fdx/settings.json, <project>/.fdx/settings.local.json,
- * $FDX_SETTINGS. Recognized keys: "model", "provider", "baseUrl", an
+ * $FDX_SETTINGS. Recognized keys: "model", "provider", "baseUrl",
+ * "discoverModels" (or "discover_models"), an
  * "env" object (exported; FDX_* values also update the config), "hooks"
  * (lifecycle hook matcher groups, see engine/hooks.h) and
  * "trustProjectHooks" (allow project/local hooks to run). Environment
