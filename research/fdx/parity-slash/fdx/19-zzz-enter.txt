@@ -1,0 +1,36 @@
+===== 19-zzz-enter =====
+keys: /zzz then Enter
+cursor: 82,31  pane: 100x32
+---
+[2m  /context Show context usage breakdown[0m
+[2m  /model [name] Show or switch the AI model[0m
+[2m  /config [key=val] Show or change settings (also /settings)[0m
+[2m  /status Show session and runtime status[0m
+[2m  /theme [name] Change the color theme[0m
+[2m  /permissions Show permission rules and mode (also /allowed-tools)[0m
+[2m  /agents Open the Agents Hub (also /list-agents, /peers)[0m
+[2m  /tasks Show the agent task board[0m
+[2m  /files List project files[0m
+[2m  /diff Review working-tree changes[0m
+[2m  /undo Undo the last file change[0m
+[2m  /memory Show memory files and session notes[0m
+[2m  /rename <name> Rename this session[0m
+[2m  /resume Open the session picker[0m
+[2m  /rewind Restore conversation/code to a checkpoint[0m
+[2m  /export [file] Export the conversation to a file[0m
+[2m  /doctor Check runtime and configuration health (also /checkup)[0m
+[2m  /hooks View configured hooks[0m
+[2m  /new Create a new session[0m
+[2m  /exit Exit fdx (sessions keep running) (also /quit)[0m
+[2m  /demo Demo skill for the @ picker study[0m
+[2m  [0m
+[2m  Input: ! shell mode @ file mention # note [paste chip][0m
+[2m  Keys: Ctrl+C interrupt/clear/exit · Esc interrupt · Esc Esc clear draft[0m
+[2m  Ctrl+R history search · Ctrl+O transcript · ? shortcuts[0m
+[2m  Shift+Tab mode · Ctrl+G hub · PgUp/PgDn scroll[0m
+[2m  Sessions are independent processes: they keep running when you exit.[0m
+[1m✗ [0mUnknown command '/zzz' — try /help.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0;7mT[0;2mry "how does this project work?"[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

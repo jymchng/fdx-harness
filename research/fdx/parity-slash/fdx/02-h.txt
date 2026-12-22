@@ -1,0 +1,36 @@
+===== 02-h =====
+keys: /h
+cursor: 5,29  pane: 100x32
+---
+[1m ▟██████▙  fdx 4.0.43[0m
+[1m █  ✻   █  [0msession-565081dd ✓ · gpt-6-luna
+[1m ▜██████▛  [0;2m/data/workspace/parity-input-lab[0m
+
+[1m> [0mhi
+
+● Hi! What would you like help with?
+
+
+
+
+  ❯ [1m/help[0m                            command · Show help and available commands
+    /hooks                           [2mcommand · View configured hooks[0m
+    /theme [name]                    [2mcommand · Change the color theme[0m
+    /doctor (checkup)                [2mcommand · Check runtime and configuration health[0m
+    /clear (reset)                   [2mcommand · Clear conversation and start fresh[0m
+    /compact [focus]                 [2mcommand · Compact the model history and keep a summary[0m
+    /context                         [2mcommand · Show context usage breakdown[0m
+    /model [name]                    [2mcommand · Show or switch the AI model[0m
+    /config [key=val] (settings)     [2mcommand · Show or change settings[0m
+    /status                          [2mcommand · Show session and runtime status[0m
+    /permissions (allowed-tools)     [2mcommand · Show permission rules and mode[0m
+    /agents (list-agents, peers)     [2mcommand · Open the Agents Hub[0m
+    /tasks                           [2mcommand · Show the agent task board[0m
+    /diff                            [2mcommand · Review working-tree changes[0m
+    /undo                            [2mcommand · Undo the last file change[0m
+    /memory                          [2mcommand · Show memory files and session notes[0m
+    [2m↓ 5 more[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0m/h[7m [0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close[0m

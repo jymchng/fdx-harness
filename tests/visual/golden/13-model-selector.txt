@@ -11,14 +11,14 @@
   Plan for: plan write a demo file
 
   1. Inspect the project structure and the relevant files.
-  2. Create plan-demo.txt with a short summary.
-  3. Report what changed.
-⏺ Plan kept for revision  ✓
-  ⎿ Inspecting project structure
-  Plan decision: Plan rejected; keep planning.
-
-  I'll keep planning and wait for your direction.
+  ❯ mock/default ✔                   model · current
+    anthropic/claude-opus-5-5        model · Anthropic · Messages API · flagsh…
+    anthropic/claude-sonnet-5        model · Anthropic · Messages API · fast c…
+    xai/grok-4                       model · xAI · OpenAI-compatible · flagshi…
+    opencode/default                 model · OpenCode · OpenAI-compatible · co…
+    openai/gpt-5                     model · OpenAI · OpenAI-compatible · flag…
+    google/gemini-2.5-pro            model · Google · OpenAI-compatible endpoi…
 ────────────────────────────────────────────────────────────────────────────────
-> /model
+> Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────
-  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
+  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc ...

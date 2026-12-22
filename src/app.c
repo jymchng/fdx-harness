@@ -465,10 +465,23 @@ void app_build_command_popup(App *ap) {
     for (size_t i = 0; i < n; i++) {
         const UxCmd *c = ux_command_at(i);
         if (!c || c->hidden) continue;
+        char abuf[96] = "";
+        int na = ux_command_aliases(c->name, abuf, sizeof abuf);
+        /* the menu shows the reference's `/clear (reset)` annotation; the
+         * leading slash of each alias is dropped */
+        char aliases[96] = "";
+        if (na > 0) {
+            size_t w = 0;
+            for (size_t j = 0; abuf[j] && w + 1 < sizeof aliases; j++)
+                if (abuf[j] != '/') aliases[w++] = abuf[j];
+            aliases[w] = 0;
+        }
         if (c->args && c->args[0])
-            items[k] = xstrdupf("%s %s", c->name, c->args);
+            items[k] = aliases[0] ? xstrdupf("%s %s (%s)", c->name, c->args, aliases)
+                                 : xstrdupf("%s %s", c->name, c->args);
         else
-            items[k] = xstrdup(c->name);
+            items[k] = aliases[0] ? xstrdupf("%s (%s)", c->name, aliases)
+                                 : xstrdup(c->name);
         descs[k] = xstrdup(c->desc);
         k++;
     }
@@ -606,6 +619,26 @@ static char *popup_token(App *ap) {
     return xstrndup(e->buf.s + ts + 1, e->cur - ts - 1);
 }
 
+/* Command-menu match quality: prefix of the command word, then a substring
+ * of it (or of an alias), then the rest of the row (argument hint), then the
+ * description. -1 = no match. */
+static int command_match_score(const char *item, const char *desc, const char *token) {
+    if (!token[0]) return 0;
+    const char *name = item[0] == '/' ? item + 1 : item;
+    size_t nl = strcspn(name, " ");
+    size_t tl = strlen(token);
+    if (strncasecmp(name, token, tl) == 0) return 0;
+    for (size_t i = 0; i + tl <= nl; i++)
+        if (!strncasecmp(name + i, token, tl)) return 1;
+    char cmd[96], abuf[96];
+    snprintf(cmd, sizeof cmd, "/%.*s", (int)nl, name);
+    if (ux_command_aliases(cmd, abuf, sizeof abuf) > 0 && strcasestr(abuf, token))
+        return 1;
+    if (strcasestr(item, token)) return 2;
+    if (desc && strcasestr(desc, token)) return 3;
+    return -1;
+}
+
 /* rebuild the visible view from the full list; safe after any edit */
 void app_popup_filter(App *ap) {
     Popup *p = &ap->popup;
@@ -629,19 +662,34 @@ void app_popup_filter(App *ap) {
             }
         }
     } else if (p->kind == POPUP_COMMANDS) {
-        /* Command-name matches rank before description-only matches: typing
-         * /model must offer /model before /compact, whose description also
-         * contains the word "model". An empty token matches every name. */
-        for (int pass = 0; pass < 2; pass++) {
-            for (size_t i = 0; i < p->nall; i++) {
-                int name_hit = !token[0] || strcasestr(p->all_items[i], token);
-                int desc_hit = p->all_descs[i] && strcasestr(p->all_descs[i], token);
-                if (pass == 0 ? !name_hit : (name_hit || !desc_hit)) continue;
-                p->items[p->n] = p->all_items[i];
-                p->descs[p->n++] = p->all_descs[i];
+        /* One ranked pass: command-name prefix, name/alias substring, the
+         * rest of the row, then description. Stable within a score, so the
+         * registry order is kept for equal matches. The reference also
+         * matches descriptions even when a name match exists. */
+        size_t *idx = xmalloc((p->nall + 1) * sizeof *idx);
+        int *score = xmalloc((p->nall + 1) * sizeof *score);
+        size_t nh = 0;
+        for (size_t i = 0; i < p->nall; i++) {
+            int sc = command_match_score(p->all_items[i], p->all_descs[i], token);
+            if (sc < 0) continue;
+            size_t j = nh++;
+            while (j > 0 && score[j - 1] > sc) {
+                score[j] = score[j - 1];
+                idx[j] = idx[j - 1];
+                j--;
             }
+            score[j] = sc;
+            idx[j] = i;
         }
-        p->total = p->n;
+        p->items = xrealloc(p->items, (nh + 1) * sizeof *p->items);
+        p->descs = xrealloc(p->descs, (nh + 1) * sizeof *p->descs);
+        for (size_t i = 0; i < nh; i++) {
+            p->items[i] = p->all_items[idx[i]];
+            p->descs[i] = p->all_descs[idx[i]];
+        }
+        p->n = p->total = nh;
+        free(idx);
+        free(score);
         if (p->sel >= (int)p->n) p->sel = p->n > 0 ? (int)p->n - 1 : 0;
     } else {
         for (size_t i = 0; i < p->nall; i++) {
@@ -663,6 +711,20 @@ static int popup_mention_done(App *ap) {
     int done = ap->popup.n == 0;
     for (size_t i = 0; !done && i < ap->popup.n; i++)
         done = !strcmp(ap->popup.items[i], token);
+    free(token);
+    return done;
+}
+
+/* 1 when Enter should run the command instead of accepting the menu row:
+ * the typed token is already an exact command name (or alias). */
+static int popup_command_done(App *ap) {
+    char *token = popup_token(ap);
+    int done = 0;
+    if (token[0] && !strchr(token, ' ')) {
+        char name[160];
+        snprintf(name, sizeof name, "/%s", token);
+        done = ux_command_find(name) != NULL;
+    }
     free(token);
     return done;
 }
@@ -839,7 +901,7 @@ void app_popup_accept(App *ap) {
       if (l >= sizeof pickword) l = sizeof pickword - 1;
       memcpy(pickword, pick, l); pickword[l] = 0; }
     ed_insert(e, pickword, strlen(pickword));
-    ed_insert(e, " ", 1);
+    ed_insert(e, "  ", 2);            /* room for the argument hint */
     app_popup_close(ap);
 }
 
@@ -1788,6 +1850,10 @@ static void dispatch_conversation(App *ap, Key *k) {
                 if (ap->popup.kind == POPUP_COMMANDS && ap->popup.n == 0) {
                     app_popup_close(ap);
                     break;                      /* submit the text as typed */
+                }
+                if (ap->popup.kind == POPUP_COMMANDS && popup_command_done(ap)) {
+                    app_popup_close(ap);
+                    break;                      /* exact command: run it */
                 }
                 if (ap->popup.kind == POPUP_FILES && popup_mention_done(ap)) {
                     app_popup_close(ap);

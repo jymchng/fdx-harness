@@ -60,6 +60,11 @@ static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
     { NULL, NULL }
 };
 
+const char *ux_command_arg_hint(const char *name) {
+    const UxCmd *c = ux_command_find(name);
+    return c && c->args ? c->args : "";
+}
+
 /* ---------- dynamic command storage (skills) ---------- */
 /* Runtime-registered commands live after the static table. app.c fills this
  * from discovered SKILL.md files; the strings are owned copies. */

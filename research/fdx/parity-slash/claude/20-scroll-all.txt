@@ -1,0 +1,466 @@
+===== Down x1 =====
+  ❯ /add-dir                    Add a working directory
+    /advisor                    Let Claude consult a stronger model at key moments
+    /auto-mode-setup            Teach auto mode about your environment
+    /autocompact                Set how full the context gets before auto-summarizing
+    /background                 Send this session to the background and free the terminal
+❯ /
+===== Down x2 =====
+    /add-dir                    Add a working directory
+  ❯ /advisor                    Let Claude consult a stronger model at key moments
+    /auto-mode-setup            Teach auto mode about your environment
+    /autocompact                Set how full the context gets before auto-summarizing
+    /background                 Send this session to the background and free the terminal
+❯ /
+===== Down x3 =====
+    /add-dir                    Add a working directory
+    /advisor                    Let Claude consult a stronger model at key moments
+  ❯ /auto-mode-setup            Teach auto mode about your environment
+    /autocompact                Set how full the context gets before auto-summarizing
+    /background                 Send this session to the background and free the terminal
+❯ /
+===== Down x4 =====
+    /advisor                    Let Claude consult a stronger model at key moments
+    /auto-mode-setup            Teach auto mode about your environment
+  ❯ /autocompact                Set how full the context gets before auto-summarizing
+    /background                 Send this session to the background and free the terminal
+    /branch                     Create a branch of the current conversation at this point
+❯ /
+===== Down x5 =====
+    /auto-mode-setup            Teach auto mode about your environment
+    /autocompact                Set how full the context gets before auto-summarizing
+  ❯ /background                 Send this session to the background and free the terminal
+    /branch                     Create a branch of the current conversation at this point
+    /btw                        Ask a side question without interrupting Claude
+❯ /
+===== Down x6 =====
+    /autocompact                Set how full the context gets before auto-summarizing
+    /background                 Send this session to the background and free the terminal
+  ❯ /branch                     Create a branch of the current conversation at this point
+    /btw                        Ask a side question without interrupting Claude
+    /bug                        Report a bug or share your session
+❯ /
+===== Down x7 =====
+    /background                 Send this session to the background and free the terminal
+    /branch                     Create a branch of the current conversation at this point
+  ❯ /btw                        Ask a side question without interrupting Claude
+    /bug                        Report a bug or share your session
+    /cd                         Move this session to a new working directory
+❯ /
+===== Down x8 =====
+    /background                 Send this session to the background and free the terminal
+    /branch                     Create a branch of the current conversation at this point
+    /btw                        Ask a side question without interrupting Claude
+  ❯ /bug                        Report a bug or share your session
+    /cd                         Move this session to a new working directory
+❯ /
+===== Down x9 =====
+    /btw                        Ask a side question without interrupting Claude
+    /bug                        Report a bug or share your session
+  ❯ /cd                         Move this session to a new working directory
+    /clear                      Start a new session with empty context; loops carry over, and the
+❯ /
+===== Down x10 =====
+    /bug                        Report a bug or share your session
+    /cd                         Move this session to a new working directory
+  ❯ /clear                      Start a new session with empty context; loops carry over, and the
+    /color                      Set the prompt bar color for this session
+❯ /
+===== Down x11 =====
+    /clear                      Start a new session with empty context; loops carry over, and the
+  ❯ /color                      Set the prompt bar color for this session
+    /compact                    Free up context by summarizing the conversation so far
+    /config                     Open settings
+❯ /
+===== Down x12 =====
+    /color                      Set the prompt bar color for this session
+  ❯ /compact                    Free up context by summarizing the conversation so far
+    /config                     Open settings
+    /context                    Show what fills the context
+    /copy                       Copy the last response to clipboard (/copy 2 for the one before)
+❯ /
+===== Down x13 =====
+    /color                      Set the prompt bar color for this session
+    /compact                    Free up context by summarizing the conversation so far
+  ❯ /config                     Open settings
+    /context                    Show what fills the context
+    /copy                       Copy the last response to clipboard (/copy 2 for the one before)
+❯ /
+===== Down x14 =====
+    /color                      Set the prompt bar color for this session
+    /compact                    Free up context by summarizing the conversation so far
+    /config                     Open settings
+  ❯ /context                    Show what fills the context
+    /copy                       Copy the last response to clipboard (/copy 2 for the one before)
+❯ /
+===== Down x15 =====
+    /config                     Open settings
+    /context                    Show what fills the context
+  ❯ /copy                       Copy the last response to clipboard (/copy 2 for the one before)
+    /design-login               Authorize design-system access for /design-sync with your
+❯ /
+===== Down x16 =====
+    /context                    Show what fills the context
+    /copy                       Copy the last response to clipboard (/copy 2 for the one before)
+  ❯ /design-login               Authorize design-system access for /design-sync with your
+    /diff                       Toggle the diff panel showing uncommitted changes
+❯ /
+===== Down x17 =====
+    /design-login               Authorize design-system access for /design-sync with your
+  ❯ /diff                       Toggle the diff panel showing uncommitted changes
+    /effort                     Set the model's effort level
+    /exit                       Exit the CLI
+❯ /
+===== Down x18 =====
+    /diff                       Toggle the diff panel showing uncommitted changes
+  ❯ /effort                     Set the model's effort level
+    /exit                       Exit the CLI
+    /export                     Export this session to a file or clipboard
+    /fast                       Toggle fast mode (Opus 5.5)
+❯ /
+===== Down x19 =====
+    /diff                       Toggle the diff panel showing uncommitted changes
+    /effort                     Set the model's effort level
+  ❯ /exit                       Exit the CLI
+    /export                     Export this session to a file or clipboard
+    /fast                       Toggle fast mode (Opus 5.5)
+❯ /
+===== Down x20 =====
+    /effort                     Set the model's effort level
+    /exit                       Exit the CLI
+  ❯ /export                     Export this session to a file or clipboard
+    /fast                       Toggle fast mode (Opus 5.5)
+    /feedback                   Send feedback to Anthropic or report a bug
+❯ /
+===== Down x21 =====
+    /exit                       Exit the CLI
+    /export                     Export this session to a file or clipboard
+  ❯ /fast                       Toggle fast mode (Opus 5.5)
+    /feedback                   Send feedback to Anthropic or report a bug
+    /focus                      Toggle focus view: just your prompt, summary, and response
+❯ /
+===== Down x22 =====
+    /exit                       Exit the CLI
+    /export                     Export this session to a file or clipboard
+    /fast                       Toggle fast mode (Opus 5.5)
+  ❯ /feedback                   Send feedback to Anthropic or report a bug
+    /focus                      Toggle focus view: just your prompt, summary, and response
+❯ /
+===== Down x23 =====
+    /fast                       Toggle fast mode (Opus 5.5)
+    /feedback                   Send feedback to Anthropic or report a bug
+  ❯ /focus                      Toggle focus view: just your prompt, summary, and response
+    /fork                       Copy this conversation into a new background session and keep
+❯ /
+===== Down x24 =====
+    /feedback                   Send feedback to Anthropic or report a bug
+    /focus                      Toggle focus view: just your prompt, summary, and response
+  ❯ /fork                       Copy this conversation into a new background session and keep
+    /goal                       Set a goal Claude checks before stopping
+❯ /
+===== Down x25 =====
+    /fork                       Copy this conversation into a new background session and keep
+  ❯ /goal                       Set a goal Claude checks before stopping
+    /help                       Show help and available commands
+    /hooks                      View hook configurations for tool events
+❯ /
+===== Down x26 =====
+    /goal                       Set a goal Claude checks before stopping
+  ❯ /help                       Show help and available commands
+    /hooks                      View hook configurations for tool events
+    /ide                        Manage IDE integrations and show status
+    /import                     Import config from another AI coding agent
+❯ /
+===== Down x27 =====
+    /goal                       Set a goal Claude checks before stopping
+    /help                       Show help and available commands
+  ❯ /hooks                      View hook configurations for tool events
+    /ide                        Manage IDE integrations and show status
+    /import                     Import config from another AI coding agent
+❯ /
+===== Down x28 =====
+    /help                       Show help and available commands
+    /hooks                      View hook configurations for tool events
+  ❯ /ide                        Manage IDE integrations and show status
+    /import                     Import config from another AI coding agent
+    /keybindings                Open your keyboard shortcuts file
+❯ /
+===== Down x29 =====
+    /help                       Show help and available commands
+    /hooks                      View hook configurations for tool events
+    /ide                        Manage IDE integrations and show status
+  ❯ /import                     Import config from another AI coding agent
+    /keybindings                Open your keyboard shortcuts file
+❯ /
+===== Down x30 =====
+    /ide                        Manage IDE integrations and show status
+    /import                     Import config from another AI coding agent
+  ❯ /keybindings                Open your keyboard shortcuts file
+    /list-agents                List subagents, teammates, and other Claude sessions you can
+❯ /
+===== Down x31 =====
+    /import                     Import config from another AI coding agent
+    /keybindings                Open your keyboard shortcuts file
+  ❯ /list-agents                List subagents, teammates, and other Claude sessions you can
+    /login                      Switch Anthropic accounts
+❯ /
+===== Down x32 =====
+    /list-agents                List subagents, teammates, and other Claude sessions you can
+  ❯ /login                      Switch Anthropic accounts
+    /logout                     Sign out from your Anthropic account
+    /mcp                        Manage MCP servers
+❯ /
+===== Down x33 =====
+    /login                      Switch Anthropic accounts
+  ❯ /logout                     Sign out from your Anthropic account
+    /mcp                        Manage MCP servers
+    /memory                     Edit CLAUDE.md files and memory settings
+    /mobile                     Show QR code to download the Claude mobile app
+❯ /
+===== Down x34 =====
+    /login                      Switch Anthropic accounts
+    /logout                     Sign out from your Anthropic account
+  ❯ /mcp                        Manage MCP servers
+    /memory                     Edit CLAUDE.md files and memory settings
+    /mobile                     Show QR code to download the Claude mobile app
+❯ /
+===== Down x35 =====
+    /logout                     Sign out from your Anthropic account
+    /mcp                        Manage MCP servers
+  ❯ /memory                     Edit CLAUDE.md files and memory settings
+    /mobile                     Show QR code to download the Claude mobile app
+    /model                      Switch model (currently gpt-6-luna)
+❯ /
+===== Down x36 =====
+    /mcp                        Manage MCP servers
+    /memory                     Edit CLAUDE.md files and memory settings
+  ❯ /mobile                     Show QR code to download the Claude mobile app
+    /model                      Switch model (currently gpt-6-luna)
+    /output-style               List output styles or switch to one
+❯ /
+===== Down x37 =====
+    /memory                     Edit CLAUDE.md files and memory settings
+    /mobile                     Show QR code to download the Claude mobile app
+  ❯ /model                      Switch model (currently gpt-6-luna)
+    /output-style               List output styles or switch to one
+    /permissions                Manage allow and deny tool permission rules
+❯ /
+===== Down x38 =====
+    /mobile                     Show QR code to download the Claude mobile app
+    /model                      Switch model (currently gpt-6-luna)
+  ❯ /output-style               List output styles or switch to one
+    /permissions                Manage allow and deny tool permission rules
+    /plan                       Turn on plan mode or view the plan
+❯ /
+===== Down x39 =====
+    /model                      Switch model (currently gpt-6-luna)
+    /output-style               List output styles or switch to one
+  ❯ /permissions                Manage allow and deny tool permission rules
+    /plan                       Turn on plan mode or view the plan
+    /plugin                     Manage Claude Code plugins
+❯ /
+===== Down x40 =====
+    /output-style               List output styles or switch to one
+    /permissions                Manage allow and deny tool permission rules
+  ❯ /plan                       Turn on plan mode or view the plan
+    /plugin                     Manage Claude Code plugins
+    /powerup                    Learn Claude Code features in short lessons
+❯ /
+===== Down x41 =====
+    /permissions                Manage allow and deny tool permission rules
+    /plan                       Turn on plan mode or view the plan
+  ❯ /plugin                     Manage Claude Code plugins
+    /powerup                    Learn Claude Code features in short lessons
+    /radio                      Listen to Claude FM lo-fi radio
+❯ /
+===== Down x42 =====
+    /plan                       Turn on plan mode or view the plan
+    /plugin                     Manage Claude Code plugins
+  ❯ /powerup                    Learn Claude Code features in short lessons
+    /radio                      Listen to Claude FM lo-fi radio
+    /recap                      Generate a one-line session recap now
+❯ /
+===== Down x43 =====
+    /plugin                     Manage Claude Code plugins
+    /powerup                    Learn Claude Code features in short lessons
+  ❯ /radio                      Listen to Claude FM lo-fi radio
+    /recap                      Generate a one-line session recap now
+    /release-notes              View release notes
+❯ /
+===== Down x44 =====
+    /powerup                    Learn Claude Code features in short lessons
+    /radio                      Listen to Claude FM lo-fi radio
+  ❯ /recap                      Generate a one-line session recap now
+    /release-notes              View release notes
+    /reload-plugins             Activate pending plugin changes in the current session
+❯ /
+===== Down x45 =====
+    /radio                      Listen to Claude FM lo-fi radio
+    /recap                      Generate a one-line session recap now
+  ❯ /release-notes              View release notes
+    /reload-plugins             Activate pending plugin changes in the current session
+    /reload-skills              Pick up skills added or changed on disk during this session
+❯ /
+===== Down x46 =====
+    /recap                      Generate a one-line session recap now
+    /release-notes              View release notes
+  ❯ /reload-plugins             Activate pending plugin changes in the current session
+    /reload-skills              Pick up skills added or changed on disk during this session
+    /rename                     Rename the current conversation
+❯ /
+===== Down x47 =====
+    /release-notes              View release notes
+    /reload-plugins             Activate pending plugin changes in the current session
+  ❯ /reload-skills              Pick up skills added or changed on disk during this session
+    /rename                     Rename the current conversation
+    /resume                     Resume a previous session
+❯ /
+===== Down x48 =====
+    /reload-plugins             Activate pending plugin changes in the current session
+    /reload-skills              Pick up skills added or changed on disk during this session
+  ❯ /rename                     Rename the current conversation
+    /resume                     Resume a previous session
+    /rewind                     Restore earlier code, conversation, or both
+❯ /
+===== Down x49 =====
+    /reload-skills              Pick up skills added or changed on disk during this session
+    /rename                     Rename the current conversation
+  ❯ /resume                     Resume a previous session
+    /rewind                     Restore earlier code, conversation, or both
+    /sandbox                    ◯ sandbox disabled (⏎ to configure)
+❯ /
+===== Down x50 =====
+    /rename                     Rename the current conversation
+    /resume                     Resume a previous session
+  ❯ /rewind                     Restore earlier code, conversation, or both
+    /sandbox                    ◯ sandbox disabled (⏎ to configure)
+    /scroll-speed               Adjust mouse wheel scroll speed
+❯ /
+===== Down x51 =====
+    /resume                     Resume a previous session
+    /rewind                     Restore earlier code, conversation, or both
+  ❯ /sandbox                    ◯ sandbox disabled (⏎ to configure)
+    /scroll-speed               Adjust mouse wheel scroll speed
+    /skill-doctor               Show which loaded skills are unused and costing context
+❯ /
+===== Down x52 =====
+    /rewind                     Restore earlier code, conversation, or both
+    /sandbox                    ◯ sandbox disabled (⏎ to configure)
+  ❯ /scroll-speed               Adjust mouse wheel scroll speed
+    /skill-doctor               Show which loaded skills are unused and costing context
+    /skills                     List available skills
+❯ /
+===== Down x53 =====
+    /sandbox                    ◯ sandbox disabled (⏎ to configure)
+    /scroll-speed               Adjust mouse wheel scroll speed
+  ❯ /skill-doctor               Show which loaded skills are unused and costing context
+    /skills                     List available skills
+    /status                     Show version, account, model, MCP servers, and setup warnings
+❯ /
+===== Down x54 =====
+    /scroll-speed               Adjust mouse wheel scroll speed
+    /skill-doctor               Show which loaded skills are unused and costing context
+  ❯ /skills                     List available skills
+    /status                     Show version, account, model, MCP servers, and setup warnings
+    /stickers                   Check Claude Code sticker availability
+❯ /
+===== Down x55 =====
+    /scroll-speed               Adjust mouse wheel scroll speed
+    /skill-doctor               Show which loaded skills are unused and costing context
+    /skills                     List available skills
+  ❯ /status                     Show version, account, model, MCP servers, and setup warnings
+    /stickers                   Check Claude Code sticker availability
+❯ /
+===== Down x56 =====
+    /skills                     List available skills
+    /status                     Show version, account, model, MCP servers, and setup warnings
+  ❯ /stickers                   Check Claude Code sticker availability
+    /subtask                    Send a subagent off with your full context; its result comes back
+❯ /
+===== Down x57 =====
+    /status                     Show version, account, model, MCP servers, and setup warnings
+    /stickers                   Check Claude Code sticker availability
+  ❯ /subtask                    Send a subagent off with your full context; its result comes back
+    /tasks                      View and manage this session's background work
+❯ /
+===== Down x58 =====
+    /subtask                    Send a subagent off with your full context; its result comes back
+  ❯ /tasks                      View and manage this session's background work
+    /terminal-setup             Set up Shift+Enter for newlines
+    /theme                      Change the theme
+❯ /
+===== Down x59 =====
+    /tasks                      View and manage this session's background work
+  ❯ /terminal-setup             Set up Shift+Enter for newlines
+    /theme                      Change the theme
+    /tui                        Set the terminal UI renderer (classic | fullscreen)
+    /usage                      Show session cost, plan usage, and activity stats
+❯ /
+===== Down x60 =====
+    /tasks                      View and manage this session's background work
+    /terminal-setup             Set up Shift+Enter for newlines
+  ❯ /theme                      Change the theme
+    /tui                        Set the terminal UI renderer (classic | fullscreen)
+    /usage                      Show session cost, plan usage, and activity stats
+❯ /
+===== Down x61 =====
+    /terminal-setup             Set up Shift+Enter for newlines
+    /theme                      Change the theme
+  ❯ /tui                        Set the terminal UI renderer (classic | fullscreen)
+    /usage                      Show session cost, plan usage, and activity stats
+    /workflows                  Browse running and completed workflows
+❯ /
+===== Down x62 =====
+    /terminal-setup             Set up Shift+Enter for newlines
+    /theme                      Change the theme
+    /tui                        Set the terminal UI renderer (classic | fullscreen)
+  ❯ /usage                      Show session cost, plan usage, and activity stats
+    /workflows                  Browse running and completed workflows
+❯ /
+===== Down x63 =====
+    /tui                        Set the terminal UI renderer (classic | fullscreen)
+    /usage                      Show session cost, plan usage, and activity stats
+  ❯ /workflows                  Browse running and completed workflows
+    /instabox                   Use when the user wants a cloud Linux box (instabox sandbox) from
+❯ /
+===== Down x64 =====
+    /tui                        Set the terminal UI renderer (classic | fullscreen)
+    /usage                      Show session cost, plan usage, and activity stats
+    /workflows                  Browse running and completed workflows
+  ❯ /instabox                   Use when the user wants a cloud Linux box (instabox sandbox) from
+❯ /
+===== Down x65 =====
+    /instabox                   Use when the user wants a cloud Linux box (instabox sandbox) from
+  ❯ /instabox-snapshots         Use when the user wants to save an instabox box's state and load
+    /artifact-diagramming       Diagramming guidance for Artifacts
+❯ /
+===== Down x66 =====
+    /instabox-snapshots         Use when the user wants to save an instabox box's state and load
+  ❯ /artifact-diagramming       Diagramming guidance for Artifacts
+    /batch                      Plan a large change; background agents each open a PR
+    /claude-api                 Build and debug apps that use the Claude API
+❯ /
+===== Down x67 =====
+    /artifact-diagramming       Diagramming guidance for Artifacts
+  ❯ /batch                      Plan a large change; background agents each open a PR
+    /claude-api                 Build and debug apps that use the Claude API
+    /claude-approvals           Edit, explain, or tune a Claude Approvals policy file or
+❯ /
+===== Down x68 =====
+    /artifact-diagramming       Diagramming guidance for Artifacts
+    /batch                      Plan a large change; background agents each open a PR
+  ❯ /claude-api                 Build and debug apps that use the Claude API
+    /claude-approvals           Edit, explain, or tune a Claude Approvals policy file or
+❯ /
+===== Down x69 =====
+    /batch                      Plan a large change; background agents each open a PR
+    /claude-api                 Build and debug apps that use the Claude API
+  ❯ /claude-approvals           Edit, explain, or tune a Claude Approvals policy file or
+    /code-review                Review the current diff or a PR for bugs
+❯ /
+===== Down x70 =====
+    /claude-approvals           Edit, explain, or tune a Claude Approvals policy file or
+  ❯ /code-review                Review the current diff or a PR for bugs
+    /dataviz                    Chart and dashboard design guidance
+    /debug                      Turn on debug logging and investigate problems
+❯ /

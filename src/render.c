@@ -699,6 +699,22 @@ static void draw_input(App *ap, int y0, int rows) {
             put_text(gx, y0 + ir.cur_row, gtxt, FG_GRAY, AT_DIM, W - gx);
             (void)full;
         }
+        /* after Tab accepts a command, show its argument hint in the input
+         * (`/rename  [<name>]`), like the reference */
+        if ((!ghost || !*ghost) && e->cur == e->buf.len && tl) {
+            const char *rest = e->buf.s + 1 + tl;
+            if (!strncmp(rest, "  ", 2) && rest[2] == 0) {
+                char slash[96];
+                snprintf(slash, sizeof slash, "/%s", token);
+                const char *args = ux_command_arg_hint(slash);
+                if (args && *args) {
+                    char hint[128];
+                    snprintf(hint, sizeof hint, "[%s]", args);
+                    put_text(ir.cur_col, y0 + ir.cur_row, hint, FG_GRAY, AT_DIM,
+                             W - ir.cur_col);
+                }
+            }
+        }
     }
     if (below > 0) {
         snprintf(badge, sizeof badge, "↓ %d more", below);
