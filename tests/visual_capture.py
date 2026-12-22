@@ -404,8 +404,8 @@ def render_main():
         send(app, "\x1b", 0.3)                          # Escape leaves the mode
         send(app, "\x15", 0.3)
 
-        # 13 model selector
-        send(app, "/model\r", 0.6)
+        # 13 model selector (Alt+P opens the actual picker)
+        send(app, "\x1bp", 0.6)
         goldens["13-model-selector"] = frame(app)
         send(app, "\x1b", 0.4)
 
@@ -527,6 +527,14 @@ def render_main():
         assert "Interrupted — completed work is kept." in settled, "interrupt text"
         assert "esc to interrupt" not in settled, "spinner stopped after interrupt"
         invs["23-interrupted-response"] = settled
+
+        # 37 model picker: Ctrl+S applies the pick to this session only and
+        # leaves the process default (used by new sessions) alone.
+        send(app, "\x1bp", 0.6)                          # Alt+P
+        send(app, "\x13", 0.5)                          # Ctrl+S session only
+        assert wait_for(app, "session only", 3.0), "session-only model note"
+        settle(app)
+        goldens["37-model-session-only"] = frame(app)
 
     finally:
         cleanup(app)
