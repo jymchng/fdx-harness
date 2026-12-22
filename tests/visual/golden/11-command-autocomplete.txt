@@ -1,23 +1,23 @@
   Created notes.txt.
 
   Type /diff to review the change, or ask me to edit it further.
-  ❯ /help                            command · Show help and available commands
+> plan write a demo file
+
+● I'll research the project first, then present a plan.
+⏺ Listed .  ✓
+  ⎿ Inspecting project structure
+  Here is the plan I would like to run:
+
+  Plan for: plan write a demo file
+
+  1. Inspect the project structure and the relevant files.
+  2. Create plan-demo.txt with a short summary.
+  3. Report what changed.
+  ❯ /agents (list-agents, peers)     command · Open the Agents Hub
     /clear (reset)                   command · Clear conversation and start fr…
     /compact [focus]                 command · Compact the model history and k…
-    /context                         command · Show context usage breakdown
-    /model [name]                    command · Show or switch the AI model
     /config [key=val] (settings)     command · Show or change settings
-    /status                          command · Show session and runtime status
-    /theme [name]                    command · Change the color theme
-    /permissions (allowed-tools)     command · Show permission rules and mode
-    /agents (list-agents, peers)     command · Open the Agents Hub
-    /tasks                           command · Show the agent task board
-    /files                           command · List project files
-    /diff                            command · Review working-tree changes
-    /undo                            command · Undo the last file change
-    /memory                          command · Show memory files and session n…
-    /rename <name>                   command · Rename this session
-    ↓ 8 more
+    /context                         command · Show context usage breakdown
 ────────────────────────────────────────────────────────────────────────────────
 > /
 ────────────────────────────────────────────────────────────────────────────────

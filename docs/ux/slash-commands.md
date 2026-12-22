@@ -20,10 +20,12 @@ live this session) `[DOCS]`; `claude --help` + binary strings
 - Up to six skills can chain in one message; `/status`, `/tasks`,
   `/usage`-class commands run immediately without interrupting a running
   turn `[DOCS]`.
-- Unknown command: menu/trust-guard in the reference; fdx keeps the menu
-  open with `No commands match "/<typed>"` (Enter then sends the text as
-  typed) and dispatch answers `Unknown command '<cmd>' — try /help.` (no
-  silent success) `[FDX]`.
+- Unknown command: the reference keeps `No commands match "/<typed>"` in
+  the menu and, on Enter, silently clears the input `[OBSERVED]`
+  (`research/fdx/parity-slash/claude/19-zzz-enter.txt`). fdx deliberately
+  deviates: it keeps the menu open and dispatch answers
+  `Unknown command '<cmd>' — try /help.` (`fdx/19-zzz-enter.txt`), because a
+  typo should not disappear without feedback `[FDX]`.
 - Menu filtering ranks one pass over every row: command-name prefix first,
   then a name or alias substring, then the rest of the row, then the
   description. Description matches are kept even when a name match exists
@@ -31,10 +33,10 @@ live this session) `[DOCS]`; `claude --help` + binary strings
 - Enter on a token that already is an exact command name or alias runs the
   command immediately instead of accepting the selected menu row; otherwise
   Enter accepts the row `[OBSERVED]`+`[FDX]`.
-- The reference menu is a fixed 5-row window in a flat alphabetical order;
-  fdx shows up to 17 rows in registry order (related commands grouped) and
-  keeps the same match-quality ordering inside a filtered list
-  `[OBSERVED]`+`[FDX]` (deviation: menu size/base order).
+- The menu is the reference's fixed 5-row scrolling window with the
+  selection kept visible (no `↑/↓` badge, as in the reference), and the base
+  order is alphabetical; scored filtering reorders matches within it
+  `[OBSERVED]`+`[FDX]`.
 
 ## fdx command registry (verbatim, `UX_COMMANDS`) `[FDX]`
 
