@@ -506,6 +506,12 @@ def render_main():
         settle(app)
         goldens["36-hub-reply"] = frame(app)
         send(app, "\x1b", 0.5)                          # cancel the composer
+        send(app, "m", 0.5)                             # hub model picker
+        goldens["38-hub-model-picker"] = frame(app)
+        send(app, "\x1b", 0.4)                          # close the picker
+        send(app, "?", 0.5)                             # hub help
+        assert wait_for(app, "model for new sessions", 3.0), "hub help lists model key"
+        send(app, "\x1b", 0.4)
         send(app, "\t", 0.8)                            # Tab details
         send(app, "j", 0.4)                             # select the first agent
         settle(app)

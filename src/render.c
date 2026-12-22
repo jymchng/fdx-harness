@@ -741,8 +741,8 @@ int ui_input_rows(App *ap) {
 /* ---- help overlay ("?" / Ctrl+G?) ---- */
 static void draw_help(App *ap, int y0, int rows) {
     int W = term_w();
-    (void)ap;
-    static const struct { const char *k, *d; } ITEMS[] = {
+    typedef struct { const char *k, *d; } HelpItem;
+    static const HelpItem ITEMS[] = {
         { "Enter",           "send message" },
         { "Ctrl+C",          "interrupt · clear input · exit" },
         { "Esc",             "interrupt the agent (work is kept)" },
@@ -768,16 +768,33 @@ static void draw_help(App *ap, int y0, int rows) {
         { "#",               "note (saved to session memory)" },
         { "?",               "this help" },
     };
-    int n = (int)(sizeof ITEMS / sizeof ITEMS[0]);
+    static const HelpItem HUB_ITEMS[] = {
+        { "Up/Down",         "move the session selection" },
+        { "Enter/Right",     "open the selected session" },
+        { "Space",           "reply in place (composer)" },
+        { "Tab",             "details pane (J/K select · x stop)" },
+        { "M",               "model for new sessions from this window" },
+        { "Ctrl+S",          "compact / section view" },
+        { "Ctrl+R",          "rename the selected session" },
+        { "N",               "new session" },
+        { "D",               "detach (the session keeps running)" },
+        { "Q",               "quit the TUI" },
+        { "Ctrl+G",          "back to the conversation" },
+        { "?",               "this help" },
+    };
+    int hub = ap->state == ST_AGENTS_HUB || ap->help_return == ST_AGENTS_HUB;
+    const HelpItem *items = hub ? HUB_ITEMS : ITEMS;
+    int n = hub ? (int)(sizeof HUB_ITEMS / sizeof HUB_ITEMS[0])
+                : (int)(sizeof ITEMS / sizeof ITEMS[0]);
     int y = y0 + 1;
     for (int i = 0; i < n && y < y0 + rows - 1; i++) {
-        if (ITEMS[i].d == NULL) {   /* section divider */
-            put_text(2, y, ITEMS[i].k, ux_color(UXC_ACCENT), AT_BOLD, W - 4);
+        if (items[i].d == NULL) {   /* section divider */
+            put_text(2, y, items[i].k, ux_color(UXC_ACCENT), AT_BOLD, W - 4);
             y++;
             continue;
         }
-        put_text(2, y, ITEMS[i].k, ux_color(UXC_ACCENT), AT_BOLD, 14);
-        put_text(16, y, ITEMS[i].d, FG_GRAY, 0, W - 18);
+        put_text(2, y, items[i].k, ux_color(UXC_ACCENT), AT_BOLD, 14);
+        put_text(16, y, items[i].d, FG_GRAY, 0, W - 18);
         y++;
     }
     put_text(0, y0 + rows - 1, "? close", FG_GRAY, AT_DIM, W);
@@ -832,9 +849,9 @@ static void draw_footer(App *ap, int y0) {
             else if (app_session_count(ap) == 0)
                 hints = "N to create · ? for shortcuts";
             else if (ap->hub_details)
-                hints = "↑↓ session · A spawn subagent · tab close details · enter resume · space reply · ctrl+s view";
+                hints = "↑↓ session · A spawn · J/K agent · x stop · m model · tab close · enter resume";
             else
-                hints = "enter to resume · space to reply · tab details · ctrl+s view · ? for shortcuts · ctrl+r rename";
+                hints = "enter to resume · space to reply · tab details · m model · ctrl+s view · ctrl+r rename";
         } else if (ap->state == ST_RESUME)
             hints = "type to filter · ↑↓ select · enter resume · ctrl+r rename · ctrl+d archive · tab agents hub · esc cancel";
         else if (ap->state == ST_REWIND)
@@ -1460,6 +1477,7 @@ static void draw_hub(App *ap, int y0, int height) {
         if (rows > 4)
             put_text(2, y0 + rows - 1, "Sessions keep running after you detach; reattach any time.",
                      FG_GRAY, AT_DIM, W - 2);
+        if (ap->popup.kind != POPUP_NONE) draw_popup(ap, y0 + rows - 1);
         return;
     }
 
@@ -1536,6 +1554,7 @@ static void draw_hub(App *ap, int y0, int height) {
     }
 
     if (det > 0) draw_hub_details(ap, y0 + listrows, det, W);
+    if (ap->popup.kind != POPUP_NONE) draw_popup(ap, y0 + height - 1);
 }
 
 /* ---- approval card (structure measured from Claude Code v2.1.336) ---- */
