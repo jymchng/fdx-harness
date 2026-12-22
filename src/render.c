@@ -567,9 +567,16 @@ static void draw_input(App *ap, int y0, int rows) {
     int below = n - (start + rows);
     if (below < 0) below = 0;
 
-    char badge[32];
-    if (above > 0) {
-        snprintf(badge, sizeof badge, "↑ %d more", above);
+    char badge[64];
+    const char *mode = ed_mode_label(e);
+    if (mode || above > 0) {
+        /* mode label first, then the scroll badge (both live on the rule) */
+        if (mode && above > 0)
+            snprintf(badge, sizeof badge, "%s · ↑ %d more", mode, above);
+        else if (mode)
+            snprintf(badge, sizeof badge, "%s", mode);
+        else
+            snprintf(badge, sizeof badge, "↑ %d more", above);
         draw_rule_more(y0 - 1, badge);
     } else {
         draw_rule(y0 - 1);

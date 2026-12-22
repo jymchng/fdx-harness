@@ -76,7 +76,8 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_recovery tests/test_security tests/test_stress \
 	tests/test_taskboard tests/test_workspace tests/test_toolreg \
 	tests/test_approvals tests/test_orchestrator tests/test_subagents \
-	tests/test_engine_ipc tests/test_recovery2 tests/test_ux tests/test_skills \
+	tests/test_engine_ipc tests/test_recovery2 tests/test_ux tests/test_input \
+	tests/test_skills \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
 	tests/test_tools_exec tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop \
 	tests/test_resume tests/test_auth
@@ -100,6 +101,8 @@ tests/test_conversation: tests/test_conversation.c src/conversation.c src/text.c
 	$(CC) $(CFLAGS) -o $@ tests/test_conversation.c src/conversation.c src/text.c src/util.c src/ux.c $(LDLIBS)
 tests/test_ux: tests/test_ux.c src/ux.c src/input.c src/conversation.c src/text.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_ux.c src/ux.c src/input.c src/conversation.c src/text.c src/util.c $(LDLIBS)
+tests/test_input: tests/test_input.c src/input.c src/text.c src/util.c
+	$(CC) $(CFLAGS) -o $@ tests/test_input.c src/input.c src/text.c src/util.c $(LDLIBS)
 tests/test_skills: tests/test_skills.c src/skills.c src/ux.c src/text.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c src/ux.c src/text.c src/util.c $(LDLIBS)
 tests/test_mcp: tests/test_mcp.c src/agent/mcp.c src/util.c src/ipc/json.c src/log.c
@@ -195,6 +198,7 @@ tests/test_recovery2: tests/test_recovery2.c $(RUNTIME) $(IPC_NOJSON) src/sessio
 # ---- headless PTY smoke test ----
 smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/pty_smoke.py
+	python3 tests/pty_shell_mode.py
 	python3 tests/pty_file_picker.py
 
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation

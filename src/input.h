@@ -29,6 +29,22 @@ void ed_home(Editor *e);
 void ed_end(Editor *e);
 void ed_clear(Editor *e);
 void ed_set_text(Editor *e, const char *s);
+
+/* --- input modes (leading prefix) ---
+ * A leading `!` puts the prompt into shell mode. The mode is derived from the
+ * buffer, so deleting the prefix (Backspace, Ctrl+U, ...) always leaves it. */
+int ed_shell_mode(const Editor *e);   /* buffer starts with `!` */
+void ed_shell_leave(Editor *e);        /* drop the leading `!`, keep the rest */
+const char *ed_mode_label(const Editor *e);  /* rule label ("! shell") or NULL */
+
+/* routing of a submitted line, shared by app.c and the unit tests */
+typedef enum {
+    ED_SEND_AGENT = 0,   /* plain message to the agent */
+    ED_SEND_COMMAND,     /* /command */
+    ED_SEND_SHELL,       /* !command */
+    ED_SEND_NOTE         /* #note */
+} EdSendKind;
+EdSendKind ed_send_kind(const char *text);
 /* returns malloc'd text and resets editor (pushes to history), or NULL if empty */
 char *ed_submit(Editor *e);
 void ed_history_prev(Editor *e);
