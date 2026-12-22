@@ -61,12 +61,20 @@ void ux_command_clear_dynamic(void);
 
 typedef enum {
     UX_PERM_YES = 0,
-    UX_PERM_YES_ALWAYS,
+    UX_PERM_YES_SESSION,   /* remember this exact call for the session */
+    UX_PERM_YES_PROJECT,   /* allow access to the project dir from this project */
+    UX_PERM_YES_AUTO,      /* approve and switch the session to auto mode */
     UX_PERM_NO,
     UX_PERM_OPTION_COUNT
 } UxPermOption;
 
-const char *ux_perm_label(UxPermOption o);      /* "Yes" / "Yes, and don't ask again (session)" / "No" */
+const char *ux_perm_label(UxPermOption o);
+/* Fill out[] with the options shown for one approval and return the count:
+ * exec dialogs add the project-allow and switch-to-auto choices, file edits
+ * keep the three-option set. exec covers "run"/"test.run" approvals. */
+int ux_perm_options(int exec, UxPermOption *out);
+/* True when this approval is an exec-class one (command/Bash). */
+int ux_perm_is_exec(const char *tool, const char *title);
 
 /* ---------- permission modes (Shift+Tab cycle) ---------- */
 

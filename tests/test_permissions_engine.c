@@ -25,6 +25,10 @@ int main(void) {
     config_perm_add(&cfg.perm_deny,  "Bash(touch *)", PERM_SRC_RUNTIME);
     config_perm_add(&cfg.perm_allow, "Bash(echo *)",  PERM_SRC_RUNTIME);
     config_perm_add(&cfg.perm_ask,   "Bash(whoami)",  PERM_SRC_RUNTIME);
+    /* project/dir scope: what "always allow access to <dir>" writes */
+    char dirrule[400];
+    snprintf(dirrule, sizeof dirrule, "Bash(*%s*)", proj);
+    config_perm_add(&cfg.perm_allow, dirrule, PERM_SRC_RUNTIME);
 
     AgentMgr mgr;
     mgr_init(&mgr, proj, &cfg);
@@ -69,6 +73,19 @@ int main(void) {
     CHECK(rc == 0);
     CHECK(access(allowed, F_OK) == 0);
     free(out);
+
+    /* project/dir allow: a command mentioning the project dir runs without
+     * a prompt, while an unrelated path is still not covered by that rule */
+    char scoped[400], scopeddir[300];
+    snprintf(scoped, sizeof scoped, "mkdir -p %s/scoped-dir", proj);
+    snprintf(scopeddir, sizeof scopeddir, "%s/scoped-dir", proj);
+    unlink(scopeddir);
+    out = NULL;
+    rc = engine_tool_execute(&e, "lead", "run", scoped, NULL, NULL, &out, err, sizeof err);
+    CHECK(rc == 0);
+    CHECK(access(scopeddir, F_OK) == 0);
+    free(out);
+    CHECK(perm_evaluate(&cfg, "run", "mkdir -p /elsewhere/dir") != PERM_ALLOW);
 
     engine_free(&e);
     mgr_free(&mgr);
