@@ -24,6 +24,7 @@
 #include <limits.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <regex.h>
 
 #define MAX_READ_SIZE   (256 * 1024)
 #define MAX_LIST        1000
@@ -256,6 +257,261 @@ ToolResult tool_search_content(const char *root, const char *term, int *nmatch) 
     if (nmatch) *nmatch = matches;
     if (matches == 0) { sb_free(&out); return tr_ok(xstrdup("no matches")); }
     return tr_ok(out.s);
+}
+
+/* ---- Claude Code parity tools: Glob, Grep, strict Edit ---- */
+
+/* One path component of a character class. `cls` points just after '['.
+ * Sets *end past the closing ']' and returns whether `ch` is in the class. */
+static int glob_class(const char *cls, char ch, const char **end) {
+    int neg = 0, matched = 0, first = 1;
+    if (*cls == '!' || *cls == '^') { neg = 1; cls++; }
+    while (*cls && (*cls != ']' || first)) {
+        first = 0;
+        char lo = *cls;
+        if (lo == '\\' && cls[1]) { cls++; lo = *cls; }
+        if (cls[1] == '-' && cls[2] && cls[2] != ']') {
+            char hi = cls[2];
+            if (hi == '\\' && cls[3]) { hi = cls[3]; cls++; }
+            if ((unsigned char)ch >= (unsigned char)lo &&
+                (unsigned char)ch <= (unsigned char)hi) matched = 1;
+            cls += 3;
+        } else {
+            if (ch == lo) matched = 1;
+            cls++;
+        }
+    }
+    if (*cls == ']') cls++;
+    *end = cls;
+    return neg ? !matched : matched;
+}
+
+/* Shell-style glob: '*' and '?' stay inside one path component, "**" crosses
+ * directories, '[...]' is a character class and '\' escapes. */
+static int glob_match(const char *pat, const char *s) {
+    while (*pat) {
+        if (*pat == '*') {
+            int dstar = pat[1] == '*';
+            const char *p = pat + 1;
+            while (*p == '*') p++;
+            if (dstar && *p == '/') {
+                if (glob_match(p + 1, s)) return 1;   /* double-star slash matches zero dirs */
+            }
+            for (const char *t = s; ; t++) {
+                if (glob_match(p, t)) return 1;
+                if (!*t) return 0;
+                if (!dstar && *t == '/') return 0;
+            }
+        } else if (*pat == '?') {
+            if (!*s || *s == '/') return 0;
+            pat++; s++;
+        } else if (*pat == '[') {
+            if (!*s || *s == '/') return 0;
+            const char *end;
+            int m = glob_class(pat + 1, *s, &end);
+            if (!m) return 0;
+            pat = end; s++;
+        } else if (*pat == '\\' && pat[1]) {
+            pat++;
+            if (*s != *pat) return 0;
+            pat++; s++;
+        } else {
+            if (*s != *pat) return 0;
+            pat++; s++;
+        }
+    }
+    return *s == 0;
+}
+
+/* Match a file path against a pattern: patterns with a slash match the whole
+ * relative path, bare patterns match the file name at any depth (ripgrep). */
+static int glob_match_rel(const char *pattern, const char *rel) {
+    while (pattern[0] == '.' && pattern[1] == '/') pattern += 2;
+    if (strchr(pattern, '/')) return glob_match(pattern, rel);
+    const char *base = strrchr(rel, '/');
+    return glob_match(pattern, base ? base + 1 : rel);
+}
+
+typedef struct { char *path; long long mtime; } GlobHit;
+static int glob_hit_cmp(const void *a, const void *b) {
+    const GlobHit *x = a, *y = b;
+    if (x->mtime != y->mtime) return x->mtime < y->mtime ? 1 : -1;
+    return strcmp(x->path, y->path);
+}
+
+ToolResult tool_glob(const char *root, const char *pattern, const char *base) {
+    if (!pattern || !*pattern) return tr_err("empty glob pattern");
+    char *abs = NULL;
+    const char *b = (base && *base && strcmp(base, ".")) ? base : NULL;
+    if (b) {
+        if (tools_validate_path(root, b, &abs) != 0) return tr_err("invalid path '%s'", b);
+    } else {
+        abs = xstrdup(root);
+    }
+    if (!fs_is_dir(abs)) { free(abs); return tr_err("not a directory: %s", b ? b : "."); }
+
+    size_t nf = 0;
+    char **files = fs_walk_files(abs, &nf, 20000);
+    GlobHit *hits = NULL; size_t nh = 0, cap = 0;
+    for (size_t i = 0; i < nf; i++) {
+        if (!glob_match_rel(pattern, files[i])) continue;
+        char *full = NULL;                    /* rejects symlinks out of the root */
+        if (tools_validate_path(abs, files[i], &full) != 0) continue;
+        struct stat st;
+        int regular = stat(full, &st) == 0 && S_ISREG(st.st_mode);
+        free(full);
+        if (!regular) continue;
+        if (nh == cap) { cap = cap ? cap * 2 : 16; hits = xrealloc(hits, cap * sizeof *hits); }
+        hits[nh].path = b ? path_join(b, files[i]) : xstrdup(files[i]);
+        hits[nh].mtime = (long long)st.st_mtime;
+        nh++;
+    }
+    fs_free_list(files, nf);
+    free(abs);
+    if (!nh) { free(hits); return tr_ok(xstrdup("no files found")); }
+
+    qsort(hits, nh, sizeof *hits, glob_hit_cmp);
+    Sb out; sb_init(&out);
+    size_t shown = nh < MAX_LIST ? nh : MAX_LIST;
+    for (size_t i = 0; i < nh; i++) {
+        if (i < shown) { sb_add(&out, hits[i].path); sb_addch(&out, '\n'); }
+        free(hits[i].path);
+    }
+    free(hits);
+    if (nh > shown) sb_addf(&out, "(%zu more matches)\n", nh - shown);
+    return tr_ok(out.s);
+}
+
+ToolResult tool_grep(const char *root, const char *pattern, const GrepOpts *opts,
+                     int *nmatch) {
+    GrepOpts o;
+    memset(&o, 0, sizeof o);
+    o.line_numbers = -1;                 /* default: on for content mode */
+    if (opts) o = *opts;
+    if (o.head_limit <= 0) o.head_limit = 250;
+    int numbers = o.line_numbers < 0 ? o.mode == 0 : o.line_numbers;
+    if (!pattern || !*pattern) return tr_err("empty search pattern");
+
+    regex_t re;
+    int flags = REG_EXTENDED | REG_NOSUB;
+    if (o.case_insensitive) flags |= REG_ICASE;
+    int rc = regcomp(&re, pattern, flags);
+    if (rc != 0) {
+        char e[256];
+        regerror(rc, &re, e, sizeof e);
+        regfree(&re);
+        return tr_err("invalid regular expression: %s", e);
+    }
+
+    char *abs = NULL;
+    const char *b = (o.path && *o.path && strcmp(o.path, ".")) ? o.path : NULL;
+    if (b) {
+        if (tools_validate_path(root, b, &abs) != 0) { regfree(&re); return tr_err("invalid path '%s'", b); }
+    } else {
+        abs = xstrdup(root);
+    }
+    if (!fs_is_dir(abs)) { free(abs); regfree(&re); return tr_err("not a directory: %s", b ? b : "."); }
+
+    size_t nf = 0;
+    char **files = fs_walk_files(abs, &nf, 20000);
+    Sb out; sb_init(&out);
+    int matches = 0, shown = 0;
+    for (size_t i = 0; i < nf && shown < o.head_limit; i++) {
+        if (o.glob && !glob_match_rel(o.glob, files[i])) continue;
+        char *full = NULL;                    /* rejects symlinks out of the root */
+        if (tools_validate_path(abs, files[i], &full) != 0) continue;
+        struct stat st;
+        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > MAX_READ_SIZE) {
+            free(full); continue;
+        }
+        char *data = NULL; size_t len = 0;
+        if (fs_read_file(full, &data, &len) != 0) { free(full); continue; }
+        free(full);
+        if (!len || memchr(data, 0, len)) { free(data); continue; }   /* binary */
+
+        char *disp = b ? path_join(b, files[i]) : xstrdup(files[i]);
+        int lno = 0, file_hits = 0;
+        char *p = data;
+        while (p && *p) {
+            lno++;
+            char *nl = strchr(p, '\n');
+            size_t ll = nl ? (size_t)(nl - p) : strlen(p);
+            char *line = xstrndup(p, ll);
+            if (regexec(&re, line, 0, NULL, 0) == 0) {
+                matches++; file_hits++;
+                if (o.mode == 0 && shown < o.head_limit) {
+                    if (numbers) sb_addf(&out, "%s:%d:%s\n", disp, lno, line);
+                    else sb_addf(&out, "%s:%s\n", disp, line);
+                    shown++;
+                }
+            }
+            free(line);
+            if (!nl) break;
+            p = nl + 1;
+        }
+        if (o.mode == 1 && file_hits && shown < o.head_limit) {
+            sb_addf(&out, "%s\n", disp); shown++;
+        } else if (o.mode == 2 && file_hits && shown < o.head_limit) {
+            sb_addf(&out, "%s:%d\n", disp, file_hits); shown++;
+        }
+        free(disp);
+        free(data);
+    }
+    fs_free_list(files, nf);
+    free(abs);
+    regfree(&re);
+    if (nmatch) *nmatch = matches;
+    if (!matches) { sb_free(&out); return tr_ok(xstrdup("no matches")); }
+    return tr_ok(out.s);
+}
+
+/* Shared body for the strict Edit variants. Returns the number of matches
+ * through *count when non-NULL. */
+static ToolResult edit_strict(const char *root, const char *rel, const char *old,
+                              const char *new, int replace_all) {
+    if (!old || !*old) return tr_err("old_string must not be empty");
+    char *abs;
+    if (tools_validate_path(root, rel, &abs) != 0) return tr_err("invalid path '%s'", rel);
+    char *data = NULL; size_t len = 0;
+    if (fs_read_file(abs, &data, &len) != 0) { free(abs); return tr_err("cannot read file: %s", rel); }
+    free(abs);
+
+    size_t n = 0;
+    for (const char *p = data; (p = strstr(p, old)) != NULL; p += strlen(old)) n++;
+    if (n == 0) { free(data); return tr_err("search text not found in %s", rel); }
+    if (n > 1 && !replace_all) {
+        free(data);
+        return tr_err("found %zu matches for old_string in %s; include more "
+                      "context to make it unique or set replace_all", n, rel);
+    }
+
+    Sb out; sb_init(&out);
+    const char *p = data;
+    for (;;) {
+        const char *hit = strstr(p, old);
+        if (!hit) { sb_add(&out, p); break; }
+        sb_addn(&out, p, (size_t)(hit - p));
+        sb_add(&out, new);
+        p = hit + strlen(old);
+        if (!replace_all) { sb_add(&out, p); break; }
+    }
+    free(data);
+    char *abs2;
+    if (tools_validate_path(root, rel, &abs2) != 0) { sb_free(&out); return tr_err("invalid path '%s'", rel); }
+    int rc = fs_write_file(abs2, out.s, out.len);
+    free(abs2);
+    sb_free(&out);
+    return rc == 0 ? tr_ok(NULL) : tr_err("cannot write file: %s", rel);
+}
+
+ToolResult tool_edit_file_once(const char *root, const char *rel,
+                               const char *old, const char *new) {
+    return edit_strict(root, rel, old, new, 0);
+}
+
+ToolResult tool_edit_file_all(const char *root, const char *rel,
+                              const char *old, const char *new) {
+    return edit_strict(root, rel, old, new, 1);
 }
 
 /* captured command output: the first MAX_CMD_OUTPUT bytes are kept, the rest

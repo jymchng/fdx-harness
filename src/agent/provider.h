@@ -34,6 +34,11 @@ typedef struct AgentOps {
        the tool failed or was denied. Returns 0, or -2 when cancelled. */
     int (*tool)(void *ud, const char *name, const char *p, const char *q,
                 const char *r, char **out, size_t *outlen, int *fail);
+    /* Optional structured variant for tools with more than three arguments:
+       args_json is the model's JSON argument object. Providers fall back to
+       tool() when this is NULL. */
+    int (*tool_json)(void *ud, const char *name, const char *args_json,
+                     char **out, size_t *outlen, int *fail);
 
     volatile int *cancel;
     const char *root; /* project root */

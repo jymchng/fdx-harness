@@ -27,6 +27,33 @@ ToolResult tool_create_file(const char *root, const char *rel, const char *data)
 ToolResult tool_edit_file(const char *root, const char *rel, const char *old, const char *new);
 ToolResult tool_delete_file(const char *root, const char *rel);
 ToolResult tool_search_content(const char *root, const char *term, int *nmatch);
+
+/* ---- Claude Code parity tools ---- */
+/* Find files under `base` (project-relative, NULL = root) whose relative path
+ * matches `pattern`. Supports *, ?, [...] and ** (crossing directories); a
+ * pattern without '/' is matched against the file name at any depth. Results
+ * are sorted by modification time (newest first) and capped. */
+ToolResult tool_glob(const char *root, const char *pattern, const char *base);
+
+typedef struct {
+    const char *path;        /* directory to search (NULL = project root) */
+    const char *glob;        /* optional file-name/path filter */
+    int case_insensitive;    /* -i */
+    int mode;                /* 0 content, 1 files_with_matches, 2 count */
+    int line_numbers;        /* -1 = default (on for content mode) */
+    int head_limit;          /* <=0 = default cap */
+} GrepOpts;
+/* Regex content search (POSIX extended regular expressions) with the option
+ * set Claude Code's Grep exposes that fdx implements. */
+ToolResult tool_grep(const char *root, const char *pattern, const GrepOpts *opts,
+                     int *nmatch);
+
+/* Edit variants with Claude Code's match semantics: `once` refuses an
+ * ambiguous old_string (more than one match), `all` replaces every match. */
+ToolResult tool_edit_file_once(const char *root, const char *rel,
+                               const char *old, const char *new);
+ToolResult tool_edit_file_all(const char *root, const char *rel,
+                              const char *old, const char *new);
 /* runs a command in cwd via /bin/sh; output = merged stdout+stderr, capped at
  * 256 KB plus a truncation line. Returns once the shell exits: background
  * children that keep stdout open are left running, their later output is

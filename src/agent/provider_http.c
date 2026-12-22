@@ -425,7 +425,8 @@ static char *tool_path(const char *root, const char *p) {
 }
 
 /* Keep lines [offset, offset + limit) of a file, with a note when lines are
- * left out. Takes ownership of `data`. */
+ * left out. Each line is prefixed with its number (cat -n style), like Claude
+ * Code's Read. Takes ownership of `data`. */
 static char *slice_lines(char *data, long offset, long limit) {
     if (offset < 1) offset = 1;
     if (limit < 1) limit = HTTP_READ_LINES;
@@ -436,18 +437,21 @@ static char *slice_lines(char *data, long offset, long limit) {
         p = nl ? nl + 1 : p + strlen(p);
         line++;
     }
-    const char *from = p;
+    Sb out;
+    sb_init(&out);
     long shown = 0;
     while (*p && shown < limit) {
         const char *nl = strchr(p, '\n');
-        p = nl ? nl + 1 : p + strlen(p);
+        size_t ll = nl ? (size_t)(nl - p) : strlen(p);
+        sb_addf(&out, "%6ld\t", line);
+        sb_addn(&out, p, ll);
+        sb_addch(&out, '\n');
+        p = nl ? nl + 1 : p + ll;
+        line++;
         shown++;
     }
-    Sb out;
-    sb_init(&out);
-    sb_addn(&out, from, (size_t)(p - from));
     if (*p)
-        sb_addf(&out, "\n(more lines follow: continue with offset %ld)", offset + shown);
+        sb_addf(&out, "\n(more lines follow: continue with offset %ld)", line);
     else if (!shown)
         sb_add(&out, *data ? "(offset is past the end of the file)" : "(empty file)");
     free(data);
@@ -484,8 +488,11 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
                                j_as_long(j_obj_get(in, "offset"), 1),
                                j_as_long(j_obj_get(in, "limit"), 0));
     } else if (!strcasecmp(name, "Bash")) {
+        char tbuf[32];
+        long tmo = j_as_long(j_obj_get(in, "timeout"), 0);
+        snprintf(tbuf, sizeof tbuf, "%ld", tmo);
         rc = ops->tool(ops->ud, "run", j_as_str(j_obj_get(in, "command"), ""),
-                       NULL, NULL, out, &outlen, fail);
+                       tmo > 0 ? tbuf : NULL, NULL, out, &outlen, fail);
     } else if (!strcasecmp(name, "Write")) {
         rc = ops->tool(ops->ud, "write", path, j_as_str(j_obj_get(in, "content"), ""),
                        NULL, out, &outlen, fail);
@@ -497,11 +504,26 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
             *out = xstrdup(*old_s ? "Edit: old_string and new_string are identical"
                                   : "Edit: old_string must not be empty");
         } else {
-            rc = ops->tool(ops->ud, "edit", path, old_s, new_s, out, &outlen, fail);
+            const char *tn = j_as_bool(j_obj_get(in, "replace_all"), 0)
+                           ? "edit_all" : "edit_once";
+            rc = ops->tool(ops->ud, tn, path, old_s, new_s, out, &outlen, fail);
         }
     } else if (!strcasecmp(name, "Grep")) {
-        rc = ops->tool(ops->ud, "search", j_as_str(j_obj_get(in, "pattern"), ""),
-                       NULL, NULL, out, &outlen, fail);
+        /* path may arrive absolute; map it like every other file tool */
+        JVal *copy = prompt_cache_clone(in);
+        if (j_obj_get(in, "path") && path[0]) j_obj_set(copy, "path", j_str(path));
+        char *args = j_dump(copy);
+        j_free(copy);
+        if (ops->tool_json)
+            rc = ops->tool_json(ops->ud, "grep", args, out, &outlen, fail);
+        else {
+            *fail = 1;
+            *out = xstrdup("Grep is not available from this provider");
+        }
+        free(args);
+    } else if (!strcasecmp(name, "Glob")) {
+        rc = ops->tool(ops->ud, "glob", j_as_str(j_obj_get(in, "pattern"), ""),
+                       path[0] ? path : NULL, NULL, out, &outlen, fail);
     } else if (!strcasecmp(name, "LS")) {
         rc = ops->tool(ops->ud, "list", path[0] ? path : ".", NULL, NULL,
                        out, &outlen, fail);
