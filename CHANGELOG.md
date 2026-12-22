@@ -12,11 +12,19 @@ project uses [Semantic Versioning](https://semver.org/).
   or reports what is missing. OpenAI-compatible endpoints that reject
   `max_tokens` work. A listed provider keeps its own dialect and key variable
   for models outside the catalog. Error messages spread over several lines are
-  shown, and 401/403 explain how to set the key. `fdx -p` warns when the answer is simulated, and a typed
-  `/model NAME` switches the attached session and keeps a configured base URL.
+  shown, and 401/403 explain how to set the key. `fdx -p` warns when the
+  answer is simulated, and a typed `/model NAME` switches the attached session
+  and keeps a configured base URL.
   Switching the model keeps the conversation; the model used to start blank.
 
 ### Added
+- Headless/SDK surface (`docs/ux/headless-sdk-reference.md`):
+  `--output-format stream-json` (init, assistant and result events),
+  `--input-format stream-json` (NDJSON user messages, one turn each),
+  `--max-turns`, `--allowed-tools`/`--disallowed-tools` and
+  `--permission-mode` (headless approvals answered by policy), and
+  `--session-id`/`--resume`/`--continue` in print mode. Covered by
+  `tests/test_headless`.
 - Tool suite parity with Claude Code (`docs/ux/tool-suite-parity.md`): a
   `Glob` tool with `*`/`?`/`[...]`/`**` matching and newest-first results;
   `Grep` gains regular expressions, `path`, `glob`, `-i`, `-n`, `output_mode`

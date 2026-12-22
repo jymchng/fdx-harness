@@ -31,6 +31,7 @@ void tui_free(TuiSession *t) {
     tui_detach(t);
     conv_free(&t->conv);
     ed_free(&t->ed);
+    free(t->appr_tool);
     free(t->appr_title);
     free(t->appr_target);
     free(t->appr_reason);
@@ -269,7 +270,9 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                      j_as_str(j_obj_get(pl, "state"), t->state));
             changed = 1;
         } else if (!strcmp(ev, "agent.approval_required")) {
+            free(t->appr_tool);
             free(t->appr_title); free(t->appr_target); free(t->appr_reason);
+            t->appr_tool = xstrdup(j_as_str(j_obj_get(pl, "tool"), ""));
             t->appr_title = xstrdup(j_as_str(j_obj_get(pl, "title"), ""));
             t->appr_target = xstrdup(j_as_str(j_obj_get(pl, "target"), ""));
             t->appr_reason = xstrdup(j_as_str(j_obj_get(pl, "reason"), ""));
@@ -334,8 +337,8 @@ void tui_approve_ex(TuiSession *t, int always, const char *comment) {
     int ok = 0;
     JVal *resp = NULL;
     if (ipc_client_request(t->cl, "agent.approve", pl, 2000, &ok, &resp) == 0) j_free(resp);
-    free(t->appr_title); free(t->appr_target); free(t->appr_reason);
-    t->appr_title = t->appr_target = t->appr_reason = NULL;
+    free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
+    t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = NULL;
     t->appr_pending = 0;
 }
 
@@ -350,8 +353,8 @@ void tui_reject_ex(TuiSession *t, const char *comment) {
     int ok = 0;
     JVal *resp = NULL;
     if (ipc_client_request(t->cl, "agent.reject", pl, 2000, &ok, &resp) == 0) j_free(resp);
-    free(t->appr_title); free(t->appr_target); free(t->appr_reason);
-    t->appr_title = t->appr_target = t->appr_reason = NULL;
+    free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
+    t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = NULL;
     t->appr_pending = 0;
 }
 

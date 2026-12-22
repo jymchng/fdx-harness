@@ -372,7 +372,7 @@ static void test_config_errors(const char *argv0) {
     unsetenv("OPENAI_API_KEY");
     CHECK(gateway_turns(base, "MOCK_FAULT=401x99:ra=0 hello", 1, &cap) != 0);
     CHECK(strstr(cap.text, "No API key is set for provider 'gw'") != NULL);
-    CHECK(strstr(cap.text, "fdx auth set gw") != NULL);
+    CHECK(strstr(cap.text, "Set OPENAI_API_KEY") != NULL);
     setenv("OPENAI_API_KEY", "test-key", 1);
     CHECK(gateway_turns(base, "MOCK_FAULT=401x99:ra=0 hello", 1, &cap) != 0);
     CHECK(strstr(cap.text, "refused the API key") != NULL);

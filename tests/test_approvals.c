@@ -49,7 +49,7 @@ int main(void) {
     ApprovalRec *r2 = ac_raise(&e, w, "Write file", "src/x.c", "wants to write", 1, 300);
     /* simulate the agent's blocking gate as the engine does */
     pthread_mutex_lock(&w->mx);
-    Approval *gate = approval_new("Write file", "src/x.c", "reason", 0);
+    Approval *gate = approval_new("create", "Write file", "src/x.c", "reason", 0);
     w->req = gate;
     pthread_mutex_unlock(&w->mx);
     CHECK(ac_respond(&e, r2->id, "reject", "user") == 0);
@@ -63,7 +63,7 @@ int main(void) {
     /* expiry: expired requests resolve as denial (PRD 6.4 expiration) */
     ApprovalRec *r3 = ac_raise(&e, w, "Execute command", "make", "wants", 1, 1);
     pthread_mutex_lock(&w->mx);
-    gate = approval_new("Execute command", "make", "reason", 0);
+    gate = approval_new("run", "Execute command", "make", "reason", 0);
     w->req = gate;
     pthread_mutex_unlock(&w->mx);
     msleep(1100);

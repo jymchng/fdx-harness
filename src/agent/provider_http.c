@@ -930,12 +930,16 @@ static void report_failure(AgentOps *ops, Stream *s, const CurlResult *cr) {
 
     if (cr->status == 401 || cr->status == 403) {
         const HttpCtx *h = s->h;
+        /* suggest the credential store only where it takes the provider */
+        int store = auth_provider_valid(h->provider_id);
         char *hint = xstrdupf(
-            "\n%s provider '%s'. Run `fdx auth set %s`%s%s, then try again.",
+            "\n%s provider '%s'. %s%s%s%s %s, then try again.",
             h->key[0] ? "The endpoint refused the API key for"
                       : "No API key is set for",
-            h->provider_id, h->provider_id,
-            h->key_env ? " or set " : "", h->key_env ? h->key_env : "");
+            h->provider_id, store ? "Run `fdx auth set " : "",
+            store ? h->provider_id : "", store ? "` or " : "",
+            store ? "set" : "Set",
+            h->key_env ? h->key_env : "its API key");
         ops->text(ops->ud, hint, strlen(hint));
         free(hint);
     }
