@@ -46,7 +46,9 @@ void tui_free(TuiSession *t) {
 
 void tui_detach(TuiSession *t) {
     if (!t || !t->cl) return;
-    /* release the lease explicitly (PRD 7.4); session keeps running */
+    /* release the lease explicitly (PRD 7.4); session keeps running. One that
+     * is not responding releases it when it sees the closed connection. */
+    if (t->is_controller && t->hung) t->is_controller = 0;
     if (t->is_controller) {
         int ok = 0;
         JVal *resp = NULL;
@@ -442,30 +444,26 @@ int tui_rename(TuiSession *t, const char *socket_path, const char *name) {
     return (rc == 0 && ok) ? 0 : -1;
 }
 
-void tui_refresh_status(TuiSession *t, const char *socket_path) {
-    FdxIpcClient *c = ipc_client_new(socket_path, FDX_DEFAULT_MAX_MSG);
-    if (ipc_client_connect(c, 900) == 0) {
-        char err[128];
-        JVal *hello = NULL;
-        if (ipc_client_hello(c, "fdx", "observer", &hello, err, sizeof err) == 0) {
-            snprintf(t->state, sizeof t->state, "%s",
-                     j_as_str(j_obj_get(hello, "status"), t->state));
-            j_free(hello);
-        }
-        int ok = 0;
-        JVal *resp = NULL;
-        if (ipc_client_request(c, "session.status", j_obj(), 900, &ok, &resp) == 0 && ok) {
-            t->status = tui_status_from_str(j_as_str(j_obj_get(resp, "agent_status"), ""));
-            const char *op = j_as_str(j_obj_get(resp, "op"), "");
-            snprintf(t->op, sizeof t->op, "%s", op);
-            const char *task = j_as_str(j_obj_get(resp, "task"), "");
-            if (task[0] && !t->task[0]) snprintf(t->task, sizeof t->task, "%s", task);
-        }
-        j_free(resp);
-    } else {
-        t->responds = 0;
+int tui_apply_probe(TuiSession *t, const SweepEntry *e) {
+    if (e->health == SWEEP_MISSED) return 0;
+    int hung = e->health == SWEEP_HUNG;
+    int changed = t->hung != hung;
+    t->hung = hung;
+    /* an attached session reports through its own connection */
+    if (t->attached) return changed;
+    changed |= t->responds != !hung;
+    t->responds = !hung;
+    if (hung || !e->state[0]) return changed;
+    AgentStatus st = tui_status_from_str(e->agent_status);
+    changed |= t->status != st || strcmp(t->state, e->state) || strcmp(t->op, e->op);
+    t->status = st;
+    snprintf(t->state, sizeof t->state, "%s", e->state);
+    snprintf(t->op, sizeof t->op, "%s", e->op);
+    if (e->task[0] && !t->task[0]) {
+        snprintf(t->task, sizeof t->task, "%s", e->task);
+        changed = 1;
     }
-    ipc_client_free(c);
+    return changed;
 }
 
 /* ---- execution engine team panel (PRD 15.1) ---- */

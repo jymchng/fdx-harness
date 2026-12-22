@@ -6,6 +6,15 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- A session that accepts connections but never answers no longer freezes the
+  TUI. Discovery and health probes run on a background worker with short
+  timeouts; such a session is shown as `not responding` in the Agents Hub,
+  probed less often, and picked up again when it recovers. Startup and quitting
+  no longer wait for it either.
+- Discovery no longer blocks on a session whose connection backlog is full, and
+  no longer leaks its result list on every scan.
+
 ## [4.0.2] - 2026-12-21
 
 ### Changed

@@ -50,7 +50,7 @@ TuiSession *app_session_by_id(App *ap, const char *id) {
 int app_session_count(App *ap) {
     int n = 0;
     for (size_t i = 0; i < ap->nsess; i++)
-        if (ap->sess[i]->responds) n++;
+        if (ap->sess[i]->responds || ap->sess[i]->hung) n++;
     return n;
 }
 
@@ -63,8 +63,10 @@ TuiSession *app_pending_approval_session(App *ap) {
 
 /* adopt discovered sessions as TuiSession records (metadata + tile state) */
 void app_sync_sessions(App *ap) {
-    pthread_mutex_lock(&ap->smgr_mx);
-    smgr_discover(&ap->smgr);
+    /* held for seconds while a session is being created: the next sweep
+     * picks up whatever this call would have found */
+    if (pthread_mutex_trylock(&ap->smgr_mx) != 0) return;
+    smgr_adopt(&ap->smgr);
     for (size_t i = 0; i < ap->smgr.n; i++) {
         ManagedSession *r = &ap->smgr.v[i];
         if (!r->responds) continue;
@@ -94,10 +96,9 @@ static void hub_fetch_agents(App *ap) {
     j_free(ap->hub_agents);
     ap->hub_agents = NULL;
     ap->hub_agents_id[0] = 0;
-    ap->hub_agents_at = now_ms();
     if (!ap->hub_details) return;
     TuiSession *t = hub_selected(ap);
-    if (!t) return;
+    if (!t || t->hung) return;
     char sock[700];
     pthread_mutex_lock(&ap->smgr_mx);
     session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
@@ -1197,6 +1198,7 @@ static void *create_thread_main(void *arg) {
     App *ap = arg;
     char id[9] = "";
     pthread_mutex_lock(&ap->smgr_mx);
+    smgr_adopt(&ap->smgr);     /* the session limit counts what is live now */
     int rc = smgr_create(&ap->smgr, ap->root,
                          ap->create_task[0] ? ap->create_task : NULL, id);
     pthread_mutex_unlock(&ap->smgr_mx);
@@ -1710,8 +1712,56 @@ static void skills_load(App *ap) {
     }
 }
 
+/* ---- background sweep: request + apply (UI thread, never waits) ---- */
+
+static void sweep_apply(App *ap) {
+    SweepEntry *v = NULL;
+    size_t n = sweeper_take(ap->sweeper, &v);
+    for (size_t i = 0; i < n; i++) {
+        TuiSession *t = app_session_by_id(ap, v[i].id);
+        if (!t) {
+            app_sync_sessions(ap);
+            t = app_session_by_id(ap, v[i].id);
+            if (!t) continue;                 /* a later sweep retries */
+            ap->dirty = 1;
+        }
+        if (tui_apply_probe(t, &v[i])) ap->dirty = 1;
+        /* details pane: agent.list of the selected session */
+        if (v[i].has_agents && ap->hub_details && hub_selected(ap) == t) {
+            j_free(ap->hub_agents);
+            ap->hub_agents = v[i].agents;
+            v[i].agents = NULL;
+            snprintf(ap->hub_agents_id, sizeof ap->hub_agents_id, "%s", t->id);
+            ap->dirty = 1;
+        }
+    }
+    sweeper_entries_free(v, n);
+}
+
+static void sweep_tick(App *ap) {
+    int gone = 0;
+    for (size_t i = 0; i < ap->nsess; i++) {
+        TuiSession *t = ap->sess[i];
+        if (t->attached || (!t->responds && !t->hung)) continue;
+        char sock[700];
+        session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
+        if (fs_exists(sock)) continue;
+        t->responds = 0;
+        t->hung = 0;
+        gone = 1;
+    }
+    if (gone) app_sync_sessions(ap);          /* registry index */
+    if (pthread_mutex_trylock(&ap->smgr_mx) == 0) {
+        smgr_reap(&ap->smgr);
+        pthread_mutex_unlock(&ap->smgr_mx);
+    }
+    TuiSession *sel = ap->hub_details && ap->state == ST_AGENTS_HUB ? hub_selected(ap) : NULL;
+    sweeper_request(ap->sweeper, sel ? sel->id : NULL);
+}
+
 int app_run(App *ap) {
     skills_load(ap);
+    ap->sweeper = sweeper_new(&ap->smgr.rt);
     ap->dirty = 1;
     while (ap->state != ST_EXIT) {
         /* drain internal events (background creation, shell completion) */
@@ -1768,26 +1818,10 @@ int app_run(App *ap) {
         int64_t now = now_ms();
         if (now - ap->last_discover > 2500) {
             ap->last_discover = now;
-            app_sync_sessions(ap);
-            pthread_mutex_lock(&ap->smgr_mx);
-            smgr_ping_all(&ap->smgr);
-            pthread_mutex_unlock(&ap->smgr_mx);
-            for (size_t i = 0; i < ap->nsess; i++) {
-                TuiSession *t = ap->sess[i];
-                if (t->attached) continue;
-                char sock[700];
-                pthread_mutex_lock(&ap->smgr_mx);
-                session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
-                pthread_mutex_unlock(&ap->smgr_mx);
-                if (fs_exists(sock)) tui_refresh_status(t, sock);
-            }
-            /* the details pane mirrors live agent status: refresh it on the
-             * same cadence while it is open (throttled to avoid IPC churn) */
-            if (ap->hub_details && ap->state == ST_AGENTS_HUB &&
-                now - ap->hub_agents_at > 2000)
-                hub_fetch_agents(ap);
+            sweep_tick(ap);
             ap->dirty = 1;
         }
+        sweep_apply(ap);
 
         /* spinner tick — state-driven: advances only while a session or a
          * local shell command is actually running (never when idle) */
@@ -1818,6 +1852,8 @@ int app_run(App *ap) {
         }
     }
 
+    sweeper_free(ap->sweeper);     /* cancels a probe in flight */
+    ap->sweeper = NULL;
     /* detach: sessions keep running (Rule 2); nothing else to clean up */
     for (size_t i = 0; i < ap->nsess; i++)
         tui_detach(ap->sess[i]);

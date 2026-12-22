@@ -44,7 +44,7 @@ SESSION_SRC = src/session/session.c src/session/session_ipc.c \
 
 # ---- TUI + manager + CLI (PRD 6, 13, 14, 20) ----
 UI_SRC = src/main.c src/app.c src/render.c src/term.c src/tui_client.c \
-	 src/session/manager.c
+	 src/session/manager.c src/session/sweep.c
 
 SRC = $(UI_SRC) $(CORE) $(RUNTIME) $(IPC)
 SESSION_OBJ = $(SESSION_SRC:.c=.o) $(CORE:.c=.o) $(RUNTIME:.c=.o) $(IPC:.c=.o)
@@ -75,7 +75,7 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_taskboard tests/test_workspace tests/test_toolreg \
 	tests/test_approvals tests/test_orchestrator tests/test_subagents \
 	tests/test_engine_ipc tests/test_recovery2 tests/test_ux tests/test_skills \
-	tests/test_prompt_cache tests/test_mcp
+	tests/test_prompt_cache tests/test_mcp tests/test_sweep
 
 test: $(TESTS)
 	@fail=0; for t in $(TESTS); do \
@@ -123,6 +123,11 @@ tests/test_security: tests/test_security.c $(RUNTIME) $(IPC) src/session/manager
 	$(CC) $(CFLAGS) -o $@ tests/test_security.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c $(LDLIBS)
 tests/test_stress: tests/test_stress.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c
 	$(CC) $(CFLAGS) -o $@ tests/test_stress.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c $(LDLIBS)
+
+SWEEP_TEST_SRC = $(RUNTIME) $(IPC) src/session/manager.c src/session/sweep.c src/tui_client.c \
+	src/conversation.c src/input.c src/ux.c src/text.c src/config.c src/log.c src/util.c
+tests/test_sweep: tests/test_sweep.c src/session/sweep.h $(SWEEP_TEST_SRC)
+	$(CC) $(CFLAGS) -o $@ tests/test_sweep.c $(SWEEP_TEST_SRC) $(LDLIBS)
 
 # ---- Phase 3: execution engine tests ----
 ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.c \

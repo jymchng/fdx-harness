@@ -52,18 +52,23 @@ static void disc_push(struct DiscVec *vec, DiscEntry *e) {
     vec->v[vec->n++] = *e;
 }
 
-/* non-blocking connect probe; 0 = connected, -1 = refused/absent */
+/* non-blocking connect probe; 0 = somebody listens, -1 = refused/absent.
+ * A listener that stopped accepting fills its backlog: a blocking connect()
+ * would then wait forever, a non-blocking one fails with EAGAIN. */
 static int probe_socket(const char *path) {
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) return -1;
+    int fl = fcntl(fd, F_GETFL, 0);
+    if (fl >= 0) fcntl(fd, F_SETFL, fl | O_NONBLOCK);
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof addr);
     addr.sun_family = AF_UNIX;
     if (strlen(path) >= sizeof addr.sun_path) { close(fd); return -1; }
     strcpy(addr.sun_path, path);
     if (connect(fd, (struct sockaddr *)&addr, sizeof addr) != 0) {
+        int listening = errno == EAGAIN || errno == EINPROGRESS;
         close(fd);
-        return -1;
+        return listening ? 0 : -1;
     }
     /* give the peer a moment; a live acceptor will not error */
     struct pollfd p = { fd, POLLOUT, 0 };
@@ -108,10 +113,6 @@ static void remove_if_own(const char *path) {
     if (st.st_uid != getuid()) { log_msg(LOG_WARN, "cleanup: not ours %s", path); return; }
     unlink(path);
 }
-
-/* internal shared implementation */
-int discovery_scan_and_cleanup(const FdxRuntimeDir *rt, FdxDiscoveryEntry **out,
-                               size_t *count, int cleanup);
 
 /* public wrappers */
 int discovery_scan(const FdxRuntimeDir *rt, FdxDiscoveryEntry **out, size_t *count) {
@@ -187,9 +188,8 @@ int discovery_scan_and_cleanup(const FdxRuntimeDir *rt, FdxDiscoveryEntry **out,
                 d->has_meta = 1;
             }
         }
-    } else {
-        free(alive.v);
     }
+    free(alive.v);
     free(ids.v);
     return 0;
 }
