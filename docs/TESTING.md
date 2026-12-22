@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 41 suites
+make test          # all 42 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (41 entries).
+The suite list is the `TESTS` variable in the `Makefile` (42 entries).
 
 `make docs-check` verifies that the suite and visual-screen counts quoted in
 the docs match the `Makefile` and `tests/visual_capture.py`.
@@ -62,15 +62,15 @@ emulator buffers incomplete sequences so read boundaries cannot corrupt
 frames; leaked session processes are cleaned up with
 `pkill -f -- '--runtime-dir …'`.
 
-## Visual regression (mission section 20 — 32 screen entries)
+## Visual regression (mission section 20 — 34 screen entries)
 
 ```sh
 make visual         # (re)capture goldens + invariant samples
-make visual-check   # verify (CI): 27 golden byte-diffs + 5 live invariants
+make visual-check   # verify (CI): 28 golden byte-diffs + 6 live invariants
 ```
 
 `tests/visual_capture.py` drives the real fdx binary in a PTY (80×24 main
-run + 60×20 narrow run + 40×16 tiny run) through all 32 entries: initial
+run + 60×20 narrow run + 40×16 tiny run) through all 34 entries: initial
 screen, empty conversation, user message, assistant streaming, long
 response, tool invocation/execution/completion/failure, permission
 request, command and mention autocomplete, model selector, help view,
