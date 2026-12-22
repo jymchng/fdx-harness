@@ -173,6 +173,19 @@ int  pm_stop(ProcMgr *m, int id);
 int  pm_running_count(ProcMgr *m);
 JVal *pm_list_json(ProcMgr *m);
 
+/* Presentation view over pm_list_json's processes array. */
+typedef struct {
+    int status;      /* 0 all, 1 running, 2 finished */
+    char agent[64];  /* empty = every agent */
+    int group;       /* group rows by agent */
+    int sort;        /* 0 default (id), 1 runtime desc, 2 status then runtime */
+} PmViewFilter;
+
+/* Returns a malloc'd array of indices into procs, filtered and ordered. */
+int *pm_view_order(JVal *procs, const PmViewFilter *f, size_t *n);
+/* Counts running processes among the ordered rows. */
+int pm_view_running_count(JVal *procs, const int *order, size_t n);
+
 /* ------------------------------------------------------------------ */
 /* code intelligence (PRD 5.4) — heuristic, dependency-free            */
 /* ------------------------------------------------------------------ */
