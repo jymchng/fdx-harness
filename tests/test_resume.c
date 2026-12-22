@@ -153,6 +153,54 @@ int main(void) {
     CHECK(found);
     free(sv);
 
+    /* picker metadata overlay: preview line, rename, archive */
+    sv = NULL; sn = 0;
+    CHECK(smgr_list_persisted(&mgr, PROJ, &sv, &sn) >= 1);
+    int pi = -1;
+    for (size_t i = 0; i < sn; i++)
+        if (strcmp(sv[i].id, id) == 0) pi = (int)i;
+    CHECK(pi >= 0);
+    CHECK(pi >= 0 && sv[pi].preview[0] != 0);   /* last message excerpt */
+    free(sv);
+
+    CHECK(smgr_rename_persisted(PROJ, id, "renamed-by-picker") == 0);
+    sv = NULL; sn = 0;
+    CHECK(smgr_list_persisted(&mgr, PROJ, &sv, &sn) >= 1);
+    found = 0;
+    for (size_t i = 0; i < sn; i++)
+        if (strcmp(sv[i].id, id) == 0) {
+            found = 1;
+            CHECK(strcmp(sv[i].title, "renamed-by-picker") == 0);
+        }
+    CHECK(found);
+    free(sv);
+
+    CHECK(smgr_archive_persisted(PROJ, id, 1) == 0);
+    sv = NULL; sn = 0;
+    CHECK(smgr_list_persisted(&mgr, PROJ, &sv, &sn) >= 0);
+    found = 0;
+    for (size_t i = 0; i < sn; i++)
+        if (strcmp(sv[i].id, id) == 0) found = 1;
+    CHECK(!found);                              /* hidden by default */
+    free(sv);
+
+    sv = NULL; sn = 0;
+    CHECK(smgr_list_persisted_ex(&mgr, PROJ, 1, &sv, &sn) >= 1);
+    found = 0;
+    for (size_t i = 0; i < sn; i++)
+        if (strcmp(sv[i].id, id) == 0) { found = 1; CHECK(sv[i].archived); }
+    CHECK(found);                               /* still there when asked */
+    free(sv);
+
+    CHECK(smgr_archive_persisted(PROJ, id, 0) == 0);
+    sv = NULL; sn = 0;
+    CHECK(smgr_list_persisted(&mgr, PROJ, &sv, &sn) >= 1);
+    found = 0;
+    for (size_t i = 0; i < sn; i++)
+        if (strcmp(sv[i].id, id) == 0) found = 1;
+    CHECK(found);                               /* unarchived */
+    free(sv);
+
     /* reopen it under the same id; nothing new is captured before we talk */
     unlink(CAPTURE);
     char id3[9] = "";

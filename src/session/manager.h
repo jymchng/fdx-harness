@@ -51,9 +51,16 @@ int  smgr_create(SessionManager *m, const char *project, const char *task,
 /* start (or adopt, when live) a session under an explicit id */
 int  smgr_start_id(SessionManager *m, const char *project, const char *task,
                    const char *id, char *id_out);
-/* persisted conversations of a project, most recent first */
+/* persisted conversations of a project, most recent first. Archived entries
+ * are skipped by the plain variant and kept (flagged) by the _ex one. */
 int  smgr_list_persisted(SessionManager *m, const char *project,
                          StoredSession **out, size_t *n);
+int  smgr_list_persisted_ex(SessionManager *m, const char *project,
+                           int include_archived, StoredSession **out, size_t *n);
+/* picker metadata overlays, kept beside the conversations, never in them:
+ * rename a saved conversation's title, or hide/show it in the picker */
+int  smgr_rename_persisted(const char *project, const char *id, const char *title);
+int  smgr_archive_persisted(const char *project, const char *id, int archived);
 /* attach to a live session or start it again under the same id so its
  * persisted history is restored; never runs a duplicate process */
 int  smgr_resume(SessionManager *m, const char *project, const char *id,

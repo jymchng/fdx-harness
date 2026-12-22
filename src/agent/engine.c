@@ -261,7 +261,7 @@ static int request_approval(EngCtx *c, const char *tool, const char *title,
                             const char *target, const char *reason,
                             int destructive, const char *remember_key) {
     Agent *a = c->a;
-    Approval *ap = approval_new(title, target, reason, destructive);
+    Approval *ap = approval_new(tool, title, target, reason, destructive);
     eng_lock(a);
     a->req = ap;
     a->status = AG_WAITING;

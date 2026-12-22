@@ -38,7 +38,7 @@ typedef struct TuiSession {
     int text_open;
 
     /* pending approval payload (agent.approval_required) */
-    char *appr_title, *appr_target, *appr_reason;
+    char *appr_tool, *appr_title, *appr_target, *appr_reason;
     int appr_destructive;
     int appr_pending;
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
@@ -71,6 +71,7 @@ void tui_reject(TuiSession *t);
 /* fetch the change list (and optionally the diff for one file) */
 int  tui_refresh_changes(TuiSession *t, int diff_index);
 int  tui_revert_change(TuiSession *t, int index);
+int  tui_rewind(TuiSession *t, int to_msg_id, int code, int *nrev);
 void tui_clear_history(TuiSession *t);
 /* context accounting for /context; owned JVal or NULL (no provider stats) */
 JVal *tui_context_stats(TuiSession *t);

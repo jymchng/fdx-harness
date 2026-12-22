@@ -27,8 +27,16 @@ static void usage(void) {
         "  fdx [project-dir]            open the TUI (Agents Hub of live sessions)\n"
         "  fdx --continue               reopen the latest saved conversation here\n"
         "  fdx --resume [<id>]          pick a saved conversation (or restore <id>)\n"
-        "  fdx -p [prompt] [--output-format text|json]\n"
-        "                               run one turn headlessly and print the answer\n"
+        "  fdx -p [prompt] [options]  run turns headlessly and print the answer\n"
+        "      --output-format text|json|stream-json   (default text)\n"
+        "      --input-format text|stream-json        stream-json reads NDJSON\n"
+        "                                            user messages from stdin\n"
+        "      --max-turns N                         cap the number of turns\n"
+        "      --allowed-tools <tools...>            auto-approve tool rules\n"
+        "      --disallowed-tools <tools...>         deny tool rules\n"
+        "      --permission-mode bypassPermissions|acceptEdits|dontAsk\n"
+        "      --session-id <id> | --resume <id> | --continue\n"
+        "                                            continue a saved conversation\n"
         "                               (prompt from stdin when omitted or '-')\n"
         "  fdx --permission-mode <mode> start in manual|acceptEdits|plan|auto|dontAsk|bypassPermissions\n"
         "  fdx --dangerously-skip-permissions  alias for --permission-mode bypassPermissions\n"
@@ -777,6 +785,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ed_init(&ap.rename_ed);
     ed_init(&ap.hub_spawn_ed);
     ed_init(&ap.resume_ed);
+    ed_init(&ap.resume_rename_ed);
     sb_init(&ap.stash);
     sb_init(&ap.appr_comment);
     sb_init(&ap.search_query);
@@ -903,8 +912,10 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ed_free(&ap.rename_ed);
     ed_free(&ap.hub_spawn_ed);
     ed_free(&ap.resume_ed);
+    ed_free(&ap.resume_rename_ed);
     free(ap.resume_v);
     free(ap.resume_idx);
+    free(ap.rewind_v);
     for (size_t i = 0; i < ap.nsess; i++) tui_free(ap.sess[i]);
     free(ap.sess);
     smgr_free(&ap.smgr);
@@ -917,6 +928,29 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     free(ap.attach_id);
     pthread_mutex_destroy(&ap.smgr_mx);
     return rc;
+}
+
+/* append a tool-list value to a comma separated buffer */
+static void list_append(char *buf, size_t n, const char *v) {
+    size_t used = strlen(buf);
+    if (used && used + 1 < n) buf[used++] = ',';
+    if (v && *v) snprintf(buf + used, n - used, "%s", v);
+}
+
+/* collect one or more values for a variadic list flag ("Bash Edit" or
+ * "Bash,Edit"); returns the index of the last consumed argument */
+static int take_list(int argc, char **argv, int i, char *buf, size_t n) {
+    while (i + 1 < argc && argv[i + 1][0] != '-')
+        list_append(buf, n, argv[++i]);
+    return i;
+}
+
+static int int_arg(const char *s) {
+    if (!s || !*s) return -1;
+    char *end = NULL;
+    long v = strtol(s, &end, 10);
+    if ((end && *end) || v < 0 || v > 1000000) return -1;
+    return (int)v;
 }
 
 int main(int argc, char **argv) {
@@ -948,11 +982,14 @@ int main(int argc, char **argv) {
         }
     }
 
-    /* headless print mode (Claude-Code parity): fdx -p [prompt] [--output-format ...]
+    /* headless print mode (Claude-Code parity): fdx -p [prompt] [options]
      * The prompt value is optional: when it is omitted (or '-') it is read from
      * stdin if stdin is piped, so `echo hi | fdx -p` works without a tty. */
     int print_mode = 0;
-    const char *print_prompt = NULL, *print_format = "text";
+    const char *print_prompt = NULL, *print_session_id = NULL;
+    HeadlessOpts hopts;
+    headless_opts_init(&hopts);
+    char allow_buf[4096] = "", deny_buf[4096] = "";
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "-p") || !strcmp(a, "--print")) {
@@ -963,16 +1000,55 @@ int main(int argc, char **argv) {
             print_mode = 1;
             print_prompt = a + 8;
         } else if (!strcmp(a, "--output-format") && i + 1 < argc) {
-            print_format = argv[++i];
+            hopts.format = argv[++i];
         } else if (!strncmp(a, "--output-format=", 16)) {
-            print_format = a + 16;
+            hopts.format = a + 16;
+        } else if (!strcmp(a, "--input-format") && i + 1 < argc) {
+            hopts.input_format = argv[++i];
+        } else if (!strncmp(a, "--input-format=", 15)) {
+            hopts.input_format = a + 15;
+        } else if (!strcmp(a, "--max-turns") && i + 1 < argc) {
+            hopts.max_turns = int_arg(argv[++i]);
+        } else if (!strncmp(a, "--max-turns=", 12)) {
+            hopts.max_turns = int_arg(a + 12);
+        } else if (!strcmp(a, "--allowed-tools") || !strcmp(a, "--allowedTools")) {
+            i = take_list(argc, argv, i, allow_buf, sizeof allow_buf);
+        } else if (!strncmp(a, "--allowed-tools=", 16)) {
+            list_append(allow_buf, sizeof allow_buf, a + 16);
+        } else if (!strncmp(a, "--allowedTools=", 15)) {
+            list_append(allow_buf, sizeof allow_buf, a + 15);
+        } else if (!strcmp(a, "--disallowed-tools") || !strcmp(a, "--disallowedTools")) {
+            i = take_list(argc, argv, i, deny_buf, sizeof deny_buf);
+        } else if (!strncmp(a, "--disallowed-tools=", 19)) {
+            list_append(deny_buf, sizeof deny_buf, a + 19);
+        } else if (!strncmp(a, "--disallowedTools=", 18)) {
+            list_append(deny_buf, sizeof deny_buf, a + 18);
+        } else if (!strcmp(a, "--permission-mode") && i + 1 < argc) {
+            hopts.permission_mode = argv[++i];
+        } else if (!strncmp(a, "--permission-mode=", 18)) {
+            hopts.permission_mode = a + 18;
+        } else if (!strcmp(a, "--dangerously-skip-permissions")) {
+            hopts.permission_mode = "bypassPermissions";
+        } else if (!strcmp(a, "--session-id") && i + 1 < argc) {
+            print_session_id = argv[++i];
+        } else if (!strncmp(a, "--session-id=", 13)) {
+            print_session_id = a + 13;
         }
     }
     if (print_mode) {
+        hopts.allowed_tools = allow_buf[0] ? allow_buf : NULL;
+        hopts.disallowed_tools = deny_buf[0] ? deny_buf : NULL;
+        hopts.session_id = print_session_id;
+        hopts.resume_id = resume_id;
+        hopts.continue_latest = want_continue || (resume_picker && !resume_id);
+        if (hopts.max_turns < 0) {
+            fprintf(stderr, "fdx: --max-turns needs a non-negative number\n");
+            return 2;
+        }
         char cwd[PATH_MAX], proj[PATH_MAX];
         if (!getcwd(cwd, sizeof cwd)) strcpy(cwd, ".");
         if (!realpath(cwd, proj)) strcpy(proj, cwd);
-        return headless_main(proj, print_prompt, print_format);
+        return headless_main(proj, print_prompt, &hopts);
     }
 
     /* credential management needs no session runtime */

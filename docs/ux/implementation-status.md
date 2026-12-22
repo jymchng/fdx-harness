@@ -1,7 +1,7 @@
 # fdx UX — Implementation Status (Acceptance Checklist)
 
 Status as of this delivery (repo main). Every claim links to in-repo
-evidence: unit suites (`make test`, 42 suites), headless PTY smoke
+evidence: unit suites (`make test`, 43 suites), headless PTY smoke
 (`make smoke`), visual harness (`make visual-check`, 32 screens: 27 golden
 + 5 invariant), or golden frames (`tests/visual/golden/`).
 
@@ -59,6 +59,10 @@ evidence: unit suites (`make test`, 42 suites), headless PTY smoke
       `BashOutput`/`KillShell`; `test_subagents`, `test_background`
 - [x] Permission interaction (1-3/↑↓/Tab/Esc/Shift+Tab) — golden 10;
       `test_approvals`
+- [x] Non-interactive surface — `-p/--print` with text/json/stream-json
+      output, `--input-format stream-json`, `--max-turns`, tool allow/deny
+      policy, print-mode session id/resume; `test_headless`; reference in
+      `docs/ux/headless-sdk-reference.md`
 - [x] Permission modes (manual/acceptEdits/plan/auto/dontAsk/bypass)
       with `--permission-mode`, `permissions.defaultMode`,
       `/permissions mode`; allow/deny/ask rules, session "don't ask
@@ -145,12 +149,12 @@ evidence: unit suites (`make test`, 42 suites), headless PTY smoke
 
 ```sh
 make            # clean C17 build (-Wall -Wextra -Wshadow)
-make test       # 42 suites
+make test       # 43 suites
 make smoke      # headless PTY end-to-end
 make visual-check   # 32 screens (27 golden + 5 invariant)
 ```
 
-`make test` passed on 2026-12-22 with all 41 suites (before this merge); one earlier run hit a  <!-- counts:ignore: dated verification log -->
+`make test` passed on 2026-12-22 with all 42 suites; one earlier run hit a  <!-- counts:ignore: dated verification log -->
 `test_spawn` startup timeout under load, and the suite passed standalone
 and on the rerun. `make visual-check` also passed on 2026-12-21
 (32 screens: 27 golden + 5 invariant). `make smoke` was not re-run for
