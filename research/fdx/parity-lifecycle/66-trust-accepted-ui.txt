@@ -1,0 +1,32 @@
+
+ Claude Code'll be able to read, edit, and execute files here.
+
+ ]8;id=zaxmda;https://code.claude.com/docs/en/security\Security guide]8;;\
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ Enter to confirm · Esc to cancel
+
+Claude Code didn't start because this folder isn't trusted.
+Run claude again and choose Yes, or run it in another folder.
+user@instabox-silver-glacier-7229:/data/tmp/trust-proj-a$ claude --bare
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  gpt-6-luna · API Usage Billing
+ ▝▝   ▝▝   /data/tmp/trust-proj-a
+
+⚠ Model "gpt-6-luna" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see
+  ]8;id=6mdv8p;https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id\the docs]8;;\
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for
+▎ risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ ]8;id=awvmy8;https://code.claude.com/docs/en/permission-modes\https://code.claude.com/docs/en/permission-modes]8;;\
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ [7m [0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents                             ● high · /effort
+
+

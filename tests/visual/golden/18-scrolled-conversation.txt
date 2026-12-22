@@ -1,7 +1,7 @@
 
   Tell me what to do with it — e.g. 'search usage of it' or 'add a comment to
   missing.txt'.
-[HH:MM] > read @README.md
+> read @README.md
 
 ● I'll read the referenced files and summarise what I find.
 ⏺ Read README.md  ✓

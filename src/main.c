@@ -7,6 +7,7 @@
 #include "headless.h"
 #include "render.h"
 #include "term.h"
+#include "trust.h"
 #include "session/manager.h"
 #include "session/session.h"
 #include "util.h"
@@ -51,6 +52,8 @@ static void usage(void) {
         "  fdx auth set|login <provider> store a provider credential (hidden input)\n"
         "  fdx auth list|status         show stored credentials (masked)\n"
         "  fdx auth remove <provider>   delete a stored credential\n"
+        "  fdx trust list|grant|revoke|status [dir]\n"
+        "                               show or change per-directory workspace trust\n"
         "\n"
         "Execution engine (per session <id>):\n"
         "  fdx execution status|start|interrupt|resume <id> [\"task\"]\n"
@@ -754,6 +757,39 @@ static int cli_main(int argc, char **argv) {
 
 /* ---------- TUI entry ---------- */
 
+/* First interactive run in a directory: ask once, remember Yes per directory.
+ * Returns 1 when the directory is trusted, 0 when the user declined (No/Esc).
+ * Mirrors Claude Code 2.1.336's workspace-trust prompt. */
+static int trust_prompt(App *ap) {
+    ap->state = ST_TRUST;
+    ap->trust_sel = 0;
+    for (;;) {
+        ap->dirty = 1;
+        ui_render(ap);
+        Key k;
+        if (!term_read_key(&k, -1)) {
+            if (term_eof()) return 0;
+            continue;
+        }
+        switch (k.code) {
+            case K_UP: case K_DOWN: case K_TAB:
+                ap->trust_sel = !ap->trust_sel;
+                break;
+            case K_ESC:
+                return 0;
+            case K_ENTER:
+                if (ap->trust_sel == 1) return trust_set(ap->root, 1) == 0;
+                return 0;
+            case K_CHAR:
+                if (k.cp == 'y' || k.cp == 'Y') return trust_set(ap->root, 1) == 0;
+                if (k.cp == 'n' || k.cp == 'N') return 0;
+                break;
+            default:
+                break;
+        }
+    }
+}
+
 static int tui_main(int argc, char **argv, const char *attach_id,
                     const char *resume_id, int resume_picker, int want_continue) {
     if (term_init() != 0) {
@@ -823,6 +859,16 @@ static int tui_main(int argc, char **argv, const char *attach_id,
         ap.root = xstrdup(buf);
     }
     ap.root_label = path_tilde(ap.root);
+    /* Workspace trust: the reference asks once per directory and exits on
+     * No/Esc. Nothing in the project is opened before the answer. */
+    int trust_ok = 1;
+    if (!trust_is_trusted(ap.root)) {
+        trust_ok = trust_prompt(&ap);
+        if (!trust_ok) {
+            ap.trust_declined = 1;
+            ap.state = ST_EXIT;
+        }
+    }
     ap.attach_id = attach_id ? xstrdup(attach_id) : NULL;
 
     /* prompt history is per working directory (Claude Code semantics) */
@@ -838,7 +884,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     app_sync_sessions(&ap);
 
     /* attach to a specific session (fdx session attach <id>) */
-    if (ap.attach_id) {
+    if (trust_ok && ap.attach_id) {
         TuiSession *t = app_session_by_id(&ap, ap.attach_id);
         if (!t) {
             term_restore();
@@ -854,7 +900,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
         }
         ap.cur = t;
         ap.state = ST_CONVERSATION;
-    } else {
+    } else if (trust_ok) {
         /* --continue resolves to the most recent saved conversation */
         char continue_id[64] = "";
         const char *open_id = resume_id;
@@ -934,7 +980,10 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     free(ap.hub_view);
     smgr_free(&ap.smgr);
     term_restore();
-    if (resume_hint_id[0])
+    if (ap.trust_declined)
+        printf("fdx did not start because this folder isn't trusted.\n"
+               "Run fdx again and choose Yes, or run it in another folder.\n");
+    else if (resume_hint_id[0])
         printf("Resume this session with: fdx --resume %s\n", resume_hint_id);
     free(ap.root);
     free(ap.root_label);
@@ -1068,6 +1117,10 @@ int main(int argc, char **argv) {
     /* credential management needs no session runtime */
     if (argc >= 2 && !strcmp(argv[1], "auth"))
         return auth_cli(argc - 1, argv + 1);
+
+    /* workspace trust is a local sidecar, no session runtime needed */
+    if (argc >= 2 && !strcmp(argv[1], "trust"))
+        return trust_cli(argc - 1, argv + 1);
 
     /* subcommands: fdx session ... / fdx runtime ... / engine groups */
     static const char *groups[] = { "session", "runtime", "execution", "agent",

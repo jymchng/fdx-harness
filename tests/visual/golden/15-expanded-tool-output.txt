@@ -10,7 +10,7 @@
 [HH:MM] > read @README.md
 
 ● I'll read the referenced files and summarise what I find.
-⏺ Read README.md  ✓
+[HH:MM] ⏺ Read README.md  ✓
   ⎿ Reading README.md
   README.md — 8 lines, 0.1 KB.
 

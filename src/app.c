@@ -502,6 +502,19 @@ void app_build_command_popup(App *ap) {
         descs[k] = xstrdup(c->desc);
         k++;
     }
+    /* the reference's base menu order is alphabetical (aliases and argument
+     * hints stay attached to their command) */
+    for (size_t i = 1; i < k; i++) {
+        char *it = items[i], *de = descs[i];
+        size_t j = i;
+        while (j > 0 && strcasecmp(items[j - 1], it) > 0) {
+            items[j] = items[j - 1];
+            descs[j] = descs[j - 1];
+            j--;
+        }
+        items[j] = it;
+        descs[j] = de;
+    }
     popup_set_owned(ap, POPUP_COMMANDS, items, descs, k);
     app_popup_filter(ap);
 }
