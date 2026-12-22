@@ -120,14 +120,14 @@ def behaviour():
         app.open_session()
         app.send("@")
         check("@ lists files with the true total",
-              app.wait(lambda t: "lib/mod_1.txt" in t and "287 more" in t, 5), app)
+              app.wait(lambda t: "lib/mod_1.txt" in t and "290 more" in t, 5), app)
         app.send("zeta")
         check("@zeta offers src/zeta_main.c",
               app.wait(lambda t: "❯ src/zeta_main.c" in t, 3), app)
         check("gitignored file is not offered", "secret_zeta" not in app.scr.text(), app)
         app.send("\x7f\x7f\x7f\x7f")
         check("Backspace restores the wider list",
-              app.wait(lambda t: "lib/mod_1.txt" in t and "287 more" in t, 3), app)
+              app.wait(lambda t: "lib/mod_1.txt" in t and "290 more" in t, 3), app)
         app.send("zmain")
         check("subsequence @zmain matches",
               app.wait(lambda t: "❯ src/zeta_main.c" in t, 3), app)

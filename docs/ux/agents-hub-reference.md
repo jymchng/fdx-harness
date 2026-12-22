@@ -147,8 +147,9 @@ Implemented in the hub (`src/app.c` dispatch, `draw_hub` in `src/render.c`):
 - `↑`/`↓` - move the selection (clamped, stable order); the details mirror
   refreshes when the pane is open.
 - `Enter` or `→` - attach to the selected session and open its conversation.
-- `Space` - reply: open the selected session (same attach path, reply
-  intent).
+- `Space` - reply: open an inline composer at the bottom of the hub,
+  targeted at the selected session; `Enter` sends, `Esc` cancels. Stopped,
+  failed or unreachable sessions explain why instead of opening it.
 - `Ctrl+R` - rename the selected session (persisted through session IPC).
 - `Tab` - toggle the details pane (status, project, task, agents).
 - `A` - with details open, open the spawn bar and create a subagent on the
@@ -215,8 +216,9 @@ only.
 
 - The details pane shows project, task, status and the agent list;
   per-agent activity, progress and output are not surfaced.
-- The hub can open a session to reply (`Space`) but has no cancel action for
-  the session itself; the details pane stops individual agents (`X`).
+- The hub replies in place (`Space`, `Enter` sends, `Esc` cancels) but has
+  no cancel action for the session itself; the details pane stops individual
+  agents (`X`).
 - The twelve directive states collapse to six IPC statuses; extending the
   status event is a runtime change, not a TUI one.
 - The hub header is fdx's own compact brand rather than Claude's logo

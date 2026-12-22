@@ -470,6 +470,10 @@ static int draw_popup(App *ap, int y_bottom) {
         int is_sel = idx == sel;
         clear_row(y, W);
         const char *raw = ap->popup.items[idx] ? ap->popup.items[idx] : "";
+        const char *row_group = group;
+        size_t rawlen = strlen(raw);
+        if (ap->popup.kind == POPUP_FILES && rawlen && raw[rawlen - 1] == '/')
+            row_group = "directory";
         int namew = desc_col - 6;
         if (namew < 4) namew = 4;
         char *nm = ellipsis1(raw, namew);
@@ -481,8 +485,8 @@ static int draw_popup(App *ap, int y_bottom) {
 
         char full[640];
         const char *ds = ap->popup.descs && ap->popup.descs[idx] ? ap->popup.descs[idx] : "";
-        if (group && *ds) snprintf(full, sizeof full, "%s · %s", group, ds);
-        else if (group)   snprintf(full, sizeof full, "%s", group);
+        if (row_group && *ds) snprintf(full, sizeof full, "%s · %s", row_group, ds);
+        else if (row_group)   snprintf(full, sizeof full, "%s", row_group);
         else              snprintf(full, sizeof full, "%s", ds);
 
         int dw = W - desc_col - 1;
@@ -792,7 +796,9 @@ static void draw_footer(App *ap, int y0) {
     } else {
         const char *hints;
         if (ap->state == ST_AGENTS_HUB) {
-            if (ap->hub_spawn_active)
+            if (ap->hub_reply_active)
+                hints = "enter send · esc cancel";
+            else if (ap->hub_spawn_active)
                 hints = "enter spawn · esc cancel";
             else if (app_session_count(ap) == 0)
                 hints = "N to create · ? for shortcuts";
@@ -1021,6 +1027,19 @@ static void draw_spawn_bar(App *ap, int y, int W) {
         put_right(y, hint, FG_GRAY, AT_DIM);
 }
 
+static void draw_reply_bar(App *ap, int y, int W) {
+    char label[64];
+    snprintf(label, sizeof label, "Reply to session-%s: ", ap->hub_reply_id);
+    int lw = str_disp_width(label);
+    put_text(0, y, label, FG_GRAY, AT_DIM, W);
+    put_text(lw, y, ap->hub_reply_ed.buf.s, FG_DEFAULT, 0, W - lw);
+    int cx = lw + prefix_width(ap->hub_reply_ed.buf.s, ap->hub_reply_ed.cur);
+    if (cx < W) put_cell(cx, y, ' ', FG_DEFAULT, AT_REV);
+    const char *hint = "enter send · esc cancel";
+    if (W - lw - (int)ap->hub_reply_ed.buf.len > (int)strlen(hint) + 2)
+        put_right(y, hint, FG_GRAY, AT_DIM);
+}
+
 /* ---- hub details pane (Tab): metadata + agent.list mirror ---- */
 
 static int hub_agent_status_color(const char *s) {
@@ -1125,9 +1144,9 @@ static void draw_hub_details(App *ap, int y0, int rows, int W) {
     if (have) snprintf(line, sizeof line, "  agents · %zu", na);
     else snprintf(line, sizeof line, "  agents · unavailable");
     put_text(0, y, line, FG_DEFAULT, AT_BOLD, W);
-    if (W >= 72 && !ap->hub_spawn_active)
+    if (W >= 72 && !ap->hub_spawn_active && !ap->hub_reply_active)
         put_right(y, "A spawn · J/K select · x stop", FG_GRAY, AT_DIM);
-    else if (W >= 44 && !ap->hub_spawn_active)
+    else if (W >= 44 && !ap->hub_spawn_active && !ap->hub_reply_active)
         put_right(y, "A spawn", FG_GRAY, AT_DIM);
     y++;
     if (ap->hub_note[0] && y < ymax) {
@@ -1316,11 +1335,19 @@ static void draw_rewind(App *ap, int y0, int rows) {
 static void draw_hub(App *ap, int y0, int height) {
     int W = term_w();
     int H = term_h();
-    int prompt = (ap->rename_active || ap->hub_spawn_active) ? 1 : 0;
-    int rows = height - prompt;
+    int prompt = (ap->rename_active || ap->hub_spawn_active || ap->hub_reply_active) ? 1 : 0;
+    int note = (ap->hub_note[0] && !ap->hub_details && !prompt) ? 1 : 0;
+    int rows = height - prompt - note;
     if (rows < 1) rows = 1;
     if (ap->rename_active) draw_rename_bar(ap, y0 + height - 1, W);
     else if (ap->hub_spawn_active) draw_spawn_bar(ap, y0 + height - 1, W);
+    else if (ap->hub_reply_active) draw_reply_bar(ap, y0 + height - 1, W);
+    else if (note) {
+        char *cut = ellipsize(ap->hub_note, W - 4);
+        put_text(2, y0 + height - 1, cut,
+                 ap->hub_note_err ? ux_color(UXC_ERROR) : ux_color(UXC_SUCCESS), 0, W - 4);
+        free(cut);
+    }
     hub_sort(ap);
     if (ap->hub_sel >= (int)ap->nsess) ap->hub_sel = ap->nsess ? (int)ap->nsess - 1 : 0;
     if (ap->hub_sel < 0) ap->hub_sel = 0;

@@ -14,9 +14,9 @@
   2. Create plan-demo.txt with a short summary.
   3. Report what changed.
 ⏺ Plan kept for revision  ✓
-  ⎿ Inspecting project structure
   ❯ README.md                        file
     notes.txt                        file
+    src/                             directory
     src/main.c                       file
 ────────────────────────────────────────────────────────────────────────────────
 > @
