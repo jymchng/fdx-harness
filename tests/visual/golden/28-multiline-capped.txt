@@ -1,13 +1,13 @@
 ● Hi — I'm an fdx agent working in this project.
-● On the simulated backend you can ask me to:
-● - list the files — inspect the project structure
+  On the simulated backend you can ask me to:
+  - list the files — inspect the project structure
   - read @path/file.c — read and outline a file
   - search term — find text across the project
   - create notes.txt — create a file (with approval)
   - add a comment to @src/main.c — edit a file (with approval)
   - run make — execute a command (with approval)
   - git status / git diff / git log
-● Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
+  Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
 ─── ↑ 3 more ───────────────────────────────────────────────────────────────────
   line 04
   line 05

@@ -64,7 +64,12 @@ class App:
     def input_line(self):
         rows = [l for l in self.scr.text().split("\n")]
         rules = [i for i, l in enumerate(rows) if l.startswith("─" * 20)]
-        return rows[rules[-2] + 1].rstrip() if len(rules) >= 2 else ""
+        line = rows[rules[-2] + 1].rstrip() if len(rules) >= 2 else ""
+        # An empty prompt shows a dim "Try ..." hint after the caret. It is
+        # a placeholder, not typed input, so report the logical empty line.
+        if line == '> Try "how does this project work?"':
+            return ">"
+        return line
 
     def close(self):
         for sig in (signal.SIGTERM, signal.SIGKILL):

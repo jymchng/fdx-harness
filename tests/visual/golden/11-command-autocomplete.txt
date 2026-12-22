@@ -1,6 +1,6 @@
-● Tell me what to do with it — e.g. 'search usage of it' or 'add a comment to
-  missing.txt'.
 [HH:MM] > read @README.md
+
+● I'll read the referenced files and summarise what I find.
   ❯ /help                            command · Show help and available commands
     /clear                           command · Clear conversation and start fr…
     /compact [focus]                 command · Compact the model history and k…

@@ -87,7 +87,32 @@ static void test_view_cache(void) {
     conv_free(&c);
 }
 
+/* one reply renders as one block: a blank line after the prompt, one ● on
+   the first paragraph, and a 2-column continuation for later ones */
+static void test_reply_block(void) {
+    Conv c; conv_init(&c);
+    conv_add_user(&c, "hello", NULL, 0);
+    Msg *m1 = conv_add_agent(&c);
+    msg_append(m1, "First paragraph.", strlen("First paragraph."));
+    Msg *m2 = conv_add_agent(&c);
+    msg_append(m2, "Second paragraph.", strlen("Second paragraph."));
+    SegLine **lines = NULL;
+    size_t total = conv_build_lines(&c, 60, NULL, 0, &lines);
+    int user_i = -1, first_i = -1, second_i = -1;
+    for (size_t i = 0; i < total; i++) {
+        if (line_has(lines, total, i, "hello")) user_i = (int)i;
+        if (line_has(lines, total, i, "First paragraph")) first_i = (int)i;
+        if (line_has(lines, total, i, "Second paragraph")) second_i = (int)i;
+    }
+    CHECK(user_i >= 0 && first_i == user_i + 2);   /* exactly one blank line */
+    CHECK(first_i >= 0 && second_i == first_i + 1);
+    CHECK(line_has(lines, total, (size_t)first_i, "\u25cf "));    /* ● */
+    CHECK(!line_has(lines, total, (size_t)second_i, "\u25cf "));  /* continuation */
+    conv_free(&c);
+}
+
 int main(void) {
+    test_reply_block();
     Conv c;
     conv_init(&c);
 

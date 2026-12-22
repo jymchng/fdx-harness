@@ -24,6 +24,8 @@ typedef struct Msg {
     SegLines cache;
     int cache_w;
     int act_expand;               /* cache built with expand_all */
+    int cache_cont;               /* cache built as a continued reply block */
+    int cache_sep;                /* cache built with a leading blank line */
     int dirty;
 } Msg;
 
