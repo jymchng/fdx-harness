@@ -171,6 +171,39 @@ static void test_paste_and_history(void) {
     att_free(one); att_free(many);
 }
 
+static void test_history_scope(void) {
+    /* the reference cycle is everywhere -> session -> project -> everywhere */
+    CHECK(strcmp(ux_hist_scope_label(0), "everywhere") == 0);
+    CHECK(strcmp(ux_hist_scope_label(1), "session") == 0);
+    CHECK(strcmp(ux_hist_scope_label(2), "project") == 0);
+    int s = 0;
+    s = ux_hist_scope_next(s); CHECK(s == 1);
+    s = ux_hist_scope_next(s); CHECK(s == 2);
+    s = ux_hist_scope_next(s); CHECK(s == 0);
+    CHECK(ux_hist_scope_next(-1) == 0);
+    CHECK(ux_hist_scope_next(99) == 0);
+
+    /* the everywhere scope reads persisted history files without touching
+     * the editor's own history */
+    char path[] = "/tmp/fdx_hist_read_XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    if (fd >= 0) close(fd);
+    unlink(path);
+    CHECK(ed_history_append(path, "first entry") == 0);
+    CHECK(ed_history_append(path, "second\nentry") == 0);
+    size_t n = 0;
+    char **v = ed_history_read(path, &n);
+    CHECK(n == 2);
+    if (n == 2) {
+        CHECK(strcmp(v[0], "first entry") == 0);
+        CHECK(strcmp(v[1], "second\nentry") == 0);   /* escaped newline decoded */
+    }
+    for (size_t i = 0; i < n; i++) free(v[i]);
+    free(v);
+    unlink(path);
+}
+
 static void test_history_browse(void) {
     char path[] = "/tmp/fdx_hist_test_XXXXXX";
     int fd = mkstemp(path);
@@ -518,6 +551,7 @@ int main(void) {
     test_spinner_stateful();
     test_paste_and_history();
     test_history_browse();
+    test_history_scope();
     test_editor_readline();
     test_editor_external_handoff();
     test_kill_ring();

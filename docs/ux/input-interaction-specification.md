@@ -86,8 +86,10 @@ matching the reference `[DOCS]`); render cache rebuilt on width change.
   newer (no wrapping); Tab/Enter accept into the input without running it;
   Esc or Ctrl+C cancels and restores the original input; a query with no
   match clears the match and shows `(no match)`. Multiline entries are
-  inserted as multiline text. The reference's Ctrl+S scope switch is not
-  implemented (fdx's Ctrl+S stashes the draft outside search)
+  inserted as multiline text. `Ctrl+S` cycles the search scope
+  `everywhere` -> `session` -> `project` (the scope is labelled on the
+  reverse-search line), keeping the query; the scope resets to `everywhere`
+  when search reopens and the temporary list is dropped when it closes
   `[DOCS]`+`[FDX]` (verified in `research/fdx/parity-input/`, round AB).
 - Cleared-draft recovery: a draft cleared by Ctrl+C is recalled with Up
   (10 most recent, session-scoped) `[DOCS]` `[FDX]`.

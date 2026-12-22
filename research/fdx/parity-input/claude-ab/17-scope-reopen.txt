@@ -1,0 +1,35 @@
+===== 17-scope-reopen =====
+keys: Esc then Ctrl+R again
+---
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  gpt-6-luna with low effort · API Usage Billing
+ ▝▝   ▝▝   /data/workspace/ctrl-r-lab2
+
+⚠ Model "gpt-6-luna" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see
+  ]8;id=6mdv8p;https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id\the docs]8;;\
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Search prompts · everywhere
+    ↑ 69 more                                        ╭───────────────────────────────────────────╮
+    27m ago  Read README.md, then fix math.py so a…  │ Run the shell command sleep 300, then say │
+    15m ago  alpha one                               │ ALIVE-DONE                                │
+    15m ago  beta two                                │                                           │
+    15m ago  alpha three                             │                                           │
+    15m ago  gamma one                               │                                           │
+    58s ago  Run the shell command sleep 300, then…  │                                           │
+  ❯ 57s ago  Run the shell command sleep 300, then…  ╰───────────────────────────────────────────╯
+  ⌕ Filter history…
+
+  ↑/↓ to navigate · ctrl+s to change scope · Enter to use · Esc to cancel

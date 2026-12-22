@@ -404,6 +404,19 @@ int ux_hist_search(char *const *hist, size_t n, int start,
     return -1;
 }
 
+int ux_hist_scope_next(int scope) {
+    if (scope < 0 || scope >= UX_HIST_SCOPE_COUNT) return 0;
+    return (scope + 1) % UX_HIST_SCOPE_COUNT;
+}
+
+const char *ux_hist_scope_label(int scope) {
+    switch (scope) {
+        case 1: return "session";
+        case 2: return "project";
+        default: return "everywhere";
+    }
+}
+
 /* ---------- themes ---------- */
 /* ANSI-16 palette presets; dark/light variants accent-differentiate, the
  * ansi presets pin the accent to the terminal default (max compatibility). */

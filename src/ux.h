@@ -139,6 +139,10 @@ int ux_hist_match(const char *entry, const char *query);
  * index or -1. */
 int ux_hist_search(char *const *hist, size_t n, int start,
                    const char *query, int dir);
+/* history-search scope: everywhere -> session -> project -> everywhere */
+#define UX_HIST_SCOPE_COUNT 3
+int ux_hist_scope_next(int scope);
+const char *ux_hist_scope_label(int scope);
 
 /* ---------- prompt-line geometry (new-session screen) ---------- */
 

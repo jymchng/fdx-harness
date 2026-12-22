@@ -147,7 +147,10 @@ checkpoints, Ctrl+R is Rewind, so the study used a fresh second session.
 | Cancel | Esc restores the draft | same | same |
 | No match | `No prompts match "query"`, empty preview | previous match stayed in the input, no notice | input cleared, `(no match · esc cancel)` |
 | Multiline entry | first line in the list, full text in the preview box | rendered as a multiline input | same |
-| Scope | Ctrl+S cycles everywhere/session | Ctrl+S stashed the draft (search-mode key was unhandled) | not implemented - documented deviation |
+| Scope | Ctrl+S cycles everywhere -> session -> project -> everywhere; the query survives the switch and a new Ctrl+R starts at everywhere | Ctrl+S stashed the draft (search-mode key was unhandled) | same cycle with explicit labels: session = prompts from this TUI session, project = the persisted project history, everywhere = every `history-*` file; query preserved, state dropped on Esc |
+
+Scope captures: `claude-ab/14-scope-everywhere..17-scope-reopen` and
+`fdx-ab-fixed/r5-scope-*`.
 
 The reference's full browser and scope switch are UI surfaces beyond the
 inline editor; the matching semantics (newest-first re-filter, bidirectional
