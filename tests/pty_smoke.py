@@ -250,7 +250,7 @@ def main():
     # --- Phase 4 (Claude Code UX parity) ---
     expect("created", "? for shortcuts")            # CC-style footer hint
     expect("created", "\u23fa")                      # tool block bullet
-    expect("created", "\u23bf")                      # tool result marker
+    expect("created", "\u2713")                      # completed tool marker (no result detail)
     expect("approval", "Do you want to proceed?")       # CC-style permission card
     expect("approval", "1. Yes")
     expect("approval", "don't ask again")
