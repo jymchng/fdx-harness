@@ -29,7 +29,7 @@ Visible commands (menu order):
 ```
 /help        Show help and available commands
 /clear       Clear conversation and start fresh
-/compact [focus]         Clear history and keep a summary line
+/compact [focus]         Compact the model history and keep a summary
 /context     Show context usage breakdown
 /model [name]            Show or switch the AI model
 /config [key=val]        Show or change settings
@@ -41,7 +41,7 @@ Visible commands (menu order):
 /files       List project files
 /diff        Review working-tree changes
 /undo        Undo the last file change
-/memory      Show session notes (# entries)
+/memory      Show memory files and session notes
 /rename <name>           Rename this session
 /resume      Open the session picker
 /export [file]           Export the conversation to a file
@@ -81,9 +81,12 @@ invoked with the same slash UX.
   runtime manager (no simulated success): `/model` switches the
   provider-runtime model (persisted), `/theme` switches + persists the
   palette, `/export` writes a file, `/doctor` probes the runtime dir,
-  sockets and config, `/context` computes a live breakdown, `/compact`
-  trims the conversation and keeps a summary message, `/exit` detaches
-  while sessions keep running.
+  sockets and config, `/context` reports the session's live context
+  breakdown (system prompt, memory files, tool declarations, history,
+  prompt-cache usage and window), `/compact` compacts the model history
+  into a summary and trims the transcript, `/memory` lists the loaded
+  memory files and the session notes, `/exit` detaches while sessions keep
+  running.
 - When fdx does not implement a reference command it is simply not in the
   registry (typing it yields the unknown-command error) — the interface
   never pretends an unsupported command succeeded.

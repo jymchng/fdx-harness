@@ -22,6 +22,10 @@ void config_defaults(Config *c) {
     snprintf(c->provider, sizeof c->provider, "mock");
     c->max_iterations = 50;
     c->max_concurrent_agents = 4;
+    /* Claude Code auto-compacts near the window limit; 90% leaves room for
+     * the reply and the next tool round. */
+    c->context_window = 200000;
+    c->autocompact_pct = 90;
     c->animation = 1;
     c->show_activity = 1;
     c->auto_approve_reads = 1;
@@ -78,6 +82,17 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         else if (!strcmp(key, "base_url")) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", val);
         else if (!strcmp(key, "max_iterations")) c->max_iterations = ival > 0 ? ival : 50;
         else if (!strcmp(key, "max_concurrent_agents")) c->max_concurrent_agents = ival > 0 ? ival : 4;
+        else if (!strcmp(key, "context_window")) c->context_window = ival > 0 ? ival : 0;
+        else if (!strcmp(key, "autocompact")) {
+            /* true/auto keeps the default threshold, false/off disables,
+             * a number sets the percentage of the window. */
+            if (!strcmp(val, "false") || !strcmp(val, "off") || ival == 0)
+                c->autocompact_pct = 0;
+            else if (!strcmp(val, "true") || !strcmp(val, "auto"))
+                c->autocompact_pct = 90;
+            else
+                c->autocompact_pct = ival > 0 && ival <= 100 ? ival : 90;
+        }
     } else if (!strcmp(section, "ui")) {
         if (!strcmp(key, "animation")) c->animation = bval;
         else if (!strcmp(key, "show_activity")) c->show_activity = bval;

@@ -22,6 +22,7 @@
 #include "util.h"
 #include "conversation.h"
 #include "agent/provider_registry.h"
+#include "agent/sysprompt.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -680,27 +681,76 @@ static void cmd_doctor(App *ap) {
 static void cmd_context(App *ap) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
-    /* rough token estimate: ~4 chars per token, grouped by message class */
-    size_t user = 0, agent = 0, tool = 0, sys = 0;
-    for (size_t i = 0; i < t->conv.n; i++) {
-        Msg *m = t->conv.msgs[i];
-        size_t l = m->text ? strlen(m->text) : 0;
-        if (m->type == MSG_ACTIVITY) l += m->act.summary ? strlen(m->act.summary) : 0;
-        switch (m->type) {
-            case MSG_USER: case MSG_PASTED: user += l; break;
-            case MSG_AGENT: agent += l; break;
-            case MSG_ACTIVITY: tool += l; break;
-            default: sys += l; break;
-        }
-    }
-    size_t total = user + agent + tool + sys;
     Sb b; sb_init(&b);
-    sb_addf(&b, "Context (estimate, ~4 chars/token):\n");
-    sb_addf(&b, "  user     %6zu tok\n", user / 4);
-    sb_addf(&b, "  assistant%6zu tok\n", agent / 4);
-    sb_addf(&b, "  tool use %6zu tok\n", tool / 4);
-    sb_addf(&b, "  system   %6zu tok\n", sys / 4);
-    sb_addf(&b, "  total    %6zu tok across %zu messages\n", total / 4, t->conv.n);
+    JVal *st = tui_context_stats(t);
+    if (st) {
+        /* the session's provider accounts for the request it actually sends:
+         * system prompt, memory files, tool declarations and full history */
+        long window = j_as_long(j_obj_get(st, "context_window"), 0);
+        long sys = j_as_long(j_obj_get(st, "system_tokens"), 0);
+        long mem = j_as_long(j_obj_get(st, "memory_tokens"), 0);
+        long tools = j_as_long(j_obj_get(st, "tools_tokens"), 0);
+        long msgs = j_as_long(j_obj_get(st, "message_tokens"), 0);
+        long hist = j_as_long(j_obj_get(st, "history_messages"), 0);
+        long total = j_as_long(j_obj_get(st, "total_tokens"), sys + tools + msgs);
+        long pct = j_as_long(j_obj_get(st, "autocompact_pct"), 0);
+        long threshold = j_as_long(j_obj_get(st, "autocompact_threshold"), 0);
+        sb_addf(&b, "Context  %s · %s\n",
+                j_as_str(j_obj_get(st, "provider"), "?"),
+                j_as_str(j_obj_get(st, "model"), "?"));
+        sb_addf(&b, "  system prompt   %8ld tok\n", sys);
+        sb_addf(&b, "    memory files  %8ld tok\n", mem);
+        sb_addf(&b, "  tools           %8ld tok\n", tools);
+        sb_addf(&b, "  messages        %8ld tok  (%ld in history)\n", msgs, hist);
+        sb_add(&b, "  -----------------------------\n");
+        if (window > 0) {
+            sb_addf(&b, "  used            %8ld tok of %ld (%ld%%)\n",
+                    total, window, total * 100 / window);
+            sb_addf(&b, "  free            %8ld tok\n",
+                    window > total ? window - total : 0);
+            if (pct > 0)
+                sb_addf(&b, "  autocompact at  %8ld tok (%ld%%)\n", threshold, pct);
+            else
+                sb_add(&b, "  autocompact     off\n");
+        } else {
+            sb_addf(&b, "  used            %8ld tok (no window limit configured)\n",
+                    total);
+        }
+        long cp = j_as_long(j_obj_get(st, "cache_prompt_tokens"), 0);
+        long cr = j_as_long(j_obj_get(st, "cache_read_tokens"), 0);
+        long cw = j_as_long(j_obj_get(st, "cache_write_tokens"), 0);
+        if (cp || cr || cw)
+            sb_addf(&b, "  prompt cache    last request: %ld prompt, %ld read, "
+                    "%ld written\n", cp, cr, cw);
+        long comp = j_as_long(j_obj_get(st, "compactions"), 0);
+        if (comp)
+            sb_addf(&b, "  compactions     %ld (last: %ld messages, %ld tool "
+                    "results)\n", comp,
+                    j_as_long(j_obj_get(st, "last_dropped"), 0),
+                    j_as_long(j_obj_get(st, "last_shortened"), 0));
+        j_free(st);
+    } else {
+        /* fallback: the TUI mirror only (mock provider or detached session) */
+        size_t user = 0, agent = 0, tool = 0, sys = 0;
+        for (size_t i = 0; i < t->conv.n; i++) {
+            Msg *m = t->conv.msgs[i];
+            size_t l = m->text ? strlen(m->text) : 0;
+            if (m->type == MSG_ACTIVITY) l += m->act.summary ? strlen(m->act.summary) : 0;
+            switch (m->type) {
+                case MSG_USER: case MSG_PASTED: user += l; break;
+                case MSG_AGENT: agent += l; break;
+                case MSG_ACTIVITY: tool += l; break;
+                default: sys += l; break;
+            }
+        }
+        size_t total = user + agent + tool + sys;
+        sb_addf(&b, "Context (TUI mirror estimate, ~4 chars/token):\n");
+        sb_addf(&b, "  user     %6zu tok\n", user / 4);
+        sb_addf(&b, "  assistant%6zu tok\n", agent / 4);
+        sb_addf(&b, "  tool use %6zu tok\n", tool / 4);
+        sb_addf(&b, "  system   %6zu tok\n", sys / 4);
+        sb_addf(&b, "  total    %6zu tok across %zu messages\n", total / 4, t->conv.n);
+    }
     sb_add(&b, "  /compact frees space; /clear starts fresh.");
     sys_msg(ap, b.s);
     sb_free(&b);
@@ -885,19 +935,34 @@ static void cmd_hooks(App *ap) {
 static void cmd_memory(App *ap) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
+    Sb b; sb_init(&b);
+    /* project/user memory files, same walk the model's system prompt uses */
+    char *files = sysprompt_memory_list(ap->root);
+    if (files && *files) {
+        sb_add(&b, "Memory files (loaded in order):\n");
+        char *save = NULL;
+        for (char *ln = strtok_r(files, "\n", &save); ln;
+             ln = strtok_r(NULL, "\n", &save))
+            sb_addf(&b, "  %s\n", ln);
+    } else {
+        sb_add(&b, "No memory files (AGENTS.md / CLAUDE.md in the project, "
+               "or ~/.config/fdx/AGENTS.md).\n");
+    }
+    free(files);
     char path[1024];
     snprintf(path, sizeof path, "%s/.local/state/fdx/notes-%s.md",
              fs_home_dir(), t->id);
     char *data = NULL; size_t len = 0;
     if (fs_read_file(path, &data, &len) == 0 && data && len) {
-        Sb b; sb_init(&b);
-        sb_addf(&b, "Session notes (%s):\n%s", path_tilde(path), data);
-        sys_msg(ap, b.s);
-        sb_free(&b);
+        char *shown = path_tilde(path);
+        sb_addf(&b, "\nSession notes (%s):\n%s", shown, data);
+        free(shown);
     } else {
-        sys_msg(ap, "No notes yet. Start a line with # to save one.");
+        sb_add(&b, "\nSession notes: none yet. Start a line with # to save one.");
     }
     free(data);
+    sys_msg(ap, b.s);
+    sb_free(&b);
 }
 
 static void app_run_skill(App *ap, const Skill *sk, const char *arg) {
@@ -945,7 +1010,21 @@ void app_do_command(App *ap, const char *line) {
     } else if (!strcmp(cmd, "/compact")) {
         if (ap->cur) {
             Sb s; sb_init(&s);
-            sb_add(&s, "Compacted. Earlier turns dropped; summary of the task kept.");
+            char err[256] = "";
+            JVal *st = tui_compact(ap->cur, arg, err, sizeof err);
+            if (st) {
+                sb_addf(&s, "Compacted: %ld -> %ld tokens",
+                        j_as_long(j_obj_get(st, "before_tokens"), 0),
+                        j_as_long(j_obj_get(st, "after_tokens"), 0));
+                long dropped = j_as_long(j_obj_get(st, "dropped_messages"), 0);
+                long shortened = j_as_long(j_obj_get(st, "shortened_tool_results"), 0);
+                if (dropped) sb_addf(&s, " (%ld messages summarized)", dropped);
+                if (shortened) sb_addf(&s, ", %ld tool results shortened", shortened);
+                sb_addch(&s, '.');
+                j_free(st);
+            } else {
+                sb_addf(&s, "Compacted the transcript locally (%s).", err);
+            }
             if (ap->cur->task[0]) sb_addf(&s, "\nTask: %.200s", ap->cur->task);
             conv_compact(&ap->cur->conv, 4);
             conv_add_system(&ap->cur->conv, s.s);
