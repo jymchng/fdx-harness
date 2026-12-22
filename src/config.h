@@ -3,6 +3,7 @@
 #define FDX_CONFIG_H
 
 #include <stddef.h>
+#include "engine/hooks.h"
 
 /* Claude-Code-style permission rules: "Tool" or "Tool(specifier)" with `*`
  * wildcards, stored per decision list (allow / deny / ask). */
@@ -81,6 +82,9 @@ typedef struct Config {
     int  review_block_on_critical;     /* [review] block_on_critical */
     char integ_strategy[24];           /* [integration] strategy */
     int  integ_require_validation;     /* [integration] require_validation */
+
+    /* user-configurable lifecycle hooks (Claude Code settings.json shape) */
+    HookSet hooks;
 } Config;
 
 void config_defaults(Config *c);
@@ -91,8 +95,10 @@ int  config_load(Config *c, const char *explicit_path);
 /* Claude-Code-style JSON settings, applied on top of the TOML config.
  * Precedence (low to high): ~/.config/fdx/settings.json,
  * <project>/.fdx/settings.json, <project>/.fdx/settings.local.json,
- * $FDX_SETTINGS. Recognized keys: "model", "provider", "baseUrl" and an
- * "env" object (exported; FDX_* values also update the config). Environment
+ * $FDX_SETTINGS. Recognized keys: "model", "provider", "baseUrl", an
+ * "env" object (exported; FDX_* values also update the config), "hooks"
+ * (lifecycle hook matcher groups, see engine/hooks.h) and
+ * "trustProjectHooks" (allow project/local hooks to run). Environment
  * variables keep their per-key precedence after the files are applied. */
 void config_load_settings(Config *c, const char *project_root);
 

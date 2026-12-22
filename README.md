@@ -217,6 +217,19 @@ The TOML equivalents are `[agent] default_model`, `provider` and `base_url`. Det
 }
 ```
 
+**Hooks** use the Claude Code `"hooks"` block in the same settings files: matcher groups per lifecycle event (`PreToolUse`, `PostToolUse`, `Stop`, ...), a regex matcher on the tool name, and `command` hooks with an optional `timeout` in seconds. Commands get a JSON payload on stdin and follow the exit-code contract (0 proceed, 2 block with stderr fed back to the model, other non-zero warn). Project and local hooks stay disabled until trusted with `"trustProjectHooks": true` (or `FDX_TRUST_PROJECT_HOOKS=1`); `/hooks` lists what is configured. Full reference: `docs/ux/hooks-reference.md`.
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash|Write",
+        "hooks": [ { "type": "command", "command": "scripts/guard.sh", "timeout": 30 } ] }
+    ]
+  }
+}
+```
+
 Tool names accept fdx's own names and the Claude Code aliases: `Bash` (`run`, `terminal.*`, `test.run`, `build.run`, `git.*`), `Read` (`read`, `list`, `search`, `fs.stat`, `ci.*`), `Edit` (`edit`, `fs.patch`), `Write` (`write`, `create`), `Delete` (`delete`), `Task` (`spawn_agent`, `wait_agent`) and `WebFetch` (`web.*`). MCP tools keep their `mcp__server__tool` names, so `mcp__github__get_*` works directly. A `Bash(...)` specifier matches the command line (`git diff:*` is the legacy prefix form); `Read`/`Edit`/`Write` specifiers match the path. `/permissions` lists the effective rules with their source and `/permissions allow|deny|ask [user|project|local] <rule>` adds one and persists it to that settings scope.
 
 ### The built-in mock provider
@@ -418,7 +431,7 @@ Controller and View run in the TUI process; Model and Service live in the indepe
 
 ## Testing
 
-- `make test` - 35 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_permissions` (rule syntax, aliases, precedence), `test_conversation`, `test_storage`, `test_ux`, `test_fileindex` (`@` picker index). Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_spawn` (session process spawning, CLI aliases, startup timeout), `test_sweep` (background session probes with a mute session), `test_headless` (print mode: text/json/stdin/errors), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_tools_exec` (command throughput, cap, timeout/cancel, background children), `test_approvals`, `test_orchestrator`, `test_subagents` (spawn/wait, delegation depth, capability inheritance), `test_permissions_engine` (deny/ask/allow on real tool calls), `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`).
+- `make test` - 36 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_permissions` (rule syntax, aliases, precedence), `test_conversation`, `test_storage`, `test_ux`, `test_fileindex` (`@` picker index). Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_spawn` (session process spawning, CLI aliases, startup timeout), `test_sweep` (background session probes with a mute session), `test_headless` (print mode: text/json/stdin/errors), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_tools_exec` (command throughput, cap, timeout/cancel, background children), `test_hooks` (settings.json lifecycle hooks: matchers, JSON stdin, exit codes, timeouts, trust), `test_approvals`, `test_orchestrator`, `test_subagents` (spawn/wait, delegation depth, capability inheritance), `test_permissions_engine` (deny/ask/allow on real tool calls), `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`).
 - `make smoke` - `tests/pty_smoke.py` drives the real binary in a pseudo-terminal through a full multi-session flow (session creation, attach, tool runs, `@` references, approvals over IPC, hub of live sessions, second session, diff review, status, clean exit) and asserts on the reconstructed screen.
 - `make visual-check` - 29 screens (24 golden frames + 5 invariant runs) captured from the real binary in a PTY at 80×24, 60×20, 100×30 and 40×16; `make visual` regenerates the goldens.
 - `make milestone` / `make milestone3` - CLI end-to-end demos: two independent Phase 2 sessions; the Phase 3 engine mission (multi-agent workspaces, integration, permission gate, interrupt/resume, TUI-disconnect survival, adversarial review gate).

@@ -14,6 +14,7 @@
 
 void config_defaults(Config *c) {
     memset(c, 0, sizeof *c);
+    hooks_init(&c->hooks);
     snprintf(c->theme, sizeof c->theme, "dark");
     c->show_timestamps = 0;
     c->auto_scroll = 1;
@@ -234,7 +235,7 @@ static void settings_apply_rule_list(PermRuleSet *set, JVal *v, int source) {
     }
 }
 
-static void settings_apply_obj(Config *c, JVal *o, int source) {
+static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_src) {
     if (!o || o->t != J_OBJ) return;
     const char *model = j_as_str(j_obj_get(o, "model"), "");
     if (model[0]) snprintf(c->default_model, sizeof c->default_model, "%s", model);
@@ -267,9 +268,19 @@ static void settings_apply_obj(Config *c, JVal *o, int source) {
         settings_apply_rule_list(&c->perm_ask,   j_obj_get(perms, "ask"),   source);
         settings_apply_rule_list(&c->perm_allow, j_obj_get(perms, "allow"), source);
     }
+    /* "hooks": Claude Code's matcher-group map keyed by lifecycle event.
+     * All documented event names are parsed (so /hooks can show them);
+     * fdx dispatches PreToolUse, PostToolUse and Stop. */
+    JVal *hooks = j_obj_get(o, "hooks");
+    if (hooks && hooks->t == J_OBJ) {
+        for (size_t i = 0; i < hooks->n; i++)
+            hooks_parse_event(&c->hooks, hooks->keys[i], hooks->items[i], hook_src);
+    }
+    JVal *trust = j_obj_get(o, "trustProjectHooks");
+    if (trust) c->hooks.trust_project = j_as_bool(trust, c->hooks.trust_project);
 }
 
-static void settings_load_file(Config *c, const char *path, int source) {
+static void settings_load_file(Config *c, const char *path, int source, HookSource hook_src) {
     if (!path || !path[0]) return;
     FILE *f = fopen(path, "r");
     if (!f) return;
@@ -280,7 +291,9 @@ static void settings_load_file(Config *c, const char *path, int source) {
     fclose(f);
     JVal *root = b.len ? j_parse(b.s, b.len) : NULL;
     sb_free(&b);
-    settings_apply_obj(c, root, source);
+    /* a reload of the same source replaces its previous hooks */
+    hooks_clear_source(&c->hooks, hook_src);
+    settings_apply_obj(c, root, source, hook_src);
     j_free(root);
 }
 
@@ -294,10 +307,10 @@ void config_load_settings(Config *c, const char *project_root) {
         snprintf(local, sizeof local, "%s/.fdx/settings.local.json", project_root);
     }
     const char *explicit = getenv("FDX_SETTINGS");
-    settings_load_file(c, user, PERM_SRC_USER);
-    settings_load_file(c, proj, PERM_SRC_PROJECT);
-    settings_load_file(c, local, PERM_SRC_LOCAL);
-    settings_load_file(c, explicit, PERM_SRC_ENV);
+    settings_load_file(c, user, PERM_SRC_USER, HOOK_SRC_USER);
+    settings_load_file(c, proj, PERM_SRC_PROJECT, HOOK_SRC_PROJECT);
+    settings_load_file(c, local, PERM_SRC_LOCAL, HOOK_SRC_LOCAL);
+    settings_load_file(c, explicit, PERM_SRC_ENV, HOOK_SRC_EXPLICIT);
     /* environment variables keep their per-key precedence (Claude: a paired
      * env var overrides the settings key) */
     apply_env_overrides(c);

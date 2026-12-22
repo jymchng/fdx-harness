@@ -7,6 +7,11 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- User-configurable lifecycle hooks from `settings.json` (Claude Code
+  parity): `PreToolUse`, `PostToolUse` and `Stop` matcher groups, JSON
+  stdin payloads, exit-code semantics (0 proceed, 2 block, other non-zero
+  warn), timeout kill, regex matchers on tool names, project-hook trust
+  gating and a `/hooks` listing. See `docs/ux/hooks-reference.md`.
 - External editor for the prompt (`Ctrl+X Ctrl+E`): opens the draft in
   `$VISUAL`/`$EDITOR` (fallback `vi`) with the terminal suspended and
   restored afterwards; a failing editor or an empty result keeps the draft.

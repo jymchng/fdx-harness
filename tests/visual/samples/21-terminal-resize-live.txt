@@ -1,3 +1,4 @@
+  - create notes.txt — create a file (with approval)
   - add a comment to @src/main.c — edit a file (with approval)
   - run make — execute a command (with approval)
   - git status / git diff / git log
@@ -14,8 +15,7 @@
   Type /diff to review the change, or ask me to edit it further.
 > hi
 ● Hi — I'm an fdx agent working in this project.
-● On the simulated backend you can ask me to:
-● - list the files — inspect the project struct
+● On the simulated backend you can ask me
 ✻ Thinking… (Ns)
 ────────────────────────────────────────────────────────────────────────────────
 >
