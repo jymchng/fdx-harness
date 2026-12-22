@@ -234,6 +234,20 @@ static void hub_fetch_agents(App *ap) {
     if (ap->hub_agent_sel < 0) ap->hub_agent_sel = 0;
 }
 
+/* End the attached session instead of detaching from it: the manager stops
+ * the session process (kill only if it cannot stop), then the TUI exits.
+ * Other sessions in the runtime keep running. */
+static void app_end_current_session(App *ap) {
+    TuiSession *t = ap->cur;
+    if (!t) { ap->state = ST_EXIT; return; }
+    char id[16];
+    snprintf(id, sizeof id, "%s", t->id);
+    pthread_mutex_lock(&ap->smgr_mx);
+    if (smgr_stop(&ap->smgr, id, 5000) != 0) smgr_kill(&ap->smgr, id);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    ap->state = ST_EXIT;
+}
+
 /* x in the details pane: stop the selected agent, then refresh the mirror. */
 static void hub_agent_stop(App *ap) {
     ap->hub_note[0] = 0;
@@ -1473,7 +1487,9 @@ void app_do_command(App *ap, const char *line) {
     else if (!strcmp(cmd, "/heapdump")) {
         sys_msg(ap, "Heap dumps are not supported in fdx (no V8 runtime).");
     } else if (!strcmp(cmd, "/exit")) {
-        ap->state = ST_EXIT;
+        ap->state = ST_EXIT;                     /* detach: sessions keep running */
+    } else if (!strcmp(cmd, "/stop")) {
+        app_end_current_session(ap);             /* end the attached session */
     } else {
         const Skill *sk = cmd[0] == '/' ? skills_find(&ap->skills, cmd + 1) : NULL;
         if (sk) {
@@ -1628,6 +1644,11 @@ static void dispatch_conversation(App *ap, Key *k) {
     /* the double-Esc arm only lives until the next key (the hint in the
      * footer is shown while it is armed) */
     if (k->code != K_ESC) ap->esc_arm = 0;
+    /* Likewise a double-press confirmation (Ctrl+C ends, Ctrl+D detaches)
+     * only counts while it is the very next key: typing or pasting between
+     * the two presses withdraws it. */
+    if (k->code != CTRL_KEY('c')) ap->ctrlc_stage = 0;
+    if (k->code != CTRL_KEY('d')) ap->last_ctrld_ms = 0;
 
     /* empty prompt: arrow keys navigate instead of editing (Claude: ← for
      * agents; fdx also accepts →) */
@@ -1765,21 +1786,21 @@ static void dispatch_conversation(App *ap, Key *k) {
                 ed_clear(e);
                 ap->last_ctrlc_ms = now_ms();
                 ap->ctrlc_stage = 1;
-                sys_msg(ap, "Press Ctrl+C again to exit.");
+                sys_msg(ap, "Press Ctrl+C again to end this session (Ctrl+D detaches instead).");
             } else if (ap->ctrlc_stage == 1 && now_ms() - ap->last_ctrlc_ms < 2000) {
-                ap->state = ST_EXIT;
+                app_end_current_session(ap);
             } else {
                 ap->last_ctrlc_ms = now_ms();
                 ap->ctrlc_stage = 1;
-                sys_msg(ap, "Press Ctrl+C again to exit.");
+                sys_msg(ap, "Press Ctrl+C again to end this session (Ctrl+D detaches instead).");
             }
             return;
         case CTRL_KEY('d'):
             if (e->buf.len) { ed_delete(e); return; }        /* fwd delete with text */
             if (ap->last_ctrld_ms && now_ms() - ap->last_ctrld_ms < 800)
-                ap->state = ST_EXIT;
+                ap->state = ST_EXIT;              /* detach: the session keeps running */
             else
-                sys_msg(ap, "Press Ctrl+D again to exit.");
+                sys_msg(ap, "Press Ctrl+D again to detach (the session keeps running).");
             ap->last_ctrld_ms = now_ms();
             return;
         case CTRL_KEY('u'): ed_kill_home(e); return;

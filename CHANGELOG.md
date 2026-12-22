@@ -11,6 +11,11 @@ project uses [Semantic Versioning](https://semver.org/).
   garbled id because it read `ap.cur->id` after the session array had been
   freed. The id is copied before the frees; `tests/pty_smoke.py` now asserts
   the hint names a valid session.
+- The TUI now distinguishes detaching from ending a session: `Ctrl+D` twice,
+  `/exit` (also `/detach`, `/quit`) and `q` in the Agents Hub detach and leave
+  sessions running, while `Ctrl+C` twice or `/stop` ends the attached session
+  before exiting. Both paths restore the terminal and print the resume hint;
+  a double press no longer survives other typing.
 - Real endpoints (FDX-FIX-REAL-LLM): fdx no longer answers from the simulator
   when a provider is configured but incomplete; it uses the catalog's base URL
   or reports what is missing. OpenAI-compatible endpoints that reject

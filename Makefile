@@ -231,6 +231,7 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/pty_smoke.py
 	python3 tests/pty_shell_mode.py
 	python3 tests/pty_file_picker.py
+	python3 tests/pty_exit_semantics.py
 
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation
 mock-check:
