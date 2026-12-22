@@ -221,6 +221,40 @@ int ux_perm_is_exec(const char *tool, const char *title) {
     return title && strcasestr(title, "command") != NULL;
 }
 
+static int hint_append(char *out, size_t n, size_t *len, const char *hint) {
+    size_t add = strlen(hint) + (*len ? 3 : 0);   /* " · " separator */
+    if (*len + add + 1 > n) return 0;
+    if (*len) strcat(out, " · ");
+    strcat(out, hint);
+    *len += add;
+    return 1;
+}
+
+int ux_hub_hints(int width, int details, char *out, size_t n) {
+    static const char *const base[]   = { "enter attach", "space reply", "tab details", "? help" };
+    static const char *const more[]   = { "↑↓ select", "n new session", "ctrl+r rename" };
+    static const char *const extra[]  = { "ctrl+s compact", "d detach", "q quit" };
+    static const char *const detail[] = { "↑↓ session", "? help", "j/k agent", "x stop", "A spawn", "tab close" };
+    if (!out || n == 0) return 0;
+    out[0] = 0;
+    size_t len = 0;
+    int count = 0;
+    size_t limit = width > 6 ? (size_t)width - 4 : 8;
+    if (details) {
+        for (size_t i = 0; i < sizeof detail / sizeof *detail; i++)
+            count += hint_append(out, limit, &len, detail[i]);
+    } else {
+        for (size_t i = 0; i < sizeof base / sizeof *base; i++)
+            count += hint_append(out, limit, &len, base[i]);
+        for (size_t i = 0; i < sizeof more / sizeof *more; i++)
+            count += hint_append(out, limit, &len, more[i]);
+        for (size_t i = 0; i < sizeof extra / sizeof *extra; i++)
+            count += hint_append(out, limit, &len, extra[i]);
+    }
+    if (count == 0) hint_append(out, limit, &len, "? help");
+    return count;
+}
+
 int ux_perm_options(int exec, UxPermOption *out) {
     int n = 0;
     out[n++] = UX_PERM_YES;

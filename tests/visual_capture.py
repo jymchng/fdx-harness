@@ -499,6 +499,10 @@ def render_main():
         settle(app)
         goldens["25-hub-details"] = frame(app)
         send(app, "\t", 0.4)                            # close details
+        send(app, "?", 0.6)                             # width-aware hub help
+        settle(app)
+        goldens["37-hub-help"] = frame(app)
+        send(app, "?", 0.5)                             # close help
         send(app, "\x1b", 0.5)                          # back to conversation
 
 

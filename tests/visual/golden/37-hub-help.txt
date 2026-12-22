@@ -1,0 +1,24 @@
+✻ fdx / Keyboard shortcuts
+
+  ↑/↓      select session                 Enter/→  attach to session
+  Space    reply without attaching        N        new session
+  Ctrl+S   compact / sectioned view       Tab      details pane
+  Ctrl+R   rename session                 D        detach session
+  X        stop agent (details)           A        spawn subagent (details)
+  J/K      select agent (details)         Q        quit
+  ?        close help
+
+
+
+
+
+
+
+
+
+
+
+
+? close · esc back to the hub
+
+  ? or esc close

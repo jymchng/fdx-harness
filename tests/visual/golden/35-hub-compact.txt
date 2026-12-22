@@ -21,4 +21,4 @@
 
 
 
-  ⏸ manual mode on (shift+tab to cycle) · enter to resume · space to reply · ...
+  enter attach · space reply · tab details · ? help · ↑↓ select · q quit

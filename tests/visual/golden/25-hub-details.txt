@@ -21,4 +21,4 @@ Details · session-XXXXXXXX                                             tab clos
 
 
 
-  ⏸ manual mode on (shift+tab to cycle) · ↑↓ session · A spawn subagent · tab...
+  ↑↓ session · ? help · j/k agent · x stop · A spawn · tab close

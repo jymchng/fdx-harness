@@ -1,0 +1,16 @@
+
+7 completed
+
+❯ Completed
+  ✻ /status/model  API Error: 400 …  13s
+  ∙ meta-long      Delivered a det…   2m
+
+────────────────────────────────────────
+❯ describe a task for a new session
+────────────────────────────────────────
+  ctrl+f to find            ? to close
+  alt+↑/↓ to jump groups
+  ctrl+s to switch views
+  ctrl+j for newline
+  @ to mention
+  esc to quit
