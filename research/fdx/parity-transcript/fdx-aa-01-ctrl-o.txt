@@ -1,0 +1,40 @@
+[1m✻ fdx / Transcript (ctrl+o to close)[0m                                                                     [2mall 4 lines fit
+[0;1m[16:27] > [0mRead README.md and summarize it.
+[1m⏺ Read README.md[0;2m  ✓[0m
+[2m  ⎿ Waiting for the model[0m
+  README.md describes the Parity project as a tiny project used to study tool interaction blocks.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m  ↑↓ scroll · { } prompts · ? help · Q close[0m

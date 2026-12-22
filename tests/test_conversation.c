@@ -112,8 +112,35 @@ static void test_reply_block(void) {
     conv_free(&c);
 }
 
+/* The Ctrl+O transcript view timestamps tool rows too, matching the
+   reference's detailed transcript. */
+static void test_transcript_timestamps(void) {
+    Conv c; conv_init(&c);
+    Msg *a = conv_add_agent(&c);
+    msg_append(a, "reply", 5);
+    a->ts = 1700000000;
+    Msg *act = conv_add_activity(&c, "Read(file)", NULL, ACT_DONE);
+    act->ts = 1700000060;
+
+    SegLine **lines = NULL;
+    size_t total = conv_build_lines(&c, 60, NULL, 0, &lines);
+    int stamps = 0;
+    for (size_t i = 0; i < total; i++)
+        if (lines[i]->n && lines[i]->segs[0].text[0] == '[') stamps++;
+    CHECK(stamps == 0);                    /* normal view stays compact */
+
+    total = conv_build_lines(&c, 60, NULL, 1, &lines);
+    stamps = 0;
+    for (size_t i = 0; i < total; i++)
+        if (lines[i]->n && lines[i]->segs[0].text[0] == '[') stamps++;
+    CHECK(stamps >= 1);                    /* the tool row carries the timestamp */
+    CHECK(lines[0]->segs[0].text[0] != '['); /* the reply stays untimestamped */
+    conv_free(&c);
+}
+
 int main(void) {
     test_reply_block();
+    test_transcript_timestamps();
     Conv c;
     conv_init(&c);
 
