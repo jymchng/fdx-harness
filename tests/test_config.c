@@ -27,6 +27,8 @@ int main(void) {
         "\n"
         "[agent]\n"
         "default_model = \"gpt-test\"\n"
+        "dialect = \"anthropic\"\n"
+        "api_key_env = \"GW_API_KEY\"\n"
         "max_iterations = 25\n"
         "max_concurrent_agents = 2\n"
         "\n"
@@ -47,6 +49,8 @@ int main(void) {
     CHECK(c.show_timestamps == 1);
     CHECK(c.auto_scroll == 0);
     CHECK(strcmp(c.default_model, "gpt-test") == 0);
+    CHECK(strcmp(c.dialect, "anthropic") == 0);
+    CHECK(strcmp(c.api_key_env, "GW_API_KEY") == 0);
     CHECK(c.max_iterations == 25);
     CHECK(c.max_concurrent_agents == 2);
     CHECK(c.animation == 0);
@@ -128,6 +132,52 @@ int main(void) {
     config_load_settings(&c, "/tmp/fdx_test_proj");
     CHECK(strcmp(c.default_model, "shell-model") == 0);
     unsetenv("FDX_MODEL");
+
+    /* ---- free-form provider: dialect, key env and custom definitions ---- */
+    unsetenv("FDX_PROVIDER");
+    unsetenv("FDX_DIALECT"); unsetenv("FDX_API_KEY_ENV"); unsetenv("FDX_BASE_URL");
+    {
+        FILE *sf = fopen("/tmp/fdx_test_home/.config/fdx/settings.json", "w");
+        fprintf(sf, "{\"provider\":\"gw\",\"model\":\"gpt-6-luna\","
+                    "\"providers\":{\"gw\":{\"baseUrl\":\"https://gw.example/v1\","
+                    "\"dialect\":\"anthropic\",\"apiKeyEnv\":\"GW_ENV\","
+                    "\"models\":[\"gpt-6-luna\",\"gpt-6-luna\",\"gpt-7\"]},"
+                    "\"second\":{\"baseUrl\":\"https://second.example\","
+                    "\"models\":[\"s-1\"]}}}");
+        fclose(sf);
+        sf = fopen("/tmp/fdx_test_proj/.fdx/settings.json", "w");
+        fprintf(sf, "{}"); fclose(sf);
+        sf = fopen("/tmp/fdx_test_proj/.fdx/settings.local.json", "w");
+        fprintf(sf, "{}"); fclose(sf);
+        sf = fopen("/tmp/fdx_test_settings.json", "w");
+        fprintf(sf, "{}"); fclose(sf);
+    }
+    unsetenv("FDX_SETTINGS");
+    config_defaults(&c);
+    config_load_settings(&c, "/tmp/fdx_test_proj");
+    CHECK(strcmp(c.provider, "gw") == 0);
+    CHECK(strcmp(c.provider_base_url, "https://gw.example/v1") == 0);
+    CHECK(strcmp(c.dialect, "anthropic") == 0);
+    CHECK(strcmp(c.api_key_env, "GW_ENV") == 0);
+    CHECK(c.nproviders == 2);
+    const CustomProvider *cp = config_provider_find(&c, " GW ");
+    CHECK(cp && strcmp(cp->id, "gw") == 0);
+    CHECK(cp && cp->nmodels == 2);                 /* duplicate model dropped */
+    CHECK(cp && !strcmp(cp->models[0], "gpt-6-luna"));
+    CHECK(cp && !strcmp(cp->models[1], "gpt-7"));
+    CHECK(config_provider_find(&c, "second") != NULL);
+    CHECK(config_provider_find(&c, "bad/id") == NULL);
+
+    /* environment keeps precedence over the custom definition */
+    setenv("FDX_DIALECT", "openai", 1);
+    setenv("FDX_API_KEY_ENV", "ENV_KEY", 1);
+    setenv("FDX_BASE_URL", "http://env-base", 1);
+    config_defaults(&c);
+    config_load_settings(&c, "/tmp/fdx_test_proj");
+    CHECK(strcmp(c.dialect, "openai") == 0);
+    CHECK(strcmp(c.api_key_env, "ENV_KEY") == 0);
+    CHECK(strcmp(c.provider_base_url, "http://env-base") == 0);
+    unsetenv("FDX_DIALECT"); unsetenv("FDX_API_KEY_ENV"); unsetenv("FDX_BASE_URL");
     system("rm -rf /tmp/fdx_test_home /tmp/fdx_test_proj /tmp/fdx_test_settings.json");
 
     /* missing file keeps defaults */

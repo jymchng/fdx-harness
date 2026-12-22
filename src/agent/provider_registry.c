@@ -53,3 +53,27 @@ const ProviderModel *provider_catalog_find(const char *spec) {
     }
     return NULL;
 }
+
+const ProviderModel *provider_catalog_match(const char *provider, const char *model) {
+    const ProviderModel *pm = provider_catalog_find(model);
+    if (pm) return pm;
+    if (!provider || !*provider) return NULL;
+    size_t n = 0;
+    const ProviderModel *c = provider_catalog(&n);
+    for (size_t i = 0; i < n; i++)
+        if (!strcmp(c[i].provider, provider)) return &c[i];
+    return NULL;
+}
+
+ProviderDialect provider_dialect_resolve(const char *provider, const char *model,
+                                         const char *explicit_dialect) {
+    if (explicit_dialect && *explicit_dialect) {
+        if (!strcmp(explicit_dialect, "anthropic")) return PROV_DIALECT_ANTHROPIC;
+        if (!strcmp(explicit_dialect, "openai")) return PROV_DIALECT_OPENAI;
+        if (!strcmp(explicit_dialect, "mock")) return PROV_DIALECT_MOCK;
+    }
+    if (provider && !strcmp(provider, "mock")) return PROV_DIALECT_MOCK;
+    const ProviderModel *pm = provider_catalog_match(provider, model);
+    if (pm) return pm->dialect;
+    return PROV_DIALECT_OPENAI;
+}
