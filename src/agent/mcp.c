@@ -21,6 +21,8 @@
 #include <pthread.h>
 #include <signal.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -136,6 +138,39 @@ static void config_load_file(McpSet *m, const char *path, const char *scope) {
     j_free(root);
 }
 
+static int name_in_list(JVal *arr, const char *name) {
+    if (!arr || arr->t != J_ARR || !name) return 0;
+    for (size_t i = 0; i < arr->n; i++) {
+        JVal *v = j_arr_get(arr, i);
+        if (v && v->t == J_STR && !strcmp(v->str, name)) return 1;
+    }
+    return 0;
+}
+
+/* Apply disabledMcpServers / enabledMcpServers from one settings file to the
+ * already-loaded server entries. Silent: the first pass already warned about
+ * invalid JSON. A later scope (local, then $FDX_SETTINGS) wins. */
+static void apply_server_lists(McpSet *m, const char *path) {
+    if (!m || !path || !*path) return;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    Sb b; sb_init(&b);
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) sb_addn(&b, buf, n);
+    fclose(f);
+    JVal *root = b.len ? j_parse(b.s, b.len) : NULL;
+    sb_free(&b);
+    if (!root) return;
+    JVal *dis = j_obj_get(root, "disabledMcpServers");
+    JVal *ena = j_obj_get(root, "enabledMcpServers");
+    for (int i = 0; i < m->n; i++) {
+        if (name_in_list(dis, m->srv[i].cfg.name)) m->srv[i].cfg.disabled = 1;
+        if (name_in_list(ena, m->srv[i].cfg.name)) m->srv[i].cfg.disabled = 0;
+    }
+    j_free(root);
+}
+
 int mcp_config_load(McpSet *m, const char *project_root) {
     if (!m) return 0;
     char user[1024] = "", proj[1024] = "", local[1024] = "";
@@ -151,6 +186,12 @@ int mcp_config_load(McpSet *m, const char *project_root) {
     config_load_file(m, proj, "project");
     config_load_file(m, local, "local");
     config_load_file(m, explicit, "local");
+    /* Enable/disable lists come after every mcpServers entry is known, in the
+     * same file order so a later scope overrides an earlier one. */
+    apply_server_lists(m, user);
+    apply_server_lists(m, proj);
+    apply_server_lists(m, local);
+    apply_server_lists(m, explicit);
     return m->n;
 }
 
@@ -623,6 +664,112 @@ int mcp_set_disabled(McpSet *m, const char *server, int disabled, int timeout_ms
         if (err && errn) snprintf(err, errn, "could not start '%s'", s->cfg.name);
         return -1;
     }
+    return 0;
+}
+
+int mcp_persist_disabled(const char *project_root, const char *server, int disabled,
+                         char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    if (!project_root || !*project_root || !server || !*server) {
+        if (err && errn) snprintf(err, errn, "no project or server");
+        return -1;
+    }
+    const char *opt = getenv("FDX_MCP_PERSIST");
+    if (opt && *opt && (!strcasecmp(opt, "0") || !strcasecmp(opt, "false") ||
+                       !strcasecmp(opt, "no") || !strcasecmp(opt, "off")))
+        return 1;                            /* explicit opt-out */
+
+    char path[1200];
+    snprintf(path, sizeof path, "%s/.fdx/settings.local.json", project_root);
+    JVal *root = NULL;
+    FILE *f = fopen(path, "r");
+    if (f) {
+        Sb b; sb_init(&b);
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) sb_addn(&b, buf, n);
+        fclose(f);
+        if (b.len) root = j_parse(b.s, b.len);
+        sb_free(&b);
+        if (!root) {
+            if (err && errn)
+                snprintf(err, errn, "%s is not valid JSON; not rewritten", path);
+            return -1;
+        }
+    }
+    if (!root) root = j_obj();
+    if (root->t != J_OBJ) {
+        if (err && errn) snprintf(err, errn, "%s does not hold an object", path);
+        j_free(root);
+        return -1;
+    }
+    JVal *list = j_obj_get(root, "disabledMcpServers");
+    if (list && list->t != J_ARR) {
+        if (err && errn)
+            snprintf(err, errn, "disabledMcpServers is not an array; not rewritten");
+        j_free(root);
+        return -1;
+    }
+    int found = 0;
+    if (list)
+        for (size_t i = 0; i < list->n; i++)
+            if (!strcmp(j_as_str(j_arr_get(list, i), ""), server)) found = 1;
+    int changed = 0;
+    if (disabled && !found) {
+        if (!list) j_obj_set(root, "disabledMcpServers", j_arr());
+        j_arr_add(j_obj_get(root, "disabledMcpServers"), j_str(server));
+        changed = 1;
+    } else if (!disabled && found) {
+        JVal *next = j_arr();
+        for (size_t i = 0; i < list->n; i++) {
+            const char *name = j_as_str(j_arr_get(list, i), "");
+            if (strcmp(name, server) != 0) j_arr_add(next, j_str(name));
+        }
+        j_obj_set(root, "disabledMcpServers", next);
+        changed = 1;
+    }
+    if (!changed) { j_free(root); return 0; }
+
+    char *json = j_dump(root);
+    j_free(root);
+    char *data = xstrdupf("%s\n", json);
+    free(json);
+
+    /* atomic replace: temp file in the same directory, fsync, rename */
+    char dir[1200];
+    snprintf(dir, sizeof dir, "%s", path);
+    char *slash = strrchr(dir, '/');
+    if (slash) *slash = 0; else snprintf(dir, sizeof dir, ".");
+    if (fs_mkdir_p(dir) != 0) {
+        free(data);
+        if (err && errn) snprintf(err, errn, "could not create %s", dir);
+        return -1;
+    }
+    char tmp[1300];
+    snprintf(tmp, sizeof tmp, "%s.tmp.XXXXXX", path);
+    int fd = mkstemp(tmp);
+    if (fd < 0) {
+        free(data);
+        if (err && errn) snprintf(err, errn, "could not create a temporary settings file");
+        return -1;
+    }
+    size_t len = strlen(data), off = 0;
+    int ok = fchmod(fd, 0600) == 0;
+    while (ok && off < len) {
+        ssize_t w = write(fd, data + off, len - off);
+        if (w <= 0) ok = 0;
+        else off += (size_t)w;
+    }
+    if (ok) ok = fsync(fd) == 0;
+    if (close(fd) != 0) ok = 0;
+    free(data);
+    if (!ok || rename(tmp, path) != 0) {
+        unlink(tmp);
+        if (err && errn) snprintf(err, errn, "could not write %s", path);
+        return -1;
+    }
+    int dfd = open(dir, O_RDONLY | O_DIRECTORY);
+    if (dfd >= 0) { fsync(dfd); close(dfd); }
     return 0;
 }
 

@@ -287,6 +287,63 @@ static void test_empty(void) {
     CHECK(strcmp(out, "a_b_c_d") == 0);
 }
 
+static void test_persist_disabled(void) {
+    reset_dirs();
+    write_text(LOCAL_SETTINGS,
+        "{\"theme\":\"keep\",\"nested\":{\"a\":1},"
+        "\"disabledMcpServers\":[\"other\"],"
+        "\"mcpServers\":{\"srv\":{\"command\":\"x\"}}}");
+    char err[160] = "";
+
+    /* disable -> the list gains the server and everything else is kept */
+    CHECK(mcp_persist_disabled(PROJ, "srv", 1, err, sizeof err) == 0);
+    McpSet *m = mcp_set_new();
+    CHECK(mcp_config_load(m, PROJ) == 1);
+    McpServerCfg *c = find_cfg(m, "srv");
+    CHECK(c != NULL && c->disabled == 1);
+    mcp_set_free(m);
+    CHECK(mcp_persist_disabled(PROJ, "srv", 1, err, sizeof err) == 0);   /* idempotent */
+
+    /* enable -> removed, the other entry stays, unrelated JSON is untouched */
+    CHECK(mcp_persist_disabled(PROJ, "srv", 0, err, sizeof err) == 0);
+    m = mcp_set_new();
+    CHECK(mcp_config_load(m, PROJ) == 1);
+    c = find_cfg(m, "srv");
+    CHECK(c != NULL && c->disabled == 0);
+    mcp_set_free(m);
+    char *raw = NULL; size_t len = 0;
+    CHECK(fs_read_file(LOCAL_SETTINGS, &raw, &len) == 0);
+    JVal *doc = raw ? j_parse(raw, len) : NULL;
+    CHECK(doc != NULL);
+    if (doc) {
+        CHECK(strcmp(j_as_str(j_obj_get(doc, "theme"), ""), "keep") == 0);
+        CHECK(j_as_long(j_obj_get(j_obj_get(doc, "nested"), "a"), 0) == 1);
+        JVal *dis = j_obj_get(doc, "disabledMcpServers");
+        CHECK(j_arr_len(dis) == 1);
+        CHECK(strcmp(j_as_str(j_arr_get(dis, 0), ""), "other") == 0);
+        j_free(doc);
+    }
+    free(raw);
+
+    /* an invalid existing file is never clobbered */
+    write_text(LOCAL_SETTINGS, "{not json");
+    CHECK(mcp_persist_disabled(PROJ, "srv", 1, err, sizeof err) == -1);
+    raw = NULL; len = 0;
+    CHECK(fs_read_file(LOCAL_SETTINGS, &raw, &len) == 0);
+    CHECK(raw && len == 9 && !memcmp(raw, "{not json", 9));
+    free(raw);
+
+    /* explicit opt-out leaves the file alone */
+    write_text(LOCAL_SETTINGS, "{\"theme\":\"opt\"}");
+    setenv("FDX_MCP_PERSIST", "0", 1);
+    CHECK(mcp_persist_disabled(PROJ, "srv", 1, err, sizeof err) == 1);
+    unsetenv("FDX_MCP_PERSIST");
+    raw = NULL; len = 0;
+    CHECK(fs_read_file(LOCAL_SETTINGS, &raw, &len) == 0);
+    CHECK(raw && strstr(raw, "opt") != NULL && strstr(raw, "disabledMcpServers") == NULL);
+    free(raw);
+}
+
 int main(void) {
     log_set_level(LOG_ERROR);
     test_config_precedence();
@@ -297,6 +354,7 @@ int main(void) {
     test_timeout();
     test_long_name();
     test_empty();
+    test_persist_disabled();
     if (fails == 0) { printf("test_mcp: OK\n"); return 0; }
     fprintf(stderr, "test_mcp: %d failure(s)\n", fails);
     return 1;

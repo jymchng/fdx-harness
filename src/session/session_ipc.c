@@ -846,12 +846,23 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         j_free(resp);
         resp = j_obj();
         j_obj_set(resp, "ok", j_bool(mrc == 0));
-        if (mrc != 0)
+        if (mrc != 0) {
             j_obj_set(resp, "error", j_str(merr));
-        else
-            j_obj_set(resp, "message", j_str(!strcmp(method, "mcp.reconnect") ? "reconnected"
-                                            : !strcmp(method, "mcp.disable") ? "disabled for this session"
-                                            : "enabled"));
+        } else if (!strcmp(method, "mcp.reconnect")) {
+            j_obj_set(resp, "message", j_str("reconnected"));
+        } else {
+            int dis = !strcmp(method, "mcp.disable");
+            char perr[160] = "";
+            int prc = mcp_persist_disabled(s->project, server, dis, perr, sizeof perr);
+            if (prc == 0)
+                j_obj_set(resp, "message", j_str(dis ? "disabled for this project"
+                                                     : "enabled for this project"));
+            else if (prc == 1)
+                j_obj_set(resp, "message", j_str(dis ? "disabled for this session (persistence off)"
+                                                     : "enabled for this session (persistence off)"));
+            else
+                j_obj_set(resp, "error", j_str(perr));
+        }
 
     } else if (!strcmp(method, "tool.get_invocations")) {
         long limit = j_as_long(j_obj_get(pl, "limit"), 50);

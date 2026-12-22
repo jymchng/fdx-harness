@@ -240,9 +240,11 @@ This confirms the stdio framing is **one JSON object per line**, not
   `mcp.status`; resources appear as `@` topics and `/mcp` reports
   server/tool/resource state. `/mcp reconnect|disable|enable <server>` acts on
   the running session (`mcp.reconnect`/`mcp.disable`/`mcp.enable` controller
-  methods); disable/enable are session-scoped because fdx has no settings
-  writer, so persisting them is a manual `mcpServers`/`disabledMcpServers`
-  edit. MCP tools are **not executable** yet.
+  methods). Disable/enable persist to `<project>/.fdx/settings.local.json`
+  (`disabledMcpServers`) through an atomic merge that keeps every other key;
+  `FDX_MCP_PERSIST=0` keeps it session-only. `disabledMcpServers` /
+  `enabledMcpServers` are also honoured when loading settings. MCP tools are
+  **not executable** yet.
 - `src/session/session_ipc.c:701-715` returns `tool.list` from a hard-coded
   string array (`fs.*`, `git.*`, `terminal.*`, `ci.*`, `test.*`...).
 - `tool.execute` (`session_ipc.c:722-738`) takes `tool`, `agent` and three

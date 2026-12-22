@@ -64,14 +64,20 @@ project` and `Back`. fdx now supports the first three in a text form:
 - `Reconnect`: `/mcp reconnect <server>` stops, clears and restarts that
   server, then re-lists its tools/resources (`mcp.reconnect` controller IPC).
 - `Disable`/`Enable`: `/mcp disable|enable <server>` stops/starts it for the
-  running session (`mcp.disable`/`mcp.enable`). **Not persisted**: fdx has no
-  settings writer, so a lasting change is still a manual
-  `mcpServers`/`disabledMcpServers` edit (the report says so). This is the
-  closest safe behavior, and it never rewrites the user's settings.
+  running session (`mcp.disable`/`mcp.enable`). Disable/enable are persisted to
+  `<project>/.fdx/settings.local.json` as `disabledMcpServers` by
+  `mcp_persist_disabled`: it merges into the existing JSON (refusing invalid
+  JSON rather than clobbering it), writes a 0600 temp file, fsyncs and renames
+  atomically, and leaves every unrelated key intact. `FDX_MCP_PERSIST=0` opts
+  out (session-only). `disabledMcpServers`/`enabledMcpServers` are honoured on
+  load, so the state survives a session restart.
 
 Captures: `fdx-mcp-disabled-100x32.ansi`, `fdx-mcp-enabled-100x32.ansi`,
-`fdx-mcp-reconnected-100x32.ansi`; visual golden `42-mcp-disabled`.
+`fdx-mcp-reconnected-100x32.ansi`,
+`fdx-mcp-disabled-persisted-100x32.ansi`,
+`fdx-mcp-persisted-after-restart-100x32.ansi`; visual golden
+`42-mcp-disabled`.
 
 Not implemented: MCP tool execution (needs structured JSON arguments and a
-permission/approval bridge in the engine), persisted enable/disable, and
-OAuth. Those are the remaining Claude parity gaps.
+permission/approval bridge in the engine) and OAuth. Those are the remaining
+Claude parity gaps.

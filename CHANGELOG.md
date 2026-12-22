@@ -29,7 +29,7 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
-- MCP server actions: `/mcp reconnect|disable|enable <server>` reconnects a server, or stops/starts it for the current session. `mcp.reconnect`/`mcp.disable`/`mcp.enable` are controller IPC methods, and `mcp_reconnect`/`mcp_set_disabled` are covered in `test_mcp`. Disable/enable are session-scoped: fdx has no settings writer, so persistence stays a manual `mcpServers`/`disabledMcpServers` edit (stated in the `/mcp` report).
+- MCP server actions: `/mcp reconnect|disable|enable <server>` reconnects a server, or stops/starts it. `mcp.reconnect`/`mcp.disable`/`mcp.enable` are controller IPC methods, and `mcp_reconnect`/`mcp_set_disabled` are covered in `test_mcp`. Disable/enable persist to `<project>/.fdx/settings.local.json` as `disabledMcpServers` with an atomic, merge-preserving write (`mcp_persist_disabled`); `FDX_MCP_PERSIST=0` opts out and keeps them session-only. Invalid existing JSON is refused rather than clobbered, and the file is written 0600.
 - MCP visibility parity: `/mcp` reports configured servers (scope, connected/starting/disabled/disconnected), their command, discovered `mcp__server__tool` rows with descriptions, and resource topics. MCP tools are still discovery-only (not callable).
 - Agents Hub grouping parity: lifecycle headers are selectable rows,
   `Alt+↑/↓` jumps between groups, `Enter` collapses or expands one (collapsed

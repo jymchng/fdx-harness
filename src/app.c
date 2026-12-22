@@ -1392,7 +1392,7 @@ static void cmd_mcp(App *ap, const char *arg) {
                         j_as_str(j_obj_get(r, "name"), ""));
             }
         }
-        sb_add(&b, "\n/mcp reconnect|disable|enable <server> · disable/enable apply to this session; edit mcpServers in settings to persist.");
+        sb_add(&b, "\n/mcp reconnect|disable|enable <server> · disable/enable persist to .fdx/settings.local.json (FDX_MCP_PERSIST=0 = this session only).");
     }
     sys_msg(ap, b.s);
     sb_free(&b);
