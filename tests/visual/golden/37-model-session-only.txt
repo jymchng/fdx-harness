@@ -1,22 +1,22 @@
+ ▟██████▙  fdx X.Y.Z
+ █  ✻   █  session-XXXXXXXX ✓
+ ▜██████▛  /tmp/fdx_vis_TMP
+
+> hello
+
+● Hi — I'm an fdx agent working in this project.
+
+  On the simulated backend you can ask me to:
+
+  - list the files — inspect the project structure
+  - read @path/file.c — read and outline a file
+  - search term — find text across the project
+  - create notes.txt — create a file (with approval)
+  - add a comment to @src/main.c — edit a file (with approval)
+  - run make — execute a command (with approval)
+  - git status / git diff / git log
 
   Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
-> run echo hello
-
-● I'll run echo hello in the project directory. This needs your approval.
-⏺ Ran `echo hello`  ✓
-  ⎿ Running command
-  Command output:
-
-  Anything above is the raw command output. Ask me to run a fix if it failed.
-> search TODO
-
-● I'll search the project for 'todo'.
-· Interrupted — completed work is kept.
-⏺ Searched todo  ✓
-  ⎿ Searching project code
-  Found 2 matching lines:
-
-  README.md:3: hello world TODO src/main.c:4: return 0; / TODO /
 · Model set to mock/default · session only
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
