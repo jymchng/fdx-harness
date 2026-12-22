@@ -217,3 +217,26 @@ Captures: `claude-agents-zero-sessions-100x32.ansi`,
 
 Not implemented: automatic respawn of a killed background session (`fdx` keeps
 the dead row for review; `fdx session restart` is explicit).
+
+### Follow-up: automatic respawn
+
+Claude's agents view showed `SIGKILL (137); respawning` and resumed the killed
+background session with `Continue from where you left off.` (captures
+`claude-agents-dead-session-100x32.ansi`,
+`claude-agents-after-respawn-100x32.ansi`).
+
+fdx now does the same for a hub session whose socket disappears without a
+clean `session.shutdown`:
+
+- `src/session/respawn.c` is a pure bounded policy: at most three attempts,
+  exponential backoff from 2s (2s, 4s, 8s, capped at 30s), a 15s startup grace
+  after a successful restart, and a one-line note for the hub row.
+- The TUI restarts the session in a background thread with `smgr_restart`, so
+  the id and history are preserved and the UI stays responsive; the row shows
+  `SIGKILL; respawning (n/3)…`, then `respawned (n/3)` or the failure reason.
+- Opt out with `[sessions] auto_respawn = false` or `FDX_AUTO_RESPAWN=0`.
+  Explicit `fdx session restart` is unchanged.
+
+Live evidence: `fdx-hub-respawn-killed-100x32.ansi` (killed process shown with
+`respawned (1/3)`) and `fdx-hub-respawn-recovered-100x32.ansi` (same session
+id back as `DONE`).

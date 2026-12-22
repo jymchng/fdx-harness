@@ -82,6 +82,7 @@ typedef struct Config {
     /* Phase 2: multi-session runtime limits (PRD section 17) */
     int  max_sessions;
     int  max_clients_per_session;
+    int  auto_respawn;                /* respawn a dead hub session (default on) */
     long max_message_size;
     long client_queue_limit;
     int  startup_timeout_seconds;

@@ -20,6 +20,7 @@ TuiSession *tui_new(const char *id, const char *project, const char *task, pid_t
     t->status = AG_IDLE;
     t->responds = 1;
     t->mirror_msg_id = -1;
+    respawn_init(&t->respawn, 0);
     conv_init(&t->conv);
     ed_init(&t->ed);
     snprintf(t->state, sizeof t->state, "READY");
@@ -332,6 +333,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             changed = 1;
         } else if (!strcmp(ev, "session.shutdown")) {
             t->responds = 0;
+            t->exited_cleanly = 1;
             changed = 1;
         }
         free(ev);

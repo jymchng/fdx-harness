@@ -318,6 +318,7 @@ network = false               # network-capable tools are off by default
 [sessions]
 max_sessions = 8
 max_clients_per_session = 4
+auto_respawn = true           # restart a dead hub session (bounded backoff)
 
 [ipc]
 max_message_size = 8388608    # 8 MiB framed message cap

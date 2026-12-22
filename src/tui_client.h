@@ -14,6 +14,7 @@
 #include "ipc/ipc.h"
 #include "runtime/runtime.h"    /* FDX_SESSION_ID_LEN */
 #include "session/sweep.h"
+#include "session/respawn.h"
 
 typedef struct TuiSession {
     char id[FDX_SESSION_ID_LEN + 1];
@@ -58,6 +59,9 @@ typedef struct TuiSession {
     /* change list mirror (agent.get_changes) */
     Change *changes; size_t nch, chcap;
     int changes_dirty;
+    /* bounded automatic respawn when the process dies unexpectedly */
+    Respawn respawn;
+    int exited_cleanly;       /* session.shutdown seen: leave it stopped */
 } TuiSession;
 
 /* allocate an unattached record (metadata only) */

@@ -37,6 +37,7 @@ void config_defaults(Config *c) {
     /* Phase 2 runtime limits (PRD section 17) */
     c->max_sessions = 8;
     c->max_clients_per_session = 4;
+    c->auto_respawn = 1;
     c->max_message_size = 8388608l;          /* 8 MiB */
     c->client_queue_limit = 1048576l;        /* 1 MiB */
     c->startup_timeout_seconds = 10;
@@ -159,6 +160,7 @@ static void apply(Config *c, const char *section, const char *key, const char *v
     } else if (!strcmp(section, "sessions")) {
         if (!strcmp(key, "max_sessions")) c->max_sessions = ival > 0 ? ival : 8;
         else if (!strcmp(key, "max_clients_per_session")) c->max_clients_per_session = ival > 0 ? ival : 4;
+        else if (!strcmp(key, "auto_respawn")) c->auto_respawn = bval;
     } else if (!strcmp(section, "ipc")) {
         if (!strcmp(key, "max_message_size")) c->max_message_size = ival > 1024 ? ival : 8388608l;
         else if (!strcmp(key, "client_queue_limit")) c->client_queue_limit = ival > 1024 ? ival : 1048576l;
@@ -243,6 +245,7 @@ static void apply_env_overrides(Config *c) {
     const char *wsd = getenv("FDX_WEB_SEARCH_DENY_DOMAINS");
     if (wsd) snprintf(c->web_search_deny, sizeof c->web_search_deny, "%s", wsd);
     c->discover_models = env_bool(getenv("FDX_DISCOVER_MODELS"), c->discover_models);
+    c->auto_respawn = env_bool(getenv("FDX_AUTO_RESPAWN"), c->auto_respawn);
     const char *pme = getenv("FDX_PERMISSION_MODE");
     if (pme && *pme) snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", pme);
 }
