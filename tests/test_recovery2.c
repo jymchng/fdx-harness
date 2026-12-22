@@ -12,7 +12,6 @@
 #include "../src/ipc/ipc.h"
 #include "../src/util.h"
 #include "../src/log.h"
-#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -283,7 +282,7 @@ static void test_session_crash(void) {
     rmrf(proj);
     make_project(proj);
 
-    char binpath[PATH_MAX];
+    char binpath[4096];
     CHECK(realpath("./fdx-session", binpath) != NULL);
     setenv("FDX_RUNTIME_DIR", "/tmp/fdx-test-crash-rt", 1);
     setenv("FDX_SESSION_BIN", binpath, 1);
