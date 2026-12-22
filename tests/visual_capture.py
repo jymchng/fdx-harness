@@ -261,6 +261,9 @@ def normalize(text):
         return head + token + " " * (len(m.group(0)) - len(head) - len(token) - 1) + "│"
     t = re.sub(r"(│ cwd: )\S+ +│", _cwd_line, t)
     t = re.sub(r"\S*fdx_vis_[A-Za-z0-9_]+", "/tmp/fdx_vis_TMP", t)
+    # the trust screen right-aligns the project path in the header; the padding
+    # depends on the real temp path length, so pin it after normalization
+    t = re.sub(r"(?m)^(✻ fdx) +/tmp/fdx_vis_TMP$", r"\1  /tmp/fdx_vis_TMP", t)
     t = re.sub(r"\d+s\)", "Ns)", t)                 # elapsed seconds
     t = re.sub(r"([✓✗]) \d+s\b", r"\1", t)         # tool elapsed suffix is timing-dependent
     t = re.sub(r"\b(running|done)\s+\d+s\b", r"\1 Ns", t)  # task-manager runtime

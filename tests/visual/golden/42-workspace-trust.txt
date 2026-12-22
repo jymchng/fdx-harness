@@ -1,4 +1,4 @@
-✻ fdx                                                 /tmp/fdx_vis_TMP
+✻ fdx  /tmp/fdx_vis_TMP
 
   Accessing workspace:
 
