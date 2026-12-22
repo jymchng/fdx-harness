@@ -719,8 +719,12 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
             char *mout = NULL;
             char merr[256] = "";
             int mrc = e->mcp_call(e->mcp_ud, tool, p ? p : "{}", &mout, merr, sizeof merr);
-            tr = mrc == 0 ? tr_ok(mout) : tr_err("%s", merr[0] ? merr : "MCP call failed");
-            free(mout);
+            if (mrc == 0) {
+                tr = tr_ok(mout);      /* takes ownership */
+            } else {
+                tr = tr_err("%s", merr[0] ? merr : "MCP call failed");
+                free(mout);
+            }
         }
     } else if (!strcmp(tool, "list")) tr = tool_list_dir(root, p ? p : ".");
     else if (!strcmp(tool, "read")) tr = tool_read_file(root, p);

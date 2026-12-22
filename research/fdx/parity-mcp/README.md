@@ -37,3 +37,29 @@ Captures: `fdx-mcp-approval-card-100x32.ansi`,
 Visual goldens `43-mcp-approval` (card) and `44-mcp-denied` (deny with
 feedback). `tests/test_mcp` covers `mcp_call_tool` and the bounded preview;
 `tests/test_ux` covers the project/session options for `mcp__` tools.
+
+### Follow-up: result rendering
+
+The MCP bridge now flattens every result part with a label instead of
+printing only text:
+
+- `text` parts stay plain prose;
+- `resource_link` becomes `[resource link] <name> <uri> - <description>`;
+- embedded `resource` text becomes `[resource <uri>]` plus the body, and a
+  blob is reported as `[resource <uri> <mime>, N base64 bytes - not rendered]`;
+- `image` / `audio` become `[image|audio <mime>, ~N bytes - not rendered]`;
+- unknown types become `[unsupported content: <type>]`;
+- `structuredContent` is appended as `[structured] <compact JSON>`.
+
+The whole result is capped at 16 KiB with `[MCP result truncated at 16 KiB]`,
+and the engine keeps the server's error text inline when `isError` is set.
+`tests/test_mcp` covers every branch (the fixture returns a rich result for
+`{"rich":true}`, a huge one for `{"huge":true}` and an error for
+`{"error":true}`).
+
+This also fixed a use-after-free: the bridge handed the result to `tr_ok`
+(which takes ownership) and then freed it, which produced blank output and a
+stuck agent after an approved MCP call.
+
+Capture: `fdx-mcp-rich-result-100x32.ansi`; visual golden
+`45-mcp-rich-result`.

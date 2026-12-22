@@ -583,6 +583,18 @@ const McpTool *mcp_find_tool(const McpSet *m, const char *full_name) {
     return NULL;
 }
 
+/* Append one result part under a byte budget; 1 when the part was cut. */
+static int mcp_result_add(Sb *b, const char *s, size_t limit) {
+    if (!s || !*s) return 0;
+    if (b->len && b->len + 1 >= limit) return 1;
+    if (b->len) sb_addch(b, '\n');
+    size_t room = b->len < limit ? limit - b->len : 0;
+    size_t n = strlen(s);
+    if (n > room) { sb_addn(b, s, room); return 1; }
+    sb_addn(b, s, n);
+    return 0;
+}
+
 int mcp_call_tool(McpSet *m, const char *full_name, const char *args_json,
                   char **out, char *err, size_t errn) {
     if (out) *out = NULL;
@@ -619,21 +631,66 @@ int mcp_call_tool(McpSet *m, const char *full_name, const char *args_json,
         return -1;
     }
     Sb text; sb_init(&text);
+    size_t limit = FDX_MCP_MAX_RESULT - 64;   /* room for the truncation notice */
+    int truncated = 0;
     JVal *content = j_obj_get(res, "content");
     for (size_t i = 0; i < j_arr_len(content); i++) {
         JVal *item = j_arr_get(content, i);
         const char *type = j_as_str(j_obj_get(item, "type"), "");
+        char label[256];
         if (!strcmp(type, "text")) {
-            if (text.len) sb_addch(&text, '\n');
-            sb_add(&text, j_as_str(j_obj_get(item, "text"), ""));
+            truncated |= mcp_result_add(&text, j_as_str(j_obj_get(item, "text"), ""), limit);
+        } else if (!strcmp(type, "resource_link")) {
+            const char *uri = j_as_str(j_obj_get(item, "uri"), "");
+            const char *name = j_as_str(j_obj_get(item, "name"), uri);
+            const char *desc = j_as_str(j_obj_get(item, "description"), "");
+            snprintf(label, sizeof label, "[resource link] %s%s%s%s%s", name,
+                     uri[0] ? " " : "", uri, desc[0] ? " - " : "", desc);
+            truncated |= mcp_result_add(&text, label, limit);
+        } else if (!strcmp(type, "resource")) {
+            JVal *res2 = j_obj_get(item, "resource");
+            const char *uri = j_as_str(j_obj_get(res2, "uri"), "");
+            const char *mime = j_as_str(j_obj_get(res2, "mimeType"), "");
+            const char *body = j_as_str(j_obj_get(res2, "text"), "");
+            const char *blob = j_as_str(j_obj_get(res2, "blob"), "");
+            if (body[0]) {
+                snprintf(label, sizeof label, "[resource %s]", uri);
+                truncated |= mcp_result_add(&text, label, limit);
+                truncated |= mcp_result_add(&text, body, limit);
+            } else {
+                snprintf(label, sizeof label, "[resource %s %s, %zu base64 bytes - not rendered]",
+                         uri, mime[0] ? mime : "application/octet-stream", strlen(blob));
+                truncated |= mcp_result_add(&text, label, limit);
+            }
+        } else if (!strcmp(type, "image") || !strcmp(type, "audio")) {
+            const char *mime = j_as_str(j_obj_get(item, "mimeType"), "application/octet-stream");
+            const char *data = j_as_str(j_obj_get(item, "data"), "");
+            size_t n = strlen(data), bytes = n / 4 * 3;
+            while (n && data[n - 1] == '=') { bytes--; n--; }
+            snprintf(label, sizeof label, "[%s %s, ~%zu bytes - not rendered]",
+                     type, mime, bytes);
+            truncated |= mcp_result_add(&text, label, limit);
         } else if (type[0]) {
-            if (text.len) sb_addch(&text, '\n');
-            sb_addf(&text, "[%s content]", type);
+            snprintf(label, sizeof label, "[unsupported content: %s]", type);
+            truncated |= mcp_result_add(&text, label, limit);
+        }
+    }
+    JVal *structured = j_obj_get(res, "structuredContent");
+    if (structured) {
+        char *js = j_dump(structured);
+        if (js) {
+            char *line = xstrdupf("[structured] %s", js);
+            truncated |= mcp_result_add(&text, line, limit);
+            free(line);
+            free(js);
         }
     }
     int is_error = j_as_bool(j_obj_get(res, "isError"), 0);
     j_free(res);
     if (text.len == 0) sb_add(&text, is_error ? "MCP tool reported an error" : "MCP tool returned no content");
+    if (truncated) {
+        sb_addf(&text, "\n[MCP result truncated at %d KiB]", FDX_MCP_MAX_RESULT / 1024);
+    }
     if (out) *out = text.s; else sb_free(&text);
     if (is_error) {
         if (err && errn) snprintf(err, errn, "%s", out && *out ? *out : "MCP tool reported an error");

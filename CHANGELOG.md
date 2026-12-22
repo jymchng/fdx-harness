@@ -29,6 +29,7 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- MCP result rendering: `tools/call` output now labels and bounds every content type - text, resource links, embedded resources, images/audio (size + "not rendered"), unknown types, and `structuredContent` - capped at 16 KiB with a truncation notice. Errors keep the server text inline.
 - MCP tool calls: `mcp__<server>__<tool>` invocations now execute through the
   engine's normal permission gate and reach the stdio server
   (`mcp_call_tool`). The approval card names the server and tool, previews the

@@ -1064,8 +1064,12 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             char *mout = NULL;
             char merr[256] = "";
             int mrc = eng->mcp_call(eng->mcp_ud, name, p ? p : "{}", &mout, merr, sizeof merr);
-            tr = mrc == 0 ? tr_ok(mout) : tr_err("%s", merr[0] ? merr : "MCP call failed");
-            free(mout);
+            if (mrc == 0) {
+                tr = tr_ok(mout);          /* takes ownership */
+            } else {
+                tr = tr_err("%s", merr[0] ? merr : "MCP call failed");
+                free(mout);
+            }
         }
     }
     else tr = tr_err("unknown tool '%s'", name);

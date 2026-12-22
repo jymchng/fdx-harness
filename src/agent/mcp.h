@@ -17,6 +17,7 @@
 #define FDX_MCP_MAX_ARGS             32
 #define FDX_MCP_MAX_MSG              (1024 * 1024)
 #define FDX_MCP_MAX_NAME            128
+#define FDX_MCP_MAX_RESULT          (16 * 1024)
 #define FDX_MCP_MAX_PAGES            32
 #define FDX_MCP_MAX_RESOURCES       128
 #define FDX_MCP_MAX_RESOURCES_PER_SERVER 64

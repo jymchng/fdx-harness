@@ -818,6 +818,12 @@ def render_mcp_approval():
         assert wait_for(app, "safer tool", 8.0), "deny feedback"
         settle(app)
         goldens["44-mcp-denied"] = frame(app)
+        send(app, "probe mcp__visual-mcp__tool_0 {\"rich\":true}\r", 1.0)
+        assert wait_for(app, "MCP tool · visual-mcp · tool_0", 8.0), "mcp approval for rich"
+        send(app, "\r", 1.0)                            # allow once
+        assert wait_for(app, "plain text part", 12.0), "rich mcp result"
+        settle(app)
+        goldens["45-mcp-rich-result"] = frame(app)
     finally:
         cleanup(app)
     return goldens
