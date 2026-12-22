@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Multi-entry kill ring in the prompt editors: consecutive kills append,
+  identical repeats are deduped, and `Alt+Y` yank-pops through older kills
+  (wrapping) after a `Ctrl+Y` yank.
 - Provider HTTP retries: transient failures (HTTP 429, retryable 5xx and
   curl transport errors) are retried up to 3 attempts with bounded
   exponential backoff and jitter, honoring `Retry-After` and cancellation.

@@ -1100,6 +1100,7 @@ static void dispatch_conversation(App *ap, Key *k) {
             if (k->cp == 'b') ed_word_left(e);
             else if (k->cp == 'f') ed_word_right(e);
             else if (k->cp == 'd') ed_kill_word_end(e);
+            else if (k->cp == 'y') ed_yank_pop(e);
             else if (k->cp == 'p') app_build_model_popup(ap);
             return;
         case CTRL_KEY('a'): ed_home(e); return;
@@ -1310,6 +1311,9 @@ static void dispatch(App *ap, Key *k) {
                     case CTRL_KEY('k'): ed_kill_end(&ap->hub_spawn_ed); break;
                     case CTRL_KEY('w'): ed_kill_word(&ap->hub_spawn_ed); break;
                     case CTRL_KEY('y'): ed_yank(&ap->hub_spawn_ed); break;
+                    case K_ALT:
+                        if (k->cp == 'y') ed_yank_pop(&ap->hub_spawn_ed);
+                        break;
                     case K_ENTER: hub_spawn_submit(ap); break;
                     case K_ESC:
                         ap->hub_spawn_active = 0;
@@ -1335,6 +1339,9 @@ static void dispatch(App *ap, Key *k) {
                     case CTRL_KEY('k'): ed_kill_end(&ap->rename_ed); break;
                     case CTRL_KEY('w'): ed_kill_word(&ap->rename_ed); break;
                     case CTRL_KEY('y'): ed_yank(&ap->rename_ed); break;
+                    case K_ALT:
+                        if (k->cp == 'y') ed_yank_pop(&ap->rename_ed);
+                        break;
                     case K_ENTER: {
                         TuiSession *t = app_session_by_id(ap, ap->rename_id);
                         if (t && ap->rename_ed.buf.len) {
