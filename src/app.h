@@ -149,6 +149,8 @@ typedef struct {
     Sb sel_replace;            /* replacement text prompt */
     int sel_replace_active;
     UxUndoStack sel_undo;      /* bounded undo/redo of selection edits */
+    UxSelection multi[UX_SEL_MAX]; /* extra ranges beside the primary */
+    int nmulti;
     char pane_copy_kind[24];
     int appr_plan_off;         /* plan dialog scroll offset (lines) */
     int diff_sel, diff_open, diff_off;

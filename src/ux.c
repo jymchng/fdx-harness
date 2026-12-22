@@ -801,6 +801,105 @@ char *ux_redo_next(UxUndoStack *u, const char *current, size_t anchor, size_t he
 int ux_undo_depth(const UxUndoStack *u) { return u ? u->nundo : 0; }
 int ux_redo_depth(const UxUndoStack *u) { return u ? u->nredo : 0; }
 
+/* All ranges (primary included) as pointers, for the multi helpers. */
+static int multisel_collect(UxSelection *primary, UxSelection *v, int n,
+                            UxSelection **out, int max) {
+    int k = 0;
+    if (primary && primary->active) out[k++] = primary;
+    for (int i = 0; i < n && k < max; i++)
+        if (v[i].active) out[k++] = &v[i];
+    return k;
+}
+
+int ux_multisel_add(UxSelection *v, int *n, int max, size_t anchor, size_t head) {
+    if (!v || !n || *n >= max) return -1;
+    if (anchor > head) { size_t t = anchor; anchor = head; head = t; }
+    for (int i = 0; i < *n; i++) {
+        size_t a, b;
+        if (!ux_selection_range(&v[i], &a, &b)) continue;
+        if (a == anchor && b == head) return i;   /* already there */
+    }
+    ux_selection_start(&v[*n], anchor);
+    ux_selection_head(&v[*n], head);
+    return (*n)++;
+}
+
+int ux_multisel_next(UxSelection *primary, UxSelection *v, int *n, int max,
+                     const char *text) {
+    if (!primary || !text) return -1;
+    size_t a, b;
+    if (!ux_selection_range(primary, &a, &b)) return -1;
+    size_t len = b - a, tl = strlen(text), from = b;
+    for (int i = 0; i < *n; i++) {
+        size_t ea, eb;
+        if (ux_selection_range(&v[i], &ea, &eb) && eb > from) from = eb;
+    }
+    for (size_t pass = 0; pass < 2; pass++) {
+        size_t lo = pass == 0 ? from : 0, hi = pass == 0 ? tl : from;
+        for (size_t i = lo; i + len <= hi; i++)
+            if (!strncmp(text + i, text + a, len) && !(i == a && i + len == b))
+                return ux_multisel_add(v, n, max, i, i + len);
+    }
+    return -1;
+}
+
+char *ux_multisel_text(const UxSelection *primary, const UxSelection *v, int n,
+                       const char *text) {
+    UxSelection *all[UX_SEL_MAX];
+    int k = multisel_collect((UxSelection *)primary, (UxSelection *)v, n, all, UX_SEL_MAX);
+    if (!text) return NULL;
+    /* ascending by start so the copied text follows the buffer */
+    for (int i = 1; i < k; i++) {
+        UxSelection *cur = all[i];
+        int j = i;
+        while (j > 0 && all[j - 1]->anchor > cur->anchor) { all[j] = all[j - 1]; j--; }
+        all[j] = cur;
+    }
+    Sb out; sb_init(&out);
+    for (int i = 0; i < k; i++) {
+        char *part = ux_selection_text(all[i], text);
+        if (!part) continue;
+        if (out.len) sb_addch(&out, '\n');
+        sb_add(&out, part);
+        free(part);
+    }
+    if (!out.len) { sb_free(&out); return NULL; }
+    return out.s;
+}
+
+char *ux_multisel_transform(UxSelection *primary, UxSelection *v, int n,
+                            const char *text, UxTransform kind) {
+    UxSelection *all[UX_SEL_MAX];
+    int k = multisel_collect(primary, v, n, all, UX_SEL_MAX);
+    if (!text || k == 0) return NULL;
+    /* last range first: earlier offsets stay valid */
+    for (int i = 1; i < k; i++) {
+        UxSelection *cur = all[i];
+        int j = i;
+        while (j > 0 && all[j - 1]->head > cur->head) { all[j] = all[j - 1]; j--; }
+        all[j] = cur;
+    }
+    char *cur = xstrdup(text);
+    for (int i = k - 1; i >= 0; i--) {
+        size_t a, b;
+        if (!ux_selection_range(all[i], &a, &b)) continue;
+        size_t old = strlen(cur);
+        char *next = ux_transform(cur, a, b, kind);
+        if (!next) continue;
+        size_t delta = strlen(next) - old;
+        free(cur);
+        cur = next;
+        all[i]->anchor = a;
+        all[i]->head = b + delta;
+        for (int j = 0; j < k; j++) {       /* shift ranges after this one */
+            if (j == i || all[j]->anchor < b) continue;
+            all[j]->anchor += delta;
+            all[j]->head += delta;
+        }
+    }
+    return cur;
+}
+
 const char *ux_transform_label(UxTransform kind) {
     switch (kind) {
         case UX_XFORM_UPPER:       return "uppercase";

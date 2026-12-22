@@ -39,7 +39,7 @@ typedef struct { int code; uint32_t cp; } Key;
 enum {
     K_NONE = 0, K_CHAR, K_ENTER, K_ALTENTER, K_CTRLJ, K_ESC, K_TAB, K_BTAB,
     K_UP, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN,
-    K_BSP, K_DEL, K_PASTE, K_WHEELUP, K_WHEELDOWN, K_MOUSE, K_MOUSEREL, K_MOUSEDRAG,
+    K_BSP, K_DEL, K_PASTE, K_WHEELUP, K_WHEELDOWN, K_MOUSE, K_MOUSEREL, K_MOUSEDRAG, K_MOUSE_ALT,
     K_ALTUP, K_ALTDOWN,        /* Alt/Option + arrow (group jumps) */
     K_ALT,                     /* Alt/Option + printable: cp holds the char */
     K_CTRL = 100 /* K_CTRL + control byte, e.g. Ctrl+C arrives as byte 3 */

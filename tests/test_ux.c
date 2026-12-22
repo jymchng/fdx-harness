@@ -394,6 +394,48 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_undo_depth(&us) == UX_UNDO_MAX);   /* bounded */
     ux_undo_free(&us);
     CHECK(us.nundo == 0 && us.nredo == 0);
+
+    /* multi-range selection: bounded, deduped, joined, transformed */
+    UxSelection mp, mv[4];
+    int mn = 0;
+    memset(&mp, 0, sizeof mp);
+    memset(mv, 0, sizeof mv);
+    ux_selection_start(&mp, 0);
+    ux_selection_head(&mp, 2);
+    CHECK(ux_multisel_add(mv, &mn, 3, 5, 7) == 0);
+    CHECK(ux_multisel_add(mv, &mn, 3, 7, 5) == 0);   /* normalized duplicate */
+    CHECK(mn == 1);
+    CHECK(ux_multisel_add(mv, &mn, 3, 9, 11) == 1);
+    CHECK(ux_multisel_add(mv, &mn, 3, 13, 15) == 2);
+    CHECK(ux_multisel_add(mv, &mn, 3, 17, 19) == -1); /* bounded */
+    const char *mtext = "0123456789abcdefghij";
+    char *joined = ux_multisel_text(&mp, mv, mn, mtext);
+    CHECK(joined && !strcmp(joined, "01\n56\n9a\nde"));
+    free(joined);
+
+    UxSelection np, nv[4];
+    int nn = 0;
+    memset(&np, 0, sizeof np);
+    memset(nv, 0, sizeof nv);
+    ux_selection_start(&np, 0);
+    ux_selection_head(&np, 2);
+    const char *nt = "01 xx 01 yy 01";
+    CHECK(ux_multisel_next(&np, nv, &nn, 3, nt) == 0);
+    CHECK(nn == 1 && nv[0].anchor == 6);
+    CHECK(ux_multisel_next(&np, nv, &nn, 3, nt) == 1);
+    CHECK(nn == 2 && nv[1].anchor == 12);
+
+    UxSelection tprim, tsel[2];
+    int tn = 0;
+    memset(&tprim, 0, sizeof tprim);
+    memset(tsel, 0, sizeof tsel);
+    ux_selection_start(&tprim, 0);
+    ux_selection_head(&tprim, 2);
+    ux_multisel_add(tsel, &tn, 2, 6, 8);
+    char *tr = ux_multisel_transform(&tprim, tsel, tn, "ab cd ef", UX_XFORM_UPPER);
+    CHECK(tr && !strcmp(tr, "AB cd EF"));
+    free(tr);
+    CHECK(tprim.anchor == 0 && tprim.head == 2 && tsel[0].anchor == 6 && tsel[0].head == 8);
     CHECK(ux_is_double_click(1000, 2, 2, 1300));
     CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */

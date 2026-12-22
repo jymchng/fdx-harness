@@ -98,6 +98,11 @@ Mouse and keyboard share one selection:
   so `y` (or Esc) still applies.
 - **Double click** selects the word under the pointer; **triple click** selects
   the whole line (500 ms window on the same row).
+- **Several ranges:** `g` adds the next occurrence of the primary selection and
+  Alt+click adds the word under the pointer, up to eight ranges. The action bar
+  shows the count, and copy, append and transforms apply to every range
+  (edits run last-to-first so the offsets stay valid). The undo stack still
+  restores the buffer and the primary range.
 - Keyboard extension (`h/j/k/l`, arrows, `w/b`) and the yank-ring copy are
   unchanged. The footer action bar lists the keys while a selection is active,
   and the regex match count once a pattern has run. Replacement is literal,

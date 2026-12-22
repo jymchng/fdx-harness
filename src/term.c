@@ -371,9 +371,9 @@ static int parse_one(Key *k, int allow_lone_esc) {
                     pend_take(j + 1);
                     if (btn == 64) { k->code = K_WHEELUP; k->cp = 0; return 1; }
                     if (btn == 65) { k->code = K_WHEELDOWN; k->cp = 0; return 1; }
-                    if ((btn == 0 || btn == 32) && fin == 'M') {
-                        /* left press or a drag with the button held */
-                        k->code = btn == 32 ? K_MOUSEDRAG : K_MOUSE;
+                    if ((btn == 0 || btn == 8 || btn == 32) && fin == 'M') {
+                        /* left press (alt = 8) or a drag with the button held */
+                        k->code = btn == 32 ? K_MOUSEDRAG : btn == 8 ? K_MOUSE_ALT : K_MOUSE;
                         k->cp = ((uint32_t)(my > 0 ? my - 1 : 0) << 16) |
                                 (uint32_t)(mx > 0 ? mx - 1 : 0);
                         return 1;

@@ -223,7 +223,8 @@ int ux_regex_find(const char *text, const char *pattern, size_t from, int dir,
 /* Count matches, bounded by max (and UX_REGEX_MAX_MATCHES); 0 on bad input. */
 size_t ux_regex_count(const char *text, const char *pattern, size_t max);
 /* Select the whole buffer. */
-void ux_selection_all(UxSelection *s, const char *text);/* Select the whole buffer. */
+void ux_selection_all(UxSelection *s, const char *text);void ux_selection_all(UxSelection *s, const char *text);
+/* Select the whole buffer. */
 void ux_selection_all(UxSelection *s, const char *text);
 /* Count regex matches fully inside [start,end), bounded. */
 size_t ux_regex_count_range(const char *text, const char *pattern,
@@ -251,10 +252,24 @@ const char *ux_transform_label(UxTransform kind);
 /* Applies the transform to text[start,end) and returns the whole new text
  * (caller frees), or NULL when the range is empty or out of bounds. ASCII
  * case mapping only; the byte length may change for sort/dedupe. */
-char *ux_transform(const char *text, size_t start, size_t end, UxTransform kind);/* Applies the transform to text[start,end) and returns the whole new text
- * (caller frees), or NULL when the range is empty or out of bounds. ASCII
- * case mapping only; the byte length may change for sort/dedupe. */
 char *ux_transform(const char *text, size_t start, size_t end, UxTransform kind);
+
+/* ---- multi-range selection ---- */
+#define UX_SEL_MAX 8
+/* Adds a range unless it duplicates an existing one or the list is full.
+ * Returns its index, or -1. */
+int ux_multisel_add(UxSelection *v, int *n, int max, size_t anchor, size_t head);
+/* Finds the next occurrence of the primary selection after the last range
+ * (wrapping) and appends it. Returns its index, or -1. */
+int ux_multisel_next(UxSelection *primary, UxSelection *v, int *n, int max,
+                     const char *text);
+/* Selected text of every range, in ascending position order, one per line. */
+char *ux_multisel_text(const UxSelection *primary, const UxSelection *v, int n,
+                       const char *text);
+/* Applies a transform to every range (last first so offsets stay valid) and
+ * returns the whole new text; ranges are updated in place. */
+char *ux_multisel_transform(UxSelection *primary, UxSelection *v, int n,
+                            const char *text, UxTransform kind);
 /* ---- bounded undo/redo for selection edits ---- */
 #define UX_UNDO_MAX 16
 typedef struct { char *text; size_t anchor, head; } UxUndoEntry;

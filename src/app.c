@@ -2678,6 +2678,7 @@ static void selection_begin(App *ap) {
     }
     ux_undo_free(&ap->sel_undo);
     ux_undo_init(&ap->sel_undo);
+    ap->nmulti = 0;
     ux_selection_start(&ap->sel, 0);
     ap->dirty = 1;
 }
@@ -2740,7 +2741,9 @@ static void selection_replace(App *ap, int all) {
 
 /* Copy the visual selection into the ring with the shared policy. */
 static void selection_copy(App *ap) {
-    char *text = ux_selection_text(&ap->sel, ap->sel_text.s);
+    char *text = ap->nmulti > 0
+        ? ux_multisel_text(&ap->sel, ap->multi, ap->nmulti, ap->sel_text.s)
+        : ux_selection_text(&ap->sel, ap->sel_text.s);
     if (!text) {
         toast(ap, UX_TOAST_ERROR, "nothing selected");
         return;
@@ -3027,12 +3030,38 @@ static void dispatch(App *ap, Key *k) {
             if (!ux_selection_range(&ap->sel, &a, &b)) {
                 toast(ap, UX_TOAST_ERROR, "nothing selected");
             } else {
-                for (size_t i = 0; i < sizeof X / sizeof *X; i++)
-                    if (X[i].key == ch) {
+                for (size_t i = 0; i < sizeof X / sizeof *X; i++) {
+                    if (X[i].key != ch) continue;
+                    if (ap->nmulti > 0) {
+                        ux_undo_record(&ap->sel_undo, ap->sel_text.s,
+                                       ap->sel.anchor, ap->sel.head);
+                        char *next = ux_multisel_transform(&ap->sel, ap->multi,
+                                                          ap->nmulti, ap->sel_text.s,
+                                                          X[i].kind);
+                        if (next) {
+                            sb_clear(&ap->sel_text);
+                            sb_add(&ap->sel_text, next);
+                            free(next);
+                            toast(ap, UX_TOAST_TURN_DONE, ux_transform_label(X[i].kind));
+                        } else {
+                            toast(ap, UX_TOAST_ERROR, "nothing to transform");
+                        }
+                    } else {
                         selection_apply_transform(ap,
                             ux_transform(ap->sel_text.s, a, b, X[i].kind), a, b, X[i].kind);
-                        break;
                     }
+                    break;
+                }
+            }
+        } else if (ch == 'g') {
+            int idx = ux_multisel_next(&ap->sel, ap->multi, &ap->nmulti,
+                                       UX_SEL_MAX - 1, ap->sel_text.s);
+            if (idx < 0) {
+                toast(ap, UX_TOAST_ERROR, "no further occurrence");
+            } else {
+                char fb[48];
+                snprintf(fb, sizeof fb, "%d selections", ap->nmulti + 1);
+                toast(ap, UX_TOAST_TURN_DONE, fb);
             }
         } else if (ch == 'R') {
             if (!ap->sel_regex[0]) toast(ap, UX_TOAST_ERROR, "press r first to set a pattern");
@@ -3072,7 +3101,9 @@ static void dispatch(App *ap, Key *k) {
         } else if (ch == 'A') {
             ux_selection_all(&ap->sel, ap->sel_text.s);
         } else if (ch == 'a') {
-            char *text = ux_selection_text(&ap->sel, ap->sel_text.s);
+            char *text = ap->nmulti > 0
+                ? ux_multisel_text(&ap->sel, ap->multi, ap->nmulti, ap->sel_text.s)
+                : ux_selection_text(&ap->sel, ap->sel_text.s);
             if (text) {
                 ed_insert(active_editor(ap), text, strlen(text));
                 toast(ap, UX_TOAST_TURN_DONE, "selection appended to the prompt");
@@ -3089,6 +3120,13 @@ static void dispatch(App *ap, Key *k) {
             } else {
                 toast(ap, UX_TOAST_ERROR, "no other match for the selection");
             }
+        } else if (k->code == K_MOUSE_ALT) {
+            int x = (int)(k->cp & 0xffff), y = (int)(k->cp >> 16);
+            size_t off = conversation_offset_at(ap, x, y);
+            size_t wa = off, wb = off;
+            ux_word_range(ap->sel_text.s, off, &wa, &wb);
+            if (ux_multisel_add(ap->multi, &ap->nmulti, UX_SEL_MAX - 1, wa, wb) < 0)
+                toast(ap, UX_TOAST_ERROR, "selection limit reached");
         } else if (k->code == K_MOUSE) {
             /* click extends to the cell it landed on: same layout records as
              * the normal mouse path, so both stay consistent. A second and
