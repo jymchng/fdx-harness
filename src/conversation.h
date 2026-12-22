@@ -8,8 +8,17 @@
 
 typedef enum { MSG_USER, MSG_AGENT, MSG_ACTIVITY, MSG_PASTED, MSG_ERROR, MSG_SYSTEM } MsgType;
 typedef enum { ACT_PENDING, ACT_RUNNING, ACT_DONE, ACT_FAIL } ActStatus;
+/* How to present an activity's detail lines. Diff lines are colored by their
+ * +/-/@@ prefix; everything else is plain text. */
+typedef enum { ACT_DETAIL_TEXT, ACT_DETAIL_DIFF } ActDetailKind;
 
-typedef struct { char *summary; char *detail; ActStatus status; int elapsed; } Activity;
+typedef struct {
+    char *summary;
+    char *detail;
+    ActDetailKind detail_kind;
+    ActStatus status;
+    int elapsed;
+} Activity;
 
 typedef struct { char *id; char *content; size_t lines; int expanded; } Attachment;
 
@@ -69,6 +78,8 @@ Msg *conv_add_error(Conv *c, const char *text);
 Msg *conv_add_system(Conv *c, const char *text);
 void msg_append(Msg *m, const char *text, size_t n);
 void conv_set_activity(Msg *m, const char *summary, const char *detail, ActStatus st);
+/* Classify the detail lines set by the last conv_set_activity call. */
+void conv_set_activity_kind(Msg *m, ActDetailKind kind);
 void conv_clear(Conv *c);
 void conv_free_msgs(Conv *c);
 void conv_compact(Conv *c, size_t keep);

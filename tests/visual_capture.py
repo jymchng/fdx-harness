@@ -362,6 +362,8 @@ def render_main():
         assert wait_for(app, "Created notes.txt", 14.0), "file created"
         assert wait_idle(app), "idle after create"
         settle(app)
+        # 33 write result: numbered content preview under the tool row
+        goldens["33-write-preview"] = frame(app)
 
         # 32 plan approval dialog: Shift+Tab to plan, ask for a plan, the
         # model calls ExitPlanMode and the dialog waits for a decision
@@ -475,6 +477,16 @@ def render_main():
 
         # 24 completed response (reflowed screen after the live resize)
         goldens["24-completed-response"] = frame(app)
+
+        # 34 edit result: red/green diff preview under the tool row
+        send(app, "\x15", 0.3)
+        send(app, "add a comment to @src/main.c\r", 0.6)
+        assert wait_for(app, "Do you want to proceed?", 10.0), "approval for edit"
+        send(app, "\r", 2.0)
+        assert wait_for(app, "Modified src/main.c", 14.0), "edit done"
+        assert wait_idle(app), "idle after edit"
+        settle(app)
+        goldens["34-edit-diff"] = frame(app)
 
         # 25 Agents Hub details pane (Tab) for the selected session
         send(app, "\x07", 0.8)                          # Ctrl+G hub

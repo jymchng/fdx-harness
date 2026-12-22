@@ -66,6 +66,7 @@ typedef struct FdxSession {
     size_t delta_sent;
     int delta_open;
     char last_activity[512];
+    unsigned long last_detail_hash;    /* detect detail-only activity updates */
 
     /* connected clients */
     SessClient *clients; size_t ncli, ccap;
