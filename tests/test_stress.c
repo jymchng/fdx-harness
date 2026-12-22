@@ -21,7 +21,7 @@ static int fails = 0;
 
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
-    char binpath[600];
+    char binpath[4096];
     if (!realpath("./fdx-session", binpath)) { fprintf(stderr, "fdx-session not built\n"); return 1; }
     setenv("FDX_RUNTIME_DIR", "/tmp/fdx-test-stress-rt", 1);
     setenv("FDX_SESSION_BIN", binpath, 1);

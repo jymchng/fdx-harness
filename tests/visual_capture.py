@@ -262,7 +262,7 @@ def render_main():
         # 03 user message + full reply (long streamed greeting)
         send(app, "hello\r", 0.5)
         assert wait_for(app, "On the simulated backend", 16.0), "greet response"
-        assert wait_idle(app, must_see=True), "session idle after greet"
+        assert wait_for(app, "Ctrl+C interrupts me at any time.", 16.0), "greet complete"
         settle(app)
         goldens["03-user-message"] = frame(app)
 

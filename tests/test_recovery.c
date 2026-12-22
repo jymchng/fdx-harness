@@ -47,7 +47,7 @@ static int wait_status(FdxIpcClient *c, const char *want, int timeout_ms) {
 
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
-    char binpath[600];
+    char binpath[4096];
     if (!realpath("./fdx-session", binpath)) { fprintf(stderr, "fdx-session not built\n"); return 1; }
     setenv("FDX_RUNTIME_DIR", "/tmp/fdx-test-recovery-rt", 1);
     setenv("FDX_SESSION_BIN", binpath, 1);

@@ -95,7 +95,7 @@ static int run_cli(const char *verb, const char *proj, char *id_out, size_t idn,
 
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
-    char binpath[600];
+    char binpath[4096];
     if (!realpath("./fdx-session", binpath)) {
         fprintf(stderr, "FAIL: ./fdx-session not built\n");
         return 1;
