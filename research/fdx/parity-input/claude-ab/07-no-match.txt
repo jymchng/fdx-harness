@@ -1,0 +1,36 @@
+===== 07-no-match =====
+keys: typed zzz
+cursor: 7,29  pane: 100x32
+---
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  gpt-6-luna with low effort · API Usage Billing
+ ▝▝   ▝▝   /data/workspace/ctrl-r-lab2
+
+⚠ Model "gpt-6-luna" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see
+  ]8;id=6mdv8p;https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id\the docs]8;;\
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Search prompts · everywhere
+                   ╭─────────────────────────────────────────────────────────────────────────────╮
+                   │ /zzz                                                                        │
+                   │                                                                             │
+                   │                                                                             │
+                   │                                                                             │
+                   │                                                                             │
+    3h ago   @zzz  │                                                                             │
+  ❯ 1h ago   /zzz  ╰─────────────────────────────────────────────────────────────────────────────╯
+  ⌕ zzz
+
+  ↑/↓ to navigate · ctrl+s to change scope · Enter to use · Esc to cancel

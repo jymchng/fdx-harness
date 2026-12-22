@@ -875,6 +875,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ap.hist_path = xstrdupf("%s/.local/state/fdx/history-%016llx",
                             fs_home_dir(), (unsigned long long)hash_str(ap.root));
     ed_history_load(&ap.new_ed, ap.hist_path);
+    ap.new_ed.hist_base = ap.new_ed.nh;   /* earlier entries are persisted history */
 
     if (smgr_init(&ap.smgr, &ap.cfg) != 0) {
         term_restore();

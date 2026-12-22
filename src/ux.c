@@ -424,6 +424,33 @@ int ux_hist_match(const char *entry, const char *query) {
     return strcasestr(entry, query) != NULL;
 }
 
+int ux_hist_search(char *const *hist, size_t n, int start,
+                   const char *query, int dir) {
+    if (!hist || n == 0) return -1;
+    if (start < -1 || start > (int)n) start = (int)n;
+    if (dir < 0) {
+        for (int i = (start < 0 ? (int)n : start) - 1; i >= 0; i--)
+            if (ux_hist_match(hist[i], query)) return i;
+    } else {
+        for (int i = start + 1; i >= 0 && i < (int)n; i++)
+            if (ux_hist_match(hist[i], query)) return i;
+    }
+    return -1;
+}
+
+int ux_hist_scope_next(int scope) {
+    if (scope < 0 || scope >= UX_HIST_SCOPE_COUNT) return 0;
+    return (scope + 1) % UX_HIST_SCOPE_COUNT;
+}
+
+const char *ux_hist_scope_label(int scope) {
+    switch (scope) {
+        case 1: return "session";
+        case 2: return "project";
+        default: return "everywhere";
+    }
+}
+
 /* ---------- themes ---------- */
 /* ANSI-16 palette presets; dark/light variants accent-differentiate, the
  * ansi presets pin the accent to the terminal default (max compatibility). */

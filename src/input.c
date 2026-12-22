@@ -326,6 +326,33 @@ int ed_history_load(Editor *e, const char *path) {
     return added;
 }
 
+char **ed_history_read(const char *path, size_t *n) {
+    if (n) *n = 0;
+    char *data = NULL;
+    size_t len = 0;
+    if (!path || fs_read_file(path, &data, &len) != 0) { free(data); return NULL; }
+    char **v = NULL;
+    size_t cnt = 0, cap = 0, i = 0;
+    while (i < len) {
+        size_t j = i;
+        while (j < len && data[j] != '\n') j++;
+        Sb dec; sb_init(&dec);
+        hist_decode(data + i, j - i, &dec);
+        if (dec.len) {
+            if (cnt == cap) {
+                cap = cap ? cap * 2 : 16;
+                v = xrealloc(v, cap * sizeof *v);
+            }
+            v[cnt++] = xstrndup(dec.s, dec.len);
+        }
+        sb_free(&dec);
+        i = j < len ? j + 1 : j;
+    }
+    free(data);
+    if (n) *n = cnt;
+    return v;
+}
+
 int ed_history_append(const char *path, const char *text) {
     if (!path || !text || !text[0]) return -1;
     /* create the state directory on first use */
