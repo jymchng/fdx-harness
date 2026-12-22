@@ -267,6 +267,7 @@ def normalize(text):
     t = re.sub(r"\d+s\)", "Ns)", t)                 # elapsed seconds
     t = re.sub(r"([✓✗]) \d+s\b", r"\1", t)         # tool elapsed suffix is timing-dependent
     t = re.sub(r"\b(running|done)\s+\d+s\b", r"\1 Ns", t)  # task-manager runtime
+    t = re.sub(r"\b(Running|Completed|Failed|Stopped|Waiting|Idle)\s+\d+s\b", r"\1 Ns", t)  # team elapsed
     t = re.sub(r"\[\d\d:\d\d\]", "[HH:MM]", t)      # transcript timestamps
     # content previews can embed a generated date/time; it changes every run
     t = re.sub(r"\b\d{4}-\d\d-\d\d \d\d:\d\d(?::\d\d)?\b", "<TIMESTAMP>", t)
@@ -794,6 +795,14 @@ def render_subagent():
         assert wait_for(app, "agents · 2", 15.0), "delegated subagent listed"
         settle(app)
         goldens["46-hub-subagent-nested"] = frame(app)
+        send(app, "\x1b", 0.3)                          # close details
+        send(app, "\x07", 0.5)                          # back to conversation
+        send(app, "\x14", 0.6)                          # Ctrl+T team panel
+        assert wait_for(app, "coder-2", 6.0), "team panel lists the subagent"
+        send(app, "\x1b[B", 0.2)                        # select coder-2
+        send(app, "\r", 0.4)                            # expand its details
+        settle(app)
+        goldens["47-team-subagent-expanded"] = frame(app)
     finally:
         cleanup(app)
     return goldens

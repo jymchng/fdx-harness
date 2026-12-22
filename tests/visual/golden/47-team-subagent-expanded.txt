@@ -1,0 +1,24 @@
+✻ fdx / Agents                                                          2 agents
+  lead-1                lead            Completed   hello                    11s
+› └ coder-2             coder           Completed   nested                    9s
+      From lead-1 · workspace ws-coder-2 · restarts 0 · queued 0
+      nested
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ agent · enter expand · P pause · R resume · S stop · B tasks · esc back

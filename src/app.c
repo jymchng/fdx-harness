@@ -3031,6 +3031,11 @@ static void dispatch(App *ap, Key *k) {
             switch (k->code) {
                 case K_UP: if (ap->team_sel > 0) ap->team_sel--; break;
                 case K_DOWN: if (ap->team_sel < (int)n - 1) ap->team_sel++; break;
+                case K_ENTER:
+                case CTRL_KEY('o'):
+                    ap->team_expanded = !ap->team_expanded;
+                    ap->dirty = 1;
+                    break;
                 case K_CHAR: {
                     if (k->cp == 'b' || k->cp == 'B') {
                         ap->tasks_sel = 0;

@@ -913,7 +913,7 @@ static void draw_footer(App *ap, int y0) {
         else if (ap->state == ST_REWIND)
             hints = "↑↓ checkpoint · tab code on/off · enter rewind · esc cancel";
         else if (ap->state == ST_TEAM)
-            hints = "↑↓ agent · P pause · R resume · S stop · F refresh · B background tasks · esc back";
+            hints = "↑↓ agent · enter expand · P pause · R resume · S stop · B tasks · esc back";
         else if (ap->state == ST_TASKS)
             hints = ap->tasks_confirm ? "y confirm stop · n cancel"
                                       : "↑↓ select · x stop · X stop visible · s status · a agent · o sort · g group · r refresh · esc back";
@@ -991,11 +991,36 @@ static void draw_team(App *ap, int y0, int rows) {
         put_right(y, age, FG_GRAY, AT_DIM);
         const char *what = j_as_str(j_obj_get(a, "operation"), "");
         if (!what[0]) what = j_as_str(j_obj_get(a, "task"), "");
+        const char *task_text = j_as_str(j_obj_get(a, "task"), "");
+        const char *op_text = j_as_str(j_obj_get(a, "operation"), "");
         int what_x = status_x + 12;
         if (what[0] && W > what_x + 8) {
             char *cut = ellipsize(what, W - what_x - 8);
             put_text(what_x, y, cut, FG_GRAY, AT_DIM, W - what_x);
             free(cut);
+        }
+        if (sel && ap->team_expanded && y + 1 < y0 + rows) {
+            const char *parent = j_as_str(j_obj_get(a, "parent"), "");
+            const char *ws = j_as_str(j_obj_get(a, "workspace"), "");
+            long restarts = j_as_long(j_obj_get(a, "restarts"), 0);
+            long queued = j_as_long(j_obj_get(a, "pending_messages"), 0);
+            y++;
+            char line[512];
+            snprintf(line, sizeof line, "From %s · workspace %s · restarts %ld · queued %ld",
+                     parent[0] ? parent : "main", ws[0] ? ws : "shared", restarts, queued);
+            char *cut = ellipsize(line, W - name_x - 2);
+            put_text(name_x + 2, y++, cut, FG_GRAY, AT_DIM, W - name_x - 2);
+            free(cut);
+            if (y < y0 + rows && task_text[0]) {
+                cut = ellipsize(task_text, W - name_x - 2);
+                put_text(name_x + 2, y++, cut, FG_GRAY, AT_DIM, W - name_x - 2);
+                free(cut);
+            }
+            if (y < y0 + rows && op_text[0]) {
+                cut = ellipsize(op_text, W - name_x - 2);
+                put_text(name_x + 2, y++, cut, FG_GRAY, AT_DIM, W - name_x - 2);
+                free(cut);
+            }
         }
         y++;
     }

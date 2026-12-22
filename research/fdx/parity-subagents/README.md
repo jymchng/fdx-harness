@@ -53,3 +53,24 @@ details row.
 Not implemented: token counters per subagent (the agent model has no token
 accounting), subagent transcript browsing in the TUI, and expand/collapse of
 subagent output (the conversation already folds tool output with Ctrl+O).
+
+### Follow-up: task panel expansion
+
+Claude's `/tasks` panel lists background work (`❯ ✔ Write socket haiku  done ·
+gpt-6-luna`) with `↑/↓ navigate · Enter view · Esc close`, and `ctrl+o` expands
+agent output in the conversation.
+
+fdx's `Ctrl+T` team panel now supports the expand flow:
+
+- rows stay nested and carry status + elapsed;
+- `Enter` (or `Ctrl+O`) toggles details for the selected agent: breadcrumb
+  parent (`From lead-1`), workspace, task, operation, restart count and
+  queued messages;
+- the footer advertises `enter expand`, and `P/R/S/B/Esc` management keys are
+  unchanged.
+
+Token counters are not shown because fdx's agent model has no token
+accounting; elapsed time and queued work are the available status data.
+
+Visual golden `47-team-subagent-expanded` covers the expanded coder under its
+lead.

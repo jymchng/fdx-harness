@@ -130,6 +130,7 @@ typedef struct {
     int diff_sel, diff_open, diff_off;
     /* in-session agents panel (PRD 15.1) */
     int team_sel;
+    int team_expanded;             /* Enter / Ctrl+O: show the selected agent's details */
     JVal *team;            /* agent.list snapshot (owned) */
     int tasks_sel;
     JVal *tasks;           /* terminal.list snapshot (owned) */
