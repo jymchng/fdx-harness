@@ -11,6 +11,8 @@
 #include "session/session.h"
 #include "tui_client.h"
 #include "config.h"
+#include "permissions.h"
+#include "ux.h"
 #include "util.h"
 #include "ipc/json.h"
 
@@ -214,8 +216,27 @@ int headless_main(const char *project, const char *prompt_arg, const char *forma
         while (now_ms() < deadline) {
             if (g_interrupted) { interrupted = 1; tui_interrupt(t); break; }
             tui_pump(t, HEADLESS_PUMP_MS);
-            /* headless mode cannot ask a human: decline pending approvals */
-            if (t->appr_pending) tui_reject_ex(t, "headless mode: approval not available");
+            /* headless mode cannot ask a human: apply the permission mode
+             * (auto/bypass/acceptEdits may approve, dontAsk declines) */
+            if (t->appr_pending) {
+                int pm = ux_mode_from_name(cfg.perm_default_mode);
+                if (pm == UX_MODE_BYPASS && cfg.perm_disable_bypass) pm = UX_MODE_MANUAL;
+                int is_edit = (t->appr_title &&
+                               (strcasestr(t->appr_title, "file") ||
+                                strcasestr(t->appr_title, "edit") ||
+                                strcasestr(t->appr_title, "write") ||
+                                strcasestr(t->appr_title, "create"))) ||
+                              perm_is_fs_edit_command(t->appr_target);
+                int dec = pm >= 0
+                    ? ux_mode_decide((UxMode)pm, is_edit, t->appr_destructive)
+                    : UX_DECIDE_ASK;
+                if (dec == UX_DECIDE_APPROVE)
+                    tui_approve(t, 0);
+                else
+                    tui_reject_ex(t, dec == UX_DECIDE_DECLINE
+                                         ? "declined by permission mode"
+                                         : "headless mode: approval not available");
+            }
             if (t->status == AG_DONE) { done = 1; break; }
             if (t->status == AG_FAILED) { failed = 1; break; }
             if (t->status == AG_STOPPED) { interrupted = 1; break; }

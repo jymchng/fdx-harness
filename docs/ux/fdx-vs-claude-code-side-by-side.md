@@ -154,11 +154,11 @@ not implement it; only tool/activity lines get any structural treatment.
 
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
 |---|---|---|---|
-| Cycle | auto → manual → accept edits → plan → auto **[O]** (10-modes notes; modes/cc-*) | manual → accept edits → plan → bypass permissions → manual **[F]** (`ux_mode_next`; `mode-mapping.md`) | Different |
+| Cycle | auto → manual → accept edits → plan → auto **[O]** (10-modes notes; modes/cc-*) | manual → accept edits → plan → auto → manual **[F]** (`ux_mode_next`; `mode-mapping.md`) | Close |
 | Default | auto in this build **[O]** (24) | manual **[F]** (`UX_MODE_MANUAL`) | Different |
-| Pill set | `⏵⏵ auto mode on`, `⏸ manual mode on`, `⏵⏵ accept edits on`, `⏸ plan mode on` **[O]** (mode captures) | `⏸ manual mode on`, `⏵⏵ accept edits on`, `⏸ plan mode on`, `⏵⏵⏵ bypass permissions on` **[F]** (`ux_mode_pill`) | Close |
+| Pill set | `⏵⏵ auto mode on`, `⏸ manual mode on`, `⏵⏵ accept edits on`, `⏸ plan mode on` **[O]** (mode captures) | `⏸ manual mode on`, `⏵⏵ accept edits on`, `⏸ plan mode on`, `⏵⏵ auto mode on`, `⏵⏵⏵ bypass permissions on`, `⏵⏵ don't ask mode on` **[F]** (`ux_mode_pill`) | Close |
 | Placement | Footer, pill first, hints after **[O]** (24) | Footer, pill first, hints after **[F]** (`draw_footer`) | Match |
-| Auto mode | Risk classifier that blocks unsafe calls **[O]** (docs + notices) | No equivalent; bypass skips prompts but destructive operations still prompt **[F]** (`mode-mapping.md`) | Missing |
+| Auto mode | Risk classifier that blocks unsafe calls **[O]** (docs + notices) | `auto` mode exists (non-destructive calls run, destructive ones prompt) but there is no classifier **[F]** (`ux_mode_decide`) | Partial |
 | Hub pill | Shortened to `⏵⏵ auto mode` **[O]** (41) | Full pill + hub hints **[F]** (golden 25) | Close |
 
 ## 10. Model / theme selectors
@@ -426,10 +426,10 @@ checkpoints, if included), `tests/test_ux.c`, a visual invariant.
 
 ## Secondary gaps (not in the top 10)
 
-- **Permission extras** — no auto-block countdown, no
-  `ctrl+x r to report unwanted prompt`, and the "always allow" scope is the
-  session rather than the project path (`src/render.c` `draw_approval`,
-  `src/app.c`).
+- **Permission extras** — no auto-block countdown and no
+  `ctrl+x r to report unwanted prompt`; "don't ask again" is session-scoped
+  for file edits (matching the reference docs) and persists a project rule
+  for Bash (`src/render.c` `draw_approval`, `src/app.c`).
 - **Queued messages** — fdx has no send-now (`ctrl+x ctrl+s`) and no
   Up-to-recall of queued messages (`src/app.c`, `src/tui_client.c`).
 - **Effort line and startup notices** — `◐ medium · /effort` and the `▎`

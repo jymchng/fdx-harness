@@ -22,6 +22,10 @@ void config_defaults(Config *c) {
     snprintf(c->provider, sizeof c->provider, "mock");
     c->max_iterations = 50;
     c->max_concurrent_agents = 4;
+    /* Claude Code auto-compacts near the window limit; 90% leaves room for
+     * the reply and the next tool round. */
+    c->context_window = 200000;
+    c->autocompact_pct = 90;
     c->animation = 1;
     c->show_activity = 1;
     c->auto_approve_reads = 1;
@@ -48,6 +52,7 @@ void config_defaults(Config *c) {
     c->ws_cleanup_completed = 0;
     snprintf(c->perm_mode, sizeof c->perm_mode, "autonomous");
     c->perm_network = 0;
+    snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "manual");
     c->exec_max_runtime_seconds = 3600;
     c->exec_detect_stuck = 1;
     c->exec_auto_restart = 1;
@@ -78,11 +83,35 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         else if (!strcmp(key, "discover_models")) c->discover_models = bval;
         else if (!strcmp(key, "max_iterations")) c->max_iterations = ival > 0 ? ival : 50;
         else if (!strcmp(key, "max_concurrent_agents")) c->max_concurrent_agents = ival > 0 ? ival : 4;
+        else if (!strcmp(key, "context_window")) c->context_window = ival > 0 ? ival : 0;
+        else if (!strcmp(key, "autocompact")) {
+            /* true/auto keeps the default threshold, false/off disables,
+             * a number sets the percentage of the window. */
+            if (!strcmp(val, "false") || !strcmp(val, "off") || ival == 0)
+                c->autocompact_pct = 0;
+            else if (!strcmp(val, "true") || !strcmp(val, "auto"))
+                c->autocompact_pct = 90;
+            else
+                c->autocompact_pct = ival > 0 && ival <= 100 ? ival : 90;
+        }
     } else if (!strcmp(section, "ui")) {
         if (!strcmp(key, "animation")) c->animation = bval;
         else if (!strcmp(key, "show_activity")) c->show_activity = bval;
     } else if (!strcmp(section, "permissions")) {
-        if (!strcmp(key, "auto_approve_reads")) c->auto_approve_reads = bval;
+        /* one block for every [permissions] key: a second `else if` for the
+         * same section would be unreachable and silently drop keys */
+        if (!strcmp(key, "mode")) {
+            if (!strcmp(val, "autonomous") || !strcmp(val, "allowlist") ||
+                !strcmp(val, "always_ask") || !strcmp(val, "tiers"))
+                snprintf(c->perm_mode, sizeof c->perm_mode, "%s", val);
+        }
+        else if (!strcmp(key, "network")) c->perm_network = bval;
+        else if (!strcmp(key, "default_mode")) snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", val);
+        else if (!strcmp(key, "disable_bypass")) c->perm_disable_bypass = bval;
+        else if (!strcmp(key, "allow")) config_perm_add(&c->perm_allow, val, PERM_SRC_CONFIG);
+        else if (!strcmp(key, "deny")) config_perm_add(&c->perm_deny, val, PERM_SRC_CONFIG);
+        else if (!strcmp(key, "ask")) config_perm_add(&c->perm_ask, val, PERM_SRC_CONFIG);
+        else if (!strcmp(key, "auto_approve_reads")) c->auto_approve_reads = bval;
         else if (!strcmp(key, "auto_approve_writes")) c->auto_approve_writes = bval;
         else if (!strcmp(key, "auto_approve_commands")) c->auto_approve_commands = bval;
     } else if (!strcmp(section, "sessions")) {
@@ -115,16 +144,6 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         }
         else if (!strcmp(key, "preserve_on_failure")) c->ws_preserve_on_failure = bval;
         else if (!strcmp(key, "cleanup_completed")) c->ws_cleanup_completed = bval;
-    } else if (!strcmp(section, "permissions")) {
-        if (!strcmp(key, "mode")) {
-            if (!strcmp(val, "autonomous") || !strcmp(val, "allowlist") ||
-                !strcmp(val, "always_ask") || !strcmp(val, "tiers"))
-                snprintf(c->perm_mode, sizeof c->perm_mode, "%s", val);
-        }
-        else if (!strcmp(key, "network")) c->perm_network = bval;
-        else if (!strcmp(key, "auto_approve_reads")) c->auto_approve_reads = bval;
-        else if (!strcmp(key, "auto_approve_writes")) c->auto_approve_writes = bval;
-        else if (!strcmp(key, "auto_approve_commands")) c->auto_approve_commands = bval;
     } else if (!strcmp(section, "execution")) {
         if (!strcmp(key, "max_runtime_seconds")) c->exec_max_runtime_seconds = ival > 0 ? ival : 3600;
         else if (!strcmp(key, "detect_stuck_agents")) c->exec_detect_stuck = bval;
@@ -172,6 +191,8 @@ static void apply_env_overrides(Config *c) {
     const char *be = getenv("FDX_BASE_URL");
     if (be && *be) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", be);
     c->discover_models = env_bool(getenv("FDX_DISCOVER_MODELS"), c->discover_models);
+    const char *pme = getenv("FDX_PERMISSION_MODE");
+    if (pme && *pme) snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", pme);
 }
 
 int config_load(Config *c, const char *explicit_path) {
@@ -230,7 +251,22 @@ int config_load(Config *c, const char *explicit_path) {
 
 /* ---- Claude-Code-style JSON settings ---- */
 
-static void settings_apply_obj(Config *c, JVal *o, HookSource src) {
+static void settings_apply_rule_list(PermRuleSet *set, JVal *v, int source) {
+    if (!v) return;
+    if (v->t != J_ARR) {
+        fprintf(stderr, "fdx: ignoring permissions rule list: expected an array of strings\n");
+        return;
+    }
+    for (size_t i = 0; i < v->n; i++) {
+        if (v->items[i]->t != J_STR) {
+            fprintf(stderr, "fdx: ignoring non-string permission rule\n");
+            continue;
+        }
+        config_perm_add(set, v->items[i]->str, source);
+    }
+}
+
+static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_src) {
     if (!o || o->t != J_OBJ) return;
     const char *model = j_as_str(j_obj_get(o, "model"), "");
     if (model[0]) snprintf(c->default_model, sizeof c->default_model, "%s", model);
@@ -259,19 +295,33 @@ static void settings_apply_obj(Config *c, JVal *o, HookSource src) {
         }
     }
 
+    /* Claude Code permission rules. Lists merge across scopes; evaluation
+     * (deny -> ask -> allow) lives in permissions.c. */
+    JVal *perms = j_obj_get(o, "permissions");
+    if (perms && perms->t == J_OBJ) {
+        settings_apply_rule_list(&c->perm_deny,  j_obj_get(perms, "deny"),  source);
+        settings_apply_rule_list(&c->perm_ask,   j_obj_get(perms, "ask"),   source);
+        settings_apply_rule_list(&c->perm_allow, j_obj_get(perms, "allow"), source);
+        const char *dm = j_as_str(j_obj_get(perms, "defaultMode"), "");
+        if (dm[0]) snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", dm);
+        JVal *db = j_obj_get(perms, "disableBypassPermissionsMode");
+        if (db) c->perm_disable_bypass =
+            (db->t == J_STR && !strcmp(j_as_str(db, ""), "disable")) ||
+            j_as_bool(db, c->perm_disable_bypass);
+    }
     /* "hooks": Claude Code's matcher-group map keyed by lifecycle event.
      * All documented event names are parsed (so /hooks can show them);
      * fdx dispatches PreToolUse, PostToolUse and Stop. */
     JVal *hooks = j_obj_get(o, "hooks");
     if (hooks && hooks->t == J_OBJ) {
         for (size_t i = 0; i < hooks->n; i++)
-            hooks_parse_event(&c->hooks, hooks->keys[i], hooks->items[i], src);
+            hooks_parse_event(&c->hooks, hooks->keys[i], hooks->items[i], hook_src);
     }
     JVal *trust = j_obj_get(o, "trustProjectHooks");
     if (trust) c->hooks.trust_project = j_as_bool(trust, c->hooks.trust_project);
 }
 
-static void settings_load_file(Config *c, const char *path, HookSource src) {
+static void settings_load_file(Config *c, const char *path, int source, HookSource hook_src) {
     if (!path || !path[0]) return;
     FILE *f = fopen(path, "r");
     if (!f) return;
@@ -283,8 +333,8 @@ static void settings_load_file(Config *c, const char *path, HookSource src) {
     JVal *root = b.len ? j_parse(b.s, b.len) : NULL;
     sb_free(&b);
     /* a reload of the same source replaces its previous hooks */
-    hooks_clear_source(&c->hooks, src);
-    settings_apply_obj(c, root, src);
+    hooks_clear_source(&c->hooks, hook_src);
+    settings_apply_obj(c, root, source, hook_src);
     j_free(root);
 }
 
@@ -298,11 +348,160 @@ void config_load_settings(Config *c, const char *project_root) {
         snprintf(local, sizeof local, "%s/.fdx/settings.local.json", project_root);
     }
     const char *explicit = getenv("FDX_SETTINGS");
-    settings_load_file(c, user, HOOK_SRC_USER);
-    settings_load_file(c, proj, HOOK_SRC_PROJECT);
-    settings_load_file(c, local, HOOK_SRC_LOCAL);
-    settings_load_file(c, explicit, HOOK_SRC_EXPLICIT);
+    settings_load_file(c, user, PERM_SRC_USER, HOOK_SRC_USER);
+    settings_load_file(c, proj, PERM_SRC_PROJECT, HOOK_SRC_PROJECT);
+    settings_load_file(c, local, PERM_SRC_LOCAL, HOOK_SRC_LOCAL);
+    settings_load_file(c, explicit, PERM_SRC_ENV, HOOK_SRC_EXPLICIT);
     /* environment variables keep their per-key precedence (Claude: a paired
      * env var overrides the settings key) */
     apply_env_overrides(c);
+}
+
+/* ---- permission rule storage (shared with permissions.c) ---- */
+
+const char *config_perm_source_name(int source) {
+    switch (source) {
+        case PERM_SRC_CONFIG:  return "config.toml";
+        case PERM_SRC_USER:    return "user";
+        case PERM_SRC_PROJECT: return "project";
+        case PERM_SRC_LOCAL:   return "local";
+        case PERM_SRC_ENV:     return "env";
+        case PERM_SRC_RUNTIME: return "runtime";
+    }
+    return "unknown";
+}
+
+static void rule_trim(char *s) {
+    size_t n = strlen(s);
+    while (n && isspace((unsigned char)s[n - 1])) s[--n] = 0;
+    size_t i = 0;
+    while (s[i] && isspace((unsigned char)s[i])) i++;
+    if (i) memmove(s, s + i, n - i + 1);
+}
+
+int config_perm_split(const char *rule, char *tool, size_t tooln,
+                      char *spec, size_t specn) {
+    if (tool && tooln) tool[0] = 0;
+    if (spec && specn) spec[0] = 0;
+    if (!rule || !tool || !tooln || !spec || !specn) return -1;
+    size_t len = strlen(rule);
+    while (len && isspace((unsigned char)rule[len - 1])) len--;
+    while (len && isspace((unsigned char)*rule)) { rule++; len--; }
+    if (!len || len >= FDX_PERM_RULE_MAX) return -1;
+
+    char buf[FDX_PERM_RULE_MAX];
+    memcpy(buf, rule, len);
+    buf[len] = 0;
+
+    char *lp = strchr(buf, '(');
+    if (lp) {
+        if (buf[len - 1] != ')') return -1;
+        buf[len - 1] = 0;
+        snprintf(spec, specn, "%s", lp + 1);
+        *lp = 0;
+        if (!spec[0]) return -1;            /* "Bash()" is malformed */
+        if (strchr(spec, ')')) return -1;   /* unbalanced nesting */
+    }
+    rule_trim(buf);
+    if (!buf[0]) return -1;
+    for (const char *p = buf; *p; p++)
+        if (isspace((unsigned char)*p) || *p == '(' || *p == ')') return -1;
+    snprintf(tool, tooln, "%s", buf);
+    return 0;
+}
+
+int config_perm_valid(const char *rule) {
+    char tool[FDX_PERM_RULE_MAX], spec[FDX_PERM_RULE_MAX];
+    return config_perm_split(rule, tool, sizeof tool, spec, sizeof spec) == 0;
+}
+
+/* canonical "Tool(spec)" form; -1 when it would not fit */
+static int rule_canonical(const char *tool, const char *spec, char *out, size_t n) {
+    size_t tl = strlen(tool), sl = strlen(spec);
+    size_t need = spec[0] ? tl + sl + 3 : tl + 1;
+    if (need > n) return -1;
+    memcpy(out, tool, tl);
+    if (spec[0]) {
+        out[tl] = '(';
+        memcpy(out + tl + 1, spec, sl);
+        out[tl + 1 + sl] = ')';
+        out[tl + 2 + sl] = 0;
+    } else {
+        out[tl] = 0;
+    }
+    return 0;
+}
+
+int config_perm_add(PermRuleSet *set, const char *rule, int source) {
+    char tool[FDX_PERM_RULE_MAX], spec[FDX_PERM_RULE_MAX];
+    if (!set || config_perm_split(rule, tool, sizeof tool, spec, sizeof spec) != 0) {
+        fprintf(stderr, "fdx: ignoring malformed permission rule '%s'\n",
+                rule ? rule : "");
+        return -1;
+    }
+    char text[FDX_PERM_RULE_MAX];
+    if (rule_canonical(tool, spec, text, sizeof text) != 0) {
+        fprintf(stderr, "fdx: ignoring over-long permission rule '%s'\n", rule);
+        return -1;
+    }
+    for (int i = 0; i < set->n; i++)
+        if (!strcmp(set->v[i].text, text)) return 0;
+    if (set->n >= FDX_PERM_MAX_RULES) {
+        fprintf(stderr, "fdx: too many permission rules; ignoring '%s'\n", text);
+        return -1;
+    }
+    snprintf(set->v[set->n].text, FDX_PERM_RULE_MAX, "%s", text);
+    set->v[set->n].source = (unsigned char)source;
+    set->n++;
+    return 0;
+}
+
+int config_perm_settings_add(const char *path, const char *list, const char *rule) {
+    if (!path || !*path || !list || !rule) return -1;
+    if (strcmp(list, "allow") && strcmp(list, "deny") && strcmp(list, "ask")) return -1;
+    char tool[FDX_PERM_RULE_MAX], spec[FDX_PERM_RULE_MAX];
+    if (config_perm_split(rule, tool, sizeof tool, spec, sizeof spec) != 0) return -1;
+    char text[FDX_PERM_RULE_MAX];
+    if (rule_canonical(tool, spec, text, sizeof text) != 0) return -1;
+
+    JVal *root = NULL;
+    FILE *f = fopen(path, "r");
+    if (f) {
+        Sb b; sb_init(&b);
+        char buf[4096]; size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) sb_addn(&b, buf, n);
+        fclose(f);
+        if (b.len) root = j_parse(b.s, b.len);
+        sb_free(&b);
+    }
+    if (!root || root->t != J_OBJ) { j_free(root); root = j_obj(); }
+    JVal *perms = j_obj_get(root, "permissions");
+    if (!perms || perms->t != J_OBJ) {
+        perms = j_obj();
+        j_obj_set(root, "permissions", perms);
+    }
+    JVal *arr = j_obj_get(perms, list);
+    if (!arr || arr->t != J_ARR) {
+        arr = j_arr();
+        j_obj_set(perms, list, arr);
+    }
+    for (size_t i = 0; i < arr->n; i++)
+        if (!strcmp(j_as_str(arr->items[i], ""), text)) { j_free(root); return 0; }
+    j_arr_add(arr, j_str(text));
+
+    char *dump = j_dump(root);
+    j_free(root);
+    if (!dump) return -1;
+
+    char dir[1024];
+    snprintf(dir, sizeof dir, "%s", path);
+    char *slash = strrchr(dir, '/');
+    if (slash) { *slash = 0; if (dir[0]) fs_mkdir_p(dir); }
+
+    FILE *out = fopen(path, "w");
+    if (!out) { free(dump); return -1; }
+    int rc = fprintf(out, "%s\n", dump) < 0 ? -1 : 0;
+    if (fclose(out) != 0) rc = -1;
+    free(dump);
+    return rc;
 }

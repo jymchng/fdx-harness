@@ -18,9 +18,9 @@ CC screens are doc-based; "fdx" column reflects code in this repo (main).
 | Unknown command error | trust guard / menu | `Unknown command … try /help` | Equivalent | Done |
 | `/help` | help + command list | help + command list | Exact | Done |
 | `/clear` | new empty conversation | same | Exact | Done |
-| `/compact [instructions]` | summarize to free context | fdx: trims + summary message (provider-independent) | Adapted | Done |
+| `/compact [instructions]` | summarize to free context | fdx: compacts the provider history into a summary (optional focus), trims the transcript; auto-compacts at the window threshold | Equivalent | Done |
 | `/config [key=value]` | settings UI | fdx config panel (animation, theme, model) | Equivalent | Done |
-| `/context` | colored usage grid | fdx context grid (by message class) | Equivalent | Done |
+| `/context` | colored usage grid | fdx live breakdown: system prompt, memory files, tools, history, prompt cache, window/threshold | Equivalent | Done |
 | `/model [name]` | picker + save default | picker + save default (fdx providers) | Equivalent | Done |
 | `/status` | status panel | status panel (session/runtime) | Exact | Done |
 | `/exit` | exit / detach | exit (sessions keep running) | Exact | Done |
@@ -33,7 +33,7 @@ CC screens are doc-based; "fdx" column reflects code in this repo (main).
 | `/diff` | working-tree review | change review screen (existing, restyled) | Equivalent | Done |
 | `/export [file]` | export conversation text | writes conversation to file | Equivalent | Done |
 | `/doctor` | setup checkup | runtime + config check | Equivalent | Done |
-| `/memory` | CLAUDE.md editor | `#` notes editor (fdx store) | Adapted | Done |
+| `/memory` | CLAUDE.md editor | lists loaded memory files (user/project/local, imports) + `#` notes; files editable on disk | Adapted | Done |
 | `/add-dir`, `/cd` | add/move working dirs | supported by session runtime | Equivalent | Done |
 | `/usage`, `/cost`, `/login`, `/upgrade`, `/teleport`, `/remote-control`, `/mobile` | Anthropic-account features | provider-independent runtime — no account model | N/A | — |
 | `/vim` | vim editor mode | backlog (P2) | Pending | Pending |

@@ -51,14 +51,34 @@ static void test_permissions_and_modes(void) {
     CHECK(strstr(ux_perm_label(UX_PERM_YES_ALWAYS), "don't ask again") != NULL);
     CHECK(strcmp(ux_perm_label(UX_PERM_NO), ux_perm_label(UX_PERM_NO)) == 0);
 
-    /* Shift+Tab cycle covers all modes and wraps */
+    /* Shift+Tab cycle follows the observed Claude Code order and wraps */
     UxMode m = UX_MODE_MANUAL;
-    for (int i = 0; i < UX_MODE_COUNT; i++) m = ux_mode_next(m);
-    CHECK(m == UX_MODE_MANUAL);
+    const UxMode cycle[] = { UX_MODE_ACCEPT_EDITS, UX_MODE_PLAN,
+                             UX_MODE_AUTO, UX_MODE_MANUAL };
+    for (int i = 0; i < 4; i++) { m = ux_mode_next(m); CHECK(m == cycle[i]); }
     CHECK(strcmp(ux_mode_label(UX_MODE_MANUAL), "manual") == 0);
     CHECK(strstr(ux_mode_pill(UX_MODE_MANUAL), "manual") != NULL);
     CHECK(strstr(ux_mode_pill(UX_MODE_ACCEPT_EDITS), "accept edits") != NULL);
     CHECK(strstr(ux_mode_pill(UX_MODE_PLAN), "plan") != NULL);
+    CHECK(strstr(ux_mode_pill(UX_MODE_AUTO), "auto") != NULL);
+    CHECK(strstr(ux_mode_pill(UX_MODE_DONT_ASK), "don't ask") != NULL);
+
+    /* Claude Code mode names parse (and unknown names are rejected) */
+    CHECK(ux_mode_from_name("default") == UX_MODE_MANUAL);
+    CHECK(ux_mode_from_name("acceptEdits") == UX_MODE_ACCEPT_EDITS);
+    CHECK(ux_mode_from_name("plan") == UX_MODE_PLAN);
+    CHECK(ux_mode_from_name("auto") == UX_MODE_AUTO);
+    CHECK(ux_mode_from_name("dontAsk") == UX_MODE_DONT_ASK);
+    CHECK(ux_mode_from_name("bypassPermissions") == UX_MODE_BYPASS);
+    CHECK(ux_mode_from_name("nonsense") == -1);
+
+    /* mode auto-responses: destructive requests are never auto-approved */
+    CHECK(ux_mode_decide(UX_MODE_MANUAL, 1, 0) == UX_DECIDE_ASK);
+    CHECK(ux_mode_decide(UX_MODE_ACCEPT_EDITS, 1, 0) == UX_DECIDE_APPROVE);
+    CHECK(ux_mode_decide(UX_MODE_ACCEPT_EDITS, 0, 0) == UX_DECIDE_ASK);
+    CHECK(ux_mode_decide(UX_MODE_AUTO, 0, 0) == UX_DECIDE_APPROVE);
+    CHECK(ux_mode_decide(UX_MODE_BYPASS, 0, 1) == UX_DECIDE_ASK);
+    CHECK(ux_mode_decide(UX_MODE_DONT_ASK, 1, 0) == UX_DECIDE_DECLINE);
 }
 
 static void test_spinner_stateful(void) {
