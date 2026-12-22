@@ -94,6 +94,7 @@ static int mirror_load_history(TuiSession *t) {
                          : !strcmp(st, "failed") ? ACT_FAIL : ACT_PENDING;
             Msg *am = conv_add_activity(&t->conv, sum, det, as);
             if (det && *det && !strcmp(dk, "diff")) conv_set_activity_kind(am, ACT_DETAIL_DIFF);
+            else if (det && *det && !strcmp(dk, "plan")) conv_set_activity_kind(am, ACT_DETAIL_PLAN);
             conv_set_activity_expanded(am, j_as_str(j_obj_get(m, "expanded"), ""));
         } else if (!strcmp(type, "error")) conv_add_error(&t->conv, text);
         else conv_add_system(&t->conv, text);
@@ -207,7 +208,8 @@ static void mirror_activity(TuiSession *t, const char *summary, const char *op,
         m = conv_add_activity(&t->conv, summary, shown, as);
     }
     if (m && detail && *detail)
-        conv_set_activity_kind(m, !strcmp(detailKind, "diff") ? ACT_DETAIL_DIFF : ACT_DETAIL_TEXT);
+        conv_set_activity_kind(m, !strcmp(detailKind, "diff") ? ACT_DETAIL_DIFF :
+                              !strcmp(detailKind, "plan") ? ACT_DETAIL_PLAN : ACT_DETAIL_TEXT);
     if (m && expanded && *expanded) conv_set_activity_expanded(m, expanded);
 }
 
