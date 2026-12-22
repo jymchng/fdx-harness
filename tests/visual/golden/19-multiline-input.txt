@@ -1,14 +1,13 @@
-  1. Inspect the project structure and the relevant files.
-  2. Create plan-demo.txt with a short summary.
-  3. Report what changed.
-⏺ Plan kept for revision  ✓
   ⎿ Inspecting project structure
   Plan decision: Plan rejected; keep planning.
+
   I'll keep planning and wait for your direction.
 > hello
 
 ● Hi — I'm an fdx agent working in this project.
+
   On the simulated backend you can ask me to:
+
   - list the files — inspect the project structure
   - read @path/file.c — read and outline a file
   - search term — find text across the project
@@ -16,6 +15,7 @@
   - add a comment to @src/main.c — edit a file (with approval)
   - run make — execute a command (with approval)
   - git status / git diff / git log
+
   Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
 ────────────────────────────────────────────────────────────────────────────────
 > first line

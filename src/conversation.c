@@ -1018,7 +1018,10 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
          * key. */
         int cont = pv && m->type == MSG_AGENT &&
                    (pv->type == MSG_AGENT || pv->type == MSG_ACTIVITY);
-        int sep = pv && m->type == MSG_AGENT && pv->type == MSG_USER;
+        /* A blank line separates the prompt from the reply and also each
+         * separate agent response from the one before it. */
+        int sep = pv && m->type == MSG_AGENT &&
+                  (pv->type == MSG_USER || pv->type == MSG_AGENT);
         if (m->dirty || m->cache_w != width || m->act_expand != expand_all ||
             m->cache_cont != cont || m->cache_sep != sep) {
             msg_build_cache(m, width, spin, expand_all, expand_all, cont, sep);

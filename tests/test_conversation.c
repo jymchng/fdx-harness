@@ -87,8 +87,9 @@ static void test_view_cache(void) {
     conv_free(&c);
 }
 
-/* one reply renders as one block: a blank line after the prompt, one ● on
-   the first paragraph, and a 2-column continuation for later ones */
+/* one reply renders as one block: a blank line after the prompt and between
+   separate agent responses, one ● on the first paragraph, and a 2-column
+   continuation for later ones */
 static void test_reply_block(void) {
     Conv c; conv_init(&c);
     conv_add_user(&c, "hello", NULL, 0);
@@ -105,7 +106,7 @@ static void test_reply_block(void) {
         if (line_has(lines, total, i, "Second paragraph")) second_i = (int)i;
     }
     CHECK(user_i >= 0 && first_i == user_i + 2);   /* exactly one blank line */
-    CHECK(first_i >= 0 && second_i == first_i + 1);
+    CHECK(first_i >= 0 && second_i == first_i + 2); /* blank line between agent responses */
     CHECK(line_has(lines, total, (size_t)first_i, "\u25cf "));    /* ● */
     CHECK(!line_has(lines, total, (size_t)second_i, "\u25cf "));  /* continuation */
     conv_free(&c);

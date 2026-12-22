@@ -12,6 +12,7 @@
 #include "conversation.h"
 #include "diffutil.h"
 #include "util.h"
+#include "version.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -69,7 +70,7 @@ static void draw_logo_header(App *ap) {
     for (int i = 0; i < 3; i++)
         put_text(0, i, FDX_LOGO[i], ux_color(UXC_ACCENT), AT_BOLD, 11);
     char l1[128], l2[192], l3[192];
-    snprintf(l1, sizeof l1, "fdx 4.0");
+    snprintf(l1, sizeof l1, "fdx %s", FDX_VERSION);
     if (ap->state == ST_AGENTS_HUB) {
         int ns = app_session_count(ap);
         snprintf(l2, sizeof l2, "Agents Hub · %d session%s", ns, ns == 1 ? "" : "s");
@@ -217,7 +218,7 @@ static int build_header_lines(App *ap, SegLine *out, int max) {
     if (max < 1) return 0;
     if (term_w() >= 60) {
         char t1[128], t2[192], t3[192];
-        snprintf(t1, sizeof t1, "fdx 4.0");
+        snprintf(t1, sizeof t1, "fdx %s", FDX_VERSION);
         if (ap->state == ST_AGENTS_HUB) {
             int ns = app_session_count(ap);
             snprintf(t2, sizeof t2, "Agents Hub · %d session%s", ns, ns == 1 ? "" : "s");

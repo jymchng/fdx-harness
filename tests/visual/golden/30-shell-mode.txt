@@ -1,4 +1,3 @@
-  ⎿ Creating file
   Created notes.txt.
 
   Type /diff to review the change, or ask me to edit it further.
@@ -17,6 +16,7 @@
 ⏺ Plan kept for revision  ✓
   ⎿ Inspecting project structure
   Plan decision: Plan rejected; keep planning.
+
   I'll keep planning and wait for your direction.
 ─── ! shell ────────────────────────────────────────────────────────────────────
 > !echo shell mode

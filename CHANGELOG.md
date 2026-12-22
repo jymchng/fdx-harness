@@ -98,6 +98,12 @@ project uses [Semantic Versioning](https://semver.org/).
   storage backends and never rewrites a conversation.
 
 ### Changed
+- The release version now comes from the latest git tag at build time:
+  `fdx --version`, `fdx-session --version`, `--help` and the TUI header print
+  the full release (for example `4.0.35`) instead of the hardcoded `4.0`.
+  Builds without git fall back to `4.0`, and `make FDX_VERSION=...` overrides
+  it. Consecutive agent responses in the conversation view are separated by a
+  blank line.
 - External models: `Write` replaces existing files, `Read` takes `offset` and
   `limit`, `Grep` searches file content, and `Glob` is no longer mapped to a
   directory list. A task may take `max_iterations` steps (was 12) and ends with

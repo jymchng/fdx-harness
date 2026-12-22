@@ -1,5 +1,3 @@
-· Press Ctrl+C again to exit.
-> create report.md
 
 ● I'll create report.md with a starter template. This will ask for your approval
   first.
@@ -11,7 +9,9 @@
 > hi
 
 ● Hi — I'm an fdx agent working in this project.
+
   On the simulated backend you can ask me to:
+
   - list the files — inspect the project structure
   - read @path/file.c — read and outline a file
   - search term — find text across the project
