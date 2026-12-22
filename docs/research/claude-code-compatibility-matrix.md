@@ -19,7 +19,7 @@ CC screens are doc-based; "fdx" column reflects code in this repo (main).
 | `/help` | help + command list | help + command list | Exact | Done |
 | `/clear` | new empty conversation | same | Exact | Done |
 | `/compact [instructions]` | summarize to free context | fdx: compacts the provider history into a summary (optional focus), trims the transcript; auto-compacts at the window threshold | Equivalent | Done |
-| `/config [key=value]` | settings UI | fdx config panel (animation, theme, model) | Equivalent | Done |
+| `/config [key=value]` | settings UI | fdx settings popup (navigate/adjust rows, persisted) plus `key=value` for scripts | Equivalent | Done |
 | `/context` | colored usage grid | fdx live breakdown: system prompt, memory files, tools, history, prompt cache, window/threshold | Equivalent | Done |
 | `/model [name]` | picker + save default | picker + save default (fdx providers) | Equivalent | Done |
 | `/status` | status panel | status panel (session/runtime) | Exact | Done |

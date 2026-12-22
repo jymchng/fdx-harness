@@ -134,6 +134,29 @@ int  config_load(Config *c, const char *explicit_path);
  * variables keep their per-key precedence after the files are applied. */
 void config_load_settings(Config *c, const char *project_root);
 
+/* ---- /config settings rows (shared by the TUI popup and tests) ---- */
+
+/* Number of rows in the interactive settings menu. */
+int config_setting_count(void);
+/* Canonical command key (e.g. "animation") and human label (e.g. "Animation"). */
+const char *config_setting_key(int index);
+const char *config_setting_label(int index);
+/* Current display value ("on"/"off" or the permission mode name). */
+void config_setting_value(const Config *c, int index, char *buf, size_t n);
+/* Finds a row by command key; -1 when unknown. */
+int config_setting_find(const char *key);
+/* Applies a left/right step (or a boolean toggle). Returns 1 when handled. */
+int config_setting_adjust(Config *c, int index, int delta);
+/* Sets a row from a textual value ("on"/"off" or a mode name). */
+int config_setting_set(Config *c, int index, const char *value);
+/* Writes one row to a JSON settings file, preserving the other keys. */
+int config_setting_save(const Config *c, int index, const char *path);
+
+/* Permission default-mode vocabulary shared with ux.c and the settings UI. */
+int config_perm_mode_count(void);
+const char *config_perm_mode_name(int index);
+int config_perm_mode_index(const char *name);
+
 /* Look up a custom provider definition by (normalized) id; NULL when absent. */
 const CustomProvider *config_provider_find(const Config *c, const char *id);
 /* Apply the custom definition of c->provider to the explicit fields that are
