@@ -977,7 +977,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     if (ap.cur) snprintf(resume_hint_id, sizeof resume_hint_id, "%s", ap.cur->id);
     for (size_t i = 0; i < ap.nsess; i++) tui_free(ap.sess[i]);
     free(ap.sess);
-    free(ap.hub_view);
+    free(ap.hub_rows);
     smgr_free(&ap.smgr);
     term_restore();
     if (ap.trust_declined)

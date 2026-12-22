@@ -300,8 +300,14 @@ static int parse_one(Key *k, int allow_lone_esc) {
                 }
             }
             int code = K_NONE;
-            if (fin == 'A') code = K_UP;
-            else if (fin == 'B') code = K_DOWN;
+            /* xterm-style modifier parameter: ESC [ 1 ; 3 A is Alt+Up. */
+            int modifier = 0;
+            if (j > 2) {
+                int first = 0, mod = 0;
+                if (sscanf(PEND.s + 2, "%d;%d", &first, &mod) == 2) modifier = mod;
+            }
+            if (fin == 'A') code = modifier == 3 ? K_ALTUP : K_UP;
+            else if (fin == 'B') code = modifier == 3 ? K_ALTDOWN : K_DOWN;
             else if (fin == 'Z') code = K_BTAB;      /* Shift+Tab */
             else if (fin == 'C') code = K_RIGHT;
             else if (fin == 'D') code = K_LEFT;

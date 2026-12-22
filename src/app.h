@@ -61,6 +61,15 @@ typedef struct {
     size_t token_start; /* byte offset of "/" or "@" token in the editor */
 } Popup;
 
+/* One row of the Agents Hub: either a lifecycle section header (selectable,
+ * collapsible) or a session. */
+typedef struct {
+    int header;          /* 1 = lifecycle section header */
+    int rank;            /* section rank for a header */
+    int count;           /* matching sessions in the section (header rows) */
+    TuiSession *sess;    /* NULL for a header */
+} HubRow;
+
 typedef struct {
     Config cfg;
     char *root;
@@ -86,8 +95,9 @@ typedef struct {
     int trust_sel;                   /* workspace trust prompt: 0 = exit, 1 = trust */
     int trust_declined;              /* the user declined the trust prompt */
     int hub_compact;                 /* Ctrl+S: flat status rows instead of sections */
-    TuiSession **hub_view;           /* sorted, filtered sessions the hub shows */
-    size_t hub_view_n;
+    HubRow *hub_rows;                /* sorted, filtered hub rows (headers + sessions) */
+    size_t hub_rows_n;
+    int hub_collapsed[6];            /* collapsed lifecycle groups, indexed by rank */
     int hub_filter_active;           /* Ctrl+F filter input owns the keys */
     Editor hub_filter_ed;
     int rename_active;               /* Ctrl+R rename prompt in the hub */

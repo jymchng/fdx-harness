@@ -21,4 +21,4 @@
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────
-  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts                     ..
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
