@@ -1834,7 +1834,7 @@ static void draw_plan_approval(App *ap, TuiSession *t, int y0, int rows) {
         snprintf(cf, sizeof cf, "comment: %s█", ap->appr_comment.s);
         put_text(1, y, cf, FG_DEFAULT, 0, W - 2);
     } else if (y < ymax - 1) {
-        put_text(1, y, "Tab to add a comment · PgUp/PgDn scroll", FG_GRAY, AT_DIM, W - 2);
+        put_text(1, y, "Tab comment · e edit · PgUp/PgDn scroll", FG_GRAY, AT_DIM, W - 2);
     }
 }
 

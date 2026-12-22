@@ -27,6 +27,7 @@
 #include "agent/model_discovery.h"
 #include "agent/sysprompt.h"
 
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -1205,6 +1206,53 @@ static void open_external_editor(App *ap, Editor *e) {
     else if (loaded < 0) sys_msg_error(ap, "Editor: could not read the result; draft kept.");
     else if (loaded == 0) sys_msg(ap, "Editor returned an empty draft; draft kept.");
     else sys_msg(ap, "Draft updated in the editor (Ctrl+_ undoes).");
+}
+
+/* Open an arbitrary text block in the editor (plan editing). Returns 1 when
+ * it was replaced, 0 when unchanged, empty or failed. */
+static int edit_text_in_editor(App *ap, char **text) {
+    if (!text || !*text) return 0;
+    const char *ed = getenv("VISUAL");
+    if (!ed || !*ed) ed = getenv("EDITOR");
+    if (!ed || !*ed) ed = "vi";
+    char tmpl[1024];
+    pthread_mutex_lock(&ap->smgr_mx);
+    const char *base = ap->smgr.rt.base;
+    snprintf(tmpl, sizeof tmpl, "%s/fdx-edit-XXXXXX", base[0] ? base : "/tmp");
+    pthread_mutex_unlock(&ap->smgr_mx);
+    int fd = mkstemp(tmpl);
+    if (fd < 0) { sys_msg_error(ap, "Editor: could not create a temp file."); return 0; }
+    (void)fchmod(fd, 0600);
+    const char *src = *text;
+    size_t len = strlen(src), off = 0;
+    int failed = 0;
+    while (off < len) {
+        ssize_t n = write(fd, src + off, len - off);
+        if (n < 0) { if (errno == EINTR) continue; failed = 1; break; }
+        if (n == 0) { failed = 1; break; }
+        off += (size_t)n;
+    }
+    close(fd);
+    if (failed) { unlink(tmpl); sys_msg_error(ap, "Editor: could not write the plan."); return 0; }
+    char qpath[1200];
+    sh_quote(qpath, sizeof qpath, tmpl);
+    char cmd[1600];
+    snprintf(cmd, sizeof cmd, "%s %s", ed, qpath);
+    term_suspend();
+    int rc = system(cmd);
+    term_resume();
+    ap->dirty = 1;
+    char *data = NULL;
+    size_t dlen = 0;
+    int read_ok = rc == 0 && fs_read_file(tmpl, &data, &dlen) == 0;
+    unlink(tmpl);
+    if (!read_ok) { free(data); sys_msg_error(ap, "Editor exited with an error; plan kept."); return 0; }
+    while (dlen > 0 && (data[dlen - 1] == '\n' || data[dlen - 1] == '\r')) data[--dlen] = 0;
+    if (dlen == 0) { free(data); sys_msg(ap, "Editor returned an empty plan; plan kept."); return 0; }
+    free(*text);
+    *text = data;
+    sys_msg(ap, "Plan updated in the editor.");
+    return 1;
 }
 
 /* ---- help overlay ---- */
@@ -3317,8 +3365,11 @@ static void dispatch(App *ap, Key *k) {
                     case K_ENTER: {
                         if (t) {
                             if (is_plan) {
-                                if (ap->appr_sel == UX_PLAN_KEEP) tui_reject_ex(t, ap->appr_comment.s);
-                                else tui_approve_ex(t, ap->appr_sel == UX_PLAN_ACCEPT_EDITS, ap->appr_comment.s);
+                                char *note = ux_plan_note(ap->appr_comment.s, t->appr_plan,
+                                                          ap->appr_plan_edited);
+                                if (ap->appr_sel == UX_PLAN_KEEP) tui_reject_ex(t, note);
+                                else tui_approve_ex(t, ap->appr_sel == UX_PLAN_ACCEPT_EDITS, note);
+                                free(note);
                             } else {
                                 apply_perm_option(ap, t, opts[ap->appr_sel], ap->appr_comment.s);
                             }
@@ -3367,6 +3418,14 @@ static void dispatch(App *ap, Key *k) {
                     ap->dirty = 1;
                     break;
                 case K_CHAR: {
+                    if (is_plan && (k->cp == 'e' || k->cp == 'E')) {
+                        if (t && edit_text_in_editor(ap, &t->appr_plan)) {
+                            ap->appr_plan_edited = 1;
+                            ap->appr_plan_off = 0;
+                        }
+                        ap->dirty = 1;
+                        break;
+                    }
                     if (k->cp >= '1' && k->cp <= (uint32_t)('0' + nopts))
                         ap->appr_sel = (int)(k->cp - '1');
                     break;
@@ -3383,8 +3442,11 @@ static void dispatch(App *ap, Key *k) {
                     }
                     if (t) {
                         if (is_plan) {
-                            if (ap->appr_sel == UX_PLAN_KEEP) tui_reject(t);
-                            else tui_approve(t, ap->appr_sel == UX_PLAN_ACCEPT_EDITS);
+                            char *note = ux_plan_note(ap->appr_comment.s, t->appr_plan,
+                                                      ap->appr_plan_edited);
+                            if (ap->appr_sel == UX_PLAN_KEEP) tui_reject_ex(t, note);
+                            else tui_approve_ex(t, ap->appr_sel == UX_PLAN_ACCEPT_EDITS, note);
+                            free(note);
                         } else {
                             apply_perm_option(ap, t, opts[ap->appr_sel], NULL);
                         }
@@ -3594,6 +3656,7 @@ int app_run(App *ap) {
             ap->state = ST_APPROVAL;
             ap->appr_sel = 0;
             ap->appr_plan_off = 0;
+            ap->appr_plan_edited = 0;
             ap->appr_comment_open = 0;
             sb_clear(&ap->appr_comment);
             ap->dirty = 1;

@@ -118,12 +118,15 @@ plan mode while `touch` is blocked (`research/fdx/parity-plan-policy/`). The mod
 | 2. Yes, and accept edits | leaves plan mode, switches the session to `acceptEdits` |
 | 3. No, keep planning (or Esc) | stays in plan mode; the optional Tab comment is returned to the model |
 
-The reference (Claude Code 2.1.336, tmux captures in
-`research/fdx/parity-plan/`) offers only approve-default / No in this dialog,
-keeps the plan out of the dialog itself, and on rejection prints the plan in a
-box under `Rejected Claude's plan:` while staying in plan mode. fdx shows the
-plan in the dialog (scrollable) and offers the extra accept-edits choice, but
-now defaults to the same conservative manual approval.
+Press `e` on the plan dialog to edit the plan text in `$VISUAL`/`$EDITOR`
+before deciding. The edited plan and any Tab comment are sent to the model
+with the decision (`ux_plan_note`), so a revision request carries the exact
+changes the user wants. The reference (Claude Code 2.1.336, tmux captures in
+`research/fdx/parity-plan/`) offers no in-dialog editing - Tab, `e` and Ctrl+G
+do nothing there - it only prints the plan in a box after `No` and takes
+feedback as the next message; fdx keeps that feedback path and adds the edit.
+It also shows the plan in the dialog (scrollable) and offers the extra
+accept-edits choice, but defaults to the same conservative manual approval.
 
 Subagents inherit the mode, so a delegated worker cannot write either.
 | auto | everything non-destructive | fdx has no classifier; same guard as bypass |

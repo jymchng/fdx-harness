@@ -286,6 +286,17 @@ const char *ux_plan_label(UxPlanOption o) {
 
 /* ---------- permission modes ---------- */
 
+char *ux_plan_note(const char *comment, const char *plan, int edited) {
+    Sb s; sb_init(&s);
+    if (comment && comment[0]) sb_add(&s, comment);
+    if (edited && plan && plan[0]) {
+        if (s.len) sb_add(&s, "\n\n");
+        sb_addf(&s, "Edited plan:\n%s", plan);
+    }
+    if (s.len == 0) { sb_free(&s); return NULL; }
+    return s.s;
+}
+
 const char *ux_mode_label(UxMode m) {
     switch (m) {
         case UX_MODE_MANUAL:      return "manual";

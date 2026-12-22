@@ -112,6 +112,19 @@ static void test_permissions_and_modes(void) {
     CHECK(strstr(ux_mode_pill(UX_MODE_AUTO), "auto") != NULL);
     CHECK(strstr(ux_mode_pill(UX_MODE_DONT_ASK), "don't ask") != NULL);
 
+    /* the note sent to the model carries edits and/or the user's comment */
+    char *note = ux_plan_note("tighten the scope", "1. Parse\n2. Test\n", 1);
+    CHECK(note && strstr(note, "tighten the scope") && strstr(note, "Edited plan:") &&
+          strstr(note, "1. Parse"));
+    free(note);
+    note = ux_plan_note("", "1. Parse\n", 1);
+    CHECK(note && strstr(note, "Edited plan:") && strncmp(note, "\n\n", 2) != 0);
+    free(note);
+    note = ux_plan_note("just a comment", NULL, 0);
+    CHECK(note && !strcmp(note, "just a comment"));
+    free(note);
+    CHECK(ux_plan_note("", NULL, 0) == NULL);
+
     /* Claude Code mode names parse (and unknown names are rejected) */
     CHECK(ux_mode_from_name("default") == UX_MODE_MANUAL);
     CHECK(ux_mode_from_name("acceptEdits") == UX_MODE_ACCEPT_EDITS);
