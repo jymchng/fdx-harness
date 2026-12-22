@@ -80,12 +80,22 @@ void seg_addn(SegLine *l, const char *text, size_t n, int fg, int attr) {
     if (l->n == l->cap) { l->cap = l->cap ? l->cap * 2 : 2; l->segs = xrealloc(l->segs, l->cap * sizeof *l->segs); }
     Seg *s = &l->segs[l->n++];
     s->text = xstrndup(text ? text : "", n);
-    s->fg = (uint8_t)fg; s->attr = (uint8_t)attr;
+    s->fg = (uint8_t)fg; s->attr = (uint8_t)attr; s->link = NULL;
 }
 void seg_add(SegLine *l, const char *text, int fg, int attr) { seg_addn(l, text, text ? strlen(text) : 0, fg, attr); }
 void segline_free(SegLine *l) {
-    for (size_t i = 0; i < l->n; i++) free(l->segs[i].text);
+    for (size_t i = 0; i < l->n; i++) { free(l->segs[i].text); free(l->segs[i].link); }
     free(l->segs); l->segs = NULL; l->n = l->cap = 0;
+}
+void segline_set_link(SegLine *l, const char *label, const char *url) {
+    if (!l || !label || !*label || !url || !*url) return;
+    for (size_t i = 0; i < l->n; i++) {
+        if (strstr(l->segs[i].text, label)) {
+            free(l->segs[i].link);
+            l->segs[i].link = xstrdup(url);
+            return;
+        }
+    }
 }
 void seglines_free(SegLines *sl) {
     for (size_t i = 0; i < sl->n; i++) segline_free(&sl->lines[i]);

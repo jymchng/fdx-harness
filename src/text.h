@@ -19,13 +19,15 @@ void sb_add_cp(Sb *b, uint32_t cp);
 /* truncate to maxw display columns, appending "..." — malloc'd */
 char *ellipsize(const char *s, int maxw);
 
-typedef struct { char *text; uint8_t fg, attr; } Seg;
+typedef struct { char *text; uint8_t fg, attr; char *link; } Seg;
 typedef struct { Seg *segs; size_t n, cap; } SegLine;
 typedef struct { SegLine *lines; size_t n, cap; } SegLines;
 
 void seg_add(SegLine *l, const char *text, int fg, int attr);
 void seg_addn(SegLine *l, const char *text, size_t n, int fg, int attr);
 void segline_free(SegLine *l);
+/* Attach a hyperlink URL to the first segment containing `label`. */
+void segline_set_link(SegLine *l, const char *label, const char *url);
 void seglines_free(SegLines *sl);
 int  segline_width(const SegLine *l);
 

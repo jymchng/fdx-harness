@@ -128,6 +128,10 @@ const char *ux_verb(int agent_status, const char *op);
  * An operation-derived verb always wins, so tool wording stays truthful. */
 const char *ux_verb_rot(int agent_status, const char *op, int tick);
 
+/* Whether the terminal understands OSC 8 hyperlinks. FDX_HYPERLINKS=0/1
+ * overrides; otherwise common terminal programs and tmux are accepted. */
+int ux_hyperlinks_supported(void);
+
 /* ---------- display helpers ---------- */
 
 /* collapse note for tool detail: "… +N lines (ctrl+o to expand)" into buf */

@@ -818,10 +818,42 @@ static void md_code_line(Md *md, const char *s) {
     }
 }
 
+typedef struct { char *label; char *url; } MdLink;
+
+/* Collect [label](url) pairs from the raw markdown. Images are skipped. */
+static void md_collect_links(const char *text, MdLink **out, size_t *n) {
+    *out = NULL; *n = 0;
+    size_t cap = 0;
+    for (const char *p = text; *p; p++) {
+        if (p[0] == '!' && p[1] == '[') continue;
+        if (*p != '[') continue;
+        const char *lb = p + 1, *q = lb;
+        while (*q && *q != ']') q++;
+        if (!*q || q[1] != '(') continue;
+        const char *u = q + 2, *e = u;
+        while (*e && *e != ')') e++;
+        if (!*e || e == u || q == lb) continue;
+        if (*n == cap) { cap = cap ? cap * 2 : 4; *out = xrealloc(*out, cap * sizeof **out); }
+        (*out)[*n].label = xstrndup(lb, (size_t)(q - lb));
+        (*out)[*n].url = xstrndup(u, (size_t)(e - u));
+        (*n)++;
+        p = e;
+    }
+}
+
+static void md_apply_links(SegLines *out, size_t start, MdLink *links, size_t n) {
+    for (size_t k = 0; k < n; k++)
+        for (size_t i = start; i < out->n; i++)
+            segline_set_link(&out->lines[i], links[k].label, links[k].url);
+}
+
 static void md_render(SegLines *out, int width, const char *text, int cont) {
     /* A continued reply block keeps the 2-column indent instead of a new
      * ● bullet: the reference marks the start of a reply once (CC 29/32). */
     Md md = { out, width, cont ? 0 : 1 };
+    size_t first = out->n;
+    MdLink *links = NULL; size_t nlinks = 0;
+    if (ux_hyperlinks_supported()) md_collect_links(text ? text : "", &links, &nlinks);
     size_t n = 0;
     char **lines = md_split(text ? text : "", &n);
     size_t i = 0;
@@ -866,6 +898,9 @@ static void md_render(SegLines *out, int width, const char *text, int cont) {
     }
     for (size_t k = 0; k < n; k++) free(lines[k]);
     free(lines);
+    if (nlinks) md_apply_links(out, first, links, nlinks);
+    for (size_t k = 0; k < nlinks; k++) { free(links[k].label); free(links[k].url); }
+    free(links);
 }
 
 static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,

@@ -21,6 +21,21 @@
 static struct termios ORIG;
 static int raw_on = 0, inited = 0, eof_flag = 0, have_color = 1;
 static Cell *front = NULL, *back = NULL;
+
+/* OSC 8 link interning: cells carry a small id, the terminal output carries
+ * the URL only on transitions. Links live for the process lifetime. */
+#define TERM_LINK_MAX 256
+static char *g_link_url[TERM_LINK_MAX];
+static int g_link_n;
+
+static int term_link_id(const char *url) {
+    if (!url || !*url) return 0;
+    for (int i = 1; i <= g_link_n; i++)
+        if (!strcmp(g_link_url[i], url)) return i;
+    if (g_link_n + 1 >= TERM_LINK_MAX) return 0;
+    g_link_url[++g_link_n] = xstrdup(url);
+    return g_link_n;
+}
 static int W = 80, H = 24;
 static Sb OUT;
 
@@ -173,44 +188,61 @@ static void emit_cp(uint32_t cp) {
     sb_addn(&OUT, tmp, (size_t)tl);
 }
 
-void put_cell(int x, int y, uint32_t cp, int fg, int attr) {
+static void put_cell_link(int x, int y, uint32_t cp, int fg, int attr, int link) {
     if (x < 0 || y < 0 || x >= W || y >= H) return;
     int w = utf8_cp_width(cp);
     Cell *c = &back[y * W + x];
     if (w == 2 && x + 1 < W) {
-        c->cp = cp; c->fg = (uint8_t)fg; c->attr = (uint8_t)attr; c->flags = 1;
+        c->cp = cp; c->fg = (uint8_t)fg; c->attr = (uint8_t)attr; c->flags = 1; c->link = (uint16_t)link;
         Cell *c2 = &back[y * W + x + 1];
-        c2->cp = 0; c2->fg = (uint8_t)fg; c2->attr = (uint8_t)attr; c2->flags = 2;
+        c2->cp = 0; c2->fg = (uint8_t)fg; c2->attr = (uint8_t)attr; c2->flags = 2; c2->link = (uint16_t)link;
     } else {
         if (w == 0) cp = ' '; /* control chars render as space */
-        c->cp = cp; c->fg = (uint8_t)fg; c->attr = (uint8_t)attr; c->flags = 0;
+        c->cp = cp; c->fg = (uint8_t)fg; c->attr = (uint8_t)attr; c->flags = 0; c->link = (uint16_t)link;
     }
 }
 
-void put_text(int x, int y, const char *s, int fg, int attr, int max_w) {
+void put_cell(int x, int y, uint32_t cp, int fg, int attr) {
+    put_cell_link(x, y, cp, fg, attr, 0);
+}
+
+void put_text_link(int x, int y, const char *s, int fg, int attr, int max_w,
+                   const char *url) {
     if (!s || y < 0 || y >= H) return;
+    int link = term_link_id(url);
     int xlim = max_w > 0 ? x + max_w : W;
     if (xlim > W) xlim = W;
     size_t i = 0, len = strlen(s);
     while (i < len && x < xlim) {
         int cw; uint32_t cp = utf8_next(s, len, &i, &cw);
         if (cw == 2 && x + 1 >= xlim) break;
-        put_cell(x, y, cp, fg, attr);
+        put_cell_link(x, y, cp, fg, attr, link);
         x += cw ? cw : 1;
     }
+}
+
+void put_text(int x, int y, const char *s, int fg, int attr, int max_w) {
+    put_text_link(x, y, s, fg, attr, max_w, NULL);
 }
 
 void term_flip(void) {
     sb_clear(&OUT);
     g_fg = -1; g_attr = -1;
+    int out_link = 0;
     for (int y = 0; y < H; y++) {
         for (int x = 0; x < W; ) {
             Cell *b = &back[y * W + x];
             if (b->flags & 2) { front[y * W + x] = *b; x++; continue; }
             Cell *f = &front[y * W + x];
-            if (b->cp == f->cp && b->fg == f->fg && b->attr == f->attr && b->flags == f->flags) { x++; continue; }
+            if (b->cp == f->cp && b->fg == f->fg && b->attr == f->attr &&
+                b->flags == f->flags && b->link == f->link) { x++; continue; }
             if (last_x + 1 != x || last_y != y) emit_goto(x, y);
             set_style(b->fg, b->attr);
+            if (b->link != out_link) {
+                if (out_link) sb_add(&OUT, "\033]8;;\033\\");
+                if (b->link) sb_addf(&OUT, "\033]8;;%s\033\\", g_link_url[b->link]);
+                out_link = b->link;
+            }
             emit_cp(b->cp ? b->cp : ' '); /* blank cells emit a real space */
             *f = *b;
             last_x = x; last_y = y;
@@ -222,6 +254,7 @@ void term_flip(void) {
             }
         }
     }
+    if (out_link) sb_add(&OUT, "\033]8;;\033\\");
     if (OUT.len) {
         set_style(-2, 0);
         term_write(OUT.s, OUT.len);

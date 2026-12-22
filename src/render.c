@@ -305,7 +305,8 @@ static void draw_conversation(App *ap, int y0, int rows) {
         SegLine *l = gi < (size_t)nh ? &hdr[gi] : lines[gi - (size_t)nh];
         int x = 0;
         for (size_t s = 0; s < l->n; s++) {
-            put_text(x, y0 + r, l->segs[s].text, l->segs[s].fg, l->segs[s].attr, W - x);
+            put_text_link(x, y0 + r, l->segs[s].text, l->segs[s].fg, l->segs[s].attr,
+                          W - x, l->segs[s].link);
             x += str_disp_width(l->segs[s].text);
             if (x >= W) break;
         }
@@ -353,7 +354,8 @@ static void draw_transcript(App *ap, int y0, int rows) {
         SegLine *l = lines[start + (size_t)r];
         int x = 0;
         for (size_t s = 0; s < l->n; s++) {
-            put_text(x, y0 + r, l->segs[s].text, l->segs[s].fg, l->segs[s].attr, W - x);
+            put_text_link(x, y0 + r, l->segs[s].text, l->segs[s].fg, l->segs[s].attr,
+                          W - x, l->segs[s].link);
             x += str_disp_width(l->segs[s].text);
             if (x >= W) break;
         }

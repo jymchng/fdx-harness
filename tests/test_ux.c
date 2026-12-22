@@ -559,6 +559,27 @@ static void test_collapse_note(void) {
     CHECK(strstr(buf, "ctrl+o") != NULL);
 }
 
+static void test_hyperlinks(void) {
+    char *term = getenv("TERM") ? xstrdup(getenv("TERM")) : NULL;
+    unsetenv("TMUX"); unsetenv("TERM_PROGRAM"); unsetenv("COLORTERM");
+    setenv("FDX_HYPERLINKS", "0", 1);
+    CHECK(!ux_hyperlinks_supported());
+    setenv("FDX_HYPERLINKS", "1", 1);
+    CHECK(ux_hyperlinks_supported());
+    unsetenv("FDX_HYPERLINKS");
+    setenv("TERM", "dumb", 1);
+    CHECK(!ux_hyperlinks_supported());
+    setenv("TERM", "xterm-256color", 1);
+    CHECK(ux_hyperlinks_supported());
+    setenv("TERM", "vt100", 1);
+    CHECK(!ux_hyperlinks_supported());
+    setenv("TMUX", "/tmp/tmux", 1);
+    CHECK(ux_hyperlinks_supported());
+    unsetenv("TMUX");
+    if (term) setenv("TERM", term, 1); else unsetenv("TERM");
+    free(term);
+}
+
 int main(void) {
     test_command_registry();
     test_permissions_and_modes();
@@ -572,6 +593,7 @@ int main(void) {
     test_activity_rendering();
     test_prompt_geometry();
     test_collapse_note();
+    test_hyperlinks();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
     return fails ? 1 : 0;
