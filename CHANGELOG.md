@@ -29,6 +29,7 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- MCP visibility parity: `/mcp` prints a read-only report of configured servers (scope, connected/starting/disconnected), their command, discovered `mcp__server__tool` rows with descriptions, and resource topics. MCP tools are still discovery-only (not callable), and the TUI has no server enable/disable or reconnect menu yet.
 - Agents Hub grouping parity: lifecycle headers are selectable rows,
   `Alt+↑/↓` jumps between groups, `Enter` collapses or expands one (collapsed
   headers show their count), and the selection follows its row by identity

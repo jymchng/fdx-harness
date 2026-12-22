@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  gpt-6-luna with low effort · API Usage Billing
+ ▝▝   ▝▝   /data/tmp/opencode/claude-hub-study
+
+⚠ Model "gpt-6-luna" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see
+  ]8;id=6mdv8p;https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id\the docs]8;;\
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+
+  MCP config diagnostics ⚠
+
+  For help configuring MCP servers, see: ]8;id=c415zw;https://code.claude.com/docs/en/mcp\https://code.claude.com/docs/en/mcp]8;;\
+
+  [Has warnings] User config (available in all your projects)
+  Location: /data/home/.claude.json
+   └ [Warning] [computer-use] mcpServers.computer-use: "computer-use" is a reserved MCP server
+     name and was not loaded
+
+  MCP servers
+  1 server
+
+    User MCPs (/data/home/.claude.json)
+  ❯ ✔ instabox   24 tools
+
+  Learn more: ]8;id=c415zw;https://code.claude.com/docs/en/mcp\https://code.claude.com/docs/en/mcp]8;;\
+
+  Enter to view · Esc to close

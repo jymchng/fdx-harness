@@ -96,6 +96,10 @@ int  mcp_resource_count(const McpSet *m);
 /* [{server, uri, name, description, mime}, ...] (owned array). */
 JVal *mcp_resources_json(const McpSet *m);
 
+/* [{name, scope, command, disabled, alive, initialized, tools, resources}]
+ * for the /mcp status view (owned array). */
+JVal *mcp_status_json(const McpSet *m);
+
 /* Exposed for tests: replace characters outside [A-Za-z0-9_-] with '_'. */
 void mcp_sanitize_name(const char *in, char *out, size_t n);
 

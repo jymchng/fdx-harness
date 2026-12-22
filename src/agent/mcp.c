@@ -624,6 +624,32 @@ JVal *mcp_resources_json(const McpSet *m) {
     return arr;
 }
 
+JVal *mcp_status_json(const McpSet *m) {
+    JVal *arr = j_arr();
+    if (!m) return arr;
+    for (int i = 0; i < m->n; i++) {
+        const McpServer *s = &m->srv[i];
+        JVal *o = j_obj();
+        char sname[64];
+        mcp_sanitize_name(s->cfg.name, sname, sizeof sname);
+        j_obj_set(o, "name", j_str(sname));
+        j_obj_set(o, "scope", j_str(s->cfg.scope));
+        Sb cmd; sb_init(&cmd);
+        sb_add(&cmd, s->cfg.command);
+        for (int a = 0; a < s->cfg.nargs; a++)
+            sb_addf(&cmd, " %s", s->cfg.args[a] ? s->cfg.args[a] : "");
+        j_obj_set(o, "command", j_str(cmd.s ? cmd.s : ""));
+        sb_free(&cmd);
+        j_obj_set(o, "disabled", j_bool(s->cfg.disabled));
+        j_obj_set(o, "alive", j_bool(s->alive));
+        j_obj_set(o, "initialized", j_bool(s->initialized));
+        j_obj_set(o, "tools", j_num((double)s->ntools));
+        j_obj_set(o, "resources", j_num((double)s->nresources));
+        j_arr_add(arr, o);
+    }
+    return arr;
+}
+
 /* ---- lifecycle ------------------------------------------------------ */
 
 McpSet *mcp_set_new(void) {

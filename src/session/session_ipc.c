@@ -35,6 +35,7 @@ static int role_allows(ClientRole role, const char *method) {
         "workspace.list",
         "tool.list", "tool.get_invocations",
         "mcp.resources",
+        "mcp.status",
         "approval.list", "approval.get",
         "review.list", "review.get",
         "integration.get",
@@ -826,6 +827,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     } else if (!strcmp(method, "mcp.resources")) {
         j_free(resp);
         resp = mcp_resources_json(s->mcp);
+
+    } else if (!strcmp(method, "mcp.status")) {
+        j_free(resp);
+        resp = mcp_status_json(s->mcp);
 
     } else if (!strcmp(method, "tool.get_invocations")) {
         long limit = j_as_long(j_obj_get(pl, "limit"), 50);

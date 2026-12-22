@@ -154,6 +154,21 @@ static void test_discovery(void) {
         CHECK(strcmp(j_as_str(j_obj_get(r0, "mime"), ""), "text/plain") == 0);
     }
     j_free(rj);
+
+    JVal *sj = mcp_status_json(m);
+    CHECK(j_arr_len(sj) == 1);
+    JVal *s0 = j_arr_get(sj, 0);
+    CHECK(s0 != NULL);
+    if (s0) {
+        CHECK(strcmp(j_as_str(j_obj_get(s0, "name"), ""), "test_srv") == 0);
+        CHECK(strcmp(j_as_str(j_obj_get(s0, "scope"), ""), "project") == 0);
+        CHECK(j_as_bool(j_obj_get(s0, "alive"), 0));
+        CHECK(j_as_bool(j_obj_get(s0, "initialized"), 0));
+        CHECK(j_as_long(j_obj_get(s0, "tools"), 0) == 5);
+        CHECK(j_as_long(j_obj_get(s0, "resources"), 0) == 3);
+        CHECK(strstr(j_as_str(j_obj_get(s0, "command"), ""), "mcp_test_server.py") != NULL);
+    }
+    j_free(sj);
     mcp_set_free(m);
 }
 

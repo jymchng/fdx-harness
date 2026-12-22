@@ -27,6 +27,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/theme",       "[name]",    "Change the color theme", 0 },
     { "/permissions", "",          "Show permission rules and mode", 0 },
     { "/agents",      "",          "Open the Agents Hub", 0 },
+    { "/mcp",         "",          "Show MCP servers, tools and resources", 0 },
     { "/tasks",       "",          "Show the agent task board", 0 },
     { "/files",       "",          "List project files", 0 },
     { "/diff",        "",          "Review working-tree changes", 0 },

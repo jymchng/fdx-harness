@@ -1307,6 +1307,69 @@ static void cmd_context(App *ap) {
     sb_free(&b);
 }
 
+static void cmd_mcp(App *ap) {
+    TuiSession *t = ap->cur;
+    if (!t || !t->cl) { sys_msg(ap, "No session attached."); return; }
+    int ok = 0;
+    JVal *st = NULL, *tl = NULL, *rs = NULL;
+    if (ipc_client_request(t->cl, "mcp.status", j_obj(), 1500, &ok, &st) != 0 || !ok) {
+        j_free(st);
+        sys_msg_error(ap, "MCP: could not read server status.");
+        return;
+    }
+    ok = 0;
+    if (ipc_client_request(t->cl, "tool.list", j_obj(), 1500, &ok, &tl) != 0 || !ok) {
+        j_free(tl); tl = NULL;
+    }
+    ok = 0;
+    if (ipc_client_request(t->cl, "mcp.resources", j_obj(), 1500, &ok, &rs) != 0 || !ok) {
+        j_free(rs); rs = NULL;
+    }
+    JVal *tools = tl ? j_obj_get(tl, "mcp_tools") : NULL;
+    size_t ns = j_arr_len(st), nt = j_arr_len(tools), nr = j_arr_len(rs);
+    Sb b; sb_init(&b);
+    if (ns == 0) {
+        sb_add(&b, "MCP: no servers configured.");
+    } else {
+        sb_addf(&b, "MCP servers: %zu · %zu tools · %zu resources\n", ns, nt, nr);
+        for (size_t i = 0; i < ns; i++) {
+            JVal *s = j_arr_get(st, i);
+            const char *name = j_as_str(j_obj_get(s, "name"), "?");
+            const char *scope = j_as_str(j_obj_get(s, "scope"), "user");
+            int disabled = j_as_bool(j_obj_get(s, "disabled"), 0);
+            int alive = j_as_bool(j_obj_get(s, "alive"), 0);
+            int init = j_as_bool(j_obj_get(s, "initialized"), 0);
+            const char *state = disabled ? "disabled"
+                              : alive ? (init ? "connected" : "starting")
+                              : "disconnected";
+            sb_addf(&b, "\n%s [%s] %s · %ld tools · %ld resources\n", name, scope,
+                    state, j_as_long(j_obj_get(s, "tools"), 0),
+                    j_as_long(j_obj_get(s, "resources"), 0));
+            const char *cmd = j_as_str(j_obj_get(s, "command"), "");
+            if (cmd[0]) sb_addf(&b, "  command: %s\n", cmd);
+            for (size_t k = 0; k < nt; k++) {
+                JVal *tool = j_arr_get(tools, k);
+                if (strcmp(j_as_str(j_obj_get(tool, "server"), ""), name) != 0) continue;
+                sb_addf(&b, "  tool %s - %.160s\n",
+                        j_as_str(j_obj_get(tool, "name"), "?"),
+                        j_as_str(j_obj_get(tool, "description"), ""));
+            }
+            for (size_t k = 0; k < nr; k++) {
+                JVal *r = j_arr_get(rs, k);
+                if (strcmp(j_as_str(j_obj_get(r, "server"), ""), name) != 0) continue;
+                sb_addf(&b, "  topic %s - %s\n", j_as_str(j_obj_get(r, "uri"), "?"),
+                        j_as_str(j_obj_get(r, "name"), ""));
+            }
+        }
+        sb_add(&b, "\n/mcp is read-only; edit mcpServers in settings to add or remove servers.");
+    }
+    sys_msg(ap, b.s);
+    sb_free(&b);
+    j_free(st);
+    j_free(tl);
+    j_free(rs);
+}
+
 static void cmd_export(App *ap, const char *arg) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
@@ -1615,6 +1678,7 @@ void app_do_command(App *ap, const char *line) {
             j_free(st);
         }
     } else if (!strcmp(cmd, "/context")) cmd_context(ap);
+    else if (!strcmp(cmd, "/mcp")) cmd_mcp(ap);
     else if (!strcmp(cmd, "/model")) {
         if (arg[0]) {
             const ProviderModel *pm = provider_catalog_find(arg);
