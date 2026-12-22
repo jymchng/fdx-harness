@@ -454,7 +454,10 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
      * validation commands (detected build/test runners, no arbitrary shell)
      * run automatically; everything else follows the configured policy;
      * destructive operations always require explicit approval. */
-    if (cls == PC_EXEC || cls == PC_WRITE || pd == PERM_ASK || pd == PERM_ALLOW) {
+    /* enter the gate for every class that needs it: main's class policy,
+     * plus any explicit permission rule (ask must prompt, allow may skip) */
+    if (cls == PC_EXEC || cls == PC_WRITE || pd == PERM_ASK || pd == PERM_ALLOW ||
+        !perm_allows(c->cfg, cls)) {
         /* autonomous-with-guardrails applies inside a worker's OWN isolated
          * workspace only (PRD 6.3 example: "Write: automatic within
          * workspace"; local git ops on its own branch). The primary agent
@@ -483,13 +486,12 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                 } else {
                     sb_addf(&reason, "The agent wants to run this command in the project directory.");
                 }
-            } else if (cls == PC_WRITE) {
-                sb_addf(&reason, "The agent wants to %s the file %s.",
-                        !strcmp(name, "create") ? "create" :
-                        !strcmp(name, "delete") ? "delete" : "modify", p);
             } else {
-                sb_addf(&reason, "The agent wants to use the %s tool on %s.",
-                        name, p && *p ? p : "(no target)");
+                sb_addf(&reason, "The agent wants to %s %s%s.",
+                        cls == PC_READ ? "inspect" :
+                        !strcmp(name, "create") ? "create" :
+                        !strcmp(name, "delete") ? "delete" : "modify",
+                        cls == PC_READ ? "" : "the file ", p);
             }
             int ok = request_approval(c, title, p, reason.s, destructive);
             sb_free(&reason);
@@ -719,7 +721,15 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     }
 
     /* hand output to provider (ownership of *out transfers to caller) */
-    if (tr.out) {
+    if (tr.out && !tr.ok && tr.err) {
+        /* keep the reason ("exit 2", "command timed out") next to the output */
+        Sb s; sb_init(&s);
+        sb_add(&s, tr.out);
+        if (s.len && s.s[s.len - 1] != '\n') sb_addch(&s, '\n');
+        sb_addf(&s, "(%s)", tr.err);
+        *out = s.s;
+        *outlen = s.len;
+    } else if (tr.out) {
         *out = tr.out;
         *outlen = strlen(tr.out);
         tr.out = NULL;
@@ -903,6 +913,7 @@ static void *engine_main(void *arg) {
         }
         if (c.a->cancel) { free(prompt); break; }
         c.ops.root = a_root(&c);
+        c.tool_calls = 0;   /* the call budget is per prompt */
         int stop_active = 0, stop_rounds = 0;
         for (;;) {
             run_rc = c.a->prov->run(&c.ops, prompt);

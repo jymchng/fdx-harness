@@ -13,13 +13,20 @@
  *
  * The engine owns permissions, tool execution and change tracking; this
  * provider only translates model output into ops->text()/ops->tool() and
- * feeds tool results back into the conversation for the next request. */
+ * feeds tool results back into the conversation for the next request.
+ *
+ * History invariant: an assistant turn enters h->msgs only after a successful
+ * attempt, together with exactly one result per tool call in call order. A
+ * cancelled call gets an error result, so an interrupted turn never leaves an
+ * unpaired call behind. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
 #include "provider_http.h"
 #include "provider_registry.h"
 #include "prompt_cache.h"
+#include "sysprompt.h"
+#include "tool_schema.h"
 #include "../ipc/json.h"
 #include "../util.h"
 #include "../log.h"
@@ -34,8 +41,10 @@
 #include <time.h>
 #include <unistd.h>
 
-#define HTTP_MAX_TOKENS 4096
-#define HTTP_MAX_STEPS  12
+#define HTTP_MAX_TOKENS 8192
+#define HTTP_MAX_STEPS  50              /* when [agent] max_iterations is unset */
+#define HTTP_READ_LINES 2000            /* default Read limit */
+#define HTTP_RESULT_MAX (64 * 1024)     /* bytes of one tool result sent back */
 
 /* Transient-failure policy: bounded attempts with exponential backoff and
  * jitter, capped so a hostile Retry-After cannot park the agent for minutes.
@@ -51,6 +60,10 @@ typedef struct {
     Config cfg;
     JVal *msgs;          /* owned history: [{role, content}] */
     ProviderDialect dialect;
+    char *system;        /* system prompt, built once per working directory */
+    char *system_root;
+    JVal *tools;         /* tool declarations for this dialect */
+    unsigned long next_call; /* ids for calls the endpoint sent without one */
     char url[512];
     char key[512];
 } HttpCtx;
@@ -124,27 +137,38 @@ static int curl_stream(const char *url, const char *key, int anthropic,
     if (hfd < 0) { unlink(tmp); return -1; }
     close(hfd);
 
-    int op[2];
+    /* The credential header goes through curl's stdin ("-H @-"): argv is
+     * visible to every local process. It always fits in the pipe buffer. */
+    char auth[600];
+    snprintf(auth, sizeof auth, anthropic ? "x-api-key: %s\n"
+                                          : "authorization: Bearer %s\n", key ? key : "");
+    int op[2], ap[2];
     if (pipe(op) != 0) { unlink(tmp); unlink(hdr); return -1; }
-    pid_t pid = fork();
-    if (pid < 0) { close(op[0]); close(op[1]); unlink(tmp); unlink(hdr); return -1; }
+    if (pipe(ap) != 0) {
+        close(op[0]); close(op[1]); unlink(tmp); unlink(hdr);
+        return -1;
+    }
+    int auth_ok = write(ap[1], auth, strlen(auth)) == (ssize_t)strlen(auth);
+    close(ap[1]);
+    pid_t pid = auth_ok ? fork() : -1;
+    if (pid < 0) {
+        close(op[0]); close(op[1]); close(ap[0]); unlink(tmp); unlink(hdr);
+        return -1;
+    }
     if (pid == 0) {
         close(op[0]);
+        dup2(ap[0], 0);
+        close(ap[0]);
         dup2(op[1], 1);
         close(op[1]);
         int devnull = open("/dev/null", O_WRONLY);
         if (devnull >= 0) { dup2(devnull, 2); close(devnull); }
-        char auth[600];
-        if (anthropic)
-            snprintf(auth, sizeof auth, "x-api-key: %s", key ? key : "");
-        else
-            snprintf(auth, sizeof auth, "authorization: Bearer %s", key ? key : "");
         char dataarg[600];
         snprintf(dataarg, sizeof dataarg, "@%s", tmp);
         /* -w appends the final status as a marker line after the body; the
          * stream reader strips it before on_line ever sees it. */
         execlp("curl", "curl", "-sS", "-N", "--max-time", "180", "-X", "POST", url,
-               "-H", "content-type: application/json", "-H", auth,
+               "-H", "content-type: application/json", "-H", "@-",
                "-H", anthropic ? "anthropic-version: 2023-06-01"
                                : "accept: text/event-stream",
                "-D", hdr,
@@ -153,6 +177,7 @@ static int curl_stream(const char *url, const char *key, int anthropic,
         _exit(127);
     }
     close(op[1]);
+    close(ap[0]);
     FILE *fp = fdopen(op[0], "r");
     int rc = 0;
     if (fp) {
@@ -238,15 +263,19 @@ static int wait_cancel(AgentOps *ops, long ms) {
 /* ---- SSE turn state ---- */
 
 typedef struct {
+    long index;              /* block / tool_calls index in the stream */
+    char *id;
+    char *name;
+    Sb args;                 /* raw JSON as streamed */
+    int preset;              /* args came with the block start, not as deltas */
+} StreamTool;
+
+typedef struct {
     AgentOps *ops;
     HttpCtx *h;
     Sb text;                 /* assistant text of this step */
-    char tool_name[64];
-    char tool_id[128];
-    Sb tool_args;
-    int in_tool;
-    int ntool;
-    struct { char id[128]; char name[64]; char *args; } tools[16];
+    StreamTool *tools;
+    size_t ntool, toolcap;
     char stop[32];
     int error;
     PromptCacheUsage cache;  /* cache read / write tokens reported */
@@ -254,23 +283,33 @@ typedef struct {
     Sb errmsg;
 } Stream;
 
-static void stream_tool_start(Stream *s, const char *id, const char *name) {
-    s->in_tool = 1;
-    snprintf(s->tool_id, sizeof s->tool_id, "%s", id ? id : "");
-    snprintf(s->tool_name, sizeof s->tool_name, "%s", name ? name : "");
-    s->tool_args.len = 0;
-    if (s->tool_args.s) s->tool_args.s[0] = 0;
+/* Calls are keyed by stream index because parallel calls may interleave. */
+static StreamTool *stream_tool_find(Stream *s, long index) {
+    for (size_t i = s->ntool; i > 0; i--)
+        if (s->tools[i - 1].index == index) return &s->tools[i - 1];
+    return NULL;
 }
 
-static void stream_tool_end(Stream *s) {
-    if (!s->in_tool) return;
-    if (s->ntool < 16) {
-        snprintf(s->tools[s->ntool].id, sizeof s->tools[s->ntool].id, "%s", s->tool_id);
-        snprintf(s->tools[s->ntool].name, sizeof s->tools[s->ntool].name, "%s", s->tool_name);
-        s->tools[s->ntool].args = xstrdup(s->tool_args.s ? s->tool_args.s : "{}");
-        s->ntool++;
+static StreamTool *stream_tool_add(Stream *s, long index, const char *id,
+                                   const char *name) {
+    if (s->ntool == s->toolcap) {
+        s->toolcap = s->toolcap ? s->toolcap * 2 : 4;
+        s->tools = xrealloc(s->tools, s->toolcap * sizeof *s->tools);
     }
-    s->in_tool = 0;
+    StreamTool *t = &s->tools[s->ntool++];
+    memset(t, 0, sizeof *t);
+    t->index = index;
+    t->id = id && *id ? xstrdup(id) : xstrdupf("call_fdx_%lu", ++s->h->next_call);
+    t->name = xstrdup(name ? name : "");
+    sb_init(&t->args);
+    return t;
+}
+
+/* `error` is an object with a message, or a plain string on some gateways. */
+static void stream_error(Stream *s, JVal *error) {
+    s->error = 1;
+    s->errmsg.len = 0;
+    append_text(&s->errmsg, j_as_str(error, jstr(error, "message", "provider error")));
 }
 
 static void handle_anthropic_event(Stream *s, JVal *v) {
@@ -281,8 +320,17 @@ static void handle_anthropic_event(Stream *s, JVal *v) {
     } else if (!strcmp(type, "content_block_start")) {
         JVal *cb = j_obj_get(v, "content_block");
         const char *bt = jstr(cb, "type", "");
-        if (!strcmp(bt, "tool_use"))
-            stream_tool_start(s, jstr(cb, "id", ""), jstr(cb, "name", ""));
+        if (!strcmp(bt, "tool_use")) {
+            StreamTool *t = stream_tool_add(s, j_as_long(j_obj_get(v, "index"), 0),
+                                            jstr(cb, "id", ""), jstr(cb, "name", ""));
+            JVal *in = j_obj_get(cb, "input");
+            if (in && in->t == J_OBJ && in->n) {
+                char *json = j_dump(in);
+                append_text(&t->args, json);
+                free(json);
+                t->preset = 1;
+            }
+        }
     } else if (!strcmp(type, "content_block_delta")) {
         JVal *d = j_obj_get(v, "delta");
         const char *dt = jstr(d, "type", "");
@@ -290,27 +338,26 @@ static void handle_anthropic_event(Stream *s, JVal *v) {
             const char *t = jstr(d, "text", "");
             if (*t) { s->ops->text(s->ops->ud, t, strlen(t)); append_text(&s->text, t); }
         } else if (!strcmp(dt, "input_json_delta")) {
-            append_text(&s->tool_args, jstr(d, "partial_json", ""));
+            StreamTool *t = stream_tool_find(s, j_as_long(j_obj_get(v, "index"), 0));
+            const char *part = jstr(d, "partial_json", "");
+            if (t && *part) {
+                if (t->preset) { sb_clear(&t->args); t->preset = 0; }
+                sb_add(&t->args, part);
+            }
         }
-    } else if (!strcmp(type, "content_block_stop")) {
-        stream_tool_end(s);
     } else if (!strcmp(type, "message_delta")) {
         JVal *d = j_obj_get(v, "delta");
         snprintf(s->stop, sizeof s->stop, "%s", jstr(d, "stop_reason", ""));
     } else if (!strcmp(type, "error")) {
-        s->error = 1;
-        append_text(&s->errmsg, jstr(j_obj_get(v, "error"), "message", "provider error"));
+        stream_error(s, j_obj_get(v, "error"));
     }
 }
 
 static void handle_openai_event(Stream *s, JVal *v) {
     JVal *usage = j_obj_get(v, "usage");
     if (usage && prompt_cache_usage_openai(&s->cache, usage)) s->cache_seen = 1;
-    if (jstr(v, "error", "")[0]) {
-        s->error = 1;
-        append_text(&s->errmsg, jstr(v, "error", "provider error"));
-        return;
-    }
+    JVal *error = j_obj_get(v, "error");
+    if (error && error->t != J_NULL) { stream_error(s, error); return; }
     JVal *choices = j_obj_get(v, "choices");
     JVal *ch = choices && choices->t == J_ARR ? j_arr_get(choices, 0) : NULL;
     if (!ch) return;
@@ -322,21 +369,29 @@ static void handle_openai_event(Stream *s, JVal *v) {
         for (size_t i = 0; i < j_arr_len(tc); i++) {
             JVal *call = j_arr_get(tc, i);
             JVal *fn = j_obj_get(call, "function");
-            const char *name = jstr(fn, "name", "");
-            if (name[0]) stream_tool_start(s, jstr(call, "id", ""), name);
-            const char *args = jstr(fn, "arguments", "");
-            if (args[0]) append_text(&s->tool_args, args);
+            const char *id = jstr(call, "id", "");
+            long index = j_as_long(j_obj_get(call, "index"), (long)i);
+            StreamTool *st = stream_tool_find(s, index);
+            /* some gateways send every call as index 0 with its own id */
+            if (!st || (id[0] && strcmp(id, st->id) != 0 && st->args.len))
+                st = stream_tool_add(s, index, id, jstr(fn, "name", ""));
+            append_text(&st->args, jstr(fn, "arguments", ""));
         }
     }
     const char *fr = jstr(ch, "finish_reason", "");
-    if (fr[0]) {
-        snprintf(s->stop, sizeof s->stop, "%s", fr);
-        stream_tool_end(s);
-    }
+    if (fr[0]) snprintf(s->stop, sizeof s->stop, "%s", fr);
 }
 
 static int sse_line(void *ud, const char *line) {
     Stream *s = ud;
+    if (line[0] == '{') {
+        /* not SSE: an error response body, whose message is worth showing */
+        JVal *body = j_parse(line, strlen(line));
+        JVal *error = j_obj_get(body, "error");
+        if (error && error->t != J_NULL) stream_error(s, error);
+        j_free(body);
+        return 0;
+    }
     if (strncmp(line, "data:", 5) != 0) return 0;
     const char *data = line + 5;
     while (*data == ' ') data++;
@@ -353,54 +408,236 @@ static int sse_line(void *ud, const char *line) {
 
 /* ---- tool translation ---- */
 
-static int run_tool(AgentOps *ops, const char *name, const char *args_json,
-                    char **out) {
-    JVal *in = j_parse(args_json ? args_json : "{}", strlen(args_json ? args_json : "{}"));
-    if (!in) in = j_obj();
-    const char *p1 = jstr(in, "file_path", jstr(in, "path", ""));
-    const char *cmd = jstr(in, "command", "");
-    const char *content = jstr(in, "content", "");
-    const char *old_s = jstr(in, "old_string", "");
-    const char *new_s = jstr(in, "new_string", "");
+/* Models often send absolute paths. Map those inside the project to the
+ * relative form the tools take; anything else is left for the tool's own path
+ * validation to reject. */
+static char *tool_path(const char *root, const char *p) {
+    if (p[0] != '/' || !root || root[0] != '/' || !path_is_within(root, p))
+        return xstrdup(p);
+    char *nr = path_normalize(root), *np = path_normalize(p);
+    const char *rel = np + strlen(nr);
+    while (*rel == '/') rel++;
+    char *out = xstrdup(*rel ? rel : ".");
+    free(nr);
+    free(np);
+    return out;
+}
+
+/* Keep lines [offset, offset + limit) of a file, with a note when lines are
+ * left out. Takes ownership of `data`. */
+static char *slice_lines(char *data, long offset, long limit) {
+    if (offset < 1) offset = 1;
+    if (limit < 1) limit = HTTP_READ_LINES;
+    long line = 1;
+    const char *p = data;
+    while (*p && line < offset) {
+        const char *nl = strchr(p, '\n');
+        p = nl ? nl + 1 : p + strlen(p);
+        line++;
+    }
+    const char *from = p;
+    long shown = 0;
+    while (*p && shown < limit) {
+        const char *nl = strchr(p, '\n');
+        p = nl ? nl + 1 : p + strlen(p);
+        shown++;
+    }
+    Sb out;
+    sb_init(&out);
+    sb_addn(&out, from, (size_t)(p - from));
+    if (*p)
+        sb_addf(&out, "\n(more lines follow: continue with offset %ld)", offset + shown);
+    else if (!shown)
+        sb_add(&out, *data ? "(offset is past the end of the file)" : "(empty file)");
+    free(data);
+    return out.s;
+}
+
+/* Execute one model-requested call. Everything goes through ops->tool(), so
+ * the engine's capability and approval gates decide. *out is always set and
+ * *fail is 1 when the call failed or was denied. Returns -2 on cancel. */
+static int run_tool(AgentOps *ops, const char *name, const JVal *in,
+                    char **out, int *fail) {
+    *out = NULL;
+    *fail = 0;
+    char err[256];
+    if (!in) {
+        *fail = 1;
+        *out = xstrdup("the tool arguments are not a valid JSON object (the reply "
+                       "may have been cut off); nothing was executed");
+        return 0;
+    }
+    if (tool_schema_check(name, in, err, sizeof err) != 0) {
+        *fail = 1;
+        *out = xstrdup(err);
+        return 0;
+    }
+    char *path = tool_path(ops->root, j_as_str(j_obj_get(in, "file_path"),
+                                              j_as_str(j_obj_get(in, "path"), "")));
     size_t outlen = 0;
-    int fail = 0, rc = 0;
+    int rc = 0;
     if (!strcasecmp(name, "Read")) {
-        rc = ops->tool(ops->ud, "read", p1, NULL, NULL, out, &outlen, &fail);
+        rc = ops->tool(ops->ud, "read", path, NULL, NULL, out, &outlen, fail);
+        if (rc == 0 && !*fail)
+            *out = slice_lines(*out ? *out : xstrdup(""),
+                               j_as_long(j_obj_get(in, "offset"), 1),
+                               j_as_long(j_obj_get(in, "limit"), 0));
     } else if (!strcasecmp(name, "Bash")) {
-        rc = ops->tool(ops->ud, "run", cmd, NULL, NULL, out, &outlen, &fail);
+        rc = ops->tool(ops->ud, "run", j_as_str(j_obj_get(in, "command"), ""),
+                       NULL, NULL, out, &outlen, fail);
     } else if (!strcasecmp(name, "Write")) {
-        rc = ops->tool(ops->ud, "create", p1, content, NULL, out, &outlen, &fail);
+        rc = ops->tool(ops->ud, "write", path, j_as_str(j_obj_get(in, "content"), ""),
+                       NULL, out, &outlen, fail);
     } else if (!strcasecmp(name, "Edit")) {
-        rc = ops->tool(ops->ud, "edit", p1, old_s, new_s, out, &outlen, &fail);
-    } else if (!strcasecmp(name, "Glob") || !strcasecmp(name, "LS")) {
-        rc = ops->tool(ops->ud, "list", p1[0] ? p1 : ".", NULL, NULL, out, &outlen, &fail);
+        const char *old_s = j_as_str(j_obj_get(in, "old_string"), "");
+        const char *new_s = j_as_str(j_obj_get(in, "new_string"), "");
+        if (!*old_s || !strcmp(old_s, new_s)) {
+            *fail = 1;
+            *out = xstrdup(*old_s ? "Edit: old_string and new_string are identical"
+                                  : "Edit: old_string must not be empty");
+        } else {
+            rc = ops->tool(ops->ud, "edit", path, old_s, new_s, out, &outlen, fail);
+        }
+    } else if (!strcasecmp(name, "Grep")) {
+        rc = ops->tool(ops->ud, "search", j_as_str(j_obj_get(in, "pattern"), ""),
+                       NULL, NULL, out, &outlen, fail);
+    } else if (!strcasecmp(name, "LS")) {
+        rc = ops->tool(ops->ud, "list", path[0] ? path : ".", NULL, NULL,
+                       out, &outlen, fail);
     } else if (!strcasecmp(name, "Agent") || !strcasecmp(name, "Task")) {
         /* Claude Code's Agent/Task tool -> fdx subagent delegation */
-        const char *desc = jstr(in, "description", "");
-        const char *prompt = jstr(in, "prompt", desc);
-        const char *type = jstr(in, "subagent_type", "coder");
-        rc = ops->tool(ops->ud, "spawn_agent", prompt, type, desc, out, &outlen, &fail);
-    } else if (!strcasecmp(name, "TaskOutput")) {
-        char tb[32];
-        snprintf(tb, sizeof tb, "%d", (int)j_as_long(j_obj_get(in, "timeout"), 30000));
-        rc = ops->tool(ops->ud, "wait_agent", jstr(in, "agent", "all"), tb, NULL,
-                       out, &outlen, &fail);
+        const char *desc = j_as_str(j_obj_get(in, "description"), "");
+        rc = ops->tool(ops->ud, "spawn_agent", j_as_str(j_obj_get(in, "prompt"), desc),
+                       j_as_str(j_obj_get(in, "subagent_type"), "coder"), desc,
+                       out, &outlen, fail);
     } else if (!strcasecmp(name, "spawn_agent")) {
         rc = ops->tool(ops->ud, "spawn_agent",
-                       jstr(in, "prompt", jstr(in, "task", "")),
-                       jstr(in, "role", "coder"), jstr(in, "label", ""),
-                       out, &outlen, &fail);
-    } else if (!strcasecmp(name, "wait_agent")) {
+                       j_as_str(j_obj_get(in, "prompt"), j_as_str(j_obj_get(in, "task"), "")),
+                       j_as_str(j_obj_get(in, "role"), "coder"),
+                       j_as_str(j_obj_get(in, "label"), ""), out, &outlen, fail);
+    } else if (!strcasecmp(name, "TaskOutput") || !strcasecmp(name, "wait_agent")) {
         char tb[32];
         snprintf(tb, sizeof tb, "%d", (int)j_as_long(j_obj_get(in, "timeout"), 30000));
-        rc = ops->tool(ops->ud, "wait_agent", jstr(in, "agent", "all"), tb, NULL,
-                       out, &outlen, &fail);
+        rc = ops->tool(ops->ud, "wait_agent", j_as_str(j_obj_get(in, "agent"), "all"),
+                       tb, NULL, out, &outlen, fail);
     } else {
-        *out = xstrdupf("unsupported tool: %s", name);
-        rc = 0;
+        *fail = 1;
+        *out = xstrdupf("unsupported tool: %.100s", name);
     }
-    j_free(in);
-    return rc == -2 ? -2 : 0;
+    free(path);
+    if (rc == -2) {
+        free(*out);
+        *out = xstrdup("Cancelled by the user before the tool finished.");
+        *fail = 1;
+        return -2;
+    }
+    if (!*out || !**out) {
+        free(*out);
+        *out = xstrdup(*fail ? "the tool failed without a message"
+                             : "Done (no output).");
+    }
+    return 0;
+}
+
+/* Tool output as it goes into the history: bounded, valid UTF-8. */
+static char *result_text(const char *out) {
+    size_t len = strlen(out);
+    if (len <= HTTP_RESULT_MAX) return utf8_sanitize(out, len);
+    size_t cut = HTTP_RESULT_MAX;
+    while (cut > 0 && ((unsigned char)out[cut] & 0xC0) == 0x80) cut--;
+    char *head = utf8_sanitize(out, cut);
+    Sb b;
+    sb_init(&b);
+    sb_add(&b, head);
+    free(head);
+    sb_addf(&b, "\n(truncated: first %zu of %zu bytes shown)", cut, len);
+    return b.s;
+}
+
+/* ---- conversation history (one format per dialect) ---- */
+
+static JVal *message(const char *role, JVal *content) {
+    JVal *m = j_obj();
+    j_obj_set(m, "role", j_str(role));
+    j_obj_set(m, "content", content);
+    return m;
+}
+
+static int has_text(const char *s) {
+    return s && s[strspn(s, " \t\r\n")] != 0;
+}
+
+/* Assistant message for a completed step: text plus every tool call, or NULL
+ * when the step was empty. `inputs` holds the parsed arguments (NULL entries
+ * for unusable JSON, recorded as an empty object). */
+static JVal *assistant_message(HttpCtx *h, Stream *s, JVal **inputs) {
+    /* blank text blocks are rejected by the Messages API */
+    char *text = has_text(s->text.s) ? utf8_sanitize(s->text.s, s->text.len) : NULL;
+    JVal *m = NULL;
+    if (!s->ntool) {
+        if (text) m = message("assistant", j_str(text));
+    } else if (h->dialect == PROV_DIALECT_ANTHROPIC) {
+        JVal *content = j_arr();
+        if (text) {
+            JVal *b = j_obj();
+            j_obj_set(b, "type", j_str("text"));
+            j_obj_set(b, "text", j_str(text));
+            j_arr_add(content, b);
+        }
+        for (size_t i = 0; i < s->ntool; i++) {
+            JVal *b = j_obj();
+            j_obj_set(b, "type", j_str("tool_use"));
+            j_obj_set(b, "id", j_str(s->tools[i].id));
+            j_obj_set(b, "name", j_str(s->tools[i].name));
+            j_obj_set(b, "input", inputs[i] ? prompt_cache_clone(inputs[i]) : j_obj());
+            j_arr_add(content, b);
+        }
+        m = message("assistant", content);
+    } else {
+        JVal *calls = j_arr();
+        for (size_t i = 0; i < s->ntool; i++) {
+            char *args = inputs[i] ? j_dump(inputs[i]) : xstrdup("{}");
+            JVal *fn = j_obj();
+            j_obj_set(fn, "name", j_str(s->tools[i].name));
+            j_obj_set(fn, "arguments", j_str(args));
+            free(args);
+            JVal *c = j_obj();
+            j_obj_set(c, "id", j_str(s->tools[i].id));
+            j_obj_set(c, "type", j_str("function"));
+            j_obj_set(c, "function", fn);
+            j_arr_add(calls, c);
+        }
+        m = message("assistant", text ? j_str(text) : j_null());
+        j_obj_set(m, "tool_calls", calls);
+    }
+    free(text);
+    return m;
+}
+
+/* Record one result: a block of the shared user message (Anthropic wants all
+ * results of a turn together) or a separate role:"tool" message (OpenAI). */
+static void add_result(HttpCtx *h, JVal *blocks, const char *id,
+                       const char *out, int fail) {
+    char *text = result_text(out);
+    if (h->dialect == PROV_DIALECT_ANTHROPIC) {
+        JVal *b = j_obj();
+        j_obj_set(b, "type", j_str("tool_result"));
+        j_obj_set(b, "tool_use_id", j_str(id));
+        j_obj_set(b, "content", j_str(text));
+        if (fail) j_obj_set(b, "is_error", j_bool(1));
+        j_arr_add(blocks, b);
+    } else {
+        /* chat completions has no error flag, so say it in the text */
+        Sb t;
+        sb_init(&t);
+        if (fail) sb_add(&t, "Error: ");
+        sb_add(&t, text);
+        JVal *m = message("tool", j_str(t.s));
+        j_obj_set(m, "tool_call_id", j_str(id));
+        j_arr_add(h->msgs, m);
+        sb_free(&t);
+    }
+    free(text);
 }
 
 /* ---- request / run loop ---- */
@@ -415,11 +652,19 @@ static JVal *build_request(HttpCtx *h) {
     j_obj_set(req, "model", j_str(h->cfg.default_model));
     j_obj_set(req, "max_tokens", j_num(HTTP_MAX_TOKENS));
     j_obj_set(req, "stream", j_bool(1));
-    JVal *msgs = prompt_cache_clone(h->msgs);
-    j_obj_set(req, "messages", msgs ? msgs : j_arr());
+    /* tools and system come first: they are the stable part of the prefix */
+    j_obj_set(req, "tools", prompt_cache_clone(h->tools));
     if (h->dialect == PROV_DIALECT_ANTHROPIC) {
+        j_obj_set(req, "system", j_str(h->system));
+        JVal *msgs = prompt_cache_clone(h->msgs);
+        j_obj_set(req, "messages", msgs ? msgs : j_arr());
         prompt_cache_anthropic_apply(req);
     } else {
+        JVal *msgs = j_arr();
+        j_arr_add(msgs, message("system", j_str(h->system)));
+        for (size_t i = 0; i < j_arr_len(h->msgs); i++)
+            j_arr_add(msgs, prompt_cache_clone(j_arr_get(h->msgs, i)));
+        j_obj_set(req, "messages", msgs);
         /* Without include_usage the stream carries no usage chunk at all,
          * so cached_tokens could never be read (OpenAI/xAI document it). */
         JVal *so = j_obj();
@@ -433,13 +678,14 @@ static JVal *build_request(HttpCtx *h) {
  * here: only a successful attempt is appended, so a retry cannot duplicate an
  * assistant message or feed truncated text back to the model. */
 static void stream_clear_turn(Stream *s) {
-    for (int i = 0; i < s->ntool; i++) free(s->tools[i].args);
+    for (size_t i = 0; i < s->ntool; i++) {
+        free(s->tools[i].id);
+        free(s->tools[i].name);
+        sb_free(&s->tools[i].args);
+    }
     s->ntool = 0;
-    s->in_tool = 0;
     s->text.len = 0;
     if (s->text.s) s->text.s[0] = 0;
-    s->tool_args.len = 0;
-    if (s->tool_args.s) s->tool_args.s[0] = 0;
     s->errmsg.len = 0;
     if (s->errmsg.s) s->errmsg.s[0] = 0;
     s->error = 0;
@@ -450,8 +696,10 @@ static void stream_clear_turn(Stream *s) {
 
 static void stream_free(Stream *s) {
     stream_clear_turn(s);
+    free(s->tools);
+    s->tools = NULL;
+    s->toolcap = 0;
     sb_free(&s->text);
-    sb_free(&s->tool_args);
     sb_free(&s->errmsg);
 }
 
@@ -478,14 +726,20 @@ static int http_run(AgentOps *ops, const char *prompt) {
     HttpCtx *h = ops->prov_ctx;
     if (!h) return -1;
     if (!h->msgs) h->msgs = j_arr();
-    {
-        JVal *u = j_obj();
-        j_obj_set(u, "role", j_str("user"));
-        j_obj_set(u, "content", j_str(prompt ? prompt : ""));
-        j_arr_add(h->msgs, u);
+    const char *root = ops->root ? ops->root : ".";
+    if (!h->system || strcmp(h->system_root, root) != 0) {
+        free(h->system);
+        free(h->system_root);
+        h->system = sysprompt_build(root);
+        h->system_root = xstrdup(root);
     }
+    if (!h->tools) h->tools = tool_schema_build(h->dialect == PROV_DIALECT_ANTHROPIC);
+    char *user = utf8_sanitize(prompt ? prompt : "", prompt ? strlen(prompt) : 0);
+    j_arr_add(h->msgs, message("user", j_str(user)));
+    free(user);
 
-    for (int step = 0; step < HTTP_MAX_STEPS; step++) {
+    int max_steps = h->cfg.max_iterations > 0 ? h->cfg.max_iterations : HTTP_MAX_STEPS;
+    for (int step = 0; step < max_steps; step++) {
         if (ops->cancel && *ops->cancel) return -1;
         JVal *req = build_request(h);
         char *payload = j_dump(req);
@@ -496,7 +750,6 @@ static int http_run(AgentOps *ops, const char *prompt) {
         s.ops = ops;
         s.h = h;
         sb_init(&s.text);
-        sb_init(&s.tool_args);
         sb_init(&s.errmsg);
 
         CurlResult cr = { 0, 0, -1 };
@@ -538,14 +791,6 @@ static int http_run(AgentOps *ops, const char *prompt) {
             return -1;
         }
 
-        /* record the assistant turn in history (successful attempt only) */
-        if (s.text.len) {
-            JVal *am = j_obj();
-            j_obj_set(am, "role", j_str("assistant"));
-            j_obj_set(am, "content", j_str(s.text.s ? s.text.s : ""));
-            j_arr_add(h->msgs, am);
-        }
-
         if (s.cache.prompt_tokens || s.cache.cached_tokens ||
             s.cache.cache_write_tokens)
             log_msg(LOG_INFO, "provider %s cache: prompt=%ld read=%ld write=%ld",
@@ -554,37 +799,68 @@ static int http_run(AgentOps *ops, const char *prompt) {
         else if (!s.cache_seen)
             log_msg(LOG_DEBUG, "provider %s reported no cache usage",
                     h->cfg.provider);
-        int interrupted = (ops->cancel && *ops->cancel);
-        if (s.error) {
-            ops->text(ops->ud, "\n", 1);
-            ops->text(ops->ud, s.errmsg.s ? s.errmsg.s : "provider error",
-                      strlen(s.errmsg.s ? s.errmsg.s : "provider error"));
-            interrupted = 1;
+
+        /* An error event, or a reply with nothing in it, is a failed attempt
+         * even with HTTP 200: show it and leave the history alone. */
+        if (s.error || (!s.text.len && !s.ntool && !s.stop[0])) {
+            if (!s.error) append_text(&s.errmsg, "provider error: empty reply");
+            if (!(ops->cancel && *ops->cancel)) report_failure(ops, &s, &cr);
+            stream_free(&s);
+            return -1;
         }
 
-        for (int i = 0; i < s.ntool && !interrupted; i++) {
-            char *out = NULL;
-            int trc = run_tool(ops, s.tools[i].name, s.tools[i].args, &out);
-            if (trc == -2) interrupted = 1;
-            JVal *res = j_obj();
-            j_obj_set(res, "role", j_str("user"));
-            JVal *arr = j_arr();
-            JVal *blk = j_obj();
-            j_obj_set(blk, "type", j_str("tool_result"));
-            j_obj_set(blk, "tool_use_id", j_str(s.tools[i].id));
-            j_obj_set(blk, "content", j_str(out ? out : ""));
-            j_arr_add(arr, blk);
-            j_obj_set(res, "content", arr);
-            j_arr_add(h->msgs, res);
-            free(out);
+        /* Commit the turn: the assistant message, then one result per call.
+         * There is no early exit between the two. */
+        JVal **inputs = xcalloc(s.ntool + 1, sizeof *inputs);
+        for (size_t i = 0; i < s.ntool; i++) {
+            const char *raw = has_text(s.tools[i].args.s) ? s.tools[i].args.s : "{}";
+            inputs[i] = j_parse(raw, strlen(raw));
+            if (inputs[i] && inputs[i]->t != J_OBJ) {
+                j_free(inputs[i]);
+                inputs[i] = NULL;
+            }
         }
+        JVal *am = assistant_message(h, &s, inputs);
+        if (am) j_arr_add(h->msgs, am);
+
+        int interrupted = 0;
+        JVal *blocks = j_arr();
+        for (size_t i = 0; i < s.ntool; i++) {
+            char *out = NULL;
+            int fail = 1;
+            if (!interrupted && ops->cancel && *ops->cancel) interrupted = 1;
+            if (!interrupted) {
+                if (run_tool(ops, s.tools[i].name, inputs[i], &out, &fail) == -2)
+                    interrupted = 1;
+            }
+            add_result(h, blocks, s.tools[i].id,
+                       out ? out : "Cancelled by the user; not executed.", fail);
+            free(out);
+            j_free(inputs[i]);
+        }
+        free(inputs);
+        if (j_arr_len(blocks)) j_arr_add(h->msgs, message("user", blocks));
+        else j_free(blocks);
+
         int had_tools = s.ntool > 0;
+        int cut_off = !strcmp(s.stop, "max_tokens") || !strcmp(s.stop, "length");
         stream_free(&s);
 
-        if (interrupted) return -1;
-        if (!had_tools) return 0;       /* end_turn / stop */
+        if (interrupted || (ops->cancel && *ops->cancel)) return -1;
+        if (!had_tools) {               /* end_turn / stop */
+            if (cut_off) {
+                static const char note[] = "\n(The reply was cut off at the output limit.)";
+                ops->text(ops->ud, note, sizeof note - 1);
+            }
+            return 0;
+        }
         ops->brk(ops->ud);
     }
+
+    char msg[200];
+    snprintf(msg, sizeof msg, "Stopped after %d steps without finishing. Send a message "
+             "to continue, or raise max_iterations in the [agent] settings.", max_steps);
+    ops->text(ops->ud, msg, strlen(msg));
     return -1;
 }
 
@@ -592,6 +868,9 @@ static void http_free(Provider *p) {
     HttpCtx *h = p->ctx;
     if (h) {
         if (h->msgs) j_free(h->msgs);
+        if (h->tools) j_free(h->tools);
+        free(h->system);
+        free(h->system_root);
         free(h);
     }
     free(p);

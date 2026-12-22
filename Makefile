@@ -26,7 +26,7 @@ CORE = src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c
        src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/mcp.c src/agent/provider_mock.c \
        src/agent/provider_registry.c \
        src/agent/provider_http.c \
-       src/agent/prompt_cache.c \
+       src/agent/prompt_cache.c src/agent/sysprompt.c src/agent/tool_schema.c \
        src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.c \
        src/engine/procmgr.c src/engine/codeintel.c src/engine/approvals.c \
        src/engine/hooks.c \
@@ -78,7 +78,7 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_approvals tests/test_orchestrator tests/test_subagents \
 	tests/test_engine_ipc tests/test_recovery2 tests/test_ux tests/test_skills \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
-	tests/test_tools_exec tests/test_fileindex tests/test_sweep tests/test_headless
+	tests/test_tools_exec tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop
 
 test: $(TESTS)
 	@fail=0; for t in $(TESTS); do \
@@ -109,9 +109,11 @@ tests/test_hooks: tests/test_hooks.c src/engine/hooks.c src/util.c src/ipc/json.
 	$(CC) $(CFLAGS) -o $@ tests/test_hooks.c src/engine/hooks.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_provider_retry: tests/test_provider_retry.c src/agent/provider_http.c \
 		src/agent/provider_registry.c src/agent/prompt_cache.c \
+		src/agent/sysprompt.c src/agent/tool_schema.c \
 		src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_provider_retry.c src/agent/provider_http.c \
 		src/agent/provider_registry.c src/agent/prompt_cache.c \
+		src/agent/sysprompt.c src/agent/tool_schema.c \
 		src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 tests/test_fileindex: tests/test_fileindex.c src/fileindex.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_fileindex.c src/fileindex.c src/util.c $(LDLIBS)
@@ -153,7 +155,7 @@ ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.
 	src/engine/comm.c src/engine/review.c src/engine/integration.c \
 	src/engine/persist.c src/engine/core.c src/engine/orchestrator.c \
 	src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
-	src/agent/prompt_cache.c \
+	src/agent/prompt_cache.c src/agent/sysprompt.c src/agent/tool_schema.c \
 	src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/ux.c \
 	src/input.c src/config.c src/events.c src/log.c src/ipc/json.c $(STORAGE_SRC)
 
@@ -169,6 +171,8 @@ tests/test_approvals: tests/test_approvals.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_approvals.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_permissions_engine: tests/test_permissions_engine.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_permissions_engine.c $(ENGINE_CORE) $(LDLIBS)
+tests/test_agent_loop: tests/test_agent_loop.c $(ENGINE_CORE)
+	$(CC) $(CFLAGS) -o $@ tests/test_agent_loop.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_orchestrator: tests/test_orchestrator.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_orchestrator.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_subagents: tests/test_subagents.c $(ENGINE_CORE)

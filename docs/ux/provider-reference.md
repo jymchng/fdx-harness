@@ -34,6 +34,43 @@ Selecting an entry with `/model` updates the attached session over IPC
 (`session.set_model`) and exports `FDX_PROVIDER` / `FDX_MODEL` /
 `FDX_BASE_URL` for sessions spawned afterwards.
 
+## Agent loop
+
+Every request carries the same prefix: tool declarations
+(`src/agent/tool_schema.c`), then the system prompt (`src/agent/sysprompt.c`).
+Both are built once per agent, so they stay byte-identical and cacheable. The
+Anthropic dialect sets four cache breakpoints: last tool, system prompt, last
+stable message and current message.
+
+| tool | arguments | engine tool |
+|---|---|---|
+| Read | `file_path`, `offset`, `limit` (default 2000 lines) | `read` |
+| Write | `file_path`, `content` (creates or replaces) | `write` |
+| Edit | `file_path`, `old_string`, `new_string` (first occurrence) | `edit` |
+| Bash | `command` | `run` |
+| Grep | `pattern` (literal, ignores case) | `search` |
+| LS | `path` | `list` |
+| Agent | `description`, `prompt`, `subagent_type` | `spawn_agent` |
+| TaskOutput | `agent`, `timeout` | `wait_agent` |
+
+Not declared: `ExitPlanMode` (there is no plan mode for external models yet)
+and MCP tools (discovery only). Absolute paths inside the project are accepted.
+All calls go through the engine's capability and approval gates.
+
+History: an assistant turn is stored only after a successful attempt, together
+with exactly one result per call, in call order. The Anthropic dialect puts all
+results of a turn in one user message with `is_error`; the OpenAI dialect uses
+`tool_calls` and one `role: "tool"` message each, with `Error: ` in the text.
+Denied, invalid and cancelled calls get an error result. One result is capped
+at 64 KB. A task ends after `[agent] max_iterations` steps (default 50).
+
+Project memory, in this order: `~/.config/fdx/AGENTS.md`, then
+`<project>/CLAUDE.md`, or `<project>/AGENTS.md` when there is no usable
+`CLAUDE.md`. Each file is capped at 32 KB with a note in the prompt. A file that
+resolves outside its own directory through a symlink is ignored and logged.
+`@import` lines are sent as text, not expanded. Memory is read when the agent
+starts; changes apply to new sessions.
+
 ## Transient failures and retries
 
 `provider_http.c` captures the HTTP status of every curl attempt and retries
@@ -62,7 +99,8 @@ one, otherwise `provider error: HTTP <status>` or `provider error: curl exit
 The local Messages mock injects faults for tests: put
 `MOCK_FAULT=<status>x<count>[:ra=<seconds>]` in the last user message and the
 next `<count>` requests fail with that status (optionally with `Retry-After`)
-before normal replies. `make mock-check` covers the mock itself and
+before normal replies. `MOCK_STEPS=<json>` scripts tool calls and `--strict`
+requires tools and a system prompt. `make mock-check` covers the mock itself and
 `tests/test_provider_retry` (part of `make test`) covers retry-then-success,
 exhaustion, fail-fast and cancellation against it.
 
