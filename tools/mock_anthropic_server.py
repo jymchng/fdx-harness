@@ -161,6 +161,32 @@ def log_line(line):
             f.write(line + "\n")
 
 
+def models_spec():
+    """Control file for GET /models (MOCK_MODELS_FILE).
+
+    JSON object with optional keys: status (default 200), delay (seconds
+    before replying), body (a string is served raw, anything else as JSON)
+    and requireHeader (reply 401 when that request header is absent).
+    """
+    default = {"status": 200, "delay": 0,
+               "body": {"data": [], "has_more": False}}
+    path = os.environ.get("MOCK_MODELS_FILE")
+    if not path:
+        return default
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = f.read()
+        spec = json.loads(raw) if raw.strip() else {}
+    except (OSError, ValueError):
+        return {"status": 500, "delay": 0,
+                "body": {"error": {"message": "unreadable MOCK_MODELS_FILE"}}}
+    if not isinstance(spec, dict):
+        spec = {"body": spec}
+    merged = dict(default)
+    merged.update(spec)
+    return merged
+
+
 # ---------------------------------------------------------------------------
 # SSE event builders
 # ---------------------------------------------------------------------------
@@ -496,6 +522,19 @@ class H(BaseHTTPRequestHandler):
             return
         self._write(data)
 
+    def _raw(self, data, code=200):
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            if self.close_connection:
+                self.send_header("Connection", "close")
+            self.end_headers()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            self.close_connection = True
+            return
+        self._write(data)
+
     def _error(self, code, message, err_type=None, headers=None):
         if err_type is None:
             err_type = "not_found_error" if code == 404 else "invalid_request_error"
@@ -634,8 +673,17 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self._path()
         self._log("")
-        if path == "/v1/models":
-            return self._json({"data": [], "has_more": False})
+        if path in ("/models", "/v1/models"):
+            spec = models_spec()
+            delay = spec.get("delay") or 0
+            if delay:
+                time.sleep(delay)
+            need = spec.get("requireHeader")
+            if need and not self.headers.get(need):
+                return self._json({"error": {"message": "missing %s" % need}}, 401)
+            body = spec.get("body")
+            data = body.encode() if isinstance(body, str) else json.dumps(body).encode()
+            return self._raw(data, int(spec.get("status") or 200))
         return self._error(404, "Not found: %s" % path)
 
     def do_POST(self):

@@ -27,6 +27,7 @@ CORE = src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c
        src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/mcp.c src/agent/provider_mock.c \
        src/agent/provider_registry.c \
        src/agent/provider_http.c \
+       src/agent/model_discovery.c \
        src/agent/prompt_cache.c src/agent/compact.c src/agent/sysprompt.c src/agent/tool_schema.c \
        src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.c \
        src/engine/procmgr.c src/engine/codeintel.c src/engine/approvals.c \
@@ -81,7 +82,7 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_skills \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
 	tests/test_tools_exec tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop \
-	tests/test_resume tests/test_auth
+	tests/test_resume tests/test_auth tests/test_model_discovery
 
 test: $(TESTS)
 	@fail=0; for t in $(TESTS); do \
@@ -124,6 +125,12 @@ tests/test_auth: tests/test_auth.c src/auth.c src/agent/provider_registry.c \
 		src/ipc/json.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_auth.c src/auth.c \
 		src/agent/provider_registry.c src/ipc/json.c src/util.c $(LDLIBS)
+tests/test_model_discovery: tests/test_model_discovery.c src/agent/model_discovery.c \
+		src/agent/provider_registry.c src/config.c src/engine/hooks.c \
+		src/auth.c src/ipc/json.c src/util.c src/log.c
+	$(CC) $(CFLAGS) -o $@ tests/test_model_discovery.c src/agent/model_discovery.c \
+		src/agent/provider_registry.c src/config.c src/engine/hooks.c \
+		src/auth.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 tests/test_fileindex: tests/test_fileindex.c src/fileindex.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_fileindex.c src/fileindex.c src/util.c $(LDLIBS)
 tests/test_storage: tests/test_storage.c $(CORE) src/ipc/json.c

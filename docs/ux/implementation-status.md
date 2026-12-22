@@ -1,7 +1,7 @@
 # fdx UX — Implementation Status (Acceptance Checklist)
 
 Status as of this delivery (repo main). Every claim links to in-repo
-evidence: unit suites (`make test`, 40 suites), headless PTY smoke
+evidence: unit suites (`make test`, 41 suites), headless PTY smoke
 (`make smoke`), visual harness (`make visual-check`, 32 screens: 27 golden
 + 5 invariant), or golden frames (`tests/visual/golden/`).
 
@@ -141,12 +141,12 @@ evidence: unit suites (`make test`, 40 suites), headless PTY smoke
 
 ```sh
 make            # clean C17 build (-Wall -Wextra -Wshadow)
-make test       # 40 suites
+make test       # 41 suites
 make smoke      # headless PTY end-to-end
 make visual-check   # 32 screens (27 golden + 5 invariant)
 ```
 
-`make test` passed on 2026-12-22 with all 40 suites; one earlier run hit a
+`make test` passed on 2026-12-22 with all 40 suites; one earlier run hit a  <!-- counts:ignore: dated verification log -->
 `test_spawn` startup timeout under load, and the suite passed standalone
 and on the rerun. `make visual-check` also passed on 2026-12-21
 (32 screens: 27 golden + 5 invariant). `make smoke` was not re-run for
