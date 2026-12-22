@@ -146,6 +146,24 @@ static int run_prompt(Run *r, const char *prompt, int decide, const char *cancel
     return asked;
 }
 
+/* Like run_prompt, but every approval is denied with a note for the model. */
+static int run_prompt_deny_with_comment(Run *r, const char *prompt, const char *comment) {
+    int asked = 0;
+    agent_push_queue(r->a, prompt);
+    engine_start(&r->mgr, r->a);
+    int64_t end = now_ms() + 30000;
+    while (r->a->thread_state != 2 && now_ms() < end) {
+        pthread_mutex_lock(&r->a->mx);
+        int waiting = r->a->req && !r->a->req->resolved;
+        pthread_mutex_unlock(&r->a->mx);
+        if (waiting) { asked++; agent_resolve_approval_ex(r->a, 0, 0, comment, 0); }
+        msleep(5);
+    }
+    CHECK(r->a->thread_state == 2);
+    mgr_reap_finished(&r->mgr);
+    return asked;
+}
+
 /* All results in the last request in history order, as "id|error|text\n". */
 static char *results_of(Run *r, JVal *req) {
     Sb out;
@@ -614,6 +632,13 @@ static void test_dialect(int anthropic) {
     req = check_requests(&r, 2);
     res = results_of(&r, req);
     CHECK(count(res, "|1|Operation denied by the user.") == 4);
+    free(res); j_free(req);
+    /* the note typed on "No" is handed back to the model, not dropped */
+    CHECK(run_prompt_deny_with_comment(&r, "MOCK_STEPS=[[[\"Write\",{\"file_path\":\"w.txt\",\"content\":\"x\"}]]]",
+                                       "use notes.txt instead") == 1);
+    req = check_requests(&r, 2);
+    res = results_of(&r, req);
+    CHECK(strstr(res, "Operation denied by the user. User feedback: use notes.txt instead"));
     free(res); j_free(req);
     /* a missing capability denies without asking */
     r.a->caps = CAP_READ;
