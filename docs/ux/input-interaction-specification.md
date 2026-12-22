@@ -85,9 +85,11 @@ matching the reference `[DOCS]`); render cache rebuilt on width change.
   a new run in the same directory recalls earlier prompts, like the
   reference. Entries are stored one per line with `\\`, `\n`, `\r` escapes
   so multiline prompts round-trip; the newest `ED_HISTORY_MAX` (200)
-  entries are kept. Paste chips are expanded before storing, because
-  attachments are session-scoped: a recalled prompt keeps the pasted
-  content (as plain text, not a chip).
+  entries are kept. Reading is defensive: only complete newline-terminated
+  lines load, CRLF endings are accepted, and entries with an embedded NUL
+  are skipped, so a truncated write cannot inject a partial prompt. Paste
+  chips are expanded before storing, because attachments are session-scoped:
+  a recalled prompt keeps the pasted content (as plain text, not a chip).
 - `Ctrl+R` reverse search: inline match renders in the input; every query
   edit re-filters from the newest entry; `Ctrl+R`/Up step older and Down
   newer (no wrapping); Tab/Enter accept into the input without running it;
