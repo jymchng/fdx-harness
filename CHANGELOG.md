@@ -29,6 +29,11 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Agents Hub empty state now mirrors Claude's agents view: the lifecycle
+  blocks stay visible with their explanations when nothing is running, above
+  the create/detach hint.
+- TUI warnings go to `<runtime>/logs/fdx.log` instead of the terminal, so an
+  unreachable session's hello timeout no longer scribbles over the Agents Hub.
 - Agents Hub grouping parity: lifecycle headers are selectable rows,
   `Alt+↑/↓` jumps between groups, `Enter` collapses or expands one (collapsed
   headers show their count), and the selection follows its row by identity

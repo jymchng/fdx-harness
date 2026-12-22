@@ -167,3 +167,53 @@ array:
 Captures: `fdx-hub-grouped-initial-100x32.ansi`,
 `fdx-hub-group-collapsed-100x32.ansi`. Visual golden `39-hub-filter` now
 shows the filtered list with the group header selected and collapsed.
+
+## Follow-up study: empty, dead, unreachable and reconnect states
+
+Fourth tmux run (`tmux -L fdx-parity-ae` for Claude, `fdx-parity-ae2` for
+fdx, 100x32), using an isolated Claude config dir and an isolated fdx runtime:
+
+- **Zero sessions (Claude).** All lifecycle blocks stay on screen with their
+  explanations (`Needs input`, `Working`, `Completed`), the header says
+  `nothing running`, the dispatch input is framed by rules and the footer is
+  `? for shortcuts`. fdx showed only two terse lines.
+- **Dead session (Claude).** Killing a background session's process showed
+  `SIGKILL (137); respawning`, then the session came back and continued with
+  `Continue from where you left off.` (automatic respawn).
+- **Dead session (fdx).** The row stays in the list marked `dead` (red) and
+  the header count excludes it (`Agents Hub · 1 session` for two rows); there
+  is no automatic respawn.
+- **Unreachable session.** `SIGSTOP` on the process: Claude's list stayed
+  clean and kept rendering; fdx showed `not responding`, but each failed
+  probe printed `WARN client: timeout waiting for response to system.hello`
+  over the TUI, corrupting rows and accumulating after reconnect.
+- **Reconnect.** `SIGCONT`: Claude's list reordered but the selection stayed
+  on the same header; fdx recovered the row to `DONE`, with the same log
+  corruption still on screen.
+
+Captures: `claude-agents-zero-sessions-100x32.ansi`,
+`claude-agents-two-bg-100x32.ansi`, `claude-agents-dead-session-100x32.ansi`,
+`claude-agents-after-respawn-100x32.ansi`,
+`claude-agents-unreachable-100x32.ansi`,
+`claude-agents-unreachable-late-100x32.ansi`,
+`claude-attach-unreachable-100x32.ansi`,
+`claude-agents-after-reconnect-100x32.ansi`,
+`fdx-hub-zero-sessions-100x32.ansi`, `fdx-hub-two-sessions-100x32.ansi`,
+`fdx-hub-dead-session-100x32.ansi`,
+`fdx-hub-unreachable-session-100x32.ansi`,
+`fdx-hub-unreachable-clean-100x32.ansi`,
+`fdx-hub-after-reconnect-100x32.ansi`.
+
+### Chosen gaps
+
+1. **TUI log corruption on unreachable/reconnect (highest value).** The TUI
+   now redirects logging to `<runtime>/logs/fdx.log`; a stopped session still
+   shows `not responding`, but the screen stays clean and the warnings are
+   inspectable in the file. Covered by a `log_set_file` round-trip in
+   `tests/test_util`.
+2. **Empty-state parity.** Zero sessions now keeps the lifecycle blocks and
+   their explanations visible (at enough height) instead of two terse lines.
+   Visual golden `01-initial-screen` is updated.
+
+Not implemented: automatic respawn of a killed background session (`fdx` keeps
+the dead row for review; `fdx session restart` is explicit).

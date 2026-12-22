@@ -882,6 +882,11 @@ static int tui_main(int argc, char **argv, const char *attach_id,
         fprintf(stderr, "fdx: runtime directory unavailable\n");
         return 1;
     }
+    /* The TUI owns the terminal: warnings (e.g. an unreachable session's
+     * hello timeout) must go to a file, never onto the screen. */
+    char logpath[700];
+    snprintf(logpath, sizeof logpath, "%s/fdx.log", ap.smgr.rt.logs);
+    if (log_set_file(logpath) != 0) log_set_level(LOG_ERROR);
     app_sync_sessions(&ap);
 
     /* attach to a specific session (fdx session attach <id>) */
@@ -980,6 +985,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     free(ap.sess);
     free(ap.hub_rows);
     smgr_free(&ap.smgr);
+    log_close();
     term_restore();
     if (ap.trust_declined)
         printf("fdx did not start because this folder isn't trusted.\n"

@@ -1672,14 +1672,28 @@ static void draw_hub(App *ap, int y0, int height) {
             put_text(2, y0, empty, FG_GRAY, AT_DIM, W - 2);
             put_text(2, y0 + 1, "Ctrl+F edits the filter · Esc clears it.",
                      FG_GRAY, AT_DIM, W - 2);
+        } else if (H >= 18) {
+            /* Mirror Claude's empty agents view: every lifecycle block stays
+             * visible (with its explanation when there is room) so the hub
+             * teaches where sessions will land. */
+            static const int ranks[] = {0, 1, 3};
+            int y = y0;
+            for (size_t i = 0; i < sizeof ranks / sizeof ranks[0] && y < y0 + rows - 2; i++) {
+                put_text(2, y++, hub_section_name(ranks[i]), FG_DEFAULT, AT_BOLD, W - 2);
+                if (H >= 22 && y < y0 + rows - 1)
+                    put_text(2, y++, hub_section_desc(ranks[i]), FG_GRAY, AT_DIM, W - 2);
+                y++;
+            }
+            put_text(2, y, "No live sessions discovered. Press N to create one.",
+                     FG_GRAY, AT_DIM, W - 2);
         } else {
             put_text(2, y0, "No live sessions discovered.", FG_GRAY, AT_DIM, W - 2);
             put_text(2, y0 + 1, "Press N to create one - it runs as an independent process.",
                      FG_GRAY, AT_DIM, W - 2);
-            if (rows > 4)
-                put_text(2, y0 + rows - 1, "Sessions keep running after you detach; reattach any time.",
-                         FG_GRAY, AT_DIM, W - 2);
         }
+        if (rows > 4)
+            put_text(2, y0 + rows - 1, "Sessions keep running after you detach; reattach any time.",
+                     FG_GRAY, AT_DIM, W - 2);
         if (ap->popup.kind != POPUP_NONE) draw_popup(ap, y0 + rows - 1);
         return;
     }

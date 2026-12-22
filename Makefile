@@ -102,8 +102,8 @@ test: $(TESTS)
 	pkill -9 -x fdx-session >/dev/null 2>&1 || true; \
 	if [ $$fail = 0 ]; then echo "ALL TESTS PASSED"; else echo "TESTS FAILED"; exit 1; fi
 
-tests/test_util: tests/test_util.c src/util.c
-	$(CC) $(CFLAGS) -o $@ tests/test_util.c src/util.c $(LDLIBS)
+tests/test_util: tests/test_util.c src/util.c src/log.c
+	$(CC) $(CFLAGS) -o $@ tests/test_util.c src/util.c src/log.c $(LDLIBS)
 tests/test_text: tests/test_text.c src/text.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_text.c src/text.c src/util.c $(LDLIBS)
 tests/test_diff: tests/test_diff.c src/diffutil.c src/util.c
