@@ -12,6 +12,9 @@ Behaviour is scripted by the LAST user message only:
     tool result gets a final text turn
   - contains "BASH": emits a Bash tool_use
   - contains "TODO": emits a TodoWrite tool_use
+  - contains "MOCK_FAULT=<status>x<count>[:ra=<seconds>]": the next <count>
+    matching requests fail with that HTTP status (and optional Retry-After)
+    before the scripted reply, so clients can exercise retry paths
 
 Every request is logged (method, path, body, API keys redacted) to MOCK_LOG.
 
@@ -89,6 +92,46 @@ _SECRET_PATTERNS = [
      r"\1[REDACTED]"),
 ]
 LOG_LOCK = threading.Lock()
+
+# Fault injection: MOCK_FAULT=<status>x<count>[:ra=<seconds>] in the last user
+# message makes the next <count> requests for that exact spec fail with
+# <status> (optionally with Retry-After), then behave normally. State is keyed
+# by the whole spec so independent scenarios do not interfere.
+FAULT_RE = re.compile(r"MOCK_FAULT=(\d{3})(?:x(\d+))?(?::ra=(\d+))?")
+FAULT_STATE = {}
+FAULT_LOCK = threading.Lock()
+
+
+def injected_fault(messages):
+    """Return (status, retry_after_seconds|None) for this request, or None."""
+    text, _ = last_user_turn(messages)
+    match = FAULT_RE.search(text)
+    if not match:
+        return None
+    status = int(match.group(1))
+    count = int(match.group(2) or 1)
+    retry_after = int(match.group(3)) if match.group(3) is not None else None
+    spec = match.group(0)
+    with FAULT_LOCK:
+        remaining = FAULT_STATE.get(spec, count)
+        if remaining <= 0:
+            return None
+        FAULT_STATE[spec] = remaining - 1
+    return status, retry_after
+
+
+def fault_error_type(status):
+    if status == 401:
+        return "authentication_error"
+    if status == 403:
+        return "permission_error"
+    if status == 404:
+        return "not_found_error"
+    if status == 429:
+        return "rate_limit_error"
+    if status in (500, 502, 503, 504, 529):
+        return "overloaded_error"
+    return "invalid_request_error"
 
 
 def redact(text):
@@ -293,12 +336,14 @@ class H(BaseHTTPRequestHandler):
             self.close_connection = True
             return False
 
-    def _json(self, obj, code=200):
+    def _json(self, obj, code=200, headers=None):
         data = json.dumps(obj).encode()
         try:
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
             if self.close_connection:
                 self.send_header("Connection", "close")
             self.end_headers()
@@ -307,11 +352,12 @@ class H(BaseHTTPRequestHandler):
             return
         self._write(data)
 
-    def _error(self, code, message, err_type=None):
+    def _error(self, code, message, err_type=None, headers=None):
         if err_type is None:
             err_type = "not_found_error" if code == 404 else "invalid_request_error"
         return self._json({"type": "error",
-                           "error": {"type": err_type, "message": message}}, code)
+                           "error": {"type": err_type, "message": message}},
+                          code, headers)
 
     def _start_sse(self):
         try:
@@ -470,6 +516,14 @@ class H(BaseHTTPRequestHandler):
         messages = body.get("messages")
         if not isinstance(messages, list) or not messages:
             return self._error(400, "messages: field required")
+
+        fault = injected_fault(messages)
+        if fault:
+            status, retry_after = fault
+            headers = ({"Retry-After": str(retry_after)}
+                       if retry_after is not None else None)
+            return self._error(status, "injected mock fault %d" % status,
+                               fault_error_type(status), headers)
 
         if path == "/v1/messages/count_tokens":
             return self._json({"input_tokens": max(1, len(raw) // 4)})

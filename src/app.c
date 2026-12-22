@@ -389,8 +389,11 @@ void app_popup_accept(App *ap) {
 static void *shell_thread_main(void *arg) {
     App *ap = arg;
     Sb out; sb_init(&out);
-    char cmdline[640];
-    snprintf(cmdline, sizeof cmdline, "sh -c %s", ap->shell_cmd);
+    /* popen() already runs `sh -c <string>`: pass the command line unchanged.
+     * The first line keeps stderr off the TUI screen and the command off its
+     * keyboard input. */
+    char cmdline[sizeof ap->shell_cmd + 32];
+    snprintf(cmdline, sizeof cmdline, "exec </dev/null 2>&1\n%s", ap->shell_cmd);
     FILE *fp = popen(cmdline, "r");
     int code = -1;
     if (fp) {
@@ -405,7 +408,8 @@ static void *shell_thread_main(void *arg) {
     sb_add(&out, "");
     sb_clear(&ap->shell_out);
     /* strip the trailing newline; an empty capture must not underflow */
-    if (out.len > 0) sb_addn(&ap->shell_out, out.s, out.len - 1);
+    if (out.len > 0)
+        sb_addn(&ap->shell_out, out.s, out.len - (out.s[out.len - 1] == '\n'));
     sb_free(&out);
     ap->shell_code = code;
     ap->shell_busy = 0;
@@ -416,6 +420,10 @@ static void *shell_thread_main(void *arg) {
 void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
     if (ap->shell_busy) { sys_msg_error(ap, "A shell command is already running."); return; }
     if (!t) { sys_msg_error(ap, "No session attached — open one first (Ctrl+G)."); return; }
+    if (strlen(cmd) >= sizeof ap->shell_cmd) {   /* never run a cut-off command */
+        sys_msg_error(ap, "Shell command too long.");
+        return;
+    }
     snprintf(ap->shell_cmd, sizeof ap->shell_cmd, "%s", cmd);
     snprintf(ap->shell_id, sizeof ap->shell_id, "%s", t->id);
     sb_clear(&ap->shell_out);
@@ -1092,6 +1100,7 @@ static void dispatch_conversation(App *ap, Key *k) {
             if (k->cp == 'b') ed_word_left(e);
             else if (k->cp == 'f') ed_word_right(e);
             else if (k->cp == 'd') ed_kill_word_end(e);
+            else if (k->cp == 'y') ed_yank_pop(e);
             else if (k->cp == 'p') app_build_model_popup(ap);
             return;
         case CTRL_KEY('a'): ed_home(e); return;
@@ -1302,6 +1311,9 @@ static void dispatch(App *ap, Key *k) {
                     case CTRL_KEY('k'): ed_kill_end(&ap->hub_spawn_ed); break;
                     case CTRL_KEY('w'): ed_kill_word(&ap->hub_spawn_ed); break;
                     case CTRL_KEY('y'): ed_yank(&ap->hub_spawn_ed); break;
+                    case K_ALT:
+                        if (k->cp == 'y') ed_yank_pop(&ap->hub_spawn_ed);
+                        break;
                     case K_ENTER: hub_spawn_submit(ap); break;
                     case K_ESC:
                         ap->hub_spawn_active = 0;
@@ -1327,6 +1339,9 @@ static void dispatch(App *ap, Key *k) {
                     case CTRL_KEY('k'): ed_kill_end(&ap->rename_ed); break;
                     case CTRL_KEY('w'): ed_kill_word(&ap->rename_ed); break;
                     case CTRL_KEY('y'): ed_yank(&ap->rename_ed); break;
+                    case K_ALT:
+                        if (k->cp == 'y') ed_yank_pop(&ap->rename_ed);
+                        break;
                     case K_ENTER: {
                         TuiSession *t = app_session_by_id(ap, ap->rename_id);
                         if (t && ap->rename_ed.buf.len) {
