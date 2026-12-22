@@ -11,6 +11,11 @@ project uses [Semantic Versioning](https://semver.org/).
   garbled id because it read `ap.cur->id` after the session array had been
   freed. The id is copied before the frees; `tests/pty_smoke.py` now asserts
   the hint names a valid session.
+- The TUI now distinguishes detaching from ending a session: `Ctrl+D` twice,
+  `/exit` (also `/detach`, `/quit`) and `q` in the Agents Hub detach and leave
+  sessions running, while `Ctrl+C` twice or `/stop` ends the attached session
+  before exiting. Both paths restore the terminal and print the resume hint;
+  a double press no longer survives other typing.
 - Real endpoints (FDX-FIX-REAL-LLM): fdx no longer answers from the simulator
   when a provider is configured but incomplete; it uses the catalog's base URL
   or reports what is missing. OpenAI-compatible endpoints that reject
@@ -24,6 +29,10 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Agents Hub model picker (`M`): the same catalog rows as `/model` (context
+  hints, current `✔`) plus `default · Reset to configured default`, applying
+  only to new sessions started from that window and never to the attached
+  session.
 - `/model` parity: catalog rows show the model's context window (e.g.
   `Anthropic · 200k ctx · ...`) and the current row shows its base URL plus
   context; `Ctrl+S` applies the pick to the attached session only, leaving the

@@ -71,3 +71,12 @@ detach/stop distinctions explicit; the Agents Hub is the natural place.
 - **Multi-session runtime:** one process and one socket per session; the
   manager discovers, adopts, pings and reaps them, and the TUI can hold many
   sessions (Agents Hub) while owning no agent state.
+- **Exit semantics (detach vs end):** `Ctrl+D` twice, `/exit` (`/detach`,
+  `/quit`) and `q` in the Agents Hub **detach**: the TUI exits and every
+  session keeps running. `Ctrl+C` twice or `/stop` **ends** the attached
+  session first (graceful `system.shutdown`, `SIGKILL` only when it cannot
+  stop) and then exits; other sessions keep running. A double press only
+  counts while it is the very next key, and the hint says which gesture
+  detaches. Both paths restore the terminal and print
+  `Resume this session with: fdx --resume <id>`; an ended session stays
+  resumable from its saved history.

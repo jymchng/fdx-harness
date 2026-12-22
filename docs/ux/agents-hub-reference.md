@@ -159,6 +159,10 @@ Implemented in the hub (`src/app.c` dispatch, `draw_hub` in `src/render.c`):
   shows `Stopped` and the pane refreshes.
 - `Ctrl+S` - toggle the compact hub view: one flat row per session with its
   status and current task inline, instead of lifecycle sections.
+- `M` - model for new sessions from this window: a picker over the same
+  catalog (context hints, current `✔`) plus `default · Reset to configured
+  default`. It changes only what this TUI starts next, never the attached
+  session, mirroring Claude's detached agents-view modal.
 - `N` - new session form; `Esc` returns.
 - `D` - detach/stop following the selected session (hub action).
 - `Q` - quit the TUI (sessions keep running).
