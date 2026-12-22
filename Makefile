@@ -44,7 +44,7 @@ SESSION_SRC = src/session/session.c src/session/session_ipc.c \
 
 # ---- TUI + manager + CLI (PRD 6, 13, 14, 20) ----
 UI_SRC = src/main.c src/app.c src/fileindex.c src/render.c src/term.c src/tui_client.c \
-	 src/session/manager.c src/session/sweep.c
+	 src/session/manager.c src/session/persisted.c src/session/sweep.c
 
 SRC = $(UI_SRC) $(CORE) $(RUNTIME) $(IPC)
 SESSION_OBJ = $(SESSION_SRC:.c=.o) $(CORE:.c=.o) $(RUNTIME:.c=.o) $(IPC:.c=.o)
@@ -76,7 +76,8 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_approvals tests/test_orchestrator tests/test_subagents \
 	tests/test_engine_ipc tests/test_recovery2 tests/test_ux tests/test_skills \
 	tests/test_prompt_cache tests/test_mcp tests/test_provider_retry \
-	tests/test_tools_exec tests/test_fileindex tests/test_sweep
+	tests/test_tools_exec tests/test_fileindex tests/test_sweep \
+	tests/test_resume
 
 test: $(TESTS)
 	@fail=0; for t in $(TESTS); do \
@@ -111,6 +112,11 @@ tests/test_fileindex: tests/test_fileindex.c src/fileindex.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_fileindex.c src/fileindex.c src/util.c $(LDLIBS)
 tests/test_storage: tests/test_storage.c $(CORE) src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_storage.c $(CORE) src/ipc/json.c $(LDLIBS)
+
+tests/test_resume: tests/test_resume.c $(CORE) $(RUNTIME) $(IPC) \
+                   src/session/manager.c src/session/persisted.c
+	$(CC) $(CFLAGS) -o $@ tests/test_resume.c $(CORE) $(RUNTIME) $(IPC) \
+	      src/session/manager.c src/session/persisted.c $(LDLIBS)
 
 tests/test_runtime_dir: tests/test_runtime_dir.c src/runtime/runtime_dir.c src/log.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_runtime_dir.c src/runtime/runtime_dir.c src/log.c src/util.c $(LDLIBS)

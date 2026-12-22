@@ -263,3 +263,119 @@ int storage_load(AgentMgr *m) {
     pthread_mutex_unlock(&MX);
     return n;
 }
+
+/* --- listing persisted conversations (resume picker, --continue) ---
+ * Uses a private connection: the listing must never disturb the open
+ * store's namespace (PROJ) or its global handle. */
+typedef struct {
+    char path[1200];
+    char title[512];
+    long last_active;
+    long msg_count;
+} Agg;
+
+typedef struct { Agg *v; size_t n, cap; } AggVec;
+
+static Agg *agg_find(AggVec *g, const char *path) {
+    for (size_t i = 0; i < g->n; i++)
+        if (strcmp(g->v[i].path, path) == 0) return &g->v[i];
+    return NULL;
+}
+
+static Agg *agg_get(AggVec *g, const char *path) {
+    Agg *a = agg_find(g, path);
+    if (a) return a;
+    if (g->n == g->cap) {
+        g->cap = g->cap ? g->cap * 2 : 8;
+        g->v = xrealloc(g->v, g->cap * sizeof *g->v);
+    }
+    a = &g->v[g->n++];
+    memset(a, 0, sizeof *a);
+    snprintf(a->path, sizeof a->path, "%s", path);
+    return a;
+}
+
+static int list_agents_cb(void *ud, int argc, char **argv, char **col) {
+    (void)col;
+    if (argc < 3 || !argv[0]) return 0;
+    AggVec *g = ud;
+    Agg *a = agg_get(g, argv[0]);
+    if (!a->title[0] && argv[1]) snprintf(a->title, sizeof a->title, "%s", argv[1]);
+    long upd = argv[2] ? atol(argv[2]) : 0;
+    if (upd > a->last_active) a->last_active = upd;
+    return 0;
+}
+
+static int list_msgs_cb(void *ud, int argc, char **argv, char **col) {
+    (void)col;
+    if (argc < 3 || !argv[0]) return 0;
+    AggVec *g = ud;
+    Agg *a = agg_get(g, argv[0]);
+    a->msg_count += argv[1] ? atol(argv[1]) : 0;
+    long ts = argv[2] ? atol(argv[2]) : 0;
+    if (ts > a->last_active) a->last_active = ts;
+    return 0;
+}
+
+static int cmp_stored_sqlite(const void *a, const void *b) {
+    const StoredSession *x = a, *y = b;
+    if (x->last_active != y->last_active) return x->last_active < y->last_active ? 1 : -1;
+    return strcmp(x->id, y->id);
+}
+
+int storage_list_sessions(const char *project_root, StoredSession **out, size_t *n) {
+    if (out) *out = NULL;
+    if (n) *n = 0;
+    if (!project_root || !out || !n) return -1;
+
+    char *home = fs_home_dir();
+    char path[1100];
+    snprintf(path, sizeof path, "%s/.local/share/fdx/fdx.db", home);
+    free(home);
+    if (!fs_exists(path)) return 0;
+
+    sqlite3 *db = NULL;
+    if (sqlite3_open(path, &db) != SQLITE_OK) {
+        if (db) sqlite3_close(db);
+        return -1;
+    }
+
+    AggVec g;
+    memset(&g, 0, sizeof g);
+    sqlite3_exec(db,
+        "SELECT project_path, task, updated_at FROM agents ORDER BY id;",
+        list_agents_cb, &g, NULL);
+    sqlite3_exec(db,
+        "SELECT project_path, COUNT(*), MAX(created_at) FROM messages"
+        " GROUP BY project_path;",
+        list_msgs_cb, &g, NULL);
+    sqlite3_close(db);
+
+    char prefix[1300];
+    int pl = snprintf(prefix, sizeof prefix, "%s::", project_root);
+    StoredSession *v = NULL;
+    size_t nv = 0, cap = 0;
+    if (pl > 0 && (size_t)pl < sizeof prefix) {
+        for (size_t i = 0; i < g.n; i++) {
+            Agg *a = &g.v[i];
+            if (strncmp(a->path, prefix, (size_t)pl) != 0) continue;
+            const char *id = a->path + pl;
+            if (!id[0]) continue;
+            if (nv == cap) {
+                cap = cap ? cap * 2 : 8;
+                v = xrealloc(v, cap * sizeof *v);
+            }
+            memset(&v[nv], 0, sizeof v[nv]);
+            snprintf(v[nv].id, sizeof v[nv].id, "%s", id);
+            snprintf(v[nv].title, sizeof v[nv].title, "%s", a->title);
+            v[nv].last_active = a->last_active;
+            v[nv].msg_count = a->msg_count;
+            nv++;
+        }
+    }
+    free(g.v);
+    if (nv > 1) qsort(v, nv, sizeof *v, cmp_stored_sqlite);
+    *out = v;
+    *n = nv;
+    return (int)nv;
+}

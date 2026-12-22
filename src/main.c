@@ -23,6 +23,8 @@ static void usage(void) {
         "\n"
         "Usage:\n"
         "  fdx [project-dir]            open the TUI (Agents Hub of live sessions)\n"
+        "  fdx --continue               reopen the latest saved conversation here\n"
+        "  fdx --resume [<id>]          pick a saved conversation (or restore <id>)\n"
         "  fdx session list             list discovered sessions\n"
         "  fdx session create [--project DIR] [--task \"...\"] [--json]\n"
         "  fdx session spawn  [--project DIR] [--task \"...\"] [--json]\n"
@@ -733,7 +735,8 @@ static int cli_main(int argc, char **argv) {
 
 /* ---------- TUI entry ---------- */
 
-static int tui_main(int argc, char **argv, const char *attach_id) {
+static int tui_main(int argc, char **argv, const char *attach_id,
+                    const char *resume_id, int resume_picker, int want_continue) {
     if (term_init() != 0) {
         fprintf(stderr, "fdx needs an interactive terminal (tty) to run.\n");
         return 1;
@@ -752,6 +755,7 @@ static int tui_main(int argc, char **argv, const char *attach_id) {
     ed_init(&ap.new_ed);
     ed_init(&ap.rename_ed);
     ed_init(&ap.hub_spawn_ed);
+    ed_init(&ap.resume_ed);
     sb_init(&ap.stash);
     sb_init(&ap.appr_comment);
     sb_init(&ap.search_query);
@@ -761,6 +765,10 @@ static int tui_main(int argc, char **argv, const char *attach_id) {
     char cwd[PATH_MAX], buf[PATH_MAX];
     const char *rootarg = NULL;
     for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--resume") || !strcmp(argv[i], "-r")) {
+            if (i + 1 < argc && session_id_valid(argv[i + 1])) i++;
+            continue;
+        }
         if (argv[i][0] != '-') { rootarg = argv[i]; break; }
     }
     if (rootarg) {
@@ -804,9 +812,58 @@ static int tui_main(int argc, char **argv, const char *attach_id) {
         ap.cur = t;
         ap.state = ST_CONVERSATION;
     } else {
-        /* PRD 20.1: hub of discovered sessions; offer creation when none */
-        ap.state = ST_AGENTS_HUB;
-        ap.hub_sel = 0;
+        /* --continue resolves to the most recent saved conversation */
+        char continue_id[64] = "";
+        const char *open_id = resume_id;
+        if (!open_id && want_continue) {
+            StoredSession *v = NULL;
+            size_t n = 0;
+            if (smgr_list_persisted(&ap.smgr, ap.root, &v, &n) > 0) {
+                snprintf(continue_id, sizeof continue_id, "%s", v[0].id);
+                open_id = continue_id;
+            }
+            free(v);
+        }
+        if (open_id) {
+            /* attach when live; otherwise reopen the same id so the session
+             * process restores its persisted history (never a duplicate) */
+            TuiSession *t = app_session_by_id(&ap, open_id);
+            if (!t || !t->responds) {
+                char got[9] = "";
+                int rrc = smgr_resume(&ap.smgr, ap.root, open_id, got);
+                if (rrc != SMGR_OK) {
+                    term_restore();
+                    fprintf(stderr, "fdx: %s '%s'\n", smgr_strerror(rrc), open_id);
+                    return 1;
+                }
+                app_sync_sessions(&ap);
+                t = app_session_by_id(&ap, open_id);
+            }
+            if (!t) {
+                term_restore();
+                fprintf(stderr, "fdx: no session '%s'\n", open_id);
+                return 1;
+            }
+            char sock[700], err[256];
+            session_socket_path(&ap.smgr.rt, t->id, sock, sizeof sock);
+            if (tui_attach(t, sock, err, sizeof err) != 0) {
+                term_restore();
+                fprintf(stderr, "fdx: %s\n", err);
+                return 1;
+            }
+            ap.cur = t;
+            ap.state = ST_CONVERSATION;
+        } else if (want_continue) {
+            term_restore();
+            fprintf(stderr, "fdx: no saved conversation to continue in this directory\n");
+            return 1;
+        } else if (resume_picker) {
+            app_open_resume_picker(&ap);
+        } else {
+            /* PRD 20.1: hub of discovered sessions; offer creation when none */
+            ap.state = ST_AGENTS_HUB;
+            ap.hub_sel = 0;
+        }
     }
 
     int rc = app_run(&ap);
@@ -819,10 +876,15 @@ static int tui_main(int argc, char **argv, const char *attach_id) {
 
     ed_free(&ap.rename_ed);
     ed_free(&ap.hub_spawn_ed);
+    ed_free(&ap.resume_ed);
+    free(ap.resume_v);
+    free(ap.resume_idx);
     for (size_t i = 0; i < ap.nsess; i++) tui_free(ap.sess[i]);
     free(ap.sess);
     smgr_free(&ap.smgr);
     term_restore();
+    if (ap.cur)
+        printf("Resume this session with: fdx --resume %s\n", ap.cur->id);
     free(ap.root);
     free(ap.root_label);
     free(ap.attach_id);
@@ -836,9 +898,21 @@ int main(int argc, char **argv) {
     if (getenv("FDX_LOG_LEVEL") == NULL)
         log_set_level(LOG_WARN);   /* PRD 22: never flood the terminal */
 
+    const char *resume_id = NULL;
+    int resume_picker = 0, want_continue = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(); return 0; }
         else if (!strcmp(argv[i], "--version")) { printf("fdx 4.0\n"); return 0; }
+        else if (!strcmp(argv[i], "--continue") || !strcmp(argv[i], "-c")) {
+            want_continue = 1;
+        } else if (!strcmp(argv[i], "--resume") || !strcmp(argv[i], "-r")) {
+            resume_picker = 1;
+            if (i + 1 < argc && session_id_valid(argv[i + 1]))
+                resume_id = argv[++i];
+        } else if (!strncmp(argv[i], "--resume=", 9)) {
+            resume_picker = 1;
+            if (session_id_valid(argv[i] + 9)) resume_id = argv[i] + 9;
+        }
     }
 
     /* subcommands: fdx session ... / fdx runtime ... / engine groups */
@@ -855,9 +929,9 @@ int main(int argc, char **argv) {
             if (argc < 4) { fprintf(stderr, "usage: fdx session attach <id>\n"); return 2; }
             /* the id is a session id, not a project directory: pass no
              * positional argument, let tui_main resolve the session */
-            return tui_main(1, argv, argv[3]);
+            return tui_main(1, argv, argv[3], NULL, 0, 0);
         }
         return rc;
     }
-    return tui_main(argc, argv, NULL);
+    return tui_main(argc, argv, NULL, resume_id, resume_picker, want_continue);
 }

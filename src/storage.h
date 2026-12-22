@@ -9,8 +9,20 @@
 
 #include "agent/agent.h"
 
+/* persisted conversation summary (resume picker, --continue) */
+typedef struct {
+    char id[64];          /* session id (namespace suffix) */
+    char title[512];      /* agent task / rename, may be empty */
+    long last_active;     /* epoch seconds of the last message (or update) */
+    long msg_count;       /* persisted messages */
+} StoredSession;
+
 /* open (or create) the session store for this project; 0 = ok */
 int  storage_open(const char *project_root);
+/* list persisted conversations for a project, most recent first.
+ * Returns the entry count (>= 0) and an allocated array in *out (caller
+ * frees it), or -1 on error. Never changes the open store's namespace. */
+int  storage_list_sessions(const char *project_root, StoredSession **out, size_t *n);
 /* isolate persistence per logical session (call BEFORE storage_open).
  * flat backend: separate file suffix; sqlite backend: project_path key suffix. */
 void storage_set_namespace(const char *ns);

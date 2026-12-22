@@ -623,7 +623,19 @@ static int handle_directive(AgentOps *ops, const char *prompt) {
     return 0;
 }
 
+/* Test hook: when FDX_MOCK_PROMPT_CAPTURE names a file, append the exact
+ * prompt the model would receive (the full conversation context). */
+static void capture_prompt(const char *prompt) {
+    const char *path = getenv("FDX_MOCK_PROMPT_CAPTURE");
+    if (!path || !*path) return;
+    FILE *f = fopen(path, "ab");
+    if (!f) return;
+    fprintf(f, "===PROMPT===\n%s\n", prompt ? prompt : "");
+    fclose(f);
+}
+
 static int mock_run(AgentOps *ops, const char *prompt) {
+    capture_prompt(prompt);
     if (str_starts_ci(prompt, "@do:"))
         return handle_directive(ops, prompt);
 
