@@ -83,7 +83,7 @@ static int wait_mission_state(FdxIpcClient *c, const char **states, size_t ns,
 
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
-    char binpath[600];
+    char binpath[4096];
     if (!realpath("./fdx-session", binpath)) {
         fprintf(stderr, "FAIL: ./fdx-session not built\n");
         return 1;
