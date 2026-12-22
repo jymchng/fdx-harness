@@ -77,10 +77,12 @@ matching the reference `[DOCS]`); render cache rebuilt on width change.
 ## Editing keys (readline semantics) `[DOCS]`+`[FDX]`
 
 `Ctrl+A/E` line start/end (logical line) · `Ctrl+K/U/W` kill-to-end /
-kill-to-start / kill-previous-whitespace-run (kill ring) · `Ctrl+Y` yank ·
-`Alt+Y` cycle kill history · `Alt+B/F` word motion · `Alt+D` delete-to-word-
-end · `Ctrl+_` undo input edit · `Ctrl+D` forward-delete when input has
-text (exit-confirm when empty).
+kill-to-start / kill-previous-whitespace-run (multi-entry kill ring;
+consecutive kills append to the newest entry, identical repeats are not
+pushed) · `Ctrl+Y` yank newest kill · `Alt+Y` cycle older kills (yank-pop;
+wraps, only while the cursor is still at the end of the yanked text) ·
+`Alt+B/F` word motion · `Alt+D` delete-to-word-end · `Ctrl+_` undo input
+edit · `Ctrl+D` forward-delete when input has text (exit-confirm when empty).
 
 Word boundaries follow the reference exactly: Alt+B/F/D treat
 letters+digits as words (punctuation separates: `src/utils/foo.ts` stops
