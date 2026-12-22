@@ -436,6 +436,32 @@ static void test_permissions_and_modes(void) {
     CHECK(tr && !strcmp(tr, "AB cd EF"));
     free(tr);
     CHECK(tprim.anchor == 0 && tprim.head == 2 && tsel[0].anchor == 6 && tsel[0].head == 8);
+
+    /* select all occurrences, vertical cursors, skip a range */
+    UxSelection ap2, av[8];
+    int an = 0;
+    memset(&ap2, 0, sizeof ap2);
+    memset(av, 0, sizeof av);
+    ux_selection_start(&ap2, 0);
+    ux_selection_head(&ap2, 2);
+    const char *at = "01 xx 01 yy 01";
+    CHECK(ux_multisel_all(&ap2, av, &an, UX_SEL_MAX - 1, at) == 2);
+    CHECK(an == 2 && av[0].anchor == 6 && av[1].anchor == 12);
+
+    UxSelection vp, vv[4];
+    int vn = 0;
+    memset(&vp, 0, sizeof vp);
+    memset(vv, 0, sizeof vv);
+    const char *vt = "abc\ndef\nghi";
+    ux_selection_start(&vp, 5);       /* "ef" on line 1, column 1 */
+    ux_selection_head(&vp, 7);
+    CHECK(ux_multisel_vertical(&vp, vv, &vn, 3, vt, -1) == 0);
+    CHECK(vv[0].anchor == 1 && vv[0].head == 3);
+    CHECK(ux_multisel_vertical(&vp, vv, &vn, 3, vt, 1) == 1);
+    CHECK(vv[1].anchor == 9 && vv[1].head == 11);
+    CHECK(ux_multisel_remove(vv, &vn, 0) == 1);
+    CHECK(vn == 1 && vv[0].anchor == 9);
+    CHECK(ux_multisel_remove(vv, &vn, 5) == 0);
     CHECK(ux_is_double_click(1000, 2, 2, 1300));
     CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */

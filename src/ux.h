@@ -269,7 +269,18 @@ char *ux_multisel_text(const UxSelection *primary, const UxSelection *v, int n,
 /* Applies a transform to every range (last first so offsets stay valid) and
  * returns the whole new text; ranges are updated in place. */
 char *ux_multisel_transform(UxSelection *primary, UxSelection *v, int n,
+                            const char *text, UxTransform kind);char *ux_multisel_transform(UxSelection *primary, UxSelection *v, int n,
                             const char *text, UxTransform kind);
+/* Adds every occurrence of the primary selection text (bounded, deduped).
+ * Returns how many were added. */
+int ux_multisel_all(UxSelection *primary, UxSelection *v, int *n, int max,
+                    const char *text);
+/* Adds a range on the line above/below (dir -1/+1) at the same column and
+ * width. Returns its index, or -1. */
+int ux_multisel_vertical(UxSelection *primary, UxSelection *v, int *n, int max,
+                         const char *text, int dir);
+/* Drops extra range idx. Returns 1 when removed. */
+int ux_multisel_remove(UxSelection *v, int *n, int idx);
 /* ---- bounded undo/redo for selection edits ---- */
 #define UX_UNDO_MAX 16
 typedef struct { char *text; size_t anchor, head; } UxUndoEntry;

@@ -867,6 +867,49 @@ char *ux_multisel_text(const UxSelection *primary, const UxSelection *v, int n,
     return out.s;
 }
 
+int ux_multisel_all(UxSelection *primary, UxSelection *v, int *n, int max,
+                    const char *text) {
+    size_t a, b;
+    if (!primary || !text || !ux_selection_range(primary, &a, &b)) return 0;
+    size_t len = b - a, tl = strlen(text);
+    if (len == 0) return 0;
+    int added = 0;
+    for (size_t i = 0; i + len <= tl; i++) {
+        if (i == a) continue;               /* the primary itself */
+        if (strncmp(text + i, text + a, len)) continue;
+        if (ux_multisel_add(v, n, max, i, i + len) >= 0) added++;
+        i += len - 1;
+    }
+    return added;
+}
+
+int ux_multisel_vertical(UxSelection *primary, UxSelection *v, int *n, int max,
+                         const char *text, int dir) {
+    size_t a, b;
+    if (!primary || !text || !ux_selection_range(primary, &a, &b)) return -1;
+    size_t ls = a;
+    while (ls > 0 && text[ls - 1] != '\n') ls--;
+    int line = 0;
+    for (size_t i = 0; i < ls; i++) if (text[i] == '\n') line++;
+    int target = line + (dir < 0 ? -1 : 1);
+    if (target < 0) return -1;
+    size_t toff = ux_line_offset(text, target);
+    if (toff >= strlen(text)) return -1;    /* past the last line */
+    size_t tlen = line_len(text, toff);
+    size_t col = a - ls;
+    if (col > tlen) col = tlen;
+    size_t width = b - a;
+    if (width > tlen - col) width = tlen - col;
+    return ux_multisel_add(v, n, max, toff + col, toff + col + width);
+}
+
+int ux_multisel_remove(UxSelection *v, int *n, int idx) {
+    if (!v || !n || idx < 0 || idx >= *n) return 0;
+    memmove(&v[idx], &v[idx + 1], (size_t)(*n - idx - 1) * sizeof *v);
+    (*n)--;
+    return 1;
+}
+
 char *ux_multisel_transform(UxSelection *primary, UxSelection *v, int n,
                             const char *text, UxTransform kind) {
     UxSelection *all[UX_SEL_MAX];

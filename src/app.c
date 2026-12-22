@@ -3053,6 +3053,23 @@ static void dispatch(App *ap, Key *k) {
                     break;
                 }
             }
+        } else if (ch == 'G') {
+            int added = ux_multisel_all(&ap->sel, ap->multi, &ap->nmulti,
+                                        UX_SEL_MAX - 1, ap->sel_text.s);
+            char fb[64];
+            snprintf(fb, sizeof fb, added ? "%d more selection%s" : "no further occurrence",
+                     added, added == 1 ? "" : "s");
+            toast(ap, added ? UX_TOAST_TURN_DONE : UX_TOAST_ERROR, fb);
+        } else if (ch == 'x') {
+            if (ux_multisel_remove(ap->multi, &ap->nmulti, ap->nmulti - 1))
+                toast(ap, UX_TOAST_TURN_DONE, "range removed");
+            else
+                toast(ap, UX_TOAST_ERROR, "no extra range to remove");
+        } else if (k->code == K_ALTUP || k->code == K_ALTDOWN) {
+            int idx = ux_multisel_vertical(&ap->sel, ap->multi, &ap->nmulti,
+                                           UX_SEL_MAX - 1, ap->sel_text.s,
+                                           k->code == K_ALTUP ? -1 : 1);
+            if (idx < 0) toast(ap, UX_TOAST_ERROR, "no line there");
         } else if (ch == 'g') {
             int idx = ux_multisel_next(&ap->sel, ap->multi, &ap->nmulti,
                                        UX_SEL_MAX - 1, ap->sel_text.s);
