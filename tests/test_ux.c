@@ -93,6 +93,10 @@ static void test_permissions_and_modes(void) {
     CHECK(strstr(leave, "1 change?") && strstr(leave, "Enter = leave") && strstr(leave, "Esc = keep editing"));
     ux_settings_leave_prompt(3, leave, sizeof leave);
     CHECK(strstr(leave, "3 changes?"));
+    ux_settings_import_summary(1, leave, sizeof leave);
+    CHECK(strcmp(leave, "Imported 1 setting change") == 0);
+    ux_settings_import_summary(4, leave, sizeof leave);
+    CHECK(strcmp(leave, "Imported 4 setting changes") == 0);
 
     /* mode auto-responses: destructive requests are never auto-approved */
     CHECK(ux_mode_decide(UX_MODE_MANUAL, 1, 0) == UX_DECIDE_ASK);

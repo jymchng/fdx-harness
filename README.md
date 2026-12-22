@@ -286,6 +286,8 @@ Slash commands: `/help /clear /compact /context /model /config /status /theme /p
 
 `/config` opens a settings panel: `↑/↓` selects a row, `←/→`, `Space` or `Enter` changes it, `/` searches by key, label or value, `r` resets the row, `R` resets everything and `Esc` closes. Each row shows its value and scope (`default`, `user`, `project`, `project (local)` or `env-managed`). A bottom line tracks pending changes as `before→after`; leaving with changes asks for confirmation (`Enter` leaves, `Esc` keeps editing). Changes apply immediately and persist atomically in `~/.config/fdx/settings.json`, preserving unknown keys. `/config key=value` still works for scripts (`animation`, `timestamps`, `auto_scroll`, `activity`, `auto_approve_reads`, `auto_approve_writes`, `auto_approve_commands`, `network`, `permission_mode`, `theme`, `model`); invalid values are rejected with the allowed choices.
 
+`/config export` prints the effective settings as JSON: env-managed values are redacted and provider credentials/hooks are omitted. `/config import=<json>` validates and previews an import without writing (`import=keep:<json>` keeps non-default current values); `/config import_apply` commits it atomically with rollback on failure, and `/config import_cancel` discards the preview.
+
 ## Configuration
 
 `~/.config/fdx/config.toml` (see `config/config.example.toml`). `FDX_CONFIG` selects another file; missing files are fine.

@@ -281,6 +281,64 @@ int main(void) {
     unsetenv("FDX_SETTINGS");
     system("rm -rf /tmp/fdx_test_ui_home /tmp/fdx_test_ui_proj /tmp/fdx_test_ui_env.json");
 
+    /* ---- /config import / export ---- */
+    config_defaults(&c);
+    c.animation = 0;
+    c.setting_source[0] = CONFIG_SCOPE_ENV;
+    snprintf(c.perm_default_mode, sizeof c.perm_default_mode, "plan");
+    char exported[4096];
+    CHECK(config_settings_export_json(&c, exported, sizeof exported) == 0);
+    CHECK(strstr(exported, "\"animation\":\"<redacted: env-managed>\"") != NULL);
+    CHECK(strstr(exported, "\"permission_mode\":\"plan\"") != NULL);
+    CHECK(strstr(exported, "\"omitted\"") != NULL && strstr(exported, "api_key_env") != NULL);
+
+    const char *import_doc = "{\"settings\":{\"animation\":false,\"permission_mode\":\"plan\"}}";
+    char preview[512], ierr[192];
+    config_defaults(&c);
+    int changes = config_settings_preview_json(&c, import_doc, "replace", preview, sizeof preview, ierr, sizeof ierr);
+    CHECK(changes == 2);
+    CHECK(strstr(preview, "animation: on → off") != NULL);
+    CHECK(strstr(preview, "permission_mode: manual → plan") != NULL);
+    c.setting_source[0] = CONFIG_SCOPE_USER;
+    changes = config_settings_preview_json(&c, import_doc, "keep", preview, sizeof preview, ierr, sizeof ierr);
+    CHECK(changes == 1);
+    CHECK(strstr(preview, "animation: off (kept on") != NULL);
+
+    CHECK(config_settings_preview_json(&c, "{broken", "replace", preview, sizeof preview, ierr, sizeof ierr) == -1);
+    CHECK(strstr(ierr, "object") != NULL);
+    CHECK(config_settings_preview_json(&c, "{\"settings\":{\"nope\":true}}", "replace", preview, sizeof preview, ierr, sizeof ierr) == -1);
+    CHECK(strstr(ierr, "unknown setting") != NULL);
+    CHECK(config_settings_preview_json(&c, "{\"settings\":{\"permission_mode\":\"bad\"}}", "replace", preview, sizeof preview, ierr, sizeof ierr) == -1);
+    CHECK(strstr(ierr, "permission_mode must be one of") != NULL);
+
+    FILE *ifile = fopen("/tmp/fdx_test_import.json", "w");
+    CHECK(ifile != NULL);
+    fputs("{\"unknown\":{\"nested\":1},\"permissions\":{\"keep\":\"x\"}}", ifile);
+    fclose(ifile);
+    config_defaults(&c);
+    int applied = config_settings_import_save(&c, import_doc, "replace", "/tmp/fdx_test_import.json",
+                                              preview, sizeof preview, ierr, sizeof ierr);
+    CHECK(applied == 2);
+    CHECK(c.animation == 0 && strcmp(c.perm_default_mode, "plan") == 0);
+    CHECK(strcmp(config_setting_scope_label(&c, 0), "user") == 0);
+    FILE *irf = fopen("/tmp/fdx_test_import.json", "r");
+    CHECK(irf != NULL);
+    char iraw[2048] = "";
+    size_t igot = fread(iraw, 1, sizeof iraw - 1, irf);
+    iraw[igot] = 0;
+    fclose(irf);
+    CHECK(strstr(iraw, "\"nested\"") != NULL && strstr(iraw, "\"keep\"") != NULL);
+
+    char before_rollback[64];
+    config_setting_value(&c, 0, before_rollback, sizeof before_rollback);
+    CHECK(config_settings_import_save(&c, "{\"settings\":{\"animation\":true}}", "replace",
+                                      "/proc/fdx-no-write/settings.json", preview, sizeof preview,
+                                      ierr, sizeof ierr) == -1);
+    char after_rollback[64];
+    config_setting_value(&c, 0, after_rollback, sizeof after_rollback);
+    CHECK(strcmp(before_rollback, after_rollback) == 0);
+    system("rm -f /tmp/fdx_test_import.json");
+
     /* missing file keeps defaults */
     config_defaults(&c);
     CHECK(config_load(&c, "/tmp/definitely_missing_fdx.toml") == 0);

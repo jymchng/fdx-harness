@@ -64,6 +64,11 @@ typedef struct {
 
 typedef struct {
     Config cfg;
+    /* /config import=<json> is previewed first; import_apply commits it. */
+    char config_import_json[4096];
+    char config_import_conflict[16];
+    char config_import_preview[512];
+    int config_import_ready;
     char *root;
     char *root_label;    /* tilde-abbreviated */
     char *hist_path;     /* persistent prompt history for this project dir */

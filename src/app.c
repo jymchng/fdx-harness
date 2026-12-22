@@ -1343,6 +1343,62 @@ void app_do_command(App *ap, const char *line) {
             app_build_model_popup(ap);
         }
     } else if (!strcmp(cmd, "/config")) {
+        if (!strcmp(arg, "export")) {
+            char json[4096];
+            if (config_settings_export_json(&ap->cfg, json, sizeof json) == 0)
+                sys_msg(ap, xstrdupf("Effective settings (secrets and env-managed values redacted):\n%s", json));
+            else
+                sys_msg_error(ap, "Could not export settings.");
+            return;
+        }
+        if (!strncmp(arg, "import=", 7)) {
+            const char *json = arg + 7;
+            const char *conflict = "replace";
+            if (!strncmp(json, "keep:", 5)) { conflict = "keep"; json += 5; }
+            if (strlen(json) >= sizeof ap->config_import_json) {
+                sys_msg_error(ap, "Import document is too long.");
+                return;
+            }
+            char err[192] = "";
+            int changes = config_settings_preview_json(&ap->cfg, json, conflict,
+                                                       ap->config_import_preview,
+                                                       sizeof ap->config_import_preview, err, sizeof err);
+            if (changes < 0) {
+                sys_msg_error(ap, xstrdupf("Import rejected: %s", err));
+                return;
+            }
+            snprintf(ap->config_import_json, sizeof ap->config_import_json, "%s", json);
+            snprintf(ap->config_import_conflict, sizeof ap->config_import_conflict, "%s", conflict);
+            ap->config_import_ready = 1;
+            sys_msg(ap, xstrdupf("Import preview (%d change%s, conflict=%s):\n%sRun /config import_apply to apply or /config import_cancel to discard.",
+                                 changes, changes == 1 ? "" : "s", conflict, ap->config_import_preview));
+            return;
+        }
+        if (!strcmp(arg, "import_apply")) {
+            if (!ap->config_import_ready) { sys_msg_error(ap, "No import preview is pending."); return; }
+            char path[1024], err[192] = "";
+            perm_scope_path(ap, "user", path, sizeof path);
+            int applied = config_settings_import_save(&ap->cfg, ap->config_import_json,
+                                                      ap->config_import_conflict, path,
+                                                      ap->config_import_preview,
+                                                      sizeof ap->config_import_preview, err, sizeof err);
+            ap->config_import_ready = 0;
+            if (applied < 0) {
+                sys_msg_error(ap, xstrdupf("Import failed and was rolled back: %s", err));
+            } else {
+                char summary[96];
+                ux_settings_import_summary(applied, summary, sizeof summary);
+                sys_msg(ap, xstrdupf("%s:\n%s", summary, ap->config_import_preview));
+            }
+            ap->dirty = 1;
+            return;
+        }
+        if (!strcmp(arg, "import_cancel")) {
+            ap->config_import_ready = 0;
+            ap->config_import_preview[0] = 0;
+            sys_msg(ap, "Pending settings import discarded.");
+            return;
+        }
         if (arg[0]) {
             char key[64] = "", val[128] = "";
             const char *eq = strchr(arg, '=');

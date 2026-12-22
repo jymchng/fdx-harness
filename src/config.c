@@ -839,6 +839,167 @@ int config_settings_save_all(const Config *c, const char *path) {
     return save_settings_object(root, path);
 }
 
+/* ---- /config import / export ---- */
+
+typedef struct {
+    int index;
+    char value[64];
+    int keep;
+} ImportRow;
+
+int config_settings_export_json(const Config *c, char *buf, size_t n) {
+    if (!c || !buf || n == 0) return -1;
+    JVal *root = j_obj();
+    j_obj_set(root, "format", j_str("fdx.config/v1"));
+    JVal *settings = j_obj();
+    JVal *redacted = j_arr();
+    for (int i = 0; i < config_setting_count(); i++) {
+        char value[64];
+        config_setting_value(c, i, value, sizeof value);
+        if (c->setting_source[i] == CONFIG_SCOPE_ENV) {
+            j_obj_set(settings, SETTINGS[i].key, j_str("<redacted: env-managed>"));
+            j_arr_add(redacted, j_str(SETTINGS[i].key));
+        } else {
+            j_obj_set(settings, SETTINGS[i].key,
+                      SETTINGS[i].kind == SETTING_MODE ? j_str(value) : j_bool(!strcmp(value, "on")));
+        }
+    }
+    j_obj_set(root, "settings", settings);
+    j_obj_set(root, "redacted", redacted);
+    JVal *omitted = j_arr();
+    j_arr_add(omitted, j_str("api_key_env"));
+    j_arr_add(omitted, j_str("providers"));
+    j_arr_add(omitted, j_str("hooks"));
+    j_obj_set(root, "omitted", omitted);
+    char *dump = j_dump(root);
+    j_free(root);
+    if (!dump) return -1;
+    int rc = strlen(dump) + 1 > n ? -1 : 0;
+    if (rc == 0) snprintf(buf, n, "%s", dump);
+    free(dump);
+    return rc;
+}
+
+static int parse_settings_import(const Config *c, const char *json, const char *conflict,
+                                 ImportRow *rows, int max, int *skipped,
+                                 char *err, size_t errn) {
+    *skipped = 0;
+    JVal *root = json ? j_parse(json, strlen(json)) : NULL;
+    if (!root || root->t != J_OBJ) { j_free(root); snprintf(err, errn, "settings JSON must be an object"); return -1; }
+    JVal *settings = j_obj_get(root, "settings");
+    if (!settings || settings->t != J_OBJ) {
+        j_free(root);
+        snprintf(err, errn, "settings object is required");
+        return -1;
+    }
+    int keep_mode = conflict && !strcmp(conflict, "keep");
+    int count = 0;
+    for (size_t i = 0; i < settings->n; i++) {
+        const char *key = settings->keys[i];
+        JVal *raw = settings->items[i];
+        int index = config_setting_find(key);
+        if (index < 0) {
+            snprintf(err, errn, "unknown setting \"%s\"", key);
+            j_free(root);
+            return -1;
+        }
+        char value[64] = "";
+        if (raw->t == J_BOOL) snprintf(value, sizeof value, "%s", raw->boolean ? "on" : "off");
+        else if (raw->t == J_STR) snprintf(value, sizeof value, "%s", raw->str);
+        else {
+            snprintf(err, errn, "%s must be a string or boolean", key);
+            j_free(root);
+            return -1;
+        }
+        if (!strncmp(value, "<redacted", 9)) { (*skipped)++; continue; }
+        char reason[192];
+        if (config_setting_validate(index, value, reason, sizeof reason) != 0) {
+            snprintf(err, errn, "%s", reason);
+            j_free(root);
+            return -1;
+        }
+        if (count >= max) {
+            snprintf(err, errn, "too many settings");
+            j_free(root);
+            return -1;
+        }
+        rows[count].index = index;
+        snprintf(rows[count].value, sizeof rows[count].value, "%s", value);
+        rows[count].keep = keep_mode && c->setting_source[index] != CONFIG_SCOPE_DEFAULT;
+        count++;
+    }
+    j_free(root);
+    return count;
+}
+
+static int build_import_preview(const Config *c, const ImportRow *rows, int count, int skipped,
+                                char *preview, size_t n) {
+    size_t used = 0;
+    int changes = 0;
+    if (preview && n) preview[0] = 0;
+    for (int i = 0; i < count; i++) {
+        char before[64], line[192];
+        config_setting_value(c, rows[i].index, before, sizeof before);
+        const char *action;
+        if (rows[i].keep) action = "kept";
+        else if (!strcmp(before, rows[i].value)) action = "unchanged";
+        else {
+            action = "change";
+            changes++;
+        }
+        if (rows[i].keep)
+            snprintf(line, sizeof line, "%s: %s (kept %s, scope %s)\n", SETTINGS[rows[i].index].key,
+                     rows[i].value, before, config_setting_scope_label(c, rows[i].index));
+        else if (!strcmp(action, "unchanged"))
+            snprintf(line, sizeof line, "%s: unchanged %s\n", SETTINGS[rows[i].index].key, before);
+        else
+            snprintf(line, sizeof line, "%s: %s → %s\n", SETTINGS[rows[i].index].key, before, rows[i].value);
+        if (preview && used + strlen(line) < n) {
+            memcpy(preview + used, line, strlen(line));
+            used += strlen(line);
+            preview[used] = 0;
+        }
+    }
+    if (skipped > 0 && preview && used < n)
+        snprintf(preview + used, n - used, "%d redacted value%s skipped\n", skipped, skipped == 1 ? "" : "s");
+    return changes;
+}
+
+int config_settings_preview_json(const Config *c, const char *json, const char *conflict,
+                                char *preview, size_t n, char *err, size_t errn) {
+    ImportRow rows[16];
+    int skipped = 0;
+    int count = parse_settings_import(c, json, conflict, rows, 16, &skipped, err, errn);
+    if (count < 0) return -1;
+    return build_import_preview(c, rows, count, skipped, preview, n);
+}
+
+int config_settings_import_save(Config *c, const char *json, const char *conflict,
+                                const char *path, char *preview, size_t n,
+                                char *err, size_t errn) {
+    ImportRow rows[16];
+    int skipped = 0;
+    int count = parse_settings_import(c, json, conflict, rows, 16, &skipped, err, errn);
+    if (count < 0) return -1;
+    int changes = build_import_preview(c, rows, count, skipped, preview, n);
+    if (changes == 0) return 0;
+
+    Config backup = *c;
+    for (int i = 0; i < count; i++) {
+        if (rows[i].keep) continue;
+        char before[64];
+        config_setting_value(c, rows[i].index, before, sizeof before);
+        if (!strcmp(before, rows[i].value)) continue;
+        config_setting_set(c, rows[i].index, rows[i].value);
+        c->setting_source[rows[i].index] = CONFIG_SCOPE_USER;
+    }
+    if (config_settings_save_all(c, path) != 0) {
+        *c = backup;                    /* rollback the in-memory change */
+        return -1;
+    }
+    return changes;
+}
+
 /* ---- permission rule storage (shared with permissions.c) ---- */
 
 const char *config_perm_source_name(int source) {

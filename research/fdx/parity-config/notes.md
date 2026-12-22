@@ -209,3 +209,22 @@ The follow-up adds:
   it from the pending list; reset-all shows every changed row.
 - Rows remain filtered while adjusting, and the selection is clamped when a
   search narrows the list.
+
+## Import / export
+
+The command surface now also supports:
+
+- `/config export`: prints a compact `fdx.config/v1` document with the
+  effective `/config` rows. Values whose scope is `env-managed` are replaced by
+  `<redacted: env-managed>`; `api_key_env`, `providers` and `hooks` are listed
+  under `omitted` rather than serialized.
+- `/config import=<json>`: parses `{"settings":{...}}`, validates every key and
+  value, and prints a before→after preview without writing.
+  `import=keep:<json>` keeps rows whose current scope is not `default`.
+- `/config import_apply`: writes the previewed import to the user settings file
+  atomically. If the write fails the in-memory Config is restored (rollback)
+  and the error is shown.
+- `/config import_cancel`: discards a pending preview.
+
+Focus tests cover export redaction, preview/replace/keep, invalid JSON and
+values, unknown-key preservation and rollback on a failed write.

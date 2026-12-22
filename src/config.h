@@ -180,6 +180,18 @@ int config_setting_diff(const Config *c, int index, int beforeValue, const char 
 int config_setting_save(const Config *c, int index, const char *path);
 int config_settings_save_all(const Config *c, const char *path);
 
+/* Settings import/export. The exported document carries the effective rows;
+ * env-managed values are redacted and provider credentials/hooks are omitted.
+ * Import previews without writing; the save variant applies, persists and
+ * rolls the in-memory Config back when persistence fails.
+ * conflict = "replace" (default) or "keep" (keep non-default current values). */
+int config_settings_export_json(const Config *c, char *buf, size_t n);
+int config_settings_preview_json(const Config *c, const char *json, const char *conflict,
+                                char *preview, size_t n, char *err, size_t errn);
+int config_settings_import_save(Config *c, const char *json, const char *conflict,
+                                const char *path, char *preview, size_t n,
+                                char *err, size_t errn);
+
 /* Permission default-mode vocabulary shared with ux.c and the settings UI. */
 int config_perm_mode_count(void);
 const char *config_perm_mode_name(int index);
