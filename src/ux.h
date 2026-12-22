@@ -112,19 +112,41 @@ typedef enum {
 typedef struct {
     UxToastKind kind;
     char text[192];
+    char action[96];          /* opaque target, e.g. a session id ("" = none) */
     int64_t expires_at;       /* ms; 0 = sticky until dismissed */
 } UxToast;
 
-typedef struct { UxToast v[UX_TOAST_MAX]; int n; } UxToastStack;
+typedef struct {
+    UxToast v[UX_TOAST_MAX];
+    int n;
+    int overflow;             /* notices dropped past the cap since last read */
+    int paused;               /* expiry suspended while the user reads */
+    int64_t paused_at;
+    char announcement[192];   /* newest notice, for a live-region consumer */
+} UxToastStack;
 
 void ux_toasts_init(UxToastStack *s);
 int  ux_toast_ttl_ms(UxToastKind kind);   /* 0 = sticky */
-/* Push, or refresh the same kind+text instead of duplicating it. The newest
+/* Push, or refresh the same kind+text instead of duplicating it. action is
+ * an opaque target the UI can open when the notice is activated. The newest
  * notice is v[0]; the stack is bounded to UX_TOAST_MAX. 1 = changed. */
+int  ux_toast_push_ex(UxToastStack *s, UxToastKind kind, const char *text,
+                      const char *action, int64_t now_ms);
 int  ux_toast_push(UxToastStack *s, UxToastKind kind, const char *text, int64_t now_ms);
 int  ux_toast_expire(UxToastStack *s, int64_t now_ms);
 int  ux_toast_dismiss(UxToastStack *s, UxToastKind kind);
 int  ux_toast_dismiss_top(UxToastStack *s);
+int  ux_toast_dismiss_all(UxToastStack *s);
+/* Suspend/resume expiry (hover or focus); a resume shifts the deadlines by
+ * the time spent paused, so nothing vanishes while being read. */
+void ux_toast_pause(UxToastStack *s, int paused, int64_t now_ms);
+/* The text a live region (screen reader) would announce, "" when none. */
+const char *ux_toast_announcement(const UxToastStack *s);
+/* One rendered line (" icon text "); returns its display width. */
+int ux_toast_line(const UxToast *t, char *out, size_t n);
+/* Index of the notice at terminal cell (x, y), or -1. footer_y is the row of
+ * the footer; notices stack upward from it, right-aligned in width. */
+int ux_toast_hit(const UxToastStack *s, int x, int y, int footer_y, int width);
 
 /* ---------- permission modes (Shift+Tab cycle) ---------- */
 

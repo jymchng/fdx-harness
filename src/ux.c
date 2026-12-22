@@ -288,7 +288,7 @@ const char *ux_plan_label(UxPlanOption o) {
 /* ---------- transient notices ---------- */
 
 void ux_toasts_init(UxToastStack *s) {
-    if (s) { s->n = 0; }
+    if (s) memset(s, 0, sizeof *s);
 }
 
 int ux_toast_ttl_ms(UxToastKind kind) {
@@ -302,40 +302,45 @@ int ux_toast_ttl_ms(UxToastKind kind) {
     }
 }
 
-static void toast_insert_front(UxToastStack *s, UxToast t) {
-    if (s->n == UX_TOAST_MAX) {
-        s->n--;
-    }
-    memmove(&s->v[1], &s->v[0], (size_t)s->n * sizeof s->v[0]);
-    s->v[0] = t;
-    s->n++;
-}
-
-int ux_toast_push(UxToastStack *s, UxToastKind kind, const char *text, int64_t now_ms) {
+int ux_toast_push_ex(UxToastStack *s, UxToastKind kind, const char *text,
+                     const char *action, int64_t now_ms) {
     if (!s || !text || !*text) return 0;
     UxToast t;
     memset(&t, 0, sizeof t);
     t.kind = kind;
     snprintf(t.text, sizeof t.text, "%s", text);
+    snprintf(t.action, sizeof t.action, "%s", action ? action : "");
     int ttl = ux_toast_ttl_ms(kind);
     t.expires_at = ttl > 0 ? now_ms + ttl : 0;
+    snprintf(s->announcement, sizeof s->announcement, "%s", text);
     for (int i = 0; i < s->n; i++) {
         if (s->v[i].kind == kind && !strcmp(s->v[i].text, text)) {
             /* no duplicate on re-render: refresh in place, but bring it to
              * the front so the stacking order reflects the latest event */
             UxToast old = s->v[i];
             old.expires_at = t.expires_at;
+            snprintf(old.action, sizeof old.action, "%s", t.action);
             memmove(&s->v[1], &s->v[0], (size_t)i * sizeof s->v[0]);
             s->v[0] = old;
             return 0;
         }
     }
-    toast_insert_front(s, t);
+    if (s->n == UX_TOAST_MAX) {
+        s->n--;
+        s->overflow++;                    /* shown as "+N more" */
+    }
+    memmove(&s->v[1], &s->v[0], (size_t)s->n * sizeof s->v[0]);
+    s->v[0] = t;
+    s->n++;
     return 1;
 }
 
+int ux_toast_push(UxToastStack *s, UxToastKind kind, const char *text, int64_t now_ms) {
+    return ux_toast_push_ex(s, kind, text, "", now_ms);
+}
+
 int ux_toast_expire(UxToastStack *s, int64_t now_ms) {
-    if (!s) return 0;
+    if (!s || s->paused) return 0;
     int changed = 0;
     for (int i = 0; i < s->n; ) {
         if (s->v[i].expires_at != 0 && now_ms >= s->v[i].expires_at) {
@@ -364,6 +369,56 @@ int ux_toast_dismiss_top(UxToastStack *s) {
     memmove(&s->v[0], &s->v[1], (size_t)(s->n - 1) * sizeof s->v[0]);
     s->n--;
     return 1;
+}
+
+int ux_toast_dismiss_all(UxToastStack *s) {
+    if (!s || (s->n == 0 && s->overflow == 0)) return 0;
+    s->n = 0;
+    s->overflow = 0;
+    s->announcement[0] = 0;
+    return 1;
+}
+
+void ux_toast_pause(UxToastStack *s, int paused, int64_t now_ms) {
+    if (!s) return;
+    if (paused && !s->paused) {
+        s->paused = 1;
+        s->paused_at = now_ms;
+    } else if (!paused && s->paused) {
+        int64_t delta = now_ms - s->paused_at;
+        if (delta > 0)
+            for (int i = 0; i < s->n; i++)
+                if (s->v[i].expires_at) s->v[i].expires_at += delta;
+        s->paused = 0;
+        s->paused_at = 0;
+    }
+}
+
+const char *ux_toast_announcement(const UxToastStack *s) {
+    return s ? s->announcement : "";
+}
+
+int ux_toast_line(const UxToast *t, char *out, size_t n) {
+    if (!t || !out || n == 0) return 0;
+    const char *icon = t->kind == UX_TOAST_PERMISSION ? "!" :
+                       t->kind == UX_TOAST_ERROR ? "✗" :
+                       t->kind == UX_TOAST_RETRY ? "↻" : "✓";
+    snprintf(out, n, " %s %s ", icon, t->text);
+    return str_disp_width(out);
+}
+
+int ux_toast_hit(const UxToastStack *s, int x, int y, int footer_y, int width) {
+    if (!s) return -1;
+    for (int i = 0; i < s->n; i++) {
+        int ty = footer_y - 1 - i;
+        if (ty < 0) break;
+        char line[256];
+        int w = ux_toast_line(&s->v[i], line, sizeof line);
+        if (w > width - 2) w = width - 2;
+        int x0 = width - 1 - w;
+        if (y == ty && x >= x0 && x < x0 + w) return i;
+    }
+    return -1;
 }
 
 const char *ux_mode_label(UxMode m) {

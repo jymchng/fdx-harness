@@ -66,12 +66,14 @@ static void note_session_toast(App *ap, TuiSession *t) {
         if (t != ap->cur) {
             char b[220];
             snprintf(b, sizeof b, "session-%s finished", t->id);
-            toast(ap, UX_TOAST_TURN_DONE, b);
+            ux_toast_push_ex(&ap->toasts, UX_TOAST_TURN_DONE, b, t->id, now_ms());
+            ap->dirty = 1;
         }
     } else if (t->status == AG_WAITING) {
         char b[220];
         snprintf(b, sizeof b, "session-%s needs input", t->id);
-        toast(ap, UX_TOAST_PERMISSION, b);
+        ux_toast_push_ex(&ap->toasts, UX_TOAST_PERMISSION, b, t->id, now_ms());
+        ap->dirty = 1;
     } else if (before == AG_WAITING) {
         if (ux_toast_dismiss(&ap->toasts, UX_TOAST_PERMISSION)) ap->dirty = 1;
     }
@@ -2619,6 +2621,26 @@ static void tasks_stop_order(App *ap, int selectedOnly) {
 }
 
 static void dispatch(App *ap, Key *k) {
+    /* notices: click opens their target, Alt+X clears the stack */
+    if (k->code == K_MOUSE) {
+        int x = (int)(k->cp & 0xffff), y = (int)(k->cp >> 16);
+        int idx = ux_toast_hit(&ap->toasts, x, y, term_h() - 1, term_w());
+        if (idx < 0) return;
+        char target[96];
+        snprintf(target, sizeof target, "%s", ap->toasts.v[idx].action);
+        ux_toast_dismiss(&ap->toasts, ap->toasts.v[idx].kind);
+        ap->dirty = 1;
+        if (target[0]) {
+            TuiSession *t = app_session_by_id(ap, target);
+            if (t && t->responds) attach_and_open(ap, t);
+            else ap->state = ST_AGENTS_HUB;
+        }
+        return;
+    }
+    if (k->code == K_ALT && k->cp == 'x') {
+        if (ux_toast_dismiss_all(&ap->toasts)) ap->dirty = 1;
+        return;
+    }
     /* Shift+Tab cycles the permission mode everywhere except in the
      * approval dialog (Tab amends) and the hub rename prompt (text input) */
     if (k->code == K_BTAB && ap->state != ST_APPROVAL &&
@@ -3547,6 +3569,9 @@ int app_run(App *ap) {
 
         /* periodic discovery refresh (PRD 13.3: footer shows real count) */
         int64_t now = now_ms();
+        ux_toast_pause(&ap->toasts,
+                       ap->state == ST_APPROVAL || ap->state == ST_HELP ||
+                       ap->state == ST_TRANSCRIPT, now);
         if (ux_toast_expire(&ap->toasts, now)) ap->dirty = 1;
         if (now - ap->last_discover > 2500) {
             ap->last_discover = now;

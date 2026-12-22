@@ -220,26 +220,33 @@ static void draw_status_row(App *ap, int y) {
 }
 
 /* Transient notices above the footer: newest at the bottom, older stacked
- * upward, bounded by UX_TOAST_MAX. */
+ * upward, bounded by UX_TOAST_MAX, with an overflow badge above them. */
 static void draw_toasts(App *ap, int y0) {
     int W = term_w();
-    for (int i = 0; i < ap->toasts.n; i++) {
-        int y = y0 - 1 - i;
-        if (y < 0) break;
+    int y = y0 - 1;
+    for (int i = 0; i < ap->toasts.n && y >= 0; i++, y--) {
         UxToast *t = &ap->toasts.v[i];
         int fg = (t->kind == UX_TOAST_ERROR || t->kind == UX_TOAST_PERMISSION)
                  ? ux_color(UXC_ERROR)
                  : t->kind == UX_TOAST_RETRY ? ux_color(UXC_WARNING)
                  : t->kind == UX_TOAST_TURN_DONE ? ux_color(UXC_SUCCESS) : FG_GRAY;
-        const char *icon = t->kind == UX_TOAST_PERMISSION ? "!" :
-                           t->kind == UX_TOAST_ERROR ? "✗" :
-                           t->kind == UX_TOAST_RETRY ? "↻" : "✓";
         char line[256];
-        snprintf(line, sizeof line, " %s %s ", icon, t->text);
+        int w = ux_toast_line(t, line, sizeof line);
         char *cut = ellipsize(line, W - 2);
-        int w = str_disp_width(cut);
-        put_text(W - 1 - w, y, cut, fg, AT_REV, w);
+        int cw = str_disp_width(cut);
+        (void)w;
+        put_text(W - 1 - cw, y, cut, fg, AT_REV, cw);
         free(cut);
+    }
+    if (y >= 0 && (ap->toasts.overflow > 0 || ap->toasts.paused)) {
+        char more[64];
+        if (ap->toasts.overflow > 0)
+            snprintf(more, sizeof more, " +%d more%s ", ap->toasts.overflow,
+                     ap->toasts.paused ? " · paused" : "");
+        else
+            snprintf(more, sizeof more, " notices paused ");
+        int w = str_disp_width(more);
+        put_text(W - 1 - w, y, more, FG_GRAY, AT_REV, w);
     }
 }
 

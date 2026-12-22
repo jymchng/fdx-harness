@@ -137,6 +137,34 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_toast_dismiss_top(&ts) == 1);
     CHECK(ts.n == UX_TOAST_MAX - 1);
 
+    /* action target, live announcement and click routing */
+    ux_toasts_init(&ts);
+    CHECK(ux_toast_push_ex(&ts, UX_TOAST_PERMISSION, "needs input", "sess-1", 1000) == 1);
+    CHECK(strcmp(ts.v[0].action, "sess-1") == 0);
+    CHECK(strcmp(ux_toast_announcement(&ts), "needs input") == 0);
+    char tline[256];
+    int tw = ux_toast_line(&ts.v[0], tline, sizeof tline);
+    CHECK(ux_toast_hit(&ts, 80 - 1 - tw + 1, 19, 20, 80) == 0);
+    CHECK(ux_toast_hit(&ts, 0, 19, 20, 80) == -1);
+    for (int i = 0; i < UX_TOAST_MAX + 2; i++) {
+        char b[16]; snprintf(b, sizeof b, "n%d", i);
+        ux_toast_push(&ts, UX_TOAST_BACKGROUND, b, 2000);
+    }
+    CHECK(ts.overflow == 3);                     /* pushed past the cap */
+    CHECK(ux_toast_dismiss_all(&ts) == 1);
+    CHECK(ts.n == 0 && ts.overflow == 0 &&
+          !strcmp(ux_toast_announcement(&ts), ""));
+
+    /* pause (hover/focus) freezes expiry; resume shifts the deadline */
+    ux_toasts_init(&ts);
+    ux_toast_push(&ts, UX_TOAST_TURN_DONE, "done", 1000);   /* expires 4000 */
+    ux_toast_pause(&ts, 1, 2000);
+    CHECK(ux_toast_expire(&ts, 9000) == 0 && ts.n == 1);
+    ux_toast_pause(&ts, 0, 9000);                            /* +7000 */
+    CHECK(ts.v[0].expires_at == 11000);
+    CHECK(ux_toast_expire(&ts, 10000) == 0);
+    CHECK(ux_toast_expire(&ts, 11000) == 1 && ts.n == 0);
+
     /* Claude Code mode names parse (and unknown names are rejected) */
     CHECK(ux_mode_from_name("default") == UX_MODE_MANUAL);
     CHECK(ux_mode_from_name("acceptEdits") == UX_MODE_ACCEPT_EDITS);

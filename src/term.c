@@ -329,6 +329,12 @@ static int parse_one(Key *k, int allow_lone_esc) {
                     pend_take(j + 1);
                     if (btn == 64) { k->code = K_WHEELUP; k->cp = 0; return 1; }
                     if (btn == 65) { k->code = K_WHEELDOWN; k->cp = 0; return 1; }
+                    if (btn == 0 && fin == 'M') {   /* left click: row/col */
+                        k->code = K_MOUSE;
+                        k->cp = ((uint32_t)(my > 0 ? my - 1 : 0) << 16) |
+                                (uint32_t)(mx > 0 ? mx - 1 : 0);
+                        return 1;
+                    }
                     return 0;
                 }
             }
