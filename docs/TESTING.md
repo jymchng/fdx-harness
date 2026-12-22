@@ -62,11 +62,11 @@ emulator buffers incomplete sequences so read boundaries cannot corrupt
 frames; leaked session processes are cleaned up with
 `pkill -f -- '--runtime-dir …'`.
 
-## Visual regression (mission section 20 — 55 screen entries)
+## Visual regression (mission section 20 — 56 screen entries)
 
 ```sh
 make visual         # (re)capture goldens + invariant samples
-make visual-check   # verify (CI): 49 golden byte-diffs + 6 live invariants
+make visual-check   # verify (CI): 50 golden byte-diffs + 6 live invariants
 ```
 
 `tests/visual_capture.py` drives the real fdx binary in a PTY (80×24 main

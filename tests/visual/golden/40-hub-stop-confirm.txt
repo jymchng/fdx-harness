@@ -1,0 +1,24 @@
+ ▟██████▙  fdx X.Y.Z
+ █  ✻   █  Agents Hub · 1 session
+ ▜██████▛  /tmp/fdx_vis_TMP
+  Completed
+  Finished sessions wait here for review
+  ❯ ✓ session-XXXXXXXX                                                      DONE
+      hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  stop session-XXXXXXXX? ctrl+x to confirm
+
+  ⏸ manual mode on (shift+tab to cycle) · ctrl+x to confirm · esc cancel

@@ -240,3 +240,36 @@ clean `session.shutdown`:
 Live evidence: `fdx-hub-respawn-killed-100x32.ansi` (killed process shown with
 `respawned (1/3)`) and `fdx-hub-respawn-recovered-100x32.ansi` (same session
 id back as `DONE`).
+
+## Follow-up study: session action menu
+
+Fifth tmux run (`tmux -L fdx-parity-ai`, 100x32) on a selected session in
+Claude's agents view:
+
+- `Enter` opens the session, `Space` opens the inline reply composer,
+  `Ctrl+R` renames inline, `Ctrl+S` toggles the compact view, `Ctrl+F` finds,
+  `Alt+1-3` opens directly and `Alt+↑/↓` jumps groups.
+- `Ctrl+X` is the destructive action and is **two-step**: the first press only
+  changes the footer to `ctrl+x to confirm`; a second press within the window
+  stops the session. There is no undo prompt. The stopped row stays in the
+  list with a `∙` marker rather than disappearing.
+- `claude respawn` is a CLI action, not a hub key.
+
+Captures: `claude-agents-actions-initial-100x32.ansi`,
+`claude-agents-stop-confirm-100x32.ansi`,
+`claude-agents-stopped-after-confirm-100x32.ansi`.
+
+fdx already had attach, reply, rename, details, filter and compact view, but
+no way to stop a session from the hub. Implemented:
+
+- `Ctrl+X` arms a per-session confirmation (`ctrl+x to confirm`, four-second
+  timeout, `Esc` cancels); a second press stops it in a background thread via
+  `smgr_stop`, so the UI stays responsive.
+- The row moves to `Stopped` and the pane/footer reports the result; failures
+  keep the row and show the reason.
+- `src/session/actions.c` holds the pure confirmation state (id match,
+  timeout, consume-on-hit), covered in `tests/test_sessions`.
+
+Captures: `fdx-hub-stop-confirm-100x32.ansi`, `fdx-hub-stopped-100x32.ansi`.
+Visual golden `40-hub-stop-confirm` covers the armed state. No undo is offered
+(restart is `fdx session restart`), matching the reference.

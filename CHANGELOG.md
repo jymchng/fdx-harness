@@ -56,6 +56,10 @@ project uses [Semantic Versioning](https://semver.org/).
   30s) for at most three attempts. Opt out with `[sessions] auto_respawn =
   false` or `FDX_AUTO_RESPAWN=0`; the explicit `fdx session restart` path is
   unchanged.
+- Agents Hub session stop (`Ctrl+X`): the first press arms a confirmation
+  (`ctrl+x to confirm`, four-second timeout, `Esc` cancels) and the second
+  stops the selected session in the background, keeping its row under
+  `Stopped`. Restart remains `fdx session restart`.
 - Agents Hub grouping parity: lifecycle headers are selectable rows,
   `Alt+↑/↓` jumps between groups, `Enter` collapses or expands one (collapsed
   headers show their count), and the selection follows its row by identity

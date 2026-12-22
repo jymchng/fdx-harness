@@ -2675,6 +2675,19 @@ static void *respawn_thread_main(void *arg) {
     return NULL;
 }
 
+/* ---- two-step stop of a hub session (background, like creation) ---- */
+
+static void *hub_stop_thread_main(void *arg) {
+    App *ap = arg;
+    pthread_mutex_lock(&ap->smgr_mx);
+    int rc = smgr_stop(&ap->smgr, ap->hub_stop_id, 5000);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    ap->hub_stop_rc = rc;
+    ap->hub_stop_done = 1;
+    ev_post(EV_SESS_CREATED, 0);
+    return NULL;
+}
+
 static void start_session_respawn(App *ap, const char *id) {
     ap->pending_respawn = 1;
     ap->respawn_done = 0;
@@ -2691,6 +2704,38 @@ static void finish_session_respawn(App *ap) {
     ap->pending_respawn = 0;
     TuiSession *t = app_session_by_id(ap, ap->respawn_id);
     if (t) respawn_result(&t->respawn, ap->respawn_rc == 0, now_ms());
+    app_sync_sessions(ap);
+    ap->dirty = 1;
+}
+
+static void start_hub_stop(App *ap, const char *id) {
+    ap->hub_stop_pending = 1;
+    ap->hub_stop_done = 0;
+    ap->hub_stop_rc = -1;
+    snprintf(ap->hub_stop_id, sizeof ap->hub_stop_id, "%s", id);
+    if (pthread_create(&ap->hub_stop_thread, NULL, hub_stop_thread_main, ap) != 0)
+        hub_stop_thread_main(ap);   /* fallback: run inline */
+}
+
+static void finish_hub_stop(App *ap) {
+    if (!ap->hub_stop_done) return;
+    pthread_join(ap->hub_stop_thread, NULL);
+    ap->hub_stop_done = 0;
+    ap->hub_stop_pending = 0;
+    TuiSession *t = app_session_by_id(ap, ap->hub_stop_id);
+    if (t) {
+        if (ap->hub_stop_rc == 0) {
+            t->responds = 0;
+            t->hung = 0;
+            t->status = AG_STOPPED;
+            snprintf(t->state, sizeof t->state, "STOPPED");
+            snprintf(ap->hub_note, sizeof ap->hub_note, "stopped session-%s", t->id);
+            ap->hub_note_err = 0;
+        } else {
+            snprintf(ap->hub_note, sizeof ap->hub_note, "could not stop session-%s", t->id);
+            ap->hub_note_err = 1;
+        }
+    }
     app_sync_sessions(ap);
     ap->dirty = 1;
 }
@@ -3003,6 +3048,29 @@ static void dispatch(App *ap, Key *k) {
                     ap->hub_filter_active = 1;
                     ap->dirty = 1;
                     break;
+                case CTRL_KEY('x'): {        /* stop, confirmed by a second press */
+                    TuiSession *t = hub_selected(ap);
+                    if (!t || ap->hub_stop_pending) break;
+                    int64_t now = now_ms();
+                    int hit = stop_confirm_hit(&ap->hub_stop, t->id, now);
+                    if (hit == 1) {
+                        start_hub_stop(ap, t->id);
+                        snprintf(ap->hub_note, sizeof ap->hub_note,
+                                 "stopping session-%s…", t->id);
+                        ap->hub_note_err = 0;
+                    } else if (hit == 0) {
+                        stop_confirm_arm(&ap->hub_stop, t->id, now);
+                        snprintf(ap->hub_note, sizeof ap->hub_note,
+                                 "stop session-%s? ctrl+x to confirm", t->id);
+                        ap->hub_note_err = 1;
+                    } else {
+                        snprintf(ap->hub_note, sizeof ap->hub_note,
+                                 "stop confirmation expired");
+                        ap->hub_note_err = 1;
+                    }
+                    ap->dirty = 1;
+                    break;
+                }
                 case K_TAB: {                /* details pane on/off */
                     ap->hub_details = !ap->hub_details;
                     ap->hub_note[0] = 0;
@@ -3091,7 +3159,11 @@ static void dispatch(App *ap, Key *k) {
                 case CTRL_KEY('c'): ap->state = ap->cur ? ST_CONVERSATION : ST_EXIT; break;
                 case CTRL_KEY('g'): ap->state = ap->cur ? ST_CONVERSATION : ST_EXIT; break;
                 case K_ESC:
-                    if (ap->hub_filter_ed.buf.len) {   /* clear the filter first */
+                    if (ap->hub_stop.armed) {   /* cancel a pending stop */
+                        stop_confirm_clear(&ap->hub_stop);
+                        ap->hub_note[0] = 0;
+                        ap->dirty = 1;
+                    } else if (ap->hub_filter_ed.buf.len) {   /* clear the filter first */
                         ed_clear(&ap->hub_filter_ed);
                         ap->hub_filter_active = 0;
                         ap->dirty = 1;
@@ -3689,6 +3761,14 @@ static void sweep_tick(App *ap) {
         pthread_mutex_unlock(&ap->smgr_mx);
     }
     TuiSession *sel = ap->hub_details && ap->state == ST_AGENTS_HUB ? hub_selected(ap) : NULL;
+    if (ap->hub_stop.armed) {
+        TuiSession *st = hub_selected(ap);
+        if (!st || !stop_confirm_active(&ap->hub_stop, st->id, now_ms())) {
+            stop_confirm_clear(&ap->hub_stop);
+            if (strstr(ap->hub_note, "ctrl+x to confirm")) ap->hub_note[0] = 0;
+            ap->dirty = 1;
+        }
+    }
     sweeper_request(ap->sweeper, sel ? sel->id : NULL);
 }
 
@@ -3702,6 +3782,7 @@ int app_run(App *ap) {
         while (ev_poll(&e)) {
             if (e.type == EV_SESS_CREATED) finish_session_create(ap);
             if (e.type == EV_SESS_CREATED) finish_session_respawn(ap);
+            if (e.type == EV_SESS_CREATED) finish_hub_stop(ap);
             if (e.type == EV_SHELL_DONE) finish_shell(ap);
             if (e.type == EV_FILES_INDEXED) popup_files_refreshed(ap);
             if (e.type == EV_APPROVAL && app_pending_approval_session(ap)) {

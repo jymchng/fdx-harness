@@ -10,6 +10,7 @@
 #include "../src/session/manager.h"
 #include "../src/session/session.h"
 #include "../src/session/respawn.h"
+#include "../src/session/actions.h"
 #include "../src/ipc/ipc.h"
 #include "../src/util.h"
 #include <stdio.h>
@@ -268,6 +269,21 @@ int main(void) {
     CHECK(respawn_backoff_ms(1) == RESPAWN_BASE_MS);
     CHECK(respawn_backoff_ms(2) == 2 * RESPAWN_BASE_MS);
     CHECK(respawn_backoff_ms(20) == RESPAWN_MAX_MS);
+    /* ============ two-step stop confirmation (card AI) ============ */
+    StopConfirm sc;
+    stop_confirm_clear(&sc);
+    CHECK(stop_confirm_hit(&sc, "aaaaaaaa", 1000) == 0);   /* not armed */
+    stop_confirm_arm(&sc, "aaaaaaaa", 1000);
+    CHECK(stop_confirm_active(&sc, "aaaaaaaa", 1000));
+    CHECK(!stop_confirm_active(&sc, "bbbbbbbb", 1000));    /* per-session */
+    CHECK(stop_confirm_hit(&sc, "bbbbbbbb", 1000) == 0);    /* wrong id: no-op */
+    CHECK(sc.armed);
+    CHECK(stop_confirm_hit(&sc, "aaaaaaaa", 1500) == 1);    /* second press */
+    CHECK(!sc.armed);
+    stop_confirm_arm(&sc, "aaaaaaaa", 1000);
+    CHECK(stop_confirm_hit(&sc, "aaaaaaaa",
+                           1000 + STOP_CONFIRM_TIMEOUT_MS + 1) == -1);  /* expired */
+    CHECK(!sc.armed);
 
     smgr_free(&mgr);
     system("rm -rf " PROJ_A " " PROJ_B " " PROJ_C " /tmp/fdx-test-sessions-rt");
