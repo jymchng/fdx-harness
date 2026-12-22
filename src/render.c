@@ -284,7 +284,6 @@ static void draw_conversation(App *ap, int y0, int rows) {
         }
     }
     for (int i = 0; i < nh; i++) segline_free(&hdr[i]);
-    free(lines);
 
     if (hint) {
         char buf[96];
@@ -332,7 +331,6 @@ static void draw_transcript(App *ap, int y0, int rows) {
             if (x >= W) break;
         }
     }
-    free(lines);
     if (ap->transcript_help) {
         const char *help = "↑↓ scroll · PgUp/PgDn page · { } prompts · ? close help · q/Esc close";
         put_right(y0 + rows - 1, help, ux_color(UXC_ACCENT), 0);

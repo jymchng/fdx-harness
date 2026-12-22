@@ -1,24 +1,24 @@
-<div align="center">
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img alt="fdx logo" src="assets/logo-light.svg" width="132">
+  </picture>
+</p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-  <img alt="fdx" src="assets/logo-light.svg" width="300">
-</picture>
+<h1 align="center">fdx</h1>
 
-# fdx
-
-[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
-![Language: C17](https://img.shields.io/badge/language-C17-blue.svg)
-![Platform: Linux | macOS](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey.svg)
-![Tests: passing](https://img.shields.io/badge/tests-passing-brightgreen.svg)
-[![Release](https://img.shields.io/github/v/release/jymchng/fdx-harness)](https://github.com/jymchng/fdx-harness/releases)
-[![Last commit](https://img.shields.io/github/last-commit/jymchng/fdx-harness)](https://github.com/jymchng/fdx-harness/commits/main)
-[![Issues](https://img.shields.io/github/issues/jymchng/fdx-harness)](https://github.com/jymchng/fdx-harness/issues)
-[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](#)
-[![Website](https://img.shields.io/badge/website-fdx--harness--website-000?logo=netlify)](https://github.com/jymchng/fdx-harness-website)
-[![Status: active](https://img.shields.io/badge/status-active-brightgreen)](#)
-
-</div>
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-yellow.svg"></a>
+  <img alt="Language: C17" src="https://img.shields.io/badge/language-C17-blue.svg">
+  <img alt="Platform: Linux | macOS" src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey.svg">
+  <img alt="Tests: passing" src="https://img.shields.io/badge/tests-passing-brightgreen.svg">
+  <a href="https://github.com/jymchng/fdx-harness/releases"><img alt="Release" src="https://img.shields.io/github/v/release/jymchng/fdx-harness"></a>
+  <a href="https://github.com/jymchng/fdx-harness/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/jymchng/fdx-harness"></a>
+  <a href="https://github.com/jymchng/fdx-harness/issues"><img alt="Issues" src="https://img.shields.io/github/issues/jymchng/fdx-harness"></a>
+  <a href="https://github.com/jymchng/fdx-harness/issues"><img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg"></a>
+  <a href="https://github.com/jymchng/fdx-harness-website"><img alt="Website" src="https://img.shields.io/badge/website-fdx--harness--website-000?logo=netlify"></a>
+  <img alt="Status: active" src="https://img.shields.io/badge/status-active-brightgreen">
+</p>
 
 **A terminal-native coding agent with a multi-session runtime and a multi-agent execution engine.** fdx 4.0 is written in C17 and runs on Linux and macOS.
 
@@ -188,7 +188,9 @@ External providers run over HTTP through `src/agent/provider_http.c`: it spawns 
 
 **Transient failures** (HTTP 429, retryable 5xx, curl transport errors) are retried up to 3 attempts with bounded exponential backoff, honoring `Retry-After` and cancellation. A failed attempt never enters the conversation history, so retries cannot duplicate a turn or resend truncated text. Details: `docs/ux/provider-reference.md`.
 
-**Prompt caching** follows the dialect. Anthropic uses explicit `cache_control: {type: ephemeral}` breakpoints (max 4) on the last stable turn and the current turn. OpenAI-compatible endpoints cache automatically on a byte-stable prefix, so fdx keeps the prompt prefix stable and relies on the server-side cache.
+**Agent loop.** Requests declare fdx's tools (Read, Write, Edit, Bash, Grep, LS, Agent, TaskOutput) and a system prompt that includes project memory: `~/.config/fdx/AGENTS.md`, then `CLAUDE.md`, or `AGENTS.md` when there is no usable `CLAUDE.md`. Every call the model requests goes through the same capability and approval gates; memory files cannot change them. Details: `docs/ux/provider-reference.md`.
+
+**Prompt caching** follows the dialect. Anthropic uses explicit `cache_control: {type: ephemeral}` breakpoints (max 4) on the tools, the system prompt, the last stable turn and the current turn. OpenAI-compatible endpoints cache automatically on a byte-stable prefix, so fdx keeps the prompt prefix stable and relies on the server-side cache.
 
 **JSON settings** are merged in this order (low to high precedence): `~/.config/fdx/settings.json`, `<project>/.fdx/settings.json`, `<project>/.fdx/settings.local.json`, then the file named by `$FDX_SETTINGS`. Recognized keys are `model`, `provider`, `baseUrl` (or `base_url`) and `env`, whose entries are exported into the session like Claude Code's env block. Environment variables keep per-key precedence.
 
@@ -202,6 +204,19 @@ External providers run over HTTP through `src/agent/provider_http.c`: it spawns 
 ```
 
 The TOML equivalents are `[agent] default_model`, `provider` and `base_url`. Details: `docs/ux/provider-reference.md`.
+
+**Hooks** use the Claude Code `"hooks"` block in the same settings files: matcher groups per lifecycle event (`PreToolUse`, `PostToolUse`, `Stop`, ...), a regex matcher on the tool name, and `command` hooks with an optional `timeout` in seconds. Commands get a JSON payload on stdin and follow the exit-code contract (0 proceed, 2 block with stderr fed back to the model, other non-zero warn). Project and local hooks stay disabled until trusted with `"trustProjectHooks": true` (or `FDX_TRUST_PROJECT_HOOKS=1`); `/hooks` lists what is configured. Full reference: `docs/ux/hooks-reference.md`.
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash|Write",
+        "hooks": [ { "type": "command", "command": "scripts/guard.sh", "timeout": 30 } ] }
+    ]
+  }
+}
+```
 
 ### The built-in mock provider
 
@@ -402,7 +417,7 @@ Controller and View run in the TUI process; Model and Service live in the indepe
 
 ## Testing
 
-- `make test` - 33 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_conversation`, `test_storage`, `test_ux`, `test_fileindex` (`@` picker index). Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_spawn` (session process spawning, CLI aliases, startup timeout), `test_sweep` (background session probes with a mute session), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_tools_exec` (command throughput, cap, timeout/cancel, background children), `test_approvals`, `test_orchestrator`, `test_subagents` (spawn/wait, delegation depth, capability inheritance), `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`).
+- `make test` - 36 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_conversation`, `test_storage`, `test_ux`, `test_fileindex` (`@` picker index). Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_resume` (resume/continue saved conversations), `test_spawn` (session process spawning, CLI aliases, startup timeout), `test_sweep` (background session probes with a mute session), `test_headless` (print mode: text/json/stdin/errors), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_tools_exec` (command throughput, cap, timeout/cancel, background children), `test_hooks` (settings.json lifecycle hooks: matchers, JSON stdin, exit codes, timeouts, trust), `test_approvals`, `test_orchestrator`, `test_subagents` (spawn/wait, delegation depth, capability inheritance), `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`). Providers: `test_prompt_cache`, `test_provider_retry`, `test_agent_loop` (tool declarations, system prompt and paired tool history in both dialects).
 - `make smoke` - `tests/pty_smoke.py` drives the real binary in a pseudo-terminal through a full multi-session flow (session creation, attach, tool runs, `@` references, approvals over IPC, hub of live sessions, second session, diff review, status, clean exit) and asserts on the reconstructed screen.
 - `make visual-check` - 29 screens (24 golden frames + 5 invariant runs) captured from the real binary in a PTY at 80×24, 60×20, 100×30 and 40×16; `make visual` regenerates the goldens.
 - `make milestone` / `make milestone3` - CLI end-to-end demos: two independent Phase 2 sessions; the Phase 3 engine mission (multi-agent workspaces, integration, permission gate, interrupt/resume, TUI-disconnect survival, adversarial review gate).

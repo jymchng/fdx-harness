@@ -7,6 +7,24 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Working agent loop for external models: requests declare fdx's tools with
+  JSON schemas and carry a system prompt, in both dialects. Tool calls and
+  results are recorded as valid pairs, including parallel, failed, denied and
+  cancelled calls.
+- Project memory: `~/.config/fdx/AGENTS.md` and `CLAUDE.md` (or `AGENTS.md`)
+  are sent with the system prompt, capped at 32 KB each and never read from
+  outside the project or the user's config directory.
+- The Messages mock rejects unpaired tool history, gains `--strict` (tools and
+  system prompt required) and `MOCK_STEPS` for scripted agent loops; covered by
+  `tests/test_agent_loop`.
+- User-configurable lifecycle hooks from `settings.json` (Claude Code
+  parity): `PreToolUse`, `PostToolUse` and `Stop` matcher groups, JSON
+  stdin payloads, exit-code semantics (0 proceed, 2 block, other non-zero
+  warn), timeout kill, regex matchers on tool names, project-hook trust
+  gating and a `/hooks` listing. See `docs/ux/hooks-reference.md`.
+- External editor for the prompt (`Ctrl+X Ctrl+E`): opens the draft in
+  `$VISUAL`/`$EDITOR` (fallback `vi`) with the terminal suspended and
+  restored afterwards; a failing editor or an empty result keeps the draft.
 - Multi-entry kill ring in the prompt editors: consecutive kills append,
   identical repeats are deduped, and `Alt+Y` yank-pops through older kills
   (wrapping) after a `Ctrl+Y` yank.
@@ -17,18 +35,24 @@ project uses [Semantic Versioning](https://semver.org/).
 - `MOCK_FAULT=<status>x<count>[:ra=<seconds>]` fault injection in the local
   Messages mock, covered by `make mock-check` and `tests/test_provider_retry`
   (part of `make test`).
-
 - `@` file picker backed by a background project index (up to 50,000 files):
   `git ls-files` with ignore rules inside a work tree, a bounded walk
   elsewhere. Matches are ranked, the true match count is shown, and partial
   indexes are labelled.
 
 ### Changed
+- External models: `Write` replaces existing files, `Read` takes `offset` and
+  `limit`, `Grep` searches file content, and `Glob` is no longer mapped to a
+  directory list. A task may take `max_iterations` steps (was 12) and ends with
+  a clear message at the limit. HTTP errors show the server's message.
+- `auto_approve_reads = false` now asks before read tools too.
 - Accepting a file mention keeps the `@` and quotes paths with blanks
   (`@"my notes.txt"`); Enter on a complete or unmatched mention sends the
   prompt.
 
 ### Fixed
+- The provider API key is passed to `curl` through a pipe instead of its command
+  line, where other local processes could read it.
 - `@` picker: files past the first 200 were unreachable, and the picker never
   opened in the middle of a prompt.
 - Backspace in the `@` and `/` menus brings filtered-out entries back.

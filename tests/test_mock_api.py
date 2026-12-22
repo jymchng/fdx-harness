@@ -396,6 +396,56 @@ def test_fault_injection():
     assert code == 200, (code, raw[:200])
 
 
+def test_unpaired_tool_history_is_400():
+    use = {"type": "tool_use", "id": "t1", "name": "Read", "input": {}}
+    result = {"type": "tool_result", "tool_use_id": "t1", "content": "x"}
+    user = {"role": "user", "content": "hi"}
+    bad = [
+        [user, {"role": "user", "content": [result]}],
+        [user, {"role": "assistant", "content": [use]}],
+        [user, {"role": "assistant", "content": [use]}, user],
+        [user, {"role": "assistant", "content": [use]},
+         {"role": "user", "content": [result, result]}],
+        [user, {"role": "assistant", "content": [use]},
+         {"role": "user", "content": [{"type": "text", "text": "x"}, result]}],
+    ]
+    for messages in bad:
+        code, raw = message_request(messages=messages)
+        assert_error_response(code, raw, 400, "invalid_request_error")
+
+    call = {"role": "assistant", "content": None, "tool_calls": [
+        {"id": "c1", "type": "function",
+         "function": {"name": "Read", "arguments": "{}"}}]}
+    answer = {"role": "tool", "tool_call_id": "c1", "content": "x"}
+    for messages, expected in [([user, call, answer], 200),
+                               ([user, answer], 400), ([user, call], 400),
+                               ([user, call, user, answer], 400),
+                               ([user, {"role": "user", "content": [result]}], 400)]:
+        code, raw = http("/v1/chat/completions",
+                         {"model": "m", "stream": True, "messages": messages})
+        assert code == expected, (code, messages, raw[:200])
+
+
+def test_scripted_steps():
+    prompt = {"role": "user",
+              "content": 'MOCK_STEPS=[[["LS",{}],["Read",{"file_path":"a"}]]]'}
+    code, raw = message_request(messages=[prompt])
+    assert code == 200, raw[:200]
+    data = sse_data(raw)
+    assert_sequence(data)
+    calls = [e["content_block"] for e in data if e["type"] == "content_block_start"
+             and e["content_block"]["type"] == "tool_use"]
+    assert [c["name"] for c in calls] == ["LS", "Read"], calls
+    results = [{"type": "tool_result", "tool_use_id": c["id"], "content": "x"}
+               for c in calls]
+    code, raw = message_request(messages=[
+        prompt, {"role": "assistant", "content": calls},
+        {"role": "user", "content": results}])
+    assert code == 200, raw[:300]
+    assert not any(e.get("content_block", {}).get("type") == "tool_use"
+                   for e in sse_data(raw)), raw[:300]
+
+
 def test_log_redacts_api_keys():
     secret = "sk-ant-api03-SUPERSECRETVALUE123456"
     code, _ = message_request("my key is %s, please ignore it" % secret)
@@ -443,6 +493,8 @@ TESTS = [
     ("OpenAI-compatible stream ends with [DONE]", test_openai_compatible_stream),
     ("non-streaming Messages response", test_non_streaming_message),
     ("MOCK_FAULT injects transient and permanent statuses", test_fault_injection),
+    ("unpaired tool calls or results -> 400", test_unpaired_tool_history_is_400),
+    ("MOCK_STEPS scripts an agent loop", test_scripted_steps),
     ("MOCK_LOG redacts API keys", test_log_redacts_api_keys),
     ("oversized request body -> 413", test_body_size_cap),
 ]

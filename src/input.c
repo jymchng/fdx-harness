@@ -4,8 +4,10 @@
 #endif
 #include "input.h"
 
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static void ed_push_undo(Editor *e);   /* defined below (used by insert) */
 static void kill_break(void);          /* defined below (kill ring) */
@@ -359,4 +361,45 @@ void ed_undo(Editor *e) {
     e->cur = cur;
     e->browsing = 0; e->hist_idx = -1;
     free(txt);
+}
+
+/* ---- external editor handoff (Ctrl+X Ctrl+E) ---- */
+
+int ed_draft_write(Editor *e, int fd) {
+    if (fd < 0) return -1;
+    const char *s = e->buf.s ? e->buf.s : "";
+    size_t off = 0;
+    while (off < e->buf.len) {
+        ssize_t n = write(fd, s + off, e->buf.len - off);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (n == 0) return -1;
+        off += (size_t)n;
+    }
+    return 0;
+}
+
+int ed_draft_load(Editor *e, const char *path) {
+    char *data = NULL;
+    size_t len = 0;
+    if (!path || fs_read_file(path, &data, &len) != 0) { free(data); return -1; }
+    /* an empty (or whitespace-only) file keeps the current draft */
+    size_t i = 0;
+    while (i < len && (data[i] == ' ' || data[i] == '\t' ||
+                      data[i] == '\n' || data[i] == '\r')) i++;
+    if (i == len) { free(data); return 0; }
+    /* drop the single trailing newline editors append on save */
+    if (len > 0 && data[len - 1] == '\n') {
+        len--;
+        if (len > 0 && data[len - 1] == '\r') len--;
+    }
+    ed_push_undo(e);              /* Ctrl+_ restores the pre-editor draft */
+    sb_clear(&e->buf);
+    sb_addn(&e->buf, data, len);
+    e->cur = e->buf.len;
+    e->browsing = 0; e->hist_idx = -1;
+    free(data);
+    return 1;
 }

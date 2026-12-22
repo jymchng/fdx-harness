@@ -1,0 +1,21 @@
+/* fdx - tool_schema.h: tool declarations sent to external models.
+ *
+ * One table describes every tool provider_http.c can execute. It is emitted
+ * for both dialects in table order, so the serialized declarations are
+ * byte-stable and stay in the provider's prompt cache. */
+#ifndef FDX_TOOL_SCHEMA_H
+#define FDX_TOOL_SCHEMA_H
+
+#include <stddef.h>
+#include "../ipc/json.h"
+
+/* Owned array: [{name, description, input_schema}] (Anthropic) or
+ * [{type:"function", function:{name, description, parameters}}] (OpenAI). */
+JVal *tool_schema_build(int anthropic);
+
+/* Check a model-supplied argument object against the declaration: required
+ * arguments must be present and typed values must have the declared type.
+ * Returns 0 when valid, -1 with a message for the model otherwise. */
+int tool_schema_check(const char *name, const JVal *input, char *err, size_t errn);
+
+#endif

@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "app.h"
+#include "headless.h"
 #include "render.h"
 #include "term.h"
 #include "session/manager.h"
@@ -25,6 +26,9 @@ static void usage(void) {
         "  fdx [project-dir]            open the TUI (Agents Hub of live sessions)\n"
         "  fdx --continue               reopen the latest saved conversation here\n"
         "  fdx --resume [<id>]          pick a saved conversation (or restore <id>)\n"
+        "  fdx -p [prompt] [--output-format text|json]\n"
+        "                               run one turn headlessly and print the answer\n"
+        "                               (prompt from stdin when omitted or '-')\n"
         "  fdx session list             list discovered sessions\n"
         "  fdx session create [--project DIR] [--task \"...\"] [--json]\n"
         "  fdx session spawn  [--project DIR] [--task \"...\"] [--json]\n"
@@ -913,6 +917,33 @@ int main(int argc, char **argv) {
             resume_picker = 1;
             if (session_id_valid(argv[i] + 9)) resume_id = argv[i] + 9;
         }
+    }
+
+    /* headless print mode (Claude-Code parity): fdx -p [prompt] [--output-format ...]
+     * The prompt value is optional: when it is omitted (or '-') it is read from
+     * stdin if stdin is piped, so `echo hi | fdx -p` works without a tty. */
+    int print_mode = 0;
+    const char *print_prompt = NULL, *print_format = "text";
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (!strcmp(a, "-p") || !strcmp(a, "--print")) {
+            print_mode = 1;
+            if (i + 1 < argc && (argv[i + 1][0] != '-' || !strcmp(argv[i + 1], "-")))
+                print_prompt = argv[++i];
+        } else if (!strncmp(a, "--print=", 8)) {
+            print_mode = 1;
+            print_prompt = a + 8;
+        } else if (!strcmp(a, "--output-format") && i + 1 < argc) {
+            print_format = argv[++i];
+        } else if (!strncmp(a, "--output-format=", 16)) {
+            print_format = a + 16;
+        }
+    }
+    if (print_mode) {
+        char cwd[PATH_MAX], proj[PATH_MAX];
+        if (!getcwd(cwd, sizeof cwd)) strcpy(cwd, ".");
+        if (!realpath(cwd, proj)) strcpy(proj, cwd);
+        return headless_main(proj, print_prompt, print_format);
     }
 
     /* subcommands: fdx session ... / fdx runtime ... / engine groups */
