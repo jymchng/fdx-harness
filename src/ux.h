@@ -98,7 +98,11 @@ typedef enum {
 } UxMode;
 
 const char *ux_mode_label(UxMode m);   /* "manual", "accept edits on", ... */
-const char *ux_mode_pill(UxMode m);    /* "⏵⏵ accept edits on" style pill or NULL */
+const char *ux_mode_pill(UxMode m);
+
+/* Note sent to the model when a plan is approved or rejected: the user's
+ * comment, and the edited plan when they changed it. NULL when neither. */
+char *ux_plan_note(const char *comment, const char *plan, int edited);    /* "⏵⏵ accept edits on" style pill or NULL */
 UxMode ux_mode_next(UxMode m);
 /* Canonical Claude Code name for the session IPC ("default", "acceptEdits",
  * "plan", "auto", "dontAsk", "bypassPermissions"). */

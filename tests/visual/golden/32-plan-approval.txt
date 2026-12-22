@@ -12,7 +12,7 @@
  ❯ 1. Yes, and accept edits
    2. Yes, manually approve edits
    3. No, keep planning
- Tab to add a comment · PgUp/PgDn scroll
+ Tab comment · e edit · PgUp/PgDn scroll
 
 
 

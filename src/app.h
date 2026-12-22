@@ -127,6 +127,7 @@ typedef struct {
     char hub_reply_id[16];           /* session the composer was opened on */
     int appr_sel;
     int appr_plan_off;         /* plan dialog scroll offset (lines) */
+    int appr_plan_edited;      /* the user edited the plan before deciding */
     int diff_sel, diff_open, diff_off;
     /* in-session agents panel (PRD 15.1) */
     int team_sel;

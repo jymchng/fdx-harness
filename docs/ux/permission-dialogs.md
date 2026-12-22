@@ -112,6 +112,14 @@ working. The model ends its turn with `ExitPlanMode(plan)`, shown as
 | 2. Yes, manually approve edits | leaves plan mode, switches the session to `manual` |
 | 3. No, keep planning (or Esc) | stays in plan mode; the optional Tab comment is returned to the model |
 
+Press `e` on the plan dialog to edit the plan text in `$VISUAL`/`$EDITOR`
+before deciding. The edited plan and any Tab comment are sent to the model
+with the decision (`ux_plan_note`), so a revision request carries the exact
+changes the user wants. The reference (Claude Code 2.1.336, tmux captures in
+`research/fdx/parity-plan/`) offers no in-dialog editing - Tab, `e` and Ctrl+G
+do nothing there - it only prints the plan in a box after `No` and takes
+feedback as the next message; fdx keeps that feedback path and adds the edit.
+
 Subagents inherit the mode, so a delegated worker cannot write either.
 | auto | everything non-destructive | fdx has no classifier; same guard as bypass |
 | don't ask | nothing — auto-declines whatever would prompt | allow rules still run |
