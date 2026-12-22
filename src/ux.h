@@ -134,6 +134,11 @@ int ux_paste_should_collapse(size_t len, size_t lines);
 
 /* history reverse-search matcher: case-insensitive substring */
 int ux_hist_match(const char *entry, const char *query);
+/* Search history entries (oldest first). `start` is the current index
+ * (-1 = none); dir < 0 looks older, dir > 0 newer. Returns the matching
+ * index or -1. */
+int ux_hist_search(char *const *hist, size_t n, int start,
+                   const char *query, int dir);
 
 /* ---------- prompt-line geometry (new-session screen) ---------- */
 

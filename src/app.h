@@ -150,6 +150,7 @@ typedef struct {
     int search_active;
     Sb search_query;
     int search_pos;            /* index into the editor history */
+    int search_found;          /* the current query has a match */
     Sb search_orig;            /* pre-search draft (restored on cancel) */
     /* transcript overlay (Ctrl+O) */
     int transcript_off;

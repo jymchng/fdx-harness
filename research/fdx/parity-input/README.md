@@ -127,3 +127,28 @@ Other observations and decisions:
   (skills, agents, MCP topics from `~/.claude`); fdx shows up to 17 project
   rows plus its own agents/skills/topics. Row counts therefore differ, not
   the row semantics.
+
+## Ctrl+R history search (round AB)
+
+Captures: `claude-ab/01-initial..13-ctrl-s-scope` (real tmux, 100x32,
+Claude Code 2.1.336) and `fdx-ab/01-initial..13-ctrl-s-scope` (before),
+`fdx-ab-fixed/` (after). In a fresh session with no conversation checkpoints
+Ctrl+R opens the reference's history browser; once the conversation has
+checkpoints, Ctrl+R is Rewind, so the study used a fresh second session.
+
+| Behaviour | Reference | fdx before | fdx after |
+|---|---|---|---|
+| UI | full browser: `Search prompts · everywhere`, aged list, preview box, `⌕ Filter history…` | inline `reverse-search:` label over the input | same inline UI |
+| Empty query | list of all prompts, newest selected | empty input | newest entry shown |
+| Incremental query | case-insensitive substring filter, newest match selected on every edit | continued searching older entries from the previous match (typing `a`,`l`,`p`,`h`,`a` walked five entries back) | restarts from the newest match on every edit (`ux_hist_search`) |
+| Next/prev match | Up or Ctrl+R older, Down newer, no wrapping | Up/Ctrl+R older only, no Down | Up/Ctrl+R older, Down newer, no wrapping |
+| Backspace | re-filters; empty query shows the full list | re-searched older, cancelled on empty | re-filters from newest |
+| Accept | Enter or Tab puts the entry in the input (does not run it) | Enter accepted **and ran** the prompt | Enter/Tab accept only |
+| Cancel | Esc restores the draft | same | same |
+| No match | `No prompts match "query"`, empty preview | previous match stayed in the input, no notice | input cleared, `(no match · esc cancel)` |
+| Multiline entry | first line in the list, full text in the preview box | rendered as a multiline input | same |
+| Scope | Ctrl+S cycles everywhere/session | Ctrl+S stashed the draft (search-mode key was unhandled) | not implemented - documented deviation |
+
+The reference's full browser and scope switch are UI surfaces beyond the
+inline editor; the matching semantics (newest-first re-filter, bidirectional
+stepping, accept-without-run, no-match state, draft restore) are implemented.

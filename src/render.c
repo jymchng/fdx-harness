@@ -686,9 +686,13 @@ static void draw_input(App *ap, int y0, int rows) {
             free(cut);
         }
         if (r == 0 && ap->search_active) {
-            char sr[96];
-            snprintf(sr, sizeof sr, "reverse-search: %s  (esc cancel · enter run)",
-                     ap->search_query.s);
+            char sr[128];
+            if (ap->search_found || ap->search_query.len == 0)
+                snprintf(sr, sizeof sr, "reverse-search: %s  (enter use · esc cancel)",
+                         ap->search_query.s);
+            else
+                snprintf(sr, sizeof sr, "reverse-search: %s  (no match · esc cancel)",
+                         ap->search_query.s);
             put_right(y0 + r, sr, ux_color(UXC_ACCENT), 0);
         }
     }
@@ -843,7 +847,8 @@ static void draw_footer(App *ap, int y0) {
                      pill ? pill : "",
                      ap->popup.kind == POPUP_MODEL ? " · ctrl+s session only" : "");
         else if (ap->search_active)
-            snprintf(line, sizeof line, "  %s · type to search · tab accept · esc cancel",
+            snprintf(line, sizeof line,
+                     "  %s · type to search · ↑↓ navigate · enter use · tab accept · esc cancel",
                      pill ? pill : "");
         else if (ap->esc_arm && ap->cur && ap->cur->ed.buf.len &&
                  now_ms() - ap->esc_arm_ms < 800)

@@ -17,7 +17,7 @@ minor difference · **Adapted** = fdx-architecture variant ·
 | Ctrl+D | exit; 1st press shows confirm hint, 2nd within 800 ms exits; with text: forward-delete char | same | Exact |
 | Ctrl+L | force full redraw | same (`term_clear_screen`) | Exact |
 | Ctrl+O | toggle transcript viewer (tool detail; expands collapsed; timestamps + model per message) | same overlay (scroll, `?`, `{`/`}`, q/Esc/Ctrl+C exit) | Exact |
-| Ctrl+R | reverse search history (inline; dialog in fullscreen; Ctrl+S cycles scope) | same inline semantics | Equivalent |
+| Ctrl+R | reverse search history (browser: Up/Ctrl+R older, Down newer, Ctrl+S scope) | inline search: re-filter from newest, Up/Ctrl+R older, Down newer, Enter/Tab use, Esc restore; no scope switch | Equivalent |
 | Ctrl+V / Alt+V | paste clipboard image → `[Image #N]` chip | chip + provider notice | Adapted |
 | Ctrl+B | background running tasks (tmux users press twice) | backgrounds current tool run via session IPC | Equivalent |
 | Ctrl+T | toggle task checklist in status area | toggles fdx task-board strip | Equivalent |

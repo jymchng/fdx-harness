@@ -390,6 +390,20 @@ int ux_hist_match(const char *entry, const char *query) {
     return strcasestr(entry, query) != NULL;
 }
 
+int ux_hist_search(char *const *hist, size_t n, int start,
+                   const char *query, int dir) {
+    if (!hist || n == 0) return -1;
+    if (start < -1 || start > (int)n) start = (int)n;
+    if (dir < 0) {
+        for (int i = (start < 0 ? (int)n : start) - 1; i >= 0; i--)
+            if (ux_hist_match(hist[i], query)) return i;
+    } else {
+        for (int i = start + 1; i >= 0 && i < (int)n; i++)
+            if (ux_hist_match(hist[i], query)) return i;
+    }
+    return -1;
+}
+
 /* ---------- themes ---------- */
 /* ANSI-16 palette presets; dark/light variants accent-differentiate, the
  * ansi presets pin the accent to the terminal default (max compatibility). */

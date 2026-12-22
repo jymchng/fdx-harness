@@ -148,6 +148,18 @@ static void test_paste_and_history(void) {
     CHECK(ux_hist_match("build the parser", "zzz") == 0);
     CHECK(ux_hist_match("anything", "") == 1);
 
+    /* search walks older/newer matches without wrapping; a changed query is
+     * restarted from the newest entry by the caller */
+    char *hist[] = { "alpha one", "beta two", "alpha three", "gamma one" };
+    CHECK(ux_hist_search(hist, 4, 4, "alpha", -1) == 2);   /* newest alpha */
+    CHECK(ux_hist_search(hist, 4, 2, "alpha", -1) == 0);   /* older alpha */
+    CHECK(ux_hist_search(hist, 4, 0, "alpha", -1) == -1);  /* oldest edge */
+    CHECK(ux_hist_search(hist, 4, 0, "alpha", 1) == 2);    /* newer alpha */
+    CHECK(ux_hist_search(hist, 4, 2, "alpha", 1) == -1);   /* newest edge */
+    CHECK(ux_hist_search(hist, 4, 4, "", -1) == 3);        /* empty = newest */
+    CHECK(ux_hist_search(hist, 4, 4, "zzz", -1) == -1);    /* no match */
+    CHECK(ux_hist_search(hist, 0, 0, "alpha", -1) == -1);  /* no history */
+
     /* paste chip: exact reference spelling (line count = lines beyond 1) */
     char ref[64];
     Attachment *one = att_new("1", "single line");

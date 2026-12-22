@@ -1860,6 +1860,8 @@ static void key_down(Editor *e) {
 }
 
 /* ---- Ctrl+R inline reverse history search ---- */
+static void search_refresh(App *ap);   /* defined below */
+
 static void search_start(App *ap) {
     Editor *e = ap->cur ? &ap->cur->ed : NULL;
     if (!e || e->nh == 0) return;
@@ -1868,7 +1870,9 @@ static void search_start(App *ap) {
     sb_clear(&ap->search_orig);
     sb_addn(&ap->search_orig, e->buf.s, e->buf.len);   /* save pre-search draft */
     ap->search_pos = (int)e->nh;   /* newest entry index + 1 */
+    ap->search_found = 0;
     ed_clear(e);
+    search_refresh(ap);
 }
 
 static void search_stop(App *ap, int accept, int run) {
@@ -1883,18 +1887,37 @@ static void search_stop(App *ap, int accept, int run) {
     }
 }
 
-/* find the next older history entry matching the query; puts it in editor */
-static void search_step(App *ap) {
+/* Moves to the next older/newer matching entry; keeps the current match
+ * when there is none (the reference does not wrap). */
+static void search_step_dir(App *ap, int dir) {
     Editor *e = ap->cur ? &ap->cur->ed : NULL;
     if (!e) return;
-    for (int i = ap->search_pos - 1; i >= 0; i--) {
-        if (ux_hist_match(e->hist[i], ap->search_query.s)) {
-            ap->search_pos = i;
-            ed_set_text(e, e->hist[i]);
-            e->cur = e->buf.len;
-            return;
-        }
+    int idx = ux_hist_search(e->hist, e->nh, ap->search_pos,
+                             ap->search_query.s, dir);
+    if (idx < 0) return;
+    ap->search_pos = idx;
+    ap->search_found = 1;
+    ed_set_text(e, e->hist[idx]);
+    e->cur = e->buf.len;
+}
+
+/* A changed query always restarts from the newest entry, like the
+ * reference's incremental filter (fdx used to continue from the old match). */
+static void search_refresh(App *ap) {
+    Editor *e = ap->cur ? &ap->cur->ed : NULL;
+    if (!e) return;
+    ap->search_pos = (int)e->nh;
+    int idx = ux_hist_search(e->hist, e->nh, ap->search_pos,
+                             ap->search_query.s, -1);
+    if (idx < 0) {
+        ap->search_found = 0;
+        ed_clear(e);
+        return;
     }
+    ap->search_pos = idx;
+    ap->search_found = 1;
+    ed_set_text(e, e->hist[idx]);
+    e->cur = e->buf.len;
 }
 
 /* ---- key dispatch ---- */
@@ -1934,22 +1957,23 @@ static void dispatch_conversation(App *ap, Key *k) {
                 else if (cp < 0x10000) { tmp[tl++] = (char)(0xE0 | (cp >> 12)); tmp[tl++] = (char)(0x80 | ((cp >> 6) & 0x3F)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
                 else { tmp[tl++] = (char)(0xF0 | (cp >> 18)); tmp[tl++] = (char)(0x80 | ((cp >> 12) & 0x3F)); tmp[tl++] = (char)(0x80 | ((cp >> 6) & 0x3F)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
                 sb_addn(&ap->search_query, tmp, tl ? tl : 1);
-                search_step(ap);
+                search_refresh(ap);
                 return;
             }
             case K_BSP:
                 if (ap->search_query.len) {
                     ap->search_query.len--;
                     ap->search_query.s[ap->search_query.len] = 0;
-                    search_step(ap);
-                } else search_stop(ap, 0, 0);
+                    search_refresh(ap);
+                }
                 return;
-            case CTRL_KEY('r'): search_step(ap); return;
-            case K_UP: search_step(ap); return;
+            case CTRL_KEY('r'): search_step_dir(ap, -1); return;
+            case K_UP: search_step_dir(ap, -1); return;
+            case K_DOWN: search_step_dir(ap, 1); return;
             case K_TAB: search_stop(ap, 1, 0); return;
             case K_ESC: search_stop(ap, 0, 0); return;
             case CTRL_KEY('c'): search_stop(ap, 0, 0); return;
-            case K_ENTER: search_stop(ap, 1, 1); return;
+            case K_ENTER: search_stop(ap, 1, 0); return;   /* use, do not run */
             default: return;
         }
     }
