@@ -6,7 +6,18 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Provider HTTP retries: transient failures (HTTP 429, retryable 5xx and
+  curl transport errors) are retried up to 3 attempts with bounded
+  exponential backoff and jitter, honoring `Retry-After` and cancellation.
+  A failed attempt never appends a partial assistant turn to the history.
+- `MOCK_FAULT=<status>x<count>[:ra=<seconds>]` fault injection in the local
+  Messages mock, covered by `make mock-check` and `tests/test_provider_retry`
+  (part of `make test`).
+
 ### Fixed
+- `src/engine/core.c` is no longer hidden by the `core.*` ignore pattern, so
+  a fresh checkout builds again (CI had been failing on the missing file).
 - Command tool (`run`, build, test, git) reads output as fast as the command
   writes it; it was limited to about 150 KB/s, so large logs hit the timeout.
 - `server & echo started` returns when the shell exits instead of when the
