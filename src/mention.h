@@ -39,6 +39,8 @@ typedef struct {
     size_t n;
 } MentionList;
 
+/* A MentionList must start zeroed (`MentionList m = { 0 };`):
+ * mention_list_build frees any previous contents. */
 void mention_list_free(MentionList *m);
 
 /* Builds the sorted candidate list. File paths are borrowed from `files`,
