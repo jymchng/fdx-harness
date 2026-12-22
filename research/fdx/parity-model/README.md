@@ -36,7 +36,8 @@ normalized request fields the gateway rejects. Unique tmux socket
   (Claude's attached picker does not filter).
 - Applying a row updates the process default and, when the attached session is
   idle, that session too. There is no "session only" choice.
-- There is no model picker in the Agents Hub; the hub has no dispatch input.
+- The Agents Hub had no model picker (the hub has no dispatch input); `M` now
+  opens the hub-level picker described below.
 
 ## Chosen gaps
 
@@ -49,8 +50,13 @@ normalized request fields the gateway rejects. Unique tmux socket
    Claude's `s`; the conversation notes `session only`.
 
 Effort control is not implemented: fdx has no reasoning-effort setting or
-provider support for one. A hub-level model picker is also left out: the hub
-has no input/popup surface, so it is a larger change than this card.
+provider support for one. The hub-level picker is now implemented (`M` in the
+Agents Hub): it reuses the same catalog rows, adds
+`default · Reset to configured default`, and changes only the model new
+sessions from that window use - never the attached session. Captures:
+`fdx-hub-model-picker-100x32.ansi`, `fdx-hub-model-selected-100x32.ansi`,
+`fdx-hub-model-reset-100x32.ansi`.
 
 Golden 13 now captures the real picker (`Alt+P`) instead of a closed
-autocomplete, and golden 37 captures the session-only result.
+autocomplete, golden 37 captures the session-only result, and golden 38
+captures the hub-level picker.

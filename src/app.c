@@ -455,6 +455,7 @@ void app_popup_close(App *ap) {
     free(p->kinds);
     memset(p, 0, sizeof *p);
     p->kind = POPUP_NONE;
+    ap->hub_model_pick = 0;
 }
 
 /* build a picker popup: takes ownership of the lists and shows all of them */
@@ -580,7 +581,8 @@ static void popup_files_refreshed(App *ap) {
     fileindex_release(ap->files, old);
 }
 
-void app_build_model_popup(App *ap) {
+/* `with_default` adds the hub picker's reset row (Claude's detached modal). */
+static void app_build_model_popup_ex(App *ap, int with_default) {
     /* Live discovery is opt-in. The TUI has no async popup loading, so the
      * short-timeout request runs before the picker is rendered; anything that
      * goes wrong is reported and the static catalog is shown instead. */
@@ -598,8 +600,17 @@ void app_build_model_popup(App *ap) {
     char **items = NULL, **descs = NULL;
     size_t n = model_discovery_rows(&ap->cfg, live, nlive, &items, &descs);
     model_discovery_free(live, nlive);
+    if (with_default) {
+        items = xrealloc(items, (n + 1) * sizeof *items);
+        descs = xrealloc(descs, (n + 1) * sizeof *descs);
+        items[n] = xstrdup("default");
+        descs[n] = xstrdup("Reset to configured default");
+        n++;
+    }
     popup_set_owned(ap, POPUP_MODEL, items, descs, n);
 }
+
+void app_build_model_popup(App *ap) { app_build_model_popup_ex(ap, 0); }
 
 void app_build_theme_popup(App *ap) {
     size_t n = ux_theme_count();
@@ -738,6 +749,15 @@ static void resolve_model_config(Config *c, const char *prov, const char *model)
     snprintf(c->default_model, sizeof c->default_model, "%s", m);
 }
 
+/* publish the model choice to the environment new sessions inherit */
+static void app_export_model_env(const Config *c) {
+    setenv("FDX_PROVIDER", c->provider, 1);
+    setenv("FDX_MODEL", c->default_model, 1);
+    if (c->provider_base_url[0]) setenv("FDX_BASE_URL", c->provider_base_url, 1);
+    if (c->dialect[0]) setenv("FDX_DIALECT", c->dialect, 1);
+    if (c->api_key_env[0]) setenv("FDX_API_KEY_ENV", c->api_key_env, 1);
+}
+
 /* Switch provider/model for this process, for sessions it starts and, when it
  * is idle, for the attached one. `session_only` leaves the process default
  * untouched and only updates the attached session (Claude's `s` in /model). */
@@ -752,15 +772,28 @@ static void app_set_model_ex(App *ap, const char *prov, const char *model, int s
                            : "session only: no idle attached session";
     } else {
         ap->cfg = next;
-        setenv("FDX_PROVIDER", next.provider, 1);
-        setenv("FDX_MODEL", next.default_model, 1);
-        if (next.provider_base_url[0]) setenv("FDX_BASE_URL", next.provider_base_url, 1);
-        if (next.dialect[0]) setenv("FDX_DIALECT", next.dialect, 1);
-        if (next.api_key_env[0]) setenv("FDX_API_KEY_ENV", next.api_key_env, 1);
+        app_export_model_env(&ap->cfg);
         result = live == 0 ? "session updated"
                            : "applies to new sessions (session busy or detached)";
     }
     sys_msg(ap, xstrdupf("Model set to %s/%s · %s", next.provider, next.default_model, result));
+}
+
+/* Hub picker: change only the model new sessions from this window use. */
+static void app_set_model_default(App *ap, const char *prov, const char *model) {
+    if (!prov[0] || !model[0]) return;
+    resolve_model_config(&ap->cfg, prov, model);
+    app_export_model_env(&ap->cfg);
+}
+
+/* Hub picker "default" row: restore the model configuration loaded at start. */
+static void app_reset_model_default(App *ap) {
+    snprintf(ap->cfg.provider, sizeof ap->cfg.provider, "%s", ap->launch_provider);
+    snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%s", ap->launch_model);
+    snprintf(ap->cfg.provider_base_url, sizeof ap->cfg.provider_base_url, "%s", ap->launch_base_url);
+    snprintf(ap->cfg.dialect, sizeof ap->cfg.dialect, "%s", ap->launch_dialect);
+    snprintf(ap->cfg.api_key_env, sizeof ap->cfg.api_key_env, "%s", ap->launch_key_env);
+    app_export_model_env(&ap->cfg);
 }
 
 static void app_set_model(App *ap, const char *prov, const char *model) {
@@ -780,14 +813,32 @@ static void app_accept_model_popup(App *ap, int session_only) {
     int is_live = !strncmp(ap->popup.descs[ap->popup.sel], "live", 4);
     const ProviderModel *pm = is_live ? NULL : provider_catalog_find(spec);
     const char *slash = strchr(spec, '/');
+    char prov[FDX_PROVIDER_ID_MAX];
+    const char *model;
     if (pm) {
-        app_set_model_ex(ap, pm->provider, pm->model, session_only);
+        snprintf(prov, sizeof prov, "%s", pm->provider);
+        model = pm->model;
     } else if (slash) {
-        char prov[FDX_PROVIDER_ID_MAX];
         snprintf(prov, sizeof prov, "%.*s", (int)(slash - spec), spec);
-        app_set_model_ex(ap, prov, slash + 1, session_only);
+        model = slash + 1;
     } else {
-        app_set_model_ex(ap, ap->cfg.provider, spec, session_only);
+        snprintf(prov, sizeof prov, "%s", ap->cfg.provider);
+        model = spec;
+    }
+    if (ap->hub_model_pick) {
+        /* Hub modal: only the model new sessions from this window use. */
+        if (!strcmp(spec, "default")) {
+            app_reset_model_default(ap);
+            snprintf(ap->hub_note, sizeof ap->hub_note, "new sessions: %s/%s (configured default)",
+                     ap->cfg.provider, ap->cfg.default_model);
+        } else {
+            app_set_model_default(ap, prov, model);
+            snprintf(ap->hub_note, sizeof ap->hub_note, "new sessions: %s/%s",
+                     ap->cfg.provider, ap->cfg.default_model);
+        }
+        ap->hub_note_err = 0;
+    } else {
+        app_set_model_ex(ap, prov, model, session_only);
     }
     app_popup_close(ap);
     ap->dirty = 1;
@@ -2230,6 +2281,22 @@ static void dispatch(App *ap, Key *k) {
         case ST_CONVERSATION: dispatch_conversation(ap, k); break;
         case ST_AGENTS_HUB: {
             size_t n = ap->nsess;
+            if (ap->popup.kind != POPUP_NONE) {   /* hub model modal */
+                switch (k->code) {
+                    case K_UP:
+                        if (ap->popup.sel > 0) ap->popup.sel--;
+                        break;
+                    case K_DOWN:
+                        if (ap->popup.sel < (int)ap->popup.n - 1) ap->popup.sel++;
+                        break;
+                    case K_ENTER:
+                    case K_TAB: app_popup_accept(ap); break;
+                    case K_ESC: app_popup_close(ap); break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
             if (ap->hub_reply_active) {       /* Space prompt owns the keys */
                 switch (k->code) {
                     case K_CHAR: ed_insert_cp(&ap->hub_reply_ed, k->cp); break;
@@ -2396,6 +2463,13 @@ static void dispatch(App *ap, Key *k) {
                         ap->dirty = 1;
                     } else if ((k->cp == 'x' || k->cp == 'X') && ap->hub_details) {
                         hub_agent_stop(ap);
+                    } else if (k->cp == 'm' || k->cp == 'M') {
+                        app_build_model_popup_ex(ap, 1);
+                        ap->hub_model_pick = 1;
+                        ap->hub_note[0] = 0;
+                        ap->dirty = 1;
+                    } else if (k->cp == '?') {
+                        app_show_help(ap);
                     } else if (k->cp == 'd' || k->cp == 'D') {
                         if (n > 0) {
                             TuiSession *t = ap->sess[ap->hub_sel];
