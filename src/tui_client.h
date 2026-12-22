@@ -23,6 +23,7 @@ typedef struct TuiSession {
     char op[256];
     pid_t pid;
     int responds;
+    AgentStatus seen_status;   /* last status noticed for toast transitions */
     int hung;                  /* process is there but misses its probes */
 
     /* IPC connection (only while attached) */

@@ -9,6 +9,7 @@
 #define FDX_UX_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 /* ---------- slash command registry ---------- */
 
@@ -94,6 +95,36 @@ typedef enum {
 } UxPlanOption;
 
 const char *ux_plan_label(UxPlanOption o);
+
+/* ---------- transient notices (toasts) ---------- */
+
+typedef enum {
+    UX_TOAST_TURN_DONE = 0,   /* a session finished its turn */
+    UX_TOAST_RETRY,           /* provider retry / transient error */
+    UX_TOAST_ERROR,           /* user-facing error */
+    UX_TOAST_BACKGROUND,      /* a background shell finished */
+    UX_TOAST_PERMISSION,      /* an approval is waiting (sticky) */
+    UX_TOAST_KIND_COUNT
+} UxToastKind;
+
+#define UX_TOAST_MAX 4
+
+typedef struct {
+    UxToastKind kind;
+    char text[192];
+    int64_t expires_at;       /* ms; 0 = sticky until dismissed */
+} UxToast;
+
+typedef struct { UxToast v[UX_TOAST_MAX]; int n; } UxToastStack;
+
+void ux_toasts_init(UxToastStack *s);
+int  ux_toast_ttl_ms(UxToastKind kind);   /* 0 = sticky */
+/* Push, or refresh the same kind+text instead of duplicating it. The newest
+ * notice is v[0]; the stack is bounded to UX_TOAST_MAX. 1 = changed. */
+int  ux_toast_push(UxToastStack *s, UxToastKind kind, const char *text, int64_t now_ms);
+int  ux_toast_expire(UxToastStack *s, int64_t now_ms);
+int  ux_toast_dismiss(UxToastStack *s, UxToastKind kind);
+int  ux_toast_dismiss_top(UxToastStack *s);
 
 /* ---------- permission modes (Shift+Tab cycle) ---------- */
 

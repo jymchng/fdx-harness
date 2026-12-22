@@ -285,6 +285,87 @@ const char *ux_plan_label(UxPlanOption o) {
 
 /* ---------- permission modes ---------- */
 
+/* ---------- transient notices ---------- */
+
+void ux_toasts_init(UxToastStack *s) {
+    if (s) { s->n = 0; }
+}
+
+int ux_toast_ttl_ms(UxToastKind kind) {
+    switch (kind) {
+        case UX_TOAST_TURN_DONE:  return 3000;
+        case UX_TOAST_RETRY:      return 2500;
+        case UX_TOAST_ERROR:      return 6000;
+        case UX_TOAST_BACKGROUND: return 4000;
+        case UX_TOAST_PERMISSION: return 0;   /* sticky: needs an answer */
+        default:                  return 3000;
+    }
+}
+
+static void toast_insert_front(UxToastStack *s, UxToast t) {
+    if (s->n == UX_TOAST_MAX) {
+        s->n--;
+    }
+    memmove(&s->v[1], &s->v[0], (size_t)s->n * sizeof s->v[0]);
+    s->v[0] = t;
+    s->n++;
+}
+
+int ux_toast_push(UxToastStack *s, UxToastKind kind, const char *text, int64_t now_ms) {
+    if (!s || !text || !*text) return 0;
+    UxToast t;
+    memset(&t, 0, sizeof t);
+    t.kind = kind;
+    snprintf(t.text, sizeof t.text, "%s", text);
+    int ttl = ux_toast_ttl_ms(kind);
+    t.expires_at = ttl > 0 ? now_ms + ttl : 0;
+    for (int i = 0; i < s->n; i++) {
+        if (s->v[i].kind == kind && !strcmp(s->v[i].text, text)) {
+            /* no duplicate on re-render: refresh in place, but bring it to
+             * the front so the stacking order reflects the latest event */
+            UxToast old = s->v[i];
+            old.expires_at = t.expires_at;
+            memmove(&s->v[1], &s->v[0], (size_t)i * sizeof s->v[0]);
+            s->v[0] = old;
+            return 0;
+        }
+    }
+    toast_insert_front(s, t);
+    return 1;
+}
+
+int ux_toast_expire(UxToastStack *s, int64_t now_ms) {
+    if (!s) return 0;
+    int changed = 0;
+    for (int i = 0; i < s->n; ) {
+        if (s->v[i].expires_at != 0 && now_ms >= s->v[i].expires_at) {
+            memmove(&s->v[i], &s->v[i + 1], (size_t)(s->n - i - 1) * sizeof s->v[0]);
+            s->n--;
+            changed = 1;
+        } else i++;
+    }
+    return changed;
+}
+
+int ux_toast_dismiss(UxToastStack *s, UxToastKind kind) {
+    if (!s) return 0;
+    for (int i = 0; i < s->n; i++) {
+        if (s->v[i].kind == kind) {
+            memmove(&s->v[i], &s->v[i + 1], (size_t)(s->n - i - 1) * sizeof s->v[0]);
+            s->n--;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int ux_toast_dismiss_top(UxToastStack *s) {
+    if (!s || s->n == 0) return 0;
+    memmove(&s->v[0], &s->v[1], (size_t)(s->n - 1) * sizeof s->v[0]);
+    s->n--;
+    return 1;
+}
+
 const char *ux_mode_label(UxMode m) {
     switch (m) {
         case UX_MODE_MANUAL:      return "manual";

@@ -34,6 +34,8 @@
 #include <sys/stat.h>
 
 /* ---- helpers ---- */
+static void toast(App *ap, UxToastKind kind, const char *text);
+
 static void sys_msg(App *ap, const char *text) {
     if (!ap->cur) return;
     conv_add_system(&ap->cur->conv, text);
@@ -43,7 +45,36 @@ static void sys_msg(App *ap, const char *text) {
 static void sys_msg_error(App *ap, const char *text) {
     if (!ap->cur) return;
     conv_add_error(&ap->cur->conv, text);
+    toast(ap, UX_TOAST_ERROR, text);
     ap->dirty = 1;
+}
+
+/* transient notice helper: bounded stack, newest first */
+static void toast(App *ap, UxToastKind kind, const char *text) {
+    if (ux_toast_push(&ap->toasts, kind, text, now_ms())) ap->dirty = 1;
+}
+
+/* Session lifecycle -> notices. Called after every status source; the
+ * seen_status field makes it idempotent across re-renders. */
+static void note_session_toast(App *ap, TuiSession *t) {
+    if (!t || t->status == t->seen_status) return;
+    AgentStatus before = t->seen_status;
+    t->seen_status = t->status;
+    if (t->status == AG_DONE) {
+        /* the open session already shows its own result; a toast is for the
+         * sessions the user is not looking at */
+        if (t != ap->cur) {
+            char b[220];
+            snprintf(b, sizeof b, "session-%s finished", t->id);
+            toast(ap, UX_TOAST_TURN_DONE, b);
+        }
+    } else if (t->status == AG_WAITING) {
+        char b[220];
+        snprintf(b, sizeof b, "session-%s needs input", t->id);
+        toast(ap, UX_TOAST_PERMISSION, b);
+    } else if (before == AG_WAITING) {
+        if (ux_toast_dismiss(&ap->toasts, UX_TOAST_PERMISSION)) ap->dirty = 1;
+    }
 }
 
 TuiSession *app_session_by_id(App *ap, const char *id) {
@@ -1129,6 +1160,7 @@ static void finish_shell(App *ap) {
     if (ap->shell_thread_live) {
         pthread_join(ap->shell_thread, NULL);
         ap->shell_thread_live = 0;
+        toast(ap, UX_TOAST_BACKGROUND, "shell command finished");
     }
     TuiSession *t = app_session_by_id(ap, ap->shell_id);
     if (!t) return;
@@ -2293,6 +2325,12 @@ static void dispatch_conversation(App *ap, Key *k) {
             /* in shell mode Esc leaves the mode and restores agent input */
             if (ed_shell_mode(e)) { ed_shell_leave(e); ap->esc_arm = 0; return; }
             /* Esc: interrupt work; Esc Esc: clear draft (saved to history) */
+            if (ap->toasts.n > 0 && t->status != AG_WORKING &&
+                t->status != AG_WAITING && !e->buf.len) {
+                if (ux_toast_dismiss_top(&ap->toasts)) ap->dirty = 1;
+                ap->esc_arm = 0;
+                return;
+            }
             if (t->status == AG_WORKING || t->status == AG_WAITING) {
                 tui_interrupt(t);
                 sys_msg(ap, "Interrupted — completed work is kept.");
@@ -3403,6 +3441,7 @@ static void sweep_apply(App *ap) {
             ap->dirty = 1;
         }
         if (tui_apply_probe(t, &v[i])) ap->dirty = 1;
+        note_session_toast(ap, t);
         /* details pane: agent.list of the selected session */
         if (v[i].has_agents && ap->hub_details && hub_selected(ap) == t) {
             j_free(ap->hub_agents);
@@ -3490,8 +3529,10 @@ int app_run(App *ap) {
         }
 
         /* pump IPC events for all attached sessions */
-        for (size_t i = 0; i < ap->nsess; i++)
+        for (size_t i = 0; i < ap->nsess; i++) {
             if (tui_pump(ap->sess[i], 0)) ap->dirty = 1;
+            note_session_toast(ap, ap->sess[i]);
+        }
 
         /* approval arrivals switch the screen */
         if (app_pending_approval_session(ap) &&
@@ -3506,6 +3547,7 @@ int app_run(App *ap) {
 
         /* periodic discovery refresh (PRD 13.3: footer shows real count) */
         int64_t now = now_ms();
+        if (ux_toast_expire(&ap->toasts, now)) ap->dirty = 1;
         if (now - ap->last_discover > 2500) {
             ap->last_discover = now;
             sweep_tick(ap);

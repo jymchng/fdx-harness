@@ -219,6 +219,30 @@ static void draw_status_row(App *ap, int y) {
     put_text(0, y, line, ux_color(UXC_ACCENT), 0, W);
 }
 
+/* Transient notices above the footer: newest at the bottom, older stacked
+ * upward, bounded by UX_TOAST_MAX. */
+static void draw_toasts(App *ap, int y0) {
+    int W = term_w();
+    for (int i = 0; i < ap->toasts.n; i++) {
+        int y = y0 - 1 - i;
+        if (y < 0) break;
+        UxToast *t = &ap->toasts.v[i];
+        int fg = (t->kind == UX_TOAST_ERROR || t->kind == UX_TOAST_PERMISSION)
+                 ? ux_color(UXC_ERROR)
+                 : t->kind == UX_TOAST_RETRY ? ux_color(UXC_WARNING)
+                 : t->kind == UX_TOAST_TURN_DONE ? ux_color(UXC_SUCCESS) : FG_GRAY;
+        const char *icon = t->kind == UX_TOAST_PERMISSION ? "!" :
+                           t->kind == UX_TOAST_ERROR ? "✗" :
+                           t->kind == UX_TOAST_RETRY ? "↻" : "✓";
+        char line[256];
+        snprintf(line, sizeof line, " %s %s ", icon, t->text);
+        char *cut = ellipsize(line, W - 2);
+        int w = str_disp_width(cut);
+        put_text(W - 1 - w, y, cut, fg, AT_REV, w);
+        free(cut);
+    }
+}
+
 /* ---- conversation viewport (PRD 5.3, 9) ---- */
 
 /* Header as transcript lines: Claude's header is content, not chrome, so it
@@ -2222,6 +2246,7 @@ void ui_render(App *ap) {
         draw_transcript(ap, header, conv_rows);
     }
 
+    draw_toasts(ap, H - footer);
     draw_footer(ap, H - footer);
     term_flip();
 }

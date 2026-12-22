@@ -117,6 +117,7 @@ typedef struct {
     char launch_base_url[256];
     char launch_dialect[FDX_DIALECT_MAX];
     char launch_key_env[FDX_KEY_ENV_MAX];
+    UxToastStack toasts;             /* transient notices, newest first */
     char hub_note[256];              /* last spawn result / error */
     int hub_note_err;
     int hub_spawn_active;            /* A prompt owns the keys */

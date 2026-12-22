@@ -112,6 +112,31 @@ static void test_permissions_and_modes(void) {
     CHECK(strstr(ux_mode_pill(UX_MODE_AUTO), "auto") != NULL);
     CHECK(strstr(ux_mode_pill(UX_MODE_DONT_ASK), "don't ask") != NULL);
 
+    /* toast stack: dedupe, sticky permission, expiry, bound, dismiss */
+    UxToastStack ts;
+    ux_toasts_init(&ts);
+    CHECK(ts.n == 0);
+    CHECK(ux_toast_push(&ts, UX_TOAST_TURN_DONE, "done", 1000) == 1);
+    CHECK(ts.n == 1 && ts.v[0].expires_at == 1000 + ux_toast_ttl_ms(UX_TOAST_TURN_DONE));
+    CHECK(ux_toast_push(&ts, UX_TOAST_TURN_DONE, "done", 1500) == 0);   /* refreshed, not duplicated */
+    CHECK(ts.n == 1 && ts.v[0].expires_at == 1500 + ux_toast_ttl_ms(UX_TOAST_TURN_DONE));
+    CHECK(ux_toast_push(&ts, UX_TOAST_PERMISSION, "needs input", 1600) == 1);
+    CHECK(ts.n == 2 && ts.v[0].kind == UX_TOAST_PERMISSION && ts.v[0].expires_at == 0);
+    CHECK(ux_toast_push(&ts, UX_TOAST_ERROR, "boom", 1700) == 1);
+    CHECK(ux_toast_expire(&ts, 2000) == 0);
+    CHECK(ux_toast_expire(&ts, 5000) == 1);      /* the turn-done notice expired */
+    CHECK(ts.n == 2);
+    CHECK(ux_toast_dismiss(&ts, UX_TOAST_PERMISSION) == 1);
+    CHECK(ux_toast_dismiss(&ts, UX_TOAST_PERMISSION) == 0);
+    for (int i = 0; i < 6; i++) {
+        char b[16]; snprintf(b, sizeof b, "t%d", i);
+        ux_toast_push(&ts, UX_TOAST_BACKGROUND, b, 5000);
+    }
+    CHECK(ts.n == UX_TOAST_MAX);                 /* bounded */
+    CHECK(strcmp(ts.v[0].text, "t5") == 0);      /* newest first */
+    CHECK(ux_toast_dismiss_top(&ts) == 1);
+    CHECK(ts.n == UX_TOAST_MAX - 1);
+
     /* Claude Code mode names parse (and unknown names are rejected) */
     CHECK(ux_mode_from_name("default") == UX_MODE_MANUAL);
     CHECK(ux_mode_from_name("acceptEdits") == UX_MODE_ACCEPT_EDITS);
