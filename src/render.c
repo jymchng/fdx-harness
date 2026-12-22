@@ -789,8 +789,9 @@ static void draw_footer(App *ap, int y0) {
         if (session_working(ap))
             snprintf(line, sizeof line, "  %s · esc to interrupt", pill ? pill : "");
         else if (ap->popup.kind != POPUP_NONE)
-            snprintf(line, sizeof line, "  %s · ↑↓ select · tab/enter accept · esc close",
-                     pill ? pill : "");
+            snprintf(line, sizeof line, "  %s · ↑↓ select%s · tab/enter accept · esc close",
+                     pill ? pill : "",
+                     ap->popup.kind == POPUP_MODEL ? " · ctrl+s session only" : "");
         else if (ap->search_active)
             snprintf(line, sizeof line, "  %s · type to search · tab accept · esc cancel",
                      pill ? pill : "");

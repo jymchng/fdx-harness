@@ -692,14 +692,12 @@ static void popup_reopen_command(App *ap, Editor *e) {
     if (ap->popup.n == 0) app_popup_close(ap);
 }
 
-/* Switch provider/model for this process, for sessions it starts and, when it
- * is idle, for the attached one. While the provider stays the same its base
- * URL, dialect and key variable are kept: it may be a gateway, and its key
- * must not be sent to the provider's public endpoint. Another provider brings
- * its own, from its "providers" definition or the catalog. */
-static void app_set_model(App *ap, const char *prov, const char *model) {
-    Config *c = &ap->cfg;
-    if (!prov[0] || !model[0]) return;
+/* Fill a Config copy with the provider/model choice. While the provider stays
+ * the same its base URL, dialect and key variable are kept: it may be a
+ * gateway, and its key must not be sent to the provider's public endpoint.
+ * Another provider brings its own, from its "providers" definition or the
+ * catalog. */
+static void resolve_model_config(Config *c, const char *prov, const char *model) {
     char p[sizeof c->provider], m[sizeof c->default_model];
     snprintf(p, sizeof p, "%s", prov);
     snprintf(m, sizeof m, "%s", model);
@@ -724,15 +722,61 @@ static void app_set_model(App *ap, const char *prov, const char *model) {
     }
     snprintf(c->provider, sizeof c->provider, "%s", p);
     snprintf(c->default_model, sizeof c->default_model, "%s", m);
-    setenv("FDX_PROVIDER", p, 1);
-    setenv("FDX_MODEL", m, 1);
-    if (c->provider_base_url[0]) setenv("FDX_BASE_URL", c->provider_base_url, 1);
-    if (c->dialect[0]) setenv("FDX_DIALECT", c->dialect, 1);
-    if (c->api_key_env[0]) setenv("FDX_API_KEY_ENV", c->api_key_env, 1);
-    int live = ap->cur ? tui_set_model(ap->cur, c) : -1;
-    sys_msg(ap, xstrdupf("Model set to %s/%s · %s", p, m,
-                         live == 0 ? "session updated"
-                                   : "applies to new sessions (session busy or detached)"));
+}
+
+/* Switch provider/model for this process, for sessions it starts and, when it
+ * is idle, for the attached one. `session_only` leaves the process default
+ * untouched and only updates the attached session (Claude's `s` in /model). */
+static void app_set_model_ex(App *ap, const char *prov, const char *model, int session_only) {
+    if (!prov[0] || !model[0]) return;
+    Config next = ap->cfg;
+    resolve_model_config(&next, prov, model);
+    int live = ap->cur ? tui_set_model(ap->cur, &next) : -1;
+    const char *result;
+    if (session_only) {
+        result = live == 0 ? "session only"
+                           : "session only: no idle attached session";
+    } else {
+        ap->cfg = next;
+        setenv("FDX_PROVIDER", next.provider, 1);
+        setenv("FDX_MODEL", next.default_model, 1);
+        if (next.provider_base_url[0]) setenv("FDX_BASE_URL", next.provider_base_url, 1);
+        if (next.dialect[0]) setenv("FDX_DIALECT", next.dialect, 1);
+        if (next.api_key_env[0]) setenv("FDX_API_KEY_ENV", next.api_key_env, 1);
+        result = live == 0 ? "session updated"
+                           : "applies to new sessions (session busy or detached)";
+    }
+    sys_msg(ap, xstrdupf("Model set to %s/%s · %s", next.provider, next.default_model, result));
+}
+
+static void app_set_model(App *ap, const char *prov, const char *model) {
+    app_set_model_ex(ap, prov, model, 0);
+}
+
+/* Apply the highlighted /model row. session_only leaves the process default
+ * alone and updates only the attached session (Claude's `s` shortcut). */
+static void app_accept_model_popup(App *ap, int session_only) {
+    if (ap->popup.kind != POPUP_MODEL || ap->popup.n == 0) return;
+    char spec[FDX_PROVIDER_ID_MAX + 72];
+    snprintf(spec, sizeof spec, "%s", ap->popup.items[ap->popup.sel]);
+    char *mark = strstr(spec, " ✔");
+    if (mark) *mark = 0;
+    /* Live entries keep the configured base URL; catalog entries carry
+     * their own default endpoint. */
+    int is_live = !strncmp(ap->popup.descs[ap->popup.sel], "live", 4);
+    const ProviderModel *pm = is_live ? NULL : provider_catalog_find(spec);
+    const char *slash = strchr(spec, '/');
+    if (pm) {
+        app_set_model_ex(ap, pm->provider, pm->model, session_only);
+    } else if (slash) {
+        char prov[FDX_PROVIDER_ID_MAX];
+        snprintf(prov, sizeof prov, "%.*s", (int)(slash - spec), spec);
+        app_set_model_ex(ap, prov, slash + 1, session_only);
+    } else {
+        app_set_model_ex(ap, ap->cfg.provider, spec, session_only);
+    }
+    app_popup_close(ap);
+    ap->dirty = 1;
 }
 
 static size_t items_common_prefix(char **items, size_t n) {
@@ -749,26 +793,7 @@ static size_t items_common_prefix(char **items, size_t n) {
 void app_popup_accept(App *ap) {
     if (ap->popup.kind == POPUP_NONE || ap->popup.n == 0) return;
     if (ap->popup.kind == POPUP_MODEL) {
-        char spec[FDX_PROVIDER_ID_MAX + 72];
-        snprintf(spec, sizeof spec, "%s", ap->popup.items[ap->popup.sel]);
-        char *mark = strstr(spec, " ✔");
-        if (mark) *mark = 0;
-        /* Live entries keep the configured base URL; catalog entries carry
-         * their own default endpoint. */
-        int is_live = !strncmp(ap->popup.descs[ap->popup.sel], "live", 4);
-        const ProviderModel *pm = is_live ? NULL : provider_catalog_find(spec);
-        const char *slash = strchr(spec, '/');
-        if (pm) {
-            app_set_model(ap, pm->provider, pm->model);
-        } else if (slash) {
-            char prov[FDX_PROVIDER_ID_MAX];
-            snprintf(prov, sizeof prov, "%.*s", (int)(slash - spec), spec);
-            app_set_model(ap, prov, slash + 1);
-        } else {
-            app_set_model(ap, ap->cfg.provider, spec);
-        }
-        app_popup_close(ap);
-        ap->dirty = 1;
+        app_accept_model_popup(ap, 0);
         return;
     }
     if (ap->popup.kind == POPUP_THEME) {
@@ -1796,6 +1821,9 @@ static void dispatch_conversation(App *ap, Key *k) {
                 /* fall through */
             case K_TAB: app_popup_accept(ap); return;
             case K_ESC: app_popup_close(ap); return;
+            case CTRL_KEY('s'):
+                if (ap->popup.kind == POPUP_MODEL) app_accept_model_popup(ap, 1);
+                return;
             case K_CHAR: {
                 char tmp[8]; int tl = 0;
                 uint32_t cp = k->cp;
