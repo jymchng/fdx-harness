@@ -46,6 +46,7 @@ static JVal *msg_to_json(Msg *m) {
         j_obj_set(o, "summary", j_str(m->act.summary ? m->act.summary : ""));
         j_obj_set(o, "detail", j_str(m->act.detail ? m->act.detail : ""));
         j_obj_set(o, "detail_kind", j_str(m->act.detail_kind == ACT_DETAIL_DIFF ? "diff" : "text"));
+        j_obj_set(o, "expanded", j_str(m->act.expanded ? m->act.expanded : ""));
         const char *st = m->act.status == ACT_RUNNING ? "running"
                        : m->act.status == ACT_DONE ? "done"
                        : m->act.status == ACT_FAIL ? "failed" : "pending";
@@ -352,6 +353,7 @@ static void pump_activity(FdxSession *s) {
     char summary[512] = "";
     char opcopy[256] = "";
     char detailcopy[4096] = "";
+    char expandedcopy[16384] = "";
     ActDetailKind dkind = ACT_DETAIL_TEXT;
     ActStatus st = ACT_PENDING;
     for (size_t i = a->conv.n; i > 0; i--) {
@@ -359,6 +361,7 @@ static void pump_activity(FdxSession *s) {
         if (m->type == MSG_ACTIVITY) {
             if (m->act.summary) snprintf(summary, sizeof summary, "%s", m->act.summary);
             if (m->act.detail) snprintf(detailcopy, sizeof detailcopy, "%s", m->act.detail);
+            if (m->act.expanded) snprintf(expandedcopy, sizeof expandedcopy, "%s", m->act.expanded);
             dkind = m->act.detail_kind;
             st = m->act.status;
             break;
@@ -374,6 +377,8 @@ static void pump_activity(FdxSession *s) {
      * stays the same, and skipping it would leave the mirror stale. */
     unsigned long hash = (unsigned long)st + 1;
     for (const char *q = detailcopy; *q; q++)
+        hash = (hash ^ (unsigned char)*q) * 1099511628211UL;
+    for (const char *q = expandedcopy; *q; q++)
         hash = (hash ^ (unsigned char)*q) * 1099511628211UL;
     if (strcmp(summary, s->last_activity) == 0 && hash == s->last_detail_hash) return;
     int had = s->last_activity[0] != 0;
@@ -391,6 +396,7 @@ static void pump_activity(FdxSession *s) {
     j_obj_set(pl, "description", j_str(summary));
     j_obj_set(pl, "detail", j_str(detailcopy));
     j_obj_set(pl, "detail_kind", j_str(dkind == ACT_DETAIL_DIFF ? "diff" : "text"));
+    j_obj_set(pl, "expanded", j_str(expandedcopy));
     j_obj_set(pl, "status", j_str(
         st == ACT_RUNNING ? "running" : st == ACT_DONE ? "done"
       : st == ACT_FAIL ? "failed" : "pending"));

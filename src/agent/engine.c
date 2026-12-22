@@ -45,6 +45,7 @@ typedef struct {
     char *fail_note;
     char *detail;      /* bounded content/diff preview for the activity */
     ActDetailKind detail_kind;
+    char *expanded;    /* bounded full args/results for the transcript view */
 } Bucket;
 
 typedef struct {
@@ -176,12 +177,61 @@ char *terminal_activity_detail(const char *name, const char *arg,
     return d.s;
 }
 
+/* Caps for the transcript-only expansion: enough to inspect a file or a
+ * command result, still safe to persist and send over IPC. */
+#define TRANSCRIPT_ARG_MAX 2000
+#define TRANSCRIPT_RESULT_MAX 12000
+#define TRANSCRIPT_TOTAL_MAX 16000
+
+static void sb_add_capped(Sb *b, const char *text, size_t max) {
+    if (!text) return;
+    size_t len = strlen(text);
+    if (len > max) {
+        sb_addn(b, text, max);
+        sb_addf(b, "\n\xe2\x80\xa6 (%zu bytes truncated)", len - max);
+    } else {
+        sb_add(b, text);
+    }
+}
+
+/* Full arguments and result of one tool call, for the Ctrl+O transcript. */
+char *tool_transcript_detail(const char *name, const char *p, const char *q,
+                             const char *r, const char *out, int ok) {
+    Sb s; sb_init(&s);
+    sb_addf(&s, "args: %s", name && *name ? name : "tool");
+    if (p && *p) { sb_add(&s, " "); sb_add_capped(&s, p, TRANSCRIPT_ARG_MAX); }
+    if (q && *q) { sb_add(&s, "\ninput:\n"); sb_add_capped(&s, q, TRANSCRIPT_ARG_MAX); }
+    if (r && *r) { sb_add(&s, "\nreplacement:\n"); sb_add_capped(&s, r, TRANSCRIPT_ARG_MAX); }
+    if (out && *out) {
+        sb_add(&s, "\nresult:\n");
+        sb_add_capped(&s, out, TRANSCRIPT_RESULT_MAX);
+    } else {
+        sb_addf(&s, "\nresult: %s", ok ? "(ok)" : "(failed)");
+    }
+    return s.s;
+}
+
+static void bucket_add_expanded(Bucket *b, char *text) {
+    if (!text || !*text) { free(text); return; }
+    if (!b->expanded) { b->expanded = text; return; }
+    size_t old = strlen(b->expanded), add = strlen(text);
+    if (old + add + 2 > TRANSCRIPT_TOTAL_MAX) {
+        free(text);
+        return;
+    }
+    b->expanded = xrealloc(b->expanded, old + add + 2);
+    b->expanded[old] = '\n';
+    memcpy(b->expanded + old + 1, text, add + 1);
+    free(text);
+}
+
 /* ---- bucket (activity consolidation, PRD section 6.4) ---- */
 static void bucket_reset(EngCtx *c) {
     for (size_t i = 0; i < c->bucket.n; i++) free(c->bucket.targets[i]);
     free(c->bucket.targets);
     free(c->bucket.fail_note);
     free(c->bucket.detail);
+    free(c->bucket.expanded);
     memset(&c->bucket, 0, sizeof c->bucket);
 }
 
@@ -216,10 +266,12 @@ static void bucket_flush(EngCtx *c, ActStatus force_status) {
         if (b->n > 0) conv_set_activity(b->live, summary, b->detail, st);
         else conv_set_activity(b->live, NULL, b->detail, st); /* keep shown summary */
         if (b->detail) conv_set_activity_kind(b->live, b->detail_kind);
+        if (b->expanded) conv_set_activity_expanded(b->live, b->expanded);
         m = b->live;
     } else if (b->n > 0) {
         m = conv_add_activity(&c->a->conv, summary, b->detail, st);
         if (b->detail) conv_set_activity_kind(m, b->detail_kind);
+        if (b->expanded) conv_set_activity_expanded(m, b->expanded);
     }
     eng_unlock(c->a);
     if (m) {
@@ -1047,6 +1099,8 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
      * commands: show what was started, what it printed and whether it was
      * stopped instead of leaving the request status as the row's detail. */
     char *term_detail = terminal_activity_detail(name, p, q, tr.out, tr.ok);
+    bucket_add_expanded(&c->bucket,
+                        tool_transcript_detail(name, p, q, r, tr.out, tr.ok));
 
     if (tr.ok) {
         if (single) {
@@ -1062,7 +1116,10 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             } else if (tr.code > 0) sb_addf(&s, "Ran `%s` · exit %d", p, tr.code);
             else sb_addf(&s, "Ran `%s`", p);
             eng_lock(a);
-            if (c->bucket.live) conv_set_activity(c->bucket.live, s.s, term_detail, ACT_DONE);
+            if (c->bucket.live) {
+                conv_set_activity(c->bucket.live, s.s, term_detail, ACT_DONE);
+                conv_set_activity_expanded(c->bucket.live, c->bucket.expanded);
+            }
             eng_unlock(a);
             storage_note_activity(a, c->bucket.live);
             free(s.s);
@@ -1088,6 +1145,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                 conv_set_activity(c->bucket.live, summary, c->bucket.detail, ACT_RUNNING);
                 if (c->bucket.detail)
                     conv_set_activity_kind(c->bucket.live, c->bucket.detail_kind);
+                conv_set_activity_expanded(c->bucket.live, c->bucket.expanded);
             }
             eng_unlock(a);
             free(summary);
