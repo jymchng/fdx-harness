@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 34 suites
+make test          # all 35 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (34 entries).
+The suite list is the `TESTS` variable in the `Makefile` (35 entries).
 
 `make docs-check` verifies that the suite and visual-screen counts quoted in
 the docs match the `Makefile` and `tests/visual_capture.py`.
