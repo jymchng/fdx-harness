@@ -454,19 +454,21 @@ void app_popup_filter(App *ap) {
             for (size_t i = 0; i < p->n; i++)
                 p->items[i] = (char *)filelist_path(p->files, hit[i]);
         }
-    } else if (p->kind == POPUP_COMMANDS && token[0]) {
-        /* Name matches first (the command being typed), then commands that
-         * only matched through their description. Without this, /compact
-         * ("Compact the model history ...") outranks /model for "/model". */
+    } else if (p->kind == POPUP_COMMANDS) {
+        /* Command-name matches rank before description-only matches: typing
+         * /model must offer /model before /compact, whose description also
+         * contains the word "model". An empty token matches every name. */
         for (int pass = 0; pass < 2; pass++) {
             for (size_t i = 0; i < p->nall; i++) {
-                int name_hit = strcasestr(p->all_items[i], token) != NULL;
+                int name_hit = !token[0] || strcasestr(p->all_items[i], token);
                 int desc_hit = p->all_descs[i] && strcasestr(p->all_descs[i], token);
                 if (pass == 0 ? !name_hit : (name_hit || !desc_hit)) continue;
                 p->items[p->n] = p->all_items[i];
                 p->descs[p->n++] = p->all_descs[i];
             }
         }
+        p->total = p->n;
+        if (p->sel >= (int)p->n) p->sel = p->n > 0 ? (int)p->n - 1 : 0;
     } else {
         for (size_t i = 0; i < p->nall; i++) {
             if (token[0] && !strcasestr(p->all_items[i], token))
