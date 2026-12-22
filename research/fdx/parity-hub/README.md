@@ -92,6 +92,18 @@ Visual golden `35-hub-compact` covers it.
 
 Not implemented here: per-session model/token metadata in the hub (the session
 status IPC carries no model or usage, and context stats are only meaningful
-for an attached provider), an inline hub reply composer (Space already opens
-the session), and hub restart (a process-lifecycle action already available as
-`fdx session restart`).
+for an attached provider), and hub restart (a process-lifecycle action already
+available as `fdx session restart`).
+
+### Follow-up: inline reply composer
+
+Claude's `Space` opens a composer in the hub (`enter to open · space to
+close · ctrl+x to remove`) instead of attaching. fdx now opens the same kind
+of composer targeted at the selected session: `Enter` sends through
+`agent.send_message`, `Esc` cancels, and stopped/failed/unreachable sessions
+explain why it did not open. The send path claims the controller lease when
+no controller client is attached, like spawn/stop. Visual golden
+`36-hub-reply` covers the typed composer.
+
+Captures: `fdx-hub-reply-composer-100x32.ansi`, `fdx-hub-reply-sent-100x32.ansi`,
+`fdx-hub-reply-stopped-100x32.ansi`.
