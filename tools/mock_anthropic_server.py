@@ -34,7 +34,7 @@ Usage:
 Environment defaults: MOCK_PORT (8977), MOCK_HOST (127.0.0.1),
 MOCK_LOG (/data/tmp/mock-anthropic.log), MOCK_DELAY (0.05),
 MOCK_MAX_BODY (1048576), MOCK_STRICT (0), MOCK_LOG_MAX (4000, characters
-logged per request).
+logged per request), MOCK_REJECT (request fields to refuse, comma separated).
 """
 import argparse
 import json
@@ -51,6 +51,8 @@ HOST = os.environ.get("MOCK_HOST", "127.0.0.1")
 LOG = os.environ.get("MOCK_LOG", "/data/tmp/mock-anthropic.log")
 DELAY = float(os.environ.get("MOCK_DELAY", "0.05"))
 MAX_BODY = int(os.environ.get("MOCK_MAX_BODY", str(1024 * 1024)))
+# Request fields to refuse with HTTP 400: "field" or "field>use_this_instead"
+REJECT = os.environ.get("MOCK_REJECT", "")
 STRICT = os.environ.get("MOCK_STRICT", "0") == "1"
 LOG_MAX = int(os.environ.get("MOCK_LOG_MAX", "4000"))
 
@@ -737,6 +739,16 @@ class H(BaseHTTPRequestHandler):
             problem = strict_error(body, openai)
         if problem:
             return self._error(400, problem)
+
+        for rule in filter(None, REJECT.split(",")):
+            field, _, instead = rule.partition(">")
+            if field in body:
+                message = "Unsupported parameter: '%s'." % field
+                if instead:
+                    message += " Use '%s' instead." % instead
+                # pretty-printed over several lines, like OpenAI's own errors
+                return self._raw(json.dumps(
+                    {"error": {"message": message}}, indent=2).encode(), 400)
 
         fault = injected_fault(messages)
         if fault:

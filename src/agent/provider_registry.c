@@ -53,3 +53,19 @@ const ProviderModel *provider_catalog_find(const char *spec) {
     }
     return NULL;
 }
+
+const ProviderModel *provider_catalog_resolve(const char *provider,
+                                              const char *model) {
+    size_t n = 0;
+    const ProviderModel *c = provider_catalog(&n), *first = NULL;
+    for (size_t i = 0; provider && i < n; i++) {
+        if (strcmp(c[i].provider, provider) != 0) continue;
+        if (model && !strcmp(c[i].model, model)) return &c[i];
+        if (!first) first = &c[i];
+    }
+    if (first) return first;
+    /* "default" is the unset model, not a request for a catalog entry */
+    if (!model || !strcmp(model, "default")) return NULL;
+    const ProviderModel *pm = provider_catalog_find(model);
+    return pm && pm->dialect != PROV_DIALECT_MOCK ? pm : NULL;
+}

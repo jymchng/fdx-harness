@@ -134,6 +134,14 @@ static void test_validation_and_masking(void) {
     CHECK(!auth_provider_valid("nope"));
     CHECK(!auth_provider_valid(""));
     CHECK(!auth_provider_valid("mock"));   /* needs no credential */
+    /* a gateway named in the configuration, but not odd names or the mock */
+    auth_allow_provider("mock");
+    CHECK(!auth_provider_valid("mock"));
+    auth_allow_provider("bad name/..");
+    CHECK(!auth_provider_valid("bad name/.."));
+    auth_allow_provider("my-gw");
+    CHECK(auth_provider_valid("my-gw"));
+    CHECK(!auth_provider_valid("nope"));
 
     char m[64];
     auth_mask("sk-ant-1234567890abcd", m, sizeof m);

@@ -157,6 +157,16 @@ int headless_main(const char *project, const char *prompt_arg, const char *forma
     /* ---- runtime + session ---- */
     Config cfg;
     config_load(&cfg, NULL);
+    {
+        /* what the session will resolve; scripts must not mistake the
+         * simulator's text for a model's answer */
+        static Config eff;
+        config_load(&eff, NULL);
+        config_load_settings(&eff, proj);
+        if (!eff.provider[0] || !strcmp(eff.provider, "mock"))
+            fprintf(stderr, "fdx: warning: no model provider is configured; "
+                            "this answer comes from the built-in simulator\n");
+    }
     SessionManager mgr;
     if (smgr_init(&mgr, &cfg) != 0) {
         fprintf(stderr, "fdx: runtime directory unavailable "

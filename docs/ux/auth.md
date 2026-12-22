@@ -49,7 +49,10 @@ fdx auth remove <provider>           delete a stored credential
 
 `<provider>` is validated against the model catalog
 (`src/agent/provider_registry.c`), so `anthropic`, `openai`, `xai`,
-`opencode` and `google` work and `mock` is rejected (it needs no key).
+`opencode` and `google` work and `mock` is rejected (it needs no key). The
+provider named in your own configuration is accepted too, so a gateway can
+have a stored key: set `"provider": "my-gw"` and its `baseUrl` in
+`settings.json`, then run `fdx auth set my-gw`.
 
 `set` reads the key from the hidden prompt (TTY) or stdin (piped). `--key` is
 opt-in and prints a warning because argv is visible in the process list.
@@ -79,7 +82,10 @@ derived from `expires_at`/`expires_in`.
 1. the provider's environment variable (`ANTHROPIC_API_KEY`,
    `OPENAI_API_KEY`, or the catalog's `key_env`) when set and non-empty;
 2. `credentials.json` (`api_key`, else `access_token`);
-3. no key - the mock dialect keeps working without one.
+3. for a gateway: the entry stored under its configured name;
+4. no key: the request is sent without one (local endpoints often need none).
+   If the endpoint answers 401 or 403, the error says how to add a key. A key
+   stored later is used by the next message; no restart is needed.
 
 ## Masking
 

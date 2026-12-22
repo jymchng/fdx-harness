@@ -1,4 +1,3 @@
- ▟██████▙  fdx 4.0
  █  ✻   █  session-XXXXXXXX ●
  ▜██████▛  /tmp/fdx_vis_TMP
 
@@ -15,7 +14,8 @@
 ● Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
 > hi
 ● Hi — I'm an fdx agent working in this project.
-● On the simulated
+● On the simulated backend you can ask me to:
+● - list the files — inspect the project structure -
 ✻ Thinking… (Ns)
 ────────────────────────────────────────────────────────────────────────────────
 >

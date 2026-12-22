@@ -80,9 +80,9 @@ int main(void) {
 
     char env[8192];
     snprintf(env, sizeof env,
-             "FDX_RUNTIME_DIR=%s FDX_SESSION_BIN=%s FDX_CONFIG=/dev/null "
+             "HOME=%s FDX_RUNTIME_DIR=%s FDX_SESSION_BIN=%s FDX_CONFIG=/dev/null "
              "FDX_PROVIDER=mock FDX_LOG_LEVEL=error",
-             rt, sess);
+             proj, rt, sess);          /* not the developer's own settings */
 
     char out[OUTMAX];
     int rc;
@@ -93,6 +93,14 @@ int main(void) {
     CHECK(rc == 0);
     CHECK(strstr(out, "Hi") != NULL);
     CHECK(out[0] != '{');                       /* text, not json */
+    char *warn = read_file(errfile);            /* the simulator says so */
+    CHECK(strstr(warn, "simulator") != NULL);
+    free(warn);
+    /* a configured provider that cannot work fails; no simulated answer */
+    snprintf(cmd, sizeof cmd, "cd %s && %s FDX_PROVIDER=gw %s -p hello", proj, env, fdx);
+    run_cmd(cmd, out, sizeof out, &rc);
+    CHECK(rc != 0);
+    CHECK(strstr(out, "No base URL is configured") != NULL);
     CHECK(strchr(out, '\n') != NULL);
 
     /* ---- 2. json: one result object with the documented fields ---- */

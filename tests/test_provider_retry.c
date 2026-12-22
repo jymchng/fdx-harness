@@ -8,6 +8,7 @@
 #endif
 #include "../src/agent/provider.h"
 #include "../src/agent/provider_http.h"
+#include "../src/agent/provider_registry.h"
 #include "../src/config.h"
 #include "../src/log.h"
 
@@ -289,6 +290,113 @@ static void run_case(const Case *c, const char *argv0) {
                 retry_logs, took, cap.text);
 }
 
+/* ---- configuration of real endpoints ---- */
+
+/* One or two turns against `base` with a gateway fdx has no catalog entry
+ * for. Returns the last turn's code; the shown text is left in `cap`. */
+static int gateway_turns(const char *base, const char *prompt, int turns,
+                         Capture *cap) {
+    Config cfg;
+    memset(&cfg, 0, sizeof cfg);
+    snprintf(cfg.provider, sizeof cfg.provider, "gw");
+    snprintf(cfg.default_model, sizeof cfg.default_model, "some-model");
+    snprintf(cfg.provider_base_url, sizeof cfg.provider_base_url, "%s", base);
+    Provider *p = provider_http_new(&cfg);
+    memset(cap, 0, sizeof *cap);
+    AgentOps ops;
+    memset(&ops, 0, sizeof ops);
+    ops.ud = cap;
+    ops.text = cap_text;
+    ops.brk = noop_brk;
+    ops.op = noop_op;
+    ops.tool = noop_tool;
+    ops.root = ".";
+    ops.prov_ctx = p->ctx;
+    int rc = 0;
+    for (int i = 0; i < turns && rc == 0; i++) rc = p->run(&ops, prompt);
+    p->free(p);
+    return rc;
+}
+
+/* Endpoints disagree on the output-limit field: fdx learns from the 400 and
+ * remembers it, so only the first turn pays for the extra request. */
+static void test_limit_field(const char *argv0) {
+    static const struct { const char *reject; int requests, max, completion; } C[] = {
+        { "",                                                    2, 2, 0 },
+        { "max_tokens",                                          3, 1, 0 },
+        { "max_tokens>max_completion_tokens",                    3, 1, 2 },
+        { "max_tokens>max_completion_tokens,max_completion_tokens", 4, 1, 1 },
+    };
+    for (size_t i = 0; i < sizeof C / sizeof C[0]; i++) {
+        fprintf(stderr, "-- limit field, endpoint rejects [%s]\n", C[i].reject);
+        setenv("MOCK_REJECT", C[i].reject, 1);
+        MockServer srv;
+        if (server_start(&srv, argv0) != 0) { fails++; continue; }
+        setenv("TMPDIR", srv.tmpdir, 1);
+        setenv("OPENAI_API_KEY", "test-key", 1);
+        char base[64];
+        snprintf(base, sizeof base, "http://127.0.0.1:%d", srv.port);
+        Capture cap;
+        CHECK(gateway_turns(base, "hello", 2, &cap) == 0);
+        CHECK(!strstr(cap.text, "Unsupported"));
+        server_stop(&srv);
+        CHECK(log_count(srv.request_log, "POST /chat/completions") == C[i].requests);
+        CHECK(log_count(srv.request_log, "\"max_tokens\"") == C[i].max);
+        CHECK(log_count(srv.request_log, "\"max_completion_tokens\"") == C[i].completion);
+    }
+    /* any other refused field is a plain error, sent once, and the message of
+     * a pretty-printed body is shown */
+    setenv("MOCK_REJECT", "stream", 1);
+    MockServer srv;
+    if (server_start(&srv, argv0) != 0) { fails++; return; }
+    setenv("TMPDIR", srv.tmpdir, 1);
+    char base[64];
+    snprintf(base, sizeof base, "http://127.0.0.1:%d", srv.port);
+    Capture cap;
+    CHECK(gateway_turns(base, "hello", 1, &cap) != 0);
+    CHECK(strstr(cap.text, "Unsupported parameter: 'stream'") != NULL);
+    server_stop(&srv);
+    CHECK(log_count(srv.request_log, "POST /chat/completions") == 1);
+    unsetenv("MOCK_REJECT");
+}
+
+static void test_config_errors(const char *argv0) {
+    fprintf(stderr, "-- key and base URL hints\n");
+    MockServer srv;
+    if (server_start(&srv, argv0) != 0) { fails++; return; }
+    setenv("TMPDIR", srv.tmpdir, 1);
+    setenv("HOME", srv.tmpdir, 1);      /* no credential store */
+    char base[64];
+    snprintf(base, sizeof base, "http://127.0.0.1:%d", srv.port);
+    Capture cap;
+    unsetenv("OPENAI_API_KEY");
+    CHECK(gateway_turns(base, "MOCK_FAULT=401x99:ra=0 hello", 1, &cap) != 0);
+    CHECK(strstr(cap.text, "No API key is set for provider 'gw'") != NULL);
+    CHECK(strstr(cap.text, "fdx auth set gw") != NULL);
+    setenv("OPENAI_API_KEY", "test-key", 1);
+    CHECK(gateway_turns(base, "MOCK_FAULT=401x99:ra=0 hello", 1, &cap) != 0);
+    CHECK(strstr(cap.text, "refused the API key") != NULL);
+    CHECK(strstr(cap.text, "test-key") == NULL);
+    CHECK(gateway_turns("", "hello", 1, &cap) != 0);
+    CHECK(strstr(cap.text, "No base URL is configured for provider 'gw'") != NULL);
+    server_stop(&srv);
+}
+
+static void test_catalog_resolve(void) {
+    const ProviderModel *m = provider_catalog_resolve("anthropic", "a-new-model");
+    CHECK(m && !strcmp(m->base_url, "https://api.anthropic.com"));
+    m = provider_catalog_resolve("anthropic", "default");
+    CHECK(m && !strcmp(m->provider, "anthropic"));   /* not OpenCode's entry */
+    m = provider_catalog_resolve("xai", "a-new-model");
+    CHECK(m && !strcmp(m->key_env, "XAI_API_KEY"));  /* not OpenAI's key */
+    m = provider_catalog_resolve("anthropic", "gpt-5");
+    CHECK(m && m->dialect == PROV_DIALECT_ANTHROPIC); /* the provider decides */
+    m = provider_catalog_resolve("gw", "claude-sonnet-5");
+    CHECK(m && m->dialect == PROV_DIALECT_ANTHROPIC);
+    CHECK(!provider_catalog_resolve("gw", "a-new-model"));
+    CHECK(!provider_catalog_resolve("gw", "default"));
+}
+
 int main(int argc, char **argv) {
     /* requests now start with tools + system: log them in full */
     setenv("MOCK_LOG_MAX", "1000000", 1);
@@ -311,6 +419,9 @@ int main(int argc, char **argv) {
 
     for (size_t i = 0; i < sizeof CASES / sizeof CASES[0]; i++)
         run_case(&CASES[i], argv0);
+    test_limit_field(argv0);
+    test_config_errors(argv0);
+    test_catalog_resolve();
 
     if (fails) {
         fprintf(stderr, "%d check(s) failed\n", fails);

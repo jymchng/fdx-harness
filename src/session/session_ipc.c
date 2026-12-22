@@ -440,9 +440,8 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                 snprintf(s->cfg.provider_base_url, sizeof s->cfg.provider_base_url, "%s", base);
             if (s->agent) {
                 Provider *old = s->agent->prov;
-                Provider *np = (strcmp(prov, "mock") != 0 && s->cfg.provider_base_url[0])
-                               ? provider_http_new(&s->cfg)
-                               : provider_mock_new(&s->cfg);
+                Provider *np = provider_new(&s->cfg);
+                provider_adopt_history(np, old);
                 s->agent->prov = np;
                 if (old && old->free) old->free(old);
             }

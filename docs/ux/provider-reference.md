@@ -13,6 +13,16 @@ model ids; any id the endpoint serves is accepted.
 | Google | `gemini-2.5-pro` | OpenAI-compatible endpoint | `https://generativelanguage.googleapis.com/v1beta/openai` | `GOOGLE_API_KEY` | automatic server-side prefix cache |
 | Built-in | `default` | mock (no HTTP) | - | none | simulated |
 
+A provider outside the catalog (a gateway or local server) works with a
+`baseUrl`. It speaks the OpenAI-compatible dialect, unless the model is one the
+catalog lists for another dialect; use `"provider": "anthropic"` for an
+Anthropic-format gateway. For a catalog provider, `baseUrl` is optional and any
+model id may be used; without a model, its first entry is.
+
+The simulator runs only when the provider is `mock`, which is the default when
+nothing is configured; `fdx -p` then says so on stderr. Any other incomplete
+configuration is an error in the conversation.
+
 ## Configuration
 
 Claude-style JSON settings are read in this order (low to high precedence):
@@ -106,6 +116,10 @@ The final failure reports the provider's error message when the stream had
 one, otherwise `provider error: HTTP <status>` or `provider error: curl exit
 <code>`.
 
+OpenAI-compatible endpoints disagree on the output-limit field. fdx sends
+`max_tokens`; if a 400 names it, fdx switches to `max_completion_tokens` when
+the message suggests that, or drops the field, and remembers the choice.
+
 The local Messages mock injects faults for tests: put
 `MOCK_FAULT=<status>x<count>[:ra=<seconds>]` in the last user message and the
 next `<count>` requests fail with that status (optionally with `Retry-After`)
@@ -120,6 +134,8 @@ exhaustion, fail-fast and cancellation against it.
   mock (`POST /v1/messages`).
 - OpenAI-compatible dialect: executed end-to-end against a local
   OpenAI-format mock (`POST /chat/completions`).
+- A real gateway serving `gpt-6-luna` in both dialects: verified with print
+  mode (file read, edit and command) and an interactive turn, 2026-12-22.
 - Real xAI / Anthropic / OpenCode endpoints: **NOT VERIFIED** - this
   sandbox has no API keys for them. Set the key above (or configure
   `baseUrl`) and run one request per provider to verify.

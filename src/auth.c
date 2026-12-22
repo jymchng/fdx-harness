@@ -268,8 +268,19 @@ int auth_list(char ***providers, size_t *n) {
 
 /* ---- provider catalog ---- */
 
+static char custom_provider[64];
+
+void auth_allow_provider(const char *provider) {
+    if (!provider || !*provider || !strcmp(provider, "mock") ||
+        strlen(provider) >= sizeof custom_provider) return;
+    for (const char *p = provider; *p; p++)
+        if (!isalnum((unsigned char)*p) && !strchr("._-", *p)) return;
+    snprintf(custom_provider, sizeof custom_provider, "%s", provider);
+}
+
 int auth_provider_valid(const char *provider) {
     if (!provider || !*provider) return 0;
+    if (custom_provider[0] && !strcmp(custom_provider, provider)) return 1;
     size_t n = 0;
     const ProviderModel *c = provider_catalog(&n);
     for (size_t i = 0; i < n; i++)
@@ -288,6 +299,8 @@ static void print_providers(FILE *f) {
             if (!strcmp(c[j].provider, c[i].provider)) { dup = 1; break; }
         if (!dup) fprintf(f, " %s", c[i].provider);
     }
+    fprintf(f, "\n(a gateway needs \"provider\" set to its name in "
+               "~/.config/fdx/settings.json first)");
     fprintf(f, "\n");
 }
 

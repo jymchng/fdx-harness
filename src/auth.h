@@ -54,6 +54,11 @@ int auth_credential_expired(const AuthCredential *c);
 /* 1 when the provider exists in the catalog and needs a credential. */
 int auth_provider_valid(const char *provider);
 
+/* Also accept the provider named in the user's configuration, so a gateway
+ * outside the catalog can have a stored key. Ignores "mock" and names with
+ * characters other than letters, digits, '.', '_' and '-'. */
+void auth_allow_provider(const char *provider);
+
 /* Runtime key resolution: env var (when non-empty) > stored api_key >
  * stored access_token > NULL. Returns a malloc'd string or NULL. */
 char *auth_resolve_key(const char *provider, const char *key_env);

@@ -6,6 +6,17 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Real endpoints (FDX-FIX-REAL-LLM): fdx no longer answers from the simulator
+  when a provider is configured but incomplete; it uses the catalog's base URL
+  or reports what is missing. OpenAI-compatible endpoints that reject
+  `max_tokens` work. A listed provider keeps its own dialect and key variable
+  for models outside the catalog. Error messages spread over several lines are
+  shown, and 401/403 explain how to set the key. `fdx auth set` accepts the
+  configured gateway, `fdx -p` warns when the answer is simulated, and a typed
+  `/model NAME` switches the attached session and keeps a configured base URL.
+  Switching the model keeps the conversation; the model used to start blank.
+
 ### Added
 - Tool suite parity with Claude Code (`docs/ux/tool-suite-parity.md`): a
   `Glob` tool with `*`/`?`/`[...]`/`**` matching and newest-first results;

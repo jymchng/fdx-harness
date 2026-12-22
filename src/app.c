@@ -515,6 +515,31 @@ static void popup_reopen_command(App *ap, Editor *e) {
     if (ap->popup.n == 0) app_popup_close(ap);
 }
 
+/* Switch provider/model for this process, for sessions it starts and, when it
+ * is idle, for the attached one. A configured base URL is kept while the
+ * provider stays the same: it may be a gateway, and its key must not be sent
+ * to the provider's public endpoint. */
+static void app_set_model(App *ap, const char *prov, const char *model,
+                          const char *base_url) {
+    Config *c = &ap->cfg;
+    if (!prov[0] || !model[0]) return;
+    int same = !strcmp(c->provider, prov) && c->provider_base_url[0];
+    char p[sizeof c->provider], m[sizeof c->default_model];
+    snprintf(p, sizeof p, "%s", prov);
+    snprintf(m, sizeof m, "%s", model);
+    snprintf(c->provider, sizeof c->provider, "%s", p);
+    snprintf(c->default_model, sizeof c->default_model, "%s", m);
+    if (base_url[0] && !same)
+        snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", base_url);
+    setenv("FDX_PROVIDER", p, 1);
+    setenv("FDX_MODEL", m, 1);
+    if (c->provider_base_url[0]) setenv("FDX_BASE_URL", c->provider_base_url, 1);
+    int live = ap->cur ? tui_set_model(ap->cur, p, m, c->provider_base_url) : -1;
+    sys_msg(ap, xstrdupf("Model set to %s/%s · %s", p, m,
+                         live == 0 ? "session updated"
+                                   : "applies to new sessions (session busy or detached)"));
+}
+
 void app_popup_accept(App *ap) {
     if (ap->popup.kind == POPUP_NONE || ap->popup.n == 0) return;
     if (ap->popup.kind == POPUP_MODEL) {
@@ -526,42 +551,15 @@ void app_popup_accept(App *ap) {
          * their own default endpoint. */
         int is_live = !strncmp(ap->popup.descs[ap->popup.sel], "live", 4);
         const ProviderModel *pm = is_live ? NULL : provider_catalog_find(spec);
+        const char *slash = strchr(spec, '/');
         if (pm) {
-            snprintf(ap->cfg.provider, sizeof ap->cfg.provider, "%s", pm->provider);
-            snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%s", pm->model);
-            if (pm->base_url[0])
-                snprintf(ap->cfg.provider_base_url, sizeof ap->cfg.provider_base_url, "%s", pm->base_url);
-            setenv("FDX_PROVIDER", pm->provider, 1);
-            setenv("FDX_MODEL", pm->model, 1);
-            if (pm->base_url[0]) setenv("FDX_BASE_URL", pm->base_url, 1);
-            int live = ap->cur ? tui_set_model(ap->cur, pm->provider, pm->model,
-                                               ap->cfg.provider_base_url) : -1;
-            sys_msg(ap, xstrdupf("Model set to %s/%s · %s", pm->provider, pm->model,
-                                 live == 0 ? "session updated"
-                                           : "applies to new sessions (session busy or detached)"));
+            app_set_model(ap, pm->provider, pm->model, pm->base_url);
+        } else if (slash) {
+            char prov[24];
+            snprintf(prov, sizeof prov, "%.*s", (int)(slash - spec), spec);
+            app_set_model(ap, prov, slash + 1, "");
         } else {
-            const char *slash = strchr(spec, '/');
-            char prov[24] = "", model[64] = "";
-            if (slash) {
-                size_t pl = (size_t)(slash - spec);
-                if (pl >= sizeof prov) pl = sizeof prov - 1;
-                memcpy(prov, spec, pl); prov[pl] = 0;
-                snprintf(model, sizeof model, "%.63s", slash + 1);
-            } else {
-                snprintf(prov, sizeof prov, "%s", ap->cfg.provider);
-                snprintf(model, sizeof model, "%.63s", spec);
-            }
-            if (prov[0] && model[0]) {
-                snprintf(ap->cfg.provider, sizeof ap->cfg.provider, "%s", prov);
-                snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%s", model);
-                setenv("FDX_PROVIDER", prov, 1);
-                setenv("FDX_MODEL", model, 1);
-                int live = ap->cur ? tui_set_model(ap->cur, prov, model,
-                                                   ap->cfg.provider_base_url) : -1;
-                sys_msg(ap, xstrdupf("Model set to %s/%s · %s", prov, model,
-                                     live == 0 ? "session updated"
-                                               : "applies to new sessions (session busy or detached)"));
-            }
+            app_set_model(ap, ap->cfg.provider, spec, "");
         }
         app_popup_close(ap);
         ap->dirty = 1;
@@ -1169,18 +1167,8 @@ void app_do_command(App *ap, const char *line) {
     else if (!strcmp(cmd, "/model")) {
         if (arg[0]) {
             const ProviderModel *pm = provider_catalog_find(arg);
-            if (pm) {
-                snprintf(ap->cfg.provider, sizeof ap->cfg.provider, "%s", pm->provider);
-                snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%s", pm->model);
-                if (pm->base_url[0])
-                    snprintf(ap->cfg.provider_base_url, sizeof ap->cfg.provider_base_url, "%s", pm->base_url);
-                setenv("FDX_PROVIDER", pm->provider, 1);
-                setenv("FDX_MODEL", pm->model, 1);
-            } else {
-                snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%.63s", arg);
-            }
-            sys_msg(ap, xstrdupf("Model set to %s/%s.",
-                                 ap->cfg.provider, ap->cfg.default_model));
+            if (pm) app_set_model(ap, pm->provider, pm->model, pm->base_url);
+            else app_set_model(ap, ap->cfg.provider, arg, "");
         } else {
             app_build_model_popup(ap);
         }
