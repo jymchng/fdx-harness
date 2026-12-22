@@ -17,7 +17,7 @@ each "present" mark. Code: `src/agent/tool_schema.c` (declarations),
 | Write | `Write` | present | `tool_write_file` |
 | Glob | `Glob` | present | `tool_glob` |
 | Grep | `Grep` | present (core options) | `tool_grep` |
-| WebFetch | — | missing | needs a network tool + permission rule |
+| WebFetch | `WebFetch` | present | `tool_web_fetch` (http(s) GET; network policy applies) |
 | WebSearch | — | missing | needs a search backend |
 | Task / Agent | `Agent`, `TaskOutput` | present | subagent delegation (FDX-ID-5) |
 | TodoWrite | — | missing | design in `docs/ux/fdx-todos-design.md` |
@@ -91,9 +91,9 @@ each "present" mark. Code: `src/agent/tool_schema.c` (declarations),
 
 ## Missing tools
 
-- **WebFetch / WebSearch**: fdx has no bundled network tool. Adding them
-  needs a capability/permission decision (`CAP_NET` is reserved) and a
-  search backend for WebSearch.
+- **WebSearch**: needs a search backend. WebFetch is implemented
+  (`tool_web_fetch`): a read-only http(s) GET that follows the network
+  permission policy and deny rules.
 - **TodoWrite**: the data model and TUI panel are designed in
   `docs/ux/fdx-todos-design.md`; it needs a session-owned list plus an
   `agent.todos` bridge event before the tool can have real effect.

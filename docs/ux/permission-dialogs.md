@@ -102,8 +102,11 @@ flag values `[OBSERVED --help]`; fdx code `src/permissions.c`,
 ### Plan approval (`ExitPlanMode`) `[FDX]`
 
 In plan mode the engine refuses every write/execute tool (and MCP tools that
-are not known read-only) without prompting; reads, listings and searches keep
-working. The model ends its turn with `ExitPlanMode(plan)`, shown as
+are not known read-only) without prompting; reads, listings, searches and
+read-only network tools (`WebFetch`) keep working. Network tools still follow
+the network policy: with `[permissions] network = false` they prompt (or are
+denied by a rule) exactly like a network shell command. The model ends its
+turn with `ExitPlanMode(plan)`, shown as
 `Ready to code?` with the plan text (PgUp/PgDn scroll) and three choices:
 
 | choice | effect |

@@ -654,6 +654,9 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
                        j_as_str(j_obj_get(in, "agent"),
                                 j_as_str(j_obj_get(in, "task_id"), "all")),
                        tb, NULL, out, &outlen, fail);
+    } else if (!strcasecmp(name, "WebFetch")) {
+        rc = ops->tool(ops->ud, "web.fetch", j_as_str(j_obj_get(in, "url"), ""),
+                       NULL, NULL, out, &outlen, fail);
     } else {
         *fail = 1;
         *out = xstrdupf("unsupported tool: %.100s", name);

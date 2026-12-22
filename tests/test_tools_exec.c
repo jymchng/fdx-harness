@@ -210,6 +210,15 @@ static void test_search(void) {
 }
 
 int main(void) {
+    {
+        /* web.fetch validates before any network use */
+        ToolResult w = tool_web_fetch("ftp://example.com");
+        CHECK(w.err != NULL);
+        tr_free(&w);
+        w = tool_web_fetch("");
+        CHECK(w.err != NULL);
+        tr_free(&w);
+    }
     signal(SIGPIPE, SIG_DFL);
     if (!mkdtemp(dir)) { perror("mkdtemp"); return 1; }
     test_output();
