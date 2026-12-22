@@ -45,3 +45,18 @@ kept, and running updates still preserve their detail.
 
 Remaining, larger parity gap (not fixed here): Claude Code renders write/edit
 results as an inline content preview or diff, while fdx only names the file.
+
+## Follow-up: inline write/edit previews
+
+The larger gap above is now closed in the tool block itself:
+
+- Write/create results show numbered file content (`1 …`), capped at 40
+  lines / 200 columns / 4 KiB; the normal 3-line collapse and `ctrl+o`
+  expansion still apply.
+- Edit/patch/delete results show the unified diff's `@@`, `-` and `+` lines,
+  with removed lines red and added lines green. Oversized diffs fall back to
+  `+N -M` stats.
+- The session → TUI activity event now carries the detail and its kind, so the
+  preview is live, not only in the history snapshot.
+- Visual goldens: `33-write-preview` (numbered content) and `34-edit-diff`
+  (red/green diff), plus `test_ux` coverage for diff line colors.

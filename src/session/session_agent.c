@@ -45,6 +45,7 @@ static JVal *msg_to_json(Msg *m) {
     if (m->type == MSG_ACTIVITY) {
         j_obj_set(o, "summary", j_str(m->act.summary ? m->act.summary : ""));
         j_obj_set(o, "detail", j_str(m->act.detail ? m->act.detail : ""));
+        j_obj_set(o, "detail_kind", j_str(m->act.detail_kind == ACT_DETAIL_DIFF ? "diff" : "text"));
         const char *st = m->act.status == ACT_RUNNING ? "running"
                        : m->act.status == ACT_DONE ? "done"
                        : m->act.status == ACT_FAIL ? "failed" : "pending";
@@ -350,11 +351,15 @@ static void pump_activity(FdxSession *s) {
     pthread_mutex_lock(&a->mx);
     char summary[512] = "";
     char opcopy[256] = "";
+    char detailcopy[4096] = "";
+    ActDetailKind dkind = ACT_DETAIL_TEXT;
     ActStatus st = ACT_PENDING;
     for (size_t i = a->conv.n; i > 0; i--) {
         Msg *m = a->conv.msgs[i - 1];
         if (m->type == MSG_ACTIVITY) {
             if (m->act.summary) snprintf(summary, sizeof summary, "%s", m->act.summary);
+            if (m->act.detail) snprintf(detailcopy, sizeof detailcopy, "%s", m->act.detail);
+            dkind = m->act.detail_kind;
             st = m->act.status;
             break;
         }
@@ -365,9 +370,15 @@ static void pump_activity(FdxSession *s) {
     if (a->op) snprintf(opcopy, sizeof opcopy, "%s", a->op);
     pthread_mutex_unlock(&a->mx);
 
-    if (strcmp(summary, s->last_activity) == 0) return;
+    /* Hash the detail and status too: a preview can land while the summary
+     * stays the same, and skipping it would leave the mirror stale. */
+    unsigned long hash = (unsigned long)st + 1;
+    for (const char *q = detailcopy; *q; q++)
+        hash = (hash ^ (unsigned char)*q) * 1099511628211UL;
+    if (strcmp(summary, s->last_activity) == 0 && hash == s->last_detail_hash) return;
     int had = s->last_activity[0] != 0;
     snprintf(s->last_activity, sizeof s->last_activity, "%s", summary);
+    s->last_detail_hash = hash;
 
     if (had && summary[0]) {
         /* coarse tool events (PRD 9.5): activity transitions */
@@ -378,6 +389,8 @@ static void pump_activity(FdxSession *s) {
     JVal *pl = j_obj();
     j_obj_set(pl, "operation", j_str(opcopy));
     j_obj_set(pl, "description", j_str(summary));
+    j_obj_set(pl, "detail", j_str(detailcopy));
+    j_obj_set(pl, "detail_kind", j_str(dkind == ACT_DETAIL_DIFF ? "diff" : "text"));
     j_obj_set(pl, "status", j_str(
         st == ACT_RUNNING ? "running" : st == ACT_DONE ? "done"
       : st == ACT_FAIL ? "failed" : "pending"));
@@ -421,6 +434,7 @@ static void pump_status(FdxSession *s) {
             sess_publish(s, "agent.message.completed", pl);
         }
         s->last_activity[0] = 0;
+        s->last_detail_hash = 0;
     }
     sess_sync_state(s);
 }

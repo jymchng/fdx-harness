@@ -1,0 +1,32 @@
+
+
+● PARITY-HELLO
+
+✻ Sautéed for 12s · done 1:57 PM
+
+❯ Remember the codeword MANGO. Reply OK.
+
+● OK
+
+✻ Worked for 6s · done 1:57 PM
+
+❯ What is the codeword? Reply with just the word.
+
+● MANGO
+
+✻ Crunched for 6s · done 1:57 PM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Rewind
+
+  Restore to the point before you sent this message:
+
+  │ What is the codeword? Reply with just the word.
+  │ (23s ago)
+
+  The conversation goes back to before this message.
+  The code will be unchanged.
+
+  ❯ 1. Restore conversation
+    2. Summarize from here
+    3. Summarize up to here
+    4. Never mind

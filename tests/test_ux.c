@@ -443,6 +443,23 @@ static void test_activity_rendering(void) {
     conv_set_activity(m3, "Ran `make`", "exit 1", ACT_FAIL);
     CHECK(m3->act.detail && strcmp(m3->act.detail, "exit 1") == 0);
     conv_clear(&c);
+
+    /* diff details color removed lines red and added lines green */
+    Msg *dm = conv_add_activity(&c, "Modified math.py", "@@ -1 +1 @@\n-    return a - b\n+    return a + b\n", ACT_DONE);
+    conv_set_activity_kind(dm, ACT_DETAIL_DIFF);
+    dm->dirty = 1;
+    n = conv_build_lines(&c, 80, NULL, 0, &lines);
+    int saw_red = 0, saw_green = 0;
+    for (size_t i = 0; i < n; i++) {
+        for (size_t s = 0; s < lines[i]->n; s++) {
+            const char *txt = lines[i]->segs[s].text;
+            if (strstr(txt, "-    return a - b") && lines[i]->segs[s].fg == ux_color(UXC_ERROR)) saw_red = 1;
+            if (strstr(txt, "+    return a + b") && lines[i]->segs[s].fg == ux_color(UXC_SUCCESS)) saw_green = 1;
+        }
+    }
+    CHECK(saw_red);
+    CHECK(saw_green);
+    conv_clear(&c);
 }
 
 static void test_prompt_geometry(void) {
