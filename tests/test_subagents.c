@@ -275,11 +275,105 @@ static void test_capability_inheritance(void) {
     rmrf(proj);
 }
 
+/* ================= stopping a subagent stops its subtree ============== */
+static void test_stop_tree(void) {
+    fprintf(stderr, "== stop subagent tree ==\n");
+    char proj[256];
+    snprintf(proj, sizeof proj, "/tmp/fdx-test-substop");
+    make_project(proj);
+
+    Config cfg;
+    config_defaults(&cfg);
+    strcpy(cfg.ws_strategy, "copy");
+    cfg.agents_max_concurrent = 8;
+
+    AgentMgr mgr;
+    mgr_init(&mgr, proj, &cfg);
+    Agent *lead = make_lead(&mgr, "lead", CAP_DEFAULT);
+
+    Engine e;
+    char eerr[256];
+    CHECK(engine_init(&e, &mgr, &cfg, "subtest4", proj, eerr, sizeof eerr) == 0);
+
+    queue_prompt(lead,
+        "@do: spawn\n@role: coder\n@label: child\n@target: c.txt\nChild job\n");
+    engine_start(&mgr, lead);
+    CHECK(wait_finished(lead, 20000) == AG_DONE);
+    Agent *child = child_at(&mgr, lead, 0);
+    CHECK(child != NULL);
+    if (!child) return;
+
+    /* let the child delegate one level further */
+    queue_prompt(child,
+        "@do: spawn\n@role: coder\n@label: grand\n@target: g.txt\nGrandchild job\n");
+    engine_start(&mgr, child);
+    CHECK(wait_finished(child, 20000) == AG_DONE);
+    Agent *grand = child_at(&mgr, child, 0);
+    CHECK(grand != NULL);
+
+    /* stopping the root cancels the whole tree */
+    char err[256];
+    CHECK(engine_agent_stop(&e, lead->name, err, sizeof err) == 0);
+    CHECK(status_of(lead) == AG_STOPPED);
+    CHECK(status_of(child) == AG_STOPPED);
+    if (grand) CHECK(status_of(grand) == AG_STOPPED);
+
+    /* stopping an unknown agent is a clean error */
+    CHECK(engine_agent_stop(&e, "no-such-agent", err, sizeof err) == -1);
+
+    engine_free(&e);
+    mgr_free(&mgr);
+    rmrf(proj);
+}
+
+/* ================= stop_agent is a model-callable tool =============== */
+static void test_stop_agent_tool(void) {
+    fprintf(stderr, "== stop_agent tool ==\n");
+    char proj[256];
+    snprintf(proj, sizeof proj, "/tmp/fdx-test-substoptool");
+    make_project(proj);
+
+    Config cfg;
+    config_defaults(&cfg);
+    strcpy(cfg.ws_strategy, "copy");
+    cfg.agents_max_concurrent = 8;
+
+    AgentMgr mgr;
+    mgr_init(&mgr, proj, &cfg);
+    Agent *lead = make_lead(&mgr, "lead", CAP_DEFAULT);
+
+    Engine e;
+    char eerr[256];
+    CHECK(engine_init(&e, &mgr, &cfg, "subtest5", proj, eerr, sizeof eerr) == 0);
+
+    queue_prompt(lead,
+        "@do: spawn\n@role: coder\n@label: victim\n@target: v.txt\nVictim job\n");
+    engine_start(&mgr, lead);
+    CHECK(wait_finished(lead, 20000) == AG_DONE);
+    Agent *child = child_at(&mgr, lead, 0);
+    CHECK(child != NULL);
+    if (!child) return;
+
+    char *out = NULL;
+    char err[256];
+    CHECK(engine_tool_execute(&e, lead->name, "stop_agent", child->name, NULL, NULL,
+                              &out, err, sizeof err) == 0);
+    CHECK(out && strstr(out, "stopped") != NULL);
+    free(out);
+    CHECK(status_of(child) == AG_STOPPED);
+
+    engine_free(&e);
+    mgr_free(&mgr);
+    rmrf(proj);
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     test_spawn_two();
     test_depth_limit();
     test_capability_inheritance();
+    test_stop_tree();
+    test_stop_agent_tool();
     if (fails == 0) printf("test_subagents: ALL PASSED\n");
     else printf("test_subagents: %d FAILURES\n", fails);
     return fails ? 1 : 0;

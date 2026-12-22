@@ -1,7 +1,7 @@
 # fdx UX — Implementation Status (Acceptance Checklist)
 
 Status as of this delivery (repo main). Every claim links to in-repo
-evidence: unit suites (`make test`, 42 suites), headless PTY smoke
+evidence: unit suites (`make test`, 43 suites), headless PTY smoke
 (`make smoke`), visual harness (`make visual-check`, 32 screens: 27 golden
 + 5 invariant), or golden frames (`tests/visual/golden/`).
 
@@ -53,6 +53,10 @@ evidence: unit suites (`make test`, 42 suites), headless PTY smoke
 - [x] Agents Hub (lifecycle sections, `Space` reply, `Ctrl+R` rename,
       `Enter`/`→` attach, `Tab` details, `A` spawn subagent with details
       open) — goldens 25/26, invariant 27; hub dispatch in `src/app.c`
+- [x] Subagents and background tasks (model-facing) — parallel workers
+      with isolated workspaces, `TaskOutput` result collection,
+      `TaskStop` recursive cancellation, background `Bash` with
+      `BashOutput`/`KillShell`; `test_subagents`, `test_background`
 - [x] Permission interaction (1-3/↑↓/Tab/Esc/Shift+Tab) — golden 10;
       `test_approvals`
 - [x] Non-interactive surface — `-p/--print` with text/json/stream-json
@@ -145,7 +149,7 @@ evidence: unit suites (`make test`, 42 suites), headless PTY smoke
 
 ```sh
 make            # clean C17 build (-Wall -Wextra -Wshadow)
-make test       # 42 suites
+make test       # 43 suites
 make smoke      # headless PTY end-to-end
 make visual-check   # 32 screens (27 golden + 5 invariant)
 ```

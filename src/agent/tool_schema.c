@@ -46,12 +46,27 @@ static const ToolDecl TOOLS[] = {
       "\"required\":[\"file_path\",\"old_string\",\"new_string\"]}" },
     { "Bash",
       "Run a shell command with /bin/sh in the project directory and return its "
-      "combined output. Commands are stopped after the timeout (default 60 s).",
+      "combined output. Commands are stopped after the timeout (default 60 s). "
+      "Set run_in_background to keep a long command running while you do other "
+      "work; read it with BashOutput and stop it with KillShell.",
       "{\"type\":\"object\",\"properties\":{"
       "\"command\":{\"type\":\"string\",\"description\":\"The command to run\"},"
-      "\"description\":{\"type\":\"string\",\"description\":\"Short description of what the command does\"},"
-      "\"timeout\":{\"type\":\"integer\",\"description\":\"Timeout in milliseconds (at most 600000)\"}},"
+      "\"description\":{\"type\":\"string\",\"description\":\"Short description of what the command does (or a label for the background task)\"},"
+      "\"timeout\":{\"type\":\"integer\",\"description\":\"Timeout in milliseconds (at most 600000)\"},"
+      "\"run_in_background\":{\"type\":\"boolean\",\"description\":\"Start the command in the background and return a shell id at once\"}},"
       "\"required\":[\"command\"]}" },
+    { "BashOutput",
+      "Read the output collected so far from a background shell started with "
+      "Bash run_in_background. Returns the most recent output.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"shell_id\":{\"type\":\"string\",\"description\":\"Shell id returned by Bash (proc-N)\"},"
+      "\"filter\":{\"type\":\"string\",\"description\":\"Only return lines containing this text\"}},"
+      "\"required\":[\"shell_id\"]}" },
+    { "KillShell",
+      "Stop a background shell started with Bash run_in_background.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"shell_id\":{\"type\":\"string\",\"description\":\"Shell id returned by Bash (proc-N)\"}},"
+      "\"required\":[\"shell_id\"]}" },
     { "Glob",
       "Find files by name pattern, newest first. Supports *, ?, [...] and ** "
       "(crossing directories); a pattern without '/' matches the file name at "
@@ -87,10 +102,18 @@ static const ToolDecl TOOLS[] = {
       "\"coder\",\"tester\",\"debugger\",\"reviewer\"],\"description\":\"Role (default: coder)\"}},"
       "\"required\":[\"description\",\"prompt\"]}" },
     { "TaskOutput",
-      "Wait for subagents started with Agent and return their results.",
+      "Wait for subagents started with Agent and return their results. Set "
+      "block to false to read their current status without waiting.",
       "{\"type\":\"object\",\"properties\":{"
       "\"agent\":{\"type\":\"string\",\"description\":\"Subagent name, or all (default: all)\"},"
-      "\"timeout\":{\"type\":\"integer\",\"description\":\"Maximum wait in milliseconds (default 30000, at most 120000)\"}}}" },
+      "\"task_id\":{\"type\":\"string\",\"description\":\"Alias for agent (older clients)\"},"
+      "\"block\":{\"type\":\"boolean\",\"description\":\"Wait for completion (default true)\"},"
+      "\"timeout\":{\"type\":\"integer\",\"description\":\"Maximum wait in milliseconds (default 30000, at most 600000)\"}}}" },
+    { "TaskStop",
+      "Stop a subagent started with Agent. Its descendants are stopped too.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"agent\":{\"type\":\"string\",\"description\":\"Subagent name returned by Agent\"},"
+      "\"task_id\":{\"type\":\"string\",\"description\":\"Alias for agent (older clients)\"}}}" },
 };
 #define NTOOLS (sizeof TOOLS / sizeof TOOLS[0])
 
