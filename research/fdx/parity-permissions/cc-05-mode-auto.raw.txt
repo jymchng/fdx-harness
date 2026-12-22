@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  gpt-6-luna · API Usage Billing
+ ▝▝   ▝▝   /data/tmp/parity-claude
+
+⚠ Model "gpt-6-luna" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see
+  ]8;id=6mdv8p;https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id\the docs]8;;\
+
+❯ /clear
+
+❯ MOCK_STEPS=[[["Bash",{"command":"touch /data/tmp/parity-claude/shell-demo","description":"Create
+  a marker file"}]]]
+
+● Working on it.
+
+  Did not run 1 call
+  ⎿  $ touch /data/tmp/parity-claude/shell-demo
+  ⎿  Interrupted · What should Claude do instead?
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

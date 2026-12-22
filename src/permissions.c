@@ -204,21 +204,59 @@ int perm_allows(const Config *cfg, PermClass cls) {
 }
 
 Approval *approval_new(const char *tool, const char *title, const char *target,
-                       const char *reason, int destructive) {
+                       const char *reason, const char *preview, int destructive) {
     Approval *a = xcalloc(1, sizeof *a);
     a->tool = xstrdup(tool ? tool : "");
     a->title = xstrdup(title);
     a->target = xstrdup(target ? target : "");
     a->reason = xstrdup(reason ? reason : "");
+    a->preview = preview && preview[0] ? xstrdup(preview) : NULL;
     a->destructive = destructive;
     snprintf(a->kind, sizeof a->kind, "tool");
     return a;
 }
 
+/* The approval card shows what will change, not just where: a create/write
+ * lists the content, an edit shows the removed and added lines. Bounded so a
+ * huge write cannot flood the card or the event stream. */
+#define PREVIEW_MAX_LINES 12
+#define PREVIEW_MAX_BYTES 2048
+
+char *perm_approval_preview(const char *old_text, const char *new_text) {
+    Sb s; sb_init(&s);
+    int lines = 0, truncated = 0;
+    const char *parts[2] = { old_text, new_text };
+    const char markers[2] = { '-', '+' };
+    int first = old_text ? 0 : 1;
+    for (int part = first; part < 2 && !truncated; part++) {
+        const char *text = parts[part];
+        if (!text) continue;
+        const char *at = text;
+        while (*at) {
+            const char *nl = strchr(at, '\n');
+            size_t len = nl ? (size_t)(nl - at) : strlen(at);
+            if (lines >= PREVIEW_MAX_LINES || s.len + len > PREVIEW_MAX_BYTES) {
+                truncated = 1;
+                break;
+            }
+            if (old_text) sb_addf(&s, "%c ", markers[part]);
+            else sb_addf(&s, "%3d ", lines + 1);
+            sb_addn(&s, at, len);
+            sb_addch(&s, '\n');
+            lines++;
+            if (!nl) break;
+            at = nl + 1;
+        }
+    }
+    if (truncated) sb_addf(&s, "… preview truncated\n");
+    if (s.len == 0) { sb_free(&s); return NULL; }
+    return s.s;
+}
+
 Approval *approval_new_plan(const char *plan) {
     Approval *a = approval_new("ExitPlanMode", "Ready to code?", "",
                                "Review the plan below before any file is changed.",
-                               0);
+                               NULL, 0);
     snprintf(a->kind, sizeof a->kind, "plan");
     a->plan = xstrdup(plan ? plan : "");
     return a;
@@ -227,7 +265,7 @@ Approval *approval_new_plan(const char *plan) {
 void approval_free(Approval *a) {
     if (!a) return;
     free(a->tool); free(a->title); free(a->target); free(a->reason);
-    free(a->plan); free(a->comment);
+    free(a->preview); free(a->plan); free(a->comment);
     free(a);
 }
 
