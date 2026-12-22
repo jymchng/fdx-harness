@@ -17,7 +17,7 @@
     /undo                            command · Undo the last file change
     /memory                          command · Show memory files and session n…
     /rename <name>                   command · Rename this session
-    ↓ 6 more
+    ↓ 7 more
 ────────────────────────────────────────────────────────────────────────────────
 > /
 ────────────────────────────────────────────────────────────────────────────────
