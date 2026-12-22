@@ -50,6 +50,9 @@ typedef struct {
     Sb paths;                  /* NUL-separated */
     uint32_t *off;
     size_t n, cap;
+    Sb dirs;                   /* NUL-separated directory prefixes ("src/") */
+    uint32_t *doff;
+    size_t nd, dcap;
     int truncated;
     char **repos;              /* nested repositories still to list */
     size_t nrepos, repocap;
@@ -63,7 +66,8 @@ static int build_stop(Build *b) {
 
 /* returns 0 when a limit is reached */
 static int add_path(Build *b, const char *p, size_t len) {
-    if (b->n >= b->ix->max_files || b->paths.len + len + 1 > FILEINDEX_MAX_BYTES) {
+    if (b->n >= b->ix->max_files ||
+        b->paths.len + b->dirs.len + len + 1 > FILEINDEX_MAX_BYTES) {
         b->truncated = 1;
         return 0;
     }
@@ -75,6 +79,30 @@ static int add_path(Build *b, const char *p, size_t len) {
     sb_addn(&b->paths, p, len);
     sb_addch(&b->paths, 0);
     return 1;
+}
+
+/* Directory prefixes are collected apart from the files so they do not eat
+ * the file cap and repeated parents of many files cost nothing until the
+ * snapshot dedupes them. `p` is a path prefix ending in '/'. */
+static int add_dir(Build *b, const char *p, size_t len) {
+    if (b->paths.len + b->dirs.len + len + 1 > FILEINDEX_MAX_BYTES) {
+        b->truncated = 1;
+        return 0;
+    }
+    if (b->nd == b->dcap) {
+        b->dcap = b->dcap ? b->dcap * 2 : 128;
+        b->doff = xrealloc(b->doff, b->dcap * sizeof *b->doff);
+    }
+    b->doff[b->nd++] = (uint32_t)b->dirs.len;
+    sb_addn(&b->dirs, p, len);
+    sb_addch(&b->dirs, 0);
+    return 1;
+}
+
+/* Adds every parent directory of a relative file path. */
+static void add_parent_dirs(Build *b, const char *rel, size_t len) {
+    for (size_t i = 0; i < len; i++)
+        if (rel[i] == '/') add_dir(b, rel, i + 1);
 }
 
 /* A symlink is offered only if it resolves to a regular file inside the
@@ -125,6 +153,10 @@ static void walk_dir(Build *b, int rootfd, const char *start) {
             char *child = path_join(rel, nm);
             if (type == DT_DIR) {
                 if (tail - head >= MAX_DIRS) { b->truncated = 1; free(child); continue; }
+                char *withslash = xstrdupf("%s/", child);
+                int more = add_dir(b, withslash, strlen(withslash));
+                free(withslash);
+                if (!more) { free(child); break; }
                 if (tail == cap) {
                     if (head > cap / 2) {   /* reuse the consumed front */
                         memmove(q, q + head, (tail - head) * sizeof *q);
@@ -292,11 +324,17 @@ static void take_listing(Build *b, int rootfd, const char *prefix, const Sb *out
             fstatat(rootfd, rel.s, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
         if (S_ISDIR(st.st_mode)) {           /* submodule or nested repository */
             char *dotgit = path_join(rel.s, ".git");
-            if (faccessat(rootfd, dotgit, F_OK, 0) == 0) push_repo(b, rel.s, rel.len);
+            if (faccessat(rootfd, dotgit, F_OK, 0) == 0) {
+                char *withslash = xstrdupf("%s/", rel.s);
+                add_dir(b, withslash, strlen(withslash));
+                free(withslash);
+                push_repo(b, rel.s, rel.len);
+            }
             free(dotgit);
             continue;
         }
         if (!S_ISREG(st.st_mode) && !(S_ISLNK(st.st_mode) && link_is_inside(b, rel.s))) continue;
+        add_parent_dirs(b, rel.s, rel.len);
         if (!add_path(b, rel.s, rel.len)) break;
     }
     sb_free(&okdir);
@@ -348,22 +386,25 @@ static FileList *build_list(Build *b) {
     FileList *l = xcalloc(1, sizeof *l);
     l->refs = 1;
     l->truncated = b->truncated;
-    char **v = xmalloc((b->n + 1) * sizeof *v);
+    size_t total = b->n + b->nd;
+    char **v = xmalloc((total + 1) * sizeof *v);
     for (size_t i = 0; i < b->n; i++) v[i] = b->paths.s + b->off[i];
-    qsort(v, b->n, sizeof *v, cmp_str);
-    l->paths = xmalloc(b->paths.len + 1);
-    l->lower = xmalloc(b->paths.len + 1);
-    l->off = xmalloc((b->n + 1) * sizeof *l->off);
-    l->base = xmalloc((b->n + 1) * sizeof *l->base);
+    for (size_t i = 0; i < b->nd; i++) v[b->n + i] = b->dirs.s + b->doff[i];
+    qsort(v, total, sizeof *v, cmp_str);
+    l->paths = xmalloc(b->paths.len + b->dirs.len + 1);
+    l->lower = xmalloc(b->paths.len + b->dirs.len + 1);
+    l->off = xmalloc((total + 1) * sizeof *l->off);
+    l->base = xmalloc((total + 1) * sizeof *l->base);
     size_t at = 0;
-    for (size_t i = 0; i < b->n; i++) {
+    for (size_t i = 0; i < total; i++) {
         if (i && !strcmp(v[i], v[i - 1])) continue;   /* unmerged index entries */
         size_t len = strlen(v[i]) + 1, base = at;
         for (size_t j = 0; j < len; j++) {
             char c = v[i][j];
             l->paths[at + j] = c;
             l->lower[at + j] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
-            if (c == '/') base = at + j + 1;
+            /* a trailing slash is part of the directory's basename ("src/") */
+            if (c == '/' && j + 1 < len - 1) base = at + j + 1;
         }
         l->off[l->n] = (uint32_t)at;
         l->base[l->n++] = (uint32_t)base;
@@ -383,6 +424,7 @@ static void *build_main(void *arg) {
     FileIndex *ix = arg;
     Build b = { .ix = ix, .deadline = now_ms() + BUILD_DEADLINE_MS };
     sb_init(&b.paths);
+    sb_init(&b.dirs);
     b.real_root = realpath(ix->root, NULL);
     int rootfd = open(ix->root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (rootfd >= 0) {
@@ -399,6 +441,8 @@ static void *build_main(void *arg) {
     free(b.real_root);
     free(b.off);
     sb_free(&b.paths);
+    free(b.doff);
+    sb_free(&b.dirs);
 
     pthread_mutex_lock(&ix->mx);
     FileList *old = NULL;

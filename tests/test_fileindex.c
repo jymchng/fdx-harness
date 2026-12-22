@@ -41,6 +41,16 @@ static int has(const FileList *l, const char *path) {
     for (size_t i = 0; i < l->n; i++) if (!strcmp(filelist_path(l, i), path)) return 1;
     return 0;
 }
+static int is_dir(const char *p) {
+    size_t n = strlen(p);
+    return n > 0 && p[n - 1] == '/';
+}
+static size_t count_dirs(const FileList *l) {
+    size_t n = 0;
+    for (size_t i = 0; i < l->n; i++) n += is_dir(filelist_path(l, i)) ? 1 : 0;
+    return n;
+}
+static size_t count_files(const FileList *l) { return l->n - count_dirs(l); }
 /* the nth best match, "" when there is none */
 static const char *best(const FileList *l, const char *q, size_t nth) {
     uint32_t hit[200]; size_t total;
@@ -60,12 +70,14 @@ static void test_large_plain(void) {
     FileIndex *ix = fileindex_new(root, FILEINDEX_MAX_FILES, NULL, NULL);
     CHECK(fileindex_acquire(ix) == NULL);
     FileList *l = index_now(ix);
-    CHECK(l->n == 6001 && !l->truncated);
+    CHECK(l->n == 6062 && !l->truncated);       /* 6001 files + 61 directories */
+    CHECK(count_files(l) == 6001 && count_dirs(l) == 61);
+    CHECK(has(l, "pkg00/") && has(l, "zz/"));
     CHECK(!strcmp(best(l, "zeta", 0), "zz/zeta_main.c"));       /* last in path order */
     CHECK(!strcmp(best(l, "zeta", 1), ""));
     uint32_t hit[200]; size_t total;
     CHECK(filelist_search(l, "file_", hit, 200, &total) == 200 && total == 6000);
-    CHECK(filelist_search(l, "", hit, 200, &total) == 200 && total == 6001);
+    CHECK(filelist_search(l, "", hit, 200, &total) == 200 && total == 6062);
     CHECK(filelist_search(l, "file_5999", hit, 200, &total) == 1 && total == 1);
     CHECK(filelist_search(l, "file_", hit, 200, &total) == 200 && total == 6000); /* widens */
     fileindex_release(ix, l);
@@ -73,7 +85,7 @@ static void test_large_plain(void) {
 
     ix = fileindex_new(root, 500, NULL, NULL);                  /* cap */
     l = index_now(ix);
-    CHECK(l->n == 500 && l->truncated);
+    CHECK(l->truncated && count_files(l) == 500);               /* dirs are not capped */
     fileindex_release(ix, l);
     fileindex_free(ix);
     free(root);
@@ -86,8 +98,8 @@ static void test_ranking(void) {
     for (size_t i = 0; i < sizeof f / sizeof *f; i++) touch(root, f[i]);
     FileIndex *ix = fileindex_new(root, FILEINDEX_MAX_FILES, NULL, NULL);
     FileList *l = index_now(ix);
-    const char *want[] = { "main.c", "a/MAIN.h", "lib/main.c", "src/domain.c",
-                           "main/other.c", "m/a_i_n.c", "" };
+    const char *want[] = { "main/", "main.c", "a/MAIN.h", "lib/main.c",
+                           "src/domain.c", "main/other.c", "m/a_i_n.c", "" };
     for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
         CHECK(!strcmp(best(l, "main", i), want[i]));
         CHECK(!strcmp(best(l, "MAIN", i), want[i]));
@@ -111,7 +123,8 @@ static void test_names(const char *kind) {
     if (!strcmp(kind, "names-git")) sh(root, "git init -q && git add docs");
     FileIndex *ix = fileindex_new(root, FILEINDEX_MAX_FILES, NULL, NULL);
     FileList *l = index_now(ix);
-    CHECK(l->n == 4);
+    CHECK(count_files(l) == 4 && count_dirs(l) == 2);
+    CHECK(has(l, "a dir/") && has(l, "docs/"));
     CHECK(!strcmp(best(l, "my notes", 0), "a dir/my notes.txt"));
     CHECK(!strcmp(best(l, "new\nline", 0), "new\nline.txt"));
     CHECK(!strcmp(best(l, "\xe6\x97\xa5", 0), "docs/caf\xc3\xa9_\xe6\x97\xa5.md"));
@@ -144,7 +157,8 @@ static void test_git(void) {
     CHECK(has(l, "nested/in.c") && has(l, "nested/in.log") && has(l, "ok_link"));
     CHECK(!has(l, "x.log") && !has(l, "ign/deep.c") && !has(l, "gone.c"));
     CHECK(!has(l, "leak") && !has(l, "swap") && !has(l, "swap/inner.c") && !has(l, "outdir"));
-    CHECK(l->n == 7);                              /* + .gitignore; nothing else */
+    CHECK(count_files(l) == 7);                   /* + .gitignore; nothing else */
+    CHECK(has(l, "src/") && has(l, "build/") && has(l, "nested/"));
     char *pwned = path_join(top, "PWNED");
     CHECK(!fs_exists(pwned));
     fileindex_release(ix, l);
@@ -170,7 +184,8 @@ static void test_plain_links_and_empty(void) {
              " && ln -s ../outside/private.txt leak && mkfifo pipe");
     FileList *l2 = index_now(ix);
     CHECK(l->n == 0);                              /* the held snapshot is immutable */
-    CHECK(l2->n == 2 && has(l2, "a/b.c") && has(l2, "in"));
+    CHECK(count_files(l2) == 2 && count_dirs(l2) == 1);
+    CHECK(has(l2, "a/b.c") && has(l2, "in") && has(l2, "a/"));
     fileindex_release(ix, l);
     fileindex_release(ix, l2);
     fileindex_free(ix);
