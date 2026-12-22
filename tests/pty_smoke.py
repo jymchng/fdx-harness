@@ -167,7 +167,10 @@ def run_session(steps, final_wait=1.5):
     pump(final_wait)
     snaps.append(("final", screen.snapshot()))
 
-    os.write(master, b"\x15/exit\r\r")   # Ctrl+U clears input; popup Enter + submit
+    # Ctrl+U kills one logical line but never the newline before it, so a
+    # multiline draft (the external editor appended lines) is cleared with
+    # Esc Esc, which empties the whole buffer while it has text.
+    os.write(master, b"\x1b\x1b/exit\r\r")
     pump(1.5)
     for _ in range(50):
         if p.poll() is not None:
