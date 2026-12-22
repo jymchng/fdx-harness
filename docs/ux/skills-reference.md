@@ -224,12 +224,12 @@ Behavior:
   immediate skill directories are scanned. Command files are named by their
   file name (`deploy.md` is `/deploy`, frontmatter `name:` is ignored) and a
   `SKILL.md` wins over a command file with the same name.
-- **Parsing:** top-level `name:` and `description:` scalars: plain, quoted or
-  folded/literal block (`>`/`|` with chomping). Unknown keys and nested maps
-  (`metadata:`, `hooks:`) are skipped. `name` defaults to the directory name;
-  `description` defaults to the first non-empty body line. An unclosed
-  frontmatter block is treated as malformed and the file is skipped; a
-  closed but garbage block loads with defaults.
+- **Parsing:** top-level `name:`, `description:` and `argument-hint:`
+  scalars: plain, quoted or folded/literal block (`>`/`|` with chomping).
+  Unknown keys and nested maps (`metadata:`, `hooks:`) are skipped. `name`
+  defaults to the directory name; `description` defaults to the first
+  non-empty body line. An unclosed frontmatter block is treated as malformed
+  and the file is skipped; a closed but garbage block loads with defaults.
 - **Precedence:** project skills replace same-named user skills
   (`repo/.fdx/skills` wins). This deliberately differs from Claude Code's
   personal-over-project order because fdx treats the project as the more
@@ -240,8 +240,10 @@ Behavior:
   notice. Descriptions cap at 256 bytes. Names cap at 64 bytes and reject
   whitespace, `/`, `<`, `>` and control characters.
 - **Command registration:** skills are appended to the slash registry as
-  visible commands. Built-in names always win; a colliding skill is not
-  registered (Claude Code would let some user skills replace built-ins).
+  visible commands. Menu rows read `<description> (<project|user>)` and show
+  the frontmatter `argument-hint` beside the name (`/arg-skill [name]`).
+  Built-in names always win; a colliding skill is not registered (Claude Code
+  would let some user skills replace built-ins).
 - **Execution:** `/name [args]` requires an attached controller session. The
   body is rendered with Claude Code argument interpolation (`$ARGUMENTS`,
   `$ARGUMENTS[N]`, `$N` 0-based, `\$` escape; unmatched indexed placeholders

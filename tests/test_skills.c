@@ -60,6 +60,7 @@ static void test_discovery_and_frontmatter(void) {
         "---\n"
         "name: alpha\n"
         "description: Alpha does a thing\n"
+        "argument-hint: [topic]\n"
         "---\n"
         "\n"
         "# Alpha\n"
@@ -94,6 +95,11 @@ static void test_discovery_and_frontmatter(void) {
         CHECK(!sk->truncated);
         CHECK(sk->source == SKILL_SRC_USER);
         CHECK(strstr(sk->path, "SKILL.md") != NULL);
+        CHECK(sk->arg_hint && strcmp(sk->arg_hint, "[topic]") == 0);
+        CHECK(strcmp(skills_source_label(sk->source), "user") == 0);
+        char *menu = skills_menu_desc(sk);
+        CHECK(menu && strcmp(menu, "Alpha does a thing (user)") == 0);
+        free(menu);
     }
     sk = skills_find(&set, "beta");
     CHECK(sk != NULL);
@@ -123,6 +129,7 @@ static void test_project_precedence(void) {
     if (sk) {
         CHECK(strcmp(sk->desc, "from project") == 0);
         CHECK(sk->source == SKILL_SRC_PROJECT);
+        CHECK(strcmp(skills_source_label(sk->source), "project") == 0);
         CHECK(strstr(sk->body, "project body") != NULL);
         CHECK(strstr(sk->body, "user body") == NULL);
     }
