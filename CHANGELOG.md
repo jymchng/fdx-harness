@@ -29,6 +29,9 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Skills menu parity: `/` rows now show the skill's source (`(project)` or
+  `(user)`) like Claude Code, and the frontmatter `argument-hint` appears
+  beside the command name (`/arg-skill [name]`).
 - Agents Hub grouping parity: lifecycle headers are selectable rows,
   `Alt+↑/↓` jumps between groups, `Enter` collapses or expands one (collapsed
   headers show their count), and the selection follows its row by identity

@@ -26,6 +26,7 @@ typedef enum {
 typedef struct {
     char *name;        /* command name, without the leading '/' */
     char *desc;        /* one-line description for the "/" menu */
+    char *arg_hint;    /* frontmatter argument-hint, may be NULL */
     char *body;        /* markdown instructions, capped at SKILL_MAX_BODY */
     size_t body_len;   /* original body length in bytes */
     int truncated;     /* body_len > strlen(body) */
@@ -49,6 +50,11 @@ size_t skills_discover(SkillSet *s, const char *project_root);
 
 /* Exact lookup by command name (no leading slash). */
 const Skill *skills_find(const SkillSet *s, const char *name);
+
+/* "project"/"user" for the "/" menu source suffix. */
+const char *skills_source_label(SkillSource src);
+/* Menu text: "<description> (<source>)", malloc'd. */
+char *skills_menu_desc(const Skill *sk);
 
 /* Render the instruction message injected for a skill (malloc'd):
  * "Skill: <name>" followed by the body, an optional truncation notice and
