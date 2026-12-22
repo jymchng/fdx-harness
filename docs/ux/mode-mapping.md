@@ -42,6 +42,12 @@ like the reference's non-cycled modes; reach them with
 | manual / default prompts | manual | yes - both ask per policy |
 | accept edits | accept edits | yes - same label and behaviour |
 | plan | plan | yes - same label |
+
+The mode is not TUI-only: the session owns it (`session.set_mode`, echoed in
+`system.hello`/`session.status`), the TUI only mirrors the reply, and the
+engine enforces it. In plan mode every `PC_WRITE`/`PC_EXEC` tool is refused
+without a prompt, and `ExitPlanMode` offers "Yes, and accept edits",
+"Yes, manually approve edits" or "No, keep planning" (with a comment).
 | bypassPermissions (a real Claude mode, not in the observed cycle) | bypass permissions | yes - both skip prompts |
 | auto (risk classifier) | auto | partial - fdx has the mode but no classifier; destructive calls still prompt |
 | dontAsk | don't ask | yes - both decline whatever would prompt (allow rules still run) |

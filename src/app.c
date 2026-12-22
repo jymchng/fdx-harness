@@ -200,6 +200,8 @@ static int attach_and_open(App *ap, TuiSession *t) {
     }
     ap->cur = t;
     ap->state = ST_CONVERSATION;
+    int um = ux_mode_from_name(t->mode);
+    if (um >= 0) ap->mode = (UxMode)um;   /* reattach shows the true mode */
     app_popup_close(ap);
     ap->search_active = 0;
     ap->esc_arm = 0;
@@ -1768,7 +1770,15 @@ static void dispatch(App *ap, Key *k) {
      * approval dialog (Tab amends) and the hub rename prompt (text input) */
     if (k->code == K_BTAB && ap->state != ST_APPROVAL &&
         !ap->rename_active && !ap->hub_spawn_active) {
-        ap->mode = ux_mode_next(ap->mode);
+        UxMode next = ux_mode_next(ap->mode);
+        if (ap->cur && ap->cur->attached) {
+            /* the session owns the mode: show it only when it accepted */
+            if (tui_set_mode(ap->cur, ux_mode_ipc_name(next)) != 0) {
+                sys_msg_error(ap, "Could not change the session permission mode.");
+                return;
+            }
+        }
+        ap->mode = next;
         ap->dirty = 1;
         return;
     }
@@ -2131,16 +2141,18 @@ static void dispatch(App *ap, Key *k) {
         }
         case ST_APPROVAL: {
             TuiSession *t = app_pending_approval_session(ap);
+            int is_plan = t && !strcmp(t->appr_kind, "plan");
+            int nopts = is_plan ? 3 : UX_PERM_OPTION_COUNT;
             /* Tab opens/closes the comment field (Claude Code approval UX) */
             if (ap->appr_comment_open) {
                 switch (k->code) {
                     case K_TAB: ap->appr_comment_open = 0; return;
                     case K_ENTER: {
                         if (t) {
-                            if (ap->appr_sel == 2) tui_reject_ex(t, ap->appr_comment.s);
+                            if (ap->appr_sel == nopts - 1) tui_reject_ex(t, ap->appr_comment.s);
                             else {
-                                if (ap->appr_sel == 1) persist_approval_rule(ap, t);
-                                tui_approve_ex(t, ap->appr_sel == 1, ap->appr_comment.s);
+                                if (!is_plan && ap->appr_sel == 1) persist_approval_rule(ap, t);
+                                tui_approve_ex(t, ap->appr_sel == 0, ap->appr_comment.s);
                             }
                         }
                         sb_clear(&ap->appr_comment);
@@ -2178,23 +2190,25 @@ static void dispatch(App *ap, Key *k) {
             }
             switch (k->code) {
                 case K_UP: if (ap->appr_sel > 0) ap->appr_sel--; break;
-                case K_DOWN: if (ap->appr_sel < UX_PERM_OPTION_COUNT - 1) ap->appr_sel++; break;
+                case K_DOWN: if (ap->appr_sel < nopts - 1) ap->appr_sel++; break;
+                case K_PGUP: if (is_plan && ap->appr_plan_off > 0) ap->appr_plan_off--; break;
+                case K_PGDN: if (is_plan) ap->appr_plan_off++; break;
                 case K_TAB:
                     ap->appr_comment_open = 1;
                     sb_clear(&ap->appr_comment);
                     ap->dirty = 1;
                     break;
                 case K_CHAR: {
-                    if (k->cp >= '1' && k->cp <= (uint32_t)('0' + UX_PERM_OPTION_COUNT))
+                    if (k->cp >= '1' && k->cp <= (uint32_t)('0' + nopts))
                         ap->appr_sel = (int)(k->cp - '1');
                     break;
                 }
                 case K_ENTER: {
                     if (t) {
-                        if (ap->appr_sel == 2) tui_reject(t);
+                        if (ap->appr_sel == nopts - 1) tui_reject(t);
                         else {
-                            if (ap->appr_sel == 1) persist_approval_rule(ap, t);
-                            tui_approve(t, ap->appr_sel == 1);
+                            if (!is_plan && ap->appr_sel == 1) persist_approval_rule(ap, t);
+                            tui_approve(t, ap->appr_sel == 0);
                         }
                     }
                     ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
@@ -2356,6 +2370,7 @@ int app_run(App *ap) {
                     ap->state == ST_HELP || ap->state == ST_TRANSCRIPT) {
                     ap->state = ST_APPROVAL;
                     ap->appr_sel = 0;
+                    ap->appr_plan_off = 0;
                     ap->appr_comment_open = 0;
                     sb_clear(&ap->appr_comment);
                 }
@@ -2367,7 +2382,7 @@ int app_run(App *ap) {
          * always prompt in every mode except an explicit dontAsk decline --
          * fdx security boundary) */
         TuiSession *pending = app_pending_approval_session(ap);
-        if (pending && !ap->shell_busy) {
+        if (pending && !ap->shell_busy && strcmp(pending->appr_kind, "plan") != 0) {
             const char *tool = approval_tool_name(pending->appr_title);
             int is_edit = !strcmp(tool, "edit") || !strcmp(tool, "create") ||
                           !strcmp(tool, "delete") ||
@@ -2400,6 +2415,7 @@ int app_run(App *ap) {
             (ap->state == ST_CONVERSATION || ap->state == ST_AGENTS_HUB)) {
             ap->state = ST_APPROVAL;
             ap->appr_sel = 0;
+            ap->appr_plan_off = 0;
             ap->appr_comment_open = 0;
             sb_clear(&ap->appr_comment);
             ap->dirty = 1;

@@ -209,11 +209,23 @@ Approval *approval_new(const char *title, const char *target, const char *reason
     a->target = xstrdup(target ? target : "");
     a->reason = xstrdup(reason ? reason : "");
     a->destructive = destructive;
+    snprintf(a->kind, sizeof a->kind, "tool");
     return a;
 }
+
+Approval *approval_new_plan(const char *plan) {
+    Approval *a = approval_new("Ready to code?", "",
+                               "Review the plan below before any file is changed.",
+                               0);
+    snprintf(a->kind, sizeof a->kind, "plan");
+    a->plan = xstrdup(plan ? plan : "");
+    return a;
+}
+
 void approval_free(Approval *a) {
     if (!a) return;
     free(a->title); free(a->target); free(a->reason);
+    free(a->plan); free(a->comment);
     free(a);
 }
 

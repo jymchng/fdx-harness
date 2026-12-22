@@ -1,0 +1,24 @@
+✻ fdx / Permission Required
+ Ready to code?
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ ## Plan for: plan write a demo file
+
+ 1. Inspect the project structure and the relevant files.
+ 2. Create plan-demo.txt with a short summary.
+ 3. Report what changed.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Would you like to proceed?
+ ❯ 1. Yes, and accept edits
+   2. Yes, manually approve edits
+   3. No, keep planning
+ Tab to add a comment · PgUp/PgDn scroll
+
+
+
+
+
+
+
+
+  Esc to cancel · Tab to amend · Enter to confirm

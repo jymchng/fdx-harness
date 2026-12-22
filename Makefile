@@ -78,6 +78,7 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_recovery tests/test_security tests/test_stress \
 	tests/test_taskboard tests/test_workspace tests/test_toolreg \
 	tests/test_approvals tests/test_orchestrator tests/test_subagents \
+	tests/test_plan_mode \
 	tests/test_engine_ipc tests/test_recovery2 tests/test_ux tests/test_input \
 	tests/test_skills \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
@@ -198,6 +199,8 @@ tests/test_orchestrator: tests/test_orchestrator.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_orchestrator.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_subagents: tests/test_subagents.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_subagents.c $(ENGINE_CORE) $(LDLIBS)
+tests/test_plan_mode: tests/test_plan_mode.c $(ENGINE_CORE)
+	$(CC) $(CFLAGS) -o $@ tests/test_plan_mode.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_prompt_cache: tests/test_prompt_cache.c src/agent/prompt_cache.c src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_prompt_cache.c src/agent/prompt_cache.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 IPC_NOJSON = src/ipc/framing.c src/ipc/socket.c src/ipc/server.c \

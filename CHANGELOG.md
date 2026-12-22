@@ -7,6 +7,13 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Enforced plan mode with plan approval: the permission mode is owned by the
+  session (`session.set_mode`, shown in hello/status so reattach reflects it)
+  and the engine refuses writes, commands, `git.commit` and non-read-only MCP
+  tools while in plan mode - before always-allow rules or auto-approve config,
+  and for subagents, which inherit the mode. `ExitPlanMode` presents the plan
+  through the approval channel; approving switches to accept-edits or manual,
+  rejecting keeps planning and returns the user's comment to the model.
 - Tool suite parity with Claude Code (`docs/ux/tool-suite-parity.md`): a
   `Glob` tool with `*`/`?`/`[...]`/`**` matching and newest-first results;
   `Grep` gains regular expressions, `path`, `glob`, `-i`, `-n`, `output_mode`

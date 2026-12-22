@@ -83,6 +83,7 @@ typedef struct {
     Editor hub_spawn_ed;
     char hub_spawn_id[16];
     int appr_sel;
+    int appr_plan_off;         /* plan dialog scroll offset (lines) */
     int diff_sel, diff_open, diff_off;
     /* in-session agents panel (PRD 15.1) */
     int team_sel;

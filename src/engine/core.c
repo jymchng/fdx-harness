@@ -498,11 +498,13 @@ int engine_agent_spawn(Engine *e, Agent *parent, const char *prompt,
     }
     int depth = 0, parent_id = 0;
     unsigned caps = 0;
+    AgentMode pmode = AGM_MANUAL;
     if (parent) {
         pthread_mutex_lock(&parent->mx);
         depth = parent->delegation_depth;
         parent_id = parent->id;
         caps = parent->caps;
+        pmode = parent->mode;
         pthread_mutex_unlock(&parent->mx);
         if (depth >= e->cfg->agents_max_delegation_depth) {
             snprintf(err, errn, "delegation depth limit reached (%d)",
@@ -521,6 +523,7 @@ int engine_agent_spawn(Engine *e, Agent *parent, const char *prompt,
         pthread_mutex_lock(&child->mx);
         child->parent_id = parent_id;
         child->delegation_depth = depth + 1;
+        child->mode = pmode;   /* subagents inherit the permission mode */
         free(child->task);
         child->task = xstrdup(label && *label ? label : prompt);
         agent_push_queue(child, prompt);

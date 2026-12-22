@@ -60,6 +60,11 @@ evidence: unit suites (`make test`, 41 suites), headless PTY smoke
       `/permissions mode`; allow/deny/ask rules, session "don't ask
       again", network gating and token-aware destructive detection —
       `test_permissions`, `test_permissions_engine`, `test_ux`
+- [x] Session-owned permission mode + enforced plan mode: `session.set_mode`
+      (controller only, echoed in hello/status), engine read-only gate before
+      always-allow/auto-approve, subagent inheritance and `ExitPlanMode`
+      plan approval with accept-edits/manual/keep-planning choices —
+      `test_plan_mode`, `test_engine_ipc`
 
 ## Animation fidelity
 

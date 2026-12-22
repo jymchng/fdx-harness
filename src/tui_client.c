@@ -34,6 +34,7 @@ void tui_free(TuiSession *t) {
     free(t->appr_title);
     free(t->appr_target);
     free(t->appr_reason);
+    free(t->appr_plan);
     for (size_t i = 0; i < t->nch; i++) {
         free(t->changes[i].path);
         free(t->changes[i].before);
@@ -86,6 +87,8 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
     t->is_controller = strcmp(j_as_str(j_obj_get(hello, "role"), ""), "controller") == 0;
     snprintf(t->state, sizeof t->state, "%s",
              j_as_str(j_obj_get(hello, "status"), "READY"));
+    snprintf(t->mode, sizeof t->mode, "%s",
+             j_as_str(j_obj_get(hello, "mode"), "default"));
     j_free(hello);
     t->attached = 1;
 
@@ -259,12 +262,21 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             changed = 1;
         } else if (!strcmp(ev, "agent.approval_required")) {
             free(t->appr_title); free(t->appr_target); free(t->appr_reason);
+            free(t->appr_plan);
             t->appr_title = xstrdup(j_as_str(j_obj_get(pl, "title"), ""));
             t->appr_target = xstrdup(j_as_str(j_obj_get(pl, "target"), ""));
             t->appr_reason = xstrdup(j_as_str(j_obj_get(pl, "reason"), ""));
+            snprintf(t->appr_kind, sizeof t->appr_kind, "%s",
+                     j_as_str(j_obj_get(pl, "kind"), "tool"));
+            const char *plan = j_as_str(j_obj_get(pl, "plan"), NULL);
+            t->appr_plan = plan ? xstrdup(plan) : NULL;
             t->appr_destructive = j_as_bool(j_obj_get(pl, "destructive"), 0);
             t->appr_pending = 1;
             t->status = AG_WAITING;
+            changed = 1;
+        } else if (!strcmp(ev, "session.mode_changed")) {
+            snprintf(t->mode, sizeof t->mode, "%s",
+                     j_as_str(j_obj_get(pl, "mode"), "default"));
             changed = 1;
         } else if (!strcmp(ev, "context.updated")) {
             t->changes_dirty = 1;
@@ -320,11 +332,16 @@ void tui_approve_ex(TuiSession *t, int always, const char *comment) {
     JVal *pl = j_obj();
     j_obj_set(pl, "always", j_bool(always));
     if (comment && *comment) j_obj_set(pl, "comment", j_str(comment));
+    /* plan approvals carry the follow-up mode the user picked */
+    if (!strcmp(t->appr_kind, "plan"))
+        j_obj_set(pl, "mode", j_str(always ? "acceptEdits" : "manual"));
     int ok = 0;
     JVal *resp = NULL;
     if (ipc_client_request(t->cl, "agent.approve", pl, 2000, &ok, &resp) == 0) j_free(resp);
     free(t->appr_title); free(t->appr_target); free(t->appr_reason);
-    t->appr_title = t->appr_target = t->appr_reason = NULL;
+    free(t->appr_plan);
+    t->appr_title = t->appr_target = t->appr_reason = t->appr_plan = NULL;
+    t->appr_kind[0] = 0;
     t->appr_pending = 0;
 }
 
@@ -340,8 +357,26 @@ void tui_reject_ex(TuiSession *t, const char *comment) {
     JVal *resp = NULL;
     if (ipc_client_request(t->cl, "agent.reject", pl, 2000, &ok, &resp) == 0) j_free(resp);
     free(t->appr_title); free(t->appr_target); free(t->appr_reason);
-    t->appr_title = t->appr_target = t->appr_reason = NULL;
+    free(t->appr_plan);
+    t->appr_title = t->appr_target = t->appr_reason = t->appr_plan = NULL;
+    t->appr_kind[0] = 0;
     t->appr_pending = 0;
+}
+
+/* Set the session-owned permission mode. Returns 0 only when the session
+ * accepted it, so the TUI never displays a mode the session does not have. */
+int tui_set_mode(TuiSession *t, const char *mode) {
+    if (!t->cl || !t->attached) return -1;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "mode", j_str(mode ? mode : ""));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "session.set_mode", pl, 1500, &ok, &resp);
+    if (rc == 0 && ok)
+        snprintf(t->mode, sizeof t->mode, "%s",
+                 j_as_str(j_obj_get(resp, "mode"), mode ? mode : "default"));
+    j_free(resp);
+    return (rc == 0 && ok) ? 0 : -1;
 }
 
 int tui_refresh_changes(TuiSession *t, int diff_index) {

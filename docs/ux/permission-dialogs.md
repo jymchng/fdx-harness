@@ -71,6 +71,21 @@ flag values `[OBSERVED --help]`; fdx code `src/permissions.c`,
 | manual | nothing | default |
 | accept edits | non-destructive file edits/writes and `mkdir`/`touch`/`mv`/`cp`/`ln` | destructive ops still prompt |
 | plan | nothing (read-only exploration) | plan approval at the end |
+
+### Plan approval (`ExitPlanMode`) `[FDX]`
+
+In plan mode the engine refuses every write/execute tool (and MCP tools that
+are not known read-only) without prompting; reads, listings and searches keep
+working. The model ends its turn with `ExitPlanMode(plan)`, shown as
+`Ready to code?` with the plan text (PgUp/PgDn scroll) and three choices:
+
+| choice | effect |
+| --- | --- |
+| 1. Yes, and accept edits | leaves plan mode, switches the session to `acceptEdits` |
+| 2. Yes, manually approve edits | leaves plan mode, switches the session to `manual` |
+| 3. No, keep planning (or Esc) | stays in plan mode; the optional Tab comment is returned to the model |
+
+Subagents inherit the mode, so a delegated worker cannot write either.
 | auto | everything non-destructive | fdx has no classifier; same guard as bypass |
 | don't ask | nothing — auto-declines whatever would prompt | allow rules still run |
 | bypass | everything non-destructive | destructive ops **always** prompt |

@@ -278,6 +278,53 @@ int main(void) {
     CHECK(ne > 0 && saw_task_events);
     j_free(ev);
 
+    /* permission mode is session-owned: controller-only, survives reattach */
+    {
+        JVal *pl2 = j_obj();
+        j_obj_set(pl2, "mode", j_str("plan"));
+        JVal *mr = NULL;
+        CHECK(rpc(c, "session.set_mode", pl2, &mr) == 0);
+        CHECK(mr && !strcmp(j_as_str(j_obj_get(mr, "mode"), ""), "plan"));
+        j_free(mr);
+        JVal *st = NULL;
+        CHECK(rpc(c, "session.status", j_obj(), &st) == 0);
+        CHECK(!strcmp(j_as_str(j_obj_get(st, "mode"), ""), "plan"));
+        j_free(st);
+
+        /* reattach: a fresh controller sees the true mode from hello/status */
+        ipc_client_free(c);
+        c = connect_controller(&mgr, id);
+        CHECK(c != NULL);
+        st = NULL;
+        CHECK(rpc(c, "session.status", j_obj(), &st) == 0);
+        CHECK(!strcmp(j_as_str(j_obj_get(st, "mode"), ""), "plan"));
+        j_free(st);
+
+        /* observers may read but never change it */
+        char sock[700];
+        session_socket_path(&mgr.rt, id, sock, sizeof sock);
+        FdxIpcClient *obs = ipc_client_new(sock, FDX_DEFAULT_MAX_MSG);
+        CHECK(ipc_client_connect(obs, 3000) == 0);
+        char err[256];
+        JVal *hello = NULL;
+        CHECK(ipc_client_hello(obs, "obs", "observer", &hello, err, sizeof err) == 0);
+        CHECK(!strcmp(j_as_str(j_obj_get(hello, "mode"), ""), "plan"));
+        j_free(hello);
+        int ok2 = 0;
+        JVal *resp2 = NULL;
+        JVal *opl = j_obj();
+        j_obj_set(opl, "mode", j_str("default"));
+        int rc2 = ipc_client_request(obs, "session.set_mode", opl, 3000, &ok2, &resp2);
+        CHECK(rc2 == 0 && ok2 == 0);       /* denied */
+        j_free(resp2);
+        ipc_client_free(obs);
+
+        /* restore */
+        pl2 = j_obj();
+        j_obj_set(pl2, "mode", j_str("default"));
+        CHECK(rpc(c, "session.set_mode", pl2, NULL) == 0);
+    }
+
     /* role enforcement: a fresh observer cannot mutate (PRD 15.3) */
     {
         char sock[700];
