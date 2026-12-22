@@ -510,6 +510,13 @@ def render_main():
         send(app, "m", 0.5)                             # hub model picker
         goldens["38-hub-model-picker"] = frame(app)
         send(app, "\x1b", 0.4)                          # close the picker
+        send(app, "\x06", 0.5)                          # Ctrl+F filter
+        send(app, "zzz", 0.4)
+        assert wait_for(app, 'No sessions match "zzz"', 2.0), "empty filter state"
+        send(app, "\x15", 0.2)                          # clear the query
+        send(app, "hello", 0.4)
+        goldens["39-hub-filter"] = frame(app)
+        send(app, "\x1b", 0.4)                          # clear the filter
         send(app, "?", 0.5)                             # hub help
         assert wait_for(app, "model for new sessions", 3.0), "hub help lists model key"
         send(app, "\x1b", 0.4)

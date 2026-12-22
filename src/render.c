@@ -773,6 +773,7 @@ static void draw_help(App *ap, int y0, int rows) {
         { "Enter/Right",     "open the selected session" },
         { "Space",           "reply in place (composer)" },
         { "Tab",             "details pane (J/K select · x stop)" },
+        { "Ctrl+F",          "filter by name, task, project, state or section" },
         { "M",               "model for new sessions from this window" },
         { "Ctrl+S",          "compact / section view" },
         { "Ctrl+R",          "rename the selected session" },
@@ -842,7 +843,9 @@ static void draw_footer(App *ap, int y0) {
     } else {
         const char *hints;
         if (ap->state == ST_AGENTS_HUB) {
-            if (ap->hub_reply_active)
+            if (ap->hub_filter_active)
+                hints = "type to filter · enter apply · esc clear";
+            else if (ap->hub_reply_active)
                 hints = "enter send · esc cancel";
             else if (ap->hub_spawn_active)
                 hints = "enter spawn · esc cancel";
@@ -851,7 +854,7 @@ static void draw_footer(App *ap, int y0) {
             else if (ap->hub_details)
                 hints = "↑↓ session · A spawn · J/K agent · x stop · m model · tab close · enter resume";
             else
-                hints = "enter to resume · space to reply · tab details · m model · ctrl+s view · ctrl+r rename";
+                hints = "enter to resume · space to reply · tab details · ctrl+f filter · m model · ctrl+s view";
         } else if (ap->state == ST_RESUME)
             hints = "type to filter · ↑↓ select · enter resume · ctrl+r rename · ctrl+d archive · tab agents hub · esc cancel";
         else if (ap->state == ST_REWIND)
@@ -1026,6 +1029,36 @@ static void hub_sort(App *ap) {
     }
 }
 
+/* Ctrl+F narrows the hub to sessions whose id, task, project, state or
+ * lifecycle section contains the query (case-insensitive). */
+static int hub_matches(TuiSession *t, const char *q) {
+    if (!q[0]) return 1;
+    return strcasestr(t->id, q) || strcasestr(t->task, q) ||
+           strcasestr(t->project, q) || strcasestr(t->state, q) ||
+           strcasestr(hub_section_name(hub_rank(t->status)), q);
+}
+
+void hub_refresh(App *ap) {
+    char keep[16] = "";
+    if (ap->hub_view && ap->hub_sel >= 0 && (size_t)ap->hub_sel < ap->hub_view_n)
+        snprintf(keep, sizeof keep, "%s", ap->hub_view[ap->hub_sel]->id);
+    hub_sort(ap);
+    free(ap->hub_view);
+    ap->hub_view = xmalloc((ap->nsess ? ap->nsess : 1) * sizeof *ap->hub_view);
+    ap->hub_view_n = 0;
+    const char *q = ap->hub_filter_ed.buf.s;
+    for (size_t i = 0; i < ap->nsess; i++)
+        if (hub_matches(ap->sess[i], q)) ap->hub_view[ap->hub_view_n++] = ap->sess[i];
+    /* A status change reorders the list; follow the selected session instead
+     * of leaving the index pointing at whatever row took its place. */
+    if (keep[0])
+        for (size_t i = 0; i < ap->hub_view_n; i++)
+            if (!strcmp(ap->hub_view[i]->id, keep)) { ap->hub_sel = (int)i; return; }
+    if (ap->hub_sel >= (int)ap->hub_view_n)
+        ap->hub_sel = ap->hub_view_n ? (int)ap->hub_view_n - 1 : 0;
+    if (ap->hub_sel < 0) ap->hub_sel = 0;
+}
+
 static int hub_status_color(AgentStatus s) {
     switch (s) {
         case AG_WORKING: return ux_color(UXC_ACCENT);
@@ -1063,9 +1096,7 @@ static const char *hub_meta_str(TuiSession *t, char *buf, size_t n) {
 
 /* Compact hub row: one line per session with the status and what it is doing,
  * mirroring Claude's Ctrl+S view. */
-static void draw_hub_row_compact(App *ap, int y, size_t i, int W) {
-    TuiSession *t = ap->sess[i];
-    int sel = (int)i == ap->hub_sel;
+static void draw_hub_row_compact(App *ap, int y, TuiSession *t, int sel, int W) {
     put_text(0, y, sel ? "  ❯ " : "    ", sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
     put_text(4, y, agent_status_sym(t->status), hub_status_color(t->status), 0, W - 4);
     char idlabel[96];
@@ -1084,9 +1115,7 @@ static void draw_hub_row_compact(App *ap, int y, size_t i, int W) {
     free(cut);
 }
 
-static void draw_hub_row(App *ap, int y, size_t i, int with_task, int W) {
-    TuiSession *t = ap->sess[i];
-    int sel = (int)i == ap->hub_sel;
+static void draw_hub_row(App *ap, int y, TuiSession *t, int sel, int with_task, int W) {
     put_text(0, y, sel ? "  ❯ " : "    ", sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
     put_text(4, y, agent_status_sym(t->status), hub_status_color(t->status), 0, W - 4);
     char idlabel[96];
@@ -1153,6 +1182,21 @@ static void draw_reply_bar(App *ap, int y, int W) {
         put_right(y, hint, FG_GRAY, AT_DIM);
 }
 
+static void draw_filter_bar(App *ap, int y, int W) {
+    const char *label = "Filter: ";
+    int lw = str_disp_width(label);
+    put_text(0, y, label, FG_GRAY, AT_DIM, W);
+    put_text(lw, y, ap->hub_filter_ed.buf.s, FG_DEFAULT, 0, W - lw);
+    if (ap->hub_filter_active) {
+        int cx = lw + prefix_width(ap->hub_filter_ed.buf.s, ap->hub_filter_ed.cur);
+        if (cx < W) put_cell(cx, y, ' ', FG_DEFAULT, AT_REV);
+    }
+    const char *hint = ap->hub_filter_active ? "enter apply · esc clear"
+                                            : "ctrl+f edit · esc clear";
+    if (W - lw - (int)ap->hub_filter_ed.buf.len > (int)strlen(hint) + 2)
+        put_right(y, hint, FG_GRAY, AT_DIM);
+}
+
 /* ---- hub details pane (Tab): metadata + agent.list mirror ---- */
 
 static int hub_agent_status_color(const char *s) {
@@ -1191,9 +1235,9 @@ static void draw_hub_agent_row(int y, int W, JVal *a, int compact, int sel) {
  * the agents in the session. Rows are compacted (short labels, joined
  * status line) below 56 columns so 60x20 and 40x16 stay usable. */
 static void draw_hub_details(App *ap, int y0, int rows, int W) {
-    if (rows <= 0 || ap->nsess == 0) return;
+    if (rows <= 0 || ap->hub_view_n == 0) return;
     int y = y0, ymax = y0 + rows;
-    TuiSession *t = ap->sess[ap->hub_sel];
+    TuiSession *t = ap->hub_view[ap->hub_sel];
     int compact = W < 56;
 
     char hdr[96];
@@ -1448,35 +1492,44 @@ static void draw_rewind(App *ap, int y0, int rows) {
 static void draw_hub(App *ap, int y0, int height) {
     int W = term_w();
     int H = term_h();
-    int prompt = (ap->rename_active || ap->hub_spawn_active || ap->hub_reply_active) ? 1 : 0;
+    int filter_bar = ap->hub_filter_active || ap->hub_filter_ed.buf.len > 0;
+    int prompt = (ap->rename_active || ap->hub_spawn_active || ap->hub_reply_active || filter_bar) ? 1 : 0;
     int note = (ap->hub_note[0] && !ap->hub_details && !prompt) ? 1 : 0;
     int rows = height - prompt - note;
     if (rows < 1) rows = 1;
     if (ap->rename_active) draw_rename_bar(ap, y0 + height - 1, W);
     else if (ap->hub_spawn_active) draw_spawn_bar(ap, y0 + height - 1, W);
     else if (ap->hub_reply_active) draw_reply_bar(ap, y0 + height - 1, W);
+    else if (filter_bar) draw_filter_bar(ap, y0 + height - 1, W);
     else if (note) {
         char *cut = ellipsize(ap->hub_note, W - 4);
         put_text(2, y0 + height - 1, cut,
                  ap->hub_note_err ? ux_color(UXC_ERROR) : ux_color(UXC_SUCCESS), 0, W - 4);
         free(cut);
     }
-    hub_sort(ap);
-    if (ap->hub_sel >= (int)ap->nsess) ap->hub_sel = ap->nsess ? (int)ap->nsess - 1 : 0;
-    if (ap->hub_sel < 0) ap->hub_sel = 0;
+    hub_refresh(ap);
 
     if (ap->hub_error[0]) {
         char *er = ellipsize(ap->hub_error, W - 4);
         put_text(2, y0 + rows - 1, er, ux_color(UXC_ERROR), 0, W - 4);
         free(er);
     }
-    if (ap->nsess == 0) {
-        put_text(2, y0, "No live sessions discovered.", FG_GRAY, AT_DIM, W - 2);
-        put_text(2, y0 + 1, "Press N to create one - it runs as an independent process.",
-                 FG_GRAY, AT_DIM, W - 2);
-        if (rows > 4)
-            put_text(2, y0 + rows - 1, "Sessions keep running after you detach; reattach any time.",
+    if (ap->hub_view_n == 0) {
+        if (ap->hub_filter_ed.buf.len) {
+            char empty[360];
+            snprintf(empty, sizeof empty, "No sessions match \"%s\".",
+                     ap->hub_filter_ed.buf.s);
+            put_text(2, y0, empty, FG_GRAY, AT_DIM, W - 2);
+            put_text(2, y0 + 1, "Ctrl+F edits the filter · Esc clears it.",
                      FG_GRAY, AT_DIM, W - 2);
+        } else {
+            put_text(2, y0, "No live sessions discovered.", FG_GRAY, AT_DIM, W - 2);
+            put_text(2, y0 + 1, "Press N to create one - it runs as an independent process.",
+                     FG_GRAY, AT_DIM, W - 2);
+            if (rows > 4)
+                put_text(2, y0 + rows - 1, "Sessions keep running after you detach; reattach any time.",
+                         FG_GRAY, AT_DIM, W - 2);
+        }
         if (ap->popup.kind != POPUP_NONE) draw_popup(ap, y0 + rows - 1);
         return;
     }
@@ -1487,7 +1540,7 @@ static void draw_hub(App *ap, int y0, int height) {
     if (ap->hub_details && rows >= 8) {
         det = rows >= 16 ? rows / 2 : 6;
         /* grow for a longer agent list, but never squeeze the list below 3 */
-        size_t na = ap->hub_agents && !strcmp(ap->hub_agents_id, ap->sess[ap->hub_sel]->id)
+        size_t na = ap->hub_agents && !strcmp(ap->hub_agents_id, ap->hub_view[ap->hub_sel]->id)
                     ? j_arr_len(ap->hub_agents) : 0;
         int want = 5 + (int)(na > 5 ? 5 : na) + (ap->hub_note[0] ? 1 : 0);
         if (want > det) det = want;
@@ -1501,10 +1554,10 @@ static void draw_hub(App *ap, int y0, int height) {
     int with_desc = H >= 22;
     int nsec = 0, last = -1;
     int items_rows = 0;
-    for (size_t i = 0; i < ap->nsess; i++) {
-        int r = hub_rank(ap->sess[i]->status);
+    for (size_t i = 0; i < ap->hub_view_n; i++) {
+        int r = hub_rank(ap->hub_view[i]->status);
         if (r != last) { nsec++; last = r; }
-        items_rows += ap->sess[i]->task[0] ? 2 : 1;
+        items_rows += ap->hub_view[i]->task[0] ? 2 : 1;
     }
     int sec_rows = nsec * (with_desc ? 2 : 1) + (nsec > 0 ? nsec - 1 : 0);
     int sections = !ap->hub_compact && H >= 18 && items_rows + sec_rows <= listrows;
@@ -1517,8 +1570,9 @@ static void draw_hub(App *ap, int y0, int height) {
     if (sections) {
         int y = y0;
         last = -1;
-        for (size_t i = 0; i < ap->nsess && y < y0 + listrows; i++) {
-            int r = hub_rank(ap->sess[i]->status);
+        for (size_t i = 0; i < ap->hub_view_n && y < y0 + listrows; i++) {
+            TuiSession *t = ap->hub_view[i];
+            int r = hub_rank(t->status);
             if (r != last) {
                 if (last >= 0) y++;
                 if (y >= y0 + listrows) break;
@@ -1530,8 +1584,8 @@ static void draw_hub(App *ap, int y0, int height) {
                 }
                 last = r;
             }
-            int with_task = ap->sess[i]->task[0] && y + 1 < y0 + listrows;
-            draw_hub_row(ap, y, i, with_task, W);
+            int with_task = t->task[0] && y + 1 < y0 + listrows;
+            draw_hub_row(ap, y, t, (int)i == ap->hub_sel, with_task, W);
             y += with_task ? 2 : 1;
         }
     } else {
@@ -1541,13 +1595,14 @@ static void draw_hub(App *ap, int y0, int height) {
             int first = ap->hub_sel >= cap ? ap->hub_sel - cap + 1 : 0;
             for (int r = 0; r < cap; r++) {
                 size_t idx = (size_t)(first + r);
-                if (idx >= ap->nsess) break;
-                if (ap->hub_compact) draw_hub_row_compact(ap, y0 + r, idx, W);
-                else draw_hub_row(ap, y0 + r, idx, 0, W);
+                if (idx >= ap->hub_view_n) break;
+                TuiSession *t = ap->hub_view[idx];
+                if (ap->hub_compact) draw_hub_row_compact(ap, y0 + r, t, (int)idx == ap->hub_sel, W);
+                else draw_hub_row(ap, y0 + r, t, (int)idx == ap->hub_sel, 0, W);
             }
-            if (first + cap < (int)ap->nsess) {
+            if (first + cap < (int)ap->hub_view_n) {
                 char badge[48];
-                snprintf(badge, sizeof badge, "↓ %d more", (int)ap->nsess - first - cap);
+                snprintf(badge, sizeof badge, "↓ %d more", (int)ap->hub_view_n - first - cap);
                 put_right(y0 + cap - 1, badge, FG_GRAY, AT_DIM);
             }
         }

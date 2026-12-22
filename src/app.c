@@ -206,10 +206,11 @@ static void rewind_apply(App *ap) {
 /* ---- Agents Hub details pane ---- */
 
 static TuiSession *hub_selected(App *ap) {
-    if (ap->nsess == 0) return NULL;
+    hub_refresh(ap);
+    if (ap->hub_view_n == 0) return NULL;
     if (ap->hub_sel < 0) ap->hub_sel = 0;
-    if (ap->hub_sel >= (int)ap->nsess) ap->hub_sel = (int)ap->nsess - 1;
-    return ap->sess[ap->hub_sel];
+    if (ap->hub_sel >= (int)ap->hub_view_n) ap->hub_sel = (int)ap->hub_view_n - 1;
+    return ap->hub_view[ap->hub_sel];
 }
 
 /* refresh the agent.list mirror for the selected session (details pane) */
@@ -2234,7 +2235,7 @@ static void dispatch(App *ap, Key *k) {
     /* Shift+Tab cycles the permission mode everywhere except in the
      * approval dialog (Tab amends) and the hub rename prompt (text input) */
     if (k->code == K_BTAB && ap->state != ST_APPROVAL &&
-        !ap->rename_active && !ap->hub_spawn_active && !ap->hub_reply_active) {
+        !ap->rename_active && !ap->hub_spawn_active && !ap->hub_reply_active && !ap->hub_filter_active) {
         UxMode next = ux_mode_next(ap->mode);
         if (ap->cur && ap->cur->attached) {
             /* the session owns the mode: show it only when it accepted */
@@ -2254,10 +2255,13 @@ static void dispatch(App *ap, Key *k) {
             ap->transcript_off += 3 * dir;
             if (ap->transcript_off < 0) ap->transcript_off = 0;
         } else if (ap->state == ST_AGENTS_HUB && !ap->rename_active &&
-                   !ap->hub_spawn_active && !ap->hub_reply_active) {
+                   !ap->hub_spawn_active && !ap->hub_reply_active &&
+                   !ap->hub_filter_active && ap->popup.kind == POPUP_NONE) {
+            hub_refresh(ap);
             ap->hub_sel -= dir;
             if (ap->hub_sel < 0) ap->hub_sel = 0;
-            if (ap->hub_sel >= (int)ap->nsess) ap->hub_sel = ap->nsess ? (int)ap->nsess - 1 : 0;
+            if (ap->hub_sel >= (int)ap->hub_view_n)
+                ap->hub_sel = ap->hub_view_n ? (int)ap->hub_view_n - 1 : 0;
             if (ap->hub_details) hub_fetch_agents(ap);
         } else if (ap->state == ST_RESUME) {
             ap->resume_sel -= dir;
@@ -2292,6 +2296,33 @@ static void dispatch(App *ap, Key *k) {
                     case K_ENTER:
                     case K_TAB: app_popup_accept(ap); break;
                     case K_ESC: app_popup_close(ap); break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
+            hub_refresh(ap);
+            n = ap->hub_view_n;
+            if (ap->hub_filter_active) {     /* Ctrl+F prompt owns the keys */
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(&ap->hub_filter_ed, k->cp); break;
+                    case K_BSP: ed_backspace(&ap->hub_filter_ed); break;
+                    case K_DEL: ed_delete(&ap->hub_filter_ed); break;
+                    case K_LEFT: ed_left(&ap->hub_filter_ed); break;
+                    case K_RIGHT: ed_right(&ap->hub_filter_ed); break;
+                    case K_HOME: ed_home(&ap->hub_filter_ed); break;
+                    case K_END: ed_end(&ap->hub_filter_ed); break;
+                    case CTRL_KEY('a'): ed_home(&ap->hub_filter_ed); break;
+                    case CTRL_KEY('e'): ed_end(&ap->hub_filter_ed); break;
+                    case CTRL_KEY('u'): ed_kill_home(&ap->hub_filter_ed); break;
+                    case CTRL_KEY('k'): ed_kill_end(&ap->hub_filter_ed); break;
+                    case CTRL_KEY('w'): ed_kill_word(&ap->hub_filter_ed); break;
+                    case CTRL_KEY('y'): ed_yank(&ap->hub_filter_ed); break;
+                    case K_ENTER: ap->hub_filter_active = 0; break;
+                    case K_ESC:
+                        ap->hub_filter_active = 0;
+                        ed_clear(&ap->hub_filter_ed);
+                        break;
                     default: break;
                 }
                 ap->dirty = 1;
@@ -2405,6 +2436,10 @@ static void dispatch(App *ap, Key *k) {
                     ap->hub_compact = !ap->hub_compact;
                     ap->dirty = 1;
                     break;
+                case CTRL_KEY('f'):          /* filter the hub list */
+                    ap->hub_filter_active = 1;
+                    ap->dirty = 1;
+                    break;
                 case K_TAB: {                /* details pane on/off */
                     ap->hub_details = !ap->hub_details;
                     ap->hub_note[0] = 0;
@@ -2422,14 +2457,14 @@ static void dispatch(App *ap, Key *k) {
                 case K_ENTER:
                 case K_RIGHT: {          /* → is equivalent to Attach */
                     if (n > 0) {
-                        TuiSession *t = ap->sess[ap->hub_sel];
+                        TuiSession *t = ap->hub_view[ap->hub_sel];
                         if (t->responds) attach_and_open(ap, t);
                     }
                     break;
                 }
                 case CTRL_KEY('r'): {
                     if (n > 0) {
-                        TuiSession *t = ap->sess[ap->hub_sel];
+                        TuiSession *t = ap->hub_view[ap->hub_sel];
                         ap->rename_active = 1;
                         snprintf(ap->rename_id, sizeof ap->rename_id, "%s", t->id);
                         ed_set_text(&ap->rename_ed, t->task);
@@ -2446,7 +2481,7 @@ static void dispatch(App *ap, Key *k) {
                         ed_clear(&ap->new_ed);
                     } else if ((k->cp == 'a' || k->cp == 'A') && ap->hub_details) {
                         if (n > 0) {     /* spawn a subagent from the details pane */
-                            TuiSession *t = ap->sess[ap->hub_sel];
+                            TuiSession *t = ap->hub_view[ap->hub_sel];
                             ap->hub_spawn_active = 1;
                             snprintf(ap->hub_spawn_id, sizeof ap->hub_spawn_id,
                                      "%s", t->id);
@@ -2472,7 +2507,7 @@ static void dispatch(App *ap, Key *k) {
                         app_show_help(ap);
                     } else if (k->cp == 'd' || k->cp == 'D') {
                         if (n > 0) {
-                            TuiSession *t = ap->sess[ap->hub_sel];
+                            TuiSession *t = ap->hub_view[ap->hub_sel];
                             tui_detach(t);   /* session keeps running (Rule 2) */
                         }
                     } else if (k->cp == 'q' || k->cp == 'Q') {
@@ -2483,7 +2518,11 @@ static void dispatch(App *ap, Key *k) {
                 case CTRL_KEY('c'): ap->state = ap->cur ? ST_CONVERSATION : ST_EXIT; break;
                 case CTRL_KEY('g'): ap->state = ap->cur ? ST_CONVERSATION : ST_EXIT; break;
                 case K_ESC:
-                    if (ap->hub_details) {   /* close the pane first */
+                    if (ap->hub_filter_ed.buf.len) {   /* clear the filter first */
+                        ed_clear(&ap->hub_filter_ed);
+                        ap->hub_filter_active = 0;
+                        ap->dirty = 1;
+                    } else if (ap->hub_details) {   /* close the pane first */
                         ap->hub_details = 0;
                         ap->hub_note[0] = 0;
                         j_free(ap->hub_agents);

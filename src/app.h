@@ -83,6 +83,10 @@ typedef struct {
     int next_att_id;
     int hub_sel;
     int hub_compact;                 /* Ctrl+S: flat status rows instead of sections */
+    TuiSession **hub_view;           /* sorted, filtered sessions the hub shows */
+    size_t hub_view_n;
+    int hub_filter_active;           /* Ctrl+F filter input owns the keys */
+    Editor hub_filter_ed;
     int rename_active;               /* Ctrl+R rename prompt in the hub */
     char hub_error[256];             /* last hub action error (visible) */
     Editor rename_ed;
