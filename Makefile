@@ -75,7 +75,8 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_taskboard tests/test_workspace tests/test_toolreg \
 	tests/test_approvals tests/test_orchestrator tests/test_subagents \
 	tests/test_engine_ipc tests/test_recovery2 tests/test_ux tests/test_skills \
-	tests/test_prompt_cache tests/test_mcp tests/test_provider_retry tests/test_fileindex
+	tests/test_prompt_cache tests/test_mcp tests/test_provider_retry \
+	tests/test_tools_exec tests/test_fileindex
 
 test: $(TESTS)
 	@fail=0; for t in $(TESTS); do \
@@ -148,6 +149,8 @@ tests/test_workspace: tests/test_workspace.c src/engine/workspace.c src/agent/to
 	$(CC) $(CFLAGS) -o $@ tests/test_workspace.c src/engine/workspace.c src/agent/tools.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c $(LDLIBS)
 tests/test_toolreg: tests/test_toolreg.c src/engine/toolreg.c src/engine/procmgr.c src/engine/codeintel.c src/agent/tools.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_toolreg.c src/engine/toolreg.c src/engine/procmgr.c src/engine/codeintel.c src/agent/tools.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c $(LDLIBS)
+tests/test_tools_exec: tests/test_tools_exec.c src/agent/tools.c src/util.c src/text.c src/diffutil.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_tools_exec.c src/agent/tools.c src/util.c src/text.c src/diffutil.c src/ipc/json.c $(LDLIBS)
 tests/test_approvals: tests/test_approvals.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_approvals.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_orchestrator: tests/test_orchestrator.c $(ENGINE_CORE)

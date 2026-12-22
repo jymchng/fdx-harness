@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 30 suites
+make test          # all 31 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (30 entries).
+The suite list is the `TESTS` variable in the `Makefile` (31 entries).
 
 `make docs-check` verifies that the suite and visual-screen counts quoted in
 the docs match the `Makefile` and `tests/visual_capture.py`.
@@ -31,6 +31,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_recovery / test_recovery2 | crash recovery, disconnect-during-mission |
 | test_security | permission enforcement, path boundaries |
 | test_stress | bounded queues under load |
+| test_tools_exec | command tool: 4 MB throughput, 256 KB cap + truncation line, background children, timeout/cancel, exit codes, fd leaks; search outside the cwd |
 | test_taskboard / test_workspace / test_toolreg / test_approvals / test_orchestrator / test_subagents / test_engine_ipc | execution engine (subagents: spawn/wait, delegation depth, capability inheritance) |
 | test_provider_retry | provider HTTP retry policy: 429/5xx retry-then-success, exhaustion, fail-fast 401, cancel during backoff (against the mock Messages API) |
 
@@ -47,7 +48,8 @@ make shell-check # PTY regression: Ctrl+L during a running ! shell must not cras
 The smoke test reconstructs the visible screen from the ANSI stream and
 asserts: hub contents, session creation, `/help` output, file mentions,
 the Claude Code-style permission card (numbered options), tool blocks
-(`⏺` header, `⎿` result), footer hints and the status panel. Its escape
+(`⏺` header, `⎿` result), `!` shell commands with arguments, quotes, a pipe and stderr, footer
+hints and the status panel. Its escape
 emulator buffers incomplete sequences so read boundaries cannot corrupt
 frames; leaked session processes are cleaned up with
 `pkill -f -- '--runtime-dir …'`.
