@@ -732,7 +732,7 @@ int ui_input_rows(App *ap) {
 static void draw_help(App *ap, int y0, int rows) {
     int W = term_w();
     typedef struct { const char *k, *d; } HelpItem;
-    static const HelpItem CONV[] = {
+    static const HelpItem ITEMS[] = {
         { "Enter",           "send message" },
         { "Ctrl+C",          "interrupt · clear input · exit" },
         { "Esc",             "interrupt the agent (work is kept)" },
@@ -759,24 +759,27 @@ static void draw_help(App *ap, int y0, int rows) {
         { "?",               "this help" },
     };
     /* Every action of the Agents Hub, including the details-pane ones. */
-    static const HelpItem HUB[] = {
-        { "↑/↓",     "select session" },
-        { "Enter/→", "attach to session" },
-        { "Space",   "reply without attaching" },
-        { "N",       "new session" },
-        { "Ctrl+S",  "compact / sectioned view" },
-        { "Tab",     "details pane" },
-        { "Ctrl+R",  "rename session" },
-        { "D",       "detach session" },
-        { "X",       "stop agent (details)" },
-        { "A",       "spawn subagent (details)" },
-        { "J/K",     "select agent (details)" },
-        { "Q",       "quit" },
-        { "?",       "close help" },
+    static const HelpItem HUB_ITEMS[] = {
+        { "Up/Down",     "move the session selection" },
+        { "Enter/Right", "open the selected session" },
+        { "Space",       "reply in place (composer)" },
+        { "Tab",         "details pane" },
+        { "J/K",         "select agent (details)" },
+        { "X",           "stop agent (details)" },
+        { "A",           "spawn subagent (details)" },
+        { "M",           "model for new sessions from this window" },
+        { "Ctrl+S",      "compact / section view" },
+        { "Ctrl+R",      "rename the selected session" },
+        { "N",           "new session" },
+        { "D",           "detach (the session keeps running)" },
+        { "Q",           "quit the TUI" },
+        { "Ctrl+G",      "back to the conversation" },
+        { "?",           "this help" },
     };
-    int hub = ap->help_return == ST_AGENTS_HUB;
-    const HelpItem *items = hub ? HUB : CONV;
-    int n = (int)((hub ? sizeof HUB : sizeof CONV) / sizeof *items);
+    int hub = ap->state == ST_AGENTS_HUB || ap->help_return == ST_AGENTS_HUB;
+    const HelpItem *items = hub ? HUB_ITEMS : ITEMS;
+    int n = hub ? (int)(sizeof HUB_ITEMS / sizeof HUB_ITEMS[0])
+                : (int)(sizeof ITEMS / sizeof ITEMS[0]);
     int keyw = 0, descw = 0;
     for (int i = 0; i < n; i++) {
         int w = str_disp_width(items[i].k);
@@ -1420,6 +1423,7 @@ static void draw_hub(App *ap, int y0, int height) {
         if (rows > 4)
             put_text(2, y0 + rows - 1, "Sessions keep running after you detach; reattach any time.",
                      FG_GRAY, AT_DIM, W - 2);
+        if (ap->popup.kind != POPUP_NONE) draw_popup(ap, y0 + rows - 1);
         return;
     }
 
@@ -1496,6 +1500,7 @@ static void draw_hub(App *ap, int y0, int height) {
     }
 
     if (det > 0) draw_hub_details(ap, y0 + listrows, det, W);
+    if (ap->popup.kind != POPUP_NONE) draw_popup(ap, y0 + height - 1);
 }
 
 /* ---- approval card (structure measured from Claude Code v2.1.336) ---- */

@@ -60,3 +60,36 @@ The larger gap above is now closed in the tool block itself:
   preview is live, not only in the history snapshot.
 - Visual goldens: `33-write-preview` (numbered content) and `34-edit-diff`
   (red/green diff), plus `test_ux` coverage for diff line colors.
+
+## Background / terminal tools (task Q)
+
+Captures: `claude-q-*.txt` (Claude Code 2.1.336, tmux socket `fdx-parity-q`)
+and `fdx-q-*.txt` (fdx with the same gateway).
+
+Claude Code:
+- A background Bash call renders `$ <command>` while running, then a
+  completion line (`Background command "..." completed (exit code 0)`).
+- The footer shows `N shell · ↓ to manage`; the task view (`↓`, Enter) shows
+  `Status: running`, `Runtime`, the full `Command`, the `Output` section and
+  the keys `x to stop · Enter/Space to close · Esc to close`.
+- `x` stops the shell and closes the task view.
+
+fdx:
+- Background terminal tools are plain activity rows: `⏺ Ran \`sleep 120\` ✓`
+  followed by the request's transient `⎿ Waiting for the model`, and only a
+  footer counter (`1 background task`). There is no tasks view with status,
+  runtime, output or a stop action.
+
+Gap fixed here (presentation): terminal tool rows now carry their own state
+instead of the request status:
+
+- `Started terminal \`<cmd>\`` with `$ <cmd>` and `status: running in background`
+- `Read terminal proc-N` with the captured output (normal 3-line collapse,
+  full text in `ctrl+o`)
+- `Stopped terminal proc-N` / `Signalled terminal proc-N` with `status: stopped`
+- `terminal.list` / `terminal.write` show the process list / bytes written
+
+Visual golden `37-background-terminal` pins the start → read → stop
+transitions, the collapsed output and the stopped status. The remaining
+larger gap is a live task-manager view with a kill action; fdx still exposes
+the process through the terminal tools rather than a dedicated pane.

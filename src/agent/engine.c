@@ -157,6 +157,25 @@ static void bucket_set_detail(Bucket *b, char *detail, ActDetailKind kind) {
     b->detail_kind = kind;
 }
 
+char *terminal_activity_detail(const char *name, const char *arg,
+                               const char *input, const char *output, int ok) {
+    if (!name || strncmp(name, "terminal.", 9)) return NULL;
+    Sb d; sb_init(&d);
+    if (!strcmp(name, "terminal.start"))
+        sb_addf(&d, "$ %s\nstatus: %s", arg ? arg : "",
+                ok ? "running in background" : "failed to start");
+    else if (!strcmp(name, "terminal.read"))
+        sb_addf(&d, "%s", output && *output ? output : "(no output yet)");
+    else if (!strcmp(name, "terminal.stop") || !strcmp(name, "terminal.signal"))
+        sb_addf(&d, "status: %s", ok ? "stopped" : "stop failed");
+    else if (!strcmp(name, "terminal.list"))
+        sb_add(&d, output ? output : "[]");
+    else if (!strcmp(name, "terminal.write"))
+        sb_addf(&d, "wrote %zu bytes", input ? strlen(input) : 0);
+    if (d.len == 0) { sb_free(&d); return NULL; }
+    return d.s;
+}
+
 /* ---- bucket (activity consolidation, PRD section 6.4) ---- */
 static void bucket_reset(EngCtx *c) {
     for (size_t i = 0; i < c->bucket.n; i++) free(c->bucket.targets[i]);
@@ -1024,17 +1043,38 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     }
 
     /* --- record activity --- */
+    /* Background terminal tools are long-lived resources, not one-shot
+     * commands: show what was started, what it printed and whether it was
+     * stopped instead of leaving the request status as the row's detail. */
+    char *term_detail = terminal_activity_detail(name, p, q, tr.out, tr.ok);
+
     if (tr.ok) {
         if (single) {
             Sb s; sb_init(&s);
-            if (tr.code > 0) sb_addf(&s, "Ran `%s` · exit %d", p, tr.code);
+            if (!strncmp(name, "terminal.", 9)) {
+                if (!strcmp(name, "terminal.start")) sb_addf(&s, "Started terminal `%s`", p ? p : "");
+                else if (!strcmp(name, "terminal.read")) sb_addf(&s, "Read terminal %s", p ? p : "");
+                else if (!strcmp(name, "terminal.stop")) sb_addf(&s, "Stopped terminal %s", p ? p : "");
+                else if (!strcmp(name, "terminal.signal")) sb_addf(&s, "Signalled terminal %s", p ? p : "");
+                else if (!strcmp(name, "terminal.write")) sb_addf(&s, "Wrote to terminal %s", p ? p : "");
+                else if (!strcmp(name, "terminal.list")) sb_add(&s, "Listed terminal processes");
+                else sb_addf(&s, "%s %s", verb, p ? p : "");
+            } else if (tr.code > 0) sb_addf(&s, "Ran `%s` · exit %d", p, tr.code);
             else sb_addf(&s, "Ran `%s`", p);
             eng_lock(a);
-            if (c->bucket.live) conv_set_activity(c->bucket.live, s.s, NULL, ACT_DONE);
+            if (c->bucket.live) conv_set_activity(c->bucket.live, s.s, term_detail, ACT_DONE);
             eng_unlock(a);
             storage_note_activity(a, c->bucket.live);
             free(s.s);
             ev_post(EV_ACT, a->id);
+            /* bucket_flush also completes the row; hand it the detail so a
+             * NULL completion does not clear what we just set. */
+            if (term_detail) {
+                free(c->bucket.detail);
+                c->bucket.detail = term_detail;
+                c->bucket.detail_kind = ACT_DETAIL_TEXT;
+                term_detail = NULL;
+            }
             bucket_flush(c, (ActStatus)-1);
         } else {
             if (c->bucket.n == c->bucket.cap) {
@@ -1072,6 +1112,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         ev_post(EV_ACT, a->id);
         bucket_reset(c);
     }
+    free(term_detail);
 
     /* hand output to provider (ownership of *out transfers to caller) */
     if (tr.out && !tr.ok && tr.err) {

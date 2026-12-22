@@ -54,6 +54,12 @@ typedef struct Change {
     int stats_done;
 } Change;
 
+/* Bounded detail for a background terminal tool row: the command/status for
+ * start/stop, the captured output for read, and the process list. Returns a
+ * malloc'd string, or NULL when the tool is not a terminal tool. */
+char *terminal_activity_detail(const char *name, const char *arg,
+                               const char *input, const char *output, int ok);
+
 struct Provider;
 
 typedef struct Agent {

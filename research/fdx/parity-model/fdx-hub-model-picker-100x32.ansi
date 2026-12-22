@@ -1,0 +1,32 @@
+[1m ▟██████▙[0m  [1mfdx 4.0.43[0m
+[1m █  ✻   █[0m  Agents Hub · 1 session
+[1m ▜██████▛[0m  [2m/data/workspace/fdx-worktrees/parity-hub[0m
+  [1mCompleted[0m
+  [2mFinished sessions wait here for review[0m
+  ❯ ✓ [1msession-85c747a7[0m                                                                          DONE
+      hub model study
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ [1mmock/default ✔[0m                   model · current
+    anthropic/claude-opus-5-5        [2mmodel · Anthropic · 200k ctx · Messages API · flagship coding…[0m
+    anthropic/claude-sonnet-5        [2mmodel · Anthropic · 200k ctx · Messages API · fast coding mod…[0m
+    xai/grok-4                       [2mmodel · xAI · 131k ctx · OpenAI-compatible · flagship · no AP…[0m
+    opencode/default                 [2mmodel · OpenCode · OpenAI-compatible · configured default · n…[0m
+    openai/gpt-5                     [2mmodel · OpenAI · 128k ctx · OpenAI-compatible · flagship · no…[0m
+    google/gemini-2.5-pro            [2mmodel · Google · 1m ctx · OpenAI-compatible endpoint · flagsh…[0m
+    default                          [2mmodel · Reset to configured default[0m
+
+
+[2m  ⏸ manual mode on (shift+tab to cycle) · enter to resume · space to reply · tab details · m mode...

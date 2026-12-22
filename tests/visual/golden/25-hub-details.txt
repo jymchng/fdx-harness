@@ -21,4 +21,4 @@ Details · session-XXXXXXXX                                             tab clos
 
 
 
-  ↑↓ session · ? help · j/k agent · x stop · A spawn · tab close
+  ↑↓ session · ? help · j/k agent · x stop · A spawn · m model

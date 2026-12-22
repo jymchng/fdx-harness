@@ -506,6 +506,12 @@ def render_main():
         settle(app)
         goldens["36-hub-reply"] = frame(app)
         send(app, "\x1b", 0.5)                          # cancel the composer
+        send(app, "m", 0.5)                             # hub model picker
+        goldens["38-hub-model-picker"] = frame(app)
+        send(app, "\x1b", 0.4)                          # close the picker
+        send(app, "?", 0.5)                             # hub help
+        assert wait_for(app, "model for new sessions", 3.0), "hub help lists model key"
+        send(app, "\x1b", 0.4)
         send(app, "\t", 0.8)                            # Tab details
         send(app, "j", 0.4)                             # select the first agent
         settle(app)
@@ -595,6 +601,26 @@ def render_narrow():
     return goldens
 
 
+def render_background():
+    """Background terminal tools: start, read output, stop, with approvals."""
+    goldens = {}
+    app = start_app(MAIN_COLS, MAIN_ROWS)
+    try:
+        time.sleep(0.6)
+        send(app, "N", 0.6)
+        send(app, "terminal demo\r", 0.6)
+        for step in ("start", "read", "stop"):
+            assert wait_for(app, "Do you want to proceed?", 12.0), "approval for " + step
+            send(app, "\r", 1.0)
+        assert wait_for(app, "Stopped the background command.", 16.0), "terminal scenario done"
+        assert wait_idle(app), "idle after terminal scenario"
+        settle(app)
+        goldens["37-background-terminal"] = frame(app)
+    finally:
+        cleanup(app)
+    return goldens
+
+
 TINY_COLS, TINY_ROWS = 40, 16
 
 
@@ -652,6 +678,7 @@ def main():
     goldens, invs = render_main()
     goldens.update(render_narrow())
     goldens.update(render_model())
+    goldens.update(render_background())
     invs.update(render_tiny())
     fails = 0
 

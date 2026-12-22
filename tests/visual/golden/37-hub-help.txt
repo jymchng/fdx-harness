@@ -1,20 +1,20 @@
 ✻ fdx / Keyboard shortcuts
 
-  ↑/↓      select session                 Enter/→  attach to session
-  Space    reply without attaching        N        new session
-  Ctrl+S   compact / sectioned view       Tab      details pane
-  Ctrl+R   rename session                 D        detach session
-  X        stop agent (details)           A        spawn subagent (details)
-  J/K      select agent (details)         Q        quit
-  ?        close help
-
-
-
-
-
-
-
-
+  Up/Down      move the session selection
+  Enter/Right  open the selected session
+  Space        reply in place (composer)
+  Tab          details pane
+  J/K          select agent (details)
+  X            stop agent (details)
+  A            spawn subagent (details)
+  M            model for new sessions from this window
+  Ctrl+S       compact / section view
+  Ctrl+R       rename the selected session
+  N            new session
+  D            detach (the session keeps running)
+  Q            quit the TUI
+  Ctrl+G       back to the conversation
+  ?            this help
 
 
 
