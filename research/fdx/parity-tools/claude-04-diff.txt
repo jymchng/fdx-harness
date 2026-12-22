@@ -1,0 +1,40 @@
+
+● total 32
+  drwxrwxr-x  3 user user  4096 Dec 22 12:42 .
+  drwxrwxrwt 62 root root 12288 Dec 22 12:42 ..
+  drwxrwxr-x  8 user user  4096 Dec 22 12:36 .git
+  -rw-rw-r--  1 user user    12 Dec 22 12:42 hello.txt
+  -rw-rw-r--  1 user user    32 Dec 22 12:36 math.py
+  -rw-rw-r--  1 user user    72 Dec 22 12:36 README.md
+
+✻ Cooked for 12s · done 12:43 PM
+
+❯ Fix the bug in math.py so add returns a + b, then show me the diff.
+
+  Read 1 file
+
+● Update(]8;id=1dixeyj;file:///data/tmp/parity-c-project/math.py\math.py]8;;\)
+  ⎿  Added 1 line, removed 1 line
+     [2m 1 [0m [38;5;81mdef[39m [38;5;148madd[39m([38;5;208ma, b[39m):
+     [38;5;167m[48;5;52m 2 -[38;5;231m    return a - b                                                                                        [39m[49m
+     [38;5;77m[48;5;22m 2 +[38;5;231m    [38;5;218mreturn[38;5;231m a [48;5;28m+[48;5;22m b                                                                                        [39m[49m
+
+  Ran 1 shell command
+
+● Fixed add to return a + b. Diff:
+
+  diff --git a/math.py b/math.py
+  index 12ee743..4693ad3 100644
+  --- a/math.py
+  +++ b/math.py
+  @@ -1,2 +1,2 @@
+   def add(a, b):
+  -    return a - b
+  +    return a + b
+
+✻ Churned for 22s · done 12:44 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

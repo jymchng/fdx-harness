@@ -358,6 +358,14 @@ static void test_activity_rendering(void) {
     conv_set_activity(m2, NULL, NULL, ACT_DONE);
     CHECK(m2->act.elapsed >= 0);
     conv_clear(&c2);
+
+    /* completing without a detail drops the transient running text, while an
+     * explicit completion detail is kept */
+    Msg *m3 = conv_add_activity(&c, "Bash(make)", "Waiting for the model", ACT_RUNNING);
+    conv_set_activity(m3, "Ran `make`", NULL, ACT_DONE);
+    CHECK(m3->act.detail == NULL);
+    conv_set_activity(m3, "Ran `make`", "exit 1", ACT_FAIL);
+    CHECK(m3->act.detail && strcmp(m3->act.detail, "exit 1") == 0);
     conv_clear(&c);
 }
 

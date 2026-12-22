@@ -1,0 +1,47 @@
+# Tool interaction study: Claude Code vs fdx
+
+Environment: Claude Code 2.1.336, tmux 3.5a, 120x40 panes, gateway from
+`/data/workspace/.fdx-gw.env` (never printed). Claude Code was driven through a
+local request-rewriting proxy because this gateway rejects a few of its
+optional request fields (`context_management`, `thinking`, `output_config`,
+`temperature`) and its environment context arrives as a `system` message.
+The proxy only drops those fields and relabels that message as `user`; the UI
+and tool loop are the real Claude Code ones. fdx ran against the same gateway.
+
+`claude-NN-*.txt` / `fdx-NN-*.txt` are `tmux capture-pane -e -p` captures.
+
+## Claude Code (real tmux session)
+
+| Flow | Capture | What the block shows |
+| --- | --- | --- |
+| Read a file | `claude-01-read.txt` | `Read 1 file` (one indented result line, no arguments) |
+| Write a file | `claude-02-write.txt` | `Write(hello.txt)` then `⎿ Wrote 1 line to hello.txt` and a numbered content preview |
+| Run a command | `claude-03-bash.txt` | `Listed 1 directory` then the command output |
+| Edit + diff | `claude-04-diff.txt` | `Update(math.py)` then a red/green diff of the changed lines |
+| Long output | `claude-05-long-output.txt` | command output in the normal view |
+| Expand/collapse | `claude-06-ctrl-o*.txt`, `claude-07-ctrl-o-collapsed.txt` | `ctrl+o` opens the detailed transcript (`Bash(seq 1 200)` with the full `⎿` output), `ctrl+o` again closes it |
+
+## fdx (same flows, same gateway)
+
+| Flow | Capture | What the block shows |
+| --- | --- | --- |
+| Read a file | `fdx-01-read.txt` | `⏺ Read README.md ✓` then `⎿ Waiting for the model` |
+| Write a file | `fdx-02-write.txt` | `⏺ Modified hello2.txt ✓` then `⎿ Waiting for the model` |
+| Run a command | `fdx-03-bash.txt` | `⏺ Ran \`ls -la\` ✓` then `⎿ Waiting for the model` and the output |
+| Edit + diff | `fdx-04-diff*.txt`, `fdx-04-edit*.txt` | `⏺ Modified math.py ✓` then `⎿ Waiting for the model`, no inline diff |
+| Expand | `fdx-06-ctrl-o.txt` | transcript view repeats the same rows; no extra tool details |
+
+## Gap fixed
+
+The `⎿ Waiting for the model` line is transient running text. When the tool
+completed, `conv_set_activity` was called with a `NULL` detail, which it
+interpreted as "keep the old detail", so every completed fdx tool row kept a
+misleading waiting line. Claude Code's completed rows show the result (or
+nothing) instead.
+
+Fix: a `DONE`/`FAIL` activity update without an explicit detail now clears the
+detail. An explicit completion detail (for example shell output) is still
+kept, and running updates still preserve their detail.
+
+Remaining, larger parity gap (not fixed here): Claude Code renders write/edit
+results as an inline content preview or diff, while fdx only names the file.

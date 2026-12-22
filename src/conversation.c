@@ -98,6 +98,11 @@ void conv_set_activity(Msg *m, const char *summary, const char *detail, ActStatu
     if (detail) {
         free(m->act.detail);
         m->act.detail = *detail ? xstrdup(detail) : NULL;
+    } else if (st == ACT_DONE || st == ACT_FAIL) {
+        /* A completion that brings no detail must not keep the transient
+         * running text (e.g. "Waiting for the model") under a ✓ row. */
+        free(m->act.detail);
+        m->act.detail = NULL;
     }
     if ((st == ACT_DONE || st == ACT_FAIL) &&
         (m->act.status == ACT_RUNNING || m->act.status == ACT_PENDING))
