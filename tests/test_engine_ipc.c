@@ -16,7 +16,6 @@
 #include "../src/util.h"
 #include "../src/log.h"
 #include <stdio.h>
-#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -84,7 +83,7 @@ static int wait_mission_state(FdxIpcClient *c, const char **states, size_t ns,
 
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
-    char binpath[PATH_MAX];
+    char binpath[4096];
     if (!realpath("./fdx-session", binpath)) {
         fprintf(stderr, "FAIL: ./fdx-session not built\n");
         return 1;

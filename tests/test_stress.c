@@ -8,7 +8,6 @@
 #include "../src/ipc/ipc.h"
 #include "../src/util.h"
 #include <stdio.h>
-#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -22,7 +21,7 @@ static int fails = 0;
 
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
-    char binpath[PATH_MAX];
+    char binpath[4096];
     if (!realpath("./fdx-session", binpath)) { fprintf(stderr, "fdx-session not built\n"); return 1; }
     setenv("FDX_RUNTIME_DIR", "/tmp/fdx-test-stress-rt", 1);
     setenv("FDX_SESSION_BIN", binpath, 1);

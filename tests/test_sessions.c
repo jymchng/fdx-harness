@@ -12,7 +12,6 @@
 #include "../src/ipc/ipc.h"
 #include "../src/util.h"
 #include <stdio.h>
-#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -58,7 +57,7 @@ int main(void) {
     signal(SIGPIPE, SIG_IGN);
     char rtdir[300];
     snprintf(rtdir, sizeof rtdir, "/tmp/fdx-test-sessions-rt");
-    char binpath[PATH_MAX];
+    char binpath[4096];
     if (!realpath("./fdx-session", binpath)) {
         fprintf(stderr, "FAIL: ./fdx-session not built\n");
         return 1;
