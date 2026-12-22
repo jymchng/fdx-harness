@@ -405,6 +405,7 @@ static const char *popup_group(int kind) {
         case POPUP_MODEL:    return "model";
         case POPUP_THEME:    return "theme";
         case POPUP_SETTINGS: return "setting";
+        case POPUP_PROFILES: return "profile";
         default:             return NULL;
     }
 }
@@ -435,11 +436,14 @@ static int draw_popup(App *ap, int y_bottom) {
             put_text(4, y_bottom - 1, msg, FG_GRAY, AT_DIM, term_w() - 4);
             return 1;
         }
-        if (ap->popup.kind == POPUP_SETTINGS) {
+        if (ap->popup.kind == POPUP_SETTINGS || ap->popup.kind == POPUP_PROFILES) {
             if (y_bottom < 3) return 0;
             clear_row(y_bottom - 1, term_w());
             char msg[160];
-            snprintf(msg, sizeof msg, "No settings match \"%.100s\"", ap->popup.query);
+            if (ap->popup.kind == POPUP_SETTINGS)
+                snprintf(msg, sizeof msg, "No settings match \"%.100s\"", ap->popup.query);
+            else
+                snprintf(msg, sizeof msg, "No profiles match \"%.100s\"", ap->popup.profile_query);
             put_text(4, y_bottom - 1, msg, FG_GRAY, AT_DIM, term_w() - 4);
             return 1;
         }

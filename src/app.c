@@ -570,6 +570,129 @@ static void app_settings_reset(App *ap, int all) {
     ap->dirty = 1;
 }
 
+static void app_profiles_update_notice(App *ap) {
+    Popup *p = &ap->popup;
+    char path[1024], active[FDX_PROFILE_NAME_MAX] = "", err[192] = "";
+    char names[FDX_PROFILE_MAX][FDX_PROFILE_NAME_MAX];
+    profiles_path(path, sizeof path);
+    int count = config_profile_list(path, names, FDX_PROFILE_MAX, active, sizeof active, err, sizeof err);
+    char active_label[96];
+    ux_settings_profile_label(active, active_label, sizeof active_label);
+    if (count < 0) {
+        snprintf(p->notice, sizeof p->notice, "Profiles error: %s", err);
+        return;
+    }
+    switch (p->profile_mode) {
+        case 1:
+            snprintf(p->notice, sizeof p->notice, "Save as: %s_ · Enter = save · Esc = cancel", p->profile_input);
+            break;
+        case 2:
+            snprintf(p->notice, sizeof p->notice, "Rename %s to: %s_ · Enter = rename · Esc = cancel",
+                     p->profile_pending, p->profile_input);
+            break;
+        case 3:
+            snprintf(p->notice, sizeof p->notice, "Delete \"%s\"? Enter = delete · Esc = cancel", p->profile_pending);
+            break;
+        case 4:
+            snprintf(p->notice, sizeof p->notice, "Apply \"%s\"? Enter = apply · Esc = cancel\n%.380s",
+                     p->profile_pending, p->profile_preview);
+            break;
+        default:
+            if (p->profile_searching || p->profile_query[0])
+                snprintf(p->notice, sizeof p->notice, "Search: %s · %d match%s · Esc clears",
+                         p->profile_query, (int)p->n, p->n == 1 ? "" : "es");
+            else
+                snprintf(p->notice, sizeof p->notice,
+                         "Profiles (%s) · Enter apply · s save-as · n rename · d delete · / search · Esc close",
+                         active_label);
+            break;
+    }
+}
+
+void app_build_profiles_popup(App *ap) {
+    Popup *p = &ap->popup;
+    int sel = p->sel;
+    char query[FDX_PROFILE_NAME_MAX], input[FDX_PROFILE_NAME_MAX], pending[FDX_PROFILE_NAME_MAX], preview[512];
+    snprintf(query, sizeof query, "%s", p->profile_query);
+    snprintf(input, sizeof input, "%s", p->profile_input);
+    snprintf(pending, sizeof pending, "%s", p->profile_pending);
+    snprintf(preview, sizeof preview, "%s", p->profile_preview);
+    int searching = p->profile_searching, mode = p->profile_mode;
+    int before_sel = p->sel;
+
+    char path[1024], active[FDX_PROFILE_NAME_MAX] = "", err[192] = "";
+    char names[FDX_PROFILE_MAX][FDX_PROFILE_NAME_MAX];
+    profiles_path(path, sizeof path);
+    int count = config_profile_list(path, names, FDX_PROFILE_MAX, active, sizeof active, err, sizeof err);
+    if (count < 0) count = 0;
+    char **items = xmalloc((size_t)(count + 1) * sizeof *items);
+    char **descs = xmalloc((size_t)(count + 1) * sizeof *descs);
+    int n = 0;
+    for (int i = 0; i < count; i++) {
+        if (query[0] && !strcasestr(names[i], query)) continue;
+        char row[160];
+        ux_profile_row(names[i], active, row, sizeof row);
+        items[n] = xstrdup(names[i]);
+        descs[n] = xstrdup(row);
+        n++;
+    }
+    popup_set_owned(ap, POPUP_PROFILES, items, descs, (size_t)n);
+    p = &ap->popup;
+    snprintf(p->profile_query, sizeof p->profile_query, "%s", query);
+    snprintf(p->profile_input, sizeof p->profile_input, "%s", input);
+    snprintf(p->profile_pending, sizeof p->profile_pending, "%s", pending);
+    snprintf(p->profile_preview, sizeof p->profile_preview, "%s", preview);
+    p->profile_searching = searching;
+    p->profile_mode = mode;
+    p->sel = n == 0 ? 0 : (before_sel >= n ? n - 1 : before_sel);
+    (void)sel;
+    app_profiles_update_notice(ap);
+}
+
+static void app_open_profiles_popup(App *ap) {
+    app_popup_close(ap);
+    app_build_profiles_popup(ap);
+}
+
+static void app_profiles_enter(App *ap) {
+    Popup *p = &ap->popup;
+    if (p->profile_mode == 0) {
+        if (p->n == 0) return;
+        const char *name = p->items[p->sel];
+        snprintf(p->profile_pending, sizeof p->profile_pending, "%s", name);
+        char path[1024], err[192] = "";
+        profiles_path(path, sizeof path);
+        int changes = config_profile_preview(&ap->cfg, path, name, p->profile_preview,
+                                             sizeof p->profile_preview, err, sizeof err);
+        if (changes < 0) {
+            sys_msg_error(ap, xstrdupf("Could not preview profile: %s", err));
+            return;
+        }
+        p->profile_mode = 4;
+        app_profiles_update_notice(ap);
+        return;
+    }
+    char path[1024], settings[1024], err[192] = "";
+    profiles_path(path, sizeof path);
+    int rc = 0;
+    if (p->profile_mode == 1) {
+        rc = config_profile_save(&ap->cfg, path, p->profile_input, err, sizeof err);
+    } else if (p->profile_mode == 2) {
+        rc = config_profile_rename(path, p->profile_pending, p->profile_input, err, sizeof err);
+    } else if (p->profile_mode == 3) {
+        rc = config_profile_delete(path, p->profile_pending, err, sizeof err);
+    } else if (p->profile_mode == 4) {
+        perm_scope_path(ap, "user", settings, sizeof settings);
+        rc = config_profile_apply(&ap->cfg, path, p->profile_pending, settings,
+                                  p->profile_preview, sizeof p->profile_preview, err, sizeof err);
+    }
+    if (rc < 0) sys_msg_error(ap, xstrdupf("Profile action failed: %s", err));
+    p->profile_mode = 0;
+    p->profile_input[0] = 0;
+    app_build_profiles_popup(ap);
+    ap->dirty = 1;
+}
+
 /* the text after the "/" or "@" up to the cursor; malloc'd */
 static char *popup_token(App *ap) {
     Editor *e = ap->cur ? &ap->cur->ed : &ap->new_ed;
@@ -1804,8 +1927,14 @@ static void dispatch_conversation(App *ap, Key *k) {
             app_settings_update_notice(ap);
         }
         switch (k->code) {
-            case K_UP: if (ap->popup.sel > 0) ap->popup.sel--; return;
-            case K_DOWN: if (ap->popup.sel < (int)ap->popup.n - 1) ap->popup.sel++; return;
+            case K_UP:
+                if (ap->popup.sel > 0) ap->popup.sel--;
+                if (ap->popup.kind == POPUP_PROFILES) app_profiles_update_notice(ap);
+                return;
+            case K_DOWN:
+                if (ap->popup.sel < (int)ap->popup.n - 1) ap->popup.sel++;
+                if (ap->popup.kind == POPUP_PROFILES) app_profiles_update_notice(ap);
+                return;
             case K_LEFT:
                 if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, -1); return; }
                 break;
@@ -1813,6 +1942,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, 1); return; }
                 break;
             case K_ENTER:
+                if (ap->popup.kind == POPUP_PROFILES) { app_profiles_enter(ap); return; }
                 if (ap->popup.kind == POPUP_SETTINGS && ap->popup.confirm_leave) {
                     app_popup_close(ap);
                     return;
@@ -1828,6 +1958,21 @@ static void dispatch_conversation(App *ap, Key *k) {
                 /* fall through */
             case K_TAB: app_popup_accept(ap); return;
             case K_ESC:
+                if (ap->popup.kind == POPUP_PROFILES) {
+                    Popup *p = &ap->popup;
+                    if (p->profile_mode != 0) {
+                        p->profile_mode = 0;
+                        p->profile_input[0] = 0;
+                        app_profiles_update_notice(ap);
+                    } else if (p->profile_searching || p->profile_query[0]) {
+                        p->profile_searching = 0;
+                        p->profile_query[0] = 0;
+                        app_build_profiles_popup(ap);
+                    } else {
+                        app_popup_close(ap);
+                    }
+                    return;
+                }
                 if (ap->popup.kind == POPUP_SETTINGS) {
                     Popup *p = &ap->popup;
                     if (p->confirm_leave) {
@@ -1850,6 +1995,44 @@ static void dispatch_conversation(App *ap, Key *k) {
                 app_popup_close(ap);
                 return;
             case K_CHAR: {
+                if (ap->popup.kind == POPUP_PROFILES) {
+                    Popup *p = &ap->popup;
+                    if (p->profile_mode == 1 || p->profile_mode == 2) {
+                        if (k->cp >= 32 && k->cp < 127 && strlen(p->profile_input) + 1 < sizeof p->profile_input) {
+                            size_t len = strlen(p->profile_input);
+                            p->profile_input[len] = (char)k->cp;
+                            p->profile_input[len + 1] = 0;
+                            app_profiles_update_notice(ap);
+                        }
+                    } else if (p->profile_searching) {
+                        if (k->cp >= 32 && k->cp < 127 && strlen(p->profile_query) + 1 < sizeof p->profile_query) {
+                            size_t len = strlen(p->profile_query);
+                            p->profile_query[len] = (char)k->cp;
+                            p->profile_query[len + 1] = 0;
+                            app_build_profiles_popup(ap);
+                        }
+                    } else if (k->cp == '/') {
+                        p->profile_searching = 1;
+                        app_profiles_update_notice(ap);
+                    } else if (k->cp == 's') {
+                        p->profile_mode = 1;
+                        p->profile_input[0] = 0;
+                        app_profiles_update_notice(ap);
+                    } else if ((k->cp == 'n' || k->cp == 'd' || k->cp == 'a') && p->n > 0) {
+                        snprintf(p->profile_pending, sizeof p->profile_pending, "%s", p->items[p->sel]);
+                        if (k->cp == 'n') {
+                            p->profile_mode = 2;
+                            snprintf(p->profile_input, sizeof p->profile_input, "%s", p->profile_pending);
+                            app_profiles_update_notice(ap);
+                        } else if (k->cp == 'd') {
+                            p->profile_mode = 3;
+                            app_profiles_update_notice(ap);
+                        } else {
+                            app_profiles_enter(ap);
+                        }
+                    }
+                    return;
+                }
                 if (ap->popup.kind == POPUP_SETTINGS) {
                     Popup *p = &ap->popup;
                     if (p->searching) {
@@ -1865,6 +2048,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                     } else if (k->cp == ' ') app_settings_adjust(ap, 1);
                     else if (k->cp == 'r') app_settings_reset(ap, 0);
                     else if (k->cp == 'R') app_settings_reset(ap, 1);
+                    else if (k->cp == 'p') app_open_profiles_popup(ap);
                     return;
                 }
                 char tmp[8]; int tl = 0;
@@ -1878,6 +2062,18 @@ static void dispatch_conversation(App *ap, Key *k) {
                 return;
             }
             case K_BSP:
+                if (ap->popup.kind == POPUP_PROFILES) {
+                    Popup *p = &ap->popup;
+                    char *field = (p->profile_mode == 1 || p->profile_mode == 2)
+                                      ? p->profile_input
+                                      : p->profile_searching ? p->profile_query : NULL;
+                    if (field && field[0]) {
+                        field[strlen(field) - 1] = 0;
+                        if (field == p->profile_query) app_build_profiles_popup(ap);
+                        else app_profiles_update_notice(ap);
+                    }
+                    return;
+                }
                 if (ap->popup.kind == POPUP_SETTINGS) {
                     Popup *p = &ap->popup;
                     if (p->searching && p->query[0]) {

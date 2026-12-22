@@ -290,6 +290,8 @@ Slash commands: `/help /clear /compact /context /model /config /status /theme /p
 
 Named profiles live in `~/.config/fdx/profiles.json` (atomic writes, validated on read): `/config profile=<name>` saves the current settings, `/config profiles` lists them with the active one (or `custom`), `/config profile_apply=<name>` applies one through the import preview/rollback path, and `/config profile_delete=<name>` removes it. Editing settings directly marks the active profile as custom.
 
+Inside the `/config` popup, `p` opens the profile picker: search, active marker, `s` save-as, `Enter`/`a` apply with a before→after preview, `n` rename and `d` delete (confirmed with `Enter`). The command forms above keep working.
+
 ## Configuration
 
 `~/.config/fdx/config.toml` (see `config/config.example.toml`). `FDX_CONFIG` selects another file; missing files are fine.

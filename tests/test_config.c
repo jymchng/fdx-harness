@@ -355,13 +355,24 @@ int main(void) {
     Config d;
     config_defaults(&d);
     char ppreview[512];
-    int pchanges = config_profile_apply(&d, profiles, "focus", profile_settings,
-                                        ppreview, sizeof ppreview, perr, sizeof perr);
+    int pchanges = config_profile_preview(&d, profiles, "focus", ppreview, sizeof ppreview, perr, sizeof perr);
+    CHECK(pchanges >= 2);
+    CHECK(strstr(ppreview, "animation: on → off") != NULL);
+    CHECK(d.animation == 1);                 /* preview does not mutate */
+
+    pchanges = config_profile_apply(&d, profiles, "focus", profile_settings,
+                                    ppreview, sizeof ppreview, perr, sizeof perr);
     CHECK(pchanges >= 2);
     CHECK(d.animation == 0 && strcmp(d.perm_default_mode, "plan") == 0);
     CHECK(strstr(ppreview, "animation: on → off") != NULL);
 
-    CHECK(config_profile_delete(profiles, "focus", perr, sizeof perr) == 0);
+    CHECK(config_profile_rename(profiles, "focus", "deep", perr, sizeof perr) == 0);
+    CHECK(config_profile_list(profiles, pnames, FDX_PROFILE_MAX, pactive, sizeof pactive, perr, sizeof perr) == 1);
+    CHECK(strcmp(pnames[0], "deep") == 0 && strcmp(pactive, "deep") == 0);
+    CHECK(config_profile_rename(profiles, "deep", "deep", perr, sizeof perr) == 0);
+    CHECK(config_profile_rename(profiles, "missing", "other", perr, sizeof perr) == -1);
+
+    CHECK(config_profile_delete(profiles, "deep", perr, sizeof perr) == 0);
     CHECK(config_profile_list(profiles, pnames, FDX_PROFILE_MAX, pactive, sizeof pactive, perr, sizeof perr) == 0);
     CHECK(strcmp(pactive, "") == 0);
 
