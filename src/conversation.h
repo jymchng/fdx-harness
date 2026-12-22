@@ -21,7 +21,15 @@ typedef struct {
     int elapsed;
 } Activity;
 
-typedef struct { char *id; char *content; size_t lines; int expanded; } Attachment;
+typedef struct {
+    char *id;
+    char *content;
+    size_t lines;
+    int expanded;
+    int image;        /* content is empty; path is the source file */
+    char *path;
+    size_t bytes;
+} Attachment;
 
 typedef struct Msg {
     MsgType type;
@@ -69,6 +77,7 @@ void conv_init(Conv *c);
 void conv_free(Conv *c);
 
 Attachment *att_new(const char *id, const char *content);
+Attachment *att_new_image(const char *id, const char *path, size_t bytes);
 void att_free(Attachment *a);
 /* Reference chip as the input and transcript render it (Claude Code
  * 2.1.336): `[Pasted text #N]` for a one-line paste, and

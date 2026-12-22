@@ -39,11 +39,24 @@ Attachment *att_new(const char *id, const char *content) {
     a->expanded = 0;
     return a;
 }
+Attachment *att_new_image(const char *id, const char *path, size_t bytes) {
+    Attachment *a = xcalloc(1, sizeof *a);
+    a->id = xstrdup(id);
+    a->content = xstrdup("");
+    a->path = xstrdup(path ? path : "");
+    a->bytes = bytes;
+    a->image = 1;
+    return a;
+}
 void att_free(Attachment *a) {
     if (!a) return;
-    free(a->id); free(a->content); free(a);
+    free(a->id); free(a->content); free(a->path); free(a);
 }
 void att_ref(char *buf, size_t n, const Attachment *a) {
+    if (a->image) {
+        snprintf(buf, n, "[Image #%s %s]", a->id, path_base(a->path));
+        return;
+    }
     if (a->lines > 1)
         snprintf(buf, n, "[Pasted text #%s +%zu lines]", a->id, a->lines - 1);
     else
@@ -193,6 +206,29 @@ static void push_line(SegLines *sl, SegLine l) {
 }
 
 static void build_attachment_box(SegLines *sl, int width, Attachment *a) {
+    if (a->image) {
+        SegLine l; memset(&l, 0, sizeof l);
+        char head[160];
+        snprintf(head, sizeof head, "  ┌─ image %s ─", path_base(a->path));
+        seg_add(&l, head, FG_GRAY, AT_DIM);
+        push_line(sl, l);
+        memset(&l, 0, sizeof l);
+        seg_add(&l, "  │ ", FG_GRAY, AT_DIM);
+        seg_add(&l, a->path, FG_DEFAULT, 0);
+        push_line(sl, l);
+        memset(&l, 0, sizeof l);
+        char size[64];
+        snprintf(size, sizeof size, "  │ %.1f KB", (double)a->bytes / 1024.0);
+        seg_add(&l, size, FG_GRAY, AT_DIM);
+        push_line(sl, l);
+        memset(&l, 0, sizeof l);
+        seg_add(&l, "  │ image input is not supported by this provider", FG_YELLOW, AT_DIM);
+        push_line(sl, l);
+        memset(&l, 0, sizeof l);
+        seg_add(&l, "  └────────────────", FG_GRAY, AT_DIM);
+        push_line(sl, l);
+        return;
+    }
     int inner = width - 8;
     if (inner > 56) inner = 56;
     if (inner < 8) inner = 8;

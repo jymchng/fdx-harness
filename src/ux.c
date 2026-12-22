@@ -408,6 +408,28 @@ const char *ux_verb_rot(int agent_status, const char *op, int tick) {
     return THINK_VERBS[i];
 }
 
+int ux_image_path(const char *s, char *out, size_t n) {
+    if (!s || !out || n == 0) return 0;
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+    size_t len = strlen(s);
+    while (len > 0 && (s[len-1] == ' ' || s[len-1] == '\t' || s[len-1] == '\r' || s[len-1] == '\n')) len--;
+    if (len >= 2 && ((s[0] == '"' && s[len-1] == '"') || (s[0] == '\'' && s[len-1] == '\''))) {
+        s++; len -= 2;
+    }
+    const char *dot = NULL;
+    for (size_t i = 0; i < len; i++) if (s[i] == '.') dot = s + i;
+    if (!dot) return 0;
+    static const char *exts[] = { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", NULL };
+    int ok = 0;
+    for (int i = 0; exts[i]; i++)
+        if ((size_t)(len - (size_t)(dot - s)) == strlen(exts[i]) &&
+            !strncasecmp(dot, exts[i], strlen(exts[i]))) { ok = 1; break; }
+    if (!ok || len >= n) return 0;
+    memcpy(out, s, len);
+    out[len] = 0;
+    return 1;
+}
+
 int ux_hyperlinks_supported(void) {
     const char *e = getenv("FDX_HYPERLINKS");
     if (e && *e) {

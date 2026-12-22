@@ -148,9 +148,37 @@ static void test_transcript_timestamps(void) {
     conv_free(&c);
 }
 
+/* Image attachments are chips with a metadata box; they never carry the
+   binary into the prompt as pasted text. */
+static void test_image_attachment(void) {
+    Attachment *a = att_new_image("7", "/tmp/shot.png", 2048);
+    char ref[128];
+    att_ref(ref, sizeof ref, a);
+    CHECK(strstr(ref, "[Image #7 shot.png]") != NULL);
+    a->expanded = 1;
+
+    Conv ic; conv_init(&ic);
+    Attachment *list[1] = { a };
+    conv_add_user(&ic, "see this", list, 1);
+    SegLine **img_lines = NULL;
+    size_t img_total = conv_build_lines(&ic, 60, NULL, 0, &img_lines);
+    int saw_name = 0, saw_notice = 0;
+    for (size_t i = 0; i < img_total; i++) {
+        for (size_t j = 0; j < img_lines[i]->n; j++) {
+            if (strstr(img_lines[i]->segs[j].text, "shot.png")) saw_name = 1;
+            if (strstr(img_lines[i]->segs[j].text, "not supported")) saw_notice = 1;
+        }
+    }
+    CHECK(saw_name);
+    CHECK(saw_notice);
+    conv_free(&ic);
+    att_free(a);
+}
+
 int main(void) {
     test_reply_block();
     test_transcript_timestamps();
+    test_image_attachment();
     Conv c;
     conv_init(&c);
 

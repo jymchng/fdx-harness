@@ -580,6 +580,15 @@ static void test_hyperlinks(void) {
     free(term);
 }
 
+static void test_image_paths(void) {
+    char out[256];
+    CHECK(ux_image_path(" shot.PNG ", out, sizeof out) && !strcmp(out, "shot.PNG"));
+    CHECK(ux_image_path("\"a/b/photo.jpeg\"", out, sizeof out) && !strcmp(out, "a/b/photo.jpeg"));
+    CHECK(!ux_image_path("notes.txt", out, sizeof out));
+    CHECK(!ux_image_path("image.png extra", out, sizeof out));
+    CHECK(!ux_image_path("x.png", out, 5));
+}
+
 int main(void) {
     test_command_registry();
     test_permissions_and_modes();
@@ -594,6 +603,7 @@ int main(void) {
     test_prompt_geometry();
     test_collapse_note();
     test_hyperlinks();
+    test_image_paths();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
     return fails ? 1 : 0;

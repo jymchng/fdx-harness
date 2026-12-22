@@ -424,8 +424,16 @@ int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment *
     Sb prompt; sb_init(&prompt);
     sb_add(&prompt, text);
     JVal *payload = j_arr();
+    int images = 0;
     for (size_t i = 0; i < natt; i++) {
         Attachment *at = atts[i];
+        if (at->image) {
+            sb_addf(&prompt, "\n\n[Image #%s: %s (%zu bytes) - not sent as an image: "
+                    "the current provider does not support image input]",
+                    at->id, at->path, at->bytes);
+            images++;
+            continue;
+        }
         sb_addf(&prompt, "\n\n--- Pasted text #%s (+%zu lines) ---\n%s\n--- end pasted text ---",
                 at->id, at->lines, at->content);
         JVal *o = j_obj();
@@ -441,6 +449,10 @@ int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment *
         return -1;
     }
     sb_free(&prompt);
+    if (images)
+        conv_add_system(&t->conv,
+                        "Image input is not supported by the current provider; "
+                        "the image was sent as a text reference.");
     if (queued)
         conv_add_system(&t->conv, "Message queued — it will run when the current task finishes.");
     ap->dirty = 1;
@@ -451,6 +463,17 @@ Attachment *app_add_attachment(App *ap, const char *content) {
     char idbuf[16];
     snprintf(idbuf, sizeof idbuf, "%d", ++ap->next_att_id);
     Attachment *at = att_new(idbuf, content);
+    if (ap->natt == ap->attcap) { ap->attcap = ap->attcap ? ap->attcap * 2 : 4; ap->atts = xrealloc(ap->atts, ap->attcap * sizeof *ap->atts); }
+    ap->atts[ap->natt++] = at;
+    return at;
+}
+
+Attachment *app_add_image_attachment(App *ap, const char *path) {
+    char idbuf[16];
+    snprintf(idbuf, sizeof idbuf, "%d", ++ap->next_att_id);
+    struct stat st;
+    size_t bytes = stat(path, &st) == 0 ? (size_t)st.st_size : 0;
+    Attachment *at = att_new_image(idbuf, path, bytes);
     if (ap->natt == ap->attcap) { ap->attcap = ap->attcap ? ap->attcap * 2 : 4; ap->atts = xrealloc(ap->atts, ap->attcap * sizeof *ap->atts); }
     ap->atts[ap->natt++] = at;
     return at;
@@ -2276,6 +2299,16 @@ static void dispatch_conversation(App *ap, Key *k) {
             size_t len = 0;
             const char *paste = term_paste(&len);
             if (paste && len) {
+                char imgpath[1024];
+                if (ux_image_path(paste, imgpath, sizeof imgpath) && fs_exists(imgpath)) {
+                    Attachment *at = app_add_image_attachment(ap, imgpath);
+                    char ref[160];
+                    att_ref(ref, sizeof ref, at);
+                    ed_insert(e, ref, strlen(ref));
+                    sys_msg(ap, "Image input is not supported by the current provider; "
+                                "it will be sent as a text reference.");
+                    return;
+                }
                 size_t lines = 1;
                 for (size_t i = 0; i < len; i++) if (paste[i] == '\n') lines++;
                 if (ux_paste_should_collapse(len, lines)) {
