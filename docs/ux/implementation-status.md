@@ -151,7 +151,7 @@ make smoke      # headless PTY end-to-end
 make visual-check   # 34 screens (28 golden + 6 invariant)
 ```
 
-`make test` passed on 2026-12-22 with all 40 suites; one earlier run hit a  <!-- counts:ignore: dated verification log -->
+`make test` passed on 2026-12-22 with all 42 suites; one earlier run hit a  <!-- counts:ignore: dated verification log -->
 `test_spawn` startup timeout under load, and the suite passed standalone
 and on the rerun. `make visual-check` also passed on 2026-12-21
 (34 screens: 28 golden + 6 invariant). `make smoke` was not re-run for

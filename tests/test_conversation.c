@@ -155,6 +155,23 @@ int main(void) {
     conv_free(&c);
     att_free(at);
 
+    /* ---- truncation (session rewind) keeps the prefix, drops the tail ---- */
+    {
+        Conv tc;
+        conv_init(&tc);
+        conv_add_user(&tc, "one", NULL, 0);
+        Msg *a2 = conv_add_agent(&tc);
+        msg_append(a2, "two", 3);
+        conv_add_user(&tc, "three", NULL, 0);
+        CHECK(tc.n == 3);
+        conv_truncate(&tc, 1);
+        CHECK(tc.n == 1);
+        CHECK(tc.msgs[0]->type == MSG_USER);
+        conv_truncate(&tc, 5);          /* no-op when keep >= n */
+        CHECK(tc.n == 1);
+        conv_free(&tc);
+    }
+
     /* ---- markdown rendering of assistant messages ---- */
     {
         /* heading: marker stripped, first line keeps the ● prefix, later

@@ -131,6 +131,14 @@ static void draw_header(App *ap) {
         snprintf(right, sizeof right, "%zu saved", ap->resume_m);
         if (str_disp_width(left) + str_disp_width(right) + 2 <= W)
             put_right(0, right, FG_GRAY, 0);
+    } else if (ap->state == ST_REWIND) {
+        snprintf(left, sizeof left, "✻ fdx / Rewind");
+        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
+        char right[64];
+        snprintf(right, sizeof right, "%zu checkpoint%s", ap->rewind_n,
+                 ap->rewind_n == 1 ? "" : "s");
+        if (str_disp_width(left) + str_disp_width(right) + 2 <= W)
+            put_right(0, right, FG_GRAY, 0);
     } else {
         /* conversation: brand + session line (Claude Code header style) */
         snprintf(left, sizeof left, "✻ fdx");
@@ -770,7 +778,9 @@ static void draw_footer(App *ap, int y0) {
             else
                 hints = "enter to resume · space to reply · tab details · ? for shortcuts · ctrl+r rename";
         } else if (ap->state == ST_RESUME)
-            hints = "type to filter · ↑↓ select · enter resume · tab agents hub · esc cancel";
+            hints = "type to filter · ↑↓ select · enter resume · ctrl+r rename · ctrl+d archive · tab agents hub · esc cancel";
+        else if (ap->state == ST_REWIND)
+            hints = "↑↓ checkpoint · tab code on/off · enter rewind · esc cancel";
         else if (ap->state == ST_TEAM)
             hints = "↑↓ agent · P pause · R resume · S stop · F refresh · esc back";
         else if (ap->state == ST_APPROVAL)
@@ -1077,7 +1087,9 @@ static void resume_age(long ts, char *out, size_t n) {
 static void draw_resume(App *ap, int y0, int rows) {
     int W = term_w();
     if (rows < 1) return;
-    int listrows = rows > 4 ? rows - 2 : rows;
+    int has_prev = rows >= 8 && ap->resume_m > 0;
+    int reserve = has_prev ? 3 : 2;
+    int listrows = rows > reserve ? rows - reserve : rows;
     int ymax = y0 + listrows;
 
     if (ap->resume_n == 0) {
@@ -1108,7 +1120,8 @@ static void draw_resume(App *ap, int y0, int rows) {
             char age[32];
             resume_age(s->last_active, age, sizeof age);
             char right[64];
-            snprintf(right, sizeof right, "%s · %ld msg%s", age, s->msg_count,
+            snprintf(right, sizeof right, "%s%s · %ld msg%s",
+                     s->archived ? "archived · " : "", age, s->msg_count,
                      s->msg_count == 1 ? "" : "s");
             if (per == 1) put_right(y, right, FG_GRAY, 0);
             y++;
@@ -1129,7 +1142,29 @@ static void draw_resume(App *ap, int y0, int rows) {
     }
 
     if (rows <= 4) return;
+
+    /* preview pane: the selected conversation's last message */
+    if (has_prev) {
+        StoredSession *s = &ap->resume_v[ap->resume_idx[ap->resume_sel]];
+        char line[300];
+        snprintf(line, sizeof line, "  ⎿ %s",
+                 s->preview[0] ? s->preview : "(no messages yet)");
+        char *cut = ellipsize(line, W);
+        put_text(0, y0 + listrows, cut, FG_GRAY, AT_DIM, W);
+        free(cut);
+    }
+
     int fy = y0 + rows - 2;
+    if (ap->resume_rename_active) {
+        const char *label = "Rename: ";
+        int lw = str_disp_width(label);
+        put_text(0, fy, label, FG_GRAY, AT_DIM, W);
+        put_text(lw, fy, ap->resume_rename_ed.buf.s, FG_DEFAULT, 0, W - lw);
+        int cx = lw + prefix_width(ap->resume_rename_ed.buf.s, ap->resume_rename_ed.cur);
+        if (cx < W) put_cell(cx, fy, ' ', FG_DEFAULT, AT_REV);
+        put_text(0, fy + 1, "enter save · esc cancel", FG_GRAY, AT_DIM, W);
+        return;
+    }
     const char *label = "Filter: ";
     int lw = str_disp_width(label);
     put_text(0, fy, label, FG_GRAY, AT_DIM, W);
@@ -1141,7 +1176,55 @@ static void draw_resume(App *ap, int y0, int rows) {
         put_text(0, fy + 1, cut, ux_color(UXC_ERROR), 0, W);
         free(cut);
     } else {
-        put_text(0, fy + 1, "enter resume · esc cancel · tab agents hub",
+        put_text(0, fy + 1,
+                 "enter resume · ctrl+r rename · ctrl+d archive · "
+                 "ctrl+a archived view · tab agents hub · esc cancel",
+                 FG_GRAY, AT_DIM, W);
+    }
+}
+
+static void draw_rewind(App *ap, int y0, int rows) {
+    int W = term_w();
+    if (rows < 1) return;
+    if (ap->rewind_n == 0) {
+        put_text(2, y0, "No checkpoints in this conversation.", FG_GRAY, AT_DIM, W - 2);
+        return;
+    }
+    int listrows = rows > 3 ? rows - 2 : rows;
+    int cap = listrows;
+    if (cap < 1) cap = 1;
+    int first = ap->rewind_sel >= cap ? ap->rewind_sel - cap + 1 : 0;
+    int y = y0;
+    for (int r = 0; r < cap && y < y0 + listrows; r++) {
+        int idx = first + r;
+        if (idx >= (int)ap->rewind_n) break;
+        RewindItem *it = &ap->rewind_v[idx];
+        int sel = idx == ap->rewind_sel;
+        put_text(0, y, sel ? "  ❯ " : "    ",
+                 sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
+        char *cut = ellipsize(it->label, W - 6 > 0 ? W - 6 : 1);
+        put_text(4, y, cut, FG_DEFAULT, sel ? AT_BOLD : 0, W - 4);
+        free(cut);
+        y++;
+    }
+    if (first + cap < (int)ap->rewind_n && y0 + listrows > y0) {
+        char badge[48];
+        snprintf(badge, sizeof badge, "↓ %d more", (int)ap->rewind_n - first - cap);
+        put_right(y0 + listrows - 1, badge, FG_GRAY, AT_DIM);
+    }
+    if (rows <= 3) return;
+    int fy = y0 + rows - 2;
+    char line[256];
+    snprintf(line, sizeof line,
+             "Restore: %s  ·  tab toggles  ·  enter rewind  ·  esc cancel",
+             ap->rewind_code ? "conversation + code" : "conversation only");
+    put_text(0, fy, line, FG_GRAY, AT_DIM, W);
+    if (ap->rewind_note[0]) {
+        char *cut = ellipsize(ap->rewind_note, W);
+        put_text(0, fy + 1, cut, ux_color(UXC_ERROR), 0, W);
+        free(cut);
+    } else {
+        put_text(0, fy + 1, "The selected prompt is put back in the input.",
                  FG_GRAY, AT_DIM, W);
     }
 }
@@ -1616,6 +1699,8 @@ void ui_render(App *ap) {
         draw_hub(ap, header, conv_rows);
     } else if (ap->state == ST_RESUME) {
         draw_resume(ap, header, conv_rows);
+    } else if (ap->state == ST_REWIND) {
+        draw_rewind(ap, header, conv_rows);
     } else if (ap->state == ST_TEAM) {
         draw_team(ap, header, conv_rows);
     } else if (ap->state == ST_APPROVAL) {

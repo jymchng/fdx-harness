@@ -37,6 +37,14 @@ typedef struct SessClient {
     long last_seq;         /* last event the client confirmed */
 } SessClient;
 
+/* rewind checkpoint: one per accepted user message of this process. It ties a
+ * conversation position to the file-change count at that moment, so a rewind
+ * can restore the code as well as the conversation. */
+typedef struct {
+    int msg_id;      /* id of the user message that opened the turn */
+    size_t nch;      /* agent->nch before that turn ran */
+} SessCheckpoint;
+
 typedef struct FdxSession {
     char id[FDX_SESSION_ID_LEN + 1];
     char project[1024];
@@ -68,6 +76,10 @@ typedef struct FdxSession {
     pthread_mutex_t mx;                /* guards clients + controller lease */
     time_t created_at;
     int max_clients;
+
+    /* rewind checkpoints (this process only; the conversation itself is
+     * persisted, so a restarted session can still rewind the conversation) */
+    SessCheckpoint *ckpt; size_t nckpt, ckptcap;
 } FdxSession;
 
 /* prepare (no side effects yet); returns 0 ok */
@@ -102,6 +114,11 @@ JVal *sagent_changes_json(FdxSession *s, int diff_index); /* owned payload */
 int  sagent_revert_change(FdxSession *s, int index);
 void sagent_clear_history(FdxSession *s);
 void sagent_save_all(FdxSession *s);
+/* Rewind to the checkpoint opened by user message to_msg_id: drops that
+ * message and everything after it, and (code) reverts the file changes made
+ * since. *nrev receives the reverted change count. Returns 0 ok,
+ * -1 no such checkpoint, -2 the agent is busy. */
+int  sagent_rewind(FdxSession *s, int to_msg_id, int code, int *nrev);
 /* engine internal-event bridge: publishes engine events via sess_publish */
 void sess_engine_bridge(void *ud, const char *event, JVal *payload);
 

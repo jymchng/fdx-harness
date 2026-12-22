@@ -137,6 +137,17 @@ void conv_compact(Conv *c, size_t keep) {
     c->scroll_off = 0;
     c->gen++;   /* the flattened view is stale */
 }
+void conv_truncate(Conv *c, size_t keep) {
+    if (keep >= c->n) return;
+    for (size_t i = keep; i < c->n; i++) msg_free(c->msgs[i]);
+    c->n = keep;
+    c->scroll_off = 0;
+    seglines_free(&c->synth);
+    free(c->flat);
+    c->flat = NULL;
+    c->flat_n = 0;
+    c->gen++;   /* the flattened view is stale */
+}
 void conv_toggle_last_attachment(Conv *c) {
     for (size_t i = c->n; i > 0; i--) {
         Msg *m = c->msgs[i - 1];
