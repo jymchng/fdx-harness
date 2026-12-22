@@ -273,6 +273,17 @@ def render_main():
         send(app, "N", 0.6)
         goldens["02-empty-conversation"] = frame(app)
 
+        # 30 new-session prompt with typed text (caret follows the text)
+        send(app, "refactor the parser", 0.4)
+        goldens["30-new-session-typed"] = frame(app)
+        send(app, "\x15", 0.3)                          # Ctrl+U clears the task
+
+        # ? opens help from the new-session screen and returns to it
+        send(app, "?", 0.4)
+        assert "Keyboard shortcuts" in app["scr"].text(), "help from new session"
+        send(app, "?", 0.4)
+        assert "Welcome to fdx!" in app["scr"].text(), "help returns to new session"
+
         # 03 user message + full reply (long streamed greeting)
         send(app, "hello\r", 0.5)
         assert wait_for(app, "On the simulated backend", 16.0), "greet response"
@@ -475,6 +486,7 @@ def render_narrow():
     try:
         time.sleep(0.6)
         send(app, "N", 0.6)
+        goldens["31-new-session-narrow"] = frame(app)
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 16.0), "greet narrow"
         assert wait_idle(app), "idle narrow"
@@ -502,6 +514,9 @@ def render_tiny():
     try:
         time.sleep(0.6)
         send(app, "N", 0.6)
+        tiny = app["scr"].text()
+        assert "Welcome to fdx!" in tiny, "tiny welcome panel"
+        assert "what should the agent do?" in tiny, "tiny placeholder not clipped"
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 16.0), "greet tiny"
         assert wait_idle(app), "idle tiny"

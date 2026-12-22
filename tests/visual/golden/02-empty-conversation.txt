@@ -1,24 +1,24 @@
 ✻ fdx / New Session
- Describe the task for the new session:
-
-────────────────────────────────────────────────────────────────────────────────
-❯  hat should the agent do?
-────────────────────────────────────────────────────────────────────────────────
 
 
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ✻ Welcome to fdx!                                                        │
+  │                                                                          │
+  │ /help commands · /status session                                         │
+  │ cwd: /tmp/fdx_vis_TMP                                          │
+  │                                                                          │
+  │ Tips for getting started                                                 │
+  │ · Describe the task for the agent                                        │
+  │ · @file mentions a project file                                          │
+  │ · !cmd runs a shell command                                              │
+  │ · esc returns to the Agents Hub                                          │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ❯ what should the agent do?                                              │
+  ╰──────────────────────────────────────────────────────────────────────────╯
 
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-  ↵ create · esc back
+  ↵ create · esc back · ? for shortcuts

@@ -757,6 +757,8 @@ static void draw_footer(App *ap, int y0) {
             hints = "↑↓ scroll · { } prompts · ? help · Q close";
         else if (ap->state == ST_HELP)
             hints = "? or esc close";
+        else if (ap->state == ST_NEW_AGENT)
+            hints = "↵ create · esc back · ? for shortcuts";
         else
             hints = "↵ create · esc back";
         if (pill && pill[0]) snprintf(line, sizeof line, "  %s · %s", pill, hints);
@@ -1356,20 +1358,124 @@ static void draw_diff(App *ap, int y0, int rows) {
     }
 }
 
+/* truncate to maxw display columns with a single … marker (malloc'd) */
+static char *shorten(const char *s, int maxw) {
+    if (!s) return xstrdup("");
+    if (maxw < 2 || str_disp_width(s) <= maxw) return xstrdup(s);
+    Sb b; sb_init(&b);
+    size_t i = 0, len = strlen(s);
+    int w = 0;
+    while (i < len) {
+        int cw; uint32_t cp = utf8_next(s, len, &i, &cw);
+        if (w + cw > maxw - 1) break;
+        sb_add_cp(&b, cp);
+        w += cw;
+    }
+    sb_add(&b, "…");
+    char *r = xstrdup(b.s);
+    sb_free(&b);
+    return r;
+}
+
+/* rounded single-line-weight box: ╭─╮ / │ │ / ╰─╯ */
+static void draw_panel(int x, int y, int w, int h, int fg) {
+    if (w < 4 || h < 2) return;
+    for (int i = 1; i < w - 1; i++) {
+        put_cell(x + i, y, 0x2500, fg, 0);
+        put_cell(x + i, y + h - 1, 0x2500, fg, 0);
+    }
+    for (int j = 1; j < h - 1; j++) {
+        put_cell(x, y + j, 0x2502, fg, 0);
+        put_cell(x + w - 1, y + j, 0x2502, fg, 0);
+    }
+    put_cell(x, y, 0x256D, fg, 0);
+    put_cell(x + w - 1, y, 0x256E, fg, 0);
+    put_cell(x, y + h - 1, 0x2570, fg, 0);
+    put_cell(x + w - 1, y + h - 1, 0x256F, fg, 0);
+}
+
+/* one padded row of panel content; never clips without an explicit … */
+static void panel_line(int x, int y, int w, const char *s, int fg, int attr) {
+    int maxw = w - 4;
+    if (maxw < 1) return;
+    char *cut = shorten(s, maxw);
+    put_text(x + 2, y, cut, fg, attr, maxw);
+    free(cut);
+}
+
 static void draw_new_agent(App *ap, int y0, int rows) {
     int W = term_w();
     Editor *e = &ap->new_ed;
-    put_text(1, y0, "Describe the task for the new session:", FG_DEFAULT, AT_BOLD, W - 1);
-    int iy = y0 + 2;
-    draw_rule(iy);
-    put_text(0, iy + 1, "❯ ", ux_color(UXC_ACCENT), 0, W);
-    if (e->buf.len)
-        put_text(2, iy + 1, e->buf.s, FG_DEFAULT, 0, W - 2);
-    else
-        put_text(2, iy + 1, "what should the agent do?", FG_GRAY, AT_DIM, W - 2);
-    put_cell(2 + (int)str_disp_width(e->buf.s), iy + 1, ' ', FG_DEFAULT, AT_REV);
-    draw_rule(iy + 2);
-    (void)rows;
+
+    int pw = W - 4;
+    if (pw > 76) pw = 76;
+    if (pw < 20) pw = W;
+    if (pw > W) pw = W;
+    int px = (W - pw) / 2;
+    if (px < 0) px = 0;
+    int inner = pw - 4;          /* content width inside the panel padding */
+
+    static const char *TIPS[] = {
+        "Describe the task for the agent",
+        "@file mentions a project file",
+        "!cmd runs a shell command",
+        "esc returns to the Agents Hub",
+    };
+    int ntips = rows >= 18 ? 4 : rows >= 15 ? 3 : 2;
+    int spaced = rows >= 16;
+
+    int panel_h = 1 + 1                    /* border + welcome */
+                  + (spaced ? 1 : 0)       /* blank */
+                  + 1 + 1                 /* hints + cwd */
+                  + (spaced ? 1 : 0)       /* blank */
+                  + 1 + ntips             /* tips heading + items */
+                  + 1;                    /* bottom border */
+    int prompt_h = 3;
+    int total = panel_h + 1 + prompt_h;
+    int top = y0;
+    if (rows > total) top = y0 + (rows - total) / 2;
+
+    /* welcome panel */
+    draw_panel(px, top, pw, panel_h, ux_color(UXC_ACCENT));
+    int y = top + 1;
+    panel_line(px, y++, pw, "✻ Welcome to fdx!", ux_color(UXC_ACCENT), AT_BOLD);
+    if (spaced) y++;
+    panel_line(px, y++, pw, "/help commands · /status session", FG_GRAY, 0);
+    {
+        char cwd[512];
+        snprintf(cwd, sizeof cwd, "cwd: %s", ap->root_label ? ap->root_label : ".");
+        panel_line(px, y++, pw, cwd, FG_GRAY, AT_DIM);
+    }
+    if (spaced) y++;
+    panel_line(px, y++, pw, "Tips for getting started", FG_DEFAULT, AT_BOLD);
+    for (int i = 0; i < ntips; i++, y++) {
+        if (inner < 3) continue;
+        put_text(px + 2, y, "· ", FG_GRAY, AT_DIM, 2);
+        char *tip = shorten(TIPS[i], inner - 2);
+        put_text(px + 4, y, tip, FG_GRAY, AT_DIM, inner - 2);
+        free(tip);
+    }
+
+    /* prompt box: caret + placeholder, never a reversed blank over the text */
+    int py = top + panel_h + 1;
+    draw_panel(px, py, pw, prompt_h, FG_GRAY);
+    int ox = px + 2, iw = pw - 4;
+    UxPromptGeometry g = ux_prompt_geometry(e->buf.s, iw);
+    put_text(ox, py + 1, "❯ ", ux_color(UXC_ACCENT), 0, g.text_x);
+    if (e->buf.len) {
+        put_text(ox + g.text_x, py + 1, e->buf.s, FG_DEFAULT, 0, g.text_cols);
+        put_cell(ox + g.caret, py + 1, ' ', FG_DEFAULT, AT_REV);
+    } else {
+        const char *ph = "what should the agent do?";
+        char *cut = shorten(ph, g.text_cols);
+        put_text(ox + g.text_x, py + 1, cut, FG_GRAY, AT_DIM, g.text_cols);
+        /* block caret over the first placeholder glyph: a reversed blank
+         * here used to eat the leading character */
+        size_t ci = 0; int cw = 0;
+        uint32_t cp = utf8_next(cut, strlen(cut), &ci, &cw);
+        put_cell(ox + g.caret, py + 1, cp, FG_DEFAULT, AT_REV);
+        free(cut);
+    }
 }
 
 void ui_render(App *ap) {
