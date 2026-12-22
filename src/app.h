@@ -95,6 +95,13 @@ typedef struct {
     JVal *hub_agents;                /* agent.list snapshot (owned) */
     char hub_agents_id[16];          /* session the snapshot belongs to */
     int hub_agent_sel;               /* selected agent row in the details pane */
+    int hub_model_pick;              /* M popup: apply to new sessions only */
+    /* model configuration as loaded at startup, for "Reset to configured default" */
+    char launch_provider[FDX_PROVIDER_ID_MAX];
+    char launch_model[64];
+    char launch_base_url[256];
+    char launch_dialect[FDX_DIALECT_MAX];
+    char launch_key_env[FDX_KEY_ENV_MAX];
     char hub_note[256];              /* last spawn result / error */
     int hub_note_err;
     int hub_spawn_active;            /* A prompt owns the keys */

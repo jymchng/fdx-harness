@@ -94,6 +94,9 @@ Implemented in this delivery:
 - inline reply composer (`Space`): targeted at the session it was opened on,
   `Enter` sends through `agent.send_message`, `Esc` cancels, and stopped or
   unreachable sessions explain why it did not open;
+- hub-level model picker (`M`): applies only to new sessions from this window,
+  with the catalog's context hints, a current marker and a
+  `default · Reset to configured default` row;
 - empty state explaining creation and detach persistence.
 
 ## Gaps against the directive

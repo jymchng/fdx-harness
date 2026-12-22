@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
+#include <unistd.h>
 
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; fflush(stderr); } } while (0)
@@ -92,16 +93,23 @@ static void test_terminal_tools(void) {
 
     char *out = NULL;
     char err[256];
-    CHECK(engine_tool_execute(&e, lead->name, "terminal.start", "sleep 5",
+    CHECK(engine_tool_execute(&e, lead->name, "terminal.start", "echo hello; sleep 5",
                               NULL, NULL, &out, err, sizeof err) == 0);
     CHECK(out && strncmp(out, "proc-", 5) == 0);
+    char *detail = terminal_activity_detail("terminal.start", "echo hello; sleep 5", NULL, NULL, 1);
+    CHECK(detail && strstr(detail, "running in background") != NULL);
+    free(detail);
     char id[32] = "";
     if (out) snprintf(id, sizeof id, "%s", out);
     free(out);
     out = NULL;
 
+    usleep(300000);
     CHECK(engine_tool_execute(&e, lead->name, "terminal.read", id, NULL, NULL,
                               &out, err, sizeof err) == 0);
+    detail = terminal_activity_detail("terminal.read", id, NULL, "hello\n", 1);
+    CHECK(detail && strstr(detail, "hello") != NULL);
+    free(detail);
     free(out);
     out = NULL;
 
@@ -113,6 +121,9 @@ static void test_terminal_tools(void) {
 
     CHECK(engine_tool_execute(&e, lead->name, "terminal.stop", id, NULL, NULL,
                               &out, err, sizeof err) == 0);
+    detail = terminal_activity_detail("terminal.stop", id, NULL, NULL, 1);
+    CHECK(detail && strstr(detail, "stopped") != NULL);
+    free(detail);
     free(out);
     out = NULL;
 

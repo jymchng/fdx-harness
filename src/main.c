@@ -802,6 +802,11 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     pthread_mutex_init(&ap.smgr_mx, NULL);
     config_load(&ap.cfg, NULL);
     config_load_settings(&ap.cfg, ap.root ? ap.root : NULL);
+    snprintf(ap.launch_provider, sizeof ap.launch_provider, "%s", ap.cfg.provider);
+    snprintf(ap.launch_model, sizeof ap.launch_model, "%s", ap.cfg.default_model);
+    snprintf(ap.launch_base_url, sizeof ap.launch_base_url, "%s", ap.cfg.provider_base_url);
+    snprintf(ap.launch_dialect, sizeof ap.launch_dialect, "%s", ap.cfg.dialect);
+    snprintf(ap.launch_key_env, sizeof ap.launch_key_env, "%s", ap.cfg.api_key_env);
     {
         int pm = ux_mode_from_name(ap.cfg.perm_default_mode);
         if (pm >= 0 && (UxMode)pm == UX_MODE_BYPASS && ap.cfg.perm_disable_bypass) {
