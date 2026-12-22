@@ -9,6 +9,7 @@
  *     BashOutput, KillShell and TaskStop, and validate their arguments.
  * No network, no model: the providers are deterministic. */
 #include "../src/engine/engine.h"
+#include "../src/agent/agent.h"
 #include "../src/agent/tool_schema.h"
 #include "../src/ipc/json.h"
 #include "../src/util.h"
@@ -188,6 +189,23 @@ static void test_schema(void) {
     j_free(in);
 }
 
+static void test_transcript_detail(void) {
+    fprintf(stderr, "== transcript tool detail ==\n");
+    char *d = tool_transcript_detail("read", "README.md", NULL, NULL, "hello\nworld\n", 1);
+    CHECK(d && strstr(d, "args: read README.md") != NULL);
+    CHECK(d && strstr(d, "result:") != NULL);
+    CHECK(d && strstr(d, "hello") != NULL);
+    free(d);
+
+    char *big = xmalloc(20050);
+    memset(big, 'x', 20049);
+    big[20049] = 0;
+    d = tool_transcript_detail("write", "a.txt", big, NULL, "ok", 1);
+    CHECK(d && strstr(d, "bytes truncated") != NULL);
+    free(d);
+    free(big);
+}
+
 /* ================= task-manager view ================= */
 static int view_id(JVal *procs, int idx) {
     return atoi(j_as_str(j_obj_get(j_arr_get(procs, (size_t)idx), "proc_id"), "0"));
@@ -255,6 +273,7 @@ int main(void) {
     test_procmgr_lifecycle();
     test_terminal_tools();
     test_task_view();
+    test_transcript_detail();
     test_schema();
     if (fails == 0) printf("test_background: ALL PASSED\n");
     else printf("test_background: %d FAILURES\n", fails);

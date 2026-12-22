@@ -16,6 +16,7 @@ typedef struct {
     char *summary;
     char *detail;
     ActDetailKind detail_kind;
+    char *expanded;            /* full args/result, transcript view only */
     ActStatus status;
     int elapsed;
 } Activity;
@@ -84,6 +85,8 @@ void msg_append(Msg *m, const char *text, size_t n);
 void conv_set_activity(Msg *m, const char *summary, const char *detail, ActStatus st);
 /* Classify the detail lines set by the last conv_set_activity call. */
 void conv_set_activity_kind(Msg *m, ActDetailKind kind);
+/* Full tool arguments/result shown only in the expanded transcript. */
+void conv_set_activity_expanded(Msg *m, const char *text);
 void conv_clear(Conv *c);
 void conv_free_msgs(Conv *c);
 void conv_compact(Conv *c, size_t keep);

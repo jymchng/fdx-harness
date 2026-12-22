@@ -94,6 +94,7 @@ static int mirror_load_history(TuiSession *t) {
                          : !strcmp(st, "failed") ? ACT_FAIL : ACT_PENDING;
             Msg *am = conv_add_activity(&t->conv, sum, det, as);
             if (det && *det && !strcmp(dk, "diff")) conv_set_activity_kind(am, ACT_DETAIL_DIFF);
+            conv_set_activity_expanded(am, j_as_str(j_obj_get(m, "expanded"), ""));
         } else if (!strcmp(type, "error")) conv_add_error(&t->conv, text);
         else conv_add_system(&t->conv, text);
     }
@@ -190,7 +191,7 @@ static Msg *mirror_running_activity(TuiSession *t) {
 
 static void mirror_activity(TuiSession *t, const char *summary, const char *op,
                             const char *detail, const char *detailKind,
-                            const char *status) {
+                            const char *expanded, const char *status) {
     ActStatus as = !strcmp(status, "running") ? ACT_RUNNING
                  : !strcmp(status, "done") ? ACT_DONE
                  : !strcmp(status, "failed") ? ACT_FAIL : ACT_PENDING;
@@ -207,6 +208,7 @@ static void mirror_activity(TuiSession *t, const char *summary, const char *op,
     }
     if (m && detail && *detail)
         conv_set_activity_kind(m, !strcmp(detailKind, "diff") ? ACT_DETAIL_DIFF : ACT_DETAIL_TEXT);
+    if (m && expanded && *expanded) conv_set_activity_expanded(m, expanded);
 }
 
 /* ---- event pump ---- */
@@ -275,6 +277,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                             j_as_str(j_obj_get(pl, "operation"), ""),
                             j_as_str(j_obj_get(pl, "detail"), ""),
                             j_as_str(j_obj_get(pl, "detail_kind"), "text"),
+                            j_as_str(j_obj_get(pl, "expanded"), ""),
                             j_as_str(j_obj_get(pl, "status"), "running"));
             changed = 1;
         } else if (!strcmp(ev, "agent.started") || !strcmp(ev, "agent.completed") ||

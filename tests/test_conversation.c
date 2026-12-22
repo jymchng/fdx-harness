@@ -121,19 +121,29 @@ static void test_transcript_timestamps(void) {
     a->ts = 1700000000;
     Msg *act = conv_add_activity(&c, "Read(file)", NULL, ACT_DONE);
     act->ts = 1700000060;
+    conv_set_activity_expanded(act, "args: read README.md\nresult:\nHIDDEN-CONTENT");
 
     SegLine **lines = NULL;
     size_t total = conv_build_lines(&c, 60, NULL, 0, &lines);
     int stamps = 0;
-    for (size_t i = 0; i < total; i++)
+    int saw_hidden = 0;
+    for (size_t i = 0; i < total; i++) {
         if (lines[i]->n && lines[i]->segs[0].text[0] == '[') stamps++;
+        for (size_t j = 0; j < lines[i]->n; j++)
+            if (strstr(lines[i]->segs[j].text, "HIDDEN-CONTENT")) saw_hidden = 1;
+    }
     CHECK(stamps == 0);                    /* normal view stays compact */
+    CHECK(!saw_hidden);                    /* full args/result are transcript-only */
 
     total = conv_build_lines(&c, 60, NULL, 1, &lines);
-    stamps = 0;
-    for (size_t i = 0; i < total; i++)
+    stamps = 0; saw_hidden = 0;
+    for (size_t i = 0; i < total; i++) {
         if (lines[i]->n && lines[i]->segs[0].text[0] == '[') stamps++;
+        for (size_t j = 0; j < lines[i]->n; j++)
+            if (strstr(lines[i]->segs[j].text, "HIDDEN-CONTENT")) saw_hidden = 1;
+    }
     CHECK(stamps >= 1);                    /* the tool row carries the timestamp */
+    CHECK(saw_hidden);                     /* the transcript expands args/result */
     CHECK(lines[0]->segs[0].text[0] != '['); /* the reply stays untimestamped */
     conv_free(&c);
 }

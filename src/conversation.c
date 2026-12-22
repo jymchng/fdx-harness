@@ -123,10 +123,18 @@ void conv_set_activity_kind(Msg *m, ActDetailKind kind) {
     m->act.detail_kind = kind;
     m->dirty = 1;
 }
+void conv_set_activity_expanded(Msg *m, const char *text) {
+    if (!m || m->type != MSG_ACTIVITY) return;
+    free(m->act.expanded);
+    m->act.expanded = text && *text ? xstrdup(text) : NULL;
+    m->dirty = 1;
+}
+
 static void msg_free(Msg *m) {
     free(m->text);
     free(m->act.summary);
     free(m->act.detail);
+    free(m->act.expanded);
     free(m->atts);
     seglines_free(&m->cache);
     free(m);
@@ -1000,6 +1008,30 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
                     seg_add(&d, "    ", FG_GRAY, AT_DIM);
                     seg_add(&d, note, FG_GRAY, AT_DIM);
                     push_line(&m->cache, d);
+                }
+            }
+            /* The detailed transcript additionally carries the full tool
+             * arguments and result; the normal view never renders it. */
+            if (expand_all && m->act.expanded && *m->act.expanded) {
+                const char *p = m->act.expanded;
+                int first = 1;
+                while (*p) {
+                    const char *nl = strchr(p, '\n');
+                    size_t ll = nl ? (size_t)(nl - p) : strlen(p);
+                    SegLine d; memset(&d, 0, sizeof d);
+                    seg_add(&d, first ? "  \xe2\x87\x92 " : "    ", FG_GRAY, AT_DIM);
+                    if ((int)ll > width - 4 && width > 8) {
+                        char *tr = xstrndup(p, ll);
+                        char *cut = ellipsize(tr, width - 6);
+                        seg_add(&d, cut, FG_GRAY, AT_DIM);
+                        free(cut); free(tr);
+                    } else {
+                        seg_addn(&d, p, ll, FG_GRAY, AT_DIM);
+                    }
+                    push_line(&m->cache, d);
+                    first = 0;
+                    if (!nl) break;
+                    p = nl + 1;
                 }
             }
             break;
