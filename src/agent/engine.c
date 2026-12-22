@@ -214,6 +214,7 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "test.discover")) { *cls = PC_READ; *verb = "Found"; *title = "Discover tests"; }
     else if (!strcmp(name, "spawn_agent")) { *cls = PC_READ; *verb = "Spawned"; *title = "Spawn subagent"; *single_line = 1; }
     else if (!strcmp(name, "wait_agent")) { *cls = PC_READ; *verb = "Waited"; *title = "Wait for subagent"; *single_line = 1; }
+    else if (!strcmp(name, "stop_agent")) { *cls = PC_READ; *verb = "Stopped"; *title = "Stop subagent"; *single_line = 1; }
     else { *cls = PC_READ; *verb = "Did"; *title = "Operation"; }
 }
 
@@ -240,7 +241,8 @@ static unsigned cap_for_tool(const char *name) {
     if (!strcmp(name, "write") || !strcmp(name, "create") || !strcmp(name, "edit") ||
         !strcmp(name, "delete")) return CAP_WRITE;
     if (!strcmp(name, "test.discover") || !strncmp(name, "ci.", 3)) return CAP_READ;
-    if (!strcmp(name, "spawn_agent") || !strcmp(name, "wait_agent")) return CAP_READ;
+    if (!strcmp(name, "spawn_agent") || !strcmp(name, "wait_agent") ||
+        !strcmp(name, "stop_agent")) return CAP_READ;
     return CAP_READ;
 }
 
@@ -323,6 +325,9 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
     if (!strcmp(name, "spawn_agent"))
         snprintf(summary, sizeof summary, "Spawning subagent%s%s",
                  r && *r ? " · " : "", r && *r ? r : "");
+    else if (!strcmp(name, "stop_agent"))
+        snprintf(summary, sizeof summary, "Stopping subagent %s",
+                 p && *p ? p : "");
     else
         snprintf(summary, sizeof summary, "Waiting for subagent %s",
                  p && *p ? p : "all");
@@ -343,6 +348,11 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
             if (child && child->ws_id[0]) snprintf(ws, sizeof ws, "%s", child->ws_id);
             result = xstrdupf("spawned %s (workspace %s) - running in the background; "
                               "use wait_agent to collect its result", nm, ws);
+            ok = 1;
+        }
+    } else if (!strcmp(name, "stop_agent")) {
+        if (engine_agent_stop(e, p && *p ? p : "", err, sizeof err) == 0) {
+            result = xstrdupf("stopped %s", p && *p ? p : "");
             ok = 1;
         }
     } else {
@@ -423,7 +433,8 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
 
     /* --- subagent delegation (PRD 3.2D): no filesystem target, handled by
      * the execution engine; permissions are inherited by the child --- */
-    if (!strcmp(name, "spawn_agent") || !strcmp(name, "wait_agent"))
+    if (!strcmp(name, "spawn_agent") || !strcmp(name, "wait_agent") ||
+        !strcmp(name, "stop_agent"))
         return eng_subagent_tool(c, name, p, q, r, out, outlen, fail);
 
     /* --- permission gate (PRD section 14 / 6.3) ---
@@ -765,6 +776,8 @@ static char *tool_input_json(const char *name, const char *p, const char *q,
     } else if (!strcmp(name, "wait_agent")) {
         input_set(in, "agent", p);
         input_set(in, "timeout", q);
+    } else if (!strcmp(name, "stop_agent")) {
+        input_set(in, "agent", p);
     } else {
         input_set(in, "arg", p);
         input_set(in, "arg2", q);
