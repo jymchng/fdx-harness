@@ -72,6 +72,10 @@ void tui_reject(TuiSession *t);
 int  tui_refresh_changes(TuiSession *t, int diff_index);
 int  tui_revert_change(TuiSession *t, int index);
 void tui_clear_history(TuiSession *t);
+/* context accounting for /context; owned JVal or NULL (no provider stats) */
+JVal *tui_context_stats(TuiSession *t);
+/* compact the provider history for /compact [focus]; owned stats or NULL */
+JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn);
 int  tui_rename(TuiSession *t, const char *socket_path, const char *name);
 int  tui_set_model(TuiSession *t, const char *provider, const char *model,
                    const char *base_url);

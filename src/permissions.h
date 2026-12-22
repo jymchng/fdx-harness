@@ -6,12 +6,36 @@
 
 typedef enum { PC_READ, PC_WRITE, PC_EXEC } PermClass;
 
+/* Result of evaluating the allow/deny/ask rule lists for one tool call. */
+typedef enum { PERM_NONE = 0, PERM_ALLOW, PERM_ASK, PERM_DENY } PermDecision;
+
 /* 1 = this class of operation may run without prompting (per config) */
 int perm_allows(const Config *cfg, PermClass cls);
+
+/* Does `pattern` (a rule's tool part, e.g. "Bash", "mcp__*") match this fdx
+ * tool name? Both the fdx name and its Claude Code alias are considered. */
+int perm_tool_matches(const char *pattern, const char *tool);
+/* Does one rule ("Tool" or "Tool(spec)") match a concrete invocation? */
+int perm_rule_matches(const char *rule, const char *tool, const char *arg);
+/* Evaluate deny -> ask -> allow, first match wins. PERM_NONE = no rule. */
+PermDecision perm_evaluate(const Config *cfg, const char *tool, const char *arg);
+const char *perm_decision_name(PermDecision d);
 
 /* destructive-command detection */
 int perm_is_destructive(const char *command);
 const char *perm_destructive_reason(const char *command);
+
+/* 1 when the command reaches the network (curl, wget, ssh, ...). */
+int perm_is_network(const char *command);
+/* 1 for filesystem commands that accept-edits mode may auto-approve
+ * (mkdir, touch, mv, cp, ln); never true for destructive rm. */
+int perm_is_fs_edit_command(const char *command);
+/* Risk level recorded with an approval: 0 read-only, 1 write,
+ * 2 command/network, 3 destructive. */
+int perm_risk_level(const char *tool, const char *arg, int destructive);
+/* Session "don't ask again" key for one invocation ("tool:argument"),
+ * shared by the permission gate and the approval that remembers it. */
+void perm_remember_key(const char *tool, const char *arg, char *buf, size_t n);
 
 typedef struct Approval {
     char *tool;     /* fdx tool name that triggered it ("run", "create", ...) */

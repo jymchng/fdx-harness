@@ -10,17 +10,12 @@ auto_scroll = true
 default_model = "default"
 max_iterations = 50       # max tool calls per agent turn
 max_concurrent_agents = 4 # agents running simultaneously
+context_window = 200000   # model context window (tokens); 0 = no limit
+autocompact = 90          # auto-compact at % of the window; false/off disables
 
 [ui]
 animation = true          # spinner animation; false = static glyph, no streaming delay
 show_activity = true
-
-[permissions]
-auto_approve_reads = true      # reads / searches / listings run without prompting
-auto_approve_writes = false    # file writes, creates, edits, deletes ask first
-auto_approve_commands = false  # shell commands ask first
-# Note: destructive commands (rm -rf, git reset --hard, sudo, ...) always
-# require explicit approval regardless of these settings.
 
 # --- Phase 2: multi-session runtime (PRD section 17) ---
 [sessions]
@@ -52,8 +47,18 @@ preserve_on_failure = true     # keep failed agents' workspaces for inspection
 cleanup_completed = false      # remove workspaces after successful integration
 
 [permissions]
+auto_approve_reads = true      # reads / searches / listings run without prompting
+auto_approve_writes = false    # file writes, creates, edits, deletes ask first
+auto_approve_commands = false  # shell commands ask first
 mode = "autonomous"            # autonomous | allowlist | always_ask | tiers
-network = false                # network-capable tools are disabled by default
+network = false                # network access prompts unless allowed here or by a rule
+default_mode = "manual"        # TUI mode: manual|acceptEdits|plan|auto|dontAsk|bypassPermissions
+disable_bypass = false         # refuse bypass permissions (settings.json: disableBypassPermissionsMode)
+# Claude-Code-style rule lists (also accepted in settings.json as arrays).
+# deny -> ask -> allow, first match wins; * wildcards, e.g. "Bash(git diff:*)".
+# allow = "Bash(git status)"
+# deny  = "Bash(rm -rf *)"
+# ask   = "Edit(./src/*)"
 # Note: destructive operations always require explicit approval regardless of
 # mode, and a missing per-agent capability denies the operation outright (it
 # cannot be bypassed through delegation).

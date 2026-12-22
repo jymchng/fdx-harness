@@ -640,7 +640,19 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
         engine_record_tool(e, a, tool, p ? p : "", TI_DENIED, err);
         return -1;
     }
-    if (!perm_allows(e->cfg, cls)) {
+    /* Claude-Code-style rules: deny -> ask -> allow, first match wins. */
+    PermDecision pd = perm_evaluate(e->cfg, tool, p ? p : "");
+    if (pd == PERM_DENY) {
+        snprintf(err, errn, "operation denied by a permission rule");
+        engine_record_tool(e, a, tool, p ? p : "", TI_DENIED, err);
+        return -1;
+    }
+    if (pd == PERM_ASK) {
+        snprintf(err, errn, "operation requires approval (ask rule)");
+        engine_record_tool(e, a, tool, p ? p : "", TI_DENIED, err);
+        return -1;
+    }
+    if (pd != PERM_ALLOW && !perm_allows(e->cfg, cls)) {
         snprintf(err, errn, "operation requires approval under the active policy");
         engine_record_tool(e, a, tool, p ? p : "", TI_DENIED, err);
         return -1;

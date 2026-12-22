@@ -20,6 +20,8 @@
 #include "session/session.h"
 #include "tui_client.h"
 #include "config.h"
+#include "permissions.h"
+#include "ux.h"
 #include "util.h"
 #include "engine/hooks.h"
 #include "ipc/json.h"
@@ -42,6 +44,7 @@ typedef struct { char *tool; char *target; } Denial;
 
 typedef struct {
     const HeadlessOpts *o;
+    const Config *cfg;
     const char *project;
     TuiSession *t;
     int stream_out;
@@ -146,7 +149,7 @@ static int rules_match(char **rules, size_t n, const char *tool,
     return 0;
 }
 
-static int approval_allowed(Run *r) {
+static int approval_rule_decision(Run *r) {
     TuiSession *t = r->t;
     const char *tool = t->appr_tool ? t->appr_tool : "";
     const char *target = t->appr_target ? t->appr_target : "";
@@ -155,13 +158,7 @@ static int approval_allowed(Run *r) {
     /* an explicit deny always wins */
     if (rules_match(r->deny, r->ndeny, tool, cc, target)) return 0;
     if (rules_match(r->allow, r->nallow, tool, cc, target)) return 1;
-
-    const char *mode = r->o->permission_mode;
-    if (mode && !strcmp(mode, "bypassPermissions")) return 1;
-    if (mode && !strcmp(mode, "acceptEdits") &&
-        (!strcmp(cc, "Write") || !strcmp(cc, "Edit")))
-        return 1;
-    return 0;   /* dontAsk / manual / default: nobody can answer */
+    return -1;   /* no explicit rule: fall back to the permission mode */
 }
 
 static void record_denial(Run *r) {
@@ -416,13 +413,39 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
         while (now_ms() < deadline) {
             if (g_interrupted) { interrupted = 1; tui_interrupt(t); break; }
             tui_pump(t, HEADLESS_PUMP_MS);
-            /* headless mode has no human to ask: answer by policy */
+            /* headless mode has no human to ask: explicit tool rules first,
+             * then the permission mode (bypass/acceptEdits may approve,
+             * dontAsk declines) */
             if (t->appr_pending) {
-                if (approval_allowed(r)) {
+                int rule = approval_rule_decision(r);
+                if (rule == 1) {
                     tui_approve_ex(t, 0, "allowed by headless policy");
-                } else {
+                } else if (rule == 0) {
                     record_denial(r);
-                    tui_reject_ex(t, "headless mode: approval not available");
+                    tui_reject_ex(t, "denied by headless policy");
+                } else {
+                    const char *mode = r->o->permission_mode;
+                    int pm = ux_mode_from_name(mode && *mode ? mode
+                                                             : r->cfg->perm_default_mode);
+                    if (pm == UX_MODE_BYPASS && r->cfg->perm_disable_bypass)
+                        pm = UX_MODE_MANUAL;
+                    int is_edit = (t->appr_title &&
+                                   (strcasestr(t->appr_title, "file") ||
+                                    strcasestr(t->appr_title, "edit") ||
+                                    strcasestr(t->appr_title, "write") ||
+                                    strcasestr(t->appr_title, "create"))) ||
+                                  perm_is_fs_edit_command(t->appr_target);
+                    int dec = pm >= 0
+                        ? ux_mode_decide((UxMode)pm, is_edit, t->appr_destructive)
+                        : UX_DECIDE_ASK;
+                    if (dec == UX_DECIDE_APPROVE) {
+                        tui_approve(t, 0);
+                    } else {
+                        record_denial(r);
+                        tui_reject_ex(t, dec == UX_DECIDE_DECLINE
+                                             ? "declined by permission mode"
+                                             : "headless mode: approval not available");
+                    }
                 }
             }
             if (t->status == AG_DONE) { done = 1; break; }
@@ -602,6 +625,7 @@ int headless_main(const char *project, const char *prompt_arg,
     /* ---- runtime + session ---- */
     Config cfg;
     config_load(&cfg, NULL);
+    r.cfg = &cfg;
     SessionManager mgr;
     if (smgr_init(&mgr, &cfg) != 0) {
         fprintf(stderr, "fdx: runtime directory unavailable "

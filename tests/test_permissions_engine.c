@@ -1,0 +1,81 @@
+/* fdx - tests/test_permissions_engine.c
+ * Integration: permission rules gate real tool invocations through the
+ * execution engine. A denied command never executes; an allowed command
+ * runs without an approval prompt even when the class is not auto-approved. */
+#include "../src/engine/engine.h"
+#include "../src/util.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static int fails = 0;
+#define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; fflush(stderr); } } while (0)
+
+int main(void) {
+    char proj[256];
+    snprintf(proj, sizeof proj, "/tmp/fdx-test-perm-engine");
+    char cmd[600];
+    snprintf(cmd, sizeof cmd, "rm -rf %s && mkdir -p %s", proj, proj);
+    system(cmd);
+
+    Config cfg;
+    config_defaults(&cfg);
+    cfg.auto_approve_commands = 0;       /* shell commands normally need approval */
+    config_perm_add(&cfg.perm_deny,  "Bash(touch *)", PERM_SRC_RUNTIME);
+    config_perm_add(&cfg.perm_allow, "Bash(echo *)",  PERM_SRC_RUNTIME);
+    config_perm_add(&cfg.perm_ask,   "Bash(whoami)",  PERM_SRC_RUNTIME);
+
+    AgentMgr mgr;
+    mgr_init(&mgr, proj, &cfg);
+    Agent *lead = mgr_create_idle(&mgr, "permission test");
+    snprintf(lead->name, sizeof lead->name, "lead");
+    mgr_set_role(lead, ROLE_LEAD, CAP_DEFAULT);
+
+    Engine e;
+    char eerr[256];
+    CHECK(engine_init(&e, &mgr, &cfg, "testperm", proj, eerr, sizeof eerr) == 0);
+
+    char *out = NULL;
+    char err[256];
+    char marker[300];
+    snprintf(marker, sizeof marker, "%s/denied.txt", proj);
+
+    /* deny: the command must never run */
+    unlink(marker);
+    out = NULL;
+    int rc = engine_tool_execute(&e, "lead", "run", "touch denied.txt", NULL, NULL,
+                                 &out, err, sizeof err);
+    CHECK(access(marker, F_OK) != 0);    /* no side effect */
+    CHECK(rc == -1);
+    CHECK(strstr(err, "denied"));
+    free(out);
+
+    /* ask: forced prompt (no prompt channel here -> refused) */
+    out = NULL;
+    rc = engine_tool_execute(&e, "lead", "run", "whoami", NULL, NULL,
+                             &out, err, sizeof err);
+    CHECK(rc == -1);
+    CHECK(strstr(err, "approval"));
+    free(out);
+
+    /* allow: runs without an approval prompt despite auto_approve_commands=0 */
+    char allowed[300];
+    snprintf(allowed, sizeof allowed, "%s/allowed.txt", proj);
+    unlink(allowed);
+    out = NULL;
+    rc = engine_tool_execute(&e, "lead", "run", "echo hello > allowed.txt", NULL, NULL,
+                             &out, err, sizeof err);
+    CHECK(rc == 0);
+    CHECK(access(allowed, F_OK) == 0);
+    free(out);
+
+    engine_free(&e);
+    mgr_free(&mgr);
+    char cmd2[300];
+    snprintf(cmd2, sizeof cmd2, "rm -rf %s", proj);
+    system(cmd2);
+    if (fails == 0) { printf("test_permissions_engine: ALL PASSED\n"); return 0; }
+    printf("test_permissions_engine: %d FAILURES\n", fails);
+    return 1;
+}

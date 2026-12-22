@@ -15,12 +15,15 @@ live this session) `[DOCS]`; `claude --help` + binary strings
 - Mid-prompt completion: fullscreen renderer shows a list with **no row
   highlighted** (Enter still sends as typed; Tab inserts the top match);
   classic renderer shows **ghost text** with a `+N` count. fdx implements
-  the classic ghost + menu pair `[FDX]`.
+  the classic ghost + menu pair: the top prefix match is ghosted even when
+  the prefix is ambiguous, followed by `+N` for the other matches `[FDX]`.
 - Up to six skills can chain in one message; `/status`, `/tasks`,
   `/usage`-class commands run immediately without interrupting a running
   turn `[DOCS]`.
-- Unknown command: menu/trust-guard in the reference; fdx:
-  `Unknown command '<cmd>' — try /help.` (no silent success) `[FDX]`.
+- Unknown command: menu/trust-guard in the reference; fdx keeps the menu
+  open with `No commands match "/<typed>"` (Enter then sends the text as
+  typed) and dispatch answers `Unknown command '<cmd>' — try /help.` (no
+  silent success) `[FDX]`.
 
 ## fdx command registry (verbatim, `UX_COMMANDS`) `[FDX]`
 
@@ -29,7 +32,7 @@ Visible commands (menu order):
 ```
 /help        Show help and available commands
 /clear       Clear conversation and start fresh
-/compact [focus]         Clear history and keep a summary line
+/compact [focus]         Compact the model history and keep a summary
 /context     Show context usage breakdown
 /model [name]            Show or switch the AI model
 /config [key=val]        Show or change settings
@@ -41,7 +44,7 @@ Visible commands (menu order):
 /files       List project files
 /diff        Review working-tree changes
 /undo        Undo the last file change
-/memory      Show session notes (# entries)
+/memory      Show memory files and session notes
 /rename <name>           Rename this session
 /resume      Open the session picker
 /export [file]           Export the conversation to a file
@@ -54,6 +57,23 @@ Visible commands (menu order):
 
 Argument hints render in the menu's left column exactly as shown above
 (`[focus]`, `[name]`, `[key=val]`, `<name>`, `[file]`) `[FDX]`.
+
+## Aliases `[FDX]`
+
+Claude Code alias names are accepted and dispatch as their target; they are
+not separate menu rows. `/help` appends `(also …)` to the target's line.
+
+| Alias | Target |
+| --- | --- |
+| `/reset` | `/clear` |
+| `/quit` | `/exit` |
+| `/settings` | `/config` |
+| `/checkup` | `/doctor` |
+| `/allowed-tools` | `/permissions` |
+| `/list-agents`, `/peers` | `/agents` |
+
+`/new` is deliberately not an alias: Claude Code aliases it to `/clear`, while
+fdx's `/new` creates a session.
 
 ## Reference command ↔ fdx disposition (condensed) `[DOCS]`+`[FDX]`
 
@@ -69,7 +89,7 @@ Argument hints render in the menu's left column exactly as shown above
 | `/install-github-app` `/ide` `/mcp` `/plugin` `/chrome` | integrations fdx does not have | N/A |
 | `/code-review` `/security-review` `/review` | fdx executes an adversarial review in its engine (`/diff` + review surface); not a bundled-skill clone | Adapted |
 | `/focus` `/recap` `/insights` `/export`-class reporting | `/export` implemented; reporting extras P3 | Partial |
-| `/copy [N]` `/todos` `/color` `/statusline` `/output-style` `/keybindings` `/loop` `/goal` `/btw` `/subtask` `/fork` `/branch` `/background` `/list-agents` `/notifications` `/changelog` `/bug` `/init` `/import` `/reload-*` `/autocompact` | not implemented; tracked in roadmap with notes | Unsupported |
+| `/copy [N]` `/todos` `/color` `/statusline` `/output-style` `/keybindings` `/loop` `/goal` `/btw` `/subtask` `/fork` `/branch` `/background` `/notifications` `/changelog` `/bug` `/init` `/import` `/reload-*` `/autocompact` | not implemented; tracked in roadmap with notes (`/list-agents`, `/peers` and other CC aliases resolve to their fdx target) | Unsupported |
 
 `[FDX]` fdx additionally registers session-runtime commands the reference
 gains from its background-session CLI: `/new`, `/files`, `/undo` —
@@ -81,17 +101,22 @@ invoked with the same slash UX.
   runtime manager (no simulated success): `/model` switches the
   provider-runtime model (persisted), `/theme` switches + persists the
   palette, `/export` writes a file, `/doctor` probes the runtime dir,
-  sockets and config, `/context` computes a live breakdown, `/compact`
-  trims the conversation and keeps a summary message, `/exit` detaches
-  while sessions keep running.
+  sockets and config, `/context` reports the session's live context
+  breakdown (system prompt, memory files, tool declarations, history,
+  prompt-cache usage and window), `/compact` compacts the model history
+  into a summary and trims the transcript, `/memory` lists the loaded
+  memory files and the session notes, `/exit` detaches while sessions keep
+  running.
 - When fdx does not implement a reference command it is simply not in the
   registry (typing it yields the unknown-command error) — the interface
   never pretends an unsupported command succeeded.
 
 ## Testing `[FDX]`
 
-`test_ux`: registry lookup, hidden-command visibility, prefix/substring
-filtering, ghost completion + `+N` count, ambiguous-prefix behavior.
-PTY smoke: `/help` output, `/status` panel, `/model` picker. Visual
+`test_ux`: registry lookup, alias resolution, hidden-command visibility,
+prefix/substring filtering, ghost completion + `+N` count (including the
+ambiguous-prefix ghost), help alias text. `test_skills`: command files
+(`.fdx/commands/*.md`), `$ARGUMENTS`/`$N` interpolation and the argument
+fallback. PTY smoke: `/help` output, `/status` panel, `/model` picker. Visual
 screens 11 (command autocomplete), 13 (model selector), 14 (help view),
 08 (status panel area).
