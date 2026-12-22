@@ -530,8 +530,15 @@ def render_main():
         assert wait_for(app, 'No sessions match "zzz"', 2.0), "empty filter state"
         send(app, "\x15", 0.2)                          # clear the query
         send(app, "hello", 0.4)
+        send(app, "\r", 0.3)                            # apply the filter
+        send(app, "\x1b[1;3A", 0.4)                     # Alt+Up: group jump (single group)
+        send(app, "\x1b[A", 0.3)                        # Up onto the section header
+        send(app, "\r", 0.5)                            # collapse the group
+        assert wait_for(app, "Completed 1", 2.0), "collapsed group count"
         goldens["39-hub-filter"] = frame(app)
+        send(app, "\r", 0.4)                            # expand again
         send(app, "\x1b", 0.4)                          # clear the filter
+        send(app, "\x1b[B", 0.3)                        # Down off the header
         send(app, "?", 0.5)                             # hub help
         assert wait_for(app, "model for new sessions", 3.0), "hub help lists model key"
         send(app, "\x1b", 0.4)

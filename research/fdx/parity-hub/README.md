@@ -144,3 +144,26 @@ state, and made the view rebuild preserve the selected session's id across
 reorders. Captures: `fdx-hub-many-initial-100x32.ansi`,
 `fdx-hub-filter-beta-100x32.ansi`, `fdx-hub-filter-empty-100x32.ansi`,
 `fdx-hub-filter-applied-100x32.ansi`; visual golden `39-hub-filter`.
+
+### Follow-up: grouping, collapse and group jumps
+
+The many-session study also showed that Claude's section headers are
+selectable: `Alt+↓` moved the highlight from a working row onto the
+`Completed` header, `Enter` expanded the collapsed `Completed 11` group, and
+the selection follows the row identity while sections re-sort.
+
+fdx now models the hub as rows (header or session) instead of a session
+array:
+
+- headers are selectable and collapsible; a collapsed header shows the count
+  of matching sessions (`Completed 6`);
+- `Alt+↑/↓` jumps to the previous/next group header;
+- `Enter` toggles a header and attaches a session;
+- session actions (details, reply, rename, spawn, stop, model, detach) act
+  only when the selected row is a session;
+- the row rebuild keys on the selected row (session id or header rank), so a
+  status change or filter edit keeps the highlight on the same row.
+
+Captures: `fdx-hub-grouped-initial-100x32.ansi`,
+`fdx-hub-group-collapsed-100x32.ansi`. Visual golden `39-hub-filter` now
+shows the filtered list with the group header selected and collapsed.

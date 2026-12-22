@@ -1,7 +1,7 @@
 ✻ fdx                          1 session
+  Completed
   ❯ ✓ session-XXXXXXXX              DONE
-
-
+      hello
 
 
 
