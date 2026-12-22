@@ -19,9 +19,9 @@ __pycache__/
 /.fdx/
 /.claude/
 *.log
-# core dumps at the repo root only - src/engine/core.c is tracked source
-/core
-/core.*
+core
+core.*
+!src/engine/core.c
 
 # ---- delivery archives ----
 *.zip
