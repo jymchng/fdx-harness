@@ -222,7 +222,7 @@ static void test_schema(void) {
         JVal *a = tool_schema_build(anthropic), *b = tool_schema_build(anthropic);
         char *sa = j_dump(a), *sb = j_dump(b);
         CHECK(!strcmp(sa, sb));
-        CHECK(j_arr_len(a) == 8);
+        CHECK(j_arr_len(a) == 9);
         for (size_t i = 0; i < j_arr_len(a); i++) {
             JVal *d = j_arr_get(a, i);
             if (!anthropic) d = j_obj_get(d, "function");
@@ -230,7 +230,7 @@ static void test_schema(void) {
             CHECK(!strcmp(j_as_str(j_obj_get(schema, "type"), ""), "object"));
             CHECK(j_as_str(j_obj_get(d, "description"), "")[0]);
         }
-        CHECK(!strstr(sa, "ExitPlanMode") && !strstr(sa, "Glob"));
+        CHECK(!strstr(sa, "ExitPlanMode") && strstr(sa, "Glob") && strstr(sa, "Grep"));
         free(sa); free(sb); j_free(a); j_free(b);
     }
     char err[256];
@@ -335,8 +335,8 @@ static void test_dialect(int anthropic) {
     char *res = results_of(&r, req);
     /* the mock's ids hold the prompt's position: a system message shifts it */
     CHECK(!strcmp(res, anthropic
-        ? "toolu_0_0_0|0|alpha\nbeta\ngamma\n\ntoolu_0_1_0|0|Done (no output).\n"
-        : "toolu_1_0_0|0|alpha\nbeta\ngamma\n\ntoolu_1_1_0|0|Done (no output).\n"));
+        ? "toolu_0_0_0|0|     1\talpha\n     2\tbeta\n     3\tgamma\n\ntoolu_0_1_0|0|Done (no output).\n"
+        : "toolu_1_0_0|0|     1\talpha\n     2\tbeta\n     3\tgamma\n\ntoolu_1_1_0|0|Done (no output).\n"));
     char *all = j_dump(req);
     CHECK(strstr(all, "PROJECT-RULE"));
     CHECK(!anthropic || strstr(all, "Working on it."));
@@ -362,10 +362,10 @@ static void test_dialect(int anthropic) {
     CHECK(r.a->status == AG_DONE);
     req = check_requests(&r, 2);
     res = results_of(&r, req);
-    const char *want[] = { "_0|0|delta\n\n(more lines follow: continue with offset 3)",
+    const char *want[] = { "_0|0|     2\tdelta\n\n(more lines follow: continue with offset 3)",
         "_1|1|", "_2|1|invalid path", "_3|1|invalid path", "_4|1|the tool arguments",
-        "_5|1|Edit: missing required argument 'old_string'", "_6|1|unsupported tool: Glob",
-        "_7|0|", "_8|0|CLAUDE.md:1: PROJECT-RULE", "_9|0|no matches", "_10|0|CLAUDE.md" };
+        "_5|1|Edit: missing required argument 'old_string'", "_6|0|",
+        "_7|0|", "_8|0|CLAUDE.md:1:PROJECT-RULE", "_9|0|no matches", "_10|0|CLAUDE.md" };
     const char *at = res;
     for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
         const char *hit = strstr(at, want[i]);
@@ -373,6 +373,7 @@ static void test_dialect(int anthropic) {
         if (hit) at = hit;
         else fprintf(stderr, "   missing %s in:\n%s\n", want[i], res);
     }
+    CHECK(!strstr(res, "_6|1|"));
     CHECK(!strstr(res, "OUTSIDE-SECRET"));
     f = get("notes.txt");
     CHECK(!strcmp(f, "new\n"));      /* Write replaces an existing file */

@@ -7,6 +7,12 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Tool suite parity with Claude Code (`docs/ux/tool-suite-parity.md`): a
+  `Glob` tool with `*`/`?`/`[...]`/`**` matching and newest-first results;
+  `Grep` gains regular expressions, `path`, `glob`, `-i`, `-n`, `output_mode`
+  and `head_limit`; `Edit` now requires a unique match and supports
+  `replace_all`; `Read` returns `cat -n` line numbers; `Bash` accepts a
+  `timeout`.
 - Working agent loop for external models: requests declare fdx's tools with
   JSON schemas and carry a system prompt, in both dialects. Tool calls and
   results are recorded as valid pairs, including parallel, failed, denied and
