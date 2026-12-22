@@ -1,6 +1,6 @@
 # fdx UX — Visual Regression Tests
 
-Implements mission §20: repeatable tests for 27 screen entries (22 golden
+Implements mission §20: repeatable tests for 32 screen entries (27 golden
 frames + 5 invariant runs), checking both appearance and behavior. Harness:
 `tests/visual_capture.py` (wired as `make visual` / `make visual-check`),
 golden frames in `tests/visual/golden/`, invariant samples in
@@ -58,6 +58,8 @@ earlier instability found and fixed two real runtime bugs (see below).
 | 25 | Agents Hub details pane | golden | details mirror at 80×24 (status, agents, `A spawn subagent`) |
 | 26 | Agents Hub details, narrow | golden | details stacked below the list at 60×20 with full labels |
 | 27 | Agents Hub details, tiny + spawn | invariant(all) | compact rows at 40×16; `A` opens the spawn bar and Enter creates a subagent (`agents · 2`) |
+| 30 | New-session prompt, typed | golden | welcome panel (cwd, `/help`, `/status`, tips) + caret after the typed task |
+| 31 | New-session prompt, narrow | golden | same screen at 60×20: panel and prompt fit, shorter tips list |
 
 Behavior checks ride on the same driver: submits actually create sessions
 over UDS, tool runs actually execute (files created on approval), the

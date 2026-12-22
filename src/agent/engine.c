@@ -431,6 +431,28 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         return 0;
     }
 
+    /* --- permission rules (deny -> ask -> allow, first match wins) ---
+     * A deny always stops the tool, even in bypass mode or when the TUI
+     * would auto-accept; ask forces a prompt; allow skips it. With no
+     * matching rule the mode/class behaviour below applies. */
+    PermDecision pd = perm_evaluate(c->cfg, name, p ? p : "");
+    if (pd == PERM_DENY) {
+        *fail = 1;
+        *out = xstrdup("Operation denied by a permission rule.");
+        *outlen = strlen(*out);
+        record_tool_call(c, name, p ? p : "", TI_DENIED, *out);
+        if (c->bucket.live || c->bucket.n) bucket_flush(c, (ActStatus)-1);
+        char summary[512];
+        snprintf(summary, sizeof summary, "Denied %s · %s (permission rule)", title, p ? p : "");
+        eng_lock(a);
+        Msg *m = conv_add_activity(&a->conv, summary, NULL, ACT_FAIL);
+        eng_unlock(a);
+        storage_note_activity(a, m);
+        ev_post(EV_ACT, a->id);
+        note_fail(c, name, p);
+        return 0;
+    }
+
     /* --- subagent delegation (PRD 3.2D): no filesystem target, handled by
      * the execution engine; permissions are inherited by the child --- */
     if (!strcmp(name, "spawn_agent") || !strcmp(name, "wait_agent") ||
@@ -443,7 +465,10 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
      * validation commands (detected build/test runners, no arbitrary shell)
      * run automatically; everything else follows the configured policy;
      * destructive operations always require explicit approval. */
-    if (cls == PC_EXEC || cls == PC_WRITE || !perm_allows(c->cfg, cls)) {
+    /* enter the gate for every class that needs it: main's class policy,
+     * plus any explicit permission rule (ask must prompt, allow may skip) */
+    if (cls == PC_EXEC || cls == PC_WRITE || pd == PERM_ASK || pd == PERM_ALLOW ||
+        !perm_allows(c->cfg, cls)) {
         /* autonomous-with-guardrails applies inside a worker's OWN isolated
          * workspace only (PRD 6.3 example: "Write: automatic within
          * workspace"; local git ops on its own branch). The primary agent
@@ -459,7 +484,11 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         int allowed = (in_own_workspace && cls == PC_WRITE && !destructive) ||
                       allowlisted ||
                       (!destructive && perm_allows(c->cfg, cls));
-        if (!allowed && !mgr_always_allows(c->mgr, key.s)) {
+        if (pd == PERM_ALLOW && !destructive) allowed = 1;
+        if (pd == PERM_ASK) allowed = 0;
+        int always_ok = mgr_always_allows(c->mgr, key.s);
+        if (pd == PERM_ASK) always_ok = 0;   /* ask always prompts */
+        if (!allowed && !always_ok) {
             Sb reason; sb_init(&reason);
             if (cls == PC_EXEC) {
                 if (destructive) {
