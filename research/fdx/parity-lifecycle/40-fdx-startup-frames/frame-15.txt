@@ -1,0 +1,32 @@
+[1m ▟██████▙[0m  [1mfdx 4.0.40[0m
+[1m █  ✻   █[0m  Agents Hub · 0 sessions
+[1m ▜██████▛[0m  [2m/data/tmp/parity-e-project[0m
+  [2mNo live sessions discovered.[0m
+  [2mPress N to create one - it runs as an independent process.[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  [2mSessions keep running after you detach; reattach any time.[0m
+
+[2m  ⏸ manual mode on (shift+tab to cycle) · N to create · ? for shortcuts[0m

@@ -107,6 +107,7 @@ def run_session(steps, final_wait=1.5):
 
     screen = Screen(ROWS, COLS)
     snaps = []
+    raw = bytearray()
     time.sleep(0.6)  # let the app finish terminal setup before driving keys
     def pump(seconds):
         end = time.time() + seconds
@@ -118,6 +119,7 @@ def run_session(steps, final_wait=1.5):
                 except OSError:
                     break
                 if not data: break
+                raw.extend(data)
                 screen.feed(data)
 
     def wait_for(needle, extra_seconds):
@@ -181,6 +183,7 @@ def run_session(steps, final_wait=1.5):
         os.killpg(os.getpgid(p.pid), signal.SIGKILL)
         p.wait()
         rc = "TIMEOUT"
+    snaps.append(("exit", screen.snapshot()))
     try: os.close(master)
     except OSError: pass
     # sessions survive the TUI by design (PRD Rule 2): clean them up here.
@@ -192,7 +195,7 @@ def run_session(steps, final_wait=1.5):
     shutil.rmtree(rtdir, ignore_errors=True)
     shutil.rmtree(eddir, ignore_errors=True)
     os.unlink(cfg.name)
-    return rc, snaps
+    return rc, snaps, raw.decode("utf-8", "replace")
 
 def main():
     steps = [
@@ -221,7 +224,7 @@ def main():
         ("\x18\x05", 1.5, "edited"),                  # Ctrl+X Ctrl+E -> $EDITOR
     ]
 
-    rc, snaps = run_session(steps)
+    rc, snaps, raw_output = run_session(steps)
     by_tag = dict(snaps)
     def text_of(tag):
         return "\n".join("".join(r).rstrip() for r in by_tag[tag])
@@ -262,6 +265,10 @@ def main():
     # --- Ctrl+X Ctrl+E external editor ---
     expect("edited", "EDITED-BY-EDITOR")           # edited text replaced the draft
     expect("edited", "draft for the editor")       # original draft preserved as prefix
+    # The post-exit hint must name the session, not a freed TuiSession.
+    hint = re.search(r"Resume this session with: fdx --resume ([0-9a-f]{8})\b", raw_output)
+    if not hint:
+        failures.append("exit hint missing or malformed: %r" % raw_output[-300:])
 
     print("exit code:", rc)
     for f in failures:

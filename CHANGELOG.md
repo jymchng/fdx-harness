@@ -7,6 +7,10 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- The exit hint (`Resume this session with: fdx --resume <id>`) printed a
+  garbled id because it read `ap.cur->id` after the session array had been
+  freed. The id is copied before the frees; `tests/pty_smoke.py` now asserts
+  the hint names a valid session.
 - Real endpoints (FDX-FIX-REAL-LLM): fdx no longer answers from the simulator
   when a provider is configured but incomplete; it uses the catalog's base URL
   or reports what is missing. OpenAI-compatible endpoints that reject

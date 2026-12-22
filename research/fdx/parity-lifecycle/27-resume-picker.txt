@@ -1,0 +1,32 @@
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Resume session
+  ⌕ type to search
+
+    parity-e-project
+
+  ❯ PARITY-HELLO
+    51 seconds ago · HEAD · 18.9KB
+
+    Reply with exactly PARITY-HELLO and nothing else.
+    2 minutes ago · HEAD · 15.8KB
+
+    Reply with exactly PARITY-HELLO and nothing else.
+    3 minutes ago · HEAD · 11.4KB
+
+  Ctrl+A to show all projects · Ctrl+B to only show current branch · Space to preview · Ctrl+R to
+  rename · Ctrl+E to archive · Enter to resume · Esc to close
+
+
+
+
+
+
+
+
+
+
+
+
+
+
