@@ -96,6 +96,23 @@ int ux_paste_should_collapse(size_t len, size_t lines);
 /* history reverse-search matcher: case-insensitive substring */
 int ux_hist_match(const char *entry, const char *query);
 
+/* ---------- prompt-line geometry (new-session screen) ---------- */
+
+/* Layout of the single-line prompt inside its box.  All columns are
+ * relative to the prompt line's origin (the left edge of its content
+ * area).  The "❯ " marker occupies columns [0, text_x) and the typed
+ * text (or the placeholder when the buffer is empty) starts at text_x.
+ * The block caret never leaves the line: it is clamped to width - 1. */
+typedef struct {
+    int text_x;               /* first column for text / placeholder */
+    int text_cols;            /* columns available to text / placeholder */
+    int caret;                /* column of the block caret */
+    int caret_on_placeholder; /* buffer empty: the caret sits on the
+                                 placeholder's first glyph, not a blank */
+} UxPromptGeometry;
+
+UxPromptGeometry ux_prompt_geometry(const char *buf, int width);
+
 /* ---------- themes ---------- */
 
 /* accent slots used by the renderer */

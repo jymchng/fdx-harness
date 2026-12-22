@@ -2,7 +2,7 @@
 
 Status as of this delivery (repo main). Every claim links to in-repo
 evidence: unit suites (`make test`, 38 suites), headless PTY smoke
-(`make smoke`), visual harness (`make visual-check`, 30 screens: 25 golden
+(`make smoke`), visual harness (`make visual-check`, 32 screens: 27 golden
 + 5 invariant), or golden frames (`tests/visual/golden/`).
 
 > 2026-12-21 update: a fresh tmux-based reference audit and implementation
@@ -138,12 +138,12 @@ evidence: unit suites (`make test`, 38 suites), headless PTY smoke
 make            # clean C17 build (-Wall -Wextra -Wshadow)
 make test       # 38 suites
 make smoke      # headless PTY end-to-end
-make visual-check   # 30 screens (25 golden + 5 invariant)
+make visual-check   # 32 screens (27 golden + 5 invariant)
 ```
 
 `make test` passed on 2026-12-22 for the suites present before this merge;
 `test_agent_loop` and `test_resume` were added on top and CI verifies the merged tree; one earlier run hit a
 `test_spawn` startup timeout under load, and the suite passed standalone
 and on the rerun. `make visual-check` also passed on 2026-12-21
-(30 screens: 25 golden + 5 invariant). `make smoke` was not re-run for
+(32 screens: 27 golden + 5 invariant). `make smoke` was not re-run for
 this docs pass.

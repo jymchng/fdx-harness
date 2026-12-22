@@ -285,3 +285,20 @@ int ux_color(UxColorSlot slot) {
     if (slot >= UXC_SLOT_COUNT) return FG_DEFAULT;
     return THEMES[g_theme].slot[slot];
 }
+
+UxPromptGeometry ux_prompt_geometry(const char *buf, int width) {
+    UxPromptGeometry g;
+    if (width < 1) width = 1;
+    /* "❯ " needs two columns; on a 1-column line the text shares the
+     * marker's last cell rather than starting off-screen. */
+    g.text_x = width > 2 ? 2 : width - 1;
+    g.text_cols = width - g.text_x;
+    if (g.text_cols < 1) g.text_cols = 1;
+    int bw = buf ? str_disp_width(buf) : 0;
+    g.caret_on_placeholder = bw == 0;
+    int caret = g.text_x + bw;
+    if (caret > width - 1) caret = width - 1;
+    if (caret < g.text_x) caret = g.text_x;
+    g.caret = caret;
+    return g;
+}
