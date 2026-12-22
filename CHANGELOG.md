@@ -29,6 +29,13 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Automatic respawn of a dead Agents Hub session: when a session's socket
+  disappears without a clean shutdown, the TUI restarts it under the same id
+  in the background (history and logs preserved), shows `SIGKILL; respawning
+  (n/3)…` / `respawned` on its row, and backs off exponentially (2s, 4s, up to
+  30s) for at most three attempts. Opt out with `[sessions] auto_respawn =
+  false` or `FDX_AUTO_RESPAWN=0`; the explicit `fdx session restart` path is
+  unchanged.
 - Agents Hub grouping parity: lifecycle headers are selectable rows,
   `Alt+↑/↓` jumps between groups, `Enter` collapses or expands one (collapsed
   headers show their count), and the selection follows its row by identity

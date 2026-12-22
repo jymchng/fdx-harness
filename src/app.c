@@ -77,6 +77,7 @@ void app_sync_sessions(App *ap) {
         if (!r->responds) continue;
         if (app_session_by_id(ap, r->id)) continue;
         TuiSession *t = tui_new(r->id, r->project, r->task, r->pid);
+        respawn_init(&t->respawn, ap->cfg.auto_respawn);
         if (ap->hist_path) ed_history_load(&t->ed, ap->hist_path);
         snprintf(t->state, sizeof t->state, "%.23s", r->state);
         if (ap->nsess == ap->sesscap) {
@@ -2304,6 +2305,58 @@ static void finish_session_create(App *ap) {
     ap->dirty = 1;
 }
 
+/* ---- bounded automatic respawn of a dead hub session ---- */
+
+static void *respawn_thread_main(void *arg) {
+    App *ap = arg;
+    char id2[9] = "";
+    pthread_mutex_lock(&ap->smgr_mx);
+    int rc = smgr_restart(&ap->smgr, ap->respawn_id, id2);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    ap->respawn_rc = rc;
+    ap->respawn_done = 1;
+    ev_post(EV_SESS_CREATED, 0);
+    return NULL;
+}
+
+static void start_session_respawn(App *ap, const char *id) {
+    ap->pending_respawn = 1;
+    ap->respawn_done = 0;
+    ap->respawn_rc = -1;
+    snprintf(ap->respawn_id, sizeof ap->respawn_id, "%s", id);
+    if (pthread_create(&ap->respawn_thread, NULL, respawn_thread_main, ap) != 0)
+        respawn_thread_main(ap);   /* fallback: run inline */
+}
+
+static void finish_session_respawn(App *ap) {
+    if (!ap->respawn_done) return;
+    pthread_join(ap->respawn_thread, NULL);
+    ap->respawn_done = 0;
+    ap->pending_respawn = 0;
+    TuiSession *t = app_session_by_id(ap, ap->respawn_id);
+    if (t) respawn_result(&t->respawn, ap->respawn_rc == 0, now_ms());
+    app_sync_sessions(ap);
+    ap->dirty = 1;
+}
+
+/* A session whose socket vanished is respawned under the same id (history and
+ * logs stay) with a bounded attempt budget. Hung sessions are left alone: a
+ * slow answer is not a dead process. */
+static void maybe_respawn(App *ap) {
+    if (!ap->cfg.auto_respawn || ap->pending_respawn) return;
+    int64_t now = now_ms();
+    for (size_t i = 0; i < ap->nsess; i++) {
+        TuiSession *t = ap->sess[i];
+        if (t->attached || t->exited_cleanly || t->hung) continue;
+        if (t->responds) continue;
+        if (t->status == AG_STOPPED) continue;
+        if (!respawn_ready(&t->respawn, now)) continue;
+        respawn_started(&t->respawn, now);
+        start_session_respawn(ap, t->id);
+        break;
+    }
+}
+
 /* Enter in the picker: attach when live, otherwise reopen the persisted id */
 static void resume_restore(App *ap) {
     if (ap->resume_m == 0) return;
@@ -3231,6 +3284,7 @@ static void sweep_tick(App *ap) {
         gone = 1;
     }
     if (gone) app_sync_sessions(ap);          /* registry index */
+    maybe_respawn(ap);
     if (pthread_mutex_trylock(&ap->smgr_mx) == 0) {
         smgr_reap(&ap->smgr);
         pthread_mutex_unlock(&ap->smgr_mx);
@@ -3248,6 +3302,7 @@ int app_run(App *ap) {
         Ev e;
         while (ev_poll(&e)) {
             if (e.type == EV_SESS_CREATED) finish_session_create(ap);
+            if (e.type == EV_SESS_CREATED) finish_session_respawn(ap);
             if (e.type == EV_SHELL_DONE) finish_shell(ap);
             if (e.type == EV_FILES_INDEXED) popup_files_refreshed(ap);
             if (e.type == EV_APPROVAL && app_pending_approval_session(ap)) {

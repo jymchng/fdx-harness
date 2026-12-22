@@ -185,6 +185,13 @@ typedef struct {
     char create_id[9];
     char create_err[256];
 
+    /* bounded automatic respawn of a dead hub session */
+    volatile int pending_respawn;
+    pthread_t respawn_thread;
+    volatile int respawn_done;
+    int respawn_rc;
+    char respawn_id[9];
+
     /* persisted-conversation picker (--resume, /resume) */
     Editor resume_ed;               /* filter query */
     StoredSession *resume_v; size_t resume_n;

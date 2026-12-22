@@ -1208,7 +1208,8 @@ static void draw_hub_row_compact(App *ap, int y, TuiSession *t, int sel, int W) 
     put_text(6, y, idlabel, FG_DEFAULT, sel ? AT_BOLD : 0, W - 6);
     char st[24];
     hub_status_str(t, st, sizeof st);
-    const char *what = t->task[0] ? t->task : t->op;
+    const char *what = t->respawn.note[0] ? t->respawn.note
+                     : t->task[0] ? t->task : t->op;
     char meta[160];
     hub_meta_str(t, meta, sizeof meta);
     char right[768];
@@ -1235,9 +1236,10 @@ static void draw_hub_row(App *ap, int y, TuiSession *t, int sel, int with_task, 
     char st[24];
     hub_status_str(t, st, sizeof st);
     put_right(y, st, t->responds && !t->hung ? FG_GRAY : ux_color(UXC_ERROR), 0);
-    if (with_task && t->task[0] && y + 1 < term_h()) {
-        char *tr = ellipsize(t->task, W - 8);
-        put_text(6, y + 1, tr, FG_GRAY, 0, W - 6);
+    if (with_task && (t->task[0] || t->respawn.note[0]) && y + 1 < term_h()) {
+        const char *sub = t->respawn.note[0] ? t->respawn.note : t->task;
+        char *tr = ellipsize(sub, W - 8);
+        put_text(6, y + 1, tr, t->respawn.note[0] ? ux_color(UXC_WARNING) : FG_GRAY, 0, W - 6);
         free(tr);
     }
 }
@@ -1679,7 +1681,7 @@ static void draw_hub(App *ap, int y0, int height) {
         for (size_t i = 0; i < ap->hub_rows_n; i++) {
             HubRow *row = &ap->hub_rows[i];
             if (row->header) need += 1 + (with_desc ? 1 : 0) + (i > 0 ? 1 : 0);
-            else need += ap->hub_compact ? 1 : (row->sess->task[0] ? 2 : 1);
+            else need += ap->hub_compact ? 1 : ((row->sess->task[0] || row->sess->respawn.note[0]) ? 2 : 1);
         }
         if (need <= listrows || !with_desc) break;
         with_desc = 0;
@@ -1700,7 +1702,7 @@ static void draw_hub(App *ap, int y0, int height) {
                     draw_hub_row_compact(ap, y, row->sess, sel, W);
                     y++;
                 } else {
-                    int with_task = row->sess->task[0] && y + 1 < y0 + listrows;
+                    int with_task = (row->sess->task[0] || row->sess->respawn.note[0]) && y + 1 < y0 + listrows;
                     draw_hub_row(ap, y, row->sess, sel, with_task, W);
                     y += with_task ? 2 : 1;
                 }
