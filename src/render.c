@@ -894,6 +894,8 @@ static void draw_footer(App *ap, int y0) {
             hints = "↑↓ scroll · { } prompts · ? help · Q close";
         else if (ap->state == ST_HELP)
             hints = "? or esc close";
+        else if (ap->state == ST_TRUST)
+            hints = "↑↓ select · enter confirm · esc cancel";
         else if (ap->state == ST_NEW_AGENT)
             hints = "↵ create · esc back · ? for shortcuts";
         else
@@ -2027,6 +2029,31 @@ static void draw_new_agent(App *ap, int y0, int rows) {
     }
 }
 
+/* Workspace trust prompt: the first interactive run in a directory. The
+ * reference (Claude Code 2.1.336) asks once, remembers Yes per directory and
+ * exits on No/Esc. */
+static void draw_trust(App *ap, int y0, int rows) {
+    int W = term_w();
+    int maxw = W - 4;
+    int y = y0 + 1;
+    put_text(2, y++, "Accessing workspace:", FG_DEFAULT, AT_BOLD, maxw);
+    y++;
+    put_text(4, y++, ap->root_label ? ap->root_label : "", ux_color(UXC_ACCENT), 0, maxw);
+    y++;
+    put_text(2, y++, "Quick safety check: Is this a project you created or one you trust?",
+             FG_DEFAULT, 0, maxw);
+    put_text(2, y++, "fdx can read, edit and execute files in this folder.", FG_GRAY, AT_DIM, maxw);
+    y += 2;
+    const char *options[2] = {"No, exit", "Yes, I trust this folder"};
+    for (int i = 0; i < 2; i++) {
+        int sel = ap->trust_sel == i;
+        put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, maxw);
+        put_text(4, y, options[i], FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 2);
+        y++;
+    }
+    (void)rows;
+}
+
 void ui_render(App *ap) {
     int H = term_h();
     int W = term_w();
@@ -2073,6 +2100,8 @@ void ui_render(App *ap) {
         /* the input draws its own top/bottom rules so scroll badges can be
          * embedded in them */
         draw_input(ap, header + conv_rows + 1, input_rows);
+    } else if (ap->state == ST_TRUST) {
+        draw_trust(ap, header, conv_rows);
     } else if (ap->state == ST_AGENTS_HUB) {
         draw_hub(ap, header, conv_rows);
     } else if (ap->state == ST_RESUME) {

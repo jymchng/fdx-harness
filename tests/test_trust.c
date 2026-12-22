@@ -1,0 +1,76 @@
+/* fdx - tests/test_trust.c
+ *
+ * Per-directory workspace trust: absent file trusts nothing, grant/revoke are
+ * remembered by canonical path, the list is sorted and idempotent, and a
+ * corrupted sidecar fails closed (untrusted) but can be rewritten.
+ */
+#include "../src/trust.h"
+#include "../src/util.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int fails = 0;
+#define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
+
+int main(void) {
+    char path[256], dirA[256], dirB[256];
+    snprintf(path, sizeof path, "/tmp/fdx-test-trust-%ld.json", (long)getpid());
+    snprintf(dirA, sizeof dirA, "/tmp/fdx-test-trust-a-%ld", (long)getpid());
+    snprintf(dirB, sizeof dirB, "/tmp/fdx-test-trust-b-%ld", (long)getpid());
+    setenv("FDX_TRUST_FILE", path, 1);
+    unlink(path);
+    rmdir(dirA); rmdir(dirB);
+    mkdir(dirA, 0700);
+    mkdir(dirB, 0700);
+
+    CHECK(trust_is_trusted(dirA) == 0);
+    CHECK(trust_set(dirA, 1) == 0);
+    CHECK(trust_is_trusted(dirA) == 1);
+    CHECK(trust_set(dirA, 1) == 0);                /* idempotent */
+    CHECK(trust_set(dirB, 1) == 0);
+
+    char **paths = NULL;
+    size_t n = 0;
+    CHECK(trust_list(&paths, &n) == 2);
+    CHECK(n == 2);
+    if (n == 2) {
+        CHECK(strcmp(paths[0], dirA) == 0);         /* sorted */
+        CHECK(strcmp(paths[1], dirB) == 0);
+    }
+    for (size_t i = 0; i < n; i++) free(paths[i]);
+    free(paths);
+
+    CHECK(trust_set(dirA, 0) == 0);
+    CHECK(trust_is_trusted(dirA) == 0);
+    CHECK(trust_is_trusted(dirB) == 1);
+    CHECK(trust_set(dirA, 0) == 0);                /* revoking twice is a no-op */
+
+    /* A broken sidecar trusts nothing, and the next grant repairs it. */
+    FILE *f = fopen(path, "w");
+    CHECK(f != NULL);
+    if (f) { fputs("{not json", f); fclose(f); }
+    CHECK(trust_is_trusted(dirB) == 0);
+    CHECK(trust_set(dirB, 1) == 0);
+    CHECK(trust_is_trusted(dirB) == 1);
+
+    CHECK(trust_clear() == 0);
+    CHECK(trust_list(&paths, &n) == 0);
+    CHECK(n == 0);
+    CHECK(trust_is_trusted(dirB) == 0);
+
+    /* A directory that does not exist is never trusted and cannot be added. */
+    char missing[256];
+    snprintf(missing, sizeof missing, "/tmp/fdx-test-trust-missing-%ld", (long)getpid());
+    rmdir(missing);
+    CHECK(trust_is_trusted(missing) == 0);
+    CHECK(trust_set(missing, 1) != 0);
+
+    unlink(path);
+    rmdir(dirA); rmdir(dirB);
+    if (fails) { fprintf(stderr, "%d check(s) failed\n", fails); return 1; }
+    printf("test_trust: all checks passed\n");
+    return 0;
+}

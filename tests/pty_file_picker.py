@@ -11,6 +11,7 @@ import os, pty, sys, time, select, subprocess, tempfile, shutil, fcntl, termios,
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from visual_capture import StreamScreen
+from pty_trust import trust_env
 
 BIN = os.path.abspath(os.environ.get("FDX_BIN", os.path.join(HERE, "..", "fdx")))
 COLS, ROWS = 100, 30
@@ -25,7 +26,8 @@ class App:
         self.fd, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
         env = dict(os.environ, TERM="xterm-256color", FDX_CONFIG=self.cfg,
-                   FDX_RUNTIME_DIR=self.rt, FDX_SESSION_BIN=BIN + "-session")
+                   FDX_RUNTIME_DIR=self.rt, FDX_TRUST_FILE=trust_env(proj, self.rt),
+                   FDX_SESSION_BIN=BIN + "-session")
         self.p = subprocess.Popen([BIN, proj], stdin=slave, stdout=slave, stderr=slave,
                                   env=env, preexec_fn=os.setsid, close_fds=True)
         os.close(slave)

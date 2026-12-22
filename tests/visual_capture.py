@@ -42,6 +42,7 @@ GOLDEN = os.path.join(HERE, "visual", "golden")
 SAMPLES = os.path.join(HERE, "visual", "samples")
 sys.path.insert(0, HERE)
 from pty_smoke import Screen
+from pty_trust import trust_env
 
 MAIN_COLS, MAIN_ROWS = 80, 24
 NARROW_COLS, NARROW_ROWS = 60, 20
@@ -66,9 +67,12 @@ class StreamScreen(Screen):
             super().feed(text.encode("utf-8"))
 
 
-def start_app(cols, rows):
+def start_app(cols, rows, trusted=True):
     proj = tempfile.mkdtemp(prefix="fdx_vis_")
     rtdir = tempfile.mkdtemp(prefix="fdx_vis_rt_")
+    trust_file = os.path.join(rtdir, "trust.json")
+    if trusted:
+        trust_file = trust_env(proj, rtdir)
     with open(os.path.join(proj, "README.md"), "w") as f:
         f.write("# sample\n\nhello world TODO\n\nA longer paragraph lives here so the\n"
                 "collapsed tool output has more than six\nlines of detail to fold away.\n")
@@ -83,7 +87,7 @@ def start_app(cols, rows):
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     env = dict(os.environ, TERM="xterm-256color", FDX_CONFIG=cfg.name,
                FDX_PROVIDER="mock",
-               FDX_RUNTIME_DIR=rtdir,
+               FDX_RUNTIME_DIR=rtdir, FDX_TRUST_FILE=trust_file,
                FDX_SESSION_BIN=os.environ.get("FDX_SESSION_BIN_OVERRIDE")
                or os.path.abspath(BIN + "-session"))
     p = subprocess.Popen([BIN, proj], stdin=slave, stdout=slave, stderr=slave,
@@ -257,6 +261,9 @@ def normalize(text):
         return head + token + " " * (len(m.group(0)) - len(head) - len(token) - 1) + "│"
     t = re.sub(r"(│ cwd: )\S+ +│", _cwd_line, t)
     t = re.sub(r"\S*fdx_vis_[A-Za-z0-9_]+", "/tmp/fdx_vis_TMP", t)
+    # the trust screen right-aligns the project path in the header; the padding
+    # depends on the real temp path length, so pin it after normalization
+    t = re.sub(r"(?m)^(✻ fdx) +/tmp/fdx_vis_TMP$", r"\1  /tmp/fdx_vis_TMP", t)
     t = re.sub(r"\d+s\)", "Ns)", t)                 # elapsed seconds
     t = re.sub(r"([✓✗]) \d+s\b", r"\1", t)         # tool elapsed suffix is timing-dependent
     t = re.sub(r"\b(running|done)\s+\d+s\b", r"\1 Ns", t)  # task-manager runtime
@@ -273,9 +280,17 @@ def frame(app):
 def render_main():
     """The 24-screen sweep in one 80x24 session (resize screen ends at 100x30)."""
     goldens, invs = {}, {}
-    app = start_app(MAIN_COLS, MAIN_ROWS)
+    app = start_app(MAIN_COLS, MAIN_ROWS, trusted=False)
     try:
         time.sleep(0.6)
+
+        # 42 workspace trust prompt (first run in a directory); accepting it
+        # makes the rest of this sweep run in a trusted project.
+        assert wait_for(app, "Yes, I trust this folder", 10.0), "workspace trust prompt"
+        settle(app)
+        goldens["42-workspace-trust"] = frame(app)
+        send(app, "\x1b[B", 0.2)                        # Down -> Yes
+        send(app, "\r", 0.8)                            # trust this folder
 
         # 01 initial application screen (Agents Hub, empty)
         settle(app)                       # first paint can land after 0.6 s
