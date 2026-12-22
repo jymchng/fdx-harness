@@ -51,6 +51,15 @@ typedef struct {
     size_t total;                    /* matches, including those past the view */
     int sel;
     size_t token_start; /* byte offset of "/" or "@" token in the editor */
+    /* POPUP_SETTINGS: search, row mapping, baseline and confirmation state */
+    char query[64];
+    int settings_rows[16];
+    int settings_count;
+    int settings_before[16];
+    char settings_mode_before[24];
+    int searching;
+    int confirm_leave;
+    char notice[512];
 } Popup;
 
 typedef struct {

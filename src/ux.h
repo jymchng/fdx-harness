@@ -82,6 +82,8 @@ typedef enum {
 
 const char *ux_mode_label(UxMode m);   /* "manual", "accept edits on", ... */
 const char *ux_mode_pill(UxMode m);    /* "⏵⏵ accept edits on" style pill or NULL */
+/* Leave-with-changes prompt for the /config popup (writes into buf). */
+void ux_settings_leave_prompt(int changed, char *buf, size_t n);
 UxMode ux_mode_next(UxMode m);
 /* Canonical Claude Code name for the session IPC ("default", "acceptEdits",
  * "plan", "auto", "dontAsk", "bypassPermissions"). */

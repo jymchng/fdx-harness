@@ -191,3 +191,21 @@ After the first parity pass:
   JSON object is parsed/re-serialized so unknown keys at any depth survive.
 - `test_config` covers invalid values, reset/reset-all, scope precedence and
   unknown-key preservation; `test_ux` checks the mode vocabulary stays valid.
+
+## Search, pending diff and leave confirmation
+
+Claude's settings screen has a persistent search field and immediate feedback.
+The follow-up adds:
+
+- `/` enters search; typing filters rows by command key, label, current value
+  or scope. Backspace edits the query, `Esc` clears it and returns to the list.
+- A baseline is captured when the popup opens. The bottom line shows
+  `Pending: N changes · Label before→after · ...` after every adjustment.
+- `Esc` with pending rows does not close: it shows
+  `Leave with N changes? Enter = leave · Esc = keep editing` plus the same
+  before/after list. `Enter` leaves, `Esc` cancels, any other key returns to
+  editing.
+- Resets participate in the diff: resetting a row back to its baseline removes
+  it from the pending list; reset-all shows every changed row.
+- Rows remain filtered while adjusting, and the selection is clamped when a
+  search narrows the list.

@@ -624,6 +624,34 @@ const char *config_setting_scope_label(const Config *c, int index) {
     }
 }
 
+int config_setting_filter(const Config *c, const char *query, int *rows, int max) {
+    int count = 0;
+    const char *needle = query ? query : "";
+    for (int i = 0; i < config_setting_count(); i++) {
+        char value[64], haystack[256];
+        config_setting_value(c, i, value, sizeof value);
+        snprintf(haystack, sizeof haystack, "%s %s %s %s", SETTINGS[i].key, SETTINGS[i].label,
+                 value, config_setting_scope_label(c, i));
+        if (needle[0] && !strcasestr(haystack, needle)) continue;
+        if (rows && count < max) rows[count] = i;
+        count++;
+    }
+    return count;
+}
+
+int config_setting_diff(const Config *c, int index, int beforeValue, const char *beforeMode,
+                        char *buf, size_t n) {
+    if (!c || index < 0 || index >= config_setting_count()) return 0;
+    char after[64];
+    config_setting_value(c, index, after, sizeof after);
+    char before[64];
+    if (index == 8) snprintf(before, sizeof before, "%s", beforeMode && beforeMode[0] ? beforeMode : "manual");
+    else snprintf(before, sizeof before, "%s", beforeValue ? "on" : "off");
+    if (!strcmp(before, after)) return 0;
+    if (buf && n) snprintf(buf, n, "%s %s→%s", SETTINGS[index].label, before, after);
+    return 1;
+}
+
 int config_setting_validate(int index, const char *value, char *err, size_t n) {
     if (index < 0 || index >= config_setting_count() || !value) {
         if (err && n) snprintf(err, n, "unknown setting");

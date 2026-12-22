@@ -168,6 +168,13 @@ int config_setting_reset(Config *c, int index);
 int config_setting_reset_all(Config *c);
 /* "user" | "project" | "env-managed" | "default" for the scope indicator. */
 const char *config_setting_scope_label(const Config *c, int index);
+/* Fills rows[] with the settings matching query (key/label/value/scope) and
+ * returns the count. An empty query matches every row. */
+int config_setting_filter(const Config *c, const char *query, int *rows, int max);
+/* Formats "Label before→after" for one row against a saved baseline.
+ * Returns 1 when it changed, 0 when unchanged. */
+int config_setting_diff(const Config *c, int index, int beforeValue, const char *beforeMode,
+                        char *buf, size_t n);
 /* Writes one row / every row to a JSON settings file, atomically and while
  * preserving unknown keys. */
 int config_setting_save(const Config *c, int index, const char *path);

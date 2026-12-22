@@ -436,46 +436,132 @@ void app_build_theme_popup(App *ap) {
 /* defined with the permission scope helpers below */
 static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n);
 
+static int app_settings_changed_count(App *ap) {
+    Popup *p = &ap->popup;
+    int changed = 0;
+    for (int i = 0; i < config_setting_count(); i++) {
+        char one[160];
+        if (config_setting_diff(&ap->cfg, i, p->settings_before[i],
+                                i == 8 ? p->settings_mode_before : NULL, one, sizeof one))
+            changed++;
+    }
+    return changed;
+}
+
+/* Bottom-line status: search matches, pending before→after diff, or the
+ * leave confirmation. */
+static void app_settings_update_notice(App *ap) {
+    Popup *p = &ap->popup;
+    char diff[360] = "";
+    int changed = 0;
+    for (int i = 0; i < config_setting_count(); i++) {
+        char one[160];
+        if (!config_setting_diff(&ap->cfg, i, p->settings_before[i],
+                                 i == 8 ? p->settings_mode_before : NULL, one, sizeof one))
+            continue;
+        changed++;
+        if (strlen(diff) + strlen(one) + 4 < sizeof diff) {
+            if (diff[0]) strcat(diff, " · ");
+            strcat(diff, one);
+        }
+    }
+    if (p->confirm_leave) {
+        char prompt[128];
+        ux_settings_leave_prompt(changed, prompt, sizeof prompt);
+        snprintf(p->notice, sizeof p->notice, "%s%s%s", prompt, changed ? " · " : "", diff);
+    } else if (p->searching || p->query[0]) {
+        snprintf(p->notice, sizeof p->notice, "Search: %s · %d match%s%s%s",
+                 p->query, (int)p->n, p->n == 1 ? "" : "es",
+                 changed ? " · pending: " : "", diff);
+    } else if (changed) {
+        snprintf(p->notice, sizeof p->notice, "Pending: %d change%s · %s",
+                 changed, changed == 1 ? "" : "s", diff);
+    } else {
+        p->notice[0] = 0;
+    }
+}
+
 void app_build_settings_popup(App *ap) {
-    int n = config_setting_count();
+    Popup *p = &ap->popup;
+    /* popup_set_owned wipes the popup, so carry the settings-only state. */
+    int sel = p->sel;
+    char query[64];
+    snprintf(query, sizeof query, "%s", p->query);
+    int before[16];
+    memcpy(before, p->settings_before, sizeof before);
+    char mode_before[24];
+    snprintf(mode_before, sizeof mode_before, "%s", p->settings_mode_before);
+    int searching = p->searching;
+    int confirm_leave = p->confirm_leave;
+
+    int matches[16];
+    int n = config_setting_filter(&ap->cfg, query, matches, 16);
     char **items = xmalloc((size_t)(n + 1) * sizeof *items);
     char **descs = xmalloc((size_t)(n + 1) * sizeof *descs);
     for (int i = 0; i < n; i++) {
-        char value[64], desc[96];
-        config_setting_value(&ap->cfg, i, value, sizeof value);
-        snprintf(desc, sizeof desc, "%s · %s", value, config_setting_scope_label(&ap->cfg, i));
-        items[i] = xstrdup(config_setting_label(i));
+        int row = matches[i];
+        char value[64], desc[128];
+        config_setting_value(&ap->cfg, row, value, sizeof value);
+        snprintf(desc, sizeof desc, "%s · %s", value, config_setting_scope_label(&ap->cfg, row));
+        items[i] = xstrdup(config_setting_label(row));
         descs[i] = xstrdup(desc);
     }
     popup_set_owned(ap, POPUP_SETTINGS, items, descs, (size_t)n);
+
+    p = &ap->popup;
+    snprintf(p->query, sizeof p->query, "%s", query);
+    memcpy(p->settings_before, before, sizeof before);
+    snprintf(p->settings_mode_before, sizeof p->settings_mode_before, "%s", mode_before);
+    p->settings_count = n;
+    for (int i = 0; i < n; i++) p->settings_rows[i] = matches[i];
+    p->searching = searching;
+    p->confirm_leave = confirm_leave;
+    p->sel = n == 0 ? 0 : (sel >= n ? n - 1 : sel);
+    app_settings_update_notice(ap);
+}
+
+static void app_open_settings_popup(App *ap) {
+    app_popup_close(ap);
+    Popup *p = &ap->popup;
+    for (int i = 0; i < config_setting_count(); i++) {
+        char value[64];
+        config_setting_value(&ap->cfg, i, value, sizeof value);
+        if (i == 8) {
+            strncpy(p->settings_mode_before, value, sizeof p->settings_mode_before - 1);
+            p->settings_mode_before[sizeof p->settings_mode_before - 1] = 0;
+        } else {
+            p->settings_before[i] = !strcmp(value, "on");
+        }
+    }
+    app_build_settings_popup(ap);
 }
 
 static void app_settings_adjust(App *ap, int delta) {
-    int index = ap->popup.sel;
-    if (index < 0 || index >= config_setting_count()) return;
-    if (!config_setting_adjust(&ap->cfg, index, delta)) return;
+    Popup *p = &ap->popup;
+    if (p->sel < 0 || p->sel >= p->settings_count) return;
+    int row = p->settings_rows[p->sel];
+    if (!config_setting_adjust(&ap->cfg, row, delta)) return;
     char path[1024];
     perm_scope_path(ap, "user", path, sizeof path);
-    (void)config_setting_save(&ap->cfg, index, path);
+    (void)config_setting_save(&ap->cfg, row, path);
     app_build_settings_popup(ap);
-    ap->popup.sel = index;
     ap->dirty = 1;
 }
 
 static void app_settings_reset(App *ap, int all) {
-    int index = ap->popup.sel;
+    Popup *p = &ap->popup;
+    int row = p->sel >= 0 && p->sel < p->settings_count ? p->settings_rows[p->sel] : -1;
     char path[1024];
     perm_scope_path(ap, "user", path, sizeof path);
     if (all) {
         config_setting_reset_all(&ap->cfg);
         (void)config_settings_save_all(&ap->cfg, path);
     } else {
-        if (index < 0 || index >= config_setting_count()) return;
-        config_setting_reset(&ap->cfg, index);
-        (void)config_setting_save(&ap->cfg, index, path);
+        if (row < 0) return;
+        config_setting_reset(&ap->cfg, row);
+        (void)config_setting_save(&ap->cfg, row, path);
     }
     app_build_settings_popup(ap);
-    ap->popup.sel = index;
     ap->dirty = 1;
 }
 
@@ -1298,7 +1384,7 @@ void app_do_command(App *ap, const char *line) {
                 }
             }
         } else {
-            app_build_settings_popup(ap);
+            app_open_settings_popup(ap);
         }
     } else if (!strcmp(cmd, "/theme")) {
         if (arg[0]) {
@@ -1588,6 +1674,11 @@ static void dispatch_conversation(App *ap, Key *k) {
     }
 
     if (ap->popup.kind != POPUP_NONE) {
+        if (ap->popup.kind == POPUP_SETTINGS && ap->popup.confirm_leave &&
+            k->code != K_ESC && k->code != K_ENTER) {
+            ap->popup.confirm_leave = 0;
+            app_settings_update_notice(ap);
+        }
         switch (k->code) {
             case K_UP: if (ap->popup.sel > 0) ap->popup.sel--; return;
             case K_DOWN: if (ap->popup.sel < (int)ap->popup.n - 1) ap->popup.sel++; return;
@@ -1598,6 +1689,10 @@ static void dispatch_conversation(App *ap, Key *k) {
                 if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, 1); return; }
                 break;
             case K_ENTER:
+                if (ap->popup.kind == POPUP_SETTINGS && ap->popup.confirm_leave) {
+                    app_popup_close(ap);
+                    return;
+                }
                 if (ap->popup.kind == POPUP_COMMANDS && ap->popup.n == 0) {
                     app_popup_close(ap);
                     break;                      /* submit the text as typed */
@@ -1608,10 +1703,42 @@ static void dispatch_conversation(App *ap, Key *k) {
                 }
                 /* fall through */
             case K_TAB: app_popup_accept(ap); return;
-            case K_ESC: app_popup_close(ap); return;
+            case K_ESC:
+                if (ap->popup.kind == POPUP_SETTINGS) {
+                    Popup *p = &ap->popup;
+                    if (p->confirm_leave) {
+                        p->confirm_leave = 0;
+                        app_settings_update_notice(ap);
+                        return;
+                    }
+                    if (p->searching || p->query[0]) {
+                        p->searching = 0;
+                        p->query[0] = 0;
+                        app_build_settings_popup(ap);
+                        return;
+                    }
+                    if (app_settings_changed_count(ap) > 0) {
+                        p->confirm_leave = 1;
+                        app_settings_update_notice(ap);
+                        return;
+                    }
+                }
+                app_popup_close(ap);
+                return;
             case K_CHAR: {
                 if (ap->popup.kind == POPUP_SETTINGS) {
-                    if (k->cp == ' ') app_settings_adjust(ap, 1);
+                    Popup *p = &ap->popup;
+                    if (p->searching) {
+                        if (k->cp >= 32 && k->cp < 127 && strlen(p->query) + 1 < sizeof p->query) {
+                            size_t len = strlen(p->query);
+                            p->query[len] = (char)k->cp;
+                            p->query[len + 1] = 0;
+                            app_build_settings_popup(ap);
+                        }
+                    } else if (k->cp == '/') {
+                        p->searching = 1;
+                        app_settings_update_notice(ap);
+                    } else if (k->cp == ' ') app_settings_adjust(ap, 1);
                     else if (k->cp == 'r') app_settings_reset(ap, 0);
                     else if (k->cp == 'R') app_settings_reset(ap, 1);
                     return;
@@ -1627,6 +1754,14 @@ static void dispatch_conversation(App *ap, Key *k) {
                 return;
             }
             case K_BSP:
+                if (ap->popup.kind == POPUP_SETTINGS) {
+                    Popup *p = &ap->popup;
+                    if (p->searching && p->query[0]) {
+                        p->query[strlen(p->query) - 1] = 0;
+                        app_build_settings_popup(ap);
+                    }
+                    return;
+                }
                 ed_backspace(e);
                 if (e->cur <= ap->popup.token_start) { app_popup_close(ap); return; }
                 popup_after_edit(ap);

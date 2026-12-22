@@ -88,6 +88,12 @@ static void test_permissions_and_modes(void) {
     for (size_t i = 0; i < sizeof config_modes / sizeof config_modes[0]; i++)
         CHECK(ux_mode_from_name(config_modes[i]) >= 0);
 
+    char leave[128];
+    ux_settings_leave_prompt(1, leave, sizeof leave);
+    CHECK(strstr(leave, "1 change?") && strstr(leave, "Enter = leave") && strstr(leave, "Esc = keep editing"));
+    ux_settings_leave_prompt(3, leave, sizeof leave);
+    CHECK(strstr(leave, "3 changes?"));
+
     /* mode auto-responses: destructive requests are never auto-approved */
     CHECK(ux_mode_decide(UX_MODE_MANUAL, 1, 0) == UX_DECIDE_ASK);
     CHECK(ux_mode_decide(UX_MODE_ACCEPT_EDITS, 1, 0) == UX_DECIDE_APPROVE);

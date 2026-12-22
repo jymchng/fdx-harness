@@ -208,6 +208,22 @@ int main(void) {
     CHECK(strstr(err, "on or off") != NULL);
     CHECK(config_setting_validate(0, "off", err, sizeof err) == 0);
 
+    int rows[16];
+    CHECK(config_setting_filter(&c, "", rows, 16) == config_setting_count());
+    CHECK(config_setting_filter(&c, "animation", rows, 16) == 1 && rows[0] == 0);
+    CHECK(config_setting_filter(&c, "permission", rows, 16) >= 1);
+    CHECK(config_setting_filter(&c, "no-such-setting", rows, 16) == 0);
+
+    char one[160];
+    c.animation = 0;
+    CHECK(config_setting_diff(&c, 0, 1, NULL, one, sizeof one) == 1);
+    CHECK(strstr(one, "Animation on→off") != NULL);
+    c.animation = 1;
+    CHECK(config_setting_diff(&c, 0, 1, NULL, one, sizeof one) == 0);
+    snprintf(c.perm_default_mode, sizeof c.perm_default_mode, "auto");
+    CHECK(config_setting_diff(&c, mode_row, 0, "manual", one, sizeof one) == 1);
+    CHECK(strstr(one, "manual→auto") != NULL);
+
     /* per-key and reset-all restore defaults and clear the scope marker */
     c.animation = 0;
     snprintf(c.perm_default_mode, sizeof c.perm_default_mode, "auto");

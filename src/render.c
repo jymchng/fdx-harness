@@ -404,6 +404,7 @@ static const char *popup_group(int kind) {
         case POPUP_FILES:    return "file";
         case POPUP_MODEL:    return "model";
         case POPUP_THEME:    return "theme";
+        case POPUP_SETTINGS: return "setting";
         default:             return NULL;
     }
 }
@@ -431,6 +432,14 @@ static int draw_popup(App *ap, int y_bottom) {
             char msg[128];
             snprintf(msg, sizeof msg, "No commands match \"/%s\"", tok);
             clear_row(y_bottom - 1, term_w());
+            put_text(4, y_bottom - 1, msg, FG_GRAY, AT_DIM, term_w() - 4);
+            return 1;
+        }
+        if (ap->popup.kind == POPUP_SETTINGS) {
+            if (y_bottom < 3) return 0;
+            clear_row(y_bottom - 1, term_w());
+            char msg[160];
+            snprintf(msg, sizeof msg, "No settings match \"%.100s\"", ap->popup.query);
             put_text(4, y_bottom - 1, msg, FG_GRAY, AT_DIM, term_w() - 4);
             return 1;
         }
@@ -520,6 +529,10 @@ static int draw_popup(App *ap, int y_bottom) {
                      "%sonly the first %zu files are indexed", *badge ? " · " : "", files->n);
         clear_row(y_bottom - 1, W);
         put_text(4, y_bottom - 1, badge, FG_GRAY, AT_DIM, W - 4);
+    }
+    if (ap->popup.notice[0]) {
+        clear_row(y_bottom - 1, W);
+        put_text(4, y_bottom - 1, ap->popup.notice, FG_GRAY, AT_DIM, W - 4);
     }
     return maxrows;
 }
