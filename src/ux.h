@@ -207,6 +207,10 @@ void ux_selection_move(UxSelection *s, const char *text, int dir, UxSelUnit unit
 int  ux_selection_range(const UxSelection *s, size_t *start, size_t *end);
 /* The selected bytes, malloc'd, or NULL when empty. */
 char *ux_selection_text(const UxSelection *s, const char *text);
+/* Search text for the next occurrence of the selected string, after the
+ * current head and wrapping around. 1 = found (*start and *end set). */
+int ux_selection_find(const UxSelection *s, const char *text,
+                      size_t *start, size_t *end);
 /* Byte offset of line `line` (0-based) in text, for click-to-extend. */
 size_t ux_line_offset(const char *text, int line);
 /* Multi-click streak: 1 = single, 2 = double, 3+ = triple (500 ms, same row). */

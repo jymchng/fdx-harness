@@ -284,6 +284,24 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_drag_autoscroll(1, 1, 10) == -1);
     CHECK(ux_drag_autoscroll(10, 1, 10) == 1);
     CHECK(ux_drag_autoscroll(5, 1, 10) == 0);
+
+    /* search inside the selection buffer: next occurrence, wrapping */
+    ux_selection_start(&sel, 6);       /* "beta" */
+    ux_selection_head(&sel, 10);
+    size_t fa = 0, fb = 0;
+    CHECK(ux_selection_find(&sel, txt, &fa, &fb) == 0);   /* only itself */
+    const char *dup = "beta x beta";
+    ux_selection_start(&sel, 0);
+    ux_selection_head(&sel, 4);
+    CHECK(ux_selection_find(&sel, dup, &fa, &fb) == 1);
+    CHECK(fa == 7 && fb == 11);
+    ux_selection_start(&sel, 0);
+    ux_selection_head(&sel, 1);         /* single char: next 'b' */
+    CHECK(ux_selection_find(&sel, dup, &fa, &fb) == 1 && fa == 7);
+    const char *none = "zzz";
+    ux_selection_start(&sel, 0);
+    ux_selection_head(&sel, 3);
+    CHECK(ux_selection_find(&sel, none, &fa, &fb) == 0);
     CHECK(ux_is_double_click(1000, 2, 2, 1300));
     CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */

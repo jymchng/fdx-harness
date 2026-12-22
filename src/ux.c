@@ -605,6 +605,31 @@ int ux_drag_autoscroll(int y, int top, int bottom) {
     return 0;
 }
 
+int ux_selection_find(const UxSelection *s, const char *text,
+                      size_t *start, size_t *end) {
+    size_t a, b;
+    if (!text || !ux_selection_range(s, &a, &b)) return 0;
+    size_t len = b - a, tl = strlen(text);
+    if (len == 0 || len > tl) return 0;
+    const char *needle = text + a;
+    size_t from = s->head < tl ? s->head : tl;
+    for (size_t i = from; i + len <= tl; i++) {
+        if (i != a && !strncmp(text + i, needle, len)) {
+            if (start) *start = i;
+            if (end) *end = i + len;
+            return 1;
+        }
+    }
+    for (size_t i = 0; i + len <= from; i++) {
+        if (i != a && !strncmp(text + i, needle, len)) {
+            if (start) *start = i;
+            if (end) *end = i + len;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 size_t ux_line_offset(const char *text, int line) {
     if (!text || line <= 0) return 0;
     const char *p = text;

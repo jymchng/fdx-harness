@@ -909,7 +909,7 @@ static void draw_footer(App *ap, int y0) {
         ux_selection_range(&ap->sel, &a, &b);
         char vline[256];
         snprintf(vline, sizeof vline,
-                 "  VISUAL · %zu chars · h/j/k/l move · w/b word · y copy · esc cancel",
+                 "  VISUAL %zu chars │ y copy │ a append │ s search │ h/j/k/l move │ w/b word │ esc cancel",
                  b > a ? b - a : 0);
         char *vcut = ellipsize(vline, W);
         put_text(0, y0, vcut, ux_color(UXC_ACCENT), AT_BOLD, W);

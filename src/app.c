@@ -2620,6 +2620,16 @@ static void tasks_stop_order(App *ap, int selectedOnly) {
     tasks_refresh(ap);
 }
 
+/* The editor keystrokes should go to in the current screen. */
+static Editor *active_editor(App *ap) {
+    if (ap->hub_filter_active) return &ap->hub_filter_ed;
+    if (ap->hub_reply_active) return &ap->hub_reply_ed;
+    if (ap->hub_spawn_active) return &ap->hub_spawn_ed;
+    if (ap->rename_active) return &ap->rename_ed;
+    if (ap->state == ST_NEW_AGENT) return &ap->new_ed;
+    return ap->cur ? &ap->cur->ed : &ap->new_ed;
+}
+
 /* Insert the next yank-ring entry into whatever editor is active: the
  * prompt, the inline search, or one of the hub/rename prompts. */
 static void paste_yank(App *ap) {
@@ -2633,14 +2643,7 @@ static void paste_yank(App *ap) {
         sb_add(&ap->search_query, text);
         search_refresh(ap);
     } else {
-        Editor *e = NULL;
-        if (ap->hub_filter_active) e = &ap->hub_filter_ed;
-        else if (ap->hub_reply_active) e = &ap->hub_reply_ed;
-        else if (ap->hub_spawn_active) e = &ap->hub_spawn_ed;
-        else if (ap->rename_active) e = &ap->rename_ed;
-        else if (ap->state == ST_NEW_AGENT) e = &ap->new_ed;
-        else e = ap->cur ? &ap->cur->ed : &ap->new_ed;
-        ed_insert(e, text, strlen(text));
+        ed_insert(active_editor(ap), text, strlen(text));
     }
     char fb[128];
     ux_paste_feedback(kind, fb, sizeof fb);
@@ -2906,6 +2909,24 @@ static void dispatch(App *ap, Key *k) {
             ux_selection_move(&ap->sel, ap->sel_text.s, 1, UX_SEL_WORD);
         } else if (ch == 'b') {
             ux_selection_move(&ap->sel, ap->sel_text.s, -1, UX_SEL_WORD);
+        } else if (ch == 'a' || ch == 'A') {
+            char *text = ux_selection_text(&ap->sel, ap->sel_text.s);
+            if (text) {
+                ed_insert(active_editor(ap), text, strlen(text));
+                toast(ap, UX_TOAST_TURN_DONE, "selection appended to the prompt");
+                free(text);
+            } else {
+                toast(ap, UX_TOAST_ERROR, "nothing selected");
+            }
+            ux_selection_cancel(&ap->sel);
+        } else if (ch == 's' || ch == 'S') {
+            size_t ma = 0, mb = 0;
+            if (ux_selection_find(&ap->sel, ap->sel_text.s, &ma, &mb)) {
+                ux_selection_start(&ap->sel, ma);
+                ux_selection_head(&ap->sel, mb);
+            } else {
+                toast(ap, UX_TOAST_ERROR, "no other match for the selection");
+            }
         } else if (k->code == K_MOUSE) {
             /* click extends to the cell it landed on: same layout records as
              * the normal mouse path, so both stay consistent. A second and
