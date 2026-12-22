@@ -863,7 +863,7 @@ static void draw_footer(App *ap, int y0) {
             hints = "↑↓ agent · P pause · R resume · S stop · F refresh · B background tasks · esc back";
         else if (ap->state == ST_TASKS)
             hints = ap->tasks_confirm ? "y confirm stop · n cancel"
-                                      : "↑↓ select · x stop · r refresh · esc back";
+                                      : "↑↓ select · x stop · X stop visible · s status · a agent · o sort · g group · r refresh · esc back";
         else if (ap->state == ST_APPROVAL)
             hints = "Esc to cancel · Tab to amend · Enter to confirm";
         else if (ap->state == ST_CHANGE_REVIEW)
@@ -924,43 +924,80 @@ static void draw_team(App *ap, int y0, int rows) {
 }
 
 /* ---- background terminal task manager ---- */
+static const char *task_status_name(int f) {
+    return f == 1 ? "running" : f == 2 ? "finished" : "all";
+}
+
+static const char *task_sort_name(int s) {
+    return s == 1 ? "runtime" : s == 2 ? "status" : "default";
+}
+
+static void task_runtime(int seconds, char *buf, size_t n) {
+    if (seconds >= 60) snprintf(buf, n, "%dm%02ds", seconds / 60, seconds % 60);
+    else snprintf(buf, n, "%ds", seconds);
+}
+
 static void draw_tasks(App *ap, int y0, int rows) {
     int W = term_w();
     JVal *procs = ap->tasks ? j_obj_get(ap->tasks, "processes") : NULL;
-    size_t n = procs ? j_arr_len(procs) : 0;
-    if (n == 0) {
-        put_text(0, y0, "No background tasks.", FG_GRAY, AT_DIM, W);
-        put_text(0, y0 + 1, "Terminal tools (start/read/stop) appear here while they run.",
+    size_t total = procs ? j_arr_len(procs) : 0;
+    int y = y0;
+    char bar[512];
+    snprintf(bar, sizeof bar,
+             "filter: %s · agent: %s · sort: %s · group: %s",
+             task_status_name(ap->tasks_status_filter),
+             ap->tasks_agent_filter[0] ? ap->tasks_agent_filter : "all",
+             task_sort_name(ap->tasks_sort),
+             ap->tasks_group ? "by agent" : "off");
+    put_text(0, y++, bar, FG_GRAY, AT_DIM, W);
+    if (total == 0) {
+        put_text(0, y++, "No background tasks.", FG_GRAY, AT_DIM, W);
+        put_text(0, y, "Terminal tools (start/read/stop) appear here while they run.",
                  FG_GRAY, AT_DIM, W);
         return;
     }
-    int y = y0;
-    for (size_t i = 0; i < n && y < y0 + rows; i++) {
+    if (ap->tasks_order_n == 0) {
+        put_text(0, y, "No tasks match these filters.", FG_GRAY, AT_DIM, W);
+        return;
+    }
+    const char *group = NULL;
+    for (size_t row = 0; row < ap->tasks_order_n && y < y0 + rows; row++) {
+        size_t i = (size_t)ap->tasks_order[row];
         JVal *p = j_arr_get(procs, i);
-        int sel = (int)i == ap->tasks_sel;
+        int sel = (int)row == ap->tasks_sel;
         const char *pid = j_as_str(j_obj_get(p, "proc_id"), "?");
         const char *cmd = j_as_str(j_obj_get(p, "command"), "");
         const char *agent = j_as_str(j_obj_get(p, "agent"), "");
         int running = j_as_bool(j_obj_get(p, "running"), 0);
         int exitc = (int)j_as_long(j_obj_get(p, "exit_code"), -1);
         int runtime = (int)j_as_long(j_obj_get(p, "runtime_seconds"), 0);
-        char status[40];
-        if (running) snprintf(status, sizeof status, "running %ds", runtime);
-        else snprintf(status, sizeof status, "done%s", exitc >= 0 ? "" : "");
+        if (ap->tasks_group && (!group || strcmp(group, agent))) {
+            group = agent;
+            char head[256];
+            snprintf(head, sizeof head, "─ %s %s", agent[0] ? agent : "(no agent)",
+                     "────────────────────────────────────────");
+            put_text(0, y++, head, ux_color(UXC_ACCENT), AT_DIM, W);
+            if (y >= y0 + rows) break;
+        }
+        char rt[24], status[40];
+        task_runtime(runtime, rt, sizeof rt);
+        if (running) snprintf(status, sizeof status, "running %s", rt);
+        else snprintf(status, sizeof status, "done");
         put_text(0, y, sel ? "› " : "  ", ux_color(UXC_ACCENT), sel ? AT_BOLD : 0, W);
-        char row[600];
-        snprintf(row, sizeof row, "proc-%s  %-12s  %s  %s", pid, status, agent[0] ? agent : "-", cmd);
-        put_text(2, y, row, running ? FG_DEFAULT : FG_GRAY, sel ? AT_REV : 0, W - 2);
+        char rowbuf[700];
+        snprintf(rowbuf, sizeof rowbuf, "proc-%s  %-12s  %s  %s", pid, status,
+                 agent[0] ? agent : "-", cmd);
+        put_text(2, y, rowbuf, running ? FG_DEFAULT : FG_GRAY, sel ? AT_REV : 0, W - 2);
         if (!running && exitc >= 0) {
             char ec[32];
-            snprintf(ec, sizeof ec, "  exit %d", exitc);
-            put_text(W - (int)strlen(ec), y, ec, exitc == 0 ? ux_color(UXC_SUCCESS) : ux_color(UXC_ERROR), 0, (int)strlen(ec));
+            snprintf(ec, sizeof ec, "exit %d", exitc);
+            put_right(y, ec, exitc == 0 ? ux_color(UXC_SUCCESS) : ux_color(UXC_ERROR), 0);
         }
         y++;
         if (sel) {
             const char *out = j_as_str(j_obj_get(p, "output"), "");
-            size_t total = count_lines(out);
-            size_t skip = total > 8 ? total - 8 : 0;
+            size_t lines = count_lines(out);
+            size_t skip = lines > 6 ? lines - 6 : 0;
             const char *q = out;
             size_t lineNo = 0;
             while (q && *q && y < y0 + rows - 1) {
@@ -975,12 +1012,13 @@ static void draw_tasks(App *ap, int y0, int rows) {
                 if (!nl) break;
                 q = nl + 1;
             }
-            if (total == 0) {
-                put_text(4, y++, "(no output yet)", FG_GRAY, AT_DIM, W - 4);
-            }
+            if (lines == 0) put_text(4, y++, "(no output yet)", FG_GRAY, AT_DIM, W - 4);
             if (ap->tasks_confirm) {
-                char ask[64];
-                snprintf(ask, sizeof ask, "Stop proc-%s?  y confirm · n cancel", pid);
+                char ask[96];
+                if (ap->tasks_confirm == 2)
+                    snprintf(ask, sizeof ask, "Stop %d running task(s) shown?  y confirm · n cancel", ap->tasks_stop_n);
+                else
+                    snprintf(ask, sizeof ask, "Stop proc-%s?  y confirm · n cancel", pid);
                 put_text(4, y++, ask, ux_color(UXC_WARNING), AT_BOLD, W - 4);
             }
         }

@@ -364,14 +364,20 @@ static void scenario_probe(AgentOps *o, const char *rest) {
 }
 
 static void scenario_terminal_long(AgentOps *o) {
-    emit(o, "I'll start a long background command and leave it running.\n\n");
+    emit(o, "I'll start two long background commands and leave them running.\n\n");
     o->brk(o->ud);
-    o->op(o->ud, "Starting long background command");
-    char *out = call_tool(o, "terminal.start", "echo long running; sleep 30", NULL, NULL);
-    emit(o, "Started ");
-    emit(o, out && *out ? out : "nothing");
-    emit(o, " for the task manager.\n");
-    free(out);
+    static const char *cmds[] = {
+        "echo first task; sleep 30",
+        "echo second task; sleep 25",
+    };
+    for (size_t i = 0; i < sizeof cmds / sizeof cmds[0]; i++) {
+        o->op(o->ud, "Starting long background command");
+        char *out = call_tool(o, "terminal.start", cmds[i], NULL, NULL);
+        emit(o, "Started ");
+        emit(o, out && *out ? out : "nothing");
+        emit(o, ".\n");
+        free(out);
+    }
 }
 
 static void scenario_terminal(AgentOps *o) {
