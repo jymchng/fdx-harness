@@ -31,7 +31,8 @@ static char store[600];
 
 static const char *KEY_ENVS[] = {
     "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "XAI_API_KEY",
-    "OPENCODE_API_KEY", "GOOGLE_API_KEY", NULL
+    "OPENCODE_API_KEY", "GOOGLE_API_KEY", "GW_API_KEY",
+    "EXPLICIT_KEY", "CATALOG_KEY", NULL
 };
 
 static void clear_env(void) {
@@ -135,6 +136,20 @@ static void test_validation_and_masking(void) {
     CHECK(!auth_provider_valid(""));
     CHECK(!auth_provider_valid("mock"));   /* needs no credential */
 
+    /* Any provider id is usable: trim, lowercase, slug validation. */
+    char id[64];
+    CHECK(auth_provider_normalize("  GW  ", id, sizeof id) == 0 && !strcmp(id, "gw"));
+    CHECK(auth_provider_normalize("My-Gateway_2.x", id, sizeof id) == 0 &&
+          !strcmp(id, "my-gateway_2.x"));
+    CHECK(auth_provider_normalize("xv", id, sizeof id) == 0 && !strcmp(id, "xv"));
+    CHECK(auth_provider_normalize("9lives", id, sizeof id) == 0 && !strcmp(id, "9lives"));
+    CHECK(auth_provider_normalize("", id, sizeof id) == -1);
+    CHECK(auth_provider_normalize("   ", id, sizeof id) == -1);
+    CHECK(auth_provider_normalize("-gw", id, sizeof id) == -1);
+    CHECK(auth_provider_normalize("gw/key", id, sizeof id) == -1);
+    CHECK(auth_provider_normalize("gw key", id, sizeof id) == -1);
+    CHECK(auth_provider_normalize("gw@home", id, sizeof id) == -1);
+
     char m[64];
     auth_mask("sk-ant-1234567890abcd", m, sizeof m);
     CHECK(strstr(m, "1234567890") == NULL);
@@ -197,6 +212,34 @@ static void test_precedence(void) {
 
     k = auth_resolve_key("google", "GOOGLE_API_KEY");
     CHECK(k == NULL);
+
+    /* Full chain: explicit apiKeyEnv > catalog env > <PROVIDER>_API_KEY >
+     * credentials.json[provider]. */
+    remove_store();
+    AuthCredential g;
+    fill(&g, "gw", "api_key", "file-gw-key");
+    CHECK(auth_store(&g) == 0);
+    unsetenv("EXPLICIT_KEY"); unsetenv("CATALOG_KEY"); unsetenv("GW_API_KEY");
+    setenv("EXPLICIT_KEY", "explicit-key", 1);
+    setenv("CATALOG_KEY", "catalog-key", 1);
+    setenv("GW_API_KEY", "derived-key", 1);
+
+    k = auth_resolve_key_chain("gw", "EXPLICIT_KEY", "CATALOG_KEY");
+    CHECK(k && !strcmp(k, "explicit-key")); free(k);
+    unsetenv("EXPLICIT_KEY");
+    k = auth_resolve_key_chain("gw", "EXPLICIT_KEY", "CATALOG_KEY");
+    CHECK(k && !strcmp(k, "catalog-key")); free(k);
+    unsetenv("CATALOG_KEY");
+    k = auth_resolve_key_chain("gw", "EXPLICIT_KEY", "CATALOG_KEY");
+    CHECK(k && !strcmp(k, "derived-key")); free(k);
+    unsetenv("GW_API_KEY");
+    k = auth_resolve_key_chain("gw", "EXPLICIT_KEY", "CATALOG_KEY");
+    CHECK(k && !strcmp(k, "file-gw-key")); free(k);
+    /* the derived env name is uppercased with non-alphanumerics as '_' */
+    setenv("MY_GATEWAY_API_KEY", "long-derived", 1);
+    k = auth_resolve_key("my-gateway", NULL);
+    CHECK(k && !strcmp(k, "long-derived")); free(k);
+    unsetenv("MY_GATEWAY_API_KEY");
 }
 
 static void test_malformed_and_expired(void) {
@@ -306,7 +349,14 @@ static void test_login(void) {
     CHECK(auth_load("anthropic", &l) == 0);
     CHECK(!strcmp(l.access_token, "pasted-token-abcdef"));
 
-    CHECK(auth_login("nope", "x", stub_exchange, &out, msg, sizeof msg) == -1);
+    /* any valid provider slug is accepted, normalized and stored */
+    CHECK(auth_login("  GW ", "pasted-gw-token-abcdef", stub_exchange,
+                     &out, msg, sizeof msg) == 1);
+    CHECK(auth_load("gw", &l) == 0);
+    CHECK(!strcmp(l.access_token, "pasted-gw-token-abcdef"));
+    CHECK(strstr(msg, "pasted-gw-token-abcdef") == NULL);
+
+    CHECK(auth_login("bad/id", "x", stub_exchange, &out, msg, sizeof msg) == -1);
 }
 
 /* ---- CLI output never contains a secret ---- */
@@ -406,6 +456,30 @@ static void test_cli_masking(void) {
     CHECK(strstr(out, "process list") != NULL);
     CHECK(strstr(out, secret) == NULL);
     CHECK(strstr(out, "****") != NULL);
+
+    /* any provider id works: normalized, stored, and only a warning when it
+     * is not in the catalog */
+    char *avg[] = { "auth", "set", "  GW  ", NULL };
+    CliRun r7 = { 3, avg, (char *)secret };
+    CHECK(capture_cli(&r7, out, sizeof out) == 0);
+    CHECK(strstr(out, "not in the model catalog") != NULL);
+    CHECK(strstr(out, secret) == NULL);
+    AuthCredential l;
+    CHECK(auth_load("gw", &l) == 0 && !strcmp(l.api_key, secret));
+    memset(&l, 0, sizeof l);
+
+    /* an invalid slug is rejected before anything is stored */
+    char *avbad[] = { "auth", "set", "gw/key", NULL };
+    CliRun r8 = { 3, avbad, (char *)secret };
+    CHECK(capture_cli(&r8, out, sizeof out) == 1);
+    CHECK(strstr(out, "invalid provider id") != NULL);
+    CHECK(strstr(out, secret) == NULL);
+
+    char *avrm[] = { "auth", "remove", "GW", NULL };
+    CliRun r9 = { 3, avrm, NULL };
+    CHECK(capture_cli(&r9, out, sizeof out) == 0);
+    CHECK(strstr(out, "removed credential for gw") != NULL);
+    CHECK(auth_load("gw", &l) == -1);
 }
 
 int main(void) {

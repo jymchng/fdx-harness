@@ -1,0 +1,288 @@
+# Headless mode, SDK and IDE surface
+
+Status: **implemented** for the print-mode surface described below; see the
+parity table at the end for the remaining gaps. Evidence: `src/headless.c`,
+`src/headless.h`, `src/main.c`, `tests/test_headless.c`, and the Claude Code
+CLI capture `docs/ux/captures/cli-help-fresh.txt` for the reference flags.
+
+## 1. Running headlessly
+
+`-p` / `--print` runs turns without a terminal: no alternate screen, no
+`TERM`/`DISPLAY` requirement, no interactive prompts.
+
+```sh
+fdx -p "summarize this repository"
+echo "summarize this repository" | fdx -p
+fdx -p - < prompt.txt
+```
+
+The prompt is the next argument, or `-`, or stdin when no argument is given
+(and stdin is not a tty). In stream-json input mode stdin is the message
+stream (section 3).
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | every turn completed successfully |
+| 1 | execution error: agent failed, timed out, session lost, resume target missing |
+| 2 | usage / bad input: unknown format, empty prompt, invalid session id, `--max-turns` value |
+| 130 | interrupted with Ctrl+C (the turn is interrupted, then the process exits) |
+
+A session is spawned for the run and stopped when it exits; the conversation
+stays persisted for `--resume` / `--continue` (section 6).
+
+## 2. Output formats (`--output-format`)
+
+| Value | Output |
+| --- | --- |
+| `text` (default) | the assistant answer as plain text |
+| `json` | one JSON result object (NDJSON when several turns run) |
+| `stream-json` | one JSON event per line: init, assistant messages, result |
+
+`--output-format` only applies with `-p`.
+
+### Result object
+
+`json` and the final `stream-json` line share this shape:
+
+```json
+{"type":"result","subtype":"success","result":"Hi ...","session_id":"795f5e33",
+ "is_error":false,"usage":{"input_tokens":0,"output_tokens":0},"num_turns":1}
+```
+
+`stream-json` results additionally carry `duration_ms`, `duration_api_ms`,
+`total_cost_usd`, `permission_denials` and `uuid`.
+
+`subtype` is one of:
+
+| subtype | is_error | when |
+| --- | --- | --- |
+| `success` | false | the turn finished |
+| `error_during_execution` | true | send failed, agent failed, timeout, lost session, interrupt |
+| `error_max_turns` | true | a message arrived after `--max-turns` was reached |
+
+### stream-json events
+
+Every line is a JSON object. The first is always the init event:
+
+```json
+{"type":"system","subtype":"init","session_id":"fa82a237","cwd":"/work/proj",
+ "model":"fdx","permissionMode":"dontAsk",
+ "tools":["Bash","Read","Write","Edit","Glob","Grep","LS","Agent","TaskOutput"],
+ "mcp_servers":[],"apiKeySource":"none","uuid":"6b29e7a3-c0ba-4001-8000-6451b1900001"}
+```
+
+Each completed agent message is one assistant event:
+
+```json
+{"type":"assistant","message":{"id":"msg_fa82a237_1","type":"message",
+ "role":"assistant","model":"fdx",
+ "content":[{"type":"text","text":"Hi ..."}],
+ "stop_reason":"end_turn","usage":{"input_tokens":0,"output_tokens":0}},
+ "parent_tool_use_id":null,"session_id":"fa82a237","uuid":"..."}
+```
+
+Then one result event per turn. `uuid` values are opaque, UUID-shaped ids.
+
+Not emitted yet: `stream_event` partial chunks (`--include-partial-messages`),
+hook lifecycle events (`--include-hook-events`), tool-use blocks inside
+assistant messages, and per-message token usage (the counters are 0).
+
+## 3. Input formats (`--input-format`)
+
+| Value | Input |
+| --- | --- |
+| `text` (default) | one prompt, one turn |
+| `stream-json` | NDJSON user messages on stdin, one turn per message |
+
+With `stream-json` the process keeps reading stdin while it runs, so an SDK
+host can send the next message as soon as the previous result arrives. Each
+line is parsed independently. Accepted user-message shapes:
+
+```json
+{"type":"user","message":{"role":"user","content":"hello"}}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"hello"}]}}
+{"type":"user","content":"hello"}
+```
+
+- content may be a string or an array of blocks; only `text` blocks are used;
+- lines whose `type` is not `user`/`human` (control messages, results) are
+  ignored;
+- blank lines are ignored;
+- invalid JSON or an empty stream is a usage error (exit 2).
+
+## 4. Turns and limits
+
+`--max-turns N` caps how many turns run in one invocation (0 or omitted means
+unlimited). In stream-json input mode the next message is read before the cap
+is checked: if one arrives after the cap, an `error_max_turns` result is
+emitted and the process exits 1. A one-shot text prompt is a single turn.
+
+Each turn waits up to `FDX_PRINT_TIMEOUT_MS` (default 120000) for the agent to
+finish; a timeout interrupts the turn, emits an `error_during_execution`
+result and exits 1.
+
+## 5. Tool permissions
+
+Headless mode has no human to answer an approval prompt, so approvals are
+answered by policy:
+
+| Setting | Effect |
+| --- | --- |
+| default | every approval is declined |
+| `--allowed-tools` | matching tool calls are approved |
+| `--disallowed-tools` | matching tool calls are denied (wins over allow) |
+| `--permission-mode bypassPermissions` | approve everything |
+| `--dangerously-skip-permissions` | alias for `bypassPermissions` |
+| `--permission-mode acceptEdits` | approve file writes/edits, decline the rest |
+| `--permission-mode dontAsk` / `manual` | decline everything (the default) |
+
+Rules are comma or space separated and use the Claude Code syntax:
+
+```sh
+fdx -p "fix the failing test" --allowed-tools "Bash(make test)" Edit
+fdx -p "review src/" --allowed-tools "Read,Grep" --disallowed-tools "Bash(rm *)"
+```
+
+- `Tool` matches the tool name;
+- `Tool(spec)` matches the tool and the target (`spec` supports `*` and `?`
+  globs): the command for `Bash`, the path for `Read`/`Write`/`Edit`;
+- `*` matches every tool.
+
+Rules accept both the Claude Code tool name and the internal fdx name, so
+`Write` matches fdx's `create` and `Bash` matches `run`, `test.run`, `git.*`,
+etc. MCP tools are named `mcp__<server>__<tool>`.
+
+Every declined approval is listed in the `permission_denials` array of
+stream-json results (`{"tool_name":"Write","tool_input":{"target":"..."}}`).
+
+## 6. Sessions: `--session-id`, `--resume`, `--continue`
+
+| Flag | Behaviour |
+| --- | --- |
+| `--session-id <id>` | run under this id (created if unknown) |
+| `--resume <id>` | reopen a saved (or live) conversation under its id |
+| `--continue` | reopen the most recent saved conversation in the project |
+| `--resume` (no id) | same as `--continue` in print mode |
+
+fdx session ids are 8 lowercase hex characters (`session_id` in every output
+event), not UUIDs. `--session-id` wins if several are given. The result's
+`session_id` is what a host passes to `--resume` on the next call, which is
+how a multi-call conversation keeps context.
+
+## 7. SDK surface
+
+There is no separate SDK package: the CLI's stream-json in/out is the SDK
+surface, exactly as with the Claude Agent SDK's CLI transport. A host:
+
+1. spawns `fdx -p --input-format stream-json --output-format stream-json`
+   with the project as the working directory (and any tool policy flags);
+2. writes user messages as NDJSON to stdin;
+3. reads NDJSON events from stdout, using `assistant` for text and `result`
+   as the turn boundary;
+4. keeps `session_id` to `--resume` on a later process.
+
+Python:
+
+```python
+import json, subprocess
+
+p = subprocess.Popen(
+    ["fdx", "-p", "--input-format", "stream-json",
+     "--output-format", "stream-json", "--allowed-tools", "Read,Grep"],
+    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+def send(text):
+    p.stdin.write(json.dumps({"type": "user",
+                              "message": {"role": "user", "content": text}}) + "\n")
+    p.stdin.flush()
+    for line in p.stdout:                 # read until the turn's result
+        ev = json.loads(line)
+        if ev["type"] == "result":
+            return ev
+        if ev["type"] == "assistant":
+            print(ev["message"]["content"][0]["text"], end="")
+
+print(send("list the C sources"))
+p.stdin.close(); p.wait()
+```
+
+TypeScript / Node:
+
+```ts
+import { spawn } from "node:child_process";
+import readline from "node:readline";
+
+const child = spawn("fdx", ["-p", "--input-format", "stream-json",
+                            "--output-format", "stream-json"],
+                    { cwd: projectDir });
+const rl = readline.createInterface({ input: child.stdout });
+
+child.stdin.write(JSON.stringify(
+  { type: "user", message: { role: "user", content: "list the C sources" } }) + "\n");
+
+for await (const line of rl) {
+  const ev = JSON.parse(line);
+  if (ev.type === "result") { console.log(ev.subtype, ev.session_id); break; }
+}
+```
+
+## 8. IDE integration
+
+The IDE surface is the same protocol: an editor extension (VS Code, JetBrains,
+Neovim, ...) spawns fdx in the workspace root, sends the editor selection or
+diagnostics as user messages, renders `assistant` events, and offers
+`--resume` for follow-ups. `--add-dir` and a hosted IDE extension are not
+shipped (see the parity table); an IDE that exposes tools should do so through
+an MCP server instead (section 9).
+
+## 9. MCP client configuration
+
+fdx is an MCP client for stdio servers configured in the `mcpServers` object of
+the same JSON settings chain as the rest of the configuration
+(`~/.config/fdx/settings.json`, project `.fdx/settings.json`, `.mcp.json`, ...;
+scopes user / project / local). Discovered tools are registered as
+`mcp__<server>__<tool>` and are addressed by tool rules with that name.
+
+```json
+{
+  "mcpServers": {
+    "my-server": {
+      "command": "npx",
+      "args": ["-y", "@example/mcp-server"],
+      "env": { "TOKEN": "..." }
+    }
+  }
+}
+```
+
+Server names are sanitized to `[A-Za-z0-9_-]`. See `docs/ux/mcp-reference.md`
+for scopes, precedence, timeouts and the discovery handshake. `--mcp-config`
+and `--strict-mcp-config` flags are not implemented; configuration is read
+from the settings chain only.
+
+## 10. Parity table
+
+| Claude Code surface | fdx | Status |
+| --- | --- | --- |
+| `-p/--print`, prompt from stdin | `-p`, `-`, piped stdin | Match |
+| `--output-format text/json` | same result fields (`type`, `subtype`, `result`, `session_id`, `is_error`, `usage`, `num_turns`) | Match (usage counters are 0) |
+| `--output-format stream-json` | `system/init`, `assistant`, `result` events | Adapted (no partial/hook events yet) |
+| `--input-format text/stream-json` | same, multi-turn | Match for user text messages |
+| `--max-turns` | same, `error_max_turns` result | Match |
+| `--allowed-tools/--disallowed-tools` | same rule syntax, both name spellings | Adapted (no wildcard MCP server rules beyond glob) |
+| `--permission-mode`, `--dangerously-skip-permissions` | bypassPermissions / acceptEdits / dontAsk | Adapted (subset) |
+| `--session-id`, `--resume`, `--continue` | same, 8-hex ids | Adapted (ids are not UUIDs) |
+| `--include-partial-messages`, `--include-hook-events`, `--replay-user-messages` | - | Missing |
+| `--json-schema`, `--max-budget-usd` | - | Missing |
+| IDE extension / `--ide` | protocol only | Missing |
+| MCP client config (`mcpServers`) | stdio discovery | Match for discovery; `--mcp-config` missing |
+
+## 11. Verification
+
+`tests/test_headless` runs the real binaries with the mock provider and
+checks: text output and exit code, json result fields, prompt from stdin and
+`-`, stream-json event order and shape, two-message stream-json input,
+`--max-turns`, allowed/disallowed tool policy against a real approval, print
+session id and resume, invalid format handling, timeout and spawn failure.

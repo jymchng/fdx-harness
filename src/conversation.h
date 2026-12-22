@@ -70,6 +70,8 @@ void conv_set_activity(Msg *m, const char *summary, const char *detail, ActStatu
 void conv_clear(Conv *c);
 void conv_free_msgs(Conv *c);
 void conv_compact(Conv *c, size_t keep);
+/* drop every message from index `keep` on (rewind); no-op when keep >= n */
+void conv_truncate(Conv *c, size_t keep);
 void conv_toggle_last_attachment(Conv *c);
 
 /* Build (and cache) display lines for every message; returns total line count.

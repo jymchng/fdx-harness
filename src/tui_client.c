@@ -31,6 +31,7 @@ void tui_free(TuiSession *t) {
     tui_detach(t);
     conv_free(&t->conv);
     ed_free(&t->ed);
+    free(t->appr_tool);
     free(t->appr_title);
     free(t->appr_target);
     free(t->appr_reason);
@@ -59,6 +60,43 @@ void tui_detach(TuiSession *t) {
     ipc_client_free(t->cl);
     t->cl = NULL;
     t->attached = 0;
+}
+
+/* Rebuild the conversation mirror from the session's history snapshot.
+ * UI thread only; returns 0 when the snapshot was applied. */
+static int mirror_load_history(TuiSession *t) {
+    if (!t->cl) return -1;
+    int ok = 0;
+    JVal *hist = NULL;
+    if (ipc_client_request(t->cl, "agent.get_history", j_obj(), 3000, &ok, &hist) != 0 || !ok) {
+        j_free(hist);
+        return -1;
+    }
+    conv_free_msgs(&t->conv);
+    size_t n = j_arr_len(hist);
+    for (size_t i = 0; i < n; i++) {
+        JVal *m = j_arr_get(hist, i);
+        const char *type = j_as_str(j_obj_get(m, "type"), "");
+        const char *text = j_as_str(j_obj_get(m, "text"), "");
+        if (!strcmp(type, "user")) conv_add_user(&t->conv, text, NULL, 0);
+        else if (!strcmp(type, "agent")) {
+            Msg *am = conv_add_agent(&t->conv);
+            msg_append(am, text, strlen(text));
+        } else if (!strcmp(type, "activity")) {
+            const char *sum = j_as_str(j_obj_get(m, "summary"), "");
+            const char *det = j_as_str(j_obj_get(m, "detail"), "");
+            const char *st = j_as_str(j_obj_get(m, "status"), "pending");
+            ActStatus as = !strcmp(st, "running") ? ACT_RUNNING
+                         : !strcmp(st, "done") ? ACT_DONE
+                         : !strcmp(st, "failed") ? ACT_FAIL : ACT_PENDING;
+            conv_add_activity(&t->conv, sum, det, as);
+        } else if (!strcmp(type, "error")) conv_add_error(&t->conv, text);
+        else conv_add_system(&t->conv, text);
+    }
+    j_free(hist);
+    t->mirror_msg_id = -1;
+    t->text_open = 0;
+    return 0;
 }
 
 int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
@@ -92,33 +130,7 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
     /* snapshot: conversation history (PRD 12.3) */
     int ok = 0;
     JVal *hist = NULL;
-    if (ipc_client_request(t->cl, "agent.get_history", j_obj(), 3000, &ok, &hist) == 0 && ok) {
-        /* the mirror is owned by the UI thread: no locking needed */
-        conv_free_msgs(&t->conv);
-        size_t n = j_arr_len(hist);
-        for (size_t i = 0; i < n; i++) {
-            JVal *m = j_arr_get(hist, i);
-            const char *type = j_as_str(j_obj_get(m, "type"), "");
-            const char *text = j_as_str(j_obj_get(m, "text"), "");
-            if (!strcmp(type, "user")) conv_add_user(&t->conv, text, NULL, 0);
-            else if (!strcmp(type, "agent")) {
-                Msg *am = conv_add_agent(&t->conv);
-                msg_append(am, text, strlen(text));
-            } else if (!strcmp(type, "activity")) {
-                const char *sum = j_as_str(j_obj_get(m, "summary"), "");
-                const char *det = j_as_str(j_obj_get(m, "detail"), "");
-                const char *st = j_as_str(j_obj_get(m, "status"), "pending");
-                ActStatus as = !strcmp(st, "running") ? ACT_RUNNING
-                             : !strcmp(st, "done") ? ACT_DONE
-                             : !strcmp(st, "failed") ? ACT_FAIL : ACT_PENDING;
-                conv_add_activity(&t->conv, sum, det, as);
-            } else if (!strcmp(type, "error")) conv_add_error(&t->conv, text);
-            else conv_add_system(&t->conv, text);
-        }
-        j_free(hist);
-        t->mirror_msg_id = -1;
-        t->text_open = 0;
-    }
+    mirror_load_history(t);
 
     /* subscribe to live events (PRD 10, 12.3). The response also carries the
      * session's delta-bridge state: when the session is mid-stream, the
@@ -258,7 +270,9 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                      j_as_str(j_obj_get(pl, "state"), t->state));
             changed = 1;
         } else if (!strcmp(ev, "agent.approval_required")) {
+            free(t->appr_tool);
             free(t->appr_title); free(t->appr_target); free(t->appr_reason);
+            t->appr_tool = xstrdup(j_as_str(j_obj_get(pl, "tool"), ""));
             t->appr_title = xstrdup(j_as_str(j_obj_get(pl, "title"), ""));
             t->appr_target = xstrdup(j_as_str(j_obj_get(pl, "target"), ""));
             t->appr_reason = xstrdup(j_as_str(j_obj_get(pl, "reason"), ""));
@@ -323,8 +337,8 @@ void tui_approve_ex(TuiSession *t, int always, const char *comment) {
     int ok = 0;
     JVal *resp = NULL;
     if (ipc_client_request(t->cl, "agent.approve", pl, 2000, &ok, &resp) == 0) j_free(resp);
-    free(t->appr_title); free(t->appr_target); free(t->appr_reason);
-    t->appr_title = t->appr_target = t->appr_reason = NULL;
+    free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
+    t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = NULL;
     t->appr_pending = 0;
 }
 
@@ -339,8 +353,8 @@ void tui_reject_ex(TuiSession *t, const char *comment) {
     int ok = 0;
     JVal *resp = NULL;
     if (ipc_client_request(t->cl, "agent.reject", pl, 2000, &ok, &resp) == 0) j_free(resp);
-    free(t->appr_title); free(t->appr_target); free(t->appr_reason);
-    t->appr_title = t->appr_target = t->appr_reason = NULL;
+    free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
+    t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = NULL;
     t->appr_pending = 0;
 }
 
@@ -397,6 +411,23 @@ int tui_revert_change(TuiSession *t, int index) {
     return (rc == 0 && ok) ? 0 : -1;
 }
 
+/* Rewind to the checkpoint opened by message to_msg_id (optionally restoring
+ * the files too); the mirror is reloaded from the new snapshot. */
+int tui_rewind(TuiSession *t, int to_msg_id, int code, int *nrev) {
+    if (!t->cl || !t->attached || !t->is_controller) return -1;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "to_msg_id", j_num(to_msg_id));
+    j_obj_set(pl, "code", j_bool(code));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "agent.rewind", pl, 5000, &ok, &resp);
+    if (nrev) *nrev = (int)j_as_long(j_obj_get(resp, "code_reverted"), 0);
+    j_free(resp);
+    if (rc != 0 || !ok) return -1;
+    mirror_load_history(t);
+    return 0;
+}
+
 void tui_clear_history(TuiSession *t) {
     if (!t->cl || !t->attached) return;
     int ok = 0;
@@ -446,13 +477,15 @@ JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn) {
 }
 
 /* Ask the attached session to switch provider/model (must be idle). */
-int tui_set_model(TuiSession *t, const char *provider, const char *model,
-                  const char *base_url) {
+int tui_set_model(TuiSession *t, const Config *c) {
     if (!t->cl || !t->attached) return -1;
     JVal *pl = j_obj();
-    j_obj_set(pl, "provider", j_str(provider ? provider : ""));
-    j_obj_set(pl, "model", j_str(model ? model : ""));
-    if (base_url && base_url[0]) j_obj_set(pl, "base_url", j_str(base_url));
+    j_obj_set(pl, "provider", j_str(c->provider));
+    j_obj_set(pl, "model", j_str(c->default_model));
+    if (c->provider_base_url[0])
+        j_obj_set(pl, "base_url", j_str(c->provider_base_url));
+    j_obj_set(pl, "dialect", j_str(c->dialect));
+    j_obj_set(pl, "api_key_env", j_str(c->api_key_env));
     int ok = 0;
     JVal *resp = NULL;
     int rc = ipc_client_request(t->cl, "session.set_model", pl, 1500, &ok, &resp);

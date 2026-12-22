@@ -22,6 +22,7 @@
 #include "util.h"
 #include "conversation.h"
 #include "agent/provider_registry.h"
+#include "auth.h"
 #include "agent/model_discovery.h"
 #include "agent/sysprompt.h"
 
@@ -114,16 +115,91 @@ static void resume_filter(App *ap) {
     if (ap->resume_sel < 0) ap->resume_sel = 0;
 }
 
-void app_open_resume_picker(App *ap) {
+static void resume_reload(App *ap) {
     free(ap->resume_v);
     ap->resume_v = NULL;
     ap->resume_n = 0;
-    smgr_list_persisted(&ap->smgr, ap->root, &ap->resume_v, &ap->resume_n);
+    smgr_list_persisted_ex(&ap->smgr, ap->root, ap->resume_show_archived,
+                           &ap->resume_v, &ap->resume_n);
+    resume_filter(ap);
+}
+
+void app_open_resume_picker(App *ap) {
     ed_clear(&ap->resume_ed);
     ap->resume_sel = 0;
     ap->resume_note[0] = 0;
-    resume_filter(ap);
+    ap->resume_rename_active = 0;
+    ap->resume_show_archived = 0;
+    resume_reload(ap);
     ap->state = ST_RESUME;
+    ap->dirty = 1;
+}
+
+/* ---- rewind menu (/rewind, fast double Esc on empty input) ---- */
+
+void app_open_rewind(App *ap) {
+    free(ap->rewind_v);
+    ap->rewind_v = NULL;
+    ap->rewind_n = 0;
+    ap->rewind_sel = 0;
+    ap->rewind_code = 1;
+    ap->rewind_note[0] = 0;
+    TuiSession *t = ap->cur;
+    if (!t) { sys_msg(ap, "No session attached."); return; }
+    /* newest checkpoint first: rewinding usually targets the last turn */
+    for (size_t i = t->conv.n; i > 0; i--) {
+        Msg *m = t->conv.msgs[i - 1];
+        if (m->type != MSG_USER) continue;
+        ap->rewind_v = xrealloc(ap->rewind_v, (ap->rewind_n + 1) * sizeof *ap->rewind_v);
+        RewindItem *it = &ap->rewind_v[ap->rewind_n++];
+        it->msg_id = m->id;
+        const char *txt = m->text ? m->text : "";
+        size_t w = 0;
+        while (txt[w] && txt[w] != '\n' && w < sizeof it->label - 1) {
+            it->label[w] = txt[w]; w++;
+        }
+        it->label[w] = 0;
+        if (!it->label[0]) snprintf(it->label, sizeof it->label, "(empty message)");
+    }
+    if (ap->rewind_n == 0) {
+        sys_msg(ap, "Nothing to rewind to yet.");
+        return;
+    }
+    ap->state = ST_REWIND;
+    ap->dirty = 1;
+}
+
+static void rewind_apply(App *ap) {
+    if (!ap->cur || ap->rewind_n == 0) return;
+    RewindItem *it = &ap->rewind_v[ap->rewind_sel];
+    /* keep the full prompt: the mirror drops it when the rewind lands */
+    char *draft = NULL;
+    for (size_t i = 0; i < ap->cur->conv.n; i++) {
+        Msg *m = ap->cur->conv.msgs[i];
+        if (m->type == MSG_USER && m->id == it->msg_id) {
+            draft = xstrdup(m->text ? m->text : "");
+            break;
+        }
+    }
+    int nrev = 0;
+    if (tui_rewind(ap->cur, it->msg_id, ap->rewind_code, &nrev) != 0) {
+        free(draft);
+        snprintf(ap->rewind_note, sizeof ap->rewind_note,
+                 "Rewind failed (the agent may be working).");
+        ap->dirty = 1;
+        return;
+    }
+    /* put the rewound prompt back in the editor, like Claude Code */
+    ed_set_text(&ap->cur->ed, draft ? draft : it->label);
+    free(draft);
+    if (nrev > 0)
+        sys_msg(ap, xstrdupf("Rewound to checkpoint; restored conversation and %d file change%s.",
+                             nrev, nrev == 1 ? "" : "s"));
+    else
+        sys_msg(ap, ap->rewind_code
+                    ? "Rewound to checkpoint; restored conversation (no file changes to undo)."
+                    : "Rewound to checkpoint; restored conversation only.");
+    ap->state = ST_CONVERSATION;
     ap->dirty = 1;
 }
 
@@ -381,13 +457,12 @@ void app_popup_filter(App *ap) {
     } else if (p->kind == POPUP_COMMANDS) {
         /* Command-name matches rank before description-only matches: typing
          * /model must offer /model before /compact, whose description also
-         * contains the word "model". */
+         * contains the word "model". An empty token matches every name. */
         for (int pass = 0; pass < 2; pass++) {
             for (size_t i = 0; i < p->nall; i++) {
                 int name_hit = !token[0] || strcasestr(p->all_items[i], token);
                 int desc_hit = p->all_descs[i] && strcasestr(p->all_descs[i], token);
-                if (pass == 0 && !name_hit) continue;
-                if (pass == 1 && (name_hit || !desc_hit)) continue;
+                if (pass == 0 ? !name_hit : (name_hit || !desc_hit)) continue;
                 p->items[p->n] = p->all_items[i];
                 p->descs[p->n++] = p->all_descs[i];
             }
@@ -443,10 +518,53 @@ static void popup_reopen_command(App *ap, Editor *e) {
     if (ap->popup.n == 0) app_popup_close(ap);
 }
 
+/* Switch provider/model for this process, for sessions it starts and, when it
+ * is idle, for the attached one. While the provider stays the same its base
+ * URL, dialect and key variable are kept: it may be a gateway, and its key
+ * must not be sent to the provider's public endpoint. Another provider brings
+ * its own, from its "providers" definition or the catalog. */
+static void app_set_model(App *ap, const char *prov, const char *model) {
+    Config *c = &ap->cfg;
+    if (!prov[0] || !model[0]) return;
+    char p[sizeof c->provider], m[sizeof c->default_model];
+    snprintf(p, sizeof p, "%s", prov);
+    snprintf(m, sizeof m, "%s", model);
+    if (strcmp(c->provider, p) != 0 || !c->provider_base_url[0]) {
+        const CustomProvider *cp = config_provider_find(c, p);
+        const ProviderModel *pm = provider_catalog_match(p, m);
+        if (pm && strcmp(pm->provider, p) != 0) pm = NULL;
+        const char *base = cp && cp->base_url[0] ? cp->base_url
+                         : pm ? pm->base_url : "";
+        if (base[0])
+            snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", base);
+        snprintf(c->dialect, sizeof c->dialect, "%s",
+                 cp && cp->dialect[0] ? cp->dialect
+                 : provider_dialect_resolve(p, m, NULL) == PROV_DIALECT_ANTHROPIC
+                 ? "anthropic" : "openai");
+        if (cp && cp->api_key_env[0])
+            snprintf(c->api_key_env, sizeof c->api_key_env, "%s", cp->api_key_env);
+        else if (pm && pm->key_env)
+            snprintf(c->api_key_env, sizeof c->api_key_env, "%s", pm->key_env);
+        else
+            auth_key_env(p, c->api_key_env, sizeof c->api_key_env);
+    }
+    snprintf(c->provider, sizeof c->provider, "%s", p);
+    snprintf(c->default_model, sizeof c->default_model, "%s", m);
+    setenv("FDX_PROVIDER", p, 1);
+    setenv("FDX_MODEL", m, 1);
+    if (c->provider_base_url[0]) setenv("FDX_BASE_URL", c->provider_base_url, 1);
+    if (c->dialect[0]) setenv("FDX_DIALECT", c->dialect, 1);
+    if (c->api_key_env[0]) setenv("FDX_API_KEY_ENV", c->api_key_env, 1);
+    int live = ap->cur ? tui_set_model(ap->cur, c) : -1;
+    sys_msg(ap, xstrdupf("Model set to %s/%s · %s", p, m,
+                         live == 0 ? "session updated"
+                                   : "applies to new sessions (session busy or detached)"));
+}
+
 void app_popup_accept(App *ap) {
     if (ap->popup.kind == POPUP_NONE || ap->popup.n == 0) return;
     if (ap->popup.kind == POPUP_MODEL) {
-        char spec[128];
+        char spec[FDX_PROVIDER_ID_MAX + 72];
         snprintf(spec, sizeof spec, "%s", ap->popup.items[ap->popup.sel]);
         char *mark = strstr(spec, " ✔");
         if (mark) *mark = 0;
@@ -454,42 +572,15 @@ void app_popup_accept(App *ap) {
          * their own default endpoint. */
         int is_live = !strncmp(ap->popup.descs[ap->popup.sel], "live", 4);
         const ProviderModel *pm = is_live ? NULL : provider_catalog_find(spec);
+        const char *slash = strchr(spec, '/');
         if (pm) {
-            snprintf(ap->cfg.provider, sizeof ap->cfg.provider, "%s", pm->provider);
-            snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%s", pm->model);
-            if (pm->base_url[0])
-                snprintf(ap->cfg.provider_base_url, sizeof ap->cfg.provider_base_url, "%s", pm->base_url);
-            setenv("FDX_PROVIDER", pm->provider, 1);
-            setenv("FDX_MODEL", pm->model, 1);
-            if (pm->base_url[0]) setenv("FDX_BASE_URL", pm->base_url, 1);
-            int live = ap->cur ? tui_set_model(ap->cur, pm->provider, pm->model,
-                                               ap->cfg.provider_base_url) : -1;
-            sys_msg(ap, xstrdupf("Model set to %s/%s · %s", pm->provider, pm->model,
-                                 live == 0 ? "session updated"
-                                           : "applies to new sessions (session busy or detached)"));
+            app_set_model(ap, pm->provider, pm->model);
+        } else if (slash) {
+            char prov[FDX_PROVIDER_ID_MAX];
+            snprintf(prov, sizeof prov, "%.*s", (int)(slash - spec), spec);
+            app_set_model(ap, prov, slash + 1);
         } else {
-            const char *slash = strchr(spec, '/');
-            char prov[24] = "", model[64] = "";
-            if (slash) {
-                size_t pl = (size_t)(slash - spec);
-                if (pl >= sizeof prov) pl = sizeof prov - 1;
-                memcpy(prov, spec, pl); prov[pl] = 0;
-                snprintf(model, sizeof model, "%.63s", slash + 1);
-            } else {
-                snprintf(prov, sizeof prov, "%s", ap->cfg.provider);
-                snprintf(model, sizeof model, "%.63s", spec);
-            }
-            if (prov[0] && model[0]) {
-                snprintf(ap->cfg.provider, sizeof ap->cfg.provider, "%s", prov);
-                snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%s", model);
-                setenv("FDX_PROVIDER", prov, 1);
-                setenv("FDX_MODEL", model, 1);
-                int live = ap->cur ? tui_set_model(ap->cur, prov, model,
-                                                   ap->cfg.provider_base_url) : -1;
-                sys_msg(ap, xstrdupf("Model set to %s/%s · %s", prov, model,
-                                     live == 0 ? "session updated"
-                                               : "applies to new sessions (session busy or detached)"));
-            }
+            app_set_model(ap, ap->cfg.provider, spec);
         }
         app_popup_close(ap);
         ap->dirty = 1;
@@ -1097,18 +1188,16 @@ void app_do_command(App *ap, const char *line) {
     else if (!strcmp(cmd, "/model")) {
         if (arg[0]) {
             const ProviderModel *pm = provider_catalog_find(arg);
-            if (pm) {
-                snprintf(ap->cfg.provider, sizeof ap->cfg.provider, "%s", pm->provider);
-                snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%s", pm->model);
-                if (pm->base_url[0])
-                    snprintf(ap->cfg.provider_base_url, sizeof ap->cfg.provider_base_url, "%s", pm->base_url);
-                setenv("FDX_PROVIDER", pm->provider, 1);
-                setenv("FDX_MODEL", pm->model, 1);
-            } else {
-                snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%.63s", arg);
-            }
-            sys_msg(ap, xstrdupf("Model set to %s/%s.",
-                                 ap->cfg.provider, ap->cfg.default_model));
+            char prov[FDX_PROVIDER_ID_MAX] = "";
+            const char *slash = strchr(arg, '/');
+            if (slash) snprintf(prov, sizeof prov, "%.*s", (int)(slash - arg), arg);
+            if (pm) app_set_model(ap, pm->provider, pm->model);
+            /* "vendor/model" is a model id unless the vendor is a provider */
+            else if (prov[0] && (!strcmp(prov, ap->cfg.provider) ||
+                                 auth_provider_valid(prov) ||
+                                 config_provider_find(&ap->cfg, prov)))
+                app_set_model(ap, prov, slash + 1);
+            else app_set_model(ap, ap->cfg.provider, arg);
         } else {
             app_build_model_popup(ap);
         }
@@ -1227,10 +1316,20 @@ void app_do_command(App *ap, const char *line) {
     else if (!strcmp(cmd, "/rename")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
         if (!arg[0]) { sys_msg_error(ap, "Usage: /rename <name>"); return; }
-        snprintf(ap->cur->task, sizeof ap->cur->task, "%.511s", arg);
-        sys_msg(ap, xstrdupf("Session renamed to: %.100s", arg));
+        char sock[700];
+        pthread_mutex_lock(&ap->smgr_mx);
+        session_socket_path(&ap->smgr.rt, ap->cur->id, sock, sizeof sock);
+        pthread_mutex_unlock(&ap->smgr_mx);
+        if (tui_rename(ap->cur, sock, arg) == 0) {
+            snprintf(ap->cur->task, sizeof ap->cur->task, "%.511s", arg);
+            sys_msg(ap, xstrdupf("Session renamed to: %.100s", arg));
+        } else {
+            sys_msg_error(ap, "Could not rename the session.");
+        }
     } else if (!strcmp(cmd, "/resume")) {
         app_open_resume_picker(ap);   /* Tab in the picker opens the live hub */
+    } else if (!strcmp(cmd, "/rewind")) {
+        app_open_rewind(ap);
     } else if (!strcmp(cmd, "/export")) cmd_export(ap, arg);
     else if (!strcmp(cmd, "/doctor")) cmd_doctor(ap);
     else if (!strcmp(cmd, "/heapdump")) {
@@ -1583,11 +1682,16 @@ static void dispatch_conversation(App *ap, Key *k) {
                 if (e->nh == e->hcap) { e->hcap = e->hcap ? e->hcap * 2 : 16; e->hist = xrealloc(e->hist, e->hcap * sizeof *e->hist); }
                 e->hist[e->nh++] = draft;
                 ap->esc_arm = 0;
+            } else if (!e->buf.len && ap->esc_arm && now_ms() - ap->esc_arm_ms < 800) {
+                /* fast double Esc on empty input opens Rewind (Claude Code) */
+                ap->esc_arm = 0;
+                app_open_rewind(ap);
             } else if (e->buf.len) {
                 ap->esc_arm = 1;
                 ap->esc_arm_ms = now_ms();
             } else {
-                ap->esc_arm = 0;
+                ap->esc_arm = 1;             /* second Esc opens Rewind */
+                ap->esc_arm_ms = now_ms();
             }
             return;
         case K_ENTER: if (ed_backslash_newline(e)) return; submit_input(ap); return;
@@ -1975,7 +2079,70 @@ static void dispatch(App *ap, Key *k) {
             }
             break;
         }
+        case ST_REWIND: {
+            switch (k->code) {
+                case K_UP:
+                    if (ap->rewind_sel > 0) ap->rewind_sel--;
+                    break;
+                case K_DOWN:
+                    if (ap->rewind_sel < (int)ap->rewind_n - 1) ap->rewind_sel++;
+                    break;
+                case K_PGUP:
+                    ap->rewind_sel -= 10;
+                    if (ap->rewind_sel < 0) ap->rewind_sel = 0;
+                    break;
+                case K_PGDN:
+                    ap->rewind_sel += 10;
+                    if (ap->rewind_sel >= (int)ap->rewind_n)
+                        ap->rewind_sel = ap->rewind_n ? (int)ap->rewind_n - 1 : 0;
+                    break;
+                case K_TAB:
+                    ap->rewind_code = !ap->rewind_code;
+                    break;
+                case K_ENTER:
+                    rewind_apply(ap);
+                    break;
+                case K_ESC: case CTRL_KEY('c'): case CTRL_KEY('g'):
+                    ap->state = ST_CONVERSATION;
+                    break;
+                default: break;
+            }
+            ap->dirty = 1;
+            break;
+        }
         case ST_RESUME: {
+            if (ap->resume_rename_active) {      /* Ctrl+R prompt owns the keys */
+                Editor *re = &ap->resume_rename_ed;
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(re, k->cp); break;
+                    case K_BSP: ed_backspace(re); break;
+                    case K_DEL: ed_delete(re); break;
+                    case K_LEFT: ed_left(re); break;
+                    case K_RIGHT: ed_right(re); break;
+                    case K_HOME: ed_home(re); break;
+                    case K_END: ed_end(re); break;
+                    case CTRL_KEY('a'): ed_home(re); break;
+                    case CTRL_KEY('e'): ed_end(re); break;
+                    case CTRL_KEY('u'): ed_kill_home(re); break;
+                    case CTRL_KEY('k'): ed_kill_end(re); break;
+                    case CTRL_KEY('w'): ed_kill_word(re); break;
+                    case CTRL_KEY('y'): ed_yank(re); break;
+                    case K_ENTER:
+                        if (ap->resume_m > 0 && re->buf.len) {
+                            StoredSession *s = &ap->resume_v[ap->resume_idx[ap->resume_sel]];
+                            smgr_rename_persisted(ap->root, s->id, re->buf.s);
+                        }
+                        ap->resume_rename_active = 0;
+                        resume_reload(ap);
+                        break;
+                    case K_ESC:
+                        ap->resume_rename_active = 0;
+                        break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
             Editor *e = &ap->resume_ed;
             switch (k->code) {
                 case K_CHAR: ed_insert_cp(e, k->cp); resume_filter(ap); break;
@@ -1985,12 +2152,29 @@ static void dispatch(App *ap, Key *k) {
                 case K_RIGHT: ed_right(e); break;
                 case K_HOME: ed_home(e); break;
                 case K_END: ed_end(e); break;
-                case CTRL_KEY('a'): ed_home(e); break;
+                case CTRL_KEY('a'):
+                    ap->resume_show_archived = !ap->resume_show_archived;
+                    resume_reload(ap);
+                    break;
                 case CTRL_KEY('e'): ed_end(e); break;
                 case CTRL_KEY('u'): ed_kill_home(e); resume_filter(ap); break;
                 case CTRL_KEY('k'): ed_kill_end(e); resume_filter(ap); break;
                 case CTRL_KEY('w'): ed_kill_word(e); resume_filter(ap); break;
                 case CTRL_KEY('y'): ed_yank(e); resume_filter(ap); break;
+                case CTRL_KEY('r'):
+                    if (ap->resume_m > 0) {
+                        StoredSession *s = &ap->resume_v[ap->resume_idx[ap->resume_sel]];
+                        ap->resume_rename_active = 1;
+                        ed_set_text(&ap->resume_rename_ed, s->title);
+                    }
+                    break;
+                case CTRL_KEY('d'):
+                    if (ap->resume_m > 0) {
+                        StoredSession *s = &ap->resume_v[ap->resume_idx[ap->resume_sel]];
+                        smgr_archive_persisted(ap->root, s->id, !s->archived);
+                        resume_reload(ap);
+                    }
+                    break;
                 case K_UP:
                     if (ap->resume_sel > 0) ap->resume_sel--;
                     break;
