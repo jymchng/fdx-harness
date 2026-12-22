@@ -454,7 +454,10 @@ int main(int argc, char **argv) {
     const char *base = getenv("TMPDIR");
     char made[200];
     snprintf(made, sizeof made, "%s/fdxloopXXXXXX", base && *base ? base : "/tmp");
-    if (!mkdtemp(made) || !realpath(made, tmp)) { perror("mkdtemp"); return 1; }
+    char *real = mkdtemp(made) ? realpath(made, NULL) : NULL;
+    if (!real) { perror("mkdtemp"); return 1; }
+    snprintf(tmp, sizeof tmp, "%s", real);
+    free(real);
     snprintf(proj, sizeof proj, "%s/proj", tmp);
     snprintf(reqlog, sizeof reqlog, "%s/requests.log", tmp);
     const char *slash = strrchr(argv[0], '/');
