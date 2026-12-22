@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Haiku 5.5 with high effort · API Usage Billing
+ ▝▝   ▝▝   /data/tmp/parity-errors-claude
+
+
+❯ /clear
+
+❯ MOCK_STEPS=[[["Bash",{"command":"touch denied-demo","description":"Create a marker"}]]]
+
+● Working on it.
+
+  Did not run 1 call
+  ⎿  $ touch denied-demo
+  ⎿  Interrupted · What should Claude do instead?
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts

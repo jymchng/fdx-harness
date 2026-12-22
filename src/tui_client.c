@@ -20,6 +20,7 @@ TuiSession *tui_new(const char *id, const char *project, const char *task, pid_t
     t->status = AG_IDLE;
     t->responds = 1;
     t->mirror_msg_id = -1;
+    respawn_init(&t->respawn, 0);
     conv_init(&t->conv);
     ed_init(&t->ed);
     snprintf(t->state, sizeof t->state, "READY");
@@ -37,6 +38,8 @@ void tui_free(TuiSession *t) {
     free(t->appr_reason);
     free(t->appr_preview);
     free(t->appr_plan);
+    free(t->appr_plan_diff);
+    ux_plan_history_free(&t->plan_hist);
     for (size_t i = 0; i < t->nch; i++) {
         free(t->changes[i].path);
         free(t->changes[i].before);
@@ -94,6 +97,7 @@ static int mirror_load_history(TuiSession *t) {
                          : !strcmp(st, "failed") ? ACT_FAIL : ACT_PENDING;
             Msg *am = conv_add_activity(&t->conv, sum, det, as);
             if (det && *det && !strcmp(dk, "diff")) conv_set_activity_kind(am, ACT_DETAIL_DIFF);
+            else if (det && *det && !strcmp(dk, "plan")) conv_set_activity_kind(am, ACT_DETAIL_PLAN);
             conv_set_activity_expanded(am, j_as_str(j_obj_get(m, "expanded"), ""));
         } else if (!strcmp(type, "error")) conv_add_error(&t->conv, text);
         else conv_add_system(&t->conv, text);
@@ -207,7 +211,8 @@ static void mirror_activity(TuiSession *t, const char *summary, const char *op,
         m = conv_add_activity(&t->conv, summary, shown, as);
     }
     if (m && detail && *detail)
-        conv_set_activity_kind(m, !strcmp(detailKind, "diff") ? ACT_DETAIL_DIFF : ACT_DETAIL_TEXT);
+        conv_set_activity_kind(m, !strcmp(detailKind, "diff") ? ACT_DETAIL_DIFF :
+                              !strcmp(detailKind, "plan") ? ACT_DETAIL_PLAN : ACT_DETAIL_TEXT);
     if (m && expanded && *expanded) conv_set_activity_expanded(m, expanded);
 }
 
@@ -309,7 +314,12 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             snprintf(t->appr_kind, sizeof t->appr_kind, "%s",
                      j_as_str(j_obj_get(pl, "kind"), "tool"));
             const char *plan = j_as_str(j_obj_get(pl, "plan"), NULL);
-            t->appr_plan = plan ? xstrdup(plan) : NULL;
+            if (plan) ux_plan_history_push(&t->plan_hist, plan);
+            const char *current = ux_plan_history_current(&t->plan_hist);
+            t->appr_plan = current ? xstrdup(current) : NULL;
+            free(t->appr_plan_diff);
+            t->appr_plan_diff = NULL;
+            t->plan_diff = 0;
             t->appr_destructive = j_as_bool(j_obj_get(pl, "destructive"), 0);
             t->appr_pending = 1;
             t->status = AG_WAITING;
@@ -323,6 +333,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             changed = 1;
         } else if (!strcmp(ev, "session.shutdown")) {
             t->responds = 0;
+            t->exited_cleanly = 1;
             changed = 1;
         }
         free(ev);
@@ -381,6 +392,9 @@ void tui_approve_ex(TuiSession *t, int always, const char *comment) {
     free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
     free(t->appr_preview);
     free(t->appr_plan);
+    free(t->appr_plan_diff);
+    t->appr_plan_diff = NULL;
+    t->plan_diff = 0;
     t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = t->appr_preview = t->appr_plan = NULL;
     t->appr_kind[0] = 0;
     t->appr_pending = 0;
@@ -400,6 +414,9 @@ void tui_reject_ex(TuiSession *t, const char *comment) {
     free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
     free(t->appr_preview);
     free(t->appr_plan);
+    free(t->appr_plan_diff);
+    t->appr_plan_diff = NULL;
+    t->plan_diff = 0;
     t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = t->appr_preview = t->appr_plan = NULL;
     t->appr_kind[0] = 0;
     t->appr_pending = 0;

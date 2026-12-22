@@ -58,6 +58,9 @@ typedef struct Config {
     char provider_base_url[256];
     char dialect[FDX_DIALECT_MAX];     /* explicit wire dialect, "" = auto */
     char api_key_env[FDX_KEY_ENV_MAX]; /* explicit API-key env var, "" = auto */
+    char web_search_url[512];          /* [web] search_url / FDX_WEB_SEARCH_URL */
+    char web_search_allow[512];        /* comma-separated domain allow list */
+    char web_search_deny[512];         /* comma-separated domain deny list */
     int  nproviders;                  /* custom "providers" definitions */
     CustomProvider providers[FDX_MAX_CUSTOM_PROVIDERS];
     int  discover_models;             /* GET <baseUrl>/models for the /model picker */
@@ -79,6 +82,7 @@ typedef struct Config {
     /* Phase 2: multi-session runtime limits (PRD section 17) */
     int  max_sessions;
     int  max_clients_per_session;
+    int  auto_respawn;                /* respawn a dead hub session (default on) */
     long max_message_size;
     long client_queue_limit;
     int  startup_timeout_seconds;

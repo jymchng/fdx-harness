@@ -15,12 +15,14 @@
 #include "agent/agent.h"
 #include "agent/provider.h"
 #include "session/manager.h"
+#include "session/actions.h"
 #include "tui_client.h"
 #include <pthread.h>
 
 typedef enum {
     ST_CONVERSATION,
     ST_TRUST,              /* workspace trust prompt (first run in a directory) */
+    ST_TRUST_MANAGER,      /* trusted directories: revoke/reset (settings view) */
     ST_AGENTS_HUB,
     ST_TEAM,               /* in-session agents panel (PRD 15.1) */
     ST_TASKS,              /* background terminal/shell manager */
@@ -94,6 +96,12 @@ typedef struct {
     int hub_sel;
     int trust_sel;                   /* workspace trust prompt: 0 = exit, 1 = trust */
     int trust_declined;              /* the user declined the trust prompt */
+    int trust_parent_found;          /* an ancestor is trusted (never inherited) */
+    char trust_parent[1024];         /* nearest trusted ancestor, for the explanation */
+    char **trust_v;                  /* trust manager: trusted directories (owned) */
+    size_t trust_n;
+    int trustm_sel;
+    int64_t trustm_reset_ms;         /* double-press reset-all confirmation */
     int hub_compact;                 /* Ctrl+S: flat status rows instead of sections */
     HubRow *hub_rows;                /* sorted, filtered hub rows (headers + sessions) */
     size_t hub_rows_n;
@@ -127,6 +135,7 @@ typedef struct {
     char hub_reply_id[16];           /* session the composer was opened on */
     int appr_sel;
     int appr_plan_off;         /* plan dialog scroll offset (lines) */
+    int appr_plan_edited;      /* the user edited the plan before deciding */
     int diff_sel, diff_open, diff_off;
     /* in-session agents panel (PRD 15.1) */
     int team_sel;
@@ -188,6 +197,21 @@ typedef struct {
     volatile int create_done;
     char create_id[9];
     char create_err[256];
+
+    /* bounded automatic respawn of a dead hub session */
+    volatile int pending_respawn;
+    pthread_t respawn_thread;
+    volatile int respawn_done;
+    int respawn_rc;
+    char respawn_id[9];
+
+    /* two-step stop of a hub session, run off the UI thread */
+    StopConfirm hub_stop;
+    pthread_t hub_stop_thread;
+    volatile int hub_stop_pending;
+    volatile int hub_stop_done;
+    int hub_stop_rc;
+    char hub_stop_id[9];
 
     /* persisted-conversation picker (--resume, /resume) */
     Editor resume_ed;               /* filter query */

@@ -111,6 +111,47 @@ static void test_permissions_and_modes(void) {
     CHECK(strstr(ux_mode_pill(UX_MODE_PLAN), "plan") != NULL);
     CHECK(strstr(ux_mode_pill(UX_MODE_AUTO), "auto") != NULL);
     CHECK(strstr(ux_mode_pill(UX_MODE_DONT_ASK), "don't ask") != NULL);
+    /* plan approval transitions land in the same mode the engine applies */
+    CHECK(ux_plan_approval_mode(1) == UX_MODE_ACCEPT_EDITS);
+    CHECK(ux_plan_approval_mode(0) == UX_MODE_MANUAL);
+
+    /* the note sent to the model carries edits and/or the user's comment */
+    char *note = ux_plan_note("tighten the scope", "1. Parse\n2. Test\n", 1);
+    CHECK(note && strstr(note, "tighten the scope") && strstr(note, "Edited plan:") &&
+          strstr(note, "1. Parse"));
+    free(note);
+    note = ux_plan_note("", "1. Parse\n", 1);
+    CHECK(note && strstr(note, "Edited plan:") && strncmp(note, "\n\n", 2) != 0);
+    free(note);
+    note = ux_plan_note("just a comment", NULL, 0);
+    CHECK(note && !strcmp(note, "just a comment"));
+    free(note);
+    CHECK(ux_plan_note("", NULL, 0) == NULL);
+
+    /* plan revisions: kept, deduped, selectable and bounded */
+    UxPlanHistory hist;
+    memset(&hist, 0, sizeof hist);
+    CHECK(ux_plan_history_current(&hist) == NULL);
+    CHECK(ux_plan_history_step(&hist, 1) == 0);
+    CHECK(ux_plan_history_push(&hist, "rev one") == 0);
+    CHECK(ux_plan_history_push(&hist, "rev two") == 1);
+    CHECK(ux_plan_history_push(&hist, "rev two") == 1);   /* consecutive duplicate */
+    CHECK(hist.n == 2);
+    CHECK(strcmp(ux_plan_history_current(&hist), "rev two") == 0);
+    CHECK(ux_plan_history_step(&hist, -1) == 1);
+    CHECK(strcmp(ux_plan_history_current(&hist), "rev one") == 0);
+    CHECK(ux_plan_history_step(&hist, -1) == 0);          /* clamped */
+    CHECK(ux_plan_history_step(&hist, 9) == 1);
+    CHECK(strcmp(ux_plan_history_current(&hist), "rev two") == 0);
+    for (int i = 3; i < 30; i++) {
+        char rev[16]; snprintf(rev, sizeof rev, "rev %d", i);
+        ux_plan_history_push(&hist, rev);
+    }
+    CHECK(hist.n == UX_PLAN_HISTORY_MAX);
+    CHECK(strcmp(hist.v[0], "rev 14") == 0);               /* oldest dropped */
+    CHECK(strcmp(ux_plan_history_current(&hist), "rev 29") == 0);
+    ux_plan_history_free(&hist);
+    CHECK(hist.n == 0 && hist.v == NULL);
 
     /* Claude Code mode names parse (and unknown names are rejected) */
     CHECK(ux_mode_from_name("default") == UX_MODE_MANUAL);
@@ -120,6 +161,10 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_mode_from_name("dontAsk") == UX_MODE_DONT_ASK);
     CHECK(ux_mode_from_name("bypassPermissions") == UX_MODE_BYPASS);
     CHECK(ux_mode_from_name("nonsense") == -1);
+    /* every mode round-trips through the wire name the TUI sends to the
+     * session, so /permissions and Shift+Tab cannot drift apart */
+    for (int i = 0; i < UX_MODE_COUNT; i++)
+        CHECK(ux_mode_from_name(ux_mode_ipc_name((UxMode)i)) == i);
 
     /* mode auto-responses: destructive requests are never auto-approved */
     CHECK(ux_mode_decide(UX_MODE_MANUAL, 1, 0) == UX_DECIDE_ASK);
@@ -219,6 +264,81 @@ static void test_history_scope(void) {
         CHECK(strcmp(v[0], "first entry") == 0);
         CHECK(strcmp(v[1], "second\nentry") == 0);   /* escaped newline decoded */
     }
+    for (size_t i = 0; i < n; i++) free(v[i]);
+    free(v);
+    unlink(path);
+}
+
+/* corrupted, truncated, duplicated and very long history entries */
+static void test_history_edges(void) {
+    char path[] = "/tmp/fdx_hist_edge_XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    if (fd >= 0) close(fd);
+
+    /* special characters round-trip through the escaped line format */
+    const char *special = "quote \"q\" back\\slash\nnew line\rreturn\ttab café";
+    CHECK(ed_history_append(path, special) == 0);
+    size_t n = 0;
+    char **v = ed_history_read(path, &n);
+    CHECK(n == 1);
+    if (n == 1) CHECK(strcmp(v[0], special) == 0);
+    for (size_t i = 0; i < n; i++) free(v[i]);
+    free(v);
+
+    /* a very long entry is kept whole */
+    unlink(path);
+    char *big = xmalloc(200001);
+    memset(big, 'x', 200000);
+    big[200000] = 0;
+    CHECK(ed_history_append(path, big) == 0);
+    v = ed_history_read(path, &n);
+    CHECK(n == 1 && v && strlen(v[0]) == 200000);
+    for (size_t i = 0; i < n; i++) free(v[i]);
+    free(v);
+    free(big);
+
+    /* duplicates stay in the file; loading into the editor dedupes only
+     * consecutive identical entries (the reference keeps separate rows) */
+    unlink(path);
+    CHECK(ed_history_append(path, "dup") == 0);
+    CHECK(ed_history_append(path, "dup") == 0);
+    CHECK(ed_history_append(path, "other") == 0);
+    CHECK(ed_history_append(path, "dup") == 0);
+    v = ed_history_read(path, &n);
+    CHECK(n == 4);
+    for (size_t i = 0; i < n; i++) free(v[i]);
+    free(v);
+    Editor e; ed_init(&e);
+    CHECK(ed_history_load(&e, path) == 3);
+    CHECK(e.nh == 3);
+    if (e.nh == 3) {
+        CHECK(strcmp(e.hist[0], "dup") == 0);
+        CHECK(strcmp(e.hist[1], "other") == 0);
+        CHECK(strcmp(e.hist[2], "dup") == 0);
+    }
+    ed_free(&e);
+
+    /* damaged files: CRLF line endings, a truncated final write and an
+     * embedded NUL are handled without injecting garbage entries */
+    unlink(path);
+    const char raw[] = "win\r\nsecond\\nentry\r\ntruncated-tail";
+    CHECK(fs_write_file(path, raw, strlen(raw)) == 0);
+    v = ed_history_read(path, &n);
+    CHECK(n == 2);
+    if (n == 2) {
+        CHECK(strcmp(v[0], "win") == 0);
+        CHECK(strcmp(v[1], "second\nentry") == 0);
+    }
+    for (size_t i = 0; i < n; i++) free(v[i]);
+    free(v);
+
+    unlink(path);
+    const char nuldata[] = "bad\0line\ngood\n";
+    CHECK(fs_write_file(path, nuldata, sizeof nuldata - 1) == 0);
+    v = ed_history_read(path, &n);
+    CHECK(n == 1);
+    if (n == 1) CHECK(strcmp(v[0], "good") == 0);
     for (size_t i = 0; i < n; i++) free(v[i]);
     free(v);
     unlink(path);
@@ -622,6 +742,7 @@ int main(void) {
     test_paste_and_history();
     test_history_browse();
     test_history_scope();
+    test_history_edges();
     test_editor_readline();
     test_editor_external_handoff();
     test_kill_ring();

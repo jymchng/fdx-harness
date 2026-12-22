@@ -205,6 +205,51 @@ static void push_line(SegLines *sl, SegLine l) {
     sl->lines[sl->n++] = l;
 }
 
+/* A plan shown as a bordered block, like the reference's rejected-plan box.
+ * Long lines are clipped to the pane; the box hugs the widest shown line. */
+static void push_plan_box(SegLines *sl, const char *text, int width, int fg, int attr) {
+    const char *lines[32];
+    size_t lens[32];
+    int n = 0;
+    const char *p = text;
+    while (*p && n < 32) {
+        const char *nl = strchr(p, '\n');
+        lines[n] = p;
+        lens[n] = nl ? (size_t)(nl - p) : strlen(p);
+        n++;
+        if (!nl) break;
+        p = nl + 1;
+    }
+    int inner = 0;
+    for (int i = 0; i < n; i++)
+        if ((int)lens[i] > inner) inner = (int)lens[i];
+    int maxinner = width - 6;
+    if (maxinner < 8) maxinner = 8;
+    if (inner > maxinner) inner = maxinner;
+    SegLine top; memset(&top, 0, sizeof top);
+    seg_add(&top, "  ╭", FG_GRAY, AT_DIM);
+    for (int i = 0; i < inner + 2; i++) seg_add(&top, "─", FG_GRAY, AT_DIM);
+    seg_add(&top, "╮", FG_GRAY, AT_DIM);
+    push_line(sl, top);
+    for (int i = 0; i < n; i++) {
+        SegLine d; memset(&d, 0, sizeof d);
+        seg_add(&d, "  │ ", fg, attr);
+        char *line = xstrndup(lines[i], lens[i]);
+        char *cut = ellipsize(line, inner);
+        seg_add(&d, cut, fg, attr);
+        int pad = inner - (int)str_disp_width(cut);
+        for (int j = 0; j < pad; j++) seg_add(&d, " ", fg, attr);
+        seg_add(&d, " │", fg, attr);
+        push_line(sl, d);
+        free(cut); free(line);
+    }
+    SegLine bot; memset(&bot, 0, sizeof bot);
+    seg_add(&bot, "  ╰", FG_GRAY, AT_DIM);
+    for (int i = 0; i < inner + 2; i++) seg_add(&bot, "─", FG_GRAY, AT_DIM);
+    seg_add(&bot, "╯", FG_GRAY, AT_DIM);
+    push_line(sl, bot);
+}
+
 static void build_attachment_box(SegLines *sl, int width, Attachment *a) {
     if (a->image) {
         SegLine l; memset(&l, 0, sizeof l);
@@ -1041,6 +1086,10 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
             if (m->act.detail && *m->act.detail) {
                 int fg = m->act.status == ACT_FAIL ? ux_color(UXC_ERROR) : FG_GRAY;
                 int attr = m->act.status == ACT_FAIL ? 0 : AT_DIM;
+                if (m->act.detail_kind == ACT_DETAIL_PLAN) {
+                    push_plan_box(&m->cache, m->act.detail, width, FG_DEFAULT, 0);
+                    goto detail_done;
+                }
                 /* split detail lines; collapse long output like Claude Code */
                 size_t dlen = strlen(m->act.detail);
                 size_t total = count_lines(m->act.detail);
@@ -1080,6 +1129,7 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
                     seg_add(&d, note, FG_GRAY, AT_DIM);
                     push_line(&m->cache, d);
                 }
+            detail_done: ;
             }
             /* The detailed transcript additionally carries the full tool
              * arguments and result; the normal view never renders it. */

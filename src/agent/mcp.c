@@ -21,6 +21,8 @@
 #include <pthread.h>
 #include <signal.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -136,6 +138,39 @@ static void config_load_file(McpSet *m, const char *path, const char *scope) {
     j_free(root);
 }
 
+static int name_in_list(JVal *arr, const char *name) {
+    if (!arr || arr->t != J_ARR || !name) return 0;
+    for (size_t i = 0; i < arr->n; i++) {
+        JVal *v = j_arr_get(arr, i);
+        if (v && v->t == J_STR && !strcmp(v->str, name)) return 1;
+    }
+    return 0;
+}
+
+/* Apply disabledMcpServers / enabledMcpServers from one settings file to the
+ * already-loaded server entries. Silent: the first pass already warned about
+ * invalid JSON. A later scope (local, then $FDX_SETTINGS) wins. */
+static void apply_server_lists(McpSet *m, const char *path) {
+    if (!m || !path || !*path) return;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    Sb b; sb_init(&b);
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) sb_addn(&b, buf, n);
+    fclose(f);
+    JVal *root = b.len ? j_parse(b.s, b.len) : NULL;
+    sb_free(&b);
+    if (!root) return;
+    JVal *dis = j_obj_get(root, "disabledMcpServers");
+    JVal *ena = j_obj_get(root, "enabledMcpServers");
+    for (int i = 0; i < m->n; i++) {
+        if (name_in_list(dis, m->srv[i].cfg.name)) m->srv[i].cfg.disabled = 1;
+        if (name_in_list(ena, m->srv[i].cfg.name)) m->srv[i].cfg.disabled = 0;
+    }
+    j_free(root);
+}
+
 int mcp_config_load(McpSet *m, const char *project_root) {
     if (!m) return 0;
     char user[1024] = "", proj[1024] = "", local[1024] = "";
@@ -151,6 +186,12 @@ int mcp_config_load(McpSet *m, const char *project_root) {
     config_load_file(m, proj, "project");
     config_load_file(m, local, "local");
     config_load_file(m, explicit, "local");
+    /* Enable/disable lists come after every mcpServers entry is known, in the
+     * same file order so a later scope overrides an earlier one. */
+    apply_server_lists(m, user);
+    apply_server_lists(m, proj);
+    apply_server_lists(m, local);
+    apply_server_lists(m, explicit);
     return m->n;
 }
 
@@ -540,6 +581,198 @@ static int mcp_fetch_resources(McpSet *m, McpServer *s, int timeout_ms) {
     return added;
 }
 
+/* drop one server's discovered tools/resources (the owning arrays stay) */
+static void mcp_server_clear_catalog(McpServer *s) {
+    for (int k = 0; k < s->ntools; k++) {
+        free(s->tools[k].description);
+        free(s->tools[k].schema_json);
+    }
+    s->ntools = 0;
+    for (int k = 0; k < s->nresources; k++) {
+        free(s->resources[k].name);
+        free(s->resources[k].description);
+        free(s->resources[k].mime);
+    }
+    s->nresources = 0;
+}
+
+static void mcp_recount(McpSet *m) {
+    m->ntool = m->nresource = 0;
+    for (int i = 0; i < m->n; i++) {
+        m->ntool += m->srv[i].ntools;
+        m->nresource += m->srv[i].nresources;
+    }
+}
+
+static McpServer *mcp_server_find(McpSet *m, const char *name) {
+    if (!m || !name || !*name) return NULL;
+    for (int i = 0; i < m->n; i++) {
+        if (!strcmp(m->srv[i].cfg.name, name)) return &m->srv[i];
+        char sn[64];
+        mcp_sanitize_name(m->srv[i].cfg.name, sn, sizeof sn);
+        if (!strcmp(sn, name)) return &m->srv[i];
+    }
+    return NULL;
+}
+
+/* start + handshake + catalog for one server; 0 on success */
+static int mcp_server_connect(McpSet *m, McpServer *s, int timeout_ms) {
+    if (s->alive) return 0;
+    if (mcp_server_start(s) != 0) return -1;
+    if (mcp_initialize(s, timeout_ms) != 0) {
+        mcp_server_stop(s);
+        return -1;
+    }
+    mcp_fetch_tools(m, s, timeout_ms);
+    mcp_fetch_resources(m, s, timeout_ms);
+    return 0;
+}
+
+int mcp_reconnect(McpSet *m, const char *server, int timeout_ms,
+                  char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    McpServer *s = mcp_server_find(m, server);
+    if (!s) { if (err && errn) snprintf(err, errn, "unknown MCP server '%s'", server ? server : ""); return -1; }
+    if (s->cfg.disabled) { if (err && errn) snprintf(err, errn, "server '%s' is disabled", s->cfg.name); return -1; }
+    if (timeout_ms <= 0) timeout_ms = FDX_MCP_DEFAULT_TIMEOUT_MS;
+    mcp_server_stop(s);
+    mcp_server_clear_catalog(s);
+    mcp_recount(m);
+    if (mcp_server_connect(m, s, timeout_ms) != 0) {
+        if (err && errn) snprintf(err, errn, "could not reconnect '%s'", s->cfg.name);
+        return -1;
+    }
+    return 0;
+}
+
+int mcp_set_disabled(McpSet *m, const char *server, int disabled, int timeout_ms,
+                     char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    McpServer *s = mcp_server_find(m, server);
+    if (!s) { if (err && errn) snprintf(err, errn, "unknown MCP server '%s'", server ? server : ""); return -1; }
+    if (timeout_ms <= 0) timeout_ms = FDX_MCP_DEFAULT_TIMEOUT_MS;
+    if (disabled) {
+        mcp_server_stop(s);
+        mcp_server_clear_catalog(s);
+        s->cfg.disabled = 1;
+        mcp_recount(m);
+        return 0;
+    }
+    s->cfg.disabled = 0;
+    if (mcp_server_connect(m, s, timeout_ms) != 0) {
+        s->cfg.disabled = 1;
+        if (err && errn) snprintf(err, errn, "could not start '%s'", s->cfg.name);
+        return -1;
+    }
+    return 0;
+}
+
+int mcp_persist_disabled(const char *project_root, const char *server, int disabled,
+                         char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    if (!project_root || !*project_root || !server || !*server) {
+        if (err && errn) snprintf(err, errn, "no project or server");
+        return -1;
+    }
+    const char *opt = getenv("FDX_MCP_PERSIST");
+    if (opt && *opt && (!strcasecmp(opt, "0") || !strcasecmp(opt, "false") ||
+                       !strcasecmp(opt, "no") || !strcasecmp(opt, "off")))
+        return 1;                            /* explicit opt-out */
+
+    char path[1200];
+    snprintf(path, sizeof path, "%s/.fdx/settings.local.json", project_root);
+    JVal *root = NULL;
+    FILE *f = fopen(path, "r");
+    if (f) {
+        Sb b; sb_init(&b);
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) sb_addn(&b, buf, n);
+        fclose(f);
+        if (b.len) root = j_parse(b.s, b.len);
+        sb_free(&b);
+        if (!root) {
+            if (err && errn)
+                snprintf(err, errn, "%s is not valid JSON; not rewritten", path);
+            return -1;
+        }
+    }
+    if (!root) root = j_obj();
+    if (root->t != J_OBJ) {
+        if (err && errn) snprintf(err, errn, "%s does not hold an object", path);
+        j_free(root);
+        return -1;
+    }
+    JVal *list = j_obj_get(root, "disabledMcpServers");
+    if (list && list->t != J_ARR) {
+        if (err && errn)
+            snprintf(err, errn, "disabledMcpServers is not an array; not rewritten");
+        j_free(root);
+        return -1;
+    }
+    int found = 0;
+    if (list)
+        for (size_t i = 0; i < list->n; i++)
+            if (!strcmp(j_as_str(j_arr_get(list, i), ""), server)) found = 1;
+    int changed = 0;
+    if (disabled && !found) {
+        if (!list) j_obj_set(root, "disabledMcpServers", j_arr());
+        j_arr_add(j_obj_get(root, "disabledMcpServers"), j_str(server));
+        changed = 1;
+    } else if (!disabled && found) {
+        JVal *next = j_arr();
+        for (size_t i = 0; i < list->n; i++) {
+            const char *name = j_as_str(j_arr_get(list, i), "");
+            if (strcmp(name, server) != 0) j_arr_add(next, j_str(name));
+        }
+        j_obj_set(root, "disabledMcpServers", next);
+        changed = 1;
+    }
+    if (!changed) { j_free(root); return 0; }
+
+    char *json = j_dump(root);
+    j_free(root);
+    char *data = xstrdupf("%s\n", json);
+    free(json);
+
+    /* atomic replace: temp file in the same directory, fsync, rename */
+    char dir[1200];
+    snprintf(dir, sizeof dir, "%s", path);
+    char *slash = strrchr(dir, '/');
+    if (slash) *slash = 0; else snprintf(dir, sizeof dir, ".");
+    if (fs_mkdir_p(dir) != 0) {
+        free(data);
+        if (err && errn) snprintf(err, errn, "could not create %s", dir);
+        return -1;
+    }
+    char tmp[1300];
+    snprintf(tmp, sizeof tmp, "%s.tmp.XXXXXX", path);
+    int fd = mkstemp(tmp);
+    if (fd < 0) {
+        free(data);
+        if (err && errn) snprintf(err, errn, "could not create a temporary settings file");
+        return -1;
+    }
+    size_t len = strlen(data), off = 0;
+    int ok = fchmod(fd, 0600) == 0;
+    while (ok && off < len) {
+        ssize_t w = write(fd, data + off, len - off);
+        if (w <= 0) ok = 0;
+        else off += (size_t)w;
+    }
+    if (ok) ok = fsync(fd) == 0;
+    if (close(fd) != 0) ok = 0;
+    free(data);
+    if (!ok || rename(tmp, path) != 0) {
+        unlink(tmp);
+        if (err && errn) snprintf(err, errn, "could not write %s", path);
+        return -1;
+    }
+    int dfd = open(dir, O_RDONLY | O_DIRECTORY);
+    if (dfd >= 0) { fsync(dfd); close(dfd); }
+    return 0;
+}
+
 int mcp_discover(McpSet *m, int timeout_ms) {
     if (!m) return 0;
     if (timeout_ms <= 0) {
@@ -620,6 +853,32 @@ JVal *mcp_resources_json(const McpSet *m) {
             j_obj_set(o, "mime", j_str(r->mime ? r->mime : ""));
             j_arr_add(arr, o);
         }
+    }
+    return arr;
+}
+
+JVal *mcp_status_json(const McpSet *m) {
+    JVal *arr = j_arr();
+    if (!m) return arr;
+    for (int i = 0; i < m->n; i++) {
+        const McpServer *s = &m->srv[i];
+        JVal *o = j_obj();
+        char sname[64];
+        mcp_sanitize_name(s->cfg.name, sname, sizeof sname);
+        j_obj_set(o, "name", j_str(sname));
+        j_obj_set(o, "scope", j_str(s->cfg.scope));
+        Sb cmd; sb_init(&cmd);
+        sb_add(&cmd, s->cfg.command);
+        for (int a = 0; a < s->cfg.nargs; a++)
+            sb_addf(&cmd, " %s", s->cfg.args[a] ? s->cfg.args[a] : "");
+        j_obj_set(o, "command", j_str(cmd.s ? cmd.s : ""));
+        sb_free(&cmd);
+        j_obj_set(o, "disabled", j_bool(s->cfg.disabled));
+        j_obj_set(o, "alive", j_bool(s->alive));
+        j_obj_set(o, "initialized", j_bool(s->initialized));
+        j_obj_set(o, "tools", j_num((double)s->ntools));
+        j_obj_set(o, "resources", j_num((double)s->nresources));
+        j_arr_add(arr, o);
     }
     return arr;
 }

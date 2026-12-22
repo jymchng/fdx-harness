@@ -632,7 +632,8 @@ static int tool_requires(const char *tool, unsigned *cap, PermClass *cls) {
         !strcmp(tool, "git.status") || !strcmp(tool, "git.diff") || !strcmp(tool, "git.log") ||
         !strcmp(tool, "git.branch") || !strcmp(tool, "test.discover") ||
         !strcmp(tool, "spawn_agent") || !strcmp(tool, "wait_agent") ||
-        !strcmp(tool, "stop_agent")) {
+        !strcmp(tool, "stop_agent") || !strcmp(tool, "web.fetch") ||
+        !strcmp(tool, "web.search")) {
         *cap = CAP_READ; *cls = PC_READ; return 0;
     }
     if (!strcmp(tool, "fs.write") || !strcmp(tool, "fs.create") || !strcmp(tool, "fs.edit") ||
@@ -749,6 +750,8 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
     else if (!strcmp(tool, "ci.definition")) tr = ci_definition(root, p);
     else if (!strcmp(tool, "ci.references")) tr = ci_references(root, p);
     else if (!strcmp(tool, "git")) tr = tool_git(root, p ? p : "status");
+    else if (!strcmp(tool, "web.fetch")) tr = tool_web_fetch(p);
+    else if (!strcmp(tool, "web.search")) tr = tool_web_search(e->cfg->web_search_url, p, e->cfg->web_search_allow, e->cfg->web_search_deny);
     else if (!strncmp(tool, "git.", 4)) tr = tool_git_ext(root, tool + 4, p);
     else if (!strcmp(tool, "spawn_agent")) {
         char nm[32] = "";

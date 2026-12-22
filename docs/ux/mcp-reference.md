@@ -1,6 +1,8 @@
 # MCP in Claude Code: reference and fdx replication design
 
-Status: research note for fdx. No source code was changed.
+Status: research note for fdx. Discovery, resources and the read-only
+`/mcp` status view are implemented in `src/agent/mcp.c`; tool execution,
+auth and management actions are still design.
 Evidence tags: **OBSERVED** (seen on this machine), **DOCS** (official
 documentation), **INFERRED** (reasoned from evidence, not directly stated),
 **UNKNOWN** (not established).
@@ -232,8 +234,17 @@ This confirms the stdio framing is **one JSON object per line**, not
 
 ### 4.1 Current fdx world [OBSERVED]
 
-- No MCP support anywhere in `src/`: `grep -rn mcp src` only matches
-  `memcpy`. There is no client, config key, or tool source.
+- stdio MCP client in `src/agent/mcp.c`: `mcpServers` from the settings
+  chain, spawn/handshake, paginated `tools/list` and `resources/list`.
+  Session IPC exposes `tool.list` (with `mcp_tools`), `mcp.resources` and
+  `mcp.status`; resources appear as `@` topics and `/mcp` reports
+  server/tool/resource state. `/mcp reconnect|disable|enable <server>` acts on
+  the running session (`mcp.reconnect`/`mcp.disable`/`mcp.enable` controller
+  methods). Disable/enable persist to `<project>/.fdx/settings.local.json`
+  (`disabledMcpServers`) through an atomic merge that keeps every other key;
+  `FDX_MCP_PERSIST=0` keeps it session-only. `disabledMcpServers` /
+  `enabledMcpServers` are also honoured when loading settings. MCP tools are
+  **not executable** yet.
 - `src/session/session_ipc.c:701-715` returns `tool.list` from a hard-coded
   string array (`fs.*`, `git.*`, `terminal.*`, `ci.*`, `test.*`...).
 - `tool.execute` (`session_ipc.c:722-738`) takes `tool`, `agent` and three

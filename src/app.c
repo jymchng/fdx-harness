@@ -22,11 +22,14 @@
 #include "events.h"
 #include "util.h"
 #include "conversation.h"
+#include "diffutil.h"
 #include "agent/provider_registry.h"
 #include "auth.h"
+#include "trust.h"
 #include "agent/model_discovery.h"
 #include "agent/sysprompt.h"
 
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -77,6 +80,7 @@ void app_sync_sessions(App *ap) {
         if (!r->responds) continue;
         if (app_session_by_id(ap, r->id)) continue;
         TuiSession *t = tui_new(r->id, r->project, r->task, r->pid);
+        respawn_init(&t->respawn, ap->cfg.auto_respawn);
         if (ap->hist_path) ed_history_load(&t->ed, ap->hist_path);
         t->ed.hist_base = t->ed.nh;   /* entries after this are session prompts */
         snprintf(t->state, sizeof t->state, "%.23s", r->state);
@@ -262,6 +266,78 @@ static void app_end_current_session(App *ap) {
     if (smgr_stop(&ap->smgr, id, 5000) != 0) smgr_kill(&ap->smgr, id);
     pthread_mutex_unlock(&ap->smgr_mx);
     ap->state = ST_EXIT;
+}
+
+/* ---- trusted-directory settings view ---- */
+
+static void trust_manager_reload(App *ap) {
+    for (size_t i = 0; i < ap->trust_n; i++) free(ap->trust_v[i]);
+    free(ap->trust_v);
+    ap->trust_v = NULL;
+    ap->trust_n = 0;
+    int n = trust_list(&ap->trust_v, &ap->trust_n);
+    if (n < 0) {
+        ap->trust_v = NULL;
+        ap->trust_n = 0;
+    }
+    if (ap->trustm_sel >= (int)ap->trust_n)
+        ap->trustm_sel = ap->trust_n ? (int)ap->trust_n - 1 : 0;
+    ap->dirty = 1;
+}
+
+static void trust_manager_open(App *ap) {
+    ap->trustm_sel = 0;
+    ap->trustm_reset_ms = 0;
+    ap->state = ST_TRUST_MANAGER;
+    trust_manager_reload(ap);
+}
+
+static void dispatch_trust_manager(App *ap, Key *k) {
+    int n = (int)ap->trust_n;
+    switch (k->code) {
+        case K_UP: case K_DOWN:
+            if (n > 0) ap->trustm_sel = (ap->trustm_sel + (k->code == K_DOWN ? 1 : -1) + n) % n;
+            ap->trustm_reset_ms = 0;
+            ap->dirty = 1;
+            break;
+        case K_HOME: ap->trustm_sel = 0; ap->dirty = 1; break;
+        case K_END: ap->trustm_sel = n ? n - 1 : 0; ap->dirty = 1; break;
+        case K_DEL:
+            if (n > 0) {
+                trust_set(ap->trust_v[ap->trustm_sel], 0);
+                trust_manager_reload(ap);
+            }
+            break;
+        case K_CHAR:
+            if (k->cp == 'r' || k->cp == 'R') {
+                if (k->cp == 'R') {          /* reset all: double press */
+                    if (ap->trustm_reset_ms && now_ms() - ap->trustm_reset_ms < 2000) {
+                        trust_clear();
+                        ap->trustm_reset_ms = 0;
+                        trust_manager_reload(ap);
+                    } else {
+                        ap->trustm_reset_ms = now_ms();
+                        ap->dirty = 1;
+                    }
+                } else if (n > 0) {
+                    trust_set(ap->trust_v[ap->trustm_sel], 0);
+                    trust_manager_reload(ap);
+                }
+            } else if (k->cp == 'g' || k->cp == 'G') {
+                trust_set(ap->root, 1);
+                trust_manager_reload(ap);
+            } else if (k->cp == 'q' || k->cp == 'Q') {
+                ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
+                ap->dirty = 1;
+            }
+            break;
+        case K_ESC:
+            ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
+            ap->dirty = 1;
+            break;
+        default:
+            break;
+    }
 }
 
 /* x in the details pane: stop the selected agent, then refresh the mirror. */
@@ -1207,6 +1283,53 @@ static void open_external_editor(App *ap, Editor *e) {
     else sys_msg(ap, "Draft updated in the editor (Ctrl+_ undoes).");
 }
 
+/* Open an arbitrary text block in the editor (plan editing). Returns 1 when
+ * it was replaced, 0 when unchanged, empty or failed. */
+static int edit_text_in_editor(App *ap, char **text) {
+    if (!text || !*text) return 0;
+    const char *ed = getenv("VISUAL");
+    if (!ed || !*ed) ed = getenv("EDITOR");
+    if (!ed || !*ed) ed = "vi";
+    char tmpl[1024];
+    pthread_mutex_lock(&ap->smgr_mx);
+    const char *base = ap->smgr.rt.base;
+    snprintf(tmpl, sizeof tmpl, "%s/fdx-edit-XXXXXX", base[0] ? base : "/tmp");
+    pthread_mutex_unlock(&ap->smgr_mx);
+    int fd = mkstemp(tmpl);
+    if (fd < 0) { sys_msg_error(ap, "Editor: could not create a temp file."); return 0; }
+    (void)fchmod(fd, 0600);
+    const char *src = *text;
+    size_t len = strlen(src), off = 0;
+    int failed = 0;
+    while (off < len) {
+        ssize_t n = write(fd, src + off, len - off);
+        if (n < 0) { if (errno == EINTR) continue; failed = 1; break; }
+        if (n == 0) { failed = 1; break; }
+        off += (size_t)n;
+    }
+    close(fd);
+    if (failed) { unlink(tmpl); sys_msg_error(ap, "Editor: could not write the plan."); return 0; }
+    char qpath[1200];
+    sh_quote(qpath, sizeof qpath, tmpl);
+    char cmd[1600];
+    snprintf(cmd, sizeof cmd, "%s %s", ed, qpath);
+    term_suspend();
+    int rc = system(cmd);
+    term_resume();
+    ap->dirty = 1;
+    char *data = NULL;
+    size_t dlen = 0;
+    int read_ok = rc == 0 && fs_read_file(tmpl, &data, &dlen) == 0;
+    unlink(tmpl);
+    if (!read_ok) { free(data); sys_msg_error(ap, "Editor exited with an error; plan kept."); return 0; }
+    while (dlen > 0 && (data[dlen - 1] == '\n' || data[dlen - 1] == '\r')) data[--dlen] = 0;
+    if (dlen == 0) { free(data); sys_msg(ap, "Editor returned an empty plan; plan kept."); return 0; }
+    free(*text);
+    *text = data;
+    sys_msg(ap, "Plan updated in the editor.");
+    return 1;
+}
+
 /* ---- help overlay ---- */
 void app_show_help(App *ap) {
     if (ap->state != ST_HELP) ap->help_return = ap->state;
@@ -1347,6 +1470,100 @@ static void cmd_context(App *ap) {
     sb_free(&b);
 }
 
+static void cmd_mcp(App *ap, const char *arg) {
+    TuiSession *t = ap->cur;
+    if (!t || !t->cl) { sys_msg(ap, "No session attached."); return; }
+    if (arg && *arg) {
+        char action[16] = "", server[64] = "";
+        const char *sp = strchr(arg, ' ');
+        if (sp) {
+            snprintf(action, sizeof action, "%.*s", (int)(sp - arg), arg);
+            snprintf(server, sizeof server, "%s", sp + 1);
+            while (*server == ' ') memmove(server, server + 1, strlen(server));
+        } else {
+            snprintf(action, sizeof action, "%s", arg);
+        }
+        const char *method = !strcmp(action, "reconnect") ? "mcp.reconnect"
+                           : !strcmp(action, "disable") ? "mcp.disable"
+                           : !strcmp(action, "enable") ? "mcp.enable" : NULL;
+        if (!method || !server[0]) {
+            sys_msg(ap, "usage: /mcp reconnect|disable|enable <server>");
+        } else {
+            JVal *pl = j_obj();
+            j_obj_set(pl, "server", j_str(server));
+            int aok = 0;
+            JVal *resp = NULL;
+            if (ipc_client_request(t->cl, method, pl, 5000, &aok, &resp) != 0 || !aok) {
+                sys_msg_error(ap, xstrdupf("MCP %s failed.", action));
+            } else {
+                const char *err = j_as_str(j_obj_get(resp, "error"), "");
+                const char *msg = j_as_str(j_obj_get(resp, "message"), "ok");
+                if (err[0]) sys_msg_error(ap, xstrdupf("MCP %s: %s", action, err));
+                else sys_msg(ap, xstrdupf("MCP %s: %s", action, msg));
+            }
+            j_free(resp);
+        }
+    }
+    int ok = 0;
+    JVal *st = NULL, *tl = NULL, *rs = NULL;
+    if (ipc_client_request(t->cl, "mcp.status", j_obj(), 1500, &ok, &st) != 0 || !ok) {
+        j_free(st);
+        sys_msg_error(ap, "MCP: could not read server status.");
+        return;
+    }
+    ok = 0;
+    if (ipc_client_request(t->cl, "tool.list", j_obj(), 1500, &ok, &tl) != 0 || !ok) {
+        j_free(tl); tl = NULL;
+    }
+    ok = 0;
+    if (ipc_client_request(t->cl, "mcp.resources", j_obj(), 1500, &ok, &rs) != 0 || !ok) {
+        j_free(rs); rs = NULL;
+    }
+    JVal *tools = tl ? j_obj_get(tl, "mcp_tools") : NULL;
+    size_t ns = j_arr_len(st), nt = j_arr_len(tools), nr = j_arr_len(rs);
+    Sb b; sb_init(&b);
+    if (ns == 0) {
+        sb_add(&b, "MCP: no servers configured.");
+    } else {
+        sb_addf(&b, "MCP servers: %zu · %zu tools · %zu resources\n", ns, nt, nr);
+        for (size_t i = 0; i < ns; i++) {
+            JVal *s = j_arr_get(st, i);
+            const char *name = j_as_str(j_obj_get(s, "name"), "?");
+            const char *scope = j_as_str(j_obj_get(s, "scope"), "user");
+            int disabled = j_as_bool(j_obj_get(s, "disabled"), 0);
+            int alive = j_as_bool(j_obj_get(s, "alive"), 0);
+            int init = j_as_bool(j_obj_get(s, "initialized"), 0);
+            const char *state = disabled ? "disabled"
+                              : alive ? (init ? "connected" : "starting")
+                              : "disconnected";
+            sb_addf(&b, "\n%s [%s] %s · %ld tools · %ld resources\n", name, scope,
+                    state, j_as_long(j_obj_get(s, "tools"), 0),
+                    j_as_long(j_obj_get(s, "resources"), 0));
+            const char *cmd = j_as_str(j_obj_get(s, "command"), "");
+            if (cmd[0]) sb_addf(&b, "  command: %s\n", cmd);
+            for (size_t k = 0; k < nt; k++) {
+                JVal *tool = j_arr_get(tools, k);
+                if (strcmp(j_as_str(j_obj_get(tool, "server"), ""), name) != 0) continue;
+                sb_addf(&b, "  tool %s - %.160s\n",
+                        j_as_str(j_obj_get(tool, "name"), "?"),
+                        j_as_str(j_obj_get(tool, "description"), ""));
+            }
+            for (size_t k = 0; k < nr; k++) {
+                JVal *r = j_arr_get(rs, k);
+                if (strcmp(j_as_str(j_obj_get(r, "server"), ""), name) != 0) continue;
+                sb_addf(&b, "  topic %s - %s\n", j_as_str(j_obj_get(r, "uri"), "?"),
+                        j_as_str(j_obj_get(r, "name"), ""));
+            }
+        }
+        sb_add(&b, "\n/mcp reconnect|disable|enable <server> · disable/enable persist to .fdx/settings.local.json (FDX_MCP_PERSIST=0 = this session only).");
+    }
+    sys_msg(ap, b.s);
+    sb_free(&b);
+    j_free(st);
+    j_free(tl);
+    j_free(rs);
+}
+
 static void cmd_export(App *ap, const char *arg) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
@@ -1444,6 +1661,46 @@ static void apply_perm_option(App *ap, TuiSession *t, UxPermOption option, const
     }
 }
 
+/* What the model receives with a plan decision: the note, and the shown
+ * revision when it is not the newest one (approval applies to what is shown). */
+static char *plan_decision_note(App *ap, TuiSession *t) {
+    const char *comment = ap->appr_comment.s;
+    int older = t && t->plan_hist.n > 0 && t->plan_hist.sel + 1 != t->plan_hist.n;
+    /* the edited plan and/or the comment, as the edit dialog builds it */
+    char *base = ux_plan_note(comment, t ? t->appr_plan : NULL, ap->appr_plan_edited);
+    if (!older) return base;
+    /* an older revision is on screen: say which one the decision applies to */
+    Sb s; sb_init(&s);
+    if (base && base[0]) sb_addf(&s, "%s\n\n", base);
+    sb_addf(&s, "Selected plan (revision %zu/%zu):\n%s",
+            t->plan_hist.sel + 1, t->plan_hist.n, t->appr_plan ? t->appr_plan : "");
+    free(base);
+    return s.s;
+}
+
+/* A plan approval changes the mode in the engine; mirror it in the TUI so the
+ * pill and the session record agree without waiting for another event. */
+static void plan_approval_mode(App *ap, TuiSession *t, int accept_edits) {
+    ap->mode = ux_plan_approval_mode(accept_edits);
+    if (t) snprintf(t->mode, sizeof t->mode, "%s", accept_edits ? "acceptEdits" : "manual");
+    ap->dirty = 1;
+}
+
+/* Every mode-changing path goes through here: the session owns the mode, so
+ * a TUI-only change leaves the engine enforcing the old one. Returns 0 when
+ * the mode took effect. */
+static int app_set_mode(App *ap, UxMode mode) {
+    if (ap->cur && ap->cur->attached) {
+        if (tui_set_mode(ap->cur, ux_mode_ipc_name(mode)) != 0) {
+            sys_msg_error(ap, "Could not change the session permission mode.");
+            return -1;
+        }
+    }
+    ap->mode = mode;
+    ap->dirty = 1;
+    return 0;
+}
+
 static void cmd_permissions(App *ap, const char *arg) {
     if (arg && *arg) {
         /* /permissions mode [name]: show or switch the permission mode */
@@ -1469,9 +1726,8 @@ static void cmd_permissions(App *ap, const char *arg) {
                 sys_msg_error(ap, "Bypass permissions is disabled by settings (permissions.disableBypassPermissionsMode).");
                 return;
             }
-            ap->mode = (UxMode)m;
-            ap->dirty = 1;
-            sys_msg(ap, xstrdupf("Permission mode set to %s.", ux_mode_label(ap->mode)));
+            if (app_set_mode(ap, (UxMode)m) == 0)
+                sys_msg(ap, xstrdupf("Permission mode set to %s.", ux_mode_label(ap->mode)));
             return;
         }
         /* /permissions allow|deny|ask [user|project|local] <rule> */
@@ -1655,6 +1911,7 @@ void app_do_command(App *ap, const char *line) {
             j_free(st);
         }
     } else if (!strcmp(cmd, "/context")) cmd_context(ap);
+    else if (!strcmp(cmd, "/mcp")) cmd_mcp(ap, arg);
     else if (!strcmp(cmd, "/model")) {
         if (arg[0]) {
             const ProviderModel *pm = provider_catalog_find(arg);
@@ -1802,6 +2059,8 @@ void app_do_command(App *ap, const char *line) {
     else if (!strcmp(cmd, "/doctor")) cmd_doctor(ap);
     else if (!strcmp(cmd, "/heapdump")) {
         sys_msg(ap, "Heap dumps are not supported in fdx (no V8 runtime).");
+    } else if (!strcmp(cmd, "/trust")) {
+        trust_manager_open(ap);
     } else if (!strcmp(cmd, "/exit")) {
         ap->state = ST_EXIT;                     /* detach: sessions keep running */
     } else if (!strcmp(cmd, "/stop")) {
@@ -2074,6 +2333,22 @@ static void search_kill(App *ap, void (*op)(Editor *)) {
     search_refresh(ap);
 }
 
+/* Insert a bracketed paste into the editor, collapsing large pastes into the
+ * attachment chip. Shared by the normal input and open popups. */
+static void paste_insert(App *ap, Editor *e, const char *paste, size_t len) {
+    if (!paste || !len) return;
+    size_t lines = 1;
+    for (size_t i = 0; i < len; i++) if (paste[i] == '\n') lines++;
+    if (ux_paste_should_collapse(len, lines)) {
+        Attachment *at = app_add_attachment(ap, paste);
+        char ref[128];
+        att_ref(ref, sizeof ref, at);
+        ed_insert(e, ref, strlen(ref));
+    } else {
+        ed_insert(e, paste, len);
+    }
+}
+
 /* ---- key dispatch ---- */
 static void dispatch_conversation(App *ap, Key *k) {
     if (!ap->cur) { ap->state = ST_AGENTS_HUB; return; }
@@ -2103,6 +2378,16 @@ static void dispatch_conversation(App *ap, Key *k) {
     /* Ctrl+R search mode swallows keys until accept/cancel */
     if (ap->search_active) {
         switch (k->code) {
+            case K_PASTE: {
+                /* the reference routes a paste into the search query */
+                size_t len = 0;
+                const char *paste = term_paste(&len);
+                if (paste && len) {
+                    sb_addn(&ap->search_query, paste, len);
+                    search_refresh(ap);   /* query changed: restart from the newest entry */
+                }
+                return;
+            }
             case K_CHAR: {
                 char tmp[8]; int tl = 0;
                 uint32_t cp = k->cp;
@@ -2163,6 +2448,14 @@ static void dispatch_conversation(App *ap, Key *k) {
                 /* fall through */
             case K_TAB: app_popup_accept(ap); return;
             case K_ESC: app_popup_close(ap); return;
+            case K_PASTE: {
+                /* paste feeds the open menu instead of being dropped */
+                size_t len = 0;
+                const char *paste = term_paste(&len);
+                paste_insert(ap, e, paste, len);
+                popup_after_edit(ap);
+                return;
+            }
             case CTRL_KEY('s'):
                 if (ap->popup.kind == POPUP_MODEL) app_accept_model_popup(ap, 1);
                 return;
@@ -2355,16 +2648,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                                 "it will be sent as a text reference.");
                     return;
                 }
-                size_t lines = 1;
-                for (size_t i = 0; i < len; i++) if (paste[i] == '\n') lines++;
-                if (ux_paste_should_collapse(len, lines)) {
-                    Attachment *at = app_add_attachment(ap, paste);
-                    char ref[128];
-                    att_ref(ref, sizeof ref, at);
-                    ed_insert(e, ref, strlen(ref));
-                } else {
-                    ed_insert(e, paste, len);
-                }
+                paste_insert(ap, e, paste, len);
             }
             return;
         }
@@ -2499,6 +2783,103 @@ static void finish_session_create(App *ap) {
     ap->dirty = 1;
 }
 
+/* ---- bounded automatic respawn of a dead hub session ---- */
+
+static void *respawn_thread_main(void *arg) {
+    App *ap = arg;
+    char id2[9] = "";
+    pthread_mutex_lock(&ap->smgr_mx);
+    int rc = smgr_restart(&ap->smgr, ap->respawn_id, id2);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    ap->respawn_rc = rc;
+    ap->respawn_done = 1;
+    ev_post(EV_SESS_CREATED, 0);
+    return NULL;
+}
+
+/* ---- two-step stop of a hub session (background, like creation) ---- */
+
+static void *hub_stop_thread_main(void *arg) {
+    App *ap = arg;
+    pthread_mutex_lock(&ap->smgr_mx);
+    int rc = smgr_stop(&ap->smgr, ap->hub_stop_id, 5000);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    ap->hub_stop_rc = rc;
+    ap->hub_stop_done = 1;
+    ev_post(EV_SESS_CREATED, 0);
+    return NULL;
+}
+
+static void start_session_respawn(App *ap, const char *id) {
+    ap->pending_respawn = 1;
+    ap->respawn_done = 0;
+    ap->respawn_rc = -1;
+    snprintf(ap->respawn_id, sizeof ap->respawn_id, "%s", id);
+    if (pthread_create(&ap->respawn_thread, NULL, respawn_thread_main, ap) != 0)
+        respawn_thread_main(ap);   /* fallback: run inline */
+}
+
+static void finish_session_respawn(App *ap) {
+    if (!ap->respawn_done) return;
+    pthread_join(ap->respawn_thread, NULL);
+    ap->respawn_done = 0;
+    ap->pending_respawn = 0;
+    TuiSession *t = app_session_by_id(ap, ap->respawn_id);
+    if (t) respawn_result(&t->respawn, ap->respawn_rc == 0, now_ms());
+    app_sync_sessions(ap);
+    ap->dirty = 1;
+}
+
+static void start_hub_stop(App *ap, const char *id) {
+    ap->hub_stop_pending = 1;
+    ap->hub_stop_done = 0;
+    ap->hub_stop_rc = -1;
+    snprintf(ap->hub_stop_id, sizeof ap->hub_stop_id, "%s", id);
+    if (pthread_create(&ap->hub_stop_thread, NULL, hub_stop_thread_main, ap) != 0)
+        hub_stop_thread_main(ap);   /* fallback: run inline */
+}
+
+static void finish_hub_stop(App *ap) {
+    if (!ap->hub_stop_done) return;
+    pthread_join(ap->hub_stop_thread, NULL);
+    ap->hub_stop_done = 0;
+    ap->hub_stop_pending = 0;
+    TuiSession *t = app_session_by_id(ap, ap->hub_stop_id);
+    if (t) {
+        if (ap->hub_stop_rc == 0) {
+            t->responds = 0;
+            t->hung = 0;
+            t->status = AG_STOPPED;
+            snprintf(t->state, sizeof t->state, "STOPPED");
+            snprintf(ap->hub_note, sizeof ap->hub_note, "stopped session-%s", t->id);
+            ap->hub_note_err = 0;
+        } else {
+            snprintf(ap->hub_note, sizeof ap->hub_note, "could not stop session-%s", t->id);
+            ap->hub_note_err = 1;
+        }
+    }
+    app_sync_sessions(ap);
+    ap->dirty = 1;
+}
+
+/* A session whose socket vanished is respawned under the same id (history and
+ * logs stay) with a bounded attempt budget. Hung sessions are left alone: a
+ * slow answer is not a dead process. */
+static void maybe_respawn(App *ap) {
+    if (!ap->cfg.auto_respawn || ap->pending_respawn) return;
+    int64_t now = now_ms();
+    for (size_t i = 0; i < ap->nsess; i++) {
+        TuiSession *t = ap->sess[i];
+        if (t->attached || t->exited_cleanly || t->hung) continue;
+        if (t->responds) continue;
+        if (t->status == AG_STOPPED) continue;
+        if (!respawn_ready(&t->respawn, now)) continue;
+        respawn_started(&t->respawn, now);
+        start_session_respawn(ap, t->id);
+        break;
+    }
+}
+
 /* Enter in the picker: attach when live, otherwise reopen the persisted id */
 static void resume_restore(App *ap) {
     if (ap->resume_m == 0) return;
@@ -2585,16 +2966,7 @@ static void dispatch(App *ap, Key *k) {
      * approval dialog (Tab amends) and the hub rename prompt (text input) */
     if (k->code == K_BTAB && ap->state != ST_APPROVAL &&
         !ap->rename_active && !ap->hub_spawn_active && !ap->hub_reply_active && !ap->hub_filter_active) {
-        UxMode next = ux_mode_next(ap->mode);
-        if (ap->cur && ap->cur->attached) {
-            /* the session owns the mode: show it only when it accepted */
-            if (tui_set_mode(ap->cur, ux_mode_ipc_name(next)) != 0) {
-                sys_msg_error(ap, "Could not change the session permission mode.");
-                return;
-            }
-        }
-        ap->mode = next;
-        ap->dirty = 1;
+        app_set_mode(ap, ux_mode_next(ap->mode));
         return;
     }
     /* wheel/touch scroll: same direction as Up/PgUp (older content) */
@@ -2632,6 +3004,7 @@ static void dispatch(App *ap, Key *k) {
     }
     switch (ap->state) {
         case ST_CONVERSATION: dispatch_conversation(ap, k); break;
+        case ST_TRUST_MANAGER: dispatch_trust_manager(ap, k); break;
         case ST_AGENTS_HUB: {
             size_t n = ap->nsess;
             if (ap->popup.kind != POPUP_NONE) {   /* hub model modal */
@@ -2789,6 +3162,29 @@ static void dispatch(App *ap, Key *k) {
                     ap->hub_filter_active = 1;
                     ap->dirty = 1;
                     break;
+                case CTRL_KEY('x'): {        /* stop, confirmed by a second press */
+                    TuiSession *t = hub_selected(ap);
+                    if (!t || ap->hub_stop_pending) break;
+                    int64_t now = now_ms();
+                    int hit = stop_confirm_hit(&ap->hub_stop, t->id, now);
+                    if (hit == 1) {
+                        start_hub_stop(ap, t->id);
+                        snprintf(ap->hub_note, sizeof ap->hub_note,
+                                 "stopping session-%s…", t->id);
+                        ap->hub_note_err = 0;
+                    } else if (hit == 0) {
+                        stop_confirm_arm(&ap->hub_stop, t->id, now);
+                        snprintf(ap->hub_note, sizeof ap->hub_note,
+                                 "stop session-%s? ctrl+x to confirm", t->id);
+                        ap->hub_note_err = 1;
+                    } else {
+                        snprintf(ap->hub_note, sizeof ap->hub_note,
+                                 "stop confirmation expired");
+                        ap->hub_note_err = 1;
+                    }
+                    ap->dirty = 1;
+                    break;
+                }
                 case K_TAB: {                /* details pane on/off */
                     ap->hub_details = !ap->hub_details;
                     ap->hub_note[0] = 0;
@@ -2864,6 +3260,8 @@ static void dispatch(App *ap, Key *k) {
                         ap->dirty = 1;
                     } else if (k->cp == '?') {
                         app_show_help(ap);
+                    } else if (k->cp == 't' || k->cp == 'T') {
+                        trust_manager_open(ap);
                     } else if (k->cp == 'd' || k->cp == 'D') {
                         TuiSession *t = hub_selected(ap);
                         if (t) tui_detach(t);   /* session keeps running (Rule 2) */
@@ -2877,7 +3275,11 @@ static void dispatch(App *ap, Key *k) {
                 case CTRL_KEY('c'): ap->state = ap->cur ? ST_CONVERSATION : ST_EXIT; break;
                 case CTRL_KEY('g'): ap->state = ap->cur ? ST_CONVERSATION : ST_EXIT; break;
                 case K_ESC:
-                    if (ap->hub_filter_ed.buf.len) {   /* clear the filter first */
+                    if (ap->hub_stop.armed) {   /* cancel a pending stop */
+                        stop_confirm_clear(&ap->hub_stop);
+                        ap->hub_note[0] = 0;
+                        ap->dirty = 1;
+                    } else if (ap->hub_filter_ed.buf.len) {   /* clear the filter first */
                         ed_clear(&ap->hub_filter_ed);
                         ap->hub_filter_active = 0;
                         ap->dirty = 1;
@@ -3222,8 +3624,14 @@ static void dispatch(App *ap, Key *k) {
                     case K_ENTER: {
                         if (t) {
                             if (is_plan) {
-                                if (ap->appr_sel == UX_PLAN_KEEP) tui_reject_ex(t, ap->appr_comment.s);
-                                else tui_approve_ex(t, ap->appr_sel == UX_PLAN_ACCEPT_EDITS, ap->appr_comment.s);
+                                char *note = plan_decision_note(ap, t);
+                                if (ap->appr_sel == UX_PLAN_KEEP) tui_reject_ex(t, note);
+                                else {
+                                    int accept = ap->appr_sel == UX_PLAN_ACCEPT_EDITS;
+                                    tui_approve_ex(t, accept, note);
+                                    plan_approval_mode(ap, t, accept);
+                                }
+                                free(note);
                             } else {
                                 apply_perm_option(ap, t, opts[ap->appr_sel], ap->appr_comment.s);
                             }
@@ -3264,6 +3672,18 @@ static void dispatch(App *ap, Key *k) {
             switch (k->code) {
                 case K_UP: if (ap->appr_sel > 0) ap->appr_sel--; break;
                 case K_DOWN: if (ap->appr_sel < nopts - 1) ap->appr_sel++; break;
+                case K_LEFT: case K_RIGHT:
+                    if (is_plan && t &&
+                        ux_plan_history_step(&t->plan_hist, k->code == K_LEFT ? -1 : 1)) {
+                        free(t->appr_plan);
+                        t->appr_plan = xstrdup(ux_plan_history_current(&t->plan_hist));
+                        free(t->appr_plan_diff);
+                        t->appr_plan_diff = NULL;
+                        t->plan_diff = 0;
+                        ap->appr_plan_off = 0;
+                        ap->dirty = 1;
+                    }
+                    break;
                 case K_PGUP: if (is_plan && ap->appr_plan_off > 0) ap->appr_plan_off--; break;
                 case K_PGDN: if (is_plan) ap->appr_plan_off++; break;
                 case K_TAB:
@@ -3272,6 +3692,28 @@ static void dispatch(App *ap, Key *k) {
                     ap->dirty = 1;
                     break;
                 case K_CHAR: {
+                    if (is_plan && (k->cp == 'e' || k->cp == 'E')) {
+                        if (t && edit_text_in_editor(ap, &t->appr_plan)) {
+                            ap->appr_plan_edited = 1;
+                            ap->appr_plan_off = 0;
+                        }
+                        ap->dirty = 1;
+                        break;
+                    }
+                    if (is_plan && t && (k->cp == 'd' || k->cp == 'D')) {
+                        if (t->plan_hist.sel > 0) {
+                            t->plan_diff = !t->plan_diff;
+                            free(t->appr_plan_diff);
+                            t->appr_plan_diff = NULL;
+                            if (t->plan_diff)
+                                t->appr_plan_diff = diff_unified(
+                                    t->plan_hist.v[t->plan_hist.sel - 1], t->appr_plan,
+                                    "previous revision", "shown revision");
+                            ap->appr_plan_off = 0;
+                            ap->dirty = 1;
+                        }
+                        break;
+                    }
                     if (k->cp >= '1' && k->cp <= (uint32_t)('0' + nopts))
                         ap->appr_sel = (int)(k->cp - '1');
                     break;
@@ -3288,8 +3730,14 @@ static void dispatch(App *ap, Key *k) {
                     }
                     if (t) {
                         if (is_plan) {
-                            if (ap->appr_sel == UX_PLAN_KEEP) tui_reject(t);
-                            else tui_approve(t, ap->appr_sel == UX_PLAN_ACCEPT_EDITS);
+                            char *note = plan_decision_note(ap, t);
+                            if (ap->appr_sel == UX_PLAN_KEEP) tui_reject_ex(t, note);
+                            else {
+                                int accept = ap->appr_sel == UX_PLAN_ACCEPT_EDITS;
+                                tui_approve_ex(t, accept, note);
+                                plan_approval_mode(ap, t, accept);
+                            }
+                            free(note);
                         } else {
                             apply_perm_option(ap, t, opts[ap->appr_sel], NULL);
                         }
@@ -3383,9 +3831,12 @@ static void skills_load(App *ap) {
     size_t n = skills_discover(&ap->skills, ap->root);
     for (size_t i = 0; i < n; i++) {
         const Skill *sk = &ap->skills.v[i];
+        if (!skills_menu_visible(sk)) continue;
         char name[SKILL_MAX_NAME + 2];
         snprintf(name, sizeof name, "/%s", sk->name);
-        ux_command_add_dynamic(name, "", sk->desc);
+        char *menu = skills_menu_desc(sk);
+        ux_command_add_dynamic(name, sk->arg_hint ? sk->arg_hint : "", menu ? menu : sk->desc);
+        free(menu);
     }
 }
 
@@ -3428,11 +3879,20 @@ static void sweep_tick(App *ap) {
         gone = 1;
     }
     if (gone) app_sync_sessions(ap);          /* registry index */
+    maybe_respawn(ap);
     if (pthread_mutex_trylock(&ap->smgr_mx) == 0) {
         smgr_reap(&ap->smgr);
         pthread_mutex_unlock(&ap->smgr_mx);
     }
     TuiSession *sel = ap->hub_details && ap->state == ST_AGENTS_HUB ? hub_selected(ap) : NULL;
+    if (ap->hub_stop.armed) {
+        TuiSession *st = hub_selected(ap);
+        if (!st || !stop_confirm_active(&ap->hub_stop, st->id, now_ms())) {
+            stop_confirm_clear(&ap->hub_stop);
+            if (strstr(ap->hub_note, "ctrl+x to confirm")) ap->hub_note[0] = 0;
+            ap->dirty = 1;
+        }
+    }
     sweeper_request(ap->sweeper, sel ? sel->id : NULL);
 }
 
@@ -3445,6 +3905,8 @@ int app_run(App *ap) {
         Ev e;
         while (ev_poll(&e)) {
             if (e.type == EV_SESS_CREATED) finish_session_create(ap);
+            if (e.type == EV_SESS_CREATED) finish_session_respawn(ap);
+            if (e.type == EV_SESS_CREATED) finish_hub_stop(ap);
             if (e.type == EV_SHELL_DONE) finish_shell(ap);
             if (e.type == EV_FILES_INDEXED) popup_files_refreshed(ap);
             if (e.type == EV_APPROVAL && app_pending_approval_session(ap)) {
@@ -3499,6 +3961,7 @@ int app_run(App *ap) {
             ap->state = ST_APPROVAL;
             ap->appr_sel = 0;
             ap->appr_plan_off = 0;
+            ap->appr_plan_edited = 0;
             ap->appr_comment_open = 0;
             sb_clear(&ap->appr_comment);
             ap->dirty = 1;

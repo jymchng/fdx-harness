@@ -224,38 +224,46 @@ Behavior:
   immediate skill directories are scanned. Command files are named by their
   file name (`deploy.md` is `/deploy`, frontmatter `name:` is ignored) and a
   `SKILL.md` wins over a command file with the same name.
-- **Parsing:** top-level `name:` and `description:` scalars: plain, quoted or
-  folded/literal block (`>`/`|` with chomping). Unknown keys and nested maps
-  (`metadata:`, `hooks:`) are skipped. `name` defaults to the directory name;
-  `description` defaults to the first non-empty body line. An unclosed
+- **Parsing:** top-level `name:`, `description:`, `argument-hint:`,
+  `arguments:` and the boolean `user-invocable:`. Scalars are plain, quoted
+  or folded/literal block (`>`/`|` with chomping); `arguments:` is a list
+  (inline `[first, second]` or a `- first` block). Unknown keys and nested
+  maps (`metadata:`, `hooks:`) are skipped. `name` defaults to the directory
+  name; `description` defaults to the first non-empty body line. An unclosed
   frontmatter block is treated as malformed and the file is skipped; a
   closed but garbage block loads with defaults.
-- **Precedence:** project skills replace same-named user skills
-  (`repo/.fdx/skills` wins). This deliberately differs from Claude Code's
-  personal-over-project order because fdx treats the project as the more
-  specific scope; within one root, the first sorted directory keeps the
-  name.
+- **Precedence:** Claude Code's order is kept: personal/user skills win over
+  project skills (`~/.config/fdx/skills` over `repo/.fdx/skills`), and within
+  one root the first sorted directory keeps the name. The `/` menu labels the
+  winner's source (`(user)` or `(project)`).
 - **Limits:** body capped at `SKILL_MAX_BODY` (16 KiB) on a UTF-8 boundary;
   the injected text ends with a `[skill truncated: showing N of M bytes]`
   notice. Descriptions cap at 256 bytes. Names cap at 64 bytes and reject
   whitespace, `/`, `<`, `>` and control characters.
 - **Command registration:** skills are appended to the slash registry as
-  visible commands. Built-in names always win; a colliding skill is not
-  registered (Claude Code would let some user skills replace built-ins).
+  visible commands. Menu rows read `<description> (<project|user>)` and show
+  the frontmatter `argument-hint` beside the name (`/arg-skill [name]`).
+  `user-invocable: false` keeps a skill out of the `/` menu
+  (`skills_menu_visible`), matching Claude Code. Built-in names always win;
+  a colliding skill is not registered (Claude Code would let some user
+  skills replace built-ins).
 - **Execution:** `/name [args]` requires an attached controller session. The
   body is rendered with Claude Code argument interpolation (`$ARGUMENTS`,
-  `$ARGUMENTS[N]`, `$N` 0-based, `\$` escape; unmatched indexed placeholders
-  stay literal, and unconsumed arguments are appended as `ARGUMENTS: ...`).
-  The rendered text (`Skill: <name>`, body, truncation notice)
-  is sent to the session as an instruction message, so the model actually
-  receives it, and a system line confirms `Skill '<name>' loaded ...` in
-  the transcript. The wire protocol here has user/assistant turns only, so
-  the instruction travels as a user-role message with the skill-name
-  prefix rather than a separate system role.
+  `$ARGUMENTS[N]`, `$N` 0-based, `$name` for names declared by `arguments:`,
+  `\$` escape; unmatched indexed placeholders stay literal while a missing
+  declared name renders empty, and unconsumed arguments are appended as
+  `ARGUMENTS: ...`). Quoting follows shell rules for positional/named
+  placeholders (`"alpha beta"` is one argument), while `$ARGUMENTS` is the raw
+  typed string including its quotes. The rendered text (`Skill: <name>`,
+  body, truncation notice) is sent to the session as an instruction message,
+  so the model actually receives it, and a system line confirms
+  `Skill '<name>' loaded ...` in the transcript. The wire protocol here has
+  user/assistant turns only, so the instruction travels as a user-role
+  message with the skill-name prefix rather than a separate system role.
 - **Not implemented:** automatic model invocation (no Skill tool in fdx's
   tool registry), `allowed-tools` grants, subagent forks, hooks, `paths`,
-  named `arguments` frontmatter, and supporting-file preloading. Supporting files
-  remain on disk next to `SKILL.md` for the instructions to reference.
+  and supporting-file preloading. Supporting files remain on disk next to
+  `SKILL.md` for the instructions to reference.
 
 ## Unknowns
 
