@@ -36,6 +36,11 @@
 
 Provider *provider_http_new(const Config *cfg);
 
+/* Hand the conversation of `from` to `to` when the model is switched, in the
+ * format `to` speaks. `from` is left empty. No-op unless both are HTTP
+ * providers. The caller must ensure the agent is idle. */
+void provider_adopt_history(Provider *to, Provider *from);
+
 /* Context accounting for /context: window, threshold, system/memory/tools/
  * messages tokens, prompt-cache usage of the last request and compaction
  * counters, as keys on `out` (an object). No-op for a non-HTTP provider. */

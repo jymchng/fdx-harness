@@ -1,12 +1,14 @@
 /* fdx - auth.h: provider credential store and `fdx auth` CLI.
  *
  * Credentials live in ~/.fdx/auth/credentials.json (directory 0700, file
- * 0600, written atomically). The store is keyed by provider id from the
- * model catalog. Secrets are never printed: every display goes through
- * auth_mask(), and the interactive prompt echoes a fixed `****` placeholder.
+ * 0600, written atomically). The store is keyed by a free-form provider id
+ * (a slug); the model catalog is advisory and never restricts what can be
+ * stored. Secrets are never printed: every display goes through auth_mask(),
+ * and the interactive prompt echoes a fixed `****` placeholder.
  *
- * Runtime precedence is environment variable > credentials.json > none,
- * implemented by auth_resolve_key() and used by provider_http_new(). */
+ * Runtime precedence is explicit env > catalog env > <PROVIDER>_API_KEY >
+ * credentials.json > none, implemented by auth_resolve_key_chain() and used
+ * by provider_http_new(). */
 #ifndef FDX_AUTH_H
 #define FDX_AUTH_H
 
@@ -51,12 +53,27 @@ void auth_mask(const char *secret, char *out, size_t n);
 /* 1 when expires_at is set, parseable and in the past. */
 int auth_credential_expired(const AuthCredential *c);
 
-/* 1 when the provider exists in the catalog and needs a credential. */
+/* 1 when the provider exists in the catalog and needs a credential. This is
+ * advisory only: any valid provider slug may be configured. */
 int auth_provider_valid(const char *provider);
+
+/* Trim, lowercase and validate a provider id as [a-z0-9][a-z0-9._-]*.
+ * Writes the normalized id to out and returns 0, or -1 when it is empty or
+ * not a slug. */
+int auth_provider_normalize(const char *in, char *out, size_t n);
 
 /* Runtime key resolution: env var (when non-empty) > stored api_key >
  * stored access_token > NULL. Returns a malloc'd string or NULL. */
 char *auth_resolve_key(const char *provider, const char *key_env);
+
+/* Full key chain: explicit env var > catalog env var > <PROVIDER>_API_KEY
+ * (uppercased, non-alphanumerics -> '_') > credentials.json[provider].
+ * Empty environment values are skipped. Returns a malloc'd string or NULL. */
+char *auth_resolve_key_chain(const char *provider, const char *explicit_env,
+                             const char *catalog_env);
+
+/* <PROVIDER>_API_KEY, uppercased with non-alphanumerics replaced by '_'. */
+void auth_key_env(const char *provider, char *out, size_t n);
 
 /* Read a secret from stdin with echo disabled on a TTY (plain read when
  * piped). Always renders the input as `****`; the raw value is never

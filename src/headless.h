@@ -1,19 +1,36 @@
 /* fdx - headless.h: non-interactive print mode (Claude-Code parity).
  *
- * `fdx -p "<prompt>"` runs one turn in the current project without a tty:
- * it spawns a session, attaches as controller, sends the prompt, waits for
- * the turn to finish (bounded) and prints the final assistant text. */
+ * `fdx -p "<prompt>"` runs turns in the current project without a tty: it
+ * spawns (or resumes) a session, attaches as controller, sends prompts,
+ * waits for each turn to finish (bounded) and prints the result. Output is
+ * text, one JSON result object, or a stream-json event stream; input is a
+ * plain prompt or NDJSON user messages. */
 #ifndef FDX_HEADLESS_H
 #define FDX_HEADLESS_H
 
-/* Run one non-interactive turn in `project`.
+typedef struct {
+    const char *format;         /* text (default) | json | stream-json */
+    const char *input_format;   /* text (default) | stream-json */
+    int         max_turns;      /* 0 = unlimited */
+    const char *allowed_tools;  /* comma/space separated allow rules, or NULL */
+    const char *disallowed_tools;
+    const char *permission_mode;/* NULL | bypassPermissions | acceptEdits | dontAsk */
+    const char *session_id;     /* start under this id, or NULL */
+    const char *resume_id;      /* resume this saved conversation, or NULL */
+    int         continue_latest;/* resume the most recent saved conversation */
+} HeadlessOpts;
+
+void headless_opts_init(HeadlessOpts *o);
+
+/* Run in `project`.
  *
  * prompt_arg: the prompt text, or NULL / "-" to read it from stdin (only when
- *             stdin is not a tty).
- * format:     "text" (default) or "json".
+ *             stdin is not a tty). With input_format "stream-json", stdin is
+ *             read as NDJSON user messages, one turn per message.
  *
  * Returns the process exit code: 0 on success, 1 on failure/timeout,
  * 2 on bad input, 130 when interrupted by Ctrl+C. */
-int headless_main(const char *project, const char *prompt_arg, const char *format);
+int headless_main(const char *project, const char *prompt_arg,
+                  const HeadlessOpts *opts);
 
 #endif

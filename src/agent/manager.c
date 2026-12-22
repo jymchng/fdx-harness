@@ -91,6 +91,12 @@ void agent_free(Agent *a) {
     pthread_cond_destroy(&a->cv);
 }
 
+Provider *provider_new(const Config *cfg) {
+    if (!cfg || !cfg->provider[0] || !strcmp(cfg->provider, "mock"))
+        return provider_mock_new(cfg);
+    return provider_http_new(cfg);
+}
+
 Agent *mgr_create_idle(AgentMgr *m, const char *task) {
     if (m->n == m->cap) { m->cap = m->cap ? m->cap * 2 : 4; m->a = xrealloc(m->a, m->cap * sizeof *m->a); }
     Agent *a = xcalloc(1, sizeof *a);
@@ -104,10 +110,7 @@ Agent *mgr_create_idle(AgentMgr *m, const char *task) {
     ed_init(&a->ed);
     pthread_mutex_init(&a->mx, NULL);
     pthread_cond_init(&a->cv, NULL);
-    if (m->cfg && strcmp(m->cfg->provider, "mock") != 0 && m->cfg->provider_base_url[0])
-        a->prov = provider_http_new(m->cfg);
-    else
-        a->prov = provider_mock_new(m->cfg);
+    a->prov = provider_new(m->cfg);
     a->mgr = m;
     a->role = ROLE_CODER;
     a->caps = CAP_DEFAULT;

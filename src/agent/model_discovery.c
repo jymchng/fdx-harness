@@ -224,13 +224,7 @@ static int http_get(const char *url, const char *key, int anthropic,
 /* ---- provider settings ---- */
 
 static const ProviderModel *catalog_for(const Config *cfg) {
-    const ProviderModel *pm = provider_catalog_find(cfg->default_model);
-    if (pm) return pm;
-    size_t n = 0;
-    const ProviderModel *cat = provider_catalog(&n);
-    for (size_t i = 0; i < n; i++)
-        if (!strcmp(cat[i].provider, cfg->provider)) return &cat[i];
-    return NULL;
+    return provider_catalog_match(cfg->provider, cfg->default_model);
 }
 
 /* cfg->provider_base_url wins, then the catalog entry's default. */
@@ -265,11 +259,12 @@ int model_discovery_fetch(const Config *cfg, char ***out, size_t *n,
     if (!cfg || !out || !n) { seterr(err, errn, "no configuration"); return -1; }
 
     const ProviderModel *pm = catalog_for(cfg);
-    int anthropic = pm ? pm->dialect == PROV_DIALECT_ANTHROPIC
-                       : !strcmp(cfg->provider, "anthropic");
-    const char *provider_id = pm ? pm->provider : cfg->provider;
-    const char *key_env = pm && pm->key_env ? pm->key_env
-                          : anthropic ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY";
+    ProviderDialect dialect = provider_dialect_resolve(cfg->provider,
+                                                       cfg->default_model,
+                                                       cfg->dialect);
+    int anthropic = dialect == PROV_DIALECT_ANTHROPIC;
+    const char *provider_id = cfg->provider;
+    const char *catalog_env = pm ? pm->key_env : NULL;
 
     char base[512];
     resolve_base(cfg, pm, base, sizeof base);
@@ -278,7 +273,7 @@ int model_discovery_fetch(const Config *cfg, char ***out, size_t *n,
         return -1;
     }
 
-    char *key = auth_resolve_key(provider_id, key_env);
+    char *key = auth_resolve_key_chain(provider_id, cfg->api_key_env, catalog_env);
     int has_key = key && *key;
     char cache_key[600];
     snprintf(cache_key, sizeof cache_key, "%s|%d", base, has_key ? 1 : 0);
@@ -356,7 +351,10 @@ size_t model_discovery_rows(const Config *cfg, char *const *live, size_t nlive,
                             char ***items_out, char ***descs_out) {
     size_t cn = 0;
     const ProviderModel *cat = provider_catalog(&cn);
-    size_t cap = nlive + cn + 2;
+    size_t custom = 0;
+    for (int i = 0; i < cfg->nproviders; i++)
+        custom += (size_t)cfg->providers[i].nmodels;
+    size_t cap = nlive + cn + custom + 2;
     char **items = xmalloc(cap * sizeof *items);
     char **descs = xmalloc(cap * sizeof *descs);
     size_t k = 0;
@@ -371,7 +369,7 @@ size_t model_discovery_rows(const Config *cfg, char *const *live, size_t nlive,
     for (size_t i = 0; i < nlive; i++) {
         if (!live[i] || !live[i][0]) continue;
         if (!strcmp(live[i], cfg->default_model)) continue;   /* current row */
-        char spec[128];
+        char spec[FDX_PROVIDER_ID_MAX + 66];
         snprintf(spec, sizeof spec, "%s/%s", cfg->provider, live[i]);
         int seen = 0;
         for (size_t j = 0; j < k && !seen; j++)
@@ -382,11 +380,36 @@ size_t model_discovery_rows(const Config *cfg, char *const *live, size_t nlive,
         k++;
     }
 
+    /* Custom "providers" definitions: their models are always offered, even
+     * without live discovery, and the current one is skipped (first row). */
+    for (int i = 0; i < cfg->nproviders; i++) {
+        const CustomProvider *cp = &cfg->providers[i];
+        for (int m = 0; m < cp->nmodels; m++) {
+            if (!strcmp(cp->id, cfg->provider) &&
+                !strcmp(cp->models[m], cfg->default_model)) continue;
+            char spec[FDX_PROVIDER_ID_MAX + 66];
+            snprintf(spec, sizeof spec, "%s/%s", cp->id, cp->models[m]);
+            int seen = 0;
+            for (size_t j = 0; j < k && !seen; j++)
+                seen = !strcmp(items[j], spec);
+            if (seen) continue;
+            items[k] = xstrdup(spec);
+            descs[k] = cp->base_url[0]
+                ? xstrdupf("custom · %s%s · %s",
+                           cp->dialect[0] ? cp->dialect : "auto",
+                           cp->dialect[0] ? " dialect" : "", cp->base_url)
+                : xstrdupf("custom · %s%s",
+                           cp->dialect[0] ? cp->dialect : "auto",
+                           cp->dialect[0] ? " dialect" : "");
+            k++;
+        }
+    }
+
     for (size_t i = 0; i < cn; i++) {
         const ProviderModel *p = &cat[i];
         if (!strcmp(p->provider, cfg->provider) &&
             !strcmp(p->model, cfg->default_model)) continue;   /* current row */
-        char spec[128];
+        char spec[FDX_PROVIDER_ID_MAX + 66];
         snprintf(spec, sizeof spec, "%s/%s", p->provider, p->model);
         int seen = 0;
         for (size_t j = 0; j < k && !seen; j++)

@@ -38,7 +38,7 @@ typedef struct TuiSession {
     int text_open;
 
     /* pending approval payload (agent.approval_required) */
-    char *appr_title, *appr_target, *appr_reason;
+    char *appr_tool, *appr_title, *appr_target, *appr_reason;
     int appr_destructive;
     int appr_pending;
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
@@ -71,14 +71,14 @@ void tui_reject(TuiSession *t);
 /* fetch the change list (and optionally the diff for one file) */
 int  tui_refresh_changes(TuiSession *t, int diff_index);
 int  tui_revert_change(TuiSession *t, int index);
+int  tui_rewind(TuiSession *t, int to_msg_id, int code, int *nrev);
 void tui_clear_history(TuiSession *t);
 /* context accounting for /context; owned JVal or NULL (no provider stats) */
 JVal *tui_context_stats(TuiSession *t);
 /* compact the provider history for /compact [focus]; owned stats or NULL */
 JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn);
 int  tui_rename(TuiSession *t, const char *socket_path, const char *name);
-int  tui_set_model(TuiSession *t, const char *provider, const char *model,
-                   const char *base_url);
+int  tui_set_model(TuiSession *t, const Config *c);
 /* fold a background probe result into the record (UI thread); 1 = changed */
 int  tui_apply_probe(TuiSession *t, const SweepEntry *e);
 /* execution engine team panel (PRD 15.1): agent.list + agent ops */

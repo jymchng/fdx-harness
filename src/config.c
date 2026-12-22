@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <ctype.h>
 
 void config_defaults(Config *c) {
@@ -70,6 +71,34 @@ static char *trim_dup(const char *s, size_t n) {
     return xstrndup(s, n);
 }
 
+static void config_set_dialect(Config *c, const char *val) {
+    if (!val || !*val) return;
+    if (!strcasecmp(val, "anthropic")) snprintf(c->dialect, sizeof c->dialect, "anthropic");
+    else if (!strcasecmp(val, "openai")) snprintf(c->dialect, sizeof c->dialect, "openai");
+    /* anything else keeps the current value; resolution falls back to the
+     * catalog and then openai */
+}
+
+/* Trim, lowercase and validate a provider id as [a-z0-9][a-z0-9._-]*. */
+static int provider_slug(const char *in, char *out, size_t n) {
+    if (!in || !out || !n) return -1;
+    while (*in && isspace((unsigned char)*in)) in++;
+    size_t len = strlen(in);
+    while (len && isspace((unsigned char)in[len - 1])) len--;
+    if (len == 0 || len >= n) return -1;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)in[i];
+        char lc = (char)tolower(c);
+        if (i == 0 ? !(lc >= 'a' && lc <= 'z') && !(lc >= '0' && lc <= '9')
+                   : !((lc >= 'a' && lc <= 'z') || (lc >= '0' && lc <= '9') ||
+                       lc == '.' || lc == '_' || lc == '-'))
+            return -1;
+        out[i] = lc;
+    }
+    out[len] = 0;
+    return 0;
+}
+
 static void apply(Config *c, const char *section, const char *key, const char *val) {
     int bval = strcmp(val, "true") == 0 || strcmp(val, "1") == 0;
     int ival = atoi(val);
@@ -81,6 +110,8 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         if (!strcmp(key, "default_model")) snprintf(c->default_model, sizeof c->default_model, "%s", val);
         else if (!strcmp(key, "provider")) snprintf(c->provider, sizeof c->provider, "%s", val);
         else if (!strcmp(key, "base_url")) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", val);
+        else if (!strcmp(key, "dialect")) config_set_dialect(c, val);
+        else if (!strcmp(key, "api_key_env")) snprintf(c->api_key_env, sizeof c->api_key_env, "%s", val);
         else if (!strcmp(key, "discover_models")) c->discover_models = bval;
         else if (!strcmp(key, "max_iterations")) c->max_iterations = ival > 0 ? ival : 50;
         else if (!strcmp(key, "max_concurrent_agents")) c->max_concurrent_agents = ival > 0 ? ival : 4;
@@ -194,6 +225,10 @@ static void apply_env_overrides(Config *c) {
     if (me && *me) snprintf(c->default_model, sizeof c->default_model, "%s", me);
     const char *be = getenv("FDX_BASE_URL");
     if (be && *be) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", be);
+    const char *de = getenv("FDX_DIALECT");
+    if (de && *de) config_set_dialect(c, de);
+    const char *ke = getenv("FDX_API_KEY_ENV");
+    if (ke && *ke) snprintf(c->api_key_env, sizeof c->api_key_env, "%s", ke);
     c->discover_models = env_bool(getenv("FDX_DISCOVER_MODELS"), c->discover_models);
     const char *pme = getenv("FDX_PERMISSION_MODE");
     if (pme && *pme) snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", pme);
@@ -270,6 +305,71 @@ static void settings_apply_rule_list(PermRuleSet *set, JVal *v, int source) {
     }
 }
 
+static CustomProvider *custom_provider_get(Config *c, const char *id) {
+    for (int i = 0; i < c->nproviders; i++)
+        if (!strcmp(c->providers[i].id, id)) return &c->providers[i];
+    if (c->nproviders >= FDX_MAX_CUSTOM_PROVIDERS) return NULL;
+    CustomProvider *p = &c->providers[c->nproviders++];
+    memset(p, 0, sizeof *p);
+    snprintf(p->id, sizeof p->id, "%s", id);
+    return p;
+}
+
+static void custom_provider_add_model(CustomProvider *cp, const char *model) {
+    if (!model || !*model) return;
+    for (int i = 0; i < cp->nmodels; i++)
+        if (!strcmp(cp->models[i], model)) return;
+    if (cp->nmodels >= FDX_MAX_CUSTOM_MODELS) {
+        fprintf(stderr, "fdx: too many models for provider '%s'; ignoring '%s'\n",
+                cp->id, model);
+        return;
+    }
+    snprintf(cp->models[cp->nmodels++], sizeof cp->models[0], "%s", model);
+}
+
+/* "providers": {"gw": {"baseUrl": ..., "dialect": ..., "apiKeyEnv": ...,
+ *                      "models": [...]}}. Definitions merge by id across
+ * settings scopes; a later scope overrides the fields it sets. */
+static void settings_apply_providers(Config *c, JVal *provs) {
+    if (!provs || provs->t != J_OBJ) return;
+    for (size_t i = 0; i < provs->n; i++) {
+        char id[FDX_PROVIDER_ID_MAX];
+        if (provider_slug(provs->keys[i], id, sizeof id) != 0) {
+            fprintf(stderr, "fdx: ignoring provider definition with invalid id '%s'\n",
+                    provs->keys[i] ? provs->keys[i] : "");
+            continue;
+        }
+        JVal *def = provs->items[i];
+        if (!def || def->t != J_OBJ) continue;
+        CustomProvider *cp = custom_provider_get(c, id);
+        if (!cp) {
+            fprintf(stderr, "fdx: too many provider definitions; ignoring '%s'\n", id);
+            continue;
+        }
+        const char *base = j_as_str(j_obj_get(def, "baseUrl"),
+                                    j_as_str(j_obj_get(def, "base_url"), ""));
+        if (base[0]) snprintf(cp->base_url, sizeof cp->base_url, "%s", base);
+        const char *dial = j_as_str(j_obj_get(def, "dialect"), "");
+        if (dial[0]) {
+            if (!strcasecmp(dial, "anthropic"))
+                snprintf(cp->dialect, sizeof cp->dialect, "anthropic");
+            else if (!strcasecmp(dial, "openai"))
+                snprintf(cp->dialect, sizeof cp->dialect, "openai");
+            else
+                fprintf(stderr, "fdx: provider '%s': unknown dialect '%s'\n", id, dial);
+        }
+        const char *ke = j_as_str(j_obj_get(def, "apiKeyEnv"),
+                                  j_as_str(j_obj_get(def, "api_key_env"), ""));
+        if (ke[0]) snprintf(cp->api_key_env, sizeof cp->api_key_env, "%s", ke);
+        JVal *models = j_obj_get(def, "models");
+        if (models && models->t == J_ARR) {
+            cp->nmodels = 0;
+            for (size_t m = 0; m < models->n; m++)
+                custom_provider_add_model(cp, j_as_str(models->items[m], ""));
+        }
+    }
+}
+
 static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_src) {
     if (!o || o->t != J_OBJ) return;
     const char *model = j_as_str(j_obj_get(o, "model"), "");
@@ -282,6 +382,14 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     JVal *discover = j_obj_get(o, "discoverModels");
     if (!discover) discover = j_obj_get(o, "discover_models");
     if (discover) c->discover_models = j_as_bool(discover, c->discover_models);
+
+    const char *dial = j_as_str(j_obj_get(o, "dialect"), "");
+    if (dial[0]) config_set_dialect(c, dial);
+    const char *kenv = j_as_str(j_obj_get(o, "apiKeyEnv"),
+                               j_as_str(j_obj_get(o, "api_key_env"), ""));
+    if (kenv[0]) snprintf(c->api_key_env, sizeof c->api_key_env, "%s", kenv);
+    JVal *provdefs = j_obj_get(o, "providers");
+    if (provdefs) settings_apply_providers(c, provdefs);
 
     /* "env" sets process environment variables for this session, exactly
      * like Claude Code's env block; FDX_* also feed the config. */
@@ -347,6 +455,8 @@ void config_load_settings(Config *c, const char *project_root) {
     char *home = fs_home_dir();
     snprintf(user, sizeof user, "%s/.config/fdx/settings.json", home);
     free(home);
+    /* provider definitions are re-read from every scope on each load */
+    c->nproviders = 0;
     if (project_root && project_root[0]) {
         snprintf(proj, sizeof proj, "%s/.fdx/settings.json", project_root);
         snprintf(local, sizeof local, "%s/.fdx/settings.local.json", project_root);
@@ -359,6 +469,29 @@ void config_load_settings(Config *c, const char *project_root) {
     /* environment variables keep their per-key precedence (Claude: a paired
      * env var overrides the settings key) */
     apply_env_overrides(c);
+    /* a custom provider's defaults fill whatever is still unset */
+    config_apply_provider(c);
+}
+
+const CustomProvider *config_provider_find(const Config *c, const char *id) {
+    if (!c || !id || !*id) return NULL;
+    char norm[FDX_PROVIDER_ID_MAX];
+    if (provider_slug(id, norm, sizeof norm) != 0) return NULL;
+    for (int i = 0; i < c->nproviders; i++)
+        if (!strcmp(c->providers[i].id, norm)) return &c->providers[i];
+    return NULL;
+}
+
+void config_apply_provider(Config *c) {
+    if (!c) return;
+    const CustomProvider *p = config_provider_find(c, c->provider);
+    if (!p) return;
+    if (!c->provider_base_url[0] && p->base_url[0])
+        snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", p->base_url);
+    if (!c->dialect[0] && p->dialect[0])
+        snprintf(c->dialect, sizeof c->dialect, "%s", p->dialect);
+    if (!c->api_key_env[0] && p->api_key_env[0])
+        snprintf(c->api_key_env, sizeof c->api_key_env, "%s", p->api_key_env);
 }
 
 /* ---- permission rule storage (shared with permissions.c) ---- */

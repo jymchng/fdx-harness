@@ -70,4 +70,10 @@ typedef struct Provider {
 
 Provider *provider_mock_new(const struct Config *cfg);
 
+/* The provider for a configuration: the built-in simulator only when
+ * cfg->provider is "mock" (the default when nothing is configured), an HTTP
+ * provider for everything else. A broken configuration is reported as an
+ * error in the conversation, never answered by the simulator. */
+Provider *provider_new(const Config *cfg);
+
 #endif

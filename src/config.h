@@ -10,6 +10,24 @@
 #define FDX_PERM_MAX_RULES 64
 #define FDX_PERM_RULE_MAX  256
 
+/* Custom provider definitions ("providers" in settings.json) and the
+ * free-form provider identity: a provider id is a slug, independent of the
+ * wire dialect it speaks. */
+#define FDX_PROVIDER_ID_MAX      64
+#define FDX_DIALECT_MAX          16
+#define FDX_KEY_ENV_MAX          64
+#define FDX_MAX_CUSTOM_PROVIDERS 16
+#define FDX_MAX_CUSTOM_MODELS    16
+
+typedef struct CustomProvider {
+    char id[FDX_PROVIDER_ID_MAX];
+    char base_url[256];
+    char dialect[FDX_DIALECT_MAX];       /* "anthropic" | "openai" | "" */
+    char api_key_env[FDX_KEY_ENV_MAX];
+    int  nmodels;
+    char models[FDX_MAX_CUSTOM_MODELS][64];
+} CustomProvider;
+
 /* where a rule came from (low to high precedence for the settings files) */
 enum {
     PERM_SRC_CONFIG = 0,   /* config.toml [permissions] */
@@ -36,8 +54,12 @@ typedef struct Config {
     int  auto_scroll;
 
     char default_model[64];
-    char provider[24];
+    char provider[FDX_PROVIDER_ID_MAX];
     char provider_base_url[256];
+    char dialect[FDX_DIALECT_MAX];     /* explicit wire dialect, "" = auto */
+    char api_key_env[FDX_KEY_ENV_MAX]; /* explicit API-key env var, "" = auto */
+    int  nproviders;                  /* custom "providers" definitions */
+    CustomProvider providers[FDX_MAX_CUSTOM_PROVIDERS];
     int  discover_models;             /* GET <baseUrl>/models for the /model picker */
     int  max_iterations;
     int  max_concurrent_agents;
@@ -111,6 +133,12 @@ int  config_load(Config *c, const char *explicit_path);
  * "trustProjectHooks" (allow project/local hooks to run). Environment
  * variables keep their per-key precedence after the files are applied. */
 void config_load_settings(Config *c, const char *project_root);
+
+/* Look up a custom provider definition by (normalized) id; NULL when absent. */
+const CustomProvider *config_provider_find(const Config *c, const char *id);
+/* Apply the custom definition of c->provider to the explicit fields that are
+ * still empty (base URL, dialect, key env). Called after settings load. */
+void config_apply_provider(Config *c);
 
 /* ---- permission rules (shared by the settings parser and permissions.c) ---- */
 

@@ -398,6 +398,7 @@ void sess_free(FdxSession *s) {
     evlog_free(&s->evlog);
     mgr_free(&s->mgr);
     free(s->clients);
+    free(s->ckpt);
     if (s->lock_fd >= 0) session_lock_release(s->lock_fd);
     runtime_dir_destroy(&s->rt);
     pthread_mutex_destroy(&s->mx);

@@ -219,12 +219,32 @@ static JVal *check_requests(Run *r, size_t expect) {
 
 /* ---- scenarios ---- */
 
+/* The simulator answers only when it is what is configured. */
+static void test_provider_choice(void) {
+    static const struct { const char *provider, *base, *name; } C[] = {
+        { "mock", "", "mock" },      { "", "", "mock" },
+        { "mock", "http://x", "mock" },
+        { "anthropic", "", "http" }, { "anthropic", "http://x", "http" },
+        { "gw", "", "http" },
+    };
+    for (size_t i = 0; i < sizeof C / sizeof C[0]; i++) {
+        Config cfg;
+        config_defaults(&cfg);
+        snprintf(cfg.provider, sizeof cfg.provider, "%s", C[i].provider);
+        snprintf(cfg.provider_base_url, sizeof cfg.provider_base_url, "%s", C[i].base);
+        Provider *p = provider_new(&cfg);
+        int http = !strcmp(p->name, "http");
+        CHECK(http == !strcmp(C[i].name, "http"));
+        p->free(p);
+    }
+}
+
 static void test_schema(void) {
     for (int anthropic = 0; anthropic < 2; anthropic++) {
         JVal *a = tool_schema_build(anthropic), *b = tool_schema_build(anthropic);
         char *sa = j_dump(a), *sb = j_dump(b);
         CHECK(!strcmp(sa, sb));
-        CHECK(j_arr_len(a) == 9);
+        CHECK(j_arr_len(a) == 12);
         for (size_t i = 0; i < j_arr_len(a); i++) {
             JVal *d = j_arr_get(a, i);
             if (!anthropic) d = j_obj_get(d, "function");
@@ -465,6 +485,49 @@ static void test_compact(void) {
     CHECK(strstr(first, "Focus for the summary: keep the parser fix"));
     j_free(stats);
     j_free(long_hist);
+}
+
+/* Switch the idle agent's model, as session.set_model does. */
+static void switch_model(Run *r, int anthropic) {
+    r->anthropic = anthropic;
+    snprintf(r->cfg.provider, sizeof r->cfg.provider, anthropic ? "anthropic" : "openai");
+    snprintf(r->cfg.default_model, sizeof r->cfg.default_model, "other-model");
+    Provider *old = r->a->prov, *np = provider_new(&r->cfg);
+    provider_adopt_history(np, old);
+    r->a->prov = np;
+    old->free(old);
+}
+
+/* The new model sees the conversation, in its own dialect: the mock rejects
+ * unpaired or foreign messages. */
+static void test_switch(int from, int to) {
+    fprintf(stderr, "-- switch the model, %s to %s\n", from ? "anthropic" : "openai",
+            to ? "anthropic" : "openai");
+    Run r;
+    put(proj, "notes.txt", "SEEN-BEFORE\n");
+    run_init(&r, from);
+    run_open(&r);
+    run_prompt(&r, "MOCK_STEPS=[[[\"Read\",{\"file_path\":\"notes.txt\"}],"
+               "[\"Read\",{\"file_path\":\"missing.txt\"}]]]", 1, NULL);
+    CHECK(r.a->status == AG_DONE);
+    j_free(check_requests(&r, 2));
+    switch_model(&r, to);
+    run_prompt(&r, "MOCK_STEPS=[[[\"LS\",{}]]]", 1, NULL);
+    CHECK(r.a->status == AG_DONE);
+    JVal *req = check_requests(&r, 2);
+    char *res = results_of(&r, req), *all = j_dump(req);
+    CHECK(strstr(res, "SEEN-BEFORE"));
+    CHECK(count(res, "\n") >= 3);
+    CHECK(strstr(all, "missing.txt"));
+    free(res); free(all); j_free(req);
+    switch_model(&r, from);             /* and back again */
+    run_prompt(&r, "hello", 1, NULL);
+    CHECK(r.a->status == AG_DONE);
+    req = check_requests(&r, 1);
+    all = j_dump(req);
+    CHECK(strstr(all, "SEEN-BEFORE"));
+    free(all); j_free(req);
+    mgr_free(&r.mgr);
 }
 
 static void test_dialect(int anthropic) {
@@ -798,6 +861,7 @@ int main(int argc, char **argv) {
     setenv("ANTHROPIC_API_KEY", "test-key", 1);
     setenv("OPENAI_API_KEY", "test-key", 1);
 
+    test_provider_choice();
     test_schema();
     test_memory();
     test_compact();
@@ -807,6 +871,9 @@ int main(int argc, char **argv) {
         test_dialect(0);
         test_history_ops(1);
         test_history_ops(0);
+        test_switch(1, 1);
+        test_switch(1, 0);
+        test_switch(0, 1);
     }
     if (server > 0) { kill(server, SIGTERM); waitpid(server, NULL, 0); }
 

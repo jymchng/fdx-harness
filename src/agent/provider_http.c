@@ -46,6 +46,7 @@
 #include <unistd.h>
 
 #define HTTP_MAX_TOKENS 8192
+#define HTTP_BODY_MAX   (64 * 1024)     /* bytes kept of a non-SSE response */
 #define HTTP_MAX_STEPS  50              /* when [agent] max_iterations is unset */
 #define HTTP_READ_LINES 2000            /* default Read limit */
 #define HTTP_RESULT_MAX (64 * 1024)     /* bytes of one tool result sent back */
@@ -60,8 +61,15 @@
 
 #define HTTP_STATUS_MARKER "__FDX_HTTP_STATUS__:"
 
+/* The output-limit field of an OpenAI-compatible request. Endpoints disagree:
+ * most take max_tokens, newer OpenAI models want max_completion_tokens and
+ * some gateways reject both. Learned from the endpoint's own 400. */
+typedef enum { LIMIT_MAX_TOKENS, LIMIT_MAX_COMPLETION, LIMIT_NONE } LimitField;
+
 typedef struct {
     Config cfg;
+    LimitField limit;
+    const char *catalog_env; /* key variable of the catalog entry, or NULL */
     JVal *msgs;          /* owned history: [{role, content}] */
     ProviderDialect dialect;
     char *system;        /* system prompt, built once per working directory */
@@ -297,6 +305,7 @@ typedef struct {
     PromptCacheUsage cache;  /* cache read / write tokens reported */
     int cache_seen;
     Sb errmsg;
+    Sb body;                 /* response lines that are not SSE */
 } Stream;
 
 /* Calls are keyed by stream index because parallel calls may interleave. */
@@ -400,12 +409,13 @@ static void handle_openai_event(Stream *s, JVal *v) {
 
 static int sse_line(void *ud, const char *line) {
     Stream *s = ud;
-    if (line[0] == '{') {
-        /* not SSE: an error response body, whose message is worth showing */
-        JVal *body = j_parse(line, strlen(line));
-        JVal *error = j_obj_get(body, "error");
-        if (error && error->t != J_NULL) stream_error(s, error);
-        j_free(body);
+    if (line[0] == '{' || line[0] == '[' || s->body.len) {
+        /* not SSE: an error response body, often pretty-printed over many
+         * lines; parsed when the response is complete */
+        if (s->body.len < HTTP_BODY_MAX) {
+            sb_add(&s->body, line);
+            sb_addch(&s->body, '\n');
+        }
         return 0;
     }
     if (strncmp(line, "data:", 5) != 0) return 0;
@@ -420,6 +430,17 @@ static int sse_line(void *ud, const char *line) {
         handle_openai_event(s, v);
     j_free(v);
     return 0;
+}
+
+/* The message of a plain JSON error response (an object, or an array holding
+ * one, as Google sends) is worth showing. */
+static void stream_finish_body(Stream *s) {
+    if (!s->body.len) return;
+    JVal *body = j_parse(s->body.s, s->body.len);
+    JVal *o = body && body->t == J_ARR ? j_arr_get(body, 0) : body;
+    JVal *error = o && o->t == J_OBJ ? j_obj_get(o, "error") : NULL;
+    if (error && error->t != J_NULL) stream_error(s, error);
+    j_free(body);
 }
 
 /* ---- tool translation ---- */
@@ -473,6 +494,49 @@ static char *slice_lines(char *data, long offset, long limit) {
     return out.s;
 }
 
+/* Normalize a shell id: Bash returns "proc-N"; older clients may pass just
+ * N. The engine's terminal tools expect the "proc-" prefix. */
+static void shell_id_arg(char *buf, size_t n, const char *v) {
+    if (!v) v = "";
+    while (*v == ' ') v++;
+    if (!strncmp(v, "proc-", 5)) snprintf(buf, n, "%s", v);
+    else if (*v) snprintf(buf, n, "proc-%s", v);
+    else buf[0] = 0;
+}
+
+/* Claude Code subagent types -> fdx roles. Unknown values pass through so the
+ * engine can report a precise error for a genuinely bad role. */
+static const char *map_subagent_type(const char *t) {
+    if (!t || !*t) return "coder";
+    if (str_ieq(t, "general-purpose") || str_ieq(t, "general") ||
+        str_ieq(t, "default")) return "coder";
+    if (str_ieq(t, "explore") || str_ieq(t, "explorer") ||
+        str_ieq(t, "search")) return "researcher";
+    if (str_ieq(t, "plan") || str_ieq(t, "planning")) return "planner";
+    if (str_ieq(t, "code-reviewer") || str_ieq(t, "review")) return "reviewer";
+    if (str_ieq(t, "test") || str_ieq(t, "testing") ||
+        str_ieq(t, "test-runner")) return "tester";
+    if (str_ieq(t, "debug") || str_ieq(t, "debugger")) return "debugger";
+    if (str_ieq(t, "integrate") || str_ieq(t, "integration")) return "integrator";
+    return t;
+}
+
+/* Keep only the lines of text that contain needle (BashOutput filter). */
+static char *filter_lines(const char *text, const char *needle) {
+    if (!needle || !*needle) return xstrdup(text ? text : "");
+    Sb b; sb_init(&b);
+    const char *p = text ? text : "";
+    while (*p) {
+        const char *nl = strchr(p, '\n');
+        size_t l = nl ? (size_t)(nl - p) + 1 : strlen(p);
+        char *line = xstrndup(p, l);
+        if (strstr(line, needle)) sb_add(&b, line);
+        free(line);
+        p += l;
+    }
+    return b.s;
+}
+
 /* Execute one model-requested call. Everything goes through ops->tool(), so
  * the engine's capability and approval gates decide. *out is always set and
  * *fail is 1 when the call failed or was denied. Returns -2 on cancel. */
@@ -503,11 +567,39 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
                                j_as_long(j_obj_get(in, "offset"), 1),
                                j_as_long(j_obj_get(in, "limit"), 0));
     } else if (!strcasecmp(name, "Bash")) {
-        char tbuf[32];
-        long tmo = j_as_long(j_obj_get(in, "timeout"), 0);
-        snprintf(tbuf, sizeof tbuf, "%ld", tmo);
-        rc = ops->tool(ops->ud, "run", j_as_str(j_obj_get(in, "command"), ""),
-                       tmo > 0 ? tbuf : NULL, NULL, out, &outlen, fail);
+        const char *cmd = j_as_str(j_obj_get(in, "command"), "");
+        if (j_as_bool(j_obj_get(in, "run_in_background"), 0)) {
+            rc = ops->tool(ops->ud, "terminal.start", cmd, NULL, NULL,
+                           out, &outlen, fail);
+        } else {
+            char tbuf[32];
+            long tmo = j_as_long(j_obj_get(in, "timeout"), 0);
+            snprintf(tbuf, sizeof tbuf, "%ld", tmo);
+            rc = ops->tool(ops->ud, "run", cmd, tmo > 0 ? tbuf : NULL, NULL,
+                           out, &outlen, fail);
+        }
+    } else if (!strcasecmp(name, "BashOutput")) {
+        char sid[32];
+        shell_id_arg(sid, sizeof sid,
+                     j_as_str(j_obj_get(in, "shell_id"),
+                              j_as_str(j_obj_get(in, "task_id"), "")));
+        rc = ops->tool(ops->ud, "terminal.read", sid, NULL, NULL, out, &outlen, fail);
+        if (rc == 0 && !*fail) {
+            char *filtered = filter_lines(*out ? *out : "",
+                                          j_as_str(j_obj_get(in, "filter"), ""));
+            free(*out);
+            *out = filtered;
+        }
+    } else if (!strcasecmp(name, "KillShell")) {
+        char sid[32];
+        shell_id_arg(sid, sizeof sid,
+                     j_as_str(j_obj_get(in, "shell_id"),
+                              j_as_str(j_obj_get(in, "task_id"), "")));
+        rc = ops->tool(ops->ud, "terminal.stop", sid, NULL, NULL, out, &outlen, fail);
+    } else if (!strcasecmp(name, "TaskStop")) {
+        const char *who = j_as_str(j_obj_get(in, "agent"),
+                                   j_as_str(j_obj_get(in, "task_id"), ""));
+        rc = ops->tool(ops->ud, "stop_agent", who, NULL, NULL, out, &outlen, fail);
     } else if (!strcasecmp(name, "Write")) {
         rc = ops->tool(ops->ud, "write", path, j_as_str(j_obj_get(in, "content"), ""),
                        NULL, out, &outlen, fail);
@@ -546,17 +638,21 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
         /* Claude Code's Agent/Task tool -> fdx subagent delegation */
         const char *desc = j_as_str(j_obj_get(in, "description"), "");
         rc = ops->tool(ops->ud, "spawn_agent", j_as_str(j_obj_get(in, "prompt"), desc),
-                       j_as_str(j_obj_get(in, "subagent_type"), "coder"), desc,
-                       out, &outlen, fail);
+                       map_subagent_type(j_as_str(j_obj_get(in, "subagent_type"), "")),
+                       desc, out, &outlen, fail);
     } else if (!strcasecmp(name, "spawn_agent")) {
         rc = ops->tool(ops->ud, "spawn_agent",
                        j_as_str(j_obj_get(in, "prompt"), j_as_str(j_obj_get(in, "task"), "")),
-                       j_as_str(j_obj_get(in, "role"), "coder"),
+                       map_subagent_type(j_as_str(j_obj_get(in, "role"), "")),
                        j_as_str(j_obj_get(in, "label"), ""), out, &outlen, fail);
     } else if (!strcasecmp(name, "TaskOutput") || !strcasecmp(name, "wait_agent")) {
         char tb[32];
-        snprintf(tb, sizeof tb, "%d", (int)j_as_long(j_obj_get(in, "timeout"), 30000));
-        rc = ops->tool(ops->ud, "wait_agent", j_as_str(j_obj_get(in, "agent"), "all"),
+        long timeout = j_as_long(j_obj_get(in, "timeout"), 30000);
+        if (!j_as_bool(j_obj_get(in, "block"), 1)) timeout = 0;
+        snprintf(tb, sizeof tb, "%ld", timeout);
+        rc = ops->tool(ops->ud, "wait_agent",
+                       j_as_str(j_obj_get(in, "agent"),
+                                j_as_str(j_obj_get(in, "task_id"), "all")),
                        tb, NULL, out, &outlen, fail);
     } else {
         *fail = 1;
@@ -591,6 +687,8 @@ static char *result_text(const char *out) {
     sb_addf(&b, "\n(truncated: first %zu of %zu bytes shown)", cut, len);
     return b.s;
 }
+
+static int http_run(AgentOps *ops, const char *prompt);
 
 /* ---- conversation history (one format per dialect) ---- */
 
@@ -681,6 +779,124 @@ static void add_result(HttpCtx *h, JVal *blocks, const char *id,
     free(text);
 }
 
+static void add_text_block(JVal *blocks, const char *text) {
+    if (!has_text(text)) return;
+    JVal *b = j_obj();
+    j_obj_set(b, "type", j_str("text"));
+    j_obj_set(b, "text", j_str(text));
+    j_arr_add(blocks, b);
+}
+
+/* Append one Messages API message to a chat completions history. */
+static void to_openai(JVal *out, JVal *m) {
+    const char *role = jstr(m, "role", "user");
+    JVal *content = j_obj_get(m, "content");
+    if (!content || content->t != J_ARR) {
+        j_arr_add(out, prompt_cache_clone(m));
+        return;
+    }
+    Sb text;
+    sb_init(&text);
+    JVal *calls = j_arr();
+    for (size_t i = 0; i < j_arr_len(content); i++) {
+        JVal *b = j_arr_get(content, i);
+        const char *type = jstr(b, "type", "");
+        if (!strcmp(type, "text")) {
+            sb_add(&text, jstr(b, "text", ""));
+        } else if (!strcmp(type, "tool_use")) {
+            char *args = j_dump(j_obj_get(b, "input"));
+            JVal *fn = j_obj(), *c = j_obj();
+            j_obj_set(fn, "name", j_str(jstr(b, "name", "")));
+            j_obj_set(fn, "arguments", j_str(args ? args : "{}"));
+            free(args);
+            j_obj_set(c, "id", j_str(jstr(b, "id", "")));
+            j_obj_set(c, "type", j_str("function"));
+            j_obj_set(c, "function", fn);
+            j_arr_add(calls, c);
+        } else if (!strcmp(type, "tool_result")) {
+            char *t = xstrdupf("%s%s", j_as_bool(j_obj_get(b, "is_error"), 0)
+                                       ? "Error: " : "", jstr(b, "content", ""));
+            JVal *r = message("tool", j_str(t));
+            free(t);
+            j_obj_set(r, "tool_call_id", j_str(jstr(b, "tool_use_id", "")));
+            j_arr_add(out, r);
+        }
+    }
+    size_t ncalls = j_arr_len(calls);
+    if (text.len || ncalls) {
+        JVal *t = message(role, text.len ? j_str(text.s) : j_null());
+        if (ncalls) j_obj_set(t, "tool_calls", calls);
+        j_arr_add(out, t);
+    }
+    if (!ncalls) j_free(calls);
+    sb_free(&text);
+}
+
+/* Append one chat completions message to a Messages API history. `results`
+ * is the open user message that collects the results of one turn, or NULL. */
+static void to_anthropic(JVal *out, JVal *m, JVal **results) {
+    const char *role = jstr(m, "role", "user");
+    JVal *calls = j_obj_get(m, "tool_calls");
+    if (!strcmp(role, "tool")) {
+        if (!*results) {
+            *results = j_arr();
+            j_arr_add(out, message("user", *results));
+        }
+        JVal *b = j_obj();
+        j_obj_set(b, "type", j_str("tool_result"));
+        j_obj_set(b, "tool_use_id", j_str(jstr(m, "tool_call_id", "")));
+        j_obj_set(b, "content", j_str(jstr(m, "content", "")));
+        j_arr_add(*results, b);
+        return;
+    }
+    *results = NULL;
+    if (!calls || calls->t != J_ARR) {
+        j_arr_add(out, prompt_cache_clone(m));
+        return;
+    }
+    JVal *content = j_arr();
+    add_text_block(content, jstr(m, "content", ""));
+    for (size_t i = 0; i < j_arr_len(calls); i++) {
+        JVal *c = j_arr_get(calls, i), *fn = j_obj_get(c, "function");
+        const char *args = jstr(fn, "arguments", "{}");
+        JVal *input = j_parse(args, strlen(args));
+        if (!input || input->t != J_OBJ) { j_free(input); input = j_obj(); }
+        JVal *b = j_obj();
+        j_obj_set(b, "type", j_str("tool_use"));
+        j_obj_set(b, "id", j_str(jstr(c, "id", "")));
+        j_obj_set(b, "name", j_str(jstr(fn, "name", "")));
+        j_obj_set(b, "input", input);
+        j_arr_add(content, b);
+    }
+    j_arr_add(out, message(role, content));
+}
+
+void provider_adopt_history(Provider *to, Provider *from) {
+    if (!to || !from || to == from || to->run != http_run || from->run != http_run)
+        return;
+    HttpCtx *a = to->ctx, *b = from->ctx;
+    pthread_mutex_lock(&b->hx);
+    JVal *msgs = b->msgs;
+    b->msgs = j_arr();
+    unsigned long next_call = b->next_call;
+    pthread_mutex_unlock(&b->hx);
+    if (a->dialect != b->dialect) {
+        JVal *out = j_arr(), *results = NULL;
+        for (size_t i = 0; i < j_arr_len(msgs); i++) {
+            JVal *m = j_arr_get(msgs, i);
+            if (a->dialect == PROV_DIALECT_ANTHROPIC) to_anthropic(out, m, &results);
+            else to_openai(out, m);
+        }
+        j_free(msgs);
+        msgs = out;
+    }
+    pthread_mutex_lock(&a->hx);
+    j_free(a->msgs);
+    a->msgs = msgs;
+    a->next_call = next_call;
+    pthread_mutex_unlock(&a->hx);
+}
+
 /* ---- request / run loop ---- */
 
 /* Cache control: Anthropic takes explicit ephemeral breakpoints (max 4);
@@ -692,7 +908,10 @@ static JVal *build_request(HttpCtx *h) {
     pthread_mutex_lock(&h->hx);
     JVal *req = j_obj();
     j_obj_set(req, "model", j_str(h->cfg.default_model));
-    j_obj_set(req, "max_tokens", j_num(HTTP_MAX_TOKENS));
+    if (h->dialect == PROV_DIALECT_ANTHROPIC || h->limit == LIMIT_MAX_TOKENS)
+        j_obj_set(req, "max_tokens", j_num(HTTP_MAX_TOKENS));
+    else if (h->limit == LIMIT_MAX_COMPLETION)
+        j_obj_set(req, "max_completion_tokens", j_num(HTTP_MAX_TOKENS));
     j_obj_set(req, "stream", j_bool(1));
     /* tools and system come first: they are the stable part of the prefix */
     j_obj_set(req, "tools", prompt_cache_clone(h->tools));
@@ -731,6 +950,8 @@ static void stream_clear_turn(Stream *s) {
     if (s->text.s) s->text.s[0] = 0;
     s->errmsg.len = 0;
     if (s->errmsg.s) s->errmsg.s[0] = 0;
+    s->body.len = 0;
+    if (s->body.s) s->body.s[0] = 0;
     s->error = 0;
     s->stop[0] = 0;
     s->cache_seen = 0;
@@ -744,6 +965,28 @@ static void stream_free(Stream *s) {
     s->toolcap = 0;
     sb_free(&s->text);
     sb_free(&s->errmsg);
+    sb_free(&s->body);
+}
+
+/* A 400 that names the output-limit field: pick the next spelling for this
+ * endpoint. Returns 1 when the request is worth sending again. */
+static int adapt_limit_field(HttpCtx *h, const Stream *s, const CurlResult *cr) {
+    if (h->dialect == PROV_DIALECT_ANTHROPIC || cr->status != 400 ||
+        !s->errmsg.s) return 0;
+    if (h->limit == LIMIT_MAX_TOKENS) {
+        if (strstr(s->errmsg.s, "max_completion_tokens"))
+            h->limit = LIMIT_MAX_COMPLETION;
+        else if (strstr(s->errmsg.s, "max_tokens"))
+            h->limit = LIMIT_NONE;
+        else return 0;
+        return 1;
+    }
+    if (h->limit == LIMIT_MAX_COMPLETION &&
+        strstr(s->errmsg.s, "max_completion_tokens")) {
+        h->limit = LIMIT_NONE;
+        return 1;
+    }
+    return 0;
 }
 
 /* Final, user-visible failure: keep a provider-reported message when the
@@ -763,6 +1006,32 @@ static void report_failure(AgentOps *ops, Stream *s, const CurlResult *cr) {
     }
     ops->text(ops->ud, "\n", 1);
     ops->text(ops->ud, msg, strlen(msg));
+
+    if (cr->status == 401 || cr->status == 403) {
+        const HttpCtx *h = s->h;
+        char env[FDX_KEY_ENV_MAX + FDX_PROVIDER_ID_MAX];
+        if (h->cfg.api_key_env[0] || h->catalog_env)
+            snprintf(env, sizeof env, "%s", h->cfg.api_key_env[0]
+                     ? h->cfg.api_key_env : h->catalog_env);
+        else
+            auth_key_env(h->cfg.provider, env, sizeof env);
+        char *hint = xstrdupf(
+            "\n%s provider '%s'. Run `fdx auth set %s` or set %s, then try again.",
+            h->key[0] ? "The endpoint refused the API key for"
+                      : "No API key is set for",
+            h->cfg.provider, h->cfg.provider, env);
+        ops->text(ops->ud, hint, strlen(hint));
+        free(hint);
+    }
+}
+
+/* Precedence (auth.c): explicit apiKeyEnv > catalog key env >
+ * <PROVIDER>_API_KEY > ~/.fdx/auth/credentials.json. */
+static void load_key(HttpCtx *h) {
+    char *key = auth_resolve_key_chain(h->cfg.provider, h->cfg.api_key_env,
+                                       h->catalog_env);
+    snprintf(h->key, sizeof h->key, "%s", key ? key : "");
+    free(key);
 }
 
 /* ---- model-written compaction ---- */
@@ -1018,6 +1287,16 @@ static void maybe_autocompact(HttpCtx *h, AgentOps *ops) {
 static int http_run(AgentOps *ops, const char *prompt) {
     HttpCtx *h = ops->prov_ctx;
     if (!h) return -1;
+    if (!h->url[0]) {
+        char *msg = xstrdupf(
+            "No base URL is configured for provider '%s'. Set \"baseUrl\" in "
+            "~/.config/fdx/settings.json, or FDX_BASE_URL.", h->cfg.provider);
+        ops->text(ops->ud, msg, strlen(msg));
+        free(msg);
+        return -1;
+    }
+    /* a key stored after this session started is picked up here */
+    if (!h->key[0]) load_key(h);
     if (!h->msgs) h->msgs = j_arr();
     const char *root = ops->root ? ops->root : ".";
     if (!h->system || strcmp(h->system_root, root) != 0) {
@@ -1063,6 +1342,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
         s.h = h;
         sb_init(&s.text);
         sb_init(&s.errmsg);
+        sb_init(&s.body);
 
         CurlResult cr = { 0, 0, -1 };
         int ok = 0;
@@ -1076,10 +1356,23 @@ static int http_run(AgentOps *ops, const char *prompt) {
             int rc = curl_stream(h->url, h->key,
                                  h->dialect == PROV_DIALECT_ANTHROPIC,
                                  payload, sse_line, &s, &cr);
+            stream_finish_body(&s);
             if (rc == 0 && (cr.status == 0 ||
                             (cr.status >= 200 && cr.status < 300))) {
                 ok = 1;
                 break;
+            }
+            if (rc == 0 && !(ops->cancel && *ops->cancel) &&
+                adapt_limit_field(h, &s, &cr)) {
+                log_msg(LOG_INFO, "provider %s: endpoint rejects the output "
+                        "limit field, adapting", h->cfg.provider);
+                stream_clear_turn(&s);
+                free(payload);
+                req = build_request(h);
+                payload = j_dump(req);
+                j_free(req);
+                attempt--;      /* not a failure; bounded by LimitField */
+                continue;
             }
             int transient = status_retryable(cr.status) ||
                             curl_rc_retryable(cr.curl_rc);
@@ -1277,32 +1570,31 @@ Provider *provider_http_new(const Config *cfg) {
     h->cfg = *cfg;
     pthread_mutex_init(&h->hx, NULL);
     h->msgs = j_arr();
-    h->dialect = !strcmp(cfg->provider, "anthropic") ? PROV_DIALECT_ANTHROPIC
-                                                     : PROV_DIALECT_OPENAI;
-    const char *key_env = h->dialect == PROV_DIALECT_ANTHROPIC
-                          ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY";
-    const char *default_url = "";
-    const char *provider_id = cfg->provider;
-
-    const ProviderModel *pm = provider_catalog_find(cfg->default_model);
-    if (pm && pm->dialect != PROV_DIALECT_MOCK) {
-        h->dialect = pm->dialect;
-        key_env = pm->key_env;
-        provider_id = pm->provider;
-        default_url = pm->base_url;
-        /* the catalog knows the model's window; an explicit
-         * [agent] context_window always wins (unknown models keep it) */
-        if (!cfg->context_window_set && pm->context_limit > 0)
-            h->cfg.context_window = pm->context_limit;
+    h->dialect = provider_dialect_resolve(cfg->provider, cfg->default_model,
+                                          cfg->dialect);
+    const char *base = cfg->provider_base_url;
+    const ProviderModel *pm = provider_catalog_match(cfg->provider,
+                                                     cfg->default_model);
+    if (pm) h->catalog_env = pm->key_env;
+    /* URL and first model only from the provider's own entry: a gateway that
+     * serves a listed model must not be swapped for the public endpoint */
+    if (pm && !strcmp(pm->provider, cfg->provider)) {
+        if (!base[0]) base = pm->base_url;
+        if (!strcmp(cfg->default_model, "default"))
+            snprintf(h->cfg.default_model, sizeof h->cfg.default_model, "%s",
+                     pm->model);
     }
-    const char *base = cfg->provider_base_url[0] ? cfg->provider_base_url : default_url;
-    /* Precedence (auth.c): environment variable > ~/.fdx/auth/credentials.json
-     * > none. The mock dialect never needs a key. */
-    char *key = h->dialect == PROV_DIALECT_MOCK
-                ? NULL : auth_resolve_key(provider_id, key_env);
-    snprintf(h->key, sizeof h->key, "%s", key ? key : "");
-    free(key);
-    if (h->dialect == PROV_DIALECT_ANTHROPIC)
+    /* the catalog knows the model's window; an explicit
+     * [agent] context_window always wins (unknown models keep it) */
+    const ProviderModel *wm = provider_catalog_find(cfg->default_model);
+    if (!cfg->context_window_set && wm && wm->dialect != PROV_DIALECT_MOCK &&
+        wm->context_limit > 0)
+        h->cfg.context_window = wm->context_limit;
+
+    load_key(h);
+    if (!base[0])
+        h->url[0] = 0;          /* reported by http_run */
+    else if (h->dialect == PROV_DIALECT_ANTHROPIC)
         snprintf(h->url, sizeof h->url, "%s/v1/messages", base);
     else
         snprintf(h->url, sizeof h->url, "%s/chat/completions", base);

@@ -27,10 +27,17 @@ typedef enum {
     ST_HELP,               /* "?" shortcut help overlay (Claude Code) */
     ST_TRANSCRIPT,         /* Ctrl+O transcript viewer */
     ST_RESUME,             /* persisted-conversation picker (--resume) */
+    ST_REWIND,             /* checkpoint menu (/rewind, double Esc) */
     ST_EXIT
 } AppState;
 
 enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME };
+
+/* one rewind checkpoint (a user message); the label is a one-line excerpt */
+typedef struct {
+    int msg_id;
+    char label[200];
+} RewindItem;
 
 typedef struct {
     int kind;
@@ -136,6 +143,15 @@ typedef struct {
     int *resume_idx; size_t resume_m;/* filtered view into resume_v */
     int resume_sel;
     char resume_note[256];
+    int resume_rename_active;       /* Ctrl+R prompt in the picker */
+    Editor resume_rename_ed;
+    int resume_show_archived;       /* Ctrl+A toggles archived entries */
+
+    /* rewind menu: checkpoints captured from the attached conversation */
+    RewindItem *rewind_v; size_t rewind_n;
+    int rewind_sel;
+    int rewind_code;                 /* also restore the files */
+    char rewind_note[256];
 
     char *attach_id;                 /* fdx session attach <id> */
 } App;
@@ -154,6 +170,7 @@ Attachment *app_add_attachment(App *ap, const char *content);
 void app_start_shell(App *ap, TuiSession *t, const char *cmd);  /* `!` shell mode */
 void app_show_help(App *ap);
 void app_open_resume_picker(App *ap);   /* persisted conversations of ap->root */
+void app_open_rewind(App *ap);          /* checkpoints of the attached session */
 
 /* helpers shared with render.c */
 TuiSession *app_session_by_id(App *ap, const char *id);
