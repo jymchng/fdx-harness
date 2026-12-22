@@ -12,6 +12,7 @@
 #include "agent/agent.h"        /* AgentStatus + Change for the mirror */
 #include "ipc/ipc.h"
 #include "runtime/runtime.h"    /* FDX_SESSION_ID_LEN */
+#include "session/sweep.h"
 
 typedef struct TuiSession {
     char id[FDX_SESSION_ID_LEN + 1];
@@ -22,6 +23,7 @@ typedef struct TuiSession {
     char op[256];
     pid_t pid;
     int responds;
+    int hung;                  /* process is there but misses its probes */
 
     /* IPC connection (only while attached) */
     FdxIpcClient *cl;
@@ -70,11 +72,11 @@ void tui_reject(TuiSession *t);
 int  tui_refresh_changes(TuiSession *t, int diff_index);
 int  tui_revert_change(TuiSession *t, int index);
 void tui_clear_history(TuiSession *t);
-/* one-shot live status refresh for hub tiles */
 int  tui_rename(TuiSession *t, const char *socket_path, const char *name);
 int  tui_set_model(TuiSession *t, const char *provider, const char *model,
                    const char *base_url);
-void tui_refresh_status(TuiSession *t, const char *socket_path);
+/* fold a background probe result into the record (UI thread); 1 = changed */
+int  tui_apply_probe(TuiSession *t, const SweepEntry *e);
 /* execution engine team panel (PRD 15.1): agent.list + agent ops */
 JVal *tui_team_fetch(TuiSession *t);              /* owned JVal array or NULL */
 int  tui_team_op(TuiSession *t, const char *method, const char *agent_name);

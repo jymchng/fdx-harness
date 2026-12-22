@@ -51,6 +51,12 @@ int  smgr_create(SessionManager *m, const char *project, const char *task,
 int  smgr_socket_path(const SessionManager *m, const char *id, char *out, size_t n);
 /* scan runtime dir; adopt live sessions; returns number found */
 int  smgr_discover(SessionManager *m);
+/* same without asking the sessions anything: no handshake, no wait, no
+ * cleanup. The state of a new session comes from its metadata. For the UI
+ * thread, which must not depend on a session answering. */
+int  smgr_adopt(SessionManager *m);
+/* collect children that exited (no zombies); never blocks */
+void smgr_reap(SessionManager *m);
 /* live status via IPC (observer hello + session.status); fills state */
 int  smgr_query_status(SessionManager *m, const char *id, char *state, size_t n);
 /* graceful stop (administrator hello + system.shutdown + wait) */

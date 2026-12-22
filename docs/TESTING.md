@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 32 suites
+make test          # all 33 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (32 entries).
+The suite list is the `TESTS` variable in the `Makefile` (33 entries).
 
 `make docs-check` verifies that the suite and visual-screen counts quoted in
 the docs match the `Makefile` and `tests/visual_capture.py`.
@@ -27,11 +27,13 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_framing | length-prefixed frames |
 | test_ipc | UDS server/client |
 | test_sessions | session lifecycle |
+| test_sweep | background session probes: a mute session never blocks the caller, back-off, recovery, full backlog, cancel on exit |
 | test_spawn | robust session spawning: bad paths, concurrent distinct sockets, IPC, survival after creator exits, startup timeout, CLI aliases |
 | test_recovery / test_recovery2 | crash recovery, disconnect-during-mission |
 | test_security | permission enforcement, path boundaries |
 | test_stress | bounded queues under load |
 | test_tools_exec | command tool: 4 MB throughput, 256 KB cap + truncation line, background children, timeout/cancel, exit codes, fd leaks; search outside the cwd |
+| test_hooks | settings.json lifecycle hooks: matchers, JSON stdin, exit codes, timeouts, trust |
 | test_taskboard / test_workspace / test_toolreg / test_approvals / test_orchestrator / test_subagents / test_engine_ipc | execution engine (subagents: spawn/wait, delegation depth, capability inheritance) |
 | test_provider_retry | provider HTTP retry policy: 429/5xx retry-then-success, exhaustion, fail-fast 401, cancel during backoff (against the mock Messages API) |
 

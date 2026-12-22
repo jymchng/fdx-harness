@@ -1,24 +1,24 @@
-<div align="center">
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img alt="fdx logo" src="assets/logo-light.svg" width="132">
+  </picture>
+</p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-  <img alt="fdx" src="assets/logo-light.svg" width="300">
-</picture>
+<h1 align="center">fdx</h1>
 
-# fdx
-
-[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
-![Language: C17](https://img.shields.io/badge/language-C17-blue.svg)
-![Platform: Linux | macOS](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey.svg)
-![Tests: passing](https://img.shields.io/badge/tests-passing-brightgreen.svg)
-[![Release](https://img.shields.io/github/v/release/jymchng/fdx-harness)](https://github.com/jymchng/fdx-harness/releases)
-[![Last commit](https://img.shields.io/github/last-commit/jymchng/fdx-harness)](https://github.com/jymchng/fdx-harness/commits/main)
-[![Issues](https://img.shields.io/github/issues/jymchng/fdx-harness)](https://github.com/jymchng/fdx-harness/issues)
-[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](#)
-[![Website](https://img.shields.io/badge/website-fdx--harness--website-000?logo=netlify)](https://github.com/jymchng/fdx-harness-website)
-[![Status: active](https://img.shields.io/badge/status-active-brightgreen)](#)
-
-</div>
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-yellow.svg"></a>
+  <img alt="Language: C17" src="https://img.shields.io/badge/language-C17-blue.svg">
+  <img alt="Platform: Linux | macOS" src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey.svg">
+  <img alt="Tests: passing" src="https://img.shields.io/badge/tests-passing-brightgreen.svg">
+  <a href="https://github.com/jymchng/fdx-harness/releases"><img alt="Release" src="https://img.shields.io/github/v/release/jymchng/fdx-harness"></a>
+  <a href="https://github.com/jymchng/fdx-harness/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/jymchng/fdx-harness"></a>
+  <a href="https://github.com/jymchng/fdx-harness/issues"><img alt="Issues" src="https://img.shields.io/github/issues/jymchng/fdx-harness"></a>
+  <a href="https://github.com/jymchng/fdx-harness/issues"><img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg"></a>
+  <a href="https://github.com/jymchng/fdx-harness-website"><img alt="Website" src="https://img.shields.io/badge/website-fdx--harness--website-000?logo=netlify"></a>
+  <img alt="Status: active" src="https://img.shields.io/badge/status-active-brightgreen">
+</p>
 
 **A terminal-native coding agent with a multi-session runtime and a multi-agent execution engine.** fdx 4.0 is written in C17 and runs on Linux and macOS.
 
@@ -376,7 +376,7 @@ src/
 ├── util.c/h            strbuf, paths, filesystem helpers, fuzzy match
 ├── runtime/            runtime_dir.c metadata.c discovery.c (+ runtime.h)
 ├── ipc/                json.c framing.c socket.c server.c client.c protocol.c events.c
-├── session/            session.c session_ipc.c session_agent.c session_main.c manager.c
+├── session/            session.c session_ipc.c session_agent.c session_main.c manager.c sweep.c
 ├── engine/             task_board.c workspace.c toolreg.c procmgr.c codeintel.c
 │                       approvals.c comm.c review.c integration.c persist.c core.c
 │                       orchestrator.c (+ engine.h)
@@ -415,7 +415,7 @@ Controller and View run in the TUI process; Model and Service live in the indepe
 
 ## Testing
 
-- `make test` - 32 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_conversation`, `test_storage`, `test_ux`, `test_fileindex` (`@` picker index). Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_spawn` (session process spawning, CLI aliases, startup timeout), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_tools_exec` (command throughput, cap, timeout/cancel, background children), `test_hooks` (settings.json lifecycle hooks: matchers, JSON stdin, exit codes, timeouts, trust), `test_approvals`, `test_orchestrator`, `test_subagents` (spawn/wait, delegation depth, capability inheritance), `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`).
+- `make test` - 33 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_conversation`, `test_storage`, `test_ux`, `test_fileindex` (`@` picker index). Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_spawn` (session process spawning, CLI aliases, startup timeout), `test_sweep` (background session probes with a mute session), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_tools_exec` (command throughput, cap, timeout/cancel, background children), `test_hooks` (settings.json lifecycle hooks: matchers, JSON stdin, exit codes, timeouts, trust), `test_approvals`, `test_orchestrator`, `test_subagents` (spawn/wait, delegation depth, capability inheritance), `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`).
 - `make smoke` - `tests/pty_smoke.py` drives the real binary in a pseudo-terminal through a full multi-session flow (session creation, attach, tool runs, `@` references, approvals over IPC, hub of live sessions, second session, diff review, status, clean exit) and asserts on the reconstructed screen.
 - `make visual-check` - 29 screens (24 golden frames + 5 invariant runs) captured from the real binary in a PTY at 80×24, 60×20, 100×30 and 40×16; `make visual` regenerates the goldens.
 - `make milestone` / `make milestone3` - CLI end-to-end demos: two independent Phase 2 sessions; the Phase 3 engine mission (multi-agent workspaces, integration, permission gate, interrupt/resume, TUI-disconnect survival, adversarial review gate).

@@ -27,6 +27,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 /* ---- helpers ---- */
 static void sys_msg(App *ap, const char *text) {
@@ -50,7 +51,7 @@ TuiSession *app_session_by_id(App *ap, const char *id) {
 int app_session_count(App *ap) {
     int n = 0;
     for (size_t i = 0; i < ap->nsess; i++)
-        if (ap->sess[i]->responds) n++;
+        if (ap->sess[i]->responds || ap->sess[i]->hung) n++;
     return n;
 }
 
@@ -63,8 +64,10 @@ TuiSession *app_pending_approval_session(App *ap) {
 
 /* adopt discovered sessions as TuiSession records (metadata + tile state) */
 void app_sync_sessions(App *ap) {
-    pthread_mutex_lock(&ap->smgr_mx);
-    smgr_discover(&ap->smgr);
+    /* held for seconds while a session is being created: the next sweep
+     * picks up whatever this call would have found */
+    if (pthread_mutex_trylock(&ap->smgr_mx) != 0) return;
+    smgr_adopt(&ap->smgr);
     for (size_t i = 0; i < ap->smgr.n; i++) {
         ManagedSession *r = &ap->smgr.v[i];
         if (!r->responds) continue;
@@ -94,10 +97,9 @@ static void hub_fetch_agents(App *ap) {
     j_free(ap->hub_agents);
     ap->hub_agents = NULL;
     ap->hub_agents_id[0] = 0;
-    ap->hub_agents_at = now_ms();
     if (!ap->hub_details) return;
     TuiSession *t = hub_selected(ap);
-    if (!t) return;
+    if (!t || t->hung) return;
     char sock[700];
     pthread_mutex_lock(&ap->smgr_mx);
     session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
@@ -520,6 +522,66 @@ static void finish_shell(App *ap) {
         }
     }
     ap->dirty = 1;
+}
+
+/* ---- external editor for the prompt (Ctrl+X Ctrl+E) ---- */
+
+/* POSIX shell single-quote (paths come from the runtime dir; still escape). */
+static void sh_quote(char *out, size_t n, const char *s) {
+    size_t o = 0;
+    if (n == 0) return;
+    out[o++] = '\'';
+    for (; *s && o + 5 < n; s++) {
+        if (*s == '\'') { memcpy(out + o, "'\\''", 4); o += 4; }
+        else out[o++] = *s;
+    }
+    out[o++] = '\'';
+    out[o < n ? o : n - 1] = 0;
+}
+
+/* Open the draft in $VISUAL/$EDITOR (fallback vi). The terminal is handed over
+ * while the editor runs and always restored afterwards; on failure or an empty
+ * result the draft is kept and the temp file is removed in every path. */
+static void open_external_editor(App *ap, Editor *e) {
+    const char *ed = getenv("VISUAL");
+    if (!ed || !*ed) ed = getenv("EDITOR");
+    if (!ed || !*ed) ed = "vi";
+
+    char tmpl[1024];
+    pthread_mutex_lock(&ap->smgr_mx);
+    const char *base = ap->smgr.rt.base;
+    snprintf(tmpl, sizeof tmpl, "%s/fdx-edit-XXXXXX", base[0] ? base : "/tmp");
+    pthread_mutex_unlock(&ap->smgr_mx);
+
+    int fd = mkstemp(tmpl);
+    if (fd < 0) { sys_msg_error(ap, "Editor: could not create a temp file."); return; }
+    (void)fchmod(fd, 0600);   /* mkstemp already uses 0600; keep it explicit */
+    int wrote = ed_draft_write(e, fd);
+    close(fd);
+    if (wrote != 0) {
+        unlink(tmpl);
+        sys_msg_error(ap, "Editor: could not write the draft.");
+        return;
+    }
+
+    char qpath[1200];
+    sh_quote(qpath, sizeof qpath, tmpl);
+    char cmd[1600];
+    snprintf(cmd, sizeof cmd, "%s %s", ed, qpath);
+
+    term_suspend();
+    int rc = system(cmd);
+    term_resume();
+    ap->dirty = 1;
+
+    int loaded = -1;
+    if (rc == 0) loaded = ed_draft_load(e, tmpl);
+    unlink(tmpl);
+
+    if (rc != 0) sys_msg_error(ap, "Editor exited with an error; draft kept.");
+    else if (loaded < 0) sys_msg_error(ap, "Editor: could not read the result; draft kept.");
+    else if (loaded == 0) sys_msg(ap, "Editor returned an empty draft; draft kept.");
+    else sys_msg(ap, "Draft updated in the editor (Ctrl+_ undoes).");
 }
 
 /* ---- help overlay ---- */
@@ -1089,6 +1151,14 @@ static void dispatch_conversation(App *ap, Key *k) {
         }
     }
 
+    /* Ctrl+X is a prefix: Ctrl+X Ctrl+E opens the draft in the external
+     * editor; any other key just consumes the prefix. */
+    if (ap->ctrl_x_armed) {
+        ap->ctrl_x_armed = 0;
+        if (k->code == CTRL_KEY('e')) open_external_editor(ap, e);
+        return;
+    }
+
     switch (k->code) {
         case K_PGUP: ap->cur->conv.scroll_off += rows + 20; return;
         case K_PGDN: ap->cur->conv.scroll_off -= rows + 20; if (ap->cur->conv.scroll_off < 0) ap->cur->conv.scroll_off = 0; return;
@@ -1160,6 +1230,7 @@ static void dispatch_conversation(App *ap, Key *k) {
         case CTRL_KEY('w'): ed_kill_word(e); return;
         case CTRL_KEY('y'): ed_yank(e); return;
         case CTRL_KEY('_'): ed_undo(e); return;
+        case CTRL_KEY('x'): ap->ctrl_x_armed = 1; return;
         case CTRL_KEY('b'):
             /* background: return to the hub; the session keeps running */
             app_sync_sessions(ap);
@@ -1276,6 +1347,7 @@ static void *create_thread_main(void *arg) {
     App *ap = arg;
     char id[9] = "";
     pthread_mutex_lock(&ap->smgr_mx);
+    smgr_adopt(&ap->smgr);     /* the session limit counts what is live now */
     int rc = smgr_create(&ap->smgr, ap->root,
                          ap->create_task[0] ? ap->create_task : NULL, id);
     pthread_mutex_unlock(&ap->smgr_mx);
@@ -1592,7 +1664,6 @@ static void dispatch(App *ap, Key *k) {
                         if (!t) break;
                         SegLine **lines = NULL;
                         size_t total = conv_build_lines(&t->conv, term_w(), NULL, 1, &lines);
-                        free(lines);
                         size_t marks[256]; size_t nm = 0;
                         size_t acc = 0;
                         for (size_t i = 0; i < t->conv.n && nm < 256; i++) {
@@ -1795,8 +1866,56 @@ static void skills_load(App *ap) {
     }
 }
 
+/* ---- background sweep: request + apply (UI thread, never waits) ---- */
+
+static void sweep_apply(App *ap) {
+    SweepEntry *v = NULL;
+    size_t n = sweeper_take(ap->sweeper, &v);
+    for (size_t i = 0; i < n; i++) {
+        TuiSession *t = app_session_by_id(ap, v[i].id);
+        if (!t) {
+            app_sync_sessions(ap);
+            t = app_session_by_id(ap, v[i].id);
+            if (!t) continue;                 /* a later sweep retries */
+            ap->dirty = 1;
+        }
+        if (tui_apply_probe(t, &v[i])) ap->dirty = 1;
+        /* details pane: agent.list of the selected session */
+        if (v[i].has_agents && ap->hub_details && hub_selected(ap) == t) {
+            j_free(ap->hub_agents);
+            ap->hub_agents = v[i].agents;
+            v[i].agents = NULL;
+            snprintf(ap->hub_agents_id, sizeof ap->hub_agents_id, "%s", t->id);
+            ap->dirty = 1;
+        }
+    }
+    sweeper_entries_free(v, n);
+}
+
+static void sweep_tick(App *ap) {
+    int gone = 0;
+    for (size_t i = 0; i < ap->nsess; i++) {
+        TuiSession *t = ap->sess[i];
+        if (t->attached || (!t->responds && !t->hung)) continue;
+        char sock[700];
+        session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
+        if (fs_exists(sock)) continue;
+        t->responds = 0;
+        t->hung = 0;
+        gone = 1;
+    }
+    if (gone) app_sync_sessions(ap);          /* registry index */
+    if (pthread_mutex_trylock(&ap->smgr_mx) == 0) {
+        smgr_reap(&ap->smgr);
+        pthread_mutex_unlock(&ap->smgr_mx);
+    }
+    TuiSession *sel = ap->hub_details && ap->state == ST_AGENTS_HUB ? hub_selected(ap) : NULL;
+    sweeper_request(ap->sweeper, sel ? sel->id : NULL);
+}
+
 int app_run(App *ap) {
     skills_load(ap);
+    ap->sweeper = sweeper_new(&ap->smgr.rt);
     ap->dirty = 1;
     while (ap->state != ST_EXIT) {
         /* drain internal events (background creation, shell completion) */
@@ -1854,26 +1973,10 @@ int app_run(App *ap) {
         int64_t now = now_ms();
         if (now - ap->last_discover > 2500) {
             ap->last_discover = now;
-            app_sync_sessions(ap);
-            pthread_mutex_lock(&ap->smgr_mx);
-            smgr_ping_all(&ap->smgr);
-            pthread_mutex_unlock(&ap->smgr_mx);
-            for (size_t i = 0; i < ap->nsess; i++) {
-                TuiSession *t = ap->sess[i];
-                if (t->attached) continue;
-                char sock[700];
-                pthread_mutex_lock(&ap->smgr_mx);
-                session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
-                pthread_mutex_unlock(&ap->smgr_mx);
-                if (fs_exists(sock)) tui_refresh_status(t, sock);
-            }
-            /* the details pane mirrors live agent status: refresh it on the
-             * same cadence while it is open (throttled to avoid IPC churn) */
-            if (ap->hub_details && ap->state == ST_AGENTS_HUB &&
-                now - ap->hub_agents_at > 2000)
-                hub_fetch_agents(ap);
+            sweep_tick(ap);
             ap->dirty = 1;
         }
+        sweep_apply(ap);
 
         /* spinner tick — state-driven: advances only while a session or a
          * local shell command is actually running (never when idle) */
@@ -1904,6 +2007,8 @@ int app_run(App *ap) {
         }
     }
 
+    sweeper_free(ap->sweeper);     /* cancels a probe in flight */
+    ap->sweeper = NULL;
     /* detach: sessions keep running (Rule 2); nothing else to clean up */
     for (size_t i = 0; i < ap->nsess; i++)
         tui_detach(ap->sess[i]);

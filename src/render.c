@@ -276,7 +276,6 @@ static void draw_conversation(App *ap, int y0, int rows) {
         }
     }
     for (int i = 0; i < nh; i++) segline_free(&hdr[i]);
-    free(lines);
 
     if (hint) {
         char buf[96];
@@ -324,7 +323,6 @@ static void draw_transcript(App *ap, int y0, int rows) {
             if (x >= W) break;
         }
     }
-    free(lines);
     if (ap->transcript_help) {
         const char *help = "↑↓ scroll · PgUp/PgDn page · { } prompts · ? close help · q/Esc close";
         put_right(y0 + rows - 1, help, ux_color(UXC_ACCENT), 0);
@@ -844,7 +842,8 @@ static int hub_status_color(AgentStatus s) {
 }
 
 static const char *hub_status_str(TuiSession *t, char *buf, size_t n) {
-    if (!t->responds) snprintf(buf, n, "dead");
+    if (t->hung) snprintf(buf, n, "not responding");
+    else if (!t->responds) snprintf(buf, n, "dead");
     else switch (t->status) {
         case AG_WORKING: snprintf(buf, n, "RUNNING"); break;
         case AG_WAITING: snprintf(buf, n, "WAITING"); break;
@@ -866,7 +865,7 @@ static void draw_hub_row(App *ap, int y, size_t i, int with_task, int W) {
     put_text(6, y, idlabel, FG_DEFAULT, sel ? AT_BOLD : 0, W - 6);
     char st[24];
     hub_status_str(t, st, sizeof st);
-    put_right(y, st, t->responds ? FG_GRAY : ux_color(UXC_ERROR), 0);
+    put_right(y, st, t->responds && !t->hung ? FG_GRAY : ux_color(UXC_ERROR), 0);
     if (with_task && t->task[0] && y + 1 < term_h()) {
         char *tr = ellipsize(t->task, W - 8);
         put_text(6, y + 1, tr, FG_GRAY, 0, W - 6);
@@ -975,12 +974,12 @@ static void draw_hub_details(App *ap, int y0, int rows, int W) {
     hub_status_str(t, st, sizeof st);
     if (compact)
         snprintf(line, sizeof line, "  stat %s · proc %s", st,
-                 t->responds ? t->state : "unreachable");
+                 t->responds && !t->hung ? t->state : "unreachable");
     else
         snprintf(line, sizeof line, "  status   %s · process %s", st,
-                 t->responds ? t->state : "unreachable");
+                 t->responds && !t->hung ? t->state : "unreachable");
     cut = ellipsize(line, W);
-    put_text(0, y, cut, t->responds ? hub_status_color(t->status)
+    put_text(0, y, cut, t->responds && !t->hung ? hub_status_color(t->status)
                                    : ux_color(UXC_ERROR), 0, W);
     free(cut);
     y++;

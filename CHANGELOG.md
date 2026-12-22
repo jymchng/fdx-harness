@@ -12,6 +12,9 @@ project uses [Semantic Versioning](https://semver.org/).
   stdin payloads, exit-code semantics (0 proceed, 2 block, other non-zero
   warn), timeout kill, regex matchers on tool names, project-hook trust
   gating and a `/hooks` listing. See `docs/ux/hooks-reference.md`.
+- External editor for the prompt (`Ctrl+X Ctrl+E`): opens the draft in
+  `$VISUAL`/`$EDITOR` (fallback `vi`) with the terminal suspended and
+  restored afterwards; a failing editor or an empty result keeps the draft.
 - Multi-entry kill ring in the prompt editors: consecutive kills append,
   identical repeats are deduped, and `Alt+Y` yank-pops through older kills
   (wrapping) after a `Ctrl+Y` yank.
@@ -49,6 +52,13 @@ project uses [Semantic Versioning](https://semver.org/).
   shows stderr in the transcript; over-long commands are refused, not cut off.
 - Content search works when the process cwd is not the project root, and no
   longer reads through symlinks that leave the root.
+- A session that accepts connections but never answers no longer freezes the
+  TUI. Discovery and health probes run on a background worker with short
+  timeouts; such a session is shown as `not responding` in the Agents Hub,
+  probed less often, and picked up again when it recovers. Startup and quitting
+  no longer wait for it either.
+- Discovery no longer blocks on a session whose connection backlog is full, and
+  no longer leaks its result list on every scan.
 
 ## [4.0.2] - 2026-12-21
 

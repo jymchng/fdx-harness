@@ -10,6 +10,11 @@ typedef struct { uint32_t cp; uint8_t fg, attr, flags; } Cell; /* flags: 1=wide 
 
 int  term_init(void);          /* 0 ok, -1 if not a tty */
 void term_restore(void);
+/* hand the terminal to an external program (Ctrl+X Ctrl+E editor): leave the
+ * alternate screen and restore the original mode; term_resume() re-enters raw
+ * mode and forces a full repaint. Buffers are kept across the pair. */
+void term_suspend(void);
+void term_resume(void);
 int  term_check_resize(void);  /* 1 if size changed */
 int  term_w(void);
 int  term_h(void);

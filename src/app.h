@@ -54,6 +54,7 @@ typedef struct {
 
     SessionManager smgr;             /* discovery + lifecycle (PRD 6) */
     pthread_mutex_t smgr_mx;         /* smgr is touched by the create thread */
+    Sweeper *sweeper;                /* background probes; lives in app_run */
     TuiSession **sess; size_t nsess, sesscap;
     TuiSession *cur;                 /* NULL when no sessions exist */
 
@@ -73,7 +74,6 @@ typedef struct {
     int hub_details;                 /* pane toggled on */
     JVal *hub_agents;                /* agent.list snapshot (owned) */
     char hub_agents_id[16];          /* session the snapshot belongs to */
-    int64_t hub_agents_at;           /* ms of the last fetch (throttle) */
     char hub_note[256];              /* last spawn result / error */
     int hub_note_err;
     int hub_spawn_active;            /* A prompt owns the keys */
@@ -96,6 +96,7 @@ typedef struct {
     Sb appr_comment;
     int esc_arm;               /* double-Esc arming (clear draft) */
     int64_t esc_arm_ms;
+    int ctrl_x_armed;          /* Ctrl+X prefix: next key is Ctrl+E (editor) */
     int64_t last_ctrlc_ms;     /* Ctrl+C 3-stage: interrupt -> clear -> exit */
     int ctrlc_stage;
     int64_t last_ctrld_ms;     /* Ctrl+D double-press exit (800 ms) */
@@ -146,6 +147,7 @@ void app_show_help(App *ap);
 TuiSession *app_session_by_id(App *ap, const char *id);
 TuiSession *app_pending_approval_session(App *ap);
 int  app_session_count(App *ap);          /* discovered sessions (PRD 13.3) */
-void app_sync_sessions(App *ap);          /* adopt discovered sessions */
+void app_sync_sessions(App *ap);          /* adopt discovered sessions; never
+                                           * waits for a session */
 
 #endif
