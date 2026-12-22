@@ -9,6 +9,7 @@
 #include "config.h"
 #include "fileindex.h"
 #include "input.h"
+#include "mention.h"
 #include "skills.h"
 #include "ux.h"
 #include "agent/agent.h"
@@ -45,8 +46,13 @@ typedef struct {
     char **all_items, **all_descs;   /* owned; unused for files */
     size_t nall;
     FileList *files;                 /* retained snapshot; NULL = not indexed yet */
+    MentionList mentions;            /* files + agents/skills/topics, sorted */
+    MentionExtra *extras;            /* owned picker-only rows */
+    size_t nextra, extracap;
+    int mentions_live;
     /* filtered view: owned arrays that borrow the strings above */
     char **items, **descs;
+    int *kinds;                      /* MentionKind per filtered row (files) */
     size_t n;
     size_t total;                    /* matches, including those past the view */
     int sel;

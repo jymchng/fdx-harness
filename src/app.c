@@ -434,8 +434,11 @@ void app_popup_close(App *ap) {
     fs_free_list(p->all_items, p->nall);
     fs_free_list(p->all_descs, p->nall);
     if (p->files) fileindex_release(ap->files, p->files);
+    mention_list_free(&p->mentions);
+    mention_extra_free(p->extras, p->nextra);
     free(p->items);
     free(p->descs);
+    free(p->kinds);
     memset(p, 0, sizeof *p);
     p->kind = POPUP_NONE;
 }
@@ -478,6 +481,64 @@ static void files_indexed(void *ud) {     /* index worker thread */
     ev_post(EV_FILES_INDEXED, 0);
 }
 
+/* agent rows: fdx's subagent roles, labelled like the reference */
+static const struct { AgentRole role; const char *desc; } AGENT_ROWS[] = {
+    { ROLE_LEAD,       "Coordinates the mission and delegates work to other agents." },
+    { ROLE_PLANNER,    "Breaks an objective into an ordered task plan." },
+    { ROLE_RESEARCHER, "Explores the project and gathers the context a task needs." },
+    { ROLE_ARCHITECT,  "Designs the implementation approach before code is written." },
+    { ROLE_CODER,      "Writes and edits code in an isolated workspace." },
+    { ROLE_TESTER,     "Runs tests and verifies that a change behaves as intended." },
+    { ROLE_DEBUGGER,   "Diagnoses failures and fixes their root cause." },
+    { ROLE_REVIEWER,   "Reviews changes adversarially before they are integrated." },
+    { ROLE_INTEGRATOR, "Integrates agent changes back into the project." },
+};
+
+/* Fills the picker-only rows: agents, skill paths and MCP resource topics. */
+static void mention_extras_build(App *ap, MentionExtra **v, size_t *n, size_t *cap) {
+    for (size_t i = 0; i < sizeof AGENT_ROWS / sizeof *AGENT_ROWS; i++) {
+        char text[80];
+        snprintf(text, sizeof text, "%s (agent)", agent_role_str(AGENT_ROWS[i].role));
+        mention_extra_push(v, n, cap, text, AGENT_ROWS[i].desc, MENT_AGENT);
+    }
+    for (size_t i = 0; i < ap->skills.n; i++) {
+        const Skill *sk = &ap->skills.v[i];
+        char *dir = xstrdupf("%s/", sk->dir);
+        mention_extra_push(v, n, cap, dir, NULL, MENT_DIR);
+        free(dir);
+        if (sk->path) mention_extra_push(v, n, cap, sk->path, NULL, MENT_FILE);
+    }
+    /* MCP resources are the reference's `◇ topic` rows; a session without
+     * a connected MCP server simply contributes none */
+    if (ap->cur && ap->cur->cl) {
+        int ok = 0;
+        JVal *resp = NULL;
+        if (ipc_client_request(ap->cur->cl, "mcp.resources", j_obj(), 1500,
+                               &ok, &resp) == 0 && ok) {
+            for (size_t i = 0; i < j_arr_len(resp); i++) {
+                JVal *r = j_arr_get(resp, i);
+                const char *uri = j_as_str(j_obj_get(r, "uri"), "");
+                const char *desc = j_as_str(j_obj_get(r, "description"), "");
+                const char *name = j_as_str(j_obj_get(r, "name"), "");
+                if (!uri[0]) continue;
+                mention_extra_push(v, n, cap, uri, desc[0] ? desc : name, MENT_TOPIC);
+            }
+        }
+        j_free(resp);
+    }
+}
+
+static void popup_mentions_rebuild(App *ap) {
+    Popup *p = &ap->popup;
+    mention_list_free(&p->mentions);
+    mention_extra_free(p->extras, p->nextra);
+    p->extras = NULL;
+    p->nextra = p->extracap = 0;
+    mention_extras_build(ap, &p->extras, &p->nextra, &p->extracap);
+    mention_list_build(&p->mentions, p->files, p->extras, p->nextra);
+    p->mentions_live = 1;
+}
+
 /* Shows the cached list at once and refreshes it in the background. The
  * caller sets token_start and filters. */
 void app_build_files_popup(App *ap) {
@@ -486,6 +547,7 @@ void app_build_files_popup(App *ap) {
         ap->files = fileindex_new(ap->root, FILEINDEX_MAX_FILES, files_indexed, NULL);
     ap->popup.kind = POPUP_FILES;
     ap->popup.files = fileindex_acquire(ap->files);
+    popup_mentions_rebuild(ap);
     fileindex_refresh(ap->files);
 }
 
@@ -496,6 +558,7 @@ static void popup_files_refreshed(App *ap) {
     char *was = p->n ? xstrdup(p->items[p->sel]) : NULL;
     FileList *old = p->files;
     p->files = fileindex_acquire(ap->files);
+    popup_mentions_rebuild(ap);
     app_popup_filter(ap);
     for (size_t i = 0; was && i < p->n; i++)
         if (!strcmp(p->items[i], was)) { p->sel = (int)i; break; }
@@ -551,12 +614,19 @@ void app_popup_filter(App *ap) {
     p->n = p->total = 0;
     if (p->kind == POPUP_FILES) {
         p->sel = 0;                       /* the best match */
-        if (p->files) {
+        p->n = 0;
+        p->descs = xrealloc(p->descs, (POPUP_VIEW_MAX + 1) * sizeof *p->descs);
+        p->kinds = xrealloc(p->kinds, (POPUP_VIEW_MAX + 1) * sizeof *p->kinds);
+        if (p->mentions_live) {
             uint32_t hit[POPUP_VIEW_MAX];
-            p->n = filelist_search(p->files, token, hit, POPUP_VIEW_MAX, &p->total);
+            p->n = mention_search(&p->mentions, token, hit, POPUP_VIEW_MAX, &p->total);
             p->items = xrealloc(p->items, (p->n + 1) * sizeof *p->items);
-            for (size_t i = 0; i < p->n; i++)
-                p->items[i] = (char *)filelist_path(p->files, hit[i]);
+            for (size_t i = 0; i < p->n; i++) {
+                const MentionItem *it = mention_item(&p->mentions, hit[i]);
+                p->items[i] = (char *)it->text;
+                p->descs[i] = (char *)it->desc;
+                p->kinds[i] = (int)it->kind;
+            }
         }
     } else if (p->kind == POPUP_COMMANDS) {
         /* Command-name matches rank before description-only matches: typing
@@ -665,6 +735,17 @@ static void app_set_model(App *ap, const char *prov, const char *model) {
                                    : "applies to new sessions (session busy or detached)"));
 }
 
+static size_t items_common_prefix(char **items, size_t n) {
+    if (!n || !items[0]) return 0;
+    size_t l = strlen(items[0]);
+    for (size_t i = 1; i < n && l; i++) {
+        size_t k = 0;
+        while (k < l && items[i][k] && items[i][k] == items[0][k]) k++;
+        l = k;
+    }
+    return l;
+}
+
 void app_popup_accept(App *ap) {
     if (ap->popup.kind == POPUP_NONE || ap->popup.n == 0) return;
     if (ap->popup.kind == POPUP_MODEL) {
@@ -704,6 +785,36 @@ void app_popup_accept(App *ap) {
     }
     Editor *e = ap->cur ? &ap->cur->ed : &ap->new_ed;
     const char *pick = ap->popup.items[ap->popup.sel];
+
+    /* Path-style completion first: when every visible row shares a longer
+     * prefix than what was typed, extend to it and keep the menu open
+     * (`@topic` -> `@instabox://topic/`), like the reference. */
+    if (ap->popup.kind == POPUP_FILES && ap->popup.n > 1) {
+        size_t cp = items_common_prefix(ap->popup.items, ap->popup.n);
+        char *tok = popup_token(ap);
+        if (cp > strlen(tok)) {
+            char *prefix = xstrndup(ap->popup.items[0], cp);
+            int quote = strpbrk(prefix, " \t\n") != NULL;
+            size_t ts = ap->popup.token_start;
+            size_t remove = e->cur > ts ? e->cur - ts : 0;
+            if (remove) {
+                memmove(e->buf.s + ts, e->buf.s + e->cur, e->buf.len - e->cur);
+                e->buf.len -= remove;
+                e->buf.s[e->buf.len] = 0;
+                e->cur = ts;
+            }
+            Sb ins; sb_init(&ins);
+            sb_addf(&ins, quote ? "@\"%s\"" : "@%s", prefix);
+            ed_insert(e, ins.s, ins.len);
+            sb_free(&ins);
+            free(prefix);
+            free(tok);
+            app_popup_filter(ap);
+            return;
+        }
+        free(tok);
+    }
+
     size_t ts = ap->popup.token_start;
     size_t remove = e->cur > ts ? e->cur - ts : 0;
     if (remove) {

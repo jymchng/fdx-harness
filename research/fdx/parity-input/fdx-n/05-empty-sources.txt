@@ -1,0 +1,35 @@
+===== 05-empty-sources =====
+keys: @ (skills + topics)
+---
+[1m ▟██████▙  fdx 4.0.41[0m
+[1m █  ✻   █  [0msession-091bfc17 ✓ · gpt-6-luna
+[1m ▜██████▛  [0;2m/data/workspace/parity-input-lab[0m
+
+[1m> [0mhi
+
+● Hi! What would you like help with?
+
+
+
+
+    + .fdx/                          [2mdirectory[0m
+    + .fdx/skills/                   [2mdirectory[0m
+    + .fdx/skills/demo/              [2mdirectory[0m
+    + .fdx/skills/demo/SKILL.md      [2mfile[0m
+  ❯ + [1m/data/workspace/parity-input…[0m  directory
+    + /data/workspace/parity-input…  [2mfile[0m
+    + README.md                      [2mfile[0m
+    + notes.txt                      [2mfile[0m
+    + notes/                         [2mdirectory[0m
+    + notes/inside.txt               [2mfile[0m
+    + src/                           [2mdirectory[0m
+    + src/main.c                     [2mfile[0m
+    + src/main/                      [2mdirectory[0m
+    + src/main/helper.c              [2mfile[0m
+    ◇ instabox://topic/topic_0       [2mtest topic 0[0m
+    ◇ instabox://topic/topic_1       [2mtest topic 1[0m
+    ◇ instabox://topic/topic_2       [2mtest topic 2[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0m@[7m [0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close[0m
