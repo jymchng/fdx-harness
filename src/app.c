@@ -3306,7 +3306,9 @@ static void skills_load(App *ap) {
         const Skill *sk = &ap->skills.v[i];
         char name[SKILL_MAX_NAME + 2];
         snprintf(name, sizeof name, "/%s", sk->name);
-        ux_command_add_dynamic(name, "", sk->desc);
+        char *menu = skills_menu_desc(sk);
+        ux_command_add_dynamic(name, "", menu ? menu : sk->desc);
+        free(menu);
     }
 }
 

@@ -29,6 +29,10 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Skill name conflicts now follow Claude Code precedence: a user skill wins
+  over a project skill with the same name (within one source the first sorted
+  directory wins), and `/` rows label the winner's source (`(user)` or
+  `(project)`).
 - Agents Hub grouping parity: lifecycle headers are selectable rows,
   `Alt+↑/↓` jumps between groups, `Enter` collapses or expands one (collapsed
   headers show their count), and the selection follows its row by identity

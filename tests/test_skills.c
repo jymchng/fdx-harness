@@ -121,11 +121,37 @@ static void test_project_precedence(void) {
     const Skill *sk = skills_find(&set, "dup");
     CHECK(sk != NULL);
     if (sk) {
-        CHECK(strcmp(sk->desc, "from project") == 0);
-        CHECK(sk->source == SKILL_SRC_PROJECT);
-        CHECK(strstr(sk->body, "project body") != NULL);
-        CHECK(strstr(sk->body, "user body") == NULL);
+        /* Claude Code: personal/user skills win over project skills. */
+        CHECK(strcmp(sk->desc, "from user") == 0);
+        CHECK(sk->source == SKILL_SRC_USER);
+        CHECK(strstr(sk->body, "user body") != NULL);
+        CHECK(strstr(sk->body, "project body") == NULL);
+        CHECK(strcmp(skills_source_label(sk->source), "user") == 0);
+        char *menu = skills_menu_desc(sk);
+        CHECK(menu && strcmp(menu, "from user (user)") == 0);
+        free(menu);
     }
+    skills_free(&set);
+}
+
+static void test_same_source_precedence(void) {
+    reset_dirs();
+    write_skill(g_home, ".config/fdx/skills/dup-a",
+        "---\nname: same\ndescription: user-a\n---\na\n");
+    write_skill(g_home, ".config/fdx/skills/dup-b",
+        "---\nname: same\ndescription: user-b\n---\nb\n");
+    write_skill(g_proj, ".fdx/skills/pdup-a",
+        "---\nname: psame\ndescription: project-a\n---\na\n");
+    write_skill(g_proj, ".fdx/skills/pdup-b",
+        "---\nname: psame\ndescription: project-b\n---\nb\n");
+
+    SkillSet set;
+    skills_init(&set);
+    CHECK(skills_discover(&set, g_proj) == 2);
+    const Skill *sk = skills_find(&set, "same");
+    CHECK(sk && sk->source == SKILL_SRC_USER && strcmp(sk->desc, "user-a") == 0);
+    sk = skills_find(&set, "psame");
+    CHECK(sk && sk->source == SKILL_SRC_PROJECT && strcmp(sk->desc, "project-a") == 0);
     skills_free(&set);
 }
 
@@ -277,6 +303,7 @@ int main(void) {
     test_missing_dirs();
     test_discovery_and_frontmatter();
     test_project_precedence();
+    test_same_source_precedence();
     test_malformed();
     test_truncation();
     test_arguments_and_command_files();

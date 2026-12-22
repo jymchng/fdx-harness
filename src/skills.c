@@ -248,12 +248,12 @@ static void skill_fields_free(Skill *sk) {
     memset(sk, 0, sizeof *sk);
 }
 
-/* insert or replace: project skills shadow user skills; within one source
- * the first (directory-sorted) skill keeps the name */
+/* insert or replace: Claude Code's precedence is user over project; within
+ * one source the first (directory-sorted) skill keeps the name */
 static void skills_push(SkillSet *s, Skill sk) {
     for (size_t i = 0; i < s->n; i++) {
         if (strcmp(s->v[i].name, sk.name) != 0) continue;
-        if (s->v[i].source >= sk.source) {
+        if (s->v[i].source <= sk.source) {
             skill_fields_free(&sk);
             return;
         }
@@ -442,6 +442,15 @@ const Skill *skills_find(const SkillSet *s, const char *name) {
     for (size_t i = 0; i < s->n; i++)
         if (strcmp(s->v[i].name, name) == 0) return &s->v[i];
     return NULL;
+}
+
+const char *skills_source_label(SkillSource src) {
+    return src == SKILL_SRC_PROJECT ? "project" : "user";
+}
+
+char *skills_menu_desc(const Skill *sk) {
+    if (!sk) return NULL;
+    return xstrdupf("%s (%s)", sk->desc ? sk->desc : "", skills_source_label(sk->source));
 }
 
 /* ---------- argument substitution ---------- */
