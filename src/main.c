@@ -791,6 +791,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ed_init(&ap.rename_ed);
     ed_init(&ap.hub_spawn_ed);
     ed_init(&ap.hub_reply_ed);
+    ed_init(&ap.hub_filter_ed);
     ed_init(&ap.resume_ed);
     ed_init(&ap.resume_rename_ed);
     sb_init(&ap.stash);
@@ -919,6 +920,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ed_free(&ap.rename_ed);
     ed_free(&ap.hub_spawn_ed);
     ed_free(&ap.hub_reply_ed);
+    ed_free(&ap.hub_filter_ed);
     ed_free(&ap.resume_ed);
     ed_free(&ap.resume_rename_ed);
     free(ap.resume_v);
@@ -929,6 +931,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     if (ap.cur) snprintf(resume_hint_id, sizeof resume_hint_id, "%s", ap.cur->id);
     for (size_t i = 0; i < ap.nsess; i++) tui_free(ap.sess[i]);
     free(ap.sess);
+    free(ap.hub_view);
     smgr_free(&ap.smgr);
     term_restore();
     if (resume_hint_id[0])
