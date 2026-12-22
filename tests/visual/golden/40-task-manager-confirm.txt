@@ -1,0 +1,24 @@
+✻ fdx / Background tasks                                               1 running
+› proc-1  running 4s    lead-1  echo long running; sleep 30
+    long running
+    Stop proc-1?  y confirm · n cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  y confirm stop · n cancel

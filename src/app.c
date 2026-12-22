@@ -2560,6 +2560,16 @@ static void dispatch(App *ap, Key *k) {
                 case K_UP: if (ap->team_sel > 0) ap->team_sel--; break;
                 case K_DOWN: if (ap->team_sel < (int)n - 1) ap->team_sel++; break;
                 case K_CHAR: {
+                    if (k->cp == 'b' || k->cp == 'B') {
+                        j_free(ap->tasks);
+                        ap->tasks = tui_terminal_list(ap->cur);
+                        ap->tasks_sel = 0;
+                        ap->tasks_confirm = 0;
+                        ap->last_tasks_refresh = now_ms();
+                        ap->state = ST_TASKS;
+                        ap->dirty = 1;
+                        break;
+                    }
                     if (!ap->cur || n == 0) break;
                     JVal *a = j_arr_get(ap->team, (size_t)ap->team_sel);
                     const char *name = j_as_str(j_obj_get(a, "name"), "");
@@ -2586,6 +2596,49 @@ static void dispatch(App *ap, Key *k) {
                     break;
                 default: break;
             }
+            break;
+        }
+        case ST_TASKS: {
+            JVal *procs = ap->tasks ? j_obj_get(ap->tasks, "processes") : NULL;
+            size_t n = procs ? j_arr_len(procs) : 0;
+            if (ap->tasks_sel >= (int)n) ap->tasks_sel = (int)n - 1;
+            if (ap->tasks_sel < 0) ap->tasks_sel = 0;
+            if (ap->tasks_confirm) {
+                if (k->code == K_ESC || (k->code == K_CHAR && (k->cp == 'n' || k->cp == 'N'))) {
+                    ap->tasks_confirm = 0;
+                    break;
+                }
+                int confirm = k->code == K_ENTER ||
+                              (k->code == K_CHAR && (k->cp == 'y' || k->cp == 'Y'));
+                if (confirm && n > 0) {
+                    JVal *p = j_arr_get(procs, (size_t)ap->tasks_sel);
+                    const char *pid = j_as_str(j_obj_get(p, "proc_id"), "");
+                    tui_terminal_stop(ap->cur, pid);
+                    j_free(ap->tasks);
+                    ap->tasks = tui_terminal_list(ap->cur);
+                    ap->tasks_confirm = 0;
+                }
+                break;
+            }
+            switch (k->code) {
+                case K_UP: if (ap->tasks_sel > 0) ap->tasks_sel--; break;
+                case K_DOWN: if (ap->tasks_sel < (int)n - 1) ap->tasks_sel++; break;
+                case K_CHAR:
+                    if ((k->cp == 'x' || k->cp == 'X') && n > 0) {
+                        JVal *p = j_arr_get(procs, (size_t)ap->tasks_sel);
+                        if (j_as_bool(j_obj_get(p, "running"), 0)) ap->tasks_confirm = 1;
+                    } else if (k->cp == 'r' || k->cp == 'R') {
+                        j_free(ap->tasks);
+                        ap->tasks = tui_terminal_list(ap->cur);
+                        ap->last_tasks_refresh = now_ms();
+                    }
+                    break;
+                case K_ESC: case CTRL_KEY('c'):
+                    ap->state = ST_TEAM;
+                    break;
+                default: break;
+            }
+            ap->dirty = 1;
             break;
         }
         case ST_HELP: {
@@ -2977,6 +3030,14 @@ int app_run(App *ap) {
         }
         sweep_apply(ap);
 
+        /* the task manager shows live output while it is open */
+        if (ap->state == ST_TASKS && now - ap->last_tasks_refresh > 700) {
+            ap->last_tasks_refresh = now;
+            j_free(ap->tasks);
+            ap->tasks = tui_terminal_list(ap->cur);
+            ap->dirty = 1;
+        }
+
         /* spinner tick — state-driven: advances only while a session or a
          * local shell command is actually running (never when idle) */
         int working = ap->shell_busy;
@@ -3013,6 +3074,8 @@ int app_run(App *ap) {
         tui_detach(ap->sess[i]);
     j_free(ap->team);
     ap->team = NULL;
+    j_free(ap->tasks);
+    ap->tasks = NULL;
     j_free(ap->hub_agents);
     ap->hub_agents = NULL;
     ux_command_clear_dynamic();

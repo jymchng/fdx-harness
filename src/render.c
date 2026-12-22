@@ -111,6 +111,16 @@ static void draw_header(App *ap) {
         size_t n = ap->team ? j_arr_len(ap->team) : 0;
         snprintf(right, sizeof right, "%zu agent%s%s", n, n == 1 ? "" : "s", "");
         put_right(0, right, FG_GRAY, 0);
+    } else if (ap->state == ST_TASKS) {
+        snprintf(left, sizeof left, "✻ fdx / Background tasks");
+        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
+        JVal *procs = ap->tasks ? j_obj_get(ap->tasks, "processes") : NULL;
+        int running = 0;
+        for (size_t i = 0; procs && i < j_arr_len(procs); i++)
+            if (j_as_bool(j_obj_get(j_arr_get(procs, i), "running"), 0)) running++;
+        char right[64];
+        snprintf(right, sizeof right, "%d running", running);
+        put_right(0, right, FG_GRAY, 0);
     } else if (ap->state == ST_APPROVAL) {
         snprintf(left, sizeof left, "✻ fdx / Permission Required");
         put_text(0, 0, left, ux_color(UXC_WARNING), AT_BOLD, W);
@@ -830,7 +840,10 @@ static void draw_footer(App *ap, int y0) {
         else if (ap->state == ST_REWIND)
             hints = "↑↓ checkpoint · tab code on/off · enter rewind · esc cancel";
         else if (ap->state == ST_TEAM)
-            hints = "↑↓ agent · P pause · R resume · S stop · F refresh · esc back";
+            hints = "↑↓ agent · P pause · R resume · S stop · F refresh · B background tasks · esc back";
+        else if (ap->state == ST_TASKS)
+            hints = ap->tasks_confirm ? "y confirm stop · n cancel"
+                                      : "↑↓ select · x stop · r refresh · esc back";
         else if (ap->state == ST_APPROVAL)
             hints = "Esc to cancel · Tab to amend · Enter to confirm";
         else if (ap->state == ST_CHANGE_REVIEW)
@@ -887,6 +900,70 @@ static void draw_team(App *ap, int y0, int rows) {
         put_text(34, y, status,
                  strcasestr(status, "run") ? ux_color(UXC_SUCCESS) : FG_GRAY, 0, W - 34);
         y++;
+    }
+}
+
+/* ---- background terminal task manager ---- */
+static void draw_tasks(App *ap, int y0, int rows) {
+    int W = term_w();
+    JVal *procs = ap->tasks ? j_obj_get(ap->tasks, "processes") : NULL;
+    size_t n = procs ? j_arr_len(procs) : 0;
+    if (n == 0) {
+        put_text(0, y0, "No background tasks.", FG_GRAY, AT_DIM, W);
+        put_text(0, y0 + 1, "Terminal tools (start/read/stop) appear here while they run.",
+                 FG_GRAY, AT_DIM, W);
+        return;
+    }
+    int y = y0;
+    for (size_t i = 0; i < n && y < y0 + rows; i++) {
+        JVal *p = j_arr_get(procs, i);
+        int sel = (int)i == ap->tasks_sel;
+        const char *pid = j_as_str(j_obj_get(p, "proc_id"), "?");
+        const char *cmd = j_as_str(j_obj_get(p, "command"), "");
+        const char *agent = j_as_str(j_obj_get(p, "agent"), "");
+        int running = j_as_bool(j_obj_get(p, "running"), 0);
+        int exitc = (int)j_as_long(j_obj_get(p, "exit_code"), -1);
+        int runtime = (int)j_as_long(j_obj_get(p, "runtime_seconds"), 0);
+        char status[40];
+        if (running) snprintf(status, sizeof status, "running %ds", runtime);
+        else snprintf(status, sizeof status, "done%s", exitc >= 0 ? "" : "");
+        put_text(0, y, sel ? "› " : "  ", ux_color(UXC_ACCENT), sel ? AT_BOLD : 0, W);
+        char row[600];
+        snprintf(row, sizeof row, "proc-%s  %-12s  %s  %s", pid, status, agent[0] ? agent : "-", cmd);
+        put_text(2, y, row, running ? FG_DEFAULT : FG_GRAY, sel ? AT_REV : 0, W - 2);
+        if (!running && exitc >= 0) {
+            char ec[32];
+            snprintf(ec, sizeof ec, "  exit %d", exitc);
+            put_text(W - (int)strlen(ec), y, ec, exitc == 0 ? ux_color(UXC_SUCCESS) : ux_color(UXC_ERROR), 0, (int)strlen(ec));
+        }
+        y++;
+        if (sel) {
+            const char *out = j_as_str(j_obj_get(p, "output"), "");
+            size_t total = count_lines(out);
+            size_t skip = total > 8 ? total - 8 : 0;
+            const char *q = out;
+            size_t lineNo = 0;
+            while (q && *q && y < y0 + rows - 1) {
+                const char *nl = strchr(q, '\n');
+                size_t len = nl ? (size_t)(nl - q) : strlen(q);
+                if (lineNo++ >= skip) {
+                    char *line = xstrndup(q, len);
+                    put_text(4, y, line, FG_GRAY, AT_DIM, W - 4);
+                    free(line);
+                    y++;
+                }
+                if (!nl) break;
+                q = nl + 1;
+            }
+            if (total == 0) {
+                put_text(4, y++, "(no output yet)", FG_GRAY, AT_DIM, W - 4);
+            }
+            if (ap->tasks_confirm) {
+                char ask[64];
+                snprintf(ask, sizeof ask, "Stop proc-%s?  y confirm · n cancel", pid);
+                put_text(4, y++, ask, ux_color(UXC_WARNING), AT_BOLD, W - 4);
+            }
+        }
     }
 }
 
@@ -1870,6 +1947,8 @@ void ui_render(App *ap) {
         draw_rewind(ap, header, conv_rows);
     } else if (ap->state == ST_TEAM) {
         draw_team(ap, header, conv_rows);
+    } else if (ap->state == ST_TASKS) {
+        draw_tasks(ap, header, conv_rows);
     } else if (ap->state == ST_APPROVAL) {
         draw_approval(ap, header, conv_rows);
     } else if (ap->state == ST_CHANGE_REVIEW) {

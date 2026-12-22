@@ -611,6 +611,47 @@ def render_background():
     return goldens
 
 
+def render_tasks():
+    """Background task manager: empty list, running row, kill confirmation and
+    the stopped state."""
+    goldens = {}
+
+    app = start_app(MAIN_COLS, MAIN_ROWS)
+    try:
+        time.sleep(0.6)
+        send(app, "N", 0.6)
+        send(app, "hello\r", 0.5)
+        assert wait_for(app, "Anything else becomes a plan", 16.0), "greet for tasks"
+        assert wait_idle(app), "idle before tasks"
+        send(app, "\x14", 0.5)                          # Ctrl+T agents panel
+        send(app, "b", 0.6)                             # background tasks
+        settle(app)
+        goldens["38-task-manager-empty"] = frame(app)
+    finally:
+        cleanup(app)
+
+    app = start_app(MAIN_COLS, MAIN_ROWS)
+    try:
+        time.sleep(0.6)
+        send(app, "N", 0.6)
+        send(app, "terminal long\r", 0.6)
+        assert wait_for(app, "Do you want to proceed?", 12.0), "approval for long terminal"
+        send(app, "\r", 1.5)
+        assert wait_idle(app), "idle after long terminal start"
+        send(app, "\x14", 0.5)
+        send(app, "b", 0.6)
+        settle(app)
+        goldens["39-task-manager-running"] = frame(app)
+
+        send(app, "x", 0.4)
+        goldens["40-task-manager-confirm"] = frame(app)
+        send(app, "y", 1.2)
+        settle(app)
+        goldens["41-task-manager-stopped"] = frame(app)
+    finally:
+        cleanup(app)
+    return goldens
+
 TINY_COLS, TINY_ROWS = 40, 16
 
 
@@ -669,6 +710,7 @@ def main():
     goldens.update(render_narrow())
     goldens.update(render_model())
     goldens.update(render_background())
+    goldens.update(render_tasks())
     invs.update(render_tiny())
     fails = 0
 
