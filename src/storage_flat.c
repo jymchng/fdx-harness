@@ -268,6 +268,15 @@ static int read_session_summary(const char *path, const char *id, StoredSession 
             if (sscanf(line, "M %d %d %ld %zu", &mid, &type, &ts, &len) != 4) continue;
             char *content = read_payload(f, len);
             fgetc(f);
+            if (content[0]) {
+                /* one-line preview of the last message for the picker */
+                size_t w = 0;
+                for (size_t k = 0; content[k] && w < sizeof out->preview - 1; k++) {
+                    char ch = content[k];
+                    out->preview[w++] = (ch == '\n' || ch == '\r' || ch == '\t') ? ' ' : ch;
+                }
+                out->preview[w] = 0;
+            }
             free(content);
             out->msg_count++;
             if (ts > out->last_active) out->last_active = ts;

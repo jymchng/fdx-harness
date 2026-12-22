@@ -15,6 +15,8 @@ typedef struct {
     char title[512];      /* agent task / rename, may be empty */
     long last_active;     /* epoch seconds of the last message (or update) */
     long msg_count;       /* persisted messages */
+    char preview[200];    /* one-line excerpt of the last message */
+    int archived;         /* hidden from the default picker (sidecar marker) */
 } StoredSession;
 
 /* open (or create) the session store for this project; 0 = ok */

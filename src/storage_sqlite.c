@@ -272,6 +272,7 @@ typedef struct {
     char title[512];
     long last_active;
     long msg_count;
+    char preview[200];
 } Agg;
 
 typedef struct { Agg *v; size_t n, cap; } AggVec;
@@ -317,6 +318,19 @@ static int list_msgs_cb(void *ud, int argc, char **argv, char **col) {
     return 0;
 }
 
+static int list_preview_cb(void *ud, int argc, char **argv, char **col) {
+    (void)col;
+    if (argc < 2 || !argv[0] || !argv[1] || !argv[1][0]) return 0;
+    Agg *a = agg_get(ud, argv[0]);
+    size_t w = 0;
+    for (size_t k = 0; argv[1][k] && w < sizeof a->preview - 1; k++) {
+        char ch = argv[1][k];
+        a->preview[w++] = (ch == '\n' || ch == '\r' || ch == '\t') ? ' ' : ch;
+    }
+    a->preview[w] = 0;
+    return 0;
+}
+
 static int cmp_stored_sqlite(const void *a, const void *b) {
     const StoredSession *x = a, *y = b;
     if (x->last_active != y->last_active) return x->last_active < y->last_active ? 1 : -1;
@@ -349,6 +363,9 @@ int storage_list_sessions(const char *project_root, StoredSession **out, size_t 
         "SELECT project_path, COUNT(*), MAX(created_at) FROM messages"
         " GROUP BY project_path;",
         list_msgs_cb, &g, NULL);
+    sqlite3_exec(db,
+        "SELECT project_path, content FROM messages ORDER BY project_path, id;",
+        list_preview_cb, &g, NULL);
     sqlite3_close(db);
 
     char prefix[1300];
@@ -368,6 +385,7 @@ int storage_list_sessions(const char *project_root, StoredSession **out, size_t 
             memset(&v[nv], 0, sizeof v[nv]);
             snprintf(v[nv].id, sizeof v[nv].id, "%s", id);
             snprintf(v[nv].title, sizeof v[nv].title, "%s", a->title);
+            snprintf(v[nv].preview, sizeof v[nv].preview, "%s", a->preview);
             v[nv].last_active = a->last_active;
             v[nv].msg_count = a->msg_count;
             nv++;
