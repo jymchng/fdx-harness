@@ -2656,9 +2656,21 @@ static void copy_current_block(App *ap) {
     char *owned = NULL;
     if (ap->state == ST_APPROVAL) {
         TuiSession *t = app_pending_approval_session(ap);
-        if (t && !strcmp(t->appr_kind, "plan") && t->appr_plan && t->appr_plan[0]) {
-            text = t->appr_plan;
-            kind = "plan";
+        if (t) {
+            owned = ux_approval_copy(t->appr_title, t->appr_target, t->appr_reason,
+                                     t->appr_preview,
+                                     !strcmp(t->appr_kind, "plan") ? t->appr_plan : NULL);
+            if (owned) {
+                text = owned;
+                kind = !strcmp(t->appr_kind, "plan") ? "plan" : "approval";
+            }
+        }
+    } else if (ap->state == ST_TASKS || ap->state == ST_HELP ||
+               ap->state == ST_TRANSCRIPT) {
+        /* the pane renderer recorded what it shows */
+        if (ap->pane_copy.len) {
+            text = ap->pane_copy.s;
+            kind = ap->pane_copy_kind;
         }
     } else if (ap->cur) {
         for (size_t i = ap->cur->conv.n; i > 0; i--) {
@@ -2800,7 +2812,9 @@ static void dispatch(App *ap, Key *k) {
         return;
     }
     if (k->code == K_ALT && k->cp == 'c' &&
-        (ap->state == ST_CONVERSATION || ap->state == ST_APPROVAL)) {
+        (ap->state == ST_CONVERSATION || ap->state == ST_APPROVAL ||
+         ap->state == ST_TASKS || ap->state == ST_HELP ||
+         ap->state == ST_TRANSCRIPT)) {
         copy_current_block(ap);
         return;
     }

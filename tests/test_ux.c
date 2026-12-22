@@ -226,6 +226,15 @@ static void test_permissions_and_modes(void) {
     char pfb[64];
     ux_paste_feedback("diff", pfb, sizeof pfb);
     CHECK(strcmp(pfb, "pasted diff") == 0);
+
+    /* approval/plan text for the copy action */
+    char *ac = ux_approval_copy("Write file", "a.txt", "wants to write", "1 hello", NULL);
+    CHECK(ac && strstr(ac, "Write file") && strstr(ac, "a.txt") && strstr(ac, "1 hello"));
+    free(ac);
+    ac = ux_approval_copy("Ready to code?", "", "", NULL, "1. Do it");
+    CHECK(ac && strstr(ac, "Ready to code?") && strstr(ac, "1. Do it"));
+    free(ac);
+    CHECK(ux_approval_copy("", "", "", NULL, NULL) == NULL);
     CHECK(ux_is_double_click(1000, 2, 2, 1300));
     CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */

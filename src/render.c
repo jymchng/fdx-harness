@@ -361,6 +361,8 @@ static void draw_conversation(App *ap, int y0, int rows) {
 static void draw_transcript(App *ap, int y0, int rows) {
     if (!ap->cur || rows <= 0) return;
     int W = term_w();
+    sb_clear(&ap->pane_copy);
+    snprintf(ap->pane_copy_kind, sizeof ap->pane_copy_kind, "transcript");
     TuiSession *t = ap->cur;
     for (size_t i = 0; i < t->conv.n; i++) {
         Msg *m = t->conv.msgs[i];
@@ -393,9 +395,11 @@ static void draw_transcript(App *ap, int y0, int rows) {
         for (size_t s = 0; s < l->n; s++) {
             put_text_link(x, y0 + r, l->segs[s].text, l->segs[s].fg, l->segs[s].attr,
                           W - x, l->segs[s].link);
+            if (ap->pane_copy.len < 65536) sb_add(&ap->pane_copy, l->segs[s].text);
             x += str_disp_width(l->segs[s].text);
             if (x >= W) break;
         }
+        if (ap->pane_copy.len < 65536) sb_addch(&ap->pane_copy, '\n');
     }
     if (ap->transcript_help) {
         const char *help = "↑↓ scroll · PgUp/PgDn page · { } prompts · ? close help · q/Esc close";
@@ -813,6 +817,8 @@ int ui_input_rows(App *ap) {
 /* ---- help overlay ("?" / Ctrl+G?) ---- */
 static void draw_help(App *ap, int y0, int rows) {
     int W = term_w();
+    sb_clear(&ap->pane_copy);
+    snprintf(ap->pane_copy_kind, sizeof ap->pane_copy_kind, "help");
     typedef struct { const char *k, *d; } HelpItem;
     static const HelpItem ITEMS[] = {
         { "Enter",           "send message" },
@@ -888,6 +894,7 @@ static void draw_help(App *ap, int y0, int rows) {
         if (dw < 6) dw = 6;
         char *cut = ellipsize(items[i].d, dw);
         put_text(x + keyw + 2, y, cut, FG_GRAY, 0, dw);
+        sb_addf(&ap->pane_copy, "%s  %s\n", items[i].k, items[i].d);
         free(cut);
     }
     put_text(0, y0 + rows - 1, hub ? "? close · esc back to the hub" : "? close",
@@ -1038,6 +1045,8 @@ static void task_runtime(int seconds, char *buf, size_t n) {
 static void draw_tasks(App *ap, int y0, int rows) {
     int W = term_w();
     ap->tasks_hit_n = 0;
+    sb_clear(&ap->pane_copy);
+    snprintf(ap->pane_copy_kind, sizeof ap->pane_copy_kind, "task");
     JVal *procs = ap->tasks ? j_obj_get(ap->tasks, "processes") : NULL;
     size_t total = procs ? j_arr_len(procs) : 0;
     int y = y0;
@@ -1091,6 +1100,7 @@ static void draw_tasks(App *ap, int y0, int rows) {
         char rowbuf[700];
         snprintf(rowbuf, sizeof rowbuf, "proc-%s  %-12s  %s  %s", pid, status,
                  agent[0] ? agent : "-", cmd);
+        if (sel) sb_add(&ap->pane_copy, rowbuf);
         put_text(2, y, rowbuf, running ? FG_DEFAULT : FG_GRAY, sel ? AT_REV : 0, W - 2);
         if (!running && exitc >= 0) {
             char ec[32];

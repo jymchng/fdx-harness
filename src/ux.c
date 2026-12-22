@@ -492,6 +492,22 @@ const char *ux_yank_next(UxYankRing *r, const char **kind) {
     return r->text[i];
 }
 
+char *ux_approval_copy(const char *title, const char *target, const char *reason,
+                       const char *preview, const char *plan) {
+    Sb s; sb_init(&s);
+    if (plan && plan[0]) {
+        sb_addf(&s, "%s\n%s", title && title[0] ? title : "Plan", plan);
+    } else {
+        if (title && title[0]) sb_addf(&s, "%s\n", title);
+        if (target && target[0]) sb_addf(&s, "%s\n", target);
+        if (reason && reason[0]) sb_addf(&s, "%s\n", reason);
+        if (preview && preview[0]) sb_add(&s, preview);
+    }
+    while (s.len && s.s[s.len - 1] == '\n') s.s[--s.len] = 0;
+    if (s.len == 0) { sb_free(&s); return NULL; }
+    return s.s;
+}
+
 void ux_paste_feedback(const char *kind, char *out, size_t n) {
     if (!out || n == 0) return;
     snprintf(out, n, "pasted %s", kind && *kind ? kind : "text");

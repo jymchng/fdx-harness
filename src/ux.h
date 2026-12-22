@@ -187,6 +187,9 @@ const char *ux_yank_top(const UxYankRing *r, const char **kind);
 const char *ux_yank_next(UxYankRing *r, const char **kind);
 /* Feedback for a paste: "pasted diff", "pasted https link", ... */
 void ux_paste_feedback(const char *kind, char *out, size_t n);
+/* Text of an approval dialog (or the plan itself) for the copy action. */
+char *ux_approval_copy(const char *title, const char *target, const char *reason,
+                       const char *preview, const char *plan);
 int ux_is_double_click(int64_t last_ms, int prev_idx, int idx, int64_t now_ms);
 
 /* ---------- permission modes (Shift+Tab cycle) ---------- */

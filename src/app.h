@@ -139,6 +139,8 @@ typedef struct {
     int conv_hit_line[256];
     int conv_hit_n;
     UxYankRing yank;           /* copied blocks/links, most recent first */
+    Sb pane_copy;              /* text of the current pane for Alt+C */
+    char pane_copy_kind[24];
     int appr_plan_off;         /* plan dialog scroll offset (lines) */
     int diff_sel, diff_open, diff_off;
     /* in-session agents panel (PRD 15.1) */

@@ -48,9 +48,13 @@ notice says the link was saved to the register. The notice names the scheme:
 
 ## Copying blocks
 
-`Alt+C` copies the block being viewed: the plan in a plan approval,
-otherwise the newest copyable message (expanded tool detail, diff, error
-text, agent text or code fence). Copies go into a bounded ring (up to eight
+`Alt+C` copies the block being viewed: in the task manager the selected row,
+in an approval the dialog text (or the plan itself), in the help overlay what
+it shows, in the transcript viewer the visible transcript, and otherwise the
+newest copyable conversation message (expanded tool detail, diff, error text,
+agent text or code fence). Panes other than the conversation record their text
+in `App.pane_copy` while drawing, so the copy path never re-implements their
+layout. Copies go into a bounded ring (up to eight
 entries, most recent first; an identical text is moved to the front instead of
 duplicated). `Alt+L` pastes the next ring entry and cycles through them;
 `Alt+Shift+L` clears the ring. Pasting targets the prompt, the inline history
