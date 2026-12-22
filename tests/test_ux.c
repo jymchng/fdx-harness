@@ -204,6 +204,81 @@ static void test_history_scope(void) {
     unlink(path);
 }
 
+/* corrupted, truncated, duplicated and very long history entries */
+static void test_history_edges(void) {
+    char path[] = "/tmp/fdx_hist_edge_XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    if (fd >= 0) close(fd);
+
+    /* special characters round-trip through the escaped line format */
+    const char *special = "quote \"q\" back\\slash\nnew line\rreturn\ttab café";
+    CHECK(ed_history_append(path, special) == 0);
+    size_t n = 0;
+    char **v = ed_history_read(path, &n);
+    CHECK(n == 1);
+    if (n == 1) CHECK(strcmp(v[0], special) == 0);
+    for (size_t i = 0; i < n; i++) free(v[i]);
+    free(v);
+
+    /* a very long entry is kept whole */
+    unlink(path);
+    char *big = xmalloc(200001);
+    memset(big, 'x', 200000);
+    big[200000] = 0;
+    CHECK(ed_history_append(path, big) == 0);
+    v = ed_history_read(path, &n);
+    CHECK(n == 1 && v && strlen(v[0]) == 200000);
+    for (size_t i = 0; i < n; i++) free(v[i]);
+    free(v);
+    free(big);
+
+    /* duplicates stay in the file; loading into the editor dedupes only
+     * consecutive identical entries (the reference keeps separate rows) */
+    unlink(path);
+    CHECK(ed_history_append(path, "dup") == 0);
+    CHECK(ed_history_append(path, "dup") == 0);
+    CHECK(ed_history_append(path, "other") == 0);
+    CHECK(ed_history_append(path, "dup") == 0);
+    v = ed_history_read(path, &n);
+    CHECK(n == 4);
+    for (size_t i = 0; i < n; i++) free(v[i]);
+    free(v);
+    Editor e; ed_init(&e);
+    CHECK(ed_history_load(&e, path) == 3);
+    CHECK(e.nh == 3);
+    if (e.nh == 3) {
+        CHECK(strcmp(e.hist[0], "dup") == 0);
+        CHECK(strcmp(e.hist[1], "other") == 0);
+        CHECK(strcmp(e.hist[2], "dup") == 0);
+    }
+    ed_free(&e);
+
+    /* damaged files: CRLF line endings, a truncated final write and an
+     * embedded NUL are handled without injecting garbage entries */
+    unlink(path);
+    const char raw[] = "win\r\nsecond\\nentry\r\ntruncated-tail";
+    CHECK(fs_write_file(path, raw, strlen(raw)) == 0);
+    v = ed_history_read(path, &n);
+    CHECK(n == 2);
+    if (n == 2) {
+        CHECK(strcmp(v[0], "win") == 0);
+        CHECK(strcmp(v[1], "second\nentry") == 0);
+    }
+    for (size_t i = 0; i < n; i++) free(v[i]);
+    free(v);
+
+    unlink(path);
+    const char nuldata[] = "bad\0line\ngood\n";
+    CHECK(fs_write_file(path, nuldata, sizeof nuldata - 1) == 0);
+    v = ed_history_read(path, &n);
+    CHECK(n == 1);
+    if (n == 1) CHECK(strcmp(v[0], "good") == 0);
+    for (size_t i = 0; i < n; i++) free(v[i]);
+    free(v);
+    unlink(path);
+}
+
 static void test_history_browse(void) {
     char path[] = "/tmp/fdx_hist_test_XXXXXX";
     int fd = mkstemp(path);
@@ -552,6 +627,7 @@ int main(void) {
     test_paste_and_history();
     test_history_browse();
     test_history_scope();
+    test_history_edges();
     test_editor_readline();
     test_editor_external_handoff();
     test_kill_ring();

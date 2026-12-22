@@ -155,3 +155,21 @@ Scope captures: `claude-ab/14-scope-everywhere..17-scope-reopen` and
 The reference's full browser and scope switch are UI surfaces beyond the
 inline editor; the matching semantics (newest-first re-filter, bidirectional
 stepping, accept-without-run, no-match state, draft restore) are implemented.
+
+## History-search edge cases (round AL)
+
+Evidence: the Ctrl+R captures above (`claude-ab/16b-scope-query-ctrls1`,
+`16c-...`, `17-scope-reopen`; `fdx-ab-fixed/r5-scope-*`) plus the history-file
+unit cases in `tests/test_ux.c`.
+
+| Edge case | Behaviour |
+|---|---|
+| Very long entry | kept whole (a 200 KB entry round-trips; the input view caps at 11 rows and the reference truncates the list row with an ellipsis) |
+| Duplicate entries | the file keeps every line; loading dedupes only consecutive identical entries, so a prompt repeated after another one still appears twice (the reference shows duplicate rows too) |
+| Case sensitivity | matching is case-insensitive in both (`ux_hist_match` uses `strcasestr`) |
+| Special characters | quotes, backslashes, tabs, CR, newline and UTF-8 round-trip through the `\\`, `\n`, `\r` line escaping |
+| Corrupted / truncated history | only complete newline-terminated lines are loaded; CRLF endings are accepted; entries containing an embedded NUL are skipped (previously a truncated tail or CRLF residue could become a bogus prompt) |
+| Scope switch mid-query | the query survives `Ctrl+S`, the match list is re-filtered in the new scope and the selection restarts at the newest match; state is dropped on Esc and the scope reopens at `everywhere` |
+
+The file hardening lives in `hist_read_entries()` (`src/input.c`), shared by
+`ed_history_load` and the `everywhere` scope reader.
