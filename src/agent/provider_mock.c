@@ -363,6 +363,17 @@ static void scenario_probe(AgentOps *o, const char *rest) {
     free(out);
 }
 
+static void scenario_terminal_long(AgentOps *o) {
+    emit(o, "I'll start a long background command and leave it running.\n\n");
+    o->brk(o->ud);
+    o->op(o->ud, "Starting long background command");
+    char *out = call_tool(o, "terminal.start", "echo long running; sleep 30", NULL, NULL);
+    emit(o, "Started ");
+    emit(o, out && *out ? out : "nothing");
+    emit(o, " for the task manager.\n");
+    free(out);
+}
+
 static void scenario_terminal(AgentOps *o) {
     emit(o, "I'll start a background command, read it and stop it.\n\n");
     o->brk(o->ud);
@@ -776,6 +787,8 @@ static int mock_run(AgentOps *ops, const char *prompt) {
         }
     } else if (str_starts_ci(prompt, "plan ") || str_ieq(prompt, "plan")) {
         scenario_plan(ops, prompt);
+    } else if (str_contains_ci(low, "terminal long")) {
+        scenario_terminal_long(ops);
     } else if (str_contains_ci(low, "terminal demo")) {
         scenario_terminal(ops);
     } else if (str_contains_ci(low, "git status")) {

@@ -159,6 +159,9 @@ Implemented in the hub (`src/app.c` dispatch, `draw_hub` in `src/render.c`):
   shows `Stopped` and the pane refreshes.
 - `Ctrl+S` - toggle the compact hub view: one flat row per session with its
   status and current task inline, instead of lifecycle sections.
+- `Ctrl+F` - filter the hub by session id, task, project, state or lifecycle
+  section. The filter stays applied (`Esc` clears it); up/down walk only the
+  matches and the selection follows its session when the list reorders.
 - `M` - model for new sessions from this window: a picker over the same
   catalog (context hints, current `✔`) plus `default · Reset to configured
   default`. It changes only what this TUI starts next, never the attached

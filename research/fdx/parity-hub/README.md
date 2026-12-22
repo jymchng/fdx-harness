@@ -107,3 +107,40 @@ no controller client is attached, like spawn/stop. Visual golden
 
 Captures: `fdx-hub-reply-composer-100x32.ansi`, `fdx-hub-reply-sent-100x32.ansi`,
 `fdx-hub-reply-stopped-100x32.ansi`.
+
+## Follow-up study: many-session list ergonomics
+
+Third tmux run (`tmux -L fdx-parity-w`, 100x32) with six fresh Claude
+background sessions beside the existing ones (3 working · 10 completed):
+
+- **Grouping and sorting.** Sections are `Working` then `Completed` (and
+  `Needs input` when present), with a count on each header and a total in the
+  header. Rows inside a section read newest/active first.
+- **Collapsed groups.** With many completed sessions the section collapses to
+  `Completed 10`; `Alt+Down` jumps the selection between groups and `Enter` on
+  the header expands it (`Enter` again collapses).
+- **Filter/search.** `Ctrl+F` opens `⌕ n:`; typing narrows the whole list to
+  matches (`list-05` showed only that row, all sections gone), a non-match
+  shows `No sessions match "zzzz"`, and `Esc` clears it.
+- **Selection.** The selection is a row, so it can sit on a section header;
+  `Alt+↓` moved it from a working row to the `Completed` header.
+- **Compact.** `Ctrl+S` flattens the list with `Done/Working · summary` on
+  each row (captured in the earlier metadata study).
+
+Captures: `claude-agents-many-initial-100x32.ansi`,
+`claude-agents-many-find-100x32.ansi`,
+`claude-agents-many-find-list05-100x32.ansi`,
+`claude-agents-many-find-empty-100x32.ansi`,
+`claude-agents-many-groupjump-100x32.ansi`,
+`claude-agents-many-completed-enter-100x32.ansi`.
+
+### Chosen gap
+
+fdx already groups by lifecycle with a stable urgency sort and a compact view,
+but had no filter and its selection was a bare index: a status change that
+reordered the list could move the highlight to a different session. Added
+`Ctrl+F` filter over id/task/project/state/section with an explicit empty
+state, and made the view rebuild preserve the selected session's id across
+reorders. Captures: `fdx-hub-many-initial-100x32.ansi`,
+`fdx-hub-filter-beta-100x32.ansi`, `fdx-hub-filter-empty-100x32.ansi`,
+`fdx-hub-filter-applied-100x32.ansi`; visual golden `39-hub-filter`.

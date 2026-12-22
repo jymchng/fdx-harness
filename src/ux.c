@@ -234,7 +234,7 @@ static int hint_append(char *out, size_t n, size_t *len, const char *hint) {
 
 int ux_hub_hints(int width, int details, char *out, size_t n) {
     static const char *const base[]   = { "enter attach", "space reply", "tab details", "? help" };
-    static const char *const more[]   = { "m model", "↑↓ select", "n new session", "ctrl+r rename" };
+    static const char *const more[]   = { "ctrl+f filter", "m model", "↑↓ select", "n new session", "ctrl+r rename" };
     static const char *const extra[]  = { "ctrl+s compact", "d detach", "q quit" };
     static const char *const detail[] = { "↑↓ session", "? help", "j/k agent", "x stop", "A spawn", "m model", "tab close" };
     if (!out || n == 0) return 0;

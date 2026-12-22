@@ -642,6 +642,28 @@ int tui_team_op(TuiSession *t, const char *method, const char *agent_name) {
     return (rc == 0 && ok) ? 0 : -1;
 }
 
+JVal *tui_terminal_list(TuiSession *t) {
+    if (!t || !t->cl || !t->attached) return NULL;
+    int ok = 0;
+    JVal *resp = NULL;
+    if (ipc_client_request(t->cl, "terminal.list", j_obj(), 3000, &ok, &resp) != 0 || !ok) {
+        j_free(resp);
+        return NULL;
+    }
+    return resp;
+}
+
+int tui_terminal_stop(TuiSession *t, const char *proc_id) {
+    if (!t || !t->cl || !t->attached || !proc_id || !*proc_id) return -1;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "proc_id", j_str(proc_id));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "terminal.stop", pl, 3000, &ok, &resp);
+    j_free(resp);
+    return (rc == 0 && ok) ? 0 : -1;
+}
+
 /* ---- Agents Hub details pane ---- */
 
 /* agent.list is observer-safe, so the hub can inspect a session it has not
