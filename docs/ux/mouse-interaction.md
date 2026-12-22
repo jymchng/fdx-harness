@@ -17,7 +17,7 @@ routing instead of imitating an unobservable state.
 | popup / menu / picker row (commands, files, mentions, models, themes) | select the row | accept it (same as Enter/Tab) |
 | task manager row | select the row | run the row action (`x`: stop/confirm) |
 | conversation tool row | toggle its expanded detail | same |
-| conversation link | copy the link to the terminal clipboard (OSC52) | same |
+| conversation link | copy the link (OSC52, or the yank register) | same |
 
 Wheel events scroll the conversation, transcript, hub list and other lists
 that already handle `K_WHEELUP`/`K_WHEELDOWN`.
@@ -38,6 +38,13 @@ duplicates layout logic. Clicking a tool row flips that message's
 link copies it with OSC52 after an http(s)/mailto scheme check
 (`ux_link_scheme_allowed`) - fdx never launches a browser or another program
 from a click. Wheel scrolling is unchanged.
+
+Copying always stores the link in an internal yank register (paste it with
+Alt+L in the prompt). OSC52 is used only when the clipboard is enabled
+(`[ui] clipboard`, `FDX_CLIPBOARD=0` opts out) and the terminal can take it
+(`FDX_OSC52=0/1`, else the `TERM` guess in `term_osc52_enabled`); otherwise the
+notice says the link was saved to the register. The notice names the scheme:
+`copied https link`.
 
 ## Not routed
 

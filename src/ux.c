@@ -415,10 +415,35 @@ int ux_hit_row(int y, const int *rows, int n) {
     return -1;
 }
 
+const char *ux_link_scheme(const char *url) {
+    if (!url) return NULL;
+    if (!strncasecmp(url, "https://", 8)) return "https";
+    if (!strncasecmp(url, "http://", 7)) return "http";
+    if (!strncasecmp(url, "mailto:", 7)) return "mailto";
+    return NULL;
+}
+
 int ux_link_scheme_allowed(const char *url) {
-    if (!url) return 0;
-    return !strncasecmp(url, "http://", 7) || !strncasecmp(url, "https://", 8) ||
-           !strncasecmp(url, "mailto:", 7);
+    return ux_link_scheme(url) != NULL;
+}
+
+UxClipMode ux_clip_mode(int clipboard_enabled, int osc52_available) {
+    return clipboard_enabled && osc52_available ? UX_CLIP_OSC52 : UX_CLIP_REGISTER;
+}
+
+void ux_clip_feedback(const char *url, UxClipMode mode, char *out, size_t n) {
+    if (!out || n == 0) return;
+    const char *scheme = ux_link_scheme(url);
+    if (!scheme) {
+        snprintf(out, n, mode == UX_CLIP_OSC52
+                 ? "copied link"
+                 : "link saved to the yank register (clipboard off)");
+        return;
+    }
+    if (mode == UX_CLIP_OSC52)
+        snprintf(out, n, "copied %s link", scheme);
+    else
+        snprintf(out, n, "%s link saved to the yank register (clipboard off)", scheme);
 }
 
 int ux_hit_target(int y, const int *rows, const int *targets, int n) {

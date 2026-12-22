@@ -180,6 +180,20 @@ static void test_permissions_and_modes(void) {
     CHECK(!ux_link_scheme_allowed("javascript:alert(1)"));
     CHECK(!ux_link_scheme_allowed("file:///etc/passwd"));
     CHECK(!ux_link_scheme_allowed(NULL));
+    CHECK(strcmp(ux_link_scheme("https://example.com/x"), "https") == 0);
+    CHECK(strcmp(ux_link_scheme("mailto:a@b.example"), "mailto") == 0);
+    CHECK(ux_link_scheme("javascript:alert(1)") == NULL);
+    /* OSC52 only when allowed and available; otherwise the yank register */
+    CHECK(ux_clip_mode(1, 1) == UX_CLIP_OSC52);
+    CHECK(ux_clip_mode(0, 1) == UX_CLIP_REGISTER);
+    CHECK(ux_clip_mode(1, 0) == UX_CLIP_REGISTER);
+    char clipmsg[128];
+    ux_clip_feedback("https://example.com", UX_CLIP_OSC52, clipmsg, sizeof clipmsg);
+    CHECK(strcmp(clipmsg, "copied https link") == 0);
+    ux_clip_feedback("https://example.com", UX_CLIP_REGISTER, clipmsg, sizeof clipmsg);
+    CHECK(strstr(clipmsg, "yank register") != NULL);
+    ux_clip_feedback("nonsense", UX_CLIP_OSC52, clipmsg, sizeof clipmsg);
+    CHECK(strcmp(clipmsg, "copied link") == 0);
     CHECK(ux_is_double_click(1000, 2, 2, 1300));
     CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */

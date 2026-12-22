@@ -141,6 +141,21 @@ int term_check_resize(void) {
 
 /* OSC52: hand text to the terminal's clipboard. Supported by most modern
  * terminals (and tmux with set-clipboard); a no-op otherwise. */
+/* OSC52 needs a terminal that understands it; FDX_OSC52=0/1 overrides the
+ * TERM-based guess (tmux forwards it when set-clipboard is on). */
+int term_osc52_enabled(void) {
+    const char *e = getenv("FDX_OSC52");
+    if (e && *e) {
+        if (!strcmp(e, "0") || !strcasecmp(e, "false") || !strcasecmp(e, "off") ||
+            !strcasecmp(e, "no")) return 0;
+        if (!strcmp(e, "1") || !strcasecmp(e, "true") || !strcasecmp(e, "on") ||
+            !strcasecmp(e, "yes")) return 1;
+    }
+    const char *t = getenv("TERM");
+    if (!t || !*t || !strcasecmp(t, "dumb")) return 0;
+    return 1;
+}
+
 void term_copy(const char *text) {
     if (!text) return;
     static const char b64[] =

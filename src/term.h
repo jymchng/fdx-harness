@@ -30,6 +30,7 @@ void put_text_link(int x, int y, const char *s, int fg, int attr, int max_w,
 void term_flip(void);          /* emit diff of back buffer vs front buffer */
 void term_clear_screen(void);  /* force full repaint next flip */
 void term_copy(const char *text);  /* OSC52 copy to the terminal clipboard */
+int  term_osc52_enabled(void);     /* FDX_OSC52 / TERM capability */
 Cell *term_back_buffer(void);  /* renderer clears this at frame start */
 size_t term_pending(void);     /* debug: pending input bytes */
 

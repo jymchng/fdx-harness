@@ -156,6 +156,14 @@ int ux_hit_target(int y, const int *rows, const int *targets, int n);
 /* Only links a terminal/user can act on safely are handed on: http(s) and
  * mailto. Anything else (file:, javascript:, ...) is ignored. */
 int ux_link_scheme_allowed(const char *url);
+/* Scheme of a copyable link ("https", "http", "mailto"), or NULL. */
+const char *ux_link_scheme(const char *url);
+typedef enum { UX_CLIP_OSC52 = 0, UX_CLIP_REGISTER } UxClipMode;
+/* OSC52 when the user allows the clipboard and the terminal can take it,
+ * otherwise the internal yank register. */
+UxClipMode ux_clip_mode(int clipboard_enabled, int osc52_available);
+/* Short confirmation for the notice line. */
+void ux_clip_feedback(const char *url, UxClipMode mode, char *out, size_t n);
 int ux_is_double_click(int64_t last_ms, int prev_idx, int idx, int64_t now_ms);
 
 /* ---------- permission modes (Shift+Tab cycle) ---------- */

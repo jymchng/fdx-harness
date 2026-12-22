@@ -2316,6 +2316,9 @@ static void dispatch_conversation(App *ap, Key *k) {
             if (k->cp == 'b') ed_word_left(e);
             else if (k->cp == 'f') ed_word_right(e);
             else if (k->cp == 'd') ed_kill_word_end(e);
+            else if (k->cp == 'l') {          /* paste the copied link */
+                if (ap->copied_link[0]) ed_insert(e, ap->copied_link, strlen(ap->copied_link));
+            }
             else if (k->cp == 'y') ed_yank_pop(e);
             else if (k->cp == 'p') app_build_model_popup(ap);
             return;
@@ -2665,8 +2668,12 @@ static void dispatch(App *ap, Key *k) {
                 const char *link = conv_line_link(&ap->cur->conv, (size_t)line);
                 int mi = conv_line_msg(&ap->cur->conv, (size_t)line);
                 if (link && *link && ux_link_scheme_allowed(link)) {
-                    term_copy(link);
-                    toast(ap, UX_TOAST_TURN_DONE, "link copied to the clipboard");
+                    snprintf(ap->copied_link, sizeof ap->copied_link, "%s", link);
+                    UxClipMode mode = ux_clip_mode(ap->cfg.clipboard, term_osc52_enabled());
+                    if (mode == UX_CLIP_OSC52) term_copy(link);
+                    char fb[128];
+                    ux_clip_feedback(link, mode, fb, sizeof fb);
+                    toast(ap, UX_TOAST_TURN_DONE, fb);
                     return;
                 }
                 if (mi >= 0) {
