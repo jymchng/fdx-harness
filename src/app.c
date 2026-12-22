@@ -2680,6 +2680,32 @@ static void selection_begin(App *ap) {
     ap->dirty = 1;
 }
 
+/* Record one undo step and swap the selection buffer for a transform result. */
+static void selection_apply_transform(App *ap, char *next, size_t a, size_t b,
+                                      UxTransform kind) {
+    if (!next) {
+        toast(ap, UX_TOAST_ERROR, "nothing to transform");
+        return;
+    }
+    free(ap->sel_undo);
+    ap->sel_undo = xstrdup(ap->sel_text.s);
+    ap->sel_undo_anchor = ap->sel.anchor;
+    ap->sel_undo_head = ap->sel.head;
+    ap->sel_undo_valid = 1;
+    size_t old_total = ap->sel_text.len;
+    sb_clear(&ap->sel_text);
+    sb_add(&ap->sel_text, next);
+    free(next);
+    size_t newb = b + (ap->sel_text.len - old_total);
+    if (newb > ap->sel_text.len) newb = ap->sel_text.len;
+    ux_selection_start(&ap->sel, a);
+    ux_selection_head(&ap->sel, newb);
+    char fb[64];
+    snprintf(fb, sizeof fb, "%s", ux_transform_label(kind));
+    toast(ap, UX_TOAST_TURN_DONE, fb);
+    ap->dirty = 1;
+}
+
 /* Replace inside the selection: the buffer is a copy workspace, so this
  * edits sel_text only (copy/append afterwards). One undo step. */
 static void selection_replace(App *ap, int all) {
@@ -2996,6 +3022,24 @@ static void dispatch(App *ap, Key *k) {
             sb_clear(&ap->sel_pattern);
             char *sel = ux_selection_text(&ap->sel, ap->sel_text.s);
             if (sel) { sb_add(&ap->sel_pattern, sel); free(sel); }
+        } else if (ch == 'U' || ch == 'L' || ch == 'T' || ch == 'W' ||
+                   ch == 'O' || ch == 'D') {
+            static const struct { char key; UxTransform kind; } X[] = {
+                { 'U', UX_XFORM_UPPER }, { 'L', UX_XFORM_LOWER },
+                { 'T', UX_XFORM_TITLE }, { 'W', UX_XFORM_TRIM },
+                { 'O', UX_XFORM_SORT },  { 'D', UX_XFORM_SORT_UNIQUE },
+            };
+            size_t a = 0, b = 0;
+            if (!ux_selection_range(&ap->sel, &a, &b)) {
+                toast(ap, UX_TOAST_ERROR, "nothing selected");
+            } else {
+                for (size_t i = 0; i < sizeof X / sizeof *X; i++)
+                    if (X[i].key == ch) {
+                        selection_apply_transform(ap,
+                            ux_transform(ap->sel_text.s, a, b, X[i].kind), a, b, X[i].kind);
+                        break;
+                    }
+            }
         } else if (ch == 'R') {
             if (!ap->sel_regex[0]) toast(ap, UX_TOAST_ERROR, "press r first to set a pattern");
             else { ap->sel_replace_active = 1; sb_clear(&ap->sel_replace); }

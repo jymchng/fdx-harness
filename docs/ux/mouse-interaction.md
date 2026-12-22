@@ -82,7 +82,10 @@ The footer switches to `VISUAL · N chars` with the keys:
 | `n` / `N` | next / previous regex match |
 | `A` | select the whole buffer |
 | `R` | replace prompt (needs a regex): Enter replaces one, Tab all |
-| `u` | undo the last replace (one step) |
+| `u` | undo the last replace or transform (one step) |
+| `U` / `L` / `T` | uppercase / lowercase / title case |
+| `W` | trim surrounding whitespace |
+| `O` / `D` | sort lines / sort and drop duplicates |
 | Esc | cancel |
 | any other key | leaves visual mode |
 
@@ -100,7 +103,9 @@ Mouse and keyboard share one selection:
   and the regex match count once a pattern has run. Replacement is literal,
   stays inside the selected range, previews the match count in the action bar,
   and edits only the selection buffer (use `y` to copy it or `a` to append it);
-  `u` restores the buffer in one step. Regexes are bounded
+  `u` restores the buffer in one step. Transforms (case, trim, sort,
+  sort+dedupe) edit the same selection buffer, each as one undo step, and the
+  action bar lists their keys. Regexes are bounded
   (128-byte pattern, 256 matches, the already-capped buffer) and compiled with
   POSIX extended syntax; an invalid pattern is reported instead of matching
   nothing silently.

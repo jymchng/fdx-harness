@@ -734,6 +734,83 @@ void ux_selection_all(UxSelection *s, const char *text) {
     s->head = text ? strlen(text) : 0;
 }
 
+const char *ux_transform_label(UxTransform kind) {
+    switch (kind) {
+        case UX_XFORM_UPPER:       return "uppercase";
+        case UX_XFORM_LOWER:       return "lowercase";
+        case UX_XFORM_TITLE:       return "title case";
+        case UX_XFORM_TRIM:        return "trimmed";
+        case UX_XFORM_SORT:        return "sorted lines";
+        case UX_XFORM_SORT_UNIQUE: return "sorted and deduped lines";
+        default:                   return "transformed";
+    }
+}
+
+static int cmp_lines(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+char *ux_transform(const char *text, size_t start, size_t end, UxTransform kind) {
+    if (!text) return NULL;
+    size_t len = strlen(text);
+    if (start > end) { size_t tmp = start; start = end; end = tmp; }
+    if (end > len) end = len;
+    char *part = xstrndup(text + start, end - start);
+    if (!part[0]) { free(part); return NULL; }
+    char *res = NULL;
+    if (kind == UX_XFORM_UPPER || kind == UX_XFORM_LOWER || kind == UX_XFORM_TITLE) {
+        int word = 1;
+        for (char *c = part; *c; c++) {
+            unsigned char u = (unsigned char)*c;
+            if (kind == UX_XFORM_UPPER) *c = (char)toupper(u);
+            else if (kind == UX_XFORM_LOWER) *c = (char)tolower(u);
+            else if (isspace(u)) { word = 1; }
+            else if (word) { *c = (char)toupper(u); word = 0; }
+            else *c = (char)tolower(u);
+        }
+        res = part;
+    } else if (kind == UX_XFORM_TRIM) {
+        char *b = part, *e = part + strlen(part);
+        while (*b && isspace((unsigned char)*b)) b++;
+        while (e > b && isspace((unsigned char)e[-1])) e--;
+        res = xstrndup(b, (size_t)(e - b));
+        free(part);
+    } else {
+        /* split into lines, sort, optionally dedupe */
+        size_t n = 0, cap = 16;
+        char **lines = xmalloc(cap * sizeof *lines);
+        int trailing = part[0] && part[strlen(part) - 1] == '\n';
+        for (char *q = part; ; ) {
+            char *nl = strchr(q, '\n');
+            size_t ll = nl ? (size_t)(nl - q) : strlen(q);
+            if (n == cap) { cap *= 2; lines = xrealloc(lines, cap * sizeof *lines); }
+            lines[n++] = xstrndup(q, ll);
+            if (!nl) break;
+            q = nl + 1;
+            if (!*q) break;
+        }
+        qsort(lines, n, sizeof *lines, cmp_lines);
+        Sb out; sb_init(&out);
+        for (size_t i = 0; i < n; i++) {
+            if (kind == UX_XFORM_SORT_UNIQUE && i > 0 && !strcmp(lines[i], lines[i - 1]))
+                continue;
+            if (out.len) sb_addch(&out, '\n');
+            sb_add(&out, lines[i]);
+        }
+        for (size_t i = 0; i < n; i++) free(lines[i]);
+        if (trailing) sb_addch(&out, '\n');
+        free(lines);
+        free(part);
+        res = out.s;
+    }
+    Sb whole; sb_init(&whole);
+    sb_addn(&whole, text, start);
+    sb_add(&whole, res ? res : "");
+    sb_add(&whole, text + end);
+    free(res);
+    return whole.s;
+}
+
 size_t ux_line_offset(const char *text, int line) {
     if (!text || line <= 0) return 0;
     const char *p = text;

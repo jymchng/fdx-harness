@@ -341,6 +341,34 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_regex_count_range(rt, "[0-9]", 3, 5, 100) == 1);
     CHECK(ux_regex_count_range(rt, "[0-9]", 0, 8, 100) == 3);
     CHECK(ux_regex_count_range(rt, "(", 0, 8, 100) == 0);
+
+    /* transforms apply inside the range only */
+    const char *tt = "keep  Hello World  end";
+    char *tv = ux_transform(tt, 6, 17, UX_XFORM_UPPER);
+    CHECK(tv && !strcmp(tv, "keep  HELLO WORLD  end"));
+    free(tv);
+    tv = ux_transform(tt, 6, 17, UX_XFORM_LOWER);
+    CHECK(tv && strstr(tv, "hello world"));
+    free(tv);
+    tv = ux_transform(tt, 6, 17, UX_XFORM_TITLE);
+    CHECK(tv && strstr(tv, "Hello World"));
+    free(tv);
+    tv = ux_transform(tt, 6, 17, UX_XFORM_TRIM);
+    CHECK(tv && !strcmp(tv, "keep  Hello World  end"));
+    free(tv);
+    const char *padded = "  padded  ";
+    tv = ux_transform(padded, 0, strlen(padded), UX_XFORM_TRIM);
+    CHECK(tv && !strcmp(tv, "padded"));
+    free(tv);
+    const char *lines = "b\na\nc\na\n";
+    tv = ux_transform(lines, 0, strlen(lines), UX_XFORM_SORT);
+    CHECK(tv && !strcmp(tv, "a\na\nb\nc\n"));
+    free(tv);
+    tv = ux_transform(lines, 0, strlen(lines), UX_XFORM_SORT_UNIQUE);
+    CHECK(tv && !strcmp(tv, "a\nb\nc\n"));
+    free(tv);
+    CHECK(ux_transform("abc", 1, 1, UX_XFORM_UPPER) == NULL);
+    CHECK(strcmp(ux_transform_label(UX_XFORM_SORT), "sorted lines") == 0);
     CHECK(ux_is_double_click(1000, 2, 2, 1300));
     CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */

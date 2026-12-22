@@ -233,7 +233,25 @@ size_t ux_regex_count_range(const char *text, const char *pattern,
  * nothing matched; *replaced receives the count. The replacement is literal. */
 char *ux_regex_replace(const char *text, const char *pattern, const char *replacement,
                        size_t start, size_t end, int all, size_t from,
+                       size_t *replaced, char *err, size_t errn);char *ux_regex_replace(const char *text, const char *pattern, const char *replacement,
+                       size_t start, size_t end, int all, size_t from,
                        size_t *replaced, char *err, size_t errn);
+/* ---- selection transforms ---- */
+typedef enum {
+    UX_XFORM_UPPER = 0,
+    UX_XFORM_LOWER,
+    UX_XFORM_TITLE,
+    UX_XFORM_TRIM,
+    UX_XFORM_SORT,          /* sort lines */
+    UX_XFORM_SORT_UNIQUE,   /* sort lines and drop duplicates */
+    UX_XFORM_COUNT
+} UxTransform;
+
+const char *ux_transform_label(UxTransform kind);
+/* Applies the transform to text[start,end) and returns the whole new text
+ * (caller frees), or NULL when the range is empty or out of bounds. ASCII
+ * case mapping only; the byte length may change for sort/dedupe. */
+char *ux_transform(const char *text, size_t start, size_t end, UxTransform kind);
 /* Byte offset of line `line` (0-based) in text, for click-to-extend. */
 size_t ux_line_offset(const char *text, int line);
 /* Multi-click streak: 1 = single, 2 = double, 3+ = triple (500 ms, same row). */

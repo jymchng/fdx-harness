@@ -924,7 +924,7 @@ static void draw_footer(App *ap, int y0) {
                      b > a ? b - a : 0, ap->sel_match_count);
         else
             snprintf(vline, sizeof vline,
-                     "  VISUAL %zu chars │ y copy │ a append │ r regex │ A all │ esc cancel",
+                     "  VISUAL %zu chars │ y copy │ a append │ r regex │ A all │ U/L/T/W/O/D transform │ esc cancel",
                      b > a ? b - a : 0);
         char *vcut = ellipsize(vline, W);
         put_text(0, y0, vcut, ux_color(UXC_ACCENT), AT_BOLD, W);
