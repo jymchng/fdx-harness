@@ -477,6 +477,7 @@ def render_main():
         # 25 Agents Hub details pane (Tab) for the selected session
         send(app, "\x07", 0.8)                          # Ctrl+G hub
         send(app, "\t", 0.8)                            # Tab details
+        send(app, "j", 0.4)                             # select the first agent
         settle(app)
         goldens["25-hub-details"] = frame(app)
         send(app, "\t", 0.4)                            # close details
@@ -569,6 +570,10 @@ def render_tiny():
         assert wait_for(app, "New subagent: summarize the readme", 3.0), "spawn bar"
         send(app, "\r", 1.0)
         assert wait_for(app, "agents · 2", 12.0), "spawned agent listed"
+        send(app, "j", 0.4)                             # select the spawned coder
+        assert wait_for(app, "❯ coder-2", 3.0), "agent row selected"
+        send(app, "x", 0.5)                             # stop the selected agent
+        assert wait_for(app, "stopped coder-2", 12.0), "agent stopped"
     finally:
         cleanup(app)
     return invs

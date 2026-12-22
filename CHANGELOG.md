@@ -20,6 +20,10 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Agents Hub details pane: `J`/`K` select a subagent and `X` stops it via
+  `agent.stop`, with the row's status refreshed in place (`Stopped`). The
+  pane's controller lease is claimed for the request when no controller
+  client is attached, like the existing spawn path.
 - Enforced plan mode with plan approval: the permission mode is owned by the
   session (`session.set_mode`, shown in hello/status so reattach reflects it)
   and the engine refuses writes, commands, `git.commit` and non-read-only MCP

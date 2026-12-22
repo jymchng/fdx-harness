@@ -1,0 +1,32 @@
+[1m ▟██████▙[0m  [1mfdx 4.0.36[0m
+[1m █  ✻   █[0m  Agents Hub · 0 sessions
+[1m ▜██████▛[0m  [2m/data/workspace/fdx-worktrees/parity-hub[0m
+  [1mCompleted[0m
+  [2mFinished sessions wait here for review[0m
+  ❯ ✓ [1msession-41a88447[0m                                                                          dead
+      long essay
+    ✓ session-fc0dc686                                                                          dead
+      needs file
+    ✓ session-fd19b9b4                                                                          dead
+      quick haiku
+
+
+
+
+
+
+[1mDetails · session-41a88447[0m                                                                 [2mtab close
+[0m  project  /data/tmp/opencode/claude-hub-study
+  task     long essay
+  status   dead · process unreachable
+[1m  agents · 2[0m                                                           [2mA spawn · J/K select · x stop
+[0mstopped coder-2
+  lead-1          lead      Completed
+❯ [1mcoder-2[0m         coder     Stopped
+
+
+
+
+
+
+[2m  ⏸ manual mode on (shift+tab to cycle) · N to create · ? for shortcuts[0m

@@ -87,12 +87,15 @@ Implemented in this delivery:
 - width-aware hints (`↑↓ Nav   ↵ Attach   N New   Q Quit` at 60,
   `↑↓   ↵   N   Q` at 40);
 - footer convention `Ctrl+G Agents Hub ← N agents`;
+- details-pane agent selection (`J`/`K`) and stop (`X` → `agent.stop`, the
+  row turns `Stopped` and the `agent.list` mirror refreshes);
 - empty state explaining creation and detach persistence.
 
 ## Gaps against the directive
 
 - No expandable details (role, progress, activity, output, errors).
-- No message/cancel actions from the hub.
+- No message/cancel actions for the session from the hub (individual agents
+  can be stopped in the details pane).
 - The 12 directive states collapse to the 6 `AgentStatus` values; the
   engine's finer task states are not in the session status event.
 - No dedicated live-update animation beyond the status glyph/spinner.

@@ -97,6 +97,10 @@ JVal *tui_hub_agents(TuiSession *t, const char *socket_path);
 int  tui_hub_spawn(TuiSession *t, const char *socket_path, const char *role,
                    const char *task, char *name_out, size_t name_n,
                    char *err, size_t errn);
+/* agent.stop for the agent selected in the details pane; controller lease
+ * is claimed for the request when no controller client is attached. */
+int  tui_hub_stop(TuiSession *t, const char *socket_path, const char *agent_name,
+                  char *err, size_t errn);
 
 AgentStatus tui_status_from_str(const char *s);
 const char *tui_session_socket(TuiSession *t, char *out, size_t n); /* via runtime dir */
