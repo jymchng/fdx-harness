@@ -808,6 +808,11 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ap.root_label = path_tilde(ap.root);
     ap.attach_id = attach_id ? xstrdup(attach_id) : NULL;
 
+    /* prompt history is per working directory (Claude Code semantics) */
+    ap.hist_path = xstrdupf("%s/.local/state/fdx/history-%016llx",
+                            fs_home_dir(), (unsigned long long)hash_str(ap.root));
+    ed_history_load(&ap.new_ed, ap.hist_path);
+
     if (smgr_init(&ap.smgr, &ap.cfg) != 0) {
         term_restore();
         fprintf(stderr, "fdx: runtime directory unavailable\n");
@@ -908,6 +913,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
         printf("Resume this session with: fdx --resume %s\n", ap.cur->id);
     free(ap.root);
     free(ap.root_label);
+    free(ap.hist_path);
     free(ap.attach_id);
     pthread_mutex_destroy(&ap.smgr_mx);
     return rc;

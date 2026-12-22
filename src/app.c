@@ -74,6 +74,7 @@ void app_sync_sessions(App *ap) {
         if (!r->responds) continue;
         if (app_session_by_id(ap, r->id)) continue;
         TuiSession *t = tui_new(r->id, r->project, r->task, r->pid);
+        if (ap->hist_path) ed_history_load(&t->ed, ap->hist_path);
         snprintf(t->state, sizeof t->state, "%.23s", r->state);
         if (ap->nsess == ap->sesscap) {
             ap->sesscap = ap->sesscap ? ap->sesscap * 2 : 8;
@@ -1231,6 +1232,30 @@ static void submit_input(App *ap) {
         p += strlen("[Pasted text #");
     }
 
+    /* Persistent per-project history. Paste chips are expanded first so a
+     * prompt recalled in a later run keeps the pasted content (attachments
+     * are session-scoped). */
+    if (ap->hist_path) {
+        Sb hb; sb_init(&hb);
+        for (const char *q = text; *q; ) {
+            if (strncmp(q, "[Pasted text #", strlen("[Pasted text #")) == 0) {
+                int num = atoi(q + strlen("[Pasted text #"));
+                Attachment *at = NULL;
+                for (size_t i = 0; i < ap->natt; i++)
+                    if (atoi(ap->atts[i]->id) == num) { at = ap->atts[i]; break; }
+                if (at) {
+                    sb_add(&hb, at->content);
+                    const char *close = strchr(q, ']');
+                    q = close ? close + 1 : q + strlen("[Pasted text #");
+                    continue;
+                }
+            }
+            sb_addch(&hb, *q++);
+        }
+        ed_history_append(ap->hist_path, hb.s);
+        sb_free(&hb);
+    }
+
     switch (ed_send_kind(text)) {
     case ED_SEND_COMMAND:
         app_do_command(ap, text);
@@ -1266,46 +1291,12 @@ static void submit_input(App *ap) {
 }
 
 /* ---- multi-row aware Up/Down (CC semantics: cursor rows first, then history) */
-static int cursor_logical_line(Editor *e) {
-    int line = 0;
-    for (size_t i = 0; i < e->cur && i < e->buf.len; i++)
-        if (e->buf.s[i] == '\n') line++;
-    return line;
-}
-static int total_logical_lines(Editor *e) {
-    int lines = 0;
-    for (size_t i = 0; i < e->buf.len; i++)
-        if (e->buf.s[i] == '\n') lines++;
-    return lines;
-}
-
 static void key_up(Editor *e) {
-    int l = cursor_logical_line(e);
-    if (l > 0) {
-        /* move to the same logical line above (simplified column keep) */
-        size_t line_start = 0, prev_start = 0;
-        int cur = 0;
-        for (size_t i = 0; i <= e->buf.len; i++) {
-            if (i == e->cur) { line_start = i; break; }
-            if (e->buf.s[i] == '\n') { prev_start = line_start; line_start = i + 1; cur++; }
-            if (cur == l) { line_start = i; break; }
-        }
-        (void)prev_start;
-        e->cur = line_start;
-    } else {
-        ed_history_prev(e);
-    }
+    if (!ed_line_up(e)) ed_history_prev(e);
 }
 
 static void key_down(Editor *e) {
-    int l = cursor_logical_line(e);
-    if (l < total_logical_lines(e)) {
-        size_t i = e->cur;
-        while (i < e->buf.len && e->buf.s[i] != '\n') i++;
-        if (i < e->buf.len) e->cur = i + 1;
-    } else {
-        ed_history_next(e);
-    }
+    if (!ed_line_down(e)) ed_history_next(e);
 }
 
 /* ---- Ctrl+R inline reverse history search ---- */
@@ -1353,6 +1344,10 @@ static void dispatch_conversation(App *ap, Key *k) {
     int W = term_w();
     int rows = ui_input_rows(ap);
     TuiSession *t = ap->cur;
+
+    /* the double-Esc arm only lives until the next key (the hint in the
+     * footer is shown while it is armed) */
+    if (k->code != K_ESC) ap->esc_arm = 0;
 
     /* empty prompt: arrow keys navigate instead of editing (Claude: ← for
      * agents; fdx also accepts →) */
@@ -1552,9 +1547,11 @@ static void dispatch_conversation(App *ap, Key *k) {
                 ap->esc_arm = 0;
             }
             return;
-        case K_ENTER: submit_input(ap); return;
+        case K_ENTER: if (ed_backslash_newline(e)) return; submit_input(ap); return;
         case K_UP: key_up(e); return;
         case K_DOWN: key_down(e); return;
+        case CTRL_KEY('p'): key_up(e); return;
+        case CTRL_KEY('n'): key_down(e); return;
         case K_BSP:
             /* Backspace on the bare `!` prefix leaves shell mode */
             if (ed_shell_mode(e) && e->buf.len == 1 && e->cur > 0) {
@@ -2232,8 +2229,10 @@ static void dispatch(App *ap, Key *k) {
                 case K_BSP: ed_backspace(e); break;
                 case CTRL_KEY('u'): ed_clear(e); break;
                 case K_ENTER: {
+                    if (ed_backslash_newline(e)) break;
                     char *task = ed_submit(e);
                     if (!task) break;
+                    if (ap->hist_path) ed_history_append(ap->hist_path, task);
                     start_session_create(ap, task);
                     free(task);
                     ap->state = ST_AGENTS_HUB;

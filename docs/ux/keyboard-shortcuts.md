@@ -26,7 +26,7 @@ minor difference · **Adapted** = fdx-architecture variant ·
 | Ctrl+G / Ctrl+X Ctrl+E | open prompt in `$EDITOR` | Ctrl+G = Agents Hub (fdx multi-session core, kept); Ctrl+X Ctrl+E opens the draft in `$VISUAL`/`$EDITOR` (fallback `vi`) | Adapted |
 | Left/Right in dialogs | cycle dialog tabs | permission dialog tabs | Equivalent |
 | Tab | accept autocomplete; on permission prompt opens comment field | same | Exact |
-| Up/Down (Ctrl+P/N) | cursor in wrapped/multiline first, then history; Up takes back queued messages | same (multi-row aware; queued recall) | Exact |
+| Up/Down (Ctrl+P/N) | cursor in wrapped/multiline first, then history; Up takes back queued messages | same (multi-row aware, column kept; history persists per project directory) | Exact |
 | Esc | interrupt mid-turn (work kept); close dialogs; on permission prompt = No; deselect footer items | same | Exact |
 | Esc Esc | clear draft (saved to history, Up recalls); empty input → rewind menu | same (rewind menu P2) | Equivalent |
 | Ctrl+Enter / Ctrl+X Ctrl+S | send queued messages now | Ctrl+X prefix binds only Ctrl+E (external editor); queued messages run when the task finishes | Adapted |
