@@ -5,7 +5,7 @@
   │ ✻ Welcome to fdx!                                                        │
   │                                                                          │
   │ /help commands · /status session                                         │
-  │ cwd: /tmp/fdx_vis_TMP                                          │
+  │ cwd: /tmp/fdx_vis_TMP                                                    │
   │                                                                          │
   │ Tips for getting started                                                 │
   │ · Describe the task for the agent                                        │
