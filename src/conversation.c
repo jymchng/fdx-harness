@@ -1142,6 +1142,42 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
     m->dirty = 0;
 }
 
+char *conv_copy_block(const Msg *m, const char **kind) {
+    if (kind) *kind = "text";
+    if (!m) return NULL;
+    switch (m->type) {
+        case MSG_ACTIVITY: {
+            const char *text = NULL;
+            const char *label = "tool output";
+            if (m->act.expanded && m->act.expanded[0]) {
+                text = m->act.expanded;
+            } else if (m->act.detail && m->act.detail[0]) {
+                text = m->act.detail;
+                if (m->act.detail_kind == ACT_DETAIL_DIFF) label = "diff";
+            } else if (m->act.summary && m->act.summary[0]) {
+                text = m->act.summary;
+            }
+            if (!text) return NULL;
+            if (kind) *kind = label;
+            return xstrdup(text);
+        }
+        case MSG_ERROR:
+            if (!m->text || !m->text[0]) return NULL;
+            if (kind) *kind = "error";
+            return xstrdup(m->text);
+        case MSG_AGENT:
+            if (!m->text || !m->text[0]) return NULL;
+            if (kind) *kind = strstr(m->text, "```") ? "code" : "message";
+            return xstrdup(m->text);
+        case MSG_SYSTEM:
+            if (!m->text || !m->text[0]) return NULL;
+            if (kind) *kind = "message";
+            return xstrdup(m->text);
+        default:
+            return NULL;
+    }
+}
+
 int conv_line_msg(Conv *c, size_t line) {
     if (!c || !c->flat_msg || line >= c->flat_n) return -1;
     return c->flat_msg[line];

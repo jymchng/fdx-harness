@@ -46,6 +46,16 @@ Alt+L in the prompt). OSC52 is used only when the clipboard is enabled
 notice says the link was saved to the register. The notice names the scheme:
 `copied https link`.
 
+## Copying blocks
+
+`Alt+C` copies the block being viewed: the plan in a plan approval,
+otherwise the newest copyable message (expanded tool detail, diff, error
+text, agent text or code fence). `Alt+L` pastes the last copied block or link
+into the prompt. Both follow the same policy as link copying: OSC52 when the
+clipboard is enabled and supported, always the internal yank register, with a
+notice naming what was copied (`copied diff`, `error saved to the yank
+register (clipboard off)`). No external program is launched.
+
 ## Not routed
 
 - **Task drawer:** there is no TUI task drawer; it exists only in the web app.

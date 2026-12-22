@@ -2316,8 +2316,9 @@ static void dispatch_conversation(App *ap, Key *k) {
             if (k->cp == 'b') ed_word_left(e);
             else if (k->cp == 'f') ed_word_right(e);
             else if (k->cp == 'd') ed_kill_word_end(e);
-            else if (k->cp == 'l') {          /* paste the copied link */
-                if (ap->copied_link[0]) ed_insert(e, ap->copied_link, strlen(ap->copied_link));
+            else if (k->cp == 'l') {          /* paste the last copied block/link */
+                const char *paste = ap->copied_block.len ? ap->copied_block.s : ap->copied_link;
+                if (paste && *paste) ed_insert(e, paste, strlen(paste));
             }
             else if (k->cp == 'y') ed_yank_pop(e);
             else if (k->cp == 'p') app_build_model_popup(ap);
@@ -2623,6 +2624,41 @@ static void tasks_stop_order(App *ap, int selectedOnly) {
     tasks_refresh(ap);
 }
 
+/* Copy the block the user is looking at: the plan in an approval, otherwise
+ * the newest copyable message. OSC52 when allowed, always the yank register. */
+static void copy_current_block(App *ap) {
+    const char *text = NULL;
+    const char *kind = "text";
+    char *owned = NULL;
+    if (ap->state == ST_APPROVAL) {
+        TuiSession *t = app_pending_approval_session(ap);
+        if (t && !strcmp(t->appr_kind, "plan") && t->appr_plan && t->appr_plan[0]) {
+            text = t->appr_plan;
+            kind = "plan";
+        }
+    } else if (ap->cur) {
+        for (size_t i = ap->cur->conv.n; i > 0; i--) {
+            owned = conv_copy_block(ap->cur->conv.msgs[i - 1], &kind);
+            if (owned) { text = owned; break; }
+        }
+    }
+    if (!text || !*text) {
+        toast(ap, UX_TOAST_ERROR, "nothing to copy here");
+        free(owned);
+        return;
+    }
+    sb_clear(&ap->copied_block);
+    sb_add(&ap->copied_block, text);
+    ap->copied_link[0] = 0;
+    UxClipMode mode = ux_clip_mode(ap->cfg.clipboard, term_osc52_enabled());
+    if (mode == UX_CLIP_OSC52) term_copy(text);
+    char fb[128];
+    ux_copy_feedback(kind, mode, fb, sizeof fb);
+    toast(ap, UX_TOAST_TURN_DONE, fb);
+    free(owned);
+    ap->dirty = 1;
+}
+
 static void dispatch(App *ap, Key *k) {
     /* notices: click opens their target, Alt+X clears the stack */
     if (k->code == K_MOUSE) {
@@ -2736,6 +2772,11 @@ static void dispatch(App *ap, Key *k) {
     }
     if (k->code == K_ALT && k->cp == 'x') {
         if (ux_toast_dismiss_all(&ap->toasts)) ap->dirty = 1;
+        return;
+    }
+    if (k->code == K_ALT && k->cp == 'c' &&
+        (ap->state == ST_CONVERSATION || ap->state == ST_APPROVAL)) {
+        copy_current_block(ap);
         return;
     }
     /* Shift+Tab cycles the permission mode everywhere except in the

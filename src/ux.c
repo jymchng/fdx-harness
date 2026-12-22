@@ -427,6 +427,15 @@ int ux_link_scheme_allowed(const char *url) {
     return ux_link_scheme(url) != NULL;
 }
 
+void ux_copy_feedback(const char *kind, UxClipMode mode, char *out, size_t n) {
+    if (!out || n == 0) return;
+    const char *k = kind && *kind ? kind : "text";
+    if (mode == UX_CLIP_OSC52)
+        snprintf(out, n, "copied %s", k);
+    else
+        snprintf(out, n, "%s saved to the yank register (clipboard off)", k);
+}
+
 UxClipMode ux_clip_mode(int clipboard_enabled, int osc52_available) {
     return clipboard_enabled && osc52_available ? UX_CLIP_OSC52 : UX_CLIP_REGISTER;
 }

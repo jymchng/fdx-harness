@@ -123,6 +123,11 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
  * hyperlink (borrowed, NULL when none). Both return safe defaults when the
  * line is out of range or the view has not been built. */
 int conv_line_msg(Conv *c, size_t line);
+/* Copyable text of one message (expanded tool detail first, then detail,
+ * summary or text) and a short kind for the feedback ("diff", "tool output",
+ * "error", "code", "message"). The caller frees the text; NULL means there is
+ * nothing to copy. */
+char *conv_copy_block(const Msg *m, const char **kind);
 const char *conv_line_link(Conv *c, size_t line);
 
 /* spinner glyph helper (declared here so app/render share one animation) */

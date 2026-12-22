@@ -194,6 +194,10 @@ static void test_permissions_and_modes(void) {
     CHECK(strstr(clipmsg, "yank register") != NULL);
     ux_clip_feedback("nonsense", UX_CLIP_OSC52, clipmsg, sizeof clipmsg);
     CHECK(strcmp(clipmsg, "copied link") == 0);
+    ux_copy_feedback("tool output", UX_CLIP_OSC52, clipmsg, sizeof clipmsg);
+    CHECK(strcmp(clipmsg, "copied tool output") == 0);
+    ux_copy_feedback("diff", UX_CLIP_REGISTER, clipmsg, sizeof clipmsg);
+    CHECK(strstr(clipmsg, "diff saved to the yank register") != NULL);
     CHECK(ux_is_double_click(1000, 2, 2, 1300));
     CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */

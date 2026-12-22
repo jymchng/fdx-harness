@@ -164,6 +164,8 @@ typedef enum { UX_CLIP_OSC52 = 0, UX_CLIP_REGISTER } UxClipMode;
 UxClipMode ux_clip_mode(int clipboard_enabled, int osc52_available);
 /* Short confirmation for the notice line. */
 void ux_clip_feedback(const char *url, UxClipMode mode, char *out, size_t n);
+/* Same feedback for an arbitrary copied block ("tool output", "diff"...). */
+void ux_copy_feedback(const char *kind, UxClipMode mode, char *out, size_t n);
 int ux_is_double_click(int64_t last_ms, int prev_idx, int idx, int64_t now_ms);
 
 /* ---------- permission modes (Shift+Tab cycle) ---------- */
