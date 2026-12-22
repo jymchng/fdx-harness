@@ -56,7 +56,7 @@ SESSION_SRC = src/session/session.c src/session/session_ipc.c \
 
 # ---- TUI + manager + CLI (PRD 6, 13, 14, 20) ----
 UI_SRC = src/main.c src/app.c src/fileindex.c src/headless.c src/render.c src/term.c src/tui_client.c \
-	 src/session/manager.c src/session/persisted.c src/session/sweep.c
+	 src/trust.c src/session/manager.c src/session/persisted.c src/session/sweep.c
 
 SRC = $(UI_SRC) $(CORE) $(RUNTIME) $(IPC)
 SESSION_OBJ = $(SESSION_SRC:.c=.o) $(CORE:.c=.o) $(RUNTIME:.c=.o) $(IPC:.c=.o)
@@ -92,7 +92,8 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_skills \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
 	tests/test_tools_exec tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop \
-	tests/test_resume tests/test_rewind tests/test_auth tests/test_model_discovery
+	tests/test_resume tests/test_rewind tests/test_auth tests/test_model_discovery \
+	tests/test_trust
 
 test: $(TESTS)
 	@fail=0; for t in $(TESTS); do \
@@ -219,6 +220,8 @@ tests/test_plan_mode: tests/test_plan_mode.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_plan_mode.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_prompt_cache: tests/test_prompt_cache.c src/agent/prompt_cache.c src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_prompt_cache.c src/agent/prompt_cache.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
+tests/test_trust: tests/test_trust.c src/trust.c src/ipc/json.c src/util.c src/log.c
+	$(CC) $(CFLAGS) -o $@ tests/test_trust.c src/trust.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 IPC_NOJSON = src/ipc/framing.c src/ipc/socket.c src/ipc/server.c \
 	src/ipc/client.c src/ipc/protocol.c src/ipc/events.c
 tests/test_engine_ipc: tests/test_engine_ipc.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE)

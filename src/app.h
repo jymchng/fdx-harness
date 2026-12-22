@@ -20,6 +20,7 @@
 
 typedef enum {
     ST_CONVERSATION,
+    ST_TRUST,              /* workspace trust prompt (first run in a directory) */
     ST_AGENTS_HUB,
     ST_TEAM,               /* in-session agents panel (PRD 15.1) */
     ST_APPROVAL,
@@ -81,6 +82,8 @@ typedef struct {
     Attachment **atts; size_t natt, attcap;  /* pasted texts (owned) */
     int next_att_id;
     int hub_sel;
+    int trust_sel;                   /* workspace trust prompt: 0 = exit, 1 = trust */
+    int trust_declined;              /* the user declined the trust prompt */
     int hub_compact;                 /* Ctrl+S: flat status rows instead of sections */
     int rename_active;               /* Ctrl+R rename prompt in the hub */
     char hub_error[256];             /* last hub action error (visible) */

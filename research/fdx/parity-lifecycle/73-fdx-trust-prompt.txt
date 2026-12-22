@@ -1,0 +1,32 @@
+[1m✻ fdx[0m                                                                         /data/tmp/trust-proj-a
+
+  [1mAccessing workspace:[0m
+
+    /data/tmp/trust-proj-a
+
+  Quick safety check: Is this a project you created or one you trust?
+  [2mfdx can read, edit and execute files in this folder.[0m
+
+
+  ❯ [1mNo, exit[0m
+    Yes, I trust this folder
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m  ↑↓ select · enter confirm · esc cancel[0m

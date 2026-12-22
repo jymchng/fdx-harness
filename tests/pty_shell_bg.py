@@ -17,6 +17,7 @@ import os, pty, sys, time, select, subprocess, tempfile, shutil, fcntl, termios,
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from pty_smoke import Screen
+from pty_trust import trust_env
 
 BIN = os.environ.get("FDX_BIN") or os.path.join(HERE, "..", "fdx")
 BIN = os.path.abspath(BIN)
@@ -37,7 +38,7 @@ def main():
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
     env = dict(os.environ, TERM="xterm-256color", FDX_CONFIG=cfg.name,
-               FDX_RUNTIME_DIR=rtdir,
+               FDX_RUNTIME_DIR=rtdir, FDX_TRUST_FILE=trust_env(proj, rtdir),
                FDX_SESSION_BIN=os.environ.get("FDX_SESSION_BIN_OVERRIDE")
                or os.path.abspath(BIN + "-session"))
     p = subprocess.Popen([BIN, proj], stdin=slave, stdout=slave, stderr=slave,

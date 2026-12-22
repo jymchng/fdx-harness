@@ -1,0 +1,32 @@
+▎ blocks the rest.
+▎ ]8;id=awvmy8;https://code.claude.com/docs/en/permission-modes\https://code.claude.com/docs/en/permission-modes]8;;\
+
+❯ /exit
+
+✻ Warping…
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ [7m [0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on                                                                 ● high · /effort
+user@instabox-silver-glacier-7229:/data/tmp/trust-proj-a$ claude --bare
+user@instabox-silver-glacier-7229:/data/tmp/trust-proj-a$ cd /data/tmp/trust-proj-b && claude --bare
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Accessing workspace:
+
+ /data/tmp/trust-proj-b
+
+ Quick safety check: Is this a project you created or one you trust? (Like your own code, a
+ well-known open source project, or work from your team). If not, take a moment to review what's in
+ this folder first.
+
+ Claude Code'll be able to read, edit, and execute files here.
+
+ ]8;id=zaxmda;https://code.claude.com/docs/en/security\Security guide]8;;\
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ Enter to confirm · Esc to cancel
+

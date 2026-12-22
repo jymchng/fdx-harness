@@ -19,6 +19,7 @@ import termios
 import time
 
 from pty_smoke import COLS, ROWS, Screen
+from pty_trust import trust_env
 
 BIN = os.path.join(os.path.dirname(__file__), "..", "fdx")
 SESSION_BIN = os.path.abspath(BIN + "-session")
@@ -39,6 +40,7 @@ class App:
             TERM="xterm-256color",
             FDX_CONFIG=self.cfg,
             FDX_RUNTIME_DIR=self.rtdir,
+            FDX_TRUST_FILE=trust_env(self.proj, self.rtdir),
             FDX_SESSION_BIN=os.environ.get("FDX_SESSION_BIN_OVERRIDE") or SESSION_BIN,
             FDX_PROVIDER="mock",
         )
