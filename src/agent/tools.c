@@ -671,6 +671,30 @@ ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
     return t;
 }
 
+/* Read-only http(s) fetch. The URL is shell-quoted and validated; the network
+ * policy is enforced by the engine before this runs. */
+ToolResult tool_web_fetch(const char *url) {
+    if (!url || !*url) return tr_err("WebFetch needs a url");
+    if (strncmp(url, "http://", 7) != 0 && strncmp(url, "https://", 8) != 0)
+        return tr_err("WebFetch only supports http(s) urls");
+    for (const char *c = url; *c; c++)
+        if ((unsigned char)*c < 0x20 || *c == 0x7f) return tr_err("invalid url");
+    Sb q; sb_init(&q);
+    sb_addch(&q, '\'');
+    for (const char *c = url; *c; c++) {
+        if (*c == '\'') sb_add(&q, "'\\''");
+        else sb_addch(&q, *c);
+    }
+    sb_addch(&q, '\'');
+    char cmd[4096];
+    snprintf(cmd, sizeof cmd, "curl -fsSL --max-time 20 --max-filesize 2000000 -- %s", q.s);
+    sb_free(&q);
+    int code = 0;
+    ToolResult t = tool_run_command(".", cmd, 25, NULL, &code);
+    if (t.out && strlen(t.out) > 100000) t.out[100000] = 0;
+    return t;
+}
+
 ToolResult tool_git(const char *root, const char *sub) {
     Sb cmd; sb_init(&cmd);
     if (strcmp(sub, "status") == 0) sb_add(&cmd, "git status --short");
