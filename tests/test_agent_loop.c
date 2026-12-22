@@ -887,6 +887,32 @@ static void test_history_ops(int anthropic) {
     mgr_free(&r.mgr);
 }
 
+/* An image marker from the session transport becomes a real image content
+ * block/part in both dialects, never literal marker text. */
+static void test_image_blocks(int anthropic) {
+    fprintf(stderr, "-- image blocks, %s\n", anthropic ? "anthropic" : "openai");
+    Run r;
+    run_init(&r, anthropic);
+    run_open(&r);
+    drain_requests();
+    run_prompt(&r, "see \x01" "FDXIMG:image/png:aGVsbG8=\x01", 1, NULL);
+    CHECK(r.a->status == AG_DONE);
+    JVal *req = check_requests(&r, 1);
+    char *all = j_dump(req);
+    CHECK(strstr(all, "FDXIMG") == NULL);
+    CHECK(strstr(all, "aGVsbG8=") != NULL);
+    if (anthropic) {
+        CHECK(strstr(all, "\"type\":\"image\"") != NULL);
+        CHECK(strstr(all, "\"media_type\":\"image/png\"") != NULL);
+    } else {
+        CHECK(strstr(all, "\"type\":\"image_url\"") != NULL);
+        CHECK(strstr(all, "data:image/png;base64,aGVsbG8=") != NULL);
+    }
+    free(all);
+    j_free(req);
+    mgr_free(&r.mgr);
+}
+
 int main(int argc, char **argv) {
     (void)argc;
     const char *base = getenv("TMPDIR");
@@ -918,6 +944,8 @@ int main(int argc, char **argv) {
     if (port > 0) {
         test_dialect(1);
         test_dialect(0);
+        test_image_blocks(1);
+        test_image_blocks(0);
         test_history_ops(1);
         test_history_ops(0);
         test_switch(1, 1);

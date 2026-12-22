@@ -425,9 +425,23 @@ int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment *
     sb_add(&prompt, text);
     JVal *payload = j_arr();
     int images = 0;
+    int images_ok = config_supports_images(&ap->cfg);
     for (size_t i = 0; i < natt; i++) {
         Attachment *at = atts[i];
         if (at->image) {
+            char *data = NULL; size_t dlen = 0;
+            if (images_ok && fs_read_file(at->path, &data, &dlen) == 0 && data) {
+                char *b64 = base64_encode((unsigned char *)data, dlen);
+                JVal *o = j_obj();
+                j_obj_set(o, "name", j_str(at->id));
+                j_obj_set(o, "kind", j_str("image"));
+                j_obj_set(o, "media_type", j_str(ux_image_media_type(at->path)));
+                j_obj_set(o, "data", j_str(b64));
+                j_arr_add(payload, o);
+                free(b64); free(data);
+                continue;
+            }
+            free(data);
             sb_addf(&prompt, "\n\n[Image #%s: %s (%zu bytes) - not sent as an image: "
                     "the current provider does not support image input]",
                     at->id, at->path, at->bytes);

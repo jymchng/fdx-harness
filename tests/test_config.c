@@ -16,6 +16,15 @@ int main(void) {
     CHECK(c.max_concurrent_agents == 4);
     CHECK(c.auto_approve_reads == 1 && c.auto_approve_writes == 0);
 
+    /* image capability follows the provider/dialect */
+    snprintf(c.provider, sizeof c.provider, "mock");
+    CHECK(!config_supports_images(&c));
+    snprintf(c.provider, sizeof c.provider, "anthropic");
+    CHECK(config_supports_images(&c));
+    snprintf(c.provider, sizeof c.provider, "custom");
+    snprintf(c.dialect, sizeof c.dialect, "openai");
+    CHECK(config_supports_images(&c));
+
     /* parse a file */
     FILE *f = fopen("/tmp/fdx_test_config.toml", "w");
     fprintf(f,

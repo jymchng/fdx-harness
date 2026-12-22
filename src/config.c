@@ -642,3 +642,16 @@ int config_perm_settings_add(const char *path, const char *list, const char *rul
     free(dump);
     return rc;
 }
+
+int config_supports_images(const Config *c) {
+    if (!c) return 0;
+    if (!strcmp(c->provider, "mock")) return 0;
+    const char *d = c->dialect;
+    if (!d[0]) {
+        if (!strcmp(c->provider, "anthropic")) d = "anthropic";
+        else if (!strcmp(c->provider, "openai")) d = "openai";
+    }
+    if (!strcmp(d, "anthropic") || !strcmp(d, "openai")) return 1;
+    /* An HTTP provider with auto dialect still speaks one of the two. */
+    return c->provider_base_url[0] != 0 || d[0] == 0;
+}

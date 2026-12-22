@@ -136,6 +136,9 @@ void config_load_settings(Config *c, const char *project_root);
 
 /* Look up a custom provider definition by (normalized) id; NULL when absent. */
 const CustomProvider *config_provider_find(const Config *c, const char *id);
+/* Whether the configured provider can carry image content blocks. The mock
+ * provider cannot; anthropic/openai dialects (and auto HTTP providers) can. */
+int config_supports_images(const Config *c);
 /* Apply the custom definition of c->provider to the explicit fields that are
  * still empty (base URL, dialect, key env). Called after settings load. */
 void config_apply_provider(Config *c);

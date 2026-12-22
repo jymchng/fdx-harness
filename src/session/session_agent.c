@@ -205,21 +205,34 @@ int sagent_send_message(FdxSession *s, const char *text, JVal *attachments, int 
     if (!a) return -1;
     *queued = 0;
 
-    /* build the full prompt: text + pasted-attachment sections */
+    /* Build the full prompt (text + attachment sections) and the display
+     * version. Image data travels as a marker the provider turns into a real
+     * image block; it must never enter the visible conversation or storage. */
     Sb prompt; sb_init(&prompt);
+    Sb display; sb_init(&display);
     sb_add(&prompt, text);
+    sb_add(&display, text);
     size_t natt = j_arr_len(attachments);
     for (size_t i = 0; i < natt; i++) {
         JVal *at = j_arr_get(attachments, i);
         const char *name = j_as_str(j_obj_get(at, "name"), "");
+        const char *kind = j_as_str(j_obj_get(at, "kind"), "text");
+        if (!strcmp(kind, "image")) {
+            const char *media = j_as_str(j_obj_get(at, "media_type"), "image/png");
+            const char *data = j_as_str(j_obj_get(at, "data"), "");
+            if (*data) sb_addf(&prompt, "\x01" "FDXIMG:%s:%s\x01", media, data);
+            continue;
+        }
         const char *content = j_as_str(j_obj_get(at, "content"), "");
         sb_addf(&prompt, "\n\n--- %s ---\n%s\n--- end ---",
+                name && *name ? name : "Attachment", content);
+        sb_addf(&display, "\n\n--- %s ---\n%s\n--- end ---",
                 name && *name ? name : "Attachment", content);
     }
 
     pthread_mutex_lock(&a->mx);
     size_t nch_before = a->nch;
-    Msg *m = conv_add_user(&a->conv, prompt.s, NULL, 0);
+    Msg *m = conv_add_user(&a->conv, display.s, NULL, 0);
     int busy = (a->status == AG_WORKING || a->status == AG_WAITING);
     /* checkpoint: this user message is a rewind target, and the changes it
      * causes start at the current count */
@@ -238,6 +251,7 @@ int sagent_send_message(FdxSession *s, const char *text, JVal *attachments, int 
     storage_save_agent(a);
     storage_save_message(a, m);
     free(prompt.s);
+    free(display.s);
 
     if (busy) {
         *queued = 1;
