@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
@@ -143,6 +144,43 @@ static void test_editor_readline(void) {
     ed_free(&e);
 }
 
+static void test_editor_external_handoff(void) {
+    Editor e; ed_init(&e);
+    char path[] = "/tmp/fdx_test_editor_XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+
+    /* draft -> file */
+    ed_set_text(&e, "first line");
+    CHECK(ed_draft_write(&e, fd) == 0);
+    close(fd);
+
+    /* edited file -> draft (trailing editor newline dropped) */
+    FILE *f = fopen(path, "w");
+    CHECK(f != NULL);
+    fputs("edited line\n", f);
+    fclose(f);
+    CHECK(ed_draft_load(&e, path) == 1);
+    CHECK(strcmp(e.buf.s, "edited line") == 0);
+    CHECK(e.cur == e.buf.len);
+    ed_undo(&e);                                 /* Ctrl+_ restores the draft */
+    CHECK(strcmp(e.buf.s, "first line") == 0);
+
+    /* an empty result keeps the draft */
+    f = fopen(path, "w");
+    CHECK(f != NULL);
+    fputs("\n", f);
+    fclose(f);
+    CHECK(ed_draft_load(&e, path) == 0);
+    CHECK(strcmp(e.buf.s, "first line") == 0);
+
+    /* unreadable path is an error */
+    CHECK(ed_draft_load(&e, "/nonexistent/fdx/editor") == -1);
+
+    unlink(path);
+    ed_free(&e);
+}
+
 static void test_kill_ring(void) {
     Editor e; ed_init(&e);
 
@@ -218,7 +256,6 @@ static void test_activity_rendering(void) {
     size_t n = conv_build_lines(&c, 80, "\xc2\xb7", 0, &lines);
     CHECK(n >= 1);
     CHECK(strstr(lines[0]->segs[0].text, "\u23fa") != NULL);   /* ⏺ */
-    free(lines);
 
     /* completion stamps elapsed + ✓ marker */
     conv_set_activity(c.msgs[0], NULL, "ok\nmore\nlines\nplus\nextra", ACT_DONE);
@@ -235,7 +272,6 @@ static void test_activity_rendering(void) {
     CHECK(saw_led);
     CHECK(saw_check);
     CHECK(saw_note);                             /* 3 detail lines -> collapsed note */
-    free(lines);
 
     /* transcript view expands everything */
     n = conv_build_lines(&c, 80, NULL, 1, &lines);
@@ -244,7 +280,6 @@ static void test_activity_rendering(void) {
         for (size_t s = 0; s < lines[i]->n; s++)
             if (strstr(lines[i]->segs[s].text, "ctrl+o to expand")) saw_note = 1;
     CHECK(!saw_note);
-    free(lines);
 
     /* grouping: >= 3 identical done runs collapse to a ×N row */
     conv_clear(&c);
@@ -258,7 +293,6 @@ static void test_activity_rendering(void) {
         for (size_t s = 0; s < lines[i]->n; s++)
             if (strstr(lines[i]->segs[s].text, "\u00d73")) saw_group = 1;   /* ×3 */
     CHECK(saw_group);
-    free(lines);
 
     /* elapsed stop-condition: elapsed stamped when running -> done */
     Conv c2; conv_init(&c2);
@@ -282,6 +316,7 @@ int main(void) {
     test_spinner_stateful();
     test_paste_and_history();
     test_editor_readline();
+    test_editor_external_handoff();
     test_kill_ring();
     test_activity_rendering();
     test_collapse_note();

@@ -30,7 +30,6 @@ static char *render_md(const char *md, int width) {
         for (size_t s = 0; s < lines[i]->n; s++) sb_add(&all, lines[i]->segs[s].text);
         sb_addch(&all, '\n');
     }
-    free(lines);
     conv_free(&c);
     char *r = xstrdup(all.s);
     sb_free(&all);
@@ -38,6 +37,55 @@ static char *render_md(const char *md, int width) {
 }
 
 static int has(const char *hay, const char *needle) { return strstr(hay, needle) != NULL; }
+
+/* flattened view cache: unchanged frames reuse the index, changes rebuild it,
+   and one dirty message does not re-render the rest */
+static void test_view_cache(void) {
+    Conv c; conv_init(&c);
+    for (int i = 0; i < 40; i++) {
+        conv_add_activity(&c, "Read(file)", "ok", ACT_DONE);
+        Msg *m = conv_add_agent(&c);
+        msg_append(m, "line one\nline two", strlen("line one\nline two"));
+    }
+    SegLine **a = NULL, **b = NULL;
+    size_t na = conv_build_lines(&c, 80, NULL, 0, &a);
+    unsigned builds = c.flat_builds;
+    size_t nb = conv_build_lines(&c, 80, NULL, 0, &b);
+    CHECK(na == nb && na > 0);
+    CHECK(a == b);                   /* unchanged: same borrowed index */
+    CHECK(c.flat_builds == builds);   /* and no rebuild at all */
+
+    /* a width change invalidates the cache; the same width reuses it */
+    SegLine **w = NULL;
+    conv_build_lines(&c, 60, NULL, 0, &w);
+    CHECK(c.flat_builds == builds + 1);
+    builds = c.flat_builds;
+    SegLine **w2 = NULL;
+    conv_build_lines(&c, 60, NULL, 0, &w2);
+    CHECK(w == w2 && c.flat_builds == builds);
+
+    /* transcript mode (expand_all) is a different view */
+    conv_build_lines(&c, 60, NULL, 1, &w);
+    CHECK(c.flat_builds == builds + 1);
+    builds = c.flat_builds;
+
+    /* one activity turning dirty re-renders only that message */
+    Msg *act = c.msgs[10];            /* even index: activity */
+    CHECK(act->type == MSG_ACTIVITY);
+    SegLine *untouched = c.msgs[0]->cache.lines;
+    conv_set_activity(act, "Read(file)", NULL, ACT_RUNNING);
+    conv_build_lines(&c, 60, "\xc2\xb7", 1, &w);
+    CHECK(c.flat_builds == builds + 1);
+    CHECK(c.msgs[0]->cache.lines == untouched);
+
+    /* compaction invalidates as well */
+    builds = c.flat_builds;
+    conv_compact(&c, 5);
+    conv_build_lines(&c, 60, NULL, 1, &w);
+    CHECK(c.flat_builds == builds + 1);
+
+    conv_free(&c);
+}
 
 int main(void) {
     Conv c;
@@ -62,7 +110,6 @@ int main(void) {
     }
     CHECK(found_agent);
     CHECK(found_act);
-    free(lines);
 
     /* activity status update flows into cache */
     conv_set_activity(act, "Read 2 files · main.c, server.c", NULL, ACT_FAIL);
@@ -72,7 +119,6 @@ int main(void) {
     for (size_t i = 0; i < total; i++)
         if (line_has(lines, total, i, "Read 2 files") && line_has(lines, total, i, "\u2717")) found_fail = 1;
     CHECK(found_fail);
-    free(lines);
 
     /* attachments render as compact refs and expand on toggle */
     Attachment *at = att_new("1", "Error: cannot connect\nat db.js:24\n");
@@ -85,7 +131,6 @@ int main(void) {
     for (size_t i = 0; i < total; i++)
         if (line_has(lines, total, i, "3 lines]")) found_ref = 1;
     CHECK(found_ref);
-    free(lines);
 
     at->expanded = 1;
     um->dirty = 1;
@@ -94,7 +139,6 @@ int main(void) {
     for (size_t i = 0; i < total; i++)
         if (line_has(lines, total, i, "Error: cannot connect")) found_box = 1;
     CHECK(found_box);
-    free(lines);
 
     /* streaming append marks dirty and shows new content */
     msg_append(agent, " Additional details.", strlen(" Additional details."));
@@ -103,7 +147,6 @@ int main(void) {
     for (size_t i = 0; i < total; i++)
         if (line_has(lines, total, i, "Additional details")) found_more = 1;
     CHECK(found_more);
-    free(lines);
 
     /* compaction keeps last N */
     conv_compact(&c, 3);
@@ -206,6 +249,7 @@ int main(void) {
         CHECK(has(o, want));
         free(o);
     }
+    test_view_cache();
     if (fails == 0) { printf("test_conversation: OK\n"); return 0; }
     return 1;
 }

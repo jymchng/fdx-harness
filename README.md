@@ -1,24 +1,24 @@
-<div align="center">
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img alt="fdx logo" src="assets/logo-light.svg" width="132">
+  </picture>
+</p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-  <img alt="fdx" src="assets/logo-light.svg" width="300">
-</picture>
+<h1 align="center">fdx</h1>
 
-# fdx
-
-[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
-![Language: C17](https://img.shields.io/badge/language-C17-blue.svg)
-![Platform: Linux | macOS](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey.svg)
-![Tests: passing](https://img.shields.io/badge/tests-passing-brightgreen.svg)
-[![Release](https://img.shields.io/github/v/release/jymchng/fdx-harness)](https://github.com/jymchng/fdx-harness/releases)
-[![Last commit](https://img.shields.io/github/last-commit/jymchng/fdx-harness)](https://github.com/jymchng/fdx-harness/commits/main)
-[![Issues](https://img.shields.io/github/issues/jymchng/fdx-harness)](https://github.com/jymchng/fdx-harness/issues)
-[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](#)
-[![Website](https://img.shields.io/badge/website-fdx--harness--website-000?logo=netlify)](https://github.com/jymchng/fdx-harness-website)
-[![Status: active](https://img.shields.io/badge/status-active-brightgreen)](#)
-
-</div>
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-yellow.svg"></a>
+  <img alt="Language: C17" src="https://img.shields.io/badge/language-C17-blue.svg">
+  <img alt="Platform: Linux | macOS" src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey.svg">
+  <img alt="Tests: passing" src="https://img.shields.io/badge/tests-passing-brightgreen.svg">
+  <a href="https://github.com/jymchng/fdx-harness/releases"><img alt="Release" src="https://img.shields.io/github/v/release/jymchng/fdx-harness"></a>
+  <a href="https://github.com/jymchng/fdx-harness/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/jymchng/fdx-harness"></a>
+  <a href="https://github.com/jymchng/fdx-harness/issues"><img alt="Issues" src="https://img.shields.io/github/issues/jymchng/fdx-harness"></a>
+  <a href="https://github.com/jymchng/fdx-harness/issues"><img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg"></a>
+  <a href="https://github.com/jymchng/fdx-harness-website"><img alt="Website" src="https://img.shields.io/badge/website-fdx--harness--website-000?logo=netlify"></a>
+  <img alt="Status: active" src="https://img.shields.io/badge/status-active-brightgreen">
+</p>
 
 **A terminal-native coding agent with a multi-session runtime and a multi-agent execution engine.** fdx 4.0 is written in C17 and runs on Linux and macOS.
 
