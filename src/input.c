@@ -375,8 +375,9 @@ int ed_history_append(const char *path, const char *text) {
 /* ---- readline-style editing (Claude Code parity) ---- */
 
 /* kill ring: process-global like emacs, newest entry at g_kill_head.
- * Ctrl+K/U/W push killed text; consecutive kills append to the head entry
- * instead of pushing (emacs behavior), and a kill identical to the head is
+ * Ctrl+K/U/W push killed text; consecutive kills combine into the head entry
+ * instead of pushing (backward kills prepend, forward kills append, so the
+ * yanked text keeps buffer order), and a kill identical to the head is
  * not pushed at all. Ctrl+Y yanks the head; Alt+Y (ed_yank_pop) replaces a
  * just-yanked region with older entries, cycling and wrapping. */
 #define KILL_RING_MAX 16
@@ -403,14 +404,25 @@ static int kill_prev(int idx) {
     return (idx - 1 + KILL_RING_MAX) % KILL_RING_MAX;
 }
 
-static void kill_set(const char *s, size_t n) {
+static void kill_set(const char *s, size_t n, int prepend) {
     if (!n) return;
-    if (g_kill_append && g_kill_count) {          /* consecutive kill: append */
+    if (g_kill_append && g_kill_count) {   /* consecutive kill: combine */
         size_t hl = g_kill_len[g_kill_head];
-        g_kill[g_kill_head] = xrealloc(g_kill[g_kill_head], hl + n + 1);
-        memcpy(g_kill[g_kill_head] + hl, s, n);
-        g_kill[g_kill_head][hl + n] = 0;
+        char *old = g_kill[g_kill_head];
+        char *joined = xmalloc(hl + n + 1);
+        /* backward kills (Ctrl+W/U) prepend, forward kills (Ctrl+K) append,
+         * so the yanked text keeps buffer order */
+        if (prepend) {
+            memcpy(joined, s, n);
+            memcpy(joined + n, old, hl);
+        } else {
+            memcpy(joined, old, hl);
+            memcpy(joined + hl, s, n);
+        }
+        joined[hl + n] = 0;
+        g_kill[g_kill_head] = joined;
         g_kill_len[g_kill_head] = hl + n;
+        free(old);
         g_yank_valid = 0;
         return;
     }
@@ -448,7 +460,8 @@ static void ed_push_undo(Editor *e) {
 static void ed_erase(Editor *e, size_t from, size_t to, int kill) {
     if (to <= from || from > e->buf.len || to > e->buf.len) return;
     ed_push_undo(e);
-    if (kill) kill_set(e->buf.s + from, to - from);
+    if (kill) kill_set(e->buf.s + from, to - from,
+                       to == e->cur && from < e->cur);
     size_t n = to - from;
     memmove(e->buf.s + from, e->buf.s + to, e->buf.len - to);
     e->buf.len -= n;

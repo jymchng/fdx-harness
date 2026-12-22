@@ -716,6 +716,9 @@ void app_popup_filter(App *ap) {
             }
         }
     } else if (p->kind == POPUP_COMMANDS) {
+        /* A new filter starts from the best match: the old selection index
+         * must not leak onto a different command list. */
+        p->sel = 0;
         /* One ranked pass: command-name prefix, name/alias substring, the
          * rest of the row, then description. Stable within a score, so the
          * registry order is kept for equal matches. The reference also
@@ -2019,6 +2022,21 @@ static void search_refresh(App *ap) {
     e->cur = e->buf.len;
 }
 
+/* Applies a kill/yank command to the search query (the reference edits the
+ * query with the same keys). The temporary editor shares the process kill
+ * ring, so consecutive kills and Alt+Y keep working across presses. */
+static void search_kill(App *ap, void (*op)(Editor *)) {
+    Editor t;
+    ed_init(&t);
+    if (ap->search_query.s) sb_add(&t.buf, ap->search_query.s);
+    t.cur = t.buf.len;
+    op(&t);
+    sb_clear(&ap->search_query);
+    sb_add(&ap->search_query, t.buf.s ? t.buf.s : "");
+    ed_free(&t);
+    search_refresh(ap);
+}
+
 /* ---- key dispatch ---- */
 static void dispatch_conversation(App *ap, Key *k) {
     if (!ap->cur) { ap->state = ST_AGENTS_HUB; return; }
@@ -2073,6 +2091,13 @@ static void dispatch_conversation(App *ap, Key *k) {
                 ap->search_scope = ux_hist_scope_next(ap->search_scope);
                 search_refresh(ap);
                 return;
+            case CTRL_KEY('w'): search_kill(ap, ed_kill_word); return;
+            case CTRL_KEY('u'): search_kill(ap, ed_kill_home); return;
+            case CTRL_KEY('k'): search_kill(ap, ed_kill_end); return;
+            case CTRL_KEY('y'): search_kill(ap, ed_yank); return;
+            case K_ALT:
+                if (k->cp == 'y') search_kill(ap, ed_yank_pop);
+                return;
             case K_TAB: search_stop(ap, 1, 0); return;
             case K_ESC: search_stop(ap, 0, 0); return;
             case CTRL_KEY('c'): search_stop(ap, 0, 0); return;
@@ -2103,6 +2128,13 @@ static void dispatch_conversation(App *ap, Key *k) {
             case K_ESC: app_popup_close(ap); return;
             case CTRL_KEY('s'):
                 if (ap->popup.kind == POPUP_MODEL) app_accept_model_popup(ap, 1);
+                return;
+            case CTRL_KEY('w'): ed_kill_word(e); popup_after_edit(ap); return;
+            case CTRL_KEY('u'): ed_kill_home(e); popup_after_edit(ap); return;
+            case CTRL_KEY('k'): ed_kill_end(e); popup_after_edit(ap); return;
+            case CTRL_KEY('y'): ed_yank(e); popup_after_edit(ap); return;
+            case K_ALT:
+                if (k->cp == 'y') { ed_yank_pop(e); popup_after_edit(ap); }
                 return;
             case K_CHAR: {
                 char tmp[8]; int tl = 0;

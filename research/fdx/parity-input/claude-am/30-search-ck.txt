@@ -1,0 +1,36 @@
+===== 30-search-ck =====
+keys: C-k in search
+cursor: 4,29  pane: 100x32
+---
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  gpt-6-luna with low effort · API Usage Billing
+ ▝▝   ▝▝   /data/workspace/parity-input-lab
+
+⚠ Model "gpt-6-luna" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see
+  ]8;id=6mdv8p;https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id\the docs]8;;\
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Search prompts · everywhere
+    ↑ 93 more                       ╭────────────────────────────────────────────────────────────╮
+    11s ago  alpha beta             │ line1                                                      │
+    10s ago  run src/utils/foo.ts   │ line2                                                      │
+    9s ago   one src/utils/foo.ts   │                                                            │
+    8s ago   abc def                │                                                            │
+    7s ago   keep                   │                                                            │
+    6s ago   line1                  │                                                            │
+  ❯ 4s ago   line1                  ╰────────────────────────────────────────────────────────────╯
+  ⌕ Filter history…
+
+  ↑/↓ to navigate · ctrl+s to change scope · Enter to use · Esc to cancel
