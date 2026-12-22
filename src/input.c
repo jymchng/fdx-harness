@@ -101,8 +101,14 @@ void ed_right(Editor *e) {
     e->cur += (size_t)cp_len((unsigned char)e->buf.s[e->cur]);
     if (e->cur > e->buf.len) e->cur = e->buf.len;
 }
-void ed_home(Editor *e) { kill_break(); e->cur = 0; }
-void ed_end(Editor *e) { kill_break(); e->cur = e->buf.len; }
+void ed_home(Editor *e) {                     /* Ctrl+A: current line start */
+    kill_break();
+    while (e->cur > 0 && e->buf.s[e->cur - 1] != '\n') e->cur--;
+}
+void ed_end(Editor *e) {                      /* Ctrl+E: current line end */
+    kill_break();
+    while (e->cur < e->buf.len && e->buf.s[e->cur] != '\n') e->cur++;
+}
 void ed_clear(Editor *e) {
     kill_break();
     sb_clear(&e->buf);
