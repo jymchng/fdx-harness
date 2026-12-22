@@ -931,7 +931,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     else if (!strcmp(name, "search")) tr = tool_search_content(root, p, NULL);
     else if (!strcmp(name, "git")) tr = tool_git(root, p);
     else if (!strcmp(name, "web.fetch")) tr = tool_web_fetch(p);
-    else if (!strcmp(name, "web.search")) tr = tool_web_search(c->cfg->web_search_url, p);
+    else if (!strcmp(name, "web.search")) tr = tool_web_search(c->cfg->web_search_url, p, c->cfg->web_search_allow, c->cfg->web_search_deny);
     else if (!strcmp(name, "write")) tr = tool_write_file(root, p, q ? q : "");
     else if (!strcmp(name, "create")) tr = tool_create_file(root, p, q ? q : "");
     else if (!strcmp(name, "edit")) tr = tool_edit_file(root, p, q ? q : "", r ? r : "");

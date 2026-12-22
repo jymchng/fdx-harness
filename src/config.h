@@ -59,6 +59,8 @@ typedef struct Config {
     char dialect[FDX_DIALECT_MAX];     /* explicit wire dialect, "" = auto */
     char api_key_env[FDX_KEY_ENV_MAX]; /* explicit API-key env var, "" = auto */
     char web_search_url[512];          /* [web] search_url / FDX_WEB_SEARCH_URL */
+    char web_search_allow[512];        /* comma-separated domain allow list */
+    char web_search_deny[512];         /* comma-separated domain deny list */
     int  nproviders;                  /* custom "providers" definitions */
     CustomProvider providers[FDX_MAX_CUSTOM_PROVIDERS];
     int  discover_models;             /* GET <baseUrl>/models for the /model picker */

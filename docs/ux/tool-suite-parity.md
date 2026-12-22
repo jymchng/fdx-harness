@@ -98,7 +98,13 @@ http(s) and three hops, loopback/private/link-local targets are refused, HTML
 is reduced to text, output is capped at 100k, and results are cached per
 process so a session re-reading a URL does not hit the network again.
 WebSearch takes its endpoint from the environment/config, never from the
-model, and form-encodes the query.
+model, and form-encodes the query. Results are normalized to
+`N. title / url / snippet` blocks, deduped by URL and capped at 10; domain
+filters come from `FDX_WEB_SEARCH_ALLOW_DOMAINS` /
+`FDX_WEB_SEARCH_DENY_DOMAINS` (or `[web] search_allow_domains` /
+`search_deny_domains`; deny wins, an empty allow list means all). Successful
+searches cache for 5 minutes, unlike WebFetch's session-long cache, and HTTP,
+timeout and empty-result failures are reported with an actionable message.
 
 ## Missing tools
 
