@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <time.h>
 
 static void put_right(int y, const char *s, int fg, int attr) {
     int w = str_disp_width(s);
@@ -123,6 +124,13 @@ static void draw_header(App *ap) {
     } else if (ap->state == ST_HELP) {
         snprintf(left, sizeof left, "✻ fdx / Keyboard shortcuts");
         put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
+    } else if (ap->state == ST_RESUME) {
+        snprintf(left, sizeof left, "✻ fdx / Resume a conversation");
+        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
+        char right[64];
+        snprintf(right, sizeof right, "%zu saved", ap->resume_m);
+        if (str_disp_width(left) + str_disp_width(right) + 2 <= W)
+            put_right(0, right, FG_GRAY, 0);
     } else {
         /* conversation: brand + session line (Claude Code header style) */
         snprintf(left, sizeof left, "✻ fdx");
@@ -730,7 +738,9 @@ static void draw_footer(App *ap, int y0) {
                 hints = "↑↓ session · A spawn subagent · tab close details · enter resume · space reply";
             else
                 hints = "enter to resume · space to reply · tab details · ? for shortcuts · ctrl+r rename";
-        } else if (ap->state == ST_TEAM)
+        } else if (ap->state == ST_RESUME)
+            hints = "type to filter · ↑↓ select · enter resume · tab agents hub · esc cancel";
+        else if (ap->state == ST_TEAM)
             hints = "↑↓ agent · P pause · R resume · S stop · F refresh · esc back";
         else if (ap->state == ST_APPROVAL)
             hints = "Esc to cancel · Tab to amend · Enter to confirm";
@@ -1017,6 +1027,89 @@ static void draw_hub_details(App *ap, int y0, int rows, int W) {
         char b[48];
         snprintf(b, sizeof b, "↓ %zu more", na - show);
         put_text(0, ymax - 1, b, FG_GRAY, AT_DIM, W);
+    }
+}
+
+/* ---- persisted-conversation picker (--resume, /resume) ---- */
+static void resume_age(long ts, char *out, size_t n) {
+    if (ts <= 0) { snprintf(out, n, "unknown"); return; }
+    long d = (long)time(NULL) - ts;
+    if (d < 0) d = 0;
+    if (d < 60) snprintf(out, n, "just now");
+    else if (d < 3600) snprintf(out, n, "%ldm ago", d / 60);
+    else if (d < 86400) snprintf(out, n, "%ldh ago", d / 3600);
+    else snprintf(out, n, "%ldd ago", d / 86400);
+}
+
+static void draw_resume(App *ap, int y0, int rows) {
+    int W = term_w();
+    if (rows < 1) return;
+    int listrows = rows > 4 ? rows - 2 : rows;
+    int ymax = y0 + listrows;
+
+    if (ap->resume_n == 0) {
+        put_text(2, y0, "No saved conversations for this project.", FG_GRAY, AT_DIM, W - 2);
+        if (y0 + 1 < ymax)
+            put_text(2, y0 + 1, "Start a new session (N) or open the live hub (tab).",
+                     FG_GRAY, AT_DIM, W - 2);
+    } else if (ap->resume_m == 0) {
+        char line[256];
+        snprintf(line, sizeof line, "No match for '%s'.", ap->resume_ed.buf.s);
+        put_text(2, y0, line, FG_GRAY, AT_DIM, W - 2);
+    } else {
+        int per = listrows >= 4 ? 2 : 1;
+        int cap = listrows / per;
+        if (cap < 1) cap = 1;
+        int first = ap->resume_sel >= cap ? ap->resume_sel - cap + 1 : 0;
+        int y = y0;
+        for (int r = 0; r < cap && y < ymax; r++) {
+            int idx = first + r;
+            if (idx >= (int)ap->resume_m) break;
+            StoredSession *s = &ap->resume_v[ap->resume_idx[idx]];
+            int sel = idx == ap->resume_sel;
+            put_text(0, y, sel ? "  ❯ " : "    ",
+                     sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
+            char idlabel[96];
+            snprintf(idlabel, sizeof idlabel, "session-%s", s->id);
+            put_text(4, y, idlabel, FG_DEFAULT, sel ? AT_BOLD : 0, W - 4);
+            char age[32];
+            resume_age(s->last_active, age, sizeof age);
+            char right[64];
+            snprintf(right, sizeof right, "%s · %ld msg%s", age, s->msg_count,
+                     s->msg_count == 1 ? "" : "s");
+            if (per == 1) put_right(y, right, FG_GRAY, 0);
+            y++;
+            if (per == 2 && y < ymax) {
+                const char *title = s->title[0] ? s->title : "(untitled)";
+                char *cut = ellipsize(title, W - 8);
+                put_text(6, y, cut, FG_GRAY, 0, W - 6);
+                put_right(y, right, FG_GRAY, AT_DIM);
+                free(cut);
+                y++;
+            }
+        }
+        if (first + cap < (int)ap->resume_m && ymax > y0) {
+            char badge[48];
+            snprintf(badge, sizeof badge, "↓ %d more", (int)ap->resume_m - first - cap);
+            put_right(ymax - 1, badge, FG_GRAY, AT_DIM);
+        }
+    }
+
+    if (rows <= 4) return;
+    int fy = y0 + rows - 2;
+    const char *label = "Filter: ";
+    int lw = str_disp_width(label);
+    put_text(0, fy, label, FG_GRAY, AT_DIM, W);
+    put_text(lw, fy, ap->resume_ed.buf.s, FG_DEFAULT, 0, W - lw);
+    int cx = lw + prefix_width(ap->resume_ed.buf.s, ap->resume_ed.cur);
+    if (cx < W) put_cell(cx, fy, ' ', FG_DEFAULT, AT_REV);
+    if (ap->resume_note[0]) {
+        char *cut = ellipsize(ap->resume_note, W);
+        put_text(0, fy + 1, cut, ux_color(UXC_ERROR), 0, W);
+        free(cut);
+    } else {
+        put_text(0, fy + 1, "enter resume · esc cancel · tab agents hub",
+                 FG_GRAY, AT_DIM, W);
     }
 }
 
@@ -1320,6 +1413,8 @@ void ui_render(App *ap) {
         draw_input(ap, header + conv_rows + 1, input_rows);
     } else if (ap->state == ST_AGENTS_HUB) {
         draw_hub(ap, header, conv_rows);
+    } else if (ap->state == ST_RESUME) {
+        draw_resume(ap, header, conv_rows);
     } else if (ap->state == ST_TEAM) {
         draw_team(ap, header, conv_rows);
     } else if (ap->state == ST_APPROVAL) {

@@ -26,6 +26,7 @@ typedef enum {
     ST_NEW_AGENT,
     ST_HELP,               /* "?" shortcut help overlay (Claude Code) */
     ST_TRANSCRIPT,         /* Ctrl+O transcript viewer */
+    ST_RESUME,             /* persisted-conversation picker (--resume) */
     ST_EXIT
 } AppState;
 
@@ -122,9 +123,17 @@ typedef struct {
     volatile int pending_create;
     pthread_t create_thread;
     char create_task[512];
+    char create_resume_id[64];       /* non-empty: reopen this id instead */
     volatile int create_done;
     char create_id[9];
     char create_err[256];
+
+    /* persisted-conversation picker (--resume, /resume) */
+    Editor resume_ed;               /* filter query */
+    StoredSession *resume_v; size_t resume_n;
+    int *resume_idx; size_t resume_m;/* filtered view into resume_v */
+    int resume_sel;
+    char resume_note[256];
 
     char *attach_id;                 /* fdx session attach <id> */
 } App;
@@ -142,6 +151,7 @@ void app_popup_accept(App *ap);
 Attachment *app_add_attachment(App *ap, const char *content);
 void app_start_shell(App *ap, TuiSession *t, const char *cmd);  /* `!` shell mode */
 void app_show_help(App *ap);
+void app_open_resume_picker(App *ap);   /* persisted conversations of ap->root */
 
 /* helpers shared with render.c */
 TuiSession *app_session_by_id(App *ap, const char *id);
