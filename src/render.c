@@ -1787,12 +1787,21 @@ static void draw_plan_approval(App *ap, TuiSession *t, int y0, int rows) {
     int y = y0, ymax = y0 + rows;
     put_text(1, y++, "Ready to code?", FG_DEFAULT, AT_BOLD, W - 2);
     if (y >= ymax) return;
+    if (t->plan_hist.n > 1) {
+        char rev[192];
+        snprintf(rev, sizeof rev, "Revision %zu/%zu · ←/→ switch%s",
+                 t->plan_hist.sel + 1, t->plan_hist.n,
+                 t->plan_hist.sel > 0 ? " · d diff" : "");
+        put_text(1, y++, rev, FG_GRAY, AT_DIM, W - 2);
+        if (y >= ymax) return;
+    }
     draw_fence(y++, W);
 
     /* scrollable plan body: one source line per row, offset by PgUp/PgDn */
     int avail = ymax - y - 9;
     if (avail < 1) avail = 1;
-    const char *p = t->appr_plan ? t->appr_plan : "";
+    const char *p = t->plan_diff && t->appr_plan_diff ? t->appr_plan_diff
+                     : t->appr_plan ? t->appr_plan : "";
     int line = 0, shown = 0, total = 0;
     for (const char *q = p; *q; ) {
         const char *nl = strchr(q, '\n');

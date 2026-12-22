@@ -135,6 +135,12 @@ feedback: the model revises instead of acting. This mirrors the reference
 capture (`cc-plan-02-rejected`, `research/fdx/parity-plan/`), which boxes the
 plan and stays in plan mode after `No`.
 
+While a plan is being revised the dialog keeps every revision: the header
+shows `Revision N/M`, ←/→ switch between them, and `d` shows the diff against
+the previous one. The decision applies to the revision on screen: when it is
+not the newest, the note sent to the model carries the selected plan so the
+next planning turn works from exactly what the user approved or rejected.
+
 Subagents inherit the mode, so a delegated worker cannot write either.
 | auto | everything non-destructive | fdx has no classifier; same guard as bypass |
 | don't ask | nothing — auto-declines whatever would prompt | allow rules still run |

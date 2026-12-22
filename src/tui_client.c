@@ -37,6 +37,8 @@ void tui_free(TuiSession *t) {
     free(t->appr_reason);
     free(t->appr_preview);
     free(t->appr_plan);
+    free(t->appr_plan_diff);
+    ux_plan_history_free(&t->plan_hist);
     for (size_t i = 0; i < t->nch; i++) {
         free(t->changes[i].path);
         free(t->changes[i].before);
@@ -311,7 +313,12 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             snprintf(t->appr_kind, sizeof t->appr_kind, "%s",
                      j_as_str(j_obj_get(pl, "kind"), "tool"));
             const char *plan = j_as_str(j_obj_get(pl, "plan"), NULL);
-            t->appr_plan = plan ? xstrdup(plan) : NULL;
+            if (plan) ux_plan_history_push(&t->plan_hist, plan);
+            const char *current = ux_plan_history_current(&t->plan_hist);
+            t->appr_plan = current ? xstrdup(current) : NULL;
+            free(t->appr_plan_diff);
+            t->appr_plan_diff = NULL;
+            t->plan_diff = 0;
             t->appr_destructive = j_as_bool(j_obj_get(pl, "destructive"), 0);
             t->appr_pending = 1;
             t->status = AG_WAITING;
@@ -383,6 +390,9 @@ void tui_approve_ex(TuiSession *t, int always, const char *comment) {
     free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
     free(t->appr_preview);
     free(t->appr_plan);
+    free(t->appr_plan_diff);
+    t->appr_plan_diff = NULL;
+    t->plan_diff = 0;
     t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = t->appr_preview = t->appr_plan = NULL;
     t->appr_kind[0] = 0;
     t->appr_pending = 0;
@@ -402,6 +412,9 @@ void tui_reject_ex(TuiSession *t, const char *comment) {
     free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
     free(t->appr_preview);
     free(t->appr_plan);
+    free(t->appr_plan_diff);
+    t->appr_plan_diff = NULL;
+    t->plan_diff = 0;
     t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = t->appr_preview = t->appr_plan = NULL;
     t->appr_kind[0] = 0;
     t->appr_pending = 0;
