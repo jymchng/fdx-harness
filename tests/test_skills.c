@@ -34,6 +34,16 @@ static void write_skill(const char *base, const char *rel, const char *content) 
     free(dir);
 }
 
+static void write_command(const char *base, const char *rel, const char *file,
+                          const char *content) {
+    char *dir = path_join(base, rel);
+    CHECK(fs_mkdir_p(dir) == 0);
+    char *path = path_join(dir, file);
+    CHECK(fs_write_file(path, content, strlen(content)) == 0);
+    free(path);
+    free(dir);
+}
+
 static void test_missing_dirs(void) {
     reset_dirs();
     SkillSet set;
@@ -175,6 +185,61 @@ static void test_truncation(void) {
     free(r);
 }
 
+static void test_arguments_and_command_files(void) {
+    reset_dirs();
+    /* SKILL.md with argument placeholders */
+    write_skill(g_home, ".config/fdx/skills/argy",
+        "---\nname: argy\ndescription: argument template\n---\n"
+        "Fix $ARGUMENTS now.\n"
+        "First: $0 · Second: $1 · Indexed: $ARGUMENTS[1]\n"
+        "Missing: $5 stays · Cost: \\$1.00\n");
+    /* user command file: name comes from the file name, not frontmatter */
+    write_command(g_home, ".config/fdx/commands", "deploy.md",
+        "---\nname: ignored\ndescription: Deploy a build\n---\n"
+        "Deploy $ARGUMENTS to production.\n");
+    /* project command file: plain body, no placeholder -> args appended */
+    write_command(g_proj, ".fdx/commands", "triage.md",
+        "Triage this report.\n");
+
+    SkillSet set;
+    skills_init(&set);
+    CHECK(skills_discover(&set, g_proj) == 3);
+    CHECK(skills_find(&set, "ignored") == NULL);
+
+    const Skill *sk = skills_find(&set, "argy");
+    CHECK(sk != NULL);
+    if (sk) {
+        char *r = skills_render(sk, "\"high bit\" low");
+        CHECK(strstr(r, "Fix \"high bit\" low now.") != NULL);
+        CHECK(strstr(r, "First: high bit · Second: low · Indexed: low") != NULL);
+        CHECK(strstr(r, "Missing: $5 stays") != NULL);   /* unmatched stays */
+        CHECK(strstr(r, "Cost: $1.00") != NULL);          /* escaped dollar */
+        free(r);
+        r = skills_render(sk, "");
+        CHECK(strstr(r, "Fix  now.") != NULL);
+        free(r);
+    }
+
+    sk = skills_find(&set, "deploy");
+    CHECK(sk != NULL);
+    if (sk) {
+        CHECK(strcmp(sk->desc, "Deploy a build") == 0);
+        char *r = skills_render(sk, "staging");
+        CHECK(strstr(r, "Deploy staging to production.") != NULL);
+        free(r);
+    }
+
+    sk = skills_find(&set, "triage");
+    CHECK(sk != NULL);
+    if (sk) {
+        char *r = skills_render(sk, "one two");
+        CHECK(strstr(r, "Triage this report.") != NULL);
+        CHECK(strstr(r, "ARGUMENTS: one two") != NULL);   /* fallback append */
+        free(r);
+    }
+    skills_free(&set);
+}
+
 static void test_command_lookup(void) {
     ux_command_clear_dynamic();
     size_t base = ux_command_count();
@@ -214,6 +279,7 @@ int main(void) {
     test_project_precedence();
     test_malformed();
     test_truncation();
+    test_arguments_and_command_files();
     test_command_lookup();
 
     char cmd[2200];

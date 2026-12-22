@@ -43,6 +43,22 @@ const UxCmd UX_COMMANDS[] = {
     { NULL, NULL, NULL, 0 }
 };
 
+/* ---------- command aliases ---------- */
+/* Claude Code alias names that map onto an fdx command with the same
+ * behavior. Aliases dispatch like their target but stay out of the menu.
+ * /new is deliberately absent: fdx's /new creates a session while CC's
+ * /new is an alias of /clear. */
+static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
+    { "/reset",         "/clear" },
+    { "/quit",          "/exit" },
+    { "/settings",      "/config" },
+    { "/checkup",       "/doctor" },
+    { "/allowed-tools", "/permissions" },
+    { "/list-agents",   "/agents" },
+    { "/peers",         "/agents" },
+    { NULL, NULL }
+};
+
 /* ---------- dynamic command storage (skills) ---------- */
 /* Runtime-registered commands live after the static table. app.c fills this
  * from discovered SKILL.md files; the strings are owned copies. */
@@ -92,13 +108,48 @@ const UxCmd *ux_command_at(size_t idx) {
     return idx < g_ndyn ? &g_dyn[idx] : NULL;
 }
 
-const UxCmd *ux_command_find(const char *name) {
+static const UxCmd *find_exact(const char *name) {
     if (!name) return NULL;
     for (size_t i = 0; UX_COMMANDS[i].name; i++)
         if (strcmp(UX_COMMANDS[i].name, name) == 0) return &UX_COMMANDS[i];
     for (size_t i = 0; i < g_ndyn; i++)
         if (strcmp(g_dyn[i].name, name) == 0) return &g_dyn[i];
     return NULL;
+}
+
+const char *ux_command_alias(const char *name) {
+    if (!name) return NULL;
+    for (size_t i = 0; COMMAND_ALIASES[i].alias; i++)
+        if (strcmp(COMMAND_ALIASES[i].alias, name) == 0)
+            return COMMAND_ALIASES[i].target;
+    return NULL;
+}
+
+int ux_command_aliases(const char *name, char *buf, size_t n) {
+    int count = 0;
+    size_t used = 0;
+    if (buf && n) buf[0] = 0;
+    if (!name) return 0;
+    for (size_t i = 0; COMMAND_ALIASES[i].alias; i++) {
+        if (strcmp(COMMAND_ALIASES[i].target, name) != 0) continue;
+        if (buf && n) {
+            int w = snprintf(buf + used, n - used, "%s%s",
+                             count ? ", " : "", COMMAND_ALIASES[i].alias);
+            if (w > 0) {
+                used += (size_t)w;
+                if (used >= n) used = n - 1;   /* truncated */
+            }
+        }
+        count++;
+    }
+    return count;
+}
+
+const UxCmd *ux_command_find(const char *name) {
+    const UxCmd *c = find_exact(name);
+    if (c) return c;
+    const char *target = ux_command_alias(name);
+    return target ? find_exact(target) : NULL;
 }
 
 const UxCmd **ux_command_filter(const char *token, size_t *n) {
@@ -134,7 +185,6 @@ static size_t count_prefix_matches(const char *token) {
 
 const char *ux_command_ghost(const char *token) {
     if (!token || !*token) return NULL;
-    if (count_prefix_matches(token) != 1) return NULL;  /* ambiguous: no ghost */
     size_t tlen = strlen(token), total = ux_command_count();
     for (size_t i = 0; i < total; i++) {
         const UxCmd *c = ux_command_at(i);
