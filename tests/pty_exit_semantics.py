@@ -161,6 +161,9 @@ def test_detach_keeps_session():
         assert rc == 0, "detach exit code = %r\n%s" % (rc, app.screen.text())
         hint = hint_from(app.raw.decode("utf-8", "replace"))
         assert hint, "no valid resume hint after detach: %r" % app.raw[-300:]
+        end = time.time() + 5
+        while not app.session_pids() and time.time() < end:
+            time.sleep(0.1)
         pids = app.session_pids()
         assert pids, "detach stopped the session process (no pid with %s)" % app.rtdir
     finally:
