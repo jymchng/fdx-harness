@@ -267,6 +267,69 @@ static void hub_agent_stop(App *ap) {
     ap->dirty = 1;
 }
 
+/* Space in the hub: compose a reply without attaching. A stopped, failed or
+ * unreachable session cannot take a message, so say why instead of opening a
+ * dead input. */
+static void hub_reply_open(App *ap) {
+    ap->hub_note[0] = 0;
+    ap->hub_note_err = 0;
+    TuiSession *t = hub_selected(ap);
+    if (!t) return;
+    const char *why = NULL;
+    if (!t->responds) why = "not running";
+    else if (t->hung) why = "not responding";
+    else if (t->status == AG_STOPPED) why = "stopped";
+    else if (t->status == AG_FAILED) why = "failed";
+    if (why) {
+        snprintf(ap->hub_note, sizeof ap->hub_note,
+                 "session-%s is %s - restart it from the CLI (fdx session restart)", t->id, why);
+        ap->hub_note_err = 1;
+        ap->dirty = 1;
+        return;
+    }
+    ap->hub_reply_active = 1;
+    snprintf(ap->hub_reply_id, sizeof ap->hub_reply_id, "%s", t->id);
+    ed_clear(&ap->hub_reply_ed);
+    ap->dirty = 1;
+}
+
+/* Enter in the reply composer: agent.send_message to the session the composer
+ * was opened on, even if the hub selection moved since. */
+static void hub_reply_submit(App *ap) {
+    ap->hub_note[0] = 0;
+    ap->hub_note_err = 0;
+    if (ap->hub_reply_ed.buf.len == 0) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "type a message first");
+        ap->hub_note_err = 1;
+        ap->dirty = 1;
+        return;
+    }
+    TuiSession *t = app_session_by_id(ap, ap->hub_reply_id);
+    if (!t || !t->responds || t->hung) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "session is gone or stopped");
+        ap->hub_note_err = 1;
+        ap->hub_reply_active = 0;
+        ap->dirty = 1;
+        return;
+    }
+    char sock[700];
+    pthread_mutex_lock(&ap->smgr_mx);
+    session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    char err[160] = "";
+    int queued = 0;
+    if (tui_hub_reply(t, sock, ap->hub_reply_ed.buf.s, &queued, err, sizeof err) == 0) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "sent%s to session-%s",
+                 queued ? " (queued)" : "", t->id);
+        ed_clear(&ap->hub_reply_ed);
+        ap->hub_reply_active = 0;
+    } else {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "%s", err[0] ? err : "send failed");
+        ap->hub_note_err = 1;
+    }
+    ap->dirty = 1;
+}
+
 /* Enter in the spawn bar: agent.create on the selected session, then
  * refresh the details mirror. Failures keep the typed prompt. */
 static void hub_spawn_submit(App *ap) {
@@ -1960,7 +2023,7 @@ static void dispatch(App *ap, Key *k) {
     /* Shift+Tab cycles the permission mode everywhere except in the
      * approval dialog (Tab amends) and the hub rename prompt (text input) */
     if (k->code == K_BTAB && ap->state != ST_APPROVAL &&
-        !ap->rename_active && !ap->hub_spawn_active) {
+        !ap->rename_active && !ap->hub_spawn_active && !ap->hub_reply_active) {
         UxMode next = ux_mode_next(ap->mode);
         if (ap->cur && ap->cur->attached) {
             /* the session owns the mode: show it only when it accepted */
@@ -1980,7 +2043,7 @@ static void dispatch(App *ap, Key *k) {
             ap->transcript_off += 3 * dir;
             if (ap->transcript_off < 0) ap->transcript_off = 0;
         } else if (ap->state == ST_AGENTS_HUB && !ap->rename_active &&
-                   !ap->hub_spawn_active) {
+                   !ap->hub_spawn_active && !ap->hub_reply_active) {
             ap->hub_sel -= dir;
             if (ap->hub_sel < 0) ap->hub_sel = 0;
             if (ap->hub_sel >= (int)ap->nsess) ap->hub_sel = ap->nsess ? (int)ap->nsess - 1 : 0;
@@ -2007,6 +2070,34 @@ static void dispatch(App *ap, Key *k) {
         case ST_CONVERSATION: dispatch_conversation(ap, k); break;
         case ST_AGENTS_HUB: {
             size_t n = ap->nsess;
+            if (ap->hub_reply_active) {       /* Space prompt owns the keys */
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(&ap->hub_reply_ed, k->cp); break;
+                    case K_BSP: ed_backspace(&ap->hub_reply_ed); break;
+                    case K_DEL: ed_delete(&ap->hub_reply_ed); break;
+                    case K_LEFT: ed_left(&ap->hub_reply_ed); break;
+                    case K_RIGHT: ed_right(&ap->hub_reply_ed); break;
+                    case K_HOME: ed_home(&ap->hub_reply_ed); break;
+                    case K_END: ed_end(&ap->hub_reply_ed); break;
+                    case CTRL_KEY('a'): ed_home(&ap->hub_reply_ed); break;
+                    case CTRL_KEY('e'): ed_end(&ap->hub_reply_ed); break;
+                    case CTRL_KEY('u'): ed_kill_home(&ap->hub_reply_ed); break;
+                    case CTRL_KEY('k'): ed_kill_end(&ap->hub_reply_ed); break;
+                    case CTRL_KEY('w'): ed_kill_word(&ap->hub_reply_ed); break;
+                    case CTRL_KEY('y'): ed_yank(&ap->hub_reply_ed); break;
+                    case K_ALT:
+                        if (k->cp == 'y') ed_yank_pop(&ap->hub_reply_ed);
+                        break;
+                    case K_ENTER: hub_reply_submit(ap); break;
+                    case K_ESC:
+                        ap->hub_reply_active = 0;
+                        ap->hub_note[0] = 0;
+                        break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
             if (ap->hub_spawn_active) {       /* A prompt owns the keys */
                 switch (k->code) {
                     case K_CHAR: ed_insert_cp(&ap->hub_spawn_ed, k->cp); break;
@@ -2121,11 +2212,8 @@ static void dispatch(App *ap, Key *k) {
                 }
                 case K_CHAR: {
                     if (k->cp == ' ') {
-                        /* reply: open the selected session, input focused */
-                        if (n > 0) {
-                            TuiSession *t = ap->sess[ap->hub_sel];
-                            if (t->responds) attach_and_open(ap, t);
-                        }
+                        /* reply in place: a composer targeted at this session */
+                        hub_reply_open(ap);
                     } else if (k->cp == 'n' || k->cp == 'N') {
                         ap->state = ST_NEW_AGENT;
                         ed_clear(&ap->new_ed);

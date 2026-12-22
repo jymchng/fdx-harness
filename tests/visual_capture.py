@@ -489,6 +489,11 @@ def render_main():
         settle(app)
         goldens["35-hub-compact"] = frame(app)
         send(app, "\x13", 0.5)                          # Ctrl+S back to sections
+        send(app, " ", 0.5)                             # Space opens the reply composer
+        send(app, "one more question", 0.4)
+        settle(app)
+        goldens["36-hub-reply"] = frame(app)
+        send(app, "\x1b", 0.5)                          # cancel the composer
         send(app, "\t", 0.8)                            # Tab details
         send(app, "j", 0.4)                             # select the first agent
         settle(app)
