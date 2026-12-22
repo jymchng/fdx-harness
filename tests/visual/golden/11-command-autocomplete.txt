@@ -15,7 +15,7 @@
     /files                           command · List project files
     /diff                            command · Review working-tree changes
     /undo                            command · Undo the last file change
-    /memory                          command · Show session notes (# entries)
+    /memory                          command · Show memory files and session n…
     /rename <name>                   command · Rename this session
     ↓ 6 more
 ────────────────────────────────────────────────────────────────────────────────
