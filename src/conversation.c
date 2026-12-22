@@ -928,6 +928,7 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
             SegLine l; memset(&l, 0, sizeof l);
             const char *summ = m->act.summary && *m->act.summary ? m->act.summary : "Working";
             if (m->act.status == ACT_RUNNING) {
+                if (show_ts) seg_add(&l, tsbuf, FG_GRAY, AT_DIM);
                 seg_add(&l, "⏺ ", ux_color(UXC_ACCENT), AT_BOLD);
                 seg_add(&l, summ, ux_color(UXC_ACCENT), AT_BOLD);
                 if (spin) {
@@ -944,6 +945,7 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
                 break;
             }
             /* pending / done / fail */
+            if (show_ts) seg_add(&l, tsbuf, FG_GRAY, AT_DIM);
             seg_add(&l, "⏺ ", m->act.status == ACT_FAIL ? ux_color(UXC_ERROR) : ux_color(UXC_ACCENT), AT_BOLD);
             seg_add(&l, summ, bodyfg, AT_BOLD);
             if (m->act.status == ACT_DONE && m->act.elapsed >= 0) {
@@ -1023,6 +1025,7 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
         }
     }
     m->cache_w = width;
+    m->act_expand = expand_all;
     m->cache_cont = cont;
     m->cache_sep = sep;
     m->dirty = 0;
