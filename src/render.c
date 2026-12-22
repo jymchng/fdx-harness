@@ -470,6 +470,10 @@ static int draw_popup(App *ap, int y_bottom) {
         int is_sel = idx == sel;
         clear_row(y, W);
         const char *raw = ap->popup.items[idx] ? ap->popup.items[idx] : "";
+        const char *row_group = group;
+        size_t rawlen = strlen(raw);
+        if (ap->popup.kind == POPUP_FILES && rawlen && raw[rawlen - 1] == '/')
+            row_group = "directory";
         int namew = desc_col - 6;
         if (namew < 4) namew = 4;
         char *nm = ellipsis1(raw, namew);
@@ -481,8 +485,8 @@ static int draw_popup(App *ap, int y_bottom) {
 
         char full[640];
         const char *ds = ap->popup.descs && ap->popup.descs[idx] ? ap->popup.descs[idx] : "";
-        if (group && *ds) snprintf(full, sizeof full, "%s · %s", group, ds);
-        else if (group)   snprintf(full, sizeof full, "%s", group);
+        if (row_group && *ds) snprintf(full, sizeof full, "%s · %s", row_group, ds);
+        else if (row_group)   snprintf(full, sizeof full, "%s", row_group);
         else              snprintf(full, sizeof full, "%s", ds);
 
         int dw = W - desc_col - 1;
@@ -1518,17 +1522,33 @@ static void draw_approval(App *ap, int y0, int rows) {
     put_text(1, y, "Do you want to proceed?", FG_DEFAULT, 0, W - 2);
     y++;
 
-    for (int i = 0; i < UX_PERM_OPTION_COUNT && y < ymax - 2; i++) {
+    int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title);
+    UxPermOption opts[UX_PERM_OPTION_COUNT];
+    int nopts = ux_perm_options(is_exec, opts);
+    for (int i = 0; i < nopts && y < ymax - 2; i++) {
         int sel = ap->appr_sel == i;
-        char opt[160];
-        snprintf(opt, sizeof opt, "%s %d. %s", sel ? "❯" : " ", i + 1,
-                 ux_perm_label((UxPermOption)i));
+        char opt[256];
+        if (opts[i] == UX_PERM_YES_PROJECT) {
+            /* the full sentence does not fit at 80 columns: wrap it */
+            char *dir = ellipsize(ap->root && ap->root[0] ? ap->root : "project", 40);
+            snprintf(opt, sizeof opt, "%s %d. Yes, and always allow access to %s",
+                     sel ? "❯" : " ", i + 1, dir);
+            free(dir);
+            put_text(1, y, opt, sel ? FG_DEFAULT : FG_GRAY, sel ? AT_BOLD : 0, W - 2);
+            y++;
+            if (y < ymax - 2) {
+                put_text(6, y, "from this project", sel ? FG_DEFAULT : FG_GRAY, sel ? AT_BOLD : 0, W - 6);
+                y++;
+            }
+            continue;
+        }
+        snprintf(opt, sizeof opt, "%s %d. %s", sel ? "❯" : " ", i + 1, ux_perm_label(opts[i]));
         put_text(1, y, opt, sel ? FG_DEFAULT : FG_GRAY, sel ? AT_BOLD : 0, W - 2);
         y++;
     }
     if (ap->appr_comment_open && y < ymax - 1) {
         char cf[256];
-        const char *field = ap->appr_sel == UX_PERM_OPTION_COUNT - 1 ? "feedback" : "comment";
+        const char *field = ap->appr_sel == nopts - 1 ? "feedback" : "comment";
         snprintf(cf, sizeof cf, "%s: %s█", field, ap->appr_comment.s);
         put_text(1, y, cf, FG_DEFAULT, 0, W - 2);
     } else if (y < ymax - 1) {

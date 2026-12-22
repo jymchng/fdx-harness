@@ -55,9 +55,14 @@ flag values `[OBSERVED --help]`; fdx code `src/permissions.c`,
   so the user never approves a write blind. Real tmux captures of Claude Code
   and fdx for the edit, shell and denied-command flows are in
   `research/fdx/parity-permissions/`.
-- Options: numbered 1–3 with the same semantics as the reference's
-  Yes / session-allow / No; `❯ ` marks the selection.
-- Keys: `1-3` direct select, ↑↓ navigate, Enter confirm, **Esc =
+- Options: file approvals keep three (Yes / session-allow / No). Exec
+  approvals (`run`, validation commands) add the reference's two extra
+  choices: **always allow access to the project directory from this
+  project** (a `Bash(*<project dir>*)` allow rule written to the
+  project's `.fdx/settings.local.json`, never the user config) and
+  **switch to auto mode** (approves and sets the session mode to `auto`).
+  `❯ ` marks the selection; the exec card is golden `10c-exec-approval`.
+- Keys: `1-N` direct select, ↑↓ navigate, Enter confirm, **Esc =
   decline**, **option 3 opens a feedback field first**: the note is
   returned to the model with the denial (Enter sends it, empty Enter or
   Esc declines without one), matching the reference's "What should Claude
@@ -69,10 +74,19 @@ flag values `[OBSERVED --help]`; fdx code `src/permissions.c`,
 
 ## Remembered permissions `[FDX]`
 
-- "don't ask again (session)" persists for the session: the approval
+- "don't ask again (session)" persists for the session only: the approval
   stores the exact invocation key (`tool:argument`, one shared
-  `perm_remember_key` format) so a repeated identical call stops
-  prompting. Same session-scope semantics as the reference `[DOCS]`.
+  `perm_remember_key` format) in the agent manager, so a repeated
+  identical call stops prompting. Same session-scope semantics as the
+  reference `[DOCS]`.
+- "always allow access to <dir> from this project" is deliberately a
+  different scope: it writes a `Bash(*<project dir>*)` allow rule to the
+  project-local `.fdx/settings.local.json`, so it survives restarts for
+  this project but does not follow the user to other projects. It does
+  not override a `deny` rule, destructive commands still prompt, and
+  network commands still prompt unless explicitly allowed. Covered by
+  `test_permissions_engine` (dir-scoped allow runs, unrelated path does
+  not) and `test_agent_loop` (session remember skips the second prompt).
 - Bash-pattern allows persist via fdx's `permissions.allow` config with
   the same deny → ask → allow evaluation order (fdx engine, unit-tested
   in `test_permissions`/`test_permissions_engine`).

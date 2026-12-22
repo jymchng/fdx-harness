@@ -1,0 +1,36 @@
+===== 03-src =====
+keys: @src
+cursor: 7,29  pane: 100x32
+---
+[1m ▟██████▙  fdx 4.0.38[0m
+[1m █  ✻   █  [0msession-61056e06 ✓ · gpt-6-luna
+[1m ▜██████▛  [0;2m/data/workspace/parity-input-lab[0m
+
+[1m> [0mhi
+
+● Hi! What can I help you with?
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ [1msrc/[0m                             directory
+    src/main/                        [2mdirectory[0m
+    src/main.c                       [2mfile[0m
+    src/main/helper.c                [2mfile[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0m@src[7m [0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close[0m

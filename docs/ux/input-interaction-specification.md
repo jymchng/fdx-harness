@@ -30,7 +30,7 @@ matching the reference `[DOCS]`); render cache rebuilt on width change.
 | --- | --- |
 | `/` | slash command (registry: `src/ux.c`; menu + ghost completion) |
 | `!` | shell mode: runs through fdx's tool runtime in the session process; output enters the conversation; border label `! shell` |
-| `@` | file mention with path autocomplete; the resolved file context is attached to the message (not decorative) |
+| `@` | file or directory mention with path autocomplete; the resolved file context is attached to the message (not decorative) |
 | `#` | memory note: saved to the session's notes (`/memory` lists them) |
 | `[Pasted text #N]` | paste chip (see below) |
 
