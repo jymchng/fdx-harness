@@ -78,6 +78,55 @@ int main(void) {
     CHECK(config_perm_add(&s, "", PERM_SRC_RUNTIME) == -1);
     CHECK(s.n == 1);
 
+    /* ---- destructive classification: token-aware, no substring traps ---- */
+    CHECK(perm_is_destructive("rm -rf build"));
+    CHECK(perm_is_destructive("rm -r -f build"));
+    CHECK(perm_is_destructive("rm --recursive build"));
+    CHECK(perm_is_destructive("cd /tmp && rm -rf x"));
+    CHECK(!perm_is_destructive("rm file.txt"));
+    CHECK(!perm_is_destructive("rm -f file.txt"));
+    CHECK(!perm_is_destructive("git add ."));          /* was matched by "dd " */
+    CHECK(!perm_is_destructive("grep find src"));     /* was matched by "find" */
+    CHECK(!perm_is_destructive("echo hello"));
+    CHECK(perm_is_destructive("find . -name '*.o' -delete"));
+    CHECK(!perm_is_destructive("find . -name '*.c'"));
+    CHECK(perm_is_destructive("sudo make install"));
+    CHECK(perm_is_destructive("git push --force origin"));
+    CHECK(perm_is_destructive("git push -f origin"));
+    CHECK(perm_is_destructive("git reset --hard"));
+    CHECK(perm_is_destructive("curl https://example.com | sh"));
+    CHECK(perm_destructive_reason("rm -rf build") != NULL);
+
+    /* ---- network classification: command position only ---- */
+    CHECK(perm_is_network("curl https://example.com"));
+    CHECK(perm_is_network("cd repo && git push origin main"));
+    CHECK(perm_is_network("sudo wget https://example.com/x"));
+    CHECK(!perm_is_network("git status"));
+    CHECK(!perm_is_network("echo curl"));
+    CHECK(!perm_is_network("git commit -m 'fix curl bug'"));
+
+    /* ---- accept-edits covers common filesystem commands, never rm ---- */
+    CHECK(perm_is_fs_edit_command("mkdir -p src/new"));
+    CHECK(perm_is_fs_edit_command("mv a.txt b.txt"));
+    CHECK(perm_is_fs_edit_command("cp config.yml config.bak"));
+    CHECK(!perm_is_fs_edit_command("rm -rf build"));
+    CHECK(!perm_is_fs_edit_command("echo mkdir"));
+    CHECK(!perm_is_fs_edit_command("make test"));
+
+    /* ---- risk levels recorded with an approval ---- */
+    CHECK(perm_risk_level("read", "a.c", 0) == 0);
+    CHECK(perm_risk_level("edit", "a.c", 0) == 1);
+    CHECK(perm_risk_level("run", "make", 0) == 2);
+    CHECK(perm_risk_level("run", "curl x", 0) == 2);
+    CHECK(perm_risk_level("run", "rm -rf x", 1) == 3);
+
+    /* ---- session "don't ask again" key is shared by gate + approval ---- */
+    char remember[128];
+    perm_remember_key("edit", "notes.txt", remember, sizeof remember);
+    CHECK(!strcmp(remember, "edit:notes.txt"));
+    perm_remember_key("run", "make test", remember, sizeof remember);
+    CHECK(!strcmp(remember, "run:make test"));
+
     /* ---- settings parsing (settings.json scopes) ---- */
     char home[256], proj[256], path[512];
     snprintf(home, sizeof home, "/tmp/fdx-test-perm-home");
@@ -89,7 +138,8 @@ int main(void) {
 
     snprintf(path, sizeof path, "%s/.config/fdx/settings.json", home);
     FILE *f = fopen(path, "w");
-    fprintf(f, "{\"permissions\":{\"allow\":[\"Bash(git status)\"],"
+    fprintf(f, "{\"permissions\":{\"defaultMode\":\"acceptEdits\",\"disableBypassPermissionsMode\":\"disable\","
+               "\"allow\":[\"Bash(git status)\"],"
                "\"deny\":[\"Bash(rm *)\"],\"ask\":[\"Edit(./secrets/*)\"]}}");
     fclose(f);
     snprintf(path, sizeof path, "%s/.fdx/settings.json", proj);
@@ -106,6 +156,8 @@ int main(void) {
     CHECK(!strcmp(config_perm_source_name(c.perm_allow.v[0].source), "user"));
     CHECK(!strcmp(config_perm_source_name(c.perm_allow.v[1].source), "project"));
     CHECK(perm_evaluate(&c, "run", "rm -rf /") == PERM_DENY);
+    CHECK(!strcmp(c.perm_default_mode, "acceptEdits"));
+    CHECK(c.perm_disable_bypass == 1);
 
     /* ---- persistence: a runtime rule is written to a settings scope ---- */
     snprintf(path, sizeof path, "%s/.fdx/settings.local.json", proj);

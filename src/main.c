@@ -30,6 +30,8 @@ static void usage(void) {
         "  fdx -p [prompt] [--output-format text|json]\n"
         "                               run one turn headlessly and print the answer\n"
         "                               (prompt from stdin when omitted or '-')\n"
+        "  fdx --permission-mode <mode> start in manual|acceptEdits|plan|auto|dontAsk|bypassPermissions\n"
+        "  fdx --dangerously-skip-permissions  alias for --permission-mode bypassPermissions\n"
         "  fdx session list             list discovered sessions\n"
         "  fdx session create [--project DIR] [--task \"...\"] [--json]\n"
         "  fdx session spawn  [--project DIR] [--task \"...\"] [--json]\n"
@@ -755,6 +757,17 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     pthread_mutex_init(&ap.smgr_mx, NULL);
     config_load(&ap.cfg, NULL);
     config_load_settings(&ap.cfg, ap.root ? ap.root : NULL);
+    {
+        int pm = ux_mode_from_name(ap.cfg.perm_default_mode);
+        if (pm >= 0 && (UxMode)pm == UX_MODE_BYPASS && ap.cfg.perm_disable_bypass) {
+            fprintf(stderr, "fdx: bypass permissions is disabled by settings; using manual\n");
+            pm = UX_MODE_MANUAL;
+        }
+        if (pm >= 0) ap.mode = (UxMode)pm;
+        else if (ap.cfg.perm_default_mode[0] && strcmp(ap.cfg.perm_default_mode, "manual"))
+            fprintf(stderr, "fdx: unknown permission mode '%s'; using manual\n",
+                    ap.cfg.perm_default_mode);
+    }
     if (!strcmp(ap.cfg.theme, "mono") || !strcmp(ap.cfg.theme, "none"))
         term_set_color(0);
     /* Phase 4: apply the configured theme to the UX palette */
@@ -794,6 +807,11 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     }
     ap.root_label = path_tilde(ap.root);
     ap.attach_id = attach_id ? xstrdup(attach_id) : NULL;
+
+    /* prompt history is per working directory (Claude Code semantics) */
+    ap.hist_path = xstrdupf("%s/.local/state/fdx/history-%016llx",
+                            fs_home_dir(), (unsigned long long)hash_str(ap.root));
+    ed_history_load(&ap.new_ed, ap.hist_path);
 
     if (smgr_init(&ap.smgr, &ap.cfg) != 0) {
         term_restore();
@@ -895,6 +913,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
         printf("Resume this session with: fdx --resume %s\n", ap.cur->id);
     free(ap.root);
     free(ap.root_label);
+    free(ap.hist_path);
     free(ap.attach_id);
     pthread_mutex_destroy(&ap.smgr_mx);
     return rc;
@@ -920,6 +939,12 @@ int main(int argc, char **argv) {
         } else if (!strncmp(argv[i], "--resume=", 9)) {
             resume_picker = 1;
             if (session_id_valid(argv[i] + 9)) resume_id = argv[i] + 9;
+        } else if (!strcmp(argv[i], "--dangerously-skip-permissions")) {
+            setenv("FDX_PERMISSION_MODE", "bypassPermissions", 1);
+        } else if (!strcmp(argv[i], "--permission-mode") && i + 1 < argc) {
+            setenv("FDX_PERMISSION_MODE", argv[++i], 1);
+        } else if (!strncmp(argv[i], "--permission-mode=", 18)) {
+            setenv("FDX_PERMISSION_MODE", argv[i] + 18, 1);
         }
     }
 

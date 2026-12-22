@@ -213,13 +213,17 @@ Minimal, real implementation added in this change:
 | `src/app.c` | At `app_run` start, discovers skills and registers each as `/<name>` with its description; `/name` dispatch injects the body; the `/` popup and `/help` list dynamic entries. |
 | `src/app.h` | `SkillSet skills` on `App`. |
 | `Makefile` | `src/skills.c` in `CORE`, `tests/test_skills` in `TESTS`. |
-| `tests/test_skills.c` | Discovery, parsing, precedence, malformed files, truncation, command lookup. |
+| `tests/test_skills.c` | Discovery, parsing, precedence, malformed files, truncation, command files, argument interpolation, command lookup. |
 
 Behavior:
 
 - **Discovery roots:** `~/.config/fdx/skills/<name>/SKILL.md` (user) and
-  `<project>/.fdx/skills/<name>/SKILL.md` (project). Missing directories are
-  a no-op. Only immediate skill directories are scanned.
+  `<project>/.fdx/skills/<name>/SKILL.md` (project), plus single-file
+  commands `~/.config/fdx/commands/<name>.md` and
+  `<project>/.fdx/commands/<name>.md`. Missing directories are a no-op. Only
+  immediate skill directories are scanned. Command files are named by their
+  file name (`deploy.md` is `/deploy`, frontmatter `name:` is ignored) and a
+  `SKILL.md` wins over a command file with the same name.
 - **Parsing:** top-level `name:` and `description:` scalars: plain, quoted or
   folded/literal block (`>`/`|` with chomping). Unknown keys and nested maps
   (`metadata:`, `hooks:`) are skipped. `name` defaults to the directory name;
@@ -239,7 +243,10 @@ Behavior:
   visible commands. Built-in names always win; a colliding skill is not
   registered (Claude Code would let some user skills replace built-ins).
 - **Execution:** `/name [args]` requires an attached controller session. The
-  rendered text (`Skill: <name>`, body, truncation notice, `Arguments:`)
+  body is rendered with Claude Code argument interpolation (`$ARGUMENTS`,
+  `$ARGUMENTS[N]`, `$N` 0-based, `\$` escape; unmatched indexed placeholders
+  stay literal, and unconsumed arguments are appended as `ARGUMENTS: ...`).
+  The rendered text (`Skill: <name>`, body, truncation notice)
   is sent to the session as an instruction message, so the model actually
   receives it, and a system line confirms `Skill '<name>' loaded ...` in
   the transcript. The wire protocol here has user/assistant turns only, so
@@ -247,7 +254,7 @@ Behavior:
   prefix rather than a separate system role.
 - **Not implemented:** automatic model invocation (no Skill tool in fdx's
   tool registry), `allowed-tools` grants, subagent forks, hooks, `paths`,
-  argument substitution, and supporting-file preloading. Supporting files
+  named `arguments` frontmatter, and supporting-file preloading. Supporting files
   remain on disk next to `SKILL.md` for the instructions to reference.
 
 ## Unknowns

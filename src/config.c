@@ -22,6 +22,10 @@ void config_defaults(Config *c) {
     snprintf(c->provider, sizeof c->provider, "mock");
     c->max_iterations = 50;
     c->max_concurrent_agents = 4;
+    /* Claude Code auto-compacts near the window limit; 90% leaves room for
+     * the reply and the next tool round. */
+    c->context_window = 200000;
+    c->autocompact_pct = 90;
     c->animation = 1;
     c->show_activity = 1;
     c->auto_approve_reads = 1;
@@ -48,6 +52,7 @@ void config_defaults(Config *c) {
     c->ws_cleanup_completed = 0;
     snprintf(c->perm_mode, sizeof c->perm_mode, "autonomous");
     c->perm_network = 0;
+    snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "manual");
     c->exec_max_runtime_seconds = 3600;
     c->exec_detect_stuck = 1;
     c->exec_auto_restart = 1;
@@ -75,13 +80,38 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         if (!strcmp(key, "default_model")) snprintf(c->default_model, sizeof c->default_model, "%s", val);
         else if (!strcmp(key, "provider")) snprintf(c->provider, sizeof c->provider, "%s", val);
         else if (!strcmp(key, "base_url")) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", val);
+        else if (!strcmp(key, "discover_models")) c->discover_models = bval;
         else if (!strcmp(key, "max_iterations")) c->max_iterations = ival > 0 ? ival : 50;
         else if (!strcmp(key, "max_concurrent_agents")) c->max_concurrent_agents = ival > 0 ? ival : 4;
+        else if (!strcmp(key, "context_window")) c->context_window = ival > 0 ? ival : 0;
+        else if (!strcmp(key, "autocompact")) {
+            /* true/auto keeps the default threshold, false/off disables,
+             * a number sets the percentage of the window. */
+            if (!strcmp(val, "false") || !strcmp(val, "off") || ival == 0)
+                c->autocompact_pct = 0;
+            else if (!strcmp(val, "true") || !strcmp(val, "auto"))
+                c->autocompact_pct = 90;
+            else
+                c->autocompact_pct = ival > 0 && ival <= 100 ? ival : 90;
+        }
     } else if (!strcmp(section, "ui")) {
         if (!strcmp(key, "animation")) c->animation = bval;
         else if (!strcmp(key, "show_activity")) c->show_activity = bval;
     } else if (!strcmp(section, "permissions")) {
-        if (!strcmp(key, "auto_approve_reads")) c->auto_approve_reads = bval;
+        /* one block for every [permissions] key: a second `else if` for the
+         * same section would be unreachable and silently drop keys */
+        if (!strcmp(key, "mode")) {
+            if (!strcmp(val, "autonomous") || !strcmp(val, "allowlist") ||
+                !strcmp(val, "always_ask") || !strcmp(val, "tiers"))
+                snprintf(c->perm_mode, sizeof c->perm_mode, "%s", val);
+        }
+        else if (!strcmp(key, "network")) c->perm_network = bval;
+        else if (!strcmp(key, "default_mode")) snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", val);
+        else if (!strcmp(key, "disable_bypass")) c->perm_disable_bypass = bval;
+        else if (!strcmp(key, "allow")) config_perm_add(&c->perm_allow, val, PERM_SRC_CONFIG);
+        else if (!strcmp(key, "deny")) config_perm_add(&c->perm_deny, val, PERM_SRC_CONFIG);
+        else if (!strcmp(key, "ask")) config_perm_add(&c->perm_ask, val, PERM_SRC_CONFIG);
+        else if (!strcmp(key, "auto_approve_reads")) c->auto_approve_reads = bval;
         else if (!strcmp(key, "auto_approve_writes")) c->auto_approve_writes = bval;
         else if (!strcmp(key, "auto_approve_commands")) c->auto_approve_commands = bval;
     } else if (!strcmp(section, "sessions")) {
@@ -114,19 +144,6 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         }
         else if (!strcmp(key, "preserve_on_failure")) c->ws_preserve_on_failure = bval;
         else if (!strcmp(key, "cleanup_completed")) c->ws_cleanup_completed = bval;
-    } else if (!strcmp(section, "permissions")) {
-        if (!strcmp(key, "mode")) {
-            if (!strcmp(val, "autonomous") || !strcmp(val, "allowlist") ||
-                !strcmp(val, "always_ask") || !strcmp(val, "tiers"))
-                snprintf(c->perm_mode, sizeof c->perm_mode, "%s", val);
-        }
-        else if (!strcmp(key, "network")) c->perm_network = bval;
-        else if (!strcmp(key, "allow")) config_perm_add(&c->perm_allow, val, PERM_SRC_CONFIG);
-        else if (!strcmp(key, "deny")) config_perm_add(&c->perm_deny, val, PERM_SRC_CONFIG);
-        else if (!strcmp(key, "ask")) config_perm_add(&c->perm_ask, val, PERM_SRC_CONFIG);
-        else if (!strcmp(key, "auto_approve_reads")) c->auto_approve_reads = bval;
-        else if (!strcmp(key, "auto_approve_writes")) c->auto_approve_writes = bval;
-        else if (!strcmp(key, "auto_approve_commands")) c->auto_approve_commands = bval;
     } else if (!strcmp(section, "execution")) {
         if (!strcmp(key, "max_runtime_seconds")) c->exec_max_runtime_seconds = ival > 0 ? ival : 3600;
         else if (!strcmp(key, "detect_stuck_agents")) c->exec_detect_stuck = bval;
@@ -155,6 +172,17 @@ static void set_value(Config *c, const char *section, const char *key, const cha
     free(v);
 }
 
+/* Boolean environment values: 1/true/yes/on enable, 0/false/no/off disable;
+ * anything else (including empty) keeps the current value. */
+static int env_bool(const char *v, int dflt) {
+    if (!v || !*v) return dflt;
+    if (!strcmp(v, "1") || !strcasecmp(v, "true") ||
+        !strcasecmp(v, "yes") || !strcasecmp(v, "on")) return 1;
+    if (!strcmp(v, "0") || !strcasecmp(v, "false") ||
+        !strcasecmp(v, "no") || !strcasecmp(v, "off")) return 0;
+    return dflt;
+}
+
 static void apply_env_overrides(Config *c) {
     const char *pe = getenv("FDX_PROVIDER");
     if (pe && *pe) snprintf(c->provider, sizeof c->provider, "%s", pe);
@@ -162,6 +190,9 @@ static void apply_env_overrides(Config *c) {
     if (me && *me) snprintf(c->default_model, sizeof c->default_model, "%s", me);
     const char *be = getenv("FDX_BASE_URL");
     if (be && *be) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", be);
+    c->discover_models = env_bool(getenv("FDX_DISCOVER_MODELS"), c->discover_models);
+    const char *pme = getenv("FDX_PERMISSION_MODE");
+    if (pme && *pme) snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", pme);
 }
 
 int config_load(Config *c, const char *explicit_path) {
@@ -244,6 +275,9 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     const char *base = j_as_str(j_obj_get(o, "baseUrl"),
                                j_as_str(j_obj_get(o, "base_url"), ""));
     if (base[0]) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", base);
+    JVal *discover = j_obj_get(o, "discoverModels");
+    if (!discover) discover = j_obj_get(o, "discover_models");
+    if (discover) c->discover_models = j_as_bool(discover, c->discover_models);
 
     /* "env" sets process environment variables for this session, exactly
      * like Claude Code's env block; FDX_* also feed the config. */
@@ -257,6 +291,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
             if (!strcmp(k, "FDX_PROVIDER")) snprintf(c->provider, sizeof c->provider, "%s", v);
             else if (!strcmp(k, "FDX_MODEL")) snprintf(c->default_model, sizeof c->default_model, "%s", v);
             else if (!strcmp(k, "FDX_BASE_URL")) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", v);
+            else if (!strcmp(k, "FDX_DISCOVER_MODELS")) c->discover_models = env_bool(v, c->discover_models);
         }
     }
 
@@ -267,6 +302,12 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
         settings_apply_rule_list(&c->perm_deny,  j_obj_get(perms, "deny"),  source);
         settings_apply_rule_list(&c->perm_ask,   j_obj_get(perms, "ask"),   source);
         settings_apply_rule_list(&c->perm_allow, j_obj_get(perms, "allow"), source);
+        const char *dm = j_as_str(j_obj_get(perms, "defaultMode"), "");
+        if (dm[0]) snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", dm);
+        JVal *db = j_obj_get(perms, "disableBypassPermissionsMode");
+        if (db) c->perm_disable_bypass =
+            (db->t == J_STR && !strcmp(j_as_str(db, ""), "disable")) ||
+            j_as_bool(db, c->perm_disable_bypass);
     }
     /* "hooks": Claude Code's matcher-group map keyed by lifecycle event.
      * All documented event names are parsed (so /hooks can show them);

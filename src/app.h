@@ -50,6 +50,7 @@ typedef struct {
     Config cfg;
     char *root;
     char *root_label;    /* tilde-abbreviated */
+    char *hist_path;     /* persistent prompt history for this project dir */
 
     SkillSet skills;                 /* discovered SKILL.md commands */
 

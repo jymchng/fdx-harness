@@ -16,7 +16,8 @@ matching the reference `[DOCS]`); render cache rebuilt on width change.
 - `Enter` submits. With autocomplete open: Enter accepts the selection
   (menu) or submits as typed when no row is highlighted (mid-prompt list).
 - Newline insertion (matching the reference's multiline table): `\`+Enter
-  (all terminals), `Ctrl+J` (any terminal), `Alt+Enter` (meta-capable
+  (all terminals, replaces the trailing backslash with a newline),
+  `Ctrl+J` (any terminal), `Alt+Enter` (meta-capable
   terminals), `Shift+Enter` (terminal-dependent, same constraint as the
   reference), bracketed paste for blocks.
 - A command (`/…`) is recognized only at message start; `!` and `#`
@@ -66,7 +67,17 @@ matching the reference `[DOCS]`); render cache rebuilt on width change.
 ## History `[DOCS]`+`[FDX]`
 
 - Per-session history; Up/Down recall after cursor reaches the first/last
-  visual row; consecutive duplicate submissions record once.
+  logical line (column preserved across lines); consecutive duplicate
+  submissions record once.
+- **Persistent per-project history:** submitted prompts are appended to
+  `~/.local/state/fdx/history-<hash of the project root>` and loaded into
+  every session editor (and the New Session input) when it is created, so
+  a new run in the same directory recalls earlier prompts, like the
+  reference. Entries are stored one per line with `\\`, `\n`, `\r` escapes
+  so multiline prompts round-trip; the newest `ED_HISTORY_MAX` (200)
+  entries are kept. Paste chips are expanded before storing, because
+  attachments are session-scoped: a recalled prompt keeps the pasted
+  content (as plain text, not a chip).
 - `Ctrl+R` reverse search: inline match renders in the input; `Ctrl+R`
   again cycles older matches; Tab/Esc accept-and-edit; Enter accept-and-
   run; Ctrl+C cancels and restores the original input; Backspace on empty
@@ -76,7 +87,9 @@ matching the reference `[DOCS]`); render cache rebuilt on width change.
 
 ## Editing keys (readline semantics) `[DOCS]`+`[FDX]`
 
-`Ctrl+A/E` line start/end (logical line) · `Ctrl+K/U/W` kill-to-end /
+`Ctrl+A/E` line start/end (logical line) · `Ctrl+P/N` line up/down in a
+multiline buffer (falls back to history at the edges, like Up/Down) ·
+`Ctrl+K/U/W` kill-to-end /
 kill-to-start / kill-previous-whitespace-run (multi-entry kill ring;
 consecutive kills append to the newest entry, identical repeats are not
 pushed) · `Ctrl+Y` yank newest kill · `Alt+Y` cycle older kills (yank-pop;
@@ -95,8 +108,9 @@ the whole path) `[DOCS]`. Unit-tested in `test_ux` (word-rule cases).
   an empty prompt restores it. (Reference also restores mode/paste state;
   fdx restores text — minor `[DEVIATION]`.)
 - `Esc` interrupts a running turn (work kept); `Esc Esc` clears the draft
-  (saved to history, Up recalls). With an input draft present, Esc-Esc
-  clears; rewind-menu (reference) is P2.
+  (saved to history, Up recalls). With an input draft present, the first
+  Esc arms the clear and the footer shows `esc again to clear` (the arm
+  expires after 800 ms or on the next key); rewind-menu (reference) is P2.
 
 ## Functional-integrity notes `[FDX]`
 

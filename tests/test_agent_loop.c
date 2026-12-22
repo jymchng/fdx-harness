@@ -8,7 +8,9 @@
 #define _GNU_SOURCE
 #endif
 #include "../src/agent/agent.h"
+#include "../src/agent/compact.h"
 #include "../src/agent/prompt_cache.h"
+#include "../src/agent/provider_http.h"
 #include "../src/agent/sysprompt.h"
 #include "../src/agent/tool_schema.h"
 #include "../src/config.h"
@@ -222,7 +224,7 @@ static void test_schema(void) {
         JVal *a = tool_schema_build(anthropic), *b = tool_schema_build(anthropic);
         char *sa = j_dump(a), *sb = j_dump(b);
         CHECK(!strcmp(sa, sb));
-        CHECK(j_arr_len(a) == 11);
+        CHECK(j_arr_len(a) == 12);
         for (size_t i = 0; i < j_arr_len(a); i++) {
             JVal *d = j_arr_get(a, i);
             if (!anthropic) d = j_obj_get(d, "function");
@@ -230,7 +232,7 @@ static void test_schema(void) {
             CHECK(!strcmp(j_as_str(j_obj_get(schema, "type"), ""), "object"));
             CHECK(j_as_str(j_obj_get(d, "description"), "")[0]);
         }
-        CHECK(!strstr(sa, "ExitPlanMode") && !strstr(sa, "Glob"));
+        CHECK(!strstr(sa, "ExitPlanMode") && strstr(sa, "Glob") && strstr(sa, "Grep"));
         free(sa); free(sb); j_free(a); j_free(b);
     }
     char err[256];
@@ -310,7 +312,159 @@ static void test_memory(void) {
 
     put(proj, "CLAUDE.md", "PROJECT-RULE");
     del(proj, "AGENTS.md");
+    del(proj, "CLAUDE.md");
+
+    /* parent-directory memory: the nearest directory comes last */
+    put(tmp, "AGENTS.md", "FROM-PARENT");
+    put(proj, "AGENTS.md", "FROM-PROJECT");
+    s = sysprompt_build(proj);
+    char *par = strstr(s, "FROM-PARENT"), *prj = strstr(s, "FROM-PROJECT");
+    CHECK(par && prj && par < prj);
+    free(s);
+    del(tmp, "AGENTS.md");
+
+    /* local memory is loaded in addition to project memory */
+    put(proj, "AGENTS.local.md", "FROM-LOCAL");
+    s = sysprompt_build(proj);
+    CHECK(strstr(s, "FROM-PROJECT") && strstr(s, "FROM-LOCAL"));
+    free(s);
+    del(proj, "AGENTS.local.md");
+
+    /* @imports resolve inside the project, are depth-limited and cycle-safe */
+    put(proj, "rules.md", "IMPORTED-RULE\n@cycle.md\n");
+    put(proj, "cycle.md", "CYCLE-ONCE\n@rules.md\n");
+    put(proj, "AGENTS.md", "TOP\n@rules.md\n");
+    s = sysprompt_build(proj);
+    CHECK(strstr(s, "IMPORTED-RULE") && strstr(s, "CYCLE-ONCE"));
+    CHECK(count(s, "CYCLE-ONCE") == 1 && count(s, "IMPORTED-RULE") == 1);
+    free(s);
+    del(proj, "rules.md");
+    del(proj, "cycle.md");
+
+    /* /memory's source list mirrors the walk (imports excluded) */
+    char *list = sysprompt_memory_list(proj);
+    CHECK(list && strstr(list, "AGENTS.md") && !strstr(list, "rules.md"));
+    free(list);
+    del(proj, "AGENTS.md");
+    list = sysprompt_memory_list(proj);
+    CHECK(list == NULL);
+    free(list);
+    /* later tests read the project memory file back */
+    put(proj, "CLAUDE.md", "PROJECT-RULE");
     free(home); free(cfgdir); free(link); free(secret); free(ulink);
+}
+
+static void test_compact(void) {
+    CHECK(compact_estimate_text("", 0) == 0);
+    CHECK(compact_estimate_text("abcd", 4) == 1);
+    CHECK(compact_estimate_text("abcde", 5) == 2);
+    CHECK(compact_over_budget(900, 1000, 90));
+    CHECK(!compact_over_budget(899, 1000, 90));
+    CHECK(!compact_over_budget(1000, 0, 90));
+    CHECK(!compact_over_budget(1000, 1000, 0));
+
+    /* old tool results are shortened; the newest ones stay intact */
+    JVal *msgs = j_parse("[{\"role\":\"user\",\"content\":\"task\"},"
+        "{\"role\":\"tool\",\"tool_call_id\":\"1\",\"content\":\"OLD-1-012345678901234567890123456789012345678901234567890123456789\"},"
+        "{\"role\":\"tool\",\"tool_call_id\":\"2\",\"content\":\"OLD-2-012345678901234567890123456789012345678901234567890123456789\"},"
+        "{\"role\":\"tool\",\"tool_call_id\":\"3\",\"content\":\"OLD-3-012345678901234567890123456789012345678901234567890123456789\"},"
+        "{\"role\":\"tool\",\"tool_call_id\":\"4\",\"content\":\"NEW-4-012345678901234567890123456789012345678901234567890123456789\"},"
+        "{\"role\":\"tool\",\"tool_call_id\":\"5\",\"content\":\"NEW-5-012345678901234567890123456789012345678901234567890123456789\"}]",
+        strlen("[{\"role\":\"user\",\"content\":\"task\"},"
+        "{\"role\":\"tool\",\"tool_call_id\":\"1\",\"content\":\"OLD-1-012345678901234567890123456789012345678901234567890123456789\"},"
+        "{\"role\":\"tool\",\"tool_call_id\":\"2\",\"content\":\"OLD-2-012345678901234567890123456789012345678901234567890123456789\"},"
+        "{\"role\":\"tool\",\"tool_call_id\":\"3\",\"content\":\"OLD-3-012345678901234567890123456789012345678901234567890123456789\"},"
+        "{\"role\":\"tool\",\"tool_call_id\":\"4\",\"content\":\"NEW-4-012345678901234567890123456789012345678901234567890123456789\"},"
+        "{\"role\":\"tool\",\"tool_call_id\":\"5\",\"content\":\"NEW-5-012345678901234567890123456789012345678901234567890123456789\"}]"));
+    CHECK(msgs != NULL);
+    CHECK(compact_tool_results(msgs, 2, 40) == 3);
+    char *dump = j_dump(msgs);
+    CHECK(!strstr(dump, "OLD-1-012345678901234567890123456789012345678901234567890123456789"));
+    CHECK(strstr(dump, "NEW-4-012345678901234567890123456789012345678901234567890123456789"));
+    CHECK(strstr(dump, "NEW-5-012345678901234567890123456789012345678901234567890123456789"));
+    CHECK(count(dump, "earlier tool output shortened") == 3);
+    free(dump);
+    j_free(msgs);
+
+    /* Anthropic tool_result blocks get the same treatment */
+    msgs = j_parse("[{\"role\":\"user\",\"content\":["
+        "{\"type\":\"tool_result\",\"tool_use_id\":\"a\",\"content\":\"RESULT-A-0123456789012345678901234567890123456789\"}]},"
+        "{\"role\":\"user\",\"content\":["
+        "{\"type\":\"tool_result\",\"tool_use_id\":\"b\",\"content\":\"RESULT-B-0123456789012345678901234567890123456789\"}]}]",
+        strlen("[{\"role\":\"user\",\"content\":["
+        "{\"type\":\"tool_result\",\"tool_use_id\":\"a\",\"content\":\"RESULT-A-0123456789012345678901234567890123456789\"}]},"
+        "{\"role\":\"user\",\"content\":["
+        "{\"type\":\"tool_result\",\"tool_use_id\":\"b\",\"content\":\"RESULT-B-0123456789012345678901234567890123456789\"}]}]"));
+    CHECK(msgs != NULL);
+    CHECK(compact_tool_results(msgs, 1, 20) == 1);
+    dump = j_dump(msgs);
+    CHECK(strstr(dump, "RESULT-B-0123456789012345678901234567890123456789"));
+    CHECK(!strstr(dump, "RESULT-A-0123456789012345678901234567890123456789"));
+    free(dump);
+    j_free(msgs);
+
+    /* a cut never starts on a tool result: it is moved to the next user turn */
+    JVal *hist = j_parse("[{\"role\":\"user\",\"content\":\"first task\"},"
+        "{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"Read\",\"input\":{\"file_path\":\"a.c\"}}]},"
+        "{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":\"data\"}]},"
+        "{\"role\":\"assistant\",\"content\":\"done\"},"
+        "{\"role\":\"user\",\"content\":\"next question\"}]",
+        strlen("[{\"role\":\"user\",\"content\":\"first task\"},"
+        "{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"Read\",\"input\":{\"file_path\":\"a.c\"}}]},"
+        "{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":\"data\"}]},"
+        "{\"role\":\"assistant\",\"content\":\"done\"},"
+        "{\"role\":\"user\",\"content\":\"next question\"}]"));
+    CHECK(hist != NULL);
+    CHECK(compact_cut_index(hist, 1000000) == 0);
+    CHECK(compact_cut_index(hist, 1) == 4);
+    j_free(hist);
+
+    /* the summary carries the task, files and tools of the dropped prefix */
+    JVal *pre = j_parse("[{\"role\":\"user\",\"content\":\"Fix the parser bug\"},"
+        "{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"1\",\"name\":\"Read\",\"input\":{\"file_path\":\"src/parse.c\"}}]},"
+        "{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"1\",\"content\":\"code\"}]},"
+        "{\"role\":\"assistant\",\"content\":\"Found it\"},"
+        "{\"role\":\"user\",\"content\":\"Now add a test\"}]",
+        strlen("[{\"role\":\"user\",\"content\":\"Fix the parser bug\"},"
+        "{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"1\",\"name\":\"Read\",\"input\":{\"file_path\":\"src/parse.c\"}}]},"
+        "{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"1\",\"content\":\"code\"}]},"
+        "{\"role\":\"assistant\",\"content\":\"Found it\"},"
+        "{\"role\":\"user\",\"content\":\"Now add a test\"}]"));
+    CHECK(pre != NULL);
+    char *sum = compact_summarize(pre, 5, 4000);
+    CHECK(strstr(sum, "5 earlier messages summarized"));
+    CHECK(strstr(sum, "Fix the parser bug"));
+    CHECK(strstr(sum, "src/parse.c"));
+    CHECK(strstr(sum, "Read x1"));
+    free(sum);
+    j_free(pre);
+
+    /* whole operation: bounded history, summary first, stats filled */
+    JVal *long_hist = j_arr();
+    for (int i = 0; i < 30; i++) {
+        char *u = xstrdupf("request %d: this is a long user turn that takes "
+                           "space in the context window, number %d", i, i);
+        JVal *m = j_obj();
+        j_obj_set(m, "role", j_str("user"));
+        j_obj_set(m, "content", j_str(u));
+        j_arr_add(long_hist, m);
+        free(u);
+        JVal *a = j_obj();
+        j_obj_set(a, "role", j_str("assistant"));
+        j_obj_set(a, "content", j_str("acknowledged and did some work"));
+        j_arr_add(long_hist, a);
+    }
+    long before = compact_estimate_messages(long_hist);
+    JVal *stats = j_obj();
+    CHECK(compact_history(long_hist, 200, "keep the parser fix", stats) == 1);
+    long after = compact_estimate_messages(long_hist);
+    CHECK(after < before);
+    CHECK(j_as_long(j_obj_get(stats, "dropped_messages"), 0) > 0);
+    const char *first = j_as_str(j_obj_get(j_arr_get(long_hist, 0), "content"), "");
+    CHECK(strstr(first, "[Context compacted"));
+    CHECK(strstr(first, "Focus for the summary: keep the parser fix"));
+    j_free(stats);
+    j_free(long_hist);
 }
 
 static void test_dialect(int anthropic) {
@@ -335,8 +489,8 @@ static void test_dialect(int anthropic) {
     char *res = results_of(&r, req);
     /* the mock's ids hold the prompt's position: a system message shifts it */
     CHECK(!strcmp(res, anthropic
-        ? "toolu_0_0_0|0|alpha\nbeta\ngamma\n\ntoolu_0_1_0|0|Done (no output).\n"
-        : "toolu_1_0_0|0|alpha\nbeta\ngamma\n\ntoolu_1_1_0|0|Done (no output).\n"));
+        ? "toolu_0_0_0|0|     1\talpha\n     2\tbeta\n     3\tgamma\n\ntoolu_0_1_0|0|Done (no output).\n"
+        : "toolu_1_0_0|0|     1\talpha\n     2\tbeta\n     3\tgamma\n\ntoolu_1_1_0|0|Done (no output).\n"));
     char *all = j_dump(req);
     CHECK(strstr(all, "PROJECT-RULE"));
     CHECK(!anthropic || strstr(all, "Working on it."));
@@ -362,10 +516,10 @@ static void test_dialect(int anthropic) {
     CHECK(r.a->status == AG_DONE);
     req = check_requests(&r, 2);
     res = results_of(&r, req);
-    const char *want[] = { "_0|0|delta\n\n(more lines follow: continue with offset 3)",
+    const char *want[] = { "_0|0|     2\tdelta\n\n(more lines follow: continue with offset 3)",
         "_1|1|", "_2|1|invalid path", "_3|1|invalid path", "_4|1|the tool arguments",
-        "_5|1|Edit: missing required argument 'old_string'", "_6|1|unsupported tool: Glob",
-        "_7|0|", "_8|0|CLAUDE.md:1: PROJECT-RULE", "_9|0|no matches", "_10|0|CLAUDE.md" };
+        "_5|1|Edit: missing required argument 'old_string'", "_6|0|",
+        "_7|0|", "_8|0|CLAUDE.md:1:PROJECT-RULE", "_9|0|no matches", "_10|0|CLAUDE.md" };
     const char *at = res;
     for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
         const char *hit = strstr(at, want[i]);
@@ -373,6 +527,7 @@ static void test_dialect(int anthropic) {
         if (hit) at = hit;
         else fprintf(stderr, "   missing %s in:\n%s\n", want[i], res);
     }
+    CHECK(!strstr(res, "_6|1|"));
     CHECK(!strstr(res, "OUTSIDE-SECRET"));
     f = get("notes.txt");
     CHECK(!strcmp(f, "new\n"));      /* Write replaces an existing file */
@@ -447,6 +602,29 @@ static void test_dialect(int anthropic) {
     CHECK(r.a->status == AG_DONE);
     j_free(check_requests(&r, 2));
     mgr_free(&r.mgr);
+
+    /* auto-compaction: a long history in a small window is summarized
+     * before the next request, and the session keeps working */
+    run_init(&r, anthropic);
+    r.cfg.context_window = 4000;
+    r.cfg.autocompact_pct = 50;
+    run_open(&r);
+    char *big = xmalloc(12001);
+    memset(big, 'x', 12000);
+    big[12000] = 0;
+    run_prompt(&r, big, 1, NULL);
+    CHECK(r.a->status == AG_DONE);
+    run_prompt(&r, big, 1, NULL);
+    CHECK(r.a->status == AG_DONE);
+    free(big);
+    j_free(check_requests(&r, 2));   /* drain the log for the next scenario */
+    JVal *cst = j_obj();
+    provider_context_stats(r.a->prov, cst);
+    CHECK(j_as_long(j_obj_get(cst, "compactions"), 0) > 0);
+    CHECK(j_as_long(j_obj_get(cst, "history_messages"), 0) < 8);
+    CHECK(j_as_long(j_obj_get(cst, "context_window"), 0) == 4000);
+    j_free(cst);
+    mgr_free(&r.mgr);
 }
 
 int main(int argc, char **argv) {
@@ -474,6 +652,7 @@ int main(int argc, char **argv) {
 
     test_schema();
     test_memory();
+    test_compact();
     server_start();
     if (port > 0) {
         test_dialect(1);

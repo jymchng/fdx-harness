@@ -35,23 +35,25 @@ static const ToolDecl TOOLS[] = {
       "\"content\":{\"type\":\"string\",\"description\":\"The complete new file content\"}},"
       "\"required\":[\"file_path\",\"content\"]}" },
     { "Edit",
-      "Replace text in an existing file. Only the first exact occurrence of "
-      "old_string is replaced, so include enough surrounding text to identify "
+      "Replace text in an existing file. old_string must occur exactly once "
+      "unless replace_all is true; include enough surrounding text to identify "
       "the right place. Read the file first.",
       "{\"type\":\"object\",\"properties\":{"
       "\"file_path\":{\"type\":\"string\",\"description\":\"File path, relative to the project directory\"},"
       "\"old_string\":{\"type\":\"string\",\"description\":\"Exact text to replace, including whitespace\"},"
-      "\"new_string\":{\"type\":\"string\",\"description\":\"Replacement text\"}},"
+      "\"new_string\":{\"type\":\"string\",\"description\":\"Replacement text\"},"
+      "\"replace_all\":{\"type\":\"boolean\",\"description\":\"Replace every occurrence (default: false)\"}},"
       "\"required\":[\"file_path\",\"old_string\",\"new_string\"]}" },
     { "Bash",
       "Run a shell command with /bin/sh in the project directory and return its "
-      "combined output. Commands are stopped after 60 seconds. Set "
-      "run_in_background to keep a long command running while you do other "
+      "combined output. Commands are stopped after the timeout (default 60 s). "
+      "Set run_in_background to keep a long command running while you do other "
       "work; read it with BashOutput and stop it with KillShell.",
       "{\"type\":\"object\",\"properties\":{"
       "\"command\":{\"type\":\"string\",\"description\":\"The command to run\"},"
-      "\"run_in_background\":{\"type\":\"boolean\",\"description\":\"Start the command in the background and return a shell id at once\"},"
-      "\"description\":{\"type\":\"string\",\"description\":\"Short label for the background task\"}},"
+      "\"description\":{\"type\":\"string\",\"description\":\"Short description of what the command does (or a label for the background task)\"},"
+      "\"timeout\":{\"type\":\"integer\",\"description\":\"Timeout in milliseconds (at most 600000)\"},"
+      "\"run_in_background\":{\"type\":\"boolean\",\"description\":\"Start the command in the background and return a shell id at once\"}},"
       "\"required\":[\"command\"]}" },
     { "BashOutput",
       "Read the output collected so far from a background shell started with "
@@ -65,11 +67,26 @@ static const ToolDecl TOOLS[] = {
       "{\"type\":\"object\",\"properties\":{"
       "\"shell_id\":{\"type\":\"string\",\"description\":\"Shell id returned by Bash (proc-N)\"}},"
       "\"required\":[\"shell_id\"]}" },
-    { "Grep",
-      "Search the content of all project files for a literal text, ignoring case. "
-      "Regular expressions are not supported. Returns path:line: text matches.",
+    { "Glob",
+      "Find files by name pattern, newest first. Supports *, ?, [...] and ** "
+      "(crossing directories); a pattern without '/' matches the file name at "
+      "any depth.",
       "{\"type\":\"object\",\"properties\":{"
-      "\"pattern\":{\"type\":\"string\",\"description\":\"Literal text to search for\"}},"
+      "\"pattern\":{\"type\":\"string\",\"description\":\"Glob pattern, e.g. \\\"**/*.c\\\" or \\\"*.md\\\"\"},"
+      "\"path\":{\"type\":\"string\",\"description\":\"Directory to search, relative to the project (default: project root)\"}},"
+      "\"required\":[\"pattern\"]}" },
+    { "Grep",
+      "Search file contents with a POSIX extended regular expression. Returns "
+      "path:line:text matches (or file names / per-file counts with "
+      "output_mode). Binary and oversized files are skipped.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"pattern\":{\"type\":\"string\",\"description\":\"Regular expression to search for\"},"
+      "\"path\":{\"type\":\"string\",\"description\":\"Directory to search, relative to the project (default: project root)\"},"
+      "\"glob\":{\"type\":\"string\",\"description\":\"Only search files matching this glob, e.g. \\\"*.c\\\"\"},"
+      "\"-i\":{\"type\":\"boolean\",\"description\":\"Case-insensitive search\"},"
+      "\"-n\":{\"type\":\"boolean\",\"description\":\"Prefix line numbers (default: true in content mode)\"},"
+      "\"output_mode\":{\"type\":\"string\",\"enum\":[\"content\",\"files_with_matches\",\"count\"],\"description\":\"What to return (default: content)\"},"
+      "\"head_limit\":{\"type\":\"integer\",\"description\":\"Maximum result lines (default 250)\"}},"
       "\"required\":[\"pattern\"]}" },
     { "LS",
       "List the entries of one directory. Directories end with a slash.",
@@ -140,15 +157,29 @@ int tool_schema_check(const char *name, const JVal *input, char *err, size_t err
     for (size_t i = 0; props && i < props->n && rc == 0; i++) {
         const JVal *v = j_obj_get(input, props->keys[i]);
         if (!v) continue;
-        const char *type = j_as_str(j_obj_get(props->items[i], "type"), "");
-        int is_int = !strcmp(type, "integer");
-        int is_bool = !strcmp(type, "boolean");
-        int want = is_int ? J_NUM : is_bool ? J_BOOL : J_STR;
-        if ((int)v->t != want) {
+        JVal *spec = props->items[i];
+        const char *type = j_as_str(j_obj_get(spec, "type"), "");
+        int ok = !strcmp(type, "integer") ? v->t == J_NUM
+               : !strcmp(type, "boolean") ? v->t == J_BOOL
+               : v->t == J_STR;
+        if (!ok) {
             snprintf(err, errn, "%s: argument '%s' must be %s", d->name,
-                     props->keys[i], is_int ? "an integer"
-                     : is_bool ? "a boolean" : "a string");
+                     props->keys[i],
+                     !strcmp(type, "integer") ? "an integer"
+                   : !strcmp(type, "boolean") ? "a boolean" : "a string");
             rc = -1;
+            break;
+        }
+        JVal *en = j_obj_get(spec, "enum");
+        if (en && v->t == J_STR) {
+            int found = 0;
+            for (size_t k = 0; k < j_arr_len(en) && !found; k++)
+                found = !strcmp(j_as_str(j_arr_get(en, k), ""), v->str);
+            if (!found) {
+                snprintf(err, errn, "%s: argument '%s' has an unsupported value",
+                         d->name, props->keys[i]);
+                rc = -1;
+            }
         }
     }
     j_free(schema);

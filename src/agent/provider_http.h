@@ -32,7 +32,19 @@
 #define FDX_PROVIDER_HTTP_H
 
 #include "provider.h"
+#include "../ipc/json.h"
 
 Provider *provider_http_new(const Config *cfg);
+
+/* Context accounting for /context: window, threshold, system/memory/tools/
+ * messages tokens, prompt-cache usage of the last request and compaction
+ * counters, as keys on `out` (an object). No-op for a non-HTTP provider. */
+void provider_context_stats(Provider *p, JVal *out);
+
+/* Compact the provider history now (/compact). `focus` is optional guidance
+ * for the summary. Fills `out` with before/after token counts, dropped
+ * messages and shortened tool results. Returns 0, or -1 when the provider
+ * keeps no compactable history. The caller must ensure the agent is idle. */
+int provider_compact(Provider *p, const char *focus, JVal *out);
 
 #endif

@@ -47,7 +47,7 @@ Verdict legend for the tables:
 | Startup notices / effort | `▎`-gutter notice (auto-mode explanation) and right-aligned `◐ medium · /effort` above the top rule **[O]** (24) | No startup notice and no effort line in any captured fdx screen **[F]** | Missing |
 | New-session entry | Type a task into the hub's dispatch input; Enter creates **[O]** (07/17/18 agents captures) | `N` → `✻ fdx / New Session` page with `❯` input, footer `↵ create · esc back` **[F]** (golden 02) | Close |
 | Responsive | Logo art dropped below ~70 columns; sections dropped as height shrinks; input always kept **[O]** (17/18 series) | 3-row logo at ≥60 columns, 1-row below; hub sections at H≥18, subtitles at H≥22; input only on conversation/new-session screens **[F]** (`logo_header`, `draw_hub`) | Close |
-| Placeholder rendering | Placeholder fully visible: `❯ Try "how does <filepath> work?"` **[O]** (24) | The reverse-video cursor cell is drawn over the first placeholder character, so `what should the agent do?` renders as `❯  hat should the agent do?` **[F]** (golden 02; `draw_new_agent`) | Different |
+| Placeholder rendering | Placeholder fully visible: `❯ Try "how does <filepath> work?"` **[O]** (24) | Placeholder fully visible; the cursor is a reverse-video first hint cell, not a blank over it **[F]** (`draw_new_agent`) | Match |
 
 ## 2. Header
 
@@ -102,11 +102,11 @@ not implement it; only tool/activity lines get any structural treatment.
 | Growth | Grows to 11 content rows at 100x32, then caps **[O]** (05 notes) | Grows to 11 rows with a height budget that protects the conversation area **[F]** (`ui_input_rows`; goldens 28/29) | Close |
 | Overflow indicators | `─── ↑ N more ───` in the top rule and `↓ N more` in the bottom **[O]** (05/06/07 notes) | Same badges embedded in the rules **[F]** (`draw_rule_more`; goldens 28/29) | Match |
 | Internal scroll anchor | Cursor row pinned at the top content row while the view scrolls up **[O]** (07 notes) | Window follows the cursor: `start = cur_row - (rows - 1)`, so the cursor sits on the bottom row while scrolling **[F]** (`draw_input`) | Close |
-| History | Up/Down recalls prompts, including prompts from earlier sessions in the same project directory **[O]** (03 notes; input notes preamble) | Up/Down recalls prompts from this TUI run only; `Editor.hist` is in memory and not persisted **[F]** (`src/input.c`) | Different |
+| History | Up/Down recalls prompts, including prompts from earlier sessions in the same project directory **[O]** (03 notes; input notes preamble) | Up/Down recalls prompts from this run and from earlier runs in the same project directory (persisted per project root, newest 200, consecutive duplicates collapsed) **[F]** (`src/input.c` history load/append, `submit_input`) | Match |
 | Kill ring / undo / word motion | Ctrl+K/U/W/Y, Alt+B/F/D, Ctrl+_ **[O]** (01/02/11 notes) | Same set implemented **[F]** (`ed_kill_*`, `ed_yank`, `ed_undo`, `ed_word_*`) | Match |
-| Esc | First Esc shows `esc again to clear`, text kept; second clears; fast double-Esc on empty input opens Rewind **[O]** (08 notes) | Double Esc within 800 ms clears the draft into history; no hint and no Rewind **[F]** (`src/app.c` K_ESC) | Different |
+| Esc | First Esc shows `esc again to clear`, text kept; second clears; fast double-Esc on empty input opens Rewind **[O]** (08 notes) | Double Esc within 800 ms clears the draft into history; footer shows `esc again to clear` while armed; no Rewind **[F]** (`src/app.c` K_ESC, `draw_footer`) | Close |
 | Ctrl+U on a wrapped line | Killed only the last display row **[O]** (11 notes) | Kills to the start of the logical line **[F]** (`ed_kill_home`) | Different |
-| Newline keys | Ctrl+J; `\`+Enter advertised; Shift+Enter submitted in this tmux setup **[O]** (03 notes) | Ctrl+J and Alt+Enter only; no `\`+Enter **[F]** (`src/app.c` K_CTRLJ / K_ALTENTER) | Close |
+| Newline keys | Ctrl+J; `\`+Enter advertised; Shift+Enter submitted in this tmux setup **[O]** (03 notes) | `\`+Enter, Ctrl+J and Alt+Enter insert a newline; Shift+Enter is terminal-dependent **[F]** (`src/input.c` `ed_backslash_newline`, `src/app.c`) | Match |
 | Tab | Consumed for plain text; accepts a menu entry **[O]** (01 notes) | Same; `/`+Tab at message start lists all commands **[F]** (`src/app.c`) | Match |
 | PageUp/PageDown | Scroll the transcript, not the input **[O]** (06 notes) | Same **[F]** (`scrolling-and-navigation.md`) | Match |
 | Paste chips | Not exercised in the captures **[U]**; docs describe `[Pasted text #N +K lines]` | `[Pasted text #N +K lines]` chip, expandable attachment box **[F]** (golden 20) | UNKNOWN |
@@ -154,11 +154,11 @@ not implement it; only tool/activity lines get any structural treatment.
 
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
 |---|---|---|---|
-| Cycle | auto → manual → accept edits → plan → auto **[O]** (10-modes notes; modes/cc-*) | manual → accept edits → plan → bypass permissions → manual **[F]** (`ux_mode_next`; `mode-mapping.md`) | Different |
+| Cycle | auto → manual → accept edits → plan → auto **[O]** (10-modes notes; modes/cc-*) | manual → accept edits → plan → auto → manual **[F]** (`ux_mode_next`; `mode-mapping.md`) | Close |
 | Default | auto in this build **[O]** (24) | manual **[F]** (`UX_MODE_MANUAL`) | Different |
-| Pill set | `⏵⏵ auto mode on`, `⏸ manual mode on`, `⏵⏵ accept edits on`, `⏸ plan mode on` **[O]** (mode captures) | `⏸ manual mode on`, `⏵⏵ accept edits on`, `⏸ plan mode on`, `⏵⏵⏵ bypass permissions on` **[F]** (`ux_mode_pill`) | Close |
+| Pill set | `⏵⏵ auto mode on`, `⏸ manual mode on`, `⏵⏵ accept edits on`, `⏸ plan mode on` **[O]** (mode captures) | `⏸ manual mode on`, `⏵⏵ accept edits on`, `⏸ plan mode on`, `⏵⏵ auto mode on`, `⏵⏵⏵ bypass permissions on`, `⏵⏵ don't ask mode on` **[F]** (`ux_mode_pill`) | Close |
 | Placement | Footer, pill first, hints after **[O]** (24) | Footer, pill first, hints after **[F]** (`draw_footer`) | Match |
-| Auto mode | Risk classifier that blocks unsafe calls **[O]** (docs + notices) | No equivalent; bypass skips prompts but destructive operations still prompt **[F]** (`mode-mapping.md`) | Missing |
+| Auto mode | Risk classifier that blocks unsafe calls **[O]** (docs + notices) | `auto` mode exists (non-destructive calls run, destructive ones prompt) but there is no classifier **[F]** (`ux_mode_decide`) | Partial |
 | Hub pill | Shortened to `⏵⏵ auto mode` **[O]** (41) | Full pill + hub hints **[F]** (golden 25) | Close |
 
 ## 10. Model / theme selectors
@@ -426,10 +426,10 @@ checkpoints, if included), `tests/test_ux.c`, a visual invariant.
 
 ## Secondary gaps (not in the top 10)
 
-- **Permission extras** — no auto-block countdown, no
-  `ctrl+x r to report unwanted prompt`, and the "always allow" scope is the
-  session rather than the project path (`src/render.c` `draw_approval`,
-  `src/app.c`).
+- **Permission extras** — no auto-block countdown and no
+  `ctrl+x r to report unwanted prompt`; "don't ask again" is session-scoped
+  for file edits (matching the reference docs) and persists a project rule
+  for Bash (`src/render.c` `draw_approval`, `src/app.c`).
 - **Queued messages** — fdx has no send-now (`ctrl+x ctrl+s`) and no
   Up-to-recall of queued messages (`src/app.c`, `src/tui_client.c`).
 - **Effort line and startup notices** — `◐ medium · /effort` and the `▎`

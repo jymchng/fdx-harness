@@ -400,6 +400,23 @@ static int draw_popup(App *ap, int y_bottom) {
     if (ap->popup.kind == POPUP_NONE) return 0;
     const FileList *files = ap->popup.files;
     if (ap->popup.n == 0) {
+        if (ap->popup.kind == POPUP_COMMANDS) {
+            if (y_bottom < 3) return 0;
+            Editor *e = ap->cur ? &ap->cur->ed : &ap->new_ed;
+            char tok[64] = "";
+            size_t ts = ap->popup.token_start;
+            if (e->buf.s && e->cur > ts + 1 && ts < e->buf.len) {
+                size_t l = e->cur - ts - 1;
+                if (l >= sizeof tok) l = sizeof tok - 1;
+                memcpy(tok, e->buf.s + ts + 1, l);
+                tok[l] = 0;
+            }
+            char msg[128];
+            snprintf(msg, sizeof msg, "No commands match \"/%s\"", tok);
+            clear_row(y_bottom - 1, term_w());
+            put_text(4, y_bottom - 1, msg, FG_GRAY, AT_DIM, term_w() - 4);
+            return 1;
+        }
         if (ap->popup.kind != POPUP_FILES || y_bottom < 3) return 0;
         clear_row(y_bottom - 1, term_w());
         put_text(4, y_bottom - 1, !files ? "indexing files…" : !files->n ? "no files in this project" :
@@ -724,6 +741,9 @@ static void draw_footer(App *ap, int y0) {
         else if (ap->search_active)
             snprintf(line, sizeof line, "  %s · type to search · tab accept · esc cancel",
                      pill ? pill : "");
+        else if (ap->esc_arm && ap->cur && ap->cur->ed.buf.len &&
+                 now_ms() - ap->esc_arm_ms < 800)
+            snprintf(line, sizeof line, "  esc again to clear · %s", pill ? pill : "");
         else switch (ap->mode) {
             case UX_MODE_ACCEPT_EDITS:
                 snprintf(line, sizeof line, "  ⏵⏵ accept edits on (shift+tab to cycle)"); break;
@@ -731,6 +751,10 @@ static void draw_footer(App *ap, int y0) {
                 snprintf(line, sizeof line, "  ⏸ plan mode on (shift+tab to cycle)"); break;
             case UX_MODE_BYPASS:
                 snprintf(line, sizeof line, "  ⏵⏵⏵ bypass permissions on (shift+tab to cycle)"); break;
+            case UX_MODE_AUTO:
+                snprintf(line, sizeof line, "  ⏵⏵ auto mode on (shift+tab to cycle)"); break;
+            case UX_MODE_DONT_ASK:
+                snprintf(line, sizeof line, "  ⏵⏵ don't ask mode on (shift+tab to cycle)"); break;
             default:
                 snprintf(line, sizeof line, "  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts"); break;
         }

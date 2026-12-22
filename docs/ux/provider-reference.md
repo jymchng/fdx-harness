@@ -34,6 +34,16 @@ Selecting an entry with `/model` updates the attached session over IPC
 (`session.set_model`) and exports `FDX_PROVIDER` / `FDX_MODEL` /
 `FDX_BASE_URL` for sessions spawned afterwards.
 
+### Live model discovery
+
+`"discoverModels": true` (alias `"discover_models"`, or
+`FDX_DISCOVER_MODELS=1`) makes `/model` fetch the provider's
+`GET <baseUrl>/models` list in addition to the static catalog, with a bounded
+timeout. The configured `provider/model` is always the first picker row, even
+when it is not in the catalog, and shows its effective base URL. Errors,
+empty or malformed replies fall back to the catalog with a concise message.
+Full details: [model-discovery.md](model-discovery.md).
+
 ## Agent loop
 
 Every request carries the same prefix: tool declarations

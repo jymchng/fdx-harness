@@ -173,11 +173,14 @@ const char *hooks_tool_name(const char *fdx_tool) {
         !strcmp(fdx_tool, "fs.write") || !strcmp(fdx_tool, "fs.create"))
         return "Write";
     if (!strcmp(fdx_tool, "edit") || !strcmp(fdx_tool, "fs.edit") ||
+        !strcmp(fdx_tool, "edit_once") || !strcmp(fdx_tool, "edit_all") ||
         !strcmp(fdx_tool, "fs.patch"))
         return "Edit";
-    if (!strcmp(fdx_tool, "list") || !strcmp(fdx_tool, "fs.list"))
+    if (!strcmp(fdx_tool, "list") || !strcmp(fdx_tool, "fs.list") ||
+        !strcmp(fdx_tool, "glob"))
         return "Glob";
-    if (!strcmp(fdx_tool, "search") || !strcmp(fdx_tool, "fs.search"))
+    if (!strcmp(fdx_tool, "search") || !strcmp(fdx_tool, "fs.search") ||
+        !strcmp(fdx_tool, "grep"))
         return "Grep";
     return fdx_tool;
 }

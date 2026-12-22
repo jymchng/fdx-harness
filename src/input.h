@@ -76,6 +76,24 @@ size_t ed_word_start(Editor *e);
 /* byte offset of the end of the word after the cursor (rule A) */
 size_t ed_word_end(Editor *e);
 
+/* --- multiline editing helpers --- */
+/* Up/Down inside a multiline buffer move between logical lines first and keep
+ * the column; they return 0 at the first/last line so the caller can fall back
+ * to command history (Claude Code: cursor rows first, then history). */
+int ed_line_up(Editor *e);
+int ed_line_down(Editor *e);
+/* `\`+Enter: when the byte before the cursor is a backslash, replace it with a
+ * newline instead of submitting. Returns 1 when it handled the key. */
+int ed_backslash_newline(Editor *e);
+
+/* --- persistent prompt history (per project directory) ---
+ * Entries are stored one per line with backslash escapes (\\, \n, \r) so
+ * multiline prompts round-trip. Consecutive duplicates are not stored twice;
+ * the newest ED_HISTORY_MAX entries are kept on load. */
+#define ED_HISTORY_MAX 200
+int ed_history_load(Editor *e, const char *path);          /* entries added */
+int ed_history_append(const char *path, const char *text); /* 0 = ok */
+
 /* --- external editor handoff (Ctrl+X Ctrl+E) ---
  * ed_draft_write() writes the draft to an open descriptor (0 = ok, -1 = error).
  * ed_draft_load() reads an edited file back into the editor through the undo
