@@ -3222,8 +3222,8 @@ static void dispatch(App *ap, Key *k) {
                     case K_ENTER: {
                         if (t) {
                             if (is_plan) {
-                                if (ap->appr_sel == nopts - 1) tui_reject_ex(t, ap->appr_comment.s);
-                                else tui_approve_ex(t, ap->appr_sel == 0, ap->appr_comment.s);
+                                if (ap->appr_sel == UX_PLAN_KEEP) tui_reject_ex(t, ap->appr_comment.s);
+                                else tui_approve_ex(t, ap->appr_sel == UX_PLAN_ACCEPT_EDITS, ap->appr_comment.s);
                             } else {
                                 apply_perm_option(ap, t, opts[ap->appr_sel], ap->appr_comment.s);
                             }
@@ -3288,8 +3288,8 @@ static void dispatch(App *ap, Key *k) {
                     }
                     if (t) {
                         if (is_plan) {
-                            if (ap->appr_sel == nopts - 1) tui_reject(t);
-                            else tui_approve(t, ap->appr_sel == 0);
+                            if (ap->appr_sel == UX_PLAN_KEEP) tui_reject(t);
+                            else tui_approve(t, ap->appr_sel == UX_PLAN_ACCEPT_EDITS);
                         } else {
                             apply_perm_option(ap, t, opts[ap->appr_sel], NULL);
                         }

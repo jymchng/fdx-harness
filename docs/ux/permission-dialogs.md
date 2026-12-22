@@ -108,9 +108,16 @@ working. The model ends its turn with `ExitPlanMode(plan)`, shown as
 
 | choice | effect |
 | --- | --- |
-| 1. Yes, and accept edits | leaves plan mode, switches the session to `acceptEdits` |
-| 2. Yes, manually approve edits | leaves plan mode, switches the session to `manual` |
+| 1. Yes, manually approve edits | leaves plan mode, switches the session to `manual` (the safe default, matching the reference's "Yes, and switch to default (ask each time)") |
+| 2. Yes, and accept edits | leaves plan mode, switches the session to `acceptEdits` |
 | 3. No, keep planning (or Esc) | stays in plan mode; the optional Tab comment is returned to the model |
+
+The reference (Claude Code 2.1.336, tmux captures in
+`research/fdx/parity-plan/`) offers only approve-default / No in this dialog,
+keeps the plan out of the dialog itself, and on rejection prints the plan in a
+box under `Rejected Claude's plan:` while staying in plan mode. fdx shows the
+plan in the dialog (scrollable) and offers the extra accept-edits choice, but
+now defaults to the same conservative manual approval.
 
 Subagents inherit the mode, so a delegated worker cannot write either.
 | auto | everything non-destructive | fdx has no classifier; same guard as bypass |

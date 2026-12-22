@@ -1821,15 +1821,11 @@ static void draw_plan_approval(App *ap, TuiSession *t, int y0, int rows) {
     if (y < ymax - 5) y++;
     put_text(1, y++, "Would you like to proceed?", FG_DEFAULT, 0, W - 2);
 
-    static const char *opts[] = {
-        "Yes, and accept edits",
-        "Yes, manually approve edits",
-        "No, keep planning",
-    };
-    for (int i = 0; i < 3 && y < ymax - 2; i++) {
+    for (int i = 0; i < UX_PLAN_OPTION_COUNT && y < ymax - 2; i++) {
         int sel = ap->appr_sel == i;
         char opt[160];
-        snprintf(opt, sizeof opt, "%s %d. %s", sel ? "❯" : " ", i + 1, opts[i]);
+        snprintf(opt, sizeof opt, "%s %d. %s", sel ? "❯" : " ", i + 1,
+                 ux_plan_label((UxPlanOption)i));
         put_text(1, y, opt, sel ? FG_DEFAULT : FG_GRAY, sel ? AT_BOLD : 0, W - 2);
         y++;
     }

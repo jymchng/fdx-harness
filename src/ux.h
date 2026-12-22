@@ -85,6 +85,16 @@ int ux_perm_is_exec(const char *tool, const char *title);
  * stop. Returns how many were included; out is always NUL-terminated. */
 int ux_hub_hints(int width, int details, char *out, size_t n);
 
+/* Plan approval choices, in display order: the safe default first. */
+typedef enum {
+    UX_PLAN_MANUAL = 0,   /* approve, ask before each edit (the reference default) */
+    UX_PLAN_ACCEPT_EDITS, /* approve and switch to accept edits */
+    UX_PLAN_KEEP,         /* reject, keep planning (comment goes to the model) */
+    UX_PLAN_OPTION_COUNT
+} UxPlanOption;
+
+const char *ux_plan_label(UxPlanOption o);
+
 /* ---------- permission modes (Shift+Tab cycle) ---------- */
 
 typedef enum {

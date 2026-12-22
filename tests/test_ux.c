@@ -80,6 +80,12 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_perm_is_exec("test.run", "Run validation"));
     CHECK(!ux_perm_is_exec("create", "Create file"));
 
+    /* plan approval: the reference's default is manual, not accept-edits */
+    CHECK(UX_PLAN_MANUAL == 0 && UX_PLAN_ACCEPT_EDITS == 1 && UX_PLAN_KEEP == 2);
+    CHECK(strstr(ux_plan_label(UX_PLAN_MANUAL), "manually") != NULL);
+    CHECK(strstr(ux_plan_label(UX_PLAN_ACCEPT_EDITS), "accept edits") != NULL);
+    CHECK(strstr(ux_plan_label(UX_PLAN_KEEP), "keep planning") != NULL);
+
     /* hub footer hints fill with width, widest first */
     char hints[256];
     CHECK(ux_hub_hints(200, 0, hints, sizeof hints) >= 9);
