@@ -224,12 +224,14 @@ Behavior:
   immediate skill directories are scanned. Command files are named by their
   file name (`deploy.md` is `/deploy`, frontmatter `name:` is ignored) and a
   `SKILL.md` wins over a command file with the same name.
-- **Parsing:** top-level `name:`, `description:` and `argument-hint:`
-  scalars: plain, quoted or folded/literal block (`>`/`|` with chomping).
-  Unknown keys and nested maps (`metadata:`, `hooks:`) are skipped. `name`
-  defaults to the directory name; `description` defaults to the first
-  non-empty body line. An unclosed frontmatter block is treated as malformed
-  and the file is skipped; a closed but garbage block loads with defaults.
+- **Parsing:** top-level `name:`, `description:`, `argument-hint:` and
+  `arguments:` entries. Scalars are plain, quoted or folded/literal block
+  (`>`/`|` with chomping); `arguments:` is a list (inline `[first, second]`
+  or a `- first` block). Unknown keys and nested maps (`metadata:`, `hooks:`)
+  are skipped. `name` defaults to the directory name; `description` defaults
+  to the first non-empty body line. An unclosed frontmatter block is treated
+  as malformed and the file is skipped; a closed but garbage block loads with
+  defaults.
 - **Precedence:** project skills replace same-named user skills
   (`repo/.fdx/skills` wins). This deliberately differs from Claude Code's
   personal-over-project order because fdx treats the project as the more
@@ -246,18 +248,21 @@ Behavior:
   would let some user skills replace built-ins).
 - **Execution:** `/name [args]` requires an attached controller session. The
   body is rendered with Claude Code argument interpolation (`$ARGUMENTS`,
-  `$ARGUMENTS[N]`, `$N` 0-based, `\$` escape; unmatched indexed placeholders
-  stay literal, and unconsumed arguments are appended as `ARGUMENTS: ...`).
-  The rendered text (`Skill: <name>`, body, truncation notice)
-  is sent to the session as an instruction message, so the model actually
-  receives it, and a system line confirms `Skill '<name>' loaded ...` in
-  the transcript. The wire protocol here has user/assistant turns only, so
-  the instruction travels as a user-role message with the skill-name
-  prefix rather than a separate system role.
+  `$ARGUMENTS[N]`, `$N` 0-based, `$name` for names declared by `arguments:`,
+  `\$` escape; unmatched indexed placeholders stay literal while a missing
+  declared name renders empty, and unconsumed arguments are appended as
+  `ARGUMENTS: ...`). Quoting follows shell rules for positional/named
+  placeholders (`"alpha beta"` is one argument), while `$ARGUMENTS` is the raw
+  typed string including its quotes. The rendered text (`Skill: <name>`,
+  body, truncation notice) is sent to the session as an instruction message,
+  so the model actually receives it, and a system line confirms
+  `Skill '<name>' loaded ...` in the transcript. The wire protocol here has
+  user/assistant turns only, so the instruction travels as a user-role
+  message with the skill-name prefix rather than a separate system role.
 - **Not implemented:** automatic model invocation (no Skill tool in fdx's
   tool registry), `allowed-tools` grants, subagent forks, hooks, `paths`,
-  named `arguments` frontmatter, and supporting-file preloading. Supporting files
-  remain on disk next to `SKILL.md` for the instructions to reference.
+  and supporting-file preloading. Supporting files remain on disk next to
+  `SKILL.md` for the instructions to reference.
 
 ## Unknowns
 

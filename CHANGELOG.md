@@ -39,6 +39,10 @@ project uses [Semantic Versioning](https://semver.org/).
 - Skills menu parity: `/` rows now show the skill's source (`(project)` or
   `(user)`) like Claude Code, and the frontmatter `argument-hint` appears
   beside the command name (`/arg-skill [name]`).
+- Skill named arguments: `arguments: [first, second]` (inline or block list)
+  in `SKILL.md` frontmatter maps typed words to `$first`/`$second`. Missing
+  names render empty, indexed `$N` still stays literal when absent, quoting
+  follows shell rules for both, and `$ARGUMENTS` keeps the raw typed string.
 - Agents Hub grouping parity: lifecycle headers are selectable rows,
   `Alt+↑/↓` jumps between groups, `Enter` collapses or expands one (collapsed
   headers show their count), and the selection follows its row by identity

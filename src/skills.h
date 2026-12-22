@@ -27,6 +27,8 @@ typedef struct {
     char *name;        /* command name, without the leading '/' */
     char *desc;        /* one-line description for the "/" menu */
     char *arg_hint;    /* frontmatter argument-hint, may be NULL */
+    char **arg_names;  /* declared "arguments" names, in order (may be NULL) */
+    size_t narg_names;
     char *body;        /* markdown instructions, capped at SKILL_MAX_BODY */
     size_t body_len;   /* original body length in bytes */
     int truncated;     /* body_len > strlen(body) */
