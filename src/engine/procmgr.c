@@ -35,6 +35,7 @@ typedef struct BgProc {
     int exit_code;
     Sb out;
     time_t started;
+    time_t ended;              /* when it stopped, 0 while running */
 } BgProc;
 
 struct ProcMgr {
@@ -187,8 +188,10 @@ void pm_pump(ProcMgr *m) {
                 p->exit_code = WIFEXITED(st) ? WEXITSTATUS(st)
                              : WIFSIGNALED(st) ? 128 + WTERMSIG(st) : -1;
                 p->running = 0;
+                p->ended = time(NULL);
             } else if (w < 0) {
                 p->running = 0;
+                p->ended = time(NULL);
             }
         }
         /* finished: release stdin, keep output + exit code for listing */
@@ -259,6 +262,7 @@ int pm_stop(ProcMgr *m, int id) {
         p->exit_code = WIFEXITED(st) ? WEXITSTATUS(st)
                      : WIFSIGNALED(st) ? 128 + WTERMSIG(st) : -1;
         p->running = 0;
+        p->ended = time(NULL);
         pm_close_fds(p);
         p->pid = -1;
         rc = 0;
@@ -291,6 +295,14 @@ JVal *pm_list_json(ProcMgr *m) {
         j_obj_set(o, "exit_code", j_num(p->exit_code));
         j_obj_set(o, "output_bytes", j_num((double)p->out.len));
         j_obj_set(o, "started_at", j_num((double)p->started));
+        j_obj_set(o, "runtime_seconds", j_num((double)((p->ended ? p->ended : time(NULL)) - p->started)));
+        /* Bounded live tail; the full output stays in the process buffer. */
+        const char *tail = p->out.s ? p->out.s : "";
+        size_t tail_len = p->out.len;
+        if (tail_len > 2048) { tail += tail_len - 2048; tail_len = 2048; }
+        char *preview = xstrndup(tail, tail_len);
+        j_obj_set(o, "output", j_str(preview));
+        free(preview);
         j_arr_add(arr, o);
     }
     pthread_mutex_unlock(&m->mx);

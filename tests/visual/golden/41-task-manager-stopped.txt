@@ -1,0 +1,24 @@
+✻ fdx / Background tasks                                               0 running
+› proc-1  done          lead-1  echo long running; sleep 30             exit 143
+    long running
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · x stop · r refresh · esc back

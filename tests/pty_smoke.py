@@ -174,7 +174,7 @@ def run_session(steps, final_wait=1.5):
     # Ctrl+U kills one logical line but never the newline before it, so a
     # multiline draft (the external editor appended lines) is cleared with
     # Esc Esc, which empties the whole buffer while it has text.
-    os.write(master, b"\x1b\x1b/exit\r\r")
+    os.write(master, b"\x1b\x1b/exit\r")
     pump(1.5)
     for _ in range(50):
         if p.poll() is not None:
@@ -203,7 +203,7 @@ def main():
     steps = [
         ("N", 0.5, "newsession"),                     # hub -> New Session screen
         ("review the project\r", 6.0, "created"),     # create session + attach + task runs
-        ("/help\r\r", 1.5, "help"),
+        ("/help\r", 1.5, "help"),
         ("list the files\r", 4.5, "list"),
         ("read @README.md\r\r", 4.5, "read"),
         ("create notes.txt\r\r", 3.2, "approval"),    # approval screen (over IPC)
@@ -218,10 +218,10 @@ def main():
         ("\x1b", 0.4, "back1"),
         ("\x07", 0.8, "hub2"),
         ("\r", 1.2, "back2"),                         # attach first (has changes)
-        ("/diff\r\r", 1.2, "diff"),                   # change review (mirrored via IPC)
+        ("/diff\r", 1.2, "diff"),                   # change review (mirrored via IPC)
         ("\r", 0.7, "diffopen"),
         ("\x1b", 0.4, "diffback"),
-        ("\x15/status\r\r", 1.2, "status"),
+        ("\x15/status\r", 1.2, "status"),
         ("draft for the editor", 0.4, "drafted"),
         ("\x18\x05", 1.5, "edited"),                  # Ctrl+X Ctrl+E -> $EDITOR
     ]

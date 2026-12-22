@@ -1,0 +1,24 @@
+✻ fdx / Background tasks                                               0 running
+No background tasks.
+Terminal tools (start/read/stop) appear here while they run.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · x stop · r refresh · esc back

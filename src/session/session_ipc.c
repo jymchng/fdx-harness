@@ -49,6 +49,7 @@ static int role_allows(ClientRole role, const char *method) {
         "session.rename",
         "session.set_model",
         "session.set_mode",
+        "terminal.stop",
         "session.detach", "context.add_file", "context.add_attachment",
         "context.clear",
         /* execution engine (PRD 14.2) */
@@ -1036,6 +1037,18 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         JVal *o = j_obj();
         j_obj_set(o, "processes", arr);
         resp = o;
+
+    } else if (!strcmp(method, "terminal.stop")) {
+        const char *proc = j_as_str(j_obj_get(pl, "proc_id"), "");
+        int procID = atoi(!strncmp(proc, "proc-", 5) ? proc + 5 : proc);
+        if (!s->eng->pm || procID <= 0 || pm_stop(s->eng->pm, procID) != 0) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "not_found", "no running terminal process");
+        } else {
+            j_obj_set(resp, "stopped", j_bool(1));
+        }
 
     } else {
         ok = 0;
