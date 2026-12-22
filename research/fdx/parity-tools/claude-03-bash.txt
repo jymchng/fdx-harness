@@ -1,0 +1,40 @@
+ ▝▝   ▝▝   /data/tmp/parity-c-project
+
+⚠ Model "gpt-6-luna" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see ]8;id=6mdv8p;https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id\the docs]8;;\
+
+❯ Read README.md and summarize it.
+
+  Read 1 file
+
+● README.md describes this as a tiny project for studying tool interaction blocks.
+
+✻ Cooked for 17s · done 12:42 PM
+
+❯ Create a file hello.txt containing exactly: hello parity
+
+● Write(]8;id=boy4yo;file:///data/tmp/parity-c-project/hello.txt\hello.txt]8;;\)
+  ⎿  Wrote 1 line to ]8;id=boy4yo;file:///data/tmp/parity-c-project/hello.txt\hello.txt]8;;\
+      1 hello parity
+
+● Created hello.txt with exactly hello parity.
+
+✻ Sautéed for 12s · done 12:43 PM
+
+❯ Run ls -la and show me the output.
+
+  Listed 1 directory
+
+● total 32
+  drwxrwxr-x  3 user user  4096 Dec 22 12:42 .
+  drwxrwxrwt 62 root root 12288 Dec 22 12:42 ..
+  drwxrwxr-x  8 user user  4096 Dec 22 12:36 .git
+  -rw-rw-r--  1 user user    12 Dec 22 12:42 hello.txt
+  -rw-rw-r--  1 user user    32 Dec 22 12:36 math.py
+  -rw-rw-r--  1 user user    72 Dec 22 12:36 README.md
+
+✻ Cooked for 12s · done 12:43 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
