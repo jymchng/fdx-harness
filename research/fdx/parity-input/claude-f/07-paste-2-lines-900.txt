@@ -1,0 +1,36 @@
+===== 07-paste-2-lines-900 =====
+keys: bracketed paste, 2 lines, 900 chars total
+cursor: 27,29  pane: 100x32
+---
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  gpt-6-luna · API Usage Billing
+ ▝▝   ▝▝   /data/workspace/parity-input-lab
+
+⚠ Model "gpt-6-luna" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see
+  ]8;id=6mdv8p;https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id\the docs]8;;\
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ [Pasted text #6 +1 lines]
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  paste again to expand

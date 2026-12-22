@@ -317,7 +317,7 @@ int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment *
 
 Attachment *app_add_attachment(App *ap, const char *content) {
     char idbuf[16];
-    snprintf(idbuf, sizeof idbuf, "%d", ap->next_att_id++);
+    snprintf(idbuf, sizeof idbuf, "%d", ++ap->next_att_id);
     Attachment *at = att_new(idbuf, content);
     if (ap->natt == ap->attcap) { ap->attcap = ap->attcap ? ap->attcap * 2 : 4; ap->atts = xrealloc(ap->atts, ap->attcap * sizeof *ap->atts); }
     ap->atts[ap->natt++] = at;
@@ -1733,7 +1733,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 if (ux_paste_should_collapse(len, lines)) {
                     Attachment *at = app_add_attachment(ap, paste);
                     char ref[128];
-                    snprintf(ref, sizeof ref, "[Pasted text #%s +%zu lines]", at->id, at->lines);
+                    att_ref(ref, sizeof ref, at);
                     ed_insert(e, ref, strlen(ref));
                 } else {
                     ed_insert(e, paste, len);

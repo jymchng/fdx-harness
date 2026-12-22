@@ -43,6 +43,12 @@ void att_free(Attachment *a) {
     if (!a) return;
     free(a->id); free(a->content); free(a);
 }
+void att_ref(char *buf, size_t n, const Attachment *a) {
+    if (a->lines > 1)
+        snprintf(buf, n, "[Pasted text #%s +%zu lines]", a->id, a->lines - 1);
+    else
+        snprintf(buf, n, "[Pasted text #%s]", a->id);
+}
 
 static Msg *conv_alloc_msg(Conv *c, MsgType type) {
     if (c->n == c->cap) { c->cap = c->cap ? c->cap * 2 : 16; c->msgs = xrealloc(c->msgs, c->cap * sizeof *c->msgs); }
@@ -878,7 +884,7 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
                 seg_add(&l, tsbuf, FG_GRAY, AT_DIM);
                 seg_add(&l, "> ", FG_DEFAULT, AT_BOLD);
                 char ref[128];
-                snprintf(ref, sizeof ref, "[Pasted text #%s +%zu lines]", at->id, at->lines);
+                att_ref(ref, sizeof ref, at);
                 seg_add(&l, ref, FG_CYAN, 0);
                 push_line(&m->cache, l);
                 if (at->expanded) build_attachment_box(&m->cache, width, at);

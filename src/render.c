@@ -603,7 +603,10 @@ static void draw_input(App *ap, int y0, int rows) {
 
     char badge[64];
     const char *mode = ed_mode_label(e);
-    if (mode || above > 0) {
+    if (ed_history_label(e, badge, sizeof badge)) {
+        /* history browsing: Claude Code puts `History N/M` on the top rule */
+        draw_rule_more(y0 - 1, badge);
+    } else if (mode || above > 0) {
         /* mode label first, then the scroll badge (both live on the rule) */
         if (mode && above > 0)
             snprintf(badge, sizeof badge, "%s · ↑ %d more", mode, above);

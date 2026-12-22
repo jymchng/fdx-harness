@@ -109,7 +109,7 @@ not implement it; only tool/activity lines get any structural treatment.
 | Newline keys | Ctrl+J; `\`+Enter advertised; Shift+Enter submitted in this tmux setup **[O]** (03 notes) | `\`+Enter, Ctrl+J and Alt+Enter insert a newline; Shift+Enter is terminal-dependent **[F]** (`src/input.c` `ed_backslash_newline`, `src/app.c`) | Match |
 | Tab | Consumed for plain text; accepts a menu entry **[O]** (01 notes) | Same; `/`+Tab at message start lists all commands **[F]** (`src/app.c`) | Match |
 | PageUp/PageDown | Scroll the transcript, not the input **[O]** (06 notes) | Same **[F]** (`scrolling-and-navigation.md`) | Match |
-| Paste chips | Not exercised in the captures **[U]**; docs describe `[Pasted text #N +K lines]` | `[Pasted text #N +K lines]` chip, expandable attachment box **[F]** (golden 20) | UNKNOWN |
+| Paste chips | Studied live: `[Pasted text #N]` for one line, `[Pasted text #N +K lines]` (K = extra lines), ids from 1, hint "paste again to expand" **[O]** | same chip text and numbering, expandable attachment box **[F]** (golden 20) | Match (hint not shown) |
 | Ctrl+S stash | Stashes the prompt including mode | Stashes text only **[F]** (`src/app.c`) | Close |
 
 ## 6. Slash menu

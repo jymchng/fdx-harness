@@ -32,13 +32,14 @@ matching the reference `[DOCS]`); render cache rebuilt on width change.
 | `!` | shell mode: runs through fdx's tool runtime in the session process; output enters the conversation; border label `! shell` |
 | `@` | file mention with path autocomplete; the resolved file context is attached to the message (not decorative) |
 | `#` | memory note: saved to the session's notes (`/memory` lists them) |
-| `[Pasted text #N +K lines]` | paste chip (see below) |
+| `[Pasted text #N]` | paste chip (see below) |
 
 ## Pasted content (§6.2) `[DOCS]`+`[FDX]`
 
 - Bracketed-paste detection (`term.c`: `\x1b[200~…\x1b[201~`, CR→LF).
 - Collapse thresholds aligned to the reference: **>800 chars or >3 lines**
-  → chip `[Pasted text #N +K lines]` `[DOCS]` (thresholds `ux.h`:
+  → chip `[Pasted text #N]` (one line) or `[Pasted text #N +K lines]`
+  (K = lines after the first) `[DOCS]` (thresholds `ux.h`:
   `UX_PASTE_MAX_CHARS 800`, `UX_PASTE_MAX_LINES 3`; chip format fixed to
   the reference's exact spelling this session — see compatibility matrix).
 - The displayed chip and the submitted content agree: on submit the chip
@@ -68,7 +69,9 @@ matching the reference `[DOCS]`); render cache rebuilt on width change.
 
 - Per-session history; Up/Down recall after cursor reaches the first/last
   logical line (column preserved across lines); consecutive duplicate
-  submissions record once.
+  submissions record once. While browsing, the rule above the input shows
+  `History N/M` (N = 1-based position from the oldest entry, M = entries),
+  like the reference.
 - **Persistent per-project history:** submitted prompts are appended to
   `~/.local/state/fdx/history-<hash of the project root>` and loaded into
   every session editor (and the New Session input) when it is created, so

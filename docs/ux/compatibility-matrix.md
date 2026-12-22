@@ -23,7 +23,7 @@ code, all rows test-backed.
 | `!` shell mode (output → session, agent responds) | yes `[D]` | via fdx tool runtime over IPC | Equivalent | `[T]` |
 | `#` memory shortcut | CLAUDE.md save `[D]` | session notes + `/memory` | Adapted | `[T]` |
 | `@` file mention with autocomplete + real context | yes `[D]` | same; context resolved by session | Exact | `[T]` |
-| `[Pasted text #N +K lines]` chips (800/3) | exact format `[D]` | exact format (aligned this session: writer/renderer/parser) | Exact | `[T]` golden 20 |
+| `[Pasted text #N]` / `[Pasted text #N +K lines]` chips (800/3, K = extra lines) | same format, ids from 1 `[D]` | same (writer/renderer/parser via `att_ref`) | Exact | `[T]` golden 20 |
 | `[Image #N]` chip | clipboard paste `[D]` | chip + provider notice | Adapted | `[T]` |
 | Multiline: `\`+Enter, Ctrl+J, Alt+Enter, Shift+Enter | yes `[D]` | same | Exact | `[T]` golden 19 |
 | Ctrl+C interrupt→clear→exit (3-stage) | yes `[D]` | same | Exact | `[T]` |

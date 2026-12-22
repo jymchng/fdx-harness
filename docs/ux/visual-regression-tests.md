@@ -50,7 +50,7 @@ earlier instability found and fixed two real runtime bugs (see below).
 | 17 | Long conversation | golden | multi-exchange transcript at bottom |
 | 18 | Scrolled conversation | golden | two pages up, hint row, no auto-jump |
 | 19 | Multiline input | golden | two-row input box (Ctrl+J newline) |
-| 20 | Pasted content | golden | `[Pasted text #1 +24 lines]` chip |
+| 20 | Pasted content | golden | `[Pasted text #1 +46 lines]` chip |
 | 21 | Terminal resize | golden + invariant | card re-render at 100×30 (held) + `esc to interrupt` survives live resize |
 | 22 | Narrow terminal | golden | full flow at 60×20 |
 | 23 | Interrupted response | invariant | `Interrupted — completed work is kept.` + spinner STOPPED (`esc to interrupt` absent) |

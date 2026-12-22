@@ -129,6 +129,57 @@ static void test_paste_and_history(void) {
     CHECK(ux_hist_match("build the parser", "PARSE") == 1);   /* case-insensitive */
     CHECK(ux_hist_match("build the parser", "zzz") == 0);
     CHECK(ux_hist_match("anything", "") == 1);
+
+    /* paste chip: exact reference spelling (line count = lines beyond 1) */
+    char ref[64];
+    Attachment *one = att_new("1", "single line");
+    att_ref(ref, sizeof ref, one);
+    CHECK(strcmp(ref, "[Pasted text #1]") == 0);
+    Attachment *many = att_new("7", "l1\nl2\nl3");
+    att_ref(ref, sizeof ref, many);
+    CHECK(strcmp(ref, "[Pasted text #7 +2 lines]") == 0);
+    att_free(one); att_free(many);
+}
+
+static void test_history_browse(void) {
+    char path[] = "/tmp/fdx_hist_test_XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    if (fd >= 0) close(fd);
+    unlink(path);                       /* append creates the file */
+    CHECK(ed_history_append(path, "first") == 0);
+    CHECK(ed_history_append(path, "second") == 0);
+
+    Editor e; ed_init(&e);
+    CHECK(ed_history_load(&e, path) == 2);
+    char label[64];
+    CHECK(!ed_history_label(&e, label, sizeof label));
+
+    /* repeated Up walks older entries (it used to recall the newest again) */
+    ed_history_prev(&e);
+    CHECK(strcmp(e.buf.s, "second") == 0);
+    CHECK(ed_history_label(&e, label, sizeof label));
+    CHECK(strcmp(label, "History 2/2") == 0);
+    ed_history_prev(&e);
+    CHECK(strcmp(e.buf.s, "first") == 0);
+    CHECK(ed_history_label(&e, label, sizeof label));
+    CHECK(strcmp(label, "History 1/2") == 0);
+    ed_history_prev(&e);                /* edge: stays on the oldest */
+    CHECK(strcmp(e.buf.s, "first") == 0);
+    CHECK(ed_history_label(&e, label, sizeof label));
+    CHECK(strcmp(label, "History 1/2") == 0);
+
+    /* Down walks back and the last Down restores the empty draft */
+    ed_history_next(&e);
+    CHECK(strcmp(e.buf.s, "second") == 0);
+    CHECK(ed_history_label(&e, label, sizeof label));
+    CHECK(strcmp(label, "History 2/2") == 0);
+    ed_history_next(&e);
+    CHECK(e.buf.len == 0);
+    CHECK(!ed_history_label(&e, label, sizeof label));
+
+    ed_free(&e);
+    unlink(path);
 }
 
 static void test_editor_readline(void) {
@@ -411,6 +462,7 @@ int main(void) {
     test_permissions_and_modes();
     test_spinner_stateful();
     test_paste_and_history();
+    test_history_browse();
     test_editor_readline();
     test_editor_external_handoff();
     test_kill_ring();
