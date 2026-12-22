@@ -978,7 +978,6 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
         }
     }
     m->cache_w = width;
-    m->act_expand = expand_all;
     m->dirty = 0;
 }
 
