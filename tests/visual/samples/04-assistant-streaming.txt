@@ -15,7 +15,7 @@
 > hi
 ● Hi — I'm an fdx agent working in this project.
 ● On the simulated backend you can ask me to:
-● - list
+● -
 ✻ Thinking… (Ns)
 ────────────────────────────────────────────────────────────────────────────────
 >
