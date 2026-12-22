@@ -228,6 +228,21 @@ int ux_perm_is_exec(const char *tool, const char *title) {
     return title && strcasestr(title, "command") != NULL;
 }
 
+int ux_agent_action_enabled(const char *status, char action) {
+    const char *s = status ? status : "";
+    int stopped = strcasestr(s, "stop") || strcasestr(s, "cancel");
+    int terminal = stopped || strcasestr(s, "complet") || strcasestr(s, "done") ||
+                   strcasestr(s, "fail");
+    int paused = strcasestr(s, "paus") != NULL;
+    switch (action) {
+        case 's': return !stopped;
+        case 'm': return !terminal || paused;
+        case 'r': return paused || stopped || strcasestr(s, "fail") != NULL;
+        case 'a': return terminal;
+        default: return 0;
+    }
+}
+
 static int hint_append(char *out, size_t n, size_t *len, const char *hint) {
     size_t add = strlen(hint) + (*len ? 3 : 0);   /* " · " separator */
     if (*len + add + 1 > n) return 0;

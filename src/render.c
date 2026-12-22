@@ -913,7 +913,7 @@ static void draw_footer(App *ap, int y0) {
         else if (ap->state == ST_REWIND)
             hints = "↑↓ checkpoint · tab code on/off · enter rewind · esc cancel";
         else if (ap->state == ST_TEAM)
-            hints = "↑↓ agent · enter expand · P pause · R resume · S stop · B tasks · esc back";
+            hints = "↑↓ agent · enter expand · S stop · M message · R resume · A ack · B tasks · esc back";
         else if (ap->state == ST_TASKS)
             hints = ap->tasks_confirm ? "y confirm stop · n cancel"
                                       : "↑↓ select · x stop · X stop visible · s status · a agent · o sort · g group · r refresh · esc back";
@@ -955,6 +955,14 @@ static void draw_footer(App *ap, int y0) {
 }
 
 /* ---- in-session agents panel (Execution Engine PRD 15.1) ---- */
+static int prefix_width(const char *s, size_t n);
+
+static int team_acked(App *ap, const char *name) {
+    for (int i = 0; name && i < ap->team_nack; i++)
+        if (!strcmp(ap->team_ack[i], name)) return 1;
+    return 0;
+}
+
 static void draw_team(App *ap, int y0, int rows) {
     int W = term_w();
     int y = y0;
@@ -962,8 +970,10 @@ static void draw_team(App *ap, int y0, int rows) {
         put_text(0, y, "No agents on the board.", FG_GRAY, AT_DIM, W);
         return;
     }
+    int listrows = rows - (ap->team_msg_active ? 1 : 0);
+    if (listrows < 1) listrows = 1;
     size_t n = j_arr_len(ap->team);
-    for (size_t i = 0; i < n && y < y0 + rows; i++) {
+    for (size_t i = 0; i < n && y < y0 + listrows; i++) {
         JVal *a = j_arr_get(ap->team, i);
         const char *name = j_as_str(j_obj_get(a, "name"), "?");
         const char *role = j_as_str(j_obj_get(a, "role"), "?");
@@ -981,8 +991,11 @@ static void draw_team(App *ap, int y0, int rows) {
         put_text(role_x, y, role, ux_color(UXC_ACCENT), 0, W - role_x);
         int status_x = role_x + 14;
         if (status_x < 40) status_x = 40;
-        put_text(status_x, y, status,
-                 strcasestr(status, "run") ? ux_color(UXC_SUCCESS) : FG_GRAY,
+        char stbuf[96];
+        int acked = team_acked(ap, name);
+        snprintf(stbuf, sizeof stbuf, "%s%s", status, acked ? " ✓ack" : "");
+        put_text(status_x, y, stbuf,
+                 acked ? FG_GRAY : strcasestr(status, "run") ? ux_color(UXC_SUCCESS) : FG_GRAY,
                  0, W - status_x);
         long secs = j_as_long(j_obj_get(a, "elapsed_seconds"), 0);
         char age[24];
@@ -999,7 +1012,7 @@ static void draw_team(App *ap, int y0, int rows) {
             put_text(what_x, y, cut, FG_GRAY, AT_DIM, W - what_x);
             free(cut);
         }
-        if (sel && ap->team_expanded && y + 1 < y0 + rows) {
+        if (sel && ap->team_expanded && y + 1 < y0 + listrows) {
             const char *parent = j_as_str(j_obj_get(a, "parent"), "");
             const char *ws = j_as_str(j_obj_get(a, "workspace"), "");
             long restarts = j_as_long(j_obj_get(a, "restarts"), 0);
@@ -1011,18 +1024,45 @@ static void draw_team(App *ap, int y0, int rows) {
             char *cut = ellipsize(line, W - name_x - 2);
             put_text(name_x + 2, y++, cut, FG_GRAY, AT_DIM, W - name_x - 2);
             free(cut);
-            if (y < y0 + rows && task_text[0]) {
+            if (y < y0 + listrows && task_text[0]) {
                 cut = ellipsize(task_text, W - name_x - 2);
                 put_text(name_x + 2, y++, cut, FG_GRAY, AT_DIM, W - name_x - 2);
                 free(cut);
             }
-            if (y < y0 + rows && op_text[0]) {
+            if (y < y0 + listrows && op_text[0]) {
                 cut = ellipsize(op_text, W - name_x - 2);
                 put_text(name_x + 2, y++, cut, FG_GRAY, AT_DIM, W - name_x - 2);
                 free(cut);
             }
+            if (y < y0 + listrows) {
+                snprintf(line, sizeof line,
+                         "S stop %s · M message %s · R resume %s · A ack %s",
+                         ux_agent_action_enabled(status, 's') ? "on" : "off",
+                         ux_agent_action_enabled(status, 'm') ? "on" : "off",
+                         ux_agent_action_enabled(status, 'r') ? "on" : "off",
+                         ux_agent_action_enabled(status, 'a') ? "on" : "off");
+                put_text(name_x + 2, y++, line, FG_GRAY, AT_DIM, W - name_x - 2);
+            }
         }
         y++;
+    }
+    if (ap->team_msg_active) {
+        int yb = y0 + rows - 1;
+        JVal *a = j_arr_get(ap->team, (size_t)ap->team_sel);
+        char label[80];
+        snprintf(label, sizeof label, "Message %s: ", j_as_str(j_obj_get(a, "name"), "?"));
+        int lw = str_disp_width(label);
+        put_text(0, yb, label, FG_GRAY, AT_DIM, W);
+        put_text(lw, yb, ap->team_msg_ed.buf.s, FG_DEFAULT, 0, W - lw);
+        int cx = lw + prefix_width(ap->team_msg_ed.buf.s, ap->team_msg_ed.cur);
+        if (cx < W) put_cell(cx, yb, ' ', FG_DEFAULT, AT_REV);
+        const char *hint = "enter send · esc cancel";
+        if (W - lw - (int)ap->team_msg_ed.buf.len > (int)strlen(hint) + 2)
+            put_right(yb, hint, FG_GRAY, AT_DIM);
+    } else if (ap->team_note[0]) {
+        char *cut = ellipsize(ap->team_note, W);
+        put_text(0, y0 + rows - 1, cut, ap->team_note_err ? ux_color(UXC_ERROR) : FG_GRAY, 0, W);
+        free(cut);
     }
 }
 

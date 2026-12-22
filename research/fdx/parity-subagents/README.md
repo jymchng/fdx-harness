@@ -74,3 +74,27 @@ accounting; elapsed time and queued work are the available status data.
 
 Visual golden `47-team-subagent-expanded` covers the expanded coder under its
 lead.
+
+### Follow-up: management actions
+
+Claude's background-task rows are manageable (open, stop, message, expand);
+fdx's team panel now exposes the actions its agent manager supports safely:
+
+- `S` stop/cancel: two-step (`stop <name>? press S again`), then
+  `agent.stop`; `Esc` cancels the confirmation.
+- `M` message: inline composer, sent with `agent.message` (the session queues
+  it when the agent is busy).
+- `R` resume/retry: `agent.resume` for paused or stopped agents; disabled for
+  running/completed ones with the reason shown.
+- `A` acknowledge completion: marks the row `✓ack` locally for completed or
+  failed agents.
+- Disabled states come from `ux_agent_action_enabled(status, action)`
+  (`tests/test_ux` covers running/completed/paused/stopped), and the expanded
+  row prints `S stop on · M message off · …`.
+
+There is no restart-from-scratch action: `agent.resume` is the safe retry the
+manager offers, and completed agents are acknowledged instead. Token status
+is still absent (no token accounting in the agent model).
+
+Visual golden `47-team-subagent-expanded` covers the expanded row and its
+action states.

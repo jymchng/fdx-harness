@@ -79,6 +79,11 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_perm_is_exec("run", "Execute command"));
     CHECK(ux_perm_is_exec("test.run", "Run validation"));
     CHECK(!ux_perm_is_exec("create", "Create file"));
+    CHECK(ux_agent_action_enabled("Running", 's') && ux_agent_action_enabled("Running", 'm'));
+    CHECK(!ux_agent_action_enabled("Running", 'r') && !ux_agent_action_enabled("Running", 'a'));
+    CHECK(ux_agent_action_enabled("Completed", 'a') && !ux_agent_action_enabled("Completed", 'm'));
+    CHECK(ux_agent_action_enabled("Paused", 'r') && ux_agent_action_enabled("Paused", 'm'));
+    CHECK(!ux_agent_action_enabled("Stopped", 's'));
 
     /* plan approval: the reference's default is manual, not accept-edits */
     CHECK(UX_PLAN_MANUAL == 0 && UX_PLAN_ACCEPT_EDITS == 1 && UX_PLAN_KEEP == 2);

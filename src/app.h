@@ -131,6 +131,13 @@ typedef struct {
     /* in-session agents panel (PRD 15.1) */
     int team_sel;
     int team_expanded;             /* Enter / Ctrl+O: show the selected agent's details */
+    int team_confirm_stop;         /* S pressed once: press again to stop */
+    int team_msg_active;           /* M compose owns the keys */
+    Editor team_msg_ed;
+    char team_ack[32][32];          /* locally acknowledged completed agents */
+    int team_nack;
+    char team_note[256];
+    int team_note_err;
     JVal *team;            /* agent.list snapshot (owned) */
     int tasks_sel;
     JVal *tasks;           /* terminal.list snapshot (owned) */
