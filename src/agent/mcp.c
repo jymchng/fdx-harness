@@ -540,6 +540,92 @@ static int mcp_fetch_resources(McpSet *m, McpServer *s, int timeout_ms) {
     return added;
 }
 
+/* drop one server's discovered tools/resources (the owning arrays stay) */
+static void mcp_server_clear_catalog(McpServer *s) {
+    for (int k = 0; k < s->ntools; k++) {
+        free(s->tools[k].description);
+        free(s->tools[k].schema_json);
+    }
+    s->ntools = 0;
+    for (int k = 0; k < s->nresources; k++) {
+        free(s->resources[k].name);
+        free(s->resources[k].description);
+        free(s->resources[k].mime);
+    }
+    s->nresources = 0;
+}
+
+static void mcp_recount(McpSet *m) {
+    m->ntool = m->nresource = 0;
+    for (int i = 0; i < m->n; i++) {
+        m->ntool += m->srv[i].ntools;
+        m->nresource += m->srv[i].nresources;
+    }
+}
+
+static McpServer *mcp_server_find(McpSet *m, const char *name) {
+    if (!m || !name || !*name) return NULL;
+    for (int i = 0; i < m->n; i++) {
+        if (!strcmp(m->srv[i].cfg.name, name)) return &m->srv[i];
+        char sn[64];
+        mcp_sanitize_name(m->srv[i].cfg.name, sn, sizeof sn);
+        if (!strcmp(sn, name)) return &m->srv[i];
+    }
+    return NULL;
+}
+
+/* start + handshake + catalog for one server; 0 on success */
+static int mcp_server_connect(McpSet *m, McpServer *s, int timeout_ms) {
+    if (s->alive) return 0;
+    if (mcp_server_start(s) != 0) return -1;
+    if (mcp_initialize(s, timeout_ms) != 0) {
+        mcp_server_stop(s);
+        return -1;
+    }
+    mcp_fetch_tools(m, s, timeout_ms);
+    mcp_fetch_resources(m, s, timeout_ms);
+    return 0;
+}
+
+int mcp_reconnect(McpSet *m, const char *server, int timeout_ms,
+                  char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    McpServer *s = mcp_server_find(m, server);
+    if (!s) { if (err && errn) snprintf(err, errn, "unknown MCP server '%s'", server ? server : ""); return -1; }
+    if (s->cfg.disabled) { if (err && errn) snprintf(err, errn, "server '%s' is disabled", s->cfg.name); return -1; }
+    if (timeout_ms <= 0) timeout_ms = FDX_MCP_DEFAULT_TIMEOUT_MS;
+    mcp_server_stop(s);
+    mcp_server_clear_catalog(s);
+    mcp_recount(m);
+    if (mcp_server_connect(m, s, timeout_ms) != 0) {
+        if (err && errn) snprintf(err, errn, "could not reconnect '%s'", s->cfg.name);
+        return -1;
+    }
+    return 0;
+}
+
+int mcp_set_disabled(McpSet *m, const char *server, int disabled, int timeout_ms,
+                     char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    McpServer *s = mcp_server_find(m, server);
+    if (!s) { if (err && errn) snprintf(err, errn, "unknown MCP server '%s'", server ? server : ""); return -1; }
+    if (timeout_ms <= 0) timeout_ms = FDX_MCP_DEFAULT_TIMEOUT_MS;
+    if (disabled) {
+        mcp_server_stop(s);
+        mcp_server_clear_catalog(s);
+        s->cfg.disabled = 1;
+        mcp_recount(m);
+        return 0;
+    }
+    s->cfg.disabled = 0;
+    if (mcp_server_connect(m, s, timeout_ms) != 0) {
+        s->cfg.disabled = 1;
+        if (err && errn) snprintf(err, errn, "could not start '%s'", s->cfg.name);
+        return -1;
+    }
+    return 0;
+}
+
 int mcp_discover(McpSet *m, int timeout_ms) {
     if (!m) return 0;
     if (timeout_ms <= 0) {

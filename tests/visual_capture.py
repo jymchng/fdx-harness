@@ -810,6 +810,12 @@ def render_mcp():
         assert wait_for(app, "visual-mcp", 8.0), "mcp status lists the server"
         settle(app)
         goldens["41-mcp-status"] = frame(app)
+        send(app, "/mcp disable visual-mcp\r\r", 1.0)
+        assert wait_for(app, "MCP disable: disabled for this session", 8.0), "mcp disabled"
+        settle(app)
+        goldens["42-mcp-disabled"] = frame(app)
+        send(app, "/mcp enable visual-mcp\r\r", 1.0)
+        assert wait_for(app, "MCP enable: enabled", 8.0), "mcp enabled"
     finally:
         cleanup(app)
     return goldens

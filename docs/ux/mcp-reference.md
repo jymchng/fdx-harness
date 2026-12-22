@@ -237,9 +237,12 @@ This confirms the stdio framing is **one JSON object per line**, not
 - stdio MCP client in `src/agent/mcp.c`: `mcpServers` from the settings
   chain, spawn/handshake, paginated `tools/list` and `resources/list`.
   Session IPC exposes `tool.list` (with `mcp_tools`), `mcp.resources` and
-  `mcp.status`; resources appear as `@` topics and `/mcp` prints a read-only
-  server/tool/resource report. MCP tools are **not executable** yet and the
-  TUI has no enable/disable or reconnect menu.
+  `mcp.status`; resources appear as `@` topics and `/mcp` reports
+  server/tool/resource state. `/mcp reconnect|disable|enable <server>` acts on
+  the running session (`mcp.reconnect`/`mcp.disable`/`mcp.enable` controller
+  methods); disable/enable are session-scoped because fdx has no settings
+  writer, so persisting them is a manual `mcpServers`/`disabledMcpServers`
+  edit. MCP tools are **not executable** yet.
 - `src/session/session_ipc.c:701-715` returns `tool.list` from a hard-coded
   string array (`fs.*`, `git.*`, `terminal.*`, `ci.*`, `test.*`...).
 - `tool.execute` (`session_ipc.c:722-738`) takes `tool`, `agent` and three

@@ -1307,9 +1307,40 @@ static void cmd_context(App *ap) {
     sb_free(&b);
 }
 
-static void cmd_mcp(App *ap) {
+static void cmd_mcp(App *ap, const char *arg) {
     TuiSession *t = ap->cur;
     if (!t || !t->cl) { sys_msg(ap, "No session attached."); return; }
+    if (arg && *arg) {
+        char action[16] = "", server[64] = "";
+        const char *sp = strchr(arg, ' ');
+        if (sp) {
+            snprintf(action, sizeof action, "%.*s", (int)(sp - arg), arg);
+            snprintf(server, sizeof server, "%s", sp + 1);
+            while (*server == ' ') memmove(server, server + 1, strlen(server));
+        } else {
+            snprintf(action, sizeof action, "%s", arg);
+        }
+        const char *method = !strcmp(action, "reconnect") ? "mcp.reconnect"
+                           : !strcmp(action, "disable") ? "mcp.disable"
+                           : !strcmp(action, "enable") ? "mcp.enable" : NULL;
+        if (!method || !server[0]) {
+            sys_msg(ap, "usage: /mcp reconnect|disable|enable <server>");
+        } else {
+            JVal *pl = j_obj();
+            j_obj_set(pl, "server", j_str(server));
+            int aok = 0;
+            JVal *resp = NULL;
+            if (ipc_client_request(t->cl, method, pl, 5000, &aok, &resp) != 0 || !aok) {
+                sys_msg_error(ap, xstrdupf("MCP %s failed.", action));
+            } else {
+                const char *err = j_as_str(j_obj_get(resp, "error"), "");
+                const char *msg = j_as_str(j_obj_get(resp, "message"), "ok");
+                if (err[0]) sys_msg_error(ap, xstrdupf("MCP %s: %s", action, err));
+                else sys_msg(ap, xstrdupf("MCP %s: %s", action, msg));
+            }
+            j_free(resp);
+        }
+    }
     int ok = 0;
     JVal *st = NULL, *tl = NULL, *rs = NULL;
     if (ipc_client_request(t->cl, "mcp.status", j_obj(), 1500, &ok, &st) != 0 || !ok) {
@@ -1361,7 +1392,7 @@ static void cmd_mcp(App *ap) {
                         j_as_str(j_obj_get(r, "name"), ""));
             }
         }
-        sb_add(&b, "\n/mcp is read-only; edit mcpServers in settings to add or remove servers.");
+        sb_add(&b, "\n/mcp reconnect|disable|enable <server> · disable/enable apply to this session; edit mcpServers in settings to persist.");
     }
     sys_msg(ap, b.s);
     sb_free(&b);
@@ -1678,7 +1709,7 @@ void app_do_command(App *ap, const char *line) {
             j_free(st);
         }
     } else if (!strcmp(cmd, "/context")) cmd_context(ap);
-    else if (!strcmp(cmd, "/mcp")) cmd_mcp(ap);
+    else if (!strcmp(cmd, "/mcp")) cmd_mcp(ap, arg);
     else if (!strcmp(cmd, "/model")) {
         if (arg[0]) {
             const ProviderModel *pm = provider_catalog_find(arg);

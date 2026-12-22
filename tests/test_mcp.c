@@ -169,6 +169,22 @@ static void test_discovery(void) {
         CHECK(strstr(j_as_str(j_obj_get(s0, "command"), ""), "mcp_test_server.py") != NULL);
     }
     j_free(sj);
+
+    /* reconnect keeps the same catalog; disable/enable are session-scoped */
+    char merr[160] = "";
+    CHECK(mcp_reconnect(m, "test.srv", 3000, merr, sizeof merr) == 0);
+    CHECK(mcp_tool_count(m) == 5);
+    CHECK(mcp_reconnect(m, "nope", 3000, merr, sizeof merr) != 0);
+    CHECK(strstr(merr, "unknown MCP server") != NULL);
+    CHECK(mcp_set_disabled(m, "test.srv", 1, 3000, merr, sizeof merr) == 0);
+    CHECK(mcp_tool_count(m) == 0);
+    sj = mcp_status_json(m);
+    s0 = j_arr_get(sj, 0);
+    CHECK(s0 && j_as_bool(j_obj_get(s0, "disabled"), 0));
+    CHECK(s0 && !j_as_bool(j_obj_get(s0, "alive"), 1));
+    j_free(sj);
+    CHECK(mcp_set_disabled(m, "test.srv", 0, 3000, merr, sizeof merr) == 0);
+    CHECK(mcp_tool_count(m) == 5);
     mcp_set_free(m);
 }
 

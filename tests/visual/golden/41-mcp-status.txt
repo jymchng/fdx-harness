@@ -1,4 +1,3 @@
-  - search term — find text across the project
   - create notes.txt — create a file (with approval)
   - add a comment to @src/main.c — edit a file (with approval)
   - run make — execute a command (with approval)
@@ -17,7 +16,8 @@
   topic instabox://topic/topic_0 - topic 0
   topic instabox://topic/topic_1 - topic 1
 
-  /mcp is read-only; edit mcpServers in settings to add or remove servers.
+  /mcp reconnect|disable|enable <server> · disable/enable apply to this session;
+  edit mcpServers in settings to persist.
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────

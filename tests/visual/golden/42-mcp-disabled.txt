@@ -1,0 +1,24 @@
+  /data/workspace/fdx-worktrees/parity-hub/tests/fixtures/mcp_test_server.py
+  --tools 3 --resources 2
+  tool mcp__visual-mcp__tool_0 - test tool 0 env=
+  tool mcp__visual-mcp__tool_1 - test tool 1 env=
+  tool mcp__visual-mcp__tool_2 - test tool 2 env=
+  topic instabox://topic/topic_0 - topic 0
+  topic instabox://topic/topic_1 - topic 1
+
+  /mcp reconnect|disable|enable <server> · disable/enable apply to this session;
+  edit mcpServers in settings to persist.
+· MCP disable: disabled for this session
+· MCP servers: 1 · 0 tools · 0 resources
+
+  visual-mcp [local] disabled · 0 tools · 0 resources
+  command: python3
+  /data/workspace/fdx-worktrees/parity-hub/tests/fixtures/mcp_test_server.py
+  --tools 3 --resources 2
+
+  /mcp reconnect|disable|enable <server> · disable/enable apply to this session;
+  edit mcpServers in settings to persist.
+────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

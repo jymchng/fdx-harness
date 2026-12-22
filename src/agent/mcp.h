@@ -100,6 +100,15 @@ JVal *mcp_resources_json(const McpSet *m);
  * for the /mcp status view (owned array). */
 JVal *mcp_status_json(const McpSet *m);
 
+/* Reconnect one configured server (stop, clear its catalog, start,
+ * initialize, list tools/resources). 0 on success. */
+int mcp_reconnect(McpSet *m, const char *server, int timeout_ms,
+                  char *err, size_t errn);
+/* Session-scoped enable/disable: stops a disabled server and clears its
+ * catalog, or starts it again. Does not persist to settings. */
+int mcp_set_disabled(McpSet *m, const char *server, int disabled, int timeout_ms,
+                     char *err, size_t errn);
+
 /* Exposed for tests: replace characters outside [A-Za-z0-9_-] with '_'. */
 void mcp_sanitize_name(const char *in, char *out, size_t n);
 

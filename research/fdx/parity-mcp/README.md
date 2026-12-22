@@ -55,6 +55,23 @@ disconnects) without inventing an execution path:
 Visual golden `41-mcp-status` runs a mock MCP server (3 tools, 2 resources)
 against a real fdx session.
 
+### Follow-up: server actions
+
+Claude's server detail offers `View tools`, `Reconnect`, `Disable in this
+project` and `Back`. fdx now supports the first three in a text form:
+
+- `View tools`: `/mcp` lists every discovered tool (and resource topic).
+- `Reconnect`: `/mcp reconnect <server>` stops, clears and restarts that
+  server, then re-lists its tools/resources (`mcp.reconnect` controller IPC).
+- `Disable`/`Enable`: `/mcp disable|enable <server>` stops/starts it for the
+  running session (`mcp.disable`/`mcp.enable`). **Not persisted**: fdx has no
+  settings writer, so a lasting change is still a manual
+  `mcpServers`/`disabledMcpServers` edit (the report says so). This is the
+  closest safe behavior, and it never rewrites the user's settings.
+
+Captures: `fdx-mcp-disabled-100x32.ansi`, `fdx-mcp-enabled-100x32.ansi`,
+`fdx-mcp-reconnected-100x32.ansi`; visual golden `42-mcp-disabled`.
+
 Not implemented: MCP tool execution (needs structured JSON arguments and a
-permission/approval bridge in the engine), reconnect/enable/disable actions,
-and OAuth. Those are the remaining Claude parity gaps.
+permission/approval bridge in the engine), persisted enable/disable, and
+OAuth. Those are the remaining Claude parity gaps.

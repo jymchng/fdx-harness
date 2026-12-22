@@ -58,6 +58,7 @@ static int role_allows(ClientRole role, const char *method) {
         "agent.stop",
         "task.create", "task.assign", "task.cancel", "task.priority",
         "tool.execute",
+        "mcp.reconnect", "mcp.disable", "mcp.enable",
         "approval.respond",
         "execution.start", "execution.interrupt", "execution.resume",
         "context.publish",
@@ -831,6 +832,26 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     } else if (!strcmp(method, "mcp.status")) {
         j_free(resp);
         resp = mcp_status_json(s->mcp);
+
+    } else if (!strcmp(method, "mcp.reconnect") || !strcmp(method, "mcp.disable") ||
+               !strcmp(method, "mcp.enable")) {
+        const char *server = j_as_str(j_obj_get(pl, "server"), "");
+        char merr[160] = "";
+        int mrc;
+        if (!strcmp(method, "mcp.reconnect"))
+            mrc = mcp_reconnect(s->mcp, server, 0, merr, sizeof merr);
+        else
+            mrc = mcp_set_disabled(s->mcp, server, !strcmp(method, "mcp.disable"), 0,
+                                   merr, sizeof merr);
+        j_free(resp);
+        resp = j_obj();
+        j_obj_set(resp, "ok", j_bool(mrc == 0));
+        if (mrc != 0)
+            j_obj_set(resp, "error", j_str(merr));
+        else
+            j_obj_set(resp, "message", j_str(!strcmp(method, "mcp.reconnect") ? "reconnected"
+                                            : !strcmp(method, "mcp.disable") ? "disabled for this session"
+                                            : "enabled"));
 
     } else if (!strcmp(method, "tool.get_invocations")) {
         long limit = j_as_long(j_obj_get(pl, "limit"), 50);

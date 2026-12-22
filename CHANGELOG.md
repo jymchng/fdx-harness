@@ -29,7 +29,8 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
-- MCP visibility parity: `/mcp` prints a read-only report of configured servers (scope, connected/starting/disconnected), their command, discovered `mcp__server__tool` rows with descriptions, and resource topics. MCP tools are still discovery-only (not callable), and the TUI has no server enable/disable or reconnect menu yet.
+- MCP server actions: `/mcp reconnect|disable|enable <server>` reconnects a server, or stops/starts it for the current session. `mcp.reconnect`/`mcp.disable`/`mcp.enable` are controller IPC methods, and `mcp_reconnect`/`mcp_set_disabled` are covered in `test_mcp`. Disable/enable are session-scoped: fdx has no settings writer, so persistence stays a manual `mcpServers`/`disabledMcpServers` edit (stated in the `/mcp` report).
+- MCP visibility parity: `/mcp` reports configured servers (scope, connected/starting/disabled/disconnected), their command, discovered `mcp__server__tool` rows with descriptions, and resource topics. MCP tools are still discovery-only (not callable).
 - Agents Hub grouping parity: lifecycle headers are selectable rows,
   `Alt+↑/↓` jumps between groups, `Enter` collapses or expands one (collapsed
   headers show their count), and the selection follows its row by identity

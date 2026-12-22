@@ -1,0 +1,32 @@
+[1m █  ✻   █  [0msession-37625f6d ✓
+[1m ▜██████▛  [0;2m/data/workspace/fdx-worktrees/parity-hub[0m
+
+[1m> [0mmcp actions
+
+● I'll start by looking at the project so the plan is grounded in the real code.
+[1m⏺ Listed .[0;2m  ✓[0m
+  .claude/ .fdx/ .git/ README.md
+
+  Task: mcp actions
+
+  Here is how I would proceed:
+
+  1. Inspect the relevant files (reference them with @, e.g. @src/main.c).
+  2. Make the changes (I will ask for your approval before writing).
+  3. Run the project's checks and report the results.
+
+  fdx is running on the simulated backend, so I paused after planning. Say 'read @file', 'create
+  file.txt', 'search term' or 'run make' to see real executed steps.
+[2m· MCP disable: disabled for this session[0m
+[2m· MCP servers: 1 · 0 tools · 0 resources[0m
+[2m  [0m
+[2m  study-mcp [local] disabled · 0 tools · 0 resources[0m
+[2m  command: python3 /data/workspace/fdx-worktrees/parity-hub/tests/fixtures/mcp_test_server.py[0m
+[2m  --tools 3 --resources 2[0m
+[2m  [0m
+[2m  /mcp reconnect|disable|enable <server> · disable/enable apply to this session; edit mcpServers in[0m
+[2m  settings to persist.[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0;7mT[0;2mry "how does this project work?"[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m
