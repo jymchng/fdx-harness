@@ -347,6 +347,15 @@ void model_discovery_free_rows(char **items, char **descs, size_t n) {
     free(descs);
 }
 
+static void context_label(long tokens, char *out, size_t n) {
+    if (tokens >= 1000000 && tokens % 1000000 == 0)
+        snprintf(out, n, "%ldm ctx", tokens / 1000000);
+    else if (tokens >= 1000)
+        snprintf(out, n, "%ldk ctx", tokens / 1000);
+    else
+        snprintf(out, n, "%ld ctx", tokens);
+}
+
 size_t model_discovery_rows(const Config *cfg, char *const *live, size_t nlive,
                             char ***items_out, char ***descs_out) {
     size_t cn = 0;
@@ -362,8 +371,14 @@ size_t model_discovery_rows(const Config *cfg, char *const *live, size_t nlive,
     /* The configured model always comes first, catalog entry or not. */
     items[k] = xstrdupf("%s/%s ✔", cfg->provider, cfg->default_model);
     char base[512];
-    resolve_base(cfg, catalog_for(cfg), base, sizeof base);
-    descs[k] = base[0] ? xstrdupf("current · %s", base) : xstrdup("current");
+    const ProviderModel *cur = catalog_for(cfg);
+    resolve_base(cfg, cur, base, sizeof base);
+    char cur_ctx[24] = "";
+    if (cur && cur->context_limit > 0)
+        context_label(cur->context_limit, cur_ctx, sizeof cur_ctx);
+    descs[k] = base[0]
+        ? xstrdupf("current · %s%s%s", base, cur_ctx[0] ? " · " : "", cur_ctx)
+        : xstrdupf("current%s%s", cur_ctx[0] ? " · " : "", cur_ctx);
     k++;
 
     for (size_t i = 0; i < nlive; i++) {
@@ -416,8 +431,12 @@ size_t model_discovery_rows(const Config *cfg, char *const *live, size_t nlive,
             seen = !strcmp(items[j], spec);
         if (seen) continue;
         int key_ok = !p->key_env || getenv(p->key_env);
+        char row_ctx[24] = "";
+        if (p->context_limit > 0) context_label(p->context_limit, row_ctx, sizeof row_ctx);
         items[k] = xstrdup(spec);
-        descs[k] = xstrdupf("%s · %s%s", p->label, p->desc,
+        descs[k] = xstrdupf("%s · %s%s%s%s", p->label,
+                            row_ctx[0] ? row_ctx : "", row_ctx[0] ? " · " : "",
+                            p->desc,
                             p->key_env && !key_ok ? " · no API key" : "");
         k++;
     }

@@ -471,16 +471,34 @@ static int draw_popup(App *ap, int y_bottom) {
         clear_row(y, W);
         const char *raw = ap->popup.items[idx] ? ap->popup.items[idx] : "";
         const char *row_group = group;
+        const char *marker = "";
+        int marker_col = -1;
         size_t rawlen = strlen(raw);
-        if (ap->popup.kind == POPUP_FILES && rawlen && raw[rawlen - 1] == '/')
-            row_group = "directory";
-        int namew = desc_col - 6;
+        if (ap->popup.kind == POPUP_FILES) {
+            int kind = ap->popup.kinds ? ap->popup.kinds[idx] : -1;
+            if (kind < 0)
+                kind = rawlen && raw[rawlen - 1] == '/' ? MENT_DIR : MENT_FILE;
+            marker_col = 4;
+            switch (kind) {
+                case MENT_AGENT: marker = "*";  row_group = NULL; break;
+                case MENT_TOPIC: marker = "\u25c7"; row_group = NULL; break;
+                case MENT_DIR:   marker = "+";  row_group = "directory"; break;
+                default:         marker = "+";  row_group = "file"; break;
+            }
+        }
+        int namew = desc_col - (marker_col >= 0 ? 8 : 6);
         if (namew < 4) namew = 4;
         char *nm = ellipsis1(raw, namew);
         for (char *c = nm; *c; c++)            /* file names may hold newlines */
             if ((unsigned char)*c < 32 || *c == 127) *c = '?';
         put_text(0, y, is_sel ? "  ❯ " : "    ", is_sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
-        put_text(4, y, nm, FG_DEFAULT, is_sel ? AT_BOLD : 0, W - 4);
+        if (marker_col >= 0) {
+            put_text(marker_col, y, marker, FG_GRAY, 0, W - marker_col);
+            put_text(marker_col + 2, y, nm, FG_DEFAULT, is_sel ? AT_BOLD : 0,
+                     W - marker_col - 2);
+        } else {
+            put_text(4, y, nm, FG_DEFAULT, is_sel ? AT_BOLD : 0, W - 4);
+        }
         free(nm);
 
         char full[640];
@@ -805,8 +823,9 @@ static void draw_footer(App *ap, int y0) {
         if (session_working(ap))
             snprintf(line, sizeof line, "  %s · esc to interrupt", pill ? pill : "");
         else if (ap->popup.kind != POPUP_NONE)
-            snprintf(line, sizeof line, "  %s · ↑↓ select · tab/enter accept · esc close",
-                     pill ? pill : "");
+            snprintf(line, sizeof line, "  %s · ↑↓ select%s · tab/enter accept · esc close",
+                     pill ? pill : "",
+                     ap->popup.kind == POPUP_MODEL ? " · ctrl+s session only" : "");
         else if (ap->search_active)
             snprintf(line, sizeof line, "  %s · type to search · tab accept · esc cancel",
                      pill ? pill : "");

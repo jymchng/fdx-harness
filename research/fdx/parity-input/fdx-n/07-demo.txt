@@ -1,0 +1,35 @@
+===== 07-demo =====
+keys: @demo
+---
+[1m ▟██████▙  fdx 4.0.41[0m
+[1m █  ✻   █  [0msession-acb8f04d ✓ · gpt-6-luna
+[1m ▜██████▛  [0;2m/data/workspace/parity-input-lab[0m
+
+[1m> [0mhi
+
+● Hi! What can I help you with?
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ + [1m.fdx/skills/demo/[0m              directory
+    + /data/workspace/parity-input…  [2mdirectory[0m
+    + .fdx/skills/demo/SKILL.md      [2mfile[0m
+    + /data/workspace/parity-input…  [2mfile[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0m@demo[7m [0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close[0m
