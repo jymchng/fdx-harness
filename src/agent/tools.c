@@ -9,6 +9,7 @@
 #include "../diffutil.h"
 #include "../ipc/json.h"
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -21,11 +22,18 @@
 #include <poll.h>
 #include <signal.h>
 #include <limits.h>
+#include <fcntl.h>
+#include <pthread.h>
 
 #define MAX_READ_SIZE   (256 * 1024)
 #define MAX_LIST        1000
 #define MAX_SEARCH      200
 #define MAX_CMD_OUTPUT  (256 * 1024)
+#define CMD_READ_CHUNK  (64 * 1024)
+#define CMD_DRAIN_PASS  (1024 * 1024)   /* bytes read between cancel/deadline checks */
+#define CMD_POLL_MAX_MS 20              /* upper bound on cancel/exit latency */
+#define CMD_GRACE_MS    100             /* output wait after the shell has exited */
+#define CMD_MAX_SINKS   32              /* background children kept writable */
 
 ToolResult tr_ok(char *out_owned) {
     ToolResult t = { 1, out_owned, NULL, 0 };
@@ -209,7 +217,16 @@ ToolResult tool_search_content(const char *root, const char *term, int *nmatch) 
     int matches = 0;
     for (size_t i = 0; i < nf && matches < MAX_SEARCH; i++) {
         char *data = NULL; size_t len = 0;
-        if (fs_read_file(files[i], &data, &len) != 0) continue;
+        /* walked paths are root-relative: the process cwd may be elsewhere.
+         * Validation also keeps symlinks from leading out of the root. */
+        char *abs = NULL;
+        struct stat st;
+        if (tools_validate_path(root, files[i], &abs) != 0) continue;
+        int rc = -1;
+        if (stat(abs, &st) == 0 && S_ISREG(st.st_mode) && st.st_size <= MAX_READ_SIZE)
+            rc = fs_read_file(abs, &data, &len);
+        free(abs);
+        if (rc != 0) continue;
         if (len > MAX_READ_SIZE) { free(data); continue; }
         int lno = 0;
         char *p = data;
@@ -241,10 +258,97 @@ ToolResult tool_search_content(const char *root, const char *term, int *nmatch) 
     return tr_ok(out.s);
 }
 
+/* captured command output: the first MAX_CMD_OUTPUT bytes are kept, the rest
+ * is read and counted so the child never blocks on a full pipe */
+typedef struct {
+    Sb out;
+    size_t total;
+    int eof;
+} CmdOutput;
+
+/* read what is available now (at most CMD_DRAIN_PASS); returns bytes read */
+static size_t cmd_drain(int fd, CmdOutput *o, char *buf) {
+    size_t got = 0;
+    while (!o->eof && got < CMD_DRAIN_PASS) {
+        ssize_t rn = read(fd, buf, CMD_READ_CHUNK);
+        if (rn > 0) {
+            size_t room = MAX_CMD_OUTPUT - o->out.len;
+            sb_addn(&o->out, buf, (size_t)rn < room ? (size_t)rn : room);
+            o->total += (size_t)rn;
+            got += (size_t)rn;
+        } else if (rn < 0 && errno == EINTR) {
+            continue;
+        } else if (rn < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            break;
+        } else {
+            o->eof = 1;
+        }
+    }
+    return got;
+}
+
+static void cmd_kill(pid_t pid, int *status) {
+    kill(-pid, SIGKILL);
+    kill(pid, SIGKILL);         /* the child may not have reached setsid() yet */
+    while (waitpid(pid, status, 0) < 0 && errno == EINTR) { }
+}
+
+/* A background child (`server & echo started`) still holds the pipe after the
+ * shell exits. Closing the read end would kill it on its next write, so a
+ * small detached thread discards its output until it closes the pipe. */
+static pthread_mutex_t sink_mx = PTHREAD_MUTEX_INITIALIZER;
+static int sink_count;
+
+static void *cmd_sink_main(void *arg) {
+    int fd = (int)(intptr_t)arg;
+    char buf[4096];
+    for (;;) {
+        ssize_t rn = read(fd, buf, sizeof buf);
+        if (rn == 0 || (rn < 0 && errno != EINTR)) break;
+    }
+    close(fd);
+    pthread_mutex_lock(&sink_mx);
+    sink_count--;
+    pthread_mutex_unlock(&sink_mx);
+    return NULL;
+}
+
+/* takes ownership of fd */
+static void cmd_sink(int fd) {
+    pthread_mutex_lock(&sink_mx);
+    int ok = sink_count < CMD_MAX_SINKS;
+    if (ok) sink_count++;
+    pthread_mutex_unlock(&sink_mx);
+    if (!ok) { close(fd); return; }
+
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) & ~O_NONBLOCK);
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&at, 128 * 1024);
+    sigset_t all, old;          /* signals stay with the existing threads */
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &old);
+    pthread_t th;
+    int rc = pthread_create(&th, &at, cmd_sink_main, (void *)(intptr_t)fd);
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+    pthread_attr_destroy(&at);
+    if (rc != 0) {
+        close(fd);
+        pthread_mutex_lock(&sink_mx);
+        sink_count--;
+        pthread_mutex_unlock(&sink_mx);
+    }
+}
+
 ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
                             volatile int *cancel, int *exit_code) {
     int fds[2];
     if (pipe(fds) != 0) return tr_err("pipe failed");
+    /* close-on-exec: a command started by another thread must not hold this
+     * pipe open. dup2() below clears the flag on the child's stdout/stderr. */
+    fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+    fcntl(fds[1], F_SETFD, FD_CLOEXEC);
     pid_t pid = fork();
     if (pid < 0) { close(fds[0]); close(fds[1]); return tr_err("fork failed"); }
     if (pid == 0) {
@@ -257,49 +361,54 @@ ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
         _exit(127);
     }
     close(fds[1]);
+    fcntl(fds[0], F_SETFL, fcntl(fds[0], F_GETFL, 0) | O_NONBLOCK);
 
-    Sb out; sb_init(&out);
-    int status = 0, exited = 0, killed = 0;
+    CmdOutput o = { .total = 0, .eof = 0 };
+    sb_init(&o.out);
+    char *buf = xmalloc(CMD_READ_CHUNK);
+    int status = 0, killed = 0, wait_ms = 1;
     int64_t deadline = now_ms() + (int64_t)timeout_s * 1000;
-    char buf[4096];
-    while (!exited) {
-        if (cancel && *cancel) { kill(-pid, SIGKILL); killed = 1; }
-        /* drain pipe */
-        struct pollfd p = { .fd = fds[0], .events = POLLIN, .revents = 0 };
-        int r = poll(&p, 1, 40);
-        if (r > 0) {
-            ssize_t rn = read(fds[0], buf, sizeof buf);
-            if (rn > 0) {
-                if ((size_t)out.len + (size_t)rn <= MAX_CMD_OUTPUT) sb_addn(&out, buf, (size_t)rn);
-            } else if (rn == 0) {
-                /* eof on pipe */
-            }
-        }
-        pid_t w = waitpid(pid, &status, WNOHANG);
-        if (w == pid) exited = 1;
-        else if (w < 0) { exited = 1; status = -1; }
-        if (!exited && now_ms() > deadline) {
-            kill(-pid, SIGKILL);
-            waitpid(pid, &status, 0);
-            exited = 1;
-            killed = 2;
-        }
-        if (!exited) msleep(10);
-    }
-    /* final drain */
     for (;;) {
-        ssize_t rn = read(fds[0], buf, sizeof buf);
-        if (rn <= 0) break;
-        if ((size_t)out.len + (size_t)rn <= MAX_CMD_OUTPUT) sb_addn(&out, buf, (size_t)rn);
+        if (cancel && *cancel) { killed = 1; cmd_kill(pid, &status); break; }
+        pid_t w = waitpid(pid, &status, WNOHANG);
+        if (w == pid) break;
+        if (w < 0 && errno != EINTR) { status = -1; break; }
+        if (now_ms() > deadline) { killed = 2; cmd_kill(pid, &status); break; }
+        if (cmd_drain(fds[0], &o, buf) > 0) { wait_ms = 1; continue; }
+        /* idle: wake on output or EOF, and re-check exit/cancel with backoff */
+        if (o.eof) {
+            msleep(wait_ms);
+        } else {
+            struct pollfd p = { .fd = fds[0], .events = POLLIN, .revents = 0 };
+            poll(&p, 1, wait_ms);
+        }
+        wait_ms = wait_ms * 2 < CMD_POLL_MAX_MS ? wait_ms * 2 : CMD_POLL_MAX_MS;
     }
-    close(fds[0]);
+    /* Everything the shell and its foreground children wrote is in the pipe by
+     * now, so one pass collects it. Only a background child can add more: give
+     * it a short grace period, never beyond the deadline or a cancel. */
+    int64_t grace_end = now_ms() + CMD_GRACE_MS;
+    if (grace_end > deadline) grace_end = deadline;
+    for (;;) {
+        cmd_drain(fds[0], &o, buf);
+        int64_t left = grace_end - now_ms();
+        if (o.eof || killed || left <= 0 || (cancel && *cancel)) break;
+        struct pollfd p = { .fd = fds[0], .events = POLLIN, .revents = 0 };
+        poll(&p, 1, left < CMD_POLL_MAX_MS ? (int)left : CMD_POLL_MAX_MS);
+    }
+    free(buf);
+    if (o.eof || killed) close(fds[0]);
+    else cmd_sink(fds[0]);
+    if (o.total > o.out.len)
+        sb_addf(&o.out, "\n(truncated: first %d of %zu output bytes shown)\n",
+                MAX_CMD_OUTPUT, o.total);
 
     int code = -1;
     if (WIFEXITED(status)) code = WEXITSTATUS(status);
     else if (WIFSIGNALED(status)) code = 128 + WTERMSIG(status);
     if (exit_code) *exit_code = code;
 
-    ToolResult t = { code == 0 && !killed, out.s, NULL, code };
+    ToolResult t = { code == 0 && !killed, o.out.s, NULL, code };
     if (killed == 2) t.err = xstrdup("command timed out");
     else if (killed == 1) t.err = xstrdup("command cancelled");
     else if (code != 0) { char e[64]; snprintf(e, sizeof e, "exit %d", code); t.err = xstrdup(e); }

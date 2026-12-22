@@ -18,6 +18,10 @@
  * - Caching: request bodies are built by prompt_cache.c so the Anthropic
  *   dialect gets explicit cache_control breakpoints and every
  *   OpenAI-compatible provider keeps a byte-stable cached prefix.
+ * - Reliability: transient failures (HTTP 429, retryable 5xx and curl
+ *   transport errors) are retried with bounded exponential backoff,
+ *   honoring Retry-After and cancellation. Only a successful attempt is
+ *   appended to the conversation history.
  * - Every failure must surface as a visible error message in the
  *   conversation; the provider must never silently fall back to the mock.
  *

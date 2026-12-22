@@ -6,7 +6,27 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Provider HTTP retries: transient failures (HTTP 429, retryable 5xx and
+  curl transport errors) are retried up to 3 attempts with bounded
+  exponential backoff and jitter, honoring `Retry-After` and cancellation.
+  A failed attempt never appends a partial assistant turn to the history.
+- `MOCK_FAULT=<status>x<count>[:ra=<seconds>]` fault injection in the local
+  Messages mock, covered by `make mock-check` and `tests/test_provider_retry`
+  (part of `make test`).
+
 ### Fixed
+- `src/engine/core.c` is no longer hidden by the `core.*` ignore pattern, so
+  a fresh checkout builds again (CI had been failing on the missing file).
+- Command tool (`run`, build, test, git) reads output as fast as the command
+  writes it; it was limited to about 150 KB/s, so large logs hit the timeout.
+- `server & echo started` returns when the shell exits instead of when the
+  background child does, and the child keeps running.
+- Output over 256 KB ends with a truncation line instead of being cut silently.
+- `!` shell mode runs the whole command line (only the first word was run) and
+  shows stderr in the transcript; over-long commands are refused, not cut off.
+- Content search works when the process cwd is not the project root, and no
+  longer reads through symlinks that leave the root.
 - A session that accepts connections but never answers no longer freezes the
   TUI. Discovery and health probes run on a background worker with short
   timeouts; such a session is shown as `not responding` in the Agents Hub,

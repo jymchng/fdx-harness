@@ -27,7 +27,10 @@ ToolResult tool_create_file(const char *root, const char *rel, const char *data)
 ToolResult tool_edit_file(const char *root, const char *rel, const char *old, const char *new);
 ToolResult tool_delete_file(const char *root, const char *rel);
 ToolResult tool_search_content(const char *root, const char *term, int *nmatch);
-/* runs a command in cwd via /bin/sh; output = merged stdout+stderr (capped) */
+/* runs a command in cwd via /bin/sh; output = merged stdout+stderr, capped at
+ * 256 KB plus a truncation line. Returns once the shell exits: background
+ * children that keep stdout open are left running, their later output is
+ * discarded. Timeout and cancel kill the whole process group. */
 ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
                             volatile int *cancel, int *exit_code);
 ToolResult tool_git(const char *root, const char *sub); /* "status" | "diff" | "log" */
