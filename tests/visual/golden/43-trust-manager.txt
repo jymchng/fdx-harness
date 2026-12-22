@@ -1,4 +1,4 @@
-✻ fdx · session-XXXXXXXX ✓                            /tmp/fdx_vis_TMP
+✻ fdx · session-XXXXXXXX ✓  /tmp/fdx_vis_TMP
 
   Workspace trust
 

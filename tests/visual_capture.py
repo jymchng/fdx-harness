@@ -283,6 +283,8 @@ def normalize(text):
     # the trust screen right-aligns the project path in the header; the padding
     # depends on the real temp path length, so pin it after normalization
     t = re.sub(r"(?m)^(✻ fdx) +/tmp/fdx_vis_TMP$", r"\1  /tmp/fdx_vis_TMP", t)
+    t = re.sub(r"(?m)^(✻ fdx · session-XXXXXXXX ✓) +/tmp/fdx_vis_TMP$",
+               r"\1  /tmp/fdx_vis_TMP", t)
     t = re.sub(r"\d+s\)", "Ns)", t)                 # elapsed seconds
     t = re.sub(r"([✓✗]) \d+s\b", r"\1", t)         # tool elapsed suffix is timing-dependent
     t = re.sub(r"\b(running|done)\s+\d+s\b", r"\1 Ns", t)  # task-manager runtime
