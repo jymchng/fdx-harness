@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 37 suites
+make test          # all 38 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (37 entries).
+The suite list is the `TESTS` variable in the `Makefile` (38 entries).
 
 `make docs-check` verifies that the suite and visual-screen counts quoted in
 the docs match the `Makefile` and `tests/visual_capture.py`.
@@ -37,6 +37,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_hooks | settings.json lifecycle hooks: matchers, JSON stdin, exit codes, timeouts, trust |
 | test_taskboard / test_workspace / test_toolreg / test_approvals / test_orchestrator / test_subagents / test_engine_ipc | execution engine (subagents: spawn/wait, delegation depth, capability inheritance) |
 | test_provider_retry | provider HTTP retry policy: 429/5xx retry-then-success, exhaustion, fail-fast 401, cancel during backoff (against the mock Messages API) |
+| test_auth | credential store: roundtrip, 0600/0700 permissions, atomic rewrites, provider validation, masking, remove, env > file precedence, malformed/expired JSON, OAuth exchange stub + token paste, and no secret in any captured CLI output |
 | test_agent_loop | the agent loop for external models in both dialects against the strict mock: tool schemas, system prompt, project memory and its containment, paired tool history (parallel, failed, denied, cancelled calls), stable cache prefix, step limit |
 
 ## End-to-end

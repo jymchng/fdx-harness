@@ -1,0 +1,441 @@
+/* fdx - tests/test_auth.c
+ * Credential store and `fdx auth` CLI: roundtrip, 0600/0700 permissions,
+ * provider validation, masking, remove, env > file precedence, malformed and
+ * expired JSON, atomic writes, the OAuth exchange hook and the guarantee that
+ * no CLI output ever contains a secret. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "../src/auth.h"
+#include "../src/util.h"
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+static int fails = 0;
+#define CHECK(cond) do { \
+    if (!(cond)) { \
+        fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+        fails++; \
+    } \
+} while (0)
+
+static char sandbox[512];
+static char store[600];
+
+static const char *KEY_ENVS[] = {
+    "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "XAI_API_KEY",
+    "OPENCODE_API_KEY", "GOOGLE_API_KEY", NULL
+};
+
+static void clear_env(void) {
+    for (int i = 0; KEY_ENVS[i]; i++) unsetenv(KEY_ENVS[i]);
+    unsetenv("FDX_AUTH_ANTHROPIC_AUTH_URL");
+    unsetenv("FDX_AUTH_ANTHROPIC_TOKEN_URL");
+    setenv("FDX_AUTH_FILE", store, 1);
+}
+
+static void remove_store(void) {
+    unlink(store);
+    char dir[600];
+    snprintf(dir, sizeof dir, "%s/auth", sandbox);
+    DIR *d = opendir(dir);
+    if (d) {
+        struct dirent *e;
+        char p[900];
+        while ((e = readdir(d))) {
+            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+            snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+            unlink(p);
+        }
+        closedir(d);
+    }
+}
+
+static void write_raw(const char *path, const char *data) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    fwrite(data, 1, strlen(data), f);
+    fclose(f);
+}
+
+static int count_entries(const char *dir) {
+    DIR *d = opendir(dir);
+    if (!d) return -1;
+    int n = 0;
+    struct dirent *e;
+    while ((e = readdir(d)))
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) n++;
+    closedir(d);
+    return n;
+}
+
+static void fill(AuthCredential *c, const char *provider, const char *kind,
+                 const char *secret) {
+    memset(c, 0, sizeof *c);
+    snprintf(c->provider, sizeof c->provider, "%s", provider);
+    snprintf(c->kind, sizeof c->kind, "%s", kind);
+    if (!strcmp(kind, "api_key"))
+        snprintf(c->api_key, sizeof c->api_key, "%s", secret);
+    else
+        snprintf(c->access_token, sizeof c->access_token, "%s", secret);
+}
+
+/* ---- store ---- */
+
+static void test_store_path(void) {
+    char p[1024];
+    CHECK(auth_store_path(p, sizeof p) == 0);
+    CHECK(!strcmp(p, store));
+
+    unsetenv("FDX_AUTH_FILE");
+    char *old_home = getenv("HOME") ? xstrdup(getenv("HOME")) : NULL;
+    setenv("HOME", sandbox, 1);
+    CHECK(auth_store_path(p, sizeof p) == 0);
+    char want[700];
+    snprintf(want, sizeof want, "%s/.fdx/auth/credentials.json", sandbox);
+    CHECK(!strcmp(p, want));
+    if (old_home) { setenv("HOME", old_home, 1); free(old_home); }
+    setenv("FDX_AUTH_FILE", store, 1);
+}
+
+static void test_permissions_roundtrip(void) {
+    remove_store();
+    AuthCredential c, l;
+    const char *secret = "sk-ant-roundtrip-1234567890abcd";
+    fill(&c, "anthropic", "api_key", secret);
+    CHECK(auth_store(&c) == 0);
+
+    struct stat st;
+    CHECK(stat(store, &st) == 0);
+    CHECK((st.st_mode & 0777) == 0600);
+    char dir[600];
+    snprintf(dir, sizeof dir, "%s/auth", sandbox);
+    CHECK(stat(dir, &st) == 0);
+    CHECK((st.st_mode & 0777) == 0700);
+    CHECK(count_entries(dir) == 1);   /* no leftover temp file */
+
+    CHECK(auth_load("anthropic", &l) == 0);
+    CHECK(!strcmp(l.api_key, secret));
+    CHECK(!strcmp(l.kind, "api_key"));
+    CHECK(l.updated_at[0] != 0);
+    CHECK(auth_load("openai", &l) == -1);
+}
+
+static void test_validation_and_masking(void) {
+    CHECK(auth_provider_valid("anthropic"));
+    CHECK(auth_provider_valid("openai"));
+    CHECK(!auth_provider_valid("nope"));
+    CHECK(!auth_provider_valid(""));
+    CHECK(!auth_provider_valid("mock"));   /* needs no credential */
+
+    char m[64];
+    auth_mask("sk-ant-1234567890abcd", m, sizeof m);
+    CHECK(strstr(m, "1234567890") == NULL);
+    CHECK(strstr(m, "****") != NULL);
+    CHECK(strncmp(m, "sk-", 3) == 0);
+    auth_mask("supersecretvalue", m, sizeof m);
+    CHECK(strstr(m, "supersecret") == NULL);
+    auth_mask("abc", m, sizeof m);
+    CHECK(!strcmp(m, "****"));
+    auth_mask("", m, sizeof m);
+    CHECK(!strcmp(m, "****"));
+    auth_mask(NULL, m, sizeof m);
+    CHECK(!strcmp(m, "****"));
+}
+
+static void test_multiple_list_remove(void) {
+    remove_store();
+    AuthCredential a, b;
+    fill(&a, "openai", "oauth", "oauth-access-list");
+    fill(&b, "anthropic", "api_key", "sk-ant-list-1234567890");
+    CHECK(auth_store(&a) == 0);
+    CHECK(auth_store(&b) == 0);
+
+    char **v = NULL;
+    size_t n = 0;
+    CHECK(auth_list(&v, &n) == 0);
+    CHECK(n == 2);
+    CHECK(!strcmp(v[0], "anthropic"));
+    CHECK(!strcmp(v[1], "openai"));
+    auth_free_list(v, n);
+
+    CHECK(auth_remove("anthropic") == 0);
+    AuthCredential l;
+    CHECK(auth_load("anthropic", &l) == -1);
+    CHECK(auth_load("openai", &l) == 0);
+    CHECK(!strcmp(l.access_token, "oauth-access-list"));
+    CHECK(auth_remove("anthropic") == -1);
+}
+
+static void test_precedence(void) {
+    remove_store();
+    AuthCredential c;
+    fill(&c, "anthropic", "api_key", "file-key");
+    CHECK(auth_store(&c) == 0);
+
+    setenv("ANTHROPIC_API_KEY", "env-key", 1);
+    char *k = auth_resolve_key("anthropic", "ANTHROPIC_API_KEY");
+    CHECK(k && !strcmp(k, "env-key"));
+    free(k);
+
+    setenv("ANTHROPIC_API_KEY", "", 1);   /* empty env is not a key */
+    k = auth_resolve_key("anthropic", "ANTHROPIC_API_KEY");
+    CHECK(k && !strcmp(k, "file-key"));
+    free(k);
+
+    unsetenv("ANTHROPIC_API_KEY");
+    k = auth_resolve_key("anthropic", "ANTHROPIC_API_KEY");
+    CHECK(k && !strcmp(k, "file-key"));
+    free(k);
+
+    k = auth_resolve_key("google", "GOOGLE_API_KEY");
+    CHECK(k == NULL);
+}
+
+static void test_malformed_and_expired(void) {
+    remove_store();
+    char dir[600];
+    snprintf(dir, sizeof dir, "%s/auth", sandbox);
+    fs_mkdir_p(dir);
+
+    write_raw(store, "{ this is not json");
+    AuthCredential l;
+    CHECK(auth_load("anthropic", &l) == -1);
+    CHECK(auth_resolve_key("anthropic", NULL) == NULL);
+    char **v = NULL;
+    size_t n = 0;
+    CHECK(auth_list(&v, &n) == 0 && n == 0);
+    auth_free_list(v, n);
+
+    write_raw(store, "{\"version\":2,\"providers\":{\"anthropic\":{\"api_key\":\"x\"}}}");
+    CHECK(auth_load("anthropic", &l) == -1);
+
+    /* storing over a corrupt file recovers it */
+    AuthCredential c;
+    fill(&c, "anthropic", "api_key", "sk-ant-recovered-1234");
+    CHECK(auth_store(&c) == 0);
+    CHECK(auth_load("anthropic", &l) == 0);
+
+    /* expiry is data, not a parse failure */
+    fill(&c, "openai", "oauth", "oauth-token-expiry");
+    snprintf(c.expires_at, sizeof c.expires_at, "%s", "2000-01-01T00:00:00Z");
+    CHECK(auth_store(&c) == 0);
+    CHECK(auth_load("openai", &l) == 0);
+    CHECK(auth_credential_expired(&l) == 1);
+    snprintf(c.expires_at, sizeof c.expires_at, "%s", "2999-01-01T00:00:00Z");
+    CHECK(auth_store(&c) == 0);
+    CHECK(auth_load("openai", &l) == 0);
+    CHECK(auth_credential_expired(&l) == 0);
+    c.expires_at[0] = 0;
+    CHECK(auth_credential_expired(&c) == 0);
+    snprintf(c.expires_at, sizeof c.expires_at, "%s", "not-a-date");
+    CHECK(auth_credential_expired(&c) == 0);
+}
+
+static void test_atomic_writes(void) {
+    remove_store();
+    AuthCredential c;
+    for (int i = 0; i < 5; i++) {
+        char secret[64];
+        snprintf(secret, sizeof secret, "sk-ant-atomic-%d-abcdefgh", i);
+        fill(&c, "anthropic", "api_key", secret);
+        CHECK(auth_store(&c) == 0);
+        AuthCredential l;
+        CHECK(auth_load("anthropic", &l) == 0);
+        CHECK(!strcmp(l.api_key, secret));
+    }
+    char dir[600];
+    snprintf(dir, sizeof dir, "%s/auth", sandbox);
+    CHECK(count_entries(dir) == 1);
+    struct stat st;
+    CHECK(stat(store, &st) == 0 && (st.st_mode & 0777) == 0600);
+}
+
+/* ---- OAuth login ---- */
+
+static char seen_token_url[512];
+
+static int stub_exchange(const char *token_url, const char *code,
+                         char *access, size_t an, char *refresh, size_t rn,
+                         char *expires, size_t en, char *err, size_t errn) {
+    snprintf(seen_token_url, sizeof seen_token_url, "%s", token_url);
+    if (strcmp(code, "good-code") != 0) {
+        snprintf(err, errn, "bad code");
+        return -1;
+    }
+    snprintf(access, an, "%s", "oauth-access-98765432");
+    snprintf(refresh, rn, "%s", "oauth-refresh-12345678");
+    snprintf(expires, en, "%s", "2999-01-01T00:00:00Z");
+    return 0;
+}
+
+static void test_login(void) {
+    remove_store();
+    AuthCredential out, l;
+    char msg[256];
+    seen_token_url[0] = 0;
+
+    setenv("FDX_AUTH_ANTHROPIC_AUTH_URL", "https://auth.example/authorize", 1);
+    setenv("FDX_AUTH_ANTHROPIC_TOKEN_URL", "https://auth.example/token", 1);
+    CHECK(auth_login("anthropic", "good-code", stub_exchange, &out, msg, sizeof msg) == 0);
+    CHECK(!strcmp(seen_token_url, "https://auth.example/token"));
+    CHECK(!strcmp(out.kind, "oauth"));
+    CHECK(strstr(msg, "oauth-access-98765432") == NULL);
+    CHECK(strstr(msg, "****") != NULL);
+    CHECK(auth_load("anthropic", &l) == 0);
+    CHECK(!strcmp(l.access_token, "oauth-access-98765432"));
+    CHECK(!strcmp(l.refresh_token, "oauth-refresh-12345678"));
+    CHECK(!strcmp(l.expires_at, "2999-01-01T00:00:00Z"));
+
+    /* exchanger failure propagates without the secret */
+    CHECK(auth_login("anthropic", "bad-code", stub_exchange, &out, msg, sizeof msg) == -1);
+    CHECK(strstr(msg, "bad-code") == NULL);
+
+    /* no endpoint configured: the pasted value becomes the access token */
+    unsetenv("FDX_AUTH_ANTHROPIC_AUTH_URL");
+    unsetenv("FDX_AUTH_ANTHROPIC_TOKEN_URL");
+    CHECK(auth_login("anthropic", "pasted-token-abcdef", stub_exchange,
+                     &out, msg, sizeof msg) == 1);
+    CHECK(auth_load("anthropic", &l) == 0);
+    CHECK(!strcmp(l.access_token, "pasted-token-abcdef"));
+
+    CHECK(auth_login("nope", "x", stub_exchange, &out, msg, sizeof msg) == -1);
+}
+
+/* ---- CLI output never contains a secret ---- */
+
+typedef struct {
+    int argc;
+    char **argv;
+    const char *stdin_data;
+} CliRun;
+
+static int capture_cli(CliRun *run, char *out, size_t outn) {
+    out[0] = 0;
+    fflush(NULL);
+    int saved_in = dup(STDIN_FILENO), saved_out = dup(STDOUT_FILENO),
+        saved_err = dup(STDERR_FILENO);
+    char inpath[700], outpath[700];
+    snprintf(inpath, sizeof inpath, "%s/stdin", sandbox);
+    snprintf(outpath, sizeof outpath, "%s/out", sandbox);
+
+    int fd_in = -1;
+    if (run->stdin_data) {
+        fd_in = open(inpath, O_CREAT | O_TRUNC | O_RDWR, 0600);
+        if (fd_in >= 0) {
+            size_t len = strlen(run->stdin_data);
+            if (write(fd_in, run->stdin_data, len) != (ssize_t)len) { /* best effort */ }
+            lseek(fd_in, 0, SEEK_SET);
+            dup2(fd_in, STDIN_FILENO);
+        }
+    }
+    int fd_out = open(outpath, O_CREAT | O_TRUNC | O_RDWR, 0600);
+    dup2(fd_out, STDOUT_FILENO);
+    dup2(fd_out, STDERR_FILENO);
+
+    int rc = auth_cli(run->argc, run->argv);
+
+    fflush(NULL);
+    dup2(saved_in, STDIN_FILENO);
+    dup2(saved_out, STDOUT_FILENO);
+    dup2(saved_err, STDERR_FILENO);
+    close(saved_in); close(saved_out); close(saved_err);
+    if (fd_in >= 0) close(fd_in);
+
+    lseek(fd_out, 0, SEEK_SET);
+    ssize_t r = read(fd_out, out, outn - 1);
+    if (r < 0) r = 0;
+    out[r] = 0;
+    close(fd_out);
+    unlink(inpath);
+    unlink(outpath);
+    return rc;
+}
+
+static void test_cli_masking(void) {
+    remove_store();
+    clear_env();
+    const char *secret = "sk-ant-cli-secret-1234567890abcd";
+    char out[8192];
+
+    /* set through piped stdin: prompt placeholder is ****, no secret echoed */
+    char *av[] = { "auth", "set", "anthropic", NULL };
+    CliRun r1 = { 3, av, secret };
+    CHECK(capture_cli(&r1, out, sizeof out) == 0);
+    CHECK(strstr(out, secret) == NULL);
+    CHECK(strstr(out, "****") != NULL);
+
+    /* list / status are masked */
+    char *avl[] = { "auth", "list", NULL };
+    CliRun r2 = { 2, avl, NULL };
+    CHECK(capture_cli(&r2, out, sizeof out) == 0);
+    CHECK(strstr(out, secret) == NULL);
+    CHECK(strstr(out, "****") != NULL);
+
+    char *avs[] = { "auth", "status", NULL };
+    CliRun r3 = { 2, avs, NULL };
+    CHECK(capture_cli(&r3, out, sizeof out) == 0);
+    CHECK(strstr(out, secret) == NULL);
+    CHECK(strstr(out, "****") != NULL);
+
+    /* login token paste is masked too */
+    const char *token = "pasted-token-cli-abcdef";
+    char *avlo[] = { "auth", "login", "anthropic", NULL };
+    CliRun r4 = { 3, avlo, token };
+    CHECK(capture_cli(&r4, out, sizeof out) == 0);
+    CHECK(strstr(out, token) == NULL);
+    CHECK(strstr(out, "****") != NULL);
+
+    /* empty input is an error, still no secret */
+    char *ave[] = { "auth", "set", "anthropic", NULL };
+    CliRun r5 = { 3, ave, "" };
+    CHECK(capture_cli(&r5, out, sizeof out) == 1);
+    CHECK(strstr(out, secret) == NULL);
+
+    /* --key is accepted but warns about argv exposure; output is masked */
+    char *avk[] = { "auth", "set", "openai", "--key", (char *)secret, NULL };
+    CliRun r6 = { 5, avk, NULL };
+    CHECK(capture_cli(&r6, out, sizeof out) == 0);
+    CHECK(strstr(out, "process list") != NULL);
+    CHECK(strstr(out, secret) == NULL);
+    CHECK(strstr(out, "****") != NULL);
+}
+
+int main(void) {
+    const char *base = getenv("TMPDIR");
+    if (!base || !*base) base = access("/data/tmp", W_OK) == 0 ? "/data/tmp" : "/tmp";
+    snprintf(sandbox, sizeof sandbox, "%s/fdxauthXXXXXX", base);
+    if (!mkdtemp(sandbox)) { perror("mkdtemp"); return 1; }
+    snprintf(store, sizeof store, "%s/auth/credentials.json", sandbox);
+    setenv("FDX_AUTH_FILE", store, 1);
+
+    test_store_path();
+    test_validation_and_masking();
+    test_permissions_roundtrip();
+    test_multiple_list_remove();
+    test_precedence();
+    test_malformed_and_expired();
+    test_atomic_writes();
+    test_login();
+    test_cli_masking();
+
+    remove_store();
+    char dir[600];
+    snprintf(dir, sizeof dir, "%s/auth", sandbox);
+    rmdir(dir);
+    rmdir(sandbox);
+
+    if (fails) {
+        fprintf(stderr, "test_auth: %d FAILURE(S)\n", fails);
+        return 1;
+    }
+    printf("test_auth: PASS\n");
+    return 0;
+}
