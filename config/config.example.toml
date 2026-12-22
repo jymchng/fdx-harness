@@ -10,8 +10,8 @@ auto_scroll = true
 default_model = "default"
 max_iterations = 50       # max tool calls per agent turn
 max_concurrent_agents = 4 # agents running simultaneously
-context_window = 200000   # model context window (tokens); 0 = no limit
-autocompact = 90          # auto-compact at % of the window; false/off disables
+context_window = 200000   # override the model context window (tokens); 0 = no limit
+autocompact = 85          # auto-compact at % of the window; false/off disables
 
 [ui]
 animation = true          # spinner animation; false = static glyph, no streaming delay

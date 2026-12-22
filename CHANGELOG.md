@@ -44,11 +44,16 @@ project uses [Semantic Versioning](https://semver.org/).
   with `@path` lines (depth 5, cycle-safe); each file is capped at 32 KB and
   never read from outside the project (or `$HOME` for user memory).
 - Context management: provider history auto-compacts at a configurable share
-  of the context window (`[agent] context_window`, `autocompact`), first
-  shortening old tool results and then replacing the oldest turns with a
-  bounded summary. `/compact [focus]` does it on demand; `/context` shows the
-  live breakdown (system prompt, memory, tools, history, prompt cache, window)
-  and `/memory` lists the loaded memory files.
+  of the context window (`[agent] context_window`, `autocompact`, default 85%),
+  asking the model for a structured summary (goal, decisions, files, state,
+  next step) and replacing the oldest turns with it while keeping the newest
+  complete turns and every tool call/result pair intact. `/compact [focus]`
+  does it on demand (the summary stays in the Ctrl+O transcript), `/clear`
+  resets the model history too, and `/context` shows the live breakdown
+  (system prompt, memory, tools, history, prompt cache, window) with the
+  provider-reported input tokens next to the estimates; `/memory` lists the
+  loaded memory files. The context limit comes from the model catalog unless
+  `context_window` overrides it.
 - The Messages mock rejects unpaired tool history, gains `--strict` (tools and
   system prompt required) and `MOCK_STEPS` for scripted agent loops; covered by
   `tests/test_agent_loop`.

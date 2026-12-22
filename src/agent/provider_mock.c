@@ -715,6 +715,22 @@ static void mock_free(Provider *p) {
     free(p);
 }
 
+/* The mock keeps no model history, so /clear is a no-op and /compact has
+ * nothing to summarize. */
+static int mock_reset(Provider *p) {
+    (void)p;
+    return 0;
+}
+
+static int mock_compact(Provider *p, const char *focus, JVal *out) {
+    (void)p; (void)focus;
+    if (out) {
+        j_obj_set(out, "compacted", j_bool(0));
+        j_obj_set(out, "error", j_str("the mock provider keeps no model history"));
+    }
+    return -1;
+}
+
 Provider *provider_mock_new(const struct Config *cfg) {
     MockCtx *m = xcalloc(1, sizeof *m);
     m->cfg = cfg;
@@ -725,5 +741,7 @@ Provider *provider_mock_new(const struct Config *cfg) {
     p->ctx = m;
     p->run = mock_run;
     p->free = mock_free;
+    p->reset = mock_reset;
+    p->compact = mock_compact;
     return p;
 }

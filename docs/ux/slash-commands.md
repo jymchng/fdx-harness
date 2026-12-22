@@ -32,8 +32,8 @@ Visible commands (menu order):
 ```
 /help        Show help and available commands
 /clear       Clear conversation and start fresh
-/compact [focus]         Compact the model history and keep a summary
-/context     Show context usage breakdown
+/compact [focus]         Summarize the model history and keep the summary + recent turns
+/context     Show context usage breakdown (measured + estimated)
 /model [name]            Show or switch the AI model
 /config [key=val]        Show or change settings
 /status      Show session and runtime status
@@ -104,8 +104,9 @@ invoked with the same slash UX.
   palette, `/export` writes a file, `/doctor` probes the runtime dir,
   sockets and config, `/context` reports the session's live context
   breakdown (system prompt, memory files, tool declarations, history,
-  prompt-cache usage and window), `/compact` compacts the model history
-  into a summary and trims the transcript, `/memory` lists the loaded
+  prompt-cache usage and window), `/compact` asks the model for a summary of
+  the oldest turns, keeps the newest complete turns and the summary (viewable
+  with Ctrl+O), `/clear` also empties the model's history, `/memory` lists the loaded
   memory files and the session notes, `/exit` detaches while sessions keep
   running.
 - When fdx does not implement a reference command it is simply not in the

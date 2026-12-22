@@ -680,13 +680,161 @@ static void test_dialect(int anthropic) {
     run_prompt(&r, big, 1, NULL);
     CHECK(r.a->status == AG_DONE);
     free(big);
-    j_free(check_requests(&r, 2));   /* drain the log for the next scenario */
+    JVal *ar[8];
+    size_t an = requests(ar, 8);
+    CHECK(an == 3);                 /* first main, summary, second main */
+    for (size_t i = 0; i < an; i++) j_free(ar[i]);
     JVal *cst = j_obj();
     provider_context_stats(r.a->prov, cst);
     CHECK(j_as_long(j_obj_get(cst, "compactions"), 0) > 0);
+    /* /context reports the usage the mock endpoint actually sent */
+    CHECK(j_as_long(j_obj_get(cst, "input_tokens"), 0) == 61);
     CHECK(j_as_long(j_obj_get(cst, "history_messages"), 0) < 8);
     CHECK(j_as_long(j_obj_get(cst, "context_window"), 0) == 4000);
     j_free(cst);
+    mgr_free(&r.mgr);
+}
+
+/* ---- provider history operations (/clear, /compact, /context) ---- */
+
+/* Drop every request logged so far. */
+static void drain_requests(void) {
+    JVal *v[64];
+    size_t n = requests(v, 64);
+    for (size_t i = 0; i < n; i++) j_free(v[i]);
+}
+
+/* Every tool call in `msgs` has exactly one result (the mock server also
+ * rejects a request that violates this, so a mismatch would fail the run). */
+static void check_tool_pairs(JVal *msgs) {
+    int uses = 0, results = 0;
+    for (size_t i = 0; i < j_arr_len(msgs); i++) {
+        JVal *m = j_arr_get(msgs, i);
+        JVal *content = j_obj_get(m, "content");
+        if (!strcmp(j_as_str(j_obj_get(m, "role"), ""), "tool")) results++;
+        JVal *calls = j_obj_get(m, "tool_calls");
+        if (calls && calls->t == J_ARR) uses += (int)calls->n;
+        for (size_t k = 0; content && content->t == J_ARR && k < content->n; k++) {
+            const char *type = j_as_str(j_obj_get(content->items[k], "type"), "");
+            if (!strcmp(type, "tool_use")) uses++;
+            else if (!strcmp(type, "tool_result")) results++;
+        }
+    }
+    CHECK(uses == results);
+}
+
+static void test_history_ops(int anthropic) {
+    Run r;
+    JVal *reqs[8];
+
+    /* the model catalog supplies the context limit; an explicit
+     * [agent] context_window overrides it */
+    run_init(&r, anthropic);
+    snprintf(r.cfg.default_model, sizeof r.cfg.default_model, "claude-opus-5-5");
+    r.cfg.context_window = 1234;
+    r.cfg.context_window_set = 0;
+    run_open(&r);
+    JVal *lim = j_obj();
+    provider_context_stats(r.a->prov, lim);
+    CHECK(j_as_long(j_obj_get(lim, "context_window"), 0) == 200000);
+    j_free(lim);
+    mgr_free(&r.mgr);
+
+    run_init(&r, anthropic);
+    snprintf(r.cfg.default_model, sizeof r.cfg.default_model, "claude-opus-5-5");
+    r.cfg.context_window = 4321;
+    r.cfg.context_window_set = 1;
+    run_open(&r);
+    lim = j_obj();
+    provider_context_stats(r.a->prov, lim);
+    CHECK(j_as_long(j_obj_get(lim, "context_window"), 0) == 4321);
+    j_free(lim);
+    mgr_free(&r.mgr);
+
+    /* /compact: the model writes the summary, recent complete turns stay,
+     * and the old turns (with their tool pairs) are gone */
+    run_init(&r, anthropic);
+    run_open(&r);
+    run_prompt(&r, "MOCK_STEPS=[[[\"LS\",{}]]]", 1, NULL);
+    run_prompt(&r, "second-beta", 1, NULL);
+    drain_requests();
+    JVal *st = j_obj();
+    CHECK(provider_compact(r.a->prov, NULL, st) == 0);
+    CHECK(j_as_bool(j_obj_get(st, "compacted"), 0));
+    CHECK(j_as_str(j_obj_get(st, "summary"), "")[0]);
+    CHECK(j_as_long(j_obj_get(st, "dropped_messages"), 0) > 0);
+    j_free(st);
+    run_prompt(&r, "third-gamma", 1, NULL);
+    size_t n = requests(reqs, 8);
+    CHECK(n == 2);                     /* summary request + main request */
+    JVal *q = reqs[n - 1];
+    JVal *msgs = j_obj_get(q, "messages");
+    size_t start = anthropic ? 0 : 1;
+    const char *first = j_as_str(j_obj_get(j_arr_get(msgs, start), "content"), "");
+    CHECK(strstr(first, "local mock") != NULL);   /* the summary, not a prompt */
+    char *dump = j_dump(q);
+    CHECK(!strstr(dump, "MOCK_STEPS"));
+    check_tool_pairs(msgs);
+    free(dump);
+    for (size_t i = 0; i < n; i++) j_free(reqs[i]);
+    mgr_free(&r.mgr);
+
+    /* /clear: the next request holds only the new prompt */
+    run_init(&r, anthropic);
+    run_open(&r);
+    run_prompt(&r, "before-clear", 1, NULL);
+    drain_requests();
+    CHECK(r.a->prov->reset != NULL);
+    CHECK(r.a->prov->reset(r.a->prov) == 0);
+    run_prompt(&r, "after-clear", 1, NULL);
+    n = requests(reqs, 8);
+    CHECK(n == 1);
+    q = reqs[0];
+    msgs = j_obj_get(q, "messages");
+    dump = j_dump(q);
+    CHECK(strstr(dump, "after-clear") != NULL);
+    CHECK(strstr(dump, "before-clear") == NULL);
+    CHECK(j_arr_len(msgs) == (anthropic ? 1u : 2u));   /* (+ system for openai) */
+    free(dump);
+    j_free(q);
+    mgr_free(&r.mgr);
+
+    /* a failed or empty summary leaves the history byte-identical */
+    run_init(&r, anthropic);
+    run_open(&r);
+    run_prompt(&r, "keep-me-1", 1, NULL);
+    run_prompt(&r, "keep-me-2", 1, NULL);
+    drain_requests();
+    JVal *c0 = j_obj();
+    provider_context_stats(r.a->prov, c0);
+    long hm = j_as_long(j_obj_get(c0, "history_messages"), 0);
+    j_free(c0);
+
+    st = j_obj();
+    CHECK(provider_compact(r.a->prov, anthropic ? "MOCK_FAULT=418x1" : "MOCK_FAULT=418x1:ra=0", st) == 0);
+    CHECK(!j_as_bool(j_obj_get(st, "compacted"), 0));
+    CHECK(j_as_str(j_obj_get(st, "error"), "")[0]);
+    j_free(st);
+
+    st = j_obj();
+    CHECK(provider_compact(r.a->prov, "MOCK_EMPTY_SUMMARY", st) == 0);
+    CHECK(!j_as_bool(j_obj_get(st, "compacted"), 0));
+    CHECK(strstr(j_as_str(j_obj_get(st, "error"), ""), "empty summary"));
+    j_free(st);
+
+    JVal *c1 = j_obj();
+    provider_context_stats(r.a->prov, c1);
+    CHECK(j_as_long(j_obj_get(c1, "history_messages"), 0) == hm);
+    j_free(c1);
+
+    run_prompt(&r, "after-fail", 1, NULL);
+    n = requests(reqs, 8);
+    CHECK(n == 3);                    /* failed summary, empty summary, main */
+    q = reqs[n - 1];
+    dump = j_dump(q);
+    CHECK(strstr(dump, "keep-me-1") && strstr(dump, "keep-me-2"));
+    free(dump);
+    for (size_t i = 0; i < n; i++) j_free(reqs[i]);
     mgr_free(&r.mgr);
 }
 
@@ -721,6 +869,8 @@ int main(int argc, char **argv) {
     if (port > 0) {
         test_dialect(1);
         test_dialect(0);
+        test_history_ops(1);
+        test_history_ops(0);
         test_switch(1, 1);
         test_switch(1, 0);
         test_switch(0, 1);
