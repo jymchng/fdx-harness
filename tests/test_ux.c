@@ -20,13 +20,24 @@ static void test_command_registry(void) {
     CHECK(ux_command_find("/nope") == NULL);
     CHECK(ux_command_find("/heapdump") && ux_command_find("/heapdump")->hidden);
 
-    /* ghost completion: single prefix match gives the remainder */
+    /* ghost completion: prefix match gives the remainder; an ambiguous
+     * prefix ghosts the top match and reports the rest as "+N" (CC) */
     const char *g = ux_command_ghost("cle");
     CHECK(g && strcmp(g, "ar") == 0);            /* /clear -> "ar" */
     CHECK(ux_command_ghost_extra("cle") == 0);
-    /* ambiguous prefix: no ghost, but a count */
-    CHECK(ux_command_ghost("c") == NULL);
+    CHECK(ux_command_ghost("c") != NULL);
     CHECK(ux_command_ghost_extra("c") >= 2);
+    CHECK(ux_command_ghost("") == NULL);
+
+    /* aliases resolve to their target but stay out of the menu */
+    const UxCmd *clear = ux_command_find("/clear");
+    CHECK(clear != NULL && ux_command_find("/reset") == clear);
+    CHECK(strcmp(ux_command_alias("/quit"), "/exit") == 0);
+    CHECK(ux_command_alias("/help") == NULL);
+    char abuf[96];
+    CHECK(ux_command_aliases("/agents", abuf, sizeof abuf) == 2);
+    CHECK(strstr(abuf, "/peers") && strstr(abuf, "/list-agents"));
+    CHECK(ux_command_aliases("/help", abuf, sizeof abuf) == 0);
 
     /* filter: prefix match first, substring second */
     size_t n = 0;

@@ -400,6 +400,23 @@ static int draw_popup(App *ap, int y_bottom) {
     if (ap->popup.kind == POPUP_NONE) return 0;
     const FileList *files = ap->popup.files;
     if (ap->popup.n == 0) {
+        if (ap->popup.kind == POPUP_COMMANDS) {
+            if (y_bottom < 3) return 0;
+            Editor *e = ap->cur ? &ap->cur->ed : &ap->new_ed;
+            char tok[64] = "";
+            size_t ts = ap->popup.token_start;
+            if (e->buf.s && e->cur > ts + 1 && ts < e->buf.len) {
+                size_t l = e->cur - ts - 1;
+                if (l >= sizeof tok) l = sizeof tok - 1;
+                memcpy(tok, e->buf.s + ts + 1, l);
+                tok[l] = 0;
+            }
+            char msg[128];
+            snprintf(msg, sizeof msg, "No commands match \"/%s\"", tok);
+            clear_row(y_bottom - 1, term_w());
+            put_text(4, y_bottom - 1, msg, FG_GRAY, AT_DIM, term_w() - 4);
+            return 1;
+        }
         if (ap->popup.kind != POPUP_FILES || y_bottom < 3) return 0;
         clear_row(y_bottom - 1, term_w());
         put_text(4, y_bottom - 1, !files ? "indexing files…" : !files->n ? "no files in this project" :

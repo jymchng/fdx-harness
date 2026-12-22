@@ -26,18 +26,26 @@ size_t ux_command_count(void);
 /* combined registry access: built-ins first, dynamic commands after.
  * Returns NULL past the end. */
 const UxCmd *ux_command_at(size_t idx);
-/* exact lookup by name (case-sensitive, must include leading '/') */
+/* exact lookup by name (case-sensitive, must include leading '/'). Aliases
+ * are accepted too: ux_command_find("/reset") returns the /clear entry. */
 const UxCmd *ux_command_find(const char *name);
+/* canonical command name for a built-in alias ("/reset" -> "/clear"), or
+ * NULL when name is not an alias. Aliases are never listed in the menu. */
+const char *ux_command_alias(const char *name);
+/* write the comma-separated alias list of a canonical command into buf
+ * (e.g. "/reset"); returns how many aliases it has. */
+int ux_command_aliases(const char *name, char *buf, size_t n);
 /* filtered completion: prefix match first, then substring (Claude Code menu
  * rules). Returns malloc'd array of pointers into the combined registry;
  * caller frees the array only. *n receives the match count (>= matches_shown
  * is possible to compute separately). */
 const UxCmd **ux_command_filter(const char *token, size_t *n);
 /* ghost completion for classic inline style: returns the unmatched remainder
- * of the top prefix match (static storage), or NULL when 0 or >1 prefix
- * matches. */
+ * of the top prefix match (static storage), or NULL when nothing matches.
+ * Ambiguous prefixes still ghost the top match; the render pairs it with the
+ * "+N" count from ux_command_ghost_extra (Claude Code behavior). */
 const char *ux_command_ghost(const char *token);
-/* "-N" count of additional matches beyond the ghost (>=0) */
+/* count of additional prefix matches beyond the ghost (0 when none) */
 int ux_command_ghost_extra(const char *token);
 
 /* ---------- dynamic commands (skills) ---------- */

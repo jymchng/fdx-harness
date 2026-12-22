@@ -375,7 +375,10 @@ void app_popup_filter(App *ap) {
         }
     } else {
         for (size_t i = 0; i < p->nall; i++) {
-            if (token[0] && !strcasestr(p->all_items[i], token)) continue;
+            if (token[0] && !strcasestr(p->all_items[i], token) &&
+                !(p->kind == POPUP_COMMANDS && p->all_descs[i] &&
+                  strcasestr(p->all_descs[i], token)))
+                continue;
             p->items[p->n] = p->all_items[i];
             p->descs[p->n++] = p->all_descs[i];
         }
@@ -402,6 +405,13 @@ static void popup_after_edit(App *ap) {
     app_popup_filter(ap);
     if (ap->popup.n) return;
     char *token = popup_token(ap);
+    /* the command menu stays open with a "No commands match" row so the
+     * typed text is never silently swallowed (Claude Code behavior); once
+     * arguments follow the command word the menu closes */
+    if (ap->popup.kind == POPUP_COMMANDS && !strchr(token, ' ')) {
+        free(token);
+        return;
+    }
     if (ap->popup.kind != POPUP_FILES || strchr(token, ' ')) app_popup_close(ap);
     free(token);
 }
@@ -640,12 +650,17 @@ static void cmd_help(App *ap) {
     for (size_t i = 0; i < total; i++) {
         const UxCmd *c = ux_command_at(i);
         if (!c || c->hidden) continue;
+        char abuf[96] = "";
+        int na = ux_command_aliases(c->name, abuf, sizeof abuf);
+        char desc[512];
+        if (na > 0) snprintf(desc, sizeof desc, "%s (also %s)", c->desc, abuf);
+        else        snprintf(desc, sizeof desc, "%s", c->desc);
         if (c->args[0]) {
             char label[128];
             snprintf(label, sizeof label, "%s %s", c->name, c->args);
-            sb_addf(&b, "  %-22s %s\n", label, c->desc);
+            sb_addf(&b, "  %-22s %s\n", label, desc);
         } else {
-            sb_addf(&b, "  %-22s %s\n", c->name, c->desc);
+            sb_addf(&b, "  %-22s %s\n", c->name, desc);
         }
     }
     sb_add(&b, "\nInput:  ! shell mode   @ file mention   # note   [paste chip]\n");
@@ -804,6 +819,9 @@ void app_do_command(App *ap, const char *line) {
     } else {
         snprintf(cmd, sizeof cmd, "%s", line);
     }
+    /* aliases dispatch as their target (/reset -> /clear, /quit -> /exit …) */
+    const char *canon = ux_command_alias(cmd);
+    if (canon) snprintf(cmd, sizeof cmd, "%s", canon);
 
     if (!strcmp(cmd, "/help")) cmd_help(ap);
     else if (!strcmp(cmd, "/clear")) {
@@ -1168,6 +1186,10 @@ static void dispatch_conversation(App *ap, Key *k) {
             case K_UP: if (ap->popup.sel > 0) ap->popup.sel--; return;
             case K_DOWN: if (ap->popup.sel < (int)ap->popup.n - 1) ap->popup.sel++; return;
             case K_ENTER:
+                if (ap->popup.kind == POPUP_COMMANDS && ap->popup.n == 0) {
+                    app_popup_close(ap);
+                    break;                      /* submit the text as typed */
+                }
                 if (ap->popup.kind == POPUP_FILES && popup_mention_done(ap)) {
                     app_popup_close(ap);
                     break;                      /* submit below */
