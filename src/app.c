@@ -999,12 +999,15 @@ static void submit_input(App *ap) {
         p += strlen("[Pasted text #");
     }
 
-    if (text[0] == '/') {
+    switch (ed_send_kind(text)) {
+    case ED_SEND_COMMAND:
         app_do_command(ap, text);
-    } else if (text[0] == '!' && text[1] != 0) {
+        break;
+    case ED_SEND_SHELL:
         /* shell mode: run directly, add its output to the session */
         app_start_shell(ap, ap->cur, text + 1);
-    } else if (text[0] == '#') {
+        break;
+    case ED_SEND_NOTE: {
         /* note mode: save a session note (# memory equivalent) */
         char path[1024];
         snprintf(path, sizeof path, "%s/.local/state/fdx", fs_home_dir());
@@ -1019,8 +1022,12 @@ static void submit_input(App *ap) {
         } else {
             sys_msg_error(ap, "Could not write the note file.");
         }
-    } else {
+        break;
+    }
+    case ED_SEND_AGENT:
+    default:
         app_send_user_message(ap, ap->cur, text, picked, npick);
+        break;
     }
     free(picked);
     free(text);
@@ -1288,6 +1295,8 @@ static void dispatch_conversation(App *ap, Key *k) {
         case K_CTRLJ: ed_insert(e, "\n", 1); return;
         case K_ALTENTER: ed_insert(e, "\n", 1); return;
         case K_ESC:
+            /* in shell mode Esc leaves the mode and restores agent input */
+            if (ed_shell_mode(e)) { ed_shell_leave(e); ap->esc_arm = 0; return; }
             /* Esc: interrupt work; Esc Esc: clear draft (saved to history) */
             if (t->status == AG_WORKING || t->status == AG_WAITING) {
                 tui_interrupt(t);
@@ -1310,7 +1319,14 @@ static void dispatch_conversation(App *ap, Key *k) {
         case K_ENTER: submit_input(ap); return;
         case K_UP: key_up(e); return;
         case K_DOWN: key_down(e); return;
-        case K_BSP: ed_backspace(e); popup_reopen_command(ap, e); return;
+        case K_BSP:
+            /* Backspace on the bare `!` prefix leaves shell mode */
+            if (ed_shell_mode(e) && e->buf.len == 1 && e->cur > 0) {
+                ed_clear(e);
+                ap->esc_arm = 0;
+                return;
+            }
+            ed_backspace(e); popup_reopen_command(ap, e); return;
         case K_DEL: ed_delete(e); return;
         case K_LEFT: ed_left(e); return;
         case K_RIGHT: ed_right(e); return;

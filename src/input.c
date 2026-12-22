@@ -115,6 +115,29 @@ void ed_set_text(Editor *e, const char *s) {
     e->cur = e->buf.len;
     e->browsing = 0; e->hist_idx = -1;
 }
+int ed_shell_mode(const Editor *e) {
+    return e && e->buf.s && e->buf.len > 0 && e->buf.s[0] == '!';
+}
+void ed_shell_leave(Editor *e) {
+    if (!ed_shell_mode(e)) return;
+    ed_push_undo(e);
+    memmove(e->buf.s, e->buf.s + 1, e->buf.len - 1);
+    e->buf.len--;
+    e->buf.s[e->buf.len] = 0;
+    if (e->cur > 0) e->cur--;
+    e->browsing = 0;
+    e->hist_idx = -1;
+}
+const char *ed_mode_label(const Editor *e) {
+    return ed_shell_mode(e) ? "! shell" : NULL;
+}
+EdSendKind ed_send_kind(const char *text) {
+    if (!text || !text[0]) return ED_SEND_AGENT;
+    if (text[0] == '/') return ED_SEND_COMMAND;
+    if (text[0] == '!' && text[1]) return ED_SEND_SHELL;
+    if (text[0] == '#') return ED_SEND_NOTE;
+    return ED_SEND_AGENT;
+}
 char *ed_submit(Editor *e) {
     char *t = xstrdup(e->buf.s);
     /* trim trailing whitespace for the emptiness check */
