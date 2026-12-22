@@ -19,7 +19,7 @@
 const UxCmd UX_COMMANDS[] = {
     { "/help",        "",          "Show help and available commands", 0 },
     { "/clear",       "",          "Clear conversation and start fresh", 0 },
-    { "/compact",     "[focus]",   "Clear history and keep a summary line", 0 },
+    { "/compact",     "[focus]",   "Compact the model history and keep a summary", 0 },
     { "/context",     "",          "Show context usage breakdown", 0 },
     { "/model",       "[name]",    "Show or switch the AI model", 0 },
     { "/config",      "[key=val]", "Show or change settings", 0 },
@@ -31,7 +31,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/files",       "",          "List project files", 0 },
     { "/diff",        "",          "Review working-tree changes", 0 },
     { "/undo",        "",          "Undo the last file change", 0 },
-    { "/memory",      "",          "Show session notes (# entries)", 0 },
+    { "/memory",      "",          "Show memory files and session notes", 0 },
     { "/rename",      "<name>",    "Rename this session", 0 },
     { "/resume",      "",          "Open the session picker", 0 },
     { "/export",      "[file]",    "Export the conversation to a file", 0 },

@@ -29,7 +29,7 @@ static int role_allows(ClientRole role, const char *method) {
         "session.status", "session.info", "session.list_activity",
         "session.subscribe", "session.unsubscribe", "session.get_events_since",
         "agent.get_history", "agent.get_status", "agent.get_activity",
-        "agent.get_changes", "context.get_files",
+        "agent.get_changes", "agent.context_stats", "context.get_files",
         "agent.list", "agent.get", "agent.get_messages",
         "task.list", "task.get",
         "workspace.list",
@@ -44,7 +44,7 @@ static int role_allows(ClientRole role, const char *method) {
     };
     static const char *controller_ok[] = {
         "agent.send_message", "agent.interrupt", "agent.approve", "agent.reject",
-        "agent.revert_change", "agent.clear_history", "session.cancel",
+        "agent.revert_change", "agent.clear_history", "agent.compact", "session.cancel",
         "session.rename",
         "session.set_model",
         "session.detach", "context.add_file", "context.add_attachment",
@@ -385,6 +385,27 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     } else if (!strcmp(method, "agent.clear_history")) {
         sagent_clear_history(s);
         j_obj_set(resp, "cleared", j_bool(1));
+
+    } else if (!strcmp(method, "agent.context_stats")) {
+        if (a && a->prov) {
+            provider_context_stats(a->prov, resp);
+            j_obj_set(resp, "available", j_bool(1));
+        } else {
+            j_obj_set(resp, "available", j_bool(0));
+        }
+
+    } else if (!strcmp(method, "agent.compact")) {
+        const char *focus = j_as_str(j_obj_get(pl, "focus"), "");
+        if (!a || !a->prov) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "unsupported", "this session has no model provider");
+        } else if (a->status == AG_WORKING || a->status == AG_WAITING) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "busy", "agent is working; compact when it is idle");
+        } else if (provider_compact(a->prov, focus, resp) != 0) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "unsupported", "provider keeps no compactable history");
+        }
 
     } else if (!strcmp(method, "session.set_model")) {
         const char *prov = j_as_str(j_obj_get(pl, "provider"), "");

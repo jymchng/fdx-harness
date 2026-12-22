@@ -41,6 +41,10 @@ typedef struct Config {
     int  max_iterations;
     int  max_concurrent_agents;
 
+    /* context management: provider history auto-compaction */
+    long context_window;              /* [agent] context_window, tokens; 0 = off */
+    int  autocompact_pct;             /* [agent] autocompact, percent; 0 = off */
+
     int  animation;
     int  show_activity;
 

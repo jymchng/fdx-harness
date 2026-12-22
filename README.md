@@ -300,6 +300,8 @@ provider = "mock"           # anthropic | xai | opencode | openai | google | moc
 base_url = ""               # required for OpenCode; optional override otherwise
 max_iterations = 50
 max_concurrent_agents = 4
+context_window = 200000     # model context window in tokens; 0 disables the limit
+autocompact = 90            # auto-compact at % of the window; false/off disables
 
 [ui]
 animation = true
