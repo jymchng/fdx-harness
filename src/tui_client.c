@@ -130,6 +130,15 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
              j_as_str(j_obj_get(hello, "status"), "READY"));
     snprintf(t->mode, sizeof t->mode, "%s",
              j_as_str(j_obj_get(hello, "mode"), "default"));
+    const char *hello_model = j_as_str(j_obj_get(hello, "model"), NULL);
+    if (hello_model && hello_model[0]) snprintf(t->model, sizeof t->model, "%s", hello_model);
+    long hello_window = j_as_long(j_obj_get(hello, "context_window"), 0);
+    if (hello_window > 0) {
+        t->context_window = hello_window;
+        t->context_tokens = j_as_long(j_obj_get(hello, "context_tokens"), 0);
+        t->context_pct = (int)j_as_long(j_obj_get(hello, "context_used_pct"), 0);
+        t->context_known = 1;
+    }
     j_free(hello);
     t->attached = 1;
 
@@ -576,7 +585,23 @@ int tui_apply_probe(TuiSession *t, const SweepEntry *e) {
     int hung = e->health == SWEEP_HUNG;
     int changed = t->hung != hung;
     t->hung = hung;
-    /* an attached session reports through its own connection */
+    /* metadata is read-only and useful even for the attached session */
+    if (e->health == SWEEP_OK) {
+        if (e->model[0] && strcmp(t->model, e->model)) {
+            snprintf(t->model, sizeof t->model, "%s", e->model);
+            changed = 1;
+        }
+        if (e->context_window > 0 &&
+            (!t->context_known || t->context_window != e->context_window ||
+             t->context_tokens != e->context_tokens || t->context_pct != e->context_pct)) {
+            t->context_window = e->context_window;
+            t->context_tokens = e->context_tokens;
+            t->context_pct = (int)e->context_pct;
+            t->context_known = 1;
+            changed = 1;
+        }
+    }
+    /* an attached session reports its lifecycle through its own connection */
     if (t->attached) return changed;
     changed |= t->responds != !hung;
     t->responds = !hung;

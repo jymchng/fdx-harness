@@ -937,6 +937,17 @@ static const char *hub_status_str(TuiSession *t, char *buf, size_t n) {
     return buf;
 }
 
+/* Optional session metadata: model and context use. Empty when the session
+ * is old or its provider does not report context stats. */
+static const char *hub_meta_str(TuiSession *t, char *buf, size_t n) {
+    if (t->context_known && t->context_window > 0)
+        snprintf(buf, n, "%s%s%d%% ctx", t->model[0] ? t->model : "",
+                 t->model[0] ? " · " : "", t->context_pct);
+    else
+        snprintf(buf, n, "%s", t->model);
+    return buf;
+}
+
 /* Compact hub row: one line per session with the status and what it is doing,
  * mirroring Claude's Ctrl+S view. */
 static void draw_hub_row_compact(App *ap, int y, size_t i, int W) {
@@ -950,8 +961,11 @@ static void draw_hub_row_compact(App *ap, int y, size_t i, int W) {
     char st[24];
     hub_status_str(t, st, sizeof st);
     const char *what = t->task[0] ? t->task : t->op;
-    char right[600];
-    snprintf(right, sizeof right, "%s%s%s", st, what[0] ? " · " : "", what);
+    char meta[160];
+    hub_meta_str(t, meta, sizeof meta);
+    char right[768];
+    snprintf(right, sizeof right, "%s%s%s%s%s", meta, meta[0] ? " · " : "",
+             st, what[0] ? " · " : "", what);
     char *cut = ellipsize(right, W - 8);
     put_right(y, cut, FG_GRAY, 0);
     free(cut);
@@ -965,6 +979,13 @@ static void draw_hub_row(App *ap, int y, size_t i, int with_task, int W) {
     char idlabel[96];
     snprintf(idlabel, sizeof idlabel, "session-%s", t->id);
     put_text(6, y, idlabel, FG_DEFAULT, sel ? AT_BOLD : 0, W - 6);
+    char meta[160];
+    hub_meta_str(t, meta, sizeof meta);
+    if (meta[0] && W > 34) {
+        char *cutmeta = ellipsize(meta, W - 34);
+        put_text(24, y, cutmeta, FG_GRAY, AT_DIM, W - 24);
+        free(cutmeta);
+    }
     char st[24];
     hub_status_str(t, st, sizeof st);
     put_right(y, st, t->responds && !t->hung ? FG_GRAY : ux_color(UXC_ERROR), 0);
@@ -1100,6 +1121,22 @@ static void draw_hub_details(App *ap, int y0, int rows, int W) {
     free(cut);
     y++;
     if (y >= ymax) return;
+
+    if (t->model[0] || t->context_known) {
+        char meta[160];
+        hub_meta_str(t, meta, sizeof meta);
+        if (compact)
+            snprintf(line, sizeof line, "  meta %s · tok %ld/%ld", meta,
+                     t->context_tokens, t->context_window);
+        else
+            snprintf(line, sizeof line, "  model    %s · context %ld/%ld tokens", meta,
+                     t->context_tokens, t->context_window);
+        cut = ellipsize(line, W);
+        put_text(0, y, cut, FG_DEFAULT, 0, W);
+        free(cut);
+        y++;
+        if (y >= ymax) return;
+    }
 
     /* agents section: mirror of the selected session's agent.list */
     int have = ap->hub_agents && !strcmp(ap->hub_agents_id, t->id);

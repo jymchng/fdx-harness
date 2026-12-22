@@ -63,6 +63,11 @@ static int probe(Sweeper *s, const char *sock, int want_agents, SweepEntry *e) {
              j_as_str(j_obj_get(resp, "agent_status"), ""));
     snprintf(e->op, sizeof e->op, "%s", j_as_str(j_obj_get(resp, "op"), ""));
     snprintf(e->task, sizeof e->task, "%s", j_as_str(j_obj_get(resp, "task"), ""));
+    /* optional: older sessions and providers without context stats omit these */
+    snprintf(e->model, sizeof e->model, "%s", j_as_str(j_obj_get(resp, "model"), ""));
+    e->context_window = j_as_long(j_obj_get(resp, "context_window"), 0);
+    e->context_tokens = j_as_long(j_obj_get(resp, "context_tokens"), 0);
+    e->context_pct = j_as_long(j_obj_get(resp, "context_used_pct"), 0);
     rc = 0;
     if (want_agents) {
         JVal *agents = NULL;
