@@ -1,0 +1,227 @@
+/* fdx - tests/test_tools_exec.c
+ * tool_run_command: throughput, output cap, background children, timeout,
+ * cancel, exit codes, descriptor hygiene. tool_search_content: project root
+ * other than the process cwd. Time bounds are generous for loaded CI hosts. */
+#include "../src/agent/tools.h"
+#include "../src/util.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <dirent.h>
+#include <errno.h>
+#include <pthread.h>
+#include <signal.h>
+#include <sys/stat.h>
+
+static int fails = 0;
+#define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; fflush(stderr); } } while (0)
+
+#define CAP (256 * 1024)
+#define NOTICE "\n(truncated: first "
+
+static char dir[] = "/tmp/fdx-test-exec-XXXXXX";
+
+static ToolResult run(const char *cmd, int timeout_s, volatile int *cancel,
+                      int *code, int64_t *ms) {
+    int64_t t0 = now_ms();
+    ToolResult t = tool_run_command(dir, cmd, timeout_s, cancel, code);
+    *ms = now_ms() - t0;
+    return t;
+}
+
+static int count_fds(void) {
+    DIR *d = opendir("/proc/self/fd");
+    if (!d) return -1;
+    int n = 0;
+    while (readdir(d)) n++;
+    closedir(d);
+    return n;
+}
+
+static long read_pid(const char *name) {
+    char path[256];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    char *data = NULL; size_t len = 0;
+    if (fs_read_file(path, &data, &len) != 0) return -1;
+    long pid = atol(data);
+    free(data);
+    return pid > 1 ? pid : -1;
+}
+
+/* a killed orphan may linger as a zombie until init reaps it */
+static int gone(long pid) {
+    for (int i = 0; i < 100; i++) {
+        if (kill((pid_t)pid, 0) != 0 && errno == ESRCH) return 1;
+        char path[64], line[256];
+        snprintf(path, sizeof path, "/proc/%ld/stat", pid);
+        FILE *f = fopen(path, "r");
+        if (f) {
+            char *ok = fgets(line, sizeof line, f);
+            char *paren = ok ? strrchr(line, ')') : NULL;
+            fclose(f);
+            if (paren && paren[1] == ' ' && paren[2] == 'Z') return 1;
+        }
+        msleep(20);
+    }
+    return 0;
+}
+
+static volatile int cancel_flag;
+static void *cancel_later(void *arg) {
+    (void)arg;
+    msleep(300);
+    cancel_flag = 1;
+    return NULL;
+}
+
+static void test_output(void) {
+    int code; int64_t ms;
+    ToolResult t = run("head -c 4000000 /dev/zero | tr '\\0' a", 60, NULL, &code, &ms);
+    CHECK(t.ok && code == 0 && !t.err);
+    CHECK(ms < 3000);
+    char *note = t.out ? strstr(t.out, NOTICE) : NULL;
+    CHECK(note && note - t.out == CAP);
+    CHECK(note && strstr(note, "of 4000000 output bytes"));
+    tr_free(&t);
+
+    t = run("head -c 262143 /dev/zero | tr '\\0' a", 60, NULL, &code, &ms);
+    CHECK(t.ok && t.out && strlen(t.out) == CAP - 1);
+    tr_free(&t);
+    t = run("head -c 262144 /dev/zero | tr '\\0' a", 60, NULL, &code, &ms);
+    CHECK(t.ok && t.out && strlen(t.out) == CAP);
+    tr_free(&t);
+    t = run("head -c 262145 /dev/zero | tr '\\0' a", 60, NULL, &code, &ms);
+    note = t.out ? strstr(t.out, NOTICE) : NULL;
+    CHECK(t.ok && note && note - t.out == CAP);
+    tr_free(&t);
+}
+
+static void test_status(void) {
+    int code; int64_t ms;
+    ToolResult t = run("echo out; echo err >&2; exit 7", 60, NULL, &code, &ms);
+    CHECK(!t.ok && code == 7 && t.code == 7);
+    CHECK(t.out && strcmp(t.out, "out\nerr\n") == 0);
+    CHECK(t.err && strcmp(t.err, "exit 7") == 0);
+    tr_free(&t);
+    t = run("true", 60, NULL, &code, &ms);
+    CHECK(t.ok && code == 0 && !t.err && (!t.out || !*t.out));
+    tr_free(&t);
+    t = run("kill -TERM $$", 60, NULL, &code, &ms);
+    CHECK(!t.ok && code == 128 + SIGTERM);
+    tr_free(&t);
+    /* output closed early: the tool still waits for the exit status */
+    t = run("echo x; exec >&- 2>&-; sleep 0.3; exit 3", 60, NULL, &code, &ms);
+    CHECK(code == 3 && ms >= 290 && t.out && strcmp(t.out, "x\n") == 0);
+    tr_free(&t);
+}
+
+static void test_background(void) {
+    int code; int64_t ms;
+    ToolResult t = run("sleep 20 & echo $! > bg; echo done", 60, NULL, &code, &ms);
+    CHECK(t.ok && code == 0 && ms < 2000);
+    CHECK(t.out && strcmp(t.out, "done\n") == 0);
+    tr_free(&t);
+    long pid = read_pid("bg");
+    CHECK(pid > 0 && !kill((pid_t)pid, 0));
+    if (pid > 0) kill((pid_t)pid, SIGKILL);
+
+    /* a child that keeps writing neither blocks the tool nor dies of SIGPIPE */
+    t = run("(i=0; while [ $i -lt 10 ]; do echo tick; sleep 0.1; i=$((i+1)); done;"
+            " echo yes > survived) & echo done", 60, NULL, &code, &ms);
+    CHECK(t.ok && ms < 900);
+    CHECK(t.out && strstr(t.out, "done\n"));
+    tr_free(&t);
+    char path[256];
+    snprintf(path, sizeof path, "%s/survived", dir);
+    for (int i = 0; i < 200 && !fs_exists(path); i++) msleep(50);
+    CHECK(fs_exists(path));
+
+    /* a flooding background child is bounded by the grace period */
+    t = run("yes & echo $! > bg2", 60, NULL, &code, &ms);
+    pid = read_pid("bg2");
+    if (pid > 0) kill((pid_t)pid, SIGKILL);
+    CHECK(pid > 0 && t.ok && ms < 2000);
+    tr_free(&t);
+}
+
+static void test_kill(void) {
+    int code; int64_t ms;
+    /* the inner sleep belongs to the group: it must die with the shell */
+    ToolResult t = run("sleep 60 & echo $! > k1; yes", 1, NULL, &code, &ms);
+    CHECK(!t.ok && t.err && strcmp(t.err, "command timed out") == 0);
+    CHECK(code == 128 + SIGKILL && ms >= 1000 && ms < 4000);
+    CHECK(t.out && strstr(t.out, NOTICE));
+    tr_free(&t);
+    long pid = read_pid("k1");
+    CHECK(pid > 0 && gone(pid));
+
+    pthread_t th;
+    cancel_flag = 0;
+    pthread_create(&th, NULL, cancel_later, NULL);
+    t = run("sleep 60 & echo $! > k2; yes", 60, &cancel_flag, &code, &ms);
+    pthread_join(th, NULL);
+    CHECK(!t.ok && t.err && strcmp(t.err, "command cancelled") == 0);
+    CHECK(code == 128 + SIGKILL && ms < 3000);
+    tr_free(&t);
+    pid = read_pid("k2");
+    CHECK(pid > 0 && gone(pid));
+
+    /* cancelled before the start: returns at once, nothing runs to the end */
+    cancel_flag = 1;
+    t = run("sleep 30", 60, &cancel_flag, &code, &ms);
+    CHECK(!t.ok && ms < 2000);
+    tr_free(&t);
+}
+
+static void test_fds(void) {
+    int code; int64_t ms;
+    int before = count_fds();
+    for (int i = 0; i < 200; i++) {
+        ToolResult t = run(i % 20 ? "echo hi" : "sleep 0.3 & echo hi", 60, NULL, &code, &ms);
+        CHECK(t.ok && t.out && strcmp(t.out, "hi\n") == 0);
+        tr_free(&t);
+    }
+    /* discarding threads close their pipe when the background child ends */
+    for (int i = 0; i < 100 && count_fds() > before; i++) msleep(50);
+    CHECK(count_fds() == before);
+}
+
+static void test_search(void) {
+    char path[256], out[256];
+    snprintf(path, sizeof path, "%s/proj/src", dir);
+    CHECK(fs_mkdir_p(path) == 0);
+    snprintf(path, sizeof path, "%s/proj/src/a.txt", dir);
+    CHECK(fs_write_file(path, "one\nneedle_here\n", 16) == 0);
+    snprintf(out, sizeof out, "%s/outside.txt", dir);
+    CHECK(fs_write_file(out, "needle_outside\n", 15) == 0);
+    snprintf(path, sizeof path, "%s/proj/link.txt", dir);
+    CHECK(symlink(out, path) == 0);
+    snprintf(path, sizeof path, "%s/proj/fifo", dir);
+    CHECK(mkfifo(path, 0600) == 0);
+
+    snprintf(path, sizeof path, "%s/proj", dir);
+    CHECK(chdir("/") == 0);
+    int n = 0;
+    ToolResult t = tool_search_content(path, "NEEDLE_", &n);
+    CHECK(t.ok && n == 1);
+    CHECK(t.out && strcmp(t.out, "src/a.txt:2: needle_here\n") == 0);
+    tr_free(&t);
+}
+
+int main(void) {
+    signal(SIGPIPE, SIG_DFL);
+    if (!mkdtemp(dir)) { perror("mkdtemp"); return 1; }
+    test_output();
+    test_status();
+    test_background();
+    test_kill();
+    test_fds();
+    test_search();
+    char cmd[300];
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
+    if (system(cmd) != 0) fails++;
+    if (fails) { fprintf(stderr, "test_tools_exec: %d failure(s)\n", fails); return 1; }
+    printf("test_tools_exec: ok\n");
+    return 0;
+}
