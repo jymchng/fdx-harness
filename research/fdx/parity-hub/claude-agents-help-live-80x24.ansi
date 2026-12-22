@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  New sessions: gpt-6-luna · low effort · /data/tmp/parity-claude
+ ▝▝   ▝▝   7 completed
+
+❯ Completed
+  ✻ /status/model  API Error: 400 Message role must be user or assistant.    13s
+  ∙ meta-long      Delivered a detailed essay tracing the Unix shell from …   2m
+  ∙ meta-file      Created meta.txt containing hello                          1m
+  ∙ meta-quick     Four-line poem about tmux panes                           22s
+  ∙ long-essay     Detailed essay traces the history of terminals from tel…   2m
+  ∙ needs-file     Created notes.txt containing hello                        33s
+  ∙ quick-haiku    A terminal-window poem was delivered, but it has three …  22s
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+❯ describe a task for a new session
+────────────────────────────────────────────────────────────────────────────────
+  ctrl+f to find            ctrl+j for newline    ? to close
+  alt+↑/↓ to jump groups    @ to mention
+  ctrl+s to switch views    esc to quit

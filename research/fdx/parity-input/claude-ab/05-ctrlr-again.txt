@@ -1,0 +1,36 @@
+===== 05-ctrlr-again =====
+keys: Ctrl+R again
+cursor: 9,29  pane: 100x32
+---
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  gpt-6-luna with low effort · API Usage Billing
+ ▝▝   ▝▝   /data/workspace/ctrl-r-lab2
+
+⚠ Model "gpt-6-luna" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see
+  ]8;id=6mdv8p;https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id\the docs]8;;\
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Search prompts · everywhere
+    3h ago   Write a very long, detailed essay abo…  ╭───────────────────────────────────────────╮
+    3h ago   Write a very long, detailed essay abo…  │ alpha one                                 │
+    2h ago   Reply with exactly PARITY-HELLO and n…  │                                           │
+    1h ago   Write a very long detailed essay abou…  │                                           │
+    1h ago   Write a very long detailed essay abou…  │                                           │
+    3h ago   hist-alpha                              │                                           │
+  ❯ 2m ago   alpha one                               │                                           │
+    1m ago   alpha three                             ╰───────────────────────────────────────────╯
+  ⌕ alpha
+
+  ↑/↓ to navigate · ctrl+s to change scope · Enter to use · Esc to cancel

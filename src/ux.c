@@ -228,6 +228,40 @@ int ux_perm_is_exec(const char *tool, const char *title) {
     return title && strcasestr(title, "command") != NULL;
 }
 
+static int hint_append(char *out, size_t n, size_t *len, const char *hint) {
+    size_t add = strlen(hint) + (*len ? 3 : 0);   /* " · " separator */
+    if (*len + add + 1 > n) return 0;
+    if (*len) strcat(out, " · ");
+    strcat(out, hint);
+    *len += add;
+    return 1;
+}
+
+int ux_hub_hints(int width, int details, char *out, size_t n) {
+    static const char *const base[]   = { "enter attach", "space reply", "tab details", "? help" };
+    static const char *const more[]   = { "ctrl+f filter", "m model", "↑↓ select", "n new session", "ctrl+r rename" };
+    static const char *const extra[]  = { "ctrl+s compact", "d detach", "q quit" };
+    static const char *const detail[] = { "↑↓ session", "? help", "j/k agent", "x stop", "A spawn", "m model", "tab close" };
+    if (!out || n == 0) return 0;
+    out[0] = 0;
+    size_t len = 0;
+    int count = 0;
+    size_t limit = width > 6 ? (size_t)width - 4 : 8;
+    if (details) {
+        for (size_t i = 0; i < sizeof detail / sizeof *detail; i++)
+            count += hint_append(out, limit, &len, detail[i]);
+    } else {
+        for (size_t i = 0; i < sizeof base / sizeof *base; i++)
+            count += hint_append(out, limit, &len, base[i]);
+        for (size_t i = 0; i < sizeof more / sizeof *more; i++)
+            count += hint_append(out, limit, &len, more[i]);
+        for (size_t i = 0; i < sizeof extra / sizeof *extra; i++)
+            count += hint_append(out, limit, &len, extra[i]);
+    }
+    if (count == 0) hint_append(out, limit, &len, "? help");
+    return count;
+}
+
 int ux_perm_options(int exec, UxPermOption *out) {
     int n = 0;
     out[n++] = UX_PERM_YES;
@@ -416,6 +450,33 @@ int ux_hist_match(const char *entry, const char *query) {
     if (!entry) return 0;
     if (!query || !*query) return 1;
     return strcasestr(entry, query) != NULL;
+}
+
+int ux_hist_search(char *const *hist, size_t n, int start,
+                   const char *query, int dir) {
+    if (!hist || n == 0) return -1;
+    if (start < -1 || start > (int)n) start = (int)n;
+    if (dir < 0) {
+        for (int i = (start < 0 ? (int)n : start) - 1; i >= 0; i--)
+            if (ux_hist_match(hist[i], query)) return i;
+    } else {
+        for (int i = start + 1; i >= 0 && i < (int)n; i++)
+            if (ux_hist_match(hist[i], query)) return i;
+    }
+    return -1;
+}
+
+int ux_hist_scope_next(int scope) {
+    if (scope < 0 || scope >= UX_HIST_SCOPE_COUNT) return 0;
+    return (scope + 1) % UX_HIST_SCOPE_COUNT;
+}
+
+const char *ux_hist_scope_label(int scope) {
+    switch (scope) {
+        case 1: return "session";
+        case 2: return "project";
+        default: return "everywhere";
+    }
 }
 
 /* ---------- themes ---------- */

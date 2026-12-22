@@ -78,6 +78,7 @@ void app_sync_sessions(App *ap) {
         if (app_session_by_id(ap, r->id)) continue;
         TuiSession *t = tui_new(r->id, r->project, r->task, r->pid);
         if (ap->hist_path) ed_history_load(&t->ed, ap->hist_path);
+        t->ed.hist_base = t->ed.nh;   /* entries after this are session prompts */
         snprintf(t->state, sizeof t->state, "%.23s", r->state);
         if (ap->nsess == ap->sesscap) {
             ap->sesscap = ap->sesscap ? ap->sesscap * 2 : 8;
@@ -1871,6 +1872,91 @@ static void key_down(Editor *e) {
 }
 
 /* ---- Ctrl+R inline reverse history search ---- */
+static void search_refresh(App *ap);   /* defined below */
+
+static void search_all_free(App *ap) {
+    for (size_t i = 0; i < ap->search_all_n; i++) free(ap->search_all[i]);
+    free(ap->search_all);
+    ap->search_all = NULL;
+    ap->search_all_n = 0;
+}
+
+typedef struct { char *path; time_t mtime; } HistFile;
+static int hist_file_cmp(const void *a, const void *b) {
+    const HistFile *x = a, *y = b;
+    return x->mtime < y->mtime ? -1 : x->mtime > y->mtime ? 1 : 0;
+}
+
+/* Loads every persisted project history (oldest file first) for the
+ * "everywhere" scope. Built on demand and dropped when search ends, so the
+ * scope switch never mutates the editor's own history. */
+static void search_all_load(App *ap) {
+    search_all_free(ap);
+    char *home = fs_home_dir();
+    char *dir = path_join(home, ".local/state/fdx");
+    size_t nf = 0;
+    char **names = fs_list_dir(dir, &nf);
+    HistFile *files = NULL;
+    size_t nv = 0, cap = 0;
+    for (size_t i = 0; i < nf; i++) {
+        if (strncmp(names[i], "history-", 8) != 0 || strchr(names[i], '/')) continue;
+        char *p = path_join(dir, names[i]);
+        struct stat st;
+        if (stat(p, &st) == 0) {
+            if (nv == cap) { cap = cap ? cap * 2 : 16; files = xrealloc(files, cap * sizeof *files); }
+            files[nv].path = p;
+            files[nv].mtime = st.st_mtime;
+            nv++;
+        } else {
+            free(p);
+        }
+    }
+    fs_free_list(names, nf);
+    free(dir);
+    free(home);
+    qsort(files, nv, sizeof *files, hist_file_cmp);
+    char **all = NULL;
+    size_t total = 0, acap = 0;
+    for (size_t i = 0; i < nv; i++) {
+        size_t n = 0;
+        char **ents = ed_history_read(files[i].path, &n);
+        for (size_t k = 0; k < n; k++) {
+            if (total == acap) { acap = acap ? acap * 2 : 64; all = xrealloc(all, acap * sizeof *all); }
+            all[total++] = ents[k];
+        }
+        free(ents);
+        free(files[i].path);
+    }
+    free(files);
+    ap->search_all = all;
+    ap->search_all_n = total;
+}
+
+/* The entries of the active scope. Borrowed pointers only. */
+static void search_scope_entries(App *ap, char ***list, size_t *n) {
+    Editor *e = ap->cur ? &ap->cur->ed : NULL;
+    *list = NULL;
+    *n = 0;
+    if (!e) return;
+    switch (ap->search_scope) {
+        case 1: {   /* session: prompts submitted in this TUI session */
+            size_t base = e->hist_base <= e->nh ? e->hist_base : e->nh;
+            *list = e->hist + base;
+            *n = e->nh - base;
+            break;
+        }
+        case 2:     /* project: the persisted per-project history + session */
+            *list = e->hist;
+            *n = e->nh;
+            break;
+        default:    /* everywhere: every persisted project history */
+            if (!ap->search_all) search_all_load(ap);
+            *list = ap->search_all;
+            *n = ap->search_all_n;
+            break;
+    }
+}
+
 static void search_start(App *ap) {
     Editor *e = ap->cur ? &ap->cur->ed : NULL;
     if (!e || e->nh == 0) return;
@@ -1878,13 +1964,17 @@ static void search_start(App *ap) {
     sb_clear(&ap->search_query);
     sb_clear(&ap->search_orig);
     sb_addn(&ap->search_orig, e->buf.s, e->buf.len);   /* save pre-search draft */
-    ap->search_pos = (int)e->nh;   /* newest entry index + 1 */
+    ap->search_scope = 0;         /* the reference reopens at "everywhere" */
+    ap->search_pos = 0;
+    ap->search_found = 0;
     ed_clear(e);
+    search_refresh(ap);
 }
 
 static void search_stop(App *ap, int accept, int run) {
     Editor *e = ap->cur ? &ap->cur->ed : NULL;
     ap->search_active = 0;
+    search_all_free(ap);          /* no scope state survives the search */
     if (!accept && e) ed_set_text(e, ap->search_orig.s);  /* restore original */
     if (accept && run && e) {
         char *text = ed_submit(e);
@@ -1894,18 +1984,39 @@ static void search_stop(App *ap, int accept, int run) {
     }
 }
 
-/* find the next older history entry matching the query; puts it in editor */
-static void search_step(App *ap) {
+/* Moves to the next older/newer matching entry; keeps the current match
+ * when there is none (the reference does not wrap). */
+static void search_step_dir(App *ap, int dir) {
     Editor *e = ap->cur ? &ap->cur->ed : NULL;
     if (!e) return;
-    for (int i = ap->search_pos - 1; i >= 0; i--) {
-        if (ux_hist_match(e->hist[i], ap->search_query.s)) {
-            ap->search_pos = i;
-            ed_set_text(e, e->hist[i]);
-            e->cur = e->buf.len;
-            return;
-        }
+    char **hist; size_t n;
+    search_scope_entries(ap, &hist, &n);
+    int idx = ux_hist_search(hist, n, ap->search_pos, ap->search_query.s, dir);
+    if (idx < 0) return;
+    ap->search_pos = idx;
+    ap->search_found = 1;
+    ed_set_text(e, hist[idx]);
+    e->cur = e->buf.len;
+}
+
+/* A changed query always restarts from the newest entry, like the
+ * reference's incremental filter (fdx used to continue from the old match). */
+static void search_refresh(App *ap) {
+    Editor *e = ap->cur ? &ap->cur->ed : NULL;
+    if (!e) return;
+    char **hist; size_t n;
+    search_scope_entries(ap, &hist, &n);
+    ap->search_pos = (int)n;
+    int idx = ux_hist_search(hist, n, ap->search_pos, ap->search_query.s, -1);
+    if (idx < 0) {
+        ap->search_found = 0;
+        ed_clear(e);
+        return;
     }
+    ap->search_pos = idx;
+    ap->search_found = 1;
+    ed_set_text(e, hist[idx]);
+    e->cur = e->buf.len;
 }
 
 /* ---- key dispatch ---- */
@@ -1945,22 +2056,27 @@ static void dispatch_conversation(App *ap, Key *k) {
                 else if (cp < 0x10000) { tmp[tl++] = (char)(0xE0 | (cp >> 12)); tmp[tl++] = (char)(0x80 | ((cp >> 6) & 0x3F)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
                 else { tmp[tl++] = (char)(0xF0 | (cp >> 18)); tmp[tl++] = (char)(0x80 | ((cp >> 12) & 0x3F)); tmp[tl++] = (char)(0x80 | ((cp >> 6) & 0x3F)); tmp[tl++] = (char)(0x80 | (cp & 0x3F)); }
                 sb_addn(&ap->search_query, tmp, tl ? tl : 1);
-                search_step(ap);
+                search_refresh(ap);
                 return;
             }
             case K_BSP:
                 if (ap->search_query.len) {
                     ap->search_query.len--;
                     ap->search_query.s[ap->search_query.len] = 0;
-                    search_step(ap);
-                } else search_stop(ap, 0, 0);
+                    search_refresh(ap);
+                }
                 return;
-            case CTRL_KEY('r'): search_step(ap); return;
-            case K_UP: search_step(ap); return;
+            case CTRL_KEY('r'): search_step_dir(ap, -1); return;
+            case K_UP: search_step_dir(ap, -1); return;
+            case K_DOWN: search_step_dir(ap, 1); return;
+            case CTRL_KEY('s'):
+                ap->search_scope = ux_hist_scope_next(ap->search_scope);
+                search_refresh(ap);
+                return;
             case K_TAB: search_stop(ap, 1, 0); return;
             case K_ESC: search_stop(ap, 0, 0); return;
             case CTRL_KEY('c'): search_stop(ap, 0, 0); return;
-            case K_ENTER: search_stop(ap, 1, 1); return;
+            case K_ENTER: search_stop(ap, 1, 0); return;   /* use, do not run */
             default: return;
         }
     }
@@ -2672,6 +2788,8 @@ static void dispatch(App *ap, Key *k) {
                     } else if (k->cp == 'd' || k->cp == 'D') {
                         TuiSession *t = hub_selected(ap);
                         if (t) tui_detach(t);   /* session keeps running (Rule 2) */
+                    } else if (k->cp == '?') {
+                        app_show_help(ap);
                     } else if (k->cp == 'q' || k->cp == 'Q') {
                         ap->state = ST_EXIT;
                     }

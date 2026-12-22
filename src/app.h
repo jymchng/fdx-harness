@@ -163,6 +163,10 @@ typedef struct {
     int search_active;
     Sb search_query;
     int search_pos;            /* index into the editor history */
+    int search_found;          /* the current query has a match */
+    int search_scope;          /* UX scope: 0 everywhere, 1 session, 2 project */
+    char **search_all;         /* owned entries for the everywhere scope */
+    size_t search_all_n;
     Sb search_orig;            /* pre-search draft (restored on cancel) */
     /* transcript overlay (Ctrl+O) */
     int transcript_off;

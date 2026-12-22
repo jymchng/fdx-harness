@@ -81,10 +81,16 @@ matching the reference `[DOCS]`); render cache rebuilt on width change.
   entries are kept. Paste chips are expanded before storing, because
   attachments are session-scoped: a recalled prompt keeps the pasted
   content (as plain text, not a chip).
-- `Ctrl+R` reverse search: inline match renders in the input; `Ctrl+R`
-  again cycles older matches; Tab/Esc accept-and-edit; Enter accept-and-
-  run; Ctrl+C cancels and restores the original input; Backspace on empty
-  query cancels `[DOCS]`.
+- `Ctrl+R` reverse search: inline match renders in the input; every query
+  edit re-filters from the newest entry; `Ctrl+R`/Up step older and Down
+  newer (no wrapping); Tab/Enter accept into the input without running it;
+  Esc or Ctrl+C cancels and restores the original input; a query with no
+  match clears the match and shows `(no match)`. Multiline entries are
+  inserted as multiline text. `Ctrl+S` cycles the search scope
+  `everywhere` -> `session` -> `project` (the scope is labelled on the
+  reverse-search line), keeping the query; the scope resets to `everywhere`
+  when search reopens and the temporary list is dropped when it closes
+  `[DOCS]`+`[FDX]` (verified in `research/fdx/parity-input/`, round AB).
 - Cleared-draft recovery: a draft cleared by Ctrl+C is recalled with Up
   (10 most recent, session-scoped) `[DOCS]` `[FDX]`.
 

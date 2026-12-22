@@ -21,4 +21,4 @@
 
 Reply to session-XXXXXXXX: one more question             enter send · esc cancel
 
-  ⏸ manual mode on (shift+tab to cycle) · enter send · esc cancel
+  enter send · esc cancel

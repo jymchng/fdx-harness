@@ -79,6 +79,12 @@ int ux_perm_options(int exec, UxPermOption *out);
 /* True when this approval is an exec-class one (command/Bash). */
 int ux_perm_is_exec(const char *tool, const char *title);
 
+/* Footer hints for the Agents Hub, filling as many actions as fit `width`.
+ * Actions, in priority order, cover attach, reply, details, help, select,
+ * new session, rename, compact and (with the details pane) agent select and
+ * stop. Returns how many were included; out is always NUL-terminated. */
+int ux_hub_hints(int width, int details, char *out, size_t n);
+
 /* ---------- permission modes (Shift+Tab cycle) ---------- */
 
 typedef enum {
@@ -138,6 +144,15 @@ int ux_paste_should_collapse(size_t len, size_t lines);
 
 /* history reverse-search matcher: case-insensitive substring */
 int ux_hist_match(const char *entry, const char *query);
+/* Search history entries (oldest first). `start` is the current index
+ * (-1 = none); dir < 0 looks older, dir > 0 newer. Returns the matching
+ * index or -1. */
+int ux_hist_search(char *const *hist, size_t n, int start,
+                   const char *query, int dir);
+/* history-search scope: everywhere -> session -> project -> everywhere */
+#define UX_HIST_SCOPE_COUNT 3
+int ux_hist_scope_next(int scope);
+const char *ux_hist_scope_label(int scope);
 
 /* ---------- prompt-line geometry (new-session screen) ---------- */
 

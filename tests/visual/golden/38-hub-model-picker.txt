@@ -21,4 +21,4 @@
     default                          model · Reset to configured default
 
 
-  ⏸ manual mode on (shift+tab to cycle) · enter to resume · space to reply · ...
+  enter attach · space reply · tab details · ? help · ctrl+f filter · m model
