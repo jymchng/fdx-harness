@@ -16,6 +16,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <signal.h>
+#include <limits.h>
 
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; fflush(stderr); } } while (0)
@@ -86,7 +87,7 @@ int main(void) {
     system("rm -rf " PROJ " " RTDIR " " HOMEDIR " " CAPTURE);
     system("mkdir -p " PROJ " " HOMEDIR);
 
-    char binpath[600];
+    char binpath[PATH_MAX];
     if (!realpath("./fdx-session", binpath)) {
         fprintf(stderr, "FAIL: ./fdx-session not built\n");
         return 1;
@@ -110,7 +111,7 @@ int main(void) {
     JVal *hello = NULL;
     CHECK(ipc_client_connect(c, 2000) == 0);
     CHECK(ipc_client_hello(c, "fdx", "controller", &hello, err, sizeof err) == 0);
-    j_free(hello);
+    j_free(hello); hello = NULL;
     CHECK(wait_status(c, "Completed", 15000));
 
     int ok = 0;
@@ -161,7 +162,7 @@ int main(void) {
     c = ipc_client_new(sock, FDX_DEFAULT_MAX_MSG);
     CHECK(ipc_client_connect(c, 2000) == 0);
     CHECK(ipc_client_hello(c, "fdx", "controller", &hello, err, sizeof err) == 0);
-    j_free(hello);
+    j_free(hello); hello = NULL;
     CHECK(ipc_client_request(c, "agent.get_history", j_obj(), 3000, &ok, &resp) == 0 && ok);
     CHECK((long)j_arr_len(resp) == before);      /* history fully restored */
     hist = j_dump(resp);
