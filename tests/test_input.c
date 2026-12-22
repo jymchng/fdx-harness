@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
@@ -77,8 +78,7 @@ static void test_shell_mode(void) {
     ed_free(&e);
 }
 
-static void test_shell_submit(void) {
-    Editor e; ed_init(&e);
+static void test_shell_submit(void) {    Editor e; ed_init(&e);
 
     /* Enter in shell mode submits the whole `!cmd` line (app strips the
      * prefix when routing it to the shell); the editor then resets. */
@@ -100,10 +100,106 @@ static void test_shell_submit(void) {
     ed_free(&e);
 }
 
+static void test_multiline_editing(void) {
+    Editor e; ed_init(&e);
+    ed_set_text(&e, "abc\ndefgh\nij");
+
+    /* Up at the very first line is left to the caller (history fallback) */
+    e.cur = 0;
+    CHECK(ed_line_up(&e) == 0);
+
+    /* from the middle line's end, Up lands on line 1 clamped to its length */
+    e.cur = 9;                 /* after "defgh" */
+    CHECK(ed_line_up(&e) == 1);
+    CHECK(e.cur == 3);          /* end of "abc" */
+
+    /* Down keeps the column when the target line is long enough */
+    CHECK(ed_line_down(&e) == 1);
+    CHECK(e.cur == 7);          /* "abc\ndef|gh" -> column 3 on line 2 */
+
+    /* Down at the last line is left to the caller */
+    e.cur = e.buf.len;
+    CHECK(ed_line_down(&e) == 0);
+
+    /* `\`+Enter: the backslash becomes a newline, cursor stays after it */
+    ed_set_text(&e, "hello\\");
+    CHECK(ed_backslash_newline(&e) == 1);
+    CHECK(strcmp(e.buf.s, "hello\n") == 0);
+    CHECK(e.cur == 6);
+    /* and only when the byte before the cursor is a backslash */
+    CHECK(ed_backslash_newline(&e) == 0);
+
+    /* one edit, one undo step */
+    ed_undo(&e);
+    CHECK(strcmp(e.buf.s, "hello\\") == 0);
+
+    ed_free(&e);
+}
+
+static void test_history_persistence(void) {
+    char path[] = "/tmp/fdx-hist-XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    if (fd >= 0) close(fd);
+    unlink(path);   /* ed_history_append creates it */
+
+    CHECK(ed_history_append(path, "first") == 0);
+    CHECK(ed_history_append(path, "multi\nline \\ path") == 0);
+    CHECK(ed_history_append(path, "first") == 0);   /* not consecutive */
+    CHECK(ed_history_append(path, "dup") == 0);
+    CHECK(ed_history_append(path, "dup") == 0);     /* consecutive duplicate */
+    CHECK(ed_history_append(path, "") == -1);       /* empty is never stored */
+
+    Editor e; ed_init(&e);
+    int n = ed_history_load(&e, path);
+    CHECK(n == 4);                 /* first, multi, first, dup */
+    CHECK(e.nh == 4);
+    CHECK(strcmp(e.hist[0], "first") == 0);
+    CHECK(strcmp(e.hist[1], "multi\nline \\ path") == 0);  /* escapes round-trip */
+    CHECK(strcmp(e.hist[3], "dup") == 0);
+    ed_free(&e);
+
+    /* only the newest ED_HISTORY_MAX entries survive a load */
+    for (int i = 0; i < ED_HISTORY_MAX + 5; i++)
+        ed_history_append(path, xstrdupf("entry-%d", i));
+    Editor e2; ed_init(&e2);
+    ed_history_load(&e2, path);
+    CHECK(e2.nh == ED_HISTORY_MAX);
+    CHECK(strcmp(e2.hist[0], "entry-5") == 0);
+    CHECK(strcmp(e2.hist[ED_HISTORY_MAX - 1], "entry-204") == 0);
+    ed_free(&e2);
+
+    /* a missing file is simply empty history */
+    Editor e3; ed_init(&e3);
+    CHECK(ed_history_load(&e3, "/tmp/definitely-not-there-fdx-history") == 0);
+    CHECK(e3.nh == 0);
+    ed_free(&e3);
+
+    unlink(path);
+}
+
+static void test_submit_history_dedup(void) {
+    Editor e; ed_init(&e);
+    ed_set_text(&e, "same");
+    char *a = ed_submit(&e);
+    ed_set_text(&e, "same");
+    char *b = ed_submit(&e);
+    ed_set_text(&e, "other");
+    char *c = ed_submit(&e);
+    CHECK(e.nh == 2);              /* consecutive duplicate recorded once */
+    CHECK(strcmp(e.hist[0], "same") == 0);
+    CHECK(strcmp(e.hist[1], "other") == 0);
+    free(a); free(b); free(c);
+    ed_free(&e);
+}
+
 int main(void) {
     test_send_kind();
     test_shell_mode();
     test_shell_submit();
+    test_multiline_editing();
+    test_history_persistence();
+    test_submit_history_dedup();
     if (fails == 0) printf("test_input: all checks passed\n");
     else printf("test_input: %d FAILURES\n", fails);
     return fails ? 1 : 0;

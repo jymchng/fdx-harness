@@ -5,6 +5,7 @@
 #include "input.h"
 
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -138,6 +139,17 @@ EdSendKind ed_send_kind(const char *text) {
     if (text[0] == '#') return ED_SEND_NOTE;
     return ED_SEND_AGENT;
 }
+/* append to history unless it repeats the newest entry */
+static void hist_push(Editor *e, const char *text) {
+    if (!text) return;
+    if (e->nh && strcmp(e->hist[e->nh - 1], text) == 0) return;
+    if (e->nh == e->hcap) {
+        e->hcap = e->hcap ? e->hcap * 2 : 16;
+        e->hist = xrealloc(e->hist, e->hcap * sizeof *e->hist);
+    }
+    e->hist[e->nh++] = xstrdup(text);
+}
+
 char *ed_submit(Editor *e) {
     char *t = xstrdup(e->buf.s);
     /* trim trailing whitespace for the emptiness check */
@@ -145,11 +157,7 @@ char *ed_submit(Editor *e) {
     char *tt = str_trim(tmp.s);
     if (!*tt) { sb_free(&tmp); free(t); return NULL; }
     sb_free(&tmp);
-    if (e->nh == 0 || strcmp(e->hist[e->nh - 1], t) != 0) {
-        if (e->nh == e->hcap) { e->hcap = e->hcap ? e->hcap * 2 : 16; e->hist = xrealloc(e->hist, e->hcap * sizeof *e->hist); }
-        e->hist[e->nh++] = t; /* history owns it */
-        t = xstrdup(t);
-    }
+    hist_push(e, t);
     ed_clear(e);
     return t;
 }
@@ -196,6 +204,133 @@ size_t ed_token_start(Editor *e) {
     size_t i = e->cur;
     while (i > 0 && e->buf.s[i - 1] != ' ' && e->buf.s[i - 1] != '\n') i--;
     return i;
+}
+
+/* ---- multiline cursor movement (logical lines, column kept) ---- */
+
+/* back up to a UTF-8 codepoint boundary */
+static size_t cp_floor(const char *s, size_t i) {
+    while (i > 0 && is_cont((unsigned char)s[i])) i--;
+    return i;
+}
+
+static size_t line_start_at(const char *s, size_t pos) {
+    while (pos > 0 && s[pos - 1] != '\n') pos--;
+    return pos;
+}
+static size_t line_end_at(const char *s, size_t len, size_t pos) {
+    while (pos < len && s[pos] != '\n') pos++;
+    return pos;
+}
+
+int ed_line_up(Editor *e) {
+    size_t start = line_start_at(e->buf.s, e->cur);
+    if (start == 0) return 0;                  /* already on the first line */
+    size_t col = e->cur - start;
+    size_t prev_end = start - 1;               /* the separating newline */
+    size_t prev_start = line_start_at(e->buf.s, prev_end);
+    size_t prev_len = prev_end - prev_start;
+    if (col > prev_len) col = prev_len;
+    e->cur = cp_floor(e->buf.s, prev_start + col);
+    return 1;
+}
+
+int ed_line_down(Editor *e) {
+    size_t end = line_end_at(e->buf.s, e->buf.len, e->cur);
+    if (end >= e->buf.len) return 0;           /* already on the last line */
+    size_t start = line_start_at(e->buf.s, e->cur);
+    size_t col = e->cur - start;
+    size_t next_start = end + 1;
+    size_t next_end = line_end_at(e->buf.s, e->buf.len, next_start);
+    size_t next_len = next_end - next_start;
+    if (col > next_len) col = next_len;
+    e->cur = cp_floor(e->buf.s, next_start + col);
+    return 1;
+}
+
+int ed_backslash_newline(Editor *e) {
+    if (e->cur == 0 || e->buf.s[e->cur - 1] != '\\') return 0;
+    kill_break();
+    ed_push_undo(e);
+    /* same byte count: the backslash becomes the newline, cursor stays after */
+    e->buf.s[e->cur - 1] = '\n';
+    e->browsing = 0;
+    e->hist_idx = -1;
+    return 1;
+}
+
+/* ---- persistent prompt history ---- */
+
+static void hist_encode(const char *text, Sb *out) {
+    for (const char *p = text; *p; p++) {
+        switch (*p) {
+            case '\\': sb_add(out, "\\\\"); break;
+            case '\n': sb_add(out, "\\n"); break;
+            case '\r': sb_add(out, "\\r"); break;
+            default: sb_addch(out, *p); break;
+        }
+    }
+}
+
+static void hist_decode(const char *s, size_t n, Sb *out) {
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] == '\\' && i + 1 < n) {
+            i++;
+            if (s[i] == 'n') sb_addch(out, '\n');
+            else if (s[i] == 'r') sb_addch(out, '\r');
+            else sb_addch(out, s[i]);       /* \\ and unknown escapes */
+        } else {
+            sb_addch(out, s[i]);
+        }
+    }
+}
+
+int ed_history_load(Editor *e, const char *path) {
+    char *data = NULL;
+    size_t len = 0;
+    if (!path || fs_read_file(path, &data, &len) != 0) { free(data); return 0; }
+    int added = 0;
+    size_t i = 0;
+    while (i < len) {
+        size_t j = i;
+        while (j < len && data[j] != '\n') j++;
+        Sb dec; sb_init(&dec);
+        hist_decode(data + i, j - i, &dec);
+        if (dec.len) {
+            size_t before = e->nh;
+            hist_push(e, dec.s);
+            if (e->nh != before) added++;
+        }
+        sb_free(&dec);
+        i = j < len ? j + 1 : j;
+    }
+    /* keep only the newest entries */
+    while (e->nh > ED_HISTORY_MAX) {
+        free(e->hist[0]);
+        memmove(e->hist, e->hist + 1, (e->nh - 1) * sizeof *e->hist);
+        e->nh--;
+    }
+    free(data);
+    return added;
+}
+
+int ed_history_append(const char *path, const char *text) {
+    if (!path || !text || !text[0]) return -1;
+    /* create the state directory on first use */
+    char *dir = xstrdup(path);
+    char *slash = strrchr(dir, '/');
+    if (slash) { *slash = 0; fs_mkdir_p(dir); }
+    free(dir);
+    FILE *fp = fopen(path, "a");
+    if (!fp) return -1;
+    Sb enc; sb_init(&enc);
+    hist_encode(text, &enc);
+    int rc = 0;
+    if (enc.len && fwrite(enc.s, 1, enc.len, fp) != enc.len) rc = -1;
+    if (fputc('\n', fp) == EOF) rc = -1;
+    if (fclose(fp) != 0) rc = -1;
+    sb_free(&enc);
+    return rc;
 }
 
 /* ---- readline-style editing (Claude Code parity) ---- */

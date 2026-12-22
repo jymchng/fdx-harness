@@ -724,6 +724,9 @@ static void draw_footer(App *ap, int y0) {
         else if (ap->search_active)
             snprintf(line, sizeof line, "  %s · type to search · tab accept · esc cancel",
                      pill ? pill : "");
+        else if (ap->esc_arm && ap->cur && ap->cur->ed.buf.len &&
+                 now_ms() - ap->esc_arm_ms < 800)
+            snprintf(line, sizeof line, "  esc again to clear · %s", pill ? pill : "");
         else switch (ap->mode) {
             case UX_MODE_ACCEPT_EDITS:
                 snprintf(line, sizeof line, "  ⏵⏵ accept edits on (shift+tab to cycle)"); break;
