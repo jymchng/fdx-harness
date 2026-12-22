@@ -24,6 +24,10 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Agents Hub model picker (`M`): the same catalog rows as `/model` (context
+  hints, current `✔`) plus `default · Reset to configured default`, applying
+  only to new sessions started from that window and never to the attached
+  session.
 - `/model` parity: catalog rows show the model's context window (e.g.
   `Anthropic · 200k ctx · ...`) and the current row shows its base URL plus
   context; `Ctrl+S` applies the pick to the attached session only, leaving the
