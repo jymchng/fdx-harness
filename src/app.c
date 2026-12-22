@@ -2648,6 +2648,14 @@ static void paste_yank(App *ap) {
     ap->dirty = 1;
 }
 
+/* Byte offset of a terminal cell in the conversation snapshot, through the
+ * same row map the click router uses. */
+static size_t conversation_offset_at(App *ap, int x, int y) {
+    int line = ux_hit_target(y, ap->conv_hit_y, ap->conv_hit_line, ap->conv_hit_n);
+    if (line < 0) return 0;
+    return ux_text_offset(ap->sel_text.s, line, x);
+}
+
 /* Snapshot the text a selection works on: the whole flattened conversation,
  * or the current pane's recorded copy text. */
 static void selection_begin(App *ap) {
@@ -2736,6 +2744,8 @@ static void dispatch(App *ap, Key *k) {
     /* notices: click opens their target, Alt+X clears the stack */
     if (k->code == K_MOUSE) {
         int x = (int)(k->cp & 0xffff), y = (int)(k->cp >> 16);
+        ap->mouse_press_x = x;
+        ap->mouse_press_y = y;
         int idx = ux_toast_hit(&ap->toasts, x, y, term_h() - 1, term_w());
         if (idx < 0) {
             /* popup/menu/picker rows (commands, files, mentions, models) */
@@ -2857,6 +2867,27 @@ static void dispatch(App *ap, Key *k) {
         copy_current_block(ap);
         return;
     }
+    if (k->code == K_MOUSEDRAG) {
+        /* press-drag: starts a selection when none is active */
+        if (ap->state == ST_CONVERSATION && ap->cur) {
+            int x = (int)(k->cp & 0xffff), y = (int)(k->cp >> 16);
+            if (!ux_selection_active(&ap->sel)) {
+                selection_begin(ap);
+                ux_selection_start(&ap->sel,
+                    conversation_offset_at(ap, ap->mouse_press_x, ap->mouse_press_y));
+            }
+            ux_selection_head(&ap->sel, conversation_offset_at(ap, x, y));
+            int delta = ux_drag_autoscroll(y, 1, term_h() - 2);
+            if (delta) {
+                ap->cur->conv.scroll_off -= delta;
+                if (ap->cur->conv.scroll_off < 0) ap->cur->conv.scroll_off = 0;
+            }
+            ap->dirty = 1;
+        }
+        return;
+    }
+    if (k->code == K_MOUSEREL) return;   /* selection stays for y / esc */
+
     if (ux_selection_active(&ap->sel)) {
         char ch = k->code == K_CHAR ? (char)k->cp : 0;
         if (k->code == K_ESC) {
@@ -2876,14 +2907,25 @@ static void dispatch(App *ap, Key *k) {
         } else if (ch == 'b') {
             ux_selection_move(&ap->sel, ap->sel_text.s, -1, UX_SEL_WORD);
         } else if (k->code == K_MOUSE) {
-            /* click extends to the line it landed on: same layout records as
-             * the normal mouse path, so both stay consistent */
-            int y = (int)(k->cp >> 16);
-            int line = -1;
-            if (ap->state == ST_CONVERSATION)
-                line = ux_hit_target(y, ap->conv_hit_y, ap->conv_hit_line, ap->conv_hit_n);
-            if (line >= 0)
-                ux_selection_head(&ap->sel, ux_line_offset(ap->sel_text.s, line));
+            /* click extends to the cell it landed on: same layout records as
+             * the normal mouse path, so both stay consistent. A second and
+             * third click take the word and the line. */
+            int x = (int)(k->cp & 0xffff), y = (int)(k->cp >> 16);
+            int count = ux_click_count(ap->last_click_ms, ap->last_click_row,
+                                       ap->mouse_click_count, y, now_ms());
+            ap->mouse_click_count = count;
+            ap->last_click_ms = now_ms();
+            ap->last_click_row = y;
+            size_t off = conversation_offset_at(ap, x, y);
+            size_t wa = off, wb = off;
+            if (count >= 3) ux_line_range(ap->sel_text.s, off, &wa, &wb);
+            else if (count == 2) ux_word_range(ap->sel_text.s, off, &wa, &wb);
+            if (count >= 2) {
+                ux_selection_start(&ap->sel, wa);
+                ux_selection_head(&ap->sel, wb);
+            } else {
+                ux_selection_head(&ap->sel, off);
+            }
         } else {
             ux_selection_cancel(&ap->sel);   /* any other key leaves visual mode */
         }

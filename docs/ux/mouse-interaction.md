@@ -79,10 +79,21 @@ The footer switches to `VISUAL · N chars` with the keys:
 | Esc | cancel |
 | any other key | leaves visual mode |
 
-A mouse click during selection extends to the line it landed on, using the
-same recorded row map as normal click routing. Copying follows the usual
-policy (OSC52 when enabled and supported, always the internal yank register)
-and the selection is not highlighted on screen - the footer shows its length.
+Mouse and keyboard share one selection:
+
+- **Press-drag-release:** holding and dragging starts a selection anchored at
+  the press cell and extends it to the pointer, mapped through the same
+  recorded row layout as normal click routing. Dragging within one row of the
+  top/bottom edge auto-scrolls the conversation. Release keeps the selection
+  so `y` (or Esc) still applies.
+- **Double click** selects the word under the pointer; **triple click** selects
+  the whole line (500 ms window on the same row).
+- Keyboard extension (`h/j/k/l`, arrows, `w/b`) and the yank-ring copy are
+  unchanged.
+
+Copying follows the usual policy (OSC52 when enabled and supported, always
+the internal yank register) and the selection is not highlighted on screen -
+the footer shows its length.
 
 ## Not routed
 

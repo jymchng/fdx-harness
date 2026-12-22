@@ -209,6 +209,16 @@ int  ux_selection_range(const UxSelection *s, size_t *start, size_t *end);
 char *ux_selection_text(const UxSelection *s, const char *text);
 /* Byte offset of line `line` (0-based) in text, for click-to-extend. */
 size_t ux_line_offset(const char *text, int line);
+/* Multi-click streak: 1 = single, 2 = double, 3+ = triple (500 ms, same row). */
+int ux_click_count(int64_t last_ms, int prev_row, int prev_count, int row, int64_t now_ms);
+/* Word and line range around pos (for double/triple click). */
+void ux_word_range(const char *text, size_t pos, size_t *start, size_t *end);
+void ux_line_range(const char *text, size_t pos, size_t *start, size_t *end);
+/* Byte offset of column col on line (clamped to the line). */
+size_t ux_text_offset(const char *text, int line, int col);
+/* Auto-scroll intent while dragging: -1 up, +1 down, 0 none, when y is within
+ * one row of top/bottom. */
+int ux_drag_autoscroll(int y, int top, int bottom);
 int ux_is_double_click(int64_t last_ms, int prev_idx, int idx, int64_t now_ms);
 
 /* ---------- permission modes (Shift+Tab cycle) ---------- */

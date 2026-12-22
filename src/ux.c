@@ -565,6 +565,46 @@ char *ux_selection_text(const UxSelection *s, const char *text) {
     return xstrndup(text + a, b - a);
 }
 
+int ux_click_count(int64_t last_ms, int prev_row, int prev_count, int row, int64_t now_ms) {
+    if (row < 0 || row != prev_row || last_ms <= 0 || now_ms - last_ms > 500) return 1;
+    int n = prev_count < 1 ? 1 : prev_count;
+    return n >= 3 ? 3 : n + 1;
+}
+
+void ux_word_range(const char *text, size_t pos, size_t *start, size_t *end) {
+    size_t a = pos, b = pos, len = text ? strlen(text) : 0;
+    if (a > len) a = b = len;
+    while (a > 0 && !isspace((unsigned char)text[a - 1])) a--;
+    while (b < len && !isspace((unsigned char)text[b])) b++;
+    if (start) *start = a;
+    if (end) *end = b;
+}
+
+void ux_line_range(const char *text, size_t pos, size_t *start, size_t *end) {
+    size_t len = text ? strlen(text) : 0;
+    if (pos > len) pos = len;
+    size_t a = pos;
+    while (a > 0 && text[a - 1] != '\n') a--;
+    size_t b = pos;
+    while (b < len && text[b] != '\n') b++;
+    if (start) *start = a;
+    if (end) *end = b;
+}
+
+size_t ux_text_offset(const char *text, int line, int col) {
+    size_t off = ux_line_offset(text, line);
+    if (!text || !text[off]) return off;
+    size_t avail = line_len(text, off);
+    if (col < 0) col = 0;
+    return off + ((size_t)col < avail ? (size_t)col : avail);
+}
+
+int ux_drag_autoscroll(int y, int top, int bottom) {
+    if (y <= top) return -1;
+    if (y >= bottom) return 1;
+    return 0;
+}
+
 size_t ux_line_offset(const char *text, int line) {
     if (!text || line <= 0) return 0;
     const char *p = text;

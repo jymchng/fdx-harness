@@ -173,6 +173,8 @@ typedef struct {
     int64_t esc_arm_ms;
     int64_t last_click_ms;     /* double-click detection */
     int last_click_row;
+    int mouse_click_count;     /* 1/2/3 for click, double, triple */
+    int mouse_press_x, mouse_press_y;
     int ctrl_x_armed;          /* Ctrl+X prefix: next key is Ctrl+E (editor) */
     int64_t last_ctrlc_ms;     /* Ctrl+C 3-stage: interrupt -> clear -> exit */
     int ctrlc_stage;

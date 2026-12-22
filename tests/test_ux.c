@@ -263,6 +263,27 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_line_offset(txt, 9) == strlen(txt));
     ux_selection_cancel(&sel);
     CHECK(!ux_selection_active(&sel));
+
+    /* drag selection helpers: multi-click streak, word/line ranges, offsets */
+    CHECK(ux_click_count(0, -1, 0, 10, 1000) == 1);
+    CHECK(ux_click_count(1000, 10, 1, 10, 1300) == 2);
+    CHECK(ux_click_count(1000, 10, 2, 10, 1300) == 3);
+    CHECK(ux_click_count(1000, 10, 3, 10, 1300) == 3);
+    CHECK(ux_click_count(1000, 10, 1, 11, 1300) == 1);
+    CHECK(ux_click_count(1000, 10, 1, 10, 2000) == 1);
+    size_t wa = 0, wb = 0;
+    ux_word_range("alpha beta", 1, &wa, &wb);
+    CHECK(wa == 0 && wb == 5);
+    ux_word_range("alpha beta", 7, &wa, &wb);
+    CHECK(wa == 6 && wb == 10);
+    ux_line_range("one\ntwo\nthree", 5, &wa, &wb);
+    CHECK(wa == 4 && wb == 7);
+    CHECK(ux_text_offset("one\ntwo\nthree", 1, 2) == 6);
+    CHECK(ux_text_offset("one\ntwo\nthree", 1, 99) == 7);
+    CHECK(ux_text_offset("one\ntwo\nthree", 9, 0) == strlen("one\ntwo\nthree"));
+    CHECK(ux_drag_autoscroll(1, 1, 10) == -1);
+    CHECK(ux_drag_autoscroll(10, 1, 10) == 1);
+    CHECK(ux_drag_autoscroll(5, 1, 10) == 0);
     CHECK(ux_is_double_click(1000, 2, 2, 1300));
     CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */
