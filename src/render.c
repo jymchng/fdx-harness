@@ -790,45 +790,65 @@ static void draw_help(App *ap, int y0, int rows) {
         { "#",               "note (saved to session memory)" },
         { "?",               "this help" },
     };
+    /* Every action of the Agents Hub, including the details-pane ones. */
     static const HelpItem HUB_ITEMS[] = {
-        { "Up/Down",         "move the session selection" },
-        { "Enter/Right",     "open the selected session" },
-        { "Space",           "reply in place (composer)" },
-        { "Tab",             "details pane (J/K select · x stop)" },
-        { "Ctrl+F",          "filter by name, task, project, state or section" },
-        { "M",               "model for new sessions from this window" },
-        { "Ctrl+S",          "compact / section view" },
-        { "Ctrl+R",          "rename the selected session" },
-        { "N",               "new session" },
-        { "D",               "detach (the session keeps running)" },
-        { "Q",               "quit the TUI" },
-        { "Ctrl+G",          "back to the conversation" },
-        { "?",               "this help" },
+        { "Up/Down",     "move the session selection" },
+        { "Enter/Right", "open the selected session" },
+        { "Space",       "reply in place (composer)" },
+        { "Tab",         "details pane" },
+        { "J/K",         "select agent (details)" },
+        { "X",           "stop agent (details)" },
+        { "A",           "spawn subagent (details)" },
+        { "Ctrl+F",      "filter by name, task, project, state or section" },
+        { "M",           "model for new sessions from this window" },
+        { "Ctrl+S",      "compact / section view" },
+        { "Ctrl+R",      "rename the selected session" },
+        { "N",           "new session" },
+        { "D",           "detach (the session keeps running)" },
+        { "Q",           "quit the TUI" },
+        { "Ctrl+G",      "back to the conversation" },
+        { "?",           "this help" },
     };
     int hub = ap->state == ST_AGENTS_HUB || ap->help_return == ST_AGENTS_HUB;
     const HelpItem *items = hub ? HUB_ITEMS : ITEMS;
     int n = hub ? (int)(sizeof HUB_ITEMS / sizeof HUB_ITEMS[0])
                 : (int)(sizeof ITEMS / sizeof ITEMS[0]);
-    int y = y0 + 1;
-    for (int i = 0; i < n && y < y0 + rows - 1; i++) {
-        if (items[i].d == NULL) {   /* section divider */
-            put_text(2, y, items[i].k, ux_color(UXC_ACCENT), AT_BOLD, W - 4);
-            y++;
-            continue;
-        }
-        put_text(2, y, items[i].k, ux_color(UXC_ACCENT), AT_BOLD, 14);
-        put_text(16, y, items[i].d, FG_GRAY, 0, W - 18);
-        y++;
+    int keyw = 0, descw = 0;
+    for (int i = 0; i < n; i++) {
+        int w = str_disp_width(items[i].k);
+        if (w > keyw) keyw = w;
+        w = str_disp_width(items[i].d);
+        if (w > descw) descw = w;
     }
-    put_text(0, y0 + rows - 1, "? close", FG_GRAY, AT_DIM, W);
+    /* width-aware: add a column only when every description still fits
+     * whole, so narrow panes never truncate */
+    int need = keyw + 2 + descw + 2;
+    int cols = need > 0 ? W / need : 1;
+    if (cols > 3) cols = 3;
+    if (cols < 1) cols = 1;
+    int colw = W / cols;
+    int maxrows = rows - 2;
+    for (int i = 0; i < n; i++) {
+        int row = i / cols, col = i % cols;
+        if (row >= maxrows || row < 0) break;
+        int x = 2 + col * colw;
+        int y = y0 + 1 + row;
+        put_text(x, y, items[i].k, ux_color(UXC_ACCENT), AT_BOLD, keyw);
+        int dw = colw - keyw - 3;
+        if (dw < 6) dw = 6;
+        char *cut = ellipsize(items[i].d, dw);
+        put_text(x + keyw + 2, y, cut, FG_GRAY, 0, dw);
+        free(cut);
+    }
+    put_text(0, y0 + rows - 1, hub ? "? close · esc back to the hub" : "? close",
+             FG_GRAY, AT_DIM, W);
 }
 
 /* ---- footer (PRD 10, 13.3): one hint row, Claude-style ---- */
 static void draw_footer(App *ap, int y0) {
     int W = term_w();
     char line[512];
-    const char *pill = (ap->state == ST_CONVERSATION || ap->state == ST_AGENTS_HUB)
-                       ? ux_mode_pill(ap->mode) : NULL;
+    const char *pill = ap->state == ST_CONVERSATION ? ux_mode_pill(ap->mode) : NULL;
     char pbuf[80];
     if (ap->mode == UX_MODE_MANUAL && pill) {
         snprintf(pbuf, sizeof pbuf, "%s (shift+tab to cycle)", pill);
@@ -863,6 +883,7 @@ static void draw_footer(App *ap, int y0) {
                 snprintf(line, sizeof line, "  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts"); break;
         }
     } else {
+        char hubhints[256];
         const char *hints;
         if (ap->state == ST_AGENTS_HUB) {
             if (ap->hub_filter_active)
@@ -871,12 +892,14 @@ static void draw_footer(App *ap, int y0) {
                 hints = "enter send · esc cancel";
             else if (ap->hub_spawn_active)
                 hints = "enter spawn · esc cancel";
+            else if (ap->rename_active)
+                hints = "enter save · esc cancel";
             else if (app_session_count(ap) == 0)
-                hints = "N to create · ? for shortcuts";
-            else if (ap->hub_details)
-                hints = "↑↓ session · A spawn · J/K agent · x stop · m model · tab close · enter resume";
-            else
-                hints = "enter to resume · space to reply · tab details · ctrl+f filter · m model · ctrl+s view";
+                hints = "N to create · ? help";
+            else {
+                ux_hub_hints(W, ap->hub_details, hubhints, sizeof hubhints);
+                hints = hubhints;
+            }
         } else if (ap->state == ST_RESUME)
             hints = "type to filter · ↑↓ select · enter resume · ctrl+r rename · ctrl+d archive · tab agents hub · esc cancel";
         else if (ap->state == ST_REWIND)

@@ -1,0 +1,24 @@
+✻ fdx / Keyboard shortcuts
+
+  Up/Down      move the session selection
+  Enter/Right  open the selected session
+  Space        reply in place (composer)
+  Tab          details pane
+  J/K          select agent (details)
+  X            stop agent (details)
+  A            spawn subagent (details)
+  Ctrl+F       filter by name, task, project, state or section
+  M            model for new sessions from this window
+  Ctrl+S       compact / section view
+  Ctrl+R       rename the selected session
+  N            new session
+  D            detach (the session keeps running)
+  Q            quit the TUI
+  Ctrl+G       back to the conversation
+  ?            this help
+
+
+
+? close · esc back to the hub
+
+  ? or esc close

@@ -79,6 +79,12 @@ int ux_perm_options(int exec, UxPermOption *out);
 /* True when this approval is an exec-class one (command/Bash). */
 int ux_perm_is_exec(const char *tool, const char *title);
 
+/* Footer hints for the Agents Hub, filling as many actions as fit `width`.
+ * Actions, in priority order, cover attach, reply, details, help, select,
+ * new session, rename, compact and (with the details pane) agent select and
+ * stop. Returns how many were included; out is always NUL-terminated. */
+int ux_hub_hints(int width, int details, char *out, size_t n);
+
 /* ---------- permission modes (Shift+Tab cycle) ---------- */
 
 typedef enum {

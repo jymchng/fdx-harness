@@ -80,6 +80,20 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_perm_is_exec("test.run", "Run validation"));
     CHECK(!ux_perm_is_exec("create", "Create file"));
 
+    /* hub footer hints fill with width, widest first */
+    char hints[256];
+    CHECK(ux_hub_hints(200, 0, hints, sizeof hints) >= 9);
+    CHECK(strstr(hints, "enter attach") && strstr(hints, "space reply") &&
+          strstr(hints, "tab details") && strstr(hints, "? help") &&
+          strstr(hints, "↑↓ select") && strstr(hints, "n new session") &&
+          strstr(hints, "ctrl+r rename") && strstr(hints, "ctrl+s compact"));
+    CHECK(ux_hub_hints(40, 0, hints, sizeof hints) >= 2);
+    CHECK(strstr(hints, "enter attach") && strstr(hints, "? help"));
+    CHECK(!strstr(hints, "rename"));
+    CHECK(ux_hub_hints(200, 1, hints, sizeof hints) >= 6);
+    CHECK(strstr(hints, "x stop") && strstr(hints, "A spawn") &&
+          strstr(hints, "j/k agent") && strstr(hints, "? help"));
+
     /* Shift+Tab cycle follows the observed Claude Code order and wraps */
     UxMode m = UX_MODE_MANUAL;
     const UxMode cycle[] = { UX_MODE_ACCEPT_EDITS, UX_MODE_PLAN,

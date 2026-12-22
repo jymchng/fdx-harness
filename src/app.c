@@ -2672,6 +2672,8 @@ static void dispatch(App *ap, Key *k) {
                     } else if (k->cp == 'd' || k->cp == 'D') {
                         TuiSession *t = hub_selected(ap);
                         if (t) tui_detach(t);   /* session keeps running (Rule 2) */
+                    } else if (k->cp == '?') {
+                        app_show_help(ap);
                     } else if (k->cp == 'q' || k->cp == 'Q') {
                         ap->state = ST_EXIT;
                     }
