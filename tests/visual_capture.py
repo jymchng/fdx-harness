@@ -803,6 +803,11 @@ def render_subagent():
         send(app, "\r", 0.4)                            # expand its details
         settle(app)
         goldens["47-team-subagent-expanded"] = frame(app)
+        send(app, "v", 0.6)                             # open the subagent transcript
+        assert wait_for(app, "From main / lead-1 / coder-2", 6.0), "subagent transcript"
+        settle(app)
+        goldens["48-subagent-transcript"] = frame(app)
+        send(app, "\x1b", 0.4)                          # back to the team panel
     finally:
         cleanup(app)
     return goldens

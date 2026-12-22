@@ -31,6 +31,7 @@ typedef enum {
     ST_TRANSCRIPT,         /* Ctrl+O transcript viewer */
     ST_RESUME,             /* persisted-conversation picker (--resume) */
     ST_REWIND,             /* checkpoint menu (/rewind, double Esc) */
+    ST_SUBAGENT,           /* read-only transcript of one team agent */
     ST_EXIT
 } AppState;
 
@@ -138,6 +139,12 @@ typedef struct {
     int team_nack;
     char team_note[256];
     int team_note_err;
+    /* read-only subagent transcript (opened from the team panel) */
+    char subagent_name[32];
+    char subagent_parent[32];
+    JVal *subagent_hist;
+    int subagent_off;              /* lines scrolled up from the end */
+    long subagent_elapsed;
     JVal *team;            /* agent.list snapshot (owned) */
     int tasks_sel;
     JVal *tasks;           /* terminal.list snapshot (owned) */

@@ -81,6 +81,8 @@ int ux_perm_is_exec(const char *tool, const char *title);
 /* Whether a team-panel action makes sense for an agent status:
  *   's' stop · 'm' message · 'r' resume/retry · 'a' acknowledge completion */
 int ux_agent_action_enabled(const char *status, char action);
+/* Breadcrumb for a subagent transcript: "From main / <parent> / <name>". */
+void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t n);
 
 /* Footer hints for the Agents Hub, filling as many actions as fit `width`.
  * Actions, in priority order, cover attach, reply, details, help, select,

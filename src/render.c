@@ -111,6 +111,10 @@ static void draw_header(App *ap) {
         size_t n = ap->team ? j_arr_len(ap->team) : 0;
         snprintf(right, sizeof right, "%zu agent%s%s", n, n == 1 ? "" : "s", "");
         put_right(0, right, FG_GRAY, 0);
+    } else if (ap->state == ST_SUBAGENT) {
+        snprintf(left, sizeof left, "✻ fdx / Subagent");
+        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
+        put_right(0, "read-only", FG_GRAY, AT_DIM);
     } else if (ap->state == ST_TASKS) {
         snprintf(left, sizeof left, "✻ fdx / Background tasks");
         put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
@@ -913,7 +917,9 @@ static void draw_footer(App *ap, int y0) {
         else if (ap->state == ST_REWIND)
             hints = "↑↓ checkpoint · tab code on/off · enter rewind · esc cancel";
         else if (ap->state == ST_TEAM)
-            hints = "↑↓ agent · enter expand · S stop · M message · R resume · A ack · B tasks · esc back";
+            hints = "↑↓ agent · enter expand · V view · S stop · M message · R resume · A ack · esc back";
+        else if (ap->state == ST_SUBAGENT)
+            hints = "↑↓/PgUp/PgDn scroll · esc back · read-only";
         else if (ap->state == ST_TASKS)
             hints = ap->tasks_confirm ? "y confirm stop · n cancel"
                                       : "↑↓ select · x stop · X stop visible · s status · a agent · o sort · g group · r refresh · esc back";
@@ -1064,6 +1070,78 @@ static void draw_team(App *ap, int y0, int rows) {
         put_text(0, y0 + rows - 1, cut, ap->team_note_err ? ux_color(UXC_ERROR) : FG_GRAY, 0, W);
         free(cut);
     }
+}
+
+/* ---- read-only subagent transcript ---- */
+typedef struct { char *text; int fg; int attr; } SubLine;
+
+static void subline_add(SubLine **v, size_t *n, size_t *cap, const char *text, int fg, int attr) {
+    if (*n == *cap) {
+        *cap = *cap ? *cap * 2 : 32;
+        *v = xrealloc(*v, *cap * sizeof **v);
+    }
+    (*v)[*n].text = xstrdup(text ? text : "");
+    (*v)[*n].fg = fg;
+    (*v)[*n].attr = attr;
+    (*n)++;
+}
+
+static void draw_subagent(App *ap, int y0, int rows) {
+    int W = term_w();
+    char bc[256];
+    ux_agent_breadcrumb(ap->subagent_parent, ap->subagent_name, bc, sizeof bc);
+    put_text(0, y0, bc, FG_DEFAULT, AT_BOLD, W);
+    char right[64];
+    snprintf(right, sizeof right, "%lds · read-only", ap->subagent_elapsed);
+    put_right(y0, right, FG_GRAY, AT_DIM);
+    if (rows < 3) return;
+
+    SubLine *v = NULL; size_t n = 0, cap = 0;
+    size_t nm = j_arr_len(ap->subagent_hist);
+    for (size_t i = 0; i < nm; i++) {
+        JVal *m = j_arr_get(ap->subagent_hist, i);
+        const char *type = j_as_str(j_obj_get(m, "type"), "agent");
+        const char *text = j_as_str(j_obj_get(m, "text"), "");
+        const char *prefix = "· ";
+        int fg = FG_GRAY, attr = AT_DIM;
+        if (!strcmp(type, "user")) { prefix = "> "; fg = FG_DEFAULT; attr = 0; }
+        else if (!strcmp(type, "agent")) { prefix = "● "; fg = FG_DEFAULT; attr = 0; }
+        else if (!strcmp(type, "activity")) { prefix = "⏺ "; fg = FG_GRAY; attr = 0; }
+        else if (!strcmp(type, "error")) { prefix = "✗ "; fg = ux_color(UXC_ERROR); attr = 0; }
+        const char *p = text;
+        int first = 1;
+        do {
+            const char *nl = strchr(p, '\n');
+            size_t len = nl ? (size_t)(nl - p) : strlen(p);
+            char *raw = xstrndup(p, len);
+            char *line = first ? xstrdupf("%s%s", prefix, raw) : xstrdupf("  %s", raw);
+            subline_add(&v, &n, &cap, line, fg, attr);
+            free(line); free(raw);
+            first = 0;
+            p = nl ? nl + 1 : NULL;
+        } while (p);
+    }
+
+    int viewrows = rows - 2;
+    int maxoff = n > (size_t)viewrows ? (int)n - viewrows : 0;
+    if (ap->subagent_off > maxoff) ap->subagent_off = maxoff;
+    if (ap->subagent_off < 0) ap->subagent_off = 0;
+    size_t start = n > (size_t)(ap->subagent_off + viewrows)
+                   ? n - (size_t)ap->subagent_off - (size_t)viewrows : 0;
+    for (int r = 0; r < viewrows && start + (size_t)r < n; r++) {
+        SubLine *line = &v[start + (size_t)r];
+        char *cut = ellipsize(line->text, W);
+        put_text(0, y0 + 1 + r, cut, line->fg, line->attr, W);
+        free(cut);
+    }
+    for (size_t i = 0; i < n; i++) free(v[i].text);
+    free(v);
+    char foot[128];
+    snprintf(foot, sizeof foot, "read-only · ↑↓/PgUp/PgDn scroll · esc back");
+    put_text(0, y0 + rows - 1, foot, FG_GRAY, AT_DIM, W);
+    char pos[32];
+    snprintf(pos, sizeof pos, "%d/%d", (int)(start + (size_t)viewrows > n ? n : start + (size_t)viewrows), (int)n);
+    put_right(y0 + rows - 1, pos, FG_GRAY, AT_DIM);
 }
 
 /* ---- background terminal task manager ---- */
@@ -2302,6 +2380,8 @@ void ui_render(App *ap) {
         draw_rewind(ap, header, conv_rows);
     } else if (ap->state == ST_TEAM) {
         draw_team(ap, header, conv_rows);
+    } else if (ap->state == ST_SUBAGENT) {
+        draw_subagent(ap, header, conv_rows);
     } else if (ap->state == ST_TASKS) {
         draw_tasks(ap, header, conv_rows);
     } else if (ap->state == ST_APPROVAL) {

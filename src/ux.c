@@ -243,6 +243,14 @@ int ux_agent_action_enabled(const char *status, char action) {
     }
 }
 
+void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t n) {
+    if (!out || n == 0) return;
+    if (parent && *parent)
+        snprintf(out, n, "From main / %s / %s", parent, name && *name ? name : "?");
+    else
+        snprintf(out, n, "From main / %s", name && *name ? name : "?");
+}
+
 static int hint_append(char *out, size_t n, size_t *len, const char *hint) {
     size_t add = strlen(hint) + (*len ? 3 : 0);   /* " · " separator */
     if (*len + add + 1 > n) return 0;

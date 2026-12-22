@@ -170,6 +170,16 @@ static void test_spawn_two(void) {
     CHECK(listed == 2);
     j_free(list);
 
+    /* a subagent's own transcript is retrievable (read-only view) */
+    JVal *hist = engine_agent_history_json(&e, c1->name);
+    CHECK(j_arr_len(hist) > 0);
+    int saw_prompt = 0;
+    for (size_t i = 0; i < j_arr_len(hist); i++)
+        if (strstr(j_as_str(j_obj_get(j_arr_get(hist, i), "text"), ""), "sub-alpha"))
+            saw_prompt = 1;
+    CHECK(saw_prompt);
+    j_free(hist);
+
     /* results are retrievable directly from the engine */
     char *res = NULL;
     char err[256];

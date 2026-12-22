@@ -195,6 +195,41 @@ JVal *engine_agents_json(Engine *e) {
     return arr;
 }
 
+JVal *engine_agent_history_json(Engine *e, const char *name) {
+    JVal *arr = j_arr();
+    if (!e || !e->mgr) return arr;
+    Agent *a = name && *name ? mgr_by_name(e->mgr, name)
+                             : (e->mgr->n ? e->mgr->a[0] : NULL);
+    if (!a) return arr;
+    pthread_mutex_lock(&a->mx);
+    for (size_t i = 0; i < a->conv.n; i++) {
+        Msg *m = a->conv.msgs[i];
+        JVal *o = j_obj();
+        const char *type = "agent";
+        switch (m->type) {
+            case MSG_USER: type = "user"; break;
+            case MSG_AGENT: type = "agent"; break;
+            case MSG_ACTIVITY: type = "activity"; break;
+            case MSG_PASTED: type = "pasted"; break;
+            case MSG_ERROR: type = "error"; break;
+            case MSG_SYSTEM: type = "system"; break;
+        }
+        j_obj_set(o, "type", j_str(type));
+        j_obj_set(o, "text", j_str(m->type == MSG_ACTIVITY
+                                   ? (m->act.summary ? m->act.summary : "")
+                                   : (m->text ? m->text : "")));
+        if (m->type == MSG_ACTIVITY) {
+            j_obj_set(o, "detail", j_str(m->act.detail ? m->act.detail : ""));
+            j_obj_set(o, "status", j_str(m->act.status == ACT_RUNNING ? "running"
+                                          : m->act.status == ACT_DONE ? "done"
+                                          : m->act.status == ACT_FAIL ? "failed" : "pending"));
+        }
+        j_arr_add(arr, o);
+    }
+    pthread_mutex_unlock(&a->mx);
+    return arr;
+}
+
 JVal *engine_agent_json(Engine *e, const char *name_or_id) {
     Agent *a = mgr_by_name(e->mgr, name_or_id);
     if (!a) {

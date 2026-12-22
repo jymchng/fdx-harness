@@ -98,3 +98,26 @@ is still absent (no token accounting in the agent model).
 
 Visual golden `47-team-subagent-expanded` covers the expanded row and its
 action states.
+
+### Follow-up: subagent transcript
+
+Claude's subagent view (`claude-subagent-view-100x32.ansi`) opens from the
+`/tasks` row with `Enter`: a `› From main` breadcrumb, the delegated prompt,
+a read-only status strip (`● claude  Write socket haiku  16s · ↓ 24.7k tokens`)
+and a `Message @claude…` input.
+
+fdx now has the read-only half:
+
+- `V` on a team row fetches that agent's conversation through
+  `agent.get_history` (new optional `agent` field backed by
+  `engine_agent_history_json`).
+- `ST_SUBAGENT` renders a breadcrumb (`From main / lead-1 / coder-2`),
+  elapsed status, the message/activity lines, `↑↓/PgUp/PgDn` scrolling and
+  `Esc` back to the team panel.
+- The view is explicitly read-only (header + footer); replying is still done
+  from the team panel's `M` composer.
+- No token counters: fdx's agent model has no token accounting.
+
+`tests/test_subagents` checks that a child's history is retrievable and
+contains its delegated prompt; `tests/test_ux` covers the breadcrumb helper.
+Visual golden `48-subagent-transcript` captures the view.

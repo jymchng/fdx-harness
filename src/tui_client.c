@@ -657,6 +657,17 @@ int tui_team_message(TuiSession *t, const char *agent_name, const char *text) {
     return (rc == 0 && ok) ? 0 : -1;
 }
 
+JVal *tui_agent_history(TuiSession *t, const char *agent_name) {
+    if (!t || !t->cl || !t->attached) return NULL;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "agent", j_str(agent_name ? agent_name : ""));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "agent.get_history", pl, 3000, &ok, &resp);
+    if (rc != 0 || !ok) { j_free(resp); return NULL; }
+    return resp;
+}
+
 JVal *tui_terminal_list(TuiSession *t) {
     if (!t || !t->cl || !t->attached) return NULL;
     int ok = 0;

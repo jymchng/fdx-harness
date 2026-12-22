@@ -986,6 +986,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     for (size_t i = 0; i < ap.nsess; i++) tui_free(ap.sess[i]);
     free(ap.sess);
     free(ap.hub_rows);
+    j_free(ap.subagent_hist);
     smgr_free(&ap.smgr);
     log_close();
     term_restore();

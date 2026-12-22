@@ -2600,6 +2600,29 @@ static void team_mark_acked(App *ap, const char *name) {
     snprintf(ap->team_ack[ap->team_nack++], sizeof ap->team_ack[0], "%s", name);
 }
 
+/* Open the selected team agent's own conversation, read-only. */
+static void open_subagent(App *ap) {
+    JVal *a = team_selected_agent(ap);
+    if (!a || !ap->cur) return;
+    const char *name = j_as_str(j_obj_get(a, "name"), "");
+    if (!name[0]) return;
+    JVal *hist = tui_agent_history(ap->cur, name);
+    if (!hist) {
+        snprintf(ap->team_note, sizeof ap->team_note, "could not open %s's transcript", name);
+        ap->team_note_err = 1;
+        return;
+    }
+    j_free(ap->subagent_hist);
+    ap->subagent_hist = hist;
+    snprintf(ap->subagent_name, sizeof ap->subagent_name, "%s", name);
+    snprintf(ap->subagent_parent, sizeof ap->subagent_parent, "%s",
+             j_as_str(j_obj_get(a, "parent"), ""));
+    ap->subagent_elapsed = j_as_long(j_obj_get(a, "elapsed_seconds"), 0);
+    ap->subagent_off = 0;
+    ap->state = ST_SUBAGENT;
+    ap->dirty = 1;
+}
+
 static void dispatch(App *ap, Key *k) {
     /* Shift+Tab cycles the permission mode everywhere except in the
      * approval dialog (Tab amends) and the hub rename prompt (text input) */
@@ -3172,6 +3195,8 @@ static void dispatch(App *ap, Key *k) {
                             snprintf(ap->team_note, sizeof ap->team_note, "acknowledged %s", name);
                             ap->team_note_err = 0;
                         }
+                    } else if (k->cp == 'v' || k->cp == 'V') {
+                        open_subagent(ap);
                     } else if (k->cp == 'f' || k->cp == 'F') {
                         j_free(ap->team);
                         ap->team = tui_team_fetch(ap->cur);
@@ -3195,6 +3220,20 @@ static void dispatch(App *ap, Key *k) {
                     break;
                 default: break;
             }
+            break;
+        }
+        case ST_SUBAGENT: {
+            switch (k->code) {
+                case K_UP: ap->subagent_off++; break;
+                case K_DOWN: if (ap->subagent_off > 0) ap->subagent_off--; break;
+                case K_PGUP: ap->subagent_off += 10; break;
+                case K_PGDN: ap->subagent_off -= 10; if (ap->subagent_off < 0) ap->subagent_off = 0; break;
+                case K_ESC: case CTRL_KEY('c'): case CTRL_KEY('g'):
+                    ap->state = ST_TEAM;
+                    break;
+                default: break;
+            }
+            ap->dirty = 1;
             break;
         }
         case ST_TASKS: {
