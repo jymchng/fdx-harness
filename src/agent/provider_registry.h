@@ -23,6 +23,7 @@ typedef struct {
     const char *key_env;    /* API-key env var, NULL for the mock */
     const char *base_url;   /* default endpoint */
     ProviderDialect dialect;
+    long context_limit;     /* context window in tokens, 0 = unknown */
 } ProviderModel;
 
 const ProviderModel *provider_catalog(size_t *n);

@@ -434,7 +434,7 @@ JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn) {
     if (focus && *focus) j_obj_set(pl, "focus", j_str(focus));
     int ok = 0;
     JVal *resp = NULL;
-    int rc = ipc_client_request(t->cl, "agent.compact", pl, 5000, &ok, &resp);
+    int rc = ipc_client_request(t->cl, "agent.compact", pl, 60000, &ok, &resp);
     if (rc != 0 || !ok) {
         if (err && errn)
             snprintf(err, errn, "%s",

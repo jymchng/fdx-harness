@@ -252,7 +252,14 @@ not to this source tree) implements P0 items 1-4 and the P2 tests:
   stability.
 
 The TUI display (P2 item 8) is done: `agent.context_stats` returns the last
-request's cache usage and `/context` renders it. The same payload carries the
+request's cache usage and `/context` renders it.
+
+Compaction (`/compact`, auto-compact) makes its own short-lived side request
+with the history being summarized and no tools. That request deliberately
+carries no cache breakpoints: it is not part of the conversation's growing
+prefix, and leaving the stored history untouched keeps the next main request
+byte-stable (and therefore cacheable). The history is only replaced after the
+summary comes back successfully. The same payload carries the
 context-window accounting and the auto-compaction counters described in
 `src/agent/compact.h`.
 

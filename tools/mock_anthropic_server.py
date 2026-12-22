@@ -403,9 +403,11 @@ def pairing_error_openai(messages):
 def strict_error(body, openai):
     """Missing or malformed tools, system prompt or cache breakpoints."""
     tools = body.get("tools")
-    if not isinstance(tools, list) or not tools:
+    # fdx's compaction side request deliberately carries no tools
+    compact = "[fdx compact]" in last_user_turn(body.get("messages") or [])[0]
+    if (not isinstance(tools, list) or not tools) and not compact:
         return "tools: field required"
-    for i, tool in enumerate(tools):
+    for i, tool in enumerate(tools or []):
         decl = tool.get("function") if openai else tool
         if openai and tool.get("type") != "function" or not isinstance(decl, dict):
             return "tools.%d: must be a function tool" % i
@@ -459,6 +461,8 @@ def script_for(model, messages):
     if has_tool_result:
         return text_events(FINAL, model)
     low = text.lower()
+    if "mock_empty_summary" in low:
+        return text_events("", model)
     if "todo" in low:
         return todo_events(model)
     if "bash" in low:
@@ -571,8 +575,8 @@ class H(BaseHTTPRequestHandler):
                 time.sleep(DELAY)
         self._chunk(b"")
 
-    def _stream_openai(self, model, calls=None):
-        reply = FINAL if calls == [] else REPLY
+    def _stream_openai(self, model, calls=None, empty=False):
+        reply = "" if empty else (FINAL if calls == [] else REPLY)
         if not self._start_sse():
             return
 
@@ -618,6 +622,12 @@ class H(BaseHTTPRequestHandler):
                      "model": model,
                      "choices": [{"index": 0, "delta": {},
                                   "finish_reason": "stop"}]}):
+            return
+        # the usage chunk a real endpoint sends with stream_options.include_usage
+        if not send({"id": "chatcmpl-mock", "object": "chat.completion.chunk",
+                     "model": model, "choices": [],
+                     "usage": {"prompt_tokens": 61, "completion_tokens": 3,
+                               "total_tokens": 64}}):
             return
         if not self._chunk(b"data: [DONE]\n\n"):
             return
@@ -749,7 +759,8 @@ class H(BaseHTTPRequestHandler):
         if path == "/v1/messages/count_tokens":
             return self._json({"input_tokens": max(1, len(raw) // 4)})
         if openai:
-            return self._stream_openai(model, scripted_step(messages))
+            empty = "mock_empty_summary" in last_user_turn(messages)[0].lower()
+            return self._stream_openai(model, scripted_step(messages), empty)
 
         events = script_for(model, messages)
         if not body.get("stream"):

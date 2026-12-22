@@ -11,6 +11,7 @@
 
 #include <stddef.h>
 #include "config.h"
+#include "../ipc/json.h"
 
 typedef struct AgentOps {
     void *ud; /* engine context */
@@ -51,6 +52,20 @@ typedef struct Provider {
     /* run one turn for `prompt`; returns 0 on completion */
     int (*run)(AgentOps *ops, const char *prompt);
     void (*free)(struct Provider *p);
+
+    /* Optional history operations, NULL when the provider keeps no model
+     * history (the mock). They are called from the session thread only
+     * while the agent is idle. */
+    /* Drop the whole model history (/clear). Returns 0 on success. */
+    int (*reset)(struct Provider *p);
+    /* Replace the history with a model-written summary plus the most recent
+     * complete turns (/compact [focus]). Fills `out` with stats and, on
+     * failure, an "error" string; never leaves a partially compacted
+     * history behind. Returns 0 when the operation ran (check the stats),
+     * -1 when the provider keeps no compactable history. */
+    int (*compact)(struct Provider *p, const char *focus, JVal *out);
+    /* Real usage and limits for /context, as keys on `out`. */
+    void (*usage)(struct Provider *p, JVal *out);
 } Provider;
 
 Provider *provider_mock_new(const struct Config *cfg);

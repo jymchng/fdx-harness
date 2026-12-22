@@ -351,7 +351,11 @@ def test_openai_compatible_stream():
     content = "".join(choice["delta"].get("content", "")
                       for chunk in parsed for choice in chunk["choices"])
     assert content.strip(), "empty OpenAI content"
-    assert parsed[-1]["choices"][0]["finish_reason"] == "stop", parsed[-1]
+    with_choices = [chunk for chunk in parsed if chunk["choices"]]
+    assert with_choices[-1]["choices"][0]["finish_reason"] == "stop", with_choices[-1]
+    # like a real endpoint with stream_options.include_usage: a final chunk
+    # with empty choices carries the usage numbers
+    assert any(chunk.get("usage") for chunk in parsed), "no usage chunk"
 
 
 def test_non_streaming_message():

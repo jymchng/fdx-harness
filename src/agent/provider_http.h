@@ -47,4 +47,7 @@ void provider_context_stats(Provider *p, JVal *out);
  * keeps no compactable history. The caller must ensure the agent is idle. */
 int provider_compact(Provider *p, const char *focus, JVal *out);
 
+/* Drop the provider history (/clear). Returns 0 on success. */
+int provider_reset(Provider *p);
+
 #endif
