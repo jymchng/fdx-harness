@@ -2236,6 +2236,22 @@ static void search_kill(App *ap, void (*op)(Editor *)) {
     search_refresh(ap);
 }
 
+/* Insert a bracketed paste into the editor, collapsing large pastes into the
+ * attachment chip. Shared by the normal input and open popups. */
+static void paste_insert(App *ap, Editor *e, const char *paste, size_t len) {
+    if (!paste || !len) return;
+    size_t lines = 1;
+    for (size_t i = 0; i < len; i++) if (paste[i] == '\n') lines++;
+    if (ux_paste_should_collapse(len, lines)) {
+        Attachment *at = app_add_attachment(ap, paste);
+        char ref[128];
+        att_ref(ref, sizeof ref, at);
+        ed_insert(e, ref, strlen(ref));
+    } else {
+        ed_insert(e, paste, len);
+    }
+}
+
 /* ---- key dispatch ---- */
 static void dispatch_conversation(App *ap, Key *k) {
     if (!ap->cur) { ap->state = ST_AGENTS_HUB; return; }
@@ -2265,6 +2281,16 @@ static void dispatch_conversation(App *ap, Key *k) {
     /* Ctrl+R search mode swallows keys until accept/cancel */
     if (ap->search_active) {
         switch (k->code) {
+            case K_PASTE: {
+                /* the reference routes a paste into the search query */
+                size_t len = 0;
+                const char *paste = term_paste(&len);
+                if (paste && len) {
+                    sb_addn(&ap->search_query, paste, len);
+                    search_step(ap);
+                }
+                return;
+            }
             case K_CHAR: {
                 char tmp[8]; int tl = 0;
                 uint32_t cp = k->cp;
@@ -2325,6 +2351,14 @@ static void dispatch_conversation(App *ap, Key *k) {
                 /* fall through */
             case K_TAB: app_popup_accept(ap); return;
             case K_ESC: app_popup_close(ap); return;
+            case K_PASTE: {
+                /* paste feeds the open menu instead of being dropped */
+                size_t len = 0;
+                const char *paste = term_paste(&len);
+                paste_insert(ap, e, paste, len);
+                popup_after_edit(ap);
+                return;
+            }
             case CTRL_KEY('s'):
                 if (ap->popup.kind == POPUP_MODEL) app_accept_model_popup(ap, 1);
                 return;
@@ -2517,16 +2551,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                                 "it will be sent as a text reference.");
                     return;
                 }
-                size_t lines = 1;
-                for (size_t i = 0; i < len; i++) if (paste[i] == '\n') lines++;
-                if (ux_paste_should_collapse(len, lines)) {
-                    Attachment *at = app_add_attachment(ap, paste);
-                    char ref[128];
-                    att_ref(ref, sizeof ref, at);
-                    ed_insert(e, ref, strlen(ref));
-                } else {
-                    ed_insert(e, paste, len);
-                }
+                paste_insert(ap, e, paste, len);
             }
             return;
         }

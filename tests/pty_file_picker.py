@@ -54,6 +54,10 @@ class App:
         while time.time() < end:
             self.pump(0.05)
 
+    def paste(self, text, settle=0.6):
+        """bracketed paste, as a terminal delivers clipboard content"""
+        self.send("\x1b[200~" + text + "\x1b[201~", settle)
+
     def open_session(self):
         assert self.wait(lambda t: "Agents Hub" in t), "hub"
         time.sleep(0.3)
@@ -165,6 +169,29 @@ def behaviour():
         check("a file created after the first index is found",
               app.wait(lambda t: "❯ + src/later.c" in t, 5), app)
         app.send("\x15")
+        app.send("@")
+        app.wait(lambda t: "src/" in t, 3)
+        app.paste("zeta")
+        check("paste feeds the open @ menu",
+              app.wait(lambda t: "@zeta" in app.input_line() and "src/zeta_main.c" in t, 3), app)
+        app.send("\x1b")
+        app.send("\x15")
+
+        app.send("/")
+        app.wait(lambda t: "/help" in t, 3)
+        app.paste("help")
+        check("paste feeds the open / menu",
+              app.wait(lambda t: app.input_line().startswith("> /help"), 3), app)
+        app.send("\x1b")
+        app.send("\x15")
+
+        app.send("\x12")                            # Ctrl+R reverse search
+        app.wait(lambda t: "reverse-search" in t, 3)
+        app.paste("hello")
+        check("paste feeds reverse search",
+              app.wait(lambda t: "reverse-search: hello" in t, 3), app)
+        app.send("\x1b")
+
         app.send("open @nosuch.txt")
         app.send("\r")
         check("Enter submits when nothing matches",
