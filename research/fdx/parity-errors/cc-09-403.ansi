@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Haiku 5.5 with high effort · API Usage Billing
+ ▝▝   ▝▝   /data/tmp/parity-errors-claude
+
+
+❯ /clear
+
+❯ MOCK_FAULT=403x10
+
+● Please run /login · API Error: 403 injected mock fault 403
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Once fixed, resend your message
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts

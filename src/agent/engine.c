@@ -1155,17 +1155,30 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         Sb s; sb_init(&s);
         sb_addf(&s, "%s %s", verb, p);
         if (tr.err) sb_addf(&s, " · %s", tr.err);
+        /* Keep the failure output visible, like the reference's
+         * "Error: Exit code N" block: the reason first, then what the
+         * command printed, bounded. It used to be dropped here, so a failed
+         * command showed a red row with no explanation anywhere. */
+        Sb d; sb_init(&d);
+        if (tr.err) sb_addf(&d, "Error: %s\n", tr.err);
+        if (tr.out && tr.out[0]) sb_add(&d, tr.out);
+        if (d.len > ACT_PREVIEW_MAX_BYTES) {
+            d.len = ACT_PREVIEW_MAX_BYTES;
+            d.s[d.len] = 0;
+        }
+        const char *detail = d.len ? d.s : NULL;
         eng_lock(a);
         if (c->bucket.live) {
-            conv_set_activity(c->bucket.live, s.s, NULL, ACT_FAIL);
+            conv_set_activity(c->bucket.live, s.s, detail, ACT_FAIL);
         } else {
-            Msg *m = conv_add_activity(&a->conv, s.s, NULL, ACT_FAIL);
+            Msg *m = conv_add_activity(&a->conv, s.s, detail, ACT_FAIL);
             eng_unlock(a);
             storage_note_activity(a, m);
             ev_post(EV_ACT, a->id);
             eng_lock(a);
         }
         eng_unlock(a);
+        sb_free(&d);
         free(s.s);
         ev_post(EV_ACT, a->id);
         bucket_reset(c);

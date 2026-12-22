@@ -17,7 +17,7 @@
 > create notes.txt
 
 ● I'll create notes.txt with a starter template. This will ask for your approval
-                                                 ↑ 53 lines above · End = latest
+                                                 ↑ 54 lines above · End = latest
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────
