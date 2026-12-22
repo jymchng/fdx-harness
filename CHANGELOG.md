@@ -24,6 +24,10 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Agents Hub inline reply composer (`Space`): the message is addressed to the
+  session it was opened on, `Enter` sends it through `agent.send_message`
+  (claiming the controller lease when needed), and `Esc` cancels. Stopped,
+  failed or unreachable sessions explain why the composer did not open.
 - Agents Hub `Ctrl+S` compact view: one flat row per session with its status
   and current task inline, mirroring Claude's toggled agents view.
 - Agents Hub details pane: `J`/`K` select a subagent and `X` stops it via

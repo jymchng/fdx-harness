@@ -44,6 +44,11 @@ typedef struct TuiSession {
     char appr_kind[16];        /* "tool" or "plan" */
     char *appr_plan;          /* plan text for plan approvals */
     char mode[24];            /* session-owned permission mode */
+    char model[96];          /* model reported by the session, "" = unknown */
+    long context_tokens;     /* estimated context use, 0 = unknown */
+    long context_window;     /* model window, 0 = unknown */
+    int context_pct;         /* used percentage, valid with context_known */
+    int context_known;       /* a session reported context metadata */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
 
     /* change list mirror (agent.get_changes) */
@@ -101,6 +106,10 @@ int  tui_hub_spawn(TuiSession *t, const char *socket_path, const char *role,
  * is claimed for the request when no controller client is attached. */
 int  tui_hub_stop(TuiSession *t, const char *socket_path, const char *agent_name,
                   char *err, size_t errn);
+/* agent.send_message for the hub reply composer (no attach); queued reports
+ * whether the session queued it behind a running turn. */
+int  tui_hub_reply(TuiSession *t, const char *socket_path, const char *text,
+                   int *queued, char *err, size_t errn);
 
 AgentStatus tui_status_from_str(const char *s);
 const char *tui_session_socket(TuiSession *t, char *out, size_t n); /* via runtime dir */

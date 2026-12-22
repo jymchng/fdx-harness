@@ -470,6 +470,10 @@ static int draw_popup(App *ap, int y_bottom) {
         int is_sel = idx == sel;
         clear_row(y, W);
         const char *raw = ap->popup.items[idx] ? ap->popup.items[idx] : "";
+        const char *row_group = group;
+        size_t rawlen = strlen(raw);
+        if (ap->popup.kind == POPUP_FILES && rawlen && raw[rawlen - 1] == '/')
+            row_group = "directory";
         int namew = desc_col - 6;
         if (namew < 4) namew = 4;
         char *nm = ellipsis1(raw, namew);
@@ -481,8 +485,8 @@ static int draw_popup(App *ap, int y_bottom) {
 
         char full[640];
         const char *ds = ap->popup.descs && ap->popup.descs[idx] ? ap->popup.descs[idx] : "";
-        if (group && *ds) snprintf(full, sizeof full, "%s · %s", group, ds);
-        else if (group)   snprintf(full, sizeof full, "%s", group);
+        if (row_group && *ds) snprintf(full, sizeof full, "%s · %s", row_group, ds);
+        else if (row_group)   snprintf(full, sizeof full, "%s", row_group);
         else              snprintf(full, sizeof full, "%s", ds);
 
         int dw = W - desc_col - 1;
@@ -792,7 +796,9 @@ static void draw_footer(App *ap, int y0) {
     } else {
         const char *hints;
         if (ap->state == ST_AGENTS_HUB) {
-            if (ap->hub_spawn_active)
+            if (ap->hub_reply_active)
+                hints = "enter send · esc cancel";
+            else if (ap->hub_spawn_active)
                 hints = "enter spawn · esc cancel";
             else if (app_session_count(ap) == 0)
                 hints = "N to create · ? for shortcuts";
@@ -931,6 +937,17 @@ static const char *hub_status_str(TuiSession *t, char *buf, size_t n) {
     return buf;
 }
 
+/* Optional session metadata: model and context use. Empty when the session
+ * is old or its provider does not report context stats. */
+static const char *hub_meta_str(TuiSession *t, char *buf, size_t n) {
+    if (t->context_known && t->context_window > 0)
+        snprintf(buf, n, "%s%s%d%% ctx", t->model[0] ? t->model : "",
+                 t->model[0] ? " · " : "", t->context_pct);
+    else
+        snprintf(buf, n, "%s", t->model);
+    return buf;
+}
+
 /* Compact hub row: one line per session with the status and what it is doing,
  * mirroring Claude's Ctrl+S view. */
 static void draw_hub_row_compact(App *ap, int y, size_t i, int W) {
@@ -944,8 +961,11 @@ static void draw_hub_row_compact(App *ap, int y, size_t i, int W) {
     char st[24];
     hub_status_str(t, st, sizeof st);
     const char *what = t->task[0] ? t->task : t->op;
-    char right[600];
-    snprintf(right, sizeof right, "%s%s%s", st, what[0] ? " · " : "", what);
+    char meta[160];
+    hub_meta_str(t, meta, sizeof meta);
+    char right[768];
+    snprintf(right, sizeof right, "%s%s%s%s%s", meta, meta[0] ? " · " : "",
+             st, what[0] ? " · " : "", what);
     char *cut = ellipsize(right, W - 8);
     put_right(y, cut, FG_GRAY, 0);
     free(cut);
@@ -959,6 +979,13 @@ static void draw_hub_row(App *ap, int y, size_t i, int with_task, int W) {
     char idlabel[96];
     snprintf(idlabel, sizeof idlabel, "session-%s", t->id);
     put_text(6, y, idlabel, FG_DEFAULT, sel ? AT_BOLD : 0, W - 6);
+    char meta[160];
+    hub_meta_str(t, meta, sizeof meta);
+    if (meta[0] && W > 34) {
+        char *cutmeta = ellipsize(meta, W - 34);
+        put_text(24, y, cutmeta, FG_GRAY, AT_DIM, W - 24);
+        free(cutmeta);
+    }
     char st[24];
     hub_status_str(t, st, sizeof st);
     put_right(y, st, t->responds && !t->hung ? FG_GRAY : ux_color(UXC_ERROR), 0);
@@ -997,6 +1024,19 @@ static void draw_spawn_bar(App *ap, int y, int W) {
     if (cx < W) put_cell(cx, y, ' ', FG_DEFAULT, AT_REV);
     const char *hint = "enter spawn · esc cancel";
     if (W - lw - (int)ap->hub_spawn_ed.buf.len > (int)strlen(hint) + 2)
+        put_right(y, hint, FG_GRAY, AT_DIM);
+}
+
+static void draw_reply_bar(App *ap, int y, int W) {
+    char label[64];
+    snprintf(label, sizeof label, "Reply to session-%s: ", ap->hub_reply_id);
+    int lw = str_disp_width(label);
+    put_text(0, y, label, FG_GRAY, AT_DIM, W);
+    put_text(lw, y, ap->hub_reply_ed.buf.s, FG_DEFAULT, 0, W - lw);
+    int cx = lw + prefix_width(ap->hub_reply_ed.buf.s, ap->hub_reply_ed.cur);
+    if (cx < W) put_cell(cx, y, ' ', FG_DEFAULT, AT_REV);
+    const char *hint = "enter send · esc cancel";
+    if (W - lw - (int)ap->hub_reply_ed.buf.len > (int)strlen(hint) + 2)
         put_right(y, hint, FG_GRAY, AT_DIM);
 }
 
@@ -1082,15 +1122,31 @@ static void draw_hub_details(App *ap, int y0, int rows, int W) {
     y++;
     if (y >= ymax) return;
 
+    if (t->model[0] || t->context_known) {
+        char meta[160];
+        hub_meta_str(t, meta, sizeof meta);
+        if (compact)
+            snprintf(line, sizeof line, "  meta %s · tok %ld/%ld", meta,
+                     t->context_tokens, t->context_window);
+        else
+            snprintf(line, sizeof line, "  model    %s · context %ld/%ld tokens", meta,
+                     t->context_tokens, t->context_window);
+        cut = ellipsize(line, W);
+        put_text(0, y, cut, FG_DEFAULT, 0, W);
+        free(cut);
+        y++;
+        if (y >= ymax) return;
+    }
+
     /* agents section: mirror of the selected session's agent.list */
     int have = ap->hub_agents && !strcmp(ap->hub_agents_id, t->id);
     size_t na = have ? j_arr_len(ap->hub_agents) : 0;
     if (have) snprintf(line, sizeof line, "  agents · %zu", na);
     else snprintf(line, sizeof line, "  agents · unavailable");
     put_text(0, y, line, FG_DEFAULT, AT_BOLD, W);
-    if (W >= 72 && !ap->hub_spawn_active)
+    if (W >= 72 && !ap->hub_spawn_active && !ap->hub_reply_active)
         put_right(y, "A spawn · J/K select · x stop", FG_GRAY, AT_DIM);
-    else if (W >= 44 && !ap->hub_spawn_active)
+    else if (W >= 44 && !ap->hub_spawn_active && !ap->hub_reply_active)
         put_right(y, "A spawn", FG_GRAY, AT_DIM);
     y++;
     if (ap->hub_note[0] && y < ymax) {
@@ -1279,11 +1335,19 @@ static void draw_rewind(App *ap, int y0, int rows) {
 static void draw_hub(App *ap, int y0, int height) {
     int W = term_w();
     int H = term_h();
-    int prompt = (ap->rename_active || ap->hub_spawn_active) ? 1 : 0;
-    int rows = height - prompt;
+    int prompt = (ap->rename_active || ap->hub_spawn_active || ap->hub_reply_active) ? 1 : 0;
+    int note = (ap->hub_note[0] && !ap->hub_details && !prompt) ? 1 : 0;
+    int rows = height - prompt - note;
     if (rows < 1) rows = 1;
     if (ap->rename_active) draw_rename_bar(ap, y0 + height - 1, W);
     else if (ap->hub_spawn_active) draw_spawn_bar(ap, y0 + height - 1, W);
+    else if (ap->hub_reply_active) draw_reply_bar(ap, y0 + height - 1, W);
+    else if (note) {
+        char *cut = ellipsize(ap->hub_note, W - 4);
+        put_text(2, y0 + height - 1, cut,
+                 ap->hub_note_err ? ux_color(UXC_ERROR) : ux_color(UXC_SUCCESS), 0, W - 4);
+        free(cut);
+    }
     hub_sort(ap);
     if (ap->hub_sel >= (int)ap->nsess) ap->hub_sel = ap->nsess ? (int)ap->nsess - 1 : 0;
     if (ap->hub_sel < 0) ap->hub_sel = 0;
@@ -1518,17 +1582,33 @@ static void draw_approval(App *ap, int y0, int rows) {
     put_text(1, y, "Do you want to proceed?", FG_DEFAULT, 0, W - 2);
     y++;
 
-    for (int i = 0; i < UX_PERM_OPTION_COUNT && y < ymax - 2; i++) {
+    int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title);
+    UxPermOption opts[UX_PERM_OPTION_COUNT];
+    int nopts = ux_perm_options(is_exec, opts);
+    for (int i = 0; i < nopts && y < ymax - 2; i++) {
         int sel = ap->appr_sel == i;
-        char opt[160];
-        snprintf(opt, sizeof opt, "%s %d. %s", sel ? "❯" : " ", i + 1,
-                 ux_perm_label((UxPermOption)i));
+        char opt[256];
+        if (opts[i] == UX_PERM_YES_PROJECT) {
+            /* the full sentence does not fit at 80 columns: wrap it */
+            char *dir = ellipsize(ap->root && ap->root[0] ? ap->root : "project", 40);
+            snprintf(opt, sizeof opt, "%s %d. Yes, and always allow access to %s",
+                     sel ? "❯" : " ", i + 1, dir);
+            free(dir);
+            put_text(1, y, opt, sel ? FG_DEFAULT : FG_GRAY, sel ? AT_BOLD : 0, W - 2);
+            y++;
+            if (y < ymax - 2) {
+                put_text(6, y, "from this project", sel ? FG_DEFAULT : FG_GRAY, sel ? AT_BOLD : 0, W - 6);
+                y++;
+            }
+            continue;
+        }
+        snprintf(opt, sizeof opt, "%s %d. %s", sel ? "❯" : " ", i + 1, ux_perm_label(opts[i]));
         put_text(1, y, opt, sel ? FG_DEFAULT : FG_GRAY, sel ? AT_BOLD : 0, W - 2);
         y++;
     }
     if (ap->appr_comment_open && y < ymax - 1) {
         char cf[256];
-        const char *field = ap->appr_sel == UX_PERM_OPTION_COUNT - 1 ? "feedback" : "comment";
+        const char *field = ap->appr_sel == nopts - 1 ? "feedback" : "comment";
         snprintf(cf, sizeof cf, "%s: %s█", field, ap->appr_comment.s);
         put_text(1, y, cf, FG_DEFAULT, 0, W - 2);
     } else if (y < ymax - 1) {

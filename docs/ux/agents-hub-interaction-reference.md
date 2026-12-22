@@ -91,13 +91,16 @@ Implemented in this delivery:
   row turns `Stopped` and the `agent.list` mirror refreshes);
 - `Ctrl+S` compact view: one flat row per session with `STATUS · task`
   inline, matching Claude's toggled view;
+- inline reply composer (`Space`): targeted at the session it was opened on,
+  `Enter` sends through `agent.send_message`, `Esc` cancels, and stopped or
+  unreachable sessions explain why it did not open;
 - empty state explaining creation and detach persistence.
 
 ## Gaps against the directive
 
 - No expandable details (role, progress, activity, output, errors).
-- No message/cancel actions for the session from the hub (individual agents
-  can be stopped in the details pane).
+- No session cancel action from the hub (replies are inline, and individual
+  agents can be stopped in the details pane).
 - The 12 directive states collapse to the 6 `AgentStatus` values; the
   engine's finer task states are not in the session status event.
 - No dedicated live-update animation beyond the status glyph/spinner.

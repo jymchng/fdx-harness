@@ -267,6 +267,69 @@ static void hub_agent_stop(App *ap) {
     ap->dirty = 1;
 }
 
+/* Space in the hub: compose a reply without attaching. A stopped, failed or
+ * unreachable session cannot take a message, so say why instead of opening a
+ * dead input. */
+static void hub_reply_open(App *ap) {
+    ap->hub_note[0] = 0;
+    ap->hub_note_err = 0;
+    TuiSession *t = hub_selected(ap);
+    if (!t) return;
+    const char *why = NULL;
+    if (!t->responds) why = "not running";
+    else if (t->hung) why = "not responding";
+    else if (t->status == AG_STOPPED) why = "stopped";
+    else if (t->status == AG_FAILED) why = "failed";
+    if (why) {
+        snprintf(ap->hub_note, sizeof ap->hub_note,
+                 "session-%s is %s - restart it from the CLI (fdx session restart)", t->id, why);
+        ap->hub_note_err = 1;
+        ap->dirty = 1;
+        return;
+    }
+    ap->hub_reply_active = 1;
+    snprintf(ap->hub_reply_id, sizeof ap->hub_reply_id, "%s", t->id);
+    ed_clear(&ap->hub_reply_ed);
+    ap->dirty = 1;
+}
+
+/* Enter in the reply composer: agent.send_message to the session the composer
+ * was opened on, even if the hub selection moved since. */
+static void hub_reply_submit(App *ap) {
+    ap->hub_note[0] = 0;
+    ap->hub_note_err = 0;
+    if (ap->hub_reply_ed.buf.len == 0) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "type a message first");
+        ap->hub_note_err = 1;
+        ap->dirty = 1;
+        return;
+    }
+    TuiSession *t = app_session_by_id(ap, ap->hub_reply_id);
+    if (!t || !t->responds || t->hung) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "session is gone or stopped");
+        ap->hub_note_err = 1;
+        ap->hub_reply_active = 0;
+        ap->dirty = 1;
+        return;
+    }
+    char sock[700];
+    pthread_mutex_lock(&ap->smgr_mx);
+    session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    char err[160] = "";
+    int queued = 0;
+    if (tui_hub_reply(t, sock, ap->hub_reply_ed.buf.s, &queued, err, sizeof err) == 0) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "sent%s to session-%s",
+                 queued ? " (queued)" : "", t->id);
+        ed_clear(&ap->hub_reply_ed);
+        ap->hub_reply_active = 0;
+    } else {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "%s", err[0] ? err : "send failed");
+        ap->hub_note_err = 1;
+    }
+    ap->dirty = 1;
+}
+
 /* Enter in the spawn bar: agent.create on the selected session, then
  * refresh the details mirror. Failures keep the typed prompt. */
 static void hub_spawn_submit(App *ap) {
@@ -998,8 +1061,9 @@ static const char *approval_tool_name(const char *title) {
     return "run";
 }
 
-/* "don't ask again" for a shell approval persists a Bash(target) allow rule
- * (file edits stay session-scoped, like Claude Code). */
+/* "always allow access to <dir> from this project": a directory-scoped Bash
+ * rule persisted in the project's local settings (never the user's). File
+ * edits keep the session-scoped option instead, like Claude Code. */
 static void persist_approval_rule(App *ap, TuiSession *t) {
     if (!t || t->appr_destructive) return;
     const char *title = t->appr_title ? t->appr_title : "";
@@ -1008,14 +1072,44 @@ static void persist_approval_rule(App *ap, TuiSession *t) {
         return;
     const char *tool = approval_tool_name(title);
     if (strcmp(tool, "run") && strcmp(tool, "test.run")) return;
+    if (!(ap->root && ap->root[0])) {
+        sys_msg_error(ap, xstrdup("No project directory to scope the rule to; use the session option."));
+        return;
+    }
     char rule[FDX_PERM_RULE_MAX];
-    snprintf(rule, sizeof rule, "Bash(%s)", t->appr_target ? t->appr_target : "");
+    snprintf(rule, sizeof rule, "Bash(*%s*)", ap->root);
     if (!config_perm_valid(rule)) return;
     config_perm_add(&ap->cfg.perm_allow, rule, PERM_SRC_RUNTIME);
     char path[1024];
-    perm_scope_path(ap, ap->root && ap->root[0] ? "local" : "user", path, sizeof path);
+    perm_scope_path(ap, "local", path, sizeof path);
     if (config_perm_settings_add(path, "allow", rule) == 0)
         sys_msg(ap, xstrdupf("Saved permission rule %s to %s", rule, path_tilde(path)));
+}
+
+/* Resolve one approval with the chosen option. The scope matters: the
+ * session option lives in the agent manager, the project option in the
+ * project's local settings, and the auto option changes the session mode. */
+static void apply_perm_option(App *ap, TuiSession *t, UxPermOption option, const char *comment) {
+    switch (option) {
+        case UX_PERM_YES_SESSION:
+            tui_approve_ex(t, 1, comment);
+            break;
+        case UX_PERM_YES_PROJECT:
+            persist_approval_rule(ap, t);
+            tui_approve_ex(t, 0, comment);
+            break;
+        case UX_PERM_YES_AUTO:
+            if (tui_set_mode(t, "auto") == 0) ap->mode = UX_MODE_AUTO;
+            tui_approve_ex(t, 0, comment);
+            break;
+        case UX_PERM_YES:
+            tui_approve_ex(t, 0, comment);
+            break;
+        case UX_PERM_NO:
+        default:
+            tui_reject_ex(t, comment);
+            break;
+    }
 }
 
 static void cmd_permissions(App *ap, const char *arg) {
@@ -1929,7 +2023,7 @@ static void dispatch(App *ap, Key *k) {
     /* Shift+Tab cycles the permission mode everywhere except in the
      * approval dialog (Tab amends) and the hub rename prompt (text input) */
     if (k->code == K_BTAB && ap->state != ST_APPROVAL &&
-        !ap->rename_active && !ap->hub_spawn_active) {
+        !ap->rename_active && !ap->hub_spawn_active && !ap->hub_reply_active) {
         UxMode next = ux_mode_next(ap->mode);
         if (ap->cur && ap->cur->attached) {
             /* the session owns the mode: show it only when it accepted */
@@ -1949,7 +2043,7 @@ static void dispatch(App *ap, Key *k) {
             ap->transcript_off += 3 * dir;
             if (ap->transcript_off < 0) ap->transcript_off = 0;
         } else if (ap->state == ST_AGENTS_HUB && !ap->rename_active &&
-                   !ap->hub_spawn_active) {
+                   !ap->hub_spawn_active && !ap->hub_reply_active) {
             ap->hub_sel -= dir;
             if (ap->hub_sel < 0) ap->hub_sel = 0;
             if (ap->hub_sel >= (int)ap->nsess) ap->hub_sel = ap->nsess ? (int)ap->nsess - 1 : 0;
@@ -1976,6 +2070,34 @@ static void dispatch(App *ap, Key *k) {
         case ST_CONVERSATION: dispatch_conversation(ap, k); break;
         case ST_AGENTS_HUB: {
             size_t n = ap->nsess;
+            if (ap->hub_reply_active) {       /* Space prompt owns the keys */
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(&ap->hub_reply_ed, k->cp); break;
+                    case K_BSP: ed_backspace(&ap->hub_reply_ed); break;
+                    case K_DEL: ed_delete(&ap->hub_reply_ed); break;
+                    case K_LEFT: ed_left(&ap->hub_reply_ed); break;
+                    case K_RIGHT: ed_right(&ap->hub_reply_ed); break;
+                    case K_HOME: ed_home(&ap->hub_reply_ed); break;
+                    case K_END: ed_end(&ap->hub_reply_ed); break;
+                    case CTRL_KEY('a'): ed_home(&ap->hub_reply_ed); break;
+                    case CTRL_KEY('e'): ed_end(&ap->hub_reply_ed); break;
+                    case CTRL_KEY('u'): ed_kill_home(&ap->hub_reply_ed); break;
+                    case CTRL_KEY('k'): ed_kill_end(&ap->hub_reply_ed); break;
+                    case CTRL_KEY('w'): ed_kill_word(&ap->hub_reply_ed); break;
+                    case CTRL_KEY('y'): ed_yank(&ap->hub_reply_ed); break;
+                    case K_ALT:
+                        if (k->cp == 'y') ed_yank_pop(&ap->hub_reply_ed);
+                        break;
+                    case K_ENTER: hub_reply_submit(ap); break;
+                    case K_ESC:
+                        ap->hub_reply_active = 0;
+                        ap->hub_note[0] = 0;
+                        break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
             if (ap->hub_spawn_active) {       /* A prompt owns the keys */
                 switch (k->code) {
                     case K_CHAR: ed_insert_cp(&ap->hub_spawn_ed, k->cp); break;
@@ -2090,11 +2212,8 @@ static void dispatch(App *ap, Key *k) {
                 }
                 case K_CHAR: {
                     if (k->cp == ' ') {
-                        /* reply: open the selected session, input focused */
-                        if (n > 0) {
-                            TuiSession *t = ap->sess[ap->hub_sel];
-                            if (t->responds) attach_and_open(ap, t);
-                        }
+                        /* reply in place: a composer targeted at this session */
+                        hub_reply_open(ap);
                     } else if (k->cp == 'n' || k->cp == 'N') {
                         ap->state = ST_NEW_AGENT;
                         ed_clear(&ap->new_ed);
@@ -2397,17 +2516,20 @@ static void dispatch(App *ap, Key *k) {
         case ST_APPROVAL: {
             TuiSession *t = app_pending_approval_session(ap);
             int is_plan = t && !strcmp(t->appr_kind, "plan");
-            int nopts = is_plan ? 3 : UX_PERM_OPTION_COUNT;
+            int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title);
+            UxPermOption opts[UX_PERM_OPTION_COUNT];
+            int nopts = is_plan ? 3 : ux_perm_options(is_exec, opts);
             /* Tab opens/closes the comment field (Claude Code approval UX) */
             if (ap->appr_comment_open) {
                 switch (k->code) {
                     case K_TAB: ap->appr_comment_open = 0; return;
                     case K_ENTER: {
                         if (t) {
-                            if (ap->appr_sel == nopts - 1) tui_reject_ex(t, ap->appr_comment.s);
-                            else {
-                                if (!is_plan && ap->appr_sel == 1) persist_approval_rule(ap, t);
-                                tui_approve_ex(t, ap->appr_sel == 0, ap->appr_comment.s);
+                            if (is_plan) {
+                                if (ap->appr_sel == nopts - 1) tui_reject_ex(t, ap->appr_comment.s);
+                                else tui_approve_ex(t, ap->appr_sel == 0, ap->appr_comment.s);
+                            } else {
+                                apply_perm_option(ap, t, opts[ap->appr_sel], ap->appr_comment.s);
                             }
                         }
                         sb_clear(&ap->appr_comment);
@@ -2469,10 +2591,11 @@ static void dispatch(App *ap, Key *k) {
                         break;
                     }
                     if (t) {
-                        if (ap->appr_sel == nopts - 1) tui_reject(t);
-                        else {
-                            if (!is_plan && ap->appr_sel == 1) persist_approval_rule(ap, t);
-                            tui_approve(t, ap->appr_sel == 0);
+                        if (is_plan) {
+                            if (ap->appr_sel == nopts - 1) tui_reject(t);
+                            else tui_approve(t, ap->appr_sel == 0);
+                        } else {
+                            apply_perm_option(ap, t, opts[ap->appr_sel], NULL);
                         }
                     }
                     ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;

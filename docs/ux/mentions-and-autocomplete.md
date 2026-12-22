@@ -45,23 +45,27 @@ read) — the UI never fakes success.
 - Candidates (`src/fileindex.c`): in a git work tree, tracked plus untracked
   files with ignore rules applied, including nested repositories and
   submodules; elsewhere a directory walk that skips VCS metadata and common
-  build directories. Directories themselves are not offered (the reference
-  does offer them) `[DEVIATION]`.
+  build directories. Directories are offered too, with a trailing `/`
+  (`src/`), matching the reference's `+ src/` rows.
 - The index is built on a worker thread, cached for the session and refreshed
   each time the picker opens. The menu shows `indexing files…` until the first
   list exists.
-- Limits: 50,000 files, 16 MB of path text and 30 s per build. When one is hit
-  the menu says that only the first N files are indexed.
+- Limits: 50,000 files, 16 MB of path text and 30 s per build (directories are
+  indexed alongside the files and do not consume the file cap). When one is
+  hit the menu says that only the first N files are indexed.
 - Symlinked directories are never entered; a symlink is offered only if it
   resolves to a regular file inside the project.
 - Ranking: basename prefix, basename substring, path substring, subsequence;
-  then shorter paths, then byte order. ASCII case is ignored. The best 200 are
+  then shorter paths, then byte order. ASCII case is ignored. Because a
+  directory's basename keeps its trailing slash, `@src` ranks `src/` before
+  `src/main.c`, and a deeper directory before its children. The best 200 are
   selectable; the badge counts all matches.
 - Every edit filters the full list again, so Backspace widens the results.
 - Keys: ↑↓ select · Tab/Enter accept · Esc close. Enter sends the prompt when
   the mention is already a complete path or nothing matches, as in the
   reference. Other editing keys close the menu and act normally.
-- Insertion: `@path` plus a space; `@"my path"` when the path has blanks.
+- Insertion: `@path` plus a space; `@"my path"` when the path has blanks. A
+  directory is inserted with its trailing slash (`@src/ `).
 - Cross-session mentions (reference v2.1.232+ suggests live sessions
   after `@`+letter): fdx's equivalent is the Agents Hub (Ctrl+G) —
   different surface, same capability class `[DEVIATION]`.

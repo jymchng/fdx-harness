@@ -59,8 +59,19 @@ static void test_command_registry(void) {
 
 static void test_permissions_and_modes(void) {
     CHECK(strcmp(ux_perm_label(UX_PERM_YES), "Yes") == 0);
-    CHECK(strstr(ux_perm_label(UX_PERM_YES_ALWAYS), "don't ask again") != NULL);
+    CHECK(strstr(ux_perm_label(UX_PERM_YES_SESSION), "session") != NULL);
+    CHECK(strstr(ux_perm_label(UX_PERM_YES_PROJECT), "from this project") != NULL);
+    CHECK(strstr(ux_perm_label(UX_PERM_YES_AUTO), "auto mode") != NULL);
     CHECK(strcmp(ux_perm_label(UX_PERM_NO), ux_perm_label(UX_PERM_NO)) == 0);
+    /* file edits keep three options; exec dialogs add project + auto */
+    UxPermOption opts[UX_PERM_OPTION_COUNT];
+    int n = ux_perm_options(0, opts);
+    CHECK(n == 3 && opts[0] == UX_PERM_YES && opts[1] == UX_PERM_YES_SESSION && opts[2] == UX_PERM_NO);
+    n = ux_perm_options(1, opts);
+    CHECK(n == 5 && opts[2] == UX_PERM_YES_PROJECT && opts[3] == UX_PERM_YES_AUTO && opts[4] == UX_PERM_NO);
+    CHECK(ux_perm_is_exec("run", "Execute command"));
+    CHECK(ux_perm_is_exec("test.run", "Run validation"));
+    CHECK(!ux_perm_is_exec("create", "Create file"));
 
     /* Shift+Tab cycle follows the observed Claude Code order and wraps */
     UxMode m = UX_MODE_MANUAL;

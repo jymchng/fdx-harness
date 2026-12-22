@@ -205,11 +205,32 @@ int ux_command_ghost_extra(const char *token) {
 
 const char *ux_perm_label(UxPermOption o) {
     switch (o) {
-        case UX_PERM_YES:        return "Yes";
-        case UX_PERM_YES_ALWAYS: return "Yes, and don't ask again (session)";
-        case UX_PERM_NO:         return "No, tell fdx what to do differently (esc)";
-        default:                 return "?";
+        case UX_PERM_YES:         return "Yes";
+        case UX_PERM_YES_SESSION: return "Yes, and don't ask again (session)";
+        case UX_PERM_YES_PROJECT: return "Yes, and always allow access to the project directory from this project";
+        case UX_PERM_YES_AUTO:    return "Yes, and switch to auto mode";
+        case UX_PERM_NO:          return "No, tell fdx what to do differently (esc)";
+        default:                  return "?";
     }
+}
+
+int ux_perm_is_exec(const char *tool, const char *title) {
+    if (tool && (!strcmp(tool, "run") || !strcmp(tool, "test.run") ||
+                 !strcmp(tool, "build.run") || !strcmp(tool, "lint.run")))
+        return 1;
+    return title && strcasestr(title, "command") != NULL;
+}
+
+int ux_perm_options(int exec, UxPermOption *out) {
+    int n = 0;
+    out[n++] = UX_PERM_YES;
+    out[n++] = UX_PERM_YES_SESSION;
+    if (exec) {
+        out[n++] = UX_PERM_YES_PROJECT;
+        out[n++] = UX_PERM_YES_AUTO;
+    }
+    out[n++] = UX_PERM_NO;
+    return n;
 }
 
 /* ---------- permission modes ---------- */

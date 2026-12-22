@@ -489,12 +489,28 @@ def render_main():
         settle(app)
         goldens["35-hub-compact"] = frame(app)
         send(app, "\x13", 0.5)                          # Ctrl+S back to sections
+        send(app, " ", 0.5)                             # Space opens the reply composer
+        send(app, "one more question", 0.4)
+        settle(app)
+        goldens["36-hub-reply"] = frame(app)
+        send(app, "\x1b", 0.5)                          # cancel the composer
         send(app, "\t", 0.8)                            # Tab details
         send(app, "j", 0.4)                             # select the first agent
         settle(app)
         goldens["25-hub-details"] = frame(app)
         send(app, "\t", 0.4)                            # close details
         send(app, "\x1b", 0.5)                          # back to conversation
+
+
+        # 10c exec approval: wider option set (project allow + switch to auto)
+        send(app, "\x15", 0.3)
+        send(app, "run echo hello\r", 0.6)
+        assert wait_for(app, "Execute command", 10.0), "exec approval card"
+        settle(app)
+        goldens["10c-exec-approval"] = frame(app)
+        send(app, "\r", 2.0)                            # approve once; echo runs
+        assert wait_idle(app), "idle after exec approval"
+        settle(app)
 
         # 23 interrupted response — last screen so the timing-variable partial
         # stream text never lands in the background of any golden frame.
