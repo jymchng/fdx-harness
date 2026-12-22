@@ -363,6 +363,35 @@ static void scenario_probe(AgentOps *o, const char *rest) {
     free(out);
 }
 
+static void scenario_terminal(AgentOps *o) {
+    emit(o, "I'll start a background command, read it and stop it.\n\n");
+    o->brk(o->ud);
+
+    o->op(o->ud, "Starting background command");
+    char *out = call_tool(o, "terminal.start", "echo hello from background; sleep 30", NULL, NULL);
+    char id[32] = "";
+    if (out) snprintf(id, sizeof id, "%s", out);
+    free(out);
+    emit(o, "Started ");
+    emit(o, id[0] ? id : "nothing");
+    emit(o, ".\n\n");
+    o->brk(o->ud);
+    if (!id[0]) return;
+
+    o->op(o->ud, "Reading background output");
+    out = call_tool(o, "terminal.read", id, NULL, NULL);
+    emit(o, "Output: ");
+    emit(o, out && *out ? out : "(no output yet)");
+    emit(o, "\n\n");
+    o->brk(o->ud);
+    free(out);
+
+    o->op(o->ud, "Stopping background command");
+    out = call_tool(o, "terminal.stop", id, NULL, NULL);
+    emit(o, "Stopped the background command.\n");
+    free(out);
+}
+
 static void scenario_default(AgentOps *o, const char *task) {
     emit(o, "I'll start by looking at the project so the plan is grounded in the real code.\n\n");
     o->brk(o->ud);
@@ -747,6 +776,8 @@ static int mock_run(AgentOps *ops, const char *prompt) {
         }
     } else if (str_starts_ci(prompt, "plan ") || str_ieq(prompt, "plan")) {
         scenario_plan(ops, prompt);
+    } else if (str_contains_ci(low, "terminal demo")) {
+        scenario_terminal(ops);
     } else if (str_contains_ci(low, "git status")) {
         scenario_git(ops, "status");
     } else if (str_contains_ci(low, "git diff")) {
