@@ -908,7 +908,14 @@ static void draw_footer(App *ap, int y0) {
         size_t a = 0, b = 0;
         ux_selection_range(&ap->sel, &a, &b);
         char vline[384];
-        if (ap->sel_pattern_active)
+        if (ap->sel_replace_active) {
+            size_t ra = 0, rb = 0;
+            ux_selection_range(&ap->sel, &ra, &rb);
+            size_t cnt = ux_regex_count_range(ap->sel_text.s, ap->sel_regex, ra, rb, 200);
+            snprintf(vline, sizeof vline,
+                     "  REPLACE %s -> \"%s\" · %zu matches · enter one · tab all · esc cancel",
+                     ap->sel_regex, ap->sel_replace.s ? ap->sel_replace.s : "", cnt);
+        } else if (ap->sel_pattern_active)
             snprintf(vline, sizeof vline, "  REGEX: %s█ · enter search · esc cancel",
                      ap->sel_pattern.s ? ap->sel_pattern.s : "");
         else if (ap->sel_regex[0])

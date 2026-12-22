@@ -2680,6 +2680,44 @@ static void selection_begin(App *ap) {
     ap->dirty = 1;
 }
 
+/* Replace inside the selection: the buffer is a copy workspace, so this
+ * edits sel_text only (copy/append afterwards). One undo step. */
+static void selection_replace(App *ap, int all) {
+    size_t a = 0, b = 0;
+    if (!ux_selection_range(&ap->sel, &a, &b)) {
+        toast(ap, UX_TOAST_ERROR, "nothing selected");
+        return;
+    }
+    char err[128] = "";
+    size_t done = 0;
+    size_t from = all ? a : ap->sel.head;
+    char *next = ux_regex_replace(ap->sel_text.s, ap->sel_regex, ap->sel_replace.s,
+                                  a, b, all, from, &done, err, sizeof err);
+    if (!next) {
+        toast(ap, UX_TOAST_ERROR, err[0] ? err : "no match in the selection");
+        return;
+    }
+    free(ap->sel_undo);
+    ap->sel_undo = xstrdup(ap->sel_text.s);
+    ap->sel_undo_anchor = ap->sel.anchor;
+    ap->sel_undo_head = ap->sel.head;
+    ap->sel_undo_valid = 1;
+    size_t oldlen = ap->sel_text.len;
+    sb_clear(&ap->sel_text);
+    sb_add(&ap->sel_text, next);
+    free(next);
+    size_t newb = b + (ap->sel_text.len - oldlen);
+    if (newb > ap->sel_text.len) newb = ap->sel_text.len;
+    ux_selection_start(&ap->sel, a);
+    ux_selection_head(&ap->sel, newb);
+    ap->sel_replace_active = 0;
+    ap->sel_match_count = ux_regex_count_range(ap->sel_text.s, ap->sel_regex, a, newb, 200);
+    char fb[64];
+    snprintf(fb, sizeof fb, "%zu replaced", done);
+    toast(ap, UX_TOAST_TURN_DONE, fb);
+    ap->dirty = 1;
+}
+
 /* Copy the visual selection into the ring with the shared policy. */
 static void selection_copy(App *ap) {
     char *text = ux_selection_text(&ap->sel, ap->sel_text.s);
@@ -2893,6 +2931,24 @@ static void dispatch(App *ap, Key *k) {
 
     if (ux_selection_active(&ap->sel)) {
         char ch = k->code == K_CHAR ? (char)k->cp : 0;
+        if (ap->sel_replace_active) {    /* replace prompt owns the keys */
+            if (k->code == K_ESC) {
+                ap->sel_replace_active = 0;
+            } else if (k->code == K_ENTER) {
+                selection_replace(ap, 0);
+            } else if (k->code == K_TAB) {
+                selection_replace(ap, 1);
+            } else if (k->code == K_BSP) {
+                if (ap->sel_replace.len) {
+                    ap->sel_replace.len--;
+                    ap->sel_replace.s[ap->sel_replace.len] = 0;
+                }
+            } else if (k->code == K_CHAR) {
+                sb_add_cp(&ap->sel_replace, k->cp);
+            }
+            ap->dirty = 1;
+            return;
+        }
         if (ap->sel_pattern_active) {    /* regex prompt owns the keys */
             if (k->code == K_ESC) {
                 ap->sel_pattern_active = 0;
@@ -2940,6 +2996,22 @@ static void dispatch(App *ap, Key *k) {
             sb_clear(&ap->sel_pattern);
             char *sel = ux_selection_text(&ap->sel, ap->sel_text.s);
             if (sel) { sb_add(&ap->sel_pattern, sel); free(sel); }
+        } else if (ch == 'R') {
+            if (!ap->sel_regex[0]) toast(ap, UX_TOAST_ERROR, "press r first to set a pattern");
+            else { ap->sel_replace_active = 1; sb_clear(&ap->sel_replace); }
+        } else if (ch == 'u') {
+            if (ap->sel_undo_valid) {
+                sb_clear(&ap->sel_text);
+                sb_add(&ap->sel_text, ap->sel_undo);
+                free(ap->sel_undo);
+                ap->sel_undo = NULL;
+                ap->sel_undo_valid = 0;
+                ux_selection_start(&ap->sel, ap->sel_undo_anchor);
+                ux_selection_head(&ap->sel, ap->sel_undo_head);
+                toast(ap, UX_TOAST_TURN_DONE, "replace undone");
+            } else {
+                toast(ap, UX_TOAST_ERROR, "nothing to undo");
+            }
         } else if (ch == 'n' || ch == 'N') {
             if (!ap->sel_regex[0]) {
                 toast(ap, UX_TOAST_ERROR, "no regex yet: press r to enter one");

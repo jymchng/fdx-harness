@@ -691,6 +691,42 @@ size_t ux_regex_count(const char *text, const char *pattern, size_t max) {
     return n == (size_t)-1 ? 0 : n;
 }
 
+size_t ux_regex_count_range(const char *text, const char *pattern,
+                            size_t start, size_t end, size_t max) {
+    size_t starts[UX_REGEX_MAX_MATCHES], ends[UX_REGEX_MAX_MATCHES];
+    if (max > UX_REGEX_MAX_MATCHES) max = UX_REGEX_MAX_MATCHES;
+    size_t n = regex_matches(text, pattern, starts, ends, UX_REGEX_MAX_MATCHES, NULL, 0);
+    if (n == (size_t)-1) return 0;
+    size_t hit = 0;
+    for (size_t i = 0; i < n && hit < max; i++)
+        if (starts[i] >= start && ends[i] <= end) hit++;
+    return hit;
+}
+
+char *ux_regex_replace(const char *text, const char *pattern, const char *replacement,
+                       size_t start, size_t end, int all, size_t from,
+                       size_t *replaced, char *err, size_t errn) {
+    if (replaced) *replaced = 0;
+    size_t starts[UX_REGEX_MAX_MATCHES], ends[UX_REGEX_MAX_MATCHES];
+    size_t n = regex_matches(text, pattern, starts, ends, UX_REGEX_MAX_MATCHES, err, errn);
+    if (n == (size_t)-1) return NULL;
+    Sb out; sb_init(&out);
+    size_t pos = 0, done = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (starts[i] < start || ends[i] > end) continue;
+        if (!all && starts[i] < from) continue;
+        sb_addn(&out, text + pos, starts[i] - pos);
+        sb_add(&out, replacement ? replacement : "");
+        pos = ends[i];
+        done++;
+        if (!all) break;
+    }
+    if (done == 0) { sb_free(&out); return NULL; }
+    sb_add(&out, text + pos);
+    if (replaced) *replaced = done;
+    return out.s;
+}
+
 void ux_selection_all(UxSelection *s, const char *text) {
     if (!s) return;
     s->active = 1;

@@ -322,6 +322,25 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_regex_count(rxtext, "[0-9]", 2) == 2);
     ux_selection_all(&sel, rxtext);
     CHECK(ux_selection_active(&sel) && sel.anchor == 0 && sel.head == strlen(rxtext));
+
+    /* replace only inside the given range, one or all */
+    const char *rt = "a1 b2 c3";
+    size_t rep = 0;
+    char rerr2[128] = "";
+    char *nr = ux_regex_replace(rt, "[0-9]", "X", 3, 5, 1, 3, &rep, rerr2, sizeof rerr2);
+    CHECK(nr && rep == 1 && !strcmp(nr, "a1 bX c3"));
+    free(nr);
+    nr = ux_regex_replace(rt, "[0-9]", "X", 0, 5, 1, 0, &rep, rerr2, sizeof rerr2);
+    CHECK(nr && rep == 2 && !strcmp(nr, "aX bX c3"));
+    free(nr);
+    nr = ux_regex_replace(rt, "[0-9]", "X", 3, 5, 0, 5, &rep, rerr2, sizeof rerr2);
+    CHECK(nr == NULL && rep == 0);
+    nr = ux_regex_replace(rt, "[0-9]", "X", 0, 8, 1, 0, &rep, rerr2, sizeof rerr2);
+    CHECK(nr && rep == 3 && !strcmp(nr, "aX bX cX"));
+    free(nr);
+    CHECK(ux_regex_count_range(rt, "[0-9]", 3, 5, 100) == 1);
+    CHECK(ux_regex_count_range(rt, "[0-9]", 0, 8, 100) == 3);
+    CHECK(ux_regex_count_range(rt, "(", 0, 8, 100) == 0);
     CHECK(ux_is_double_click(1000, 2, 2, 1300));
     CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */

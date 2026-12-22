@@ -223,7 +223,17 @@ int ux_regex_find(const char *text, const char *pattern, size_t from, int dir,
 /* Count matches, bounded by max (and UX_REGEX_MAX_MATCHES); 0 on bad input. */
 size_t ux_regex_count(const char *text, const char *pattern, size_t max);
 /* Select the whole buffer. */
+void ux_selection_all(UxSelection *s, const char *text);/* Select the whole buffer. */
 void ux_selection_all(UxSelection *s, const char *text);
+/* Count regex matches fully inside [start,end), bounded. */
+size_t ux_regex_count_range(const char *text, const char *pattern,
+                            size_t start, size_t end, size_t max);
+/* Replace matches fully inside [start,end): every one when all, else the
+ * first at or after from. Returns the new text (caller frees) or NULL when
+ * nothing matched; *replaced receives the count. The replacement is literal. */
+char *ux_regex_replace(const char *text, const char *pattern, const char *replacement,
+                       size_t start, size_t end, int all, size_t from,
+                       size_t *replaced, char *err, size_t errn);
 /* Byte offset of line `line` (0-based) in text, for click-to-extend. */
 size_t ux_line_offset(const char *text, int line);
 /* Multi-click streak: 1 = single, 2 = double, 3+ = triple (500 ms, same row). */

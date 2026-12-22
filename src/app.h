@@ -146,6 +146,11 @@ typedef struct {
     int sel_pattern_active;
     char sel_regex[UX_REGEX_MAX_PATTERN + 1];
     size_t sel_match_count;
+    Sb sel_replace;            /* replacement text prompt */
+    int sel_replace_active;
+    char *sel_undo;            /* one-step undo of a replace */
+    size_t sel_undo_anchor, sel_undo_head;
+    int sel_undo_valid;
     char pane_copy_kind[24];
     int appr_plan_off;         /* plan dialog scroll offset (lines) */
     int diff_sel, diff_open, diff_off;

@@ -81,6 +81,8 @@ The footer switches to `VISUAL · N chars` with the keys:
 | `r` | enter a bounded POSIX regex (prefilled with the selection); Enter searches |
 | `n` / `N` | next / previous regex match |
 | `A` | select the whole buffer |
+| `R` | replace prompt (needs a regex): Enter replaces one, Tab all |
+| `u` | undo the last replace (one step) |
 | Esc | cancel |
 | any other key | leaves visual mode |
 
@@ -95,7 +97,10 @@ Mouse and keyboard share one selection:
   the whole line (500 ms window on the same row).
 - Keyboard extension (`h/j/k/l`, arrows, `w/b`) and the yank-ring copy are
   unchanged. The footer action bar lists the keys while a selection is active,
-  and the regex match count once a pattern has run. Regexes are bounded
+  and the regex match count once a pattern has run. Replacement is literal,
+  stays inside the selected range, previews the match count in the action bar,
+  and edits only the selection buffer (use `y` to copy it or `a` to append it);
+  `u` restores the buffer in one step. Regexes are bounded
   (128-byte pattern, 256 matches, the already-capped buffer) and compiled with
   POSIX extended syntax; an invalid pattern is reported instead of matching
   nothing silently.
