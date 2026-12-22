@@ -1,10 +1,12 @@
-/* fdx - fileindex.h: background index of project files for the "@" picker.
+/* fdx - fileindex.h: background index of project files and directories for
+ * the "@" picker.
  *
  * The index is built on a worker thread and published as an immutable,
  * reference-counted snapshot, so the UI thread never waits for git or the
  * file system. Inside a git work tree the list comes from `git ls-files`
  * (tracked + untracked, ignore rules honoured); elsewhere from a bounded
- * breadth-first directory walk. */
+ * breadth-first directory walk. Directory prefixes are stored with a
+ * trailing '/' so the picker can complete them. */
 #ifndef FDX_FILEINDEX_H
 #define FDX_FILEINDEX_H
 

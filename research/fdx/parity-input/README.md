@@ -67,3 +67,32 @@ plus the live `fdx-f/r4-*` verification runs.
 Thresholds stayed aligned: 799 chars inline, 900 chars chip, 4 short lines
 chip, 3 lines inline (both clients). `Ctrl+U`/`Ctrl+K` line scoping from the
 first round is unchanged.
+
+## Directory mentions and ranking (round J)
+
+Captures: `claude-j/01-empty..17-src-main`, `fdx-j/01-empty..17-src-main`
+(the fdx set was re-captured after the fix). Same socket, pane size and lab
+project; the lab gained `notes/inside.txt` and `src/main/helper.c` for the
+prefix probes.
+
+| Observation | Claude Code 2.1.336 | fdx before | fdx after |
+|---|---|---|---|
+| Empty query order | `README.md`, `notes.txt`, `src/`, then non-project rows | files only (`README.md`, `notes.txt`, `src/main.c`) | `README.md`, `notes.txt`, `src/`, `src/main.c`, `src/main/`, ... (path order) |
+| `@src` | `src/` first, then `src/main.c` | only `src/main.c` | `src/`, then `src/main/`, `src/main.c`, ... |
+| `@src/` | `src/` first | only `src/main.c` | `src/` first |
+| `@note` | `notes/` (menu caps at 5 rows, so `notes.txt` is below it) | `notes.txt`, `notes/inside.txt` | `notes/`, `notes.txt`, `notes/inside.txt` |
+| `@main` | `src/main.c` (no `src/main/` row observed) | `src/main.c` | `src/main/`, `src/main.c`, `src/main/helper.c` |
+| Tab on `@src` | inserts `@src/` (directory) | inserted `@src/main.c` | inserts `@src/ ` (directory) |
+| Row label | `+ ` prefix, no group text | `file` | `file` / `directory` |
+
+Implementation: `FileList` now carries directories as paths with a trailing
+slash. The plain walk adds every directory it queues, and the git listing
+synthesizes each file's parent prefixes, so both index kinds agree. Directory
+basenames keep the slash (`src/`), which lets the existing ranker
+(prefix > basename substring > path substring > subsequence, then shorter
+path) put a directory ahead of its children without a special case.
+Directories are collected separately and do not consume the file cap. The
+reference's menu is a 5-row window that also mixes in agent/skill/topic rows;
+fdx shows only project entries, and it lists every matching directory prefix
+(the reference omitted `src/main/` in these captures), which is the one
+remaining ranking nuance.

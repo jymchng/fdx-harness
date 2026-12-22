@@ -470,6 +470,10 @@ static int draw_popup(App *ap, int y_bottom) {
         int is_sel = idx == sel;
         clear_row(y, W);
         const char *raw = ap->popup.items[idx] ? ap->popup.items[idx] : "";
+        const char *row_group = group;
+        size_t rawlen = strlen(raw);
+        if (ap->popup.kind == POPUP_FILES && rawlen && raw[rawlen - 1] == '/')
+            row_group = "directory";
         int namew = desc_col - 6;
         if (namew < 4) namew = 4;
         char *nm = ellipsis1(raw, namew);
@@ -481,8 +485,8 @@ static int draw_popup(App *ap, int y_bottom) {
 
         char full[640];
         const char *ds = ap->popup.descs && ap->popup.descs[idx] ? ap->popup.descs[idx] : "";
-        if (group && *ds) snprintf(full, sizeof full, "%s · %s", group, ds);
-        else if (group)   snprintf(full, sizeof full, "%s", group);
+        if (row_group && *ds) snprintf(full, sizeof full, "%s · %s", row_group, ds);
+        else if (row_group)   snprintf(full, sizeof full, "%s", row_group);
         else              snprintf(full, sizeof full, "%s", ds);
 
         int dw = W - desc_col - 1;
