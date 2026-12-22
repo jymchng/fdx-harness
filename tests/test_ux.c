@@ -78,6 +78,7 @@ static void test_permissions_and_modes(void) {
     CHECK(n == 5 && opts[2] == UX_PERM_YES_PROJECT && opts[3] == UX_PERM_YES_AUTO && opts[4] == UX_PERM_NO);
     CHECK(ux_perm_is_exec("run", "Execute command"));
     CHECK(ux_perm_is_exec("test.run", "Run validation"));
+    CHECK(ux_perm_is_exec("mcp__srv__tool", "MCP tool"));
     CHECK(!ux_perm_is_exec("create", "Create file"));
 
     /* hub footer hints fill with width, widest first */

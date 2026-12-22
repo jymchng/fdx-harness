@@ -124,6 +124,21 @@ static void test_discovery(void) {
     CHECK(mcp_find_tool(m, "mcp__test_srv__do_thing_0") != NULL);
     CHECK(mcp_find_tool(m, "mcp__test_srv__do_thing_4") != NULL);
     CHECK(mcp_find_tool(m, "mcp__test_srv__nope") == NULL);
+    char *cout = NULL; char cerr[160] = "";
+    CHECK(mcp_call_tool(m, "mcp__test_srv__do_thing_0", "{\"a\":1}", &cout, cerr, sizeof cerr) == 0);
+    CHECK(cout && strstr(cout, "called do.thing_0") && strstr(cout, "{\"a\": 1}"));
+    free(cout);
+    cout = NULL;
+    CHECK(mcp_call_tool(m, "mcp__test_srv__nope", "{}", &cout, cerr, sizeof cerr) != 0);
+    CHECK(strstr(cerr, "unknown MCP tool") != NULL);
+    char big[601];
+    memset(big, 'a', 600); big[600] = 0;
+    char *pv = mcp_preview_args(big, 512);
+    CHECK(pv && strlen(pv) < 600 && strstr(pv, "…") && strstr(pv, "600 bytes"));
+    free(pv);
+    pv = mcp_preview_args("{\"a\":1}", 512);
+    CHECK(pv && !strcmp(pv, "{\"a\":1}"));
+    free(pv);
 
     JVal *tj = mcp_tools_json(m);
     CHECK(j_arr_len(tj) == 5);

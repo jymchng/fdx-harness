@@ -29,6 +29,11 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- MCP tool calls: `mcp__<server>__<tool>` invocations now execute through the
+  engine's normal permission gate and reach the stdio server
+  (`mcp_call_tool`). The approval card names the server and tool, previews the
+  JSON arguments (bounded, UTF-8 safe), offers allow once/session/project/auto
+  or deny with feedback, and a failed call is summarized inline.
 - Agents Hub grouping parity: lifecycle headers are selectable rows,
   `Alt+↑/↓` jumps between groups, `Enter` collapses or expands one (collapsed
   headers show their count), and the selection follows its row by identity

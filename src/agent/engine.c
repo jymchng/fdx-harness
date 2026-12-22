@@ -20,6 +20,7 @@
 #include "agent.h"
 #include "provider.h"
 #include "tools.h"
+#include "mcp.h"
 #include "events.h"
 #include "config.h"
 #include "../storage.h"
@@ -383,6 +384,9 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
              !strcmp(name, "lint.run") || !strcmp(name, "format.run") ||
              !strcmp(name, "diagnostics.collect")) {
         *cls = PC_EXEC; *verb = "Ran"; *title = "Validation"; *single_line = 1;
+    }
+    else if (!strncmp(name, "mcp__", 5)) {
+        *cls = PC_EXEC; *verb = "Called"; *title = "MCP tool";
     }
     else if (!strncmp(name, "terminal.", 9)) {
         *cls = PC_EXEC; *verb = "Terminal"; *title = "Terminal process"; *single_line = 1;
@@ -824,8 +828,21 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         int always_ok = mgr_always_allows(c->mgr, remember_key);
         if (pd == PERM_ASK) always_ok = 0;   /* ask always prompts */
         if (!allowed && !always_ok) {
+            char mcp_title[192];
+            if (is_mcp_tool(name)) {
+                const char *srv = name + 5;
+                const char *sep = strstr(srv, "__");
+                snprintf(mcp_title, sizeof mcp_title, "MCP tool · %.*s · %s",
+                         sep ? (int)(sep - srv) : (int)strlen(srv), srv,
+                         sep ? sep + 2 : srv);
+                title = mcp_title;
+            }
             Sb reason; sb_init(&reason);
-            if (cls == PC_EXEC) {
+            if (is_mcp_tool(name)) {
+                sb_addf(&reason, "The agent wants to call this MCP tool with the "
+                                 "arguments below. Approve once, remember it, or deny "
+                                 "with a note.");
+            } else if (cls == PC_EXEC) {
                 if (destructive) {
                     const char *why = perm_destructive_reason(p);
                     sb_addf(&reason, "%s", why ? why : "This command may be destructive.");
@@ -846,7 +863,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             /* Show the pending change itself, like the reference: content
              * for a create/write, removed and added lines for an edit. */
             char *preview = NULL;
-            if (cls == PC_WRITE) {
+            if (is_mcp_tool(name)) {
+                preview = mcp_preview_args(p, 512);
+            } else if (cls == PC_WRITE) {
                 if (!strcmp(name, "write") || !strcmp(name, "create") ||
                     !strcmp(name, "fs.write") || !strcmp(name, "fs.create"))
                     preview = perm_approval_preview(NULL, q);
@@ -1038,6 +1057,17 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         tr = tool_git_ext(root, name + 4, p);
     else if (!strncmp(name, "git.", 4))
         tr = tool_git_ext(root, name + 4, p);
+    else if (!strncmp(name, "mcp__", 5)) {
+        Engine *eng = a->mgr ? a->mgr->eng : NULL;
+        if (!eng || !eng->mcp_call) tr = tr_err("MCP is not available in this session");
+        else {
+            char *mout = NULL;
+            char merr[256] = "";
+            int mrc = eng->mcp_call(eng->mcp_ud, name, p ? p : "{}", &mout, merr, sizeof merr);
+            tr = mrc == 0 ? tr_ok(mout) : tr_err("%s", merr[0] ? merr : "MCP call failed");
+            free(mout);
+        }
+    }
     else tr = tr_err("unknown tool '%s'", name);
 
     if (a->cancel) {

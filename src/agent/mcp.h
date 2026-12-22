@@ -1,8 +1,9 @@
-/* fdx - mcp.h: Model Context Protocol client (slice 1: stdio discovery).
+/* fdx - mcp.h: Model Context Protocol client (stdio).
  *
  * Reads `mcpServers` from the same JSON settings chain as config.c, spawns
  * stdio servers, performs the initialize handshake and registers their tools
- * under `mcp__<server>__<tool>`. No tool execution yet: discovery only. */
+ * under `mcp__<server>__<tool>`. Tools execute through mcp_call_tool(); the
+ * engine owns permissions and approval. */
 #ifndef FDX_MCP_H
 #define FDX_MCP_H
 
@@ -95,6 +96,15 @@ const McpTool *mcp_find_tool(const McpSet *m, const char *full_name);
 int  mcp_resource_count(const McpSet *m);
 /* [{server, uri, name, description, mime}, ...] (owned array). */
 JVal *mcp_resources_json(const McpSet *m);
+
+/* Execute a discovered tool with JSON object arguments; *out is malloc'd
+ * text. The server must still be connected. */
+int mcp_call_tool(McpSet *m, const char *full_name, const char *args_json,
+                  char **out, char *err, size_t errn);
+
+/* Bounded one-line argument preview for the approval card (malloc'd; UTF-8
+ * safe cut with an ellipsis and the original byte count). */
+char *mcp_preview_args(const char *args, size_t max);
 
 /* Exposed for tests: replace characters outside [A-Za-z0-9_-] with '_'. */
 void mcp_sanitize_name(const char *in, char *out, size_t n);

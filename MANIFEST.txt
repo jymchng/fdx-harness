@@ -12,7 +12,7 @@ Top level
 - src/                  fdx C17 sources: TUI, session runtime, UDS IPC,
                         agent engine, provider runtime, UX layer
 - tests/                unit/integration suites, PTY smoke, visual harness,
-                        47 golden frames + 6 invariant runs
+                        49 golden frames + 6 invariant runs
 - tools/                mock_anthropic_server.py (local Messages API test
                         double), launch_cc_lab.sh (tmux lab launcher)
 - research/             Claude and fdx tmux captures at identical sizes,
@@ -48,7 +48,7 @@ Verification status at packaging time
 make                clean C17 build (-Wall -Wextra -Wshadow), 0 warnings
 make test           ALL TESTS PASSED (45 suites)
 make smoke          SMOKE TEST PASSED
-make visual-check   PASSED (53 screens: 47 golden + 6 invariant)
+make visual-check   PASSED (55 screens: 49 golden + 6 invariant)
 
 fdx changes in this delivery
 ============================

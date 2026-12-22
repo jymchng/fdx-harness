@@ -583,6 +583,74 @@ const McpTool *mcp_find_tool(const McpSet *m, const char *full_name) {
     return NULL;
 }
 
+int mcp_call_tool(McpSet *m, const char *full_name, const char *args_json,
+                  char **out, char *err, size_t errn) {
+    if (out) *out = NULL;
+    if (err && errn) err[0] = 0;
+    const McpTool *mt = mcp_find_tool(m, full_name);
+    if (!mt) {
+        if (err && errn) snprintf(err, errn, "unknown MCP tool '%s'", full_name ? full_name : "");
+        return -1;
+    }
+    McpServer *s = NULL;
+    for (int i = 0; i < m->n && !s; i++) {
+        char sn[64];
+        mcp_sanitize_name(m->srv[i].cfg.name, sn, sizeof sn);
+        if (!strcmp(sn, mt->server)) s = &m->srv[i];
+    }
+    if (!s || !s->alive) {
+        if (err && errn) snprintf(err, errn, "MCP server '%s' is not connected", mt->server);
+        return -1;
+    }
+    JVal *args = args_json && *args_json ? j_parse(args_json, strlen(args_json)) : j_obj();
+    if (!args) args = j_obj();
+    if (args->t != J_OBJ) {
+        j_free(args);
+        if (err && errn) snprintf(err, errn, "MCP arguments must be a JSON object");
+        return -1;
+    }
+    JVal *params = j_obj();
+    j_obj_set(params, "name", j_str(mt->remote));
+    j_obj_set(params, "arguments", args);
+    JVal *res = NULL;
+    if (mcp_request(s, "tools/call", params, 30000, &res) != 0) {
+        j_free(res);
+        if (err && errn) snprintf(err, errn, "MCP server '%s' did not answer", mt->server);
+        return -1;
+    }
+    Sb text; sb_init(&text);
+    JVal *content = j_obj_get(res, "content");
+    for (size_t i = 0; i < j_arr_len(content); i++) {
+        JVal *item = j_arr_get(content, i);
+        const char *type = j_as_str(j_obj_get(item, "type"), "");
+        if (!strcmp(type, "text")) {
+            if (text.len) sb_addch(&text, '\n');
+            sb_add(&text, j_as_str(j_obj_get(item, "text"), ""));
+        } else if (type[0]) {
+            if (text.len) sb_addch(&text, '\n');
+            sb_addf(&text, "[%s content]", type);
+        }
+    }
+    int is_error = j_as_bool(j_obj_get(res, "isError"), 0);
+    j_free(res);
+    if (text.len == 0) sb_add(&text, is_error ? "MCP tool reported an error" : "MCP tool returned no content");
+    if (out) *out = text.s; else sb_free(&text);
+    if (is_error) {
+        if (err && errn) snprintf(err, errn, "%s", out && *out ? *out : "MCP tool reported an error");
+        return -1;
+    }
+    return 0;
+}
+
+char *mcp_preview_args(const char *args, size_t max) {
+    if (!args) args = "{}";
+    size_t n = strlen(args);
+    if (n <= max) return xstrdup(args);
+    size_t keep = max;
+    while (keep > 0 && ((unsigned char)args[keep] & 0xC0) == 0x80) keep--;
+    return xstrdupf("%.*s… (%zu bytes)", (int)keep, args, n);
+}
+
 JVal *mcp_tools_json(const McpSet *m) {
     JVal *arr = j_arr();
     if (!m) return arr;

@@ -232,8 +232,14 @@ This confirms the stdio framing is **one JSON object per line**, not
 
 ### 4.1 Current fdx world [OBSERVED]
 
-- No MCP support anywhere in `src/`: `grep -rn mcp src` only matches
-  `memcpy`. There is no client, config key, or tool source.
+- stdio MCP client in `src/agent/mcp.c`: `mcpServers` from the settings
+  chain, spawn/handshake, paginated `tools/list` and `resources/list`, and
+  `tools/call` through `mcp_call_tool`. The session wires an MCP bridge into
+  the engine (`engine_set_mcp`), so MCP tool calls go through the normal
+  capability/permission gate: the approval card names the server and tool,
+  previews the arguments (bounded to 512 bytes, UTF-8 safe), offers allow
+  once/session/project/auto or deny with feedback, and a failed call is
+  summarized inline. Tool/resource discovery is exposed over session IPC.
 - `src/session/session_ipc.c:701-715` returns `tool.list` from a hard-coded
   string array (`fs.*`, `git.*`, `terminal.*`, `ci.*`, `test.*`...).
 - `tool.execute` (`session_ipc.c:722-738`) takes `tool`, `agent` and three

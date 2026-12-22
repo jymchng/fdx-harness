@@ -125,6 +125,13 @@ def main():
             if start + rpage < len(resources):
                 res["nextCursor"] = str(start + rpage)
             send({"jsonrpc": "2.0", "id": mid, "result": res})
+        elif method == "tools/call":
+            params = msg.get("params") or {}
+            name = params.get("name")
+            arguments = params.get("arguments")
+            text = "called %s %s" % (name, json.dumps(arguments, sort_keys=True))
+            send({"jsonrpc": "2.0", "id": mid,
+                  "result": {"content": [{"type": "text", "text": text}]}})
         elif mid is not None:
             send({"jsonrpc": "2.0", "id": mid, "error": {
                 "code": -32601, "message": "method not found"}})
