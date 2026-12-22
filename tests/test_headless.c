@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <limits.h>
 #include <sys/wait.h>
 
 static int fails = 0;
@@ -30,7 +31,7 @@ static char rt[256], proj[256], errfile[256];
 
 /* run a shell command; capture stdout, exit status (stderr goes to errfile) */
 static int run_cmd(const char *cmd, char *out, size_t outn, int *exit_code) {
-    char full[8192];
+    char full[32768];
     snprintf(full, sizeof full, "%s 2>%s", cmd, errfile);
     FILE *pp = popen(full, "r");
     if (!pp) return -1;
@@ -63,7 +64,7 @@ static int is_hex_id(const char *s) {
 }
 
 int main(void) {
-    char fdx[512], sess[512];
+    char fdx[PATH_MAX], sess[PATH_MAX];
     if (!realpath("./fdx", fdx) || !realpath("./fdx-session", sess)) {
         fprintf(stderr, "FAIL: ./fdx or ./fdx-session not built\n");
         return 1;
@@ -72,12 +73,12 @@ int main(void) {
     snprintf(rt, sizeof rt, "/tmp/fdx-test-headless-rt-%ld", (long)getpid());
     snprintf(proj, sizeof proj, "/tmp/fdx-test-headless-proj-%ld", (long)getpid());
     snprintf(errfile, sizeof errfile, "/tmp/fdx-test-headless-err-%ld", (long)getpid());
-    char cmd[4096];
+    char cmd[16384];
     snprintf(cmd, sizeof cmd, "rm -rf %s %s && mkdir -p %s && printf 'hello world\\n' > %s/hello.txt",
              rt, proj, proj, proj);
     if (system(cmd) != 0) { fprintf(stderr, "FAIL: setup\n"); return 1; }
 
-    char env[2048];
+    char env[8192];
     snprintf(env, sizeof env,
              "FDX_RUNTIME_DIR=%s FDX_SESSION_BIN=%s FDX_CONFIG=/dev/null "
              "FDX_PROVIDER=mock FDX_LOG_LEVEL=error",
