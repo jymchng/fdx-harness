@@ -2455,6 +2455,15 @@ static void dispatch(App *ap, Key *k) {
                     break;
                 }
                 case K_ENTER: {
+                    /* "No" first opens the feedback field, like the
+                     * reference's "What should Claude do instead?": the note
+                     * goes back to the model with the denial. */
+                    if (t && !is_plan && ap->appr_sel == nopts - 1) {
+                        ap->appr_comment_open = 1;
+                        sb_clear(&ap->appr_comment);
+                        ap->dirty = 1;
+                        break;
+                    }
                     if (t) {
                         if (ap->appr_sel == nopts - 1) tui_reject(t);
                         else {

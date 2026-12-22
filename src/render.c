@@ -1507,7 +1507,8 @@ static void draw_approval(App *ap, int y0, int rows) {
     }
     if (ap->appr_comment_open && y < ymax - 1) {
         char cf[256];
-        snprintf(cf, sizeof cf, "comment: %s█", ap->appr_comment.s);
+        const char *field = ap->appr_sel == UX_PERM_OPTION_COUNT - 1 ? "feedback" : "comment";
+        snprintf(cf, sizeof cf, "%s: %s█", field, ap->appr_comment.s);
         put_text(1, y, cf, FG_DEFAULT, 0, W - 2);
     } else if (y < ymax - 1) {
         put_text(1, y, "Tab to add a comment", FG_GRAY, AT_DIM, W - 2);
