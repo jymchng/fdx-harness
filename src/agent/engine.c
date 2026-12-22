@@ -28,6 +28,7 @@
 #include "../engine/engine.h"
 #include "../engine/hooks.h"
 #include "../ipc/json.h"
+#include "../diffutil.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +43,8 @@ typedef struct {
     Msg *live;         /* running activity message (or NULL) */
     int fail;
     char *fail_note;
+    char *detail;      /* bounded content/diff preview for the activity */
+    ActDetailKind detail_kind;
 } Bucket;
 
 typedef struct {
@@ -59,11 +62,107 @@ static void eng_lock(Agent *a) { pthread_mutex_lock(&a->mx); }
 static void eng_unlock(Agent *a) { pthread_mutex_unlock(&a->mx); }
 static const char *a_root(EngCtx *c) { return engine_agent_root(c->a->mgr->eng, c->a); }
 
+/* ---- bounded tool-result previews ---- */
+/* The activity detail is both rendered (3 lines collapsed, all expanded in
+ * the transcript) and persisted, so previews are capped by lines, line width
+ * and total bytes. */
+#define ACT_PREVIEW_MAX_LINES 40
+#define ACT_PREVIEW_MAX_LINE_CHARS 200
+#define ACT_PREVIEW_MAX_BYTES 4096
+
+/* Whole-file tools get a numbered content preview; edits get a diff. */
+static int preview_is_content_tool(const char *name) {
+    return !strcmp(name, "write") || !strcmp(name, "create") ||
+           !strcmp(name, "fs.write") || !strcmp(name, "fs.create");
+}
+
+static char *preview_numbered(const char *content) {
+    Sb s; sb_init(&s);
+    const char *p = content ? content : "";
+    int line = 1;
+    while (*p && line <= ACT_PREVIEW_MAX_LINES && s.len < ACT_PREVIEW_MAX_BYTES) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        size_t take = len > ACT_PREVIEW_MAX_LINE_CHARS ? ACT_PREVIEW_MAX_LINE_CHARS : len;
+        sb_addf(&s, "%d ", line);
+        sb_addn(&s, p, take);
+        if (take < len) sb_add(&s, "\xe2\x80\xa6");
+        sb_addch(&s, '\n');
+        line++;
+        if (!nl) break;
+        p = nl + 1;
+    }
+    if (*p) {
+        int rest = 1;
+        for (const char *q = p; *q; q++) if (*q == '\n') rest++;
+        sb_addf(&s, "\xe2\x80\xa6 (%d more lines)\n", rest);
+    }
+    return s.s;
+}
+
+static char *preview_diff(const char *before, const char *after, const char *path) {
+    char *uni = diff_unified(before, after, NULL, path ? path : "");
+    Sb s; sb_init(&s);
+    int lines = 0;
+    if (uni) {
+        const char *p = uni;
+        while (*p && lines < ACT_PREVIEW_MAX_LINES && s.len < ACT_PREVIEW_MAX_BYTES) {
+            const char *nl = strchr(p, '\n');
+            size_t len = nl ? (size_t)(nl - p) : strlen(p);
+            int keep = 0;
+            if (len > 0) {
+                char ch = p[0];
+                if (ch == '+' && !(len >= 3 && p[1] == '+' && p[2] == '+')) keep = 1;
+                else if (ch == '-' && !(len >= 3 && p[1] == '-' && p[2] == '-')) keep = 1;
+                else if (ch == '@') keep = 1;
+            }
+            if (keep) {
+                size_t take = len > ACT_PREVIEW_MAX_LINE_CHARS ? ACT_PREVIEW_MAX_LINE_CHARS : len;
+                sb_addn(&s, p, take);
+                if (take < len) sb_add(&s, "\xe2\x80\xa6");
+                sb_addch(&s, '\n');
+                lines++;
+            }
+            if (!nl) break;
+            p = nl + 1;
+        }
+        free(uni);
+    }
+    if (lines == 0) {
+        int add = 0, del = 0;
+        diff_stats(before, after, &add, &del);
+        if (add || del) sb_addf(&s, "+%d -%d\n", add, del);
+    }
+    if (s.len == 0) { sb_free(&s); return NULL; }
+    return s.s;
+}
+
+/* Append one preview to the consolidated bucket, staying under the byte cap. */
+static void bucket_set_detail(Bucket *b, char *detail, ActDetailKind kind) {
+    if (!detail) return;
+    if (b->detail) {
+        size_t old = strlen(b->detail), add = strlen(detail);
+        if (old + add + 2 < ACT_PREVIEW_MAX_BYTES) {
+            b->detail = xrealloc(b->detail, old + add + 2);
+            b->detail[old] = '\n';
+            memcpy(b->detail + old + 1, detail, add + 1);
+            free(detail);
+        } else {
+            free(b->detail);
+            b->detail = detail;
+        }
+    } else {
+        b->detail = detail;
+    }
+    b->detail_kind = kind;
+}
+
 /* ---- bucket (activity consolidation, PRD section 6.4) ---- */
 static void bucket_reset(EngCtx *c) {
     for (size_t i = 0; i < c->bucket.n; i++) free(c->bucket.targets[i]);
     free(c->bucket.targets);
     free(c->bucket.fail_note);
+    free(c->bucket.detail);
     memset(&c->bucket, 0, sizeof c->bucket);
 }
 
@@ -95,11 +194,13 @@ static void bucket_flush(EngCtx *c, ActStatus force_status) {
     Msg *m = NULL;
     eng_lock(c->a);
     if (b->live) {
-        if (b->n > 0) conv_set_activity(b->live, summary, NULL, st);
-        else conv_set_activity(b->live, NULL, NULL, st); /* keep shown summary */
+        if (b->n > 0) conv_set_activity(b->live, summary, b->detail, st);
+        else conv_set_activity(b->live, NULL, b->detail, st); /* keep shown summary */
+        if (b->detail) conv_set_activity_kind(b->live, b->detail_kind);
         m = b->live;
     } else if (b->n > 0) {
-        m = conv_add_activity(&c->a->conv, summary, NULL, st);
+        m = conv_add_activity(&c->a->conv, summary, b->detail, st);
+        if (b->detail) conv_set_activity_kind(m, b->detail_kind);
     }
     eng_unlock(c->a);
     if (m) {
@@ -888,6 +989,21 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         eng_lock(a);
         agent_changes_add(a, p, before, before_len, after, after_len);
         eng_unlock(a);
+        /* Show what changed inline: numbered content for a whole-file write,
+         * a red/green diff for edits and deletes. */
+        char *preview = NULL;
+        ActDetailKind preview_kind = ACT_DETAIL_TEXT;
+        /* Prefer the file on disk; fall back to the tool arguments when the
+         * target lives outside the readable root. */
+        const char *new_content = after ? after
+            : preview_is_content_tool(name) ? q : r;
+        if (preview_is_content_tool(name)) {
+            if (new_content) preview = preview_numbered(new_content);
+        } else {
+            preview = preview_diff(before ? before : q, new_content, p);
+            preview_kind = ACT_DETAIL_DIFF;
+        }
+        if (preview) bucket_set_detail(&c->bucket, preview, preview_kind);
         free(after);
         ev_post(EV_CHANGES, a->id);
     }
@@ -928,7 +1044,11 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             c->bucket.targets[c->bucket.n++] = xstrdup(p);
             char *summary = bucket_summary(c);
             eng_lock(a);
-            if (c->bucket.live) conv_set_activity(c->bucket.live, summary, NULL, ACT_RUNNING);
+            if (c->bucket.live) {
+                conv_set_activity(c->bucket.live, summary, c->bucket.detail, ACT_RUNNING);
+                if (c->bucket.detail)
+                    conv_set_activity_kind(c->bucket.live, c->bucket.detail_kind);
+            }
             eng_unlock(a);
             free(summary);
             ev_post(EV_ACT, a->id);

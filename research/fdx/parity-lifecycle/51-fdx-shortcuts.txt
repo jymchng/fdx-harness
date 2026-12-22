@@ -1,0 +1,32 @@
+[1m✻ fdx / Keyboard shortcuts[0m
+
+  [1mEnter[0m         send message
+  [1mCtrl+C[0m        interrupt · clear input · exit
+  [1mEsc[0m           interrupt the agent (work is kept)
+  [1mEsc Esc[0m       clear the draft (Up recalls it)
+  [1mCtrl+D[0m        exit (press twice)
+  [1mCtrl+O[0m        transcript viewer (full detail)
+  [1mCtrl+R[0m        search prompt history
+  [1mCtrl+T[0m        task board
+  [1mCtrl+G[0m        Agents Hub
+  [1mCtrl+L[0m        redraw screen
+  [1mCtrl+S[0m        stash / restore the prompt
+  [1mCtrl+U/K/W[0m    kill to start / end / whitespace
+  [1mCtrl+Y[0m        paste last kill
+  [1mCtrl+_[0m        undo input edit
+  [1mShift+Tab[0m     cycle permission mode
+  [1mAlt+P[0m         model picker
+  [1mAlt+B/F/D[0m     word motion / delete (punctuation-aware)
+  [1mUp/Down[0m       move cursor, then history
+  [1mPgUp/PgDn[0m     scroll conversation
+  [1m/[0m             commands (Tab mid-prompt lists all)
+  [1m@[0m             mention a project file
+  [1m![0m             shell mode
+  [1m#[0m             note (saved to session memory)
+  [1m?[0m             this help
+
+
+
+[2m? close[0m
+
+[2m  ? or esc close[0m

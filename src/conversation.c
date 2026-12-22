@@ -104,16 +104,23 @@ void conv_set_activity(Msg *m, const char *summary, const char *detail, ActStatu
     if (detail) {
         free(m->act.detail);
         m->act.detail = *detail ? xstrdup(detail) : NULL;
+        m->act.detail_kind = ACT_DETAIL_TEXT;
     } else if (st == ACT_DONE || st == ACT_FAIL) {
         /* A completion that brings no detail must not keep the transient
          * running text (e.g. "Waiting for the model") under a ✓ row. */
         free(m->act.detail);
         m->act.detail = NULL;
+        m->act.detail_kind = ACT_DETAIL_TEXT;
     }
     if ((st == ACT_DONE || st == ACT_FAIL) &&
         (m->act.status == ACT_RUNNING || m->act.status == ACT_PENDING))
         m->act.elapsed = (int)(time(NULL) - m->ts); /* stop-condition stamp */
     m->act.status = st;
+    m->dirty = 1;
+}
+void conv_set_activity_kind(Msg *m, ActDetailKind kind) {
+    if (!m || m->type != MSG_ACTIVITY || m->act.detail_kind == kind) return;
+    m->act.detail_kind = kind;
     m->dirty = 1;
 }
 static void msg_free(Msg *m) {
@@ -965,13 +972,19 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
                     size_t ll = nl ? (size_t)(nl - p) : strlen(p);
                     SegLine d; memset(&d, 0, sizeof d);
                     seg_add(&d, shown == 0 ? "  ⎿ " : "    ", fg, attr);
+                    int line_fg = fg, line_attr = attr;
+                    if (m->act.detail_kind == ACT_DETAIL_DIFF && m->act.status != ACT_FAIL && ll > 0) {
+                        if (p[0] == '+') { line_fg = ux_color(UXC_SUCCESS); line_attr = 0; }
+                        else if (p[0] == '-') { line_fg = ux_color(UXC_ERROR); line_attr = 0; }
+                        else if (p[0] == '@') { line_fg = ux_color(UXC_ACCENT); line_attr = AT_DIM; }
+                    }
                     if ((int)ll > width - 4 && width > 8) {
                         char *tr = xstrndup(p, ll);
                         char *cut = ellipsize(tr, width - 6);
-                        seg_add(&d, cut, fg, attr);
+                        seg_add(&d, cut, line_fg, line_attr);
                         free(cut); free(tr);
                     } else {
-                        seg_addn(&d, p, ll, fg, attr);
+                        seg_addn(&d, p, ll, line_fg, line_attr);
                     }
                     push_line(&m->cache, d);
                     shown++;

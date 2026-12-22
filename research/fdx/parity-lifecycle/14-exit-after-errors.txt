@@ -1,0 +1,32 @@
+user@instabox-silver-glacier-7229:/data/tmp/parity-e-project$ echo SHELL-MARKER-BEFORE; claude --bar
+e
+SHELL-MARKER-BEFORE
+
+Resume this session with:
+claude --bare --resume 952e69cb-bfe5-49a7-ad60-fbfc3ecced43
+user@instabox-silver-glacier-7229:/data/tmp/parity-e-project$ export CLAUDE_CODE_DISABLE_THINKING=1
+CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1 MAX_THINKING_TOKENS=0 DISABLE_INTERLEAVED_THINKING=1; claud
+e --bare
+
+Resume this session with:
+claude --bare --resume 2b326ff1-f8f1-48b0-8b72-19943b821e86
+user@instabox-silver-glacier-7229:/data/tmp/parity-e-project$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
