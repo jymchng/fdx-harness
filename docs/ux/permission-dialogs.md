@@ -27,24 +27,34 @@ flag values `[OBSERVED --help]`; fdx code `src/permissions.c`,
 ## fdx permission card (measured, golden `10-permission-request.txt`) `[FDX]`
 
 ```
-╭─ Permission required ──────────────────────────────────────────────────╮
-  Create file
-  notes.txt
-  The agent wants to create the file notes.txt.
+✻ fdx / Permission Required
+ Create file
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ notes.txt
+    1 created by fdx agent on <TIMESTAMP>
+    2 task: create notes.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ The agent wants to create the file notes.txt.
 
-  ❯  1. Yes
-     2. Yes, and don't ask again (session)
-     3. No, tell fdx what to do differently (esc)
-  Tab to add a comment
-╰────────────────────────────────────────────────────────────────────────╯
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again (session)
+   3. No, tell fdx what to do differently (esc)
+ Tab to add a comment
 
-1-3 Select   ↑↓ Navigate   Tab Comment   ENTER Confirm   Esc Deny
+  Esc to cancel · Tab to amend · Enter to confirm
 ```
 
 - Placement: full-screen card in the reference's bordered style
   (`permission`-token border color), opened immediately when the approval
   arrives (mid-run approvals switch the screen without losing transcript
   state).
+- Preview: the fenced block under the target shows what will change —
+  numbered content for a create/write, `-`/`+` lines for an edit — bounded
+  to 12 lines / 2 KiB. The reference shows the same content inside its fence,
+  so the user never approves a write blind. Real tmux captures of Claude Code
+  and fdx for the edit, shell and denied-command flows are in
+  `research/fdx/parity-permissions/`.
 - Options: numbered 1–3 with the same semantics as the reference's
   Yes / session-allow / No; `❯ ` marks the selection.
 - Keys: `1-3` direct select, ↑↓ navigate, Enter confirm, **Esc or

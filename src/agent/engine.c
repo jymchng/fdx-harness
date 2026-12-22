@@ -259,9 +259,10 @@ static void record_tool_call(EngCtx *c, const char *tool, const char *args,
 
 static int request_approval(EngCtx *c, const char *tool, const char *title,
                             const char *target, const char *reason,
-                            int destructive, const char *remember_key) {
+                            const char *preview, int destructive,
+                            const char *remember_key) {
     Agent *a = c->a;
-    Approval *ap = approval_new(tool, title, target, reason, destructive);
+    Approval *ap = approval_new(tool, title, target, reason, preview, destructive);
     eng_lock(a);
     a->req = ap;
     a->status = AG_WAITING;
@@ -668,7 +669,20 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                         !strcmp(name, "delete") ? "delete" : "modify",
                         cls == PC_READ ? "" : "the file ", p);
             }
-            int ok = request_approval(c, name, title, p, reason.s, destructive, remember_key);
+            /* Show the pending change itself, like the reference: content
+             * for a create/write, removed and added lines for an edit. */
+            char *preview = NULL;
+            if (cls == PC_WRITE) {
+                if (!strcmp(name, "write") || !strcmp(name, "create") ||
+                    !strcmp(name, "fs.write") || !strcmp(name, "fs.create"))
+                    preview = perm_approval_preview(NULL, q);
+                else if (!strcmp(name, "edit") || !strcmp(name, "fs.edit") ||
+                         !strcmp(name, "edit_once") || !strcmp(name, "edit_all"))
+                    preview = perm_approval_preview(q, r);
+            }
+            int ok = request_approval(c, name, title, p, reason.s, preview,
+                                      destructive, remember_key);
+            free(preview);
             sb_free(&reason);
             if (!ok) {
                 *fail = 1;

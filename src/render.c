@@ -1441,6 +1441,25 @@ static void draw_approval(App *ap, int y0, int rows) {
         free(tr);
         y++;
     }
+    /* the pending change itself (content or diff), like the reference */
+    if (t && t->appr_preview && t->appr_preview[0]) {
+        const char *at = t->appr_preview;
+        int budget = ymax - y - 8;
+        while (*at && budget-- > 0) {
+            const char *nl = strchr(at, '\n');
+            size_t len = nl ? (size_t)(nl - at) : strlen(at);
+            char line[512];
+            if (len >= sizeof line) len = sizeof line - 1;
+            memcpy(line, at, len);
+            line[len] = 0;
+            char *ell = ellipsize(line, W - 4);
+            put_text(2, y, ell, FG_GRAY, AT_DIM, W - 4);
+            free(ell);
+            y++;
+            if (!nl) break;
+            at = nl + 1;
+        }
+    }
     if (y >= ymax) return;
     draw_fence(y++, W);
 

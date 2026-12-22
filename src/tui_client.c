@@ -35,6 +35,7 @@ void tui_free(TuiSession *t) {
     free(t->appr_title);
     free(t->appr_target);
     free(t->appr_reason);
+    free(t->appr_preview);
     free(t->appr_plan);
     for (size_t i = 0; i < t->nch; i++) {
         free(t->changes[i].path);
@@ -275,11 +276,13 @@ int tui_pump(TuiSession *t, int timeout_ms) {
         } else if (!strcmp(ev, "agent.approval_required")) {
             free(t->appr_tool);
             free(t->appr_title); free(t->appr_target); free(t->appr_reason);
+            free(t->appr_preview);
             free(t->appr_plan);
             t->appr_tool = xstrdup(j_as_str(j_obj_get(pl, "tool"), ""));
             t->appr_title = xstrdup(j_as_str(j_obj_get(pl, "title"), ""));
             t->appr_target = xstrdup(j_as_str(j_obj_get(pl, "target"), ""));
             t->appr_reason = xstrdup(j_as_str(j_obj_get(pl, "reason"), ""));
+            t->appr_preview = xstrdup(j_as_str(j_obj_get(pl, "preview"), ""));
             snprintf(t->appr_kind, sizeof t->appr_kind, "%s",
                      j_as_str(j_obj_get(pl, "kind"), "tool"));
             const char *plan = j_as_str(j_obj_get(pl, "plan"), NULL);
@@ -353,8 +356,9 @@ void tui_approve_ex(TuiSession *t, int always, const char *comment) {
     JVal *resp = NULL;
     if (ipc_client_request(t->cl, "agent.approve", pl, 2000, &ok, &resp) == 0) j_free(resp);
     free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
+    free(t->appr_preview);
     free(t->appr_plan);
-    t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = t->appr_plan = NULL;
+    t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = t->appr_preview = t->appr_plan = NULL;
     t->appr_kind[0] = 0;
     t->appr_pending = 0;
 }
@@ -371,8 +375,9 @@ void tui_reject_ex(TuiSession *t, const char *comment) {
     JVal *resp = NULL;
     if (ipc_client_request(t->cl, "agent.reject", pl, 2000, &ok, &resp) == 0) j_free(resp);
     free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
+    free(t->appr_preview);
     free(t->appr_plan);
-    t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = t->appr_plan = NULL;
+    t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = t->appr_preview = t->appr_plan = NULL;
     t->appr_kind[0] = 0;
     t->appr_pending = 0;
 }

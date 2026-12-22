@@ -480,6 +480,7 @@ static void pump_approval(FdxSession *s) {
             j_obj_set(pl, "title", j_str(req->title));
             j_obj_set(pl, "target", j_str(req->target));
             j_obj_set(pl, "reason", j_str(req->reason));
+            if (req->preview) j_obj_set(pl, "preview", j_str(req->preview));
             j_obj_set(pl, "destructive", j_bool(req->destructive));
             j_obj_set(pl, "kind", j_str(req->kind[0] ? req->kind : "tool"));
             if (req->plan) j_obj_set(pl, "plan", j_str(req->plan));
