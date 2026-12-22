@@ -15,7 +15,21 @@ project uses [Semantic Versioning](https://semver.org/).
   Messages mock, covered by `make mock-check` and `tests/test_provider_retry`
   (part of `make test`).
 
+- `@` file picker backed by a background project index (up to 50,000 files):
+  `git ls-files` with ignore rules inside a work tree, a bounded walk
+  elsewhere. Matches are ranked, the true match count is shown, and partial
+  indexes are labelled.
+
+### Changed
+- Accepting a file mention keeps the `@` and quotes paths with blanks
+  (`@"my notes.txt"`); Enter on a complete or unmatched mention sends the
+  prompt.
+
 ### Fixed
+- `@` picker: files past the first 200 were unreachable, and the picker never
+  opened in the middle of a prompt.
+- Backspace in the `@` and `/` menus brings filtered-out entries back.
+- The `@` picker no longer follows symlinks out of the project.
 - `src/engine/core.c` is no longer hidden by the `core.*` ignore pattern, so
   a fresh checkout builds again (CI had been failing on the missing file).
 

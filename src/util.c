@@ -157,7 +157,7 @@ static const char *SKIP_DIRS[] = {
     ".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv",
     "target", "dist", "build", ".next", ".cache", ".idea", ".vscode", NULL
 };
-static int skip_dir(const char *name) {
+int fs_skip_dir(const char *name) {
     for (int i = 0; SKIP_DIRS[i]; i++)
         if (strcmp(name, SKIP_DIRS[i]) == 0) return 1;
     return 0;
@@ -182,7 +182,7 @@ static void walk_rec(const char *root, const char *rel, char ***list, size_t *n,
         char *child = rel && *rel ? path_join(rel, names[i]) : xstrdup(names[i]);
         char *full = path_join(root, child);
         if (fs_is_dir(full)) {
-            if (!skip_dir(names[i]))
+            if (!fs_skip_dir(names[i]))
                 walk_rec(root, child, list, n, cap, max_files, depth + 1);
             free(child);
         } else {
