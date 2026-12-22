@@ -87,11 +87,13 @@ static int mirror_load_history(TuiSession *t) {
         } else if (!strcmp(type, "activity")) {
             const char *sum = j_as_str(j_obj_get(m, "summary"), "");
             const char *det = j_as_str(j_obj_get(m, "detail"), "");
+            const char *dk = j_as_str(j_obj_get(m, "detail_kind"), "text");
             const char *st = j_as_str(j_obj_get(m, "status"), "pending");
             ActStatus as = !strcmp(st, "running") ? ACT_RUNNING
                          : !strcmp(st, "done") ? ACT_DONE
                          : !strcmp(st, "failed") ? ACT_FAIL : ACT_PENDING;
-            conv_add_activity(&t->conv, sum, det, as);
+            Msg *am = conv_add_activity(&t->conv, sum, det, as);
+            if (det && *det && !strcmp(dk, "diff")) conv_set_activity_kind(am, ACT_DETAIL_DIFF);
         } else if (!strcmp(type, "error")) conv_add_error(&t->conv, text);
         else conv_add_system(&t->conv, text);
     }
@@ -187,17 +189,24 @@ static Msg *mirror_running_activity(TuiSession *t) {
 }
 
 static void mirror_activity(TuiSession *t, const char *summary, const char *op,
+                            const char *detail, const char *detailKind,
                             const char *status) {
     ActStatus as = !strcmp(status, "running") ? ACT_RUNNING
                  : !strcmp(status, "done") ? ACT_DONE
                  : !strcmp(status, "failed") ? ACT_FAIL : ACT_PENDING;
     if (!summary || !*summary) summary = "Working";
+    /* Prefer the activity detail (a result preview); the operation is the
+     * fallback while the model is still working. */
+    const char *shown = detail && *detail ? detail : op && *op ? op : NULL;
     Msg *live = mirror_running_activity(t);
-    if (live) {
-        conv_set_activity(live, summary, op && *op ? op : NULL, as);
+    Msg *m = live;
+    if (m) {
+        conv_set_activity(m, summary, shown, as);
     } else {
-        conv_add_activity(&t->conv, summary, op && *op ? op : NULL, as);
+        m = conv_add_activity(&t->conv, summary, shown, as);
     }
+    if (m && detail && *detail)
+        conv_set_activity_kind(m, !strcmp(detailKind, "diff") ? ACT_DETAIL_DIFF : ACT_DETAIL_TEXT);
 }
 
 /* ---- event pump ---- */
@@ -264,6 +273,8 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             mirror_activity(t,
                             j_as_str(j_obj_get(pl, "description"), ""),
                             j_as_str(j_obj_get(pl, "operation"), ""),
+                            j_as_str(j_obj_get(pl, "detail"), ""),
+                            j_as_str(j_obj_get(pl, "detail_kind"), "text"),
                             j_as_str(j_obj_get(pl, "status"), "running"));
             changed = 1;
         } else if (!strcmp(ev, "agent.started") || !strcmp(ev, "agent.completed") ||
