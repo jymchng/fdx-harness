@@ -391,7 +391,16 @@ static void clear_row(int y, int W) {
 }
 
 static int draw_popup(App *ap, int y_bottom) {
-    if (ap->popup.kind == POPUP_NONE || ap->popup.n == 0) return 0;
+    if (ap->popup.kind == POPUP_NONE) return 0;
+    const FileList *files = ap->popup.files;
+    if (ap->popup.n == 0) {
+        if (ap->popup.kind != POPUP_FILES || y_bottom < 3) return 0;
+        clear_row(y_bottom - 1, term_w());
+        put_text(4, y_bottom - 1, !files ? "indexing files…" : !files->n ? "no files in this project" :
+                 files->truncated ? "no matching files (index is partial: project too large)" :
+                 "no matching files", FG_GRAY, AT_DIM, term_w() - 4);
+        return 1;
+    }
     int W = term_w();
     int avail = y_bottom - 1;              /* never overwrite the top row */
     if (avail < 2) return 0;
@@ -406,7 +415,8 @@ static int draw_popup(App *ap, int y_bottom) {
     int first = sel >= rows_avail ? sel - rows_avail + 1 : 0;
     int more_above = first > 0;
     int more_below = first + rows_avail < total;
-    int indicator = more_above || more_below;
+    int partial = files && files->truncated;
+    int indicator = more_above || more_below || partial;
     if (indicator) rows_avail = maxrows - 1;
     if (rows_avail < 1) rows_avail = 1;
     if (sel >= rows_avail) first = sel - rows_avail + 1;
@@ -423,6 +433,8 @@ static int draw_popup(App *ap, int y_bottom) {
         int namew = desc_col - 6;
         if (namew < 4) namew = 4;
         char *nm = ellipsis1(raw, namew);
+        for (char *c = nm; *c; c++)            /* file names may hold newlines */
+            if ((unsigned char)*c < 32 || *c == 127) *c = '?';
         put_text(0, y, is_sel ? "  ❯ " : "    ", is_sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
         put_text(4, y, nm, FG_DEFAULT, is_sel ? AT_BOLD : 0, W - 4);
         free(nm);
@@ -455,11 +467,17 @@ static int draw_popup(App *ap, int y_bottom) {
     }
 
     if (indicator) {
-        char badge[64];
-        if (more_below)
-            snprintf(badge, sizeof badge, "↓ %d more", total - idx);
-        else
+        char badge[160] = "";
+        if (idx < total)
+            snprintf(badge, sizeof badge, "↓ %zu more", ap->popup.total - (size_t)idx);
+        else if (ap->popup.total > ap->popup.n)
+            snprintf(badge, sizeof badge, "%zu more · keep typing to narrow",
+                     ap->popup.total - ap->popup.n);
+        else if (more_above)
             snprintf(badge, sizeof badge, "↑ %d more", first);
+        if (partial)
+            snprintf(badge + strlen(badge), sizeof badge - strlen(badge),
+                     "%sonly the first %zu files are indexed", *badge ? " · " : "", files->n);
         clear_row(y_bottom - 1, W);
         put_text(4, y_bottom - 1, badge, FG_GRAY, AT_DIM, W - 4);
     }

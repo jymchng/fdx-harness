@@ -7,6 +7,7 @@
 #define FDX_APP_H
 
 #include "config.h"
+#include "fileindex.h"
 #include "input.h"
 #include "skills.h"
 #include "ux.h"
@@ -32,9 +33,14 @@ enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME };
 
 typedef struct {
     int kind;
-    char **items;      /* owned */
-    char **descs;      /* owned */
-    size_t n, cap;
+    /* full candidate list: never changes while the popup is open */
+    char **all_items, **all_descs;   /* owned; unused for files */
+    size_t nall;
+    FileList *files;                 /* retained snapshot; NULL = not indexed yet */
+    /* filtered view: owned arrays that borrow the strings above */
+    char **items, **descs;
+    size_t n;
+    size_t total;                    /* matches, including those past the view */
     int sel;
     size_t token_start; /* byte offset of "/" or "@" token in the editor */
 } Popup;
@@ -54,6 +60,7 @@ typedef struct {
 
     AppState state;
     Popup popup;
+    FileIndex *files;                /* "@" candidates; created on first use */
     Editor new_ed;                   /* New Session screen */
     Attachment **atts; size_t natt, attcap;  /* pasted texts (owned) */
     int next_att_id;
