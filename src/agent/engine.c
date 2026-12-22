@@ -383,6 +383,8 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "list"))  { *cls = PC_READ;  *verb = "Listed";   *title = "List directory"; }
     else if (!strcmp(name, "search")){ *cls = PC_READ;  *verb = "Searched"; *title = "Search code"; }
     else if (!strcmp(name, "git"))   { *cls = PC_READ;  *verb = "Checked";  *title = "Run git"; }
+    else if (!strcmp(name, "web.fetch")) { *cls = PC_READ; *verb = "Fetched"; *title = "Fetch URL"; }
+    else if (!strcmp(name, "web.search")) { *cls = PC_READ; *verb = "Searched"; *title = "Web search"; }
     else if (!strcmp(name, "glob") || !strcmp(name, "grep")) {
         *cls = PC_READ; *verb = "Searched"; *title = "Search files";
     }
@@ -523,6 +525,7 @@ static int tool_known_read_only(const char *name) {
         "git.status", "git.diff", "git.log", "git.branch", "git.worktree",
         "ci.symbols", "ci.definition", "ci.references", "test.discover",
         "spawn_agent", "wait_agent", "terminal.list", "terminal.read",
+        "web.fetch", "web.search",
         NULL
     };
     if (!strcmp(name, "git")) return 1;   /* tool_git runs a read subcommand */
@@ -836,8 +839,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
      * destructive operations always require explicit approval. */
     /* enter the gate for every class that needs it: main's class policy,
      * plus any explicit permission rule (ask must prompt, allow may skip) */
-    if (cls == PC_EXEC || cls == PC_WRITE || pd == PERM_ASK || pd == PERM_ALLOW ||
-        !perm_allows(c->cfg, cls)) {
+    int is_web = !strcmp(name, "web.fetch") || !strcmp(name, "web.search");
+    if (cls == PC_EXEC || cls == PC_WRITE || is_web ||
+        pd == PERM_ASK || pd == PERM_ALLOW || !perm_allows(c->cfg, cls)) {
         /* autonomous-with-guardrails applies inside a worker's OWN isolated
          * workspace only (PRD 6.3 example: "Write: automatic within
          * workspace"; local git ops on its own branch). The primary agent
@@ -846,8 +850,8 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         /* network access is a sandbox boundary: without an explicit allow
          * rule (or [permissions] network = true) it prompts even when
          * commands are otherwise auto-approved */
-        int network = cls == PC_EXEC && !c->cfg->perm_network &&
-                      perm_is_network(p ? p : "");
+        int network = !c->cfg->perm_network &&
+                      (is_web || (cls == PC_EXEC && perm_is_network(p ? p : "")));
         int allowlisted = in_own_workspace && !destructive && !network &&
                           (!strcmp(name, "test.run") || !strcmp(name, "build.run") ||
                            !strcmp(name, "lint.run") || !strcmp(name, "format.run") ||
@@ -865,7 +869,10 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         if (pd == PERM_ASK) always_ok = 0;   /* ask always prompts */
         if (!allowed && !always_ok) {
             Sb reason; sb_init(&reason);
-            if (cls == PC_EXEC) {
+            if (is_web) {
+                sb_addf(&reason, "The agent wants to fetch %s over the network.",
+                        p && *p ? p : "a URL");
+            } else if (cls == PC_EXEC) {
                 if (destructive) {
                     const char *why = perm_destructive_reason(p);
                     sb_addf(&reason, "%s", why ? why : "This command may be destructive.");
@@ -963,6 +970,8 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     else if (!strcmp(name, "read")) tr = tool_read_file(root, p);
     else if (!strcmp(name, "search")) tr = tool_search_content(root, p, NULL);
     else if (!strcmp(name, "git")) tr = tool_git(root, p);
+    else if (!strcmp(name, "web.fetch")) tr = tool_web_fetch(p);
+    else if (!strcmp(name, "web.search")) tr = tool_web_search(c->cfg->web_search_url, p, c->cfg->web_search_allow, c->cfg->web_search_deny);
     else if (!strcmp(name, "write")) tr = tool_write_file(root, p, q ? q : "");
     else if (!strcmp(name, "create")) tr = tool_create_file(root, p, q ? q : "");
     else if (!strcmp(name, "edit")) tr = tool_edit_file(root, p, q ? q : "", r ? r : "");

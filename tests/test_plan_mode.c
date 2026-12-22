@@ -112,6 +112,9 @@ static void test_gate(void) {
     config_defaults(&cfg);
     cfg.auto_approve_writes = 1;
     cfg.auto_approve_commands = 1;
+    /* a deny rule still wins over plan mode's read-only allowance */
+    config_perm_add(&cfg.perm_deny, "WebFetch", PERM_SRC_RUNTIME);
+    config_perm_add(&cfg.perm_deny, "WebSearch", PERM_SRC_RUNTIME);
 
     AgentMgr mgr;
     mgr_init(&mgr, proj, &cfg);
@@ -134,6 +137,8 @@ static void test_gate(void) {
     queue_prompt(lead, "probe delete f.txt");
     queue_prompt(lead, "probe run touch c.txt");
     queue_prompt(lead, "probe run ls .");   /* read-only exec is allowed */
+    queue_prompt(lead, "probe web.fetch https://example.com");
+    queue_prompt(lead, "probe web.search fdx parity");
     queue_prompt(lead, "probe git.commit x");
     queue_prompt(lead, "probe mcp__srv__do x");
     queue_prompt(lead, "probe create always.txt");
@@ -155,8 +160,11 @@ static void test_gate(void) {
     CHECK(fs_read_file(path, &body, &blen) == 0 && body && strstr(body, "hello"));
     free(body);
 
-    /* eight refusals (create/write/edit/delete/run/git.commit/mcp/always) */
+    /* eight refusals (create/write/edit/delete/run/git.commit/mcp/always);
+     * the network read tool is allowed by plan mode but denied by the rule */
     CHECK(conv_count(lead, "(plan mode)") == 8);
+    CHECK(conv_count(lead, "(permission rule)") >= 2);
+    CHECK(conv_count(lead, "Denied Web search") >= 1);
     /* reads are not refused */
     CHECK(conv_count(lead, "probe read:") >= 1);
     CHECK(conv_count(lead, "probe list:") >= 1);

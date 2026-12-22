@@ -149,6 +149,13 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         else if (!strcmp(key, "auto_approve_reads")) c->auto_approve_reads = bval;
         else if (!strcmp(key, "auto_approve_writes")) c->auto_approve_writes = bval;
         else if (!strcmp(key, "auto_approve_commands")) c->auto_approve_commands = bval;
+    } else if (!strcmp(section, "web")) {
+        if (!strcmp(key, "search_url"))
+            snprintf(c->web_search_url, sizeof c->web_search_url, "%s", val);
+        else if (!strcmp(key, "search_allow_domains"))
+            snprintf(c->web_search_allow, sizeof c->web_search_allow, "%s", val);
+        else if (!strcmp(key, "search_deny_domains"))
+            snprintf(c->web_search_deny, sizeof c->web_search_deny, "%s", val);
     } else if (!strcmp(section, "sessions")) {
         if (!strcmp(key, "max_sessions")) c->max_sessions = ival > 0 ? ival : 8;
         else if (!strcmp(key, "max_clients_per_session")) c->max_clients_per_session = ival > 0 ? ival : 4;
@@ -229,6 +236,12 @@ static void apply_env_overrides(Config *c) {
     if (de && *de) config_set_dialect(c, de);
     const char *ke = getenv("FDX_API_KEY_ENV");
     if (ke && *ke) snprintf(c->api_key_env, sizeof c->api_key_env, "%s", ke);
+    const char *wsu = getenv("FDX_WEB_SEARCH_URL");
+    if (wsu && *wsu) snprintf(c->web_search_url, sizeof c->web_search_url, "%s", wsu);
+    const char *wsa = getenv("FDX_WEB_SEARCH_ALLOW_DOMAINS");
+    if (wsa) snprintf(c->web_search_allow, sizeof c->web_search_allow, "%s", wsa);
+    const char *wsd = getenv("FDX_WEB_SEARCH_DENY_DOMAINS");
+    if (wsd) snprintf(c->web_search_deny, sizeof c->web_search_deny, "%s", wsd);
     c->discover_models = env_bool(getenv("FDX_DISCOVER_MODELS"), c->discover_models);
     const char *pme = getenv("FDX_PERMISSION_MODE");
     if (pme && *pme) snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", pme);

@@ -114,6 +114,19 @@ static const ToolDecl TOOLS[] = {
       "{\"type\":\"object\",\"properties\":{"
       "\"agent\":{\"type\":\"string\",\"description\":\"Subagent name returned by Agent\"},"
       "\"task_id\":{\"type\":\"string\",\"description\":\"Alias for agent (older clients)\"}}}" },
+    { "WebFetch",
+      "Fetch a URL over http(s) and return its text. Read-only, but it uses "
+      "the network, so it follows the network permission policy.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"url\":{\"type\":\"string\",\"description\":\"Absolute http(s) URL\"},"
+      "\"prompt\":{\"type\":\"string\",\"description\":\"What to look for (the page text is returned as-is)\"}},"
+      "\"required\":[\"url\"]}" },
+    { "WebSearch",
+      "Search the web and return the results. Read-only, but it uses the "
+      "network, so it follows the network permission policy.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"query\":{\"type\":\"string\",\"description\":\"Search query\"}},"
+      "\"required\":[\"query\"]}" },
 };
 #define NTOOLS (sizeof TOOLS / sizeof TOOLS[0])
 

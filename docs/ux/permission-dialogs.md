@@ -105,7 +105,10 @@ In plan mode the engine refuses every write tool and every execute tool that
 is not a plain inspection command (and MCP tools that are not known read-only)
 without prompting; reads, listings, searches and read-only shell commands
 (`ls`, `grep`, `git status`, … - one simple command, no redirects, pipes or
-write flags) keep working. The reference behaves the same way: `ls` runs in
+write flags) keep working, as do the read-only network tools (`WebFetch`,
+`WebSearch`). Network tools still follow the network policy: with
+`[permissions] network = false` they prompt (or are denied by a rule) exactly
+like a network shell command. The reference behaves the same way: `ls` runs in
 plan mode while `touch` is blocked (`research/fdx/parity-plan-policy/`). The model ends its turn with `ExitPlanMode(plan)`, shown as
 `Ready to code?` with the plan text (PgUp/PgDn scroll) and three choices:
 
