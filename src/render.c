@@ -962,24 +962,66 @@ static int hub_matches(TuiSession *t, const char *q) {
 }
 
 void hub_refresh(App *ap) {
-    char keep[16] = "";
-    if (ap->hub_view && ap->hub_sel >= 0 && (size_t)ap->hub_sel < ap->hub_view_n)
-        snprintf(keep, sizeof keep, "%s", ap->hub_view[ap->hub_sel]->id);
+    char keep[32] = "";
+    if (ap->hub_rows && ap->hub_sel >= 0 && (size_t)ap->hub_sel < ap->hub_rows_n) {
+        HubRow *row = &ap->hub_rows[ap->hub_sel];
+        if (row->header) snprintf(keep, sizeof keep, "h%d", row->rank);
+        else snprintf(keep, sizeof keep, "s%s", row->sess->id);
+    }
     hub_sort(ap);
-    free(ap->hub_view);
-    ap->hub_view = xmalloc((ap->nsess ? ap->nsess : 1) * sizeof *ap->hub_view);
-    ap->hub_view_n = 0;
+    free(ap->hub_rows);
+    ap->hub_rows = xmalloc((ap->nsess + 6) * sizeof *ap->hub_rows);
+    ap->hub_rows_n = 0;
     const char *q = ap->hub_filter_ed.buf.s;
+    int rank_count[6] = {0};
     for (size_t i = 0; i < ap->nsess; i++)
-        if (hub_matches(ap->sess[i], q)) ap->hub_view[ap->hub_view_n++] = ap->sess[i];
-    /* A status change reorders the list; follow the selected session instead
-     * of leaving the index pointing at whatever row took its place. */
-    if (keep[0])
-        for (size_t i = 0; i < ap->hub_view_n; i++)
-            if (!strcmp(ap->hub_view[i]->id, keep)) { ap->hub_sel = (int)i; return; }
-    if (ap->hub_sel >= (int)ap->hub_view_n)
-        ap->hub_sel = ap->hub_view_n ? (int)ap->hub_view_n - 1 : 0;
+        if (hub_matches(ap->sess[i], q)) rank_count[hub_rank(ap->sess[i]->status)]++;
+
+    int last = -1;
+    for (size_t i = 0; i < ap->nsess; i++) {
+        TuiSession *t = ap->sess[i];
+        if (!hub_matches(t, q)) continue;
+        int r = hub_rank(t->status);
+        if (!ap->hub_compact && r != last) {
+            ap->hub_rows[ap->hub_rows_n++] = (HubRow){ .header = 1, .rank = r, .count = rank_count[r] };
+            last = r;
+        }
+        if (!ap->hub_compact && ap->hub_collapsed[r]) continue;
+        ap->hub_rows[ap->hub_rows_n++] = (HubRow){ .rank = r, .sess = t };
+    }
+    /* A status change reorders the list; follow the selected row instead of
+     * leaving the index pointing at whatever took its place. */
+    if (keep[0]) {
+        for (size_t i = 0; i < ap->hub_rows_n; i++) {
+            HubRow *row = &ap->hub_rows[i];
+            char key[32];
+            if (row->header) snprintf(key, sizeof key, "h%d", row->rank);
+            else snprintf(key, sizeof key, "s%s", row->sess->id);
+            if (!strcmp(key, keep)) { ap->hub_sel = (int)i; return; }
+        }
+    }
+    if (ap->hub_sel >= (int)ap->hub_rows_n)
+        ap->hub_sel = ap->hub_rows_n ? (int)ap->hub_rows_n - 1 : 0;
     if (ap->hub_sel < 0) ap->hub_sel = 0;
+    /* Opening the hub (or losing the selected row to a filter) should land
+     * on a session when one is visible, not on its section header. */
+    if (ap->hub_rows_n && ap->hub_rows[ap->hub_sel].header)
+        for (size_t i = 0; i < ap->hub_rows_n; i++)
+            if (!ap->hub_rows[i].header) { ap->hub_sel = (int)i; break; }
+}
+
+/* Rank of a hub row: its section for a header, its status group otherwise. */
+static int hub_row_rank(HubRow *row) { return row->header ? row->rank : hub_rank(row->sess->status); }
+
+/* Alt+Up/Down: move the selection to the header of the previous/next group. */
+void hub_jump_group(App *ap, int dir) {
+    hub_refresh(ap);
+    if (ap->hub_rows_n == 0) return;
+    int rank = hub_row_rank(&ap->hub_rows[ap->hub_sel]);
+    for (int r = rank + dir; r >= 0 && r <= 5; r += dir) {
+        for (size_t i = 0; i < ap->hub_rows_n; i++)
+            if (ap->hub_rows[i].header && ap->hub_rows[i].rank == r) { ap->hub_sel = (int)i; return; }
+    }
 }
 
 static int hub_status_color(AgentStatus s) {
@@ -1158,9 +1200,10 @@ static void draw_hub_agent_row(int y, int W, JVal *a, int compact, int sel) {
  * the agents in the session. Rows are compacted (short labels, joined
  * status line) below 56 columns so 60x20 and 40x16 stay usable. */
 static void draw_hub_details(App *ap, int y0, int rows, int W) {
-    if (rows <= 0 || ap->hub_view_n == 0) return;
+    if (rows <= 0 || ap->hub_rows_n == 0) return;
     int y = y0, ymax = y0 + rows;
-    TuiSession *t = ap->hub_view[ap->hub_sel];
+    TuiSession *t = ap->hub_rows[ap->hub_sel].sess;
+    if (!t) return;
     int compact = W < 56;
 
     char hdr[96];
@@ -1412,6 +1455,20 @@ static void draw_rewind(App *ap, int y0, int rows) {
     }
 }
 
+/* A lifecycle group header: selectable and collapsible. The count is shown
+ * only while collapsed, like Claude's agents view. */
+static void draw_hub_header(App *ap, int y, HubRow *row, int sel, int with_desc, int W) {
+    put_text(0, y, sel ? "❯ " : "  ", sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
+    char label[96];
+    if (ap->hub_collapsed[row->rank])
+        snprintf(label, sizeof label, "%s %d", hub_section_name(row->rank), row->count);
+    else
+        snprintf(label, sizeof label, "%s", hub_section_name(row->rank));
+    put_text(2, y, label, FG_DEFAULT, AT_BOLD, W - 2);
+    if (with_desc && y + 1 < term_h())
+        put_text(2, y + 1, hub_section_desc(row->rank), FG_GRAY, AT_DIM, W - 2);
+}
+
 static void draw_hub(App *ap, int y0, int height) {
     int W = term_w();
     int H = term_h();
@@ -1437,7 +1494,7 @@ static void draw_hub(App *ap, int y0, int height) {
         put_text(2, y0 + rows - 1, er, ux_color(UXC_ERROR), 0, W - 4);
         free(er);
     }
-    if (ap->hub_view_n == 0) {
+    if (ap->hub_rows_n == 0) {
         if (ap->hub_filter_ed.buf.len) {
             char empty[360];
             snprintf(empty, sizeof empty, "No sessions match \"%s\".",
@@ -1463,7 +1520,8 @@ static void draw_hub(App *ap, int y0, int height) {
     if (ap->hub_details && rows >= 8) {
         det = rows >= 16 ? rows / 2 : 6;
         /* grow for a longer agent list, but never squeeze the list below 3 */
-        size_t na = ap->hub_agents && !strcmp(ap->hub_agents_id, ap->hub_view[ap->hub_sel]->id)
+        TuiSession *sel = ap->hub_rows[ap->hub_sel].sess;
+        size_t na = sel && ap->hub_agents && !strcmp(ap->hub_agents_id, sel->id)
                     ? j_arr_len(ap->hub_agents) : 0;
         int want = 5 + (int)(na > 5 ? 5 : na) + (ap->hub_note[0] ? 1 : 0);
         if (want > det) det = want;
@@ -1472,60 +1530,59 @@ static void draw_hub(App *ap, int y0, int height) {
     }
     int listrows = rows - det;
 
-    /* section layout if everything fits (progressive: descriptions need 22
-     * rows, sections need 18 - the thresholds measured in Claude's view) */
+    /* Lay out the rows (headers included). Descriptions need room; when the
+     * list does not fit, fall back to a one-line window around the selection
+     * instead of dropping rows silently. */
     int with_desc = H >= 22;
-    int nsec = 0, last = -1;
-    int items_rows = 0;
-    for (size_t i = 0; i < ap->hub_view_n; i++) {
-        int r = hub_rank(ap->hub_view[i]->status);
-        if (r != last) { nsec++; last = r; }
-        items_rows += ap->hub_view[i]->task[0] ? 2 : 1;
-    }
-    int sec_rows = nsec * (with_desc ? 2 : 1) + (nsec > 0 ? nsec - 1 : 0);
-    int sections = !ap->hub_compact && H >= 18 && items_rows + sec_rows <= listrows;
-    if (!ap->hub_compact && !sections && H >= 18 && items_rows + nsec <= listrows) {
+    int need = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        need = 0;
+        for (size_t i = 0; i < ap->hub_rows_n; i++) {
+            HubRow *row = &ap->hub_rows[i];
+            if (row->header) need += 1 + (with_desc ? 1 : 0) + (i > 0 ? 1 : 0);
+            else need += ap->hub_compact ? 1 : (row->sess->task[0] ? 2 : 1);
+        }
+        if (need <= listrows || !with_desc) break;
         with_desc = 0;
-        sec_rows = nsec + (nsec > 0 ? nsec - 1 : 0);
-        sections = items_rows + sec_rows <= listrows;
     }
 
-    if (sections) {
+    if (need <= listrows) {
         int y = y0;
-        last = -1;
-        for (size_t i = 0; i < ap->hub_view_n && y < y0 + listrows; i++) {
-            TuiSession *t = ap->hub_view[i];
-            int r = hub_rank(t->status);
-            if (r != last) {
-                if (last >= 0) y++;
+        for (size_t i = 0; i < ap->hub_rows_n && y < y0 + listrows; i++) {
+            HubRow *row = &ap->hub_rows[i];
+            int sel = (int)i == ap->hub_sel;
+            if (row->header) {
+                if (i > 0) y++;
                 if (y >= y0 + listrows) break;
-                put_text(2, y, hub_section_name(r), FG_DEFAULT, AT_BOLD, W - 2);
-                y++;
-                if (with_desc && y < y0 + listrows) {
-                    put_text(2, y, hub_section_desc(r), FG_GRAY, AT_DIM, W - 2);
+                draw_hub_header(ap, y, row, sel, with_desc, W);
+                y += with_desc ? 2 : 1;
+            } else {
+                if (ap->hub_compact) {
+                    draw_hub_row_compact(ap, y, row->sess, sel, W);
                     y++;
+                } else {
+                    int with_task = row->sess->task[0] && y + 1 < y0 + listrows;
+                    draw_hub_row(ap, y, row->sess, sel, with_task, W);
+                    y += with_task ? 2 : 1;
                 }
-                last = r;
             }
-            int with_task = t->task[0] && y + 1 < y0 + listrows;
-            draw_hub_row(ap, y, t, (int)i == ap->hub_sel, with_task, W);
-            y += with_task ? 2 : 1;
         }
     } else {
-        /* flat windowed list: keep the selection visible, one row per session */
+        /* flat windowed list: keep the selection visible, one row each */
         int cap = listrows;
         if (cap >= 1) {
             int first = ap->hub_sel >= cap ? ap->hub_sel - cap + 1 : 0;
             for (int r = 0; r < cap; r++) {
                 size_t idx = (size_t)(first + r);
-                if (idx >= ap->hub_view_n) break;
-                TuiSession *t = ap->hub_view[idx];
-                if (ap->hub_compact) draw_hub_row_compact(ap, y0 + r, t, (int)idx == ap->hub_sel, W);
-                else draw_hub_row(ap, y0 + r, t, (int)idx == ap->hub_sel, 0, W);
+                if (idx >= ap->hub_rows_n) break;
+                HubRow *row = &ap->hub_rows[idx];
+                int sel = (int)idx == ap->hub_sel;
+                if (row->header) draw_hub_header(ap, y0 + r, row, sel, 0, W);
+                else draw_hub_row_compact(ap, y0 + r, row->sess, sel, W);
             }
-            if (first + cap < (int)ap->hub_view_n) {
+            if (first + cap < (int)ap->hub_rows_n) {
                 char badge[48];
-                snprintf(badge, sizeof badge, "↓ %d more", (int)ap->hub_view_n - first - cap);
+                snprintf(badge, sizeof badge, "↓ %d more", (int)ap->hub_rows_n - first - cap);
                 put_right(y0 + cap - 1, badge, FG_GRAY, AT_DIM);
             }
         }

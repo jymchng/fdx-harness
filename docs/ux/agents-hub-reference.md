@@ -144,8 +144,12 @@ shows `dead` in the error color.
 
 Implemented in the hub (`src/app.c` dispatch, `draw_hub` in `src/render.c`):
 
-- `↑`/`↓` - move the selection (clamped, stable order); the details mirror
-  refreshes when the pane is open.
+- `↑`/`↓` - move the selection through visible rows, including lifecycle
+  section headers (clamped); the details mirror refreshes when the pane is
+  open.
+- `Alt+↑`/`Alt+↓` - jump to the previous/next lifecycle group header.
+- `Enter` on a section header - collapse or expand that group; a collapsed
+  header shows its matching session count (`Completed 10`).
 - `Enter` or `→` - attach to the selected session and open its conversation.
 - `Space` - reply: open an inline composer at the bottom of the hub,
   targeted at the selected session; `Enter` sends, `Esc` cancels. Stopped,

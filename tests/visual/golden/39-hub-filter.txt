@@ -1,10 +1,8 @@
  ▟██████▙  fdx X.Y.Z
  █  ✻   █  Agents Hub · 1 session
  ▜██████▛  /tmp/fdx_vis_TMP
-  Completed
+❯ Completed 1
   Finished sessions wait here for review
-  ❯ ✓ session-XXXXXXXX                                                      DONE
-      hello
 
 
 
@@ -19,6 +17,8 @@
 
 
 
-Filter: hello                                            enter apply · esc clear
 
-  ⏸ manual mode on (shift+tab to cycle) · type to filter · enter apply · esc ...
+
+Filter: hello                                            ctrl+f edit · esc clear
+
+  ⏸ manual mode on (shift+tab to cycle) · enter to resume · space to reply · ...

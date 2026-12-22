@@ -29,6 +29,10 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Agents Hub grouping parity: lifecycle headers are selectable rows,
+  `Alt+↑/↓` jumps between groups, `Enter` collapses or expands one (collapsed
+  headers show their count), and the selection follows its row by identity
+  when status changes re-sort the list.
 - Agents Hub filter (`Ctrl+F`): narrows the session list by id, task,
   project, state or lifecycle section, keeps the selection on its session
   when the list reorders, and shows an explicit "no sessions match" state.

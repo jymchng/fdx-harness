@@ -100,6 +100,9 @@ Implemented in this delivery:
 - hub filter (`Ctrl+F`): case-insensitive match over id, task, project, state
   and lifecycle section, with an explicit empty state and selection preserved
   across list reorders;
+- selectable lifecycle headers: `Alt+↑/↓` jumps groups, `Enter` collapses or
+  expands one (collapsed headers show the count), and the selection follows
+  its row by identity when the list re-sorts;
 - empty state explaining creation and detach persistence.
 
 ## Gaps against the directive
