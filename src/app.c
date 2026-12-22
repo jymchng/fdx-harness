@@ -998,8 +998,9 @@ static const char *approval_tool_name(const char *title) {
     return "run";
 }
 
-/* "don't ask again" for a shell approval persists a Bash(target) allow rule
- * (file edits stay session-scoped, like Claude Code). */
+/* "always allow access to <dir> from this project": a directory-scoped Bash
+ * rule persisted in the project's local settings (never the user's). File
+ * edits keep the session-scoped option instead, like Claude Code. */
 static void persist_approval_rule(App *ap, TuiSession *t) {
     if (!t || t->appr_destructive) return;
     const char *title = t->appr_title ? t->appr_title : "";
@@ -1008,14 +1009,44 @@ static void persist_approval_rule(App *ap, TuiSession *t) {
         return;
     const char *tool = approval_tool_name(title);
     if (strcmp(tool, "run") && strcmp(tool, "test.run")) return;
+    if (!(ap->root && ap->root[0])) {
+        sys_msg_error(ap, xstrdup("No project directory to scope the rule to; use the session option."));
+        return;
+    }
     char rule[FDX_PERM_RULE_MAX];
-    snprintf(rule, sizeof rule, "Bash(%s)", t->appr_target ? t->appr_target : "");
+    snprintf(rule, sizeof rule, "Bash(*%s*)", ap->root);
     if (!config_perm_valid(rule)) return;
     config_perm_add(&ap->cfg.perm_allow, rule, PERM_SRC_RUNTIME);
     char path[1024];
-    perm_scope_path(ap, ap->root && ap->root[0] ? "local" : "user", path, sizeof path);
+    perm_scope_path(ap, "local", path, sizeof path);
     if (config_perm_settings_add(path, "allow", rule) == 0)
         sys_msg(ap, xstrdupf("Saved permission rule %s to %s", rule, path_tilde(path)));
+}
+
+/* Resolve one approval with the chosen option. The scope matters: the
+ * session option lives in the agent manager, the project option in the
+ * project's local settings, and the auto option changes the session mode. */
+static void apply_perm_option(App *ap, TuiSession *t, UxPermOption option, const char *comment) {
+    switch (option) {
+        case UX_PERM_YES_SESSION:
+            tui_approve_ex(t, 1, comment);
+            break;
+        case UX_PERM_YES_PROJECT:
+            persist_approval_rule(ap, t);
+            tui_approve_ex(t, 0, comment);
+            break;
+        case UX_PERM_YES_AUTO:
+            if (tui_set_mode(t, "auto") == 0) ap->mode = UX_MODE_AUTO;
+            tui_approve_ex(t, 0, comment);
+            break;
+        case UX_PERM_YES:
+            tui_approve_ex(t, 0, comment);
+            break;
+        case UX_PERM_NO:
+        default:
+            tui_reject_ex(t, comment);
+            break;
+    }
 }
 
 static void cmd_permissions(App *ap, const char *arg) {
@@ -2393,17 +2424,20 @@ static void dispatch(App *ap, Key *k) {
         case ST_APPROVAL: {
             TuiSession *t = app_pending_approval_session(ap);
             int is_plan = t && !strcmp(t->appr_kind, "plan");
-            int nopts = is_plan ? 3 : UX_PERM_OPTION_COUNT;
+            int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title);
+            UxPermOption opts[UX_PERM_OPTION_COUNT];
+            int nopts = is_plan ? 3 : ux_perm_options(is_exec, opts);
             /* Tab opens/closes the comment field (Claude Code approval UX) */
             if (ap->appr_comment_open) {
                 switch (k->code) {
                     case K_TAB: ap->appr_comment_open = 0; return;
                     case K_ENTER: {
                         if (t) {
-                            if (ap->appr_sel == nopts - 1) tui_reject_ex(t, ap->appr_comment.s);
-                            else {
-                                if (!is_plan && ap->appr_sel == 1) persist_approval_rule(ap, t);
-                                tui_approve_ex(t, ap->appr_sel == 0, ap->appr_comment.s);
+                            if (is_plan) {
+                                if (ap->appr_sel == nopts - 1) tui_reject_ex(t, ap->appr_comment.s);
+                                else tui_approve_ex(t, ap->appr_sel == 0, ap->appr_comment.s);
+                            } else {
+                                apply_perm_option(ap, t, opts[ap->appr_sel], ap->appr_comment.s);
                             }
                         }
                         sb_clear(&ap->appr_comment);
@@ -2465,10 +2499,11 @@ static void dispatch(App *ap, Key *k) {
                         break;
                     }
                     if (t) {
-                        if (ap->appr_sel == nopts - 1) tui_reject(t);
-                        else {
-                            if (!is_plan && ap->appr_sel == 1) persist_approval_rule(ap, t);
-                            tui_approve(t, ap->appr_sel == 0);
+                        if (is_plan) {
+                            if (ap->appr_sel == nopts - 1) tui_reject(t);
+                            else tui_approve(t, ap->appr_sel == 0);
+                        } else {
+                            apply_perm_option(ap, t, opts[ap->appr_sel], NULL);
                         }
                     }
                     ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;

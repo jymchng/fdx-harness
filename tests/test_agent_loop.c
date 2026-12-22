@@ -146,6 +146,25 @@ static int run_prompt(Run *r, const char *prompt, int decide, const char *cancel
     return asked;
 }
 
+/* Like run_prompt, but every approval is allowed and remembered for the
+ * session ("don't ask again"). */
+static int run_prompt_allow_always(Run *r, const char *prompt) {
+    int asked = 0;
+    agent_push_queue(r->a, prompt);
+    engine_start(&r->mgr, r->a);
+    int64_t end = now_ms() + 30000;
+    while (r->a->thread_state != 2 && now_ms() < end) {
+        pthread_mutex_lock(&r->a->mx);
+        int waiting = r->a->req && !r->a->req->resolved;
+        pthread_mutex_unlock(&r->a->mx);
+        if (waiting) { asked++; agent_resolve_approval_ex(r->a, 1, 1, NULL, 0); }
+        msleep(5);
+    }
+    CHECK(r->a->thread_state == 2);
+    mgr_reap_finished(&r->mgr);
+    return asked;
+}
+
 /* Like run_prompt, but every approval is denied with a note for the model. */
 static int run_prompt_deny_with_comment(Run *r, const char *prompt, const char *comment) {
     int asked = 0;
@@ -640,6 +659,11 @@ static void test_dialect(int anthropic) {
     res = results_of(&r, req);
     CHECK(strstr(res, "Operation denied by the user. User feedback: use notes.txt instead"));
     free(res); j_free(req);
+    /* session scope: "don't ask again" resolves the identical call silently */
+    CHECK(run_prompt_allow_always(&r, "MOCK_STEPS=[[[\"Write\",{\"file_path\":\"s.txt\",\"content\":\"x\"}]]]") == 1);
+    req = check_requests(&r, 2); j_free(req);
+    CHECK(run_prompt(&r, "MOCK_STEPS=[[[\"Write\",{\"file_path\":\"s.txt\",\"content\":\"x\"}]]]", 0, NULL) == 0);
+    req = check_requests(&r, 2); j_free(req);
     /* a missing capability denies without asking */
     r.a->caps = CAP_READ;
     CHECK(run_prompt(&r, "MOCK_STEPS=[[[\"Bash\",{\"command\":\"echo hi > b.txt\"}]]]", 1, NULL) == 0);
