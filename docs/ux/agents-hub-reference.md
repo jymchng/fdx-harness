@@ -156,6 +156,8 @@ Implemented in the hub (`src/app.c` dispatch, `draw_hub` in `src/render.c`):
 - `J`/`K` - with details open, move the agent selection in the details list.
 - `X` - with details open, stop the selected agent (`agent.stop`); the row
   shows `Stopped` and the pane refreshes.
+- `Ctrl+S` - toggle the compact hub view: one flat row per session with its
+  status and current task inline, instead of lifecycle sections.
 - `N` - new session form; `Esc` returns.
 - `D` - detach/stop following the selected session (hub action).
 - `Q` - quit the TUI (sessions keep running).

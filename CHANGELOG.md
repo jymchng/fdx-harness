@@ -20,6 +20,8 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Agents Hub `Ctrl+S` compact view: one flat row per session with its status
+  and current task inline, mirroring Claude's toggled agents view.
 - Agents Hub details pane: `J`/`K` select a subagent and `X` stops it via
   `agent.stop`, with the row's status refreshed in place (`Stopped`). The
   pane's controller lease is claimed for the request when no controller

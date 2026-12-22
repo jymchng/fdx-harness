@@ -75,6 +75,7 @@ typedef struct {
     Attachment **atts; size_t natt, attcap;  /* pasted texts (owned) */
     int next_att_id;
     int hub_sel;
+    int hub_compact;                 /* Ctrl+S: flat status rows instead of sections */
     int rename_active;               /* Ctrl+R rename prompt in the hub */
     char hub_error[256];             /* last hub action error (visible) */
     Editor rename_ed;
