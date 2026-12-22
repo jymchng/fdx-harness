@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <signal.h>
+#include <time.h>
 
 #define ENGINE_EVQ_MAX 512
 
@@ -155,7 +156,11 @@ static JVal *agent_json(Agent *a) {
     j_obj_set(o, "delegation_depth", j_num(a->delegation_depth));
     int parent_id = a->parent_id;
     unsigned caps = a->caps;
+    time_t created = a->created;
     pthread_mutex_unlock(&a->mx);
+    long elapsed = created > 0 ? (long)(time(NULL) - created) : 0;
+    if (elapsed < 0) elapsed = 0;
+    j_obj_set(o, "elapsed_seconds", j_num((double)elapsed));
     if (parent_id) {
         /* parent-child linkage is visible in agent.list (PRD 3.2D) */
         Agent *p = mgr_by_id(a->mgr, parent_id);

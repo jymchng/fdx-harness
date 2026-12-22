@@ -163,6 +163,9 @@ static void test_spawn_two(void) {
         CHECK(strcmp(j_as_str(j_obj_get(o, "status"), ""), "Completed") == 0);
         CHECK(j_as_str(j_obj_get(o, "workspace"), "")[0] != 0);
         CHECK(j_as_str(j_obj_get(o, "workspace_path"), "")[0] != 0);
+        CHECK(j_as_long(j_obj_get(o, "delegation_depth"), 0) == 1);
+        CHECK(j_obj_get(o, "elapsed_seconds") != NULL);
+        CHECK(j_as_long(j_obj_get(o, "elapsed_seconds"), -1) >= 0);
     }
     CHECK(listed == 2);
     j_free(list);

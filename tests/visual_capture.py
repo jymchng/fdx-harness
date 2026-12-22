@@ -776,6 +776,29 @@ def render_tiny():
     return invs
 
 
+def render_subagent():
+    """46 hub details with a real delegated subagent (indented under lead)."""
+    goldens = {}
+    app = start_app(MAIN_COLS, MAIN_ROWS)
+    try:
+        time.sleep(0.6)
+        send(app, "N", 0.6)
+        send(app, "hello\r", 0.5)
+        assert wait_for(app, "Anything else becomes a plan", 16.0), "greet subagent run"
+        assert wait_idle(app), "idle subagent run"
+        send(app, "@do: spawn\x0a@role: coder\x0a@label: nested\x0a"
+                 "@target: src/nested.c\x0a@wait: 2000\x0awrite a nested helper\r", 6.0)
+        assert wait_for(app, "Delegating to a subagent", 10.0), "subagent delegated"
+        send(app, "\x07", 0.8)                          # Ctrl+G hub
+        send(app, "\t", 0.8)                            # Tab details
+        assert wait_for(app, "agents · 2", 15.0), "delegated subagent listed"
+        settle(app)
+        goldens["46-hub-subagent-nested"] = frame(app)
+    finally:
+        cleanup(app)
+    return goldens
+
+
 def main():
     check = "--check" in sys.argv
     goldens, invs = render_main()
@@ -784,6 +807,7 @@ def main():
     goldens.update(render_background())
     goldens.update(render_markdown())
     goldens.update(render_tasks())
+    goldens.update(render_subagent())
     invs.update(render_tiny())
     fails = 0
 

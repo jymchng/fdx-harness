@@ -968,12 +968,35 @@ static void draw_team(App *ap, int y0, int rows) {
         const char *name = j_as_str(j_obj_get(a, "name"), "?");
         const char *role = j_as_str(j_obj_get(a, "role"), "?");
         const char *status = j_as_str(j_obj_get(a, "status"), "?");
+        int depth = (int)j_as_long(j_obj_get(a, "delegation_depth"), 0);
+        if (depth < 0) depth = 0;
+        if (depth > 4) depth = 4;
         int sel = (int)i == ap->team_sel;
+        int name_x = 2 + depth * 2;
         put_text(0, y, sel ? "› " : "  ", ux_color(UXC_ACCENT), 0, W);
-        put_text(2, y, name, FG_DEFAULT, sel ? AT_REV : AT_BOLD, W - 2);
-        put_text(20, y, role, ux_color(UXC_ACCENT), 0, W - 20);
-        put_text(34, y, status,
-                 strcasestr(status, "run") ? ux_color(UXC_SUCCESS) : FG_GRAY, 0, W - 34);
+        if (depth) put_text(2, y, "└", FG_GRAY, AT_DIM, W - 2);
+        put_text(name_x, y, name, FG_DEFAULT, sel ? AT_REV : AT_BOLD, W - name_x);
+        int role_x = name_x + 16;
+        if (role_x < 24) role_x = 24;
+        put_text(role_x, y, role, ux_color(UXC_ACCENT), 0, W - role_x);
+        int status_x = role_x + 14;
+        if (status_x < 40) status_x = 40;
+        put_text(status_x, y, status,
+                 strcasestr(status, "run") ? ux_color(UXC_SUCCESS) : FG_GRAY,
+                 0, W - status_x);
+        long secs = j_as_long(j_obj_get(a, "elapsed_seconds"), 0);
+        char age[24];
+        if (secs >= 60) snprintf(age, sizeof age, "%ldm%02lds", secs / 60, secs % 60);
+        else snprintf(age, sizeof age, "%lds", secs);
+        put_right(y, age, FG_GRAY, AT_DIM);
+        const char *what = j_as_str(j_obj_get(a, "operation"), "");
+        if (!what[0]) what = j_as_str(j_obj_get(a, "task"), "");
+        int what_x = status_x + 12;
+        if (what[0] && W > what_x + 8) {
+            char *cut = ellipsize(what, W - what_x - 8);
+            put_text(what_x, y, cut, FG_GRAY, AT_DIM, W - what_x);
+            free(cut);
+        }
         y++;
     }
 }
@@ -1350,17 +1373,23 @@ static void draw_hub_agent_row(int y, int W, JVal *a, int compact, int sel) {
     const char *name = j_as_str(j_obj_get(a, "name"), "?");
     const char *role = j_as_str(j_obj_get(a, "role"), "?");
     const char *status = j_as_str(j_obj_get(a, "status"), "?");
+    int depth = (int)j_as_long(j_obj_get(a, "delegation_depth"), 0);
+    if (depth < 0) depth = 0;
+    if (depth > 4) depth = 4;
     int stfg = hub_agent_status_color(status);
     if (compact) {
         char line[256];
-        snprintf(line, sizeof line, "%s%s %s", sel ? "❯ " : " ", name, role);
+        snprintf(line, sizeof line, "%s%*s%s %s", sel ? "❯ " : " ",
+                 depth * 2, "", name, role);
         put_text(0, y, line, FG_DEFAULT, sel ? AT_BOLD : 0, W);
         int lw = str_disp_width(line);
         int sw = str_disp_width(status);
         if (lw + sw + 2 <= W) put_text(lw + 1, y, status, stfg, 0, W - lw - 1);
     } else {
         if (sel) put_text(0, y, "❯", ux_color(UXC_ACCENT), 0, W);
-        put_text(2, y, name, FG_DEFAULT, sel ? AT_BOLD : 0, W - 2);
+        if (depth) put_text(2, y, "└", FG_GRAY, AT_DIM, W);
+        int nx = 2 + depth * 2;
+        put_text(nx, y, name, FG_DEFAULT, sel ? AT_BOLD : 0, W - nx);
         if (W > 24) put_text(18, y, role, ux_color(UXC_ACCENT), 0, W - 18);
         if (W > 34) put_text(28, y, status, stfg, 0, W - 28);
     }

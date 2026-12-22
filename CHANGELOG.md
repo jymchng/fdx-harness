@@ -29,6 +29,7 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Subagent UI nesting: `agent.list` carries `elapsed_seconds`, the in-session team panel indents delegated agents under their parent and shows status, elapsed time and the current task/operation, and Agents Hub details rows indent by delegation depth.
 - Agents Hub empty state now mirrors Claude's agents view: the lifecycle
   blocks stay visible with their explanations when nothing is running, above
   the create/detach hint.
