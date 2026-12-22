@@ -170,6 +170,10 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_hit_row(8, rows, 3) == 1);
     CHECK(ux_hit_row(7, rows, 3) == -1);
     CHECK(ux_hit_row(8, NULL, 0) == -1);
+    int targets[] = { 40, 41, 42 };
+    CHECK(ux_hit_target(8, rows, targets, 3) == 41);
+    CHECK(ux_hit_target(9, rows, targets, 3) == -1);
+    CHECK(ux_hit_target(8, NULL, targets, 3) == -1);
     CHECK(ux_is_double_click(1000, 2, 2, 1300));
     CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */

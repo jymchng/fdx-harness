@@ -415,6 +415,13 @@ int ux_hit_row(int y, const int *rows, int n) {
     return -1;
 }
 
+int ux_hit_target(int y, const int *rows, const int *targets, int n) {
+    if (!rows || !targets) return -1;
+    for (int i = 0; i < n; i++)
+        if (rows[i] == y) return targets[i];
+    return -1;
+}
+
 /* Same row twice inside the platform's double-click window (500 ms). */
 int ux_is_double_click(int64_t last_ms, int prev_idx, int idx, int64_t now_ms) {
     return idx >= 0 && idx == prev_idx && last_ms > 0 && now_ms - last_ms <= 500;

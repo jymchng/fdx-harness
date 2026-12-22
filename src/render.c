@@ -485,6 +485,7 @@ static int draw_popup(App *ap, int y_bottom) {
         return 1;
     }
     int W = term_w();
+    ap->popup_hit_n = 0;
     int avail = y_bottom - 1;              /* never overwrite the top row */
     if (avail < 2) return 0;
     /* the reference's slash menu is a fixed 5-row window; other pickers get
@@ -517,6 +518,11 @@ static int draw_popup(App *ap, int y_bottom) {
     int idx = first;
     while (y < y_bottom - (indicator ? 1 : 0) && idx < total) {
         int is_sel = idx == sel;
+        if (ap->popup_hit_n < 32) {
+            ap->popup_hit_y[ap->popup_hit_n] = y;
+            ap->popup_hit_idx[ap->popup_hit_n] = idx;
+            ap->popup_hit_n++;
+        }
         clear_row(y, W);
         const char *raw = ap->popup.items[idx] ? ap->popup.items[idx] : "";
         const char *row_group = group;
@@ -1025,6 +1031,7 @@ static void task_runtime(int seconds, char *buf, size_t n) {
 
 static void draw_tasks(App *ap, int y0, int rows) {
     int W = term_w();
+    ap->tasks_hit_n = 0;
     JVal *procs = ap->tasks ? j_obj_get(ap->tasks, "processes") : NULL;
     size_t total = procs ? j_arr_len(procs) : 0;
     int y = y0;
@@ -1069,6 +1076,11 @@ static void draw_tasks(App *ap, int y0, int rows) {
         task_runtime(runtime, rt, sizeof rt);
         if (running) snprintf(status, sizeof status, "running %s", rt);
         else snprintf(status, sizeof status, "done");
+        if (ap->tasks_hit_n < 64) {
+            ap->tasks_hit_y[ap->tasks_hit_n] = y;
+            ap->tasks_hit_row[ap->tasks_hit_n] = (int)row;
+            ap->tasks_hit_n++;
+        }
         put_text(0, y, sel ? "› " : "  ", ux_color(UXC_ACCENT), sel ? AT_BOLD : 0, W);
         char rowbuf[700];
         snprintf(rowbuf, sizeof rowbuf, "proc-%s  %-12s  %s  %s", pid, status,

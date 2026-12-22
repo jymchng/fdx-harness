@@ -2626,6 +2626,38 @@ static void dispatch(App *ap, Key *k) {
         int x = (int)(k->cp & 0xffff), y = (int)(k->cp >> 16);
         int idx = ux_toast_hit(&ap->toasts, x, y, term_h() - 1, term_w());
         if (idx < 0) {
+            /* popup/menu/picker rows (commands, files, mentions, models) */
+            if (ap->popup.kind != POPUP_NONE) {
+                int pick = ux_hit_target(y, ap->popup_hit_y, ap->popup_hit_idx,
+                                         ap->popup_hit_n);
+                if (pick < 0) return;
+                int dbl = ux_is_double_click(ap->last_click_ms, ap->last_click_row,
+                                             pick, now_ms());
+                ap->last_click_ms = now_ms();
+                ap->last_click_row = pick;
+                ap->popup.sel = pick;
+                ap->dirty = 1;
+                if (dbl) app_popup_accept(ap);
+                return;
+            }
+            /* task manager rows */
+            if (ap->state == ST_TASKS) {
+                int row = ux_hit_target(y, ap->tasks_hit_y, ap->tasks_hit_row,
+                                        ap->tasks_hit_n);
+                if (row < 0) return;
+                int key = 1000 + row;        /* distinct from popup indices */
+                int dbl = ux_is_double_click(ap->last_click_ms, ap->last_click_row,
+                                             key, now_ms());
+                ap->last_click_ms = now_ms();
+                ap->last_click_row = key;
+                ap->tasks_sel = row;
+                ap->dirty = 1;
+                if (dbl) {                  /* same as the row action key */
+                    Key xk = { .code = K_CHAR, .cp = 'x' };
+                    dispatch(ap, &xk);
+                }
+                return;
+            }
             /* rows and dialog options: click selects, double click acts */
             if (ap->state == ST_AGENTS_HUB) {
                 for (size_t i = 0; i < ap->hub_rows_n; i++) {

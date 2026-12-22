@@ -129,6 +129,12 @@ typedef struct {
     char hub_reply_id[16];           /* session the composer was opened on */
     int appr_sel;
     int appr_opt_y[8];         /* last drawn row of each approval option */
+    int popup_hit_y[32];       /* rows drawn by the popup, for mouse routing */
+    int popup_hit_idx[32];
+    int popup_hit_n;
+    int tasks_hit_y[64];       /* task-manager rows, same idea */
+    int tasks_hit_row[64];
+    int tasks_hit_n;
     int appr_plan_off;         /* plan dialog scroll offset (lines) */
     int diff_sel, diff_open, diff_off;
     /* in-session agents panel (PRD 15.1) */
