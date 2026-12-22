@@ -101,6 +101,9 @@ Word boundaries follow the reference exactly: Alt+B/F/D treat
 letters+digits as words (punctuation separates: `src/utils/foo.ts` stops
 at ts, foo, utils, src); `Ctrl+W` ignores punctuation (one press removes
 the whole path) `[DOCS]`. Unit-tested in `test_ux` (word-rule cases).
+`Ctrl+U`/`Ctrl+K` respect logical line boundaries (a multiline draft is not
+wiped by one `Ctrl+U`) `[OBSERVED]` - verified against Claude Code 2.1.336
+in the tmux study under `research/fdx/parity-input/`.
 
 ## Stash and interrupt `[FDX]`
 

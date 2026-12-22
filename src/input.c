@@ -456,9 +456,21 @@ size_t ed_word_end(Editor *e) {
 void ed_word_left(Editor *e)  { e->cur = ed_word_start(e); }
 void ed_word_right(Editor *e) { e->cur = ed_word_end(e); }
 
-void ed_kill_end(Editor *e)  { ed_erase(e, e->cur, e->buf.len, 1); }
+/* Ctrl+K: kill to the end of the current logical line. At end of line the
+ * newline itself is killed, joining the next line (readline/Claude Code). */
+void ed_kill_end(Editor *e) {
+    size_t end = e->cur;
+    while (end < e->buf.len && e->buf.s[end] != '\n') end++;
+    if (end < e->buf.len && end == e->cur) end++;   /* at EOL: join next line */
+    ed_erase(e, e->cur, end, 1);
+}
 
-void ed_kill_home(Editor *e) { ed_erase(e, 0, e->cur, 1); }
+/* Ctrl+U: kill to the start of the current logical line (not the buffer). */
+void ed_kill_home(Editor *e) {
+    size_t start = e->cur;
+    while (start > 0 && e->buf.s[start - 1] != '\n') start--;
+    ed_erase(e, start, e->cur, 1);
+}
 
 void ed_kill_word(Editor *e) {           /* Ctrl+W: to previous whitespace */
     size_t i = e->cur;
