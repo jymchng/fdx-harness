@@ -214,6 +214,18 @@ static TuiSession *hub_selected(App *ap) {
     return row->header ? NULL : row->sess;
 }
 
+/* Enter the hub on a session when one is visible, never on a section header
+ * (headers are selectable, but only after the user moves onto them). */
+static void hub_enter(App *ap) {
+    app_sync_sessions(ap);
+    ap->state = ST_AGENTS_HUB;
+    ap->hub_sel = 0;
+    hub_refresh(ap);
+    if (ap->hub_rows_n && ap->hub_rows[ap->hub_sel].header)
+        for (size_t i = 0; i < ap->hub_rows_n; i++)
+            if (!ap->hub_rows[i].header) { ap->hub_sel = (int)i; break; }
+}
+
 /* refresh the agent.list mirror for the selected session (details pane) */
 static void hub_fetch_agents(App *ap) {
     char prev_id[16];
@@ -1611,9 +1623,7 @@ void app_do_command(App *ap, const char *line) {
     } else if (!strcmp(cmd, "/permissions")) cmd_permissions(ap, arg);
     else if (!strcmp(cmd, "/hooks")) cmd_hooks(ap);
     else if (!strcmp(cmd, "/agents")) {
-        app_sync_sessions(ap);
-        ap->state = ST_AGENTS_HUB;
-        ap->hub_sel = 0;
+        hub_enter(ap);
     } else if (!strcmp(cmd, "/tasks")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
         j_free(ap->team);
@@ -1935,9 +1945,7 @@ static void dispatch_conversation(App *ap, Key *k) {
         case K_HOME: ap->cur->conv.scroll_off = 1000000; return;
         case K_END: ap->cur->conv.scroll_off = 0; return;
         case CTRL_KEY('g'):
-            app_sync_sessions(ap);
-            ap->state = ST_AGENTS_HUB;
-            ap->hub_sel = 0;
+            hub_enter(ap);
             if (ap->hub_details) hub_fetch_agents(ap);
             return;
         case CTRL_KEY('o'):
@@ -2003,9 +2011,7 @@ static void dispatch_conversation(App *ap, Key *k) {
         case CTRL_KEY('x'): ap->ctrl_x_armed = 1; return;
         case CTRL_KEY('b'):
             /* background: return to the hub; the session keeps running */
-            app_sync_sessions(ap);
-            ap->state = ST_AGENTS_HUB;
-            ap->hub_sel = 0;
+            hub_enter(ap);
             return;
         case K_ALT:
             if (k->cp == 'b') ed_word_left(e);
