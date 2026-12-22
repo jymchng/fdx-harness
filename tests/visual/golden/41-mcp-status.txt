@@ -8,7 +8,7 @@
 
   visual-mcp [local] connected · 3 tools · 2 resources
   command: python3
-  /data/workspace/fdx-worktrees/parity-hub/tests/fixtures/mcp_test_server.py
+  <REPO>/tests/fixtures/mcp_test_server.py
   --tools 3 --resources 2
   tool mcp__visual-mcp__tool_0 - test tool 0 env=
   tool mcp__visual-mcp__tool_1 - test tool 1 env=

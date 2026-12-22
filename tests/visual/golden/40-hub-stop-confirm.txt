@@ -21,4 +21,4 @@
 
   stop session-XXXXXXXX? ctrl+x to confirm
 
-  ⏸ manual mode on (shift+tab to cycle) · ctrl+x to confirm · esc cancel
+  ctrl+x to confirm · esc cancel

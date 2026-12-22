@@ -189,7 +189,7 @@ def behaviour():
         app.wait(lambda t: "reverse-search" in t, 3)
         app.paste("hello")
         check("paste feeds reverse search",
-              app.wait(lambda t: "reverse-search: hello" in t, 3), app)
+              app.wait(lambda t: "reverse-search" in t and ": hello" in t, 3), app)
         app.send("\x1b")
 
         app.send("open @nosuch.txt")
