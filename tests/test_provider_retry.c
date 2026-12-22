@@ -333,7 +333,7 @@ static void test_limit_field(const char *argv0) {
         MockServer srv;
         if (server_start(&srv, argv0) != 0) { fails++; continue; }
         setenv("TMPDIR", srv.tmpdir, 1);
-        setenv("OPENAI_API_KEY", "test-key", 1);
+        setenv("GW_API_KEY", "test-key", 1);
         char base[64];
         snprintf(base, sizeof base, "http://127.0.0.1:%d", srv.port);
         Capture cap;
@@ -369,11 +369,11 @@ static void test_config_errors(const char *argv0) {
     char base[64];
     snprintf(base, sizeof base, "http://127.0.0.1:%d", srv.port);
     Capture cap;
-    unsetenv("OPENAI_API_KEY");
+    unsetenv("GW_API_KEY");
     CHECK(gateway_turns(base, "MOCK_FAULT=401x99:ra=0 hello", 1, &cap) != 0);
     CHECK(strstr(cap.text, "No API key is set for provider 'gw'") != NULL);
-    CHECK(strstr(cap.text, "Set OPENAI_API_KEY") != NULL);
-    setenv("OPENAI_API_KEY", "test-key", 1);
+    CHECK(strstr(cap.text, "fdx auth set gw` or set GW_API_KEY") != NULL);
+    setenv("GW_API_KEY", "test-key", 1);
     CHECK(gateway_turns(base, "MOCK_FAULT=401x99:ra=0 hello", 1, &cap) != 0);
     CHECK(strstr(cap.text, "refused the API key") != NULL);
     CHECK(strstr(cap.text, "test-key") == NULL);
@@ -383,18 +383,18 @@ static void test_config_errors(const char *argv0) {
 }
 
 static void test_catalog_resolve(void) {
-    const ProviderModel *m = provider_catalog_resolve("anthropic", "a-new-model");
+    const ProviderModel *m = provider_catalog_match("anthropic", "a-new-model");
     CHECK(m && !strcmp(m->base_url, "https://api.anthropic.com"));
-    m = provider_catalog_resolve("anthropic", "default");
+    m = provider_catalog_match("anthropic", "default");
     CHECK(m && !strcmp(m->provider, "anthropic"));   /* not OpenCode's entry */
-    m = provider_catalog_resolve("xai", "a-new-model");
+    m = provider_catalog_match("xai", "a-new-model");
     CHECK(m && !strcmp(m->key_env, "XAI_API_KEY"));  /* not OpenAI's key */
-    m = provider_catalog_resolve("anthropic", "gpt-5");
+    m = provider_catalog_match("anthropic", "gpt-5");
     CHECK(m && m->dialect == PROV_DIALECT_ANTHROPIC); /* the provider decides */
-    m = provider_catalog_resolve("gw", "claude-sonnet-5");
+    m = provider_catalog_match("gw", "claude-sonnet-5");
     CHECK(m && m->dialect == PROV_DIALECT_ANTHROPIC);
-    CHECK(!provider_catalog_resolve("gw", "a-new-model"));
-    CHECK(!provider_catalog_resolve("gw", "default"));
+    CHECK(!provider_catalog_match("gw", "a-new-model"));
+    CHECK(!provider_catalog_match("gw", "default"));
 }
 
 int main(int argc, char **argv) {

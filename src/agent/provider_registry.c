@@ -54,8 +54,7 @@ const ProviderModel *provider_catalog_find(const char *spec) {
     return NULL;
 }
 
-const ProviderModel *provider_catalog_resolve(const char *provider,
-                                              const char *model) {
+const ProviderModel *provider_catalog_match(const char *provider, const char *model) {
     size_t n = 0;
     const ProviderModel *c = provider_catalog(&n), *first = NULL;
     for (size_t i = 0; provider && i < n; i++) {
@@ -68,4 +67,17 @@ const ProviderModel *provider_catalog_resolve(const char *provider,
     if (!model || !strcmp(model, "default")) return NULL;
     const ProviderModel *pm = provider_catalog_find(model);
     return pm && pm->dialect != PROV_DIALECT_MOCK ? pm : NULL;
+}
+
+ProviderDialect provider_dialect_resolve(const char *provider, const char *model,
+                                         const char *explicit_dialect) {
+    if (explicit_dialect && *explicit_dialect) {
+        if (!strcmp(explicit_dialect, "anthropic")) return PROV_DIALECT_ANTHROPIC;
+        if (!strcmp(explicit_dialect, "openai")) return PROV_DIALECT_OPENAI;
+        if (!strcmp(explicit_dialect, "mock")) return PROV_DIALECT_MOCK;
+    }
+    if (provider && !strcmp(provider, "mock")) return PROV_DIALECT_MOCK;
+    const ProviderModel *pm = provider_catalog_match(provider, model);
+    if (pm) return pm->dialect;
+    return PROV_DIALECT_OPENAI;
 }

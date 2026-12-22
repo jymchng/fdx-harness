@@ -15,7 +15,7 @@ model ids; any id the endpoint serves is accepted.
 
 A provider outside the catalog (a gateway or local server) works with a
 `baseUrl`. It speaks the OpenAI-compatible dialect, unless the model is one the
-catalog lists for another dialect; use `"provider": "anthropic"` for an
+catalog lists for another dialect; set `"dialect": "anthropic"` for an
 Anthropic-format gateway. For a catalog provider, `baseUrl` is optional and any
 model id may be used; without a model, its first entry is.
 
@@ -39,10 +39,25 @@ keep per-key precedence.
 }
 ```
 
-The equivalent TOML keys are `[agent] default_model`, `provider`, `base_url`.
-Selecting an entry with `/model` updates the attached session over IPC
-(`session.set_model`) and exports `FDX_PROVIDER` / `FDX_MODEL` /
-`FDX_BASE_URL` for sessions spawned afterwards.
+The equivalent TOML keys are `[agent] default_model`, `provider`, `base_url`,
+`dialect` and `api_key_env`. Selecting an entry with `/model` updates the
+attached session over IPC (`session.set_model`) and exports `FDX_PROVIDER` /
+`FDX_MODEL` / `FDX_BASE_URL` / `FDX_DIALECT` / `FDX_API_KEY_ENV` for sessions
+spawned afterwards.
+
+### Provider ids, dialects and custom providers
+
+The provider id is a free-form slug and is independent of the wire dialect.
+`dialect` (`"anthropic"` | `"openai"`, env `FDX_DIALECT`) wins over the catalog
+match, which wins over the default `openai`. `apiKeyEnv` (env
+`FDX_API_KEY_ENV`) names an explicit key variable; the full key chain is
+`apiKeyEnv > catalog key env > <PROVIDER>_API_KEY > credentials.json`.
+
+`"providers": {"gw": {"baseUrl": "...", "dialect": "anthropic",
+"apiKeyEnv": "GW_API_KEY", "models": ["gpt-6-luna"]}}` defines a provider once:
+its endpoint/dialect/key env are applied at startup and its models are merged
+into the `/model` picker. Full schema, precedence and gateway examples:
+[custom-providers.md](custom-providers.md).
 
 ### Live model discovery
 
@@ -141,3 +156,7 @@ exhaustion, fail-fast and cancellation against it.
   `baseUrl`) and run one request per provider to verify.
 - OpenCode has no known default base URL in the catalog; it requires
   explicit configuration.
+- Free-form provider ids and explicit dialect selection are covered by
+  `tests/test_auth`, `tests/test_config` and `tests/test_model_discovery`
+  (including an Anthropic-dialect gateway reached through a non-catalog
+  provider id).

@@ -47,9 +47,13 @@ fdx auth list | status               show stored credentials (masked)
 fdx auth remove <provider>           delete a stored credential
 ```
 
-`<provider>` is validated against the model catalog
-(`src/agent/provider_registry.c`), so `anthropic`, `openai`, `xai`,
-`opencode` and `google` work and `mock` is rejected (it needs no key).
+`<provider>` is any provider id: it is trimmed, lowercased and validated as a
+slug (`[a-z0-9][a-z0-9._-]*`) before it is stored. The model catalog
+(`src/agent/provider_registry.c`) is advisory only - `anthropic`, `openai`,
+`xai`, `opencode`, `google`, `gw` or `my-gateway` all work; an id outside the
+catalog is stored with a warning instead of being rejected. `mock` is allowed
+too (it simply needs no key). See
+[custom-providers.md](custom-providers.md) for the provider/dialect split.
 
 `set` reads the key from the hidden prompt (TTY) or stdin (piped). `--key` is
 opt-in and prints a warning because argv is visible in the process list.
@@ -74,15 +78,21 @@ derived from `expires_at`/`expires_in`.
 ## Runtime precedence
 
 `provider_http_new()` resolves the credential through
-`auth_resolve_key(provider, key_env)`:
+`auth_resolve_key_chain(provider, explicit_env, catalog_env)`:
 
-1. the provider's environment variable (`ANTHROPIC_API_KEY`,
-   `OPENAI_API_KEY`, or the catalog's `key_env`) when set and non-empty;
-2. `credentials.json` (`api_key`, else `access_token`);
-3. for a gateway: the entry stored under its configured name;
-4. no key: the request is sent without one (local endpoints often need none).
+1. the env var named by the explicit `apiKeyEnv` (`FDX_API_KEY_ENV`,
+   settings `"apiKeyEnv"`, or `[agent] api_key_env`) when set and non-empty;
+2. the catalog entry's `key_env` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...);
+3. `<PROVIDER>_API_KEY`, uppercased with non-alphanumerics replaced by `_`
+   (`gw` -> `GW_API_KEY`, `my-gateway` -> `MY_GATEWAY_API_KEY`);
+4. `credentials.json` (`api_key`, else `access_token`);
+5. no key: the request is sent without one (local endpoints often need none).
    If the endpoint answers 401 or 403, the error says how to add a key. A key
    stored later is used by the next message; no restart is needed.
+
+Empty environment values are skipped, so `GW_API_KEY=""` falls through to the
+store. The provider id used for the store is the configured one (`gw`), never
+a catalog alias.
 
 ## Masking
 
@@ -99,8 +109,11 @@ printed for it too, so captured output is identical in shape.
 ## Tests
 
 `tests/test_auth.c` (part of `make test`) covers the store roundtrip,
-`0600`/`0700` permissions, provider validation, masking, remove, environment
-over file precedence, malformed and expired JSON, atomic rewrites, the login
-exchange with a stubbed exchanger and the token-paste path, and asserts that
-captured stdout/stderr of `set`, `login`, `list`, `status`, `--key` and error
-paths never contains the secret (the prompt placeholder is `****`).
+`0600`/`0700` permissions, provider validation and slug normalization
+(arbitrary ids accepted, invalid slugs rejected), masking, remove,
+environment over file precedence including the full
+`apiKeyEnv > catalog env > <PROVIDER>_API_KEY > store` chain, malformed and
+expired JSON, atomic rewrites, the login exchange with a stubbed exchanger and
+the token-paste path, and asserts that captured stdout/stderr of `set`,
+`login`, `list`, `status`, `--key` and error paths never contains the secret
+(the prompt placeholder is `****`).

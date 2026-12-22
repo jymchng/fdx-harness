@@ -52,7 +52,7 @@ UI_SRC = src/main.c src/app.c src/fileindex.c src/headless.c src/render.c src/te
 SRC = $(UI_SRC) $(CORE) $(RUNTIME) $(IPC)
 SESSION_OBJ = $(SESSION_SRC:.c=.o) $(CORE:.c=.o) $(RUNTIME:.c=.o) $(IPC:.c=.o)
 OBJ = $(SRC:.c=.o)
-DEP = $(OBJ:.o=.d)
+DEP = $(sort $(OBJ:.o=.d) $(SESSION_OBJ:.o=.d))
 
 BIN = fdx
 BIN_SESSION = fdx-session

@@ -277,33 +277,67 @@ int auth_provider_valid(const char *provider) {
     return 0;
 }
 
-static void print_providers(FILE *f) {
-    size_t n = 0;
-    const ProviderModel *c = provider_catalog(&n);
-    fprintf(f, "known providers:");
-    for (size_t i = 0; i < n; i++) {
-        if (!c[i].key_env) continue;
-        int dup = 0;
-        for (size_t j = 0; j < i; j++)
-            if (!strcmp(c[j].provider, c[i].provider)) { dup = 1; break; }
-        if (!dup) fprintf(f, " %s", c[i].provider);
+int auth_provider_normalize(const char *in, char *out, size_t n) {
+    if (!in || !out || !n) return -1;
+    while (*in && isspace((unsigned char)*in)) in++;
+    size_t len = strlen(in);
+    while (len && isspace((unsigned char)in[len - 1])) len--;
+    if (len == 0 || len >= n) return -1;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)in[i];
+        char lc = (char)tolower(c);
+        if (i == 0 ? !((lc >= 'a' && lc <= 'z') || (lc >= '0' && lc <= '9'))
+                   : !((lc >= 'a' && lc <= 'z') || (lc >= '0' && lc <= '9') ||
+                       lc == '.' || lc == '_' || lc == '-'))
+            return -1;
+        out[i] = lc;
     }
-    fprintf(f, "\n");
+    out[len] = 0;
+    return 0;
 }
 
 /* ---- runtime resolution ---- */
 
 char *auth_resolve_key(const char *provider, const char *key_env) {
-    if (key_env && *key_env) {
-        const char *env = getenv(key_env);
-        if (env && *env) return xstrdup(env);
+    return auth_resolve_key_chain(provider, key_env, NULL);
+}
+
+static char *env_nonempty(const char *name) {
+    if (!name || !*name) return NULL;
+    const char *v = getenv(name);
+    return v && *v ? xstrdup(v) : NULL;
+}
+
+void auth_key_env(const char *provider, char *out, size_t n) {
+    size_t k = 0;
+    for (const char *p = provider; *p && k + sizeof "_API_KEY" < n; p++) {
+        unsigned char c = (unsigned char)*p;
+        out[k++] = isalnum(c) ? (char)toupper(c) : '_';
     }
-    AuthCredential c;
-    if (provider && auth_load(provider, &c) == 0) {
-        if (c.api_key[0]) return xstrdup(c.api_key);
-        if (c.access_token[0]) return xstrdup(c.access_token);
+    snprintf(out + k, n - k, "_API_KEY");
+}
+
+char *auth_resolve_key_chain(const char *provider, const char *explicit_env,
+                             const char *catalog_env) {
+    char *key = env_nonempty(explicit_env);
+    if (!key) key = env_nonempty(catalog_env);
+    if (!key && provider && *provider) {
+        /* free-form providers get <PROVIDER>_API_KEY, e.g. gw -> GW_API_KEY */
+        char name[128];
+        auth_key_env(provider, name, sizeof name);
+        if ((!explicit_env || strcmp(name, explicit_env)) &&
+            (!catalog_env || strcmp(name, catalog_env)))
+            key = env_nonempty(name);
     }
-    return NULL;
+    if (!key && provider) {
+        AuthCredential c;
+        if (auth_load(provider, &c) == 0) {
+            if (c.api_key[0]) key = xstrdup(c.api_key);
+            else if (c.access_token[0]) key = xstrdup(c.access_token);
+            memset(&c, 0, sizeof c);
+        }
+    }
+    return key;
 }
 
 /* ---- secret input ---- */
@@ -381,10 +415,12 @@ int auth_oauth_endpoints(const char *provider, char *auth_url, size_t an,
 
 int auth_login(const char *provider, const char *code, AuthExchanger exchange,
                AuthCredential *out, char *msg, size_t msgn) {
-    if (!auth_provider_valid(provider)) {
-        snprintf(msg, msgn, "unknown provider '%s'", provider ? provider : "");
+    char id[AUTH_PROVIDER_MAX];
+    if (auth_provider_normalize(provider, id, sizeof id) != 0) {
+        snprintf(msg, msgn, "invalid provider id '%s'", provider ? provider : "");
         return -1;
     }
+    provider = id;
     if (!code || !*code) {
         snprintf(msg, msgn, "empty code or token");
         return -1;
@@ -564,18 +600,24 @@ static void auth_usage(FILE *f) {
         "  fdx auth list | status               show stored credentials (masked)\n"
         "  fdx auth remove <provider>           delete a stored credential\n"
         "\n"
-        "The store is ~/.fdx/auth/credentials.json (0600). Environment variables\n"
-        "(e.g. ANTHROPIC_API_KEY) take precedence over stored credentials.\n");
+        "The store is ~/.fdx/auth/credentials.json (0600). <provider> is any\n"
+        "slug (e.g. anthropic, gw, my-gateway); catalog names are suggestions.\n"
+        "Environment variables (e.g. ANTHROPIC_API_KEY, GW_API_KEY) take\n"
+        "precedence over stored credentials.\n");
 }
 
 static int auth_cmd_set(int argc, char **argv) {
-    const char *provider = argc > 2 ? argv[2] : NULL;
-    if (!provider) { auth_usage(stderr); return 2; }
-    if (!auth_provider_valid(provider)) {
-        fprintf(stderr, "fdx: unknown provider '%s'\n", provider);
-        print_providers(stderr);
+    const char *raw = argc > 2 ? argv[2] : NULL;
+    if (!raw) { auth_usage(stderr); return 2; }
+    char provider[AUTH_PROVIDER_MAX];
+    if (auth_provider_normalize(raw, provider, sizeof provider) != 0) {
+        fprintf(stderr, "fdx: invalid provider id '%s' "
+                        "(expected a slug like 'gw' or 'my-gateway')\n", raw);
         return 1;
     }
+    if (!auth_provider_valid(provider))
+        fprintf(stderr, "fdx: warning: provider '%s' is not in the model catalog; "
+                        "storing the credential anyway\n", provider);
     const char *key = NULL;
     for (int i = 3; i < argc; i++) {
         if (!strcmp(argv[i], "--key") && i + 1 < argc) key = argv[++i];
@@ -614,13 +656,17 @@ static int auth_cmd_set(int argc, char **argv) {
 }
 
 static int auth_cmd_login(int argc, char **argv) {
-    const char *provider = argc > 2 ? argv[2] : NULL;
-    if (!provider) { auth_usage(stderr); return 2; }
-    if (!auth_provider_valid(provider)) {
-        fprintf(stderr, "fdx: unknown provider '%s'\n", provider);
-        print_providers(stderr);
+    const char *raw = argc > 2 ? argv[2] : NULL;
+    if (!raw) { auth_usage(stderr); return 2; }
+    char provider[AUTH_PROVIDER_MAX];
+    if (auth_provider_normalize(raw, provider, sizeof provider) != 0) {
+        fprintf(stderr, "fdx: invalid provider id '%s' "
+                        "(expected a slug like 'gw' or 'my-gateway')\n", raw);
         return 1;
     }
+    if (!auth_provider_valid(provider))
+        fprintf(stderr, "fdx: warning: provider '%s' is not in the model catalog; "
+                        "continuing with the free-form id\n", provider);
     char auth_url[512] = "", token_url[512] = "";
     auth_oauth_endpoints(provider, auth_url, sizeof auth_url, token_url, sizeof token_url);
     if (auth_url[0]) {
@@ -682,8 +728,13 @@ static int auth_cmd_list(void) {
 }
 
 static int auth_cmd_remove(int argc, char **argv) {
-    const char *provider = argc > 2 ? argv[2] : NULL;
-    if (!provider) { auth_usage(stderr); return 2; }
+    const char *raw = argc > 2 ? argv[2] : NULL;
+    if (!raw) { auth_usage(stderr); return 2; }
+    char provider[AUTH_PROVIDER_MAX];
+    if (auth_provider_normalize(raw, provider, sizeof provider) != 0) {
+        fprintf(stderr, "fdx: invalid provider id '%s'\n", raw);
+        return 1;
+    }
     if (auth_remove(provider) == 0)
         printf("removed credential for %s\n", provider);
     else

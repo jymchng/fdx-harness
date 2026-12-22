@@ -68,8 +68,7 @@ typedef enum { LIMIT_MAX_TOKENS, LIMIT_MAX_COMPLETION, LIMIT_NONE } LimitField;
 typedef struct {
     Config cfg;
     LimitField limit;
-    char provider_id[24];    /* credential store entry */
-    const char *key_env;     /* catalog constant */
+    const char *catalog_env; /* key variable of the catalog entry, or NULL */
     JVal *msgs;          /* owned history: [{role, content}] */
     ProviderDialect dialect;
     char *system;        /* system prompt, built once per working directory */
@@ -930,26 +929,27 @@ static void report_failure(AgentOps *ops, Stream *s, const CurlResult *cr) {
 
     if (cr->status == 401 || cr->status == 403) {
         const HttpCtx *h = s->h;
-        /* suggest the credential store only where it takes the provider */
-        int store = auth_provider_valid(h->provider_id);
+        char env[FDX_KEY_ENV_MAX + FDX_PROVIDER_ID_MAX];
+        if (h->cfg.api_key_env[0] || h->catalog_env)
+            snprintf(env, sizeof env, "%s", h->cfg.api_key_env[0]
+                     ? h->cfg.api_key_env : h->catalog_env);
+        else
+            auth_key_env(h->cfg.provider, env, sizeof env);
         char *hint = xstrdupf(
-            "\n%s provider '%s'. %s%s%s%s %s, then try again.",
+            "\n%s provider '%s'. Run `fdx auth set %s` or set %s, then try again.",
             h->key[0] ? "The endpoint refused the API key for"
                       : "No API key is set for",
-            h->provider_id, store ? "Run `fdx auth set " : "",
-            store ? h->provider_id : "", store ? "` or " : "",
-            store ? "set" : "Set",
-            h->key_env ? h->key_env : "its API key");
+            h->cfg.provider, h->cfg.provider, env);
         ops->text(ops->ud, hint, strlen(hint));
         free(hint);
     }
 }
 
-/* Environment variable > credential store, by catalog provider and then by
- * the configured name. */
+/* Precedence (auth.c): explicit apiKeyEnv > catalog key env >
+ * <PROVIDER>_API_KEY > ~/.fdx/auth/credentials.json. */
 static void load_key(HttpCtx *h) {
-    char *key = auth_resolve_key(h->provider_id, h->key_env);
-    if (!key) key = auth_resolve_key(h->cfg.provider, NULL);
+    char *key = auth_resolve_key_chain(h->cfg.provider, h->cfg.api_key_env,
+                                       h->catalog_env);
     snprintf(h->key, sizeof h->key, "%s", key ? key : "");
     free(key);
 }
@@ -1259,17 +1259,15 @@ Provider *provider_http_new(const Config *cfg) {
     h->cfg = *cfg;
     pthread_mutex_init(&h->hx, NULL);
     h->msgs = j_arr();
-    h->dialect = PROV_DIALECT_OPENAI;
-    h->key_env = "OPENAI_API_KEY";
+    h->dialect = provider_dialect_resolve(cfg->provider, cfg->default_model,
+                                          cfg->dialect);
     const char *base = cfg->provider_base_url;
-    snprintf(h->provider_id, sizeof h->provider_id, "%s", cfg->provider);
-
-    const ProviderModel *pm = provider_catalog_resolve(cfg->provider,
-                                                       cfg->default_model);
-    if (pm) {
-        h->dialect = pm->dialect;
-        h->key_env = pm->key_env;
-        snprintf(h->provider_id, sizeof h->provider_id, "%s", pm->provider);
+    const ProviderModel *pm = provider_catalog_match(cfg->provider,
+                                                     cfg->default_model);
+    if (pm) h->catalog_env = pm->key_env;
+    /* URL and first model only from the provider's own entry: a gateway that
+     * serves a listed model must not be swapped for the public endpoint */
+    if (pm && !strcmp(pm->provider, cfg->provider)) {
         if (!base[0]) base = pm->base_url;
         if (!strcmp(cfg->default_model, "default"))
             snprintf(h->cfg.default_model, sizeof h->cfg.default_model, "%s",

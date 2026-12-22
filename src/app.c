@@ -22,6 +22,7 @@
 #include "util.h"
 #include "conversation.h"
 #include "agent/provider_registry.h"
+#include "auth.h"
 #include "agent/model_discovery.h"
 #include "agent/sysprompt.h"
 
@@ -516,25 +517,43 @@ static void popup_reopen_command(App *ap, Editor *e) {
 }
 
 /* Switch provider/model for this process, for sessions it starts and, when it
- * is idle, for the attached one. A configured base URL is kept while the
- * provider stays the same: it may be a gateway, and its key must not be sent
- * to the provider's public endpoint. */
-static void app_set_model(App *ap, const char *prov, const char *model,
-                          const char *base_url) {
+ * is idle, for the attached one. While the provider stays the same its base
+ * URL, dialect and key variable are kept: it may be a gateway, and its key
+ * must not be sent to the provider's public endpoint. Another provider brings
+ * its own, from its "providers" definition or the catalog. */
+static void app_set_model(App *ap, const char *prov, const char *model) {
     Config *c = &ap->cfg;
     if (!prov[0] || !model[0]) return;
-    int same = !strcmp(c->provider, prov) && c->provider_base_url[0];
     char p[sizeof c->provider], m[sizeof c->default_model];
     snprintf(p, sizeof p, "%s", prov);
     snprintf(m, sizeof m, "%s", model);
+    if (strcmp(c->provider, p) != 0 || !c->provider_base_url[0]) {
+        const CustomProvider *cp = config_provider_find(c, p);
+        const ProviderModel *pm = provider_catalog_match(p, m);
+        if (pm && strcmp(pm->provider, p) != 0) pm = NULL;
+        const char *base = cp && cp->base_url[0] ? cp->base_url
+                         : pm ? pm->base_url : "";
+        if (base[0])
+            snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", base);
+        snprintf(c->dialect, sizeof c->dialect, "%s",
+                 cp && cp->dialect[0] ? cp->dialect
+                 : provider_dialect_resolve(p, m, NULL) == PROV_DIALECT_ANTHROPIC
+                 ? "anthropic" : "openai");
+        if (cp && cp->api_key_env[0])
+            snprintf(c->api_key_env, sizeof c->api_key_env, "%s", cp->api_key_env);
+        else if (pm && pm->key_env)
+            snprintf(c->api_key_env, sizeof c->api_key_env, "%s", pm->key_env);
+        else
+            auth_key_env(p, c->api_key_env, sizeof c->api_key_env);
+    }
     snprintf(c->provider, sizeof c->provider, "%s", p);
     snprintf(c->default_model, sizeof c->default_model, "%s", m);
-    if (base_url[0] && !same)
-        snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", base_url);
     setenv("FDX_PROVIDER", p, 1);
     setenv("FDX_MODEL", m, 1);
     if (c->provider_base_url[0]) setenv("FDX_BASE_URL", c->provider_base_url, 1);
-    int live = ap->cur ? tui_set_model(ap->cur, p, m, c->provider_base_url) : -1;
+    if (c->dialect[0]) setenv("FDX_DIALECT", c->dialect, 1);
+    if (c->api_key_env[0]) setenv("FDX_API_KEY_ENV", c->api_key_env, 1);
+    int live = ap->cur ? tui_set_model(ap->cur, c) : -1;
     sys_msg(ap, xstrdupf("Model set to %s/%s · %s", p, m,
                          live == 0 ? "session updated"
                                    : "applies to new sessions (session busy or detached)"));
@@ -543,7 +562,7 @@ static void app_set_model(App *ap, const char *prov, const char *model,
 void app_popup_accept(App *ap) {
     if (ap->popup.kind == POPUP_NONE || ap->popup.n == 0) return;
     if (ap->popup.kind == POPUP_MODEL) {
-        char spec[128];
+        char spec[FDX_PROVIDER_ID_MAX + 72];
         snprintf(spec, sizeof spec, "%s", ap->popup.items[ap->popup.sel]);
         char *mark = strstr(spec, " ✔");
         if (mark) *mark = 0;
@@ -553,13 +572,13 @@ void app_popup_accept(App *ap) {
         const ProviderModel *pm = is_live ? NULL : provider_catalog_find(spec);
         const char *slash = strchr(spec, '/');
         if (pm) {
-            app_set_model(ap, pm->provider, pm->model, pm->base_url);
+            app_set_model(ap, pm->provider, pm->model);
         } else if (slash) {
-            char prov[24];
+            char prov[FDX_PROVIDER_ID_MAX];
             snprintf(prov, sizeof prov, "%.*s", (int)(slash - spec), spec);
-            app_set_model(ap, prov, slash + 1, "");
+            app_set_model(ap, prov, slash + 1);
         } else {
-            app_set_model(ap, ap->cfg.provider, spec, "");
+            app_set_model(ap, ap->cfg.provider, spec);
         }
         app_popup_close(ap);
         ap->dirty = 1;
@@ -1167,8 +1186,16 @@ void app_do_command(App *ap, const char *line) {
     else if (!strcmp(cmd, "/model")) {
         if (arg[0]) {
             const ProviderModel *pm = provider_catalog_find(arg);
-            if (pm) app_set_model(ap, pm->provider, pm->model, pm->base_url);
-            else app_set_model(ap, ap->cfg.provider, arg, "");
+            char prov[FDX_PROVIDER_ID_MAX] = "";
+            const char *slash = strchr(arg, '/');
+            if (slash) snprintf(prov, sizeof prov, "%.*s", (int)(slash - arg), arg);
+            if (pm) app_set_model(ap, pm->provider, pm->model);
+            /* "vendor/model" is a model id unless the vendor is a provider */
+            else if (prov[0] && (!strcmp(prov, ap->cfg.provider) ||
+                                 auth_provider_valid(prov) ||
+                                 config_provider_find(&ap->cfg, prov)))
+                app_set_model(ap, prov, slash + 1);
+            else app_set_model(ap, ap->cfg.provider, arg);
         } else {
             app_build_model_popup(ap);
         }

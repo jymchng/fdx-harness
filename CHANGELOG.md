@@ -16,6 +16,8 @@ project uses [Semantic Versioning](https://semver.org/).
   answer is simulated, and a typed `/model NAME` switches the attached session
   and keeps a configured base URL.
   Switching the model keeps the conversation; the model used to start blank.
+- `make` rebuilds the session program when a header changes; an incremental
+  build after an update could produce sessions that exit at startup.
 
 ### Added
 - Headless/SDK surface (`docs/ux/headless-sdk-reference.md`):

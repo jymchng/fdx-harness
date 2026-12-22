@@ -477,13 +477,15 @@ JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn) {
 }
 
 /* Ask the attached session to switch provider/model (must be idle). */
-int tui_set_model(TuiSession *t, const char *provider, const char *model,
-                  const char *base_url) {
+int tui_set_model(TuiSession *t, const Config *c) {
     if (!t->cl || !t->attached) return -1;
     JVal *pl = j_obj();
-    j_obj_set(pl, "provider", j_str(provider ? provider : ""));
-    j_obj_set(pl, "model", j_str(model ? model : ""));
-    if (base_url && base_url[0]) j_obj_set(pl, "base_url", j_str(base_url));
+    j_obj_set(pl, "provider", j_str(c->provider));
+    j_obj_set(pl, "model", j_str(c->default_model));
+    if (c->provider_base_url[0])
+        j_obj_set(pl, "base_url", j_str(c->provider_base_url));
+    j_obj_set(pl, "dialect", j_str(c->dialect));
+    j_obj_set(pl, "api_key_env", j_str(c->api_key_env));
     int ok = 0;
     JVal *resp = NULL;
     int rc = ipc_client_request(t->cl, "session.set_model", pl, 1500, &ok, &resp);

@@ -29,6 +29,7 @@ throughout the set.
 | [visual-regression-tests.md](ux/visual-regression-tests.md) | The 27-entry visual harness (22 golden + 5 invariant) and what each screen asserts. |
 | [mode-mapping.md](ux/mode-mapping.md) | Why the permission-mode pills differ: Claude's cycle vs fdx's. |
 | [provider-reference.md](ux/provider-reference.md) | `/model` provider catalog, HTTP runtime, and JSON settings precedence. |
+| [custom-providers.md](ux/custom-providers.md) | Free-form provider ids, wire-dialect precedence, `apiKeyEnv`, and custom `providers` definitions. |
 | [model-discovery.md](ux/model-discovery.md) | Opt-in live `GET <baseUrl>/models` discovery for the `/model` picker: settings keys, parsing, fallback and caching. |
 | [auth.md](ux/auth.md) | `fdx auth`: credential store, masking, OAuth/token-paste login, runtime precedence. |
 
