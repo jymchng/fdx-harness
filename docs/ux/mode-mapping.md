@@ -45,8 +45,9 @@ like the reference's non-cycled modes; reach them with
 
 The mode is not TUI-only: the session owns it (`session.set_mode`, echoed in
 `system.hello`/`session.status`), the TUI only mirrors the reply, and the
-engine enforces it. In plan mode every `PC_WRITE`/`PC_EXEC` tool is refused
-without a prompt, and `ExitPlanMode` offers "Yes, and accept edits",
+engine enforces it. In plan mode every `PC_WRITE` tool and every `PC_EXEC`
+tool that is not a read-only inspection command is refused without a prompt,
+and `ExitPlanMode` offers "Yes, and accept edits",
 "Yes, manually approve edits" or "No, keep planning" (with a comment).
 | bypassPermissions (a real Claude mode, not in the observed cycle) | bypass permissions | yes - both skip prompts |
 | auto (risk classifier) | auto | partial - fdx has the mode but no classifier; destructive calls still prompt |

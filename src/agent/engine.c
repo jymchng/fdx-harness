@@ -724,10 +724,15 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     /* --- plan mode gate: read-only until the plan is approved. Runs before
      * capability/always-allow/auto-approve so no configuration can bypass it.
      * Subagents inherit the mode, so the same check covers them. --- */
-    if (agent_plan_mode(a)) {
+    int planmode = agent_plan_mode(a);
+    int plan_read_only = 0;
+    if (planmode) {
         if (!strcmp(name, "ExitPlanMode"))
             return eng_plan_tool(c, p, out, outlen, fail);
-        int refuse = (cls == PC_WRITE || cls == PC_EXEC);
+        /* the reference allows inspection commands in plan mode (ls runs,
+         * touch is blocked); everything else keeps the read-only gate */
+        plan_read_only = cls == PC_EXEC && perm_command_read_only(p ? p : "");
+        int refuse = (cls == PC_WRITE || cls == PC_EXEC) && !plan_read_only;
         if (!refuse && is_mcp_tool(name) && !tool_known_read_only(name))
             refuse = 1;
         if (refuse)
@@ -818,6 +823,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         perm_remember_key(name, p, remember_key, sizeof remember_key);
         int allowed = (in_own_workspace && cls == PC_WRITE && !destructive) ||
                       allowlisted ||
+                      (plan_read_only && !destructive && !network) ||
                       (!destructive && !network && perm_allows(c->cfg, cls));
         if (pd == PERM_ALLOW && !destructive) allowed = 1;
         if (pd == PERM_ASK) allowed = 0;

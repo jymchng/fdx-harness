@@ -133,6 +133,7 @@ static void test_gate(void) {
     queue_prompt(lead, "probe edit f.txt");
     queue_prompt(lead, "probe delete f.txt");
     queue_prompt(lead, "probe run touch c.txt");
+    queue_prompt(lead, "probe run ls .");   /* read-only exec is allowed */
     queue_prompt(lead, "probe git.commit x");
     queue_prompt(lead, "probe mcp__srv__do x");
     queue_prompt(lead, "probe create always.txt");

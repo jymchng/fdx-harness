@@ -174,6 +174,63 @@ int perm_is_fs_edit_command(const char *command) {
     return hit;
 }
 
+/* Plan mode stays read-only but must still let the agent look around: the
+ * reference runs `ls` and blocks `touch`. Only one simple command is accepted
+ * (no pipes, lists, redirects or substitutions), the first word must be an
+ * inspection tool, and write flags are refused. */
+int perm_command_read_only(const char *command) {
+    if (!command || !*command) return 0;
+    for (const char *c = command; *c; c++) {
+        if (strchr("\n;|&`><", *c)) return 0;
+        if (*c == '$' && c[1] == '(') return 0;
+    }
+    char *low = str_lower(command);
+    char *p = low;
+    while (*p == ' ' || *p == '\t') p++;
+    char word[64];
+    size_t n = 0;
+    while (p[n] && !isspace((unsigned char)p[n]) && n + 1 < sizeof word) { word[n] = p[n]; n++; }
+    word[n] = 0;
+    static const char *const RO[] = {
+        "ls", "cat", "head", "tail", "grep", "egrep", "fgrep", "rg", "find",
+        "wc", "pwd", "echo", "printf", "stat", "file", "tree", "du", "df",
+        "sort", "uniq", "cut", "tr", "jq", "sed", "awk", "diff", "cmp", "nl",
+        "tac", "column", "date", "which", "type", "basename", "dirname",
+        "realpath", "readlink", "md5sum", "sha1sum", "sha256sum", "git", NULL
+    };
+    int ok = 0;
+    for (int i = 0; RO[i]; i++)
+        if (!strcmp(word, RO[i])) ok = 1;
+    if (ok && !strcmp(word, "git")) {
+        const char *sub = p + n;
+        while (*sub == ' ' || *sub == '\t') sub++;
+        char sw[32];
+        size_t sn = 0;
+        while (sub[sn] && !isspace((unsigned char)sub[sn]) && sn + 1 < sizeof sw) { sw[sn] = sub[sn]; sn++; }
+        sw[sn] = 0;
+        static const char *const GIT_RO[] = {
+            "status", "diff", "log", "show", "branch", "rev-parse", "ls-files",
+            "blame", "grep", "describe", "remote", "config", "tag", "shortlog",
+            "whatchanged", NULL
+        };
+        ok = 0;
+        for (int i = 0; GIT_RO[i]; i++)
+            if (!strcmp(sw, GIT_RO[i])) ok = 1;
+        if (ok && (strstr(sub, "-d") || strstr(sub, "-D") || strstr(sub, "--delete")))
+            ok = 0;   /* branch/tag deletion */
+    }
+    if (ok) {
+        if (!strcmp(word, "sed") && (strstr(p, " -i") || strstr(p, "--in-place"))) ok = 0;
+        if (!strcmp(word, "sort") && strstr(p, " -o")) ok = 0;
+        if (!strcmp(word, "find") && (strstr(p, "-exec") || strstr(p, "-delete") ||
+                                     strstr(p, "-fprint"))) ok = 0;
+        if (!strcmp(word, "awk") && strstr(p, "system")) ok = 0;
+        if (!strcmp(word, "date") && (strstr(p, " -s") || strstr(p, "--set"))) ok = 0;
+    }
+    free(low);
+    return ok;
+}
+
 int perm_risk_level(const char *tool, const char *arg, int destructive) {
     if (destructive) return 3;
     if (perm_is_network(arg)) return 2;

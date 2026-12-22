@@ -30,6 +30,10 @@ int perm_is_network(const char *command);
 /* 1 for filesystem commands that accept-edits mode may auto-approve
  * (mkdir, touch, mv, cp, ln); never true for destructive rm. */
 int perm_is_fs_edit_command(const char *command);
+/* True for a single simple command that only inspects (no chaining,
+ * redirects, substitutions or write flags). Plan mode uses it to stay
+ * read-only without blocking `ls`, `git status`, `grep`, ... */
+int perm_command_read_only(const char *command);
 /* Risk level recorded with an approval: 0 read-only, 1 write,
  * 2 command/network, 3 destructive. */
 int perm_risk_level(const char *tool, const char *arg, int destructive);

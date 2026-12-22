@@ -19,6 +19,16 @@ int main(void) {
     snprintf(cmd, sizeof cmd, "rm -rf %s && mkdir -p %s", proj, proj);
     system(cmd);
 
+    /* plan-mode read-only classifier: inspection yes, mutation no */
+    CHECK(perm_command_read_only("ls -la"));
+    CHECK(perm_command_read_only("git status"));
+    CHECK(perm_command_read_only("grep -rn foo src"));
+    CHECK(!perm_command_read_only("touch x"));
+    CHECK(!perm_command_read_only("ls; rm -rf x"));
+    CHECK(!perm_command_read_only("cat a > b"));
+    CHECK(!perm_command_read_only("git branch -D main"));
+    CHECK(!perm_command_read_only("sed -i s/a/b/ f"));
+
     Config cfg;
     config_defaults(&cfg);
     cfg.auto_approve_commands = 0;       /* shell commands normally need approval */
