@@ -218,6 +218,31 @@ int main(void) {
         w = tool_web_fetch("");
         CHECK(w.err != NULL);
         tr_free(&w);
+
+        /* SSRF policy: public http(s) only, never loopback/private/link-local */
+        CHECK(web_fetch_url_allowed("https://example.com/page"));
+        CHECK(web_fetch_url_allowed("http://sub.example.org:8080/x?q=1"));
+        CHECK(!web_fetch_url_allowed("file:///etc/passwd"));
+        CHECK(!web_fetch_url_allowed("http://localhost:8080/"));
+        CHECK(!web_fetch_url_allowed("http://127.0.0.1/"));
+        CHECK(!web_fetch_url_allowed("http://127.1/"));
+        CHECK(!web_fetch_url_allowed("http://10.0.0.5/"));
+        CHECK(!web_fetch_url_allowed("http://192.168.1.1/"));
+        CHECK(!web_fetch_url_allowed("http://169.254.169.254/latest/meta-data"));
+        CHECK(!web_fetch_url_allowed("http://[::1]/"));
+        CHECK(!web_fetch_url_allowed(""));
+
+        /* HTML is reduced to text; plain text is untouched */
+        char *txt = web_html_to_text("<html><body><h1>Hi &amp; bye</h1><p>one</p><p>two</p></body></html>");
+        CHECK(txt && strstr(txt, "Hi & bye") && strstr(txt, "one") && strstr(txt, "two"));
+        CHECK(txt && !strstr(txt, "<h1>"));
+        free(txt);
+        txt = web_html_to_text("plain text stays");
+        CHECK(txt && !strcmp(txt, "plain text stays"));
+        free(txt);
+
+        web_fetch_cache_clear();
+        CHECK(web_fetch_cache_count() == 0);
     }
     signal(SIGPIPE, SIG_DFL);
     if (!mkdtemp(dir)) { perror("mkdtemp"); return 1; }

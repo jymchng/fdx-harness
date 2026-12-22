@@ -17,7 +17,7 @@ each "present" mark. Code: `src/agent/tool_schema.c` (declarations),
 | Write | `Write` | present | `tool_write_file` |
 | Glob | `Glob` | present | `tool_glob` |
 | Grep | `Grep` | present (core options) | `tool_grep` |
-| WebFetch | `WebFetch` | present | `tool_web_fetch` (http(s) GET; network policy applies) |
+| WebFetch | `WebFetch` | present | `tool_web_fetch` (http(s) GET; SSRF/redirect guards, text output, session cache; network policy applies) |
 | WebSearch | — | missing | needs a search backend |
 | Task / Agent | `Agent`, `TaskOutput` | present | subagent delegation (FDX-ID-5) |
 | TodoWrite | — | missing | design in `docs/ux/fdx-todos-design.md` |
@@ -88,6 +88,15 @@ each "present" mark. Code: `src/agent/tool_schema.c` (declarations),
   escape), and reports an invalid regex as a tool error.
 - Gaps: no multiline mode, context lines (`-A`/`-B`/`-C`), `type` filters,
   only-matching output or PCRE lookarounds.
+
+### WebFetch notes
+
+The `prompt` argument is accepted but not used inside the tool: fdx returns
+the fetched page text and the calling model applies its own prompt to it, so
+no second model call is hidden inside a tool. Redirects are limited to
+http(s) and three hops, loopback/private/link-local targets are refused, HTML
+is reduced to text, output is capped at 100k, and results are cached per
+process so a session re-reading a URL does not hit the network again.
 
 ## Missing tools
 

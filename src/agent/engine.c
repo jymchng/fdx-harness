@@ -828,7 +828,10 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         if (pd == PERM_ASK) always_ok = 0;   /* ask always prompts */
         if (!allowed && !always_ok) {
             Sb reason; sb_init(&reason);
-            if (cls == PC_EXEC) {
+            if (is_web) {
+                sb_addf(&reason, "The agent wants to fetch %s over the network.",
+                        p && *p ? p : "a URL");
+            } else if (cls == PC_EXEC) {
                 if (destructive) {
                     const char *why = perm_destructive_reason(p);
                     sb_addf(&reason, "%s", why ? why : "This command may be destructive.");

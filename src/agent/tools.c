@@ -24,6 +24,7 @@
 #include <limits.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <pthread.h>
 #include <regex.h>
 
 #define MAX_READ_SIZE   (256 * 1024)
@@ -671,12 +672,168 @@ ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
     return t;
 }
 
+/* Literal-host policy for WebFetch: http(s) only, and no loopback, private,
+ * link-local or CGNAT address, so the tool cannot be turned into an SSRF
+ * probe. Names are allowed (curl resolves them); numeric spellings that do
+ * not parse as a public dotted quad are refused too. */
+int web_fetch_url_allowed(const char *url) {
+    if (!url || !*url) return 0;
+    const char *rest;
+    if (!strncmp(url, "http://", 7)) rest = url + 7;
+    else if (!strncmp(url, "https://", 8)) rest = url + 8;
+    else return 0;
+    if (*rest == '[') {                       /* IPv6 literal */
+        const char *end = strchr(rest, ']');
+        if (!end) return 0;
+        char host[64];
+        size_t len = (size_t)(end - rest - 1);
+        if (len == 0 || len >= sizeof host) return 0;
+        memcpy(host, rest + 1, len); host[len] = 0;
+        if (!strcmp(host, "::1") || !strncmp(host, "fe80", 4) ||
+            !strncmp(host, "fc", 2) || !strncmp(host, "fd", 2) ||
+            !strncmp(host, "::ffff:127.", 11)) return 0;
+        return 1;
+    }
+    char host[256];
+    size_t n = 0;
+    while (rest[n] && rest[n] != '/' && rest[n] != ':' && rest[n] != '?' &&
+           rest[n] != '#' && n + 1 < sizeof host) { host[n] = rest[n]; n++; }
+    host[n] = 0;
+    if (!host[0]) return 0;
+    char low[256];
+    size_t i = 0;
+    for (; host[i] && i + 1 < sizeof low; i++)
+        low[i] = (host[i] >= 'A' && host[i] <= 'Z') ? (char)(host[i] + 32) : host[i];
+    low[i] = 0;
+    size_t l = strlen(low);
+    while (l && low[l - 1] == '.') low[--l] = 0;
+    if (!strcmp(low, "localhost") || !strcmp(low, "localhost.localdomain")) return 0;
+    unsigned a = 0, b = 0, c = 0, d = 0;
+    if (sscanf(low, "%u.%u.%u.%u", &a, &b, &c, &d) == 4) {
+        if (a == 0 || a == 10 || a == 127 || (a == 169 && b == 254) ||
+            (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) ||
+            (a == 100 && b >= 64 && b <= 127)) return 0;
+        return 1;
+    }
+    /* numeric shorthand (127.1, 0x7f000001, 2130706433) is not a public name */
+    int numeric = 1;
+    for (const char *q = low; *q; q++)
+        if (!((*q >= '0' && *q <= '9') || *q == '.' || *q == 'x' ||
+              (*q >= 'a' && *q <= 'f'))) { numeric = 0; break; }
+    return !numeric;
+}
+
+/* Reduce an HTML document to readable text; non-HTML is returned unchanged. */
+char *web_html_to_text(const char *html) {
+    if (!html) return NULL;
+    if (!strcasestr(html, "<html") && !strcasestr(html, "<!doctype") &&
+        !strcasestr(html, "<body")) return xstrdup(html);
+    Sb out; sb_init(&out);
+    int in_tag = 0;
+    for (const char *p = html; *p; p++) {
+        if (*p == '<') {
+            in_tag = 1;
+            if (!strncasecmp(p, "<br", 3) || !strncasecmp(p, "<p", 2) ||
+                !strncasecmp(p, "</p", 3) || !strncasecmp(p, "<div", 4) ||
+                !strncasecmp(p, "</div", 5) || !strncasecmp(p, "<li", 3) ||
+                !strncasecmp(p, "<tr", 3) || !strncasecmp(p, "<h", 2))
+                sb_addch(&out, '\n');
+            continue;
+        }
+        if (*p == '>') { in_tag = 0; continue; }
+        if (in_tag) continue;
+        if (*p == '&') {
+            if (!strncmp(p, "&amp;", 5)) { sb_addch(&out, '&'); p += 4; }
+            else if (!strncmp(p, "&lt;", 4)) { sb_addch(&out, '<'); p += 3; }
+            else if (!strncmp(p, "&gt;", 4)) { sb_addch(&out, '>'); p += 3; }
+            else if (!strncmp(p, "&quot;", 6)) { sb_addch(&out, '"'); p += 5; }
+            else if (!strncmp(p, "&#39;", 5)) { sb_addch(&out, '\''); p += 4; }
+            else if (!strncmp(p, "&apos;", 6)) { sb_addch(&out, '\''); p += 5; }
+            else sb_addch(&out, '&');
+            continue;
+        }
+        sb_addch(&out, *p);
+    }
+    /* trim each line and drop runs of blank lines */
+    Sb clean; sb_init(&clean);
+    int blanks = 0;
+    for (const char *p = out.s; p && *p; ) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        while (len && (p[len - 1] == ' ' || p[len - 1] == '\t')) len--;
+        if (len == 0) {
+            if (++blanks <= 1) sb_addch(&clean, '\n');
+        } else {
+            blanks = 0;
+            sb_addn(&clean, p, len);
+            sb_addch(&clean, '\n');
+        }
+        if (!nl) break;
+        p = nl + 1;
+    }
+    sb_free(&out);
+    return clean.s;
+}
+
+/* Per-process cache: a session that re-reads the same URL does not hit the
+ * network again. Small, FIFO, cleared by tests on demand. */
+#define WEB_CACHE_MAX 16
+typedef struct { char *url; char *text; } WebCacheEntry;
+static WebCacheEntry g_web_cache[WEB_CACHE_MAX];
+static size_t g_web_cache_n;
+static pthread_mutex_t g_web_cache_mx = PTHREAD_MUTEX_INITIALIZER;
+
+void web_fetch_cache_clear(void) {
+    pthread_mutex_lock(&g_web_cache_mx);
+    for (size_t i = 0; i < g_web_cache_n; i++) { free(g_web_cache[i].url); free(g_web_cache[i].text); }
+    g_web_cache_n = 0;
+    pthread_mutex_unlock(&g_web_cache_mx);
+}
+
+size_t web_fetch_cache_count(void) {
+    pthread_mutex_lock(&g_web_cache_mx);
+    size_t n = g_web_cache_n;
+    pthread_mutex_unlock(&g_web_cache_mx);
+    return n;
+}
+
+static char *web_cache_get(const char *url) {
+    char *hit = NULL;
+    pthread_mutex_lock(&g_web_cache_mx);
+    for (size_t i = 0; i < g_web_cache_n; i++)
+        if (!strcmp(g_web_cache[i].url, url)) { hit = xstrdup(g_web_cache[i].text); break; }
+    pthread_mutex_unlock(&g_web_cache_mx);
+    return hit;
+}
+
+static void web_cache_put(const char *url, const char *text) {
+    if (!url || !text) return;
+    pthread_mutex_lock(&g_web_cache_mx);
+    for (size_t i = 0; i < g_web_cache_n; i++) {
+        if (!strcmp(g_web_cache[i].url, url)) {
+            free(g_web_cache[i].text);
+            g_web_cache[i].text = xstrdup(text);
+            pthread_mutex_unlock(&g_web_cache_mx);
+            return;
+        }
+    }
+    if (g_web_cache_n == WEB_CACHE_MAX) {
+        free(g_web_cache[0].url); free(g_web_cache[0].text);
+        memmove(g_web_cache, g_web_cache + 1, (WEB_CACHE_MAX - 1) * sizeof *g_web_cache);
+        g_web_cache_n--;
+    }
+    g_web_cache[g_web_cache_n].url = xstrdup(url);
+    g_web_cache[g_web_cache_n].text = xstrdup(text);
+    g_web_cache_n++;
+    pthread_mutex_unlock(&g_web_cache_mx);
+}
+
 /* Read-only http(s) fetch. The URL is shell-quoted and validated; the network
  * policy is enforced by the engine before this runs. */
 ToolResult tool_web_fetch(const char *url) {
     if (!url || !*url) return tr_err("WebFetch needs a url");
-    if (strncmp(url, "http://", 7) != 0 && strncmp(url, "https://", 8) != 0)
-        return tr_err("WebFetch only supports http(s) urls");
+    if (!web_fetch_url_allowed(url))
+        return tr_err("WebFetch refuses this url (only public http(s) hosts)");
     for (const char *c = url; *c; c++)
         if ((unsigned char)*c < 0x20 || *c == 0x7f) return tr_err("invalid url");
     Sb q; sb_init(&q);
@@ -686,12 +843,23 @@ ToolResult tool_web_fetch(const char *url) {
         else sb_addch(&q, *c);
     }
     sb_addch(&q, '\'');
+    char *cached = web_cache_get(url);
+    if (cached) return tr_ok(cached);
     char cmd[4096];
-    snprintf(cmd, sizeof cmd, "curl -fsSL --max-time 20 --max-filesize 2000000 -- %s", q.s);
+    /* http(s) only, including every redirect hop; a bounded redirect chain */
+    snprintf(cmd, sizeof cmd,
+             "curl -fsSL --proto '=http,https' --proto-redir '=http,https' "
+             "--max-redirs 3 --max-time 20 --max-filesize 2000000 -- %s", q.s);
     sb_free(&q);
     int code = 0;
     ToolResult t = tool_run_command(".", cmd, 25, NULL, &code);
-    if (t.out && strlen(t.out) > 100000) t.out[100000] = 0;
+    if (!t.err && t.out) {
+        char *text = web_html_to_text(t.out);
+        free(t.out);
+        t.out = text;
+        if (t.out && strlen(t.out) > 100000) t.out[100000] = 0;
+        if (t.out) web_cache_put(url, t.out);
+    }
     return t;
 }
 
