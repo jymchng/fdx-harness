@@ -18,6 +18,15 @@ project uses [Semantic Versioning](https://semver.org/).
 ### Fixed
 - `src/engine/core.c` is no longer hidden by the `core.*` ignore pattern, so
   a fresh checkout builds again (CI had been failing on the missing file).
+- Command tool (`run`, build, test, git) reads output as fast as the command
+  writes it; it was limited to about 150 KB/s, so large logs hit the timeout.
+- `server & echo started` returns when the shell exits instead of when the
+  background child does, and the child keeps running.
+- Output over 256 KB ends with a truncation line instead of being cut silently.
+- `!` shell mode runs the whole command line (only the first word was run) and
+  shows stderr in the transcript; over-long commands are refused, not cut off.
+- Content search works when the process cwd is not the project root, and no
+  longer reads through symlinks that leave the root.
 
 ## [4.0.2] - 2026-12-21
 

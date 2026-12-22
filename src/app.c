@@ -389,8 +389,11 @@ void app_popup_accept(App *ap) {
 static void *shell_thread_main(void *arg) {
     App *ap = arg;
     Sb out; sb_init(&out);
-    char cmdline[640];
-    snprintf(cmdline, sizeof cmdline, "sh -c %s", ap->shell_cmd);
+    /* popen() already runs `sh -c <string>`: pass the command line unchanged.
+     * The first line keeps stderr off the TUI screen and the command off its
+     * keyboard input. */
+    char cmdline[sizeof ap->shell_cmd + 32];
+    snprintf(cmdline, sizeof cmdline, "exec </dev/null 2>&1\n%s", ap->shell_cmd);
     FILE *fp = popen(cmdline, "r");
     int code = -1;
     if (fp) {
@@ -405,7 +408,8 @@ static void *shell_thread_main(void *arg) {
     sb_add(&out, "");
     sb_clear(&ap->shell_out);
     /* strip the trailing newline; an empty capture must not underflow */
-    if (out.len > 0) sb_addn(&ap->shell_out, out.s, out.len - 1);
+    if (out.len > 0)
+        sb_addn(&ap->shell_out, out.s, out.len - (out.s[out.len - 1] == '\n'));
     sb_free(&out);
     ap->shell_code = code;
     ap->shell_busy = 0;
@@ -416,6 +420,10 @@ static void *shell_thread_main(void *arg) {
 void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
     if (ap->shell_busy) { sys_msg_error(ap, "A shell command is already running."); return; }
     if (!t) { sys_msg_error(ap, "No session attached — open one first (Ctrl+G)."); return; }
+    if (strlen(cmd) >= sizeof ap->shell_cmd) {   /* never run a cut-off command */
+        sys_msg_error(ap, "Shell command too long.");
+        return;
+    }
     snprintf(ap->shell_cmd, sizeof ap->shell_cmd, "%s", cmd);
     snprintf(ap->shell_id, sizeof ap->shell_id, "%s", t->id);
     sb_clear(&ap->shell_out);
