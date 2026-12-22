@@ -24,6 +24,7 @@
 #include "conversation.h"
 #include "agent/provider_registry.h"
 #include "auth.h"
+#include "trust.h"
 #include "agent/model_discovery.h"
 #include "agent/sysprompt.h"
 
@@ -248,6 +249,78 @@ static void app_end_current_session(App *ap) {
     if (smgr_stop(&ap->smgr, id, 5000) != 0) smgr_kill(&ap->smgr, id);
     pthread_mutex_unlock(&ap->smgr_mx);
     ap->state = ST_EXIT;
+}
+
+/* ---- trusted-directory settings view ---- */
+
+static void trust_manager_reload(App *ap) {
+    for (size_t i = 0; i < ap->trust_n; i++) free(ap->trust_v[i]);
+    free(ap->trust_v);
+    ap->trust_v = NULL;
+    ap->trust_n = 0;
+    int n = trust_list(&ap->trust_v, &ap->trust_n);
+    if (n < 0) {
+        ap->trust_v = NULL;
+        ap->trust_n = 0;
+    }
+    if (ap->trustm_sel >= (int)ap->trust_n)
+        ap->trustm_sel = ap->trust_n ? (int)ap->trust_n - 1 : 0;
+    ap->dirty = 1;
+}
+
+static void trust_manager_open(App *ap) {
+    ap->trustm_sel = 0;
+    ap->trustm_reset_ms = 0;
+    ap->state = ST_TRUST_MANAGER;
+    trust_manager_reload(ap);
+}
+
+static void dispatch_trust_manager(App *ap, Key *k) {
+    int n = (int)ap->trust_n;
+    switch (k->code) {
+        case K_UP: case K_DOWN:
+            if (n > 0) ap->trustm_sel = (ap->trustm_sel + (k->code == K_DOWN ? 1 : -1) + n) % n;
+            ap->trustm_reset_ms = 0;
+            ap->dirty = 1;
+            break;
+        case K_HOME: ap->trustm_sel = 0; ap->dirty = 1; break;
+        case K_END: ap->trustm_sel = n ? n - 1 : 0; ap->dirty = 1; break;
+        case K_DEL:
+            if (n > 0) {
+                trust_set(ap->trust_v[ap->trustm_sel], 0);
+                trust_manager_reload(ap);
+            }
+            break;
+        case K_CHAR:
+            if (k->cp == 'r' || k->cp == 'R') {
+                if (k->cp == 'R') {          /* reset all: double press */
+                    if (ap->trustm_reset_ms && now_ms() - ap->trustm_reset_ms < 2000) {
+                        trust_clear();
+                        ap->trustm_reset_ms = 0;
+                        trust_manager_reload(ap);
+                    } else {
+                        ap->trustm_reset_ms = now_ms();
+                        ap->dirty = 1;
+                    }
+                } else if (n > 0) {
+                    trust_set(ap->trust_v[ap->trustm_sel], 0);
+                    trust_manager_reload(ap);
+                }
+            } else if (k->cp == 'g' || k->cp == 'G') {
+                trust_set(ap->root, 1);
+                trust_manager_reload(ap);
+            } else if (k->cp == 'q' || k->cp == 'Q') {
+                ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
+                ap->dirty = 1;
+            }
+            break;
+        case K_ESC:
+            ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
+            ap->dirty = 1;
+            break;
+        default:
+            break;
+    }
 }
 
 /* x in the details pane: stop the selected agent, then refresh the mirror. */
@@ -1750,6 +1823,8 @@ void app_do_command(App *ap, const char *line) {
     else if (!strcmp(cmd, "/doctor")) cmd_doctor(ap);
     else if (!strcmp(cmd, "/heapdump")) {
         sys_msg(ap, "Heap dumps are not supported in fdx (no V8 runtime).");
+    } else if (!strcmp(cmd, "/trust")) {
+        trust_manager_open(ap);
     } else if (!strcmp(cmd, "/exit")) {
         ap->state = ST_EXIT;                     /* detach: sessions keep running */
     } else if (!strcmp(cmd, "/stop")) {
@@ -2430,6 +2505,7 @@ static void dispatch(App *ap, Key *k) {
     }
     switch (ap->state) {
         case ST_CONVERSATION: dispatch_conversation(ap, k); break;
+        case ST_TRUST_MANAGER: dispatch_trust_manager(ap, k); break;
         case ST_AGENTS_HUB: {
             size_t n = ap->nsess;
             if (ap->popup.kind != POPUP_NONE) {   /* hub model modal */
@@ -2652,6 +2728,8 @@ static void dispatch(App *ap, Key *k) {
                         ap->dirty = 1;
                     } else if (k->cp == '?') {
                         app_show_help(ap);
+                    } else if (k->cp == 't' || k->cp == 'T') {
+                        trust_manager_open(ap);
                     } else if (k->cp == 'd' || k->cp == 'D') {
                         if (n > 0) {
                             TuiSession *t = ap->hub_view[ap->hub_sel];

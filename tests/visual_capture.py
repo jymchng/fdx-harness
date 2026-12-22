@@ -542,6 +542,12 @@ def render_main():
         send(app, "\t", 0.4)                            # close details
         send(app, "\x1b", 0.5)                          # back to conversation
 
+        # 43 trusted-directory settings view (/trust): list, revoke, reset.
+        send(app, "/trust\r\r", 0.8)
+        assert wait_for(app, "Workspace trust", 3.0), "trust manager"
+        settle(app)
+        goldens["43-trust-manager"] = frame(app)
+        send(app, "\x1b", 0.4)                          # back to conversation
 
         # 10c exec approval: wider option set (project allow + switch to auto)
         send(app, "\x15", 0.3)

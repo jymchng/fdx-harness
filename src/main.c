@@ -763,6 +763,8 @@ static int cli_main(int argc, char **argv) {
 static int trust_prompt(App *ap) {
     ap->state = ST_TRUST;
     ap->trust_sel = 0;
+    ap->trust_parent_found = trust_parent_trusted(ap->root, ap->trust_parent,
+                                                  sizeof ap->trust_parent);
     for (;;) {
         ap->dirty = 1;
         ui_render(ap);
@@ -972,6 +974,8 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     free(ap.resume_v);
     free(ap.resume_idx);
     free(ap.rewind_v);
+    for (size_t i = 0; i < ap.trust_n; i++) free(ap.trust_v[i]);
+    free(ap.trust_v);
     /* The hint must survive the frees below: ap.cur points into ap.sess. */
     char resume_hint_id[16] = "";
     if (ap.cur) snprintf(resume_hint_id, sizeof resume_hint_id, "%s", ap.cur->id);
