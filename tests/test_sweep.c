@@ -22,6 +22,7 @@ typedef struct {
     IpcServer *srv;
     pthread_t th;
     atomic_int mute, stop, refuse, hellos;
+    int meta;                 /* report model/context in session.status */
 } Fake;
 
 static void on_msg(IpcServer *srv, IpcSrvClient *cl, char *data, size_t len, void *ud) {
@@ -44,6 +45,12 @@ static void on_msg(IpcServer *srv, IpcSrvClient *cl, char *data, size_t len, voi
             j_obj_set(r, "agent_status", j_str("Working"));
             j_obj_set(r, "op", j_str("reading"));
             j_obj_set(r, "task", j_str("a task"));
+            if (f->meta) {
+                j_obj_set(r, "model", j_str("gpt-6-luna"));
+                j_obj_set(r, "context_window", j_num(200000));
+                j_obj_set(r, "context_tokens", j_num(12000));
+                j_obj_set(r, "context_used_pct", j_num(6));
+            }
         } else if (!strcmp(method, "agent.list")) {
             j_free(r);
             r = j_arr();
@@ -69,10 +76,11 @@ static void *fake_main(void *arg) {
     return NULL;
 }
 
-static void fake_start(Fake *f, const FdxRuntimeDir *rt, const char *id, int mute) {
+static void fake_start(Fake *f, const FdxRuntimeDir *rt, const char *id, int mute, int meta) {
     char sock[700];
     session_socket_path(rt, id, sock, sizeof sock);
     memset(f, 0, sizeof *f);
+    f->meta = meta;
     atomic_init(&f->mute, mute);
     f->srv = ipc_server_new(sock, FDX_DEFAULT_MAX_MSG, FDX_DEFAULT_QUEUE,
                             on_msg, on_accept, on_close, f);
@@ -117,8 +125,8 @@ int main(void) {
     CHECK(smgr_init(&mgr, &cfg) == 0);
 
     Fake good, mute;
-    fake_start(&good, &mgr.rt, GOOD, 0);
-    fake_start(&mute, &mgr.rt, MUTE, 1);
+    fake_start(&good, &mgr.rt, GOOD, 0, 1);
+    fake_start(&mute, &mgr.rt, MUTE, 1, 0);
     Sweeper *s = sweeper_new(&mgr.rt);
     SweepEntry *v;
     size_t n;
@@ -160,7 +168,32 @@ int main(void) {
     sweeper_entries_free(v, n);
     CHECK(tg->status == AG_WORKING && !strcmp(tg->state, "RUNNING") &&
           !strcmp(tg->op, "reading") && !strcmp(tg->task, "a task"));
+    CHECK(!strcmp(tg->model, "gpt-6-luna") && tg->context_known &&
+          tg->context_window == 200000 && tg->context_tokens == 12000 && tg->context_pct == 6);
+    CHECK(!tm->context_known && tm->model[0] == 0);   /* no status answer: unknown */
     CHECK(tm->responds && !tm->hung);          /* one miss is not a verdict */
+
+    /* backward compatible: an older session omits the metadata fields, so
+     * they are left untouched rather than reset to zero */
+    SweepEntry older;
+    memset(&older, 0, sizeof older);
+    snprintf(older.id, sizeof older.id, "%s", GOOD);
+    older.health = SWEEP_OK;
+    snprintf(older.state, sizeof older.state, "RUNNING");
+    snprintf(older.agent_status, sizeof older.agent_status, "Working");
+    snprintf(older.op, sizeof older.op, "reading");
+    CHECK(tui_apply_probe(tg, &older) == 0);
+    CHECK(!strcmp(tg->model, "gpt-6-luna") && tg->context_window == 200000 && tg->context_known);
+    /* attached sessions still take the read-only metadata, not lifecycle */
+    SweepEntry newer = older;
+    snprintf(newer.model, sizeof newer.model, "new-model");
+    newer.context_window = 1000; newer.context_tokens = 500; newer.context_pct = 50;
+    snprintf(newer.op, sizeof newer.op, "OTHER");
+    tg->attached = 1;
+    CHECK(tui_apply_probe(tg, &newer) == 1);
+    CHECK(!strcmp(tg->model, "new-model") && tg->context_window == 1000 && tg->context_pct == 50);
+    CHECK(!strcmp(tg->op, "reading"));         /* lifecycle ignored while attached */
+    tg->attached = 0;
     CHECK(atomic_load(&mute.hellos) == 1);     /* and no request after hello */
 
     /* second miss: not responding; the good one was probed first */
@@ -215,7 +248,7 @@ int main(void) {
     n = sweeper_take(s, &v);
     CHECK(!find(v, n, GOOD) && find(v, n, MUTE));
     sweeper_entries_free(v, n);
-    fake_start(&good, &mgr.rt, GOOD, 0);
+    fake_start(&good, &mgr.rt, GOOD, 0, 0);
     sweep(s);
     n = sweeper_take(s, &v);
     e = find(v, n, GOOD);

@@ -122,6 +122,28 @@ static AgentMode session_mode(FdxSession *s) {
     return m;
 }
 
+/* Model and context accounting for session.status/hello. A session whose
+ * provider has no HTTP context stats (mock), or an older build, simply omits
+ * the keys: clients must treat a missing field as unknown, never as zero. */
+static void session_metadata_fill(FdxSession *s, JVal *o) {
+    Agent *a = s->agent;
+    if (!a || !a->prov) return;
+    JVal *ctx = j_obj();
+    provider_context_stats(a->prov, ctx);
+    const char *model = j_as_str(j_obj_get(ctx, "model"), NULL);
+    if (model && model[0]) j_obj_set(o, "model", j_str(model));
+    long window = j_as_long(j_obj_get(ctx, "context_window"), 0);
+    if (window > 0) {
+        j_obj_set(o, "context_window", j_num((double)window));
+        j_obj_set(o, "context_tokens", j_num((double)j_as_long(j_obj_get(ctx, "total_tokens"), 0)));
+        j_obj_set(o, "context_used_pct", j_num((double)j_as_long(j_obj_get(ctx, "used_pct"), 0)));
+        j_obj_set(o, "input_tokens", j_num((double)j_as_long(j_obj_get(ctx, "input_tokens"), 0)));
+        j_obj_set(o, "cache_read_tokens",
+                  j_num((double)j_as_long(j_obj_get(ctx, "cache_read_tokens"), 0)));
+    }
+    j_free(ctx);
+}
+
 static JVal *session_status_payload(FdxSession *s) {    JVal *o = j_obj();
     j_obj_set(o, "session_id", j_str(s->id));
     j_obj_set(o, "state", j_str(sess_state_str(s->state)));
@@ -136,6 +158,7 @@ static JVal *session_status_payload(FdxSession *s) {    JVal *o = j_obj();
     j_obj_set(o, "connected_clients", j_num((double)s->ncli));
     j_obj_set(o, "controller_client", j_num(s->controller_cid));
     pthread_mutex_unlock(&s->mx);
+    session_metadata_fill(s, o);
     return o;
 }
 
@@ -263,6 +286,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         j_obj_set(resp, "protocol_version", j_num(FDX_PROTO_VERSION));
         j_obj_set(resp, "status", j_str(sess_state_str(s->state)));
         j_obj_set(resp, "mode", j_str(agent_mode_str(session_mode(s))));
+        session_metadata_fill(s, resp);
 
     } else if (!strcmp(method, "system.ping")) {
         j_obj_set(resp, "alive", j_bool(1));
