@@ -26,6 +26,8 @@
 #include "../util.h"
 #include "../log.h"
 #include "../engine/engine.h"
+#include "../engine/hooks.h"
+#include "../ipc/json.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -373,7 +375,7 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
     return 0;
 }
 
-static int eng_tool(void *ud, const char *name, const char *p, const char *q,
+static int eng_tool_inner(void *ud, const char *name, const char *p, const char *q,
                     const char *r, char **out, size_t *outlen, int *fail) {
     EngCtx *c = ud;
     Agent *a = c->a;
@@ -701,6 +703,134 @@ static int eng_tool(void *ud, const char *name, const char *p, const char *q,
     return 0;
 }
 
+/* ---- user-configurable lifecycle hooks (Claude Code parity) ---- */
+
+static const char *hook_session_id(EngCtx *c) {
+    return (c->mgr && c->mgr->eng) ? c->mgr->eng->session_id : "";
+}
+
+static void input_set(JVal *o, const char *key, const char *val) {
+    if (val) j_obj_set(o, key, j_str(val));
+}
+
+/* tool_input object in the Claude Code payload style: tool-specific keys
+ * (command / file_path / content / old_string / new_string / ...). */
+static char *tool_input_json(const char *name, const char *p, const char *q,
+                             const char *r) {
+    JVal *in = j_obj();
+    if (!strcmp(name, "run") || !strcmp(name, "test.run") ||
+        !strcmp(name, "build.run") || !strcmp(name, "lint.run") ||
+        !strcmp(name, "format.run") || !strcmp(name, "diagnostics.collect") ||
+        !strncmp(name, "git", 3) || !strncmp(name, "terminal.", 9)) {
+        input_set(in, "command", p);
+    } else if (!strcmp(name, "read") || !strcmp(name, "fs.read") ||
+               !strcmp(name, "fs.stat") || !strcmp(name, "list") ||
+               !strcmp(name, "fs.list")) {
+        input_set(in, "file_path", p);
+    } else if (!strcmp(name, "search") || !strcmp(name, "fs.search")) {
+        input_set(in, "pattern", p);
+    } else if (!strcmp(name, "write") || !strcmp(name, "create") ||
+               !strcmp(name, "fs.write") || !strcmp(name, "fs.create")) {
+        input_set(in, "file_path", p);
+        input_set(in, "content", q);
+    } else if (!strcmp(name, "edit") || !strcmp(name, "fs.edit")) {
+        input_set(in, "file_path", p);
+        input_set(in, "old_string", q);
+        input_set(in, "new_string", r);
+    } else if (!strcmp(name, "fs.patch")) {
+        input_set(in, "file_path", p);
+        input_set(in, "patch", q);
+    } else if (!strcmp(name, "fs.diff")) {
+        input_set(in, "file_path", p);
+        input_set(in, "other", q);
+    } else if (!strcmp(name, "fs.move") || !strcmp(name, "fs.copy")) {
+        input_set(in, "source", p);
+        input_set(in, "destination", q);
+    } else if (!strcmp(name, "delete") || !strcmp(name, "fs.delete")) {
+        input_set(in, "file_path", p);
+    } else if (!strcmp(name, "spawn_agent")) {
+        input_set(in, "prompt", p);
+        input_set(in, "role", q);
+        input_set(in, "label", r);
+    } else if (!strcmp(name, "wait_agent")) {
+        input_set(in, "agent", p);
+        input_set(in, "timeout", q);
+    } else {
+        input_set(in, "arg", p);
+        input_set(in, "arg2", q);
+        input_set(in, "arg3", r);
+    }
+    char *dump = j_dump(in);
+    j_free(in);
+    return dump;
+}
+
+/* hook stdout/stderr/exit code in the transcript, like Claude Code */
+static void hook_activity(EngCtx *c, const char *label, const HookOutcome *ho) {
+    if (!ho || (!ho->ran && !ho->untrusted)) return;
+    Sb s; sb_init(&s);
+    if (ho->blocked) sb_addf(&s, "%s hook blocked", label);
+    else if (ho->timed_out) sb_addf(&s, "%s hook timed out", label);
+    else if (ho->warned) sb_addf(&s, "%s hook failed", label);
+    else sb_addf(&s, "%s hook ran", label);
+    if (ho->exit_code) sb_addf(&s, " · exit %d", ho->exit_code);
+    if (ho->untrusted) sb_addf(&s, " · %d untrusted skipped", ho->untrusted);
+    Sb d; sb_init(&d);
+    if (ho->stdout_text && ho->stdout_text[0]) sb_add(&d, ho->stdout_text);
+    if (ho->stderr_text && ho->stderr_text[0]) {
+        if (d.len) sb_addch(&d, '\n');
+        sb_add(&d, ho->stderr_text);
+    }
+    eng_lock(c->a);
+    Msg *m = conv_add_activity(&c->a->conv, s.s, d.len ? d.s : NULL,
+                              (ho->blocked || ho->warned) ? ACT_FAIL : ACT_DONE);
+    eng_unlock(c->a);
+    storage_note_activity(c->a, m);
+    ev_post(EV_ACT, c->a->id);
+    sb_free(&s);
+    sb_free(&d);
+}
+
+/* PreToolUse/PostToolUse wrapper around the tool execution path. */
+static int eng_tool(void *ud, const char *name, const char *p, const char *q,
+                    const char *r, char **out, size_t *outlen, int *fail) {
+    EngCtx *c = ud;
+    const char *hook_name = hooks_tool_name(name);
+    const char *sid = hook_session_id(c);
+    const char *root = a_root(c);
+    char *input = tool_input_json(name, p, q, r);
+
+    if (c->cfg && hooks_configured(&c->cfg->hooks, HOOK_PRE_TOOL_USE)) {
+        HookOutcome pre;
+        hooks_run(&c->cfg->hooks, HOOK_PRE_TOOL_USE, hook_name, input, NULL, 0,
+                  root, sid, "", &pre);
+        hook_activity(c, "PreToolUse", &pre);
+        if (pre.blocked) {
+            *fail = 1;
+            *out = xstrdup(pre.stderr_text && pre.stderr_text[0]
+                           ? pre.stderr_text : "Blocked by PreToolUse hook.");
+            *outlen = strlen(*out);
+            record_tool_call(c, name, p ? p : "", TI_DENIED, *out);
+            hooks_outcome_free(&pre);
+            free(input);
+            return 0;
+        }
+        hooks_outcome_free(&pre);
+    }
+
+    int rc = eng_tool_inner(ud, name, p, q, r, out, outlen, fail);
+
+    if (rc != -2 && c->cfg && hooks_configured(&c->cfg->hooks, HOOK_POST_TOOL_USE)) {
+        HookOutcome post;
+        hooks_run(&c->cfg->hooks, HOOK_POST_TOOL_USE, hook_name, input,
+                  *out ? *out : "", 0, root, sid, "", &post);
+        hook_activity(c, "PostToolUse", &post);
+        hooks_outcome_free(&post);
+    }
+    free(input);
+    return rc;
+}
+
 /* ---- thread body ---- */
 typedef struct { AgentMgr *mgr; Agent *a; } EngArg;
 
@@ -744,18 +874,41 @@ static void *engine_main(void *arg) {
         }
         if (c.a->cancel) { free(prompt); break; }
         c.ops.root = a_root(&c);
-        run_rc = c.a->prov->run(&c.ops, prompt);
-        free(prompt);
-        if (c.a->cancel) break;
-        eng_lock(c.a);
-        if (c.text_open && c.cur_msg) {
-            Msg *m = c.cur_msg;
-            c.cur_msg = NULL; c.text_open = 0;
-            eng_unlock(c.a);
-            storage_save_message(c.a, m);
+        int stop_active = 0, stop_rounds = 0;
+        for (;;) {
+            run_rc = c.a->prov->run(&c.ops, prompt);
+            free(prompt);
+            prompt = NULL;
+            if (c.a->cancel) break;
             eng_lock(c.a);
+            if (c.text_open && c.cur_msg) {
+                Msg *m = c.cur_msg;
+                c.cur_msg = NULL; c.text_open = 0;
+                eng_unlock(c.a);
+                storage_save_message(c.a, m);
+                eng_lock(c.a);
+            }
+            eng_unlock(c.a);
+
+            /* Stop hook: exit 2 feeds stderr back and keeps the turn going,
+             * bounded so a hook can never trap the session in a loop. */
+            if (!c.cfg || !hooks_configured(&c.cfg->hooks, HOOK_STOP)) break;
+            HookOutcome stop;
+            hooks_run(&c.cfg->hooks, HOOK_STOP, NULL, NULL, NULL, stop_active,
+                      c.ops.root, hook_session_id(&c), "", &stop);
+            hook_activity(&c, "Stop", &stop);
+            char *feedback = NULL;
+            if (stop.blocked && stop_rounds < 3 &&
+                stop.stderr_text && stop.stderr_text[0])
+                feedback = xstrdup(stop.stderr_text);
+            hooks_outcome_free(&stop);
+            if (!feedback) break;
+            stop_rounds++;
+            stop_active = 1;
+            prompt = xstrdupf("Stop hook feedback:\n%s", feedback);
+            free(feedback);
         }
-        eng_unlock(c.a);
+        if (c.a->cancel) break;
     }
     bucket_flush(&c, (ActStatus)-1);
 

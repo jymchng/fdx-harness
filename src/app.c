@@ -699,6 +699,13 @@ static void cmd_permissions(App *ap) {
     sb_free(&b);
 }
 
+static void cmd_hooks(App *ap) {
+    Sb b; sb_init(&b);
+    hooks_describe(&ap->cfg.hooks, &b);
+    sys_msg(ap, b.s);
+    sb_free(&b);
+}
+
 static void cmd_memory(App *ap) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
@@ -855,6 +862,7 @@ void app_do_command(App *ap, const char *line) {
                  t->state, t->project, ux_mode_label(ap->mode));
         sys_msg(ap, msg);
     } else if (!strcmp(cmd, "/permissions")) cmd_permissions(ap);
+    else if (!strcmp(cmd, "/hooks")) cmd_hooks(ap);
     else if (!strcmp(cmd, "/agents")) {
         app_sync_sessions(ap);
         ap->state = ST_AGENTS_HUB;

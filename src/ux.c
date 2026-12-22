@@ -36,6 +36,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/resume",      "",          "Open the session picker", 0 },
     { "/export",      "[file]",    "Export the conversation to a file", 0 },
     { "/doctor",      "",          "Check runtime and configuration health", 0 },
+    { "/hooks",       "",          "View configured hooks", 0 },
     { "/new",         "",          "Create a new session", 0 },
     { "/exit",        "",          "Exit fdx (sessions keep running)", 0 },
     { "/heapdump",    "",          "internal", 1 },   /* hidden, CC parity */
