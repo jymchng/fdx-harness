@@ -29,6 +29,10 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Agents Hub session stop (`Ctrl+X`): the first press arms a confirmation
+  (`ctrl+x to confirm`, four-second timeout, `Esc` cancels) and the second
+  stops the selected session in the background, keeping its row under
+  `Stopped`. Restart remains `fdx session restart`.
 - Agents Hub grouping parity: lifecycle headers are selectable rows,
   `Alt+↑/↓` jumps between groups, `Enter` collapses or expands one (collapsed
   headers show their count), and the selection follows its row by identity

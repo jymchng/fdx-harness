@@ -799,6 +799,7 @@ static void draw_help(App *ap, int y0, int rows) {
         { "M",               "model for new sessions from this window" },
         { "Ctrl+S",          "compact / section view" },
         { "Ctrl+R",          "rename the selected session" },
+        { "Ctrl+X",          "stop the selected session (press twice)" },
         { "N",               "new session" },
         { "D",               "detach (the session keeps running)" },
         { "Q",               "quit the TUI" },
@@ -865,7 +866,9 @@ static void draw_footer(App *ap, int y0) {
     } else {
         const char *hints;
         if (ap->state == ST_AGENTS_HUB) {
-            if (ap->hub_filter_active)
+            if (ap->hub_stop.armed)
+                hints = "ctrl+x to confirm · esc cancel";
+            else if (ap->hub_filter_active)
                 hints = "type to filter · enter apply · esc clear";
             else if (ap->hub_reply_active)
                 hints = "enter send · esc cancel";
@@ -1174,7 +1177,8 @@ static int hub_status_color(AgentStatus s) {
 }
 
 static const char *hub_status_str(TuiSession *t, char *buf, size_t n) {
-    if (t->hung) snprintf(buf, n, "not responding");
+    if (t->status == AG_STOPPED) snprintf(buf, n, "STOPPED");
+    else if (t->hung) snprintf(buf, n, "not responding");
     else if (!t->responds) snprintf(buf, n, "dead");
     else switch (t->status) {
         case AG_WORKING: snprintf(buf, n, "RUNNING"); break;

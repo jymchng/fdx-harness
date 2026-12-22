@@ -15,6 +15,7 @@
 #include "agent/agent.h"
 #include "agent/provider.h"
 #include "session/manager.h"
+#include "session/actions.h"
 #include "tui_client.h"
 #include <pthread.h>
 
@@ -184,6 +185,14 @@ typedef struct {
     volatile int create_done;
     char create_id[9];
     char create_err[256];
+
+    /* two-step stop of a hub session, run off the UI thread */
+    StopConfirm hub_stop;
+    pthread_t hub_stop_thread;
+    volatile int hub_stop_pending;
+    volatile int hub_stop_done;
+    int hub_stop_rc;
+    char hub_stop_id[9];
 
     /* persisted-conversation picker (--resume, /resume) */
     Editor resume_ed;               /* filter query */

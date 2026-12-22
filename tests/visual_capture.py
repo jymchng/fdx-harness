@@ -542,6 +542,10 @@ def render_main():
         send(app, "?", 0.5)                             # hub help
         assert wait_for(app, "model for new sessions", 3.0), "hub help lists model key"
         send(app, "\x1b", 0.4)
+        send(app, "\x18", 0.5)                          # Ctrl+X arms the stop
+        assert wait_for(app, "ctrl+x to confirm", 2.0), "stop confirmation"
+        goldens["40-hub-stop-confirm"] = frame(app)
+        send(app, "\x1b", 0.4)                          # cancel the stop
         send(app, "\t", 0.8)                            # Tab details
         send(app, "j", 0.4)                             # select the first agent
         settle(app)
