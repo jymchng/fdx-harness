@@ -42,6 +42,7 @@ typedef struct Msg {
     SegLines cache;
     int cache_w;
     int act_expand;               /* cache built with expand_all */
+    int force_expand;             /* per-message expand override (mouse) */
     int cache_cont;               /* cache built as a continued reply block */
     int cache_sep;                /* cache built with a leading blank line */
     int dirty;
@@ -65,6 +66,11 @@ typedef struct {
          one changed message does not re-render the rest.
        - synth is rebuilt together with flat, never on its own. */
     SegLine **flat;
+    /* Parallel maps for the flattened view (owned, rebuilt with flat):
+     * the message each line came from (-1 synthetic) and the first link on
+     * the line (borrowed from the segment, NULL when none). */
+    int *flat_msg;
+    const char **flat_link;
     size_t flat_n;
     int flat_w;
     int flat_expand;
@@ -112,6 +118,12 @@ void conv_toggle_last_attachment(Conv *c);
    timestamps are shown. */
 size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
                         SegLine ***out);
+/* Line maps for the last conv_build_lines result: the message index that
+ * produced a flattened line (-1 for synthetic lines) and the line's first
+ * hyperlink (borrowed, NULL when none). Both return safe defaults when the
+ * line is out of range or the view has not been built. */
+int conv_line_msg(Conv *c, size_t line);
+const char *conv_line_link(Conv *c, size_t line);
 
 /* spinner glyph helper (declared here so app/render share one animation) */
 const char *spin_frame(int idx, int animated);

@@ -2658,6 +2658,27 @@ static void dispatch(App *ap, Key *k) {
                 }
                 return;
             }
+            /* conversation: click a tool row to expand it, a link to copy it */
+            if (ap->state == ST_CONVERSATION && ap->cur) {
+                int line = ux_hit_target(y, ap->conv_hit_y, ap->conv_hit_line, ap->conv_hit_n);
+                if (line < 0) return;
+                const char *link = conv_line_link(&ap->cur->conv, (size_t)line);
+                int mi = conv_line_msg(&ap->cur->conv, (size_t)line);
+                if (link && *link && ux_link_scheme_allowed(link)) {
+                    term_copy(link);
+                    toast(ap, UX_TOAST_TURN_DONE, "link copied to the clipboard");
+                    return;
+                }
+                if (mi >= 0) {
+                    Msg *m = ap->cur->conv.msgs[mi];
+                    if (m->type == MSG_ACTIVITY) {
+                        m->force_expand = !m->force_expand;
+                        m->dirty = 1;
+                        ap->dirty = 1;
+                    }
+                }
+                return;
+            }
             /* rows and dialog options: click selects, double click acts */
             if (ap->state == ST_AGENTS_HUB) {
                 for (size_t i = 0; i < ap->hub_rows_n; i++) {

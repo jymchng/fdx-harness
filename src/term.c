@@ -139,6 +139,33 @@ int term_check_resize(void) {
     return 1;
 }
 
+/* OSC52: hand text to the terminal's clipboard. Supported by most modern
+ * terminals (and tmux with set-clipboard); a no-op otherwise. */
+void term_copy(const char *text) {
+    if (!text) return;
+    static const char b64[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t len = strlen(text);
+    char *out = malloc(4 * ((len + 2) / 3) + 8);
+    if (!out) return;
+    size_t o = 0;
+    memcpy(out, "\033]52;c;", 7);
+    o = 7;
+    for (size_t i = 0; i < len; i += 3) {
+        unsigned v = (unsigned char)text[i] << 16;
+        if (i + 1 < len) v |= (unsigned char)text[i + 1] << 8;
+        if (i + 2 < len) v |= (unsigned char)text[i + 2];
+        out[o++] = b64[(v >> 18) & 63];
+        out[o++] = b64[(v >> 12) & 63];
+        out[o++] = i + 1 < len ? b64[(v >> 6) & 63] : (char)'=';
+        out[o++] = i + 2 < len ? b64[v & 63] : (char)'=';
+    }
+    out[o++] = '\a';
+    ssize_t written = write(STDOUT_FILENO, out, o);
+    (void)written;
+    free(out);
+}
+
 void term_clear_screen(void) {
     memset(front, 0xff, (size_t)W * H * sizeof(Cell));
     term_write_str("\033[2J");

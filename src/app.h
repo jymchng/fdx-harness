@@ -135,6 +135,9 @@ typedef struct {
     int tasks_hit_y[64];       /* task-manager rows, same idea */
     int tasks_hit_row[64];
     int tasks_hit_n;
+    int conv_hit_y[256];       /* conversation rows -> flattened line index */
+    int conv_hit_line[256];
+    int conv_hit_n;
     int appr_plan_off;         /* plan dialog scroll offset (lines) */
     int diff_sel, diff_open, diff_off;
     /* in-session agents panel (PRD 15.1) */

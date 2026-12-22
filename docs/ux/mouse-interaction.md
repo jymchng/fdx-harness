@@ -16,6 +16,8 @@ routing instead of imitating an unobservable state.
 | approval option | select the option | confirm it (same as Enter) |
 | popup / menu / picker row (commands, files, mentions, models, themes) | select the row | accept it (same as Enter/Tab) |
 | task manager row | select the row | run the row action (`x`: stop/confirm) |
+| conversation tool row | toggle its expanded detail | same |
+| conversation link | copy the link to the terminal clipboard (OSC52) | same |
 
 Wheel events scroll the conversation, transcript, hub list and other lists
 that already handle `K_WHEELUP`/`K_WHEELDOWN`.
@@ -26,11 +28,19 @@ logic. Double clicks use a 500 ms window on the same row
 (`ux_is_double_click`), and row lookup is `ux_hit_row` / `ux_hit_target`; all
 are unit-tested in `test_ux`.
 
-## Not routed yet
+## Conversation transcript
 
-- **Conversation transcript:** the wheel already scrolls it. Clicking a tool
-  row or a link needs a line-to-message/link map from `conv_build_lines`,
-  which the flattened view does not expose yet.
+`conv_build_lines` keeps returning the same borrowed line array, but now also
+maintains parallel maps (`conv_line_msg`, `conv_line_link`) for the lines it
+flattens. The renderer records the row each line landed on, so a click never
+duplicates layout logic. Clicking a tool row flips that message's
+`force_expand` override (the global transcript mode is untouched); clicking a
+link copies it with OSC52 after an http(s)/mailto scheme check
+(`ux_link_scheme_allowed`) - fdx never launches a browser or another program
+from a click. Wheel scrolling is unchanged.
+
+## Not routed
+
 - **Task drawer:** there is no TUI task drawer; it exists only in the web app.
 
 ## Terminal limits

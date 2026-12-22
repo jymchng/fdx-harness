@@ -174,6 +174,12 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_hit_target(8, rows, targets, 3) == 41);
     CHECK(ux_hit_target(9, rows, targets, 3) == -1);
     CHECK(ux_hit_target(8, NULL, targets, 3) == -1);
+    CHECK(ux_link_scheme_allowed("https://example.com/x"));
+    CHECK(ux_link_scheme_allowed("http://example.com"));
+    CHECK(ux_link_scheme_allowed("mailto:a@b.example"));
+    CHECK(!ux_link_scheme_allowed("javascript:alert(1)"));
+    CHECK(!ux_link_scheme_allowed("file:///etc/passwd"));
+    CHECK(!ux_link_scheme_allowed(NULL));
     CHECK(ux_is_double_click(1000, 2, 2, 1300));
     CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */

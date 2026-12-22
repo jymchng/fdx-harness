@@ -153,6 +153,9 @@ int ux_hit_row(int y, const int *rows, int n);
 /* Same, for a recorded layout that also carries a logical target per row
  * (popup item, task row, ...). Returns the target or -1. */
 int ux_hit_target(int y, const int *rows, const int *targets, int n);
+/* Only links a terminal/user can act on safely are handed on: http(s) and
+ * mailto. Anything else (file:, javascript:, ...) is ignored. */
+int ux_link_scheme_allowed(const char *url);
 int ux_is_double_click(int64_t last_ms, int prev_idx, int idx, int64_t now_ms);
 
 /* ---------- permission modes (Shift+Tab cycle) ---------- */

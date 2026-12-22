@@ -308,6 +308,7 @@ static int build_header_lines(App *ap, SegLine *out, int max) {
 static void draw_conversation(App *ap, int y0, int rows) {
     if (rows <= 0 || !ap->cur) return;
     int W = term_w();
+    ap->conv_hit_n = 0;
     const char *spin = spin_frame(ap->spin, ap->cfg.animation);
 
     /* mark running activities dirty so their spinner animates */
@@ -334,6 +335,11 @@ static void draw_conversation(App *ap, int y0, int rows) {
     for (int r = 0; r < avail && start + (size_t)r < gtotal; r++) {
         size_t gi = start + (size_t)r;
         SegLine *l = gi < (size_t)nh ? &hdr[gi] : lines[gi - (size_t)nh];
+        if (gi >= (size_t)nh && ap->conv_hit_n < 256) {
+            ap->conv_hit_y[ap->conv_hit_n] = y0 + r;
+            ap->conv_hit_line[ap->conv_hit_n] = (int)(gi - (size_t)nh);
+            ap->conv_hit_n++;
+        }
         int x = 0;
         for (size_t s = 0; s < l->n; s++) {
             put_text_link(x, y0 + r, l->segs[s].text, l->segs[s].fg, l->segs[s].attr,

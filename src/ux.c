@@ -415,6 +415,12 @@ int ux_hit_row(int y, const int *rows, int n) {
     return -1;
 }
 
+int ux_link_scheme_allowed(const char *url) {
+    if (!url) return 0;
+    return !strncasecmp(url, "http://", 7) || !strncasecmp(url, "https://", 8) ||
+           !strncasecmp(url, "mailto:", 7);
+}
+
 int ux_hit_target(int y, const int *rows, const int *targets, int n) {
     if (!rows || !targets) return -1;
     for (int i = 0; i < n; i++)
