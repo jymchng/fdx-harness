@@ -68,6 +68,7 @@ typedef struct {
     int rank;            /* section rank for a header */
     int count;           /* matching sessions in the section (header rows) */
     TuiSession *sess;    /* NULL for a header */
+    int screen_y;        /* last drawn row, for mouse hit-testing */
 } HubRow;
 
 typedef struct {
@@ -127,6 +128,7 @@ typedef struct {
     Editor hub_reply_ed;
     char hub_reply_id[16];           /* session the composer was opened on */
     int appr_sel;
+    int appr_opt_y[8];         /* last drawn row of each approval option */
     int appr_plan_off;         /* plan dialog scroll offset (lines) */
     int diff_sel, diff_open, diff_off;
     /* in-session agents panel (PRD 15.1) */
@@ -155,6 +157,8 @@ typedef struct {
     Sb appr_comment;
     int esc_arm;               /* double-Esc arming (clear draft) */
     int64_t esc_arm_ms;
+    int64_t last_click_ms;     /* double-click detection */
+    int last_click_row;
     int ctrl_x_armed;          /* Ctrl+X prefix: next key is Ctrl+E (editor) */
     int64_t last_ctrlc_ms;     /* Ctrl+C 3-stage: interrupt -> clear -> exit */
     int ctrlc_stage;

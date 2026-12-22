@@ -407,6 +407,19 @@ int ux_toast_line(const UxToast *t, char *out, size_t n) {
     return str_disp_width(out);
 }
 
+/* A row rectangle is just its screen row here: rows are full-width lines. */
+int ux_hit_row(int y, const int *rows, int n) {
+    if (!rows) return -1;
+    for (int i = 0; i < n; i++)
+        if (rows[i] == y) return i;
+    return -1;
+}
+
+/* Same row twice inside the platform's double-click window (500 ms). */
+int ux_is_double_click(int64_t last_ms, int prev_idx, int idx, int64_t now_ms) {
+    return idx >= 0 && idx == prev_idx && last_ms > 0 && now_ms - last_ms <= 500;
+}
+
 int ux_toast_hit(const UxToastStack *s, int x, int y, int footer_y, int width) {
     if (!s) return -1;
     for (int i = 0; i < s->n; i++) {

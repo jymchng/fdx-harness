@@ -165,6 +165,16 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_toast_expire(&ts, 10000) == 0);
     CHECK(ux_toast_expire(&ts, 11000) == 1 && ts.n == 0);
 
+    /* mouse routing: row hit-testing and the double-click window */
+    int rows[] = { 5, 8, 11 };
+    CHECK(ux_hit_row(8, rows, 3) == 1);
+    CHECK(ux_hit_row(7, rows, 3) == -1);
+    CHECK(ux_hit_row(8, NULL, 0) == -1);
+    CHECK(ux_is_double_click(1000, 2, 2, 1300));
+    CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
+    CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */
+    CHECK(!ux_is_double_click(0, 2, 2, 100));       /* no previous click */
+
     /* Claude Code mode names parse (and unknown names are rejected) */
     CHECK(ux_mode_from_name("default") == UX_MODE_MANUAL);
     CHECK(ux_mode_from_name("acceptEdits") == UX_MODE_ACCEPT_EDITS);

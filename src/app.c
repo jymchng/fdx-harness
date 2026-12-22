@@ -2625,7 +2625,44 @@ static void dispatch(App *ap, Key *k) {
     if (k->code == K_MOUSE) {
         int x = (int)(k->cp & 0xffff), y = (int)(k->cp >> 16);
         int idx = ux_toast_hit(&ap->toasts, x, y, term_h() - 1, term_w());
-        if (idx < 0) return;
+        if (idx < 0) {
+            /* rows and dialog options: click selects, double click acts */
+            if (ap->state == ST_AGENTS_HUB) {
+                for (size_t i = 0; i < ap->hub_rows_n; i++) {
+                    HubRow *row = &ap->hub_rows[i];
+                    if (row->header || row->screen_y != y) continue;
+                    int dbl = ux_is_double_click(ap->last_click_ms, ap->last_click_row,
+                                                 (int)i, now_ms());
+                    ap->last_click_ms = now_ms();
+                    ap->last_click_row = (int)i;
+                    ap->hub_sel = (int)i;
+                    if (ap->hub_details) hub_fetch_agents(ap);
+                    ap->dirty = 1;
+                    if (dbl && row->sess && row->sess->responds)
+                        attach_and_open(ap, row->sess);
+                    return;
+                }
+                return;
+            }
+            if (ap->state == ST_APPROVAL) {
+                for (int i = 0; i < 8; i++) {
+                    if (ap->appr_opt_y[i] != y) continue;
+                    int dbl = ux_is_double_click(ap->last_click_ms, ap->last_click_row,
+                                                 i, now_ms());
+                    ap->last_click_ms = now_ms();
+                    ap->last_click_row = i;
+                    ap->appr_sel = i;
+                    ap->dirty = 1;
+                    if (dbl) {
+                        Key enter = { .code = K_ENTER, .cp = 0 };
+                        dispatch(ap, &enter);
+                    }
+                    return;
+                }
+                return;
+            }
+            return;
+        }
         char target[96];
         snprintf(target, sizeof target, "%s", ap->toasts.v[idx].action);
         ux_toast_dismiss(&ap->toasts, ap->toasts.v[idx].kind);

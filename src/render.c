@@ -1777,6 +1777,7 @@ static void draw_hub(App *ap, int y0, int height) {
                     y++;
                 } else {
                     int with_task = row->sess->task[0] && y + 1 < y0 + listrows;
+                    row->screen_y = y;
                     draw_hub_row(ap, y, row->sess, sel, with_task, W);
                     y += with_task ? 2 : 1;
                 }
@@ -1792,6 +1793,7 @@ static void draw_hub(App *ap, int y0, int height) {
                 if (idx >= ap->hub_rows_n) break;
                 HubRow *row = &ap->hub_rows[idx];
                 int sel = (int)idx == ap->hub_sel;
+                row->screen_y = y0 + r;
                 if (row->header) draw_hub_header(ap, y0 + r, row, sel, 0, W);
                 else draw_hub_row_compact(ap, y0 + r, row->sess, sel, W);
             }
@@ -1946,7 +1948,9 @@ static void draw_approval(App *ap, int y0, int rows) {
     int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title);
     UxPermOption opts[UX_PERM_OPTION_COUNT];
     int nopts = ux_perm_options(is_exec, opts);
+    for (int i = 0; i < 8; i++) ap->appr_opt_y[i] = -1;
     for (int i = 0; i < nopts && y < ymax - 2; i++) {
+        ap->appr_opt_y[i] = y;
         int sel = ap->appr_sel == i;
         char opt[256];
         if (opts[i] == UX_PERM_YES_PROJECT) {
