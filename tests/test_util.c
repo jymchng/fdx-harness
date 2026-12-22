@@ -73,6 +73,14 @@ int main(void) {
     CHECK(lst && cnt == 2); /* f.txt + sub/a.txt */
     fs_free_list(lst, cnt);
 
+    /* base64 */
+    char *b64 = base64_encode((const unsigned char *)"hello", 5);
+    CHECK(strcmp(b64, "aGVsbG8=") == 0);
+    free(b64);
+    b64 = base64_encode((const unsigned char *)"", 0);
+    CHECK(strcmp(b64, "") == 0);
+    free(b64);
+
     /* misc */
     CHECK(str_contains_ci("Hello World", "world"));
     CHECK(str_starts_ci("README.md", "read"));

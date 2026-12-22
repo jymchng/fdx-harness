@@ -430,6 +430,16 @@ int ux_image_path(const char *s, char *out, size_t n) {
     return 1;
 }
 
+const char *ux_image_media_type(const char *path) {
+    const char *dot = path ? strrchr(path, '.') : NULL;
+    if (!dot) return "image/png";
+    if (!strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg")) return "image/jpeg";
+    if (!strcasecmp(dot, ".gif")) return "image/gif";
+    if (!strcasecmp(dot, ".webp")) return "image/webp";
+    if (!strcasecmp(dot, ".bmp")) return "image/bmp";
+    return "image/png";
+}
+
 int ux_hyperlinks_supported(void) {
     const char *e = getenv("FDX_HYPERLINKS");
     if (e && *e) {

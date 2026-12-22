@@ -787,6 +787,78 @@ static void add_text_block(JVal *blocks, const char *text) {
     j_arr_add(blocks, b);
 }
 
+/* Turn a user prompt into a Messages API message. Image markers left by the
+ * session transport (\x01FDXIMG:<media>:<base64>\x01) become real image
+ * blocks; everything else is ordinary text. */
+static JVal *user_message_content(const char *text, int anthropic) {
+    static const char mark[] = "\x01" "FDXIMG:";
+    JVal *blocks = j_arr();
+    int images = 0;
+    const char *p = text ? text : "";
+    const char *m;
+    while ((m = strstr(p, mark)) != NULL) {
+        if (m > p) {
+            char *seg = xstrndup(p, (size_t)(m - p));
+            char *clean = utf8_sanitize(seg, strlen(seg));
+            if (anthropic) {
+                add_text_block(blocks, clean);
+            } else {
+                JVal *tp = j_obj();
+                j_obj_set(tp, "type", j_str("text"));
+                j_obj_set(tp, "text", j_str(clean));
+                j_arr_add(blocks, tp);
+            }
+            free(clean); free(seg);
+        }
+        const char *media = m + strlen(mark);
+        const char *colon = strchr(media, ':');
+        const char *end = colon ? strchr(colon + 1, '\x01') : NULL;
+        if (!colon || !end) break;
+        char *mt = xstrndup(media, (size_t)(colon - media));
+        char *data = xstrndup(colon + 1, (size_t)(end - colon - 1));
+        if (anthropic) {
+            JVal *src = j_obj(), *img = j_obj();
+            j_obj_set(src, "type", j_str("base64"));
+            j_obj_set(src, "media_type", j_str(mt));
+            j_obj_set(src, "data", j_str(data));
+            j_obj_set(img, "type", j_str("image"));
+            j_obj_set(img, "source", src);
+            j_arr_add(blocks, img);
+        } else {
+            char *url = xstrdupf("data:%s;base64,%s", mt, data);
+            JVal *iu = j_obj(), *iuo = j_obj();
+            j_obj_set(iuo, "url", j_str(url));
+            j_obj_set(iu, "type", j_str("image_url"));
+            j_obj_set(iu, "image_url", iuo);
+            j_arr_add(blocks, iu);
+            free(url);
+        }
+        free(mt); free(data);
+        images++;
+        p = end + 1;
+    }
+    if (images == 0) {
+        j_free(blocks);
+        char *clean = utf8_sanitize(p, strlen(p));
+        JVal *msg = message("user", j_str(clean));
+        free(clean);
+        return msg;
+    }
+    if (*p) {
+        char *clean = utf8_sanitize(p, strlen(p));
+        if (anthropic) {
+            add_text_block(blocks, clean);
+        } else {
+            JVal *tp = j_obj();
+            j_obj_set(tp, "type", j_str("text"));
+            j_obj_set(tp, "text", j_str(clean));
+            j_arr_add(blocks, tp);
+        }
+        free(clean);
+    }
+    return message("user", blocks);
+}
+
 /* Append one Messages API message to a chat completions history. */
 static void to_openai(JVal *out, JVal *m) {
     const char *role = jstr(m, "role", "user");
@@ -798,11 +870,32 @@ static void to_openai(JVal *out, JVal *m) {
     Sb text;
     sb_init(&text);
     JVal *calls = j_arr();
+    JVal *parts = j_arr();
+    int has_image = 0;
     for (size_t i = 0; i < j_arr_len(content); i++) {
         JVal *b = j_arr_get(content, i);
         const char *type = jstr(b, "type", "");
         if (!strcmp(type, "text")) {
             sb_add(&text, jstr(b, "text", ""));
+        } else if (!strcmp(type, "image")) {
+            JVal *src = j_obj_get(b, "source");
+            const char *mt = jstr(src, "media_type", "image/png");
+            const char *data = jstr(src, "data", "");
+            if (text.len) {
+                JVal *tp = j_obj();
+                j_obj_set(tp, "type", j_str("text"));
+                j_obj_set(tp, "text", j_str(text.s));
+                j_arr_add(parts, tp);
+                sb_clear(&text);
+            }
+            char *url = xstrdupf("data:%s;base64,%s", mt, data);
+            JVal *iu = j_obj(), *iuo = j_obj();
+            j_obj_set(iuo, "url", j_str(url));
+            j_obj_set(iu, "type", j_str("image_url"));
+            j_obj_set(iu, "image_url", iuo);
+            j_arr_add(parts, iu);
+            free(url);
+            has_image = 1;
         } else if (!strcmp(type, "tool_use")) {
             char *args = j_dump(j_obj_get(b, "input"));
             JVal *fn = j_obj(), *c = j_obj();
@@ -823,12 +916,28 @@ static void to_openai(JVal *out, JVal *m) {
         }
     }
     size_t ncalls = j_arr_len(calls);
-    if (text.len || ncalls) {
-        JVal *t = message(role, text.len ? j_str(text.s) : j_null());
+    if (has_image) {
+        if (text.len) {
+            JVal *tp = j_obj();
+            j_obj_set(tp, "type", j_str("text"));
+            j_obj_set(tp, "text", j_str(text.s));
+            j_arr_add(parts, tp);
+        }
+        JVal *t = message(role, parts);
         if (ncalls) j_obj_set(t, "tool_calls", calls);
+        else j_free(calls);
         j_arr_add(out, t);
+    } else {
+        j_free(parts);
+        if (text.len || ncalls) {
+            JVal *t = message(role, text.len ? j_str(text.s) : j_null());
+            if (ncalls) j_obj_set(t, "tool_calls", calls);
+            else j_free(calls);
+            j_arr_add(out, t);
+        } else {
+            j_free(calls);
+        }
     }
-    if (!ncalls) j_free(calls);
     sb_free(&text);
 }
 
@@ -1321,12 +1430,10 @@ static int http_run(AgentOps *ops, const char *prompt) {
         }
         pthread_mutex_unlock(&h->hx);
     }
-    char *user = utf8_sanitize(prompt ? prompt : "", prompt ? strlen(prompt) : 0);
     pthread_mutex_lock(&h->hx);
-    j_arr_add(h->msgs, message("user", j_str(user)));
+    j_arr_add(h->msgs, user_message_content(prompt ? prompt : "", h->dialect == PROV_DIALECT_ANTHROPIC));
     h->hist_gen++;
     pthread_mutex_unlock(&h->hx);
-    free(user);
     maybe_autocompact(h, ops);
 
     int max_steps = h->cfg.max_iterations > 0 ? h->cfg.max_iterations : HTTP_MAX_STEPS;
