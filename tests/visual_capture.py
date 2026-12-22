@@ -591,6 +591,26 @@ def render_narrow():
     return goldens
 
 
+def render_background():
+    """Background terminal tools: start, read output, stop, with approvals."""
+    goldens = {}
+    app = start_app(MAIN_COLS, MAIN_ROWS)
+    try:
+        time.sleep(0.6)
+        send(app, "N", 0.6)
+        send(app, "terminal demo\r", 0.6)
+        for step in ("start", "read", "stop"):
+            assert wait_for(app, "Do you want to proceed?", 12.0), "approval for " + step
+            send(app, "\r", 1.0)
+        assert wait_for(app, "Stopped the background command.", 16.0), "terminal scenario done"
+        assert wait_idle(app), "idle after terminal scenario"
+        settle(app)
+        goldens["37-background-terminal"] = frame(app)
+    finally:
+        cleanup(app)
+    return goldens
+
+
 TINY_COLS, TINY_ROWS = 40, 16
 
 
@@ -648,6 +668,7 @@ def main():
     goldens, invs = render_main()
     goldens.update(render_narrow())
     goldens.update(render_model())
+    goldens.update(render_background())
     invs.update(render_tiny())
     fails = 0
 
