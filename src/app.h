@@ -22,6 +22,7 @@
 typedef enum {
     ST_CONVERSATION,
     ST_TRUST,              /* workspace trust prompt (first run in a directory) */
+    ST_TRUST_MANAGER,      /* trusted directories: revoke/reset (settings view) */
     ST_AGENTS_HUB,
     ST_TEAM,               /* in-session agents panel (PRD 15.1) */
     ST_TASKS,              /* background terminal/shell manager */
@@ -95,6 +96,12 @@ typedef struct {
     int hub_sel;
     int trust_sel;                   /* workspace trust prompt: 0 = exit, 1 = trust */
     int trust_declined;              /* the user declined the trust prompt */
+    int trust_parent_found;          /* an ancestor is trusted (never inherited) */
+    char trust_parent[1024];         /* nearest trusted ancestor, for the explanation */
+    char **trust_v;                  /* trust manager: trusted directories (owned) */
+    size_t trust_n;
+    int trustm_sel;
+    int64_t trustm_reset_ms;         /* double-press reset-all confirmation */
     int hub_compact;                 /* Ctrl+S: flat status rows instead of sections */
     HubRow *hub_rows;                /* sorted, filtered hub rows (headers + sessions) */
     size_t hub_rows_n;

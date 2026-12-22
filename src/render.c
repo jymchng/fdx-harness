@@ -12,6 +12,7 @@
 #include "conversation.h"
 #include "diffutil.h"
 #include "util.h"
+#include "trust.h"
 #include "version.h"
 
 #include <stdlib.h>
@@ -930,6 +931,8 @@ static void draw_footer(App *ap, int y0) {
             hints = "? or esc close";
         else if (ap->state == ST_TRUST)
             hints = "↑↓ select · enter confirm · esc cancel";
+        else if (ap->state == ST_TRUST_MANAGER)
+            hints = "↑↓ select · r revoke · R reset all · g trust current · esc back";
         else if (ap->state == ST_NEW_AGENT)
             hints = "↵ create · esc back · ? for shortcuts";
         else
@@ -2152,10 +2155,21 @@ static void draw_trust(App *ap, int y0, int rows) {
     put_text(2, y++, "Accessing workspace:", FG_DEFAULT, AT_BOLD, maxw);
     y++;
     put_text(4, y++, ap->root_label ? ap->root_label : "", ux_color(UXC_ACCENT), 0, maxw);
+    put_text(4, y++, ap->root ? ap->root : "", FG_GRAY, AT_DIM, maxw);
     y++;
     put_text(2, y++, "Quick safety check: Is this a project you created or one you trust?",
              FG_DEFAULT, 0, maxw);
     put_text(2, y++, "fdx can read, edit and execute files in this folder.", FG_GRAY, AT_DIM, maxw);
+    put_text(2, y++, "Trust is remembered for the canonical path above, not for a name.", FG_GRAY, AT_DIM, maxw);
+    if (ap->trust_parent_found) {
+        char line[1200];
+        snprintf(line, sizeof line, "A parent directory is trusted (%s), but trust is not inherited.",
+                 ap->trust_parent);
+        put_text(2, y++, line, FG_GRAY, AT_DIM, maxw);
+        put_text(2, y++, "Trust this directory explicitly to continue here.", FG_GRAY, AT_DIM, maxw);
+    } else {
+        put_text(2, y++, "Trusting a parent or child directory does not trust this one.", FG_GRAY, AT_DIM, maxw);
+    }
     y += 2;
     const char *options[2] = {"No, exit", "Yes, I trust this folder"};
     for (int i = 0; i < 2; i++) {
@@ -2165,6 +2179,41 @@ static void draw_trust(App *ap, int y0, int rows) {
         y++;
     }
     (void)rows;
+}
+
+/* Trusted-directory settings view (/trust, T in the hub): list, revoke and
+ * reset. Trust entries are exact canonical directories, never prefixes. */
+static void draw_trust_manager(App *ap, int y0, int rows) {
+    int W = term_w();
+    int maxw = W - 4;
+    int y = y0 + 1;
+    put_text(2, y++, "Workspace trust", FG_DEFAULT, AT_BOLD, maxw);
+    y++;
+    put_text(2, y++, "Current project:", FG_GRAY, AT_DIM, maxw);
+    put_text(4, y++, ap->root ? ap->root : "", ux_color(UXC_ACCENT), 0, maxw);
+    put_text(4, y++, trust_is_trusted(ap->root) ? "trusted" : "not trusted",
+             trust_is_trusted(ap->root) ? ux_color(UXC_SUCCESS) : FG_GRAY, 0, maxw);
+    put_text(2, y++, "Trust is per canonical directory. A trusted parent does not trust a nested project.",
+             FG_GRAY, AT_DIM, maxw);
+    y++;
+    if (ap->trust_n == 0) {
+        put_text(2, y++, "No directories are trusted.", FG_GRAY, AT_DIM, maxw);
+    } else {
+        put_text(2, y++, "Trusted directories:", FG_DEFAULT, AT_BOLD, maxw);
+        int visible = rows - 8;
+        if (visible < 1) visible = 1;
+        int first = ap->trustm_sel - visible + 1;
+        if (first < 0) first = 0;
+        for (size_t i = (size_t)first; i < ap->trust_n && y < y0 + rows - 2; i++) {
+            int sel = (int)i == ap->trustm_sel;
+            put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, 2);
+            put_text(4, y, ap->trust_v[i], FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 2);
+            y++;
+        }
+    }
+    if (ap->trustm_reset_ms)
+        put_text(2, y0 + rows - 1, "Press R again to reset every trusted directory.",
+                 ux_color(UXC_ERROR), AT_BOLD, maxw);
 }
 
 void ui_render(App *ap) {
@@ -2215,6 +2264,8 @@ void ui_render(App *ap) {
         draw_input(ap, header + conv_rows + 1, input_rows);
     } else if (ap->state == ST_TRUST) {
         draw_trust(ap, header, conv_rows);
+    } else if (ap->state == ST_TRUST_MANAGER) {
+        draw_trust_manager(ap, header, conv_rows);
     } else if (ap->state == ST_AGENTS_HUB) {
         draw_hub(ap, header, conv_rows);
     } else if (ap->state == ST_RESUME) {

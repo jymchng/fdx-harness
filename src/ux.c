@@ -42,6 +42,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/new",         "",          "Create a new session", 0 },
     { "/exit",        "",          "Detach from fdx (sessions keep running)", 0 },
     { "/stop",        "",          "End this session and exit", 0 },
+    { "/trust",       "",          "Manage trusted directories", 0 },
     { "/heapdump",    "",          "internal", 1 },   /* hidden, CC parity */
     { NULL, NULL, NULL, 0 }
 };
