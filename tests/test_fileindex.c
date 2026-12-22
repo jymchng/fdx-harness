@@ -311,16 +311,14 @@ int main(void) {
     const char *tmp = getenv("TMPDIR");
     snprintf(top, sizeof top, "%s/fdx_fidx_XXXXXX", tmp && *tmp ? tmp : "/tmp");
     if (!mkdtemp(top)) { perror("mkdtemp"); return 1; }
-#define STEP(n) do { fprintf(stderr, "[fidx] %s\n", n); fflush(stderr); } while (0)
-    STEP("large_plain"); test_large_plain();
-    STEP("ranking"); test_ranking();
-    STEP("names"); test_names("names");
-    STEP("names-git"); test_names("names-git");
-    STEP("git"); test_git();
-    STEP("plain_links"); test_plain_links_and_empty();
-    STEP("mention_list"); test_mention_list();
-    STEP("cancel"); test_cancel();
-    STEP("done");
+    test_large_plain();
+    test_ranking();
+    test_names("names");
+    test_names("names-git");
+    test_git();
+    test_plain_links_and_empty();
+    test_mention_list();
+    test_cancel();
     sh(top, "rm -rf \"$PWD\"");
     printf("test_fileindex: %s\n", fails ? "FAILED" : "ok");
     return fails ? 1 : 0;
