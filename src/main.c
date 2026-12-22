@@ -917,12 +917,15 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     free(ap.resume_v);
     free(ap.resume_idx);
     free(ap.rewind_v);
+    /* The hint must survive the frees below: ap.cur points into ap.sess. */
+    char resume_hint_id[16] = "";
+    if (ap.cur) snprintf(resume_hint_id, sizeof resume_hint_id, "%s", ap.cur->id);
     for (size_t i = 0; i < ap.nsess; i++) tui_free(ap.sess[i]);
     free(ap.sess);
     smgr_free(&ap.smgr);
     term_restore();
-    if (ap.cur)
-        printf("Resume this session with: fdx --resume %s\n", ap.cur->id);
+    if (resume_hint_id[0])
+        printf("Resume this session with: fdx --resume %s\n", resume_hint_id);
     free(ap.root);
     free(ap.root_label);
     free(ap.hist_path);
