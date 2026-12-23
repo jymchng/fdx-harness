@@ -3791,6 +3791,26 @@ void app_do_command(App *ap, const char *line) {
         else
             sys_msg(ap, "Nothing to undo.");
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
+    else if (!strcmp(cmd, "/statusline")) {
+        if (!arg[0]) {
+            if (ap->cfg.statusline[0])
+                sys_msg(ap, xstrdupf("Status line: %s", ap->cfg.statusline));
+            else
+                sys_msg(ap, "Status line: (default mode line)");
+            sys_msg(ap, "Placeholders: {model} {mode} {cwd} {session} {project} · /statusline clear");
+            return;
+        }
+        if (!strcmp(arg, "clear")) ap->cfg.statusline[0] = 0;
+        else snprintf(ap->cfg.statusline, sizeof ap->cfg.statusline, "%s", arg);
+        char path[1024];
+        char *home = fs_home_dir();
+        snprintf(path, sizeof path, "%s/.config/fdx/settings.json", home);
+        free(home);
+        if (config_statusline_save(path, ap->cfg.statusline) != 0)
+            sys_msg_error(ap, "Status line set, but it could not be saved to settings.json.");
+        else sys_msg(ap, "Status line updated.");
+        ap->dirty = 1;
+    }
     else if (!strcmp(cmd, "/rename")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
         if (!arg[0]) { sys_msg_error(ap, "Usage: /rename <name>"); return; }

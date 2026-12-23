@@ -7,6 +7,11 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `/statusline <template>` replaces the footer with your own text, using
+  `{model}`, `{mode}`, `{cwd}`, `{session}` and `{project}` placeholders
+  (`/statusline clear` restores the mode line). The template is saved to
+  `~/.config/fdx/settings.json`; `ux_statusline_format` is covered by
+  `test_ux`.
 - `fdx session logs <id>` prints a session's log file
   (`~/.local/state/fdx/sessions/<id>.log`, the same file the session process
   writes), completing the documented `logs` parity gap for background

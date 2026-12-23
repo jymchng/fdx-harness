@@ -40,6 +40,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/diff",        "",          "Review working-tree changes", 0 },
     { "/undo",        "",          "Undo the last file change", 0 },
     { "/memory",      "",          "Show memory files and session notes", 0 },
+    { "/statusline",  "[template|clear]", "Set the footer status line template", 0 },
     { "/rename",      "<name>",    "Rename this session", 0 },
     { "/resume",      "",          "Open the session picker", 0 },
     { "/rewind",      "",          "Restore conversation/code to a checkpoint", 0 },
@@ -547,6 +548,31 @@ const char *ux_plan_label(UxPlanOption o) {
         case UX_PLAN_KEEP:         return "No, keep planning";
         default:                   return "?";
     }
+}
+
+char *ux_statusline_format(const char *tmpl, const char *model, const char *mode,
+                           const char *cwd, const char *session, const char *project) {
+    if (!tmpl) return NULL;
+    Sb b; sb_init(&b);
+    for (const char *p = tmpl; *p; ) {
+        if (*p == '{') {
+            const char *e = strchr(p, '}');
+            if (e) {
+                size_t n = (size_t)(e - p - 1);
+                const char *val = NULL;
+                int known = 0;
+                if (n == 5 && !strncmp(p + 1, "model", 5)) { val = model; known = 1; }
+                else if (n == 4 && !strncmp(p + 1, "mode", 4)) { val = mode; known = 1; }
+                else if (n == 3 && !strncmp(p + 1, "cwd", 3)) { val = cwd; known = 1; }
+                else if (n == 7 && !strncmp(p + 1, "session", 7)) { val = session; known = 1; }
+                else if (n == 7 && !strncmp(p + 1, "project", 7)) { val = project; known = 1; }
+                if (known) { sb_add(&b, val ? val : ""); p = e + 1; continue; }
+            }
+        }
+        sb_addch(&b, *p);
+        p++;
+    }
+    return b.s;
 }
 
 /* ---------- permission modes ---------- */

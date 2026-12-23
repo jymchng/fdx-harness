@@ -1613,6 +1613,23 @@ static void test_emoji_shortcodes(void) {
     CHECK(ux_emoji_complete("nope", completed, sizeof completed) == -1);
 }
 
+/* /statusline expands {placeholders} and leaves unknown ones literal */
+static void test_statusline_format(void) {
+    char *s = ux_statusline_format("{model} · {mode} · {cwd}", "m1", "plan", "~/p", "sid", "/p");
+    CHECK(s && !strcmp(s, "m1 · plan · ~/p"));
+    free(s);
+    s = ux_statusline_format("{nope} {session}", "m", "auto", "c", "abcdef12", "/x");
+    CHECK(s && !strcmp(s, "{nope} abcdef12"));
+    free(s);
+    s = ux_statusline_format("{project}", NULL, NULL, NULL, NULL, "/proj");
+    CHECK(s && !strcmp(s, "/proj"));
+    free(s);
+    s = ux_statusline_format("{model}", NULL, NULL, NULL, NULL, NULL);
+    CHECK(s && !strcmp(s, ""));                          /* known, no value */
+    free(s);
+    CHECK(ux_statusline_format(NULL, "m", "auto", "c", "s", "p") == NULL);
+}
+
 int main(void) {
     test_command_registry();
     test_emoji_shortcodes();
@@ -1631,6 +1648,7 @@ int main(void) {
     test_hyperlinks();
     test_transient_activity();
     test_image_paths();
+    test_statusline_format();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
     return fails ? 1 : 0;

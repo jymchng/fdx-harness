@@ -53,6 +53,10 @@ int ux_command_ghost_extra(const char *token);
 const char *ux_command_arg_hint(const char *name);
 /* Multiline keyboard-shortcut reference shown by /keybindings. */
 const char *ux_keybinding_help(void);
+/* Expands a status-line template: {model} {mode} {cwd} {session} {project}.
+ * Unknown placeholders stay literal. Caller frees; NULL for a NULL template. */
+char *ux_statusline_format(const char *tmpl, const char *model, const char *mode,
+                           const char *cwd, const char *session, const char *project);
 
 /* ---------- dynamic commands (skills) ---------- */
 

@@ -1039,7 +1039,15 @@ static void draw_footer(App *ap, int y0) {
     }
     if (ap->state == ST_CONVERSATION) {
         /* the reference footer is the mode line, not a key list */
-        if (session_working(ap))
+        if (ap->cfg.statusline[0]) {
+            char *sl = ux_statusline_format(ap->cfg.statusline, ap->cfg.default_model,
+                                            ux_mode_label(ap->mode),
+                                            ap->root_label ? ap->root_label : "",
+                                            ap->cur ? ap->cur->id : "",
+                                            ap->root ? ap->root : "");
+            snprintf(line, sizeof line, "  %s", sl ? sl : "");
+            free(sl);
+        } else if (session_working(ap))
             snprintf(line, sizeof line, "  %s · esc to interrupt", pill ? pill : "");
         else if (ap->popup.kind != POPUP_NONE)
             snprintf(line, sizeof line, "  %s · ↑↓ select%s · tab/enter accept · esc close",
