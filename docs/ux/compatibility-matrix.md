@@ -22,7 +22,8 @@ code, all rows test-backed.
 | `/heapdump` hidden command | hidden, runs typed `[D]` | hidden, runs typed | Exact | `[T]` |
 | Account commands (`/login /usage /teleport /mobile …`) | yes | N/A — provider-independent runtime | N/A | — |
 | `/vim` | yes `[D]` | editor vim layer (normal/insert/visual, motions, `x`, `dd/dw`, `yy/yw`, `p`, `u`) | Equivalent (subset) | `[T]` test_input |
-| `/rewind`, emoji shortcodes, `/keybindings` | yes | backlog | Pending (P2/P3) | — |
+| `/keybindings` | yes `[D]` | keymap reference (`ux_keybinding_help`) | Equivalent | `[T]` |
+| `/rewind`, emoji shortcodes | yes | backlog | Pending (P2/P3) | — |
 | `!` shell mode (output → session, agent responds) | yes `[D]` | via fdx tool runtime over IPC | Equivalent | `[T]` |
 | `#` memory shortcut | CLAUDE.md save `[D]` | session notes + `/memory` | Adapted | `[T]` |
 | `@` mention with autocomplete (files, dirs, agents, MCP topics) | yes `[D]` | same sources; context resolved by session | Exact | `[T]` |
