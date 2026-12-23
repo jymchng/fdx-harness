@@ -75,6 +75,23 @@ token endpoint is set, `login` POSTs `grant_type=authorization_code` with curl
 (argv, no shell) and stores `access_token`, `refresh_token` and the expiry
 derived from `expires_at`/`expires_in`.
 
+### Codex
+
+`codex` is in the catalog (`gpt-5-codex`, `CODEX_API_KEY`, OpenAI dialect,
+128k context). Codex subscription login is an OAuth flow; fdx does not ship a
+client registration, so configure one explicitly:
+
+- `FDX_AUTH_CODEX_AUTH_URL` - authorization (or device-code) URL
+- `FDX_AUTH_CODEX_TOKEN_URL` - token endpoint
+- `FDX_AUTH_CODEX_CLIENT_ID` - registered OAuth client id
+
+Without those, `fdx auth login codex` uses the token-paste path: paste a Codex
+access token and it is stored as the OAuth access token. With a token endpoint,
+`fdx auth refresh codex` exchanges the stored refresh token
+(`grant_type=refresh_token`) and rotates the access token, refresh token and
+expiry in the credential store. PKCE/device-code browser flow is planned; the
+endpoints and client id are configuration, never invented by fdx.
+
 ## Runtime precedence
 
 `provider_http_new()` resolves the credential through

@@ -359,6 +359,61 @@ static void test_login(void) {
     CHECK(auth_login("bad/id", "x", stub_exchange, &out, msg, sizeof msg) == -1);
 }
 
+/* ---- OAuth refresh ---- */
+
+static char seen_refresh_url[512], seen_refresh_token[256];
+
+static int stub_refresh(const char *token_url, const char *refresh_token,
+                        char *access, size_t an, char *refresh, size_t rn,
+                        char *expires, size_t en, char *err, size_t errn) {
+    snprintf(seen_refresh_url, sizeof seen_refresh_url, "%s", token_url);
+    snprintf(seen_refresh_token, sizeof seen_refresh_token, "%s", refresh_token);
+    if (strcmp(refresh_token, "old-refresh") != 0) {
+        snprintf(err, errn, "bad refresh token");
+        return -1;
+    }
+    snprintf(access, an, "%s", "new-access-12345678");
+    snprintf(refresh, rn, "%s", "new-refresh-12345678");
+    snprintf(expires, en, "%s", "2999-01-01T00:00:00Z");
+    return 0;
+}
+
+static void test_refresh(void) {
+    remove_store();
+    AuthCredential c;
+    memset(&c, 0, sizeof c);
+    snprintf(c.provider, sizeof c.provider, "codex");
+    snprintf(c.kind, sizeof c.kind, "oauth");
+    snprintf(c.access_token, sizeof c.access_token, "old-access");
+    snprintf(c.refresh_token, sizeof c.refresh_token, "old-refresh");
+    CHECK(auth_store(&c) == 0);
+
+    setenv("FDX_AUTH_CODEX_TOKEN_URL", "https://auth.example/codex/token", 1);
+    AuthCredential out;
+    char msg[256];
+    CHECK(auth_refresh("codex", stub_refresh, &out, msg, sizeof msg) == 0);
+    CHECK(!strcmp(seen_refresh_url, "https://auth.example/codex/token"));
+    CHECK(!strcmp(seen_refresh_token, "old-refresh"));
+    AuthCredential l;
+    CHECK(auth_load("codex", &l) == 0);
+    CHECK(!strcmp(l.access_token, "new-access-12345678"));
+    CHECK(!strcmp(l.refresh_token, "new-refresh-12345678"));
+    CHECK(strstr(msg, "new-access") == NULL);
+
+    /* no refresh token -> a clear error, no secret */
+    memset(&c, 0, sizeof c);
+    snprintf(c.provider, sizeof c.provider, "codex");
+    snprintf(c.access_token, sizeof c.access_token, "only-access");
+    CHECK(auth_store(&c) == 0);
+    CHECK(auth_refresh("codex", stub_refresh, &out, msg, sizeof msg) == -1);
+    CHECK(strstr(msg, "no refresh token") != NULL);
+    CHECK(strstr(msg, "only-access") == NULL);
+
+    /* the codex catalog entry exists */
+    CHECK(auth_provider_valid("codex"));
+    unsetenv("FDX_AUTH_CODEX_TOKEN_URL");
+}
+
 /* ---- CLI output never contains a secret ---- */
 
 typedef struct {
@@ -498,6 +553,7 @@ int main(void) {
     test_malformed_and_expired();
     test_atomic_writes();
     test_login();
+    test_refresh();
     test_cli_masking();
 
     remove_store();

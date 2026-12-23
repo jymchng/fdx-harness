@@ -493,8 +493,14 @@ int auth_exchange_curl(const char *token_url, const char *code,
 
     Sb body;
     sb_init(&body);
-    sb_add(&body, "grant_type=authorization_code&code=");
-    urlencode(&body, code);
+    /* A "refresh:" prefix lets the same POST/parse path serve token refresh. */
+    if (!strncmp(code, "refresh:", 8)) {
+        sb_add(&body, "grant_type=refresh_token&refresh_token=");
+        urlencode(&body, code + 8);
+    } else {
+        sb_add(&body, "grant_type=authorization_code&code=");
+        urlencode(&body, code);
+    }
 
     int inp[2] = { -1, -1 }, outp[2] = { -1, -1 };
     if (pipe(inp) != 0 || pipe(outp) != 0) {
@@ -587,6 +593,66 @@ int auth_exchange_curl(const char *token_url, const char *code,
     return 0;
 }
 
+int auth_refresh_curl(const char *token_url, const char *refresh_token,
+                      char *access, size_t access_n, char *refresh, size_t refresh_n,
+                      char *expires_at, size_t expires_n, char *err, size_t err_n) {
+    char code[AUTH_SECRET_MAX + 16];
+    snprintf(code, sizeof code, "refresh:%s", refresh_token ? refresh_token : "");
+    int rc = auth_exchange_curl(token_url, code, access, access_n,
+                                refresh, refresh_n, expires_at, expires_n, err, err_n);
+    memset(code, 0, sizeof code);
+    return rc;
+}
+
+int auth_refresh(const char *provider, AuthRefresher refresh,
+                 AuthCredential *out, char *msg, size_t msgn) {
+    char id[AUTH_PROVIDER_MAX];
+    if (auth_provider_normalize(provider, id, sizeof id) != 0) {
+        snprintf(msg, msgn, "invalid provider id");
+        return -1;
+    }
+    AuthCredential c;
+    if (auth_load(id, &c) != 0) {
+        snprintf(msg, msgn, "no stored credential for %s", id);
+        return -1;
+    }
+    if (!c.refresh_token[0]) {
+        memset(&c, 0, sizeof c);
+        snprintf(msg, msgn, "no refresh token stored for %s", id);
+        return -1;
+    }
+    char token_url[512] = "";
+    auth_oauth_endpoints(id, NULL, 0, token_url, sizeof token_url);
+    if (!token_url[0] || !refresh) {
+        memset(&c, 0, sizeof c);
+        snprintf(msg, msgn, "no token endpoint configured for %s", id);
+        return -1;
+    }
+    char access[AUTH_SECRET_MAX] = "", rt[AUTH_SECRET_MAX] = "";
+    char expires[AUTH_TIME_MAX] = "", err[256] = "";
+    int rc = refresh(token_url, c.refresh_token, access, sizeof access,
+                     rt, sizeof rt, expires, sizeof expires, err, sizeof err);
+    if (rc != 0) {
+        memset(&c, 0, sizeof c);
+        snprintf(msg, msgn, "%s", err[0] ? err : "token refresh failed");
+        return -1;
+    }
+    copy_field(c.access_token, sizeof c.access_token, access);
+    if (rt[0]) copy_field(c.refresh_token, sizeof c.refresh_token, rt);
+    copy_field(c.expires_at, sizeof c.expires_at, expires);
+    iso_now(c.updated_at, sizeof c.updated_at);
+    memset(access, 0, sizeof access);
+    memset(rt, 0, sizeof rt);
+    if (auth_store(&c) != 0) {
+        memset(&c, 0, sizeof c);
+        snprintf(msg, msgn, "could not write the credential store");
+        return -1;
+    }
+    if (out) *out = c;
+    snprintf(msg, msgn, "refreshed credential for %s", id);
+    return 0;
+}
+
 /* ---- CLI ---- */
 
 static void auth_usage(FILE *f) {
@@ -597,6 +663,7 @@ static void auth_usage(FILE *f) {
         "                                      (prompted/hidden by default;\n"
         "                                      --key is visible in the process list)\n"
         "  fdx auth login <provider>            OAuth/subscription login or token paste\n"
+        "  fdx auth refresh <provider>         refresh a stored OAuth token\n"
         "  fdx auth list | status               show stored credentials (masked)\n"
         "  fdx auth remove <provider>           delete a stored credential\n"
         "\n"
@@ -696,6 +763,20 @@ static int auth_cmd_login(int argc, char **argv) {
     return 0;
 }
 
+static int auth_cmd_refresh(int argc, char **argv) {
+    const char *raw = argc > 2 ? argv[2] : NULL;
+    if (!raw) { auth_usage(stderr); return 2; }
+    AuthCredential c;
+    char msg[256];
+    if (auth_refresh(raw, auth_refresh_curl, &c, msg, sizeof msg) != 0) {
+        fprintf(stderr, "fdx: %s\n", msg);
+        return 1;
+    }
+    memset(&c, 0, sizeof c);
+    printf("%s\n", msg);
+    return 0;
+}
+
 static int auth_cmd_list(void) {
     char **provs = NULL;
     size_t n = 0;
@@ -751,6 +832,7 @@ int auth_cli(int argc, char **argv) {
     }
     if (!strcmp(action, "set")) return auth_cmd_set(argc, argv);
     if (!strcmp(action, "login")) return auth_cmd_login(argc, argv);
+    if (!strcmp(action, "refresh")) return auth_cmd_refresh(argc, argv);
     if (!strcmp(action, "list") || !strcmp(action, "status")) return auth_cmd_list();
     if (!strcmp(action, "remove") || !strcmp(action, "rm")) return auth_cmd_remove(argc, argv);
     fprintf(stderr, "fdx: unknown auth command '%s'\n", action);
