@@ -763,6 +763,8 @@ static int cli_main(int argc, char **argv) {
 static int trust_prompt(App *ap) {
     ap->state = ST_TRUST;
     ap->trust_sel = 0;
+    ap->trust_parent_found = trust_parent_trusted(ap->root, ap->trust_parent,
+                                                  sizeof ap->trust_parent);
     for (;;) {
         ap->dirty = 1;
         ui_render(ap);
@@ -833,6 +835,8 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ed_init(&ap.hub_spawn_ed);
     ed_init(&ap.hub_reply_ed);
     ed_init(&ap.hub_filter_ed);
+    ed_init(&ap.team_msg_ed);
+    ed_init(&ap.subagent_search_ed);
     ed_init(&ap.resume_ed);
     ed_init(&ap.resume_rename_ed);
     sb_init(&ap.stash);
@@ -978,17 +982,24 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ed_free(&ap.hub_spawn_ed);
     ed_free(&ap.hub_reply_ed);
     ed_free(&ap.hub_filter_ed);
+    ed_free(&ap.team_msg_ed);
+    ed_free(&ap.subagent_search_ed);
     ed_free(&ap.resume_ed);
     ed_free(&ap.resume_rename_ed);
     free(ap.resume_v);
     free(ap.resume_idx);
     free(ap.rewind_v);
+    for (size_t i = 0; i < ap.trust_n; i++) free(ap.trust_v[i]);
+    free(ap.trust_v);
     /* The hint must survive the frees below: ap.cur points into ap.sess. */
     char resume_hint_id[16] = "";
     if (ap.cur) snprintf(resume_hint_id, sizeof resume_hint_id, "%s", ap.cur->id);
     for (size_t i = 0; i < ap.nsess; i++) tui_free(ap.sess[i]);
     free(ap.sess);
     free(ap.hub_rows);
+    j_free(ap.subagent_hist);
+    for (size_t i = 0; i < ap.subagent_nlines; i++) free(ap.subagent_lines[i]);
+    free(ap.subagent_lines);
     smgr_free(&ap.smgr);
     log_close();
     term_restore();

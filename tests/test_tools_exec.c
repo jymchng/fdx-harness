@@ -210,6 +210,87 @@ static void test_search(void) {
 }
 
 int main(void) {
+    {
+        /* web.fetch validates before any network use */
+        ToolResult w = tool_web_fetch("ftp://example.com");
+        CHECK(w.err != NULL);
+        tr_free(&w);
+        w = tool_web_fetch("");
+        CHECK(w.err != NULL);
+        tr_free(&w);
+
+        /* SSRF policy: public http(s) only, never loopback/private/link-local */
+        CHECK(web_fetch_url_allowed("https://example.com/page"));
+        CHECK(web_fetch_url_allowed("http://sub.example.org:8080/x?q=1"));
+        CHECK(!web_fetch_url_allowed("file:///etc/passwd"));
+        CHECK(!web_fetch_url_allowed("http://localhost:8080/"));
+        CHECK(!web_fetch_url_allowed("http://127.0.0.1/"));
+        CHECK(!web_fetch_url_allowed("http://127.1/"));
+        CHECK(!web_fetch_url_allowed("http://10.0.0.5/"));
+        CHECK(!web_fetch_url_allowed("http://192.168.1.1/"));
+        CHECK(!web_fetch_url_allowed("http://169.254.169.254/latest/meta-data"));
+        CHECK(!web_fetch_url_allowed("http://[::1]/"));
+        CHECK(!web_fetch_url_allowed(""));
+
+        /* HTML is reduced to text; plain text is untouched */
+        char *txt = web_html_to_text("<html><body><h1>Hi &amp; bye</h1><p>one</p><p>two</p></body></html>");
+        CHECK(txt && strstr(txt, "Hi & bye") && strstr(txt, "one") && strstr(txt, "two"));
+        CHECK(txt && !strstr(txt, "<h1>"));
+        free(txt);
+        txt = web_html_to_text("plain text stays");
+        CHECK(txt && !strcmp(txt, "plain text stays"));
+        free(txt);
+
+        /* WebSearch: unconfigured and bad endpoints fail before any network */
+        ToolResult ws = tool_web_search(NULL, "fdx", NULL, NULL);
+        CHECK(ws.err && strstr(ws.err, "FDX_WEB_SEARCH_URL"));
+        tr_free(&ws);
+        ws = tool_web_search("ftp://example.com", "fdx", NULL, NULL);
+        CHECK(ws.err != NULL);
+        tr_free(&ws);
+        ws = tool_web_search("https://example.com/search", "", NULL, NULL);
+        CHECK(ws.err != NULL);
+        tr_free(&ws);
+
+        /* structured results: title/url/snippet, deduped by URL */
+        const char *raw = "{\"results\":["
+            "{\"title\":\"Alpha\",\"url\":\"https://a.example/1\",\"snippet\":\"first\"},"
+            "{\"title\":\"Beta\",\"url\":\"https://b.example/2\",\"description\":\"second\"},"
+            "{\"title\":\"Alpha again\",\"url\":\"https://a.example/1\",\"snippet\":\"dup\"}]}";
+        int nres = 0;
+        char *fmt = web_search_format(raw, NULL, NULL, &nres);
+        CHECK(nres == 2 && fmt && strstr(fmt, "1. Alpha") && strstr(fmt, "https://b.example/2") &&
+              strstr(fmt, "second") && !strstr(fmt, "dup"));
+        free(fmt);
+        /* allow restricts, deny wins over it */
+        fmt = web_search_format(raw, "example", "b.example", &nres);
+        CHECK(nres == 1 && fmt && strstr(fmt, "Alpha") && !strstr(fmt, "b.example"));
+        free(fmt);
+        CHECK(web_search_domain_allowed("https://docs.example.com/x", "example.com", NULL));
+        CHECK(!web_search_domain_allowed("https://docs.example.com/x", "other.com", NULL));
+        CHECK(!web_search_domain_allowed("https://docs.example.com/x", NULL, "example.com"));
+        fmt = web_search_format("{}", NULL, NULL, &nres);
+        CHECK(fmt == NULL && nres == 0);
+        /* capped at WEB_SEARCH_MAX_RESULTS */
+        char many[4096];
+        size_t off = (size_t)snprintf(many, sizeof many, "{\"items\":[");
+        for (int i = 0; i < 12; i++)
+            off += (size_t)snprintf(many + off, sizeof many - off,
+                                   "%s{\"title\":\"R%d\",\"url\":\"https://r%d.example/\"}",
+                                   i ? "," : "", i, i);
+        snprintf(many + off, sizeof many - off, "]}");
+        fmt = web_search_format(many, NULL, NULL, &nres);
+        CHECK(nres == WEB_SEARCH_MAX_RESULTS && fmt && strstr(fmt, "R9"));
+        CHECK(fmt && !strstr(fmt, "R10"));
+        free(fmt);
+        /* a refused connection maps to an actionable message, fast and local */
+        ws = tool_web_search("http://127.0.0.1:1", "fdx", NULL, NULL);
+        CHECK(ws.err && strstr(ws.err, "could not connect"));
+        tr_free(&ws);
+
+        web_fetch_cache_clear();
+        CHECK(web_fetch_cache_count() == 0);
+    }
     signal(SIGPIPE, SIG_DFL);
     if (!mkdtemp(dir)) { perror("mkdtemp"); return 1; }
     test_output();

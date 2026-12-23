@@ -12,6 +12,7 @@
 #include "conversation.h"
 #include "diffutil.h"
 #include "util.h"
+#include "trust.h"
 #include "version.h"
 
 #include <stdlib.h>
@@ -59,6 +60,24 @@ static const char *FDX_LOGO[3] = {
     " ▜██████▛",
 };
 
+static int hub_rank(AgentStatus s);
+
+/* Aggregate session states for the hub header, like the reference's
+ * "3 working · 3 completed" summary. */
+static void hub_count_text(App *ap, char *out, size_t n) {
+    int waiting = 0, working = 0, ready = 0, completed = 0;
+    for (size_t i = 0; i < ap->nsess; i++) {
+        switch (hub_rank(ap->sess[i]->status)) {
+            case 0: waiting++; break;
+            case 1: working++; break;
+            case 2: ready++; break;
+            case 3: completed++; break;
+            default: break;
+        }
+    }
+    ux_hub_count_line(waiting, working, ready, completed, out, n);
+}
+
 static int logo_header(App *ap) {
     return (ap->state == ST_AGENTS_HUB || ap->state == ST_CONVERSATION) &&
            term_w() >= 60;
@@ -73,7 +92,10 @@ static void draw_logo_header(App *ap) {
     snprintf(l1, sizeof l1, "fdx %s", FDX_VERSION);
     if (ap->state == ST_AGENTS_HUB) {
         int ns = app_session_count(ap);
-        snprintf(l2, sizeof l2, "Agents Hub · %d session%s", ns, ns == 1 ? "" : "s");
+        char counts[96] = "";
+        if (ns > 0) hub_count_text(ap, counts, sizeof counts);
+        snprintf(l2, sizeof l2, "Agents Hub · %d session%s%s%s", ns, ns == 1 ? "" : "s",
+                 counts[0] ? " · " : "", counts);
     } else if (ap->cur) {
         if (ap->cfg.default_model[0] && strcmp(ap->cfg.default_model, "default") != 0)
             snprintf(l2, sizeof l2, "session-%s %s · %s", ap->cur->id,
@@ -111,6 +133,10 @@ static void draw_header(App *ap) {
         size_t n = ap->team ? j_arr_len(ap->team) : 0;
         snprintf(right, sizeof right, "%zu agent%s%s", n, n == 1 ? "" : "s", "");
         put_right(0, right, FG_GRAY, 0);
+    } else if (ap->state == ST_SUBAGENT) {
+        snprintf(left, sizeof left, "✻ fdx / Subagent");
+        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
+        put_right(0, "read-only", FG_GRAY, AT_DIM);
     } else if (ap->state == ST_TASKS) {
         snprintf(left, sizeof left, "✻ fdx / Background tasks");
         put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
@@ -262,7 +288,10 @@ static int build_header_lines(App *ap, SegLine *out, int max) {
         snprintf(t1, sizeof t1, "fdx %s", FDX_VERSION);
         if (ap->state == ST_AGENTS_HUB) {
             int ns = app_session_count(ap);
-            snprintf(t2, sizeof t2, "Agents Hub · %d session%s", ns, ns == 1 ? "" : "s");
+            char counts[96] = "";
+            if (ns > 0) hub_count_text(ap, counts, sizeof counts);
+            snprintf(t2, sizeof t2, "Agents Hub · %d session%s%s%s", ns, ns == 1 ? "" : "s",
+                     counts[0] ? " · " : "", counts);
         } else if (ap->cur) {
             if (ap->cfg.default_model[0] && strcmp(ap->cfg.default_model, "default") != 0)
                 snprintf(t2, sizeof t2, "session-%s %s · %s", ap->cur->id,
@@ -291,8 +320,10 @@ static int build_header_lines(App *ap, SegLine *out, int max) {
         char line[192];
         if (ap->state == ST_AGENTS_HUB) {
             int ns = app_session_count(ap);
-            snprintf(line, sizeof line, "✻ fdx / Agents Hub · %d session%s", ns,
-                     ns == 1 ? "" : "s");
+            char counts[96] = "";
+            if (ns > 0) hub_count_text(ap, counts, sizeof counts);
+            snprintf(line, sizeof line, "✻ fdx / Agents Hub · %d session%s%s%s", ns,
+                     ns == 1 ? "" : "s", counts[0] ? " · " : "", counts);
         } else if (ap->cur) {
             snprintf(line, sizeof line, "✻ fdx · session-%s %s", ap->cur->id,
                      agent_status_sym(ap->cur->status));
@@ -457,6 +488,8 @@ static const char *popup_group(int kind) {
         case POPUP_FILES:    return "file";
         case POPUP_MODEL:    return "model";
         case POPUP_THEME:    return "theme";
+        case POPUP_SETTINGS: return "setting";
+        case POPUP_PROFILES: return "profile";
         default:             return NULL;
     }
 }
@@ -484,6 +517,17 @@ static int draw_popup(App *ap, int y_bottom) {
             char msg[128];
             snprintf(msg, sizeof msg, "No commands match \"/%s\"", tok);
             clear_row(y_bottom - 1, term_w());
+            put_text(4, y_bottom - 1, msg, FG_GRAY, AT_DIM, term_w() - 4);
+            return 1;
+        }
+        if (ap->popup.kind == POPUP_SETTINGS || ap->popup.kind == POPUP_PROFILES) {
+            if (y_bottom < 3) return 0;
+            clear_row(y_bottom - 1, term_w());
+            char msg[160];
+            if (ap->popup.kind == POPUP_SETTINGS)
+                snprintf(msg, sizeof msg, "No settings match \"%.100s\"", ap->popup.query);
+            else
+                snprintf(msg, sizeof msg, "No profiles match \"%.100s\"", ap->popup.profile_query);
             put_text(4, y_bottom - 1, msg, FG_GRAY, AT_DIM, term_w() - 4);
             return 1;
         }
@@ -607,6 +651,10 @@ static int draw_popup(App *ap, int y_bottom) {
                      "%sonly the first %zu files are indexed", *badge ? " · " : "", files->n);
         clear_row(y_bottom - 1, W);
         put_text(4, y_bottom - 1, badge, FG_GRAY, AT_DIM, W - 4);
+    }
+    if (ap->popup.notice[0]) {
+        clear_row(y_bottom - 1, W);
+        put_text(4, y_bottom - 1, ap->popup.notice, FG_GRAY, AT_DIM, W - 4);
     }
     return maxrows;
 }
@@ -866,6 +914,7 @@ static void draw_help(App *ap, int y0, int rows) {
         { "M",           "model for new sessions from this window" },
         { "Ctrl+S",      "compact / section view" },
         { "Ctrl+R",      "rename the selected session" },
+        { "Ctrl+X",      "stop the selected session (press twice)" },
         { "N",           "new session" },
         { "D",           "detach (the session keeps running)" },
         { "Q",           "quit the TUI" },
@@ -981,7 +1030,9 @@ static void draw_footer(App *ap, int y0) {
         char hubhints[256];
         const char *hints;
         if (ap->state == ST_AGENTS_HUB) {
-            if (ap->hub_filter_active)
+            if (ap->hub_stop.armed)
+                hints = "ctrl+x to confirm · esc cancel";
+            else if (ap->hub_filter_active)
                 hints = "type to filter · enter apply · esc clear";
             else if (ap->hub_reply_active)
                 hints = "enter send · esc cancel";
@@ -1000,7 +1051,9 @@ static void draw_footer(App *ap, int y0) {
         else if (ap->state == ST_REWIND)
             hints = "↑↓ checkpoint · tab code on/off · enter rewind · esc cancel";
         else if (ap->state == ST_TEAM)
-            hints = "↑↓ agent · P pause · R resume · S stop · F refresh · B background tasks · esc back";
+            hints = "↑↓ agent · enter expand · V view · S stop · M message · R resume · A ack · esc back";
+        else if (ap->state == ST_SUBAGENT)
+            hints = "↑↓/PgUp/PgDn scroll · esc back · read-only";
         else if (ap->state == ST_TASKS)
             hints = ap->tasks_confirm ? "y confirm stop · n cancel"
                                       : "↑↓ select · x stop · X stop visible · s status · a agent · o sort · g group · r refresh · esc back";
@@ -1014,6 +1067,8 @@ static void draw_footer(App *ap, int y0) {
             hints = "? or esc close";
         else if (ap->state == ST_TRUST)
             hints = "↑↓ select · enter confirm · esc cancel";
+        else if (ap->state == ST_TRUST_MANAGER)
+            hints = "↑↓ select · r revoke · R reset all · g trust current · esc back";
         else if (ap->state == ST_NEW_AGENT)
             hints = "↵ create · esc back · ? for shortcuts";
         else
@@ -1042,6 +1097,14 @@ static void draw_footer(App *ap, int y0) {
 }
 
 /* ---- in-session agents panel (Execution Engine PRD 15.1) ---- */
+static int prefix_width(const char *s, size_t n);
+
+static int team_acked(App *ap, const char *name) {
+    for (int i = 0; name && i < ap->team_nack; i++)
+        if (!strcmp(ap->team_ack[i], name)) return 1;
+    return 0;
+}
+
 static void draw_team(App *ap, int y0, int rows) {
     int W = term_w();
     int y = y0;
@@ -1049,20 +1112,176 @@ static void draw_team(App *ap, int y0, int rows) {
         put_text(0, y, "No agents on the board.", FG_GRAY, AT_DIM, W);
         return;
     }
+    int listrows = rows - (ap->team_msg_active ? 1 : 0);
+    if (listrows < 1) listrows = 1;
     size_t n = j_arr_len(ap->team);
-    for (size_t i = 0; i < n && y < y0 + rows; i++) {
+    for (size_t i = 0; i < n && y < y0 + listrows; i++) {
         JVal *a = j_arr_get(ap->team, i);
         const char *name = j_as_str(j_obj_get(a, "name"), "?");
         const char *role = j_as_str(j_obj_get(a, "role"), "?");
         const char *status = j_as_str(j_obj_get(a, "status"), "?");
+        int depth = (int)j_as_long(j_obj_get(a, "delegation_depth"), 0);
+        if (depth < 0) depth = 0;
+        if (depth > 4) depth = 4;
         int sel = (int)i == ap->team_sel;
+        int name_x = 2 + depth * 2;
         put_text(0, y, sel ? "› " : "  ", ux_color(UXC_ACCENT), 0, W);
-        put_text(2, y, name, FG_DEFAULT, sel ? AT_REV : AT_BOLD, W - 2);
-        put_text(20, y, role, ux_color(UXC_ACCENT), 0, W - 20);
-        put_text(34, y, status,
-                 strcasestr(status, "run") ? ux_color(UXC_SUCCESS) : FG_GRAY, 0, W - 34);
+        if (depth) put_text(2, y, "└", FG_GRAY, AT_DIM, W - 2);
+        put_text(name_x, y, name, FG_DEFAULT, sel ? AT_REV : AT_BOLD, W - name_x);
+        int role_x = name_x + 16;
+        if (role_x < 24) role_x = 24;
+        put_text(role_x, y, role, ux_color(UXC_ACCENT), 0, W - role_x);
+        int status_x = role_x + 14;
+        if (status_x < 40) status_x = 40;
+        char stbuf[96];
+        int acked = team_acked(ap, name);
+        snprintf(stbuf, sizeof stbuf, "%s%s", status, acked ? " ✓ack" : "");
+        put_text(status_x, y, stbuf,
+                 acked ? FG_GRAY : strcasestr(status, "run") ? ux_color(UXC_SUCCESS) : FG_GRAY,
+                 0, W - status_x);
+        long secs = j_as_long(j_obj_get(a, "elapsed_seconds"), 0);
+        char age[24];
+        if (secs >= 60) snprintf(age, sizeof age, "%ldm%02lds", secs / 60, secs % 60);
+        else snprintf(age, sizeof age, "%lds", secs);
+        put_right(y, age, FG_GRAY, AT_DIM);
+        const char *what = j_as_str(j_obj_get(a, "operation"), "");
+        if (!what[0]) what = j_as_str(j_obj_get(a, "task"), "");
+        const char *task_text = j_as_str(j_obj_get(a, "task"), "");
+        const char *op_text = j_as_str(j_obj_get(a, "operation"), "");
+        int what_x = status_x + 12;
+        if (what[0] && W > what_x + 8) {
+            char *cut = ellipsize(what, W - what_x - 8);
+            put_text(what_x, y, cut, FG_GRAY, AT_DIM, W - what_x);
+            free(cut);
+        }
+        if (sel && ap->team_expanded && y + 1 < y0 + listrows) {
+            const char *parent = j_as_str(j_obj_get(a, "parent"), "");
+            const char *ws = j_as_str(j_obj_get(a, "workspace"), "");
+            long restarts = j_as_long(j_obj_get(a, "restarts"), 0);
+            long queued = j_as_long(j_obj_get(a, "pending_messages"), 0);
+            y++;
+            char line[512];
+            snprintf(line, sizeof line, "From %s · workspace %s · restarts %ld · queued %ld",
+                     parent[0] ? parent : "main", ws[0] ? ws : "shared", restarts, queued);
+            char *cut = ellipsize(line, W - name_x - 2);
+            put_text(name_x + 2, y++, cut, FG_GRAY, AT_DIM, W - name_x - 2);
+            free(cut);
+            if (y < y0 + listrows && task_text[0]) {
+                cut = ellipsize(task_text, W - name_x - 2);
+                put_text(name_x + 2, y++, cut, FG_GRAY, AT_DIM, W - name_x - 2);
+                free(cut);
+            }
+            if (y < y0 + listrows && op_text[0]) {
+                cut = ellipsize(op_text, W - name_x - 2);
+                put_text(name_x + 2, y++, cut, FG_GRAY, AT_DIM, W - name_x - 2);
+                free(cut);
+            }
+            if (y < y0 + listrows) {
+                snprintf(line, sizeof line,
+                         "S stop %s · M message %s · R resume %s · A ack %s",
+                         ux_agent_action_enabled(status, 's') ? "on" : "off",
+                         ux_agent_action_enabled(status, 'm') ? "on" : "off",
+                         ux_agent_action_enabled(status, 'r') ? "on" : "off",
+                         ux_agent_action_enabled(status, 'a') ? "on" : "off");
+                put_text(name_x + 2, y++, line, FG_GRAY, AT_DIM, W - name_x - 2);
+            }
+        }
         y++;
     }
+    if (ap->team_msg_active) {
+        int yb = y0 + rows - 1;
+        JVal *a = j_arr_get(ap->team, (size_t)ap->team_sel);
+        char label[80];
+        snprintf(label, sizeof label, "Message %s: ", j_as_str(j_obj_get(a, "name"), "?"));
+        int lw = str_disp_width(label);
+        put_text(0, yb, label, FG_GRAY, AT_DIM, W);
+        put_text(lw, yb, ap->team_msg_ed.buf.s, FG_DEFAULT, 0, W - lw);
+        int cx = lw + prefix_width(ap->team_msg_ed.buf.s, ap->team_msg_ed.cur);
+        if (cx < W) put_cell(cx, yb, ' ', FG_DEFAULT, AT_REV);
+        const char *hint = "enter send · esc cancel";
+        if (W - lw - (int)ap->team_msg_ed.buf.len > (int)strlen(hint) + 2)
+            put_right(yb, hint, FG_GRAY, AT_DIM);
+    } else if (ap->team_note[0]) {
+        char *cut = ellipsize(ap->team_note, W);
+        put_text(0, y0 + rows - 1, cut, ap->team_note_err ? ux_color(UXC_ERROR) : FG_GRAY, 0, W);
+        free(cut);
+    }
+}
+
+/* ---- read-only subagent transcript ---- */
+static void draw_subagent(App *ap, int y0, int rows) {
+    int W = term_w();
+    char bc[256];
+    ux_agent_breadcrumb(ap->subagent_parent, ap->subagent_name, bc, sizeof bc);
+    put_text(0, y0, bc, FG_DEFAULT, AT_BOLD, W);
+    char right[64];
+    snprintf(right, sizeof right, "%lds · read-only", ap->subagent_elapsed);
+    put_right(y0, right, FG_GRAY, AT_DIM);
+    if (rows < 3) return;
+
+    size_t n = ap->subagent_nlines;
+    int viewrows = rows - 2;
+    int maxoff = n > (size_t)viewrows ? (int)n - viewrows : 0;
+    if (ap->subagent_off > maxoff) ap->subagent_off = maxoff;
+    if (ap->subagent_off < 0) ap->subagent_off = 0;
+    int start = n > (size_t)(ap->subagent_off + viewrows)
+                ? (int)n - ap->subagent_off - viewrows : 0;
+    /* keep the current search hit in the window */
+    if (ap->subagent_match >= 0) {
+        if (ap->subagent_match < start || ap->subagent_match >= start + viewrows) {
+            int target = ap->subagent_match - viewrows / 2;
+            if (target < 0) target = 0;
+            ap->subagent_off = (int)n - viewrows - target;
+            if (ap->subagent_off < 0) ap->subagent_off = 0;
+            if (ap->subagent_off > maxoff) ap->subagent_off = maxoff;
+            start = n > (size_t)(ap->subagent_off + viewrows)
+                    ? (int)n - ap->subagent_off - viewrows : 0;
+        }
+    }
+    for (int r = 0; r < viewrows && start + r < (int)n; r++) {
+        int idx = start + r;
+        const char *text = ap->subagent_lines[idx];
+        int fg = FG_GRAY, attr = AT_DIM;
+        if (!strncmp(text, "> ", 2) || !strncmp(text, "● ", strlen("● "))) {
+            fg = FG_DEFAULT; attr = 0;
+        } else if (!strncmp(text, "⏺ ", strlen("⏺ "))) {
+            fg = FG_GRAY; attr = 0;
+        } else if (!strncmp(text, "✗ ", strlen("✗ "))) {
+            fg = ux_color(UXC_ERROR); attr = 0;
+        }
+        if (idx == ap->subagent_match) attr |= AT_REV;
+        char *cut = ellipsize(text, W);
+        put_text(0, y0 + 1 + r, cut, fg, attr, W);
+        free(cut);
+    }
+
+    int fy = y0 + rows - 1;
+    if (ap->subagent_search_active) {
+        const char *label = "Find: ";
+        int lw = str_disp_width(label);
+        put_text(0, fy, label, FG_GRAY, AT_DIM, W);
+        put_text(lw, fy, ap->subagent_search_ed.buf.s, FG_DEFAULT, 0, W - lw);
+        int cx = lw + prefix_width(ap->subagent_search_ed.buf.s, ap->subagent_search_ed.cur);
+        if (cx < W) put_cell(cx, fy, ' ', FG_DEFAULT, AT_REV);
+        put_right(fy, "enter search · esc cancel", FG_GRAY, AT_DIM);
+        return;
+    }
+    char foot[256];
+    if (ap->subagent_note[0])
+        snprintf(foot, sizeof foot, "%s", ap->subagent_note);
+    else
+        snprintf(foot, sizeof foot,
+                 "read-only · / find · n/N match · y yank · p parent · g lead · [ ] child · esc back");
+    char *cut = ellipsize(foot, W - 24);
+    put_text(0, fy, cut, FG_GRAY, AT_DIM, W);
+    free(cut);
+    char pos[192];
+    if (ap->subagent_query[0])
+        snprintf(pos, sizeof pos, "%s · %d hit", ap->subagent_query,
+                 ap->subagent_match >= 0 ? ap->subagent_match + 1 : 0);
+    else
+        snprintf(pos, sizeof pos, "%d/%d", start + viewrows > (int)n ? (int)n : start + viewrows, (int)n);
+    put_right(fy, pos, FG_GRAY, AT_DIM);
 }
 
 /* ---- background terminal task manager ---- */
@@ -1301,7 +1520,8 @@ static int hub_status_color(AgentStatus s) {
 }
 
 static const char *hub_status_str(TuiSession *t, char *buf, size_t n) {
-    if (t->hung) snprintf(buf, n, "not responding");
+    if (t->status == AG_STOPPED) snprintf(buf, n, "STOPPED");
+    else if (t->hung) snprintf(buf, n, "not responding");
     else if (!t->responds) snprintf(buf, n, "dead");
     else switch (t->status) {
         case AG_WORKING: snprintf(buf, n, "RUNNING"); break;
@@ -1335,7 +1555,8 @@ static void draw_hub_row_compact(App *ap, int y, TuiSession *t, int sel, int W) 
     put_text(6, y, idlabel, FG_DEFAULT, sel ? AT_BOLD : 0, W - 6);
     char st[24];
     hub_status_str(t, st, sizeof st);
-    const char *what = t->task[0] ? t->task : t->op;
+    const char *what = t->respawn.note[0] ? t->respawn.note
+                     : t->task[0] ? t->task : t->op;
     char meta[160];
     hub_meta_str(t, meta, sizeof meta);
     char right[768];
@@ -1362,9 +1583,10 @@ static void draw_hub_row(App *ap, int y, TuiSession *t, int sel, int with_task, 
     char st[24];
     hub_status_str(t, st, sizeof st);
     put_right(y, st, t->responds && !t->hung ? FG_GRAY : ux_color(UXC_ERROR), 0);
-    if (with_task && t->task[0] && y + 1 < term_h()) {
-        char *tr = ellipsize(t->task, W - 8);
-        put_text(6, y + 1, tr, FG_GRAY, 0, W - 6);
+    if (with_task && (t->task[0] || t->respawn.note[0]) && y + 1 < term_h()) {
+        const char *sub = t->respawn.note[0] ? t->respawn.note : t->task;
+        char *tr = ellipsize(sub, W - 8);
+        put_text(6, y + 1, tr, t->respawn.note[0] ? ux_color(UXC_WARNING) : FG_GRAY, 0, W - 6);
         free(tr);
     }
 }
@@ -1446,17 +1668,23 @@ static void draw_hub_agent_row(int y, int W, JVal *a, int compact, int sel) {
     const char *name = j_as_str(j_obj_get(a, "name"), "?");
     const char *role = j_as_str(j_obj_get(a, "role"), "?");
     const char *status = j_as_str(j_obj_get(a, "status"), "?");
+    int depth = (int)j_as_long(j_obj_get(a, "delegation_depth"), 0);
+    if (depth < 0) depth = 0;
+    if (depth > 4) depth = 4;
     int stfg = hub_agent_status_color(status);
     if (compact) {
         char line[256];
-        snprintf(line, sizeof line, "%s%s %s", sel ? "❯ " : " ", name, role);
+        snprintf(line, sizeof line, "%s%*s%s %s", sel ? "❯ " : " ",
+                 depth * 2, "", name, role);
         put_text(0, y, line, FG_DEFAULT, sel ? AT_BOLD : 0, W);
         int lw = str_disp_width(line);
         int sw = str_disp_width(status);
         if (lw + sw + 2 <= W) put_text(lw + 1, y, status, stfg, 0, W - lw - 1);
     } else {
         if (sel) put_text(0, y, "❯", ux_color(UXC_ACCENT), 0, W);
-        put_text(2, y, name, FG_DEFAULT, sel ? AT_BOLD : 0, W - 2);
+        if (depth) put_text(2, y, "└", FG_GRAY, AT_DIM, W);
+        int nx = 2 + depth * 2;
+        put_text(nx, y, name, FG_DEFAULT, sel ? AT_BOLD : 0, W - nx);
         if (W > 24) put_text(18, y, role, ux_color(UXC_ACCENT), 0, W - 18);
         if (W > 34) put_text(28, y, status, stfg, 0, W - 28);
     }
@@ -1820,7 +2048,7 @@ static void draw_hub(App *ap, int y0, int height) {
         for (size_t i = 0; i < ap->hub_rows_n; i++) {
             HubRow *row = &ap->hub_rows[i];
             if (row->header) need += 1 + (with_desc ? 1 : 0) + (i > 0 ? 1 : 0);
-            else need += ap->hub_compact ? 1 : (row->sess->task[0] ? 2 : 1);
+            else need += ap->hub_compact ? 1 : ((row->sess->task[0] || row->sess->respawn.note[0]) ? 2 : 1);
         }
         if (need <= listrows || !with_desc) break;
         with_desc = 0;
@@ -1841,7 +2069,7 @@ static void draw_hub(App *ap, int y0, int height) {
                     draw_hub_row_compact(ap, y, row->sess, sel, W);
                     y++;
                 } else {
-                    int with_task = row->sess->task[0] && y + 1 < y0 + listrows;
+                    int with_task = (row->sess->task[0] || row->sess->respawn.note[0]) && y + 1 < y0 + listrows;
                     row->screen_y = y;
                     draw_hub_row(ap, y, row->sess, sel, with_task, W);
                     y += with_task ? 2 : 1;
@@ -1885,12 +2113,21 @@ static void draw_plan_approval(App *ap, TuiSession *t, int y0, int rows) {
     int y = y0, ymax = y0 + rows;
     put_text(1, y++, "Ready to code?", FG_DEFAULT, AT_BOLD, W - 2);
     if (y >= ymax) return;
+    if (t->plan_hist.n > 1) {
+        char rev[192];
+        snprintf(rev, sizeof rev, "Revision %zu/%zu · ←/→ switch%s",
+                 t->plan_hist.sel + 1, t->plan_hist.n,
+                 t->plan_hist.sel > 0 ? " · d diff" : "");
+        put_text(1, y++, rev, FG_GRAY, AT_DIM, W - 2);
+        if (y >= ymax) return;
+    }
     draw_fence(y++, W);
 
     /* scrollable plan body: one source line per row, offset by PgUp/PgDn */
     int avail = ymax - y - 9;
     if (avail < 1) avail = 1;
-    const char *p = t->appr_plan ? t->appr_plan : "";
+    const char *p = t->plan_diff && t->appr_plan_diff ? t->appr_plan_diff
+                     : t->appr_plan ? t->appr_plan : "";
     int line = 0, shown = 0, total = 0;
     for (const char *q = p; *q; ) {
         const char *nl = strchr(q, '\n');
@@ -1932,7 +2169,7 @@ static void draw_plan_approval(App *ap, TuiSession *t, int y0, int rows) {
         snprintf(cf, sizeof cf, "comment: %s█", ap->appr_comment.s);
         put_text(1, y, cf, FG_DEFAULT, 0, W - 2);
     } else if (y < ymax - 1) {
-        put_text(1, y, "Tab to add a comment · PgUp/PgDn scroll", FG_GRAY, AT_DIM, W - 2);
+        put_text(1, y, "Tab comment · e edit · PgUp/PgDn scroll", FG_GRAY, AT_DIM, W - 2);
     }
 }
 
@@ -2237,10 +2474,21 @@ static void draw_trust(App *ap, int y0, int rows) {
     put_text(2, y++, "Accessing workspace:", FG_DEFAULT, AT_BOLD, maxw);
     y++;
     put_text(4, y++, ap->root_label ? ap->root_label : "", ux_color(UXC_ACCENT), 0, maxw);
+    put_text(4, y++, ap->root ? ap->root : "", FG_GRAY, AT_DIM, maxw);
     y++;
     put_text(2, y++, "Quick safety check: Is this a project you created or one you trust?",
              FG_DEFAULT, 0, maxw);
     put_text(2, y++, "fdx can read, edit and execute files in this folder.", FG_GRAY, AT_DIM, maxw);
+    put_text(2, y++, "Trust is remembered for the canonical path above, not for a name.", FG_GRAY, AT_DIM, maxw);
+    if (ap->trust_parent_found) {
+        char line[1200];
+        snprintf(line, sizeof line, "A parent directory is trusted (%s), but trust is not inherited.",
+                 ap->trust_parent);
+        put_text(2, y++, line, FG_GRAY, AT_DIM, maxw);
+        put_text(2, y++, "Trust this directory explicitly to continue here.", FG_GRAY, AT_DIM, maxw);
+    } else {
+        put_text(2, y++, "Trusting a parent or child directory does not trust this one.", FG_GRAY, AT_DIM, maxw);
+    }
     y += 2;
     const char *options[2] = {"No, exit", "Yes, I trust this folder"};
     for (int i = 0; i < 2; i++) {
@@ -2250,6 +2498,41 @@ static void draw_trust(App *ap, int y0, int rows) {
         y++;
     }
     (void)rows;
+}
+
+/* Trusted-directory settings view (/trust, T in the hub): list, revoke and
+ * reset. Trust entries are exact canonical directories, never prefixes. */
+static void draw_trust_manager(App *ap, int y0, int rows) {
+    int W = term_w();
+    int maxw = W - 4;
+    int y = y0 + 1;
+    put_text(2, y++, "Workspace trust", FG_DEFAULT, AT_BOLD, maxw);
+    y++;
+    put_text(2, y++, "Current project:", FG_GRAY, AT_DIM, maxw);
+    put_text(4, y++, ap->root ? ap->root : "", ux_color(UXC_ACCENT), 0, maxw);
+    put_text(4, y++, trust_is_trusted(ap->root) ? "trusted" : "not trusted",
+             trust_is_trusted(ap->root) ? ux_color(UXC_SUCCESS) : FG_GRAY, 0, maxw);
+    put_text(2, y++, "Trust is per canonical directory. A trusted parent does not trust a nested project.",
+             FG_GRAY, AT_DIM, maxw);
+    y++;
+    if (ap->trust_n == 0) {
+        put_text(2, y++, "No directories are trusted.", FG_GRAY, AT_DIM, maxw);
+    } else {
+        put_text(2, y++, "Trusted directories:", FG_DEFAULT, AT_BOLD, maxw);
+        int visible = rows - 8;
+        if (visible < 1) visible = 1;
+        int first = ap->trustm_sel - visible + 1;
+        if (first < 0) first = 0;
+        for (size_t i = (size_t)first; i < ap->trust_n && y < y0 + rows - 2; i++) {
+            int sel = (int)i == ap->trustm_sel;
+            put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, 2);
+            put_text(4, y, ap->trust_v[i], FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 2);
+            y++;
+        }
+    }
+    if (ap->trustm_reset_ms)
+        put_text(2, y0 + rows - 1, "Press R again to reset every trusted directory.",
+                 ux_color(UXC_ERROR), AT_BOLD, maxw);
 }
 
 void ui_render(App *ap) {
@@ -2300,6 +2583,8 @@ void ui_render(App *ap) {
         draw_input(ap, header + conv_rows + 1, input_rows);
     } else if (ap->state == ST_TRUST) {
         draw_trust(ap, header, conv_rows);
+    } else if (ap->state == ST_TRUST_MANAGER) {
+        draw_trust_manager(ap, header, conv_rows);
     } else if (ap->state == ST_AGENTS_HUB) {
         draw_hub(ap, header, conv_rows);
     } else if (ap->state == ST_RESUME) {
@@ -2308,6 +2593,8 @@ void ui_render(App *ap) {
         draw_rewind(ap, header, conv_rows);
     } else if (ap->state == ST_TEAM) {
         draw_team(ap, header, conv_rows);
+    } else if (ap->state == ST_SUBAGENT) {
+        draw_subagent(ap, header, conv_rows);
     } else if (ap->state == ST_TASKS) {
         draw_tasks(ap, header, conv_rows);
     } else if (ap->state == ST_APPROVAL) {
