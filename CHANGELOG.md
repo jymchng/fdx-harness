@@ -7,6 +7,8 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `fdx session logs <id>` takes `-n N` (show only the last N lines) and
+  `-f`/`--follow` (keep printing appended lines until Ctrl+C), like tail.
 - `/findings` surfaces the session's code-review findings: no argument lists
   them (severity, file:line, description, waived marker, critical count),
   `/findings <id>` shows one with evidence and the suggested correction, and
@@ -51,6 +53,13 @@ project uses [Semantic Versioning](https://semver.org/).
 - Mouse hover: moving the pointer highlights the row under it in popups,
   the Agents Hub, the task manager and the approval dialog, using the same
   hit-test tables as clicks (SGR any-motion tracking).
+
+- Command surface parity: `/debug` prints the project, runtime and log paths,
+  log level, provider/model/dialect and the attached session; `/cost` reports
+  the session's token usage (provider-reported when available) and prompt-cache
+  counts, noting that fdx has no price table; `/bg` sends the current session
+  to the background like Ctrl+B.
+
 - `/skills` lists the discovered skills with their source (`user`/`project`)
   and description, or explains where it looked when there are none
   (`skills_list_text`, covered by `test_skills`).

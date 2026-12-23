@@ -2693,6 +2693,58 @@ static void cmd_doctor(App *ap) {
     sb_free(&b);
 }
 
+/* /debug: where things live, for a bug report or a stuck session. */
+static void cmd_debug(App *ap) {
+    Sb b; sb_init(&b);
+    pthread_mutex_lock(&ap->smgr_mx);
+    const char *rt = ap->smgr.rt.base[0] ? ap->smgr.rt.base : "(unset)";
+    char logpath[1200];
+    snprintf(logpath, sizeof logpath, "%s/fdx.log", ap->smgr.rt.logs);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    const char *level = getenv("FDX_LOG_LEVEL");
+    sb_addf(&b, "fdx %s · pid %d\n", FDX_VERSION, (int)getpid());
+    sb_addf(&b, "  project:  %s\n", ap->root ? ap->root : "(none)");
+    sb_addf(&b, "  runtime:  %s\n", rt);
+    sb_addf(&b, "  log:      %s (%s)\n", logpath, fs_exists(logpath) ? "present" : "not created yet");
+    sb_addf(&b, "  log level: %s\n", level && *level ? level : "info (default)");
+    sb_addf(&b, "  provider: %s · model: %s · dialect: %s\n", ap->cfg.provider,
+            ap->cfg.default_model, ap->cfg.dialect[0] ? ap->cfg.dialect : "auto");
+    if (ap->cur) sb_addf(&b, "  session:  session-%s (%s)\n", ap->cur->id, ap->cur->state);
+    else sb_add(&b, "  session:  none attached\n");
+    sb_addf(&b, "  terminal: %dx%d · color: %s\n", term_w(), term_h(),
+            term_has_color() ? "yes" : "no");
+    sys_msg(ap, b.s);
+    sb_free(&b);
+}
+
+/* /cost: what the session has used. fdx has no price table, so this reports
+ * tokens (provider-reported when available) instead of a dollar amount. */
+static void cmd_cost(App *ap) {
+    TuiSession *t = ap->cur;
+    if (!t) { sys_msg(ap, "No session attached."); return; }
+    JVal *st = tui_context_stats(t);
+    if (!st) { sys_msg(ap, "No usage reported for this session yet."); return; }
+    long real = j_as_long(j_obj_get(st, "input_tokens"), 0);
+    long total = j_as_long(j_obj_get(st, "total_tokens"), 0);
+    long used = real > 0 ? real : total;
+    long window = j_as_long(j_obj_get(st, "context_window"), 0);
+    long cp = j_as_long(j_obj_get(st, "cache_prompt_tokens"), 0);
+    long cr = j_as_long(j_obj_get(st, "cache_read_tokens"), 0);
+    long cw = j_as_long(j_obj_get(st, "cache_write_tokens"), 0);
+    Sb b; sb_init(&b);
+    sb_add(&b, "Usage (no price table is configured)\n");
+    sb_addf(&b, "  last request  %ld input tokens%s\n", used,
+            real > 0 ? " (provider-reported)" : " (estimated)");
+    if (cp || cr || cw)
+        sb_addf(&b, "  prompt cache  %ld prompt · %ld read · %ld written\n", cp, cr, cw);
+    if (window > 0)
+        sb_addf(&b, "  context       %ld of %ld tokens (%ld%%)\n", used, window,
+                used * 100 / window);
+    j_free(st);
+    sys_msg(ap, b.s);
+    sb_free(&b);
+}
+
 static void cmd_context(App *ap) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
@@ -3863,6 +3915,9 @@ void app_do_command(App *ap, const char *line) {
         }
     } else if (!strcmp(cmd, "/skills")) {
 }
+    else if (!strcmp(cmd, "/debug")) cmd_debug(ap);
+    else if (!strcmp(cmd, "/cost")) cmd_cost(ap);
+    else if (!strcmp(cmd, "/bg")) hub_enter(ap);
     else if (!strcmp(cmd, "/recap")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
         char *text = conv_recap_text(&ap->cur->conv);
