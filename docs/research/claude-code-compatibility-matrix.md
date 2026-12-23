@@ -19,14 +19,14 @@ CC screens are doc-based; "fdx" column reflects code in this repo (main).
 | `/help` | help + command list | help + command list | Exact | Done |
 | `/clear` | new empty conversation | same | Exact | Done |
 | `/compact [instructions]` | summarize to free context | fdx: compacts the provider history into a summary (optional focus), trims the transcript; auto-compacts at the window threshold | Equivalent | Done |
-| `/config [key=value]` | settings UI | fdx config panel (animation, theme, model) | Equivalent | Done |
+| `/config [key=value]` | settings UI | fdx settings popup (navigate/adjust rows, persisted) plus `key=value` for scripts | Equivalent | Done |
 | `/context` | colored usage grid | fdx live breakdown: system prompt, memory files, tools, history, prompt cache, window/threshold | Equivalent | Done |
 | `/model [name]` | picker + save default | picker + save default (fdx providers) | Equivalent | Done |
 | `/status` | status panel | status panel (session/runtime) | Exact | Done |
 | `/exit` | exit / detach | exit (sessions keep running) | Exact | Done |
 | `/agents` | subagent manager | Agents Hub / team panel | Adapted | Done |
 | `/permissions` | rule editor dialog | fdx rules viewer + mode cycle | Equivalent | Done |
-| `/theme` | theme picker | theme picker (6 presets, ANSI fallback) | Equivalent | Done |
+| `/theme` | theme picker | theme picker (6 presets, ANSI fallback, live preview, persisted choice) | Equivalent | Done |
 | `/tasks` | background tasks list | task board strip | Equivalent | Done |
 | `/rename <name>` | rename session | rename session (metadata) | Exact | Done |
 | `/resume` | session picker | resume picker from persisted sessions | Equivalent | Done |

@@ -1,0 +1,24 @@
+✻ fdx / Permission Required
+ MCP tool · visual-mcp · tool_0
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ {"alpha":1}
+  {"alpha":1}
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ The agent wants to call this MCP tool with the arguments below. Approve
+ │ once, remember it, or deny with a note.
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again (session)
+   3. Yes, and always allow access to /tmp/fdx_vis_TMP
+      from this project
+   4. Yes, and switch to auto mode
+   5. No, tell fdx what to do differently (esc)
+ Tab to add a comment
+
+
+
+
+                                                                notices paused
+                                                ! session-XXXXXXXX needs input
+  Esc to cancel · Tab to amend · Enter to confirm
