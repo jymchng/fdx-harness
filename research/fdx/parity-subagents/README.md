@@ -121,3 +121,20 @@ fdx now has the read-only half:
 `tests/test_subagents` checks that a child's history is retrievable and
 contains its delegated prompt; `tests/test_ux` covers the breadcrumb helper.
 Visual golden `48-subagent-transcript` captures the view.
+
+### Follow-up: transcript navigation
+
+On top of the read-only view:
+
+- `/` or `Ctrl+F` opens a find prompt; `Enter` applies it, `n`/`N` cycle
+  matching lines (wrapping), the current hit is reverse-video and the window
+  scrolls to keep it visible. The footer shows the query and hit number.
+- `y` pushes the current hit (or the last visible line) onto the editor's
+  kill ring; `Ctrl+Y` pastes it into any prompt and `Alt+Y` cycles older
+  entries (`ed_kill_push` in `src/input.c`, covered by `tests/test_input`).
+- `p` opens the parent agent, `g` the lead (depth-0 agent), and `[`/`]` cycle
+  through that agent's nested children; the breadcrumb is rebuilt each time.
+- Scrolling stays on arrows/PgUp/PgDn and the header/footer stay read-only.
+
+Visual golden `48-subagent-transcript` is regenerated (and the elapsed values
+in the team/task goldens are normalized so the captures stay deterministic).

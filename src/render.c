@@ -1073,19 +1073,6 @@ static void draw_team(App *ap, int y0, int rows) {
 }
 
 /* ---- read-only subagent transcript ---- */
-typedef struct { char *text; int fg; int attr; } SubLine;
-
-static void subline_add(SubLine **v, size_t *n, size_t *cap, const char *text, int fg, int attr) {
-    if (*n == *cap) {
-        *cap = *cap ? *cap * 2 : 32;
-        *v = xrealloc(*v, *cap * sizeof **v);
-    }
-    (*v)[*n].text = xstrdup(text ? text : "");
-    (*v)[*n].fg = fg;
-    (*v)[*n].attr = attr;
-    (*n)++;
-}
-
 static void draw_subagent(App *ap, int y0, int rows) {
     int W = term_w();
     char bc[256];
@@ -1096,52 +1083,69 @@ static void draw_subagent(App *ap, int y0, int rows) {
     put_right(y0, right, FG_GRAY, AT_DIM);
     if (rows < 3) return;
 
-    SubLine *v = NULL; size_t n = 0, cap = 0;
-    size_t nm = j_arr_len(ap->subagent_hist);
-    for (size_t i = 0; i < nm; i++) {
-        JVal *m = j_arr_get(ap->subagent_hist, i);
-        const char *type = j_as_str(j_obj_get(m, "type"), "agent");
-        const char *text = j_as_str(j_obj_get(m, "text"), "");
-        const char *prefix = "· ";
-        int fg = FG_GRAY, attr = AT_DIM;
-        if (!strcmp(type, "user")) { prefix = "> "; fg = FG_DEFAULT; attr = 0; }
-        else if (!strcmp(type, "agent")) { prefix = "● "; fg = FG_DEFAULT; attr = 0; }
-        else if (!strcmp(type, "activity")) { prefix = "⏺ "; fg = FG_GRAY; attr = 0; }
-        else if (!strcmp(type, "error")) { prefix = "✗ "; fg = ux_color(UXC_ERROR); attr = 0; }
-        const char *p = text;
-        int first = 1;
-        do {
-            const char *nl = strchr(p, '\n');
-            size_t len = nl ? (size_t)(nl - p) : strlen(p);
-            char *raw = xstrndup(p, len);
-            char *line = first ? xstrdupf("%s%s", prefix, raw) : xstrdupf("  %s", raw);
-            subline_add(&v, &n, &cap, line, fg, attr);
-            free(line); free(raw);
-            first = 0;
-            p = nl ? nl + 1 : NULL;
-        } while (p);
-    }
-
+    size_t n = ap->subagent_nlines;
     int viewrows = rows - 2;
     int maxoff = n > (size_t)viewrows ? (int)n - viewrows : 0;
     if (ap->subagent_off > maxoff) ap->subagent_off = maxoff;
     if (ap->subagent_off < 0) ap->subagent_off = 0;
-    size_t start = n > (size_t)(ap->subagent_off + viewrows)
-                   ? n - (size_t)ap->subagent_off - (size_t)viewrows : 0;
-    for (int r = 0; r < viewrows && start + (size_t)r < n; r++) {
-        SubLine *line = &v[start + (size_t)r];
-        char *cut = ellipsize(line->text, W);
-        put_text(0, y0 + 1 + r, cut, line->fg, line->attr, W);
+    int start = n > (size_t)(ap->subagent_off + viewrows)
+                ? (int)n - ap->subagent_off - viewrows : 0;
+    /* keep the current search hit in the window */
+    if (ap->subagent_match >= 0) {
+        if (ap->subagent_match < start || ap->subagent_match >= start + viewrows) {
+            int target = ap->subagent_match - viewrows / 2;
+            if (target < 0) target = 0;
+            ap->subagent_off = (int)n - viewrows - target;
+            if (ap->subagent_off < 0) ap->subagent_off = 0;
+            if (ap->subagent_off > maxoff) ap->subagent_off = maxoff;
+            start = n > (size_t)(ap->subagent_off + viewrows)
+                    ? (int)n - ap->subagent_off - viewrows : 0;
+        }
+    }
+    for (int r = 0; r < viewrows && start + r < (int)n; r++) {
+        int idx = start + r;
+        const char *text = ap->subagent_lines[idx];
+        int fg = FG_GRAY, attr = AT_DIM;
+        if (!strncmp(text, "> ", 2) || !strncmp(text, "● ", strlen("● "))) {
+            fg = FG_DEFAULT; attr = 0;
+        } else if (!strncmp(text, "⏺ ", strlen("⏺ "))) {
+            fg = FG_GRAY; attr = 0;
+        } else if (!strncmp(text, "✗ ", strlen("✗ "))) {
+            fg = ux_color(UXC_ERROR); attr = 0;
+        }
+        if (idx == ap->subagent_match) attr |= AT_REV;
+        char *cut = ellipsize(text, W);
+        put_text(0, y0 + 1 + r, cut, fg, attr, W);
         free(cut);
     }
-    for (size_t i = 0; i < n; i++) free(v[i].text);
-    free(v);
-    char foot[128];
-    snprintf(foot, sizeof foot, "read-only · ↑↓/PgUp/PgDn scroll · esc back");
-    put_text(0, y0 + rows - 1, foot, FG_GRAY, AT_DIM, W);
-    char pos[32];
-    snprintf(pos, sizeof pos, "%d/%d", (int)(start + (size_t)viewrows > n ? n : start + (size_t)viewrows), (int)n);
-    put_right(y0 + rows - 1, pos, FG_GRAY, AT_DIM);
+
+    int fy = y0 + rows - 1;
+    if (ap->subagent_search_active) {
+        const char *label = "Find: ";
+        int lw = str_disp_width(label);
+        put_text(0, fy, label, FG_GRAY, AT_DIM, W);
+        put_text(lw, fy, ap->subagent_search_ed.buf.s, FG_DEFAULT, 0, W - lw);
+        int cx = lw + prefix_width(ap->subagent_search_ed.buf.s, ap->subagent_search_ed.cur);
+        if (cx < W) put_cell(cx, fy, ' ', FG_DEFAULT, AT_REV);
+        put_right(fy, "enter search · esc cancel", FG_GRAY, AT_DIM);
+        return;
+    }
+    char foot[256];
+    if (ap->subagent_note[0])
+        snprintf(foot, sizeof foot, "%s", ap->subagent_note);
+    else
+        snprintf(foot, sizeof foot,
+                 "read-only · / find · n/N match · y yank · p parent · g lead · [ ] child · esc back");
+    char *cut = ellipsize(foot, W - 24);
+    put_text(0, fy, cut, FG_GRAY, AT_DIM, W);
+    free(cut);
+    char pos[192];
+    if (ap->subagent_query[0])
+        snprintf(pos, sizeof pos, "%s · %d hit", ap->subagent_query,
+                 ap->subagent_match >= 0 ? ap->subagent_match + 1 : 0);
+    else
+        snprintf(pos, sizeof pos, "%d/%d", start + viewrows > (int)n ? (int)n : start + viewrows, (int)n);
+    put_right(fy, pos, FG_GRAY, AT_DIM);
 }
 
 /* ---- background terminal task manager ---- */
