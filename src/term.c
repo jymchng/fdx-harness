@@ -15,6 +15,7 @@
 #include <termios.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <signal.h>
 
 #define ALT_ENTER_SEQ "\033\r"
 
@@ -92,6 +93,29 @@ int term_init(void) {
     term_write_str("\033[?1049h\033[?25l\033[?2004h\033[?1000h\033[?1006h\033[?1003h\033[2J\033[H");
     inited = 1;
     return 0;
+}
+
+/* Best-effort terminal restore on an external kill (SIGTERM/SIGHUP/SIGQUIT):
+ * the normal exit path already restores; this covers `kill`, a closed
+ * terminal or a logout. Only async-signal-safe calls are used. */
+static void term_on_fatal_signal(int sig) {
+    static const char seq[] =
+        "\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1003l\033[?1000l\033[?1049l";
+    ssize_t ignored = write(STDOUT_FILENO, seq, sizeof seq - 1);
+    (void)ignored;
+    if (raw_on) tcsetattr(STDIN_FILENO, TCSANOW, &ORIG);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+void term_install_signal_handlers(void) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = term_on_fatal_signal;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGHUP, &sa, NULL);
+    sigaction(SIGQUIT, &sa, NULL);
 }
 
 void term_restore(void) {

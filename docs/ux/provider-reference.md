@@ -109,7 +109,7 @@ Background and delegation notes:
   `reviewer`, `test-runner` → `tester`. An fdx role name passes through.
 
 Not declared: `ExitPlanMode` (there is no plan mode for external models yet)
-and MCP tools (discovery only). Absolute paths inside the project are accepted.
+and MCP tools (declared after the built-in ones, see `mcp-reference.md`). Absolute paths inside the project are accepted.
 All calls go through the engine's capability and approval gates.
 
 History: an assistant turn is stored only after a successful attempt, together

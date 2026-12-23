@@ -8,6 +8,7 @@
 #include "../src/util.h"
 #include "../src/ipc/json.h"
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -410,6 +411,97 @@ static void test_persist_disabled(void) {
     free(raw);
 }
 
+typedef struct {
+    McpSet *m;
+    const char *args;
+    volatile int cancel, done;
+    int rc;
+    char *out;
+    char err[160];
+} Call;
+
+static void *call_thread(void *ud) {
+    Call *c = ud;
+    c->rc = mcp_call_tool_cancel(c->m, "mcp__s__tool_0", c->args, &c->cancel,
+                                 &c->out, c->err, sizeof c->err);
+    c->done = 1;
+    return NULL;
+}
+
+static McpSet *one_server(void) {
+    reset_dirs();
+    write_text(PROJ_SETTINGS,
+        "{\"mcpServers\":{\"s\":{\"command\":\"python3\","
+        "\"args\":[\"tests/fixtures/mcp_test_server.py\"]}}}");
+    McpSet *m = mcp_set_new();
+    CHECK(mcp_config_load(m, PROJ) == 1);
+    CHECK(mcp_discover(m, 5000) == 3);
+    return m;
+}
+
+/* Several agents share one server: every one gets the answer to its own call. */
+static void test_parallel_calls(void) {
+    McpSet *m = one_server();
+    Call c[6];
+    char args[6][64];
+    pthread_t th[6];
+    memset(c, 0, sizeof c);
+    for (int i = 0; i < 6; i++) {
+        snprintf(args[i], sizeof args[i], "{\"n\":\"call-%d\",\"sleep\":0.05}", i);
+        c[i].m = m;
+        c[i].args = args[i];
+        CHECK(pthread_create(&th[i], NULL, call_thread, &c[i]) == 0);
+    }
+    for (int i = 0; i < 6; i++) {
+        pthread_join(th[i], NULL);
+        char want[32];
+        snprintf(want, sizeof want, "\"call-%d\"", i);
+        CHECK(c[i].rc == 0 && c[i].out && strstr(c[i].out, want));
+        free(c[i].out);
+    }
+    mcp_set_free(m);
+}
+
+/* An interrupted call returns at once, the server hears about it, and its
+ * late answer is not taken for the answer to the next call. */
+static void test_cancel_call(void) {
+    McpSet *m = one_server();
+    Call c = { .m = m, .args = "{\"sleep\":1.5}" };
+    pthread_t th;
+    int64_t t0 = now_ms();
+    CHECK(pthread_create(&th, NULL, call_thread, &c) == 0);
+    msleep(200);
+    /* meanwhile the session thread is told the server is busy, not blocked */
+    char err[160] = "", *out = NULL;
+    CHECK(mcp_reconnect(m, "s", 3000, err, sizeof err) == -1 && strstr(err, "busy"));
+    CHECK(mcp_set_disabled(m, "s", 1, 3000, err, sizeof err) == -1 && strstr(err, "busy"));
+    CHECK(mcp_tool_count(m) == 3);
+    c.cancel = 1;
+    pthread_join(th, NULL);
+    CHECK(now_ms() - t0 < 1200);
+    CHECK(c.rc == -1 && strstr(c.err, "cancelled"));
+    free(c.out);
+    CHECK(mcp_call_tool(m, "mcp__s__tool_0", "{\"cancelled\":true}", &out, err, sizeof err) == 0);
+    CHECK(out && !strcmp(out, "given up: 1"));
+    free(out);
+    mcp_set_free(m);
+}
+
+/* Freeing the set ends a running call instead of pulling it from under it. */
+static void test_free_during_call(void) {
+    McpSet *m = one_server();
+    Call c = { .m = m, .args = "{\"sleep\":20}" };
+    pthread_t th;
+    CHECK(pthread_create(&th, NULL, call_thread, &c) == 0);
+    msleep(200);
+    int64_t t0 = now_ms();
+    mcp_set_free(m);
+    CHECK(now_ms() - t0 < 5000);
+    pthread_join(th, NULL);
+    CHECK(c.rc == -1);
+    free(c.out);
+}
+
 int main(void) {
     log_set_level(LOG_ERROR);
     test_config_precedence();
@@ -421,6 +513,9 @@ int main(void) {
     test_long_name();
     test_empty();
     test_persist_disabled();
+    test_parallel_calls();
+    test_cancel_call();
+    test_free_during_call();
     if (fails == 0) { printf("test_mcp: OK\n"); return 0; }
     fprintf(stderr, "test_mcp: %d failure(s)\n", fails);
     return 1;

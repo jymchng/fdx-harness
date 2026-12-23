@@ -694,6 +694,10 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
     } else if (!strcasecmp(name, "WebSearch")) {
         rc = ops->tool(ops->ud, "web.search", j_as_str(j_obj_get(in, "query"), ""),
                        NULL, NULL, out, &outlen, fail);
+    } else if (!strncmp(name, "mcp__", 5)) {
+        char *args = j_dump(in);
+        rc = ops->tool(ops->ud, name, args, NULL, NULL, out, &outlen, fail);
+        free(args);
     } else {
         *fail = 1;
         *out = xstrdupf("unsupported tool: %.100s", name);
@@ -1459,6 +1463,31 @@ static void maybe_autocompact(HttpCtx *h, AgentOps *ops) {
     j_free(stats);
 }
 
+/* fdx's own tools, then the MCP tools the session has right now: a server can
+ * be reconnected, disabled or enabled between prompts. The declarations are
+ * replaced only when they really changed, because any change to them makes the
+ * provider's prompt cache useless. Never called in the middle of a prompt. */
+static void refresh_tools(HttpCtx *h, AgentOps *ops) {
+    int anthropic = h->dialect == PROV_DIALECT_ANTHROPIC;
+    JVal *ntools = tool_schema_build(anthropic);
+    JVal *mcp = ops->mcp_tools ? ops->mcp_tools(ops->ud) : NULL;
+    if (mcp) tool_schema_add_mcp(ntools, mcp, anthropic);
+    j_free(mcp);
+    char *now = j_dump(ntools);
+    pthread_mutex_lock(&h->hx);
+    char *before = h->tools ? j_dump(h->tools) : NULL;
+    if (before && !strcmp(before, now)) {
+        j_free(ntools);
+    } else {
+        j_free(h->tools);
+        h->tools = ntools;
+        h->tools_tokens = compact_estimate_value(ntools);
+    }
+    pthread_mutex_unlock(&h->hx);
+    free(before);
+    free(now);
+}
+
 static int http_run(AgentOps *ops, const char *prompt) {
     HttpCtx *h = ops->prov_ctx;
     if (!h) return -1;
@@ -1485,17 +1514,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
         h->system_tokens = compact_estimate_text(nsys, strlen(nsys));
         pthread_mutex_unlock(&h->hx);
     }
-    if (!h->tools) {
-        JVal *ntools = tool_schema_build(h->dialect == PROV_DIALECT_ANTHROPIC);
-        pthread_mutex_lock(&h->hx);
-        if (!h->tools) {
-            h->tools = ntools;
-            h->tools_tokens = compact_estimate_value(ntools);
-        } else {
-            j_free(ntools);
-        }
-        pthread_mutex_unlock(&h->hx);
-    }
+    refresh_tools(h, ops);
     pthread_mutex_lock(&h->hx);
     j_arr_add(h->msgs, user_message_content(prompt ? prompt : "", h->dialect == PROV_DIALECT_ANTHROPIC));
     h->hist_gen++;
