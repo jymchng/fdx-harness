@@ -11,6 +11,8 @@ project uses [Semantic Versioning](https://semver.org/).
   for the working-tree diff to the agent (correctness/style vs security
   lenses), asking for file:line, risk and a suggested fix without editing.
   The prompts are `ux_review_prompt`, covered by `test_ux`.
+- `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu
+  without restarting, reporting how many skills are loaded.
 - `fdx session logs <id>` prints a session's log file
   (`~/.local/state/fdx/sessions/<id>.log`, the same file the session process
   writes), completing the documented `logs` parity gap for background
