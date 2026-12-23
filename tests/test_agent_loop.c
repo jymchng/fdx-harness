@@ -1061,6 +1061,31 @@ static void test_session_start_hook(int anthropic) {
     unsetenv("FDX_TEST_WHO");
 }
 
+/* Consecutive reads consolidate into one row even when one fails. */
+static void test_consolidated_reads(void) {
+    fprintf(stderr, "-- consolidated read batch\n");
+    Run r;
+    put(proj, "notes.txt", "SEEN\n");
+    run_init(&r, 1);
+    run_open(&r);
+    run_prompt(&r, "MOCK_STEPS=[[[\"Read\",{\"file_path\":\"notes.txt\"}],"
+               "[\"Read\",{\"file_path\":\"missing.txt\"}]]]", 1, NULL);
+    CHECK(r.a->status == AG_DONE);
+    int activity_rows = 0, consolidated = 0;
+    for (size_t i = 0; i < r.a->conv.n; i++) {
+        Msg *m = r.a->conv.msgs[i];
+        if (m->type != MSG_ACTIVITY) continue;
+        activity_rows++;
+        if (m->act.summary && strstr(m->act.summary, "Read 2 files") &&
+            strstr(m->act.summary, "1 failed") && m->act.status == ACT_FAIL &&
+            m->act.detail && strstr(m->act.detail, "cannot read file"))
+            consolidated = 1;
+    }
+    CHECK(activity_rows == 1);
+    CHECK(consolidated);
+    mgr_free(&r.mgr);
+}
+
 /* An image marker from the session transport becomes a real image content
  * block/part in both dialects, never literal marker text. */
 static void test_image_blocks(int anthropic) {
@@ -1212,6 +1237,7 @@ int main(int argc, char **argv) {
         test_message_at_the_end();
         test_image_blocks(1);
         test_image_blocks(0);
+        test_consolidated_reads();
         test_mcp_tools(1);
         test_mcp_tools(0);
         test_history_ops(1);
