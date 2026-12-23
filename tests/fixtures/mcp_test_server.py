@@ -125,6 +125,34 @@ def main():
             if start + rpage < len(resources):
                 res["nextCursor"] = str(start + rpage)
             send({"jsonrpc": "2.0", "id": mid, "result": res})
+        elif method == "tools/call":
+            params = msg.get("params") or {}
+            name = params.get("name")
+            arguments = params.get("arguments") or {}
+            if arguments.get("rich"):
+                result = {
+                    "content": [
+                        {"type": "text", "text": "plain text part"},
+                        {"type": "image", "mimeType": "image/png", "data": "aGVsbG8="},
+                        {"type": "resource_link", "uri": "instabox://topic/one",
+                         "name": "topic one", "description": "a topic"},
+                        {"type": "resource", "resource": {
+                            "uri": "file:///tmp/embedded.txt", "mimeType": "text/plain",
+                            "text": "embedded resource text"}},
+                        {"type": "audio", "mimeType": "audio/wav", "data": "AAAA"},
+                        {"type": "mystery", "value": 1},
+                    ],
+                    "structuredContent": {"answer": 42, "items": ["a", "b"]},
+                }
+            elif arguments.get("huge"):
+                result = {"content": [{"type": "text", "text": "x" * 20000}]}
+            elif arguments.get("error"):
+                result = {"content": [{"type": "text", "text": "tool exploded"}],
+                          "isError": True}
+            else:
+                text = "called %s %s" % (name, json.dumps(arguments, sort_keys=True))
+                result = {"content": [{"type": "text", "text": text}]}
+            send({"jsonrpc": "2.0", "id": mid, "result": result})
         elif mid is not None:
             send({"jsonrpc": "2.0", "id": mid, "error": {
                 "code": -32601, "message": "method not found"}})
