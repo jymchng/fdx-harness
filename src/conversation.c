@@ -968,20 +968,41 @@ static int md_push_styled(Md *md, const char *text, const char *mask) {
     return 1;
 }
 
-static size_t md_para(Md *md, char **lines, size_t n, size_t i) {
-    Sb b; sb_init(&b);
-    while (i < n && !md_blank_line(lines[i])) {
-        if (b.len) sb_addch(&b, ' ');
-        sb_add(&b, md_skip_ws(lines[i]));
-        i++;
-        if (i < n && md_block_start(lines, n, i)) break;
-    }
+/* Render one paragraph piece with its inline styling. */
+static void md_emit_para(Md *md, const char *text) {
+    if (!text || !*text) return;
     Sb mask; sb_init(&mask);
-    char *clean = md_inline(b.s, &mask);
+    char *clean = md_inline(text, &mask);
     if (!md_push_styled(md, clean, mask.s ? mask.s : ""))
         md_wrap_block(md, clean, "  ", "  ", FG_DEFAULT, 0);
     sb_free(&mask);
-    free(clean); sb_free(&b);
+    free(clean);
+}
+
+static size_t md_para(Md *md, char **lines, size_t n, size_t i) {
+    Sb b; sb_init(&b);
+    while (i < n && !md_blank_line(lines[i])) {
+        const char *src = md_skip_ws(lines[i]);
+        size_t len = strlen(src), add = len;
+        int hard = 0;
+        if (len && src[len - 1] == '\\') {          /* trailing backslash */
+            hard = 1;
+            add = len - 1;
+        } else if (len >= 2 && src[len - 1] == ' ' && src[len - 2] == ' ') {
+            hard = 1;                                /* two or more spaces */
+            while (add > 0 && src[add - 1] == ' ') add--;
+        }
+        if (b.len) sb_addch(&b, ' ');
+        sb_addn(&b, src, add);
+        i++;
+        if (hard) {                                  /* a real line break */
+            md_emit_para(md, b.s);
+            sb_clear(&b);
+        }
+        if (i < n && md_block_start(lines, n, i)) break;
+    }
+    if (b.len) md_emit_para(md, b.s);
+    sb_free(&b);
     return i;
 }
 

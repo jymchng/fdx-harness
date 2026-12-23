@@ -859,6 +859,10 @@ def render_mcp():
         goldens["42-mcp-disabled"] = frame(app)
         send(app, "/mcp enable visual-mcp\r\r", 1.0)
         assert wait_for(app, "MCP enable: enabled", 8.0), "mcp enabled"
+        send(app, "/mcp prompt visual-mcp prompt_0 topic=terminals\r", 1.0)
+        assert wait_for(app, "prompt prompt_0 inserted", 8.0), "mcp prompt inserted"
+        settle(app)
+        goldens["61-mcp-prompt-invoked"] = frame(app)
     finally:
         cleanup(app)
     return goldens

@@ -2105,6 +2105,44 @@ static void cmd_mcp(App *ap, const char *arg) {
         } else {
             snprintf(action, sizeof action, "%s", arg);
         }
+        if (!strcmp(action, "prompt")) {
+            char *copy = xstrdup(sp ? sp + 1 : "");
+            char *save = NULL;
+            char *srv = strtok_r(copy, " ", &save);
+            char *name = strtok_r(NULL, " ", &save);
+            if (!srv || !name) {
+                sys_msg(ap, "usage: /mcp prompt <server> <name> [key=value ...]");
+                free(copy);
+                return;
+            }
+            JVal *args = j_obj();
+            char *tok;
+            while ((tok = strtok_r(NULL, " ", &save)) != NULL) {
+                char *eq = strchr(tok, '=');
+                if (!eq) continue;
+                *eq = 0;
+                j_obj_set(args, tok, j_str(eq + 1));
+            }
+            JVal *pl = j_obj();
+            j_obj_set(pl, "server", j_str(srv));
+            j_obj_set(pl, "name", j_str(name));
+            j_obj_set(pl, "arguments", args);
+            int aok = 0;
+            JVal *resp = NULL;
+            if (ipc_client_request(t->cl, "mcp.prompt.get", pl, 5000, &aok, &resp) != 0 || !aok) {
+                const char *msg = j_as_str(j_obj_get(resp, "message"), "");
+                if (!msg[0]) msg = j_as_str(j_obj_get(resp, "error"), "");
+                sys_msg_error(ap, xstrdupf("MCP prompt: %s", msg[0] ? msg : "could not run it"));
+            } else {
+                const char *text = j_as_str(j_obj_get(resp, "text"), "");
+                ed_insert(&t->ed, text, strlen(text));
+                sys_msg(ap, xstrdupf("prompt %s inserted into the input (%zu bytes)",
+                                     name, strlen(text)));
+            }
+            j_free(resp);
+            free(copy);
+            return;
+        }
         const char *method = !strcmp(action, "reconnect") ? "mcp.reconnect"
                            : !strcmp(action, "disable") ? "mcp.disable"
                            : !strcmp(action, "enable") ? "mcp.enable" : NULL;
@@ -2731,6 +2769,15 @@ void app_do_command(App *ap, const char *line) {
         } else {
             app_open_settings_popup(ap);
         }
+    } else if (!strcmp(cmd, "/vim")) {
+        Editor *ve = ap->cur ? &ap->cur->ed : &ap->new_ed;
+        int on = !ve->vim;
+        if (!strcmp(arg, "on")) on = 1;
+        else if (!strcmp(arg, "off")) on = 0;
+        ve->vim = on;
+        ve->vim_mode = 0;
+        ve->vim_pending = 0;
+        sys_msg(ap, xstrdupf("vim mode %s", on ? "on (Esc for normal)" : "off"));
     } else if (!strcmp(cmd, "/theme")) {
         if (!strncmp(arg, "session=", 8)) {
             if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
@@ -3744,6 +3791,11 @@ static void dispatch_conversation(App *ap, Key *k) {
     if (ap->ctrl_x_armed) {
         ap->ctrl_x_armed = 0;
         if (k->code == CTRL_KEY('e')) open_external_editor(ap, e);
+        return;
+    }
+
+    if (e->vim && ed_vim_key(e, k->code, k->cp)) {
+        ap->dirty = 1;
         return;
     }
 

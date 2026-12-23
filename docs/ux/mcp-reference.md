@@ -256,7 +256,9 @@ This confirms the stdio framing is **one JSON object per line**, not
   structured content) and capped at 16 KiB with a truncation notice.
   Tool/resource/prompt discovery is exposed over session IPC (`tool.list`,
   `mcp.resources`, `mcp.prompts`, `mcp.status`) and the `/mcp` report lists
-  prompt rows too.
+  prompt rows too. `mcp.prompt.get` runs a prompt
+  (`/mcp prompt <server> <name> [key=value ...]`), validates its required
+  arguments and inserts the returned messages into the input.
 - `src/session/session_ipc.c:701-715` returns `tool.list` from a hard-coded
   string array (`fs.*`, `git.*`, `terminal.*`, `ci.*`, `test.*`...).
 - `tool.execute` (`session_ipc.c:722-738`) takes `tool`, `agent` and three
