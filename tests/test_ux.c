@@ -45,6 +45,15 @@ static void test_command_registry(void) {
     ux_theme_set((size_t)ocean);
     CHECK(ux_color(UXC_ACCENT) == FG_CYAN);
     CHECK(ux_color(UXC_MENTION) == FG_MAGENTA);
+    int stored_slots[UXC_SLOT_COUNT];
+    CHECK(ux_theme_slots((size_t)ocean, stored_slots) == 0 && stored_slots[8] == FG_MAGENTA);
+    CHECK(ux_theme_is_custom((size_t)ocean));
+    CHECK(!ux_theme_is_custom(0));
+    int preview_slots[UXC_SLOT_COUNT] = { 0, 1, 4, 3, 4, 5, 5, 6, 7 };
+    ux_theme_preview(preview_slots);
+    CHECK(ux_color(UXC_ACCENT) == FG_RED);
+    ux_theme_preview_end();
+    CHECK(ux_color(UXC_ACCENT) == FG_CYAN);
     CHECK(ux_theme_add_custom("ocean", custom_slots, theme_err, sizeof theme_err) == -1);
     CHECK(ux_theme_add_custom("dark", custom_slots, theme_err, sizeof theme_err) == -1);
     CHECK(ux_theme_add_custom("", custom_slots, theme_err, sizeof theme_err) == -1);

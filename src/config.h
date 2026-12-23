@@ -59,7 +59,7 @@ typedef struct PermRuleSet {
 } PermRuleSet;
 
 typedef struct Config {
-    char theme[16];
+    char theme[32];
     int  ncustom_themes;
     CustomThemeDef custom_themes[FDX_MAX_CUSTOM_THEMES];
     int  show_timestamps;
@@ -169,6 +169,11 @@ int config_setting_set(Config *c, int index, const char *value);
 int config_setting_save(const Config *c, int index, const char *path);
 /* Persists the chosen theme (atomic, preserves unknown keys). */
 int config_theme_save(const char *path, const char *theme);
+/* Create/update, rename or delete one user theme in the JSON settings file.
+ * Writes are atomic and preserve every other key. */
+int config_custom_theme_save(const char *path, const char *name, const int slots[FDX_THEME_SLOT_COUNT]);
+int config_custom_theme_rename(const char *path, const char *from, const char *to);
+int config_custom_theme_delete(const char *path, const char *name);
 
 /* Permission default-mode vocabulary shared with ux.c and the settings UI. */
 int config_perm_mode_count(void);

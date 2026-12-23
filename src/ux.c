@@ -640,6 +640,30 @@ typedef struct {
 static CustomTheme g_custom[UX_MAX_CUSTOM_THEMES];
 static size_t g_ncustom = 0;
 static size_t g_theme = 0;
+static int g_preview[UXC_SLOT_COUNT];
+static int g_preview_active = 0;
+static size_t builtin_theme_count(void);
+
+void ux_theme_preview(const int slots[UXC_SLOT_COUNT]) {
+    if (!slots) return;
+    for (int i = 0; i < UXC_SLOT_COUNT; i++) g_preview[i] = slots[i];
+    g_preview_active = 1;
+}
+
+void ux_theme_preview_end(void) { g_preview_active = 0; }
+
+int ux_theme_slots(size_t idx, int slots[UXC_SLOT_COUNT]) {
+    if (!slots || idx >= ux_theme_count()) return -1;
+    if (idx < builtin_theme_count()) {
+        for (int i = 0; i < UXC_SLOT_COUNT; i++) slots[i] = THEMES[idx].slot[i];
+    } else {
+        size_t custom = idx - builtin_theme_count();
+        for (int i = 0; i < UXC_SLOT_COUNT; i++) slots[i] = g_custom[custom].slot[i];
+    }
+    return 0;
+}
+
+int ux_theme_is_custom(size_t idx) { return idx >= builtin_theme_count() && idx < ux_theme_count(); }
 
 static size_t builtin_theme_count(void) { return sizeof THEMES / sizeof THEMES[0]; }
 
@@ -692,6 +716,7 @@ int ux_theme_add_custom(const char *name, const int slots[UXC_SLOT_COUNT], char 
 
 int ux_color(UxColorSlot slot) {
     if (slot >= UXC_SLOT_COUNT) return FG_DEFAULT;
+    if (g_preview_active) return g_preview[slot];
     if (g_theme < builtin_theme_count()) return THEMES[g_theme].slot[slot];
     size_t custom = g_theme - builtin_theme_count();
     return custom < g_ncustom ? g_custom[custom].slot[slot] : FG_DEFAULT;

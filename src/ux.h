@@ -237,6 +237,12 @@ int ux_theme_find(const char *name);
 /* Register user palettes from settings (main clears them before loading). */
 void ux_theme_clear_custom(void);
 int ux_theme_add_custom(const char *name, const int slots[UXC_SLOT_COUNT], char *err, size_t errn);
+/* Temporary palette for the theme editor; end restores the active theme. */
+void ux_theme_preview(const int slots[UXC_SLOT_COUNT]);
+void ux_theme_preview_end(void);
+/* Copy a theme's slots (ignoring any preview) and tell built-in from custom. */
+int ux_theme_slots(size_t idx, int slots[UXC_SLOT_COUNT]);
+int ux_theme_is_custom(size_t idx);
 /* active theme selection (persisted via config in the app layer) */
 void ux_theme_set(size_t idx);
 size_t ux_theme_get(void);

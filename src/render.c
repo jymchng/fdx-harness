@@ -588,6 +588,10 @@ static int draw_popup(App *ap, int y_bottom) {
         clear_row(y_bottom - 1, W);
         put_text(4, y_bottom - 1, badge, FG_GRAY, AT_DIM, W - 4);
     }
+    if (ap->popup.notice[0]) {
+        clear_row(y_bottom - 1, W);
+        put_text(4, y_bottom - 1, ap->popup.notice, FG_GRAY, AT_DIM, W - 4);
+    }
     return maxrows;
 }
 

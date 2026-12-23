@@ -250,6 +250,24 @@ int main(void) {
     CHECK(c.custom_themes[0].slot[2] == FG_RED);     /* accent */
     CHECK(c.custom_themes[0].slot[8] == FG_BLUE);    /* mention */
     CHECK(c.custom_themes[0].slot[0] == FG_DEFAULT); /* defaulted text */
+
+    int sunset[FDX_THEME_SLOT_COUNT] = { 0, 1, 4, 3, 4, 5, 5, 6, 7 };
+    CHECK(config_custom_theme_save("/tmp/fdx_theme_home/.config/fdx/settings.json", "sunset", sunset) == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "");
+    CHECK(c.ncustom_themes == 2);
+    CHECK(config_custom_theme_rename("/tmp/fdx_theme_home/.config/fdx/settings.json", "sunset", "dusk") == 0);
+    CHECK(config_custom_theme_rename("/tmp/fdx_theme_home/.config/fdx/settings.json", "ocean", "dusk") == -1);
+    config_defaults(&c);
+    config_load_settings(&c, "");
+    int dusk = -1;
+    for (int i = 0; i < c.ncustom_themes; i++) if (!strcmp(c.custom_themes[i].name, "dusk")) dusk = i;
+    CHECK(dusk >= 0 && c.custom_themes[dusk].slot[2] == FG_RED);
+    CHECK(config_custom_theme_delete("/tmp/fdx_theme_home/.config/fdx/settings.json", "dusk") == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "");
+    CHECK(c.ncustom_themes == 1 && !strcmp(c.custom_themes[0].name, "ocean"));
+
     tf = fopen("/tmp/fdx_theme_home/.config/fdx/settings.json", "r");
     CHECK(tf != NULL);
     char traw[1024] = "";

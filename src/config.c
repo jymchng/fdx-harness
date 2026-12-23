@@ -891,10 +891,9 @@ int config_perm_settings_add(const char *path, const char *list, const char *rul
     return rc;
 }
 
-int config_theme_save(const char *path, const char *theme) {
-    if (!path || !*path || !theme) return -1;
+static JVal *settings_root_load(const char *path) {
     JVal *root = NULL;
-    FILE *f = fopen(path, "r");
+    FILE *f = path ? fopen(path, "r") : NULL;
     if (f) {
         Sb b; sb_init(&b);
         char buf[4096]; size_t n;
@@ -904,7 +903,10 @@ int config_theme_save(const char *path, const char *theme) {
         sb_free(&b);
     }
     if (!root || root->t != J_OBJ) { j_free(root); root = j_obj(); }
-    j_obj_set(root, "theme", j_str(theme));
+    return root;
+}
+
+static int settings_root_store(const char *path, JVal *root) {
     char *dump = j_dump(root);
     j_free(root);
     if (!dump) return -1;
@@ -928,6 +930,56 @@ int config_theme_save(const char *path, const char *theme) {
     if (rc != 0) unlink(tmp);
     free(dump);
     return rc;
+}
+
+int config_theme_save(const char *path, const char *theme) {
+    if (!path || !*path || !theme) return -1;
+    JVal *root = settings_root_load(path);
+    j_obj_set(root, "theme", j_str(theme));
+    return settings_root_store(path, root);
+}
+
+static JVal *themes_object(JVal *root) {
+    JVal *themes = j_obj_get(root, "themes");
+    if (!themes || themes->t != J_OBJ) {
+        themes = j_obj();
+        j_obj_set(root, "themes", themes);
+    }
+    return themes;
+}
+
+int config_custom_theme_save(const char *path, const char *name, const int slots[FDX_THEME_SLOT_COUNT]) {
+    if (!path || !*path || !name || !name[0] || strlen(name) >= 32 || !slots) return -1;
+    JVal *root = settings_root_load(path);
+    JVal *roles = j_obj();
+    for (int i = 0; i < FDX_THEME_SLOT_COUNT; i++) {
+        int color = slots[i];
+        if (color < 0 || color >= (int)(sizeof THEME_COLOR_NAMES / sizeof THEME_COLOR_NAMES[0])) color = 0;
+        j_obj_set(roles, THEME_ROLE_KEYS[i], j_str(THEME_COLOR_NAMES[color]));
+    }
+    j_obj_set(themes_object(root), name, roles);
+    return settings_root_store(path, root);
+}
+
+int config_custom_theme_rename(const char *path, const char *from, const char *to) {
+    if (!path || !from || !to || !from[0] || !to[0] || strlen(to) >= 32) return -1;
+    if (!strcmp(from, to)) return 0;
+    JVal *root = settings_root_load(path);
+    JVal *themes = themes_object(root);
+    if (j_obj_get(themes, to)) { j_free(root); return -1; }
+    JVal *moved = j_obj_take(themes, from);
+    if (!moved) { j_free(root); return -1; }
+    j_obj_set(themes, to, moved);
+    return settings_root_store(path, root);
+}
+
+int config_custom_theme_delete(const char *path, const char *name) {
+    if (!path || !name) return -1;
+    JVal *root = settings_root_load(path);
+    JVal *removed = j_obj_take(themes_object(root), name);
+    if (!removed) { j_free(root); return -1; }
+    j_free(removed);
+    return settings_root_store(path, root);
 }
 
 int config_supports_images(const Config *c) {
