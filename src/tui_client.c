@@ -167,8 +167,10 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
          * published before the subscription): keep the working footer and
          * the elapsed timer for the rest of it */
         t->status = tui_status_from_str(j_as_str(j_obj_get(hist, "agent_status"), ""));
-        if (t->status == AG_WORKING || t->status == AG_WAITING)
+        if (t->status == AG_WORKING || t->status == AG_WAITING) {
             t->turn_started = now_ms();
+            t->turn_output_chars = 0;
+        }
         j_free(hist);
     }
     return 0;
@@ -237,6 +239,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
         if (!strcmp(ev, "agent.message.delta")) {
             long mid = j_as_long(j_obj_get(pl, "message_id"), -1);
             const char *delta = j_as_str(j_obj_get(pl, "delta"), "");
+            t->turn_output_chars += (long)strlen(delta);
             if (t->mirror_msg_id != (int)mid) {
                 t->mirror_msg_id = (int)mid;
                 conv_add_agent(&t->conv);
@@ -263,7 +266,8 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             t->text_open = 0;
             changed = 1;
         } else if (!strcmp(ev, "agent.user_message")) {
-            const char *text = j_as_str(j_obj_get(pl, "text"), "");
+            char *text = conv_sender_text(j_as_str(j_obj_get(pl, "from"), ""),
+                                          j_as_str(j_obj_get(pl, "text"), ""));
             int queued = j_as_bool(j_obj_get(pl, "queued"), 0);
             /* self-echo: we already added it locally when sending */
             int dup = 0;
@@ -276,8 +280,9 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                 conv_add_user(&t->conv, text, NULL, 0);
                 changed = 1;
             }
+            free(text);
             if (queued) {
-                conv_add_system(&t->conv, "Message queued — it will run when the current task finishes.");
+                conv_add_system(&t->conv, "Message queued — the agent reads it after its current step.");
                 changed = 1;
             }
         } else if (!strcmp(ev, "agent.activity")) {
@@ -293,8 +298,10 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                    !strcmp(ev, "agent.failed") || !strcmp(ev, "agent.interrupted")) {
             AgentStatus prev = t->status;
             t->status = tui_status_from_str(j_as_str(j_obj_get(pl, "status"), ""));
-            if (prev != AG_WORKING && t->status == AG_WORKING)
+            if (prev != AG_WORKING && t->status == AG_WORKING) {
                 t->turn_started = now_ms();          /* elapsed timer for the status row */
+                t->turn_output_chars = 0;
+            }
             if (t->status != AG_WORKING && t->status != AG_WAITING)
                 t->turn_started = 0;                 /* spinner must stop with the work */
             if (t->task[0] == 0) {

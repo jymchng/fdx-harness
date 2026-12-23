@@ -98,6 +98,10 @@ int main(int argc, char **argv) {
 
     if (rtdir && *rtdir) setenv("FDX_RUNTIME_DIR", rtdir, 1);
     if (loglevel && *loglevel) setenv("FDX_LOG_LEVEL", loglevel, 1);
+    /* MCP servers, hooks and commands started by this session can tell which
+     * session they serve. Always replaced: this process may itself have been
+     * started from inside another session. */
+    setenv("FDX_SESSION_ID", id, 1);
 
     /* detached process behaviour (PRD 5.4) */
     signal(SIGPIPE, SIG_IGN);

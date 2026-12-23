@@ -26,6 +26,10 @@ int update_semver_cmp(const char *a, const char *b);
 /* Decides whether to update, allowing a downgrade only when forced. */
 UpdateDecision update_decide(const char *current, const char *available, int force);
 
+/* One-line JSON for `update --check --json`. */
+int update_check_json(const char *current, const char *available, int update_available,
+                      char *out, size_t n);
+
 /* Picks fdx-<os>-<arch>.tar.gz from a GitHub release JSON document. */
 int update_parse_release(const char *json, const char *os, const char *arch,
                          UpdateRelease *out, char *err, size_t errn);

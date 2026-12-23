@@ -341,7 +341,8 @@ static int mcp_send(McpServer *s, JVal *msg) {
 
 /* Next complete line from the server, waiting at most timeout_ms.
  * Malformed/oversized lines are the caller's problem; this only frames. */
-static int mcp_next_line(McpServer *s, char **line, int timeout_ms) {
+static int mcp_next_line(McpServer *s, char **line, int timeout_ms,
+                         volatile int *cancel) {
     if (!s->alive) return -1;
     int64_t deadline = now_ms() + timeout_ms;
     for (;;) {
@@ -363,11 +364,12 @@ static int mcp_next_line(McpServer *s, char **line, int timeout_ms) {
             return -1;
         }
         int64_t left = deadline - now_ms();
-        if (left <= 0) return -1;
+        if (left <= 0 || (cancel && *cancel)) return -1;
+        if (cancel && left > 100) left = 100;     /* notice a cancel promptly */
         struct pollfd p = { .fd = s->out_fd, .events = POLLIN, .revents = 0 };
         int pr = poll(&p, 1, (int)left);
         if (pr < 0) { if (errno == EINTR) continue; return -1; }
-        if (pr == 0) return -1;
+        if (pr == 0) continue;                    /* the deadline is checked above */
         char buf[4096];
         ssize_t rn = read(s->out_fd, buf, sizeof buf);
         if (rn < 0) { if (errno == EINTR) continue; s->alive = 0; return -1; }
@@ -391,12 +393,24 @@ static void mcp_reply_error(McpServer *s, JVal *id, int code, const char *msg) {
     j_free(o);
 }
 
+/* The answer to request `id` is no longer wanted. A late one is skipped by the
+ * next request, because its id does not match. */
+static void mcp_notify_cancelled(McpServer *s, long id) {
+    JVal *o = j_obj(), *params = j_obj();
+    j_obj_set(o, "jsonrpc", j_str("2.0"));
+    j_obj_set(o, "method", j_str("notifications/cancelled"));
+    j_obj_set(params, "requestId", j_num((double)id));
+    j_obj_set(o, "params", params);
+    mcp_send(s, o);
+    j_free(o);
+}
+
 /* One synchronous JSON-RPC request. Takes ownership of params (may be NULL);
  * returns an owned result on success. Notifications from the server are
  * skipped, malformed lines are logged and skipped, and the whole request is
  * bounded by timeout_ms. */
-static int mcp_request(McpServer *s, const char *method, JVal *params,
-                       int timeout_ms, JVal **result) {
+static int mcp_request_cancel(McpServer *s, const char *method, JVal *params,
+                              int timeout_ms, volatile int *cancel, JVal **result) {
     if (result) *result = NULL;
     long id = ++s->next_id;
     JVal *req = j_obj();
@@ -414,7 +428,10 @@ static int mcp_request(McpServer *s, const char *method, JVal *params,
         int64_t left = deadline - now_ms();
         if (left <= 0) return -1;
         char *line = NULL;
-        if (mcp_next_line(s, &line, (int)left) != 0) return -1;
+        if (mcp_next_line(s, &line, (int)left, cancel) != 0) {
+            if (cancel && *cancel && s->alive) mcp_notify_cancelled(s, id);
+            return -1;
+        }
         JVal *v = j_parse(line, strlen(line));
         free(line);
         if (!v) {
@@ -449,6 +466,11 @@ static int mcp_request(McpServer *s, const char *method, JVal *params,
         j_free(v);
         return 0;
     }
+}
+
+static int mcp_request(McpServer *s, const char *method, JVal *params,
+                       int timeout_ms, JVal **result) {
+    return mcp_request_cancel(s, method, params, timeout_ms, NULL, result);
 }
 
 /* ---- discovery ------------------------------------------------------ */
@@ -657,6 +679,16 @@ static McpServer *mcp_server_find(McpSet *m, const char *name) {
     return NULL;
 }
 
+/* Take a server away from the agents to restart, stop or question it. An
+ * agent's tool call can last long, so this never waits for one. */
+static int mcp_server_claim(McpServer *s, char *err, size_t errn) {
+    if (pthread_mutex_trylock(&s->io) == 0) return 0;
+    if (err && errn)
+        snprintf(err, errn, "MCP server '%s' is busy with a tool call; try again when it is done",
+                 s->cfg.name);
+    return -1;
+}
+
 /* start + handshake + catalog for one server; 0 on success */
 static int mcp_server_connect(McpSet *m, McpServer *s, int timeout_ms) {
     if (s->alive) return 0;
@@ -678,10 +710,15 @@ int mcp_reconnect(McpSet *m, const char *server, int timeout_ms,
     if (!s) { if (err && errn) snprintf(err, errn, "unknown MCP server '%s'", server ? server : ""); return -1; }
     if (s->cfg.disabled) { if (err && errn) snprintf(err, errn, "server '%s' is disabled", s->cfg.name); return -1; }
     if (timeout_ms <= 0) timeout_ms = FDX_MCP_DEFAULT_TIMEOUT_MS;
+    if (mcp_server_claim(s, err, errn) != 0) return -1;
+    pthread_mutex_lock(&m->mx);
     mcp_server_stop(s);
     mcp_server_clear_catalog(s);
     mcp_recount(m);
-    if (mcp_server_connect(m, s, timeout_ms) != 0) {
+    int rc = mcp_server_connect(m, s, timeout_ms);
+    pthread_mutex_unlock(&m->mx);
+    pthread_mutex_unlock(&s->io);
+    if (rc != 0) {
         if (err && errn) snprintf(err, errn, "could not reconnect '%s'", s->cfg.name);
         return -1;
     }
@@ -694,16 +731,22 @@ int mcp_set_disabled(McpSet *m, const char *server, int disabled, int timeout_ms
     McpServer *s = mcp_server_find(m, server);
     if (!s) { if (err && errn) snprintf(err, errn, "unknown MCP server '%s'", server ? server : ""); return -1; }
     if (timeout_ms <= 0) timeout_ms = FDX_MCP_DEFAULT_TIMEOUT_MS;
+    if (mcp_server_claim(s, err, errn) != 0) return -1;
+    int rc = 0;
+    pthread_mutex_lock(&m->mx);
     if (disabled) {
         mcp_server_stop(s);
         mcp_server_clear_catalog(s);
         s->cfg.disabled = 1;
         mcp_recount(m);
-        return 0;
+    } else {
+        s->cfg.disabled = 0;
+        rc = mcp_server_connect(m, s, timeout_ms);
+        if (rc != 0) s->cfg.disabled = 1;
     }
-    s->cfg.disabled = 0;
-    if (mcp_server_connect(m, s, timeout_ms) != 0) {
-        s->cfg.disabled = 1;
+    pthread_mutex_unlock(&m->mx);
+    pthread_mutex_unlock(&s->io);
+    if (rc != 0) {
         if (err && errn) snprintf(err, errn, "could not start '%s'", s->cfg.name);
         return -1;
     }
@@ -873,10 +916,39 @@ static int mcp_result_add(Sb *b, const char *s, size_t limit) {
     return 0;
 }
 
+static int mcp_call_locked(McpSet *m, const char *full_name, const char *args_json,
+                           volatile int *cancel, char **out, char *err, size_t errn);
+
 int mcp_call_tool(McpSet *m, const char *full_name, const char *args_json,
                   char **out, char *err, size_t errn) {
+    return mcp_call_tool_cancel(m, full_name, args_json, NULL, out, err, errn);
+}
+
+int mcp_call_tool_cancel(McpSet *m, const char *full_name, const char *args_json,
+                         volatile int *cancel, char **out, char *err, size_t errn) {
     if (out) *out = NULL;
     if (err && errn) err[0] = 0;
+    if (!m) {
+        if (err && errn) snprintf(err, errn, "MCP is not available");
+        return -1;
+    }
+    pthread_mutex_lock(&m->mx);
+    if (m->closing) {
+        pthread_mutex_unlock(&m->mx);
+        if (err && errn) snprintf(err, errn, "the session is stopping");
+        return -1;
+    }
+    m->calls++;
+    int rc = mcp_call_locked(m, full_name, args_json, cancel, out, err, errn);
+    if (--m->calls == 0) pthread_cond_broadcast(&m->idle);
+    pthread_mutex_unlock(&m->mx);
+    return rc;
+}
+
+/* Called and returns with m->mx held; it is released while the server works,
+ * so calls to different servers run in parallel. */
+static int mcp_call_locked(McpSet *m, const char *full_name, const char *args_json,
+                           volatile int *cancel, char **out, char *err, size_t errn) {
     const McpTool *mt = mcp_find_tool(m, full_name);
     if (!mt) {
         if (err && errn) snprintf(err, errn, "unknown MCP tool '%s'", full_name ? full_name : "");
@@ -902,10 +974,23 @@ int mcp_call_tool(McpSet *m, const char *full_name, const char *args_json,
     JVal *params = j_obj();
     j_obj_set(params, "name", j_str(mt->remote));
     j_obj_set(params, "arguments", args);
+    char server[sizeof mt->server];
+    snprintf(server, sizeof server, "%s", mt->server);
     JVal *res = NULL;
-    if (mcp_request(s, "tools/call", params, 30000, &res) != 0) {
+    /* mt may be gone once mx is released: a reconnect rebuilds the catalogue */
+    pthread_mutex_unlock(&m->mx);
+    pthread_mutex_lock(&s->io);
+    int rc = -1;
+    if (cancel && *cancel) j_free(params);
+    else rc = mcp_request_cancel(s, "tools/call", params, 30000, cancel, &res);
+    pthread_mutex_unlock(&s->io);
+    pthread_mutex_lock(&m->mx);
+    if (rc != 0) {
         j_free(res);
-        if (err && errn) snprintf(err, errn, "MCP server '%s' did not answer", mt->server);
+        if (err && errn) {
+            if (cancel && *cancel) snprintf(err, errn, "cancelled by the user");
+            else snprintf(err, errn, "MCP server '%s' did not answer", server);
+        }
         return -1;
     }
     Sb text; sb_init(&text);
@@ -986,9 +1071,10 @@ char *mcp_preview_args(const char *args, size_t max) {
     return xstrdupf("%.*s… (%zu bytes)", (int)keep, args, n);
 }
 
-JVal *mcp_tools_json(const McpSet *m) {
+JVal *mcp_tools_json(McpSet *m) {
     JVal *arr = j_arr();
     if (!m) return arr;
+    pthread_mutex_lock(&m->mx);
     for (int i = 0; i < m->n; i++) {
         for (int k = 0; k < m->srv[i].ntools; k++) {
             const McpTool *t = &m->srv[i].tools[k];
@@ -1004,6 +1090,7 @@ JVal *mcp_tools_json(const McpSet *m) {
             j_arr_add(arr, o);
         }
     }
+    pthread_mutex_unlock(&m->mx);
     return arr;
 }
 
@@ -1093,7 +1180,10 @@ int mcp_get_prompt(McpSet *m, const char *server, const char *name,
     j_obj_set(params, "name", j_str(name));
     j_obj_set(params, "arguments", args);
     JVal *res = NULL;
-    if (mcp_request(s, "prompts/get", params, 30000, &res) != 0) {
+    if (mcp_server_claim(s, err, errn) != 0) { j_free(params); return -1; }
+    int rc = mcp_request(s, "prompts/get", params, 30000, &res);
+    pthread_mutex_unlock(&s->io);
+    if (rc != 0) {
         j_free(res);
         if (err && errn) snprintf(err, errn, "prompt '%s' failed on server '%s'", name, server);
         return -1;
@@ -1160,12 +1250,24 @@ McpSet *mcp_set_new(void) {
         m->srv[i].pid = -1;
         m->srv[i].in_fd = -1;
         m->srv[i].out_fd = -1;
+        pthread_mutex_init(&m->srv[i].io, NULL);
     }
+    pthread_mutex_init(&m->mx, NULL);
+    pthread_cond_init(&m->idle, NULL);
     return m;
 }
 
 void mcp_set_free(McpSet *m) {
     if (!m) return;
+    /* Agent threads may be waiting for an answer: end the servers, which ends
+     * the calls, and free nothing before the last call has returned. */
+    pthread_mutex_lock(&m->mx);
+    m->closing = 1;
+    if (m->calls)
+        for (int i = 0; i < m->n; i++)
+            if (m->srv[i].pid > 0) kill(m->srv[i].pid, SIGKILL);
+    while (m->calls) pthread_cond_wait(&m->idle, &m->mx);
+    pthread_mutex_unlock(&m->mx);
     for (int i = 0; i < m->n; i++) {
         McpServer *s = &m->srv[i];
         mcp_server_stop(s);
@@ -1188,5 +1290,8 @@ void mcp_set_free(McpSet *m) {
         s->nprompts = 0;
         sb_free(&s->rbuf);
     }
+    for (int i = 0; i < FDX_MCP_MAX_SERVERS; i++) pthread_mutex_destroy(&m->srv[i].io);
+    pthread_mutex_destroy(&m->mx);
+    pthread_cond_destroy(&m->idle);
     free(m);
 }

@@ -380,14 +380,27 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
 
     } else if (!strcmp(method, "agent.send_message")) {
         const char *text = j_as_str(j_obj_get(pl, "text"), "");
+        /* A sender that cannot be used must fail: without one the message
+         * would count as the user's own words. */
+        const JVal *fv = j_obj_get(pl, "from"), *rv = j_obj_get(pl, "reply_to");
+        const char *from = j_as_str(fv, NULL), *reply_to = j_as_str(rv, NULL);
+        int bad_sender = (fv && !(from && from[0] && sagent_sender_valid(from))) ||
+                         (rv && !(from && reply_to && sagent_sender_valid(reply_to)));
         if (!text[0]) {
             ok = 0;
             j_free(resp);
             resp = NULL;
             respond_error(cl, rid, "bad_request", "text required");
+        } else if (bad_sender) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "bad_request",
+                          "from must be one non-empty line of at most 256 bytes; "
+                          "reply_to likewise, and it needs from");
         } else {
             int queued = 0;
-            sagent_send_message(s, text, j_obj_get(pl, "attachments"), &queued);
+            sagent_send_message(s, text, j_obj_get(pl, "attachments"), from, reply_to, &queued);
             j_obj_set(resp, "queued", j_bool(queued));
         }
 
