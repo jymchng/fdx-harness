@@ -845,6 +845,17 @@ def render_subagent():
         settle(app)
         goldens["58-team-import-json"] = frame(app)
         send(app, "\x1b", 0.3)                          # close the diff
+        send(app, "I", 0.3)                             # import a roster with problems
+        bad = ('[{"name":"lead-1","status":"Running","bogus":1},'
+               '{"name":"lead-1","status":"Completed"},'
+               '{"name":"ghost","status":"banana"},'
+               '{"status":"Completed"}]')
+        send(app, "\x1b[200~" + bad + "\x1b[201~", 0.6)
+        send(app, "\r", 0.6)
+        assert wait_for(app, "duplicate agent name", 3.0), "import warnings"
+        settle(app)
+        goldens["59-team-import-warnings"] = frame(app)
+        send(app, "\x1b", 0.3)                          # close the diff
         send(app, "\x1b[A", 0.2)                        # back to the coder row
         send(app, "v", 0.6)                             # open the subagent transcript
         assert wait_for(app, "From main / lead-1 / coder-2", 6.0), "subagent transcript"

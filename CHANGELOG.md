@@ -29,6 +29,7 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Team roster import validation: the diff view now warns precisely about duplicate agent names, unknown or missing fields, unrecognized statuses and mixed Markdown/JSON rows, without applying anything (first duplicate kept, bad rows skipped). `ux_roster_parse_ex` collects the warnings and `tests/test_ux` covers each case.
 - Team roster diff detail: `I` imports a roster and now shows field-level changes per agent (status, task, parent, queued count) plus a summary bar. In the diff view `M`/`J` switch the rendered diff between Markdown and JSON and `C` copies it to the yank ring; it stays strictly read-only.
 - Team roster import/diff: `I` opens a paste prompt for an exported roster (Markdown table or JSON); Enter shows a read-only diff against the current team (`+` new, `-` missing, `~` changed status/task, unchanged count). It never creates or modifies agents; `Esc` closes, PgUp/PgDn scrolls.
 - Team roster export: `E` exports the current filtered/sorted/grouped view as Markdown (or `J` for JSON) with agent name, status, parent, elapsed, task and queued-message count. The result is copied to the yank ring; `C` copies again and `S` saves it to a project-relative file with confirmation.

@@ -149,6 +149,11 @@ typedef struct {
  * Returns 0 and fills out/n, or -1 with err set. */
 int ux_roster_parse(const char *text, UxRosterEntry *out, size_t max,
                     size_t *n, char *err, size_t errn);
+/* Same, also collecting precise warnings (duplicate names, unknown/missing
+ * fields, unrecognized statuses, mixed Markdown/JSON rows) into warn. */
+int ux_roster_parse_ex(const char *text, UxRosterEntry *out, size_t max,
+                       size_t *n, char *err, size_t errn,
+                       char *warn, size_t warnn);
 /* Human-readable diff: + new, - missing, ~ changed status/task/parent/queued.
  * `format` is UX_ROSTER_MD (text) or UX_ROSTER_JSON. */
 char *ux_roster_diff(const UxTeamAgent *cur, size_t ncur,

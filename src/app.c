@@ -2809,7 +2809,8 @@ static void team_import_submit(App *ap) {
     ap->team_import_diff = NULL;
     ap->team_import_n = 0;
     ap->team_import_format = UX_ROSTER_MD;
-    if (ux_roster_parse(ap->team_import_ed.buf.s, rows, 64, &nr, err, sizeof err) != 0) {
+    if (ux_roster_parse_ex(ap->team_import_ed.buf.s, rows, 64, &nr, err, sizeof err,
+                           ap->team_import_warn, sizeof ap->team_import_warn) != 0) {
         ap->team_import_diff = xstrdupf("Import error: %s", err[0] ? err : "could not parse roster");
     } else {
         ap->team_import_n = nr < 64 ? nr : 64;
@@ -3519,6 +3520,7 @@ static void dispatch(App *ap, Key *k) {
                 if (k->code == K_ESC || k->code == CTRL_KEY('c') || k->code == CTRL_KEY('g')) {
                     free(ap->team_import_diff);
                     ap->team_import_diff = NULL;
+                    ap->team_import_warn[0] = 0;
                     ap->team_import_scroll = 0;
                     ap->dirty = 1;
                     break;
@@ -3800,6 +3802,7 @@ static void dispatch(App *ap, Key *k) {
                         ed_clear(&ap->team_import_ed);
                         free(ap->team_import_diff);
                         ap->team_import_diff = NULL;
+                        ap->team_import_warn[0] = 0;
                     } else if (k->cp == 'p' || k->cp == 'P') {
                         team_apply(ap, "agent.pause", "paused");
                     } else if (k->cp == 'r' || k->cp == 'R') {

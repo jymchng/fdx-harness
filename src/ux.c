@@ -12,6 +12,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <strings.h>
+#include <stdarg.h>
 #include <time.h>
 
 /* ---------- slash command registry ---------- */
@@ -895,41 +896,105 @@ static void roster_trim(char *s) {
     }
 }
 
+static void warn_add(char *warn, size_t warnn, const char *fmt, ...) {
+    if (!warn || warnn == 0) return;
+    size_t len = strlen(warn);
+    if (len + 1 >= warnn) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(warn + len, warnn - len, fmt, ap);
+    va_end(ap);
+    len = strlen(warn);
+    if (len + 1 < warnn) { warn[len] = '\n'; warn[len + 1] = 0; }
+}
+
+static int roster_status_known(const char *s) {
+    if (!s || !*s) return 0;
+    return strcasestr(s, "run") || strcasestr(s, "work") || strcasestr(s, "wait") ||
+           strcasestr(s, "pend") || strcasestr(s, "idle") || strcasestr(s, "paus") ||
+           strcasestr(s, "complet") || strcasestr(s, "done") || strcasestr(s, "fail") ||
+           strcasestr(s, "stop") || strcasestr(s, "cancel") || strcasestr(s, "dead");
+}
+
+static int roster_has_name(const UxRosterEntry *out, size_t n, const char *name) {
+    for (size_t i = 0; i < n; i++) if (!strcmp(out[i].name, name)) return 1;
+    return 0;
+}
+
 int ux_roster_parse(const char *text, UxRosterEntry *out, size_t max,
                     size_t *n, char *err, size_t errn) {
+    return ux_roster_parse_ex(text, out, max, n, err, errn, NULL, 0);
+}
+
+int ux_roster_parse_ex(const char *text, UxRosterEntry *out, size_t max,
+                       size_t *n, char *err, size_t errn,
+                       char *warn, size_t warnn) {
     if (n) *n = 0;
     if (err && errn) err[0] = 0;
+    if (warn && warnn) warn[0] = 0;
     if (!text || !*text) { if (err && errn) snprintf(err, errn, "empty roster"); return -1; }
 
     JVal *root = j_parse(text, strlen(text));
     if (root && root->t == J_ARR) {
+        /* mixed-form check: Markdown rows next to a JSON array */
+        const char *q = text;
+        while (*q) {
+            const char *nl = strchr(q, '\n');
+            size_t len = nl ? (size_t)(nl - q) : strlen(q);
+            const char *r = q;
+            while (len && (*r == ' ' || *r == '\t')) { r++; len--; }
+            if (len && *r == '|') {
+                warn_add(warn, warnn, "mixed formats: Markdown row ignored in JSON import");
+                break;
+            }
+            q = nl ? nl + 1 : q + strlen(q);
+        }
         size_t k = 0;
-        for (size_t i = 0; i < j_arr_len(root) && k < max; i++) {
+        for (size_t i = 0; i < j_arr_len(root); i++) {
             JVal *o = j_arr_get(root, i);
-            if (!o || o->t != J_OBJ) continue;
+            if (!o || o->t != J_OBJ) {
+                warn_add(warn, warnn, "row %zu: not an object, ignored", i + 1);
+                continue;
+            }
+            for (size_t f = 0; f < o->n; f++) {
+                const char *key = o->keys[f];
+                if (strcmp(key, "name") && strcmp(key, "status") && strcmp(key, "parent") &&
+                    strcmp(key, "elapsed_seconds") && strcmp(key, "task") && strcmp(key, "queued"))
+                    warn_add(warn, warnn, "row %zu: unknown field \"%s\" ignored", i + 1, key);
+            }
             const char *name = j_as_str(j_obj_get(o, "name"), "");
-            if (!name[0]) continue;
-            snprintf(out[k].name, sizeof out[k].name, "%s", name);
-            snprintf(out[k].status, sizeof out[k].status, "%s",
-                     j_as_str(j_obj_get(o, "status"), ""));
-            snprintf(out[k].parent, sizeof out[k].parent, "%s",
-                     j_as_str(j_obj_get(o, "parent"), ""));
-            out[k].elapsed = j_as_long(j_obj_get(o, "elapsed_seconds"), 0);
-            out[k].queued = (int)j_as_long(j_obj_get(o, "queued"), 0);
-            snprintf(out[k].task, sizeof out[k].task, "%s",
-                     j_as_str(j_obj_get(o, "task"), ""));
-            k++;
+            if (!name[0]) { warn_add(warn, warnn, "row %zu: missing name, ignored", i + 1); continue; }
+            if (k < max && roster_has_name(out, k, name)) {
+                warn_add(warn, warnn, "duplicate agent name \"%s\" at row %zu ignored", name, i + 1);
+                continue;
+            }
+            const char *status = j_as_str(j_obj_get(o, "status"), "");
+            if (!status[0]) warn_add(warn, warnn, "row %zu (%s): missing status", i + 1, name);
+            else if (!roster_status_known(status))
+                warn_add(warn, warnn, "row %zu (%s): unrecognized status \"%s\"", i + 1, name, status);
+            if (k < max) {
+                snprintf(out[k].name, sizeof out[k].name, "%s", name);
+                snprintf(out[k].status, sizeof out[k].status, "%s", status);
+                snprintf(out[k].parent, sizeof out[k].parent, "%s",
+                         j_as_str(j_obj_get(o, "parent"), ""));
+                out[k].elapsed = j_as_long(j_obj_get(o, "elapsed_seconds"), 0);
+                out[k].queued = (int)j_as_long(j_obj_get(o, "queued"), 0);
+                snprintf(out[k].task, sizeof out[k].task, "%s",
+                         j_as_str(j_obj_get(o, "task"), ""));
+                k++;
+            }
         }
         j_free(root);
         if (n) *n = k;
-        if (k == 0) { if (err && errn) snprintf(err, errn, "no roster rows"); return -1; }
+        if (k == 0) { if (err && errn) snprintf(err, errn, "no usable roster rows"); return -1; }
         return 0;
     }
     j_free(root);
 
     size_t k = 0;
+    int rownum = 0, mixed_warned = 0;
     const char *p = text;
-    while (*p && k < max) {
+    while (*p) {
         const char *nl = strchr(p, '\n');
         size_t len = nl ? (size_t)(nl - p) : strlen(p);
         char line[1024];
@@ -937,6 +1002,12 @@ int ux_roster_parse(const char *text, UxRosterEntry *out, size_t max,
         memcpy(line, p, len);
         line[len] = 0;
         p = nl ? nl + 1 : p + strlen(p);
+        const char *r = line;
+        while (*r == ' ' || *r == '\t') r++;
+        if (!mixed_warned && (*r == '{' || *r == '[')) {
+            warn_add(warn, warnn, "mixed formats: JSON row ignored in Markdown import");
+            mixed_warned = 1;
+        }
         char *bar = strchr(line, '|');
         if (!bar) continue;
         char cells[8][512];
@@ -957,16 +1028,29 @@ int ux_roster_parse(const char *text, UxRosterEntry *out, size_t max,
         }
         if (nc < 2) continue;
         if (!cells[0][0] || !strcmp(cells[0], "Agent") || strstr(cells[0], "---")) continue;
-        snprintf(out[k].name, sizeof out[k].name, "%.31s", cells[0]);
-        snprintf(out[k].status, sizeof out[k].status, "%.63s", cells[1]);
-        snprintf(out[k].parent, sizeof out[k].parent, "%.31s", nc > 2 ? cells[2] : "");
-        out[k].elapsed = nc > 3 ? atol(cells[3]) : 0;
-        snprintf(out[k].task, sizeof out[k].task, "%.255s", nc > 4 ? cells[4] : "");
-        out[k].queued = nc > 5 ? atoi(cells[5]) : 0;
-        k++;
+        rownum++;
+        if (nc < 6)
+            warn_add(warn, warnn, "row %d (%s): expected 6 columns, got %d", rownum, cells[0], nc);
+        if (k < max && roster_has_name(out, k, cells[0])) {
+            warn_add(warn, warnn, "duplicate agent name \"%s\" at row %d ignored", cells[0], rownum);
+            continue;
+        }
+        if (!cells[1][0])
+            warn_add(warn, warnn, "row %d (%s): missing status", rownum, cells[0]);
+        else if (!roster_status_known(cells[1]))
+            warn_add(warn, warnn, "row %d (%s): unrecognized status \"%s\"", rownum, cells[0], cells[1]);
+        if (k < max) {
+            snprintf(out[k].name, sizeof out[k].name, "%.31s", cells[0]);
+            snprintf(out[k].status, sizeof out[k].status, "%.63s", cells[1]);
+            snprintf(out[k].parent, sizeof out[k].parent, "%.31s", nc > 2 ? cells[2] : "");
+            out[k].elapsed = nc > 3 ? atol(cells[3]) : 0;
+            snprintf(out[k].task, sizeof out[k].task, "%.255s", nc > 4 ? cells[4] : "");
+            out[k].queued = nc > 5 ? atoi(cells[5]) : 0;
+            k++;
+        }
     }
     if (n) *n = k;
-    if (k == 0) { if (err && errn) snprintf(err, errn, "no roster rows"); return -1; }
+    if (k == 0) { if (err && errn) snprintf(err, errn, "no usable roster rows"); return -1; }
     return 0;
 }
 

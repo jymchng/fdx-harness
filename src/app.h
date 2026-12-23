@@ -156,6 +156,7 @@ typedef struct {
     int team_import_active;        /* paste prompt owns the keys */
     Editor team_import_ed;
     char *team_import_diff;        /* read-only diff text (owned) */
+    char team_import_warn[2048];    /* parser warnings shown above the diff */
     int team_import_scroll;
     UxRosterEntry team_import_rows[64];
     size_t team_import_n;

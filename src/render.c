@@ -985,11 +985,28 @@ static void draw_team(App *ap, int y0, int rows) {
     if (listrows < 1) listrows = 1;
     if (ap->team_import_diff) {
         /* read-only roster diff, scrolled by PgUp/PgDn */
+        int top = y0;
+        if (ap->team_import_warn[0]) {
+            const char *w = ap->team_import_warn;
+            int wl = 0;
+            while (w && *w && wl < 3 && top < y0 + rows - 2) {
+                const char *nl = strchr(w, '\n');
+                size_t len = nl ? (size_t)(nl - w) : strlen(w);
+                char *raw = xstrndup(w, len);
+                char *cut = ellipsize(raw, W);
+                put_text(0, top++, cut, ux_color(UXC_WARNING), 0, W);
+                free(cut); free(raw);
+                wl++;
+                w = nl ? nl + 1 : w + len;
+            }
+            if (top < y0 + rows - 1) top++;
+        }
         const char *d = ap->team_import_diff;
         int total = 0;
         for (const char *q = d; *q; q++) if (*q == '\n') total++;
         total++;
-        int view = rows - 1;
+        int view = rows - 1 - (top - y0);
+        if (view < 1) view = 1;
         int maxoff = total > view ? total - view : 0;
         if (ap->team_import_scroll > maxoff) ap->team_import_scroll = maxoff;
         if (ap->team_import_scroll < 0) ap->team_import_scroll = 0;
@@ -1004,7 +1021,7 @@ static void draw_team(App *ap, int y0, int rows) {
                 int fg = raw[0] == '+' ? ux_color(UXC_SUCCESS)
                        : raw[0] == '-' ? ux_color(UXC_ERROR)
                        : raw[0] == '~' ? ux_color(UXC_WARNING) : FG_GRAY;
-                put_text(0, y0 + shown++, cut, fg, 0, W);
+                put_text(0, top + shown++, cut, fg, 0, W);
                 free(cut); free(raw);
             }
             q = nl ? nl + 1 : q + len;

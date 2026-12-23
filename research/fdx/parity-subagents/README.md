@@ -371,3 +371,21 @@ missing and one new agent.
 
 Visual goldens: `57-team-import-diff` (Markdown detail + summary) and
 `58-team-import-json`.
+
+### Follow-up: import validation
+
+`ux_roster_parse_ex` keeps the parsed rows and also fills a warning buffer:
+
+- duplicate agent names (the first row is kept, later ones are skipped);
+- unknown JSON fields (`"bogus" ignored`) and missing `name` rows;
+- missing or unrecognized statuses (matched against the run/wait/pause/
+  complete/fail/stop vocabulary);
+- mixed formats (Markdown rows in a JSON import, JSON lines in a Markdown
+  import);
+- short Markdown rows (fewer than the six exported columns).
+
+The diff view prints up to three warning lines above the diff; import is still
+strictly read-only. `tests/test_ux` covers Markdown duplicates, a bad status,
+mixed rows, and JSON unknown/missing fields. Visual golden
+`59-team-import-warnings` imports a roster with an unknown field, a duplicate,
+a bad status and a missing name.

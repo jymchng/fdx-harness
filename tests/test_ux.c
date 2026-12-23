@@ -128,6 +128,25 @@ static void test_permissions_and_modes(void) {
     const char *js = "[{\"name\":\"lead-1\",\"status\":\"Running\",\"task\":\"hello\"}]";
     CHECK(ux_roster_parse(js, rows, 8, &nr, rerr, sizeof rerr) == 0 && nr == 1);
     CHECK(ux_roster_parse("{}", rows, 8, &nr, rerr, sizeof rerr) == -1);
+    char warn[1024];
+    const char *badmd =
+        "| Agent | Status | Parent | Elapsed | Task | Queued |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
+        "| lead-1 | Running | main | 1s | a | 0 |\n"
+        "| lead-1 | Completed | main | 2s | b | 0 |\n"
+        "| ghost | banana | main | 3s | c | 0 |\n"
+        "{\"name\":\"mixed\"}\n";
+    CHECK(ux_roster_parse_ex(badmd, rows, 8, &nr, rerr, sizeof rerr, warn, sizeof warn) == 0);
+    CHECK(nr == 2);
+    CHECK(strstr(warn, "duplicate agent name \"lead-1\""));
+    CHECK(strstr(warn, "unrecognized status \"banana\""));
+    CHECK(strstr(warn, "mixed formats"));
+    const char *badjson = "[{\"name\":\"a\",\"status\":\"Running\",\"bogus\":1},"
+                          "{\"status\":\"Completed\"}]";
+    CHECK(ux_roster_parse_ex(badjson, rows, 8, &nr, rerr, sizeof rerr, warn, sizeof warn) == 0);
+    CHECK(nr == 1);
+    CHECK(strstr(warn, "unknown field \"bogus\""));
+    CHECK(strstr(warn, "missing name"));
     UxTeamAgent cur[2] = {
         { "lead-1", "Completed", "main", "hello", 12, 0 },
         { "coder-2", "Completed", "lead-1", "nested", 5, 0 },
