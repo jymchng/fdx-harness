@@ -430,6 +430,12 @@ static void md_inline_range(Sb *b, Sb *mask, int attrs, const char *s,
     while (i < to) {
         char c = s[i];
         if (c == '\\' && i + 1 < to) { em_ch(b, mask, s[i + 1], attrs); i += 2; continue; }
+        /* the reference leaves &amp; etc. literal but renders &nbsp; as a space */
+        if (c == '&' && i + 6 <= to && !strncmp(s + i, "&nbsp;", 6)) {
+            em_ch(b, mask, ' ', attrs);
+            i += 6;
+            continue;
+        }
         if (c == '`') {
             size_t j = i;
             while (j < to && s[j] == '`') j++;
@@ -591,6 +597,19 @@ static int md_hr(const char *s) {
         else if (*s != ' ' && *s != '\t' && *s != '\r') return 0;
     }
     return cnt >= 3;
+}
+
+/* A line that starts a raw HTML block (not an autolink/email). */
+static int md_html_block(const char *s) {
+    s = md_skip_ws(s);
+    if (*s != '<') return 0;
+    const char *p = s + 1;
+    if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z'))) return 0;
+    const char *gt = strchr(p, '>');
+    if (!gt) return 0;
+    for (const char *q = p; q < gt; q++)
+        if ((q[0] == ':' && q[1] == '/' && q[2] == '/') || q[0] == '@') return 0;
+    return 1;
 }
 
 /* ---- pipe tables ---- */
@@ -1047,6 +1066,15 @@ static void md_render(SegLines *out, int width, const char *text, int cont) {
                 for (size_t k = body; k < j; k++) md_code_line(&md, lines[k], k == body);
             }
             i = j < n ? j + 1 : n;
+            continue;
+        }
+        if (md_html_block(lines[i])) {
+            /* raw HTML is passed through line by line (the reference keeps
+             * the author's line breaks and indentation) */
+            while (i < n && !md_blank_line(lines[i])) {
+                md_code_line(&md, lines[i], 0);
+                i++;
+            }
             continue;
         }
         const char *ht;

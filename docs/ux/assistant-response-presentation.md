@@ -156,3 +156,11 @@ nouns are files/commands/searches/directories per verb). The transcript view
 Assistant text that follows a tool result starts a new `●` block instead of
 continuing the previous reply with an indent, matching the reference capture
 in `research/fdx/parity-conversation/`.
+
+## Inline HTML and entities
+
+The reference leaves entities and inline tags literal (`&amp;`, `&lt;`,
+`&#39;`, `<b>`, `<i>`, `<code>`, `<u>`, `<br>`) and only renders `&nbsp;` as a
+space; fdx now matches that. Raw HTML blocks keep their own line breaks and
+indentation instead of being joined into one paragraph. Captures:
+`research/fdx/parity-markdown/cc-html.ansi` and `fdx-html.ansi`.

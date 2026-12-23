@@ -539,6 +539,17 @@ int main(void) {
         img = render_md("[web](https://example.com \"Web title\")", 80);
         CHECK(has(img, "web (https://example.com) (\"Web title\")"));
         free(img);
+        /* entities: only &nbsp; becomes a space, like the reference */
+        char *ent = render_md("a&nbsp;b &amp; c", 80);
+        CHECK(has(ent, "a b &amp; c"));
+        free(ent);
+        /* raw HTML keeps its lines and indentation (not joined) */
+        char *raw = render_md("<div>\n  <p>hi <b>there</b></p>\n</div>", 80);
+        CHECK(has(raw, "<div>\n"));
+        CHECK(has(raw, "    <p>hi <b>there</b></p>\n"));
+        CHECK(has(raw, "  </div>"));
+        CHECK(!has(raw, "<div> <p>"));
+        free(raw);
         char *o = render_md("```c\nint main(void) {\n    return 0;\n}\n```", 80);
         CHECK(has(o, "● int main(void) {\n"));
         CHECK(has(o, "\n      return 0;\n"));
