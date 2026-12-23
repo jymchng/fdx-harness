@@ -65,6 +65,7 @@ const UxCmd UX_COMMANDS[] = {
  * /new is an alias of /clear. */
 static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
     { "/reset",         "/clear" },
+    { "/proactive",     "/loop" },
     { "/quit",          "/exit" },
     { "/detach",        "/exit" },
     { "/settings",      "/config" },
