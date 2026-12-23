@@ -3881,7 +3881,6 @@ void app_do_command(App *ap, const char *line) {
         ap->focus = !ap->focus;
         sys_msg(ap, ap->focus ? "Focus view on (/focus to exit)." : "Focus view off.");
         ap->dirty = 1;
-    }
     } else if (!strcmp(cmd, "/notifications")) {
         char *text = ux_toast_list_text(&ap->toasts);
         sys_msg(ap, text);
