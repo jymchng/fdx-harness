@@ -1,0 +1,40 @@
+[1m ▟██████▙  fdx 4.0.62[0m
+[1m █  ✻   █  [0msession-1db1721a ✓ · gpt-6-luna
+[1m ▜██████▛  [0;2m/data/tmp/parity-c-project[0m
+
+[1m> [0mRead missing.txt (expect an error), then read README.md. Then reply in three short paragraphs and finish with one very
+  long line of about 200 words about how wrapping works.
+[1m⏺ Read missing.txt · cannot read file: missing.txt  ✗[0m
+  ⎿ Error: cannot read file: missing.txt
+[2m    … +1 lines (ctrl+o to expand)[0m
+[1m⏺ Read README.md[0;2m  ✓[0m
+[2m  ⎿ Waiting for the model[0m
+  Reading missing.txt produced the expected error: the file could not be read.
+
+  README.md contains a sample heading and the text “hello world TODO.”
+
+  Wrapping controls how text flows when it reaches the edge of a line or container. In ordinary prose, a renderer
+  measures words and spaces, then moves a word to the next line when it no longer fits, while keeping the original
+  reading order and usually avoiding breaks inside words. Different settings can change that behavior: a narrow measure
+  creates more lines, a wider one creates fewer, and explicit line breaks force a new line regardless of available
+  space. In code and other unspaced text, wrapping may instead break at punctuation or even within a long token,
+  depending on the rules and whether overflow is allowed. Soft wrapping changes only the display; it does not insert
+  newline characters into the underlying text. Hard wrapping, by contrast, inserts actual line breaks, which can affect
+  editing, files, and copy-and-paste. Good wrapping balances readability with layout: lines that are too long are tiring
+  to scan, while lines that are too short interrupt the flow. Indentation, hyphenation, whitespace handling, and
+  responsive container size can all influence the result, so the same text may wrap differently across editors,
+  terminals, and screens.
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0;7mT[0;2mry "how does this project work?"[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

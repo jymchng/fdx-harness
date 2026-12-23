@@ -281,7 +281,7 @@ static void test_schema(void) {
         JVal *a = tool_schema_build(anthropic), *b = tool_schema_build(anthropic);
         char *sa = j_dump(a), *sb = j_dump(b);
         CHECK(!strcmp(sa, sb));
-        CHECK(j_arr_len(a) == 12);
+        CHECK(j_arr_len(a) == 14);
         for (size_t i = 0; i < j_arr_len(a); i++) {
             JVal *d = j_arr_get(a, i);
             if (!anthropic) d = j_obj_get(d, "function");
@@ -689,6 +689,16 @@ static void test_dialect(int anthropic) {
     CHECK(count(res, "|1|Cancelled by the user") == 2);
     CHECK(strstr(res, "|1|partial\n(exit 3)"));
     free(res); j_free(req);
+    /* the failure output is kept in the transcript detail, not just sent
+     * back to the model */
+    int saw_partial = 0;
+    for (size_t i = 0; i < r.a->conv.n; i++) {
+        Msg *m = r.a->conv.msgs[i];
+        if (m->type == MSG_ACTIVITY && m->act.status == ACT_FAIL &&
+            m->act.detail && strstr(m->act.detail, "partial"))
+            saw_partial = 1;
+    }
+    CHECK(saw_partial);
     mgr_free(&r.mgr);
 
     /* step limit: a clear message, and the history can be continued */

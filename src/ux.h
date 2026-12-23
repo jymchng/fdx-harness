@@ -79,12 +79,21 @@ const char *ux_perm_label(UxPermOption o);
 int ux_perm_options(int exec, UxPermOption *out);
 /* True when this approval is an exec-class one (command/Bash). */
 int ux_perm_is_exec(const char *tool, const char *title);
+/* Whether a team-panel action makes sense for an agent status:
+ *   's' stop · 'm' message · 'r' resume/retry · 'a' acknowledge completion */
+int ux_agent_action_enabled(const char *status, char action);
+/* Breadcrumb for a subagent transcript: "From main / <parent> / <name>". */
+void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t n);
 
 /* Footer hints for the Agents Hub, filling as many actions as fit `width`.
  * Actions, in priority order, cover attach, reply, details, help, select,
  * new session, rename, compact and (with the details pane) agent select and
  * stop. Returns how many were included; out is always NUL-terminated. */
 int ux_hub_hints(int width, int details, char *out, size_t n);
+/* One-line session summary for the Agents Hub header, e.g.
+ * "1 waiting · 3 working · 2 completed"; zero counts are omitted. */
+void ux_hub_count_line(int waiting, int working, int ready, int completed,
+                       char *out, size_t n);
 
 /* Plan approval choices, in display order: the safe default first. */
 typedef enum {
@@ -375,7 +384,40 @@ typedef enum {
 } UxMode;
 
 const char *ux_mode_label(UxMode m);   /* "manual", "accept edits on", ... */
-const char *ux_mode_pill(UxMode m);    /* "⏵⏵ accept edits on" style pill or NULL */
+const char *ux_mode_pill(UxMode m);
+/* Note sent to the model when a plan is approved or rejected: the user's
+ * comment, and the edited plan when they changed it. NULL when neither. */
+char *ux_plan_note(const char *comment, const char *plan, int edited);
+
+/* ---- plan revision history ---- */
+#define UX_PLAN_HISTORY_MAX 16
+typedef struct {
+    char **v;      /* owned revisions, oldest first */
+    size_t n, cap;
+    size_t sel;    /* the revision on screen */
+} UxPlanHistory;
+
+void ux_plan_history_free(UxPlanHistory *h);
+/* Adds a revision (an identical consecutive one is not stored), selects it
+ * and returns its index. Keeps the newest UX_PLAN_HISTORY_MAX entries. */
+size_t ux_plan_history_push(UxPlanHistory *h, const char *plan);
+/* The selected revision, or NULL when empty. */
+const char *ux_plan_history_current(const UxPlanHistory *h);
+/* Moves the selection by delta (clamped). Returns 1 when it moved. */
+int ux_plan_history_step(UxPlanHistory *h, int delta);
+
+/* mode a plan approval leaves the session in (accept edits or manual) */
+UxMode ux_plan_approval_mode(int accept_edits);
+/* Leave-with-changes prompt for the /config popup (writes into buf). */
+void ux_settings_leave_prompt(int changed, char *buf, size_t n);
+/* Import confirmation line for the /config command. */
+void ux_settings_import_summary(int applied, char *buf, size_t n);
+/* "active: <name>" or "active: custom". */
+void ux_settings_profile_label(const char *active, char *buf, size_t n);
+/* Profile picker row: "<name>" plus " · active" when it is the active one. */
+void ux_profile_row(const char *name, const char *active, char *buf, size_t n);
+/* One-line key legend for the /config settings popup. */
+void ux_settings_key_help(char *buf, size_t n);
 UxMode ux_mode_next(UxMode m);
 /* Canonical Claude Code name for the session IPC ("default", "acceptEdits",
  * "plan", "auto", "dontAsk", "bypassPermissions"). */
@@ -414,6 +456,9 @@ const char *ux_image_media_type(const char *path);
 /* Whether the terminal understands OSC 8 hyperlinks. FDX_HYPERLINKS=0/1
  * overrides; otherwise common terminal programs and tmux are accepted. */
 int ux_hyperlinks_supported(void);
+
+/* Request-status text that must not survive as a completed tool row detail. */
+int ux_transient_activity(const char *s);
 
 /* ---------- display helpers ---------- */
 

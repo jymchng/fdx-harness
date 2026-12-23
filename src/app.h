@@ -15,12 +15,14 @@
 #include "agent/agent.h"
 #include "agent/provider.h"
 #include "session/manager.h"
+#include "session/actions.h"
 #include "tui_client.h"
 #include <pthread.h>
 
 typedef enum {
     ST_CONVERSATION,
     ST_TRUST,              /* workspace trust prompt (first run in a directory) */
+    ST_TRUST_MANAGER,      /* trusted directories: revoke/reset (settings view) */
     ST_AGENTS_HUB,
     ST_TEAM,               /* in-session agents panel (PRD 15.1) */
     ST_TASKS,              /* background terminal/shell manager */
@@ -31,10 +33,11 @@ typedef enum {
     ST_TRANSCRIPT,         /* Ctrl+O transcript viewer */
     ST_RESUME,             /* persisted-conversation picker (--resume) */
     ST_REWIND,             /* checkpoint menu (/rewind, double Esc) */
+    ST_SUBAGENT,           /* read-only transcript of one team agent */
     ST_EXIT
 } AppState;
 
-enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME };
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES };
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
@@ -59,6 +62,22 @@ typedef struct {
     size_t total;                    /* matches, including those past the view */
     int sel;
     size_t token_start; /* byte offset of "/" or "@" token in the editor */
+    /* POPUP_SETTINGS: search, row mapping, baseline and confirmation state */
+    char query[64];
+    int settings_rows[16];
+    int settings_count;
+    int settings_before[16];
+    char settings_mode_before[24];
+    int searching;
+    int confirm_leave;
+    char notice[512];
+    /* POPUP_PROFILES: search, inline name entry and confirmation state */
+    char profile_query[FDX_PROFILE_NAME_MAX];
+    int profile_searching;
+    int profile_mode; /* 0 browse, 1 save-as, 2 rename, 3 delete, 4 apply */
+    char profile_input[FDX_PROFILE_NAME_MAX];
+    char profile_pending[FDX_PROFILE_NAME_MAX];
+    char profile_preview[512];
 } Popup;
 
 /* One row of the Agents Hub: either a lifecycle section header (selectable,
@@ -73,6 +92,11 @@ typedef struct {
 
 typedef struct {
     Config cfg;
+    /* /config import=<json> is previewed first; import_apply commits it. */
+    char config_import_json[4096];
+    char config_import_conflict[16];
+    char config_import_preview[512];
+    int config_import_ready;
     char *root;
     char *root_label;    /* tilde-abbreviated */
     char *hist_path;     /* persistent prompt history for this project dir */
@@ -95,6 +119,12 @@ typedef struct {
     int hub_sel;
     int trust_sel;                   /* workspace trust prompt: 0 = exit, 1 = trust */
     int trust_declined;              /* the user declined the trust prompt */
+    int trust_parent_found;          /* an ancestor is trusted (never inherited) */
+    char trust_parent[1024];         /* nearest trusted ancestor, for the explanation */
+    char **trust_v;                  /* trust manager: trusted directories (owned) */
+    size_t trust_n;
+    int trustm_sel;
+    int64_t trustm_reset_ms;         /* double-press reset-all confirmation */
     int hub_compact;                 /* Ctrl+S: flat status rows instead of sections */
     HubRow *hub_rows;                /* sorted, filtered hub rows (headers + sessions) */
     size_t hub_rows_n;
@@ -155,9 +185,32 @@ typedef struct {
     int sel_pair_active;
     char pane_copy_kind[24];
     int appr_plan_off;         /* plan dialog scroll offset (lines) */
+    int appr_plan_edited;      /* the user edited the plan before deciding */
     int diff_sel, diff_open, diff_off;
     /* in-session agents panel (PRD 15.1) */
     int team_sel;
+    int team_expanded;             /* Enter / Ctrl+O: show the selected agent's details */
+    int team_confirm_stop;         /* S pressed once: press again to stop */
+    int team_msg_active;           /* M compose owns the keys */
+    Editor team_msg_ed;
+    char team_ack[32][32];          /* locally acknowledged completed agents */
+    int team_nack;
+    char team_note[256];
+    int team_note_err;
+    /* read-only subagent transcript (opened from the team panel) */
+    char subagent_name[32];
+    char subagent_parent[32];
+    JVal *subagent_hist;
+    char **subagent_lines;
+    size_t subagent_nlines;
+    int subagent_off;              /* lines scrolled up from the end */
+    long subagent_elapsed;
+    int subagent_search_active;
+    Editor subagent_search_ed;
+    char subagent_query[128];
+    int subagent_match;            /* line index of the current search hit, -1 */
+    int subagent_child_idx;        /* cycling through child agents */
+    char subagent_note[128];
     JVal *team;            /* agent.list snapshot (owned) */
     int tasks_sel;
     JVal *tasks;           /* terminal.list snapshot (owned) */
@@ -220,6 +273,21 @@ typedef struct {
     volatile int create_done;
     char create_id[9];
     char create_err[256];
+
+    /* bounded automatic respawn of a dead hub session */
+    volatile int pending_respawn;
+    pthread_t respawn_thread;
+    volatile int respawn_done;
+    int respawn_rc;
+    char respawn_id[9];
+
+    /* two-step stop of a hub session, run off the UI thread */
+    StopConfirm hub_stop;
+    pthread_t hub_stop_thread;
+    volatile int hub_stop_pending;
+    volatile int hub_stop_done;
+    int hub_stop_rc;
+    char hub_stop_id[9];
 
     /* persisted-conversation picker (--resume, /resume) */
     Editor resume_ed;               /* filter query */
