@@ -109,15 +109,9 @@ fdx's `/new` creates a session.
 | `/install-github-app` `/ide` `/mcp` `/plugin` `/chrome` | integrations fdx does not have | N/A |
 | `/code-review` `/security-review` `/review` | fdx executes an adversarial review in its engine (`/diff` + review surface); not a bundled-skill clone | Adapted |
 | `/focus` `/recap` `/insights` `/export`-class reporting | `/export` implemented; reporting extras P3 | Partial |
-<<<<<<< HEAD
-<<<<<<< HEAD
 | `/output-style` `/fork` `/branch` `/import` | not implemented; tracked in roadmap with notes (`/list-agents`, `/peers` and other CC aliases resolve to their fdx target) | Unsupported |
-=======
 | `/todos` `/statusline` `/output-style` `/keybindings` `/loop` `/btw` `/subtask` `/fork` `/branch` `/background` `/notifications` `/changelog` `/bug` `/init` `/import` `/reload-*` `/autocompact` | not implemented; tracked in roadmap with notes (`/list-agents`, `/peers` and other CC aliases resolve to their fdx target) | Unsupported |
->>>>>>> origin/parity/goal-command
-=======
 | `/todos` `/statusline` `/output-style` `/keybindings` `/loop` `/goal` `/btw` `/fork` `/branch` `/background` `/notifications` `/changelog` `/bug` `/init` `/import` `/reload-*` `/autocompact` | not implemented; tracked in roadmap with notes (`/list-agents`, `/peers` and other CC aliases resolve to their fdx target) | Unsupported |
->>>>>>> origin/parity/subtask-command
 
 `[FDX]` fdx additionally registers session-runtime commands the reference
 gains from its background-session CLI: `/new`, `/files`, `/undo` —
