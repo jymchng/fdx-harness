@@ -162,6 +162,7 @@ static void test_permissions_and_modes(void) {
 
     /* Claude Code mode names parse (and unknown names are rejected) */
     CHECK(ux_mode_from_name("default") == UX_MODE_MANUAL);
+    CHECK(ux_mode_from_name("manual") == UX_MODE_MANUAL);
     CHECK(ux_mode_from_name("acceptEdits") == UX_MODE_ACCEPT_EDITS);
     CHECK(ux_mode_from_name("plan") == UX_MODE_PLAN);
     CHECK(ux_mode_from_name("auto") == UX_MODE_AUTO);

@@ -778,6 +778,34 @@ void app_build_theme_popup(App *ap) {
     popup_set_owned(ap, POPUP_THEME, items, descs, n);
 }
 
+/* defined with the permission scope helpers below */
+static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n);
+
+void app_build_settings_popup(App *ap) {
+    int n = config_setting_count();
+    char **items = xmalloc((size_t)(n + 1) * sizeof *items);
+    char **descs = xmalloc((size_t)(n + 1) * sizeof *descs);
+    for (int i = 0; i < n; i++) {
+        char value[64];
+        config_setting_value(&ap->cfg, i, value, sizeof value);
+        items[i] = xstrdup(config_setting_label(i));
+        descs[i] = xstrdup(value);
+    }
+    popup_set_owned(ap, POPUP_SETTINGS, items, descs, (size_t)n);
+}
+
+static void app_settings_adjust(App *ap, int delta) {
+    int index = ap->popup.sel;
+    if (index < 0 || index >= config_setting_count()) return;
+    if (!config_setting_adjust(&ap->cfg, index, delta)) return;
+    char path[1024];
+    perm_scope_path(ap, "user", path, sizeof path);
+    (void)config_setting_save(&ap->cfg, index, path);
+    app_build_settings_popup(ap);
+    ap->popup.sel = index;
+    ap->dirty = 1;
+}
+
 /* the text after the "/" or "@" up to the cursor; malloc'd */
 static char *popup_token(App *ap) {
     Editor *e = ap->cur ? &ap->cur->ed : &ap->new_ed;
@@ -1064,6 +1092,10 @@ static size_t items_common_prefix(char **items, size_t n) {
 
 void app_popup_accept(App *ap) {
     if (ap->popup.kind == POPUP_NONE || ap->popup.n == 0) return;
+    if (ap->popup.kind == POPUP_SETTINGS) {
+        app_settings_adjust(ap, 1);
+        return;
+    }
     if (ap->popup.kind == POPUP_MODEL) {
         app_accept_model_popup(ap, 0);
         return;
@@ -1938,10 +1970,7 @@ void app_do_command(App *ap, const char *line) {
                 memcpy(key, arg, kl); key[kl] = 0;
                 snprintf(val, sizeof val, "%s", eq + 1);
             }
-            if (!strcmp(key, "animation") && (!strcmp(val, "on") || !strcmp(val, "off"))) {
-                ap->cfg.animation = !strcmp(val, "on");
-                sys_msg(ap, xstrdupf("animation = %s", ap->cfg.animation ? "on" : "off"));
-            } else if (!strcmp(key, "theme")) {
+            if (!strcmp(key, "theme")) {
                 for (size_t i = 0; i < ux_theme_count(); i++)
                     if (!strcasecmp(ux_theme_name(i), val)) {
                         ux_theme_set(i);
@@ -1954,22 +1983,22 @@ void app_do_command(App *ap, const char *line) {
             } else if (!strcmp(key, "model")) {
                 snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%.63s", val);
                 sys_msg(ap, xstrdupf("model = %s", ap->cfg.default_model));
-            } else if (!strcmp(key, "timestamps")) {
-                ap->cfg.show_timestamps = !strcmp(val, "on");
-                sys_msg(ap, xstrdupf("show_timestamps = %s", ap->cfg.show_timestamps ? "on" : "off"));
             } else {
-                sys_msg_error(ap, "Usage: /config animation=on|off theme=<name> model=<name> timestamps=on|off");
+                int setting = config_setting_find(key);
+                if (setting >= 0 && config_setting_set(&ap->cfg, setting, val)) {
+                    char path[1024];
+                    perm_scope_path(ap, "user", path, sizeof path);
+                    (void)config_setting_save(&ap->cfg, setting, path);
+                    char shown[64];
+                    config_setting_value(&ap->cfg, setting, shown, sizeof shown);
+                    sys_msg(ap, xstrdupf("%s = %s", key, shown));
+                    ap->dirty = 1;
+                } else {
+                    sys_msg_error(ap, "Usage: /config [key=value] — animation, timestamps, auto_scroll, activity, auto_approve_reads, auto_approve_writes, auto_approve_commands, network, permission_mode, theme, model");
+                }
             }
         } else {
-            Sb b; sb_init(&b);
-            sb_addf(&b, "Settings:\n  theme = %s\n  animation = %s\n  model = %s\n  timestamps = %s\n  max_sessions = %d",
-                    ux_theme_name(ux_theme_get()),
-                    ap->cfg.animation ? "on" : "off",
-                    ap->cfg.default_model,
-                    ap->cfg.show_timestamps ? "on" : "off",
-                    ap->cfg.max_sessions);
-            sys_msg(ap, b.s);
-            sb_free(&b);
+            app_build_settings_popup(ap);
         }
     } else if (!strcmp(cmd, "/theme")) {
         if (arg[0]) {
@@ -2432,6 +2461,12 @@ static void dispatch_conversation(App *ap, Key *k) {
         switch (k->code) {
             case K_UP: if (ap->popup.sel > 0) ap->popup.sel--; return;
             case K_DOWN: if (ap->popup.sel < (int)ap->popup.n - 1) ap->popup.sel++; return;
+            case K_LEFT:
+                if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, -1); return; }
+                break;
+            case K_RIGHT:
+                if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, 1); return; }
+                break;
             case K_ENTER:
                 if (ap->popup.kind == POPUP_COMMANDS && ap->popup.n == 0) {
                     app_popup_close(ap);
@@ -2467,6 +2502,10 @@ static void dispatch_conversation(App *ap, Key *k) {
                 if (k->cp == 'y') { ed_yank_pop(e); popup_after_edit(ap); }
                 return;
             case K_CHAR: {
+                if (ap->popup.kind == POPUP_SETTINGS) {
+                    if (k->cp == ' ') app_settings_adjust(ap, 1);
+                    return;
+                }
                 char tmp[8]; int tl = 0;
                 uint32_t cp = k->cp;
                 if (cp < 0x80) tmp[tl++] = (char)cp;

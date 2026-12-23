@@ -194,6 +194,43 @@ int main(void) {
     unsetenv("FDX_DIALECT"); unsetenv("FDX_API_KEY_ENV"); unsetenv("FDX_BASE_URL");
     system("rm -rf /tmp/fdx_test_home /tmp/fdx_test_proj /tmp/fdx_test_settings.json");
 
+    /* ---- /config settings rows: adjust, validate and persist ---- */
+    config_defaults(&c);
+    CHECK(config_setting_count() >= 9);
+    CHECK(strcmp(config_setting_key(0), "animation") == 0);
+    char shown[64];
+    config_setting_value(&c, 0, shown, sizeof shown);
+    CHECK(strcmp(shown, "on") == 0);
+    int was_animation = c.animation;
+    CHECK(config_setting_adjust(&c, 0, 1) == 1);
+    CHECK(c.animation != was_animation);
+    CHECK(config_setting_adjust(&c, 0, -1) == 1);
+    CHECK(c.animation == was_animation);
+
+    int mode_row = config_setting_find("permission_mode");
+    CHECK(mode_row >= 0);
+    CHECK(config_perm_mode_count() >= 4);
+    CHECK(config_setting_set(&c, mode_row, "plan") == 1);
+    CHECK(strcmp(c.perm_default_mode, "plan") == 0);
+    CHECK(config_setting_set(&c, mode_row, "not-a-mode") == 0);
+    CHECK(config_setting_find("nope") == -1);
+
+    system("mkdir -p /tmp/fdx_test_ui_home/.config/fdx");
+    FILE *uf = fopen("/tmp/fdx_test_ui_home/.config/fdx/settings.json", "w");
+    CHECK(uf != NULL);
+    fputs("{\"keep\":1,\"permissions\":{\"defaultMode\":\"manual\"}}", uf);
+    fclose(uf);
+    setenv("HOME", "/tmp/fdx_test_ui_home", 1);
+    c.animation = 0;
+    snprintf(c.perm_default_mode, sizeof c.perm_default_mode, "auto");
+    CHECK(config_setting_save(&c, 0, "/tmp/fdx_test_ui_home/.config/fdx/settings.json") == 0);
+    CHECK(config_setting_save(&c, mode_row, "/tmp/fdx_test_ui_home/.config/fdx/settings.json") == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "");
+    CHECK(c.animation == 0);
+    CHECK(strcmp(c.perm_default_mode, "auto") == 0);
+    system("rm -rf /tmp/fdx_test_ui_home");
+
     /* missing file keeps defaults */
     config_defaults(&c);
     CHECK(config_load(&c, "/tmp/definitely_missing_fdx.toml") == 0);
