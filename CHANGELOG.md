@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `/cd [dir]` changes the project directory the TUI works in (file `@`
+  mentions, skills, memory, new sessions); bare `/cd` prints the current one.
+  The attached session keeps its own project, and the message says so.
 - `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu
   without restarting, reporting how many skills are loaded.
 - `fdx session logs <id>` prints a session's log file

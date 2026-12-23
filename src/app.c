@@ -3825,6 +3825,29 @@ void app_do_command(App *ap, const char *line) {
             sys_msg(ap, "Reverted last file change.");
         else
             sys_msg(ap, "Nothing to undo.");
+    } else if (!strcmp(cmd, "/cd")) {
+        if (!arg[0]) {
+            sys_msg(ap, xstrdupf("Project: %s", ap->root ? ap->root : "(none)"));
+            return;
+        }
+        char real[1024];
+        if (!realpath(arg, real) || !fs_is_dir(real)) {
+            sys_msg_error(ap, "Not a directory (or it does not exist).");
+            return;
+        }
+        if (ap->root && !strcmp(real, ap->root)) {
+            sys_msg(ap, "Already working in that directory.");
+            return;
+        }
+        free(ap->root);
+        ap->root = xstrdup(real);
+        free(ap->root_label);
+        ap->root_label = path_tilde(ap->root);
+        if (ap->files) { fileindex_free(ap->files); ap->files = NULL; }
+        skills_load(ap);           /* the new project's SKILL.md files */
+        sys_msg(ap, xstrdupf("Now working in %s (the attached session keeps its own project).",
+                             real));
+        ap->dirty = 1;
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
     else if (!strcmp(cmd, "/recap")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
