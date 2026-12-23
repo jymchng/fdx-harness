@@ -177,3 +177,87 @@ discover or change from the command. The implementation keeps `/config
 key=value` working, opens the popup when no argument is given, supports
 Up/Down + Left/Right (and Space/Enter), applies changes immediately and writes
 the user setting to `~/.config/fdx/settings.json` so it survives a restart.
+
+## Hardening follow-up
+
+After the first parity pass:
+
+- Values are validated before they are applied; `/config permission_mode=...`
+  reports the full allowed list instead of a generic usage error.
+- `r` resets the focused row and `R` resets all rows to built-in defaults.
+- Rows show provenance: `default`, `user`, `project`, `project (local)` or
+  `env-managed` (from `FDX_SETTINGS`).
+- Settings writes go through a same-directory temp file plus `rename`, and the
+  JSON object is parsed/re-serialized so unknown keys at any depth survive.
+- `test_config` covers invalid values, reset/reset-all, scope precedence and
+  unknown-key preservation; `test_ux` checks the mode vocabulary stays valid.
+
+## Search, pending diff and leave confirmation
+
+Claude's settings screen has a persistent search field and immediate feedback.
+The follow-up adds:
+
+- `/` enters search; typing filters rows by command key, label, current value
+  or scope. Backspace edits the query, `Esc` clears it and returns to the list.
+- A baseline is captured when the popup opens. The bottom line shows
+  `Pending: N changes · Label before→after · ...` after every adjustment.
+- `Esc` with pending rows does not close: it shows
+  `Leave with N changes? Enter = leave · Esc = keep editing` plus the same
+  before/after list. `Enter` leaves, `Esc` cancels, any other key returns to
+  editing.
+- Resets participate in the diff: resetting a row back to its baseline removes
+  it from the pending list; reset-all shows every changed row.
+- Rows remain filtered while adjusting, and the selection is clamped when a
+  search narrows the list.
+
+## Import / export
+
+The command surface now also supports:
+
+- `/config export`: prints a compact `fdx.config/v1` document with the
+  effective `/config` rows. Values whose scope is `env-managed` are replaced by
+  `<redacted: env-managed>`; `api_key_env`, `providers` and `hooks` are listed
+  under `omitted` rather than serialized.
+- `/config import=<json>`: parses `{"settings":{...}}`, validates every key and
+  value, and prints a before→after preview without writing.
+  `import=keep:<json>` keeps rows whose current scope is not `default`.
+- `/config import_apply`: writes the previewed import to the user settings file
+  atomically. If the write fails the in-memory Config is restored (rollback)
+  and the error is shown.
+- `/config import_cancel`: discards a pending preview.
+
+Focus tests cover export redaction, preview/replace/keep, invalid JSON and
+values, unknown-key preservation and rollback on a failed write.
+
+## Named profiles
+
+Profiles are stored in `~/.config/fdx/profiles.json` as
+`{"version":1,"active":"focus","profiles":{"focus":{...settings...}}}`.
+The file is written atomically and every entry is validated before it is
+listed or applied.
+
+- `profile=<name>` saves the current effective rows and marks it active.
+- `profiles` lists names and `active: <name>` (or `active: custom`).
+- `profile_apply=<name>` turns the profile into the same
+  `{"settings":...}` import document and goes through
+  `config_settings_import_save`, so preview and rollback are shared.
+- `profile_delete=<name>` removes it and clears the active marker if needed.
+- Any direct settings edit/reset/import clears the active marker, so the
+  display honestly becomes `custom`.
+
+## Profile picker UI
+
+Pressing `p` in the settings popup opens the profile picker (the command
+forms remain):
+
+- rows show the active marker and can be searched with `/`;
+- `s` saves the current settings under a typed name;
+- `Enter`/`a` previews a profile with the same before→after diff as an import
+  and asks for confirmation before applying;
+- `n` renames the selected profile inline;
+- `d` asks for confirmation before deleting;
+- `Esc` cancels the current inline mode, search, or the picker.
+- `?` in the settings list prints the one-line key legend.
+
+Rename is implemented in `config.c` with the same name validation, duplicate
+check and atomic write as save/delete.
