@@ -130,6 +130,11 @@ static void test_spawn_two(void) {
     CHECK(c2->parent_id == lead->id);
     CHECK(c1->delegation_depth == 1);
     CHECK(c2->delegation_depth == 1);
+    char ctl_err[256] = "";
+    CHECK(engine_agent_pause(&e, c1->name, ctl_err, sizeof ctl_err) == 0);
+    CHECK(c1->paused);
+    CHECK(engine_agent_resume(&e, c1->name, ctl_err, sizeof ctl_err) == 0);
+    CHECK(!c1->paused);
 
     /* distinct isolated workspaces */
     CHECK(c1->ws_id[0] && c2->ws_id[0]);
@@ -163,9 +168,27 @@ static void test_spawn_two(void) {
         CHECK(strcmp(j_as_str(j_obj_get(o, "status"), ""), "Completed") == 0);
         CHECK(j_as_str(j_obj_get(o, "workspace"), "")[0] != 0);
         CHECK(j_as_str(j_obj_get(o, "workspace_path"), "")[0] != 0);
+        CHECK(j_as_long(j_obj_get(o, "delegation_depth"), 0) == 1);
+        CHECK(j_obj_get(o, "elapsed_seconds") != NULL);
+        CHECK(j_as_long(j_obj_get(o, "elapsed_seconds"), -1) >= 0);
     }
     CHECK(listed == 2);
     j_free(list);
+
+    /* a subagent's own transcript is retrievable (read-only view) */
+    JVal *hist = engine_agent_history_json(&e, c1->name);
+    CHECK(j_arr_len(hist) > 0);
+    int saw_prompt = 0;
+    for (size_t i = 0; i < j_arr_len(hist); i++)
+        if (strstr(j_as_str(j_obj_get(j_arr_get(hist, i), "text"), ""), "sub-alpha"))
+            saw_prompt = 1;
+    CHECK(saw_prompt);
+    j_free(hist);
+    char merr[256] = "";
+    CHECK(engine_agent_message(&e, lead->name, "follow-up please", merr, sizeof merr) == 0);
+    JVal *msgs = mail_list_json(&e, lead->name);
+    CHECK(j_arr_len(msgs) >= 1);
+    j_free(msgs);
 
     /* results are retrievable directly from the engine */
     char *res = NULL;

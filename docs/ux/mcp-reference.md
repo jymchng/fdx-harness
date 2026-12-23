@@ -245,6 +245,16 @@ This confirms the stdio framing is **one JSON object per line**, not
   `FDX_MCP_PERSIST=0` keeps it session-only. `disabledMcpServers` /
   `enabledMcpServers` are also honoured when loading settings. MCP tools are
   **not executable** yet.
+  chain, spawn/handshake, paginated `tools/list` and `resources/list`, and
+  `tools/call` through `mcp_call_tool`. The session wires an MCP bridge into
+  the engine (`engine_set_mcp`), so MCP tool calls go through the normal
+  capability/permission gate: the approval card names the server and tool,
+  previews the arguments (bounded to 512 bytes, UTF-8 safe), offers allow
+  once/session/project/auto or deny with feedback, and a failed call is
+  summarized inline. Tool results are flattened with type labels (text,
+  resource link, embedded resource, image/audio not rendered, unknown types,
+  structured content) and capped at 16 KiB with a truncation notice.
+  Tool/resource discovery is exposed over session IPC.
 - `src/session/session_ipc.c:701-715` returns `tool.list` from a hard-coded
   string array (`fs.*`, `git.*`, `terminal.*`, `ci.*`, `test.*`...).
 - `tool.execute` (`session_ipc.c:722-738`) takes `tool`, `agent` and three

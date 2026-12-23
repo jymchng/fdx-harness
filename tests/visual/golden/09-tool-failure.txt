@@ -1,7 +1,6 @@
-
-  Here is what the project contains:
 ⏺ Listed .  ✓
   ⎿ Listing project structure
+
   2 top-level entries. Ask me to read a specific file (e.g. @README.md) for
   details.
 > read @missing.txt
@@ -10,6 +9,7 @@
 ⏺ Read missing.txt · cannot read file: missing.txt  ✗
   ⎿ Error: cannot read file: missing.txt
     … +1 lines (ctrl+o to expand)
+
   missing.txt — 1 lines, 0.0 KB.
 
   Outline of what I see:

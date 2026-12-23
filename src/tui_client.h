@@ -25,6 +25,7 @@ typedef struct TuiSession {
     char op[256];
     pid_t pid;
     int responds;
+    AgentStatus seen_status;   /* last status noticed for toast transitions */
     int hung;                  /* process is there but misses its probes */
 
     /* IPC connection (only while attached) */
@@ -102,11 +103,17 @@ int  tui_set_model(TuiSession *t, const Config *c);
 int  tui_set_mode(TuiSession *t, const char *mode);
 /* Push a theme to one running session; force also replaces its override. */
 int  tui_set_theme(TuiSession *t, const char *theme, int force);
+/* Drop a session's theme pin so global changes apply again. */
+int  tui_unpin_theme(TuiSession *t);
 /* fold a background probe result into the record (UI thread); 1 = changed */
 int  tui_apply_probe(TuiSession *t, const SweepEntry *e);
 /* execution engine team panel (PRD 15.1): agent.list + agent ops */
 JVal *tui_team_fetch(TuiSession *t);              /* owned JVal array or NULL */
 int  tui_team_op(TuiSession *t, const char *method, const char *agent_name);
+/* agent.get_history for one team agent (owned array, NULL on failure). */
+JVal *tui_agent_history(TuiSession *t, const char *agent_name);
+/* agent.message (queued when the agent is busy); 0 when the session accepted. */
+int  tui_team_message(TuiSession *t, const char *agent_name, const char *text);
 /* Background terminal manager: the terminal.list response (owned) and a
  * stop request for one process id. */
 JVal *tui_terminal_list(TuiSession *t);

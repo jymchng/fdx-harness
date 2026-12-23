@@ -33,10 +33,11 @@ typedef enum {
     ST_TRANSCRIPT,         /* Ctrl+O transcript viewer */
     ST_RESUME,             /* persisted-conversation picker (--resume) */
     ST_REWIND,             /* checkpoint menu (/rewind, double Esc) */
+    ST_SUBAGENT,           /* read-only transcript of one team agent */
     ST_EXIT
 } AppState;
 
-enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS };
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES };
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
@@ -79,7 +80,22 @@ typedef struct {
     int theme_nfavorites;
     char theme_recent[8][32];
     int theme_nrecent;
+    /* POPUP_SETTINGS: search, row mapping, baseline and confirmation state */
+    char query[64];
+    int settings_rows[16];
+    int settings_count;
+    int settings_before[16];
+    char settings_mode_before[24];
+    int searching;
+    int confirm_leave;
     char notice[512];
+    /* POPUP_PROFILES: search, inline name entry and confirmation state */
+    char profile_query[FDX_PROFILE_NAME_MAX];
+    int profile_searching;
+    int profile_mode; /* 0 browse, 1 save-as, 2 rename, 3 delete, 4 apply */
+    char profile_input[FDX_PROFILE_NAME_MAX];
+    char profile_pending[FDX_PROFILE_NAME_MAX];
+    char profile_preview[512];
 } Popup;
 
 /* One row of the Agents Hub: either a lifecycle section header (selectable,
@@ -89,7 +105,15 @@ typedef struct {
     int rank;            /* section rank for a header */
     int count;           /* matching sessions in the section (header rows) */
     TuiSession *sess;    /* NULL for a header */
+    int screen_y;        /* last drawn row, for mouse hit-testing */
 } HubRow;
+
+/* One message the transcript sent to its agent (TUI-side history). */
+typedef struct {
+    char text[512];
+    char status[12];   /* queued | failed */
+    int64_t ts;
+} SubagentMsg;
 
 typedef struct {
     Config cfg;
@@ -101,6 +125,11 @@ typedef struct {
     char theme_import_conflict[16];
     char theme_import_preview[512];
     int theme_import_ready;
+    /* /config import=<json> is previewed first; import_apply commits it. */
+    char config_import_json[4096];
+    char config_import_conflict[16];
+    char config_import_preview[512];
+    int config_import_ready;
     char *root;
     char *root_label;    /* tilde-abbreviated */
     char *hist_path;     /* persistent prompt history for this project dir */
@@ -152,6 +181,7 @@ typedef struct {
     char launch_base_url[256];
     char launch_dialect[FDX_DIALECT_MAX];
     char launch_key_env[FDX_KEY_ENV_MAX];
+    UxToastStack toasts;             /* transient notices, newest first */
     char hub_note[256];              /* last spawn result / error */
     int hub_note_err;
     int hub_spawn_active;            /* A prompt owns the keys */
@@ -161,11 +191,75 @@ typedef struct {
     Editor hub_reply_ed;
     char hub_reply_id[16];           /* session the composer was opened on */
     int appr_sel;
+    int appr_opt_y[8];         /* last drawn row of each approval option */
+    int popup_hit_y[32];       /* rows drawn by the popup, for mouse routing */
+    int popup_hit_idx[32];
+    int popup_hit_n;
+    int tasks_hit_y[64];       /* task-manager rows, same idea */
+    int tasks_hit_row[64];
+    int tasks_hit_n;
+    int conv_hit_y[256];       /* conversation rows -> flattened line index */
+    int conv_hit_line[256];
+    int conv_hit_n;
+    UxYankRing yank;           /* copied blocks/links, most recent first */
+    Sb pane_copy;              /* text of the current pane for Alt+C */
+    UxSelection sel;           /* visual selection over sel_text */
+    Sb sel_text;               /* snapshot the selection works on */
+    Sb sel_pattern;            /* regex prompt while selecting */
+    int sel_pattern_active;
+    char sel_regex[UX_REGEX_MAX_PATTERN + 1];
+    size_t sel_match_count;
+    Sb sel_replace;            /* replacement text prompt */
+    int sel_replace_active;
+    UxUndoStack sel_undo;      /* bounded undo/redo of selection edits */
+    UxSelection multi[UX_SEL_MAX]; /* extra ranges beside the primary */
+    int nmulti;
+    Sb sel_pair;               /* custom surround pair prompt */
+    int sel_pair_active;
+    char pane_copy_kind[24];
     int appr_plan_off;         /* plan dialog scroll offset (lines) */
     int appr_plan_edited;      /* the user edited the plan before deciding */
     int diff_sel, diff_open, diff_off;
     /* in-session agents panel (PRD 15.1) */
     int team_sel;
+    int team_expanded;             /* Enter / Ctrl+O: show the selected agent's details */
+    int team_confirm_stop;         /* S pressed once: press again to stop */
+    int team_msg_active;           /* M compose owns the keys */
+    Editor team_msg_ed;
+    char team_ack[32][32];          /* locally acknowledged completed agents */
+    int team_nack;
+    char team_note[256];
+    int team_note_err;
+    /* read-only subagent transcript (opened from the team panel) */
+    char subagent_name[32];
+    char subagent_parent[32];
+    char subagent_status[32];
+    int subagent_stop_armed;
+    int64_t subagent_stop_at;
+    JVal *subagent_hist;
+    char **subagent_lines;
+    size_t subagent_nlines;
+    int subagent_off;              /* lines scrolled up from the end */
+    long subagent_elapsed;
+    int subagent_search_active;
+    Editor subagent_search_ed;
+    char subagent_query[128];
+    int subagent_match;            /* line index of the current search hit, -1 */
+    int subagent_child_idx;        /* cycling through child agents */
+    char subagent_note[128];
+    int subagent_wrap;             /* wrap long lines (default 1) */
+    int subagent_follow;           /* auto-scroll to new lines (default 1) */
+    int subagent_new_lines;        /* lines appended while paused */
+    char *subagent_summary;        /* Summary view (owned, may be NULL) */
+    int subagent_summary_format;   /* UX_SUMMARY_MD / JSON / TEXT */
+    int subagent_save_active;      /* save prompt owns the keys */
+    int subagent_save_confirm;      /* path accepted: second Enter writes */
+    Editor subagent_save_ed;
+    char subagent_save_path[512];
+    int subagent_msg_active;       /* inline message composer owns the keys */
+    Editor subagent_msg_ed;
+    SubagentMsg subagent_msg[32];  /* queued/failed sends from this view */
+    int subagent_nmsg;
     JVal *team;            /* agent.list snapshot (owned) */
     int tasks_sel;
     JVal *tasks;           /* terminal.list snapshot (owned) */
@@ -190,6 +284,10 @@ typedef struct {
     Sb appr_comment;
     int esc_arm;               /* double-Esc arming (clear draft) */
     int64_t esc_arm_ms;
+    int64_t last_click_ms;     /* double-click detection */
+    int last_click_row;
+    int mouse_click_count;     /* 1/2/3 for click, double, triple */
+    int mouse_press_x, mouse_press_y;
     int ctrl_x_armed;          /* Ctrl+X prefix: next key is Ctrl+E (editor) */
     int64_t last_ctrlc_ms;     /* Ctrl+C 3-stage: interrupt -> clear -> exit */
     int ctrlc_stage;

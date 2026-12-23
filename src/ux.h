@@ -9,6 +9,7 @@
 #define FDX_UX_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 /* ---------- slash command registry ---------- */
 
@@ -78,6 +79,31 @@ const char *ux_perm_label(UxPermOption o);
 int ux_perm_options(int exec, UxPermOption *out);
 /* True when this approval is an exec-class one (command/Bash). */
 int ux_perm_is_exec(const char *tool, const char *title);
+/* Whether a team-panel action makes sense for an agent status:
+ *   'p' pause · 's' stop · 'm' message · 'r' resume/retry · 'a' acknowledge completion */
+int ux_agent_action_enabled(const char *status, char action);
+/* Breadcrumb for a subagent transcript: "From main / <parent> / <name>". */
+void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t n);
+/* Resolve a user-supplied project-relative path safely:
+ * rejects absolute paths and anything that escapes root; normalizes "."/"..".
+ * Returns 0 and fills out (absolute) on success, -1 otherwise. */
+int ux_safe_project_path(const char *root, const char *rel, char *out, size_t n);
+/* "follow", "paused" or "paused +N new" for the transcript indicator. */
+void ux_follow_label(int follow, int new_lines, char *out, size_t n);
+/* Summary output formats for a subagent transcript. */
+enum { UX_SUMMARY_MD = 0, UX_SUMMARY_JSON = 1, UX_SUMMARY_TEXT = 2 };
+/* "Markdown" / "JSON" / "text", and the save extension ("md"/"json"/"txt"). */
+const char *ux_summary_format_name(int format);
+const char *ux_summary_format_ext(int format);
+/* Summary of a subagent transcript (malloc'd) in the chosen format: status,
+ * elapsed, task, per-tool/total tool counts, errors and a short timeline. */
+char *ux_subagent_summary(const char *name, const char *status, long elapsed,
+                          const char *task, const char *const *lines, size_t nlines,
+                          int format);
+/* One line for the transcript's message history:
+ * "↳ HH:MM:SS queued   follow up". */
+void ux_subagent_msg_line(long ts, const char *status, const char *text,
+                          char *out, size_t n);
 
 /* Footer hints for the Agents Hub, filling as many actions as fit `width`.
  * Actions, in priority order, cover attach, reply, details, help, select,
@@ -99,6 +125,272 @@ typedef enum {
 
 const char *ux_plan_label(UxPlanOption o);
 
+/* ---------- transient notices (toasts) ---------- */
+
+typedef enum {
+    UX_TOAST_TURN_DONE = 0,   /* a session finished its turn */
+    UX_TOAST_RETRY,           /* provider retry / transient error */
+    UX_TOAST_ERROR,           /* user-facing error */
+    UX_TOAST_BACKGROUND,      /* a background shell finished */
+    UX_TOAST_PERMISSION,      /* an approval is waiting (sticky) */
+    UX_TOAST_KIND_COUNT
+} UxToastKind;
+
+#define UX_TOAST_MAX 4
+
+typedef struct {
+    UxToastKind kind;
+    char text[192];
+    char action[96];          /* opaque target, e.g. a session id ("" = none) */
+    int64_t expires_at;       /* ms; 0 = sticky until dismissed */
+} UxToast;
+
+typedef struct {
+    UxToast v[UX_TOAST_MAX];
+    int n;
+    int overflow;             /* notices dropped past the cap since last read */
+    int paused;               /* expiry suspended while the user reads */
+    int64_t paused_at;
+    char announcement[192];   /* newest notice, for a live-region consumer */
+} UxToastStack;
+
+void ux_toasts_init(UxToastStack *s);
+int  ux_toast_ttl_ms(UxToastKind kind);   /* 0 = sticky */
+/* Push, or refresh the same kind+text instead of duplicating it. action is
+ * an opaque target the UI can open when the notice is activated. The newest
+ * notice is v[0]; the stack is bounded to UX_TOAST_MAX. 1 = changed. */
+int  ux_toast_push_ex(UxToastStack *s, UxToastKind kind, const char *text,
+                      const char *action, int64_t now_ms);
+int  ux_toast_push(UxToastStack *s, UxToastKind kind, const char *text, int64_t now_ms);
+int  ux_toast_expire(UxToastStack *s, int64_t now_ms);
+int  ux_toast_dismiss(UxToastStack *s, UxToastKind kind);
+int  ux_toast_dismiss_top(UxToastStack *s);
+int  ux_toast_dismiss_all(UxToastStack *s);
+/* Suspend/resume expiry (hover or focus); a resume shifts the deadlines by
+ * the time spent paused, so nothing vanishes while being read. */
+void ux_toast_pause(UxToastStack *s, int paused, int64_t now_ms);
+/* The text a live region (screen reader) would announce, "" when none. */
+const char *ux_toast_announcement(const UxToastStack *s);
+/* One rendered line (" icon text "); returns its display width. */
+int ux_toast_line(const UxToast *t, char *out, size_t n);
+/* Index of the notice at terminal cell (x, y), or -1. footer_y is the row of
+ * the footer; notices stack upward from it, right-aligned in width. */
+int ux_toast_hit(const UxToastStack *s, int x, int y, int footer_y, int width);
+/* Mouse routing helpers: index of the row drawn at screen row y (-1 when
+ * none), and whether two clicks on the same row are a double click. */
+int ux_hit_row(int y, const int *rows, int n);
+/* Same, for a recorded layout that also carries a logical target per row
+ * (popup item, task row, ...). Returns the target or -1. */
+int ux_hit_target(int y, const int *rows, const int *targets, int n);
+/* Only links a terminal/user can act on safely are handed on: http(s) and
+ * mailto. Anything else (file:, javascript:, ...) is ignored. */
+int ux_link_scheme_allowed(const char *url);
+/* Scheme of a copyable link ("https", "http", "mailto"), or NULL. */
+const char *ux_link_scheme(const char *url);
+typedef enum { UX_CLIP_OSC52 = 0, UX_CLIP_REGISTER } UxClipMode;
+/* OSC52 when the user allows the clipboard and the terminal can take it,
+ * otherwise the internal yank register. */
+UxClipMode ux_clip_mode(int clipboard_enabled, int osc52_available);
+/* Short confirmation for the notice line. */
+void ux_clip_feedback(const char *url, UxClipMode mode, char *out, size_t n);
+/* Same feedback for an arbitrary copied block ("tool output", "diff"...). */
+void ux_copy_feedback(const char *kind, UxClipMode mode, char *out, size_t n);
+/* ---- copy / yank ring ---- */
+#define UX_YANK_MAX 8
+typedef struct {
+    char *text[UX_YANK_MAX];   /* owned, most recent first */
+    char kind[UX_YANK_MAX][24];
+    int n;
+    int next;                  /* next entry Alt+L takes (cycles) */
+} UxYankRing;
+
+void ux_yank_init(UxYankRing *r);
+void ux_yank_free(UxYankRing *r);
+void ux_yank_clear(UxYankRing *r);              /* empties the ring */
+/* Push an entry: an identical text is moved to the front (kind refreshed)
+ * instead of duplicated, and the ring stays capped. */
+void ux_yank_push(UxYankRing *r, const char *text, const char *kind);
+/* The most recent entry, or NULL; kind receives its label. */
+const char *ux_yank_top(const UxYankRing *r, const char **kind);
+/* Cycle to the next entry (wraps) and return it, or NULL when empty. */
+const char *ux_yank_next(UxYankRing *r, const char **kind);
+/* Feedback for a paste: "pasted diff", "pasted https link", ... */
+void ux_paste_feedback(const char *kind, char *out, size_t n);
+/* Text of an approval dialog (or the plan itself) for the copy action. */
+char *ux_approval_copy(const char *title, const char *target, const char *reason,
+                       const char *preview, const char *plan);
+/* ---- visual selection ---- */
+typedef enum { UX_SEL_CHAR = 0, UX_SEL_WORD, UX_SEL_LINE } UxSelUnit;
+typedef struct {
+    int active;
+    size_t anchor, head;   /* byte offsets into the source text */
+} UxSelection;
+
+void ux_selection_start(UxSelection *s, size_t pos);
+void ux_selection_cancel(UxSelection *s);
+int  ux_selection_active(const UxSelection *s);
+void ux_selection_head(UxSelection *s, size_t pos);
+/* Move the head one unit in dir (+1/-1) over text. */
+void ux_selection_move(UxSelection *s, const char *text, int dir, UxSelUnit unit);
+/* Normalized [start,end); 1 when active and non-empty. */
+int  ux_selection_range(const UxSelection *s, size_t *start, size_t *end);
+/* The selected bytes, malloc'd, or NULL when empty. */
+char *ux_selection_text(const UxSelection *s, const char *text);
+/* Search text for the next occurrence of the selected string, after the
+ * current head and wrapping around. 1 = found (*start and *end set). */
+int ux_selection_find(const UxSelection *s, const char *text,
+                      size_t *start, size_t *end);int ux_selection_find(const UxSelection *s, const char *text,
+                      size_t *start, size_t *end);
+/* ---- bounded regex search over the selection buffer ---- */
+#define UX_REGEX_MAX_PATTERN 128
+#define UX_REGEX_MAX_MATCHES 256
+/* Finds a match of pattern in text from `from`, forward (dir >= 0, wrapping)
+ * or backward (dir < 0). 1 = found, 0 = none, -1 = invalid/oversized pattern
+ * (err filled). Matches and the pattern size are bounded. */
+int ux_regex_find(const char *text, const char *pattern, size_t from, int dir,
+                  size_t *start, size_t *end, char *err, size_t errn);
+/* Count matches, bounded by max (and UX_REGEX_MAX_MATCHES); 0 on bad input. */
+size_t ux_regex_count(const char *text, const char *pattern, size_t max);
+/* Select the whole buffer. */
+void ux_selection_all(UxSelection *s, const char *text);void ux_selection_all(UxSelection *s, const char *text);
+/* Select the whole buffer. */
+void ux_selection_all(UxSelection *s, const char *text);
+/* Count regex matches fully inside [start,end), bounded. */
+size_t ux_regex_count_range(const char *text, const char *pattern,
+                            size_t start, size_t end, size_t max);
+/* Replace matches fully inside [start,end): every one when all, else the
+ * first at or after from. Returns the new text (caller frees) or NULL when
+ * nothing matched; *replaced receives the count. The replacement is literal. */
+char *ux_regex_replace(const char *text, const char *pattern, const char *replacement,
+                       size_t start, size_t end, int all, size_t from,
+                       size_t *replaced, char *err, size_t errn);char *ux_regex_replace(const char *text, const char *pattern, const char *replacement,
+                       size_t start, size_t end, int all, size_t from,
+                       size_t *replaced, char *err, size_t errn);
+/* ---- selection transforms ---- */
+typedef enum {
+    UX_XFORM_UPPER = 0,
+    UX_XFORM_LOWER,
+    UX_XFORM_TITLE,
+    UX_XFORM_TRIM,
+    UX_XFORM_SORT,          /* sort lines */
+    UX_XFORM_SORT_UNIQUE,   /* sort lines and drop duplicates */
+    UX_XFORM_COUNT
+} UxTransform;
+
+const char *ux_transform_label(UxTransform kind);
+/* Applies the transform to text[start,end) and returns the whole new text
+ * (caller frees), or NULL when the range is empty or out of bounds. ASCII
+ * case mapping only; the byte length may change for sort/dedupe. */
+char *ux_transform(const char *text, size_t start, size_t end, UxTransform kind);
+
+/* ---- multi-range selection ---- */
+#define UX_SEL_MAX 8
+/* Adds a range unless it duplicates an existing one or the list is full.
+ * Returns its index, or -1. */
+int ux_multisel_add(UxSelection *v, int *n, int max, size_t anchor, size_t head);
+/* Finds the next occurrence of the primary selection after the last range
+ * (wrapping) and appends it. Returns its index, or -1. */
+int ux_multisel_next(UxSelection *primary, UxSelection *v, int *n, int max,
+                     const char *text);
+/* Selected text of every range, in ascending position order, one per line. */
+char *ux_multisel_text(const UxSelection *primary, const UxSelection *v, int n,
+                       const char *text);
+/* Applies a transform to every range (last first so offsets stay valid) and
+ * returns the whole new text; ranges are updated in place. */
+char *ux_multisel_transform(UxSelection *primary, UxSelection *v, int n,
+                            const char *text, UxTransform kind);char *ux_multisel_transform(UxSelection *primary, UxSelection *v, int n,
+                            const char *text, UxTransform kind);
+/* Adds every occurrence of the primary selection text (bounded, deduped).
+ * Returns how many were added. */
+int ux_multisel_all(UxSelection *primary, UxSelection *v, int *n, int max,
+                    const char *text);
+/* Adds a range on the line above/below (dir -1/+1) at the same column and
+ * width. Returns its index, or -1. */
+int ux_multisel_vertical(UxSelection *primary, UxSelection *v, int *n, int max,
+                         const char *text, int dir);
+/* Drops extra range idx. Returns 1 when removed. */
+int ux_multisel_remove(UxSelection *v, int *n, int idx);int ux_multisel_remove(UxSelection *v, int *n, int idx);
+/* Edit every range (primary + extras), last-to-first so offsets stay valid.
+ * Each returns the whole new text and updates the ranges in place. */
+char *ux_multisel_surround(UxSelection *primary, UxSelection *v, int n,
+                           const char *text, const char *open, const char *close);
+/* Indent by two spaces, or outdent when outdent is set, on every selected
+ * line. */
+char *ux_multisel_indent(UxSelection *primary, UxSelection *v, int n,
+                         const char *text, int outdent);
+/* Toggle a line-comment prefix on every selected line. */
+char *ux_multisel_comment(UxSelection *primary, UxSelection *v, int n,
+                          const char *text, const char *prefix);char *ux_multisel_comment(UxSelection *primary, UxSelection *v, int n,
+                          const char *text, const char *prefix);
+/* ---- line / selection operations ---- */
+typedef enum {
+    UX_LINE_DUP = 0,     /* duplicate the selection, or its line */
+    UX_LINE_MOVE_UP,     /* move whole selected lines up */
+    UX_LINE_MOVE_DOWN,
+    UX_LINE_JOIN,        /* join selected lines (or the line with the next) */
+    UX_LINE_SPLIT,       /* split at the cursor/head of every range */
+    UX_LINE_OP_COUNT
+} UxLineOp;
+
+const char *ux_line_op_label(UxLineOp op);
+/* Applies op to every range (last-to-first, stable offsets), returning the
+ * whole new text and updating the ranges. NULL when nothing changed. */
+char *ux_multisel_line_op(UxSelection *primary, UxSelection *v, int n,
+                          const char *text, UxLineOp op);char *ux_multisel_line_op(UxSelection *primary, UxSelection *v, int n,
+                          const char *text, UxLineOp op);
+/* ---- whitespace operations ---- */
+typedef enum {
+    UX_WS_TRAILING = 0,   /* strip trailing spaces/tabs per line */
+    UX_WS_TABS_TO_SPACES,
+    UX_WS_SPACES_TO_TABS,
+    UX_WS_CRLF_TO_LF,
+    UX_WS_LF_TO_CRLF,
+    UX_WS_COLLAPSE_BLANKS, /* runs of blank lines become one */
+    UX_WS_OP_COUNT
+} UxWhitespaceOp;
+
+const char *ux_ws_label(UxWhitespaceOp op);
+/* Applies op to every range (last-to-first, stable offsets), returning the
+ * whole new text and updating ranges. tab_width applies to the tab
+ * conversions (clamped to 1..16). NULL when nothing changed. */
+char *ux_multisel_whitespace(UxSelection *primary, UxSelection *v, int n,
+                             const char *text, UxWhitespaceOp op, int tab_width);
+/* ---- bounded undo/redo for selection edits ---- */
+#define UX_UNDO_MAX 16
+typedef struct { char *text; size_t anchor, head; } UxUndoEntry;
+typedef struct {
+    UxUndoEntry undo[UX_UNDO_MAX];
+    int nundo;
+    UxUndoEntry redo[UX_UNDO_MAX];
+    int nredo;
+} UxUndoStack;
+
+void ux_undo_init(UxUndoStack *u);
+void ux_undo_free(UxUndoStack *u);
+/* Snapshot before an edit; clears redo and stays bounded (oldest dropped). */
+void ux_undo_record(UxUndoStack *u, const char *text, size_t anchor, size_t head);
+/* Undo/redo: returns the restored text (caller frees) and its range, pushing
+ * the current state onto the other stack. NULL when that stack is empty. */
+char *ux_undo_prev(UxUndoStack *u, const char *current, size_t anchor, size_t head,
+                   size_t *out_anchor, size_t *out_head);
+char *ux_redo_next(UxUndoStack *u, const char *current, size_t anchor, size_t head,
+                   size_t *out_anchor, size_t *out_head);
+int ux_undo_depth(const UxUndoStack *u);
+int ux_redo_depth(const UxUndoStack *u);
+/* Byte offset of line `line` (0-based) in text, for click-to-extend. */
+size_t ux_line_offset(const char *text, int line);
+/* Multi-click streak: 1 = single, 2 = double, 3+ = triple (500 ms, same row). */
+int ux_click_count(int64_t last_ms, int prev_row, int prev_count, int row, int64_t now_ms);
+/* Word and line range around pos (for double/triple click). */
+void ux_word_range(const char *text, size_t pos, size_t *start, size_t *end);
+void ux_line_range(const char *text, size_t pos, size_t *start, size_t *end);
+/* Byte offset of column col on line (clamped to the line). */
+size_t ux_text_offset(const char *text, int line, int col);
+/* Auto-scroll intent while dragging: -1 up, +1 down, 0 none, when y is within
+ * one row of top/bottom. */
+int ux_drag_autoscroll(int y, int top, int bottom);
+int ux_is_double_click(int64_t last_ms, int prev_idx, int idx, int64_t now_ms);
+
 /* ---------- permission modes (Shift+Tab cycle) ---------- */
 
 typedef enum {
@@ -113,6 +405,10 @@ typedef enum {
 
 const char *ux_mode_label(UxMode m);   /* "manual", "accept edits on", ... */
 const char *ux_mode_pill(UxMode m);
+/* Display form of mixed text for a prompt/row: bidi-isolated when it contains
+ * RTL, then clipped to width. Owned; the logical buffer is never touched. */
+char *ux_bidi_clip(const char *s, int width);    /* "⏵⏵ accept edits on" style pill or NULL */
+
 /* Note sent to the model when a plan is approved or rejected: the user's
  * comment, and the edited plan when they changed it. NULL when neither. */
 char *ux_plan_note(const char *comment, const char *plan, int edited);
@@ -136,6 +432,16 @@ int ux_plan_history_step(UxPlanHistory *h, int delta);
 
 /* mode a plan approval leaves the session in (accept edits or manual) */
 UxMode ux_plan_approval_mode(int accept_edits);
+/* Leave-with-changes prompt for the /config popup (writes into buf). */
+void ux_settings_leave_prompt(int changed, char *buf, size_t n);
+/* Import confirmation line for the /config command. */
+void ux_settings_import_summary(int applied, char *buf, size_t n);
+/* "active: <name>" or "active: custom". */
+void ux_settings_profile_label(const char *active, char *buf, size_t n);
+/* Profile picker row: "<name>" plus " · active" when it is the active one. */
+void ux_profile_row(const char *name, const char *active, char *buf, size_t n);
+/* One-line key legend for the /config settings popup. */
+void ux_settings_key_help(char *buf, size_t n);
 UxMode ux_mode_next(UxMode m);
 /* Canonical Claude Code name for the session IPC ("default", "acceptEdits",
  * "plan", "auto", "dontAsk", "bypassPermissions"). */
@@ -174,6 +480,9 @@ const char *ux_image_media_type(const char *path);
 /* Whether the terminal understands OSC 8 hyperlinks. FDX_HYPERLINKS=0/1
  * overrides; otherwise common terminal programs and tmux are accepted. */
 int ux_hyperlinks_supported(void);
+
+/* Request-status text that must not survive as a completed tool row detail. */
+int ux_transient_activity(const char *s);
 
 /* ---------- display helpers ---------- */
 

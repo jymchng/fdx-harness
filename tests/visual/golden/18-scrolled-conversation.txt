@@ -1,6 +1,3 @@
-⏺ Read README.md  ✓
-  ⎿ Reading README.md
-  README.md — 8 lines, 0.1 KB.
 
   Outline of what I see:
 
@@ -17,7 +14,10 @@
 ⏺ Created notes.txt  ✓
   ⎿ 1 created by fdx agent on <TIMESTAMP>
     2 task: create notes.txt
-                                                 ↑ 60 lines above · End = latest
+    … +1 lines (ctrl+o to expand)
+
+  Created notes.txt.
+                                                 ↑ 66 lines above · End = latest
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────
