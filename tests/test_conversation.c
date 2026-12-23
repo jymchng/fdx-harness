@@ -177,6 +177,24 @@ static void test_image_attachment(void) {
 
 /* the flattened view carries a line -> message/link map, and a message can
    override its own expansion without touching the global view mode */
+/* table columns honour alignment rows and wrap long cells */
+static void test_table_layout(void) {
+    char *o = render_md("| h1 | h2 |\n|:---|--:|\n| x | y |", 80);
+    CHECK(has(o, "┌────┬────┐"));
+    CHECK(has(o, "│ h1 │ h2 │"));
+    CHECK(has(o, "├────┼────┤"));
+    CHECK(has(o, "│ x  │  y │"));    /* left, right */
+    free(o);
+    o = render_md("| header |\n| --- |\n| one two three |", 14);
+    CHECK(has(o, "┌"));
+    CHECK(has(o, "one two"));
+    CHECK(has(o, "three"));
+    int tops = 0;
+    for (const char *q = o; (q = strstr(q, "┌")) != NULL; q++) tops++;
+    CHECK(tops == 1);               /* one box, not one per line */
+    free(o);
+}
+
 /* mixed RTL/LTR markdown is isolated for display only */
 static void test_bidi_isolation(void) {
     Conv c;
@@ -463,6 +481,7 @@ int main(void) {
     test_view_cache();
     test_line_maps();
     test_bidi_isolation();
+    test_table_layout();
     test_copy_block();
     if (fails == 0) { printf("test_conversation: OK\n"); return 0; }
     return 1;

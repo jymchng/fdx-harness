@@ -599,24 +599,6 @@ static int md_table_start(char **lines, size_t n, size_t i) {
     return 0;
 }
 
-static char *md_fit(const char *s, int maxw) {
-    if (str_disp_width(s) <= maxw) return xstrdup(s);
-    if (maxw <= 3) {
-        Sb b; sb_init(&b);
-        size_t i = 0, len = strlen(s);
-        int w = 0;
-        while (i < len) {
-            int cw; uint32_t cp = utf8_next(s, len, &i, &cw);
-            if (w + cw > maxw) break;
-            sb_add_cp(&b, cp); w += cw;
-        }
-        char *r = xstrdup(b.s);
-        sb_free(&b);
-        return r;
-    }
-    return ellipsize(s, maxw);
-}
-
 static void md_table_border(Md *md, const int *w, size_t ncol,
                             const char *l, const char *mid, const char *right) {
     Sb b; sb_init(&b);
@@ -630,20 +612,73 @@ static void md_table_border(Md *md, const int *w, size_t ncol,
     sb_free(&b);
 }
 
-static void md_table_row(Md *md, const int *w, size_t ncol, MdRow *row) {
-    Sb b; sb_init(&b);
-    sb_add(&b, "│");
+/* Split a cell into display lines of at most width columns, breaking on
+ * spaces and hard-breaking a longer word. Owned; n receives the count. */
+static char **md_wrap_cell(const char *s, int width, size_t *n) {
+    if (width < 1) width = 1;
+    char **v = NULL;
+    size_t cnt = 0, cap = 0;
+    const char *p = s ? s : "";
+    while (*p) {
+        while (*p == ' ') p++;
+        if (!*p) break;
+        const char *q = p, *last_space = NULL;
+        int w = 0;
+        while (*q) {
+            size_t idx = 0, len = strlen(q);
+            int cw;
+            utf8_next(q, len, &idx, &cw);
+            if (w + cw > width && w > 0) break;
+            if (*q == ' ') last_space = q;
+            w += cw;
+            q += idx;
+        }
+        const char *end = q;
+        if (*q && last_space && last_space > p) end = last_space;
+        if (cnt == cap) { cap = cap ? cap * 2 : 4; v = xrealloc(v, cap * sizeof *v); }
+        v[cnt++] = xstrndup(p, (size_t)(end - p));
+        p = end;
+        while (*p == ' ') p++;
+    }
+    if (cnt == 0) { v = xmalloc(sizeof *v); v[cnt++] = xstrdup(""); }
+    *n = cnt;
+    return v;
+}
+
+static void md_table_row(Md *md, const int *w, size_t ncol, const int *align, MdRow *row) {
+    char ***cells = xcalloc(ncol, sizeof *cells);
+    size_t *cn = xcalloc(ncol, sizeof *cn);
+    size_t height = 1;
     for (size_t c = 0; c < ncol; c++) {
         const char *cell = c < row->n ? row->cells[c] : "";
-        char *fit = md_fit(cell, w[c]);
-        sb_addch(&b, ' ');
-        sb_add(&b, fit);
-        for (int k = str_disp_width(fit); k < w[c]; k++) sb_addch(&b, ' ');
-        sb_add(&b, " │");
-        free(fit);
+        cells[c] = md_wrap_cell(cell, w[c], &cn[c]);
+        if (cn[c] > height) height = cn[c];
     }
-    md_push_text(md, b.s, FG_DEFAULT, 0);
-    sb_free(&b);
+    for (size_t l = 0; l < height; l++) {
+        Sb b; sb_init(&b);
+        sb_add(&b, "│");
+        for (size_t c = 0; c < ncol; c++) {
+            const char *txt = l < cn[c] ? cells[c][l] : "";
+            int tw = str_disp_width(txt);
+            int pad = w[c] - tw;
+            if (pad < 0) pad = 0;
+            int left = align[c] == 2 ? pad : align[c] == 1 ? pad / 2 : 0;
+            int right = pad - left;
+            sb_addch(&b, ' ');
+            for (int k = 0; k < left; k++) sb_addch(&b, ' ');
+            sb_add(&b, txt);
+            for (int k = 0; k < right; k++) sb_addch(&b, ' ');
+            sb_add(&b, " │");
+        }
+        md_push_text(md, b.s, FG_DEFAULT, 0);
+        sb_free(&b);
+    }
+    for (size_t c = 0; c < ncol; c++) {
+        for (size_t l = 0; l < cn[c]; l++) free(cells[c][l]);
+        free(cells[c]);
+    }
+    free(cn);
+    free(cells);
 }
 
 static size_t md_table(Md *md, char **lines, size_t n, size_t i) {
@@ -679,9 +714,20 @@ static size_t md_table(Md *md, char **lines, size_t n, size_t i) {
         return i;
     }
     int *w = xcalloc(ncol, sizeof *w);
+    int *align = xcalloc(ncol, sizeof *align);   /* 0 left, 1 center, 2 right */
     int have_sep = 0;
     for (size_t r = 0; r < nr; r++) {
-        if (rows[r].sep) { have_sep = 1; continue; }
+        if (rows[r].sep) {
+            have_sep = 1;
+            for (size_t c = 0; c < rows[r].n && c < ncol; c++) {
+                const char *cell = rows[r].cells[c];
+                size_t len = strlen(cell);
+                int l = len > 0 && cell[0] == ':';
+                int rr = len > 0 && cell[len - 1] == ':';
+                align[c] = l && rr ? 1 : rr ? 2 : 0;
+            }
+            continue;
+        }
         for (size_t c = 0; c < rows[r].n; c++) {
             int cw = str_disp_width(rows[r].cells[c]);
             if (cw > w[c]) w[c] = cw;
@@ -708,7 +754,7 @@ static size_t md_table(Md *md, char **lines, size_t n, size_t i) {
             if (last_data >= 0 && k < nr) md_table_border(md, w, ncol, "├", "┼", "┤");
             continue;
         }
-        md_table_row(md, w, ncol, &rows[r]);
+        md_table_row(md, w, ncol, align, &rows[r]);
         if (last_data < 0 && !have_sep) {
             size_t k = r + 1;
             while (k < nr && rows[k].sep) k++;
@@ -718,7 +764,7 @@ static size_t md_table(Md *md, char **lines, size_t n, size_t i) {
     }
     md_table_border(md, w, ncol, "└", "┴", "┘");
     for (size_t r = 0; r < nr; r++) { for (size_t c = 0; c < rows[r].n; c++) free(rows[r].cells[c]); free(rows[r].cells); }
-    free(rows); free(w);
+    free(rows); free(w); free(align);
     return i;
 }
 
