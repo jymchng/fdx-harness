@@ -414,6 +414,18 @@ static void test_shell_completion(void) {
     CHECK(ed_shell_token(&e, &start, &is_command) == 1 && start == 5 && is_command == 0);
     ed_set_text(&e, "plain");
     CHECK(ed_shell_token(&e, &start, &is_command) == 0);
+
+    int builtin = -1; const char *barg = NULL;
+    CHECK(ed_shell_builtin_parse("cd /tmp", &builtin, &barg) == 1 && builtin == ED_SHELL_BUILTIN_CD && !strcmp(barg, "/tmp"));
+    CHECK(ed_shell_builtin_parse("export A=b", &builtin, &barg) == 1 && builtin == ED_SHELL_BUILTIN_EXPORT && !strcmp(barg, "A=b"));
+    CHECK(ed_shell_builtin_parse("cdx", &builtin, &barg) == 0);
+    char target[128];
+    CHECK(ed_shell_cd_target("/a/b", "../c", target, sizeof target) == 0 && !strcmp(target, "/a/b/../c"));
+    CHECK(ed_shell_cd_target("/a/b", "/x/", target, sizeof target) == 0 && !strcmp(target, "/x"));
+    char name[32], value[64];
+    CHECK(ed_shell_export_parse("FOO=bar=baz", name, sizeof name, value, sizeof value) == 0);
+    CHECK(!strcmp(name, "FOO") && !strcmp(value, "bar=baz"));
+    CHECK(ed_shell_export_parse("1BAD=x", name, sizeof name, value, sizeof value) == -1);
     ed_free(&e);
 
     setenv("PATH", oldpath, 1);

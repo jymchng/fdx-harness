@@ -5,6 +5,7 @@
 #include "input.h"
 #include "term.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
@@ -200,6 +201,56 @@ int ed_path_commands(const char *prefix, char out[][ED_COMPLETION_LEN], int max)
     free(dirs);
     qsort(out, (size_t)count, ED_COMPLETION_LEN, cmp_completion);
     return count;
+}
+
+int ed_shell_builtin_parse(const char *cmd, int *kind, const char **arg) {
+    if (kind) *kind = ED_SHELL_BUILTIN_NONE;
+    if (arg) *arg = "";
+    if (!cmd || !kind) return 0;
+    const char *p = cmd;
+    while (*p == ' ' || *p == '\t') p++;
+    if (!strncmp(p, "cd", 2) && (!p[2] || p[2] == ' ' || p[2] == '\t')) {
+        p += 2;
+        while (*p == ' ' || *p == '\t') p++;
+        *kind = ED_SHELL_BUILTIN_CD;
+        if (arg) *arg = p;
+        return 1;
+    }
+    if (!strncmp(p, "export", 6) && (p[6] == ' ' || p[6] == '\t')) {
+        p += 6;
+        while (*p == ' ' || *p == '\t') p++;
+        *kind = ED_SHELL_BUILTIN_EXPORT;
+        if (arg) *arg = p;
+        return 1;
+    }
+    return 0;
+}
+
+int ed_shell_cd_target(const char *cwd, const char *arg, char *out, size_t n) {
+    if (!out || n == 0) return -1;
+    const char *base = cwd && cwd[0] ? cwd : ".";
+    if (!arg || !arg[0]) arg = "~";
+    if (!strcmp(arg, "~")) arg = getenv("HOME") ? getenv("HOME") : base;
+    if (arg[0] == '/') snprintf(out, n, "%s", arg);
+    else snprintf(out, n, "%s/%s", base, arg);
+    size_t len = strlen(out);
+    while (len > 1 && out[len - 1] == '/') out[--len] = 0;
+    return 0;
+}
+
+int ed_shell_export_parse(const char *arg, char *name, size_t name_n, char *value, size_t value_n) {
+    if (!arg || !name || name_n == 0 || !value || value_n == 0) return -1;
+    const char *eq = strchr(arg, '=');
+    if (!eq || eq == arg) return -1;
+    size_t len = (size_t)(eq - arg);
+    if (len >= name_n) return -1;
+    memcpy(name, arg, len);
+    name[len] = 0;
+    if (!(isalpha((unsigned char)name[0]) || name[0] == '_')) return -1;
+    for (size_t i = 1; i < len; i++)
+        if (!(isalnum((unsigned char)name[i]) || name[i] == '_')) return -1;
+    snprintf(value, value_n, "%s", eq + 1);
+    return 0;
 }
 
 int ed_shell_job_parse(const char *cmd, int *kind, int *job) {

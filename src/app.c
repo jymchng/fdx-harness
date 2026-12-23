@@ -40,6 +40,7 @@
 
 /* ---- helpers ---- */
 static void toast(App *ap, UxToastKind kind, const char *text);
+static void sh_quote(char *out, size_t n, const char *s);
 
 static JVal *team_agent_by_name(App *ap, const char *name);
 static void team_mark_acked(App *ap, const char *name);
@@ -1919,6 +1920,15 @@ static void shell_job_start(App *ap, const char *cmd) {
     unlink(tmpl);
     pid_t pid = fork();
     if (pid == 0) {
+        if (ap->shell_cwd[0]) (void)chdir(ap->shell_cwd);
+        for (int i = 0; i < ap->shell_nexports; i++) {
+            char tmp[256];
+            snprintf(tmp, sizeof tmp, "%s", ap->shell_exports[i]);
+            char *eq = strchr(tmp, '=');
+            if (!eq) continue;
+            *eq = 0;
+            setenv(tmp, eq + 1, 1);
+        }
         dup2(fd, 1);
         dup2(fd, 2);
         close(fd);
@@ -2036,13 +2046,71 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
         shell_job_start(ap, bg);
         return;
     }
+    if (!ap->shell_cwd[0]) {
+        if (ap->root && ap->root[0]) snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%s", ap->root);
+        else if (!getcwd(ap->shell_cwd, sizeof ap->shell_cwd)) snprintf(ap->shell_cwd, sizeof ap->shell_cwd, ".");
+    }
+    int builtin = ED_SHELL_BUILTIN_NONE;
+    const char *builtin_arg = "";
+    if (ed_shell_builtin_parse(cmd, &builtin, &builtin_arg)) {
+        if (builtin == ED_SHELL_BUILTIN_CD) {
+            char candidate[1024], resolved[4096];
+            ed_shell_cd_target(ap->shell_cwd, builtin_arg, candidate, sizeof candidate);
+            struct stat st;
+            if (!realpath(candidate, resolved) || stat(resolved, &st) != 0 || !S_ISDIR(st.st_mode)) {
+                sys_msg_error(ap, xstrdupf("cd: not a directory: %s", candidate));
+                return;
+            }
+            snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%.1023s", resolved);
+            sys_msg(ap, xstrdupf("shell cwd = %s", ap->shell_cwd));
+            return;
+        }
+        if (builtin == ED_SHELL_BUILTIN_EXPORT) {
+            char name[64], value[192];
+            if (ed_shell_export_parse(builtin_arg, name, sizeof name, value, sizeof value) != 0) {
+                sys_msg_error(ap, "export: use NAME=value with a valid name.");
+                return;
+            }
+            char entry[256];
+            snprintf(entry, sizeof entry, "%s=%s", name, value);
+            int at = -1;
+            size_t nlen = strlen(name);
+            for (int i = 0; i < ap->shell_nexports; i++)
+                if (!strncmp(ap->shell_exports[i], name, nlen) && ap->shell_exports[i][nlen] == '=') { at = i; break; }
+            if (at < 0) {
+                if (ap->shell_nexports >= 16) {
+                    memmove(ap->shell_exports[0], ap->shell_exports[1], sizeof ap->shell_exports[0] * 15);
+                    ap->shell_nexports = 15;
+                }
+                at = ap->shell_nexports++;
+            }
+            snprintf(ap->shell_exports[at], sizeof ap->shell_exports[at], "%s", entry);
+            sys_msg(ap, xstrdupf("exported %s", entry));
+            return;
+        }
+    }
     if (ap->shell_busy) { sys_msg_error(ap, "A shell command is already running."); return; }
     if (!t) { sys_msg_error(ap, "No session attached — open one first (Ctrl+G)."); return; }
     if (strlen(cmd) >= sizeof ap->shell_cmd) {   /* never run a cut-off command */
         sys_msg_error(ap, "Shell command too long.");
         return;
     }
-    snprintf(ap->shell_cmd, sizeof ap->shell_cmd, "%s", cmd);
+    Sb wrapped; sb_init(&wrapped);
+    char quoted[1200];
+    sh_quote(quoted, sizeof quoted, ap->shell_cwd);
+    sb_addf(&wrapped, "cd %s || exit 1;", quoted);
+    for (int i = 0; i < ap->shell_nexports; i++) {
+        char tmp[256];
+        snprintf(tmp, sizeof tmp, "%s", ap->shell_exports[i]);
+        char *eq = strchr(tmp, '=');
+        if (!eq) continue;
+        *eq = 0;
+        sh_quote(quoted, sizeof quoted, eq + 1);
+        sb_addf(&wrapped, "export %s=%s;", tmp, quoted);
+    }
+    sb_add(&wrapped, cmd);
+    snprintf(ap->shell_cmd, sizeof ap->shell_cmd, "%s", wrapped.s);
+    sb_free(&wrapped);
     snprintf(ap->shell_id, sizeof ap->shell_id, "%s", t->id);
     sb_clear(&ap->shell_out);
     ap->shell_busy = 1;

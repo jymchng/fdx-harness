@@ -761,11 +761,18 @@ static void draw_input(App *ap, int y0, int rows) {
     char badge[64];
     int shell = ed_shell_mode(e);
     int ink = ux_color(ux_shell_ink(shell));
+    char cwd_suffix[160] = "";
+    if (shell && ap->shell_cwd[0]) {
+        char *short_cwd = path_tilde(ap->shell_cwd);
+        ux_shell_cwd_suffix(short_cwd, cwd_suffix, sizeof cwd_suffix);
+        free(short_cwd);
+    }
     const char *mode = ed_mode_label(e);
     char combined[96];
     if (ed_history_label(e, badge, sizeof badge)) {
         /* history browsing: Claude Code puts `History N/M` on the top rule */
         ux_shell_badge(badge, shell, combined, sizeof combined);
+        if (cwd_suffix[0]) snprintf(combined + strlen(combined), sizeof combined - strlen(combined), "%s", cwd_suffix);
         draw_rule_more_color(y0 - 1, combined, shell ? ink : FG_GRAY);
     } else if (mode || above > 0) {
         /* mode label first, then the scroll badge (both live on the rule) */
@@ -779,6 +786,7 @@ static void draw_input(App *ap, int y0, int rows) {
         else
             snprintf(badge, sizeof badge, "↑ %d more", above);
         ux_shell_badge(badge, shell, combined, sizeof combined);
+        if (cwd_suffix[0]) snprintf(combined + strlen(combined), sizeof combined - strlen(combined), "%s", cwd_suffix);
         draw_rule_more_color(y0 - 1, combined, shell ? ink : FG_GRAY);
     } else if (shell) {
         draw_rule_colored(y0 - 1, ink);
