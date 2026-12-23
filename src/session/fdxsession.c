@@ -32,6 +32,7 @@ typedef struct {
     char socket[700];     /* controller socket (0600) */
     pid_t pid;
     int ssh;              /* 1 when pid is the ssh child and socket is forwarded */
+    int preset;           /* 1 for the preset: connection only, no child */
     char remote[700];     /* remote session socket (ssh only) */
     FdxIpcClient *cl;
     char last_event[64];
@@ -230,7 +231,7 @@ int fdxs_find(const char *handle) {
     pthread_mutex_lock(&G_MX);
     int found = -1;
     for (int i = 0; i < FDXS_MAX; i++)
-        if (G[i].pid && !strcmp(G[i].handle, handle)) { found = i; break; }
+        if ((G[i].pid || G[i].preset) && !strcmp(G[i].handle, handle)) { found = i; break; }
     pthread_mutex_unlock(&G_MX);
     return found;
 }
@@ -301,7 +302,8 @@ static void caps_json(JVal *o, int caps) {
 int fdxs_caps(int h) {
     if (h < 0 || h >= FDXS_MAX) return 0;
     pthread_mutex_lock(&G_MX);
-    int caps = G[h].pid ? (G[h].ssh ? FDX_SESS_SSH_CAPS : FDX_SESS_FULL_IPC) : 0;
+    int caps = (G[h].pid || G[h].preset)
+               ? (G[h].ssh ? FDX_SESS_SSH_CAPS : FDX_SESS_FULL_IPC) : 0;
     pthread_mutex_unlock(&G_MX);
     return caps;
 }
@@ -434,7 +436,7 @@ int fdxs_local_spawn(const Config *cfg, const char *project, const char *task,
     pthread_mutex_lock(&G_MX);
     int slot = -1;
     for (int i = 0; i < FDXS_MAX; i++)
-        if (!G[i].pid) { slot = i; break; }
+        if (!G[i].pid && !G[i].preset) { slot = i; break; }
     if (slot >= 0) G[slot] = h;
     pthread_mutex_unlock(&G_MX);
     if (slot < 0) {
@@ -507,6 +509,7 @@ int fdxs_ssh_spawn(const Config *cfg, const char *host, const char *project,
     argv[ac++] = forward;
     for (size_t i = 0; ssh_options && i < j_arr_len(ssh_options) && ac < 58; i++)
         argv[ac++] = (char *)j_as_str(j_arr_get(ssh_options, i), "");
+    argv[ac++] = "--";             /* end of options: a host can never be a flag */
     argv[ac++] = (char *)host;
     argv[ac++] = remote_cmd;
     argv[ac] = NULL;
@@ -571,6 +574,85 @@ int fdxs_ssh_spawn(const Config *cfg, const char *host, const char *project,
 
 /* ---- operations ---- */
 
+/* Absolute path, no ".." component. */
+static int path_safe(const char *p) {
+    if (!p || p[0] != '/') return 0;
+    const char *q = p;
+    while (*q) {
+        while (*q == '/') q++;
+        const char *e = q;
+        while (*e && *e != '/') e++;
+        if (e - q == 2 && q[0] == '.' && q[1] == '.') return 0;
+        q = e;
+    }
+    return 1;
+}
+
+int fdxs_remote_connect(const char *socket_path, char *out_handle, size_t n,
+                        char *err, size_t errn) {
+    fdxs_init();
+    if (err && errn) err[0] = 0;
+    if (!path_safe(socket_path)) {
+        snprintf(err, errn, "socket path must be absolute without .. components");
+        return -1;
+    }
+    if (strlen(socket_path) >= 700) {
+        snprintf(err, errn, "socket path is too long");
+        return -1;
+    }
+    if (fdxs_check_socket(socket_path, err, errn) != 0) return -1;
+    FdxIpcClient *cl = ipc_client_new(socket_path, FDX_DEFAULT_MAX_MSG);
+    if (!cl || ipc_client_connect(cl, 2000) != 0) {
+        if (cl) ipc_client_free(cl);
+        snprintf(err, errn, "could not connect to %s", socket_path);
+        return -1;
+    }
+    if (!peer_uid_ok(cl)) {
+        ipc_client_free(cl);
+        snprintf(err, errn, "socket peer is not this user");
+        return -1;
+    }
+    JVal *hello = NULL;
+    if (ipc_client_hello_timeout(cl, "fdx-agent", "controller", 2000, &hello, err, errn) != 0) {
+        j_free(hello);
+        ipc_client_free(cl);
+        return -1;
+    }
+    char id[FDX_SESSION_ID_LEN + 1] = "";
+    snprintf(id, sizeof id, "%s", j_as_str(j_obj_get(hello, "session_id"), ""));
+    j_free(hello);
+    int ok = 0;
+    JVal *resp = NULL;
+    if (ipc_client_request(cl, "session.subscribe", j_obj(), 2000, &ok, &resp) != 0 || !ok) {
+        j_free(resp);
+        ipc_client_free(cl);
+        snprintf(err, errn, "could not subscribe to the session");
+        return -1;
+    }
+    j_free(resp);
+
+    Handle h;
+    memset(&h, 0, sizeof h);
+    snprintf(h.handle, sizeof h.handle, "r%.*s", FDXS_HANDLE_LEN - 1, id[0] ? id : "remote");
+    snprintf(h.id, sizeof h.id, "%s", id);
+    snprintf(h.socket, sizeof h.socket, "%s", socket_path);
+    h.preset = 1;
+    h.cl = cl;
+    pthread_mutex_lock(&G_MX);
+    int slot = -1;
+    for (int i = 0; i < FDXS_MAX; i++)
+        if (!G[i].pid && !G[i].preset) { slot = i; break; }
+    if (slot >= 0) G[slot] = h;
+    pthread_mutex_unlock(&G_MX);
+    if (slot < 0) {
+        ipc_client_free(cl);
+        snprintf(err, errn, "too many fdx sessions");
+        return -1;
+    }
+    if (out_handle && n) snprintf(out_handle, n, "%s", h.handle);
+    return slot;
+}
+
 int fdxs_send(int h, const char *text, char *err, size_t errn) {
     if (h < 0 || h >= FDXS_MAX || !text) { snprintf(err, errn, "bad handle"); return -1; }
     pthread_mutex_lock(&G_MX);
@@ -634,11 +716,26 @@ int fdxs_ack(int h, int allow, char *err, size_t errn) {
     return rc;
 }
 
+int fdxs_disconnect(int h, char *err, size_t errn) {
+    if (h < 0 || h >= FDXS_MAX) { snprintf(err, errn, "bad handle"); return -1; }
+    pthread_mutex_lock(&G_MX);
+    Handle *s = &G[h];
+    if (!s->pid && !s->preset) {
+        pthread_mutex_unlock(&G_MX);
+        snprintf(err, errn, "unknown handle");
+        return -1;
+    }
+    if (s->cl) { ipc_client_free(s->cl); s->cl = NULL; }
+    if (s->preset) memset(s, 0, sizeof *s);
+    pthread_mutex_unlock(&G_MX);
+    return 0;
+}
+
 int fdxs_stop(int h, char *err, size_t errn) {
     if (h < 0 || h >= FDXS_MAX) { snprintf(err, errn, "bad handle"); return -1; }
     pthread_mutex_lock(&G_MX);
     Handle *s = &G[h];
-    if (!s->pid) { pthread_mutex_unlock(&G_MX); snprintf(err, errn, "unknown handle"); return -1; }
+    if (!s->pid && !s->preset) { pthread_mutex_unlock(&G_MX); snprintf(err, errn, "unknown handle"); return -1; }
     if (s->cl) {
         int ok = 0;
         JVal *resp = NULL;
@@ -646,6 +743,14 @@ int fdxs_stop(int h, char *err, size_t errn) {
         j_free(resp);
         ipc_client_free(s->cl);
         s->cl = NULL;
+    }
+    if (s->preset) {                     /* preset: the peer keeps running */
+        char handle[sizeof s->handle];
+        snprintf(handle, sizeof handle, "%s", s->handle);
+        memset(s, 0, sizeof *s);
+        pthread_mutex_unlock(&G_MX);
+        log_msg(LOG_INFO, "fdxs: disconnected from %s", handle);
+        return 0;
     }
     pid_t pid = s->pid;
     int status = 0, gone = 0;
@@ -675,7 +780,7 @@ char *fdxs_attach(int h) {
     if (h < 0 || h >= FDXS_MAX) return NULL;
     pthread_mutex_lock(&G_MX);
     Handle *s = &G[h];
-    if (!s->pid) { pthread_mutex_unlock(&G_MX); return NULL; }
+    if (!s->pid && !s->preset) { pthread_mutex_unlock(&G_MX); return NULL; }
     JVal *o = j_obj();
     j_obj_set(o, "handle", j_str(s->handle));
     j_obj_set(o, "session_id", j_str(s->id));
@@ -699,7 +804,7 @@ char *fdxs_list(void) {
     JVal *arr = j_arr();
     pthread_mutex_lock(&G_MX);
     for (int i = 0; i < FDXS_MAX; i++) {
-        if (!G[i].pid) continue;
+        if (!G[i].pid && !G[i].preset) continue;
         JVal *o = j_obj();
         j_obj_set(o, "handle", j_str(G[i].handle));
         j_obj_set(o, "project", j_str(G[i].project));
@@ -730,7 +835,13 @@ int fdxsession_tool(const Config *cfg, const char *args_json, char **out,
     int h = handle[0] ? fdxs_find(handle) : -1;
     int rc = 0;
     char *result = NULL;
-    if (!strcmp(action, "spawn")) {
+    if (!strcmp(action, "connect")) {
+        char id[FDXS_HANDLE_LEN + 1] = "";
+        int slot = fdxs_remote_connect(j_as_str(j_obj_get(args, "socket"), ""),
+                                       id, sizeof id, err, errn);
+        if (slot < 0) rc = -1;
+        else result = fdxs_attach(slot);
+    } else if (!strcmp(action, "spawn")) {
         char id[FDXS_HANDLE_LEN + 1] = "";
         int slot = fdxs_local_spawn(cfg, j_as_str(j_obj_get(args, "project"), ""),
                                     j_as_str(j_obj_get(args, "task"), ""),
