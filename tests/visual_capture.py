@@ -872,6 +872,7 @@ def render_subagent():
         send(app, "@do: spawn\x0a@role: coder\x0a@label: nested\x0a"
                  "@target: src/nested.c\x0a@wait: 2000\x0awrite a nested helper\r", 6.0)
         assert wait_for(app, "Delegating to a subagent", 10.0), "subagent delegated"
+        send(app, "\x0c", 0.3)                          # Ctrl+L: full redraw, clears stale cells
         send(app, "\x07", 0.8)                          # Ctrl+G hub
         send(app, "\t", 0.8)                            # Tab details
         assert wait_for(app, "agents · 2", 15.0), "delegated subagent listed"
@@ -881,10 +882,68 @@ def render_subagent():
         send(app, "\x07", 0.5)                          # back to conversation
         send(app, "\x14", 0.6)                          # Ctrl+T team panel
         assert wait_for(app, "coder-2", 6.0), "team panel lists the subagent"
+        send(app, "/", 0.3)                             # team search
+        send(app, "coder", 0.4)
+        settle(app)
+        goldens["52-team-filter-search"] = frame(app)
+        send(app, "\x1b", 0.3)                          # clear the search
         send(app, "\x1b[B", 0.2)                        # select coder-2
         send(app, "\r", 0.4)                            # expand its details
+        send(app, "n", 0.3)                             # edit the agent note
+        send(app, "needs follow-up", 0.4)
+        send(app, "\r", 0.4)
         settle(app)
         goldens["47-team-subagent-expanded"] = frame(app)
+        send(app, "G", 0.3)                             # group by parent
+        send(app, "O", 0.3)                             # sort by status
+        settle(app)
+        goldens["53-team-grouped"] = frame(app)
+        send(app, " ", 0.2)                             # mark the selected agent
+        send(app, "\x1b[B", 0.2)                        # next row
+        send(app, " ", 0.2)                             # mark it too
+        send(app, "S", 0.3)                             # arm the batch stop
+        assert wait_for(app, "press S again", 2.0), "batch stop confirmation"
+        settle(app)
+        goldens["54-team-batch-confirm"] = frame(app)
+        send(app, "\x1b", 0.3)                          # cancel
+        send(app, "M", 0.3)                             # batch message composer
+        settle(app)
+        goldens["55-team-batch-message"] = frame(app)
+        send(app, "\x1b", 0.3)                          # cancel the composer
+        send(app, "E", 0.4)                             # export roster (Markdown)
+        settle(app)
+        goldens["56-team-export"] = frame(app)
+        send(app, "\x1b", 0.3)                          # close the export bar
+        send(app, "I", 0.3)                             # import/diff prompt
+        paste = ("\x1b[200~| Agent | Status | Parent | Elapsed | Task | Queued |\n"
+                 "| --- | --- | --- | --- | --- | --- |\n"
+                 "| lead-1 | Running | main | 3s | hello | 0 |\n"
+                 "| ghost | Completed | main | 9s | gone | 0 |\x1b[201~")
+        send(app, paste, 0.6)
+        send(app, "\r", 0.6)
+        assert wait_for(app, "Roster diff", 3.0), "roster diff"
+        settle(app)
+        goldens["57-team-import-diff"] = frame(app)
+        send(app, "J", 0.4)                             # switch the diff to JSON
+        settle(app)
+        goldens["58-team-import-json"] = frame(app)
+        send(app, "\x1b", 0.3)                          # close the diff
+        send(app, "I", 0.3)                             # import a roster with problems
+        bad = ('[{"name":"lead-1","status":"Running","bogus":1},'
+               '{"name":"lead-1","status":"Completed"},'
+               '{"name":"ghost","status":"banana"},'
+               '{"status":"Completed"}]')
+        send(app, "\x1b[200~" + bad + "\x1b[201~", 0.6)
+        send(app, "\r", 0.6)
+        assert wait_for(app, "duplicate agent name", 3.0), "import warnings"
+        settle(app)
+        goldens["59-team-import-warnings"] = frame(app)
+        send(app, "D", 0.3)                             # keep-last
+        send(app, "D", 0.3)                             # merge-fields
+        settle(app)
+        goldens["60-team-import-merge"] = frame(app)
+        send(app, "\x1b", 0.3)                          # close the diff
+        send(app, "\x1b[A", 0.2)                        # back to the coder row
         send(app, "v", 0.6)                             # open the subagent transcript
         assert wait_for(app, "From main / lead-1 / coder-2", 6.0), "subagent transcript"
         settle(app)

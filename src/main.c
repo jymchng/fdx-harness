@@ -813,6 +813,8 @@ static int tui_main(int argc, char **argv, const char *attach_id,
         if (aw == 0) aw = utf8_ambiguous_wide_from_locale() ? 2 : 1;
         utf8_set_ambiguous_wide(aw == 2);
     }
+    snprintf(ap.workspace_id, sizeof ap.workspace_id, "%s", getenv("FDX_WORKSPACE_ID") ? getenv("FDX_WORKSPACE_ID") : "");
+    snprintf(ap.board_id, sizeof ap.board_id, "%s", getenv("FDX_BOARD_ID") ? getenv("FDX_BOARD_ID") : "");
     snprintf(ap.launch_provider, sizeof ap.launch_provider, "%s", ap.cfg.provider);
     snprintf(ap.launch_model, sizeof ap.launch_model, "%s", ap.cfg.default_model);
     snprintf(ap.launch_base_url, sizeof ap.launch_base_url, "%s", ap.cfg.provider_base_url);
@@ -854,6 +856,10 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ed_init(&ap.subagent_search_ed);
     ed_init(&ap.subagent_save_ed);
     ed_init(&ap.subagent_msg_ed);
+    ed_init(&ap.team_search_ed);
+    ed_init(&ap.team_save_ed);
+    ed_init(&ap.team_import_ed);
+    ed_init(&ap.team_note_ed);
     ed_init(&ap.resume_ed);
     ed_init(&ap.resume_rename_ed);
     sb_init(&ap.stash);
@@ -1003,6 +1009,10 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ed_free(&ap.subagent_search_ed);
     ed_free(&ap.subagent_save_ed);
     ed_free(&ap.subagent_msg_ed);
+    ed_free(&ap.team_search_ed);
+    ed_free(&ap.team_save_ed);
+    ed_free(&ap.team_import_ed);
+    ed_free(&ap.team_note_ed);
     ed_free(&ap.resume_ed);
     ed_free(&ap.resume_rename_ed);
     free(ap.resume_v);
@@ -1020,6 +1030,10 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     for (size_t i = 0; i < ap.subagent_nlines; i++) free(ap.subagent_lines[i]);
     free(ap.subagent_lines);
     free(ap.subagent_summary);
+    free(ap.team_view);
+    free(ap.team_export_text);
+    free(ap.team_import_diff);
+    free(ap.team_import_raw);
     smgr_free(&ap.smgr);
     log_close();
     term_restore();

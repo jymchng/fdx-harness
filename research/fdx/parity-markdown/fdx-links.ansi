@@ -1,0 +1,24 @@
+[1m● Markdown demo[0m
+
+  Autolink <https://example.com/auto> and bare https://example.com/bare here.
+
+  Reference [label][ref] and collapsed [ref][] and shortcut [ref].
+
+  [ref]: https://example.com/ref "Ref title"
+
+  Relative doc and titled ]8;;https://example.com "Web title"\web]8;;\.
+
+  - top level             ]8;;https://example.com "Web title"\   ]8;;\
+    - nested              ]8;;https://example.com "Web title"\   ]8;;\
+      - deeper nested
+                          ]8;;https://example.com "Web title"\   ]8;;\
+  1. first ordered        ]8;;https://example.com "Web title"\   ]8;;\
+  2. second ordered
+
+  ▎ a quoted line
+
+  [2m────────────────────────────────────────────────[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0;7mT[0;2mry "how does this project work?"[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

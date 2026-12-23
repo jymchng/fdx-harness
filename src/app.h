@@ -115,6 +115,12 @@ typedef struct {
     int64_t ts;
 } SubagentMsg;
 
+/* One local note attached to a team agent (per TUI session). */
+typedef struct {
+    char name[32];
+    char note[128];
+} AgentNote;
+
 typedef struct {
     Config cfg;
     /* Optional host-provided scope ids for workspace/board theme overrides. */
@@ -223,9 +229,42 @@ typedef struct {
     /* in-session agents panel (PRD 15.1) */
     int team_sel;
     int team_expanded;             /* Enter / Ctrl+O: show the selected agent's details */
+    int *team_view; size_t team_view_n;  /* filtered indices into team */
+    int team_filter;               /* UX_TEAM_* */
+    int team_sort;                 /* UX_TEAM_SORT_* */
+    int team_group;                /* UX_TEAM_GROUP_* */
+    char team_marked[32][32];       /* marked agent names, stable across views */
+    int team_nmarked;
+    int team_batch_confirm;        /* S pressed once for a batch stop */
+    int team_export_active;        /* roster export bar is open */
+    int team_export_format;        /* UX_ROSTER_MD / JSON */
+    char *team_export_text;        /* last generated roster (owned) */
+    int team_save_active;          /* roster save prompt owns the keys */
+    int team_save_confirm;
+    Editor team_save_ed;
+    char team_save_path[512];
+    int team_import_active;        /* paste prompt owns the keys */
+    Editor team_import_ed;
+    char *team_import_diff;        /* read-only diff text (owned) */
+    char team_import_warn[2048];    /* parser warnings shown above the diff */
+    int team_import_scroll;
+    UxRosterEntry team_import_rows[64];
+    size_t team_import_n;
+    int team_import_format;        /* UX_ROSTER_MD / JSON */
+    char *team_import_raw;         /* pasted text, for policy re-renders */
+    int team_dup_policy;           /* UX_DUP_* */
+    AgentNote agent_notes[32];     /* local per-agent notes */
+    int agent_nnotes;
+    int team_note_active;          /* n note editor owns the keys */
+    Editor team_note_ed;
+    char team_note_id[32];
+    int team_search_active;        /* "/" query owns the keys */
+    Editor team_search_ed;
     int team_confirm_stop;         /* S pressed once: press again to stop */
     int team_msg_active;           /* M compose owns the keys */
     Editor team_msg_ed;
+    char team_msg_targets[32][32];  /* agents the open composer sends to */
+    int team_msg_nt;
     char team_ack[32][32];          /* locally acknowledged completed agents */
     int team_nack;
     char team_note[256];
@@ -363,6 +402,14 @@ void app_do_command(App *ap, const char *line);
 void app_build_command_popup(App *ap);
 void app_build_files_popup(App *ap);
 void app_build_model_popup(App *ap);
+/* Rebuild the filtered team-panel view (also used by the renderer). */
+void team_refresh_view(App *ap);
+/* Group label for a team row (parent name or status group). */
+const char *team_group_key(App *ap, JVal *a);
+/* Is this agent marked for a batch action? */
+int team_is_marked(App *ap, const char *name);
+/* Local note for an agent ("" when none). */
+const char *agent_note(const App *ap, const char *name);
 void app_build_theme_popup(App *ap);
 void app_popup_filter(App *ap);
 void app_popup_close(App *ap);

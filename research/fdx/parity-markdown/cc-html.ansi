@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Haiku 5.5 with high effort · API Usage Billing
+ ▝▝   ▝▝   /data/tmp/parity-errors-claude
+
+
+❯ HTMLMD
+
+● Entities: &amp; &lt; &gt; &#39; &quot;   end.
+
+● Inline HTML: <b>bold</b> <i>italic</i> <code>code</code> <u>under</u> after<br>next line.
+
+  <div>
+    <p>raw block <b>world</b></p>
+  </div>
+
+✻ Worked for 1s · done 3:30 AM
+
+
+  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tra…
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

@@ -536,14 +536,51 @@ void segline_free(SegLine *l) {
     for (size_t i = 0; i < l->n; i++) { free(l->segs[i].text); free(l->segs[i].link); }
     free(l->segs); l->segs = NULL; l->n = l->cap = 0;
 }
+/* Attach a hyperlink to the label text only: a segment that merely contains
+ * the label is split into before | label | after, so the link never covers
+ * the surrounding words (the reference links exactly the label). */
 void segline_set_link(SegLine *l, const char *label, const char *url) {
     if (!l || !label || !*label || !url || !*url) return;
+    size_t ll = strlen(label);
     for (size_t i = 0; i < l->n; i++) {
-        if (strstr(l->segs[i].text, label)) {
+        char *hit = strstr(l->segs[i].text, label);
+        if (!hit) continue;
+        size_t before = (size_t)(hit - l->segs[i].text);
+        size_t after = strlen(hit + ll);
+        if (before == 0 && after == 0) {
             free(l->segs[i].link);
             l->segs[i].link = xstrdup(url);
             return;
         }
+        if (l->n + 2 > l->cap) {
+            size_t cap = l->cap ? l->cap : 4;
+            while (cap < l->n + 2) cap *= 2;
+            l->segs = xrealloc(l->segs, cap * sizeof *l->segs);
+            l->cap = cap;
+        }
+        Seg mid = { xstrndup(hit, ll), l->segs[i].fg, l->segs[i].attr, xstrdup(url) };
+        Seg tail = { after ? xstrdup(hit + ll) : NULL, l->segs[i].fg, l->segs[i].attr, NULL };
+        if (before) {
+            Seg head = { xstrndup(l->segs[i].text, before), l->segs[i].fg,
+                         l->segs[i].attr, NULL };
+            free(l->segs[i].text);
+            free(l->segs[i].link);
+            l->segs[i] = head;
+            memmove(&l->segs[i + 3], &l->segs[i + 1], (l->n - i - 1) * sizeof *l->segs);
+            l->segs[i + 1] = mid;
+            if (tail.text) { l->segs[i + 2] = tail; l->n += 2; }
+            else l->n += 1;
+        } else {
+            free(l->segs[i].text);
+            free(l->segs[i].link);
+            l->segs[i] = mid;
+            if (tail.text) {
+                memmove(&l->segs[i + 2], &l->segs[i + 1], (l->n - i - 1) * sizeof *l->segs);
+                l->segs[i + 1] = tail;
+                l->n += 1;
+            }
+        }
+        return;
     }
 }
 void seglines_free(SegLines *sl) {
