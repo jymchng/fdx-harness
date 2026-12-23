@@ -1690,7 +1690,6 @@ static void test_toast_list_text(void) {
     CHECK(t && strstr(t, "(+3 dropped)"));
     free(t);
 }
-}
 /* /bug report has the description, environment and the empty sections */
 static void test_bug_report_text(void) {
     char *r = ux_bug_report_text("pasting crashes", "4.0.1", "Linux 6.1 (x86_64)",
