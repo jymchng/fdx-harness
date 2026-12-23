@@ -2260,6 +2260,12 @@ int ux_theme_add_custom(const char *name, const int slots[UXC_SLOT_COUNT], char 
 
 UxColorSlot ux_shell_ink(int shell_mode) { return shell_mode ? UXC_WARNING : UXC_ACCENT; }
 
+void ux_shell_badge(const char *base, int shell_mode, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    if (!shell_mode) snprintf(buf, n, "%s", base ? base : "");
+    else snprintf(buf, n, "! shell%s%s", base && base[0] ? " · " : "", base ? base : "");
+}
+
 int ux_color(UxColorSlot slot) {
     if (slot >= UXC_SLOT_COUNT) return FG_DEFAULT;
     if (g_preview_active) return g_preview[slot];

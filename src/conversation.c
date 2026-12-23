@@ -1323,27 +1323,29 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
             int bodyfg = m->act.status == ACT_FAIL ? ux_color(UXC_ERROR) : FG_DEFAULT;
             SegLine l; memset(&l, 0, sizeof l);
             const char *summ = m->act.summary && *m->act.summary ? m->act.summary : "Working";
+            int shell_act = strncmp(summ, "Bash(", 5) == 0;
+            int actfg = shell_act ? ux_color(UXC_WARNING) : ux_color(UXC_ACCENT);
             if (m->act.status == ACT_RUNNING) {
                 if (show_ts) seg_add(&l, tsbuf, FG_GRAY, AT_DIM);
-                seg_add(&l, "⏺ ", ux_color(UXC_ACCENT), AT_BOLD);
-                seg_add(&l, summ, ux_color(UXC_ACCENT), AT_BOLD);
+                seg_add(&l, "⏺ ", actfg, AT_BOLD);
+                seg_add(&l, summ, actfg, AT_BOLD);
                 if (spin) {
-                    seg_add(&l, " ", ux_color(UXC_ACCENT), 0);
-                    seg_add(&l, spin, ux_color(UXC_ACCENT), AT_BOLD);
+                    seg_add(&l, " ", actfg, 0);
+                    seg_add(&l, spin, actfg, AT_BOLD);
                 }
                 push_line(&m->cache, l);
                 if (m->act.detail && *m->act.detail) {
                     SegLine d; memset(&d, 0, sizeof d);
-                    seg_add(&d, "  ⎿ ", FG_GRAY, AT_DIM);
-                    seg_add(&d, m->act.detail, FG_GRAY, 0);
+                    seg_add(&d, "  ⎿ ", shell_act ? actfg : FG_GRAY, AT_DIM);
+                    seg_add(&d, m->act.detail, shell_act ? actfg : FG_GRAY, 0);
                     push_line(&m->cache, d);
                 }
                 break;
             }
             /* pending / done / fail */
             if (show_ts) seg_add(&l, tsbuf, FG_GRAY, AT_DIM);
-            seg_add(&l, "⏺ ", m->act.status == ACT_FAIL ? ux_color(UXC_ERROR) : ux_color(UXC_ACCENT), AT_BOLD);
-            seg_add(&l, summ, bodyfg, AT_BOLD);
+            seg_add(&l, "⏺ ", m->act.status == ACT_FAIL ? ux_color(UXC_ERROR) : actfg, AT_BOLD);
+            seg_add(&l, summ, shell_act ? actfg : bodyfg, AT_BOLD);
             if (m->act.status == ACT_DONE && m->act.elapsed >= 0) {
                 char eb[24];
                 if (m->act.elapsed > 0) snprintf(eb, sizeof eb, "  ✓ %ds", m->act.elapsed);
@@ -1356,7 +1358,7 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
             }
             push_line(&m->cache, l);
             if (m->act.detail && *m->act.detail) {
-                int fg = m->act.status == ACT_FAIL ? ux_color(UXC_ERROR) : FG_GRAY;
+                int fg = m->act.status == ACT_FAIL ? ux_color(UXC_ERROR) : (shell_act ? actfg : FG_GRAY);
                 int attr = m->act.status == ACT_FAIL ? 0 : AT_DIM;
                 if (m->act.detail_kind == ACT_DETAIL_PLAN) {
                     push_plan_box(&m->cache, m->act.detail, width, FG_DEFAULT, 0);

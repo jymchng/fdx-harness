@@ -660,5 +660,7 @@ size_t ux_theme_get(void);
 int ux_color(UxColorSlot slot);
 /* Semantic ink for the input panel: warning in shell mode, accent otherwise. */
 UxColorSlot ux_shell_ink(int shell_mode);
+/* Prefix a rule badge with a persistent "! shell" marker in shell mode. */
+void ux_shell_badge(const char *base, int shell_mode, char *buf, size_t n);
 
 #endif
