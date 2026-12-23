@@ -16,7 +16,7 @@
   Here is what the project contains:
 ⏺ Listed .  ✓
   ⎿ Listing project structure
-  2 top-level entries. Ask me to read a specific file (e.g. @README.md) for
+● 2 top-level entries. Ask me to read a specific file (e.g. @README.md) for
   details.
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"

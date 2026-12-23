@@ -290,15 +290,15 @@ static void test_permissions_and_modes(void) {
     CHECK(!ux_hist_match("tea", "caf\xC3\xA9"));
 
     /* prompt display: isolate RTL-mixed text, clip by width */
-    char *bc = ux_bidi_clip("src/main.c \u05D0\u05D1", 80);
-    CHECK(bc && strstr(bc, "\xE2\x81\xA6src/main.c\xE2\x81\xA9"));
-    free(bc);
-    bc = ux_bidi_clip("plain ascii", 80);
-    CHECK(bc && !strcmp(bc, "plain ascii"));
-    free(bc);
-    bc = ux_bidi_clip("plain ascii text", 8);
-    CHECK(bc && strstr(bc, "..."));
-    free(bc);
+    char *bclip = ux_bidi_clip("src/main.c \u05D0\u05D1", 80);
+    CHECK(bclip && strstr(bclip, "\xE2\x81\xA6src/main.c\xE2\x81\xA9"));
+    free(bclip);
+    bclip = ux_bidi_clip("plain ascii", 80);
+    CHECK(bclip && !strcmp(bclip, "plain ascii"));
+    free(bclip);
+    bclip = ux_bidi_clip("plain ascii text", 8);
+    CHECK(bclip && strstr(bclip, "..."));
+    free(bclip);
 
     /* toast stack: dedupe, sticky permission, expiry, bound, dismiss */
     UxToastStack ts;
@@ -652,17 +652,17 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_multisel_remove(vv, &vn, 5) == 0);
 
     /* surround, indent/outdent and comment on every range */
-    UxSelection sp, sv[2];
+    UxSelection selp, sv[2];
     int sn = 0;
-    memset(&sp, 0, sizeof sp);
+    memset(&selp, 0, sizeof selp);
     memset(sv, 0, sizeof sv);
-    ux_selection_start(&sp, 0);
-    ux_selection_head(&sp, 2);
+    ux_selection_start(&selp, 0);
+    ux_selection_head(&selp, 2);
     ux_multisel_add(sv, &sn, 2, 6, 8);
-    char *se = ux_multisel_surround(&sp, sv, sn, "ab cd ef", "[", "]");
+    char *se = ux_multisel_surround(&selp, sv, sn, "ab cd ef", "[", "]");
     CHECK(se && !strcmp(se, "[ab] cd [ef]"));
     free(se);
-    CHECK(sp.anchor == 0 && sp.head == 4 && sv[0].anchor == 8 && sv[0].head == 12);
+    CHECK(selp.anchor == 0 && selp.head == 4 && sv[0].anchor == 8 && sv[0].head == 12);
 
     UxSelection ip, iv[1];
     int in = 0;
