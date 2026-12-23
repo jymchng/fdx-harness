@@ -1797,6 +1797,20 @@ static void test_help_scroll(void) {
     CHECK(ux_help_start_row(3, 10, 0) == 0);    /* degenerate rows */
 }
 
+static void test_excerpt_lines(void) {
+    char *t = ux_excerpt_lines("a\nb\nc\n", 2);
+    CHECK(strcmp(t, "a\nb\n\u2026\n") == 0);
+    free(t);
+    t = ux_excerpt_lines("a\nb\n", 10);
+    CHECK(strcmp(t, "a\nb\n") == 0);
+    free(t);
+    t = ux_excerpt_lines(NULL, 3);
+    CHECK(t && !t[0]);
+    free(t);
+}
+
+
+
 static void test_autocompact_parse(void) {
     int pct = -1;
     CHECK(ux_autocompact_parse("", 85, &pct) == 0 && pct == 85);
@@ -1834,12 +1848,14 @@ static void test_autocompact_slider(void) {
     CHECK(ux_autocompact_slider_index(100) == 7);
 }
 
+
+
+
 int main(void) {
+    test_excerpt_lines();
     test_autocompact_parse();
     test_autocompact_slider();
-    test_token_counter();
-
-    test_command_registry();
+    test_token_counter();    test_command_registry();
     test_emoji_shortcodes();
     test_permissions_and_modes();
     test_spinner_stateful();
