@@ -396,11 +396,32 @@ static void test_blank_after_activity(void) {
     conv_free(&c);
 }
 
+/* the transcript export joins every expanded row, for `[` dump / `v` editor */
+static void test_export_text(void) {
+    Conv c; conv_init(&c);
+    CHECK(conv_export_text(&c, 80) == NULL);     /* nothing to export */
+    conv_add_user(&c, "run the checks", NULL, 0);
+    conv_add_activity(&c, "Ran(make test)", "line one\nline two\nline three", ACT_DONE);
+    Msg *a = conv_add_agent(&c);
+    msg_append(a, "All green.", strlen("All green."));
+    char *text = conv_export_text(&c, 80);
+    CHECK(text != NULL);
+    CHECK(strstr(text, "run the checks") != NULL);
+    CHECK(strstr(text, "All green.") != NULL);
+    CHECK(strstr(text, "Ran(make test)") != NULL);
+    /* expand_all: a multi-line detail is exported in full, not collapsed */
+    CHECK(strstr(text, "line one") && strstr(text, "line three") != NULL);
+    CHECK(text[strlen(text) - 1] == '\n');
+    free(text);
+    conv_free(&c);
+}
+
 int main(void) {
     test_reply_block();
     test_blank_after_activity();
     test_transcript_timestamps();
     test_image_attachment();
+    test_export_text();
     Conv c;
     conv_init(&c);
 
