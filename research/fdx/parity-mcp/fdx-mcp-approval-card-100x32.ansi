@@ -1,0 +1,32 @@
+[1m✻ fdx / Permission Required[0m
+ [1mMCP tool · study-mcp · tool_0[0m
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ {"alpha":1,"beta":"two"}
+  [2m{"alpha":1,"beta":"two"}[0m
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[2m │ The agent wants to call this MCP tool with the arguments below. Approve once, remember it, or[0m
+[2m │ deny with a note.[0m
+
+ Do you want to proceed?
+ [1m❯ 1. Yes[0m
+   2. Yes, and don't ask again (session)
+   3. Yes, and always allow access to /data/workspace/fdx-worktrees/parity-hub
+      from this project
+   4. Yes, and switch to auto mode
+   5. No, tell fdx what to do differently (esc)
+ [2mTab to add a comment[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m  Esc to cancel · Tab to amend · Enter to confirm[0m

@@ -288,6 +288,10 @@ def normalize(text):
     t = re.sub(r"\d+s\)", "Ns)", t)                 # elapsed seconds
     t = re.sub(r"([✓✗]) \d+s\b", r"\1", t)         # tool elapsed suffix is timing-dependent
     t = re.sub(r"\b(running|done)\s+\d+s\b", r"\1 Ns", t)  # task-manager runtime
+    t = re.sub(r"\b\d+s\b", "Ns", t)                # remaining elapsed/runtime counters
+    t = re.sub(r"\b(Running|Completed|Failed|Stopped|Waiting|Idle)\s+\d+s\b", r"\1 Ns", t)  # team elapsed
+    t = re.sub(r"(?m)([ \t]{2,})\d+s$", r"\1Ns", t)  # right-aligned elapsed (team/tasks)
+    t = re.sub(r"\b\d+s( · read-only)", r"Ns\1", t)  # subagent status strip
     t = re.sub(r"\[\d\d:\d\d\]", "[HH:MM]", t)      # transcript timestamps
     # content previews can embed a generated date/time; it changes every run
     t = re.sub(r"\b\d{4}-\d\d-\d\d \d\d:\d\d(?::\d\d)?\b", "<TIMESTAMP>", t)
@@ -835,6 +839,82 @@ def render_mcp():
         cleanup(app)
     return goldens
 
+def render_subagent():
+    """46 hub details with a real delegated subagent (indented under lead)."""
+    goldens = {}
+    app = start_app(MAIN_COLS, MAIN_ROWS)
+    try:
+        time.sleep(0.6)
+        send(app, "N", 0.6)
+        send(app, "hello\r", 0.5)
+        assert wait_for(app, "Anything else becomes a plan", 16.0), "greet subagent run"
+        assert wait_idle(app), "idle subagent run"
+        send(app, "@do: spawn\x0a@role: coder\x0a@label: nested\x0a"
+                 "@target: src/nested.c\x0a@wait: 2000\x0awrite a nested helper\r", 6.0)
+        assert wait_for(app, "Delegating to a subagent", 10.0), "subagent delegated"
+        send(app, "\x07", 0.8)                          # Ctrl+G hub
+        send(app, "\t", 0.8)                            # Tab details
+        assert wait_for(app, "agents · 2", 15.0), "delegated subagent listed"
+        settle(app)
+        goldens["46-hub-subagent-nested"] = frame(app)
+        send(app, "\x1b", 0.3)                          # close details
+        send(app, "\x07", 0.5)                          # back to conversation
+        send(app, "\x14", 0.6)                          # Ctrl+T team panel
+        assert wait_for(app, "coder-2", 6.0), "team panel lists the subagent"
+        send(app, "\x1b[B", 0.2)                        # select coder-2
+        send(app, "\r", 0.4)                            # expand its details
+        settle(app)
+        goldens["47-team-subagent-expanded"] = frame(app)
+        send(app, "v", 0.6)                             # open the subagent transcript
+        assert wait_for(app, "From main / lead-1 / coder-2", 6.0), "subagent transcript"
+        settle(app)
+        goldens["48-subagent-transcript"] = frame(app)
+        send(app, "s", 0.5)                             # save prompt
+        send(app, "\x15", 0.2)                          # clear the default name
+        send(app, "subagent-notes.txt", 0.4)
+        send(app, "\r", 0.4)                            # arm the confirmation
+        assert wait_for(app, "Confirm save:", 2.0), "save confirmation"
+        settle(app)
+        goldens["49-subagent-save-confirm"] = frame(app)
+        send(app, "\x1b", 0.4)                          # cancel
+        send(app, "\x1b", 0.4)                          # back to the team panel
+    finally:
+        cleanup(app)
+    return goldens
+
+def render_mcp_approval():
+    """43 MCP tool approval card for a mock MCP server."""
+    goldens = {}
+    app = start_app(MAIN_COLS, MAIN_ROWS, mcp=True)
+    try:
+        time.sleep(0.8)
+        send(app, "N", 0.6)
+        send(app, "hello\r", 0.5)
+        assert wait_for(app, "Anything else becomes a plan", 20.0), "greet mcp approval run"
+        assert wait_idle(app), "idle mcp approval run"
+        settle(app)
+        send(app, "probe mcp__visual-mcp__tool_0 {\"alpha\":1}\r", 1.0)
+        assert wait_for(app, "MCP tool · visual-mcp · tool_0", 10.0), "mcp approval card"
+        settle(app)
+        goldens["43-mcp-approval"] = frame(app)
+        for _ in range(4):
+            send(app, "\x1b[B", 0.2)                    # Down to "No, tell fdx..."
+        send(app, "\t", 0.3)                            # amend with feedback
+        send(app, "use a safer tool", 0.3)
+        send(app, "\r", 1.0)
+        assert wait_for(app, "safer tool", 8.0), "deny feedback"
+        settle(app)
+        goldens["44-mcp-denied"] = frame(app)
+        send(app, "probe mcp__visual-mcp__tool_0 {\"rich\":true}\r", 1.0)
+        assert wait_for(app, "MCP tool · visual-mcp · tool_0", 8.0), "mcp approval for rich"
+        send(app, "\r", 1.0)                            # allow once
+        assert wait_for(app, "plain text part", 12.0), "rich mcp result"
+        settle(app)
+        goldens["45-mcp-rich-result"] = frame(app)
+    finally:
+        cleanup(app)
+    return goldens
+
 
 def main():
     check = "--check" in sys.argv
@@ -845,6 +925,8 @@ def main():
     goldens.update(render_background())
     goldens.update(render_markdown())
     goldens.update(render_tasks())
+    goldens.update(render_subagent())
+    goldens.update(render_mcp_approval())
     invs.update(render_tiny())
     fails = 0
 
