@@ -4177,6 +4177,8 @@ static void open_subagent_named(App *ap, const char *name) {
     ap->subagent_search_active = 0;
     ap->subagent_follow = 1;
     ap->subagent_new_lines = 0;
+    free(ap->subagent_summary);
+    ap->subagent_summary = NULL;
     subagent_lines_build(ap);
     ap->state = ST_SUBAGENT;
     ap->dirty = 1;
@@ -5355,11 +5357,17 @@ static void dispatch(App *ap, Key *k) {
                             snprintf(ap->subagent_note, sizeof ap->subagent_note,
                                      "save to %.100s? enter to confirm", ap->subagent_save_path);
                         } else {
-                            Sb b; sb_init(&b);
-                            for (size_t i = 0; i < ap->subagent_nlines; i++)
-                                sb_addf(&b, "%s\n", ap->subagent_lines[i]);
-                            int rc = fs_write_file(abs, b.s, b.len);
-                            sb_free(&b);
+                            int rc;
+                            if (ap->subagent_summary) {
+                                rc = fs_write_file(abs, ap->subagent_summary,
+                                                   strlen(ap->subagent_summary));
+                            } else {
+                                Sb b; sb_init(&b);
+                                for (size_t i = 0; i < ap->subagent_nlines; i++)
+                                    sb_addf(&b, "%s\n", ap->subagent_lines[i]);
+                                rc = fs_write_file(abs, b.s, b.len);
+                                sb_free(&b);
+                            }
                             if (rc == 0)
                                 snprintf(ap->subagent_note, sizeof ap->subagent_note,
                                          "saved %.100s", ap->subagent_save_path);
@@ -5444,6 +5452,25 @@ static void dispatch(App *ap, Key *k) {
                         snprintf(ap->subagent_note, sizeof ap->subagent_note,
                                  "copied %zu lines to the yank ring", ap->subagent_nlines);
                         sb_free(&all);
+                    } else if (k->cp == 'S') {
+                        if (ap->subagent_summary) {
+                            free(ap->subagent_summary);
+                            ap->subagent_summary = NULL;
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "summary cleared");
+                        } else {
+                            JVal *a = team_agent_by_name(ap, ap->subagent_name);
+                            ap->subagent_summary = ux_subagent_summary(
+                                ap->subagent_name,
+                                j_as_str(j_obj_get(a, "status"), "?"),
+                                ap->subagent_elapsed,
+                                j_as_str(j_obj_get(a, "task"), ""),
+                                (const char *const *)ap->subagent_lines,
+                                ap->subagent_nlines);
+                            ed_kill_push(ap->subagent_summary);
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "summary copied · s saves Markdown · S clears");
+                        }
                     } else if (k->cp == 'w') {
                         ap->subagent_wrap = !ap->subagent_wrap;
                         snprintf(ap->subagent_note, sizeof ap->subagent_note,
@@ -5455,7 +5482,10 @@ static void dispatch(App *ap, Key *k) {
                                  "follow %s", ap->subagent_follow ? "on" : "paused");
                     } else if (k->cp == 's') {
                         char def[160];
-                        snprintf(def, sizeof def, "subagent-%s.txt", ap->subagent_name);
+                        if (ap->subagent_summary)
+                            snprintf(def, sizeof def, "subagent-%s-summary.md", ap->subagent_name);
+                        else
+                            snprintf(def, sizeof def, "subagent-%s.txt", ap->subagent_name);
                         ap->subagent_save_active = 1;
                         ap->subagent_save_confirm = 0;
                         ed_set_text(&ap->subagent_save_ed, def);
@@ -5906,7 +5936,8 @@ TuiSession *sel = NULL;
         sel = hub_selected(ap);
     else if (ap->state == ST_SUBAGENT && ap->cur) {
         sel = ap->cur;
-        if (!ap->subagent_search_active && !ap->subagent_save_active)
+        if (!ap->subagent_search_active && !ap->subagent_save_active &&
+            !ap->subagent_summary)
             focus_agent = ap->subagent_name;   /* live transcript */
     }
     if (ap->hub_stop.armed) {

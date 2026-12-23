@@ -141,6 +141,16 @@ static void test_permissions_and_modes(void) {
     CHECK(!strcmp(fl, "paused"));
     ux_follow_label(0, 7, fl, sizeof fl);
     CHECK(!strcmp(fl, "paused +7 new"));
+    const char *ls[] = {"> do it", "⏺ Listed .", "⏺ Read x", "✗ Failed y", "● done"};
+    char *sum = ux_subagent_summary("coder-2", "Completed", 75, "nested task", ls, 5);
+    CHECK(sum && strstr(sum, "# Subagent coder-2"));
+    CHECK(sum && strstr(sum, "- Status: Completed"));
+    CHECK(sum && strstr(sum, "- Elapsed: 1m15s"));
+    CHECK(sum && strstr(sum, "- Tool calls: 2"));
+    CHECK(sum && strstr(sum, "- Errors: 1"));
+    CHECK(sum && strstr(sum, "- ⏺ Listed .") && strstr(sum, "- ✗ Failed y"));
+    CHECK(sum && !strstr(sum, "> do it"));
+    free(sum);
 
     /* plan approval: the reference's default is manual, not accept-edits */
     CHECK(UX_PLAN_MANUAL == 0 && UX_PLAN_ACCEPT_EDITS == 1 && UX_PLAN_KEEP == 2);

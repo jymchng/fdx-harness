@@ -228,6 +228,7 @@ typedef struct {
     int subagent_wrap;             /* wrap long lines (default 1) */
     int subagent_follow;           /* auto-scroll to new lines (default 1) */
     int subagent_new_lines;        /* lines appended while paused */
+    char *subagent_summary;        /* Markdown summary view (owned, may be NULL) */
     int subagent_save_active;      /* save prompt owns the keys */
     int subagent_save_confirm;      /* path accepted: second Enter writes */
     Editor subagent_save_ed;

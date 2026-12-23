@@ -1012,6 +1012,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     j_free(ap.subagent_hist);
     for (size_t i = 0; i < ap.subagent_nlines; i++) free(ap.subagent_lines[i]);
     free(ap.subagent_lines);
+    free(ap.subagent_summary);
     smgr_free(&ap.smgr);
     log_close();
     term_restore();

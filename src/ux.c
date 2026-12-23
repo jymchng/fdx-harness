@@ -276,6 +276,35 @@ void ux_follow_label(int follow, int new_lines, char *out, size_t n) {
     else snprintf(out, n, "paused");
 }
 
+char *ux_subagent_summary(const char *name, const char *status, long elapsed,
+                          const char *task, const char *const *lines, size_t nlines) {
+    int tools = 0, errors = 0;
+    for (size_t i = 0; i < nlines; i++) {
+        if (!lines[i]) continue;
+        if (!strncmp(lines[i], "⏺ ", strlen("⏺ "))) tools++;
+        if (!strncmp(lines[i], "✗ ", strlen("✗ "))) errors++;
+    }
+    Sb b; sb_init(&b);
+    sb_addf(&b, "# Subagent %s\n\n", name && *name ? name : "?");
+    sb_addf(&b, "- Status: %s\n", status && *status ? status : "?");
+    if (elapsed >= 60) sb_addf(&b, "- Elapsed: %ldm%02lds\n", elapsed / 60, elapsed % 60);
+    else sb_addf(&b, "- Elapsed: %lds\n", elapsed);
+    sb_addf(&b, "- Task: %s\n", task && *task ? task : "(none)");
+    sb_addf(&b, "- Tool calls: %d\n", tools);
+    sb_addf(&b, "- Errors: %d\n\n", errors);
+    sb_add(&b, "## Timeline\n");
+    int shown = 0;
+    for (size_t i = 0; i < nlines && shown < 20; i++) {
+        if (!lines[i]) continue;
+        if (strncmp(lines[i], "⏺ ", strlen("⏺ ")) && strncmp(lines[i], "✗ ", strlen("✗ ")))
+            continue;
+        sb_addf(&b, "- %s\n", lines[i]);
+        shown++;
+    }
+    if (!shown) sb_add(&b, "- (no activity)\n");
+    return b.s;
+}
+
 static int hint_append(char *out, size_t n, size_t *len, const char *hint) {
     size_t add = strlen(hint) + (*len ? 3 : 0);   /* " · " separator */
     if (*len + add + 1 > n) return 0;
