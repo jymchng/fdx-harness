@@ -525,6 +525,41 @@ int main(void) {
     CHECK(strstr(ioraw, "\"sunset\"") != NULL);
     system("rm -f /tmp/fdx_theme_io.json");
 
+    /* ---- theme scope precedence: user < project < project local ---- */
+    system("rm -rf /tmp/fdx_scope_home /tmp/fdx_scope_proj");
+    system("mkdir -p /tmp/fdx_scope_home/.config/fdx /tmp/fdx_scope_proj/.fdx");
+    setenv("HOME", "/tmp/fdx_scope_home", 1);
+    FILE *sf = fopen("/tmp/fdx_scope_home/.config/fdx/settings.json", "w");
+    CHECK(sf != NULL); fputs("{\"theme\":\"light\",\"unknown_user\":1}", sf); fclose(sf);
+    sf = fopen("/tmp/fdx_scope_proj/.fdx/settings.json", "w");
+    CHECK(sf != NULL); fputs("{\"theme\":\"dark\",\"unknown_project\":2}", sf); fclose(sf);
+    sf = fopen("/tmp/fdx_scope_proj/.fdx/settings.local.json", "w");
+    CHECK(sf != NULL); fputs("{\"theme\":\"ocean\",\"unknown_local\":3}", sf); fclose(sf);
+
+    config_defaults(&c);
+    config_load_settings(&c, "/tmp/fdx_scope_proj");
+    CHECK(strcmp(c.theme, "ocean") == 0);
+    CHECK(c.theme_source == PERM_SRC_LOCAL);
+    CHECK(strcmp(config_theme_scope_label(&c), "project (local)") == 0);
+    CHECK(config_theme_clear("/tmp/fdx_scope_proj/.fdx/settings.local.json") == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "/tmp/fdx_scope_proj");
+    CHECK(strcmp(c.theme, "dark") == 0 && c.theme_source == PERM_SRC_PROJECT);
+    sf = fopen("/tmp/fdx_scope_proj/.fdx/settings.local.json", "r");
+    CHECK(sf != NULL);
+    char scope_raw[512] = "";
+    size_t scope_got = fread(scope_raw, 1, sizeof scope_raw - 1, sf);
+    scope_raw[scope_got] = 0;
+    fclose(sf);
+    CHECK(strstr(scope_raw, "\"unknown_local\"") != NULL && strstr(scope_raw, "\"theme\"") == NULL);
+
+    CHECK(config_theme_clear("/tmp/fdx_scope_proj/.fdx/settings.json") == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "/tmp/fdx_scope_proj");
+    CHECK(strcmp(c.theme, "light") == 0 && c.theme_source == PERM_SRC_USER);
+    CHECK(strcmp(config_theme_scope_label(&c), "user") == 0);
+    system("rm -rf /tmp/fdx_scope_home /tmp/fdx_scope_proj");
+
     /* missing file keeps defaults */
     config_defaults(&c);
     CHECK(config_load(&c, "/tmp/definitely_missing_fdx.toml") == 0);
