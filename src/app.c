@@ -841,6 +841,78 @@ static void app_build_model_popup_ex(App *ap, int with_default) {
     popup_set_owned(ap, POPUP_MODEL, items, descs, n);
 }
 
+/* Replace [start,cur) in the editor; the shell popup owns this small edit. */
+static void replace_token(Editor *e, size_t start, const char *text) {
+    size_t tlen = strlen(text);
+    size_t newlen = e->buf.len - (e->cur - start) + tlen;
+    while (newlen + 1 > e->buf.cap) {
+        e->buf.cap = e->buf.cap ? e->buf.cap * 2 : 64;
+        e->buf.s = xrealloc(e->buf.s, e->buf.cap);
+    }
+    memmove(e->buf.s + start + tlen, e->buf.s + e->cur, e->buf.len - e->cur);
+    memcpy(e->buf.s + start, text, tlen);
+    e->buf.len = newlen;
+    e->buf.s[newlen] = 0;
+    e->cur = start + tlen;
+}
+
+void app_build_shell_popup(App *ap, Editor *e) {
+    size_t start = 0;
+    int is_command = 0;
+    if (!ed_shell_token(e, &start, &is_command)) return;
+    char prefix[256];
+    size_t plen = e->cur - start;
+    if (plen >= sizeof prefix) plen = sizeof prefix - 1;
+    memcpy(prefix, e->buf.s + start, plen);
+    prefix[plen] = 0;
+
+    char **items = NULL, **descs = NULL;
+    int n = 0;
+    if (is_command) {
+        char commands[ED_COMPLETION_MAX][ED_COMPLETION_LEN];
+        int count = ed_path_commands(prefix, commands, ED_COMPLETION_MAX);
+        items = xmalloc((size_t)(count + 1) * sizeof *items);
+        descs = xmalloc((size_t)(count + 1) * sizeof *descs);
+        for (int i = 0; i < count; i++) {
+            items[n] = xstrdup(commands[i]);
+            descs[n++] = xstrdup("command");
+        }
+    } else {
+        if (!ap->files) ap->files = fileindex_new(ap->root, FILEINDEX_MAX_FILES, files_indexed, NULL);
+        FileList *files = fileindex_acquire(ap->files);
+        if (files) {
+            uint32_t hit[ED_COMPLETION_MAX];
+            size_t total = 0;
+            size_t count = filelist_prefix(files, prefix, hit, ED_COMPLETION_MAX, &total);
+            items = xmalloc((count + 1) * sizeof *items);
+            descs = xmalloc((count + 1) * sizeof *descs);
+            for (size_t i = 0; i < count; i++) {
+                const char *path = filelist_path(files, hit[i]);
+                items[n] = xstrdup(path);
+                descs[n++] = xstrdup("file");
+            }
+            fileindex_release(ap->files, files);
+        }
+    }
+    if (n == 0) { free(items); free(descs); return; }
+    if (n == 1) {
+        char completed[300];
+        snprintf(completed, sizeof completed, "%s%s", items[0],
+                 items[0][strlen(items[0]) - 1] == '/' ? "" : " ");
+        replace_token(e, start, completed);
+        free(items[0]);
+        free(descs[0]);
+        free(items); free(descs);
+        return;
+    }
+    char common[256];
+    if (ux_common_prefix(items, (size_t)n, common, sizeof common) > plen)
+        replace_token(e, start, common);
+    popup_set_owned(ap, POPUP_SHELL, items, descs, (size_t)n);
+    ap->popup.token_start = start > 0 ? start - 1 : 0;
+    app_popup_filter(ap);
+}
+
 void app_build_model_popup(App *ap) { app_build_model_popup_ex(ap, 0); }
 
 static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n);
@@ -1711,6 +1783,16 @@ static size_t items_common_prefix(char **items, size_t n) {
 
 void app_popup_accept(App *ap) {
     if (ap->popup.kind == POPUP_NONE || ap->popup.n == 0) return;
+    if (ap->popup.kind == POPUP_SHELL) {
+        Editor *e = ap->cur ? &ap->cur->ed : &ap->new_ed;
+        const char *pick = ap->popup.items[ap->popup.sel];
+        char completed[300];
+        snprintf(completed, sizeof completed, "%s%s", pick,
+                 pick[0] && pick[strlen(pick) - 1] == '/' ? "" : " ");
+        replace_token(e, ap->popup.token_start + 1, completed);
+        app_popup_close(ap);
+        return;
+    }
     if (ap->popup.kind == POPUP_SETTINGS) {
         app_settings_adjust(ap, 1);
         return;
@@ -3983,6 +4065,7 @@ static void dispatch_conversation(App *ap, Key *k) {
         case K_LEFT: ed_left(e); return;
         case K_RIGHT: ed_right(e); return;
         case K_TAB:
+            if (ed_shell_mode(e)) { app_build_shell_popup(ap, e); return; }
             /* mid-prompt bare '/'+Tab lists every command (CC) */
             if (e->buf.len == 1 && e->buf.s[0] == '/') {
                 size_t ts = ed_token_start(e);

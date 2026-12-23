@@ -140,6 +140,17 @@ static void test_command_registry(void) {
 static void test_permissions_and_modes(void) {
     CHECK(ux_shell_ink(0) == UXC_ACCENT);
     CHECK(ux_shell_ink(1) == UXC_WARNING);
+    char shell_badge[96];
+    ux_shell_badge("History 1/2", 0, shell_badge, sizeof shell_badge);
+    CHECK(strcmp(shell_badge, "History 1/2") == 0);
+    ux_shell_badge("History 1/2", 1, shell_badge, sizeof shell_badge);
+    CHECK(strcmp(shell_badge, "! shell · History 1/2") == 0);
+    ux_shell_badge("", 1, shell_badge, sizeof shell_badge);
+    CHECK(strcmp(shell_badge, "! shell") == 0);
+    char *cp_items[] = { "foobar", "foobaz", "foo" };
+    char common[16];
+    CHECK(ux_common_prefix(cp_items, 3, common, sizeof common) == 3);
+    CHECK(strcmp(common, "foo") == 0);
     CHECK(strcmp(ux_perm_label(UX_PERM_YES), "Yes") == 0);
     CHECK(strstr(ux_perm_label(UX_PERM_YES_SESSION), "session") != NULL);
     CHECK(strstr(ux_perm_label(UX_PERM_YES_PROJECT), "from this project") != NULL);
@@ -1000,6 +1011,11 @@ static void test_paste_and_history(void) {
     CHECK(ux_hist_match("build the parser", "PARSE") == 1);   /* case-insensitive */
     CHECK(ux_hist_match("build the parser", "zzz") == 0);
     CHECK(ux_hist_match("anything", "") == 1);
+
+    /* Ctrl+R searches shell entries in the same history, prefix intact. */
+    char *shell_hist[] = { "plain prompt", "!git status", "!make test" };
+    CHECK(ux_hist_search(shell_hist, 3, 3, "git", -1) == 1);
+    CHECK(ux_hist_search(shell_hist, 3, 3, "!make", -1) == 2);
 
     /* search walks older/newer matches without wrapping; a changed query is
      * restarted from the newest entry by the caller */

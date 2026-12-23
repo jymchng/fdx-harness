@@ -25,7 +25,7 @@ code, all rows test-backed.
 | `/keybindings` | yes `[D]` | keymap reference (`ux_keybinding_help`) | Equivalent | `[T]` |
 | `:emoji:` shortcodes | yes `[D]` | curated expansion plus filtered autocomplete popup (name/glyph/category search, recent-first grouping, Tab/Enter complete, Esc cancel); unknown codes stay literal | Equivalent | `[T]` test_ux/test_input |
 | `/rewind` | yes | backlog | Pending (P2/P3) | — |
-| `!` shell mode (output → session, agent responds) | yes `[D]` | via fdx tool runtime over IPC; distinct warning ink for input/caret/rule | Equivalent | `[T]` |
+| `!` shell mode (output → session, agent responds) | yes `[D]` | via fdx tool runtime over IPC; distinct warning ink for input/caret/rule/output, persistent `! shell` badge, PATH/file-index Tab completion with ambiguous popup (no bg tint: renderer has no background cell) | Equivalent | `[T]` |
 | `#` memory shortcut | CLAUDE.md save `[D]` | session notes + `/memory` | Adapted | `[T]` |
 | `@` mention with autocomplete (files, dirs, agents, MCP topics) | yes `[D]` | same sources; context resolved by session | Exact | `[T]` |
 | `[Pasted text #N]` / `[Pasted text #N +K lines]` chips (800/3, K = extra lines) | same format, ids from 1 `[D]` | same (writer/renderer/parser via `att_ref`) | Exact | `[T]` golden 20 |
@@ -35,7 +35,7 @@ code, all rows test-backed.
 | Ctrl+D 800 ms exit confirm; forward-delete with text | yes `[D]` | same | Exact | `[T]` |
 | Esc interrupt (work kept); Esc-Esc clear draft | yes `[D]` | same (golden 23) | Exact/Equivalent | `[T]` |
 | Ctrl+O transcript viewer (expand, timestamps) | yes `[D]` | same (golden 15) | Exact | `[T]` |
-| Ctrl+R reverse history search | yes `[D]` | same inline semantics | Exact | `[T]` |
+| Ctrl+R reverse history search | yes `[D]` | same inline semantics; `!` shell lines are included in every scope | Exact | `[T]` |
 | Ctrl+L redraw / Ctrl+Z suspend | yes | same | Exact | `[T]` |
 | Kill ring Ctrl+K/U/W/Y, Alt+B/F/D, Ctrl+_ undo | readline `[D]` | implemented + word-boundary rules | Exact | `[T]` |
 | Ctrl+S stash | incl. mode | text only | Equivalent | `[T]` |

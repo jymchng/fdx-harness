@@ -496,6 +496,7 @@ static const char *popup_group(int kind) {
         case POPUP_THEME:    return "theme";
         case POPUP_SETTINGS: return "setting";
         case POPUP_PROFILES: return "profile";
+        case POPUP_SHELL:    return "shell";
         case POPUP_EMOJI:    return "emoji";
         default:             return NULL;
     }
@@ -761,18 +762,24 @@ static void draw_input(App *ap, int y0, int rows) {
     int shell = ed_shell_mode(e);
     int ink = ux_color(ux_shell_ink(shell));
     const char *mode = ed_mode_label(e);
+    char combined[96];
     if (ed_history_label(e, badge, sizeof badge)) {
         /* history browsing: Claude Code puts `History N/M` on the top rule */
-        draw_rule_more_color(y0 - 1, badge, shell ? ink : FG_GRAY);
+        ux_shell_badge(badge, shell, combined, sizeof combined);
+        draw_rule_more_color(y0 - 1, combined, shell ? ink : FG_GRAY);
     } else if (mode || above > 0) {
         /* mode label first, then the scroll badge (both live on the rule) */
-        if (mode && above > 0)
+        if (shell) {
+            if (above > 0) snprintf(badge, sizeof badge, "↑ %d more", above);
+            else badge[0] = 0;
+        } else if (mode && above > 0)
             snprintf(badge, sizeof badge, "%s · ↑ %d more", mode, above);
         else if (mode)
             snprintf(badge, sizeof badge, "%s", mode);
         else
             snprintf(badge, sizeof badge, "↑ %d more", above);
-        draw_rule_more_color(y0 - 1, badge, shell ? ink : FG_GRAY);
+        ux_shell_badge(badge, shell, combined, sizeof combined);
+        draw_rule_more_color(y0 - 1, combined, shell ? ink : FG_GRAY);
     } else if (shell) {
         draw_rule_colored(y0 - 1, ink);
     } else {

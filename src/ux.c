@@ -2348,6 +2348,26 @@ int ux_theme_add_custom(const char *name, const int slots[UXC_SLOT_COUNT], char 
 
 UxColorSlot ux_shell_ink(int shell_mode) { return shell_mode ? UXC_WARNING : UXC_ACCENT; }
 
+void ux_shell_badge(const char *base, int shell_mode, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    if (!shell_mode) snprintf(buf, n, "%s", base ? base : "");
+    else snprintf(buf, n, "! shell%s%s", base && base[0] ? " · " : "", base ? base : "");
+}
+
+size_t ux_common_prefix(char *const *items, size_t n, char *out, size_t cap) {
+    if (!items || n == 0 || !out || cap == 0) return 0;
+    size_t len = strlen(items[0]);
+    for (size_t i = 1; i < n; i++) {
+        size_t j = 0;
+        while (j < len && items[i][j] && items[i][j] == items[0][j]) j++;
+        len = j;
+    }
+    if (len >= cap) len = cap - 1;
+    memcpy(out, items[0], len);
+    out[len] = 0;
+    return len;
+}
+
 int ux_color(UxColorSlot slot) {
     if (slot >= UXC_SLOT_COUNT) return FG_DEFAULT;
     if (g_preview_active) return g_preview[slot];
