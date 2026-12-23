@@ -105,6 +105,9 @@ static void test_permissions_and_modes(void) {
     CHECK(strcmp(leave, "focus · active") == 0);
     ux_profile_row("other", "focus", leave, sizeof leave);
     CHECK(strcmp(leave, "other") == 0);
+    char help[256];
+    ux_settings_key_help(help, sizeof help);
+    CHECK(strstr(help, "r reset row") && strstr(help, "R reset all") && strstr(help, "p profiles"));
 
     /* mode auto-responses: destructive requests are never auto-approved */
     CHECK(ux_mode_decide(UX_MODE_MANUAL, 1, 0) == UX_DECIDE_ASK);

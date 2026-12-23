@@ -2049,6 +2049,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                     else if (k->cp == 'r') app_settings_reset(ap, 0);
                     else if (k->cp == 'R') app_settings_reset(ap, 1);
                     else if (k->cp == 'p') app_open_profiles_popup(ap);
+                    else if (k->cp == '?') ux_settings_key_help(p->notice, sizeof p->notice);
                     return;
                 }
                 char tmp[8]; int tl = 0;

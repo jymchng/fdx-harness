@@ -90,6 +90,8 @@ void ux_settings_import_summary(int applied, char *buf, size_t n);
 void ux_settings_profile_label(const char *active, char *buf, size_t n);
 /* Profile picker row: "<name>" plus " · active" when it is the active one. */
 void ux_profile_row(const char *name, const char *active, char *buf, size_t n);
+/* One-line key legend for the /config settings popup. */
+void ux_settings_key_help(char *buf, size_t n);
 UxMode ux_mode_next(UxMode m);
 /* Canonical Claude Code name for the session IPC ("default", "acceptEdits",
  * "plan", "auto", "dontAsk", "bypassPermissions"). */
