@@ -224,10 +224,49 @@ const char *ux_perm_label(UxPermOption o) {
 }
 
 int ux_perm_is_exec(const char *tool, const char *title) {
-    if (tool && (!strcmp(tool, "run") || !strcmp(tool, "test.run") ||
-                 !strcmp(tool, "build.run") || !strcmp(tool, "lint.run")))
+    if (tool && (!strncmp(tool, "mcp__", 5) || !strcmp(tool, "run") ||
+                 !strcmp(tool, "test.run") || !strcmp(tool, "build.run") ||
+                 !strcmp(tool, "lint.run")))
         return 1;
     return title && strcasestr(title, "command") != NULL;
+}
+
+int ux_agent_action_enabled(const char *status, char action) {
+    const char *s = status ? status : "";
+    int stopped = strcasestr(s, "stop") || strcasestr(s, "cancel");
+    int terminal = stopped || strcasestr(s, "complet") || strcasestr(s, "done") ||
+                   strcasestr(s, "fail");
+    int paused = strcasestr(s, "paus") != NULL;
+    switch (action) {
+        case 's': return !stopped;
+        case 'm': return !terminal || paused;
+        case 'r': return paused || stopped || strcasestr(s, "fail") != NULL;
+        case 'a': return terminal;
+        default: return 0;
+    }
+}
+
+void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t n) {
+    if (!out || n == 0) return;
+    if (parent && *parent)
+        snprintf(out, n, "From main / %s / %s", parent, name && *name ? name : "?");
+    else
+        snprintf(out, n, "From main / %s", name && *name ? name : "?");
+}
+
+int ux_safe_project_path(const char *root, const char *rel, char *out, size_t n) {
+    if (!root || !*root || !rel || !*rel || rel[0] == '/') return -1;
+    char *joined = path_join(root, rel);
+    char *norm = path_normalize(joined);
+    free(joined);
+    if (!norm) return -1;
+    if (!strcmp(norm, root) || !path_is_within(root, norm)) {
+        free(norm);
+        return -1;
+    }
+    if (out && n) snprintf(out, n, "%s", norm);
+    free(norm);
+    return 0;
 }
 
 static int hint_append(char *out, size_t n, size_t *len, const char *hint) {
@@ -237,6 +276,25 @@ static int hint_append(char *out, size_t n, size_t *len, const char *hint) {
     strcat(out, hint);
     *len += add;
     return 1;
+}
+
+void ux_hub_count_line(int waiting, int working, int ready, int completed,
+                       char *out, size_t n) {
+    if (!out || n == 0) return;
+    out[0] = 0;
+    struct { int count; const char *label; } parts[] = {
+        { waiting, "waiting" }, { working, "working" },
+        { ready, "ready" }, { completed, "completed" },
+    };
+    size_t used = 0;
+    for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
+        if (parts[i].count <= 0) continue;
+        int w = snprintf(out + used, n - used, "%s%d %s", used ? " · " : "",
+                         parts[i].count, parts[i].label);
+        if (w < 0 || (size_t)w >= n - used) break;
+        used += (size_t)w;
+    }
+    if (!out[0]) snprintf(out, n, "no sessions");
 }
 
 int ux_hub_hints(int width, int details, char *out, size_t n) {
@@ -1499,6 +1557,34 @@ const char *ux_mode_pill(UxMode m) {
     }
 }
 
+void ux_settings_leave_prompt(int changed, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "Leave with %d change%s? Enter = leave · Esc = keep editing",
+             changed, changed == 1 ? "" : "s");
+}
+
+void ux_settings_import_summary(int applied, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "Imported %d setting change%s", applied, applied == 1 ? "" : "s");
+}
+
+void ux_settings_profile_label(const char *active, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "active: %s", active && active[0] ? active : "custom");
+}
+
+void ux_profile_row(const char *name, const char *active, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "%s%s", name ? name : "",
+             active && name && !strcmp(name, active) ? " · active" : "");
+}
+
+void ux_settings_key_help(char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n,
+             "↑/↓ select · ←/→ or Space adjust · / search · r reset row · R reset all · p profiles · ? help · Esc close");
+}
+
 /* Shift+Tab cycle, matching the observed Claude Code cycle
  * (auto -> manual -> accept edits -> plan -> auto). Bypass and dontAsk are
  * reachable with --permission-mode, settings and /permissions. */
@@ -1667,6 +1753,11 @@ int ux_hyperlinks_supported(void) {
     return ct && *ct;
 }
 
+int ux_transient_activity(const char *s) {
+    return s && (!strcmp(s, "Waiting for the model") ||
+                 !strcmp(s, "Waiting for the provider"));
+}
+
 /* ---------- display helpers ---------- */
 
 void ux_collapse_note(char *buf, size_t n, size_t extra_lines) {
@@ -1751,15 +1842,57 @@ static const char *THEME_NAMES[] = {
     "dark-ansi", "light-ansi"
 };
 
+#define UX_MAX_CUSTOM_THEMES 8
+typedef struct {
+    char name[32];
+    int slot[UXC_SLOT_COUNT];
+} CustomTheme;
+
+static CustomTheme g_custom[UX_MAX_CUSTOM_THEMES];
+static size_t g_ncustom = 0;
 static size_t g_theme = 0;
+static int g_preview[UXC_SLOT_COUNT];
+static int g_preview_active = 0;
+static size_t builtin_theme_count(void);
+
+void ux_theme_preview(const int slots[UXC_SLOT_COUNT]) {
+    if (!slots) return;
+    for (int i = 0; i < UXC_SLOT_COUNT; i++) g_preview[i] = slots[i];
+    g_preview_active = 1;
+}
+
+void ux_theme_preview_end(void) { g_preview_active = 0; }
+
+int ux_theme_slots(size_t idx, int slots[UXC_SLOT_COUNT]) {
+    if (!slots || idx >= ux_theme_count()) return -1;
+    if (idx < builtin_theme_count()) {
+        for (int i = 0; i < UXC_SLOT_COUNT; i++) slots[i] = THEMES[idx].slot[i];
+    } else {
+        size_t custom = idx - builtin_theme_count();
+        for (int i = 0; i < UXC_SLOT_COUNT; i++) slots[i] = g_custom[custom].slot[i];
+    }
+    return 0;
+}
+
+int ux_theme_is_custom(size_t idx) { return idx >= builtin_theme_count() && idx < ux_theme_count(); }
+
+static size_t builtin_theme_count(void) { return sizeof THEMES / sizeof THEMES[0]; }
 
 size_t ux_theme_count(void) {
-    return sizeof THEMES / sizeof THEMES[0];
+    return builtin_theme_count() + g_ncustom;
 }
 
 const char *ux_theme_name(size_t idx) {
-    if (idx >= ux_theme_count()) return "?";
-    return THEME_NAMES[idx];
+    if (idx < builtin_theme_count()) return THEME_NAMES[idx];
+    idx -= builtin_theme_count();
+    return idx < g_ncustom ? g_custom[idx].name : "?";
+}
+
+int ux_theme_find(const char *name) {
+    if (!name) return -1;
+    for (size_t i = 0; i < ux_theme_count(); i++)
+        if (!strcasecmp(name, ux_theme_name(i))) return (int)i;
+    return -1;
 }
 
 void ux_theme_set(size_t idx) {
@@ -1768,9 +1901,36 @@ void ux_theme_set(size_t idx) {
 
 size_t ux_theme_get(void) { return g_theme; }
 
+void ux_theme_clear_custom(void) {
+    g_ncustom = 0;
+    if (g_theme >= ux_theme_count()) g_theme = 0;
+}
+
+int ux_theme_add_custom(const char *name, const int slots[UXC_SLOT_COUNT], char *err, size_t errn) {
+    if (!name || !name[0] || strlen(name) >= sizeof g_custom[0].name) {
+        if (err && errn) snprintf(err, errn, "theme name must be 1-%d characters", (int)sizeof g_custom[0].name - 1);
+        return -1;
+    }
+    if (ux_theme_find(name) >= 0) {
+        if (err && errn) snprintf(err, errn, "theme \"%s\" already exists", name);
+        return -1;
+    }
+    if (g_ncustom >= UX_MAX_CUSTOM_THEMES) {
+        if (err && errn) snprintf(err, errn, "too many custom themes (max %d)", UX_MAX_CUSTOM_THEMES);
+        return -1;
+    }
+    snprintf(g_custom[g_ncustom].name, sizeof g_custom[g_ncustom].name, "%s", name);
+    for (int i = 0; i < UXC_SLOT_COUNT; i++) g_custom[g_ncustom].slot[i] = slots[i];
+    g_ncustom++;
+    return 0;
+}
+
 int ux_color(UxColorSlot slot) {
     if (slot >= UXC_SLOT_COUNT) return FG_DEFAULT;
-    return THEMES[g_theme].slot[slot];
+    if (g_preview_active) return g_preview[slot];
+    if (g_theme < builtin_theme_count()) return THEMES[g_theme].slot[slot];
+    size_t custom = g_theme - builtin_theme_count();
+    return custom < g_ncustom ? g_custom[custom].slot[slot] : FG_DEFAULT;
 }
 
 UxPromptGeometry ux_prompt_geometry(const char *buf, int width) {
@@ -1788,4 +1948,65 @@ UxPromptGeometry ux_prompt_geometry(const char *buf, int width) {
     if (caret < g.text_x) caret = g.text_x;
     g.caret = caret;
     return g;
+}
+
+/* ---- plan note, revision history and approval mode (from main) ---- */
+
+char *ux_plan_note(const char *comment, const char *plan, int edited) {
+    Sb s; sb_init(&s);
+    if (comment && comment[0]) sb_add(&s, comment);
+    if (edited && plan && plan[0]) {
+        if (s.len) sb_add(&s, "\n\n");
+        sb_addf(&s, "Edited plan:\n%s", plan);
+    }
+    if (s.len == 0) { sb_free(&s); return NULL; }
+    return s.s;
+}
+
+void ux_plan_history_free(UxPlanHistory *h) {
+    if (!h) return;
+    for (size_t i = 0; i < h->n; i++) free(h->v[i]);
+    free(h->v);
+    h->v = NULL; h->n = h->cap = h->sel = 0;
+}
+
+size_t ux_plan_history_push(UxPlanHistory *h, const char *plan) {
+    if (!h || !plan) return h ? h->sel : 0;
+    if (h->n && !strcmp(h->v[h->n - 1], plan)) { h->sel = h->n - 1; return h->sel; }
+    if (h->n == UX_PLAN_HISTORY_MAX) {
+        free(h->v[0]);
+        memmove(h->v, h->v + 1, (h->n - 1) * sizeof *h->v);
+        h->n--;
+    }
+    if (h->n == h->cap) {
+        h->cap = h->cap ? h->cap * 2 : 4;
+        h->v = xrealloc(h->v, h->cap * sizeof *h->v);
+    }
+    h->v[h->n++] = xstrdup(plan);
+    h->sel = h->n - 1;
+    return h->sel;
+}
+
+const char *ux_plan_history_current(const UxPlanHistory *h) {
+    if (!h || h->n == 0) return NULL;
+    return h->v[h->sel < h->n ? h->sel : h->n - 1];
+}
+
+int ux_plan_history_step(UxPlanHistory *h, int delta) {
+    if (!h || h->n == 0 || delta == 0) return 0;
+    size_t want = h->sel;
+    if (delta < 0) {
+        size_t d = (size_t)(-delta);
+        want = d > h->sel ? 0 : h->sel - d;
+    } else {
+        size_t d = (size_t)delta;
+        want = d >= h->n - h->sel ? h->n - 1 : h->sel + d;
+    }
+    if (want == h->sel) return 0;
+    h->sel = want;
+    return 1;
+}
+
+UxMode ux_plan_approval_mode(int accept_edits) {
+    return accept_edits ? UX_MODE_ACCEPT_EDITS : UX_MODE_MANUAL;
 }
