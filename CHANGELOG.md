@@ -7,10 +7,10 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- `/review` surfaces the session's code-review findings: no argument lists
+- `/findings` surfaces the session's code-review findings: no argument lists
   them (severity, file:line, description, waived marker, critical count),
-  `/review <id>` shows one with evidence and the suggested correction, and
-  `/review waive <id>` waives it. Formatting lives in `ux_review_list_text` /
+  `/findings <id>` shows one with evidence and the suggested correction, and
+  `/findings waive <id>` waives it. Formatting lives in `ux_review_list_text` /
   `ux_review_finding_text` (covered by `test_ux`).
 - `fdx session logs <id>` prints a session's log file
   (`~/.local/state/fdx/sessions/<id>.log`, the same file the session process

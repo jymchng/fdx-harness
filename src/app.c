@@ -3791,7 +3791,7 @@ void app_do_command(App *ap, const char *line) {
         else
             sys_msg(ap, "Nothing to undo.");
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
-    else if (!strcmp(cmd, "/review")) {
+    else if (!strcmp(cmd, "/findings")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
         char err[160] = "";
         if (!strncmp(arg, "waive ", 6)) {
