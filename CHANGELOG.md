@@ -75,6 +75,8 @@ project uses [Semantic Versioning](https://semver.org/).
   sessions. The id is validated, so no path traversal reaches the path.
 
 ### Fixed
+- The TUI restores the terminal (alternate screen, cursor, termios) on
+  SIGTERM/SIGHUP/SIGQUIT as well as on normal exit, covered by a PTY test.
 - SSH fdx sessions no longer fail with `handshake failed: connection error`
   when the forwarded socket is up before the remote session is listening:
   the connect, peer check and hello are retried for up to 3 seconds.
