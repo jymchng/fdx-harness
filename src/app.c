@@ -828,13 +828,16 @@ static void app_theme_update_notice(App *ap) {
             snprintf(p->notice, sizeof p->notice,
                      "Delete \"%s\"? Enter delete · Esc cancel", p->theme_original);
             break;
-        default:
+        default: {
+            char scope[64];
+            ux_theme_scope_badge(config_theme_scope_label(&ap->cfg), scope, sizeof scope);
             snprintf(p->notice, sizeof p->notice,
-                     "%s · ↑/↓ preview · Enter select · / search%s%s · f category (%s) · * favorite · n new · c clone · e edit · r rename · d delete · Esc close",
-                     p->theme_searching ? "Searching" : "Gallery",
+                     "%s · %s · ↑/↓ preview · Enter select · / search%s%s · f category (%s) · * favorite · l local · u reset user · n new · c clone · e edit · r rename · d delete · Esc close",
+                     p->theme_searching ? "Searching" : "Gallery", scope,
                      p->theme_query[0] ? ": " : "", p->theme_query,
                      ux_theme_category_name(p->theme_category));
             break;
+        }
     }
 }
 
@@ -2672,6 +2675,35 @@ void app_do_command(App *ap, const char *line) {
             app_open_settings_popup(ap);
         }
     } else if (!strcmp(cmd, "/theme")) {
+        if (!strncmp(arg, "local=", 6)) {
+            if (!ap->root || !ap->root[0]) { sys_msg_error(ap, "No project directory for a local override."); return; }
+            int idx = ux_theme_find(arg + 6);
+            if (idx < 0) { sys_msg_error(ap, "Unknown theme — try /theme for the list."); return; }
+            char path[1024];
+            perm_scope_path(ap, "local", path, sizeof path);
+            if (config_theme_save(path, ux_theme_name((size_t)idx)) != 0) {
+                sys_msg_error(ap, "Could not write the project-local settings file.");
+                return;
+            }
+            ux_theme_set((size_t)idx);
+            snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%s", ux_theme_name((size_t)idx));
+            ap->cfg.theme_source = PERM_SRC_LOCAL;
+            sys_msg(ap, xstrdupf("Project-local theme set to '%s'.", ux_theme_name((size_t)idx)));
+            ap->dirty = 1;
+            return;
+        }
+        if (!strcmp(arg, "reset")) {
+            if (!ap->root || !ap->root[0]) { sys_msg_error(ap, "No project directory: nothing to reset."); return; }
+            char path[1024];
+            perm_scope_path(ap, "local", path, sizeof path);
+            (void)config_theme_clear(path);
+            config_load_settings(&ap->cfg, ap->root);
+            app_theme_register_custom(ap);
+            sys_msg(ap, xstrdupf("Project-local theme override cleared; scope is now %s.",
+                                 config_theme_scope_label(&ap->cfg)));
+            ap->dirty = 1;
+            return;
+        }
         if (!strcmp(arg, "export")) {
             char json[4096];
             if (config_themes_export_json(&ap->cfg, json, sizeof json) == 0)
@@ -3394,6 +3426,37 @@ static void dispatch_conversation(App *ap, Key *k) {
                                 app_theme_sync_marks(ap);
                                 app_build_theme_popup(ap);
                             }
+                        } else if (k->cp == 'l') {
+                            int selected_theme = app_selected_theme_index(p);
+                            if (selected_theme < 0) return;
+                            if (!ap->root || !ap->root[0]) {
+                                sys_msg_error(ap, "No project directory: cannot write a project-local override.");
+                                return;
+                            }
+                            char path[1024];
+                            perm_scope_path(ap, "local", path, sizeof path);
+                            const char *name = ux_theme_name((size_t)selected_theme);
+                            if (config_theme_save(path, name) == 0) {
+                                snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%s", name);
+                                ap->cfg.theme_source = PERM_SRC_LOCAL;
+                                ux_theme_set((size_t)selected_theme);
+                                sys_msg(ap, xstrdupf("Project-local theme set to '%s'.", name));
+                            } else {
+                                sys_msg_error(ap, "Could not write the project-local settings file.");
+                            }
+                        } else if (k->cp == 'u') {
+                            if (!ap->root || !ap->root[0]) {
+                                sys_msg_error(ap, "No project directory: nothing to reset.");
+                                return;
+                            }
+                            char path[1024];
+                            perm_scope_path(ap, "local", path, sizeof path);
+                            (void)config_theme_clear(path);
+                            config_load_settings(&ap->cfg, ap->root);
+                            app_theme_register_custom(ap);
+                            app_build_theme_popup(ap);
+                            sys_msg(ap, xstrdupf("Project-local theme override cleared; scope is now %s.",
+                                                 config_theme_scope_label(&ap->cfg)));
                         } else if (p->n > 0) {
                             int selected_theme = app_selected_theme_index(p);
                             if (selected_theme < 0) return;
