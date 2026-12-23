@@ -51,6 +51,17 @@ int ux_command_ghost_extra(const char *token);
 
 /* argument hint shown after Tab accepts a command ("" when it takes none) */
 const char *ux_command_arg_hint(const char *name);
+/* ---- user keybindings (settings "keybindings" table) ---- */
+
+/* Parse a key spec: "ctrl+g", "alt+p", "esc", "enter", "tab", "up", "pageup",
+ * "space" or a single character. Returns 0 and fills the Key fields. */
+int ux_key_spec_parse(const char *spec, int *code, unsigned *cp);
+/* 1 when name is an action a keybinding may target (hub, transcript, search,
+ * model, tasks, paste_yank). */
+int ux_key_action(const char *name);
+/* One-line list of the bindable actions, for help and docs. */
+const char *ux_key_action_list(void);
+
 /* Multiline keyboard-shortcut reference shown by /keybindings. */
 const char *ux_keybinding_help(void);
 /* A pre-filled bug report: what happened plus the environment a maintainer
