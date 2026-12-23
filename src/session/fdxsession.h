@@ -48,6 +48,12 @@ int  fdxs_local_spawn(const Config *cfg, const char *project, const char *task,
 int  fdxs_ssh_spawn(const Config *cfg, const char *host, const char *project,
                     const char *task, JVal *ssh_options,
                     char *out_handle, size_t n, char *err, size_t errn);
+/* Remote preset: connect to an already-running session through a local
+ * (forwarded) Unix socket. The handle owns only the connection - stop
+ * disconnects and never kills the process or removes the socket - and it
+ * supports reconnect like a local one. */
+int  fdxs_remote_connect(const char *socket_path, char *out_handle, size_t n,
+                         char *err, size_t errn);
 /* Capability bits for a handle (0 for an unknown handle). */
 int  fdxs_caps(int h);
 int  fdxs_find(const char *handle);
@@ -58,6 +64,8 @@ char *fdxs_receive(int h, int timeout_ms, char *err, size_t errn);
 /* Acknowledge the last received event; an approval is answered with allow. */
 int  fdxs_ack(int h, int allow, char *err, size_t errn);
 int  fdxs_stop(int h, char *err, size_t errn);
+/* Drop the controller connection but keep the session process alive. */
+int  fdxs_disconnect(int h, char *err, size_t errn);
 /* Owned JSON describing how to attach the TUI to the session. */
 char *fdxs_attach(int h);
 /* Owned JSON array of live handles. */
