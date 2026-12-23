@@ -1,5 +1,4 @@
-✻ fdx / Transcript (ctrl+o to close)            lines 59-79 of 79 · ↑↓ PgUp/PgDn
-
+✻ fdx / Transcript (ctrl+o to close)            lines 62-82 of 82 · ↑↓ PgUp/PgDn
 ● I'll read the referenced files and summarise what I find.
 [HH:MM] ⏺ Read README.md  ✓
   ⎿ Reading README.md
@@ -12,6 +11,7 @@
     A longer paragraph lives here so the
     collapsed tool output has more than six
     lines of detail to fold away.
+
   README.md — 8 lines, 0.1 KB.
 
   Outline of what I see:

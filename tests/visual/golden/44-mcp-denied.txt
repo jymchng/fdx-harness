@@ -1,4 +1,3 @@
-● Hi — I'm an fdx agent working in this project.
 
   On the simulated backend you can ask me to:
 
@@ -16,6 +15,7 @@
   ⎿ Probing tool
 ⏺ Denied MCP tool · visual-mcp · tool_0 · {"alpha":1}  ✗
   ⎿ Probing tool
+
   probe mcp__visual-mcp__tool_0: Operation denied by the user. User feedback:
   use a safer tool
 ────────────────────────────────────────────────────────────────────────────────

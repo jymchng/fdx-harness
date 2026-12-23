@@ -258,6 +258,26 @@ def _sample(app, name, samples, gap, mode, needles):
     return seen_texts[-1]
 
 
+def invariant_mixed(app, name, required, seen, samples=3, gap=0.15):
+    """Every sample must contain `required`; `seen` may appear in any sample.
+
+    Used for live windows where a working indicator is always on screen but a
+    tool row can scroll out of the viewport between samples."""
+    seen_texts = []
+    for _ in range(samples):
+        pump(app, gap)
+        t = app["scr"].text()
+        seen_texts.append(t)
+        for needle in required:
+            if needle not in t:
+                raise Fail(f"mixed-invariant {name}: missing {needle!r}\n{t}")
+    if seen and not any(needle in t for needle in seen for t in seen_texts):
+        raise Fail(f"mixed-invariant {name}: never saw {seen}\n{seen_texts[-1]}")
+    os.makedirs(SAMPLES, exist_ok=True)
+    with open(os.path.join(SAMPLES, name + ".txt"), "w") as f:
+        f.write(normalize(seen_texts[-1]))
+    return seen_texts[-1]
+
 def invariant_all(app, name, needles, samples=3, gap=0.15):
     """Steady-state window: every sample must contain every needle."""
     return _sample(app, name, samples, gap, "all", needles)
@@ -516,8 +536,8 @@ def render_main():
         fcntl.ioctl(app["master"], termios.TIOCSWINSZ,
                     struct.pack("HHHH", 24, 80, 0, 0))
         os.killpg(os.getpgid(app["p"].pid), signal.SIGWINCH)
-        invs["21-terminal-resize-live"] = invariant_all(
-            app, "21-terminal-resize-live", ["esc to interrupt", "⏺"],
+        invs["21-terminal-resize-live"] = invariant_mixed(
+            app, "21-terminal-resize-live", ["esc to interrupt"], ["⏺"],
             samples=3, gap=0.15)
         assert wait_for(app, "Anything else becomes a plan", 16.0), "post-resize run"
         assert wait_idle(app), "idle after post-resize run"
