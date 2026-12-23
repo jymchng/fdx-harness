@@ -244,3 +244,20 @@ listed or applied.
 - `profile_delete=<name>` removes it and clears the active marker if needed.
 - Any direct settings edit/reset/import clears the active marker, so the
   display honestly becomes `custom`.
+
+## Profile picker UI
+
+Pressing `p` in the settings popup opens the profile picker (the command
+forms remain):
+
+- rows show the active marker and can be searched with `/`;
+- `s` saves the current settings under a typed name;
+- `Enter`/`a` previews a profile with the same before→after diff as an import
+  and asks for confirmation before applying;
+- `n` renames the selected profile inline;
+- `d` asks for confirmation before deleting;
+- `Esc` cancels the current inline mode, search, or the picker.
+- `?` in the settings list prints the one-line key legend.
+
+Rename is implemented in `config.c` with the same name validation, duplicate
+check and atomic write as save/delete.
