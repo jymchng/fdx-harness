@@ -6,6 +6,7 @@
 #include "term.h"
 
 #include <ctype.h>
+#include <pwd.h>
 #include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
@@ -260,9 +261,24 @@ int ed_shell_cd_target(const char *cwd, const char *arg, char *out, size_t n) {
     if (!out || n == 0) return -1;
     const char *base = cwd && cwd[0] ? cwd : ".";
     if (!arg || !arg[0]) arg = "~";
-    if (!strcmp(arg, "~")) arg = getenv("HOME") ? getenv("HOME") : base;
-    if (arg[0] == '/') snprintf(out, n, "%s", arg);
-    else snprintf(out, n, "%s/%s", base, arg);
+    int need = 0;
+    if (arg[0] == '~' && arg[1] && arg[1] != '/') {
+        const char *slash = strchr(arg, '/');
+        size_t ul = slash ? (size_t)(slash - arg - 1) : strlen(arg + 1);
+        char user[64];
+        if (ul == 0 || ul >= sizeof user) return -1;
+        memcpy(user, arg + 1, ul);
+        user[ul] = 0;
+        struct passwd *pw = getpwnam(user);
+        if (!pw) return -1;
+        need = slash ? snprintf(out, n, "%s%s", pw->pw_dir, slash)
+                     : snprintf(out, n, "%s", pw->pw_dir);
+    } else {
+        if (!strcmp(arg, "~")) arg = getenv("HOME") ? getenv("HOME") : base;
+        need = arg[0] == '/' ? snprintf(out, n, "%s", arg)
+                            : snprintf(out, n, "%s/%s", base, arg);
+    }
+    if (need < 0 || (size_t)need >= n) { out[0] = 0; return -1; }
     size_t len = strlen(out);
     while (len > 1 && out[len - 1] == '/') out[--len] = 0;
     return 0;
