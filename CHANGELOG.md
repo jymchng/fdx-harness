@@ -15,6 +15,10 @@ project uses [Semantic Versioning](https://semver.org/).
   parser is `ux_interval_ms`, covered by `test_ux`.
 - `fdx session logs <id>` takes `-n N` (show only the last N lines) and
   `-f`/`--follow` (keep printing appended lines until Ctrl+C), like tail.
+- `/code-review [focus]` and `/security-review [focus]` send a review request
+  for the working-tree diff to the agent (correctness/style vs security
+  lenses), asking for file:line, risk and a suggested fix without editing.
+  The prompts are `ux_review_prompt`, covered by `test_ux`.
 - `/bug [description]` writes a pre-filled bug report (description, fdx
   version, OS, project, runtime, log path, provider/model, session) to
   `~/.local/state/fdx/bug-reports/` and points at the issue tracker;

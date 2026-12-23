@@ -1704,6 +1704,18 @@ static void test_bug_report_text(void) {
     r = ux_bug_report_text(NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
     CHECK(r && strstr(r, "(describe the problem here)"));
     CHECK(r && strstr(r, "- project: (none)") && strstr(r, "- session: (none attached)"));
+}
+/* /code-review and /security-review prompts differ and take a focus */
+static void test_review_prompts(void) {
+    char *r = ux_review_prompt(0, NULL);
+    CHECK(r && strstr(r, "git diff") && strstr(r, "Do not edit files"));
+    CHECK(r && !strstr(r, "security"));
+    free(r);
+    r = ux_review_prompt(1, "the paste path");
+    CHECK(r && strstr(r, "security") && strstr(r, "Focus on: the paste path."));
+    free(r);
+    r = ux_review_prompt(0, "");
+    CHECK(r && !strstr(r, "Focus on:"));
     free(r);
 }
 /* user keybinding specs parse into the Key fields the dispatch compares */
@@ -1749,6 +1761,7 @@ int main(void) {
     test_statusline_format();
     test_toast_list_text();
     test_bug_report_text();
+    test_review_prompts();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
     return fails ? 1 : 0;

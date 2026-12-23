@@ -82,6 +82,9 @@ char *ux_statusline_format(const char *tmpl, const char *model, const char *mode
 char *ux_bug_report_text(const char *desc, const char *version, const char *system,
                          const char *project, const char *runtime, const char *log,
                          const char *provider, const char *model, const char *session);
+/* Prompt sent to the agent by /code-review and /security-review; focus may be
+ * NULL. Caller frees. */
+char *ux_review_prompt(int security, const char *focus);
 
 /* ---------- dynamic commands (skills) ---------- */
 
