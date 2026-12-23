@@ -1500,6 +1500,19 @@ int conv_line_msg(Conv *c, size_t line) {
     return c->flat_msg[line];
 }
 
+char *conv_export_text(Conv *c, int width) {
+    if (!c) return NULL;
+    SegLine **lines = NULL;
+    size_t total = conv_build_lines(c, width, NULL, 1, &lines);
+    Sb s; sb_init(&s);
+    for (size_t i = 0; i < total; i++) {
+        for (size_t j = 0; j < lines[i]->n; j++) sb_add(&s, lines[i]->segs[j].text);
+        sb_addch(&s, '\n');
+    }
+    if (s.len == 0) { sb_free(&s); return NULL; }
+    return s.s;
+}
+
 const char *conv_line_link(Conv *c, size_t line) {
     if (!c || !c->flat_link || line >= c->flat_n) return NULL;
     return c->flat_link[line];
