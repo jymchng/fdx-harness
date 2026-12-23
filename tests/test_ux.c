@@ -19,6 +19,7 @@ static void test_command_registry(void) {
     CHECK(ux_command_count() >= 20);
     CHECK(ux_command_find("/help") != NULL);
     CHECK(ux_command_find("/keybindings") != NULL);
+    CHECK(ux_command_find("/subtask") != NULL);
     CHECK(ux_command_find("/color") == ux_command_find("/theme"));
     const char *keyhelp = ux_keybinding_help();
     CHECK(strstr(keyhelp, "Ctrl+R") && strstr(keyhelp, "Shift+Tab") && strstr(keyhelp, "Esc Esc"));

@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `/subtask <task>` spawns a subagent (the hub's `agent.create` path) with
+  the current session's task as context and reports its name. The result
+  arrives through the normal agent/team events.
 - `/copy [N]` copies the Nth latest agent reply (1 = latest, empty replies
   skipped) to the terminal clipboard via OSC 52 and reports the reply kind and
   size. `conv_nth_agent_reply` is covered by `test_conversation`.

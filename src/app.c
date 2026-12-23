@@ -4090,6 +4090,19 @@ void app_do_command(App *ap, const char *line) {
         sys_msg(ap, xstrdupf("Now working in %s (the attached session keeps its own project).",
                              real));
         ap->dirty = 1;
+    } else if (!strcmp(cmd, "/subtask")) {
+        if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
+        if (!arg[0]) { sys_msg_error(ap, "Usage: /subtask <task>"); return; }
+        char sock[700], name[64], err[160] = "";
+        pthread_mutex_lock(&ap->smgr_mx);
+        session_socket_path(&ap->smgr.rt, ap->cur->id, sock, sizeof sock);
+        pthread_mutex_unlock(&ap->smgr_mx);
+        char *task = xstrdupf("Subtask for %s: %s",
+                              ap->cur->task[0] ? ap->cur->task : "this session", arg);
+        int rc = tui_hub_spawn(ap->cur, sock, "coder", task, name, sizeof name, err, sizeof err);
+        free(task);
+        if (rc == 0) sys_msg(ap, xstrdupf("Spawned subagent %s.", name));
+        else sys_msg_error(ap, err[0] ? err : "Could not spawn a subagent.");
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
     else if (!strcmp(cmd, "/loop")) {
         if (!arg[0]) {
