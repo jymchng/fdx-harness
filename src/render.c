@@ -1042,7 +1042,7 @@ static void draw_footer(App *ap, int y0) {
             else if (ap->hub_filter_active)
                 hints = "type to filter · enter apply · esc clear";
             else if (ap->hub_reply_active)
-                hints = "enter send · esc cancel";
+                hints = "enter send · space close · esc cancel";
             else if (ap->hub_spawn_active)
                 hints = "enter spawn · esc cancel";
             else if (ap->rename_active)
@@ -1861,19 +1861,34 @@ static void draw_spawn_bar(App *ap, int y, int W) {
         put_right(y, hint, FG_GRAY, AT_DIM);
 }
 
-static void draw_reply_bar(App *ap, int y, int W) {
-    char label[64];
-    snprintf(label, sizeof label, "Reply to session-%s: ", ap->hub_reply_id);
-    int lw = str_disp_width(label);
-    put_text(0, y, label, FG_GRAY, AT_DIM, W);
-    char *ydisp = ux_bidi_clip(ap->hub_reply_ed.buf.s, W - lw);
-    put_text(lw, y, ydisp, FG_DEFAULT, 0, W - lw);
+/* Framed one-line reply composer, like the reference's hub reply box. */
+static void draw_reply_box(App *ap, int y, int W) {
+    TuiSession *t = app_session_by_id(ap, ap->hub_reply_id);
+    const char *title = t && t->task[0] ? t->task : "reply";
+    const char *busy = t && t->status == AG_WORKING ? " · session busy (reply will queue)" : "";
+    Sb top, bot;
+    sb_init(&top); sb_init(&bot);
+    sb_addf(&top, "╭─ %s%s ", title, busy);
+    sb_add(&bot, "╰");
+    while (str_disp_width(top.s) < W - 1) sb_add(&top, "─");
+    while (str_disp_width(bot.s) < W - 1) sb_add(&bot, "─");
+    sb_add(&top, "╮");
+    sb_add(&bot, "╯");
+    char *tcut = ellipsize(top.s, W), *bcut = ellipsize(bot.s, W);
+    put_text(0, y, tcut, FG_GRAY, AT_DIM, W);
+    put_text(0, y + 2, bcut, FG_GRAY, AT_DIM, W);
+    free(tcut); free(bcut); sb_free(&top); sb_free(&bot);
+
+    put_text(0, y + 1, "│ ", FG_GRAY, AT_DIM, W);
+    int avail = W > 4 ? W - 3 : 1;
+    const char *text = ap->hub_reply_ed.buf.len ? ap->hub_reply_ed.buf.s : "reply";
+    char *ydisp = ux_bidi_clip(text, avail);
+    int dim = ap->hub_reply_ed.buf.len ? 0 : AT_DIM;
+    put_text(2, y + 1, ydisp, ap->hub_reply_ed.buf.len ? FG_DEFAULT : FG_GRAY, dim, avail);
     free(ydisp);
-    int cx = lw + utf8_bidi_col(ap->hub_reply_ed.buf.s, ap->hub_reply_ed.cur);
-    if (cx < W) put_cell(cx, y, ' ', FG_DEFAULT, AT_REV);
-    const char *hint = "enter send · esc cancel";
-    if (W - lw - (int)ap->hub_reply_ed.buf.len > (int)strlen(hint) + 2)
-        put_right(y, hint, FG_GRAY, AT_DIM);
+    int cx = 2 + utf8_bidi_col(ap->hub_reply_ed.buf.s, ap->hub_reply_ed.cur);
+    if (cx < W - 1) put_cell(cx, y + 1, ' ', FG_DEFAULT, AT_REV);
+    put_text(W - 1, y + 1, "│", FG_GRAY, AT_DIM, 1);
 }
 
 static void draw_filter_bar(App *ap, int y, int W) {
@@ -2210,13 +2225,14 @@ static void draw_hub(App *ap, int y0, int height) {
     int W = term_w();
     int H = term_h();
     int filter_bar = ap->hub_filter_active || ap->hub_filter_ed.buf.len > 0;
-    int prompt = (ap->rename_active || ap->hub_spawn_active || ap->hub_reply_active || filter_bar) ? 1 : 0;
+    int prompt = ap->hub_reply_active ? 3
+               : (ap->rename_active || ap->hub_spawn_active || filter_bar) ? 1 : 0;
     int note = (ap->hub_note[0] && !ap->hub_details && !prompt) ? 1 : 0;
     int rows = height - prompt - note;
     if (rows < 1) rows = 1;
     if (ap->rename_active) draw_rename_bar(ap, y0 + height - 1, W);
     else if (ap->hub_spawn_active) draw_spawn_bar(ap, y0 + height - 1, W);
-    else if (ap->hub_reply_active) draw_reply_bar(ap, y0 + height - 1, W);
+    else if (ap->hub_reply_active) draw_reply_box(ap, y0 + height - 3, W);
     else if (filter_bar) draw_filter_bar(ap, y0 + height - 1, W);
     else if (note) {
         char *cut = ellipsize(ap->hub_note, W - 4);

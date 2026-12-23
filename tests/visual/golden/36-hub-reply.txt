@@ -17,8 +17,8 @@
 
 
 
+╭─ hello ──────────────────────────────────────────────────────────────────────╮
+│ one more question                                                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
 
-
-Reply to session-XXXXXXXX: one more question             enter send · esc cancel
-
-  enter send · esc cancel
+  enter send · space close · esc cancel

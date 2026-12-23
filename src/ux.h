@@ -51,6 +51,8 @@ int ux_command_ghost_extra(const char *token);
 
 /* argument hint shown after Tab accepts a command ("" when it takes none) */
 const char *ux_command_arg_hint(const char *name);
+/* Multiline keyboard-shortcut reference shown by /keybindings. */
+const char *ux_keybinding_help(void);
 
 /* ---------- dynamic commands (skills) ---------- */
 

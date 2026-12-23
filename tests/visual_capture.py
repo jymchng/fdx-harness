@@ -85,11 +85,15 @@ def start_app(cols, rows, trusted=True, mcp=False):
 
     settings_path = None
     if mcp:
-        fixture = os.path.abspath(os.path.join(HERE, "fixtures", "mcp_test_server.py"))
+        # A fixed, short path keeps the rendered MCP command identical on
+        # every machine (the screen wraps it by terminal width, so a
+        # checkout- or TMPDIR-dependent path would change the frame).
+        fixture = "/tmp/fdx-mcp.py"
+        shutil.copyfile(os.path.join(HERE, "fixtures", "mcp_test_server.py"), fixture)
         sf = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
         json.dump({"mcpServers": {"visual-mcp": {
             "command": "python3",
-            "args": [fixture, "--tools", "3", "--resources", "2"],
+            "args": [fixture, "--tools", "3", "--resources", "2", "--prompts", "2"],
         }}}, sf)
         sf.close()
         settings_path = sf.name
@@ -855,6 +859,10 @@ def render_mcp():
         goldens["42-mcp-disabled"] = frame(app)
         send(app, "/mcp enable visual-mcp\r\r", 1.0)
         assert wait_for(app, "MCP enable: enabled", 8.0), "mcp enabled"
+        send(app, "/mcp prompt visual-mcp prompt_0 topic=terminals\r", 1.0)
+        assert wait_for(app, "prompt prompt_0 inserted", 8.0), "mcp prompt inserted"
+        settle(app)
+        goldens["61-mcp-prompt-invoked"] = frame(app)
     finally:
         cleanup(app)
     return goldens

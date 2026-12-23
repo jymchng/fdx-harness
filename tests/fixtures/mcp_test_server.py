@@ -29,6 +29,7 @@ def main():
     args = sys.argv[1:]
     ntools, page, base = 3, 2, "tool"
     nres, rpage = 0, None
+    nprom = 0
     malformed = crash = slow = False
     touch = None
     i = 0
@@ -42,6 +43,8 @@ def main():
             nres = int(args[i + 1]); i += 2
         elif a == "--resource-page" and i + 1 < len(args):
             rpage = max(1, int(args[i + 1])); i += 2
+        elif a == "--prompts" and i + 1 < len(args):
+            nprom = int(args[i + 1]); i += 2
         elif a == "--tool-name" and i + 1 < len(args):
             base = args[i + 1]; i += 2
         elif a == "--malformed":
@@ -81,6 +84,16 @@ def main():
         "description": "test topic %d" % k,
         "mimeType": "text/plain",
     } for k in range(nres)]
+    prompts = []
+    for k in range(nprom):
+        entry = {"name": "prompt_%d" % k, "description": "test prompt %d" % k}
+        if k == 0:
+            entry["arguments"] = [{"name": "topic", "description": "the topic",
+                                   "required": True}]
+        elif k == 1:
+            entry["arguments"] = [{"name": "fail", "description": "make it fail",
+                                   "required": False}]
+        prompts.append(entry)
 
     while True:
         line = sys.stdin.readline()
@@ -101,8 +114,10 @@ def main():
         if method == "initialize":
             send({"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": "2025-06-18",
-                "capabilities": ({"tools": {}} if not nres
-                                 else {"tools": {}, "resources": {}}),
+                "capabilities": ({"tools": {}} if not (nres or nprom)
+                                 else dict({"tools": {}},
+                                           **({"resources": {}} if nres else {}),
+                                           **({"prompts": {}} if nprom else {}))),
                 "serverInfo": {"name": "fixture", "version": "1"},
             }})
         elif method == "notifications/initialized":
@@ -116,6 +131,33 @@ def main():
             if start + page < len(tools):
                 res["nextCursor"] = str(start + page)
             send({"jsonrpc": "2.0", "id": mid, "result": res})
+        elif method == "prompts/list":
+            params = msg.get("params") or {}
+            cursor = params.get("cursor")
+            start = int(cursor) if cursor else 0
+            chunk = prompts[start:start + page]
+            res = {"prompts": chunk}
+            if start + page < len(prompts):
+                res["nextCursor"] = str(start + page)
+            send({"jsonrpc": "2.0", "id": mid, "result": res})
+        elif method == "prompts/get":
+            params = msg.get("params") or {}
+            pname = params.get("name")
+            pargs = params.get("arguments") or {}
+            if pname == "prompt_1" and pargs.get("fail"):
+                send({"jsonrpc": "2.0", "id": mid, "error": {
+                    "code": -32000, "message": "prompt exploded"}})
+            else:
+                send({"jsonrpc": "2.0", "id": mid, "result": {
+                    "description": "test prompt",
+                    "messages": [
+                        {"role": "user", "content": {
+                            "type": "text",
+                            "text": "prompt %s says %s" % (
+                                pname, json.dumps(pargs, sort_keys=True))}},
+                        {"role": "assistant", "content": {
+                            "type": "text", "text": "ack"}},
+                    ]}})
         elif method == "resources/list":
             params = msg.get("params") or {}
             cursor = params.get("cursor")
