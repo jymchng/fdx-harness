@@ -1453,6 +1453,45 @@ int config_perm_settings_add(const char *path, const char *list, const char *rul
     return rc;
 }
 
+int config_theme_save(const char *path, const char *theme) {
+    if (!path || !*path || !theme) return -1;
+    JVal *root = NULL;
+    FILE *f = fopen(path, "r");
+    if (f) {
+        Sb b; sb_init(&b);
+        char buf[4096]; size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) sb_addn(&b, buf, n);
+        fclose(f);
+        if (b.len) root = j_parse(b.s, b.len);
+        sb_free(&b);
+    }
+    if (!root || root->t != J_OBJ) { j_free(root); root = j_obj(); }
+    j_obj_set(root, "theme", j_str(theme));
+    char *dump = j_dump(root);
+    j_free(root);
+    if (!dump) return -1;
+
+    char dir[1024];
+    snprintf(dir, sizeof dir, "%s", path);
+    char *slash = strrchr(dir, '/');
+    if (slash) { *slash = 0; if (dir[0]) fs_mkdir_p(dir); }
+
+    char tmp[1100];
+    snprintf(tmp, sizeof tmp, "%s.XXXXXX", path);
+    int fd = mkstemp(tmp);
+    if (fd < 0) { free(dump); return -1; }
+    FILE *out = fdopen(fd, "w");
+    if (!out) { close(fd); unlink(tmp); free(dump); return -1; }
+    int rc = fprintf(out, "%s\n", dump) < 0 ? -1 : 0;
+    if (rc == 0 && fflush(out) != 0) rc = -1;
+    if (rc == 0 && fsync(fd) != 0) rc = -1;
+    if (fclose(out) != 0) rc = -1;
+    if (rc == 0 && rename(tmp, path) != 0) rc = -1;
+    if (rc != 0) unlink(tmp);
+    free(dump);
+    return rc;
+}
+
 int config_supports_images(const Config *c) {
     if (!c) return 0;
     if (!strcmp(c->provider, "mock")) return 0;

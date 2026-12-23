@@ -30,6 +30,10 @@ static void test_command_registry(void) {
     CHECK(ux_command_ghost("") == NULL);
 
     /* aliases resolve to their target but stay out of the menu */
+    CHECK(ux_theme_find("dark") == 0);
+    CHECK(ux_theme_find("LIGHT") == 1);
+    CHECK(ux_theme_find("no-such-theme") == -1);
+
     const UxCmd *clear = ux_command_find("/clear");
     CHECK(clear != NULL && ux_command_find("/reset") == clear);
     CHECK(strcmp(ux_command_alias("/quit"), "/exit") == 0);

@@ -292,6 +292,8 @@ Named profiles live in `~/.config/fdx/profiles.json` (atomic writes, validated o
 
 Inside the `/config` popup, `p` opens the profile picker: search, active marker, `s` save-as, `Enter`/`a` apply with a before→after preview, `n` rename and `d` delete (confirmed with `Enter`). The command forms above keep working.
 
+`/theme` previews the highlighted palette live as you move through the picker: `Enter` keeps it and writes it to the settings file, `Esc` restores the palette you started with. The stored theme is applied on the next start.
+
 ## Configuration
 
 `~/.config/fdx/config.toml` (see `config/config.example.toml`). `FDX_CONFIG` selects another file; missing files are fine.

@@ -185,6 +185,8 @@ int config_setting_diff(const Config *c, int index, int beforeValue, const char 
 /* Writes one row / every row to a JSON settings file, atomically and while
  * preserving unknown keys. */
 int config_setting_save(const Config *c, int index, const char *path);
+/* Persists the chosen theme (atomic, preserves unknown keys). */
+int config_theme_save(const char *path, const char *theme);
 int config_settings_save_all(const Config *c, const char *path);
 
 /* Settings import/export. The exported document carries the effective rows;

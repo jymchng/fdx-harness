@@ -1,0 +1,88 @@
+# Claude Code theme selector study (FDX parity CV)
+
+- Date: 2026-12-22
+- Claude Code: 2.1.336
+- Terminal: tmux 3.5a, unique socket; captured at 60x24 and 40x20
+- No environment dump, token or credential output was captured. The theme was
+  temporarily switched to Dark mode to observe persistence and restored to
+  Auto (match terminal) afterwards.
+
+## Rows
+
+At 60 columns the selector lists:
+
+```
+❯ ✔ Auto (match terminal)
+    Dark mode
+    Light mode
+    Dark mode (colorblind-friendly)
+    Light mode (colorblind-friendly)
+    Dark mode (ANSI colors only)
+    Light mode (ANSI colors only)
+```
+
+- `✔` marks the active row.
+- `❯` is the selection marker.
+- Auto/light/dark and colorblind/ANSI variants are separate rows.
+- Footer at 60x24: `↑/↓ to navigate · Enter to select · Esc to go back`.
+
+## Preview
+
+The list is followed by a syntax-highlighted code sample:
+
+```
+1  function greet() {
+2 -  console.log("Hello, World!");
+2 +  console.log("Hello, Claude!");
+3  }
+```
+
+Below it: `Syntax theme: Monokai Extended (ctrl+t to disable)`.
+The preview colors follow the highlighted row while navigating, before the
+choice is confirmed.
+
+## Narrow width (40x20)
+
+- The title and description wrap:
+  `Choose the text style that looks / best with your terminal`.
+- Only the selected row is visible; the list becomes a one-row window.
+- The code sample still renders.
+- The syntax-theme caption wraps:
+  `Syntax theme: Monokai Extended / (ctrl+t to disable)`.
+- Footer drops the arrow hint:
+  `Enter to select · Esc to go back`.
+
+## Persistence
+
+Selecting Dark mode returns to the settings list, which then shows
+`Theme  Dark mode ›`. Reopening the selector shows `❯ ✔ Dark mode`. The choice
+is therefore remembered by the settings store; Auto was restored afterwards.
+
+## Comparison with fdx
+
+fdx today (`/theme` and `Theme` in `/config`):
+
+- A popup lists the six fdx themes (`dark`, `light`, `dark-daltonized`,
+  `light-daltonized`, `dark-ansi`, `light-ansi`) with `active` on the current
+  one.
+- Up/Down only moves the popup cursor. `ux_theme_set()` is called only when
+  Enter accepts a row, so there is no live preview while navigating.
+- Enter updates the in-process theme. Before this change the choice was not
+  written to the user settings file, so it did not survive a restart.
+- There is no Auto (match terminal) row and no code/syntax preview.
+
+## Highest-value gap chosen
+
+**Live preview plus persisted theme choice for the existing navigable picker.**
+
+Why: fdx already has the rows and keyboard navigation, but the two properties
+that make Claude's selector useful are missing: seeing the theme before
+committing and keeping it across launches. The implementation:
+
+- previews the highlighted row on Up/Down,
+- restores the original theme on Esc,
+- keeps the chosen theme on Enter,
+- writes the choice atomically to `~/.config/fdx/settings.json`,
+- applies the stored theme on startup through the existing settings loader.
+
+The same persistence now applies to `/theme <name>` and `/config theme=<name>`.

@@ -1819,6 +1819,13 @@ const char *ux_theme_name(size_t idx) {
     return THEME_NAMES[idx];
 }
 
+int ux_theme_find(const char *name) {
+    if (!name) return -1;
+    for (size_t i = 0; i < ux_theme_count(); i++)
+        if (!strcasecmp(name, THEME_NAMES[i])) return (int)i;
+    return -1;
+}
+
 void ux_theme_set(size_t idx) {
     if (idx < ux_theme_count()) g_theme = idx;
 }
