@@ -972,7 +972,8 @@ static int md_push_styled(Md *md, const char *text, const char *mask) {
 /* Render one paragraph piece with its inline styling. */
 static void md_emit_para(Md *md, const char *text) {
     if (!text || !*text) return;
-    Sb mask; sb_init(&mask);
+    Sb mask;                       /* md_inline initializes it (and would
+                                    * otherwise leak a pre-allocated buffer) */
     char *clean = md_inline(text, &mask);
     if (!md_push_styled(md, clean, mask.s ? mask.s : ""))
         md_wrap_block(md, clean, "  ", "  ", FG_DEFAULT, 0);

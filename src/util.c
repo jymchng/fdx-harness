@@ -176,7 +176,7 @@ static void walk_rec(const char *root, const char *rel, char ***list, size_t *n,
         names[nn++] = xstrdup(e->d_name);
     }
     closedir(d);
-    qsort(names, nn, sizeof *names, cmp_pstr);
+    if (nn) qsort(names, nn, sizeof *names, cmp_pstr);
     for (size_t i = 0; i < nn; i++) {
         if (*n >= max_files) { free(names[i]); continue; }
         char *child = rel && *rel ? path_join(rel, names[i]) : xstrdup(names[i]);

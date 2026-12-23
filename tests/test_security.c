@@ -122,7 +122,7 @@ int main(void) {
     {
         FdxIpcClient *c = ipc_client_new(sock, FDX_DEFAULT_MAX_MSG);
         CHECK(ipc_client_connect(c, 2000) == 0);
-        CHECK(ipc_client_send_raw(c, "\xff\xfe not json", 13) == 0);
+        CHECK(ipc_client_send_raw(c, "\xff\xfe not json", strlen("\xff\xfe not json")) == 0);
         CHECK(ipc_client_request(c, "system.ping", j_obj(), 2000, &ok, &resp) == 0 && ok);
         j_free(resp);
         ipc_client_free(c);
