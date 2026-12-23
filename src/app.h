@@ -214,6 +214,11 @@ typedef struct {
     int subagent_match;            /* line index of the current search hit, -1 */
     int subagent_child_idx;        /* cycling through child agents */
     char subagent_note[128];
+    int subagent_wrap;             /* wrap long lines (default 1) */
+    int subagent_save_active;      /* save prompt owns the keys */
+    int subagent_save_confirm;      /* path accepted: second Enter writes */
+    Editor subagent_save_ed;
+    char subagent_save_path[512];
     JVal *team;            /* agent.list snapshot (owned) */
     int tasks_sel;
     JVal *tasks;           /* terminal.list snapshot (owned) */

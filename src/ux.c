@@ -254,6 +254,21 @@ void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t
         snprintf(out, n, "From main / %s", name && *name ? name : "?");
 }
 
+int ux_safe_project_path(const char *root, const char *rel, char *out, size_t n) {
+    if (!root || !*root || !rel || !*rel || rel[0] == '/') return -1;
+    char *joined = path_join(root, rel);
+    char *norm = path_normalize(joined);
+    free(joined);
+    if (!norm) return -1;
+    if (!strcmp(norm, root) || !path_is_within(root, norm)) {
+        free(norm);
+        return -1;
+    }
+    if (out && n) snprintf(out, n, "%s", norm);
+    free(norm);
+    return 0;
+}
+
 static int hint_append(char *out, size_t n, size_t *len, const char *hint) {
     size_t add = strlen(hint) + (*len ? 3 : 0);   /* " · " separator */
     if (*len + add + 1 > n) return 0;

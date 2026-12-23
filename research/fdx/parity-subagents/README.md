@@ -138,3 +138,21 @@ On top of the read-only view:
 
 Visual golden `48-subagent-transcript` is regenerated (and the elapsed values
 in the team/task goldens are normalized so the captures stay deterministic).
+
+### Follow-up: transcript tools
+
+- `w` toggles wrapping of long transcript lines; the footer shows
+  `wrap on|off` and the offset window is computed over display lines, so a
+  wrapped line cannot push the footer off screen.
+- `Y` joins the whole transcript and pushes it onto the editor kill ring
+  (`Ctrl+Y` pastes it anywhere).
+- `s` opens a save prompt with a default `subagent-<name>.txt`; `Enter`
+  validates and arms the confirmation, a second `Enter` writes it, `Esc`
+  cancels. Paths must stay inside the project root: absolute paths and
+  `..` escapes are rejected by `ux_safe_project_path` (normalized first, so
+  `a/../b.txt` is accepted as `b.txt`).
+
+Search, scrolling, parent/lead jumps, child cycling and the read-only framing
+are unchanged. Focused tests: `ux_safe_project_path` in `tests/test_ux`, the
+kill-ring push in `tests/test_input`. Visual golden
+`49-subagent-save-confirm` captures the armed save prompt.
