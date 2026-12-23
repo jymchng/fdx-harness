@@ -476,6 +476,9 @@ const char *ux_image_media_type(const char *path);
  * overrides; otherwise common terminal programs and tmux are accepted. */
 int ux_hyperlinks_supported(void);
 
+/* Request-status text that must not survive as a completed tool row detail. */
+int ux_transient_activity(const char *s);
+
 /* ---------- display helpers ---------- */
 
 /* collapse note for tool detail: "… +N lines (ctrl+o to expand)" into buf */
