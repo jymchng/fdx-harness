@@ -141,6 +141,17 @@ static void test_permissions_and_modes(void) {
     CHECK(strstr(warn, "duplicate agent name \"lead-1\""));
     CHECK(strstr(warn, "unrecognized status \"banana\""));
     CHECK(strstr(warn, "mixed formats"));
+    CHECK(ux_roster_parse_policy(badmd, rows, 8, &nr, rerr, sizeof rerr, warn, sizeof warn,
+                                  UX_DUP_KEEP_LAST) == 0);
+    CHECK(nr == 2 && !strcmp(rows[0].name, "lead-1"));
+    CHECK(!strcmp(rows[0].status, "Completed") && !strcmp(rows[0].task, "b"));
+    CHECK(strstr(warn, "kept last"));
+    CHECK(ux_roster_parse_policy(badmd, rows, 8, &nr, rerr, sizeof rerr, warn, sizeof warn,
+                                  UX_DUP_MERGE) == 0);
+    CHECK(nr == 2 && !strcmp(rows[0].status, "Completed") && !strcmp(rows[0].task, "b"));
+    CHECK(strstr(warn, "merged") && strstr(warn, "preview:"));
+    CHECK(!strcmp(ux_dup_policy_name(UX_DUP_MERGE), "merge-fields"));
+    CHECK(!strcmp(ux_dup_policy_name(UX_DUP_KEEP_FIRST), "keep-first"));
     const char *badjson = "[{\"name\":\"a\",\"status\":\"Running\",\"bogus\":1},"
                           "{\"status\":\"Completed\"}]";
     CHECK(ux_roster_parse_ex(badjson, rows, 8, &nr, rerr, sizeof rerr, warn, sizeof warn) == 0);

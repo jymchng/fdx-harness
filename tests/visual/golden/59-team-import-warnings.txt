@@ -19,6 +19,6 @@ Summary: 0 unchanged · 1 changed · 1 missing · 1 new
 
 
 
-M Markdown · J JSON · C copy · PgUp/PgDn scroll · Esc close
+M Markdown · J JSON · D dup: keep-first · C copy · PgUp/PgDn · Esc
 
   ↑↓ agent · enter expand · V view · S stop · M message · R resume · A ack · ...

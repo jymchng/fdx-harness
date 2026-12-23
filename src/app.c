@@ -2801,35 +2801,44 @@ static void team_export_build(App *ap) {
 }
 
 /* Parse the pasted roster and show a read-only diff; never touches agents. */
-static void team_import_submit(App *ap) {
+static void team_import_apply(App *ap) {
     UxRosterEntry rows[64];
     size_t nr = 0;
     char err[128] = "";
     free(ap->team_import_diff);
     ap->team_import_diff = NULL;
     ap->team_import_n = 0;
-    ap->team_import_format = UX_ROSTER_MD;
-    if (ux_roster_parse_ex(ap->team_import_ed.buf.s, rows, 64, &nr, err, sizeof err,
-                           ap->team_import_warn, sizeof ap->team_import_warn) != 0) {
+    if (!ap->team_import_raw) return;
+    if (ux_roster_parse_policy(ap->team_import_raw, rows, 64, &nr, err, sizeof err,
+                               ap->team_import_warn, sizeof ap->team_import_warn,
+                               ap->team_dup_policy) != 0) {
         ap->team_import_diff = xstrdupf("Import error: %s", err[0] ? err : "could not parse roster");
-    } else {
-        ap->team_import_n = nr < 64 ? nr : 64;
-        memcpy(ap->team_import_rows, rows, ap->team_import_n * sizeof rows[0]);
-        size_t n = ap->team ? j_arr_len(ap->team) : 0;
-        UxTeamAgent *cur = xcalloc(n ? n : 1, sizeof *cur);
-        for (size_t i = 0; i < n; i++) {
-            JVal *a = j_arr_get(ap->team, i);
-            cur[i].name = j_as_str(j_obj_get(a, "name"), "");
-            cur[i].status = j_as_str(j_obj_get(a, "status"), "");
-            cur[i].parent = j_as_str(j_obj_get(a, "parent"), "");
-            cur[i].task = j_as_str(j_obj_get(a, "task"), "");
-            cur[i].elapsed = j_as_long(j_obj_get(a, "elapsed_seconds"), 0);
-            cur[i].queued = (int)j_as_long(j_obj_get(a, "pending_messages"), 0);
-        }
-        ap->team_import_diff = ux_roster_diff_fmt(cur, n, ap->team_import_rows,
-                                                   ap->team_import_n, ap->team_import_format);
-        free(cur);
+        return;
     }
+    ap->team_import_n = nr < 64 ? nr : 64;
+    memcpy(ap->team_import_rows, rows, ap->team_import_n * sizeof rows[0]);
+    size_t n = ap->team ? j_arr_len(ap->team) : 0;
+    UxTeamAgent *cur = xcalloc(n ? n : 1, sizeof *cur);
+    for (size_t i = 0; i < n; i++) {
+        JVal *a = j_arr_get(ap->team, i);
+        cur[i].name = j_as_str(j_obj_get(a, "name"), "");
+        cur[i].status = j_as_str(j_obj_get(a, "status"), "");
+        cur[i].parent = j_as_str(j_obj_get(a, "parent"), "");
+        cur[i].task = j_as_str(j_obj_get(a, "task"), "");
+        cur[i].elapsed = j_as_long(j_obj_get(a, "elapsed_seconds"), 0);
+        cur[i].queued = (int)j_as_long(j_obj_get(a, "pending_messages"), 0);
+    }
+    ap->team_import_diff = ux_roster_diff_fmt(cur, n, ap->team_import_rows,
+                                               ap->team_import_n, ap->team_import_format);
+    free(cur);
+}
+
+static void team_import_submit(App *ap) {
+    free(ap->team_import_raw);
+    ap->team_import_raw = xstrdup(ap->team_import_ed.buf.s);
+    ap->team_dup_policy = UX_DUP_KEEP_FIRST;
+    ap->team_import_format = UX_ROSTER_MD;
+    team_import_apply(ap);
     ap->team_import_active = 0;
     ap->team_import_scroll = 0;
     ap->dirty = 1;
@@ -3530,6 +3539,10 @@ static void dispatch(App *ap, Key *k) {
                         ed_kill_push(ap->team_import_diff);
                         snprintf(ap->team_note, sizeof ap->team_note, "diff copied to the yank ring");
                         ap->team_note_err = 0;
+                    } else if (k->cp == 'd' || k->cp == 'D') {
+                        ap->team_dup_policy = (ap->team_dup_policy + 1) % 3;
+                        team_import_apply(ap);
+                        ap->team_import_scroll = 0;
                     } else if (k->cp == 'm' || k->cp == 'M' || k->cp == 'j' || k->cp == 'J') {
                         ap->team_import_format = (k->cp == 'j' || k->cp == 'J')
                                                   ? UX_ROSTER_JSON : UX_ROSTER_MD;

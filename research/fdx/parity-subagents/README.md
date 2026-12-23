@@ -389,3 +389,18 @@ strictly read-only. `tests/test_ux` covers Markdown duplicates, a bad status,
 mixed rows, and JSON unknown/missing fields. Visual golden
 `59-team-import-warnings` imports a roster with an unknown field, a duplicate,
 a bad status and a missing name.
+
+### Follow-up: duplicate-name policy
+
+`D` in the import diff cycles the duplicate policy and re-renders from the
+stored pasted text:
+
+- **keep-first** (default): later duplicates are ignored;
+- **keep-last**: the later row replaces the earlier one;
+- **merge-fields**: later non-empty status/parent/task (and nonzero
+  elapsed/queued) fill the kept row, and the warning prints a preview of the
+  merged result.
+
+The import remains strictly read-only. `ux_roster_parse_policy` is covered in
+`tests/test_ux` for all three policies; visual golden `60-team-import-merge`
+shows the merged preview.

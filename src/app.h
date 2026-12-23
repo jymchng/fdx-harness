@@ -161,6 +161,8 @@ typedef struct {
     UxRosterEntry team_import_rows[64];
     size_t team_import_n;
     int team_import_format;        /* UX_ROSTER_MD / JSON */
+    char *team_import_raw;         /* pasted text, for policy re-renders */
+    int team_dup_policy;           /* UX_DUP_* */
     int team_search_active;        /* "/" query owns the keys */
     Editor team_search_ed;
     int team_confirm_stop;         /* S pressed once: press again to stop */

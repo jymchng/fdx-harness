@@ -1026,8 +1026,11 @@ static void draw_team(App *ap, int y0, int rows) {
             }
             q = nl ? nl + 1 : q + len;
         }
-        put_text(0, y0 + rows - 1, "M Markdown · J JSON · C copy · PgUp/PgDn scroll · Esc close",
-                 FG_GRAY, AT_DIM, W);
+        char fhint[160];
+        snprintf(fhint, sizeof fhint,
+                 "M Markdown · J JSON · D dup: %s · C copy · PgUp/PgDn · Esc",
+                 ux_dup_policy_name(ap->team_dup_policy));
+        put_text(0, y0 + rows - 1, fhint, FG_GRAY, AT_DIM, W);
         return;
     }
     team_refresh_view(ap);

@@ -855,6 +855,10 @@ def render_subagent():
         assert wait_for(app, "duplicate agent name", 3.0), "import warnings"
         settle(app)
         goldens["59-team-import-warnings"] = frame(app)
+        send(app, "D", 0.3)                             # keep-last
+        send(app, "D", 0.3)                             # merge-fields
+        settle(app)
+        goldens["60-team-import-merge"] = frame(app)
         send(app, "\x1b", 0.3)                          # close the diff
         send(app, "\x1b[A", 0.2)                        # back to the coder row
         send(app, "v", 0.6)                             # open the subagent transcript

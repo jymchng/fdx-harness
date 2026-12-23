@@ -154,6 +154,12 @@ int ux_roster_parse(const char *text, UxRosterEntry *out, size_t max,
 int ux_roster_parse_ex(const char *text, UxRosterEntry *out, size_t max,
                        size_t *n, char *err, size_t errn,
                        char *warn, size_t warnn);
+/* Duplicate-name policy for an import. */
+enum { UX_DUP_KEEP_FIRST = 0, UX_DUP_KEEP_LAST, UX_DUP_MERGE };
+const char *ux_dup_policy_name(int policy);
+int ux_roster_parse_policy(const char *text, UxRosterEntry *out, size_t max,
+                           size_t *n, char *err, size_t errn,
+                           char *warn, size_t warnn, int dup_policy);
 /* Human-readable diff: + new, - missing, ~ changed status/task/parent/queued.
  * `format` is UX_ROSTER_MD (text) or UX_ROSTER_JSON. */
 char *ux_roster_diff(const UxTeamAgent *cur, size_t ncur,

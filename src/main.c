@@ -1007,6 +1007,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     free(ap.team_view);
     free(ap.team_export_text);
     free(ap.team_import_diff);
+    free(ap.team_import_raw);
     smgr_free(&ap.smgr);
     log_close();
     term_restore();

@@ -916,9 +916,49 @@ static int roster_status_known(const char *s) {
            strcasestr(s, "stop") || strcasestr(s, "cancel") || strcasestr(s, "dead");
 }
 
-static int roster_has_name(const UxRosterEntry *out, size_t n, const char *name) {
-    for (size_t i = 0; i < n; i++) if (!strcmp(out[i].name, name)) return 1;
-    return 0;
+static int roster_index(const UxRosterEntry *out, size_t n, const char *name) {
+    for (size_t i = 0; i < n; i++) if (!strcmp(out[i].name, name)) return (int)i;
+    return -1;
+}
+
+static void roster_merge(UxRosterEntry *dst, const UxRosterEntry *src) {
+    if (src->status[0]) snprintf(dst->status, sizeof dst->status, "%s", src->status);
+    if (src->parent[0]) snprintf(dst->parent, sizeof dst->parent, "%s", src->parent);
+    if (src->task[0]) snprintf(dst->task, sizeof dst->task, "%s", src->task);
+    if (src->elapsed) dst->elapsed = src->elapsed;
+    if (src->queued) dst->queued = src->queued;
+}
+
+static void roster_preview(const UxRosterEntry *e, char *buf, size_t n) {
+    snprintf(buf, n, "preview: %s · %s · parent %s · queued %d · %s",
+             e->name, e->status[0] ? e->status : "-",
+             e->parent[0] ? e->parent : "-", e->queued,
+             e->task[0] ? e->task : "-");
+}
+
+/* Insert a parsed row, applying the duplicate policy. */
+static void roster_insert(UxRosterEntry *out, size_t *k, size_t max,
+                          const UxRosterEntry *ne, int row, int policy,
+                          char *warn, size_t warnn) {
+    int at = roster_index(out, *k, ne->name);
+    if (at < 0) {
+        if (*k < max) out[(*k)++] = *ne;
+        return;
+    }
+    if (policy == UX_DUP_KEEP_LAST) {
+        out[at] = *ne;
+        warn_add(warn, warnn, "duplicate agent name \"%s\" at row %d: kept last",
+                 ne->name, row);
+    } else if (policy == UX_DUP_MERGE) {
+        roster_merge(&out[at], ne);
+        char pv[512];
+        roster_preview(&out[at], pv, sizeof pv);
+        warn_add(warn, warnn, "duplicate agent name \"%s\" at row %d: merged · %s",
+                 ne->name, row, pv);
+    } else {
+        warn_add(warn, warnn, "duplicate agent name \"%s\" at row %d ignored",
+                 ne->name, row);
+    }
 }
 
 int ux_roster_parse(const char *text, UxRosterEntry *out, size_t max,
@@ -929,6 +969,18 @@ int ux_roster_parse(const char *text, UxRosterEntry *out, size_t max,
 int ux_roster_parse_ex(const char *text, UxRosterEntry *out, size_t max,
                        size_t *n, char *err, size_t errn,
                        char *warn, size_t warnn) {
+    return ux_roster_parse_policy(text, out, max, n, err, errn, warn, warnn,
+                                  UX_DUP_KEEP_FIRST);
+}
+
+const char *ux_dup_policy_name(int policy) {
+    return policy == UX_DUP_KEEP_LAST ? "keep-last"
+         : policy == UX_DUP_MERGE ? "merge-fields" : "keep-first";
+}
+
+int ux_roster_parse_policy(const char *text, UxRosterEntry *out, size_t max,
+                           size_t *n, char *err, size_t errn,
+                           char *warn, size_t warnn, int dup_policy) {
     if (n) *n = 0;
     if (err && errn) err[0] = 0;
     if (warn && warnn) warn[0] = 0;
@@ -964,25 +1016,19 @@ int ux_roster_parse_ex(const char *text, UxRosterEntry *out, size_t max,
             }
             const char *name = j_as_str(j_obj_get(o, "name"), "");
             if (!name[0]) { warn_add(warn, warnn, "row %zu: missing name, ignored", i + 1); continue; }
-            if (k < max && roster_has_name(out, k, name)) {
-                warn_add(warn, warnn, "duplicate agent name \"%s\" at row %zu ignored", name, i + 1);
-                continue;
-            }
             const char *status = j_as_str(j_obj_get(o, "status"), "");
             if (!status[0]) warn_add(warn, warnn, "row %zu (%s): missing status", i + 1, name);
             else if (!roster_status_known(status))
                 warn_add(warn, warnn, "row %zu (%s): unrecognized status \"%s\"", i + 1, name, status);
-            if (k < max) {
-                snprintf(out[k].name, sizeof out[k].name, "%s", name);
-                snprintf(out[k].status, sizeof out[k].status, "%s", status);
-                snprintf(out[k].parent, sizeof out[k].parent, "%s",
-                         j_as_str(j_obj_get(o, "parent"), ""));
-                out[k].elapsed = j_as_long(j_obj_get(o, "elapsed_seconds"), 0);
-                out[k].queued = (int)j_as_long(j_obj_get(o, "queued"), 0);
-                snprintf(out[k].task, sizeof out[k].task, "%s",
-                         j_as_str(j_obj_get(o, "task"), ""));
-                k++;
-            }
+            UxRosterEntry ne;
+            memset(&ne, 0, sizeof ne);
+            snprintf(ne.name, sizeof ne.name, "%s", name);
+            snprintf(ne.status, sizeof ne.status, "%s", status);
+            snprintf(ne.parent, sizeof ne.parent, "%s", j_as_str(j_obj_get(o, "parent"), ""));
+            ne.elapsed = j_as_long(j_obj_get(o, "elapsed_seconds"), 0);
+            ne.queued = (int)j_as_long(j_obj_get(o, "queued"), 0);
+            snprintf(ne.task, sizeof ne.task, "%s", j_as_str(j_obj_get(o, "task"), ""));
+            roster_insert(out, &k, max, &ne, (int)i + 1, dup_policy, warn, warnn);
         }
         j_free(root);
         if (n) *n = k;
@@ -1031,23 +1077,19 @@ int ux_roster_parse_ex(const char *text, UxRosterEntry *out, size_t max,
         rownum++;
         if (nc < 6)
             warn_add(warn, warnn, "row %d (%s): expected 6 columns, got %d", rownum, cells[0], nc);
-        if (k < max && roster_has_name(out, k, cells[0])) {
-            warn_add(warn, warnn, "duplicate agent name \"%s\" at row %d ignored", cells[0], rownum);
-            continue;
-        }
         if (!cells[1][0])
             warn_add(warn, warnn, "row %d (%s): missing status", rownum, cells[0]);
         else if (!roster_status_known(cells[1]))
             warn_add(warn, warnn, "row %d (%s): unrecognized status \"%s\"", rownum, cells[0], cells[1]);
-        if (k < max) {
-            snprintf(out[k].name, sizeof out[k].name, "%.31s", cells[0]);
-            snprintf(out[k].status, sizeof out[k].status, "%.63s", cells[1]);
-            snprintf(out[k].parent, sizeof out[k].parent, "%.31s", nc > 2 ? cells[2] : "");
-            out[k].elapsed = nc > 3 ? atol(cells[3]) : 0;
-            snprintf(out[k].task, sizeof out[k].task, "%.255s", nc > 4 ? cells[4] : "");
-            out[k].queued = nc > 5 ? atoi(cells[5]) : 0;
-            k++;
-        }
+        UxRosterEntry ne;
+        memset(&ne, 0, sizeof ne);
+        snprintf(ne.name, sizeof ne.name, "%.31s", cells[0]);
+        snprintf(ne.status, sizeof ne.status, "%.63s", cells[1]);
+        snprintf(ne.parent, sizeof ne.parent, "%.31s", nc > 2 ? cells[2] : "");
+        ne.elapsed = nc > 3 ? atol(cells[3]) : 0;
+        snprintf(ne.task, sizeof ne.task, "%.255s", nc > 4 ? cells[4] : "");
+        ne.queued = nc > 5 ? atoi(cells[5]) : 0;
+        roster_insert(out, &k, max, &ne, rownum, dup_policy, warn, warnn);
     }
     if (n) *n = k;
     if (k == 0) { if (err && errn) snprintf(err, errn, "no usable roster rows"); return -1; }
