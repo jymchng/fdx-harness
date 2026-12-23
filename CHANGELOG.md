@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- The `Skill` model tool loads a discovered skill (project or user) into the
+  conversation with its arguments substituted. `skills_invoke` is shared with
+  the slash-command path and covered by `test_skills`.
 - `/add-dir <path>` offers another directory's files in the `@` picker (shown
   by full path, walked in the background-free bounded way, max 8 dirs),
   `/add-dir remove <path>` drops one and `/add-dir` lists them.
