@@ -1,8 +1,3 @@
-· MCP enable: enabled for this project
-· MCP servers: 1 · 3 tools · 2 resources · 2 prompts
-
-  visual-mcp [local] connected · 3 tools · 2 resources · 2 prompts
-  command: python3
   <REPO>/tests/fixtures/mcp_test_server.py
   --tools 3 --resources 2 --prompts 2
   tool mcp__visual-mcp__tool_0 - test tool 0 env=
@@ -15,6 +10,11 @@
 
   /mcp reconnect|disable|enable <server> · disable/enable persist to
   .fdx/settings.local.json (FDX_MCP_PERSIST=0 = this session only).
+· prompt prompt_0 on visual-mcp
+  topic* the topic current: -
+  usage: /mcp prompt visual-mcp prompt_0 topic=... (missing 1 required; add
+  cancel to abort)
+
 · prompt prompt_0 inserted into the input (65 bytes)
 ────────────────────────────────────────────────────────────────────────────────
 > user: prompt prompt_0 says {"topic": "terminals"}

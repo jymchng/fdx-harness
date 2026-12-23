@@ -2749,3 +2749,19 @@ char *ux_roster_diff_fmt(const UxTeamAgent *cur, size_t ncur,
     free(imp_hit);
     return b.s;
 }
+
+int ux_arg_complete(const char *prefix, const char *const *names, size_t n,
+                    char *out, size_t outn) {
+    if (!prefix || !*prefix || !names) return 0;
+    size_t plen = strlen(prefix);
+    const char *hit = NULL;
+    int hits = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (!names[i] || strncmp(names[i], prefix, plen) != 0) continue;
+        hit = names[i];
+        hits++;
+    }
+    if (hits != 1 || !hit) return 0;
+    snprintf(out, outn, "%s=", hit);
+    return 1;
+}

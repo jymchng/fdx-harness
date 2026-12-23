@@ -106,6 +106,10 @@ void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t
 int ux_safe_project_path(const char *root, const char *rel, char *out, size_t n);
 /* "follow", "paused" or "paused +N new" for the transcript indicator. */
 void ux_follow_label(int follow, int new_lines, char *out, size_t n);
+/* Complete a bare argument prefix against prompt metadata names. Returns 1
+ * and fills "name=" when exactly one name matches, 0 otherwise. */
+int ux_arg_complete(const char *prefix, const char *const *names, size_t n,
+                    char *out, size_t outn);
 /* Summary output formats for a subagent transcript. */
 enum { UX_SUMMARY_MD = 0, UX_SUMMARY_JSON = 1, UX_SUMMARY_TEXT = 2 };
 /* "Markdown" / "JSON" / "text", and the save extension ("md"/"json"/"txt"). */
