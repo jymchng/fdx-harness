@@ -539,6 +539,8 @@ size_t ux_theme_count(void);
 const char *ux_theme_name(size_t idx);
 /* Case-insensitive name lookup; -1 when unknown. */
 int ux_theme_find(const char *name);
+/* Look up and activate a theme by name; returns the index or -1. */
+int ux_theme_apply_name(const char *name);
 /* Register user palettes from settings (main clears them before loading). */
 void ux_theme_clear_custom(void);
 int ux_theme_add_custom(const char *name, const int slots[UXC_SLOT_COUNT], char *err, size_t errn);

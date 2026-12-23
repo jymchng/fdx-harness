@@ -105,6 +105,12 @@ int main(void) {
     CHECK(strcmp(j_as_str(j_obj_get(hello, "status"), ""), "ready") == 0);
     j_free(hello);
 
+    /* ---- theme change event payload ---- */
+    JVal *theme_pl = theme_event_payload("ocean", 1);
+    CHECK(strcmp(j_as_str(j_obj_get(theme_pl, "theme"), ""), "ocean") == 0);
+    CHECK(j_as_bool(j_obj_get(theme_pl, "override"), 0) == 1);
+    j_free(theme_pl);
+
     /* ---- ping (health check, PRD 16.1) ---- */
     int ok = 0;
     JVal *resp = NULL;

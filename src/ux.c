@@ -2132,6 +2132,12 @@ int ux_theme_find(const char *name) {
     return -1;
 }
 
+int ux_theme_apply_name(const char *name) {
+    int idx = ux_theme_find(name);
+    if (idx >= 0) ux_theme_set((size_t)idx);
+    return idx;
+}
+
 void ux_theme_set(size_t idx) {
     if (idx < ux_theme_count()) g_theme = idx;
 }
