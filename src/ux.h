@@ -685,5 +685,7 @@ void ux_shell_badge(const char *base, int shell_mode, char *buf, size_t n);
 size_t ux_common_prefix(char *const *items, size_t n, char *out, size_t cap);
 /* One shell-job row: "%1 · sleep 5". */
 void ux_job_label(int id, const char *cmd, char *buf, size_t n);
+/* Job list row with state/exit: "%1 running · cmd" or "%1 exit 0 · cmd". */
+void ux_job_row(int id, int running, int exit_code, const char *cmd, char *buf, size_t n);
 
 #endif

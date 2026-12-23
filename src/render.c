@@ -497,6 +497,7 @@ static const char *popup_group(int kind) {
         case POPUP_SETTINGS: return "setting";
         case POPUP_PROFILES: return "profile";
         case POPUP_SHELL:    return "shell";
+        case POPUP_JOB_OUTPUT: return "output";
         case POPUP_EMOJI:    return "emoji";
         default:             return NULL;
     }

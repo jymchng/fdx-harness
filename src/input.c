@@ -233,6 +233,16 @@ int ed_shell_job_parse(const char *cmd, int *kind, int *job) {
     if (!cmd || !kind) return 0;
     const char *p = cmd;
     while (*p == ' ' || *p == '\t') p++;
+    if (!strncmp(p, "jobs show", 9) && (!p[9] || p[9] == ' ' || p[9] == '\t')) {
+        const char *q = p + 9;
+        while (*q == ' ' || *q == '\t') q++;
+        if (*q == '%') q++;
+        int id = 0;
+        while (*q >= '0' && *q <= '9') id = id * 10 + (*q++ - '0');
+        if (job) *job = id;
+        *kind = ED_SHELL_SHOW;
+        return 1;
+    }
     if (!strncmp(p, "jobs", 4) && (!p[4] || p[4] == ' ' || p[4] == '\t')) {
         *kind = ED_SHELL_JOBS;
         return 1;
@@ -242,11 +252,18 @@ int ed_shell_job_parse(const char *cmd, int *kind, int *job) {
         int kill = p[0] == 'k';
         const char *q = p + (kill ? 4 : 2);
         while (*q == ' ' || *q == '\t') q++;
+        int kill9 = 0;
+        if (kill && *q == '-') {
+            q++;
+            if (*q == '9') { kill9 = 1; q++; }
+            else if (!strncmp(q, "KILL", 4)) { kill9 = 1; q += 4; }
+        }
+        while (*q == ' ' || *q == '\t') q++;
         if (*q == '%') q++;
         int id = 0;
         while (*q >= '0' && *q <= '9') id = id * 10 + (*q++ - '0');
         if (job) *job = id;
-        *kind = kill ? ED_SHELL_KILL : ED_SHELL_FG;
+        *kind = kill ? (kill9 ? ED_SHELL_KILL9 : ED_SHELL_KILL) : ED_SHELL_FG;
         return 1;
     }
     size_t len = strlen(cmd);

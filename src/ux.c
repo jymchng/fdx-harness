@@ -2359,6 +2359,12 @@ void ux_job_label(int id, const char *cmd, char *buf, size_t n) {
     snprintf(buf, n, "%%%d · %s", id, cmd ? cmd : "");
 }
 
+void ux_job_row(int id, int running, int exit_code, const char *cmd, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    if (running) snprintf(buf, n, "%%%d running · %s", id, cmd ? cmd : "");
+    else snprintf(buf, n, "%%%d exit %d · %s", id, exit_code, cmd ? cmd : "");
+}
+
 size_t ux_common_prefix(char *const *items, size_t n, char *out, size_t cap) {
     if (!items || n == 0 || !out || cap == 0) return 0;
     size_t len = strlen(items[0]);
