@@ -131,14 +131,3 @@ merely contains the label is split into `before | label | after` first
 wrapped. Inline code carries no extra color or attribute in the reference
 capture, so fdx keeps it plain; a terminal without hyperlink support simply
 shows the label text (graceful fallback).
-
-## Tool rows and reply continuation
-
-Consecutive calls of one tool collapse to a single row that reads like the
-reference: `Read 2 files · 1 failed` (verb, count, noun and failure count;
-nouns are files/commands/searches/directories per verb). The transcript view
-(Ctrl+O) never groups, so every individual row and its detail stay available.
-
-Assistant text that follows a tool result starts a new `●` block instead of
-continuing the previous reply with an indent, matching the reference capture
-in `research/fdx/parity-conversation/`.

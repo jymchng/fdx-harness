@@ -244,57 +244,6 @@ static void test_inline_link(void) {
     conv_free(&c);
 }
 
-/* consecutive calls of one tool collapse like the reference */
-static void test_tool_grouping(void) {
-    Conv c;
-    conv_init(&c);
-    conv_add_activity(&c, "Read a.txt", "err", ACT_FAIL);
-    conv_add_activity(&c, "Read b.txt", NULL, ACT_DONE);
-    SegLine **lines = NULL;
-    size_t n = conv_build_lines(&c, 80, NULL, 0, &lines);
-    int grouped = 0, separate = 0;
-    for (size_t i = 0; i < n; i++)
-        for (size_t j = 0; j < lines[i]->n; j++) {
-            const char *t = lines[i]->segs[j].text;
-            if (t && strstr(t, "Read 2 files · 1 failed")) grouped = 1;
-            if (t && strstr(t, "Read a.txt")) separate = 1;
-        }
-    CHECK(grouped);
-    CHECK(!separate);
-    /* the transcript keeps the individual rows */
-    n = conv_build_lines(&c, 80, NULL, 1, &lines);
-    separate = 0;
-    for (size_t i = 0; i < n; i++)
-        for (size_t j = 0; j < lines[i]->n; j++)
-            if (lines[i]->segs[j].text && strstr(lines[i]->segs[j].text, "Read a.txt"))
-                separate = 1;
-    CHECK(separate);
-    conv_free(&c);
-}
-
-/* assistant text after a tool result starts a new bullet block */
-static void test_agent_bullet_after_tool(void) {
-    Conv c;
-    conv_init(&c);
-    conv_add_activity(&c, "Read a.txt", NULL, ACT_DONE);
-    Msg *m = conv_add_agent(&c);
-    msg_append(m, "done", 4);
-    SegLine **lines = NULL;
-    size_t n = conv_build_lines(&c, 80, NULL, 0, &lines);
-    int bullet = 0;
-    for (size_t i = 0; i < n; i++) {
-        int has_done = 0, has_bullet = 0;
-        for (size_t j = 0; j < lines[i]->n; j++) {
-            const char *t = lines[i]->segs[j].text;
-            if (t && strstr(t, "done")) has_done = 1;
-            if (t && strstr(t, "●")) has_bullet = 1;
-        }
-        if (has_done && has_bullet) bullet = 1;
-    }
-    CHECK(bullet);
-    conv_free(&c);
-}
-
 /* mixed RTL/LTR markdown is isolated for display only */
 static void test_bidi_isolation(void) {
     Conv c;
@@ -583,8 +532,6 @@ int main(void) {
     test_bidi_isolation();
     test_inline_bold();
     test_inline_link();
-    test_tool_grouping();
-    test_agent_bullet_after_tool();
     test_table_layout();
     test_copy_block();
     if (fails == 0) { printf("test_conversation: OK\n"); return 0; }

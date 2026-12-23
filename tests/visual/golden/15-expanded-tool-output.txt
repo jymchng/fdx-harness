@@ -12,7 +12,7 @@
     A longer paragraph lives here so the
     collapsed tool output has more than six
     lines of detail to fold away.
-● README.md — 8 lines, 0.1 KB.
+  README.md — 8 lines, 0.1 KB.
 
   Outline of what I see:
 
