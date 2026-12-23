@@ -1786,6 +1786,16 @@ static void test_insights_html(void) {
     CHECK(h && strstr(h, "No session logs found"));
     free(h);
 }
+/* the help overlay scroll offset is clamped to a full last page */
+static void test_help_scroll(void) {
+    CHECK(ux_help_start_row(0, 10, 4) == 0);
+    CHECK(ux_help_start_row(3, 10, 4) == 3);
+    CHECK(ux_help_start_row(6, 10, 4) == 6);    /* last full page */
+    CHECK(ux_help_start_row(99, 10, 4) == 6);   /* clamped */
+    CHECK(ux_help_start_row(-5, 10, 4) == 0);
+    CHECK(ux_help_start_row(3, 3, 4) == 0);     /* everything fits */
+    CHECK(ux_help_start_row(3, 10, 0) == 0);    /* degenerate rows */
+}
 
 int main(void) {
     test_command_registry();
@@ -1815,6 +1825,7 @@ int main(void) {
     test_terminal_setup_text();
     test_todo_list_text();
     test_insights_html();
+    test_help_scroll();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
     return fails ? 1 : 0;

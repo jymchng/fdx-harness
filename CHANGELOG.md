@@ -9,6 +9,7 @@ project uses [Semantic Versioning](https://semver.org/).
 ### Added
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
 - `/add-dir <path>` offers another directory's files in the `@` picker (shown
   by full path, walked in the background-free bounded way, max 8 dirs),
   `/add-dir remove <path>` drops one and `/add-dir` lists them.
@@ -73,6 +74,12 @@ project uses [Semantic Versioning](https://semver.org/).
   mentions, skills, memory, new sessions); bare `/cd` prints the current one.
   The attached session keeps its own project, and the message says so.
 >>>>>>> origin/parity-cd
+=======
+- The help overlay (`?`) scrolls with ↑↓/PgUp/PgDn/Home/End and says which
+  rows are shown when the list does not fit, instead of silently cutting the
+  last entries off on a short terminal (`ux_help_start_row`, covered by
+  `test_ux`).
+>>>>>>> origin/parity-help-scroll
 - `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu
   without restarting, reporting how many skills are loaded.
 - `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu

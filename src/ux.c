@@ -844,6 +844,12 @@ char *ux_insights_html(const UxInsightSession *v, size_t n, const char *generate
     sb_add(&b, "</body></html>\n");
     return b.s;
 }
+int ux_help_start_row(int off, int nrows, int maxrows) {
+    if (maxrows < 1) return 0;
+    int last = nrows > maxrows ? nrows - maxrows : 0;
+    if (off < 0) return 0;
+    return off > last ? last : off;
+}
 
 /* ---------- permission modes ---------- */
 

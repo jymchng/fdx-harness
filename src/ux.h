@@ -102,6 +102,9 @@ typedef struct {
 /* Self-contained HTML report of recent sessions (a table plus a summary).
  * generated is a display timestamp. Caller frees. */
 char *ux_insights_html(const UxInsightSession *v, size_t n, const char *generated);
+/* First visible page row for a scrolling help overlay: clamps the requested
+ * offset so the last page stays full when it can. */
+int ux_help_start_row(int off, int nrows, int maxrows);
 
 /* ---------- dynamic commands (skills) ---------- */
 

@@ -379,6 +379,7 @@ typedef struct {
     /* transcript overlay (Ctrl+O) */
     int transcript_off;
     int focus;                        /* focus view: last prompt, tools, reply */
+    int help_off;                     /* first visible row of the help overlay */
     int transcript_help;
     /* `!` shell mode (TUI-local execution, output added to the session) */
     volatile int shell_busy;
