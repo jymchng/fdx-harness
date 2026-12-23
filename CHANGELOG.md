@@ -7,6 +7,10 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `/bug [description]` writes a pre-filled bug report (description, fdx
+  version, OS, project, runtime, log path, provider/model, session) to
+  `~/.local/state/fdx/bug-reports/` and points at the issue tracker;
+  `ux_bug_report_text` is covered by `test_ux`.
 - `fdx session logs <id>` prints a session's log file
   (`~/.local/state/fdx/sessions/<id>.log`, the same file the session process
   writes), completing the documented `logs` parity gap for background

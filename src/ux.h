@@ -53,6 +53,11 @@ int ux_command_ghost_extra(const char *token);
 const char *ux_command_arg_hint(const char *name);
 /* Multiline keyboard-shortcut reference shown by /keybindings. */
 const char *ux_keybinding_help(void);
+/* A pre-filled bug report: what happened plus the environment a maintainer
+ * needs. Every pointer may be NULL. Caller frees. */
+char *ux_bug_report_text(const char *desc, const char *version, const char *system,
+                         const char *project, const char *runtime, const char *log,
+                         const char *provider, const char *model, const char *session);
 
 /* ---------- dynamic commands (skills) ---------- */
 

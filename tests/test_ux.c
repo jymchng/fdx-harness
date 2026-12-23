@@ -1613,6 +1613,22 @@ static void test_emoji_shortcodes(void) {
     CHECK(ux_emoji_complete("nope", completed, sizeof completed) == -1);
 }
 
+/* /bug report has the description, environment and the empty sections */
+static void test_bug_report_text(void) {
+    char *r = ux_bug_report_text("pasting crashes", "4.0.1", "Linux 6.1 (x86_64)",
+                                 "/proj", "/run", "/run/fdx.log", "anthropic", "m1", "deadbeef");
+    CHECK(r && strstr(r, "# fdx bug report"));
+    CHECK(r && strstr(r, "pasting crashes"));
+    CHECK(r && strstr(r, "- fdx: 4.0.1") && strstr(r, "- system: Linux 6.1 (x86_64)"));
+    CHECK(r && strstr(r, "- provider/model: anthropic / m1") && strstr(r, "- session: deadbeef"));
+    CHECK(r && strstr(r, "## Steps to reproduce"));
+    free(r);
+    r = ux_bug_report_text(NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    CHECK(r && strstr(r, "(describe the problem here)"));
+    CHECK(r && strstr(r, "- project: (none)") && strstr(r, "- session: (none attached)"));
+    free(r);
+}
+
 int main(void) {
     test_command_registry();
     test_emoji_shortcodes();
@@ -1631,6 +1647,7 @@ int main(void) {
     test_hyperlinks();
     test_transient_activity();
     test_image_paths();
+    test_bug_report_text();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
     return fails ? 1 : 0;

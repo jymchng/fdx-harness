@@ -40,6 +40,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/diff",        "",          "Review working-tree changes", 0 },
     { "/undo",        "",          "Undo the last file change", 0 },
     { "/memory",      "",          "Show memory files and session notes", 0 },
+    { "/bug",         "[description]", "Write a bug report with environment details", 0 },
     { "/rename",      "<name>",    "Rename this session", 0 },
     { "/resume",      "",          "Open the session picker", 0 },
     { "/rewind",      "",          "Restore conversation/code to a checkpoint", 0 },
@@ -547,6 +548,25 @@ const char *ux_plan_label(UxPlanOption o) {
         case UX_PLAN_KEEP:         return "No, keep planning";
         default:                   return "?";
     }
+}
+
+char *ux_bug_report_text(const char *desc, const char *version, const char *system,
+                         const char *project, const char *runtime, const char *log,
+                         const char *provider, const char *model, const char *session) {
+    Sb b; sb_init(&b);
+    sb_add(&b, "# fdx bug report\n\n## What happened\n");
+    sb_addf(&b, "%s\n\n", desc && desc[0] ? desc : "(describe the problem here)");
+    sb_add(&b, "## Environment\n");
+    sb_addf(&b, "- fdx: %s\n", version && version[0] ? version : "?");
+    sb_addf(&b, "- system: %s\n", system && system[0] ? system : "?");
+    sb_addf(&b, "- project: %s\n", project && project[0] ? project : "(none)");
+    sb_addf(&b, "- runtime: %s\n", runtime && runtime[0] ? runtime : "(unset)");
+    sb_addf(&b, "- log: %s\n", log && log[0] ? log : "(none)");
+    sb_addf(&b, "- provider/model: %s / %s\n",
+            provider && provider[0] ? provider : "?", model && model[0] ? model : "?");
+    sb_addf(&b, "- session: %s\n\n", session && session[0] ? session : "(none attached)");
+    sb_add(&b, "## Steps to reproduce\n1.\n\n## Expected\n\n## Actual\n");
+    return b.s;
 }
 
 /* ---------- permission modes ---------- */
