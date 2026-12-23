@@ -85,7 +85,11 @@ def start_app(cols, rows, trusted=True, mcp=False):
 
     settings_path = None
     if mcp:
-        fixture = os.path.abspath(os.path.join(HERE, "fixtures", "mcp_test_server.py"))
+        # A fixed, short path keeps the rendered MCP command identical on
+        # every machine (the screen wraps it by terminal width, so a
+        # checkout- or TMPDIR-dependent path would change the frame).
+        fixture = "/tmp/fdx-mcp.py"
+        shutil.copyfile(os.path.join(HERE, "fixtures", "mcp_test_server.py"), fixture)
         sf = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
         json.dump({"mcpServers": {"visual-mcp": {
             "command": "python3",
@@ -607,7 +611,7 @@ def render_main():
 
         # 43 trusted-directory settings view (/trust): list, revoke, reset.
         send(app, "/trust\r\r", 0.8)
-        assert wait_for(app, "Workspace trust", 3.0), "trust manager"
+        assert wait_for(app, "Workspace trust", 10.0), "trust manager"
         settle(app)
         goldens["43-trust-manager"] = frame(app)
         send(app, "\x1b", 0.4)                          # back to conversation

@@ -51,6 +51,8 @@ int ux_command_ghost_extra(const char *token);
 
 /* argument hint shown after Tab accepts a command ("" when it takes none) */
 const char *ux_command_arg_hint(const char *name);
+/* Multiline keyboard-shortcut reference shown by /keybindings. */
+const char *ux_keybinding_help(void);
 
 /* ---------- dynamic commands (skills) ---------- */
 
@@ -473,6 +475,8 @@ typedef enum {
 } UxMode;
 
 const char *ux_mode_label(UxMode m);   /* "manual", "accept edits on", ... */
+/* Editor mode indicator for the vim layer. */
+const char *ux_vim_mode_label(int mode); /* 0 insert, 1 normal, 2 visual */
 const char *ux_mode_pill(UxMode m);
 /* Display form of mixed text for a prompt/row: bidi-isolated when it contains
  * RTL, then clipped to width. Owned; the logical buffer is never touched. */

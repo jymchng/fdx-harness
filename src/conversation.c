@@ -968,20 +968,41 @@ static int md_push_styled(Md *md, const char *text, const char *mask) {
     return 1;
 }
 
-static size_t md_para(Md *md, char **lines, size_t n, size_t i) {
-    Sb b; sb_init(&b);
-    while (i < n && !md_blank_line(lines[i])) {
-        if (b.len) sb_addch(&b, ' ');
-        sb_add(&b, md_skip_ws(lines[i]));
-        i++;
-        if (i < n && md_block_start(lines, n, i)) break;
-    }
+/* Render one paragraph piece with its inline styling. */
+static void md_emit_para(Md *md, const char *text) {
+    if (!text || !*text) return;
     Sb mask; sb_init(&mask);
-    char *clean = md_inline(b.s, &mask);
+    char *clean = md_inline(text, &mask);
     if (!md_push_styled(md, clean, mask.s ? mask.s : ""))
         md_wrap_block(md, clean, "  ", "  ", FG_DEFAULT, 0);
     sb_free(&mask);
-    free(clean); sb_free(&b);
+    free(clean);
+}
+
+static size_t md_para(Md *md, char **lines, size_t n, size_t i) {
+    Sb b; sb_init(&b);
+    while (i < n && !md_blank_line(lines[i])) {
+        const char *src = md_skip_ws(lines[i]);
+        size_t len = strlen(src), add = len;
+        int hard = 0;
+        if (len && src[len - 1] == '\\') {          /* trailing backslash */
+            hard = 1;
+            add = len - 1;
+        } else if (len >= 2 && src[len - 1] == ' ' && src[len - 2] == ' ') {
+            hard = 1;                                /* two or more spaces */
+            while (add > 0 && src[add - 1] == ' ') add--;
+        }
+        if (b.len) sb_addch(&b, ' ');
+        sb_addn(&b, src, add);
+        i++;
+        if (hard) {                                  /* a real line break */
+            md_emit_para(md, b.s);
+            sb_clear(&b);
+        }
+        if (i < n && md_block_start(lines, n, i)) break;
+    }
+    if (b.len) md_emit_para(md, b.s);
+    sb_free(&b);
     return i;
 }
 
@@ -1490,6 +1511,15 @@ static void summary_verb(const char *summary, char *out, size_t n) {
     out[i] = 0;
 }
 
+/* Only file-oriented tool rows consolidate: shell commands carry distinct
+ * output and must stay separate (the PTY smoke asserts it). */
+static int groupable_verb(const char *verb) {
+    return !strcmp(verb, "Read") || !strcmp(verb, "Listed") ||
+           !strcmp(verb, "Searched") || !strcmp(verb, "Modified") ||
+           !strcmp(verb, "Created") || !strcmp(verb, "Deleted") ||
+           !strcmp(verb, "Checked");
+}
+
 /* Shell runs carry their output in the row detail, so they are never folded
  * into a count row (the output would disappear). */
 static int summary_is_shell(const char *summary) {
@@ -1558,6 +1588,7 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
             if (!ok) { runlen[i++] = 1; continue; }
             char verb[32];
             summary_verb(m->act.summary, verb, sizeof verb);
+            if (!groupable_verb(verb)) { runlen[i++] = 1; continue; }
             size_t r = 1;
             while (i + r < c->n) {
                 Msg *q = c->msgs[i + r];
@@ -1567,7 +1598,7 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
                     summary_is_shell(q->act.summary)) break;
                 char v2[32];
                 summary_verb(q->act.summary, v2, sizeof v2);
-                if (strcmp(v2, verb)) break;
+                if (strcmp(v2, verb) || !groupable_verb(v2)) break;
                 r++;
             }
             runlen[i] = r;

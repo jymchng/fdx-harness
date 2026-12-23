@@ -2646,6 +2646,7 @@ void app_do_command(App *ap, const char *line) {
     if (canon) snprintf(cmd, sizeof cmd, "%s", canon);
 
     if (!strcmp(cmd, "/help")) cmd_help(ap);
+    else if (!strcmp(cmd, "/keybindings")) sys_msg(ap, ux_keybinding_help());
     else if (!strcmp(cmd, "/clear")) {
         if (ap->cur) { tui_clear_history(ap->cur); sys_msg(ap, "Conversation cleared."); }
     } else if (!strcmp(cmd, "/compact")) {
@@ -2849,6 +2850,15 @@ void app_do_command(App *ap, const char *line) {
         } else {
             app_open_settings_popup(ap);
         }
+    } else if (!strcmp(cmd, "/vim")) {
+        Editor *ve = ap->cur ? &ap->cur->ed : &ap->new_ed;
+        int on = !ve->vim;
+        if (!strcmp(arg, "on")) on = 1;
+        else if (!strcmp(arg, "off")) on = 0;
+        ve->vim = on;
+        ve->vim_mode = 0;
+        ve->vim_pending = 0;
+        sys_msg(ap, xstrdupf("vim mode %s", on ? "on (Esc for normal)" : "off"));
     } else if (!strcmp(cmd, "/theme")) {
         if (!strncmp(arg, "session=", 8)) {
             if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
@@ -3862,6 +3872,11 @@ static void dispatch_conversation(App *ap, Key *k) {
     if (ap->ctrl_x_armed) {
         ap->ctrl_x_armed = 0;
         if (k->code == CTRL_KEY('e')) open_external_editor(ap, e);
+        return;
+    }
+
+    if (e->vim && ed_vim_key(e, k->code, k->cp)) {
+        ap->dirty = 1;
         return;
     }
 
@@ -5633,7 +5648,14 @@ static void dispatch(App *ap, Key *k) {
             }
             if (ap->hub_reply_active) {       /* Space prompt owns the keys */
                 switch (k->code) {
-                    case K_CHAR: ed_insert_cp(&ap->hub_reply_ed, k->cp); break;
+                    case K_CHAR:
+                        if (k->cp == ' ' && ap->hub_reply_ed.buf.len == 0) {
+                            ap->hub_reply_active = 0;
+                            ap->hub_note[0] = 0;
+                        } else {
+                            ed_insert_cp(&ap->hub_reply_ed, k->cp);
+                        }
+                        break;
                     case K_BSP: ed_backspace(&ap->hub_reply_ed); break;
                     case K_DEL: ed_delete(&ap->hub_reply_ed); break;
                     case K_LEFT: ed_left(&ap->hub_reply_ed); break;
