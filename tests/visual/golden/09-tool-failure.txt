@@ -3,14 +3,14 @@
   Here is what the project contains:
 ⏺ Listed .  ✓
   ⎿ Listing project structure
-  2 top-level entries. Ask me to read a specific file (e.g. @README.md) for
+● 2 top-level entries. Ask me to read a specific file (e.g. @README.md) for
   details.
 > read @missing.txt
 
 ● I'll read the referenced files and summarise what I find.
 ⏺ Read missing.txt · cannot read file: missing.txt  ✗
   ⎿ Reading missing.txt
-  missing.txt — 1 lines, 0.0 KB.
+● missing.txt — 1 lines, 0.0 KB.
 
   Outline of what I see:
 
