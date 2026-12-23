@@ -19,6 +19,6 @@
   Alt+B/F/D   word motion / delete (punctuation-aware)
   Up/Down     move cursor, then history
   PgUp/PgDn   scroll conversation
-? close
-                                                                notices paused
+? close                                                         notices paused
+
   ? or esc close
