@@ -8150,8 +8150,8 @@ int app_run(App *ap) {
              * asynchronous, so a short interval could otherwise queue a
              * second prompt before the session is marked working */
             Conv *cv = ap->cur ? &ap->cur->conv : NULL;
-            int pending = cv && cv->n > 0 && cv->msgs[cv->n - 1]->type == MSG_USER;
-            if (ap->cur && !busy && !pending && !app_pending_approval_session(ap) &&
+            int prompt_pending = cv && cv->n > 0 && cv->msgs[cv->n - 1]->type == MSG_USER;
+            if (ap->cur && !busy && !prompt_pending && !app_pending_approval_session(ap) &&
                 ap->state == ST_CONVERSATION) {
                 app_send_user_message(ap, ap->cur, ap->loop_prompt, NULL, 0);
                 ap->loop_next_ms = now + ap->loop_interval_ms;
