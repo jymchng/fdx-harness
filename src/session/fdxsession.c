@@ -9,7 +9,9 @@
 #include "../util.h"
 #include "../log.h"
 
+#include <ctype.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
@@ -29,6 +31,8 @@ typedef struct {
     char root[512];       /* private runtime base (0700) */
     char socket[700];     /* controller socket (0600) */
     pid_t pid;
+    int ssh;              /* 1 when pid is the ssh child and socket is forwarded */
+    char remote[700];     /* remote session socket (ssh only) */
     FdxIpcClient *cl;
     char last_event[64];
     long last_seq;
@@ -120,6 +124,55 @@ static int wait_socket(const char *path, int timeout_ms, char *err, size_t errn)
     }
 }
 
+static int ssh_ready_timeout_ms(void) {
+    const char *raw = getenv("FDX_SSH_READY_TIMEOUT_MS");
+    int value = raw ? atoi(raw) : 0;
+    if (value < 100) value = 15000;
+    if (value > 60000) value = 60000;
+    return value;
+}
+
+static void read_small_file(const char *path, char *out, size_t n) {
+    out[0] = 0;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    size_t got = fread(out, 1, n - 1, f);
+    out[got] = 0;
+    fclose(f);
+    for (size_t i = 0; i < got; i++) if (out[i] == '\n' || out[i] == '\r') out[i] = ' ';
+}
+
+/* Wait for the forwarded socket, but fail fast with ssh's own reason when
+ * the child exits first (host key, auth, connection timeout). */
+static int wait_ssh_socket(const char *path, pid_t pid, const char *errfile,
+                           int timeout_ms, char *err, size_t errn) {
+    int64_t deadline = now_ms() + timeout_ms;
+    for (;;) {
+        struct stat st;
+        if (lstat(path, &st) == 0) return fdxs_check_socket(path, err, errn);
+        int status = 0;
+        if (waitpid(pid, &status, WNOHANG) == pid) {
+            char text[512];
+            read_small_file(errfile, text, sizeof text);
+            if (strstr(text, "Host key verification failed"))
+                snprintf(err, errn, "ssh host key verification failed");
+            else if (strstr(text, "Permission denied"))
+                snprintf(err, errn, "ssh authentication failed");
+            else if (strstr(text, "timed out") || strstr(text, "Connection timed out"))
+                snprintf(err, errn, "ssh connection timed out");
+            else
+                snprintf(err, errn, "ssh exited before the forwarded socket was ready: %s",
+                         text[0] ? text : "no error output");
+            return -1;
+        }
+        if (now_ms() >= deadline) {
+            snprintf(err, errn, "timed out waiting for the forwarded session socket");
+            return -1;
+        }
+        msleep(20);
+    }
+}
+
 /* The path check is not enough: ask the kernel who is on the other end. */
 static int peer_uid_ok(FdxIpcClient *cl) {
     int fd = ipc_client_raw_fd(cl);
@@ -183,6 +236,75 @@ int fdxs_find(const char *handle) {
 }
 
 /* ---- spawn ---- */
+
+/* Single-quote one shell word (remote commands are executed by a shell). */
+static void shell_quote(const char *in, char *out, size_t n) {
+    size_t k = 0;
+    if (k + 1 < n) out[k++] = '\'';
+    for (const char *p = in; *p && k + 5 < n; p++) {
+        if (*p == '\'') {
+            memcpy(out + k, "'\\''", 4);
+            k += 4;
+        } else {
+            out[k++] = *p;
+        }
+    }
+    if (k + 1 < n) out[k++] = '\'';
+    out[k] = 0;
+}
+
+static int valid_ssh_host(const char *host) {
+    if (!host || !*host || host[0] == '-') return 0;
+    for (const char *p = host; *p; p++)
+        if (!(isalnum((unsigned char)*p) || strchr("._:@-", *p))) return 0;
+    return 1;
+}
+
+/* Only options that cannot redirect the tunnel or run a local command. */
+static int ssh_options_allowed(JVal *options, char *err, size_t errn) {
+    if (!options) return 1;
+    if (options->t != J_ARR) { snprintf(err, errn, "ssh_options must be an array"); return 0; }
+    int value_next = 0;
+    for (size_t i = 0; i < j_arr_len(options); i++) {
+        JVal *v = j_arr_get(options, i);
+        if (v->t != J_STR) { snprintf(err, errn, "ssh_options entries must be strings"); return 0; }
+        const char *arg = j_as_str(v, "");
+        if (value_next) {
+            if (arg[0] == '-') { snprintf(err, errn, "missing value for the previous ssh option"); return 0; }
+            value_next = 0;
+            continue;
+        }
+        if (!strcmp(arg, "-4") || !strcmp(arg, "-6") || !strcmp(arg, "-v") ||
+            !strcmp(arg, "-q")) continue;
+        if (!strcmp(arg, "-p") || !strcmp(arg, "-i") || !strcmp(arg, "-l") ||
+            !strcmp(arg, "-J")) { value_next = 1; continue; }
+        snprintf(err, errn, "ssh option %s is not allowed", arg);
+        return 0;
+    }
+    if (value_next) { snprintf(err, errn, "missing value for the last ssh option"); return 0; }
+    return 1;
+}
+
+static void caps_json(JVal *o, int caps) {
+    JVal *arr = j_arr();
+    if (caps & FDX_SESS_ATTACH) j_arr_add(arr, j_str("attach"));
+    if (caps & FDX_SESS_SEND) j_arr_add(arr, j_str("send"));
+    if (caps & FDX_SESS_RECV) j_arr_add(arr, j_str("receive"));
+    if (caps & FDX_SESS_ACK) j_arr_add(arr, j_str("ack"));
+    if (caps & FDX_SESS_STOP) j_arr_add(arr, j_str("stop"));
+    if (caps & FDX_SESS_EPHEMERAL) j_arr_add(arr, j_str("ephemeral"));
+    if (caps & FDX_SESS_NO_REGISTRY) j_arr_add(arr, j_str("no_registry"));
+    if (caps & FDX_SESS_NO_RECONNECT) j_arr_add(arr, j_str("no_reconnect"));
+    j_obj_set(o, "capabilities", arr);
+}
+
+int fdxs_caps(int h) {
+    if (h < 0 || h >= FDXS_MAX) return 0;
+    pthread_mutex_lock(&G_MX);
+    int caps = G[h].pid ? (G[h].ssh ? FDX_SESS_SSH_CAPS : FDX_SESS_FULL_IPC) : 0;
+    pthread_mutex_unlock(&G_MX);
+    return caps;
+}
 
 int fdxs_local_spawn(const Config *cfg, const char *project, const char *task,
                      char *out_handle, size_t n, char *err, size_t errn) {
@@ -326,6 +448,127 @@ int fdxs_local_spawn(const Config *cfg, const char *project, const char *task,
     return slot;
 }
 
+int fdxs_ssh_spawn(const Config *cfg, const char *host, const char *project,
+                    const char *task, JVal *ssh_options,
+                    char *out_handle, size_t n, char *err, size_t errn) {
+    (void)cfg;
+    fdxs_init();
+    if (err && errn) err[0] = 0;
+    if (!valid_ssh_host(host)) {
+        snprintf(err, errn, "ssh target must be a host name (not a leading -)");
+        return -1;
+    }
+    if (!ssh_options_allowed(ssh_options, err, errn)) return -1;
+    if (!project || !*project) { snprintf(err, errn, "project is required"); return -1; }
+
+    FdxRuntimeDir main_rt;
+    if (runtime_dir_init(&main_rt) != 0) { snprintf(err, errn, "runtime directory unavailable"); return -1; }
+    char id[FDX_SESSION_ID_LEN + 1];
+    session_id_new(id);
+    char root[512], hdir[512];
+    int rl = snprintf(root, sizeof root, "%s/fdxsessions", main_rt.base);
+    int hl = snprintf(hdir, sizeof hdir, "%s/%s", root, id);
+    if (rl < 0 || (size_t)rl >= sizeof root || hl < 0 || (size_t)hl >= sizeof hdir) {
+        snprintf(err, errn, "runtime path is too long for a private session");
+        return -1;
+    }
+    if (ensure_dir(root, err, errn) != 0 || ensure_dir(hdir, err, errn) != 0) {
+        rm_tree(hdir);
+        return -1;
+    }
+    char local[700], remote[700], rdir[256];
+    snprintf(local, sizeof local, "%s/s.sock", hdir);
+    snprintf(rdir, sizeof rdir, "/tmp/fdx-ssh-%s", id);
+    snprintf(remote, sizeof remote, "%s/sockets/%s.sock", rdir, id);
+
+    char qproj[2100], qtask[2100];
+    shell_quote(project, qproj, sizeof qproj);
+    shell_quote(task ? task : "", qtask, sizeof qtask);
+    char remote_cmd[4096];
+    int cl = snprintf(remote_cmd, sizeof remote_cmd,
+        "umask 077; d=%s; mkdir -m 700 -p \"$d\"; p=; "
+        "trap 'kill $p 2>/dev/null; rm -rf \"$d\"' EXIT HUP INT TERM; "
+        "fdx-session --id %s --project %s --task %s --runtime-dir \"$d\" & p=$!; wait $p",
+        rdir, id, qproj, qtask);
+    if (cl < 0 || (size_t)cl >= sizeof remote_cmd) {
+        snprintf(err, errn, "remote command is too long"); rm_tree(hdir); return -1;
+    }
+
+    const char *ssh_bin = getenv("FDX_SSH_BIN");
+    if (!ssh_bin || !*ssh_bin) ssh_bin = "ssh";
+    char *argv[64]; int ac = 0;
+    argv[ac++] = (char *)ssh_bin;
+    argv[ac++] = "-o"; argv[ac++] = "BatchMode=yes";
+    argv[ac++] = "-o"; argv[ac++] = "StreamLocalBindUnlink=no";
+    argv[ac++] = "-o"; argv[ac++] = "ExitOnForwardFailure=yes";
+    argv[ac++] = "-L";
+    char forward[1500];
+    snprintf(forward, sizeof forward, "%s:%s", local, remote);
+    argv[ac++] = forward;
+    for (size_t i = 0; ssh_options && i < j_arr_len(ssh_options) && ac < 58; i++)
+        argv[ac++] = (char *)j_as_str(j_arr_get(ssh_options, i), "");
+    argv[ac++] = (char *)host;
+    argv[ac++] = remote_cmd;
+    argv[ac] = NULL;
+
+    char errfile[700];
+    snprintf(errfile, sizeof errfile, "%s/ssh.err", hdir);
+    pid_t pid = fork();
+    if (pid < 0) { snprintf(err, errn, "fork ssh: %s", strerror(errno)); rm_tree(hdir); return -1; }
+    if (pid == 0) {
+        int efd = open(errfile, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        if (efd >= 0) { dup2(efd, STDERR_FILENO); close(efd); }
+        execvp(ssh_bin, argv);
+        _exit(127);
+    }
+    if (wait_ssh_socket(local, pid, errfile, ssh_ready_timeout_ms(), err, errn) != 0) {
+        kill(pid, SIGTERM); waitpid(pid, NULL, 0); rm_tree(hdir); return -1;
+    }
+    FdxIpcClient *clp = ipc_client_new(local, FDX_DEFAULT_MAX_MSG);
+    if (!clp || ipc_client_connect(clp, 2000) != 0) {
+        snprintf(err, errn, "could not connect to the forwarded session socket");
+        if (clp) ipc_client_free(clp);
+        kill(pid, SIGTERM); waitpid(pid, NULL, 0); rm_tree(hdir); return -1;
+    }
+    if (!peer_uid_ok(clp)) {
+        snprintf(err, errn, "forwarded socket peer is not this user");
+        ipc_client_free(clp); kill(pid, SIGTERM); waitpid(pid, NULL, 0); rm_tree(hdir); return -1;
+    }
+    JVal *hello = NULL;
+    if (ipc_client_hello_timeout(clp, "fdx-agent", "controller", 2000, &hello, err, errn) != 0) {
+        j_free(hello); ipc_client_free(clp); kill(pid, SIGTERM); waitpid(pid, NULL, 0); rm_tree(hdir); return -1;
+    }
+    j_free(hello);
+    int ok = 0; JVal *resp = NULL;
+    if (ipc_client_request(clp, "session.subscribe", j_obj(), 2000, &ok, &resp) != 0 || !ok) {
+        j_free(resp); snprintf(err, errn, "could not subscribe to the ssh session");
+        ipc_client_free(clp); kill(pid, SIGTERM); waitpid(pid, NULL, 0); rm_tree(hdir); return -1;
+    }
+    j_free(resp);
+
+    Handle h; memset(&h, 0, sizeof h);
+    snprintf(h.handle, sizeof h.handle, "%s", id);
+    snprintf(h.id, sizeof h.id, "%s", id);
+    snprintf(h.project, sizeof h.project, "%s", project);
+    snprintf(h.root, sizeof h.root, "%s", hdir);
+    snprintf(h.socket, sizeof h.socket, "%s", local);
+    snprintf(h.remote, sizeof h.remote, "%s", remote);
+    h.pid = pid; h.ssh = 1; h.cl = clp;
+
+    pthread_mutex_lock(&G_MX);
+    int slot = -1;
+    for (int i = 0; i < FDXS_MAX; i++) if (!G[i].pid) { slot = i; break; }
+    if (slot >= 0) G[slot] = h;
+    pthread_mutex_unlock(&G_MX);
+    if (slot < 0) {
+        snprintf(err, errn, "too many fdx sessions");
+        ipc_client_free(clp); kill(pid, SIGTERM); waitpid(pid, NULL, 0); rm_tree(hdir);
+        return -1;
+    }
+    if (out_handle && n) snprintf(out_handle, n, "%s", h.handle);
+    return slot;
+}
+
 /* ---- operations ---- */
 
 int fdxs_send(int h, const char *text, char *err, size_t errn) {
@@ -439,6 +682,13 @@ char *fdxs_attach(int h) {
     j_obj_set(o, "socket", j_str(s->socket));
     j_obj_set(o, "project", j_str(s->project));
     j_obj_set(o, "pid", j_num((double)s->pid));
+    j_obj_set(o, "transport", j_str(s->ssh ? "ssh" : "local"));
+    caps_json(o, s->ssh ? FDX_SESS_SSH_CAPS : FDX_SESS_FULL_IPC);
+    if (s->ssh) {
+        j_obj_set(o, "ssh_pid", j_num((double)s->pid));
+        j_obj_set(o, "remote_socket", j_str(s->remote));
+        j_obj_set(o, "warning", j_str("session ends when the connection closes"));
+    }
     char *out = j_dump(o);
     j_free(o);
     pthread_mutex_unlock(&G_MX);
@@ -487,6 +737,15 @@ int fdxsession_tool(const Config *cfg, const char *args_json, char **out,
                                     id, sizeof id, err, errn);
         if (slot < 0) rc = -1;
         else result = fdxs_attach(slot);
+    } else if (!strcmp(action, "spawn_ssh")) {
+        char id[FDXS_HANDLE_LEN + 1] = "";
+        int slot = fdxs_ssh_spawn(cfg, j_as_str(j_obj_get(args, "host"), ""),
+                                  j_as_str(j_obj_get(args, "project"), ""),
+                                  j_as_str(j_obj_get(args, "task"), ""),
+                                  j_obj_get(args, "ssh_options"),
+                                  id, sizeof id, err, errn);
+        if (slot < 0) rc = -1;
+        else result = fdxs_attach(slot);
     } else if (!strcmp(action, "send")) {
         rc = fdxs_send(h, j_as_str(j_obj_get(args, "text"), ""), err, errn);
         if (rc == 0) result = xstrdup("{\"sent\":true}");
@@ -506,7 +765,7 @@ int fdxsession_tool(const Config *cfg, const char *args_json, char **out,
     } else if (!strcmp(action, "list")) {
         result = fdxs_list();
     } else {
-        snprintf(err, errn, "unknown action (spawn, send, receive, ack, stop, attach, list)");
+        snprintf(err, errn, "unknown action (spawn, spawn_ssh, send, receive, ack, stop, attach, list)");
         rc = -1;
     }
     j_free(args);

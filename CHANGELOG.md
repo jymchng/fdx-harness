@@ -263,6 +263,12 @@ the Phase 2 multi-session runtime.
 
 ### Added
 
+- FDXSession SSH transport: `spawn_ssh` starts a remote `fdx-session` in a
+  private runtime directory and forwards its Unix socket with `ssh -L` only.
+  The local socket is checked for owner and `0600` after binding, SSH options
+  are allowlisted, and the handle advertises ephemeral/no-registry/
+  no-reconnect capabilities. Host-key, auth and timeout failures clean up the
+  socket, child and directory; see `docs/remote-sessions.md`.
 - Rule-framed input area with the input anchored between its separators.
 - Slash-command and file-mention menus with measured columns, overflow
   badges (`↓ N more`), wrapped selected descriptions and `…` truncation.
