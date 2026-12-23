@@ -202,7 +202,9 @@ Theme transfer: `/theme export` prints all custom themes, `/theme export=<name>`
 
 The picker is also a gallery: `/` searches theme names and color roles, `f` cycles all / built-in / custom / recent / favorites, and `*` favorites the selected theme. Favorites and recents persist in `settings.json` (`themeFavorites`, `themeRecent`), capped at 8, pruned of empty/duplicate/unknown names, and written atomically without disturbing other keys. Each row shows a compact palette (`a:accent s:success e:error m:mention`).
 
-Theme scope follows the normal settings precedence (user → project → project local → `$FDX_SETTINGS`). The picker labels the effective scope; `l` writes the selected theme as a project-local override in `<project>/.fdx/settings.local.json`, and `u` (or `/theme reset`) removes that override and falls back to the user theme. `/theme local=<name>` does the same from the command line. Unknown keys in each settings file are preserved:
+Theme scope follows the normal settings precedence (user → project → project local → `$FDX_SETTINGS`). The picker labels the effective scope; `l` writes the selected theme as a project-local override in `<project>/.fdx/settings.local.json`, and `u` (or `/theme reset`) removes that override and falls back to the user theme. `/theme local=<name>` does the same from the command line. Unknown keys in each settings file are preserved.
+
+Theme changes propagate over IPC to already-running session views (`session.set_theme` → `session.theme_changed`), so attached TUIs update without a restart. A session can pin its own palette with `/theme session=<name>`; global changes skip pinned sessions, and another client's change is ignored by a pinned view:
 
 ```json
 {

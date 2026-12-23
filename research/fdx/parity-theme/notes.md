@@ -158,6 +158,20 @@ then `FDX_SETTINGS`. The picker shows `scope: user`, `scope: project`,
 - `/theme local=<name>` writes the same override from the command line.
 - Clearing uses a targeted JSON-key removal with the atomic writer, so sibling
   and unknown keys survive (covered by `test_config`).
+
+## Hot reload over IPC
+
+- `session.set_theme {theme, force}` updates the running session's `Config`
+  and publishes `session.theme_changed {theme, override}` through the normal
+  event log/broadcast path.
+- TUI views store `theme`, `theme_override` and `theme_dirty` per session. On
+  the next pump, the visible session applies its theme; background sessions
+  keep their state.
+- `/theme session=<name>` sets a per-session pin (`force`). Global theme
+  changes broadcast only to unpinned sessions, and a pinned view ignores
+  non-forced events, so its override survives.
+- `theme_event_payload` is covered by `test_ipc`; name application is covered
+  by `test_ux`; the scope/precedence paths remain in `test_config`.
 - Rows carry a compact palette preview:
   `a:<accent> s:<success> e:<error> m:<mention>`.
 - The filtered row map keeps selection/preview pointed at the real theme index

@@ -33,6 +33,10 @@ static void test_command_registry(void) {
     CHECK(ux_theme_find("dark") == 0);
     CHECK(ux_theme_find("LIGHT") == 1);
     CHECK(ux_theme_find("no-such-theme") == -1);
+    ux_theme_set(0);
+    CHECK(ux_theme_apply_name("light") == 1 && ux_theme_get() == 1);
+    CHECK(ux_theme_apply_name("no-such-theme") == -1 && ux_theme_get() == 1);
+    ux_theme_set(0);
 
     ux_theme_clear_custom();
     size_t builtin_themes = ux_theme_count();
