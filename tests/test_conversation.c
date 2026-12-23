@@ -177,6 +177,26 @@ static void test_image_attachment(void) {
 
 /* the flattened view carries a line -> message/link map, and a message can
    override its own expansion without touching the global view mode */
+/* mixed RTL/LTR markdown is isolated for display only */
+static void test_bidi_isolation(void) {
+    Conv c;
+    conv_init(&c);
+    Msg *m = conv_add_agent(&c);
+    const char *src = "טקסט src/main.c ועוד";
+    msg_append(m, src, strlen(src));
+    SegLine **lines = NULL;
+    size_t n = conv_build_lines(&c, 80, NULL, 0, &lines);
+    int isolated = 0;
+    for (size_t i = 0; i < n; i++)
+        for (size_t j = 0; j < lines[i]->n; j++)
+            if (lines[i]->segs[j].text &&
+                strstr(lines[i]->segs[j].text, "\xE2\x81\xA6src/main.c\xE2\x81\xA9"))
+                isolated = 1;
+    CHECK(isolated);
+    CHECK(strcmp(m->text, src) == 0);   /* logical content untouched */
+    conv_free(&c);
+}
+
 static void test_line_maps(void) {
     setenv("FDX_HYPERLINKS", "1", 1);   /* links are only embedded when the terminal supports them */
     Conv c;
@@ -460,6 +480,7 @@ int main(void) {
     }
     test_view_cache();
     test_line_maps();
+    test_bidi_isolation();
     test_copy_block();
     if (fails == 0) { printf("test_conversation: OK\n"); return 0; }
     return 1;

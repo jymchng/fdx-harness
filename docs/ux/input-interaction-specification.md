@@ -188,6 +188,10 @@ in the tmux study under `research/fdx/parity-input/`.
   - Wrapped text is mapped per row: the cursor is recorded after the wrap
     decision, so a character that starts a new row puts the cursor at column 0
     of that row, and a selection span is mapped with `utf8_bidi_span()`.
+  - Markdown replies rendered in the transcript get the same display-only
+    isolation per line (`seglines_bidi_isolate` in `conversation.c`), so code
+    spans and paths inside an RTL paragraph are kept together; the stored
+    message text is unchanged.
   - Remaining limits: one paragraph per row, no explicit embeddings/overrides
     (LRE/RLE/PDF/LRO/RLO), no weak/neutral resolution beyond treating digits as
     ending an RTL run, mirroring only for ASCII brackets, and no reordering by
