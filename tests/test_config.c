@@ -1,5 +1,6 @@
 /* fdx - tests/test_config.c */
 #include "../src/config.h"
+#include "../src/text.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -235,13 +236,20 @@ int main(void) {
     system("mkdir -p /tmp/fdx_theme_home/.config/fdx");
     FILE *tf = fopen("/tmp/fdx_theme_home/.config/fdx/settings.json", "w");
     CHECK(tf != NULL);
-    fputs("{\"unknown\":{\"nested\":1},\"keep\":\"x\"}", tf);
+    fputs("{\"unknown\":{\"nested\":1},\"keep\":\"x\","
+          "\"themes\":{\"ocean\":{\"accent\":\"red\",\"mention\":\"blue\"},"
+          "\"bad\":{\"accent\":\"pink\"}}}", tf);
     fclose(tf);
     setenv("HOME", "/tmp/fdx_theme_home", 1);
     CHECK(config_theme_save("/tmp/fdx_theme_home/.config/fdx/settings.json", "light") == 0);
     config_defaults(&c);
     config_load_settings(&c, "");
     CHECK(strcmp(c.theme, "light") == 0);
+    CHECK(c.ncustom_themes == 1);
+    CHECK(strcmp(c.custom_themes[0].name, "ocean") == 0);
+    CHECK(c.custom_themes[0].slot[2] == FG_RED);     /* accent */
+    CHECK(c.custom_themes[0].slot[8] == FG_BLUE);    /* mention */
+    CHECK(c.custom_themes[0].slot[0] == FG_DEFAULT); /* defaulted text */
     tf = fopen("/tmp/fdx_theme_home/.config/fdx/settings.json", "r");
     CHECK(tf != NULL);
     char traw[1024] = "";
@@ -250,6 +258,7 @@ int main(void) {
     fclose(tf);
     CHECK(strstr(traw, "\"theme\":\"light\"") != NULL);
     CHECK(strstr(traw, "\"nested\"") != NULL && strstr(traw, "\"keep\"") != NULL);
+    CHECK(strstr(traw, "\"themes\"") != NULL && strstr(traw, "\"ocean\"") != NULL);
     system("rm -rf /tmp/fdx_theme_home");
 
     /* missing file keeps defaults */

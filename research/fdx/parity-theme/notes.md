@@ -86,3 +86,24 @@ committing and keeping it across launches. The implementation:
 - applies the stored theme on startup through the existing settings loader.
 
 The same persistence now applies to `/theme <name>` and `/config theme=<name>`.
+
+## Custom theme definitions
+
+Follow-up: user palettes in `settings.json` under `themes`:
+
+```json
+{"theme":"ocean","themes":{"ocean":{"accent":"cyan","mention":"blue"}}}
+```
+
+- Roles: `text`, `dim`, `accent`, `success`, `error`, `warning`, `permission`,
+  `plan`, `mention`.
+- Colors: `default`, `gray`, `cyan`, `green`, `red`, `yellow`, `blue`,
+  `magenta` (or 0-7).
+- Missing roles inherit the dark defaults; an unknown role or color skips that
+  theme rather than storing a half-valid palette.
+- Custom names join the picker after the built-ins, so they get the same live
+  preview, `Esc` restore and persisted selection.
+- Registration happens at startup after settings load; built-in name
+  collisions and the custom-theme cap are rejected.
+- `config_theme_save` still rewrites only the `theme` key atomically, so the
+  `themes` block (and any unknown keys) survive.

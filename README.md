@@ -194,7 +194,18 @@ External providers run over HTTP through `src/agent/provider_http.c`: it spawns 
 
 **Prompt caching** follows the dialect. Anthropic uses explicit `cache_control: {type: ephemeral}` breakpoints (max 4) on the tools, the system prompt, the last stable turn and the current turn. OpenAI-compatible endpoints cache automatically on a byte-stable prefix, so fdx keeps the prompt prefix stable and relies on the server-side cache.
 
-**JSON settings** are merged in this order (low to high precedence): `~/.config/fdx/settings.json`, `<project>/.fdx/settings.json`, `<project>/.fdx/settings.local.json`, then the file named by `$FDX_SETTINGS`. Recognized keys are `model`, `provider`, `baseUrl` (or `base_url`), `discoverModels` (or `discover_models`, opt-in live `/models` discovery for the picker) and `env`, whose entries are exported into the session like Claude Code's env block. Environment variables keep per-key precedence.
+**JSON settings** are merged in this order (low to high precedence): `~/.config/fdx/settings.json`, `<project>/.fdx/settings.json`, `<project>/.fdx/settings.local.json`, then the file named by `$FDX_SETTINGS`. Recognized keys are `model`, `provider`, `baseUrl` (or `base_url`), `discoverModels` (or `discover_models`, opt-in live `/models` discovery for the picker), `theme`, `themes` and `env`, whose entries are exported into the session like Claude Code's env block. Environment variables keep per-key precedence.
+
+`themes` adds user palettes to the theme picker (live preview, then persisted like a built-in). Roles are `text`, `dim`, `accent`, `success`, `error`, `warning`, `permission`, `plan` and `mention`; colors are `default`, `gray`, `cyan`, `green`, `red`, `yellow`, `blue`, `magenta` (or 0-7). Missing roles inherit the dark defaults, and an invalid role/color skips that theme:
+
+```json
+{
+  "theme": "ocean",
+  "themes": {
+    "ocean": { "accent": "cyan", "mention": "blue", "success": "green" }
+  }
+}
+```
 
 ```json
 {

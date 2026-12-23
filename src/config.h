@@ -10,6 +10,16 @@
 #define FDX_PERM_MAX_RULES 64
 #define FDX_PERM_RULE_MAX  256
 
+/* User themes from settings.json ("themes": {"name": {"accent": "red"}}).
+ * Slots follow UxColorSlot order: text, dim, accent, success, error, warning,
+ * permission, plan, mention. */
+#define FDX_MAX_CUSTOM_THEMES 8
+#define FDX_THEME_SLOT_COUNT  9
+typedef struct {
+    char name[32];
+    int slot[FDX_THEME_SLOT_COUNT];
+} CustomThemeDef;
+
 /* Custom provider definitions ("providers" in settings.json) and the
  * free-form provider identity: a provider id is a slug, independent of the
  * wire dialect it speaks. */
@@ -50,6 +60,8 @@ typedef struct PermRuleSet {
 
 typedef struct Config {
     char theme[16];
+    int  ncustom_themes;
+    CustomThemeDef custom_themes[FDX_MAX_CUSTOM_THEMES];
     int  show_timestamps;
     int  auto_scroll;
 

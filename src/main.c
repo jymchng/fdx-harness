@@ -822,6 +822,14 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     }
     if (!strcmp(ap.cfg.theme, "mono") || !strcmp(ap.cfg.theme, "none"))
         term_set_color(0);
+    /* Register user palettes before resolving the configured theme name. */
+    ux_theme_clear_custom();
+    for (int ci = 0; ci < ap.cfg.ncustom_themes; ci++) {
+        char err[128];
+        if (ux_theme_add_custom(ap.cfg.custom_themes[ci].name, ap.cfg.custom_themes[ci].slot,
+                                err, sizeof err) != 0)
+            fprintf(stderr, "fdx: ignoring theme '%s': %s\n", ap.cfg.custom_themes[ci].name, err);
+    }
     /* Phase 4: apply the configured theme to the UX palette */
     for (size_t ti = 0; ti < ux_theme_count(); ti++)
         if (!strcmp(ap.cfg.theme, ux_theme_name(ti))) ux_theme_set(ti);

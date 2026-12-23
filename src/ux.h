@@ -234,6 +234,9 @@ size_t ux_theme_count(void);
 const char *ux_theme_name(size_t idx);
 /* Case-insensitive name lookup; -1 when unknown. */
 int ux_theme_find(const char *name);
+/* Register user palettes from settings (main clears them before loading). */
+void ux_theme_clear_custom(void);
+int ux_theme_add_custom(const char *name, const int slots[UXC_SLOT_COUNT], char *err, size_t errn);
 /* active theme selection (persisted via config in the app layer) */
 void ux_theme_set(size_t idx);
 size_t ux_theme_get(void);

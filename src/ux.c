@@ -631,21 +631,32 @@ static const char *THEME_NAMES[] = {
     "dark-ansi", "light-ansi"
 };
 
+#define UX_MAX_CUSTOM_THEMES 8
+typedef struct {
+    char name[32];
+    int slot[UXC_SLOT_COUNT];
+} CustomTheme;
+
+static CustomTheme g_custom[UX_MAX_CUSTOM_THEMES];
+static size_t g_ncustom = 0;
 static size_t g_theme = 0;
 
+static size_t builtin_theme_count(void) { return sizeof THEMES / sizeof THEMES[0]; }
+
 size_t ux_theme_count(void) {
-    return sizeof THEMES / sizeof THEMES[0];
+    return builtin_theme_count() + g_ncustom;
 }
 
 const char *ux_theme_name(size_t idx) {
-    if (idx >= ux_theme_count()) return "?";
-    return THEME_NAMES[idx];
+    if (idx < builtin_theme_count()) return THEME_NAMES[idx];
+    idx -= builtin_theme_count();
+    return idx < g_ncustom ? g_custom[idx].name : "?";
 }
 
 int ux_theme_find(const char *name) {
     if (!name) return -1;
     for (size_t i = 0; i < ux_theme_count(); i++)
-        if (!strcasecmp(name, THEME_NAMES[i])) return (int)i;
+        if (!strcasecmp(name, ux_theme_name(i))) return (int)i;
     return -1;
 }
 
@@ -655,9 +666,35 @@ void ux_theme_set(size_t idx) {
 
 size_t ux_theme_get(void) { return g_theme; }
 
+void ux_theme_clear_custom(void) {
+    g_ncustom = 0;
+    if (g_theme >= ux_theme_count()) g_theme = 0;
+}
+
+int ux_theme_add_custom(const char *name, const int slots[UXC_SLOT_COUNT], char *err, size_t errn) {
+    if (!name || !name[0] || strlen(name) >= sizeof g_custom[0].name) {
+        if (err && errn) snprintf(err, errn, "theme name must be 1-%d characters", (int)sizeof g_custom[0].name - 1);
+        return -1;
+    }
+    if (ux_theme_find(name) >= 0) {
+        if (err && errn) snprintf(err, errn, "theme \"%s\" already exists", name);
+        return -1;
+    }
+    if (g_ncustom >= UX_MAX_CUSTOM_THEMES) {
+        if (err && errn) snprintf(err, errn, "too many custom themes (max %d)", UX_MAX_CUSTOM_THEMES);
+        return -1;
+    }
+    snprintf(g_custom[g_ncustom].name, sizeof g_custom[g_ncustom].name, "%s", name);
+    for (int i = 0; i < UXC_SLOT_COUNT; i++) g_custom[g_ncustom].slot[i] = slots[i];
+    g_ncustom++;
+    return 0;
+}
+
 int ux_color(UxColorSlot slot) {
     if (slot >= UXC_SLOT_COUNT) return FG_DEFAULT;
-    return THEMES[g_theme].slot[slot];
+    if (g_theme < builtin_theme_count()) return THEMES[g_theme].slot[slot];
+    size_t custom = g_theme - builtin_theme_count();
+    return custom < g_ncustom ? g_custom[custom].slot[slot] : FG_DEFAULT;
 }
 
 UxPromptGeometry ux_prompt_geometry(const char *buf, int width) {
