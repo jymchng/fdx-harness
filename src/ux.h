@@ -90,6 +90,10 @@ void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t
  * new session, rename, compact and (with the details pane) agent select and
  * stop. Returns how many were included; out is always NUL-terminated. */
 int ux_hub_hints(int width, int details, char *out, size_t n);
+/* One-line session summary for the Agents Hub header, e.g.
+ * "1 waiting · 3 working · 2 completed"; zero counts are omitted. */
+void ux_hub_count_line(int waiting, int working, int ready, int completed,
+                       char *out, size_t n);
 
 /* Plan approval choices, in display order: the safe default first. */
 typedef enum {

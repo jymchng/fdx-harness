@@ -60,6 +60,24 @@ static const char *FDX_LOGO[3] = {
     " ▜██████▛",
 };
 
+static int hub_rank(AgentStatus s);
+
+/* Aggregate session states for the hub header, like the reference's
+ * "3 working · 3 completed" summary. */
+static void hub_count_text(App *ap, char *out, size_t n) {
+    int waiting = 0, working = 0, ready = 0, completed = 0;
+    for (size_t i = 0; i < ap->nsess; i++) {
+        switch (hub_rank(ap->sess[i]->status)) {
+            case 0: waiting++; break;
+            case 1: working++; break;
+            case 2: ready++; break;
+            case 3: completed++; break;
+            default: break;
+        }
+    }
+    ux_hub_count_line(waiting, working, ready, completed, out, n);
+}
+
 static int logo_header(App *ap) {
     return (ap->state == ST_AGENTS_HUB || ap->state == ST_CONVERSATION) &&
            term_w() >= 60;
@@ -74,7 +92,10 @@ static void draw_logo_header(App *ap) {
     snprintf(l1, sizeof l1, "fdx %s", FDX_VERSION);
     if (ap->state == ST_AGENTS_HUB) {
         int ns = app_session_count(ap);
-        snprintf(l2, sizeof l2, "Agents Hub · %d session%s", ns, ns == 1 ? "" : "s");
+        char counts[96] = "";
+        if (ns > 0) hub_count_text(ap, counts, sizeof counts);
+        snprintf(l2, sizeof l2, "Agents Hub · %d session%s%s%s", ns, ns == 1 ? "" : "s",
+                 counts[0] ? " · " : "", counts);
     } else if (ap->cur) {
         if (ap->cfg.default_model[0] && strcmp(ap->cfg.default_model, "default") != 0)
             snprintf(l2, sizeof l2, "session-%s %s · %s", ap->cur->id,
@@ -267,7 +288,10 @@ static int build_header_lines(App *ap, SegLine *out, int max) {
         snprintf(t1, sizeof t1, "fdx %s", FDX_VERSION);
         if (ap->state == ST_AGENTS_HUB) {
             int ns = app_session_count(ap);
-            snprintf(t2, sizeof t2, "Agents Hub · %d session%s", ns, ns == 1 ? "" : "s");
+            char counts[96] = "";
+            if (ns > 0) hub_count_text(ap, counts, sizeof counts);
+            snprintf(t2, sizeof t2, "Agents Hub · %d session%s%s%s", ns, ns == 1 ? "" : "s",
+                     counts[0] ? " · " : "", counts);
         } else if (ap->cur) {
             if (ap->cfg.default_model[0] && strcmp(ap->cfg.default_model, "default") != 0)
                 snprintf(t2, sizeof t2, "session-%s %s · %s", ap->cur->id,
@@ -296,8 +320,10 @@ static int build_header_lines(App *ap, SegLine *out, int max) {
         char line[192];
         if (ap->state == ST_AGENTS_HUB) {
             int ns = app_session_count(ap);
-            snprintf(line, sizeof line, "✻ fdx / Agents Hub · %d session%s", ns,
-                     ns == 1 ? "" : "s");
+            char counts[96] = "";
+            if (ns > 0) hub_count_text(ap, counts, sizeof counts);
+            snprintf(line, sizeof line, "✻ fdx / Agents Hub · %d session%s%s%s", ns,
+                     ns == 1 ? "" : "s", counts[0] ? " · " : "", counts);
         } else if (ap->cur) {
             snprintf(line, sizeof line, "✻ fdx · session-%s %s", ap->cur->id,
                      agent_status_sym(ap->cur->status));
