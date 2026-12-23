@@ -7,6 +7,10 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `/insights` writes a self-contained HTML report of recent session logs
+  (`~/.local/state/fdx/sessions/*.log`, newest first, up to 100): per-session
+  size, modified time and ERROR-line count, plus totals. The page builder is
+  `ux_insights_html` (covered by `test_ux`); the report path is printed.
 - `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu
   without restarting, reporting how many skills are loaded.
 - `fdx session logs <id>` prints a session's log file

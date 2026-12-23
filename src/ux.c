@@ -40,6 +40,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/diff",        "",          "Review working-tree changes", 0 },
     { "/undo",        "",          "Undo the last file change", 0 },
     { "/memory",      "",          "Show memory files and session notes", 0 },
+    { "/insights",    "",          "Write an HTML report of recent sessions", 0 },
     { "/reload-skills", "",        "Re-scan SKILL.md files and rebuild the menu", 0 },
     { "/init",        "",          "Create a starter AGENTS.md memory file", 0 },
     { "/skills",      "",          "List available skills and their sources", 0 },
@@ -604,6 +605,68 @@ int ux_key_action(const char *name) {
 
 const char *ux_key_action_list(void) {
     return "hub, transcript, search, model, tasks, paste_yank";
+}
+
+static void html_escape(Sb *b, const char *s) {
+    for (const char *p = s ? s : ""; *p; p++) {
+        switch (*p) {
+            case '<': sb_add(b, "&lt;"); break;
+            case '>': sb_add(b, "&gt;"); break;
+            case '&': sb_add(b, "&amp;"); break;
+            case '"': sb_add(b, "&quot;"); break;
+            default: sb_addch(b, *p); break;
+        }
+    }
+}
+
+char *ux_insights_html(const UxInsightSession *v, size_t n, const char *generated) {
+    Sb b; sb_init(&b);
+    long total_bytes = 0;
+    long total_errors = 0;
+    for (size_t i = 0; i < n; i++) {
+        total_bytes += v[i].bytes > 0 ? v[i].bytes : 0;
+        total_errors += v[i].errors > 0 ? v[i].errors : 0;
+    }
+    sb_add(&b, "<!doctype html>\n<html><head><meta charset=\"utf-8\">\n"
+               "<title>fdx insights</title>\n<style>"
+               "body{font-family:system-ui,sans-serif;margin:2rem;color:#222}"
+               "h1{font-size:1.4rem}table{border-collapse:collapse;margin-top:1rem}"
+               "th,td{text-align:left;padding:.35rem .8rem;border-bottom:1px solid #ddd}"
+               "th{color:#666;font-weight:600}td.num{text-align:right;font-variant-numeric:tabular-nums}"
+               ".err{color:#b00}</style></head><body>\n");
+    sb_add(&b, "<h1>fdx insights</h1>\n<p>");
+    if (generated && generated[0]) { sb_add(&b, "Generated "); html_escape(&b, generated); sb_add(&b, " · "); }
+    sb_addf(&b, "%zu session%s · %ld.%01ld MB of logs · %ld error line%s</p>\n",
+            n, n == 1 ? "" : "s", total_bytes / (1024 * 1024),
+            (total_bytes % (1024 * 1024)) / (1024 * 102),
+            total_errors, total_errors == 1 ? "" : "s");
+    if (n == 0) {
+        sb_add(&b, "<p>No session logs found.</p>\n");
+    } else {
+        sb_add(&b, "<table>\n<tr><th>Session</th><th>Size</th><th>Modified</th><th>Errors</th></tr>\n");
+        for (size_t i = 0; i < n; i++) {
+            char when[32] = "?";
+            time_t t = (time_t)v[i].mtime;
+            struct tm tm;
+            if (localtime_r(&t, &tm)) strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
+            char size[32];
+            if (v[i].bytes >= 1024 * 1024) snprintf(size, sizeof size, "%.1f MB", v[i].bytes / 1048576.0);
+            else if (v[i].bytes >= 1024) snprintf(size, sizeof size, "%.1f KB", v[i].bytes / 1024.0);
+            else snprintf(size, sizeof size, "%ld B", v[i].bytes);
+            sb_add(&b, "<tr><td>");
+            html_escape(&b, v[i].id);
+            sb_add(&b, "</td><td class=\"num\">");
+            html_escape(&b, size);
+            sb_add(&b, "</td><td>");
+            html_escape(&b, when);
+            sb_add(&b, "</td><td class=\"num");
+            if (v[i].errors > 0) sb_add(&b, " err");
+            sb_addf(&b, "\">%d</td></tr>\n", v[i].errors);
+        }
+        sb_add(&b, "</table>\n");
+    }
+    sb_add(&b, "</body></html>\n");
+    return b.s;
 }
 
 /* ---------- permission modes ---------- */

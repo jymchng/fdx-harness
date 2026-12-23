@@ -64,6 +64,17 @@ const char *ux_key_action_list(void);
 
 /* Multiline keyboard-shortcut reference shown by /keybindings. */
 const char *ux_keybinding_help(void);
+/* One row of the /insights report: a session log on disk. */
+typedef struct {
+    char id[64];
+    long bytes;
+    long mtime;      /* unix seconds */
+    int errors;      /* ERROR lines seen in the scanned part */
+} UxInsightSession;
+
+/* Self-contained HTML report of recent sessions (a table plus a summary).
+ * generated is a display timestamp. Caller frees. */
+char *ux_insights_html(const UxInsightSession *v, size_t n, const char *generated);
 
 /* ---------- dynamic commands (skills) ---------- */
 
