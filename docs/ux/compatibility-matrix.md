@@ -61,7 +61,7 @@ code, all rows test-backed.
 | Long-conversation scroll discipline (no auto-jump) | yes `[D]` | `scroll_off` follow model (goldens 05/18) | Exact | `[T]` |
 | Transcript `{`/`}` prompt jumps | yes `[D]` | implemented | Exact | `[T]` |
 | `[` scrollback dump, `v` editor view | fullscreen `[D]` | backlog | Pending (P3) | — |
-| Mouse support (fullscreen) | wheel + click in menus `[D]` | keyboard-first; SGR wheel/touch scrolling only (no fullscreen renderer, no clicks/drag) | Unsupported | — |
+| Mouse support (fullscreen) | wheel + click in menus `[D]` | SGR wheel, click, press-drag selection and hover highlight (no alternate fullscreen renderer: fdx owns the screen with diff flips) | Adapted | `[T]` test_ux |
 | Background sessions + attach/stop/kill | `--bg/attach/stop/logs` `[D]` | session runtime + attach/stop/kill/restart (`logs` P3) | Equivalent | `[T]` |
 | Streaming integrity (no dropped/split text) | n/a (reference internal) | coalesced deltas + tail-flush + attach adoption (fixed this session) | Exact | `[T]` harness-caught |
 | Renderer | classic + fullscreen `[D]` | single diff-flip screen (flicker-free) | Adapted | `[T]` |

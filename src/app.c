@@ -5790,7 +5790,31 @@ static void apply_subagent_history(App *ap, JVal *hist) {
     ap->dirty = 1;
 }
 
+/* Pointer motion highlights the row under the cursor: the same hit-test
+ * tables the click path uses, so hover and click never disagree. */
+static void dispatch_mouse_move(App *ap, Key *k) {
+    int y = (int)(k->cp >> 16);
+    if (ap->popup.kind != POPUP_NONE) {
+        int pick = ux_hit_target(y, ap->popup_hit_y, ap->popup_hit_idx, ap->popup_hit_n);
+        if (pick >= 0 && pick != ap->popup.sel) { ap->popup.sel = pick; ap->dirty = 1; }
+    } else if (ap->state == ST_TASKS) {
+        int row = ux_hit_target(y, ap->tasks_hit_y, ap->tasks_hit_row, ap->tasks_hit_n);
+        if (row >= 0 && row != ap->tasks_sel) { ap->tasks_sel = row; ap->dirty = 1; }
+    } else if (ap->state == ST_AGENTS_HUB) {
+        for (size_t i = 0; i < ap->hub_rows_n; i++) {
+            HubRow *row = &ap->hub_rows[i];
+            if (row->header || row->screen_y != y) continue;
+            if (ap->hub_sel != (int)i) { ap->hub_sel = (int)i; ap->dirty = 1; }
+            break;
+        }
+    } else if (ap->state == ST_APPROVAL) {
+        for (int i = 0; i < 8; i++)
+            if (ap->appr_opt_y[i] == y && ap->appr_sel != i) { ap->appr_sel = i; ap->dirty = 1; break; }
+    }
+}
+
 static void dispatch(App *ap, Key *k) {
+    if (k->code == K_MOUSEMOVE) { dispatch_mouse_move(ap, k); return; }
     /* notices: click opens their target, Alt+X clears the stack */
     if (k->code == K_MOUSE) {
         int x = (int)(k->cp & 0xffff), y = (int)(k->cp >> 16);
