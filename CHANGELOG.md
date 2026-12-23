@@ -7,6 +7,8 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu
+  without restarting, reporting how many skills are loaded.
 - `fdx session logs <id>` prints a session's log file
   (`~/.local/state/fdx/sessions/<id>.log`, the same file the session process
   writes), completing the documented `logs` parity gap for background
@@ -39,8 +41,6 @@ project uses [Semantic Versioning](https://semver.org/).
   `<project>/.fdx/themes/*.json` are loaded on startup (sorted by name, project
   after user so it wins on a clash). Each file is a `fdx.theme/v1` snippet or
   an `fdx.themes/v1` document; malformed files are skipped.
-- `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu
-  without restarting, reporting how many skills are loaded.
 - Transcript overlay (Ctrl+O): `[` dumps the fully expanded conversation to
   the terminal scrollback for native search, and `v` opens it in `$EDITOR` as
   a read-only view. Both share `conv_export_text`.
