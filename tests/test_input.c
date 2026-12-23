@@ -194,6 +194,24 @@ static void test_submit_history_dedup(void) {
     ed_free(&e);
 }
 
+static void test_kill_ring_copy(void) {
+    Editor e; ed_init(&e);
+    ed_kill_push("copied line");
+    ed_yank(&e);
+    CHECK(strcmp(e.buf.s, "copied line") == 0);
+    ed_clear(&e);
+    ed_kill_push("newer line");
+    ed_yank(&e);
+    CHECK(strcmp(e.buf.s, "newer line") == 0);
+    ed_yank_pop(&e);
+    CHECK(strcmp(e.buf.s, "copied line") == 0);   /* the ring kept the older entry */
+    ed_clear(&e);
+    ed_kill_push("");
+    ed_yank(&e);
+    CHECK(strcmp(e.buf.s, "newer line") == 0);   /* empty text is not pushed */
+    ed_free(&e);
+}
+
 /* A cursor never lands inside a grapheme: one backspace removes a whole
  * ZWJ emoji or a combining sequence. */
 static void test_graphemes(void) {
@@ -240,24 +258,6 @@ static void test_editor_keys(void) {
     ed_key(&e, K_LEFT, 0);                  /* before x */
     ed_key(&e, K_LEFT, 0);                  /* before the whole é cluster */
     CHECK(e.cur == 0);
-    ed_free(&e);
-}
-
-static void test_kill_ring_copy(void) {
-    Editor e; ed_init(&e);
-    ed_kill_push("copied line");
-    ed_yank(&e);
-    CHECK(strcmp(e.buf.s, "copied line") == 0);
-    ed_clear(&e);
-    ed_kill_push("newer line");
-    ed_yank(&e);
-    CHECK(strcmp(e.buf.s, "newer line") == 0);
-    ed_yank_pop(&e);
-    CHECK(strcmp(e.buf.s, "copied line") == 0);   /* the ring kept the older entry */
-    ed_clear(&e);
-    ed_kill_push("");
-    ed_yank(&e);
-    CHECK(strcmp(e.buf.s, "newer line") == 0);   /* empty text is not pushed */
     ed_free(&e);
 }
 
