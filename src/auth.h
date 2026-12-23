@@ -13,6 +13,7 @@
 #define FDX_AUTH_H
 
 #include <stddef.h>
+#include <stdio.h>
 
 #define AUTH_PROVIDER_MAX 64
 #define AUTH_SECRET_MAX   2048
@@ -124,6 +125,24 @@ int auth_refresh(const char *provider, AuthRefresher refresh,
 int auth_refresh_curl(const char *token_url, const char *refresh_token,
                       char *access, size_t access_n, char *refresh, size_t refresh_n,
                       char *expires_at, size_t expires_n, char *err, size_t err_n);
+
+/* ---- device-code login ---- */
+typedef int (*AuthDeviceStart)(const char *auth_url, const char *client_id,
+                               char *device_code, size_t dcn,
+                               char *user_code, size_t ucn,
+                               char *verify_uri, size_t vun,
+                               int *interval, char *err, size_t errn);
+typedef int (*AuthDevicePoll)(const char *token_url, const char *client_id,
+                              const char *device_code,
+                              char *access, size_t an, char *refresh, size_t rn,
+                              char *expires, size_t en, char *err, size_t errn);
+
+/* Device-code flow when FDX_AUTH_<PROVIDER>_CLIENT_ID and auth/token URLs are
+ * configured. Prints the verification prompt to notice (may be NULL), polls
+ * until the token arrives or expires, and stores the credential. 0 = stored. */
+int auth_device_login(const char *provider, AuthDeviceStart start,
+                      AuthDevicePoll poll, FILE *notice,
+                      AuthCredential *out, char *msg, size_t msgn);
 
 /* `fdx auth ...` entry point (argv[0] == "auth"). 0 = ok. */
 int auth_cli(int argc, char **argv);

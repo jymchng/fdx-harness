@@ -670,6 +670,202 @@ int auth_refresh(const char *provider, AuthRefresher refresh,
     return 0;
 }
 
+/* ---- device-code login ---- */
+
+/* One form POST through curl (argv, no shell); the response body is returned
+ * in resp. */
+static int post_form_curl(const char *url, const char *body, Sb *resp,
+                          char *err, size_t errn) {
+    if (!url || !*url) { snprintf(err, errn, "no endpoint configured"); return -1; }
+    int inp[2] = { -1, -1 }, outp[2] = { -1, -1 };
+    if (pipe(inp) != 0 || pipe(outp) != 0) {
+        if (inp[0] >= 0) { close(inp[0]); close(inp[1]); }
+        if (outp[0] >= 0) { close(outp[0]); close(outp[1]); }
+        snprintf(err, errn, "could not start the request");
+        return -1;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(inp[0]); close(inp[1]); close(outp[0]); close(outp[1]);
+        snprintf(err, errn, "could not start the request");
+        return -1;
+    }
+    if (pid == 0) {
+        dup2(inp[0], STDIN_FILENO);
+        dup2(outp[1], STDOUT_FILENO);
+        close(inp[0]); close(inp[1]); close(outp[0]); close(outp[1]);
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) { dup2(devnull, STDERR_FILENO); close(devnull); }
+        execlp("curl", "curl", "-sS", "--max-time", "30", "-X", "POST", url,
+               "-H", "content-type: application/x-www-form-urlencoded",
+               "-H", "accept: application/json",
+               "--data-binary", "@-", (char *)NULL);
+        _exit(127);
+    }
+    close(inp[0]); close(outp[1]);
+    size_t off = 0, len = strlen(body);
+    while (off < len) {
+        ssize_t w = write(inp[1], body + off, len - off);
+        if (w < 0) { if (errno == EINTR) continue; break; }
+        off += (size_t)w;
+    }
+    close(inp[1]);
+    char buf[4096];
+    ssize_t r;
+    while ((r = read(outp[0], buf, sizeof buf)) > 0)
+        if (resp->len < 65536) sb_addn(resp, buf, (size_t)r);
+    close(outp[0]);
+    int st = 0;
+    waitpid(pid, &st, 0);
+    int code = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+    if (code != 0) { snprintf(err, errn, "request failed (curl exit %d)", code); return -1; }
+    return 0;
+}
+
+static int auth_device_start_curl(const char *auth_url, const char *client_id,
+                                  char *device_code, size_t dcn,
+                                  char *user_code, size_t ucn,
+                                  char *verify_uri, size_t vun,
+                                  int *interval, char *err, size_t errn) {
+    Sb body; sb_init(&body);
+    sb_add(&body, "client_id=");
+    urlencode(&body, client_id);
+    sb_add(&body, "&scope=");
+    urlencode(&body, "openid profile offline_access");
+    Sb resp; sb_init(&resp);
+    int rc = post_form_curl(auth_url, body.s, &resp, err, errn);
+    sb_free(&body);
+    if (rc != 0) { sb_free(&resp); return -1; }
+    JVal *v = j_parse(resp.s ? resp.s : "", resp.len);
+    sb_free(&resp);
+    const char *dc = j_as_str(j_obj_get(v, "device_code"), "");
+    const char *uc = j_as_str(j_obj_get(v, "user_code"), "");
+    const char *vu = j_as_str(j_obj_get(v, "verification_uri"),
+                    j_as_str(j_obj_get(v, "verification_url"), ""));
+    if (!dc[0] || !uc[0] || !vu[0]) {
+        const char *e = j_as_str(j_obj_get(v, "error"), "");
+        snprintf(err, errn, "device authorization failed%s%s", e[0] ? ": " : "", e);
+        j_free(v);
+        return -1;
+    }
+    snprintf(device_code, dcn, "%s", dc);
+    snprintf(user_code, ucn, "%s", uc);
+    snprintf(verify_uri, vun, "%s", vu);
+    if (interval) *interval = (int)j_as_long(j_obj_get(v, "interval"), 5);
+    j_free(v);
+    return 0;
+}
+
+static int auth_device_poll_curl(const char *token_url, const char *client_id,
+                                 const char *device_code,
+                                 char *access, size_t an, char *refresh, size_t rn,
+                                 char *expires, size_t en, char *err, size_t errn) {
+    Sb body; sb_init(&body);
+    sb_add(&body, "grant_type=urn:ietf:params:oauth:grant-type:device_code&device_code=");
+    urlencode(&body, device_code);
+    sb_add(&body, "&client_id=");
+    urlencode(&body, client_id);
+    Sb resp; sb_init(&resp);
+    int rc = post_form_curl(token_url, body.s, &resp, err, errn);
+    sb_free(&body);
+    if (rc != 0) { sb_free(&resp); return -1; }
+    JVal *v = j_parse(resp.s ? resp.s : "", resp.len);
+    sb_free(&resp);
+    const char *at = j_as_str(j_obj_get(v, "access_token"), "");
+    const char *e = j_as_str(j_obj_get(v, "error"), "");
+    if (!at[0]) {
+        snprintf(err, errn, "%s", e[0] ? e : "no access_token in the device response");
+        j_free(v);
+        return -1;
+    }
+    snprintf(access, an, "%s", at);
+    snprintf(refresh, rn, "%s", j_as_str(j_obj_get(v, "refresh_token"), ""));
+    const char *ea = j_as_str(j_obj_get(v, "expires_at"), "");
+    long expires_in = j_as_long(j_obj_get(v, "expires_in"), 0);
+    if (ea[0]) snprintf(expires, en, "%s", ea);
+    else if (expires_in > 0) {
+        time_t t = time(NULL) + expires_in;
+        struct tm tm; gmtime_r(&t, &tm);
+        strftime(expires, en, "%Y-%m-%dT%H:%M:%SZ", &tm);
+    }
+    j_free(v);
+    return 0;
+}
+
+int auth_device_login(const char *provider, AuthDeviceStart start,
+                      AuthDevicePoll poll, FILE *notice,
+                      AuthCredential *out, char *msg, size_t msgn) {
+    char id[AUTH_PROVIDER_MAX];
+    if (auth_provider_normalize(provider, id, sizeof id) != 0) {
+        snprintf(msg, msgn, "invalid provider id");
+        return -1;
+    }
+    char client_id[256] = "", auth_url[512] = "", token_url[512] = "";
+    char name[128];
+    env_name(id, "CLIENT_ID", name, sizeof name);
+    const char *cid = getenv(name);
+    if (cid) snprintf(client_id, sizeof client_id, "%s", cid);
+    auth_oauth_endpoints(id, auth_url, sizeof auth_url, token_url, sizeof token_url);
+    if (!client_id[0] || !auth_url[0] || !token_url[0] || !start || !poll) {
+        snprintf(msg, msgn, "device login needs %s, an auth URL and a token URL", name);
+        return -1;
+    }
+    char device[AUTH_SECRET_MAX] = "", user[64] = "", verify[512] = "", err[256] = "";
+    int interval = 5;
+    if (start(auth_url, client_id, device, sizeof device, user, sizeof user,
+              verify, sizeof verify, &interval, err, sizeof err) != 0) {
+        snprintf(msg, msgn, "%s", err[0] ? err : "device authorization failed");
+        return -1;
+    }
+    if (interval < 1) interval = 1;
+    if (notice) {
+        fprintf(notice, "open %s and enter %s\\n", verify, user);
+        fflush(notice);
+    }
+    char access[AUTH_SECRET_MAX] = "", refresh[AUTH_SECRET_MAX] = "";
+    char expires[AUTH_TIME_MAX] = "";
+    time_t deadline = time(NULL) + 600;
+    for (;;) {
+        if (poll(token_url, client_id, device, access, sizeof access,
+                 refresh, sizeof refresh, expires, sizeof expires, err, sizeof err) == 0)
+            break;
+        if (strstr(err, "authorization_pending")) {
+            /* keep waiting */
+        } else if (strstr(err, "slow_down")) {
+            interval += 5;
+        } else {
+            snprintf(msg, msgn, "%s", err[0] ? err : "device login failed");
+            memset(device, 0, sizeof device);
+            return -1;
+        }
+        if (time(NULL) >= deadline) {
+            snprintf(msg, msgn, "device login expired");
+            memset(device, 0, sizeof device);
+            return -1;
+        }
+        msleep(interval * 1000);
+    }
+    memset(device, 0, sizeof device);
+    AuthCredential c;
+    memset(&c, 0, sizeof c);
+    copy_field(c.provider, sizeof c.provider, id);
+    copy_field(c.kind, sizeof c.kind, "oauth");
+    copy_field(c.access_token, sizeof c.access_token, access);
+    copy_field(c.refresh_token, sizeof c.refresh_token, refresh);
+    copy_field(c.expires_at, sizeof c.expires_at, expires);
+    iso_now(c.updated_at, sizeof c.updated_at);
+    memset(access, 0, sizeof access);
+    memset(refresh, 0, sizeof refresh);
+    if (auth_store(&c) != 0) {
+        memset(&c, 0, sizeof c);
+        snprintf(msg, msgn, "could not write the credential store");
+        return -1;
+    }
+    if (out) *out = c;
+    snprintf(msg, msgn, "stored OAuth credential for %s via device login", id);
+    return 0;
+}
+
 /* ---- CLI ---- */
 
 static void auth_usage(FILE *f) {
@@ -753,6 +949,19 @@ static int auth_cmd_login(int argc, char **argv) {
                         "continuing with the free-form id\n", provider);
     char auth_url[512] = "", token_url[512] = "";
     auth_oauth_endpoints(provider, auth_url, sizeof auth_url, token_url, sizeof token_url);
+    char cname[128];
+    env_name(provider, "CLIENT_ID", cname, sizeof cname);
+    const char *client_id = getenv(cname);
+    if (client_id && *client_id && auth_url[0] && token_url[0]) {
+        AuthCredential c;
+        char msg[256];
+        int rc = auth_device_login(provider, auth_device_start_curl,
+                                   auth_device_poll_curl, stdout, &c, msg, sizeof msg);
+        memset(&c, 0, sizeof c);
+        if (rc < 0) { fprintf(stderr, "fdx: %s\n", msg); return 1; }
+        printf("%s\n", msg);
+        return 0;
+    }
     if (auth_url[0]) {
         printf("open this URL to authorize %s:\n  %s\n", provider, auth_url);
         if (!token_url[0])
