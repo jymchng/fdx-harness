@@ -26,7 +26,7 @@ code, all rows test-backed.
 | `:emoji:` shortcodes | yes `[D]` | curated expansion plus filtered autocomplete popup (name/glyph/category search, recent-first grouping, Tab/Enter complete, Esc cancel); unknown codes stay literal | Equivalent | `[T]` test_ux/test_input |
 | `/rewind` | yes `[D]` | checkpoint picker over user messages, restores conversation and (toggle) file changes; fast double Esc also opens it | Equivalent | `[T]` test_rewind |
 | `!` shell mode (output → session, agent responds) | yes `[D]` | via fdx tool runtime over IPC; distinct warning ink for input/caret/rule/output, persistent `! shell` badge, PATH/file-index Tab completion with ambiguous popup, trailing-& background jobs with jobs/fg/show/kill(-KILL), exit status, completion toast and paged output; persistent `cd`/`cd -`/`export`/`pwd`/`env` (redacted)/`unset`/`reset-shell` state with cwd+export badge, plus opt-in per-session save/restore and named cwd/export profiles (export/import preview, default-on-attach, rename, active/custom badge; no bg tint: renderer has no background cell) | Equivalent | `[T]` |
-| `#` memory shortcut | CLAUDE.md save `[D]` | session notes + `/memory` | Adapted | `[T]` |
+| `#` memory shortcut | CLAUDE.md save `[D]` | session notes + `/memory`; `/init` writes a starter AGENTS.md (README excerpt, layout, detected build) and never overwrites one | Adapted | `[T]` test_text |
 | `@` mention with autocomplete (files, dirs, agents, MCP topics) | yes `[D]` | same sources; context resolved by session | Exact | `[T]` |
 | `[Pasted text #N]` / `[Pasted text #N +K lines]` chips (800/3, K = extra lines) | same format, ids from 1 `[D]` | same (writer/renderer/parser via `att_ref`) | Exact | `[T]` golden 20 |
 | `[Image #N]` chip | clipboard paste `[D]` | chip + provider notice | Adapted | `[T]` |
@@ -61,14 +61,14 @@ code, all rows test-backed.
 | Long-conversation scroll discipline (no auto-jump) | yes `[D]` | `scroll_off` follow model (goldens 05/18) | Exact | `[T]` |
 | Transcript `{`/`}` prompt jumps | yes `[D]` | implemented | Exact | `[T]` |
 | `[` scrollback dump, `v` editor view | fullscreen `[D]` | transcript overlay: `[` dumps the expanded conversation to the terminal scrollback, `v` opens it in `$EDITOR` (read-only) | Equivalent | `[T]` test_conversation |
-| Mouse support (fullscreen) | wheel + click in menus `[D]` | keyboard-first; SGR wheel/touch scrolling only (no fullscreen renderer, no clicks/drag) | Unsupported | — |
+| Mouse support (fullscreen) | wheel + click in menus `[D]` | SGR wheel, click, press-drag selection and hover highlight (no alternate fullscreen renderer: fdx owns the screen with diff flips) | Adapted | `[T]` test_ux |
 | Background sessions + attach/stop/kill/logs | `--bg/attach/stop/logs` `[D]` | session runtime + attach/stop/kill/restart/logs (`fdx session logs <id>` reads the session log file) | Equivalent | `[T]` |
 | Streaming integrity (no dropped/split text) | n/a (reference internal) | coalesced deltas + tail-flush + attach adoption (fixed this session) | Exact | `[T]` harness-caught |
 | Renderer | classic + fullscreen `[D]` | single diff-flip screen (flicker-free) | Adapted | `[T]` |
 | Ctrl+G external editor | `$EDITOR` flow | Agents Hub (fdx core); editor P3 | Adapted `[DEVIATION]` | — |
 
-Summary counts (50 rows): **Exact 23 · Equivalent 14 · Adapted 7 ·
-Exact/Equivalent 3 · Pending 1 · Unsupported 1 · N/A 1** — every
+Summary counts (50 rows): **Exact 23 · Equivalent 14 · Adapted 8 ·
+Exact/Equivalent 3 · Pending 1 · Unsupported 0 · N/A 1** — every
 Implemented row has unit, smoke, or golden-frame evidence in-repo; the
 Pending + Unsupported rows are documented in the roadmap, never silently
 absent.
