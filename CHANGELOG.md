@@ -8,6 +8,34 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 <<<<<<< HEAD
+- `/add-dir <path>` offers another directory's files in the `@` picker (shown
+  by full path, walked in the background-free bounded way, max 8 dirs),
+  `/add-dir remove <path>` drops one and `/add-dir` lists them.
+=======
+- `fdx session logs <id>` takes `-n N` (show only the last N lines) and
+  `-f`/`--follow` (keep printing appended lines until Ctrl+C), like tail.
+>>>>>>> origin/main
+>>>>>>> origin/parity-add-dir
+=======
+- Shift+Enter sends a newline when the terminal reports it (kitty keyboard
+  protocol `CSI 13;2 u` or xterm modifyOtherKeys `CSI 27;2;13 ~`), alongside
+  Alt+Enter and Ctrl+J. `/terminal-setup` explains how to enable it in iTerm2,
+  VS Code, Zed, kitty/WezTerm/ghostty and what to do on Terminal.app
+  (`ux_terminal_setup_text`, covered by `test_ux`).
+>>>>>>> origin/parity-term-setup
+=======
+- `TodoWrite` tool and `/todos` command: the agent records a step checklist
+  (content, status pending/in_progress/completed, optional activeForm) and the
+  user sees it as `☐/◐/☑` rows with a done/in-progress summary. The list lives
+  on the session engine (`todo.list` over IPC), is capped at 64 items and is
+  validated before it is stored; `ux_todo_list_text` is covered by `test_ux`.
+>>>>>>> origin/parity-todos
+=======
+- `/insights` writes a self-contained HTML report of recent session logs
+  (`~/.local/state/fdx/sessions/*.log`, newest first, up to 100): per-session
+  size, modified time and ERROR-line count, plus totals. The page builder is
+  `ux_insights_html` (covered by `test_ux`); the report path is printed.
+<<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
 - `/focus` toggles a focus view of the conversation: the last user prompt,
@@ -39,30 +67,6 @@ project uses [Semantic Versioning](https://semver.org/).
   `/findings <id>` shows one with evidence and the suggested correction, and
   `/findings waive <id>` waives it. Formatting lives in `ux_review_list_text` /
   `ux_review_finding_text` (covered by `test_ux`).
-=======
-<<<<<<< HEAD
-- `/add-dir <path>` offers another directory's files in the `@` picker (shown
-  by full path, walked in the background-free bounded way, max 8 dirs),
-  `/add-dir remove <path>` drops one and `/add-dir` lists them.
-=======
-- `fdx session logs <id>` takes `-n N` (show only the last N lines) and
-  `-f`/`--follow` (keep printing appended lines until Ctrl+C), like tail.
->>>>>>> origin/main
->>>>>>> origin/parity-add-dir
-=======
-- Shift+Enter sends a newline when the terminal reports it (kitty keyboard
-  protocol `CSI 13;2 u` or xterm modifyOtherKeys `CSI 27;2;13 ~`), alongside
-  Alt+Enter and Ctrl+J. `/terminal-setup` explains how to enable it in iTerm2,
-  VS Code, Zed, kitty/WezTerm/ghostty and what to do on Terminal.app
-  (`ux_terminal_setup_text`, covered by `test_ux`).
->>>>>>> origin/parity-term-setup
-=======
-- `TodoWrite` tool and `/todos` command: the agent records a step checklist
-  (content, status pending/in_progress/completed, optional activeForm) and the
-  user sees it as `☐/◐/☑` rows with a done/in-progress summary. The list lives
-  on the session engine (`todo.list` over IPC), is capped at 64 items and is
-  validated before it is stored; `ux_todo_list_text` is covered by `test_ux`.
->>>>>>> origin/parity-todos
 - `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu
   without restarting, reporting how many skills are loaded.
 - `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu

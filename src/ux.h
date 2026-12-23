@@ -91,6 +91,17 @@ char *ux_terminal_setup_text(const char *term);
 /* The todo checklist rendered for /todos: a box per item and a summary.
  * Takes the todo.list response ({"todos":[...]}). Caller frees. */
 char *ux_todo_list_text(JVal *resp);
+/* One row of the /insights report: a session log on disk. */
+typedef struct {
+    char id[64];
+    long bytes;
+    long mtime;      /* unix seconds */
+    int errors;      /* ERROR lines seen in the scanned part */
+} UxInsightSession;
+
+/* Self-contained HTML report of recent sessions (a table plus a summary).
+ * generated is a display timestamp. Caller frees. */
+char *ux_insights_html(const UxInsightSession *v, size_t n, const char *generated);
 
 /* ---------- dynamic commands (skills) ---------- */
 

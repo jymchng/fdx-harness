@@ -1767,6 +1767,25 @@ static void test_todo_list_text(void) {
     free(t);
     j_free(r);
 }
+/* /insights builds a self-contained HTML report */
+static void test_insights_html(void) {
+    UxInsightSession v[2];
+    memset(v, 0, sizeof v);
+    snprintf(v[0].id, sizeof v[0].id, "deadbeef");
+    v[0].bytes = 2048; v[0].mtime = 1700000000; v[0].errors = 3;
+    snprintf(v[1].id, sizeof v[1].id, "<x>");
+    v[1].bytes = 1048576; v[1].mtime = 1700000100;
+    char *h = ux_insights_html(v, 2, "2026-01-02 03:04");
+    CHECK(h && strstr(h, "<!doctype html>"));
+    CHECK(h && strstr(h, "2 sessions") && strstr(h, "3 error lines"));
+    CHECK(h && strstr(h, "deadbeef") && strstr(h, "&lt;x&gt;"));
+    CHECK(h && strstr(h, "2.0 KB") && strstr(h, "1.0 MB"));
+    CHECK(h && strstr(h, "Generated 2026-01-02 03:04"));
+    free(h);
+    h = ux_insights_html(NULL, 0, NULL);
+    CHECK(h && strstr(h, "No session logs found"));
+    free(h);
+}
 
 int main(void) {
     test_command_registry();
@@ -1795,6 +1814,7 @@ int main(void) {
     test_review_prompts();
     test_terminal_setup_text();
     test_todo_list_text();
+    test_insights_html();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
     return fails ? 1 : 0;

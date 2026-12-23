@@ -4007,6 +4007,65 @@ void app_do_command(App *ap, const char *line) {
         sys_msg(ap, text);
         free(text);
         j_free(resp);
+    } else if (!strcmp(cmd, "/insights")) {
+        char *home = fs_home_dir();
+        char dir[1200], odir[1200], opath[1300];
+        snprintf(dir, sizeof dir, "%s/.local/state/fdx/sessions", home);
+        snprintf(odir, sizeof odir, "%s/.local/state/fdx/insights", home);
+        size_t nfiles = 0;
+        char **names = fs_list_dir(dir, &nfiles);
+        UxInsightSession *v = xcalloc(nfiles ? nfiles : 1, sizeof *v);
+        size_t n = 0;
+        for (size_t i = 0; i < nfiles && n < 100; i++) {
+            const char *nm = names[i];
+            size_t len = strlen(nm);
+            if (len < 5 || nm[len - 1] == '/' || strcmp(nm + len - 4, ".log")) continue;
+            char path[1400];
+            snprintf(path, sizeof path, "%s/%s", dir, nm);
+            struct stat st;
+            if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+            UxInsightSession *row = &v[n++];
+            snprintf(row->id, sizeof row->id, "%.*s", (int)(len - 4), nm);
+            row->bytes = (long)st.st_size;
+            row->mtime = (long)st.st_mtime;
+            FILE *f = fopen(path, "r");
+            if (f) {
+                char buf[8192];
+                size_t r;
+                long scanned = 0;
+                while ((r = fread(buf, 1, sizeof buf, f)) > 0 && scanned < (1 << 20)) {
+                    scanned += (long)r;
+                    for (size_t q = 0; q + 7 < r; q++)
+                        if (!memcmp(buf + q, " ERROR ", 7)) row->errors++;
+                }
+                fclose(f);
+            }
+        }
+        for (size_t i = 0; i < nfiles; i++) free(names[i]);
+        free(names);
+        /* newest first */
+        for (size_t i = 1; i < n; i++) {
+            UxInsightSession key = v[i];
+            size_t j = i;
+            while (j > 0 && v[j - 1].mtime < key.mtime) { v[j] = v[j - 1]; j--; }
+            v[j] = key;
+        }
+        time_t now = time(NULL);
+        char when[32];
+        struct tm tm;
+        if (localtime_r(&now, &tm)) strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
+        else snprintf(when, sizeof when, "?");
+        char *html = ux_insights_html(v, n, when);
+        free(v);
+        fs_mkdir_p(odir);
+        snprintf(opath, sizeof opath, "%s/report-%lld.html", odir, (long long)now);
+        FILE *of = fopen(opath, "w");
+        if (!of) { free(html); free(home); sys_msg_error(ap, "Could not write the insights report."); return; }
+        fputs(html, of);
+        fclose(of);
+        free(html);
+        free(home);
+        sys_msg(ap, xstrdupf("Insights for %zu sessions written to %s", n, opath));
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
     else if (!strcmp(cmd, "/loop")) {
         if (!arg[0]) {
