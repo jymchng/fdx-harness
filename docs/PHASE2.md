@@ -94,6 +94,13 @@ in the session process (documented deviations from the minimal §9 list):
 - `agent.get_changes` / `agent.revert_change` — change review + undo in the
   TUI operate on session-side change records.
 - `agent.clear_history` — `/clear`.
+- `agent.send_message {text, attachments?, from?, reply_to?}`. A client that
+  passes on a message of another session or program names it in `from` (one
+  line, up to 256 bytes) and may give the address for answers in `reply_to`.
+  The model then gets the text inside `<cross-session-message from="…"
+  reply-to="…">` with a note that it is not from the user and cannot approve
+  anything; clients show `Message from …`, and `agent.user_message` carries
+  both fields. Without `from` the message is the user's, as before.
 - `agent.user_message` event — keeps observer mirrors in sync with user
   input.
 - `session.get_events_since` — named in §10.3, implemented as a method.

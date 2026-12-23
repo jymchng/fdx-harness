@@ -30,6 +30,9 @@ project uses [Semantic Versioning](https://semver.org/).
   (`~/.local/state/fdx/sessions/*.log`, newest first, up to 100): per-session
   size, modified time and ERROR-line count, plus totals. The page builder is
   `ux_insights_html` (covered by `test_ux`); the report path is printed.
+- `agent.send_message` takes `from` and `reply_to` for a message of another
+  session or program: the model sees who sent it and that it has no authority of
+  the user, and the conversation shows `Message from …`.
 - `/focus` toggles a focus view of the conversation: the last user prompt,
   one line summarizing the tool runs after it, the final reply and any errors
   (`conv_focus_view`, covered by `test_conversation`).
