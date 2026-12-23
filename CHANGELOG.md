@@ -75,6 +75,10 @@ project uses [Semantic Versioning](https://semver.org/).
   sessions. The id is validated, so no path traversal reaches the path.
 
 ### Fixed
+- SSH fdx sessions now include the ssh child's own last error when forwarding
+  fails (e.g. an sshd without Unix-socket forwarding reports
+  `direct-streamlocal`), instead of only a generic connect message. The tail
+  is bounded, has ANSI/control bytes stripped and the home directory redacted.
 - The TUI restores the terminal (alternate screen, cursor, termios) on
   SIGTERM/SIGHUP/SIGQUIT as well as on normal exit, covered by a PTY test.
 - SSH fdx sessions no longer fail with `handshake failed: connection error`
