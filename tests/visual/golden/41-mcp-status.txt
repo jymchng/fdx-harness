@@ -8,8 +8,8 @@
 
   visual-mcp [local] connected · 3 tools · 2 resources
   command: python3
-  <REPO>/tests/fixtures/mcp_test_server.
-  py --tools 3 --resources 2
+  <REPO>/tests/fixtures/mcp_test_server.py
+  --tools 3 --resources 2
   tool mcp__visual-mcp__tool_0 - test tool 0 env=
   tool mcp__visual-mcp__tool_1 - test tool 1 env=
   tool mcp__visual-mcp__tool_2 - test tool 2 env=
