@@ -85,6 +85,7 @@ static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
     { "/quit",          "/exit" },
     { "/detach",        "/exit" },
     { "/settings",      "/config" },
+    { "/color",         "/theme" },
     { "/checkup",       "/doctor" },
     { "/allowed-tools", "/permissions" },
     { "/list-agents",   "/agents" },
