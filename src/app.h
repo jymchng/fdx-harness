@@ -168,6 +168,11 @@ typedef struct {
     int config_import_ready;
     char *root;
     char *root_label;    /* tilde-abbreviated */
+    /* /add-dir: extra directories the @ picker offers (files as extras) */
+    char *extra_dirs[8];
+    size_t nextra_dirs;
+    char **extra_files;
+    size_t nextra_files;
     char *hist_path;     /* persistent prompt history for this project dir */
 
     SkillSet skills;                 /* discovered SKILL.md commands */

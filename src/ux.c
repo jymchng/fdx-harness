@@ -47,6 +47,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/bug",         "[description]", "Write a bug report with environment details", 0 },
     { "/code-review", "[focus]",    "Ask the agent to review the working-tree diff", 0 },
     { "/security-review", "[focus]", "Ask the agent to review the diff for security issues", 0 },
+    { "/add-dir",     "[path|remove <path>]", "Offer another directory in the @ picker", 0 },
     { "/debug",       "",          "Show paths and build details for a bug report", 0 },
     { "/cost",        "",          "Show token usage for this session", 0 },
     { "/bg",          "",          "Send the current session to the background", 0 },

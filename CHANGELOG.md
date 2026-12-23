@@ -7,6 +7,7 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+<<<<<<< HEAD
 - `/focus` toggles a focus view of the conversation: the last user prompt,
   one line summarizing the tool runs after it, the final reply and any errors
   (`conv_focus_view`, covered by `test_conversation`).
@@ -36,6 +37,16 @@ project uses [Semantic Versioning](https://semver.org/).
   `/findings <id>` shows one with evidence and the suggested correction, and
   `/findings waive <id>` waives it. Formatting lives in `ux_review_list_text` /
   `ux_review_finding_text` (covered by `test_ux`).
+=======
+<<<<<<< HEAD
+- `/add-dir <path>` offers another directory's files in the `@` picker (shown
+  by full path, walked in the background-free bounded way, max 8 dirs),
+  `/add-dir remove <path>` drops one and `/add-dir` lists them.
+=======
+- `fdx session logs <id>` takes `-n N` (show only the last N lines) and
+  `-f`/`--follow` (keep printing appended lines until Ctrl+C), like tail.
+>>>>>>> origin/main
+>>>>>>> origin/parity-add-dir
 - `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu
   without restarting, reporting how many skills are loaded.
 - `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu

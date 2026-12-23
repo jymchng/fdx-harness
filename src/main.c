@@ -1086,6 +1086,9 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     else if (resume_hint_id[0])
         printf("Resume this session with: fdx --resume %s\n", resume_hint_id);
     free(ap.root);
+    for (size_t i = 0; i < ap.nextra_dirs; i++) free(ap.extra_dirs[i]);
+    for (size_t i = 0; i < ap.nextra_files; i++) free(ap.extra_files[i]);
+    free(ap.extra_files);
     free(ap.root_label);
     free(ap.hist_path);
     free(ap.attach_id);

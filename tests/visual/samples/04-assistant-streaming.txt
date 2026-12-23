@@ -15,7 +15,7 @@
   - list the files — inspect the project structure
   - read @path/file.c — read and outline a file
   - search term — find text across the project
-  - create notes.txt
+  - creat
   - create notes
 ✻ Thinking… (Ns)
 ────────────────────────────────────────────────────────────────────────────────
