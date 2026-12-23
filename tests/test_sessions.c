@@ -227,6 +227,25 @@ static void test_fdxsession_ssh_dialects(Config *cfg) {
     unsetenv("FDX_SSH_BIN"); unsetenv("FDX_MOCK_PROJECT");
 }
 
+/* the ssh stderr tail is bounded, stripped and redacted */
+static void test_ssh_error_tail(void) {
+    char out[128];
+    fdxs_ssh_error_tail("debug1: Connecting to host\n"
+                        "channel 1: open failed: unknown channel type: direct-streamlocal@openssh.com\n",
+                        out, sizeof out);
+    CHECK(strstr(out, "direct-streamlocal") != NULL);
+    CHECK(strstr(out, "debug1") == NULL);           /* ssh -v noise dropped */
+    fdxs_ssh_error_tail("\x1b[31mboom\x1b[0m\n", out, sizeof out);
+    CHECK(strcmp(out, "boom") == 0);                /* ANSI stripped */
+    char line[600];
+    snprintf(line, sizeof line, "%s/secret/socket is broken", getenv("HOME") ? getenv("HOME") : "");
+    fdxs_ssh_error_tail(line, out, sizeof out);
+    CHECK(strstr(out, "~") != NULL);
+    CHECK(getenv("HOME") == NULL || strstr(out, getenv("HOME")) == NULL);
+    fdxs_ssh_error_tail(NULL, out, sizeof out);
+    CHECK(out[0] == 0);
+}
+
 /* SSH failures are classified from the child's stderr and leave nothing behind. */
 static void test_fdxsession_ssh_failures(Config *cfg) {
     fprintf(stderr, "== FDXSession ssh failures ==\n");
@@ -261,6 +280,18 @@ static void test_fdxsession_ssh_failures(Config *cfg) {
         if (hb >= 0) fdxs_stop(hb, herr, sizeof herr);
     }
     unsetenv("FDX_MOCK_SSH_SOCKMODE");
+    /* a server without Unix-socket forwarding: the sshd's own reason shows */
+    setenv("FDX_MOCK_SSH_MODE", "forward-fail", 1);
+    {
+        char hbuf[FDXS_HANDLE_LEN + 1] = "", herr[256] = "";
+        int hb = fdxs_ssh_spawn(cfg, "mock-host", PROJ_C, "", NULL,
+                                hbuf, sizeof hbuf, herr, sizeof herr);
+        CHECK(hb < 0);
+        CHECK(strstr(herr, "could not connect to the forwarded session socket") != NULL);
+        CHECK(strstr(herr, "direct-streamlocal") != NULL);
+        if (hb >= 0) fdxs_stop(hb, herr, sizeof herr);
+    }
+    unsetenv("FDX_MOCK_SSH_MODE");
     unsetenv("FDX_SSH_BIN");
     unsetenv("FDX_MOCK_PROJECT");
 }
@@ -768,6 +799,7 @@ int main(void) {
 
     test_fdxsession_local(&cfg);
     test_fdxsession_ssh(&cfg);
+    test_ssh_error_tail();
     test_fdxsession_ssh_failures(&cfg);
     test_fdxsession_ssh_dialects(&cfg);
 

@@ -75,6 +75,10 @@ project uses [Semantic Versioning](https://semver.org/).
   sessions. The id is validated, so no path traversal reaches the path.
 
 ### Fixed
+- SSH fdx sessions now include the ssh child's own last error when forwarding
+  fails (e.g. an sshd without Unix-socket forwarding reports
+  `direct-streamlocal`), instead of only a generic connect message. The tail
+  is bounded, has ANSI/control bytes stripped and the home directory redacted.
 - SSH fdx sessions no longer fail with `handshake failed: connection error`
   when the forwarded socket is up before the remote session is listening:
   the connect, peer check and hello are retried for up to 3 seconds.

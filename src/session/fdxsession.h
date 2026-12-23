@@ -71,6 +71,10 @@ char *fdxs_attach(int h);
 /* Owned JSON array of live handles. */
 char *fdxs_list(void);
 
+/* Last meaningful line of ssh's stderr: control/ANSI sequences stripped, the
+ * home directory replaced by ~, truncated to n-1 bytes. Exposed for tests. */
+void fdxs_ssh_error_tail(const char *stderr_text, char *out, size_t n);
+
 /* Verify a session socket before trusting it: a Unix socket, owned by the
  * caller, mode 0600. 0 = ok, -1 with err filled. Exposed for tests. */
 int  fdxs_check_socket(const char *path, char *err, size_t errn);

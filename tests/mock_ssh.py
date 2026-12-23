@@ -28,6 +28,22 @@ if mode == "auth":
 if mode == "timeout":
     time.sleep(60)
     sys.exit(0)
+if mode == "forward-fail":
+    # an sshd that refuses Unix-socket forwarding: the local forward socket
+    # exists, but every connection is rejected with a distinctive reason
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        os.unlink(local)
+    except FileNotFoundError:
+        pass
+    server.bind(local)
+    os.chmod(local, 0o600)
+    server.listen(8)
+    while True:
+        c, _ = server.accept()
+        print("direct-streamlocal@openssh.com is not supported by this ssh server",
+              file=sys.stderr, flush=True)
+        c.close()
 
 runtime = os.path.dirname(os.path.dirname(remote))
 session_id = os.path.basename(remote)[:-5]
