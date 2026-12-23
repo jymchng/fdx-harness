@@ -10,6 +10,8 @@ project uses [Semantic Versioning](https://semver.org/).
 - `/notifications` lists the current session notifications (newest first,
   sticky ones marked, dropped ones counted); `ux_toast_list_text` is covered
   by `test_ux`.
+- `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu
+  without restarting, reporting how many skills are loaded.
 - `fdx session logs <id>` prints a session's log file
   (`~/.local/state/fdx/sessions/<id>.log`, the same file the session process
   writes), completing the documented `logs` parity gap for background
