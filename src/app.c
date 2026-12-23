@@ -2570,7 +2570,9 @@ static void open_external_editor(App *ap, Editor *e) {
 
 /* Open an arbitrary text block in the editor (plan editing). Returns 1 when
  * it was replaced, 0 when unchanged, empty or failed. */
-static int edit_text_in_editor(App *ap, char **text) {
+static int open_text_in_editor(App *ap, char **text, const char *what, int read_only) {
+    const char *label = (what && *what) ? what : "text";
+    char note[256];
     if (!text || !*text) return 0;
     const char *ed = getenv("VISUAL");
     if (!ed || !*ed) ed = getenv("EDITOR");
@@ -2593,7 +2595,12 @@ static int edit_text_in_editor(App *ap, char **text) {
         off += (size_t)n;
     }
     close(fd);
-    if (failed) { unlink(tmpl); sys_msg_error(ap, "Editor: could not write the plan."); return 0; }
+    if (failed) {
+        unlink(tmpl);
+        snprintf(note, sizeof note, "Editor: could not write the %s.", label);
+        sys_msg_error(ap, note);
+        return 0;
+    }
     char qpath[1200];
     sh_quote(qpath, sizeof qpath, tmpl);
     char cmd[1600];
@@ -2606,12 +2613,24 @@ static int edit_text_in_editor(App *ap, char **text) {
     size_t dlen = 0;
     int read_ok = rc == 0 && fs_read_file(tmpl, &data, &dlen) == 0;
     unlink(tmpl);
-    if (!read_ok) { free(data); sys_msg_error(ap, "Editor exited with an error; plan kept."); return 0; }
+    if (!read_ok) {
+        free(data);
+        snprintf(note, sizeof note, "Editor exited with an error; %s kept.", label);
+        sys_msg_error(ap, note);
+        return 0;
+    }
     while (dlen > 0 && (data[dlen - 1] == '\n' || data[dlen - 1] == '\r')) data[--dlen] = 0;
-    if (dlen == 0) { free(data); sys_msg(ap, "Editor returned an empty plan; plan kept."); return 0; }
+    if (read_only) { free(data); return 0; }
+    if (dlen == 0) {
+        free(data);
+        snprintf(note, sizeof note, "Editor returned an empty %s; %s kept.", label, label);
+        sys_msg(ap, note);
+        return 0;
+    }
     free(*text);
     *text = data;
-    sys_msg(ap, "Plan updated in the editor.");
+    snprintf(note, sizeof note, "%s updated in the editor.", label);
+    sys_msg(ap, note);
     return 1;
 }
 
@@ -7574,6 +7593,31 @@ static void dispatch(App *ap, Key *k) {
                         else ap->transcript_off -= (k->cp == ' ') ? page : 1;
                         if (ap->transcript_off < 0) ap->transcript_off = 0;
                         ap->dirty = 1;
+                    } else if (k->cp == '[') {
+                        /* dump the conversation into the terminal's native
+                         * scrollback: leave the alternate screen, print there,
+                         * then re-enter and repaint. Printing while the
+                         * alternate screen is active would be discarded. */
+                        char *text = ap->cur ? conv_export_text(&ap->cur->conv, term_w()) : NULL;
+                        if (text) {
+                            term_suspend();
+                            fputs(text, stdout);
+                            fputs("\n-- end of transcript · press Enter to return --\n", stdout);
+                            fflush(stdout);
+                            int ch;
+                            while ((ch = getchar()) != EOF && ch != '\n') { }
+                            term_resume();
+                            free(text);
+                        }
+                        ap->dirty = 1;
+                    } else if (k->cp == 'v') {
+                        /* open the transcript in $EDITOR (read-only view) */
+                        char *text = ap->cur ? conv_export_text(&ap->cur->conv, term_w()) : NULL;
+                        if (text) {
+                            open_text_in_editor(ap, &text, "transcript", 1);
+                            free(text);
+                        }
+                        ap->dirty = 1;
                     } else if (k->cp == '?') {
                         ap->transcript_help = !ap->transcript_help;
                         ap->dirty = 1;
@@ -7673,7 +7717,7 @@ static void dispatch(App *ap, Key *k) {
                     break;
                 case K_CHAR: {
                     if (is_plan && (k->cp == 'e' || k->cp == 'E')) {
-                        if (t && edit_text_in_editor(ap, &t->appr_plan)) {
+                        if (t && open_text_in_editor(ap, &t->appr_plan, "plan", 0)) {
                             ap->appr_plan_edited = 1;
                             ap->appr_plan_off = 0;
                         }

@@ -34,6 +34,9 @@ project uses [Semantic Versioning](https://semver.org/).
   Makefile/package.json/Cargo.toml/pyproject.toml/go.mod). It refuses to
   overwrite an existing `AGENTS.md` or `CLAUDE.md`; `text_project_memory()`
   builds the draft and is covered by `test_text`.
+- Transcript overlay (Ctrl+O): `[` dumps the fully expanded conversation to
+  the terminal scrollback for native search, and `v` opens it in `$EDITOR` as
+  a read-only view. Both share `conv_export_text`.
 - MCP prompt argument UX: `/mcp prompt <server> <name>` shows each argument's required/optional marker, description and current value, validates unknown and missing arguments before calling the server, offers metadata-based completions for bare prefixes, and accepts `cancel` to abort. Golden 62 covers the form.
 - MCP prompt invocation: `/mcp prompt <server> <name> [key=value ...]` calls `prompts/get` and inserts the returned messages into the input; required arguments, disabled/disconnected servers and server errors are reported instead. `mcp.prompt.get` is the IPC method behind it.
 - MCP prompts are discovered (`prompts/list`, paginated), counted in `mcp.status`, exposed as `mcp.prompts` over IPC, and listed in the `/mcp` report as `prompt <name> - <description>` rows.
