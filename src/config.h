@@ -287,6 +287,11 @@ int config_themes_preview_json(const Config *c, const char *json, const char *co
                                char *preview, size_t n, char *err, size_t errn);
 int config_themes_import_apply(const char *path, const char *json, const char *conflict,
                                char *preview, size_t n, char *err, size_t errn);
+/* Loads every *.json theme in dir (fdx.theme/v1 or fdx.themes/v1 documents),
+ * sorted by file name; a file theme replaces a same-named settings theme.
+ * A missing or unreadable directory is a no-op. Returns the number of themes
+ * loaded. Malformed files are skipped and reported in err (first one wins). */
+int config_themes_load_dir(Config *c, const char *dir, char *err, size_t errn);
 
 /* Permission default-mode vocabulary shared with ux.c and the settings UI. */
 int config_perm_mode_count(void);

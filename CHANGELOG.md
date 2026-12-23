@@ -6,6 +6,12 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `fdx session logs <id>` prints a session's log file
+  (`~/.local/state/fdx/sessions/<id>.log`, the same file the session process
+  writes), completing the documented `logs` parity gap for background
+  sessions. The id is validated, so no path traversal reaches the path.
+
 ### Fixed
 - The exit hint (`Resume this session with: fdx --resume <id>`) printed a
   garbled id because it read `ap.cur->id` after the session array had been
@@ -29,6 +35,10 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Custom themes from files: `~/.config/fdx/themes/*.json` and
+  `<project>/.fdx/themes/*.json` are loaded on startup (sorted by name, project
+  after user so it wins on a clash). Each file is a `fdx.theme/v1` snippet or
+  an `fdx.themes/v1` document; malformed files are skipped.
 - User keybindings: the settings.json `keybindings` table remaps the global
   actions (`hub`, `transcript`, `search`, `model`, `tasks`, `paste_yank`),
   with a user binding winning over the built-in key.
