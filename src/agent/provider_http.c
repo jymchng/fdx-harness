@@ -902,13 +902,21 @@ static JVal *user_message_content(const char *text, int anthropic) {
 /* Between two steps: add the messages that arrived meanwhile to the history, so
  * the next request answers them too. The last entry holds the tool results.
  * Anthropic wants those and the text in one user message, results first; Chat
- * Completions takes a user message after the role:"tool" ones. */
+ * Completions takes a user message after the role:"tool" ones. The added words
+ * matter: bare text behind a tool result is often passed over by the model. */
 static void take_messages(HttpCtx *h, AgentOps *ops) {
     char *text;
     while (ops->next_message && (text = ops->next_message(ops->ud)) != NULL) {
         int anthropic = h->dialect == PROV_DIALECT_ANTHROPIC;
-        JVal *m = user_message_content(text, anthropic);
+        Sb b;
+        sb_init(&b);
+        sb_add(&b, "A new message arrived while you were working:\n\n");
+        sb_add(&b, text);
+        sb_add(&b, "\n\nCarry on with your task, and address this message as well "
+                   "before you finish.");
         free(text);
+        JVal *m = user_message_content(b.s, anthropic);
+        sb_free(&b);
         pthread_mutex_lock(&h->hx);
         JVal *last = anthropic && h->msgs->n ? h->msgs->items[h->msgs->n - 1] : NULL;
         JVal *results = j_obj_get(last, "content");

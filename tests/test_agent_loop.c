@@ -820,13 +820,15 @@ static void test_message_between_steps(int anthropic) {
     free(all);
     if (anthropic) {
         JVal *last = j_obj_get(j_arr_get(msgs, n - 1), "content");
-        CHECK(j_arr_len(last) == 4);
+        CHECK(j_arr_len(last) == 5);     /* result, text, text + image + text */
         CHECK(!strcmp(j_as_str(j_obj_get(j_arr_get(last, 0), "type"), ""), "tool_result"));
-        CHECK(!strcmp(j_as_str(j_obj_get(j_arr_get(last, 1), "text"), ""), "use the blue one"));
+        CHECK(strstr(j_as_str(j_obj_get(j_arr_get(last, 1), "text"), ""),
+                     "while you were working:\n\nuse the blue one\n\nCarry on") != NULL);
         CHECK(!strcmp(j_as_str(j_obj_get(j_arr_get(last, 3), "type"), ""), "image"));
     } else {
         CHECK(!strcmp(j_as_str(j_obj_get(j_arr_get(msgs, n - 3), "role"), ""), "tool"));
-        CHECK(!strcmp(j_as_str(j_obj_get(j_arr_get(msgs, n - 2), "content"), ""), "use the blue one"));
+        CHECK(strstr(j_as_str(j_obj_get(j_arr_get(msgs, n - 2), "content"), ""),
+                     "while you were working:\n\nuse the blue one\n\nCarry on") != NULL);
         CHECK(!strcmp(j_as_str(j_obj_get(j_arr_get(msgs, n - 1), "role"), ""), "user"));
     }
     j_free(req);
