@@ -46,6 +46,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/debug",       "",          "Show paths and build details for a bug report", 0 },
     { "/cost",        "",          "Show token usage for this session", 0 },
     { "/bg",          "",          "Send the current session to the background", 0 },
+    { "/focus",       "",          "Show only the last prompt, tool summary and reply", 0 },
     { "/recap",       "",          "Summarize the conversation so far", 0 },
     { "/reload-skills", "",        "Re-scan SKILL.md files and rebuild the menu", 0 },
     { "/init",        "",          "Create a starter AGENTS.md memory file", 0 },

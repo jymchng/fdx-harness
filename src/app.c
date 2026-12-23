@@ -3877,6 +3877,10 @@ void app_do_command(App *ap, const char *line) {
             sys_msg(ap, "Reverted last file change.");
         else
             sys_msg(ap, "Nothing to undo.");
+    } else if (!strcmp(cmd, "/focus")) {
+        ap->focus = !ap->focus;
+        sys_msg(ap, ap->focus ? "Focus view on (/focus to exit)." : "Focus view off.");
+        ap->dirty = 1;
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
     else if (!strcmp(cmd, "/loop")) {
         if (!arg[0]) {
