@@ -542,6 +542,21 @@ void ux_theme_preview_end(void);
 /* Copy a theme's slots (ignoring any preview) and tell built-in from custom. */
 int ux_theme_slots(size_t idx, int slots[UXC_SLOT_COUNT]);
 int ux_theme_is_custom(size_t idx);
+/* Theme gallery filters. */
+enum {
+    UX_THEME_ALL = 0,
+    UX_THEME_BUILTIN,
+    UX_THEME_CUSTOM,
+    UX_THEME_RECENT,
+    UX_THEME_FAVORITES,
+    UX_THEME_CATEGORY_COUNT
+};
+const char *ux_theme_category_name(int category);
+const char *ux_theme_color_name(int color);
+int ux_theme_matches(size_t idx, const char *query);
+int ux_theme_in_category(size_t idx, int category, const char *const *recent, int nrecent,
+                         const char *const *favorites, int nfavorites);
+void ux_theme_preview_label(size_t idx, char *buf, size_t n);
 /* Import confirmation for the /theme command. */
 void ux_theme_import_summary(int changes, char *buf, size_t n);
 /* active theme selection (persisted via config in the app layer) */
