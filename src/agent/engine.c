@@ -785,6 +785,8 @@ static int eng_todo_tool(EngCtx *c, const char *args, char **out, size_t *outlen
         *fail = 1;
         *out = xstrdup("TodoWrite: todos must be an array of {content, status, activeForm}");
         *outlen = strlen(*out);
+        record_tool_call(c, "todo.write", args ? args : "", TI_FAILED, *out);
+        note_fail(c, "todo.write", args);
         return 0;
     }
     JVal *clean = j_arr();
@@ -817,6 +819,7 @@ static int eng_todo_tool(EngCtx *c, const char *args, char **out, size_t *outlen
     free(dump);
     *out = xstrdupf("Todo list updated (%d item%s).", count, count == 1 ? "" : "s");
     *outlen = strlen(*out);
+    record_tool_call(c, "todo.write", args ? args : "", TI_OK, *out);
     return 0;
 }
 
