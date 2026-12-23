@@ -6,6 +6,12 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `fdx session logs <id>` prints a session's log file
+  (`~/.local/state/fdx/sessions/<id>.log`, the same file the session process
+  writes), completing the documented `logs` parity gap for background
+  sessions. The id is validated, so no path traversal reaches the path.
+
 ### Fixed
 - The exit hint (`Resume this session with: fdx --resume <id>`) printed a
   garbled id because it read `ap.cur->id` after the session array had been
