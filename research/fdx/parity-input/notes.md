@@ -95,6 +95,17 @@ Added after the first subset:
 - Visual polish: `v` is charwise, `V` is linewise (`-- VISUAL LINE --`),
   `o` swaps the ends, and `d`/`y` honor the selection kind.
 
-Still intentionally simple: no registers beyond the shared kill ring, no
-`.` repeat, no text objects or `/`-based vim search (the fdx slash surface
-keeps its own meaning).
+Still intentionally simple: no `/`-based vim search (the fdx slash
+surface keeps its own meaning).
+
+## Round 3
+
+- Registers `"a`-`"z` keep their own text and linewise flag; `"+` and `"*`
+  alias the shared kill ring (clipboard ring).
+- `.` repeats the last simple change: `x`, `r<c>`, `d` + motion and `p`.
+- Text objects after `d`/`y`/`c`: `iw`, `aw`, `i"`/`a"`, `i'`/`a'`, `` i` ``/`` a` ``,
+  `i(`/`a(`, `i[`/`a[`, `i{`/`a{` (and `ib`/`iB` aliases).
+- Named-register deletes still update the kill ring, so the clipboard path
+  and undo stack stay consistent.
+- Not yet: numbered/special registers beyond `+`/`*`, macro recording,
+  `.` repeat of insert/visual changes, and `/` vim search.

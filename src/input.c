@@ -29,6 +29,7 @@ void ed_free(Editor *e) {
     free(e->hist);
     for (size_t i = 0; i < e->nu; i++) free(e->undo[i].text);
     free(e->undo);
+    for (int i = 0; i < 26; i++) free(e->vim_regs[i]);
     memset(e, 0, sizeof *e);
 }
 
@@ -550,6 +551,103 @@ static void vim_line_bounds(Editor *e, size_t *start, size_t *end) {
 
 /* Small vim layer: modes, h/l/0/$/w/b, x, dw/dd, yw/yy, p, u, i/a, visual
  * d/y. Slash and other fdx keys fall through to the normal app handler. */
+static void vim_register_store(Editor *e, const char *text, size_t n, int linewise) {
+    if (!text || n == 0) return;
+    char reg = e->vim_register;
+    if (reg >= 'a' && reg <= 'z') {
+        int idx = reg - 'a';
+        free(e->vim_regs[idx]);
+        e->vim_regs[idx] = xstrndup(text, n);
+        e->vim_reg_linewise[idx] = linewise;
+    }
+    e->vim_register = 0;
+}
+
+static int vim_register_paste(Editor *e) {
+    char reg = e->vim_register;
+    e->vim_register = 0;
+    if (reg >= 'a' && reg <= 'z') {
+        int idx = reg - 'a';
+        if (e->vim_regs[idx]) {
+            ed_insert(e, e->vim_regs[idx], strlen(e->vim_regs[idx]));
+            return 1;
+        }
+        return 0;
+    }
+    ed_yank(e);                     /* unnamed, + and * hit the kill ring */
+    return 1;
+}
+
+/* Erase or yank [start,end): the kill ring stays the clipboard ring and a
+ * named register gets a copy. */
+static void vim_take(Editor *e, size_t start, size_t end, int yank_only, int linewise) {
+    if (end <= start || start > e->buf.len || end > e->buf.len) return;
+    char *text = xstrndup(e->buf.s + start, end - start);
+    if (yank_only) {
+        ed_kill_push(text);
+        e->cur = start;
+    } else {
+        ed_erase(e, start, end, 1);
+    }
+    vim_register_store(e, text, end - start, linewise);
+    free(text);
+}
+
+/* Basic text objects: iw/aw, i"/a", i'/a', i(/a(, i[/a[, i{/a{. */
+static int vim_text_object(Editor *e, char prefix, char obj, size_t *start, size_t *end) {
+    if (obj == 'w') {
+        *start = ed_word_start(e);
+        *end = ed_word_end(e);
+        if (prefix == 'a') {
+            while (*end < e->buf.len && is_space_byte((unsigned char)e->buf.s[*end])) (*end)++;
+            if (*end == *start) while (*start > 0 && is_space_byte((unsigned char)e->buf.s[*start - 1])) (*start)--;
+        }
+        return *end > *start;
+    }
+    char open = 0, close = 0;
+    if (obj == '"' || obj == '\'' || obj == '`') open = close = obj;
+    else if (obj == '(' || obj == ')' || obj == 'b') { open = '('; close = ')'; }
+    else if (obj == '[' || obj == ']') { open = '['; close = ']'; }
+    else if (obj == '{' || obj == '}' || obj == 'B') { open = '{'; close = '}'; }
+    else return 0;
+
+    size_t line_start = 0, line_end = 0;
+    vim_line_bounds(e, &line_start, &line_end);
+    size_t from = e->cur, to = e->cur;
+    if (obj == '"' || obj == '\'' || obj == '`') {
+        while (from > line_start && e->buf.s[from - 1] != open) from--;
+        while (to < line_end && e->buf.s[to] != close) to++;
+        if (from == 0 || e->buf.s[from - 1] != open || to >= line_end) return 0;
+        *start = from; *end = to;
+    } else {
+        int depth = 0;
+        for (size_t i = e->cur + 1; i > line_start; i--) {
+            char ch = e->buf.s[i - 1];
+            if (ch == close) depth++;
+            else if (ch == open) {
+                if (depth == 0) { from = i - 1; break; }
+                depth--;
+            }
+        }
+        depth = 0;
+        for (size_t i = e->cur; i < line_end; i++) {
+            char ch = e->buf.s[i];
+            if (ch == open) depth++;
+            else if (ch == close) {
+                if (depth == 0) { to = i; break; }
+                depth--;
+            }
+        }
+        if (e->buf.s[from] != open || to >= line_end || e->buf.s[to] != close) return 0;
+        *start = from + 1; *end = to;
+    }
+    if (prefix == 'a') {
+        if (*start > 0) (*start)--;
+        if (*end < e->buf.len) (*end)++;
+    }
+    return *end > *start;
+}
+
 static int vim_motion(Editor *e, char c, int count) {
     if (count < 1) count = 1;
     switch (c) {
@@ -596,6 +694,16 @@ int ed_vim_key(Editor *e, int code, uint32_t cp) {
     if (code != K_CHAR) return 0;
     char c = cp < 128 ? (char)cp : 0;
 
+    if (e->vim_register_wait) {
+        if ((c >= 'a' && c <= 'z') || c == '+' || c == '*') e->vim_register = c;
+        e->vim_register_wait = 0;
+        return 1;
+    }
+    if (c == '"' && !e->vim_pending) {
+        e->vim_register_wait = 1;
+        return 1;
+    }
+
     /* count prefix: 3w, 2dd, 10G */
     if ((c >= '1' && c <= '9') || (c == '0' && e->vim_count > 0)) {
         e->vim_count = e->vim_count * 10 + (c - '0');
@@ -606,6 +714,27 @@ int ed_vim_key(Editor *e, int code, uint32_t cp) {
 
     if (e->vim_pending) {
         char op = (char)e->vim_pending;
+        if (e->vim_object_pending) {
+            char prefix = (char)e->vim_object_pending;
+            e->vim_object_pending = 0;
+            size_t start = e->cur, end = e->cur;
+            if (vim_text_object(e, prefix, c, &start, &end)) {
+                vim_take(e, start, end, op == 'y', 0);
+                if (op == 'c') e->vim_mode = 0;
+                if (op == 'd') {
+                    e->vim_last_cmd = 'd';
+                    e->vim_last_motion = c;
+                    e->vim_last_count = count;
+                }
+            }
+            e->vim_pending = 0;
+            e->vim_count = 0;
+            return 1;
+        }
+        if ((c == 'i' || c == 'a') && (op == 'd' || op == 'y' || op == 'c')) {
+            e->vim_object_pending = c;
+            return 1;
+        }
         if (op == 'g') {
             if (c == 'g') e->cur = 0;
             else if (c == 'G') vim_motion(e, 'G', 1);
@@ -624,6 +753,9 @@ int ed_vim_key(Editor *e, int code, uint32_t cp) {
                 else { rep[rl++] = (char)(0xF0 | (cp >> 18)); rep[rl++] = (char)(0x80 | ((cp >> 12) & 0x3F)); rep[rl++] = (char)(0x80 | ((cp >> 6) & 0x3F)); rep[rl++] = (char)(0x80 | (cp & 0x3F)); }
                 ed_insert(e, rep, (size_t)rl);
             }
+            e->vim_last_cmd = 'r';
+            e->vim_last_replace = (char)cp;
+            e->vim_last_count = count;
             e->vim_pending = 0;
             e->vim_count = 0;
             return 1;
@@ -652,16 +784,12 @@ int ed_vim_key(Editor *e, int code, uint32_t cp) {
             e->vim_count = 0;
             return 1;
         }
-        if (op == 'y') {
-            if (end > start) {
-                char *text = xstrndup(e->buf.s + start, end - start);
-                ed_kill_push(text);
-                free(text);
-            }
-            e->cur = start;
-        } else {
-            ed_erase(e, start, end, 1);
-            if (op == 'c') e->vim_mode = 0;
+        vim_take(e, start, end, op == 'y', c == op);
+        if (op == 'c') e->vim_mode = 0;
+        if (op == 'd') {
+            e->vim_last_cmd = 'd';
+            e->vim_last_motion = c;
+            e->vim_last_count = count;
         }
         e->vim_pending = 0;
         e->vim_count = 0;
@@ -687,14 +815,7 @@ int ed_vim_key(Editor *e, int code, uint32_t cp) {
             } else if (end < e->buf.len) {
                 end = utf8_next_grapheme(e->buf.s, e->buf.len, end);
             }
-            if (c == 'd') {
-                ed_erase(e, start, end, 1);
-            } else if (end > start) {
-                char *text = xstrndup(e->buf.s + start, end - start);
-                ed_kill_push(text);
-                free(text);
-                e->cur = start;
-            }
+            vim_take(e, start, end, c == 'y', e->vim_mode == 3);
             e->vim_mode = 1;
         } else {
             (void)vim_motion(e, c, count);
@@ -726,12 +847,31 @@ int ed_vim_key(Editor *e, int code, uint32_t cp) {
             if (e->vim_mode == 3) e->vim_mode = 1;
             else { e->vim_mode = 3; e->vim_anchor = e->cur; }
             break;
-        case 'x':
-            for (int i = 0; i < count && e->cur < e->buf.len; i++) {
-                size_t end = utf8_next_grapheme(e->buf.s, e->buf.len, e->cur);
-                ed_erase(e, e->cur, end, 1);
+        case 'x': {
+            size_t start = e->cur, end = e->cur;
+            for (int i = 0; i < count && end < e->buf.len; i++)
+                end = utf8_next_grapheme(e->buf.s, e->buf.len, end);
+            vim_take(e, start, end, 0, 0);
+            e->vim_last_cmd = 'x';
+            e->vim_last_count = count;
+            break;
+        }
+        case '.': {
+            if (!e->vim_last_cmd) break;
+            int repeat = e->vim_count > 0 ? e->vim_count : (e->vim_last_count > 0 ? e->vim_last_count : 1);
+            e->vim_count = repeat > 1 ? repeat : 0;
+            char op = e->vim_last_cmd;
+            if (op == 'x' || op == 'p') {
+                (void)ed_vim_key(e, K_CHAR, (uint32_t)op);
+            } else if (op == 'r') {
+                (void)ed_vim_key(e, K_CHAR, 'r');
+                (void)ed_vim_key(e, K_CHAR, (uint32_t)e->vim_last_replace);
+            } else if (op == 'd') {
+                (void)ed_vim_key(e, K_CHAR, 'd');
+                (void)ed_vim_key(e, K_CHAR, (uint32_t)e->vim_last_motion);
             }
             break;
+        }
         case 'd': case 'y': case 'c':
             e->vim_pending = c;
             return 1;               /* keep the count for the second key */
@@ -741,7 +881,11 @@ int ed_vim_key(Editor *e, int code, uint32_t cp) {
         case 'r':
             e->vim_pending = 'r';
             return 1;
-        case 'p': for (int i = 0; i < count; i++) ed_yank(e); break;
+        case 'p':
+            for (int i = 0; i < count; i++) (void)vim_register_paste(e);
+            e->vim_last_cmd = 'p';
+            e->vim_last_count = count;
+            break;
         case 'u': for (int i = 0; i < count; i++) ed_undo(e); break;
         case 'D':
             vim_line_bounds(e, &line_start, &line_end);

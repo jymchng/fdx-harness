@@ -1086,9 +1086,10 @@ static void draw_footer(App *ap, int y0) {
     if (ap->state == ST_CONVERSATION) {
         Editor *ve = ap->cur ? &ap->cur->ed : &ap->new_ed;
         if (ve->vim) {
-            char vline[512];
-            snprintf(vline, sizeof vline, "  %s · %.400s", ux_vim_mode_label(ve->vim_mode),
-                     line[0] ? line + 2 : "");
+            char vline[512], reg[32] = "";
+            if (ve->vim_register) ux_vim_register_label(ve->vim_register, reg, sizeof reg);
+            snprintf(vline, sizeof vline, "  %s%s%s · %.380s", ux_vim_mode_label(ve->vim_mode),
+                     reg[0] ? " · " : "", reg, line[0] ? line + 2 : "");
             snprintf(line, sizeof line, "%s", vline);
         }
     }

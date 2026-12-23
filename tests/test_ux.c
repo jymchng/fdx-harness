@@ -336,6 +336,13 @@ static void test_permissions_and_modes(void) {
     CHECK(strcmp(ux_vim_mode_label(1), "-- NORMAL --") == 0);
     CHECK(strcmp(ux_vim_mode_label(2), "-- VISUAL --") == 0);
     CHECK(strcmp(ux_vim_mode_label(3), "-- VISUAL LINE --") == 0);
+    char vreg[32];
+    ux_vim_register_label('a', vreg, sizeof vreg);
+    CHECK(strcmp(vreg, "register a") == 0);
+    ux_vim_register_label('+', vreg, sizeof vreg);
+    CHECK(strcmp(vreg, "clipboard") == 0);
+    ux_vim_register_label(0, vreg, sizeof vreg);
+    CHECK(strcmp(vreg, "") == 0);
     CHECK(strstr(ux_mode_pill(UX_MODE_MANUAL), "manual") != NULL);
     CHECK(strstr(ux_mode_pill(UX_MODE_ACCEPT_EDITS), "accept edits") != NULL);
     CHECK(strstr(ux_mode_pill(UX_MODE_PLAN), "plan") != NULL);
