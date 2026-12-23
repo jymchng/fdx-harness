@@ -306,7 +306,12 @@ int ed_shell_profile_parse(const char *cmd, int *action, const char **name) {
     if (act == ED_SHELL_PROFILE_NONE) return 0;
     if ((act == ED_SHELL_PROFILE_SAVE || act == ED_SHELL_PROFILE_APPLY ||
          act == ED_SHELL_PROFILE_DELETE || act == ED_SHELL_PROFILE_DEFAULT ||
-         act == ED_SHELL_PROFILE_RENAME) && !*p) return 0;
+         act == ED_SHELL_PROFILE_RENAME) && !*p) {
+        /* Recognized verb without a name: let the handler explain it. */
+        if (action) *action = act;
+        if (name) *name = "";
+        return 1;
+    }
     if (action) *action = act;
     if (name) *name = p;
     return 1;
