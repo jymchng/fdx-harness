@@ -18,6 +18,7 @@ TuiSession *tui_new(const char *id, const char *project, const char *task, pid_t
     snprintf(t->task, sizeof t->task, "%s", task ? task : "");
     t->pid = pid;
     t->status = AG_IDLE;
+    t->seen_status = AG_IDLE;
     t->responds = 1;
     t->mirror_msg_id = -1;
     respawn_init(&t->respawn, 0);
@@ -660,6 +661,29 @@ int tui_team_op(TuiSession *t, const char *method, const char *agent_name) {
     int rc = ipc_client_request(t->cl, method, pl, 3000, &ok, &resp);
     j_free(resp);
     return (rc == 0 && ok) ? 0 : -1;
+}
+
+int tui_team_message(TuiSession *t, const char *agent_name, const char *text) {
+    if (!t || !t->cl || !t->attached || !text || !*text) return -1;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "to", j_str(agent_name));
+    j_obj_set(pl, "text", j_str(text));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "agent.message", pl, 3000, &ok, &resp);
+    j_free(resp);
+    return (rc == 0 && ok) ? 0 : -1;
+}
+
+JVal *tui_agent_history(TuiSession *t, const char *agent_name) {
+    if (!t || !t->cl || !t->attached) return NULL;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "agent", j_str(agent_name ? agent_name : ""));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "agent.get_history", pl, 3000, &ok, &resp);
+    if (rc != 0 || !ok) { j_free(resp); return NULL; }
+    return resp;
 }
 
 JVal *tui_terminal_list(TuiSession *t) {

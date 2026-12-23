@@ -11,6 +11,6 @@
    2. Yes, and accept edits
    3. No, keep planning
  Tab comment · e edit · PgUp/PgDn scrol
-
-
+                        notices paused
+        ! session-XXXXXXXX needs input
   Esc to cancel · Tab to amend · Ente...

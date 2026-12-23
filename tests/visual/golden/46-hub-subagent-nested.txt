@@ -1,0 +1,24 @@
+ ▟██████▙  fdx X.Y.Z
+ █  ✻   █  Agents Hub · 1 session · 1 completed
+ ▜██████▛  /tmp/fdx_vis_TMP
+  Completed
+  Finished sessions wait here for review
+  ❯ ✓ session-XXXXXXXX                                                      DONE
+      hello
+
+
+
+
+
+
+Details · session-XXXXXXXX                                             tab close
+  project  /tmp/fdx_vis_TMP
+  task     hello
+  status   DONE · process READY
+  agents · 2                                       A spawn · J/K select · x stop
+❯ lead-1          lead      Completed
+  └ coder-2       coder     Completed
+
+
+
+  ↑↓ session · ? help · j/k agent · x stop · A spawn · m model

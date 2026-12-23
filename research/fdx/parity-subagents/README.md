@@ -1,0 +1,123 @@
+# Subagent delegation UI parity study
+
+Tools: Claude Code 2.1.336, fdx 4.0.54. Gateway env from
+`/data/workspace/.fdx-gw.env` (never recorded), local normalizing proxy only
+for the gateway. Unique tmux socket `fdx-parity-bm`, 100x32.
+
+## Claude Code (captures `claude-*.ansi`)
+
+Asked the main agent to launch two subagents in parallel:
+
+- In the conversation, a subagent row is `● claude(Write socket haiku)` with
+  an indented detail line: `⎿ Backgrounded agent (↓ to manage · ctrl+o to
+  expand)`.
+- A failed launch is a row too: `● claude(Count tmp files)` /
+  `⎿ Not run · auto mode's check had no usable answer`.
+- Completion is announced in place: `● Agent "Write socket haiku" finished ·
+  16s`, and the footer adds `/tasks to see subagents`.
+- `/tasks` opens the `Background` panel:
+  `Completed` → `❯ ✔ Write socket haiku   done · gpt-6-luna`, with
+  `↑/↓ to navigate · Enter to view · Esc to close`.
+- `Enter` opens the subagent transcript:
+  `› From main` breadcrumb, the delegated prompt, and a bottom status strip
+  `◯ main` / `● claude  Write socket haiku   16s · ↓ 24.7k tokens`, plus a
+  `Message @claude…` input and `↓ to manage` hint.
+
+Captures: `claude-subagents-running-100x32.ansi`,
+`claude-subagents-after-100x32.ansi`, `claude-tasks-subagents-100x32.ansi`,
+`claude-subagent-view-100x32.ansi`.
+
+## fdx
+
+The engine already records parent/child linkage and delegation depth
+(`agent.list` carries `parent`, `subagent`, `delegation_depth`, `task`,
+`operation`, `status`), and the Agents Hub details pane can stop an agent. The
+UI was flat: every agent row looked identical, with no depth indent and no
+elapsed time, and the in-session team panel (`Ctrl+T`) showed only name, role
+and status.
+
+### Implemented
+
+- `agent.list` now includes `elapsed_seconds` (from the agent's creation
+  time), consumed by the team panel.
+- The team panel indents subagents under their parent (`└`), shows the status
+  and elapsed seconds, and appends the current operation or task.
+- Hub details agent rows indent delegated agents by `delegation_depth`
+  (`└ coder-2` under `lead-1`), so nesting is visible in both compact and full
+  layouts.
+
+`tests/test_subagents` checks the new `elapsed_seconds` field and the depth of
+listed subagents. Visual golden `46-hub-subagent-nested` covers the nested hub
+details row.
+
+Not implemented: token counters per subagent (the agent model has no token
+accounting), subagent transcript browsing in the TUI, and expand/collapse of
+subagent output (the conversation already folds tool output with Ctrl+O).
+
+### Follow-up: task panel expansion
+
+Claude's `/tasks` panel lists background work (`❯ ✔ Write socket haiku  done ·
+gpt-6-luna`) with `↑/↓ navigate · Enter view · Esc close`, and `ctrl+o` expands
+agent output in the conversation.
+
+fdx's `Ctrl+T` team panel now supports the expand flow:
+
+- rows stay nested and carry status + elapsed;
+- `Enter` (or `Ctrl+O`) toggles details for the selected agent: breadcrumb
+  parent (`From lead-1`), workspace, task, operation, restart count and
+  queued messages;
+- the footer advertises `enter expand`, and `P/R/S/B/Esc` management keys are
+  unchanged.
+
+Token counters are not shown because fdx's agent model has no token
+accounting; elapsed time and queued work are the available status data.
+
+Visual golden `47-team-subagent-expanded` covers the expanded coder under its
+lead.
+
+### Follow-up: management actions
+
+Claude's background-task rows are manageable (open, stop, message, expand);
+fdx's team panel now exposes the actions its agent manager supports safely:
+
+- `S` stop/cancel: two-step (`stop <name>? press S again`), then
+  `agent.stop`; `Esc` cancels the confirmation.
+- `M` message: inline composer, sent with `agent.message` (the session queues
+  it when the agent is busy).
+- `R` resume/retry: `agent.resume` for paused or stopped agents; disabled for
+  running/completed ones with the reason shown.
+- `A` acknowledge completion: marks the row `✓ack` locally for completed or
+  failed agents.
+- Disabled states come from `ux_agent_action_enabled(status, action)`
+  (`tests/test_ux` covers running/completed/paused/stopped), and the expanded
+  row prints `S stop on · M message off · …`.
+
+There is no restart-from-scratch action: `agent.resume` is the safe retry the
+manager offers, and completed agents are acknowledged instead. Token status
+is still absent (no token accounting in the agent model).
+
+Visual golden `47-team-subagent-expanded` covers the expanded row and its
+action states.
+
+### Follow-up: subagent transcript
+
+Claude's subagent view (`claude-subagent-view-100x32.ansi`) opens from the
+`/tasks` row with `Enter`: a `› From main` breadcrumb, the delegated prompt,
+a read-only status strip (`● claude  Write socket haiku  16s · ↓ 24.7k tokens`)
+and a `Message @claude…` input.
+
+fdx now has the read-only half:
+
+- `V` on a team row fetches that agent's conversation through
+  `agent.get_history` (new optional `agent` field backed by
+  `engine_agent_history_json`).
+- `ST_SUBAGENT` renders a breadcrumb (`From main / lead-1 / coder-2`),
+  elapsed status, the message/activity lines, `↑↓/PgUp/PgDn` scrolling and
+  `Esc` back to the team panel.
+- The view is explicitly read-only (header + footer); replying is still done
+  from the team panel's `M` composer.
+- No token counters: fdx's agent model has no token accounting.
+
+`tests/test_subagents` checks that a child's history is retrievable and
+contains its delegated prompt; `tests/test_ux` covers the breadcrumb helper.
+Visual golden `48-subagent-transcript` captures the view.
