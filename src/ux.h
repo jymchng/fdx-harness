@@ -664,5 +664,7 @@ UxColorSlot ux_shell_ink(int shell_mode);
 void ux_shell_badge(const char *base, int shell_mode, char *buf, size_t n);
 /* Longest common byte prefix of n strings (at most cap-1 bytes). */
 size_t ux_common_prefix(char *const *items, size_t n, char *out, size_t cap);
+/* One shell-job row: "%1 · sleep 5". */
+void ux_job_label(int id, const char *cmd, char *buf, size_t n);
 
 #endif

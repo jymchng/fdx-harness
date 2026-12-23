@@ -68,6 +68,10 @@ int ed_shell_token(const Editor *e, size_t *start, int *is_command);
 /* Executable names on PATH matching prefix, sorted and de-duplicated. */
 int ed_path_commands(const char *prefix, char out[][ED_COMPLETION_LEN], int max);
 
+/* Shell-mode job-control prefixes. */
+enum { ED_SHELL_RUN = 0, ED_SHELL_BG, ED_SHELL_JOBS, ED_SHELL_FG, ED_SHELL_KILL };
+int ed_shell_job_parse(const char *cmd, int *kind, int *job);
+
 /* routing of a submitted line, shared by app.c and the unit tests */
 typedef enum {
     ED_SEND_AGENT = 0,   /* plain message to the agent */

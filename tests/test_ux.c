@@ -151,6 +151,9 @@ static void test_permissions_and_modes(void) {
     char common[16];
     CHECK(ux_common_prefix(cp_items, 3, common, sizeof common) == 3);
     CHECK(strcmp(common, "foo") == 0);
+    char job_label[64];
+    ux_job_label(3, "sleep 5", job_label, sizeof job_label);
+    CHECK(strcmp(job_label, "%3 · sleep 5") == 0);
     CHECK(strcmp(ux_perm_label(UX_PERM_YES), "Yes") == 0);
     CHECK(strstr(ux_perm_label(UX_PERM_YES_SESSION), "session") != NULL);
     CHECK(strstr(ux_perm_label(UX_PERM_YES_PROJECT), "from this project") != NULL);
