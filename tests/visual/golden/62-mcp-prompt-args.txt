@@ -1,8 +1,8 @@
+· MCP enable: enabled for this project
+· MCP servers: 1 · 3 tools · 2 resources · 2 prompts
 
   visual-mcp [local] connected · 3 tools · 2 resources · 2 prompts
-  command: python3
-  <REPO>/tests/fixtures/mcp_test_server.py
-  --tools 3 --resources 2 --prompts 2
+  command: python3 /tmp/fdx-mcp.py --tools 3 --resources 2 --prompts 2
   tool mcp__visual-mcp__tool_0 - test tool 0 env=
   tool mcp__visual-mcp__tool_1 - test tool 1 env=
   tool mcp__visual-mcp__tool_2 - test tool 2 env=
