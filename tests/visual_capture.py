@@ -318,6 +318,9 @@ def normalize(text):
     # the checkout root differs between worktrees and CI runners and leaks into
     # the MCP fixture command line; pin it so goldens are portable
     t = t.replace(os.path.dirname(HERE), "<REPO>")
+    # the MCP fixture command wraps after "python3" depending on the length of
+    # the checkout path; join it so the golden does not depend on the worktree
+    t = re.sub(r"(command: python3)\n\s+", r"\1 ", t)
     return t
 
 
