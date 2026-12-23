@@ -2334,6 +2334,17 @@ void app_do_command(App *ap, const char *line) {
             ap->dirty = 1;
             return;
         }
+        if (!strcmp(arg, "unpin")) {
+            if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
+            if (tui_unpin_theme(ap->cur) != 0) {
+                sys_msg_error(ap, "The session did not clear its theme override.");
+                return;
+            }
+            ap->cur->theme_override = 0;
+            sys_msg(ap, "Session theme pin cleared; it will follow global theme changes.");
+            ap->dirty = 1;
+            return;
+        }
         if (!strcmp(arg, "reset")) {
             if (!ap->root || !ap->root[0]) { sys_msg_error(ap, "No project directory: nothing to reset."); return; }
             char path[1024];
