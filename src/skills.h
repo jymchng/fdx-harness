@@ -3,7 +3,7 @@
  * A skill is a directory containing SKILL.md: YAML frontmatter (name,
  * description) followed by markdown instructions. fdx discovers skills in
  * ~/.config/fdx/skills and <project>/.fdx/skills, registers each as a slash
- * command (project skills win on a duplicate name) and injects the body into
+ * command (user skills win on a duplicate name, like Claude Code) and injects the body into
  * the conversation when the command runs. See docs/ux/skills-reference.md. */
 #ifndef FDX_SKILLS_H
 #define FDX_SKILLS_H
@@ -26,6 +26,10 @@ typedef enum {
 typedef struct {
     char *name;        /* command name, without the leading '/' */
     char *desc;        /* one-line description for the "/" menu */
+    char *arg_hint;    /* frontmatter argument-hint, may be NULL */
+    char **arg_names;  /* declared "arguments" names, in order (may be NULL) */
+    size_t narg_names;
+    int user_invocable; /* frontmatter user-invocable, default 1 */
     char *body;        /* markdown instructions, capped at SKILL_MAX_BODY */
     size_t body_len;   /* original body length in bytes */
     int truncated;     /* body_len > strlen(body) */
@@ -43,12 +47,20 @@ void skills_init(SkillSet *s);
 void skills_free(SkillSet *s);
 
 /* Discover skills for this project. Missing directories are a no-op.
- * Project skills shadow same-named user skills. Returns the number of
+ * Same-named skills follow Claude Code precedence (user over project).
+ * Returns the number of
  * skills loaded (s->n). */
 size_t skills_discover(SkillSet *s, const char *project_root);
 
 /* Exact lookup by command name (no leading slash). */
 const Skill *skills_find(const SkillSet *s, const char *name);
+
+/* "project"/"user" for the "/" menu source suffix. */
+const char *skills_source_label(SkillSource src);
+/* Menu text: "<description> (<source>)", malloc'd. */
+char *skills_menu_desc(const Skill *sk);
+/* 1 when the skill is offered in the "/" menu (user-invocable). */
+int skills_menu_visible(const Skill *sk);
 
 /* Render the instruction message injected for a skill (malloc'd):
  * "Skill: <name>" followed by the body, an optional truncation notice and

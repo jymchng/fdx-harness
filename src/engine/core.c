@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <signal.h>
+#include <time.h>
 
 #define ENGINE_EVQ_MAX 512
 
@@ -43,6 +44,14 @@ int engine_init(Engine *e, AgentMgr *mgr, const Config *cfg,
     for (size_t i = 0; i < mgr->n; i++)
         mgr->a[i]->eng = e;
     return 0;
+}
+
+void engine_set_mcp(Engine *e,
+                    int (*call)(void *ud, const char *tool, const char *args_json,
+                                char **out, char *err, size_t errn),
+                    void *ud) {
+    e->mcp_call = call;
+    e->mcp_ud = ud;
 }
 
 void engine_free(Engine *e) {
@@ -155,7 +164,11 @@ static JVal *agent_json(Agent *a) {
     j_obj_set(o, "delegation_depth", j_num(a->delegation_depth));
     int parent_id = a->parent_id;
     unsigned caps = a->caps;
+    time_t created = a->created;
     pthread_mutex_unlock(&a->mx);
+    long elapsed = created > 0 ? (long)(time(NULL) - created) : 0;
+    if (elapsed < 0) elapsed = 0;
+    j_obj_set(o, "elapsed_seconds", j_num((double)elapsed));
     if (parent_id) {
         /* parent-child linkage is visible in agent.list (PRD 3.2D) */
         Agent *p = mgr_by_id(a->mgr, parent_id);
@@ -187,6 +200,41 @@ JVal *engine_agents_json(Engine *e) {
     JVal *arr = j_arr();
     for (size_t i = 0; i < e->mgr->n; i++)
         j_arr_add(arr, agent_json(e->mgr->a[i]));
+    return arr;
+}
+
+JVal *engine_agent_history_json(Engine *e, const char *name) {
+    JVal *arr = j_arr();
+    if (!e || !e->mgr) return arr;
+    Agent *a = name && *name ? mgr_by_name(e->mgr, name)
+                             : (e->mgr->n ? e->mgr->a[0] : NULL);
+    if (!a) return arr;
+    pthread_mutex_lock(&a->mx);
+    for (size_t i = 0; i < a->conv.n; i++) {
+        Msg *m = a->conv.msgs[i];
+        JVal *o = j_obj();
+        const char *type = "agent";
+        switch (m->type) {
+            case MSG_USER: type = "user"; break;
+            case MSG_AGENT: type = "agent"; break;
+            case MSG_ACTIVITY: type = "activity"; break;
+            case MSG_PASTED: type = "pasted"; break;
+            case MSG_ERROR: type = "error"; break;
+            case MSG_SYSTEM: type = "system"; break;
+        }
+        j_obj_set(o, "type", j_str(type));
+        j_obj_set(o, "text", j_str(m->type == MSG_ACTIVITY
+                                   ? (m->act.summary ? m->act.summary : "")
+                                   : (m->text ? m->text : "")));
+        if (m->type == MSG_ACTIVITY) {
+            j_obj_set(o, "detail", j_str(m->act.detail ? m->act.detail : ""));
+            j_obj_set(o, "status", j_str(m->act.status == ACT_RUNNING ? "running"
+                                          : m->act.status == ACT_DONE ? "done"
+                                          : m->act.status == ACT_FAIL ? "failed" : "pending"));
+        }
+        j_arr_add(arr, o);
+    }
+    pthread_mutex_unlock(&a->mx);
     return arr;
 }
 
@@ -625,6 +673,10 @@ int engine_agent_stop(Engine *e, const char *name, char *err, size_t errn) {
 /* ---- controller-invoked tools (PRD 14.2 tool.execute) ---- */
 
 static int tool_requires(const char *tool, unsigned *cap, PermClass *cls) {
+    if (!strncmp(tool, "mcp__", 5)) {
+        /* MCP tools are gated like commands: the approval card decides. */
+        *cap = CAP_READ; *cls = PC_EXEC; return 0;
+    }
     if (!strncmp(tool, "fs.read", 8) || !strcmp(tool, "list") || !strcmp(tool, "read") ||
         !strcmp(tool, "search") || !strcmp(tool, "fs.list") || !strcmp(tool, "fs.search") ||
         !strcmp(tool, "fs.stat") || !strcmp(tool, "ci.symbols") ||
@@ -632,7 +684,8 @@ static int tool_requires(const char *tool, unsigned *cap, PermClass *cls) {
         !strcmp(tool, "git.status") || !strcmp(tool, "git.diff") || !strcmp(tool, "git.log") ||
         !strcmp(tool, "git.branch") || !strcmp(tool, "test.discover") ||
         !strcmp(tool, "spawn_agent") || !strcmp(tool, "wait_agent") ||
-        !strcmp(tool, "stop_agent")) {
+        !strcmp(tool, "stop_agent") || !strcmp(tool, "web.fetch") ||
+        !strcmp(tool, "web.search")) {
         *cap = CAP_READ; *cls = PC_READ; return 0;
     }
     if (!strcmp(tool, "fs.write") || !strcmp(tool, "fs.create") || !strcmp(tool, "fs.edit") ||
@@ -701,7 +754,20 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
 
     const char *root = engine_agent_root(e, a);
     ToolResult tr;
-    if (!strcmp(tool, "list")) tr = tool_list_dir(root, p ? p : ".");
+    if (!strncmp(tool, "mcp__", 5)) {
+        if (!e->mcp_call) tr = tr_err("MCP is not available in this session");
+        else {
+            char *mout = NULL;
+            char merr[256] = "";
+            int mrc = e->mcp_call(e->mcp_ud, tool, p ? p : "{}", &mout, merr, sizeof merr);
+            if (mrc == 0) {
+                tr = tr_ok(mout);      /* takes ownership */
+            } else {
+                tr = tr_err("%s", merr[0] ? merr : "MCP call failed");
+                free(mout);
+            }
+        }
+    } else if (!strcmp(tool, "list")) tr = tool_list_dir(root, p ? p : ".");
     else if (!strcmp(tool, "read")) tr = tool_read_file(root, p);
     else if (!strcmp(tool, "search")) tr = tool_search_content(root, p, NULL);
     else if (!strcmp(tool, "fs.stat")) tr = tool_stat_file(root, p);
@@ -749,6 +815,8 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
     else if (!strcmp(tool, "ci.definition")) tr = ci_definition(root, p);
     else if (!strcmp(tool, "ci.references")) tr = ci_references(root, p);
     else if (!strcmp(tool, "git")) tr = tool_git(root, p ? p : "status");
+    else if (!strcmp(tool, "web.fetch")) tr = tool_web_fetch(p);
+    else if (!strcmp(tool, "web.search")) tr = tool_web_search(e->cfg->web_search_url, p, e->cfg->web_search_allow, e->cfg->web_search_deny);
     else if (!strncmp(tool, "git.", 4)) tr = tool_git_ext(root, tool + 4, p);
     else if (!strcmp(tool, "spawn_agent")) {
         char nm[32] = "";

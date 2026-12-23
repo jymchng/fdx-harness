@@ -29,11 +29,50 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Live subagent transcript: while the view is open, the background sweep fetches the selected agent's history and merges new messages/activity. Follow mode auto-scrolls; scrolling pauses it and shows `paused +N new`, and `f` toggles it back. Search, copy, save and parent/child navigation keep working on the updated lines.
+- Subagent transcript tools: `w` toggles line wrapping, `Y` copies the whole transcript to the yank ring, and `s` saves it to a project-relative file with a two-step confirmation (absolute paths and `..` escapes are rejected by `ux_safe_project_path`).
+- Subagent transcript navigation: `/` or `Ctrl+F` searches the read-only transcript (`n`/`N` cycle hits, matches highlighted and kept in view), `y` copies the current line onto the editor's yank ring (paste with `Ctrl+Y`), `p` opens the parent agent, `g` the lead, and `[`/`]` cycle nested child agents. Scrolling stays on `↑↓/PgUp/PgDn`.
+- Subagent transcript view: `V` on a `Ctrl+T` row opens that agent's own conversation read-only, with a `From main / parent / agent` breadcrumb, elapsed status, `↑↓/PgUp/PgDn` scrolling and `Esc` back to the team panel. `engine_agent_history_json` serves the per-agent history over `agent.get_history`.
+- Subagent task-panel actions: `S` stops (second press confirms), `M` composes a message that is queued through `agent.message`, `R` resumes when the agent is paused/stopped, and `A` acknowledges a completed agent. Each action is enabled or disabled from the agent's status, and the expanded row lists the states.
+- Subagent task panel expansion: `Enter`/`Ctrl+O` on a `Ctrl+T` row shows the selected agent's parent, workspace, task, operation, restarts and queued messages, alongside its nested position and elapsed time.
+- Subagent UI nesting: `agent.list` carries `elapsed_seconds`, the in-session team panel indents delegated agents under their parent and shows status, elapsed time and the current task/operation, and Agents Hub details rows indent by delegation depth.
 - Agents Hub empty state now mirrors Claude's agents view: the lifecycle
   blocks stay visible with their explanations when nothing is running, above
   the create/detach hint.
 - TUI warnings go to `<runtime>/logs/fdx.log` instead of the terminal, so an
   unreachable session's hello timeout no longer scribbles over the Agents Hub.
+- MCP server actions: `/mcp reconnect|disable|enable <server>` reconnects a server, or stops/starts it. `mcp.reconnect`/`mcp.disable`/`mcp.enable` are controller IPC methods, and `mcp_reconnect`/`mcp_set_disabled` are covered in `test_mcp`. Disable/enable persist to `<project>/.fdx/settings.local.json` as `disabledMcpServers` with an atomic, merge-preserving write (`mcp_persist_disabled`); `FDX_MCP_PERSIST=0` opts out and keeps them session-only. Invalid existing JSON is refused rather than clobbered, and the file is written 0600.
+- MCP visibility parity: `/mcp` reports configured servers (scope, connected/starting/disabled/disconnected), their command, discovered `mcp__server__tool` rows with descriptions, and resource topics. MCP tools are still discovery-only (not callable).
+- Skills menu parity: `/` rows now show the skill's source (`(project)` or
+  `(user)`) like Claude Code, and the frontmatter `argument-hint` appears
+  beside the command name (`/arg-skill [name]`).
+- Skill named arguments: `arguments: [first, second]` (inline or block list)
+  in `SKILL.md` frontmatter maps typed words to `$first`/`$second`. Missing
+  names render empty, indexed `$N` still stays literal when absent, quoting
+  follows shell rules for both, and `$ARGUMENTS` keeps the raw typed string.
+- Skills visibility parity: `user-invocable: false` in `SKILL.md` frontmatter
+  now hides the skill from the `/` menu, as Claude Code does.
+- Skill name conflicts now follow Claude Code precedence: a user skill wins
+  over a project skill with the same name (within one source the first sorted
+  directory wins), and `/` rows label the winner's source (`(user)` or
+  `(project)`).
+- Automatic respawn of a dead Agents Hub session: when a session's socket
+  disappears without a clean shutdown, the TUI restarts it under the same id
+  in the background (history and logs preserved), shows `SIGKILL; respawning
+  (n/3)…` / `respawned` on its row, and backs off exponentially (2s, 4s, up to
+  30s) for at most three attempts. Opt out with `[sessions] auto_respawn =
+  false` or `FDX_AUTO_RESPAWN=0`; the explicit `fdx session restart` path is
+  unchanged.
+- Agents Hub session stop (`Ctrl+X`): the first press arms a confirmation
+  (`ctrl+x to confirm`, four-second timeout, `Esc` cancels) and the second
+  stops the selected session in the background, keeping its row under
+  `Stopped`. Restart remains `fdx session restart`.
+- MCP result rendering: `tools/call` output now labels and bounds every content type - text, resource links, embedded resources, images/audio (size + "not rendered"), unknown types, and `structuredContent` - capped at 16 KiB with a truncation notice. Errors keep the server text inline.
+- MCP tool calls: `mcp__<server>__<tool>` invocations now execute through the
+  engine's normal permission gate and reach the stdio server
+  (`mcp_call_tool`). The approval card names the server and tool, previews the
+  JSON arguments (bounded, UTF-8 safe), offers allow once/session/project/auto
+  or deny with feedback, and a failed call is summarized inline.
 - Agents Hub grouping parity: lifecycle headers are selectable rows,
   `Alt+↑/↓` jumps between groups, `Enter` collapses or expands one (collapsed
   headers show their count), and the selection follows its row by identity

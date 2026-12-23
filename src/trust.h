@@ -13,6 +13,13 @@
 /* 1 when the canonical project directory is trusted, 0 otherwise. */
 int trust_is_trusted(const char *project);
 
+/* Canonical absolute path of a directory (0 on success). */
+int trust_canonical_path(const char *project, char *out, size_t n);
+
+/* 1 when an ancestor of project is trusted. Fills `ancestor` with the
+ * nearest trusted parent. Trust is never inherited implicitly. */
+int trust_parent_trusted(const char *project, char *ancestor, size_t n);
+
 /* Add (trusted != 0) or remove one directory. 0 on success, -1 on I/O error. */
 int trust_set(const char *project, int trusted);
 
