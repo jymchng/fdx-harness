@@ -21,6 +21,16 @@ typedef struct {
      * 3 = visual line */
     int vim, vim_mode, vim_pending, vim_count;
     size_t vim_anchor;
+    /* named registers a-z (NULL when unused); + and * alias the kill ring */
+    char *vim_regs[26];
+    int vim_reg_linewise[26];
+    int vim_register_wait;
+    char vim_register;
+    /* text-object prefix after an operator: 0, 'i' or 'a' */
+    int vim_object_pending;
+    /* last change for '.' */
+    char vim_last_cmd, vim_last_motion, vim_last_replace;
+    int vim_last_count;
 } Editor;
 
 void ed_init(Editor *e);

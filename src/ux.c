@@ -1750,6 +1750,13 @@ const char *ux_mode_label(UxMode m) {
     }
 }
 
+void ux_vim_register_label(char reg, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    if (!reg) buf[0] = 0;
+    else if (reg == '+' || reg == '*') snprintf(buf, n, "clipboard");
+    else snprintf(buf, n, "register %c", reg);
+}
+
 const char *ux_vim_mode_label(int mode) {
     switch (mode) {
         case 0: return "-- INSERT --";

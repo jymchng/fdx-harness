@@ -334,6 +334,49 @@ static void test_vim_mode(void) {
     CHECK(ed_vim_key(&e, K_CHAR, 'o') == 1);
     CHECK(ed_vim_key(&e, K_CHAR, 'd') == 1 && strcmp(e.buf.s, "a\nc\n") == 0 && e.vim_mode == 1);
 
+    /* named registers and the clipboard alias */
+    ed_set_text(&e, "one two");
+    e.cur = 0; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, '"') == 1 && e.vim_register_wait == 1);
+    CHECK(ed_vim_key(&e, K_CHAR, 'a') == 1 && e.vim_register == 'a');
+    CHECK(ed_vim_key(&e, K_CHAR, 'y') == 1 && ed_vim_key(&e, K_CHAR, 'w') == 1);
+    e.cur = e.buf.len;
+    CHECK(ed_vim_key(&e, K_CHAR, '"') == 1 && ed_vim_key(&e, K_CHAR, 'a') == 1);
+    CHECK(ed_vim_key(&e, K_CHAR, 'p') == 1 && strcmp(e.buf.s, "one twoone ") == 0);
+    e.cur = 0;
+    CHECK(ed_vim_key(&e, K_CHAR, '"') == 1 && ed_vim_key(&e, K_CHAR, '+') == 1);
+    CHECK(ed_vim_key(&e, K_CHAR, 'y') == 1 && ed_vim_key(&e, K_CHAR, 'w') == 1);
+    e.cur = e.buf.len;
+    CHECK(ed_vim_key(&e, K_CHAR, '"') == 1 && ed_vim_key(&e, K_CHAR, '+') == 1);
+    CHECK(ed_vim_key(&e, K_CHAR, 'p') == 1);
+
+    /* dot repeats the last change */
+    ed_set_text(&e, "abcd");
+    e.cur = 0; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'x') == 1 && strcmp(e.buf.s, "bcd") == 0);
+    CHECK(ed_vim_key(&e, K_CHAR, '.') == 1 && strcmp(e.buf.s, "cd") == 0);
+    ed_set_text(&e, "abcd");
+    e.cur = 0; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'r') == 1 && ed_vim_key(&e, K_CHAR, 'X') == 1);
+    CHECK(ed_vim_key(&e, K_CHAR, '.') == 1 && strcmp(e.buf.s, "XXcd") == 0);
+
+    /* text objects */
+    ed_set_text(&e, "one two three");
+    e.cur = 1; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'd') == 1 && ed_vim_key(&e, K_CHAR, 'a') == 1 &&
+          ed_vim_key(&e, K_CHAR, 'w') == 1);
+    CHECK(strcmp(e.buf.s, "two three") == 0);
+    ed_set_text(&e, "say \"hi\" more");
+    e.cur = 6; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'd') == 1 && ed_vim_key(&e, K_CHAR, 'i') == 1 &&
+          ed_vim_key(&e, K_CHAR, '"') == 1);
+    CHECK(strcmp(e.buf.s, "say \"\" more") == 0);
+    ed_set_text(&e, "f(1, 2)");
+    e.cur = 3; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'd') == 1 && ed_vim_key(&e, K_CHAR, 'i') == 1 &&
+          ed_vim_key(&e, K_CHAR, '(') == 1);
+    CHECK(strcmp(e.buf.s, "f()") == 0);
+
     CHECK(ed_vim_key(&e, K_ESC, 0) == 1 && e.vim_mode == 0);
     e.vim = 0;
     CHECK(ed_vim_key(&e, K_CHAR, 'x') == 0);
