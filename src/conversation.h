@@ -134,6 +134,8 @@ char *conv_copy_block(const Msg *m, const char **kind);
 /* One-screen recap of the conversation: message counts, the tools that ran
  * and the last few user prompts. Caller frees. */
 char *conv_recap_text(const Conv *c);
+/* The nth latest agent reply with text (1 = latest), or NULL. Borrowed. */
+Msg *conv_nth_agent_reply(const Conv *c, int n);
 /* The whole conversation as plain text, one line per rendered row with every
  * detail expanded (the transcript view), for export to scrollback or an
  * editor. The caller frees it; NULL when there is nothing to export. */
