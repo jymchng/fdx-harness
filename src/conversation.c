@@ -1484,8 +1484,16 @@ const char *conv_line_link(Conv *c, size_t line) {
 /* First word of a tool activity summary ("Read", "Ran", "Modified" ...). */
 static void summary_verb(const char *summary, char *out, size_t n) {
     size_t i = 0;
-    while (summary[i] && summary[i] != ' ' && i + 1 < n) { out[i] = summary[i]; i++; }
+    while (summary[i] && summary[i] != ' ' && summary[i] != '(' && i + 1 < n) {
+        out[i] = summary[i]; i++;
+    }
     out[i] = 0;
+}
+
+/* Shell runs carry their output in the row detail, so they are never folded
+ * into a count row (the output would disappear). */
+static int summary_is_shell(const char *summary) {
+    return summary && strncmp(summary, "Bash(", 5) == 0;
 }
 
 static const char *verb_noun(const char *verb) {
@@ -1545,7 +1553,8 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
             Msg *m = c->msgs[i];
             int ok = !expand_all && m->type == MSG_ACTIVITY &&
                      (m->act.status == ACT_DONE || m->act.status == ACT_FAIL) &&
-                     m->act.summary && m->act.summary[0];
+                     m->act.summary && m->act.summary[0] &&
+                     !summary_is_shell(m->act.summary);
             if (!ok) { runlen[i++] = 1; continue; }
             char verb[32];
             summary_verb(m->act.summary, verb, sizeof verb);
@@ -1554,7 +1563,8 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
                 Msg *q = c->msgs[i + r];
                 if (q->type != MSG_ACTIVITY ||
                     (q->act.status != ACT_DONE && q->act.status != ACT_FAIL) ||
-                    !q->act.summary || !q->act.summary[0]) break;
+                    !q->act.summary || !q->act.summary[0] ||
+                    summary_is_shell(q->act.summary)) break;
                 char v2[32];
                 summary_verb(q->act.summary, v2, sizeof v2);
                 if (strcmp(v2, verb)) break;
