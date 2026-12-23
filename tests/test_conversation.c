@@ -200,18 +200,23 @@ static void test_inline_bold(void) {
     Conv c;
     conv_init(&c);
     Msg *m = conv_add_agent(&c);
-    const char *src = "**bold** plain";
+    const char *src = "**bold** *ital* _under_ plain";
     msg_append(m, src, strlen(src));
     SegLine **lines = NULL;
     size_t n = conv_build_lines(&c, 80, NULL, 0, &lines);
-    int bold = 0, plain = 0;
+    int bold = 0, ital = 0, ital2 = 0, plain = 0;
     for (size_t i = 0; i < n; i++)
         for (size_t j = 0; j < lines[i]->n; j++) {
             const char *t = lines[i]->segs[j].text;
-            if (t && strstr(t, "bold") && (lines[i]->segs[j].attr & AT_BOLD)) bold = 1;
-            if (t && strstr(t, "plain") && !(lines[i]->segs[j].attr & AT_BOLD)) plain = 1;
+            int at = lines[i]->segs[j].attr;
+            if (t && strstr(t, "bold") && (at & AT_BOLD)) bold = 1;
+            if (t && strstr(t, "ital") && (at & AT_ITALIC)) ital = 1;
+            if (t && strstr(t, "under") && (at & AT_ITALIC)) ital2 = 1;
+            if (t && strstr(t, "plain") && at == 0) plain = 1;
         }
     CHECK(bold);
+    CHECK(ital);
+    CHECK(ital2);
     CHECK(plain);
     conv_free(&c);
 }

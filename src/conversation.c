@@ -394,17 +394,18 @@ static void md_wrap_block(Md *md, const char *text, const char *prefix,
 
 /* ---- inline markers: **x** *x* __x__ _x_ `x` [label](url) ![alt](src) ---- */
 
-static void md_inline_range(Sb *b, Sb *mask, int bold, const char *s,
+static void md_inline_range(Sb *b, Sb *mask, int attrs, const char *s,
                             size_t from, size_t to, int depth);
 
-/* Append text and, when asked, one bold flag per byte for the styled path. */
-static void em_add(Sb *b, Sb *mask, const char *s, size_t n, int bold) {
+/* Append text and, when asked, one attribute byte per byte for the styled
+ * path (encoded as '0' + attribute bits). */
+static void em_add(Sb *b, Sb *mask, const char *s, size_t n, int attrs) {
     sb_addn(b, s, n);
-    if (mask) for (size_t i = 0; i < n; i++) sb_addch(mask, bold ? '1' : '0');
+    if (mask) for (size_t i = 0; i < n; i++) sb_addch(mask, (char)('0' + attrs));
 }
-static void em_ch(Sb *b, Sb *mask, char c, int bold) {
+static void em_ch(Sb *b, Sb *mask, char c, int attrs) {
     sb_addch(b, c);
-    if (mask) sb_addch(mask, bold ? '1' : '0');
+    if (mask) sb_addch(mask, (char)('0' + attrs));
 }
 
 static size_t md_find_close(const char *s, size_t from, size_t to, char c, size_t run) {
@@ -422,13 +423,13 @@ static size_t md_find_close(const char *s, size_t from, size_t to, char c, size_
     return (size_t)-1;
 }
 
-static void md_inline_range(Sb *b, Sb *mask, int bold, const char *s,
+static void md_inline_range(Sb *b, Sb *mask, int attrs, const char *s,
                             size_t from, size_t to, int depth) {
-    if (depth > 8) { em_add(b, mask, s + from, to - from, bold); return; }
+    if (depth > 8) { em_add(b, mask, s + from, to - from, attrs); return; }
     size_t i = from;
     while (i < to) {
         char c = s[i];
-        if (c == '\\' && i + 1 < to) { em_ch(b, mask, s[i + 1], bold); i += 2; continue; }
+        if (c == '\\' && i + 1 < to) { em_ch(b, mask, s[i + 1], attrs); i += 2; continue; }
         if (c == '`') {
             size_t j = i;
             while (j < to && s[j] == '`') j++;
@@ -441,8 +442,8 @@ static void md_inline_range(Sb *b, Sb *mask, int bold, const char *s,
                     k = kk;
                 } else k++;
             }
-            if (close != (size_t)-1) { em_add(b, mask, s + j, close - j, bold); i = close + run; }
-            else { em_add(b, mask, s + i, run, bold); i = j; }
+            if (close != (size_t)-1) { em_add(b, mask, s + j, close - j, attrs); i = close + run; }
+            else { em_add(b, mask, s + i, run, attrs); i = j; }
             continue;
         }
         if (c == '*' || c == '_') {
@@ -455,11 +456,13 @@ static void md_inline_range(Sb *b, Sb *mask, int bold, const char *s,
                 size_t cl = close;
                 while (cl < to && s[cl] == c) cl++;
                 size_t consume = run < cl - close ? run : cl - close;
-                md_inline_range(b, mask, bold || run >= 2, s, i + consume, close, depth + 1);
+                md_inline_range(b, mask, attrs | (run >= 3 ? (AT_BOLD | AT_ITALIC)
+                                                            : run == 2 ? AT_BOLD : AT_ITALIC),
+                            s, i + consume, close, depth + 1);
                 i = close + consume;
                 continue;
             }
-            em_add(b, mask, s + i, run, bold);
+            em_add(b, mask, s + i, run, attrs);
             i = j;
             continue;
         }
@@ -470,17 +473,17 @@ static void md_inline_range(Sb *b, Sb *mask, int bold, const char *s,
                 size_t e = q + 2;
                 while (e < to && s[e] != ')') e++;
                 if (e < to) {
-                    if (q == lb) em_add(b, mask, s + q + 2, e - q - 2, bold);   /* empty label: url */
-                    else md_inline_range(b, mask, bold, s, lb, q, depth + 1);
+                    if (q == lb) em_add(b, mask, s + q + 2, e - q - 2, attrs);   /* empty label: url */
+                    else md_inline_range(b, mask, attrs, s, lb, q, depth + 1);
                     i = e + 1;
                     continue;
                 }
             }
-            em_ch(b, mask, c, bold);
+            em_ch(b, mask, c, attrs);
             i++;
             continue;
         }
-        em_ch(b, mask, c, bold);
+        em_ch(b, mask, c, attrs);
         i++;
     }
 }
@@ -819,10 +822,10 @@ static int md_push_styled(Md *md, const char *text, const char *mask) {
     else seg_add(&l, "  ", FG_DEFAULT, 0);
     size_t len = strlen(text), i = 0;
     while (i < len) {
-        int bold = mask && mask[i] == '1';
+        int at = mask ? (mask[i] - '0') : 0;
         size_t j = i;
-        while (j < len && ((mask && mask[j] == '1') == bold)) j++;
-        seg_addn(&l, text + i, j - i, FG_DEFAULT, bold ? AT_BOLD : 0);
+        while (j < len && ((mask ? (mask[j] - '0') : 0) == at)) j++;
+        seg_addn(&l, text + i, j - i, FG_DEFAULT, at);
         i = j;
     }
     push_line(md->out, l);

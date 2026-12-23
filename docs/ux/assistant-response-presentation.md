@@ -116,8 +116,11 @@ carried out of the parser as a per-byte mask, and a paragraph line that fits
 unwrapped is emitted as segments with `AT_BOLD`, so the emphasis is visible
 instead of only removed.
 
-Known limits: the text attribute set has only bold, dim and reverse, so
-italic cannot be represented; `~~strike~~` stays literal, which matches the
-reference capture (`research/fdx/parity-markdown/cc-inline.ansi` and
-`fdx-inline.ansi`). Long lines fall back to the plain wrapping path (text is
-still correct, the bold attribute is dropped).
+The attribute set now covers bold, dim, reverse, italic, underline and
+strikethrough (`AT_*`), emitted as SGR 1/2/7/3/4/9; terminals that do not
+understand a code simply ignore it, which is the graceful fallback. `*x*` and
+`_x_` carry `AT_ITALIC`, `**x**`/`__x__` carry `AT_BOLD`, and `***x***` carries
+both. `~~strike~~` stays literal because the reference does not render it
+either (`research/fdx/parity-markdown/cc-inline.ansi` and `fdx-inline.ansi`);
+`AT_STRIKE` exists for callers that want it. Long lines fall back to the plain
+wrapping path (text is still correct, the attributes are dropped).
