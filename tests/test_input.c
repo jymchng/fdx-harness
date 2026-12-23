@@ -461,6 +461,22 @@ static void test_shell_history(void) {
     ed_set_text(&e, "draft");
     ed_history_prev(&e);
     CHECK(strcmp(e.buf.s, "!make test") == 0);
+
+    ed_free(&e);
+}
+
+static void test_replace_range(void) {
+    Editor e; ed_init(&e);
+    ed_set_text(&e, "hello :smi world");
+    CHECK(ed_replace_range(&e, 6, 10, ":smile:") == 0);
+    CHECK(strcmp(e.buf.s, "hello :smile: world") == 0);
+    CHECK(e.cur == 13);
+    ed_undo(&e);
+    CHECK(strcmp(e.buf.s, "hello :smi world") == 0);
+    CHECK(ed_replace_range(&e, 9, 2, "x") == -1);   /* bad range */
+    ed_set_text(&e, "hi :smi");
+    CHECK(ed_complete_emoji(&e, 3, ":smile:") == 0);
+    CHECK(strcmp(e.buf.s, "hi :smile: ") == 0 && e.cur == e.buf.len);
     ed_free(&e);
 }
 
@@ -491,6 +507,7 @@ int main(void) {
     test_shell_completion();
     test_shell_history();
     test_shell_job_parse();
+    test_replace_range();
     if (fails == 0) printf("test_input: all checks passed\n");
     else printf("test_input: %d FAILURES\n", fails);
     return fails ? 1 : 0;

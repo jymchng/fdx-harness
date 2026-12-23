@@ -37,7 +37,7 @@ typedef enum {
     ST_EXIT
 } AppState;
 
-enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT };
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI };
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
@@ -148,6 +148,9 @@ typedef struct {
     char theme_import_conflict[16];
     char theme_import_preview[512];
     int theme_import_ready;
+    /* recently completed emoji shortcodes, newest first */
+    char emoji_recent[8][32];
+    int emoji_nrecent;
     /* /config import=<json> is previewed first; import_apply commits it. */
     char config_import_json[4096];
     char config_import_conflict[16];
