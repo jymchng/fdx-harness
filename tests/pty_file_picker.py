@@ -215,7 +215,8 @@ def behaviour():
         check("Backspace widens the command menu",
               app.wait(lambda t: "/agents" in t and "/clear" in t, 3), app)
         # the window is 5 rows: keep scrolling until /help enters it (the
-        # exact number depends on how many commands exist)
+        # exact number depends on how many commands exist, so a fixed count
+        # breaks every time a command is added)
         scrolled = False
         for _ in range(60):
             app.send("\x1b[B")                     # Down: 5-row window scrolls
