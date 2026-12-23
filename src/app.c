@@ -1817,6 +1817,34 @@ static size_t items_common_prefix(char **items, size_t n) {
     return l;
 }
 
+/* /autocompact overlay: threshold slider matching the reference dialog,
+ * plus an explicit off entry. */
+static void app_open_autocompact(App *ap) {
+    int n = ux_autocompact_slider_count();
+    char **items = xmalloc((size_t)n * sizeof *items);
+    char **descs = xmalloc((size_t)n * sizeof *descs);
+    for (int i = 0; i < n; i++) {
+        items[i] = xstrdup(ux_autocompact_slider_label(i));
+        int pct = ux_autocompact_slider_pct(i);
+        if (pct == 0) descs[i] = xstrdup("no automatic compaction");
+        else if (pct == 85) descs[i] = xstrdup("default: compact at 85% of the window");
+        else descs[i] = xstrdupf("compact at %d%% of the window", pct);
+    }
+    popup_set_owned(ap, POPUP_AUTOCOMPACT, items, descs, (size_t)n);
+    ap->popup.sel = ux_autocompact_slider_index(ap->cfg.autocompact_pct);
+    long ctx = ap->cur ? ap->cur->context_tokens : 0;
+    long win = ap->cur ? ap->cur->context_window : 0;
+    if (win > 0)
+        snprintf(ap->popup.notice, sizeof ap->popup.notice,
+                 "Auto-compact · now %d%% · context %ld/%ld · ←/→ choose · enter apply · esc cancel",
+                 ap->cfg.autocompact_pct, ctx, win);
+    else
+        snprintf(ap->popup.notice, sizeof ap->popup.notice,
+                 "Auto-compact · now %d%% · context window unknown · ←/→ choose · enter apply · esc cancel",
+                 ap->cfg.autocompact_pct);
+    ap->dirty = 1;
+}
+
 void app_popup_accept(App *ap) {
     if (ap->popup.kind == POPUP_NONE || ap->popup.n == 0) return;
     if (ap->popup.kind == POPUP_SHELL) {
@@ -1842,6 +1870,19 @@ void app_popup_accept(App *ap) {
                               ap->popup.items[ap->popup.sel], 8);
         }
         app_popup_close(ap);
+        return;
+    }
+    if (ap->popup.kind == POPUP_AUTOCOMPACT) {
+        int pct = ux_autocompact_slider_pct(ap->popup.sel);
+        ap->cfg.autocompact_pct = pct;
+        int live = ap->cur && ap->cur->attached ? tui_set_autocompact(ap->cur, pct) : -1;
+        char label[64];
+        if (pct == 0) snprintf(label, sizeof label, "off");
+        else snprintf(label, sizeof label, "at %d%%", pct);
+        sys_msg(ap, xstrdupf("autocompact %s · %s", label,
+                             live == 0 ? "session updated" : "applies to new sessions"));
+        app_popup_close(ap);
+        ap->dirty = 1;
         return;
     }
     if (ap->popup.kind == POPUP_MODEL) {
@@ -4090,6 +4131,25 @@ void app_do_command(App *ap, const char *line) {
         sys_msg(ap, xstrdupf("Now working in %s (the attached session keeps its own project).",
                              real));
         ap->dirty = 1;
+    } else if (!strcmp(cmd, "/autocompact")) {
+        if (!arg[0]) { app_open_autocompact(ap); return; }
+        int pct = ap->cfg.autocompact_pct;
+        int change = ux_autocompact_parse(arg, pct, &pct);
+        if (change < 0) {
+            sys_msg_error(ap, "Usage: /autocompact [on|off|N|status] (N = percent)");
+            return;
+        }
+        char label[64];
+        if (pct == 0) snprintf(label, sizeof label, "off");
+        else snprintf(label, sizeof label, "at %d%%", pct);
+        if (change == 0) {
+            sys_msg(ap, xstrdupf("autocompact %s", label));
+            return;
+        }
+        ap->cfg.autocompact_pct = pct;
+        int live = ap->cur && ap->cur->attached ? tui_set_autocompact(ap->cur, pct) : -1;
+        sys_msg(ap, xstrdupf("autocompact %s · %s", label,
+                             live == 0 ? "session updated" : "applies to new sessions"));
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
     else if (!strcmp(cmd, "/loop")) {
         if (!arg[0]) {
@@ -4663,6 +4723,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 }
                 break;
             case K_LEFT:
+                if (ap->popup.kind == POPUP_AUTOCOMPACT && ap->popup.sel > 0) { ap->popup.sel--; ap->dirty = 1; return; }
                 if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, -1); return; }
                 if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode == 1) {
                     int role = ap->popup.theme_role;
@@ -4672,6 +4733,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 }
                 break;
             case K_RIGHT:
+                if (ap->popup.kind == POPUP_AUTOCOMPACT && ap->popup.sel < (int)ap->popup.n - 1) { ap->popup.sel++; ap->dirty = 1; return; }
                 if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, 1); return; }
                 if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode == 1) {
                     int role = ap->popup.theme_role;
