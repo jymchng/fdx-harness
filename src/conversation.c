@@ -411,6 +411,7 @@ static void em_ch(Sb *b, Sb *mask, char c, int attrs) {
 static size_t md_find_close(const char *s, size_t from, size_t to, char c, size_t run) {
     size_t i = from;
     while (i < to) {
+        if (s[i] == '\\' && i + 1 < to) { i += 2; continue; }   /* escaped */
         if (s[i] != c) { i++; continue; }
         size_t j = i;
         while (j < to && s[j] == c) j++;

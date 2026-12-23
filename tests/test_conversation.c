@@ -594,6 +594,12 @@ int main(void) {
         CHECK(has(hr, "  ---\n"));
         CHECK(!has(hr, "────"));
         free(hr);
+        /* an escaped delimiter never closes emphasis */
+        char *es = render_md("\\**bold?\\** and `a\\*b`", 80);
+        CHECK(has(es, "*bold?*"));
+        CHECK(!has(es, "\\*bold"));
+        CHECK(has(es, "a\\*b"));     /* code spans keep the backslash */
+        free(es);
         char *o = render_md("```c\nint main(void) {\n    return 0;\n}\n```", 80);
         CHECK(has(o, "● int main(void) {\n"));
         CHECK(has(o, "\n      return 0;\n"));

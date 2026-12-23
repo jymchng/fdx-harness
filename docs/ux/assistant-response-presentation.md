@@ -192,3 +192,13 @@ or `---` - are recognized as headings too, so the underline never turns into a
 horizontal rule by accident. Thematic breaks (`---`, `***`, `___`) render as
 the reference's short literal `---`. Captures: `research/fdx/parity-markdown/cc-headings.ansi` and
 `fdx-headings.ansi`.
+
+## Escaping
+
+A backslash escapes the next markdown delimiter (`\*`, `\_`, `` \` ``,
+`\[`, `\\`, …), and an escaped delimiter never opens or closes emphasis:
+`\**bold?\**` renders as `*bold?*` - the escaped stars stay literal around
+the emphasised word. Code spans keep backslashes verbatim (`a\*b`), like the
+reference. Block starts are only recognised when unescaped (`\#` is text, not
+a heading; `\-` is not a list). Captures:
+`research/fdx/parity-markdown/cc-escape.ansi` and `fdx-escape.ansi`.
