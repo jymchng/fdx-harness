@@ -146,6 +146,101 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_agent_action_enabled("Running", 'p'));
     CHECK(!ux_agent_action_enabled("Paused", 'p') && !ux_agent_action_enabled("Completed", 'p'));
     CHECK(!ux_agent_action_enabled("Stopped", 's'));
+    CHECK(!strcmp(ux_team_filter_name(UX_TEAM_RUNNING), "running"));
+    CHECK(ux_team_matches("lead-1", "hello", "Running", "", UX_TEAM_RUNNING));
+    CHECK(!ux_team_matches("lead-1", "hello", "Completed", "", UX_TEAM_RUNNING));
+    CHECK(ux_team_matches("coder-2", "nested", "Completed", "coder", UX_TEAM_ALL));
+    CHECK(!ux_team_matches("coder-2", "nested", "Completed", "zzz", UX_TEAM_ALL));
+    CHECK(ux_team_matches("x", "y", "Paused", "", UX_TEAM_PAUSED));
+    CHECK(!strcmp(ux_team_sort_name(UX_TEAM_SORT_ELAPSED), "elapsed"));
+    CHECK(!strcmp(ux_team_sort_name(99), "default"));
+    CHECK(!strcmp(ux_team_group_name(UX_TEAM_GROUP_PARENT), "parent"));
+    CHECK(!strcmp(ux_team_group_name(99), "off"));
+    CHECK(!strcmp(ux_team_status_group("Running"), "running"));
+    CHECK(!strcmp(ux_team_status_group("Paused"), "paused"));
+    CHECK(!strcmp(ux_team_status_group("Failed"), "stopped"));
+    CHECK(!strcmp(ux_team_status_group("Completed"), "completed"));
+    UxTeamAgent rv[2] = {
+        { "lead-1", "Completed", "main", "hello", 12, 0, "remember" },
+        { "coder-2", "Running", "lead-1", "nested|x", 5, 2 },
+    };
+    char *rm = ux_team_roster(rv, 2, UX_ROSTER_MD);
+    CHECK(rm && strstr(rm, "| lead-1 | Completed | main | 12s | hello | 0 | remember |"));
+    CHECK(rm && strstr(rm, "nested\\|x"));
+    free(rm);
+    char *rj = ux_team_roster(rv, 2, UX_ROSTER_JSON);
+    CHECK(rj && strstr(rj, "\"name\":\"coder-2\""));
+    CHECK(rj && strstr(rj, "\"elapsed_seconds\":5") && strstr(rj, "\"queued\":2"));
+    CHECK(rj && strstr(rj, "\"note\":\"remember\""));
+    CHECK(!strcmp(ux_roster_format_ext(UX_ROSTER_JSON), "json"));
+    CHECK(!strcmp(ux_roster_format_name(UX_ROSTER_MD), "Markdown"));
+    free(rj);
+
+    UxRosterEntry rows[8];
+    size_t nr = 0;
+    char rerr[128];
+    const char *md = "| Agent | Status | Parent | Elapsed | Task | Queued |\n"
+                     "| --- | --- | --- | --- | --- | --- |\n"
+                     "| lead-1 | Completed | main | 12s | hello | 0 |\n"
+                     "| coder-2 | Running | lead-1 | 5s | nested\\|x | 2 |\n";
+    CHECK(ux_roster_parse(md, rows, 8, &nr, rerr, sizeof rerr) == 0);
+    CHECK(nr == 2 && !strcmp(rows[0].name, "lead-1") && !strcmp(rows[0].status, "Completed"));
+    CHECK(!strcmp(rows[1].task, "nested|x"));
+    const char *js = "[{\"name\":\"lead-1\",\"status\":\"Running\",\"task\":\"hello\"}]";
+    CHECK(ux_roster_parse(js, rows, 8, &nr, rerr, sizeof rerr) == 0 && nr == 1);
+    CHECK(ux_roster_parse("{}", rows, 8, &nr, rerr, sizeof rerr) == -1);
+    char warn[1024];
+    const char *badmd =
+        "| Agent | Status | Parent | Elapsed | Task | Queued |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
+        "| lead-1 | Running | main | 1s | a | 0 |\n"
+        "| lead-1 | Completed | main | 2s | b | 0 |\n"
+        "| ghost | banana | main | 3s | c | 0 |\n"
+        "{\"name\":\"mixed\"}\n";
+    CHECK(ux_roster_parse_ex(badmd, rows, 8, &nr, rerr, sizeof rerr, warn, sizeof warn) == 0);
+    CHECK(nr == 2);
+    CHECK(strstr(warn, "duplicate agent name \"lead-1\""));
+    CHECK(strstr(warn, "unrecognized status \"banana\""));
+    CHECK(strstr(warn, "mixed formats"));
+    CHECK(ux_roster_parse_policy(badmd, rows, 8, &nr, rerr, sizeof rerr, warn, sizeof warn,
+                                  UX_DUP_KEEP_LAST) == 0);
+    CHECK(nr == 2 && !strcmp(rows[0].name, "lead-1"));
+    CHECK(!strcmp(rows[0].status, "Completed") && !strcmp(rows[0].task, "b"));
+    CHECK(strstr(warn, "kept last"));
+    CHECK(ux_roster_parse_policy(badmd, rows, 8, &nr, rerr, sizeof rerr, warn, sizeof warn,
+                                  UX_DUP_MERGE) == 0);
+    CHECK(nr == 2 && !strcmp(rows[0].status, "Completed") && !strcmp(rows[0].task, "b"));
+    CHECK(strstr(warn, "merged") && strstr(warn, "preview:"));
+    CHECK(!strcmp(ux_dup_policy_name(UX_DUP_MERGE), "merge-fields"));
+    CHECK(!strcmp(ux_dup_policy_name(UX_DUP_KEEP_FIRST), "keep-first"));
+    const char *badjson = "[{\"name\":\"a\",\"status\":\"Running\",\"bogus\":1},"
+                          "{\"status\":\"Completed\"}]";
+    CHECK(ux_roster_parse_ex(badjson, rows, 8, &nr, rerr, sizeof rerr, warn, sizeof warn) == 0);
+    CHECK(nr == 1);
+    CHECK(strstr(warn, "unknown field \"bogus\""));
+    CHECK(strstr(warn, "missing name"));
+    UxTeamAgent cur[2] = {
+        { "lead-1", "Completed", "main", "hello", 12, 0, "remember" },
+        { "coder-2", "Completed", "lead-1", "nested", 5, 0 },
+    };
+    UxRosterEntry imp[2] = {
+        { .name = "lead-1", .status = "Running", .parent = "lead-0", .queued = 2,
+          .task = "hello", .note = "imported-note" },
+        { .name = "ghost", .status = "Completed", .task = "gone" },
+    };
+    char *rd = ux_roster_diff(cur, 2, imp, 2);
+    CHECK(rd && strstr(rd, "~ lead-1") && strstr(rd, "Completed -> Running"));
+    CHECK(rd && strstr(rd, "parent main -> lead-0") && strstr(rd, "queued 0 -> 2"));
+    CHECK(rd && strstr(rd, "note \"remember\" -> \"imported-note\""));
+    CHECK(rd && strstr(rd, "- coder-2") && strstr(rd, "+ ghost"));
+    CHECK(rd && strstr(rd, "Summary: 0 unchanged") && strstr(rd, "1 changed") &&
+          strstr(rd, "1 missing") && strstr(rd, "1 new"));
+    free(rd);
+    char *rdj = ux_roster_diff_fmt(cur, 2, imp, 2, UX_ROSTER_JSON);
+    CHECK(rdj && strstr(rdj, "\"summary\"") && strstr(rdj, "\"changed\":1"));
+    CHECK(rdj && strstr(rdj, "\"status\":[\"Completed\",\"Running\"]"));
+    CHECK(rdj && strstr(rdj, "\"queued\":[0,2]"));
+    free(rdj);
     char bc[128];
     ux_agent_breadcrumb("lead-1", "coder-2", bc, sizeof bc);
     CHECK(!strcmp(bc, "From main / lead-1 / coder-2"));
@@ -194,6 +289,11 @@ static void test_permissions_and_modes(void) {
     CHECK(!strcmp(ux_summary_format_ext(UX_SUMMARY_JSON), "json"));
     CHECK(!strcmp(ux_summary_format_ext(UX_SUMMARY_MD), "md"));
     CHECK(!strcmp(ux_summary_format_ext(UX_SUMMARY_TEXT), "txt"));
+    char mline[128];
+    ux_subagent_msg_line(0, "queued", "hello", mline, sizeof mline);
+    CHECK(strstr(mline, "↳") && strstr(mline, "queued") && strstr(mline, "hello"));
+    ux_subagent_msg_line(0, "failed", "retry me", mline, sizeof mline);
+    CHECK(strstr(mline, "failed") && strstr(mline, "retry me"));
 
     /* plan approval: the reference's default is manual, not accept-edits */
     CHECK(UX_PLAN_MANUAL == 0 && UX_PLAN_ACCEPT_EDITS == 1 && UX_PLAN_KEEP == 2);

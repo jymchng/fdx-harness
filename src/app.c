@@ -39,6 +39,8 @@
 /* ---- helpers ---- */
 static void toast(App *ap, UxToastKind kind, const char *text);
 
+static JVal *team_agent_by_name(App *ap, const char *name);
+static void team_mark_acked(App *ap, const char *name);
 static void sys_msg(App *ap, const char *text) {
     if (!ap->cur) return;
     conv_add_system(&ap->cur->conv, text);
@@ -2779,6 +2781,7 @@ void app_do_command(App *ap, const char *line) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
         j_free(ap->team);
         ap->team = tui_team_fetch(ap->cur);
+        team_refresh_view(ap);
         ap->team_sel = 0;
         ap->state = ST_TEAM;
     } else if (!strcmp(cmd, "/new")) {
@@ -3567,6 +3570,7 @@ static void dispatch_conversation(App *ap, Key *k) {
         case CTRL_KEY('t'): {
             j_free(ap->team);
             ap->team = tui_team_fetch(ap->cur);
+        team_refresh_view(ap);
             ap->team_sel = 0;
             ap->state = ST_TEAM;
             return;
@@ -4219,16 +4223,282 @@ static void copy_current_block(App *ap) {
 /* ---- team panel helpers ---- */
 
 static JVal *team_selected_agent(App *ap) {
-    if (!ap->team) return NULL;
-    size_t n = j_arr_len(ap->team);
-    if (ap->team_sel < 0 || (size_t)ap->team_sel >= n) return NULL;
-    return j_arr_get(ap->team, (size_t)ap->team_sel);
+    if (!ap->team || !ap->team_view) return NULL;
+    if (ap->team_sel < 0 || (size_t)ap->team_sel >= ap->team_view_n) return NULL;
+    return j_arr_get(ap->team, (size_t)ap->team_view[ap->team_sel]);
 }
 
 static int team_is_acked(App *ap, const char *name) {
     for (int i = 0; name && i < ap->team_nack; i++)
         if (!strcmp(ap->team_ack[i], name)) return 1;
     return 0;
+}
+
+int team_is_marked(App *ap, const char *name) {
+    for (int i = 0; name && i < ap->team_nmarked; i++)
+        if (!strcmp(ap->team_marked[i], name)) return 1;
+    return 0;
+}
+
+const char *agent_note(const App *ap, const char *name) {
+    for (int i = 0; name && i < ap->agent_nnotes; i++)
+        if (!strcmp(ap->agent_notes[i].name, name)) return ap->agent_notes[i].note;
+    return "";
+}
+
+static void agent_note_set(App *ap, const char *name, const char *note) {
+    if (!name || !*name) return;
+    for (int i = 0; i < ap->agent_nnotes; i++) {
+        if (strcmp(ap->agent_notes[i].name, name) != 0) continue;
+        snprintf(ap->agent_notes[i].note, sizeof ap->agent_notes[i].note, "%s", note ? note : "");
+        return;
+    }
+    if (ap->agent_nnotes >= 32) return;
+    snprintf(ap->agent_notes[ap->agent_nnotes].name, sizeof ap->agent_notes[0].name, "%s", name);
+    snprintf(ap->agent_notes[ap->agent_nnotes].note, sizeof ap->agent_notes[0].note, "%s",
+             note ? note : "");
+    ap->agent_nnotes++;
+}
+
+static void team_toggle_mark(App *ap, const char *name) {
+    if (!name || !*name) return;
+    for (int i = 0; i < ap->team_nmarked; i++) {
+        if (strcmp(ap->team_marked[i], name) != 0) continue;
+        memmove(&ap->team_marked[i], &ap->team_marked[i + 1],
+                (size_t)(ap->team_nmarked - i - 1) * sizeof ap->team_marked[0]);
+        ap->team_nmarked--;
+        return;
+    }
+    if (ap->team_nmarked < 32)
+        snprintf(ap->team_marked[ap->team_nmarked++], sizeof ap->team_marked[0], "%s", name);
+}
+
+/* Group key for the team panel: parent name ("main" for roots) or status. */
+const char *team_group_key(App *ap, JVal *a) {
+    if (ap->team_group == UX_TEAM_GROUP_PARENT) {
+        const char *p = j_as_str(j_obj_get(a, "parent"), "");
+        return p[0] ? p : "main";
+    }
+    return ux_team_status_group(j_as_str(j_obj_get(a, "status"), ""));
+}
+
+static int team_status_rank(const char *status) {
+    const char *g = ux_team_status_group(status);
+    if (!strcmp(g, "running")) return 0;
+    if (!strcmp(g, "paused")) return 1;
+    if (!strcmp(g, "completed")) return 2;
+    return 3;   /* stopped */
+}
+
+/* Stable ordering: group, then the chosen sort, then name. */
+static int team_cmp(App *ap, int ia, int ib) {
+    JVal *a = j_arr_get(ap->team, (size_t)ia), *b = j_arr_get(ap->team, (size_t)ib);
+    const char *na = j_as_str(j_obj_get(a, "name"), "");
+    const char *nb = j_as_str(j_obj_get(b, "name"), "");
+    if (ap->team_group != UX_TEAM_GROUP_NONE) {
+        int c = strcasecmp(team_group_key(ap, a), team_group_key(ap, b));
+        if (c) return c;
+    }
+    if (ap->team_sort == UX_TEAM_SORT_STATUS) {
+        int c = team_status_rank(j_as_str(j_obj_get(a, "status"), "")) -
+                team_status_rank(j_as_str(j_obj_get(b, "status"), ""));
+        if (c) return c;
+    } else if (ap->team_sort == UX_TEAM_SORT_ELAPSED) {
+        long ea = j_as_long(j_obj_get(a, "elapsed_seconds"), 0);
+        long eb = j_as_long(j_obj_get(b, "elapsed_seconds"), 0);
+        if (ea != eb) return ea < eb ? 1 : -1;   /* longest first */
+    } else if (ap->team_sort == UX_TEAM_SORT_NAME) {
+        int c = strcasecmp(na, nb);
+        if (c) return c;
+    }
+    return strcasecmp(na, nb);
+}
+
+/* Rebuild the filtered team index list; keep the selected agent by name. */
+void team_refresh_view(App *ap) {
+    char keep[32] = "";
+    if (ap->team_view && ap->team_sel >= 0 && (size_t)ap->team_sel < ap->team_view_n) {
+        JVal *a = j_arr_get(ap->team, (size_t)ap->team_view[ap->team_sel]);
+        snprintf(keep, sizeof keep, "%s", j_as_str(j_obj_get(a, "name"), ""));
+    }
+    free(ap->team_view);
+    size_t total = ap->team ? j_arr_len(ap->team) : 0;
+    ap->team_view = xmalloc((total ? total : 1) * sizeof *ap->team_view);
+    ap->team_view_n = 0;
+    const char *q = ap->team_search_ed.buf.s;
+    for (size_t i = 0; i < total; i++) {
+        JVal *a = j_arr_get(ap->team, i);
+        if (ux_team_matches(j_as_str(j_obj_get(a, "name"), ""),
+                            j_as_str(j_obj_get(a, "task"), ""),
+                            j_as_str(j_obj_get(a, "status"), ""), q, ap->team_filter))
+            ap->team_view[ap->team_view_n++] = (int)i;
+    }
+    if (ap->team_group != UX_TEAM_GROUP_NONE || ap->team_sort != UX_TEAM_SORT_DEFAULT) {
+        /* stable insertion sort over the filtered indices */
+        for (size_t i = 1; i < ap->team_view_n; i++) {
+            int x = ap->team_view[i];
+            size_t j = i;
+            while (j > 0 && team_cmp(ap, ap->team_view[j - 1], x) > 0) {
+                ap->team_view[j] = ap->team_view[j - 1];
+                j--;
+            }
+            ap->team_view[j] = x;
+        }
+    }
+    if (keep[0])
+        for (size_t i = 0; i < ap->team_view_n; i++) {
+            JVal *a = j_arr_get(ap->team, (size_t)ap->team_view[i]);
+            if (!strcmp(j_as_str(j_obj_get(a, "name"), ""), keep)) {
+                ap->team_sel = (int)i;
+                return;
+            }
+        }
+    if (ap->team_sel >= (int)ap->team_view_n)
+        ap->team_sel = ap->team_view_n ? (int)ap->team_view_n - 1 : 0;
+    if (ap->team_sel < 0) ap->team_sel = 0;
+}
+
+/* Marked agents, or the selected row when nothing is marked. */
+static int team_targets(App *ap, const char *targets[], int max) {
+    int nt = 0;
+    if (ap->team_nmarked) {
+        for (int i = 0; i < ap->team_nmarked && nt < max; i++) targets[nt++] = ap->team_marked[i];
+    } else {
+        JVal *a = team_selected_agent(ap);
+        const char *name = j_as_str(j_obj_get(a, "name"), "");
+        if (name[0]) targets[nt++] = name;
+    }
+    return nt;
+}
+
+/* Apply one manager operation to every marked agent, or to the selected row
+ * when nothing is marked, and summarize each result in the footer. */
+static void team_apply(App *ap, const char *method, const char *verb) {
+    const char *targets[32];
+    int nt = team_targets(ap, targets, 32);
+    if (!nt || !ap->cur) return;
+    Sb res; sb_init(&res);
+    int ok = 0, bad = 0;
+    for (int i = 0; i < nt; i++) {
+        int rc = tui_team_op(ap->cur, method, targets[i]);
+        if (rc == 0) ok++; else bad++;
+        sb_addf(&res, "%s%s: %s", i ? " · " : "", targets[i], rc == 0 ? "ok" : "failed");
+    }
+    snprintf(ap->team_note, sizeof ap->team_note, "%s %d/%d · %s", verb, ok, nt, res.s);
+    ap->team_note_err = bad > 0;
+    sb_free(&res);
+    j_free(ap->team);
+    ap->team = tui_team_fetch(ap->cur);
+    team_refresh_view(ap);
+}
+
+/* Send the composer text to every target and summarize each result. */
+static void team_message_send(App *ap) {
+    if (!ap->cur || ap->team_msg_ed.buf.len == 0) return;
+    Sb res; sb_init(&res);
+    int ok = 0, bad = 0;
+    for (int i = 0; i < ap->team_msg_nt; i++) {
+        int rc = tui_team_message(ap->cur, ap->team_msg_targets[i], ap->team_msg_ed.buf.s);
+        if (rc == 0) ok++; else bad++;
+        sb_addf(&res, "%s%s: %s", i ? " · " : "", ap->team_msg_targets[i],
+                rc == 0 ? "ok" : "failed");
+    }
+    snprintf(ap->team_note, sizeof ap->team_note, "messaged %d/%d · %s", ok,
+             ap->team_msg_nt, res.s);
+    ap->team_note_err = bad > 0;
+    sb_free(&res);
+    ap->team_msg_active = 0;
+    ed_clear(&ap->team_msg_ed);
+}
+
+/* Acknowledge every marked completed/failed agent (or the selected one). */
+static void team_ack(App *ap) {
+    const char *targets[32];
+    int nt = team_targets(ap, targets, 32);
+    int ok = 0, skipped = 0;
+    for (int i = 0; i < nt; i++) {
+        JVal *a = team_agent_by_name(ap, targets[i]);
+        const char *status = j_as_str(j_obj_get(a, "status"), "");
+        if (!ux_agent_action_enabled(status, 'a')) { skipped++; continue; }
+        team_mark_acked(ap, targets[i]);
+        ok++;
+    }
+    if (nt == 0) {
+        snprintf(ap->team_note, sizeof ap->team_note, "no agent selected");
+        ap->team_note_err = 1;
+    } else {
+        snprintf(ap->team_note, sizeof ap->team_note, "acknowledged %d/%d%s", ok, nt,
+                 skipped ? " (not completed/failed)" : "");
+        ap->team_note_err = ok == 0;
+    }
+}
+
+/* Export the visible team view (filtered, sorted, grouped order) and copy it
+ * to the yank ring. */
+static void team_export_build(App *ap) {
+    size_t n = ap->team_view_n;
+    UxTeamAgent *v = xcalloc(n ? n : 1, sizeof *v);
+    for (size_t i = 0; i < n; i++) {
+        JVal *a = j_arr_get(ap->team, (size_t)ap->team_view[i]);
+        v[i].name = j_as_str(j_obj_get(a, "name"), "");
+        v[i].status = j_as_str(j_obj_get(a, "status"), "");
+        v[i].parent = j_as_str(j_obj_get(a, "parent"), "");
+        v[i].task = j_as_str(j_obj_get(a, "task"), "");
+        v[i].elapsed = j_as_long(j_obj_get(a, "elapsed_seconds"), 0);
+        v[i].queued = (int)j_as_long(j_obj_get(a, "pending_messages"), 0);
+        v[i].note = agent_note(ap, v[i].name);
+    }
+    free(ap->team_export_text);
+    ap->team_export_text = ux_team_roster(v, n, ap->team_export_format);
+    ed_kill_push(ap->team_export_text);
+    snprintf(ap->team_note, sizeof ap->team_note, "roster copied (%s, %zu agent%s)",
+             ux_roster_format_name(ap->team_export_format), n, n == 1 ? "" : "s");
+    ap->team_note_err = 0;
+    free(v);
+}
+
+/* Parse the pasted roster and show a read-only diff; never touches agents. */
+static void team_import_apply(App *ap) {
+    UxRosterEntry rows[64];
+    size_t nr = 0;
+    char err[128] = "";
+    free(ap->team_import_diff);
+    ap->team_import_diff = NULL;
+    ap->team_import_n = 0;
+    if (!ap->team_import_raw) return;
+    if (ux_roster_parse_policy(ap->team_import_raw, rows, 64, &nr, err, sizeof err,
+                               ap->team_import_warn, sizeof ap->team_import_warn,
+                               ap->team_dup_policy) != 0) {
+        ap->team_import_diff = xstrdupf("Import error: %s", err[0] ? err : "could not parse roster");
+        return;
+    }
+    ap->team_import_n = nr < 64 ? nr : 64;
+    memcpy(ap->team_import_rows, rows, ap->team_import_n * sizeof rows[0]);
+    size_t n = ap->team ? j_arr_len(ap->team) : 0;
+    UxTeamAgent *cur = xcalloc(n ? n : 1, sizeof *cur);
+    for (size_t i = 0; i < n; i++) {
+        JVal *a = j_arr_get(ap->team, i);
+        cur[i].name = j_as_str(j_obj_get(a, "name"), "");
+        cur[i].status = j_as_str(j_obj_get(a, "status"), "");
+        cur[i].parent = j_as_str(j_obj_get(a, "parent"), "");
+        cur[i].task = j_as_str(j_obj_get(a, "task"), "");
+        cur[i].elapsed = j_as_long(j_obj_get(a, "elapsed_seconds"), 0);
+        cur[i].queued = (int)j_as_long(j_obj_get(a, "pending_messages"), 0);
+    }
+    ap->team_import_diff = ux_roster_diff_fmt(cur, n, ap->team_import_rows,
+                                               ap->team_import_n, ap->team_import_format);
+    free(cur);
+}
+
+static void team_import_submit(App *ap) {
+    free(ap->team_import_raw);
+    ap->team_import_raw = xstrdup(ap->team_import_ed.buf.s);
+    ap->team_dup_policy = UX_DUP_KEEP_FIRST;
+    ap->team_import_format = UX_ROSTER_MD;
+    team_import_apply(ap);
+    ap->team_import_active = 0;
+    ap->team_import_scroll = 0;
+    ap->dirty = 1;
 }
 
 static void team_mark_acked(App *ap, const char *name) {
@@ -4276,6 +4546,38 @@ static void subagent_lines_build(App *ap) {
             p = nl ? nl + 1 : NULL;
         } while (p);
     }
+    if (ap->subagent_nmsg) {
+        subagent_line_add(ap, "");
+        subagent_line_add(ap, "Messages");
+        for (int i = 0; i < ap->subagent_nmsg; i++) {
+            char line[700];
+            ux_subagent_msg_line((long)ap->subagent_msg[i].ts,
+                                 ap->subagent_msg[i].status,
+                                 ap->subagent_msg[i].text, line, sizeof line);
+            subagent_line_add(ap, line);
+        }
+    }
+}
+
+/* Record the outcome of a composer send and fold it into the transcript. */
+static void subagent_msg_record(App *ap, const char *status, const char *text) {
+    if (!text || !*text) return;
+    if (ap->subagent_nmsg >= 32) {   /* keep the newest 31 */
+        memmove(&ap->subagent_msg[0], &ap->subagent_msg[1],
+                31 * sizeof ap->subagent_msg[0]);
+        ap->subagent_nmsg = 31;
+    }
+    SubagentMsg *m = &ap->subagent_msg[ap->subagent_nmsg++];
+    snprintf(m->text, sizeof m->text, "%s", text);
+    snprintf(m->status, sizeof m->status, "%s", status);
+    m->ts = (long)(now_ms() / 1000);
+    subagent_lines_build(ap);
+}
+
+static int subagent_last_failed(App *ap) {
+    for (int i = ap->subagent_nmsg - 1; i >= 0; i--)
+        if (!strcmp(ap->subagent_msg[i].status, "failed")) return i;
+    return -1;
 }
 
 static JVal *team_agent_by_name(App *ap, const char *name) {
@@ -4292,6 +4594,7 @@ static void subagent_refresh(App *ap) {
     if (!ap->cur) return;
     j_free(ap->team);
     ap->team = tui_team_fetch(ap->cur);
+        team_refresh_view(ap);
     JVal *a = team_agent_by_name(ap, ap->subagent_name);
     snprintf(ap->subagent_status, sizeof ap->subagent_status, "%s",
              j_as_str(j_obj_get(a, "status"), "?"));
@@ -5343,9 +5646,219 @@ static void dispatch(App *ap, Key *k) {
             break;
         }
         case ST_TEAM: {
-            size_t n = ap->team ? j_arr_len(ap->team) : 0;
+            team_refresh_view(ap);
+            size_t n = ap->team_view_n;
             if (ap->team_sel >= (int)n) ap->team_sel = (int)n - 1;
             if (ap->team_sel < 0) ap->team_sel = 0;
+            if (ap->team_import_diff) {      /* read-only diff view */
+                if (k->code == K_PGUP) { ap->team_import_scroll += 10; ap->dirty = 1; break; }
+                if (k->code == K_PGDN) {
+                    ap->team_import_scroll -= 10;
+                    if (ap->team_import_scroll < 0) ap->team_import_scroll = 0;
+                    ap->dirty = 1;
+                    break;
+                }
+                if (k->code == K_ESC || k->code == CTRL_KEY('c') || k->code == CTRL_KEY('g')) {
+                    free(ap->team_import_diff);
+                    ap->team_import_diff = NULL;
+                    ap->team_import_warn[0] = 0;
+                    ap->team_import_scroll = 0;
+                    ap->dirty = 1;
+                    break;
+                }
+                if (k->code == K_CHAR) {
+                    if (k->cp == 'c' || k->cp == 'C') {
+                        ed_kill_push(ap->team_import_diff);
+                        snprintf(ap->team_note, sizeof ap->team_note, "diff copied to the yank ring");
+                        ap->team_note_err = 0;
+                    } else if (k->cp == 'd' || k->cp == 'D') {
+                        ap->team_dup_policy = (ap->team_dup_policy + 1) % 3;
+                        team_import_apply(ap);
+                        ap->team_import_scroll = 0;
+                    } else if (k->cp == 'm' || k->cp == 'M' || k->cp == 'j' || k->cp == 'J') {
+                        ap->team_import_format = (k->cp == 'j' || k->cp == 'J')
+                                                  ? UX_ROSTER_JSON : UX_ROSTER_MD;
+                        size_t nn = ap->team ? j_arr_len(ap->team) : 0;
+                        UxTeamAgent *cur = xcalloc(nn ? nn : 1, sizeof *cur);
+                        for (size_t i = 0; i < nn; i++) {
+                            JVal *a = j_arr_get(ap->team, i);
+                            cur[i].name = j_as_str(j_obj_get(a, "name"), "");
+                            cur[i].status = j_as_str(j_obj_get(a, "status"), "");
+                            cur[i].parent = j_as_str(j_obj_get(a, "parent"), "");
+                            cur[i].task = j_as_str(j_obj_get(a, "task"), "");
+                            cur[i].elapsed = j_as_long(j_obj_get(a, "elapsed_seconds"), 0);
+                            cur[i].queued = (int)j_as_long(j_obj_get(a, "pending_messages"), 0);
+                            cur[i].note = agent_note(ap, cur[i].name);
+                        }
+                        free(ap->team_import_diff);
+                        ap->team_import_diff = ux_roster_diff_fmt(
+                            cur, nn, ap->team_import_rows, ap->team_import_n,
+                            ap->team_import_format);
+                        free(cur);
+                        ap->team_import_scroll = 0;
+                    }
+                    ap->dirty = 1;
+                    break;
+                }
+            }
+            if (ap->team_note_active) {      /* note editor owns the keys */
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(&ap->team_note_ed, k->cp); break;
+                    case K_BSP: ed_backspace(&ap->team_note_ed); break;
+                    case K_DEL: ed_delete(&ap->team_note_ed); break;
+                    case K_LEFT: ed_left(&ap->team_note_ed); break;
+                    case K_RIGHT: ed_right(&ap->team_note_ed); break;
+                    case K_HOME: ed_home(&ap->team_note_ed); break;
+                    case K_END: ed_end(&ap->team_note_ed); break;
+                    case CTRL_KEY('u'): ed_kill_home(&ap->team_note_ed); break;
+                    case K_ENTER:
+                        agent_note_set(ap, ap->team_note_id, ap->team_note_ed.buf.s);
+                        ap->team_note_active = 0;
+                        snprintf(ap->team_note, sizeof ap->team_note, "note saved for %s",
+                                 ap->team_note_id);
+                        ap->team_note_err = 0;
+                        break;
+                    case K_ESC:
+                        ap->team_note_active = 0;
+                        break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
+            if (ap->team_import_active) {    /* paste prompt owns the keys */
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(&ap->team_import_ed, k->cp); break;
+                    case K_BSP: ed_backspace(&ap->team_import_ed); break;
+                    case K_DEL: ed_delete(&ap->team_import_ed); break;
+                    case K_LEFT: ed_left(&ap->team_import_ed); break;
+                    case K_RIGHT: ed_right(&ap->team_import_ed); break;
+                    case K_HOME: ed_home(&ap->team_import_ed); break;
+                    case K_END: ed_end(&ap->team_import_ed); break;
+                    case K_CTRLJ: ed_insert(&ap->team_import_ed, "\n", 1); break;
+                    case CTRL_KEY('u'): ed_kill_home(&ap->team_import_ed); break;
+                    case CTRL_KEY('k'): ed_kill_end(&ap->team_import_ed); break;
+                    case K_PASTE: {
+                        size_t pn = 0;
+                        const char *pt = term_paste(&pn);
+                        if (pt && pn) ed_insert(&ap->team_import_ed, pt, pn);
+                        break;
+                    }
+                    case K_ENTER:
+                        team_import_submit(ap);
+                        break;
+                    case K_ESC:
+                        ap->team_import_active = 0;
+                        ed_clear(&ap->team_import_ed);
+                        break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
+            if (ap->team_save_active) {      /* roster save prompt owns the keys */
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(&ap->team_save_ed, k->cp); break;
+                    case K_BSP: ed_backspace(&ap->team_save_ed); break;
+                    case K_DEL: ed_delete(&ap->team_save_ed); break;
+                    case K_LEFT: ed_left(&ap->team_save_ed); break;
+                    case K_RIGHT: ed_right(&ap->team_save_ed); break;
+                    case K_HOME: ed_home(&ap->team_save_ed); break;
+                    case K_END: ed_end(&ap->team_save_ed); break;
+                    case CTRL_KEY('u'): ed_kill_home(&ap->team_save_ed); break;
+                    case K_ENTER: {
+                        char abs[1200];
+                        if (ux_safe_project_path(ap->root, ap->team_save_ed.buf.s,
+                                                 abs, sizeof abs) != 0) {
+                            snprintf(ap->team_note, sizeof ap->team_note,
+                                     "path must stay inside the project");
+                            ap->team_note_err = 1;
+                            ap->team_save_confirm = 0;
+                        } else if (!ap->team_save_confirm) {
+                            snprintf(ap->team_save_path, sizeof ap->team_save_path,
+                                     "%s", ap->team_save_ed.buf.s);
+                            ap->team_save_confirm = 1;
+                            snprintf(ap->team_note, sizeof ap->team_note,
+                                     "save to %.100s? enter to confirm", ap->team_save_path);
+                            ap->team_note_err = 0;
+                        } else {
+                            int rc = ap->team_export_text
+                                ? fs_write_file(abs, ap->team_export_text,
+                                                strlen(ap->team_export_text))
+                                : -1;
+                            snprintf(ap->team_note, sizeof ap->team_note,
+                                     rc == 0 ? "saved %.100s" : "could not write %.100s",
+                                     ap->team_save_path);
+                            ap->team_note_err = rc != 0;
+                            ap->team_save_active = 0;
+                            ap->team_save_confirm = 0;
+                        }
+                        break;
+                    }
+                    case K_ESC:
+                        ap->team_save_active = 0;
+                        ap->team_save_confirm = 0;
+                        break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
+            if (ap->team_export_active) {    /* roster export bar owns the keys */
+                switch (k->code) {
+                    case K_ESC:
+                        ap->team_export_active = 0;
+                        ap->team_note[0] = 0;
+                        break;
+                    case K_CHAR:
+                        if (k->cp == 'j' || k->cp == 'J') {
+                            ap->team_export_format = UX_ROSTER_JSON;
+                            team_export_build(ap);
+                        } else if (k->cp == 'm' || k->cp == 'M') {
+                            ap->team_export_format = UX_ROSTER_MD;
+                            team_export_build(ap);
+                        } else if (k->cp == 'c' || k->cp == 'C') {
+                            if (ap->team_export_text) {
+                                ed_kill_push(ap->team_export_text);
+                                snprintf(ap->team_note, sizeof ap->team_note,
+                                         "roster copied to the yank ring");
+                                ap->team_note_err = 0;
+                            }
+                        } else if (k->cp == 's' || k->cp == 'S') {
+                            char def[64];
+                            snprintf(def, sizeof def, "team-roster.%s",
+                                     ux_roster_format_ext(ap->team_export_format));
+                            ap->team_save_active = 1;
+                            ap->team_save_confirm = 0;
+                            ed_set_text(&ap->team_save_ed, def);
+                        }
+                        break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
+            if (ap->team_search_active) {     /* / query owns the keys */
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(&ap->team_search_ed, k->cp); break;
+                    case K_BSP: ed_backspace(&ap->team_search_ed); break;
+                    case K_DEL: ed_delete(&ap->team_search_ed); break;
+                    case K_LEFT: ed_left(&ap->team_search_ed); break;
+                    case K_RIGHT: ed_right(&ap->team_search_ed); break;
+                    case K_HOME: ed_home(&ap->team_search_ed); break;
+                    case K_END: ed_end(&ap->team_search_ed); break;
+                    case CTRL_KEY('u'): ed_kill_home(&ap->team_search_ed); break;
+                    case K_ENTER: ap->team_search_active = 0; break;
+                    case K_ESC:
+                        ap->team_search_active = 0;
+                        ed_clear(&ap->team_search_ed);
+                        break;
+                    default: break;
+                }
+                team_refresh_view(ap);
+                ap->dirty = 1;
+                break;
+            }
             if (ap->team_msg_active) {        /* M compose owns the keys */
                 switch (k->code) {
                     case K_CHAR: ed_insert_cp(&ap->team_msg_ed, k->cp); break;
@@ -5360,22 +5873,9 @@ static void dispatch(App *ap, Key *k) {
                     case CTRL_KEY('u'): ed_kill_home(&ap->team_msg_ed); break;
                     case CTRL_KEY('k'): ed_kill_end(&ap->team_msg_ed); break;
                     case CTRL_KEY('w'): ed_kill_word(&ap->team_msg_ed); break;
-                    case K_ENTER: {
-                        JVal *a = team_selected_agent(ap);
-                        const char *name = j_as_str(j_obj_get(a, "name"), "");
-                        if (tui_team_message(ap->cur, name, ap->team_msg_ed.buf.s) == 0) {
-                            snprintf(ap->team_note, sizeof ap->team_note,
-                                     "message queued for %s", name);
-                            ap->team_note_err = 0;
-                            ed_clear(&ap->team_msg_ed);
-                            ap->team_msg_active = 0;
-                        } else {
-                            snprintf(ap->team_note, sizeof ap->team_note,
-                                     "could not message %s", name);
-                            ap->team_note_err = 1;
-                        }
+                    case K_ENTER:
+                        team_message_send(ap);
                         break;
-                    }
                     case K_ESC:
                         ap->team_msg_active = 0;
                         ed_clear(&ap->team_msg_ed);
@@ -5388,12 +5888,12 @@ static void dispatch(App *ap, Key *k) {
             switch (k->code) {
                 case K_UP:
                     if (ap->team_sel > 0) ap->team_sel--;
-                    ap->team_confirm_stop = 0;
+                    ap->team_confirm_stop = 0; ap->team_batch_confirm = 0;
                     ap->team_note[0] = 0;
                     break;
                 case K_DOWN:
                     if (ap->team_sel < (int)n - 1) ap->team_sel++;
-                    ap->team_confirm_stop = 0;
+                    ap->team_confirm_stop = 0; ap->team_batch_confirm = 0;
                     ap->team_note[0] = 0;
                     break;
                 case K_ENTER:
@@ -5402,6 +5902,46 @@ static void dispatch(App *ap, Key *k) {
                     ap->dirty = 1;
                     break;
                 case K_CHAR: {
+                    if (k->cp == '/') {
+                        ap->team_search_active = 1;
+                        ap->dirty = 1;
+                        break;
+                    }
+                    if (k->cp == 'f' || k->cp == 'F') {
+                        ap->team_filter = (ap->team_filter + 1) % 5;
+                        team_refresh_view(ap);
+                        snprintf(ap->team_note, sizeof ap->team_note, "filter: %s",
+                                 ux_team_filter_name(ap->team_filter));
+                        ap->team_note_err = 0;
+                        ap->dirty = 1;
+                        break;
+                    }
+                    if (k->cp == 'o' || k->cp == 'O') {
+                        ap->team_sort = (ap->team_sort + 1) % 4;
+                        team_refresh_view(ap);
+                        snprintf(ap->team_note, sizeof ap->team_note, "sort: %s",
+                                 ux_team_sort_name(ap->team_sort));
+                        ap->team_note_err = 0;
+                        ap->dirty = 1;
+                        break;
+                    }
+                    if (k->cp == 'g' || k->cp == 'G') {
+                        ap->team_group = (ap->team_group + 1) % 3;
+                        team_refresh_view(ap);
+                        snprintf(ap->team_note, sizeof ap->team_note, "group: %s",
+                                 ux_team_group_name(ap->team_group));
+                        ap->team_note_err = 0;
+                        ap->dirty = 1;
+                        break;
+                    }
+                    if (k->cp == 'c' || k->cp == 'C') {
+                        ap->team_filter = UX_TEAM_ALL;
+                        ed_clear(&ap->team_search_ed);
+                        team_refresh_view(ap);
+                        ap->team_note[0] = 0;
+                        ap->dirty = 1;
+                        break;
+                    }
                     if (k->cp == 'b' || k->cp == 'B') {
                         ap->tasks_sel = 0;
                         ap->tasks_confirm = 0;
@@ -5414,76 +5954,81 @@ static void dispatch(App *ap, Key *k) {
                     JVal *a = team_selected_agent(ap);
                     const char *name = j_as_str(j_obj_get(a, "name"), "");
                     const char *status = j_as_str(j_obj_get(a, "status"), "");
-                    if (k->cp == 'p' || k->cp == 'P') {
-                        if (tui_team_op(ap->cur, "agent.pause", name) == 0)
-                            snprintf(ap->team_note, sizeof ap->team_note, "%s paused", name);
-                        else
-                            snprintf(ap->team_note, sizeof ap->team_note, "could not pause %s", name);
+                    if (k->cp == ' ') {
+                        team_toggle_mark(ap, name);
+                        snprintf(ap->team_note, sizeof ap->team_note, "marked %d agent%s",
+                                 ap->team_nmarked, ap->team_nmarked == 1 ? "" : "s");
                         ap->team_note_err = 0;
+                    } else if (k->cp == 'u' || k->cp == 'U') {
+                        ap->team_nmarked = 0;
+                        ap->team_batch_confirm = 0;
+                        snprintf(ap->team_note, sizeof ap->team_note, "marks cleared");
+                        ap->team_note_err = 0;
+                    } else if (k->cp == 'e' || k->cp == 'E') {
+                        ap->team_export_active = 1;
+                        ap->team_export_format = UX_ROSTER_MD;
+                        team_export_build(ap);
+                    } else if (k->cp == 'i' || k->cp == 'I') {
+                        ap->team_import_active = 1;
+                        ed_clear(&ap->team_import_ed);
+                        free(ap->team_import_diff);
+                        ap->team_import_diff = NULL;
+                        ap->team_import_warn[0] = 0;
+                    } else if (k->cp == 'p' || k->cp == 'P') {
+                        team_apply(ap, "agent.pause", "paused");
                     } else if (k->cp == 'r' || k->cp == 'R') {
-                        if (!ux_agent_action_enabled(status, 'r')) {
-                            snprintf(ap->team_note, sizeof ap->team_note,
-                                     "resume unavailable while %s", status);
-                            ap->team_note_err = 1;
-                        } else if (tui_team_op(ap->cur, "agent.resume", name) == 0) {
-                            snprintf(ap->team_note, sizeof ap->team_note, "%s resumed", name);
-                            ap->team_note_err = 0;
-                        } else {
-                            snprintf(ap->team_note, sizeof ap->team_note, "could not resume %s", name);
-                            ap->team_note_err = 1;
-                        }
+                        team_apply(ap, "agent.resume", "resumed");
                     } else if (k->cp == 's' || k->cp == 'S') {
-                        if (!ux_agent_action_enabled(status, 's')) {
+                        int count = ap->team_nmarked ? ap->team_nmarked : 1;
+                        if (!ap->team_batch_confirm) {
+                            ap->team_batch_confirm = 1;
                             snprintf(ap->team_note, sizeof ap->team_note,
-                                     "stop unavailable: %s", status);
-                            ap->team_note_err = 1;
-                        } else if (!ap->team_confirm_stop) {
-                            ap->team_confirm_stop = 1;
-                            snprintf(ap->team_note, sizeof ap->team_note,
-                                     "stop %s? press S again", name);
+                                     "stop %d agent%s? press S again", count,
+                                     count == 1 ? "" : "s");
                             ap->team_note_err = 1;
                         } else {
-                            ap->team_confirm_stop = 0;
-                            if (tui_team_op(ap->cur, "agent.stop", name) == 0)
-                                snprintf(ap->team_note, sizeof ap->team_note, "%s stopped", name);
-                            else
-                                snprintf(ap->team_note, sizeof ap->team_note, "could not stop %s", name);
-                            ap->team_note_err = 0;
+                            ap->team_batch_confirm = 0;
+                            team_apply(ap, "agent.stop", "stopped");
                         }
                     } else if (k->cp == 'm' || k->cp == 'M') {
-                        if (!ux_agent_action_enabled(status, 'm')) {
+                        if (!ap->team_nmarked && !ux_agent_action_enabled(status, 'm')) {
                             snprintf(ap->team_note, sizeof ap->team_note,
                                      "message unavailable while %s", status);
                             ap->team_note_err = 1;
                         } else {
+                            const char *tg[32];
+                            int nt = team_targets(ap, tg, 32);
+                            ap->team_msg_nt = 0;
+                            for (int i = 0; i < nt; i++)
+                                snprintf(ap->team_msg_targets[ap->team_msg_nt++],
+                                         sizeof ap->team_msg_targets[0], "%s", tg[i]);
                             ap->team_msg_active = 1;
                             ed_clear(&ap->team_msg_ed);
                             ap->team_note[0] = 0;
                         }
                     } else if (k->cp == 'a' || k->cp == 'A') {
-                        if (!ux_agent_action_enabled(status, 'a')) {
-                            snprintf(ap->team_note, sizeof ap->team_note,
-                                     "nothing to acknowledge while %s", status);
-                            ap->team_note_err = 1;
-                        } else {
-                            team_mark_acked(ap, name);
-                            snprintf(ap->team_note, sizeof ap->team_note, "acknowledged %s", name);
-                            ap->team_note_err = 0;
-                        }
+                        team_ack(ap);
+                    } else if (k->cp == 'n' || k->cp == 'N') {
+                        ap->team_note_active = 1;
+                        snprintf(ap->team_note_id, sizeof ap->team_note_id, "%s", name);
+                        ed_set_text(&ap->team_note_ed, agent_note(ap, name));
+                        ap->team_note[0] = 0;
                     } else if (k->cp == 'v' || k->cp == 'V') {
                         open_subagent(ap);
                     } else if (k->cp == 'f' || k->cp == 'F') {
                         j_free(ap->team);
                         ap->team = tui_team_fetch(ap->cur);
+        team_refresh_view(ap);
                     }
                     j_free(ap->team);
                     ap->team = tui_team_fetch(ap->cur);
+        team_refresh_view(ap);
                     ap->dirty = 1;
                     break;
                 }
                 case K_ESC:
-                    if (ap->team_confirm_stop) {
-                        ap->team_confirm_stop = 0;
+                    if (ap->team_confirm_stop || ap->team_batch_confirm) {
+                        ap->team_confirm_stop = 0; ap->team_batch_confirm = 0;
                         ap->team_note[0] = 0;
                         ap->dirty = 1;
                     } else {
@@ -5548,6 +6093,48 @@ static void dispatch(App *ap, Key *k) {
                         ap->subagent_save_active = 0;
                         ap->subagent_save_confirm = 0;
                         ap->subagent_note[0] = 0;
+                        break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
+            if (ap->subagent_msg_active) {     /* inline message owns the keys */
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(&ap->subagent_msg_ed, k->cp); break;
+                    case K_BSP: ed_backspace(&ap->subagent_msg_ed); break;
+                    case K_DEL: ed_delete(&ap->subagent_msg_ed); break;
+                    case K_LEFT: ed_left(&ap->subagent_msg_ed); break;
+                    case K_RIGHT: ed_right(&ap->subagent_msg_ed); break;
+                    case K_HOME: ed_home(&ap->subagent_msg_ed); break;
+                    case K_END: ed_end(&ap->subagent_msg_ed); break;
+                    case CTRL_KEY('a'): ed_home(&ap->subagent_msg_ed); break;
+                    case CTRL_KEY('e'): ed_end(&ap->subagent_msg_ed); break;
+                    case CTRL_KEY('u'): ed_kill_home(&ap->subagent_msg_ed); break;
+                    case CTRL_KEY('k'): ed_kill_end(&ap->subagent_msg_ed); break;
+                    case CTRL_KEY('w'): ed_kill_word(&ap->subagent_msg_ed); break;
+                    case K_ENTER:
+                        if (ap->subagent_msg_ed.buf.len == 0) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "type a message first");
+                        } else if (tui_team_message(ap->cur, ap->subagent_name,
+                                                    ap->subagent_msg_ed.buf.s) == 0) {
+                            subagent_msg_record(ap, "queued", ap->subagent_msg_ed.buf.s);
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "message queued for %s", ap->subagent_name);
+                            ap->subagent_msg_active = 0;
+                            ed_clear(&ap->subagent_msg_ed);
+                        } else {
+                            subagent_msg_record(ap, "failed", ap->subagent_msg_ed.buf.s);
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "send failed · t retries");
+                            ap->subagent_msg_active = 0;
+                            ed_clear(&ap->subagent_msg_ed);
+                        }
+                        break;
+                    case K_ESC:
+                        ap->subagent_msg_active = 0;
+                        ed_clear(&ap->subagent_msg_ed);
                         break;
                     default: break;
                 }
@@ -5624,6 +6211,33 @@ static void dispatch(App *ap, Key *k) {
                         snprintf(ap->subagent_note, sizeof ap->subagent_note,
                                  "copied %zu lines to the yank ring", ap->subagent_nlines);
                         sb_free(&all);
+                    } else if (k->cp == 't') {
+                        int idx = subagent_last_failed(ap);
+                        if (idx < 0) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "no failed message to retry");
+                        } else {
+                            SubagentMsg *m = &ap->subagent_msg[idx];
+                            if (tui_team_message(ap->cur, ap->subagent_name, m->text) == 0) {
+                                snprintf(m->status, sizeof m->status, "queued");
+                                snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                         "retried message %d", idx + 1);
+                            } else {
+                                snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                         "retry failed again");
+                            }
+                            m->ts = (long)(now_ms() / 1000);
+                            subagent_lines_build(ap);
+                        }
+                    } else if (k->cp == 'm') {
+                        if (!ux_agent_action_enabled(ap->subagent_status, 'm')) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "message unavailable while %s", ap->subagent_status);
+                        } else {
+                            ap->subagent_msg_active = 1;
+                            ed_clear(&ap->subagent_msg_ed);
+                            ap->subagent_note[0] = 0;
+                        }
                     } else if (k->cp == 'P') {
                         if (!ux_agent_action_enabled(ap->subagent_status, 'p')) {
                             snprintf(ap->subagent_note, sizeof ap->subagent_note,
