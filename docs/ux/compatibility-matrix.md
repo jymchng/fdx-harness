@@ -24,7 +24,7 @@ code, all rows test-backed.
 | `/vim` | yes `[D]` | editor vim layer (counts, `r/c/o/O/gg/G`, char/line visual, named registers, `.` repeat, text objects, motions, `x`, `dd/dw`, `yy/yw`, `p`, `u`) | Equivalent (subset) | `[T]` test_input |
 | `/keybindings` | yes `[D]` | keymap reference (`ux_keybinding_help`) | Equivalent | `[T]` |
 | `:emoji:` shortcodes | yes `[D]` | curated expansion plus filtered autocomplete popup (name/glyph/category search, recent-first grouping, Tab/Enter complete, Esc cancel); unknown codes stay literal | Equivalent | `[T]` test_ux/test_input |
-| `/rewind` | yes | backlog | Pending (P2/P3) | — |
+| `/rewind` | yes `[D]` | checkpoint picker over user messages, restores conversation and (toggle) file changes; fast double Esc also opens it | Equivalent | `[T]` test_rewind |
 | `!` shell mode (output → session, agent responds) | yes `[D]` | via fdx tool runtime over IPC; distinct warning ink for input/caret/rule/output, persistent `! shell` badge, PATH/file-index Tab completion with ambiguous popup, trailing-& background jobs with jobs/fg/show/kill(-KILL), exit status, completion toast and paged output; persistent `cd`/`cd -`/`export`/`pwd`/`env` (redacted)/`unset`/`reset-shell` state with cwd+export badge, plus opt-in per-session save/restore and named cwd/export profiles with active/custom badge (no bg tint: renderer has no background cell) | Equivalent | `[T]` |
 | `#` memory shortcut | CLAUDE.md save `[D]` | session notes + `/memory` | Adapted | `[T]` |
 | `@` mention with autocomplete (files, dirs, agents, MCP topics) | yes `[D]` | same sources; context resolved by session | Exact | `[T]` |

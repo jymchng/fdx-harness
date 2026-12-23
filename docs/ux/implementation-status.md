@@ -146,9 +146,10 @@ evidence: unit suites (`make test`, 45 suites), headless PTY smoke
   conversation, hub and menus); pointer clicks/drag are not, and there is
   no fullscreen alternate-screen renderer (fdx owns the screen with diff
   flips instead); `[`/`v` transcript export P3.
-- Vim mode, `/rewind` checkpointing, emoji shortcodes, custom
-  keybindings — P2/P3 backlog with design sketches in
-  `docs/research/fdx-implementation-roadmap.md`.
+- Custom keybinding configuration remains a P2/P3 backlog item with design
+  sketches in `docs/research/fdx-implementation-roadmap.md`. Vim mode,
+  `/rewind` checkpointing and emoji shortcodes are implemented; `[`/`v`
+  transcript export is still P3.
 
 ## Verification commands
 
