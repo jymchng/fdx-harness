@@ -18,7 +18,7 @@
 ● Plan decision: Plan rejected; keep planning.
 
   I'll keep planning and wait for your direction.
-─── ! shell · /tmp/fdx_vis_TMP · profile: cus─────────────────────────
+─── ! shell · /tmp/fdx_vis_TMP · profile: custom ───────────────────────────────
 > !echo shell mode
 ────────────────────────────────────────────────────────────────────────────────
   ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

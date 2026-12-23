@@ -309,6 +309,17 @@ def normalize(text):
     t = re.sub(r"(?m)^(✻ fdx) +/tmp/fdx_vis_TMP$", r"\1  /tmp/fdx_vis_TMP", t)
     t = re.sub(r"(?m)^(✻ fdx · session-XXXXXXXX ✓) +/tmp/fdx_vis_TMP$",
                r"\1  /tmp/fdx_vis_TMP", t)
+    # the shell badge truncates the cwd/profile suffix at the rule width; the
+    # real temp path length decides how much of "custom" survives, so rebuild
+    # the badge line at its original width with a fixed suffix
+    def _shell_badge(m):
+        # The path token is shorter than the real path, so the matched line is
+        # already truncated; the screen width is the longest rule line.
+        width = max((len(line) for line in t.splitlines()), default=0)
+        width = max(width, len(m.group(0)))
+        head = "─── ! shell · /tmp/fdx_vis_TMP · profile: custom "
+        return head + "─" * max(0, width - len(head))
+    t = re.sub(r"(?m)^─+ ! shell · /tmp/fdx_vis_TMP · profile: [^─]*─*$", _shell_badge, t)
     t = re.sub(r"\d+s\)", "Ns)", t)                 # elapsed seconds
     t = re.sub(r"([✓✗]) \d+s\b", r"\1", t)         # tool elapsed suffix is timing-dependent
     t = re.sub(r"\b(running|done)\s+\d+s\b", r"\1 Ns", t)  # task-manager runtime
