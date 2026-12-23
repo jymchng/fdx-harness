@@ -111,6 +111,16 @@ static const ToolDecl TOOLS[] = {
       "\"task_id\":{\"type\":\"string\",\"description\":\"Alias for agent (older clients)\"},"
       "\"block\":{\"type\":\"boolean\",\"description\":\"Wait for completion (default true)\"},"
       "\"timeout\":{\"type\":\"integer\",\"description\":\"Maximum wait in milliseconds (default 30000, at most 600000)\"}}}" },
+    { "NotebookEdit",
+      "Edit one cell of a Jupyter .ipynb notebook: replace its source, insert a "
+      "new cell after a target, or delete it. Target by cell_id or cell_index.",
+      "{\"type\":\"object\",\"properties\":{\"notebook_path\":{\"type\":\"string\",\"description\":\"Path to the .ipynb no"
+      "tebook\"},\"cell_id\":{\"type\":\"string\",\"description\":\"Target cell id (preferred over cell_index)\"},\"cel"
+      "l_index\":{\"type\":\"integer\",\"description\":\"0-based target index; equal to the cell count appends on i"
+      "nsert\"},\"new_source\":{\"type\":\"string\",\"description\":\"New source for the cell (replace/insert)\"},\"cel"
+      "l_type\":{\"type\":\"string\",\"enum\":[\"code\",\"markdown\",\"raw\"],\"description\":\"Cell type for insert (defau"
+      "lt code)\"},\"edit_mode\":{\"type\":\"string\",\"enum\":[\"replace\",\"insert\",\"delete\"],\"description\":\"Edit ope"
+      "ration (default replace)\"}},\"required\":[\"notebook_path\"]}" },
     { "TodoWrite",
       "Replace the session's todo checklist. Use it to track multi-step work: "
       "one item per step, with its current status.",

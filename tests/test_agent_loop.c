@@ -283,7 +283,7 @@ static void test_schema(void) {
         JVal *a = tool_schema_build(anthropic), *b = tool_schema_build(anthropic);
         char *sa = j_dump(a), *sb = j_dump(b);
         CHECK(!strcmp(sa, sb));
-        CHECK(j_arr_len(a) == 18);
+        CHECK(j_arr_len(a) == 19);
         for (size_t i = 0; i < j_arr_len(a); i++) {
             JVal *d = j_arr_get(a, i);
             if (!anthropic) d = j_obj_get(d, "function");
@@ -291,7 +291,7 @@ static void test_schema(void) {
             CHECK(!strcmp(j_as_str(j_obj_get(schema, "type"), ""), "object"));
             CHECK(j_as_str(j_obj_get(d, "description"), "")[0]);
         }
-        CHECK(strstr(sa, "ExitPlanMode") && strstr(sa, "Glob") && strstr(sa, "Grep"));
+        CHECK(strstr(sa, "ExitPlanMode") && strstr(sa, "Glob") && strstr(sa, "Grep") && strstr(sa, "NotebookEdit"));
         free(sa); free(sb); j_free(a); j_free(b);
     }
     char err[256];

@@ -7,6 +7,10 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `NotebookEdit` edits Jupyter `.ipynb` cells at the JSON level: replace a
+  cell's source, insert a new code/markdown/raw cell after a target, or delete
+  it, selected by cell id or index. Writes are atomic and keep the file mode;
+  `test_notebook` covers the three modes and the error paths.
 - `/color` resolves to `/theme` (Claude Code's color command maps to the
   fdx theme picker).
 - The working status row shows an output-token counter (`↓ N tokens`) as the
