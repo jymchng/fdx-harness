@@ -59,6 +59,14 @@ int main(void) {
     CHECK(strcmp(sha, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") == 0);
     CHECK(strcmp(sha, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") != 0);
 
+    /* machine-readable check output */
+    char out[256];
+    CHECK(update_check_json("4.0.4", "4.0.5", 1, out, sizeof out) == 0);
+    CHECK(strcmp(out, "{\"current\":\"4.0.4\",\"available\":\"4.0.5\",\"update_available\":true}") == 0);
+    CHECK(update_check_json("4.0.4", "4.0.4", 0, out, sizeof out) == 0);
+    CHECK(strcmp(out, "{\"current\":\"4.0.4\",\"available\":\"4.0.4\",\"update_available\":false}") == 0);
+    CHECK(update_check_json("4.0.4", "4.0.5", 1, out, 8) != 0);
+
     if (fails == 0) printf("test_update: all checks passed\n");
     return fails ? 1 : 0;
 }
