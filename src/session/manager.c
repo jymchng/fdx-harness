@@ -66,6 +66,18 @@ int smgr_socket_path(const SessionManager *m, const char *id, char *out, size_t 
     return SMGR_OK;
 }
 
+/* The session process redirects its stdout/stderr into this file
+ * (session_main.c redirect_output), so `fdx session logs` reads the same
+ * layout rather than guessing. */
+int smgr_log_path(const char *id, char *out, size_t n) {
+    if (!out || n == 0 || !session_id_valid(id)) return SMGR_ERR_GENERIC;
+    char *home = fs_home_dir();
+    if (!home) return SMGR_ERR_GENERIC;
+    int w = snprintf(out, n, "%s/.local/state/fdx/sessions/%s.log", home, id);
+    free(home);
+    return w < 0 || (size_t)w >= n ? SMGR_ERR_GENERIC : SMGR_OK;
+}
+
 void smgr_free(SessionManager *m) {
     free(m->v);
     runtime_dir_destroy(&m->rt);

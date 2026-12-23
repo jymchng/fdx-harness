@@ -62,7 +62,7 @@ code, all rows test-backed.
 | Transcript `{`/`}` prompt jumps | yes `[D]` | implemented | Exact | `[T]` |
 | `[` scrollback dump, `v` editor view | fullscreen `[D]` | transcript overlay: `[` dumps the expanded conversation to the terminal scrollback, `v` opens it in `$EDITOR` (read-only) | Equivalent | `[T]` test_conversation |
 | Mouse support (fullscreen) | wheel + click in menus `[D]` | SGR wheel, click, press-drag selection and hover highlight (no alternate fullscreen renderer: fdx owns the screen with diff flips) | Adapted | `[T]` test_ux |
-| Background sessions + attach/stop/kill | `--bg/attach/stop/logs` `[D]` | session runtime + attach/stop/kill/restart (`logs` P3) | Equivalent | `[T]` |
+| Background sessions + attach/stop/kill/logs | `--bg/attach/stop/logs` `[D]` | session runtime + attach/stop/kill/restart/logs (`fdx session logs <id>` reads the session log file) | Equivalent | `[T]` |
 | Streaming integrity (no dropped/split text) | n/a (reference internal) | coalesced deltas + tail-flush + attach adoption (fixed this session) | Exact | `[T]` harness-caught |
 | Renderer | classic + fullscreen `[D]` | single diff-flip screen (flicker-free) | Adapted | `[T]` |
 | Ctrl+G external editor | `$EDITOR` flow | Agents Hub (fdx core); editor P3 | Adapted `[DEVIATION]` | — |
