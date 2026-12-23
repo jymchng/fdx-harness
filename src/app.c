@@ -3386,6 +3386,20 @@ static void selection_begin(App *ap) {
     ap->dirty = 1;
 }
 
+/* Record one undo step and swap the buffer for a multi-range edit. */
+static void selection_apply_multi(App *ap, char *next, const char *what) {
+    if (!next) {
+        toast(ap, UX_TOAST_ERROR, "nothing to edit");
+        return;
+    }
+    ux_undo_record(&ap->sel_undo, ap->sel_text.s, ap->sel.anchor, ap->sel.head);
+    sb_clear(&ap->sel_text);
+    sb_add(&ap->sel_text, next);
+    free(next);
+    toast(ap, UX_TOAST_TURN_DONE, what);
+    ap->dirty = 1;
+}
+
 /* Record one undo step and swap the selection buffer for a transform result. */
 static void selection_apply_transform(App *ap, char *next, size_t a, size_t b,
                                       UxTransform kind) {
@@ -3718,6 +3732,33 @@ static void dispatch(App *ap, Key *k) {
             ap->dirty = 1;
             return;
         }
+        if (ap->sel_pair_active) {       /* custom surround pair */
+            if (k->code == K_ESC) {
+                ap->sel_pair_active = 0;
+            } else if (k->code == K_ENTER) {
+                const char *pair = ap->sel_pair.s ? ap->sel_pair.s : "";
+                size_t pl = strlen(pair);
+                if (pl >= 2) {
+                    char open[2] = { pair[0], 0 }, close[2] = { pair[pl - 1], 0 };
+                    selection_apply_multi(ap,
+                        ux_multisel_surround(&ap->sel, ap->multi, ap->nmulti,
+                                             ap->sel_text.s, open, close),
+                        "surrounded");
+                } else {
+                    toast(ap, UX_TOAST_ERROR, "type a pair like <>");
+                }
+                ap->sel_pair_active = 0;
+            } else if (k->code == K_BSP) {
+                if (ap->sel_pair.len) {
+                    ap->sel_pair.len--;
+                    ap->sel_pair.s[ap->sel_pair.len] = 0;
+                }
+            } else if (k->code == K_CHAR) {
+                sb_add_cp(&ap->sel_pair, k->cp);
+            }
+            ap->dirty = 1;
+            return;
+        }
         if (ap->sel_pattern_active) {    /* regex prompt owns the keys */
             if (k->code == K_ESC) {
                 ap->sel_pattern_active = 0;
@@ -3765,6 +3806,32 @@ static void dispatch(App *ap, Key *k) {
             sb_clear(&ap->sel_pattern);
             char *sel = ux_selection_text(&ap->sel, ap->sel_text.s);
             if (sel) { sb_add(&ap->sel_pattern, sel); free(sel); }
+        } else if (k->code == CTRL_KEY('d') || k->code == CTRL_KEY('k') ||
+                   k->code == CTRL_KEY('j') || ch == 'J' || ch == 'S') {
+            UxLineOp lop = k->code == CTRL_KEY('d') ? UX_LINE_DUP
+                          : k->code == CTRL_KEY('k') ? UX_LINE_MOVE_UP
+                          : k->code == CTRL_KEY('j') ? UX_LINE_MOVE_DOWN
+                          : ch == 'J' ? UX_LINE_JOIN : UX_LINE_SPLIT;
+            selection_apply_multi(ap,
+                ux_multisel_line_op(&ap->sel, ap->multi, ap->nmulti, ap->sel_text.s, lop),
+                ux_line_op_label(lop));
+        } else if (ch == 'e' || ch == 't' || ch == 'V' || ch == 'F' || ch == 'B') {
+            UxWhitespaceOp wop = ch == 'e' ? UX_WS_TRAILING
+                               : ch == 't' ? UX_WS_TABS_TO_SPACES
+                               : ch == 'V' ? UX_WS_SPACES_TO_TABS
+                               : ch == 'B' ? UX_WS_COLLAPSE_BLANKS : UX_WS_CRLF_TO_LF;
+            if (ch == 'F') {          /* normalize: pick the opposite ending */
+                size_t a = 0, b = 0;
+                int crlf = 0;
+                if (ux_selection_range(&ap->sel, &a, &b))
+                    for (size_t i = a; i < b && !crlf; i++)
+                        if (ap->sel_text.s[i] == '\r') crlf = 1;
+                wop = crlf ? UX_WS_CRLF_TO_LF : UX_WS_LF_TO_CRLF;
+            }
+            selection_apply_multi(ap,
+                ux_multisel_whitespace(&ap->sel, ap->multi, ap->nmulti, ap->sel_text.s,
+                                       wop, ap->cfg.tab_width),
+                ux_ws_label(wop));
         } else if (ch == 'U' || ch == 'L' || ch == 'T' || ch == 'W' ||
                    ch == 'O' || ch == 'D') {
             static const struct { char key; UxTransform kind; } X[] = {
@@ -3799,6 +3866,23 @@ static void dispatch(App *ap, Key *k) {
                     break;
                 }
             }
+        } else if (ch == 'G') {
+            int added = ux_multisel_all(&ap->sel, ap->multi, &ap->nmulti,
+                                        UX_SEL_MAX - 1, ap->sel_text.s);
+            char fb[64];
+            snprintf(fb, sizeof fb, added ? "%d more selection%s" : "no further occurrence",
+                     added, added == 1 ? "" : "s");
+            toast(ap, added ? UX_TOAST_TURN_DONE : UX_TOAST_ERROR, fb);
+        } else if (ch == 'x') {
+            if (ux_multisel_remove(ap->multi, &ap->nmulti, ap->nmulti - 1))
+                toast(ap, UX_TOAST_TURN_DONE, "range removed");
+            else
+                toast(ap, UX_TOAST_ERROR, "no extra range to remove");
+        } else if (k->code == K_ALTUP || k->code == K_ALTDOWN) {
+            int idx = ux_multisel_vertical(&ap->sel, ap->multi, &ap->nmulti,
+                                           UX_SEL_MAX - 1, ap->sel_text.s,
+                                           k->code == K_ALTUP ? -1 : 1);
+            if (idx < 0) toast(ap, UX_TOAST_ERROR, "no line there");
         } else if (ch == 'g') {
             int idx = ux_multisel_next(&ap->sel, ap->multi, &ap->nmulti,
                                        UX_SEL_MAX - 1, ap->sel_text.s);
@@ -3809,6 +3893,25 @@ static void dispatch(App *ap, Key *k) {
                 snprintf(fb, sizeof fb, "%d selections", ap->nmulti + 1);
                 toast(ap, UX_TOAST_TURN_DONE, fb);
             }
+        } else if (ch == '(' || ch == '[' || ch == '{' || ch == '"' || ch == '\'') {
+            const char *open = ch == '(' ? "(" : ch == '[' ? "[" : ch == '{' ? "{" : ch == '"' ? "\"" : "'";
+            const char *close = ch == '(' ? ")" : ch == ']' ? "]" : ch == '}' ? "}" : open;
+            selection_apply_multi(ap,
+                ux_multisel_surround(&ap->sel, ap->multi, ap->nmulti, ap->sel_text.s,
+                                     open, close), "surrounded");
+        } else if (ch == '>') {
+            selection_apply_multi(ap, ux_multisel_indent(&ap->sel, ap->multi, ap->nmulti,
+                                                         ap->sel_text.s, 0), "indented");
+        } else if (ch == '<') {
+            selection_apply_multi(ap, ux_multisel_indent(&ap->sel, ap->multi, ap->nmulti,
+                                                         ap->sel_text.s, 1), "outdented");
+        } else if (ch == '#') {
+            selection_apply_multi(ap, ux_multisel_comment(&ap->sel, ap->multi, ap->nmulti,
+                                                          ap->sel_text.s, "# "),
+                                  "comment toggled");
+        } else if (ch == 'P') {
+            ap->sel_pair_active = 1;
+            sb_clear(&ap->sel_pair);
         } else if (ch == 'R') {
             if (!ap->sel_regex[0]) toast(ap, UX_TOAST_ERROR, "press r first to set a pattern");
             else { ap->sel_replace_active = 1; sb_clear(&ap->sel_replace); }
@@ -3858,7 +3961,7 @@ static void dispatch(App *ap, Key *k) {
                 toast(ap, UX_TOAST_ERROR, "nothing selected");
             }
             ux_selection_cancel(&ap->sel);
-        } else if (ch == 's' || ch == 'S') {
+        } else if (ch == 's') {
             size_t ma = 0, mb = 0;
             if (ux_selection_find(&ap->sel, ap->sel_text.s, &ma, &mb)) {
                 ux_selection_start(&ap->sel, ma);
@@ -4874,13 +4977,14 @@ static void dispatch(App *ap, Key *k) {
         }
         case ST_NEW_AGENT: {
             Editor *e = &ap->new_ed;
+            if (k->code == K_CHAR && k->cp == '?' && e->buf.len == 0) {
+                app_show_help(ap);
+                break;
+            }
+            if (k->code == CTRL_KEY('u')) { ed_clear(e); break; }
+            /* arrows/home/end/delete/kills work like every other prompt */
+            if (ed_key(e, k->code, k->cp)) break;
             switch (k->code) {
-                case K_CHAR:
-                    if (k->cp == '?' && e->buf.len == 0) app_show_help(ap);
-                    else ed_insert_cp(e, k->cp);
-                    break;
-                case K_BSP: ed_backspace(e); break;
-                case CTRL_KEY('u'): ed_clear(e); break;
                 case K_ENTER: {
                     if (ed_backslash_newline(e)) break;
                     char *task = ed_submit(e);

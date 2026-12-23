@@ -86,6 +86,18 @@ The footer switches to `VISUAL · N chars` with the keys:
 | `U` / `L` / `T` | uppercase / lowercase / title case |
 | `W` | trim surrounding whitespace |
 | `O` / `D` | sort lines / sort and drop duplicates |
+| `(` `[` `{` `"` `'` | surround every range with the matching pair |
+| `P` | custom pair: type it (e.g. `<>`) and press Enter |
+| `>` / `<` | indent / outdent every selected line |
+| `#` | toggle a line comment on every selected line |
+| Ctrl+D | duplicate the selection (or its line) |
+| Ctrl+K / Ctrl+J | move the selected lines up / down |
+| `J` | join lines |
+| `S` | split the line at the cursor |
+| `e` | trim trailing whitespace |
+| `t` / `V` | tabs → spaces / spaces → tabs (`[ui] tab_width`, default 4) |
+| `F` | normalize line endings (CRLF→LF, or LF→CRLF when already LF) |
+| `B` | collapse runs of blank lines |
 | Esc | cancel |
 | any other key | leaves visual mode |
 
@@ -98,17 +110,23 @@ Mouse and keyboard share one selection:
   so `y` (or Esc) still applies.
 - **Double click** selects the word under the pointer; **triple click** selects
   the whole line (500 ms window on the same row).
-- **Several ranges:** `g` adds the next occurrence of the primary selection and
-  Alt+click adds the word under the pointer, up to eight ranges. The action bar
-  shows the count, and copy, append and transforms apply to every range
-  (edits run last-to-first so the offsets stay valid). The undo stack still
-  restores the buffer and the primary range.
+- **Several ranges:** `g` adds the next occurrence of the primary selection,
+  `G` adds every occurrence, Alt+click adds the word under the pointer,
+  Alt+↑/↓ adds a cursor on the line above/below at the same column and width,
+  and `x` drops the most recently added range. The set is bounded to eight and
+  deduped. The action bar shows the count, and copy, append and transforms
+  apply to every range (edits run last-to-first so the offsets stay valid).
+  The undo stack still restores the buffer and the primary range.
 - Keyboard extension (`h/j/k/l`, arrows, `w/b`) and the yank-ring copy are
   unchanged. The footer action bar lists the keys while a selection is active,
   and the regex match count once a pattern has run. Replacement is literal,
   stays inside the selected range, previews the match count in the action bar,
   and edits only the selection buffer (use `y` to copy it or `a` to append it);
-  `u` walks a bounded (16-entry) undo stack and Ctrl+R redoes; a new edit
+  Surround, indent, comment, the line operations (duplicate, move, join,
+  split) and the whitespace operations (trailing trim, tabs/spaces, line
+  endings, blank-line collapse) apply to every range with stable offsets and
+  are each one undo step. `u` walks a bounded (16-entry) undo stack and Ctrl+R
+  redoes; a new edit
   clears the redo stack and a new selection resets the history, while the
   saved selection range is restored with each step. Transforms (case, trim, sort,
   sort+dedupe) edit the same selection buffer, each as one undo step, and the

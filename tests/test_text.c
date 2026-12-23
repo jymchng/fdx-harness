@@ -99,6 +99,81 @@ int main(void) {
         seglines_free(&sl);
     }
 
+    /* grapheme clusters and zero-width joiners */
+    {
+        const char *fam = "\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466";
+        size_t len = strlen(fam);
+        CHECK(utf8_next_grapheme(fam, len, 0) == len);
+        CHECK(utf8_prev_grapheme(fam, len, len) == 0);
+        CHECK(utf8_cp_width(0x200D) == 0);
+        CHECK(utf8_cp_width(0xFE0F) == 0);
+        CHECK(utf8_cp_width(0x1F3FB) == 0);
+        const char *accent = "e\xCC\x81";          /* e + combining acute */
+        CHECK(utf8_next_grapheme(accent, strlen(accent), 0) == strlen(accent));
+        const char *flag = "\U0001F1E9\U0001F1EA";   /* regional pair */
+        CHECK(utf8_next_grapheme(flag, strlen(flag), 0) == strlen(flag));
+        CHECK(utf8_next_grapheme("ab", 2, 0) == 1);
+    }
+
+    /* East Asian Ambiguous width is a toggle; CJK stays wide either way */
+    utf8_set_ambiguous_wide(0);
+    CHECK(utf8_cp_width(0x2500) == 1);      /* box drawing */
+    utf8_set_ambiguous_wide(1);
+    CHECK(utf8_cp_width(0x2500) == 2);
+    CHECK(utf8_cp_width(0x4E2D) == 2);
+    CHECK(utf8_cp_width('a') == 1);
+    utf8_set_ambiguous_wide(0);
+
+    /* NFC and NFD spellings are canonically equal */
+    CHECK(utf8_canonical_eq("caf\xC3\xA9", "cafe\xCC\x81"));
+    CHECK(!utf8_canonical_eq("cafe", "caf\xC3\xA9"));
+    {
+        char *nfd = utf8_nfd_simple("caf\xC3\xA9");
+        CHECK(nfd && strcmp(nfd, "cafe\xCC\x81") == 0);
+        free(nfd);
+    }
+
+    /* RTL script detection for mixed input */
+    CHECK(utf8_cp_rtl(0x05D0));        /* Hebrew alef */
+    CHECK(utf8_cp_rtl(0x0645));        /* Arabic meem */
+    CHECK(!utf8_cp_rtl('a'));
+    CHECK(utf8_has_rtl("abc \u05D0\u05D1 xyz"));
+    CHECK(!utf8_has_rtl("plain ascii"));
+
+    /* bidi display: cursor maps from the right edge of an RTL run */
+    const char *brow = "abc \u05D0\u05D1\u05D2";
+    CHECK(utf8_bidi_col(brow, 4) == 7);    /* before the run: its right edge */
+    CHECK(utf8_bidi_col(brow, 6) == 6);    /* after one RTL char */
+    CHECK(utf8_bidi_col(brow, 10) == 4);   /* end of a trailing RTL run: its left edge */
+    CHECK(utf8_bidi_col("abcd", 2) == 2);  /* no RTL: prefix width */
+    /* LTR code runs are isolated inside RTL text; brackets mirror */
+    char *bd = utf8_bidi_display("see src/main.c \u05D0");
+    CHECK(bd && strstr(bd, "\xE2\x81\xA6src/main.c\xE2\x81\xA9"));
+    free(bd);
+    bd = utf8_bidi_display("plain");
+    CHECK(bd && strcmp(bd, "plain") == 0);
+    free(bd);
+    CHECK(utf8_mirror_bracket('(') == ')');
+    CHECK(utf8_mirror_bracket('[') == ']');
+    bd = utf8_bidi_display("\u05D0(");
+    CHECK(bd && strstr(bd, ")"));
+    free(bd);
+
+    /* regression matrix: logical offset -> visual column on one row */
+    static const struct { const char *row; size_t at; int col; } BM[] = {
+        { "abcdef", 0, 0 }, { "abcdef", 3, 3 }, { "abcdef", 6, 6 },
+        { "\u05D0\u05D1\u05D2", 0, 3 }, { "\u05D0\u05D1\u05D2", 2, 2 },
+        { "\u05D0\u05D1\u05D2", 4, 1 }, { "\u05D0\u05D1\u05D2", 6, 0 },
+        { "ab \u05D0\u05D1 cd", 3, 5 }, { "ab \u05D0\u05D1 cd", 5, 4 },
+        { "ab \u05D0\u05D1 cd", 7, 3 }, { "ab \u05D0\u05D1 cd", 10, 8 },
+    };
+    for (size_t bi = 0; bi < sizeof BM / sizeof *BM; bi++)
+        CHECK(utf8_bidi_col(BM[bi].row, BM[bi].at) == BM[bi].col);
+    /* a logical selection over an RTL run highlights its visual span */
+    int sc0 = 0, sc1 = 0;
+    utf8_bidi_span("ab \u05D0\u05D1 cd", 3, 7, &sc0, &sc1);
+    CHECK(sc0 == 3 && sc1 == 5);
+
     if (fails == 0) { printf("test_text: OK\n"); return 0; }
     return 1;
 }

@@ -3,6 +3,7 @@
  * that plain input, including a mid-line `!`, stays agent input. */
 #include "../src/input.h"
 #include "../src/text.h"
+#include "../src/term.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -193,11 +194,62 @@ static void test_submit_history_dedup(void) {
     ed_free(&e);
 }
 
+/* A cursor never lands inside a grapheme: one backspace removes a whole
+ * ZWJ emoji or a combining sequence. */
+static void test_graphemes(void) {
+    Editor e;
+    ed_init(&e);
+    ed_set_text(&e, "\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466");
+    ed_backspace(&e);
+    CHECK(e.buf.len == 0);
+    ed_set_text(&e, "a\U0001F468\u200D\U0001F469");
+    ed_backspace(&e);
+    CHECK(strcmp(e.buf.s, "a") == 0);
+    ed_set_text(&e, "e\xCC\x81x");     /* é (2 cps) then x */
+    ed_left(&e);                        /* before x */
+    ed_left(&e);                        /* before é */
+    CHECK(e.cur == 0);
+    ed_right(&e);                       /* past the whole é */
+    CHECK(e.cur == 3);
+    ed_delete(&e);                      /* deletes x */
+    CHECK(strcmp(e.buf.s, "e\xCC\x81") == 0);
+    ed_free(&e);
+}
+
+/* The shared editor key handler gives every prompt the same movement,
+ * including through mixed RTL/LTR text, and keeps grapheme steps. */
+static void test_editor_keys(void) {
+    Editor e;
+    ed_init(&e);
+    const char *mix = "abc \u0645\u0631\u062d\u0628\u0627 xyz";
+    ed_set_text(&e, mix);
+    size_t len = e.buf.len;
+    CHECK(ed_key(&e, K_LEFT, 0) == 1);
+    CHECK(e.cur < len);
+    CHECK(ed_key(&e, K_HOME, 0) == 1 && e.cur == 0);
+    CHECK(ed_key(&e, K_END, 0) == 1 && e.cur == len);
+    CHECK(ed_key(&e, K_BSP, 0) == 1);       /* one character, not a byte */
+    CHECK(e.buf.len == len - 1);
+    CHECK(ed_key(&e, K_CHAR, 0x4E2D) == 1); /* CJK insert */
+    CHECK(ed_key(&e, K_ENTER, 0) == 0);     /* not an editor key */
+    ed_free(&e);
+
+    ed_init(&e);
+    ed_set_text(&e, "e\xCC\x81x");
+    ed_key(&e, K_END, 0);
+    ed_key(&e, K_LEFT, 0);                  /* before x */
+    ed_key(&e, K_LEFT, 0);                  /* before the whole é cluster */
+    CHECK(e.cur == 0);
+    ed_free(&e);
+}
+
 int main(void) {
     test_send_kind();
     test_shell_mode();
     test_shell_submit();
     test_multiline_editing();
+    test_graphemes();
+    test_editor_keys();
     test_history_persistence();
     test_submit_history_dedup();
     if (fails == 0) printf("test_input: all checks passed\n");

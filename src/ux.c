@@ -910,6 +910,408 @@ char *ux_multisel_text(const UxSelection *primary, const UxSelection *v, int n,
     return out.s;
 }
 
+int ux_multisel_all(UxSelection *primary, UxSelection *v, int *n, int max,
+                    const char *text) {
+    size_t a, b;
+    if (!primary || !text || !ux_selection_range(primary, &a, &b)) return 0;
+    size_t len = b - a, tl = strlen(text);
+    if (len == 0) return 0;
+    int added = 0;
+    for (size_t i = 0; i + len <= tl; i++) {
+        if (i == a) continue;               /* the primary itself */
+        if (strncmp(text + i, text + a, len)) continue;
+        if (ux_multisel_add(v, n, max, i, i + len) >= 0) added++;
+        i += len - 1;
+    }
+    return added;
+}
+
+int ux_multisel_vertical(UxSelection *primary, UxSelection *v, int *n, int max,
+                         const char *text, int dir) {
+    size_t a, b;
+    if (!primary || !text || !ux_selection_range(primary, &a, &b)) return -1;
+    size_t ls = a;
+    while (ls > 0 && text[ls - 1] != '\n') ls--;
+    int line = 0;
+    for (size_t i = 0; i < ls; i++) if (text[i] == '\n') line++;
+    int target = line + (dir < 0 ? -1 : 1);
+    if (target < 0) return -1;
+    size_t toff = ux_line_offset(text, target);
+    if (toff >= strlen(text)) return -1;    /* past the last line */
+    size_t tlen = line_len(text, toff);
+    size_t col = a - ls;
+    if (col > tlen) col = tlen;
+    size_t width = b - a;
+    if (width > tlen - col) width = tlen - col;
+    return ux_multisel_add(v, n, max, toff + col, toff + col + width);
+}
+
+typedef char *(*MultiEditFn)(const char *text, size_t a, size_t b, void *ud);
+
+/* Shared last-to-first edit: fn returns the replacement for one range. */
+static char *multisel_edit(UxSelection *primary, UxSelection *v, int n,
+                           const char *text, MultiEditFn fn, void *ud) {
+    UxSelection *all[UX_SEL_MAX];
+    int k = multisel_collect(primary, v, n, all, UX_SEL_MAX);
+    if (!text || k == 0) return NULL;
+    for (int i = 1; i < k; i++) {          /* descending by head */
+        UxSelection *cur = all[i];
+        int j = i;
+        while (j > 0 && all[j - 1]->head > cur->head) { all[j] = all[j - 1]; j--; }
+        all[j] = cur;
+    }
+    char *cur = xstrdup(text);
+    for (int i = k - 1; i >= 0; i--) {
+        size_t a, b;
+        if (!ux_selection_range(all[i], &a, &b)) continue;
+        char *repl = fn(cur, a, b, ud);
+        if (!repl) continue;
+        size_t old = strlen(cur);
+        Sb next; sb_init(&next);
+        sb_addn(&next, cur, a);
+        sb_add(&next, repl);
+        sb_add(&next, cur + b);
+        free(repl);
+        free(cur);
+        cur = next.s;
+        size_t delta = strlen(cur) - old;
+        all[i]->anchor = a;
+        all[i]->head = b + delta;
+        for (int j = 0; j < k; j++) {
+            if (j == i || all[j]->anchor < b) continue;
+            all[j]->anchor += delta;
+            all[j]->head += delta;
+        }
+    }
+    return cur;
+}
+
+typedef struct { const char *open, *close; } SurroundOpts;
+
+static char *edit_surround(const char *text, size_t a, size_t b, void *ud) {
+    SurroundOpts *o = ud;
+    Sb s; sb_init(&s);
+    sb_add(&s, o->open);
+    sb_addn(&s, text + a, b - a);
+    sb_add(&s, o->close);
+    return s.s;
+}
+
+char *ux_multisel_surround(UxSelection *primary, UxSelection *v, int n,
+                           const char *text, const char *open, const char *close) {
+    SurroundOpts o = { open ? open : "", close ? close : "" };
+    return multisel_edit(primary, v, n, text, edit_surround, &o);
+}
+
+static void expand_range_to_lines(const char *text, UxSelection *s) {
+    size_t a, b;
+    if (!ux_selection_range(s, &a, &b)) return;
+    size_t ls = a;
+    while (ls > 0 && text[ls - 1] != '\n') ls--;
+    size_t le = b;
+    while (text[le] && text[le] != '\n') le++;
+    s->anchor = ls;
+    s->head = le;
+}
+
+typedef struct { const char *prefix; int outdent; int comment; } LineOpts;
+
+static char *edit_lines(const char *text, size_t a, size_t b, void *ud) {
+    LineOpts *o = ud;
+    size_t pl = o->prefix ? strlen(o->prefix) : 0;
+    Sb out; sb_init(&out);
+    size_t pos = a;
+    while (pos <= b) {
+        const char *nl = strchr(text + pos, '\n');
+        size_t end = nl ? (size_t)(nl - text) : strlen(text);
+        if (end > b) end = b;
+        if (o->comment) {
+            if (pl && !strncmp(text + pos, o->prefix, pl)) pos += pl;
+            else if (pl) sb_add(&out, o->prefix);
+        } else if (o->outdent) {
+            if (text[pos] == ' ') pos += (text[pos + 1] == ' ') ? 2 : 1;
+            else if (text[pos] == '\t') pos += 1;
+        } else {
+            sb_add(&out, "  ");
+        }
+        sb_addn(&out, text + pos, end - pos);
+        if (end < b && text[end] == '\n') sb_addch(&out, '\n');
+        pos = end + 1;
+        if (end >= b) break;
+    }
+    return out.s;
+}
+
+/* ---- line / selection operations ---- */
+
+const char *ux_line_op_label(UxLineOp op) {
+    switch (op) {
+        case UX_LINE_DUP:       return "duplicated";
+        case UX_LINE_MOVE_UP:   return "moved up";
+        case UX_LINE_MOVE_DOWN: return "moved down";
+        case UX_LINE_JOIN:      return "joined";
+        case UX_LINE_SPLIT:     return "split";
+        default:                return "edited";
+    }
+}
+
+/* Whole-line span covering [a,b): start of the first line, past the newline
+ * of the last one. */
+static void line_bounds(const char *t, size_t a, size_t b, size_t *ls, size_t *le) {
+    size_t len = strlen(t);
+    if (b > len) b = len;
+    size_t s = a;
+    while (s > 0 && t[s - 1] != '\n') s--;
+    size_t e = b;
+    while (e < len && t[e] != '\n') e++;
+    if (e < len && t[e] == '\n') e++;
+    *ls = s;
+    *le = e;
+}
+
+/* Owned line contents of [s,e) plus whether it ended with a newline. */
+static char **block_lines(const char *t, size_t s, size_t e, size_t *n, int *trailing) {
+    size_t cap = 8;
+    char **v = xmalloc(cap * sizeof *v);
+    *n = 0;
+    int tr = e > s && t[e - 1] == '\n';
+    size_t stop = tr ? e - 1 : e, pos = s;
+    while (pos < stop) {
+        const char *nl = memchr(t + pos, '\n', stop - pos);
+        size_t end = nl ? (size_t)(nl - (t + pos)) : stop - pos;
+        if (*n == cap) { cap *= 2; v = xrealloc(v, cap * sizeof *v); }
+        v[(*n)++] = xstrndup(t + pos, end);
+        pos += end;
+        if (pos < stop) pos++;
+    }
+    if (*n == 0) v[(*n)++] = xstrdup("");
+    *trailing = tr;
+    return v;
+}
+
+static void block_free(char **v, size_t n) {
+    for (size_t i = 0; i < n; i++) free(v[i]);
+    free(v);
+}
+
+static char *block_join(char **v, size_t n, int trailing) {
+    Sb s; sb_init(&s);
+    for (size_t i = 0; i < n; i++) {
+        if (i) sb_addch(&s, '\n');
+        sb_add(&s, v[i]);
+    }
+    if (trailing) sb_addch(&s, '\n');
+    return s.s;
+}
+
+char *ux_multisel_line_op(UxSelection *primary, UxSelection *v, int n,
+                          const char *text, UxLineOp op) {
+    UxSelection *all[UX_SEL_MAX];
+    int k = multisel_collect(primary, v, n, all, UX_SEL_MAX);
+    if (!text || k == 0) return NULL;
+    for (int i = 1; i < k; i++) {
+        UxSelection *cur = all[i];
+        int j = i;
+        while (j > 0 && all[j - 1]->head > cur->head) { all[j] = all[j - 1]; j--; }
+        all[j] = cur;
+    }
+    char *cur = xstrdup(text);
+    int changed = 0;
+    for (int i = k - 1; i >= 0; i--) {
+        size_t a = all[i]->anchor, b = all[i]->head, len = strlen(cur);
+        if (a > b) { size_t tmp = a; a = b; b = tmp; }
+        if (b > len) b = len;
+        size_t rs = a, re = b;
+        char *repl = NULL;
+        if (op == UX_LINE_DUP) {
+            if (a == b) line_bounds(cur, a, a, &rs, &re);
+            if (re <= rs) continue;
+            size_t bl = re - rs;
+            repl = xmalloc(2 * bl + 1);
+            memcpy(repl, cur + rs, bl);
+            memcpy(repl + bl, cur + rs, bl);
+            repl[2 * bl] = 0;
+        } else if (op == UX_LINE_MOVE_UP || op == UX_LINE_MOVE_DOWN) {
+            line_bounds(cur, a, b, &rs, &re);
+            if (op == UX_LINE_MOVE_UP) {
+                if (rs == 0) continue;
+                size_t prev = rs - 1;
+                while (prev > 0 && cur[prev - 1] != '\n') prev--;
+                rs = prev;
+            } else {
+                if (re >= len) continue;
+                while (re < len && cur[re] != '\n') re++;
+                if (re < len) re++;
+            }
+            size_t nl = 0;
+            int tr = 0;
+            char **bl = block_lines(cur, rs, re, &nl, &tr);
+            if (op == UX_LINE_MOVE_UP) {          /* rotate left */
+                char *first = bl[0];
+                memmove(bl, bl + 1, (nl - 1) * sizeof *bl);
+                bl[nl - 1] = first;
+            } else {                              /* rotate right */
+                char *last = bl[nl - 1];
+                memmove(bl + 1, bl, (nl - 1) * sizeof *bl);
+                bl[0] = last;
+            }
+            repl = block_join(bl, nl, tr);
+            block_free(bl, nl);
+        } else if (op == UX_LINE_JOIN) {
+            if (a == b) {
+                line_bounds(cur, a, a, &rs, &re);
+                if (re >= len) continue;
+                while (re < len && cur[re] != '\n') re++;
+                if (re < len) re++;
+            }
+            size_t nl = 0;
+            int tr = 0;
+            char **bl = block_lines(cur, rs, re, &nl, &tr);
+            Sb j; sb_init(&j);
+            for (size_t q = 0; q < nl; q++) {
+                if (q) sb_addch(&j, ' ');
+                sb_add(&j, bl[q]);
+            }
+            if (tr) sb_addch(&j, '\n');
+            repl = j.s;
+            block_free(bl, nl);
+        } else {  /* split at the head */
+            size_t head = all[i]->head;
+            if (head > len) head = len;
+            rs = re = head;
+            repl = xstrdup("\n");
+        }
+        if (!repl) continue;
+        Sb next; sb_init(&next);
+        sb_addn(&next, cur, rs);
+        sb_add(&next, repl);
+        sb_add(&next, cur + re);
+        size_t rl = strlen(repl);
+        free(repl);
+        free(cur);
+        cur = next.s;
+        size_t newlen = strlen(cur);
+        long delta = (long)newlen - (long)len;
+        all[i]->anchor = rs;
+        all[i]->head = rs + rl;
+        for (int j = 0; j < k; j++) {
+            if (j == i || all[j]->anchor < re) continue;
+            all[j]->anchor = (size_t)((long)all[j]->anchor + delta);
+            all[j]->head = (size_t)((long)all[j]->head + delta);
+        }
+        changed = 1;
+    }
+    if (!changed) { free(cur); return NULL; }
+    return cur;
+}
+
+/* ---- whitespace operations ---- */
+
+const char *ux_ws_label(UxWhitespaceOp op) {
+    switch (op) {
+        case UX_WS_TRAILING:        return "trailing whitespace trimmed";
+        case UX_WS_TABS_TO_SPACES:  return "tabs expanded";
+        case UX_WS_SPACES_TO_TABS:  return "spaces to tabs";
+        case UX_WS_CRLF_TO_LF:      return "line endings normalized to LF";
+        case UX_WS_LF_TO_CRLF:      return "line endings normalized to CRLF";
+        case UX_WS_COLLAPSE_BLANKS: return "blank lines collapsed";
+        default:                   return "whitespace edited";
+    }
+}
+
+typedef struct { UxWhitespaceOp op; int tabw; } WsOpts;
+
+static char *edit_ws(const char *text, size_t a, size_t b, void *ud) {
+    WsOpts *o = ud;
+    int tw = o->tabw < 1 ? 1 : o->tabw > 16 ? 16 : o->tabw;
+    Sb s; sb_init(&s);
+    size_t i = a;
+    if (o->op == UX_WS_TRAILING) {
+        while (i < b) {
+            const char *nl = memchr(text + i, '\n', b - i);
+            size_t end = nl ? (size_t)(nl - text) : b;
+            size_t e = end;
+            while (e > i && (text[e - 1] == ' ' || text[e - 1] == '\t')) e--;
+            sb_addn(&s, text + i, e - i);
+            if (nl) { sb_addch(&s, '\n'); i = end + 1; }
+            else { i = end; break; }
+        }
+    } else if (o->op == UX_WS_TABS_TO_SPACES) {
+        for (; i < b; i++) {
+            if (text[i] == '\t') for (int q = 0; q < tw; q++) sb_addch(&s, ' ');
+            else sb_addch(&s, text[i]);
+        }
+    } else if (o->op == UX_WS_SPACES_TO_TABS) {
+        while (i < b) {
+            if (text[i] != ' ') { sb_addch(&s, text[i++]); continue; }
+            size_t j = i;
+            while (j < b && text[j] == ' ') j++;
+            size_t n = j - i;
+            for (size_t q = 0; q < n / (size_t)tw; q++) sb_addch(&s, '\t');
+            for (size_t q = 0; q < n % (size_t)tw; q++) sb_addch(&s, ' ');
+            i = j;
+        }
+    } else if (o->op == UX_WS_CRLF_TO_LF) {
+        for (; i < b; i++) {
+            if (text[i] == '\r' && i + 1 < b && text[i + 1] == '\n') continue;
+            sb_addch(&s, text[i]);
+        }
+    } else if (o->op == UX_WS_LF_TO_CRLF) {
+        for (; i < b; i++) {
+            if (text[i] == '\n' && (s.len == 0 || s.s[s.len - 1] != '\r')) sb_addch(&s, '\r');
+            sb_addch(&s, text[i]);
+        }
+    } else {                                /* collapse blank lines */
+        while (i < b) {
+            if (text[i] != '\n') { sb_addch(&s, text[i++]); continue; }
+            size_t j = i + 1;
+            int blanks = 0;
+            while (j < b) {
+                size_t k = j;
+                while (k < b && (text[k] == ' ' || text[k] == '\t')) k++;
+                if (k < b && text[k] == '\n') { blanks++; j = k + 1; }
+                else break;
+            }
+            sb_addch(&s, '\n');
+            if (blanks > 0) sb_addch(&s, '\n');
+            i = j;
+        }
+    }
+    if (s.len == b - a && !memcmp(s.s, text + a, b - a)) { sb_free(&s); return NULL; }
+    return s.s;
+}
+
+char *ux_multisel_whitespace(UxSelection *primary, UxSelection *v, int n,
+                             const char *text, UxWhitespaceOp op, int tab_width) {
+    WsOpts o = { op, tab_width };
+    return multisel_edit(primary, v, n, text, edit_ws, &o);
+}
+
+char *ux_multisel_indent(UxSelection *primary, UxSelection *v, int n,
+                         const char *text, int outdent) {
+    if (!text) return NULL;
+    expand_range_to_lines(text, primary);
+    for (int i = 0; i < n; i++) expand_range_to_lines(text, &v[i]);
+    LineOpts o = { NULL, outdent, 0 };
+    return multisel_edit(primary, v, n, text, edit_lines, &o);
+}
+
+char *ux_multisel_comment(UxSelection *primary, UxSelection *v, int n,
+                          const char *text, const char *prefix) {
+    if (!text || !prefix || !*prefix) return NULL;
+    expand_range_to_lines(text, primary);
+    for (int i = 0; i < n; i++) expand_range_to_lines(text, &v[i]);
+    LineOpts o = { prefix, 0, 1 };
+    return multisel_edit(primary, v, n, text, edit_lines, &o);
+}
+
+int ux_multisel_remove(UxSelection *v, int *n, int idx) {
+    if (!v || !n || idx < 0 || idx >= *n) return 0;
+    memmove(&v[idx], &v[idx + 1], (size_t)(*n - idx - 1) * sizeof *v);
+    (*n)--;
+    return 1;
+}
+
 char *ux_multisel_transform(UxSelection *primary, UxSelection *v, int n,
                             const char *text, UxTransform kind) {
     UxSelection *all[UX_SEL_MAX];
@@ -1095,6 +1497,25 @@ int ux_toast_hit(const UxToastStack *s, int x, int y, int footer_y, int width) {
         if (y == ty && x >= x0 && x < x0 + w) return i;
     }
     return -1;
+}
+
+char *ux_bidi_clip(const char *s, int width) {
+    if (!s) return xstrdup("");
+    Sb out; sb_init(&out);
+    const char *p = s;
+    for (;;) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        char *line = xstrndup(p, len);
+        char *disp = utf8_bidi_display(line);
+        char *cut = ellipsize(disp ? disp : "", width);
+        if (out.len) sb_addch(&out, '\n');
+        sb_add(&out, cut);
+        free(line); free(disp); free(cut);
+        if (!nl) break;
+        p = nl + 1;
+    }
+    return out.s;
 }
 
 const char *ux_mode_label(UxMode m) {
@@ -1318,7 +1739,17 @@ int ux_paste_should_collapse(size_t len, size_t lines) {
 int ux_hist_match(const char *entry, const char *query) {
     if (!entry) return 0;
     if (!query || !*query) return 1;
-    return strcasestr(entry, query) != NULL;
+    if (strcasestr(entry, query)) return 1;
+    /* NFC/NFD spellings are the same text: compare decomposed and lowered */
+    char *he = utf8_nfd_simple(entry), *hq = utf8_nfd_simple(query);
+    int hit = 0;
+    if (he && hq) {
+        char *lhe = str_lower(he), *lhq = str_lower(hq);
+        hit = strstr(lhe, lhq) != NULL;
+        free(lhe); free(lhq);
+    }
+    free(he); free(hq);
+    return hit;
 }
 
 int ux_hist_search(char *const *hist, size_t n, int start,
