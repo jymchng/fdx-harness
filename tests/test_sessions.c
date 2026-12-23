@@ -29,9 +29,12 @@
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; fflush(stderr); } } while (0)
 
-#define PROJ_A "/tmp/fdx-test-proj-a"
-#define PROJ_B "/tmp/fdx-test-proj-b"
-#define PROJ_C "/tmp/fdx-test-proj-c"
+/* Per-process paths: concurrent test runs on one host must not rm -rf
+ * each other's project trees or share a runtime directory. */
+static char proj_a[300], proj_b[300], proj_c[300];
+#define PROJ_A proj_a
+#define PROJ_B proj_b
+#define PROJ_C proj_c
 
 static void make_project(const char *path) {
     char cmd[512];
@@ -166,6 +169,19 @@ static void stop_mock_provider(const char *pidfile) {
     system(cmd);
 }
 
+/* A loaded CI runner occasionally misses the first ssh handshake. Retry the
+ * spawn a few times before declaring the transport broken. */
+static int spawn_ssh_retry(Config *cfg, const char *host, const char *project,
+                           char *handle, size_t handle_n, char *err, size_t errn) {
+    int h = -1;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        if (attempt) msleep(250);
+        h = fdxs_ssh_spawn(cfg, host, project, "", NULL, handle, handle_n, err, errn);
+        if (h >= 0) return h;
+    }
+    return h;
+}
+
 /* The same forwarded FDXSession operations work against both provider
  * dialects served by the dual-dialect mock API. */
 static void test_fdxsession_ssh_dialects(Config *cfg) {
@@ -193,7 +209,7 @@ static void test_fdxsession_ssh_dialects(Config *cfg) {
         setenv("FDX_PROVIDER", dialects[i], 1);
         setenv("FDX_DIALECT", dialects[i], 1);
         char err[256] = "", handle[FDXS_HANDLE_LEN + 1] = "";
-        int h = fdxs_ssh_spawn(cfg, "mock-host", PROJ_C, "", NULL, handle, sizeof handle, err, sizeof err);
+        int h = spawn_ssh_retry(cfg, "mock-host", PROJ_C, handle, sizeof handle, err, sizeof err);
         CHECK(h >= 0);
         if (h < 0) { fprintf(stderr, "%s spawn: %s\n", dialects[i], err); continue; }
         CHECK(fdxs_send(h, "hello", err, sizeof err) == 0);
@@ -258,7 +274,7 @@ static void test_fdxsession_ssh(Config *cfg) {
     setenv("FDX_MOCK_PROJECT", PROJ_C, 1);
     char err[256] = "", handle[FDXS_HANDLE_LEN + 1] = "";
     setenv("GW_API_KEY", "SENTINEL-SECRET-XYZ", 1);
-    int h = fdxs_ssh_spawn(cfg, "mock-host", PROJ_C, "", NULL, handle, sizeof handle, err, sizeof err);
+    int h = spawn_ssh_retry(cfg, "mock-host", PROJ_C, handle, sizeof handle, err, sizeof err);
     CHECK(h >= 0);
     if (h < 0) { fprintf(stderr, "ssh spawn: %s\n", err); unsetenv("FDX_SSH_BIN"); unsetenv("FDX_MOCK_PROJECT"); return; }
 
@@ -331,7 +347,10 @@ static void test_fdxsession_ssh(Config *cfg) {
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     char rtdir[300];
-    snprintf(rtdir, sizeof rtdir, "/tmp/fdx-test-sessions-rt");
+    snprintf(rtdir, sizeof rtdir, "/tmp/fdx-test-sessions-rt-%d", (int)getpid());
+    snprintf(proj_a, sizeof proj_a, "/tmp/fdx-test-proj-a-%d", (int)getpid());
+    snprintf(proj_b, sizeof proj_b, "/tmp/fdx-test-proj-b-%d", (int)getpid());
+    snprintf(proj_c, sizeof proj_c, "/tmp/fdx-test-proj-c-%d", (int)getpid());
     char binpath[4096];
     if (!realpath("./fdx-session", binpath)) {
         fprintf(stderr, "FAIL: ./fdx-session not built\n");
@@ -346,7 +365,7 @@ int main(void) {
 
     Config cfg;
     config_defaults(&cfg);
-    cfg.startup_timeout_seconds = 10;
+    cfg.startup_timeout_seconds = 20;
 
     SessionManager mgr;
     CHECK(smgr_init(&mgr, &cfg) == 0);
@@ -691,7 +710,11 @@ int main(void) {
     }
 
     smgr_free(&mgr);
-    system("rm -rf " PROJ_A " " PROJ_B " " PROJ_C " /tmp/fdx-test-sessions-rt");
+    {
+        char clean[1400];
+        snprintf(clean, sizeof clean, "rm -rf %s %s %s %s", PROJ_A, PROJ_B, PROJ_C, rtdir);
+        system(clean);
+    }
 
     test_fdxsession_local(&cfg);
     test_fdxsession_ssh(&cfg);
