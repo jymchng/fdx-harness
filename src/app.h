@@ -84,6 +84,11 @@ typedef struct {
 
 typedef struct {
     Config cfg;
+    /* /theme import=<json> is previewed first; import_apply commits it. */
+    char theme_import_json[4096];
+    char theme_import_conflict[16];
+    char theme_import_preview[512];
+    int theme_import_ready;
     char *root;
     char *root_label;    /* tilde-abbreviated */
     char *hist_path;     /* persistent prompt history for this project dir */

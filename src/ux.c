@@ -665,6 +665,11 @@ int ux_theme_slots(size_t idx, int slots[UXC_SLOT_COUNT]) {
 
 int ux_theme_is_custom(size_t idx) { return idx >= builtin_theme_count() && idx < ux_theme_count(); }
 
+void ux_theme_import_summary(int changes, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "Imported %d theme change%s", changes, changes == 1 ? "" : "s");
+}
+
 static size_t builtin_theme_count(void) { return sizeof THEMES / sizeof THEMES[0]; }
 
 size_t ux_theme_count(void) {

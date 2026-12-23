@@ -982,6 +982,214 @@ int config_custom_theme_delete(const char *path, const char *name) {
     return settings_root_store(path, root);
 }
 
+typedef struct {
+    char name[32];
+    int slot[FDX_THEME_SLOT_COUNT];
+} ThemeImport;
+
+static JVal *theme_roles_json(const int slots[FDX_THEME_SLOT_COUNT]) {
+    JVal *roles = j_obj();
+    for (int i = 0; i < FDX_THEME_SLOT_COUNT; i++) {
+        int color = slots[i];
+        if (color < 0 || color >= (int)(sizeof THEME_COLOR_NAMES / sizeof THEME_COLOR_NAMES[0])) color = 0;
+        j_obj_set(roles, THEME_ROLE_KEYS[i], j_str(THEME_COLOR_NAMES[color]));
+    }
+    return roles;
+}
+
+static int theme_roles_parse(JVal *roles, int slots[FDX_THEME_SLOT_COUNT], char *err, size_t errn) {
+    if (!roles || roles->t != J_OBJ) {
+        snprintf(err, errn, "theme roles must be an object");
+        return -1;
+    }
+    for (int i = 0; i < FDX_THEME_SLOT_COUNT; i++) slots[i] = 0;
+    slots[1] = 1; slots[2] = 2; slots[3] = 3; slots[4] = 4;
+    slots[5] = 5; slots[6] = 5; slots[7] = 6; slots[8] = 2;
+    for (size_t r = 0; r < roles->n; r++) {
+        int role = -1;
+        for (int k = 0; k < FDX_THEME_SLOT_COUNT; k++)
+            if (!strcmp(roles->keys[r], THEME_ROLE_KEYS[k])) { role = k; break; }
+        if (role < 0) {
+            snprintf(err, errn, "unknown theme role \"%s\"", roles->keys[r]);
+            return -1;
+        }
+        int color = theme_color_index(roles->items[r]);
+        if (color < 0) {
+            snprintf(err, errn, "invalid color for role \"%s\"", roles->keys[r]);
+            return -1;
+        }
+        slots[role] = color;
+    }
+    return 0;
+}
+
+static int theme_doc_parse(const char *json, ThemeImport *out, int max, char *err, size_t errn) {
+    JVal *root = json ? j_parse(json, strlen(json)) : NULL;
+    if (!root || root->t != J_OBJ) {
+        j_free(root);
+        snprintf(err, errn, "theme document must be a JSON object");
+        return -1;
+    }
+    int count = 0;
+    JVal *roles = j_obj_get(root, "roles");
+    if (roles) {
+        const char *name = j_as_str(j_obj_get(root, "name"), "");
+        if (!name[0] || strlen(name) >= sizeof out[0].name) {
+            snprintf(err, errn, "theme snippet needs a name of 1-%d characters", (int)sizeof out[0].name - 1);
+            j_free(root);
+            return -1;
+        }
+        if (theme_roles_parse(roles, out[0].slot, err, errn) != 0) { j_free(root); return -1; }
+        snprintf(out[0].name, sizeof out[0].name, "%s", name);
+        count = 1;
+    } else {
+        JVal *themes = j_obj_get(root, "themes");
+        if (!themes || themes->t != J_OBJ) {
+            snprintf(err, errn, "theme document needs a themes object or a name+roles snippet");
+            j_free(root);
+            return -1;
+        }
+        for (size_t i = 0; i < themes->n; i++) {
+            if (count >= max) { snprintf(err, errn, "too many themes"); j_free(root); return -1; }
+            const char *name = themes->keys[i];
+            if (!name[0] || strlen(name) >= sizeof out[0].name) {
+                snprintf(err, errn, "theme name must be 1-%d characters", (int)sizeof out[0].name - 1);
+                j_free(root);
+                return -1;
+            }
+            if (theme_roles_parse(themes->items[i], out[count].slot, err, errn) != 0) {
+                j_free(root);
+                return -1;
+            }
+            snprintf(out[count].name, sizeof out[count].name, "%s", name);
+            count++;
+        }
+    }
+    j_free(root);
+    if (count == 0) { snprintf(err, errn, "theme document is empty"); return -1; }
+    return count;
+}
+
+int config_themes_export_json(const Config *c, char *buf, size_t n) {
+    if (!c || !buf || n == 0) return -1;
+    JVal *root = j_obj();
+    j_obj_set(root, "format", j_str("fdx.themes/v1"));
+    JVal *themes = j_obj();
+    for (int i = 0; i < c->ncustom_themes; i++)
+        j_obj_set(themes, c->custom_themes[i].name, theme_roles_json(c->custom_themes[i].slot));
+    j_obj_set(root, "themes", themes);
+    char *dump = j_dump(root);
+    j_free(root);
+    if (!dump) return -1;
+    int rc = strlen(dump) + 1 > n ? -1 : 0;
+    if (rc == 0) snprintf(buf, n, "%s", dump);
+    free(dump);
+    return rc;
+}
+
+int config_theme_snippet_export(const Config *c, const char *name, char *buf, size_t n) {
+    if (!c || !name || !buf || n == 0) return -1;
+    int at = -1;
+    for (int i = 0; i < c->ncustom_themes; i++) if (!strcmp(c->custom_themes[i].name, name)) { at = i; break; }
+    if (at < 0) return -1;
+    JVal *root = j_obj();
+    j_obj_set(root, "format", j_str("fdx.theme/v1"));
+    j_obj_set(root, "name", j_str(c->custom_themes[at].name));
+    j_obj_set(root, "roles", theme_roles_json(c->custom_themes[at].slot));
+    char *dump = j_dump(root);
+    j_free(root);
+    if (!dump) return -1;
+    int rc = strlen(dump) + 1 > n ? -1 : 0;
+    if (rc == 0) snprintf(buf, n, "%s", dump);
+    free(dump);
+    return rc;
+}
+
+static int name_in(const char *name, const char *const *names, int count) {
+    for (int i = 0; i < count; i++) if (names[i] && !strcmp(name, names[i])) return 1;
+    return 0;
+}
+
+static void unique_theme_name(const char *base, const char *const *existing, int count,
+                              const ThemeImport *imports, int upto, char *out, size_t n) {
+    for (int attempt = 1; attempt < 100; attempt++) {
+        if (attempt == 1) snprintf(out, n, "%s-imported", base);
+        else snprintf(out, n, "%s-imported-%d", base, attempt);
+        int taken = name_in(out, existing, count);
+        for (int i = 0; !taken && i < upto; i++) taken = !strcmp(out, imports[i].name);
+        if (!taken) return;
+    }
+}
+
+static int plan_theme_imports(ThemeImport *imports, int count, const char *conflict,
+                              const char *const *existing, int n_existing,
+                              char *preview, size_t n) {
+    int changes = 0;
+    size_t used = 0;
+    if (preview && n) preview[0] = 0;
+    for (int i = 0; i < count; i++) {
+        char target[32], line[160];
+        snprintf(target, sizeof target, "%s", imports[i].name);
+        const char *action = "create";
+        if (name_in(imports[i].name, existing, n_existing)) {
+            if (!strcmp(conflict, "skip")) action = "skip";
+            else if (!strcmp(conflict, "replace")) action = "replace";
+            else {
+                action = "rename";
+                unique_theme_name(imports[i].name, existing, n_existing, imports, i, target, sizeof target);
+            }
+        }
+        if (strcmp(action, "skip")) changes++;
+        if (preview && used < n) {
+            snprintf(line, sizeof line, "%s: %s%s%s\n", imports[i].name, action,
+                     strcmp(target, imports[i].name) ? " -> " : "", strcmp(target, imports[i].name) ? target : "");
+            snprintf(preview + used, n - used, "%s", line);
+            used += strlen(line);
+        }
+        snprintf(imports[i].name, sizeof imports[i].name, "%s", target);
+    }
+    return changes;
+}
+
+int config_themes_preview_json(const Config *c, const char *json, const char *conflict,
+                               char *preview, size_t n, char *err, size_t errn) {
+    ThemeImport imports[FDX_MAX_CUSTOM_THEMES];
+    int count = theme_doc_parse(json, imports, FDX_MAX_CUSTOM_THEMES, err, errn);
+    if (count < 0) return -1;
+    const char *existing[FDX_MAX_CUSTOM_THEMES];
+    int n_existing = 0;
+    for (int i = 0; i < c->ncustom_themes && i < FDX_MAX_CUSTOM_THEMES; i++)
+        existing[n_existing++] = c->custom_themes[i].name;
+    return plan_theme_imports(imports, count, conflict ? conflict : "rename", existing, n_existing, preview, n);
+}
+
+int config_themes_import_apply(const char *path, const char *json, const char *conflict,
+                               char *preview, size_t n, char *err, size_t errn) {
+    if (!path || !*path) return -1;
+    ThemeImport imports[FDX_MAX_CUSTOM_THEMES];
+    int count = theme_doc_parse(json, imports, FDX_MAX_CUSTOM_THEMES, err, errn);
+    if (count < 0) return -1;
+    JVal *root = settings_root_load(path);
+    JVal *themes = themes_object(root);
+    const char *existing[FDX_MAX_CUSTOM_THEMES];
+    int n_existing = 0;
+    for (size_t i = 0; i < themes->n && n_existing < FDX_MAX_CUSTOM_THEMES; i++)
+        existing[n_existing++] = themes->keys[i];
+    int changes = plan_theme_imports(imports, count, conflict ? conflict : "rename", existing, n_existing, preview, n);
+    for (int i = 0; i < count; i++) {
+        if (name_in(imports[i].name, existing, n_existing) && strcmp(conflict ? conflict : "rename", "replace")) {
+            // rename targets are new; skips were rewritten to the original name
+            if (!strcmp(conflict ? conflict : "rename", "skip")) continue;
+        }
+        j_obj_set(themes, imports[i].name, theme_roles_json(imports[i].slot));
+    }
+    if (settings_root_store(path, root) != 0) {
+        snprintf(err, errn, "could not write the settings file");
+        return -1;
+    }
+    return changes;
+}
+
 int config_supports_images(const Config *c) {
     if (!c) return 0;
     if (!strcmp(c->provider, "mock")) return 0;

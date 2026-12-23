@@ -2194,6 +2194,80 @@ void app_do_command(App *ap, const char *line) {
             app_build_settings_popup(ap);
         }
     } else if (!strcmp(cmd, "/theme")) {
+        if (!strcmp(arg, "export")) {
+            char json[4096];
+            if (config_themes_export_json(&ap->cfg, json, sizeof json) == 0)
+                sys_msg(ap, xstrdupf("Custom themes:\n%s", json));
+            else
+                sys_msg_error(ap, "Could not export themes.");
+            return;
+        }
+        if (!strncmp(arg, "export=", 7)) {
+            char json[2048];
+            if (config_theme_snippet_export(&ap->cfg, arg + 7, json, sizeof json) == 0)
+                sys_msg(ap, xstrdupf("Shareable theme snippet:\n%s", json));
+            else
+                sys_msg_error(ap, xstrdupf("No custom theme named \"%s\".", arg + 7));
+            return;
+        }
+        if (!strncmp(arg, "import=", 7)) {
+            const char *json = arg + 7;
+            const char *conflict = "rename";
+            const char *names[] = { "rename", "replace", "skip", NULL };
+            for (int i = 0; names[i]; i++) {
+                size_t len = strlen(names[i]);
+                if (!strncmp(json, names[i], len) && json[len] == ':') {
+                    conflict = names[i];
+                    json += len + 1;
+                    break;
+                }
+            }
+            if (strlen(json) >= sizeof ap->theme_import_json) {
+                sys_msg_error(ap, "Theme import is too long.");
+                return;
+            }
+            char err[192] = "";
+            int changes = config_themes_preview_json(&ap->cfg, json, conflict,
+                                                    ap->theme_import_preview,
+                                                    sizeof ap->theme_import_preview, err, sizeof err);
+            if (changes < 0) {
+                sys_msg_error(ap, xstrdupf("Theme import rejected: %s", err));
+                return;
+            }
+            snprintf(ap->theme_import_json, sizeof ap->theme_import_json, "%s", json);
+            snprintf(ap->theme_import_conflict, sizeof ap->theme_import_conflict, "%s", conflict);
+            ap->theme_import_ready = 1;
+            sys_msg(ap, xstrdupf("Theme import preview (%d change%s, conflict=%s):\n%sRun /theme import_apply to apply or /theme import_cancel to discard.",
+                                 changes, changes == 1 ? "" : "s", conflict, ap->theme_import_preview));
+            return;
+        }
+        if (!strcmp(arg, "import_apply")) {
+            if (!ap->theme_import_ready) { sys_msg_error(ap, "No theme import preview is pending."); return; }
+            char path[1024], err[192] = "";
+            perm_scope_path(ap, "user", path, sizeof path);
+            int applied = config_themes_import_apply(path, ap->theme_import_json,
+                                                     ap->theme_import_conflict,
+                                                     ap->theme_import_preview,
+                                                     sizeof ap->theme_import_preview, err, sizeof err);
+            ap->theme_import_ready = 0;
+            if (applied < 0) {
+                sys_msg_error(ap, xstrdupf("Theme import failed: %s", err));
+            } else {
+                config_load_settings(&ap->cfg, ap->root ? ap->root : NULL);
+                app_theme_register_custom(ap);
+                char summary[96];
+                ux_theme_import_summary(applied, summary, sizeof summary);
+                sys_msg(ap, xstrdupf("%s:\n%s", summary, ap->theme_import_preview));
+                ap->dirty = 1;
+            }
+            return;
+        }
+        if (!strcmp(arg, "import_cancel")) {
+            ap->theme_import_ready = 0;
+            ap->theme_import_preview[0] = 0;
+            sys_msg(ap, "Pending theme import discarded.");
+            return;
+        }
         if (arg[0]) {
             for (size_t i = 0; i < ux_theme_count(); i++)
                 if (!strcasecmp(ux_theme_name(i), arg)) {
