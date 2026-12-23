@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "input.h"
+#include "term.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -90,6 +91,26 @@ void ed_right(Editor *e) {
     if (e->cur >= e->buf.len) return;
     e->cur = utf8_next_grapheme(e->buf.s, e->buf.len, e->cur);
 }
+int ed_key(Editor *e, int code, uint32_t cp) {
+    switch (code) {
+        case K_CHAR: ed_insert_cp(e, cp); return 1;
+        case K_BSP: ed_backspace(e); return 1;
+        case K_DEL: ed_delete(e); return 1;
+        case K_LEFT: ed_left(e); return 1;
+        case K_RIGHT: ed_right(e); return 1;
+        case K_HOME: ed_home(e); return 1;
+        case K_END: ed_end(e); return 1;
+        case CTRL_KEY('a'): ed_home(e); return 1;
+        case CTRL_KEY('e'): ed_end(e); return 1;
+        case CTRL_KEY('k'): ed_kill_end(e); return 1;
+        case CTRL_KEY('w'): ed_kill_word(e); return 1;
+        case CTRL_KEY('y'): ed_yank(e); return 1;
+        case K_CTRLJ: ed_insert(e, "\n", 1); return 1;
+        case K_ALTENTER: ed_insert(e, "\n", 1); return 1;
+        default: return 0;
+    }
+}
+
 void ed_home(Editor *e) {                     /* Ctrl+A: current line start */
     kill_break();
     while (e->cur > 0 && e->buf.s[e->cur - 1] != '\n') e->cur--;
