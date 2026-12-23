@@ -448,6 +448,29 @@ static void test_focus_view(void) {
     CHECK(!focus_has(lines, n, "first prompt"));
     CHECK(!focus_has(lines, n, "first answer"));
     conv_free(&f);
+}
+/* /recap summarizes counts, tools and the latest prompts */
+static void test_recap_text(void) {
+    Conv c; conv_init(&c);
+    char *r = conv_recap_text(&c);
+    CHECK(r && strstr(r, "Nothing to recap"));
+    free(r);
+    conv_add_user(&c, "first prompt", NULL, 0);
+    conv_add_activity(&c, "Read a.txt", NULL, ACT_DONE);
+    conv_add_activity(&c, "Read b.txt", NULL, ACT_DONE);
+    conv_add_activity(&c, "Ran(ls)", NULL, ACT_DONE);
+    Msg *a = conv_add_agent(&c);
+    msg_append(a, "done", 4);
+    conv_add_error(&c, "boom");
+    conv_add_user(&c, "second prompt\nwith a second line", NULL, 0);
+    r = conv_recap_text(&c);
+    CHECK(r && strstr(r, "Recap · 7 messages"));
+    CHECK(r && strstr(r, "user 2") && strstr(r, "agent 1") &&
+          strstr(r, "tools 3") && strstr(r, "errors 1"));
+    CHECK(r && strstr(r, "Read 2") && strstr(r, "Ran 1"));
+    CHECK(r && strstr(r, "- first prompt") && strstr(r, "- second prompt"));
+    CHECK(r && !strstr(r, "with a second line"));   /* prompts stay one line */
+    free(r);
     conv_free(&c);
 }
 
@@ -458,6 +481,7 @@ int main(void) {
     test_image_attachment();
     test_export_text();
     test_focus_view();
+    test_recap_text();
     Conv c;
     conv_init(&c);
 

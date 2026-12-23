@@ -128,6 +128,9 @@ int conv_line_msg(Conv *c, size_t line);
  * "error", "code", "message"). The caller frees the text; NULL means there is
  * nothing to copy. */
 char *conv_copy_block(const Msg *m, const char **kind);
+/* One-screen recap of the conversation: message counts, the tools that ran
+ * and the last few user prompts. Caller frees. */
+char *conv_recap_text(const Conv *c);
 /* The whole conversation as plain text, one line per rendered row with every
  * detail expanded (the transcript view), for export to scrollback or an
  * editor. The caller frees it; NULL when there is nothing to export. */
