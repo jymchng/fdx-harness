@@ -7,9 +7,14 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+<<<<<<< HEAD
 - `/add-dir <path>` offers another directory's files in the `@` picker (shown
   by full path, walked in the background-free bounded way, max 8 dirs),
   `/add-dir remove <path>` drops one and `/add-dir` lists them.
+=======
+- `fdx session logs <id>` takes `-n N` (show only the last N lines) and
+  `-f`/`--follow` (keep printing appended lines until Ctrl+C), like tail.
+>>>>>>> origin/main
 - `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu
   without restarting, reporting how many skills are loaded.
 - `fdx session logs <id>` prints a session's log file
@@ -49,6 +54,13 @@ project uses [Semantic Versioning](https://semver.org/).
 - Mouse hover: moving the pointer highlights the row under it in popups,
   the Agents Hub, the task manager and the approval dialog, using the same
   hit-test tables as clicks (SGR any-motion tracking).
+
+- Command surface parity: `/debug` prints the project, runtime and log paths,
+  log level, provider/model/dialect and the attached session; `/cost` reports
+  the session's token usage (provider-reported when available) and prompt-cache
+  counts, noting that fdx has no price table; `/bg` sends the current session
+  to the background like Ctrl+B.
+
 - `/skills` lists the discovered skills with their source (`user`/`project`)
   and description, or explains where it looked when there are none
   (`skills_list_text`, covered by `test_skills`).
