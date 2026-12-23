@@ -2,6 +2,7 @@
 #include "../src/config.h"
 #include "../src/ipc/json.h"
 #include "../src/text.h"
+#include "../src/term.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -626,6 +627,30 @@ int main(void) {
     CHECK(strcmp(c.theme, "light") == 0 && c.theme_source == PERM_SRC_USER);
     CHECK(strcmp(config_theme_scope_label(&c), "user") == 0);
     system("rm -rf /tmp/fdx_scope_home /tmp/fdx_scope_proj");
+
+    /* keybindings table: known actions with parseable specs are kept */
+    {
+        char oldhome[1024];
+        snprintf(oldhome, sizeof oldhome, "%s", getenv("HOME") ? getenv("HOME") : "");
+        system("rm -rf /tmp/fdx_kb_home; mkdir -p /tmp/fdx_kb_home/.config/fdx");
+        FILE *kf = fopen("/tmp/fdx_kb_home/.config/fdx/settings.json", "w");
+        CHECK(kf != NULL);
+        if (kf) {
+            fprintf(kf, "{\"keybindings\":{\"hub\":\"ctrl+g\",\"model\":\"alt+p\","
+                        "\"bogus\":\"ctrl+x\",\"search\":\"not a key\"}}");
+            fclose(kf);
+        }
+        setenv("HOME", "/tmp/fdx_kb_home", 1);
+        config_defaults(&c);
+        config_load_settings(&c, NULL);
+        CHECK(c.nkeybindings == 2);
+        CHECK(c.nkeybindings == 2 && !strcmp(c.keybindings[0].action, "hub") &&
+              c.keybindings[0].code == CTRL_KEY('g'));
+        CHECK(c.nkeybindings == 2 && !strcmp(c.keybindings[1].action, "model") &&
+              c.keybindings[1].code == K_ALT && c.keybindings[1].cp == 'p');
+        setenv("HOME", oldhome, 1);
+        system("rm -rf /tmp/fdx_kb_home");
+    }
 
     /* missing file keeps defaults */
     config_defaults(&c);

@@ -57,6 +57,21 @@ show-all Equivalent (fdx expands all detail in overlay) · `[` dump to
 native scrollback Unsupported (P3 — fdx owns the screen) · `v` open in
 $EDITOR Unsupported (P3) · `q`/Ctrl+C/Esc exit Exact.
 
+## User keybindings `[FDX]`
+
+`settings.json` may remap the global actions, and a user binding wins over
+the built-in key:
+
+```json
+{ "keybindings": { "hub": "ctrl+g", "transcript": "ctrl+o", "paste_yank": "alt+l" } }
+```
+
+Actions: `hub`, `transcript`, `search`, `model`, `tasks`, `paste_yank`.
+Specs: `ctrl+<letter>`, `alt+<char>`, a single character, or a named key
+(`esc`, `enter`, `tab`, `up`, `down`, `left`, `right`, `home`, `end`,
+`pageup`, `pagedown`, `backspace`, `delete`, `space`). Unknown actions and
+unparseable specs are ignored.
+
 ## fdx-specific keys (kept intentionally; nothing CC-defined is shadowed
 except Ctrl+G, documented above) `[DEVIATION]`
 

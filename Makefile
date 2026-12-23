@@ -108,8 +108,8 @@ tests/test_text: tests/test_text.c src/text.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_text.c src/text.c src/util.c $(LDLIBS)
 tests/test_diff: tests/test_diff.c src/diffutil.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_diff.c src/diffutil.c src/util.c $(LDLIBS)
-tests/test_config: tests/test_config.c src/config.c src/engine/hooks.c src/util.c src/ipc/json.c
-	$(CC) $(CFLAGS) -o $@ tests/test_config.c src/config.c src/engine/hooks.c src/util.c src/ipc/json.c $(LDLIBS)
+tests/test_config: tests/test_config.c src/config.c src/engine/hooks.c src/util.c src/ipc/json.c src/ux.c src/text.c
+	$(CC) $(CFLAGS) -o $@ tests/test_config.c src/config.c src/engine/hooks.c src/util.c src/ipc/json.c src/ux.c src/text.c $(LDLIBS)
 tests/test_permissions: tests/test_permissions.c src/config.c src/engine/hooks.c src/permissions.c src/util.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_permissions.c src/config.c src/engine/hooks.c src/permissions.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_conversation: tests/test_conversation.c src/conversation.c src/text.c src/util.c src/ux.c src/ipc/json.c
