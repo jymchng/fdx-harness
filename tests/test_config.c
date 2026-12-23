@@ -627,6 +627,42 @@ int main(void) {
     CHECK(strcmp(config_theme_scope_label(&c), "user") == 0);
     system("rm -rf /tmp/fdx_scope_home /tmp/fdx_scope_proj");
 
+    /* theme files: user dir loads, project dir overrides, bad files skip */
+    {
+        char oldhome[1024];
+        snprintf(oldhome, sizeof oldhome, "%s", getenv("HOME") ? getenv("HOME") : "");
+        system("rm -rf /tmp/fdx_theme_home /tmp/fdx_theme_proj;"
+               "mkdir -p /tmp/fdx_theme_home/.config/fdx/themes /tmp/fdx_theme_proj/.fdx/themes");
+        FILE *tf = fopen("/tmp/fdx_theme_home/.config/fdx/themes/one.json", "w");
+        CHECK(tf != NULL);
+        if (tf) { fprintf(tf, "{\"format\":\"fdx.theme/v1\",\"name\":\"from-file\",\"roles\":{\"text\":\"red\",\"accent\":\"green\"}}"); fclose(tf); }
+        tf = fopen("/tmp/fdx_theme_home/.config/fdx/themes/bad.json", "w");
+        if (tf) { fprintf(tf, "{ not json"); fclose(tf); }
+        tf = fopen("/tmp/fdx_theme_proj/.fdx/themes/two.json", "w");
+        CHECK(tf != NULL);
+        if (tf) {
+            fprintf(tf, "{\"format\":\"fdx.themes/v1\",\"themes\":{"
+                        "\"from-file\":{\"text\":\"cyan\"},"
+                        "\"second\":{\"accent\":\"magenta\"}}}");
+            fclose(tf);
+        }
+        setenv("HOME", "/tmp/fdx_theme_home", 1);
+        config_defaults(&c);
+        config_load_settings(&c, "/tmp/fdx_theme_proj");
+        int first = -1, second = -1;
+        for (int i = 0; i < c.ncustom_themes; i++) {
+            if (!strcmp(c.custom_themes[i].name, "from-file")) first = i;
+            if (!strcmp(c.custom_themes[i].name, "second")) second = i;
+        }
+        CHECK(first >= 0 && second >= 0);
+        CHECK(first >= 0 && c.custom_themes[first].slot[0] == 2);   /* project wins: cyan */
+        CHECK(second >= 0 && c.custom_themes[second].slot[2] == 7); /* accent: magenta */
+        char terr[160] = "";
+        CHECK(config_themes_load_dir(&c, "/tmp/fdx_theme_missing", terr, sizeof terr) == 0);
+        setenv("HOME", oldhome, 1);
+        system("rm -rf /tmp/fdx_theme_home /tmp/fdx_theme_proj");
+    }
+
     /* missing file keeps defaults */
     config_defaults(&c);
     CHECK(config_load(&c, "/tmp/definitely_missing_fdx.toml") == 0);
