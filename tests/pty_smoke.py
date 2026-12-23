@@ -22,6 +22,13 @@ class Screen:
     def feed(self, data: bytes):
         s = self.pending + data.decode("utf-8", "replace")
         self.pending = ""
+        # Hold back a trailing incomplete OSC (hyperlinks can be long).
+        osc = s.rfind("\x1b]")
+        if osc != -1:
+            rest = s[osc:]
+            if "\x07" not in rest and "\x1b\\" not in rest:
+                self.pending = rest
+                s = s[:osc]
         # hold back a trailing incomplete escape sequence (read boundary)
         idx = s.rfind("\x1b")
         if idx != -1 and len(s) - idx < 8:
@@ -33,6 +40,15 @@ class Screen:
         while i < len(s):
             c = s[i]
             if c == "\x1b":
+                if s.startswith("\x1b]", i):
+                    bel = s.find("\x07", i + 2)
+                    st = s.find("\x1b\\", i + 2)
+                    ends = [e for e in (bel, st) if e != -1]
+                    if not ends:
+                        break
+                    end = min(ends)
+                    i = end + (1 if end == bel else 2)
+                    continue
                 m = re.match(r"\x1b\[(\d*);?(\d*)H", s[i:])
                 if m:
                     self.y = max(0, int(m.group(1) or 1) - 1)
