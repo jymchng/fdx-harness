@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Haiku 5.5 with high effort · API Usage Billing
+ ▝▝   ▝▝   /data/tmp/parity-errors-claude
+
+
+❯ /clear
+
+❯ MOCK_STEPS=[[["Bash",{"command":"printf \"line one\\nline two\\nline three\\n\" >&2; exit 3"}]]]
+
+● Working on it.
+
+  Ran 1 shell command · 1 failed
+
+● The tool result came back, so this is the final turn: the task is complete and I will not call the
+  same tool again.
+
+✻ Brewed for 2s · done 5:21 PM
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts

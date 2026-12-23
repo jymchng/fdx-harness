@@ -61,6 +61,25 @@ ToolResult tool_edit_file_all(const char *root, const char *rel,
 ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
                             volatile int *cancel, int *exit_code);
 ToolResult tool_git(const char *root, const char *sub); /* "status" | "diff" | "log" */
+/* WebFetch: http(s) GET, read-only. Allowed literal hosts are public ones
+ * (loopback/private/link-local are refused to avoid SSRF), redirects stay on
+ * http(s), HTML is reduced to text and the result is cached per process. */
+int web_fetch_url_allowed(const char *url);
+char *web_html_to_text(const char *html);   /* owned */
+void web_fetch_cache_clear(void);
+size_t web_fetch_cache_count(void);
+ToolResult tool_web_fetch(const char *url);
+/* WebSearch: read-only query against a configured endpoint ("" = not
+ * configured -> an actionable error). Results are parsed, deduped and capped;
+ * allow/deny are comma-separated domain lists (deny wins, empty allow = all).
+ * Successful searches cache for WEB_SEARCH_CACHE_TTL_S, unlike WebFetch. */
+#define WEB_SEARCH_CACHE_TTL_S 300
+#define WEB_SEARCH_MAX_RESULTS 10
+char *web_search_format(const char *raw, const char *allow, const char *deny,
+                        int *count);   /* owned; count -1 = unstructured text */
+int web_search_domain_allowed(const char *url, const char *allow, const char *deny);
+ToolResult tool_web_search(const char *endpoint, const char *query,
+                           const char *allow_domains, const char *deny_domains);
 
 /* ---- Phase 3: extended filesystem tools (PRD 5.2) ---- */
 ToolResult tool_move_file(const char *root, const char *from, const char *to);

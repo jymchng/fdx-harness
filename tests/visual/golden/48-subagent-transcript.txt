@@ -1,0 +1,24 @@
+✻ fdx / Subagent                                                       read-only
+From main / lead-1 / coder-2                          Completed · Ns · read-only
+⏺ Listed .
+⏺ Read src/nested.c · cannot stat: src/nested.c
+⏺ Created src/nested.c
+● Task sub-nested complete: artifact src/nested.c written in this workspace.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+read-only content · / find · y/Y copy · w wrap · f fo... 5/5 · wrap off · follow
+
+  ↑↓/PgUp/PgDn scroll · esc back · read-only

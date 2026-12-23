@@ -124,6 +124,41 @@ static void test_discovery(void) {
     CHECK(mcp_find_tool(m, "mcp__test_srv__do_thing_0") != NULL);
     CHECK(mcp_find_tool(m, "mcp__test_srv__do_thing_4") != NULL);
     CHECK(mcp_find_tool(m, "mcp__test_srv__nope") == NULL);
+    char *cout = NULL; char cerr[160] = "";
+    CHECK(mcp_call_tool(m, "mcp__test_srv__do_thing_0", "{\"a\":1}", &cout, cerr, sizeof cerr) == 0);
+    CHECK(cout && strstr(cout, "called do.thing_0") && strstr(cout, "{\"a\": 1}"));
+    free(cout);
+    cout = NULL; cerr[0] = 0;
+    CHECK(mcp_call_tool(m, "mcp__test_srv__do_thing_0", "{\"rich\":true}", &cout, cerr, sizeof cerr) == 0);
+    CHECK(cout && strstr(cout, "plain text part"));
+    CHECK(cout && strstr(cout, "[image image/png") && strstr(cout, "not rendered"));
+    CHECK(cout && strstr(cout, "[resource link] topic one instabox://topic/one - a topic"));
+    CHECK(cout && strstr(cout, "[resource file:///tmp/embedded.txt]"));
+    CHECK(cout && strstr(cout, "embedded resource text"));
+    CHECK(cout && strstr(cout, "[audio audio/wav"));
+    CHECK(cout && strstr(cout, "[unsupported content: mystery]"));
+    CHECK(cout && strstr(cout, "[structured]") && strstr(cout, "\"answer\":42"));
+    free(cout);
+    cout = NULL;
+    CHECK(mcp_call_tool(m, "mcp__test_srv__do_thing_0", "{\"huge\":true}", &cout, cerr, sizeof cerr) == 0);
+    CHECK(cout && strlen(cout) <= FDX_MCP_MAX_RESULT);
+    CHECK(cout && strstr(cout, "MCP result truncated"));
+    free(cout);
+    cout = NULL;
+    CHECK(mcp_call_tool(m, "mcp__test_srv__do_thing_0", "{\"error\":true}", &cout, cerr, sizeof cerr) != 0);
+    CHECK(cout && strstr(cout, "tool exploded"));
+    free(cout);
+    cout = NULL;
+    CHECK(mcp_call_tool(m, "mcp__test_srv__nope", "{}", &cout, cerr, sizeof cerr) != 0);
+    CHECK(strstr(cerr, "unknown MCP tool") != NULL);
+    char big[601];
+    memset(big, 'a', 600); big[600] = 0;
+    char *pv = mcp_preview_args(big, 512);
+    CHECK(pv && strlen(pv) < 600 && strstr(pv, "…") && strstr(pv, "600 bytes"));
+    free(pv);
+    pv = mcp_preview_args("{\"a\":1}", 512);
+    CHECK(pv && !strcmp(pv, "{\"a\":1}"));
+    free(pv);
 
     JVal *tj = mcp_tools_json(m);
     CHECK(j_arr_len(tj) == 5);
@@ -154,6 +189,37 @@ static void test_discovery(void) {
         CHECK(strcmp(j_as_str(j_obj_get(r0, "mime"), ""), "text/plain") == 0);
     }
     j_free(rj);
+
+    JVal *sj = mcp_status_json(m);
+    CHECK(j_arr_len(sj) == 1);
+    JVal *s0 = j_arr_get(sj, 0);
+    CHECK(s0 != NULL);
+    if (s0) {
+        CHECK(strcmp(j_as_str(j_obj_get(s0, "name"), ""), "test_srv") == 0);
+        CHECK(strcmp(j_as_str(j_obj_get(s0, "scope"), ""), "project") == 0);
+        CHECK(j_as_bool(j_obj_get(s0, "alive"), 0));
+        CHECK(j_as_bool(j_obj_get(s0, "initialized"), 0));
+        CHECK(j_as_long(j_obj_get(s0, "tools"), 0) == 5);
+        CHECK(j_as_long(j_obj_get(s0, "resources"), 0) == 3);
+        CHECK(strstr(j_as_str(j_obj_get(s0, "command"), ""), "mcp_test_server.py") != NULL);
+    }
+    j_free(sj);
+
+    /* reconnect keeps the same catalog; disable/enable are session-scoped */
+    char merr[160] = "";
+    CHECK(mcp_reconnect(m, "test.srv", 3000, merr, sizeof merr) == 0);
+    CHECK(mcp_tool_count(m) == 5);
+    CHECK(mcp_reconnect(m, "nope", 3000, merr, sizeof merr) != 0);
+    CHECK(strstr(merr, "unknown MCP server") != NULL);
+    CHECK(mcp_set_disabled(m, "test.srv", 1, 3000, merr, sizeof merr) == 0);
+    CHECK(mcp_tool_count(m) == 0);
+    sj = mcp_status_json(m);
+    s0 = j_arr_get(sj, 0);
+    CHECK(s0 && j_as_bool(j_obj_get(s0, "disabled"), 0));
+    CHECK(s0 && !j_as_bool(j_obj_get(s0, "alive"), 1));
+    j_free(sj);
+    CHECK(mcp_set_disabled(m, "test.srv", 0, 3000, merr, sizeof merr) == 0);
+    CHECK(mcp_tool_count(m) == 5);
     mcp_set_free(m);
 }
 
@@ -256,6 +322,63 @@ static void test_empty(void) {
     CHECK(strcmp(out, "a_b_c_d") == 0);
 }
 
+static void test_persist_disabled(void) {
+    reset_dirs();
+    write_text(LOCAL_SETTINGS,
+        "{\"theme\":\"keep\",\"nested\":{\"a\":1},"
+        "\"disabledMcpServers\":[\"other\"],"
+        "\"mcpServers\":{\"srv\":{\"command\":\"x\"}}}");
+    char err[160] = "";
+
+    /* disable -> the list gains the server and everything else is kept */
+    CHECK(mcp_persist_disabled(PROJ, "srv", 1, err, sizeof err) == 0);
+    McpSet *m = mcp_set_new();
+    CHECK(mcp_config_load(m, PROJ) == 1);
+    McpServerCfg *c = find_cfg(m, "srv");
+    CHECK(c != NULL && c->disabled == 1);
+    mcp_set_free(m);
+    CHECK(mcp_persist_disabled(PROJ, "srv", 1, err, sizeof err) == 0);   /* idempotent */
+
+    /* enable -> removed, the other entry stays, unrelated JSON is untouched */
+    CHECK(mcp_persist_disabled(PROJ, "srv", 0, err, sizeof err) == 0);
+    m = mcp_set_new();
+    CHECK(mcp_config_load(m, PROJ) == 1);
+    c = find_cfg(m, "srv");
+    CHECK(c != NULL && c->disabled == 0);
+    mcp_set_free(m);
+    char *raw = NULL; size_t len = 0;
+    CHECK(fs_read_file(LOCAL_SETTINGS, &raw, &len) == 0);
+    JVal *doc = raw ? j_parse(raw, len) : NULL;
+    CHECK(doc != NULL);
+    if (doc) {
+        CHECK(strcmp(j_as_str(j_obj_get(doc, "theme"), ""), "keep") == 0);
+        CHECK(j_as_long(j_obj_get(j_obj_get(doc, "nested"), "a"), 0) == 1);
+        JVal *dis = j_obj_get(doc, "disabledMcpServers");
+        CHECK(j_arr_len(dis) == 1);
+        CHECK(strcmp(j_as_str(j_arr_get(dis, 0), ""), "other") == 0);
+        j_free(doc);
+    }
+    free(raw);
+
+    /* an invalid existing file is never clobbered */
+    write_text(LOCAL_SETTINGS, "{not json");
+    CHECK(mcp_persist_disabled(PROJ, "srv", 1, err, sizeof err) == -1);
+    raw = NULL; len = 0;
+    CHECK(fs_read_file(LOCAL_SETTINGS, &raw, &len) == 0);
+    CHECK(raw && len == 9 && !memcmp(raw, "{not json", 9));
+    free(raw);
+
+    /* explicit opt-out leaves the file alone */
+    write_text(LOCAL_SETTINGS, "{\"theme\":\"opt\"}");
+    setenv("FDX_MCP_PERSIST", "0", 1);
+    CHECK(mcp_persist_disabled(PROJ, "srv", 1, err, sizeof err) == 1);
+    unsetenv("FDX_MCP_PERSIST");
+    raw = NULL; len = 0;
+    CHECK(fs_read_file(LOCAL_SETTINGS, &raw, &len) == 0);
+    CHECK(raw && strstr(raw, "opt") != NULL && strstr(raw, "disabledMcpServers") == NULL);
+    free(raw);
+}
+
 int main(void) {
     log_set_level(LOG_ERROR);
     test_config_precedence();
@@ -266,6 +389,7 @@ int main(void) {
     test_timeout();
     test_long_name();
     test_empty();
+    test_persist_disabled();
     if (fails == 0) { printf("test_mcp: OK\n"); return 0; }
     fprintf(stderr, "test_mcp: %d failure(s)\n", fails);
     return 1;

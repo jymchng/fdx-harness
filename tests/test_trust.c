@@ -68,6 +68,23 @@ int main(void) {
     CHECK(trust_is_trusted(missing) == 0);
     CHECK(trust_set(missing, 1) != 0);
 
+    /* Nested projects: a trusted parent is reported but never inherited;
+     * trusting the child is an explicit opt-in that survives revoking the
+     * parent. */
+    char child[300], ancestor[300];
+    snprintf(child, sizeof child, "%s/child", dirA);
+    rmdir(child);
+    mkdir(child, 0700);
+    CHECK(trust_set(dirA, 1) == 0);
+    CHECK(trust_is_trusted(child) == 0);
+    CHECK(trust_parent_trusted(child, ancestor, sizeof ancestor) == 1);
+    CHECK(strcmp(ancestor, dirA) == 0);
+    CHECK(trust_set(child, 1) == 0);
+    CHECK(trust_is_trusted(child) == 1);
+    CHECK(trust_set(dirA, 0) == 0);
+    CHECK(trust_is_trusted(child) == 1);
+    rmdir(child);
+
     unlink(path);
     rmdir(dirA); rmdir(dirB);
     if (fails) { fprintf(stderr, "%d check(s) failed\n", fails); return 1; }

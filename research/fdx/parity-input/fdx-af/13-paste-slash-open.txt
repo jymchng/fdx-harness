@@ -1,0 +1,36 @@
+===== 13-paste-slash-open =====
+keys: paste 'help' with / menu open
+cursor: 82,31  pane: 100x32
+---
+[1m ▟██████▙  fdx 4.0.52[0m
+[1m █  ✻   █  [0msession-d119d005 ✓ · gpt-6-luna
+[1m ▜██████▛  [0;2m/data/workspace/parity-input-lab[0m
+
+[1m> [0mhi
+
+● Hi — I'm an fdx agent working in this project.
+
+  On the simulated backend you can ask me to:
+
+  - list the files — inspect the project structure
+  - read @path/file.c — read and outline a file
+  - search term — find text across the project
+  - create notes.txt — create a file (with approval)
+  - add a comment to @src/main.c — edit a file (with approval)
+  - run make — execute a command (with approval)
+  - git status / git diff / git log
+
+  Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
+
+
+
+
+  ❯ [1m/agents (list-agents, peers)[0m     command · Open the Agents Hub
+    /clear (reset)                   [2mcommand · Clear conversation and start fresh[0m
+    /compact [focus]                 [2mcommand · Compact the model history and keep a summary[0m
+    /config [key=val] (settings)     [2mcommand · Show or change settings[0m
+    /context                         [2mcommand · Show context usage breakdown[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0m/[7m [0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close[0m

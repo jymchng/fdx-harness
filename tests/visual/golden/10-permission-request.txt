@@ -19,6 +19,6 @@
 
 
 
-
+                                                                notices paused
                                                 ! session-XXXXXXXX needs input
   Esc to cancel · Tab to amend · Enter to confirm
