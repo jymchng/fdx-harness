@@ -94,6 +94,10 @@ The footer switches to `VISUAL · N chars` with the keys:
 | Ctrl+K / Ctrl+J | move the selected lines up / down |
 | `J` | join lines |
 | `S` | split the line at the cursor |
+| `e` | trim trailing whitespace |
+| `t` / `V` | tabs → spaces / spaces → tabs (`[ui] tab_width`, default 4) |
+| `F` | normalize line endings (CRLF→LF, or LF→CRLF when already LF) |
+| `B` | collapse runs of blank lines |
 | Esc | cancel |
 | any other key | leaves visual mode |
 
@@ -118,9 +122,10 @@ Mouse and keyboard share one selection:
   and the regex match count once a pattern has run. Replacement is literal,
   stays inside the selected range, previews the match count in the action bar,
   and edits only the selection buffer (use `y` to copy it or `a` to append it);
-  Surround, indent, comment and the line operations (duplicate, move,
-  join, split) apply to every range with stable offsets and are each one undo
-  step. `u` walks a bounded (16-entry) undo stack and Ctrl+R
+  Surround, indent, comment, the line operations (duplicate, move, join,
+  split) and the whitespace operations (trailing trim, tabs/spaces, line
+  endings, blank-line collapse) apply to every range with stable offsets and
+  are each one undo step. `u` walks a bounded (16-entry) undo stack and Ctrl+R
   redoes; a new edit
   clears the redo stack and a new selection resets the history, while the
   saved selection range is restored with each step. Transforms (case, trim, sort,

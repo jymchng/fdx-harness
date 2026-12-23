@@ -307,7 +307,25 @@ const char *ux_line_op_label(UxLineOp op);
 /* Applies op to every range (last-to-first, stable offsets), returning the
  * whole new text and updating the ranges. NULL when nothing changed. */
 char *ux_multisel_line_op(UxSelection *primary, UxSelection *v, int n,
+                          const char *text, UxLineOp op);char *ux_multisel_line_op(UxSelection *primary, UxSelection *v, int n,
                           const char *text, UxLineOp op);
+/* ---- whitespace operations ---- */
+typedef enum {
+    UX_WS_TRAILING = 0,   /* strip trailing spaces/tabs per line */
+    UX_WS_TABS_TO_SPACES,
+    UX_WS_SPACES_TO_TABS,
+    UX_WS_CRLF_TO_LF,
+    UX_WS_LF_TO_CRLF,
+    UX_WS_COLLAPSE_BLANKS, /* runs of blank lines become one */
+    UX_WS_OP_COUNT
+} UxWhitespaceOp;
+
+const char *ux_ws_label(UxWhitespaceOp op);
+/* Applies op to every range (last-to-first, stable offsets), returning the
+ * whole new text and updating ranges. tab_width applies to the tab
+ * conversions (clamped to 1..16). NULL when nothing changed. */
+char *ux_multisel_whitespace(UxSelection *primary, UxSelection *v, int n,
+                             const char *text, UxWhitespaceOp op, int tab_width);
 /* ---- bounded undo/redo for selection edits ---- */
 #define UX_UNDO_MAX 16
 typedef struct { char *text; size_t anchor, head; } UxUndoEntry;

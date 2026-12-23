@@ -1162,6 +1162,88 @@ char *ux_multisel_line_op(UxSelection *primary, UxSelection *v, int n,
     return cur;
 }
 
+/* ---- whitespace operations ---- */
+
+const char *ux_ws_label(UxWhitespaceOp op) {
+    switch (op) {
+        case UX_WS_TRAILING:        return "trailing whitespace trimmed";
+        case UX_WS_TABS_TO_SPACES:  return "tabs expanded";
+        case UX_WS_SPACES_TO_TABS:  return "spaces to tabs";
+        case UX_WS_CRLF_TO_LF:      return "line endings normalized to LF";
+        case UX_WS_LF_TO_CRLF:      return "line endings normalized to CRLF";
+        case UX_WS_COLLAPSE_BLANKS: return "blank lines collapsed";
+        default:                   return "whitespace edited";
+    }
+}
+
+typedef struct { UxWhitespaceOp op; int tabw; } WsOpts;
+
+static char *edit_ws(const char *text, size_t a, size_t b, void *ud) {
+    WsOpts *o = ud;
+    int tw = o->tabw < 1 ? 1 : o->tabw > 16 ? 16 : o->tabw;
+    Sb s; sb_init(&s);
+    size_t i = a;
+    if (o->op == UX_WS_TRAILING) {
+        while (i < b) {
+            const char *nl = memchr(text + i, '\n', b - i);
+            size_t end = nl ? (size_t)(nl - text) : b;
+            size_t e = end;
+            while (e > i && (text[e - 1] == ' ' || text[e - 1] == '\t')) e--;
+            sb_addn(&s, text + i, e - i);
+            if (nl) { sb_addch(&s, '\n'); i = end + 1; }
+            else { i = end; break; }
+        }
+    } else if (o->op == UX_WS_TABS_TO_SPACES) {
+        for (; i < b; i++) {
+            if (text[i] == '\t') for (int q = 0; q < tw; q++) sb_addch(&s, ' ');
+            else sb_addch(&s, text[i]);
+        }
+    } else if (o->op == UX_WS_SPACES_TO_TABS) {
+        while (i < b) {
+            if (text[i] != ' ') { sb_addch(&s, text[i++]); continue; }
+            size_t j = i;
+            while (j < b && text[j] == ' ') j++;
+            size_t n = j - i;
+            for (size_t q = 0; q < n / (size_t)tw; q++) sb_addch(&s, '\t');
+            for (size_t q = 0; q < n % (size_t)tw; q++) sb_addch(&s, ' ');
+            i = j;
+        }
+    } else if (o->op == UX_WS_CRLF_TO_LF) {
+        for (; i < b; i++) {
+            if (text[i] == '\r' && i + 1 < b && text[i + 1] == '\n') continue;
+            sb_addch(&s, text[i]);
+        }
+    } else if (o->op == UX_WS_LF_TO_CRLF) {
+        for (; i < b; i++) {
+            if (text[i] == '\n' && (s.len == 0 || s.s[s.len - 1] != '\r')) sb_addch(&s, '\r');
+            sb_addch(&s, text[i]);
+        }
+    } else {                                /* collapse blank lines */
+        while (i < b) {
+            if (text[i] != '\n') { sb_addch(&s, text[i++]); continue; }
+            size_t j = i + 1;
+            int blanks = 0;
+            while (j < b) {
+                size_t k = j;
+                while (k < b && (text[k] == ' ' || text[k] == '\t')) k++;
+                if (k < b && text[k] == '\n') { blanks++; j = k + 1; }
+                else break;
+            }
+            sb_addch(&s, '\n');
+            if (blanks > 0) sb_addch(&s, '\n');
+            i = j;
+        }
+    }
+    if (s.len == b - a && !memcmp(s.s, text + a, b - a)) { sb_free(&s); return NULL; }
+    return s.s;
+}
+
+char *ux_multisel_whitespace(UxSelection *primary, UxSelection *v, int n,
+                             const char *text, UxWhitespaceOp op, int tab_width) {
+    WsOpts o = { op, tab_width };
+    return multisel_edit(primary, v, n, text, edit_ws, &o);
+}
+
 char *ux_multisel_indent(UxSelection *primary, UxSelection *v, int n,
                          const char *text, int outdent) {
     if (!text) return NULL;

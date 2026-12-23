@@ -3069,6 +3069,23 @@ static void dispatch(App *ap, Key *k) {
             selection_apply_multi(ap,
                 ux_multisel_line_op(&ap->sel, ap->multi, ap->nmulti, ap->sel_text.s, lop),
                 ux_line_op_label(lop));
+        } else if (ch == 'e' || ch == 't' || ch == 'V' || ch == 'F' || ch == 'B') {
+            UxWhitespaceOp wop = ch == 'e' ? UX_WS_TRAILING
+                               : ch == 't' ? UX_WS_TABS_TO_SPACES
+                               : ch == 'V' ? UX_WS_SPACES_TO_TABS
+                               : ch == 'B' ? UX_WS_COLLAPSE_BLANKS : UX_WS_CRLF_TO_LF;
+            if (ch == 'F') {          /* normalize: pick the opposite ending */
+                size_t a = 0, b = 0;
+                int crlf = 0;
+                if (ux_selection_range(&ap->sel, &a, &b))
+                    for (size_t i = a; i < b && !crlf; i++)
+                        if (ap->sel_text.s[i] == '\r') crlf = 1;
+                wop = crlf ? UX_WS_CRLF_TO_LF : UX_WS_LF_TO_CRLF;
+            }
+            selection_apply_multi(ap,
+                ux_multisel_whitespace(&ap->sel, ap->multi, ap->nmulti, ap->sel_text.s,
+                                       wop, ap->cfg.tab_width),
+                ux_ws_label(wop));
         } else if (ch == 'U' || ch == 'L' || ch == 'T' || ch == 'W' ||
                    ch == 'O' || ch == 'D') {
             static const struct { char key; UxTransform kind; } X[] = {

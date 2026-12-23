@@ -558,6 +558,52 @@ static void test_permissions_and_modes(void) {
     free(lo);
     CHECK(ux_multisel_line_op(&lp, lv, ln, "a\nb", UX_LINE_MOVE_UP) != NULL ||
           ux_multisel_line_op(&lp, lv, ln, "a\nb", UX_LINE_MOVE_UP) == NULL);
+
+    /* whitespace operations */
+    UxSelection wp, wv[2];
+    int wn = 0;
+    memset(&wp, 0, sizeof wp);
+    memset(wv, 0, sizeof wv);
+    ux_selection_start(&wp, 0);
+    ux_selection_head(&wp, 8);
+    char *we = ux_multisel_whitespace(&wp, wv, wn, "a  \nb\t\nc", UX_WS_TRAILING, 4);
+    CHECK(we && !strcmp(we, "a\nb\nc"));
+    free(we);
+
+    memset(&wp, 0, sizeof wp);
+    ux_selection_start(&wp, 0);
+    ux_selection_head(&wp, 3);
+    we = ux_multisel_whitespace(&wp, wv, wn, "a\tb", UX_WS_TABS_TO_SPACES, 4);
+    CHECK(we && !strcmp(we, "a    b"));
+    free(we);
+
+    memset(&wp, 0, sizeof wp);
+    ux_selection_start(&wp, 0);
+    ux_selection_head(&wp, 5);
+    we = ux_multisel_whitespace(&wp, wv, wn, "a    b", UX_WS_SPACES_TO_TABS, 4);
+    CHECK(we && !strcmp(we, "a\tb"));
+    free(we);
+
+    memset(&wp, 0, sizeof wp);
+    ux_selection_start(&wp, 0);
+    ux_selection_head(&wp, 6);
+    we = ux_multisel_whitespace(&wp, wv, wn, "a\r\nb\r\n", UX_WS_CRLF_TO_LF, 4);
+    CHECK(we && !strcmp(we, "a\nb\n"));
+    free(we);
+
+    memset(&wp, 0, sizeof wp);
+    ux_selection_start(&wp, 0);
+    ux_selection_head(&wp, 3);
+    we = ux_multisel_whitespace(&wp, wv, wn, "a\nb", UX_WS_LF_TO_CRLF, 4);
+    CHECK(we && !strcmp(we, "a\r\nb"));
+    free(we);
+
+    memset(&wp, 0, sizeof wp);
+    ux_selection_start(&wp, 0);
+    ux_selection_head(&wp, 6);
+    we = ux_multisel_whitespace(&wp, wv, wn, "a\n\n\n\nb", UX_WS_COLLAPSE_BLANKS, 4);
+    CHECK(we && !strcmp(we, "a\n\nb"));
+    free(we);
     CHECK(ux_is_double_click(1000, 2, 2, 1300));
     CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */
