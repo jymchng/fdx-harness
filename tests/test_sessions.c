@@ -695,6 +695,17 @@ int main(void) {
                                     "%s\"E%d=%d\"", i ? "," : "", i, i);
         snprintf(capdoc + off, sizeof capdoc - off, "]}}}");
         CHECK(shellstate_profile_import_preview(p, capdoc, preview, sizeof preview, ierr, sizeof ierr) == -1);
+
+        /* A subset export must not carry a default profile it does not contain. */
+        CHECK(shellstate_profile_save(p, "other", "/tmp", ex, 2) == 0);
+        CHECK(shellstate_profile_set_default(p, "other") == 0);
+        char subset[4096];
+        CHECK(shellstate_profile_export(p, "base", subset, sizeof subset) == 0);
+        CHECK(strstr(subset, "\"default\":\"\"") != NULL);
+
+        /* Unsupported formats and non-string cwd are rejected before writing. */
+        CHECK(shellstate_profile_import_preview(p, "{\"format\":\"nope\",\"profiles\":{}}", preview, sizeof preview, ierr, sizeof ierr) == -1);
+        CHECK(shellstate_profile_import_preview(p, "{\"profiles\":{\"x\":{\"cwd\":42}}}", preview, sizeof preview, ierr, sizeof ierr) == -1);
         unlink(p);
     }
 

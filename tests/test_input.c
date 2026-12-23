@@ -444,7 +444,7 @@ static void test_shell_completion(void) {
     CHECK(ed_shell_profile_parse("profile import_apply", &paction, &pname) == 1 && paction == ED_SHELL_PROFILE_IMPORT_APPLY);
     CHECK(ed_shell_profile_parse("profile default work", &paction, &pname) == 1 && paction == ED_SHELL_PROFILE_DEFAULT);
     CHECK(ed_shell_profile_parse("profile rename a b", &paction, &pname) == 1 && paction == ED_SHELL_PROFILE_RENAME && !strcmp(pname, "a b"));
-    CHECK(ed_shell_profile_parse("profile save", &paction, &pname) == 0);
+    CHECK(ed_shell_profile_parse("profile save", &paction, &pname) == 1 && paction == ED_SHELL_PROFILE_SAVE && !pname[0]);
     CHECK(ed_shell_profile_parse("profilex", &paction, &pname) == 0);
     CHECK(ed_shell_cd_target("/a/b", "../c", target, sizeof target) == 0 && !strcmp(target, "/a/b/../c"));
     CHECK(ed_shell_cd_target("/a/b", "/x/", target, sizeof target) == 0 && !strcmp(target, "/x"));

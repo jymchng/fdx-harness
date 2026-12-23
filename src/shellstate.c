@@ -239,7 +239,10 @@ int shellstate_profile_export(const char *path, const char *name, char *buf, siz
     if (name && name[0] && !j_obj_get(all, name)) { j_free(root); return -1; }
     JVal *out = j_obj();
     j_obj_set(out, "format", j_str("fdx.shellprofiles/v1"));
-    j_obj_set(out, "default", j_str(j_as_str(j_obj_get(root, "default"), "")));
+    const char *default_name = j_as_str(j_obj_get(root, "default"), "");
+    /* A one-profile export must not carry a default that is not in the file. */
+    if (name && name[0] && strcmp(default_name, name)) default_name = "";
+    j_obj_set(out, "default", j_str(default_name));
     JVal *profiles = j_obj();
     for (size_t i = 0; i < all->n; i++) {
         if (name && name[0] && strcmp(all->keys[i], name)) continue;
@@ -277,6 +280,12 @@ static int profile_import_plan(JVal *root, const char *json, char *preview, size
         snprintf(err, errn, "profiles object is required");
         return -1;
     }
+    JVal *formatv = j_obj_get(doc, "format");
+    if (formatv && (formatv->t != J_STR || strcmp(j_as_str(formatv, ""), "fdx.shellprofiles/v1"))) {
+        j_free(doc);
+        snprintf(err, errn, "unsupported profile import format");
+        return -1;
+    }
     JVal *defaultv = j_obj_get(doc, "default");
     const char *defname = defaultv ? j_as_str(defaultv, "") : "";
     if (defaultv && defaultv->t != J_STR) {
@@ -300,6 +309,12 @@ static int profile_import_plan(JVal *root, const char *json, char *preview, size
         if (!valid_profile_name(name) || !entry || entry->t != J_OBJ) {
             j_free(doc);
             snprintf(err, errn, "invalid profile entry \"%s\"", name ? name : "");
+            return -1;
+        }
+        JVal *cwdv = j_obj_get(entry, "cwd");
+        if (cwdv && cwdv->t != J_STR) {
+            j_free(doc);
+            snprintf(err, errn, "profile \"%s\" cwd must be a string", name);
             return -1;
         }
         JVal *exports = j_obj_get(entry, "exports");
