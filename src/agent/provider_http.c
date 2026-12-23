@@ -666,6 +666,15 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
                        j_as_str(j_obj_get(in, "agent"),
                                 j_as_str(j_obj_get(in, "task_id"), "all")),
                        tb, NULL, out, &outlen, fail);
+    } else if (!strcasecmp(name, "RemoteFDXSession")) {
+        char *args = j_dump(in);
+        if (ops->tool_json)
+            rc = ops->tool_json(ops->ud, "remote_fdx_session", args, out, &outlen, fail);
+        else {
+            *fail = 1;
+            *out = xstrdup("RemoteFDXSession is not available from this provider");
+        }
+        free(args);
     } else if (!strcasecmp(name, "WebFetch")) {
         rc = ops->tool(ops->ud, "web.fetch", j_as_str(j_obj_get(in, "url"), ""),
                        NULL, NULL, out, &outlen, fail);

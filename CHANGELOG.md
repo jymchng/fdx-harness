@@ -29,6 +29,7 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- MCP prompt argument UX: `/mcp prompt <server> <name>` shows each argument's required/optional marker, description and current value, validates unknown and missing arguments before calling the server, offers metadata-based completions for bare prefixes, and accepts `cancel` to abort. Golden 62 covers the form.
 - MCP prompt invocation: `/mcp prompt <server> <name> [key=value ...]` calls `prompts/get` and inserts the returned messages into the input; required arguments, disabled/disconnected servers and server errors are reported instead. `mcp.prompt.get` is the IPC method behind it.
 - MCP prompts are discovered (`prompts/list`, paginated), counted in `mcp.status`, exposed as `mcp.prompts` over IPC, and listed in the `/mcp` report as `prompt <name> - <description>` rows.
 - Per-agent notes: `N` in the team panel edits a short note for the selected agent, persisted per project in `.fdx/settings.local.json` (`agentNotes`) with an atomic, merge-preserving write, unknown-key preservation and a 32-note cap (oldest pruned); corrupt entries are ignored on load and refused on save. Notes appear in the expanded row, the subagent transcript header, and Markdown/JSON roster exports/import diffs.
