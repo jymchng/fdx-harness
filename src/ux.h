@@ -666,6 +666,8 @@ void ux_shell_badge(const char *base, int shell_mode, char *buf, size_t n);
 void ux_shell_cwd_suffix(const char *cwd, char *buf, size_t n);
 /* " · <cwd> · N exports" state suffix for the shell badge. */
 void ux_shell_state_suffix(const char *cwd, int exports, char *buf, size_t n);
+/* Notice shown after an opt-in shell restore. */
+void ux_shell_restored_notice(const char *cwd, int exports, char *buf, size_t n);
 /* Secret-looking env names are redacted by !env. */
 int ux_env_name_secret(const char *name);
 void ux_env_redact(const char *name, const char *value, char *buf, size_t n);

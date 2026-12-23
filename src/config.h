@@ -67,6 +67,7 @@ typedef struct PermRuleSet {
 typedef struct Config {
     char theme[32];
     unsigned char theme_source;     /* PERM_SRC_* of the effective theme */
+    int  persist_shell;             /* opt-in: restore ! shell cwd/exports */
     int  ncustom_themes;
     CustomThemeDef custom_themes[FDX_MAX_CUSTOM_THEMES];
     int  ntheme_favorites;

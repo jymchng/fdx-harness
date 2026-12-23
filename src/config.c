@@ -566,6 +566,10 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
         c->show_activity = j_as_bool(v, c->show_activity);
         setting_note_source(c, "showActivity", source);
     }
+    if ((v = j_obj_get(o, "persistShell")) || (v = j_obj_get(o, "persist_shell"))) {
+        c->persist_shell = j_as_bool(v, c->persist_shell);
+        setting_note_source(c, "persistShell", source);
+    }
 
     /* Claude Code permission rules. Lists merge across scopes; evaluation
      * (deny -> ask -> allow) lives in permissions.c. */
@@ -696,6 +700,7 @@ static const SettingDef SETTINGS[] = {
     { "auto_approve_commands", "Auto-approve commands",  "permissions.autoApproveCommands", SETTING_BOOL },
     { "network",              "Network access",         "permissions.network",             SETTING_BOOL },
     { "permission_mode",      "Default permission mode", "permissions.defaultMode",         SETTING_MODE },
+    { "persist_shell",        "Persist shell state",    "persistShell",                    SETTING_BOOL },
 };
 
 static const char *const PERM_MODES[] = {
@@ -826,6 +831,7 @@ static int *setting_bool_ptr(Config *c, int index) {
         case 5: return &c->auto_approve_writes;
         case 6: return &c->auto_approve_commands;
         case 7: return &c->perm_network;
+        case 9: return &c->persist_shell;
         default: return NULL;
     }
 }

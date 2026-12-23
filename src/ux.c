@@ -2272,6 +2272,12 @@ void ux_shell_cwd_suffix(const char *cwd, char *buf, size_t n) {
     else snprintf(buf, n, " · %s", cwd);
 }
 
+void ux_shell_restored_notice(const char *cwd, int exports, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "shell restored · cwd %s · %d export%s · !reset-shell to clear",
+             cwd && cwd[0] ? cwd : ".", exports, exports == 1 ? "" : "s");
+}
+
 void ux_shell_state_suffix(const char *cwd, int exports, char *buf, size_t n) {
     if (!buf || n == 0) return;
     buf[0] = 0;
