@@ -192,6 +192,16 @@ def behaviour():
               app.wait(lambda t: "reverse-search" in t and ": hello" in t, 3), app)
         app.send("\x1b")
 
+        # transcript export: `[` dumps to scrollback, Enter returns to the UI
+        app.send("\x0f")                        # Ctrl+O transcript
+        app.send("[")
+        check("[ dumps the transcript to scrollback",
+              app.wait(lambda t: "-- end of transcript" in t, 3), app)
+        app.send("\r")                          # back to the UI
+        check("Enter returns from the transcript dump",
+              app.wait(lambda t: "> " in t, 3), app)
+        app.send("\x0f")                        # close the transcript
+
         app.send("open @nosuch.txt")
         app.send("\r")
         check("Enter submits when nothing matches",
@@ -204,9 +214,15 @@ def behaviour():
         app.send("\x7f\x7f\x7f")
         check("Backspace widens the command menu",
               app.wait(lambda t: "/agents" in t and "/clear" in t, 3), app)
-        for _ in range(10):
+        # the window is 5 rows: keep scrolling until /help enters it (the
+        # exact number depends on how many commands exist)
+        scrolled = False
+        for _ in range(60):
             app.send("\x1b[B")                     # Down: 5-row window scrolls
-        check("the 5-row command window scrolls to /help",
+            if "/help" in app.scr.text():
+                scrolled = True
+                break
+        check("the 5-row command window scrolls to /help", scrolled and
               app.wait(lambda t: "/help" in t, 3), app)
         app.send("\x15")
         app.send("\x1b")                        # close the menu first

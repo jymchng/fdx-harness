@@ -14,10 +14,10 @@
   │ 2. Create plan-demo.txt with a short summary.            │
   │ 3. Report what changed.                                  │
   ❯ /agents (list-agents, peers)     command · Open the Agents Hub
+    /bg                              command · Send the current session to the…
     /clear (reset)                   command · Clear conversation and start fr…
     /compact [focus]                 command · Compact the model history and k…
     /config [key=val] (settings)     command · Show or change settings
-    /context                         command · Show context usage breakdown
 ────────────────────────────────────────────────────────────────────────────────
 > /
 ────────────────────────────────────────────────────────────────────────────────

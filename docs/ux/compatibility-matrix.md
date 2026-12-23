@@ -68,7 +68,7 @@ code, all rows test-backed.
 | Ctrl+G external editor | `$EDITOR` flow | Agents Hub (fdx core); editor P3 | Adapted `[DEVIATION]` | — |
 
 Summary counts (50 rows): **Exact 23 · Equivalent 14 · Adapted 8 ·
-Exact/Equivalent 3 · Pending 1 · Unsupported 0 · N/A 1** — every
+Exact/Equivalent 3 · Pending 0 · Unsupported 0 · N/A 1** — every
 Implemented row has unit, smoke, or golden-frame evidence in-repo; the
 Pending + Unsupported rows are documented in the roadmap, never silently
 absent.
