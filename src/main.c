@@ -13,6 +13,7 @@
 #include "util.h"
 #include "log.h"
 #include "version.h"
+#include "update.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,6 +55,8 @@ static void usage(void) {
         "  fdx auth remove <provider>   delete a stored credential\n"
         "  fdx trust list|grant|revoke|status [dir]\n"
         "                               show or change per-directory workspace trust\n"
+        "  fdx update [--check] [--yes] [--version TAG] [--force]\n"
+        "                               update fdx/fdx-session from the latest release\n"
         "\n"
         "Execution engine (per session <id>):\n"
         "  fdx execution status|start|interrupt|resume <id> [\"task\"]\n"
@@ -1212,6 +1215,13 @@ int main(int argc, char **argv) {
         if (!getcwd(cwd, sizeof cwd)) strcpy(cwd, ".");
         if (!realpath(cwd, proj)) strcpy(proj, cwd);
         return headless_main(proj, print_prompt, &hopts);
+    }
+
+    /* self-update needs no session runtime */
+    if (argc >= 2 && !strcmp(argv[1], "update")) {
+        Config cfg;
+        config_load(&cfg, NULL);
+        return update_cli(argc - 2, argv + 2, FDX_VERSION, cfg.update_auto);
     }
 
     /* credential management needs no session runtime */

@@ -25,6 +25,7 @@ void config_defaults(Config *c) {
     c->clipboard = 1;
     c->tab_width = 4;
     c->auto_scroll = 1;
+    snprintf(c->update_auto, sizeof c->update_auto, "false");
     snprintf(c->default_model, sizeof c->default_model, "default");
     snprintf(c->provider, sizeof c->provider, "mock");
     c->max_iterations = 50;
@@ -135,6 +136,12 @@ static void apply(Config *c, const char *section, const char *key, const char *v
                 c->autocompact_pct = 85;
             else
                 c->autocompact_pct = ival > 0 && ival <= 100 ? ival : 85;
+        }
+    } else if (!strcmp(section, "update")) {
+        if (!strcmp(key, "auto")) {
+            if (!strcasecmp(val, "true") || !strcmp(val, "1")) snprintf(c->update_auto, sizeof c->update_auto, "true");
+            else if (!strcasecmp(val, "check")) snprintf(c->update_auto, sizeof c->update_auto, "check");
+            else snprintf(c->update_auto, sizeof c->update_auto, "false");
         }
     } else if (!strcmp(section, "ui")) {
         if (!strcmp(key, "animation")) c->animation = bval;
