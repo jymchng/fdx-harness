@@ -54,6 +54,11 @@ static void test_command_registry(void) {
     CHECK(ux_color(UXC_ACCENT) == FG_RED);
     ux_theme_preview_end();
     CHECK(ux_color(UXC_ACCENT) == FG_CYAN);
+    char theme_summary[96];
+    ux_theme_import_summary(1, theme_summary, sizeof theme_summary);
+    CHECK(strcmp(theme_summary, "Imported 1 theme change") == 0);
+    ux_theme_import_summary(3, theme_summary, sizeof theme_summary);
+    CHECK(strcmp(theme_summary, "Imported 3 theme changes") == 0);
     CHECK(ux_theme_add_custom("ocean", custom_slots, theme_err, sizeof theme_err) == -1);
     CHECK(ux_theme_add_custom("dark", custom_slots, theme_err, sizeof theme_err) == -1);
     CHECK(ux_theme_add_custom("", custom_slots, theme_err, sizeof theme_err) == -1);

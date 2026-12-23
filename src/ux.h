@@ -538,6 +538,8 @@ void ux_theme_preview_end(void);
 /* Copy a theme's slots (ignoring any preview) and tell built-in from custom. */
 int ux_theme_slots(size_t idx, int slots[UXC_SLOT_COUNT]);
 int ux_theme_is_custom(size_t idx);
+/* Import confirmation for the /theme command. */
+void ux_theme_import_summary(int changes, char *buf, size_t n);
 /* active theme selection (persisted via config in the app layer) */
 void ux_theme_set(size_t idx);
 size_t ux_theme_get(void);

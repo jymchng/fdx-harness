@@ -121,3 +121,17 @@ The picker now has an editor workflow for user palettes:
 - Saves, renames and deletes update `themes` in settings atomically and keep
   unknown keys; the active `theme` name follows a rename/delete.
 - Built-ins are read-only and remain first in the picker.
+
+## Theme transfer
+
+- `/theme export` emits `fdx.themes/v1` with every custom theme.
+- `/theme export=<name>` emits a shareable `fdx.theme/v1` snippet
+  (`name` + `roles`).
+- `/theme import=<json>` validates the document and prints a preview without
+  writing; `import=rename:`, `import=replace:` or `import=skip:` choose how
+  name conflicts are handled. `import_apply` commits and `import_cancel`
+  discards.
+- Rename imports keep the original theme and add the `-imported` copy; replace
+  overwrites it; skip adds only non-conflicting themes.
+- The settings JSON is parsed and rewritten atomically, so unrelated and
+  unknown keys survive.

@@ -467,6 +467,49 @@ int main(void) {
     CHECK(strstr(traw, "\"themes\"") != NULL && strstr(traw, "\"ocean\"") != NULL);
     system("rm -rf /tmp/fdx_theme_home");
 
+    /* ---- theme import / export ---- */
+    Config tc;
+    config_defaults(&tc);
+    tc.ncustom_themes = 1;
+    snprintf(tc.custom_themes[0].name, sizeof tc.custom_themes[0].name, "ocean");
+    for (int i = 0; i < FDX_THEME_SLOT_COUNT; i++) tc.custom_themes[0].slot[i] = i == 2 ? FG_CYAN : 0;
+    char tjson[4096], snippet[2048], tpreview[512], terr[192];
+    CHECK(config_themes_export_json(&tc, tjson, sizeof tjson) == 0);
+    CHECK(strstr(tjson, "fdx.themes/v1") && strstr(tjson, "\"ocean\""));
+    CHECK(config_theme_snippet_export(&tc, "ocean", snippet, sizeof snippet) == 0);
+    CHECK(strstr(snippet, "fdx.theme/v1") && strstr(snippet, "\"name\":\"ocean\"") && strstr(snippet, "\"accent\":\"cyan\""));
+    CHECK(config_theme_snippet_export(&tc, "missing", snippet, sizeof snippet) == -1);
+
+    const char *theme_import = "{\"themes\":{\"ocean\":{\"accent\":\"red\"},\"sunset\":{\"accent\":\"yellow\"}}}";
+    CHECK(config_themes_preview_json(&tc, theme_import, "rename", tpreview, sizeof tpreview, terr, sizeof terr) == 2);
+    CHECK(strstr(tpreview, "ocean: rename -> ocean-imported") && strstr(tpreview, "sunset: create"));
+    CHECK(config_themes_preview_json(&tc, theme_import, "replace", tpreview, sizeof tpreview, terr, sizeof terr) == 2);
+    CHECK(strstr(tpreview, "ocean: replace"));
+    CHECK(config_themes_preview_json(&tc, theme_import, "skip", tpreview, sizeof tpreview, terr, sizeof terr) == 1);
+    CHECK(config_themes_preview_json(&tc, "{\"themes\":{\"bad\":{\"accent\":\"pink\"}}}", "rename",
+                                     tpreview, sizeof tpreview, terr, sizeof terr) == -1);
+    CHECK(strstr(terr, "invalid color") != NULL);
+    CHECK(config_themes_preview_json(&tc, "{\"themes\":{\"bad\":{\"nope\":\"red\"}}}", "rename",
+                                     tpreview, sizeof tpreview, terr, sizeof terr) == -1);
+    CHECK(strstr(terr, "unknown theme role") != NULL);
+
+    FILE *iof = fopen("/tmp/fdx_theme_io.json", "w");
+    CHECK(iof != NULL);
+    fputs("{\"unknown\":{\"nested\":1},\"themes\":{\"ocean\":{\"accent\":\"blue\"}}}", iof);
+    fclose(iof);
+    CHECK(config_themes_import_apply("/tmp/fdx_theme_io.json", theme_import, "rename",
+                                     tpreview, sizeof tpreview, terr, sizeof terr) == 2);
+    iof = fopen("/tmp/fdx_theme_io.json", "r");
+    CHECK(iof != NULL);
+    char ioraw[2048] = "";
+    size_t iogot = fread(ioraw, 1, sizeof ioraw - 1, iof);
+    ioraw[iogot] = 0;
+    fclose(iof);
+    CHECK(strstr(ioraw, "\"nested\"") != NULL);
+    CHECK(strstr(ioraw, "\"ocean\"") != NULL && strstr(ioraw, "\"ocean-imported\"") != NULL);
+    CHECK(strstr(ioraw, "\"sunset\"") != NULL);
+    system("rm -f /tmp/fdx_theme_io.json");
+
     /* missing file keeps defaults */
     config_defaults(&c);
     CHECK(config_load(&c, "/tmp/definitely_missing_fdx.toml") == 0);

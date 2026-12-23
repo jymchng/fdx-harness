@@ -237,6 +237,16 @@ int config_profile_rename(const char *profiles_path, const char *from, const cha
 int config_profile_delete(const char *profiles_path, const char *name, char *err, size_t errn);
 int config_profile_clear_active(const char *profiles_path);
 
+/* Theme transfer: export all custom themes or one shareable snippet, preview
+ * an import (validated, no write), then apply it atomically with rename /
+ * replace / skip conflict handling. Unknown settings keys are preserved. */
+int config_themes_export_json(const Config *c, char *buf, size_t n);
+int config_theme_snippet_export(const Config *c, const char *name, char *buf, size_t n);
+int config_themes_preview_json(const Config *c, const char *json, const char *conflict,
+                               char *preview, size_t n, char *err, size_t errn);
+int config_themes_import_apply(const char *path, const char *json, const char *conflict,
+                               char *preview, size_t n, char *err, size_t errn);
+
 /* Permission default-mode vocabulary shared with ux.c and the settings UI. */
 int config_perm_mode_count(void);
 const char *config_perm_mode_name(int index);
