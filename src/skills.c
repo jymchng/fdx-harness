@@ -503,6 +503,23 @@ const Skill *skills_find(const SkillSet *s, const char *name) {
     return NULL;
 }
 
+char *skills_list_text(const SkillSet *s) {
+    Sb b; sb_init(&b);
+    if (!s || s->n == 0) {
+        sb_add(&b, "No skills found (looked in ~/.config/fdx/skills and "
+                   "<project>/.fdx/skills).");
+        return b.s;
+    }
+    sb_addf(&b, "Skills (%zu):\n", s->n);
+    for (size_t i = 0; i < s->n; i++) {
+        const Skill *sk = &s->v[i];
+        sb_addf(&b, "  /%s (%s)%s%s\n", sk->name, skills_source_label(sk->source),
+                sk->desc && sk->desc[0] ? " - " : "",
+                sk->desc && sk->desc[0] ? sk->desc : "");
+    }
+    return b.s;
+}
+
 const char *skills_source_label(SkillSource src) {
     return src == SKILL_SRC_PROJECT ? "project" : "user";
 }
