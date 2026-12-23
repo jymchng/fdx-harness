@@ -197,7 +197,7 @@ ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.
 	src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/mcp.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
 	src/agent/prompt_cache.c src/agent/compact.c src/agent/sysprompt.c src/agent/tool_schema.c \
 	src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/ux.c \
-	src/input.c src/config.c src/events.c src/log.c src/auth.c src/ipc/json.c $(STORAGE_SRC)
+	src/input.c src/config.c src/events.c src/log.c src/auth.c src/ipc/json.c src/skills.c $(STORAGE_SRC)
 
 tests/test_taskboard: tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
@@ -240,6 +240,7 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/pty_exit_semantics.py
 	python3 tests/pty_signal_restore.py
 	python3 tests/pty_title.py
+	python3 tests/pty_suspend.py
 	python3 tests/pty_theme_hot_reload.py
 
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation

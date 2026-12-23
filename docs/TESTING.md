@@ -70,15 +70,15 @@ and runs every unit suite, failing on any memory error or UB report.
 fixtures alive, so this is opt-in). The tree is left sanitizer-built - run
 `make clean` afterwards.
 
-## Visual regression (mission section 20 — 77 screen entries)
+## Visual regression (mission section 20 — 78 screen entries)
 
 ```sh
 make visual         # (re)capture goldens + invariant samples
-make visual-check   # verify (CI): 71 golden byte-diffs + 6 live invariants
+make visual-check   # verify (CI): 72 golden byte-diffs + 6 live invariants
 ```
 
 `tests/visual_capture.py` drives the real fdx binary in a PTY (80×24 main
-run + 60×20 narrow run + 40×16 tiny run) through all 77 entries: initial
+run + 60×20 narrow run + 40×16 tiny run) through all 78 entries: initial
 screen, empty conversation, user message, assistant streaming, long
 response, tool invocation/execution/completion/failure, permission
 request, command and mention autocomplete, model selector, help view,
