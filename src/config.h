@@ -16,6 +16,11 @@
 #define FDX_MAX_CUSTOM_THEMES 8
 #define FDX_THEME_SLOT_COUNT  9
 #define FDX_MAX_THEME_MARKS   8
+#define FDX_MAX_THEME_SCOPES  8
+typedef struct {
+    char id[64];
+    char theme[32];
+} ThemeScopeDef;
 typedef struct {
     char name[32];
     int slot[FDX_THEME_SLOT_COUNT];
@@ -61,12 +66,17 @@ typedef struct PermRuleSet {
 
 typedef struct Config {
     char theme[32];
+    unsigned char theme_source;     /* PERM_SRC_* of the effective theme */
     int  ncustom_themes;
     CustomThemeDef custom_themes[FDX_MAX_CUSTOM_THEMES];
     int  ntheme_favorites;
     char theme_favorites[FDX_MAX_THEME_MARKS][32];
     int  ntheme_recent;
     char theme_recent[FDX_MAX_THEME_MARKS][32];
+    int  nworkspace_themes;
+    ThemeScopeDef workspace_themes[FDX_MAX_THEME_SCOPES];
+    int  nboard_themes;
+    ThemeScopeDef board_themes[FDX_MAX_THEME_SCOPES];
     int  show_timestamps;
     int  clipboard;                   /* [ui] clipboard / FDX_CLIPBOARD */
     int  tab_width;                   /* [ui] tab_width / FDX_TAB_WIDTH */
@@ -204,6 +214,17 @@ int config_setting_diff(const Config *c, int index, int beforeValue, const char 
 int config_setting_save(const Config *c, int index, const char *path);
 /* Persists the chosen theme (atomic, preserves unknown keys). */
 int config_theme_save(const char *path, const char *theme);
+/* Removes a theme override from one settings file (reset to the lower scope). */
+int config_theme_clear(const char *path);
+/* Human scope of the effective theme: default/user/project/project (local)/env. */
+const char *config_theme_scope_label(const Config *c);
+/* Resolve the active theme: board override > workspace override > global.
+ * scope receives a compact label ("board <id>", "workspace <id>", or the
+ * global scope). Returns the theme name. */
+const char *config_theme_resolve(const Config *c, const char *workspaceId, const char *boardId,
+                                 char *scope, size_t scope_n);
+/* Set (theme != NULL) or clear one workspace/board override atomically. */
+int config_theme_scope_save(const char *path, const char *kind, const char *id, const char *theme);
 /* Persists the gallery's favorite/recent theme names (atomic, capped). */
 int config_theme_marks_save(const char *path, const char *const *favorites, int nfavorites,
                             const char *const *recent, int nrecent);

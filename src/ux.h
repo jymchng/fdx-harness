@@ -608,6 +608,8 @@ size_t ux_theme_count(void);
 const char *ux_theme_name(size_t idx);
 /* Case-insensitive name lookup; -1 when unknown. */
 int ux_theme_find(const char *name);
+/* Look up and activate a theme by name; returns the index or -1. */
+int ux_theme_apply_name(const char *name);
 /* Register user palettes from settings (main clears them before loading). */
 void ux_theme_clear_custom(void);
 int ux_theme_add_custom(const char *name, const int slots[UXC_SLOT_COUNT], char *err, size_t errn);
@@ -640,6 +642,10 @@ int ux_theme_mark_remove(char marks[][32], int *n, const char *name);
 void ux_theme_mark_prune(char marks[][32], int *n, int max);
 /* Import confirmation for the /theme command. */
 void ux_theme_import_summary(int changes, char *buf, size_t n);
+/* "scope: <label>" for the theme picker. */
+void ux_theme_scope_badge(const char *scope, char *buf, size_t n);
+/* "theme: <name> · scope: <scope>" for /theme scope. */
+void ux_theme_scope_notice(const char *theme, const char *scope, char *buf, size_t n);
 /* active theme selection (persisted via config in the app layer) */
 void ux_theme_set(size_t idx);
 size_t ux_theme_get(void);

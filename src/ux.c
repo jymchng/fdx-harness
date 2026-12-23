@@ -2164,6 +2164,17 @@ void ux_theme_import_summary(int changes, char *buf, size_t n) {
     snprintf(buf, n, "Imported %d theme change%s", changes, changes == 1 ? "" : "s");
 }
 
+void ux_theme_scope_badge(const char *scope, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "scope: %s", scope && scope[0] ? scope : "default");
+}
+
+void ux_theme_scope_notice(const char *theme, const char *scope, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "theme: %s · scope: %s", theme && theme[0] ? theme : "?",
+             scope && scope[0] ? scope : "default");
+}
+
 static size_t builtin_theme_count(void) { return sizeof THEMES / sizeof THEMES[0]; }
 
 size_t ux_theme_count(void) {
@@ -2181,6 +2192,12 @@ int ux_theme_find(const char *name) {
     for (size_t i = 0; i < ux_theme_count(); i++)
         if (!strcasecmp(name, ux_theme_name(i))) return (int)i;
     return -1;
+}
+
+int ux_theme_apply_name(const char *name) {
+    int idx = ux_theme_find(name);
+    if (idx >= 0) ux_theme_set((size_t)idx);
+    return idx;
 }
 
 void ux_theme_set(size_t idx) {

@@ -519,6 +519,8 @@ static int attach_and_open(App *ap, TuiSession *t) {
     }
     ap->cur = t;
     ap->state = ST_CONVERSATION;
+    /* A pinned session keeps its palette; otherwise the global theme wins. */
+    (void)ux_theme_apply_name(t->theme[0] ? t->theme : ap->cfg.theme);
     int um = ux_mode_from_name(t->mode);
     if (um >= 0) ap->mode = (UxMode)um;   /* reattach shows the true mode */
     app_popup_close(ap);
@@ -830,13 +832,17 @@ static void app_theme_update_notice(App *ap) {
             snprintf(p->notice, sizeof p->notice,
                      "Delete \"%s\"? Enter delete · Esc cancel", p->theme_original);
             break;
-        default:
+        default: {
+            char scope_name[96], scope[128];
+            (void)config_theme_resolve(&ap->cfg, ap->workspace_id, ap->board_id, scope_name, sizeof scope_name);
+            ux_theme_scope_badge(scope_name, scope, sizeof scope);
             snprintf(p->notice, sizeof p->notice,
-                     "%s · ↑/↓ preview · Enter select · / search%s%s · f category (%s) · * favorite · n new · c clone · e edit · r rename · d delete · Esc close",
-                     p->theme_searching ? "Searching" : "Gallery",
+                     "%s · %s · ↑/↓ preview · Enter select · / search%s%s · f category (%s) · * favorite · l local · u reset user · n new · c clone · e edit · r rename · d delete · Esc close",
+                     p->theme_searching ? "Searching" : "Gallery", scope,
                      p->theme_query[0] ? ": " : "", p->theme_query,
                      ux_theme_category_name(p->theme_category));
             break;
+        }
     }
 }
 
@@ -861,6 +867,31 @@ static void app_custom_theme_remove(Config *c, const char *name) {
     if (at < 0) return;
     for (int i = at; i + 1 < c->ncustom_themes; i++) c->custom_themes[i] = c->custom_themes[i + 1];
     c->ncustom_themes--;
+}
+
+static void app_theme_scope_put(Config *c, int workspace, const char *id, const char *theme) {
+    ThemeScopeDef *list = workspace ? c->workspace_themes : c->board_themes;
+    int *count = workspace ? &c->nworkspace_themes : &c->nboard_themes;
+    for (int i = 0; i < *count; i++)
+        if (!strcmp(list[i].id, id)) {
+            snprintf(list[i].theme, sizeof list[i].theme, "%s", theme);
+            return;
+        }
+    if (*count >= FDX_MAX_THEME_SCOPES) return;
+    snprintf(list[*count].id, sizeof list[*count].id, "%s", id);
+    snprintf(list[*count].theme, sizeof list[*count].theme, "%s", theme);
+    (*count)++;
+}
+
+static void app_theme_scope_remove(Config *c, int workspace, const char *id) {
+    ThemeScopeDef *list = workspace ? c->workspace_themes : c->board_themes;
+    int *count = workspace ? &c->nworkspace_themes : &c->nboard_themes;
+    for (int i = 0; i < *count; i++)
+        if (!strcmp(list[i].id, id)) {
+            for (int j = i; j + 1 < *count; j++) list[j] = list[j + 1];
+            (*count)--;
+            return;
+        }
 }
 
 static void app_theme_register_custom(App *ap) {
@@ -979,6 +1010,14 @@ static void app_theme_recent_add(Popup *p, const char *name) {
     p->theme_nrecent++;
 }
 
+static void app_broadcast_theme(App *ap, const char *name) {
+    for (size_t i = 0; ap->sess && i < ap->nsess; i++) {
+        TuiSession *t = ap->sess[i];
+        if (!t || t->theme_override) continue;      /* keep per-session pin */
+        (void)tui_set_theme(t, name, 0);
+    }
+}
+
 static void app_theme_sync_marks(App *ap) {
     Popup *p = &ap->popup;
     ux_theme_mark_prune(p->theme_favorites, &p->theme_nfavorites, UX_THEME_MARK_MAX);
@@ -1036,6 +1075,7 @@ static void app_theme_save_edit(App *ap) {
     app_custom_theme_put(&ap->cfg, p->theme_name, p->theme_slots);
     snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%s", p->theme_name);
     (void)config_theme_save(path, p->theme_name);
+    app_broadcast_theme(ap, p->theme_name);
     p->theme_mode = 0;
     ux_theme_preview_end();
     app_theme_register_custom(ap);
@@ -1058,6 +1098,7 @@ static void app_theme_commit_rename(App *ap) {
     if (!strcmp(ap->cfg.theme, p->theme_original)) {
         snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%s", p->theme_name);
         (void)config_theme_save(path, p->theme_name);
+    app_broadcast_theme(ap, p->theme_name);
     }
     p->theme_mode = 0;
     app_theme_register_custom(ap);
@@ -1078,6 +1119,7 @@ static void app_theme_commit_delete(App *ap) {
     if (!strcmp(ap->cfg.theme, p->theme_original)) {
         snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "dark");
         (void)config_theme_save(path, "dark");
+        app_broadcast_theme(ap, "dark");
     }
     p->theme_mode = 0;
     app_theme_register_custom(ap);
@@ -1650,6 +1692,7 @@ void app_popup_accept(App *ap) {
                 char path[1024];
                 perm_scope_path(ap, "user", path, sizeof path);
                 (void)config_theme_save(path, ux_theme_name(i));
+                app_broadcast_theme(ap, ux_theme_name(i));
                 sys_msg(ap, xstrdupf("Theme set to '%s'.", ux_theme_name(i)));
                 break;
             }
@@ -2641,6 +2684,7 @@ void app_do_command(App *ap, const char *line) {
                         char path[1024];
                         perm_scope_path(ap, "user", path, sizeof path);
                         (void)config_theme_save(path, ux_theme_name(i));
+                app_broadcast_theme(ap, ux_theme_name(i));
                         sys_msg(ap, xstrdupf("theme = %s", ux_theme_name(i)));
                         ap->dirty = 1;
                         return;
@@ -2674,6 +2718,99 @@ void app_do_command(App *ap, const char *line) {
             app_open_settings_popup(ap);
         }
     } else if (!strcmp(cmd, "/theme")) {
+        if (!strncmp(arg, "session=", 8)) {
+            if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
+            int idx = ux_theme_find(arg + 8);
+            if (idx < 0) { sys_msg_error(ap, "Unknown theme — try /theme for the list."); return; }
+            if (tui_set_theme(ap->cur, ux_theme_name((size_t)idx), 1) != 0) {
+                sys_msg_error(ap, "The session did not accept the theme override.");
+                return;
+            }
+            ap->cur->theme_override = 1;
+            ux_theme_set((size_t)idx);
+            snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%s", ux_theme_name((size_t)idx));
+            sys_msg(ap, xstrdupf("Session theme override set to '%s'.", ux_theme_name((size_t)idx)));
+            ap->dirty = 1;
+            return;
+        }
+        if (!strncmp(arg, "workspace=", 10) || !strncmp(arg, "board=", 6)) {
+            int workspace = !strncmp(arg, "workspace=", 10);
+            const char *id = workspace ? ap->workspace_id : ap->board_id;
+            const char *name = arg + (workspace ? 10 : 6);
+            if (!id[0]) { sys_msg_error(ap, workspace ? "No active workspace id." : "No active board id."); return; }
+            int idx = ux_theme_find(name);
+            if (idx < 0) { sys_msg_error(ap, "Unknown theme — try /theme for the list."); return; }
+            char path[1024];
+            perm_scope_path(ap, "user", path, sizeof path);
+            if (config_theme_scope_save(path, workspace ? "workspace" : "board", id, ux_theme_name((size_t)idx)) != 0) {
+                sys_msg_error(ap, "Could not save the scoped theme override.");
+                return;
+            }
+            app_theme_scope_put(&ap->cfg, workspace, id, ux_theme_name((size_t)idx));
+            ux_theme_set((size_t)idx);
+            app_broadcast_theme(ap, ux_theme_name((size_t)idx));
+            sys_msg(ap, xstrdupf("%s %s theme set to '%s'.", workspace ? "Workspace" : "Board", id,
+                                 ux_theme_name((size_t)idx)));
+            ap->dirty = 1;
+            return;
+        }
+        if (!strcmp(arg, "reset-workspace") || !strcmp(arg, "reset-board")) {
+            int workspace = !strcmp(arg, "reset-workspace");
+            const char *id = workspace ? ap->workspace_id : ap->board_id;
+            if (!id[0]) { sys_msg_error(ap, workspace ? "No active workspace id." : "No active board id."); return; }
+            char path[1024];
+            perm_scope_path(ap, "user", path, sizeof path);
+            (void)config_theme_scope_save(path, workspace ? "workspace" : "board", id, NULL);
+            app_theme_scope_remove(&ap->cfg, workspace, id);
+            char scope_name[96];
+            const char *resolved = config_theme_resolve(&ap->cfg, ap->workspace_id, ap->board_id,
+                                                        scope_name, sizeof scope_name);
+            (void)ux_theme_apply_name(resolved);
+            app_broadcast_theme(ap, resolved);
+            sys_msg(ap, xstrdupf("Scoped theme cleared; now '%s' (%s).", resolved, scope_name));
+            ap->dirty = 1;
+            return;
+        }
+        if (!strcmp(arg, "scope")) {
+            char scope_name[96];
+            const char *resolved = config_theme_resolve(&ap->cfg, ap->workspace_id, ap->board_id,
+                                                        scope_name, sizeof scope_name);
+            char scope_line[192];
+            ux_theme_scope_notice(resolved, scope_name, scope_line, sizeof scope_line);
+            sys_msg(ap, scope_line);
+            return;
+        }
+        if (!strncmp(arg, "local=", 6)) {
+            if (!ap->root || !ap->root[0]) { sys_msg_error(ap, "No project directory for a local override."); return; }
+            int idx = ux_theme_find(arg + 6);
+            if (idx < 0) { sys_msg_error(ap, "Unknown theme — try /theme for the list."); return; }
+            char path[1024];
+            perm_scope_path(ap, "local", path, sizeof path);
+            if (config_theme_save(path, ux_theme_name((size_t)idx)) != 0) {
+                sys_msg_error(ap, "Could not write the project-local settings file.");
+                return;
+            }
+            ux_theme_set((size_t)idx);
+            snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%s", ux_theme_name((size_t)idx));
+            ap->cfg.theme_source = PERM_SRC_LOCAL;
+            app_broadcast_theme(ap, ux_theme_name((size_t)idx));
+            sys_msg(ap, xstrdupf("Project-local theme set to '%s'.", ux_theme_name((size_t)idx)));
+            ap->dirty = 1;
+            return;
+        }
+        if (!strcmp(arg, "reset")) {
+            if (!ap->root || !ap->root[0]) { sys_msg_error(ap, "No project directory: nothing to reset."); return; }
+            char path[1024];
+            perm_scope_path(ap, "local", path, sizeof path);
+            (void)config_theme_clear(path);
+            config_load_settings(&ap->cfg, ap->root);
+            app_theme_register_custom(ap);
+            app_broadcast_theme(ap, ap->cfg.theme);
+            sys_msg(ap, xstrdupf("Project-local theme override cleared; scope is now %s.",
+                                 config_theme_scope_label(&ap->cfg)));
+            ap->dirty = 1;
+            return;
+        }
         if (!strcmp(arg, "export")) {
             char json[4096];
             if (config_themes_export_json(&ap->cfg, json, sizeof json) == 0)
@@ -2756,6 +2893,7 @@ void app_do_command(App *ap, const char *line) {
                     char path[1024];
                     perm_scope_path(ap, "user", path, sizeof path);
                     (void)config_theme_save(path, ux_theme_name(i));
+                app_broadcast_theme(ap, ux_theme_name(i));
                     sys_msg(ap, xstrdupf("Theme set to '%s'.", ux_theme_name(i)));
                     ap->dirty = 1;
                     return;
@@ -3397,6 +3535,39 @@ static void dispatch_conversation(App *ap, Key *k) {
                                 app_theme_sync_marks(ap);
                                 app_build_theme_popup(ap);
                             }
+                        } else if (k->cp == 'l') {
+                            int selected_theme = app_selected_theme_index(p);
+                            if (selected_theme < 0) return;
+                            if (!ap->root || !ap->root[0]) {
+                                sys_msg_error(ap, "No project directory: cannot write a project-local override.");
+                                return;
+                            }
+                            char path[1024];
+                            perm_scope_path(ap, "local", path, sizeof path);
+                            const char *name = ux_theme_name((size_t)selected_theme);
+                            if (config_theme_save(path, name) == 0) {
+                                snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%s", name);
+                                ap->cfg.theme_source = PERM_SRC_LOCAL;
+                                ux_theme_set((size_t)selected_theme);
+                                app_broadcast_theme(ap, name);
+                                sys_msg(ap, xstrdupf("Project-local theme set to '%s'.", name));
+                            } else {
+                                sys_msg_error(ap, "Could not write the project-local settings file.");
+                            }
+                        } else if (k->cp == 'u') {
+                            if (!ap->root || !ap->root[0]) {
+                                sys_msg_error(ap, "No project directory: nothing to reset.");
+                                return;
+                            }
+                            char path[1024];
+                            perm_scope_path(ap, "local", path, sizeof path);
+                            (void)config_theme_clear(path);
+                            config_load_settings(&ap->cfg, ap->root);
+                            app_theme_register_custom(ap);
+                            app_broadcast_theme(ap, ap->cfg.theme);
+                            app_build_theme_popup(ap);
+                            sys_msg(ap, xstrdupf("Project-local theme override cleared; scope is now %s.",
+                                                 config_theme_scope_label(&ap->cfg)));
                         } else if (p->n > 0) {
                             int selected_theme = app_selected_theme_index(p);
                             if (selected_theme < 0) return;
@@ -6844,6 +7015,13 @@ int app_run(App *ap) {
         for (size_t i = 0; i < ap->nsess; i++) {
             if (tui_pump(ap->sess[i], 0)) ap->dirty = 1;
             note_session_toast(ap, ap->sess[i]);
+        }
+
+        /* A session may push a theme change (or another client may). Apply it
+         * only to the view that is showing, keeping other sessions' state. */
+        if (ap->cur && ap->cur->theme_dirty) {
+            if (ux_theme_apply_name(ap->cur->theme) >= 0) ap->dirty = 1;
+            ap->cur->theme_dirty = 0;
         }
 
         /* approval arrivals switch the screen */

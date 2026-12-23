@@ -428,7 +428,9 @@ int main(void) {
           "\"themes\":{\"ocean\":{\"accent\":\"red\",\"mention\":\"blue\"},"
           "\"bad\":{\"accent\":\"pink\"}},"
           "\"themeFavorites\":[\"ocean\",\"ocean\",\"\",2,\"dark\",\"a\",\"b\",\"c\",\"d\",\"e\"],"
-          "\"themeRecent\":[\"dark\",\"nope\"]}", tf);
+          "\"themeRecent\":[\"dark\",\"nope\"],"
+          "\"workspaceThemes\":{\"ws-1\":\"light\",\"\":\"ignored\",\"ws-2\":\"ocean\"},"
+          "\"boardThemes\":{\"b-1\":\"dark\",\"b-2\":2}}", tf);
     fclose(tf);
     setenv("HOME", "/tmp/fdx_theme_home", 1);
     CHECK(config_theme_save("/tmp/fdx_theme_home/.config/fdx/settings.json", "light") == 0);
@@ -443,6 +445,24 @@ int main(void) {
     CHECK(c.ntheme_favorites == 7);                  /* dup/empty/non-string dropped, capped */
     CHECK(strcmp(c.theme_favorites[0], "ocean") == 0 && strcmp(c.theme_favorites[1], "dark") == 0);
     CHECK(c.ntheme_recent == 2 && strcmp(c.theme_recent[0], "dark") == 0);
+    CHECK(c.nworkspace_themes == 2 && strcmp(c.workspace_themes[0].id, "ws-1") == 0);
+    CHECK(c.nboard_themes == 1 && strcmp(c.board_themes[0].id, "b-1") == 0);
+    char scope_name[96];
+    CHECK(strcmp(config_theme_resolve(&c, "ws-2", "b-1", scope_name, sizeof scope_name), "dark") == 0);
+    CHECK(strcmp(scope_name, "board b-1") == 0);
+    CHECK(strcmp(config_theme_resolve(&c, "ws-2", "", scope_name, sizeof scope_name), "ocean") == 0);
+    CHECK(strcmp(scope_name, "workspace ws-2") == 0);
+    CHECK(strcmp(config_theme_resolve(&c, "", "", scope_name, sizeof scope_name), "light") == 0);
+    CHECK(strcmp(config_theme_resolve(&c, "unknown", "unknown", scope_name, sizeof scope_name), "light") == 0);
+    CHECK(config_theme_scope_save("/tmp/fdx_theme_home/.config/fdx/settings.json",
+                                  "workspace", "ws-3", "magenta") == 0);
+    CHECK(config_theme_scope_save("/tmp/fdx_theme_home/.config/fdx/settings.json",
+                                  "workspace", "ws-1", NULL) == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "");
+    CHECK(c.nworkspace_themes == 2);
+    CHECK(strcmp(config_theme_resolve(&c, "ws-1", "", scope_name, sizeof scope_name), "light") == 0);
+    CHECK(strcmp(config_theme_resolve(&c, "ws-3", "", scope_name, sizeof scope_name), "magenta") == 0);
 
     const char *fav_marks[] = { "ocean", "dark" };
     const char *rec_marks[] = { "dark", "ocean" };
@@ -480,6 +500,7 @@ int main(void) {
     CHECK(strstr(traw, "\"nested\"") != NULL && strstr(traw, "\"keep\"") != NULL);
     CHECK(strstr(traw, "\"themes\"") != NULL && strstr(traw, "\"ocean\"") != NULL);
     CHECK(strstr(traw, "\"themeFavorites\"") != NULL && strstr(traw, "\"themeRecent\"") != NULL);
+    CHECK(strstr(traw, "\"workspaceThemes\"") != NULL && strstr(traw, "\"boardThemes\"") != NULL);
     system("rm -rf /tmp/fdx_theme_home");
 
     /* ---- theme import / export ---- */
@@ -524,6 +545,41 @@ int main(void) {
     CHECK(strstr(ioraw, "\"ocean\"") != NULL && strstr(ioraw, "\"ocean-imported\"") != NULL);
     CHECK(strstr(ioraw, "\"sunset\"") != NULL);
     system("rm -f /tmp/fdx_theme_io.json");
+
+    /* ---- theme scope precedence: user < project < project local ---- */
+    system("rm -rf /tmp/fdx_scope_home /tmp/fdx_scope_proj");
+    system("mkdir -p /tmp/fdx_scope_home/.config/fdx /tmp/fdx_scope_proj/.fdx");
+    setenv("HOME", "/tmp/fdx_scope_home", 1);
+    FILE *sf = fopen("/tmp/fdx_scope_home/.config/fdx/settings.json", "w");
+    CHECK(sf != NULL); fputs("{\"theme\":\"light\",\"unknown_user\":1}", sf); fclose(sf);
+    sf = fopen("/tmp/fdx_scope_proj/.fdx/settings.json", "w");
+    CHECK(sf != NULL); fputs("{\"theme\":\"dark\",\"unknown_project\":2}", sf); fclose(sf);
+    sf = fopen("/tmp/fdx_scope_proj/.fdx/settings.local.json", "w");
+    CHECK(sf != NULL); fputs("{\"theme\":\"ocean\",\"unknown_local\":3}", sf); fclose(sf);
+
+    config_defaults(&c);
+    config_load_settings(&c, "/tmp/fdx_scope_proj");
+    CHECK(strcmp(c.theme, "ocean") == 0);
+    CHECK(c.theme_source == PERM_SRC_LOCAL);
+    CHECK(strcmp(config_theme_scope_label(&c), "project (local)") == 0);
+    CHECK(config_theme_clear("/tmp/fdx_scope_proj/.fdx/settings.local.json") == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "/tmp/fdx_scope_proj");
+    CHECK(strcmp(c.theme, "dark") == 0 && c.theme_source == PERM_SRC_PROJECT);
+    sf = fopen("/tmp/fdx_scope_proj/.fdx/settings.local.json", "r");
+    CHECK(sf != NULL);
+    char scope_raw[512] = "";
+    size_t scope_got = fread(scope_raw, 1, sizeof scope_raw - 1, sf);
+    scope_raw[scope_got] = 0;
+    fclose(sf);
+    CHECK(strstr(scope_raw, "\"unknown_local\"") != NULL && strstr(scope_raw, "\"theme\"") == NULL);
+
+    CHECK(config_theme_clear("/tmp/fdx_scope_proj/.fdx/settings.json") == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "/tmp/fdx_scope_proj");
+    CHECK(strcmp(c.theme, "light") == 0 && c.theme_source == PERM_SRC_USER);
+    CHECK(strcmp(config_theme_scope_label(&c), "user") == 0);
+    system("rm -rf /tmp/fdx_scope_home /tmp/fdx_scope_proj");
 
     /* missing file keeps defaults */
     config_defaults(&c);

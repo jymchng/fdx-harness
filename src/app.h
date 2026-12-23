@@ -123,6 +123,9 @@ typedef struct {
 
 typedef struct {
     Config cfg;
+    /* Optional host-provided scope ids for workspace/board theme overrides. */
+    char workspace_id[64];
+    char board_id[64];
     /* /theme import=<json> is previewed first; import_apply commits it. */
     char theme_import_json[4096];
     char theme_import_conflict[16];

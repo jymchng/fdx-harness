@@ -50,6 +50,9 @@ typedef struct TuiSession {
     int plan_diff;            /* showing the diff against the previous revision */
     char *appr_plan_diff;     /* rendered diff, owned */
     char mode[24];            /* session-owned permission mode */
+    char theme[32];           /* session theme from IPC, "" = inherit */
+    int theme_override;       /* this session pinned its own theme */
+    int theme_dirty;          /* apply theme[ ] to the TUI on the next pump */
     char model[96];          /* model reported by the session, "" = unknown */
     long context_tokens;     /* estimated context use, 0 = unknown */
     long context_window;     /* model window, 0 = unknown */
@@ -98,6 +101,8 @@ int  tui_rename(TuiSession *t, const char *socket_path, const char *name);
 int  tui_set_model(TuiSession *t, const Config *c);
 /* Set the session-owned permission mode; 0 only when the session accepted. */
 int  tui_set_mode(TuiSession *t, const char *mode);
+/* Push a theme to one running session; force also replaces its override. */
+int  tui_set_theme(TuiSession *t, const char *theme, int force);
 /* fold a background probe result into the record (UI thread); 1 = changed */
 int  tui_apply_probe(TuiSession *t, const SweepEntry *e);
 /* execution engine team panel (PRD 15.1): agent.list + agent ops */
