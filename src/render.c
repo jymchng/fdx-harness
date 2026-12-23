@@ -765,7 +765,7 @@ static void draw_input(App *ap, int y0, int rows) {
     char cwd_suffix[160] = "";
     if (shell && ap->shell_cwd[0]) {
         char *short_cwd = path_tilde(ap->shell_cwd);
-        ux_shell_cwd_suffix(short_cwd, cwd_suffix, sizeof cwd_suffix);
+        ux_shell_state_suffix(short_cwd, ap->shell_nexports, cwd_suffix, sizeof cwd_suffix);
         free(short_cwd);
     }
     const char *mode = ed_mode_label(e);

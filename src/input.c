@@ -234,18 +234,23 @@ int ed_shell_builtin_parse(const char *cmd, int *kind, const char **arg) {
     if (!cmd || !kind) return 0;
     const char *p = cmd;
     while (*p == ' ' || *p == '\t') p++;
-    if (!strncmp(p, "cd", 2) && (!p[2] || p[2] == ' ' || p[2] == '\t')) {
-        p += 2;
-        while (*p == ' ' || *p == '\t') p++;
-        *kind = ED_SHELL_BUILTIN_CD;
-        if (arg) *arg = p;
-        return 1;
-    }
-    if (!strncmp(p, "export", 6) && (p[6] == ' ' || p[6] == '\t')) {
-        p += 6;
-        while (*p == ' ' || *p == '\t') p++;
-        *kind = ED_SHELL_BUILTIN_EXPORT;
-        if (arg) *arg = p;
+    struct { const char *name; int kind; int needs_arg; } table[] = {
+        { "cd", ED_SHELL_BUILTIN_CD, 0 },
+        { "export", ED_SHELL_BUILTIN_EXPORT, 1 },
+        { "unset", ED_SHELL_BUILTIN_UNSET, 1 },
+        { "pwd", ED_SHELL_BUILTIN_PWD, 0 },
+        { "env", ED_SHELL_BUILTIN_ENV, 0 },
+        { "reset-shell", ED_SHELL_BUILTIN_RESET, 0 },
+    };
+    for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
+        size_t len = strlen(table[i].name);
+        if (strncmp(p, table[i].name, len)) continue;
+        if (p[len] && p[len] != ' ' && p[len] != '\t') continue;
+        const char *rest = p + len;
+        while (*rest == ' ' || *rest == '\t') rest++;
+        if (table[i].needs_arg && !*rest) return 0;
+        *kind = table[i].kind;
+        if (arg) *arg = rest;
         return 1;
     }
     return 0;
@@ -261,6 +266,25 @@ int ed_shell_cd_target(const char *cwd, const char *arg, char *out, size_t n) {
     size_t len = strlen(out);
     while (len > 1 && out[len - 1] == '/') out[--len] = 0;
     return 0;
+}
+
+int ed_shell_cd_resolve(const char *cwd, const char *prev, const char *arg,
+                        char *out, size_t n, int *from_prev) {
+    if (from_prev) *from_prev = 0;
+    if (arg && !strcmp(arg, "-")) {
+        if (from_prev) *from_prev = 1;
+        snprintf(out, n, "%s", prev && prev[0] ? prev : (cwd && cwd[0] ? cwd : "."));
+        return 0;
+    }
+    return ed_shell_cd_target(cwd, arg, out, n);
+}
+
+int ed_shell_env_name_valid(const char *name) {
+    if (!name || !name[0]) return 0;
+    if (!(isalpha((unsigned char)name[0]) || name[0] == '_')) return 0;
+    for (size_t i = 1; name[i]; i++)
+        if (!(isalnum((unsigned char)name[i]) || name[i] == '_')) return 0;
+    return 1;
 }
 
 int ed_shell_export_parse(const char *arg, char *name, size_t name_n, char *value, size_t value_n) {

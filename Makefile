@@ -31,7 +31,7 @@ endif
 
 # ---- shared core (conversation, agent engine, tools, persistence) ----
 CORE = src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c \
-       src/input.c src/ux.c src/skills.c src/config.c src/events.c src/log.c \
+       src/input.c src/ux.c src/skills.c src/config.c src/shellstate.c src/events.c src/log.c \
        src/auth.c src/mention.c \
        src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/mcp.c src/agent/provider_mock.c \
        src/agent/provider_registry.c \
@@ -167,8 +167,8 @@ tests/test_framing: tests/test_framing.c src/ipc/framing.c src/ipc/json.c src/lo
 	$(CC) $(CFLAGS) -o $@ tests/test_framing.c src/ipc/framing.c src/ipc/json.c src/log.c src/util.c $(LDLIBS)
 tests/test_ipc: tests/test_ipc.c $(IPC) src/log.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_ipc.c $(IPC) src/log.c src/util.c $(LDLIBS)
-tests/test_sessions: tests/test_sessions.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/session/fdxsession.c src/log.c src/util.c src/config.c src/engine/hooks.c
-	$(CC) $(CFLAGS) -o $@ tests/test_sessions.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/session/fdxsession.c src/log.c src/util.c src/config.c src/engine/hooks.c $(LDLIBS)
+tests/test_sessions: tests/test_sessions.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/session/fdxsession.c src/log.c src/util.c src/config.c src/shellstate.c src/engine/hooks.c
+	$(CC) $(CFLAGS) -o $@ tests/test_sessions.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/session/fdxsession.c src/log.c src/util.c src/config.c src/shellstate.c src/engine/hooks.c $(LDLIBS)
 tests/test_spawn: tests/test_spawn.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c src/engine/hooks.c $(BIN) $(BIN_SESSION)
 	$(CC) $(CFLAGS) -o $@ tests/test_spawn.c $(RUNTIME) $(IPC) src/session/manager.c src/session/actions.c src/log.c src/util.c src/config.c src/engine/hooks.c $(LDLIBS)
 tests/test_headless: tests/test_headless.c src/util.c src/ipc/json.c $(BIN) $(BIN_SESSION)

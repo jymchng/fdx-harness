@@ -319,6 +319,9 @@ def normalize(text):
     t = re.sub(r"\[\d\d:\d\d\]", "[HH:MM]", t)      # transcript timestamps
     # content previews can embed a generated date/time; it changes every run
     t = re.sub(r"\b\d{4}-\d\d-\d\d \d\d:\d\d(?::\d\d)?\b", "<TIMESTAMP>", t)
+    # the shell-mode badge rule is padded to the terminal width: the real
+    # path length differs with TMPDIR, so pin the trailing rule
+    t = re.sub(r"(?m)^(─── ! shell · /tmp/fdx_vis_TMP )─+$", r"\1───", t)
     # the checkout root differs between worktrees and CI runners and leaks into
     # the MCP fixture command line; pin it so goldens are portable
     t = t.replace(os.path.dirname(HERE), "<REPO>")

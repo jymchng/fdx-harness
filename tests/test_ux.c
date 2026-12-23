@@ -151,6 +151,18 @@ static void test_permissions_and_modes(void) {
     CHECK(strcmp(shell_badge, "") == 0);
     ux_shell_cwd_suffix("/tmp/x", shell_badge, sizeof shell_badge);
     CHECK(strcmp(shell_badge, " · /tmp/x") == 0);
+    ux_shell_state_suffix("/tmp/x", 0, shell_badge, sizeof shell_badge);
+    CHECK(strcmp(shell_badge, " · /tmp/x") == 0);
+    ux_shell_state_suffix("/tmp/x", 2, shell_badge, sizeof shell_badge);
+    CHECK(strcmp(shell_badge, " · /tmp/x · 2 exports") == 0);
+    ux_shell_restored_notice("/tmp/x", 2, shell_badge, sizeof shell_badge);
+    CHECK(strstr(shell_badge, "shell restored") && strstr(shell_badge, "2 exports") && strstr(shell_badge, "!reset-shell"));
+    CHECK(ux_env_name_secret("GITHUB_TOKEN") == 1);
+    CHECK(ux_env_name_secret("PATH") == 0);
+    ux_env_redact("API_KEY", "abc", shell_badge, sizeof shell_badge);
+    CHECK(strcmp(shell_badge, "<redacted>") == 0);
+    ux_env_redact("FOO", "bar", shell_badge, sizeof shell_badge);
+    CHECK(strcmp(shell_badge, "bar") == 0);
     char *cp_items[] = { "foobar", "foobaz", "foo" };
     char common[16];
     CHECK(ux_common_prefix(cp_items, 3, common, sizeof common) == 3);

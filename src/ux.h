@@ -683,6 +683,13 @@ UxColorSlot ux_shell_ink(int shell_mode);
 void ux_shell_badge(const char *base, int shell_mode, char *buf, size_t n);
 /* " · <cwd>" suffix for the shell badge (empty without a cwd). */
 void ux_shell_cwd_suffix(const char *cwd, char *buf, size_t n);
+/* " · <cwd> · N exports" state suffix for the shell badge. */
+void ux_shell_state_suffix(const char *cwd, int exports, char *buf, size_t n);
+/* Notice shown after an opt-in shell restore. */
+void ux_shell_restored_notice(const char *cwd, int exports, char *buf, size_t n);
+/* Secret-looking env names are redacted by !env. */
+int ux_env_name_secret(const char *name);
+void ux_env_redact(const char *name, const char *value, char *buf, size_t n);
 /* Longest common byte prefix of n strings (at most cap-1 bytes). */
 size_t ux_common_prefix(char *const *items, size_t n, char *out, size_t cap);
 /* One shell-job row: "%1 · sleep 5". */
