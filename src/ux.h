@@ -270,6 +270,8 @@ void ux_theme_mark_prune(char marks[][32], int *n, int max);
 void ux_theme_import_summary(int changes, char *buf, size_t n);
 /* "scope: <label>" for the theme picker. */
 void ux_theme_scope_badge(const char *scope, char *buf, size_t n);
+/* "theme: <name> · scope: <scope>" for /theme scope. */
+void ux_theme_scope_notice(const char *theme, const char *scope, char *buf, size_t n);
 /* active theme selection (persisted via config in the app layer) */
 void ux_theme_set(size_t idx);
 size_t ux_theme_get(void);

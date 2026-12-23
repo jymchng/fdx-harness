@@ -204,7 +204,9 @@ The picker is also a gallery: `/` searches theme names and color roles, `f` cycl
 
 Theme scope follows the normal settings precedence (user → project → project local → `$FDX_SETTINGS`). The picker labels the effective scope; `l` writes the selected theme as a project-local override in `<project>/.fdx/settings.local.json`, and `u` (or `/theme reset`) removes that override and falls back to the user theme. `/theme local=<name>` does the same from the command line. Unknown keys in each settings file are preserved.
 
-Theme changes propagate over IPC to already-running session views (`session.set_theme` → `session.theme_changed`), so attached TUIs update without a restart. A session can pin its own palette with `/theme session=<name>`; global changes skip pinned sessions, and another client's change is ignored by a pinned view:
+Theme changes propagate over IPC to already-running session views (`session.set_theme` → `session.theme_changed`), so attached TUIs update without a restart. A session can pin its own palette with `/theme session=<name>`; global changes skip pinned sessions, and another client's change is ignored by a pinned view.
+
+A host can set `FDX_WORKSPACE_ID` / `FDX_BOARD_ID` to enable scoped overrides. `/theme workspace=<name>` and `/theme board=<name>` store them in `settings.json` (`workspaceThemes` / `boardThemes`), `/theme reset-workspace` and `/theme reset-board` clear them, and `/theme scope` prints the resolved theme and scope. Precedence is board → workspace → global/project; scoped changes propagate like any other theme change:
 
 ```json
 {
