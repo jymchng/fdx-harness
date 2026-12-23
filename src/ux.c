@@ -1545,6 +1545,12 @@ void ux_profile_row(const char *name, const char *active, char *buf, size_t n) {
              active && name && !strcmp(name, active) ? " · active" : "");
 }
 
+void ux_settings_key_help(char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n,
+             "↑/↓ select · ←/→ or Space adjust · / search · r reset row · R reset all · p profiles · ? help · Esc close");
+}
+
 /* Shift+Tab cycle, matching the observed Claude Code cycle
  * (auto -> manual -> accept edits -> plan -> auto). Bypass and dontAsk are
  * reachable with --permission-mode, settings and /permissions. */

@@ -257,6 +257,7 @@ forms remain):
 - `n` renames the selected profile inline;
 - `d` asks for confirmation before deleting;
 - `Esc` cancels the current inline mode, search, or the picker.
+- `?` in the settings list prints the one-line key legend.
 
 Rename is implemented in `config.c` with the same name validation, duplicate
 check and atomic write as save/delete.
