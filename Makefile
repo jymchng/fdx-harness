@@ -118,8 +118,8 @@ tests/test_ux: tests/test_ux.c src/ux.c src/input.c src/conversation.c src/text.
 	$(CC) $(CFLAGS) -o $@ tests/test_ux.c src/ux.c src/input.c src/conversation.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_input: tests/test_input.c src/input.c src/text.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_input.c src/input.c src/text.c src/util.c $(LDLIBS)
-tests/test_skills: tests/test_skills.c src/skills.c src/ux.c src/text.c src/util.c
-	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c src/ux.c src/text.c src/util.c $(LDLIBS)
+tests/test_skills: tests/test_skills.c src/skills.c src/ux.c src/text.c src/util.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c src/ux.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_mcp: tests/test_mcp.c src/agent/mcp.c src/util.c src/ipc/json.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_mcp.c src/agent/mcp.c src/util.c src/ipc/json.c src/log.c $(LDLIBS)
 tests/test_hooks: tests/test_hooks.c src/engine/hooks.c src/util.c src/ipc/json.c
