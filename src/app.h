@@ -121,8 +121,20 @@ typedef struct {
     char note[128];
 } AgentNote;
 
+#define FDX_MAX_SHELL_JOBS 8
+typedef struct {
+    int id;
+    pid_t pid;
+    int running;
+    int outfd;
+    char cmd[256];
+    char output[4096];
+} ShellJob;
+
 typedef struct {
     Config cfg;
+    ShellJob shell_jobs[FDX_MAX_SHELL_JOBS];
+    int shell_job_next;
     /* Optional host-provided scope ids for workspace/board theme overrides. */
     char workspace_id[64];
     char board_id[64];

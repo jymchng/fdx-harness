@@ -468,6 +468,16 @@ static void test_replace_range(void) {
     ed_free(&e);
 }
 
+static void test_shell_job_parse(void) {
+    int kind = -1, job = -1;
+    CHECK(ed_shell_job_parse("sleep 5 &", &kind, &job) == 1 && kind == ED_SHELL_BG);
+    CHECK(ed_shell_job_parse("jobs", &kind, &job) == 1 && kind == ED_SHELL_JOBS);
+    CHECK(ed_shell_job_parse("fg %3", &kind, &job) == 1 && kind == ED_SHELL_FG && job == 3);
+    CHECK(ed_shell_job_parse("kill 2", &kind, &job) == 1 && kind == ED_SHELL_KILL && job == 2);
+    CHECK(ed_shell_job_parse("echo hi", &kind, &job) == 1 && kind == ED_SHELL_RUN);
+    CHECK(ed_shell_job_parse("echo jobs", &kind, &job) == 1 && kind == ED_SHELL_RUN);
+}
+
 int main(void) {
     test_send_kind();
     test_shell_mode();
@@ -481,6 +491,7 @@ int main(void) {
     test_vim_mode();
     test_shell_completion();
     test_shell_history();
+    test_shell_job_parse();
     test_replace_range();
     if (fails == 0) printf("test_input: all checks passed\n");
     else printf("test_input: %d FAILURES\n", fails);

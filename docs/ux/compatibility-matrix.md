@@ -25,7 +25,7 @@ code, all rows test-backed.
 | `/keybindings` | yes `[D]` | keymap reference (`ux_keybinding_help`) | Equivalent | `[T]` |
 | `:emoji:` shortcodes | yes `[D]` | curated expansion plus filtered autocomplete popup (name/glyph/category search, recent-first grouping, Tab/Enter complete, Esc cancel); unknown codes stay literal | Equivalent | `[T]` test_ux/test_input |
 | `/rewind` | yes | backlog | Pending (P2/P3) | — |
-| `!` shell mode (output → session, agent responds) | yes `[D]` | via fdx tool runtime over IPC; distinct warning ink for input/caret/rule/output, persistent `! shell` badge, PATH/file-index Tab completion with ambiguous popup (no bg tint: renderer has no background cell) | Equivalent | `[T]` |
+| `!` shell mode (output → session, agent responds) | yes `[D]` | via fdx tool runtime over IPC; distinct warning ink for input/caret/rule/output, persistent `! shell` badge, PATH/file-index Tab completion with ambiguous popup, trailing-& background jobs with jobs/fg/kill (no bg tint: renderer has no background cell) | Equivalent | `[T]` |
 | `#` memory shortcut | CLAUDE.md save `[D]` | session notes + `/memory` | Adapted | `[T]` |
 | `@` mention with autocomplete (files, dirs, agents, MCP topics) | yes `[D]` | same sources; context resolved by session | Exact | `[T]` |
 | `[Pasted text #N]` / `[Pasted text #N +K lines]` chips (800/3, K = extra lines) | same format, ids from 1 `[D]` | same (writer/renderer/parser via `att_ref`) | Exact | `[T]` golden 20 |

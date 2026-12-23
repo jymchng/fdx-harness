@@ -227,6 +227,37 @@ int ed_path_commands(const char *prefix, char out[][ED_COMPLETION_LEN], int max)
     return count;
 }
 
+int ed_shell_job_parse(const char *cmd, int *kind, int *job) {
+    if (kind) *kind = ED_SHELL_RUN;
+    if (job) *job = 0;
+    if (!cmd || !kind) return 0;
+    const char *p = cmd;
+    while (*p == ' ' || *p == '\t') p++;
+    if (!strncmp(p, "jobs", 4) && (!p[4] || p[4] == ' ' || p[4] == '\t')) {
+        *kind = ED_SHELL_JOBS;
+        return 1;
+    }
+    if ((!strncmp(p, "fg", 2) && (p[2] == ' ' || p[2] == '\t')) ||
+        (!strncmp(p, "kill", 4) && (p[4] == ' ' || p[4] == '\t'))) {
+        int kill = p[0] == 'k';
+        const char *q = p + (kill ? 4 : 2);
+        while (*q == ' ' || *q == '\t') q++;
+        if (*q == '%') q++;
+        int id = 0;
+        while (*q >= '0' && *q <= '9') id = id * 10 + (*q++ - '0');
+        if (job) *job = id;
+        *kind = kill ? ED_SHELL_KILL : ED_SHELL_FG;
+        return 1;
+    }
+    size_t len = strlen(cmd);
+    while (len > 0 && (cmd[len - 1] == ' ' || cmd[len - 1] == '\t' || cmd[len - 1] == '\n')) len--;
+    if (len > 0 && cmd[len - 1] == '&') {
+        *kind = ED_SHELL_BG;
+        return 1;
+    }
+    return 1;
+}
+
 /* append to history unless it repeats the newest entry */
 static void hist_push(Editor *e, const char *text) {
     if (!text) return;

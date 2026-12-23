@@ -2354,6 +2354,11 @@ void ux_shell_badge(const char *base, int shell_mode, char *buf, size_t n) {
     else snprintf(buf, n, "! shell%s%s", base && base[0] ? " · " : "", base ? base : "");
 }
 
+void ux_job_label(int id, const char *cmd, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "%%%d · %s", id, cmd ? cmd : "");
+}
+
 size_t ux_common_prefix(char *const *items, size_t n, char *out, size_t cap) {
     if (!items || n == 0 || !out || cap == 0) return 0;
     size_t len = strlen(items[0]);

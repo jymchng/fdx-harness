@@ -35,6 +35,8 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <signal.h>
 
 /* ---- helpers ---- */
 static void toast(App *ap, UxToastKind kind, const char *text);
@@ -1924,7 +1926,126 @@ static void *shell_thread_main(void *arg) {
     return NULL;
 }
 
+/* ---- shell-mode background jobs (TUI-local process table) ---- */
+
+static ShellJob *shell_job_by_id(App *ap, int id) {
+    for (int i = 0; i < FDX_MAX_SHELL_JOBS; i++)
+        if (ap->shell_jobs[i].id == id) return &ap->shell_jobs[i];
+    return NULL;
+}
+
+static void shell_job_capture(ShellJob *job) {
+    if (job->outfd < 0) return;
+    lseek(job->outfd, 0, SEEK_SET);
+    ssize_t n = read(job->outfd, job->output, sizeof job->output - 1);
+    job->output[n > 0 ? (size_t)n : 0] = 0;
+    close(job->outfd);
+    job->outfd = -1;
+}
+
+static void shell_jobs_poll(App *ap) {
+    for (int i = 0; i < FDX_MAX_SHELL_JOBS; i++) {
+        ShellJob *job = &ap->shell_jobs[i];
+        if (!job->running) continue;
+        int status = 0;
+        pid_t done = waitpid(job->pid, &status, WNOHANG);
+        if (done != job->pid) continue;
+        job->running = 0;
+        shell_job_capture(job);
+    }
+}
+
+static void shell_job_start(App *ap, const char *cmd) {
+    char tmpl[] = "/tmp/fdx-shell-XXXXXX";
+    int fd = mkstemp(tmpl);
+    if (fd < 0) { sys_msg_error(ap, "Could not create shell output."); return; }
+    unlink(tmpl);
+    pid_t pid = fork();
+    if (pid == 0) {
+        dup2(fd, 1);
+        dup2(fd, 2);
+        close(fd);
+        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        _exit(127);
+    }
+    if (pid < 0) { close(fd); sys_msg_error(ap, "Could not start the shell job."); return; }
+    ShellJob *slot = NULL;
+    for (int i = 0; i < FDX_MAX_SHELL_JOBS; i++)
+        if (!ap->shell_jobs[i].running && ap->shell_jobs[i].outfd < 0) { slot = &ap->shell_jobs[i]; break; }
+    if (!slot) {
+        kill(pid, SIGTERM);
+        close(fd);
+        sys_msg_error(ap, "Too many shell jobs; wait or kill one first.");
+        return;
+    }
+    memset(slot, 0, sizeof *slot);
+    slot->id = ++ap->shell_job_next;
+    slot->pid = pid;
+    slot->running = 1;
+    slot->outfd = fd;
+    snprintf(slot->cmd, sizeof slot->cmd, "%s", cmd);
+    sys_msg(ap, xstrdupf("Background %%%d started: %s", slot->id, cmd));
+}
+
+static void shell_job_list(App *ap) {
+    shell_jobs_poll(ap);
+    Sb b; sb_init(&b);
+    int any = 0;
+    for (int i = 0; i < FDX_MAX_SHELL_JOBS; i++) {
+        ShellJob *job = &ap->shell_jobs[i];
+        if (!job->id) continue;
+        any = 1;
+        char label[320];
+        ux_job_label(job->id, job->cmd, label, sizeof label);
+        sb_addf(&b, "\n%s  %s", job->running ? "running" : "done   ", label);
+    }
+    if (!any) sb_add(&b, "\nNo background shell jobs.");
+    /* Reuse the session process list for the other background work. */
+    JVal *procs = tui_terminal_list(ap->cur);
+    JVal *arr = procs ? j_obj_get(procs, "processes") : NULL;
+    if (arr && j_arr_len(arr) > 0)
+        sb_addf(&b, "\nSession tasks: %zu (open /tasks)", j_arr_len(arr));
+    j_free(procs);
+    sys_msg(ap, b.s);
+    sb_free(&b);
+}
+
+static void shell_job_kill(App *ap, int id) {
+    shell_jobs_poll(ap);
+    ShellJob *job = shell_job_by_id(ap, id);
+    if (!job) { sys_msg_error(ap, xstrdupf("No shell job %%%d.", id)); return; }
+    if (job->running) kill(job->pid, SIGTERM);
+    sys_msg(ap, xstrdupf("Sent SIGTERM to %%%d (%s).", id, job->cmd));
+}
+
+static void shell_job_foreground(App *ap, int id) {
+    shell_jobs_poll(ap);
+    ShellJob *job = shell_job_by_id(ap, id);
+    if (!job) { sys_msg_error(ap, xstrdupf("No shell job %%%d.", id)); return; }
+    if (job->running) {
+        int status = 0;
+        (void)waitpid(job->pid, &status, 0);
+        job->running = 0;
+        shell_job_capture(job);
+    }
+    sys_msg(ap, xstrdupf("%%%d · %s\n%s", id, job->cmd, job->output[0] ? job->output : "(no output)"));
+}
+
 void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
+    int job_kind = ED_SHELL_RUN, job_id = 0;
+    ed_shell_job_parse(cmd, &job_kind, &job_id);
+    if (job_kind == ED_SHELL_JOBS) { shell_job_list(ap); return; }
+    if (job_kind == ED_SHELL_KILL) { shell_job_kill(ap, job_id); return; }
+    if (job_kind == ED_SHELL_FG) { shell_job_foreground(ap, job_id); return; }
+    if (job_kind == ED_SHELL_BG) {
+        char bg[sizeof ap->shell_cmd];
+        snprintf(bg, sizeof bg, "%s", cmd);
+        size_t len = strlen(bg);
+        while (len > 0 && (bg[len - 1] == ' ' || bg[len - 1] == '\t' || bg[len - 1] == '&')) bg[--len] = 0;
+        if (!bg[0]) { sys_msg_error(ap, "Empty background command."); return; }
+        shell_job_start(ap, bg);
+        return;
+    }
     if (ap->shell_busy) { sys_msg_error(ap, "A shell command is already running."); return; }
     if (!t) { sys_msg_error(ap, "No session attached — open one first (Ctrl+G)."); return; }
     if (strlen(cmd) >= sizeof ap->shell_cmd) {   /* never run a cut-off command */
@@ -7320,6 +7441,7 @@ int app_run(App *ap) {
     while (ap->state != ST_EXIT) {
         /* drain internal events (background creation, shell completion) */
         Ev e;
+        shell_jobs_poll(ap);
         while (ev_poll(&e)) {
             if (e.type == EV_SESS_CREATED) finish_session_create(ap);
             if (e.type == EV_SESS_CREATED) finish_session_respawn(ap);
