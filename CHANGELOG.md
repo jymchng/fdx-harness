@@ -7,6 +7,7 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+<<<<<<< HEAD
 - The `Skill` model tool loads a discovered skill (project or user) into the
   conversation with its arguments substituted. `skills_invoke` is shared with
   the slash-command path and covered by `test_skills`.
@@ -30,6 +31,11 @@ project uses [Semantic Versioning](https://semver.org/).
   reply streams, estimated from streamed characters; `ux_estimate_tokens` and
   `ux_token_counter` are covered by `test_ux`.
 
+=======
+- `/changelog [N]` shows the first N lines (default 40, capped at 500) of the
+  project's `CHANGELOG.md`, falling back to `~/.config/fdx/CHANGELOG.md`.
+  `ux_excerpt_lines` is covered by `test_ux`.
+>>>>>>> origin/parity/changelog-command
 - `ExitPlanMode` is declared to the model, so a real provider can present a
   plan and request approval instead of only the mock doing it. The engine
   already enforced plan mode and the approval channel; `test_agent_loop`

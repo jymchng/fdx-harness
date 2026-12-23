@@ -760,6 +760,9 @@ void ux_shell_profile_label(const char *profile, char *buf, size_t n);
 /* Secret-looking env names are redacted by !env. */
 int ux_env_name_secret(const char *name);
 void ux_env_redact(const char *name, const char *value, char *buf, size_t n);
+/* First max_lines lines of text, with "…" appended when truncated.
+ * Caller frees. */
+char *ux_excerpt_lines(const char *text, size_t max_lines);
 /* Longest common byte prefix of n strings (at most cap-1 bytes). */
 size_t ux_common_prefix(char *const *items, size_t n, char *out, size_t cap);
 /* One shell-job row: "%1 · sleep 5". */

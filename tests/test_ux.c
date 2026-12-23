@@ -1835,7 +1835,22 @@ static void test_autocompact_slider(void) {
     CHECK(ux_autocompact_slider_index(100) == 7);
 }
 
+static void test_excerpt_lines(void) {
+    char *t = ux_excerpt_lines("a\nb\nc\n", 2);
+    CHECK(strcmp(t, "a\nb\n\u2026\n") == 0);
+    free(t);
+    t = ux_excerpt_lines("a\nb\n", 10);
+    CHECK(strcmp(t, "a\nb\n") == 0);
+    free(t);
+    t = ux_excerpt_lines(NULL, 3);
+    CHECK(t && !t[0]);
+    free(t);
+}
+
 int main(void) {
+
+    test_excerpt_lines();
+
     test_autocompact_parse();
     test_autocompact_slider();
     test_token_counter();
