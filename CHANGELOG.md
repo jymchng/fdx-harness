@@ -11,6 +11,11 @@ project uses [Semantic Versioning](https://semver.org/).
   the TUI and pushes it to the attached session (`session.set_autocompact`);
   the provider's live copy is updated too. `ux_autocompact_parse` is covered by
   `test_ux`.
+
+- The working status row shows an output-token counter (`↓ N tokens`) as the
+  reply streams, estimated from streamed characters; `ux_estimate_tokens` and
+  `ux_token_counter` are covered by `test_ux`.
+
 - `ExitPlanMode` is declared to the model, so a real provider can present a
   plan and request approval instead of only the mock doing it. The engine
   already enforced plan mode and the approval channel; `test_agent_loop`

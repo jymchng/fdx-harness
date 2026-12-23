@@ -331,7 +331,7 @@ Verification: [x] golden 10; [x] smoke; [x] test_approvals
 
 - Input growth: reference 11 rows + `↑/↓ N more`; fdx caps at 3 rows.
 - Completion line: reference prints it; fdx does not.
-- Token counter in the working status: missing.
+- Token counter in the working status: present (estimated from streamed reply characters, `↓ N tokens`).
 - Header scroll-away: reference header scrolls; fdx is fixed.
 - Tool default view: reference `  Read 1 file`; fdx `⏺ Read(...)` + `⎿`.
 - User prompt glyph: reference `❯`; fdx `>` (product convention).

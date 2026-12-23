@@ -2691,6 +2691,19 @@ int ux_autocompact_parse(const char *arg, int current, int *pct) {
     if (end == arg || (end && *end) || value < 0 || value > 100) return -1;
     if (pct) *pct = (int)value;
     return 1;
+
+}
+
+
+long ux_estimate_tokens(size_t chars) {
+    return (long)((chars + 3) / 4);
+}
+
+void ux_token_counter(long tokens, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    if (tokens < 1000) snprintf(buf, n, "\u2193 %ld token%s", tokens, tokens == 1 ? "" : "s");
+    else snprintf(buf, n, "\u2193 %.1fk tokens", (double)tokens / 1000.0);
+
 }
 
 void ux_shell_profile_label(const char *profile, char *buf, size_t n) {
