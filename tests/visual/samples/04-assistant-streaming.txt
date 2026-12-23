@@ -1,3 +1,4 @@
+  - list the files — inspect the project structure
   - read @path/file.c — read and outline a file
   - search term — find text across the project
   - create notes.txt — create a file (with approval)
@@ -14,8 +15,7 @@
 
   - list the files — inspect the project structure
   - read @path/file.c — read and outline a file
-  - search term — find text across the project
-  - create notes.txt ��
+  - search term — find text across the pr
 ✻ Thinking… (Ns)
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
