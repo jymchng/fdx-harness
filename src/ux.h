@@ -10,6 +10,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "ipc/json.h"
 
 /* ---------- slash command registry ---------- */
 
@@ -53,6 +54,11 @@ int ux_command_ghost_extra(const char *token);
 const char *ux_command_arg_hint(const char *name);
 /* Multiline keyboard-shortcut reference shown by /keybindings. */
 const char *ux_keybinding_help(void);
+/* Code-review findings rendered for the /review command. The list takes the
+ * review.list response ({findings:[...],critical_open:N}); the detail takes
+ * one finding object. Caller frees. */
+char *ux_review_list_text(JVal *resp);
+char *ux_review_finding_text(JVal *finding);
 
 /* ---------- dynamic commands (skills) ---------- */
 

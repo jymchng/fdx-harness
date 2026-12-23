@@ -40,6 +40,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/diff",        "",          "Review working-tree changes", 0 },
     { "/undo",        "",          "Undo the last file change", 0 },
     { "/memory",      "",          "Show memory files and session notes", 0 },
+    { "/review",      "[id|waive <id>]", "List, show or waive code-review findings", 0 },
     { "/rename",      "<name>",    "Rename this session", 0 },
     { "/resume",      "",          "Open the session picker", 0 },
     { "/rewind",      "",          "Restore conversation/code to a checkpoint", 0 },
@@ -547,6 +548,43 @@ const char *ux_plan_label(UxPlanOption o) {
         case UX_PLAN_KEEP:         return "No, keep planning";
         default:                   return "?";
     }
+}
+
+char *ux_review_list_text(JVal *resp) {
+    Sb b; sb_init(&b);
+    JVal *arr = resp ? j_obj_get(resp, "findings") : NULL;
+    size_t n = arr ? j_arr_len(arr) : 0;
+    long crit = resp ? j_as_long(j_obj_get(resp, "critical_open"), 0) : 0;
+    if (n == 0) { sb_add(&b, "No code-review findings."); return b.s; }
+    if (crit > 0) sb_addf(&b, "Code-review findings (%zu, %ld critical open):\n", n, crit);
+    else          sb_addf(&b, "Code-review findings (%zu):\n", n);
+    for (size_t i = 0; i < n; i++) {
+        JVal *f = j_arr_get(arr, i);
+        sb_addf(&b, "  %s %-8s %s:%ld%s\n    %s\n",
+                j_as_str(j_obj_get(f, "finding_id"), "?"),
+                j_as_str(j_obj_get(f, "severity"), "?"),
+                j_as_str(j_obj_get(f, "file"), "?"),
+                j_as_long(j_obj_get(f, "line"), 0),
+                j_as_bool(j_obj_get(f, "waived"), 0) ? " (waived)" : "",
+                j_as_str(j_obj_get(f, "description"), ""));
+    }
+    return b.s;
+}
+
+char *ux_review_finding_text(JVal *f) {
+    Sb b; sb_init(&b);
+    if (!f) { sb_add(&b, "No such finding."); return b.s; }
+    sb_addf(&b, "Finding %s · %s%s\n", j_as_str(j_obj_get(f, "finding_id"), "?"),
+            j_as_str(j_obj_get(f, "severity"), "?"),
+            j_as_bool(j_obj_get(f, "waived"), 0) ? " · waived" : "");
+    sb_addf(&b, "  %s:%ld\n  %s\n", j_as_str(j_obj_get(f, "file"), "?"),
+            j_as_long(j_obj_get(f, "line"), 0),
+            j_as_str(j_obj_get(f, "description"), ""));
+    const char *ev = j_as_str(j_obj_get(f, "evidence"), "");
+    if (ev[0]) sb_addf(&b, "  evidence: %s\n", ev);
+    const char *fix = j_as_str(j_obj_get(f, "suggested_correction"), "");
+    if (fix[0]) sb_addf(&b, "  suggested: %s\n", fix);
+    return b.s;
 }
 
 /* ---------- permission modes ---------- */

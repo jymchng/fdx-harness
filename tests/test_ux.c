@@ -1613,6 +1613,36 @@ static void test_emoji_shortcodes(void) {
     CHECK(ux_emoji_complete("nope", completed, sizeof completed) == -1);
 }
 
+/* /review renders the review log's findings */
+static void test_review_text(void) {
+    char *r = ux_review_list_text(NULL);
+    CHECK(r && strstr(r, "No code-review findings"));
+    free(r);
+    const char *list = "{\"findings\":["
+        "{\"finding_id\":\"rv-1\",\"severity\":\"high\",\"file\":\"src/a.c\",\"line\":12,\"description\":\"leak\",\"waived\":false},"
+        "{\"finding_id\":\"rv-2\",\"severity\":\"low\",\"file\":\"b.c\",\"line\":3,\"description\":\"style\",\"waived\":true}],"
+        "\"critical_open\":1}";
+    JVal *resp = j_parse(list, strlen(list));
+    r = ux_review_list_text(resp);
+    CHECK(r && strstr(r, "Code-review findings (2, 1 critical open)"));
+    CHECK(r && strstr(r, "rv-1") && strstr(r, "src/a.c:12") && strstr(r, "leak"));
+    CHECK(r && strstr(r, "rv-2") && strstr(r, "(waived)"));
+    free(r);
+    const char *one = "{\"finding_id\":\"rv-1\",\"severity\":\"high\",\"file\":\"src/a.c\","
+        "\"line\":12,\"description\":\"leak\",\"evidence\":\"line 12\","
+        "\"suggested_correction\":\"free it\",\"waived\":false}";
+    JVal *f = j_parse(one, strlen(one));
+    r = ux_review_finding_text(f);
+    CHECK(r && strstr(r, "Finding rv-1") && strstr(r, "evidence: line 12"));
+    CHECK(r && strstr(r, "suggested: free it"));
+    free(r);
+    j_free(f);
+    j_free(resp);
+    r = ux_review_finding_text(NULL);
+    CHECK(r && strstr(r, "No such finding"));
+    free(r);
+}
+
 int main(void) {
     test_command_registry();
     test_emoji_shortcodes();
@@ -1631,6 +1661,7 @@ int main(void) {
     test_hyperlinks();
     test_transient_activity();
     test_image_paths();
+    test_review_text();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
     return fails ? 1 : 0;
