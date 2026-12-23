@@ -5515,7 +5515,14 @@ static void dispatch(App *ap, Key *k) {
             }
             if (ap->hub_reply_active) {       /* Space prompt owns the keys */
                 switch (k->code) {
-                    case K_CHAR: ed_insert_cp(&ap->hub_reply_ed, k->cp); break;
+                    case K_CHAR:
+                        if (k->cp == ' ' && ap->hub_reply_ed.buf.len == 0) {
+                            ap->hub_reply_active = 0;
+                            ap->hub_note[0] = 0;
+                        } else {
+                            ed_insert_cp(&ap->hub_reply_ed, k->cp);
+                        }
+                        break;
                     case K_BSP: ed_backspace(&ap->hub_reply_ed); break;
                     case K_DEL: ed_delete(&ap->hub_reply_ed); break;
                     case K_LEFT: ed_left(&ap->hub_reply_ed); break;
