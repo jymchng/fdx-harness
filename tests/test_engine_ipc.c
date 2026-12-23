@@ -103,9 +103,27 @@ int main(void) {
     /* ================= Test 1: basic coding task ================= */
     fprintf(stderr, "== Test 1: basic coding task ==\n");
     char id[9] = "";
+    /* an MCP server can tell which session started it, also when that session
+     * was started from inside another one */
+    setenv("FDX_SESSION_ID", "0u7e5000", 1);
+    char fixture[4096], settings[4400];
+    CHECK(realpath("tests/fixtures/mcp_test_server.py", fixture) != NULL);
+    snprintf(settings, sizeof settings,
+             "{\"mcpServers\":{\"fix\":{\"command\":\"python3\",\"args\":"
+             "[\"%s\",\"--env-note\",\"FDX_SESSION_ID\"]}}}", fixture);
+    fs_mkdir_p(PROJ "/.fdx");
+    CHECK(fs_write_file(PROJ "/.fdx/settings.json", settings, strlen(settings)) == 0);
     CHECK(smgr_create(&mgr, PROJ, NULL, id) == 0);
     FdxIpcClient *c = connect_controller(&mgr, id);
     CHECK(c != NULL);
+    JVal *listed = NULL;
+    CHECK(rpc(c, "tool.list", j_obj(), &listed) == 0);
+    char *listed_s = j_dump(listed), noted[32];
+    snprintf(noted, sizeof noted, "env=%s", id);
+    CHECK(strstr(listed_s, noted) != NULL);
+    free(listed_s);
+    j_free(listed);
+    unlink(PROJ "/.fdx/settings.json");
 
     JVal *pl = j_obj();
     j_obj_set(pl, "task", j_str("create notes/task_one.md describing the first task"));

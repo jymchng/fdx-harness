@@ -47,6 +47,11 @@ typedef struct AgentOps {
     int (*tool_json)(void *ud, const char *name, const char *args_json,
                      char **out, size_t *outlen, int *fail);
 
+    /* Optional: the MCP tools this agent may call, as mcp_tools_json() lists
+       them (owned array, or NULL). Asked once per prompt; calls go through
+       tool() with the name mcp__<server>__<tool> and p=JSON arguments. */
+    JVal *(*mcp_tools)(void *ud);
+
     volatile int *cancel;
     const char *root; /* project root */
 } AgentOps;
