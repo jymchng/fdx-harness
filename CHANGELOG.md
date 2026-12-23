@@ -14,6 +14,9 @@ project uses [Semantic Versioning](https://semver.org/).
   `ux_autocompact_parse` and the slider helpers are covered by `test_ux`.
 
 
+- `/copy [N]` copies the Nth latest agent reply (1 = latest, empty replies
+  skipped) to the terminal clipboard via OSC 52 and reports the reply kind and
+  size. `conv_nth_agent_reply` is covered by `test_conversation`.
 - `/color` resolves to `/theme` (Claude Code's color command maps to the
   fdx theme picker).
 
@@ -25,6 +28,7 @@ project uses [Semantic Versioning](https://semver.org/).
   plan and request approval instead of only the mock doing it. The engine
   already enforced plan mode and the approval channel; `test_agent_loop`
   checks the declaration.
+
 - `/add-dir <path>` offers another directory's files in the `@` picker (shown
   by full path, walked in the background-free bounded way, max 8 dirs),
   `/add-dir remove <path>` drops one and `/add-dir` lists them.
