@@ -1,3 +1,4 @@
+  - read @path/file.c — read and outline a file
   - search term — find text across the project
   - create notes.txt — create a file (with approval)
   - add a comment to @src/main.c — edit a file (with approval)
@@ -8,8 +9,7 @@
 · MCP servers: 1 · 3 tools · 2 resources
 
   visual-mcp [local] connected · 3 tools · 2 resources
-  command: python3 <REPO>/tests/fixtures/mcp_test_server.py
-  --tools 3 --resources 2
+  command: python3 /tmp/fdx-mcp.py --tools 3 --resources 2
   tool mcp__visual-mcp__tool_0 - test tool 0 env=
   tool mcp__visual-mcp__tool_1 - test tool 1 env=
   tool mcp__visual-mcp__tool_2 - test tool 2 env=
