@@ -15,12 +15,14 @@
 #include "agent/agent.h"
 #include "agent/provider.h"
 #include "session/manager.h"
+#include "session/actions.h"
 #include "tui_client.h"
 #include <pthread.h>
 
 typedef enum {
     ST_CONVERSATION,
     ST_TRUST,              /* workspace trust prompt (first run in a directory) */
+    ST_TRUST_MANAGER,      /* trusted directories: revoke/reset (settings view) */
     ST_AGENTS_HUB,
     ST_TEAM,               /* in-session agents panel (PRD 15.1) */
     ST_TASKS,              /* background terminal/shell manager */
@@ -35,7 +37,7 @@ typedef enum {
     ST_EXIT
 } AppState;
 
-enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME };
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES };
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
@@ -60,6 +62,40 @@ typedef struct {
     size_t total;                    /* matches, including those past the view */
     int sel;
     size_t token_start; /* byte offset of "/" or "@" token in the editor */
+    /* POPUP_THEME live preview: original theme and whether it is previewing */
+    int theme_before;
+    int theme_preview;
+    /* 0 = list, 1 = role editor, 2 = rename input, 3 = delete confirm */
+    int theme_mode;
+    int theme_role;
+    int theme_slots[9];
+    char theme_name[32];
+    char theme_original[32];
+    char theme_query[32];
+    int theme_searching;
+    int theme_category;
+    int theme_rows[32];
+    int theme_count;
+    char theme_favorites[8][32];
+    int theme_nfavorites;
+    char theme_recent[8][32];
+    int theme_nrecent;
+    /* POPUP_SETTINGS: search, row mapping, baseline and confirmation state */
+    char query[64];
+    int settings_rows[16];
+    int settings_count;
+    int settings_before[16];
+    char settings_mode_before[24];
+    int searching;
+    int confirm_leave;
+    char notice[512];
+    /* POPUP_PROFILES: search, inline name entry and confirmation state */
+    char profile_query[FDX_PROFILE_NAME_MAX];
+    int profile_searching;
+    int profile_mode; /* 0 browse, 1 save-as, 2 rename, 3 delete, 4 apply */
+    char profile_input[FDX_PROFILE_NAME_MAX];
+    char profile_pending[FDX_PROFILE_NAME_MAX];
+    char profile_preview[512];
 } Popup;
 
 /* One row of the Agents Hub: either a lifecycle section header (selectable,
@@ -69,6 +105,7 @@ typedef struct {
     int rank;            /* section rank for a header */
     int count;           /* matching sessions in the section (header rows) */
     TuiSession *sess;    /* NULL for a header */
+    int screen_y;        /* last drawn row, for mouse hit-testing */
 } HubRow;
 
 /* One message the transcript sent to its agent (TUI-side history). */
@@ -80,6 +117,16 @@ typedef struct {
 
 typedef struct {
     Config cfg;
+    /* /theme import=<json> is previewed first; import_apply commits it. */
+    char theme_import_json[4096];
+    char theme_import_conflict[16];
+    char theme_import_preview[512];
+    int theme_import_ready;
+    /* /config import=<json> is previewed first; import_apply commits it. */
+    char config_import_json[4096];
+    char config_import_conflict[16];
+    char config_import_preview[512];
+    int config_import_ready;
     char *root;
     char *root_label;    /* tilde-abbreviated */
     char *hist_path;     /* persistent prompt history for this project dir */
@@ -102,6 +149,12 @@ typedef struct {
     int hub_sel;
     int trust_sel;                   /* workspace trust prompt: 0 = exit, 1 = trust */
     int trust_declined;              /* the user declined the trust prompt */
+    int trust_parent_found;          /* an ancestor is trusted (never inherited) */
+    char trust_parent[1024];         /* nearest trusted ancestor, for the explanation */
+    char **trust_v;                  /* trust manager: trusted directories (owned) */
+    size_t trust_n;
+    int trustm_sel;
+    int64_t trustm_reset_ms;         /* double-press reset-all confirmation */
     int hub_compact;                 /* Ctrl+S: flat status rows instead of sections */
     HubRow *hub_rows;                /* sorted, filtered hub rows (headers + sessions) */
     size_t hub_rows_n;
@@ -125,6 +178,7 @@ typedef struct {
     char launch_base_url[256];
     char launch_dialect[FDX_DIALECT_MAX];
     char launch_key_env[FDX_KEY_ENV_MAX];
+    UxToastStack toasts;             /* transient notices, newest first */
     char hub_note[256];              /* last spawn result / error */
     int hub_note_err;
     int hub_spawn_active;            /* A prompt owns the keys */
@@ -134,7 +188,34 @@ typedef struct {
     Editor hub_reply_ed;
     char hub_reply_id[16];           /* session the composer was opened on */
     int appr_sel;
+    int appr_opt_y[8];         /* last drawn row of each approval option */
+    int popup_hit_y[32];       /* rows drawn by the popup, for mouse routing */
+    int popup_hit_idx[32];
+    int popup_hit_n;
+    int tasks_hit_y[64];       /* task-manager rows, same idea */
+    int tasks_hit_row[64];
+    int tasks_hit_n;
+    int conv_hit_y[256];       /* conversation rows -> flattened line index */
+    int conv_hit_line[256];
+    int conv_hit_n;
+    UxYankRing yank;           /* copied blocks/links, most recent first */
+    Sb pane_copy;              /* text of the current pane for Alt+C */
+    UxSelection sel;           /* visual selection over sel_text */
+    Sb sel_text;               /* snapshot the selection works on */
+    Sb sel_pattern;            /* regex prompt while selecting */
+    int sel_pattern_active;
+    char sel_regex[UX_REGEX_MAX_PATTERN + 1];
+    size_t sel_match_count;
+    Sb sel_replace;            /* replacement text prompt */
+    int sel_replace_active;
+    UxUndoStack sel_undo;      /* bounded undo/redo of selection edits */
+    UxSelection multi[UX_SEL_MAX]; /* extra ranges beside the primary */
+    int nmulti;
+    Sb sel_pair;               /* custom surround pair prompt */
+    int sel_pair_active;
+    char pane_copy_kind[24];
     int appr_plan_off;         /* plan dialog scroll offset (lines) */
+    int appr_plan_edited;      /* the user edited the plan before deciding */
     int diff_sel, diff_open, diff_off;
     /* in-session agents panel (PRD 15.1) */
     int team_sel;
@@ -204,6 +285,10 @@ typedef struct {
     Sb appr_comment;
     int esc_arm;               /* double-Esc arming (clear draft) */
     int64_t esc_arm_ms;
+    int64_t last_click_ms;     /* double-click detection */
+    int last_click_row;
+    int mouse_click_count;     /* 1/2/3 for click, double, triple */
+    int mouse_press_x, mouse_press_y;
     int ctrl_x_armed;          /* Ctrl+X prefix: next key is Ctrl+E (editor) */
     int64_t last_ctrlc_ms;     /* Ctrl+C 3-stage: interrupt -> clear -> exit */
     int ctrlc_stage;
@@ -238,6 +323,21 @@ typedef struct {
     volatile int create_done;
     char create_id[9];
     char create_err[256];
+
+    /* bounded automatic respawn of a dead hub session */
+    volatile int pending_respawn;
+    pthread_t respawn_thread;
+    volatile int respawn_done;
+    int respawn_rc;
+    char respawn_id[9];
+
+    /* two-step stop of a hub session, run off the UI thread */
+    StopConfirm hub_stop;
+    pthread_t hub_stop_thread;
+    volatile int hub_stop_pending;
+    volatile int hub_stop_done;
+    int hub_stop_rc;
+    char hub_stop_id[9];
 
     /* persisted-conversation picker (--resume, /resume) */
     Editor resume_ed;               /* filter query */

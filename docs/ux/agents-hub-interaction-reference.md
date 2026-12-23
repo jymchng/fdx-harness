@@ -100,6 +100,8 @@ Implemented in this delivery:
 - hub filter (`Ctrl+F`): case-insensitive match over id, task, project, state
   and lifecycle section, with an explicit empty state and selection preserved
   across list reorders;
+- two-step session stop (`Ctrl+X` twice, 4s timeout, `Esc` cancels) run in the
+  background with the row kept under `Stopped`;
 - selectable lifecycle headers: `Alt+↑/↓` jumps groups, `Enter` collapses or
   expands one (collapsed headers show the count), and the selection follows
   its row by identity when the list re-sorts;
@@ -108,8 +110,8 @@ Implemented in this delivery:
 ## Gaps against the directive
 
 - No expandable details (role, progress, activity, output, errors).
-- No session cancel action from the hub (replies are inline, and individual
-  agents can be stopped in the details pane).
+- No undo after stopping a session from the hub (`Ctrl+X`, twice); restart is
+  `fdx session restart`. Individual agents can be stopped in the details pane.
 - The 12 directive states collapse to the 6 `AgentStatus` values; the
   engine's finer task states are not in the session status event.
 - No dedicated live-update animation beyond the status glyph/spinner.

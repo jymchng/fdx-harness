@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Haiku 5.5 with high effort · API Usage Billing
+ ▝▝   ▝▝   /data/tmp/parity-errors-claude
+
+
+● Autocompact set to 1M tokens for the models that were on auto · /autocompact to change
+
+❯ MOCK_FAULT=401x1
+
+● I'll read the README file now.
+
+  Read 1 file
+
+● The tool result came back, so this is the final turn: the task is complete and I will not call the
+  same tool again.
+
+✻ Cogitated for 2s · done 5:16 PM
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

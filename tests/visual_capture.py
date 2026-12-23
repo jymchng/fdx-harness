@@ -34,7 +34,7 @@ Screens covered (directive numbering):
  extra: 25 hub details pane · 26 hub details at 60x20 · 27 hub details at 40x16 (inv)
         28 capped multiline input · 29 multiline input scrolled with both badges
 """
-import os, sys, pty, time, select, subprocess, fcntl, termios, struct, signal, shutil, tempfile, re, codecs
+import os, sys, pty, time, select, subprocess, fcntl, termios, struct, signal, shutil, tempfile, re, codecs, json
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.path.join(HERE, "..", "fdx")
@@ -67,7 +67,7 @@ class StreamScreen(Screen):
             super().feed(text.encode("utf-8"))
 
 
-def start_app(cols, rows, trusted=True):
+def start_app(cols, rows, trusted=True, mcp=False):
     proj = tempfile.mkdtemp(prefix="fdx_vis_")
     rtdir = tempfile.mkdtemp(prefix="fdx_vis_rt_")
     trust_file = os.path.join(rtdir, "trust.json")
@@ -83,6 +83,17 @@ def start_app(cols, rows, trusted=True):
     cfg.write("[ui]\nanimation = false\n[agent]\nmax_iterations = 40\nprovider = mock\n")
     cfg.close()
 
+    settings_path = None
+    if mcp:
+        fixture = os.path.abspath(os.path.join(HERE, "fixtures", "mcp_test_server.py"))
+        sf = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        json.dump({"mcpServers": {"visual-mcp": {
+            "command": "python3",
+            "args": [fixture, "--tools", "3", "--resources", "2"],
+        }}}, sf)
+        sf.close()
+        settings_path = sf.name
+
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     env = dict(os.environ, TERM="xterm-256color", FDX_CONFIG=cfg.name,
@@ -90,11 +101,14 @@ def start_app(cols, rows, trusted=True):
                FDX_RUNTIME_DIR=rtdir, FDX_TRUST_FILE=trust_file,
                FDX_SESSION_BIN=os.environ.get("FDX_SESSION_BIN_OVERRIDE")
                or os.path.abspath(BIN + "-session"))
+    if settings_path:
+        env["FDX_SETTINGS"] = settings_path
     p = subprocess.Popen([BIN, proj], stdin=slave, stdout=slave, stderr=slave,
                          env=env, preexec_fn=os.setsid, close_fds=True)
     os.close(slave)
     return {"proj": proj, "rtdir": rtdir, "cfg": cfg.name, "p": p,
-            "master": master, "scr": StreamScreen(rows, cols), "rows": rows, "cols": cols}
+            "master": master, "scr": StreamScreen(rows, cols), "rows": rows,
+            "cols": cols, "settings": settings_path}
 
 
 def cleanup(app):
@@ -115,6 +129,11 @@ def cleanup(app):
         os.unlink(app["cfg"])
     except OSError:
         pass
+    if app.get("settings"):
+        try:
+            os.unlink(app["settings"])
+        except OSError:
+            pass
 
 
 def pump(app, sec):
@@ -239,6 +258,26 @@ def _sample(app, name, samples, gap, mode, needles):
     return seen_texts[-1]
 
 
+def invariant_mixed(app, name, required, seen, samples=3, gap=0.15):
+    """Every sample must contain `required`; `seen` may appear in any sample.
+
+    Used for live windows where a working indicator is always on screen but a
+    tool row can scroll out of the viewport between samples."""
+    seen_texts = []
+    for _ in range(samples):
+        pump(app, gap)
+        t = app["scr"].text()
+        seen_texts.append(t)
+        for needle in required:
+            if needle not in t:
+                raise Fail(f"mixed-invariant {name}: missing {needle!r}\n{t}")
+    if seen and not any(needle in t for needle in seen for t in seen_texts):
+        raise Fail(f"mixed-invariant {name}: never saw {seen}\n{seen_texts[-1]}")
+    os.makedirs(SAMPLES, exist_ok=True)
+    with open(os.path.join(SAMPLES, name + ".txt"), "w") as f:
+        f.write(normalize(seen_texts[-1]))
+    return seen_texts[-1]
+
 def invariant_all(app, name, needles, samples=3, gap=0.15):
     """Steady-state window: every sample must contain every needle."""
     return _sample(app, name, samples, gap, "all", needles)
@@ -264,15 +303,21 @@ def normalize(text):
     # the trust screen right-aligns the project path in the header; the padding
     # depends on the real temp path length, so pin it after normalization
     t = re.sub(r"(?m)^(✻ fdx) +/tmp/fdx_vis_TMP$", r"\1  /tmp/fdx_vis_TMP", t)
+    t = re.sub(r"(?m)^(✻ fdx · session-XXXXXXXX ✓) +/tmp/fdx_vis_TMP$",
+               r"\1  /tmp/fdx_vis_TMP", t)
     t = re.sub(r"\d+s\)", "Ns)", t)                 # elapsed seconds
     t = re.sub(r"([✓✗]) \d+s\b", r"\1", t)         # tool elapsed suffix is timing-dependent
     t = re.sub(r"\b(running|done)\s+\d+s\b", r"\1 Ns", t)  # task-manager runtime
+    t = re.sub(r"\b\d+s\b", "Ns", t)                # remaining elapsed/runtime counters
     t = re.sub(r"\b(Running|Completed|Failed|Stopped|Waiting|Idle)\s+\d+s\b", r"\1 Ns", t)  # team elapsed
     t = re.sub(r"(?m)([ \t]{2,})\d+s$", r"\1Ns", t)  # right-aligned elapsed (team/tasks)
     t = re.sub(r"\b\d+s( · read-only)", r"Ns\1", t)  # subagent status strip
     t = re.sub(r"\[\d\d:\d\d\]", "[HH:MM]", t)      # transcript timestamps
     # content previews can embed a generated date/time; it changes every run
     t = re.sub(r"\b\d{4}-\d\d-\d\d \d\d:\d\d(?::\d\d)?\b", "<TIMESTAMP>", t)
+    # the checkout root differs between worktrees and CI runners and leaks into
+    # the MCP fixture command line; pin it so goldens are portable
+    t = t.replace(os.path.dirname(HERE), "<REPO>")
     return t
 
 
@@ -493,8 +538,8 @@ def render_main():
         fcntl.ioctl(app["master"], termios.TIOCSWINSZ,
                     struct.pack("HHHH", 24, 80, 0, 0))
         os.killpg(os.getpgid(app["p"].pid), signal.SIGWINCH)
-        invs["21-terminal-resize-live"] = invariant_all(
-            app, "21-terminal-resize-live", ["esc to interrupt", "⏺"],
+        invs["21-terminal-resize-live"] = invariant_mixed(
+            app, "21-terminal-resize-live", ["esc to interrupt"], ["⏺"],
             samples=3, gap=0.15)
         assert wait_for(app, "Anything else becomes a plan", 16.0), "post-resize run"
         assert wait_idle(app), "idle after post-resize run"
@@ -545,6 +590,10 @@ def render_main():
         send(app, "?", 0.5)                             # hub help
         assert wait_for(app, "model for new sessions", 3.0), "hub help lists model key"
         send(app, "\x1b", 0.4)
+        send(app, "\x18", 0.5)                          # Ctrl+X arms the stop
+        assert wait_for(app, "ctrl+x to confirm", 2.0), "stop confirmation"
+        goldens["40-hub-stop-confirm"] = frame(app)
+        send(app, "\x1b", 0.4)                          # cancel the stop
         send(app, "\t", 0.8)                            # Tab details
         send(app, "j", 0.4)                             # select the first agent
         settle(app)
@@ -556,6 +605,12 @@ def render_main():
         send(app, "?", 0.5)                             # close help
         send(app, "\x1b", 0.5)                          # back to conversation
 
+        # 43 trusted-directory settings view (/trust): list, revoke, reset.
+        send(app, "/trust\r\r", 0.8)
+        assert wait_for(app, "Workspace trust", 3.0), "trust manager"
+        settle(app)
+        goldens["43-trust-manager"] = frame(app)
+        send(app, "\x1b", 0.4)                          # back to conversation
 
         # 10c exec approval: wider option set (project allow + switch to auto)
         send(app, "\x15", 0.3)
@@ -779,6 +834,31 @@ def render_tiny():
     return invs
 
 
+def render_mcp():
+    """41 /mcp status for a session with one mock MCP server (3 tools, 2 resources)."""
+    goldens = {}
+    app = start_app(MAIN_COLS, MAIN_ROWS, mcp=True)
+    try:
+        time.sleep(0.8)
+        send(app, "N", 0.6)
+        send(app, "hello\r", 0.5)
+        assert wait_for(app, "Anything else becomes a plan", 20.0), "greet mcp run"
+        assert wait_idle(app), "idle mcp run"
+        settle(app)
+        send(app, "/mcp\r\r", 1.0)
+        assert wait_for(app, "visual-mcp", 8.0), "mcp status lists the server"
+        settle(app)
+        goldens["41-mcp-status"] = frame(app)
+        send(app, "/mcp disable visual-mcp\r\r", 1.0)
+        assert wait_for(app, "MCP disable: disabled", 8.0), "mcp disabled"
+        settle(app)
+        goldens["42-mcp-disabled"] = frame(app)
+        send(app, "/mcp enable visual-mcp\r\r", 1.0)
+        assert wait_for(app, "MCP enable: enabled", 8.0), "mcp enabled"
+    finally:
+        cleanup(app)
+    return goldens
+
 def render_subagent():
     """46 hub details with a real delegated subagent (indented under lead)."""
     goldens = {}
@@ -836,16 +916,51 @@ def render_subagent():
         cleanup(app)
     return goldens
 
+def render_mcp_approval():
+    """43 MCP tool approval card for a mock MCP server."""
+    goldens = {}
+    app = start_app(MAIN_COLS, MAIN_ROWS, mcp=True)
+    try:
+        time.sleep(0.8)
+        send(app, "N", 0.6)
+        send(app, "hello\r", 0.5)
+        assert wait_for(app, "Anything else becomes a plan", 20.0), "greet mcp approval run"
+        assert wait_idle(app), "idle mcp approval run"
+        settle(app)
+        send(app, "probe mcp__visual-mcp__tool_0 {\"alpha\":1}\r", 1.0)
+        assert wait_for(app, "MCP tool · visual-mcp · tool_0", 10.0), "mcp approval card"
+        settle(app)
+        goldens["43-mcp-approval"] = frame(app)
+        for _ in range(4):
+            send(app, "\x1b[B", 0.2)                    # Down to "No, tell fdx..."
+        send(app, "\t", 0.3)                            # amend with feedback
+        send(app, "use a safer tool", 0.3)
+        send(app, "\r", 1.0)
+        assert wait_for(app, "safer tool", 8.0), "deny feedback"
+        settle(app)
+        goldens["44-mcp-denied"] = frame(app)
+        send(app, "probe mcp__visual-mcp__tool_0 {\"rich\":true}\r", 1.0)
+        assert wait_for(app, "MCP tool · visual-mcp · tool_0", 8.0), "mcp approval for rich"
+        send(app, "\r", 1.0)                            # allow once
+        assert wait_for(app, "plain text part", 12.0), "rich mcp result"
+        settle(app)
+        goldens["45-mcp-rich-result"] = frame(app)
+    finally:
+        cleanup(app)
+    return goldens
+
 
 def main():
     check = "--check" in sys.argv
     goldens, invs = render_main()
     goldens.update(render_narrow())
     goldens.update(render_model())
+    goldens.update(render_mcp())
     goldens.update(render_background())
     goldens.update(render_markdown())
     goldens.update(render_tasks())
     goldens.update(render_subagent())
+    goldens.update(render_mcp_approval())
     invs.update(render_tiny())
     fails = 0
 

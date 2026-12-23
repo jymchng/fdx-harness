@@ -76,3 +76,33 @@ renders fully; tool block appears with completion marker. Visual screens
 03/04/05/17/23/24. This session's regression harness caught two real
 streaming-integrity bugs (queue-drop truncation and attach-split); both
 fixed and covered by the harness's stable goldens.
+
+## Markdown tables
+
+A pipe table renders as **one** box-drawing table. Column widths come from
+the widest wrapped cell, measured in display columns (CJK counts as two, and
+RTL cell text stays logical), the separator row controls alignment
+(`:---` left, `:--:` center, `--:` right), and a long cell wraps inside its
+column instead of being truncated. Row borders appear only between the header
+and body (or where the source has separator rows).
+
+The mixed RTL/LTR capture in `research/fdx/parity-markdown/` compares the same
+document in Claude and fdx. An earlier observation that fdx "splits a table
+into separate boxes" was an artifact of the capture script emitting a blank
+line after every row; with correct input fdx already drew one box.
+
+## Code fences
+
+A fenced block renders line by line under a `●` marker on its first line. The
+marker is per code block, not per message: a fence that follows a heading or
+paragraph still gets its own `●`, like the reference. Continuation lines use
+the two-column block indent plus the source's own indentation, blank source
+lines stay blank, an empty fence leaves no trace, and over-long lines wrap at
+the pane width instead of scrolling horizontally. The language tag is not
+echoed and no syntax highlighting is applied (the reference capture is plain
+too).
+
+Study captures: `research/fdx/parity-markdown/cc-fence-60x24.ansi` and
+`fdx-fence-60x24.ansi` (60x24, unique tmux socket). Both also show the same
+empty-fence quirk: an empty fence followed immediately by another fence is
+closed by that next fence line, so the following block renders as text.
