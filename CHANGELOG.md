@@ -11,6 +11,9 @@ project uses [Semantic Versioning](https://semver.org/).
   question and options render in the approval pane, the answer field opens for
   typing, and the answer (or a dismissal notice) returns as the tool result.
   `ux_questions_text` is covered by `test_ux`.
+- `/background` moves the current session to the Agents Hub, matching the
+  Ctrl+B action: the TUI detaches from the conversation and the session keeps
+  running.
 - `/changelog [N]` shows the first N lines (default 40, capped at 500) of the
   project's `CHANGELOG.md`, falling back to `~/.config/fdx/CHANGELOG.md`.
   `ux_excerpt_lines` is covered by `test_ux`.
@@ -22,8 +25,6 @@ project uses [Semantic Versioning](https://semver.org/).
   [on|off|N|status]` still sets it directly. Applying pushes the value to the
   attached session (`session.set_autocompact`) and the provider's live copy.
   `ux_autocompact_parse` and the slider helpers are covered by `test_ux`.
-
-
 - `/copy [N]` copies the Nth latest agent reply (1 = latest, empty replies
   skipped) to the terminal clipboard via OSC 52 and reports the reply kind and
   size. `conv_nth_agent_reply` is covered by `test_conversation`.

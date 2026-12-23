@@ -4131,6 +4131,8 @@ void app_do_command(App *ap, const char *line) {
         sys_msg(ap, xstrdupf("Now working in %s (the attached session keeps its own project).",
                              real));
         ap->dirty = 1;
+    } else if (!strcmp(cmd, "/background")) {
+        hub_enter(ap);                         /* the session keeps running */
     } else if (!strcmp(cmd, "/changelog")) {
         long want = 40;
         if (arg[0]) {
