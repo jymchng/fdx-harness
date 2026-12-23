@@ -601,6 +601,7 @@ static int md_fence(const char *s, char *ch, size_t *len) {
 static int md_list_item(const char *s, int *level, int *ordered, int *num, const char **text);
 static int md_quote(const char *s);
 static int md_html_block(const char *s);
+static int md_heading(const char *s, const char **text);
 
 /* Setext heading: a text line underlined by = (level 1) or - (level 2).
  * Standalone rules and list/quote/fence starts are not headings. */
@@ -616,10 +617,16 @@ static int md_setext(char **lines, size_t n, size_t i, const char **text) {
     while (*q == ' ' || *q == '\t' || *q == '\r') q++;
     if (*q) return 0;
     int lv, ord, num;
-    const char *it;
+    const char *it, *ht;
     char fch;
     size_t fl;
-    if (md_list_item(lines[i], &lv, &ord, &num, &it) || md_quote(lines[i]) ||
+    /* Four spaces (or a tab) is an indented code block, not a paragraph. */
+    const char *ln = lines[i];
+    size_t spaces = 0;
+    while (ln[spaces] == ' ') spaces++;
+    if (ln[0] == '\t' || spaces >= 4) return 0;
+    if (md_heading(lines[i], &ht) ||
+        md_list_item(lines[i], &lv, &ord, &num, &it) || md_quote(lines[i]) ||
         md_fence(lines[i], &fch, &fl) || md_html_block(lines[i])) return 0;
     *text = lines[i];
     return 1;
