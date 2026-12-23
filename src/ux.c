@@ -861,13 +861,15 @@ char *ux_team_roster(const UxTeamAgent *v, size_t n, int format) {
             json_escape_into(&b, v[i].parent);
             sb_addf(&b, "\",\"elapsed_seconds\":%ld,\"task\":\"", v[i].elapsed);
             json_escape_into(&b, v[i].task);
-            sb_addf(&b, "\",\"queued\":%d}", v[i].queued);
+            sb_addf(&b, "\",\"queued\":%d,\"note\":\"", v[i].queued);
+            json_escape_into(&b, v[i].note);
+            sb_add(&b, "\"}");
         }
         sb_add(&b, "]\n");
         return b.s;
     }
-    sb_add(&b, "| Agent | Status | Parent | Elapsed | Task | Queued |\n");
-    sb_add(&b, "| --- | --- | --- | --- | --- | --- |\n");
+    sb_add(&b, "| Agent | Status | Parent | Elapsed | Task | Queued | Note |\n");
+    sb_add(&b, "| --- | --- | --- | --- | --- | --- | --- |\n");
     for (size_t i = 0; i < n; i++) {
         sb_add(&b, "| ");
         md_cell(&b, v[i].name);
@@ -877,7 +879,9 @@ char *ux_team_roster(const UxTeamAgent *v, size_t n, int format) {
         md_cell(&b, v[i].parent);
         sb_addf(&b, " | %lds | ", v[i].elapsed);
         md_cell(&b, v[i].task);
-        sb_addf(&b, " | %d |\n", v[i].queued);
+        sb_addf(&b, " | %d | ", v[i].queued);
+        md_cell(&b, v[i].note);
+        sb_add(&b, " |\n");
     }
     return b.s;
 }
@@ -1011,7 +1015,8 @@ int ux_roster_parse_policy(const char *text, UxRosterEntry *out, size_t max,
             for (size_t f = 0; f < o->n; f++) {
                 const char *key = o->keys[f];
                 if (strcmp(key, "name") && strcmp(key, "status") && strcmp(key, "parent") &&
-                    strcmp(key, "elapsed_seconds") && strcmp(key, "task") && strcmp(key, "queued"))
+                    strcmp(key, "elapsed_seconds") && strcmp(key, "task") &&
+                    strcmp(key, "queued") && strcmp(key, "note"))
                     warn_add(warn, warnn, "row %zu: unknown field \"%s\" ignored", i + 1, key);
             }
             const char *name = j_as_str(j_obj_get(o, "name"), "");
@@ -1028,6 +1033,7 @@ int ux_roster_parse_policy(const char *text, UxRosterEntry *out, size_t max,
             ne.elapsed = j_as_long(j_obj_get(o, "elapsed_seconds"), 0);
             ne.queued = (int)j_as_long(j_obj_get(o, "queued"), 0);
             snprintf(ne.task, sizeof ne.task, "%s", j_as_str(j_obj_get(o, "task"), ""));
+            snprintf(ne.note, sizeof ne.note, "%s", j_as_str(j_obj_get(o, "note"), ""));
             roster_insert(out, &k, max, &ne, (int)i + 1, dup_policy, warn, warnn);
         }
         j_free(root);
@@ -1075,8 +1081,8 @@ int ux_roster_parse_policy(const char *text, UxRosterEntry *out, size_t max,
         if (nc < 2) continue;
         if (!cells[0][0] || !strcmp(cells[0], "Agent") || strstr(cells[0], "---")) continue;
         rownum++;
-        if (nc < 6)
-            warn_add(warn, warnn, "row %d (%s): expected 6 columns, got %d", rownum, cells[0], nc);
+        if (nc < 7)
+            warn_add(warn, warnn, "row %d (%s): expected 7 columns, got %d", rownum, cells[0], nc);
         if (!cells[1][0])
             warn_add(warn, warnn, "row %d (%s): missing status", rownum, cells[0]);
         else if (!roster_status_known(cells[1]))
@@ -1089,6 +1095,7 @@ int ux_roster_parse_policy(const char *text, UxRosterEntry *out, size_t max,
         ne.elapsed = nc > 3 ? atol(cells[3]) : 0;
         snprintf(ne.task, sizeof ne.task, "%.255s", nc > 4 ? cells[4] : "");
         ne.queued = nc > 5 ? atoi(cells[5]) : 0;
+        snprintf(ne.note, sizeof ne.note, "%.127s", nc > 6 ? cells[6] : "");
         roster_insert(out, &k, max, &ne, rownum, dup_policy, warn, warnn);
     }
     if (n) *n = k;
@@ -1160,6 +1167,12 @@ char *ux_roster_diff_fmt(const UxTeamAgent *cur, size_t ncur,
                 j_arr_add(pair, j_num(h->queued));
                 j_obj_set(fields, "queued", pair);
             }
+            if (strcmp(cur[i].note ? cur[i].note : "", h->note)) {
+                JVal *pair = j_arr();
+                j_arr_add(pair, j_str(cur[i].note ? cur[i].note : ""));
+                j_arr_add(pair, j_str(h->note));
+                j_obj_set(fields, "note", pair);
+            }
             if (j_obj_get(fields, "status") || j_obj_get(fields, "task") ||
                 j_obj_get(fields, "parent") || j_obj_get(fields, "queued")) {
                 JVal *o = j_obj();
@@ -1222,6 +1235,10 @@ char *ux_roster_diff_fmt(const UxTeamAgent *cur, size_t ncur,
         }
         if (cur[i].queued != h->queued) {
             sb_addf(&b, " queued %d -> %d", cur[i].queued, h->queued);
+            any = 1;
+        }
+        if (strcmp(cur[i].note ? cur[i].note : "", h->note)) {
+            sb_addf(&b, " note \"%s\" -> \"%s\"", cur[i].note ? cur[i].note : "", h->note);
             any = 1;
         }
         if (any) sb_addch(&b, '\n');

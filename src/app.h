@@ -78,6 +78,12 @@ typedef struct {
     int64_t ts;
 } SubagentMsg;
 
+/* One local note attached to a team agent (per TUI session). */
+typedef struct {
+    char name[32];
+    char note[128];
+} AgentNote;
+
 typedef struct {
     Config cfg;
     char *root;
@@ -163,6 +169,11 @@ typedef struct {
     int team_import_format;        /* UX_ROSTER_MD / JSON */
     char *team_import_raw;         /* pasted text, for policy re-renders */
     int team_dup_policy;           /* UX_DUP_* */
+    AgentNote agent_notes[32];     /* local per-agent notes */
+    int agent_nnotes;
+    int team_note_active;          /* n note editor owns the keys */
+    Editor team_note_ed;
+    char team_note_id[32];
     int team_search_active;        /* "/" query owns the keys */
     Editor team_search_ed;
     int team_confirm_stop;         /* S pressed once: press again to stop */
@@ -294,6 +305,8 @@ void team_refresh_view(App *ap);
 const char *team_group_key(App *ap, JVal *a);
 /* Is this agent marked for a batch action? */
 int team_is_marked(App *ap, const char *name);
+/* Local note for an agent ("" when none). */
+const char *agent_note(const App *ap, const char *name);
 void app_build_theme_popup(App *ap);
 void app_popup_filter(App *ap);
 void app_popup_close(App *ap);

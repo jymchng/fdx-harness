@@ -128,6 +128,7 @@ typedef struct {
     const char *task;
     long elapsed;
     int queued;
+    const char *note;
 } UxTeamAgent;
 enum { UX_ROSTER_MD = 0, UX_ROSTER_JSON = 1 };
 const char *ux_roster_format_name(int format);
@@ -144,6 +145,7 @@ typedef struct {
     long elapsed;
     int queued;
     char task[256];
+    char note[128];
 } UxRosterEntry;
 /* Parse a Markdown table or JSON array produced by ux_team_roster.
  * Returns 0 and fills out/n, or -1 with err set. */

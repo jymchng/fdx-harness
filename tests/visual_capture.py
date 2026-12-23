@@ -809,6 +809,9 @@ def render_subagent():
         send(app, "\x1b", 0.3)                          # clear the search
         send(app, "\x1b[B", 0.2)                        # select coder-2
         send(app, "\r", 0.4)                            # expand its details
+        send(app, "n", 0.3)                             # edit the agent note
+        send(app, "needs follow-up", 0.4)
+        send(app, "\r", 0.4)
         settle(app)
         goldens["47-team-subagent-expanded"] = frame(app)
         send(app, "G", 0.3)                             # group by parent

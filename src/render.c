@@ -978,7 +978,7 @@ static void draw_team(App *ap, int y0, int rows) {
     }
     int foot = (ap->team_msg_active || ap->team_search_active ||
                 ap->team_save_active || ap->team_export_active ||
-                ap->team_import_active ||
+                ap->team_import_active || ap->team_note_active ||
                 ap->team_search_ed.buf.len || ap->team_filter != UX_TEAM_ALL ||
                 ap->team_note[0]) ? 1 : 0;
     int listrows = rows - foot;
@@ -1110,6 +1110,11 @@ static void draw_team(App *ap, int y0, int rows) {
                 free(cut);
             }
             if (y < y0 + listrows) {
+                const char *nt = agent_note(ap, name);
+                snprintf(line, sizeof line, "note: %s", nt[0] ? nt : "(none)");
+                put_text(name_x + 2, y++, line, FG_GRAY, AT_DIM, W - name_x - 2);
+            }
+            if (y < y0 + listrows) {
                 snprintf(line, sizeof line,
                          "S stop %s · M message %s · R resume %s · A ack %s",
                          ux_agent_action_enabled(status, 's') ? "on" : "off",
@@ -1120,6 +1125,17 @@ static void draw_team(App *ap, int y0, int rows) {
             }
         }
         y++;
+    }
+    if (ap->team_note_active) {
+        char label[80];
+        snprintf(label, sizeof label, "Note %s: ", ap->team_note_id);
+        int lw = str_disp_width(label);
+        put_text(0, y0 + rows - 1, label, FG_GRAY, AT_DIM, W);
+        put_text(lw, y0 + rows - 1, ap->team_note_ed.buf.s, FG_DEFAULT, 0, W - lw);
+        int cx = lw + prefix_width(ap->team_note_ed.buf.s, ap->team_note_ed.cur);
+        if (cx < W) put_cell(cx, y0 + rows - 1, ' ', FG_DEFAULT, AT_REV);
+        put_right(y0 + rows - 1, "enter save · esc cancel", FG_GRAY, AT_DIM);
+        return;
     }
     if (ap->team_import_active) {
         const char *label = "Import roster (Markdown/JSON): ";
@@ -1217,6 +1233,11 @@ static void draw_subagent(App *ap, int y0, int rows) {
     int W = term_w();
     char bc[256];
     ux_agent_breadcrumb(ap->subagent_parent, ap->subagent_name, bc, sizeof bc);
+    const char *nt = agent_note(ap, ap->subagent_name);
+    if (nt[0]) {
+        size_t l = strlen(bc);
+        snprintf(bc + l, sizeof bc - l, " · note: %s", nt);
+    }
     put_text(0, y0, bc, FG_DEFAULT, AT_BOLD, W);
     char right[64];
     snprintf(right, sizeof right, "%s · %lds · read-only",

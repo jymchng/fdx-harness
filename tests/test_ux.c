@@ -101,16 +101,17 @@ static void test_permissions_and_modes(void) {
     CHECK(!strcmp(ux_team_status_group("Failed"), "stopped"));
     CHECK(!strcmp(ux_team_status_group("Completed"), "completed"));
     UxTeamAgent rv[2] = {
-        { "lead-1", "Completed", "main", "hello", 12, 0 },
+        { "lead-1", "Completed", "main", "hello", 12, 0, "remember" },
         { "coder-2", "Running", "lead-1", "nested|x", 5, 2 },
     };
     char *rm = ux_team_roster(rv, 2, UX_ROSTER_MD);
-    CHECK(rm && strstr(rm, "| lead-1 | Completed | main | 12s | hello | 0 |"));
+    CHECK(rm && strstr(rm, "| lead-1 | Completed | main | 12s | hello | 0 | remember |"));
     CHECK(rm && strstr(rm, "nested\\|x"));
     free(rm);
     char *rj = ux_team_roster(rv, 2, UX_ROSTER_JSON);
     CHECK(rj && strstr(rj, "\"name\":\"coder-2\""));
     CHECK(rj && strstr(rj, "\"elapsed_seconds\":5") && strstr(rj, "\"queued\":2"));
+    CHECK(rj && strstr(rj, "\"note\":\"remember\""));
     CHECK(!strcmp(ux_roster_format_ext(UX_ROSTER_JSON), "json"));
     CHECK(!strcmp(ux_roster_format_name(UX_ROSTER_MD), "Markdown"));
     free(rj);
@@ -159,16 +160,18 @@ static void test_permissions_and_modes(void) {
     CHECK(strstr(warn, "unknown field \"bogus\""));
     CHECK(strstr(warn, "missing name"));
     UxTeamAgent cur[2] = {
-        { "lead-1", "Completed", "main", "hello", 12, 0 },
+        { "lead-1", "Completed", "main", "hello", 12, 0, "remember" },
         { "coder-2", "Completed", "lead-1", "nested", 5, 0 },
     };
     UxRosterEntry imp[2] = {
-        { .name = "lead-1", .status = "Running", .parent = "lead-0", .queued = 2, .task = "hello" },
+        { .name = "lead-1", .status = "Running", .parent = "lead-0", .queued = 2,
+          .task = "hello", .note = "imported-note" },
         { .name = "ghost", .status = "Completed", .task = "gone" },
     };
     char *rd = ux_roster_diff(cur, 2, imp, 2);
     CHECK(rd && strstr(rd, "~ lead-1") && strstr(rd, "Completed -> Running"));
     CHECK(rd && strstr(rd, "parent main -> lead-0") && strstr(rd, "queued 0 -> 2"));
+    CHECK(rd && strstr(rd, "note \"remember\" -> \"imported-note\""));
     CHECK(rd && strstr(rd, "- coder-2") && strstr(rd, "+ ghost"));
     CHECK(rd && strstr(rd, "Summary: 0 unchanged") && strstr(rd, "1 changed") &&
           strstr(rd, "1 missing") && strstr(rd, "1 new"));

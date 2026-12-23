@@ -5,8 +5,8 @@
 › ▣ lead-1              lead            Completed   hello                    Ns
       From main · workspace shared · restarts 0 · queued 0
       hello
+      note: (none)
       S stop on · M message off · R resume off · A ack on
-
 
 
 

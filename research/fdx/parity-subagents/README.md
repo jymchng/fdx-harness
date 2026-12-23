@@ -404,3 +404,16 @@ stored pasted text:
 The import remains strictly read-only. `ux_roster_parse_policy` is covered in
 `tests/test_ux` for all three policies; visual golden `60-team-import-merge`
 shows the merged preview.
+
+### Follow-up: per-agent notes
+
+- `N` in the team panel opens an inline editor for the selected agent's note;
+  `Enter` saves, `Esc` cancels. Notes live in the TUI's local state for the
+  session (not in the agent process), keyed by agent name.
+- The expanded team row shows `note: …` (or `(none)`), and the subagent
+  transcript header appends `· note: …` to the breadcrumb.
+- Roster export includes a `Note` column / `"note"` field, the import parser
+  reads it back, and the diff reports note changes like the other fields.
+
+`tests/test_ux` covers export/parse/diff of notes; goldens 47 (expanded row)
+and 48-51 (transcript header) are regenerated with `needs follow-up`.

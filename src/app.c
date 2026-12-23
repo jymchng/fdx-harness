@@ -2604,6 +2604,26 @@ int team_is_marked(App *ap, const char *name) {
     return 0;
 }
 
+const char *agent_note(const App *ap, const char *name) {
+    for (int i = 0; name && i < ap->agent_nnotes; i++)
+        if (!strcmp(ap->agent_notes[i].name, name)) return ap->agent_notes[i].note;
+    return "";
+}
+
+static void agent_note_set(App *ap, const char *name, const char *note) {
+    if (!name || !*name) return;
+    for (int i = 0; i < ap->agent_nnotes; i++) {
+        if (strcmp(ap->agent_notes[i].name, name) != 0) continue;
+        snprintf(ap->agent_notes[i].note, sizeof ap->agent_notes[i].note, "%s", note ? note : "");
+        return;
+    }
+    if (ap->agent_nnotes >= 32) return;
+    snprintf(ap->agent_notes[ap->agent_nnotes].name, sizeof ap->agent_notes[0].name, "%s", name);
+    snprintf(ap->agent_notes[ap->agent_nnotes].note, sizeof ap->agent_notes[0].note, "%s",
+             note ? note : "");
+    ap->agent_nnotes++;
+}
+
 static void team_toggle_mark(App *ap, const char *name) {
     if (!name || !*name) return;
     for (int i = 0; i < ap->team_nmarked; i++) {
@@ -2790,6 +2810,7 @@ static void team_export_build(App *ap) {
         v[i].task = j_as_str(j_obj_get(a, "task"), "");
         v[i].elapsed = j_as_long(j_obj_get(a, "elapsed_seconds"), 0);
         v[i].queued = (int)j_as_long(j_obj_get(a, "pending_messages"), 0);
+        v[i].note = agent_note(ap, v[i].name);
     }
     free(ap->team_export_text);
     ap->team_export_text = ux_team_roster(v, n, ap->team_export_format);
@@ -3556,6 +3577,7 @@ static void dispatch(App *ap, Key *k) {
                             cur[i].task = j_as_str(j_obj_get(a, "task"), "");
                             cur[i].elapsed = j_as_long(j_obj_get(a, "elapsed_seconds"), 0);
                             cur[i].queued = (int)j_as_long(j_obj_get(a, "pending_messages"), 0);
+                            cur[i].note = agent_note(ap, cur[i].name);
                         }
                         free(ap->team_import_diff);
                         ap->team_import_diff = ux_roster_diff_fmt(
@@ -3567,6 +3589,31 @@ static void dispatch(App *ap, Key *k) {
                     ap->dirty = 1;
                     break;
                 }
+            }
+            if (ap->team_note_active) {      /* note editor owns the keys */
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(&ap->team_note_ed, k->cp); break;
+                    case K_BSP: ed_backspace(&ap->team_note_ed); break;
+                    case K_DEL: ed_delete(&ap->team_note_ed); break;
+                    case K_LEFT: ed_left(&ap->team_note_ed); break;
+                    case K_RIGHT: ed_right(&ap->team_note_ed); break;
+                    case K_HOME: ed_home(&ap->team_note_ed); break;
+                    case K_END: ed_end(&ap->team_note_ed); break;
+                    case CTRL_KEY('u'): ed_kill_home(&ap->team_note_ed); break;
+                    case K_ENTER:
+                        agent_note_set(ap, ap->team_note_id, ap->team_note_ed.buf.s);
+                        ap->team_note_active = 0;
+                        snprintf(ap->team_note, sizeof ap->team_note, "note saved for %s",
+                                 ap->team_note_id);
+                        ap->team_note_err = 0;
+                        break;
+                    case K_ESC:
+                        ap->team_note_active = 0;
+                        break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
             }
             if (ap->team_import_active) {    /* paste prompt owns the keys */
                 switch (k->code) {
@@ -3850,6 +3897,11 @@ static void dispatch(App *ap, Key *k) {
                         }
                     } else if (k->cp == 'a' || k->cp == 'A') {
                         team_ack(ap);
+                    } else if (k->cp == 'n' || k->cp == 'N') {
+                        ap->team_note_active = 1;
+                        snprintf(ap->team_note_id, sizeof ap->team_note_id, "%s", name);
+                        ed_set_text(&ap->team_note_ed, agent_note(ap, name));
+                        ap->team_note[0] = 0;
                     } else if (k->cp == 'v' || k->cp == 'V') {
                         open_subagent(ap);
                     } else if (k->cp == 'f' || k->cp == 'F') {
