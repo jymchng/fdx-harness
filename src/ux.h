@@ -81,6 +81,14 @@ int ux_perm_is_exec(const char *tool, const char *title);
 /* Whether a team-panel action makes sense for an agent status:
  *   'p' pause · 's' stop · 'm' message · 'r' resume/retry · 'a' acknowledge completion */
 int ux_agent_action_enabled(const char *status, char action);
+
+/* Team-panel filter categories. */
+enum { UX_TEAM_ALL = 0, UX_TEAM_RUNNING, UX_TEAM_PAUSED, UX_TEAM_STOPPED, UX_TEAM_COMPLETED };
+const char *ux_team_filter_name(int filter);
+/* Case-insensitive match of query against name/task/status plus the filter
+ * category (all/running/paused/stopped/completed). */
+int ux_team_matches(const char *name, const char *task, const char *status,
+                    const char *query, int filter);
 /* Breadcrumb for a subagent transcript: "From main / <parent> / <name>". */
 void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t n);
 /* Resolve a user-supplied project-relative path safely:

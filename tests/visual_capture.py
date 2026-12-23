@@ -801,6 +801,11 @@ def render_subagent():
         send(app, "\x07", 0.5)                          # back to conversation
         send(app, "\x14", 0.6)                          # Ctrl+T team panel
         assert wait_for(app, "coder-2", 6.0), "team panel lists the subagent"
+        send(app, "/", 0.3)                             # team search
+        send(app, "coder", 0.4)
+        settle(app)
+        goldens["52-team-filter-search"] = frame(app)
+        send(app, "\x1b", 0.3)                          # clear the search
         send(app, "\x1b[B", 0.2)                        # select coder-2
         send(app, "\r", 0.4)                            # expand its details
         settle(app)

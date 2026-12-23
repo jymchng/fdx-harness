@@ -245,6 +245,38 @@ int ux_agent_action_enabled(const char *status, char action) {
     }
 }
 
+const char *ux_team_filter_name(int filter) {
+    switch (filter) {
+        case UX_TEAM_RUNNING: return "running";
+        case UX_TEAM_PAUSED: return "paused";
+        case UX_TEAM_STOPPED: return "stopped";
+        case UX_TEAM_COMPLETED: return "completed";
+        default: return "all";
+    }
+}
+
+/* Classify a status string into one filter category (never ALL). */
+static int team_category(const char *status) {
+    const char *s = status ? status : "";
+    if (strcasestr(s, "paus")) return UX_TEAM_PAUSED;
+    if (strcasestr(s, "complet") || strcasestr(s, "done")) return UX_TEAM_COMPLETED;
+    if (strcasestr(s, "stop") || strcasestr(s, "cancel") || strcasestr(s, "fail"))
+        return UX_TEAM_STOPPED;
+    if (strcasestr(s, "run") || strcasestr(s, "work") || strcasestr(s, "wait") ||
+        strcasestr(s, "pend") || strcasestr(s, "idle"))
+        return UX_TEAM_RUNNING;
+    return UX_TEAM_RUNNING;
+}
+
+int ux_team_matches(const char *name, const char *task, const char *status,
+                    const char *query, int filter) {
+    if (filter != UX_TEAM_ALL && team_category(status) != filter) return 0;
+    if (!query || !*query) return 1;
+    return (name && strcasestr(name, query)) ||
+           (task && strcasestr(task, query)) ||
+           (status && strcasestr(status, query));
+}
+
 void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t n) {
     if (!out || n == 0) return;
     if (parent && *parent)

@@ -86,6 +86,12 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_agent_action_enabled("Running", 'p'));
     CHECK(!ux_agent_action_enabled("Paused", 'p') && !ux_agent_action_enabled("Completed", 'p'));
     CHECK(!ux_agent_action_enabled("Stopped", 's'));
+    CHECK(!strcmp(ux_team_filter_name(UX_TEAM_RUNNING), "running"));
+    CHECK(ux_team_matches("lead-1", "hello", "Running", "", UX_TEAM_RUNNING));
+    CHECK(!ux_team_matches("lead-1", "hello", "Completed", "", UX_TEAM_RUNNING));
+    CHECK(ux_team_matches("coder-2", "nested", "Completed", "coder", UX_TEAM_ALL));
+    CHECK(!ux_team_matches("coder-2", "nested", "Completed", "zzz", UX_TEAM_ALL));
+    CHECK(ux_team_matches("x", "y", "Paused", "", UX_TEAM_PAUSED));
     char bc[128];
     ux_agent_breadcrumb("lead-1", "coder-2", bc, sizeof bc);
     CHECK(!strcmp(bc, "From main / lead-1 / coder-2"));

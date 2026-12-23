@@ -976,11 +976,15 @@ static void draw_team(App *ap, int y0, int rows) {
         put_text(0, y, "No agents on the board.", FG_GRAY, AT_DIM, W);
         return;
     }
-    int listrows = rows - (ap->team_msg_active ? 1 : 0);
+    int foot = (ap->team_msg_active || ap->team_search_active ||
+                ap->team_search_ed.buf.len || ap->team_filter != UX_TEAM_ALL ||
+                ap->team_note[0]) ? 1 : 0;
+    int listrows = rows - foot;
     if (listrows < 1) listrows = 1;
-    size_t n = j_arr_len(ap->team);
+    team_refresh_view(ap);
+    size_t n = ap->team_view_n;
     for (size_t i = 0; i < n && y < y0 + listrows; i++) {
-        JVal *a = j_arr_get(ap->team, i);
+        JVal *a = j_arr_get(ap->team, (size_t)ap->team_view[i]);
         const char *name = j_as_str(j_obj_get(a, "name"), "?");
         const char *role = j_as_str(j_obj_get(a, "role"), "?");
         const char *status = j_as_str(j_obj_get(a, "status"), "?");
@@ -1054,7 +1058,7 @@ static void draw_team(App *ap, int y0, int rows) {
     }
     if (ap->team_msg_active) {
         int yb = y0 + rows - 1;
-        JVal *a = j_arr_get(ap->team, (size_t)ap->team_sel);
+        JVal *a = j_arr_get(ap->team, (size_t)ap->team_view[ap->team_sel]);
         char label[80];
         snprintf(label, sizeof label, "Message %s: ", j_as_str(j_obj_get(a, "name"), "?"));
         int lw = str_disp_width(label);
@@ -1065,6 +1069,22 @@ static void draw_team(App *ap, int y0, int rows) {
         const char *hint = "enter send · esc cancel";
         if (W - lw - (int)ap->team_msg_ed.buf.len > (int)strlen(hint) + 2)
             put_right(yb, hint, FG_GRAY, AT_DIM);
+    } else if (ap->team_search_active) {
+        const char *label = "Search: ";
+        int lw = str_disp_width(label);
+        put_text(0, y0 + rows - 1, label, FG_GRAY, AT_DIM, W);
+        put_text(lw, y0 + rows - 1, ap->team_search_ed.buf.s, FG_DEFAULT, 0, W - lw);
+        int cx = lw + prefix_width(ap->team_search_ed.buf.s, ap->team_search_ed.cur);
+        if (cx < W) put_cell(cx, y0 + rows - 1, ' ', FG_DEFAULT, AT_REV);
+        put_right(y0 + rows - 1, "enter apply · esc clear", FG_GRAY, AT_DIM);
+    } else if (ap->team_search_ed.buf.len || ap->team_filter != UX_TEAM_ALL) {
+        char line[256];
+        snprintf(line, sizeof line, "filter: %s · %s · c clear",
+                 ap->team_search_ed.buf.len ? ap->team_search_ed.buf.s : "*",
+                 ux_team_filter_name(ap->team_filter));
+        char *cut = ellipsize(line, W);
+        put_text(0, y0 + rows - 1, cut, FG_GRAY, AT_DIM, W);
+        free(cut);
     } else if (ap->team_note[0]) {
         char *cut = ellipsize(ap->team_note, W);
         put_text(0, y0 + rows - 1, cut, ap->team_note_err ? ux_color(UXC_ERROR) : FG_GRAY, 0, W);

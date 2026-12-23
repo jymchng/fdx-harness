@@ -256,3 +256,21 @@ rendered at the end of the transcript under `Messages`:
   delivery itself stays covered by `tests/test_subagents`.
 - Entries are per transcript view and are cleared when another agent is
   opened; they are not a server-side delivery log.
+
+### Follow-up: team search and filter
+
+The team panel now keeps a filtered index list instead of walking the raw
+`agent.list` array:
+
+- `/` searches name, task and status (live, case-insensitive); `Enter`
+  applies, `Esc` clears.
+- `F` cycles `all -> running -> paused -> stopped -> completed`; `C` clears
+  the query and filter. The footer shows `filter: <query> · <category>`.
+- Selection follows the agent by name across rebuilds, and every action
+  (expand, pause/resume/stop, message, view transcript, acknowledge) uses the
+  selected row of the filtered view.
+- `ux_team_matches` / `ux_team_filter_name` live in `ux.c` and are covered by
+  `tests/test_ux`.
+
+Visual golden `52-team-filter-search` shows the team panel narrowed to
+`coder` with the search prompt.

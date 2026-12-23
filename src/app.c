@@ -1745,6 +1745,7 @@ void app_do_command(App *ap, const char *line) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
         j_free(ap->team);
         ap->team = tui_team_fetch(ap->cur);
+        team_refresh_view(ap);
         ap->team_sel = 0;
         ap->state = ST_TEAM;
     } else if (!strcmp(cmd, "/new")) {
@@ -2223,6 +2224,7 @@ static void dispatch_conversation(App *ap, Key *k) {
         case CTRL_KEY('t'): {
             j_free(ap->team);
             ap->team = tui_team_fetch(ap->cur);
+        team_refresh_view(ap);
             ap->team_sel = 0;
             ap->state = ST_TEAM;
             return;
@@ -2583,16 +2585,47 @@ static void tasks_stop_order(App *ap, int selectedOnly) {
 /* ---- team panel helpers ---- */
 
 static JVal *team_selected_agent(App *ap) {
-    if (!ap->team) return NULL;
-    size_t n = j_arr_len(ap->team);
-    if (ap->team_sel < 0 || (size_t)ap->team_sel >= n) return NULL;
-    return j_arr_get(ap->team, (size_t)ap->team_sel);
+    if (!ap->team || !ap->team_view) return NULL;
+    if (ap->team_sel < 0 || (size_t)ap->team_sel >= ap->team_view_n) return NULL;
+    return j_arr_get(ap->team, (size_t)ap->team_view[ap->team_sel]);
 }
 
 static int team_is_acked(App *ap, const char *name) {
     for (int i = 0; name && i < ap->team_nack; i++)
         if (!strcmp(ap->team_ack[i], name)) return 1;
     return 0;
+}
+
+/* Rebuild the filtered team index list; keep the selected agent by name. */
+void team_refresh_view(App *ap) {
+    char keep[32] = "";
+    if (ap->team_view && ap->team_sel >= 0 && (size_t)ap->team_sel < ap->team_view_n) {
+        JVal *a = j_arr_get(ap->team, (size_t)ap->team_view[ap->team_sel]);
+        snprintf(keep, sizeof keep, "%s", j_as_str(j_obj_get(a, "name"), ""));
+    }
+    free(ap->team_view);
+    size_t total = ap->team ? j_arr_len(ap->team) : 0;
+    ap->team_view = xmalloc((total ? total : 1) * sizeof *ap->team_view);
+    ap->team_view_n = 0;
+    const char *q = ap->team_search_ed.buf.s;
+    for (size_t i = 0; i < total; i++) {
+        JVal *a = j_arr_get(ap->team, i);
+        if (ux_team_matches(j_as_str(j_obj_get(a, "name"), ""),
+                            j_as_str(j_obj_get(a, "task"), ""),
+                            j_as_str(j_obj_get(a, "status"), ""), q, ap->team_filter))
+            ap->team_view[ap->team_view_n++] = (int)i;
+    }
+    if (keep[0])
+        for (size_t i = 0; i < ap->team_view_n; i++) {
+            JVal *a = j_arr_get(ap->team, (size_t)ap->team_view[i]);
+            if (!strcmp(j_as_str(j_obj_get(a, "name"), ""), keep)) {
+                ap->team_sel = (int)i;
+                return;
+            }
+        }
+    if (ap->team_sel >= (int)ap->team_view_n)
+        ap->team_sel = ap->team_view_n ? (int)ap->team_view_n - 1 : 0;
+    if (ap->team_sel < 0) ap->team_sel = 0;
 }
 
 static void team_mark_acked(App *ap, const char *name) {
@@ -2688,6 +2721,7 @@ static void subagent_refresh(App *ap) {
     if (!ap->cur) return;
     j_free(ap->team);
     ap->team = tui_team_fetch(ap->cur);
+        team_refresh_view(ap);
     JVal *a = team_agent_by_name(ap, ap->subagent_name);
     snprintf(ap->subagent_status, sizeof ap->subagent_status, "%s",
              j_as_str(j_obj_get(a, "status"), "?"));
@@ -3264,9 +3298,31 @@ static void dispatch(App *ap, Key *k) {
             break;
         }
         case ST_TEAM: {
-            size_t n = ap->team ? j_arr_len(ap->team) : 0;
+            team_refresh_view(ap);
+            size_t n = ap->team_view_n;
             if (ap->team_sel >= (int)n) ap->team_sel = (int)n - 1;
             if (ap->team_sel < 0) ap->team_sel = 0;
+            if (ap->team_search_active) {     /* / query owns the keys */
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(&ap->team_search_ed, k->cp); break;
+                    case K_BSP: ed_backspace(&ap->team_search_ed); break;
+                    case K_DEL: ed_delete(&ap->team_search_ed); break;
+                    case K_LEFT: ed_left(&ap->team_search_ed); break;
+                    case K_RIGHT: ed_right(&ap->team_search_ed); break;
+                    case K_HOME: ed_home(&ap->team_search_ed); break;
+                    case K_END: ed_end(&ap->team_search_ed); break;
+                    case CTRL_KEY('u'): ed_kill_home(&ap->team_search_ed); break;
+                    case K_ENTER: ap->team_search_active = 0; break;
+                    case K_ESC:
+                        ap->team_search_active = 0;
+                        ed_clear(&ap->team_search_ed);
+                        break;
+                    default: break;
+                }
+                team_refresh_view(ap);
+                ap->dirty = 1;
+                break;
+            }
             if (ap->team_msg_active) {        /* M compose owns the keys */
                 switch (k->code) {
                     case K_CHAR: ed_insert_cp(&ap->team_msg_ed, k->cp); break;
@@ -3323,6 +3379,28 @@ static void dispatch(App *ap, Key *k) {
                     ap->dirty = 1;
                     break;
                 case K_CHAR: {
+                    if (k->cp == '/') {
+                        ap->team_search_active = 1;
+                        ap->dirty = 1;
+                        break;
+                    }
+                    if (k->cp == 'f' || k->cp == 'F') {
+                        ap->team_filter = (ap->team_filter + 1) % 5;
+                        team_refresh_view(ap);
+                        snprintf(ap->team_note, sizeof ap->team_note, "filter: %s",
+                                 ux_team_filter_name(ap->team_filter));
+                        ap->team_note_err = 0;
+                        ap->dirty = 1;
+                        break;
+                    }
+                    if (k->cp == 'c' || k->cp == 'C') {
+                        ap->team_filter = UX_TEAM_ALL;
+                        ed_clear(&ap->team_search_ed);
+                        team_refresh_view(ap);
+                        ap->team_note[0] = 0;
+                        ap->dirty = 1;
+                        break;
+                    }
                     if (k->cp == 'b' || k->cp == 'B') {
                         ap->tasks_sel = 0;
                         ap->tasks_confirm = 0;
@@ -3396,9 +3474,11 @@ static void dispatch(App *ap, Key *k) {
                     } else if (k->cp == 'f' || k->cp == 'F') {
                         j_free(ap->team);
                         ap->team = tui_team_fetch(ap->cur);
+        team_refresh_view(ap);
                     }
                     j_free(ap->team);
                     ap->team = tui_team_fetch(ap->cur);
+        team_refresh_view(ap);
                     ap->dirty = 1;
                     break;
                 }

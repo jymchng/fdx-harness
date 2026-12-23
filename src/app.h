@@ -139,6 +139,10 @@ typedef struct {
     /* in-session agents panel (PRD 15.1) */
     int team_sel;
     int team_expanded;             /* Enter / Ctrl+O: show the selected agent's details */
+    int *team_view; size_t team_view_n;  /* filtered indices into team */
+    int team_filter;               /* UX_TEAM_* */
+    int team_search_active;        /* "/" query owns the keys */
+    Editor team_search_ed;
     int team_confirm_stop;         /* S pressed once: press again to stop */
     int team_msg_active;           /* M compose owns the keys */
     Editor team_msg_ed;
@@ -260,6 +264,8 @@ void app_do_command(App *ap, const char *line);
 void app_build_command_popup(App *ap);
 void app_build_files_popup(App *ap);
 void app_build_model_popup(App *ap);
+/* Rebuild the filtered team-panel view (also used by the renderer). */
+void team_refresh_view(App *ap);
 void app_build_theme_popup(App *ap);
 void app_popup_filter(App *ap);
 void app_popup_close(App *ap);
