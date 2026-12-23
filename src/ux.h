@@ -749,11 +749,23 @@ void ux_shell_restored_notice(const char *cwd, int exports, char *buf, size_t n)
 /* Render AskUserQuestion arguments ({questions:[{question,header,options,
  * multiSelect}]}) for the approval pane. NULL when malformed/no questions. */
 char *ux_questions_text(const char *json);
+/* Parse /autocompact's argument: 1 = apply a new pct, 0 = just show the
+ * current one (empty/status), -1 = invalid. */
+int ux_autocompact_parse(const char *arg, int current, int *pct);
+/* The /autocompact overlay's slider: off, then 50..95 percent. */
+int ux_autocompact_slider_count(void);
+int ux_autocompact_slider_pct(int index);
+const char *ux_autocompact_slider_label(int index);
+/* Nearest slider entry for a threshold (0 = off). */
+int ux_autocompact_slider_index(int pct);
 /* "profile: <name>" or "profile: custom". */
 void ux_shell_profile_label(const char *profile, char *buf, size_t n);
 /* Secret-looking env names are redacted by !env. */
 int ux_env_name_secret(const char *name);
 void ux_env_redact(const char *name, const char *value, char *buf, size_t n);
+/* First max_lines lines of text, with "…" appended when truncated.
+ * Caller frees. */
+char *ux_excerpt_lines(const char *text, size_t max_lines);
 /* Longest common byte prefix of n strings (at most cap-1 bytes). */
 size_t ux_common_prefix(char *const *items, size_t n, char *out, size_t cap);
 /* One shell-job row: "%1 · sleep 5". */

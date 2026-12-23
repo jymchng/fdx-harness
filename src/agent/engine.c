@@ -31,6 +31,7 @@
 #include "../ipc/json.h"
 #include "../diffutil.h"
 #include "../ux.h"
+#include "../skills.h"
 #include "prompt_cache.h"
 
 #include <stdlib.h>
@@ -438,6 +439,7 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "stop_agent")) { *cls = PC_READ; *verb = "Stopped"; *title = "Stop subagent"; *single_line = 1; }
     else if (!strcmp(name, "todo.write")) { *cls = PC_READ; *verb = "Updated"; *title = "Todo list"; *single_line = 1; }
     else if (!strcmp(name, "AskUserQuestion")) { *cls = PC_READ; *verb = "Asked"; *title = "User question"; *single_line = 1; }
+    else if (!strcmp(name, "Skill")) { *cls = PC_READ; *verb = "Loaded"; *title = "Skill"; *single_line = 1; }
     else { *cls = PC_READ; *verb = "Did"; *title = "Operation"; }
 }
 
@@ -892,6 +894,29 @@ static int eng_todo_tool(EngCtx *c, const char *args, char **out, size_t *outlen
     return 0;
 }
 
+/* Skill: load a project/user skill's instructions into the conversation.
+ * Reads SKILL.md only, so it runs before the approval gates. */
+static int eng_skill_tool(EngCtx *c, const char *args, char **out, size_t *outlen, int *fail) {
+    JVal *in = args && *args ? j_parse(args, strlen(args)) : NULL;
+    const char *name = in ? j_as_str(j_obj_get(in, "skill"), "") : "";
+    const char *sargs = in ? j_as_str(j_obj_get(in, "args"), "") : "";
+    j_free(in);
+    char err[192] = "";
+    char *text = skills_invoke(c->a->root, name, sargs, err, sizeof err);
+    if (!text) {
+        *fail = 1;
+        *out = xstrdup(err[0] ? err : "Skill failed");
+        *outlen = strlen(*out);
+        record_tool_call(c, "Skill", args ? args : "", TI_FAILED, *out);
+        note_fail(c, "Skill", args);
+        return 0;
+    }
+    *out = text;
+    *outlen = strlen(text);
+    record_tool_call(c, "Skill", args ? args : "", TI_OK, "skill loaded");
+    return 0;
+}
+
 static int eng_tool_inner(void *ud, const char *name, const char *p, const char *q,
                     const char *r, char **out, size_t *outlen, int *fail) {
     EngCtx *c = ud;
@@ -901,6 +926,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     if (a->cancel) return -2;
     if (!strcmp(name, "todo.write")) return eng_todo_tool(c, p, out, outlen, fail);
     if (!strcmp(name, "AskUserQuestion")) return eng_question_tool(c, p, out, outlen, fail);
+    if (!strcmp(name, "Skill")) return eng_skill_tool(c, p, out, outlen, fail);
     if (++c->tool_calls > c->cfg->max_iterations) {
         *fail = 1;
         *out = xstrdup("max tool-call iterations reached");
@@ -1580,6 +1606,29 @@ static void hook_activity(EngCtx *c, const char *label, const HookOutcome *ho) {
     sb_free(&d);
 }
 
+/* SessionStart hooks, before the first prompt of the session's own agent.
+ * Their context goes to the model in front of that prompt, not into the
+ * visible conversation. Takes and returns an owned prompt. */
+static char *session_start(EngCtx *c, char *prompt) {
+    Engine *e = c->mgr->eng;
+    if (!e || !e->start_source || c->mgr->n == 0 || c->mgr->a[0] != c->a) return prompt;
+    const char *source = e->start_source;
+    e->start_source = NULL;
+    if (!c->cfg) return prompt;
+    HookOutcome o;
+    char *ctx = hooks_session_start(&c->cfg->hooks, source, c->ops.root,
+                                    hook_session_id(c), &o);
+    hook_activity(c, "SessionStart", &o);
+    hooks_outcome_free(&o);
+    if (!ctx) return prompt;
+    Sb full; sb_init(&full);
+    sb_addf(&full, "<session-start-hook>\n%s\n</session-start-hook>\n\n", ctx);
+    sb_add(&full, prompt);
+    free(ctx);
+    free(prompt);
+    return full.s;
+}
+
 /* PreToolUse/PostToolUse wrapper around the tool execution path. */
 static int eng_tool(void *ud, const char *name, const char *p, const char *q,
                     const char *r, char **out, size_t *outlen, int *fail) {
@@ -1705,6 +1754,7 @@ next_prompt:
         if (c.a->cancel) { free(prompt); break; }
         c.ops.root = a_root(&c);
         c.tool_calls = 0;   /* the call budget is per prompt */
+        prompt = session_start(&c, prompt);
         int stop_active = 0, stop_rounds = 0;
         for (;;) {
             run_rc = c.a->prov->run(&c.ops, prompt);

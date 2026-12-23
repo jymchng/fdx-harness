@@ -109,6 +109,8 @@ int  tui_rename(TuiSession *t, const char *socket_path, const char *name);
 int  tui_set_model(TuiSession *t, const Config *c);
 /* Set the session-owned permission mode; 0 only when the session accepted. */
 int  tui_set_mode(TuiSession *t, const char *mode);
+/* Push the auto-compaction threshold (0 = off) to the attached session. */
+int  tui_set_autocompact(TuiSession *t, int pct);
 /* Push a theme to one running session; force also replaces its override. */
 int  tui_set_theme(TuiSession *t, const char *theme, int force);
 /* Drop a session's theme pin so global changes apply again. */

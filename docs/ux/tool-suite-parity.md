@@ -25,7 +25,7 @@ each "present" mark. Code: `src/agent/tool_schema.c` (declarations),
 | MCP tools | `mcp__server__tool` | partial | discovery only (`src/agent/mcp.c`) |
 | AskUserQuestion | `AskUserQuestion` | present | question approval: the questions/options render in the approval pane and the typed answer returns as the tool result |
 | ExitPlanMode | `ExitPlanMode` | present | plan approval tool: presents the plan through the approval channel (engine.c) |
-| Skill | — | missing | skills load from the prompt (`src/skills.c`) |
+| Skill | `Skill` | present | loads a discovered skill body with argument substitution (`skills_invoke`) |
 
 ## Present tools and their semantics
 

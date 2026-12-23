@@ -659,3 +659,24 @@ char *skills_render(const Skill *sk, const char *args) {
     sb_add(&b, "");
     return b.s;
 }
+
+char *skills_invoke(const char *project_root, const char *name, const char *args,
+                    char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    if (!name || !name[0]) {
+        if (err && errn) snprintf(err, errn, "a skill name is required");
+        return NULL;
+    }
+    SkillSet set;
+    skills_init(&set);
+    skills_discover(&set, project_root);
+    const Skill *sk = skills_find(&set, name);
+    if (!sk) {
+        if (err && errn) snprintf(err, errn, "unknown skill '%s'", name);
+        skills_free(&set);
+        return NULL;
+    }
+    char *out = skills_render(sk, args);
+    skills_free(&set);
+    return out;
+}
