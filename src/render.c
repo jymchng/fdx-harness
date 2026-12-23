@@ -1073,6 +1073,20 @@ static void draw_team(App *ap, int y0, int rows) {
 }
 
 /* ---- read-only subagent transcript ---- */
+typedef struct { const char *text; char *owned; int logical; } DispLine;
+
+static void disp_add(DispLine **v, size_t *n, size_t *cap, const char *text,
+                     char *owned, int logical) {
+    if (*n == *cap) {
+        *cap = *cap ? *cap * 2 : 64;
+        *v = xrealloc(*v, *cap * sizeof **v);
+    }
+    (*v)[*n].text = text;
+    (*v)[*n].owned = owned;
+    (*v)[*n].logical = logical;
+    (*n)++;
+}
+
 static void draw_subagent(App *ap, int y0, int rows) {
     int W = term_w();
     char bc[256];
@@ -1083,28 +1097,54 @@ static void draw_subagent(App *ap, int y0, int rows) {
     put_right(y0, right, FG_GRAY, AT_DIM);
     if (rows < 3) return;
 
-    size_t n = ap->subagent_nlines;
     int viewrows = rows - 2;
-    int maxoff = n > (size_t)viewrows ? (int)n - viewrows : 0;
-    if (ap->subagent_off > maxoff) ap->subagent_off = maxoff;
-    if (ap->subagent_off < 0) ap->subagent_off = 0;
-    int start = n > (size_t)(ap->subagent_off + viewrows)
-                ? (int)n - ap->subagent_off - viewrows : 0;
-    /* keep the current search hit in the window */
-    if (ap->subagent_match >= 0) {
-        if (ap->subagent_match < start || ap->subagent_match >= start + viewrows) {
-            int target = ap->subagent_match - viewrows / 2;
-            if (target < 0) target = 0;
-            ap->subagent_off = (int)n - viewrows - target;
-            if (ap->subagent_off < 0) ap->subagent_off = 0;
-            if (ap->subagent_off > maxoff) ap->subagent_off = maxoff;
-            start = n > (size_t)(ap->subagent_off + viewrows)
-                    ? (int)n - ap->subagent_off - viewrows : 0;
+    DispLine *d = NULL; size_t dn = 0, dcap = 0;
+    for (size_t i = 0; i < ap->subagent_nlines; i++) {
+        const char *s = ap->subagent_lines[i];
+        if (!ap->subagent_wrap) {
+            disp_add(&d, &dn, &dcap, s, NULL, (int)i);
+            continue;
+        }
+        size_t len = strlen(s), pos = 0;
+        if (len == 0) { disp_add(&d, &dn, &dcap, "", NULL, (int)i); continue; }
+        while (pos < len) {
+            size_t seg = pos;
+            int wsum = 0;
+            while (pos < len) {
+                size_t j = pos; int cw = 0;
+                utf8_next(s, len, &j, &cw);
+                if (wsum + cw > W && wsum > 0) break;
+                wsum += cw;
+                pos = j;
+            }
+            char *chunk = xstrndup(s + seg, pos - seg);
+            disp_add(&d, &dn, &dcap, chunk, chunk, (int)i);
         }
     }
-    for (int r = 0; r < viewrows && start + r < (int)n; r++) {
-        int idx = start + r;
-        const char *text = ap->subagent_lines[idx];
+
+    int maxoff = dn > (size_t)viewrows ? (int)dn - viewrows : 0;
+    if (ap->subagent_off > maxoff) ap->subagent_off = maxoff;
+    if (ap->subagent_off < 0) ap->subagent_off = 0;
+    int start = dn > (size_t)(ap->subagent_off + viewrows)
+                ? (int)dn - ap->subagent_off - viewrows : 0;
+    if (ap->subagent_match >= 0) {
+        int target = -1;
+        for (size_t i = 0; i < dn; i++)
+            if (d[i].logical == ap->subagent_match) { target = (int)i; break; }
+        if (target >= 0 && (target < start || target >= start + viewrows)) {
+            int top = target - viewrows / 2;
+            if (top < 0) top = 0;
+            ap->subagent_off = (int)dn - viewrows - top;
+            if (ap->subagent_off < 0) ap->subagent_off = 0;
+            if (ap->subagent_off > maxoff) ap->subagent_off = maxoff;
+            start = dn > (size_t)(ap->subagent_off + viewrows)
+                    ? (int)dn - ap->subagent_off - viewrows : 0;
+        }
+    }
+
+    for (int r = 0; r < viewrows && start + r < (int)dn; r++) {
+        DispLine *line = &d[start + r];
+        const char *text = line->text;
         int fg = FG_GRAY, attr = AT_DIM;
         if (!strncmp(text, "> ", 2) || !strncmp(text, "● ", strlen("● "))) {
             fg = FG_DEFAULT; attr = 0;
@@ -1113,13 +1153,27 @@ static void draw_subagent(App *ap, int y0, int rows) {
         } else if (!strncmp(text, "✗ ", strlen("✗ "))) {
             fg = ux_color(UXC_ERROR); attr = 0;
         }
-        if (idx == ap->subagent_match) attr |= AT_REV;
+        if (line->logical == ap->subagent_match) attr |= AT_REV;
         char *cut = ellipsize(text, W);
         put_text(0, y0 + 1 + r, cut, fg, attr, W);
         free(cut);
     }
+    for (size_t i = 0; i < dn; i++) free(d[i].owned);
+    free(d);
 
     int fy = y0 + rows - 1;
+    if (ap->subagent_save_active) {
+        const char *label = ap->subagent_save_confirm ? "Confirm save: " : "Save as: ";
+        int lw = str_disp_width(label);
+        put_text(0, fy, label, FG_GRAY, AT_DIM, W);
+        put_text(lw, fy, ap->subagent_save_ed.buf.s, FG_DEFAULT, 0, W - lw);
+        int cx = lw + prefix_width(ap->subagent_save_ed.buf.s, ap->subagent_save_ed.cur);
+        if (cx < W) put_cell(cx, fy, ' ', FG_DEFAULT, AT_REV);
+        put_right(fy, ap->subagent_save_confirm ? "enter write · esc cancel"
+                                                : "enter next · esc cancel",
+                  FG_GRAY, AT_DIM);
+        return;
+    }
     if (ap->subagent_search_active) {
         const char *label = "Find: ";
         int lw = str_disp_width(label);
@@ -1135,7 +1189,7 @@ static void draw_subagent(App *ap, int y0, int rows) {
         snprintf(foot, sizeof foot, "%s", ap->subagent_note);
     else
         snprintf(foot, sizeof foot,
-                 "read-only · / find · n/N match · y yank · p parent · g lead · [ ] child · esc back");
+                 "read-only · / find · n/N match · y/Y copy · w wrap · s save · p parent · g lead · [ ] child · esc back");
     char *cut = ellipsize(foot, W - 24);
     put_text(0, fy, cut, FG_GRAY, AT_DIM, W);
     free(cut);
@@ -1144,7 +1198,9 @@ static void draw_subagent(App *ap, int y0, int rows) {
         snprintf(pos, sizeof pos, "%s · %d hit", ap->subagent_query,
                  ap->subagent_match >= 0 ? ap->subagent_match + 1 : 0);
     else
-        snprintf(pos, sizeof pos, "%d/%d", start + viewrows > (int)n ? (int)n : start + viewrows, (int)n);
+        snprintf(pos, sizeof pos, "%d/%d · wrap %s",
+                 start + viewrows > (int)dn ? (int)dn : start + viewrows, (int)dn,
+                 ap->subagent_wrap ? "on" : "off");
     put_right(fy, pos, FG_GRAY, AT_DIM);
 }
 

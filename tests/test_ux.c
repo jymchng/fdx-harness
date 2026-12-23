@@ -89,6 +89,15 @@ static void test_permissions_and_modes(void) {
     CHECK(!strcmp(bc, "From main / lead-1 / coder-2"));
     ux_agent_breadcrumb(NULL, "lead-1", bc, sizeof bc);
     CHECK(!strcmp(bc, "From main / lead-1"));
+    char sp[256];
+    CHECK(ux_safe_project_path("/tmp/proj", "notes/a.txt", sp, sizeof sp) == 0);
+    CHECK(!strcmp(sp, "/tmp/proj/notes/a.txt"));
+    CHECK(ux_safe_project_path("/tmp/proj", "a/../b.txt", sp, sizeof sp) == 0);
+    CHECK(!strcmp(sp, "/tmp/proj/b.txt"));
+    CHECK(ux_safe_project_path("/tmp/proj", "/etc/passwd", sp, sizeof sp) == -1);
+    CHECK(ux_safe_project_path("/tmp/proj", "../x", sp, sizeof sp) == -1);
+    CHECK(ux_safe_project_path("/tmp/proj", "a/../../x", sp, sizeof sp) == -1);
+    CHECK(ux_safe_project_path("/tmp/proj", "", sp, sizeof sp) == -1);
 
     /* plan approval: the reference's default is manual, not accept-edits */
     CHECK(UX_PLAN_MANUAL == 0 && UX_PLAN_ACCEPT_EDITS == 1 && UX_PLAN_KEEP == 2);

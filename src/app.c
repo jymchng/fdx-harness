@@ -3329,6 +3329,56 @@ static void dispatch(App *ap, Key *k) {
             break;
         }
         case ST_SUBAGENT: {
+            if (ap->subagent_save_active) {    /* save prompt owns the keys */
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(&ap->subagent_save_ed, k->cp); break;
+                    case K_BSP: ed_backspace(&ap->subagent_save_ed); break;
+                    case K_DEL: ed_delete(&ap->subagent_save_ed); break;
+                    case K_LEFT: ed_left(&ap->subagent_save_ed); break;
+                    case K_RIGHT: ed_right(&ap->subagent_save_ed); break;
+                    case K_HOME: ed_home(&ap->subagent_save_ed); break;
+                    case K_END: ed_end(&ap->subagent_save_ed); break;
+                    case CTRL_KEY('u'): ed_kill_home(&ap->subagent_save_ed); break;
+                    case K_ENTER: {
+                        char abs[1200];
+                        if (ux_safe_project_path(ap->root, ap->subagent_save_ed.buf.s,
+                                                 abs, sizeof abs) != 0) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "path must stay inside the project");
+                            ap->subagent_save_confirm = 0;
+                        } else if (!ap->subagent_save_confirm) {
+                            snprintf(ap->subagent_save_path, sizeof ap->subagent_save_path,
+                                     "%s", ap->subagent_save_ed.buf.s);
+                            ap->subagent_save_confirm = 1;
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "save to %.100s? enter to confirm", ap->subagent_save_path);
+                        } else {
+                            Sb b; sb_init(&b);
+                            for (size_t i = 0; i < ap->subagent_nlines; i++)
+                                sb_addf(&b, "%s\n", ap->subagent_lines[i]);
+                            int rc = fs_write_file(abs, b.s, b.len);
+                            sb_free(&b);
+                            if (rc == 0)
+                                snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                         "saved %.100s", ap->subagent_save_path);
+                            else
+                                snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                         "could not write %.100s", ap->subagent_save_path);
+                            ap->subagent_save_active = 0;
+                            ap->subagent_save_confirm = 0;
+                        }
+                        break;
+                    }
+                    case K_ESC:
+                        ap->subagent_save_active = 0;
+                        ap->subagent_save_confirm = 0;
+                        ap->subagent_note[0] = 0;
+                        break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
             if (ap->subagent_search_active) {   /* search prompt owns the keys */
                 switch (k->code) {
                     case K_CHAR: ed_insert_cp(&ap->subagent_search_ed, k->cp); break;
@@ -3384,6 +3434,25 @@ static void dispatch(App *ap, Key *k) {
                             snprintf(ap->subagent_note, sizeof ap->subagent_note,
                                      "copied line %d to the yank ring", idx + 1);
                         }
+                    } else if (k->cp == 'Y') {
+                        Sb all; sb_init(&all);
+                        for (size_t i = 0; i < ap->subagent_nlines; i++)
+                            sb_addf(&all, "%s\n", ap->subagent_lines[i]);
+                        ed_kill_push(all.s);
+                        snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                 "copied %zu lines to the yank ring", ap->subagent_nlines);
+                        sb_free(&all);
+                    } else if (k->cp == 'w') {
+                        ap->subagent_wrap = !ap->subagent_wrap;
+                        snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                 "wrap %s", ap->subagent_wrap ? "on" : "off");
+                    } else if (k->cp == 's') {
+                        char def[160];
+                        snprintf(def, sizeof def, "subagent-%s.txt", ap->subagent_name);
+                        ap->subagent_save_active = 1;
+                        ap->subagent_save_confirm = 0;
+                        ed_set_text(&ap->subagent_save_ed, def);
+                        ap->subagent_note[0] = 0;
                     } else if (k->cp == 'p') {
                         subagent_open_parent(ap);
                     } else if (k->cp == 'g') {

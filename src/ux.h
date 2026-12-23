@@ -83,6 +83,10 @@ int ux_perm_is_exec(const char *tool, const char *title);
 int ux_agent_action_enabled(const char *status, char action);
 /* Breadcrumb for a subagent transcript: "From main / <parent> / <name>". */
 void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t n);
+/* Resolve a user-supplied project-relative path safely:
+ * rejects absolute paths and anything that escapes root; normalizes "."/"..".
+ * Returns 0 and fills out (absolute) on success, -1 otherwise. */
+int ux_safe_project_path(const char *root, const char *rel, char *out, size_t n);
 
 /* Footer hints for the Agents Hub, filling as many actions as fit `width`.
  * Actions, in priority order, cover attach, reply, details, help, select,
