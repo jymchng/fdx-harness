@@ -601,13 +601,15 @@ static int draw_popup(App *ap, int y_bottom) {
         for (char *c = nm; *c; c++)            /* file names may hold newlines */
             if ((unsigned char)*c < 32 || *c == 127) *c = '?';
         put_text(0, y, is_sel ? "  ❯ " : "    ", is_sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
+        char *nmd = ux_bidi_clip(nm, namew);
         if (marker_col >= 0) {
             put_text(marker_col, y, marker, FG_GRAY, 0, W - marker_col);
-            put_text(marker_col + 2, y, nm, FG_DEFAULT, is_sel ? AT_BOLD : 0,
+            put_text(marker_col + 2, y, nmd, FG_DEFAULT, is_sel ? AT_BOLD : 0,
                      W - marker_col - 2);
         } else {
-            put_text(4, y, nm, FG_DEFAULT, is_sel ? AT_BOLD : 0, W - 4);
+            put_text(4, y, nmd, FG_DEFAULT, is_sel ? AT_BOLD : 0, W - 4);
         }
+        free(nmd);
         free(nm);
 
         char full[640];
@@ -792,12 +794,14 @@ static void draw_input(App *ap, int y0, int rows) {
         if (r == 0 && ap->search_active) {
             char sr[160];
             const char *scope = ux_hist_scope_label(ap->search_scope);
+            char *qdisp = ux_bidi_clip(ap->search_query.s, 80);
             if (ap->search_found || ap->search_query.len == 0)
                 snprintf(sr, sizeof sr, "reverse-search·%s: %s  (enter use · esc cancel)",
-                         scope, ap->search_query.s);
+                         scope, qdisp);
             else
                 snprintf(sr, sizeof sr, "reverse-search·%s: %s  (no match · esc cancel)",
-                         scope, ap->search_query.s);
+                         scope, qdisp);
+            free(qdisp);
             put_right(y0 + r, sr, ux_color(UXC_ACCENT), 0);
         }
     }
@@ -1658,8 +1662,10 @@ static void draw_rename_bar(App *ap, int y, int W) {
     snprintf(label, sizeof label, "Rename session-%s: ", ap->rename_id);
     int lw = str_disp_width(label);
     put_text(0, y, label, FG_GRAY, AT_DIM, W);
-    put_text(lw, y, ap->rename_ed.buf.s, FG_DEFAULT, 0, W - lw);
-    int cx = lw + prefix_width(ap->rename_ed.buf.s, ap->rename_ed.cur);
+    char *rdisp = ux_bidi_clip(ap->rename_ed.buf.s, W - lw);
+    put_text(lw, y, rdisp, FG_DEFAULT, 0, W - lw);
+    free(rdisp);
+    int cx = lw + utf8_bidi_col(ap->rename_ed.buf.s, ap->rename_ed.cur);
     if (cx < W) put_cell(cx, y, ' ', FG_DEFAULT, AT_REV);
     const char *hint = "enter save · esc cancel";
     if (W - lw - (int)ap->rename_ed.buf.len > (int)strlen(hint) + 2)
@@ -1670,8 +1676,10 @@ static void draw_spawn_bar(App *ap, int y, int W) {
     const char *label = "New subagent: ";
     int lw = str_disp_width(label);
     put_text(0, y, label, FG_GRAY, AT_DIM, W);
-    put_text(lw, y, ap->hub_spawn_ed.buf.s, FG_DEFAULT, 0, W - lw);
-    int cx = lw + prefix_width(ap->hub_spawn_ed.buf.s, ap->hub_spawn_ed.cur);
+    char *sdisp = ux_bidi_clip(ap->hub_spawn_ed.buf.s, W - lw);
+    put_text(lw, y, sdisp, FG_DEFAULT, 0, W - lw);
+    free(sdisp);
+    int cx = lw + utf8_bidi_col(ap->hub_spawn_ed.buf.s, ap->hub_spawn_ed.cur);
     if (cx < W) put_cell(cx, y, ' ', FG_DEFAULT, AT_REV);
     const char *hint = "enter spawn · esc cancel";
     if (W - lw - (int)ap->hub_spawn_ed.buf.len > (int)strlen(hint) + 2)
@@ -1683,8 +1691,10 @@ static void draw_reply_bar(App *ap, int y, int W) {
     snprintf(label, sizeof label, "Reply to session-%s: ", ap->hub_reply_id);
     int lw = str_disp_width(label);
     put_text(0, y, label, FG_GRAY, AT_DIM, W);
-    put_text(lw, y, ap->hub_reply_ed.buf.s, FG_DEFAULT, 0, W - lw);
-    int cx = lw + prefix_width(ap->hub_reply_ed.buf.s, ap->hub_reply_ed.cur);
+    char *ydisp = ux_bidi_clip(ap->hub_reply_ed.buf.s, W - lw);
+    put_text(lw, y, ydisp, FG_DEFAULT, 0, W - lw);
+    free(ydisp);
+    int cx = lw + utf8_bidi_col(ap->hub_reply_ed.buf.s, ap->hub_reply_ed.cur);
     if (cx < W) put_cell(cx, y, ' ', FG_DEFAULT, AT_REV);
     const char *hint = "enter send · esc cancel";
     if (W - lw - (int)ap->hub_reply_ed.buf.len > (int)strlen(hint) + 2)
@@ -1935,8 +1945,10 @@ static void draw_resume(App *ap, int y0, int rows) {
         const char *label = "Rename: ";
         int lw = str_disp_width(label);
         put_text(0, fy, label, FG_GRAY, AT_DIM, W);
-        put_text(lw, fy, ap->resume_rename_ed.buf.s, FG_DEFAULT, 0, W - lw);
-        int cx = lw + prefix_width(ap->resume_rename_ed.buf.s, ap->resume_rename_ed.cur);
+        char *zdisp = ux_bidi_clip(ap->resume_rename_ed.buf.s, W - lw);
+        put_text(lw, fy, zdisp, FG_DEFAULT, 0, W - lw);
+        free(zdisp);
+        int cx = lw + utf8_bidi_col(ap->resume_rename_ed.buf.s, ap->resume_rename_ed.cur);
         if (cx < W) put_cell(cx, fy, ' ', FG_DEFAULT, AT_REV);
         put_text(0, fy + 1, "enter save · esc cancel", FG_GRAY, AT_DIM, W);
         return;
@@ -2222,7 +2234,9 @@ static void draw_plan_approval(App *ap, TuiSession *t, int y0, int rows) {
     }
     if (ap->appr_comment_open && y < ymax - 1) {
         char cf[256];
-        snprintf(cf, sizeof cf, "comment: %s█", ap->appr_comment.s);
+        char *cdisp = ux_bidi_clip(ap->appr_comment.s, W - 16);
+        snprintf(cf, sizeof cf, "comment: %s█", cdisp);
+        free(cdisp);
         put_text(1, y, cf, FG_DEFAULT, 0, W - 2);
     } else if (y < ymax - 1) {
         put_text(1, y, "Tab comment · e edit · PgUp/PgDn scroll", FG_GRAY, AT_DIM, W - 2);
@@ -2332,7 +2346,9 @@ static void draw_approval(App *ap, int y0, int rows) {
     if (ap->appr_comment_open && y < ymax - 1) {
         char cf[256];
         const char *field = ap->appr_sel == nopts - 1 ? "feedback" : "comment";
-        snprintf(cf, sizeof cf, "%s: %s█", field, ap->appr_comment.s);
+        char *cdisp = ux_bidi_clip(ap->appr_comment.s, W - 16);
+        snprintf(cf, sizeof cf, "%s: %s█", field, cdisp);
+        free(cdisp);
         put_text(1, y, cf, FG_DEFAULT, 0, W - 2);
     } else if (y < ymax - 1) {
         put_text(1, y, "Tab to add a comment", FG_GRAY, AT_DIM, W - 2);

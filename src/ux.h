@@ -389,6 +389,10 @@ typedef enum {
 
 const char *ux_mode_label(UxMode m);   /* "manual", "accept edits on", ... */
 const char *ux_mode_pill(UxMode m);
+/* Display form of mixed text for a prompt/row: bidi-isolated when it contains
+ * RTL, then clipped to width. Owned; the logical buffer is never touched. */
+char *ux_bidi_clip(const char *s, int width);    /* "⏵⏵ accept edits on" style pill or NULL */
+
 /* Note sent to the model when a plan is approved or rejected: the user's
  * comment, and the edited plan when they changed it. NULL when neither. */
 char *ux_plan_note(const char *comment, const char *plan, int edited);
