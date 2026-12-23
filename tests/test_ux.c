@@ -699,6 +699,10 @@ static void test_permissions_and_modes(void) {
     CHECK(strcmp(leave, "active: focus") == 0);
     ux_settings_profile_label("", leave, sizeof leave);
     CHECK(strcmp(leave, "active: custom") == 0);
+    ux_profile_row("focus", "focus", leave, sizeof leave);
+    CHECK(strcmp(leave, "focus · active") == 0);
+    ux_profile_row("other", "focus", leave, sizeof leave);
+    CHECK(strcmp(leave, "other") == 0);
 
     /* mode auto-responses: destructive requests are never auto-approved */
     CHECK(ux_mode_decide(UX_MODE_MANUAL, 1, 0) == UX_DECIDE_ASK);

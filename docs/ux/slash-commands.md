@@ -48,7 +48,7 @@ Visible commands (menu order):
 /compact [focus]         Summarize the model history and keep the summary + recent turns
 /context     Show context usage breakdown (measured + estimated)
 /model [name]            Show or switch the AI model
-/config [key=val]        Settings panel, export/import, or named profiles
+/config [key=val]        Settings panel, profile picker, export/import
 /status      Show session and runtime status
 /theme [name]            Change the color theme
 /permissions Show permission rules and mode

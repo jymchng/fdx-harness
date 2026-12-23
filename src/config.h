@@ -207,9 +207,13 @@ int config_profile_save(const Config *c, const char *profiles_path, const char *
                         char *err, size_t errn);
 int config_profile_list(const char *profiles_path, char names[][FDX_PROFILE_NAME_MAX],
                         int max, char *active, size_t active_n, char *err, size_t errn);
+int config_profile_preview(const Config *c, const char *profiles_path, const char *name,
+                           char *preview, size_t n, char *err, size_t errn);
 int config_profile_apply(Config *c, const char *profiles_path, const char *name,
                          const char *settings_path, char *preview, size_t n,
                          char *err, size_t errn);
+int config_profile_rename(const char *profiles_path, const char *from, const char *to,
+                          char *err, size_t errn);
 int config_profile_delete(const char *profiles_path, const char *name, char *err, size_t errn);
 int config_profile_clear_active(const char *profiles_path);
 
