@@ -1136,7 +1136,10 @@ static void draw_footer(App *ap, int y0) {
             hints = ap->tasks_confirm ? "y confirm stop · n cancel"
                                       : "↑↓ select · x stop · X stop visible · s status · a agent · o sort · g group · r refresh · esc back";
         else if (ap->state == ST_APPROVAL)
-            hints = "Esc to cancel · Tab to amend · Enter to confirm";
+            hints = (app_pending_approval_session(ap) &&
+                     !strcmp(app_pending_approval_session(ap)->appr_kind, "question"))
+                    ? "enter to type an answer · esc to cancel"
+                    : "Esc to cancel · Tab to amend · Enter to confirm";
         else if (ap->state == ST_CHANGE_REVIEW)
             hints = "↑↓ files · ↵ diff · A accept · R revert · esc back";
         else if (ap->state == ST_TRANSCRIPT)
@@ -2505,12 +2508,49 @@ static void draw_plan_approval(App *ap, TuiSession *t, int y0, int rows) {
     }
 }
 
+/* AskUserQuestion: the question and options, then the answer field. */
+static void draw_question_approval(App *ap, TuiSession *t, int y0, int rows) {
+    int W = term_w();
+    int y = y0, ymax = y0 + rows;
+    for (int i = 0; i < 8; i++) ap->appr_opt_y[i] = -1;
+    if (y >= ymax) return;
+    put_text(1, y++, "Question", FG_DEFAULT, AT_BOLD, W - 2);
+    draw_fence(y++, W);
+    SegLines sl;
+    wrap_text(t->appr_plan ? t->appr_plan : "", W - 4,
+              " ", FG_DEFAULT, 0, " ", FG_DEFAULT, 0, FG_DEFAULT, 0, &sl);
+    for (size_t i = 0; i < sl.n && y < ymax - 4; i++) {
+        int x = 0;
+        for (size_t k = 0; k < sl.lines[i].n; k++) {
+            put_text(x, y, sl.lines[i].segs[k].text, sl.lines[i].segs[k].fg,
+                     sl.lines[i].segs[k].attr, W - x);
+            x += str_disp_width(sl.lines[i].segs[k].text);
+        }
+        y++;
+    }
+    seglines_free(&sl);
+    draw_fence(y++, W);
+    if (ap->appr_comment_open) {
+        char cf[512];
+        char *disp = ux_bidi_clip(ap->appr_comment.s, W - 16);
+        snprintf(cf, sizeof cf, "answer: %s█", disp);
+        free(disp);
+        put_text(1, y, cf, FG_DEFAULT, 0, W - 2);
+    } else if (y < ymax) {
+        put_text(1, y, "Press Enter to type an answer", FG_GRAY, AT_DIM, W - 2);
+    }
+}
+
 static void draw_approval(App *ap, int y0, int rows) {
     int W = term_w();
     TuiSession *t = app_pending_approval_session(ap);
     int y = y0;
     int ymax = y0 + rows;
     if (y >= ymax) return;
+    if (t && !strcmp(t->appr_kind, "question")) {
+        draw_question_approval(ap, t, y0, rows);
+        return;
+    }
     if (t && !strcmp(t->appr_kind, "plan")) {
         draw_plan_approval(ap, t, y0, rows);
         return;

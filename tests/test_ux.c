@@ -1838,6 +1838,19 @@ static void test_token_counter(void) {
     CHECK(strcmp(buf, "\u2193 1.2k tokens") == 0);
 }
 
+static void test_questions_text(void) {
+    char *t = ux_questions_text(
+        "{\"questions\":[{\"header\":\"DB\",\"question\":\"Which?\","
+        "\"options\":[{\"label\":\"pg\",\"description\":\"Postgres\"},"
+        "{\"label\":\"sqlite\"}],\"multiSelect\":true}]}");
+    CHECK(t && strstr(t, "DB: Which?"));
+    CHECK(t && strstr(t, "1. pg - Postgres") && strstr(t, "2. sqlite"));
+    CHECK(t && strstr(t, "multiple answers allowed"));
+    free(t);
+    CHECK(ux_questions_text("{}") == NULL);
+    CHECK(ux_questions_text("not json") == NULL);
+}
+
 
 static void test_autocompact_slider(void) {
     CHECK(ux_autocompact_slider_count() == 8);
@@ -1852,11 +1865,14 @@ static void test_autocompact_slider(void) {
 
 
 
+
 int main(void) {
+    test_questions_text();
     test_excerpt_lines();
     test_autocompact_parse();
     test_autocompact_slider();
-    test_token_counter();    test_command_registry();
+    test_token_counter();
+    test_command_registry();
     test_emoji_shortcodes();
     test_permissions_and_modes();
     test_spinner_stateful();

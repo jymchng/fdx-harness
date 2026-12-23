@@ -746,6 +746,9 @@ void ux_token_counter(long tokens, char *buf, size_t n);
 void ux_shell_state_suffix(const char *cwd, int exports, char *buf, size_t n);
 /* Notice shown after an opt-in shell restore. */
 void ux_shell_restored_notice(const char *cwd, int exports, char *buf, size_t n);
+/* Render AskUserQuestion arguments ({questions:[{question,header,options,
+ * multiSelect}]}) for the approval pane. NULL when malformed/no questions. */
+char *ux_questions_text(const char *json);
 /* Parse /autocompact's argument: 1 = apply a new pct, 0 = just show the
  * current one (empty/status), -1 = invalid. */
 int ux_autocompact_parse(const char *arg, int current, int *pct);

@@ -7,6 +7,10 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `AskUserQuestion` lets the model ask up to four short questions. The
+  question and options render in the approval pane, the answer field opens for
+  typing, and the answer (or a dismissal notice) returns as the tool result.
+  `ux_questions_text` is covered by `test_ux`.
 - `/background` moves the current session to the Agents Hub, matching the
   Ctrl+B action: the TUI detaches from the conversation and the session keeps
   running.

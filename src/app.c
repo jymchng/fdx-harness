@@ -8204,6 +8204,7 @@ static void dispatch(App *ap, Key *k) {
         case ST_APPROVAL: {
             TuiSession *t = app_pending_approval_session(ap);
             int is_plan = t && !strcmp(t->appr_kind, "plan");
+            int is_question = t && !strcmp(t->appr_kind, "question");
             int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title);
             UxPermOption opts[UX_PERM_OPTION_COUNT];
             int nopts = is_plan ? 3 : ux_perm_options(is_exec, opts);
@@ -8213,7 +8214,10 @@ static void dispatch(App *ap, Key *k) {
                     case K_TAB: ap->appr_comment_open = 0; return;
                     case K_ENTER: {
                         if (t) {
-                            if (is_plan) {
+                            if (is_question) {
+                                if (ap->appr_comment.len) tui_approve_ex(t, 0, ap->appr_comment.s);
+                                else tui_reject_ex(t, "no answer");
+                            } else if (is_plan) {
                                 char *note = plan_decision_note(ap, t);
                                 if (ap->appr_sel == UX_PLAN_KEEP) tui_reject_ex(t, note);
                                 else {
@@ -8309,6 +8313,11 @@ static void dispatch(App *ap, Key *k) {
                     break;
                 }
                 case K_ENTER: {
+                    if (is_question) {          /* focus the answer field */
+                        ap->appr_comment_open = 1;
+                        ap->dirty = 1;
+                        break;
+                    }
                     /* "No" first opens the feedback field, like the
                      * reference's "What should Claude do instead?": the note
                      * goes back to the model with the denial. */
@@ -8525,7 +8534,9 @@ int app_run(App *ap) {
                     ap->state = ST_APPROVAL;
                     ap->appr_sel = 0;
                     ap->appr_plan_off = 0;
-                    ap->appr_comment_open = 0;
+                    ap->appr_comment_open =
+        (app_pending_approval_session(ap) &&
+         !strcmp(app_pending_approval_session(ap)->appr_kind, "question")) ? 1 : 0;
                     sb_clear(&ap->appr_comment);
                 }
             }
@@ -8580,7 +8591,9 @@ int app_run(App *ap) {
             ap->appr_sel = 0;
             ap->appr_plan_off = 0;
             ap->appr_plan_edited = 0;
-            ap->appr_comment_open = 0;
+            ap->appr_comment_open =
+        (app_pending_approval_session(ap) &&
+         !strcmp(app_pending_approval_session(ap)->appr_kind, "question")) ? 1 : 0;
             sb_clear(&ap->appr_comment);
             ap->dirty = 1;
         }
