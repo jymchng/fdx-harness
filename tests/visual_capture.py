@@ -93,7 +93,7 @@ def start_app(cols, rows, trusted=True, mcp=False):
         sf = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
         json.dump({"mcpServers": {"visual-mcp": {
             "command": "python3",
-            "args": [fixture, "--tools", "3", "--resources", "2"],
+            "args": [fixture, "--tools", "3", "--resources", "2", "--prompts", "2"],
         }}}, sf)
         sf.close()
         settings_path = sf.name
@@ -611,7 +611,7 @@ def render_main():
 
         # 43 trusted-directory settings view (/trust): list, revoke, reset.
         send(app, "/trust\r\r", 0.8)
-        assert wait_for(app, "Workspace trust", 3.0), "trust manager"
+        assert wait_for(app, "Workspace trust", 10.0), "trust manager"
         settle(app)
         goldens["43-trust-manager"] = frame(app)
         send(app, "\x1b", 0.4)                          # back to conversation

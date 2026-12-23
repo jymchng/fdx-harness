@@ -1490,6 +1490,15 @@ static void summary_verb(const char *summary, char *out, size_t n) {
     out[i] = 0;
 }
 
+/* Only file-oriented tool rows consolidate: shell commands carry distinct
+ * output and must stay separate (the PTY smoke asserts it). */
+static int groupable_verb(const char *verb) {
+    return !strcmp(verb, "Read") || !strcmp(verb, "Listed") ||
+           !strcmp(verb, "Searched") || !strcmp(verb, "Modified") ||
+           !strcmp(verb, "Created") || !strcmp(verb, "Deleted") ||
+           !strcmp(verb, "Checked");
+}
+
 /* Shell runs carry their output in the row detail, so they are never folded
  * into a count row (the output would disappear). */
 static int summary_is_shell(const char *summary) {
@@ -1558,6 +1567,7 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
             if (!ok) { runlen[i++] = 1; continue; }
             char verb[32];
             summary_verb(m->act.summary, verb, sizeof verb);
+            if (!groupable_verb(verb)) { runlen[i++] = 1; continue; }
             size_t r = 1;
             while (i + r < c->n) {
                 Msg *q = c->msgs[i + r];
@@ -1567,7 +1577,7 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
                     summary_is_shell(q->act.summary)) break;
                 char v2[32];
                 summary_verb(q->act.summary, v2, sizeof v2);
-                if (strcmp(v2, verb)) break;
+                if (strcmp(v2, verb) || !groupable_verb(v2)) break;
                 r++;
             }
             runlen[i] = r;

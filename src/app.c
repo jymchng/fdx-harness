@@ -2127,7 +2127,7 @@ static void cmd_mcp(App *ap, const char *arg) {
         }
     }
     int ok = 0;
-    JVal *st = NULL, *tl = NULL, *rs = NULL;
+    JVal *st = NULL, *tl = NULL, *rs = NULL, *pm = NULL;
     if (ipc_client_request(t->cl, "mcp.status", j_obj(), 1500, &ok, &st) != 0 || !ok) {
         j_free(st);
         sys_msg_error(ap, "MCP: could not read server status.");
@@ -2141,13 +2141,18 @@ static void cmd_mcp(App *ap, const char *arg) {
     if (ipc_client_request(t->cl, "mcp.resources", j_obj(), 1500, &ok, &rs) != 0 || !ok) {
         j_free(rs); rs = NULL;
     }
+    ok = 0;
+    if (ipc_client_request(t->cl, "mcp.prompts", j_obj(), 1500, &ok, &pm) != 0 || !ok) {
+        j_free(pm); pm = NULL;
+    }
     JVal *tools = tl ? j_obj_get(tl, "mcp_tools") : NULL;
-    size_t ns = j_arr_len(st), nt = j_arr_len(tools), nr = j_arr_len(rs);
+    size_t ns = j_arr_len(st), nt = j_arr_len(tools), nr = j_arr_len(rs), np = j_arr_len(pm);
     Sb b; sb_init(&b);
     if (ns == 0) {
         sb_add(&b, "MCP: no servers configured.");
     } else {
-        sb_addf(&b, "MCP servers: %zu · %zu tools · %zu resources\n", ns, nt, nr);
+        sb_addf(&b, "MCP servers: %zu · %zu tools · %zu resources · %zu prompts\n",
+                ns, nt, nr, np);
         for (size_t i = 0; i < ns; i++) {
             JVal *s = j_arr_get(st, i);
             const char *name = j_as_str(j_obj_get(s, "name"), "?");
@@ -2158,9 +2163,10 @@ static void cmd_mcp(App *ap, const char *arg) {
             const char *state = disabled ? "disabled"
                               : alive ? (init ? "connected" : "starting")
                               : "disconnected";
-            sb_addf(&b, "\n%s [%s] %s · %ld tools · %ld resources\n", name, scope,
+            sb_addf(&b, "\n%s [%s] %s · %ld tools · %ld resources · %ld prompts\n", name, scope,
                     state, j_as_long(j_obj_get(s, "tools"), 0),
-                    j_as_long(j_obj_get(s, "resources"), 0));
+                    j_as_long(j_obj_get(s, "resources"), 0),
+                    j_as_long(j_obj_get(s, "prompts"), 0));
             const char *cmd = j_as_str(j_obj_get(s, "command"), "");
             if (cmd[0]) sb_addf(&b, "  command: %s\n", cmd);
             for (size_t k = 0; k < nt; k++) {
@@ -2176,6 +2182,12 @@ static void cmd_mcp(App *ap, const char *arg) {
                 sb_addf(&b, "  topic %s - %s\n", j_as_str(j_obj_get(r, "uri"), "?"),
                         j_as_str(j_obj_get(r, "name"), ""));
             }
+            for (size_t k = 0; k < np; k++) {
+                JVal *pr = j_arr_get(pm, k);
+                if (strcmp(j_as_str(j_obj_get(pr, "server"), ""), name) != 0) continue;
+                sb_addf(&b, "  prompt %s - %.160s\n", j_as_str(j_obj_get(pr, "name"), "?"),
+                        j_as_str(j_obj_get(pr, "description"), ""));
+            }
         }
         sb_add(&b, "\n/mcp reconnect|disable|enable <server> · disable/enable persist to .fdx/settings.local.json (FDX_MCP_PERSIST=0 = this session only).");
     }
@@ -2184,6 +2196,7 @@ static void cmd_mcp(App *ap, const char *arg) {
     j_free(st);
     j_free(tl);
     j_free(rs);
+    j_free(pm);
 }
 
 static void cmd_export(App *ap, const char *arg) {
@@ -2514,6 +2527,7 @@ void app_do_command(App *ap, const char *line) {
     if (canon) snprintf(cmd, sizeof cmd, "%s", canon);
 
     if (!strcmp(cmd, "/help")) cmd_help(ap);
+    else if (!strcmp(cmd, "/keybindings")) sys_msg(ap, ux_keybinding_help());
     else if (!strcmp(cmd, "/clear")) {
         if (ap->cur) { tui_clear_history(ap->cur); sys_msg(ap, "Conversation cleared."); }
     } else if (!strcmp(cmd, "/compact")) {
@@ -4428,18 +4442,66 @@ const char *agent_note(const App *ap, const char *name) {
     return "";
 }
 
-static void agent_note_set(App *ap, const char *name, const char *note) {
-    if (!name || !*name) return;
+/* Notes live in the project's local settings under "agentNotes". */
+static void agent_notes_path(App *ap, char *out, size_t n) {
+    perm_scope_path(ap, "local", out, n);
+}
+
+static void agent_notes_load(App *ap) {
+    ap->agent_nnotes = 0;
+    char path[1024];
+    agent_notes_path(ap, path, sizeof path);
+    SettingsKV kv[FDX_SETTINGS_KV_MAX];
+    size_t n = 0;
+    if (config_settings_object_read(path, "agentNotes", kv, FDX_SETTINGS_KV_MAX, &n) != 0)
+        return;                            /* corrupt: start empty, never crash */
+    for (size_t i = 0; i < n && ap->agent_nnotes < 32; i++) {
+        snprintf(ap->agent_notes[ap->agent_nnotes].name,
+                 sizeof ap->agent_notes[0].name, "%.31s", kv[i].key);
+        snprintf(ap->agent_notes[ap->agent_nnotes].note,
+                 sizeof ap->agent_notes[0].note, "%.127s", kv[i].value);
+        ap->agent_nnotes++;
+    }
+}
+
+static int agent_notes_save(App *ap) {
+    char path[1024];
+    agent_notes_path(ap, path, sizeof path);
+    SettingsKV kv[FDX_SETTINGS_KV_MAX];
+    size_t n = 0;
+    for (int i = 0; i < ap->agent_nnotes && n < FDX_SETTINGS_KV_MAX; i++) {
+        snprintf(kv[n].key, sizeof kv[n].key, "%s", ap->agent_notes[i].name);
+        snprintf(kv[n].value, sizeof kv[n].value, "%s", ap->agent_notes[i].note);
+        n++;
+    }
+    char err[160] = "";
+    if (config_settings_object_update(path, "agentNotes", kv, n,
+                                      FDX_SETTINGS_KV_MAX, err, sizeof err) != 0) {
+        snprintf(ap->team_note, sizeof ap->team_note, "%s",
+                 err[0] ? err : "could not save the note");
+        ap->team_note_err = 1;
+        return -1;
+    }
+    return 0;
+}
+
+static int agent_note_set(App *ap, const char *name, const char *note) {
+    if (!name || !*name) return -1;
     for (int i = 0; i < ap->agent_nnotes; i++) {
         if (strcmp(ap->agent_notes[i].name, name) != 0) continue;
         snprintf(ap->agent_notes[i].note, sizeof ap->agent_notes[i].note, "%s", note ? note : "");
-        return;
+        return agent_notes_save(ap);
     }
-    if (ap->agent_nnotes >= 32) return;
+    if (ap->agent_nnotes >= 32) {           /* cap: drop the oldest note */
+        memmove(&ap->agent_notes[0], &ap->agent_notes[1],
+                31 * sizeof ap->agent_notes[0]);
+        ap->agent_nnotes = 31;
+    }
     snprintf(ap->agent_notes[ap->agent_nnotes].name, sizeof ap->agent_notes[0].name, "%s", name);
     snprintf(ap->agent_notes[ap->agent_nnotes].note, sizeof ap->agent_notes[0].note, "%s",
              note ? note : "");
     ap->agent_nnotes++;
+    return agent_notes_save(ap);
 }
 
 static void team_toggle_mark(App *ap, const char *name) {
@@ -5893,13 +5955,16 @@ static void dispatch(App *ap, Key *k) {
                     case K_HOME: ed_home(&ap->team_note_ed); break;
                     case K_END: ed_end(&ap->team_note_ed); break;
                     case CTRL_KEY('u'): ed_kill_home(&ap->team_note_ed); break;
-                    case K_ENTER:
-                        agent_note_set(ap, ap->team_note_id, ap->team_note_ed.buf.s);
+                    case K_ENTER: {
+                        int rc = agent_note_set(ap, ap->team_note_id, ap->team_note_ed.buf.s);
                         ap->team_note_active = 0;
-                        snprintf(ap->team_note, sizeof ap->team_note, "note saved for %s",
-                                 ap->team_note_id);
-                        ap->team_note_err = 0;
+                        if (rc == 0) {
+                            snprintf(ap->team_note, sizeof ap->team_note,
+                                     "note saved for %s (project settings)", ap->team_note_id);
+                            ap->team_note_err = 0;
+                        }
                         break;
+                    }
                     case K_ESC:
                         ap->team_note_active = 0;
                         break;
@@ -6969,6 +7034,7 @@ TuiSession *sel = NULL;
 
 int app_run(App *ap) {
     skills_load(ap);
+    agent_notes_load(ap);
     ap->sweeper = sweeper_new(&ap->smgr.rt);
     ap->dirty = 1;
     while (ap->state != ST_EXIT) {

@@ -29,7 +29,8 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
-- Per-agent notes: `N` in the team panel edits a short local note for the selected agent (saved for this TUI session, shown in the expanded row and the subagent transcript header). Notes are included in Markdown/JSON roster exports (new `Note` column/field) and participate in import diffs.
+- MCP prompts are discovered (`prompts/list`, paginated), counted in `mcp.status`, exposed as `mcp.prompts` over IPC, and listed in the `/mcp` report as `prompt <name> - <description>` rows.
+- Per-agent notes: `N` in the team panel edits a short note for the selected agent, persisted per project in `.fdx/settings.local.json` (`agentNotes`) with an atomic, merge-preserving write, unknown-key preservation and a 32-note cap (oldest pruned); corrupt entries are ignored on load and refused on save. Notes appear in the expanded row, the subagent transcript header, and Markdown/JSON roster exports/import diffs.
 - Roster import duplicate policy: `D` in the diff view cycles keep-first (default), keep-last and merge-fields; merge-fields shows a preview of the resulting row in the warning line. `ux_roster_parse_policy` is covered in `tests/test_ux` and the import stays read-only.
 - Team roster import validation: the diff view now warns precisely about duplicate agent names, unknown or missing fields, unrecognized statuses and mixed Markdown/JSON rows, without applying anything (first duplicate kept, bad rows skipped). `ux_roster_parse_ex` collects the warnings and `tests/test_ux` covers each case.
 - Team roster diff detail: `I` imports a roster and now shows field-level changes per agent (status, task, parent, queued count) plus a summary bar. In the diff view `M`/`J` switch the rendered diff between Markdown and JSON and `C` copies it to the yank ring; it stays strictly read-only.
