@@ -16,7 +16,7 @@
     2 task: create notes.txt
     … +1 lines (ctrl+o to expand)
 
-  Created notes.txt.
+● Created notes.txt.
                                                  ↑ 66 lines above · End = latest
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"

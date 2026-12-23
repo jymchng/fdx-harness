@@ -10,7 +10,7 @@
 ⏺ Read README.md  ✓
   ⎿ Reading README.md
 
-  README.md — 8 lines, 0.1 KB.
+● README.md — 8 lines, 0.1 KB.
 
   Outline of what I see:
 
