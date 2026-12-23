@@ -22,6 +22,10 @@ project uses [Semantic Versioning](https://semver.org/).
   user sees it as `☐/◐/☑` rows with a done/in-progress summary. The list lives
   on the session engine (`todo.list` over IPC), is capped at 64 items and is
   validated before it is stored; `ux_todo_list_text` is covered by `test_ux`.
+- The model can call the tools of connected MCP servers
+  (`mcp__<server>__<tool>`), in both API dialects and through the usual
+  approval gate. Agents can use a server at the same time, interrupting the
+  agent ends its call, and servers get `FDX_SESSION_ID`.
 - `/insights` writes a self-contained HTML report of recent session logs
   (`~/.local/state/fdx/sessions/*.log`, newest first, up to 100): per-session
   size, modified time and ERROR-line count, plus totals. The page builder is

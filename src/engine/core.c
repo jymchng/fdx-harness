@@ -49,9 +49,11 @@ int engine_init(Engine *e, AgentMgr *mgr, const Config *cfg,
 
 void engine_set_mcp(Engine *e,
                     int (*call)(void *ud, const char *tool, const char *args_json,
-                                char **out, char *err, size_t errn),
+                                volatile int *cancel, char **out, char *err, size_t errn),
+                    JVal *(*tools)(void *ud),
                     void *ud) {
     e->mcp_call = call;
+    e->mcp_tools = tools;
     e->mcp_ud = ud;
 }
 
@@ -765,7 +767,7 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
         else {
             char *mout = NULL;
             char merr[256] = "";
-            int mrc = e->mcp_call(e->mcp_ud, tool, p ? p : "{}", &mout, merr, sizeof merr);
+            int mrc = e->mcp_call(e->mcp_ud, tool, p ? p : "{}", NULL, &mout, merr, sizeof merr);
             if (mrc == 0) {
                 tr = tr_ok(mout);      /* takes ownership */
             } else {

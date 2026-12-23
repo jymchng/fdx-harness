@@ -30,6 +30,7 @@
 #include "../engine/hooks.h"
 #include "../ipc/json.h"
 #include "../diffutil.h"
+#include "prompt_cache.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -1207,12 +1208,15 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         else {
             char *mout = NULL;
             char merr[256] = "";
-            int mrc = eng->mcp_call(eng->mcp_ud, name, p ? p : "{}", &mout, merr, sizeof merr);
+            int mrc = eng->mcp_call(eng->mcp_ud, name, p ? p : "{}", &a->cancel,
+                                    &mout, merr, sizeof merr);
             if (mrc == 0) {
                 tr = tr_ok(mout);          /* takes ownership */
             } else {
                 tr = tr_err("%s", merr[0] ? merr : "MCP call failed");
-                free(mout);
+                /* merr is short: give the model the tool's whole error text */
+                if (mout && *mout) { free(tr.err); tr.err = mout; }
+                else free(mout);
             }
         }
     }
@@ -1526,6 +1530,23 @@ static int eng_tool_json(void *ud, const char *name, const char *args_json,
     return eng_tool(ud, name, args_json, NULL, NULL, out, outlen, fail);
 }
 
+/* MCP tools for the model: all of the session's, minus those a permission
+ * rule denies whatever their arguments are. */
+static JVal *eng_mcp_tools(void *ud) {
+    EngCtx *c = ud;
+    Engine *e = c->mgr ? c->mgr->eng : NULL;
+    if (!e || !e->mcp_call || !e->mcp_tools) return NULL;
+    JVal *all = e->mcp_tools(e->mcp_ud), *arr = j_arr();
+    for (size_t i = 0; i < j_arr_len(all); i++) {
+        JVal *t = j_arr_get(all, i);
+        const char *name = j_as_str(j_obj_get(t, "name"), "");
+        if (perm_evaluate(c->cfg, name, "") == PERM_DENY) continue;
+        j_arr_add(arr, prompt_cache_clone(t));
+    }
+    j_free(all);
+    return arr;
+}
+
 /* ---- thread body ---- */
 typedef struct { AgentMgr *mgr; Agent *a; } EngArg;
 
@@ -1546,6 +1567,7 @@ static void *engine_main(void *arg) {
     c.ops.retry = eng_retry;
     c.ops.tool = eng_tool;
     c.ops.tool_json = eng_tool_json;
+    c.ops.mcp_tools = eng_mcp_tools;
     c.ops.cancel = &c.a->cancel;
     c.ops.root = a_root(&c);
 
