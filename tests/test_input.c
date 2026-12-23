@@ -421,6 +421,7 @@ static void test_shell_completion(void) {
     CHECK(ed_shell_builtin_parse("cdx", &builtin, &barg) == 0);
     CHECK(ed_shell_builtin_parse("pwd", &builtin, &barg) == 1 && builtin == ED_SHELL_BUILTIN_PWD);
     CHECK(ed_shell_builtin_parse("env", &builtin, &barg) == 1 && builtin == ED_SHELL_BUILTIN_ENV);
+    CHECK(ed_shell_builtin_parse("env FOO=bar cmd", &builtin, &barg) == 0);
     CHECK(ed_shell_builtin_parse("unset FOO", &builtin, &barg) == 1 && builtin == ED_SHELL_BUILTIN_UNSET && !strcmp(barg, "FOO"));
     CHECK(ed_shell_builtin_parse("reset-shell", &builtin, &barg) == 1 && builtin == ED_SHELL_BUILTIN_RESET);
     CHECK(ed_shell_builtin_parse("unset", &builtin, &barg) == 0);

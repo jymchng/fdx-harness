@@ -12,13 +12,14 @@
 #include <strings.h>
 #include <unistd.h>
 
-static int secret_name(const char *name) {
-    static const char *const parts[] = {
-        "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "COOKIE",
-        "PRIVATE", "API_KEY", "APIKEY", "ACCESS_KEY", "AUTH", NULL,
-    };
-    for (int i = 0; parts[i]; i++) if (strcasestr(name, parts[i])) return 1;
-    return 0;
+/* mkstemp needs the directory to exist; the config dir may not on first use. */
+static void ensure_parent_dir(const char *path) {
+    char dir[1024];
+    snprintf(dir, sizeof dir, "%s", path);
+    char *slash = strrchr(dir, '/');
+    if (!slash) return;
+    *slash = 0;
+    if (dir[0]) (void)fs_mkdir_p(dir);
 }
 
 static int valid_export(const char *entry) {
@@ -30,7 +31,7 @@ static int valid_export(const char *entry) {
     if (len >= sizeof name) return 0;
     memcpy(name, entry, len);
     name[len] = 0;
-    if (secret_name(name)) return 0;
+    if (env_name_is_secret(name)) return 0;
     return 1;
 }
 
@@ -48,10 +49,7 @@ int shellstate_save(const char *path, const char *cwd,
     j_free(root);
     if (!dump) return -1;
 
-    char dir[1024];
-    snprintf(dir, sizeof dir, "%s", path);
-    char *slash = strrchr(dir, '/');
-    if (slash) { *slash = 0; if (dir[0]) fs_mkdir_p(dir); }
+    ensure_parent_dir(path);
     char tmp[1100];
     snprintf(tmp, sizeof tmp, "%s.XXXXXX", path);
     int fd = mkstemp(tmp);
@@ -141,6 +139,7 @@ static int profile_root_store(const char *path, JVal *root) {
     char *dump = j_dump(root);
     j_free(root);
     if (!dump) return -1;
+    ensure_parent_dir(path);
     char tmp[1100];
     snprintf(tmp, sizeof tmp, "%s.XXXXXX", path);
     int fd = mkstemp(tmp);

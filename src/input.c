@@ -224,6 +224,9 @@ int ed_shell_builtin_parse(const char *cmd, int *kind, const char **arg) {
         const char *rest = p + len;
         while (*rest == ' ' || *rest == '\t') rest++;
         if (table[i].needs_arg && !*rest) return 0;
+        /* `env` alone lists the tracked exports; `env NAME=x cmd` is a real
+         * command and must run through the shell. */
+        if (table[i].kind == ED_SHELL_BUILTIN_ENV && *rest) return 0;
         *kind = table[i].kind;
         if (arg) *arg = rest;
         return 1;

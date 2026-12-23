@@ -460,6 +460,27 @@ int main(void) {
         CHECK(shellstate_profile_delete(profiles, "work") == 0);
         CHECK(shellstate_profile_list(profiles, names, 4, active, sizeof active) == 0 && !active[0]);
         unlink(profiles);
+
+        /* Saving a profile creates the config directory on first use. */
+        char nested_dir[200], nested[256], rmcmd[512];
+        snprintf(nested_dir, sizeof nested_dir, "/tmp/fdx-test-shellprofiles-dir-%ld", (long)getpid());
+        snprintf(nested, sizeof nested, "%s/a/b/profiles.json", nested_dir);
+        snprintf(rmcmd, sizeof rmcmd, "rm -rf %s", nested_dir);
+        system(rmcmd);
+        CHECK(shellstate_profile_save(nested, "work", "/tmp", ex, 3) == 0);
+        CHECK(access(nested, F_OK) == 0);
+        system(rmcmd);
+
+        /* The TUI and the persistence layer share one export cap. */
+        char many[SHELLSTATE_MAX_EXPORTS + 1][SHELLSTATE_EXPORT_LEN];
+        for (int i = 0; i <= SHELLSTATE_MAX_EXPORTS; i++)
+            snprintf(many[i], sizeof many[i], "E%d=%d", i, i);
+        CHECK(shellstate_save(state, "/tmp", many, SHELLSTATE_MAX_EXPORTS + 1) == 0);
+        char gotmany[SHELLSTATE_MAX_EXPORTS + 1][SHELLSTATE_EXPORT_LEN];
+        int gn = shellstate_load(state, cwd, sizeof cwd, gotmany, SHELLSTATE_MAX_EXPORTS + 1);
+        CHECK(gn == SHELLSTATE_MAX_EXPORTS);
+        CHECK(strncmp(gotmany[gn - 1], "E15=", 4) == 0);
+        CHECK(shellstate_clear(state) == 0);
     }
 
     smgr_free(&mgr);

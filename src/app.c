@@ -44,6 +44,7 @@ static void toast(App *ap, UxToastKind kind, const char *text);
 static void sh_quote(char *out, size_t n, const char *s);
 static void app_shell_state_save(App *ap);
 static void app_shell_state_restore(App *ap);
+static void app_shell_profiles_path(char *buf, size_t n);
 
 static JVal *team_agent_by_name(App *ap, const char *name);
 static void team_mark_acked(App *ap, const char *name);
@@ -2050,6 +2051,13 @@ static void app_shell_state_save(App *ap) {
  * file. Switching sessions therefore never leaks another session's cwd. */
 static void app_shell_state_restore(App *ap) {
     ap->shell_profile[0] = 0;
+    /* Bring back the profile name the user last applied (the file's active
+     * pointer); editing the state later marks it custom and clears this. */
+    char profiles[1024];
+    app_shell_profiles_path(profiles, sizeof profiles);
+    char names[SHELLSTATE_MAX_PROFILES][SHELLSTATE_PROFILE_NAME], active[SHELLSTATE_PROFILE_NAME] = "";
+    if (shellstate_profile_list(profiles, names, SHELLSTATE_MAX_PROFILES, active, sizeof active) >= 0 && active[0])
+        snprintf(ap->shell_profile, sizeof ap->shell_profile, "%s", active);
     if (ap->root && ap->root[0]) snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%s", ap->root);
     else if (!getcwd(ap->shell_cwd, sizeof ap->shell_cwd)) snprintf(ap->shell_cwd, sizeof ap->shell_cwd, ".");
     snprintf(ap->shell_prev_cwd, sizeof ap->shell_prev_cwd, "%.1023s", ap->shell_cwd);
@@ -2063,7 +2071,7 @@ static void app_shell_state_restore(App *ap) {
     if (n < 0) { sys_msg_error(ap, "saved shell state is corrupt; starting from the project root."); return; }
     if (cwd[0]) snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%s", cwd);
     snprintf(ap->shell_prev_cwd, sizeof ap->shell_prev_cwd, "%.1023s", ap->shell_cwd);
-    for (int i = 0; i < n && i < 16; i++) snprintf(ap->shell_exports[i], sizeof ap->shell_exports[i], "%.255s", exports[i]);
+    for (int i = 0; i < n && i < SHELLSTATE_MAX_EXPORTS; i++) snprintf(ap->shell_exports[i], sizeof ap->shell_exports[i], "%.255s", exports[i]);
     ap->shell_nexports = n;
     if (cwd[0] || n > 0) {
         char notice[1200];
@@ -2072,12 +2080,26 @@ static void app_shell_state_restore(App *ap) {
     }
 }
 
+/* 1 when path is an existing directory; writes its canonical form. */
+static int shell_cwd_valid(const char *path, char *out, size_t n) {
+    char resolved[4096];
+    struct stat st;
+    if (!path || !path[0] || !realpath(path, resolved)) return 0;
+    if (stat(resolved, &st) != 0 || !S_ISDIR(st.st_mode)) return 0;
+    size_t len = strlen(resolved);
+    if (len >= n) return 0;
+    memcpy(out, resolved, len + 1);
+    return 1;
+}
+
 static void app_shell_profiles_path(char *buf, size_t n) {
     char *home = fs_home_dir();
     snprintf(buf, n, "%s/.config/fdx/shell-profiles.json", home);
     free(home);
 }
 
+/* Editing cwd/exports while a profile is active makes the state custom: the
+ * badge and the persisted active pointer must agree, so both are cleared. */
 static void app_shell_profile_mark_custom(App *ap) {
     if (!ap->shell_profile[0]) return;
     char path[1024];
@@ -2117,7 +2139,12 @@ static void app_shell_profile_handle(App *ap, int action, const char *name) {
         char cwd[1024], exports[SHELLSTATE_MAX_EXPORTS][SHELLSTATE_EXPORT_LEN];
         int n = shellstate_profile_apply(path, clean, cwd, sizeof cwd, exports, SHELLSTATE_MAX_EXPORTS);
         if (n < 0) { sys_msg_error(ap, xstrdupf("No shell profile named \"%s\".", clean)); return; }
-        if (cwd[0]) snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%s", cwd);
+        char resolved[4096];
+        if (cwd[0] && !shell_cwd_valid(cwd, resolved, sizeof resolved)) {
+            sys_msg_error(ap, xstrdupf("Shell profile \"%s\" points at a missing directory: %s", clean, cwd));
+            return;
+        }
+        if (cwd[0]) snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%.1023s", resolved);
         snprintf(ap->shell_prev_cwd, sizeof ap->shell_prev_cwd, "%s", ap->shell_cwd);
         ap->shell_nexports = 0;
         for (int i = 0; i < n; i++) snprintf(ap->shell_exports[i], sizeof ap->shell_exports[i], "%.255s", exports[i]);
@@ -2247,9 +2274,11 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
             for (int i = 0; i < ap->shell_nexports; i++)
                 if (!strncmp(ap->shell_exports[i], name, nlen) && ap->shell_exports[i][nlen] == '=') { at = i; break; }
             if (at < 0) {
-                if (ap->shell_nexports >= 16) {
-                    memmove(ap->shell_exports[0], ap->shell_exports[1], sizeof ap->shell_exports[0] * 15);
-                    ap->shell_nexports = 15;
+                if (ap->shell_nexports >= SHELLSTATE_MAX_EXPORTS) {
+                    memmove(ap->shell_exports[0], ap->shell_exports[1],
+                            sizeof ap->shell_exports[0] * (SHELLSTATE_MAX_EXPORTS - 1));
+                    ap->shell_nexports = SHELLSTATE_MAX_EXPORTS - 1;
+                    sys_msg(ap, "Export limit reached; the oldest export was dropped.");
                 }
                 at = ap->shell_nexports++;
             }

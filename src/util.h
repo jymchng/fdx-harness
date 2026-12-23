@@ -66,5 +66,8 @@ int64_t now_ms(void);
 void msleep(int ms);
 void now_str(char *buf, size_t n);         /* "%Y-%m-%d %H:%M" */
 uint64_t hash_str(const char *s);
+/* 1 when an environment variable name looks like it holds a secret. One
+ * policy shared by persistence (shellstate) and display (ux). */
+int env_name_is_secret(const char *name);
 
 #endif
