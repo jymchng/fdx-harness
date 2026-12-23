@@ -170,6 +170,9 @@ in the tmux study under `research/fdx/parity-input/`.
 - **Bidi display:** for display only, LTR code/path runs inside RTL text are
   isolated with LRI/PDI (the buffer is never changed), brackets are mirrored
   in RTL context, and the cursor column comes from a simplified visual mapping
-  - an offset inside an RTL run is measured from the run's right edge. This is
-  not full UAX #9; it covers mixed input on one line, and the terminal still
-  decides final visual order.
+  - an offset inside an RTL run is measured from the run's right edge. Every
+  prompt and row uses it through `ux_bidi_clip()`: the conversation and New
+  Session input, the hub rename/spawn/reply bars, the resume rename, the
+  reverse-search line, popup rows and the approval comment/feedback field.
+  This is not full UAX #9; it covers mixed input on one line, and the terminal
+  still decides final visual order.

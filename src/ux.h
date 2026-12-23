@@ -375,7 +375,10 @@ typedef enum {
 } UxMode;
 
 const char *ux_mode_label(UxMode m);   /* "manual", "accept edits on", ... */
-const char *ux_mode_pill(UxMode m);    /* "⏵⏵ accept edits on" style pill or NULL */
+const char *ux_mode_pill(UxMode m);
+/* Display form of mixed text for a prompt/row: bidi-isolated when it contains
+ * RTL, then clipped to width. Owned; the logical buffer is never touched. */
+char *ux_bidi_clip(const char *s, int width);    /* "⏵⏵ accept edits on" style pill or NULL */
 UxMode ux_mode_next(UxMode m);
 /* Canonical Claude Code name for the session IPC ("default", "acceptEdits",
  * "plan", "auto", "dontAsk", "bypassPermissions"). */

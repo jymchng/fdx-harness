@@ -1456,6 +1456,13 @@ int ux_toast_hit(const UxToastStack *s, int x, int y, int footer_y, int width) {
     return -1;
 }
 
+char *ux_bidi_clip(const char *s, int width) {
+    char *disp = utf8_bidi_display(s ? s : "");
+    char *cut = ellipsize(disp ? disp : "", width);
+    free(disp);
+    return cut;
+}
+
 const char *ux_mode_label(UxMode m) {
     switch (m) {
         case UX_MODE_MANUAL:      return "manual";
