@@ -4039,13 +4039,14 @@ static void dispatch(App *ap, Key *k) {
         }
         case ST_NEW_AGENT: {
             Editor *e = &ap->new_ed;
+            if (k->code == K_CHAR && k->cp == '?' && e->buf.len == 0) {
+                app_show_help(ap);
+                break;
+            }
+            if (k->code == CTRL_KEY('u')) { ed_clear(e); break; }
+            /* arrows/home/end/delete/kills work like every other prompt */
+            if (ed_key(e, k->code, k->cp)) break;
             switch (k->code) {
-                case K_CHAR:
-                    if (k->cp == '?' && e->buf.len == 0) app_show_help(ap);
-                    else ed_insert_cp(e, k->cp);
-                    break;
-                case K_BSP: ed_backspace(e); break;
-                case CTRL_KEY('u'): ed_clear(e); break;
                 case K_ENTER: {
                     if (ed_backslash_newline(e)) break;
                     char *task = ed_submit(e);

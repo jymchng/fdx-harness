@@ -352,6 +352,25 @@ int utf8_canonical_eq(const char *a, const char *b) {
 }
 
 /* CJK locales traditionally draw ambiguous characters double-width. */
+/* Right-to-left scripts fdx may see in input (Hebrew, Arabic and their
+ * presentation blocks). Used to document/steer bidi handling. */
+int utf8_cp_rtl(uint32_t cp) {
+    return (cp >= 0x0590 && cp <= 0x05FF) || (cp >= 0x0600 && cp <= 0x06FF) ||
+           (cp >= 0x0700 && cp <= 0x074F) || (cp >= 0x0750 && cp <= 0x077F) ||
+           (cp >= 0x08A0 && cp <= 0x08FF) || (cp >= 0xFB1D && cp <= 0xFDFF) ||
+           (cp >= 0xFE70 && cp <= 0xFEFF);
+}
+
+int utf8_has_rtl(const char *s) {
+    if (!s) return 0;
+    size_t i = 0, len = strlen(s);
+    while (i < len) {
+        int w;
+        if (utf8_cp_rtl(utf8_next(s, len, &i, &w))) return 1;
+    }
+    return 0;
+}
+
 int utf8_ambiguous_wide_from_locale(void) {
     const char *l = getenv("LC_ALL");
     if (!l || !*l) l = getenv("LC_CTYPE");

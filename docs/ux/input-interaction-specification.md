@@ -160,3 +160,10 @@ in the tmux study under `research/fdx/parity-input/`.
   column by default and two with `[ui] ambiguous_width = "wide"` (or
   `FDX_AMBIGUOUS_WIDTH=wide`); `"auto"` follows a CJK locale. CJK and emoji are
   always double-width, independent of the setting.
+- **Bidirectional text:** Hebrew/Arabic ranges are classified
+  (`utf8_cp_rtl`, `utf8_has_rtl`). Editing stays in logical order and stays
+  grapheme-aware; fdx does not reorder the display itself, so visual order is
+  whatever the terminal's bidi support produces. Every prompt - including New
+  Session - now shares `ed_key()` for arrows, Home/End, Delete and the kill
+  keys, so mixed RTL/LTR text can be edited everywhere (the tmux study in
+  `research/fdx/parity-input/` found the New Session prompt ignored arrows).

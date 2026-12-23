@@ -133,6 +133,13 @@ int main(void) {
         free(nfd);
     }
 
+    /* RTL script detection for mixed input */
+    CHECK(utf8_cp_rtl(0x05D0));        /* Hebrew alef */
+    CHECK(utf8_cp_rtl(0x0645));        /* Arabic meem */
+    CHECK(!utf8_cp_rtl('a'));
+    CHECK(utf8_has_rtl("abc \u05D0\u05D1 xyz"));
+    CHECK(!utf8_has_rtl("plain ascii"));
+
     if (fails == 0) { printf("test_text: OK\n"); return 0; }
     return 1;
 }
