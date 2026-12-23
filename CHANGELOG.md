@@ -11,6 +11,8 @@ project uses [Semantic Versioning](https://semver.org/).
   version, OS, project, runtime, log path, provider/model, session) to
   `~/.local/state/fdx/bug-reports/` and points at the issue tracker;
   `ux_bug_report_text` is covered by `test_ux`.
+- `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu
+  without restarting, reporting how many skills are loaded.
 - `fdx session logs <id>` prints a session's log file
   (`~/.local/state/fdx/sessions/<id>.log`, the same file the session process
   writes), completing the documented `logs` parity gap for background
