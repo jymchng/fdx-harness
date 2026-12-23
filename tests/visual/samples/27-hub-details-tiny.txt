@@ -13,4 +13,4 @@ Details · session-XXXXXXXX
   agents · 1
 ❯ lead-1 lead Completed
 
-  ⏸ manual mode on (shift+tab to cycl...
+  ↑↓ session · ? help · j/k agent

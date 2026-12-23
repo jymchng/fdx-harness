@@ -17,8 +17,8 @@ each "present" mark. Code: `src/agent/tool_schema.c` (declarations),
 | Write | `Write` | present | `tool_write_file` |
 | Glob | `Glob` | present | `tool_glob` |
 | Grep | `Grep` | present (core options) | `tool_grep` |
-| WebFetch | — | missing | needs a network tool + permission rule |
-| WebSearch | — | missing | needs a search backend |
+| WebFetch | `WebFetch` | present | `tool_web_fetch` (http(s) GET; SSRF/redirect guards, text output, session cache; network policy applies) |
+| WebSearch | `WebSearch` | present | `tool_web_search` (endpoint from `FDX_WEB_SEARCH_URL` / `[web] search_url`) |
 | Task / Agent | `Agent`, `TaskOutput` | present | subagent delegation (FDX-ID-5) |
 | TodoWrite | — | missing | design in `docs/ux/fdx-todos-design.md` |
 | NotebookEdit | — | missing | no Jupyter model in fdx yet |
@@ -89,11 +89,29 @@ each "present" mark. Code: `src/agent/tool_schema.c` (declarations),
 - Gaps: no multiline mode, context lines (`-A`/`-B`/`-C`), `type` filters,
   only-matching output or PCRE lookarounds.
 
+### Web tool notes
+
+The `prompt` argument is accepted but not used inside the tool: fdx returns
+the fetched page text and the calling model applies its own prompt to it, so
+no second model call is hidden inside a tool. Redirects are limited to
+http(s) and three hops, loopback/private/link-local targets are refused, HTML
+is reduced to text, output is capped at 100k, and results are cached per
+process so a session re-reading a URL does not hit the network again.
+WebSearch takes its endpoint from the environment/config, never from the
+model, and form-encodes the query. Results are normalized to
+`N. title / url / snippet` blocks, deduped by URL and capped at 10; domain
+filters come from `FDX_WEB_SEARCH_ALLOW_DOMAINS` /
+`FDX_WEB_SEARCH_DENY_DOMAINS` (or `[web] search_allow_domains` /
+`search_deny_domains`; deny wins, an empty allow list means all). Successful
+searches cache for 5 minutes, unlike WebFetch's session-long cache, and HTTP,
+timeout and empty-result failures are reported with an actionable message.
+
 ## Missing tools
 
-- **WebFetch / WebSearch**: fdx has no bundled network tool. Adding them
-  needs a capability/permission decision (`CAP_NET` is reserved) and a
-  search backend for WebSearch.
+- **WebFetch / WebSearch** are implemented as read-only network tools that
+  follow the network permission policy and deny rules. WebSearch needs an
+  endpoint: set `FDX_WEB_SEARCH_URL` or `[web] search_url`; without one it
+  returns an actionable error instead of failing silently.
 - **TodoWrite**: the data model and TUI panel are designed in
   `docs/ux/fdx-todos-design.md`; it needs a session-owned list plus an
   `agent.todos` bridge event before the tool can have real effect.
