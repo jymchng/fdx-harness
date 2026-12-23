@@ -108,6 +108,33 @@ static void test_fdxsession_local(Config *cfg) {
     sb_free(&many);
 }
 
+/* SSH failures are classified from the child's stderr and leave nothing behind. */
+static void test_fdxsession_ssh_failures(Config *cfg) {
+    fprintf(stderr, "== FDXSession ssh failures ==\n");
+    make_project(PROJ_C);
+    setenv("FDX_SSH_BIN", "./tests/mock_ssh.py", 1);
+    setenv("FDX_MOCK_PROJECT", PROJ_C, 1);
+    struct { const char *mode, *want; } cases[] = {
+        {"hostkey", "host key verification failed"},
+        {"auth", "authentication failed"},
+        {"timeout", "timed out waiting"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        setenv("FDX_MOCK_SSH_MODE", cases[i].mode, 1);
+        if (!strcmp(cases[i].mode, "timeout")) setenv("FDX_SSH_READY_TIMEOUT_MS", "300", 1);
+        else unsetenv("FDX_SSH_READY_TIMEOUT_MS");
+        char err[256] = "", handle[FDXS_HANDLE_LEN + 1] = "";
+        int h = fdxs_ssh_spawn(cfg, "mock-host", PROJ_C, "", NULL, handle, sizeof handle, err, sizeof err);
+        CHECK(h < 0);
+        CHECK(strstr(err, cases[i].want) != NULL);
+        if (h >= 0) fdxs_stop(h, err, sizeof err);
+    }
+    unsetenv("FDX_MOCK_SSH_MODE");
+    unsetenv("FDX_SSH_READY_TIMEOUT_MS");
+    unsetenv("FDX_SSH_BIN");
+    unsetenv("FDX_MOCK_PROJECT");
+}
+
 /* SSH-only transport: local socket bind/permissions, IPC reuse, no-secret
  * argv and complete cleanup. The mock ssh starts a real local fdx-session. */
 static void test_fdxsession_ssh(Config *cfg) {
@@ -410,6 +437,7 @@ int main(void) {
 
     test_fdxsession_local(&cfg);
     test_fdxsession_ssh(&cfg);
+    test_fdxsession_ssh_failures(&cfg);
 
     if (fails == 0) {
         printf("test_sessions: ALL PASSED (PRD milestone verified)\n");

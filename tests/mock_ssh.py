@@ -18,6 +18,17 @@ if any(a in ("-R", "-D") or a.startswith("-R") or a.startswith("-D") for a in ar
     print("mock-ssh: reverse/dynamic forward refused", file=sys.stderr)
     sys.exit(2)
 
+mode = os.environ.get("FDX_MOCK_SSH_MODE", "ok")
+if mode == "hostkey":
+    print("Host key verification failed.", file=sys.stderr)
+    sys.exit(255)
+if mode == "auth":
+    print("Permission denied (publickey).", file=sys.stderr)
+    sys.exit(255)
+if mode == "timeout":
+    time.sleep(60)
+    sys.exit(0)
+
 runtime = os.path.dirname(os.path.dirname(remote))
 session_id = os.path.basename(remote)[:-5]
 project = os.environ.get("FDX_MOCK_PROJECT", "/tmp")

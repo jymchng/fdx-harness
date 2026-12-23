@@ -11,6 +11,7 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
@@ -117,6 +118,55 @@ static int wait_socket(const char *path, int timeout_ms, char *err, size_t errn)
         if (lstat(path, &st) == 0) return fdxs_check_socket(path, err, errn);
         if (now_ms() >= deadline) {
             snprintf(err, errn, "timed out waiting for the session socket");
+            return -1;
+        }
+        msleep(20);
+    }
+}
+
+static int ssh_ready_timeout_ms(void) {
+    const char *raw = getenv("FDX_SSH_READY_TIMEOUT_MS");
+    int value = raw ? atoi(raw) : 0;
+    if (value < 100) value = 15000;
+    if (value > 60000) value = 60000;
+    return value;
+}
+
+static void read_small_file(const char *path, char *out, size_t n) {
+    out[0] = 0;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    size_t got = fread(out, 1, n - 1, f);
+    out[got] = 0;
+    fclose(f);
+    for (size_t i = 0; i < got; i++) if (out[i] == '\n' || out[i] == '\r') out[i] = ' ';
+}
+
+/* Wait for the forwarded socket, but fail fast with ssh's own reason when
+ * the child exits first (host key, auth, connection timeout). */
+static int wait_ssh_socket(const char *path, pid_t pid, const char *errfile,
+                           int timeout_ms, char *err, size_t errn) {
+    int64_t deadline = now_ms() + timeout_ms;
+    for (;;) {
+        struct stat st;
+        if (lstat(path, &st) == 0) return fdxs_check_socket(path, err, errn);
+        int status = 0;
+        if (waitpid(pid, &status, WNOHANG) == pid) {
+            char text[512];
+            read_small_file(errfile, text, sizeof text);
+            if (strstr(text, "Host key verification failed"))
+                snprintf(err, errn, "ssh host key verification failed");
+            else if (strstr(text, "Permission denied"))
+                snprintf(err, errn, "ssh authentication failed");
+            else if (strstr(text, "timed out") || strstr(text, "Connection timed out"))
+                snprintf(err, errn, "ssh connection timed out");
+            else
+                snprintf(err, errn, "ssh exited before the forwarded socket was ready: %s",
+                         text[0] ? text : "no error output");
+            return -1;
+        }
+        if (now_ms() >= deadline) {
+            snprintf(err, errn, "timed out waiting for the forwarded session socket");
             return -1;
         }
         msleep(20);
@@ -461,13 +511,17 @@ int fdxs_ssh_spawn(const Config *cfg, const char *host, const char *project,
     argv[ac++] = remote_cmd;
     argv[ac] = NULL;
 
+    char errfile[700];
+    snprintf(errfile, sizeof errfile, "%s/ssh.err", hdir);
     pid_t pid = fork();
     if (pid < 0) { snprintf(err, errn, "fork ssh: %s", strerror(errno)); rm_tree(hdir); return -1; }
     if (pid == 0) {
+        int efd = open(errfile, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        if (efd >= 0) { dup2(efd, STDERR_FILENO); close(efd); }
         execvp(ssh_bin, argv);
         _exit(127);
     }
-    if (wait_socket(local, 15000, err, errn) != 0) {
+    if (wait_ssh_socket(local, pid, errfile, ssh_ready_timeout_ms(), err, errn) != 0) {
         kill(pid, SIGTERM); waitpid(pid, NULL, 0); rm_tree(hdir); return -1;
     }
     FdxIpcClient *clp = ipc_client_new(local, FDX_DEFAULT_MAX_MSG);
