@@ -475,6 +475,83 @@ int main(void) {
         CHECK(shellstate_profile_delete(profiles, "job") == 0);
         CHECK(shellstate_profile_list(profiles, names, 4, active, sizeof active) == 1 && !strcmp(names[0], "fresh"));
         unlink(profiles);
+
+        /* Saving a profile creates the config directory on first use. */
+        char nested_dir[200], nested[256], rmcmd[512];
+        snprintf(nested_dir, sizeof nested_dir, "/tmp/fdx-test-shellprofiles-dir-%ld", (long)getpid());
+        snprintf(nested, sizeof nested, "%s/a/b/profiles.json", nested_dir);
+        snprintf(rmcmd, sizeof rmcmd, "rm -rf %s", nested_dir);
+        system(rmcmd);
+        CHECK(shellstate_profile_save(nested, "work", "/tmp", ex, 3) == 0);
+        CHECK(access(nested, F_OK) == 0);
+        system(rmcmd);
+
+        /* The TUI and the persistence layer share one export cap. */
+        char many[SHELLSTATE_MAX_EXPORTS + 1][SHELLSTATE_EXPORT_LEN];
+        for (int i = 0; i <= SHELLSTATE_MAX_EXPORTS; i++)
+            snprintf(many[i], sizeof many[i], "E%d=%d", i, i);
+        CHECK(shellstate_save(state, "/tmp", many, SHELLSTATE_MAX_EXPORTS + 1) == 0);
+        char gotmany[SHELLSTATE_MAX_EXPORTS + 1][SHELLSTATE_EXPORT_LEN];
+        int gn = shellstate_load(state, cwd, sizeof cwd, gotmany, SHELLSTATE_MAX_EXPORTS + 1);
+        CHECK(gn == SHELLSTATE_MAX_EXPORTS);
+        CHECK(strncmp(gotmany[gn - 1], "E15=", 4) == 0);
+        CHECK(shellstate_clear(state) == 0);
+    }
+
+    /* ============ profile import/export caps and metadata ============ */
+    {
+        const char *p = "/tmp/fdx-test-shellprofiles-io.json";
+        unlink(p);
+        char ex[4][256] = { "A=1", "B=2", "", "" };
+        CHECK(shellstate_profile_save(p, "base", "/tmp", ex, 2) == 0);
+        CHECK(shellstate_profile_set_default(p, "base") == 0);
+        char exported[4096], baseline[4096], after[4096], ierr[192], preview[512];
+        CHECK(shellstate_profile_export(p, NULL, exported, sizeof exported) == 0);
+        CHECK(strstr(exported, "\"default\":\"base\"") != NULL);
+
+        CHECK(shellstate_profile_set_default(p, "") == 0);
+        CHECK(shellstate_profile_export(p, NULL, baseline, sizeof baseline) == 0);
+        /* A rejected import leaves the file byte-identical. */
+        CHECK(shellstate_profile_import_preview(
+                  p, "{\"profiles\":{\"x\":{\"exports\":[]}},\"default\":\"missing\"}",
+                  preview, sizeof preview, ierr, sizeof ierr) == -1);
+        CHECK(shellstate_profile_export(p, NULL, after, sizeof after) == 0);
+        CHECK(strcmp(baseline, after) == 0);
+
+        /* Oversized imports are rejected by preview and apply alike. */
+        char *big = malloc(SHELLSTATE_IMPORT_MAX + 1);
+        CHECK(big != NULL);
+        if (big) {
+            memset(big, 'x', SHELLSTATE_IMPORT_MAX);
+            big[SHELLSTATE_IMPORT_MAX] = 0;
+            CHECK(shellstate_profile_import_preview(p, big, preview, sizeof preview, ierr, sizeof ierr) == -1);
+            CHECK(shellstate_profile_import(p, big, preview, sizeof preview, ierr, sizeof ierr) == -1);
+            free(big);
+        }
+        CHECK(shellstate_profile_export(p, NULL, after, sizeof after) == 0);
+        CHECK(strcmp(baseline, after) == 0);
+
+        /* default travels with the export. */
+        CHECK(shellstate_profile_import(p, exported, preview, sizeof preview, ierr, sizeof ierr) >= 0);
+        char def[SHELLSTATE_PROFILE_NAME];
+        CHECK(shellstate_profile_default(p, def, sizeof def) == 0 && !strcmp(def, "base"));
+
+        /* Caps are enforced on import. */
+        char capdoc[4096];
+        size_t off = (size_t)snprintf(capdoc, sizeof capdoc, "{\"profiles\":{");
+        for (int i = 0; i <= SHELLSTATE_MAX_PROFILES; i++)
+            off += (size_t)snprintf(capdoc + off, sizeof capdoc - off,
+                                    "%s\"cap%d\":{\"exports\":[]}", i ? "," : "", i);
+        snprintf(capdoc + off, sizeof capdoc - off, "}}");
+        CHECK(shellstate_profile_import_preview(p, capdoc, preview, sizeof preview, ierr, sizeof ierr) == -1);
+
+        off = (size_t)snprintf(capdoc, sizeof capdoc, "{\"profiles\":{\"many\":{\"exports\":[");
+        for (int i = 0; i <= SHELLSTATE_MAX_EXPORTS; i++)
+            off += (size_t)snprintf(capdoc + off, sizeof capdoc - off,
+                                    "%s\"E%d=%d\"", i ? "," : "", i, i);
+        snprintf(capdoc + off, sizeof capdoc - off, "]}}}");
+        CHECK(shellstate_profile_import_preview(p, capdoc, preview, sizeof preview, ierr, sizeof ierr) == -1);
+        unlink(p);
     }
 
     smgr_free(&mgr);

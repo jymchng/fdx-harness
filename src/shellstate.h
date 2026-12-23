@@ -4,10 +4,11 @@
 
 #include <stddef.h>
 
-#define SHELLSTATE_MAX_EXPORTS 8
+#define SHELLSTATE_MAX_EXPORTS 16
 #define SHELLSTATE_EXPORT_LEN 256
 #define SHELLSTATE_MAX_PROFILES 16
 #define SHELLSTATE_PROFILE_NAME 32
+#define SHELLSTATE_IMPORT_MAX 4096
 
 /* Writes atomically: cwd plus up to 8 exports. Secret-looking names are
  * skipped. 0 ok, -1 on error. */

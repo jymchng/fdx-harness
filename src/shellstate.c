@@ -12,13 +12,14 @@
 #include <strings.h>
 #include <unistd.h>
 
-static int secret_name(const char *name) {
-    static const char *const parts[] = {
-        "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "COOKIE",
-        "PRIVATE", "API_KEY", "APIKEY", "ACCESS_KEY", "AUTH", NULL,
-    };
-    for (int i = 0; parts[i]; i++) if (strcasestr(name, parts[i])) return 1;
-    return 0;
+/* mkstemp needs the directory to exist; the config dir may not on first use. */
+static void ensure_parent_dir(const char *path) {
+    char dir[1024];
+    snprintf(dir, sizeof dir, "%s", path);
+    char *slash = strrchr(dir, '/');
+    if (!slash) return;
+    *slash = 0;
+    if (dir[0]) (void)fs_mkdir_p(dir);
 }
 
 static int valid_export(const char *entry) {
@@ -30,7 +31,7 @@ static int valid_export(const char *entry) {
     if (len >= sizeof name) return 0;
     memcpy(name, entry, len);
     name[len] = 0;
-    if (secret_name(name)) return 0;
+    if (env_name_is_secret(name)) return 0;
     return 1;
 }
 
@@ -48,10 +49,7 @@ int shellstate_save(const char *path, const char *cwd,
     j_free(root);
     if (!dump) return -1;
 
-    char dir[1024];
-    snprintf(dir, sizeof dir, "%s", path);
-    char *slash = strrchr(dir, '/');
-    if (slash) { *slash = 0; if (dir[0]) fs_mkdir_p(dir); }
+    ensure_parent_dir(path);
     char tmp[1100];
     snprintf(tmp, sizeof tmp, "%s.XXXXXX", path);
     int fd = mkstemp(tmp);
@@ -141,6 +139,7 @@ static int profile_root_store(const char *path, JVal *root) {
     char *dump = j_dump(root);
     j_free(root);
     if (!dump) return -1;
+    ensure_parent_dir(path);
     char tmp[1100];
     snprintf(tmp, sizeof tmp, "%s.XXXXXX", path);
     int fd = mkstemp(tmp);
@@ -249,7 +248,7 @@ int shellstate_profile_export(const char *path, const char *name, char *buf, siz
         j_obj_set(copy, "cwd", j_str(j_as_str(j_obj_get(entry, "cwd"), "")));
         JVal *arr = j_obj_get(entry, "exports"), *clean = j_arr();
         if (arr && arr->t == J_ARR)
-            for (size_t k = 0; k < arr->n; k++) {
+            for (size_t k = 0; k < arr->n && j_arr_len(clean) < SHELLSTATE_MAX_EXPORTS; k++) {
                 const char *value = j_as_str(arr->items[k], "");
                 if (valid_export(value)) j_arr_add(clean, j_str(value));
             }
@@ -278,7 +277,20 @@ static int profile_import_plan(JVal *root, const char *json, char *preview, size
         snprintf(err, errn, "profiles object is required");
         return -1;
     }
+    JVal *defaultv = j_obj_get(doc, "default");
+    const char *defname = defaultv ? j_as_str(defaultv, "") : "";
+    if (defaultv && defaultv->t != J_STR) {
+        j_free(doc);
+        snprintf(err, errn, "default must be a profile name");
+        return -1;
+    }
+    if (defname[0] && !valid_profile_name(defname)) {
+        j_free(doc);
+        snprintf(err, errn, "invalid default profile name");
+        return -1;
+    }
     JVal *profiles = j_obj_get(root, "profiles");
+    size_t final_count = profiles->n;
     size_t used = 0;
     int changes = 0;
     if (preview && n) preview[0] = 0;
@@ -296,13 +308,26 @@ static int profile_import_plan(JVal *root, const char *json, char *preview, size
             snprintf(err, errn, "profile \"%s\" exports must be an array", name);
             return -1;
         }
+        if (exports && j_arr_len(exports) > SHELLSTATE_MAX_EXPORTS) {
+            j_free(doc);
+            snprintf(err, errn, "profile \"%s\" has more than %d exports", name, SHELLSTATE_MAX_EXPORTS);
+            return -1;
+        }
+        if (!j_obj_get(profiles, name)) final_count++;
         const char *action = j_obj_get(profiles, name) ? "replace" : "create";
         changes++;
-        if (preview && used < n) {
-            const char *line_action = j_obj_get(profiles, name) ? "replace" : "create";
-            used += (size_t)snprintf(preview + used, n - used, "%s: %s\n", name, line_action);
-        }
-        (void)action;
+        if (preview && used < n)
+            used += (size_t)snprintf(preview + used, n - used, "%s: %s\n", name, action);
+    }
+    if (defname[0] && !j_obj_get(src, defname) && !j_obj_get(profiles, defname)) {
+        j_free(doc);
+        snprintf(err, errn, "default profile \"%s\" does not exist", defname);
+        return -1;
+    }
+    if (final_count > SHELLSTATE_MAX_PROFILES) {
+        j_free(doc);
+        snprintf(err, errn, "at most %d profiles are kept", SHELLSTATE_MAX_PROFILES);
+        return -1;
     }
     j_free(doc);
     return changes;
@@ -310,6 +335,10 @@ static int profile_import_plan(JVal *root, const char *json, char *preview, size
 
 int shellstate_profile_import_preview(const char *path, const char *json,
                                       char *preview, size_t n, char *err, size_t errn) {
+    if (!json || strlen(json) >= SHELLSTATE_IMPORT_MAX) {
+        snprintf(err, errn, "profile import is too large (max %d bytes)", SHELLSTATE_IMPORT_MAX - 1);
+        return -1;
+    }
     JVal *root = profile_root_load(path);
     if (!root) { snprintf(err, errn, "profiles file is corrupt"); return -1; }
     int changes = profile_import_plan(root, json, preview, n, err, errn);
@@ -319,12 +348,18 @@ int shellstate_profile_import_preview(const char *path, const char *json,
 
 int shellstate_profile_import(const char *path, const char *json,
                               char *preview, size_t n, char *err, size_t errn) {
+    if (!json || strlen(json) >= SHELLSTATE_IMPORT_MAX) {
+        snprintf(err, errn, "profile import is too large (max %d bytes)", SHELLSTATE_IMPORT_MAX - 1);
+        return -1;
+    }
     JVal *root = profile_root_load(path);
     if (!root) { snprintf(err, errn, "profiles file is corrupt"); return -1; }
     int changes = profile_import_plan(root, json, preview, n, err, errn);
     if (changes < 0) { j_free(root); return -1; }
     JVal *doc = j_parse(json, strlen(json));
+    if (!doc || doc->t != J_OBJ) { j_free(doc); j_free(root); snprintf(err, errn, "profile import must be a JSON object"); return -1; }
     JVal *src = j_obj_get(doc, "profiles");
+    if (!src || src->t != J_OBJ) { j_free(doc); j_free(root); snprintf(err, errn, "profiles object is required"); return -1; }
     JVal *profiles = j_obj_get(root, "profiles");
     for (size_t i = 0; i < src->n; i++) {
         JVal *entry = src->items[i];
@@ -339,6 +374,8 @@ int shellstate_profile_import(const char *path, const char *json,
         j_obj_set(copy, "exports", clean);
         j_obj_set(profiles, src->keys[i], copy);
     }
+    JVal *defaultv = j_obj_get(doc, "default");
+    if (defaultv) j_obj_set(root, "default", j_str(j_as_str(defaultv, "")));
     j_free(doc);
     if (profile_root_store(path, root) != 0) {
         snprintf(err, errn, "could not write profiles");
