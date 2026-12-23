@@ -402,7 +402,7 @@ Destructive commands (`rm -rf`, `git reset --hard`, `sudo`, fork bombs, …) alw
 | Execution engine | Orchestrator + task board, isolated workspaces, subagent spawning (`spawn_agent`/`wait_agent`), tool runtime with audit log, approval center, agent messaging/shared context, integration with conflict detection, automated + adversarial review, stuck detection/repair, checkpoints |
 | Providers | Built-in mock plus the HTTP catalog (Anthropic, xAI, OpenCode, OpenAI, Google), per-dialect prompt caching, `/model` switching over IPC |
 | Persistence | SQLite when available (conversation, attachments, engine snapshots/events/tool audit), dependency-free flat-file fallback |
-| Platform | Linux/macOS, UTF-8 terminal, C17 + pthreads; tested down to 40×16; SGR mouse-wheel scrolling, no pointer clicks |
+| Platform | Linux/macOS, UTF-8 terminal, C17 + pthreads; tested down to 40×16; SGR mouse (wheel, clicks, drag selection, hover) |
 
 ## Architecture
 
@@ -483,7 +483,7 @@ Controller and View run in the TUI process; Model and Service live in the indepe
 - `Shift+Enter` cannot be detected on most terminals; use `Alt+Enter` or `Ctrl+J` for multiline input.
 - The change-review screen tracks file changes made through agent tools in this session; unrelated working-tree changes belong to your normal git workflow (`git status`/`git diff` are available through the agent).
 - Pasted text becomes a `[Pasted text #N +K lines]` chip and is expanded into the prompt; the expanded box shows at most 10 lines, then a `... (N more lines)` marker.
-- Mouse wheel/touch scrolling is supported; pointer clicks, text selection and drag are not.
+- Mouse support is SGR-based: wheel/touch scrolling, pointer clicks, press-drag selection and hover highlighting. There is no alternate fullscreen renderer (fdx owns the screen with diff flips).
 - The execution engine runs one active mission per session, and agents are threads inside the session process - isolation is at the session boundary, as in Phase 2.
 - Code intelligence is heuristic and in-process; no LSP client or network-capable tool is bundled.
 - No supervisor daemon is required: orphaned sessions keep running independently by design.

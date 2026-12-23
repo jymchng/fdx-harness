@@ -192,6 +192,16 @@ def behaviour():
               app.wait(lambda t: "reverse-search" in t and ": hello" in t, 3), app)
         app.send("\x1b")
 
+        # transcript export: `[` dumps to scrollback, Enter returns to the UI
+        app.send("\x0f")                        # Ctrl+O transcript
+        app.send("[")
+        check("[ dumps the transcript to scrollback",
+              app.wait(lambda t: "-- end of transcript" in t, 3), app)
+        app.send("\r")                          # back to the UI
+        check("Enter returns from the transcript dump",
+              app.wait(lambda t: "> " in t, 3), app)
+        app.send("\x0f")                        # close the transcript
+
         app.send("open @nosuch.txt")
         app.send("\r")
         check("Enter submits when nothing matches",
@@ -239,6 +249,20 @@ def behaviour():
         check("Ctrl+Y restores the search query",
               app.wait(lambda t: query_of(t) == "hello", 3), app)
         app.send("\x1b")
+
+        # /recap summarizes the conversation
+        app.send("/recap\r")
+        check("/recap summarizes the conversation",
+              app.wait(lambda t: "Recap ·" in t, 3), app)
+
+        # /init writes a starter AGENTS.md, and refuses to overwrite it
+        app.send("/init\r")
+        check("/init creates AGENTS.md",
+              app.wait(lambda t: "Created AGENTS.md" in t, 3) and
+              os.path.exists(os.path.join(proj, "AGENTS.md")), app)
+        app.send("/init\r")
+        check("/init refuses to overwrite",
+              app.wait(lambda t: "already exists" in t, 3), app)
     finally:
         app.close()
         shutil.rmtree(proj, ignore_errors=True)

@@ -7,6 +7,10 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `fdx session logs <id>` takes `-n N` (show only the last N lines) and
+  `-f`/`--follow` (keep printing appended lines until Ctrl+C), like tail.
+- `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu
+  without restarting, reporting how many skills are loaded.
 - `fdx session logs <id>` prints a session's log file
   (`~/.local/state/fdx/sessions/<id>.log`, the same file the session process
   writes), completing the documented `logs` parity gap for background
@@ -38,15 +42,22 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- `/recap` summarizes the conversation so far: message counts by kind, the
+  tools that ran, and the last few prompts (`conv_recap_text`, covered by
+  `test_conversation`).
 - Mouse hover: moving the pointer highlights the row under it in popups,
   the Agents Hub, the task manager and the approval dialog, using the same
   hit-test tables as clicks (SGR any-motion tracking).
 
+- Command surface parity: `/debug` prints the project, runtime and log paths,
+  log level, provider/model/dialect and the attached session; `/cost` reports
+  the session's token usage (provider-reported when available) and prompt-cache
+  counts, noting that fdx has no price table; `/bg` sends the current session
+  to the background like Ctrl+B.
+
 - `/skills` lists the discovered skills with their source (`user`/`project`)
   and description, or explains where it looked when there are none
   (`skills_list_text`, covered by `test_skills`).
-
-
 - Custom themes from files: `~/.config/fdx/themes/*.json` and
   `<project>/.fdx/themes/*.json` are loaded on startup (sorted by name, project
   after user so it wins on a clash). Each file is a `fdx.theme/v1` snippet or
