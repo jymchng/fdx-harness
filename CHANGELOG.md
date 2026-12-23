@@ -12,6 +12,11 @@ project uses [Semantic Versioning](https://semver.org/).
   parser is `ux_interval_ms`, covered by `test_ux`.
 - `fdx session logs <id>` takes `-n N` (show only the last N lines) and
   `-f`/`--follow` (keep printing appended lines until Ctrl+C), like tail.
+- `/statusline <template>` replaces the footer with your own text, using
+  `{model}`, `{mode}`, `{cwd}`, `{session}` and `{project}` placeholders
+  (`/statusline clear` restores the mode line). The template is saved to
+  `~/.config/fdx/settings.json`; `ux_statusline_format` is covered by
+  `test_ux`.
 - `/findings` surfaces the session's code-review findings: no argument lists
   them (severity, file:line, description, waived marker, critical count),
   `/findings <id>` shows one with evidence and the suggested correction, and

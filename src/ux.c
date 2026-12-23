@@ -42,6 +42,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/memory",      "",          "Show memory files and session notes", 0 },
     { "/loop",        "<interval> <prompt>", "Repeat a prompt on an interval (/loop stop)", 0 },
     { "/findings",      "[id|waive <id>]", "List, show or waive code-review findings", 0 },
+    { "/statusline",  "[template|clear]", "Set the footer status line template", 0 },
     { "/debug",       "",          "Show paths and build details for a bug report", 0 },
     { "/cost",        "",          "Show token usage for this session", 0 },
     { "/bg",          "",          "Send the current session to the background", 0 },
@@ -613,6 +614,30 @@ char *ux_review_finding_text(JVal *f) {
     if (ev[0]) sb_addf(&b, "  evidence: %s\n", ev);
     const char *fix = j_as_str(j_obj_get(f, "suggested_correction"), "");
     if (fix[0]) sb_addf(&b, "  suggested: %s\n", fix);
+    return b.s;
+}
+char *ux_statusline_format(const char *tmpl, const char *model, const char *mode,
+                           const char *cwd, const char *session, const char *project) {
+    if (!tmpl) return NULL;
+    Sb b; sb_init(&b);
+    for (const char *p = tmpl; *p; ) {
+        if (*p == '{') {
+            const char *e = strchr(p, '}');
+            if (e) {
+                size_t n = (size_t)(e - p - 1);
+                const char *val = NULL;
+                int known = 0;
+                if (n == 5 && !strncmp(p + 1, "model", 5)) { val = model; known = 1; }
+                else if (n == 4 && !strncmp(p + 1, "mode", 4)) { val = mode; known = 1; }
+                else if (n == 3 && !strncmp(p + 1, "cwd", 3)) { val = cwd; known = 1; }
+                else if (n == 7 && !strncmp(p + 1, "session", 7)) { val = session; known = 1; }
+                else if (n == 7 && !strncmp(p + 1, "project", 7)) { val = project; known = 1; }
+                if (known) { sb_add(&b, val ? val : ""); p = e + 1; continue; }
+            }
+        }
+        sb_addch(&b, *p);
+        p++;
+    }
     return b.s;
 }
 /* ---- user keybindings ---------- */

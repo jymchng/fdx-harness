@@ -75,6 +75,7 @@ typedef struct {
 
 typedef struct Config {
     char theme[32];
+    char statusline[256];          /* footer template, empty = the mode line */
     unsigned char theme_source;     /* PERM_SRC_* of the effective theme */
     int  persist_shell;             /* opt-in: restore ! shell cwd/exports */
     int  ncustom_themes;
@@ -226,6 +227,9 @@ int config_setting_diff(const Config *c, int index, int beforeValue, const char 
 int config_setting_save(const Config *c, int index, const char *path);
 /* Persists the chosen theme (atomic, preserves unknown keys). */
 int config_theme_save(const char *path, const char *theme);
+/* Persists (or clears, when tmpl is empty) the footer status-line template,
+ * atomically and preserving unknown keys. */
+int config_statusline_save(const char *path, const char *tmpl);
 /* Removes a theme override from one settings file (reset to the lower scope). */
 int config_theme_clear(const char *path);
 /* Human scope of the effective theme: default/user/project/project (local)/env. */

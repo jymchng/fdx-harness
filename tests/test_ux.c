@@ -1656,6 +1656,22 @@ static void test_review_text(void) {
     CHECK(r && strstr(r, "No such finding"));
     free(r);
 }
+/* /statusline expands {placeholders} and leaves unknown ones literal */
+static void test_statusline_format(void) {
+    char *s = ux_statusline_format("{model} · {mode} · {cwd}", "m1", "plan", "~/p", "sid", "/p");
+    CHECK(s && !strcmp(s, "m1 · plan · ~/p"));
+    free(s);
+    s = ux_statusline_format("{nope} {session}", "m", "auto", "c", "abcdef12", "/x");
+    CHECK(s && !strcmp(s, "{nope} abcdef12"));
+    free(s);
+    s = ux_statusline_format("{project}", NULL, NULL, NULL, NULL, "/proj");
+    CHECK(s && !strcmp(s, "/proj"));
+    free(s);
+    s = ux_statusline_format("{model}", NULL, NULL, NULL, NULL, NULL);
+    CHECK(s && !strcmp(s, ""));                          /* known, no value */
+    free(s);
+    CHECK(ux_statusline_format(NULL, "m", "auto", "c", "s", "p") == NULL);
+}
 /* user keybinding specs parse into the Key fields the dispatch compares */
 static void test_keybindings(void) {
     int code = 0; unsigned cp = 0;
@@ -1696,6 +1712,7 @@ int main(void) {
     test_image_paths();
     test_loop_interval();
     test_review_text();
+    test_statusline_format();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
     return fails ? 1 : 0;

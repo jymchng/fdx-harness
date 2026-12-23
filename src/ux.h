@@ -73,6 +73,10 @@ int ux_interval_ms(const char *spec, long *out);
  * one finding object. Caller frees. */
 char *ux_review_list_text(JVal *resp);
 char *ux_review_finding_text(JVal *finding);
+/* Expands a status-line template: {model} {mode} {cwd} {session} {project}.
+ * Unknown placeholders stay literal. Caller frees; NULL for a NULL template. */
+char *ux_statusline_format(const char *tmpl, const char *model, const char *mode,
+                           const char *cwd, const char *session, const char *project);
 
 /* ---------- dynamic commands (skills) ---------- */
 
