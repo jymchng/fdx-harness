@@ -1,0 +1,24 @@
+[1m ▟██████▙  fdx 4.0.59[0m
+[1m █  ✻   █  [0msession-fe700ed3 ✓ · mock
+[1m ▜██████▛  [0;2m/data/tmp/parity-md-fdx[0m
+
+[1m> [0mmarkdown demo
+
+[1m● Markdown demo[0m
+
+  ]8;;https://example.com\bold italic both code() link ~~s]8;;https://example.com\trike~~ *escaped*]8;;https://example.com\ and bold code inside plus under]8;;https://example.com\ and strong]8;;\
+
+  - top level
+    - nested
+      - deeper nested
+
+  1. first ordered
+  2. second ordered
+
+  ▎ a quoted line
+
+  [2m────────────────────────────────────────────────[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0;7mT[0;2mry "how does this project work?"[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

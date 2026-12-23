@@ -85,7 +85,15 @@ int ux_agent_action_enabled(const char *status, char action);
 
 /* Team-panel filter categories. */
 enum { UX_TEAM_ALL = 0, UX_TEAM_RUNNING, UX_TEAM_PAUSED, UX_TEAM_STOPPED, UX_TEAM_COMPLETED };
+enum { UX_TEAM_SORT_DEFAULT = 0, UX_TEAM_SORT_STATUS, UX_TEAM_SORT_ELAPSED, UX_TEAM_SORT_NAME };
+enum { UX_TEAM_GROUP_NONE = 0, UX_TEAM_GROUP_PARENT, UX_TEAM_GROUP_STATUS };
 const char *ux_team_filter_name(int filter);
+/* "default"/"status"/"elapsed"/"name" and "off"/"parent"/"status". */
+const char *ux_team_sort_name(int sort);
+const char *ux_team_group_name(int group);
+/* Filter category a status string belongs to ("running", "paused",
+ * "stopped" or "completed"). */
+const char *ux_team_status_group(const char *status);
 /* Case-insensitive match of query against name/task/status plus the filter
  * category (all/running/paused/stopped/completed). */
 int ux_team_matches(const char *name, const char *task, const char *status,
@@ -112,6 +120,55 @@ char *ux_subagent_summary(const char *name, const char *status, long elapsed,
  * "↳ HH:MM:SS queued   follow up". */
 void ux_subagent_msg_line(long ts, const char *status, const char *text,
                           char *out, size_t n);
+
+/* Team roster export: one row per currently visible agent. */
+typedef struct {
+    const char *name;
+    const char *status;
+    const char *parent;
+    const char *task;
+    long elapsed;
+    int queued;
+    const char *note;
+} UxTeamAgent;
+enum { UX_ROSTER_MD = 0, UX_ROSTER_JSON = 1 };
+const char *ux_roster_format_name(int format);
+const char *ux_roster_format_ext(int format);
+/* Markdown table or JSON array of the roster (malloc'd). */
+char *ux_team_roster(const UxTeamAgent *v, size_t n, int format);
+
+/* Imported roster row (owned strings) and the read-only diff against the
+ * current team. No agent is created or modified. */
+typedef struct {
+    char name[32];
+    char status[64];
+    char parent[32];
+    long elapsed;
+    int queued;
+    char task[256];
+    char note[128];
+} UxRosterEntry;
+/* Parse a Markdown table or JSON array produced by ux_team_roster.
+ * Returns 0 and fills out/n, or -1 with err set. */
+int ux_roster_parse(const char *text, UxRosterEntry *out, size_t max,
+                    size_t *n, char *err, size_t errn);
+/* Same, also collecting precise warnings (duplicate names, unknown/missing
+ * fields, unrecognized statuses, mixed Markdown/JSON rows) into warn. */
+int ux_roster_parse_ex(const char *text, UxRosterEntry *out, size_t max,
+                       size_t *n, char *err, size_t errn,
+                       char *warn, size_t warnn);
+/* Duplicate-name policy for an import. */
+enum { UX_DUP_KEEP_FIRST = 0, UX_DUP_KEEP_LAST, UX_DUP_MERGE };
+const char *ux_dup_policy_name(int policy);
+int ux_roster_parse_policy(const char *text, UxRosterEntry *out, size_t max,
+                           size_t *n, char *err, size_t errn,
+                           char *warn, size_t warnn, int dup_policy);
+/* Human-readable diff: + new, - missing, ~ changed status/task/parent/queued.
+ * `format` is UX_ROSTER_MD (text) or UX_ROSTER_JSON. */
+char *ux_roster_diff(const UxTeamAgent *cur, size_t ncur,
+                     const UxRosterEntry *imp, size_t nimp);
+char *ux_roster_diff_fmt(const UxTeamAgent *cur, size_t ncur,
+                         const UxRosterEntry *imp, size_t nimp, int format);
 
 /* Footer hints for the Agents Hub, filling as many actions as fit `width`.
  * Actions, in priority order, cover attach, reply, details, help, select,
@@ -587,6 +644,8 @@ void ux_theme_mark_prune(char marks[][32], int *n, int max);
 void ux_theme_import_summary(int changes, char *buf, size_t n);
 /* "scope: <label>" for the theme picker. */
 void ux_theme_scope_badge(const char *scope, char *buf, size_t n);
+/* "theme: <name> · scope: <scope>" for /theme scope. */
+void ux_theme_scope_notice(const char *theme, const char *scope, char *buf, size_t n);
 /* active theme selection (persisted via config in the app layer) */
 void ux_theme_set(size_t idx);
 size_t ux_theme_get(void);

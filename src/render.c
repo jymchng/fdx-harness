@@ -1120,14 +1120,77 @@ static void draw_team(App *ap, int y0, int rows) {
         return;
     }
     int foot = (ap->team_msg_active || ap->team_search_active ||
+                ap->team_save_active || ap->team_export_active ||
+                ap->team_import_active || ap->team_note_active ||
                 ap->team_search_ed.buf.len || ap->team_filter != UX_TEAM_ALL ||
                 ap->team_note[0]) ? 1 : 0;
     int listrows = rows - foot;
     if (listrows < 1) listrows = 1;
+    if (ap->team_import_diff) {
+        /* read-only roster diff, scrolled by PgUp/PgDn */
+        int top = y0;
+        if (ap->team_import_warn[0]) {
+            const char *w = ap->team_import_warn;
+            int wl = 0;
+            while (w && *w && wl < 3 && top < y0 + rows - 2) {
+                const char *nl = strchr(w, '\n');
+                size_t len = nl ? (size_t)(nl - w) : strlen(w);
+                char *raw = xstrndup(w, len);
+                char *cut = ellipsize(raw, W);
+                put_text(0, top++, cut, ux_color(UXC_WARNING), 0, W);
+                free(cut); free(raw);
+                wl++;
+                w = nl ? nl + 1 : w + len;
+            }
+            if (top < y0 + rows - 1) top++;
+        }
+        const char *d = ap->team_import_diff;
+        int total = 0;
+        for (const char *q = d; *q; q++) if (*q == '\n') total++;
+        total++;
+        int view = rows - 1 - (top - y0);
+        if (view < 1) view = 1;
+        int maxoff = total > view ? total - view : 0;
+        if (ap->team_import_scroll > maxoff) ap->team_import_scroll = maxoff;
+        if (ap->team_import_scroll < 0) ap->team_import_scroll = 0;
+        int line = 0, shown = 0;
+        const char *q = d;
+        while (*q && shown < view) {
+            const char *nl = strchr(q, '\n');
+            size_t len = nl ? (size_t)(nl - q) : strlen(q);
+            if (line++ >= ap->team_import_scroll) {
+                char *raw = xstrndup(q, len);
+                char *cut = ellipsize(raw, W);
+                int fg = raw[0] == '+' ? ux_color(UXC_SUCCESS)
+                       : raw[0] == '-' ? ux_color(UXC_ERROR)
+                       : raw[0] == '~' ? ux_color(UXC_WARNING) : FG_GRAY;
+                put_text(0, top + shown++, cut, fg, 0, W);
+                free(cut); free(raw);
+            }
+            q = nl ? nl + 1 : q + len;
+        }
+        char fhint[160];
+        snprintf(fhint, sizeof fhint,
+                 "M Markdown · J JSON · D dup: %s · C copy · PgUp/PgDn · Esc",
+                 ux_dup_policy_name(ap->team_dup_policy));
+        put_text(0, y0 + rows - 1, fhint, FG_GRAY, AT_DIM, W);
+        return;
+    }
     team_refresh_view(ap);
     size_t n = ap->team_view_n;
+    char last_group[64] = "";
     for (size_t i = 0; i < n && y < y0 + listrows; i++) {
         JVal *a = j_arr_get(ap->team, (size_t)ap->team_view[i]);
+        if (ap->team_group != UX_TEAM_GROUP_NONE) {
+            const char *gk = team_group_key(ap, a);
+            if (strcmp(gk, last_group) != 0) {
+                snprintf(last_group, sizeof last_group, "%s", gk);
+                char hdr[96];
+                snprintf(hdr, sizeof hdr, "  %s", gk);
+                put_text(0, y++, hdr, ux_color(UXC_ACCENT), AT_BOLD, W);
+                if (y >= y0 + listrows) break;
+            }
+        }
         const char *name = j_as_str(j_obj_get(a, "name"), "?");
         const char *role = j_as_str(j_obj_get(a, "role"), "?");
         const char *status = j_as_str(j_obj_get(a, "status"), "?");
@@ -1135,9 +1198,11 @@ static void draw_team(App *ap, int y0, int rows) {
         if (depth < 0) depth = 0;
         if (depth > 4) depth = 4;
         int sel = (int)i == ap->team_sel;
-        int name_x = 2 + depth * 2;
+        int marked = team_is_marked(ap, name);
+        int name_x = 4 + depth * 2;
         put_text(0, y, sel ? "› " : "  ", ux_color(UXC_ACCENT), 0, W);
-        if (depth) put_text(2, y, "└", FG_GRAY, AT_DIM, W - 2);
+        put_text(2, y, marked ? "▣" : "▢", marked ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W - 2);
+        if (depth) put_text(4, y, "└", FG_GRAY, AT_DIM, W - 4);
         put_text(name_x, y, name, FG_DEFAULT, sel ? AT_REV : AT_BOLD, W - name_x);
         int role_x = name_x + 16;
         if (role_x < 24) role_x = 24;
@@ -1188,6 +1253,11 @@ static void draw_team(App *ap, int y0, int rows) {
                 free(cut);
             }
             if (y < y0 + listrows) {
+                const char *nt = agent_note(ap, name);
+                snprintf(line, sizeof line, "note: %s", nt[0] ? nt : "(none)");
+                put_text(name_x + 2, y++, line, FG_GRAY, AT_DIM, W - name_x - 2);
+            }
+            if (y < y0 + listrows) {
                 snprintf(line, sizeof line,
                          "S stop %s · M message %s · R resume %s · A ack %s",
                          ux_agent_action_enabled(status, 's') ? "on" : "off",
@@ -1199,11 +1269,60 @@ static void draw_team(App *ap, int y0, int rows) {
         }
         y++;
     }
+    if (ap->team_note_active) {
+        char label[80];
+        snprintf(label, sizeof label, "Note %s: ", ap->team_note_id);
+        int lw = str_disp_width(label);
+        put_text(0, y0 + rows - 1, label, FG_GRAY, AT_DIM, W);
+        put_text(lw, y0 + rows - 1, ap->team_note_ed.buf.s, FG_DEFAULT, 0, W - lw);
+        int cx = lw + prefix_width(ap->team_note_ed.buf.s, ap->team_note_ed.cur);
+        if (cx < W) put_cell(cx, y0 + rows - 1, ' ', FG_DEFAULT, AT_REV);
+        put_right(y0 + rows - 1, "enter save · esc cancel", FG_GRAY, AT_DIM);
+        return;
+    }
+    if (ap->team_import_active) {
+        const char *label = "Import roster (Markdown/JSON): ";
+        int lw = str_disp_width(label);
+        put_text(0, y0 + rows - 1, label, FG_GRAY, AT_DIM, W);
+        char flat[512];
+        size_t fi = 0;
+        for (const char *q = ap->team_import_ed.buf.s; q && *q && fi < sizeof flat - 2; q++)
+            flat[fi++] = *q == '\n' ? ' ' : *q;
+        flat[fi] = 0;
+        put_text(lw, y0 + rows - 1, flat, FG_DEFAULT, 0, W - lw);
+        put_right(y0 + rows - 1, "enter diff · esc cancel", FG_GRAY, AT_DIM);
+        return;
+    }
+    if (ap->team_save_active) {
+        const char *label = ap->team_save_confirm ? "Confirm roster save: " : "Save roster: ";
+        int lw = str_disp_width(label);
+        put_text(0, y0 + rows - 1, label, FG_GRAY, AT_DIM, W);
+        put_text(lw, y0 + rows - 1, ap->team_save_ed.buf.s, FG_DEFAULT, 0, W - lw);
+        int cx = lw + prefix_width(ap->team_save_ed.buf.s, ap->team_save_ed.cur);
+        if (cx < W) put_cell(cx, y0 + rows - 1, ' ', FG_DEFAULT, AT_REV);
+        put_right(y0 + rows - 1, ap->team_save_confirm ? "enter write · esc cancel"
+                                                      : "enter next · esc cancel",
+                  FG_GRAY, AT_DIM);
+        return;
+    }
+    if (ap->team_export_active) {
+        char line[256];
+        snprintf(line, sizeof line, "Roster: %s · J JSON · M Markdown · C copy · S save · Esc close",
+                 ux_roster_format_name(ap->team_export_format));
+        char *cut = ellipsize(line, W);
+        put_text(0, y0 + rows - 1, cut, FG_GRAY, AT_DIM, W);
+        free(cut);
+        return;
+    }
     if (ap->team_msg_active) {
         int yb = y0 + rows - 1;
-        JVal *a = j_arr_get(ap->team, (size_t)ap->team_view[ap->team_sel]);
         char label[80];
-        snprintf(label, sizeof label, "Message %s: ", j_as_str(j_obj_get(a, "name"), "?"));
+        if (ap->team_msg_nt > 1)
+            snprintf(label, sizeof label, "Message %d agents: ", ap->team_msg_nt);
+        else if (ap->team_msg_nt == 1)
+            snprintf(label, sizeof label, "Message %s: ", ap->team_msg_targets[0]);
+        else
+            snprintf(label, sizeof label, "Message: ");
         int lw = str_disp_width(label);
         put_text(0, yb, label, FG_GRAY, AT_DIM, W);
         put_text(lw, yb, ap->team_msg_ed.buf.s, FG_DEFAULT, 0, W - lw);
@@ -1222,9 +1341,12 @@ static void draw_team(App *ap, int y0, int rows) {
         put_right(y0 + rows - 1, "enter apply · esc clear", FG_GRAY, AT_DIM);
     } else if (ap->team_search_ed.buf.len || ap->team_filter != UX_TEAM_ALL) {
         char line[256];
-        snprintf(line, sizeof line, "filter: %s · %s · c clear",
+        snprintf(line, sizeof line, "filter: %s · %s · sort: %s · group: %s%s",
                  ap->team_search_ed.buf.len ? ap->team_search_ed.buf.s : "*",
-                 ux_team_filter_name(ap->team_filter));
+                 ux_team_filter_name(ap->team_filter),
+                 ux_team_sort_name(ap->team_sort),
+                 ux_team_group_name(ap->team_group),
+                 ap->team_nmarked ? " · MARKED" : "");
         char *cut = ellipsize(line, W);
         put_text(0, y0 + rows - 1, cut, FG_GRAY, AT_DIM, W);
         free(cut);
@@ -1254,6 +1376,11 @@ static void draw_subagent(App *ap, int y0, int rows) {
     int W = term_w();
     char bc[256];
     ux_agent_breadcrumb(ap->subagent_parent, ap->subagent_name, bc, sizeof bc);
+    const char *nt = agent_note(ap, ap->subagent_name);
+    if (nt[0]) {
+        size_t l = strlen(bc);
+        snprintf(bc + l, sizeof bc - l, " · note: %s", nt);
+    }
     put_text(0, y0, bc, FG_DEFAULT, AT_BOLD, W);
     char right[64];
     snprintf(right, sizeof right, "%s · %lds · read-only",

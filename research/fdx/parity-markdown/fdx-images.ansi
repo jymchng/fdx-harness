@@ -1,0 +1,24 @@
+[1m● Markdown demo[0m]8;;https://example.com/pic.png\  ]8;;\
+
+  Inline ]8;;https://example.com/pic.png\alt text]8;;\ image.
+
+  File ]8;;README.md\README]8;;\ link.
+
+  Web ]8;;https://example.com\site]8;;\ link.]8;;https://example.com/file.pdf\     ]8;;\
+         ]8;;https://example.com/pic.png\   ]8;;https://example.com/pic.png\ ]8;;https://example.com/pic.png\    ]8;;\
+  Attachment ]8;;https://example.com/file.pdf\file.pdf]8;;\.
+            ]8;;README.md\ ]8;;\
+  - top level
+    - nested
+      - deeper nested
+                   ]8;;https://example.com/file.pdf\  ]8;;\
+  1. first ordered
+  2. second ordered
+
+  ▎ a quoted line
+
+  [2m────────────────────────────────────────────────[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0;7mT[0;2mry "how does this project work?"[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

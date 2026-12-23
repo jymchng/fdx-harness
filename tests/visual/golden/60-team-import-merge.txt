@@ -1,0 +1,24 @@
+✻ fdx / Agents                                                          2 agents
+row 1: unknown field "bogus" ignored
+duplicate agent name "lead-1" at row 2: merged · preview: lead-1 · Completed ...
+row 3 (ghost): unrecognized status "banana"
+
+Roster diff (read-only; no agents are created or modified)
+~ lead-1  task "hello" -> ""
+- coder-2  missing from import (Completed)
++ ghost  new in import (banana)
+Summary: 0 unchanged · 1 changed · 1 missing · 1 new
+
+
+
+
+
+
+
+
+
+
+
+M Markdown · J JSON · D dup: merge-fields · C copy · PgUp/PgDn · Esc
+
+  ↑↓ agent · enter expand · V view · S stop · M message · R resume · A ack · ...

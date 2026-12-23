@@ -806,11 +806,15 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     pthread_mutex_init(&ap.smgr_mx, NULL);
     config_load(&ap.cfg, NULL);
     config_load_settings(&ap.cfg, ap.root ? ap.root : NULL);
+    snprintf(ap.workspace_id, sizeof ap.workspace_id, "%s", getenv("FDX_WORKSPACE_ID") ? getenv("FDX_WORKSPACE_ID") : "");
+    snprintf(ap.board_id, sizeof ap.board_id, "%s", getenv("FDX_BOARD_ID") ? getenv("FDX_BOARD_ID") : "");
     {   /* East Asian Ambiguous width: config wins, else the locale decides */
         int aw = ap.cfg.ambiguous_width;
         if (aw == 0) aw = utf8_ambiguous_wide_from_locale() ? 2 : 1;
         utf8_set_ambiguous_wide(aw == 2);
     }
+    snprintf(ap.workspace_id, sizeof ap.workspace_id, "%s", getenv("FDX_WORKSPACE_ID") ? getenv("FDX_WORKSPACE_ID") : "");
+    snprintf(ap.board_id, sizeof ap.board_id, "%s", getenv("FDX_BOARD_ID") ? getenv("FDX_BOARD_ID") : "");
     snprintf(ap.launch_provider, sizeof ap.launch_provider, "%s", ap.cfg.provider);
     snprintf(ap.launch_model, sizeof ap.launch_model, "%s", ap.cfg.default_model);
     snprintf(ap.launch_base_url, sizeof ap.launch_base_url, "%s", ap.cfg.provider_base_url);
@@ -837,9 +841,12 @@ static int tui_main(int argc, char **argv, const char *attach_id,
                                 err, sizeof err) != 0)
             fprintf(stderr, "fdx: ignoring theme '%s': %s\n", ap.cfg.custom_themes[ci].name, err);
     }
-    /* Phase 4: apply the configured theme to the UX palette */
+    /* Phase 4: apply the resolved workspace/board/global theme. */
+    char theme_scope[96];
+    const char *resolved_theme = config_theme_resolve(&ap.cfg, ap.workspace_id, ap.board_id,
+                                                      theme_scope, sizeof theme_scope);
     for (size_t ti = 0; ti < ux_theme_count(); ti++)
-        if (!strcmp(ap.cfg.theme, ux_theme_name(ti))) ux_theme_set(ti);
+        if (!strcmp(resolved_theme, ux_theme_name(ti))) ux_theme_set(ti);
     ed_init(&ap.new_ed);
     ed_init(&ap.rename_ed);
     ed_init(&ap.hub_spawn_ed);
@@ -850,6 +857,9 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ed_init(&ap.subagent_save_ed);
     ed_init(&ap.subagent_msg_ed);
     ed_init(&ap.team_search_ed);
+    ed_init(&ap.team_save_ed);
+    ed_init(&ap.team_import_ed);
+    ed_init(&ap.team_note_ed);
     ed_init(&ap.resume_ed);
     ed_init(&ap.resume_rename_ed);
     sb_init(&ap.stash);
@@ -1000,6 +1010,9 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ed_free(&ap.subagent_save_ed);
     ed_free(&ap.subagent_msg_ed);
     ed_free(&ap.team_search_ed);
+    ed_free(&ap.team_save_ed);
+    ed_free(&ap.team_import_ed);
+    ed_free(&ap.team_note_ed);
     ed_free(&ap.resume_ed);
     ed_free(&ap.resume_rename_ed);
     free(ap.resume_v);
@@ -1018,6 +1031,9 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     free(ap.subagent_lines);
     free(ap.subagent_summary);
     free(ap.team_view);
+    free(ap.team_export_text);
+    free(ap.team_import_diff);
+    free(ap.team_import_raw);
     smgr_free(&ap.smgr);
     log_close();
     term_restore();

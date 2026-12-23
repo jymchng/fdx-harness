@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Haiku 5.5 with high effort · API Usage Billing
+ ▝▝   ▝▝   /data/tmp/parity-errors-claude
+
+
+❯ LISTMD
+
+● 3. three
+  4. four
+
+● - outer
+    continuation line
+    - nested
+      - deeper
+  - [ ] todo
+  - [x] done
+
+  1. item with code:
+  int x;
+  2. item with quote:
+  ▎ quoted
+
+✻ Sautéed for 1s · done 3:36 AM
+
+
+
+  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tra…
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

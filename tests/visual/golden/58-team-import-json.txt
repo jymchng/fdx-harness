@@ -1,0 +1,24 @@
+✻ fdx / Agents                                                          2 agents
+{"summary":{"unchanged":0,"changed":1,"missing":1,"new":1},"changed":[{"name"...
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+M Markdown · J JSON · D dup: keep-first · C copy · PgUp/PgDn · Esc
+
+  ↑↓ agent · enter expand · V view · S stop · M message · R resume · A ack · ...

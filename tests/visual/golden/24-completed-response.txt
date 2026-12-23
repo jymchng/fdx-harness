@@ -1,6 +1,6 @@
     … +3 lines (ctrl+o to expand)
 
-  Created report.md.
+● Created report.md.
 
   Type /diff to review the change, or ask me to edit it further.
 > hi

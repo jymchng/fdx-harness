@@ -16,7 +16,7 @@
 ⏺ Denied MCP tool · visual-mcp · tool_0 · {"alpha":1}  ✗
   ⎿ Probing tool
 
-  probe mcp__visual-mcp__tool_0: Operation denied by the user. User feedback:
+● probe mcp__visual-mcp__tool_0: Operation denied by the user. User feedback:
   use a safer tool
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"

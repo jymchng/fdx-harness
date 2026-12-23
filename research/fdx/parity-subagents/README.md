@@ -274,3 +274,146 @@ The team panel now keeps a filtered index list instead of walking the raw
 
 Visual golden `52-team-filter-search` shows the team panel narrowed to
 `coder` with the search prompt.
+
+### Follow-up: team sorting and grouping
+
+- `O` cycles the sort: default (delegation order), status, elapsed
+  (longest first) or name.
+- `G` cycles grouping: off, parent (root agents under `main`) or status
+  (`running`/`paused`/`completed`/`stopped`). Group headers are rendered
+  above their rows and are not selectable.
+- Sorting happens after the search/filter step over the filtered indices;
+  the selection is preserved by agent name and every action still reads the
+  selected filtered row.
+- `ux_team_sort_name`, `ux_team_group_name` and `ux_team_status_group` are
+  covered in `tests/test_ux`.
+
+Visual golden `53-team-grouped` shows the parent-grouped panel with the
+expanded coder row and its action states.
+
+### Follow-up: batch actions
+
+- `Space` marks/unmarks the selected agent (`▣`/`▢`); `U` clears all marks.
+  Marks are kept by agent name, so search/filter/sort/group changes do not
+  lose them.
+- `P`/`R`/`S` apply pause/resume/stop to every marked agent, or to the
+  selected row when nothing is marked.
+- Stop uses one batch confirmation (`stop N agents? press S again`); `Esc`
+  cancels it.
+- The footer summarizes each result (`stopped 2/2 · lead-1: ok · coder-2:
+  ok`) and is red when any agent failed. The panel refreshes afterwards.
+- `tests/test_subagents` pauses/resumes two children through the same engine
+  APIs the batch uses; `tests/test_ux` covers the status matching the filter
+  uses.
+
+Visual golden `54-team-batch-confirm` shows two marked rows and the armed
+batch stop; the earlier team goldens are regenerated for the mark column.
+
+### Follow-up: batch message and acknowledge
+
+- `M` with marks present opens one composer addressed to all marked agents
+  (`Message 2 agents:`) instead of the single selected one. `Enter` sends to
+  each and the footer reports `messaged 2/2 · lead-1: ok · coder-2: ok`
+  (red when any failed).
+- `A` acknowledges every marked completed/failed agent and reports
+  `acknowledged 2/2`, or how many were skipped as not completed/failed. With
+  no marks it still acknowledges the selected row.
+- Marks survive search/filter/sort/group changes; `U` clears them.
+- `tests/test_subagents` exercises pause/resume over two children through the
+  same engine calls; `tests/test_ux` covers the status matching.
+
+Visual golden `55-team-batch-message` shows the two-agent composer.
+
+### Follow-up: team roster export
+
+- `E` exports the currently visible roster (after search/filter/sort/group)
+  as Markdown and copies it to the yank ring; `J` switches to JSON and
+  re-copies, `M` switches back, `C` copies again.
+- Each row carries name, status, parent (`main` for roots when present),
+  elapsed seconds, task and queued-message count. The JSON form is an array of
+  objects (`{"name":...,"status":...,"parent":...,"elapsed_seconds":...,
+  "task":...,"queued":...}`).
+- `S` opens a save prompt with `team-roster.md|json`; `Enter` validates with
+  `ux_safe_project_path` and arms the confirmation, a second `Enter` writes it.
+- `ux_team_roster` is covered in `tests/test_ux` (Markdown escaping, JSON
+  fields, format names/extensions).
+- The visual harness now sends Ctrl+L before the team-panel sweep so stale
+  cells from an earlier approval card cannot leak into goldens.
+
+Visual golden `56-team-export` shows the export bar over the grouped team view.
+
+### Follow-up: roster import and diff
+
+- `I` opens a paste prompt; a Markdown table or JSON array (the two export
+  formats) is accepted, including bracketed multi-line paste.
+- `Enter` parses it and shows a read-only diff against the **full current
+  team**, independent of the current filter:
+  `+` new in import, `-` missing from import, `~` changed status/task, and an
+  unchanged count. No agent is created, modified or stopped.
+- `PgUp/PgDn` scrolls the diff, `Esc` closes it and returns to the panel.
+- `ux_roster_parse` / `ux_roster_diff` live in `ux.c` and are covered in
+  `tests/test_ux` (Markdown pipe unescaping, JSON parsing, bad input, all diff
+  categories).
+
+Visual golden `57-team-import-diff` imports a roster with one changed, one
+missing and one new agent.
+
+### Follow-up: roster diff detail and formats
+
+- Imported rows now carry parent, elapsed and queued count as well as
+  name/status/task (Markdown cells and JSON fields).
+- The Markdown diff lists every changed field for a matched agent
+  (`~ lead-1  status Completed -> Running parent  -> main queued 0 -> 2 ...`),
+  keeps `+`/`-` rows, and ends with a `Summary:` bar.
+- `J`/`M` in the diff view re-render it as JSON or Markdown; `C` copies the
+  current text to the yank ring. Nothing is ever created, modified or stopped.
+- `ux_roster_diff_fmt` is covered in `tests/test_ux` for both formats.
+
+Visual goldens: `57-team-import-diff` (Markdown detail + summary) and
+`58-team-import-json`.
+
+### Follow-up: import validation
+
+`ux_roster_parse_ex` keeps the parsed rows and also fills a warning buffer:
+
+- duplicate agent names (the first row is kept, later ones are skipped);
+- unknown JSON fields (`"bogus" ignored`) and missing `name` rows;
+- missing or unrecognized statuses (matched against the run/wait/pause/
+  complete/fail/stop vocabulary);
+- mixed formats (Markdown rows in a JSON import, JSON lines in a Markdown
+  import);
+- short Markdown rows (fewer than the six exported columns).
+
+The diff view prints up to three warning lines above the diff; import is still
+strictly read-only. `tests/test_ux` covers Markdown duplicates, a bad status,
+mixed rows, and JSON unknown/missing fields. Visual golden
+`59-team-import-warnings` imports a roster with an unknown field, a duplicate,
+a bad status and a missing name.
+
+### Follow-up: duplicate-name policy
+
+`D` in the import diff cycles the duplicate policy and re-renders from the
+stored pasted text:
+
+- **keep-first** (default): later duplicates are ignored;
+- **keep-last**: the later row replaces the earlier one;
+- **merge-fields**: later non-empty status/parent/task (and nonzero
+  elapsed/queued) fill the kept row, and the warning prints a preview of the
+  merged result.
+
+The import remains strictly read-only. `ux_roster_parse_policy` is covered in
+`tests/test_ux` for all three policies; visual golden `60-team-import-merge`
+shows the merged preview.
+
+### Follow-up: per-agent notes
+
+- `N` in the team panel opens an inline editor for the selected agent's note;
+  `Enter` saves, `Esc` cancels. Notes live in the TUI's local state for the
+  session (not in the agent process), keyed by agent name.
+- The expanded team row shows `note: …` (or `(none)`), and the subagent
+  transcript header appends `· note: …` to the breadcrumb.
+- Roster export includes a `Note` column / `"note"` field, the import parser
+  reads it back, and the diff reports note changes like the other fields.
+
+`tests/test_ux` covers export/parse/diff of notes; goldens 47 (expanded row)
+and 48-51 (transcript header) are regenerated with `needs follow-up`.

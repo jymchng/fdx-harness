@@ -1,0 +1,32 @@
+[1m ▟██████▙  fdx 4.0.59[0m
+[1m █  ✻   █  [0msession-d8910e6b ✓ · mock
+[1m ▜██████▛  [0;2m/data/tmp/parity-md-fdx[0m
+
+[1m> [0mmarkdown demo
+
+[1m● Markdown demo[0m
+
+  ▎ single quote continued line
+
+  ▎ outer > nested quote back to outer
+
+  ▎ quote with list: - item one - item two
+
+  ▎ quote with code: c int x;
+
+  ▎ # heading in quote
+
+  - top level
+    - nested
+      - deeper nested
+
+  1. first ordered
+  2. second ordered
+
+  ▎ a quoted line
+
+  [2m────────────────────────────────────────────────[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0;7mT[0;2mry "how does this project work?"[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m
