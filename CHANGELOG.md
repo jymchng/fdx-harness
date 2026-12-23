@@ -29,6 +29,9 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- `/skills` lists the discovered skills with their source (`user`/`project`)
+  and description, or explains where it looked when there are none
+  (`skills_list_text`, covered by `test_skills`).
 - Transcript overlay (Ctrl+O): `[` dumps the fully expanded conversation to
   the terminal scrollback for native search, and `v` opens it in `$EDITOR` as
   a read-only view. Both share `conv_export_text`.
