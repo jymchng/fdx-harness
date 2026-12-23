@@ -130,6 +130,11 @@ static void test_spawn_two(void) {
     CHECK(c2->parent_id == lead->id);
     CHECK(c1->delegation_depth == 1);
     CHECK(c2->delegation_depth == 1);
+    char ctl_err[256] = "";
+    CHECK(engine_agent_pause(&e, c1->name, ctl_err, sizeof ctl_err) == 0);
+    CHECK(c1->paused);
+    CHECK(engine_agent_resume(&e, c1->name, ctl_err, sizeof ctl_err) == 0);
+    CHECK(!c1->paused);
 
     /* distinct isolated workspaces */
     CHECK(c1->ws_id[0] && c2->ws_id[0]);

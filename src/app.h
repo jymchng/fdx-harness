@@ -142,6 +142,9 @@ typedef struct {
     /* read-only subagent transcript (opened from the team panel) */
     char subagent_name[32];
     char subagent_parent[32];
+    char subagent_status[32];
+    int subagent_stop_armed;
+    int64_t subagent_stop_at;
     JVal *subagent_hist;
     char **subagent_lines;
     size_t subagent_nlines;

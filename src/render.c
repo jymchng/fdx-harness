@@ -1093,7 +1093,8 @@ static void draw_subagent(App *ap, int y0, int rows) {
     ux_agent_breadcrumb(ap->subagent_parent, ap->subagent_name, bc, sizeof bc);
     put_text(0, y0, bc, FG_DEFAULT, AT_BOLD, W);
     char right[64];
-    snprintf(right, sizeof right, "%lds · read-only", ap->subagent_elapsed);
+    snprintf(right, sizeof right, "%s · %lds · read-only",
+             ap->subagent_status[0] ? ap->subagent_status : "?", ap->subagent_elapsed);
     put_right(y0, right, FG_GRAY, AT_DIM);
     if (rows < 3) return;
 
@@ -1189,7 +1190,7 @@ static void draw_subagent(App *ap, int y0, int rows) {
         snprintf(foot, sizeof foot, "%s", ap->subagent_note);
     else
         snprintf(foot, sizeof foot,
-                 "read-only · / find · n/N match · y/Y copy · w wrap · f follow · S summary · F format · s save · p parent · g lead · [ ] child · esc back");
+                 "read-only content · / find · y/Y copy · w wrap · f follow · S summary · F format · s save · P pause · R resume · X stop · p parent · g lead · [ ] child · esc back");
     char *cut = ellipsize(foot, W - 24);
     put_text(0, fy, cut, FG_GRAY, AT_DIM, W);
     free(cut);
