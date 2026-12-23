@@ -232,12 +232,8 @@ def behaviour():
         check("Backspace widens the command menu",
               app.wait(lambda t: "/agents" in t and "/clear" in t, 3), app)
         # the window is 5 rows: keep scrolling until /help enters it (the
-<<<<<<< HEAD
         # exact number depends on how many commands exist, so a fixed count
         # breaks every time a command is added)
-=======
-        # exact number depends on how many commands exist)
->>>>>>> origin/parity-cd
         scrolled = False
         for _ in range(60):
             app.send("\x1b[B")                     # Down: 5-row window scrolls
@@ -271,7 +267,6 @@ def behaviour():
               app.wait(lambda t: query_of(t) == "hello", 3), app)
         app.send("\x1b")
 
-<<<<<<< HEAD
         # /recap summarizes the conversation
         app.send("/recap\r")
         check("/recap summarizes the conversation",
@@ -285,19 +280,7 @@ def behaviour():
         app.send("/init\r")
         check("/init refuses to overwrite",
               app.wait(lambda t: "already exists" in t, 3), app)
-=======
-        # /cd moves the TUI's project directory (last: it changes the index)
-        app.send("\x15")
-        app.send("/cd /usr\r")
-        check("/cd moves the project directory",
-              app.wait(lambda t: "Now working in /usr" in t, 3), app)
-        app.send("/cd\r")
-        check("/cd reports the current project",
-              app.wait(lambda t: "Project: /usr" in t, 3), app)
-        app.send("/cd /nonexistent-fdx-dir\r")
-        check("/cd rejects a missing directory",
-              app.wait(lambda t: "Not a directory" in t, 3), app)
->>>>>>> origin/parity-cd
+
     finally:
         app.close()
         shutil.rmtree(proj, ignore_errors=True)
