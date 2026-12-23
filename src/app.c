@@ -4150,6 +4150,8 @@ void app_do_command(App *ap, const char *line) {
         int live = ap->cur && ap->cur->attached ? tui_set_autocompact(ap->cur, pct) : -1;
         sys_msg(ap, xstrdupf("autocompact %s · %s", label,
                              live == 0 ? "session updated" : "applies to new sessions"));
+    } else if (!strcmp(cmd, "/background")) {
+        hub_enter(ap);                         /* the session keeps running */
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
     else if (!strcmp(cmd, "/loop")) {
         if (!arg[0]) {

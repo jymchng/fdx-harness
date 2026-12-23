@@ -34,6 +34,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/status",      "",          "Show session and runtime status", 0 },
     { "/theme",       "[name]",    "Change the color theme", 0 },
     { "/permissions", "",          "Show permission rules and mode", 0 },
+    { "/background",  "",          "Move this session to the Agents Hub (it keeps running)", 0 },
     { "/agents",      "",          "Open the Agents Hub", 0 },
     { "/tasks",       "",          "Show the agent task board", 0 },
     { "/files",       "",          "List project files", 0 },

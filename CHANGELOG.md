@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `/background` moves the current session to the Agents Hub, matching the
+  Ctrl+B action: the TUI detaches from the conversation and the session keeps
+  running.
 - `/autocompact` opens an overlay with the current threshold and context usage;
   ←/→ picks off or 50-95% and Enter applies (Esc cancels). `/autocompact
   [on|off|N|status]` still sets it directly. Applying pushes the value to the
