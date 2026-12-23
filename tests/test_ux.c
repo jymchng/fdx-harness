@@ -438,13 +438,13 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_toast_expire(&ts, 11000) == 1 && ts.n == 0);
 
     /* mouse routing: row hit-testing and the double-click window */
-    int rows[] = { 5, 8, 11 };
-    CHECK(ux_hit_row(8, rows, 3) == 1);
-    CHECK(ux_hit_row(7, rows, 3) == -1);
+    int mrows[] = { 5, 8, 11 };
+    CHECK(ux_hit_row(8, mrows, 3) == 1);
+    CHECK(ux_hit_row(7, mrows, 3) == -1);
     CHECK(ux_hit_row(8, NULL, 0) == -1);
     int targets[] = { 40, 41, 42 };
-    CHECK(ux_hit_target(8, rows, targets, 3) == 41);
-    CHECK(ux_hit_target(9, rows, targets, 3) == -1);
+    CHECK(ux_hit_target(8, mrows, targets, 3) == 41);
+    CHECK(ux_hit_target(9, mrows, targets, 3) == -1);
     CHECK(ux_hit_target(8, NULL, targets, 3) == -1);
     CHECK(ux_link_scheme_allowed("https://example.com/x"));
     CHECK(ux_link_scheme_allowed("http://example.com"));
@@ -578,18 +578,18 @@ static void test_permissions_and_modes(void) {
     /* bounded regex search: next/previous, wrap, count, invalid pattern */
     const char *rxtext = "a1 bb 22 ccc 333";
     size_t ra = 0, rb = 0;
-    char rerr[128];
-    CHECK(ux_regex_find(rxtext, "[0-9]+", 0, 1, &ra, &rb, rerr, sizeof rerr) == 1);
+    char rxerr[128];
+    CHECK(ux_regex_find(rxtext, "[0-9]+", 0, 1, &ra, &rb, rxerr, sizeof rxerr) == 1);
     CHECK(ra == 1 && rb == 2);
-    CHECK(ux_regex_find(rxtext, "[0-9]+", 3, 1, &ra, &rb, rerr, sizeof rerr) == 1);
+    CHECK(ux_regex_find(rxtext, "[0-9]+", 3, 1, &ra, &rb, rxerr, sizeof rxerr) == 1);
     CHECK(ra == 6 && rb == 8);
-    CHECK(ux_regex_find(rxtext, "[0-9]+", 99, 1, &ra, &rb, rerr, sizeof rerr) == 1);
+    CHECK(ux_regex_find(rxtext, "[0-9]+", 99, 1, &ra, &rb, rxerr, sizeof rxerr) == 1);
     CHECK(ra == 1);                             /* wraps */
-    CHECK(ux_regex_find(rxtext, "[0-9]+", 9, -1, &ra, &rb, rerr, sizeof rerr) == 1);
+    CHECK(ux_regex_find(rxtext, "[0-9]+", 9, -1, &ra, &rb, rxerr, sizeof rxerr) == 1);
     CHECK(rb == 8);                             /* previous match */
-    CHECK(ux_regex_find(rxtext, "zzz", 0, 1, &ra, &rb, rerr, sizeof rerr) == 0);
-    CHECK(ux_regex_find(rxtext, "(", 0, 1, &ra, &rb, rerr, sizeof rerr) == -1);
-    CHECK(rerr[0] != 0);
+    CHECK(ux_regex_find(rxtext, "zzz", 0, 1, &ra, &rb, rxerr, sizeof rxerr) == 0);
+    CHECK(ux_regex_find(rxtext, "(", 0, 1, &ra, &rb, rxerr, sizeof rxerr) == -1);
+    CHECK(rxerr[0] != 0);
     CHECK(ux_regex_count(rxtext, "[0-9]", 100) == 6);
     CHECK(ux_regex_count(rxtext, "[0-9]", 2) == 2);
     ux_selection_all(&sel, rxtext);
@@ -599,17 +599,17 @@ static void test_permissions_and_modes(void) {
     const char *rt = "a1 b2 c3";
     size_t rep = 0;
     char rerr2[128] = "";
-    char *nr = ux_regex_replace(rt, "[0-9]", "X", 3, 5, 1, 3, &rep, rerr2, sizeof rerr2);
-    CHECK(nr && rep == 1 && !strcmp(nr, "a1 bX c3"));
-    free(nr);
-    nr = ux_regex_replace(rt, "[0-9]", "X", 0, 5, 1, 0, &rep, rerr2, sizeof rerr2);
-    CHECK(nr && rep == 2 && !strcmp(nr, "aX bX c3"));
-    free(nr);
-    nr = ux_regex_replace(rt, "[0-9]", "X", 3, 5, 0, 5, &rep, rerr2, sizeof rerr2);
-    CHECK(nr == NULL && rep == 0);
-    nr = ux_regex_replace(rt, "[0-9]", "X", 0, 8, 1, 0, &rep, rerr2, sizeof rerr2);
-    CHECK(nr && rep == 3 && !strcmp(nr, "aX bX cX"));
-    free(nr);
+    char *nrep = ux_regex_replace(rt, "[0-9]", "X", 3, 5, 1, 3, &rep, rerr2, sizeof rerr2);
+    CHECK(nrep && rep == 1 && !strcmp(nrep, "a1 bX c3"));
+    free(nrep);
+    nrep = ux_regex_replace(rt, "[0-9]", "X", 0, 5, 1, 0, &rep, rerr2, sizeof rerr2);
+    CHECK(nrep && rep == 2 && !strcmp(nrep, "aX bX c3"));
+    free(nrep);
+    nrep = ux_regex_replace(rt, "[0-9]", "X", 3, 5, 0, 5, &rep, rerr2, sizeof rerr2);
+    CHECK(nrep == NULL && rep == 0);
+    nrep = ux_regex_replace(rt, "[0-9]", "X", 0, 8, 1, 0, &rep, rerr2, sizeof rerr2);
+    CHECK(nrep && rep == 3 && !strcmp(nrep, "aX bX cX"));
+    free(nrep);
     CHECK(ux_regex_count_range(rt, "[0-9]", 3, 5, 100) == 1);
     CHECK(ux_regex_count_range(rt, "[0-9]", 0, 8, 100) == 3);
     CHECK(ux_regex_count_range(rt, "(", 0, 8, 100) == 0);
