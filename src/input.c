@@ -36,6 +36,31 @@ void ed_free(Editor *e) {
 
 static int is_cont(unsigned char c) { return (c & 0xC0) == 0x80; }
 
+int ed_replace_range(Editor *e, size_t start, size_t end, const char *text) {
+    if (!e || start > end || end > e->buf.len) return -1;
+    size_t tlen = text ? strlen(text) : 0;
+    size_t newlen = e->buf.len - (end - start) + tlen;
+    ed_push_undo(e);
+    while (newlen + 1 > e->buf.cap) {
+        e->buf.cap = e->buf.cap ? e->buf.cap * 2 : 64;
+        e->buf.s = xrealloc(e->buf.s, e->buf.cap);
+    }
+    memmove(e->buf.s + start + tlen, e->buf.s + end, e->buf.len - end);
+    if (tlen) memcpy(e->buf.s + start, text, tlen);
+    e->buf.len = newlen;
+    e->buf.s[newlen] = 0;
+    e->cur = start + tlen;
+    e->browsing = 0;
+    e->hist_idx = -1;
+    return 0;
+}
+
+int ed_complete_emoji(Editor *e, size_t token_start, const char *completed) {
+    if (ed_replace_range(e, token_start, e->cur, completed) != 0) return -1;
+    ed_insert(e, " ", 1);
+    return 0;
+}
+
 void ed_insert(Editor *e, const char *s, size_t n) {
     if (!n) return;
     kill_break();
