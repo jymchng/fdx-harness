@@ -221,6 +221,29 @@ static void test_inline_bold(void) {
     conv_free(&c);
 }
 
+/* a link covers exactly its label, not the whole segment around it */
+static void test_inline_link(void) {
+    setenv("FDX_HYPERLINKS", "1", 1);
+    Conv c;
+    conv_init(&c);
+    Msg *m = conv_add_agent(&c);
+    const char *src = "before [link](https://example.com) after";
+    msg_append(m, src, strlen(src));
+    SegLine **lines = NULL;
+    size_t n = conv_build_lines(&c, 80, NULL, 0, &lines);
+    int linked = 0, leaked = 0;
+    for (size_t i = 0; i < n; i++)
+        for (size_t j = 0; j < lines[i]->n; j++) {
+            Seg *sg = &lines[i]->segs[j];
+            if (!sg->link) continue;
+            if (!strcmp(sg->text, "link")) linked++;
+            else leaked++;
+        }
+    CHECK(linked == 1);
+    CHECK(leaked == 0);
+    conv_free(&c);
+}
+
 /* mixed RTL/LTR markdown is isolated for display only */
 static void test_bidi_isolation(void) {
     Conv c;
@@ -508,6 +531,7 @@ int main(void) {
     test_line_maps();
     test_bidi_isolation();
     test_inline_bold();
+    test_inline_link();
     test_table_layout();
     test_copy_block();
     if (fails == 0) { printf("test_conversation: OK\n"); return 0; }

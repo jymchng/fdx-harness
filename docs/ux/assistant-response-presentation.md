@@ -124,3 +124,10 @@ both. `~~strike~~` stays literal because the reference does not render it
 either (`research/fdx/parity-markdown/cc-inline.ansi` and `fdx-inline.ansi`);
 `AT_STRIKE` exists for callers that want it. Long lines fall back to the plain
 wrapping path (text is still correct, the attributes are dropped).
+
+Links are emitted as OSC8 hyperlinks on the label text only: a segment that
+merely contains the label is split into `before | label | after` first
+(`segline_set_link`), matching the reference capture where only `link` is
+wrapped. Inline code carries no extra color or attribute in the reference
+capture, so fdx keeps it plain; a terminal without hyperlink support simply
+shows the label text (graceful fallback).
