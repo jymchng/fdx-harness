@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  gpt-6-luna with low effort · API Usage Billing
+ ▝▝   ▝▝   /data/tmp/opencode/skills-study
+
+⚠ Model "gpt-6-luna" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see
+  ]8;id=6mdv8p;https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id\the docs]8;;\
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ /add-dir                    Add a working directory
+    /advisor                    Let Claude consult a stronger model at key moments
+    /auto-mode-setup            Teach auto mode about your environment
+    /autocompact                Set how full the context gets before auto-summarizing
+    /background                 Send this session to the background and free the terminal
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

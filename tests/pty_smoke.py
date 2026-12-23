@@ -143,6 +143,9 @@ def run_session(steps, final_wait=1.5):
     # (tag -> substring that must appear; pump up to +Ns beyond the base wait)
     sync = {
         "created":    "session-",
+        "permplan":    "plan mode on",
+        "planblocked": "(plan mode)",
+        "permmanual":  "manual mode on",
         "help":       "independent processes",
         "list":       "README.md",
         "read":       "README.md",
@@ -203,6 +206,10 @@ def main():
     steps = [
         ("N", 0.5, "newsession"),                     # hub -> New Session screen
         ("review the project\r", 6.0, "created"),     # create session + attach + task runs
+        ("/permissions mode plan\r\r", 1.5, "permplan"),
+        # a write is refused by the ENGINE only if /permissions reached it
+        ("create planned.txt\r\r", 4.0, "planblocked"),
+        ("/permissions mode manual\r\r", 1.5, "permmanual"),
         ("/help\r", 1.5, "help"),
         ("list the files\r", 4.5, "list"),
         ("read @README.md\r\r", 4.5, "read"),
@@ -239,6 +246,9 @@ def main():
 
     expect("newsession", "New Session")
     expect("created", "session-")
+    expect("permplan", "plan mode on")
+    expect("planblocked", "(plan mode)")
+    expect("permmanual", "manual mode on")
     expect("help", "Sessions are independent processes")
     expect("list", "README.md")
     expect("approval", "Permission Required")

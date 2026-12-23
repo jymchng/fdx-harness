@@ -46,8 +46,11 @@ Evidence: `research/claude-code/interactions/input/`.
 | `?` (empty input) | help panel |
 | `Esc Esc` | clear / rewind |
 
-Paste behaviour, image paste, and URL/file special-casing were not
-exercised.
+Paste was studied later (round AF, `research/fdx/parity-input/`):
+bracketed paste is inline up to 800 chars / 3 lines, then becomes a
+`[Pasted text #N]` / `[Pasted text #N +K lines]` chip with ids from 1; with a
+menu open it feeds the active token and during Ctrl+R it becomes the search
+query. Image paste and URL/file special-casing were not exercised.
 
 ## fdx comparison
 
