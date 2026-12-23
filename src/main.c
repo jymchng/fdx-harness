@@ -602,16 +602,7 @@ static int cmd_session_logs(const char *id, int follow, long lines) {
         fprintf(stderr, "fdx: no log for session '%s' (%s)\n", id, path);
         return 1;
     }
-    if (lines > 0) {
-        /* start the output N lines before the end: count, then skip */
-        long total = 0; int ch, last = 0;
-        while ((ch = fgetc(f)) != EOF) { if (ch == '\n') total++; last = ch; }
-        if (last != 0 && last != '\n') total++;   /* unterminated last line */
-        rewind(f);
-        long skip = total > lines ? total - lines : 0, seen = 0;
-        while (seen < skip && (ch = fgetc(f)) != EOF)
-            if (ch == '\n') seen++;
-    }
+    if (lines > 0) (void)smgr_log_tail(f, lines);
     char buf[8192];
     size_t r;
     while ((r = fread(buf, 1, sizeof buf, f)) > 0) fwrite(buf, 1, r, stdout);

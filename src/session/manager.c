@@ -78,6 +78,18 @@ int smgr_log_path(const char *id, char *out, size_t n) {
     return w < 0 || (size_t)w >= n ? SMGR_ERR_GENERIC : SMGR_OK;
 }
 
+long smgr_log_tail(FILE *f, long lines) {
+    if (!f || lines <= 0) return lines;
+    long total = 0; int ch, last = 0;
+    while ((ch = fgetc(f)) != EOF) { if (ch == '\n') total++; last = ch; }
+    if (last != 0 && last != '\n') total++;   /* unterminated last line */
+    rewind(f);
+    long skip = total > lines ? total - lines : 0, seen = 0;
+    while (seen < skip && (ch = fgetc(f)) != EOF)
+        if (ch == '\n') seen++;
+    return total > lines ? lines : total;
+}
+
 void smgr_free(SessionManager *m) {
     free(m->v);
     runtime_dir_destroy(&m->rt);
