@@ -527,19 +527,29 @@ int fdxs_ssh_spawn(const Config *cfg, const char *host, const char *project,
     if (wait_ssh_socket(local, pid, errfile, ssh_ready_timeout_ms(), err, errn) != 0) {
         kill(pid, SIGTERM); waitpid(pid, NULL, 0); rm_tree(hdir); return -1;
     }
-    FdxIpcClient *clp = ipc_client_new(local, FDX_DEFAULT_MAX_MSG);
-    if (!clp || ipc_client_connect(clp, 2000) != 0) {
-        snprintf(err, errn, "could not connect to the forwarded session socket");
-        if (clp) ipc_client_free(clp);
-        kill(pid, SIGTERM); waitpid(pid, NULL, 0); rm_tree(hdir); return -1;
-    }
-    if (!peer_uid_ok(clp)) {
-        snprintf(err, errn, "forwarded socket peer is not this user");
-        ipc_client_free(clp); kill(pid, SIGTERM); waitpid(pid, NULL, 0); rm_tree(hdir); return -1;
-    }
+    /* ssh binds the forwarded socket as soon as the forward is up, but the
+     * remote fdx-session may not be listening yet: retry connect + hello for
+     * a bounded window instead of failing the first attempt. */
+    FdxIpcClient *clp = NULL;
     JVal *hello = NULL;
-    if (ipc_client_hello_timeout(clp, "fdx-agent", "controller", 2000, &hello, err, errn) != 0) {
-        j_free(hello); ipc_client_free(clp); kill(pid, SIGTERM); waitpid(pid, NULL, 0); rm_tree(hdir); return -1;
+    int64_t deadline = now_ms() + 3000;
+    for (;;) {
+        clp = ipc_client_new(local, FDX_DEFAULT_MAX_MSG);
+        if (clp && ipc_client_connect(clp, 500) == 0) {
+            if (!peer_uid_ok(clp)) {
+                snprintf(err, errn, "forwarded socket peer is not this user");
+                ipc_client_free(clp); kill(pid, SIGTERM); waitpid(pid, NULL, 0); rm_tree(hdir); return -1;
+            }
+            if (ipc_client_hello_timeout(clp, "fdx-agent", "controller", 1000, &hello, err, errn) == 0)
+                break;                       /* connected and greeted */
+        }
+        j_free(hello); hello = NULL;
+        if (clp) { ipc_client_free(clp); clp = NULL; }
+        if (now_ms() >= deadline) {
+            snprintf(err, errn, "could not connect to the forwarded session socket");
+            kill(pid, SIGTERM); waitpid(pid, NULL, 0); rm_tree(hdir); return -1;
+        }
+        msleep(50);
     }
     j_free(hello);
     int ok = 0; JVal *resp = NULL;

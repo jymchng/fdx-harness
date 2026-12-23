@@ -4,6 +4,7 @@
  * ring / word ops / undo, activity rendering (collapse + grouping). */
 #include "../src/ux.h"
 #include "../src/input.h"
+#include "../src/term.h"
 #include "../src/conversation.h"
 #include "../src/text.h"
 #include <stdio.h>
@@ -1642,6 +1643,24 @@ static void test_review_text(void) {
     CHECK(r && strstr(r, "No such finding"));
     free(r);
 }
+/* user keybinding specs parse into the Key fields the dispatch compares */
+static void test_keybindings(void) {
+    int code = 0; unsigned cp = 0;
+    CHECK(ux_key_spec_parse("ctrl+g", &code, &cp) == 0 && code == CTRL_KEY('g'));
+    CHECK(ux_key_spec_parse("alt+p", &code, &cp) == 0 && code == K_ALT && cp == 'p');
+    CHECK(ux_key_spec_parse("esc", &code, &cp) == 0 && code == K_ESC);
+    CHECK(ux_key_spec_parse("pageup", &code, &cp) == 0 && code == K_PGUP);
+    CHECK(ux_key_spec_parse("space", &code, &cp) == 0 && code == K_CHAR && cp == ' ');
+    CHECK(ux_key_spec_parse("z", &code, &cp) == 0 && code == K_CHAR && cp == 'z');
+    CHECK(ux_key_spec_parse("ctrl+1", &code, &cp) != 0);   /* ctrl needs a letter */
+    CHECK(ux_key_spec_parse("hyper+x", &code, &cp) != 0);
+    CHECK(ux_key_spec_parse("", &code, &cp) != 0);
+    CHECK(ux_key_spec_parse("ctrl+esc", &code, &cp) != 0); /* no modifier on named keys */
+
+    CHECK(ux_key_action("hub") && ux_key_action("transcript") && ux_key_action("paste_yank"));
+    CHECK(!ux_key_action("explode") && !ux_key_action(NULL));
+    CHECK(strstr(ux_key_action_list(), "hub") != NULL);
+}
 
 int main(void) {
     test_command_registry();
@@ -1654,6 +1673,7 @@ int main(void) {
     test_history_edges();
     test_editor_readline();
     test_editor_external_handoff();
+    test_keybindings();
     test_kill_ring();
     test_activity_rendering();
     test_prompt_geometry();
