@@ -5819,7 +5819,68 @@ static void apply_subagent_history(App *ap, JVal *hist) {
     ap->dirty = 1;
 }
 
+/* ---- user keybindings (settings "keybindings") ---- */
+
+static int key_binding_index(App *ap, const Key *k) {
+    for (int i = 0; i < ap->cfg.nkeybindings; i++) {
+        const KeyBindingDef *b = &ap->cfg.keybindings[i];
+        if (b->code != k->code) continue;
+        if ((k->code == K_CHAR || k->code == K_ALT) && b->cp != k->cp) continue;
+        return i;
+    }
+    return -1;
+}
+
+static void run_key_binding(App *ap, const char *action) {
+    if (!strcmp(action, "hub")) {
+        hub_enter(ap);
+        if (ap->hub_details) hub_fetch_agents(ap);
+    } else if (!strcmp(action, "transcript")) {
+        if (ap->state == ST_TRANSCRIPT) ap->state = ST_CONVERSATION;
+        else if (ap->cur) { ap->state = ST_TRANSCRIPT; ap->transcript_off = 0; }
+        ap->dirty = 1;
+    } else if (!strcmp(action, "search")) {
+        if (ap->state == ST_CONVERSATION) search_start(ap);
+    } else if (!strcmp(action, "model")) {
+        app_build_model_popup(ap);
+    } else if (!strcmp(action, "tasks")) {
+        j_free(ap->team);
+        ap->team = tui_team_fetch(ap->cur);
+        team_refresh_view(ap);
+        ap->team_sel = 0;
+        ap->state = ST_TEAM;
+    } else if (!strcmp(action, "paste_yank")) {
+        paste_yank(ap);
+    }
+}
+/* Pointer motion highlights the row under the cursor: the same hit-test
+ * tables the click path uses, so hover and click never disagree. */
+static void dispatch_mouse_move(App *ap, Key *k) {
+    int y = (int)(k->cp >> 16);
+    if (ap->popup.kind != POPUP_NONE) {
+        int pick = ux_hit_target(y, ap->popup_hit_y, ap->popup_hit_idx, ap->popup_hit_n);
+        if (pick >= 0 && pick != ap->popup.sel) { ap->popup.sel = pick; ap->dirty = 1; }
+    } else if (ap->state == ST_TASKS) {
+        int row = ux_hit_target(y, ap->tasks_hit_y, ap->tasks_hit_row, ap->tasks_hit_n);
+        if (row >= 0 && row != ap->tasks_sel) { ap->tasks_sel = row; ap->dirty = 1; }
+    } else if (ap->state == ST_AGENTS_HUB) {
+        for (size_t i = 0; i < ap->hub_rows_n; i++) {
+            HubRow *row = &ap->hub_rows[i];
+            if (row->header || row->screen_y != y) continue;
+            if (ap->hub_sel != (int)i) { ap->hub_sel = (int)i; ap->dirty = 1; }
+            break;
+        }
+    } else if (ap->state == ST_APPROVAL) {
+        for (int i = 0; i < 8; i++)
+            if (ap->appr_opt_y[i] == y && ap->appr_sel != i) { ap->appr_sel = i; ap->dirty = 1; break; }
+    }
+}
+
 static void dispatch(App *ap, Key *k) {
+    /* user keybindings win over the built-in keys */
+    int kb = key_binding_index(ap, k);
+    if (kb >= 0) { run_key_binding(ap, ap->cfg.keybindings[kb].action); return; }
+    if (k->code == K_MOUSEMOVE) { dispatch_mouse_move(ap, k); return; }
     /* notices: click opens their target, Alt+X clears the stack */
     if (k->code == K_MOUSE) {
         int x = (int)(k->cp & 0xffff), y = (int)(k->cp >> 16);

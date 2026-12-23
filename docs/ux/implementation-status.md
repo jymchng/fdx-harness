@@ -147,8 +147,10 @@ evidence: unit suites (`make test`, 45 suites), headless PTY smoke
   conversation, hub and menus); pointer clicks/drag are not, and there is
   no fullscreen alternate-screen renderer (fdx owns the screen with diff
   flips instead); `[`/`v` transcript export is implemented in the transcript overlay (`[` dumps to scrollback, `v` opens `$EDITOR`).
-- Custom keybinding configuration remains a P2/P3 backlog item with design
-  sketches in `docs/research/fdx-implementation-roadmap.md`. Vim mode,
+- Custom keybindings are configurable for the global actions (`hub`,
+  `transcript`, `search`, `model`, `tasks`, `paste_yank`) through the
+  settings.json `keybindings` table; the design sketch is in
+  `docs/research/fdx-implementation-roadmap.md`. Vim mode,
   `/rewind` checkpointing, emoji shortcodes and `[`/`v` transcript export
   are implemented.
 

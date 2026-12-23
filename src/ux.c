@@ -79,13 +79,18 @@ const char *ux_command_arg_hint(const char *name) {
 }
 
 const char *ux_keybinding_help(void) {
-    return "Keybindings:\n"
-           "  Enter send · Alt+Enter/Ctrl+J newline · Esc interrupt · Esc Esc clear draft\n"
-           "  Ctrl+C interrupt/clear/exit · Ctrl+D exit · Ctrl+R history search\n"
-           "  Ctrl+O transcript · Ctrl+G Agents Hub · Ctrl+S stash · Ctrl+_ undo\n"
-           "  Shift+Tab permission mode · Ctrl+X Ctrl+E external editor · ? help\n"
-           "  ↑/↓ history · Tab complete · @ mention · / commands · ! shell · # note\n"
-           "  PgUp/PgDn scroll · Home/End jump · Ctrl+L redraw";
+    static char help[1600];
+    snprintf(help, sizeof help,
+             "Keybindings:\n"
+             "  Enter send · Alt+Enter/Ctrl+J newline · Esc interrupt · Esc Esc clear draft\n"
+             "  Ctrl+C interrupt/clear/exit · Ctrl+D exit · Ctrl+R history search\n"
+             "  Ctrl+O transcript · Ctrl+G Agents Hub · Ctrl+S stash · Ctrl+_ undo\n"
+             "  Shift+Tab permission mode · Ctrl+X Ctrl+E external editor · ? help\n"
+             "  ↑/↓ history · Tab complete · @ mention · / commands · ! shell · # note\n"
+             "  PgUp/PgDn scroll · Home/End jump · Ctrl+L redraw\n"
+             "  Override with settings.json \"keybindings\": actions %s",
+             ux_key_action_list());
+    return help;
 }
 
 /* ---------- dynamic command storage (skills) ---------- */
@@ -568,6 +573,54 @@ char *ux_review_prompt(int security, const char *focus) {
                    "fix, most severe first. Do not edit files.");
     if (focus && focus[0]) sb_addf(&b, " Focus on: %s.", focus);
     return b.s;
+}
+/* ---- user keybindings ---------- */
+
+static const struct { const char *name; int code; unsigned cp; } KEY_NAMES[] = {
+    { "esc", K_ESC, 0 },       { "enter", K_ENTER, 0 },  { "tab", K_TAB, 0 },
+    { "up", K_UP, 0 },         { "down", K_DOWN, 0 },    { "left", K_LEFT, 0 },
+    { "right", K_RIGHT, 0 },   { "home", K_HOME, 0 },    { "end", K_END, 0 },
+    { "pageup", K_PGUP, 0 },   { "pagedown", K_PGDN, 0 }, { "backspace", K_BSP, 0 },
+    { "delete", K_DEL, 0 },    { "space", K_CHAR, ' ' },
+};
+
+int ux_key_spec_parse(const char *spec, int *code, unsigned *cp) {
+    if (!spec || !code || !cp) return -1;
+    int mod = 0;                       /* 0 none, 1 ctrl, 2 alt */
+    if (!strncmp(spec, "ctrl+", 5)) { mod = 1; spec += 5; }
+    else if (!strncmp(spec, "alt+", 4)) { mod = 2; spec += 4; }
+    for (size_t i = 0; i < sizeof KEY_NAMES / sizeof KEY_NAMES[0]; i++) {
+        if (strcmp(spec, KEY_NAMES[i].name)) continue;
+        if (mod) return -1;            /* named keys have no modifier form */
+        *code = KEY_NAMES[i].code;
+        *cp = KEY_NAMES[i].cp;
+        return 0;
+    }
+    if (strlen(spec) != 1) return -1;
+    unsigned char ch = (unsigned char)spec[0];
+    if (mod == 1) {
+        if (ch < 'a' || ch > 'z') return -1;
+        *code = CTRL_KEY(ch); *cp = 0;
+        return 0;
+    }
+    if (mod == 2) { *code = K_ALT; *cp = ch; return 0; }
+    *code = K_CHAR; *cp = ch;
+    return 0;
+}
+
+static const char *const KEY_ACTIONS[] = {
+    "hub", "transcript", "search", "model", "tasks", "paste_yank",
+};
+
+int ux_key_action(const char *name) {
+    if (!name) return 0;
+    for (size_t i = 0; i < sizeof KEY_ACTIONS / sizeof KEY_ACTIONS[0]; i++)
+        if (!strcmp(name, KEY_ACTIONS[i])) return 1;
+    return 0;
+}
+
+const char *ux_key_action_list(void) {
+    return "hub, transcript, search, model, tasks, paste_yank";
 }
 
 /* ---------- permission modes ---------- */
