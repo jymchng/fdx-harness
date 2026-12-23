@@ -24,6 +24,9 @@ project uses [Semantic Versioning](https://semver.org/).
 - `/copy [N]` copies the Nth latest agent reply (1 = latest, empty replies
   skipped) to the terminal clipboard via OSC 52 and reports the reply kind and
   size. `conv_nth_agent_reply` is covered by `test_conversation`.
+- Ctrl+Z suspends the TUI: it restores the terminal first and repaints when
+  the shell resumes it. `tests/pty_suspend.py` asserts the alternate-screen
+  handoff and that the TUI still exits cleanly afterwards.
 - `/color` resolves to `/theme` (Claude Code's color command maps to the
   fdx theme picker).
 
