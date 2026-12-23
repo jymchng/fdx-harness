@@ -1012,6 +1012,11 @@ static void test_paste_and_history(void) {
     CHECK(ux_hist_match("build the parser", "zzz") == 0);
     CHECK(ux_hist_match("anything", "") == 1);
 
+    /* Ctrl+R searches shell entries in the same history, prefix intact. */
+    char *shell_hist[] = { "plain prompt", "!git status", "!make test" };
+    CHECK(ux_hist_search(shell_hist, 3, 3, "git", -1) == 1);
+    CHECK(ux_hist_search(shell_hist, 3, 3, "!make", -1) == 2);
+
     /* search walks older/newer matches without wrapping; a changed query is
      * restarted from the newest entry by the caller */
     char *hist[] = { "alpha one", "beta two", "alpha three", "gamma one" };

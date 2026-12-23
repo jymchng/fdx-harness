@@ -34,7 +34,7 @@ code, all rows test-backed.
 | Ctrl+D 800 ms exit confirm; forward-delete with text | yes `[D]` | same | Exact | `[T]` |
 | Esc interrupt (work kept); Esc-Esc clear draft | yes `[D]` | same (golden 23) | Exact/Equivalent | `[T]` |
 | Ctrl+O transcript viewer (expand, timestamps) | yes `[D]` | same (golden 15) | Exact | `[T]` |
-| Ctrl+R reverse history search | yes `[D]` | same inline semantics | Exact | `[T]` |
+| Ctrl+R reverse history search | yes `[D]` | same inline semantics; `!` shell lines are included in every scope | Exact | `[T]` |
 | Ctrl+L redraw / Ctrl+Z suspend | yes | same | Exact | `[T]` |
 | Kill ring Ctrl+K/U/W/Y, Alt+B/F/D, Ctrl+_ undo | readline `[D]` | implemented + word-boundary rules | Exact | `[T]` |
 | Ctrl+S stash | incl. mode | text only | Equivalent | `[T]` |

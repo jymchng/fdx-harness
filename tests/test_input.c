@@ -425,6 +425,33 @@ static void test_shell_completion(void) {
     rmdir(dir);
 }
 
+static void test_shell_history(void) {
+    Editor e; ed_init(&e);
+    const char *lines[] = { "!git status", "plain prompt", "!make test" };
+    for (size_t i = 0; i < 3; i++) {
+        ed_set_text(&e, lines[i]);
+        char *submitted = ed_submit(&e);
+        free(submitted);
+    }
+    ed_set_text(&e, "!partial");
+    ed_history_prev(&e);
+    CHECK(strcmp(e.buf.s, "!make test") == 0);
+    ed_history_prev(&e);
+    CHECK(strcmp(e.buf.s, "!git status") == 0);
+    ed_history_prev(&e);
+    CHECK(strcmp(e.buf.s, "!git status") == 0);   /* no non-shell entry */
+    ed_history_next(&e);
+    CHECK(strcmp(e.buf.s, "!make test") == 0);
+    ed_history_next(&e);
+    CHECK(strcmp(e.buf.s, "!partial") == 0);      /* draft restored */
+
+    /* Normal mode still walks the whole history. */
+    ed_set_text(&e, "draft");
+    ed_history_prev(&e);
+    CHECK(strcmp(e.buf.s, "!make test") == 0);
+    ed_free(&e);
+}
+
 int main(void) {
     test_send_kind();
     test_shell_mode();
@@ -437,6 +464,7 @@ int main(void) {
     test_kill_ring_copy();
     test_vim_mode();
     test_shell_completion();
+    test_shell_history();
     if (fails == 0) printf("test_input: all checks passed\n");
     else printf("test_input: %d FAILURES\n", fails);
     return fails ? 1 : 0;

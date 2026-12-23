@@ -12,6 +12,7 @@ typedef struct {
     size_t hist_base;  /* nh when persisted history was loaded: entries from
                         * hist_base on were submitted in this session */
     int hist_idx;      /* -1 = not browsing */
+    int hist_shell_only; /* browsing started from `!` shell mode */
     Sb draft;          /* saved draft while browsing */
     int browsing;
     /* undo stack (text + cursor snapshots), Claude Code Ctrl+_ */
