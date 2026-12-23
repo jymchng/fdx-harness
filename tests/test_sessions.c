@@ -233,6 +233,17 @@ static void test_fdxsession_ssh_failures(Config *cfg) {
     }
     unsetenv("FDX_MOCK_SSH_MODE");
     unsetenv("FDX_SSH_READY_TIMEOUT_MS");
+    /* post-bind lstat: a 0644 forward socket is refused */
+    setenv("FDX_MOCK_SSH_SOCKMODE", "644", 1);
+    {
+        char hbuf[FDXS_HANDLE_LEN + 1] = "", herr[256] = "";
+        int hb = fdxs_ssh_spawn(cfg, "mock-host", PROJ_C, "", NULL,
+                                hbuf, sizeof hbuf, herr, sizeof herr);
+        CHECK(hb < 0);
+        CHECK(strstr(herr, "0600") != NULL);
+        if (hb >= 0) fdxs_stop(hb, herr, sizeof herr);
+    }
+    unsetenv("FDX_MOCK_SSH_SOCKMODE");
     unsetenv("FDX_SSH_BIN");
     unsetenv("FDX_MOCK_PROJECT");
 }
@@ -245,6 +256,7 @@ static void test_fdxsession_ssh(Config *cfg) {
     setenv("FDX_SSH_BIN", "./tests/mock_ssh.py", 1);
     setenv("FDX_MOCK_PROJECT", PROJ_C, 1);
     char err[256] = "", handle[FDXS_HANDLE_LEN + 1] = "";
+    setenv("GW_API_KEY", "SENTINEL-SECRET-XYZ", 1);
     int h = fdxs_ssh_spawn(cfg, "mock-host", PROJ_C, "", NULL, handle, sizeof handle, err, sizeof err);
     CHECK(h >= 0);
     if (h < 0) { fprintf(stderr, "ssh spawn: %s\n", err); unsetenv("FDX_SSH_BIN"); unsetenv("FDX_MOCK_PROJECT"); return; }
@@ -266,6 +278,13 @@ static void test_fdxsession_ssh(Config *cfg) {
 
     CHECK(sock[0] != 0);
     CHECK(fdxs_check_socket(sock, err, sizeof err) == 0);
+    /* the forward socket lives in a fresh 0700 directory */
+    char fdir[700];
+    snprintf(fdir, sizeof fdir, "%s", sock);
+    char *slash = strrchr(fdir, '/');
+    if (slash) *slash = 0;
+    struct stat dst;
+    CHECK(stat(fdir, &dst) == 0 && (dst.st_mode & 0777) == 0700);
 
     /* The ssh argv carries the forward but no credentials. */
     char proc[64], cmd[8192] = "";
@@ -280,6 +299,9 @@ static void test_fdxsession_ssh(Config *cfg) {
         fclose(pf);
         CHECK(strstr(cmd, "-L") != NULL);
         CHECK(strstr(cmd, "-R") == NULL);
+        CHECK(strstr(cmd, "StreamLocalBindUnlink=no") != NULL);
+        CHECK(strstr(cmd, " -- ") != NULL);      /* host is never a flag */
+        CHECK(strstr(cmd, "SENTINEL-SECRET-XYZ") == NULL);
         CHECK(strstr(cmd, "TOKEN") == NULL);
         CHECK(strstr(cmd, "SECRET") == NULL);
     }
@@ -291,6 +313,7 @@ static void test_fdxsession_ssh(Config *cfg) {
     CHECK(fdxs_ack(h, 1, err, sizeof err) == 0);
     CHECK(fdxs_stop(h, err, sizeof err) == 0);
     CHECK(kill(ssh_pid, 0) != 0);
+    unsetenv("GW_API_KEY");
 
     /* targets and options are allowlisted before anything is spawned */
     CHECK(fdxs_ssh_spawn(cfg, "-oProxyCommand=evil", PROJ_C, "", NULL,

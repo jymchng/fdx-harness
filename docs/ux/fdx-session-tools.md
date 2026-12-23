@@ -57,5 +57,14 @@ fuzzes the argument bounds (oversized, deeply nested, many arrays).
   ssh options are allowlisted and `--` precedes the host; host-key, auth and
   timeout handling; mock-ssh tests, including a `/proc/<ssh pid>/cmdline`
   check for keys/tokens. SSH-only has no reconnect (only preset/local do).
+- **SSH transport** (already on main): the forward socket is bound inside a
+  fresh 0700 directory with `StreamLocalBindUnlink=no`, and after bind it is
+  `lstat`-checked to require 0600 (`ExitOnForwardFailure=yes` too). Host and
+  options are allowlisted (a leading `-` is rejected) and `--` precedes the
+  host so it can never be read as a flag. The ssh argv carries no key or
+  token - credentials stay in the environment - which the mock-ssh test
+  asserts by reading `/proc/<ssh pid>/cmdline`. Host-key, auth and timeout
+  failures are classified from stderr and leave nothing behind. SSH-only
+  handles are marked no-reconnect (`FDX_SESS_NO_RECONNECT`).
 - Sessions are provider-agnostic: the same flow is exercised against mock
   Anthropic and OpenAI dialects.

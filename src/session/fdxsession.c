@@ -509,6 +509,7 @@ int fdxs_ssh_spawn(const Config *cfg, const char *host, const char *project,
     argv[ac++] = forward;
     for (size_t i = 0; ssh_options && i < j_arr_len(ssh_options) && ac < 58; i++)
         argv[ac++] = (char *)j_as_str(j_arr_get(ssh_options, i), "");
+    argv[ac++] = "--";             /* end of options: a host can never be a flag */
     argv[ac++] = (char *)host;
     argv[ac++] = remote_cmd;
     argv[ac] = NULL;
