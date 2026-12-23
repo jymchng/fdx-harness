@@ -307,25 +307,25 @@ static int profile_import_plan(JVal *root, const char *json, char *preview, size
         const char *name = src->keys[i];
         JVal *entry = src->items[i];
         if (!valid_profile_name(name) || !entry || entry->t != J_OBJ) {
-            j_free(doc);
             snprintf(err, errn, "invalid profile entry \"%s\"", name ? name : "");
+            j_free(doc);
             return -1;
         }
         JVal *cwdv = j_obj_get(entry, "cwd");
         if (cwdv && cwdv->t != J_STR) {
-            j_free(doc);
             snprintf(err, errn, "profile \"%s\" cwd must be a string", name);
+            j_free(doc);
             return -1;
         }
         JVal *exports = j_obj_get(entry, "exports");
         if (exports && exports->t != J_ARR) {
-            j_free(doc);
             snprintf(err, errn, "profile \"%s\" exports must be an array", name);
+            j_free(doc);
             return -1;
         }
         if (exports && j_arr_len(exports) > SHELLSTATE_MAX_EXPORTS) {
-            j_free(doc);
             snprintf(err, errn, "profile \"%s\" has more than %d exports", name, SHELLSTATE_MAX_EXPORTS);
+            j_free(doc);
             return -1;
         }
         if (!j_obj_get(profiles, name)) final_count++;
@@ -335,8 +335,8 @@ static int profile_import_plan(JVal *root, const char *json, char *preview, size
             used += (size_t)snprintf(preview + used, n - used, "%s: %s\n", name, action);
     }
     if (defname[0] && !j_obj_get(src, defname) && !j_obj_get(profiles, defname)) {
-        j_free(doc);
         snprintf(err, errn, "default profile \"%s\" does not exist", defname);
+        j_free(doc);
         return -1;
     }
     if (final_count > SHELLSTATE_MAX_PROFILES) {

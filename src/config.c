@@ -300,7 +300,12 @@ int config_load(Config *c, const char *explicit_path) {
         if (!l || *p == '#') continue;
         if (*p == '[') {
             char *end = strchr(p, ']');
-            if (end) { *end = 0; snprintf(section, sizeof section, "%s", trim_dup(p + 1, strlen(p + 1))); }
+            if (end) {
+                *end = 0;
+                char *sec = trim_dup(p + 1, strlen(p + 1));
+                snprintf(section, sizeof section, "%s", sec);
+                free(sec);
+            }
             continue;
         }
         char *eq = strchr(p, '=');

@@ -899,8 +899,8 @@ static void test_permissions_and_modes(void) {
     lo = ux_multisel_line_op(&lp, lv, ln, "abc", UX_LINE_SPLIT);
     CHECK(lo && !strcmp(lo, "ab\nc"));
     free(lo);
-    CHECK(ux_multisel_line_op(&lp, lv, ln, "a\nb", UX_LINE_MOVE_UP) != NULL ||
-          ux_multisel_line_op(&lp, lv, ln, "a\nb", UX_LINE_MOVE_UP) == NULL);
+    char *up = ux_multisel_line_op(&lp, lv, ln, "a\nb", UX_LINE_MOVE_UP);
+    free(up);                     /* NULL when unchanged, else the new text */
 
     /* whitespace operations */
     UxSelection wp, wv[2];
@@ -1470,7 +1470,7 @@ static void test_activity_rendering(void) {
     Msg *m2 = conv_add_activity(&c2, "Bash(x)", NULL, ACT_RUNNING);
     conv_set_activity(m2, NULL, NULL, ACT_DONE);
     CHECK(m2->act.elapsed >= 0);
-    conv_clear(&c2);
+    conv_free(&c2);
 
     /* completing without a detail drops the transient running text, while an
      * explicit completion detail is kept */
@@ -1496,7 +1496,7 @@ static void test_activity_rendering(void) {
     }
     CHECK(saw_red);
     CHECK(saw_green);
-    conv_clear(&c);
+    conv_free(&c);
 }
 
 static void test_prompt_geometry(void) {
