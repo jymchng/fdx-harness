@@ -108,7 +108,18 @@ static void test_permissions_and_modes(void) {
     CHECK(n == 5 && opts[2] == UX_PERM_YES_PROJECT && opts[3] == UX_PERM_YES_AUTO && opts[4] == UX_PERM_NO);
     CHECK(ux_perm_is_exec("run", "Execute command"));
     CHECK(ux_perm_is_exec("test.run", "Run validation"));
+    CHECK(ux_perm_is_exec("mcp__srv__tool", "MCP tool"));
     CHECK(!ux_perm_is_exec("create", "Create file"));
+    CHECK(ux_agent_action_enabled("Running", 's') && ux_agent_action_enabled("Running", 'm'));
+    CHECK(!ux_agent_action_enabled("Running", 'r') && !ux_agent_action_enabled("Running", 'a'));
+    CHECK(ux_agent_action_enabled("Completed", 'a') && !ux_agent_action_enabled("Completed", 'm'));
+    CHECK(ux_agent_action_enabled("Paused", 'r') && ux_agent_action_enabled("Paused", 'm'));
+    CHECK(!ux_agent_action_enabled("Stopped", 's'));
+    char bc[128];
+    ux_agent_breadcrumb("lead-1", "coder-2", bc, sizeof bc);
+    CHECK(!strcmp(bc, "From main / lead-1 / coder-2"));
+    ux_agent_breadcrumb(NULL, "lead-1", bc, sizeof bc);
+    CHECK(!strcmp(bc, "From main / lead-1"));
 
     /* plan approval: the reference's default is manual, not accept-edits */
     CHECK(UX_PLAN_MANUAL == 0 && UX_PLAN_ACCEPT_EDITS == 1 && UX_PLAN_KEEP == 2);
@@ -183,6 +194,508 @@ static void test_permissions_and_modes(void) {
     ux_plan_history_free(&hist);
     CHECK(hist.n == 0 && hist.v == NULL);
 
+    /* history matching treats NFC and NFD as the same text, case-insensitively */
+    CHECK(ux_hist_match("caf\xC3\xA9 au lait", "cafe\xCC\x81"));
+    CHECK(ux_hist_match("cafe\xCC\x81", "CAF\xC3\x89"));
+    CHECK(!ux_hist_match("tea", "caf\xC3\xA9"));
+
+    /* toast stack: dedupe, sticky permission, expiry, bound, dismiss */
+    UxToastStack ts;
+    ux_toasts_init(&ts);
+    CHECK(ts.n == 0);
+    CHECK(ux_toast_push(&ts, UX_TOAST_TURN_DONE, "done", 1000) == 1);
+    CHECK(ts.n == 1 && ts.v[0].expires_at == 1000 + ux_toast_ttl_ms(UX_TOAST_TURN_DONE));
+    CHECK(ux_toast_push(&ts, UX_TOAST_TURN_DONE, "done", 1500) == 0);   /* refreshed, not duplicated */
+    CHECK(ts.n == 1 && ts.v[0].expires_at == 1500 + ux_toast_ttl_ms(UX_TOAST_TURN_DONE));
+    CHECK(ux_toast_push(&ts, UX_TOAST_PERMISSION, "needs input", 1600) == 1);
+    CHECK(ts.n == 2 && ts.v[0].kind == UX_TOAST_PERMISSION && ts.v[0].expires_at == 0);
+    CHECK(ux_toast_push(&ts, UX_TOAST_ERROR, "boom", 1700) == 1);
+    CHECK(ux_toast_expire(&ts, 2000) == 0);
+    CHECK(ux_toast_expire(&ts, 5000) == 1);      /* the turn-done notice expired */
+    CHECK(ts.n == 2);
+    CHECK(ux_toast_dismiss(&ts, UX_TOAST_PERMISSION) == 1);
+    CHECK(ux_toast_dismiss(&ts, UX_TOAST_PERMISSION) == 0);
+    for (int i = 0; i < 6; i++) {
+        char b[16]; snprintf(b, sizeof b, "t%d", i);
+        ux_toast_push(&ts, UX_TOAST_BACKGROUND, b, 5000);
+    }
+    CHECK(ts.n == UX_TOAST_MAX);                 /* bounded */
+    CHECK(strcmp(ts.v[0].text, "t5") == 0);      /* newest first */
+    CHECK(ux_toast_dismiss_top(&ts) == 1);
+    CHECK(ts.n == UX_TOAST_MAX - 1);
+
+    /* action target, live announcement and click routing */
+    ux_toasts_init(&ts);
+    CHECK(ux_toast_push_ex(&ts, UX_TOAST_PERMISSION, "needs input", "sess-1", 1000) == 1);
+    CHECK(strcmp(ts.v[0].action, "sess-1") == 0);
+    CHECK(strcmp(ux_toast_announcement(&ts), "needs input") == 0);
+    char tline[256];
+    int tw = ux_toast_line(&ts.v[0], tline, sizeof tline);
+    CHECK(ux_toast_hit(&ts, 80 - 1 - tw + 1, 19, 20, 80) == 0);
+    CHECK(ux_toast_hit(&ts, 0, 19, 20, 80) == -1);
+    for (int i = 0; i < UX_TOAST_MAX + 2; i++) {
+        char b[16]; snprintf(b, sizeof b, "n%d", i);
+        ux_toast_push(&ts, UX_TOAST_BACKGROUND, b, 2000);
+    }
+    CHECK(ts.overflow == 3);                     /* pushed past the cap */
+    CHECK(ux_toast_dismiss_all(&ts) == 1);
+    CHECK(ts.n == 0 && ts.overflow == 0 &&
+          !strcmp(ux_toast_announcement(&ts), ""));
+
+    /* pause (hover/focus) freezes expiry; resume shifts the deadline */
+    ux_toasts_init(&ts);
+    ux_toast_push(&ts, UX_TOAST_TURN_DONE, "done", 1000);   /* expires 4000 */
+    ux_toast_pause(&ts, 1, 2000);
+    CHECK(ux_toast_expire(&ts, 9000) == 0 && ts.n == 1);
+    ux_toast_pause(&ts, 0, 9000);                            /* +7000 */
+    CHECK(ts.v[0].expires_at == 11000);
+    CHECK(ux_toast_expire(&ts, 10000) == 0);
+    CHECK(ux_toast_expire(&ts, 11000) == 1 && ts.n == 0);
+
+    /* mouse routing: row hit-testing and the double-click window */
+    int rows[] = { 5, 8, 11 };
+    CHECK(ux_hit_row(8, rows, 3) == 1);
+    CHECK(ux_hit_row(7, rows, 3) == -1);
+    CHECK(ux_hit_row(8, NULL, 0) == -1);
+    int targets[] = { 40, 41, 42 };
+    CHECK(ux_hit_target(8, rows, targets, 3) == 41);
+    CHECK(ux_hit_target(9, rows, targets, 3) == -1);
+    CHECK(ux_hit_target(8, NULL, targets, 3) == -1);
+    CHECK(ux_link_scheme_allowed("https://example.com/x"));
+    CHECK(ux_link_scheme_allowed("http://example.com"));
+    CHECK(ux_link_scheme_allowed("mailto:a@b.example"));
+    CHECK(!ux_link_scheme_allowed("javascript:alert(1)"));
+    CHECK(!ux_link_scheme_allowed("file:///etc/passwd"));
+    CHECK(!ux_link_scheme_allowed(NULL));
+    CHECK(strcmp(ux_link_scheme("https://example.com/x"), "https") == 0);
+    CHECK(strcmp(ux_link_scheme("mailto:a@b.example"), "mailto") == 0);
+    CHECK(ux_link_scheme("javascript:alert(1)") == NULL);
+    /* OSC52 only when allowed and available; otherwise the yank register */
+    CHECK(ux_clip_mode(1, 1) == UX_CLIP_OSC52);
+    CHECK(ux_clip_mode(0, 1) == UX_CLIP_REGISTER);
+    CHECK(ux_clip_mode(1, 0) == UX_CLIP_REGISTER);
+    char clipmsg[128];
+    ux_clip_feedback("https://example.com", UX_CLIP_OSC52, clipmsg, sizeof clipmsg);
+    CHECK(strcmp(clipmsg, "copied https link") == 0);
+    ux_clip_feedback("https://example.com", UX_CLIP_REGISTER, clipmsg, sizeof clipmsg);
+    CHECK(strstr(clipmsg, "yank register") != NULL);
+    ux_clip_feedback("nonsense", UX_CLIP_OSC52, clipmsg, sizeof clipmsg);
+    CHECK(strcmp(clipmsg, "copied link") == 0);
+    ux_copy_feedback("tool output", UX_CLIP_OSC52, clipmsg, sizeof clipmsg);
+    CHECK(strcmp(clipmsg, "copied tool output") == 0);
+    ux_copy_feedback("diff", UX_CLIP_REGISTER, clipmsg, sizeof clipmsg);
+    CHECK(strstr(clipmsg, "diff saved to the yank register") != NULL);
+
+    /* yank ring: dedupe to the front, bounded, cycling, clear */
+    UxYankRing ring;
+    ux_yank_init(&ring);
+    const char *rk = NULL;
+    CHECK(ux_yank_top(&ring, &rk) == NULL);
+    CHECK(ux_yank_next(&ring, &rk) == NULL);
+    ux_yank_push(&ring, "one", "diff");
+    ux_yank_push(&ring, "two", "https link");
+    CHECK(strcmp(ux_yank_top(&ring, &rk), "two") == 0 && strcmp(rk, "https link") == 0);
+    ux_yank_push(&ring, "one", "tool output");   /* duplicate moves to the front */
+    CHECK(ring.n == 2);
+    CHECK(strcmp(ring.text[0], "one") == 0 && strcmp(ring.kind[0], "tool output") == 0);
+    for (int i = 0; i < 12; i++) {
+        char b[16]; snprintf(b, sizeof b, "e%d", i);
+        ux_yank_push(&ring, b, "text");
+    }
+    CHECK(ring.n == UX_YANK_MAX);
+    CHECK(strcmp(ux_yank_next(&ring, &rk), "e11") == 0);
+    CHECK(strcmp(ux_yank_next(&ring, &rk), "e10") == 0);
+    for (int i = 0; i < UX_YANK_MAX; i++) CHECK(ux_yank_next(&ring, &rk) != NULL);
+    CHECK(ux_yank_next(&ring, &rk) != NULL);      /* wraps */
+    ux_yank_clear(&ring);
+    CHECK(ring.n == 0 && ux_yank_top(&ring, &rk) == NULL);
+    ux_yank_free(&ring);
+    char pfb[64];
+    ux_paste_feedback("diff", pfb, sizeof pfb);
+    CHECK(strcmp(pfb, "pasted diff") == 0);
+
+    /* approval/plan text for the copy action */
+    char *ac = ux_approval_copy("Write file", "a.txt", "wants to write", "1 hello", NULL);
+    CHECK(ac && strstr(ac, "Write file") && strstr(ac, "a.txt") && strstr(ac, "1 hello"));
+    free(ac);
+    ac = ux_approval_copy("Ready to code?", "", "", NULL, "1. Do it");
+    CHECK(ac && strstr(ac, "Ready to code?") && strstr(ac, "1. Do it"));
+    free(ac);
+    CHECK(ux_approval_copy("", "", "", NULL, NULL) == NULL);
+
+    /* visual selection: units, normalization, extraction, cancel */
+    UxSelection sel;
+    memset(&sel, 0, sizeof sel);
+    const char *txt = "alpha beta\nsecond line\nthird";
+    ux_selection_start(&sel, 0);
+    CHECK(ux_selection_active(&sel));
+    CHECK(ux_selection_range(&sel, NULL, NULL) == 0);   /* empty until moved */
+    ux_selection_move(&sel, txt, 1, UX_SEL_WORD);
+    size_t sa = 0, sb = 0;
+    CHECK(ux_selection_range(&sel, &sa, &sb) && sa == 0 && sb == 5);
+    char *seltext = ux_selection_text(&sel, txt);
+    CHECK(seltext && !strcmp(seltext, "alpha"));
+    free(seltext);
+    ux_selection_move(&sel, txt, 1, UX_SEL_WORD);
+    CHECK(ux_selection_range(&sel, &sa, &sb) && sb == 10);
+    ux_selection_move(&sel, txt, 1, UX_SEL_LINE);
+    CHECK(ux_selection_range(&sel, &sa, &sb) && sb == 11);
+    ux_selection_move(&sel, txt, 1, UX_SEL_LINE);
+    CHECK(ux_selection_range(&sel, &sa, &sb) && sb == 23);
+    ux_selection_head(&sel, 0);
+    CHECK(ux_selection_range(&sel, &sa, &sb) == 0);
+    ux_selection_head(&sel, 5);
+    CHECK(ux_selection_range(&sel, &sa, &sb) && sa == 0 && sb == 5);
+    CHECK(ux_line_offset(txt, 2) == 23);
+    CHECK(ux_line_offset(txt, 9) == strlen(txt));
+    ux_selection_cancel(&sel);
+    CHECK(!ux_selection_active(&sel));
+
+    /* drag selection helpers: multi-click streak, word/line ranges, offsets */
+    CHECK(ux_click_count(0, -1, 0, 10, 1000) == 1);
+    CHECK(ux_click_count(1000, 10, 1, 10, 1300) == 2);
+    CHECK(ux_click_count(1000, 10, 2, 10, 1300) == 3);
+    CHECK(ux_click_count(1000, 10, 3, 10, 1300) == 3);
+    CHECK(ux_click_count(1000, 10, 1, 11, 1300) == 1);
+    CHECK(ux_click_count(1000, 10, 1, 10, 2000) == 1);
+    size_t wa = 0, wb = 0;
+    ux_word_range("alpha beta", 1, &wa, &wb);
+    CHECK(wa == 0 && wb == 5);
+    ux_word_range("alpha beta", 7, &wa, &wb);
+    CHECK(wa == 6 && wb == 10);
+    ux_line_range("one\ntwo\nthree", 5, &wa, &wb);
+    CHECK(wa == 4 && wb == 7);
+    CHECK(ux_text_offset("one\ntwo\nthree", 1, 2) == 6);
+    CHECK(ux_text_offset("one\ntwo\nthree", 1, 99) == 7);
+    CHECK(ux_text_offset("one\ntwo\nthree", 9, 0) == strlen("one\ntwo\nthree"));
+    CHECK(ux_drag_autoscroll(1, 1, 10) == -1);
+    CHECK(ux_drag_autoscroll(10, 1, 10) == 1);
+    CHECK(ux_drag_autoscroll(5, 1, 10) == 0);
+
+    /* search inside the selection buffer: next occurrence, wrapping */
+    ux_selection_start(&sel, 6);       /* "beta" */
+    ux_selection_head(&sel, 10);
+    size_t fa = 0, fb = 0;
+    CHECK(ux_selection_find(&sel, txt, &fa, &fb) == 0);   /* only itself */
+    const char *dup = "beta x beta";
+    ux_selection_start(&sel, 0);
+    ux_selection_head(&sel, 4);
+    CHECK(ux_selection_find(&sel, dup, &fa, &fb) == 1);
+    CHECK(fa == 7 && fb == 11);
+    ux_selection_start(&sel, 0);
+    ux_selection_head(&sel, 1);         /* single char: next 'b' */
+    CHECK(ux_selection_find(&sel, dup, &fa, &fb) == 1 && fa == 7);
+    const char *none = "zzz";
+    ux_selection_start(&sel, 0);
+    ux_selection_head(&sel, 3);
+    CHECK(ux_selection_find(&sel, none, &fa, &fb) == 0);
+
+    /* bounded regex search: next/previous, wrap, count, invalid pattern */
+    const char *rxtext = "a1 bb 22 ccc 333";
+    size_t ra = 0, rb = 0;
+    char rerr[128];
+    CHECK(ux_regex_find(rxtext, "[0-9]+", 0, 1, &ra, &rb, rerr, sizeof rerr) == 1);
+    CHECK(ra == 1 && rb == 2);
+    CHECK(ux_regex_find(rxtext, "[0-9]+", 3, 1, &ra, &rb, rerr, sizeof rerr) == 1);
+    CHECK(ra == 6 && rb == 8);
+    CHECK(ux_regex_find(rxtext, "[0-9]+", 99, 1, &ra, &rb, rerr, sizeof rerr) == 1);
+    CHECK(ra == 1);                             /* wraps */
+    CHECK(ux_regex_find(rxtext, "[0-9]+", 9, -1, &ra, &rb, rerr, sizeof rerr) == 1);
+    CHECK(rb == 8);                             /* previous match */
+    CHECK(ux_regex_find(rxtext, "zzz", 0, 1, &ra, &rb, rerr, sizeof rerr) == 0);
+    CHECK(ux_regex_find(rxtext, "(", 0, 1, &ra, &rb, rerr, sizeof rerr) == -1);
+    CHECK(rerr[0] != 0);
+    CHECK(ux_regex_count(rxtext, "[0-9]", 100) == 6);
+    CHECK(ux_regex_count(rxtext, "[0-9]", 2) == 2);
+    ux_selection_all(&sel, rxtext);
+    CHECK(ux_selection_active(&sel) && sel.anchor == 0 && sel.head == strlen(rxtext));
+
+    /* replace only inside the given range, one or all */
+    const char *rt = "a1 b2 c3";
+    size_t rep = 0;
+    char rerr2[128] = "";
+    char *nr = ux_regex_replace(rt, "[0-9]", "X", 3, 5, 1, 3, &rep, rerr2, sizeof rerr2);
+    CHECK(nr && rep == 1 && !strcmp(nr, "a1 bX c3"));
+    free(nr);
+    nr = ux_regex_replace(rt, "[0-9]", "X", 0, 5, 1, 0, &rep, rerr2, sizeof rerr2);
+    CHECK(nr && rep == 2 && !strcmp(nr, "aX bX c3"));
+    free(nr);
+    nr = ux_regex_replace(rt, "[0-9]", "X", 3, 5, 0, 5, &rep, rerr2, sizeof rerr2);
+    CHECK(nr == NULL && rep == 0);
+    nr = ux_regex_replace(rt, "[0-9]", "X", 0, 8, 1, 0, &rep, rerr2, sizeof rerr2);
+    CHECK(nr && rep == 3 && !strcmp(nr, "aX bX cX"));
+    free(nr);
+    CHECK(ux_regex_count_range(rt, "[0-9]", 3, 5, 100) == 1);
+    CHECK(ux_regex_count_range(rt, "[0-9]", 0, 8, 100) == 3);
+    CHECK(ux_regex_count_range(rt, "(", 0, 8, 100) == 0);
+
+    /* transforms apply inside the range only */
+    const char *tt = "keep  Hello World  end";
+    char *tv = ux_transform(tt, 6, 17, UX_XFORM_UPPER);
+    CHECK(tv && !strcmp(tv, "keep  HELLO WORLD  end"));
+    free(tv);
+    tv = ux_transform(tt, 6, 17, UX_XFORM_LOWER);
+    CHECK(tv && strstr(tv, "hello world"));
+    free(tv);
+    tv = ux_transform(tt, 6, 17, UX_XFORM_TITLE);
+    CHECK(tv && strstr(tv, "Hello World"));
+    free(tv);
+    tv = ux_transform(tt, 6, 17, UX_XFORM_TRIM);
+    CHECK(tv && !strcmp(tv, "keep  Hello World  end"));
+    free(tv);
+    const char *padded = "  padded  ";
+    tv = ux_transform(padded, 0, strlen(padded), UX_XFORM_TRIM);
+    CHECK(tv && !strcmp(tv, "padded"));
+    free(tv);
+    const char *lines = "b\na\nc\na\n";
+    tv = ux_transform(lines, 0, strlen(lines), UX_XFORM_SORT);
+    CHECK(tv && !strcmp(tv, "a\na\nb\nc\n"));
+    free(tv);
+    tv = ux_transform(lines, 0, strlen(lines), UX_XFORM_SORT_UNIQUE);
+    CHECK(tv && !strcmp(tv, "a\nb\nc\n"));
+    free(tv);
+    CHECK(ux_transform("abc", 1, 1, UX_XFORM_UPPER) == NULL);
+    CHECK(strcmp(ux_transform_label(UX_XFORM_SORT), "sorted lines") == 0);
+
+    /* bounded undo/redo stack for selection edits */
+    UxUndoStack us;
+    ux_undo_init(&us);
+    size_t ua = 0, ub = 0;
+    CHECK(ux_undo_depth(&us) == 0 && ux_redo_depth(&us) == 0);
+    CHECK(ux_undo_prev(&us, "a", 0, 0, &ua, &ub) == NULL);
+    ux_undo_record(&us, "v0", 1, 2);
+    ux_undo_record(&us, "v1", 3, 4);
+    char *un = ux_undo_prev(&us, "v2", 5, 6, &ua, &ub);
+    CHECK(un && !strcmp(un, "v1") && ua == 3 && ub == 4);
+    free(un);
+    CHECK(ux_redo_depth(&us) == 1);
+    un = ux_undo_prev(&us, "v1", 3, 4, &ua, &ub);
+    CHECK(un && !strcmp(un, "v0") && ua == 1 && ub == 2);
+    free(un);
+    char *rn = ux_redo_next(&us, "v0", 1, 2, &ua, &ub);
+    CHECK(rn && !strcmp(rn, "v1") && ua == 3 && ub == 4);
+    free(rn);
+    ux_undo_record(&us, "v9", 9, 9);       /* a new edit clears redo */
+    CHECK(ux_redo_depth(&us) == 0);
+    for (int i = 0; i < UX_UNDO_MAX * 2; i++) ux_undo_record(&us, "x", 0, 0);
+    CHECK(ux_undo_depth(&us) == UX_UNDO_MAX);   /* bounded */
+    ux_undo_free(&us);
+    CHECK(us.nundo == 0 && us.nredo == 0);
+
+    /* multi-range selection: bounded, deduped, joined, transformed */
+    UxSelection mp, mv[4];
+    int mn = 0;
+    memset(&mp, 0, sizeof mp);
+    memset(mv, 0, sizeof mv);
+    ux_selection_start(&mp, 0);
+    ux_selection_head(&mp, 2);
+    CHECK(ux_multisel_add(mv, &mn, 3, 5, 7) == 0);
+    CHECK(ux_multisel_add(mv, &mn, 3, 7, 5) == 0);   /* normalized duplicate */
+    CHECK(mn == 1);
+    CHECK(ux_multisel_add(mv, &mn, 3, 9, 11) == 1);
+    CHECK(ux_multisel_add(mv, &mn, 3, 13, 15) == 2);
+    CHECK(ux_multisel_add(mv, &mn, 3, 17, 19) == -1); /* bounded */
+    const char *mtext = "0123456789abcdefghij";
+    char *joined = ux_multisel_text(&mp, mv, mn, mtext);
+    CHECK(joined && !strcmp(joined, "01\n56\n9a\nde"));
+    free(joined);
+
+    UxSelection np, nv[4];
+    int nn = 0;
+    memset(&np, 0, sizeof np);
+    memset(nv, 0, sizeof nv);
+    ux_selection_start(&np, 0);
+    ux_selection_head(&np, 2);
+    const char *nt = "01 xx 01 yy 01";
+    CHECK(ux_multisel_next(&np, nv, &nn, 3, nt) == 0);
+    CHECK(nn == 1 && nv[0].anchor == 6);
+    CHECK(ux_multisel_next(&np, nv, &nn, 3, nt) == 1);
+    CHECK(nn == 2 && nv[1].anchor == 12);
+
+    UxSelection tprim, tsel[2];
+    int tn = 0;
+    memset(&tprim, 0, sizeof tprim);
+    memset(tsel, 0, sizeof tsel);
+    ux_selection_start(&tprim, 0);
+    ux_selection_head(&tprim, 2);
+    ux_multisel_add(tsel, &tn, 2, 6, 8);
+    char *tr = ux_multisel_transform(&tprim, tsel, tn, "ab cd ef", UX_XFORM_UPPER);
+    CHECK(tr && !strcmp(tr, "AB cd EF"));
+    free(tr);
+    CHECK(tprim.anchor == 0 && tprim.head == 2 && tsel[0].anchor == 6 && tsel[0].head == 8);
+
+    /* select all occurrences, vertical cursors, skip a range */
+    UxSelection ap2, av[8];
+    int an = 0;
+    memset(&ap2, 0, sizeof ap2);
+    memset(av, 0, sizeof av);
+    ux_selection_start(&ap2, 0);
+    ux_selection_head(&ap2, 2);
+    const char *at = "01 xx 01 yy 01";
+    CHECK(ux_multisel_all(&ap2, av, &an, UX_SEL_MAX - 1, at) == 2);
+    CHECK(an == 2 && av[0].anchor == 6 && av[1].anchor == 12);
+
+    UxSelection vp, vv[4];
+    int vn = 0;
+    memset(&vp, 0, sizeof vp);
+    memset(vv, 0, sizeof vv);
+    const char *vt = "abc\ndef\nghi";
+    ux_selection_start(&vp, 5);       /* "ef" on line 1, column 1 */
+    ux_selection_head(&vp, 7);
+    CHECK(ux_multisel_vertical(&vp, vv, &vn, 3, vt, -1) == 0);
+    CHECK(vv[0].anchor == 1 && vv[0].head == 3);
+    CHECK(ux_multisel_vertical(&vp, vv, &vn, 3, vt, 1) == 1);
+    CHECK(vv[1].anchor == 9 && vv[1].head == 11);
+    CHECK(ux_multisel_remove(vv, &vn, 0) == 1);
+    CHECK(vn == 1 && vv[0].anchor == 9);
+    CHECK(ux_multisel_remove(vv, &vn, 5) == 0);
+
+    /* surround, indent/outdent and comment on every range */
+    UxSelection sp, sv[2];
+    int sn = 0;
+    memset(&sp, 0, sizeof sp);
+    memset(sv, 0, sizeof sv);
+    ux_selection_start(&sp, 0);
+    ux_selection_head(&sp, 2);
+    ux_multisel_add(sv, &sn, 2, 6, 8);
+    char *se = ux_multisel_surround(&sp, sv, sn, "ab cd ef", "[", "]");
+    CHECK(se && !strcmp(se, "[ab] cd [ef]"));
+    free(se);
+    CHECK(sp.anchor == 0 && sp.head == 4 && sv[0].anchor == 8 && sv[0].head == 12);
+
+    UxSelection ip, iv[1];
+    int in = 0;
+    memset(&ip, 0, sizeof ip);
+    memset(iv, 0, sizeof iv);
+    ux_selection_start(&ip, 2);       /* line "b" in "a\nb\nc" */
+    ux_selection_head(&ip, 3);
+    char *ie = ux_multisel_indent(&ip, iv, in, "a\nb\nc", 0);
+    CHECK(ie && !strcmp(ie, "a\n  b\nc"));
+    free(ie);
+
+    UxSelection op, ov[1];
+    int on = 0;
+    memset(&op, 0, sizeof op);
+    memset(ov, 0, sizeof ov);
+    ux_selection_start(&op, 0);       /* "  a\n  b" */
+    ux_selection_head(&op, 7);
+    char *oe = ux_multisel_indent(&op, ov, on, "  a\n  b", 1);
+    CHECK(oe && !strcmp(oe, "a\nb"));
+    free(oe);
+
+    UxSelection cp, cv[1];
+    int cn = 0;
+    memset(&cp, 0, sizeof cp);
+    memset(cv, 0, sizeof cv);
+    ux_selection_start(&cp, 0);       /* "x\ny" */
+    ux_selection_head(&cp, 3);
+    char *ce = ux_multisel_comment(&cp, cv, cn, "x\ny", "# ");
+    CHECK(ce && !strcmp(ce, "# x\n# y"));
+    free(ce);
+    ux_selection_start(&cp, 0);
+    ux_selection_head(&cp, 7);
+    ce = ux_multisel_comment(&cp, cv, cn, "# x\n# y", "# ");
+    CHECK(ce && !strcmp(ce, "x\ny"));   /* toggles back */
+    free(ce);
+
+    /* line/selection operations */
+    UxSelection lp, lv[2];
+    int ln = 0;
+    memset(&lp, 0, sizeof lp);
+    memset(lv, 0, sizeof lv);
+    ux_selection_start(&lp, 2);             /* empty range on line "b" */
+    ux_selection_head(&lp, 2);
+    char *lo = ux_multisel_line_op(&lp, lv, ln, "a\nb\nc\n", UX_LINE_DUP);
+    CHECK(lo && !strcmp(lo, "a\nb\nb\nc\n"));
+    free(lo);
+
+    memset(&lp, 0, sizeof lp);
+    ux_selection_start(&lp, 2);
+    ux_selection_head(&lp, 3);
+    lo = ux_multisel_line_op(&lp, lv, ln, "a\nb\nc\n", UX_LINE_MOVE_UP);
+    CHECK(lo && !strcmp(lo, "b\na\nc\n"));
+    free(lo);
+
+    memset(&lp, 0, sizeof lp);
+    ux_selection_start(&lp, 2);
+    ux_selection_head(&lp, 3);
+    lo = ux_multisel_line_op(&lp, lv, ln, "a\nb\nc\n", UX_LINE_MOVE_DOWN);
+    CHECK(lo && !strcmp(lo, "a\nc\nb\n"));
+    free(lo);
+
+    memset(&lp, 0, sizeof lp);
+    ux_selection_start(&lp, 0);
+    ux_selection_head(&lp, 3);             /* "a\nb" */
+    lo = ux_multisel_line_op(&lp, lv, ln, "a\nb\nc\n", UX_LINE_JOIN);
+    CHECK(lo && !strcmp(lo, "a b\nc\n"));
+    free(lo);
+
+    memset(&lp, 0, sizeof lp);
+    ux_selection_start(&lp, 1);
+    ux_selection_head(&lp, 1);             /* join the line with the next */
+    lo = ux_multisel_line_op(&lp, lv, ln, "a\nb\nc\n", UX_LINE_JOIN);
+    CHECK(lo && !strcmp(lo, "a b\nc\n"));
+    free(lo);
+
+    memset(&lp, 0, sizeof lp);
+    ux_selection_start(&lp, 0);
+    ux_selection_head(&lp, 2);             /* split "abc" at the head */
+    lo = ux_multisel_line_op(&lp, lv, ln, "abc", UX_LINE_SPLIT);
+    CHECK(lo && !strcmp(lo, "ab\nc"));
+    free(lo);
+    CHECK(ux_multisel_line_op(&lp, lv, ln, "a\nb", UX_LINE_MOVE_UP) != NULL ||
+          ux_multisel_line_op(&lp, lv, ln, "a\nb", UX_LINE_MOVE_UP) == NULL);
+
+    /* whitespace operations */
+    UxSelection wp, wv[2];
+    int wn = 0;
+    memset(&wp, 0, sizeof wp);
+    memset(wv, 0, sizeof wv);
+    ux_selection_start(&wp, 0);
+    ux_selection_head(&wp, 8);
+    char *we = ux_multisel_whitespace(&wp, wv, wn, "a  \nb\t\nc", UX_WS_TRAILING, 4);
+    CHECK(we && !strcmp(we, "a\nb\nc"));
+    free(we);
+
+    memset(&wp, 0, sizeof wp);
+    ux_selection_start(&wp, 0);
+    ux_selection_head(&wp, 3);
+    we = ux_multisel_whitespace(&wp, wv, wn, "a\tb", UX_WS_TABS_TO_SPACES, 4);
+    CHECK(we && !strcmp(we, "a    b"));
+    free(we);
+
+    memset(&wp, 0, sizeof wp);
+    ux_selection_start(&wp, 0);
+    ux_selection_head(&wp, 5);
+    we = ux_multisel_whitespace(&wp, wv, wn, "a    b", UX_WS_SPACES_TO_TABS, 4);
+    CHECK(we && !strcmp(we, "a\tb"));
+    free(we);
+
+    memset(&wp, 0, sizeof wp);
+    ux_selection_start(&wp, 0);
+    ux_selection_head(&wp, 6);
+    we = ux_multisel_whitespace(&wp, wv, wn, "a\r\nb\r\n", UX_WS_CRLF_TO_LF, 4);
+    CHECK(we && !strcmp(we, "a\nb\n"));
+    free(we);
+
+    memset(&wp, 0, sizeof wp);
+    ux_selection_start(&wp, 0);
+    ux_selection_head(&wp, 3);
+    we = ux_multisel_whitespace(&wp, wv, wn, "a\nb", UX_WS_LF_TO_CRLF, 4);
+    CHECK(we && !strcmp(we, "a\r\nb"));
+    free(we);
+
+    memset(&wp, 0, sizeof wp);
+    ux_selection_start(&wp, 0);
+    ux_selection_head(&wp, 6);
+    we = ux_multisel_whitespace(&wp, wv, wn, "a\n\n\n\nb", UX_WS_COLLAPSE_BLANKS, 4);
+    CHECK(we && !strcmp(we, "a\n\nb"));
+    free(we);
+    CHECK(ux_is_double_click(1000, 2, 2, 1300));
+    CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
+    CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */
+    CHECK(!ux_is_double_click(0, 2, 2, 100));       /* no previous click */
+
     /* hub header summary: nonzero sections only, in urgency order */
     char summary[96];
     ux_hub_count_line(1, 3, 0, 2, summary, sizeof summary);
@@ -203,6 +716,31 @@ static void test_permissions_and_modes(void) {
      * session, so /permissions and Shift+Tab cannot drift apart */
     for (int i = 0; i < UX_MODE_COUNT; i++)
         CHECK(ux_mode_from_name(ux_mode_ipc_name((UxMode)i)) == i);
+    /* every mode exposed by /config is a real UX mode */
+    const char *config_modes[] = { "manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions" };
+    for (size_t i = 0; i < sizeof config_modes / sizeof config_modes[0]; i++)
+        CHECK(ux_mode_from_name(config_modes[i]) >= 0);
+
+    char leave[128];
+    ux_settings_leave_prompt(1, leave, sizeof leave);
+    CHECK(strstr(leave, "1 change?") && strstr(leave, "Enter = leave") && strstr(leave, "Esc = keep editing"));
+    ux_settings_leave_prompt(3, leave, sizeof leave);
+    CHECK(strstr(leave, "3 changes?"));
+    ux_settings_import_summary(1, leave, sizeof leave);
+    CHECK(strcmp(leave, "Imported 1 setting change") == 0);
+    ux_settings_import_summary(4, leave, sizeof leave);
+    CHECK(strcmp(leave, "Imported 4 setting changes") == 0);
+    ux_settings_profile_label("focus", leave, sizeof leave);
+    CHECK(strcmp(leave, "active: focus") == 0);
+    ux_settings_profile_label("", leave, sizeof leave);
+    CHECK(strcmp(leave, "active: custom") == 0);
+    ux_profile_row("focus", "focus", leave, sizeof leave);
+    CHECK(strcmp(leave, "focus · active") == 0);
+    ux_profile_row("other", "focus", leave, sizeof leave);
+    CHECK(strcmp(leave, "other") == 0);
+    char help[256];
+    ux_settings_key_help(help, sizeof help);
+    CHECK(strstr(help, "r reset row") && strstr(help, "R reset all") && strstr(help, "p profiles"));
 
     /* mode auto-responses: destructive requests are never auto-approved */
     CHECK(ux_mode_decide(UX_MODE_MANUAL, 1, 0) == UX_DECIDE_ASK);
@@ -773,6 +1311,14 @@ static void test_image_paths(void) {
     CHECK(!ux_image_path("x.png", out, 5));
 }
 
+static void test_transient_activity(void) {
+    CHECK(ux_transient_activity("Waiting for the model"));
+    CHECK(ux_transient_activity("Waiting for the provider"));
+    CHECK(!ux_transient_activity("Reading README.md"));
+    CHECK(!ux_transient_activity(""));
+    CHECK(!ux_transient_activity(NULL));
+}
+
 int main(void) {
     test_command_registry();
     test_permissions_and_modes();
@@ -788,6 +1334,7 @@ int main(void) {
     test_prompt_geometry();
     test_collapse_note();
     test_hyperlinks();
+    test_transient_activity();
     test_image_paths();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);

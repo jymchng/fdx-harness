@@ -147,3 +147,32 @@ in the tmux study under `research/fdx/parity-input/`.
   delivery-ordering guarantees (see `assistant-response-presentation.md`).
 - Session state (input text, cursor, scroll) survives terminal resize
   (visual screen 21) and detach/reattach.
+
+## Unicode and grapheme editing `[FDX]`
+
+- Cursor movement, Backspace and Delete step over extended grapheme
+  clusters (`utf8_next_grapheme` / `utf8_prev_grapheme`), so a combining
+  sequence (`e` + U+0301), a ZWJ emoji (`👨👩👧👦`) or a flag is never split
+  in half.
+- Display width gives zero columns to the zero-width joiner, variation
+  selectors, bidi/zero-width marks and emoji skin-tone modifiers; CJK and
+  emoji stay double-width. This keeps ZWJ sequences from showing gaps.
+- The cluster rules are a pragmatic subset of UAX #29 (enough for input
+  editing), not a full grapheme-break table; invalid UTF-8 bytes are still
+  consumed one byte at a time as U+FFFD.
+- **Canonical equivalence:** search and history matching compare NFC and NFD
+  spellings as the same text (`utf8_nfd_simple` covers Latin-1/Extended-A
+  precomposed letters and orders combining marks canonically; `ux_hist_match`
+  then compares case-insensitively). Pasted text is not rewritten, so it keeps
+  the user's own spelling.
+- **East Asian Ambiguous width:** characters such as box drawing are one
+  column by default and two with `[ui] ambiguous_width = "wide"` (or
+  `FDX_AMBIGUOUS_WIDTH=wide`); `"auto"` follows a CJK locale. CJK and emoji are
+  always double-width, independent of the setting.
+- **Bidirectional text:** Hebrew/Arabic ranges are classified
+  (`utf8_cp_rtl`, `utf8_has_rtl`). Editing stays in logical order and stays
+  grapheme-aware; fdx does not reorder the display itself, so visual order is
+  whatever the terminal's bidi support produces. Every prompt - including New
+  Session - now shares `ed_key()` for arrows, Home/End, Delete and the kill
+  keys, so mixed RTL/LTR text can be edited everywhere (the tmux study in
+  `research/fdx/parity-input/` found the New Session prompt ignored arrows).
