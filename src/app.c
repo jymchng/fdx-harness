@@ -3857,6 +3857,12 @@ void app_do_command(App *ap, const char *line) {
         sys_msg(ap, xstrdupf("Looping every %lds: %s (/loop stop)", ms / 1000, prompt));
     } else if (!strcmp(cmd, "/skills")) {
 }
+    else if (!strcmp(cmd, "/recap")) {
+        if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
+        char *text = conv_recap_text(&ap->cur->conv);
+        sys_msg(ap, text);
+        free(text);
+    }
     else if (!strcmp(cmd, "/init")) cmd_init(ap);
     else if (!strcmp(cmd, "/reload-skills")) {
         /* pick up SKILL.md files added or edited since startup */
