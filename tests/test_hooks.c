@@ -272,6 +272,55 @@ static void test_trust_and_env(void) {
     unsetenv("FDX_TRUST_PROJECT_HOOKS");
 }
 
+static void test_session_start(void) {
+    write_script("ctx.sh", "cat > '" DIR "/start.json'\necho plain context");
+    write_script("json.sh", "echo '{\"hookSpecificOutput\":{\"hookEventName\":"
+                 "\"SessionStart\",\"additionalContext\":\"json context\"}}'");
+    write_script("quiet.sh", "echo '{\"continue\":true}'");
+    write_script("fail.sh", "echo not this; exit 2");
+    write_script("long.sh", "head -c 20000 /dev/zero | tr '\\0' x");
+    char ctx_sh[512], json_sh[512], quiet_sh[512], fail_sh[512], long_sh[512];
+    script_path(ctx_sh, sizeof ctx_sh, "ctx.sh");
+    script_path(json_sh, sizeof json_sh, "json.sh");
+    script_path(quiet_sh, sizeof quiet_sh, "quiet.sh");
+    script_path(fail_sh, sizeof fail_sh, "fail.sh");
+    script_path(long_sh, sizeof long_sh, "long.sh");
+
+    HookSet hs;
+    hooks_init(&hs);
+    HookOutcome o;
+    CHECK(hooks_session_start(&hs, "startup", DIR, "s", &o) == NULL && o.ran == 0);
+    add_hook(&hs, "SessionStart", "", ctx_sh, 10, HOOK_SRC_USER);
+    add_hook(&hs, "SessionStart", "startup|clear", json_sh, 10, HOOK_SRC_USER);
+    add_hook(&hs, "SessionStart", "", quiet_sh, 10, HOOK_SRC_USER);
+    add_hook(&hs, "SessionStart", "", fail_sh, 10, HOOK_SRC_USER);
+    add_hook(&hs, "SessionStart", "", json_sh, 10, HOOK_SRC_PROJECT);
+
+    char *c = hooks_session_start(&hs, "startup", DIR, "sess0001", &o);
+    CHECK(c && !strcmp(c, "plain context\n\njson context"));
+    CHECK(o.ran == 4 && o.untrusted == 1 && !o.blocked && o.warned);
+    free(c);
+    hooks_outcome_free(&o);
+    char *seen = read_text(DIR "/start.json");
+    CHECK(seen && strstr(seen, "\"source\":\"startup\"") && strstr(seen, "sess0001"));
+    CHECK(seen && !strstr(seen, "tool_name"));
+    free(seen);
+
+    c = hooks_session_start(&hs, "resume", DIR, "s", &o);
+    CHECK(c && !strstr(c, "json context") && o.ran == 3);
+    free(c);
+    hooks_outcome_free(&o);
+
+    hooks_init(&hs);
+    add_hook(&hs, "SessionStart", "", long_sh, 10, HOOK_SRC_USER);
+    c = hooks_session_start(&hs, "startup", DIR, "s", &o);
+    CHECK(c && strlen(c) < FDX_HOOK_CONTEXT_MAX + 20 && strstr(c, "(truncated)"));
+    free(c);
+    hooks_outcome_free(&o);
+
+    CHECK(hook_event_dispatched(HOOK_SESSION_START));
+}
+
 static void test_describe(void) {
     HookSet hs;
     hooks_init(&hs);
@@ -323,6 +372,7 @@ int main(void) {
     test_exit_codes();
     test_timeout();
     test_trust_and_env();
+    test_session_start();
     test_describe();
 
     rmrf(DIR);

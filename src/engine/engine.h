@@ -364,6 +364,10 @@ typedef struct Engine {
     const Config *cfg;
     char session_id[FDX_SESSION_ID_LEN + 1];
     char project[1024];
+    /* why the session's conversation (re)starts: "startup", "resume" or
+     * "clear" until the SessionStart hooks have run for it, then NULL. Set
+     * while the primary agent is idle, read by its thread. */
+    const char *start_source;
 
     TaskBoard board;
     WorkspaceMgr wsm;

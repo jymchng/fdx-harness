@@ -14,6 +14,7 @@
 #include "../src/agent/sysprompt.h"
 #include "../src/agent/tool_schema.h"
 #include "../src/config.h"
+#include "../src/engine/engine.h"
 #include "../src/ipc/json.h"
 #include "../src/util.h"
 
@@ -897,6 +898,51 @@ static void test_history_ops(int anthropic) {
     mgr_free(&r.mgr);
 }
 
+/* SessionStart hooks speak to the model once, in front of the first prompt,
+ * and again after /clear; the person sees only what they typed. */
+static void test_session_start_hook(int anthropic) {
+    fprintf(stderr, "-- SessionStart hook, %s\n", anthropic ? "anthropic" : "openai");
+    Run r;
+    run_init(&r, anthropic);
+    static const char block[] =
+        "[{\"matcher\":\"\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo started by $FDX_TEST_WHO\"}]}]";
+    setenv("FDX_TEST_WHO", "the hook", 1);
+    JVal *groups = j_parse(block, strlen(block));
+    CHECK(hooks_parse_event(&r.cfg.hooks, "SessionStart", groups, HOOK_SRC_USER) == 1);
+    j_free(groups);
+    run_open(&r);
+    Engine eng;
+    char err[256];
+    CHECK(engine_init(&eng, &r.mgr, &r.cfg, "starthk1", proj, err, sizeof err) == 0);
+    eng.start_source = "startup";
+    drain_requests();
+
+    run_prompt(&r, "first words", 1, NULL);
+    run_prompt(&r, "second words", 1, NULL);
+    JVal *req = check_requests(&r, 2);
+    char *all = j_dump(req);
+    CHECK(count(all, "started by the hook") == 1);
+    CHECK(strstr(all, "</session-start-hook>\\n\\nfirst words") != NULL);
+    CHECK(strstr(all, "\"second words\"") != NULL);
+    free(all);
+    j_free(req);
+    for (size_t i = 0; i < r.a->conv.n; i++)
+        if (r.a->conv.msgs[i]->type == MSG_USER)
+            CHECK(!strstr(r.a->conv.msgs[i]->text, "started by"));
+
+    eng.start_source = "clear";
+    run_prompt(&r, "third words", 1, NULL);
+    req = check_requests(&r, 1);
+    all = j_dump(req);
+    CHECK(count(all, "started by the hook") == 2);
+    free(all);
+    j_free(req);
+
+    engine_free(&eng);
+    mgr_free(&r.mgr);
+    unsetenv("FDX_TEST_WHO");
+}
+
 /* An image marker from the session transport becomes a real image content
  * block/part in both dialects, never literal marker text. */
 static void test_image_blocks(int anthropic) {
@@ -961,6 +1007,8 @@ int main(int argc, char **argv) {
         test_switch(1, 1);
         test_switch(1, 0);
         test_switch(0, 1);
+        test_session_start_hook(1);
+        test_session_start_hook(0);
     }
     if (server > 0) { kill(server, SIGTERM); waitpid(server, NULL, 0); }
 
