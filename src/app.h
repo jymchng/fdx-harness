@@ -71,6 +71,13 @@ typedef struct {
     TuiSession *sess;    /* NULL for a header */
 } HubRow;
 
+/* One message the transcript sent to its agent (TUI-side history). */
+typedef struct {
+    char text[512];
+    char status[12];   /* queued | failed */
+    int64_t ts;
+} SubagentMsg;
+
 typedef struct {
     Config cfg;
     char *root;
@@ -167,6 +174,8 @@ typedef struct {
     char subagent_save_path[512];
     int subagent_msg_active;       /* inline message composer owns the keys */
     Editor subagent_msg_ed;
+    SubagentMsg subagent_msg[32];  /* queued/failed sends from this view */
+    int subagent_nmsg;
     JVal *team;            /* agent.list snapshot (owned) */
     int tasks_sel;
     JVal *tasks;           /* terminal.list snapshot (owned) */

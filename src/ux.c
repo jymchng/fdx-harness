@@ -11,6 +11,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <strings.h>
+#include <time.h>
 
 /* ---------- slash command registry ---------- */
 /* fdx command set: Claude Code names + fdx-native extensions. Descriptions
@@ -763,4 +764,14 @@ UxPromptGeometry ux_prompt_geometry(const char *buf, int width) {
     if (caret < g.text_x) caret = g.text_x;
     g.caret = caret;
     return g;
+}
+
+void ux_subagent_msg_line(long ts, const char *status, const char *text, char *out, size_t n) {
+    if (!out || !n) return;
+    time_t t = (time_t)ts;
+    struct tm tm;
+    localtime_r(&t, &tm);
+    snprintf(out, n, "↳ %02d:%02d:%02d %-6s %s",
+             tm.tm_hour, tm.tm_min, tm.tm_sec,
+             status && *status ? status : "?", text ? text : "");
 }

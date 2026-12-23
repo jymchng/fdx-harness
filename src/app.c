@@ -2640,6 +2640,38 @@ static void subagent_lines_build(App *ap) {
             p = nl ? nl + 1 : NULL;
         } while (p);
     }
+    if (ap->subagent_nmsg) {
+        subagent_line_add(ap, "");
+        subagent_line_add(ap, "Messages");
+        for (int i = 0; i < ap->subagent_nmsg; i++) {
+            char line[700];
+            ux_subagent_msg_line((long)ap->subagent_msg[i].ts,
+                                 ap->subagent_msg[i].status,
+                                 ap->subagent_msg[i].text, line, sizeof line);
+            subagent_line_add(ap, line);
+        }
+    }
+}
+
+/* Record the outcome of a composer send and fold it into the transcript. */
+static void subagent_msg_record(App *ap, const char *status, const char *text) {
+    if (!text || !*text) return;
+    if (ap->subagent_nmsg >= 32) {   /* keep the newest 31 */
+        memmove(&ap->subagent_msg[0], &ap->subagent_msg[1],
+                31 * sizeof ap->subagent_msg[0]);
+        ap->subagent_nmsg = 31;
+    }
+    SubagentMsg *m = &ap->subagent_msg[ap->subagent_nmsg++];
+    snprintf(m->text, sizeof m->text, "%s", text);
+    snprintf(m->status, sizeof m->status, "%s", status);
+    m->ts = (long)(now_ms() / 1000);
+    subagent_lines_build(ap);
+}
+
+static int subagent_last_failed(App *ap) {
+    for (int i = ap->subagent_nmsg - 1; i >= 0; i--)
+        if (!strcmp(ap->subagent_msg[i].status, "failed")) return i;
+    return -1;
 }
 
 static JVal *team_agent_by_name(App *ap, const char *name) {
@@ -3463,13 +3495,17 @@ static void dispatch(App *ap, Key *k) {
                                      "type a message first");
                         } else if (tui_team_message(ap->cur, ap->subagent_name,
                                                     ap->subagent_msg_ed.buf.s) == 0) {
+                            subagent_msg_record(ap, "queued", ap->subagent_msg_ed.buf.s);
                             snprintf(ap->subagent_note, sizeof ap->subagent_note,
                                      "message queued for %s", ap->subagent_name);
                             ap->subagent_msg_active = 0;
                             ed_clear(&ap->subagent_msg_ed);
                         } else {
+                            subagent_msg_record(ap, "failed", ap->subagent_msg_ed.buf.s);
                             snprintf(ap->subagent_note, sizeof ap->subagent_note,
-                                     "could not message %s", ap->subagent_name);
+                                     "send failed · t retries");
+                            ap->subagent_msg_active = 0;
+                            ed_clear(&ap->subagent_msg_ed);
                         }
                         break;
                     case K_ESC:
@@ -3551,6 +3587,24 @@ static void dispatch(App *ap, Key *k) {
                         snprintf(ap->subagent_note, sizeof ap->subagent_note,
                                  "copied %zu lines to the yank ring", ap->subagent_nlines);
                         sb_free(&all);
+                    } else if (k->cp == 't') {
+                        int idx = subagent_last_failed(ap);
+                        if (idx < 0) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "no failed message to retry");
+                        } else {
+                            SubagentMsg *m = &ap->subagent_msg[idx];
+                            if (tui_team_message(ap->cur, ap->subagent_name, m->text) == 0) {
+                                snprintf(m->status, sizeof m->status, "queued");
+                                snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                         "retried message %d", idx + 1);
+                            } else {
+                                snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                         "retry failed again");
+                            }
+                            m->ts = (long)(now_ms() / 1000);
+                            subagent_lines_build(ap);
+                        }
                     } else if (k->cp == 'm') {
                         if (!ux_agent_action_enabled(ap->subagent_status, 'm')) {
                             snprintf(ap->subagent_note, sizeof ap->subagent_note,

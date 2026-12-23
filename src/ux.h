@@ -99,6 +99,10 @@ const char *ux_summary_format_ext(int format);
 char *ux_subagent_summary(const char *name, const char *status, long elapsed,
                           const char *task, const char *const *lines, size_t nlines,
                           int format);
+/* One line for the transcript's message history:
+ * "↳ HH:MM:SS queued   follow up". */
+void ux_subagent_msg_line(long ts, const char *status, const char *text,
+                          char *out, size_t n);
 
 /* Footer hints for the Agents Hub, filling as many actions as fit `width`.
  * Actions, in priority order, cover attach, reply, details, help, select,
