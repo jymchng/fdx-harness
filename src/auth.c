@@ -332,8 +332,25 @@ char *auth_resolve_key_chain(const char *provider, const char *explicit_env,
     if (!key && provider) {
         AuthCredential c;
         if (auth_load(provider, &c) == 0) {
-            if (c.api_key[0]) key = xstrdup(c.api_key);
-            else if (c.access_token[0]) key = xstrdup(c.access_token);
+            /* An expired OAuth access token is refreshed before use when a
+             * token endpoint and refresh token are available. A failed
+             * refresh keeps the stored token so the provider's own 401 is
+             * still seen (and the CLI refresh command can report why). */
+            if (c.access_token[0] && c.refresh_token[0] && auth_credential_expired(&c)) {
+                char token_url[512] = "";
+                auth_oauth_endpoints(provider, NULL, 0, token_url, sizeof token_url);
+                if (token_url[0]) {
+                    AuthCredential fresh;
+                    char msg[256];
+                    if (auth_refresh(provider, auth_refresh_curl, &fresh, msg, sizeof msg) == 0) {
+                        if (fresh.access_token[0]) key = xstrdup(fresh.access_token);
+                        else if (fresh.api_key[0]) key = xstrdup(fresh.api_key);
+                        memset(&fresh, 0, sizeof fresh);
+                    }
+                }
+            }
+            if (!key && c.api_key[0]) key = xstrdup(c.api_key);
+            else if (!key && c.access_token[0]) key = xstrdup(c.access_token);
             memset(&c, 0, sizeof c);
         }
     }
