@@ -44,6 +44,7 @@ typedef struct {
     char **targets; size_t n, cap;
     Msg *live;         /* running activity message (or NULL) */
     int fail;
+    int fail_count;
     char *fail_note;
     char *detail;      /* bounded content/diff preview for the activity */
     ActDetailKind detail_kind;
@@ -1333,6 +1334,34 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             free(summary);
             ev_post(EV_ACT, a->id);
         }
+    } else if (cls == PC_READ && c->bucket.live) {
+        /* One consolidated row for a read batch, even when one read fails:
+         * the reference shows `Read 2 files · 1 failed`, not two rows. */
+        if (c->bucket.n == c->bucket.cap) {
+            c->bucket.cap = c->bucket.cap ? c->bucket.cap * 2 : 4;
+            c->bucket.targets = xrealloc(c->bucket.targets, c->bucket.cap * sizeof *c->bucket.targets);
+        }
+        c->bucket.targets[c->bucket.n++] = xstrdup(p ? p : "");
+        c->bucket.fail = 1;
+        c->bucket.fail_count++;
+        free(c->bucket.fail_note);
+        char note[32];
+        snprintf(note, sizeof note, "%d failed", c->bucket.fail_count);
+        c->bucket.fail_note = xstrdup(note);
+        char *summary = bucket_summary(c);
+        Sb d; sb_init(&d);
+        if (tr.err) sb_addf(&d, "Error: %s\n", tr.err);
+        if (tr.out && tr.out[0]) sb_add(&d, tr.out);
+        if (d.len > ACT_PREVIEW_MAX_BYTES) { d.len = ACT_PREVIEW_MAX_BYTES; d.s[d.len] = 0; }
+        /* Keep the error on the bucket: the completion flush would otherwise
+         * clear a detail that only lived on the live row. */
+        if (d.len) bucket_set_detail(&c->bucket, xstrdup(d.s), ACT_DETAIL_TEXT);
+        eng_lock(a);
+        conv_set_activity(c->bucket.live, summary, d.len ? d.s : NULL, ACT_RUNNING);
+        eng_unlock(a);
+        sb_free(&d);
+        free(summary);
+        ev_post(EV_ACT, a->id);
     } else {
         Sb s; sb_init(&s);
         sb_addf(&s, "%s %s", verb, p);
