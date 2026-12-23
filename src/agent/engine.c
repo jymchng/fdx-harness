@@ -31,6 +31,7 @@
 #include "../ipc/json.h"
 #include "../diffutil.h"
 #include "../skills.h"
+#include "../ux.h"
 #include "prompt_cache.h"
 
 #include <stdlib.h>
@@ -438,6 +439,7 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "stop_agent")) { *cls = PC_READ; *verb = "Stopped"; *title = "Stop subagent"; *single_line = 1; }
     else if (!strcmp(name, "todo.write")) { *cls = PC_READ; *verb = "Updated"; *title = "Todo list"; *single_line = 1; }
     else if (!strcmp(name, "Skill")) { *cls = PC_READ; *verb = "Loaded"; *title = "Skill"; *single_line = 1; }
+    else if (!strcmp(name, "AskUserQuestion")) { *cls = PC_READ; *verb = "Asked"; *title = "User question"; *single_line = 1; }
     else { *cls = PC_READ; *verb = "Did"; *title = "Operation"; }
 }
 
@@ -666,6 +668,71 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
     return a->cancel ? -2 : 0;
 }
 
+/* AskUserQuestion: present the model's question(s) through the approval
+ * channel and return the user's typed answer. Asking is read-only, so it runs
+ * before the permission gates; the approval itself is the interaction. */
+static int eng_question_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
+                             int *fail) {
+    Agent *a = c->a;
+    char *text = ux_questions_text(p ? p : "");
+    if (!text) {
+        *fail = 1;
+        *out = xstrdup("AskUserQuestion: questions must be a non-empty array of {question, options}");
+        *outlen = strlen(*out);
+        record_tool_call(c, "AskUserQuestion", p ? p : "", TI_FAILED, *out);
+        return 0;
+    }
+    char title[256];
+    size_t tl = strcspn(text, "\n");
+    if (tl >= sizeof title) tl = sizeof title - 1;
+    memcpy(title, text, tl);
+    title[tl] = 0;
+
+    Approval *ap = approval_new("AskUserQuestion", title, "Type an answer with Tab, then Enter",
+                                "The agent asked a question.", NULL, 0);
+    snprintf(ap->kind, sizeof ap->kind, "question");
+    ap->plan = text;                       /* owned by the approval now */
+    eng_lock(a);
+    a->req = ap;
+    a->status = AG_WAITING;
+    a->updated = time(NULL);
+    eng_unlock(a);
+    ev_post(EV_APPROVAL, a->id);
+    ev_post(EV_STATUS, a->id);
+    if (a->mgr->eng)
+        engine_approval_raise(a->mgr->eng, a, "AskUserQuestion", "",
+                              "Waiting for an answer", 0);
+
+    eng_lock(a);
+    while (!ap->resolved && !a->cancel)
+        pthread_cond_wait(&a->cv, &a->mx);
+    int allow = ap->resolved && ap->allow;
+    char *answer = ap->comment ? xstrdup(ap->comment) : NULL;
+    a->req = NULL;
+    if (!a->cancel) a->status = AG_WORKING;
+    a->updated = time(NULL);
+    eng_unlock(a);
+    ev_post(EV_STATUS, a->id);
+    approval_free(ap);
+
+    Sb reply; sb_init(&reply);
+    if (allow && answer && answer[0]) sb_add(&reply, answer);
+    else sb_add(&reply, "The user did not answer the question.");
+    *out = reply.s;
+    *outlen = reply.len;
+    *fail = 0;
+    record_tool_call(c, "AskUserQuestion", p ? p : "",
+                     allow && answer && answer[0] ? TI_OK : TI_FAILED, *out);
+    eng_lock(a);
+    Msg *m = conv_add_activity(&a->conv, allow ? "Answered the question" : "Question dismissed",
+                               title, ACT_DONE);
+    eng_unlock(a);
+    storage_note_activity(a, m);
+    ev_post(EV_ACT, a->id);
+    free(answer);
+    return a->cancel ? -2 : 0;
+}
+
 static void note_fail(EngCtx *c, const char *tool, const char *target) {
     Agent *a = c->a;
     char sig[128];
@@ -859,6 +926,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     if (a->cancel) return -2;
     if (!strcmp(name, "todo.write")) return eng_todo_tool(c, p, out, outlen, fail);
     if (!strcmp(name, "Skill")) return eng_skill_tool(c, p, out, outlen, fail);
+    if (!strcmp(name, "AskUserQuestion")) return eng_question_tool(c, p, out, outlen, fail);
     if (++c->tool_calls > c->cfg->max_iterations) {
         *fail = 1;
         *out = xstrdup("max tool-call iterations reached");

@@ -755,6 +755,9 @@ int ux_autocompact_slider_pct(int index);
 const char *ux_autocompact_slider_label(int index);
 /* Nearest slider entry for a threshold (0 = off). */
 int ux_autocompact_slider_index(int pct);
+/* Render AskUserQuestion arguments ({questions:[{question,header,options,
+ * multiSelect}]}) for the approval pane. NULL when malformed/no questions. */
+char *ux_questions_text(const char *json);
 /* "profile: <name>" or "profile: custom". */
 void ux_shell_profile_label(const char *profile, char *buf, size_t n);
 /* Secret-looking env names are redacted by !env. */

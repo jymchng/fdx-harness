@@ -1847,7 +1847,23 @@ static void test_excerpt_lines(void) {
     free(t);
 }
 
+static void test_questions_text(void) {
+    char *t = ux_questions_text(
+        "{\"questions\":[{\"header\":\"DB\",\"question\":\"Which?\","
+        "\"options\":[{\"label\":\"pg\",\"description\":\"Postgres\"},"
+        "{\"label\":\"sqlite\"}],\"multiSelect\":true}]}");
+    CHECK(t && strstr(t, "DB: Which?"));
+    CHECK(t && strstr(t, "1. pg - Postgres") && strstr(t, "2. sqlite"));
+    CHECK(t && strstr(t, "multiple answers allowed"));
+    free(t);
+    CHECK(ux_questions_text("{}") == NULL);
+    CHECK(ux_questions_text("not json") == NULL);
+}
+
 int main(void) {
+
+    test_questions_text();
+
 
     test_excerpt_lines();
 
