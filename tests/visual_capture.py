@@ -809,14 +809,14 @@ def render_subagent():
         assert wait_for(app, "From main / lead-1 / coder-2", 6.0), "subagent transcript"
         settle(app)
         goldens["48-subagent-transcript"] = frame(app)
-        send(app, "s", 0.5)                             # save prompt
-        send(app, "\x15", 0.2)                          # clear the default name
-        send(app, "subagent-notes.txt", 0.4)
+        send(app, "S", 0.5)                             # structured summary + yank
+        send(app, "s", 0.5)                             # save prompt (Markdown default)
         send(app, "\r", 0.4)                            # arm the confirmation
         assert wait_for(app, "Confirm save:", 2.0), "save confirmation"
         settle(app)
         goldens["49-subagent-save-confirm"] = frame(app)
-        send(app, "\x1b", 0.4)                          # cancel
+        send(app, "\x1b", 0.4)                          # cancel the save
+        send(app, "S", 0.4)                             # clear the summary
         send(app, "\x1b", 0.4)                          # back to the team panel
     finally:
         cleanup(app)

@@ -174,3 +174,18 @@ focused session for `agent.get_history` of the open subagent
 
 `ux_follow_label` formats the indicator (`tests/test_ux`); the golden
 `48-subagent-transcript` shows the new `wrap off · follow` status.
+
+### Follow-up: structured summary
+
+`S` in the transcript builds a Markdown digest from the current buffer:
+status, elapsed, task, tool-call count, error count and up to 20 timeline
+entries (activity/error lines). It is pushed onto the yank ring
+(`Ctrl+Y` pastes it) and shown as `summary copied · s saves Markdown · S
+clears`.
+
+While a summary is held, live history fetching pauses so the digest cannot
+go stale; `S` again clears it and resumes updates. `s` saves the summary as
+`subagent-<name>-summary.md`, or the plain transcript as
+`subagent-<name>.txt` when no summary is held. `ux_subagent_summary` is
+covered in `tests/test_ux`, and golden `49-subagent-save-confirm` now shows
+the Markdown save confirmation.
