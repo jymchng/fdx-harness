@@ -947,6 +947,23 @@ static void md_render(SegLines *out, int width, const char *text, int cont) {
     free(links);
 }
 
+/* Display-only bidi isolation: mixed RTL/LTR markdown lines get LTR code
+ * runs wrapped in LRI/PDI and brackets mirrored. The logical message text is
+ * never modified, only the cached segments that are drawn. */
+static void seglines_bidi_isolate(SegLines *sl) {
+    for (size_t i = 0; i < sl->n; i++) {
+        SegLine *l = &sl->lines[i];
+        for (size_t j = 0; j < l->n; j++) {
+            Seg *sg = &l->segs[j];
+            if (!sg->text || !utf8_has_rtl(sg->text)) continue;
+            char *disp = utf8_bidi_display(sg->text);
+            if (!disp) continue;
+            free(sg->text);
+            sg->text = disp;
+        }
+    }
+}
+
 static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
                             int expand_all, int cont, int sep) {
     seglines_free(&m->cache);
@@ -995,6 +1012,7 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
              * prepended without md_blank() adding a second one */
             SegLines tmp; memset(&tmp, 0, sizeof tmp);
             md_render(&tmp, width, m->text, cont);
+            seglines_bidi_isolate(&tmp);
             if (tmp.n == 0) {
                 SegLine l; memset(&l, 0, sizeof l);
                 seg_add(&l, cont ? "  " : "● ",
