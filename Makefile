@@ -242,6 +242,7 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/pty_exit_semantics.py
 	python3 tests/pty_signal_restore.py
 	python3 tests/pty_title.py
+	python3 tests/pty_suspend.py
 	python3 tests/pty_theme_hot_reload.py
 
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation
