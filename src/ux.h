@@ -120,6 +120,21 @@ char *ux_subagent_summary(const char *name, const char *status, long elapsed,
 void ux_subagent_msg_line(long ts, const char *status, const char *text,
                           char *out, size_t n);
 
+/* Team roster export: one row per currently visible agent. */
+typedef struct {
+    const char *name;
+    const char *status;
+    const char *parent;
+    const char *task;
+    long elapsed;
+    int queued;
+} UxTeamAgent;
+enum { UX_ROSTER_MD = 0, UX_ROSTER_JSON = 1 };
+const char *ux_roster_format_name(int format);
+const char *ux_roster_format_ext(int format);
+/* Markdown table or JSON array of the roster (malloc'd). */
+char *ux_team_roster(const UxTeamAgent *v, size_t n, int format);
+
 /* Footer hints for the Agents Hub, filling as many actions as fit `width`.
  * Actions, in priority order, cover attach, reply, details, help, select,
  * new session, rename, compact and (with the details pane) agent select and

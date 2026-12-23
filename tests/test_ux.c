@@ -100,6 +100,20 @@ static void test_permissions_and_modes(void) {
     CHECK(!strcmp(ux_team_status_group("Paused"), "paused"));
     CHECK(!strcmp(ux_team_status_group("Failed"), "stopped"));
     CHECK(!strcmp(ux_team_status_group("Completed"), "completed"));
+    UxTeamAgent rv[2] = {
+        { "lead-1", "Completed", "main", "hello", 12, 0 },
+        { "coder-2", "Running", "lead-1", "nested|x", 5, 2 },
+    };
+    char *rm = ux_team_roster(rv, 2, UX_ROSTER_MD);
+    CHECK(rm && strstr(rm, "| lead-1 | Completed | main | 12s | hello | 0 |"));
+    CHECK(rm && strstr(rm, "nested\\|x"));
+    free(rm);
+    char *rj = ux_team_roster(rv, 2, UX_ROSTER_JSON);
+    CHECK(rj && strstr(rj, "\"name\":\"coder-2\""));
+    CHECK(rj && strstr(rj, "\"elapsed_seconds\":5") && strstr(rj, "\"queued\":2"));
+    CHECK(!strcmp(ux_roster_format_ext(UX_ROSTER_JSON), "json"));
+    CHECK(!strcmp(ux_roster_format_name(UX_ROSTER_MD), "Markdown"));
+    free(rj);
     char bc[128];
     ux_agent_breadcrumb("lead-1", "coder-2", bc, sizeof bc);
     CHECK(!strcmp(bc, "From main / lead-1 / coder-2"));

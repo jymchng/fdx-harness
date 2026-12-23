@@ -828,3 +828,54 @@ void ux_subagent_msg_line(long ts, const char *status, const char *text, char *o
              tm.tm_hour, tm.tm_min, tm.tm_sec,
              status && *status ? status : "?", text ? text : "");
 }
+
+const char *ux_roster_format_name(int format) {
+    return format == UX_ROSTER_JSON ? "JSON" : "Markdown";
+}
+
+const char *ux_roster_format_ext(int format) {
+    return format == UX_ROSTER_JSON ? "json" : "md";
+}
+
+static void md_cell(Sb *b, const char *s) {
+    for (const char *p = s ? s : ""; *p; p++) {
+        if (*p == '|') sb_add(b, "\\|");
+        else if (*p == '\n' || *p == '\r') sb_addch(b, ' ');
+        else sb_addch(b, *p);
+    }
+}
+
+char *ux_team_roster(const UxTeamAgent *v, size_t n, int format) {
+    Sb b; sb_init(&b);
+    if (format == UX_ROSTER_JSON) {
+        sb_addch(&b, '[');
+        for (size_t i = 0; i < n; i++) {
+            if (i) sb_addch(&b, ',');
+            sb_add(&b, "{\"name\":\"");
+            json_escape_into(&b, v[i].name);
+            sb_add(&b, "\",\"status\":\"");
+            json_escape_into(&b, v[i].status);
+            sb_add(&b, "\",\"parent\":\"");
+            json_escape_into(&b, v[i].parent);
+            sb_addf(&b, "\",\"elapsed_seconds\":%ld,\"task\":\"", v[i].elapsed);
+            json_escape_into(&b, v[i].task);
+            sb_addf(&b, "\",\"queued\":%d}", v[i].queued);
+        }
+        sb_add(&b, "]\n");
+        return b.s;
+    }
+    sb_add(&b, "| Agent | Status | Parent | Elapsed | Task | Queued |\n");
+    sb_add(&b, "| --- | --- | --- | --- | --- | --- |\n");
+    for (size_t i = 0; i < n; i++) {
+        sb_add(&b, "| ");
+        md_cell(&b, v[i].name);
+        sb_add(&b, " | ");
+        md_cell(&b, v[i].status);
+        sb_add(&b, " | ");
+        md_cell(&b, v[i].parent);
+        sb_addf(&b, " | %lds | ", v[i].elapsed);
+        md_cell(&b, v[i].task);
+        sb_addf(&b, " | %d |\n", v[i].queued);
+    }
+    return b.s;
+}

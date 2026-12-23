@@ -1,0 +1,24 @@
+✻ fdx / Agents                                                          2 agents
+  lead-1
+  ▣ └ coder-2           coder           Completed   nested                   Ns
+  main
+› ▣ lead-1              lead            Completed   hello                    Ns
+      From main · workspace shared · restarts 0 · queued 0
+      hello
+      S stop on · M message off · R resume off · A ack on
+
+
+
+
+
+
+
+
+
+
+
+
+
+Roster: Markdown · J JSON · M Markdown · C copy · S save · Esc close
+
+  ↑↓ agent · enter expand · V view · S stop · M message · R resume · A ack · ...

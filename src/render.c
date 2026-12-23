@@ -977,6 +977,7 @@ static void draw_team(App *ap, int y0, int rows) {
         return;
     }
     int foot = (ap->team_msg_active || ap->team_search_active ||
+                ap->team_save_active || ap->team_export_active ||
                 ap->team_search_ed.buf.len || ap->team_filter != UX_TEAM_ALL ||
                 ap->team_note[0]) ? 1 : 0;
     int listrows = rows - foot;
@@ -1068,6 +1069,27 @@ static void draw_team(App *ap, int y0, int rows) {
             }
         }
         y++;
+    }
+    if (ap->team_save_active) {
+        const char *label = ap->team_save_confirm ? "Confirm roster save: " : "Save roster: ";
+        int lw = str_disp_width(label);
+        put_text(0, y0 + rows - 1, label, FG_GRAY, AT_DIM, W);
+        put_text(lw, y0 + rows - 1, ap->team_save_ed.buf.s, FG_DEFAULT, 0, W - lw);
+        int cx = lw + prefix_width(ap->team_save_ed.buf.s, ap->team_save_ed.cur);
+        if (cx < W) put_cell(cx, y0 + rows - 1, ' ', FG_DEFAULT, AT_REV);
+        put_right(y0 + rows - 1, ap->team_save_confirm ? "enter write · esc cancel"
+                                                      : "enter next · esc cancel",
+                  FG_GRAY, AT_DIM);
+        return;
+    }
+    if (ap->team_export_active) {
+        char line[256];
+        snprintf(line, sizeof line, "Roster: %s · J JSON · M Markdown · C copy · S save · Esc close",
+                 ux_roster_format_name(ap->team_export_format));
+        char *cut = ellipsize(line, W);
+        put_text(0, y0 + rows - 1, cut, FG_GRAY, AT_DIM, W);
+        free(cut);
+        return;
     }
     if (ap->team_msg_active) {
         int yb = y0 + rows - 1;

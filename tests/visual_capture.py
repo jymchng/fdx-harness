@@ -792,6 +792,7 @@ def render_subagent():
         send(app, "@do: spawn\x0a@role: coder\x0a@label: nested\x0a"
                  "@target: src/nested.c\x0a@wait: 2000\x0awrite a nested helper\r", 6.0)
         assert wait_for(app, "Delegating to a subagent", 10.0), "subagent delegated"
+        send(app, "\x0c", 0.3)                          # Ctrl+L: full redraw, clears stale cells
         send(app, "\x07", 0.8)                          # Ctrl+G hub
         send(app, "\t", 0.8)                            # Tab details
         assert wait_for(app, "agents · 2", 15.0), "delegated subagent listed"
@@ -826,6 +827,10 @@ def render_subagent():
         settle(app)
         goldens["55-team-batch-message"] = frame(app)
         send(app, "\x1b", 0.3)                          # cancel the composer
+        send(app, "E", 0.4)                             # export roster (Markdown)
+        settle(app)
+        goldens["56-team-export"] = frame(app)
+        send(app, "\x1b", 0.3)                          # close the export bar
         send(app, "\x1b[A", 0.2)                        # back to the coder row
         send(app, "v", 0.6)                             # open the subagent transcript
         assert wait_for(app, "From main / lead-1 / coder-2", 6.0), "subagent transcript"

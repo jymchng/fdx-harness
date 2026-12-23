@@ -323,3 +323,21 @@ batch stop; the earlier team goldens are regenerated for the mark column.
   same engine calls; `tests/test_ux` covers the status matching.
 
 Visual golden `55-team-batch-message` shows the two-agent composer.
+
+### Follow-up: team roster export
+
+- `E` exports the currently visible roster (after search/filter/sort/group)
+  as Markdown and copies it to the yank ring; `J` switches to JSON and
+  re-copies, `M` switches back, `C` copies again.
+- Each row carries name, status, parent (`main` for roots when present),
+  elapsed seconds, task and queued-message count. The JSON form is an array of
+  objects (`{"name":...,"status":...,"parent":...,"elapsed_seconds":...,
+  "task":...,"queued":...}`).
+- `S` opens a save prompt with `team-roster.md|json`; `Enter` validates with
+  `ux_safe_project_path` and arms the confirmation, a second `Enter` writes it.
+- `ux_team_roster` is covered in `tests/test_ux` (Markdown escaping, JSON
+  fields, format names/extensions).
+- The visual harness now sends Ctrl+L before the team-panel sweep so stale
+  cells from an earlier approval card cannot leak into goldens.
+
+Visual golden `56-team-export` shows the export bar over the grouped team view.

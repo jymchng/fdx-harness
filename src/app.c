@@ -2777,6 +2777,29 @@ static void team_ack(App *ap) {
     }
 }
 
+/* Export the visible team view (filtered, sorted, grouped order) and copy it
+ * to the yank ring. */
+static void team_export_build(App *ap) {
+    size_t n = ap->team_view_n;
+    UxTeamAgent *v = xcalloc(n ? n : 1, sizeof *v);
+    for (size_t i = 0; i < n; i++) {
+        JVal *a = j_arr_get(ap->team, (size_t)ap->team_view[i]);
+        v[i].name = j_as_str(j_obj_get(a, "name"), "");
+        v[i].status = j_as_str(j_obj_get(a, "status"), "");
+        v[i].parent = j_as_str(j_obj_get(a, "parent"), "");
+        v[i].task = j_as_str(j_obj_get(a, "task"), "");
+        v[i].elapsed = j_as_long(j_obj_get(a, "elapsed_seconds"), 0);
+        v[i].queued = (int)j_as_long(j_obj_get(a, "pending_messages"), 0);
+    }
+    free(ap->team_export_text);
+    ap->team_export_text = ux_team_roster(v, n, ap->team_export_format);
+    ed_kill_push(ap->team_export_text);
+    snprintf(ap->team_note, sizeof ap->team_note, "roster copied (%s, %zu agent%s)",
+             ux_roster_format_name(ap->team_export_format), n, n == 1 ? "" : "s");
+    ap->team_note_err = 0;
+    free(v);
+}
+
 static void team_mark_acked(App *ap, const char *name) {
     if (!name || !*name || team_is_acked(ap, name) || ap->team_nack >= 32) return;
     snprintf(ap->team_ack[ap->team_nack++], sizeof ap->team_ack[0], "%s", name);
@@ -3451,6 +3474,88 @@ static void dispatch(App *ap, Key *k) {
             size_t n = ap->team_view_n;
             if (ap->team_sel >= (int)n) ap->team_sel = (int)n - 1;
             if (ap->team_sel < 0) ap->team_sel = 0;
+            if (ap->team_save_active) {      /* roster save prompt owns the keys */
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(&ap->team_save_ed, k->cp); break;
+                    case K_BSP: ed_backspace(&ap->team_save_ed); break;
+                    case K_DEL: ed_delete(&ap->team_save_ed); break;
+                    case K_LEFT: ed_left(&ap->team_save_ed); break;
+                    case K_RIGHT: ed_right(&ap->team_save_ed); break;
+                    case K_HOME: ed_home(&ap->team_save_ed); break;
+                    case K_END: ed_end(&ap->team_save_ed); break;
+                    case CTRL_KEY('u'): ed_kill_home(&ap->team_save_ed); break;
+                    case K_ENTER: {
+                        char abs[1200];
+                        if (ux_safe_project_path(ap->root, ap->team_save_ed.buf.s,
+                                                 abs, sizeof abs) != 0) {
+                            snprintf(ap->team_note, sizeof ap->team_note,
+                                     "path must stay inside the project");
+                            ap->team_note_err = 1;
+                            ap->team_save_confirm = 0;
+                        } else if (!ap->team_save_confirm) {
+                            snprintf(ap->team_save_path, sizeof ap->team_save_path,
+                                     "%s", ap->team_save_ed.buf.s);
+                            ap->team_save_confirm = 1;
+                            snprintf(ap->team_note, sizeof ap->team_note,
+                                     "save to %.100s? enter to confirm", ap->team_save_path);
+                            ap->team_note_err = 0;
+                        } else {
+                            int rc = ap->team_export_text
+                                ? fs_write_file(abs, ap->team_export_text,
+                                                strlen(ap->team_export_text))
+                                : -1;
+                            snprintf(ap->team_note, sizeof ap->team_note,
+                                     rc == 0 ? "saved %.100s" : "could not write %.100s",
+                                     ap->team_save_path);
+                            ap->team_note_err = rc != 0;
+                            ap->team_save_active = 0;
+                            ap->team_save_confirm = 0;
+                        }
+                        break;
+                    }
+                    case K_ESC:
+                        ap->team_save_active = 0;
+                        ap->team_save_confirm = 0;
+                        break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
+            if (ap->team_export_active) {    /* roster export bar owns the keys */
+                switch (k->code) {
+                    case K_ESC:
+                        ap->team_export_active = 0;
+                        ap->team_note[0] = 0;
+                        break;
+                    case K_CHAR:
+                        if (k->cp == 'j' || k->cp == 'J') {
+                            ap->team_export_format = UX_ROSTER_JSON;
+                            team_export_build(ap);
+                        } else if (k->cp == 'm' || k->cp == 'M') {
+                            ap->team_export_format = UX_ROSTER_MD;
+                            team_export_build(ap);
+                        } else if (k->cp == 'c' || k->cp == 'C') {
+                            if (ap->team_export_text) {
+                                ed_kill_push(ap->team_export_text);
+                                snprintf(ap->team_note, sizeof ap->team_note,
+                                         "roster copied to the yank ring");
+                                ap->team_note_err = 0;
+                            }
+                        } else if (k->cp == 's' || k->cp == 'S') {
+                            char def[64];
+                            snprintf(def, sizeof def, "team-roster.%s",
+                                     ux_roster_format_ext(ap->team_export_format));
+                            ap->team_save_active = 1;
+                            ap->team_save_confirm = 0;
+                            ed_set_text(&ap->team_save_ed, def);
+                        }
+                        break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
             if (ap->team_search_active) {     /* / query owns the keys */
                 switch (k->code) {
                     case K_CHAR: ed_insert_cp(&ap->team_search_ed, k->cp); break;
@@ -3577,6 +3682,10 @@ static void dispatch(App *ap, Key *k) {
                         ap->team_batch_confirm = 0;
                         snprintf(ap->team_note, sizeof ap->team_note, "marks cleared");
                         ap->team_note_err = 0;
+                    } else if (k->cp == 'e' || k->cp == 'E') {
+                        ap->team_export_active = 1;
+                        ap->team_export_format = UX_ROSTER_MD;
+                        team_export_build(ap);
                     } else if (k->cp == 'p' || k->cp == 'P') {
                         team_apply(ap, "agent.pause", "paused");
                     } else if (k->cp == 'r' || k->cp == 'R') {

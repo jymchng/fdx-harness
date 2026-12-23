@@ -146,6 +146,13 @@ typedef struct {
     char team_marked[32][32];       /* marked agent names, stable across views */
     int team_nmarked;
     int team_batch_confirm;        /* S pressed once for a batch stop */
+    int team_export_active;        /* roster export bar is open */
+    int team_export_format;        /* UX_ROSTER_MD / JSON */
+    char *team_export_text;        /* last generated roster (owned) */
+    int team_save_active;          /* roster save prompt owns the keys */
+    int team_save_confirm;
+    Editor team_save_ed;
+    char team_save_path[512];
     int team_search_active;        /* "/" query owns the keys */
     Editor team_search_ed;
     int team_confirm_stop;         /* S pressed once: press again to stop */
