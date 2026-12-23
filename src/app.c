@@ -3800,6 +3800,10 @@ void app_do_command(App *ap, const char *line) {
         snprintf(note, sizeof note, "Reloaded %zu skill%s.",
                  ap->skills.n, ap->skills.n == 1 ? "" : "s");
         sys_msg(ap, note);
+    } else if (!strcmp(cmd, "/skills")) {
+        char *text = skills_list_text(&ap->skills);
+        sys_msg(ap, text);
+        free(text);
     }
     else if (!strcmp(cmd, "/rename")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
