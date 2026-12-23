@@ -535,7 +535,14 @@ int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment *
     if (!t) return -1;
     /* expand pasted-text attachments into the prompt (PRD 14.1) */
     Sb prompt; sb_init(&prompt);
-    sb_add(&prompt, text);
+    char *emoji = NULL;
+    if (text && strchr(text, ':')) {
+        size_t cap = strlen(text) * 4 + 1;
+        emoji = xmalloc(cap);
+        if (ux_emoji_expand(text, emoji, cap) < 0) { free(emoji); emoji = NULL; }
+    }
+    sb_add(&prompt, emoji ? emoji : text);
+    free(emoji);
     JVal *payload = j_arr();
     int images = 0;
     int images_ok = config_supports_images(&ap->cfg);
@@ -640,6 +647,34 @@ static void popup_set_owned(App *ap, int kind, char **items, char **descs, size_
     p->descs = xmalloc((n + 1) * sizeof *p->descs);
     memcpy(p->items, items, n * sizeof *items);
     memcpy(p->descs, descs, n * sizeof *descs);
+}
+
+void app_build_emoji_popup(App *ap) {
+    size_t total = ux_emoji_count();
+    size_t cap = total + 8 + 1;
+    char **items = xmalloc(cap * sizeof *items);
+    char **descs = xmalloc(cap * sizeof *descs);
+    int k = 0;
+    for (int r = 0; r < ap->emoji_nrecent; r++) {
+        const char *code = ap->emoji_recent[r];
+        int idx = -1;
+        for (size_t i = 0; i < total; i++) if (!strcmp(ux_emoji_code(i), code)) { idx = (int)i; break; }
+        if (idx < 0) continue;
+        items[k] = xstrdup(code);
+        descs[k] = xstrdupf("Recent · %s · %s", ux_emoji_glyph((size_t)idx),
+                            ux_emoji_description((size_t)idx));
+        k++;
+    }
+    for (size_t i = 0; i < total; i++) {
+        int seen = 0;
+        for (int r = 0; r < ap->emoji_nrecent; r++) if (!strcmp(ap->emoji_recent[r], ux_emoji_code(i))) seen = 1;
+        if (seen) continue;
+        items[k] = xstrdup(ux_emoji_code(i));
+        descs[k] = xstrdupf("%s · %s · %s", ux_emoji_category(i), ux_emoji_glyph(i),
+                            ux_emoji_description(i));
+        k++;
+    }
+    popup_set_owned(ap, POPUP_EMOJI, items, descs, (size_t)k);
 }
 
 void app_build_command_popup(App *ap) {
@@ -1473,8 +1508,10 @@ void app_popup_filter(App *ap) {
         if (p->sel >= (int)p->n) p->sel = p->n > 0 ? (int)p->n - 1 : 0;
     } else {
         for (size_t i = 0; i < p->nall; i++) {
-            if (token[0] && !strcasestr(p->all_items[i], token))
-                continue;
+            int hit = !token[0] || strcasestr(p->all_items[i], token);
+            if (!hit && p->kind == POPUP_EMOJI && p->all_descs[i])
+                hit = strcasestr(p->all_descs[i], token) != NULL;
+            if (!hit) continue;
             p->items[p->n] = p->all_items[i];
             p->descs[p->n++] = p->all_descs[i];
         }
@@ -1676,6 +1713,17 @@ void app_popup_accept(App *ap) {
     if (ap->popup.kind == POPUP_NONE || ap->popup.n == 0) return;
     if (ap->popup.kind == POPUP_SETTINGS) {
         app_settings_adjust(ap, 1);
+        return;
+    }
+    if (ap->popup.kind == POPUP_EMOJI) {
+        Editor *e = ap->cur ? &ap->cur->ed : &ap->new_ed;
+        char completed[64];
+        if (ux_emoji_complete(ap->popup.items[ap->popup.sel], completed, sizeof completed) == 0 &&
+            ed_complete_emoji(e, ap->popup.token_start, completed) == 0) {
+            ux_theme_mark_add(ap->emoji_recent, &ap->emoji_nrecent,
+                              ap->popup.items[ap->popup.sel], 8);
+        }
+        app_popup_close(ap);
         return;
     }
     if (ap->popup.kind == POPUP_MODEL) {
@@ -3966,6 +4014,15 @@ static void dispatch_conversation(App *ap, Key *k) {
                 ed_insert_cp(e, k->cp);
                 size_t ts = ed_token_start(e);
                 app_build_command_popup(ap);
+                ap->popup.token_start = ts;
+                app_popup_filter(ap);
+                return;
+            }
+            if (k->cp == ':' &&
+                (e->cur == 0 || strchr(" \t\n", e->buf.s[e->cur - 1]))) {
+                size_t ts = e->cur;
+                ed_insert_cp(e, k->cp);
+                app_build_emoji_popup(ap);
                 ap->popup.token_start = ts;
                 app_popup_filter(ap);
                 return;
