@@ -59,6 +59,9 @@ const Skill *skills_find(const SkillSet *s, const char *name);
 const char *skills_source_label(SkillSource src);
 /* Menu text: "<description> (<source>)", malloc'd. */
 char *skills_menu_desc(const Skill *sk);
+/* Multi-line list of the discovered skills ("  /name (source) - description"),
+ * or a hint when there are none. Caller frees. */
+char *skills_list_text(const SkillSet *s);
 /* 1 when the skill is offered in the "/" menu (user-invocable). */
 int skills_menu_visible(const Skill *sk);
 
