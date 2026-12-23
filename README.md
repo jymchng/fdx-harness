@@ -286,6 +286,8 @@ Slash commands: `/help /clear /compact /context /model /config /status /theme /p
 
 `/config` opens a settings panel: `↑/↓` selects a row, `←/→`, `Space` or `Enter` changes it, and `Esc` closes. Changes apply immediately and persist in `~/.config/fdx/settings.json`. `/config key=value` still works for scripts (`animation`, `timestamps`, `auto_scroll`, `activity`, `auto_approve_reads`, `auto_approve_writes`, `auto_approve_commands`, `network`, `permission_mode`, `theme`, `model`).
 
+`/theme` previews the highlighted palette live as you move through the picker: `Enter` keeps it and writes it to the settings file, `Esc` restores the palette you started with. The stored theme is applied on the next start.
+
 ## Configuration
 
 `~/.config/fdx/config.toml` (see `config/config.example.toml`). `FDX_CONFIG` selects another file; missing files are fine.

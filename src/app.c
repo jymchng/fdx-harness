@@ -574,6 +574,7 @@ Attachment *app_add_image_attachment(App *ap, const char *path) {
 
 void app_popup_close(App *ap) {
     Popup *p = &ap->popup;
+    if (p->kind == POPUP_THEME && p->theme_preview) ux_theme_set((size_t)p->theme_before);
     fs_free_list(p->all_items, p->nall);
     fs_free_list(p->all_descs, p->nall);
     if (p->files) fileindex_release(ap->files, p->files);
@@ -776,6 +777,8 @@ void app_build_theme_popup(App *ap) {
         descs[i] = xstrdup(ux_theme_get() == i ? "active" : "");
     }
     popup_set_owned(ap, POPUP_THEME, items, descs, n);
+    ap->popup.theme_before = (int)ux_theme_get();
+    ap->popup.theme_preview = 0;
 }
 
 /* defined with the permission scope helpers below */
@@ -1105,9 +1108,13 @@ void app_popup_accept(App *ap) {
             if (strcmp(ux_theme_name(i), ap->popup.items[ap->popup.sel]) == 0) {
                 ux_theme_set(i);
                 snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%.15s", ux_theme_name(i));
+                char path[1024];
+                perm_scope_path(ap, "user", path, sizeof path);
+                (void)config_theme_save(path, ux_theme_name(i));
                 sys_msg(ap, xstrdupf("Theme set to '%s'.", ux_theme_name(i)));
                 break;
             }
+        ap->popup.theme_preview = 0;      /* keep the chosen theme */
         app_popup_close(ap);
         ap->dirty = 1;
         return;
@@ -1975,6 +1982,9 @@ void app_do_command(App *ap, const char *line) {
                     if (!strcasecmp(ux_theme_name(i), val)) {
                         ux_theme_set(i);
                         snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%.15s", val);
+                        char path[1024];
+                        perm_scope_path(ap, "user", path, sizeof path);
+                        (void)config_theme_save(path, ux_theme_name(i));
                         sys_msg(ap, xstrdupf("theme = %s", ux_theme_name(i)));
                         ap->dirty = 1;
                         return;
@@ -2006,6 +2016,9 @@ void app_do_command(App *ap, const char *line) {
                 if (!strcasecmp(ux_theme_name(i), arg)) {
                     ux_theme_set(i);
                     snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%.15s", ux_theme_name(i));
+                    char path[1024];
+                    perm_scope_path(ap, "user", path, sizeof path);
+                    (void)config_theme_save(path, ux_theme_name(i));
                     sys_msg(ap, xstrdupf("Theme set to '%s'.", ux_theme_name(i)));
                     ap->dirty = 1;
                     return;
@@ -2459,8 +2472,22 @@ static void dispatch_conversation(App *ap, Key *k) {
 
     if (ap->popup.kind != POPUP_NONE) {
         switch (k->code) {
-            case K_UP: if (ap->popup.sel > 0) ap->popup.sel--; return;
-            case K_DOWN: if (ap->popup.sel < (int)ap->popup.n - 1) ap->popup.sel++; return;
+            case K_UP:
+                if (ap->popup.sel > 0) ap->popup.sel--;
+                if (ap->popup.kind == POPUP_THEME) {
+                    ux_theme_set((size_t)ap->popup.sel);
+                    ap->popup.theme_preview = 1;
+                    ap->dirty = 1;
+                }
+                return;
+            case K_DOWN:
+                if (ap->popup.sel < (int)ap->popup.n - 1) ap->popup.sel++;
+                if (ap->popup.kind == POPUP_THEME) {
+                    ux_theme_set((size_t)ap->popup.sel);
+                    ap->popup.theme_preview = 1;
+                    ap->dirty = 1;
+                }
+                return;
             case K_LEFT:
                 if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, -1); return; }
                 break;

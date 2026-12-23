@@ -155,6 +155,8 @@ int config_setting_adjust(Config *c, int index, int delta);
 int config_setting_set(Config *c, int index, const char *value);
 /* Writes one row to a JSON settings file, preserving the other keys. */
 int config_setting_save(const Config *c, int index, const char *path);
+/* Persists the chosen theme (atomic, preserves unknown keys). */
+int config_theme_save(const char *path, const char *theme);
 
 /* Permission default-mode vocabulary shared with ux.c and the settings UI. */
 int config_perm_mode_count(void);

@@ -231,6 +231,27 @@ int main(void) {
     CHECK(strcmp(c.perm_default_mode, "auto") == 0);
     system("rm -rf /tmp/fdx_test_ui_home");
 
+    /* ---- theme choice persists atomically and keeps unknown keys ---- */
+    system("mkdir -p /tmp/fdx_theme_home/.config/fdx");
+    FILE *tf = fopen("/tmp/fdx_theme_home/.config/fdx/settings.json", "w");
+    CHECK(tf != NULL);
+    fputs("{\"unknown\":{\"nested\":1},\"keep\":\"x\"}", tf);
+    fclose(tf);
+    setenv("HOME", "/tmp/fdx_theme_home", 1);
+    CHECK(config_theme_save("/tmp/fdx_theme_home/.config/fdx/settings.json", "light") == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "");
+    CHECK(strcmp(c.theme, "light") == 0);
+    tf = fopen("/tmp/fdx_theme_home/.config/fdx/settings.json", "r");
+    CHECK(tf != NULL);
+    char traw[1024] = "";
+    size_t tgot = fread(traw, 1, sizeof traw - 1, tf);
+    traw[tgot] = 0;
+    fclose(tf);
+    CHECK(strstr(traw, "\"theme\":\"light\"") != NULL);
+    CHECK(strstr(traw, "\"nested\"") != NULL && strstr(traw, "\"keep\"") != NULL);
+    system("rm -rf /tmp/fdx_theme_home");
+
     /* missing file keeps defaults */
     config_defaults(&c);
     CHECK(config_load(&c, "/tmp/definitely_missing_fdx.toml") == 0);

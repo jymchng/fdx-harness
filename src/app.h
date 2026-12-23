@@ -61,6 +61,9 @@ typedef struct {
     size_t total;                    /* matches, including those past the view */
     int sel;
     size_t token_start; /* byte offset of "/" or "@" token in the editor */
+    /* POPUP_THEME live preview: original theme and whether it is previewing */
+    int theme_before;
+    int theme_preview;
 } Popup;
 
 /* One row of the Agents Hub: either a lifecycle section header (selectable,
