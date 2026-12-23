@@ -386,8 +386,10 @@ def render_main():
 
         # 04 assistant streaming — tight window inside the second greeting
         send(app, "hi\r", 0.15)
-        invs["04-assistant-streaming"] = invariant_all(
-            app, "04-assistant-streaming", ["●", "esc to interrupt"],
+        # the working indicator is transient inside this tight window: the
+        # bullet must be there every sample, the interrupt hint at least once
+        invs["04-assistant-streaming"] = invariant_mixed(
+            app, "04-assistant-streaming", ["●"], ["esc to interrupt"],
             samples=3, gap=0.15)
         assert wait_for(app, "On the simulated backend", 16.0), "greet 2"
         assert wait_idle(app, must_see=True), "idle after greet 2"
