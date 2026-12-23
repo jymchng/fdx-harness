@@ -17,9 +17,20 @@ typedef struct {
     /* undo stack (text + cursor snapshots), Claude Code Ctrl+_ */
     struct { char *text; size_t cur; } *undo;
     size_t nu, ucap;
-    /* optional vim layer: 0 = insert, 1 = normal, 2 = visual */
-    int vim, vim_mode, vim_pending;
+    /* optional vim layer: 0 = insert, 1 = normal, 2 = visual,
+     * 3 = visual line */
+    int vim, vim_mode, vim_pending, vim_count;
     size_t vim_anchor;
+    /* named registers a-z (NULL when unused); + and * alias the kill ring */
+    char *vim_regs[26];
+    int vim_reg_linewise[26];
+    int vim_register_wait;
+    char vim_register;
+    /* text-object prefix after an operator: 0, 'i' or 'a' */
+    int vim_object_pending;
+    /* last change for '.' */
+    char vim_last_cmd, vim_last_motion, vim_last_replace;
+    int vim_last_count;
 } Editor;
 
 void ed_init(Editor *e);
@@ -31,6 +42,11 @@ int ed_key(Editor *e, int code, uint32_t cp);
 /* Vim subset; returns 1 when the key was consumed. */
 int ed_vim_key(Editor *e, int code, uint32_t cp);
 void ed_insert(Editor *e, const char *s, size_t n);   /* raw bytes at cursor */
+/* Replace [start,end) with text as one undoable edit; 0 ok, -1 bad range. */
+int ed_replace_range(Editor *e, size_t start, size_t end, const char *text);
+/* Replace the :token starting at token_start with the completed shortcode
+ * and a trailing space. */
+int ed_complete_emoji(Editor *e, size_t token_start, const char *completed);
 void ed_insert_cp(Editor *e, uint32_t cp);
 void ed_backspace(Editor *e);
 void ed_delete(Editor *e);

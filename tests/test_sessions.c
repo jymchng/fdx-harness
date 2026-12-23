@@ -11,6 +11,7 @@
 #include "../src/session/session.h"
 #include "../src/session/respawn.h"
 #include "../src/session/actions.h"
+#include "../src/session/fdxsession.h"
 #include "../src/ipc/ipc.h"
 #include "../src/util.h"
 #include <stdio.h>
@@ -19,6 +20,10 @@
 #include <unistd.h>
 #include <signal.h>
 #include <sys/wait.h>
+#include <sys/stat.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; fflush(stderr); } } while (0)
@@ -53,6 +58,229 @@ static int wait_status(FdxIpcClient *c, const char *want, int timeout_ms) {
         msleep(60);
     }
     return 0;
+}
+
+/* The model-owned local session: private runtime tree, 0600 socket,
+ * bounded arguments, real IPC round trip and complete cleanup. */
+static void test_fdxsession_local(Config *cfg) {
+    fprintf(stderr, "== FDXSession local ==\n");
+    make_project(PROJ_A);
+    char err[256] = "", handle[FDXS_HANDLE_LEN + 1] = "";
+    int h = fdxs_local_spawn(cfg, PROJ_A, "", handle, sizeof handle, err, sizeof err);
+    CHECK(h >= 0);
+    if (h < 0) { fprintf(stderr, "spawn: %s\n", err); return; }
+
+    char *meta = fdxs_attach(h);
+    CHECK(meta != NULL);
+    JVal *mo = meta ? j_parse(meta, strlen(meta)) : NULL;
+    char sock[700] = "";
+    snprintf(sock, sizeof sock, "%s", j_as_str(j_obj_get(mo, "socket"), ""));
+    pid_t pid = (pid_t)j_as_long(j_obj_get(mo, "pid"), 0);
+    CHECK(sock[0] != 0 && pid > 0);
+    j_free(mo);
+    free(meta);
+
+    /* the socket is 0600 and owned; a 0644 socket is refused */
+    CHECK(fdxs_check_socket(sock, err, sizeof err) == 0);
+    CHECK(chmod(sock, 0644) == 0);
+    CHECK(fdxs_check_socket(sock, err, sizeof err) != 0);
+    CHECK(strstr(err, "0600") != NULL);
+    CHECK(chmod(sock, 0600) == 0);
+
+    /* real IPC over the private socket */
+    CHECK(fdxs_send(h, "hello from the loopback test", err, sizeof err) == 0);
+    char *ev = fdxs_receive(h, 5000, err, sizeof err);
+    CHECK(ev != NULL);
+    free(ev);
+    CHECK(fdxs_ack(h, 1, err, sizeof err) == 0);
+
+    CHECK(fdxs_stop(h, err, sizeof err) == 0);
+    CHECK(kill(pid, 0) != 0);              /* process gone */
+
+    /* arguments are bounded before parsing */
+    CHECK(fdxs_args_allowed("{\"a\":1}", err, sizeof err));
+    CHECK(!fdxs_args_allowed("[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]", err, sizeof err));
+    char deep[FDXS_ARGS_MAX + 32];
+    memset(deep, 'a', sizeof deep - 1);
+    deep[sizeof deep - 1] = 0;
+    CHECK(!fdxs_args_allowed(deep, err, sizeof err));
+    Sb many; sb_init(&many); sb_add(&many, "{\"a\":1");
+    for (int i = 0; i < FDXS_ARRAY_MAX + 4; i++) sb_add(&many, ",\"b\":[]");
+    sb_add(&many, "}");
+    CHECK(!fdxs_args_allowed(many.s, err, sizeof err));
+    sb_free(&many);
+}
+
+/* Start the dual-dialect mock provider on an ephemeral-ish port and wait for
+ * it to accept TCP connections. */
+static int start_mock_provider(int port, char *pidfile, size_t n) {
+    char log[256];
+    snprintf(log, sizeof log, "/tmp/fdx-mock-provider-%d.log", port);
+    snprintf(pidfile, n, "/tmp/fdx-mock-provider-%d.pid", port);
+    char cmd[1024];
+    snprintf(cmd, sizeof cmd,
+             "python3 tools/mock_anthropic_server.py --port %d --delay 0 --log %s >%s.out 2>&1 & echo $! > %s",
+             port, log, log, pidfile);
+    if (system(cmd) != 0) return -1;
+    for (int i = 0; i < 150; i++) {
+        int fd = socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0) return -1;
+        struct sockaddr_in addr;
+        memset(&addr, 0, sizeof addr);
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons((unsigned short)port);
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        int rc = connect(fd, (struct sockaddr *)&addr, sizeof addr);
+        close(fd);
+        if (rc == 0) return 0;
+        msleep(20);
+    }
+    return -1;
+}
+
+static void stop_mock_provider(const char *pidfile) {
+    char cmd[512];
+    snprintf(cmd, sizeof cmd, "kill $(cat %s) 2>/dev/null; rm -f %s", pidfile, pidfile);
+    system(cmd);
+}
+
+/* The same forwarded FDXSession operations work against both provider
+ * dialects served by the dual-dialect mock API. */
+static void test_fdxsession_ssh_dialects(Config *cfg) {
+    fprintf(stderr, "== FDXSession ssh provider dialects ==\n");
+    make_project(PROJ_C);
+    int port = 20000 + (int)(getpid() % 10000);
+    char pidfile[128];
+    if (start_mock_provider(port, pidfile, sizeof pidfile) != 0) {
+        fprintf(stderr, "mock provider did not start\n");
+        fails++;
+        return;
+    }
+    setenv("FDX_SSH_BIN", "./tests/mock_ssh.py", 1);
+    setenv("FDX_MOCK_PROJECT", PROJ_C, 1);
+    setenv("FDX_MOCK_SSH_MODE", "ok", 1);
+    char base[128];
+    snprintf(base, sizeof base, "http://127.0.0.1:%d", port);
+    setenv("FDX_BASE_URL", base, 1);
+    setenv("FDX_MODEL", "mock-model", 1);
+    setenv("ANTHROPIC_API_KEY", "test-key", 1);
+    setenv("OPENAI_API_KEY", "test-key", 1);
+
+    const char *dialects[] = {"anthropic", "openai"};
+    for (size_t i = 0; i < sizeof dialects / sizeof dialects[0]; i++) {
+        setenv("FDX_PROVIDER", dialects[i], 1);
+        setenv("FDX_DIALECT", dialects[i], 1);
+        char err[256] = "", handle[FDXS_HANDLE_LEN + 1] = "";
+        int h = fdxs_ssh_spawn(cfg, "mock-host", PROJ_C, "", NULL, handle, sizeof handle, err, sizeof err);
+        CHECK(h >= 0);
+        if (h < 0) { fprintf(stderr, "%s spawn: %s\n", dialects[i], err); continue; }
+        CHECK(fdxs_send(h, "hello", err, sizeof err) == 0);
+        int saw = 0;
+        for (int n = 0; n < 12 && !saw; n++) {
+            char *ev = fdxs_receive(h, 5000, err, sizeof err);
+            if (ev) { saw = 1; free(ev); CHECK(fdxs_ack(h, 1, err, sizeof err) == 0); }
+        }
+        CHECK(saw);
+        CHECK(fdxs_stop(h, err, sizeof err) == 0);
+    }
+    stop_mock_provider(pidfile);
+    unsetenv("FDX_PROVIDER"); unsetenv("FDX_DIALECT"); unsetenv("FDX_BASE_URL"); unsetenv("FDX_MODEL");
+    unsetenv("ANTHROPIC_API_KEY"); unsetenv("OPENAI_API_KEY"); unsetenv("FDX_MOCK_SSH_MODE");
+    unsetenv("FDX_SSH_BIN"); unsetenv("FDX_MOCK_PROJECT");
+}
+
+/* SSH failures are classified from the child's stderr and leave nothing behind. */
+static void test_fdxsession_ssh_failures(Config *cfg) {
+    fprintf(stderr, "== FDXSession ssh failures ==\n");
+    make_project(PROJ_C);
+    setenv("FDX_SSH_BIN", "./tests/mock_ssh.py", 1);
+    setenv("FDX_MOCK_PROJECT", PROJ_C, 1);
+    struct { const char *mode, *want; } cases[] = {
+        {"hostkey", "host key verification failed"},
+        {"auth", "authentication failed"},
+        {"timeout", "timed out waiting"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        setenv("FDX_MOCK_SSH_MODE", cases[i].mode, 1);
+        if (!strcmp(cases[i].mode, "timeout")) setenv("FDX_SSH_READY_TIMEOUT_MS", "300", 1);
+        else unsetenv("FDX_SSH_READY_TIMEOUT_MS");
+        char err[256] = "", handle[FDXS_HANDLE_LEN + 1] = "";
+        int h = fdxs_ssh_spawn(cfg, "mock-host", PROJ_C, "", NULL, handle, sizeof handle, err, sizeof err);
+        CHECK(h < 0);
+        CHECK(strstr(err, cases[i].want) != NULL);
+        if (h >= 0) fdxs_stop(h, err, sizeof err);
+    }
+    unsetenv("FDX_MOCK_SSH_MODE");
+    unsetenv("FDX_SSH_READY_TIMEOUT_MS");
+    unsetenv("FDX_SSH_BIN");
+    unsetenv("FDX_MOCK_PROJECT");
+}
+
+/* SSH-only transport: local socket bind/permissions, IPC reuse, no-secret
+ * argv and complete cleanup. The mock ssh starts a real local fdx-session. */
+static void test_fdxsession_ssh(Config *cfg) {
+    fprintf(stderr, "== FDXSession ssh ==\n");
+    make_project(PROJ_C);
+    setenv("FDX_SSH_BIN", "./tests/mock_ssh.py", 1);
+    setenv("FDX_MOCK_PROJECT", PROJ_C, 1);
+    char err[256] = "", handle[FDXS_HANDLE_LEN + 1] = "";
+    int h = fdxs_ssh_spawn(cfg, "mock-host", PROJ_C, "", NULL, handle, sizeof handle, err, sizeof err);
+    CHECK(h >= 0);
+    if (h < 0) { fprintf(stderr, "ssh spawn: %s\n", err); unsetenv("FDX_SSH_BIN"); unsetenv("FDX_MOCK_PROJECT"); return; }
+
+    char *meta = fdxs_attach(h);
+    CHECK(meta != NULL);
+    JVal *mo = meta ? j_parse(meta, strlen(meta)) : NULL;
+    char sock[700] = "";
+    snprintf(sock, sizeof sock, "%s", j_as_str(j_obj_get(mo, "socket"), ""));
+    pid_t ssh_pid = (pid_t)j_as_long(j_obj_get(mo, "ssh_pid"), 0);
+    CHECK(!strcmp(j_as_str(j_obj_get(mo, "transport"), ""), "ssh"));
+    CHECK(strstr(j_as_str(j_obj_get(mo, "warning"), ""), "connection closes") != NULL);
+    CHECK(fdxs_caps(h) & FDX_SESS_EPHEMERAL);
+    CHECK(fdxs_caps(h) & FDX_SESS_NO_REGISTRY);
+    CHECK(fdxs_caps(h) & FDX_SESS_NO_RECONNECT);
+    CHECK(ssh_pid > 0);
+    j_free(mo);
+    free(meta);
+
+    CHECK(sock[0] != 0);
+    CHECK(fdxs_check_socket(sock, err, sizeof err) == 0);
+
+    /* The ssh argv carries the forward but no credentials. */
+    char proc[64], cmd[8192] = "";
+    snprintf(proc, sizeof proc, "/proc/%d/cmdline", (int)ssh_pid);
+    FILE *pf = fopen(proc, "rb");
+    CHECK(pf != NULL);
+    if (pf) {
+        size_t got = fread(cmd, 1, sizeof cmd - 1, pf);
+        cmd[got] = 0;
+        /* /proc cmdline is NUL-separated; flatten it for strstr. */
+        for (size_t k = 0; k + 1 < got; k++) if (cmd[k] == 0) cmd[k] = ' ';
+        fclose(pf);
+        CHECK(strstr(cmd, "-L") != NULL);
+        CHECK(strstr(cmd, "-R") == NULL);
+        CHECK(strstr(cmd, "TOKEN") == NULL);
+        CHECK(strstr(cmd, "SECRET") == NULL);
+    }
+
+    CHECK(fdxs_send(h, "hello over ssh", err, sizeof err) == 0);
+    char *ev = fdxs_receive(h, 5000, err, sizeof err);
+    CHECK(ev != NULL);
+    free(ev);
+    CHECK(fdxs_ack(h, 1, err, sizeof err) == 0);
+    CHECK(fdxs_stop(h, err, sizeof err) == 0);
+    CHECK(kill(ssh_pid, 0) != 0);
+
+    /* targets and options are allowlisted before anything is spawned */
+    CHECK(fdxs_ssh_spawn(cfg, "-oProxyCommand=evil", PROJ_C, "", NULL,
+                         handle, sizeof handle, err, sizeof err) < 0);
+    JVal *bad = j_arr();
+    j_arr_add(bad, j_str("-R"));
+    CHECK(fdxs_ssh_spawn(cfg, "mock-host", PROJ_C, "", bad,
+                         handle, sizeof handle, err, sizeof err) < 0);
+    j_free(bad);
+    unsetenv("FDX_SSH_BIN");
+    unsetenv("FDX_MOCK_PROJECT");
 }
 
 int main(void) {
@@ -287,6 +515,11 @@ int main(void) {
 
     smgr_free(&mgr);
     system("rm -rf " PROJ_A " " PROJ_B " " PROJ_C " /tmp/fdx-test-sessions-rt");
+
+    test_fdxsession_local(&cfg);
+    test_fdxsession_ssh(&cfg);
+    test_fdxsession_ssh_failures(&cfg);
+    test_fdxsession_ssh_dialects(&cfg);
 
     if (fails == 0) {
         printf("test_sessions: ALL PASSED (PRD milestone verified)\n");

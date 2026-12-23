@@ -386,6 +386,7 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "git"))   { *cls = PC_READ;  *verb = "Checked";  *title = "Run git"; }
     else if (!strcmp(name, "web.fetch")) { *cls = PC_READ; *verb = "Fetched"; *title = "Fetch URL"; }
     else if (!strcmp(name, "web.search")) { *cls = PC_READ; *verb = "Searched"; *title = "Web search"; }
+    else if (!strcmp(name, "local_fdx_session")) { *cls = PC_EXEC; *verb = "Ran"; *title = "FDX session"; *single_line = 1; }
     else if (!strcmp(name, "glob") || !strcmp(name, "grep")) {
         *cls = PC_READ; *verb = "Searched"; *title = "Search files";
     }
@@ -467,6 +468,18 @@ static void record_tool_call(EngCtx *c, const char *tool, const char *args,
                              int status, const char *out) {
     if (c->a->mgr->eng)
         engine_record_tool(c->a->mgr->eng, c->a, tool, args, status, out ? out : "");
+}
+
+/* The FDXSession tool lives in the session layer (src/session/fdxsession.c).
+ * Builds without it (pure unit tests) resolve to this stub. */
+#if defined(__GNUC__)
+__attribute__((weak))
+#endif
+int fdxsession_tool(const Config *cfg, const char *args_json, char **out,
+                    char *err, size_t errn) {
+    (void)cfg; (void)args_json; (void)out;
+    snprintf(err, errn, "FDXSession tools are not available in this build");
+    return -1;
 }
 
 static int request_approval(EngCtx *c, const char *tool, const char *title,
@@ -666,6 +679,22 @@ static void note_fail(EngCtx *c, const char *tool, const char *target) {
  * spawn_agent starts a worker and returns its name immediately; wait_agent
  * blocks (bounded) until it finishes and returns its result message. The
  * worker's state lives in the AgentMgr/Engine, never in the tool. */
+/* Model tool bridge for model-owned local sessions. */
+static int eng_session_tool(EngCtx *c, const char *args, char **out,
+                            size_t *outlen, int *fail) {
+    char *result = NULL, err[256] = "";
+    *fail = 0;
+    if (fdxsession_tool(c->cfg, args ? args : "{}", &result, err, sizeof err) != 0) {
+        *fail = 1;
+        *out = xstrdup(err[0] ? err : "FDXSession failed");
+        *outlen = strlen(*out);
+        return 0;
+    }
+    *out = result;
+    *outlen = result ? strlen(result) : 0;
+    return 0;
+}
+
 static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
                              const char *q, const char *r, char **out,
                              size_t *outlen, int *fail) {
@@ -992,6 +1021,13 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     else if (!strcmp(name, "git")) tr = tool_git(root, p);
     else if (!strcmp(name, "web.fetch")) tr = tool_web_fetch(p);
     else if (!strcmp(name, "web.search")) tr = tool_web_search(c->cfg->web_search_url, p, c->cfg->web_search_allow, c->cfg->web_search_deny);
+    else if (!strcmp(name, "local_fdx_session")) {
+        int f = 0;
+        size_t len = 0;
+        eng_session_tool(c, p, &tr.out, &len, &f);
+        tr.ok = !f;
+        tr.code = 0;
+    }
     else if (!strcmp(name, "write")) tr = tool_write_file(root, p, q ? q : "");
     else if (!strcmp(name, "create")) tr = tool_create_file(root, p, q ? q : "");
     else if (!strcmp(name, "edit")) tr = tool_edit_file(root, p, q ? q : "", r ? r : "");

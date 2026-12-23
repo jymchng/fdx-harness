@@ -294,9 +294,107 @@ static void test_vim_mode(void) {
     CHECK(ed_vim_key(&e, K_CHAR, 'l') == 1);
     CHECK(ed_vim_key(&e, K_CHAR, 'd') == 1 && strcmp(e.buf.s, "c") == 0 && e.vim_mode == 1);
 
+    /* counts: 2dd removes two whole lines */
+    ed_set_text(&e, "a\nb\nc\n");
+    e.cur = 0; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, '2') == 1 && e.vim_count == 2);
+    CHECK(ed_vim_key(&e, K_CHAR, 'd') == 1);
+    CHECK(ed_vim_key(&e, K_CHAR, 'd') == 1 && strcmp(e.buf.s, "c\n") == 0 && e.vim_count == 0);
+
+    /* r replaces, c changes and enters insert */
+    ed_set_text(&e, "abc");
+    e.cur = 1; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'r') == 1 && ed_vim_key(&e, K_CHAR, 'X') == 1);
+    CHECK(strcmp(e.buf.s, "aXc") == 0);
+    ed_set_text(&e, "hello world");
+    e.cur = 0; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'c') == 1 && ed_vim_key(&e, K_CHAR, 'w') == 1);
+    CHECK(strcmp(e.buf.s, "world") == 0 && e.vim_mode == 0);
+
+    /* o/O open lines, gg/G jump */
+    ed_set_text(&e, "abc");
+    e.cur = 0; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'o') == 1 && strcmp(e.buf.s, "abc\n") == 0 && e.vim_mode == 0);
+    ed_set_text(&e, "abc");
+    e.cur = 0; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'O') == 1 && strcmp(e.buf.s, "\nabc") == 0 && e.vim_mode == 0);
+    ed_set_text(&e, "a\nb\nc");
+    e.cur = 3; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'g') == 1 && ed_vim_key(&e, K_CHAR, 'g') == 1 && e.cur == 0);
+    CHECK(ed_vim_key(&e, K_CHAR, 'G') == 1 && e.cur == e.buf.len - 1);
+
+    /* visual-line delete and o swaps the ends */
+    ed_set_text(&e, "a\nb\nc\n");
+    e.cur = 2; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'V') == 1 && e.vim_mode == 3);
+    CHECK(ed_vim_key(&e, K_CHAR, 'l') == 1);
+    size_t anchor = e.vim_anchor, cursor = e.cur;
+    CHECK(anchor != cursor);
+    CHECK(ed_vim_key(&e, K_CHAR, 'o') == 1 && e.vim_anchor == cursor && e.cur == anchor);
+    CHECK(ed_vim_key(&e, K_CHAR, 'o') == 1);
+    CHECK(ed_vim_key(&e, K_CHAR, 'd') == 1 && strcmp(e.buf.s, "a\nc\n") == 0 && e.vim_mode == 1);
+
+    /* named registers and the clipboard alias */
+    ed_set_text(&e, "one two");
+    e.cur = 0; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, '"') == 1 && e.vim_register_wait == 1);
+    CHECK(ed_vim_key(&e, K_CHAR, 'a') == 1 && e.vim_register == 'a');
+    CHECK(ed_vim_key(&e, K_CHAR, 'y') == 1 && ed_vim_key(&e, K_CHAR, 'w') == 1);
+    e.cur = e.buf.len;
+    CHECK(ed_vim_key(&e, K_CHAR, '"') == 1 && ed_vim_key(&e, K_CHAR, 'a') == 1);
+    CHECK(ed_vim_key(&e, K_CHAR, 'p') == 1 && strcmp(e.buf.s, "one twoone ") == 0);
+    e.cur = 0;
+    CHECK(ed_vim_key(&e, K_CHAR, '"') == 1 && ed_vim_key(&e, K_CHAR, '+') == 1);
+    CHECK(ed_vim_key(&e, K_CHAR, 'y') == 1 && ed_vim_key(&e, K_CHAR, 'w') == 1);
+    e.cur = e.buf.len;
+    CHECK(ed_vim_key(&e, K_CHAR, '"') == 1 && ed_vim_key(&e, K_CHAR, '+') == 1);
+    CHECK(ed_vim_key(&e, K_CHAR, 'p') == 1);
+
+    /* dot repeats the last change */
+    ed_set_text(&e, "abcd");
+    e.cur = 0; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'x') == 1 && strcmp(e.buf.s, "bcd") == 0);
+    CHECK(ed_vim_key(&e, K_CHAR, '.') == 1 && strcmp(e.buf.s, "cd") == 0);
+    ed_set_text(&e, "abcd");
+    e.cur = 0; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'r') == 1 && ed_vim_key(&e, K_CHAR, 'X') == 1);
+    CHECK(ed_vim_key(&e, K_CHAR, '.') == 1 && strcmp(e.buf.s, "XXcd") == 0);
+
+    /* text objects */
+    ed_set_text(&e, "one two three");
+    e.cur = 1; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'd') == 1 && ed_vim_key(&e, K_CHAR, 'a') == 1 &&
+          ed_vim_key(&e, K_CHAR, 'w') == 1);
+    CHECK(strcmp(e.buf.s, "two three") == 0);
+    ed_set_text(&e, "say \"hi\" more");
+    e.cur = 6; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'd') == 1 && ed_vim_key(&e, K_CHAR, 'i') == 1 &&
+          ed_vim_key(&e, K_CHAR, '"') == 1);
+    CHECK(strcmp(e.buf.s, "say \"\" more") == 0);
+    ed_set_text(&e, "f(1, 2)");
+    e.cur = 3; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'd') == 1 && ed_vim_key(&e, K_CHAR, 'i') == 1 &&
+          ed_vim_key(&e, K_CHAR, '(') == 1);
+    CHECK(strcmp(e.buf.s, "f()") == 0);
+
     CHECK(ed_vim_key(&e, K_ESC, 0) == 1 && e.vim_mode == 0);
     e.vim = 0;
     CHECK(ed_vim_key(&e, K_CHAR, 'x') == 0);
+    ed_free(&e);
+}
+
+static void test_replace_range(void) {
+    Editor e; ed_init(&e);
+    ed_set_text(&e, "hello :smi world");
+    CHECK(ed_replace_range(&e, 6, 10, ":smile:") == 0);
+    CHECK(strcmp(e.buf.s, "hello :smile: world") == 0);
+    CHECK(e.cur == 13);
+    ed_undo(&e);
+    CHECK(strcmp(e.buf.s, "hello :smi world") == 0);
+    CHECK(ed_replace_range(&e, 9, 2, "x") == -1);   /* bad range */
+    ed_set_text(&e, "hi :smi");
+    CHECK(ed_complete_emoji(&e, 3, ":smile:") == 0);
+    CHECK(strcmp(e.buf.s, "hi :smile: ") == 0 && e.cur == e.buf.len);
     ed_free(&e);
 }
 
@@ -311,6 +409,7 @@ int main(void) {
     test_submit_history_dedup();
     test_kill_ring_copy();
     test_vim_mode();
+    test_replace_range();
     if (fails == 0) printf("test_input: all checks passed\n");
     else printf("test_input: %d FAILURES\n", fails);
     return fails ? 1 : 0;

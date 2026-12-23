@@ -477,6 +477,8 @@ typedef enum {
 const char *ux_mode_label(UxMode m);   /* "manual", "accept edits on", ... */
 /* Editor mode indicator for the vim layer. */
 const char *ux_vim_mode_label(int mode); /* 0 insert, 1 normal, 2 visual */
+/* "register a" / "clipboard" / "" for the footer. */
+void ux_vim_register_label(char reg, char *buf, size_t n);
 const char *ux_mode_pill(UxMode m);
 /* Display form of mixed text for a prompt/row: bidi-isolated when it contains
  * RTL, then clipped to width. Owned; the logical buffer is never touched. */
@@ -566,6 +568,21 @@ void ux_collapse_note(char *buf, size_t n, size_t extra_lines);
 #define UX_PASTE_MAX_LINES 3
 /* returns 1 when a paste of len/lines must collapse to a chip */
 int ux_paste_should_collapse(size_t len, size_t lines);
+
+/* Expands :shortcodes: into UTF-8 emoji. Unknown codes are copied verbatim.
+ * Returns the output byte length, or -1 when the output buffer is too small. */
+int ux_emoji_expand(const char *in, char *out, size_t n);
+
+/* Emoji autocomplete catalogue and helpers. */
+size_t ux_emoji_count(void);
+const char *ux_emoji_code(size_t idx);
+const char *ux_emoji_glyph(size_t idx);
+const char *ux_emoji_description(size_t idx);
+const char *ux_emoji_category(size_t idx);
+/* Fills rows with matching catalogue indexes; returns the total matches. */
+int ux_emoji_filter(const char *query, int *rows, int max);
+/* Writes ":canonical:" for a known code; 0 ok, -1 unknown/too small. */
+int ux_emoji_complete(const char *code, char *out, size_t n);
 
 /* history reverse-search matcher: case-insensitive substring */
 int ux_hist_match(const char *entry, const char *query);
@@ -660,5 +677,7 @@ size_t ux_theme_get(void);
 /* resolve a slot to an FG_* constant honoring the active theme and
  * terminal color availability (term_has_color is consulted in term.c) */
 int ux_color(UxColorSlot slot);
+/* Semantic ink for the input panel: warning in shell mode, accent otherwise. */
+UxColorSlot ux_shell_ink(int shell_mode);
 
 #endif
