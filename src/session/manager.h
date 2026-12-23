@@ -91,5 +91,8 @@ int  smgr_cleanup_stale(SessionManager *m);
 ManagedSession *smgr_find(SessionManager *m, const char *id);
 /* resolve the fdx-session binary (env override, self dir, PATH) */
 int  smgr_session_binary(char *buf, size_t n);
+/* Path of a session's log file: <home>/.local/state/fdx/sessions/<id>.log.
+ * The id must be a valid session id. Returns 0 on success. */
+int  smgr_log_path(const char *id, char *out, size_t n);
 
 #endif

@@ -344,8 +344,34 @@ static void test_fdxsession_ssh(Config *cfg) {
     unsetenv("FDX_MOCK_PROJECT");
 }
 
+/* the logs command reads the same file the session process writes */
+static void test_log_path(void) {
+    char old[1024];
+    snprintf(old, sizeof old, "%s", getenv("HOME") ? getenv("HOME") : "");
+    char home[] = "/tmp/fdx-test-loghome-XXXXXX";
+    CHECK(mkdtemp(home) != NULL);
+    setenv("HOME", home, 1);
+
+    char path[1200];
+    CHECK(smgr_log_path("deadbeef", path, sizeof path) == 0);
+    char want[1300];
+    snprintf(want, sizeof want, "%s/.local/state/fdx/sessions/deadbeef.log", home);
+    CHECK(strcmp(path, want) == 0);
+
+    /* the id is validated: no traversal or separators reach the path */
+    CHECK(smgr_log_path("../x", path, sizeof path) != 0);
+    CHECK(smgr_log_path("a/b", path, sizeof path) != 0);
+    CHECK(smgr_log_path("", path, sizeof path) != 0);
+    CHECK(smgr_log_path(NULL, path, sizeof path) != 0);
+    CHECK(smgr_log_path("deadbeef", path, 10) != 0);   /* too small */
+
+    setenv("HOME", old, 1);
+    rmdir(home);
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
+    test_log_path();
     char rtdir[300];
     snprintf(rtdir, sizeof rtdir, "/tmp/fdx-test-sessions-rt-%d", (int)getpid());
     snprintf(proj_a, sizeof proj_a, "/tmp/fdx-test-proj-a-%d", (int)getpid());
