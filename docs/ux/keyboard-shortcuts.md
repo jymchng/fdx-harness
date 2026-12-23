@@ -54,8 +54,8 @@ Shift+Enter terminal-dependent Exact (same constraint) · paste mode Exact.
 
 `?` help Equivalent · `{`/`}` jump prev/next user prompt Exact · Ctrl+E
 show-all Equivalent (fdx expands all detail in overlay) · `[` dump to
-native scrollback Unsupported (P3 — fdx owns the screen) · `v` open in
-$EDITOR Unsupported (P3) · `q`/Ctrl+C/Esc exit Exact.
+native scrollback Equivalent (dumps the expanded transcript on the normal screen, Enter returns) ·
+`v` open in $EDITOR Equivalent (read-only view) · `q`/Ctrl+C/Esc exit Exact.
 
 ## User keybindings `[FDX]`
 

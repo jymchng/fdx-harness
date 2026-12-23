@@ -128,6 +128,10 @@ int conv_line_msg(Conv *c, size_t line);
  * "error", "code", "message"). The caller frees the text; NULL means there is
  * nothing to copy. */
 char *conv_copy_block(const Msg *m, const char **kind);
+/* The whole conversation as plain text, one line per rendered row with every
+ * detail expanded (the transcript view), for export to scrollback or an
+ * editor. The caller frees it; NULL when there is nothing to export. */
+char *conv_export_text(Conv *c, int width);
 const char *conv_line_link(Conv *c, size_t line);
 
 /* spinner glyph helper (declared here so app/render share one animation) */
