@@ -750,6 +750,29 @@ static const struct { AgentRole role; const char *desc; } AGENT_ROWS[] = {
 };
 
 /* Fills the picker-only rows: agents, skill paths and MCP resource topics. */
+/* Re-walk the /add-dir directories into the picker's extra-file cache. */
+static void extra_dirs_reindex(App *ap) {
+    for (size_t i = 0; i < ap->nextra_files; i++) free(ap->extra_files[i]);
+    free(ap->extra_files);
+    ap->extra_files = NULL;
+    ap->nextra_files = 0;
+    size_t cap = 0;
+    for (size_t d = 0; d < ap->nextra_dirs; d++) {
+        size_t n = 0;
+        char **v = fs_walk_files(ap->extra_dirs[d], &n, 2000);
+        for (size_t i = 0; i < n; i++) {
+            char *full = path_join(ap->extra_dirs[d], v[i]);
+            if (ap->nextra_files == cap) {
+                cap = cap ? cap * 2 : 64;
+                ap->extra_files = xrealloc(ap->extra_files, cap * sizeof *ap->extra_files);
+            }
+            ap->extra_files[ap->nextra_files++] = full;
+            free(v[i]);
+        }
+        free(v);
+    }
+}
+
 static void mention_extras_build(App *ap, MentionExtra **v, size_t *n, size_t *cap) {
     for (size_t i = 0; i < sizeof AGENT_ROWS / sizeof *AGENT_ROWS; i++) {
         char text[80];
@@ -763,6 +786,9 @@ static void mention_extras_build(App *ap, MentionExtra **v, size_t *n, size_t *c
         free(dir);
         if (sk->path) mention_extra_push(v, n, cap, sk->path, NULL, MENT_FILE);
     }
+    /* files from /add-dir directories, shown by their full path */
+    for (size_t i = 0; i < ap->nextra_files; i++)
+        mention_extra_push(v, n, cap, ap->extra_files[i], "added dir", MENT_FILE);
     /* MCP resources are the reference's `◇ topic` rows; a session without
      * a connected MCP server simply contributes none */
     if (ap->cur && ap->cur->cl) {
@@ -3790,6 +3816,49 @@ void app_do_command(App *ap, const char *line) {
             sys_msg(ap, "Reverted last file change.");
         else
             sys_msg(ap, "Nothing to undo.");
+    } else if (!strcmp(cmd, "/add-dir")) {
+        if (!arg[0]) {
+            if (ap->nextra_dirs == 0) sys_msg(ap, "No added directories. Usage: /add-dir <path>");
+            else {
+                Sb b; sb_init(&b);
+                sb_addf(&b, "Added directories (%zu, %zu files indexed):\n",
+                        ap->nextra_dirs, ap->nextra_files);
+                for (size_t i = 0; i < ap->nextra_dirs; i++) sb_addf(&b, "  %s\n", ap->extra_dirs[i]);
+                sys_msg(ap, b.s);
+                sb_free(&b);
+            }
+            return;
+        }
+        if (!strncmp(arg, "remove ", 7)) {
+            const char *path = arg + 7;
+            while (*path == ' ') path++;
+            size_t i;
+            for (i = 0; i < ap->nextra_dirs; i++)
+                if (!strcmp(ap->extra_dirs[i], path)) break;
+            if (i == ap->nextra_dirs) { sys_msg_error(ap, "That directory is not added."); return; }
+            free(ap->extra_dirs[i]);
+            memmove(&ap->extra_dirs[i], &ap->extra_dirs[i + 1],
+                    (ap->nextra_dirs - i - 1) * sizeof ap->extra_dirs[0]);
+            ap->nextra_dirs--;
+            extra_dirs_reindex(ap);
+            sys_msg(ap, xstrdupf("Removed %s from the @ picker.", path));
+            return;
+        }
+        char real[1024];
+        if (!realpath(arg, real) || !fs_is_dir(real)) {
+            sys_msg_error(ap, "Not a directory (or it does not exist).");
+            return;
+        }
+        if (ap->root && !strcmp(real, ap->root)) { sys_msg(ap, "That is already the project root."); return; }
+        for (size_t i = 0; i < ap->nextra_dirs; i++)
+            if (!strcmp(ap->extra_dirs[i], real)) { sys_msg(ap, "That directory is already added."); return; }
+        if (ap->nextra_dirs >= sizeof ap->extra_dirs / sizeof ap->extra_dirs[0]) {
+            sys_msg_error(ap, "Too many added directories (max 8).");
+            return;
+        }
+        ap->extra_dirs[ap->nextra_dirs++] = xstrdup(real);
+        extra_dirs_reindex(ap);
+        sys_msg(ap, xstrdupf("Added %s to the @ picker (%zu files).", real, ap->nextra_files));
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
     else if (!strcmp(cmd, "/skills")) {
         char *text = skills_list_text(&ap->skills);

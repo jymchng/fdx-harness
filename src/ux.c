@@ -40,6 +40,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/diff",        "",          "Review working-tree changes", 0 },
     { "/undo",        "",          "Undo the last file change", 0 },
     { "/memory",      "",          "Show memory files and session notes", 0 },
+    { "/add-dir",     "[path|remove <path>]", "Offer another directory in the @ picker", 0 },
     { "/skills",      "",          "List available skills and their sources", 0 },
     { "/rename",      "<name>",    "Rename this session", 0 },
     { "/resume",      "",          "Open the session picker", 0 },
