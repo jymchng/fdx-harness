@@ -313,7 +313,10 @@ def normalize(text):
     # real temp path length decides how much of "custom" survives, so rebuild
     # the badge line at its original width with a fixed suffix
     def _shell_badge(m):
-        width = len(m.group(0))
+        # The path token is shorter than the real path, so the matched line is
+        # already truncated; the screen width is the longest rule line.
+        width = max((len(line) for line in t.splitlines()), default=0)
+        width = max(width, len(m.group(0)))
         head = "─── ! shell · /tmp/fdx_vis_TMP · profile: custom "
         return head + "─" * max(0, width - len(head))
     t = re.sub(r"(?m)^─+ ! shell · /tmp/fdx_vis_TMP · profile: [^─]*─*$", _shell_badge, t)
