@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `/copy [N]` copies the Nth latest agent reply (1 = latest, empty replies
+  skipped) to the terminal clipboard via OSC 52 and reports the reply kind and
+  size. `conv_nth_agent_reply` is covered by `test_conversation`.
 - Ctrl+Z suspends the TUI: it restores the terminal first and repaints when
   the shell resumes it. `tests/pty_suspend.py` asserts the alternate-screen
   handoff and that the TUI still exits cleanly afterwards.
@@ -15,10 +18,12 @@ project uses [Semantic Versioning](https://semver.org/).
 - The working status row shows an output-token counter (`↓ N tokens`) as the
   reply streams, estimated from streamed characters; `ux_estimate_tokens` and
   `ux_token_counter` are covered by `test_ux`.
+
 - `ExitPlanMode` is declared to the model, so a real provider can present a
   plan and request approval instead of only the mock doing it. The engine
   already enforced plan mode and the approval channel; `test_agent_loop`
   checks the declaration.
+
 - `/add-dir <path>` offers another directory's files in the `@` picker (shown
   by full path, walked in the background-free bounded way, max 8 dirs),
   `/add-dir remove <path>` drops one and `/add-dir` lists them.
