@@ -75,6 +75,17 @@ static void test_command_registry(void) {
     ux_theme_preview_label((size_t)ocean, palette_label, sizeof palette_label);
     CHECK(strstr(palette_label, "a:cyan") && strstr(palette_label, "m:magenta"));
     CHECK(strcmp(ux_theme_category_name(UX_THEME_RECENT), "recent") == 0);
+
+    char marks[UX_THEME_MARK_MAX][32] = { "dark", "ocean", "dark", "ghost", "light" };
+    int nmarks = 5;
+    ux_theme_mark_prune(marks, &nmarks, UX_THEME_MARK_MAX);
+    CHECK(nmarks == 3);
+    CHECK(!strcmp(marks[0], "dark") && !strcmp(marks[1], "ocean") && !strcmp(marks[2], "light"));
+    ux_theme_mark_add(marks, &nmarks, "ocean", 3);
+    CHECK(nmarks == 3 && !strcmp(marks[0], "ocean") && !strcmp(marks[1], "dark"));
+    CHECK(ux_theme_mark_remove(marks, &nmarks, "dark") == 1);
+    CHECK(nmarks == 2);
+    CHECK(ux_theme_mark_remove(marks, &nmarks, "missing") == 0);
     ux_theme_clear_custom();
     CHECK(ux_theme_count() == builtin_themes);
 

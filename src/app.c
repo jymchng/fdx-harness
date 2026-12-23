@@ -944,6 +944,22 @@ static void app_theme_recent_add(Popup *p, const char *name) {
     p->theme_nrecent++;
 }
 
+static void app_theme_sync_marks(App *ap) {
+    Popup *p = &ap->popup;
+    ux_theme_mark_prune(p->theme_favorites, &p->theme_nfavorites, UX_THEME_MARK_MAX);
+    ux_theme_mark_prune(p->theme_recent, &p->theme_nrecent, UX_THEME_MARK_MAX);
+    ap->cfg.ntheme_favorites = p->theme_nfavorites;
+    ap->cfg.ntheme_recent = p->theme_nrecent;
+    memcpy(ap->cfg.theme_favorites, p->theme_favorites, sizeof ap->cfg.theme_favorites);
+    memcpy(ap->cfg.theme_recent, p->theme_recent, sizeof ap->cfg.theme_recent);
+    const char *favorites[FDX_MAX_THEME_MARKS], *recent[FDX_MAX_THEME_MARKS];
+    for (int i = 0; i < p->theme_nfavorites; i++) favorites[i] = p->theme_favorites[i];
+    for (int i = 0; i < p->theme_nrecent; i++) recent[i] = p->theme_recent[i];
+    char path[1024];
+    perm_scope_path(ap, "user", path, sizeof path);
+    (void)config_theme_marks_save(path, favorites, p->theme_nfavorites, recent, p->theme_nrecent);
+}
+
 static void app_theme_favorite_toggle(Popup *p, const char *name) {
     for (int i = 0; i < p->theme_nfavorites; i++)
         if (!strcmp(p->theme_favorites[i], name)) {
@@ -962,10 +978,10 @@ static void app_open_theme_popup(App *ap) {
     Popup *p = &ap->popup;
     p->theme_before = (int)ux_theme_get();
     p->theme_mode = 0;
-    memcpy(p->theme_recent, ap->theme_recent, sizeof p->theme_recent);
-    p->theme_nrecent = ap->theme_nrecent;
-    memcpy(p->theme_favorites, ap->theme_favorites, sizeof p->theme_favorites);
-    p->theme_nfavorites = ap->theme_nfavorites;
+    memcpy(p->theme_recent, ap->cfg.theme_recent, sizeof p->theme_recent);
+    p->theme_nrecent = ap->cfg.ntheme_recent;
+    memcpy(p->theme_favorites, ap->cfg.theme_favorites, sizeof p->theme_favorites);
+    p->theme_nfavorites = ap->cfg.ntheme_favorites;
     app_build_theme_popup(ap);
 }
 
@@ -988,6 +1004,7 @@ static void app_theme_save_edit(App *ap) {
     p->theme_mode = 0;
     ux_theme_preview_end();
     app_theme_register_custom(ap);
+    app_theme_sync_marks(ap);
     app_build_theme_popup(ap);
     ap->dirty = 1;
 }
@@ -1009,6 +1026,7 @@ static void app_theme_commit_rename(App *ap) {
     }
     p->theme_mode = 0;
     app_theme_register_custom(ap);
+    app_theme_sync_marks(ap);
     app_build_theme_popup(ap);
     ap->dirty = 1;
 }
@@ -1028,6 +1046,7 @@ static void app_theme_commit_delete(App *ap) {
     }
     p->theme_mode = 0;
     app_theme_register_custom(ap);
+    app_theme_sync_marks(ap);
     app_build_theme_popup(ap);
     ap->dirty = 1;
 }
@@ -1360,8 +1379,7 @@ void app_popup_accept(App *ap) {
                 ux_theme_set(i);
                 snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%s", ux_theme_name(i));
                 app_theme_recent_add(&ap->popup, ux_theme_name(i));
-                memcpy(ap->theme_recent, ap->popup.theme_recent, sizeof ap->theme_recent);
-                ap->theme_nrecent = ap->popup.theme_nrecent;
+                app_theme_sync_marks(ap);
                 char path[1024];
                 perm_scope_path(ap, "user", path, sizeof path);
                 (void)config_theme_save(path, ux_theme_name(i));
@@ -2938,8 +2956,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                             int selected_theme = app_selected_theme_index(p);
                             if (selected_theme >= 0) {
                                 app_theme_favorite_toggle(p, ux_theme_name((size_t)selected_theme));
-                                memcpy(ap->theme_favorites, p->theme_favorites, sizeof ap->theme_favorites);
-                                ap->theme_nfavorites = p->theme_nfavorites;
+                                app_theme_sync_marks(ap);
                                 app_build_theme_popup(ap);
                             }
                         } else if (p->n > 0) {

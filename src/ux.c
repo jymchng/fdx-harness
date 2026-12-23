@@ -721,6 +721,40 @@ void ux_theme_preview_label(size_t idx, char *buf, size_t n) {
              ux_theme_color_name(slots[UXC_MENTION]));
 }
 
+int ux_theme_mark_remove(char marks[][32], int *n, const char *name) {
+    if (!marks || !n || !name) return 0;
+    for (int i = 0; i < *n; i++) {
+        if (strcmp(marks[i], name)) continue;
+        for (int j = i; j + 1 < *n; j++) memcpy(marks[j], marks[j + 1], 32);
+        (*n)--;
+        return 1;
+    }
+    return 0;
+}
+
+void ux_theme_mark_add(char marks[][32], int *n, const char *name, int max) {
+    if (!marks || !n || !name || !name[0] || max <= 0) return;
+    (void)ux_theme_mark_remove(marks, n, name);
+    if (*n >= max) (*n)--;
+    for (int i = *n; i > 0; i--) memcpy(marks[i], marks[i - 1], 32);
+    snprintf(marks[0], 32, "%s", name);
+    (*n)++;
+}
+
+void ux_theme_mark_prune(char marks[][32], int *n, int max) {
+    if (!marks || !n) return;
+    int out = 0;
+    for (int i = 0; i < *n && out < max; i++) {
+        if (!marks[i][0] || ux_theme_find(marks[i]) < 0) continue;
+        int duplicate = 0;
+        for (int j = 0; j < out; j++) if (!strcmp(marks[j], marks[i])) duplicate = 1;
+        if (duplicate) continue;
+        if (out != i) memcpy(marks[out], marks[i], 32);
+        out++;
+    }
+    *n = out;
+}
+
 void ux_theme_import_summary(int changes, char *buf, size_t n) {
     if (!buf || n == 0) return;
     snprintf(buf, n, "Imported %d theme change%s", changes, changes == 1 ? "" : "s");

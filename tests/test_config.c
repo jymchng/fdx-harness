@@ -238,7 +238,9 @@ int main(void) {
     CHECK(tf != NULL);
     fputs("{\"unknown\":{\"nested\":1},\"keep\":\"x\","
           "\"themes\":{\"ocean\":{\"accent\":\"red\",\"mention\":\"blue\"},"
-          "\"bad\":{\"accent\":\"pink\"}}}", tf);
+          "\"bad\":{\"accent\":\"pink\"}},"
+          "\"themeFavorites\":[\"ocean\",\"ocean\",\"\",2,\"dark\",\"a\",\"b\",\"c\",\"d\",\"e\"],"
+          "\"themeRecent\":[\"dark\",\"nope\"]}", tf);
     fclose(tf);
     setenv("HOME", "/tmp/fdx_theme_home", 1);
     CHECK(config_theme_save("/tmp/fdx_theme_home/.config/fdx/settings.json", "light") == 0);
@@ -250,6 +252,18 @@ int main(void) {
     CHECK(c.custom_themes[0].slot[2] == FG_RED);     /* accent */
     CHECK(c.custom_themes[0].slot[8] == FG_BLUE);    /* mention */
     CHECK(c.custom_themes[0].slot[0] == FG_DEFAULT); /* defaulted text */
+    CHECK(c.ntheme_favorites == 7);                  /* dup/empty/non-string dropped, capped */
+    CHECK(strcmp(c.theme_favorites[0], "ocean") == 0 && strcmp(c.theme_favorites[1], "dark") == 0);
+    CHECK(c.ntheme_recent == 2 && strcmp(c.theme_recent[0], "dark") == 0);
+
+    const char *fav_marks[] = { "ocean", "dark" };
+    const char *rec_marks[] = { "dark", "ocean" };
+    CHECK(config_theme_marks_save("/tmp/fdx_theme_home/.config/fdx/settings.json",
+                                  fav_marks, 2, rec_marks, 2) == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "");
+    CHECK(c.ntheme_favorites == 2 && c.ntheme_recent == 2);
+    CHECK(strcmp(c.theme_favorites[0], "ocean") == 0 && strcmp(c.theme_recent[0], "dark") == 0);
 
     int sunset[FDX_THEME_SLOT_COUNT] = { 0, 1, 4, 3, 4, 5, 5, 6, 7 };
     CHECK(config_custom_theme_save("/tmp/fdx_theme_home/.config/fdx/settings.json", "sunset", sunset) == 0);
@@ -277,6 +291,7 @@ int main(void) {
     CHECK(strstr(traw, "\"theme\":\"light\"") != NULL);
     CHECK(strstr(traw, "\"nested\"") != NULL && strstr(traw, "\"keep\"") != NULL);
     CHECK(strstr(traw, "\"themes\"") != NULL && strstr(traw, "\"ocean\"") != NULL);
+    CHECK(strstr(traw, "\"themeFavorites\"") != NULL && strstr(traw, "\"themeRecent\"") != NULL);
     system("rm -rf /tmp/fdx_theme_home");
 
     /* ---- theme import / export ---- */
