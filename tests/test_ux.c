@@ -494,6 +494,7 @@ static void test_permissions_and_modes(void) {
 
     /* Claude Code mode names parse (and unknown names are rejected) */
     CHECK(ux_mode_from_name("default") == UX_MODE_MANUAL);
+    CHECK(ux_mode_from_name("manual") == UX_MODE_MANUAL);
     CHECK(ux_mode_from_name("acceptEdits") == UX_MODE_ACCEPT_EDITS);
     CHECK(ux_mode_from_name("plan") == UX_MODE_PLAN);
     CHECK(ux_mode_from_name("auto") == UX_MODE_AUTO);
@@ -504,6 +505,24 @@ static void test_permissions_and_modes(void) {
      * session, so /permissions and Shift+Tab cannot drift apart */
     for (int i = 0; i < UX_MODE_COUNT; i++)
         CHECK(ux_mode_from_name(ux_mode_ipc_name((UxMode)i)) == i);
+    /* every mode exposed by /config is a real UX mode */
+    const char *config_modes[] = { "manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions" };
+    for (size_t i = 0; i < sizeof config_modes / sizeof config_modes[0]; i++)
+        CHECK(ux_mode_from_name(config_modes[i]) >= 0);
+
+    char leave[128];
+    ux_settings_leave_prompt(1, leave, sizeof leave);
+    CHECK(strstr(leave, "1 change?") && strstr(leave, "Enter = leave") && strstr(leave, "Esc = keep editing"));
+    ux_settings_leave_prompt(3, leave, sizeof leave);
+    CHECK(strstr(leave, "3 changes?"));
+    ux_settings_import_summary(1, leave, sizeof leave);
+    CHECK(strcmp(leave, "Imported 1 setting change") == 0);
+    ux_settings_import_summary(4, leave, sizeof leave);
+    CHECK(strcmp(leave, "Imported 4 setting changes") == 0);
+    ux_settings_profile_label("focus", leave, sizeof leave);
+    CHECK(strcmp(leave, "active: focus") == 0);
+    ux_settings_profile_label("", leave, sizeof leave);
+    CHECK(strcmp(leave, "active: custom") == 0);
 
     /* mode auto-responses: destructive requests are never auto-approved */
     CHECK(ux_mode_decide(UX_MODE_MANUAL, 1, 0) == UX_DECIDE_ASK);

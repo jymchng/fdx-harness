@@ -811,6 +811,143 @@ void app_build_theme_popup(App *ap) {
     popup_set_owned(ap, POPUP_THEME, items, descs, n);
 }
 
+/* defined with the permission scope helpers below */
+static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n);
+static void profiles_path(char *buf, size_t n);
+
+static int app_settings_changed_count(App *ap) {
+    Popup *p = &ap->popup;
+    int changed = 0;
+    for (int i = 0; i < config_setting_count(); i++) {
+        char one[160];
+        if (config_setting_diff(&ap->cfg, i, p->settings_before[i],
+                                i == 8 ? p->settings_mode_before : NULL, one, sizeof one))
+            changed++;
+    }
+    return changed;
+}
+
+/* Bottom-line status: search matches, pending before→after diff, or the
+ * leave confirmation. */
+static void app_settings_update_notice(App *ap) {
+    Popup *p = &ap->popup;
+    char diff[360] = "";
+    int changed = 0;
+    for (int i = 0; i < config_setting_count(); i++) {
+        char one[160];
+        if (!config_setting_diff(&ap->cfg, i, p->settings_before[i],
+                                 i == 8 ? p->settings_mode_before : NULL, one, sizeof one))
+            continue;
+        changed++;
+        if (strlen(diff) + strlen(one) + 4 < sizeof diff) {
+            if (diff[0]) strcat(diff, " · ");
+            strcat(diff, one);
+        }
+    }
+    if (p->confirm_leave) {
+        char prompt[128];
+        ux_settings_leave_prompt(changed, prompt, sizeof prompt);
+        snprintf(p->notice, sizeof p->notice, "%s%s%s", prompt, changed ? " · " : "", diff);
+    } else if (p->searching || p->query[0]) {
+        snprintf(p->notice, sizeof p->notice, "Search: %s · %d match%s%s%s",
+                 p->query, (int)p->n, p->n == 1 ? "" : "es",
+                 changed ? " · pending: " : "", diff);
+    } else if (changed) {
+        snprintf(p->notice, sizeof p->notice, "Pending: %d change%s · %s",
+                 changed, changed == 1 ? "" : "s", diff);
+    } else {
+        p->notice[0] = 0;
+    }
+}
+
+void app_build_settings_popup(App *ap) {
+    Popup *p = &ap->popup;
+    /* popup_set_owned wipes the popup, so carry the settings-only state. */
+    int sel = p->sel;
+    char query[64];
+    snprintf(query, sizeof query, "%s", p->query);
+    int before[16];
+    memcpy(before, p->settings_before, sizeof before);
+    char mode_before[24];
+    snprintf(mode_before, sizeof mode_before, "%s", p->settings_mode_before);
+    int searching = p->searching;
+    int confirm_leave = p->confirm_leave;
+
+    int matches[16];
+    int n = config_setting_filter(&ap->cfg, query, matches, 16);
+    char **items = xmalloc((size_t)(n + 1) * sizeof *items);
+    char **descs = xmalloc((size_t)(n + 1) * sizeof *descs);
+    for (int i = 0; i < n; i++) {
+        int row = matches[i];
+        char value[64], desc[128];
+        config_setting_value(&ap->cfg, row, value, sizeof value);
+        snprintf(desc, sizeof desc, "%s · %s", value, config_setting_scope_label(&ap->cfg, row));
+        items[i] = xstrdup(config_setting_label(row));
+        descs[i] = xstrdup(desc);
+    }
+    popup_set_owned(ap, POPUP_SETTINGS, items, descs, (size_t)n);
+
+    p = &ap->popup;
+    snprintf(p->query, sizeof p->query, "%s", query);
+    memcpy(p->settings_before, before, sizeof before);
+    snprintf(p->settings_mode_before, sizeof p->settings_mode_before, "%s", mode_before);
+    p->settings_count = n;
+    for (int i = 0; i < n; i++) p->settings_rows[i] = matches[i];
+    p->searching = searching;
+    p->confirm_leave = confirm_leave;
+    p->sel = n == 0 ? 0 : (sel >= n ? n - 1 : sel);
+    app_settings_update_notice(ap);
+}
+
+static void app_open_settings_popup(App *ap) {
+    app_popup_close(ap);
+    Popup *p = &ap->popup;
+    for (int i = 0; i < config_setting_count(); i++) {
+        char value[64];
+        config_setting_value(&ap->cfg, i, value, sizeof value);
+        if (i == 8) {
+            strncpy(p->settings_mode_before, value, sizeof p->settings_mode_before - 1);
+            p->settings_mode_before[sizeof p->settings_mode_before - 1] = 0;
+        } else {
+            p->settings_before[i] = !strcmp(value, "on");
+        }
+    }
+    app_build_settings_popup(ap);
+}
+
+static void app_settings_adjust(App *ap, int delta) {
+    Popup *p = &ap->popup;
+    if (p->sel < 0 || p->sel >= p->settings_count) return;
+    int row = p->settings_rows[p->sel];
+    if (!config_setting_adjust(&ap->cfg, row, delta)) return;
+    char path[1024], ppath[1024];
+    perm_scope_path(ap, "user", path, sizeof path);
+    (void)config_setting_save(&ap->cfg, row, path);
+    profiles_path(ppath, sizeof ppath);
+    (void)config_profile_clear_active(ppath);
+    app_build_settings_popup(ap);
+    ap->dirty = 1;
+}
+
+static void app_settings_reset(App *ap, int all) {
+    Popup *p = &ap->popup;
+    int row = p->sel >= 0 && p->sel < p->settings_count ? p->settings_rows[p->sel] : -1;
+    char path[1024], ppath[1024];
+    perm_scope_path(ap, "user", path, sizeof path);
+    if (all) {
+        config_setting_reset_all(&ap->cfg);
+        (void)config_settings_save_all(&ap->cfg, path);
+    } else {
+        if (row < 0) return;
+        config_setting_reset(&ap->cfg, row);
+        (void)config_setting_save(&ap->cfg, row, path);
+    }
+    profiles_path(ppath, sizeof ppath);
+    (void)config_profile_clear_active(ppath);
+    app_build_settings_popup(ap);
+    ap->dirty = 1;
+}
+
 /* the text after the "/" or "@" up to the cursor; malloc'd */
 static char *popup_token(App *ap) {
     Editor *e = ap->cur ? &ap->cur->ed : &ap->new_ed;
@@ -1097,6 +1234,10 @@ static size_t items_common_prefix(char **items, size_t n) {
 
 void app_popup_accept(App *ap) {
     if (ap->popup.kind == POPUP_NONE || ap->popup.n == 0) return;
+    if (ap->popup.kind == POPUP_SETTINGS) {
+        app_settings_adjust(ap, 1);
+        return;
+    }
     if (ap->popup.kind == POPUP_MODEL) {
         app_accept_model_popup(ap, 0);
         return;
@@ -1634,6 +1775,12 @@ static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n) {
     }
 }
 
+static void profiles_path(char *buf, size_t n) {
+    char *home = fs_home_dir();
+    snprintf(buf, n, "%s/.config/fdx/profiles.json", home);
+    free(home);
+}
+
 static const char *approval_tool_name(const char *title) {
     if (!title) return "run";
     if (strcasestr(title, "create")) return "create";
@@ -1963,6 +2110,116 @@ void app_do_command(App *ap, const char *line) {
             app_build_model_popup(ap);
         }
     } else if (!strcmp(cmd, "/config")) {
+        if (!strcmp(arg, "export")) {
+            char json[4096];
+            if (config_settings_export_json(&ap->cfg, json, sizeof json) == 0)
+                sys_msg(ap, xstrdupf("Effective settings (secrets and env-managed values redacted):\n%s", json));
+            else
+                sys_msg_error(ap, "Could not export settings.");
+            return;
+        }
+        if (!strncmp(arg, "import=", 7)) {
+            const char *json = arg + 7;
+            const char *conflict = "replace";
+            if (!strncmp(json, "keep:", 5)) { conflict = "keep"; json += 5; }
+            if (strlen(json) >= sizeof ap->config_import_json) {
+                sys_msg_error(ap, "Import document is too long.");
+                return;
+            }
+            char err[192] = "";
+            int changes = config_settings_preview_json(&ap->cfg, json, conflict,
+                                                       ap->config_import_preview,
+                                                       sizeof ap->config_import_preview, err, sizeof err);
+            if (changes < 0) {
+                sys_msg_error(ap, xstrdupf("Import rejected: %s", err));
+                return;
+            }
+            snprintf(ap->config_import_json, sizeof ap->config_import_json, "%s", json);
+            snprintf(ap->config_import_conflict, sizeof ap->config_import_conflict, "%s", conflict);
+            ap->config_import_ready = 1;
+            sys_msg(ap, xstrdupf("Import preview (%d change%s, conflict=%s):\n%sRun /config import_apply to apply or /config import_cancel to discard.",
+                                 changes, changes == 1 ? "" : "s", conflict, ap->config_import_preview));
+            return;
+        }
+        if (!strcmp(arg, "import_apply")) {
+            if (!ap->config_import_ready) { sys_msg_error(ap, "No import preview is pending."); return; }
+            char path[1024], err[192] = "";
+            perm_scope_path(ap, "user", path, sizeof path);
+            int applied = config_settings_import_save(&ap->cfg, ap->config_import_json,
+                                                      ap->config_import_conflict, path,
+                                                      ap->config_import_preview,
+                                                      sizeof ap->config_import_preview, err, sizeof err);
+            ap->config_import_ready = 0;
+            if (applied < 0) {
+                sys_msg_error(ap, xstrdupf("Import failed and was rolled back: %s", err));
+            } else {
+                char ppath[1024];
+                profiles_path(ppath, sizeof ppath);
+                (void)config_profile_clear_active(ppath);
+                char summary[96];
+                ux_settings_import_summary(applied, summary, sizeof summary);
+                sys_msg(ap, xstrdupf("%s:\n%s", summary, ap->config_import_preview));
+            }
+            ap->dirty = 1;
+            return;
+        }
+        if (!strcmp(arg, "import_cancel")) {
+            ap->config_import_ready = 0;
+            ap->config_import_preview[0] = 0;
+            sys_msg(ap, "Pending settings import discarded.");
+            return;
+        }
+        if (!strcmp(arg, "profiles")) {
+            char path[1024], active[FDX_PROFILE_NAME_MAX] = "", err[192] = "";
+            char names[FDX_PROFILE_MAX][FDX_PROFILE_NAME_MAX];
+            profiles_path(path, sizeof path);
+            int count = config_profile_list(path, names, FDX_PROFILE_MAX, active, sizeof active, err, sizeof err);
+            if (count < 0) { sys_msg_error(ap, xstrdupf("Could not read profiles: %s", err)); return; }
+            Sb b; sb_init(&b);
+            char active_label[96];
+            ux_settings_profile_label(active, active_label, sizeof active_label);
+            sb_addf(&b, "Profiles (%s):", active_label);
+            for (int i = 0; i < count && i < FDX_PROFILE_MAX; i++) sb_addf(&b, "\n  %s%s", names[i],
+                !strcmp(names[i], active) ? " (active)" : "");
+            if (count == 0) sb_add(&b, "\n  (none)");
+            sys_msg(ap, b.s);
+            sb_free(&b);
+            return;
+        }
+        if (!strncmp(arg, "profile=", 8)) {
+            char path[1024], err[192] = "";
+            profiles_path(path, sizeof path);
+            if (config_profile_save(&ap->cfg, path, arg + 8, err, sizeof err) != 0)
+                sys_msg_error(ap, xstrdupf("Could not save profile: %s", err));
+            else
+                sys_msg(ap, xstrdupf("Saved profile \"%s\".", arg + 8));
+            return;
+        }
+        if (!strncmp(arg, "profile_apply=", 14)) {
+            char profiles[1024], settings[1024], preview[512], err[192] = "";
+            profiles_path(profiles, sizeof profiles);
+            perm_scope_path(ap, "user", settings, sizeof settings);
+            int changes = config_profile_apply(&ap->cfg, profiles, arg + 14, settings,
+                                               preview, sizeof preview, err, sizeof err);
+            if (changes < 0) {
+                sys_msg_error(ap, xstrdupf("Could not apply profile (rolled back): %s", err));
+            } else {
+                char summary[96];
+                ux_settings_import_summary(changes, summary, sizeof summary);
+                sys_msg(ap, xstrdupf("Profile \"%s\" applied. %s:\n%s", arg + 14, summary, preview));
+                ap->dirty = 1;
+            }
+            return;
+        }
+        if (!strncmp(arg, "profile_delete=", 15)) {
+            char path[1024], err[192] = "";
+            profiles_path(path, sizeof path);
+            if (config_profile_delete(path, arg + 15, err, sizeof err) != 0)
+                sys_msg_error(ap, xstrdupf("Could not delete profile: %s", err));
+            else
+                sys_msg(ap, xstrdupf("Deleted profile \"%s\".", arg + 15));
+            return;
+        }
         if (arg[0]) {
             char key[64] = "", val[128] = "";
             const char *eq = strchr(arg, '=');
@@ -1972,10 +2229,7 @@ void app_do_command(App *ap, const char *line) {
                 memcpy(key, arg, kl); key[kl] = 0;
                 snprintf(val, sizeof val, "%s", eq + 1);
             }
-            if (!strcmp(key, "animation") && (!strcmp(val, "on") || !strcmp(val, "off"))) {
-                ap->cfg.animation = !strcmp(val, "on");
-                sys_msg(ap, xstrdupf("animation = %s", ap->cfg.animation ? "on" : "off"));
-            } else if (!strcmp(key, "theme")) {
+            if (!strcmp(key, "theme")) {
                 for (size_t i = 0; i < ux_theme_count(); i++)
                     if (!strcasecmp(ux_theme_name(i), val)) {
                         ux_theme_set(i);
@@ -1988,22 +2242,29 @@ void app_do_command(App *ap, const char *line) {
             } else if (!strcmp(key, "model")) {
                 snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%.63s", val);
                 sys_msg(ap, xstrdupf("model = %s", ap->cfg.default_model));
-            } else if (!strcmp(key, "timestamps")) {
-                ap->cfg.show_timestamps = !strcmp(val, "on");
-                sys_msg(ap, xstrdupf("show_timestamps = %s", ap->cfg.show_timestamps ? "on" : "off"));
             } else {
-                sys_msg_error(ap, "Usage: /config animation=on|off theme=<name> model=<name> timestamps=on|off");
+                int setting = config_setting_find(key);
+                char err[192] = "";
+                if (setting >= 0 && config_setting_validate(setting, val, err, sizeof err) == 0 &&
+                    config_setting_set(&ap->cfg, setting, val)) {
+                    char path[1024];
+                    perm_scope_path(ap, "user", path, sizeof path);
+                    (void)config_setting_save(&ap->cfg, setting, path);
+                    char ppath[1024];
+                    profiles_path(ppath, sizeof ppath);
+                    (void)config_profile_clear_active(ppath);
+                    char shown[64];
+                    config_setting_value(&ap->cfg, setting, shown, sizeof shown);
+                    sys_msg(ap, xstrdupf("%s = %s", key, shown));
+                    ap->dirty = 1;
+                } else if (err[0]) {
+                    sys_msg_error(ap, err);
+                } else {
+                    sys_msg_error(ap, "Usage: /config [key=value] — animation, timestamps, auto_scroll, activity, auto_approve_reads, auto_approve_writes, auto_approve_commands, network, permission_mode, theme, model");
+                }
             }
         } else {
-            Sb b; sb_init(&b);
-            sb_addf(&b, "Settings:\n  theme = %s\n  animation = %s\n  model = %s\n  timestamps = %s\n  max_sessions = %d",
-                    ux_theme_name(ux_theme_get()),
-                    ap->cfg.animation ? "on" : "off",
-                    ap->cfg.default_model,
-                    ap->cfg.show_timestamps ? "on" : "off",
-                    ap->cfg.max_sessions);
-            sys_msg(ap, b.s);
-            sb_free(&b);
+            app_open_settings_popup(ap);
         }
     } else if (!strcmp(cmd, "/theme")) {
         if (arg[0]) {
@@ -2463,10 +2724,25 @@ static void dispatch_conversation(App *ap, Key *k) {
     }
 
     if (ap->popup.kind != POPUP_NONE) {
+        if (ap->popup.kind == POPUP_SETTINGS && ap->popup.confirm_leave &&
+            k->code != K_ESC && k->code != K_ENTER) {
+            ap->popup.confirm_leave = 0;
+            app_settings_update_notice(ap);
+        }
         switch (k->code) {
             case K_UP: if (ap->popup.sel > 0) ap->popup.sel--; return;
             case K_DOWN: if (ap->popup.sel < (int)ap->popup.n - 1) ap->popup.sel++; return;
+            case K_LEFT:
+                if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, -1); return; }
+                break;
+            case K_RIGHT:
+                if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, 1); return; }
+                break;
             case K_ENTER:
+                if (ap->popup.kind == POPUP_SETTINGS && ap->popup.confirm_leave) {
+                    app_popup_close(ap);
+                    return;
+                }
                 if (ap->popup.kind == POPUP_COMMANDS && ap->popup.n == 0) {
                     app_popup_close(ap);
                     break;                      /* submit the text as typed */
@@ -2481,7 +2757,28 @@ static void dispatch_conversation(App *ap, Key *k) {
                 }
                 /* fall through */
             case K_TAB: app_popup_accept(ap); return;
-            case K_ESC: app_popup_close(ap); return;
+            case K_ESC:
+                if (ap->popup.kind == POPUP_SETTINGS) {
+                    Popup *p = &ap->popup;
+                    if (p->confirm_leave) {
+                        p->confirm_leave = 0;
+                        app_settings_update_notice(ap);
+                        return;
+                    }
+                    if (p->searching || p->query[0]) {
+                        p->searching = 0;
+                        p->query[0] = 0;
+                        app_build_settings_popup(ap);
+                        return;
+                    }
+                    if (app_settings_changed_count(ap) > 0) {
+                        p->confirm_leave = 1;
+                        app_settings_update_notice(ap);
+                        return;
+                    }
+                }
+                app_popup_close(ap);
+                return;
             case K_PASTE: {
                 /* paste feeds the open menu instead of being dropped */
                 size_t len = 0;
@@ -2501,6 +2798,23 @@ static void dispatch_conversation(App *ap, Key *k) {
                 if (k->cp == 'y') { ed_yank_pop(e); popup_after_edit(ap); }
                 return;
             case K_CHAR: {
+                if (ap->popup.kind == POPUP_SETTINGS) {
+                    Popup *p = &ap->popup;
+                    if (p->searching) {
+                        if (k->cp >= 32 && k->cp < 127 && strlen(p->query) + 1 < sizeof p->query) {
+                            size_t len = strlen(p->query);
+                            p->query[len] = (char)k->cp;
+                            p->query[len + 1] = 0;
+                            app_build_settings_popup(ap);
+                        }
+                    } else if (k->cp == '/') {
+                        p->searching = 1;
+                        app_settings_update_notice(ap);
+                    } else if (k->cp == ' ') app_settings_adjust(ap, 1);
+                    else if (k->cp == 'r') app_settings_reset(ap, 0);
+                    else if (k->cp == 'R') app_settings_reset(ap, 1);
+                    return;
+                }
                 char tmp[8]; int tl = 0;
                 uint32_t cp = k->cp;
                 if (cp < 0x80) tmp[tl++] = (char)cp;
@@ -2512,6 +2826,14 @@ static void dispatch_conversation(App *ap, Key *k) {
                 return;
             }
             case K_BSP:
+                if (ap->popup.kind == POPUP_SETTINGS) {
+                    Popup *p = &ap->popup;
+                    if (p->searching && p->query[0]) {
+                        p->query[strlen(p->query) - 1] = 0;
+                        app_build_settings_popup(ap);
+                    }
+                    return;
+                }
                 ed_backspace(e);
                 if (e->cur <= ap->popup.token_start) { app_popup_close(ap); return; }
                 popup_after_edit(ap);

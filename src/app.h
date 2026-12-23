@@ -37,7 +37,7 @@ typedef enum {
     ST_EXIT
 } AppState;
 
-enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME };
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS };
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
@@ -62,6 +62,15 @@ typedef struct {
     size_t total;                    /* matches, including those past the view */
     int sel;
     size_t token_start; /* byte offset of "/" or "@" token in the editor */
+    /* POPUP_SETTINGS: search, row mapping, baseline and confirmation state */
+    char query[64];
+    int settings_rows[16];
+    int settings_count;
+    int settings_before[16];
+    char settings_mode_before[24];
+    int searching;
+    int confirm_leave;
+    char notice[512];
 } Popup;
 
 /* One row of the Agents Hub: either a lifecycle section header (selectable,
@@ -76,6 +85,11 @@ typedef struct {
 
 typedef struct {
     Config cfg;
+    /* /config import=<json> is previewed first; import_apply commits it. */
+    char config_import_json[4096];
+    char config_import_conflict[16];
+    char config_import_preview[512];
+    int config_import_ready;
     char *root;
     char *root_label;    /* tilde-abbreviated */
     char *hist_path;     /* persistent prompt history for this project dir */

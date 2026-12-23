@@ -1101,6 +1101,22 @@ const char *ux_mode_pill(UxMode m) {
     }
 }
 
+void ux_settings_leave_prompt(int changed, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "Leave with %d change%s? Enter = leave · Esc = keep editing",
+             changed, changed == 1 ? "" : "s");
+}
+
+void ux_settings_import_summary(int applied, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "Imported %d setting change%s", applied, applied == 1 ? "" : "s");
+}
+
+void ux_settings_profile_label(const char *active, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "active: %s", active && active[0] ? active : "custom");
+}
+
 /* Shift+Tab cycle, matching the observed Claude Code cycle
  * (auto -> manual -> accept edits -> plan -> auto). Bypass and dontAsk are
  * reachable with --permission-mode, settings and /permissions. */
