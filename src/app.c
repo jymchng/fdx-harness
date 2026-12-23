@@ -3907,6 +3907,42 @@ void app_do_command(App *ap, const char *line) {
         ap->loop_next_ms = now_ms() + ms;
         snprintf(ap->loop_prompt, sizeof ap->loop_prompt, "%s", prompt);
         sys_msg(ap, xstrdupf("Looping every %lds: %s (/loop stop)", ms / 1000, prompt));
+    }
+    else if (!strcmp(cmd, "/findings")) {
+        if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
+        char err[160] = "";
+        if (!strncmp(arg, "waive ", 6)) {
+            const char *id = arg + 6;
+            while (*id == ' ') id++;
+            JVal *pl = j_obj();
+            j_obj_set(pl, "finding_id", j_str(id));
+            JVal *resp = tui_review_request(ap->cur, "review.waive", pl, err, sizeof err);
+            if (!resp) sys_msg_error(ap, err);
+            else {
+                sys_msg(ap, xstrdupf("Waived finding %s.", id));
+                j_free(resp);
+            }
+        } else if (arg[0]) {
+            JVal *pl = j_obj();
+            j_obj_set(pl, "finding_id", j_str(arg));
+            JVal *resp = tui_review_request(ap->cur, "review.get", pl, err, sizeof err);
+            if (!resp) sys_msg_error(ap, err);
+            else {
+                char *text = ux_review_finding_text(resp);
+                sys_msg(ap, text);
+                free(text);
+                j_free(resp);
+            }
+        } else {
+            JVal *resp = tui_review_request(ap->cur, "review.list", j_obj(), err, sizeof err);
+            if (!resp) sys_msg_error(ap, err);
+            else {
+                char *text = ux_review_list_text(resp);
+                sys_msg(ap, text);
+                free(text);
+                j_free(resp);
+            }
+        }
     } else if (!strcmp(cmd, "/skills")) {
 }
     else if (!strcmp(cmd, "/debug")) cmd_debug(ap);

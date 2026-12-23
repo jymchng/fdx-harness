@@ -12,6 +12,11 @@ project uses [Semantic Versioning](https://semver.org/).
   parser is `ux_interval_ms`, covered by `test_ux`.
 - `fdx session logs <id>` takes `-n N` (show only the last N lines) and
   `-f`/`--follow` (keep printing appended lines until Ctrl+C), like tail.
+- `/findings` surfaces the session's code-review findings: no argument lists
+  them (severity, file:line, description, waived marker, critical count),
+  `/findings <id>` shows one with evidence and the suggested correction, and
+  `/findings waive <id>` waives it. Formatting lives in `ux_review_list_text` /
+  `ux_review_finding_text` (covered by `test_ux`).
 - `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu
   without restarting, reporting how many skills are loaded.
 - `fdx session logs <id>` prints a session's log file
