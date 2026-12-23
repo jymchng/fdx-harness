@@ -15,6 +15,10 @@ project uses [Semantic Versioning](https://semver.org/).
   parser is `ux_interval_ms`, covered by `test_ux`.
 - `fdx session logs <id>` takes `-n N` (show only the last N lines) and
   `-f`/`--follow` (keep printing appended lines until Ctrl+C), like tail.
+- `/bug [description]` writes a pre-filled bug report (description, fdx
+  version, OS, project, runtime, log path, provider/model, session) to
+  `~/.local/state/fdx/bug-reports/` and points at the issue tracker;
+  `ux_bug_report_text` is covered by `test_ux`.
 - `/notifications` lists the current session notifications (newest first,
   sticky ones marked, dropped ones counted); `ux_toast_list_text` is covered
   by `test_ux`.

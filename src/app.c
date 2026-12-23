@@ -36,6 +36,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <signal.h>
 
@@ -2673,6 +2674,40 @@ static void cmd_help(App *ap) {
     sb_free(&b);
 }
 
+/* /bug: collect the environment into a report file the user can attach. */
+static void cmd_bug(App *ap, const char *desc) {
+    struct utsname un;
+    char system[256] = "";
+    if (uname(&un) == 0)
+        snprintf(system, sizeof system, "%s %s (%s)", un.sysname, un.release, un.machine);
+    pthread_mutex_lock(&ap->smgr_mx);
+    const char *rt = ap->smgr.rt.base[0] ? ap->smgr.rt.base : "";
+    char logs[1200];
+    snprintf(logs, sizeof logs, "%s/fdx.log", ap->smgr.rt.logs);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    char *home = fs_home_dir();
+    char dir[1200], path[1300];
+    snprintf(dir, sizeof dir, "%s/.local/state/fdx/bug-reports", home);
+    snprintf(path, sizeof path, "%s/report-%lld.txt", dir, (long long)time(NULL));
+    free(home);
+    fs_mkdir_p(dir);
+    char *text = ux_bug_report_text(desc, FDX_VERSION, system,
+                                    ap->root ? ap->root : "", rt, logs,
+                                    ap->cfg.provider, ap->cfg.default_model,
+                                    ap->cur ? ap->cur->id : "");
+    FILE *f = fopen(path, "w");
+    if (!f) {
+        free(text);
+        sys_msg_error(ap, "Could not write the bug report.");
+        return;
+    }
+    fputs(text, f);
+    fclose(f);
+    free(text);
+    sys_msg(ap, xstrdupf("Bug report written to %s", path));
+    sys_msg(ap, "Attach it to an issue at https://github.com/jymchng/fdx-harness/issues");
+}
+
 static void cmd_doctor(App *ap) {
     Sb b; sb_init(&b);
     pthread_mutex_lock(&ap->smgr_mx);
@@ -4013,6 +4048,7 @@ void app_do_command(App *ap, const char *line) {
         app_open_rewind(ap);
     } else if (!strcmp(cmd, "/export")) cmd_export(ap, arg);
     else if (!strcmp(cmd, "/doctor")) cmd_doctor(ap);
+    else if (!strcmp(cmd, "/bug")) cmd_bug(ap, arg);
     else if (!strcmp(cmd, "/heapdump")) {
         sys_msg(ap, "Heap dumps are not supported in fdx (no V8 runtime).");
     } else if (!strcmp(cmd, "/trust")) {

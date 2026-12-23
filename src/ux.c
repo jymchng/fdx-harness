@@ -44,6 +44,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/findings",      "[id|waive <id>]", "List, show or waive code-review findings", 0 },
     { "/statusline",  "[template|clear]", "Set the footer status line template", 0 },
     { "/notifications", "",        "List the current session notifications", 0 },
+    { "/bug",         "[description]", "Write a bug report with environment details", 0 },
     { "/debug",       "",          "Show paths and build details for a bug report", 0 },
     { "/cost",        "",          "Show token usage for this session", 0 },
     { "/bg",          "",          "Send the current session to the background", 0 },
@@ -73,6 +74,7 @@ const UxCmd UX_COMMANDS[] = {
 static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
     { "/reset",         "/clear" },
     { "/proactive",     "/loop" },
+    { "/feedback",      "/bug" },
     { "/quit",          "/exit" },
     { "/detach",        "/exit" },
     { "/settings",      "/config" },
@@ -640,6 +642,25 @@ char *ux_statusline_format(const char *tmpl, const char *model, const char *mode
         sb_addch(&b, *p);
         p++;
     }
+    return b.s;
+}
+
+char *ux_bug_report_text(const char *desc, const char *version, const char *system,
+                         const char *project, const char *runtime, const char *log,
+                         const char *provider, const char *model, const char *session) {
+    Sb b; sb_init(&b);
+    sb_add(&b, "# fdx bug report\n\n## What happened\n");
+    sb_addf(&b, "%s\n\n", desc && desc[0] ? desc : "(describe the problem here)");
+    sb_add(&b, "## Environment\n");
+    sb_addf(&b, "- fdx: %s\n", version && version[0] ? version : "?");
+    sb_addf(&b, "- system: %s\n", system && system[0] ? system : "?");
+    sb_addf(&b, "- project: %s\n", project && project[0] ? project : "(none)");
+    sb_addf(&b, "- runtime: %s\n", runtime && runtime[0] ? runtime : "(unset)");
+    sb_addf(&b, "- log: %s\n", log && log[0] ? log : "(none)");
+    sb_addf(&b, "- provider/model: %s / %s\n",
+            provider && provider[0] ? provider : "?", model && model[0] ? model : "?");
+    sb_addf(&b, "- session: %s\n\n", session && session[0] ? session : "(none attached)");
+    sb_add(&b, "## Steps to reproduce\n1.\n\n## Expected\n\n## Actual\n");
     return b.s;
 }
 /* ---- user keybindings ---------- */

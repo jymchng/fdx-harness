@@ -77,6 +77,11 @@ char *ux_review_finding_text(JVal *finding);
  * Unknown placeholders stay literal. Caller frees; NULL for a NULL template. */
 char *ux_statusline_format(const char *tmpl, const char *model, const char *mode,
                            const char *cwd, const char *session, const char *project);
+/* A pre-filled bug report: what happened plus the environment a maintainer
+ * needs. Every pointer may be NULL. Caller frees. */
+char *ux_bug_report_text(const char *desc, const char *version, const char *system,
+                         const char *project, const char *runtime, const char *log,
+                         const char *provider, const char *model, const char *session);
 
 /* ---------- dynamic commands (skills) ---------- */
 
