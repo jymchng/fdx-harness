@@ -204,9 +204,15 @@ def behaviour():
         app.send("\x7f\x7f\x7f")
         check("Backspace widens the command menu",
               app.wait(lambda t: "/agents" in t and "/clear" in t, 3), app)
-        for _ in range(10):
+        # the window is 5 rows: keep scrolling until /help enters it (the
+        # exact number depends on how many commands exist)
+        scrolled = False
+        for _ in range(60):
             app.send("\x1b[B")                     # Down: 5-row window scrolls
-        check("the 5-row command window scrolls to /help",
+            if "/help" in app.scr.text():
+                scrolled = True
+                break
+        check("the 5-row command window scrolls to /help", scrolled and
               app.wait(lambda t: "/help" in t, 3), app)
         app.send("\x15")
         app.send("\x1b")                        # close the menu first
@@ -232,6 +238,18 @@ def behaviour():
         check("Ctrl+Y restores the search query",
               app.wait(lambda t: query_of(t) == "hello", 3), app)
         app.send("\x1b")
+
+        # /cd moves the TUI's project directory (last: it changes the index)
+        app.send("\x15")
+        app.send("/cd /usr\r")
+        check("/cd moves the project directory",
+              app.wait(lambda t: "Now working in /usr" in t, 3), app)
+        app.send("/cd\r")
+        check("/cd reports the current project",
+              app.wait(lambda t: "Project: /usr" in t, 3), app)
+        app.send("/cd /nonexistent-fdx-dir\r")
+        check("/cd rejects a missing directory",
+              app.wait(lambda t: "Not a directory" in t, 3), app)
     finally:
         app.close()
         shutil.rmtree(proj, ignore_errors=True)
