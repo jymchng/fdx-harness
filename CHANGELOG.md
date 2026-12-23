@@ -43,15 +43,15 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- `/recap` summarizes the conversation so far: message counts by kind, the
+  tools that ran, and the last few prompts (`conv_recap_text`, covered by
+  `test_conversation`).
 - Mouse hover: moving the pointer highlights the row under it in popups,
   the Agents Hub, the task manager and the approval dialog, using the same
   hit-test tables as clicks (SGR any-motion tracking).
-
 - `/skills` lists the discovered skills with their source (`user`/`project`)
   and description, or explains where it looked when there are none
   (`skills_list_text`, covered by `test_skills`).
-
-
 - Custom themes from files: `~/.config/fdx/themes/*.json` and
   `<project>/.fdx/themes/*.json` are loaded on startup (sorted by name, project
   after user so it wins on a clash). Each file is a `fdx.theme/v1` snippet or
