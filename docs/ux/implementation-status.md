@@ -143,10 +143,10 @@ evidence: unit suites (`make test`, 45 suites), headless PTY smoke
   `animation-specification.md` and `claude-code-animation-timelines.md`).
 - Destructive operations always prompt, even in bypass mode (fdx
   security rule takes precedence per mission §11).
-- Mouse wheel/touch scrolling is supported (SGR, across transcript,
-  conversation, hub and menus); pointer clicks/drag are not, and there is
-  no fullscreen alternate-screen renderer (fdx owns the screen with diff
-  flips instead); `[`/`v` transcript export is implemented in the transcript overlay (`[` dumps to scrollback, `v` opens `$EDITOR`).
+- Mouse support is SGR-based across transcript, conversation, hub and menus:
+  wheel/touch scrolling, pointer clicks, press-drag selection and hover
+  highlighting; there is no fullscreen alternate-screen renderer (fdx owns
+  the screen with diff flips instead); `[`/`v` transcript export is implemented in the transcript overlay (`[` dumps to scrollback, `v` opens `$EDITOR`).
 - Custom keybindings are configurable for the global actions (`hub`,
   `transcript`, `search`, `model`, `tasks`, `paste_yank`) through the
   settings.json `keybindings` table; the design sketch is in
