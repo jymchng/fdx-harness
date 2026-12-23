@@ -310,4 +310,24 @@ const char *config_perm_source_name(int source);
 int  config_perm_settings_add(const char *path, const char *list,
                               const char *rule);
 
+/* ---- safe JSON settings maps (agent notes, ...) --------------------- */
+#define FDX_SETTINGS_KV_MAX 32
+typedef struct {
+    char key[64];
+    char value[256];
+} SettingsKV;
+
+/* Read the object stored under `key` in a JSON settings file. A missing file
+ * or key is an empty result (0); invalid JSON or a non-object value is -1. */
+int config_settings_object_read(const char *path, const char *key,
+                                SettingsKV *out, size_t max, size_t *n);
+/* Merge `entries` into the object under `key`: non-empty values are set,
+ * empty ones removed. Every other key in the file is preserved, the object is
+ * pruned to `max_entries` (oldest first), and the file is replaced atomically
+ * (0600). Invalid JSON or a non-object value under `key` is refused without
+ * rewriting the file. Returns 0 on success. */
+int config_settings_object_update(const char *path, const char *key,
+                                  const SettingsKV *entries, size_t n,
+                                  size_t max_entries, char *err, size_t errn);
+
 #endif

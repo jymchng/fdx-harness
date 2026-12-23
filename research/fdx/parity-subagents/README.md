@@ -417,3 +417,23 @@ shows the merged preview.
 
 `tests/test_ux` covers export/parse/diff of notes; goldens 47 (expanded row)
 and 48-51 (transcript header) are regenerated with `needs follow-up`.
+
+### Follow-up: persisting agent notes
+
+Notes used to live only in the TUI process. They are now stored per project in
+`.fdx/settings.local.json` under `agentNotes`:
+
+- `config_settings_object_update` merges one JSON object key into the file:
+  every unrelated key is preserved, an invalid root or a non-object value
+  under the key is refused instead of clobbered, and the file is written to a
+  0600 temp file, fsynced and renamed atomically (parent directory fsynced).
+- The object is capped at 32 notes; the oldest inserted entry is pruned. The
+  in-memory list does the same when a 33rd agent gets a note.
+- Loading ignores a corrupt `agentNotes` value (starts empty) and never
+  crashes; a later save reports the refusal in the team footer.
+- The team editor, transcript header and roster export/import all read the
+  same in-memory list, so they stay in sync after a save.
+
+`tests/test_config` covers merge preservation, pruning, invalid JSON and a
+non-object `agentNotes`; `tests/test_ux` covers note export/parse/diff. Golden
+47 now shows `note saved for coder-2 (project settings)`.

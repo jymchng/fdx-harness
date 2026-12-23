@@ -4428,18 +4428,66 @@ const char *agent_note(const App *ap, const char *name) {
     return "";
 }
 
-static void agent_note_set(App *ap, const char *name, const char *note) {
-    if (!name || !*name) return;
+/* Notes live in the project's local settings under "agentNotes". */
+static void agent_notes_path(App *ap, char *out, size_t n) {
+    perm_scope_path(ap, "local", out, n);
+}
+
+static void agent_notes_load(App *ap) {
+    ap->agent_nnotes = 0;
+    char path[1024];
+    agent_notes_path(ap, path, sizeof path);
+    SettingsKV kv[FDX_SETTINGS_KV_MAX];
+    size_t n = 0;
+    if (config_settings_object_read(path, "agentNotes", kv, FDX_SETTINGS_KV_MAX, &n) != 0)
+        return;                            /* corrupt: start empty, never crash */
+    for (size_t i = 0; i < n && ap->agent_nnotes < 32; i++) {
+        snprintf(ap->agent_notes[ap->agent_nnotes].name,
+                 sizeof ap->agent_notes[0].name, "%.31s", kv[i].key);
+        snprintf(ap->agent_notes[ap->agent_nnotes].note,
+                 sizeof ap->agent_notes[0].note, "%.127s", kv[i].value);
+        ap->agent_nnotes++;
+    }
+}
+
+static int agent_notes_save(App *ap) {
+    char path[1024];
+    agent_notes_path(ap, path, sizeof path);
+    SettingsKV kv[FDX_SETTINGS_KV_MAX];
+    size_t n = 0;
+    for (int i = 0; i < ap->agent_nnotes && n < FDX_SETTINGS_KV_MAX; i++) {
+        snprintf(kv[n].key, sizeof kv[n].key, "%s", ap->agent_notes[i].name);
+        snprintf(kv[n].value, sizeof kv[n].value, "%s", ap->agent_notes[i].note);
+        n++;
+    }
+    char err[160] = "";
+    if (config_settings_object_update(path, "agentNotes", kv, n,
+                                      FDX_SETTINGS_KV_MAX, err, sizeof err) != 0) {
+        snprintf(ap->team_note, sizeof ap->team_note, "%s",
+                 err[0] ? err : "could not save the note");
+        ap->team_note_err = 1;
+        return -1;
+    }
+    return 0;
+}
+
+static int agent_note_set(App *ap, const char *name, const char *note) {
+    if (!name || !*name) return -1;
     for (int i = 0; i < ap->agent_nnotes; i++) {
         if (strcmp(ap->agent_notes[i].name, name) != 0) continue;
         snprintf(ap->agent_notes[i].note, sizeof ap->agent_notes[i].note, "%s", note ? note : "");
-        return;
+        return agent_notes_save(ap);
     }
-    if (ap->agent_nnotes >= 32) return;
+    if (ap->agent_nnotes >= 32) {           /* cap: drop the oldest note */
+        memmove(&ap->agent_notes[0], &ap->agent_notes[1],
+                31 * sizeof ap->agent_notes[0]);
+        ap->agent_nnotes = 31;
+    }
     snprintf(ap->agent_notes[ap->agent_nnotes].name, sizeof ap->agent_notes[0].name, "%s", name);
     snprintf(ap->agent_notes[ap->agent_nnotes].note, sizeof ap->agent_notes[0].note, "%s",
              note ? note : "");
     ap->agent_nnotes++;
+    return agent_notes_save(ap);
 }
 
 static void team_toggle_mark(App *ap, const char *name) {
@@ -5893,13 +5941,16 @@ static void dispatch(App *ap, Key *k) {
                     case K_HOME: ed_home(&ap->team_note_ed); break;
                     case K_END: ed_end(&ap->team_note_ed); break;
                     case CTRL_KEY('u'): ed_kill_home(&ap->team_note_ed); break;
-                    case K_ENTER:
-                        agent_note_set(ap, ap->team_note_id, ap->team_note_ed.buf.s);
+                    case K_ENTER: {
+                        int rc = agent_note_set(ap, ap->team_note_id, ap->team_note_ed.buf.s);
                         ap->team_note_active = 0;
-                        snprintf(ap->team_note, sizeof ap->team_note, "note saved for %s",
-                                 ap->team_note_id);
-                        ap->team_note_err = 0;
+                        if (rc == 0) {
+                            snprintf(ap->team_note, sizeof ap->team_note,
+                                     "note saved for %s (project settings)", ap->team_note_id);
+                            ap->team_note_err = 0;
+                        }
                         break;
+                    }
                     case K_ESC:
                         ap->team_note_active = 0;
                         break;
@@ -6969,6 +7020,7 @@ TuiSession *sel = NULL;
 
 int app_run(App *ap) {
     skills_load(ap);
+    agent_notes_load(ap);
     ap->sweeper = sweeper_new(&ap->smgr.rt);
     ap->dirty = 1;
     while (ap->state != ST_EXIT) {
