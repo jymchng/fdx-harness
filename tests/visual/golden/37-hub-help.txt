@@ -19,6 +19,6 @@
   ?            this help
 
 
-? close · esc back to the hub
-                                                                notices paused
+? close · esc back to the hub                                   notices paused
+
   ? or esc close
