@@ -68,7 +68,8 @@ are restored. Byte-exact SGR comparison before/after was not performed.
 
 ## fdx
 
-fdx's terminal backend also enters and restores the alternate screen
+fdx also sets the window title (`✳ fdx · <project>`) and clears it on exit,
+sanitizing control bytes. fdx's terminal backend also enters and restores the alternate screen
 (`term.c`: `?1049h` / `?1049l`), so the shell restoration model is the same
 on normal exit. fdx also installs best-effort handlers for SIGTERM, SIGHUP
 and SIGQUIT that leave the alternate screen, show the cursor and restore the

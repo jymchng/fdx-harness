@@ -938,6 +938,11 @@ static int tui_main(int argc, char **argv, const char *attach_id,
         ap.root = xstrdup(buf);
     }
     ap.root_label = path_tilde(ap.root);
+    {
+        char title[300];
+        snprintf(title, sizeof title, "✳ fdx · %s", path_base(ap.root));
+        term_set_title(title);
+    }
     /* Workspace trust: the reference asks once per directory and exits on
      * No/Esc. Nothing in the project is opened before the answer. */
     int trust_ok = 1;

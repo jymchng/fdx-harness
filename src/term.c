@@ -118,9 +118,28 @@ void term_install_signal_handlers(void) {
     sigaction(SIGQUIT, &sa, NULL);
 }
 
+/* Set the window title. Control bytes are replaced so a project name can
+ * never inject another escape sequence. */
+void term_set_title(const char *title) {
+    if (!inited) return;
+    char clean[256];
+    size_t n = 0;
+    for (const unsigned char *p = (const unsigned char *)(title ? title : "");
+         *p && n + 1 < sizeof clean; p++) {
+        clean[n++] = (*p < 32 || *p == 127) ? ' ' : (char)*p;
+    }
+    clean[n] = 0;
+    char seq[300];
+    int len = snprintf(seq, sizeof seq, "\033]0;%s\007", clean);
+    if (len > 0) {
+        ssize_t ignored = write(STDOUT_FILENO, seq, (size_t)len);
+        (void)ignored;
+    }
+}
+
 void term_restore(void) {
     if (!inited) return;
-    term_write_str("\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1003l\033[?1000l\033[?1049l");
+    term_write_str("\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1003l\033[?1000l\033[?1049l\033]0;\007");
     if (raw_on) { tcsetattr(0, TCSANOW, &ORIG); raw_on = 0; }
     inited = 0;
 }

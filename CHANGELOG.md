@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- The TUI sets the terminal window title (`✳ fdx · <project>`) at startup and
+  clears it on exit, matching the reference. Control bytes in the project name
+  are sanitized; `tests/pty_title.py` covers both sequences.
 - `/color` resolves to `/theme` (Claude Code's color command maps to the
   fdx theme picker).
 - The working status row shows an output-token counter (`↓ N tokens`) as the
