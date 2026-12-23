@@ -17,6 +17,10 @@ typedef struct {
     /* undo stack (text + cursor snapshots), Claude Code Ctrl+_ */
     struct { char *text; size_t cur; } *undo;
     size_t nu, ucap;
+    /* optional vim layer: 0 = insert, 1 = normal, 2 = visual,
+     * 3 = visual line */
+    int vim, vim_mode, vim_pending, vim_count;
+    size_t vim_anchor;
 } Editor;
 
 void ed_init(Editor *e);
@@ -25,6 +29,8 @@ void ed_free(Editor *e);
  * yank, newline). 1 = handled, 0 = not an editor key. Used by every prompt so
  * arrow keys work the same everywhere. */
 int ed_key(Editor *e, int code, uint32_t cp);
+/* Vim subset; returns 1 when the key was consumed. */
+int ed_vim_key(Editor *e, int code, uint32_t cp);
 void ed_insert(Editor *e, const char *s, size_t n);   /* raw bytes at cursor */
 void ed_insert_cp(Editor *e, uint32_t cp);
 void ed_backspace(Editor *e);

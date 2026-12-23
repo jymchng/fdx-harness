@@ -261,6 +261,85 @@ static void test_editor_keys(void) {
     ed_free(&e);
 }
 
+static void test_vim_mode(void) {
+    Editor e; ed_init(&e);
+    e.vim = 1;
+    e.vim_mode = 1;                  /* normal */
+    ed_set_text(&e, "hello world");
+    e.cur = e.buf.len;
+
+    CHECK(ed_vim_key(&e, K_CHAR, '0') == 1 && e.cur == 0);
+    CHECK(ed_vim_key(&e, K_CHAR, 'x') == 1 && strcmp(e.buf.s, "ello world") == 0);
+    CHECK(ed_vim_key(&e, K_CHAR, 'u') == 1 && strcmp(e.buf.s, "hello world") == 0);
+
+    e.cur = 0;
+    CHECK(ed_vim_key(&e, K_CHAR, 'd') == 1);
+    CHECK(ed_vim_key(&e, K_CHAR, 'w') == 1 && strcmp(e.buf.s, "world") == 0);
+
+    ed_set_text(&e, "one two");
+    e.cur = 0;
+    CHECK(ed_vim_key(&e, K_CHAR, 'y') == 1 && ed_vim_key(&e, K_CHAR, 'w') == 1);
+    CHECK(ed_vim_key(&e, K_CHAR, 'p') == 1 && strcmp(e.buf.s, "one one two") == 0);
+
+    ed_set_text(&e, "a\nb\n");
+    e.cur = 0;
+    CHECK(ed_vim_key(&e, K_CHAR, 'd') == 1 && ed_vim_key(&e, K_CHAR, 'd') == 1);
+    CHECK(strcmp(e.buf.s, "b\n") == 0);
+
+    ed_set_text(&e, "abc");
+    e.cur = 0; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'i') == 1 && e.vim_mode == 0);
+    CHECK(ed_vim_key(&e, K_ESC, 0) == 1 && e.vim_mode == 1);
+    CHECK(ed_vim_key(&e, K_CHAR, 'v') == 1 && e.vim_mode == 2 && e.vim_anchor == e.cur);
+    CHECK(ed_vim_key(&e, K_CHAR, 'l') == 1);
+    CHECK(ed_vim_key(&e, K_CHAR, 'd') == 1 && strcmp(e.buf.s, "c") == 0 && e.vim_mode == 1);
+
+    /* counts: 2dd removes two whole lines */
+    ed_set_text(&e, "a\nb\nc\n");
+    e.cur = 0; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, '2') == 1 && e.vim_count == 2);
+    CHECK(ed_vim_key(&e, K_CHAR, 'd') == 1);
+    CHECK(ed_vim_key(&e, K_CHAR, 'd') == 1 && strcmp(e.buf.s, "c\n") == 0 && e.vim_count == 0);
+
+    /* r replaces, c changes and enters insert */
+    ed_set_text(&e, "abc");
+    e.cur = 1; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'r') == 1 && ed_vim_key(&e, K_CHAR, 'X') == 1);
+    CHECK(strcmp(e.buf.s, "aXc") == 0);
+    ed_set_text(&e, "hello world");
+    e.cur = 0; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'c') == 1 && ed_vim_key(&e, K_CHAR, 'w') == 1);
+    CHECK(strcmp(e.buf.s, "world") == 0 && e.vim_mode == 0);
+
+    /* o/O open lines, gg/G jump */
+    ed_set_text(&e, "abc");
+    e.cur = 0; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'o') == 1 && strcmp(e.buf.s, "abc\n") == 0 && e.vim_mode == 0);
+    ed_set_text(&e, "abc");
+    e.cur = 0; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'O') == 1 && strcmp(e.buf.s, "\nabc") == 0 && e.vim_mode == 0);
+    ed_set_text(&e, "a\nb\nc");
+    e.cur = 3; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'g') == 1 && ed_vim_key(&e, K_CHAR, 'g') == 1 && e.cur == 0);
+    CHECK(ed_vim_key(&e, K_CHAR, 'G') == 1 && e.cur == e.buf.len - 1);
+
+    /* visual-line delete and o swaps the ends */
+    ed_set_text(&e, "a\nb\nc\n");
+    e.cur = 2; e.vim_mode = 1;
+    CHECK(ed_vim_key(&e, K_CHAR, 'V') == 1 && e.vim_mode == 3);
+    CHECK(ed_vim_key(&e, K_CHAR, 'l') == 1);
+    size_t anchor = e.vim_anchor, cursor = e.cur;
+    CHECK(anchor != cursor);
+    CHECK(ed_vim_key(&e, K_CHAR, 'o') == 1 && e.vim_anchor == cursor && e.cur == anchor);
+    CHECK(ed_vim_key(&e, K_CHAR, 'o') == 1);
+    CHECK(ed_vim_key(&e, K_CHAR, 'd') == 1 && strcmp(e.buf.s, "a\nc\n") == 0 && e.vim_mode == 1);
+
+    CHECK(ed_vim_key(&e, K_ESC, 0) == 1 && e.vim_mode == 0);
+    e.vim = 0;
+    CHECK(ed_vim_key(&e, K_CHAR, 'x') == 0);
+    ed_free(&e);
+}
+
 int main(void) {
     test_send_kind();
     test_shell_mode();
@@ -271,6 +350,7 @@ int main(void) {
     test_history_persistence();
     test_submit_history_dedup();
     test_kill_ring_copy();
+    test_vim_mode();
     if (fails == 0) printf("test_input: all checks passed\n");
     else printf("test_input: %d FAILURES\n", fails);
     return fails ? 1 : 0;

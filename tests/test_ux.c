@@ -335,6 +335,10 @@ static void test_permissions_and_modes(void) {
                              UX_MODE_AUTO, UX_MODE_MANUAL };
     for (int i = 0; i < 4; i++) { m = ux_mode_next(m); CHECK(m == cycle[i]); }
     CHECK(strcmp(ux_mode_label(UX_MODE_MANUAL), "manual") == 0);
+    CHECK(strcmp(ux_vim_mode_label(0), "-- INSERT --") == 0);
+    CHECK(strcmp(ux_vim_mode_label(1), "-- NORMAL --") == 0);
+    CHECK(strcmp(ux_vim_mode_label(2), "-- VISUAL --") == 0);
+    CHECK(strcmp(ux_vim_mode_label(3), "-- VISUAL LINE --") == 0);
     CHECK(strstr(ux_mode_pill(UX_MODE_MANUAL), "manual") != NULL);
     CHECK(strstr(ux_mode_pill(UX_MODE_ACCEPT_EDITS), "accept edits") != NULL);
     CHECK(strstr(ux_mode_pill(UX_MODE_PLAN), "plan") != NULL);

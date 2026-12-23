@@ -59,6 +59,7 @@ typedef struct McpPrompt {
     char server[64];
     char name[128];
     char *description;            /* owned, may be NULL */
+    char *arguments_json;         /* owned arguments array from prompts/list */
 } McpPrompt;
 
 /* One running (or configured) stdio server. */
@@ -109,8 +110,13 @@ const McpTool *mcp_find_tool(const McpSet *m, const char *full_name);
 int  mcp_resource_count(const McpSet *m);
 /* [{server, uri, name, description, mime}, ...] (owned array). */
 JVal *mcp_resources_json(const McpSet *m);
-/* [{server, name, description}, ...] (owned array). */
+/* [{server, name, description, arguments}, ...] (owned array). */
 JVal *mcp_prompts_json(const McpSet *m);
+/* Run prompts/get and flatten the returned messages into text (malloc'd).
+ * Validates the prompt's required arguments and refuses disabled or
+ * disconnected servers. args_json is a JSON object (NULL/"" = {}). */
+int mcp_get_prompt(McpSet *m, const char *server, const char *name,
+                   const char *args_json, char **out, char *err, size_t errn);
 
 /* [{name, scope, command, disabled, alive, initialized, tools, resources}]
  * for the /mcp status view (owned array). */

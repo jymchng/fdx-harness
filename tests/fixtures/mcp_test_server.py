@@ -84,10 +84,16 @@ def main():
         "description": "test topic %d" % k,
         "mimeType": "text/plain",
     } for k in range(nres)]
-    prompts = [{
-        "name": "prompt_%d" % k,
-        "description": "test prompt %d" % k,
-    } for k in range(nprom)]
+    prompts = []
+    for k in range(nprom):
+        entry = {"name": "prompt_%d" % k, "description": "test prompt %d" % k}
+        if k == 0:
+            entry["arguments"] = [{"name": "topic", "description": "the topic",
+                                   "required": True}]
+        elif k == 1:
+            entry["arguments"] = [{"name": "fail", "description": "make it fail",
+                                   "required": False}]
+        prompts.append(entry)
 
     while True:
         line = sys.stdin.readline()
@@ -134,6 +140,24 @@ def main():
             if start + page < len(prompts):
                 res["nextCursor"] = str(start + page)
             send({"jsonrpc": "2.0", "id": mid, "result": res})
+        elif method == "prompts/get":
+            params = msg.get("params") or {}
+            pname = params.get("name")
+            pargs = params.get("arguments") or {}
+            if pname == "prompt_1" and pargs.get("fail"):
+                send({"jsonrpc": "2.0", "id": mid, "error": {
+                    "code": -32000, "message": "prompt exploded"}})
+            else:
+                send({"jsonrpc": "2.0", "id": mid, "result": {
+                    "description": "test prompt",
+                    "messages": [
+                        {"role": "user", "content": {
+                            "type": "text",
+                            "text": "prompt %s says %s" % (
+                                pname, json.dumps(pargs, sort_keys=True))}},
+                        {"role": "assistant", "content": {
+                            "type": "text", "text": "ack"}},
+                    ]}})
         elif method == "resources/list":
             params = msg.get("params") or {}
             cursor = params.get("cursor")
