@@ -46,7 +46,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 ## End-to-end
 
 ```sh
-make smoke      # PTY-driven UI flow with on-screen assertions, then the @ picker and ! shell-mode tests
+make smoke      # PTY-driven UI flow with on-screen assertions, then @ picker, ! shell-mode, exit and theme hot-reload tests
 make mock-check # mock Messages API: SSE, validation, MOCK_FAULT injection
 python3 tests/pty_file_picker.py --bench 50000  # @ picker latency on a big tree
 make milestone  # two independent sessions over UDS (PRD milestone)
