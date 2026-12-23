@@ -831,8 +831,9 @@ static void app_theme_update_notice(App *ap) {
                      "Delete \"%s\"? Enter delete · Esc cancel", p->theme_original);
             break;
         default: {
-            char scope[64];
-            ux_theme_scope_badge(config_theme_scope_label(&ap->cfg), scope, sizeof scope);
+            char scope_name[96], scope[128];
+            (void)config_theme_resolve(&ap->cfg, ap->workspace_id, ap->board_id, scope_name, sizeof scope_name);
+            ux_theme_scope_badge(scope_name, scope, sizeof scope);
             snprintf(p->notice, sizeof p->notice,
                      "%s · %s · ↑/↓ preview · Enter select · / search%s%s · f category (%s) · * favorite · l local · u reset user · n new · c clone · e edit · r rename · d delete · Esc close",
                      p->theme_searching ? "Searching" : "Gallery", scope,
@@ -864,6 +865,31 @@ static void app_custom_theme_remove(Config *c, const char *name) {
     if (at < 0) return;
     for (int i = at; i + 1 < c->ncustom_themes; i++) c->custom_themes[i] = c->custom_themes[i + 1];
     c->ncustom_themes--;
+}
+
+static void app_theme_scope_put(Config *c, int workspace, const char *id, const char *theme) {
+    ThemeScopeDef *list = workspace ? c->workspace_themes : c->board_themes;
+    int *count = workspace ? &c->nworkspace_themes : &c->nboard_themes;
+    for (int i = 0; i < *count; i++)
+        if (!strcmp(list[i].id, id)) {
+            snprintf(list[i].theme, sizeof list[i].theme, "%s", theme);
+            return;
+        }
+    if (*count >= FDX_MAX_THEME_SCOPES) return;
+    snprintf(list[*count].id, sizeof list[*count].id, "%s", id);
+    snprintf(list[*count].theme, sizeof list[*count].theme, "%s", theme);
+    (*count)++;
+}
+
+static void app_theme_scope_remove(Config *c, int workspace, const char *id) {
+    ThemeScopeDef *list = workspace ? c->workspace_themes : c->board_themes;
+    int *count = workspace ? &c->nworkspace_themes : &c->nboard_themes;
+    for (int i = 0; i < *count; i++)
+        if (!strcmp(list[i].id, id)) {
+            for (int j = i; j + 1 < *count; j++) list[j] = list[j + 1];
+            (*count)--;
+            return;
+        }
 }
 
 static void app_theme_register_custom(App *ap) {
@@ -2703,6 +2729,53 @@ void app_do_command(App *ap, const char *line) {
             snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%s", ux_theme_name((size_t)idx));
             sys_msg(ap, xstrdupf("Session theme override set to '%s'.", ux_theme_name((size_t)idx)));
             ap->dirty = 1;
+            return;
+        }
+        if (!strncmp(arg, "workspace=", 10) || !strncmp(arg, "board=", 6)) {
+            int workspace = !strncmp(arg, "workspace=", 10);
+            const char *id = workspace ? ap->workspace_id : ap->board_id;
+            const char *name = arg + (workspace ? 10 : 6);
+            if (!id[0]) { sys_msg_error(ap, workspace ? "No active workspace id." : "No active board id."); return; }
+            int idx = ux_theme_find(name);
+            if (idx < 0) { sys_msg_error(ap, "Unknown theme — try /theme for the list."); return; }
+            char path[1024];
+            perm_scope_path(ap, "user", path, sizeof path);
+            if (config_theme_scope_save(path, workspace ? "workspace" : "board", id, ux_theme_name((size_t)idx)) != 0) {
+                sys_msg_error(ap, "Could not save the scoped theme override.");
+                return;
+            }
+            app_theme_scope_put(&ap->cfg, workspace, id, ux_theme_name((size_t)idx));
+            ux_theme_set((size_t)idx);
+            app_broadcast_theme(ap, ux_theme_name((size_t)idx));
+            sys_msg(ap, xstrdupf("%s %s theme set to '%s'.", workspace ? "Workspace" : "Board", id,
+                                 ux_theme_name((size_t)idx)));
+            ap->dirty = 1;
+            return;
+        }
+        if (!strcmp(arg, "reset-workspace") || !strcmp(arg, "reset-board")) {
+            int workspace = !strcmp(arg, "reset-workspace");
+            const char *id = workspace ? ap->workspace_id : ap->board_id;
+            if (!id[0]) { sys_msg_error(ap, workspace ? "No active workspace id." : "No active board id."); return; }
+            char path[1024];
+            perm_scope_path(ap, "user", path, sizeof path);
+            (void)config_theme_scope_save(path, workspace ? "workspace" : "board", id, NULL);
+            app_theme_scope_remove(&ap->cfg, workspace, id);
+            char scope_name[96];
+            const char *resolved = config_theme_resolve(&ap->cfg, ap->workspace_id, ap->board_id,
+                                                        scope_name, sizeof scope_name);
+            (void)ux_theme_apply_name(resolved);
+            app_broadcast_theme(ap, resolved);
+            sys_msg(ap, xstrdupf("Scoped theme cleared; now '%s' (%s).", resolved, scope_name));
+            ap->dirty = 1;
+            return;
+        }
+        if (!strcmp(arg, "scope")) {
+            char scope_name[96];
+            const char *resolved = config_theme_resolve(&ap->cfg, ap->workspace_id, ap->board_id,
+                                                        scope_name, sizeof scope_name);
+            char scope_line[192];
+            ux_theme_scope_notice(resolved, scope_name, scope_line, sizeof scope_line);
+            sys_msg(ap, scope_line);
             return;
         }
         if (!strncmp(arg, "local=", 6)) {

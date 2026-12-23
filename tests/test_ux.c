@@ -84,6 +84,8 @@ static void test_command_registry(void) {
     CHECK(strcmp(scope_badge, "scope: project (local)") == 0);
     ux_theme_scope_badge("", scope_badge, sizeof scope_badge);
     CHECK(strcmp(scope_badge, "scope: default") == 0);
+    ux_theme_scope_notice("ocean", "workspace ws-1", scope_badge, sizeof scope_badge);
+    CHECK(strcmp(scope_badge, "theme: ocean · scope: workspace ws-1") == 0);
 
     char marks[UX_THEME_MARK_MAX][32] = { "dark", "ocean", "dark", "ghost", "light" };
     int nmarks = 5;

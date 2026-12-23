@@ -172,6 +172,18 @@ then `FDX_SETTINGS`. The picker shows `scope: user`, `scope: project`,
   non-forced events, so its override survives.
 - `theme_event_payload` is covered by `test_ipc`; name application is covered
   by `test_ux`; the scope/precedence paths remain in `test_config`.
+
+## Workspace and board scopes
+
+- `workspaceThemes` / `boardThemes` in settings map ids to theme names, capped
+  and validated like the other theme lists.
+- Resolution is board → workspace → global/project theme; `/theme scope`
+  prints the winner and a compact label (`board <id>`, `workspace <id>`, or the
+  global source).
+- `FDX_WORKSPACE_ID` / `FDX_BOARD_ID` supply the active ids; commands
+  `workspace=`, `board=`, `reset-workspace` and `reset-board` manage them.
+- Scoped changes go through the same hot-reload broadcast as global changes,
+  so pinned sessions still keep their own palette.
 - Rows carry a compact palette preview:
   `a:<accent> s:<success> e:<error> m:<mention>`.
 - The filtered row map keeps selection/preview pointed at the real theme index
