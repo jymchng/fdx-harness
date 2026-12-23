@@ -22,6 +22,8 @@
 #define FDX_MCP_MAX_RESOURCES       128
 #define FDX_MCP_MAX_RESOURCES_PER_SERVER 64
 #define FDX_MCP_MAX_URI             512
+#define FDX_MCP_MAX_PROMPTS         128
+#define FDX_MCP_MAX_PROMPTS_PER_SERVER 64
 #define FDX_MCP_DEFAULT_TIMEOUT_MS   5000
 
 /* One configured server. `env` entries are "KEY=VALUE" strings. */
@@ -52,6 +54,14 @@ typedef struct McpResource {
     char *mime;                   /* owned, may be NULL */
 } McpResource;
 
+/* One MCP prompt exposed by a server. */
+typedef struct McpPrompt {
+    char server[64];
+    char name[128];
+    char *description;            /* owned, may be NULL */
+    char *arguments_json;         /* owned arguments array from prompts/list */
+} McpPrompt;
+
 /* One running (or configured) stdio server. */
 typedef struct McpServer {
     McpServerCfg cfg;
@@ -64,6 +74,8 @@ typedef struct McpServer {
     McpTool tools[FDX_MCP_MAX_TOOLS_PER_SERVER];
     int  nresources;
     McpResource resources[FDX_MCP_MAX_RESOURCES_PER_SERVER];
+    int  nprompts;
+    McpPrompt prompts[FDX_MCP_MAX_PROMPTS_PER_SERVER];
     Sb   rbuf;                    /* buffered stdout */
 } McpServer;
 
@@ -72,6 +84,7 @@ typedef struct McpSet {
     int n;                        /* configured entries (incl. disabled) */
     int ntool;                    /* discovered tools across servers */
     int nresource;                /* discovered resources across servers */
+    int nprompt;                  /* discovered prompts across servers */
 } McpSet;
 
 McpSet *mcp_set_new(void);
@@ -97,6 +110,13 @@ const McpTool *mcp_find_tool(const McpSet *m, const char *full_name);
 int  mcp_resource_count(const McpSet *m);
 /* [{server, uri, name, description, mime}, ...] (owned array). */
 JVal *mcp_resources_json(const McpSet *m);
+/* [{server, name, description, arguments}, ...] (owned array). */
+JVal *mcp_prompts_json(const McpSet *m);
+/* Run prompts/get and flatten the returned messages into text (malloc'd).
+ * Validates the prompt's required arguments and refuses disabled or
+ * disconnected servers. args_json is a JSON object (NULL/"" = {}). */
+int mcp_get_prompt(McpSet *m, const char *server, const char *name,
+                   const char *args_json, char **out, char *err, size_t errn);
 
 /* [{name, scope, command, disabled, alive, initialized, tools, resources}]
  * for the /mcp status view (owned array). */

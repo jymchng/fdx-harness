@@ -115,6 +115,7 @@ static void test_discovery(void) {
         "{\"mcpServers\":{\"test.srv\":{\"command\":\"python3\","
         "\"args\":[\"tests/fixtures/mcp_test_server.py\",\"--tools\",\"5\","
         "\"--page\",\"2\",\"--resources\",\"3\",\"--resource-page\",\"2\","
+        "\"--prompts\",\"3\","
         "\"--tool-name\",\"do.thing\"],"
         "\"env\":{\"FDX_MCP_TEST_ENV\":\"hello\"}}}}");
     McpSet *m = mcp_set_new();
@@ -190,6 +191,32 @@ static void test_discovery(void) {
     }
     j_free(rj);
 
+    CHECK(m->nprompt == 3);
+    JVal *pj = mcp_prompts_json(m);
+    CHECK(j_arr_len(pj) == 3);
+    JVal *p0 = j_arr_get(pj, 0);
+    CHECK(p0 != NULL);
+    if (p0) {
+        CHECK(strcmp(j_as_str(j_obj_get(p0, "server"), ""), "test_srv") == 0);
+        CHECK(strcmp(j_as_str(j_obj_get(p0, "name"), ""), "prompt_0") == 0);
+        CHECK(strcmp(j_as_str(j_obj_get(p0, "description"), ""), "test prompt 0") == 0);
+    }
+    j_free(pj);
+
+    char *pout = NULL; char perr[160] = "";
+    CHECK(mcp_get_prompt(m, "test.srv", "prompt_0", "{}", &pout, perr, sizeof perr) != 0);
+    CHECK(strstr(perr, "missing required argument 'topic'") != NULL);
+    CHECK(mcp_get_prompt(m, "test.srv", "prompt_0", "{\"topic\":\"hi\"}", &pout,
+                         perr, sizeof perr) == 0);
+    CHECK(pout && strstr(pout, "user: prompt prompt_0 says") && strstr(pout, "assistant: ack"));
+    free(pout);
+    pout = NULL;
+    CHECK(mcp_get_prompt(m, "test.srv", "prompt_1", "{\"fail\":true}", &pout,
+                         perr, sizeof perr) != 0);
+    CHECK(strstr(perr, "failed on server") != NULL);
+    CHECK(mcp_get_prompt(m, "missing", "prompt_0", "{}", &pout, perr, sizeof perr) != 0);
+    CHECK(strstr(perr, "unknown MCP server") != NULL);
+
     JVal *sj = mcp_status_json(m);
     CHECK(j_arr_len(sj) == 1);
     JVal *s0 = j_arr_get(sj, 0);
@@ -201,6 +228,7 @@ static void test_discovery(void) {
         CHECK(j_as_bool(j_obj_get(s0, "initialized"), 0));
         CHECK(j_as_long(j_obj_get(s0, "tools"), 0) == 5);
         CHECK(j_as_long(j_obj_get(s0, "resources"), 0) == 3);
+        CHECK(j_as_long(j_obj_get(s0, "prompts"), 0) == 3);
         CHECK(strstr(j_as_str(j_obj_get(s0, "command"), ""), "mcp_test_server.py") != NULL);
     }
     j_free(sj);
@@ -213,6 +241,9 @@ static void test_discovery(void) {
     CHECK(strstr(merr, "unknown MCP server") != NULL);
     CHECK(mcp_set_disabled(m, "test.srv", 1, 3000, merr, sizeof merr) == 0);
     CHECK(mcp_tool_count(m) == 0);
+    CHECK(mcp_get_prompt(m, "test.srv", "prompt_0", "{\"topic\":\"x\"}", &pout,
+                         perr, sizeof perr) != 0);
+    CHECK(strstr(perr, "disabled") != NULL);
     sj = mcp_status_json(m);
     s0 = j_arr_get(sj, 0);
     CHECK(s0 && j_as_bool(j_obj_get(s0, "disabled"), 0));

@@ -17,6 +17,9 @@ static int fails = 0;
 static void test_command_registry(void) {
     CHECK(ux_command_count() >= 20);
     CHECK(ux_command_find("/help") != NULL);
+    CHECK(ux_command_find("/keybindings") != NULL);
+    const char *keyhelp = ux_keybinding_help();
+    CHECK(strstr(keyhelp, "Ctrl+R") && strstr(keyhelp, "Shift+Tab") && strstr(keyhelp, "Esc Esc"));
     CHECK(ux_command_find("/nope") == NULL);
     CHECK(ux_command_find("/heapdump") && ux_command_find("/heapdump")->hidden);
 

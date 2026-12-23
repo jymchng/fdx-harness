@@ -147,3 +147,22 @@ stuck agent after an approved MCP call.
 
 Capture: `fdx-mcp-rich-result-100x32.ansi`; visual golden
 `45-mcp-rich-result`.
+
+### Follow-up: invoking prompts
+
+Prompts are no longer just listed. `/mcp prompt <server> <name> [key=value ...]`
+builds an arguments object and calls the new `mcp.prompt.get` IPC method
+(`mcp_get_prompt`):
+
+- required arguments from `prompts/list` metadata are checked before the
+  request (`missing required argument 'topic'`);
+- disabled and disconnected servers are refused with their own message;
+- a server JSON-RPC error surfaces as `prompt '<name>' failed on server
+  '<server>'`;
+- the returned `messages` are flattened (`user: …`, `assistant: …`, non-text
+  content labelled) and inserted into the input editor, not sent.
+
+The fixture now serves `prompts/get` (with a required argument on `prompt_0`
+and a forced error on `prompt_1` when `fail=true`). `tests/test_mcp` covers
+success, missing argument, server error, unknown server and disabled server;
+golden `61-mcp-prompt-invoked` shows the inserted messages in the input.

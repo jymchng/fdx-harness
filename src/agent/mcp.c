@@ -581,7 +581,49 @@ static int mcp_fetch_resources(McpSet *m, McpServer *s, int timeout_ms) {
     return added;
 }
 
-/* drop one server's discovered tools/resources (the owning arrays stay) */
+static int mcp_add_prompt(McpSet *m, McpServer *s, JVal *r) {
+    const char *name = j_as_str(j_obj_get(r, "name"), "");
+    if (!name[0] || s->nprompts >= FDX_MCP_MAX_PROMPTS_PER_SERVER) return 0;
+    if (m->nprompt >= FDX_MCP_MAX_PROMPTS) {
+        log_msg(LOG_WARN, "mcp: prompt limit %d reached", FDX_MCP_MAX_PROMPTS);
+        return 0;
+    }
+    for (int k = 0; k < s->nprompts; k++)
+        if (!strcmp(s->prompts[k].name, name)) return 0;
+    McpPrompt *mp = &s->prompts[s->nprompts++];
+    memset(mp, 0, sizeof *mp);
+    mcp_sanitize_name(s->cfg.name, mp->server, sizeof mp->server);
+    snprintf(mp->name, sizeof mp->name, "%s", name);
+    const char *d = j_as_str(j_obj_get(r, "description"), "");
+    if (d[0]) mp->description = xstrdup(d);
+    JVal *pargs = j_obj_get(r, "arguments");
+    if (pargs) mp->arguments_json = j_dump(pargs);
+    m->nprompt++;
+    return 1;
+}
+
+static int mcp_fetch_prompts(McpSet *m, McpServer *s, int timeout_ms) {
+    char cursor[512] = "";
+    int added = 0;
+    for (int page = 0; page < FDX_MCP_MAX_PAGES; page++) {
+        JVal *params = j_obj();
+        if (cursor[0]) j_obj_set(params, "cursor", j_str(cursor));
+        JVal *res = NULL;
+        if (mcp_request(s, "prompts/list", params, timeout_ms, &res) != 0)
+            return added;
+        JVal *list = j_obj_get(res, "prompts");
+        if (list && list->t == J_ARR)
+            for (size_t i = 0; i < j_arr_len(list); i++)
+                added += mcp_add_prompt(m, s, j_arr_get(list, i));
+        snprintf(cursor, sizeof cursor, "%s",
+                 j_as_str(j_obj_get(res, "nextCursor"), ""));
+        j_free(res);
+        if (!cursor[0]) break;
+    }
+    return added;
+}
+
+/* drop one server's discovered tools/resources/prompts (the owning arrays stay) */
 static void mcp_server_clear_catalog(McpServer *s) {
     for (int k = 0; k < s->ntools; k++) {
         free(s->tools[k].description);
@@ -625,6 +667,7 @@ static int mcp_server_connect(McpSet *m, McpServer *s, int timeout_ms) {
     }
     mcp_fetch_tools(m, s, timeout_ms);
     mcp_fetch_resources(m, s, timeout_ms);
+    mcp_fetch_prompts(m, s, timeout_ms);
     return 0;
 }
 
@@ -798,7 +841,9 @@ int mcp_discover(McpSet *m, int timeout_ms) {
         }
         int n = mcp_fetch_tools(m, s, timeout_ms);
         int nr = mcp_fetch_resources(m, s, timeout_ms);
-        log_msg(LOG_INFO, "mcp: '%s': %d tool(s), %d resource(s)", s->cfg.name, n, nr);
+        int np = mcp_fetch_prompts(m, s, timeout_ms);
+        log_msg(LOG_INFO, "mcp: '%s': %d tool(s), %d resource(s), %d prompt(s)",
+                s->cfg.name, n, nr, np);
     }
     return m->ntool;
 }
@@ -982,6 +1027,104 @@ JVal *mcp_resources_json(const McpSet *m) {
     return arr;
 }
 
+JVal *mcp_prompts_json(const McpSet *m) {
+    JVal *arr = j_arr();
+    if (!m) return arr;
+    for (int i = 0; i < m->n; i++) {
+        for (int k = 0; k < m->srv[i].nprompts; k++) {
+            const McpPrompt *p = &m->srv[i].prompts[k];
+            JVal *o = j_obj();
+            j_obj_set(o, "server", j_str(p->server));
+            j_obj_set(o, "name", j_str(p->name));
+            j_obj_set(o, "description", j_str(p->description ? p->description : ""));
+            JVal *pargs = p->arguments_json
+                ? j_parse(p->arguments_json, strlen(p->arguments_json)) : NULL;
+            j_obj_set(o, "arguments", pargs ? pargs : j_arr());
+            j_arr_add(arr, o);
+        }
+    }
+    return arr;
+}
+
+int mcp_get_prompt(McpSet *m, const char *server, const char *name,
+                   const char *args_json, char **out, char *err, size_t errn) {
+    if (out) *out = NULL;
+    if (err && errn) err[0] = 0;
+    if (!m || !server || !*server || !name || !*name) {
+        if (err && errn) snprintf(err, errn, "server and prompt name are required");
+        return -1;
+    }
+    McpServer *s = NULL;
+    for (int i = 0; i < m->n && !s; i++) {
+        char sn[64];
+        mcp_sanitize_name(m->srv[i].cfg.name, sn, sizeof sn);
+        if (!strcmp(sn, server) || !strcmp(m->srv[i].cfg.name, server)) s = &m->srv[i];
+    }
+    if (!s) { if (err && errn) snprintf(err, errn, "unknown MCP server '%s'", server); return -1; }
+    if (s->cfg.disabled) { if (err && errn) snprintf(err, errn, "MCP server '%s' is disabled", server); return -1; }
+    if (!s->alive) { if (err && errn) snprintf(err, errn, "MCP server '%s' is not connected", server); return -1; }
+    McpPrompt *pr = NULL;
+    for (int k = 0; k < s->nprompts && !pr; k++)
+        if (!strcmp(s->prompts[k].name, name)) pr = &s->prompts[k];
+    if (!pr) { if (err && errn) snprintf(err, errn, "unknown prompt '%s'", name); return -1; }
+
+    JVal *args = args_json && *args_json ? j_parse(args_json, strlen(args_json)) : j_obj();
+    if (!args) args = j_obj();
+    if (args->t != J_OBJ) {
+        j_free(args);
+        if (err && errn) snprintf(err, errn, "prompt arguments must be a JSON object");
+        return -1;
+    }
+    /* required arguments come from prompts/list metadata */
+    JVal *decl = pr->arguments_json ? j_parse(pr->arguments_json, strlen(pr->arguments_json)) : NULL;
+    for (size_t i = 0; i < j_arr_len(decl); i++) {
+        JVal *d = j_arr_get(decl, i);
+        const char *an = j_as_str(j_obj_get(d, "name"), "");
+        if (an[0] && j_as_bool(j_obj_get(d, "required"), 0) && !j_obj_get(args, an)) {
+            if (err && errn) snprintf(err, errn, "missing required argument '%s'", an);
+            j_free(decl);
+            j_free(args);
+            return -1;
+        }
+    }
+    j_free(decl);
+
+    JVal *params = j_obj();
+    j_obj_set(params, "name", j_str(name));
+    j_obj_set(params, "arguments", args);
+    JVal *res = NULL;
+    if (mcp_request(s, "prompts/get", params, 30000, &res) != 0) {
+        j_free(res);
+        if (err && errn) snprintf(err, errn, "prompt '%s' failed on server '%s'", name, server);
+        return -1;
+    }
+    Sb text; sb_init(&text);
+    JVal *messages = j_obj_get(res, "messages");
+    for (size_t i = 0; i < j_arr_len(messages); i++) {
+        JVal *msg = j_arr_get(messages, i);
+        const char *role = j_as_str(j_obj_get(msg, "role"), "user");
+        JVal *content = j_obj_get(msg, "content");
+        const char *body = NULL;
+        char label[96];
+        if (content && content->t == J_STR) body = content->str;
+        else if (content && content->t == J_OBJ && !strcmp(j_as_str(j_obj_get(content, "type"), ""), "text"))
+            body = j_as_str(j_obj_get(content, "text"), "");
+        else {
+            snprintf(label, sizeof label, "[%s content]",
+                     content && content->t == J_OBJ
+                         ? j_as_str(j_obj_get(content, "type"), "non-text") : "non-text");
+            body = label;
+        }
+        if (text.len) sb_add(&text, "\n\n");
+        sb_addf(&text, "%s: %s", role, body ? body : "");
+        if (text.len > FDX_MCP_MAX_RESULT) break;
+    }
+    j_free(res);
+    if (text.len == 0) sb_add(&text, "(the prompt returned no messages)");
+    if (out) *out = text.s; else sb_free(&text);
+    return 0;
+}
+
 JVal *mcp_status_json(const McpSet *m) {
     JVal *arr = j_arr();
     if (!m) return arr;
@@ -1003,6 +1146,7 @@ JVal *mcp_status_json(const McpSet *m) {
         j_obj_set(o, "initialized", j_bool(s->initialized));
         j_obj_set(o, "tools", j_num((double)s->ntools));
         j_obj_set(o, "resources", j_num((double)s->nresources));
+        j_obj_set(o, "prompts", j_num((double)s->nprompts));
         j_arr_add(arr, o);
     }
     return arr;
@@ -1037,6 +1181,11 @@ void mcp_set_free(McpSet *m) {
             free(s->resources[k].mime);
         }
         s->nresources = 0;
+        for (int k = 0; k < s->nprompts; k++) {
+        free(s->prompts[k].description);
+        free(s->prompts[k].arguments_json);
+    }
+        s->nprompts = 0;
         sb_free(&s->rbuf);
     }
     free(m);

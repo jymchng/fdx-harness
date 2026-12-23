@@ -36,6 +36,8 @@ static int role_allows(ClientRole role, const char *method) {
         "workspace.list",
         "tool.list", "tool.get_invocations",
         "mcp.resources",
+        "mcp.prompts",
+        "mcp.prompt.get",
         "mcp.status",
         "approval.list", "approval.get",
         "review.list", "review.get",
@@ -862,6 +864,30 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     } else if (!strcmp(method, "mcp.resources")) {
         j_free(resp);
         resp = mcp_resources_json(s->mcp);
+
+    } else if (!strcmp(method, "mcp.prompts")) {
+        j_free(resp);
+        resp = mcp_prompts_json(s->mcp);
+
+    } else if (!strcmp(method, "mcp.prompt.get")) {
+        const char *server = j_as_str(j_obj_get(pl, "server"), "");
+        const char *name = j_as_str(j_obj_get(pl, "name"), "");
+        JVal *args = j_obj_get(pl, "arguments");
+        char *args_json = args ? j_dump(args) : xstrdup("{}");
+        char *text = NULL;
+        char merr[256] = "";
+        int mrc = mcp_get_prompt(s->mcp, server, name, args_json, &text, merr, sizeof merr);
+        free(args_json);
+        if (mrc != 0) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            free(text);
+            respond_error(cl, rid, "bad_request", merr[0] ? merr : "could not run the prompt");
+        } else {
+            j_obj_set(resp, "text", j_str(text ? text : ""));
+            free(text);
+        }
 
     } else if (!strcmp(method, "mcp.status")) {
         j_free(resp);

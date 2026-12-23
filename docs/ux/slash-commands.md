@@ -44,6 +44,7 @@ Visible commands (menu order):
 
 ```
 /help        Show help and available commands
+/keybindings Show keyboard shortcuts
 /clear       Clear conversation and start fresh
 /compact [focus]         Summarize the model history and keep the summary + recent turns
 /context     Show context usage breakdown (measured + estimated)
@@ -98,7 +99,7 @@ fdx's `/new` creates a session.
 
 | Reference command | fdx disposition | Class |
 | --- | --- | --- |
-| `/help` `/clear` `/compact` `/config` `/context` `/model` `/status` `/exit` `/permissions` `/theme` `/rename` `/resume` `/export` `/doctor` `/memory` `/tasks` `/agents` `/diff` | implemented (fdx semantics, CC names/UX) | Exact/Equivalent |
+| `/help` `/keybindings` `/clear` `/compact` `/config` `/context` `/model` `/status` `/exit` `/permissions` `/theme` `/rename` `/resume` `/export` `/doctor` `/memory` `/tasks` `/agents` `/diff` | implemented (fdx semantics, CC names/UX) | Exact/Equivalent |
 | `/add-dir <path>` `/cd <path>` | supported by the session runtime (project root switching) | Equivalent |
 | `/vim [on\|off]` | editor vim layer: counts (`3w`, `2dd`), `r`, `c`, `o`/`O`, `gg`/`G`, char/line visual with `o` swap, motions, `x`, `dd`/`dw`, `yy`/`yw`, `p`, `u`, `i`/`a` | Equivalent (subset) |
 | `/rewind` | checkpoint picker over user messages: restores the conversation and (toggle) the file changes made since; also opened by fast double Esc on empty input. Code restore covers checkpoints of the running session process | Equivalent |
