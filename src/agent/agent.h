@@ -151,6 +151,7 @@ void   agent_resolve_approval(Agent *a, int allow, int always);
 void   agent_resolve_approval_ex(Agent *a, int allow, int always,
                                  const char *comment, int choice);
 
+/* Both need the agent lock when its thread may be running. */
 void agent_push_queue(Agent *a, const char *msg);
 char *agent_pop_queue(Agent *a);        /* malloc'd, caller frees; NULL if empty */
 void agent_changes_add(Agent *a, const char *path,

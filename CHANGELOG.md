@@ -36,6 +36,8 @@ project uses [Semantic Versioning](https://semver.org/).
 - `/focus` toggles a focus view of the conversation: the last user prompt,
   one line summarizing the tool runs after it, the final reply and any errors
   (`conv_focus_view`, covered by `test_conversation`).
+- A message sent while the agent works reaches it after its current step
+  instead of when the whole turn is over.
 - `/loop <interval> <prompt>` repeats a prompt while the session is idle
   (`30s`, `5m`, `1h` or plain seconds; `/loop stop` ends it). The interval
   parser is `ux_interval_ms`, covered by `test_ux`.
