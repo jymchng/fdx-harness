@@ -434,6 +434,32 @@ static int theme_marks_parse(JVal *value, char out[][32], int max) {
     return count;
 }
 
+static int theme_scopes_parse(JVal *value, ThemeScopeDef *out, int max) {
+    if (!value || value->t != J_OBJ) return 0;
+    int count = 0;
+    for (size_t i = 0; i < value->n && count < max; i++) {
+        const char *id = value->keys[i];
+        const char *theme = j_as_str(value->items[i], "");
+        if (!id || !id[0] || strlen(id) >= sizeof out[0].id || !theme[0] || strlen(theme) >= sizeof out[0].theme) continue;
+        int duplicate = 0;
+        for (int j = 0; j < count; j++) if (!strcmp(out[j].id, id)) duplicate = 1;
+        if (duplicate) continue;
+        snprintf(out[count].id, sizeof out[count].id, "%s", id);
+        snprintf(out[count].theme, sizeof out[count].theme, "%s", theme);
+        count++;
+    }
+    return count;
+}
+
+static void settings_apply_theme_scopes(Config *c, JVal *o) {
+    JVal *workspace = j_obj_get(o, "workspaceThemes");
+    if (!workspace) workspace = j_obj_get(o, "workspace_themes");
+    if (workspace) c->nworkspace_themes = theme_scopes_parse(workspace, c->workspace_themes, FDX_MAX_THEME_SCOPES);
+    JVal *board = j_obj_get(o, "boardThemes");
+    if (!board) board = j_obj_get(o, "board_themes");
+    if (board) c->nboard_themes = theme_scopes_parse(board, c->board_themes, FDX_MAX_THEME_SCOPES);
+}
+
 static void settings_apply_theme_marks(Config *c, JVal *o) {
     JVal *favorites = j_obj_get(o, "themeFavorites");
     if (!favorites) favorites = j_obj_get(o, "theme_favorites");
@@ -520,6 +546,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     JVal *themes = j_obj_get(o, "themes");
     if (themes && themes->t == J_OBJ) settings_apply_themes(c, themes);
     settings_apply_theme_marks(c, o);
+    settings_apply_theme_scopes(c, o);
     JVal *v;
     if ((v = j_obj_get(o, "animation"))) {
         c->animation = j_as_bool(v, c->animation);
@@ -608,6 +635,8 @@ void config_load_settings(Config *c, const char *project_root) {
     /* provider and custom-theme definitions are re-read from every scope */
     c->nproviders = 0;
     c->ncustom_themes = 0;
+    c->nworkspace_themes = 0;
+    c->nboard_themes = 0;
     if (project_root && project_root[0]) {
         snprintf(proj, sizeof proj, "%s/.fdx/settings.json", project_root);
         snprintf(local, sizeof local, "%s/.fdx/settings.local.json", project_root);
@@ -1586,6 +1615,47 @@ int config_theme_clear(const char *path) {
     JVal *theme = j_obj_take(root, "theme");
     if (!theme) { j_free(root); return 0; }
     j_free(theme);
+    return settings_root_store(path, root);
+}
+
+const char *config_theme_resolve(const Config *c, const char *workspaceId, const char *boardId,
+                                 char *scope, size_t scope_n) {
+    if (boardId && boardId[0]) {
+        for (int i = 0; i < c->nboard_themes; i++)
+            if (!strcmp(c->board_themes[i].id, boardId)) {
+                if (scope && scope_n) snprintf(scope, scope_n, "board %s", boardId);
+                return c->board_themes[i].theme;
+            }
+    }
+    if (workspaceId && workspaceId[0]) {
+        for (int i = 0; i < c->nworkspace_themes; i++)
+            if (!strcmp(c->workspace_themes[i].id, workspaceId)) {
+                if (scope && scope_n) snprintf(scope, scope_n, "workspace %s", workspaceId);
+                return c->workspace_themes[i].theme;
+            }
+    }
+    if (scope && scope_n) snprintf(scope, scope_n, "%s", config_theme_scope_label(c));
+    return c->theme;
+}
+
+int config_theme_scope_save(const char *path, const char *kind, const char *id, const char *theme) {
+    if (!path || !*path || !kind || !id || !id[0] || strlen(id) >= 64) return -1;
+    int workspace = !strcmp(kind, "workspace");
+    if (!workspace && strcmp(kind, "board")) return -1;
+    JVal *root = settings_root_load(path);
+    const char *key = workspace ? "workspaceThemes" : "boardThemes";
+    JVal *scopes = j_obj_get(root, key);
+    if (!scopes || scopes->t != J_OBJ) {
+        scopes = j_obj();
+        j_obj_set(root, key, scopes);
+    }
+    if (!theme || !theme[0]) {
+        JVal *removed = j_obj_take(scopes, id);
+        if (!removed) { j_free(root); return 0; }
+        j_free(removed);
+    } else {
+        j_obj_set(scopes, id, j_str(theme));
+    }
     return settings_root_store(path, root);
 }
 

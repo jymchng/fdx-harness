@@ -1,5 +1,5 @@
 ✻ fdx / Subagent                                                       read-only
-From main / lead-1 / coder-2                          Completed · Ns · read-only
+From main / lead-1 / coder-2 · note: needs follow-up Completed · Ns · read-only
 ⏺ Listed .
 ⏺ Read src/nested.c · cannot stat: src/nested.c
 ⏺ Created src/nested.c

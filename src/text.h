@@ -8,7 +8,8 @@
 enum { FG_DEFAULT = 0, FG_GRAY, FG_CYAN, FG_GREEN, FG_RED, FG_YELLOW,
        FG_BLUE, FG_MAGENTA };
 /* attributes */
-enum { AT_BOLD = 1, AT_DIM = 2, AT_REV = 4 };
+enum { AT_BOLD = 1, AT_DIM = 2, AT_REV = 4, AT_ITALIC = 8,
+       AT_UNDERLINE = 16, AT_STRIKE = 32 };
 
 /* decode the next codepoint; advances *i; sets *w_out to display width (1 or 2, 0 for control) */
 uint32_t utf8_next(const char *s, size_t len, size_t *i, int *w_out);
