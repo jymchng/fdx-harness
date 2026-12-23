@@ -520,21 +520,25 @@ def render_main():
         send(app, "first line", 0.3)
         send(app, "\n", 0.3)                            # Ctrl+J literal newline
         send(app, "second line", 0.3)
+        settle(app)
         goldens["19-multiline-input"] = frame(app)
 
         # 28/29 capped multiline input: 14 lines grow the box to 11 rows;
         # the hidden lines show as badges in the rules, and the badges
         # rebalance as the cursor moves up through the scroll window.
         send(app, "\n" + "\n".join("line %02d" % i for i in range(3, 15)), 0.5)
+        settle(app)
         goldens["28-multiline-capped"] = frame(app)
         send(app, "\x1b[A", 0.2)                        # Up
         send(app, "\x1b[A", 0.2)                        # Up
+        settle(app)
         goldens["29-multiline-scrolled"] = frame(app)
         send(app, "\x03", 0.4)                          # Ctrl+C clears draft
 
         # 20 pasted content (bracketed paste -> chip)
         body = "\r\n".join(f"line {i:02d} of the pasted log output" for i in range(1, 25))
         send(app, b"\x1b[200~" + body.encode() + b"\x1b[201~", 0.6)
+        settle(app)
         goldens["20-pasted-content"] = frame(app)
         send(app, "\x03", 0.5)
 
