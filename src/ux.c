@@ -1750,10 +1750,18 @@ const char *ux_mode_label(UxMode m) {
     }
 }
 
+void ux_vim_register_label(char reg, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    if (!reg) buf[0] = 0;
+    else if (reg == '+' || reg == '*') snprintf(buf, n, "clipboard");
+    else snprintf(buf, n, "register %c", reg);
+}
+
 const char *ux_vim_mode_label(int mode) {
     switch (mode) {
         case 0: return "-- INSERT --";
         case 2: return "-- VISUAL --";
+        case 3: return "-- VISUAL LINE --";
         default: return "-- NORMAL --";
     }
 }
@@ -1979,6 +1987,94 @@ void ux_collapse_note(char *buf, size_t n, size_t extra_lines) {
 
 int ux_paste_should_collapse(size_t len, size_t lines) {
     return len > UX_PASTE_MAX_CHARS || lines > UX_PASTE_MAX_LINES;
+}
+
+static const struct {
+    const char *code;
+    const char *emoji;
+    const char *description;
+    const char *category;
+} EMOJI[] = {
+    { "smile", "😄", "grinning face with smiling eyes", "Smileys" },
+    { "grin", "😁", "beaming face", "Smileys" },
+    { "heart", "❤️", "red heart", "Symbols" },
+    { "thumbsup", "👍", "thumbs up", "People" },
+    { "thumbsdown", "👎", "thumbs down", "People" },
+    { "tada", "🎉", "party popper", "Objects" },
+    { "rocket", "🚀", "rocket ship", "Objects" },
+    { "fire", "🔥", "flame", "Nature" },
+    { "warning", "⚠️", "warning sign", "Symbols" },
+    { "check", "✅", "check mark", "Symbols" },
+    { "white_check_mark", "✅", "check mark", "Symbols" },
+    { "x", "❌", "cross mark", "Symbols" },
+    { "wave", "👋", "waving hand", "People" },
+    { "eyes", "👀", "eyes", "People" },
+    { "bug", "🐛", "bug", "Nature" },
+    { "sparkles", "✨", "sparkles", "Symbols" },
+};
+
+size_t ux_emoji_count(void) { return sizeof EMOJI / sizeof EMOJI[0]; }
+
+const char *ux_emoji_code(size_t idx) { return idx < ux_emoji_count() ? EMOJI[idx].code : ""; }
+
+const char *ux_emoji_glyph(size_t idx) { return idx < ux_emoji_count() ? EMOJI[idx].emoji : ""; }
+
+const char *ux_emoji_description(size_t idx) { return idx < ux_emoji_count() ? EMOJI[idx].description : ""; }
+
+const char *ux_emoji_category(size_t idx) { return idx < ux_emoji_count() ? EMOJI[idx].category : ""; }
+
+int ux_emoji_filter(const char *query, int *rows, int max) {
+    int count = 0;
+    for (size_t i = 0; i < ux_emoji_count(); i++) {
+        if (query && query[0]) {
+            char haystack[256];
+            snprintf(haystack, sizeof haystack, "%s %s %s %s", EMOJI[i].code, EMOJI[i].emoji,
+                     EMOJI[i].description, EMOJI[i].category);
+            if (!strcasestr(haystack, query)) continue;
+        }
+        if (rows && count < max) rows[count] = (int)i;
+        count++;
+    }
+    return count;
+}
+
+int ux_emoji_complete(const char *code, char *out, size_t n) {
+    if (!code || !out || n == 0) return -1;
+    for (size_t i = 0; i < ux_emoji_count(); i++) {
+        if (strcasecmp(EMOJI[i].code, code)) continue;
+        int written = snprintf(out, n, ":%s:", EMOJI[i].code);
+        return written > 0 && (size_t)written < n ? 0 : -1;
+    }
+    return -1;
+}
+
+int ux_emoji_expand(const char *in, char *out, size_t n) {
+    if (!in || !out || n == 0) return -1;
+    size_t used = 0;
+    for (size_t i = 0; in[i]; ) {
+        if (in[i] == ':') {
+            const char *close = strchr(in + i + 1, ':');
+            size_t code_len = close ? (size_t)(close - (in + i + 1)) : 0;
+            if (close && code_len > 0 && code_len < 32) {
+                for (size_t k = 0; k < sizeof EMOJI / sizeof EMOJI[0]; k++) {
+                    if (strlen(EMOJI[k].code) != code_len ||
+                        strncasecmp(in + i + 1, EMOJI[k].code, code_len))
+                        continue;
+                    size_t elen = strlen(EMOJI[k].emoji);
+                    if (used + elen + 1 > n) return -1;
+                    memcpy(out + used, EMOJI[k].emoji, elen);
+                    used += elen;
+                    i = (size_t)(close - in) + 1;
+                    goto next;
+                }
+            }
+        }
+        if (used + 2 > n) return -1;
+        out[used++] = in[i++];
+    next:;
+    }
+    out[used] = 0;
+    return (int)used;
 }
 
 int ux_hist_match(const char *entry, const char *query) {
@@ -2249,6 +2345,8 @@ int ux_theme_add_custom(const char *name, const int slots[UXC_SLOT_COUNT], char 
     g_ncustom++;
     return 0;
 }
+
+UxColorSlot ux_shell_ink(int shell_mode) { return shell_mode ? UXC_WARNING : UXC_ACCENT; }
 
 int ux_color(UxColorSlot slot) {
     if (slot >= UXC_SLOT_COUNT) return FG_DEFAULT;
