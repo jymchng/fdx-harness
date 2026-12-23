@@ -111,6 +111,17 @@ static const ToolDecl TOOLS[] = {
       "\"task_id\":{\"type\":\"string\",\"description\":\"Alias for agent (older clients)\"},"
       "\"block\":{\"type\":\"boolean\",\"description\":\"Wait for completion (default true)\"},"
       "\"timeout\":{\"type\":\"integer\",\"description\":\"Maximum wait in milliseconds (default 30000, at most 600000)\"}}}" },
+    { "AskUserQuestion",
+      "Ask the user one or more short questions when a decision cannot be "
+      "made from the code alone. Each question has a header, an optional "
+      "multiSelect flag and 2-4 options with a label and description. The "
+      "user's answer comes back as the tool result.",
+      "{\"type\":\"object\",\"properties\":{\"questions\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"q"
+      "uestion\":{\"type\":\"string\",\"description\":\"The question to ask\"},\"header\":{\"type\":\"string\",\"descriptio"
+      "n\":\"Short label (max ~12 chars)\"},\"multiSelect\":{\"type\":\"boolean\",\"description\":\"Allow more than one"
+      " answer\"},\"options\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"label\":{\"type\":\"string\","
+      "\"description\":\"Option label\"},\"description\":{\"type\":\"string\",\"description\":\"What the option means\"}}"
+      ",\"required\":[\"label\"]}}},\"required\":[\"question\",\"options\"]}}},\"required\":[\"questions\"]}" },
     { "TodoWrite",
       "Replace the session's todo checklist. Use it to track multi-step work: "
       "one item per step, with its current status.",

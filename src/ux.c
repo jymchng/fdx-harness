@@ -2689,6 +2689,34 @@ void ux_token_counter(long tokens, char *buf, size_t n) {
     else snprintf(buf, n, "\u2193 %.1fk tokens", (double)tokens / 1000.0);
 }
 
+char *ux_questions_text(const char *json) {
+    JVal *in = json && *json ? j_parse(json, strlen(json)) : NULL;
+    JVal *qs = in ? j_obj_get(in, "questions") : NULL;
+    if (!qs || qs->t != J_ARR || j_arr_len(qs) == 0) { j_free(in); return NULL; }
+    Sb b; sb_init(&b);
+    for (size_t i = 0; i < j_arr_len(qs); i++) {
+        JVal *q = j_arr_get(qs, i);
+        const char *header = j_as_str(j_obj_get(q, "header"), "");
+        const char *question = j_as_str(j_obj_get(q, "question"), "");
+        if (!question[0]) { sb_free(&b); j_free(in); return NULL; }
+        if (i) sb_add(&b, "\n");
+        if (header[0]) sb_addf(&b, "%s: ", header);
+        sb_addf(&b, "%s\n", question);
+        JVal *opts = j_obj_get(q, "options");
+        for (size_t k = 0; opts && k < j_arr_len(opts); k++) {
+            JVal *o = j_arr_get(opts, k);
+            const char *label = j_as_str(j_obj_get(o, "label"), "");
+            const char *desc = j_as_str(j_obj_get(o, "description"), "");
+            if (!label[0]) continue;
+            sb_addf(&b, "  %zu. %s%s%s\n", k + 1, label, desc[0] ? " - " : "", desc);
+        }
+        if (j_as_bool(j_obj_get(q, "multiSelect"), 0))
+            sb_add(&b, "  (multiple answers allowed)\n");
+    }
+    j_free(in);
+    return b.s;
+}
+
 void ux_shell_profile_label(const char *profile, char *buf, size_t n) {
     if (!buf || n == 0) return;
     snprintf(buf, n, "profile: %s", profile && profile[0] ? profile : "custom");

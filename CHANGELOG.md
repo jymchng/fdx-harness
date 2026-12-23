@@ -7,6 +7,10 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `AskUserQuestion` lets the model ask up to four short questions. The
+  question and options render in the approval pane, the answer field opens for
+  typing, and the answer (or a dismissal notice) returns as the tool result.
+  `ux_questions_text` is covered by `test_ux`.
 - The working status row shows an output-token counter (`↓ N tokens`) as the
   reply streams, estimated from streamed characters; `ux_estimate_tokens` and
   `ux_token_counter` are covered by `test_ux`.
