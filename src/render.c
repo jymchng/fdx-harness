@@ -671,7 +671,9 @@ static void render_input_content(Editor *e, int width, InputRender *ir) {
     Sb *rows = NULL; size_t nrow = 0, cap = 0;
     Sb cur; sb_init(&cur);
     int x = 0;
-    int cursor_set = 0;
+    int cursor_set = 0, cursor_row = -1;
+    size_t cursor_prefix = 0;
+    uint32_t cursor_cp = ' ';
     size_t len = e->buf.len;
     size_t i = 0;
 
@@ -681,18 +683,18 @@ static void render_input_content(Editor *e, int width, InputRender *ir) {
 
     while (i <= len) {
         if (i == len) {
-            if (!cursor_set && i == e->cur) { ir->cur_row = (int)nrow; ir->cur_col = 2 + x; ir->cur_cp = ' '; cursor_set = 1; }
+            if (!cursor_set && i == e->cur) { cursor_row = (int)nrow; cursor_prefix = cur.len; cursor_cp = ' '; cursor_set = 1; }
             break;
         }
         if (e->buf.s[i] == '\n') {
-            if (!cursor_set && i == e->cur) { ir->cur_row = (int)nrow; ir->cur_col = 2 + x; ir->cur_cp = ' '; cursor_set = 1; }
+            if (!cursor_set && i == e->cur) { cursor_row = (int)nrow; cursor_prefix = cur.len; cursor_cp = ' '; cursor_set = 1; }
             IPUSH_ROW();
             i++;
             continue;
         }
         int cw; uint32_t cp = utf8_next(e->buf.s, len, &i, &cw);
         if (!cursor_set && i - (size_t)(cw > 1 ? cw : 1) == e->cur) {
-            ir->cur_row = (int)nrow; ir->cur_col = 2 + x; ir->cur_cp = cp; cursor_set = 1;
+            cursor_row = (int)nrow; cursor_prefix = cur.len; cursor_cp = cp; cursor_set = 1;
         }
         if (x + cw > w && x > 0) {
             IPUSH_ROW();
@@ -700,21 +702,26 @@ static void render_input_content(Editor *e, int width, InputRender *ir) {
         sb_add_cp(&cur, cp);
         x += cw;
     }
-    if (!cursor_set) { ir->cur_row = (int)nrow; ir->cur_col = 2 + x; ir->cur_cp = ' '; }
-    int saved_row = ir->cur_row, saved_col = ir->cur_col;
-    uint32_t saved_cp = ir->cur_cp;
+    if (!cursor_set) { cursor_row = (int)nrow; cursor_prefix = cur.len; cursor_cp = ' '; }
     IPUSH_ROW(); /* flush last row */
 
+    /* the cursor is placed in visual columns: an RTL run displays reversed,
+     * so the logical offset maps from the right edge of its run */
+    int saved_col = 2;
+    if (cursor_row >= 0 && (size_t)cursor_row < nrow)
+        saved_col = 2 + utf8_bidi_col(rows[cursor_row].s, cursor_prefix);
     /* convert to SegLines: first row gets "> ", others "  " */
     memset(ir, 0, sizeof *ir);
-    ir->cur_row = saved_row;
+    ir->cur_row = cursor_row;
     ir->cur_col = saved_col;
-    ir->cur_cp = saved_cp;
+    ir->cur_cp = cursor_cp;
     for (size_t r = 0; r < nrow; r++) {
         SegLine l; memset(&l, 0, sizeof l);
         seg_add(&l, r == 0 ? "> " : "  ", r == 0 ? ux_color(UXC_ACCENT) : FG_DEFAULT,
                 r == 0 ? AT_BOLD : 0);
-        seg_add(&l, rows[r].s, FG_DEFAULT, 0);
+        char *disp = utf8_bidi_display(rows[r].s);
+        seg_add(&l, disp, FG_DEFAULT, 0);
+        free(disp);
         sb_free(&rows[r]);
         if (ir->n == ir->cap) { ir->cap = ir->cap ? ir->cap * 2 : 4; ir->lines = xrealloc(ir->lines, ir->cap * sizeof *ir->lines); }
         ir->lines[ir->n++] = l;

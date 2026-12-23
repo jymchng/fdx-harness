@@ -140,6 +140,25 @@ int main(void) {
     CHECK(utf8_has_rtl("abc \u05D0\u05D1 xyz"));
     CHECK(!utf8_has_rtl("plain ascii"));
 
+    /* bidi display: cursor maps from the right edge of an RTL run */
+    const char *brow = "abc \u05D0\u05D1\u05D2";
+    CHECK(utf8_bidi_col(brow, 4) == 7);    /* before the run: its right edge */
+    CHECK(utf8_bidi_col(brow, 6) == 6);    /* after one RTL char */
+    CHECK(utf8_bidi_col(brow, 10) == 7);   /* after the run */
+    CHECK(utf8_bidi_col("abcd", 2) == 2);  /* no RTL: prefix width */
+    /* LTR code runs are isolated inside RTL text; brackets mirror */
+    char *bd = utf8_bidi_display("see src/main.c \u05D0");
+    CHECK(bd && strstr(bd, "\xE2\x81\xA6src/main.c\xE2\x81\xA9"));
+    free(bd);
+    bd = utf8_bidi_display("plain");
+    CHECK(bd && strcmp(bd, "plain") == 0);
+    free(bd);
+    CHECK(utf8_mirror_bracket('(') == ')');
+    CHECK(utf8_mirror_bracket('[') == ']');
+    bd = utf8_bidi_display("\u05D0(");
+    CHECK(bd && strstr(bd, ")"));
+    free(bd);
+
     if (fails == 0) { printf("test_text: OK\n"); return 0; }
     return 1;
 }

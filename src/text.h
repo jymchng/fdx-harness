@@ -30,6 +30,11 @@ int utf8_canonical_eq(const char *a, const char *b);
 /* Right-to-left script detection (Hebrew/Arabic blocks). */
 int utf8_cp_rtl(uint32_t cp);
 int utf8_has_rtl(const char *s);
+/* Simplified bidi display support (LTR paragraph): visual column of a logical
+ * offset, LRI/PDI isolation of code runs in RTL text, bracket mirroring. */
+int utf8_bidi_col(const char *row, size_t prefix_bytes);
+char *utf8_bidi_display(const char *s);
+uint32_t utf8_mirror_bracket(uint32_t cp);
 int str_disp_width(const char *s);
 /* append the UTF-8 encoding of one codepoint to a string builder */
 void sb_add_cp(Sb *b, uint32_t cp);
