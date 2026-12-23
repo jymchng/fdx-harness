@@ -65,6 +65,12 @@ typedef struct {
     /* POPUP_THEME live preview: original theme and whether it is previewing */
     int theme_before;
     int theme_preview;
+    /* 0 = list, 1 = role editor, 2 = rename input, 3 = delete confirm */
+    int theme_mode;
+    int theme_role;
+    int theme_slots[9];
+    char theme_name[32];
+    char theme_original[32];
     /* POPUP_SETTINGS: search, row mapping, baseline and confirmation state */
     char query[64];
     int settings_rows[16];

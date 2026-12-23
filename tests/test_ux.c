@@ -34,6 +34,32 @@ static void test_command_registry(void) {
     CHECK(ux_theme_find("LIGHT") == 1);
     CHECK(ux_theme_find("no-such-theme") == -1);
 
+    ux_theme_clear_custom();
+    size_t builtin_themes = ux_theme_count();
+    int custom_slots[UXC_SLOT_COUNT] = { 0, 1, 2, 3, 4, 5, 5, 6, 7 };
+    char theme_err[128];
+    CHECK(ux_theme_add_custom("ocean", custom_slots, theme_err, sizeof theme_err) == 0);
+    CHECK(ux_theme_count() == builtin_themes + 1);
+    int ocean = ux_theme_find("OCEAN");
+    CHECK(ocean == (int)builtin_themes);
+    ux_theme_set((size_t)ocean);
+    CHECK(ux_color(UXC_ACCENT) == FG_CYAN);
+    CHECK(ux_color(UXC_MENTION) == FG_MAGENTA);
+    int stored_slots[UXC_SLOT_COUNT];
+    CHECK(ux_theme_slots((size_t)ocean, stored_slots) == 0 && stored_slots[8] == FG_MAGENTA);
+    CHECK(ux_theme_is_custom((size_t)ocean));
+    CHECK(!ux_theme_is_custom(0));
+    int preview_slots[UXC_SLOT_COUNT] = { 0, 1, 4, 3, 4, 5, 5, 6, 7 };
+    ux_theme_preview(preview_slots);
+    CHECK(ux_color(UXC_ACCENT) == FG_RED);
+    ux_theme_preview_end();
+    CHECK(ux_color(UXC_ACCENT) == FG_CYAN);
+    CHECK(ux_theme_add_custom("ocean", custom_slots, theme_err, sizeof theme_err) == -1);
+    CHECK(ux_theme_add_custom("dark", custom_slots, theme_err, sizeof theme_err) == -1);
+    CHECK(ux_theme_add_custom("", custom_slots, theme_err, sizeof theme_err) == -1);
+    ux_theme_clear_custom();
+    CHECK(ux_theme_count() == builtin_themes);
+
     const UxCmd *clear = ux_command_find("/clear");
     CHECK(clear != NULL && ux_command_find("/reset") == clear);
     CHECK(strcmp(ux_command_alias("/quit"), "/exit") == 0);

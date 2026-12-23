@@ -86,3 +86,38 @@ committing and keeping it across launches. The implementation:
 - applies the stored theme on startup through the existing settings loader.
 
 The same persistence now applies to `/theme <name>` and `/config theme=<name>`.
+
+## Custom theme definitions
+
+Follow-up: user palettes in `settings.json` under `themes`:
+
+```json
+{"theme":"ocean","themes":{"ocean":{"accent":"cyan","mention":"blue"}}}
+```
+
+- Roles: `text`, `dim`, `accent`, `success`, `error`, `warning`, `permission`,
+  `plan`, `mention`.
+- Colors: `default`, `gray`, `cyan`, `green`, `red`, `yellow`, `blue`,
+  `magenta` (or 0-7).
+- Missing roles inherit the dark defaults; an unknown role or color skips that
+  theme rather than storing a half-valid palette.
+- Custom names join the picker after the built-ins, so they get the same live
+  preview, `Esc` restore and persisted selection.
+- Registration happens at startup after settings load; built-in name
+  collisions and the custom-theme cap are rejected.
+- `config_theme_save` still rewrites only the `theme` key atomically, so the
+  `themes` block (and any unknown keys) survive.
+
+## Theme editor
+
+The picker now has an editor workflow for user palettes:
+
+- `n` starts a new theme from the active palette; `c` clones any selected
+  theme (built-ins can be cloned but not edited).
+- `e` edits a custom theme: Up/Down chooses a role, Left/Right or Enter cycles
+  its color, `s` saves. Every change previews live through a temporary UX
+  palette; Esc cancels without touching the stored theme.
+- `r` renames a custom theme inline; `d` asks for confirmation before delete.
+- Saves, renames and deletes update `themes` in settings atomically and keep
+  unknown keys; the active `theme` name follows a rename/delete.
+- Built-ins are read-only and remain first in the picker.

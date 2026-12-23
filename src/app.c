@@ -607,7 +607,10 @@ Attachment *app_add_image_attachment(App *ap, const char *path) {
 
 void app_popup_close(App *ap) {
     Popup *p = &ap->popup;
-    if (p->kind == POPUP_THEME && p->theme_preview) ux_theme_set((size_t)p->theme_before);
+    if (p->kind == POPUP_THEME) {
+        if (p->theme_preview) ux_theme_set((size_t)p->theme_before);
+        ux_theme_preview_end();
+    }
     fs_free_list(p->all_items, p->nall);
     fs_free_list(p->all_descs, p->nall);
     if (p->files) fileindex_release(ap->files, p->files);
@@ -801,17 +804,197 @@ static void app_build_model_popup_ex(App *ap, int with_default) {
 
 void app_build_model_popup(App *ap) { app_build_model_popup_ex(ap, 0); }
 
+static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n);
+
+static const char *const THEME_ROLE_LABELS[] = {
+    "Text", "Dim", "Accent", "Success", "Error", "Warning", "Permission", "Plan", "Mention",
+};
+static const char *const THEME_COLOR_LABELS[] = {
+    "default", "gray", "cyan", "green", "red", "yellow", "blue", "magenta",
+};
+
+static void app_theme_update_notice(App *ap) {
+    Popup *p = &ap->popup;
+    switch (p->theme_mode) {
+        case 1:
+            snprintf(p->notice, sizeof p->notice,
+                     "Editing \"%s\" · ↑/↓ role · ←/→ color · s save · Esc cancel", p->theme_name);
+            break;
+        case 2:
+            snprintf(p->notice, sizeof p->notice,
+                     "Rename \"%s\" to: %s_ · Enter save · Esc cancel", p->theme_original, p->theme_name);
+            break;
+        case 3:
+            snprintf(p->notice, sizeof p->notice,
+                     "Delete \"%s\"? Enter delete · Esc cancel", p->theme_original);
+            break;
+        default:
+            snprintf(p->notice, sizeof p->notice,
+                     "↑/↓ preview · Enter select · n new · c clone · e edit · r rename · d delete · Esc close");
+            break;
+    }
+}
+
+static int app_custom_theme_index(Config *c, const char *name) {
+    for (int i = 0; i < c->ncustom_themes; i++)
+        if (!strcmp(c->custom_themes[i].name, name)) return i;
+    return -1;
+}
+
+static void app_custom_theme_put(Config *c, const char *name, const int slots[9]) {
+    int at = app_custom_theme_index(c, name);
+    if (at < 0) {
+        if (c->ncustom_themes >= FDX_MAX_CUSTOM_THEMES) return;
+        at = c->ncustom_themes++;
+        snprintf(c->custom_themes[at].name, sizeof c->custom_themes[at].name, "%s", name);
+    }
+    memcpy(c->custom_themes[at].slot, slots, sizeof c->custom_themes[at].slot);
+}
+
+static void app_custom_theme_remove(Config *c, const char *name) {
+    int at = app_custom_theme_index(c, name);
+    if (at < 0) return;
+    for (int i = at; i + 1 < c->ncustom_themes; i++) c->custom_themes[i] = c->custom_themes[i + 1];
+    c->ncustom_themes--;
+}
+
+static void app_theme_register_custom(App *ap) {
+    ux_theme_clear_custom();
+    for (int i = 0; i < ap->cfg.ncustom_themes; i++) {
+        char err[128];
+        (void)ux_theme_add_custom(ap->cfg.custom_themes[i].name, ap->cfg.custom_themes[i].slot,
+                                 err, sizeof err);
+    }
+    int active = ux_theme_find(ap->cfg.theme);
+    if (active >= 0) ux_theme_set((size_t)active);
+}
+
+static void app_theme_begin_edit(App *ap, const char *name, const int slots[9], const char *original) {
+    Popup *p = &ap->popup;
+    p->theme_mode = 1;
+    p->theme_role = 0;
+    memcpy(p->theme_slots, slots, sizeof p->theme_slots);
+    snprintf(p->theme_name, sizeof p->theme_name, "%s", name);
+    snprintf(p->theme_original, sizeof p->theme_original, "%s", original ? original : "");
+    app_build_theme_popup(ap);
+}
+
 void app_build_theme_popup(App *ap) {
-    size_t n = ux_theme_count();
-    char **items = xmalloc((n + 1) * sizeof *items);
-    char **descs = xmalloc((n + 1) * sizeof *descs);
-    for (size_t i = 0; i < n; i++) {
-        items[i] = xstrdup(ux_theme_name(i));
-        descs[i] = xstrdup(ux_theme_get() == i ? "active" : "");
+    Popup *p = &ap->popup;
+    int sel = p->sel, before = p->theme_before, preview = p->theme_preview;
+    int mode = p->theme_mode, role = p->theme_role, slots[9];
+    memcpy(slots, p->theme_slots, sizeof slots);
+    char name[32], original[32];
+    snprintf(name, sizeof name, "%s", p->theme_name);
+    snprintf(original, sizeof original, "%s", p->theme_original);
+
+    size_t n;
+    char **items;
+    char **descs;
+    if (mode == 1) {
+        n = UXC_SLOT_COUNT;
+        items = xmalloc((n + 1) * sizeof *items);
+        descs = xmalloc((n + 1) * sizeof *descs);
+        for (size_t i = 0; i < n; i++) {
+            items[i] = xstrdup(THEME_ROLE_LABELS[i]);
+            descs[i] = xstrdupf("%s%s", THEME_COLOR_LABELS[slots[i] & 7],
+                               (int)i == role ? " · editing" : "");
+        }
+    } else {
+        n = ux_theme_count();
+        items = xmalloc((n + 1) * sizeof *items);
+        descs = xmalloc((n + 1) * sizeof *descs);
+        for (size_t i = 0; i < n; i++) {
+            items[i] = xstrdup(ux_theme_name(i));
+            descs[i] = xstrdupf("%s%s", ux_theme_is_custom(i) ? "custom" : "built-in",
+                               ux_theme_get() == i ? " · active" : "");
+        }
     }
     popup_set_owned(ap, POPUP_THEME, items, descs, n);
-    ap->popup.theme_before = (int)ux_theme_get();
-    ap->popup.theme_preview = 0;
+
+    p = &ap->popup;
+    p->theme_before = before;
+    p->theme_preview = preview;
+    p->theme_mode = mode;
+    p->theme_role = role;
+    memcpy(p->theme_slots, slots, sizeof slots);
+    snprintf(p->theme_name, sizeof p->theme_name, "%s", name);
+    snprintf(p->theme_original, sizeof p->theme_original, "%s", original);
+    p->sel = (int)n == 0 ? 0 : (sel >= (int)n ? (int)n - 1 : sel);
+    if (mode == 1) ux_theme_preview(p->theme_slots);
+    else ux_theme_preview_end();
+    app_theme_update_notice(ap);
+}
+
+static void app_open_theme_popup(App *ap) {
+    app_popup_close(ap);
+    Popup *p = &ap->popup;
+    p->theme_before = (int)ux_theme_get();
+    p->theme_mode = 0;
+    app_build_theme_popup(ap);
+}
+
+static void app_theme_unique_name(const char *base, char *out, size_t n) {
+    snprintf(out, n, "%s", base);
+    for (int i = 2; ux_theme_find(out) >= 0 && i < 100; i++) snprintf(out, n, "%s-%d", base, i);
+}
+
+static void app_theme_save_edit(App *ap) {
+    Popup *p = &ap->popup;
+    char path[1024];
+    perm_scope_path(ap, "user", path, sizeof path);
+    if (config_custom_theme_save(path, p->theme_name, p->theme_slots) != 0) {
+        sys_msg_error(ap, "Could not save the custom theme.");
+        return;
+    }
+    app_custom_theme_put(&ap->cfg, p->theme_name, p->theme_slots);
+    snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%s", p->theme_name);
+    (void)config_theme_save(path, p->theme_name);
+    p->theme_mode = 0;
+    ux_theme_preview_end();
+    app_theme_register_custom(ap);
+    app_build_theme_popup(ap);
+    ap->dirty = 1;
+}
+
+static void app_theme_commit_rename(App *ap) {
+    Popup *p = &ap->popup;
+    char path[1024];
+    perm_scope_path(ap, "user", path, sizeof path);
+    if (!strcmp(p->theme_original, p->theme_name)) { p->theme_mode = 0; app_build_theme_popup(ap); return; }
+    if (config_custom_theme_rename(path, p->theme_original, p->theme_name) != 0) {
+        sys_msg_error(ap, "Could not rename the theme (the name may already exist).");
+        return;
+    }
+    int at = app_custom_theme_index(&ap->cfg, p->theme_original);
+    if (at >= 0) snprintf(ap->cfg.custom_themes[at].name, sizeof ap->cfg.custom_themes[at].name, "%s", p->theme_name);
+    if (!strcmp(ap->cfg.theme, p->theme_original)) {
+        snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%s", p->theme_name);
+        (void)config_theme_save(path, p->theme_name);
+    }
+    p->theme_mode = 0;
+    app_theme_register_custom(ap);
+    app_build_theme_popup(ap);
+    ap->dirty = 1;
+}
+
+static void app_theme_commit_delete(App *ap) {
+    Popup *p = &ap->popup;
+    char path[1024];
+    perm_scope_path(ap, "user", path, sizeof path);
+    if (config_custom_theme_delete(path, p->theme_original) != 0) {
+        sys_msg_error(ap, "Could not delete the theme.");
+        return;
+    }
+    app_custom_theme_remove(&ap->cfg, p->theme_original);
+    if (!strcmp(ap->cfg.theme, p->theme_original)) {
+        snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "dark");
+        (void)config_theme_save(path, "dark");
+    }
+    p->theme_mode = 0;
+    app_theme_register_custom(ap);
+    app_build_theme_popup(ap);
+    ap->dirty = 1;
 }
 
 /* defined with the permission scope helpers below */
@@ -1372,7 +1555,7 @@ void app_popup_accept(App *ap) {
         for (size_t i = 0; i < ux_theme_count(); i++)
             if (strcmp(ux_theme_name(i), ap->popup.items[ap->popup.sel]) == 0) {
                 ux_theme_set(i);
-                snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%.15s", ux_theme_name(i));
+                snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%s", ux_theme_name(i));
                 char path[1024];
                 perm_scope_path(ap, "user", path, sizeof path);
                 (void)config_theme_save(path, ux_theme_name(i));
@@ -2363,7 +2546,7 @@ void app_do_command(App *ap, const char *line) {
                 for (size_t i = 0; i < ux_theme_count(); i++)
                     if (!strcasecmp(ux_theme_name(i), val)) {
                         ux_theme_set(i);
-                        snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%.15s", val);
+                        snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%s", ux_theme_name(i));
                         char path[1024];
                         perm_scope_path(ap, "user", path, sizeof path);
                         (void)config_theme_save(path, ux_theme_name(i));
@@ -2404,7 +2587,7 @@ void app_do_command(App *ap, const char *line) {
             for (size_t i = 0; i < ux_theme_count(); i++)
                 if (!strcasecmp(ux_theme_name(i), arg)) {
                     ux_theme_set(i);
-                    snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%.15s", ux_theme_name(i));
+                    snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%s", ux_theme_name(i));
                     char path[1024];
                     perm_scope_path(ap, "user", path, sizeof path);
                     (void)config_theme_save(path, ux_theme_name(i));
@@ -2413,7 +2596,7 @@ void app_do_command(App *ap, const char *line) {
                     return;
                 }
             sys_msg_error(ap, "Unknown theme — try /theme for the list.");
-        } else app_build_theme_popup(ap);
+        } else app_open_theme_popup(ap);
     } else if (!strcmp(cmd, "/status")) {
         TuiSession *t = ap->cur;
         if (!t) { sys_msg(ap, "No session attached."); return; }
@@ -2869,28 +3052,60 @@ static void dispatch_conversation(App *ap, Key *k) {
             case K_UP:
                 if (ap->popup.sel > 0) ap->popup.sel--;
                 if (ap->popup.kind == POPUP_THEME) {
-                    ux_theme_set((size_t)ap->popup.sel);
-                    ap->popup.theme_preview = 1;
-                    ap->dirty = 1;
+                    if (ap->popup.theme_mode == 1) {
+                        ap->popup.theme_role = ap->popup.sel;
+                        app_build_theme_popup(ap);
+                    } else if (ap->popup.theme_mode == 0) {
+                        ux_theme_set((size_t)ap->popup.sel);
+                        ap->popup.theme_preview = 1;
+                        ap->dirty = 1;
+                    }
                 }
                 if (ap->popup.kind == POPUP_PROFILES) app_profiles_update_notice(ap);
                 return;
             case K_DOWN:
                 if (ap->popup.sel < (int)ap->popup.n - 1) ap->popup.sel++;
                 if (ap->popup.kind == POPUP_THEME) {
-                    ux_theme_set((size_t)ap->popup.sel);
-                    ap->popup.theme_preview = 1;
-                    ap->dirty = 1;
+                    if (ap->popup.theme_mode == 1) {
+                        ap->popup.theme_role = ap->popup.sel;
+                        app_build_theme_popup(ap);
+                    } else if (ap->popup.theme_mode == 0) {
+                        ux_theme_set((size_t)ap->popup.sel);
+                        ap->popup.theme_preview = 1;
+                        ap->dirty = 1;
+                    }
                 }
                 if (ap->popup.kind == POPUP_PROFILES) app_profiles_update_notice(ap);
                 return;
             case K_LEFT:
                 if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, -1); return; }
+                if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode == 1) {
+                    int role = ap->popup.theme_role;
+                    ap->popup.theme_slots[role] = (ap->popup.theme_slots[role] + 7) % 8;
+                    app_build_theme_popup(ap);
+                    return;
+                }
                 break;
             case K_RIGHT:
                 if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, 1); return; }
+                if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode == 1) {
+                    int role = ap->popup.theme_role;
+                    ap->popup.theme_slots[role] = (ap->popup.theme_slots[role] + 1) % 8;
+                    app_build_theme_popup(ap);
+                    return;
+                }
                 break;
             case K_ENTER:
+                if (ap->popup.kind == POPUP_THEME) {
+                    if (ap->popup.theme_mode == 1) {
+                        int role = ap->popup.theme_role;
+                        ap->popup.theme_slots[role] = (ap->popup.theme_slots[role] + 1) % 8;
+                        app_build_theme_popup(ap);
+                        return;
+                    }
+                    if (ap->popup.theme_mode == 2) { app_theme_commit_rename(ap); return; }
+                    if (ap->popup.theme_mode == 3) { app_theme_commit_delete(ap); return; }
+                }
                 if (ap->popup.kind == POPUP_PROFILES) { app_profiles_enter(ap); return; }
                 if (ap->popup.kind == POPUP_SETTINGS && ap->popup.confirm_leave) {
                     app_popup_close(ap);
@@ -2911,6 +3126,12 @@ static void dispatch_conversation(App *ap, Key *k) {
                 /* fall through */
             case K_TAB: app_popup_accept(ap); return;
             case K_ESC:
+                if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode != 0) {
+                    ap->popup.theme_mode = 0;
+                    ux_theme_preview_end();
+                    app_build_theme_popup(ap);
+                    return;
+                }
                 if (ap->popup.kind == POPUP_PROFILES) {
                     Popup *p = &ap->popup;
                     if (p->profile_mode != 0) {
@@ -2966,6 +3187,47 @@ static void dispatch_conversation(App *ap, Key *k) {
                 if (k->cp == 'y') { ed_yank_pop(e); popup_after_edit(ap); }
                 return;
             case K_CHAR: {
+                if (ap->popup.kind == POPUP_THEME) {
+                    Popup *p = &ap->popup;
+                    if (p->theme_mode == 1) {
+                        if (k->cp == 's') app_theme_save_edit(ap);
+                    } else if (p->theme_mode == 2) {
+                        if (k->cp >= 32 && k->cp < 127 && strlen(p->theme_name) + 1 < sizeof p->theme_name) {
+                            size_t len = strlen(p->theme_name);
+                            p->theme_name[len] = (char)k->cp;
+                            p->theme_name[len + 1] = 0;
+                            app_build_theme_popup(ap);
+                        }
+                    } else if (p->theme_mode == 0 && p->n > 0) {
+                        const char *name = ux_theme_name((size_t)p->sel);
+                        int slots[UXC_SLOT_COUNT];
+                        if (k->cp == 'n') {
+                            (void)ux_theme_slots(ux_theme_get(), slots);
+                            char unique[32];
+                            app_theme_unique_name("custom", unique, sizeof unique);
+                            app_theme_begin_edit(ap, unique, slots, "");
+                        } else if (k->cp == 'c') {
+                            (void)ux_theme_slots((size_t)p->sel, slots);
+                            char base[32], unique[32];
+                            snprintf(base, sizeof base, "%s-copy", name);
+                            app_theme_unique_name(base, unique, sizeof unique);
+                            app_theme_begin_edit(ap, unique, slots, "");
+                        } else if (k->cp == 'e' && ux_theme_is_custom((size_t)p->sel)) {
+                            (void)ux_theme_slots((size_t)p->sel, slots);
+                            app_theme_begin_edit(ap, name, slots, name);
+                        } else if (k->cp == 'r' && ux_theme_is_custom((size_t)p->sel)) {
+                            p->theme_mode = 2;
+                            snprintf(p->theme_original, sizeof p->theme_original, "%s", name);
+                            snprintf(p->theme_name, sizeof p->theme_name, "%s", name);
+                            app_build_theme_popup(ap);
+                        } else if (k->cp == 'd' && ux_theme_is_custom((size_t)p->sel)) {
+                            p->theme_mode = 3;
+                            snprintf(p->theme_original, sizeof p->theme_original, "%s", name);
+                            app_build_theme_popup(ap);
+                        }
+                    }
+                    return;
+                }
                 if (ap->popup.kind == POPUP_PROFILES) {
                     Popup *p = &ap->popup;
                     if (p->profile_mode == 1 || p->profile_mode == 2) {
@@ -3034,6 +3296,12 @@ static void dispatch_conversation(App *ap, Key *k) {
                 return;
             }
             case K_BSP:
+                if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode == 2) {
+                    size_t len = strlen(ap->popup.theme_name);
+                    if (len > 0) ap->popup.theme_name[len - 1] = 0;
+                    app_build_theme_popup(ap);
+                    return;
+                }
                 if (ap->popup.kind == POPUP_PROFILES) {
                     Popup *p = &ap->popup;
                     char *field = (p->profile_mode == 1 || p->profile_mode == 2)
