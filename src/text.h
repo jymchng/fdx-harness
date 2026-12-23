@@ -60,6 +60,12 @@ int  segline_width(const SegLine *l);
    `fp`/`rp` are prefixes for the first / continuation lines (drawn as their own
    segments). Body text gets bfg/battr. *out must be an uninitialized SegLines;
    it is initialized here. */
+/* Starter project memory for /init: a short AGENTS.md draft from the project
+ * path, an optional README text and the top-level entries (fs_list_dir names,
+ * directories end in '/'). Caller frees. */
+char *text_project_memory(const char *project, const char *readme,
+                          const char *const *entries, size_t n);
+
 void wrap_text(const char *text, int width,
                const char *fp, int ffg, int fattr,
                const char *rp, int rfg, int rattr,
