@@ -2642,6 +2642,8 @@ void app_show_help(App *ap) {
 }
 
 /* ---- slash commands ---- */
+static void skills_load(App *ap);   /* defined with the main loop */
+
 static void cmd_help(App *ap) {
     Sb b; sb_init(&b);
     sb_add(&b, "Commands:\n");
@@ -3825,7 +3827,14 @@ void app_do_command(App *ap, const char *line) {
             sys_msg(ap, "Nothing to undo.");
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
     else if (!strcmp(cmd, "/init")) cmd_init(ap);
-    else if (!strcmp(cmd, "/skills")) {
+    else if (!strcmp(cmd, "/reload-skills")) {
+        /* pick up SKILL.md files added or edited since startup */
+        skills_load(ap);
+        char note[96];
+        snprintf(note, sizeof note, "Reloaded %zu skill%s.",
+                 ap->skills.n, ap->skills.n == 1 ? "" : "s");
+        sys_msg(ap, note);
+    } else if (!strcmp(cmd, "/skills")) {
         char *text = skills_list_text(&ap->skills);
         sys_msg(ap, text);
         free(text);
