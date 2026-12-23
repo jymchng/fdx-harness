@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Haiku 5.5 with high effort · API Usage Billing
+ ▝▝   ▝▝   /data/tmp/parity-errors-claude
+
+
+❯ /clear
+
+❯ MOCK_FAULT=401x10
+
+❯ /clear
+
+❯ MOCK_FAULT=401x10
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+
+
+
+
+
+
+
+
+
+
+
+✻ 401 injected mock fault 401 · retrying in 7s · attempt 5/10
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Press up to edit queued messages
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt

@@ -313,36 +313,11 @@ static void hist_decode(const char *s, size_t n, Sb *out) {
     }
 }
 
-int ed_history_load(Editor *e, const char *path) {
-    char *data = NULL;
-    size_t len = 0;
-    if (!path || fs_read_file(path, &data, &len) != 0) { free(data); return 0; }
-    int added = 0;
-    size_t i = 0;
-    while (i < len) {
-        size_t j = i;
-        while (j < len && data[j] != '\n') j++;
-        Sb dec; sb_init(&dec);
-        hist_decode(data + i, j - i, &dec);
-        if (dec.len) {
-            size_t before = e->nh;
-            hist_push(e, dec.s);
-            if (e->nh != before) added++;
-        }
-        sb_free(&dec);
-        i = j < len ? j + 1 : j;
-    }
-    /* keep only the newest entries */
-    while (e->nh > ED_HISTORY_MAX) {
-        free(e->hist[0]);
-        memmove(e->hist, e->hist + 1, (e->nh - 1) * sizeof *e->hist);
-        e->nh--;
-    }
-    free(data);
-    return added;
-}
-
-char **ed_history_read(const char *path, size_t *n) {
+/* Decodes a history file into owned entries. Only complete (newline
+ * terminated) lines are read, so a truncated tail from an interrupted write
+ * is dropped. CRLF files lose the carriage return; empty entries and entries
+ * with an embedded NUL are skipped. */
+static char **hist_read_entries(const char *path, size_t *n) {
     if (n) *n = 0;
     char *data = NULL;
     size_t len = 0;
@@ -352,9 +327,12 @@ char **ed_history_read(const char *path, size_t *n) {
     while (i < len) {
         size_t j = i;
         while (j < len && data[j] != '\n') j++;
+        if (j == len) break;               /* no newline: truncated write */
+        size_t end = j;
+        if (end > i && data[end - 1] == '\r') end--;   /* CRLF */
         Sb dec; sb_init(&dec);
-        hist_decode(data + i, j - i, &dec);
-        if (dec.len) {
+        hist_decode(data + i, end - i, &dec);
+        if (dec.len && !memchr(dec.s, 0, dec.len)) {
             if (cnt == cap) {
                 cap = cap ? cap * 2 : 16;
                 v = xrealloc(v, cap * sizeof *v);
@@ -362,11 +340,35 @@ char **ed_history_read(const char *path, size_t *n) {
             v[cnt++] = xstrndup(dec.s, dec.len);
         }
         sb_free(&dec);
-        i = j < len ? j + 1 : j;
+        i = j + 1;
     }
     free(data);
     if (n) *n = cnt;
     return v;
+}
+
+int ed_history_load(Editor *e, const char *path) {
+    size_t n = 0;
+    char **v = hist_read_entries(path, &n);
+    int added = 0;
+    for (size_t i = 0; i < n; i++) {
+        size_t before = e->nh;
+        hist_push(e, v[i]);
+        if (e->nh != before) added++;
+        free(v[i]);
+    }
+    free(v);
+    /* keep only the newest entries */
+    while (e->nh > ED_HISTORY_MAX) {
+        free(e->hist[0]);
+        memmove(e->hist, e->hist + 1, (e->nh - 1) * sizeof *e->hist);
+        e->nh--;
+    }
+    return added;
+}
+
+char **ed_history_read(const char *path, size_t *n) {
+    return hist_read_entries(path, n);
 }
 
 int ed_history_append(const char *path, const char *text) {
@@ -455,6 +457,20 @@ static void kill_set(const char *s, size_t n, int prepend) {
     g_kill_len[g_kill_head] = n;
     g_kill_append = 1;
     g_yank_valid = 0;
+}
+
+void ed_kill_push(const char *text) {
+    if (!text || !*text) return;
+    kill_break();                  /* a copied line starts a fresh entry */
+    size_t n = strlen(text);
+    if (g_kill_count && g_kill_len[g_kill_head] == n &&
+        memcmp(g_kill[g_kill_head], text, n) == 0)
+        return;                    /* identical to the head: keep it */
+    g_kill_head = g_kill_count ? (g_kill_head + 1) % KILL_RING_MAX : 0;
+    if (g_kill_count < KILL_RING_MAX) g_kill_count++;
+    free(g_kill[g_kill_head]);
+    g_kill[g_kill_head] = xstrndup(text, n);
+    g_kill_len[g_kill_head] = n;
 }
 
 static void ed_push_undo(Editor *e) {
