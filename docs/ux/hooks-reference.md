@@ -58,10 +58,21 @@ these are dispatched:
 | `PreToolUse` | before every tool execution (including `spawn_agent` / `wait_agent` / `stop_agent`) | yes, exit 2 |
 | `PostToolUse` | after the tool returned | no |
 | `Stop` | when the agent's turn ends | yes, exit 2 |
+| `SessionStart` | before the session's first prompt: `startup`, `resume` (the session process was started again) or `clear` (after `/clear`) | no |
 
 The other documented names (`UserPromptSubmit`, `Notification`,
-`SubagentStop`, `PreCompact`, `SessionStart`, `SessionEnd`) are accepted and
+`SubagentStop`, `PreCompact`, `SessionEnd`) are accepted and
 listed but not dispatched yet.
+
+## SessionStart
+
+The matcher is compared with the source (`startup`, `resume`, `clear`), which
+the payload has as `source`; there is no `tool_name`. What a hook that exits 0
+prints is context for the model: `hookSpecificOutput.additionalContext` when it
+is a JSON object, else the plain text, together at most 10,000 bytes. It goes in
+front of the first prompt and is shown as hook activity, not as a message.
+Subagents do not run these hooks. Difference from Claude Code: the hooks run
+with the first prompt, not when the empty session opens.
 
 ## Tool names
 
