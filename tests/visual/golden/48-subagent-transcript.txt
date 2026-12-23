@@ -19,6 +19,6 @@ From main / lead-1 / coder-2                                      Ns · read-onl
 
 
 
-read-only · / find · n/N match · y/Y copy · w wrap · ...          5/5 · wrap off
+read-only · / find · n/N match · y/Y copy · w wrap · ... 5/5 · wrap off · follow
 
   ↑↓/PgUp/PgDn scroll · esc back · read-only

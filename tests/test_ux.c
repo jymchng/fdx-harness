@@ -98,6 +98,13 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_safe_project_path("/tmp/proj", "../x", sp, sizeof sp) == -1);
     CHECK(ux_safe_project_path("/tmp/proj", "a/../../x", sp, sizeof sp) == -1);
     CHECK(ux_safe_project_path("/tmp/proj", "", sp, sizeof sp) == -1);
+    char fl[64];
+    ux_follow_label(1, 0, fl, sizeof fl);
+    CHECK(!strcmp(fl, "follow"));
+    ux_follow_label(0, 0, fl, sizeof fl);
+    CHECK(!strcmp(fl, "paused"));
+    ux_follow_label(0, 7, fl, sizeof fl);
+    CHECK(!strcmp(fl, "paused +7 new"));
 
     /* plan approval: the reference's default is manual, not accept-edits */
     CHECK(UX_PLAN_MANUAL == 0 && UX_PLAN_ACCEPT_EDITS == 1 && UX_PLAN_KEEP == 2);

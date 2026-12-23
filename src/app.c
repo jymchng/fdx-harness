@@ -2672,6 +2672,8 @@ static void open_subagent_named(App *ap, const char *name) {
     ap->subagent_match = -1;
     ap->subagent_query[0] = 0;
     ap->subagent_search_active = 0;
+    ap->subagent_follow = 1;
+    ap->subagent_new_lines = 0;
     subagent_lines_build(ap);
     ap->state = ST_SUBAGENT;
     ap->dirty = 1;
@@ -2727,6 +2729,28 @@ static void subagent_cycle_child(App *ap, int dir) {
     }
     ap->subagent_child_idx = ((ap->subagent_child_idx + dir) % nk + nk) % nk;
     open_subagent_named(ap, kids[ap->subagent_child_idx]);
+}
+
+/* Merge a fresh conversation snapshot into the open transcript. Follow mode
+ * jumps to the newest line; paused mode keeps the viewport and counts what
+ * arrived, like Claude's "new lines" indicator. */
+static void apply_subagent_history(App *ap, JVal *hist) {
+    if (!hist) return;
+    j_free(ap->subagent_hist);
+    ap->subagent_hist = hist;
+    size_t old = ap->subagent_nlines;
+    subagent_lines_build(ap);
+    size_t added = ap->subagent_nlines > old ? ap->subagent_nlines - old : 0;
+    if (added) {
+        if (ap->subagent_follow) ap->subagent_off = 0;
+        else {
+            ap->subagent_off += (int)added;
+            ap->subagent_new_lines += (int)added;
+        }
+    }
+    if (ap->subagent_query[0])
+        ap->subagent_match = subagent_find_match(ap, ap->subagent_match, 1);
+    ap->dirty = 1;
 }
 
 static void dispatch(App *ap, Key *k) {
@@ -3410,10 +3434,10 @@ static void dispatch(App *ap, Key *k) {
                 break;
             }
             switch (k->code) {
-                case K_UP: ap->subagent_off++; ap->subagent_match = -1; break;
-                case K_DOWN: if (ap->subagent_off > 0) ap->subagent_off--; ap->subagent_match = -1; break;
-                case K_PGUP: ap->subagent_off += 10; ap->subagent_match = -1; break;
-                case K_PGDN: ap->subagent_off -= 10; if (ap->subagent_off < 0) ap->subagent_off = 0; ap->subagent_match = -1; break;
+                case K_UP: ap->subagent_off++; ap->subagent_match = -1; ap->subagent_follow = 0; break;
+                case K_DOWN: if (ap->subagent_off > 0) ap->subagent_off--; ap->subagent_match = -1; ap->subagent_follow = 0; break;
+                case K_PGUP: ap->subagent_off += 10; ap->subagent_match = -1; ap->subagent_follow = 0; break;
+                case K_PGDN: ap->subagent_off -= 10; if (ap->subagent_off < 0) ap->subagent_off = 0; ap->subagent_match = -1; ap->subagent_follow = 0; break;
                 case CTRL_KEY('f'):
                     ap->subagent_search_active = 1;
                     ed_set_text(&ap->subagent_search_ed, ap->subagent_query);
@@ -3446,6 +3470,11 @@ static void dispatch(App *ap, Key *k) {
                         ap->subagent_wrap = !ap->subagent_wrap;
                         snprintf(ap->subagent_note, sizeof ap->subagent_note,
                                  "wrap %s", ap->subagent_wrap ? "on" : "off");
+                    } else if (k->cp == 'f') {
+                        ap->subagent_follow = !ap->subagent_follow;
+                        if (ap->subagent_follow) { ap->subagent_off = 0; ap->subagent_new_lines = 0; }
+                        snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                 "follow %s", ap->subagent_follow ? "on" : "paused");
                     } else if (k->cp == 's') {
                         char def[160];
                         snprintf(def, sizeof def, "subagent-%s.txt", ap->subagent_name);
@@ -3814,6 +3843,12 @@ static void sweep_apply(App *ap) {
             snprintf(ap->hub_agents_id, sizeof ap->hub_agents_id, "%s", t->id);
             ap->dirty = 1;
         }
+        if (v[i].has_history && ap->state == ST_SUBAGENT && ap->cur &&
+            !strcmp(v[i].id, ap->cur->id) &&
+            !strcmp(v[i].history_agent, ap->subagent_name)) {
+            apply_subagent_history(ap, v[i].history);
+            v[i].history = NULL;
+        }
     }
     sweeper_entries_free(v, n);
 }
@@ -3835,8 +3870,16 @@ static void sweep_tick(App *ap) {
         smgr_reap(&ap->smgr);
         pthread_mutex_unlock(&ap->smgr_mx);
     }
-    TuiSession *sel = ap->hub_details && ap->state == ST_AGENTS_HUB ? hub_selected(ap) : NULL;
-    sweeper_request(ap->sweeper, sel ? sel->id : NULL);
+    TuiSession *sel = NULL;
+    const char *focus_agent = NULL;
+    if (ap->hub_details && ap->state == ST_AGENTS_HUB)
+        sel = hub_selected(ap);
+    else if (ap->state == ST_SUBAGENT && ap->cur) {
+        sel = ap->cur;
+        if (!ap->subagent_search_active && !ap->subagent_save_active)
+            focus_agent = ap->subagent_name;   /* live transcript */
+    }
+    sweeper_request(ap->sweeper, sel ? sel->id : NULL, focus_agent);
 }
 
 int app_run(App *ap) {

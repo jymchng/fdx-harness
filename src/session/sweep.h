@@ -36,6 +36,9 @@ typedef struct {
     long context_tokens, context_window, context_pct;
     int has_agents;     /* this was the focus session and it answered */
     JVal *agents;       /* its agent.list; owned by the entry, may be NULL */
+    int has_history;    /* focus agent's conversation snapshot follows */
+    char history_agent[32];
+    JVal *history;      /* agent.get_history for that agent; owned */
 } SweepEntry;
 
 typedef struct Sweeper Sweeper;
@@ -43,8 +46,9 @@ typedef struct Sweeper Sweeper;
 /* copies *rt; the worker thread starts with the first request */
 Sweeper *sweeper_new(const FdxRuntimeDir *rt);
 /* Ask for one sweep; never blocks. focus_id (may be NULL) names the session
- * whose agent.list is wanted too. 1 = accepted, 0 = one is already in flight. */
-int  sweeper_request(Sweeper *s, const char *focus_id);
+ * whose agent.list is wanted too; focus_agent (may be NULL) also asks for that
+ * agent's conversation snapshot. 1 = accepted, 0 = one is already in flight. */
+int  sweeper_request(Sweeper *s, const char *focus_id, const char *focus_agent);
 /* Move every result queued so far to the caller, oldest first; never blocks.
  * Results are queued one by one, so healthy sessions show up before the
  * sweep has finished waiting for the others. Returns the count. */

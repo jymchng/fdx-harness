@@ -87,6 +87,8 @@ void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t
  * rejects absolute paths and anything that escapes root; normalizes "."/"..".
  * Returns 0 and fills out (absolute) on success, -1 otherwise. */
 int ux_safe_project_path(const char *root, const char *rel, char *out, size_t n);
+/* "follow", "paused" or "paused +N new" for the transcript indicator. */
+void ux_follow_label(int follow, int new_lines, char *out, size_t n);
 
 /* Footer hints for the Agents Hub, filling as many actions as fit `width`.
  * Actions, in priority order, cover attach, reply, details, help, select,

@@ -1189,7 +1189,7 @@ static void draw_subagent(App *ap, int y0, int rows) {
         snprintf(foot, sizeof foot, "%s", ap->subagent_note);
     else
         snprintf(foot, sizeof foot,
-                 "read-only · / find · n/N match · y/Y copy · w wrap · s save · p parent · g lead · [ ] child · esc back");
+                 "read-only · / find · n/N match · y/Y copy · w wrap · f follow · s save · p parent · g lead · [ ] child · esc back");
     char *cut = ellipsize(foot, W - 24);
     put_text(0, fy, cut, FG_GRAY, AT_DIM, W);
     free(cut);
@@ -1197,10 +1197,13 @@ static void draw_subagent(App *ap, int y0, int rows) {
     if (ap->subagent_query[0])
         snprintf(pos, sizeof pos, "%s · %d hit", ap->subagent_query,
                  ap->subagent_match >= 0 ? ap->subagent_match + 1 : 0);
-    else
-        snprintf(pos, sizeof pos, "%d/%d · wrap %s",
+    else {
+        char follow[64];
+        ux_follow_label(ap->subagent_follow, ap->subagent_new_lines, follow, sizeof follow);
+        snprintf(pos, sizeof pos, "%d/%d · wrap %s · %s",
                  start + viewrows > (int)dn ? (int)dn : start + viewrows, (int)dn,
-                 ap->subagent_wrap ? "on" : "off");
+                 ap->subagent_wrap ? "on" : "off", follow);
+    }
     put_right(fy, pos, FG_GRAY, AT_DIM);
 }
 

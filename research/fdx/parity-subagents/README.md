@@ -156,3 +156,21 @@ Search, scrolling, parent/lead jumps, child cycling and the read-only framing
 are unchanged. Focused tests: `ux_safe_project_path` in `tests/test_ux`, the
 kill-ring push in `tests/test_input`. Visual golden
 `49-subagent-save-confirm` captures the armed save prompt.
+
+### Follow-up: live transcript
+
+The transcript used to be a snapshot. The background sweep now also asks the
+focused session for `agent.get_history` of the open subagent
+(`SweepEntry.has_history/history_agent`), and the UI merges each snapshot:
+
+- **Follow mode** (default): new lines scroll the view to the bottom.
+- **Paused:** scrolling turns follow off; the viewport stays put and the footer
+  shows `paused +N new`. `f` toggles back and clears the counter.
+- Search re-runs against the merged lines, and copy/save/parent/child actions
+  use the current buffer. Updates pause while a search or save prompt owns the
+  keys.
+- The sweep is the existing 1s-ish background probe, so updates are batched,
+  not token-by-token; a completed/failed agent simply stops producing lines.
+
+`ux_follow_label` formats the indicator (`tests/test_ux`); the golden
+`48-subagent-transcript` shows the new `wrap off · follow` status.
