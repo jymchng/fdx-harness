@@ -570,6 +570,42 @@ int main(void) {
         FILE *cf = fopen(state, "w"); CHECK(cf != NULL); fputs("{bad", cf); fclose(cf);
         CHECK(shellstate_load(state, cwd, sizeof cwd, got, 8) == -1);
         CHECK(shellstate_clear(state) == 0);
+
+        const char *profiles = "/tmp/fdx-test-shellprofiles.json";
+        unlink(profiles);
+        CHECK(shellstate_profile_save(profiles, "work", "/src", ex, 3) == 0);
+        char names[4][SHELLSTATE_PROFILE_NAME], active[SHELLSTATE_PROFILE_NAME];
+        CHECK(shellstate_profile_list(profiles, names, 4, active, sizeof active) == 1);
+        CHECK(!strcmp(names[0], "work") && !strcmp(active, "work"));
+        char restored_cwd[1024], restored[8][256];
+        int rn = shellstate_profile_apply(profiles, "work", restored_cwd, sizeof restored_cwd, restored, 8);
+        CHECK(rn == 2 && !strcmp(restored_cwd, "/src"));
+        CHECK(!strcmp(restored[0], "A=1") && !strcmp(restored[1], "B=2"));
+        CHECK(shellstate_profile_set_active(profiles, "") == 0);
+        CHECK(shellstate_profile_delete(profiles, "work") == 0);
+        CHECK(shellstate_profile_list(profiles, names, 4, active, sizeof active) == 0 && !active[0]);
+        unlink(profiles);
+
+        /* Saving a profile creates the config directory on first use. */
+        char nested_dir[200], nested[256], rmcmd[512];
+        snprintf(nested_dir, sizeof nested_dir, "/tmp/fdx-test-shellprofiles-dir-%ld", (long)getpid());
+        snprintf(nested, sizeof nested, "%s/a/b/profiles.json", nested_dir);
+        snprintf(rmcmd, sizeof rmcmd, "rm -rf %s", nested_dir);
+        system(rmcmd);
+        CHECK(shellstate_profile_save(nested, "work", "/tmp", ex, 3) == 0);
+        CHECK(access(nested, F_OK) == 0);
+        system(rmcmd);
+
+        /* The TUI and the persistence layer share one export cap. */
+        char many[SHELLSTATE_MAX_EXPORTS + 1][SHELLSTATE_EXPORT_LEN];
+        for (int i = 0; i <= SHELLSTATE_MAX_EXPORTS; i++)
+            snprintf(many[i], sizeof many[i], "E%d=%d", i, i);
+        CHECK(shellstate_save(state, "/tmp", many, SHELLSTATE_MAX_EXPORTS + 1) == 0);
+        char gotmany[SHELLSTATE_MAX_EXPORTS + 1][SHELLSTATE_EXPORT_LEN];
+        int gn = shellstate_load(state, cwd, sizeof cwd, gotmany, SHELLSTATE_MAX_EXPORTS + 1);
+        CHECK(gn == SHELLSTATE_MAX_EXPORTS);
+        CHECK(strncmp(gotmany[gn - 1], "E15=", 4) == 0);
+        CHECK(shellstate_clear(state) == 0);
     }
 
     smgr_free(&mgr);

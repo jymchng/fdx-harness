@@ -367,3 +367,14 @@ char *base64_encode(const unsigned char *data, size_t len) {
     out[o] = 0;
     return out;
 }
+
+int env_name_is_secret(const char *name) {
+    if (!name) return 0;
+    static const char *const parts[] = {
+        "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "COOKIE",
+        "PRIVATE", "API_KEY", "APIKEY", "ACCESS_KEY", "AUTH", NULL,
+    };
+    for (int i = 0; parts[i]; i++)
+        if (strcasestr(name, parts[i])) return 1;
+    return 0;
+}

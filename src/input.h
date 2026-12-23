@@ -97,6 +97,10 @@ int ed_shell_cd_resolve(const char *cwd, const char *prev, const char *arg,
 int ed_shell_export_parse(const char *arg, char *name, size_t name_n, char *value, size_t value_n);
 int ed_shell_env_name_valid(const char *name);
 
+enum { ED_SHELL_PROFILE_NONE = 0, ED_SHELL_PROFILE_SAVE, ED_SHELL_PROFILE_LIST,
+       ED_SHELL_PROFILE_APPLY, ED_SHELL_PROFILE_DELETE };
+int ed_shell_profile_parse(const char *cmd, int *action, const char **name);
+
 /* routing of a submitted line, shared by app.c and the unit tests */
 typedef enum {
     ED_SEND_AGENT = 0,   /* plain message to the agent */

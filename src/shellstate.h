@@ -4,8 +4,10 @@
 
 #include <stddef.h>
 
-#define SHELLSTATE_MAX_EXPORTS 8
+#define SHELLSTATE_MAX_EXPORTS 16
 #define SHELLSTATE_EXPORT_LEN 256
+#define SHELLSTATE_MAX_PROFILES 16
+#define SHELLSTATE_PROFILE_NAME 32
 
 /* Writes atomically: cwd plus up to 8 exports. Secret-looking names are
  * skipped. 0 ok, -1 on error. */
@@ -16,5 +18,16 @@ int shellstate_save(const char *path, const char *cwd,
 int shellstate_load(const char *path, char *cwd, size_t cwd_n,
                     char exports[][SHELLSTATE_EXPORT_LEN], int max);
 int shellstate_clear(const char *path);
+
+/* Named shell profiles in one atomic JSON document. Exports go through the
+ * same secret/cap validation as shellstate_save. */
+int shellstate_profile_save(const char *path, const char *name, const char *cwd,
+                            char exports[][SHELLSTATE_EXPORT_LEN], int n);
+int shellstate_profile_list(const char *path, char names[][SHELLSTATE_PROFILE_NAME],
+                            int max, char *active, size_t active_n);
+int shellstate_profile_apply(const char *path, const char *name, char *cwd, size_t cwd_n,
+                             char exports[][SHELLSTATE_EXPORT_LEN], int max);
+int shellstate_profile_delete(const char *path, const char *name);
+int shellstate_profile_set_active(const char *path, const char *name);
 
 #endif

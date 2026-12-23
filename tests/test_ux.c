@@ -157,6 +157,10 @@ static void test_permissions_and_modes(void) {
     CHECK(strcmp(shell_badge, " · /tmp/x · 2 exports") == 0);
     ux_shell_restored_notice("/tmp/x", 2, shell_badge, sizeof shell_badge);
     CHECK(strstr(shell_badge, "shell restored") && strstr(shell_badge, "2 exports") && strstr(shell_badge, "!reset-shell"));
+    ux_shell_profile_label("work", shell_badge, sizeof shell_badge);
+    CHECK(strcmp(shell_badge, "profile: work") == 0);
+    ux_shell_profile_label("", shell_badge, sizeof shell_badge);
+    CHECK(strcmp(shell_badge, "profile: custom") == 0);
     CHECK(ux_env_name_secret("GITHUB_TOKEN") == 1);
     CHECK(ux_env_name_secret("PATH") == 0);
     ux_env_redact("API_KEY", "abc", shell_badge, sizeof shell_badge);
