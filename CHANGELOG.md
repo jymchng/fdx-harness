@@ -10,10 +10,31 @@ project uses [Semantic Versioning](https://semver.org/).
 - `/changelog [N]` shows the first N lines (default 40, capped at 500) of the
   project's `CHANGELOG.md`, falling back to `~/.config/fdx/CHANGELOG.md`.
   `ux_excerpt_lines` is covered by `test_ux`.
+- The `Skill` model tool loads a discovered skill (project or user) into the
+  conversation with its arguments substituted. `skills_invoke` is shared with
+  the slash-command path and covered by `test_skills`.
+- `/autocompact` opens an overlay with the current threshold and context usage;
+  ←/→ picks off or 50-95% and Enter applies (Esc cancels). `/autocompact
+  [on|off|N|status]` still sets it directly. Applying pushes the value to the
+  attached session (`session.set_autocompact`) and the provider's live copy.
+  `ux_autocompact_parse` and the slider helpers are covered by `test_ux`.
+
+
+- `/copy [N]` copies the Nth latest agent reply (1 = latest, empty replies
+  skipped) to the terminal clipboard via OSC 52 and reports the reply kind and
+  size. `conv_nth_agent_reply` is covered by `test_conversation`.
+- `/color` resolves to `/theme` (Claude Code's color command maps to the
+  fdx theme picker).
+
+- The working status row shows an output-token counter (`↓ N tokens`) as the
+  reply streams, estimated from streamed characters; `ux_estimate_tokens` and
+  `ux_token_counter` are covered by `test_ux`.
+
 - `ExitPlanMode` is declared to the model, so a real provider can present a
   plan and request approval instead of only the mock doing it. The engine
   already enforced plan mode and the approval channel; `test_agent_loop`
   checks the declaration.
+
 - `/add-dir <path>` offers another directory's files in the `@` picker (shown
   by full path, walked in the background-free bounded way, max 8 dirs),
   `/add-dir remove <path>` drops one and `/add-dir` lists them.
@@ -50,6 +71,8 @@ project uses [Semantic Versioning](https://semver.org/).
   parser is `ux_interval_ms`, covered by `test_ux`.
 - `fdx session logs <id>` takes `-n N` (show only the last N lines) and
   `-f`/`--follow` (keep printing appended lines until Ctrl+C), like tail.
+- `SessionStart` hooks run (source `startup`, `resume` or `clear`), and what they
+  print becomes context for the model.
 - `/code-review [focus]` and `/security-review [focus]` send a review request
   for the working-tree diff to the agent (correctness/style vs security
   lenses), asking for file:line, risk and a suggested fix without editing.

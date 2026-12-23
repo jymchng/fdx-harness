@@ -167,8 +167,10 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
          * published before the subscription): keep the working footer and
          * the elapsed timer for the rest of it */
         t->status = tui_status_from_str(j_as_str(j_obj_get(hist, "agent_status"), ""));
-        if (t->status == AG_WORKING || t->status == AG_WAITING)
+        if (t->status == AG_WORKING || t->status == AG_WAITING) {
             t->turn_started = now_ms();
+            t->turn_output_chars = 0;
+        }
         j_free(hist);
     }
     return 0;
@@ -237,6 +239,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
         if (!strcmp(ev, "agent.message.delta")) {
             long mid = j_as_long(j_obj_get(pl, "message_id"), -1);
             const char *delta = j_as_str(j_obj_get(pl, "delta"), "");
+            t->turn_output_chars += (long)strlen(delta);
             if (t->mirror_msg_id != (int)mid) {
                 t->mirror_msg_id = (int)mid;
                 conv_add_agent(&t->conv);
@@ -295,8 +298,10 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                    !strcmp(ev, "agent.failed") || !strcmp(ev, "agent.interrupted")) {
             AgentStatus prev = t->status;
             t->status = tui_status_from_str(j_as_str(j_obj_get(pl, "status"), ""));
-            if (prev != AG_WORKING && t->status == AG_WORKING)
+            if (prev != AG_WORKING && t->status == AG_WORKING) {
                 t->turn_started = now_ms();          /* elapsed timer for the status row */
+                t->turn_output_chars = 0;
+            }
             if (t->status != AG_WORKING && t->status != AG_WAITING)
                 t->turn_started = 0;                 /* spinner must stop with the work */
             if (t->task[0] == 0) {
@@ -449,6 +454,17 @@ int tui_set_mode(TuiSession *t, const char *mode) {
     if (rc == 0 && ok)
         snprintf(t->mode, sizeof t->mode, "%s",
                  j_as_str(j_obj_get(resp, "mode"), mode ? mode : "default"));
+    j_free(resp);
+    return (rc == 0 && ok) ? 0 : -1;
+}
+
+int tui_set_autocompact(TuiSession *t, int pct) {
+    if (!t->cl || !t->attached) return -1;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "pct", j_num(pct));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "session.set_autocompact", pl, 1500, &ok, &resp);
     j_free(resp);
     return (rc == 0 && ok) ? 0 : -1;
 }

@@ -841,6 +841,9 @@ static int mock_reset(Provider *p) {
     return 0;
 }
 
+/* The mock has no context window; the session keeps the setting for the UI. */
+static void mock_set_autocompact(Provider *p, int pct) { (void)p; (void)pct; }
+
 static int mock_compact(Provider *p, const char *focus, JVal *out) {
     (void)p; (void)focus;
     if (out) {
@@ -860,6 +863,7 @@ Provider *provider_mock_new(const struct Config *cfg) {
     p->ctx = m;
     p->run = mock_run;
     p->free = mock_free;
+    p->set_autocompact = mock_set_autocompact;
     p->reset = mock_reset;
     p->compact = mock_compact;
     return p;

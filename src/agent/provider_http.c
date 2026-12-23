@@ -1798,6 +1798,16 @@ static void http_free(Provider *p) {
     free(p);
 }
 
+/* Update the live auto-compaction threshold; the provider owns a copy of the
+ * config, so a session-level change must be pushed here too. */
+static void http_set_autocompact(Provider *p, int pct) {
+    HttpCtx *h = p ? p->ctx : NULL;
+    if (!h) return;
+    pthread_mutex_lock(&h->hx);
+    h->cfg.autocompact_pct = pct;
+    pthread_mutex_unlock(&h->hx);
+}
+
 Provider *provider_http_new(const Config *cfg) {
     HttpCtx *h = xcalloc(1, sizeof *h);
     h->cfg = *cfg;
@@ -1838,6 +1848,7 @@ Provider *provider_http_new(const Config *cfg) {
     p->ctx = h;
     p->run = http_run;
     p->free = http_free;
+    p->set_autocompact = http_set_autocompact;
     p->reset = provider_reset;
     p->compact = provider_compact;
     p->usage = provider_context_stats;

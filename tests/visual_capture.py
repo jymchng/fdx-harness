@@ -636,6 +636,13 @@ def render_main():
         goldens["43-trust-manager"] = frame(app)
         send(app, "\x1b", 0.4)                          # back to conversation
 
+        # 44 autocompact overlay: threshold slider, current value, apply/cancel.
+        send(app, "/autocompact\r", 0.8)               # exact command: opens the overlay
+        assert wait_for(app, "Auto-compact ·", 5.0), "autocompact overlay"
+        settle(app)
+        goldens["44-autocompact-overlay"] = frame(app)
+        send(app, "\x1b", 0.4)                          # cancel
+
         # 10c exec approval: wider option set (project allow + switch to auto)
         send(app, "\x15", 0.3)
         send(app, "run echo hello\r", 0.6)

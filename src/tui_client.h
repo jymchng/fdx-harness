@@ -59,6 +59,7 @@ typedef struct TuiSession {
     int context_pct;         /* used percentage, valid with context_known */
     int context_known;       /* a session reported context metadata */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
+    long turn_output_chars;     /* streamed reply characters this turn */
 
     /* change list mirror (agent.get_changes) */
     Change *changes; size_t nch, chcap;
@@ -108,6 +109,8 @@ int  tui_rename(TuiSession *t, const char *socket_path, const char *name);
 int  tui_set_model(TuiSession *t, const Config *c);
 /* Set the session-owned permission mode; 0 only when the session accepted. */
 int  tui_set_mode(TuiSession *t, const char *mode);
+/* Push the auto-compaction threshold (0 = off) to the attached session. */
+int  tui_set_autocompact(TuiSession *t, int pct);
 /* Push a theme to one running session; force also replaces its override. */
 int  tui_set_theme(TuiSession *t, const char *theme, int force);
 /* Drop a session's theme pin so global changes apply again. */

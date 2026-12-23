@@ -209,10 +209,10 @@ tests/test_tools_exec: tests/test_tools_exec.c src/agent/tools.c src/util.c src/
 	$(CC) $(CFLAGS) -o $@ tests/test_tools_exec.c src/agent/tools.c src/util.c src/text.c src/diffutil.c src/ipc/json.c $(LDLIBS)
 tests/test_approvals: tests/test_approvals.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_approvals.c $(ENGINE_CORE) $(LDLIBS)
-tests/test_permissions_engine: tests/test_permissions_engine.c $(ENGINE_CORE)
-	$(CC) $(CFLAGS) -o $@ tests/test_permissions_engine.c $(ENGINE_CORE) $(LDLIBS)
-tests/test_agent_loop: tests/test_agent_loop.c $(ENGINE_CORE)
-	$(CC) $(CFLAGS) -o $@ tests/test_agent_loop.c $(ENGINE_CORE) $(LDLIBS)
+tests/test_permissions_engine: tests/test_permissions_engine.c $(ENGINE_CORE) src/skills.c
+	$(CC) $(CFLAGS) -o $@ tests/test_permissions_engine.c $(ENGINE_CORE) src/skills.c $(LDLIBS)
+tests/test_agent_loop: tests/test_agent_loop.c $(ENGINE_CORE) src/skills.c
+	$(CC) $(CFLAGS) -o $@ tests/test_agent_loop.c $(ENGINE_CORE) src/skills.c $(LDLIBS)
 tests/test_orchestrator: tests/test_orchestrator.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_orchestrator.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_subagents: tests/test_subagents.c $(ENGINE_CORE)

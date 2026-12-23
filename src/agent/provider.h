@@ -71,6 +71,8 @@ typedef struct Provider {
     /* Optional history operations, NULL when the provider keeps no model
      * history (the mock). They are called from the session thread only
      * while the agent is idle. */
+    /* Adjust the live auto-compaction threshold (0 = off); optional. */
+    void (*set_autocompact)(struct Provider *p, int pct);
     /* Drop the whole model history (/clear). Returns 0 on success. */
     int (*reset)(struct Provider *p);
     /* Replace the history with a model-written summary plus the most recent

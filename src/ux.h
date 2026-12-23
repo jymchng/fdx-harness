@@ -738,10 +738,23 @@ UxColorSlot ux_shell_ink(int shell_mode);
 void ux_shell_badge(const char *base, int shell_mode, char *buf, size_t n);
 /* " · <cwd>" suffix for the shell badge (empty without a cwd). */
 void ux_shell_cwd_suffix(const char *cwd, char *buf, size_t n);
+/* Rough output-token count from streamed characters (4 chars per token). */
+long ux_estimate_tokens(size_t chars);
+/* "↓ 123 tokens" / "↓ 1.2k tokens". */
+void ux_token_counter(long tokens, char *buf, size_t n);
 /* " · <cwd> · N exports" state suffix for the shell badge. */
 void ux_shell_state_suffix(const char *cwd, int exports, char *buf, size_t n);
 /* Notice shown after an opt-in shell restore. */
 void ux_shell_restored_notice(const char *cwd, int exports, char *buf, size_t n);
+/* Parse /autocompact's argument: 1 = apply a new pct, 0 = just show the
+ * current one (empty/status), -1 = invalid. */
+int ux_autocompact_parse(const char *arg, int current, int *pct);
+/* The /autocompact overlay's slider: off, then 50..95 percent. */
+int ux_autocompact_slider_count(void);
+int ux_autocompact_slider_pct(int index);
+const char *ux_autocompact_slider_label(int index);
+/* Nearest slider entry for a threshold (0 = off). */
+int ux_autocompact_slider_index(int pct);
 /* "profile: <name>" or "profile: custom". */
 void ux_shell_profile_label(const char *profile, char *buf, size_t n);
 /* Secret-looking env names are redacted by !env. */
