@@ -108,6 +108,13 @@ typedef struct {
     int screen_y;        /* last drawn row, for mouse hit-testing */
 } HubRow;
 
+/* One message the transcript sent to its agent (TUI-side history). */
+typedef struct {
+    char text[512];
+    char status[12];   /* queued | failed */
+    int64_t ts;
+} SubagentMsg;
+
 typedef struct {
     Config cfg;
     /* /theme import=<json> is previewed first; import_apply commits it. */
@@ -248,6 +255,8 @@ typedef struct {
     char subagent_save_path[512];
     int subagent_msg_active;       /* inline message composer owns the keys */
     Editor subagent_msg_ed;
+    SubagentMsg subagent_msg[32];  /* queued/failed sends from this view */
+    int subagent_nmsg;
     JVal *team;            /* agent.list snapshot (owned) */
     int tasks_sel;
     JVal *tasks;           /* terminal.list snapshot (owned) */

@@ -1344,7 +1344,7 @@ static void draw_subagent(App *ap, int y0, int rows) {
         snprintf(foot, sizeof foot, "%s", ap->subagent_note);
     else
         snprintf(foot, sizeof foot,
-                 "read-only content · / find · y/Y copy · w wrap · f follow · m message · S summary · F format · s save · P pause · R resume · X stop · p parent · g lead · [ ] child · esc back");
+                 "read-only content · m message · t retry · / find · y/Y copy · w wrap · f follow · S summary · F format · s save · P pause · R resume · X stop · p parent · g lead · [ ] child · esc back");
     char *cut = ellipsize(foot, W - 24);
     put_text(0, fy, cut, FG_GRAY, AT_DIM, W);
     free(cut);

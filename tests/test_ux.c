@@ -203,6 +203,11 @@ static void test_permissions_and_modes(void) {
     CHECK(!strcmp(ux_summary_format_ext(UX_SUMMARY_JSON), "json"));
     CHECK(!strcmp(ux_summary_format_ext(UX_SUMMARY_MD), "md"));
     CHECK(!strcmp(ux_summary_format_ext(UX_SUMMARY_TEXT), "txt"));
+    char mline[128];
+    ux_subagent_msg_line(0, "queued", "hello", mline, sizeof mline);
+    CHECK(strstr(mline, "↳") && strstr(mline, "queued") && strstr(mline, "hello"));
+    ux_subagent_msg_line(0, "failed", "retry me", mline, sizeof mline);
+    CHECK(strstr(mline, "failed") && strstr(mline, "retry me"));
 
     /* plan approval: the reference's default is manual, not accept-edits */
     CHECK(UX_PLAN_MANUAL == 0 && UX_PLAN_ACCEPT_EDITS == 1 && UX_PLAN_KEEP == 2);

@@ -238,3 +238,21 @@ opening an input that cannot deliver.
 Pause/resume/stop, search, copy/save, parent/child navigation and live updates
 are unchanged. `tests/test_subagents` checks that a message reaches an agent's
 mailbox; golden `51-subagent-message-disabled` covers the disabled state.
+
+### Follow-up: message history
+
+Messages sent from the transcript are kept in a small TUI-side outbox and
+rendered at the end of the transcript under `Messages`:
+
+```
+↳ 17:42:10 queued follow up
+↳ 17:43:02 failed second attempt
+```
+
+- A successful `agent.message` is recorded as `queued` (the session queues it
+  when the agent is busy); a rejected one as `failed`.
+- `t` retries the newest failed entry, updating its timestamp and status.
+- `ux_subagent_msg_line` formats the rows (`tests/test_ux`); the mailbox
+  delivery itself stays covered by `tests/test_subagents`.
+- Entries are per transcript view and are cleared when another agent is
+  opened; they are not a server-side delivery log.
