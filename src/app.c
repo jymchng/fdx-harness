@@ -3980,7 +3980,7 @@ void app_do_command(App *ap, const char *line) {
             sys_msg(ap, xstrdupf("Removed %s from the @ picker.", path));
             return;
         }
-        char real[1024];
+        char real[4096];
         if (!realpath(arg, real) || !fs_is_dir(real)) {
             sys_msg_error(ap, "Not a directory (or it does not exist).");
             return;
@@ -4072,7 +4072,7 @@ void app_do_command(App *ap, const char *line) {
             sys_msg(ap, xstrdupf("Project: %s", ap->root ? ap->root : "(none)"));
             return;
         }
-        char real[1024];
+        char real[4096];
         if (!realpath(arg, real) || !fs_is_dir(real)) {
             sys_msg_error(ap, "Not a directory (or it does not exist).");
             return;
