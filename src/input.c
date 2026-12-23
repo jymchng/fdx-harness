@@ -540,6 +540,106 @@ size_t ed_word_end(Editor *e) {
 void ed_word_left(Editor *e)  { e->cur = ed_word_start(e); }
 void ed_word_right(Editor *e) { e->cur = ed_word_end(e); }
 
+static void vim_line_bounds(Editor *e, size_t *start, size_t *end) {
+    *start = e->cur;
+    while (*start > 0 && e->buf.s[*start - 1] != '\n') (*start)--;
+    *end = e->cur;
+    while (*end < e->buf.len && e->buf.s[*end] != '\n') (*end)++;
+    if (*end < e->buf.len) (*end)++;
+}
+
+/* Small vim layer: modes, h/l/0/$/w/b, x, dw/dd, yw/yy, p, u, i/a, visual
+ * d/y. Slash and other fdx keys fall through to the normal app handler. */
+int ed_vim_key(Editor *e, int code, uint32_t cp) {
+    if (!e || !e->vim) return 0;
+    if (code == K_ESC) {
+        e->vim_pending = 0;
+        if (e->vim_mode == 0) e->vim_mode = 1;
+        else if (e->vim_mode == 2) e->vim_mode = 1;
+        else e->vim_mode = 0;       /* practical way back to typing */
+        return 1;
+    }
+    if (e->vim_mode == 0) return 0;  /* insert mode keeps normal editing */
+    if (code == K_LEFT) { ed_left(e); return 1; }
+    if (code == K_RIGHT) { ed_right(e); return 1; }
+    if (code != K_CHAR) return 0;
+    char c = cp < 128 ? (char)cp : 0;
+
+    if (e->vim_pending) {
+        char op = (char)e->vim_pending;
+        size_t start = e->cur, end = e->cur;
+        if (c == op) vim_line_bounds(e, &start, &end);
+        else if (c == 'w') {
+            end = ed_word_end(e);
+            while (end < e->buf.len && is_space_byte((unsigned char)e->buf.s[end])) end++;
+        } else if (c == '$') { while (end < e->buf.len && e->buf.s[end] != '\n') end++; }
+        else { e->vim_pending = 0; return 1; }
+        if (op == 'd') {
+            ed_erase(e, start, end, 1);
+        } else if (end > start) {
+            char *text = xstrndup(e->buf.s + start, end - start);
+            ed_kill_push(text);
+            free(text);
+            e->cur = start;
+        }
+        e->vim_pending = 0;
+        return 1;
+    }
+
+    if (e->vim_mode == 2 && (c == 'd' || c == 'y')) {
+        size_t start = e->vim_anchor < e->cur ? e->vim_anchor : e->cur;
+        size_t end = e->vim_anchor < e->cur ? e->cur : e->vim_anchor;
+        if (end < e->buf.len) end = utf8_next_grapheme(e->buf.s, e->buf.len, end);
+        if (c == 'd') {
+            ed_erase(e, start, end, 1);
+        } else {
+            char *text = xstrndup(e->buf.s + start, end - start);
+            ed_kill_push(text);
+            free(text);
+            e->cur = start;
+        }
+        e->vim_mode = 1;
+        return 1;
+    }
+
+    size_t line_start = 0, line_end = 0;
+    switch (c) {
+        case 'h': ed_left(e); break;
+        case 'l': ed_right(e); break;
+        case '0': ed_home(e); break;
+        case '$':
+            ed_end(e);
+            if (e->cur == e->buf.len && e->cur > 0)
+                e->cur = utf8_prev_grapheme(e->buf.s, e->buf.len, e->cur);
+            break;
+        case 'w': ed_word_right(e); break;
+        case 'b': ed_word_left(e); break;
+        case 'i': e->vim_mode = 0; break;
+        case 'a': ed_right(e); e->vim_mode = 0; break;
+        case 'v':
+            if (e->vim_mode == 2) e->vim_mode = 1;
+            else { e->vim_mode = 2; e->vim_anchor = e->cur; }
+            break;
+        case 'x': {
+            size_t end = e->cur < e->buf.len
+                             ? utf8_next_grapheme(e->buf.s, e->buf.len, e->cur)
+                             : e->cur;
+            ed_erase(e, e->cur, end, 1);
+            break;
+        }
+        case 'd': case 'y': e->vim_pending = c; break;
+        case 'p': ed_yank(e); break;
+        case 'u': ed_undo(e); break;
+        case 'D':
+            vim_line_bounds(e, &line_start, &line_end);
+            ed_erase(e, e->cur, line_end, 1);
+            break;
+        default:
+            break;
+    }
+    return 1;
+}
+
 /* Ctrl+K: kill to the end of the current logical line. At end of line the
  * newline itself is killed, joining the next line (readline/Claude Code). */
 void ed_kill_end(Editor *e) {
