@@ -1752,6 +1752,21 @@ static void test_terminal_setup_text(void) {
     CHECK(t && strstr(t, "kitty keyboard protocol") && strstr(t, "Ctrl+J"));
     free(t);
 }
+/* /todos renders the checklist with a summary */
+static void test_todo_list_text(void) {
+    char *t = ux_todo_list_text(NULL);
+    CHECK(t && strstr(t, "No todos"));
+    free(t);
+    const char *js = "{\"todos\":[{\"content\":\"read code\",\"status\":\"completed\"},"
+        "{\"content\":\"fix bug\",\"status\":\"in_progress\"},"
+        "{\"content\":\"test\",\"status\":\"pending\"}]}";
+    JVal *r = j_parse(js, strlen(js));
+    t = ux_todo_list_text(r);
+    CHECK(t && strstr(t, "Todos (1/3 done, 1 in progress)"));
+    CHECK(t && strstr(t, "☑ read code") && strstr(t, "◐ fix bug") && strstr(t, "☐ test"));
+    free(t);
+    j_free(r);
+}
 
 int main(void) {
     test_command_registry();
@@ -1779,6 +1794,7 @@ int main(void) {
     test_bug_report_text();
     test_review_prompts();
     test_terminal_setup_text();
+    test_todo_list_text();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
     return fails ? 1 : 0;

@@ -100,6 +100,8 @@ JVal *tui_context_stats(TuiSession *t);
  * Returns the owned response, or NULL with err filled. */
 JVal *tui_review_request(TuiSession *t, const char *method, JVal *params,
                         char *err, size_t errn);
+/* The model's todo checklist ({"todos":[{content,status,activeForm}]}) or NULL. */
+JVal *tui_todos(TuiSession *t);
 /* compact the provider history for /compact [focus]; owned stats or NULL */
 JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn);
 int  tui_rename(TuiSession *t, const char *socket_path, const char *name);

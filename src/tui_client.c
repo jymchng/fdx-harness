@@ -575,6 +575,16 @@ JVal *tui_review_request(TuiSession *t, const char *method, JVal *params,
     }
     return resp;
 }
+JVal *tui_todos(TuiSession *t) {
+    if (!t || !t->cl || !t->attached) return NULL;
+    int ok = 0;
+    JVal *resp = NULL;
+    if (ipc_client_request(t->cl, "todo.list", j_obj(), 1500, &ok, &resp) != 0 || !ok) {
+        j_free(resp);
+        return NULL;
+    }
+    return resp;
+}
 
 JVal *tui_context_stats(TuiSession *t) {
     if (!t || !t->cl || !t->attached) return NULL;

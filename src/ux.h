@@ -88,6 +88,9 @@ char *ux_review_prompt(int security, const char *focus);
 /* How to make Shift+Enter send a newline in `term` (TERM_PROGRAM or TERM).
  * NULL or an unknown name gives generic advice. Caller frees. */
 char *ux_terminal_setup_text(const char *term);
+/* The todo checklist rendered for /todos: a box per item and a summary.
+ * Takes the todo.list response ({"todos":[...]}). Caller frees. */
+char *ux_todo_list_text(JVal *resp);
 
 /* ---------- dynamic commands (skills) ---------- */
 

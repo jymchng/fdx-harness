@@ -9,6 +9,7 @@ project uses [Semantic Versioning](https://semver.org/).
 ### Added
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
 - `/focus` toggles a focus view of the conversation: the last user prompt,
   one line summarizing the tool runs after it, the final reply and any errors
   (`conv_focus_view`, covered by `test_conversation`).
@@ -55,6 +56,13 @@ project uses [Semantic Versioning](https://semver.org/).
   VS Code, Zed, kitty/WezTerm/ghostty and what to do on Terminal.app
   (`ux_terminal_setup_text`, covered by `test_ux`).
 >>>>>>> origin/parity-term-setup
+=======
+- `TodoWrite` tool and `/todos` command: the agent records a step checklist
+  (content, status pending/in_progress/completed, optional activeForm) and the
+  user sees it as `☐/◐/☑` rows with a done/in-progress summary. The list lives
+  on the session engine (`todo.list` over IPC), is capped at 64 items and is
+  validated before it is stored; `ux_todo_list_text` is covered by `test_ux`.
+>>>>>>> origin/parity-todos
 - `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu
   without restarting, reporting how many skills are loaded.
 - `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu

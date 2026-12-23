@@ -53,6 +53,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/bg",          "",          "Send the current session to the background", 0 },
     { "/focus",       "",          "Show only the last prompt, tool summary and reply", 0 },
     { "/terminal-setup", "",        "How to enable Shift+Enter in your terminal", 0 },
+    { "/todos",       "",          "Show the agent's task checklist", 0 },
     { "/recap",       "",          "Summarize the conversation so far", 0 },
     { "/reload-skills", "",        "Re-scan SKILL.md files and rebuild the menu", 0 },
     { "/init",        "",          "Create a starter AGENTS.md memory file", 0 },
@@ -751,6 +752,34 @@ char *ux_terminal_setup_text(const char *term) {
         sb_add(&b, "  Enable the kitty keyboard protocol (CSI-u) or xterm modifyOtherKeys in your terminal.\n");
     sb_add(&b, "\nfdx always accepts Alt+Enter and Ctrl+J for a newline, in every terminal.\n");
     return b.s;
+}
+char *ux_todo_list_text(JVal *resp) {
+    Sb b; sb_init(&b);
+    JVal *arr = resp ? j_obj_get(resp, "todos") : NULL;
+    size_t n = arr ? j_arr_len(arr) : 0;
+    if (n == 0) {
+        sb_add(&b, "No todos. The agent writes them with TodoWrite.");
+        return b.s;
+    }
+    size_t done = 0, active = 0;
+    for (size_t i = 0; i < n; i++) {
+        JVal *it = j_arr_get(arr, i);
+        const char *status = j_as_str(j_obj_get(it, "status"), "pending");
+        const char *content = j_as_str(j_obj_get(it, "content"), "");
+        if (!strcmp(status, "completed")) { done++; sb_addf(&b, "  ☑ %s\n", content); }
+        else if (!strcmp(status, "in_progress")) { active++; sb_addf(&b, "  ◐ %s\n", content); }
+        else sb_addf(&b, "  ☐ %s\n", content);
+    }
+    Sb head; sb_init(&head);
+    sb_addf(&head, "Todos (%zu/%zu done", done, n);
+    if (active) sb_addf(&head, ", %zu in progress", active);
+    sb_add(&head, "):\n");
+    char *h = head.s;
+    Sb out; sb_init(&out);
+    sb_add(&out, h);
+    sb_add(&out, b.s);
+    sb_free(&head); sb_free(&b);
+    return out.s;
 }
 
 /* ---------- permission modes ---------- */

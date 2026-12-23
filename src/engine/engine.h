@@ -393,6 +393,10 @@ typedef struct Engine {
     EngEv *ev; size_t evn, evcap, evhead;
     pthread_mutex_t evmx;
 
+    /* the model's todo checklist (TodoWrite); guarded by todos_mx */
+    char *todos_json;             /* owned JSON array text, NULL when never set */
+    pthread_mutex_t todos_mx;
+
     /* persistence handle (PRD 13) */
     struct EPersist *ep;
 } Engine;

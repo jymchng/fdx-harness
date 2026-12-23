@@ -433,6 +433,7 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "spawn_agent")) { *cls = PC_READ; *verb = "Spawned"; *title = "Spawn subagent"; *single_line = 1; }
     else if (!strcmp(name, "wait_agent")) { *cls = PC_READ; *verb = "Waited"; *title = "Wait for subagent"; *single_line = 1; }
     else if (!strcmp(name, "stop_agent")) { *cls = PC_READ; *verb = "Stopped"; *title = "Stop subagent"; *single_line = 1; }
+    else if (!strcmp(name, "todo.write")) { *cls = PC_READ; *verb = "Updated"; *title = "Todo list"; *single_line = 1; }
     else { *cls = PC_READ; *verb = "Did"; *title = "Operation"; }
 }
 
@@ -774,6 +775,54 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
     return 0;
 }
 
+/* TodoWrite: keep the model's checklist as validated JSON on the engine.
+ * Never needs approval (it touches no files), so it runs before the gates. */
+static int eng_todo_tool(EngCtx *c, const char *args, char **out, size_t *outlen, int *fail) {
+    JVal *in = args && *args ? j_parse(args, strlen(args)) : NULL;
+    JVal *arr = in ? j_obj_get(in, "todos") : NULL;
+    if (!arr || arr->t != J_ARR) {
+        j_free(in);
+        *fail = 1;
+        *out = xstrdup("TodoWrite: todos must be an array of {content, status, activeForm}");
+        *outlen = strlen(*out);
+        record_tool_call(c, "todo.write", args ? args : "", TI_FAILED, *out);
+        note_fail(c, "todo.write", args);
+        return 0;
+    }
+    JVal *clean = j_arr();
+    int count = 0;
+    for (size_t i = 0; i < j_arr_len(arr) && count < 64; i++) {
+        JVal *it = j_arr_get(arr, i);
+        const char *content = j_as_str(j_obj_get(it, "content"), "");
+        const char *status = j_as_str(j_obj_get(it, "status"), "pending");
+        const char *active = j_as_str(j_obj_get(it, "activeForm"), "");
+        if (!content[0]) continue;
+        if (strcmp(status, "pending") && strcmp(status, "in_progress") && strcmp(status, "completed"))
+            status = "pending";
+        JVal *o = j_obj();
+        j_obj_set(o, "content", j_str(content));
+        j_obj_set(o, "status", j_str(status));
+        if (active[0]) j_obj_set(o, "activeForm", j_str(active));
+        j_arr_add(clean, o);
+        count++;
+    }
+    char *dump = j_dump(clean);
+    j_free(clean);
+    j_free(in);
+    Engine *e = c->a->mgr->eng;
+    if (e && dump) {
+        pthread_mutex_lock(&e->todos_mx);
+        free(e->todos_json);
+        e->todos_json = xstrdup(dump);
+        pthread_mutex_unlock(&e->todos_mx);
+    }
+    free(dump);
+    *out = xstrdupf("Todo list updated (%d item%s).", count, count == 1 ? "" : "s");
+    *outlen = strlen(*out);
+    record_tool_call(c, "todo.write", args ? args : "", TI_OK, *out);
+    return 0;
+}
+
 static int eng_tool_inner(void *ud, const char *name, const char *p, const char *q,
                     const char *r, char **out, size_t *outlen, int *fail) {
     EngCtx *c = ud;
@@ -781,6 +830,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     *out = NULL; *outlen = 0; *fail = 0;
 
     if (a->cancel) return -2;
+    if (!strcmp(name, "todo.write")) return eng_todo_tool(c, p, out, outlen, fail);
     if (++c->tool_calls > c->cfg->max_iterations) {
         *fail = 1;
         *out = xstrdup("max tool-call iterations reached");
