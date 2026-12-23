@@ -2103,7 +2103,10 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
     if (ed_shell_builtin_parse(cmd, &builtin, &builtin_arg)) {
         if (builtin == ED_SHELL_BUILTIN_CD) {
             char candidate[1024], resolved[4096];
-            ed_shell_cd_target(ap->shell_cwd, builtin_arg, candidate, sizeof candidate);
+            if (ed_shell_cd_target(ap->shell_cwd, builtin_arg, candidate, sizeof candidate) != 0) {
+                sys_msg_error(ap, xstrdupf("cd: cannot resolve %s", builtin_arg));
+                return;
+            }
             struct stat st;
             if (!realpath(candidate, resolved) || stat(resolved, &st) != 0 || !S_ISDIR(st.st_mode)) {
                 sys_msg_error(ap, xstrdupf("cd: not a directory: %s", candidate));
@@ -2133,7 +2136,7 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
                 at = ap->shell_nexports++;
             }
             snprintf(ap->shell_exports[at], sizeof ap->shell_exports[at], "%s", entry);
-            sys_msg(ap, xstrdupf("exported %s", entry));
+            sys_msg(ap, xstrdupf("exported %s", name));
             return;
         }
     }
@@ -2157,6 +2160,11 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
         sb_addf(&wrapped, "export %s=%s;", tmp, quoted);
     }
     sb_add(&wrapped, cmd);
+    if (wrapped.len >= sizeof ap->shell_cmd) {
+        sys_msg_error(ap, "Shell command too long after cwd/exports.");
+        sb_free(&wrapped);
+        return;
+    }
     snprintf(ap->shell_cmd, sizeof ap->shell_cmd, "%s", wrapped.s);
     sb_free(&wrapped);
     snprintf(ap->shell_id, sizeof ap->shell_id, "%s", t->id);
