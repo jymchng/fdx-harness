@@ -469,6 +469,8 @@ typedef enum {
 } UxMode;
 
 const char *ux_mode_label(UxMode m);   /* "manual", "accept edits on", ... */
+/* Editor mode indicator for the vim layer. */
+const char *ux_vim_mode_label(int mode); /* 0 insert, 1 normal, 2 visual */
 const char *ux_mode_pill(UxMode m);
 /* Display form of mixed text for a prompt/row: bidi-isolated when it contains
  * RTL, then clipped to width. Owned; the logical buffer is never touched. */

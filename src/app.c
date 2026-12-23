@@ -2717,6 +2717,15 @@ void app_do_command(App *ap, const char *line) {
         } else {
             app_open_settings_popup(ap);
         }
+    } else if (!strcmp(cmd, "/vim")) {
+        Editor *ve = ap->cur ? &ap->cur->ed : &ap->new_ed;
+        int on = !ve->vim;
+        if (!strcmp(arg, "on")) on = 1;
+        else if (!strcmp(arg, "off")) on = 0;
+        ve->vim = on;
+        ve->vim_mode = 0;
+        ve->vim_pending = 0;
+        sys_msg(ap, xstrdupf("vim mode %s", on ? "on (Esc for normal)" : "off"));
     } else if (!strcmp(cmd, "/theme")) {
         if (!strncmp(arg, "session=", 8)) {
             if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
@@ -3730,6 +3739,11 @@ static void dispatch_conversation(App *ap, Key *k) {
     if (ap->ctrl_x_armed) {
         ap->ctrl_x_armed = 0;
         if (k->code == CTRL_KEY('e')) open_external_editor(ap, e);
+        return;
+    }
+
+    if (e->vim && ed_vim_key(e, k->code, k->cp)) {
+        ap->dirty = 1;
         return;
     }
 

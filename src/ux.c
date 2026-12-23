@@ -28,6 +28,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/context",     "",          "Show context usage breakdown", 0 },
     { "/model",       "[name]",    "Show or switch the AI model", 0 },
     { "/config",      "[key=val]", "Show or change settings", 0 },
+    { "/vim",         "[on|off]",  "Toggle vim editing mode", 0 },
     { "/status",      "",          "Show session and runtime status", 0 },
     { "/theme",       "[name]",    "Change the color theme", 0 },
     { "/permissions", "",          "Show permission rules and mode", 0 },
@@ -1735,6 +1736,14 @@ const char *ux_mode_label(UxMode m) {
         case UX_MODE_AUTO:        return "auto";
         case UX_MODE_DONT_ASK:    return "don't ask";
         default:                  return "?";
+    }
+}
+
+const char *ux_vim_mode_label(int mode) {
+    switch (mode) {
+        case 0: return "-- INSERT --";
+        case 2: return "-- VISUAL --";
+        default: return "-- NORMAL --";
     }
 }
 

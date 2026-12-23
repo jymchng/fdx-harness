@@ -1083,6 +1083,15 @@ static void draw_footer(App *ap, int y0) {
         if (pill && pill[0]) snprintf(line, sizeof line, "  %s · %s", pill, hints);
         else snprintf(line, sizeof line, "  %s", hints);
     }
+    if (ap->state == ST_CONVERSATION) {
+        Editor *ve = ap->cur ? &ap->cur->ed : &ap->new_ed;
+        if (ve->vim) {
+            char vline[512];
+            snprintf(vline, sizeof vline, "  %s · %.400s", ux_vim_mode_label(ve->vim_mode),
+                     line[0] ? line + 2 : "");
+            snprintf(line, sizeof line, "%s", vline);
+        }
+    }
     /* background work counters (reference: "N background task(s)",
      * "M shell(s)"): sessions still working plus a session being created,
      * and the local shell command running in its worker thread. */
