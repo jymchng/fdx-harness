@@ -438,6 +438,12 @@ static void test_shell_completion(void) {
     CHECK(ed_shell_profile_parse("profile", &paction, &pname) == 1 && paction == ED_SHELL_PROFILE_LIST);
     CHECK(ed_shell_profile_parse("profile apply work", &paction, &pname) == 1 && paction == ED_SHELL_PROFILE_APPLY && !strcmp(pname, "work"));
     CHECK(ed_shell_profile_parse("profile delete work", &paction, &pname) == 1 && paction == ED_SHELL_PROFILE_DELETE);
+    CHECK(ed_shell_profile_parse("profile export", &paction, &pname) == 1 && paction == ED_SHELL_PROFILE_EXPORT);
+    CHECK(ed_shell_profile_parse("profile export work", &paction, &pname) == 1 && !strcmp(pname, "work"));
+    CHECK(ed_shell_profile_parse("profile import={\"profiles\":{}}", &paction, &pname) == 1 && paction == ED_SHELL_PROFILE_IMPORT);
+    CHECK(ed_shell_profile_parse("profile import_apply", &paction, &pname) == 1 && paction == ED_SHELL_PROFILE_IMPORT_APPLY);
+    CHECK(ed_shell_profile_parse("profile default work", &paction, &pname) == 1 && paction == ED_SHELL_PROFILE_DEFAULT);
+    CHECK(ed_shell_profile_parse("profile rename a b", &paction, &pname) == 1 && paction == ED_SHELL_PROFILE_RENAME && !strcmp(pname, "a b"));
     CHECK(ed_shell_profile_parse("profile save", &paction, &pname) == 0);
     CHECK(ed_shell_profile_parse("profilex", &paction, &pname) == 0);
     CHECK(ed_shell_cd_target("/a/b", "../c", target, sizeof target) == 0 && !strcmp(target, "/a/b/../c"));
