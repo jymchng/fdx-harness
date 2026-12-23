@@ -76,6 +76,8 @@ void ed_kill_home(Editor *e);       /* Ctrl+U: delete to line start */
 void ed_kill_word(Editor *e);       /* Ctrl+W: delete to previous whitespace */
 void ed_yank(Editor *e);            /* Ctrl+Y: paste newest kill */
 void ed_yank_pop(Editor *e);        /* Alt+Y: replace last yank with older kill */
+/* Push arbitrary text (a copied transcript line) onto the kill ring. */
+void ed_kill_push(const char *text);
 void ed_word_left(Editor *e);       /* Alt+B: back one word (rule A) */
 void ed_word_right(Editor *e);      /* Alt+F: forward one word (rule A) */
 void ed_kill_word_end(Editor *e);   /* Alt+D: delete to word end (rule A) */

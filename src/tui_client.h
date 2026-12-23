@@ -8,11 +8,13 @@
 #define FDX_TUI_CLIENT_H
 
 #include "conversation.h"
+#include "ux.h"
 #include "input.h"
 #include "agent/agent.h"        /* AgentStatus + Change for the mirror */
 #include "ipc/ipc.h"
 #include "runtime/runtime.h"    /* FDX_SESSION_ID_LEN */
 #include "session/sweep.h"
+#include "session/respawn.h"
 
 typedef struct TuiSession {
     char id[FDX_SESSION_ID_LEN + 1];
@@ -44,6 +46,9 @@ typedef struct TuiSession {
     int appr_pending;
     char appr_kind[16];        /* "tool" or "plan" */
     char *appr_plan;          /* plan text for plan approvals */
+    UxPlanHistory plan_hist;  /* every revision of the current plan */
+    int plan_diff;            /* showing the diff against the previous revision */
+    char *appr_plan_diff;     /* rendered diff, owned */
     char mode[24];            /* session-owned permission mode */
     char model[96];          /* model reported by the session, "" = unknown */
     long context_tokens;     /* estimated context use, 0 = unknown */
@@ -55,6 +60,9 @@ typedef struct TuiSession {
     /* change list mirror (agent.get_changes) */
     Change *changes; size_t nch, chcap;
     int changes_dirty;
+    /* bounded automatic respawn when the process dies unexpectedly */
+    Respawn respawn;
+    int exited_cleanly;       /* session.shutdown seen: leave it stopped */
 } TuiSession;
 
 /* allocate an unattached record (metadata only) */
@@ -95,6 +103,10 @@ int  tui_apply_probe(TuiSession *t, const SweepEntry *e);
 /* execution engine team panel (PRD 15.1): agent.list + agent ops */
 JVal *tui_team_fetch(TuiSession *t);              /* owned JVal array or NULL */
 int  tui_team_op(TuiSession *t, const char *method, const char *agent_name);
+/* agent.get_history for one team agent (owned array, NULL on failure). */
+JVal *tui_agent_history(TuiSession *t, const char *agent_name);
+/* agent.message (queued when the agent is busy); 0 when the session accepted. */
+int  tui_team_message(TuiSession *t, const char *agent_name, const char *text);
 /* Background terminal manager: the terminal.list response (owned) and a
  * stop request for one process id. */
 JVal *tui_terminal_list(TuiSession *t);

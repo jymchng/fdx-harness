@@ -171,6 +171,9 @@ Implemented in the hub (`src/app.c` dispatch, `draw_hub` in `src/render.c`):
   default`. It changes only what this TUI starts next, never the attached
   session, mirroring Claude's detached agents-view modal.
 - `N` - new session form; `Esc` returns.
+- `Ctrl+X` - stop the selected session. The first press arms a confirmation
+  (`ctrl+x to confirm`, 4-second timeout, `Esc` cancels); the second stops it
+  in the background and leaves the row under `Stopped`.
 - `D` - detach/stop following the selected session (hub action).
 - `Q` - quit the TUI (sessions keep running).
 - `Ctrl+G` - conversation <-> hub.
@@ -227,9 +230,9 @@ only.
 
 - The details pane shows project, task, status and the agent list;
   per-agent activity, progress and output are not surfaced.
-- The hub replies in place (`Space`, `Enter` sends, `Esc` cancels) but has
-  no cancel action for the session itself; the details pane stops individual
-  agents (`X`).
+- The hub replies in place (`Space`, `Enter` sends, `Esc` cancels) and can
+  stop a session (`Ctrl+X`, confirmed); there is no undo, and restarting is
+  from the CLI. The details pane stops individual agents (`X`).
 - The twelve directive states collapse to six IPC statuses; extending the
   status event is a runtime change, not a TUI one.
 - The hub header is fdx's own compact brand rather than Claude's logo

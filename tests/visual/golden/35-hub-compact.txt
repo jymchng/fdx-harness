@@ -1,5 +1,5 @@
  ▟██████▙  fdx X.Y.Z
- █  ✻   █  Agents Hub · 1 session
+ █  ✻   █  Agents Hub · 1 session · 1 completed
  ▜██████▛  /tmp/fdx_vis_TMP
   ❯ ✓ session-XXXXXXXX                                              DONE · hello
 

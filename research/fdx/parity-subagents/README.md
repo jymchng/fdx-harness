@@ -1,0 +1,227 @@
+# Subagent delegation UI parity study
+
+Tools: Claude Code 2.1.336, fdx 4.0.54. Gateway env from
+`/data/workspace/.fdx-gw.env` (never recorded), local normalizing proxy only
+for the gateway. Unique tmux socket `fdx-parity-bm`, 100x32.
+
+## Claude Code (captures `claude-*.ansi`)
+
+Asked the main agent to launch two subagents in parallel:
+
+- In the conversation, a subagent row is `● claude(Write socket haiku)` with
+  an indented detail line: `⎿ Backgrounded agent (↓ to manage · ctrl+o to
+  expand)`.
+- A failed launch is a row too: `● claude(Count tmp files)` /
+  `⎿ Not run · auto mode's check had no usable answer`.
+- Completion is announced in place: `● Agent "Write socket haiku" finished ·
+  16s`, and the footer adds `/tasks to see subagents`.
+- `/tasks` opens the `Background` panel:
+  `Completed` → `❯ ✔ Write socket haiku   done · gpt-6-luna`, with
+  `↑/↓ to navigate · Enter to view · Esc to close`.
+- `Enter` opens the subagent transcript:
+  `› From main` breadcrumb, the delegated prompt, and a bottom status strip
+  `◯ main` / `● claude  Write socket haiku   16s · ↓ 24.7k tokens`, plus a
+  `Message @claude…` input and `↓ to manage` hint.
+
+Captures: `claude-subagents-running-100x32.ansi`,
+`claude-subagents-after-100x32.ansi`, `claude-tasks-subagents-100x32.ansi`,
+`claude-subagent-view-100x32.ansi`.
+
+## fdx
+
+The engine already records parent/child linkage and delegation depth
+(`agent.list` carries `parent`, `subagent`, `delegation_depth`, `task`,
+`operation`, `status`), and the Agents Hub details pane can stop an agent. The
+UI was flat: every agent row looked identical, with no depth indent and no
+elapsed time, and the in-session team panel (`Ctrl+T`) showed only name, role
+and status.
+
+### Implemented
+
+- `agent.list` now includes `elapsed_seconds` (from the agent's creation
+  time), consumed by the team panel.
+- The team panel indents subagents under their parent (`└`), shows the status
+  and elapsed seconds, and appends the current operation or task.
+- Hub details agent rows indent delegated agents by `delegation_depth`
+  (`└ coder-2` under `lead-1`), so nesting is visible in both compact and full
+  layouts.
+
+`tests/test_subagents` checks the new `elapsed_seconds` field and the depth of
+listed subagents. Visual golden `46-hub-subagent-nested` covers the nested hub
+details row.
+
+Not implemented: token counters per subagent (the agent model has no token
+accounting), subagent transcript browsing in the TUI, and expand/collapse of
+subagent output (the conversation already folds tool output with Ctrl+O).
+
+### Follow-up: task panel expansion
+
+Claude's `/tasks` panel lists background work (`❯ ✔ Write socket haiku  done ·
+gpt-6-luna`) with `↑/↓ navigate · Enter view · Esc close`, and `ctrl+o` expands
+agent output in the conversation.
+
+fdx's `Ctrl+T` team panel now supports the expand flow:
+
+- rows stay nested and carry status + elapsed;
+- `Enter` (or `Ctrl+O`) toggles details for the selected agent: breadcrumb
+  parent (`From lead-1`), workspace, task, operation, restart count and
+  queued messages;
+- the footer advertises `enter expand`, and `P/R/S/B/Esc` management keys are
+  unchanged.
+
+Token counters are not shown because fdx's agent model has no token
+accounting; elapsed time and queued work are the available status data.
+
+Visual golden `47-team-subagent-expanded` covers the expanded coder under its
+lead.
+
+### Follow-up: management actions
+
+Claude's background-task rows are manageable (open, stop, message, expand);
+fdx's team panel now exposes the actions its agent manager supports safely:
+
+- `S` stop/cancel: two-step (`stop <name>? press S again`), then
+  `agent.stop`; `Esc` cancels the confirmation.
+- `M` message: inline composer, sent with `agent.message` (the session queues
+  it when the agent is busy).
+- `R` resume/retry: `agent.resume` for paused or stopped agents; disabled for
+  running/completed ones with the reason shown.
+- `A` acknowledge completion: marks the row `✓ack` locally for completed or
+  failed agents.
+- Disabled states come from `ux_agent_action_enabled(status, action)`
+  (`tests/test_ux` covers running/completed/paused/stopped), and the expanded
+  row prints `S stop on · M message off · …`.
+
+There is no restart-from-scratch action: `agent.resume` is the safe retry the
+manager offers, and completed agents are acknowledged instead. Token status
+is still absent (no token accounting in the agent model).
+
+Visual golden `47-team-subagent-expanded` covers the expanded row and its
+action states.
+
+### Follow-up: subagent transcript
+
+Claude's subagent view (`claude-subagent-view-100x32.ansi`) opens from the
+`/tasks` row with `Enter`: a `› From main` breadcrumb, the delegated prompt,
+a read-only status strip (`● claude  Write socket haiku  16s · ↓ 24.7k tokens`)
+and a `Message @claude…` input.
+
+fdx now has the read-only half:
+
+- `V` on a team row fetches that agent's conversation through
+  `agent.get_history` (new optional `agent` field backed by
+  `engine_agent_history_json`).
+- `ST_SUBAGENT` renders a breadcrumb (`From main / lead-1 / coder-2`),
+  elapsed status, the message/activity lines, `↑↓/PgUp/PgDn` scrolling and
+  `Esc` back to the team panel.
+- The view is explicitly read-only (header + footer); replying is still done
+  from the team panel's `M` composer.
+- No token counters: fdx's agent model has no token accounting.
+
+`tests/test_subagents` checks that a child's history is retrievable and
+contains its delegated prompt; `tests/test_ux` covers the breadcrumb helper.
+Visual golden `48-subagent-transcript` captures the view.
+
+### Follow-up: transcript navigation
+
+On top of the read-only view:
+
+- `/` or `Ctrl+F` opens a find prompt; `Enter` applies it, `n`/`N` cycle
+  matching lines (wrapping), the current hit is reverse-video and the window
+  scrolls to keep it visible. The footer shows the query and hit number.
+- `y` pushes the current hit (or the last visible line) onto the editor's
+  kill ring; `Ctrl+Y` pastes it into any prompt and `Alt+Y` cycles older
+  entries (`ed_kill_push` in `src/input.c`, covered by `tests/test_input`).
+- `p` opens the parent agent, `g` the lead (depth-0 agent), and `[`/`]` cycle
+  through that agent's nested children; the breadcrumb is rebuilt each time.
+- Scrolling stays on arrows/PgUp/PgDn and the header/footer stay read-only.
+
+Visual golden `48-subagent-transcript` is regenerated (and the elapsed values
+in the team/task goldens are normalized so the captures stay deterministic).
+
+### Follow-up: transcript tools
+
+- `w` toggles wrapping of long transcript lines; the footer shows
+  `wrap on|off` and the offset window is computed over display lines, so a
+  wrapped line cannot push the footer off screen.
+- `Y` joins the whole transcript and pushes it onto the editor kill ring
+  (`Ctrl+Y` pastes it anywhere).
+- `s` opens a save prompt with a default `subagent-<name>.txt`; `Enter`
+  validates and arms the confirmation, a second `Enter` writes it, `Esc`
+  cancels. Paths must stay inside the project root: absolute paths and
+  `..` escapes are rejected by `ux_safe_project_path` (normalized first, so
+  `a/../b.txt` is accepted as `b.txt`).
+
+Search, scrolling, parent/lead jumps, child cycling and the read-only framing
+are unchanged. Focused tests: `ux_safe_project_path` in `tests/test_ux`, the
+kill-ring push in `tests/test_input`. Visual golden
+`49-subagent-save-confirm` captures the armed save prompt.
+
+### Follow-up: live transcript
+
+The transcript used to be a snapshot. The background sweep now also asks the
+focused session for `agent.get_history` of the open subagent
+(`SweepEntry.has_history/history_agent`), and the UI merges each snapshot:
+
+- **Follow mode** (default): new lines scroll the view to the bottom.
+- **Paused:** scrolling turns follow off; the viewport stays put and the footer
+  shows `paused +N new`. `f` toggles back and clears the counter.
+- Search re-runs against the merged lines, and copy/save/parent/child actions
+  use the current buffer. Updates pause while a search or save prompt owns the
+  keys.
+- The sweep is the existing 1s-ish background probe, so updates are batched,
+  not token-by-token; a completed/failed agent simply stops producing lines.
+
+`ux_follow_label` formats the indicator (`tests/test_ux`); the golden
+`48-subagent-transcript` shows the new `wrap off · follow` status.
+
+### Follow-up: structured summary
+
+`S` in the transcript builds a Markdown digest from the current buffer:
+status, elapsed, task, tool-call count, error count and up to 20 timeline
+entries (activity/error lines). It is pushed onto the yank ring
+(`Ctrl+Y` pastes it) and shown as `summary copied · s saves Markdown · S
+clears`.
+
+While a summary is held, live history fetching pauses so the digest cannot
+go stale; `S` again clears it and resumes updates. `s` saves the summary as
+`subagent-<name>-summary.md`, or the plain transcript as
+`subagent-<name>.txt` when no summary is held. `ux_subagent_summary` is
+covered in `tests/test_ux`, and golden `49-subagent-save-confirm` now shows
+the Markdown save confirmation.
+
+### Follow-up: summary formats
+
+`F` cycles the summary format (Markdown -> JSON -> plain text) and re-copies
+a held summary immediately; `S` builds/copies in the current format and `S`
+again clears it. Every format includes the status, elapsed seconds, task,
+per-tool counts (derived from the activity labels, e.g. `Listed 1, Read 1`),
+total tool calls, errors and a short timeline. Per-tool timing is not
+available - the agent model has no per-call timers - so only total elapsed is
+reported. `s` saves with the matching extension
+(`subagent-<name>-summary.md|json|txt`); the plain transcript remains `.txt`.
+`y` copies the held summary, `Y` still copies the whole transcript.
+
+`ux_subagent_summary` now takes a format and is covered for all three in
+`tests/test_ux`; golden `49-subagent-save-confirm` shows the JSON save
+confirmation.
+
+### Follow-up: controls from the transcript
+
+The transcript content stays read-only, but the viewed agent can now be
+managed without leaving it:
+
+- `P` pauses (`agent.pause`), `R` resumes (`agent.resume`), `X` stops
+  (`agent.stop`). Stop is two-step (`stop coder-2? press X again`, 4s window);
+  `Esc` cancels the armed stop before leaving the view.
+- The header shows `Completed · Ns · read-only` (status + elapsed), and the
+  footer reports the result (`paused …`, `resumed …`, `stopped …` or the
+  failure).
+- Availability uses `ux_agent_action_enabled`: pause is offered while the
+  agent runs, resume when paused/stopped, stop unless already stopped.
+- Actions refresh the team snapshot and the header through
+  `subagent_refresh`.
+
+`tests/test_ux` covers the pause predicate; `tests/test_subagents` pauses and
+resumes a live child through the engine APIs. New golden
+`50-subagent-stop-confirm` captures the armed stop.

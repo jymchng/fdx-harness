@@ -224,10 +224,186 @@ const char *ux_perm_label(UxPermOption o) {
 }
 
 int ux_perm_is_exec(const char *tool, const char *title) {
-    if (tool && (!strcmp(tool, "run") || !strcmp(tool, "test.run") ||
-                 !strcmp(tool, "build.run") || !strcmp(tool, "lint.run")))
+    if (tool && (!strncmp(tool, "mcp__", 5) || !strcmp(tool, "run") ||
+                 !strcmp(tool, "test.run") || !strcmp(tool, "build.run") ||
+                 !strcmp(tool, "lint.run")))
         return 1;
     return title && strcasestr(title, "command") != NULL;
+}
+
+int ux_agent_action_enabled(const char *status, char action) {
+    const char *s = status ? status : "";
+    int stopped = strcasestr(s, "stop") || strcasestr(s, "cancel");
+    int terminal = stopped || strcasestr(s, "complet") || strcasestr(s, "done") ||
+                   strcasestr(s, "fail");
+    int paused = strcasestr(s, "paus") != NULL;
+    switch (action) {
+        case 'p': return !terminal && !paused;
+        case 's': return !stopped;
+        case 'm': return !terminal || paused;
+        case 'r': return paused || stopped || strcasestr(s, "fail") != NULL;
+        case 'a': return terminal;
+        default: return 0;
+    }
+}
+
+void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t n) {
+    if (!out || n == 0) return;
+    if (parent && *parent)
+        snprintf(out, n, "From main / %s / %s", parent, name && *name ? name : "?");
+    else
+        snprintf(out, n, "From main / %s", name && *name ? name : "?");
+}
+
+int ux_safe_project_path(const char *root, const char *rel, char *out, size_t n) {
+    if (!root || !*root || !rel || !*rel || rel[0] == '/') return -1;
+    char *joined = path_join(root, rel);
+    char *norm = path_normalize(joined);
+    free(joined);
+    if (!norm) return -1;
+    if (!strcmp(norm, root) || !path_is_within(root, norm)) {
+        free(norm);
+        return -1;
+    }
+    if (out && n) snprintf(out, n, "%s", norm);
+    free(norm);
+    return 0;
+}
+
+void ux_follow_label(int follow, int new_lines, char *out, size_t n) {
+    if (!out || !n) return;
+    if (follow) snprintf(out, n, "follow");
+    else if (new_lines > 0) snprintf(out, n, "paused +%d new", new_lines);
+    else snprintf(out, n, "paused");
+}
+
+const char *ux_summary_format_name(int format) {
+    return format == UX_SUMMARY_JSON ? "JSON"
+         : format == UX_SUMMARY_TEXT ? "text" : "Markdown";
+}
+
+const char *ux_summary_format_ext(int format) {
+    return format == UX_SUMMARY_JSON ? "json"
+         : format == UX_SUMMARY_TEXT ? "txt" : "md";
+}
+
+static void json_escape_into(Sb *b, const char *s) {
+    for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) {
+        switch (*p) {
+            case '"': sb_add(b, "\\\""); break;
+            case '\\': sb_add(b, "\\\\"); break;
+            case '\n': sb_add(b, "\\n"); break;
+            case '\r': sb_add(b, "\\r"); break;
+            case '\t': sb_add(b, "\\t"); break;
+            default:
+                if (*p < 0x20) sb_addf(b, "\\u%04x", *p);
+                else sb_addch(b, (char)*p);
+        }
+    }
+}
+
+char *ux_subagent_summary(const char *name, const char *status, long elapsed,
+                          const char *task, const char *const *lines, size_t nlines,
+                          int format) {
+    typedef struct { char name[40]; int count; } ToolCount;
+    ToolCount tools[24];
+    int ntools = 0, total = 0, errors = 0;
+    for (size_t i = 0; i < nlines; i++) {
+        if (!lines[i]) continue;
+        if (!strncmp(lines[i], "\xe2\x8f\xba ", 4)) {   /* "⏺ " */
+            const char *w = lines[i] + 4;
+            while (*w == ' ') w++;
+            char label[40];
+            size_t n = 0;
+            while (w[n] && w[n] != ' ' && n < sizeof label - 1) { label[n] = w[n]; n++; }
+            label[n] = 0;
+            if (n) {
+                int found = 0;
+                for (int k = 0; k < ntools; k++)
+                    if (!strcmp(tools[k].name, label)) { tools[k].count++; found = 1; }
+                if (!found && ntools < 24) {
+                    snprintf(tools[ntools].name, sizeof tools[ntools].name, "%s", label);
+                    tools[ntools++].count = 1;
+                }
+                total++;
+            }
+        }
+        if (!strncmp(lines[i], "\xe2\x9c\x97 ", 4)) errors++;   /* "✗ " */
+    }
+
+    Sb b; sb_init(&b);
+    char elapsed_s[32];
+    if (elapsed >= 60) snprintf(elapsed_s, sizeof elapsed_s, "%ldm%02lds", elapsed / 60, elapsed % 60);
+    else snprintf(elapsed_s, sizeof elapsed_s, "%lds", elapsed);
+
+    if (format == UX_SUMMARY_JSON) {
+        sb_add(&b, "{\"name\":\"");
+        json_escape_into(&b, name && *name ? name : "?");
+        sb_add(&b, "\",\"status\":\"");
+        json_escape_into(&b, status && *status ? status : "?");
+        sb_addf(&b, "\",\"elapsed_seconds\":%ld,\"task\":\"", elapsed);
+        json_escape_into(&b, task && *task ? task : "");
+        sb_addf(&b, "\",\"tool_calls\":%d,\"tools\":{", total);
+        for (int k = 0; k < ntools; k++) {
+            if (k) sb_addch(&b, ',');
+            sb_addch(&b, '"');
+            json_escape_into(&b, tools[k].name);
+            sb_addf(&b, "\":%d", tools[k].count);
+        }
+        sb_addf(&b, "},\"errors\":%d,\"timeline\":[", errors);
+        int shown = 0;
+        for (size_t i = 0; i < nlines && shown < 20; i++) {
+            if (!lines[i]) continue;
+            if (strncmp(lines[i], "\xe2\x8f\xba ", 4) && strncmp(lines[i], "\xe2\x9c\x97 ", 4))
+                continue;
+            if (shown++) sb_addch(&b, ',');
+            sb_addch(&b, '"');
+            json_escape_into(&b, lines[i]);
+            sb_addch(&b, '"');
+        }
+        sb_add(&b, "]}\n");
+        return b.s;
+    }
+
+    if (format == UX_SUMMARY_TEXT) {
+        sb_addf(&b, "Subagent %s\n", name && *name ? name : "?");
+        sb_addf(&b, "Status: %s\n", status && *status ? status : "?");
+        sb_addf(&b, "Elapsed: %s\n", elapsed_s);
+        sb_addf(&b, "Task: %s\n", task && *task ? task : "(none)");
+        sb_addf(&b, "Tool calls: %d", total);
+        for (int k = 0; k < ntools; k++) sb_addf(&b, "%s%s %d", k ? ", " : " (", tools[k].name, tools[k].count);
+        sb_add(&b, ntools ? ")\n" : "\n");
+        sb_addf(&b, "Errors: %d\nTimeline:\n", errors);
+        int shown = 0;
+        for (size_t i = 0; i < nlines && shown < 20; i++) {
+            if (!lines[i]) continue;
+            if (strncmp(lines[i], "\xe2\x8f\xba ", 4) && strncmp(lines[i], "\xe2\x9c\x97 ", 4))
+                continue;
+            sb_addf(&b, "  %s\n", lines[i]);
+            shown++;
+        }
+        if (!shown) sb_add(&b, "  (no activity)\n");
+        return b.s;
+    }
+
+    sb_addf(&b, "# Subagent %s\n\n", name && *name ? name : "?");
+    sb_addf(&b, "- Status: %s\n", status && *status ? status : "?");
+    sb_addf(&b, "- Elapsed: %s\n", elapsed_s);
+    sb_addf(&b, "- Task: %s\n", task && *task ? task : "(none)");
+    sb_addf(&b, "- Tool calls: %d", total);
+    for (int k = 0; k < ntools; k++) sb_addf(&b, "%s%s %d", k ? ", " : " (", tools[k].name, tools[k].count);
+    sb_add(&b, ntools ? ")\n" : "\n");
+    sb_addf(&b, "- Errors: %d\n\n## Timeline\n", errors);
+    int shown = 0;
+    for (size_t i = 0; i < nlines && shown < 20; i++) {
+        if (!lines[i]) continue;
+        if (strncmp(lines[i], "\xe2\x8f\xba ", 4) && strncmp(lines[i], "\xe2\x9c\x97 ", 4))
+            continue;
+        sb_addf(&b, "- %s\n", lines[i]);
+        shown++;
+    }
+    if (!shown) sb_add(&b, "- (no activity)\n");
+    return b.s;
 }
 
 static int hint_append(char *out, size_t n, size_t *len, const char *hint) {
@@ -237,6 +413,25 @@ static int hint_append(char *out, size_t n, size_t *len, const char *hint) {
     strcat(out, hint);
     *len += add;
     return 1;
+}
+
+void ux_hub_count_line(int waiting, int working, int ready, int completed,
+                       char *out, size_t n) {
+    if (!out || n == 0) return;
+    out[0] = 0;
+    struct { int count; const char *label; } parts[] = {
+        { waiting, "waiting" }, { working, "working" },
+        { ready, "ready" }, { completed, "completed" },
+    };
+    size_t used = 0;
+    for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
+        if (parts[i].count <= 0) continue;
+        int w = snprintf(out + used, n - used, "%s%d %s", used ? " · " : "",
+                         parts[i].count, parts[i].label);
+        if (w < 0 || (size_t)w >= n - used) break;
+        used += (size_t)w;
+    }
+    if (!out[0]) snprintf(out, n, "no sessions");
 }
 
 int ux_hub_hints(int width, int details, char *out, size_t n) {
@@ -1499,6 +1694,34 @@ const char *ux_mode_pill(UxMode m) {
     }
 }
 
+void ux_settings_leave_prompt(int changed, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "Leave with %d change%s? Enter = leave · Esc = keep editing",
+             changed, changed == 1 ? "" : "s");
+}
+
+void ux_settings_import_summary(int applied, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "Imported %d setting change%s", applied, applied == 1 ? "" : "s");
+}
+
+void ux_settings_profile_label(const char *active, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "active: %s", active && active[0] ? active : "custom");
+}
+
+void ux_profile_row(const char *name, const char *active, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "%s%s", name ? name : "",
+             active && name && !strcmp(name, active) ? " · active" : "");
+}
+
+void ux_settings_key_help(char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n,
+             "↑/↓ select · ←/→ or Space adjust · / search · r reset row · R reset all · p profiles · ? help · Esc close");
+}
+
 /* Shift+Tab cycle, matching the observed Claude Code cycle
  * (auto -> manual -> accept edits -> plan -> auto). Bypass and dontAsk are
  * reachable with --permission-mode, settings and /permissions. */
@@ -1667,6 +1890,11 @@ int ux_hyperlinks_supported(void) {
     return ct && *ct;
 }
 
+int ux_transient_activity(const char *s) {
+    return s && (!strcmp(s, "Waiting for the model") ||
+                 !strcmp(s, "Waiting for the provider"));
+}
+
 /* ---------- display helpers ---------- */
 
 void ux_collapse_note(char *buf, size_t n, size_t extra_lines) {
@@ -1751,15 +1979,152 @@ static const char *THEME_NAMES[] = {
     "dark-ansi", "light-ansi"
 };
 
+#define UX_MAX_CUSTOM_THEMES 8
+typedef struct {
+    char name[32];
+    int slot[UXC_SLOT_COUNT];
+} CustomTheme;
+
+static CustomTheme g_custom[UX_MAX_CUSTOM_THEMES];
+static size_t g_ncustom = 0;
 static size_t g_theme = 0;
+static int g_preview[UXC_SLOT_COUNT];
+static int g_preview_active = 0;
+static size_t builtin_theme_count(void);
+
+void ux_theme_preview(const int slots[UXC_SLOT_COUNT]) {
+    if (!slots) return;
+    for (int i = 0; i < UXC_SLOT_COUNT; i++) g_preview[i] = slots[i];
+    g_preview_active = 1;
+}
+
+void ux_theme_preview_end(void) { g_preview_active = 0; }
+
+int ux_theme_slots(size_t idx, int slots[UXC_SLOT_COUNT]) {
+    if (!slots || idx >= ux_theme_count()) return -1;
+    if (idx < builtin_theme_count()) {
+        for (int i = 0; i < UXC_SLOT_COUNT; i++) slots[i] = THEMES[idx].slot[i];
+    } else {
+        size_t custom = idx - builtin_theme_count();
+        for (int i = 0; i < UXC_SLOT_COUNT; i++) slots[i] = g_custom[custom].slot[i];
+    }
+    return 0;
+}
+
+int ux_theme_is_custom(size_t idx) { return idx >= builtin_theme_count() && idx < ux_theme_count(); }
+
+static const char *const THEME_COLOR_NAMES[] = {
+    "default", "gray", "cyan", "green", "red", "yellow", "blue", "magenta",
+};
+
+const char *ux_theme_color_name(int color) {
+    return color >= 0 && color < (int)(sizeof THEME_COLOR_NAMES / sizeof THEME_COLOR_NAMES[0])
+               ? THEME_COLOR_NAMES[color]
+               : "default";
+}
+
+const char *ux_theme_category_name(int category) {
+    switch (category) {
+        case UX_THEME_BUILTIN:   return "built-in";
+        case UX_THEME_CUSTOM:    return "custom";
+        case UX_THEME_RECENT:    return "recent";
+        case UX_THEME_FAVORITES: return "favorites";
+        default:                 return "all";
+    }
+}
+
+int ux_theme_matches(size_t idx, const char *query) {
+    if (!query || !query[0]) return 1;
+    if (strcasestr(ux_theme_name(idx), query)) return 1;
+    int slots[UXC_SLOT_COUNT];
+    if (ux_theme_slots(idx, slots) != 0) return 0;
+    for (int i = 0; i < UXC_SLOT_COUNT; i++)
+        if (strcasestr(ux_theme_color_name(slots[i]), query)) return 1;
+    return 0;
+}
+
+static int name_in_list(const char *name, const char *const *list, int n) {
+    for (int i = 0; i < n; i++) if (list[i] && !strcmp(name, list[i])) return 1;
+    return 0;
+}
+
+int ux_theme_in_category(size_t idx, int category, const char *const *recent, int nrecent,
+                         const char *const *favorites, int nfavorites) {
+    const char *name = ux_theme_name(idx);
+    switch (category) {
+        case UX_THEME_BUILTIN:   return !ux_theme_is_custom(idx);
+        case UX_THEME_CUSTOM:    return ux_theme_is_custom(idx);
+        case UX_THEME_RECENT:    return name_in_list(name, recent, nrecent);
+        case UX_THEME_FAVORITES: return name_in_list(name, favorites, nfavorites);
+        default:                 return 1;
+    }
+}
+
+void ux_theme_preview_label(size_t idx, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    int slots[UXC_SLOT_COUNT];
+    if (ux_theme_slots(idx, slots) != 0) { buf[0] = 0; return; }
+    snprintf(buf, n, "a:%s s:%s e:%s m:%s", ux_theme_color_name(slots[UXC_ACCENT]),
+             ux_theme_color_name(slots[UXC_SUCCESS]), ux_theme_color_name(slots[UXC_ERROR]),
+             ux_theme_color_name(slots[UXC_MENTION]));
+}
+
+int ux_theme_mark_remove(char marks[][32], int *n, const char *name) {
+    if (!marks || !n || !name) return 0;
+    for (int i = 0; i < *n; i++) {
+        if (strcmp(marks[i], name)) continue;
+        for (int j = i; j + 1 < *n; j++) memcpy(marks[j], marks[j + 1], 32);
+        (*n)--;
+        return 1;
+    }
+    return 0;
+}
+
+void ux_theme_mark_add(char marks[][32], int *n, const char *name, int max) {
+    if (!marks || !n || !name || !name[0] || max <= 0) return;
+    (void)ux_theme_mark_remove(marks, n, name);
+    if (*n >= max) (*n)--;
+    for (int i = *n; i > 0; i--) memcpy(marks[i], marks[i - 1], 32);
+    snprintf(marks[0], 32, "%s", name);
+    (*n)++;
+}
+
+void ux_theme_mark_prune(char marks[][32], int *n, int max) {
+    if (!marks || !n) return;
+    int out = 0;
+    for (int i = 0; i < *n && out < max; i++) {
+        if (!marks[i][0] || ux_theme_find(marks[i]) < 0) continue;
+        int duplicate = 0;
+        for (int j = 0; j < out; j++) if (!strcmp(marks[j], marks[i])) duplicate = 1;
+        if (duplicate) continue;
+        if (out != i) memcpy(marks[out], marks[i], 32);
+        out++;
+    }
+    *n = out;
+}
+
+void ux_theme_import_summary(int changes, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "Imported %d theme change%s", changes, changes == 1 ? "" : "s");
+}
+
+static size_t builtin_theme_count(void) { return sizeof THEMES / sizeof THEMES[0]; }
 
 size_t ux_theme_count(void) {
-    return sizeof THEMES / sizeof THEMES[0];
+    return builtin_theme_count() + g_ncustom;
 }
 
 const char *ux_theme_name(size_t idx) {
-    if (idx >= ux_theme_count()) return "?";
-    return THEME_NAMES[idx];
+    if (idx < builtin_theme_count()) return THEME_NAMES[idx];
+    idx -= builtin_theme_count();
+    return idx < g_ncustom ? g_custom[idx].name : "?";
+}
+
+int ux_theme_find(const char *name) {
+    if (!name) return -1;
+    for (size_t i = 0; i < ux_theme_count(); i++)
+        if (!strcasecmp(name, ux_theme_name(i))) return (int)i;
+    return -1;
 }
 
 void ux_theme_set(size_t idx) {
@@ -1768,9 +2133,36 @@ void ux_theme_set(size_t idx) {
 
 size_t ux_theme_get(void) { return g_theme; }
 
+void ux_theme_clear_custom(void) {
+    g_ncustom = 0;
+    if (g_theme >= ux_theme_count()) g_theme = 0;
+}
+
+int ux_theme_add_custom(const char *name, const int slots[UXC_SLOT_COUNT], char *err, size_t errn) {
+    if (!name || !name[0] || strlen(name) >= sizeof g_custom[0].name) {
+        if (err && errn) snprintf(err, errn, "theme name must be 1-%d characters", (int)sizeof g_custom[0].name - 1);
+        return -1;
+    }
+    if (ux_theme_find(name) >= 0) {
+        if (err && errn) snprintf(err, errn, "theme \"%s\" already exists", name);
+        return -1;
+    }
+    if (g_ncustom >= UX_MAX_CUSTOM_THEMES) {
+        if (err && errn) snprintf(err, errn, "too many custom themes (max %d)", UX_MAX_CUSTOM_THEMES);
+        return -1;
+    }
+    snprintf(g_custom[g_ncustom].name, sizeof g_custom[g_ncustom].name, "%s", name);
+    for (int i = 0; i < UXC_SLOT_COUNT; i++) g_custom[g_ncustom].slot[i] = slots[i];
+    g_ncustom++;
+    return 0;
+}
+
 int ux_color(UxColorSlot slot) {
     if (slot >= UXC_SLOT_COUNT) return FG_DEFAULT;
-    return THEMES[g_theme].slot[slot];
+    if (g_preview_active) return g_preview[slot];
+    if (g_theme < builtin_theme_count()) return THEMES[g_theme].slot[slot];
+    size_t custom = g_theme - builtin_theme_count();
+    return custom < g_ncustom ? g_custom[custom].slot[slot] : FG_DEFAULT;
 }
 
 UxPromptGeometry ux_prompt_geometry(const char *buf, int width) {
@@ -1788,4 +2180,65 @@ UxPromptGeometry ux_prompt_geometry(const char *buf, int width) {
     if (caret < g.text_x) caret = g.text_x;
     g.caret = caret;
     return g;
+}
+
+/* ---- plan note, revision history and approval mode (from main) ---- */
+
+char *ux_plan_note(const char *comment, const char *plan, int edited) {
+    Sb s; sb_init(&s);
+    if (comment && comment[0]) sb_add(&s, comment);
+    if (edited && plan && plan[0]) {
+        if (s.len) sb_add(&s, "\n\n");
+        sb_addf(&s, "Edited plan:\n%s", plan);
+    }
+    if (s.len == 0) { sb_free(&s); return NULL; }
+    return s.s;
+}
+
+void ux_plan_history_free(UxPlanHistory *h) {
+    if (!h) return;
+    for (size_t i = 0; i < h->n; i++) free(h->v[i]);
+    free(h->v);
+    h->v = NULL; h->n = h->cap = h->sel = 0;
+}
+
+size_t ux_plan_history_push(UxPlanHistory *h, const char *plan) {
+    if (!h || !plan) return h ? h->sel : 0;
+    if (h->n && !strcmp(h->v[h->n - 1], plan)) { h->sel = h->n - 1; return h->sel; }
+    if (h->n == UX_PLAN_HISTORY_MAX) {
+        free(h->v[0]);
+        memmove(h->v, h->v + 1, (h->n - 1) * sizeof *h->v);
+        h->n--;
+    }
+    if (h->n == h->cap) {
+        h->cap = h->cap ? h->cap * 2 : 4;
+        h->v = xrealloc(h->v, h->cap * sizeof *h->v);
+    }
+    h->v[h->n++] = xstrdup(plan);
+    h->sel = h->n - 1;
+    return h->sel;
+}
+
+const char *ux_plan_history_current(const UxPlanHistory *h) {
+    if (!h || h->n == 0) return NULL;
+    return h->v[h->sel < h->n ? h->sel : h->n - 1];
+}
+
+int ux_plan_history_step(UxPlanHistory *h, int delta) {
+    if (!h || h->n == 0 || delta == 0) return 0;
+    size_t want = h->sel;
+    if (delta < 0) {
+        size_t d = (size_t)(-delta);
+        want = d > h->sel ? 0 : h->sel - d;
+    } else {
+        size_t d = (size_t)delta;
+        want = d >= h->n - h->sel ? h->n - 1 : h->sel + d;
+    }
+    if (want == h->sel) return 0;
+    h->sel = want;
+    return 1;
+}
+
+UxMode ux_plan_approval_mode(int accept_edits) {
+    return accept_edits ? UX_MODE_ACCEPT_EDITS : UX_MODE_MANUAL;
 }

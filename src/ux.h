@@ -79,12 +79,37 @@ const char *ux_perm_label(UxPermOption o);
 int ux_perm_options(int exec, UxPermOption *out);
 /* True when this approval is an exec-class one (command/Bash). */
 int ux_perm_is_exec(const char *tool, const char *title);
+/* Whether a team-panel action makes sense for an agent status:
+ *   'p' pause · 's' stop · 'm' message · 'r' resume/retry · 'a' acknowledge completion */
+int ux_agent_action_enabled(const char *status, char action);
+/* Breadcrumb for a subagent transcript: "From main / <parent> / <name>". */
+void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t n);
+/* Resolve a user-supplied project-relative path safely:
+ * rejects absolute paths and anything that escapes root; normalizes "."/"..".
+ * Returns 0 and fills out (absolute) on success, -1 otherwise. */
+int ux_safe_project_path(const char *root, const char *rel, char *out, size_t n);
+/* "follow", "paused" or "paused +N new" for the transcript indicator. */
+void ux_follow_label(int follow, int new_lines, char *out, size_t n);
+/* Summary output formats for a subagent transcript. */
+enum { UX_SUMMARY_MD = 0, UX_SUMMARY_JSON = 1, UX_SUMMARY_TEXT = 2 };
+/* "Markdown" / "JSON" / "text", and the save extension ("md"/"json"/"txt"). */
+const char *ux_summary_format_name(int format);
+const char *ux_summary_format_ext(int format);
+/* Summary of a subagent transcript (malloc'd) in the chosen format: status,
+ * elapsed, task, per-tool/total tool counts, errors and a short timeline. */
+char *ux_subagent_summary(const char *name, const char *status, long elapsed,
+                          const char *task, const char *const *lines, size_t nlines,
+                          int format);
 
 /* Footer hints for the Agents Hub, filling as many actions as fit `width`.
  * Actions, in priority order, cover attach, reply, details, help, select,
  * new session, rename, compact and (with the details pane) agent select and
  * stop. Returns how many were included; out is always NUL-terminated. */
 int ux_hub_hints(int width, int details, char *out, size_t n);
+/* One-line session summary for the Agents Hub header, e.g.
+ * "1 waiting · 3 working · 2 completed"; zero counts are omitted. */
+void ux_hub_count_line(int waiting, int working, int ready, int completed,
+                       char *out, size_t n);
 
 /* Plan approval choices, in display order: the safe default first. */
 typedef enum {
@@ -379,6 +404,40 @@ const char *ux_mode_pill(UxMode m);
 /* Display form of mixed text for a prompt/row: bidi-isolated when it contains
  * RTL, then clipped to width. Owned; the logical buffer is never touched. */
 char *ux_bidi_clip(const char *s, int width);    /* "⏵⏵ accept edits on" style pill or NULL */
+
+/* Note sent to the model when a plan is approved or rejected: the user's
+ * comment, and the edited plan when they changed it. NULL when neither. */
+char *ux_plan_note(const char *comment, const char *plan, int edited);
+
+/* ---- plan revision history ---- */
+#define UX_PLAN_HISTORY_MAX 16
+typedef struct {
+    char **v;      /* owned revisions, oldest first */
+    size_t n, cap;
+    size_t sel;    /* the revision on screen */
+} UxPlanHistory;
+
+void ux_plan_history_free(UxPlanHistory *h);
+/* Adds a revision (an identical consecutive one is not stored), selects it
+ * and returns its index. Keeps the newest UX_PLAN_HISTORY_MAX entries. */
+size_t ux_plan_history_push(UxPlanHistory *h, const char *plan);
+/* The selected revision, or NULL when empty. */
+const char *ux_plan_history_current(const UxPlanHistory *h);
+/* Moves the selection by delta (clamped). Returns 1 when it moved. */
+int ux_plan_history_step(UxPlanHistory *h, int delta);
+
+/* mode a plan approval leaves the session in (accept edits or manual) */
+UxMode ux_plan_approval_mode(int accept_edits);
+/* Leave-with-changes prompt for the /config popup (writes into buf). */
+void ux_settings_leave_prompt(int changed, char *buf, size_t n);
+/* Import confirmation line for the /config command. */
+void ux_settings_import_summary(int applied, char *buf, size_t n);
+/* "active: <name>" or "active: custom". */
+void ux_settings_profile_label(const char *active, char *buf, size_t n);
+/* Profile picker row: "<name>" plus " · active" when it is the active one. */
+void ux_profile_row(const char *name, const char *active, char *buf, size_t n);
+/* One-line key legend for the /config settings popup. */
+void ux_settings_key_help(char *buf, size_t n);
 UxMode ux_mode_next(UxMode m);
 /* Canonical Claude Code name for the session IPC ("default", "acceptEdits",
  * "plan", "auto", "dontAsk", "bypassPermissions"). */
@@ -417,6 +476,9 @@ const char *ux_image_media_type(const char *path);
 /* Whether the terminal understands OSC 8 hyperlinks. FDX_HYPERLINKS=0/1
  * overrides; otherwise common terminal programs and tmux are accepted. */
 int ux_hyperlinks_supported(void);
+
+/* Request-status text that must not survive as a completed tool row detail. */
+int ux_transient_activity(const char *s);
 
 /* ---------- display helpers ---------- */
 
@@ -475,6 +537,40 @@ typedef enum {
 
 size_t ux_theme_count(void);
 const char *ux_theme_name(size_t idx);
+/* Case-insensitive name lookup; -1 when unknown. */
+int ux_theme_find(const char *name);
+/* Register user palettes from settings (main clears them before loading). */
+void ux_theme_clear_custom(void);
+int ux_theme_add_custom(const char *name, const int slots[UXC_SLOT_COUNT], char *err, size_t errn);
+/* Temporary palette for the theme editor; end restores the active theme. */
+void ux_theme_preview(const int slots[UXC_SLOT_COUNT]);
+void ux_theme_preview_end(void);
+/* Copy a theme's slots (ignoring any preview) and tell built-in from custom. */
+int ux_theme_slots(size_t idx, int slots[UXC_SLOT_COUNT]);
+int ux_theme_is_custom(size_t idx);
+/* Theme gallery filters. */
+enum {
+    UX_THEME_ALL = 0,
+    UX_THEME_BUILTIN,
+    UX_THEME_CUSTOM,
+    UX_THEME_RECENT,
+    UX_THEME_FAVORITES,
+    UX_THEME_CATEGORY_COUNT
+};
+const char *ux_theme_category_name(int category);
+const char *ux_theme_color_name(int color);
+int ux_theme_matches(size_t idx, const char *query);
+int ux_theme_in_category(size_t idx, int category, const char *const *recent, int nrecent,
+                         const char *const *favorites, int nfavorites);
+void ux_theme_preview_label(size_t idx, char *buf, size_t n);
+/* Favorites/recent list helpers: add-to-front, remove, and prune empty,
+ * duplicate or no-longer-existing theme names, capped at max. */
+#define UX_THEME_MARK_MAX 8
+void ux_theme_mark_add(char marks[][32], int *n, const char *name, int max);
+int ux_theme_mark_remove(char marks[][32], int *n, const char *name);
+void ux_theme_mark_prune(char marks[][32], int *n, int max);
+/* Import confirmation for the /theme command. */
+void ux_theme_import_summary(int changes, char *buf, size_t n);
 /* active theme selection (persisted via config in the app layer) */
 void ux_theme_set(size_t idx);
 size_t ux_theme_get(void);
