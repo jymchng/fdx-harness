@@ -500,7 +500,10 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     /* UI settings written by the /config panel. Both Claude-style camelCase
      * and the fdx snake_case spellings are accepted. */
     const char *theme = j_as_str(j_obj_get(o, "theme"), "");
-    if (theme[0]) snprintf(c->theme, sizeof c->theme, "%s", theme);
+    if (theme[0]) {
+        snprintf(c->theme, sizeof c->theme, "%s", theme);
+        c->theme_source = (unsigned char)source;
+    }
     JVal *themes = j_obj_get(o, "themes");
     if (themes && themes->t == J_OBJ) settings_apply_themes(c, themes);
     settings_apply_theme_marks(c, o);
@@ -961,6 +964,26 @@ int config_theme_save(const char *path, const char *theme) {
     JVal *root = settings_root_load(path);
     j_obj_set(root, "theme", j_str(theme));
     return settings_root_store(path, root);
+}
+
+int config_theme_clear(const char *path) {
+    if (!path || !*path) return -1;
+    JVal *root = settings_root_load(path);
+    JVal *theme = j_obj_take(root, "theme");
+    if (!theme) { j_free(root); return 0; }
+    j_free(theme);
+    return settings_root_store(path, root);
+}
+
+const char *config_theme_scope_label(const Config *c) {
+    switch (c ? c->theme_source : 0) {
+        case PERM_SRC_USER:    return "user";
+        case PERM_SRC_PROJECT: return "project";
+        case PERM_SRC_LOCAL:   return "project (local)";
+        case PERM_SRC_ENV:     return "env-managed";
+        case PERM_SRC_RUNTIME: return "runtime";
+        default:               return "config file";
+    }
 }
 
 int config_theme_marks_save(const char *path, const char *const *favorites, int nfavorites,

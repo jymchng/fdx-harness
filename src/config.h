@@ -61,6 +61,7 @@ typedef struct PermRuleSet {
 
 typedef struct Config {
     char theme[32];
+    unsigned char theme_source;     /* PERM_SRC_* of the effective theme */
     int  ncustom_themes;
     CustomThemeDef custom_themes[FDX_MAX_CUSTOM_THEMES];
     int  ntheme_favorites;
@@ -174,6 +175,10 @@ int config_setting_set(Config *c, int index, const char *value);
 int config_setting_save(const Config *c, int index, const char *path);
 /* Persists the chosen theme (atomic, preserves unknown keys). */
 int config_theme_save(const char *path, const char *theme);
+/* Removes a theme override from one settings file (reset to the lower scope). */
+int config_theme_clear(const char *path);
+/* Human scope of the effective theme: default/user/project/project (local)/env. */
+const char *config_theme_scope_label(const Config *c);
 /* Persists the gallery's favorite/recent theme names (atomic, capped). */
 int config_theme_marks_save(const char *path, const char *const *favorites, int nfavorites,
                             const char *const *recent, int nrecent);

@@ -145,6 +145,19 @@ The picker now has an editor workflow for user palettes:
 - Marks are capped at 8, de-duplicated, and pruned of empty or deleted theme
   names. Corrupt entries (non-strings, blanks, duplicates, overflow) are
   dropped when settings load; saves rewrite only those two keys atomically.
+
+## Theme scope
+
+The effective theme follows settings precedence: user, project, project local,
+then `FDX_SETTINGS`. The picker shows `scope: user`, `scope: project`,
+`scope: project (local)`, `scope: env-managed` or `scope: config file`.
+
+- `l` writes the selected theme to `<project>/.fdx/settings.local.json`.
+- `u` (or `/theme reset`) removes the theme key from that file and reloads the
+  lower scope.
+- `/theme local=<name>` writes the same override from the command line.
+- Clearing uses a targeted JSON-key removal with the atomic writer, so sibling
+  and unknown keys survive (covered by `test_config`).
 - Rows carry a compact palette preview:
   `a:<accent> s:<success> e:<error> m:<mention>`.
 - The filtered row map keeps selection/preview pointed at the real theme index

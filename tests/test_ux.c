@@ -75,6 +75,11 @@ static void test_command_registry(void) {
     ux_theme_preview_label((size_t)ocean, palette_label, sizeof palette_label);
     CHECK(strstr(palette_label, "a:cyan") && strstr(palette_label, "m:magenta"));
     CHECK(strcmp(ux_theme_category_name(UX_THEME_RECENT), "recent") == 0);
+    char scope_badge[64];
+    ux_theme_scope_badge("project (local)", scope_badge, sizeof scope_badge);
+    CHECK(strcmp(scope_badge, "scope: project (local)") == 0);
+    ux_theme_scope_badge("", scope_badge, sizeof scope_badge);
+    CHECK(strcmp(scope_badge, "scope: default") == 0);
 
     char marks[UX_THEME_MARK_MAX][32] = { "dark", "ocean", "dark", "ghost", "light" };
     int nmarks = 5;
