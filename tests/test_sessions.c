@@ -456,9 +456,24 @@ int main(void) {
         int rn = shellstate_profile_apply(profiles, "work", restored_cwd, sizeof restored_cwd, restored, 8);
         CHECK(rn == 2 && !strcmp(restored_cwd, "/src"));
         CHECK(!strcmp(restored[0], "A=1") && !strcmp(restored[1], "B=2"));
-        CHECK(shellstate_profile_set_active(profiles, "") == 0);
-        CHECK(shellstate_profile_delete(profiles, "work") == 0);
-        CHECK(shellstate_profile_list(profiles, names, 4, active, sizeof active) == 0 && !active[0]);
+        char pjson[4096];
+        CHECK(shellstate_profile_export(profiles, NULL, pjson, sizeof pjson) == 0);
+        CHECK(strstr(pjson, "fdx.shellprofiles/v1") && strstr(pjson, "\"work\""));
+        CHECK(shellstate_profile_rename(profiles, "work", "job") == 0);
+        CHECK(shellstate_profile_rename(profiles, "job", "job") == -1); /* target exists */
+        CHECK(shellstate_profile_set_default(profiles, "job") == 0);
+        char default_name[SHELLSTATE_PROFILE_NAME];
+        CHECK(shellstate_profile_default(profiles, default_name, sizeof default_name) == 0 && !strcmp(default_name, "job"));
+        const char *import_doc = "{\"profiles\":{\"job\":{\"cwd\":\"/new\",\"exports\":[\"C=3\",\"SECRET_TOKEN=x\"]},"
+                                 "\"fresh\":{\"cwd\":\"/fresh\",\"exports\":[\"D=4\"]}}}";
+        char ppreview[512], perr[192];
+        CHECK(shellstate_profile_import_preview(profiles, import_doc, ppreview, sizeof ppreview, perr, sizeof perr) == 2);
+        CHECK(strstr(ppreview, "job: replace") && strstr(ppreview, "fresh: create"));
+        CHECK(shellstate_profile_import(profiles, import_doc, ppreview, sizeof ppreview, perr, sizeof perr) == 2);
+        rn = shellstate_profile_apply(profiles, "job", restored_cwd, sizeof restored_cwd, restored, 8);
+        CHECK(rn == 1 && !strcmp(restored[0], "C=3"));  /* secret dropped */
+        CHECK(shellstate_profile_delete(profiles, "job") == 0);
+        CHECK(shellstate_profile_list(profiles, names, 4, active, sizeof active) == 1 && !strcmp(names[0], "fresh"));
         unlink(profiles);
     }
 

@@ -142,6 +142,9 @@ typedef struct {
     char shell_exports[16][256];
     int shell_nexports;
     char shell_profile[32];   /* active named profile, "" = custom */
+    char profile_import_json[4096];
+    char profile_import_preview[512];
+    int profile_import_ready;
     /* Optional host-provided scope ids for workspace/board theme overrides. */
     char workspace_id[64];
     char board_id[64];

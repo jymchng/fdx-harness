@@ -109,7 +109,7 @@ int shellstate_clear(const char *path) {
 static int valid_profile_name(const char *name) {
     if (!name || !name[0] || strlen(name) >= SHELLSTATE_PROFILE_NAME) return 0;
     for (const char *p = name; *p; p++)
-        if ((unsigned char)*p < 32) return 0;
+        if ((unsigned char)*p < 32 || *p == ' ' || *p == '\t') return 0;
     return 1;
 }
 
@@ -230,4 +230,149 @@ int shellstate_profile_set_active(const char *path, const char *name) {
     if (!root) return -1;
     j_obj_set(root, "active", j_str(name ? name : ""));
     return profile_root_store(path, root);
+}
+
+int shellstate_profile_export(const char *path, const char *name, char *buf, size_t n) {
+    if (!buf || n == 0) return -1;
+    JVal *root = profile_root_load(path);
+    if (!root) return -1;
+    JVal *all = j_obj_get(root, "profiles");
+    if (name && name[0] && !j_obj_get(all, name)) { j_free(root); return -1; }
+    JVal *out = j_obj();
+    j_obj_set(out, "format", j_str("fdx.shellprofiles/v1"));
+    j_obj_set(out, "default", j_str(j_as_str(j_obj_get(root, "default"), "")));
+    JVal *profiles = j_obj();
+    for (size_t i = 0; i < all->n; i++) {
+        if (name && name[0] && strcmp(all->keys[i], name)) continue;
+        JVal *entry = all->items[i];
+        JVal *copy = j_obj();
+        j_obj_set(copy, "cwd", j_str(j_as_str(j_obj_get(entry, "cwd"), "")));
+        JVal *arr = j_obj_get(entry, "exports"), *clean = j_arr();
+        if (arr && arr->t == J_ARR)
+            for (size_t k = 0; k < arr->n; k++) {
+                const char *value = j_as_str(arr->items[k], "");
+                if (valid_export(value)) j_arr_add(clean, j_str(value));
+            }
+        j_obj_set(copy, "exports", clean);
+        j_obj_set(profiles, all->keys[i], copy);
+    }
+    j_obj_set(out, "profiles", profiles);
+    char *dump = j_dump(out);
+    j_free(out);
+    j_free(root);
+    if (!dump) return -1;
+    int rc = strlen(dump) + 1 > n ? -1 : 0;
+    if (rc == 0) snprintf(buf, n, "%s", dump);
+    free(dump);
+    return rc;
+}
+
+/* Validates an import document, normalizes its entries and counts actions. */
+static int profile_import_plan(JVal *root, const char *json, char *preview, size_t n,
+                               char *err, size_t errn) {
+    JVal *doc = json ? j_parse(json, strlen(json)) : NULL;
+    if (!doc || doc->t != J_OBJ) { j_free(doc); snprintf(err, errn, "profile import must be a JSON object"); return -1; }
+    JVal *src = j_obj_get(doc, "profiles");
+    if (!src || src->t != J_OBJ) {
+        j_free(doc);
+        snprintf(err, errn, "profiles object is required");
+        return -1;
+    }
+    JVal *profiles = j_obj_get(root, "profiles");
+    size_t used = 0;
+    int changes = 0;
+    if (preview && n) preview[0] = 0;
+    for (size_t i = 0; i < src->n; i++) {
+        const char *name = src->keys[i];
+        JVal *entry = src->items[i];
+        if (!valid_profile_name(name) || !entry || entry->t != J_OBJ) {
+            j_free(doc);
+            snprintf(err, errn, "invalid profile entry \"%s\"", name ? name : "");
+            return -1;
+        }
+        JVal *exports = j_obj_get(entry, "exports");
+        if (exports && exports->t != J_ARR) {
+            j_free(doc);
+            snprintf(err, errn, "profile \"%s\" exports must be an array", name);
+            return -1;
+        }
+        const char *action = j_obj_get(profiles, name) ? "replace" : "create";
+        changes++;
+        if (preview && used < n) {
+            const char *line_action = j_obj_get(profiles, name) ? "replace" : "create";
+            used += (size_t)snprintf(preview + used, n - used, "%s: %s\n", name, line_action);
+        }
+        (void)action;
+    }
+    j_free(doc);
+    return changes;
+}
+
+int shellstate_profile_import_preview(const char *path, const char *json,
+                                      char *preview, size_t n, char *err, size_t errn) {
+    JVal *root = profile_root_load(path);
+    if (!root) { snprintf(err, errn, "profiles file is corrupt"); return -1; }
+    int changes = profile_import_plan(root, json, preview, n, err, errn);
+    j_free(root);
+    return changes;
+}
+
+int shellstate_profile_import(const char *path, const char *json,
+                              char *preview, size_t n, char *err, size_t errn) {
+    JVal *root = profile_root_load(path);
+    if (!root) { snprintf(err, errn, "profiles file is corrupt"); return -1; }
+    int changes = profile_import_plan(root, json, preview, n, err, errn);
+    if (changes < 0) { j_free(root); return -1; }
+    JVal *doc = j_parse(json, strlen(json));
+    JVal *src = j_obj_get(doc, "profiles");
+    JVal *profiles = j_obj_get(root, "profiles");
+    for (size_t i = 0; i < src->n; i++) {
+        JVal *entry = src->items[i];
+        JVal *copy = j_obj();
+        j_obj_set(copy, "cwd", j_str(j_as_str(j_obj_get(entry, "cwd"), "")));
+        JVal *arr = j_obj_get(entry, "exports"), *clean = j_arr();
+        if (arr && arr->t == J_ARR)
+            for (size_t k = 0; k < arr->n; k++) {
+                const char *value = j_as_str(arr->items[k], "");
+                if (valid_export(value)) j_arr_add(clean, j_str(value));
+            }
+        j_obj_set(copy, "exports", clean);
+        j_obj_set(profiles, src->keys[i], copy);
+    }
+    j_free(doc);
+    if (profile_root_store(path, root) != 0) {
+        snprintf(err, errn, "could not write profiles");
+        return -1;
+    }
+    return changes;
+}
+
+int shellstate_profile_rename(const char *path, const char *from, const char *to) {
+    if (!valid_profile_name(to)) return -1;
+    JVal *root = profile_root_load(path);
+    if (!root) return -1;
+    JVal *profiles = j_obj_get(root, "profiles");
+    if (j_obj_get(profiles, to)) { j_free(root); return -1; }
+    JVal *moved = j_obj_take(profiles, from);
+    if (!moved) { j_free(root); return -1; }
+    j_obj_set(profiles, to, moved);
+    if (!strcmp(j_as_str(j_obj_get(root, "active"), ""), from)) j_obj_set(root, "active", j_str(to));
+    if (!strcmp(j_as_str(j_obj_get(root, "default"), ""), from)) j_obj_set(root, "default", j_str(to));
+    return profile_root_store(path, root);
+}
+
+int shellstate_profile_set_default(const char *path, const char *name) {
+    JVal *root = profile_root_load(path);
+    if (!root) return -1;
+    if (name && name[0] && !j_obj_get(j_obj_get(root, "profiles"), name)) { j_free(root); return -1; }
+    j_obj_set(root, "default", j_str(name ? name : ""));
+    return profile_root_store(path, root);
+}
+
+int shellstate_profile_default(const char *path, char *buf, size_t n) {
+    JVal *root = profile_root_load(path);
+    if (!root) return -1;
+    if (buf && n) snprintf(buf, n, "%s", j_as_str(j_obj_get(root, "default"), ""));
+    j_free(root);
+    return 0;
 }

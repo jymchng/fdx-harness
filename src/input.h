@@ -93,7 +93,10 @@ int ed_shell_export_parse(const char *arg, char *name, size_t name_n, char *valu
 int ed_shell_env_name_valid(const char *name);
 
 enum { ED_SHELL_PROFILE_NONE = 0, ED_SHELL_PROFILE_SAVE, ED_SHELL_PROFILE_LIST,
-       ED_SHELL_PROFILE_APPLY, ED_SHELL_PROFILE_DELETE };
+       ED_SHELL_PROFILE_APPLY, ED_SHELL_PROFILE_DELETE, ED_SHELL_PROFILE_EXPORT,
+       ED_SHELL_PROFILE_IMPORT, ED_SHELL_PROFILE_IMPORT_APPLY,
+       ED_SHELL_PROFILE_IMPORT_CANCEL, ED_SHELL_PROFILE_DEFAULT,
+       ED_SHELL_PROFILE_RENAME };
 int ed_shell_profile_parse(const char *cmd, int *action, const char **name);
 
 /* routing of a submitted line, shared by app.c and the unit tests */
