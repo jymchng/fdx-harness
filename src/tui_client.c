@@ -453,6 +453,17 @@ int tui_set_mode(TuiSession *t, const char *mode) {
     return (rc == 0 && ok) ? 0 : -1;
 }
 
+int tui_set_autocompact(TuiSession *t, int pct) {
+    if (!t->cl || !t->attached) return -1;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "pct", j_num(pct));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "session.set_autocompact", pl, 1500, &ok, &resp);
+    j_free(resp);
+    return (rc == 0 && ok) ? 0 : -1;
+}
+
 int tui_set_theme(TuiSession *t, const char *theme, int force) {
     if (!t->cl || !t->attached) return -1;
     JVal *pl = j_obj();

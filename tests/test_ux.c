@@ -1796,7 +1796,19 @@ static void test_help_scroll(void) {
     CHECK(ux_help_start_row(3, 10, 0) == 0);    /* degenerate rows */
 }
 
+static void test_autocompact_parse(void) {
+    int pct = -1;
+    CHECK(ux_autocompact_parse("", 85, &pct) == 0 && pct == 85);
+    CHECK(ux_autocompact_parse("status", 42, &pct) == 0 && pct == 42);
+    CHECK(ux_autocompact_parse("on", 0, &pct) == 1 && pct == 85);
+    CHECK(ux_autocompact_parse("off", 85, &pct) == 1 && pct == 0);
+    CHECK(ux_autocompact_parse("60", 85, &pct) == 1 && pct == 60);
+    CHECK(ux_autocompact_parse("101", 85, &pct) == -1);
+    CHECK(ux_autocompact_parse("nope", 85, &pct) == -1);
+}
+
 int main(void) {
+    test_autocompact_parse();
     test_command_registry();
     test_emoji_shortcodes();
     test_permissions_and_modes();

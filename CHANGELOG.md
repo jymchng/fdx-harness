@@ -7,6 +7,10 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `/autocompact [on|off|N|status]` changes the auto-compaction threshold for
+  the TUI and pushes it to the attached session (`session.set_autocompact`);
+  the provider's live copy is updated too. `ux_autocompact_parse` is covered by
+  `test_ux`.
 - `ExitPlanMode` is declared to the model, so a real provider can present a
   plan and request approval instead of only the mock doing it. The engine
   already enforced plan mode and the approval channel; `test_agent_loop`

@@ -63,6 +63,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/rename",      "<name>",    "Rename this session", 0 },
     { "/resume",      "",          "Open the session picker", 0 },
     { "/rewind",      "",          "Restore conversation/code to a checkpoint", 0 },
+    { "/autocompact", "[on|off|N]", "Toggle automatic context compaction", 0 },
     { "/export",      "[file]",    "Export the conversation to a file", 0 },
     { "/doctor",      "",          "Check runtime and configuration health", 0 },
     { "/hooks",       "",          "View configured hooks", 0 },
@@ -2677,6 +2678,19 @@ void ux_shell_cwd_suffix(const char *cwd, char *buf, size_t n) {
     if (!buf || n == 0) return;
     if (!cwd || !cwd[0]) buf[0] = 0;
     else snprintf(buf, n, " · %s", cwd);
+}
+
+int ux_autocompact_parse(const char *arg, int current, int *pct) {
+    if (pct) *pct = current;
+    if (!arg || !arg[0] || !strcmp(arg, "status")) return 0;
+    if (!strcmp(arg, "on")) { if (pct) *pct = 85; return 1; }
+    if (!strcmp(arg, "off")) { if (pct) *pct = 0; return 1; }
+    char *end = NULL;
+    long value = strtol(arg, &end, 10);
+    while (end && (*end == ' ' || *end == '\t')) end++;
+    if (end == arg || (end && *end) || value < 0 || value > 100) return -1;
+    if (pct) *pct = (int)value;
+    return 1;
 }
 
 void ux_shell_profile_label(const char *profile, char *buf, size_t n) {

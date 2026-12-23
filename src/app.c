@@ -4090,6 +4090,24 @@ void app_do_command(App *ap, const char *line) {
         sys_msg(ap, xstrdupf("Now working in %s (the attached session keeps its own project).",
                              real));
         ap->dirty = 1;
+    } else if (!strcmp(cmd, "/autocompact")) {
+        int pct = ap->cfg.autocompact_pct;
+        int change = ux_autocompact_parse(arg, pct, &pct);
+        if (change < 0) {
+            sys_msg_error(ap, "Usage: /autocompact [on|off|N|status] (N = percent)");
+            return;
+        }
+        char label[64];
+        if (pct == 0) snprintf(label, sizeof label, "off");
+        else snprintf(label, sizeof label, "at %d%%", pct);
+        if (change == 0) {
+            sys_msg(ap, xstrdupf("autocompact %s", label));
+            return;
+        }
+        ap->cfg.autocompact_pct = pct;
+        int live = ap->cur && ap->cur->attached ? tui_set_autocompact(ap->cur, pct) : -1;
+        sys_msg(ap, xstrdupf("autocompact %s · %s", label,
+                             live == 0 ? "session updated" : "applies to new sessions"));
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
     else if (!strcmp(cmd, "/loop")) {
         if (!arg[0]) {

@@ -742,6 +742,9 @@ void ux_shell_cwd_suffix(const char *cwd, char *buf, size_t n);
 void ux_shell_state_suffix(const char *cwd, int exports, char *buf, size_t n);
 /* Notice shown after an opt-in shell restore. */
 void ux_shell_restored_notice(const char *cwd, int exports, char *buf, size_t n);
+/* Parse /autocompact's argument: 1 = apply a new pct, 0 = just show the
+ * current one (empty/status), -1 = invalid. */
+int ux_autocompact_parse(const char *arg, int current, int *pct);
 /* "profile: <name>" or "profile: custom". */
 void ux_shell_profile_label(const char *profile, char *buf, size_t n);
 /* Secret-looking env names are redacted by !env. */
