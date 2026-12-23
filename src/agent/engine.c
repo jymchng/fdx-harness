@@ -44,6 +44,7 @@ typedef struct {
     char **targets; size_t n, cap;
     Msg *live;         /* running activity message (or NULL) */
     int fail;
+    int fail_count;
     char *fail_note;
     char *detail;      /* bounded content/diff preview for the activity */
     ActDetailKind detail_kind;
@@ -1333,6 +1334,34 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             free(summary);
             ev_post(EV_ACT, a->id);
         }
+    } else if (cls == PC_READ && c->bucket.live) {
+        /* One consolidated row for a read batch, even when one read fails:
+         * the reference shows `Read 2 files · 1 failed`, not two rows. */
+        if (c->bucket.n == c->bucket.cap) {
+            c->bucket.cap = c->bucket.cap ? c->bucket.cap * 2 : 4;
+            c->bucket.targets = xrealloc(c->bucket.targets, c->bucket.cap * sizeof *c->bucket.targets);
+        }
+        c->bucket.targets[c->bucket.n++] = xstrdup(p ? p : "");
+        c->bucket.fail = 1;
+        c->bucket.fail_count++;
+        free(c->bucket.fail_note);
+        char note[32];
+        snprintf(note, sizeof note, "%d failed", c->bucket.fail_count);
+        c->bucket.fail_note = xstrdup(note);
+        char *summary = bucket_summary(c);
+        Sb d; sb_init(&d);
+        if (tr.err) sb_addf(&d, "Error: %s\n", tr.err);
+        if (tr.out && tr.out[0]) sb_add(&d, tr.out);
+        if (d.len > ACT_PREVIEW_MAX_BYTES) { d.len = ACT_PREVIEW_MAX_BYTES; d.s[d.len] = 0; }
+        /* Keep the error on the bucket: the completion flush would otherwise
+         * clear a detail that only lived on the live row. */
+        if (d.len) bucket_set_detail(&c->bucket, xstrdup(d.s), ACT_DETAIL_TEXT);
+        eng_lock(a);
+        conv_set_activity(c->bucket.live, summary, d.len ? d.s : NULL, ACT_RUNNING);
+        eng_unlock(a);
+        sb_free(&d);
+        free(summary);
+        ev_post(EV_ACT, a->id);
     } else {
         Sb s; sb_init(&s);
         sb_addf(&s, "%s %s", verb, p);
@@ -1483,6 +1512,29 @@ static void hook_activity(EngCtx *c, const char *label, const HookOutcome *ho) {
     sb_free(&d);
 }
 
+/* SessionStart hooks, before the first prompt of the session's own agent.
+ * Their context goes to the model in front of that prompt, not into the
+ * visible conversation. Takes and returns an owned prompt. */
+static char *session_start(EngCtx *c, char *prompt) {
+    Engine *e = c->mgr->eng;
+    if (!e || !e->start_source || c->mgr->n == 0 || c->mgr->a[0] != c->a) return prompt;
+    const char *source = e->start_source;
+    e->start_source = NULL;
+    if (!c->cfg) return prompt;
+    HookOutcome o;
+    char *ctx = hooks_session_start(&c->cfg->hooks, source, c->ops.root,
+                                    hook_session_id(c), &o);
+    hook_activity(c, "SessionStart", &o);
+    hooks_outcome_free(&o);
+    if (!ctx) return prompt;
+    Sb full; sb_init(&full);
+    sb_addf(&full, "<session-start-hook>\n%s\n</session-start-hook>\n\n", ctx);
+    sb_add(&full, prompt);
+    free(ctx);
+    free(prompt);
+    return full.s;
+}
+
 /* PreToolUse/PostToolUse wrapper around the tool execution path. */
 static int eng_tool(void *ud, const char *name, const char *p, const char *q,
                     const char *r, char **out, size_t *outlen, int *fail) {
@@ -1608,6 +1660,7 @@ next_prompt:
         if (c.a->cancel) { free(prompt); break; }
         c.ops.root = a_root(&c);
         c.tool_calls = 0;   /* the call budget is per prompt */
+        prompt = session_start(&c, prompt);
         int stop_active = 0, stop_rounds = 0;
         for (;;) {
             run_rc = c.a->prov->run(&c.ops, prompt);
