@@ -35,10 +35,15 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- `/skills` lists the discovered skills with their source (`user`/`project`)
+  and description, or explains where it looked when there are none
+  (`skills_list_text`, covered by `test_skills`).
+
 - Custom themes from files: `~/.config/fdx/themes/*.json` and
   `<project>/.fdx/themes/*.json` are loaded on startup (sorted by name, project
   after user so it wins on a clash). Each file is a `fdx.theme/v1` snippet or
   an `fdx.themes/v1` document; malformed files are skipped.
+
 - User keybindings: the settings.json `keybindings` table remaps the global
   actions (`hub`, `transcript`, `search`, `model`, `tasks`, `paste_yank`),
   with a user binding winning over the built-in key.

@@ -111,6 +111,17 @@ static void test_discovery_and_frontmatter(void) {
     sk = skills_find(&set, "gamma");
     CHECK(sk != NULL);
     if (sk) CHECK(strcmp(sk->desc, "Quoted: yes") == 0);
+
+    char *list = skills_list_text(&set);
+    CHECK(list && strstr(list, "Skills (3):"));
+    CHECK(list && strstr(list, "/alpha (user) - Alpha does a thing"));
+    CHECK(list && strstr(list, "/beta"));
+    free(list);
+    skills_free(&set);
+    skills_init(&set);
+    list = skills_list_text(&set);
+    CHECK(list && strstr(list, "No skills found"));
+    free(list);
     skills_free(&set);
 }
 
