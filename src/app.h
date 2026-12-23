@@ -70,6 +70,24 @@ typedef struct {
     char settings_mode_before[24];
     int searching;
     int confirm_leave;
+    /* POPUP_THEME live preview: original theme and whether it is previewing */
+    int theme_before;
+    int theme_preview;
+    /* 0 = list, 1 = role editor, 2 = rename input, 3 = delete confirm */
+    int theme_mode;
+    int theme_role;
+    int theme_slots[9];
+    char theme_name[32];
+    char theme_original[32];
+    char theme_query[32];
+    int theme_searching;
+    int theme_category;
+    int theme_rows[32];
+    int theme_count;
+    char theme_favorites[8][32];
+    int theme_nfavorites;
+    char theme_recent[8][32];
+    int theme_nrecent;
     char notice[512];
 } Popup;
 
@@ -97,6 +115,14 @@ typedef struct {
     char config_import_conflict[16];
     char config_import_preview[512];
     int config_import_ready;
+    /* Optional host-provided scope ids for workspace/board theme overrides. */
+    char workspace_id[64];
+    char board_id[64];
+    /* /theme import=<json> is previewed first; import_apply commits it. */
+    char theme_import_json[4096];
+    char theme_import_conflict[16];
+    char theme_import_preview[512];
+    int theme_import_ready;
     char *root;
     char *root_label;    /* tilde-abbreviated */
     char *hist_path;     /* persistent prompt history for this project dir */

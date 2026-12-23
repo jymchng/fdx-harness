@@ -10,6 +10,22 @@
 #define FDX_PERM_MAX_RULES 64
 #define FDX_PERM_RULE_MAX  256
 
+/* User themes from settings.json ("themes": {"name": {"accent": "red"}}).
+ * Slots follow UxColorSlot order: text, dim, accent, success, error, warning,
+ * permission, plan, mention. */
+#define FDX_MAX_CUSTOM_THEMES 8
+#define FDX_THEME_SLOT_COUNT  9
+#define FDX_MAX_THEME_MARKS   8
+#define FDX_MAX_THEME_SCOPES  8
+typedef struct {
+    char id[64];
+    char theme[32];
+} ThemeScopeDef;
+typedef struct {
+    char name[32];
+    int slot[FDX_THEME_SLOT_COUNT];
+} CustomThemeDef;
+
 /* Custom provider definitions ("providers" in settings.json) and the
  * free-form provider identity: a provider id is a slug, independent of the
  * wire dialect it speaks. */
@@ -49,7 +65,18 @@ typedef struct PermRuleSet {
 } PermRuleSet;
 
 typedef struct Config {
-    char theme[16];
+    char theme[32];
+    unsigned char theme_source;     /* PERM_SRC_* of the effective theme */
+    int  ncustom_themes;
+    CustomThemeDef custom_themes[FDX_MAX_CUSTOM_THEMES];
+    int  ntheme_favorites;
+    char theme_favorites[FDX_MAX_THEME_MARKS][32];
+    int  ntheme_recent;
+    char theme_recent[FDX_MAX_THEME_MARKS][32];
+    int  nworkspace_themes;
+    ThemeScopeDef workspace_themes[FDX_MAX_THEME_SCOPES];
+    int  nboard_themes;
+    ThemeScopeDef board_themes[FDX_MAX_THEME_SCOPES];
     int  show_timestamps;
     int  clipboard;                   /* [ui] clipboard / FDX_CLIPBOARD */
     int  tab_width;                   /* [ui] tab_width / FDX_TAB_WIDTH */
@@ -213,6 +240,38 @@ int config_profile_apply(Config *c, const char *profiles_path, const char *name,
                          char *err, size_t errn);
 int config_profile_delete(const char *profiles_path, const char *name, char *err, size_t errn);
 int config_profile_clear_active(const char *profiles_path);
+
+/* Persists the chosen theme (atomic, preserves unknown keys). */
+int config_theme_save(const char *path, const char *theme);
+/* Removes a theme override from one settings file (reset to the lower scope). */
+int config_theme_clear(const char *path);
+/* Human scope of the effective theme: default/user/project/project (local)/env. */
+const char *config_theme_scope_label(const Config *c);
+/* Resolve the active theme: board override > workspace override > global.
+ * scope receives a compact label ("board <id>", "workspace <id>", or the
+ * global scope). Returns the theme name. */
+const char *config_theme_resolve(const Config *c, const char *workspaceId, const char *boardId,
+                                 char *scope, size_t scope_n);
+/* Set (theme != NULL) or clear one workspace/board override atomically. */
+int config_theme_scope_save(const char *path, const char *kind, const char *id, const char *theme);
+/* Persists the gallery's favorite/recent theme names (atomic, capped). */
+int config_theme_marks_save(const char *path, const char *const *favorites, int nfavorites,
+                            const char *const *recent, int nrecent);
+/* Create/update, rename or delete one user theme in the JSON settings file.
+ * Writes are atomic and preserve every other key. */
+int config_custom_theme_save(const char *path, const char *name, const int slots[FDX_THEME_SLOT_COUNT]);
+int config_custom_theme_rename(const char *path, const char *from, const char *to);
+int config_custom_theme_delete(const char *path, const char *name);
+
+/* Theme transfer: export all custom themes or one shareable snippet, preview
+ * an import (validated, no write), then apply it atomically with rename /
+ * replace / skip conflict handling. Unknown settings keys are preserved. */
+int config_themes_export_json(const Config *c, char *buf, size_t n);
+int config_theme_snippet_export(const Config *c, const char *name, char *buf, size_t n);
+int config_themes_preview_json(const Config *c, const char *json, const char *conflict,
+                               char *preview, size_t n, char *err, size_t errn);
+int config_themes_import_apply(const char *path, const char *json, const char *conflict,
+                               char *preview, size_t n, char *err, size_t errn);
 
 /* Permission default-mode vocabulary shared with ux.c and the settings UI. */
 int config_perm_mode_count(void);

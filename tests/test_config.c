@@ -1,5 +1,6 @@
 /* fdx - tests/test_config.c */
 #include "../src/config.h"
+#include "../src/text.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -407,6 +408,167 @@ int main(void) {
     CHECK(config_profile_apply(&d, profiles, "missing", profile_settings,
                                ppreview, sizeof ppreview, perr, sizeof perr) == -1);
     system("rm -f /tmp/fdx_test_profiles.json /tmp/fdx_test_profile_settings.json");
+
+    /* ---- theme choice persists atomically and keeps unknown keys ---- */
+    system("mkdir -p /tmp/fdx_theme_home/.config/fdx");
+    FILE *tf = fopen("/tmp/fdx_theme_home/.config/fdx/settings.json", "w");
+    CHECK(tf != NULL);
+    fputs("{\"unknown\":{\"nested\":1},\"keep\":\"x\","
+          "\"themes\":{\"ocean\":{\"accent\":\"red\",\"mention\":\"blue\"},"
+          "\"bad\":{\"accent\":\"pink\"}},"
+          "\"themeFavorites\":[\"ocean\",\"ocean\",\"\",2,\"dark\",\"a\",\"b\",\"c\",\"d\",\"e\"],"
+          "\"themeRecent\":[\"dark\",\"nope\"],"
+          "\"workspaceThemes\":{\"ws-1\":\"light\",\"\":\"ignored\",\"ws-2\":\"ocean\"},"
+          "\"boardThemes\":{\"b-1\":\"dark\",\"b-2\":2}}", tf);
+    fclose(tf);
+    setenv("HOME", "/tmp/fdx_theme_home", 1);
+    CHECK(config_theme_save("/tmp/fdx_theme_home/.config/fdx/settings.json", "light") == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "");
+    CHECK(strcmp(c.theme, "light") == 0);
+    CHECK(c.ncustom_themes == 1);
+    CHECK(strcmp(c.custom_themes[0].name, "ocean") == 0);
+    CHECK(c.custom_themes[0].slot[2] == FG_RED);     /* accent */
+    CHECK(c.custom_themes[0].slot[8] == FG_BLUE);    /* mention */
+    CHECK(c.custom_themes[0].slot[0] == FG_DEFAULT); /* defaulted text */
+    CHECK(c.ntheme_favorites == 7);                  /* dup/empty/non-string dropped, capped */
+    CHECK(strcmp(c.theme_favorites[0], "ocean") == 0 && strcmp(c.theme_favorites[1], "dark") == 0);
+    CHECK(c.ntheme_recent == 2 && strcmp(c.theme_recent[0], "dark") == 0);
+    CHECK(c.nworkspace_themes == 2 && strcmp(c.workspace_themes[0].id, "ws-1") == 0);
+    CHECK(c.nboard_themes == 1 && strcmp(c.board_themes[0].id, "b-1") == 0);
+    char scope_name[96];
+    CHECK(strcmp(config_theme_resolve(&c, "ws-2", "b-1", scope_name, sizeof scope_name), "dark") == 0);
+    CHECK(strcmp(scope_name, "board b-1") == 0);
+    CHECK(strcmp(config_theme_resolve(&c, "ws-2", "", scope_name, sizeof scope_name), "ocean") == 0);
+    CHECK(strcmp(scope_name, "workspace ws-2") == 0);
+    CHECK(strcmp(config_theme_resolve(&c, "", "", scope_name, sizeof scope_name), "light") == 0);
+    CHECK(strcmp(config_theme_resolve(&c, "unknown", "unknown", scope_name, sizeof scope_name), "light") == 0);
+    CHECK(config_theme_scope_save("/tmp/fdx_theme_home/.config/fdx/settings.json",
+                                  "workspace", "ws-3", "magenta") == 0);
+    CHECK(config_theme_scope_save("/tmp/fdx_theme_home/.config/fdx/settings.json",
+                                  "workspace", "ws-1", NULL) == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "");
+    CHECK(c.nworkspace_themes == 2);
+    CHECK(strcmp(config_theme_resolve(&c, "ws-1", "", scope_name, sizeof scope_name), "light") == 0);
+    CHECK(strcmp(config_theme_resolve(&c, "ws-3", "", scope_name, sizeof scope_name), "magenta") == 0);
+
+    const char *fav_marks[] = { "ocean", "dark" };
+    const char *rec_marks[] = { "dark", "ocean" };
+    CHECK(config_theme_marks_save("/tmp/fdx_theme_home/.config/fdx/settings.json",
+                                  fav_marks, 2, rec_marks, 2) == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "");
+    CHECK(c.ntheme_favorites == 2 && c.ntheme_recent == 2);
+    CHECK(strcmp(c.theme_favorites[0], "ocean") == 0 && strcmp(c.theme_recent[0], "dark") == 0);
+
+    int sunset[FDX_THEME_SLOT_COUNT] = { 0, 1, 4, 3, 4, 5, 5, 6, 7 };
+    CHECK(config_custom_theme_save("/tmp/fdx_theme_home/.config/fdx/settings.json", "sunset", sunset) == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "");
+    CHECK(c.ncustom_themes == 2);
+    CHECK(config_custom_theme_rename("/tmp/fdx_theme_home/.config/fdx/settings.json", "sunset", "dusk") == 0);
+    CHECK(config_custom_theme_rename("/tmp/fdx_theme_home/.config/fdx/settings.json", "ocean", "dusk") == -1);
+    config_defaults(&c);
+    config_load_settings(&c, "");
+    int dusk = -1;
+    for (int i = 0; i < c.ncustom_themes; i++) if (!strcmp(c.custom_themes[i].name, "dusk")) dusk = i;
+    CHECK(dusk >= 0 && c.custom_themes[dusk].slot[2] == FG_RED);
+    CHECK(config_custom_theme_delete("/tmp/fdx_theme_home/.config/fdx/settings.json", "dusk") == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "");
+    CHECK(c.ncustom_themes == 1 && !strcmp(c.custom_themes[0].name, "ocean"));
+
+    tf = fopen("/tmp/fdx_theme_home/.config/fdx/settings.json", "r");
+    CHECK(tf != NULL);
+    char traw[1024] = "";
+    size_t tgot = fread(traw, 1, sizeof traw - 1, tf);
+    traw[tgot] = 0;
+    fclose(tf);
+    CHECK(strstr(traw, "\"theme\":\"light\"") != NULL);
+    CHECK(strstr(traw, "\"nested\"") != NULL && strstr(traw, "\"keep\"") != NULL);
+    CHECK(strstr(traw, "\"themes\"") != NULL && strstr(traw, "\"ocean\"") != NULL);
+    CHECK(strstr(traw, "\"themeFavorites\"") != NULL && strstr(traw, "\"themeRecent\"") != NULL);
+    CHECK(strstr(traw, "\"workspaceThemes\"") != NULL && strstr(traw, "\"boardThemes\"") != NULL);
+    system("rm -rf /tmp/fdx_theme_home");
+
+    /* ---- theme import / export ---- */
+    Config tc;
+    config_defaults(&tc);
+    tc.ncustom_themes = 1;
+    snprintf(tc.custom_themes[0].name, sizeof tc.custom_themes[0].name, "ocean");
+    for (int i = 0; i < FDX_THEME_SLOT_COUNT; i++) tc.custom_themes[0].slot[i] = i == 2 ? FG_CYAN : 0;
+    char tjson[4096], snippet[2048], tpreview[512], terr[192];
+    CHECK(config_themes_export_json(&tc, tjson, sizeof tjson) == 0);
+    CHECK(strstr(tjson, "fdx.themes/v1") && strstr(tjson, "\"ocean\""));
+    CHECK(config_theme_snippet_export(&tc, "ocean", snippet, sizeof snippet) == 0);
+    CHECK(strstr(snippet, "fdx.theme/v1") && strstr(snippet, "\"name\":\"ocean\"") && strstr(snippet, "\"accent\":\"cyan\""));
+    CHECK(config_theme_snippet_export(&tc, "missing", snippet, sizeof snippet) == -1);
+
+    const char *theme_import = "{\"themes\":{\"ocean\":{\"accent\":\"red\"},\"sunset\":{\"accent\":\"yellow\"}}}";
+    CHECK(config_themes_preview_json(&tc, theme_import, "rename", tpreview, sizeof tpreview, terr, sizeof terr) == 2);
+    CHECK(strstr(tpreview, "ocean: rename -> ocean-imported") && strstr(tpreview, "sunset: create"));
+    CHECK(config_themes_preview_json(&tc, theme_import, "replace", tpreview, sizeof tpreview, terr, sizeof terr) == 2);
+    CHECK(strstr(tpreview, "ocean: replace"));
+    CHECK(config_themes_preview_json(&tc, theme_import, "skip", tpreview, sizeof tpreview, terr, sizeof terr) == 1);
+    CHECK(config_themes_preview_json(&tc, "{\"themes\":{\"bad\":{\"accent\":\"pink\"}}}", "rename",
+                                     tpreview, sizeof tpreview, terr, sizeof terr) == -1);
+    CHECK(strstr(terr, "invalid color") != NULL);
+    CHECK(config_themes_preview_json(&tc, "{\"themes\":{\"bad\":{\"nope\":\"red\"}}}", "rename",
+                                     tpreview, sizeof tpreview, terr, sizeof terr) == -1);
+    CHECK(strstr(terr, "unknown theme role") != NULL);
+
+    FILE *iof = fopen("/tmp/fdx_theme_io.json", "w");
+    CHECK(iof != NULL);
+    fputs("{\"unknown\":{\"nested\":1},\"themes\":{\"ocean\":{\"accent\":\"blue\"}}}", iof);
+    fclose(iof);
+    CHECK(config_themes_import_apply("/tmp/fdx_theme_io.json", theme_import, "rename",
+                                     tpreview, sizeof tpreview, terr, sizeof terr) == 2);
+    iof = fopen("/tmp/fdx_theme_io.json", "r");
+    CHECK(iof != NULL);
+    char ioraw[2048] = "";
+    size_t iogot = fread(ioraw, 1, sizeof ioraw - 1, iof);
+    ioraw[iogot] = 0;
+    fclose(iof);
+    CHECK(strstr(ioraw, "\"nested\"") != NULL);
+    CHECK(strstr(ioraw, "\"ocean\"") != NULL && strstr(ioraw, "\"ocean-imported\"") != NULL);
+    CHECK(strstr(ioraw, "\"sunset\"") != NULL);
+    system("rm -f /tmp/fdx_theme_io.json");
+
+    /* ---- theme scope precedence: user < project < project local ---- */
+    system("rm -rf /tmp/fdx_scope_home /tmp/fdx_scope_proj");
+    system("mkdir -p /tmp/fdx_scope_home/.config/fdx /tmp/fdx_scope_proj/.fdx");
+    setenv("HOME", "/tmp/fdx_scope_home", 1);
+    FILE *sf = fopen("/tmp/fdx_scope_home/.config/fdx/settings.json", "w");
+    CHECK(sf != NULL); fputs("{\"theme\":\"light\",\"unknown_user\":1}", sf); fclose(sf);
+    sf = fopen("/tmp/fdx_scope_proj/.fdx/settings.json", "w");
+    CHECK(sf != NULL); fputs("{\"theme\":\"dark\",\"unknown_project\":2}", sf); fclose(sf);
+    sf = fopen("/tmp/fdx_scope_proj/.fdx/settings.local.json", "w");
+    CHECK(sf != NULL); fputs("{\"theme\":\"ocean\",\"unknown_local\":3}", sf); fclose(sf);
+
+    config_defaults(&c);
+    config_load_settings(&c, "/tmp/fdx_scope_proj");
+    CHECK(strcmp(c.theme, "ocean") == 0);
+    CHECK(c.theme_source == PERM_SRC_LOCAL);
+    CHECK(strcmp(config_theme_scope_label(&c), "project (local)") == 0);
+    CHECK(config_theme_clear("/tmp/fdx_scope_proj/.fdx/settings.local.json") == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "/tmp/fdx_scope_proj");
+    CHECK(strcmp(c.theme, "dark") == 0 && c.theme_source == PERM_SRC_PROJECT);
+    sf = fopen("/tmp/fdx_scope_proj/.fdx/settings.local.json", "r");
+    CHECK(sf != NULL);
+    char scope_raw[512] = "";
+    size_t scope_got = fread(scope_raw, 1, sizeof scope_raw - 1, sf);
+    scope_raw[scope_got] = 0;
+    fclose(sf);
+    CHECK(strstr(scope_raw, "\"unknown_local\"") != NULL && strstr(scope_raw, "\"theme\"") == NULL);
+
+    CHECK(config_theme_clear("/tmp/fdx_scope_proj/.fdx/settings.json") == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "/tmp/fdx_scope_proj");
+    CHECK(strcmp(c.theme, "light") == 0 && c.theme_source == PERM_SRC_USER);
+    CHECK(strcmp(config_theme_scope_label(&c), "user") == 0);
+    system("rm -rf /tmp/fdx_scope_home /tmp/fdx_scope_proj");
 
     /* missing file keeps defaults */
     config_defaults(&c);

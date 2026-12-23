@@ -1963,15 +1963,169 @@ static const char *THEME_NAMES[] = {
     "dark-ansi", "light-ansi"
 };
 
+#define UX_MAX_CUSTOM_THEMES 8
+typedef struct {
+    char name[32];
+    int slot[UXC_SLOT_COUNT];
+} CustomTheme;
+
+static CustomTheme g_custom[UX_MAX_CUSTOM_THEMES];
+static size_t g_ncustom = 0;
 static size_t g_theme = 0;
+static int g_preview[UXC_SLOT_COUNT];
+static int g_preview_active = 0;
+static size_t builtin_theme_count(void);
+
+void ux_theme_preview(const int slots[UXC_SLOT_COUNT]) {
+    if (!slots) return;
+    for (int i = 0; i < UXC_SLOT_COUNT; i++) g_preview[i] = slots[i];
+    g_preview_active = 1;
+}
+
+void ux_theme_preview_end(void) { g_preview_active = 0; }
+
+int ux_theme_slots(size_t idx, int slots[UXC_SLOT_COUNT]) {
+    if (!slots || idx >= ux_theme_count()) return -1;
+    if (idx < builtin_theme_count()) {
+        for (int i = 0; i < UXC_SLOT_COUNT; i++) slots[i] = THEMES[idx].slot[i];
+    } else {
+        size_t custom = idx - builtin_theme_count();
+        for (int i = 0; i < UXC_SLOT_COUNT; i++) slots[i] = g_custom[custom].slot[i];
+    }
+    return 0;
+}
+
+int ux_theme_is_custom(size_t idx) { return idx >= builtin_theme_count() && idx < ux_theme_count(); }
+
+static const char *const THEME_COLOR_NAMES[] = {
+    "default", "gray", "cyan", "green", "red", "yellow", "blue", "magenta",
+};
+
+const char *ux_theme_color_name(int color) {
+    return color >= 0 && color < (int)(sizeof THEME_COLOR_NAMES / sizeof THEME_COLOR_NAMES[0])
+               ? THEME_COLOR_NAMES[color]
+               : "default";
+}
+
+const char *ux_theme_category_name(int category) {
+    switch (category) {
+        case UX_THEME_BUILTIN:   return "built-in";
+        case UX_THEME_CUSTOM:    return "custom";
+        case UX_THEME_RECENT:    return "recent";
+        case UX_THEME_FAVORITES: return "favorites";
+        default:                 return "all";
+    }
+}
+
+int ux_theme_matches(size_t idx, const char *query) {
+    if (!query || !query[0]) return 1;
+    if (strcasestr(ux_theme_name(idx), query)) return 1;
+    int slots[UXC_SLOT_COUNT];
+    if (ux_theme_slots(idx, slots) != 0) return 0;
+    for (int i = 0; i < UXC_SLOT_COUNT; i++)
+        if (strcasestr(ux_theme_color_name(slots[i]), query)) return 1;
+    return 0;
+}
+
+static int name_in_list(const char *name, const char *const *list, int n) {
+    for (int i = 0; i < n; i++) if (list[i] && !strcmp(name, list[i])) return 1;
+    return 0;
+}
+
+int ux_theme_in_category(size_t idx, int category, const char *const *recent, int nrecent,
+                         const char *const *favorites, int nfavorites) {
+    const char *name = ux_theme_name(idx);
+    switch (category) {
+        case UX_THEME_BUILTIN:   return !ux_theme_is_custom(idx);
+        case UX_THEME_CUSTOM:    return ux_theme_is_custom(idx);
+        case UX_THEME_RECENT:    return name_in_list(name, recent, nrecent);
+        case UX_THEME_FAVORITES: return name_in_list(name, favorites, nfavorites);
+        default:                 return 1;
+    }
+}
+
+void ux_theme_preview_label(size_t idx, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    int slots[UXC_SLOT_COUNT];
+    if (ux_theme_slots(idx, slots) != 0) { buf[0] = 0; return; }
+    snprintf(buf, n, "a:%s s:%s e:%s m:%s", ux_theme_color_name(slots[UXC_ACCENT]),
+             ux_theme_color_name(slots[UXC_SUCCESS]), ux_theme_color_name(slots[UXC_ERROR]),
+             ux_theme_color_name(slots[UXC_MENTION]));
+}
+
+int ux_theme_mark_remove(char marks[][32], int *n, const char *name) {
+    if (!marks || !n || !name) return 0;
+    for (int i = 0; i < *n; i++) {
+        if (strcmp(marks[i], name)) continue;
+        for (int j = i; j + 1 < *n; j++) memcpy(marks[j], marks[j + 1], 32);
+        (*n)--;
+        return 1;
+    }
+    return 0;
+}
+
+void ux_theme_mark_add(char marks[][32], int *n, const char *name, int max) {
+    if (!marks || !n || !name || !name[0] || max <= 0) return;
+    (void)ux_theme_mark_remove(marks, n, name);
+    if (*n >= max) (*n)--;
+    for (int i = *n; i > 0; i--) memcpy(marks[i], marks[i - 1], 32);
+    snprintf(marks[0], 32, "%s", name);
+    (*n)++;
+}
+
+void ux_theme_mark_prune(char marks[][32], int *n, int max) {
+    if (!marks || !n) return;
+    int out = 0;
+    for (int i = 0; i < *n && out < max; i++) {
+        if (!marks[i][0] || ux_theme_find(marks[i]) < 0) continue;
+        int duplicate = 0;
+        for (int j = 0; j < out; j++) if (!strcmp(marks[j], marks[i])) duplicate = 1;
+        if (duplicate) continue;
+        if (out != i) memcpy(marks[out], marks[i], 32);
+        out++;
+    }
+    *n = out;
+}
+
+void ux_theme_import_summary(int changes, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "Imported %d theme change%s", changes, changes == 1 ? "" : "s");
+}
+
+void ux_theme_scope_badge(const char *scope, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "scope: %s", scope && scope[0] ? scope : "default");
+}
+
+void ux_theme_scope_notice(const char *theme, const char *scope, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "theme: %s · scope: %s", theme && theme[0] ? theme : "?",
+             scope && scope[0] ? scope : "default");
+}
+
+static size_t builtin_theme_count(void) { return sizeof THEMES / sizeof THEMES[0]; }
 
 size_t ux_theme_count(void) {
-    return sizeof THEMES / sizeof THEMES[0];
+    return builtin_theme_count() + g_ncustom;
 }
 
 const char *ux_theme_name(size_t idx) {
-    if (idx >= ux_theme_count()) return "?";
-    return THEME_NAMES[idx];
+    if (idx < builtin_theme_count()) return THEME_NAMES[idx];
+    idx -= builtin_theme_count();
+    return idx < g_ncustom ? g_custom[idx].name : "?";
+}
+
+int ux_theme_find(const char *name) {
+    if (!name) return -1;
+    for (size_t i = 0; i < ux_theme_count(); i++)
+        if (!strcasecmp(name, ux_theme_name(i))) return (int)i;
+    return -1;
+}
+
+int ux_theme_apply_name(const char *name) {
+    int idx = ux_theme_find(name);
+    if (idx >= 0) ux_theme_set((size_t)idx);
+    return idx;
 }
 
 void ux_theme_set(size_t idx) {
@@ -1980,9 +2134,36 @@ void ux_theme_set(size_t idx) {
 
 size_t ux_theme_get(void) { return g_theme; }
 
+void ux_theme_clear_custom(void) {
+    g_ncustom = 0;
+    if (g_theme >= ux_theme_count()) g_theme = 0;
+}
+
+int ux_theme_add_custom(const char *name, const int slots[UXC_SLOT_COUNT], char *err, size_t errn) {
+    if (!name || !name[0] || strlen(name) >= sizeof g_custom[0].name) {
+        if (err && errn) snprintf(err, errn, "theme name must be 1-%d characters", (int)sizeof g_custom[0].name - 1);
+        return -1;
+    }
+    if (ux_theme_find(name) >= 0) {
+        if (err && errn) snprintf(err, errn, "theme \"%s\" already exists", name);
+        return -1;
+    }
+    if (g_ncustom >= UX_MAX_CUSTOM_THEMES) {
+        if (err && errn) snprintf(err, errn, "too many custom themes (max %d)", UX_MAX_CUSTOM_THEMES);
+        return -1;
+    }
+    snprintf(g_custom[g_ncustom].name, sizeof g_custom[g_ncustom].name, "%s", name);
+    for (int i = 0; i < UXC_SLOT_COUNT; i++) g_custom[g_ncustom].slot[i] = slots[i];
+    g_ncustom++;
+    return 0;
+}
+
 int ux_color(UxColorSlot slot) {
     if (slot >= UXC_SLOT_COUNT) return FG_DEFAULT;
-    return THEMES[g_theme].slot[slot];
+    if (g_preview_active) return g_preview[slot];
+    if (g_theme < builtin_theme_count()) return THEMES[g_theme].slot[slot];
+    size_t custom = g_theme - builtin_theme_count();
+    return custom < g_ncustom ? g_custom[custom].slot[slot] : FG_DEFAULT;
 }
 
 UxPromptGeometry ux_prompt_geometry(const char *buf, int width) {

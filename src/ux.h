@@ -533,6 +533,46 @@ typedef enum {
 
 size_t ux_theme_count(void);
 const char *ux_theme_name(size_t idx);
+/* Case-insensitive name lookup; -1 when unknown. */
+int ux_theme_find(const char *name);
+/* Look up and activate a theme by name; returns the index or -1. */
+int ux_theme_apply_name(const char *name);
+/* Register user palettes from settings (main clears them before loading). */
+void ux_theme_clear_custom(void);
+int ux_theme_add_custom(const char *name, const int slots[UXC_SLOT_COUNT], char *err, size_t errn);
+/* Temporary palette for the theme editor; end restores the active theme. */
+void ux_theme_preview(const int slots[UXC_SLOT_COUNT]);
+void ux_theme_preview_end(void);
+/* Copy a theme's slots (ignoring any preview) and tell built-in from custom. */
+int ux_theme_slots(size_t idx, int slots[UXC_SLOT_COUNT]);
+int ux_theme_is_custom(size_t idx);
+/* Theme gallery filters. */
+enum {
+    UX_THEME_ALL = 0,
+    UX_THEME_BUILTIN,
+    UX_THEME_CUSTOM,
+    UX_THEME_RECENT,
+    UX_THEME_FAVORITES,
+    UX_THEME_CATEGORY_COUNT
+};
+const char *ux_theme_category_name(int category);
+const char *ux_theme_color_name(int color);
+int ux_theme_matches(size_t idx, const char *query);
+int ux_theme_in_category(size_t idx, int category, const char *const *recent, int nrecent,
+                         const char *const *favorites, int nfavorites);
+void ux_theme_preview_label(size_t idx, char *buf, size_t n);
+/* Favorites/recent list helpers: add-to-front, remove, and prune empty,
+ * duplicate or no-longer-existing theme names, capped at max. */
+#define UX_THEME_MARK_MAX 8
+void ux_theme_mark_add(char marks[][32], int *n, const char *name, int max);
+int ux_theme_mark_remove(char marks[][32], int *n, const char *name);
+void ux_theme_mark_prune(char marks[][32], int *n, int max);
+/* Import confirmation for the /theme command. */
+void ux_theme_import_summary(int changes, char *buf, size_t n);
+/* "scope: <label>" for the theme picker. */
+void ux_theme_scope_badge(const char *scope, char *buf, size_t n);
+/* "theme: <name> · scope: <scope>" for /theme scope. */
+void ux_theme_scope_notice(const char *theme, const char *scope, char *buf, size_t n);
 /* active theme selection (persisted via config in the app layer) */
 void ux_theme_set(size_t idx);
 size_t ux_theme_get(void);

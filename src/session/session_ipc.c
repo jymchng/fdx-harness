@@ -11,6 +11,7 @@
 #include "../agent/provider_http.h"
 #include "../storage.h"
 #include "../agent/tools.h"
+#include "../ipc/events.h"
 #include "../util.h"
 #include "../log.h"
 
@@ -50,6 +51,7 @@ static int role_allows(ClientRole role, const char *method) {
         "session.rename",
         "session.set_model",
         "session.set_mode",
+        "session.set_theme",
         "terminal.stop",
         "session.detach", "context.add_file", "context.add_attachment",
         "context.clear",
@@ -515,6 +517,23 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             JVal *evpl = j_obj();
             j_obj_set(evpl, "mode", j_str(agent_mode_str(mode)));
             sess_publish(s, "session.mode_changed", evpl);
+        }
+    } else if (!strcmp(method, "session.set_theme")) {
+        const char *name = j_as_str(j_obj_get(pl, "theme"), "");
+        int force = j_as_bool(j_obj_get(pl, "force"), 0);
+        if (!name[0]) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "bad_request", "theme required");
+        } else if (s->cfg.theme_source == PERM_SRC_RUNTIME && !force) {
+            /* A per-session override wins over a global theme change. */
+            j_obj_set(resp, "theme", j_str(s->cfg.theme));
+            j_obj_set(resp, "overridden", j_bool(1));
+        } else {
+            snprintf(s->cfg.theme, sizeof s->cfg.theme, "%s", name);
+            s->cfg.theme_source = PERM_SRC_RUNTIME;
+            j_obj_set(resp, "theme", j_str(s->cfg.theme));
+            j_obj_set(resp, "overridden", j_bool(0));
+            sess_publish(s, "session.theme_changed", theme_event_payload(s->cfg.theme, 1));
         }
     } else if (!strcmp(method, "session.rename")) {
         const char *name = j_as_str(j_obj_get(pl, "name"), "");

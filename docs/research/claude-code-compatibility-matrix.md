@@ -26,7 +26,7 @@ CC screens are doc-based; "fdx" column reflects code in this repo (main).
 | `/exit` | exit / detach | exit (sessions keep running) | Exact | Done |
 | `/agents` | subagent manager | Agents Hub / team panel | Adapted | Done |
 | `/permissions` | rule editor dialog | fdx rules viewer + mode cycle | Equivalent | Done |
-| `/theme` | theme picker | theme picker (6 presets, ANSI fallback) | Equivalent | Done |
+| `/theme` | theme picker | theme picker (6 presets, ANSI fallback, live preview, persisted choice) | Equivalent | Done |
 | `/tasks` | background tasks list | task board strip | Equivalent | Done |
 | `/rename <name>` | rename session | rename session (metadata) | Exact | Done |
 | `/resume` | session picker | resume picker from persisted sessions | Equivalent | Done |

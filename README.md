@@ -194,7 +194,28 @@ External providers run over HTTP through `src/agent/provider_http.c`: it spawns 
 
 **Prompt caching** follows the dialect. Anthropic uses explicit `cache_control: {type: ephemeral}` breakpoints (max 4) on the tools, the system prompt, the last stable turn and the current turn. OpenAI-compatible endpoints cache automatically on a byte-stable prefix, so fdx keeps the prompt prefix stable and relies on the server-side cache.
 
-**JSON settings** are merged in this order (low to high precedence): `~/.config/fdx/settings.json`, `<project>/.fdx/settings.json`, `<project>/.fdx/settings.local.json`, then the file named by `$FDX_SETTINGS`. Recognized keys are `model`, `provider`, `baseUrl` (or `base_url`), `discoverModels` (or `discover_models`, opt-in live `/models` discovery for the picker) and `env`, whose entries are exported into the session like Claude Code's env block. Environment variables keep per-key precedence.
+**JSON settings** are merged in this order (low to high precedence): `~/.config/fdx/settings.json`, `<project>/.fdx/settings.json`, `<project>/.fdx/settings.local.json`, then the file named by `$FDX_SETTINGS`. Recognized keys are `model`, `provider`, `baseUrl` (or `base_url`), `discoverModels` (or `discover_models`, opt-in live `/models` discovery for the picker), `theme`, `themes` and `env`, whose entries are exported into the session like Claude Code's env block. Environment variables keep per-key precedence.
+
+`themes` adds user palettes to the theme picker (live preview, then persisted like a built-in). In the picker, `n` creates a theme, `c` clones the selected one, `e` edits a custom theme (↑/↓ role, ←/→ or Enter color, `s` save), `r` renames and `d` deletes after confirmation; built-ins stay read-only. Roles are `text`, `dim`, `accent`, `success`, `error`, `warning`, `permission`, `plan` and `mention`; colors are `default`, `gray`, `cyan`, `green`, `red`, `yellow`, `blue`, `magenta` (or 0-7). Missing roles inherit the dark defaults, and an invalid role/color skips that theme.
+
+Theme transfer: `/theme export` prints all custom themes, `/theme export=<name>` prints a shareable single-theme snippet, and `/theme import=<json>` previews an import without writing (`import=rename:`, `import=replace:` or `import=skip:` chooses the conflict rule). `/theme import_apply` commits it atomically and `/theme import_cancel` discards it; the settings file keeps its unknown keys.
+
+The picker is also a gallery: `/` searches theme names and color roles, `f` cycles all / built-in / custom / recent / favorites, and `*` favorites the selected theme. Favorites and recents persist in `settings.json` (`themeFavorites`, `themeRecent`), capped at 8, pruned of empty/duplicate/unknown names, and written atomically without disturbing other keys. Each row shows a compact palette (`a:accent s:success e:error m:mention`).
+
+Theme scope follows the normal settings precedence (user → project → project local → `$FDX_SETTINGS`). The picker labels the effective scope; `l` writes the selected theme as a project-local override in `<project>/.fdx/settings.local.json`, and `u` (or `/theme reset`) removes that override and falls back to the user theme. `/theme local=<name>` does the same from the command line. Unknown keys in each settings file are preserved.
+
+Theme changes propagate over IPC to already-running session views (`session.set_theme` → `session.theme_changed`), so attached TUIs update without a restart. A session can pin its own palette with `/theme session=<name>`; global changes skip pinned sessions, and another client's change is ignored by a pinned view.
+
+A host can set `FDX_WORKSPACE_ID` / `FDX_BOARD_ID` to enable scoped overrides. `/theme workspace=<name>` and `/theme board=<name>` store them in `settings.json` (`workspaceThemes` / `boardThemes`), `/theme reset-workspace` and `/theme reset-board` clear them, and `/theme scope` prints the resolved theme and scope. Precedence is board → workspace → global/project; scoped changes propagate like any other theme change:
+
+```json
+{
+  "theme": "ocean",
+  "themes": {
+    "ocean": { "accent": "cyan", "mention": "blue", "success": "green" }
+  }
+}
+```
 
 ```json
 {
@@ -289,6 +310,8 @@ Slash commands: `/help /clear /compact /context /model /config /status /theme /p
 `/config export` prints the effective settings as JSON: env-managed values are redacted and provider credentials/hooks are omitted. `/config import=<json>` validates and previews an import without writing (`import=keep:<json>` keeps non-default current values); `/config import_apply` commits it atomically with rollback on failure, and `/config import_cancel` discards the preview.
 
 Named profiles live in `~/.config/fdx/profiles.json` (atomic writes, validated on read): `/config profile=<name>` saves the current settings, `/config profiles` lists them with the active one (or `custom`), `/config profile_apply=<name>` applies one through the import preview/rollback path, and `/config profile_delete=<name>` removes it. Editing settings directly marks the active profile as custom.
+
+`/theme` previews the highlighted palette live as you move through the picker: `Enter` keeps it and writes it to the settings file, `Esc` restores the palette you started with. The stored theme is applied on the next start.
 
 ## Configuration
 

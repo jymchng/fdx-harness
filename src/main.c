@@ -811,6 +811,8 @@ static int tui_main(int argc, char **argv, const char *attach_id,
         if (aw == 0) aw = utf8_ambiguous_wide_from_locale() ? 2 : 1;
         utf8_set_ambiguous_wide(aw == 2);
     }
+    snprintf(ap.workspace_id, sizeof ap.workspace_id, "%s", getenv("FDX_WORKSPACE_ID") ? getenv("FDX_WORKSPACE_ID") : "");
+    snprintf(ap.board_id, sizeof ap.board_id, "%s", getenv("FDX_BOARD_ID") ? getenv("FDX_BOARD_ID") : "");
     snprintf(ap.launch_provider, sizeof ap.launch_provider, "%s", ap.cfg.provider);
     snprintf(ap.launch_model, sizeof ap.launch_model, "%s", ap.cfg.default_model);
     snprintf(ap.launch_base_url, sizeof ap.launch_base_url, "%s", ap.cfg.provider_base_url);
@@ -829,9 +831,20 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     }
     if (!strcmp(ap.cfg.theme, "mono") || !strcmp(ap.cfg.theme, "none"))
         term_set_color(0);
-    /* Phase 4: apply the configured theme to the UX palette */
+    /* Register user palettes before resolving the configured theme name. */
+    ux_theme_clear_custom();
+    for (int ci = 0; ci < ap.cfg.ncustom_themes; ci++) {
+        char err[128];
+        if (ux_theme_add_custom(ap.cfg.custom_themes[ci].name, ap.cfg.custom_themes[ci].slot,
+                                err, sizeof err) != 0)
+            fprintf(stderr, "fdx: ignoring theme '%s': %s\n", ap.cfg.custom_themes[ci].name, err);
+    }
+    /* Phase 4: apply the resolved workspace/board/global theme. */
+    char theme_scope[96];
+    const char *resolved_theme = config_theme_resolve(&ap.cfg, ap.workspace_id, ap.board_id,
+                                                      theme_scope, sizeof theme_scope);
     for (size_t ti = 0; ti < ux_theme_count(); ti++)
-        if (!strcmp(ap.cfg.theme, ux_theme_name(ti))) ux_theme_set(ti);
+        if (!strcmp(resolved_theme, ux_theme_name(ti))) ux_theme_set(ti);
     ed_init(&ap.new_ed);
     ed_init(&ap.rename_ed);
     ed_init(&ap.hub_spawn_ed);
