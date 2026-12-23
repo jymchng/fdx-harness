@@ -1101,6 +1101,14 @@ static void test_image_paths(void) {
     CHECK(!ux_image_path("x.png", out, 5));
 }
 
+static void test_transient_activity(void) {
+    CHECK(ux_transient_activity("Waiting for the model"));
+    CHECK(ux_transient_activity("Waiting for the provider"));
+    CHECK(!ux_transient_activity("Reading README.md"));
+    CHECK(!ux_transient_activity(""));
+    CHECK(!ux_transient_activity(NULL));
+}
+
 int main(void) {
     test_command_registry();
     test_permissions_and_modes();
@@ -1116,6 +1124,7 @@ int main(void) {
     test_prompt_geometry();
     test_collapse_note();
     test_hyperlinks();
+    test_transient_activity();
     test_image_paths();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
