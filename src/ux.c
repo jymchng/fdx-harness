@@ -43,6 +43,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/debug",       "",          "Show paths and build details for a bug report", 0 },
     { "/cost",        "",          "Show token usage for this session", 0 },
     { "/bg",          "",          "Send the current session to the background", 0 },
+    { "/skills",      "",          "List available skills and their sources", 0 },
     { "/rename",      "<name>",    "Rename this session", 0 },
     { "/resume",      "",          "Open the session picker", 0 },
     { "/rewind",      "",          "Restore conversation/code to a checkpoint", 0 },
