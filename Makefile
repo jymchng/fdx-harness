@@ -197,7 +197,7 @@ ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.
 	src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/mcp.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
 	src/agent/prompt_cache.c src/agent/compact.c src/agent/sysprompt.c src/agent/tool_schema.c \
 	src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/ux.c \
-	src/input.c src/config.c src/events.c src/log.c src/auth.c src/ipc/json.c $(STORAGE_SRC)
+	src/input.c src/config.c src/events.c src/log.c src/auth.c src/ipc/json.c src/skills.c $(STORAGE_SRC)
 
 tests/test_taskboard: tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
@@ -209,10 +209,10 @@ tests/test_tools_exec: tests/test_tools_exec.c src/agent/tools.c src/util.c src/
 	$(CC) $(CFLAGS) -o $@ tests/test_tools_exec.c src/agent/tools.c src/util.c src/text.c src/diffutil.c src/ipc/json.c $(LDLIBS)
 tests/test_approvals: tests/test_approvals.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_approvals.c $(ENGINE_CORE) $(LDLIBS)
-tests/test_permissions_engine: tests/test_permissions_engine.c $(ENGINE_CORE) src/skills.c
-	$(CC) $(CFLAGS) -o $@ tests/test_permissions_engine.c $(ENGINE_CORE) src/skills.c $(LDLIBS)
-tests/test_agent_loop: tests/test_agent_loop.c $(ENGINE_CORE) src/skills.c
-	$(CC) $(CFLAGS) -o $@ tests/test_agent_loop.c $(ENGINE_CORE) src/skills.c $(LDLIBS)
+tests/test_permissions_engine: tests/test_permissions_engine.c $(ENGINE_CORE)
+	$(CC) $(CFLAGS) -o $@ tests/test_permissions_engine.c $(ENGINE_CORE) $(LDLIBS)
+tests/test_agent_loop: tests/test_agent_loop.c $(ENGINE_CORE)
+	$(CC) $(CFLAGS) -o $@ tests/test_agent_loop.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_orchestrator: tests/test_orchestrator.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_orchestrator.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_subagents: tests/test_subagents.c $(ENGINE_CORE)
