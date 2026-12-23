@@ -38,6 +38,19 @@ void fdxs_init(void);
  * Returns a handle index >= 0 and writes its id, or -1 with err filled. */
 int  fdxs_local_spawn(const Config *cfg, const char *project, const char *task,
                       char *out_handle, size_t n, char *err, size_t errn);
+/* Connect to an already-running remote session through an ssh local forward.
+ * host/user/socket are validated; options are an argv-style list restricted
+ * to safe ssh flags. The ssh child is owned by the handle. */
+int  fdxs_remote_connect(const char *host, const char *user,
+                         const char *remote_socket,
+                         const char *const *options, size_t noptions,
+                         char *out_handle, size_t n, char *err, size_t errn);
+/* Build the ssh argv (exposed for security tests). */
+int  fdxs_ssh_argv(const char *sshbin, const char *host, const char *user,
+                   const char *remote_socket, const char *local_socket,
+                   const char *const *options, size_t noptions,
+                   char ***out, size_t *outn, char *err, size_t errn);
+void fdxs_argv_free(char **argv, size_t n);
 int  fdxs_find(const char *handle);
 int  fdxs_send(int h, const char *text, char *err, size_t errn);
 /* Wait for the next event. Returns owned JSON {"event","seq","payload"} or

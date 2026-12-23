@@ -678,6 +678,16 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
             *out = xstrdup("LocalFDXSession is not available from this provider");
         }
         free(args);
+    } else if (!strcasecmp(name, "RemoteFDXSession")) {
+        j_obj_set(in, "preset", j_str("remote"));
+        char *args = j_dump(in);
+        if (ops->tool_json)
+            rc = ops->tool_json(ops->ud, "local_fdx_session", args, out, &outlen, fail);
+        else {
+            *fail = 1;
+            *out = xstrdup("RemoteFDXSession is not available from this provider");
+        }
+        free(args);
     } else if (!strcasecmp(name, "WebSearch")) {
         rc = ops->tool(ops->ud, "web.search", j_as_str(j_obj_get(in, "query"), ""),
                        NULL, NULL, out, &outlen, fail);

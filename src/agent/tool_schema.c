@@ -137,6 +137,21 @@ static const ToolDecl TOOLS[] = {
       "\"allow\":{\"type\":\"boolean\",\"description\":\"Approve the pending request (ack)\"},"
       "\"timeout_ms\":{\"type\":\"integer\",\"description\":\"Receive timeout (default 1000)\"}},"
       "\"required\":[\"action\"]}" },
+    { "RemoteFDXSession",
+      "Connect to an already-running remote fdx session through an ssh local "
+      "forward (ssh -N -L local.sock:remote.sock host). Same actions as "
+      "LocalFDXSession; the ssh child is owned by the handle and stopped with it.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"action\":{\"type\":\"string\",\"enum\":[\"spawn\",\"send\",\"receive\",\"ack\",\"stop\",\"attach\",\"list\"]},"
+      "\"handle\":{\"type\":\"string\"},"
+      "\"host\":{\"type\":\"string\",\"description\":\"ssh host (spawn)\"},"
+      "\"user\":{\"type\":\"string\",\"description\":\"ssh user, optional\"},"
+      "\"remote_socket\":{\"type\":\"string\",\"description\":\"Absolute remote UDS path\"},"
+      "\"ssh_options\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Safe argv-style ssh options, e.g. [-p, 2222]\"},"
+      "\"text\":{\"type\":\"string\"},"
+      "\"allow\":{\"type\":\"boolean\"},"
+      "\"timeout_ms\":{\"type\":\"integer\"}},"
+      "\"required\":[\"action\"]}" },
     { "WebSearch",
       "Search the web and return the results. Read-only, but it uses the "
       "network, so it follows the network permission policy.",

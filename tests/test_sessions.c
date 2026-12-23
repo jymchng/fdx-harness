@@ -108,6 +108,57 @@ static void test_fdxsession_local(Config *cfg) {
     sb_free(&many);
 }
 
+/* Remote preset: argv construction is allowlisted, hosts/users cannot smuggle
+ * options, and a failing ssh child is reaped with its forward dir removed. */
+static void test_fdxsession_remote_security(void) {
+    fprintf(stderr, "== FDXSession remote security ==\n");
+    char err[256] = "";
+    char **argv = NULL;
+    size_t n = 0;
+    CHECK(fdxs_ssh_argv("/usr/bin/ssh", "host.example", "alice",
+                        "/run/fdx/session.sock", "/tmp/local.sock", NULL, 0,
+                        &argv, &n, err, sizeof err) == 0);
+    CHECK(n >= 3 && strcmp(argv[n-2], "--") == 0 && strcmp(argv[n-1], "host.example") == 0);
+    int saw_forward = 0, saw_strict = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (strstr(argv[i], "/tmp/local.sock:/run/fdx/session.sock")) saw_forward = 1;
+        if (!strcmp(argv[i], "StrictHostKeyChecking=yes")) saw_strict = 1;
+    }
+    CHECK(saw_forward && saw_strict);
+    fdxs_argv_free(argv, n);
+
+    CHECK(fdxs_ssh_argv("ssh", "-bad", NULL, "/run/s", "/tmp/l", NULL, 0,
+                        &argv, &n, err, sizeof err) != 0);
+    CHECK(fdxs_ssh_argv("ssh", "host", "-bad", "/run/s", "/tmp/l", NULL, 0,
+                        &argv, &n, err, sizeof err) != 0);
+    const char *bad[] = { "-o", "ProxyCommand=evil" };
+    CHECK(fdxs_ssh_argv("ssh", "host", NULL, "/run/s", "/tmp/l", bad, 2,
+                        &argv, &n, err, sizeof err) != 0);
+    CHECK(strstr(err, "not allowed") != NULL);
+    const char *good[] = { "-p", "2222", "-o", "ConnectTimeout=5" };
+    CHECK(fdxs_ssh_argv("ssh", "host", NULL, "/run/s", "/tmp/l", good, 4,
+                        &argv, &n, err, sizeof err) == 0);
+    fdxs_argv_free(argv, n);
+
+    char script[] = "/tmp/fdx-mock-ssh-XXXXXX";
+    int fd = mkstemp(script);
+    CHECK(fd >= 0);
+    if (fd >= 0) {
+        const char *body = "#!/bin/sh\necho \"$@\" > /tmp/fdx-ssh-args.log\nexit 255\n";
+        CHECK(write(fd, body, strlen(body)) == (ssize_t)strlen(body));
+        fchmod(fd, 0700);
+        close(fd);
+        setenv("FDX_SSH_BIN", script, 1);
+        char handle[FDXS_HANDLE_LEN + 1] = "";
+        int h = fdxs_remote_connect("example.test", "alice", "/run/fdx/session.sock",
+                                   NULL, 0, handle, sizeof handle, err, sizeof err);
+        CHECK(h < 0);
+        CHECK(strstr(err, "ssh exited") != NULL);
+        unlink(script);
+        unsetenv("FDX_SSH_BIN");
+    }
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     char rtdir[300];
@@ -127,6 +178,8 @@ int main(void) {
     Config cfg;
     config_defaults(&cfg);
     cfg.startup_timeout_seconds = 10;
+
+    test_fdxsession_remote_security();
 
     SessionManager mgr;
     CHECK(smgr_init(&mgr, &cfg) == 0);

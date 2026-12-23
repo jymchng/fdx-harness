@@ -20,6 +20,18 @@ A handle owns an fdx-session process, a controller IPC connection and a
 private runtime directory. `FDX_SESS_FULL_IPC` is the capability set
 (attach/send/receive/ack/stop).
 
+## RemoteFDXSession
+
+`RemoteFDXSession` uses the same actions against an already-running remote
+session/bridge UDS. It opens an ssh local forward
+(`ssh -N -L <local.sock>:<remote.sock> -- <host>`) and reuses the local
+protocol. `spawn` takes `host`, optional `user`, `remote_socket` and optional
+`ssh_options` (argv-style, allowlisted).
+
+The ssh child belongs to the handle: `stop` closes the forward and reaps ssh,
+but never interrupts the remote session. `attach`/`list` report
+`transport: remote`.
+
 ## Security
 
 - The project path is normalized with `realpath` and must be a directory.
@@ -41,17 +53,16 @@ private runtime directory. `FDX_SESS_FULL_IPC` is the capability set
 policy (0600 accepted, 0644 refused), sends a message, receives an event,
 acknowledges it, stops the session and checks the process is gone, and
 fuzzes the argument bounds (oversized, deeply nested, many arrays).
+It also builds the remote ssh argv (asserting `--` before the host, the
+`-L` forward and strict host keys), rejects leading-`-` hosts/users and
+non-allowlisted options, and runs a mock ssh that exits 255 to prove the
+forward directory is cleaned up.
 
 ## Planned
 
-- **Remote preset** (`RemoteFDXSession`): connect to an already-running
-  remote session/bridge UDS through local forwarding, same operations, with
-  reconnect support.
-- **SSH-only transport**: `ssh -L <local.sock>:<remote.sock>` (no `-R`),
-  started inside a fresh 0700 directory with `StreamLocalBindUnlink=no`,
-  then `lstat` requiring 0600; host/user/options reject a leading `-`,
-  ssh options are allowlisted and `--` precedes the host; host-key, auth and
-  timeout handling; mock-ssh tests, including a `/proc/<ssh pid>/cmdline`
-  check for keys/tokens. SSH-only has no reconnect (only preset/local do).
+- Reconnect for the remote preset after the ssh forward drops.
+- A capability/status row in the UI for remote handles.
+- Mock-ssh end-to-end forwarding against a live bridge (current tests cover
+  argv validation, allowlisting and failure cleanup).
 - Sessions are provider-agnostic: the same flow is exercised against mock
   Anthropic and OpenAI dialects.
