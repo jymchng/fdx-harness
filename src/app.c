@@ -2583,6 +2583,80 @@ void app_do_command(App *ap, const char *line) {
             app_open_settings_popup(ap);
         }
     } else if (!strcmp(cmd, "/theme")) {
+        if (!strcmp(arg, "export")) {
+            char json[4096];
+            if (config_themes_export_json(&ap->cfg, json, sizeof json) == 0)
+                sys_msg(ap, xstrdupf("Custom themes:\n%s", json));
+            else
+                sys_msg_error(ap, "Could not export themes.");
+            return;
+        }
+        if (!strncmp(arg, "export=", 7)) {
+            char json[2048];
+            if (config_theme_snippet_export(&ap->cfg, arg + 7, json, sizeof json) == 0)
+                sys_msg(ap, xstrdupf("Shareable theme snippet:\n%s", json));
+            else
+                sys_msg_error(ap, xstrdupf("No custom theme named \"%s\".", arg + 7));
+            return;
+        }
+        if (!strncmp(arg, "import=", 7)) {
+            const char *json = arg + 7;
+            const char *conflict = "rename";
+            const char *names[] = { "rename", "replace", "skip", NULL };
+            for (int i = 0; names[i]; i++) {
+                size_t len = strlen(names[i]);
+                if (!strncmp(json, names[i], len) && json[len] == ':') {
+                    conflict = names[i];
+                    json += len + 1;
+                    break;
+                }
+            }
+            if (strlen(json) >= sizeof ap->theme_import_json) {
+                sys_msg_error(ap, "Theme import is too long.");
+                return;
+            }
+            char err[192] = "";
+            int changes = config_themes_preview_json(&ap->cfg, json, conflict,
+                                                    ap->theme_import_preview,
+                                                    sizeof ap->theme_import_preview, err, sizeof err);
+            if (changes < 0) {
+                sys_msg_error(ap, xstrdupf("Theme import rejected: %s", err));
+                return;
+            }
+            snprintf(ap->theme_import_json, sizeof ap->theme_import_json, "%s", json);
+            snprintf(ap->theme_import_conflict, sizeof ap->theme_import_conflict, "%s", conflict);
+            ap->theme_import_ready = 1;
+            sys_msg(ap, xstrdupf("Theme import preview (%d change%s, conflict=%s):\n%sRun /theme import_apply to apply or /theme import_cancel to discard.",
+                                 changes, changes == 1 ? "" : "s", conflict, ap->theme_import_preview));
+            return;
+        }
+        if (!strcmp(arg, "import_apply")) {
+            if (!ap->theme_import_ready) { sys_msg_error(ap, "No theme import preview is pending."); return; }
+            char path[1024], err[192] = "";
+            perm_scope_path(ap, "user", path, sizeof path);
+            int applied = config_themes_import_apply(path, ap->theme_import_json,
+                                                     ap->theme_import_conflict,
+                                                     ap->theme_import_preview,
+                                                     sizeof ap->theme_import_preview, err, sizeof err);
+            ap->theme_import_ready = 0;
+            if (applied < 0) {
+                sys_msg_error(ap, xstrdupf("Theme import failed: %s", err));
+            } else {
+                config_load_settings(&ap->cfg, ap->root ? ap->root : NULL);
+                app_theme_register_custom(ap);
+                char summary[96];
+                ux_theme_import_summary(applied, summary, sizeof summary);
+                sys_msg(ap, xstrdupf("%s:\n%s", summary, ap->theme_import_preview));
+                ap->dirty = 1;
+            }
+            return;
+        }
+        if (!strcmp(arg, "import_cancel")) {
+            ap->theme_import_ready = 0;
+            ap->theme_import_preview[0] = 0;
+            sys_msg(ap, "Pending theme import discarded.");
+            return;
+        }
         if (arg[0]) {
             for (size_t i = 0; i < ux_theme_count(); i++)
                 if (!strcasecmp(ux_theme_name(i), arg)) {
@@ -4103,6 +4177,8 @@ static void open_subagent_named(App *ap, const char *name) {
     ap->subagent_search_active = 0;
     ap->subagent_follow = 1;
     ap->subagent_new_lines = 0;
+    free(ap->subagent_summary);
+    ap->subagent_summary = NULL;
     subagent_lines_build(ap);
     ap->state = ST_SUBAGENT;
     ap->dirty = 1;
@@ -5281,11 +5357,17 @@ static void dispatch(App *ap, Key *k) {
                             snprintf(ap->subagent_note, sizeof ap->subagent_note,
                                      "save to %.100s? enter to confirm", ap->subagent_save_path);
                         } else {
-                            Sb b; sb_init(&b);
-                            for (size_t i = 0; i < ap->subagent_nlines; i++)
-                                sb_addf(&b, "%s\n", ap->subagent_lines[i]);
-                            int rc = fs_write_file(abs, b.s, b.len);
-                            sb_free(&b);
+                            int rc;
+                            if (ap->subagent_summary) {
+                                rc = fs_write_file(abs, ap->subagent_summary,
+                                                   strlen(ap->subagent_summary));
+                            } else {
+                                Sb b; sb_init(&b);
+                                for (size_t i = 0; i < ap->subagent_nlines; i++)
+                                    sb_addf(&b, "%s\n", ap->subagent_lines[i]);
+                                rc = fs_write_file(abs, b.s, b.len);
+                                sb_free(&b);
+                            }
                             if (rc == 0)
                                 snprintf(ap->subagent_note, sizeof ap->subagent_note,
                                          "saved %.100s", ap->subagent_save_path);
@@ -5370,6 +5452,25 @@ static void dispatch(App *ap, Key *k) {
                         snprintf(ap->subagent_note, sizeof ap->subagent_note,
                                  "copied %zu lines to the yank ring", ap->subagent_nlines);
                         sb_free(&all);
+                    } else if (k->cp == 'S') {
+                        if (ap->subagent_summary) {
+                            free(ap->subagent_summary);
+                            ap->subagent_summary = NULL;
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "summary cleared");
+                        } else {
+                            JVal *a = team_agent_by_name(ap, ap->subagent_name);
+                            ap->subagent_summary = ux_subagent_summary(
+                                ap->subagent_name,
+                                j_as_str(j_obj_get(a, "status"), "?"),
+                                ap->subagent_elapsed,
+                                j_as_str(j_obj_get(a, "task"), ""),
+                                (const char *const *)ap->subagent_lines,
+                                ap->subagent_nlines);
+                            ed_kill_push(ap->subagent_summary);
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "summary copied · s saves Markdown · S clears");
+                        }
                     } else if (k->cp == 'w') {
                         ap->subagent_wrap = !ap->subagent_wrap;
                         snprintf(ap->subagent_note, sizeof ap->subagent_note,
@@ -5381,7 +5482,10 @@ static void dispatch(App *ap, Key *k) {
                                  "follow %s", ap->subagent_follow ? "on" : "paused");
                     } else if (k->cp == 's') {
                         char def[160];
-                        snprintf(def, sizeof def, "subagent-%s.txt", ap->subagent_name);
+                        if (ap->subagent_summary)
+                            snprintf(def, sizeof def, "subagent-%s-summary.md", ap->subagent_name);
+                        else
+                            snprintf(def, sizeof def, "subagent-%s.txt", ap->subagent_name);
                         ap->subagent_save_active = 1;
                         ap->subagent_save_confirm = 0;
                         ed_set_text(&ap->subagent_save_ed, def);
@@ -5832,7 +5936,8 @@ TuiSession *sel = NULL;
         sel = hub_selected(ap);
     else if (ap->state == ST_SUBAGENT && ap->cur) {
         sel = ap->cur;
-        if (!ap->subagent_search_active && !ap->subagent_save_active)
+        if (!ap->subagent_search_active && !ap->subagent_save_active &&
+            !ap->subagent_summary)
             focus_agent = ap->subagent_name;   /* live transcript */
     }
     if (ap->hub_stop.armed) {

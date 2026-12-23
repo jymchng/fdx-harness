@@ -90,6 +90,10 @@ void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t
 int ux_safe_project_path(const char *root, const char *rel, char *out, size_t n);
 /* "follow", "paused" or "paused +N new" for the transcript indicator. */
 void ux_follow_label(int follow, int new_lines, char *out, size_t n);
+/* Markdown summary of a subagent transcript (malloc'd): status, elapsed,
+ * task, tool-call/error counts and a short timeline. */
+char *ux_subagent_summary(const char *name, const char *status, long elapsed,
+                          const char *task, const char *const *lines, size_t nlines);
 
 /* Footer hints for the Agents Hub, filling as many actions as fit `width`.
  * Actions, in priority order, cover attach, reply, details, help, select,
@@ -538,6 +542,8 @@ void ux_theme_preview_end(void);
 /* Copy a theme's slots (ignoring any preview) and tell built-in from custom. */
 int ux_theme_slots(size_t idx, int slots[UXC_SLOT_COUNT]);
 int ux_theme_is_custom(size_t idx);
+/* Import confirmation for the /theme command. */
+void ux_theme_import_summary(int changes, char *buf, size_t n);
 /* active theme selection (persisted via config in the app layer) */
 void ux_theme_set(size_t idx);
 size_t ux_theme_get(void);

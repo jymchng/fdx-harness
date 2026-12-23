@@ -101,6 +101,11 @@ typedef struct {
 
 typedef struct {
     Config cfg;
+    /* /theme import=<json> is previewed first; import_apply commits it. */
+    char theme_import_json[4096];
+    char theme_import_conflict[16];
+    char theme_import_preview[512];
+    int theme_import_ready;
     /* /config import=<json> is previewed first; import_apply commits it. */
     char config_import_json[4096];
     char config_import_conflict[16];
@@ -223,6 +228,7 @@ typedef struct {
     int subagent_wrap;             /* wrap long lines (default 1) */
     int subagent_follow;           /* auto-scroll to new lines (default 1) */
     int subagent_new_lines;        /* lines appended while paused */
+    char *subagent_summary;        /* Markdown summary view (owned, may be NULL) */
     int subagent_save_active;      /* save prompt owns the keys */
     int subagent_save_confirm;      /* path accepted: second Enter writes */
     Editor subagent_save_ed;
