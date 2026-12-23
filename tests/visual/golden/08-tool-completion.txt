@@ -1,3 +1,4 @@
+  On the simulated backend you can ask me to:
 
   - list the files — inspect the project structure
   - read @path/file.c — read and outline a file
@@ -15,8 +16,7 @@
   Here is what the project contains:
 ⏺ Listed .  ✓
   ⎿ Listing project structure
-
-  2 top-level entries. Ask me to read a specific file (e.g. @README.md) for
+● 2 top-level entries. Ask me to read a specific file (e.g. @README.md) for
   details.
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"

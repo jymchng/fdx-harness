@@ -195,13 +195,19 @@ static void set_style(int fg, int attr) {
         sb_add(&OUT, "\033[0m");
         if (attr & AT_BOLD) sb_add(&OUT, "\033[1m");
         if (attr & AT_DIM) sb_add(&OUT, "\033[2m");
+        if (attr & AT_ITALIC) sb_add(&OUT, "\033[3m");
+        if (attr & AT_UNDERLINE) sb_add(&OUT, "\033[4m");
         if (attr & AT_REV) sb_add(&OUT, "\033[7m");
+        if (attr & AT_STRIKE) sb_add(&OUT, "\033[9m");
         return;
     }
     sb_add(&OUT, "\033[0");
     if (attr & AT_BOLD) sb_add(&OUT, ";1");
     if (attr & AT_DIM) sb_add(&OUT, ";2");
+    if (attr & AT_ITALIC) sb_add(&OUT, ";3");
+    if (attr & AT_UNDERLINE) sb_add(&OUT, ";4");
     if (attr & AT_REV) sb_add(&OUT, ";7");
+    if (attr & AT_STRIKE) sb_add(&OUT, ";9");
     switch (fg) {
         case FG_GRAY:   sb_add(&OUT, ";90"); break;
         case FG_CYAN:   sb_add(&OUT, ";36"); break;

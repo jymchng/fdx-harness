@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Haiku 5.5 with high effort · API Usage Billing
+ ▝▝   ▝▝   /data/tmp/parity-errors-claude
+
+
+❯ LINKMD
+
+● Autolink ]8;id=lzs40g;https://example.com/auto\https://example.com/auto]8;;\ and bare ]8;id=lzsc43;https://example.com/bare\https://example.com/bare]8;;\ here.
+
+● Reference [label][ref] and collapsed [ref][] and shortcut [ref].
+
+  [ref]: ]8;id=1oa84pe;https://example.com/ref\https://example.com/ref]8;;\ "Ref title"
+
+  Relative ]8;id=753ymb;docs/readme.md\doc]8;;\ (docs/readme.md) ("Read me") and titled ]8;id=ags5vy;https://example.com\web]8;;\ (https://example.com) ("Web title").
+
+✻ Sautéed for 2s · done 3:27 AM
+
+
+  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tra…
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

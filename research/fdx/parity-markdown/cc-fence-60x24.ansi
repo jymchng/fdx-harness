@@ -1,0 +1,24 @@
+ ▝▝   ▝▝   /data/tmp/parity-errors-claude
+
+
+❯ FENCEMD
+
+● int main(void) {
+      return 0;
+  }
+
+● ```python
+  def f():
+      return "this is a very long line that shows whether
+  the reference wraps a code fence or scrolls horizontally
+  in the terminal"
+
+  - item
+  echo hi
+
+✻ Cogitated for 2s · done 2:59 AM
+  tmux focus-events off · add 'set -g focus-events on' to…
+────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
