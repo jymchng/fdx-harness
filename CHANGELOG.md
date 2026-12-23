@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `/btw <question>` asks a side question in a subagent, leaving the main
+  conversation uninterrupted; the question carries the current session task
+  as context and the spawned agent is reported by name.
 - `/copy [N]` copies the Nth latest agent reply (1 = latest, empty replies
   skipped) to the terminal clipboard via OSC 52 and reports the reply kind and
   size. `conv_nth_agent_reply` is covered by `test_conversation`.
