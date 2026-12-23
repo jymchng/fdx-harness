@@ -51,6 +51,11 @@ project uses [Semantic Versioning](https://semver.org/).
   `<project>/.fdx/themes/*.json` are loaded on startup (sorted by name, project
   after user so it wins on a clash). Each file is a `fdx.theme/v1` snippet or
   an `fdx.themes/v1` document; malformed files are skipped.
+- `/init`: creates a starter `AGENTS.md` in the project root (project name,
+  README excerpt, top-level layout, detected build/test command from
+  Makefile/package.json/Cargo.toml/pyproject.toml/go.mod). It refuses to
+  overwrite an existing `AGENTS.md` or `CLAUDE.md`; `text_project_memory()`
+  builds the draft and is covered by `test_text`.
 
 - User keybindings: the settings.json `keybindings` table remaps the global
   actions (`hub`, `transcript`, `search`, `model`, `tasks`, `paste_yank`),
