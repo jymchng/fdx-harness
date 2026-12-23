@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `/goal [text|clear]` sets a per-session goal that is prepended to every
+  prompt ("keep working until the goal is met; check it before stopping") and
+  shown by `/goal`. `ux_goal_prompt` is covered by `test_ux`.
 - `/copy [N]` copies the Nth latest agent reply (1 = latest, empty replies
   skipped) to the terminal clipboard via OSC 52 and reports the reply kind and
   size. `conv_nth_agent_reply` is covered by `test_conversation`.

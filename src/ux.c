@@ -64,6 +64,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/resume",      "",          "Open the session picker", 0 },
     { "/rewind",      "",          "Restore conversation/code to a checkpoint", 0 },
     { "/copy",        "[N]",       "Copy the Nth latest reply to the clipboard", 0 },
+    { "/goal",        "[text|clear]", "Set a goal the agent checks before stopping", 0 },
     { "/export",      "[file]",    "Export the conversation to a file", 0 },
     { "/doctor",      "",          "Check runtime and configuration health", 0 },
     { "/hooks",       "",          "View configured hooks", 0 },
@@ -2689,6 +2690,14 @@ void ux_token_counter(long tokens, char *buf, size_t n) {
     if (!buf || n == 0) return;
     if (tokens < 1000) snprintf(buf, n, "\u2193 %ld token%s", tokens, tokens == 1 ? "" : "s");
     else snprintf(buf, n, "\u2193 %.1fk tokens", (double)tokens / 1000.0);
+}
+
+char *ux_goal_prompt(const char *goal, const char *text) {
+    if (!goal || !goal[0]) return xstrdup(text ? text : "");
+    Sb b; sb_init(&b);
+    sb_addf(&b, "Goal: %s\nKeep working until the goal is met, and check it "
+                "before you stop.\n\n%s", goal, text ? text : "");
+    return b.s;
 }
 
 void ux_shell_profile_label(const char *profile, char *buf, size_t n) {

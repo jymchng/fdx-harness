@@ -59,6 +59,7 @@ typedef struct TuiSession {
     int context_pct;         /* used percentage, valid with context_known */
     int context_known;       /* a session reported context metadata */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
+    char goal[512];             /* session goal prepended to prompts, "" = none */
     long turn_output_chars;     /* streamed reply characters this turn */
 
     /* change list mirror (agent.get_changes) */

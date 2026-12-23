@@ -4090,6 +4090,18 @@ void app_do_command(App *ap, const char *line) {
         sys_msg(ap, xstrdupf("Now working in %s (the attached session keeps its own project).",
                              real));
         ap->dirty = 1;
+    } else if (!strcmp(cmd, "/goal")) {
+        if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
+        if (!arg[0]) {
+            if (ap->cur->goal[0]) sys_msg(ap, xstrdupf("Goal: %s", ap->cur->goal));
+            else sys_msg(ap, "No goal set. /goal <text> · /goal clear");
+        } else if (!strcmp(arg, "clear") || !strcmp(arg, "off")) {
+            ap->cur->goal[0] = 0;
+            sys_msg(ap, "Goal cleared.");
+        } else {
+            snprintf(ap->cur->goal, sizeof ap->cur->goal, "%s", arg);
+            sys_msg(ap, xstrdupf("Goal set: %s", ap->cur->goal));
+        }
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
     else if (!strcmp(cmd, "/loop")) {
         if (!arg[0]) {
@@ -4337,9 +4349,13 @@ static void submit_input(App *ap) {
         break;
     }
     case ED_SEND_AGENT:
-    default:
-        app_send_user_message(ap, ap->cur, text, picked, npick);
+    default: {
+        /* the goal rides with the prompt; the mirror keeps showing the user's text */
+        char *prompt = ux_goal_prompt(ap->cur->goal, text);
+        app_send_user_message(ap, ap->cur, prompt, picked, npick);
+        free(prompt);
         break;
+    }
     }
     free(picked);
     free(text);

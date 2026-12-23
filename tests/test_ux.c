@@ -1810,7 +1810,19 @@ static void test_token_counter(void) {
     CHECK(strcmp(buf, "\u2193 1.2k tokens") == 0);
 }
 
+static void test_goal_prompt(void) {
+    char *p = ux_goal_prompt("", "do work");
+    CHECK(p && !strcmp(p, "do work"));
+    free(p);
+    p = ux_goal_prompt("ship the fix", "do work");
+    CHECK(p && strstr(p, "Goal: ship the fix"));
+    CHECK(p && strstr(p, "check it before you stop"));
+    CHECK(p && strstr(p, "do work"));
+    free(p);
+}
+
 int main(void) {
+    test_goal_prompt();
     test_token_counter();
     test_command_registry();
     test_emoji_shortcodes();

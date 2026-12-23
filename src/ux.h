@@ -746,6 +746,8 @@ void ux_token_counter(long tokens, char *buf, size_t n);
 void ux_shell_state_suffix(const char *cwd, int exports, char *buf, size_t n);
 /* Notice shown after an opt-in shell restore. */
 void ux_shell_restored_notice(const char *cwd, int exports, char *buf, size_t n);
+/* Prefix a prompt with the session goal (empty goal returns text as-is). */
+char *ux_goal_prompt(const char *goal, const char *text);
 /* "profile: <name>" or "profile: custom". */
 void ux_shell_profile_label(const char *profile, char *buf, size_t n);
 /* Secret-looking env names are redacted by !env. */
