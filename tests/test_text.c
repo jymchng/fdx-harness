@@ -144,7 +144,7 @@ int main(void) {
     const char *brow = "abc \u05D0\u05D1\u05D2";
     CHECK(utf8_bidi_col(brow, 4) == 7);    /* before the run: its right edge */
     CHECK(utf8_bidi_col(brow, 6) == 6);    /* after one RTL char */
-    CHECK(utf8_bidi_col(brow, 10) == 7);   /* after the run */
+    CHECK(utf8_bidi_col(brow, 10) == 4);   /* end of a trailing RTL run: its left edge */
     CHECK(utf8_bidi_col("abcd", 2) == 2);  /* no RTL: prefix width */
     /* LTR code runs are isolated inside RTL text; brackets mirror */
     char *bd = utf8_bidi_display("see src/main.c \u05D0");
@@ -158,6 +158,21 @@ int main(void) {
     bd = utf8_bidi_display("\u05D0(");
     CHECK(bd && strstr(bd, ")"));
     free(bd);
+
+    /* regression matrix: logical offset -> visual column on one row */
+    static const struct { const char *row; size_t at; int col; } BM[] = {
+        { "abcdef", 0, 0 }, { "abcdef", 3, 3 }, { "abcdef", 6, 6 },
+        { "\u05D0\u05D1\u05D2", 0, 3 }, { "\u05D0\u05D1\u05D2", 2, 2 },
+        { "\u05D0\u05D1\u05D2", 4, 1 }, { "\u05D0\u05D1\u05D2", 6, 0 },
+        { "ab \u05D0\u05D1 cd", 3, 5 }, { "ab \u05D0\u05D1 cd", 5, 4 },
+        { "ab \u05D0\u05D1 cd", 7, 3 }, { "ab \u05D0\u05D1 cd", 10, 8 },
+    };
+    for (size_t bi = 0; bi < sizeof BM / sizeof *BM; bi++)
+        CHECK(utf8_bidi_col(BM[bi].row, BM[bi].at) == BM[bi].col);
+    /* a logical selection over an RTL run highlights its visual span */
+    int sc0 = 0, sc1 = 0;
+    utf8_bidi_span("ab \u05D0\u05D1 cd", 3, 7, &sc0, &sc1);
+    CHECK(sc0 == 3 && sc1 == 5);
 
     if (fails == 0) { printf("test_text: OK\n"); return 0; }
     return 1;

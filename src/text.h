@@ -35,6 +35,8 @@ int utf8_has_rtl(const char *s);
 int utf8_bidi_col(const char *row, size_t prefix_bytes);
 char *utf8_bidi_display(const char *s);
 uint32_t utf8_mirror_bracket(uint32_t cp);
+/* Visual columns [c0,c1) of the logical span [start,end) on one row. */
+void utf8_bidi_span(const char *row, size_t start, size_t end, int *c0, int *c1);
 int str_disp_width(const char *s);
 /* append the UTF-8 encoding of one codepoint to a string builder */
 void sb_add_cp(Sb *b, uint32_t cp);

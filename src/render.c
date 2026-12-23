@@ -646,12 +646,15 @@ static void render_input_content(Editor *e, int width, InputRender *ir) {
             i++;
             continue;
         }
+        size_t cp_start = i;
         int cw; uint32_t cp = utf8_next(e->buf.s, len, &i, &cw);
-        if (!cursor_set && i - (size_t)(cw > 1 ? cw : 1) == e->cur) {
-            cursor_row = (int)nrow; cursor_prefix = cur.len; cursor_cp = cp; cursor_set = 1;
-        }
+        /* wrap first: a character that does not fit starts the next row,
+         * and the cursor must then be on that row at column 0 */
         if (x + cw > w && x > 0) {
             IPUSH_ROW();
+        }
+        if (!cursor_set && cp_start == e->cur) {
+            cursor_row = (int)nrow; cursor_prefix = cur.len; cursor_cp = cp; cursor_set = 1;
         }
         sb_add_cp(&cur, cp);
         x += cw;

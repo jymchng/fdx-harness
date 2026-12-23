@@ -176,3 +176,10 @@ in the tmux study under `research/fdx/parity-input/`.
   reverse-search line, popup rows and the approval comment/feedback field.
   This is not full UAX #9; it covers mixed input on one line, and the terminal
   still decides final visual order.
+  - Wrapped text is mapped per row: the cursor is recorded after the wrap
+    decision, so a character that starts a new row puts the cursor at column 0
+    of that row, and a selection span is mapped with `utf8_bidi_span()`.
+  - Remaining limits: one paragraph per row, no explicit embeddings/overrides
+    (LRE/RLE/PDF/LRO/RLO), no weak/neutral resolution beyond treating digits as
+    ending an RTL run, mirroring only for ASCII brackets, and no reordering by
+    fdx itself. The regression matrix lives in `test_text`.
