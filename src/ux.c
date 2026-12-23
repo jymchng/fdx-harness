@@ -665,6 +665,62 @@ int ux_theme_slots(size_t idx, int slots[UXC_SLOT_COUNT]) {
 
 int ux_theme_is_custom(size_t idx) { return idx >= builtin_theme_count() && idx < ux_theme_count(); }
 
+static const char *const THEME_COLOR_NAMES[] = {
+    "default", "gray", "cyan", "green", "red", "yellow", "blue", "magenta",
+};
+
+const char *ux_theme_color_name(int color) {
+    return color >= 0 && color < (int)(sizeof THEME_COLOR_NAMES / sizeof THEME_COLOR_NAMES[0])
+               ? THEME_COLOR_NAMES[color]
+               : "default";
+}
+
+const char *ux_theme_category_name(int category) {
+    switch (category) {
+        case UX_THEME_BUILTIN:   return "built-in";
+        case UX_THEME_CUSTOM:    return "custom";
+        case UX_THEME_RECENT:    return "recent";
+        case UX_THEME_FAVORITES: return "favorites";
+        default:                 return "all";
+    }
+}
+
+int ux_theme_matches(size_t idx, const char *query) {
+    if (!query || !query[0]) return 1;
+    if (strcasestr(ux_theme_name(idx), query)) return 1;
+    int slots[UXC_SLOT_COUNT];
+    if (ux_theme_slots(idx, slots) != 0) return 0;
+    for (int i = 0; i < UXC_SLOT_COUNT; i++)
+        if (strcasestr(ux_theme_color_name(slots[i]), query)) return 1;
+    return 0;
+}
+
+static int name_in_list(const char *name, const char *const *list, int n) {
+    for (int i = 0; i < n; i++) if (list[i] && !strcmp(name, list[i])) return 1;
+    return 0;
+}
+
+int ux_theme_in_category(size_t idx, int category, const char *const *recent, int nrecent,
+                         const char *const *favorites, int nfavorites) {
+    const char *name = ux_theme_name(idx);
+    switch (category) {
+        case UX_THEME_BUILTIN:   return !ux_theme_is_custom(idx);
+        case UX_THEME_CUSTOM:    return ux_theme_is_custom(idx);
+        case UX_THEME_RECENT:    return name_in_list(name, recent, nrecent);
+        case UX_THEME_FAVORITES: return name_in_list(name, favorites, nfavorites);
+        default:                 return 1;
+    }
+}
+
+void ux_theme_preview_label(size_t idx, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    int slots[UXC_SLOT_COUNT];
+    if (ux_theme_slots(idx, slots) != 0) { buf[0] = 0; return; }
+    snprintf(buf, n, "a:%s s:%s e:%s m:%s", ux_theme_color_name(slots[UXC_ACCENT]),
+             ux_theme_color_name(slots[UXC_SUCCESS]), ux_theme_color_name(slots[UXC_ERROR]),
+             ux_theme_color_name(slots[UXC_MENTION]));
+}
+
 void ux_theme_import_summary(int changes, char *buf, size_t n) {
     if (!buf || n == 0) return;
     snprintf(buf, n, "Imported %d theme change%s", changes, changes == 1 ? "" : "s");

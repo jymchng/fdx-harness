@@ -62,6 +62,19 @@ static void test_command_registry(void) {
     CHECK(ux_theme_add_custom("ocean", custom_slots, theme_err, sizeof theme_err) == -1);
     CHECK(ux_theme_add_custom("dark", custom_slots, theme_err, sizeof theme_err) == -1);
     CHECK(ux_theme_add_custom("", custom_slots, theme_err, sizeof theme_err) == -1);
+    CHECK(ux_theme_matches((size_t)ocean, "ocean"));
+    CHECK(ux_theme_matches((size_t)ocean, "cyan"));
+    const char *recent_names[] = { "ocean" };
+    const char *favorite_names[] = { "dark" };
+    CHECK(ux_theme_in_category((size_t)ocean, UX_THEME_CUSTOM, NULL, 0, NULL, 0));
+    CHECK(ux_theme_in_category((size_t)ocean, UX_THEME_RECENT, recent_names, 1, NULL, 0));
+    CHECK(ux_theme_in_category(0, UX_THEME_BUILTIN, NULL, 0, NULL, 0));
+    CHECK(ux_theme_in_category(0, UX_THEME_FAVORITES, NULL, 0, favorite_names, 1));
+    CHECK(!ux_theme_in_category(0, UX_THEME_CUSTOM, NULL, 0, NULL, 0));
+    char palette_label[96];
+    ux_theme_preview_label((size_t)ocean, palette_label, sizeof palette_label);
+    CHECK(strstr(palette_label, "a:cyan") && strstr(palette_label, "m:magenta"));
+    CHECK(strcmp(ux_theme_category_name(UX_THEME_RECENT), "recent") == 0);
     ux_theme_clear_custom();
     CHECK(ux_theme_count() == builtin_themes);
 
