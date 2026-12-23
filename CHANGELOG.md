@@ -52,6 +52,9 @@ project uses [Semantic Versioning](https://semver.org/).
   after user so it wins on a clash). Each file is a `fdx.theme/v1` snippet or
   an `fdx.themes/v1` document; malformed files are skipped.
 
+- User keybindings: the settings.json `keybindings` table remaps the global
+  actions (`hub`, `transcript`, `search`, `model`, `tasks`, `paste_yank`),
+  with a user binding winning over the built-in key.
 - Transcript overlay (Ctrl+O): `[` dumps the fully expanded conversation to
   the terminal scrollback for native search, and `v` opens it in `$EDITOR` as
   a read-only view. Both share `conv_export_text`.
