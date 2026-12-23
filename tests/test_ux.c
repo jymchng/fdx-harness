@@ -1672,6 +1672,24 @@ static void test_statusline_format(void) {
     free(s);
     CHECK(ux_statusline_format(NULL, "m", "auto", "c", "s", "p") == NULL);
 }
+/* /notifications lists the notice stack */
+static void test_toast_list_text(void) {
+    UxToastStack ts;
+    ux_toasts_init(&ts);
+    char *t = ux_toast_list_text(&ts);
+    CHECK(t && strstr(t, "No notifications"));
+    free(t);
+    ux_toast_push(&ts, UX_TOAST_TURN_DONE, "turn finished", 1000);
+    ux_toast_push_ex(&ts, UX_TOAST_ERROR, "provider failed", "target", 1000);
+    t = ux_toast_list_text(&ts);
+    CHECK(t && strstr(t, "Notifications (2)"));
+    CHECK(t && strstr(t, "provider failed") && strstr(t, "turn finished"));
+    free(t);
+    ts.overflow = 3;
+    t = ux_toast_list_text(&ts);
+    CHECK(t && strstr(t, "(+3 dropped)"));
+    free(t);
+}
 /* user keybinding specs parse into the Key fields the dispatch compares */
 static void test_keybindings(void) {
     int code = 0; unsigned cp = 0;
@@ -1713,6 +1731,7 @@ int main(void) {
     test_loop_interval();
     test_review_text();
     test_statusline_format();
+    test_toast_list_text();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
     return fails ? 1 : 0;

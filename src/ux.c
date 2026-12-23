@@ -43,6 +43,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/loop",        "<interval> <prompt>", "Repeat a prompt on an interval (/loop stop)", 0 },
     { "/findings",      "[id|waive <id>]", "List, show or waive code-review findings", 0 },
     { "/statusline",  "[template|clear]", "Set the footer status line template", 0 },
+    { "/notifications", "",        "List the current session notifications", 0 },
     { "/debug",       "",          "Show paths and build details for a bug report", 0 },
     { "/cost",        "",          "Show token usage for this session", 0 },
     { "/bg",          "",          "Send the current session to the background", 0 },
@@ -803,6 +804,22 @@ void ux_toast_pause(UxToastStack *s, int paused, int64_t now_ms) {
 
 const char *ux_toast_announcement(const UxToastStack *s) {
     return s ? s->announcement : "";
+}
+
+char *ux_toast_list_text(const UxToastStack *s) {
+    Sb b; sb_init(&b);
+    if (!s || s->n == 0) {
+        sb_add(&b, "No notifications.");
+        return b.s;
+    }
+    sb_addf(&b, "Notifications (%d):\n", s->n);
+    for (int i = 0; i < s->n; i++) {
+        char line[256];
+        ux_toast_line(&s->v[i], line, sizeof line);
+        sb_addf(&b, " %s%s\n", line, s->v[i].expires_at == 0 ? " (sticky)" : "");
+    }
+    if (s->overflow > 0) sb_addf(&b, "  (+%d dropped)", s->overflow);
+    return b.s;
 }
 
 int ux_toast_line(const UxToast *t, char *out, size_t n) {

@@ -15,6 +15,9 @@ project uses [Semantic Versioning](https://semver.org/).
   parser is `ux_interval_ms`, covered by `test_ux`.
 - `fdx session logs <id>` takes `-n N` (show only the last N lines) and
   `-f`/`--follow` (keep printing appended lines until Ctrl+C), like tail.
+- `/notifications` lists the current session notifications (newest first,
+  sticky ones marked, dropped ones counted); `ux_toast_list_text` is covered
+  by `test_ux`.
 - `/statusline <template>` replaces the footer with your own text, using
   `{model}`, `{mode}`, `{cwd}`, `{session}` and `{project}` placeholders
   (`/statusline clear` restores the mode line). The template is saved to
