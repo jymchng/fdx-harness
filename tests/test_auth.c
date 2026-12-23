@@ -399,6 +399,9 @@ static void test_refresh(void) {
     CHECK(!strcmp(l.access_token, "new-access-12345678"));
     CHECK(!strcmp(l.refresh_token, "new-refresh-12345678"));
     CHECK(strstr(msg, "new-access") == NULL);
+    char *resolved = auth_resolve_key_chain("codex", NULL, NULL);
+    CHECK(resolved && !strcmp(resolved, "new-access-12345678"));
+    free(resolved);
 
     /* no refresh token -> a clear error, no secret */
     memset(&c, 0, sizeof c);

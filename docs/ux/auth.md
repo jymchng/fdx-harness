@@ -89,7 +89,9 @@ Without those, `fdx auth login codex` uses the token-paste path: paste a Codex
 access token and it is stored as the OAuth access token. With a token endpoint,
 `fdx auth refresh codex` exchanges the stored refresh token
 (`grant_type=refresh_token`) and rotates the access token, refresh token and
-expiry in the credential store. PKCE/device-code browser flow is planned; the
+expiry in the credential store. The provider path also refreshes an expired
+access token automatically before use when a token endpoint and refresh token
+are configured. PKCE/device-code browser flow is planned; the
 endpoints and client id are configuration, never invented by fdx.
 
 ## Runtime precedence
