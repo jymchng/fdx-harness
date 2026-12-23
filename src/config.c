@@ -5,6 +5,7 @@
 #endif
 #include "config.h"
 #include "util.h"
+#include "ux.h"
 #include "ipc/json.h"
 
 #include <stdio.h>
@@ -549,6 +550,22 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     if (themes && themes->t == J_OBJ) settings_apply_themes(c, themes);
     settings_apply_theme_marks(c, o);
     settings_apply_theme_scopes(c, o);
+    /* user keybinding overrides: {"keybindings": {"hub": "ctrl+g", ...}} */
+    JVal *kb = j_obj_get(o, "keybindings");
+    if (kb && kb->t == J_OBJ) {
+        for (size_t i = 0; i < kb->n; i++) {
+            const char *action = kb->keys[i];
+            const char *spec = j_as_str(kb->items[i], "");
+            if (!ux_key_action(action)) continue;
+            int code = 0; unsigned cp = 0;
+            if (ux_key_spec_parse(spec, &code, &cp) != 0) continue;
+            if (c->nkeybindings >= FDX_MAX_KEYBINDINGS) break;
+            KeyBindingDef *b = &c->keybindings[c->nkeybindings++];
+            snprintf(b->action, sizeof b->action, "%s", action);
+            b->code = code;
+            b->cp = cp;
+        }
+    }
     JVal *v;
     if ((v = j_obj_get(o, "animation"))) {
         c->animation = j_as_bool(v, c->animation);
@@ -643,6 +660,7 @@ void config_load_settings(Config *c, const char *project_root) {
     c->ncustom_themes = 0;
     c->nworkspace_themes = 0;
     c->nboard_themes = 0;
+    c->nkeybindings = 0;
     if (project_root && project_root[0]) {
         snprintf(proj, sizeof proj, "%s/.fdx/settings.json", project_root);
         snprintf(local, sizeof local, "%s/.fdx/settings.local.json", project_root);
