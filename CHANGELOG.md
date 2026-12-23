@@ -7,6 +7,8 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `/color` resolves to `/theme` (Claude Code's color command maps to the
+  fdx theme picker).
 - The working status row shows an output-token counter (`↓ N tokens`) as the
   reply streams, estimated from streamed characters; `ux_estimate_tokens` and
   `ux_token_counter` are covered by `test_ux`.
