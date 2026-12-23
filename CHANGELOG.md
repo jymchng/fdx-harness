@@ -12,6 +12,8 @@ project uses [Semantic Versioning](https://semver.org/).
   Alt+Enter and Ctrl+J. `/terminal-setup` explains how to enable it in iTerm2,
   VS Code, Zed, kitty/WezTerm/ghostty and what to do on Terminal.app
   (`ux_terminal_setup_text`, covered by `test_ux`).
+- `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu
+  without restarting, reporting how many skills are loaded.
 - `fdx session logs <id>` prints a session's log file
   (`~/.local/state/fdx/sessions/<id>.log`, the same file the session process
   writes), completing the documented `logs` parity gap for background
