@@ -29,6 +29,7 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Team panel sorting and grouping: `O` cycles default/status/elapsed/name and `G` cycles off/parent/status. Group headers are drawn above their rows, the selection follows the agent by name, and search/filter plus all actions keep working.
 - Team panel search and filter: `/` searches agent name/task/status, `F` cycles all/running/paused/stopped/completed, `C` clears both, and the filtered rows keep their expanded details and actions (the selected agent is followed by name).
 - Subagent message history: sends from the transcript are recorded with a timestamp and `queued`/`failed` status in the transcript's `Messages` section; `t` retries the newest failed message and updates its status. The inline composer is unchanged.
 - Message from the subagent transcript: `m` opens an inline composer; `Enter` queues the text for the viewed agent (`agent.message`, which the session queues when the agent is busy) and `Esc` cancels. Completed/stopped agents show the message action as unavailable instead of opening it.

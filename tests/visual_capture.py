@@ -810,6 +810,10 @@ def render_subagent():
         send(app, "\r", 0.4)                            # expand its details
         settle(app)
         goldens["47-team-subagent-expanded"] = frame(app)
+        send(app, "G", 0.3)                             # group by parent
+        send(app, "O", 0.3)                             # sort by status
+        settle(app)
+        goldens["53-team-grouped"] = frame(app)
         send(app, "v", 0.6)                             # open the subagent transcript
         assert wait_for(app, "From main / lead-1 / coder-2", 6.0), "subagent transcript"
         settle(app)

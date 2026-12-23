@@ -274,3 +274,19 @@ The team panel now keeps a filtered index list instead of walking the raw
 
 Visual golden `52-team-filter-search` shows the team panel narrowed to
 `coder` with the search prompt.
+
+### Follow-up: team sorting and grouping
+
+- `O` cycles the sort: default (delegation order), status, elapsed
+  (longest first) or name.
+- `G` cycles grouping: off, parent (root agents under `main`) or status
+  (`running`/`paused`/`completed`/`stopped`). Group headers are rendered
+  above their rows and are not selectable.
+- Sorting happens after the search/filter step over the filtered indices;
+  the selection is preserved by agent name and every action still reads the
+  selected filtered row.
+- `ux_team_sort_name`, `ux_team_group_name` and `ux_team_status_group` are
+  covered in `tests/test_ux`.
+
+Visual golden `53-team-grouped` shows the parent-grouped panel with the
+expanded coder row and its action states.

@@ -2596,6 +2596,47 @@ static int team_is_acked(App *ap, const char *name) {
     return 0;
 }
 
+/* Group key for the team panel: parent name ("main" for roots) or status. */
+const char *team_group_key(App *ap, JVal *a) {
+    if (ap->team_group == UX_TEAM_GROUP_PARENT) {
+        const char *p = j_as_str(j_obj_get(a, "parent"), "");
+        return p[0] ? p : "main";
+    }
+    return ux_team_status_group(j_as_str(j_obj_get(a, "status"), ""));
+}
+
+static int team_status_rank(const char *status) {
+    const char *g = ux_team_status_group(status);
+    if (!strcmp(g, "running")) return 0;
+    if (!strcmp(g, "paused")) return 1;
+    if (!strcmp(g, "completed")) return 2;
+    return 3;   /* stopped */
+}
+
+/* Stable ordering: group, then the chosen sort, then name. */
+static int team_cmp(App *ap, int ia, int ib) {
+    JVal *a = j_arr_get(ap->team, (size_t)ia), *b = j_arr_get(ap->team, (size_t)ib);
+    const char *na = j_as_str(j_obj_get(a, "name"), "");
+    const char *nb = j_as_str(j_obj_get(b, "name"), "");
+    if (ap->team_group != UX_TEAM_GROUP_NONE) {
+        int c = strcasecmp(team_group_key(ap, a), team_group_key(ap, b));
+        if (c) return c;
+    }
+    if (ap->team_sort == UX_TEAM_SORT_STATUS) {
+        int c = team_status_rank(j_as_str(j_obj_get(a, "status"), "")) -
+                team_status_rank(j_as_str(j_obj_get(b, "status"), ""));
+        if (c) return c;
+    } else if (ap->team_sort == UX_TEAM_SORT_ELAPSED) {
+        long ea = j_as_long(j_obj_get(a, "elapsed_seconds"), 0);
+        long eb = j_as_long(j_obj_get(b, "elapsed_seconds"), 0);
+        if (ea != eb) return ea < eb ? 1 : -1;   /* longest first */
+    } else if (ap->team_sort == UX_TEAM_SORT_NAME) {
+        int c = strcasecmp(na, nb);
+        if (c) return c;
+    }
+    return strcasecmp(na, nb);
+}
+
 /* Rebuild the filtered team index list; keep the selected agent by name. */
 void team_refresh_view(App *ap) {
     char keep[32] = "";
@@ -2614,6 +2655,18 @@ void team_refresh_view(App *ap) {
                             j_as_str(j_obj_get(a, "task"), ""),
                             j_as_str(j_obj_get(a, "status"), ""), q, ap->team_filter))
             ap->team_view[ap->team_view_n++] = (int)i;
+    }
+    if (ap->team_group != UX_TEAM_GROUP_NONE || ap->team_sort != UX_TEAM_SORT_DEFAULT) {
+        /* stable insertion sort over the filtered indices */
+        for (size_t i = 1; i < ap->team_view_n; i++) {
+            int x = ap->team_view[i];
+            size_t j = i;
+            while (j > 0 && team_cmp(ap, ap->team_view[j - 1], x) > 0) {
+                ap->team_view[j] = ap->team_view[j - 1];
+                j--;
+            }
+            ap->team_view[j] = x;
+        }
     }
     if (keep[0])
         for (size_t i = 0; i < ap->team_view_n; i++) {
@@ -3389,6 +3442,24 @@ static void dispatch(App *ap, Key *k) {
                         team_refresh_view(ap);
                         snprintf(ap->team_note, sizeof ap->team_note, "filter: %s",
                                  ux_team_filter_name(ap->team_filter));
+                        ap->team_note_err = 0;
+                        ap->dirty = 1;
+                        break;
+                    }
+                    if (k->cp == 'o' || k->cp == 'O') {
+                        ap->team_sort = (ap->team_sort + 1) % 4;
+                        team_refresh_view(ap);
+                        snprintf(ap->team_note, sizeof ap->team_note, "sort: %s",
+                                 ux_team_sort_name(ap->team_sort));
+                        ap->team_note_err = 0;
+                        ap->dirty = 1;
+                        break;
+                    }
+                    if (k->cp == 'g' || k->cp == 'G') {
+                        ap->team_group = (ap->team_group + 1) % 3;
+                        team_refresh_view(ap);
+                        snprintf(ap->team_note, sizeof ap->team_note, "group: %s",
+                                 ux_team_group_name(ap->team_group));
                         ap->team_note_err = 0;
                         ap->dirty = 1;
                         break;

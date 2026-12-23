@@ -277,6 +277,27 @@ int ux_team_matches(const char *name, const char *task, const char *status,
            (status && strcasestr(status, query));
 }
 
+const char *ux_team_sort_name(int sort) {
+    switch (sort) {
+        case UX_TEAM_SORT_STATUS: return "status";
+        case UX_TEAM_SORT_ELAPSED: return "elapsed";
+        case UX_TEAM_SORT_NAME: return "name";
+        default: return "default";
+    }
+}
+
+const char *ux_team_group_name(int group) {
+    switch (group) {
+        case UX_TEAM_GROUP_PARENT: return "parent";
+        case UX_TEAM_GROUP_STATUS: return "status";
+        default: return "off";
+    }
+}
+
+const char *ux_team_status_group(const char *status) {
+    return ux_team_filter_name(team_category(status));
+}
+
 void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t n) {
     if (!out || n == 0) return;
     if (parent && *parent)

@@ -983,8 +983,19 @@ static void draw_team(App *ap, int y0, int rows) {
     if (listrows < 1) listrows = 1;
     team_refresh_view(ap);
     size_t n = ap->team_view_n;
+    char last_group[64] = "";
     for (size_t i = 0; i < n && y < y0 + listrows; i++) {
         JVal *a = j_arr_get(ap->team, (size_t)ap->team_view[i]);
+        if (ap->team_group != UX_TEAM_GROUP_NONE) {
+            const char *gk = team_group_key(ap, a);
+            if (strcmp(gk, last_group) != 0) {
+                snprintf(last_group, sizeof last_group, "%s", gk);
+                char hdr[96];
+                snprintf(hdr, sizeof hdr, "  %s", gk);
+                put_text(0, y++, hdr, ux_color(UXC_ACCENT), AT_BOLD, W);
+                if (y >= y0 + listrows) break;
+            }
+        }
         const char *name = j_as_str(j_obj_get(a, "name"), "?");
         const char *role = j_as_str(j_obj_get(a, "role"), "?");
         const char *status = j_as_str(j_obj_get(a, "status"), "?");
