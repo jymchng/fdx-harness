@@ -42,6 +42,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/memory",      "",          "Show memory files and session notes", 0 },
     { "/code-review", "[focus]",    "Ask the agent to review the working-tree diff", 0 },
     { "/security-review", "[focus]", "Ask the agent to review the diff for security issues", 0 },
+    { "/recap",       "",          "Summarize the conversation so far", 0 },
     { "/reload-skills", "",        "Re-scan SKILL.md files and rebuild the menu", 0 },
     { "/init",        "",          "Create a starter AGENTS.md memory file", 0 },
     { "/skills",      "",          "List available skills and their sources", 0 },
