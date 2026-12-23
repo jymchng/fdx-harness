@@ -4090,6 +4090,32 @@ void app_do_command(App *ap, const char *line) {
         sys_msg(ap, xstrdupf("Now working in %s (the attached session keeps its own project).",
                              real));
         ap->dirty = 1;
+    } else if (!strcmp(cmd, "/changelog")) {
+        long want = 40;
+        if (arg[0]) {
+            char *end = NULL;
+            want = strtol(arg, &end, 10);
+            while (end && (*end == ' ' || *end == '\t')) end++;
+            if (want < 1 || (end && *end)) { sys_msg_error(ap, "Usage: /changelog [N] (lines, default 40)"); return; }
+        }
+        if (want > 500) want = 500;
+        char path[1200], *data = NULL;
+        size_t len = 0;
+        snprintf(path, sizeof path, "%s/CHANGELOG.md", ap->root ? ap->root : ".");
+        if (fs_read_file(path, &data, &len) != 0 || !data) {
+            char *home = fs_home_dir();
+            snprintf(path, sizeof path, "%s/.config/fdx/CHANGELOG.md", home);
+            free(home);
+            data = NULL;
+            if (fs_read_file(path, &data, &len) != 0 || !data) {
+                sys_msg_error(ap, "No CHANGELOG.md found in the project or config directory.");
+                return;
+            }
+        }
+        char *excerpt = ux_excerpt_lines(data, (size_t)want);
+        sys_msg(ap, excerpt);
+        free(excerpt);
+        free(data);
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
     else if (!strcmp(cmd, "/loop")) {
         if (!arg[0]) {

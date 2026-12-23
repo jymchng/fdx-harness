@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `/changelog [N]` shows the first N lines (default 40, capped at 500) of the
+  project's `CHANGELOG.md`, falling back to `~/.config/fdx/CHANGELOG.md`.
+  `ux_excerpt_lines` is covered by `test_ux`.
 - `ExitPlanMode` is declared to the model, so a real provider can present a
   plan and request approval instead of only the mock doing it. The engine
   already enforced plan mode and the approval channel; `test_agent_loop`
