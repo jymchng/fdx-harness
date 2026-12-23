@@ -183,15 +183,15 @@ static void test_permissions_and_modes(void) {
     CHECK(!ux_hist_match("tea", "caf\xC3\xA9"));
 
     /* prompt display: isolate RTL-mixed text, clip by width */
-    char *bc = ux_bidi_clip("src/main.c \u05D0\u05D1", 80);
-    CHECK(bc && strstr(bc, "\xE2\x81\xA6src/main.c\xE2\x81\xA9"));
-    free(bc);
-    bc = ux_bidi_clip("plain ascii", 80);
-    CHECK(bc && !strcmp(bc, "plain ascii"));
-    free(bc);
-    bc = ux_bidi_clip("plain ascii text", 8);
-    CHECK(bc && strstr(bc, "..."));
-    free(bc);
+    char *bidiclip = ux_bidi_clip("src/main.c \u05D0\u05D1", 80);
+    CHECK(bidiclip && strstr(bidiclip, "\xE2\x81\xA6src/main.c\xE2\x81\xA9"));
+    free(bidiclip);
+    bidiclip = ux_bidi_clip("plain ascii", 80);
+    CHECK(bidiclip && !strcmp(bidiclip, "plain ascii"));
+    free(bidiclip);
+    bidiclip = ux_bidi_clip("plain ascii text", 8);
+    CHECK(bidiclip && strstr(bidiclip, "..."));
+    free(bidiclip);
 
     /* toast stack: dedupe, sticky permission, expiry, bound, dismiss */
     UxToastStack ts;
