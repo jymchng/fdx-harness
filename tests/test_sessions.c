@@ -11,6 +11,7 @@
 #include "../src/session/session.h"
 #include "../src/session/respawn.h"
 #include "../src/session/actions.h"
+#include "../src/session/fdxsession.h"
 #include "../src/ipc/ipc.h"
 #include "../src/util.h"
 #include <stdio.h>
@@ -19,6 +20,7 @@
 #include <unistd.h>
 #include <signal.h>
 #include <sys/wait.h>
+#include <sys/stat.h>
 
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; fflush(stderr); } } while (0)
@@ -53,6 +55,57 @@ static int wait_status(FdxIpcClient *c, const char *want, int timeout_ms) {
         msleep(60);
     }
     return 0;
+}
+
+/* The model-owned local session: private runtime tree, 0600 socket,
+ * bounded arguments, real IPC round trip and complete cleanup. */
+static void test_fdxsession_local(Config *cfg) {
+    fprintf(stderr, "== FDXSession local ==\n");
+    make_project(PROJ_A);
+    char err[256] = "", handle[FDXS_HANDLE_LEN + 1] = "";
+    int h = fdxs_local_spawn(cfg, PROJ_A, "", handle, sizeof handle, err, sizeof err);
+    CHECK(h >= 0);
+    if (h < 0) { fprintf(stderr, "spawn: %s\n", err); return; }
+
+    char *meta = fdxs_attach(h);
+    CHECK(meta != NULL);
+    JVal *mo = meta ? j_parse(meta, strlen(meta)) : NULL;
+    char sock[700] = "";
+    snprintf(sock, sizeof sock, "%s", j_as_str(j_obj_get(mo, "socket"), ""));
+    pid_t pid = (pid_t)j_as_long(j_obj_get(mo, "pid"), 0);
+    CHECK(sock[0] != 0 && pid > 0);
+    j_free(mo);
+    free(meta);
+
+    /* the socket is 0600 and owned; a 0644 socket is refused */
+    CHECK(fdxs_check_socket(sock, err, sizeof err) == 0);
+    CHECK(chmod(sock, 0644) == 0);
+    CHECK(fdxs_check_socket(sock, err, sizeof err) != 0);
+    CHECK(strstr(err, "0600") != NULL);
+    CHECK(chmod(sock, 0600) == 0);
+
+    /* real IPC over the private socket */
+    CHECK(fdxs_send(h, "hello from the loopback test", err, sizeof err) == 0);
+    char *ev = fdxs_receive(h, 5000, err, sizeof err);
+    CHECK(ev != NULL);
+    free(ev);
+    CHECK(fdxs_ack(h, 1, err, sizeof err) == 0);
+
+    CHECK(fdxs_stop(h, err, sizeof err) == 0);
+    CHECK(kill(pid, 0) != 0);              /* process gone */
+
+    /* arguments are bounded before parsing */
+    CHECK(fdxs_args_allowed("{\"a\":1}", err, sizeof err));
+    CHECK(!fdxs_args_allowed("[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]", err, sizeof err));
+    char deep[FDXS_ARGS_MAX + 32];
+    memset(deep, 'a', sizeof deep - 1);
+    deep[sizeof deep - 1] = 0;
+    CHECK(!fdxs_args_allowed(deep, err, sizeof err));
+    Sb many; sb_init(&many); sb_add(&many, "{\"a\":1");
+    for (int i = 0; i < FDXS_ARRAY_MAX + 4; i++) sb_add(&many, ",\"b\":[]");
+    sb_add(&many, "}");
+    CHECK(!fdxs_args_allowed(many.s, err, sizeof err));
+    sb_free(&many);
 }
 
 int main(void) {
@@ -287,6 +340,8 @@ int main(void) {
 
     smgr_free(&mgr);
     system("rm -rf " PROJ_A " " PROJ_B " " PROJ_C " /tmp/fdx-test-sessions-rt");
+
+    test_fdxsession_local(&cfg);
 
     if (fails == 0) {
         printf("test_sessions: ALL PASSED (PRD milestone verified)\n");

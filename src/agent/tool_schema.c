@@ -121,6 +121,22 @@ static const ToolDecl TOOLS[] = {
       "\"url\":{\"type\":\"string\",\"description\":\"Absolute http(s) URL\"},"
       "\"prompt\":{\"type\":\"string\",\"description\":\"What to look for (the page text is returned as-is)\"}},"
       "\"required\":[\"url\"]}" },
+    { "LocalFDXSession",
+      "Spawn and drive a private local fdx session over a Unix domain socket. "
+      "Actions: spawn (project, task?) returns a handle; send (handle, text); "
+      "receive (handle, timeout_ms) returns the next event; ack (handle, allow) "
+      "answers the last approval; stop (handle) ends the process and removes "
+      "its private runtime directory; attach (handle) returns its metadata; "
+      "list shows live handles.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"action\":{\"type\":\"string\",\"enum\":[\"spawn\",\"send\",\"receive\",\"ack\",\"stop\",\"attach\",\"list\"]},"
+      "\"handle\":{\"type\":\"string\",\"description\":\"Handle returned by spawn\"},"
+      "\"project\":{\"type\":\"string\",\"description\":\"Project directory (spawn)\"},"
+      "\"task\":{\"type\":\"string\",\"description\":\"Initial task, optional\"},"
+      "\"text\":{\"type\":\"string\",\"description\":\"Message text (send)\"},"
+      "\"allow\":{\"type\":\"boolean\",\"description\":\"Approve the pending request (ack)\"},"
+      "\"timeout_ms\":{\"type\":\"integer\",\"description\":\"Receive timeout (default 1000)\"}},"
+      "\"required\":[\"action\"]}" },
     { "WebSearch",
       "Search the web and return the results. Read-only, but it uses the "
       "network, so it follows the network permission policy.",
