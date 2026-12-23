@@ -28,19 +28,25 @@ static void put_right(int y, const char *s, int fg, int attr) {
 }
 
 /* full-width horizontal rule framing the input (Claude Code `─` separator) */
-static void draw_rule(int y) {
+static void draw_rule_colored(int y, int fg) {
     if (y < 0 || y >= term_h()) return;
     int W = term_w();
-    for (int x = 0; x < W; x++) put_cell(x, y, 0x2500, FG_GRAY, 0);
+    for (int x = 0; x < W; x++) put_cell(x, y, 0x2500, fg, 0);
 }
+
+static void draw_rule(int y) { draw_rule_colored(y, FG_GRAY); }
 
 /* rule with a scroll badge embedded at the left, as Claude Code draws it:
  * `─── ↑ N more ───…` (top) / `─── ↓ N more ───…` (bottom) */
-static void draw_rule_more(int y, const char *label) {
-    draw_rule(y);
+static void draw_rule_more_color(int y, const char *label, int fg) {
+    draw_rule_colored(y, fg);
     char left[64];
     snprintf(left, sizeof left, "─── %s ", label);
-    put_text(0, y, left, FG_GRAY, 0, term_w());
+    put_text(0, y, left, fg, 0, term_w());
+}
+
+static void draw_rule_more(int y, const char *label) {
+    draw_rule_more_color(y, label, FG_GRAY);
 }
 
 /* working status for the current session (drives spinner + status row) */
@@ -721,12 +727,14 @@ static void render_input_content(Editor *e, int width, InputRender *ir) {
     ir->cur_row = cursor_row;
     ir->cur_col = saved_col;
     ir->cur_cp = cursor_cp;
+    int shell = ed_shell_mode(e);
+    int ink = ux_color(ux_shell_ink(shell));
     for (size_t r = 0; r < nrow; r++) {
         SegLine l; memset(&l, 0, sizeof l);
-        seg_add(&l, r == 0 ? "> " : "  ", r == 0 ? ux_color(UXC_ACCENT) : FG_DEFAULT,
+        seg_add(&l, r == 0 ? "> " : "  ", r == 0 ? ink : FG_DEFAULT,
                 r == 0 ? AT_BOLD : 0);
         char *disp = utf8_bidi_display(rows[r].s);
-        seg_add(&l, disp, FG_DEFAULT, 0);
+        seg_add(&l, disp, shell ? ink : FG_DEFAULT, 0);
         free(disp);
         sb_free(&rows[r]);
         if (ir->n == ir->cap) { ir->cap = ir->cap ? ir->cap * 2 : 4; ir->lines = xrealloc(ir->lines, ir->cap * sizeof *ir->lines); }
@@ -750,10 +758,12 @@ static void draw_input(App *ap, int y0, int rows) {
     if (below < 0) below = 0;
 
     char badge[64];
+    int shell = ed_shell_mode(e);
+    int ink = ux_color(ux_shell_ink(shell));
     const char *mode = ed_mode_label(e);
     if (ed_history_label(e, badge, sizeof badge)) {
         /* history browsing: Claude Code puts `History N/M` on the top rule */
-        draw_rule_more(y0 - 1, badge);
+        draw_rule_more_color(y0 - 1, badge, shell ? ink : FG_GRAY);
     } else if (mode || above > 0) {
         /* mode label first, then the scroll badge (both live on the rule) */
         if (mode && above > 0)
@@ -762,7 +772,9 @@ static void draw_input(App *ap, int y0, int rows) {
             snprintf(badge, sizeof badge, "%s", mode);
         else
             snprintf(badge, sizeof badge, "↑ %d more", above);
-        draw_rule_more(y0 - 1, badge);
+        draw_rule_more_color(y0 - 1, badge, shell ? ink : FG_GRAY);
+    } else if (shell) {
+        draw_rule_colored(y0 - 1, ink);
     } else {
         draw_rule(y0 - 1);
     }
@@ -782,7 +794,7 @@ static void draw_input(App *ap, int y0, int rows) {
         }
         if (idx == ir.cur_row) {
             uint32_t cp = ir.cur_cp ? ir.cur_cp : ' ';
-            put_cell(ir.cur_col, y0 + r, cp, FG_DEFAULT, AT_REV);
+            put_cell(ir.cur_col, y0 + r, cp, shell ? ink : FG_DEFAULT, AT_REV);
         }
         /* Empty prompt: show a dim placeholder with the caret on its first
          * glyph, like the reference's rotating "Try ..." hint. */
