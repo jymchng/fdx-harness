@@ -13,6 +13,9 @@ project uses [Semantic Versioning](https://semver.org/).
   sessions. The id is validated, so no path traversal reaches the path.
 
 ### Fixed
+- SSH fdx sessions no longer fail with `handshake failed: connection error`
+  when the forwarded socket is up before the remote session is listening:
+  the connect, peer check and hello are retried for up to 3 seconds.
 - The exit hint (`Resume this session with: fdx --resume <id>`) printed a
   garbled id because it read `ap.cur->id` after the session array had been
   freed. The id is copied before the frees; `tests/pty_smoke.py` now asserts
@@ -35,9 +38,14 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Mouse hover: moving the pointer highlights the row under it in popups,
+  the Agents Hub, the task manager and the approval dialog, using the same
+  hit-test tables as clicks (SGR any-motion tracking).
+
 - `/skills` lists the discovered skills with their source (`user`/`project`)
   and description, or explains where it looked when there are none
   (`skills_list_text`, covered by `test_skills`).
+
 
 - Custom themes from files: `~/.config/fdx/themes/*.json` and
   `<project>/.fdx/themes/*.json` are loaded on startup (sorted by name, project
