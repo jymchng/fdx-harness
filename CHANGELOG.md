@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Ctrl+Z suspends the TUI: it restores the terminal first and repaints when
+  the shell resumes it. `tests/pty_suspend.py` asserts the alternate-screen
+  handoff and that the TUI still exits cleanly afterwards.
 - `/color` resolves to `/theme` (Claude Code's color command maps to the
   fdx theme picker).
 - The working status row shows an output-token counter (`↓ N tokens`) as the

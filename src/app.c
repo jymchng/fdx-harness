@@ -6275,10 +6275,23 @@ static void dispatch_mouse_move(App *ap, Key *k) {
     }
 }
 
+/* Ctrl+Z: hand the terminal back, stop the process, and repaint after the
+ * shell resumes us. In an orphaned process group the stop is discarded by the
+ * kernel, so resume still runs immediately. */
+static void app_suspend(App *ap) {
+    term_suspend();
+    fflush(stdout);
+    signal(SIGTSTP, SIG_DFL);
+    raise(SIGTSTP);
+    term_resume();
+    ap->dirty = 1;
+}
+
 static void dispatch(App *ap, Key *k) {
     /* user keybindings win over the built-in keys */
     int kb = key_binding_index(ap, k);
     if (kb >= 0) { run_key_binding(ap, ap->cfg.keybindings[kb].action); return; }
+    if (k->code == CTRL_KEY('z')) { app_suspend(ap); return; }
     if (k->code == K_MOUSEMOVE) { dispatch_mouse_move(ap, k); return; }
     /* notices: click opens their target, Alt+X clears the stack */
     if (k->code == K_MOUSE) {
