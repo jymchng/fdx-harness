@@ -143,6 +143,59 @@ static void read_small_file(const char *path, char *out, size_t n) {
     for (size_t i = 0; i < got; i++) if (out[i] == '\n' || out[i] == '\r') out[i] = ' ';
 }
 
+void fdxs_ssh_error_tail(const char *stderr_text, char *out, size_t n) {
+    if (!out || n == 0) return;
+    out[0] = 0;
+    if (!stderr_text) return;
+    char clean[1024];
+    size_t w = 0;
+    for (size_t i = 0; stderr_text[i] && w + 1 < sizeof clean; i++) {
+        unsigned char ch = (unsigned char)stderr_text[i];
+        if (ch == 0x1b) {                     /* drop ANSI CSI/OSC sequences */
+            if (stderr_text[i + 1] == '[') {
+                i += 2;
+                while (stderr_text[i] && !(stderr_text[i] >= '@' && stderr_text[i] <= '~')) i++;
+            } else if (stderr_text[i + 1] == ']') {
+                i += 2;
+                while (stderr_text[i] && stderr_text[i] != '\a' &&
+                       !(stderr_text[i] == 0x1b && stderr_text[i + 1] == '\\')) i++;
+                if (stderr_text[i] == 0x1b) i++;
+            }
+            continue;
+        }
+        if (ch == '\n' || ch == '\r') { clean[w++] = '\n'; continue; }
+        if (ch < 0x20 || ch == 0x7f) continue;   /* other control bytes */
+        clean[w++] = (char)ch;
+    }
+    clean[w] = 0;
+    const char *best = NULL;
+    char *save = NULL;
+    for (char *ln = strtok_r(clean, "\n", &save); ln; ln = strtok_r(NULL, "\n", &save)) {
+        while (*ln == ' ') ln++;
+        if (!*ln || !strncmp(ln, "debug", 5)) continue;   /* skip ssh -v noise */
+        best = ln;
+    }
+    if (!best) return;
+    char *home = fs_home_dir();
+    size_t hl = home ? strlen(home) : 0;
+    char red[1024];
+    size_t o = 0;
+    for (size_t i = 0; best[i] && o + 1 < sizeof red; ) {
+        if (hl && !strncmp(best + i, home, hl)) { red[o++] = '~'; i += hl; }
+        else red[o++] = best[i++];
+    }
+    red[o] = 0;
+    free(home);
+    size_t len = strlen(red);
+    if (len + 1 > n) {
+        /* keep the end: the interesting part of an ssh channel error is last */
+        size_t keep = n > 4 ? n - 4 : 0;
+        snprintf(out, n, "...%s", red + len - keep);
+    } else {
+        snprintf(out, n, "%s", red);
+    }
+}
+
 /* Wait for the forwarded socket, but fail fast with ssh's own reason when
  * the child exits first (host key, auth, connection timeout). */
 static int wait_ssh_socket(const char *path, pid_t pid, const char *errfile,
@@ -546,7 +599,37 @@ int fdxs_ssh_spawn(const Config *cfg, const char *host, const char *project,
         j_free(hello); hello = NULL;
         if (clp) { ipc_client_free(clp); clp = NULL; }
         if (now_ms() >= deadline) {
-            snprintf(err, errn, "could not connect to the forwarded session socket");
+            /* surface the ssh child's own reason (e.g. an sshd that does not
+             * support Unix-socket forwarding), bounded and redacted */
+            char raw[2048] = "", tail[192];
+            FILE *rf = fopen(errfile, "r");
+            size_t got = 0;
+            long start = 0;
+            if (rf) {
+                /* keep the END of the file: the newest ssh error is last and a
+                 * head read could stop in the middle of a line */
+                if (fseek(rf, 0, SEEK_END) == 0) {
+                    long size = ftell(rf);
+                    start = size > (long)sizeof raw - 1 ? size - (long)(sizeof raw - 1) : 0;
+                    fseek(rf, start, SEEK_SET);
+                }
+                got = fread(raw, 1, sizeof raw - 1, rf);
+                fclose(rf);
+            }
+            raw[got] = 0;
+            if (got && raw[got - 1] != '\n') {   /* a line caught mid-write */
+                char *nl = strrchr(raw, '\n');
+                if (nl) nl[1] = 0;
+                else raw[0] = 0;
+            }
+            const char *text = raw;
+            if (start > 0) {                     /* drop the partial first line */
+                const char *nl = strchr(raw, '\n');
+                if (nl) text = nl + 1;
+            }
+            fdxs_ssh_error_tail(text, tail, sizeof tail);
+            snprintf(err, errn, "could not connect to the forwarded session socket%s%s",
+                     tail[0] ? ": " : "", tail);
             kill(pid, SIGTERM); waitpid(pid, NULL, 0); rm_tree(hdir); return -1;
         }
         msleep(50);
