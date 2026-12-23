@@ -1613,6 +1613,25 @@ static void test_emoji_shortcodes(void) {
     CHECK(ux_emoji_complete("nope", completed, sizeof completed) == -1);
 }
 
+/* /notifications lists the notice stack */
+static void test_toast_list_text(void) {
+    UxToastStack ts;
+    ux_toasts_init(&ts);
+    char *t = ux_toast_list_text(&ts);
+    CHECK(t && strstr(t, "No notifications"));
+    free(t);
+    ux_toast_push(&ts, UX_TOAST_TURN_DONE, "turn finished", 1000);
+    ux_toast_push_ex(&ts, UX_TOAST_ERROR, "provider failed", "target", 1000);
+    t = ux_toast_list_text(&ts);
+    CHECK(t && strstr(t, "Notifications (2)"));
+    CHECK(t && strstr(t, "provider failed") && strstr(t, "turn finished"));
+    free(t);
+    ts.overflow = 3;
+    t = ux_toast_list_text(&ts);
+    CHECK(t && strstr(t, "(+3 dropped)"));
+    free(t);
+}
+
 int main(void) {
     test_command_registry();
     test_emoji_shortcodes();
@@ -1631,6 +1650,7 @@ int main(void) {
     test_hyperlinks();
     test_transient_activity();
     test_image_paths();
+    test_toast_list_text();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
     return fails ? 1 : 0;

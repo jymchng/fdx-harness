@@ -242,6 +242,9 @@ int  ux_toast_dismiss_all(UxToastStack *s);
 void ux_toast_pause(UxToastStack *s, int paused, int64_t now_ms);
 /* The text a live region (screen reader) would announce, "" when none. */
 const char *ux_toast_announcement(const UxToastStack *s);
+/* The notice stack as text ("Notifications (N):" plus one line each, or a
+ * short hint when empty), for the /notifications command. Caller frees. */
+char *ux_toast_list_text(const UxToastStack *s);
 /* One rendered line (" icon text "); returns its display width. */
 int ux_toast_line(const UxToast *t, char *out, size_t n);
 /* Index of the notice at terminal cell (x, y), or -1. footer_y is the row of

@@ -40,6 +40,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/diff",        "",          "Review working-tree changes", 0 },
     { "/undo",        "",          "Undo the last file change", 0 },
     { "/memory",      "",          "Show memory files and session notes", 0 },
+    { "/notifications", "",        "List the current session notifications", 0 },
     { "/rename",      "<name>",    "Rename this session", 0 },
     { "/resume",      "",          "Open the session picker", 0 },
     { "/rewind",      "",          "Restore conversation/code to a checkpoint", 0 },
@@ -662,6 +663,22 @@ void ux_toast_pause(UxToastStack *s, int paused, int64_t now_ms) {
 
 const char *ux_toast_announcement(const UxToastStack *s) {
     return s ? s->announcement : "";
+}
+
+char *ux_toast_list_text(const UxToastStack *s) {
+    Sb b; sb_init(&b);
+    if (!s || s->n == 0) {
+        sb_add(&b, "No notifications.");
+        return b.s;
+    }
+    sb_addf(&b, "Notifications (%d):\n", s->n);
+    for (int i = 0; i < s->n; i++) {
+        char line[256];
+        ux_toast_line(&s->v[i], line, sizeof line);
+        sb_addf(&b, " %s%s\n", line, s->v[i].expires_at == 0 ? " (sticky)" : "");
+    }
+    if (s->overflow > 0) sb_addf(&b, "  (+%d dropped)", s->overflow);
+    return b.s;
 }
 
 int ux_toast_line(const UxToast *t, char *out, size_t n) {
