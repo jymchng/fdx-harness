@@ -44,6 +44,7 @@ typedef struct {
     char **targets; size_t n, cap;
     Msg *live;         /* running activity message (or NULL) */
     int fail;
+    int fail_count;
     char *fail_note;
     char *detail;      /* bounded content/diff preview for the activity */
     ActDetailKind detail_kind;
@@ -1333,6 +1334,34 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             free(summary);
             ev_post(EV_ACT, a->id);
         }
+    } else if (cls == PC_READ && c->bucket.live) {
+        /* One consolidated row for a read batch, even when one read fails:
+         * the reference shows `Read 2 files · 1 failed`, not two rows. */
+        if (c->bucket.n == c->bucket.cap) {
+            c->bucket.cap = c->bucket.cap ? c->bucket.cap * 2 : 4;
+            c->bucket.targets = xrealloc(c->bucket.targets, c->bucket.cap * sizeof *c->bucket.targets);
+        }
+        c->bucket.targets[c->bucket.n++] = xstrdup(p ? p : "");
+        c->bucket.fail = 1;
+        c->bucket.fail_count++;
+        free(c->bucket.fail_note);
+        char note[32];
+        snprintf(note, sizeof note, "%d failed", c->bucket.fail_count);
+        c->bucket.fail_note = xstrdup(note);
+        char *summary = bucket_summary(c);
+        Sb d; sb_init(&d);
+        if (tr.err) sb_addf(&d, "Error: %s\n", tr.err);
+        if (tr.out && tr.out[0]) sb_add(&d, tr.out);
+        if (d.len > ACT_PREVIEW_MAX_BYTES) { d.len = ACT_PREVIEW_MAX_BYTES; d.s[d.len] = 0; }
+        /* Keep the error on the bucket: the completion flush would otherwise
+         * clear a detail that only lived on the live row. */
+        if (d.len) bucket_set_detail(&c->bucket, xstrdup(d.s), ACT_DETAIL_TEXT);
+        eng_lock(a);
+        conv_set_activity(c->bucket.live, summary, d.len ? d.s : NULL, ACT_RUNNING);
+        eng_unlock(a);
+        sb_free(&d);
+        free(summary);
+        ev_post(EV_ACT, a->id);
     } else {
         Sb s; sb_init(&s);
         sb_addf(&s, "%s %s", verb, p);
@@ -1525,6 +1554,16 @@ static int eng_tool(void *ud, const char *name, const char *p, const char *q,
 
 /* Structured arguments: the tool dispatcher parses the JSON object itself
  * (Glob, Grep). Everything else keeps using the positional tool() path. */
+static char *eng_next_message(void *ud) {
+    EngCtx *c = ud;
+    eng_lock(c->a);
+    /* paused: messages wait for the resume, like prompts do */
+    char *m = c->a->paused || c->a->cancel ? NULL : agent_pop_queue(c->a);
+    eng_unlock(c->a);
+    if (m) c->tool_calls = 0;   /* the call budget is per message */
+    return m;
+}
+
 static int eng_tool_json(void *ud, const char *name, const char *args_json,
                          char **out, size_t *outlen, int *fail) {
     return eng_tool(ud, name, args_json, NULL, NULL, out, outlen, fail);
@@ -1563,6 +1602,7 @@ static void *engine_main(void *arg) {
     c.ops.prov_ctx = c.a->prov ? c.a->prov->ctx : NULL;
     c.ops.text = eng_text;
     c.ops.brk = eng_brk;
+    c.ops.next_message = eng_next_message;
     c.ops.op = eng_op;
     c.ops.retry = eng_retry;
     c.ops.tool = eng_tool;
@@ -1572,6 +1612,7 @@ static void *engine_main(void *arg) {
     c.ops.root = a_root(&c);
 
     int run_rc = 0;
+next_prompt:
     for (;;) {
         /* pause between prompts (PRD 8.2): wait until resumed */
         eng_lock(c.a);
@@ -1579,7 +1620,9 @@ static void *engine_main(void *arg) {
             pthread_cond_wait(&c.a->cv, &c.a->mx);
         eng_unlock(c.a);
 
+        eng_lock(c.a);
         char *prompt = agent_pop_queue(c.a);
+        eng_unlock(c.a);
         if (!prompt) {
             /* paused with an empty queue: keep waiting instead of exiting */
             eng_lock(c.a);
@@ -1633,6 +1676,13 @@ static void *engine_main(void *arg) {
     bucket_flush(&c, (ActStatus)-1);
 
     eng_lock(c.a);
+    /* A message queued since the queue was found empty was accepted as "queued"
+     * and nobody else would start it. Checked under the lock that sets the
+     * final status, so there is no gap. */
+    if (c.a->nq && !c.a->cancel) {
+        eng_unlock(c.a);
+        goto next_prompt;
+    }
     free(c.a->op); c.a->op = NULL;
     AgentStatus st;
     if (c.a->cancel) st = AG_STOPPED;
@@ -1646,13 +1696,12 @@ static void *engine_main(void *arg) {
     } else st = AG_DONE;
     c.a->status = st;
     c.a->updated = time(NULL);
-    eng_unlock(c.a);
-    ev_post(EV_STATUS, c.a->id);
-
-    eng_lock(c.a);
+    /* together with the status: engine_start() does nothing while this thread
+     * counts as running, so a message sent in between would never start */
     c.a->thread_state = 2;
     pthread_cond_broadcast(&c.a->cv);
     eng_unlock(c.a);
+    ev_post(EV_STATUS, c.a->id);
     return NULL;
 }
 

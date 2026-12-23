@@ -6,7 +6,7 @@
 > read @missing.txt
 
 ● I'll read the referenced files and summarise what I find.
-⏺ Read missing.txt · cannot read file: missing.txt  ✗
+⏺ Read missing.txt · 1 failed  ✗
   ⎿ Error: cannot read file: missing.txt
     … +1 lines (ctrl+o to expand)
 
