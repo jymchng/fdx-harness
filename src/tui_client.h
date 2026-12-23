@@ -95,6 +95,13 @@ int  tui_rewind(TuiSession *t, int to_msg_id, int code, int *nrev);
 void tui_clear_history(TuiSession *t);
 /* context accounting for /context; owned JVal or NULL (no provider stats) */
 JVal *tui_context_stats(TuiSession *t);
+/* Code-review findings: method is "review.list", "review.get" or
+ * "review.waive"; params is the payload (ownership passes to the request).
+ * Returns the owned response, or NULL with err filled. */
+JVal *tui_review_request(TuiSession *t, const char *method, JVal *params,
+                        char *err, size_t errn);
+/* The model's todo checklist ({"todos":[{content,status,activeForm}]}) or NULL. */
+JVal *tui_todos(TuiSession *t);
 /* compact the provider history for /compact [focus]; owned stats or NULL */
 JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn);
 int  tui_rename(TuiSession *t, const char *socket_path, const char *name);

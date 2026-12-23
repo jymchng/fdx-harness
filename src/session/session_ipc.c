@@ -41,6 +41,7 @@ static int role_allows(ClientRole role, const char *method) {
         "mcp.status",
         "approval.list", "approval.get",
         "review.list", "review.get",
+        "todo.list",
         "integration.get",
         "execution.status",
         "context.search", "context.list",
@@ -996,6 +997,18 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         } else {
             j_obj_set(resp, "resolved", j_str(action));
         }
+
+    } else if (!strcmp(method, "todo.list")) {
+        j_free(resp);
+        pthread_mutex_lock(&s->eng->todos_mx);
+        JVal *arr = NULL;
+        if (s->eng->todos_json)
+            arr = j_parse(s->eng->todos_json, strlen(s->eng->todos_json));
+        pthread_mutex_unlock(&s->eng->todos_mx);
+        if (!arr) arr = j_arr();
+        JVal *o = j_obj();
+        j_obj_set(o, "todos", arr);
+        resp = o;
 
     } else if (!strcmp(method, "review.list")) {
         j_free(resp);

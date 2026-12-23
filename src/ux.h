@@ -10,6 +10,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "ipc/json.h"
 
 /* ---------- slash command registry ---------- */
 
@@ -64,6 +65,46 @@ const char *ux_key_action_list(void);
 
 /* Multiline keyboard-shortcut reference shown by /keybindings. */
 const char *ux_keybinding_help(void);
+/* Parse a loop interval ("30s", "5m", "1h" or plain seconds) into
+ * milliseconds. Returns 0 on success; rejects 0, bad units and > 24h. */
+int ux_interval_ms(const char *spec, long *out);
+/* Code-review findings rendered for the /review command. The list takes the
+ * review.list response ({findings:[...],critical_open:N}); the detail takes
+ * one finding object. Caller frees. */
+char *ux_review_list_text(JVal *resp);
+char *ux_review_finding_text(JVal *finding);
+/* Expands a status-line template: {model} {mode} {cwd} {session} {project}.
+ * Unknown placeholders stay literal. Caller frees; NULL for a NULL template. */
+char *ux_statusline_format(const char *tmpl, const char *model, const char *mode,
+                           const char *cwd, const char *session, const char *project);
+/* A pre-filled bug report: what happened plus the environment a maintainer
+ * needs. Every pointer may be NULL. Caller frees. */
+char *ux_bug_report_text(const char *desc, const char *version, const char *system,
+                         const char *project, const char *runtime, const char *log,
+                         const char *provider, const char *model, const char *session);
+/* Prompt sent to the agent by /code-review and /security-review; focus may be
+ * NULL. Caller frees. */
+char *ux_review_prompt(int security, const char *focus);
+/* How to make Shift+Enter send a newline in `term` (TERM_PROGRAM or TERM).
+ * NULL or an unknown name gives generic advice. Caller frees. */
+char *ux_terminal_setup_text(const char *term);
+/* The todo checklist rendered for /todos: a box per item and a summary.
+ * Takes the todo.list response ({"todos":[...]}). Caller frees. */
+char *ux_todo_list_text(JVal *resp);
+/* One row of the /insights report: a session log on disk. */
+typedef struct {
+    char id[64];
+    long bytes;
+    long mtime;      /* unix seconds */
+    int errors;      /* ERROR lines seen in the scanned part */
+} UxInsightSession;
+
+/* Self-contained HTML report of recent sessions (a table plus a summary).
+ * generated is a display timestamp. Caller frees. */
+char *ux_insights_html(const UxInsightSession *v, size_t n, const char *generated);
+/* First visible page row for a scrolling help overlay: clamps the requested
+ * offset so the last page stays full when it can. */
+int ux_help_start_row(int off, int nrows, int maxrows);
 
 /* ---------- dynamic commands (skills) ---------- */
 
@@ -253,6 +294,9 @@ int  ux_toast_dismiss_all(UxToastStack *s);
 void ux_toast_pause(UxToastStack *s, int paused, int64_t now_ms);
 /* The text a live region (screen reader) would announce, "" when none. */
 const char *ux_toast_announcement(const UxToastStack *s);
+/* The notice stack as text ("Notifications (N):" plus one line each, or a
+ * short hint when empty), for the /notifications command. Caller frees. */
+char *ux_toast_list_text(const UxToastStack *s);
 /* One rendered line (" icon text "); returns its display width. */
 int ux_toast_line(const UxToast *t, char *out, size_t n);
 /* Index of the notice at terminal cell (x, y), or -1. footer_y is the row of

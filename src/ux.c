@@ -40,9 +40,22 @@ const UxCmd UX_COMMANDS[] = {
     { "/diff",        "",          "Review working-tree changes", 0 },
     { "/undo",        "",          "Undo the last file change", 0 },
     { "/memory",      "",          "Show memory files and session notes", 0 },
+    { "/loop",        "<interval> <prompt>", "Repeat a prompt on an interval (/loop stop)", 0 },
+    { "/findings",      "[id|waive <id>]", "List, show or waive code-review findings", 0 },
+    { "/statusline",  "[template|clear]", "Set the footer status line template", 0 },
+    { "/notifications", "",        "List the current session notifications", 0 },
+    { "/bug",         "[description]", "Write a bug report with environment details", 0 },
+    { "/code-review", "[focus]",    "Ask the agent to review the working-tree diff", 0 },
+    { "/security-review", "[focus]", "Ask the agent to review the diff for security issues", 0 },
+    { "/add-dir",     "[path|remove <path>]", "Offer another directory in the @ picker", 0 },
     { "/debug",       "",          "Show paths and build details for a bug report", 0 },
     { "/cost",        "",          "Show token usage for this session", 0 },
     { "/bg",          "",          "Send the current session to the background", 0 },
+    { "/focus",       "",          "Show only the last prompt, tool summary and reply", 0 },
+    { "/terminal-setup", "",        "How to enable Shift+Enter in your terminal", 0 },
+    { "/todos",       "",          "Show the agent's task checklist", 0 },
+    { "/insights",    "",          "Write an HTML report of recent sessions", 0 },
+    { "/cd",          "[dir]",     "Change the project directory of this TUI", 0 },
     { "/recap",       "",          "Summarize the conversation so far", 0 },
     { "/reload-skills", "",        "Re-scan SKILL.md files and rebuild the menu", 0 },
     { "/init",        "",          "Create a starter AGENTS.md memory file", 0 },
@@ -67,6 +80,8 @@ const UxCmd UX_COMMANDS[] = {
  * /new is an alias of /clear. */
 static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
     { "/reset",         "/clear" },
+    { "/proactive",     "/loop" },
+    { "/feedback",      "/bug" },
     { "/quit",          "/exit" },
     { "/detach",        "/exit" },
     { "/settings",      "/config" },
@@ -561,6 +576,117 @@ const char *ux_plan_label(UxPlanOption o) {
     }
 }
 
+int ux_interval_ms(const char *spec, long *out) {
+    if (!spec || !*spec || !out) return -1;
+    char *end = NULL;
+    long v = strtol(spec, &end, 10);
+    if (end == spec || v <= 0) return -1;
+    long mult = 1000;                     /* plain seconds */
+    if (*end == 's' || *end == 'S') { mult = 1000; end++; }
+    else if (*end == 'm' || *end == 'M') { mult = 60000; end++; }
+    else if (*end == 'h' || *end == 'H') { mult = 3600000; end++; }
+    if (*end) return -1;
+    if (v > 24L * 3600 * 1000 / mult) return -1;   /* cap at a day */
+    *out = v * mult;
+    return 0;
+}
+
+char *ux_review_list_text(JVal *resp) {
+    Sb b; sb_init(&b);
+    JVal *arr = resp ? j_obj_get(resp, "findings") : NULL;
+    size_t n = arr ? j_arr_len(arr) : 0;
+    long crit = resp ? j_as_long(j_obj_get(resp, "critical_open"), 0) : 0;
+    if (n == 0) { sb_add(&b, "No code-review findings."); return b.s; }
+    if (crit > 0) sb_addf(&b, "Code-review findings (%zu, %ld critical open):\n", n, crit);
+    else          sb_addf(&b, "Code-review findings (%zu):\n", n);
+    for (size_t i = 0; i < n; i++) {
+        JVal *f = j_arr_get(arr, i);
+        sb_addf(&b, "  %s %-8s %s:%ld%s\n    %s\n",
+                j_as_str(j_obj_get(f, "finding_id"), "?"),
+                j_as_str(j_obj_get(f, "severity"), "?"),
+                j_as_str(j_obj_get(f, "file"), "?"),
+                j_as_long(j_obj_get(f, "line"), 0),
+                j_as_bool(j_obj_get(f, "waived"), 0) ? " (waived)" : "",
+                j_as_str(j_obj_get(f, "description"), ""));
+    }
+    return b.s;
+}
+
+char *ux_review_finding_text(JVal *f) {
+    Sb b; sb_init(&b);
+    if (!f) { sb_add(&b, "No such finding."); return b.s; }
+    sb_addf(&b, "Finding %s · %s%s\n", j_as_str(j_obj_get(f, "finding_id"), "?"),
+            j_as_str(j_obj_get(f, "severity"), "?"),
+            j_as_bool(j_obj_get(f, "waived"), 0) ? " · waived" : "");
+    sb_addf(&b, "  %s:%ld\n  %s\n", j_as_str(j_obj_get(f, "file"), "?"),
+            j_as_long(j_obj_get(f, "line"), 0),
+            j_as_str(j_obj_get(f, "description"), ""));
+    const char *ev = j_as_str(j_obj_get(f, "evidence"), "");
+    if (ev[0]) sb_addf(&b, "  evidence: %s\n", ev);
+    const char *fix = j_as_str(j_obj_get(f, "suggested_correction"), "");
+    if (fix[0]) sb_addf(&b, "  suggested: %s\n", fix);
+    return b.s;
+}
+char *ux_statusline_format(const char *tmpl, const char *model, const char *mode,
+                           const char *cwd, const char *session, const char *project) {
+    if (!tmpl) return NULL;
+    Sb b; sb_init(&b);
+    for (const char *p = tmpl; *p; ) {
+        if (*p == '{') {
+            const char *e = strchr(p, '}');
+            if (e) {
+                size_t n = (size_t)(e - p - 1);
+                const char *val = NULL;
+                int known = 0;
+                if (n == 5 && !strncmp(p + 1, "model", 5)) { val = model; known = 1; }
+                else if (n == 4 && !strncmp(p + 1, "mode", 4)) { val = mode; known = 1; }
+                else if (n == 3 && !strncmp(p + 1, "cwd", 3)) { val = cwd; known = 1; }
+                else if (n == 7 && !strncmp(p + 1, "session", 7)) { val = session; known = 1; }
+                else if (n == 7 && !strncmp(p + 1, "project", 7)) { val = project; known = 1; }
+                if (known) { sb_add(&b, val ? val : ""); p = e + 1; continue; }
+            }
+        }
+        sb_addch(&b, *p);
+        p++;
+    }
+    return b.s;
+}
+
+char *ux_bug_report_text(const char *desc, const char *version, const char *system,
+                         const char *project, const char *runtime, const char *log,
+                         const char *provider, const char *model, const char *session) {
+    Sb b; sb_init(&b);
+    sb_add(&b, "# fdx bug report\n\n## What happened\n");
+    sb_addf(&b, "%s\n\n", desc && desc[0] ? desc : "(describe the problem here)");
+    sb_add(&b, "## Environment\n");
+    sb_addf(&b, "- fdx: %s\n", version && version[0] ? version : "?");
+    sb_addf(&b, "- system: %s\n", system && system[0] ? system : "?");
+    sb_addf(&b, "- project: %s\n", project && project[0] ? project : "(none)");
+    sb_addf(&b, "- runtime: %s\n", runtime && runtime[0] ? runtime : "(unset)");
+    sb_addf(&b, "- log: %s\n", log && log[0] ? log : "(none)");
+    sb_addf(&b, "- provider/model: %s / %s\n",
+            provider && provider[0] ? provider : "?", model && model[0] ? model : "?");
+    sb_addf(&b, "- session: %s\n\n", session && session[0] ? session : "(none attached)");
+    sb_add(&b, "## Steps to reproduce\n1.\n\n## Expected\n\n## Actual\n");
+    return b.s;
+}
+char *ux_review_prompt(int security, const char *focus) {
+    Sb b; sb_init(&b);
+    if (security)
+        sb_add(&b, "Review the current working-tree changes (`git diff`) for "
+                   "security problems: injection, path traversal, unsafe "
+                   "deserialization, secret leakage, TOCTOU, missing bounds or "
+                   "error checks. For each issue give the file and line, the "
+                   "concrete risk and a suggested fix, most severe first. "
+                   "Do not edit files.");
+    else
+        sb_add(&b, "Review the current working-tree changes (`git diff`) for "
+                   "correctness, edge cases, error handling and style. For each "
+                   "issue give the file and line, why it matters and a suggested "
+                   "fix, most severe first. Do not edit files.");
+    if (focus && focus[0]) sb_addf(&b, " Focus on: %s.", focus);
+    return b.s;
+}
 /* ---- user keybindings ---------- */
 
 static const struct { const char *name; int code; unsigned cp; } KEY_NAMES[] = {
@@ -608,6 +734,121 @@ int ux_key_action(const char *name) {
 
 const char *ux_key_action_list(void) {
     return "hub, transcript, search, model, tasks, paste_yank";
+}
+
+char *ux_terminal_setup_text(const char *term) {
+    Sb b; sb_init(&b);
+    const char *t = term ? term : "";
+    sb_add(&b, "Shift+Enter (newline):\n");
+    if (strstr(t, "iTerm"))
+        sb_add(&b, "  iTerm2: Settings > Profiles > Keys > Key Mappings, map Shift+Enter to Send Text with a newline.\n");
+    else if (strstr(t, "vscode") || strstr(t, "Visual Studio Code"))
+        sb_add(&b, "  VS Code: enable \"terminal.integrated.sendKeybindingsToShell\" for this profile.\n");
+    else if (strstr(t, "Apple_Terminal"))
+        sb_add(&b, "  Terminal.app cannot report Shift+Enter; use Alt+Enter instead.\n");
+    else if (strstr(t, "kitty") || strstr(t, "WezTerm") || strstr(t, "ghostty"))
+        sb_add(&b, "  This terminal already reports Shift+Enter (kitty keyboard protocol).\n");
+    else if (strstr(t, "Zed"))
+        sb_add(&b, "  Zed reports Shift+Enter through the kitty protocol.\n");
+    else
+        sb_add(&b, "  Enable the kitty keyboard protocol (CSI-u) or xterm modifyOtherKeys in your terminal.\n");
+    sb_add(&b, "\nfdx always accepts Alt+Enter and Ctrl+J for a newline, in every terminal.\n");
+    return b.s;
+}
+char *ux_todo_list_text(JVal *resp) {
+    Sb b; sb_init(&b);
+    JVal *arr = resp ? j_obj_get(resp, "todos") : NULL;
+    size_t n = arr ? j_arr_len(arr) : 0;
+    if (n == 0) {
+        sb_add(&b, "No todos. The agent writes them with TodoWrite.");
+        return b.s;
+    }
+    size_t done = 0, active = 0;
+    for (size_t i = 0; i < n; i++) {
+        JVal *it = j_arr_get(arr, i);
+        const char *status = j_as_str(j_obj_get(it, "status"), "pending");
+        const char *content = j_as_str(j_obj_get(it, "content"), "");
+        if (!strcmp(status, "completed")) { done++; sb_addf(&b, "  ☑ %s\n", content); }
+        else if (!strcmp(status, "in_progress")) { active++; sb_addf(&b, "  ◐ %s\n", content); }
+        else sb_addf(&b, "  ☐ %s\n", content);
+    }
+    Sb head; sb_init(&head);
+    sb_addf(&head, "Todos (%zu/%zu done", done, n);
+    if (active) sb_addf(&head, ", %zu in progress", active);
+    sb_add(&head, "):\n");
+    char *h = head.s;
+    Sb out; sb_init(&out);
+    sb_add(&out, h);
+    sb_add(&out, b.s);
+    sb_free(&head); sb_free(&b);
+    return out.s;
+}
+static void html_escape(Sb *b, const char *s) {
+    for (const char *p = s ? s : ""; *p; p++) {
+        switch (*p) {
+            case '<': sb_add(b, "&lt;"); break;
+            case '>': sb_add(b, "&gt;"); break;
+            case '&': sb_add(b, "&amp;"); break;
+            case '"': sb_add(b, "&quot;"); break;
+            default: sb_addch(b, *p); break;
+        }
+    }
+}
+
+char *ux_insights_html(const UxInsightSession *v, size_t n, const char *generated) {
+    Sb b; sb_init(&b);
+    long total_bytes = 0;
+    long total_errors = 0;
+    for (size_t i = 0; i < n; i++) {
+        total_bytes += v[i].bytes > 0 ? v[i].bytes : 0;
+        total_errors += v[i].errors > 0 ? v[i].errors : 0;
+    }
+    sb_add(&b, "<!doctype html>\n<html><head><meta charset=\"utf-8\">\n"
+               "<title>fdx insights</title>\n<style>"
+               "body{font-family:system-ui,sans-serif;margin:2rem;color:#222}"
+               "h1{font-size:1.4rem}table{border-collapse:collapse;margin-top:1rem}"
+               "th,td{text-align:left;padding:.35rem .8rem;border-bottom:1px solid #ddd}"
+               "th{color:#666;font-weight:600}td.num{text-align:right;font-variant-numeric:tabular-nums}"
+               ".err{color:#b00}</style></head><body>\n");
+    sb_add(&b, "<h1>fdx insights</h1>\n<p>");
+    if (generated && generated[0]) { sb_add(&b, "Generated "); html_escape(&b, generated); sb_add(&b, " · "); }
+    sb_addf(&b, "%zu session%s · %ld.%01ld MB of logs · %ld error line%s</p>\n",
+            n, n == 1 ? "" : "s", total_bytes / (1024 * 1024),
+            (total_bytes % (1024 * 1024)) / (1024 * 102),
+            total_errors, total_errors == 1 ? "" : "s");
+    if (n == 0) {
+        sb_add(&b, "<p>No session logs found.</p>\n");
+    } else {
+        sb_add(&b, "<table>\n<tr><th>Session</th><th>Size</th><th>Modified</th><th>Errors</th></tr>\n");
+        for (size_t i = 0; i < n; i++) {
+            char when[32] = "?";
+            time_t t = (time_t)v[i].mtime;
+            struct tm tm;
+            if (localtime_r(&t, &tm)) strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
+            char size[32];
+            if (v[i].bytes >= 1024 * 1024) snprintf(size, sizeof size, "%.1f MB", v[i].bytes / 1048576.0);
+            else if (v[i].bytes >= 1024) snprintf(size, sizeof size, "%.1f KB", v[i].bytes / 1024.0);
+            else snprintf(size, sizeof size, "%ld B", v[i].bytes);
+            sb_add(&b, "<tr><td>");
+            html_escape(&b, v[i].id);
+            sb_add(&b, "</td><td class=\"num\">");
+            html_escape(&b, size);
+            sb_add(&b, "</td><td>");
+            html_escape(&b, when);
+            sb_add(&b, "</td><td class=\"num");
+            if (v[i].errors > 0) sb_add(&b, " err");
+            sb_addf(&b, "\">%d</td></tr>\n", v[i].errors);
+        }
+        sb_add(&b, "</table>\n");
+    }
+    sb_add(&b, "</body></html>\n");
+    return b.s;
+}
+int ux_help_start_row(int off, int nrows, int maxrows) {
+    if (maxrows < 1) return 0;
+    int last = nrows > maxrows ? nrows - maxrows : 0;
+    if (off < 0) return 0;
+    return off > last ? last : off;
 }
 
 /* ---------- permission modes ---------- */
@@ -723,6 +964,22 @@ void ux_toast_pause(UxToastStack *s, int paused, int64_t now_ms) {
 
 const char *ux_toast_announcement(const UxToastStack *s) {
     return s ? s->announcement : "";
+}
+
+char *ux_toast_list_text(const UxToastStack *s) {
+    Sb b; sb_init(&b);
+    if (!s || s->n == 0) {
+        sb_add(&b, "No notifications.");
+        return b.s;
+    }
+    sb_addf(&b, "Notifications (%d):\n", s->n);
+    for (int i = 0; i < s->n; i++) {
+        char line[256];
+        ux_toast_line(&s->v[i], line, sizeof line);
+        sb_addf(&b, " %s%s\n", line, s->v[i].expires_at == 0 ? " (sticky)" : "");
+    }
+    if (s->overflow > 0) sb_addf(&b, "  (+%d dropped)", s->overflow);
+    return b.s;
 }
 
 int ux_toast_line(const UxToast *t, char *out, size_t n) {

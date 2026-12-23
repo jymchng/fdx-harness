@@ -348,15 +348,24 @@ static void draw_conversation(App *ap, int y0, int rows) {
     ap->conv_hit_n = 0;
     const char *spin = spin_frame(ap->spin, ap->cfg.animation);
 
+    /* focus view: draw a condensed copy of the mirror instead */
+    Conv focus;
+    Conv *view = &ap->cur->conv;
+    if (ap->focus) {
+        conv_init(&focus);
+        conv_focus_view(view, &focus);
+        view = &focus;
+    }
+
     /* mark running activities dirty so their spinner animates */
-    for (size_t i = 0; i < ap->cur->conv.n; i++) {
-        Msg *m = ap->cur->conv.msgs[i];
+    for (size_t i = 0; i < view->n; i++) {
+        Msg *m = view->msgs[i];
         if (m->type == MSG_ACTIVITY && m->act.status == ACT_RUNNING) m->dirty = 1;
     }
 
     /* the mirror is owned by the UI thread: no locking needed */
     SegLine **lines = NULL;
-    size_t total = conv_build_lines(&ap->cur->conv, W, spin, 0, &lines);
+    size_t total = conv_build_lines(view, W, spin, 0, &lines);
     SegLine hdr[5];
     int nh = build_header_lines(ap, hdr, 5);
     size_t gtotal = total + (size_t)nh;
@@ -372,7 +381,7 @@ static void draw_conversation(App *ap, int y0, int rows) {
     for (int r = 0; r < avail && start + (size_t)r < gtotal; r++) {
         size_t gi = start + (size_t)r;
         SegLine *l = gi < (size_t)nh ? &hdr[gi] : lines[gi - (size_t)nh];
-        if (gi >= (size_t)nh && ap->conv_hit_n < 256) {
+        if (!ap->focus && gi >= (size_t)nh && ap->conv_hit_n < 256) {
             ap->conv_hit_y[ap->conv_hit_n] = y0 + r;
             ap->conv_hit_line[ap->conv_hit_n] = (int)(gi - (size_t)nh);
             ap->conv_hit_n++;
@@ -392,6 +401,7 @@ static void draw_conversation(App *ap, int y0, int rows) {
         snprintf(buf, sizeof buf, "↑ %d lines above · End = latest", (int)start);
         put_right(y0 + rows - 1, buf, FG_GRAY, AT_DIM);
     }
+    if (ap->focus) conv_free(&focus);
 }
 
 /* ---- transcript viewer (Ctrl+O): everything expanded + timestamps ---- */
@@ -980,8 +990,12 @@ static void draw_help(App *ap, int y0, int rows) {
     if (cols < 1) cols = 1;
     int colw = W / cols;
     int maxrows = rows - 2;
-    for (int i = 0; i < n; i++) {
-        int row = i / cols, col = i % cols;
+    if (maxrows < 1) maxrows = 1;
+    int nrows = (n + cols - 1) / cols;
+    int start_row = ux_help_start_row(ap->help_off, nrows, maxrows);
+    ap->help_off = start_row;
+    for (int i = start_row * cols; i < n; i++) {
+        int row = i / cols - start_row, col = i % cols;
         if (row >= maxrows || row < 0) break;
         int x = 2 + col * colw;
         int y = y0 + 1 + row;
@@ -993,8 +1007,13 @@ static void draw_help(App *ap, int y0, int rows) {
         sb_addf(&ap->pane_copy, "%s  %s\n", items[i].k, items[i].d);
         free(cut);
     }
-    put_text(0, y0 + rows - 1, hub ? "? close · esc back to the hub" : "? close",
-             FG_GRAY, AT_DIM, W);
+    char foot[128];
+    if (nrows > maxrows)
+        snprintf(foot, sizeof foot, "↑↓ PgUp/PgDn scroll · rows %d-%d of %d · ? close",
+                 start_row + 1, start_row + maxrows, nrows);
+    else
+        snprintf(foot, sizeof foot, "%s", hub ? "? close · esc back to the hub" : "? close");
+    put_text(0, y0 + rows - 1, foot, FG_GRAY, AT_DIM, W);
 }
 
 /* ---- footer (PRD 10, 13.3): one hint row, Claude-style ---- */
@@ -1039,7 +1058,15 @@ static void draw_footer(App *ap, int y0) {
     }
     if (ap->state == ST_CONVERSATION) {
         /* the reference footer is the mode line, not a key list */
-        if (session_working(ap))
+        if (ap->cfg.statusline[0]) {
+            char *sl = ux_statusline_format(ap->cfg.statusline, ap->cfg.default_model,
+                                            ux_mode_label(ap->mode),
+                                            ap->root_label ? ap->root_label : "",
+                                            ap->cur ? ap->cur->id : "",
+                                            ap->root ? ap->root : "");
+            snprintf(line, sizeof line, "  %s", sl ? sl : "");
+            free(sl);
+        } else if (session_working(ap))
             snprintf(line, sizeof line, "  %s · esc to interrupt", pill ? pill : "");
         else if (ap->popup.kind != POPUP_NONE)
             snprintf(line, sizeof line, "  %s · ↑↓ select%s · tab/enter accept · esc close",

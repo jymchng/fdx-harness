@@ -360,7 +360,7 @@ static int parse_one(Key *k, int allow_lone_esc) {
             size_t j = 2;
             while (j < n) {
                 char d = PEND.s[j];
-                if ((d >= 'A' && d <= 'Z') || d == '~' || d == 'H' || d == 'F') break;
+                if ((d >= 'A' && d <= 'Z') || d == '~' || d == 'H' || d == 'F' || d == 'u') break;
                 j++;
             }
             if (j >= n) {
@@ -420,6 +420,17 @@ static int parse_one(Key *k, int allow_lone_esc) {
                 else if (num == 4 || num == 8) code = K_END;
                 else if (num == 5) code = K_PGUP;
                 else if (num == 6) code = K_PGDN;
+                else if (num == 27) {
+                    /* xterm modifyOtherKeys: CSI 27;2;13 ~ is Shift+Enter */
+                    int n0 = 0, mod = 0, key = 0;
+                    if (sscanf(PEND.s + 2, "%d;%d;%d", &n0, &mod, &key) == 3 &&
+                        mod == 2 && key == 13) code = K_ALTENTER;
+                }
+            } else if (fin == 'u') {
+                /* kitty keyboard protocol: CSI 13;2 u is Shift+Enter */
+                int key = 0, mod = 0;
+                if (sscanf(PEND.s + 2, "%d;%d", &key, &mod) == 2 &&
+                    key == 13 && mod == 2) code = K_ALTENTER;
             }
             pend_take(j + 1);
             if (code == K_NONE) return 0;

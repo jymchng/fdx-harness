@@ -1501,6 +1501,59 @@ int conv_line_msg(Conv *c, size_t line) {
     return c->flat_msg[line];
 }
 
+void conv_focus_view(const Conv *src, Conv *dst) {
+    if (!src || !dst || src->n == 0) return;
+    size_t last_user = 0;
+    for (size_t i = src->n; i > 0; i--)
+        if (src->msgs[i - 1]->type == MSG_USER) { last_user = i - 1; break; }
+    int last_agent = -1;
+    for (size_t i = src->n; i > last_user; i--)
+        if (src->msgs[i - 1]->type == MSG_AGENT) { last_agent = (int)(i - 1); break; }
+
+    Msg *u = src->msgs[last_user];
+    if (u->type == MSG_USER) conv_add_user(dst, u->text ? u->text : "", NULL, 0);
+    /* one line for the tool runs after the prompt */
+    char verbs[8][24]; int vcount[8]; int nv = 0; int runs = 0;
+    for (size_t i = last_user; i < src->n; i++) {
+        Msg *m = src->msgs[i];
+        if (m->type != MSG_ACTIVITY) continue;
+        runs++;
+        const char *sum = m->act.summary ? m->act.summary : "";
+        char verb[24]; size_t v = 0;
+        while (sum[v] && sum[v] != ' ' && sum[v] != '(' && v + 1 < sizeof verb) {
+            verb[v] = sum[v]; v++;
+        }
+        verb[v] = 0;
+        if (!verb[0]) continue;
+        int at = -1;
+        for (int k = 0; k < nv; k++) if (!strcmp(verbs[k], verb)) { at = k; break; }
+        if (at < 0 && nv < 8) {
+            at = nv++;
+            snprintf(verbs[at], sizeof verbs[at], "%s", verb);
+            vcount[at] = 0;
+        }
+        if (at >= 0) vcount[at]++;
+    }
+    if (runs) {
+        Sb s; sb_init(&s);
+        sb_addf(&s, "%d tool call%s", runs, runs == 1 ? "" : "s");
+        if (nv) {
+            sb_add(&s, ": ");
+            for (int k = 0; k < nv; k++) sb_addf(&s, "%s%s %d", k ? ", " : "", verbs[k], vcount[k]);
+        }
+        conv_add_activity(dst, s.s, NULL, ACT_DONE);
+        sb_free(&s);
+    }
+    if (last_agent >= 0) {
+        Msg *a = src->msgs[last_agent];
+        Msg *m = conv_add_agent(dst);
+        if (a->text) msg_append(m, a->text, strlen(a->text));
+    }
+    for (size_t i = last_user; i < src->n; i++) {
+        Msg *m = src->msgs[i];
+        if (m->type == MSG_ERROR && m->text) conv_add_error(dst, m->text);
+    }
+}
 char *conv_recap_text(const Conv *c) {
     if (!c || c->n == 0) return xstrdup("Nothing to recap yet.");
     size_t nu = 0, na = 0, nt = 0, ne = 0;
