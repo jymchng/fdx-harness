@@ -176,3 +176,50 @@ append), so yanked text keeps buffer order; kill/yank keys are routed to the
 input while a popup is open and to the search query during `Ctrl+R`. The
 command menu also resets its selection to the best match when the filter
 changes (found by the PTY test).
+
+## Bracketed paste (round AF)
+
+Captures: `claude-af/01-small-single..16b-enter-after` and
+`fdx-af/` (same tmux paste-buffer script). Unique socket
+`tmux -L fdx-parity-af`, 100x32, no secrets.
+
+| Behaviour | Reference (2.1.336) | fdx |
+|---|---|---|
+| Small single-line paste | inserted inline | same |
+| Multiline short paste (2-3 lines) | inserted inline | same |
+| 4-line paste | chip `[Pasted text #1 +3 lines]` | same |
+| 799 / 800 chars | inline | same |
+| 801 chars | chip `[Pasted text #2]` | same |
+| Chip ids | increment globally (`#1`, `#2`, ... even after clearing) | same |
+| `+K lines` | K = lines beyond the first | same |
+| Second paste while a chip exists | appends another chip (same text also gives a new id) | same |
+| Chip hint | `paste again to expand` shown under the input | no hint |
+| Trailing newline in a small paste | inserted, does not submit | same |
+| Enter after a chip | submits the expanded content and clears the input | same |
+| Paste with `/` menu open | text feeds the command token (e.g. `/help`) | paste was dropped |
+| Paste with `@` menu open | text feeds the mention token and the menu keeps filtering | text was inserted but the menu closed |
+| Paste during Ctrl+R search | text becomes the search query | paste was dropped |
+
+The chip hint is the only unexplained reference affordance: in these captures
+a second paste never expanded the existing chip in either client, so the hint
+is not backed by an observed action. The routing gap was fixed in
+`src/app.c` (`paste_insert` is shared by the normal input, popups and the
+history search); `tests/pty_file_picker.py` covers all three surfaces.
+
+## History-search edge cases (round AL)
+
+Evidence: the Ctrl+R captures above (`claude-ab/16b-scope-query-ctrls1`,
+`16c-...`, `17-scope-reopen`; `fdx-ab-fixed/r5-scope-*`) plus the history-file
+unit cases in `tests/test_ux.c`.
+
+| Edge case | Behaviour |
+|---|---|
+| Very long entry | kept whole (a 200 KB entry round-trips; the input view caps at 11 rows and the reference truncates the list row with an ellipsis) |
+| Duplicate entries | the file keeps every line; loading dedupes only consecutive identical entries, so a prompt repeated after another one still appears twice (the reference shows duplicate rows too) |
+| Case sensitivity | matching is case-insensitive in both (`ux_hist_match` uses `strcasestr`) |
+| Special characters | quotes, backslashes, tabs, CR, newline and UTF-8 round-trip through the `\\`, `\n`, `\r` line escaping |
+| Corrupted / truncated history | only complete newline-terminated lines are loaded; CRLF endings are accepted; entries containing an embedded NUL are skipped (previously a truncated tail or CRLF residue could become a bogus prompt) |
+| Scope switch mid-query | the query survives `Ctrl+S`, the match list is re-filtered in the new scope and the selection restarts at the newest match; state is dropped on Esc and the scope reopens at `everywhere` |
+
+The file hardening lives in `hist_read_entries()` (`src/input.c`), shared by
+`ed_history_load` and the `everywhere` scope reader.

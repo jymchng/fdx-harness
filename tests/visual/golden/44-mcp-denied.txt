@@ -1,0 +1,24 @@
+
+  On the simulated backend you can ask me to:
+
+  - list the files — inspect the project structure
+  - read @path/file.c — read and outline a file
+  - search term — find text across the project
+  - create notes.txt — create a file (with approval)
+  - add a comment to @src/main.c — edit a file (with approval)
+  - run make — execute a command (with approval)
+  - git status / git diff / git log
+
+  Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
+> probe mcp__visual-mcp__tool_0 {"alpha":1}
+⏺ Working  ·
+  ⎿ Probing tool
+⏺ Denied MCP tool · visual-mcp · tool_0 · {"alpha":1}  ✗
+  ⎿ Probing tool
+
+● probe mcp__visual-mcp__tool_0: Operation denied by the user. User feedback:
+  use a safer tool
+────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

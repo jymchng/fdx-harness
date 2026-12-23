@@ -1,0 +1,24 @@
+[1m> [0mmarkdown demo
+
+[1m● Markdown demo[0m
+
+  Entities: &amp; &lt; &gt; &#39; &quot; &nbsp; end.
+
+  Inline HTML: <b>bold</b> <i>italic</i> <code>code</code> <u>under</u> after<br>next line.
+
+  <div> <p>raw block <b>world</b></p> </div>
+
+  - top level
+    - nested
+      - deeper nested
+
+  1. first ordered
+  2. second ordered
+
+  ▎ a quoted line
+
+  [2m────────────────────────────────────────────────[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0;7mT[0;2mry "how does this project work?"[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

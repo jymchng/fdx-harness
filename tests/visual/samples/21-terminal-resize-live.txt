@@ -1,9 +1,9 @@
-⏺ Created report.md  ✓
   ⎿ 1 # report.md
     2
     3 Created by fdx agent on <TIMESTAMP>.
     … +3 lines (ctrl+o to expand)
-  Created report.md.
+
+● Created report.md.
 
   Type /diff to review the change, or ask me to edit it further.
 > hi

@@ -8,11 +8,13 @@
 #define FDX_TUI_CLIENT_H
 
 #include "conversation.h"
+#include "ux.h"
 #include "input.h"
 #include "agent/agent.h"        /* AgentStatus + Change for the mirror */
 #include "ipc/ipc.h"
 #include "runtime/runtime.h"    /* FDX_SESSION_ID_LEN */
 #include "session/sweep.h"
+#include "session/respawn.h"
 
 typedef struct TuiSession {
     char id[FDX_SESSION_ID_LEN + 1];
@@ -23,6 +25,7 @@ typedef struct TuiSession {
     char op[256];
     pid_t pid;
     int responds;
+    AgentStatus seen_status;   /* last status noticed for toast transitions */
     int hung;                  /* process is there but misses its probes */
 
     /* IPC connection (only while attached) */
@@ -43,7 +46,13 @@ typedef struct TuiSession {
     int appr_pending;
     char appr_kind[16];        /* "tool" or "plan" */
     char *appr_plan;          /* plan text for plan approvals */
+    UxPlanHistory plan_hist;  /* every revision of the current plan */
+    int plan_diff;            /* showing the diff against the previous revision */
+    char *appr_plan_diff;     /* rendered diff, owned */
     char mode[24];            /* session-owned permission mode */
+    char theme[32];           /* session theme from IPC, "" = inherit */
+    int theme_override;       /* this session pinned its own theme */
+    int theme_dirty;          /* apply theme[ ] to the TUI on the next pump */
     char model[96];          /* model reported by the session, "" = unknown */
     long context_tokens;     /* estimated context use, 0 = unknown */
     long context_window;     /* model window, 0 = unknown */
@@ -54,6 +63,9 @@ typedef struct TuiSession {
     /* change list mirror (agent.get_changes) */
     Change *changes; size_t nch, chcap;
     int changes_dirty;
+    /* bounded automatic respawn when the process dies unexpectedly */
+    Respawn respawn;
+    int exited_cleanly;       /* session.shutdown seen: leave it stopped */
 } TuiSession;
 
 /* allocate an unattached record (metadata only) */
@@ -89,6 +101,10 @@ int  tui_rename(TuiSession *t, const char *socket_path, const char *name);
 int  tui_set_model(TuiSession *t, const Config *c);
 /* Set the session-owned permission mode; 0 only when the session accepted. */
 int  tui_set_mode(TuiSession *t, const char *mode);
+/* Push a theme to one running session; force also replaces its override. */
+int  tui_set_theme(TuiSession *t, const char *theme, int force);
+/* Drop a session's theme pin so global changes apply again. */
+int  tui_unpin_theme(TuiSession *t);
 /* fold a background probe result into the record (UI thread); 1 = changed */
 int  tui_apply_probe(TuiSession *t, const SweepEntry *e);
 /* execution engine team panel (PRD 15.1): agent.list + agent ops */

@@ -11,6 +11,7 @@
 #include "../agent/provider_http.h"
 #include "../storage.h"
 #include "../agent/tools.h"
+#include "../ipc/events.h"
 #include "../util.h"
 #include "../log.h"
 
@@ -35,6 +36,7 @@ static int role_allows(ClientRole role, const char *method) {
         "workspace.list",
         "tool.list", "tool.get_invocations",
         "mcp.resources",
+        "mcp.status",
         "approval.list", "approval.get",
         "review.list", "review.get",
         "integration.get",
@@ -49,6 +51,7 @@ static int role_allows(ClientRole role, const char *method) {
         "session.rename",
         "session.set_model",
         "session.set_mode",
+        "session.set_theme",
         "terminal.stop",
         "session.detach", "context.add_file", "context.add_attachment",
         "context.clear",
@@ -57,6 +60,7 @@ static int role_allows(ClientRole role, const char *method) {
         "agent.stop",
         "task.create", "task.assign", "task.cancel", "task.priority",
         "tool.execute",
+        "mcp.reconnect", "mcp.disable", "mcp.enable",
         "approval.respond",
         "execution.start", "execution.interrupt", "execution.resume",
         "context.publish",
@@ -514,6 +518,32 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             j_obj_set(evpl, "mode", j_str(agent_mode_str(mode)));
             sess_publish(s, "session.mode_changed", evpl);
         }
+    } else if (!strcmp(method, "session.set_theme")) {
+        const char *name = j_as_str(j_obj_get(pl, "theme"), "");
+        int force = j_as_bool(j_obj_get(pl, "force"), 0);
+        int unpin = j_as_bool(j_obj_get(pl, "unpin"), 0);
+        if (unpin) {
+            /* Drop the per-session pin; later global changes apply again. */
+            s->cfg.theme_source = PERM_SRC_CONFIG;
+            j_obj_set(resp, "theme", j_str(s->cfg.theme));
+            j_obj_set(resp, "overridden", j_bool(0));
+            sess_publish(s, "session.theme_changed", theme_event_payload(s->cfg.theme, 0));
+        } else if (!name[0]) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "bad_request", "theme required");
+        } else if (s->cfg.theme_source == PERM_SRC_RUNTIME && !force) {
+            /* A per-session override wins over a global theme change. */
+            j_obj_set(resp, "theme", j_str(s->cfg.theme));
+            j_obj_set(resp, "overridden", j_bool(1));
+        } else {
+            snprintf(s->cfg.theme, sizeof s->cfg.theme, "%s", name);
+            /* Only a forced change is a per-session pin; a global broadcast
+             * must leave the session following later global changes. */
+            if (force) s->cfg.theme_source = PERM_SRC_RUNTIME;
+            j_obj_set(resp, "theme", j_str(s->cfg.theme));
+            j_obj_set(resp, "overridden", j_bool(0));
+            sess_publish(s, "session.theme_changed", theme_event_payload(s->cfg.theme, force));
+        }
     } else if (!strcmp(method, "session.rename")) {
         const char *name = j_as_str(j_obj_get(pl, "name"), "");
         size_t nl = strlen(name);
@@ -832,6 +862,41 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     } else if (!strcmp(method, "mcp.resources")) {
         j_free(resp);
         resp = mcp_resources_json(s->mcp);
+
+    } else if (!strcmp(method, "mcp.status")) {
+        j_free(resp);
+        resp = mcp_status_json(s->mcp);
+
+    } else if (!strcmp(method, "mcp.reconnect") || !strcmp(method, "mcp.disable") ||
+               !strcmp(method, "mcp.enable")) {
+        const char *server = j_as_str(j_obj_get(pl, "server"), "");
+        char merr[160] = "";
+        int mrc;
+        if (!strcmp(method, "mcp.reconnect"))
+            mrc = mcp_reconnect(s->mcp, server, 0, merr, sizeof merr);
+        else
+            mrc = mcp_set_disabled(s->mcp, server, !strcmp(method, "mcp.disable"), 0,
+                                   merr, sizeof merr);
+        j_free(resp);
+        resp = j_obj();
+        j_obj_set(resp, "ok", j_bool(mrc == 0));
+        if (mrc != 0) {
+            j_obj_set(resp, "error", j_str(merr));
+        } else if (!strcmp(method, "mcp.reconnect")) {
+            j_obj_set(resp, "message", j_str("reconnected"));
+        } else {
+            int dis = !strcmp(method, "mcp.disable");
+            char perr[160] = "";
+            int prc = mcp_persist_disabled(s->project, server, dis, perr, sizeof perr);
+            if (prc == 0)
+                j_obj_set(resp, "message", j_str(dis ? "disabled for this project"
+                                                     : "enabled for this project"));
+            else if (prc == 1)
+                j_obj_set(resp, "message", j_str(dis ? "disabled for this session (persistence off)"
+                                                     : "enabled for this session (persistence off)"));
+            else
+                j_obj_set(resp, "error", j_str(perr));
+        }
 
     } else if (!strcmp(method, "tool.get_invocations")) {
         long limit = j_as_long(j_obj_get(pl, "limit"), 50);

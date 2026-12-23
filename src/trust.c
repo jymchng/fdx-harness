@@ -99,6 +99,35 @@ static int save(char **paths, size_t n) {
     return rc;
 }
 
+int trust_canonical_path(const char *project, char *out, size_t n) {
+    return canonical(project, out, n);
+}
+
+int trust_parent_trusted(const char *project, char *ancestor, size_t n) {
+    char want[PATH_MAX];
+    if (canonical(project, want, sizeof want) != 0) return 0;
+    char **paths = NULL;
+    size_t count = 0;
+    if (load(&paths, &count) != 0) return 0;
+    int found = 0;
+    char probe[PATH_MAX];
+    snprintf(probe, sizeof probe, "%s", want);
+    for (;;) {
+        char *slash = strrchr(probe, '/');
+        if (!slash || slash == probe) break;   /* stop before the root */
+        *slash = 0;
+        for (size_t i = 0; i < count && !found; i++) {
+            if (!strcmp(paths[i], probe)) {
+                snprintf(ancestor, n, "%s", probe);
+                found = 1;
+            }
+        }
+        if (found) break;
+    }
+    free_list(paths, count);
+    return found;
+}
+
 int trust_is_trusted(const char *project) {
     char want[PATH_MAX];
     if (canonical(project, want, sizeof want) != 0) return 0;

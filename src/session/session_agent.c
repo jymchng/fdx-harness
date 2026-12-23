@@ -45,7 +45,8 @@ static JVal *msg_to_json(Msg *m) {
     if (m->type == MSG_ACTIVITY) {
         j_obj_set(o, "summary", j_str(m->act.summary ? m->act.summary : ""));
         j_obj_set(o, "detail", j_str(m->act.detail ? m->act.detail : ""));
-        j_obj_set(o, "detail_kind", j_str(m->act.detail_kind == ACT_DETAIL_DIFF ? "diff" : "text"));
+        j_obj_set(o, "detail_kind", j_str(m->act.detail_kind == ACT_DETAIL_DIFF ? "diff" :
+                                       m->act.detail_kind == ACT_DETAIL_PLAN ? "plan" : "text"));
         j_obj_set(o, "expanded", j_str(m->act.expanded ? m->act.expanded : ""));
         const char *st = m->act.status == ACT_RUNNING ? "running"
                        : m->act.status == ACT_DONE ? "done"
@@ -409,7 +410,8 @@ static void pump_activity(FdxSession *s) {
     j_obj_set(pl, "operation", j_str(opcopy));
     j_obj_set(pl, "description", j_str(summary));
     j_obj_set(pl, "detail", j_str(detailcopy));
-    j_obj_set(pl, "detail_kind", j_str(dkind == ACT_DETAIL_DIFF ? "diff" : "text"));
+    j_obj_set(pl, "detail_kind", j_str(dkind == ACT_DETAIL_DIFF ? "diff" :
+                                        dkind == ACT_DETAIL_PLAN ? "plan" : "text"));
     j_obj_set(pl, "expanded", j_str(expandedcopy));
     j_obj_set(pl, "status", j_str(
         st == ACT_RUNNING ? "running" : st == ACT_DONE ? "done"

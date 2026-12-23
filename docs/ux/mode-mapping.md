@@ -45,7 +45,9 @@ like the reference's non-cycled modes; reach them with
 
 The mode is not TUI-only: the session owns it (`session.set_mode`, echoed in
 `system.hello`/`session.status`), the TUI only mirrors the reply, and the
-engine enforces it. In plan mode every `PC_WRITE` tool and every `PC_EXEC`
+engine enforces it. Both Shift+Tab and `/permissions mode` go through that one
+update; a plan approval applies its mode in the engine and mirrors it in the
+TUI. In plan mode every `PC_WRITE` tool and every `PC_EXEC`
 tool that is not a read-only inspection command is refused without a prompt,
 and `ExitPlanMode` offers "Yes, and accept edits",
 "Yes, manually approve edits" or "No, keep planning" (with a comment).

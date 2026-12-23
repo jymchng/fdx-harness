@@ -1,6 +1,3 @@
- ▟██████▙  fdx X.Y.Z
- █  ✻   █  session-XXXXXXXX ✓
- ▜██████▛  /tmp/fdx_vis_TMP
 
 > terminal demo
 
@@ -10,14 +7,17 @@
 ⏺ Started terminal `echo hello from background; sleep 30`  ✓
   ⎿ $ echo hello from background; sleep 30
     status: running in background
-  Started proc-1.
+
+● Started proc-1.
 ⏺ Read terminal proc-1  ✓
   ⎿ hello from background
     … +1 lines (ctrl+o to expand)
-  Output: hello from background
+
+● Output: hello from background
 ⏺ Stopped terminal proc-1  ✓
   ⎿ status: stopped
-  Stopped the background command.
+
+● Stopped the background command.
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────

@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "input.h"
+#include "term.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -31,12 +32,6 @@ void ed_free(Editor *e) {
     memset(e, 0, sizeof *e);
 }
 
-static int cp_len(unsigned char c) {
-    if ((c & 0xE0) == 0xC0) return 2;
-    if ((c & 0xF0) == 0xE0) return 3;
-    if ((c & 0xF8) == 0xF0) return 4;
-    return 1;
-}
 static int is_cont(unsigned char c) { return (c & 0xC0) == 0x80; }
 
 void ed_insert(Editor *e, const char *s, size_t n) {
@@ -68,8 +63,7 @@ void ed_backspace(Editor *e) {
     if (e->cur == 0) return;
     kill_break();
     ed_push_undo(e);
-    size_t i = e->cur - 1;
-    while (i > 0 && is_cont((unsigned char)e->buf.s[i])) i--;
+    size_t i = utf8_prev_grapheme(e->buf.s, e->buf.len, e->cur);
     size_t n = e->cur - i;
     memmove(e->buf.s + i, e->buf.s + e->cur, e->buf.len - e->cur);
     e->buf.len -= n;
@@ -81,8 +75,7 @@ void ed_delete(Editor *e) {
     if (e->cur >= e->buf.len) return;
     kill_break();
     ed_push_undo(e);
-    size_t n = (size_t)cp_len((unsigned char)e->buf.s[e->cur]);
-    if (e->cur + n > e->buf.len) n = e->buf.len - e->cur;
+    size_t n = utf8_next_grapheme(e->buf.s, e->buf.len, e->cur) - e->cur;
     memmove(e->buf.s + e->cur, e->buf.s + e->cur + n, e->buf.len - e->cur - n);
     e->buf.len -= n;
     e->buf.s[e->buf.len] = 0;
@@ -91,16 +84,33 @@ void ed_delete(Editor *e) {
 void ed_left(Editor *e) {
     kill_break();
     if (e->cur == 0) return;
-    size_t i = e->cur - 1;
-    while (i > 0 && is_cont((unsigned char)e->buf.s[i])) i--;
-    e->cur = i;
+    e->cur = utf8_prev_grapheme(e->buf.s, e->buf.len, e->cur);
 }
 void ed_right(Editor *e) {
     kill_break();
     if (e->cur >= e->buf.len) return;
-    e->cur += (size_t)cp_len((unsigned char)e->buf.s[e->cur]);
-    if (e->cur > e->buf.len) e->cur = e->buf.len;
+    e->cur = utf8_next_grapheme(e->buf.s, e->buf.len, e->cur);
 }
+int ed_key(Editor *e, int code, uint32_t cp) {
+    switch (code) {
+        case K_CHAR: ed_insert_cp(e, cp); return 1;
+        case K_BSP: ed_backspace(e); return 1;
+        case K_DEL: ed_delete(e); return 1;
+        case K_LEFT: ed_left(e); return 1;
+        case K_RIGHT: ed_right(e); return 1;
+        case K_HOME: ed_home(e); return 1;
+        case K_END: ed_end(e); return 1;
+        case CTRL_KEY('a'): ed_home(e); return 1;
+        case CTRL_KEY('e'): ed_end(e); return 1;
+        case CTRL_KEY('k'): ed_kill_end(e); return 1;
+        case CTRL_KEY('w'): ed_kill_word(e); return 1;
+        case CTRL_KEY('y'): ed_yank(e); return 1;
+        case K_CTRLJ: ed_insert(e, "\n", 1); return 1;
+        case K_ALTENTER: ed_insert(e, "\n", 1); return 1;
+        default: return 0;
+    }
+}
+
 void ed_home(Editor *e) {                     /* Ctrl+A: current line start */
     kill_break();
     while (e->cur > 0 && e->buf.s[e->cur - 1] != '\n') e->cur--;
@@ -303,36 +313,11 @@ static void hist_decode(const char *s, size_t n, Sb *out) {
     }
 }
 
-int ed_history_load(Editor *e, const char *path) {
-    char *data = NULL;
-    size_t len = 0;
-    if (!path || fs_read_file(path, &data, &len) != 0) { free(data); return 0; }
-    int added = 0;
-    size_t i = 0;
-    while (i < len) {
-        size_t j = i;
-        while (j < len && data[j] != '\n') j++;
-        Sb dec; sb_init(&dec);
-        hist_decode(data + i, j - i, &dec);
-        if (dec.len) {
-            size_t before = e->nh;
-            hist_push(e, dec.s);
-            if (e->nh != before) added++;
-        }
-        sb_free(&dec);
-        i = j < len ? j + 1 : j;
-    }
-    /* keep only the newest entries */
-    while (e->nh > ED_HISTORY_MAX) {
-        free(e->hist[0]);
-        memmove(e->hist, e->hist + 1, (e->nh - 1) * sizeof *e->hist);
-        e->nh--;
-    }
-    free(data);
-    return added;
-}
-
-char **ed_history_read(const char *path, size_t *n) {
+/* Decodes a history file into owned entries. Only complete (newline
+ * terminated) lines are read, so a truncated tail from an interrupted write
+ * is dropped. CRLF files lose the carriage return; empty entries and entries
+ * with an embedded NUL are skipped. */
+static char **hist_read_entries(const char *path, size_t *n) {
     if (n) *n = 0;
     char *data = NULL;
     size_t len = 0;
@@ -342,9 +327,12 @@ char **ed_history_read(const char *path, size_t *n) {
     while (i < len) {
         size_t j = i;
         while (j < len && data[j] != '\n') j++;
+        if (j == len) break;               /* no newline: truncated write */
+        size_t end = j;
+        if (end > i && data[end - 1] == '\r') end--;   /* CRLF */
         Sb dec; sb_init(&dec);
-        hist_decode(data + i, j - i, &dec);
-        if (dec.len) {
+        hist_decode(data + i, end - i, &dec);
+        if (dec.len && !memchr(dec.s, 0, dec.len)) {
             if (cnt == cap) {
                 cap = cap ? cap * 2 : 16;
                 v = xrealloc(v, cap * sizeof *v);
@@ -352,11 +340,35 @@ char **ed_history_read(const char *path, size_t *n) {
             v[cnt++] = xstrndup(dec.s, dec.len);
         }
         sb_free(&dec);
-        i = j < len ? j + 1 : j;
+        i = j + 1;
     }
     free(data);
     if (n) *n = cnt;
     return v;
+}
+
+int ed_history_load(Editor *e, const char *path) {
+    size_t n = 0;
+    char **v = hist_read_entries(path, &n);
+    int added = 0;
+    for (size_t i = 0; i < n; i++) {
+        size_t before = e->nh;
+        hist_push(e, v[i]);
+        if (e->nh != before) added++;
+        free(v[i]);
+    }
+    free(v);
+    /* keep only the newest entries */
+    while (e->nh > ED_HISTORY_MAX) {
+        free(e->hist[0]);
+        memmove(e->hist, e->hist + 1, (e->nh - 1) * sizeof *e->hist);
+        e->nh--;
+    }
+    return added;
+}
+
+char **ed_history_read(const char *path, size_t *n) {
+    return hist_read_entries(path, n);
 }
 
 int ed_history_append(const char *path, const char *text) {

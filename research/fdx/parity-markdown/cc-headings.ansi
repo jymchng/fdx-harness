@@ -1,0 +1,32 @@
+● H1
+
+  H2
+
+  H3
+
+  H4
+
+  H5
+
+  H6
+
+● closing hashes
+
+  Setext H1
+
+  Setext H2
+
+  ---
+
+  ---
+
+  ---
+
+  text after
+
+✻ Sautéed for 1s · done 3:39 AM
+  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tra…
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

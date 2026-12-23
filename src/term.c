@@ -139,6 +139,48 @@ int term_check_resize(void) {
     return 1;
 }
 
+/* OSC52: hand text to the terminal's clipboard. Supported by most modern
+ * terminals (and tmux with set-clipboard); a no-op otherwise. */
+/* OSC52 needs a terminal that understands it; FDX_OSC52=0/1 overrides the
+ * TERM-based guess (tmux forwards it when set-clipboard is on). */
+int term_osc52_enabled(void) {
+    const char *e = getenv("FDX_OSC52");
+    if (e && *e) {
+        if (!strcmp(e, "0") || !strcasecmp(e, "false") || !strcasecmp(e, "off") ||
+            !strcasecmp(e, "no")) return 0;
+        if (!strcmp(e, "1") || !strcasecmp(e, "true") || !strcasecmp(e, "on") ||
+            !strcasecmp(e, "yes")) return 1;
+    }
+    const char *t = getenv("TERM");
+    if (!t || !*t || !strcasecmp(t, "dumb")) return 0;
+    return 1;
+}
+
+void term_copy(const char *text) {
+    if (!text) return;
+    static const char b64[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t len = strlen(text);
+    char *out = malloc(4 * ((len + 2) / 3) + 8);
+    if (!out) return;
+    size_t o = 0;
+    memcpy(out, "\033]52;c;", 7);
+    o = 7;
+    for (size_t i = 0; i < len; i += 3) {
+        unsigned v = (unsigned char)text[i] << 16;
+        if (i + 1 < len) v |= (unsigned char)text[i + 1] << 8;
+        if (i + 2 < len) v |= (unsigned char)text[i + 2];
+        out[o++] = b64[(v >> 18) & 63];
+        out[o++] = b64[(v >> 12) & 63];
+        out[o++] = i + 1 < len ? b64[(v >> 6) & 63] : (char)'=';
+        out[o++] = i + 2 < len ? b64[v & 63] : (char)'=';
+    }
+    out[o++] = '\a';
+    ssize_t written = write(STDOUT_FILENO, out, o);
+    (void)written;
+    free(out);
+}
+
 void term_clear_screen(void) {
     memset(front, 0xff, (size_t)W * H * sizeof(Cell));
     term_write_str("\033[2J");
@@ -153,13 +195,19 @@ static void set_style(int fg, int attr) {
         sb_add(&OUT, "\033[0m");
         if (attr & AT_BOLD) sb_add(&OUT, "\033[1m");
         if (attr & AT_DIM) sb_add(&OUT, "\033[2m");
+        if (attr & AT_ITALIC) sb_add(&OUT, "\033[3m");
+        if (attr & AT_UNDERLINE) sb_add(&OUT, "\033[4m");
         if (attr & AT_REV) sb_add(&OUT, "\033[7m");
+        if (attr & AT_STRIKE) sb_add(&OUT, "\033[9m");
         return;
     }
     sb_add(&OUT, "\033[0");
     if (attr & AT_BOLD) sb_add(&OUT, ";1");
     if (attr & AT_DIM) sb_add(&OUT, ";2");
+    if (attr & AT_ITALIC) sb_add(&OUT, ";3");
+    if (attr & AT_UNDERLINE) sb_add(&OUT, ";4");
     if (attr & AT_REV) sb_add(&OUT, ";7");
+    if (attr & AT_STRIKE) sb_add(&OUT, ";9");
     switch (fg) {
         case FG_GRAY:   sb_add(&OUT, ";90"); break;
         case FG_CYAN:   sb_add(&OUT, ";36"); break;
@@ -329,6 +377,19 @@ static int parse_one(Key *k, int allow_lone_esc) {
                     pend_take(j + 1);
                     if (btn == 64) { k->code = K_WHEELUP; k->cp = 0; return 1; }
                     if (btn == 65) { k->code = K_WHEELDOWN; k->cp = 0; return 1; }
+                    if ((btn == 0 || btn == 8 || btn == 32) && fin == 'M') {
+                        /* left press (alt = 8) or a drag with the button held */
+                        k->code = btn == 32 ? K_MOUSEDRAG : btn == 8 ? K_MOUSE_ALT : K_MOUSE;
+                        k->cp = ((uint32_t)(my > 0 ? my - 1 : 0) << 16) |
+                                (uint32_t)(mx > 0 ? mx - 1 : 0);
+                        return 1;
+                    }
+                    if (btn == 0 && fin == 'm') {   /* left release */
+                        k->code = K_MOUSEREL;
+                        k->cp = ((uint32_t)(my > 0 ? my - 1 : 0) << 16) |
+                                (uint32_t)(mx > 0 ? mx - 1 : 0);
+                        return 1;
+                    }
                     return 0;
                 }
             }
