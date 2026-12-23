@@ -379,6 +379,18 @@ static void test_copy_block(void) {
     conv_free(&c);
 }
 
+static void test_sender_text(void) {
+    char *t = conv_sender_text("build box", "it is red");
+    CHECK(!strcmp(t, "Message from build box:\nit is red"));
+    free(t);
+    t = conv_sender_text("", "hi");
+    CHECK(!strcmp(t, "hi"));
+    free(t);
+    t = conv_sender_text(NULL, NULL);
+    CHECK(!strcmp(t, ""));
+    free(t);
+}
+
 /* a blank line separates tool activity from the agent text after it */
 static void test_blank_after_activity(void) {
     Conv c; conv_init(&c);
@@ -476,6 +488,7 @@ static void test_recap_text(void) {
 
 int main(void) {
     test_reply_block();
+    test_sender_text();
     test_blank_after_activity();
     test_transcript_timestamps();
     test_image_attachment();

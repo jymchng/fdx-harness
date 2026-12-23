@@ -107,7 +107,15 @@ void sess_set_state(FdxSession *s, SessState st);
  * Drains the in-process agent event queue and translates it into protocol
  * events; also implements the agent-facing IPC operations. */
 void sagent_pump(FdxSession *s);
-int  sagent_send_message(FdxSession *s, const char *text, JVal *attachments, int *queued);
+/* Longest accepted `from` / `reply_to` of agent.send_message, in bytes. */
+#define FDX_SENDER_MAX 256
+/* 1 when s may name a sender: at most FDX_SENDER_MAX bytes on one line. */
+int  sagent_sender_valid(const char *s);
+/* from: NULL or "" for the session's own user. Otherwise the message comes from
+ * another session or program: the model is told so, and that it carries no
+ * authority of the user. reply_to (optional) is where an answer goes. */
+int  sagent_send_message(FdxSession *s, const char *text, JVal *attachments,
+                         const char *from, const char *reply_to, int *queued);
 void sagent_interrupt(FdxSession *s);
 char *sagent_history_json(FdxSession *s);      /* malloc'd JVal-ready JSON array */
 JVal *sagent_status_json(FdxSession *s);       /* owned payload */
