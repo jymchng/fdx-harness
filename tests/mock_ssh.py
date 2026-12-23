@@ -45,7 +45,7 @@ try:
 except FileNotFoundError:
     pass
 server.bind(local)
-os.chmod(local, 0o600)
+os.chmod(local, int(os.environ.get("FDX_MOCK_SSH_SOCKMODE", "600"), 8))
 server.listen(8)
 
 def pump(a, b):

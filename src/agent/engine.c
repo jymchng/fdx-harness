@@ -387,6 +387,7 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "web.fetch")) { *cls = PC_READ; *verb = "Fetched"; *title = "Fetch URL"; }
     else if (!strcmp(name, "web.search")) { *cls = PC_READ; *verb = "Searched"; *title = "Web search"; }
     else if (!strcmp(name, "local_fdx_session")) { *cls = PC_EXEC; *verb = "Ran"; *title = "FDX session"; *single_line = 1; }
+    else if (!strcmp(name, "remote_fdx_session")) { *cls = PC_EXEC; *verb = "Ran"; *title = "FDX remote session"; *single_line = 1; }
     else if (!strcmp(name, "glob") || !strcmp(name, "grep")) {
         *cls = PC_READ; *verb = "Searched"; *title = "Search files";
     }
@@ -1022,6 +1023,13 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     else if (!strcmp(name, "web.fetch")) tr = tool_web_fetch(p);
     else if (!strcmp(name, "web.search")) tr = tool_web_search(c->cfg->web_search_url, p, c->cfg->web_search_allow, c->cfg->web_search_deny);
     else if (!strcmp(name, "local_fdx_session")) {
+        int f = 0;
+        size_t len = 0;
+        eng_session_tool(c, p, &tr.out, &len, &f);
+        tr.ok = !f;
+        tr.code = 0;
+    }
+    else if (!strcmp(name, "remote_fdx_session")) {
         int f = 0;
         size_t len = 0;
         eng_session_tool(c, p, &tr.out, &len, &f);

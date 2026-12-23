@@ -114,6 +114,19 @@ static const ToolDecl TOOLS[] = {
       "{\"type\":\"object\",\"properties\":{"
       "\"agent\":{\"type\":\"string\",\"description\":\"Subagent name returned by Agent\"},"
       "\"task_id\":{\"type\":\"string\",\"description\":\"Alias for agent (older clients)\"}}}" },
+    { "RemoteFDXSession",
+      "Connect to an already-running fdx session through a local (forwarded) "
+      "Unix socket. The handle owns only the connection: stop disconnects and "
+      "never kills the peer. Actions: connect (socket) returns a handle; send, "
+      "receive, ack, stop, attach and list work like LocalFDXSession.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"action\":{\"type\":\"string\",\"enum\":[\"connect\",\"send\",\"receive\",\"ack\",\"stop\",\"attach\",\"list\"]},"
+      "\"socket\":{\"type\":\"string\",\"description\":\"Absolute path of the forwarded session socket\"},"
+      "\"handle\":{\"type\":\"string\"},"
+      "\"text\":{\"type\":\"string\"},"
+      "\"allow\":{\"type\":\"boolean\"},"
+      "\"timeout_ms\":{\"type\":\"integer\"}},"
+      "\"required\":[\"action\"]}" },
     { "WebFetch",
       "Fetch a URL over http(s) and return its text. Read-only, but it uses "
       "the network, so it follows the network permission policy.",
