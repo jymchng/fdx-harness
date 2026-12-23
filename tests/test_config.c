@@ -1,5 +1,6 @@
 /* fdx - tests/test_config.c */
 #include "../src/config.h"
+#include "../src/text.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +16,7 @@ int main(void) {
     CHECK(c.max_iterations == 50);
     CHECK(c.max_concurrent_agents == 4);
     CHECK(c.auto_approve_reads == 1 && c.auto_approve_writes == 0);
+    CHECK(c.auto_respawn == 1);
 
     /* image capability follows the provider/dialect */
     snprintf(c.provider, sizeof c.provider, "mock");
@@ -51,7 +53,10 @@ int main(void) {
         "network = true\n"
         "default_mode = \"plan\"\n"
         "disable_bypass = true\n"
-        "allow = \"Bash(git status)\"\n");
+        "allow = \"Bash(git status)\"\n"
+        "\n"
+        "[sessions]\n"
+        "auto_respawn = false\n");
     fclose(f);
     CHECK(config_load(&c, "/tmp/fdx_test_config.toml") == 0);
     CHECK(strcmp(c.theme, "mono") == 0);
@@ -65,6 +70,7 @@ int main(void) {
     CHECK(c.animation == 0);
     CHECK(c.auto_approve_reads == 0);
     CHECK(c.auto_approve_writes == 1);
+    CHECK(c.auto_respawn == 0);
     /* every [permissions] key goes through one block (no unreachable branch) */
     CHECK(strcmp(c.perm_mode, "always_ask") == 0);
     CHECK(c.perm_network == 1);
@@ -188,6 +194,336 @@ int main(void) {
     CHECK(strcmp(c.provider_base_url, "http://env-base") == 0);
     unsetenv("FDX_DIALECT"); unsetenv("FDX_API_KEY_ENV"); unsetenv("FDX_BASE_URL");
     system("rm -rf /tmp/fdx_test_home /tmp/fdx_test_proj /tmp/fdx_test_settings.json");
+
+    /* ---- /config settings rows: adjust, validate and persist ---- */
+    config_defaults(&c);
+    CHECK(config_setting_count() >= 9);
+    CHECK(strcmp(config_setting_key(0), "animation") == 0);
+    char shown[64];
+    config_setting_value(&c, 0, shown, sizeof shown);
+    CHECK(strcmp(shown, "on") == 0);
+    int was_animation = c.animation;
+    CHECK(config_setting_adjust(&c, 0, 1) == 1);
+    CHECK(c.animation != was_animation);
+    CHECK(config_setting_adjust(&c, 0, -1) == 1);
+    CHECK(c.animation == was_animation);
+
+    int mode_row = config_setting_find("permission_mode");
+    CHECK(mode_row >= 0);
+    CHECK(config_perm_mode_count() >= 4);
+    CHECK(config_setting_set(&c, mode_row, "plan") == 1);
+    CHECK(strcmp(c.perm_default_mode, "plan") == 0);
+    CHECK(config_setting_set(&c, mode_row, "not-a-mode") == 0);
+    CHECK(config_setting_find("nope") == -1);
+
+    char err[192];
+    CHECK(config_setting_validate(mode_row, "not-a-mode", err, sizeof err) == -1);
+    CHECK(strstr(err, "permission_mode must be one of") != NULL);
+    CHECK(config_setting_validate(0, "maybe", err, sizeof err) == -1);
+    CHECK(strstr(err, "on or off") != NULL);
+    CHECK(config_setting_validate(0, "off", err, sizeof err) == 0);
+
+    int rows[16];
+    CHECK(config_setting_filter(&c, "", rows, 16) == config_setting_count());
+    CHECK(config_setting_filter(&c, "animation", rows, 16) == 1 && rows[0] == 0);
+    CHECK(config_setting_filter(&c, "permission", rows, 16) >= 1);
+    CHECK(config_setting_filter(&c, "no-such-setting", rows, 16) == 0);
+
+    char one[160];
+    c.animation = 0;
+    CHECK(config_setting_diff(&c, 0, 1, NULL, one, sizeof one) == 1);
+    CHECK(strstr(one, "Animation on→off") != NULL);
+    c.animation = 1;
+    CHECK(config_setting_diff(&c, 0, 1, NULL, one, sizeof one) == 0);
+    snprintf(c.perm_default_mode, sizeof c.perm_default_mode, "auto");
+    CHECK(config_setting_diff(&c, mode_row, 0, "manual", one, sizeof one) == 1);
+    CHECK(strstr(one, "manual→auto") != NULL);
+
+    /* per-key and reset-all restore defaults and clear the scope marker */
+    c.animation = 0;
+    snprintf(c.perm_default_mode, sizeof c.perm_default_mode, "auto");
+    CHECK(config_setting_reset(&c, 0) == 1);
+    CHECK(c.animation == 1);
+    CHECK(strcmp(config_setting_scope_label(&c, 0), "default") == 0);
+    CHECK(config_setting_reset_all(&c) >= 9);
+    CHECK(strcmp(c.perm_default_mode, "manual") == 0);
+
+    system("mkdir -p /tmp/fdx_test_ui_home/.config/fdx");
+    FILE *uf = fopen("/tmp/fdx_test_ui_home/.config/fdx/settings.json", "w");
+    CHECK(uf != NULL);
+    fputs("{\"keep\":1,\"unknown\":{\"nested\":true},\"permissions\":{\"defaultMode\":\"manual\",\"keepRule\":\"x\"}}", uf);
+    fclose(uf);
+    setenv("HOME", "/tmp/fdx_test_ui_home", 1);
+    c.animation = 0;
+    snprintf(c.perm_default_mode, sizeof c.perm_default_mode, "auto");
+    CHECK(config_setting_save(&c, 0, "/tmp/fdx_test_ui_home/.config/fdx/settings.json") == 0);
+    CHECK(config_setting_save(&c, mode_row, "/tmp/fdx_test_ui_home/.config/fdx/settings.json") == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "");
+    CHECK(c.animation == 0);
+    CHECK(strcmp(c.perm_default_mode, "auto") == 0);
+    CHECK(strcmp(config_setting_scope_label(&c, 0), "user") == 0);
+
+    /* unknown keys survive the atomic rewrite */
+    FILE *rf = fopen("/tmp/fdx_test_ui_home/.config/fdx/settings.json", "r");
+    CHECK(rf != NULL);
+    char raw[2048] = "";
+    size_t got = fread(raw, 1, sizeof raw - 1, rf);
+    raw[got] = 0;
+    fclose(rf);
+    CHECK(strstr(raw, "\"keep\"") != NULL);
+    CHECK(strstr(raw, "\"nested\"") != NULL);
+    CHECK(strstr(raw, "\"keepRule\"") != NULL);
+
+    /* project scope overrides user, and an explicit settings file is env scope */
+    system("mkdir -p /tmp/fdx_test_ui_proj/.fdx");
+    FILE *pf = fopen("/tmp/fdx_test_ui_proj/.fdx/settings.json", "w");
+    CHECK(pf != NULL);
+    fputs("{\"animation\":true}", pf);
+    fclose(pf);
+    config_load_settings(&c, "/tmp/fdx_test_ui_proj");
+    CHECK(c.animation == 1);
+    CHECK(strcmp(config_setting_scope_label(&c, 0), "project") == 0);
+
+    FILE *ef = fopen("/tmp/fdx_test_ui_env.json", "w");
+    CHECK(ef != NULL);
+    fputs("{\"animation\":false}", ef);
+    fclose(ef);
+    setenv("FDX_SETTINGS", "/tmp/fdx_test_ui_env.json", 1);
+    config_load_settings(&c, "/tmp/fdx_test_ui_proj");
+    CHECK(c.animation == 0);
+    CHECK(strcmp(config_setting_scope_label(&c, 0), "env-managed") == 0);
+    unsetenv("FDX_SETTINGS");
+    system("rm -rf /tmp/fdx_test_ui_home /tmp/fdx_test_ui_proj /tmp/fdx_test_ui_env.json");
+
+    /* ---- /config import / export ---- */
+    config_defaults(&c);
+    c.animation = 0;
+    c.setting_source[0] = CONFIG_SCOPE_ENV;
+    snprintf(c.perm_default_mode, sizeof c.perm_default_mode, "plan");
+    char exported[4096];
+    CHECK(config_settings_export_json(&c, exported, sizeof exported) == 0);
+    CHECK(strstr(exported, "\"animation\":\"<redacted: env-managed>\"") != NULL);
+    CHECK(strstr(exported, "\"permission_mode\":\"plan\"") != NULL);
+    CHECK(strstr(exported, "\"omitted\"") != NULL && strstr(exported, "api_key_env") != NULL);
+
+    const char *import_doc = "{\"settings\":{\"animation\":false,\"permission_mode\":\"plan\"}}";
+    char preview[512], ierr[192];
+    config_defaults(&c);
+    int changes = config_settings_preview_json(&c, import_doc, "replace", preview, sizeof preview, ierr, sizeof ierr);
+    CHECK(changes == 2);
+    CHECK(strstr(preview, "animation: on → off") != NULL);
+    CHECK(strstr(preview, "permission_mode: manual → plan") != NULL);
+    c.setting_source[0] = CONFIG_SCOPE_USER;
+    changes = config_settings_preview_json(&c, import_doc, "keep", preview, sizeof preview, ierr, sizeof ierr);
+    CHECK(changes == 1);
+    CHECK(strstr(preview, "animation: off (kept on") != NULL);
+
+    CHECK(config_settings_preview_json(&c, "{broken", "replace", preview, sizeof preview, ierr, sizeof ierr) == -1);
+    CHECK(strstr(ierr, "object") != NULL);
+    CHECK(config_settings_preview_json(&c, "{\"settings\":{\"nope\":true}}", "replace", preview, sizeof preview, ierr, sizeof ierr) == -1);
+    CHECK(strstr(ierr, "unknown setting") != NULL);
+    CHECK(config_settings_preview_json(&c, "{\"settings\":{\"permission_mode\":\"bad\"}}", "replace", preview, sizeof preview, ierr, sizeof ierr) == -1);
+    CHECK(strstr(ierr, "permission_mode must be one of") != NULL);
+
+    FILE *ifile = fopen("/tmp/fdx_test_import.json", "w");
+    CHECK(ifile != NULL);
+    fputs("{\"unknown\":{\"nested\":1},\"permissions\":{\"keep\":\"x\"}}", ifile);
+    fclose(ifile);
+    config_defaults(&c);
+    int applied = config_settings_import_save(&c, import_doc, "replace", "/tmp/fdx_test_import.json",
+                                              preview, sizeof preview, ierr, sizeof ierr);
+    CHECK(applied == 2);
+    CHECK(c.animation == 0 && strcmp(c.perm_default_mode, "plan") == 0);
+    CHECK(strcmp(config_setting_scope_label(&c, 0), "user") == 0);
+    FILE *irf = fopen("/tmp/fdx_test_import.json", "r");
+    CHECK(irf != NULL);
+    char iraw[2048] = "";
+    size_t igot = fread(iraw, 1, sizeof iraw - 1, irf);
+    iraw[igot] = 0;
+    fclose(irf);
+    CHECK(strstr(iraw, "\"nested\"") != NULL && strstr(iraw, "\"keep\"") != NULL);
+
+    char before_rollback[64];
+    config_setting_value(&c, 0, before_rollback, sizeof before_rollback);
+    CHECK(config_settings_import_save(&c, "{\"settings\":{\"animation\":true}}", "replace",
+                                      "/proc/fdx-no-write/settings.json", preview, sizeof preview,
+                                      ierr, sizeof ierr) == -1);
+    char after_rollback[64];
+    config_setting_value(&c, 0, after_rollback, sizeof after_rollback);
+    CHECK(strcmp(before_rollback, after_rollback) == 0);
+    system("rm -f /tmp/fdx_test_import.json");
+
+    /* ---- named config profiles ---- */
+    const char *profiles = "/tmp/fdx_test_profiles.json";
+    const char *profile_settings = "/tmp/fdx_test_profile_settings.json";
+    system("rm -f /tmp/fdx_test_profiles.json /tmp/fdx_test_profile_settings.json");
+    config_defaults(&c);
+    c.animation = 0;
+    snprintf(c.perm_default_mode, sizeof c.perm_default_mode, "plan");
+    char perr[192] = "";
+    CHECK(config_profile_save(&c, profiles, "focus", perr, sizeof perr) == 0);
+    char pnames[FDX_PROFILE_MAX][FDX_PROFILE_NAME_MAX], pactive[FDX_PROFILE_NAME_MAX];
+    CHECK(config_profile_list(profiles, pnames, FDX_PROFILE_MAX, pactive, sizeof pactive, perr, sizeof perr) == 1);
+    CHECK(strcmp(pnames[0], "focus") == 0 && strcmp(pactive, "focus") == 0);
+
+    Config d;
+    config_defaults(&d);
+    char ppreview[512];
+    int pchanges = config_profile_preview(&d, profiles, "focus", ppreview, sizeof ppreview, perr, sizeof perr);
+    CHECK(pchanges >= 2);
+    CHECK(strstr(ppreview, "animation: on → off") != NULL);
+    CHECK(d.animation == 1);                 /* preview does not mutate */
+
+    pchanges = config_profile_apply(&d, profiles, "focus", profile_settings,
+                                    ppreview, sizeof ppreview, perr, sizeof perr);
+    CHECK(pchanges >= 2);
+    CHECK(d.animation == 0 && strcmp(d.perm_default_mode, "plan") == 0);
+    CHECK(strstr(ppreview, "animation: on → off") != NULL);
+
+    CHECK(config_profile_rename(profiles, "focus", "deep", perr, sizeof perr) == 0);
+    CHECK(config_profile_list(profiles, pnames, FDX_PROFILE_MAX, pactive, sizeof pactive, perr, sizeof perr) == 1);
+    CHECK(strcmp(pnames[0], "deep") == 0 && strcmp(pactive, "deep") == 0);
+    CHECK(config_profile_rename(profiles, "deep", "deep", perr, sizeof perr) == 0);
+    CHECK(config_profile_rename(profiles, "missing", "other", perr, sizeof perr) == -1);
+
+    CHECK(config_profile_delete(profiles, "deep", perr, sizeof perr) == 0);
+    CHECK(config_profile_list(profiles, pnames, FDX_PROFILE_MAX, pactive, sizeof pactive, perr, sizeof perr) == 0);
+    CHECK(strcmp(pactive, "") == 0);
+
+    FILE *prof_file = fopen(profiles, "w");
+    CHECK(prof_file != NULL);
+    fputs("{broken", prof_file);
+    fclose(prof_file);
+    CHECK(config_profile_list(profiles, pnames, FDX_PROFILE_MAX, pactive, sizeof pactive, perr, sizeof perr) == -1);
+    CHECK(strstr(perr, "not a JSON object") != NULL);
+
+    prof_file = fopen(profiles, "w");
+    CHECK(prof_file != NULL);
+    fputs("{\"version\":1,\"profiles\":{\"bad\":{\"permission_mode\":\"nope\"}}}", prof_file);
+    fclose(prof_file);
+    CHECK(config_profile_list(profiles, pnames, FDX_PROFILE_MAX, pactive, sizeof pactive, perr, sizeof perr) == -1);
+    CHECK(strstr(perr, "permission_mode must be one of") != NULL);
+
+    config_defaults(&c);
+    c.animation = 0;
+    CHECK(config_profile_save(&c, profiles, "focus", perr, sizeof perr) == 0);
+    config_defaults(&d);
+    char before_profile[64];
+    config_setting_value(&d, 0, before_profile, sizeof before_profile);
+    CHECK(config_profile_apply(&d, profiles, "focus", "/proc/fdx-no-write/settings.json",
+                               ppreview, sizeof ppreview, perr, sizeof perr) == -1);
+    char after_profile[64];
+    config_setting_value(&d, 0, after_profile, sizeof after_profile);
+    CHECK(strcmp(before_profile, after_profile) == 0);
+    CHECK(config_profile_apply(&d, profiles, "missing", profile_settings,
+                               ppreview, sizeof ppreview, perr, sizeof perr) == -1);
+    system("rm -f /tmp/fdx_test_profiles.json /tmp/fdx_test_profile_settings.json");
+
+    /* ---- theme choice persists atomically and keeps unknown keys ---- */
+    system("mkdir -p /tmp/fdx_theme_home/.config/fdx");
+    FILE *tf = fopen("/tmp/fdx_theme_home/.config/fdx/settings.json", "w");
+    CHECK(tf != NULL);
+    fputs("{\"unknown\":{\"nested\":1},\"keep\":\"x\","
+          "\"themes\":{\"ocean\":{\"accent\":\"red\",\"mention\":\"blue\"},"
+          "\"bad\":{\"accent\":\"pink\"}},"
+          "\"themeFavorites\":[\"ocean\",\"ocean\",\"\",2,\"dark\",\"a\",\"b\",\"c\",\"d\",\"e\"],"
+          "\"themeRecent\":[\"dark\",\"nope\"]}", tf);
+    fclose(tf);
+    setenv("HOME", "/tmp/fdx_theme_home", 1);
+    CHECK(config_theme_save("/tmp/fdx_theme_home/.config/fdx/settings.json", "light") == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "");
+    CHECK(strcmp(c.theme, "light") == 0);
+    CHECK(c.ncustom_themes == 1);
+    CHECK(strcmp(c.custom_themes[0].name, "ocean") == 0);
+    CHECK(c.custom_themes[0].slot[2] == FG_RED);     /* accent */
+    CHECK(c.custom_themes[0].slot[8] == FG_BLUE);    /* mention */
+    CHECK(c.custom_themes[0].slot[0] == FG_DEFAULT); /* defaulted text */
+    CHECK(c.ntheme_favorites == 7);                  /* dup/empty/non-string dropped, capped */
+    CHECK(strcmp(c.theme_favorites[0], "ocean") == 0 && strcmp(c.theme_favorites[1], "dark") == 0);
+    CHECK(c.ntheme_recent == 2 && strcmp(c.theme_recent[0], "dark") == 0);
+
+    const char *fav_marks[] = { "ocean", "dark" };
+    const char *rec_marks[] = { "dark", "ocean" };
+    CHECK(config_theme_marks_save("/tmp/fdx_theme_home/.config/fdx/settings.json",
+                                  fav_marks, 2, rec_marks, 2) == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "");
+    CHECK(c.ntheme_favorites == 2 && c.ntheme_recent == 2);
+    CHECK(strcmp(c.theme_favorites[0], "ocean") == 0 && strcmp(c.theme_recent[0], "dark") == 0);
+
+    int sunset[FDX_THEME_SLOT_COUNT] = { 0, 1, 4, 3, 4, 5, 5, 6, 7 };
+    CHECK(config_custom_theme_save("/tmp/fdx_theme_home/.config/fdx/settings.json", "sunset", sunset) == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "");
+    CHECK(c.ncustom_themes == 2);
+    CHECK(config_custom_theme_rename("/tmp/fdx_theme_home/.config/fdx/settings.json", "sunset", "dusk") == 0);
+    CHECK(config_custom_theme_rename("/tmp/fdx_theme_home/.config/fdx/settings.json", "ocean", "dusk") == -1);
+    config_defaults(&c);
+    config_load_settings(&c, "");
+    int dusk = -1;
+    for (int i = 0; i < c.ncustom_themes; i++) if (!strcmp(c.custom_themes[i].name, "dusk")) dusk = i;
+    CHECK(dusk >= 0 && c.custom_themes[dusk].slot[2] == FG_RED);
+    CHECK(config_custom_theme_delete("/tmp/fdx_theme_home/.config/fdx/settings.json", "dusk") == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "");
+    CHECK(c.ncustom_themes == 1 && !strcmp(c.custom_themes[0].name, "ocean"));
+
+    tf = fopen("/tmp/fdx_theme_home/.config/fdx/settings.json", "r");
+    CHECK(tf != NULL);
+    char traw[1024] = "";
+    size_t tgot = fread(traw, 1, sizeof traw - 1, tf);
+    traw[tgot] = 0;
+    fclose(tf);
+    CHECK(strstr(traw, "\"theme\":\"light\"") != NULL);
+    CHECK(strstr(traw, "\"nested\"") != NULL && strstr(traw, "\"keep\"") != NULL);
+    CHECK(strstr(traw, "\"themes\"") != NULL && strstr(traw, "\"ocean\"") != NULL);
+    CHECK(strstr(traw, "\"themeFavorites\"") != NULL && strstr(traw, "\"themeRecent\"") != NULL);
+    system("rm -rf /tmp/fdx_theme_home");
+
+    /* ---- theme import / export ---- */
+    Config tc;
+    config_defaults(&tc);
+    tc.ncustom_themes = 1;
+    snprintf(tc.custom_themes[0].name, sizeof tc.custom_themes[0].name, "ocean");
+    for (int i = 0; i < FDX_THEME_SLOT_COUNT; i++) tc.custom_themes[0].slot[i] = i == 2 ? FG_CYAN : 0;
+    char tjson[4096], snippet[2048], tpreview[512], terr[192];
+    CHECK(config_themes_export_json(&tc, tjson, sizeof tjson) == 0);
+    CHECK(strstr(tjson, "fdx.themes/v1") && strstr(tjson, "\"ocean\""));
+    CHECK(config_theme_snippet_export(&tc, "ocean", snippet, sizeof snippet) == 0);
+    CHECK(strstr(snippet, "fdx.theme/v1") && strstr(snippet, "\"name\":\"ocean\"") && strstr(snippet, "\"accent\":\"cyan\""));
+    CHECK(config_theme_snippet_export(&tc, "missing", snippet, sizeof snippet) == -1);
+
+    const char *theme_import = "{\"themes\":{\"ocean\":{\"accent\":\"red\"},\"sunset\":{\"accent\":\"yellow\"}}}";
+    CHECK(config_themes_preview_json(&tc, theme_import, "rename", tpreview, sizeof tpreview, terr, sizeof terr) == 2);
+    CHECK(strstr(tpreview, "ocean: rename -> ocean-imported") && strstr(tpreview, "sunset: create"));
+    CHECK(config_themes_preview_json(&tc, theme_import, "replace", tpreview, sizeof tpreview, terr, sizeof terr) == 2);
+    CHECK(strstr(tpreview, "ocean: replace"));
+    CHECK(config_themes_preview_json(&tc, theme_import, "skip", tpreview, sizeof tpreview, terr, sizeof terr) == 1);
+    CHECK(config_themes_preview_json(&tc, "{\"themes\":{\"bad\":{\"accent\":\"pink\"}}}", "rename",
+                                     tpreview, sizeof tpreview, terr, sizeof terr) == -1);
+    CHECK(strstr(terr, "invalid color") != NULL);
+    CHECK(config_themes_preview_json(&tc, "{\"themes\":{\"bad\":{\"nope\":\"red\"}}}", "rename",
+                                     tpreview, sizeof tpreview, terr, sizeof terr) == -1);
+    CHECK(strstr(terr, "unknown theme role") != NULL);
+
+    FILE *iof = fopen("/tmp/fdx_theme_io.json", "w");
+    CHECK(iof != NULL);
+    fputs("{\"unknown\":{\"nested\":1},\"themes\":{\"ocean\":{\"accent\":\"blue\"}}}", iof);
+    fclose(iof);
+    CHECK(config_themes_import_apply("/tmp/fdx_theme_io.json", theme_import, "rename",
+                                     tpreview, sizeof tpreview, terr, sizeof terr) == 2);
+    iof = fopen("/tmp/fdx_theme_io.json", "r");
+    CHECK(iof != NULL);
+    char ioraw[2048] = "";
+    size_t iogot = fread(ioraw, 1, sizeof ioraw - 1, iof);
+    ioraw[iogot] = 0;
+    fclose(iof);
+    CHECK(strstr(ioraw, "\"nested\"") != NULL);
+    CHECK(strstr(ioraw, "\"ocean\"") != NULL && strstr(ioraw, "\"ocean-imported\"") != NULL);
+    CHECK(strstr(ioraw, "\"sunset\"") != NULL);
+    system("rm -f /tmp/fdx_theme_io.json");
 
     /* missing file keeps defaults */
     config_defaults(&c);

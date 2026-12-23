@@ -64,7 +64,7 @@ Then verify the build:
 ```sh
 make test            # unit, IPC, session, engine, recovery and UX suites
 make smoke           # headless PTY end-to-end test of the full UI flow
-make visual-check    # visual regression: 59 screens (53 golden + 6 invariant runs)
+make visual-check    # visual regression: 66 screens (60 golden + 6 invariant runs)
 make milestone       # Phase 2 demo: two independent sessions
 make milestone3      # Phase 3 demo: multi-agent mission, integration, review gate
 ```
@@ -194,7 +194,22 @@ External providers run over HTTP through `src/agent/provider_http.c`: it spawns 
 
 **Prompt caching** follows the dialect. Anthropic uses explicit `cache_control: {type: ephemeral}` breakpoints (max 4) on the tools, the system prompt, the last stable turn and the current turn. OpenAI-compatible endpoints cache automatically on a byte-stable prefix, so fdx keeps the prompt prefix stable and relies on the server-side cache.
 
-**JSON settings** are merged in this order (low to high precedence): `~/.config/fdx/settings.json`, `<project>/.fdx/settings.json`, `<project>/.fdx/settings.local.json`, then the file named by `$FDX_SETTINGS`. Recognized keys are `model`, `provider`, `baseUrl` (or `base_url`), `discoverModels` (or `discover_models`, opt-in live `/models` discovery for the picker) and `env`, whose entries are exported into the session like Claude Code's env block. Environment variables keep per-key precedence.
+**JSON settings** are merged in this order (low to high precedence): `~/.config/fdx/settings.json`, `<project>/.fdx/settings.json`, `<project>/.fdx/settings.local.json`, then the file named by `$FDX_SETTINGS`. Recognized keys are `model`, `provider`, `baseUrl` (or `base_url`), `discoverModels` (or `discover_models`, opt-in live `/models` discovery for the picker), `theme`, `themes` and `env`, whose entries are exported into the session like Claude Code's env block. Environment variables keep per-key precedence.
+
+`themes` adds user palettes to the theme picker (live preview, then persisted like a built-in). In the picker, `n` creates a theme, `c` clones the selected one, `e` edits a custom theme (↑/↓ role, ←/→ or Enter color, `s` save), `r` renames and `d` deletes after confirmation; built-ins stay read-only. Roles are `text`, `dim`, `accent`, `success`, `error`, `warning`, `permission`, `plan` and `mention`; colors are `default`, `gray`, `cyan`, `green`, `red`, `yellow`, `blue`, `magenta` (or 0-7). Missing roles inherit the dark defaults, and an invalid role/color skips that theme.
+
+Theme transfer: `/theme export` prints all custom themes, `/theme export=<name>` prints a shareable single-theme snippet, and `/theme import=<json>` previews an import without writing (`import=rename:`, `import=replace:` or `import=skip:` chooses the conflict rule). `/theme import_apply` commits it atomically and `/theme import_cancel` discards it; the settings file keeps its unknown keys.
+
+The picker is also a gallery: `/` searches theme names and color roles, `f` cycles all / built-in / custom / recent / favorites, and `*` favorites the selected theme. Favorites and recents persist in `settings.json` (`themeFavorites`, `themeRecent`), capped at 8, pruned of empty/duplicate/unknown names, and written atomically without disturbing other keys. Each row shows a compact palette (`a:accent s:success e:error m:mention`):
+
+```json
+{
+  "theme": "ocean",
+  "themes": {
+    "ocean": { "accent": "cyan", "mention": "blue", "success": "green" }
+  }
+}
+```
 
 ```json
 {
@@ -284,6 +299,16 @@ In the hub: `↑↓` navigate, `Enter`/`→` attach, `Space` reply, `Ctrl+R` ren
 
 Slash commands: `/help /clear /compact /context /model /config /status /theme /permissions /agents /tasks /files /diff /undo /memory /rename /resume /export /doctor /new /exit` (plus the hidden `/heapdump`).
 
+`/config` opens a settings panel: `↑/↓` selects a row, `←/→`, `Space` or `Enter` changes it, `/` searches by key, label or value, `?` shows the key legend, `r` resets the row, `R` resets everything and `Esc` closes. Each row shows its value and scope (`default`, `user`, `project`, `project (local)` or `env-managed`). A bottom line tracks pending changes as `before→after`; leaving with changes asks for confirmation (`Enter` leaves, `Esc` keeps editing). Changes apply immediately and persist atomically in `~/.config/fdx/settings.json`, preserving unknown keys. `/config key=value` still works for scripts (`animation`, `timestamps`, `auto_scroll`, `activity`, `auto_approve_reads`, `auto_approve_writes`, `auto_approve_commands`, `network`, `permission_mode`, `theme`, `model`); invalid values are rejected with the allowed choices.
+
+`/config export` prints the effective settings as JSON: env-managed values are redacted and provider credentials/hooks are omitted. `/config import=<json>` validates and previews an import without writing (`import=keep:<json>` keeps non-default current values); `/config import_apply` commits it atomically with rollback on failure, and `/config import_cancel` discards the preview.
+
+Named profiles live in `~/.config/fdx/profiles.json` (atomic writes, validated on read): `/config profile=<name>` saves the current settings, `/config profiles` lists them with the active one (or `custom`), `/config profile_apply=<name>` applies one through the import preview/rollback path, and `/config profile_delete=<name>` removes it. Editing settings directly marks the active profile as custom.
+
+Inside the `/config` popup, `p` opens the profile picker: search, active marker, `s` save-as, `Enter`/`a` apply with a before→after preview, `n` rename and `d` delete (confirmed with `Enter`). The command forms above keep working.
+
+`/theme` previews the highlighted palette live as you move through the picker: `Enter` keeps it and writes it to the settings file, `Esc` restores the palette you started with. The stored theme is applied on the next start.
+
 ## Configuration
 
 `~/.config/fdx/config.toml` (see `config/config.example.toml`). `FDX_CONFIG` selects another file; missing files are fine.
@@ -318,6 +343,7 @@ network = false               # network-capable tools are off by default
 [sessions]
 max_sessions = 8
 max_clients_per_session = 4
+auto_respawn = true           # restart a dead hub session (bounded backoff)
 
 [ipc]
 max_message_size = 8388608    # 8 MiB framed message cap
@@ -440,7 +466,7 @@ Controller and View run in the TUI process; Model and Service live in the indepe
 
 - `make test` - 45 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_permissions` (rule syntax, aliases, precedence), `test_conversation`, `test_storage`, `test_ux`, `test_input` (input modes: `!` shell mode routing), `test_skills`, `test_fileindex` (`@` picker index). Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_resume` (resume/continue saved conversations), `test_rewind` (rewind checkpoint truncation, restore after restart, unknown checkpoint rejected), `test_spawn` (session process spawning, CLI aliases, startup timeout), `test_sweep` (background session probes with a mute session), `test_headless` (print mode: text/json/stream-json output, stream-json input, max-turns, tool policy, session resume, errors), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_tools_exec` (command throughput, cap, timeout/cancel, background children), `test_hooks` (settings.json lifecycle hooks: matchers, JSON stdin, exit codes, timeouts, trust), `test_approvals`, `test_orchestrator`, `test_subagents` (spawn/wait, delegation depth, capability inheritance, recursive stop), `test_plan_mode` (plan-mode read-only gate, ExitPlanMode approval, subagent inheritance), `test_background` (background shells, terminal tools, tool declarations), `test_permissions_engine` (deny/ask/allow on real tool calls), `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`), `test_mcp`. Providers: `test_prompt_cache`, `test_provider_retry`, `test_agent_loop` (tool declarations, system prompt and paired tool history in both dialects), `test_trust` (per-directory workspace trust: grant/revoke, sorted list, fail-closed sidecar), `test_auth` (credential store permissions/roundtrip, free-form provider slug normalization, env > file precedence including `apiKeyEnv > catalog > <PROVIDER>_API_KEY`, masking, login exchange, no secret on any output path), `test_model_discovery` (live `/models` discovery: settings key + alias + env, dialect precedence, response shapes, dedupe/sort, fallback, timeout, picker rows with custom provider models against the mock API).
 - `make smoke` - `tests/pty_smoke.py` drives the real binary in a pseudo-terminal through a full multi-session flow (session creation, attach, tool runs, `@` references, approvals over IPC, hub of live sessions, second session, diff review, status, clean exit) and asserts on the reconstructed screen.
-- `make visual-check` - 59 screens (53 golden frames + 6 invariant runs) captured from the real binary in a PTY at 80×24, 60×20, 100×30 and 40×16; `make visual` regenerates the goldens.
+- `make visual-check` - 66 screens (60 golden frames + 6 invariant runs) captured from the real binary in a PTY at 80×24, 60×20, 100×30 and 40×16; `make visual` regenerates the goldens.
 - `make milestone` / `make milestone3` - CLI end-to-end demos: two independent Phase 2 sessions; the Phase 3 engine mission (multi-agent workspaces, integration, permission gate, interrupt/resume, TUI-disconnect survival, adversarial review gate).
 - Session logs land in `~/.local/state/fdx/sessions/<id>.log` (`FDX_LOG_LEVEL=debug` for detail).
 

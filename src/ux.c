@@ -8,6 +8,8 @@
 #include "agent/agent.h"
 
 #include <stdlib.h>
+#include <ctype.h>
+#include <regex.h>
 #include <string.h>
 #include <stdio.h>
 #include <strings.h>
@@ -222,8 +224,9 @@ const char *ux_perm_label(UxPermOption o) {
 }
 
 int ux_perm_is_exec(const char *tool, const char *title) {
-    if (tool && (!strcmp(tool, "run") || !strcmp(tool, "test.run") ||
-                 !strcmp(tool, "build.run") || !strcmp(tool, "lint.run")))
+    if (tool && (!strncmp(tool, "mcp__", 5) || !strcmp(tool, "run") ||
+                 !strcmp(tool, "test.run") || !strcmp(tool, "build.run") ||
+                 !strcmp(tool, "lint.run")))
         return 1;
     return title && strcasestr(title, "command") != NULL;
 }
@@ -412,6 +415,25 @@ static int hint_append(char *out, size_t n, size_t *len, const char *hint) {
     return 1;
 }
 
+void ux_hub_count_line(int waiting, int working, int ready, int completed,
+                       char *out, size_t n) {
+    if (!out || n == 0) return;
+    out[0] = 0;
+    struct { int count; const char *label; } parts[] = {
+        { waiting, "waiting" }, { working, "working" },
+        { ready, "ready" }, { completed, "completed" },
+    };
+    size_t used = 0;
+    for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
+        if (parts[i].count <= 0) continue;
+        int w = snprintf(out + used, n - used, "%s%d %s", used ? " · " : "",
+                         parts[i].count, parts[i].label);
+        if (w < 0 || (size_t)w >= n - used) break;
+        used += (size_t)w;
+    }
+    if (!out[0]) snprintf(out, n, "no sessions");
+}
+
 int ux_hub_hints(int width, int details, char *out, size_t n) {
     static const char *const base[]   = { "enter attach", "space reply", "tab details", "? help" };
     static const char *const more[]   = { "ctrl+f filter", "m model", "↑↓ select", "n new session", "ctrl+r rename" };
@@ -460,6 +482,1194 @@ const char *ux_plan_label(UxPlanOption o) {
 
 /* ---------- permission modes ---------- */
 
+/* ---------- transient notices ---------- */
+
+void ux_toasts_init(UxToastStack *s) {
+    if (s) memset(s, 0, sizeof *s);
+}
+
+int ux_toast_ttl_ms(UxToastKind kind) {
+    switch (kind) {
+        case UX_TOAST_TURN_DONE:  return 3000;
+        case UX_TOAST_RETRY:      return 2500;
+        case UX_TOAST_ERROR:      return 6000;
+        case UX_TOAST_BACKGROUND: return 4000;
+        case UX_TOAST_PERMISSION: return 0;   /* sticky: needs an answer */
+        default:                  return 3000;
+    }
+}
+
+int ux_toast_push_ex(UxToastStack *s, UxToastKind kind, const char *text,
+                     const char *action, int64_t now_ms) {
+    if (!s || !text || !*text) return 0;
+    UxToast t;
+    memset(&t, 0, sizeof t);
+    t.kind = kind;
+    snprintf(t.text, sizeof t.text, "%s", text);
+    snprintf(t.action, sizeof t.action, "%s", action ? action : "");
+    int ttl = ux_toast_ttl_ms(kind);
+    t.expires_at = ttl > 0 ? now_ms + ttl : 0;
+    snprintf(s->announcement, sizeof s->announcement, "%s", text);
+    for (int i = 0; i < s->n; i++) {
+        if (s->v[i].kind == kind && !strcmp(s->v[i].text, text)) {
+            /* no duplicate on re-render: refresh in place, but bring it to
+             * the front so the stacking order reflects the latest event */
+            UxToast old = s->v[i];
+            old.expires_at = t.expires_at;
+            snprintf(old.action, sizeof old.action, "%s", t.action);
+            memmove(&s->v[1], &s->v[0], (size_t)i * sizeof s->v[0]);
+            s->v[0] = old;
+            return 0;
+        }
+    }
+    if (s->n == UX_TOAST_MAX) {
+        s->n--;
+        s->overflow++;                    /* shown as "+N more" */
+    }
+    memmove(&s->v[1], &s->v[0], (size_t)s->n * sizeof s->v[0]);
+    s->v[0] = t;
+    s->n++;
+    return 1;
+}
+
+int ux_toast_push(UxToastStack *s, UxToastKind kind, const char *text, int64_t now_ms) {
+    return ux_toast_push_ex(s, kind, text, "", now_ms);
+}
+
+int ux_toast_expire(UxToastStack *s, int64_t now_ms) {
+    if (!s || s->paused) return 0;
+    int changed = 0;
+    for (int i = 0; i < s->n; ) {
+        if (s->v[i].expires_at != 0 && now_ms >= s->v[i].expires_at) {
+            memmove(&s->v[i], &s->v[i + 1], (size_t)(s->n - i - 1) * sizeof s->v[0]);
+            s->n--;
+            changed = 1;
+        } else i++;
+    }
+    return changed;
+}
+
+int ux_toast_dismiss(UxToastStack *s, UxToastKind kind) {
+    if (!s) return 0;
+    for (int i = 0; i < s->n; i++) {
+        if (s->v[i].kind == kind) {
+            memmove(&s->v[i], &s->v[i + 1], (size_t)(s->n - i - 1) * sizeof s->v[0]);
+            s->n--;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int ux_toast_dismiss_top(UxToastStack *s) {
+    if (!s || s->n == 0) return 0;
+    memmove(&s->v[0], &s->v[1], (size_t)(s->n - 1) * sizeof s->v[0]);
+    s->n--;
+    return 1;
+}
+
+int ux_toast_dismiss_all(UxToastStack *s) {
+    if (!s || (s->n == 0 && s->overflow == 0)) return 0;
+    s->n = 0;
+    s->overflow = 0;
+    s->announcement[0] = 0;
+    return 1;
+}
+
+void ux_toast_pause(UxToastStack *s, int paused, int64_t now_ms) {
+    if (!s) return;
+    if (paused && !s->paused) {
+        s->paused = 1;
+        s->paused_at = now_ms;
+    } else if (!paused && s->paused) {
+        int64_t delta = now_ms - s->paused_at;
+        if (delta > 0)
+            for (int i = 0; i < s->n; i++)
+                if (s->v[i].expires_at) s->v[i].expires_at += delta;
+        s->paused = 0;
+        s->paused_at = 0;
+    }
+}
+
+const char *ux_toast_announcement(const UxToastStack *s) {
+    return s ? s->announcement : "";
+}
+
+int ux_toast_line(const UxToast *t, char *out, size_t n) {
+    if (!t || !out || n == 0) return 0;
+    const char *icon = t->kind == UX_TOAST_PERMISSION ? "!" :
+                       t->kind == UX_TOAST_ERROR ? "✗" :
+                       t->kind == UX_TOAST_RETRY ? "↻" : "✓";
+    snprintf(out, n, " %s %s ", icon, t->text);
+    return str_disp_width(out);
+}
+
+/* A row rectangle is just its screen row here: rows are full-width lines. */
+int ux_hit_row(int y, const int *rows, int n) {
+    if (!rows) return -1;
+    for (int i = 0; i < n; i++)
+        if (rows[i] == y) return i;
+    return -1;
+}
+
+const char *ux_link_scheme(const char *url) {
+    if (!url) return NULL;
+    if (!strncasecmp(url, "https://", 8)) return "https";
+    if (!strncasecmp(url, "http://", 7)) return "http";
+    if (!strncasecmp(url, "mailto:", 7)) return "mailto";
+    return NULL;
+}
+
+int ux_link_scheme_allowed(const char *url) {
+    return ux_link_scheme(url) != NULL;
+}
+
+void ux_copy_feedback(const char *kind, UxClipMode mode, char *out, size_t n) {
+    if (!out || n == 0) return;
+    const char *k = kind && *kind ? kind : "text";
+    if (mode == UX_CLIP_OSC52)
+        snprintf(out, n, "copied %s", k);
+    else
+        snprintf(out, n, "%s saved to the yank register (clipboard off)", k);
+}
+
+void ux_yank_init(UxYankRing *r) {
+    if (r) memset(r, 0, sizeof *r);
+}
+
+void ux_yank_free(UxYankRing *r) {
+    if (!r) return;
+    for (int i = 0; i < r->n; i++) free(r->text[i]);
+    memset(r, 0, sizeof *r);
+}
+
+void ux_yank_clear(UxYankRing *r) {
+    if (!r) return;
+    for (int i = 0; i < r->n; i++) free(r->text[i]);
+    r->n = 0;
+    r->next = 0;
+}
+
+void ux_yank_push(UxYankRing *r, const char *text, const char *kind) {
+    if (!r || !text || !*text) return;
+    int at = -1;
+    for (int i = 0; i < r->n; i++)
+        if (!strcmp(r->text[i], text)) { at = i; break; }
+    char *copy = xstrdup(text);
+    if (at >= 0) {                 /* dedupe: pull it to the front */
+        free(r->text[at]);
+        memmove(&r->text[1], &r->text[0], (size_t)at * sizeof r->text[0]);
+        memmove(&r->kind[1], &r->kind[0], (size_t)at * sizeof r->kind[0]);
+    } else {
+        if (r->n == UX_YANK_MAX) {
+            free(r->text[UX_YANK_MAX - 1]);
+            r->n--;
+        }
+        memmove(&r->text[1], &r->text[0], (size_t)r->n * sizeof r->text[0]);
+        memmove(&r->kind[1], &r->kind[0], (size_t)r->n * sizeof r->kind[0]);
+        r->n++;
+    }
+    r->text[0] = copy;
+    snprintf(r->kind[0], sizeof r->kind[0], "%s", kind && *kind ? kind : "text");
+    r->next = 0;
+}
+
+const char *ux_yank_top(const UxYankRing *r, const char **kind) {
+    if (!r || r->n == 0) return NULL;
+    if (kind) *kind = r->kind[0];
+    return r->text[0];
+}
+
+const char *ux_yank_next(UxYankRing *r, const char **kind) {
+    if (!r || r->n == 0) return NULL;
+    if (r->next >= r->n) r->next = 0;
+    int i = r->next;
+    r->next = (r->next + 1) % r->n;
+    if (kind) *kind = r->kind[i];
+    return r->text[i];
+}
+
+void ux_selection_start(UxSelection *s, size_t pos) {
+    if (!s) return;
+    s->active = 1;
+    s->anchor = s->head = pos;
+}
+
+void ux_selection_cancel(UxSelection *s) {
+    if (!s) return;
+    s->active = 0;
+    s->anchor = s->head = 0;
+}
+
+int ux_selection_active(const UxSelection *s) { return s && s->active; }
+
+void ux_selection_head(UxSelection *s, size_t pos) {
+    if (s && s->active) s->head = pos;
+}
+
+/* Byte length of the line starting at pos (without the newline). */
+static size_t line_len(const char *text, size_t pos) {
+    const char *nl = strchr(text + pos, '\n');
+    return nl ? (size_t)(nl - (text + pos)) : strlen(text + pos);
+}
+
+void ux_selection_move(UxSelection *s, const char *text, int dir, UxSelUnit unit) {
+    if (!s || !s->active || !text) return;
+    size_t len = strlen(text), pos = s->head;
+    if (unit == UX_SEL_CHAR) {
+        if (dir > 0) pos = pos < len ? pos + 1 : len;
+        else pos = pos > 0 ? pos - 1 : 0;
+    } else if (unit == UX_SEL_WORD) {
+        if (dir > 0) {
+            while (pos < len && isspace((unsigned char)text[pos])) pos++;
+            while (pos < len && !isspace((unsigned char)text[pos])) pos++;
+        } else {
+            while (pos > 0 && isspace((unsigned char)text[pos - 1])) pos--;
+            while (pos > 0 && !isspace((unsigned char)text[pos - 1])) pos--;
+        }
+    } else {  /* line */
+        if (dir > 0) {
+            size_t ll = line_len(text, pos);
+            pos += ll;
+            if (pos < len && text[pos] == '\n') pos++;
+        } else {
+            size_t start = pos;
+            while (start > 0 && text[start - 1] != '\n') start--;
+            if (start == pos && pos > 0) {          /* already at a line start */
+                start = pos - 1;
+                while (start > 0 && text[start - 1] != '\n') start--;
+            }
+            pos = start;
+        }
+    }
+    s->head = pos;
+}
+
+int ux_selection_range(const UxSelection *s, size_t *start, size_t *end) {
+    if (!s || !s->active) return 0;
+    size_t a = s->anchor < s->head ? s->anchor : s->head;
+    size_t b = s->anchor < s->head ? s->head : s->anchor;
+    if (a == b) return 0;
+    if (start) *start = a;
+    if (end) *end = b;
+    return 1;
+}
+
+char *ux_selection_text(const UxSelection *s, const char *text) {
+    size_t a, b;
+    if (!text || !ux_selection_range(s, &a, &b)) return NULL;
+    return xstrndup(text + a, b - a);
+}
+
+int ux_click_count(int64_t last_ms, int prev_row, int prev_count, int row, int64_t now_ms) {
+    if (row < 0 || row != prev_row || last_ms <= 0 || now_ms - last_ms > 500) return 1;
+    int n = prev_count < 1 ? 1 : prev_count;
+    return n >= 3 ? 3 : n + 1;
+}
+
+void ux_word_range(const char *text, size_t pos, size_t *start, size_t *end) {
+    size_t a = pos, b = pos, len = text ? strlen(text) : 0;
+    if (a > len) a = b = len;
+    while (a > 0 && !isspace((unsigned char)text[a - 1])) a--;
+    while (b < len && !isspace((unsigned char)text[b])) b++;
+    if (start) *start = a;
+    if (end) *end = b;
+}
+
+void ux_line_range(const char *text, size_t pos, size_t *start, size_t *end) {
+    size_t len = text ? strlen(text) : 0;
+    if (pos > len) pos = len;
+    size_t a = pos;
+    while (a > 0 && text[a - 1] != '\n') a--;
+    size_t b = pos;
+    while (b < len && text[b] != '\n') b++;
+    if (start) *start = a;
+    if (end) *end = b;
+}
+
+size_t ux_text_offset(const char *text, int line, int col) {
+    size_t off = ux_line_offset(text, line);
+    if (!text || !text[off]) return off;
+    size_t avail = line_len(text, off);
+    if (col < 0) col = 0;
+    return off + ((size_t)col < avail ? (size_t)col : avail);
+}
+
+int ux_drag_autoscroll(int y, int top, int bottom) {
+    if (y <= top) return -1;
+    if (y >= bottom) return 1;
+    return 0;
+}
+
+int ux_selection_find(const UxSelection *s, const char *text,
+                      size_t *start, size_t *end) {
+    size_t a, b;
+    if (!text || !ux_selection_range(s, &a, &b)) return 0;
+    size_t len = b - a, tl = strlen(text);
+    if (len == 0 || len > tl) return 0;
+    const char *needle = text + a;
+    size_t from = s->head < tl ? s->head : tl;
+    for (size_t i = from; i + len <= tl; i++) {
+        if (i != a && !strncmp(text + i, needle, len)) {
+            if (start) *start = i;
+            if (end) *end = i + len;
+            return 1;
+        }
+    }
+    for (size_t i = 0; i + len <= from; i++) {
+        if (i != a && !strncmp(text + i, needle, len)) {
+            if (start) *start = i;
+            if (end) *end = i + len;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* All matches, bounded; (size_t)-1 for a bad pattern. */
+static size_t regex_matches(const char *text, const char *pattern,
+                            size_t *starts, size_t *ends, size_t max,
+                            char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    if (!text || !pattern) return (size_t)-1;
+    if (strlen(pattern) > UX_REGEX_MAX_PATTERN) {
+        if (err && errn) snprintf(err, errn, "pattern is too long (max %d)", UX_REGEX_MAX_PATTERN);
+        return (size_t)-1;
+    }
+    regex_t re;
+    int rc = regcomp(&re, pattern, REG_EXTENDED);
+    if (rc != 0) {
+        if (err && errn) regerror(rc, &re, err, errn);
+        regfree(&re);
+        return (size_t)-1;
+    }
+    size_t len = strlen(text), n = 0, off = 0;
+    while (off <= len && n < max) {
+        regmatch_t m;
+        if (regexec(&re, text + off, 1, &m, 0) != 0 || m.rm_so < 0) break;
+        starts[n] = off + (size_t)m.rm_so;
+        ends[n] = off + (size_t)m.rm_eo;
+        n++;
+        off += (size_t)m.rm_eo;
+        if (m.rm_eo == m.rm_so) off++;   /* zero-length match: make progress */
+    }
+    regfree(&re);
+    return n;
+}
+
+int ux_regex_find(const char *text, const char *pattern, size_t from, int dir,
+                  size_t *start, size_t *end, char *err, size_t errn) {
+    size_t starts[UX_REGEX_MAX_MATCHES], ends[UX_REGEX_MAX_MATCHES];
+    size_t n = regex_matches(text, pattern, starts, ends, UX_REGEX_MAX_MATCHES, err, errn);
+    if (n == (size_t)-1) return -1;
+    if (n == 0) return 0;
+    size_t pick = (size_t)-1;
+    if (dir >= 0) {
+        for (size_t i = 0; i < n; i++)
+            if (starts[i] >= from) { pick = i; break; }
+        if (pick == (size_t)-1) pick = 0;               /* wrap */
+    } else {
+        for (size_t i = n; i > 0; i--)
+            if (ends[i - 1] <= from) { pick = i - 1; break; }
+        if (pick == (size_t)-1) pick = n - 1;           /* wrap */
+    }
+    if (start) *start = starts[pick];
+    if (end) *end = ends[pick];
+    return 1;
+}
+
+size_t ux_regex_count(const char *text, const char *pattern, size_t max) {
+    size_t starts[UX_REGEX_MAX_MATCHES], ends[UX_REGEX_MAX_MATCHES];
+    if (max > UX_REGEX_MAX_MATCHES) max = UX_REGEX_MAX_MATCHES;
+    if (max == 0) return 0;
+    size_t n = regex_matches(text, pattern, starts, ends, max, NULL, 0);
+    return n == (size_t)-1 ? 0 : n;
+}
+
+size_t ux_regex_count_range(const char *text, const char *pattern,
+                            size_t start, size_t end, size_t max) {
+    size_t starts[UX_REGEX_MAX_MATCHES], ends[UX_REGEX_MAX_MATCHES];
+    if (max > UX_REGEX_MAX_MATCHES) max = UX_REGEX_MAX_MATCHES;
+    size_t n = regex_matches(text, pattern, starts, ends, UX_REGEX_MAX_MATCHES, NULL, 0);
+    if (n == (size_t)-1) return 0;
+    size_t hit = 0;
+    for (size_t i = 0; i < n && hit < max; i++)
+        if (starts[i] >= start && ends[i] <= end) hit++;
+    return hit;
+}
+
+char *ux_regex_replace(const char *text, const char *pattern, const char *replacement,
+                       size_t start, size_t end, int all, size_t from,
+                       size_t *replaced, char *err, size_t errn) {
+    if (replaced) *replaced = 0;
+    size_t starts[UX_REGEX_MAX_MATCHES], ends[UX_REGEX_MAX_MATCHES];
+    size_t n = regex_matches(text, pattern, starts, ends, UX_REGEX_MAX_MATCHES, err, errn);
+    if (n == (size_t)-1) return NULL;
+    Sb out; sb_init(&out);
+    size_t pos = 0, done = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (starts[i] < start || ends[i] > end) continue;
+        if (!all && starts[i] < from) continue;
+        sb_addn(&out, text + pos, starts[i] - pos);
+        sb_add(&out, replacement ? replacement : "");
+        pos = ends[i];
+        done++;
+        if (!all) break;
+    }
+    if (done == 0) { sb_free(&out); return NULL; }
+    sb_add(&out, text + pos);
+    if (replaced) *replaced = done;
+    return out.s;
+}
+
+void ux_selection_all(UxSelection *s, const char *text) {
+    if (!s) return;
+    s->active = 1;
+    s->anchor = 0;
+    s->head = text ? strlen(text) : 0;
+}
+
+void ux_undo_init(UxUndoStack *u) { if (u) memset(u, 0, sizeof *u); }
+
+static void undo_entries_free(UxUndoEntry *v, int n) {
+    for (int i = 0; i < n; i++) free(v[i].text);
+}
+
+void ux_undo_free(UxUndoStack *u) {
+    if (!u) return;
+    undo_entries_free(u->undo, u->nundo);
+    undo_entries_free(u->redo, u->nredo);
+    memset(u, 0, sizeof *u);
+}
+
+static void undo_push(UxUndoEntry *v, int *n, const char *text, size_t a, size_t h) {
+    if (*n == UX_UNDO_MAX) {          /* bounded: drop the oldest */
+        free(v[0].text);
+        memmove(v, v + 1, (UX_UNDO_MAX - 1) * sizeof *v);
+        (*n)--;
+    }
+    v[*n].text = xstrdup(text ? text : "");
+    v[*n].anchor = a;
+    v[*n].head = h;
+    (*n)++;
+}
+
+void ux_undo_record(UxUndoStack *u, const char *text, size_t anchor, size_t head) {
+    if (!u) return;
+    undo_entries_free(u->redo, u->nredo);   /* a new edit clears redo */
+    u->nredo = 0;
+    undo_push(u->undo, &u->nundo, text, anchor, head);
+}
+
+static char *undo_take(UxUndoEntry *v, int *n, size_t *a, size_t *h) {
+    if (*n == 0) return NULL;
+    UxUndoEntry e = v[--(*n)];
+    if (a) *a = e.anchor;
+    if (h) *h = e.head;
+    return e.text;
+}
+
+char *ux_undo_prev(UxUndoStack *u, const char *current, size_t anchor, size_t head,
+                   size_t *out_anchor, size_t *out_head) {
+    if (!u) return NULL;
+    size_t a = 0, h = 0;
+    char *text = undo_take(u->undo, &u->nundo, &a, &h);
+    if (!text) return NULL;
+    undo_push(u->redo, &u->nredo, current, anchor, head);
+    if (out_anchor) *out_anchor = a;
+    if (out_head) *out_head = h;
+    return text;
+}
+
+char *ux_redo_next(UxUndoStack *u, const char *current, size_t anchor, size_t head,
+                   size_t *out_anchor, size_t *out_head) {
+    if (!u) return NULL;
+    size_t a = 0, h = 0;
+    char *text = undo_take(u->redo, &u->nredo, &a, &h);
+    if (!text) return NULL;
+    undo_push(u->undo, &u->nundo, current, anchor, head);
+    if (out_anchor) *out_anchor = a;
+    if (out_head) *out_head = h;
+    return text;
+}
+
+int ux_undo_depth(const UxUndoStack *u) { return u ? u->nundo : 0; }
+int ux_redo_depth(const UxUndoStack *u) { return u ? u->nredo : 0; }
+
+/* All ranges (primary included) as pointers, for the multi helpers. */
+static int multisel_collect(UxSelection *primary, UxSelection *v, int n,
+                            UxSelection **out, int max) {
+    int k = 0;
+    if (primary && primary->active) out[k++] = primary;
+    for (int i = 0; i < n && k < max; i++)
+        if (v[i].active) out[k++] = &v[i];
+    return k;
+}
+
+int ux_multisel_add(UxSelection *v, int *n, int max, size_t anchor, size_t head) {
+    if (!v || !n || *n >= max) return -1;
+    if (anchor > head) { size_t t = anchor; anchor = head; head = t; }
+    for (int i = 0; i < *n; i++) {
+        size_t a, b;
+        if (!ux_selection_range(&v[i], &a, &b)) continue;
+        if (a == anchor && b == head) return i;   /* already there */
+    }
+    ux_selection_start(&v[*n], anchor);
+    ux_selection_head(&v[*n], head);
+    return (*n)++;
+}
+
+int ux_multisel_next(UxSelection *primary, UxSelection *v, int *n, int max,
+                     const char *text) {
+    if (!primary || !text) return -1;
+    size_t a, b;
+    if (!ux_selection_range(primary, &a, &b)) return -1;
+    size_t len = b - a, tl = strlen(text), from = b;
+    for (int i = 0; i < *n; i++) {
+        size_t ea, eb;
+        if (ux_selection_range(&v[i], &ea, &eb) && eb > from) from = eb;
+    }
+    for (size_t pass = 0; pass < 2; pass++) {
+        size_t lo = pass == 0 ? from : 0, hi = pass == 0 ? tl : from;
+        for (size_t i = lo; i + len <= hi; i++)
+            if (!strncmp(text + i, text + a, len) && !(i == a && i + len == b))
+                return ux_multisel_add(v, n, max, i, i + len);
+    }
+    return -1;
+}
+
+char *ux_multisel_text(const UxSelection *primary, const UxSelection *v, int n,
+                       const char *text) {
+    UxSelection *all[UX_SEL_MAX];
+    int k = multisel_collect((UxSelection *)primary, (UxSelection *)v, n, all, UX_SEL_MAX);
+    if (!text) return NULL;
+    /* ascending by start so the copied text follows the buffer */
+    for (int i = 1; i < k; i++) {
+        UxSelection *cur = all[i];
+        int j = i;
+        while (j > 0 && all[j - 1]->anchor > cur->anchor) { all[j] = all[j - 1]; j--; }
+        all[j] = cur;
+    }
+    Sb out; sb_init(&out);
+    for (int i = 0; i < k; i++) {
+        char *part = ux_selection_text(all[i], text);
+        if (!part) continue;
+        if (out.len) sb_addch(&out, '\n');
+        sb_add(&out, part);
+        free(part);
+    }
+    if (!out.len) { sb_free(&out); return NULL; }
+    return out.s;
+}
+
+int ux_multisel_all(UxSelection *primary, UxSelection *v, int *n, int max,
+                    const char *text) {
+    size_t a, b;
+    if (!primary || !text || !ux_selection_range(primary, &a, &b)) return 0;
+    size_t len = b - a, tl = strlen(text);
+    if (len == 0) return 0;
+    int added = 0;
+    for (size_t i = 0; i + len <= tl; i++) {
+        if (i == a) continue;               /* the primary itself */
+        if (strncmp(text + i, text + a, len)) continue;
+        if (ux_multisel_add(v, n, max, i, i + len) >= 0) added++;
+        i += len - 1;
+    }
+    return added;
+}
+
+int ux_multisel_vertical(UxSelection *primary, UxSelection *v, int *n, int max,
+                         const char *text, int dir) {
+    size_t a, b;
+    if (!primary || !text || !ux_selection_range(primary, &a, &b)) return -1;
+    size_t ls = a;
+    while (ls > 0 && text[ls - 1] != '\n') ls--;
+    int line = 0;
+    for (size_t i = 0; i < ls; i++) if (text[i] == '\n') line++;
+    int target = line + (dir < 0 ? -1 : 1);
+    if (target < 0) return -1;
+    size_t toff = ux_line_offset(text, target);
+    if (toff >= strlen(text)) return -1;    /* past the last line */
+    size_t tlen = line_len(text, toff);
+    size_t col = a - ls;
+    if (col > tlen) col = tlen;
+    size_t width = b - a;
+    if (width > tlen - col) width = tlen - col;
+    return ux_multisel_add(v, n, max, toff + col, toff + col + width);
+}
+
+typedef char *(*MultiEditFn)(const char *text, size_t a, size_t b, void *ud);
+
+/* Shared last-to-first edit: fn returns the replacement for one range. */
+static char *multisel_edit(UxSelection *primary, UxSelection *v, int n,
+                           const char *text, MultiEditFn fn, void *ud) {
+    UxSelection *all[UX_SEL_MAX];
+    int k = multisel_collect(primary, v, n, all, UX_SEL_MAX);
+    if (!text || k == 0) return NULL;
+    for (int i = 1; i < k; i++) {          /* descending by head */
+        UxSelection *cur = all[i];
+        int j = i;
+        while (j > 0 && all[j - 1]->head > cur->head) { all[j] = all[j - 1]; j--; }
+        all[j] = cur;
+    }
+    char *cur = xstrdup(text);
+    for (int i = k - 1; i >= 0; i--) {
+        size_t a, b;
+        if (!ux_selection_range(all[i], &a, &b)) continue;
+        char *repl = fn(cur, a, b, ud);
+        if (!repl) continue;
+        size_t old = strlen(cur);
+        Sb next; sb_init(&next);
+        sb_addn(&next, cur, a);
+        sb_add(&next, repl);
+        sb_add(&next, cur + b);
+        free(repl);
+        free(cur);
+        cur = next.s;
+        size_t delta = strlen(cur) - old;
+        all[i]->anchor = a;
+        all[i]->head = b + delta;
+        for (int j = 0; j < k; j++) {
+            if (j == i || all[j]->anchor < b) continue;
+            all[j]->anchor += delta;
+            all[j]->head += delta;
+        }
+    }
+    return cur;
+}
+
+typedef struct { const char *open, *close; } SurroundOpts;
+
+static char *edit_surround(const char *text, size_t a, size_t b, void *ud) {
+    SurroundOpts *o = ud;
+    Sb s; sb_init(&s);
+    sb_add(&s, o->open);
+    sb_addn(&s, text + a, b - a);
+    sb_add(&s, o->close);
+    return s.s;
+}
+
+char *ux_multisel_surround(UxSelection *primary, UxSelection *v, int n,
+                           const char *text, const char *open, const char *close) {
+    SurroundOpts o = { open ? open : "", close ? close : "" };
+    return multisel_edit(primary, v, n, text, edit_surround, &o);
+}
+
+static void expand_range_to_lines(const char *text, UxSelection *s) {
+    size_t a, b;
+    if (!ux_selection_range(s, &a, &b)) return;
+    size_t ls = a;
+    while (ls > 0 && text[ls - 1] != '\n') ls--;
+    size_t le = b;
+    while (text[le] && text[le] != '\n') le++;
+    s->anchor = ls;
+    s->head = le;
+}
+
+typedef struct { const char *prefix; int outdent; int comment; } LineOpts;
+
+static char *edit_lines(const char *text, size_t a, size_t b, void *ud) {
+    LineOpts *o = ud;
+    size_t pl = o->prefix ? strlen(o->prefix) : 0;
+    Sb out; sb_init(&out);
+    size_t pos = a;
+    while (pos <= b) {
+        const char *nl = strchr(text + pos, '\n');
+        size_t end = nl ? (size_t)(nl - text) : strlen(text);
+        if (end > b) end = b;
+        if (o->comment) {
+            if (pl && !strncmp(text + pos, o->prefix, pl)) pos += pl;
+            else if (pl) sb_add(&out, o->prefix);
+        } else if (o->outdent) {
+            if (text[pos] == ' ') pos += (text[pos + 1] == ' ') ? 2 : 1;
+            else if (text[pos] == '\t') pos += 1;
+        } else {
+            sb_add(&out, "  ");
+        }
+        sb_addn(&out, text + pos, end - pos);
+        if (end < b && text[end] == '\n') sb_addch(&out, '\n');
+        pos = end + 1;
+        if (end >= b) break;
+    }
+    return out.s;
+}
+
+/* ---- line / selection operations ---- */
+
+const char *ux_line_op_label(UxLineOp op) {
+    switch (op) {
+        case UX_LINE_DUP:       return "duplicated";
+        case UX_LINE_MOVE_UP:   return "moved up";
+        case UX_LINE_MOVE_DOWN: return "moved down";
+        case UX_LINE_JOIN:      return "joined";
+        case UX_LINE_SPLIT:     return "split";
+        default:                return "edited";
+    }
+}
+
+/* Whole-line span covering [a,b): start of the first line, past the newline
+ * of the last one. */
+static void line_bounds(const char *t, size_t a, size_t b, size_t *ls, size_t *le) {
+    size_t len = strlen(t);
+    if (b > len) b = len;
+    size_t s = a;
+    while (s > 0 && t[s - 1] != '\n') s--;
+    size_t e = b;
+    while (e < len && t[e] != '\n') e++;
+    if (e < len && t[e] == '\n') e++;
+    *ls = s;
+    *le = e;
+}
+
+/* Owned line contents of [s,e) plus whether it ended with a newline. */
+static char **block_lines(const char *t, size_t s, size_t e, size_t *n, int *trailing) {
+    size_t cap = 8;
+    char **v = xmalloc(cap * sizeof *v);
+    *n = 0;
+    int tr = e > s && t[e - 1] == '\n';
+    size_t stop = tr ? e - 1 : e, pos = s;
+    while (pos < stop) {
+        const char *nl = memchr(t + pos, '\n', stop - pos);
+        size_t end = nl ? (size_t)(nl - (t + pos)) : stop - pos;
+        if (*n == cap) { cap *= 2; v = xrealloc(v, cap * sizeof *v); }
+        v[(*n)++] = xstrndup(t + pos, end);
+        pos += end;
+        if (pos < stop) pos++;
+    }
+    if (*n == 0) v[(*n)++] = xstrdup("");
+    *trailing = tr;
+    return v;
+}
+
+static void block_free(char **v, size_t n) {
+    for (size_t i = 0; i < n; i++) free(v[i]);
+    free(v);
+}
+
+static char *block_join(char **v, size_t n, int trailing) {
+    Sb s; sb_init(&s);
+    for (size_t i = 0; i < n; i++) {
+        if (i) sb_addch(&s, '\n');
+        sb_add(&s, v[i]);
+    }
+    if (trailing) sb_addch(&s, '\n');
+    return s.s;
+}
+
+char *ux_multisel_line_op(UxSelection *primary, UxSelection *v, int n,
+                          const char *text, UxLineOp op) {
+    UxSelection *all[UX_SEL_MAX];
+    int k = multisel_collect(primary, v, n, all, UX_SEL_MAX);
+    if (!text || k == 0) return NULL;
+    for (int i = 1; i < k; i++) {
+        UxSelection *cur = all[i];
+        int j = i;
+        while (j > 0 && all[j - 1]->head > cur->head) { all[j] = all[j - 1]; j--; }
+        all[j] = cur;
+    }
+    char *cur = xstrdup(text);
+    int changed = 0;
+    for (int i = k - 1; i >= 0; i--) {
+        size_t a = all[i]->anchor, b = all[i]->head, len = strlen(cur);
+        if (a > b) { size_t tmp = a; a = b; b = tmp; }
+        if (b > len) b = len;
+        size_t rs = a, re = b;
+        char *repl = NULL;
+        if (op == UX_LINE_DUP) {
+            if (a == b) line_bounds(cur, a, a, &rs, &re);
+            if (re <= rs) continue;
+            size_t bl = re - rs;
+            repl = xmalloc(2 * bl + 1);
+            memcpy(repl, cur + rs, bl);
+            memcpy(repl + bl, cur + rs, bl);
+            repl[2 * bl] = 0;
+        } else if (op == UX_LINE_MOVE_UP || op == UX_LINE_MOVE_DOWN) {
+            line_bounds(cur, a, b, &rs, &re);
+            if (op == UX_LINE_MOVE_UP) {
+                if (rs == 0) continue;
+                size_t prev = rs - 1;
+                while (prev > 0 && cur[prev - 1] != '\n') prev--;
+                rs = prev;
+            } else {
+                if (re >= len) continue;
+                while (re < len && cur[re] != '\n') re++;
+                if (re < len) re++;
+            }
+            size_t nl = 0;
+            int tr = 0;
+            char **bl = block_lines(cur, rs, re, &nl, &tr);
+            if (op == UX_LINE_MOVE_UP) {          /* rotate left */
+                char *first = bl[0];
+                memmove(bl, bl + 1, (nl - 1) * sizeof *bl);
+                bl[nl - 1] = first;
+            } else {                              /* rotate right */
+                char *last = bl[nl - 1];
+                memmove(bl + 1, bl, (nl - 1) * sizeof *bl);
+                bl[0] = last;
+            }
+            repl = block_join(bl, nl, tr);
+            block_free(bl, nl);
+        } else if (op == UX_LINE_JOIN) {
+            if (a == b) {
+                line_bounds(cur, a, a, &rs, &re);
+                if (re >= len) continue;
+                while (re < len && cur[re] != '\n') re++;
+                if (re < len) re++;
+            }
+            size_t nl = 0;
+            int tr = 0;
+            char **bl = block_lines(cur, rs, re, &nl, &tr);
+            Sb j; sb_init(&j);
+            for (size_t q = 0; q < nl; q++) {
+                if (q) sb_addch(&j, ' ');
+                sb_add(&j, bl[q]);
+            }
+            if (tr) sb_addch(&j, '\n');
+            repl = j.s;
+            block_free(bl, nl);
+        } else {  /* split at the head */
+            size_t head = all[i]->head;
+            if (head > len) head = len;
+            rs = re = head;
+            repl = xstrdup("\n");
+        }
+        if (!repl) continue;
+        Sb next; sb_init(&next);
+        sb_addn(&next, cur, rs);
+        sb_add(&next, repl);
+        sb_add(&next, cur + re);
+        size_t rl = strlen(repl);
+        free(repl);
+        free(cur);
+        cur = next.s;
+        size_t newlen = strlen(cur);
+        long delta = (long)newlen - (long)len;
+        all[i]->anchor = rs;
+        all[i]->head = rs + rl;
+        for (int j = 0; j < k; j++) {
+            if (j == i || all[j]->anchor < re) continue;
+            all[j]->anchor = (size_t)((long)all[j]->anchor + delta);
+            all[j]->head = (size_t)((long)all[j]->head + delta);
+        }
+        changed = 1;
+    }
+    if (!changed) { free(cur); return NULL; }
+    return cur;
+}
+
+/* ---- whitespace operations ---- */
+
+const char *ux_ws_label(UxWhitespaceOp op) {
+    switch (op) {
+        case UX_WS_TRAILING:        return "trailing whitespace trimmed";
+        case UX_WS_TABS_TO_SPACES:  return "tabs expanded";
+        case UX_WS_SPACES_TO_TABS:  return "spaces to tabs";
+        case UX_WS_CRLF_TO_LF:      return "line endings normalized to LF";
+        case UX_WS_LF_TO_CRLF:      return "line endings normalized to CRLF";
+        case UX_WS_COLLAPSE_BLANKS: return "blank lines collapsed";
+        default:                   return "whitespace edited";
+    }
+}
+
+typedef struct { UxWhitespaceOp op; int tabw; } WsOpts;
+
+static char *edit_ws(const char *text, size_t a, size_t b, void *ud) {
+    WsOpts *o = ud;
+    int tw = o->tabw < 1 ? 1 : o->tabw > 16 ? 16 : o->tabw;
+    Sb s; sb_init(&s);
+    size_t i = a;
+    if (o->op == UX_WS_TRAILING) {
+        while (i < b) {
+            const char *nl = memchr(text + i, '\n', b - i);
+            size_t end = nl ? (size_t)(nl - text) : b;
+            size_t e = end;
+            while (e > i && (text[e - 1] == ' ' || text[e - 1] == '\t')) e--;
+            sb_addn(&s, text + i, e - i);
+            if (nl) { sb_addch(&s, '\n'); i = end + 1; }
+            else { i = end; break; }
+        }
+    } else if (o->op == UX_WS_TABS_TO_SPACES) {
+        for (; i < b; i++) {
+            if (text[i] == '\t') for (int q = 0; q < tw; q++) sb_addch(&s, ' ');
+            else sb_addch(&s, text[i]);
+        }
+    } else if (o->op == UX_WS_SPACES_TO_TABS) {
+        while (i < b) {
+            if (text[i] != ' ') { sb_addch(&s, text[i++]); continue; }
+            size_t j = i;
+            while (j < b && text[j] == ' ') j++;
+            size_t n = j - i;
+            for (size_t q = 0; q < n / (size_t)tw; q++) sb_addch(&s, '\t');
+            for (size_t q = 0; q < n % (size_t)tw; q++) sb_addch(&s, ' ');
+            i = j;
+        }
+    } else if (o->op == UX_WS_CRLF_TO_LF) {
+        for (; i < b; i++) {
+            if (text[i] == '\r' && i + 1 < b && text[i + 1] == '\n') continue;
+            sb_addch(&s, text[i]);
+        }
+    } else if (o->op == UX_WS_LF_TO_CRLF) {
+        for (; i < b; i++) {
+            if (text[i] == '\n' && (s.len == 0 || s.s[s.len - 1] != '\r')) sb_addch(&s, '\r');
+            sb_addch(&s, text[i]);
+        }
+    } else {                                /* collapse blank lines */
+        while (i < b) {
+            if (text[i] != '\n') { sb_addch(&s, text[i++]); continue; }
+            size_t j = i + 1;
+            int blanks = 0;
+            while (j < b) {
+                size_t k = j;
+                while (k < b && (text[k] == ' ' || text[k] == '\t')) k++;
+                if (k < b && text[k] == '\n') { blanks++; j = k + 1; }
+                else break;
+            }
+            sb_addch(&s, '\n');
+            if (blanks > 0) sb_addch(&s, '\n');
+            i = j;
+        }
+    }
+    if (s.len == b - a && !memcmp(s.s, text + a, b - a)) { sb_free(&s); return NULL; }
+    return s.s;
+}
+
+char *ux_multisel_whitespace(UxSelection *primary, UxSelection *v, int n,
+                             const char *text, UxWhitespaceOp op, int tab_width) {
+    WsOpts o = { op, tab_width };
+    return multisel_edit(primary, v, n, text, edit_ws, &o);
+}
+
+char *ux_multisel_indent(UxSelection *primary, UxSelection *v, int n,
+                         const char *text, int outdent) {
+    if (!text) return NULL;
+    expand_range_to_lines(text, primary);
+    for (int i = 0; i < n; i++) expand_range_to_lines(text, &v[i]);
+    LineOpts o = { NULL, outdent, 0 };
+    return multisel_edit(primary, v, n, text, edit_lines, &o);
+}
+
+char *ux_multisel_comment(UxSelection *primary, UxSelection *v, int n,
+                          const char *text, const char *prefix) {
+    if (!text || !prefix || !*prefix) return NULL;
+    expand_range_to_lines(text, primary);
+    for (int i = 0; i < n; i++) expand_range_to_lines(text, &v[i]);
+    LineOpts o = { prefix, 0, 1 };
+    return multisel_edit(primary, v, n, text, edit_lines, &o);
+}
+
+int ux_multisel_remove(UxSelection *v, int *n, int idx) {
+    if (!v || !n || idx < 0 || idx >= *n) return 0;
+    memmove(&v[idx], &v[idx + 1], (size_t)(*n - idx - 1) * sizeof *v);
+    (*n)--;
+    return 1;
+}
+
+char *ux_multisel_transform(UxSelection *primary, UxSelection *v, int n,
+                            const char *text, UxTransform kind) {
+    UxSelection *all[UX_SEL_MAX];
+    int k = multisel_collect(primary, v, n, all, UX_SEL_MAX);
+    if (!text || k == 0) return NULL;
+    /* last range first: earlier offsets stay valid */
+    for (int i = 1; i < k; i++) {
+        UxSelection *cur = all[i];
+        int j = i;
+        while (j > 0 && all[j - 1]->head > cur->head) { all[j] = all[j - 1]; j--; }
+        all[j] = cur;
+    }
+    char *cur = xstrdup(text);
+    for (int i = k - 1; i >= 0; i--) {
+        size_t a, b;
+        if (!ux_selection_range(all[i], &a, &b)) continue;
+        size_t old = strlen(cur);
+        char *next = ux_transform(cur, a, b, kind);
+        if (!next) continue;
+        size_t delta = strlen(next) - old;
+        free(cur);
+        cur = next;
+        all[i]->anchor = a;
+        all[i]->head = b + delta;
+        for (int j = 0; j < k; j++) {       /* shift ranges after this one */
+            if (j == i || all[j]->anchor < b) continue;
+            all[j]->anchor += delta;
+            all[j]->head += delta;
+        }
+    }
+    return cur;
+}
+
+const char *ux_transform_label(UxTransform kind) {
+    switch (kind) {
+        case UX_XFORM_UPPER:       return "uppercase";
+        case UX_XFORM_LOWER:       return "lowercase";
+        case UX_XFORM_TITLE:       return "title case";
+        case UX_XFORM_TRIM:        return "trimmed";
+        case UX_XFORM_SORT:        return "sorted lines";
+        case UX_XFORM_SORT_UNIQUE: return "sorted and deduped lines";
+        default:                   return "transformed";
+    }
+}
+
+static int cmp_lines(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+char *ux_transform(const char *text, size_t start, size_t end, UxTransform kind) {
+    if (!text) return NULL;
+    size_t len = strlen(text);
+    if (start > end) { size_t tmp = start; start = end; end = tmp; }
+    if (end > len) end = len;
+    char *part = xstrndup(text + start, end - start);
+    if (!part[0]) { free(part); return NULL; }
+    char *res = NULL;
+    if (kind == UX_XFORM_UPPER || kind == UX_XFORM_LOWER || kind == UX_XFORM_TITLE) {
+        int word = 1;
+        for (char *c = part; *c; c++) {
+            unsigned char u = (unsigned char)*c;
+            if (kind == UX_XFORM_UPPER) *c = (char)toupper(u);
+            else if (kind == UX_XFORM_LOWER) *c = (char)tolower(u);
+            else if (isspace(u)) { word = 1; }
+            else if (word) { *c = (char)toupper(u); word = 0; }
+            else *c = (char)tolower(u);
+        }
+        res = part;
+    } else if (kind == UX_XFORM_TRIM) {
+        char *b = part, *e = part + strlen(part);
+        while (*b && isspace((unsigned char)*b)) b++;
+        while (e > b && isspace((unsigned char)e[-1])) e--;
+        res = xstrndup(b, (size_t)(e - b));
+        free(part);
+    } else {
+        /* split into lines, sort, optionally dedupe */
+        size_t n = 0, cap = 16;
+        char **lines = xmalloc(cap * sizeof *lines);
+        int trailing = part[0] && part[strlen(part) - 1] == '\n';
+        for (char *q = part; ; ) {
+            char *nl = strchr(q, '\n');
+            size_t ll = nl ? (size_t)(nl - q) : strlen(q);
+            if (n == cap) { cap *= 2; lines = xrealloc(lines, cap * sizeof *lines); }
+            lines[n++] = xstrndup(q, ll);
+            if (!nl) break;
+            q = nl + 1;
+            if (!*q) break;
+        }
+        qsort(lines, n, sizeof *lines, cmp_lines);
+        Sb out; sb_init(&out);
+        for (size_t i = 0; i < n; i++) {
+            if (kind == UX_XFORM_SORT_UNIQUE && i > 0 && !strcmp(lines[i], lines[i - 1]))
+                continue;
+            if (out.len) sb_addch(&out, '\n');
+            sb_add(&out, lines[i]);
+        }
+        for (size_t i = 0; i < n; i++) free(lines[i]);
+        if (trailing) sb_addch(&out, '\n');
+        free(lines);
+        free(part);
+        res = out.s;
+    }
+    Sb whole; sb_init(&whole);
+    sb_addn(&whole, text, start);
+    sb_add(&whole, res ? res : "");
+    sb_add(&whole, text + end);
+    free(res);
+    return whole.s;
+}
+
+size_t ux_line_offset(const char *text, int line) {
+    if (!text || line <= 0) return 0;
+    const char *p = text;
+    for (int i = 0; i < line && *p; i++) {
+        const char *nl = strchr(p, '\n');
+        if (!nl) return strlen(text);
+        p = nl + 1;
+    }
+    return (size_t)(p - text);
+}
+
+char *ux_approval_copy(const char *title, const char *target, const char *reason,
+                       const char *preview, const char *plan) {
+    Sb s; sb_init(&s);
+    if (plan && plan[0]) {
+        sb_addf(&s, "%s\n%s", title && title[0] ? title : "Plan", plan);
+    } else {
+        if (title && title[0]) sb_addf(&s, "%s\n", title);
+        if (target && target[0]) sb_addf(&s, "%s\n", target);
+        if (reason && reason[0]) sb_addf(&s, "%s\n", reason);
+        if (preview && preview[0]) sb_add(&s, preview);
+    }
+    while (s.len && s.s[s.len - 1] == '\n') s.s[--s.len] = 0;
+    if (s.len == 0) { sb_free(&s); return NULL; }
+    return s.s;
+}
+
+void ux_paste_feedback(const char *kind, char *out, size_t n) {
+    if (!out || n == 0) return;
+    snprintf(out, n, "pasted %s", kind && *kind ? kind : "text");
+}
+
+UxClipMode ux_clip_mode(int clipboard_enabled, int osc52_available) {
+    return clipboard_enabled && osc52_available ? UX_CLIP_OSC52 : UX_CLIP_REGISTER;
+}
+
+void ux_clip_feedback(const char *url, UxClipMode mode, char *out, size_t n) {
+    if (!out || n == 0) return;
+    const char *scheme = ux_link_scheme(url);
+    if (!scheme) {
+        snprintf(out, n, mode == UX_CLIP_OSC52
+                 ? "copied link"
+                 : "link saved to the yank register (clipboard off)");
+        return;
+    }
+    if (mode == UX_CLIP_OSC52)
+        snprintf(out, n, "copied %s link", scheme);
+    else
+        snprintf(out, n, "%s link saved to the yank register (clipboard off)", scheme);
+}
+
+int ux_hit_target(int y, const int *rows, const int *targets, int n) {
+    if (!rows || !targets) return -1;
+    for (int i = 0; i < n; i++)
+        if (rows[i] == y) return targets[i];
+    return -1;
+}
+
+/* Same row twice inside the platform's double-click window (500 ms). */
+int ux_is_double_click(int64_t last_ms, int prev_idx, int idx, int64_t now_ms) {
+    return idx >= 0 && idx == prev_idx && last_ms > 0 && now_ms - last_ms <= 500;
+}
+
+int ux_toast_hit(const UxToastStack *s, int x, int y, int footer_y, int width) {
+    if (!s) return -1;
+    for (int i = 0; i < s->n; i++) {
+        int ty = footer_y - 1 - i;
+        if (ty < 0) break;
+        char line[256];
+        int w = ux_toast_line(&s->v[i], line, sizeof line);
+        if (w > width - 2) w = width - 2;
+        int x0 = width - 1 - w;
+        if (y == ty && x >= x0 && x < x0 + w) return i;
+    }
+    return -1;
+}
+
+char *ux_bidi_clip(const char *s, int width) {
+    if (!s) return xstrdup("");
+    Sb out; sb_init(&out);
+    const char *p = s;
+    for (;;) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        char *line = xstrndup(p, len);
+        char *disp = utf8_bidi_display(line);
+        char *cut = ellipsize(disp ? disp : "", width);
+        if (out.len) sb_addch(&out, '\n');
+        sb_add(&out, cut);
+        free(line); free(disp); free(cut);
+        if (!nl) break;
+        p = nl + 1;
+    }
+    return out.s;
+}
+
 const char *ux_mode_label(UxMode m) {
     switch (m) {
         case UX_MODE_MANUAL:      return "manual";
@@ -482,6 +1692,34 @@ const char *ux_mode_pill(UxMode m) {
         case UX_MODE_DONT_ASK:    return "⏵⏵ don't ask mode on";
         default:                  return NULL;
     }
+}
+
+void ux_settings_leave_prompt(int changed, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "Leave with %d change%s? Enter = leave · Esc = keep editing",
+             changed, changed == 1 ? "" : "s");
+}
+
+void ux_settings_import_summary(int applied, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "Imported %d setting change%s", applied, applied == 1 ? "" : "s");
+}
+
+void ux_settings_profile_label(const char *active, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "active: %s", active && active[0] ? active : "custom");
+}
+
+void ux_profile_row(const char *name, const char *active, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "%s%s", name ? name : "",
+             active && name && !strcmp(name, active) ? " · active" : "");
+}
+
+void ux_settings_key_help(char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n,
+             "↑/↓ select · ←/→ or Space adjust · / search · r reset row · R reset all · p profiles · ? help · Esc close");
 }
 
 /* Shift+Tab cycle, matching the observed Claude Code cycle
@@ -652,6 +1890,11 @@ int ux_hyperlinks_supported(void) {
     return ct && *ct;
 }
 
+int ux_transient_activity(const char *s) {
+    return s && (!strcmp(s, "Waiting for the model") ||
+                 !strcmp(s, "Waiting for the provider"));
+}
+
 /* ---------- display helpers ---------- */
 
 void ux_collapse_note(char *buf, size_t n, size_t extra_lines) {
@@ -665,7 +1908,17 @@ int ux_paste_should_collapse(size_t len, size_t lines) {
 int ux_hist_match(const char *entry, const char *query) {
     if (!entry) return 0;
     if (!query || !*query) return 1;
-    return strcasestr(entry, query) != NULL;
+    if (strcasestr(entry, query)) return 1;
+    /* NFC/NFD spellings are the same text: compare decomposed and lowered */
+    char *he = utf8_nfd_simple(entry), *hq = utf8_nfd_simple(query);
+    int hit = 0;
+    if (he && hq) {
+        char *lhe = str_lower(he), *lhq = str_lower(hq);
+        hit = strstr(lhe, lhq) != NULL;
+        free(lhe); free(lhq);
+    }
+    free(he); free(hq);
+    return hit;
 }
 
 int ux_hist_search(char *const *hist, size_t n, int start,
@@ -726,15 +1979,152 @@ static const char *THEME_NAMES[] = {
     "dark-ansi", "light-ansi"
 };
 
+#define UX_MAX_CUSTOM_THEMES 8
+typedef struct {
+    char name[32];
+    int slot[UXC_SLOT_COUNT];
+} CustomTheme;
+
+static CustomTheme g_custom[UX_MAX_CUSTOM_THEMES];
+static size_t g_ncustom = 0;
 static size_t g_theme = 0;
+static int g_preview[UXC_SLOT_COUNT];
+static int g_preview_active = 0;
+static size_t builtin_theme_count(void);
+
+void ux_theme_preview(const int slots[UXC_SLOT_COUNT]) {
+    if (!slots) return;
+    for (int i = 0; i < UXC_SLOT_COUNT; i++) g_preview[i] = slots[i];
+    g_preview_active = 1;
+}
+
+void ux_theme_preview_end(void) { g_preview_active = 0; }
+
+int ux_theme_slots(size_t idx, int slots[UXC_SLOT_COUNT]) {
+    if (!slots || idx >= ux_theme_count()) return -1;
+    if (idx < builtin_theme_count()) {
+        for (int i = 0; i < UXC_SLOT_COUNT; i++) slots[i] = THEMES[idx].slot[i];
+    } else {
+        size_t custom = idx - builtin_theme_count();
+        for (int i = 0; i < UXC_SLOT_COUNT; i++) slots[i] = g_custom[custom].slot[i];
+    }
+    return 0;
+}
+
+int ux_theme_is_custom(size_t idx) { return idx >= builtin_theme_count() && idx < ux_theme_count(); }
+
+static const char *const THEME_COLOR_NAMES[] = {
+    "default", "gray", "cyan", "green", "red", "yellow", "blue", "magenta",
+};
+
+const char *ux_theme_color_name(int color) {
+    return color >= 0 && color < (int)(sizeof THEME_COLOR_NAMES / sizeof THEME_COLOR_NAMES[0])
+               ? THEME_COLOR_NAMES[color]
+               : "default";
+}
+
+const char *ux_theme_category_name(int category) {
+    switch (category) {
+        case UX_THEME_BUILTIN:   return "built-in";
+        case UX_THEME_CUSTOM:    return "custom";
+        case UX_THEME_RECENT:    return "recent";
+        case UX_THEME_FAVORITES: return "favorites";
+        default:                 return "all";
+    }
+}
+
+int ux_theme_matches(size_t idx, const char *query) {
+    if (!query || !query[0]) return 1;
+    if (strcasestr(ux_theme_name(idx), query)) return 1;
+    int slots[UXC_SLOT_COUNT];
+    if (ux_theme_slots(idx, slots) != 0) return 0;
+    for (int i = 0; i < UXC_SLOT_COUNT; i++)
+        if (strcasestr(ux_theme_color_name(slots[i]), query)) return 1;
+    return 0;
+}
+
+static int name_in_list(const char *name, const char *const *list, int n) {
+    for (int i = 0; i < n; i++) if (list[i] && !strcmp(name, list[i])) return 1;
+    return 0;
+}
+
+int ux_theme_in_category(size_t idx, int category, const char *const *recent, int nrecent,
+                         const char *const *favorites, int nfavorites) {
+    const char *name = ux_theme_name(idx);
+    switch (category) {
+        case UX_THEME_BUILTIN:   return !ux_theme_is_custom(idx);
+        case UX_THEME_CUSTOM:    return ux_theme_is_custom(idx);
+        case UX_THEME_RECENT:    return name_in_list(name, recent, nrecent);
+        case UX_THEME_FAVORITES: return name_in_list(name, favorites, nfavorites);
+        default:                 return 1;
+    }
+}
+
+void ux_theme_preview_label(size_t idx, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    int slots[UXC_SLOT_COUNT];
+    if (ux_theme_slots(idx, slots) != 0) { buf[0] = 0; return; }
+    snprintf(buf, n, "a:%s s:%s e:%s m:%s", ux_theme_color_name(slots[UXC_ACCENT]),
+             ux_theme_color_name(slots[UXC_SUCCESS]), ux_theme_color_name(slots[UXC_ERROR]),
+             ux_theme_color_name(slots[UXC_MENTION]));
+}
+
+int ux_theme_mark_remove(char marks[][32], int *n, const char *name) {
+    if (!marks || !n || !name) return 0;
+    for (int i = 0; i < *n; i++) {
+        if (strcmp(marks[i], name)) continue;
+        for (int j = i; j + 1 < *n; j++) memcpy(marks[j], marks[j + 1], 32);
+        (*n)--;
+        return 1;
+    }
+    return 0;
+}
+
+void ux_theme_mark_add(char marks[][32], int *n, const char *name, int max) {
+    if (!marks || !n || !name || !name[0] || max <= 0) return;
+    (void)ux_theme_mark_remove(marks, n, name);
+    if (*n >= max) (*n)--;
+    for (int i = *n; i > 0; i--) memcpy(marks[i], marks[i - 1], 32);
+    snprintf(marks[0], 32, "%s", name);
+    (*n)++;
+}
+
+void ux_theme_mark_prune(char marks[][32], int *n, int max) {
+    if (!marks || !n) return;
+    int out = 0;
+    for (int i = 0; i < *n && out < max; i++) {
+        if (!marks[i][0] || ux_theme_find(marks[i]) < 0) continue;
+        int duplicate = 0;
+        for (int j = 0; j < out; j++) if (!strcmp(marks[j], marks[i])) duplicate = 1;
+        if (duplicate) continue;
+        if (out != i) memcpy(marks[out], marks[i], 32);
+        out++;
+    }
+    *n = out;
+}
+
+void ux_theme_import_summary(int changes, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "Imported %d theme change%s", changes, changes == 1 ? "" : "s");
+}
+
+static size_t builtin_theme_count(void) { return sizeof THEMES / sizeof THEMES[0]; }
 
 size_t ux_theme_count(void) {
-    return sizeof THEMES / sizeof THEMES[0];
+    return builtin_theme_count() + g_ncustom;
 }
 
 const char *ux_theme_name(size_t idx) {
-    if (idx >= ux_theme_count()) return "?";
-    return THEME_NAMES[idx];
+    if (idx < builtin_theme_count()) return THEME_NAMES[idx];
+    idx -= builtin_theme_count();
+    return idx < g_ncustom ? g_custom[idx].name : "?";
+}
+
+int ux_theme_find(const char *name) {
+    if (!name) return -1;
+    for (size_t i = 0; i < ux_theme_count(); i++)
+        if (!strcasecmp(name, ux_theme_name(i))) return (int)i;
+    return -1;
 }
 
 void ux_theme_set(size_t idx) {
@@ -743,9 +2133,36 @@ void ux_theme_set(size_t idx) {
 
 size_t ux_theme_get(void) { return g_theme; }
 
+void ux_theme_clear_custom(void) {
+    g_ncustom = 0;
+    if (g_theme >= ux_theme_count()) g_theme = 0;
+}
+
+int ux_theme_add_custom(const char *name, const int slots[UXC_SLOT_COUNT], char *err, size_t errn) {
+    if (!name || !name[0] || strlen(name) >= sizeof g_custom[0].name) {
+        if (err && errn) snprintf(err, errn, "theme name must be 1-%d characters", (int)sizeof g_custom[0].name - 1);
+        return -1;
+    }
+    if (ux_theme_find(name) >= 0) {
+        if (err && errn) snprintf(err, errn, "theme \"%s\" already exists", name);
+        return -1;
+    }
+    if (g_ncustom >= UX_MAX_CUSTOM_THEMES) {
+        if (err && errn) snprintf(err, errn, "too many custom themes (max %d)", UX_MAX_CUSTOM_THEMES);
+        return -1;
+    }
+    snprintf(g_custom[g_ncustom].name, sizeof g_custom[g_ncustom].name, "%s", name);
+    for (int i = 0; i < UXC_SLOT_COUNT; i++) g_custom[g_ncustom].slot[i] = slots[i];
+    g_ncustom++;
+    return 0;
+}
+
 int ux_color(UxColorSlot slot) {
     if (slot >= UXC_SLOT_COUNT) return FG_DEFAULT;
-    return THEMES[g_theme].slot[slot];
+    if (g_preview_active) return g_preview[slot];
+    if (g_theme < builtin_theme_count()) return THEMES[g_theme].slot[slot];
+    size_t custom = g_theme - builtin_theme_count();
+    return custom < g_ncustom ? g_custom[custom].slot[slot] : FG_DEFAULT;
 }
 
 UxPromptGeometry ux_prompt_geometry(const char *buf, int width) {
@@ -763,4 +2180,65 @@ UxPromptGeometry ux_prompt_geometry(const char *buf, int width) {
     if (caret < g.text_x) caret = g.text_x;
     g.caret = caret;
     return g;
+}
+
+/* ---- plan note, revision history and approval mode (from main) ---- */
+
+char *ux_plan_note(const char *comment, const char *plan, int edited) {
+    Sb s; sb_init(&s);
+    if (comment && comment[0]) sb_add(&s, comment);
+    if (edited && plan && plan[0]) {
+        if (s.len) sb_add(&s, "\n\n");
+        sb_addf(&s, "Edited plan:\n%s", plan);
+    }
+    if (s.len == 0) { sb_free(&s); return NULL; }
+    return s.s;
+}
+
+void ux_plan_history_free(UxPlanHistory *h) {
+    if (!h) return;
+    for (size_t i = 0; i < h->n; i++) free(h->v[i]);
+    free(h->v);
+    h->v = NULL; h->n = h->cap = h->sel = 0;
+}
+
+size_t ux_plan_history_push(UxPlanHistory *h, const char *plan) {
+    if (!h || !plan) return h ? h->sel : 0;
+    if (h->n && !strcmp(h->v[h->n - 1], plan)) { h->sel = h->n - 1; return h->sel; }
+    if (h->n == UX_PLAN_HISTORY_MAX) {
+        free(h->v[0]);
+        memmove(h->v, h->v + 1, (h->n - 1) * sizeof *h->v);
+        h->n--;
+    }
+    if (h->n == h->cap) {
+        h->cap = h->cap ? h->cap * 2 : 4;
+        h->v = xrealloc(h->v, h->cap * sizeof *h->v);
+    }
+    h->v[h->n++] = xstrdup(plan);
+    h->sel = h->n - 1;
+    return h->sel;
+}
+
+const char *ux_plan_history_current(const UxPlanHistory *h) {
+    if (!h || h->n == 0) return NULL;
+    return h->v[h->sel < h->n ? h->sel : h->n - 1];
+}
+
+int ux_plan_history_step(UxPlanHistory *h, int delta) {
+    if (!h || h->n == 0 || delta == 0) return 0;
+    size_t want = h->sel;
+    if (delta < 0) {
+        size_t d = (size_t)(-delta);
+        want = d > h->sel ? 0 : h->sel - d;
+    } else {
+        size_t d = (size_t)delta;
+        want = d >= h->n - h->sel ? h->n - 1 : h->sel + d;
+    }
+    if (want == h->sel) return 0;
+    h->sel = want;
+    return 1;
+}
+
+UxMode ux_plan_approval_mode(int accept_edits) {
+    return accept_edits ? UX_MODE_ACCEPT_EDITS : UX_MODE_MANUAL;
 }
