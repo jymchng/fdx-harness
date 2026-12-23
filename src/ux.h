@@ -563,6 +563,12 @@ int ux_theme_matches(size_t idx, const char *query);
 int ux_theme_in_category(size_t idx, int category, const char *const *recent, int nrecent,
                          const char *const *favorites, int nfavorites);
 void ux_theme_preview_label(size_t idx, char *buf, size_t n);
+/* Favorites/recent list helpers: add-to-front, remove, and prune empty,
+ * duplicate or no-longer-existing theme names, capped at max. */
+#define UX_THEME_MARK_MAX 8
+void ux_theme_mark_add(char marks[][32], int *n, const char *name, int max);
+int ux_theme_mark_remove(char marks[][32], int *n, const char *name);
+void ux_theme_mark_prune(char marks[][32], int *n, int max);
 /* Import confirmation for the /theme command. */
 void ux_theme_import_summary(int changes, char *buf, size_t n);
 /* active theme selection (persisted via config in the app layer) */

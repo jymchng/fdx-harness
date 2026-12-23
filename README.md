@@ -200,7 +200,7 @@ External providers run over HTTP through `src/agent/provider_http.c`: it spawns 
 
 Theme transfer: `/theme export` prints all custom themes, `/theme export=<name>` prints a shareable single-theme snippet, and `/theme import=<json>` previews an import without writing (`import=rename:`, `import=replace:` or `import=skip:` chooses the conflict rule). `/theme import_apply` commits it atomically and `/theme import_cancel` discards it; the settings file keeps its unknown keys.
 
-The picker is also a gallery: `/` searches theme names and color roles, `f` cycles all / built-in / custom / recent / favorites, and `*` favorites the selected theme (remembered for the session). Each row shows a compact palette (`a:accent s:success e:error m:mention`):
+The picker is also a gallery: `/` searches theme names and color roles, `f` cycles all / built-in / custom / recent / favorites, and `*` favorites the selected theme. Favorites and recents persist in `settings.json` (`themeFavorites`, `themeRecent`), capped at 8, pruned of empty/duplicate/unknown names, and written atomically without disturbing other keys. Each row shows a compact palette (`a:accent s:success e:error m:mention`):
 
 ```json
 {

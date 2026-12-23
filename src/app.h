@@ -115,11 +115,6 @@ typedef struct {
     char theme_import_conflict[16];
     char theme_import_preview[512];
     int theme_import_ready;
-    /* Session-level gallery memory (kept when the popup closes). */
-    char theme_recent[8][32];
-    int theme_nrecent;
-    char theme_favorites[8][32];
-    int theme_nfavorites;
     /* /config import=<json> is previewed first; import_apply commits it. */
     char config_import_json[4096];
     char config_import_conflict[16];

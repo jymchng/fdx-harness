@@ -420,6 +420,29 @@ static int theme_color_index(const JVal *value) {
     return -1;
 }
 
+static int theme_marks_parse(JVal *value, char out[][32], int max) {
+    if (!value || value->t != J_ARR) return 0;
+    int count = 0;
+    for (size_t i = 0; i < value->n && count < max; i++) {
+        if (value->items[i]->t != J_STR) continue;
+        const char *name = value->items[i]->str;
+        if (!name[0] || strlen(name) >= 32) continue;
+        int duplicate = 0;
+        for (int j = 0; j < count; j++) if (!strcmp(out[j], name)) duplicate = 1;
+        if (!duplicate) snprintf(out[count++], 32, "%s", name);
+    }
+    return count;
+}
+
+static void settings_apply_theme_marks(Config *c, JVal *o) {
+    JVal *favorites = j_obj_get(o, "themeFavorites");
+    if (!favorites) favorites = j_obj_get(o, "theme_favorites");
+    if (favorites) c->ntheme_favorites = theme_marks_parse(favorites, c->theme_favorites, FDX_MAX_THEME_MARKS);
+    JVal *recent = j_obj_get(o, "themeRecent");
+    if (!recent) recent = j_obj_get(o, "theme_recent");
+    if (recent) c->ntheme_recent = theme_marks_parse(recent, c->theme_recent, FDX_MAX_THEME_MARKS);
+}
+
 static void settings_apply_themes(Config *c, JVal *themes) {
     for (size_t i = 0; i < themes->n; i++) {
         const char *name = themes->keys[i];
@@ -493,6 +516,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     if (theme[0]) snprintf(c->theme, sizeof c->theme, "%s", theme);
     JVal *themes = j_obj_get(o, "themes");
     if (themes && themes->t == J_OBJ) settings_apply_themes(c, themes);
+    settings_apply_theme_marks(c, o);
     JVal *v;
     if ((v = j_obj_get(o, "animation"))) {
         c->animation = j_as_bool(v, c->animation);
@@ -1550,6 +1574,21 @@ int config_theme_save(const char *path, const char *theme) {
     if (!path || !*path || !theme) return -1;
     JVal *root = settings_root_load(path);
     j_obj_set(root, "theme", j_str(theme));
+    return settings_root_store(path, root);
+}
+
+int config_theme_marks_save(const char *path, const char *const *favorites, int nfavorites,
+                            const char *const *recent, int nrecent) {
+    if (!path || !*path) return -1;
+    JVal *root = settings_root_load(path);
+    JVal *fav = j_arr();
+    for (int i = 0; i < nfavorites && i < FDX_MAX_THEME_MARKS; i++)
+        if (favorites[i] && favorites[i][0]) j_arr_add(fav, j_str(favorites[i]));
+    JVal *rec = j_arr();
+    for (int i = 0; i < nrecent && i < FDX_MAX_THEME_MARKS; i++)
+        if (recent[i] && recent[i][0]) j_arr_add(rec, j_str(recent[i]));
+    j_obj_set(root, "themeFavorites", fav);
+    j_obj_set(root, "themeRecent", rec);
     return settings_root_store(path, root);
 }
 
