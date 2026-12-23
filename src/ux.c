@@ -23,6 +23,7 @@
  * multi-session). Order = menu order. */
 const UxCmd UX_COMMANDS[] = {
     { "/help",        "",          "Show help and available commands", 0 },
+    { "/keybindings", "",          "Show keyboard shortcuts", 0 },
     { "/clear",       "",          "Clear conversation and start fresh", 0 },
     { "/compact",     "[focus]",   "Compact the model history and keep a summary", 0 },
     { "/context",     "",          "Show context usage breakdown", 0 },
@@ -70,6 +71,16 @@ static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
 const char *ux_command_arg_hint(const char *name) {
     const UxCmd *c = ux_command_find(name);
     return c && c->args ? c->args : "";
+}
+
+const char *ux_keybinding_help(void) {
+    return "Keybindings:\n"
+           "  Enter send · Alt+Enter/Ctrl+J newline · Esc interrupt · Esc Esc clear draft\n"
+           "  Ctrl+C interrupt/clear/exit · Ctrl+D exit · Ctrl+R history search\n"
+           "  Ctrl+O transcript · Ctrl+G Agents Hub · Ctrl+S stash · Ctrl+_ undo\n"
+           "  Shift+Tab permission mode · Ctrl+X Ctrl+E external editor · ? help\n"
+           "  ↑/↓ history · Tab complete · @ mention · / commands · ! shell · # note\n"
+           "  PgUp/PgDn scroll · Home/End jump · Ctrl+L redraw";
 }
 
 /* ---------- dynamic command storage (skills) ---------- */
