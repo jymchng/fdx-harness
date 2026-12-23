@@ -53,6 +53,9 @@ int ux_command_ghost_extra(const char *token);
 const char *ux_command_arg_hint(const char *name);
 /* Multiline keyboard-shortcut reference shown by /keybindings. */
 const char *ux_keybinding_help(void);
+/* Prompt sent to the agent by /code-review and /security-review; focus may be
+ * NULL. Caller frees. */
+char *ux_review_prompt(int security, const char *focus);
 
 /* ---------- dynamic commands (skills) ---------- */
 

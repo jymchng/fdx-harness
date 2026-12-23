@@ -3790,6 +3790,11 @@ void app_do_command(App *ap, const char *line) {
             sys_msg(ap, "Reverted last file change.");
         else
             sys_msg(ap, "Nothing to undo.");
+    } else if (!strcmp(cmd, "/code-review") || !strcmp(cmd, "/security-review")) {
+        if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
+        char *prompt = ux_review_prompt(!strcmp(cmd, "/security-review"), arg);
+        app_send_user_message(ap, ap->cur, prompt, NULL, 0);
+        free(prompt);
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
     else if (!strcmp(cmd, "/rename")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }

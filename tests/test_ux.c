@@ -1613,6 +1613,20 @@ static void test_emoji_shortcodes(void) {
     CHECK(ux_emoji_complete("nope", completed, sizeof completed) == -1);
 }
 
+/* /code-review and /security-review prompts differ and take a focus */
+static void test_review_prompts(void) {
+    char *r = ux_review_prompt(0, NULL);
+    CHECK(r && strstr(r, "git diff") && strstr(r, "Do not edit files"));
+    CHECK(r && !strstr(r, "security"));
+    free(r);
+    r = ux_review_prompt(1, "the paste path");
+    CHECK(r && strstr(r, "security") && strstr(r, "Focus on: the paste path."));
+    free(r);
+    r = ux_review_prompt(0, "");
+    CHECK(r && !strstr(r, "Focus on:"));
+    free(r);
+}
+
 int main(void) {
     test_command_registry();
     test_emoji_shortcodes();
@@ -1631,6 +1645,7 @@ int main(void) {
     test_hyperlinks();
     test_transient_activity();
     test_image_paths();
+    test_review_prompts();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
     return fails ? 1 : 0;
