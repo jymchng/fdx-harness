@@ -52,6 +52,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/cost",        "",          "Show token usage for this session", 0 },
     { "/bg",          "",          "Send the current session to the background", 0 },
     { "/focus",       "",          "Show only the last prompt, tool summary and reply", 0 },
+    { "/terminal-setup", "",        "How to enable Shift+Enter in your terminal", 0 },
     { "/recap",       "",          "Summarize the conversation so far", 0 },
     { "/reload-skills", "",        "Re-scan SKILL.md files and rebuild the menu", 0 },
     { "/init",        "",          "Create a starter AGENTS.md memory file", 0 },
@@ -730,6 +731,26 @@ int ux_key_action(const char *name) {
 
 const char *ux_key_action_list(void) {
     return "hub, transcript, search, model, tasks, paste_yank";
+}
+
+char *ux_terminal_setup_text(const char *term) {
+    Sb b; sb_init(&b);
+    const char *t = term ? term : "";
+    sb_add(&b, "Shift+Enter (newline):\n");
+    if (strstr(t, "iTerm"))
+        sb_add(&b, "  iTerm2: Settings > Profiles > Keys > Key Mappings, map Shift+Enter to Send Text with a newline.\n");
+    else if (strstr(t, "vscode") || strstr(t, "Visual Studio Code"))
+        sb_add(&b, "  VS Code: enable \"terminal.integrated.sendKeybindingsToShell\" for this profile.\n");
+    else if (strstr(t, "Apple_Terminal"))
+        sb_add(&b, "  Terminal.app cannot report Shift+Enter; use Alt+Enter instead.\n");
+    else if (strstr(t, "kitty") || strstr(t, "WezTerm") || strstr(t, "ghostty"))
+        sb_add(&b, "  This terminal already reports Shift+Enter (kitty keyboard protocol).\n");
+    else if (strstr(t, "Zed"))
+        sb_add(&b, "  Zed reports Shift+Enter through the kitty protocol.\n");
+    else
+        sb_add(&b, "  Enable the kitty keyboard protocol (CSI-u) or xterm modifyOtherKeys in your terminal.\n");
+    sb_add(&b, "\nfdx always accepts Alt+Enter and Ctrl+J for a newline, in every terminal.\n");
+    return b.s;
 }
 
 /* ---------- permission modes ---------- */

@@ -1737,6 +1737,22 @@ static void test_keybindings(void) {
     CHECK(strstr(ux_key_action_list(), "hub") != NULL);
 }
 
+/* /terminal-setup gives per-terminal advice and always the universal keys */
+static void test_terminal_setup_text(void) {
+    char *t = ux_terminal_setup_text("iTerm.app");
+    CHECK(t && strstr(t, "iTerm2") && strstr(t, "Alt+Enter") && strstr(t, "Ctrl+J"));
+    free(t);
+    t = ux_terminal_setup_text("Apple_Terminal");
+    CHECK(t && strstr(t, "cannot report Shift+Enter"));
+    free(t);
+    t = ux_terminal_setup_text("kitty");
+    CHECK(t && strstr(t, "already reports Shift+Enter"));
+    free(t);
+    t = ux_terminal_setup_text(NULL);
+    CHECK(t && strstr(t, "kitty keyboard protocol") && strstr(t, "Ctrl+J"));
+    free(t);
+}
+
 int main(void) {
     test_command_registry();
     test_emoji_shortcodes();
@@ -1762,6 +1778,7 @@ int main(void) {
     test_toast_list_text();
     test_bug_report_text();
     test_review_prompts();
+    test_terminal_setup_text();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
     return fails ? 1 : 0;
