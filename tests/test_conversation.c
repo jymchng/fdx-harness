@@ -578,6 +578,17 @@ int main(void) {
         ls = render_md("- item\n  > quoted", 80);
         CHECK(has(ls, "▎ quoted"));
         free(ls);
+        /* setext headings are headings, not text plus a rule */
+        char *st = render_md("Title\n=====\n\nSub\n---", 80);
+        CHECK(has(st, "● Title\n"));
+        CHECK(has(st, "  Sub\n"));
+        CHECK(!has(st, "====="));
+        CHECK(!has(st, "─"));
+        free(st);
+        st = render_md("## H2 ##", 80);
+        CHECK(has(st, "H2"));
+        CHECK(!has(st, "##"));
+        free(st);
         char *o = render_md("```c\nint main(void) {\n    return 0;\n}\n```", 80);
         CHECK(has(o, "● int main(void) {\n"));
         CHECK(has(o, "\n      return 0;\n"));

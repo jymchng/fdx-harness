@@ -552,6 +552,33 @@ static int md_fence(const char *s, char *ch, size_t *len) {
     return 1;
 }
 
+static int md_list_item(const char *s, int *level, int *ordered, int *num, const char **text);
+static int md_quote(const char *s);
+static int md_html_block(const char *s);
+
+/* Setext heading: a text line underlined by = (level 1) or - (level 2).
+ * Standalone rules and list/quote/fence starts are not headings. */
+static int md_setext(char **lines, size_t n, size_t i, const char **text) {
+    if (i + 1 >= n || md_blank_line(lines[i])) return 0;
+    const char *u = md_skip_ws(lines[i + 1]);
+    char c = *u;
+    if (c != '=' && c != '-') return 0;
+    size_t r = 0;
+    while (u[r] == c) r++;
+    if (r == 0) return 0;
+    const char *q = u + r;
+    while (*q == ' ' || *q == '\t' || *q == '\r') q++;
+    if (*q) return 0;
+    int lv, ord, num;
+    const char *it;
+    char fch;
+    size_t fl;
+    if (md_list_item(lines[i], &lv, &ord, &num, &it) || md_quote(lines[i]) ||
+        md_fence(lines[i], &fch, &fl) || md_html_block(lines[i])) return 0;
+    *text = lines[i];
+    return 1;
+}
+
 static int md_heading(const char *s, const char **text) {
     s = md_skip_ws(s);
     size_t n = 0;
@@ -1104,6 +1131,13 @@ static void md_render(SegLines *out, int width, const char *text, int cont) {
                 md_code_line(&md, lines[i], 0);
                 i++;
             }
+            continue;
+        }
+        const char *st;
+        if (md_setext(lines, n, i, &st)) {
+            md_blank(&md);
+            md_heading_block(&md, st);
+            i += 2;
             continue;
         }
         const char *ht;

@@ -183,3 +183,14 @@ the item text; fence markers inside an item are dropped while code lines stay,
 and `>` lines render with the quote gutter. Task-list checkboxes stay literal
 (`- [ ]`, `- [x]`), like the reference. Captures:
 `research/fdx/parity-markdown/cc-lists.ansi` and `fdx-lists.ansi`.
+
+## Headings and rules
+
+ATX headings render without the hashes (a closing hash run is stripped) and
+are marked once per block. Setext headings - a text line underlined by `===`
+or `---` - are recognized as headings too, so the underline never turns into a
+horizontal rule by accident. Thematic breaks (`---`, `***`, `___`) render as
+fdx's dim rule line; the reference draws a short literal `---`, which is kept
+as a deliberate style difference (fdx's rule reads better and does not look
+like text). Captures: `research/fdx/parity-markdown/cc-headings.ansi` and
+`fdx-headings.ansi`.
