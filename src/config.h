@@ -95,6 +95,7 @@ typedef struct Config {
     int  tab_width;                   /* [ui] tab_width / FDX_TAB_WIDTH */
     int  ambiguous_width;             /* 0 auto, 1 narrow, 2 wide */
     int  auto_scroll;
+    char update_auto[16];            /* [update] auto: false|true|check */
 
     char default_model[64];
     char provider[FDX_PROVIDER_ID_MAX];
