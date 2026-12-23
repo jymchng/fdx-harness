@@ -41,6 +41,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/undo",        "",          "Undo the last file change", 0 },
     { "/memory",      "",          "Show memory files and session notes", 0 },
     { "/statusline",  "[template|clear]", "Set the footer status line template", 0 },
+    { "/skills",      "",          "List available skills and their sources", 0 },
     { "/rename",      "<name>",    "Rename this session", 0 },
     { "/resume",      "",          "Open the session picker", 0 },
     { "/rewind",      "",          "Restore conversation/code to a checkpoint", 0 },

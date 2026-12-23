@@ -3810,6 +3810,10 @@ void app_do_command(App *ap, const char *line) {
             sys_msg_error(ap, "Status line set, but it could not be saved to settings.json.");
         else sys_msg(ap, "Status line updated.");
         ap->dirty = 1;
+    } else if (!strcmp(cmd, "/skills")) {
+        char *text = skills_list_text(&ap->skills);
+        sys_msg(ap, text);
+        free(text);
     }
     else if (!strcmp(cmd, "/rename")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
