@@ -4193,9 +4193,6 @@ void app_do_command(App *ap, const char *line) {
     } else if (!strcmp(cmd, "/subtask")) {
         if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
         if (!arg[0]) { sys_msg_error(ap, "Usage: /subtask <task>"); return; }
-    } else if (!strcmp(cmd, "/btw")) {
-        if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
-        if (!arg[0]) { sys_msg_error(ap, "Usage: /btw <question>"); return; }
         char sock[700], name[64], err[160] = "";
         pthread_mutex_lock(&ap->smgr_mx);
         session_socket_path(&ap->smgr.rt, ap->cur->id, sock, sizeof sock);
@@ -4205,6 +4202,14 @@ void app_do_command(App *ap, const char *line) {
         int rc = tui_hub_spawn(ap->cur, sock, "coder", task, name, sizeof name, err, sizeof err);
         free(task);
         if (rc == 0) sys_msg(ap, xstrdupf("Spawned subagent %s.", name));
+        else sys_msg_error(ap, err[0] ? err : "Could not spawn a subagent.");
+    } else if (!strcmp(cmd, "/btw")) {
+        if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
+        if (!arg[0]) { sys_msg_error(ap, "Usage: /btw <question>"); return; }
+        char sock[700], name[64], err[160] = "";
+        pthread_mutex_lock(&ap->smgr_mx);
+        session_socket_path(&ap->smgr.rt, ap->cur->id, sock, sizeof sock);
+        pthread_mutex_unlock(&ap->smgr_mx);
         char *task = xstrdupf("Side question about %s. Answer briefly and do not "
                               "modify files: %s",
                               ap->cur->task[0] ? ap->cur->task : "this session", arg);
