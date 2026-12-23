@@ -3881,6 +3881,12 @@ void app_do_command(App *ap, const char *line) {
     else if (!strcmp(cmd, "/debug")) cmd_debug(ap);
     else if (!strcmp(cmd, "/cost")) cmd_cost(ap);
     else if (!strcmp(cmd, "/bg")) hub_enter(ap);
+    else if (!strcmp(cmd, "/recap")) {
+        if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
+        char *text = conv_recap_text(&ap->cur->conv);
+        sys_msg(ap, text);
+        free(text);
+    }
     else if (!strcmp(cmd, "/init")) cmd_init(ap);
     else if (!strcmp(cmd, "/reload-skills")) {
         /* pick up SKILL.md files added or edited since startup */
