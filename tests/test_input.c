@@ -162,8 +162,11 @@ static void test_history_persistence(void) {
     ed_free(&e);
 
     /* only the newest ED_HISTORY_MAX entries survive a load */
-    for (int i = 0; i < ED_HISTORY_MAX + 5; i++)
-        ed_history_append(path, xstrdupf("entry-%d", i));
+    for (int i = 0; i < ED_HISTORY_MAX + 5; i++) {
+        char entry[16];
+        snprintf(entry, sizeof entry, "entry-%d", i);
+        ed_history_append(path, entry);   /* does not take ownership */
+    }
     Editor e2; ed_init(&e2);
     ed_history_load(&e2, path);
     CHECK(e2.nh == ED_HISTORY_MAX);

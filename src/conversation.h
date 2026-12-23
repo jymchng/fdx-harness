@@ -135,6 +135,10 @@ char *conv_recap_text(const Conv *c);
  * detail expanded (the transcript view), for export to scrollback or an
  * editor. The caller frees it; NULL when there is nothing to export. */
 char *conv_export_text(Conv *c, int width);
+/* Fills dst (already conv_init'ed) with the focus view of src: the last user
+ * prompt, one line summarizing the tool runs after it, the final agent reply
+ * and any errors. */
+void conv_focus_view(const Conv *src, Conv *dst);
 const char *conv_line_link(Conv *c, size_t line);
 
 /* spinner glyph helper (declared here so app/render share one animation) */

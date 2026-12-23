@@ -145,6 +145,11 @@ typedef struct {
     char profile_import_json[4096];
     char profile_import_preview[512];
     int profile_import_ready;
+    /* /loop: repeat a prompt while the session is idle */
+    int loop_active;
+    long loop_interval_ms;
+    int64_t loop_next_ms;
+    char loop_prompt[512];
     /* Optional host-provided scope ids for workspace/board theme overrides. */
     char workspace_id[64];
     char board_id[64];
@@ -163,6 +168,11 @@ typedef struct {
     int config_import_ready;
     char *root;
     char *root_label;    /* tilde-abbreviated */
+    /* /add-dir: extra directories the @ picker offers (files as extras) */
+    char *extra_dirs[8];
+    size_t nextra_dirs;
+    char **extra_files;
+    size_t nextra_files;
     char *hist_path;     /* persistent prompt history for this project dir */
 
     SkillSet skills;                 /* discovered SKILL.md commands */
@@ -368,6 +378,8 @@ typedef struct {
     Sb search_orig;            /* pre-search draft (restored on cancel) */
     /* transcript overlay (Ctrl+O) */
     int transcript_off;
+    int focus;                        /* focus view: last prompt, tools, reply */
+    int help_off;                     /* first visible row of the help overlay */
     int transcript_help;
     /* `!` shell mode (TUI-local execution, output added to the session) */
     volatile int shell_busy;

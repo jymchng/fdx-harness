@@ -608,6 +608,10 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
                      j_as_str(j_obj_get(in, "shell_id"),
                               j_as_str(j_obj_get(in, "task_id"), "")));
         rc = ops->tool(ops->ud, "terminal.stop", sid, NULL, NULL, out, &outlen, fail);
+    } else if (!strcasecmp(name, "TodoWrite")) {
+        char *args = j_dump((JVal *)in);
+        rc = ops->tool(ops->ud, "todo.write", args, NULL, NULL, out, &outlen, fail);
+        free(args);
     } else if (!strcasecmp(name, "TaskStop")) {
         const char *who = j_as_str(j_obj_get(in, "agent"),
                                    j_as_str(j_obj_get(in, "task_id"), ""));

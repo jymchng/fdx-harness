@@ -559,6 +559,33 @@ void tui_clear_history(TuiSession *t) {
 
 /* Context accounting from the attached session (/context). NULL when the
  * session has no HTTP provider (mock) or is not attached. Owned JVal. */
+JVal *tui_review_request(TuiSession *t, const char *method, JVal *params,
+                        char *err, size_t errn) {
+    if (!t || !t->cl || !t->attached) {
+        if (err && errn) snprintf(err, errn, "No session attached.");
+        j_free(params);
+        return NULL;
+    }
+    int ok = 0;
+    JVal *resp = NULL;
+    if (ipc_client_request(t->cl, method, params, 3000, &ok, &resp) != 0 || !ok) {
+        if (err && errn) snprintf(err, errn, "The session did not answer the review request.");
+        j_free(resp);
+        return NULL;
+    }
+    return resp;
+}
+JVal *tui_todos(TuiSession *t) {
+    if (!t || !t->cl || !t->attached) return NULL;
+    int ok = 0;
+    JVal *resp = NULL;
+    if (ipc_client_request(t->cl, "todo.list", j_obj(), 1500, &ok, &resp) != 0 || !ok) {
+        j_free(resp);
+        return NULL;
+    }
+    return resp;
+}
+
 JVal *tui_context_stats(TuiSession *t) {
     if (!t || !t->cl || !t->attached) return NULL;
     int ok = 0;

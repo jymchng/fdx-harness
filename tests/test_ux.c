@@ -899,8 +899,8 @@ static void test_permissions_and_modes(void) {
     lo = ux_multisel_line_op(&lp, lv, ln, "abc", UX_LINE_SPLIT);
     CHECK(lo && !strcmp(lo, "ab\nc"));
     free(lo);
-    CHECK(ux_multisel_line_op(&lp, lv, ln, "a\nb", UX_LINE_MOVE_UP) != NULL ||
-          ux_multisel_line_op(&lp, lv, ln, "a\nb", UX_LINE_MOVE_UP) == NULL);
+    char *up = ux_multisel_line_op(&lp, lv, ln, "a\nb", UX_LINE_MOVE_UP);
+    free(up);                     /* NULL when unchanged, else the new text */
 
     /* whitespace operations */
     UxSelection wp, wv[2];
@@ -1470,7 +1470,7 @@ static void test_activity_rendering(void) {
     Msg *m2 = conv_add_activity(&c2, "Bash(x)", NULL, ACT_RUNNING);
     conv_set_activity(m2, NULL, NULL, ACT_DONE);
     CHECK(m2->act.elapsed >= 0);
-    conv_clear(&c2);
+    conv_free(&c2);
 
     /* completing without a detail drops the transient running text, while an
      * explicit completion detail is kept */
@@ -1496,7 +1496,7 @@ static void test_activity_rendering(void) {
     }
     CHECK(saw_red);
     CHECK(saw_green);
-    conv_clear(&c);
+    conv_free(&c);
 }
 
 static void test_prompt_geometry(void) {
@@ -1614,6 +1614,109 @@ static void test_emoji_shortcodes(void) {
     CHECK(ux_emoji_complete("nope", completed, sizeof completed) == -1);
 }
 
+/* /loop intervals parse from s/m/h suffixes or plain seconds */
+static void test_loop_interval(void) {
+    long ms = 0;
+    CHECK(ux_interval_ms("30s", &ms) == 0 && ms == 30000);
+    CHECK(ux_interval_ms("5m", &ms) == 0 && ms == 300000);
+    CHECK(ux_interval_ms("1h", &ms) == 0 && ms == 3600000);
+    CHECK(ux_interval_ms("90", &ms) == 0 && ms == 90000);
+    CHECK(ux_interval_ms("0", &ms) != 0);
+    CHECK(ux_interval_ms("5x", &ms) != 0);
+    CHECK(ux_interval_ms("25h", &ms) != 0);      /* capped at a day */
+    CHECK(ux_interval_ms("", &ms) != 0);
+    CHECK(ux_interval_ms(NULL, &ms) != 0);
+}
+/* /review renders the review log's findings */
+static void test_review_text(void) {
+    char *r = ux_review_list_text(NULL);
+    CHECK(r && strstr(r, "No code-review findings"));
+    free(r);
+    const char *list = "{\"findings\":["
+        "{\"finding_id\":\"rv-1\",\"severity\":\"high\",\"file\":\"src/a.c\",\"line\":12,\"description\":\"leak\",\"waived\":false},"
+        "{\"finding_id\":\"rv-2\",\"severity\":\"low\",\"file\":\"b.c\",\"line\":3,\"description\":\"style\",\"waived\":true}],"
+        "\"critical_open\":1}";
+    JVal *resp = j_parse(list, strlen(list));
+    r = ux_review_list_text(resp);
+    CHECK(r && strstr(r, "Code-review findings (2, 1 critical open)"));
+    CHECK(r && strstr(r, "rv-1") && strstr(r, "src/a.c:12") && strstr(r, "leak"));
+    CHECK(r && strstr(r, "rv-2") && strstr(r, "(waived)"));
+    free(r);
+    const char *one = "{\"finding_id\":\"rv-1\",\"severity\":\"high\",\"file\":\"src/a.c\","
+        "\"line\":12,\"description\":\"leak\",\"evidence\":\"line 12\","
+        "\"suggested_correction\":\"free it\",\"waived\":false}";
+    JVal *f = j_parse(one, strlen(one));
+    r = ux_review_finding_text(f);
+    CHECK(r && strstr(r, "Finding rv-1") && strstr(r, "evidence: line 12"));
+    CHECK(r && strstr(r, "suggested: free it"));
+    free(r);
+    j_free(f);
+    j_free(resp);
+    r = ux_review_finding_text(NULL);
+    CHECK(r && strstr(r, "No such finding"));
+    free(r);
+}
+/* /statusline expands {placeholders} and leaves unknown ones literal */
+static void test_statusline_format(void) {
+    char *s = ux_statusline_format("{model} · {mode} · {cwd}", "m1", "plan", "~/p", "sid", "/p");
+    CHECK(s && !strcmp(s, "m1 · plan · ~/p"));
+    free(s);
+    s = ux_statusline_format("{nope} {session}", "m", "auto", "c", "abcdef12", "/x");
+    CHECK(s && !strcmp(s, "{nope} abcdef12"));
+    free(s);
+    s = ux_statusline_format("{project}", NULL, NULL, NULL, NULL, "/proj");
+    CHECK(s && !strcmp(s, "/proj"));
+    free(s);
+    s = ux_statusline_format("{model}", NULL, NULL, NULL, NULL, NULL);
+    CHECK(s && !strcmp(s, ""));                          /* known, no value */
+    free(s);
+    CHECK(ux_statusline_format(NULL, "m", "auto", "c", "s", "p") == NULL);
+}
+/* /notifications lists the notice stack */
+static void test_toast_list_text(void) {
+    UxToastStack ts;
+    ux_toasts_init(&ts);
+    char *t = ux_toast_list_text(&ts);
+    CHECK(t && strstr(t, "No notifications"));
+    free(t);
+    ux_toast_push(&ts, UX_TOAST_TURN_DONE, "turn finished", 1000);
+    ux_toast_push_ex(&ts, UX_TOAST_ERROR, "provider failed", "target", 1000);
+    t = ux_toast_list_text(&ts);
+    CHECK(t && strstr(t, "Notifications (2)"));
+    CHECK(t && strstr(t, "provider failed") && strstr(t, "turn finished"));
+    free(t);
+    ts.overflow = 3;
+    t = ux_toast_list_text(&ts);
+    CHECK(t && strstr(t, "(+3 dropped)"));
+    free(t);
+}
+/* /bug report has the description, environment and the empty sections */
+static void test_bug_report_text(void) {
+    char *r = ux_bug_report_text("pasting crashes", "4.0.1", "Linux 6.1 (x86_64)",
+                                 "/proj", "/run", "/run/fdx.log", "anthropic", "m1", "deadbeef");
+    CHECK(r && strstr(r, "# fdx bug report"));
+    CHECK(r && strstr(r, "pasting crashes"));
+    CHECK(r && strstr(r, "- fdx: 4.0.1") && strstr(r, "- system: Linux 6.1 (x86_64)"));
+    CHECK(r && strstr(r, "- provider/model: anthropic / m1") && strstr(r, "- session: deadbeef"));
+    CHECK(r && strstr(r, "## Steps to reproduce"));
+    free(r);
+    r = ux_bug_report_text(NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    CHECK(r && strstr(r, "(describe the problem here)"));
+    CHECK(r && strstr(r, "- project: (none)") && strstr(r, "- session: (none attached)"));
+}
+/* /code-review and /security-review prompts differ and take a focus */
+static void test_review_prompts(void) {
+    char *r = ux_review_prompt(0, NULL);
+    CHECK(r && strstr(r, "git diff") && strstr(r, "Do not edit files"));
+    CHECK(r && !strstr(r, "security"));
+    free(r);
+    r = ux_review_prompt(1, "the paste path");
+    CHECK(r && strstr(r, "security") && strstr(r, "Focus on: the paste path."));
+    free(r);
+    r = ux_review_prompt(0, "");
+    CHECK(r && !strstr(r, "Focus on:"));
+    free(r);
+}
 /* user keybinding specs parse into the Key fields the dispatch compares */
 static void test_keybindings(void) {
     int code = 0; unsigned cp = 0;
@@ -1631,6 +1734,66 @@ static void test_keybindings(void) {
     CHECK(ux_key_action("hub") && ux_key_action("transcript") && ux_key_action("paste_yank"));
     CHECK(!ux_key_action("explode") && !ux_key_action(NULL));
     CHECK(strstr(ux_key_action_list(), "hub") != NULL);
+}
+
+/* /terminal-setup gives per-terminal advice and always the universal keys */
+static void test_terminal_setup_text(void) {
+    char *t = ux_terminal_setup_text("iTerm.app");
+    CHECK(t && strstr(t, "iTerm2") && strstr(t, "Alt+Enter") && strstr(t, "Ctrl+J"));
+    free(t);
+    t = ux_terminal_setup_text("Apple_Terminal");
+    CHECK(t && strstr(t, "cannot report Shift+Enter"));
+    free(t);
+    t = ux_terminal_setup_text("kitty");
+    CHECK(t && strstr(t, "already reports Shift+Enter"));
+    free(t);
+    t = ux_terminal_setup_text(NULL);
+    CHECK(t && strstr(t, "kitty keyboard protocol") && strstr(t, "Ctrl+J"));
+    free(t);
+}
+/* /todos renders the checklist with a summary */
+static void test_todo_list_text(void) {
+    char *t = ux_todo_list_text(NULL);
+    CHECK(t && strstr(t, "No todos"));
+    free(t);
+    const char *js = "{\"todos\":[{\"content\":\"read code\",\"status\":\"completed\"},"
+        "{\"content\":\"fix bug\",\"status\":\"in_progress\"},"
+        "{\"content\":\"test\",\"status\":\"pending\"}]}";
+    JVal *r = j_parse(js, strlen(js));
+    t = ux_todo_list_text(r);
+    CHECK(t && strstr(t, "Todos (1/3 done, 1 in progress)"));
+    CHECK(t && strstr(t, "☑ read code") && strstr(t, "◐ fix bug") && strstr(t, "☐ test"));
+    free(t);
+    j_free(r);
+}
+/* /insights builds a self-contained HTML report */
+static void test_insights_html(void) {
+    UxInsightSession v[2];
+    memset(v, 0, sizeof v);
+    snprintf(v[0].id, sizeof v[0].id, "deadbeef");
+    v[0].bytes = 2048; v[0].mtime = 1700000000; v[0].errors = 3;
+    snprintf(v[1].id, sizeof v[1].id, "<x>");
+    v[1].bytes = 1048576; v[1].mtime = 1700000100;
+    char *h = ux_insights_html(v, 2, "2026-01-02 03:04");
+    CHECK(h && strstr(h, "<!doctype html>"));
+    CHECK(h && strstr(h, "2 sessions") && strstr(h, "3 error lines"));
+    CHECK(h && strstr(h, "deadbeef") && strstr(h, "&lt;x&gt;"));
+    CHECK(h && strstr(h, "2.0 KB") && strstr(h, "1.0 MB"));
+    CHECK(h && strstr(h, "Generated 2026-01-02 03:04"));
+    free(h);
+    h = ux_insights_html(NULL, 0, NULL);
+    CHECK(h && strstr(h, "No session logs found"));
+    free(h);
+}
+/* the help overlay scroll offset is clamped to a full last page */
+static void test_help_scroll(void) {
+    CHECK(ux_help_start_row(0, 10, 4) == 0);
+    CHECK(ux_help_start_row(3, 10, 4) == 3);
+    CHECK(ux_help_start_row(6, 10, 4) == 6);    /* last full page */
+    CHECK(ux_help_start_row(99, 10, 4) == 6);   /* clamped */
+    CHECK(ux_help_start_row(-5, 10, 4) == 0);
+    CHECK(ux_help_start_row(3, 3, 4) == 0);     /* everything fits */
+    CHECK(ux_help_start_row(3, 10, 0) == 0);    /* degenerate rows */
 }
 
 int main(void) {
@@ -1652,6 +1815,16 @@ int main(void) {
     test_hyperlinks();
     test_transient_activity();
     test_image_paths();
+    test_loop_interval();
+    test_review_text();
+    test_statusline_format();
+    test_toast_list_text();
+    test_bug_report_text();
+    test_review_prompts();
+    test_terminal_setup_text();
+    test_todo_list_text();
+    test_insights_html();
+    test_help_scroll();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
     return fails ? 1 : 0;

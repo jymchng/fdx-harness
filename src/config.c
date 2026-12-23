@@ -307,7 +307,12 @@ int config_load(Config *c, const char *explicit_path) {
         if (!l || *p == '#') continue;
         if (*p == '[') {
             char *end = strchr(p, ']');
-            if (end) { *end = 0; snprintf(section, sizeof section, "%s", trim_dup(p + 1, strlen(p + 1))); }
+            if (end) {
+                *end = 0;
+                char *sec = trim_dup(p + 1, strlen(p + 1));
+                snprintf(section, sizeof section, "%s", sec);
+                free(sec);
+            }
             continue;
         }
         char *eq = strchr(p, '=');
@@ -555,6 +560,8 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     }
     JVal *themes = j_obj_get(o, "themes");
     if (themes && themes->t == J_OBJ) settings_apply_themes(c, themes);
+    JVal *sline = j_obj_get(o, "statusline");
+    if (sline) snprintf(c->statusline, sizeof c->statusline, "%s", j_as_str(sline, ""));
     settings_apply_theme_marks(c, o);
     settings_apply_theme_scopes(c, o);
     /* user keybinding overrides: {"keybindings": {"hub": "ctrl+g", ...}} */
@@ -1649,6 +1656,14 @@ int config_theme_save(const char *path, const char *theme) {
     if (!path || !*path || !theme) return -1;
     JVal *root = settings_root_load(path);
     j_obj_set(root, "theme", j_str(theme));
+    return settings_root_store(path, root);
+}
+
+int config_statusline_save(const char *path, const char *tmpl) {
+    if (!path || !*path) return -1;
+    JVal *root = settings_root_load(path);
+    if (tmpl && tmpl[0]) j_obj_set(root, "statusline", j_str(tmpl));
+    else { JVal *old = j_obj_take(root, "statusline"); j_free(old); }
     return settings_root_store(path, root);
 }
 

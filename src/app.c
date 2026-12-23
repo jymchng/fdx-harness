@@ -36,6 +36,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <signal.h>
 
@@ -750,6 +751,29 @@ static const struct { AgentRole role; const char *desc; } AGENT_ROWS[] = {
 };
 
 /* Fills the picker-only rows: agents, skill paths and MCP resource topics. */
+/* Re-walk the /add-dir directories into the picker's extra-file cache. */
+static void extra_dirs_reindex(App *ap) {
+    for (size_t i = 0; i < ap->nextra_files; i++) free(ap->extra_files[i]);
+    free(ap->extra_files);
+    ap->extra_files = NULL;
+    ap->nextra_files = 0;
+    size_t cap = 0;
+    for (size_t d = 0; d < ap->nextra_dirs; d++) {
+        size_t n = 0;
+        char **v = fs_walk_files(ap->extra_dirs[d], &n, 2000);
+        for (size_t i = 0; i < n; i++) {
+            char *full = path_join(ap->extra_dirs[d], v[i]);
+            if (ap->nextra_files == cap) {
+                cap = cap ? cap * 2 : 64;
+                ap->extra_files = xrealloc(ap->extra_files, cap * sizeof *ap->extra_files);
+            }
+            ap->extra_files[ap->nextra_files++] = full;
+            free(v[i]);
+        }
+        free(v);
+    }
+}
+
 static void mention_extras_build(App *ap, MentionExtra **v, size_t *n, size_t *cap) {
     for (size_t i = 0; i < sizeof AGENT_ROWS / sizeof *AGENT_ROWS; i++) {
         char text[80];
@@ -763,6 +787,9 @@ static void mention_extras_build(App *ap, MentionExtra **v, size_t *n, size_t *c
         free(dir);
         if (sk->path) mention_extra_push(v, n, cap, sk->path, NULL, MENT_FILE);
     }
+    /* files from /add-dir directories, shown by their full path */
+    for (size_t i = 0; i < ap->nextra_files; i++)
+        mention_extra_push(v, n, cap, ap->extra_files[i], "added dir", MENT_FILE);
     /* MCP resources are the reference's `◇ topic` rows; a session without
      * a connected MCP server simply contributes none */
     if (ap->cur && ap->cur->cl) {
@@ -2637,6 +2664,7 @@ static int open_text_in_editor(App *ap, char **text, const char *what, int read_
 /* ---- help overlay ---- */
 void app_show_help(App *ap) {
     if (ap->state != ST_HELP) ap->help_return = ap->state;
+    ap->help_off = 0;
     ap->state = ST_HELP;
     ap->dirty = 1;
 }
@@ -2671,6 +2699,40 @@ static void cmd_help(App *ap) {
     sb_add(&b, "Sessions are independent processes: they keep running when you exit.");
     sys_msg(ap, b.s);
     sb_free(&b);
+}
+
+/* /bug: collect the environment into a report file the user can attach. */
+static void cmd_bug(App *ap, const char *desc) {
+    struct utsname un;
+    char system[256] = "";
+    if (uname(&un) == 0)
+        snprintf(system, sizeof system, "%s %s (%s)", un.sysname, un.release, un.machine);
+    pthread_mutex_lock(&ap->smgr_mx);
+    const char *rt = ap->smgr.rt.base[0] ? ap->smgr.rt.base : "";
+    char logs[1200];
+    snprintf(logs, sizeof logs, "%s/fdx.log", ap->smgr.rt.logs);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    char *home = fs_home_dir();
+    char dir[1200], path[1300];
+    snprintf(dir, sizeof dir, "%s/.local/state/fdx/bug-reports", home);
+    snprintf(path, sizeof path, "%s/report-%lld.txt", dir, (long long)time(NULL));
+    free(home);
+    fs_mkdir_p(dir);
+    char *text = ux_bug_report_text(desc, FDX_VERSION, system,
+                                    ap->root ? ap->root : "", rt, logs,
+                                    ap->cfg.provider, ap->cfg.default_model,
+                                    ap->cur ? ap->cur->id : "");
+    FILE *f = fopen(path, "w");
+    if (!f) {
+        free(text);
+        sys_msg_error(ap, "Could not write the bug report.");
+        return;
+    }
+    fputs(text, f);
+    fclose(f);
+    free(text);
+    sys_msg(ap, xstrdupf("Bug report written to %s", path));
+    sys_msg(ap, "Attach it to an issue at https://github.com/jymchng/fdx-harness/issues");
 }
 
 static void cmd_doctor(App *ap) {
@@ -3877,7 +3939,245 @@ void app_do_command(App *ap, const char *line) {
             sys_msg(ap, "Reverted last file change.");
         else
             sys_msg(ap, "Nothing to undo.");
+    } else if (!strcmp(cmd, "/focus")) {
+        ap->focus = !ap->focus;
+        sys_msg(ap, ap->focus ? "Focus view on (/focus to exit)." : "Focus view off.");
+        ap->dirty = 1;
+    } else if (!strcmp(cmd, "/notifications")) {
+        char *text = ux_toast_list_text(&ap->toasts);
+        sys_msg(ap, text);
+        free(text);
+    } else if (!strcmp(cmd, "/code-review") || !strcmp(cmd, "/security-review")) {
+        if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
+        char *prompt = ux_review_prompt(!strcmp(cmd, "/security-review"), arg);
+        app_send_user_message(ap, ap->cur, prompt, NULL, 0);
+        free(prompt);
+    } else if (!strcmp(cmd, "/add-dir")) {
+        if (!arg[0]) {
+            if (ap->nextra_dirs == 0) sys_msg(ap, "No added directories. Usage: /add-dir <path>");
+            else {
+                Sb b; sb_init(&b);
+                sb_addf(&b, "Added directories (%zu, %zu files indexed):\n",
+                        ap->nextra_dirs, ap->nextra_files);
+                for (size_t i = 0; i < ap->nextra_dirs; i++) sb_addf(&b, "  %s\n", ap->extra_dirs[i]);
+                sys_msg(ap, b.s);
+                sb_free(&b);
+            }
+            return;
+        }
+        if (!strncmp(arg, "remove ", 7)) {
+            const char *path = arg + 7;
+            while (*path == ' ') path++;
+            size_t i;
+            for (i = 0; i < ap->nextra_dirs; i++)
+                if (!strcmp(ap->extra_dirs[i], path)) break;
+            if (i == ap->nextra_dirs) { sys_msg_error(ap, "That directory is not added."); return; }
+            free(ap->extra_dirs[i]);
+            memmove(&ap->extra_dirs[i], &ap->extra_dirs[i + 1],
+                    (ap->nextra_dirs - i - 1) * sizeof ap->extra_dirs[0]);
+            ap->nextra_dirs--;
+            extra_dirs_reindex(ap);
+            sys_msg(ap, xstrdupf("Removed %s from the @ picker.", path));
+            return;
+        }
+        char real[1024];
+        if (!realpath(arg, real) || !fs_is_dir(real)) {
+            sys_msg_error(ap, "Not a directory (or it does not exist).");
+            return;
+        }
+        if (ap->root && !strcmp(real, ap->root)) { sys_msg(ap, "That is already the project root."); return; }
+        for (size_t i = 0; i < ap->nextra_dirs; i++)
+            if (!strcmp(ap->extra_dirs[i], real)) { sys_msg(ap, "That directory is already added."); return; }
+        if (ap->nextra_dirs >= sizeof ap->extra_dirs / sizeof ap->extra_dirs[0]) {
+            sys_msg_error(ap, "Too many added directories (max 8).");
+            return;
+        }
+        ap->extra_dirs[ap->nextra_dirs++] = xstrdup(real);
+        extra_dirs_reindex(ap);
+        sys_msg(ap, xstrdupf("Added %s to the @ picker (%zu files).", real, ap->nextra_files));
+    } else if (!strcmp(cmd, "/terminal-setup")) {
+        const char *prog = getenv("TERM_PROGRAM");
+        char *text = ux_terminal_setup_text(prog && *prog ? prog : getenv("TERM"));
+        sys_msg(ap, text);
+        free(text);
+    } else if (!strcmp(cmd, "/todos")) {
+        if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
+        JVal *resp = tui_todos(ap->cur);
+        if (!resp) { sys_msg(ap, "The session did not answer."); return; }
+        char *text = ux_todo_list_text(resp);
+        sys_msg(ap, text);
+        free(text);
+        j_free(resp);
+    } else if (!strcmp(cmd, "/insights")) {
+        char *home = fs_home_dir();
+        char dir[1200], odir[1200], opath[1300];
+        snprintf(dir, sizeof dir, "%s/.local/state/fdx/sessions", home);
+        snprintf(odir, sizeof odir, "%s/.local/state/fdx/insights", home);
+        size_t nfiles = 0;
+        char **names = fs_list_dir(dir, &nfiles);
+        UxInsightSession *v = xcalloc(nfiles ? nfiles : 1, sizeof *v);
+        size_t n = 0;
+        for (size_t i = 0; i < nfiles && n < 100; i++) {
+            const char *nm = names[i];
+            size_t len = strlen(nm);
+            if (len < 5 || nm[len - 1] == '/' || strcmp(nm + len - 4, ".log")) continue;
+            char path[1400];
+            snprintf(path, sizeof path, "%s/%s", dir, nm);
+            struct stat st;
+            if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+            UxInsightSession *row = &v[n++];
+            snprintf(row->id, sizeof row->id, "%.*s", (int)(len - 4), nm);
+            row->bytes = (long)st.st_size;
+            row->mtime = (long)st.st_mtime;
+            FILE *f = fopen(path, "r");
+            if (f) {
+                char buf[8192];
+                size_t r;
+                long scanned = 0;
+                while ((r = fread(buf, 1, sizeof buf, f)) > 0 && scanned < (1 << 20)) {
+                    scanned += (long)r;
+                    for (size_t q = 0; q + 7 < r; q++)
+                        if (!memcmp(buf + q, " ERROR ", 7)) row->errors++;
+                }
+                fclose(f);
+            }
+        }
+        for (size_t i = 0; i < nfiles; i++) free(names[i]);
+        free(names);
+        /* newest first */
+        for (size_t i = 1; i < n; i++) {
+            UxInsightSession key = v[i];
+            size_t j = i;
+            while (j > 0 && v[j - 1].mtime < key.mtime) { v[j] = v[j - 1]; j--; }
+            v[j] = key;
+        }
+        time_t now = time(NULL);
+        char when[32];
+        struct tm tm;
+        if (localtime_r(&now, &tm)) strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
+        else snprintf(when, sizeof when, "?");
+        char *html = ux_insights_html(v, n, when);
+        free(v);
+        fs_mkdir_p(odir);
+        snprintf(opath, sizeof opath, "%s/report-%lld.html", odir, (long long)now);
+        FILE *of = fopen(opath, "w");
+        if (!of) { free(html); free(home); sys_msg_error(ap, "Could not write the insights report."); return; }
+        fputs(html, of);
+        fclose(of);
+        free(html);
+        free(home);
+        sys_msg(ap, xstrdupf("Insights for %zu sessions written to %s", n, opath));
+    } else if (!strcmp(cmd, "/cd")) {
+        if (!arg[0]) {
+            sys_msg(ap, xstrdupf("Project: %s", ap->root ? ap->root : "(none)"));
+            return;
+        }
+        char real[1024];
+        if (!realpath(arg, real) || !fs_is_dir(real)) {
+            sys_msg_error(ap, "Not a directory (or it does not exist).");
+            return;
+        }
+        if (ap->root && !strcmp(real, ap->root)) {
+            sys_msg(ap, "Already working in that directory.");
+            return;
+        }
+        free(ap->root);
+        ap->root = xstrdup(real);
+        free(ap->root_label);
+        ap->root_label = path_tilde(ap->root);
+        if (ap->files) { fileindex_free(ap->files); ap->files = NULL; }
+        skills_load(ap);           /* the new project's SKILL.md files */
+        sys_msg(ap, xstrdupf("Now working in %s (the attached session keeps its own project).",
+                             real));
+        ap->dirty = 1;
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
+    else if (!strcmp(cmd, "/loop")) {
+        if (!arg[0]) {
+            if (ap->loop_active)
+                sys_msg(ap, xstrdupf("Looping every %lds: %s (/loop stop)",
+                                     ap->loop_interval_ms / 1000, ap->loop_prompt));
+            else
+                sys_msg(ap, "Usage: /loop <interval, e.g. 5m> <prompt> · /loop stop");
+            return;
+        }
+        if (!strcmp(arg, "stop") || !strcmp(arg, "off")) {
+            ap->loop_active = 0;
+            sys_msg(ap, "Loop stopped.");
+            return;
+        }
+        char spec[32]; size_t sl = 0;
+        while (arg[sl] && arg[sl] != ' ' && sl + 1 < sizeof spec) { spec[sl] = arg[sl]; sl++; }
+        spec[sl] = 0;
+        const char *prompt = arg + sl;
+        while (*prompt == ' ') prompt++;
+        long ms = 0;
+        if (ux_interval_ms(spec, &ms) != 0 || !*prompt) {
+            sys_msg_error(ap, "Usage: /loop <interval, e.g. 5m> <prompt>");
+            return;
+        }
+        ap->loop_active = 1;
+        ap->loop_interval_ms = ms;
+        ap->loop_next_ms = now_ms() + ms;
+        snprintf(ap->loop_prompt, sizeof ap->loop_prompt, "%s", prompt);
+        sys_msg(ap, xstrdupf("Looping every %lds: %s (/loop stop)", ms / 1000, prompt));
+    }
+    else if (!strcmp(cmd, "/findings")) {
+        if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
+        char err[160] = "";
+        if (!strncmp(arg, "waive ", 6)) {
+            const char *id = arg + 6;
+            while (*id == ' ') id++;
+            JVal *pl = j_obj();
+            j_obj_set(pl, "finding_id", j_str(id));
+            JVal *resp = tui_review_request(ap->cur, "review.waive", pl, err, sizeof err);
+            if (!resp) sys_msg_error(ap, err);
+            else {
+                sys_msg(ap, xstrdupf("Waived finding %s.", id));
+                j_free(resp);
+            }
+        } else if (arg[0]) {
+            JVal *pl = j_obj();
+            j_obj_set(pl, "finding_id", j_str(arg));
+            JVal *resp = tui_review_request(ap->cur, "review.get", pl, err, sizeof err);
+            if (!resp) sys_msg_error(ap, err);
+            else {
+                char *text = ux_review_finding_text(resp);
+                sys_msg(ap, text);
+                free(text);
+                j_free(resp);
+            }
+        } else {
+            JVal *resp = tui_review_request(ap->cur, "review.list", j_obj(), err, sizeof err);
+            if (!resp) sys_msg_error(ap, err);
+            else {
+                char *text = ux_review_list_text(resp);
+                sys_msg(ap, text);
+                free(text);
+                j_free(resp);
+            }
+        }
+    }
+    else if (!strcmp(cmd, "/statusline")) {
+        if (!arg[0]) {
+            if (ap->cfg.statusline[0])
+                sys_msg(ap, xstrdupf("Status line: %s", ap->cfg.statusline));
+            else
+                sys_msg(ap, "Status line: (default mode line)");
+            sys_msg(ap, "Placeholders: {model} {mode} {cwd} {session} {project} · /statusline clear");
+            return;
+        }
+        if (!strcmp(arg, "clear")) ap->cfg.statusline[0] = 0;
+        else snprintf(ap->cfg.statusline, sizeof ap->cfg.statusline, "%s", arg);
+        char path[1024];
+        char *home = fs_home_dir();
+        snprintf(path, sizeof path, "%s/.config/fdx/settings.json", home);
+        free(home);
+        if (config_statusline_save(path, ap->cfg.statusline) != 0)
+            sys_msg_error(ap, "Status line set, but it could not be saved to settings.json.");
+        else sys_msg(ap, "Status line updated.");
+        ap->dirty = 1;
+    } else if (!strcmp(cmd, "/skills")) {
+}
     else if (!strcmp(cmd, "/debug")) cmd_debug(ap);
     else if (!strcmp(cmd, "/cost")) cmd_cost(ap);
     else if (!strcmp(cmd, "/bg")) hub_enter(ap);
@@ -3898,8 +4198,7 @@ void app_do_command(App *ap, const char *line) {
     } else if (!strcmp(cmd, "/skills")) {
         char *text = skills_list_text(&ap->skills);
         sys_msg(ap, text);
-        free(text);
-    }
+        free(text);    }
     else if (!strcmp(cmd, "/rename")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
         if (!arg[0]) { sys_msg_error(ap, "Usage: /rename <name>"); return; }
@@ -3919,6 +4218,7 @@ void app_do_command(App *ap, const char *line) {
         app_open_rewind(ap);
     } else if (!strcmp(cmd, "/export")) cmd_export(ap, arg);
     else if (!strcmp(cmd, "/doctor")) cmd_doctor(ap);
+    else if (!strcmp(cmd, "/bug")) cmd_bug(ap, arg);
     else if (!strcmp(cmd, "/heapdump")) {
         sys_msg(ap, "Heap dumps are not supported in fdx (no V8 runtime).");
     } else if (!strcmp(cmd, "/trust")) {
@@ -7663,6 +7963,10 @@ static void dispatch(App *ap, Key *k) {
         }
         case ST_HELP: {
             switch (k->code) {
+                case K_UP: case K_PGUP: if (ap->help_off > 0) ap->help_off--; ap->dirty = 1; break;
+                case K_DOWN: case K_PGDN: ap->help_off++; ap->dirty = 1; break;
+                case K_HOME: ap->help_off = 0; ap->dirty = 1; break;
+                case K_END: ap->help_off = 1000000; ap->dirty = 1; break;
                 case K_ESC: case CTRL_KEY('c'): case K_CHAR:
                     if (k->code == K_CHAR && k->cp != 'q' && k->cp != 'Q' && k->cp != '?') break;
                     ap->state = ap->help_return;
@@ -8165,6 +8469,25 @@ int app_run(App *ap) {
             ap->last_discover = now;
             sweep_tick(ap);
             ap->dirty = 1;
+        }
+        /* /loop: resend the prompt once the session is idle again */
+        if (ap->loop_active && now >= ap->loop_next_ms) {
+            int busy = ap->shell_busy ||
+                       (ap->cur && (ap->cur->status == AG_WORKING ||
+                                    ap->cur->status == AG_WAITING));
+            /* the previous prompt must have been answered: status is
+             * asynchronous, so a short interval could otherwise queue a
+             * second prompt before the session is marked working */
+            Conv *cv = ap->cur ? &ap->cur->conv : NULL;
+            int prompt_pending = cv && cv->n > 0 && cv->msgs[cv->n - 1]->type == MSG_USER;
+            if (ap->cur && !busy && !prompt_pending && !app_pending_approval_session(ap) &&
+                ap->state == ST_CONVERSATION) {
+                app_send_user_message(ap, ap->cur, ap->loop_prompt, NULL, 0);
+                ap->loop_next_ms = now + ap->loop_interval_ms;
+                ap->dirty = 1;
+            } else {
+                ap->loop_next_ms = now + 500;   /* wait for the session to be ready */
+            }
         }
         sweep_apply(ap);
 

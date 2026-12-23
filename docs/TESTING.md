@@ -62,6 +62,14 @@ emulator buffers incomplete sequences so read boundaries cannot corrupt
 frames; leaked session processes are cleaned up with
 `pkill -f -- '--runtime-dir …'`.
 
+## Sanitizers
+
+`make asan` rebuilds the tree with AddressSanitizer + UndefinedBehaviorSanitizer
+and runs every unit suite, failing on any memory error or UB report.
+`ASAN_LEAKS=1 make asan` also fails on leaks (some suites intentionally keep
+fixtures alive, so this is opt-in). The tree is left sanitizer-built - run
+`make clean` afterwards.
+
 ## Visual regression (mission section 20 — 77 screen entries)
 
 ```sh

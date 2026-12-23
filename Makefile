@@ -266,8 +266,22 @@ clean:
 	rm -f $(OBJ) $(DEP) $(SESSION_OBJ) $(BIN) $(BIN_SESSION) $(TESTS)
 	rm -f tests/*.o tests/*.d
 
-.PHONY: all test smoke milestone clean mock-check docs-check
+.PHONY: all test smoke milestone clean mock-check docs-check asan
 -include $(DEP)
 
 shell-check: ## PTY regression: Ctrl+L during a running ! shell must not crash
 	python3 tests/pty_shell_bg.py
+
+# ---- sanitizer run (opt-in; rebuilds the tree, so `make clean` after) ----
+ASAN_FLAGS = -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
+# some suites keep fixtures alive on purpose; enable leak checks with ASAN_LEAKS=1
+ASAN_LEAKS ?= 0
+asan:
+	$(MAKE) clean
+	$(MAKE) CFLAGS="$(ASAN_FLAGS) -std=c17 -Wall -Wextra -Wshadow -Wno-unused-parameter -Isrc -D_GNU_SOURCE -MMD -MP" \
+	        LDLIBS="-pthread -fsanitize=address,undefined" $(TESTS)
+	@mkdir -p /tmp/asan-tests; fail=0; for t in $(TESTS); do \
+	    ASAN_OPTIONS=detect_leaks=$(ASAN_LEAKS) ./$$t >/tmp/asan-$$t.log 2>&1 || { \
+	        echo "ASAN FAIL $$t (/tmp/asan-$$t.log)"; fail=1; }; done; \
+	[ $$fail = 0 ] && echo "ASAN/UBSAN CLEAN ($(words $(TESTS)) suites)"; exit $$fail
+
