@@ -361,6 +361,102 @@ int utf8_cp_rtl(uint32_t cp) {
            (cp >= 0xFE70 && cp <= 0xFEFF);
 }
 
+/* Mirrored form of a bracket for display in RTL context. */
+uint32_t utf8_mirror_bracket(uint32_t cp) {
+    switch (cp) {
+        case '(': return ')'; case ')': return '(';
+        case '[': return ']'; case ']': return '[';
+        case '{': return '}'; case '}': return '{';
+        case '<': return '>'; case '>': return '<';
+        default: return cp;
+    }
+}
+
+/* Visual column of a logical byte offset in one row, for an LTR paragraph:
+ * an RTL run is displayed reversed, so an offset inside it maps from the
+ * right edge of the run. Simplified bidi, not full UAX #9. */
+int utf8_bidi_col(const char *row, size_t prefix_bytes) {
+    if (!row) return 0;
+    size_t len = strlen(row), i = 0;
+    if (prefix_bytes > len) prefix_bytes = len;
+    uint32_t cps[4096]; int widths[4096]; size_t offs[4097];
+    size_t n = 0;
+    while (i <= len && n < 4096) {
+        offs[n] = i;
+        if (i == len) { n++; break; }
+        int w;
+        cps[n] = utf8_next(row, len, &i, &w);
+        widths[n] = w;
+        n++;
+    }
+    size_t at = 0;
+    while (at + 1 < n && offs[at] < prefix_bytes) at++;
+    int col = 0;
+    for (size_t q = 0; q < at; q++) col += widths[q];
+    if (at >= n || !utf8_cp_rtl(cps[at])) {
+        /* not inside an RTL run */
+        if (at < n && utf8_cp_rtl(cps[at])) return col;
+        return col;
+    }
+    size_t rs = at, re = at;
+    while (rs > 0 && utf8_cp_rtl(cps[rs - 1])) rs--;
+    while (re < n && utf8_cp_rtl(cps[re])) re++;
+    int run_start = 0;
+    for (size_t q = 0; q < rs; q++) run_start += widths[q];
+    int run_width = 0, prefix_in_run = 0;
+    for (size_t q = rs; q < re; q++) {
+        run_width += widths[q];
+        if (q < at) prefix_in_run += widths[q];
+    }
+    return run_start + (run_width - prefix_in_run);
+}
+
+/* Display-only isolation: in text that contains RTL, wrap LTR code/path runs
+ * in LRI ... PDI so the RTL context cannot reorder them. Brackets inside RTL
+ * runs are mirrored. The logical buffer is never changed. */
+char *utf8_bidi_display(const char *s) {
+    if (!s || !utf8_has_rtl(s)) return s ? xstrdup(s) : NULL;
+    Sb out; sb_init(&out);
+    size_t len = strlen(s), i = 0;
+    int last_strong_rtl = 0;
+    while (i < len) {
+        int w;
+        size_t start = i;
+        uint32_t cp = utf8_next(s, len, &i, &w);
+        if (utf8_cp_rtl(cp)) last_strong_rtl = 1;
+        else if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') || (cp >= '0' && cp <= '9'))
+            last_strong_rtl = 0;
+        if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
+            (cp >= '0' && cp <= '9') || strchr("_./:@-", (int)cp)) {
+            /* grow the whole code-ish run, then isolate it */
+            size_t j = i;
+            int code = strchr("_./:@-", (int)cp) != NULL;
+            while (j < len) {
+                int w2;
+                size_t k = j;
+                uint32_t ncp = utf8_next(s, len, &j, &w2);
+                if ((ncp >= 'A' && ncp <= 'Z') || (ncp >= 'a' && ncp <= 'z') ||
+                    (ncp >= '0' && ncp <= '9') || strchr("_./:@-", (int)ncp)) {
+                    if (strchr("_./:@-", (int)ncp)) code = 1;
+                    continue;
+                }
+                j = k;
+                break;
+            }
+            if (code) {
+                sb_add_cp(&out, 0x2066);              /* LRI */
+                sb_addn(&out, s + start, j - start);
+                sb_add_cp(&out, 0x2069);              /* PDI */
+                i = j;
+                continue;
+            }
+        }
+        if (last_strong_rtl) cp = utf8_mirror_bracket(cp);
+        sb_add_cp(&out, cp);
+    }
+    return out.s;
+}
+
 int utf8_has_rtl(const char *s) {
     if (!s) return 0;
     size_t i = 0, len = strlen(s);

@@ -167,3 +167,9 @@ in the tmux study under `research/fdx/parity-input/`.
   Session - now shares `ed_key()` for arrows, Home/End, Delete and the kill
   keys, so mixed RTL/LTR text can be edited everywhere (the tmux study in
   `research/fdx/parity-input/` found the New Session prompt ignored arrows).
+- **Bidi display:** for display only, LTR code/path runs inside RTL text are
+  isolated with LRI/PDI (the buffer is never changed), brackets are mirrored
+  in RTL context, and the cursor column comes from a simplified visual mapping
+  - an offset inside an RTL run is measured from the run's right edge. This is
+  not full UAX #9; it covers mixed input on one line, and the terminal still
+  decides final visual order.
