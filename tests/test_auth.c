@@ -417,6 +417,67 @@ static void test_refresh(void) {
     unsetenv("FDX_AUTH_CODEX_TOKEN_URL");
 }
 
+/* ---- device-code login ---- */
+
+static int device_polls;
+static int stub_device_start(const char *auth_url, const char *client_id,
+                             char *device, size_t dn, char *user, size_t un,
+                             char *verify, size_t vn, int *interval,
+                             char *err, size_t errn) {
+    CHECK(strstr(auth_url, "https://auth.example") != NULL);
+    CHECK(!strcmp(client_id, "client-12345678"));
+    snprintf(device, dn, "%s", "device-code-12345678");
+    snprintf(user, un, "%s", "ABCD-EFGH");
+    snprintf(verify, vn, "%s", "https://auth.example/device");
+    *interval = 1;
+    (void)err; (void)errn;
+    return 0;
+}
+
+static int stub_device_poll(const char *token_url, const char *client_id,
+                            const char *device, char *access, size_t an,
+                            char *refresh, size_t rn, char *expires, size_t en,
+                            char *err, size_t errn) {
+    CHECK(strstr(token_url, "https://auth.example") != NULL);
+    CHECK(!strcmp(client_id, "client-12345678"));
+    CHECK(!strcmp(device, "device-code-12345678"));
+    if (++device_polls == 1) {
+        snprintf(err, errn, "%s", "authorization_pending");
+        return -1;
+    }
+    snprintf(access, an, "%s", "device-access-12345678");
+    snprintf(refresh, rn, "%s", "device-refresh-12345678");
+    snprintf(expires, en, "%s", "2999-01-01T00:00:00Z");
+    return 0;
+}
+
+static void test_device_login(void) {
+    remove_store();
+    device_polls = 0;
+    setenv("FDX_AUTH_CODEX_CLIENT_ID", "client-12345678", 1);
+    setenv("FDX_AUTH_CODEX_AUTH_URL", "https://auth.example/device", 1);
+    setenv("FDX_AUTH_CODEX_TOKEN_URL", "https://auth.example/token", 1);
+    AuthCredential out;
+    char msg[256];
+    CHECK(auth_device_login("codex", stub_device_start, stub_device_poll,
+                            NULL, &out, msg, sizeof msg) == 0);
+    CHECK(device_polls == 2);
+    AuthCredential l;
+    CHECK(auth_load("codex", &l) == 0);
+    CHECK(!strcmp(l.access_token, "device-access-12345678"));
+    CHECK(!strcmp(l.refresh_token, "device-refresh-12345678"));
+    char *resolved = auth_resolve_key_chain("codex", NULL, NULL);
+    CHECK(resolved && !strcmp(resolved, "device-access-12345678"));
+    free(resolved);
+
+    unsetenv("FDX_AUTH_CODEX_CLIENT_ID");
+    CHECK(auth_device_login("codex", stub_device_start, stub_device_poll,
+                            NULL, &out, msg, sizeof msg) == -1);
+    CHECK(strstr(msg, "CLIENT_ID") != NULL);
+    unsetenv("FDX_AUTH_CODEX_AUTH_URL");
+    unsetenv("FDX_AUTH_CODEX_TOKEN_URL");
+}
+
 /* ---- CLI output never contains a secret ---- */
 
 typedef struct {
@@ -557,6 +618,7 @@ int main(void) {
     test_atomic_writes();
     test_login();
     test_refresh();
+    test_device_login();
     test_cli_masking();
 
     remove_store();
