@@ -23,7 +23,7 @@ code, all rows test-backed.
 | Account commands (`/login /usage /teleport /mobile …`) | yes | N/A — provider-independent runtime | N/A | — |
 | `/vim` | yes `[D]` | editor vim layer (counts, `r/c/o/O/gg/G`, char/line visual, named registers, `.` repeat, text objects, motions, `x`, `dd/dw`, `yy/yw`, `p`, `u`) | Equivalent (subset) | `[T]` test_input |
 | `/keybindings` | yes `[D]` | keymap reference (`ux_keybinding_help`) | Equivalent | `[T]` |
-| `:emoji:` shortcodes | yes `[D]` | curated shortcode expansion in agent input; unknown codes stay literal | Equivalent | `[T]` test_ux |
+| `:emoji:` shortcodes | yes `[D]` | curated expansion plus filtered autocomplete popup (Tab/Enter complete, Esc cancel); unknown codes stay literal | Equivalent | `[T]` test_ux/test_input |
 | `/rewind` | yes | backlog | Pending (P2/P3) | — |
 | `!` shell mode (output → session, agent responds) | yes `[D]` | via fdx tool runtime over IPC | Equivalent | `[T]` |
 | `#` memory shortcut | CLAUDE.md save `[D]` | session notes + `/memory` | Adapted | `[T]` |

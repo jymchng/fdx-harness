@@ -569,6 +569,15 @@ int ux_paste_should_collapse(size_t len, size_t lines);
  * Returns the output byte length, or -1 when the output buffer is too small. */
 int ux_emoji_expand(const char *in, char *out, size_t n);
 
+/* Emoji autocomplete catalogue and helpers. */
+size_t ux_emoji_count(void);
+const char *ux_emoji_code(size_t idx);
+const char *ux_emoji_glyph(size_t idx);
+/* Fills rows with matching catalogue indexes; returns the total matches. */
+int ux_emoji_filter(const char *query, int *rows, int max);
+/* Writes ":canonical:" for a known code; 0 ok, -1 unknown/too small. */
+int ux_emoji_complete(const char *code, char *out, size_t n);
+
 /* history reverse-search matcher: case-insensitive substring */
 int ux_hist_match(const char *entry, const char *query);
 /* Search history entries (oldest first). `start` is the current index

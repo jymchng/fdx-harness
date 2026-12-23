@@ -42,6 +42,8 @@ int ed_key(Editor *e, int code, uint32_t cp);
 /* Vim subset; returns 1 when the key was consumed. */
 int ed_vim_key(Editor *e, int code, uint32_t cp);
 void ed_insert(Editor *e, const char *s, size_t n);   /* raw bytes at cursor */
+/* Replace [start,end) with text as one undoable edit; 0 ok, -1 bad range. */
+int ed_replace_range(Editor *e, size_t start, size_t end, const char *text);
 void ed_insert_cp(Editor *e, uint32_t cp);
 void ed_backspace(Editor *e);
 void ed_delete(Editor *e);

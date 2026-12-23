@@ -1538,6 +1538,21 @@ static void test_emoji_shortcodes(void) {
     CHECK(ux_emoji_expand("hi :smile: :ROCKET: :nope:", out, sizeof out) > 0);
     CHECK(strstr(out, "😄") && strstr(out, "🚀") && strstr(out, ":nope:"));
     CHECK(ux_emoji_expand(":thumbsup:", out, 4) == -1);  /* too small */
+
+    CHECK(ux_emoji_count() >= 10);
+    CHECK(ux_emoji_glyph(0)[0] != 0);
+    int rows[8];
+    int matches = ux_emoji_filter("ro", rows, 8);
+    CHECK(matches >= 1);
+    int found_rocket = 0;
+    for (int i = 0; i < matches && i < 8; i++)
+        if (!strcmp(ux_emoji_code((size_t)rows[i]), "rocket")) found_rocket = 1;
+    CHECK(found_rocket);
+    CHECK(ux_emoji_filter("no-such-emoji", rows, 8) == 0);
+    char completed[32];
+    CHECK(ux_emoji_complete("SMILE", completed, sizeof completed) == 0);
+    CHECK(strcmp(completed, ":smile:") == 0);
+    CHECK(ux_emoji_complete("nope", completed, sizeof completed) == -1);
 }
 
 int main(void) {

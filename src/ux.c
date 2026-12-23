@@ -1998,6 +1998,32 @@ static const struct { const char *code; const char *emoji; } EMOJI[] = {
     { "sparkles", "✨" },
 };
 
+size_t ux_emoji_count(void) { return sizeof EMOJI / sizeof EMOJI[0]; }
+
+const char *ux_emoji_code(size_t idx) { return idx < ux_emoji_count() ? EMOJI[idx].code : ""; }
+
+const char *ux_emoji_glyph(size_t idx) { return idx < ux_emoji_count() ? EMOJI[idx].emoji : ""; }
+
+int ux_emoji_filter(const char *query, int *rows, int max) {
+    int count = 0;
+    for (size_t i = 0; i < ux_emoji_count(); i++) {
+        if (query && query[0] && !strcasestr(EMOJI[i].code, query)) continue;
+        if (rows && count < max) rows[count] = (int)i;
+        count++;
+    }
+    return count;
+}
+
+int ux_emoji_complete(const char *code, char *out, size_t n) {
+    if (!code || !out || n == 0) return -1;
+    for (size_t i = 0; i < ux_emoji_count(); i++) {
+        if (strcasecmp(EMOJI[i].code, code)) continue;
+        int written = snprintf(out, n, ":%s:", EMOJI[i].code);
+        return written > 0 && (size_t)written < n ? 0 : -1;
+    }
+    return -1;
+}
+
 int ux_emoji_expand(const char *in, char *out, size_t n) {
     if (!in || !out || n == 0) return -1;
     size_t used = 0;

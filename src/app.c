@@ -649,6 +649,17 @@ static void popup_set_owned(App *ap, int kind, char **items, char **descs, size_
     memcpy(p->descs, descs, n * sizeof *descs);
 }
 
+void app_build_emoji_popup(App *ap) {
+    size_t n = ux_emoji_count();
+    char **items = xmalloc((n + 1) * sizeof *items);
+    char **descs = xmalloc((n + 1) * sizeof *descs);
+    for (size_t i = 0; i < n; i++) {
+        items[i] = xstrdup(ux_emoji_code(i));
+        descs[i] = xstrdup(ux_emoji_glyph(i));
+    }
+    popup_set_owned(ap, POPUP_EMOJI, items, descs, n);
+}
+
 void app_build_command_popup(App *ap) {
     size_t n = ux_command_count();
     char **items = xmalloc((n + 1) * sizeof *items);
@@ -1683,6 +1694,16 @@ void app_popup_accept(App *ap) {
     if (ap->popup.kind == POPUP_NONE || ap->popup.n == 0) return;
     if (ap->popup.kind == POPUP_SETTINGS) {
         app_settings_adjust(ap, 1);
+        return;
+    }
+    if (ap->popup.kind == POPUP_EMOJI) {
+        Editor *e = ap->cur ? &ap->cur->ed : &ap->new_ed;
+        char completed[64];
+        if (ux_emoji_complete(ap->popup.items[ap->popup.sel], completed, sizeof completed) == 0 &&
+            ed_replace_range(e, ap->popup.token_start, e->cur, completed) == 0) {
+            ed_insert(e, " ", 1);
+        }
+        app_popup_close(ap);
         return;
     }
     if (ap->popup.kind == POPUP_MODEL) {
@@ -3973,6 +3994,15 @@ static void dispatch_conversation(App *ap, Key *k) {
                 ed_insert_cp(e, k->cp);
                 size_t ts = ed_token_start(e);
                 app_build_command_popup(ap);
+                ap->popup.token_start = ts;
+                app_popup_filter(ap);
+                return;
+            }
+            if (k->cp == ':' &&
+                (e->cur == 0 || strchr(" \t\n", e->buf.s[e->cur - 1]))) {
+                size_t ts = e->cur;
+                ed_insert_cp(e, k->cp);
+                app_build_emoji_popup(ap);
                 ap->popup.token_start = ts;
                 app_popup_filter(ap);
                 return;
