@@ -658,5 +658,7 @@ size_t ux_theme_get(void);
 /* resolve a slot to an FG_* constant honoring the active theme and
  * terminal color availability (term_has_color is consulted in term.c) */
 int ux_color(UxColorSlot slot);
+/* Semantic ink for the input panel: warning in shell mode, accent otherwise. */
+UxColorSlot ux_shell_ink(int shell_mode);
 
 #endif

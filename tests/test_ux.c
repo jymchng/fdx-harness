@@ -138,6 +138,8 @@ static void test_command_registry(void) {
 }
 
 static void test_permissions_and_modes(void) {
+    CHECK(ux_shell_ink(0) == UXC_ACCENT);
+    CHECK(ux_shell_ink(1) == UXC_WARNING);
     CHECK(strcmp(ux_perm_label(UX_PERM_YES), "Yes") == 0);
     CHECK(strstr(ux_perm_label(UX_PERM_YES_SESSION), "session") != NULL);
     CHECK(strstr(ux_perm_label(UX_PERM_YES_PROJECT), "from this project") != NULL);
