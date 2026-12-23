@@ -164,6 +164,11 @@ static void test_permissions_and_modes(void) {
     ux_plan_history_free(&hist);
     CHECK(hist.n == 0 && hist.v == NULL);
 
+    /* history matching treats NFC and NFD as the same text, case-insensitively */
+    CHECK(ux_hist_match("caf\xC3\xA9 au lait", "cafe\xCC\x81"));
+    CHECK(ux_hist_match("cafe\xCC\x81", "CAF\xC3\x89"));
+    CHECK(!ux_hist_match("tea", "caf\xC3\xA9"));
+
     /* toast stack: dedupe, sticky permission, expiry, bound, dismiss */
     UxToastStack ts;
     ux_toasts_init(&ts);

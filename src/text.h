@@ -17,6 +17,16 @@ int utf8_cp_width(uint32_t cp);
  * flags). Used by the input editor so a cursor never lands inside one. */
 size_t utf8_next_grapheme(const char *s, size_t len, size_t i);
 size_t utf8_prev_grapheme(const char *s, size_t len, size_t i);
+/* East Asian Ambiguous width: 0 = narrow (default), 1 = wide. Auto-detected
+ * from the locale unless the config overrides it. */
+int utf8_ambiguous_wide(void);
+void utf8_set_ambiguous_wide(int wide);
+int utf8_cp_ambiguous(uint32_t cp);
+int utf8_ambiguous_wide_from_locale(void);
+/* Simple NFD (Latin-1/Extended-A precomposed letters) with canonical mark
+ * ordering, and canonical equivalence for search/history comparison. */
+char *utf8_nfd_simple(const char *s);
+int utf8_canonical_eq(const char *a, const char *b);
 int str_disp_width(const char *s);
 /* append the UTF-8 encoding of one codepoint to a string builder */
 void sb_add_cp(Sb *b, uint32_t cp);

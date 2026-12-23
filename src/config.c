@@ -138,6 +138,9 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         else if (!strcmp(key, "show_activity")) c->show_activity = bval;
         else if (!strcmp(key, "clipboard")) c->clipboard = bval;
         else if (!strcmp(key, "tab_width")) c->tab_width = ival > 0 ? ival : 4;
+        else if (!strcmp(key, "ambiguous_width"))
+            c->ambiguous_width = !strcmp(val, "wide") ? 2
+                                 : !strcmp(val, "narrow") ? 1 : 0;
     } else if (!strcmp(section, "permissions")) {
         /* one block for every [permissions] key: a second `else if` for the
          * same section would be unreachable and silently drop keys */
@@ -251,6 +254,9 @@ static void apply_env_overrides(Config *c) {
     if (wsd) snprintf(c->web_search_deny, sizeof c->web_search_deny, "%s", wsd);
     c->clipboard = env_bool(getenv("FDX_CLIPBOARD"), c->clipboard);
     { const char *tw = getenv("FDX_TAB_WIDTH"); if (tw && *tw) c->tab_width = atoi(tw) > 0 ? atoi(tw) : 4; }
+    { const char *aw = getenv("FDX_AMBIGUOUS_WIDTH");
+      if (aw && *aw) c->ambiguous_width = !strcmp(aw, "wide") ? 2
+                                          : !strcmp(aw, "narrow") ? 1 : 0; }
     c->discover_models = env_bool(getenv("FDX_DISCOVER_MODELS"), c->discover_models);
     c->auto_respawn = env_bool(getenv("FDX_AUTO_RESPAWN"), c->auto_respawn);
     const char *pme = getenv("FDX_PERMISSION_MODE");

@@ -1737,7 +1737,17 @@ int ux_paste_should_collapse(size_t len, size_t lines) {
 int ux_hist_match(const char *entry, const char *query) {
     if (!entry) return 0;
     if (!query || !*query) return 1;
-    return strcasestr(entry, query) != NULL;
+    if (strcasestr(entry, query)) return 1;
+    /* NFC/NFD spellings are the same text: compare decomposed and lowered */
+    char *he = utf8_nfd_simple(entry), *hq = utf8_nfd_simple(query);
+    int hit = 0;
+    if (he && hq) {
+        char *lhe = str_lower(he), *lhq = str_lower(hq);
+        hit = strstr(lhe, lhq) != NULL;
+        free(lhe); free(lhq);
+    }
+    free(he); free(hq);
+    return hit;
 }
 
 int ux_hist_search(char *const *hist, size_t n, int start,

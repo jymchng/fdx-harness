@@ -160,3 +160,12 @@ in the tmux study under `research/fdx/parity-input/`.
 - The cluster rules are a pragmatic subset of UAX #29 (enough for input
   editing), not a full grapheme-break table; invalid UTF-8 bytes are still
   consumed one byte at a time as U+FFFD.
+- **Canonical equivalence:** search and history matching compare NFC and NFD
+  spellings as the same text (`utf8_nfd_simple` covers Latin-1/Extended-A
+  precomposed letters and orders combining marks canonically; `ux_hist_match`
+  then compares case-insensitively). Pasted text is not rewritten, so it keeps
+  the user's own spelling.
+- **East Asian Ambiguous width:** characters such as box drawing are one
+  column by default and two with `[ui] ambiguous_width = "wide"` (or
+  `FDX_AMBIGUOUS_WIDTH=wide`); `"auto"` follows a CJK locale. CJK and emoji are
+  always double-width, independent of the setting.

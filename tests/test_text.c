@@ -115,6 +115,24 @@ int main(void) {
         CHECK(utf8_next_grapheme("ab", 2, 0) == 1);
     }
 
+    /* East Asian Ambiguous width is a toggle; CJK stays wide either way */
+    utf8_set_ambiguous_wide(0);
+    CHECK(utf8_cp_width(0x2500) == 1);      /* box drawing */
+    utf8_set_ambiguous_wide(1);
+    CHECK(utf8_cp_width(0x2500) == 2);
+    CHECK(utf8_cp_width(0x4E2D) == 2);
+    CHECK(utf8_cp_width('a') == 1);
+    utf8_set_ambiguous_wide(0);
+
+    /* NFC and NFD spellings are canonically equal */
+    CHECK(utf8_canonical_eq("caf\xC3\xA9", "cafe\xCC\x81"));
+    CHECK(!utf8_canonical_eq("cafe", "caf\xC3\xA9"));
+    {
+        char *nfd = utf8_nfd_simple("caf\xC3\xA9");
+        CHECK(nfd && strcmp(nfd, "cafe\xCC\x81") == 0);
+        free(nfd);
+    }
+
     if (fails == 0) { printf("test_text: OK\n"); return 0; }
     return 1;
 }
