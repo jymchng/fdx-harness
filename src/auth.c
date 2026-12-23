@@ -23,6 +23,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -514,6 +517,24 @@ int auth_exchange_curl(const char *token_url, const char *code,
     if (!strncmp(code, "refresh:", 8)) {
         sb_add(&body, "grant_type=refresh_token&refresh_token=");
         urlencode(&body, code + 8);
+    } else if (!strncmp(code, "pkce:", 5)) {
+        /* pkce:<client>|<verifier>|<redirect>|<code> */
+        char *tmp = xstrdup(code + 5);
+        char *p1 = strchr(tmp, '|');
+        char *p2 = p1 ? strchr(p1 + 1, '|') : NULL;
+        char *p3 = p2 ? strchr(p2 + 1, '|') : NULL;
+        if (p1 && p2 && p3) {
+            *p1 = *p2 = *p3 = 0;
+            sb_add(&body, "grant_type=authorization_code&code=");
+            urlencode(&body, p3 + 1);
+            sb_add(&body, "&client_id=");
+            urlencode(&body, tmp);
+            sb_add(&body, "&code_verifier=");
+            urlencode(&body, p1 + 1);
+            sb_add(&body, "&redirect_uri=");
+            urlencode(&body, p2 + 1);
+        }
+        free(tmp);
     } else {
         sb_add(&body, "grant_type=authorization_code&code=");
         urlencode(&body, code);
@@ -866,6 +887,129 @@ int auth_device_login(const char *provider, AuthDeviceStart start,
     return 0;
 }
 
+static void pkce_verifier(char *out, size_t n) {
+    static const char cs[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
+    unsigned char rnd[64];
+    int fd = open("/dev/urandom", O_RDONLY);
+    ssize_t got = fd >= 0 ? read(fd, rnd, sizeof rnd) : -1;
+    if (fd >= 0) close(fd);
+    size_t len = n > 1 ? n - 1 : 0;
+    if (len > sizeof rnd) len = sizeof rnd;
+    for (size_t i = 0; i < len; i++)
+        out[i] = cs[(got > 0 ? rnd[i] : (unsigned char)(i * 31 + 7)) % (sizeof cs - 1)];
+    out[len] = 0;
+}
+
+int auth_pkce_login(const char *provider, FILE *notice,
+                    AuthCredential *out, char *msg, size_t msgn) {
+    char id[AUTH_PROVIDER_MAX];
+    if (auth_provider_normalize(provider, id, sizeof id) != 0) {
+        snprintf(msg, msgn, "invalid provider id");
+        return -1;
+    }
+    char client[256] = "", auth_url[512] = "", token_url[512] = "";
+    char name[128];
+    env_name(id, "CLIENT_ID", name, sizeof name);
+    const char *cid = getenv(name);
+    if (cid) snprintf(client, sizeof client, "%s", cid);
+    auth_oauth_endpoints(id, auth_url, sizeof auth_url, token_url, sizeof token_url);
+    if (!client[0] || !auth_url[0] || !token_url[0]) {
+        snprintf(msg, msgn, "PKCE login needs %s, an auth URL and a token URL", name);
+        return -1;
+    }
+
+    int lfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (lfd < 0) { snprintf(msg, msgn, "could not open the loopback listener"); return -1; }
+    int one = 1;
+    setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    socklen_t alen = sizeof addr;
+    if (bind(lfd, (struct sockaddr *)&addr, sizeof addr) != 0 ||
+        listen(lfd, 1) != 0 || getsockname(lfd, (struct sockaddr *)&addr, &alen) != 0) {
+        close(lfd);
+        snprintf(msg, msgn, "could not bind the loopback listener");
+        return -1;
+    }
+    int port = ntohs(addr.sin_port);
+    char redirect[128];
+    snprintf(redirect, sizeof redirect, "http://127.0.0.1:%d/callback", port);
+    char verifier[80];
+    pkce_verifier(verifier, sizeof verifier);
+
+    if (notice) {
+        fprintf(notice,
+                "open this URL to authorize %s:\n"
+                "  %s?response_type=code&client_id=%s&redirect_uri=%s"
+                "&code_challenge=%s&code_challenge_method=plain&state=fdx\n",
+                id, auth_url, client, redirect, verifier);
+        fflush(notice);
+    }
+
+    struct timeval tv = { 300, 0 };
+    setsockopt(lfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    int cfd = accept(lfd, NULL, NULL);
+    char code[AUTH_SECRET_MAX] = "";
+    if (cfd >= 0) {
+        char req[4096];
+        ssize_t rn = read(cfd, req, sizeof req - 1);
+        if (rn > 0) {
+            req[rn] = 0;
+            const char *cp = strstr(req, "code=");
+            if (cp) {
+                cp += 5;
+                size_t k = 0;
+                while (cp[k] && cp[k] != '&' && cp[k] != ' ' && k + 1 < sizeof code)
+                    { code[k] = cp[k]; k++; }
+                code[k] = 0;
+            }
+        }
+        const char *page = "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\n"
+                           "connection: close\r\n\r\n"
+                           "<p>fdx received the code. You can close this window.</p>";
+        (void)write(cfd, page, strlen(page));
+        close(cfd);
+    }
+    close(lfd);
+    if (!code[0]) { snprintf(msg, msgn, "no authorization code received"); return -1; }
+
+    char exchange[AUTH_SECRET_MAX + 1024];
+    snprintf(exchange, sizeof exchange, "pkce:%s|%s|%s|%s", client, verifier, redirect, code);
+    char access[AUTH_SECRET_MAX] = "", refresh[AUTH_SECRET_MAX] = "";
+    char expires[AUTH_TIME_MAX] = "", err[256] = "";
+    int rc = auth_exchange_curl(token_url, exchange, access, sizeof access,
+                                refresh, sizeof refresh, expires, sizeof expires,
+                                err, sizeof err);
+    memset(exchange, 0, sizeof exchange);
+    memset(code, 0, sizeof code);
+    if (rc != 0) {
+        snprintf(msg, msgn, "%s", err[0] ? err : "PKCE token exchange failed");
+        return -1;
+    }
+    AuthCredential c;
+    memset(&c, 0, sizeof c);
+    copy_field(c.provider, sizeof c.provider, id);
+    copy_field(c.kind, sizeof c.kind, "oauth");
+    copy_field(c.access_token, sizeof c.access_token, access);
+    copy_field(c.refresh_token, sizeof c.refresh_token, refresh);
+    copy_field(c.expires_at, sizeof c.expires_at, expires);
+    iso_now(c.updated_at, sizeof c.updated_at);
+    memset(access, 0, sizeof access);
+    memset(refresh, 0, sizeof refresh);
+    if (auth_store(&c) != 0) {
+        memset(&c, 0, sizeof c);
+        snprintf(msg, msgn, "could not write the credential store");
+        return -1;
+    }
+    if (out) *out = c;
+    snprintf(msg, msgn, "stored OAuth credential for %s via PKCE loopback", id);
+    return 0;
+}
+
 /* ---- CLI ---- */
 
 static void auth_usage(FILE *f) {
@@ -955,8 +1099,13 @@ static int auth_cmd_login(int argc, char **argv) {
     if (client_id && *client_id && auth_url[0] && token_url[0]) {
         AuthCredential c;
         char msg[256];
-        int rc = auth_device_login(provider, auth_device_start_curl,
-                                   auth_device_poll_curl, stdout, &c, msg, sizeof msg);
+        char fname[128];
+        env_name(provider, "FLOW", fname, sizeof fname);
+        const char *flow = getenv(fname);
+        int rc = flow && !strcmp(flow, "pkce")
+            ? auth_pkce_login(provider, stdout, &c, msg, sizeof msg)
+            : auth_device_login(provider, auth_device_start_curl,
+                                auth_device_poll_curl, stdout, &c, msg, sizeof msg);
         memset(&c, 0, sizeof c);
         if (rc < 0) { fprintf(stderr, "fdx: %s\n", msg); return 1; }
         printf("%s\n", msg);

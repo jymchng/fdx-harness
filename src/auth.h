@@ -144,6 +144,12 @@ int auth_device_login(const char *provider, AuthDeviceStart start,
                       AuthDevicePoll poll, FILE *notice,
                       AuthCredential *out, char *msg, size_t msgn);
 
+/* PKCE loopback flow (code_challenge_method=plain): prints the authorize URL,
+ * receives the code on 127.0.0.1, exchanges it and stores the credential.
+ * 0 = stored. */
+int auth_pkce_login(const char *provider, FILE *notice,
+                    AuthCredential *out, char *msg, size_t msgn);
+
 /* `fdx auth ...` entry point (argv[0] == "auth"). 0 = ok. */
 int auth_cli(int argc, char **argv);
 
