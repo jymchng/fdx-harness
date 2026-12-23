@@ -91,8 +91,14 @@ access token and it is stored as the OAuth access token. With a token endpoint,
 (`grant_type=refresh_token`) and rotates the access token, refresh token and
 expiry in the credential store. The provider path also refreshes an expired
 access token automatically before use when a token endpoint and refresh token
-are configured. PKCE/device-code browser flow is planned; the
-endpoints and client id are configuration, never invented by fdx.
+are configured. With a client id and both URLs, `fdx auth login codex` runs
+the device-code flow by default (prints the verification URL/user code, polls
+the token endpoint, and stores the credential). Set
+`FDX_AUTH_CODEX_FLOW=pkce` to use the PKCE loopback flow instead: it prints the
+authorize URL with a `127.0.0.1` redirect, receives the code on a one-shot
+loopback listener, exchanges it with the code verifier and stores the
+credential. The endpoints, client id and flow are configuration, never
+invented by fdx.
 
 ## Runtime precedence
 

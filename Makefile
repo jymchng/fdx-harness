@@ -243,6 +243,7 @@ smoke: $(BIN) $(BIN_SESSION)
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation
 mock-check:
 	python3 tests/test_mock_api.py
+	python3 tests/test_codex_oauth_e2e.py
 
 # documentation counts: suite and visual-screen numbers match the harness
 docs-check:
