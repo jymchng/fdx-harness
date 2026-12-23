@@ -607,6 +607,12 @@ int main(void) {
         CHECK(has(st, "H2"));
         CHECK(!has(st, "##"));
         free(st);
+        /* hard breaks start a new line; soft breaks join */
+        char *hb = render_md("one  \ntwo\nthree\\\nfour", 80);
+        CHECK(has(hb, "● one\n"));
+        CHECK(has(hb, "  two three\n"));
+        CHECK(has(hb, "  four\n"));
+        free(hb);
         /* thematic breaks are a short literal rule, like the reference */
         char *hr = render_md("above\n\n---\n\nbelow", 80);
         CHECK(has(hr, "  ---\n"));
