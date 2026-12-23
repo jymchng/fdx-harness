@@ -7560,16 +7560,21 @@ static void dispatch(App *ap, Key *k) {
                         if (ap->transcript_off < 0) ap->transcript_off = 0;
                         ap->dirty = 1;
                     } else if (k->cp == '[') {
-                        /* dump the conversation into the terminal scrollback:
-                         * write it out, then repaint the UI from scratch */
+                        /* dump the conversation into the terminal's native
+                         * scrollback: leave the alternate screen, print there,
+                         * then re-enter and repaint. Printing while the
+                         * alternate screen is active would be discarded. */
                         char *text = ap->cur ? conv_export_text(&ap->cur->conv, term_w()) : NULL;
                         if (text) {
-                            fputs("\n", stdout);
+                            term_suspend();
                             fputs(text, stdout);
+                            fputs("\n-- end of transcript · press Enter to return --\n", stdout);
                             fflush(stdout);
+                            int ch;
+                            while ((ch = getchar()) != EOF && ch != '\n') { }
+                            term_resume();
                             free(text);
                         }
-                        term_clear_screen();
                         ap->dirty = 1;
                     } else if (k->cp == 'v') {
                         /* open the transcript in $EDITOR (read-only view) */
