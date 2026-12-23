@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  gpt-6-luna · API Usage Billing
+ ▝▝   ▝▝   /data/tmp/parity-c-project
+
+⚠ Model "gpt-6-luna" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see ]8;id=6mdv8p;https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id\the docs]8;;\
+
+❯ Read missing.txt (expect an error), then read README.md. Then reply in three short paragraphs and finish with one
+  very long line of about 200 words about how wrapping works.
+
+  Read 2 files · 1 failed
+
+● missing.txt does not exist.
+
+  README.md contains the heading sample and the line hello world TODO.
+
+  Wrapping works by placing text into lines constrained by a chosen width: the renderer measures words or characters,
+  moves content that would exceed the available width onto the next line, and preserves explicit breaks. Word wrapping
+  usually keeps words intact, while character wrapping can split long words; whitespace, punctuation, and indentation
+  may affect the exact result. In a terminal, the usable width is the number of columns after accounting for margins or
+  prompt text, so a resize can cause lines to be recomputed. In document or web layouts, wrapping depends on the
+  container’s width, font metrics, and CSS or layout rules, which means the same text can occupy different numbers of
+  lines in different contexts. A very long unbroken string may overflow unless the renderer allows breaking it, and
+  wrapping is distinct from truncation: wrapped text continues on another line rather than being clipped or replaced
+  with an ellipsis. In this case, the requested final line is intentionally one continuous line of about 200 words; it
+  is not wrapped into several separate paragraphs here.
+
+✻ Crunched for 10s · done 2:45 AM
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

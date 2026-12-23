@@ -763,6 +763,8 @@ static int cli_main(int argc, char **argv) {
 static int trust_prompt(App *ap) {
     ap->state = ST_TRUST;
     ap->trust_sel = 0;
+    ap->trust_parent_found = trust_parent_trusted(ap->root, ap->trust_parent,
+                                                  sizeof ap->trust_parent);
     for (;;) {
         ap->dirty = 1;
         ui_render(ap);
@@ -804,6 +806,11 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     pthread_mutex_init(&ap.smgr_mx, NULL);
     config_load(&ap.cfg, NULL);
     config_load_settings(&ap.cfg, ap.root ? ap.root : NULL);
+    {   /* East Asian Ambiguous width: config wins, else the locale decides */
+        int aw = ap.cfg.ambiguous_width;
+        if (aw == 0) aw = utf8_ambiguous_wide_from_locale() ? 2 : 1;
+        utf8_set_ambiguous_wide(aw == 2);
+    }
     snprintf(ap.launch_provider, sizeof ap.launch_provider, "%s", ap.cfg.provider);
     snprintf(ap.launch_model, sizeof ap.launch_model, "%s", ap.cfg.default_model);
     snprintf(ap.launch_base_url, sizeof ap.launch_base_url, "%s", ap.cfg.provider_base_url);
@@ -986,6 +993,8 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     free(ap.resume_v);
     free(ap.resume_idx);
     free(ap.rewind_v);
+    for (size_t i = 0; i < ap.trust_n; i++) free(ap.trust_v[i]);
+    free(ap.trust_v);
     /* The hint must survive the frees below: ap.cur points into ap.sess. */
     char resume_hint_id[16] = "";
     if (ap.cur) snprintf(resume_hint_id, sizeof resume_hint_id, "%s", ap.cur->id);

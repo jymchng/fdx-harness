@@ -373,6 +373,10 @@ typedef struct Engine {
     SharedCtx sctx;
     Mailbox mail;
     ProcMgr *pm;
+    /* MCP tool bridge: the session owns the McpSet, the engine only calls it */
+    int (*mcp_call)(void *ud, const char *tool, const char *args_json,
+                    char **out, char *err, size_t errn);
+    void *mcp_ud;
     Mission mission;
 
     /* orchestrator thread */
@@ -398,6 +402,11 @@ int  engine_init(Engine *e, AgentMgr *mgr, const Config *cfg,
                  const char *session_id, const char *project, char *err, size_t errn);
 void engine_free(Engine *e);
 void engine_set_persist(Engine *e, struct EPersist *ep);
+/* Wire MCP tool execution (the session owns the client). */
+void engine_set_mcp(Engine *e,
+                    int (*call)(void *ud, const char *tool, const char *args_json,
+                                char **out, char *err, size_t errn),
+                    void *ud);
 /* drain internal events; fn(ud, event, payload) is called per event */
 void engine_pump(Engine *e, EngPublishFn fn, void *ud);
 /* internal event producer (consumes payload) */
