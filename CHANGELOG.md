@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `fdx agents [--json]` (and `fdx session list --json`) lists live sessions;
+  JSON rows carry id, status, project, task, pid and kind, matching the
+  reference's machine-readable agents listing.
 - `/color` resolves to `/theme` (Claude Code's color command maps to the
   fdx theme picker).
 - The working status row shows an output-token counter (`↓ N tokens`) as the
