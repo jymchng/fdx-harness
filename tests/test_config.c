@@ -1,9 +1,11 @@
 /* fdx - tests/test_config.c */
 #include "../src/config.h"
+#include "../src/ipc/json.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
@@ -188,6 +190,50 @@ int main(void) {
     CHECK(strcmp(c.provider_base_url, "http://env-base") == 0);
     unsetenv("FDX_DIALECT"); unsetenv("FDX_API_KEY_ENV"); unsetenv("FDX_BASE_URL");
     system("rm -rf /tmp/fdx_test_home /tmp/fdx_test_proj /tmp/fdx_test_settings.json");
+
+    /* ---- safe settings map: merge, cap, corrupt entries ---- */
+    const char *mpath = "/tmp/fdx_test_settings_map.json";
+    FILE *mf = fopen(mpath, "w");
+    fprintf(mf, "{\"keep\":{\"x\":1},\"agentNotes\":{\"old\":\"first\"}}");
+    fclose(mf);
+    SettingsKV kv[3] = { { "old", "updated" }, { "new-a", "a" }, { "new-b", "b" } };
+    char merr[160] = "";
+    CHECK(config_settings_object_update(mpath, "agentNotes", kv, 3, 2, merr, sizeof merr) == 0);
+    char *raw = NULL; size_t rlen = 0;
+    CHECK(fs_read_file(mpath, &raw, &rlen) == 0);
+    JVal *doc = raw ? j_parse(raw, rlen) : NULL;
+    CHECK(doc != NULL);
+    if (doc) {
+        CHECK(j_obj_get(doc, "keep") != NULL);          /* unrelated key kept */
+        JVal *notes = j_obj_get(doc, "agentNotes");
+        CHECK(notes && notes->t == J_OBJ && notes->n == 2);   /* capped */
+        CHECK(j_obj_get(notes, "old") == NULL);         /* oldest pruned */
+        CHECK(j_obj_get(notes, "new-a") && j_obj_get(notes, "new-b"));
+        j_free(doc);
+    }
+    free(raw);
+    SettingsKV rd[4]; size_t rn = 0;
+    CHECK(config_settings_object_read(mpath, "agentNotes", rd, 4, &rn) == 0 && rn == 2);
+    CHECK(config_settings_object_read(mpath, "missing", rd, 4, &rn) == 0 && rn == 0);
+
+    mf = fopen(mpath, "w");
+    fprintf(mf, "{\"keep\":1,\"agentNotes\":[1,2]}");
+    fclose(mf);
+    SettingsKV one = { "x", "y" };
+    CHECK(config_settings_object_update(mpath, "agentNotes", &one, 1, 32,
+                                        merr, sizeof merr) == -1);
+    raw = NULL; rlen = 0;
+    CHECK(fs_read_file(mpath, &raw, &rlen) == 0);
+    CHECK(raw && strstr(raw, "\"agentNotes\":[1,2]") != NULL);   /* not clobbered */
+    CHECK(config_settings_object_read(mpath, "agentNotes", rd, 4, &rn) == -1);
+    free(raw);
+
+    mf = fopen(mpath, "w");
+    fprintf(mf, "{not json");
+    fclose(mf);
+    CHECK(config_settings_object_update(mpath, "agentNotes", &one, 1, 32,
+                                        merr, sizeof merr) == -1);
+    unlink(mpath);
 
     /* missing file keeps defaults */
     config_defaults(&c);

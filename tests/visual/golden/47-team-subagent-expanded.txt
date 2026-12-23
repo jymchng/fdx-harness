@@ -19,6 +19,6 @@
 
 
 
-note saved for coder-2
+note saved for coder-2 (project settings)
 
   ↑↓ agent · enter expand · V view · S stop · M message · R resume · A ack · ...

@@ -12,6 +12,9 @@
 #include <string.h>
 #include <strings.h>
 #include <ctype.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
 
 void config_defaults(Config *c) {
     memset(c, 0, sizeof *c);
@@ -654,4 +657,130 @@ int config_supports_images(const Config *c) {
     if (!strcmp(d, "anthropic") || !strcmp(d, "openai")) return 1;
     /* An HTTP provider with auto dialect still speaks one of the two. */
     return c->provider_base_url[0] != 0 || d[0] == 0;
+}
+
+/* ---- safe JSON settings maps --------------------------------------- */
+
+static int settings_atomic_write(const char *path, const char *data, size_t len) {
+    char dir[1024];
+    snprintf(dir, sizeof dir, "%s", path);
+    char *slash = strrchr(dir, '/');
+    if (slash) { *slash = 0; if (dir[0]) fs_mkdir_p(dir); }
+    else snprintf(dir, sizeof dir, ".");
+
+    char tmpl[1200];
+    snprintf(tmpl, sizeof tmpl, "%s.tmp.XXXXXX", path);
+    int fd = mkstemp(tmpl);
+    if (fd < 0) return -1;
+    (void)fchmod(fd, 0600);
+    size_t off = 0;
+    int ok = 1;
+    while (off < len) {
+        ssize_t w = write(fd, data + off, len - off);
+        if (w <= 0) { ok = 0; break; }
+        off += (size_t)w;
+    }
+    if (ok) ok = fsync(fd) == 0;
+    if (close(fd) != 0) ok = 0;
+    if (!ok || rename(tmpl, path) != 0) { unlink(tmpl); return -1; }
+    int dfd = open(dir, O_RDONLY | O_DIRECTORY);
+    if (dfd >= 0) { fsync(dfd); close(dfd); }
+    return 0;
+}
+
+static JVal *settings_read_root(const char *path, int *missing) {
+    if (missing) *missing = 1;
+    FILE *f = fopen(path, "r");
+    if (!f) return NULL;
+    if (missing) *missing = 0;
+    Sb b; sb_init(&b);
+    char buf[4096]; size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) sb_addn(&b, buf, n);
+    fclose(f);
+    JVal *root = b.len ? j_parse(b.s, b.len) : j_obj();
+    sb_free(&b);
+    return root;
+}
+
+int config_settings_object_read(const char *path, const char *key,
+                                SettingsKV *out, size_t max, size_t *n) {
+    if (n) *n = 0;
+    if (!path || !key) return -1;
+    int missing = 0;
+    JVal *root = settings_read_root(path, &missing);
+    if (missing) return 0;
+    if (!root || root->t != J_OBJ) { j_free(root); return -1; }
+    JVal *obj = j_obj_get(root, key);
+    if (!obj) { j_free(root); return 0; }
+    if (obj->t != J_OBJ) { j_free(root); return -1; }
+    size_t k = 0;
+    for (size_t i = 0; i < obj->n && k < max; i++) {
+        snprintf(out[k].key, sizeof out[k].key, "%s", obj->keys[i]);
+        snprintf(out[k].value, sizeof out[k].value, "%s",
+                 j_as_str(obj->items[i], ""));
+        k++;
+    }
+    if (n) *n = k;
+    j_free(root);
+    return 0;
+}
+
+int config_settings_object_update(const char *path, const char *key,
+                                  const SettingsKV *entries, size_t n,
+                                  size_t max_entries, char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    if (!path || !*path || !key || !*key) {
+        if (err && errn) snprintf(err, errn, "no settings path or key");
+        return -1;
+    }
+    int missing = 0;
+    JVal *root = settings_read_root(path, &missing);
+    if (!missing && !root) {
+        if (err && errn) snprintf(err, errn, "%s is not valid JSON; not rewritten", path);
+        return -1;
+    }
+    if (!root) root = j_obj();
+    if (root->t != J_OBJ) {
+        if (err && errn) snprintf(err, errn, "%s does not hold a JSON object", path);
+        j_free(root);
+        return -1;
+    }
+    JVal *obj = j_obj_get(root, key);
+    if (obj && obj->t != J_OBJ) {
+        if (err && errn) snprintf(err, errn, "%s: \"%s\" is not an object; not rewritten",
+                                 path, key);
+        j_free(root);
+        return -1;
+    }
+    if (!obj) {
+        obj = j_obj();
+        j_obj_set(root, key, obj);
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (entries[i].value[0]) {
+            j_obj_set(obj, entries[i].key, j_str(entries[i].value));
+        } else {
+            JVal *old = j_obj_take(obj, entries[i].key);
+            j_free(old);
+        }
+    }
+    /* cap: drop the oldest inserted entries first */
+    while (max_entries > 0 && obj->n > max_entries) {
+        char first[64];
+        snprintf(first, sizeof first, "%s", obj->keys[0]);
+        JVal *old = j_obj_take(obj, first);
+        j_free(old);
+    }
+    char *dump = j_dump(root);
+    j_free(root);
+    if (!dump) {
+        if (err && errn) snprintf(err, errn, "could not serialize settings");
+        return -1;
+    }
+    char *data = xstrdupf("%s\n", dump);
+    free(dump);
+    int rc = settings_atomic_write(path, data, strlen(data));
+    free(data);
+    if (rc != 0 && err && errn) snprintf(err, errn, "could not write %s", path);
+    return rc;
 }
