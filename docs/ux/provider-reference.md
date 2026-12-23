@@ -117,7 +117,10 @@ with exactly one result per call, in call order. The Anthropic dialect puts all
 results of a turn in one user message with `is_error`; the OpenAI dialect uses
 `tool_calls` and one `role: "tool"` message each, with `Error: ` in the text.
 Denied, invalid and cancelled calls get an error result. One result is capped
-at 64 KB. A task ends after `[agent] max_iterations` steps (default 50).
+at 64 KB. A message that arrives while the agent works is added after the tool
+results of the current step, so the next request already answers it (as a text
+block behind them for Anthropic, as a `role: "user"` message for OpenAI). When
+no step follows, it runs as the next prompt. A task ends after `[agent] max_iterations` steps (default 50).
 
 Project memory, in this order: `~/.config/fdx/AGENTS.md`, then
 `<project>/CLAUDE.md`, or `<project>/AGENTS.md` when there is no usable

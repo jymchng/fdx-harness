@@ -277,7 +277,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                 changed = 1;
             }
             if (queued) {
-                conv_add_system(&t->conv, "Message queued — it will run when the current task finishes.");
+                conv_add_system(&t->conv, "Message queued — the agent reads it after its current step.");
                 changed = 1;
             }
         } else if (!strcmp(ev, "agent.activity")) {

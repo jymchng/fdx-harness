@@ -1521,6 +1521,16 @@ static int eng_tool(void *ud, const char *name, const char *p, const char *q,
 
 /* Structured arguments: the tool dispatcher parses the JSON object itself
  * (Glob, Grep). Everything else keeps using the positional tool() path. */
+static char *eng_next_message(void *ud) {
+    EngCtx *c = ud;
+    eng_lock(c->a);
+    /* paused: messages wait for the resume, like prompts do */
+    char *m = c->a->paused || c->a->cancel ? NULL : agent_pop_queue(c->a);
+    eng_unlock(c->a);
+    if (m) c->tool_calls = 0;   /* the call budget is per message */
+    return m;
+}
+
 static int eng_tool_json(void *ud, const char *name, const char *args_json,
                          char **out, size_t *outlen, int *fail) {
     return eng_tool(ud, name, args_json, NULL, NULL, out, outlen, fail);
@@ -1542,6 +1552,7 @@ static void *engine_main(void *arg) {
     c.ops.prov_ctx = c.a->prov ? c.a->prov->ctx : NULL;
     c.ops.text = eng_text;
     c.ops.brk = eng_brk;
+    c.ops.next_message = eng_next_message;
     c.ops.op = eng_op;
     c.ops.retry = eng_retry;
     c.ops.tool = eng_tool;
@@ -1550,6 +1561,7 @@ static void *engine_main(void *arg) {
     c.ops.root = a_root(&c);
 
     int run_rc = 0;
+next_prompt:
     for (;;) {
         /* pause between prompts (PRD 8.2): wait until resumed */
         eng_lock(c.a);
@@ -1557,7 +1569,9 @@ static void *engine_main(void *arg) {
             pthread_cond_wait(&c.a->cv, &c.a->mx);
         eng_unlock(c.a);
 
+        eng_lock(c.a);
         char *prompt = agent_pop_queue(c.a);
+        eng_unlock(c.a);
         if (!prompt) {
             /* paused with an empty queue: keep waiting instead of exiting */
             eng_lock(c.a);
@@ -1611,6 +1625,13 @@ static void *engine_main(void *arg) {
     bucket_flush(&c, (ActStatus)-1);
 
     eng_lock(c.a);
+    /* A message queued since the queue was found empty was accepted as "queued"
+     * and nobody else would start it. Checked under the lock that sets the
+     * final status, so there is no gap. */
+    if (c.a->nq && !c.a->cancel) {
+        eng_unlock(c.a);
+        goto next_prompt;
+    }
     free(c.a->op); c.a->op = NULL;
     AgentStatus st;
     if (c.a->cancel) st = AG_STOPPED;
@@ -1624,13 +1645,12 @@ static void *engine_main(void *arg) {
     } else st = AG_DONE;
     c.a->status = st;
     c.a->updated = time(NULL);
-    eng_unlock(c.a);
-    ev_post(EV_STATUS, c.a->id);
-
-    eng_lock(c.a);
+    /* together with the status: engine_start() does nothing while this thread
+     * counts as running, so a message sent in between would never start */
     c.a->thread_state = 2;
     pthread_cond_broadcast(&c.a->cv);
     eng_unlock(c.a);
+    ev_post(EV_STATUS, c.a->id);
     return NULL;
 }
 

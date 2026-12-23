@@ -899,6 +899,33 @@ static JVal *user_message_content(const char *text, int anthropic) {
     return message("user", blocks);
 }
 
+/* Between two steps: add the messages that arrived meanwhile to the history, so
+ * the next request answers them too. The last entry holds the tool results.
+ * Anthropic wants those and the text in one user message, results first; Chat
+ * Completions takes a user message after the role:"tool" ones. */
+static void take_messages(HttpCtx *h, AgentOps *ops) {
+    char *text;
+    while (ops->next_message && (text = ops->next_message(ops->ud)) != NULL) {
+        int anthropic = h->dialect == PROV_DIALECT_ANTHROPIC;
+        JVal *m = user_message_content(text, anthropic);
+        free(text);
+        pthread_mutex_lock(&h->hx);
+        JVal *last = anthropic && h->msgs->n ? h->msgs->items[h->msgs->n - 1] : NULL;
+        JVal *results = j_obj_get(last, "content");
+        if (results && results->t == J_ARR && !strcmp(j_as_str(j_obj_get(last, "role"), ""), "user")) {
+            JVal *content = j_obj_get(m, "content");
+            if (content && content->t == J_STR) add_text_block(results, content->str);
+            else for (size_t i = 0; i < j_arr_len(content); i++)
+                j_arr_add(results, prompt_cache_clone(j_arr_get(content, i)));
+            j_free(m);
+        } else {
+            j_arr_add(h->msgs, m);
+        }
+        h->hist_gen++;
+        pthread_mutex_unlock(&h->hx);
+    }
+}
+
 /* Append one Messages API message to a chat completions history. */
 static void to_openai(JVal *out, JVal *m) {
     const char *role = jstr(m, "role", "user");
@@ -1645,6 +1672,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
             }
             return 0;
         }
+        take_messages(h, ops);
         ops->brk(ops->ud);
     }
 
