@@ -35,6 +35,10 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- `/skills` lists the discovered skills with their source (`user`/`project`)
+  and description, or explains where it looked when there are none
+  (`skills_list_text`, covered by `test_skills`).
+
 - Custom themes from files: `~/.config/fdx/themes/*.json` and
   `<project>/.fdx/themes/*.json` are loaded on startup (sorted by name, project
   after user so it wins on a clash). Each file is a `fdx.theme/v1` snippet or
@@ -44,6 +48,7 @@ project uses [Semantic Versioning](https://semver.org/).
   Makefile/package.json/Cargo.toml/pyproject.toml/go.mod). It refuses to
   overwrite an existing `AGENTS.md` or `CLAUDE.md`; `text_project_memory()`
   builds the draft and is covered by `test_text`.
+
 - Transcript overlay (Ctrl+O): `[` dumps the fully expanded conversation to
   the terminal scrollback for native search, and `v` opens it in `$EDITOR` as
   a read-only view. Both share `conv_export_text`.
