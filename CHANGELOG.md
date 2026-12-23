@@ -29,6 +29,7 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Message from the subagent transcript: `m` opens an inline composer; `Enter` queues the text for the viewed agent (`agent.message`, which the session queues when the agent is busy) and `Esc` cancels. Completed/stopped agents show the message action as unavailable instead of opening it.
 - Subagent transcript controls: `P` pauses, `R` resumes and `X` stops the viewed subagent (second `X` confirms, `Esc` cancels), using the existing agent manager APIs while the transcript content stays read-only. The header carries the agent's status and elapsed time, and action results appear in the footer.
 - Structured subagent summary: `S` in the transcript builds a digest (status, elapsed, task, per-tool and total tool-call counts, errors, short timeline) in Markdown, JSON or plain text (`F` cycles the format), copies it to the yank ring, and toggles it off again; `s` saves it with the matching extension (`subagent-<name>-summary.md|json|txt`), while the plain transcript still saves as `.txt`. Live updates pause while the summary is held.
 - Live subagent transcript: while the view is open, the background sweep fetches the selected agent's history and merges new messages/activity. Follow mode auto-scrolls; scrolling pauses it and shows `paused +N new`, and `f` toggles it back. Search, copy, save and parent/child navigation keep working on the updated lines.

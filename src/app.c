@@ -3443,6 +3443,44 @@ static void dispatch(App *ap, Key *k) {
                 ap->dirty = 1;
                 break;
             }
+            if (ap->subagent_msg_active) {     /* inline message owns the keys */
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(&ap->subagent_msg_ed, k->cp); break;
+                    case K_BSP: ed_backspace(&ap->subagent_msg_ed); break;
+                    case K_DEL: ed_delete(&ap->subagent_msg_ed); break;
+                    case K_LEFT: ed_left(&ap->subagent_msg_ed); break;
+                    case K_RIGHT: ed_right(&ap->subagent_msg_ed); break;
+                    case K_HOME: ed_home(&ap->subagent_msg_ed); break;
+                    case K_END: ed_end(&ap->subagent_msg_ed); break;
+                    case CTRL_KEY('a'): ed_home(&ap->subagent_msg_ed); break;
+                    case CTRL_KEY('e'): ed_end(&ap->subagent_msg_ed); break;
+                    case CTRL_KEY('u'): ed_kill_home(&ap->subagent_msg_ed); break;
+                    case CTRL_KEY('k'): ed_kill_end(&ap->subagent_msg_ed); break;
+                    case CTRL_KEY('w'): ed_kill_word(&ap->subagent_msg_ed); break;
+                    case K_ENTER:
+                        if (ap->subagent_msg_ed.buf.len == 0) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "type a message first");
+                        } else if (tui_team_message(ap->cur, ap->subagent_name,
+                                                    ap->subagent_msg_ed.buf.s) == 0) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "message queued for %s", ap->subagent_name);
+                            ap->subagent_msg_active = 0;
+                            ed_clear(&ap->subagent_msg_ed);
+                        } else {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "could not message %s", ap->subagent_name);
+                        }
+                        break;
+                    case K_ESC:
+                        ap->subagent_msg_active = 0;
+                        ed_clear(&ap->subagent_msg_ed);
+                        break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
             if (ap->subagent_search_active) {   /* search prompt owns the keys */
                 switch (k->code) {
                     case K_CHAR: ed_insert_cp(&ap->subagent_search_ed, k->cp); break;
@@ -3513,6 +3551,15 @@ static void dispatch(App *ap, Key *k) {
                         snprintf(ap->subagent_note, sizeof ap->subagent_note,
                                  "copied %zu lines to the yank ring", ap->subagent_nlines);
                         sb_free(&all);
+                    } else if (k->cp == 'm') {
+                        if (!ux_agent_action_enabled(ap->subagent_status, 'm')) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "message unavailable while %s", ap->subagent_status);
+                        } else {
+                            ap->subagent_msg_active = 1;
+                            ed_clear(&ap->subagent_msg_ed);
+                            ap->subagent_note[0] = 0;
+                        }
                     } else if (k->cp == 'P') {
                         if (!ux_agent_action_enabled(ap->subagent_status, 'p')) {
                             snprintf(ap->subagent_note, sizeof ap->subagent_note,

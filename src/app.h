@@ -165,6 +165,8 @@ typedef struct {
     int subagent_save_confirm;      /* path accepted: second Enter writes */
     Editor subagent_save_ed;
     char subagent_save_path[512];
+    int subagent_msg_active;       /* inline message composer owns the keys */
+    Editor subagent_msg_ed;
     JVal *team;            /* agent.list snapshot (owned) */
     int tasks_sel;
     JVal *tasks;           /* terminal.list snapshot (owned) */
