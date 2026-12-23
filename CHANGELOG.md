@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- The working status row shows an output-token counter (`↓ N tokens`) as the
+  reply streams, estimated from streamed characters; `ux_estimate_tokens` and
+  `ux_token_counter` are covered by `test_ux`.
 - `/add-dir <path>` offers another directory's files in the `@` picker (shown
   by full path, walked in the background-free bounded way, max 8 dirs),
   `/add-dir remove <path>` drops one and `/add-dir` lists them.
