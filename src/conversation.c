@@ -1149,13 +1149,8 @@ static void md_render(SegLines *out, int width, const char *text, int cont) {
         if (md_quote(lines[i])) { md_blank(&md); i = md_quote_block(&md, lines, n, i); continue; }
         if (md_hr(lines[i])) {
             md_blank(&md);
-            int rw = width - 2;
-            if (rw < 4) rw = 4;
-            if (rw > 48) rw = 48;
-            Sb b; sb_init(&b);
-            for (int k = 0; k < rw; k++) sb_add(&b, "─");
-            md_push_text(&md, b.s, FG_GRAY, AT_DIM);
-            sb_free(&b);
+            /* the reference draws a short literal rule, not a full-width bar */
+            md_push_text(&md, "---", FG_GRAY, AT_DIM);
             i++;
             continue;
         }

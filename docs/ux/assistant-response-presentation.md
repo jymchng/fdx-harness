@@ -190,7 +190,5 @@ ATX headings render without the hashes (a closing hash run is stripped) and
 are marked once per block. Setext headings - a text line underlined by `===`
 or `---` - are recognized as headings too, so the underline never turns into a
 horizontal rule by accident. Thematic breaks (`---`, `***`, `___`) render as
-fdx's dim rule line; the reference draws a short literal `---`, which is kept
-as a deliberate style difference (fdx's rule reads better and does not look
-like text). Captures: `research/fdx/parity-markdown/cc-headings.ansi` and
+the reference's short literal `---`. Captures: `research/fdx/parity-markdown/cc-headings.ansi` and
 `fdx-headings.ansi`.

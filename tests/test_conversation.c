@@ -589,6 +589,11 @@ int main(void) {
         CHECK(has(st, "H2"));
         CHECK(!has(st, "##"));
         free(st);
+        /* thematic breaks are a short literal rule, like the reference */
+        char *hr = render_md("above\n\n---\n\nbelow", 80);
+        CHECK(has(hr, "  ---\n"));
+        CHECK(!has(hr, "────"));
+        free(hr);
         char *o = render_md("```c\nint main(void) {\n    return 0;\n}\n```", 80);
         CHECK(has(o, "● int main(void) {\n"));
         CHECK(has(o, "\n      return 0;\n"));
