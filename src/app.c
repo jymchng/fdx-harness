@@ -2246,13 +2246,93 @@ static void cmd_mcp(App *ap, const char *arg) {
                 return;
             }
             JVal *args = j_obj();
+            char bare[16][64]; int nbare = 0;
             char *tok;
             while ((tok = strtok_r(NULL, " ", &save)) != NULL) {
                 char *eq = strchr(tok, '=');
-                if (!eq) continue;
-                *eq = 0;
-                j_obj_set(args, tok, j_str(eq + 1));
+                if (eq) { *eq = 0; j_obj_set(args, tok, j_str(eq + 1)); }
+                else if (nbare < 16) snprintf(bare[nbare++], sizeof bare[0], "%s", tok);
             }
+            int cancel = 0;
+            for (int i = 0; i < nbare; i++) if (!strcmp(bare[i], "cancel")) cancel = 1;
+            if (cancel) {
+                sys_msg(ap, "prompt invocation cancelled");
+                j_free(args); free(copy);
+                return;
+            }
+
+            int pok = 0;
+            JVal *plist = NULL;
+            if (ipc_client_request(t->cl, "mcp.prompts", j_obj(), 1500, &pok, &plist) != 0 || !pok) {
+                sys_msg_error(ap, "MCP: could not read prompt metadata.");
+                j_free(plist); j_free(args); free(copy);
+                return;
+            }
+            JVal *entry = NULL;
+            for (size_t i = 0; i < j_arr_len(plist) && !entry; i++) {
+                JVal *o = j_arr_get(plist, i);
+                if (!strcmp(j_as_str(j_obj_get(o, "server"), ""), srv) &&
+                    !strcmp(j_as_str(j_obj_get(o, "name"), ""), name)) entry = o;
+            }
+            if (!entry) {
+                sys_msg_error(ap, xstrdupf("unknown prompt '%s' on '%s'", name, srv));
+                j_free(plist); j_free(args); free(copy);
+                return;
+            }
+            JVal *meta = j_obj_get(entry, "arguments");
+            const char *anames[32]; int nmeta = 0;
+            for (size_t i = 0; i < j_arr_len(meta) && nmeta < 32; i++)
+                anames[nmeta++] = j_as_str(j_obj_get(j_arr_get(meta, i), "name"), "");
+
+            char unknown[128] = "";
+            for (size_t i = 0; i < args->n && !unknown[0]; i++) {
+                int known = 0;
+                for (int k = 0; k < nmeta; k++)
+                    if (!strcmp(args->keys[i], anames[k])) known = 1;
+                if (!known) snprintf(unknown, sizeof unknown, "%.120s", args->keys[i]);
+            }
+            char completions[256] = "";
+            for (int i = 0; i < nbare && !unknown[0]; i++) {
+                char cbuf[64];
+                if (ux_arg_complete(bare[i], anames, (size_t)nmeta, cbuf, sizeof cbuf)) {
+                    if (completions[0]) strncat(completions, " ", sizeof completions - strlen(completions) - 1);
+                    strncat(completions, cbuf, sizeof completions - strlen(completions) - 1);
+                } else {
+                    snprintf(unknown, sizeof unknown, "%.60s", bare[i]);
+                }
+            }
+            if (unknown[0]) {
+                sys_msg_error(ap, xstrdupf("unknown argument '%s' (known: %s)",
+                                           unknown, nmeta ? anames[0] : "-"));
+                j_free(plist); j_free(args); free(copy);
+                return;
+            }
+
+            Sb form; sb_init(&form);
+            sb_addf(&form, "prompt %s on %s\n", name, srv);
+            int missing = 0;
+            for (int i = 0; i < nmeta; i++) {
+                JVal *d = j_arr_get(meta, (size_t)i);
+                const char *nm = anames[i];
+                const char *desc = j_as_str(j_obj_get(d, "description"), "");
+                int req = j_as_bool(j_obj_get(d, "required"), 0);
+                const char *cur = j_obj_get(args, nm) ? j_as_str(j_obj_get(args, nm), "") : NULL;
+                sb_addf(&form, "  %s%s  %s  current: %s\n", nm, req ? "*" : "",
+                        desc[0] ? desc : "(no description)", cur ? cur : "-");
+                if (req && !cur) missing++;
+            }
+            if (completions[0]) sb_addf(&form, "completion: %s\n", completions);
+            if (missing) {
+                sb_addf(&form, "usage: /mcp prompt %s %s %s=... (missing %d required; "
+                               "add cancel to abort)\n", srv, name,
+                        nmeta ? anames[0] : "arg", missing);
+                sys_msg(ap, form.s);
+                sb_free(&form);
+                j_free(plist); j_free(args); free(copy);
+                return;
+            }
+            sb_free(&form);
+
             JVal *pl = j_obj();
             j_obj_set(pl, "server", j_str(srv));
             j_obj_set(pl, "name", j_str(name));
@@ -2270,6 +2350,7 @@ static void cmd_mcp(App *ap, const char *arg) {
                                      name, strlen(text)));
             }
             j_free(resp);
+            j_free(plist);
             free(copy);
             return;
         }

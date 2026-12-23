@@ -289,6 +289,11 @@ static void test_permissions_and_modes(void) {
     CHECK(!strcmp(fl, "paused"));
     ux_follow_label(0, 7, fl, sizeof fl);
     CHECK(!strcmp(fl, "paused +7 new"));
+    const char *argnames[] = { "topic", "style" };
+    char acbuf[64];
+    CHECK(ux_arg_complete("to", argnames, 2, acbuf, sizeof acbuf) && !strcmp(acbuf, "topic="));
+    CHECK(ux_arg_complete("s", argnames, 2, acbuf, sizeof acbuf) && !strcmp(acbuf, "style="));
+    CHECK(!ux_arg_complete("x", argnames, 2, acbuf, sizeof acbuf));
     const char *ls[] = {"> do it", "⏺ Listed .", "⏺ Read x", "✗ Failed y", "● done"};
     char *sum = ux_subagent_summary("coder-2", "Completed", 75, "nested task", ls, 5,
                                     UX_SUMMARY_MD);
