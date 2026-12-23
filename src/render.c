@@ -761,11 +761,15 @@ static void draw_input(App *ap, int y0, int rows) {
     char badge[64];
     int shell = ed_shell_mode(e);
     int ink = ux_color(ux_shell_ink(shell));
-    char cwd_suffix[160] = "";
-    if (shell && ap->shell_cwd[0]) {
-        char *short_cwd = path_tilde(ap->shell_cwd);
+    char cwd_suffix[192] = "";
+    if (shell) {
+        char *short_cwd = ap->shell_cwd[0] ? path_tilde(ap->shell_cwd) : xstrdup("");
         ux_shell_state_suffix(short_cwd, ap->shell_nexports, cwd_suffix, sizeof cwd_suffix);
         free(short_cwd);
+        char profile[64];
+        ux_shell_profile_label(ap->shell_profile, profile, sizeof profile);
+        size_t used = strlen(cwd_suffix);
+        snprintf(cwd_suffix + used, sizeof cwd_suffix - used, " · %s", profile);
     }
     const char *mode = ed_mode_label(e);
     char combined[96];

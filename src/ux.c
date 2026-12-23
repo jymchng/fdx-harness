@@ -2272,6 +2272,11 @@ void ux_shell_cwd_suffix(const char *cwd, char *buf, size_t n) {
     else snprintf(buf, n, " · %s", cwd);
 }
 
+void ux_shell_profile_label(const char *profile, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    snprintf(buf, n, "profile: %s", profile && profile[0] ? profile : "custom");
+}
+
 void ux_shell_restored_notice(const char *cwd, int exports, char *buf, size_t n) {
     if (!buf || n == 0) return;
     snprintf(buf, n, "shell restored · cwd %s · %d export%s · !reset-shell to clear",

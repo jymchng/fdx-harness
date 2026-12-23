@@ -432,6 +432,13 @@ static void test_shell_completion(void) {
     CHECK(from_prev == 0 && !strcmp(target, "/a/b/c"));
     CHECK(ed_shell_env_name_valid("GOOD_1") == 1);
     CHECK(ed_shell_env_name_valid("1BAD") == 0 && ed_shell_env_name_valid("A-B") == 0);
+    int paction = -1; const char *pname = NULL;
+    CHECK(ed_shell_profile_parse("profile save work", &paction, &pname) == 1 && paction == ED_SHELL_PROFILE_SAVE && !strcmp(pname, "work"));
+    CHECK(ed_shell_profile_parse("profile", &paction, &pname) == 1 && paction == ED_SHELL_PROFILE_LIST);
+    CHECK(ed_shell_profile_parse("profile apply work", &paction, &pname) == 1 && paction == ED_SHELL_PROFILE_APPLY && !strcmp(pname, "work"));
+    CHECK(ed_shell_profile_parse("profile delete work", &paction, &pname) == 1 && paction == ED_SHELL_PROFILE_DELETE);
+    CHECK(ed_shell_profile_parse("profile save", &paction, &pname) == 0);
+    CHECK(ed_shell_profile_parse("profilex", &paction, &pname) == 0);
     CHECK(ed_shell_cd_target("/a/b", "../c", target, sizeof target) == 0 && !strcmp(target, "/a/b/../c"));
     CHECK(ed_shell_cd_target("/a/b", "/x/", target, sizeof target) == 0 && !strcmp(target, "/x"));
     char name[32], value[64];

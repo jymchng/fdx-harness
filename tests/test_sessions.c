@@ -445,6 +445,21 @@ int main(void) {
         FILE *cf = fopen(state, "w"); CHECK(cf != NULL); fputs("{bad", cf); fclose(cf);
         CHECK(shellstate_load(state, cwd, sizeof cwd, got, 8) == -1);
         CHECK(shellstate_clear(state) == 0);
+
+        const char *profiles = "/tmp/fdx-test-shellprofiles.json";
+        unlink(profiles);
+        CHECK(shellstate_profile_save(profiles, "work", "/src", ex, 3) == 0);
+        char names[4][SHELLSTATE_PROFILE_NAME], active[SHELLSTATE_PROFILE_NAME];
+        CHECK(shellstate_profile_list(profiles, names, 4, active, sizeof active) == 1);
+        CHECK(!strcmp(names[0], "work") && !strcmp(active, "work"));
+        char restored_cwd[1024], restored[8][256];
+        int rn = shellstate_profile_apply(profiles, "work", restored_cwd, sizeof restored_cwd, restored, 8);
+        CHECK(rn == 2 && !strcmp(restored_cwd, "/src"));
+        CHECK(!strcmp(restored[0], "A=1") && !strcmp(restored[1], "B=2"));
+        CHECK(shellstate_profile_set_active(profiles, "") == 0);
+        CHECK(shellstate_profile_delete(profiles, "work") == 0);
+        CHECK(shellstate_profile_list(profiles, names, 4, active, sizeof active) == 0 && !active[0]);
+        unlink(profiles);
     }
 
     smgr_free(&mgr);

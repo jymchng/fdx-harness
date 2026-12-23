@@ -243,6 +243,35 @@ int ed_shell_cd_target(const char *cwd, const char *arg, char *out, size_t n) {
     return 0;
 }
 
+int ed_shell_profile_parse(const char *cmd, int *action, const char **name) {
+    if (action) *action = ED_SHELL_PROFILE_NONE;
+    if (name) *name = "";
+    if (!cmd) return 0;
+    const char *p = cmd;
+    while (*p == ' ' || *p == '\t') p++;
+    if (strncmp(p, "profile", 7)) return 0;
+    p += 7;
+    if (*p && *p != ' ' && *p != '\t') return 0;
+    while (*p == ' ' || *p == '\t') p++;
+    if (!*p) { if (action) *action = ED_SHELL_PROFILE_LIST; return 1; }
+    char verb[16];
+    size_t len = 0;
+    while (p[len] && p[len] != ' ' && p[len] != '\t' && len + 1 < sizeof verb) len++;
+    memcpy(verb, p, len); verb[len] = 0;
+    p += len;
+    while (*p == ' ' || *p == '\t') p++;
+    int act = !strcmp(verb, "save") ? ED_SHELL_PROFILE_SAVE
+            : !strcmp(verb, "list") ? ED_SHELL_PROFILE_LIST
+            : !strcmp(verb, "apply") ? ED_SHELL_PROFILE_APPLY
+            : !strcmp(verb, "delete") ? ED_SHELL_PROFILE_DELETE : ED_SHELL_PROFILE_NONE;
+    if (act == ED_SHELL_PROFILE_NONE) return 0;
+    if ((act == ED_SHELL_PROFILE_SAVE || act == ED_SHELL_PROFILE_APPLY ||
+         act == ED_SHELL_PROFILE_DELETE) && !*p) return 0;
+    if (action) *action = act;
+    if (name) *name = p;
+    return 1;
+}
+
 int ed_shell_cd_resolve(const char *cwd, const char *prev, const char *arg,
                         char *out, size_t n, int *from_prev) {
     if (from_prev) *from_prev = 0;

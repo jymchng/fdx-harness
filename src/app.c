@@ -2049,6 +2049,7 @@ static void app_shell_state_save(App *ap) {
 /* Per-session state: start from the project root, then opt in to the stored
  * file. Switching sessions therefore never leaks another session's cwd. */
 static void app_shell_state_restore(App *ap) {
+    ap->shell_profile[0] = 0;
     if (ap->root && ap->root[0]) snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%s", ap->root);
     else if (!getcwd(ap->shell_cwd, sizeof ap->shell_cwd)) snprintf(ap->shell_cwd, sizeof ap->shell_cwd, ".");
     snprintf(ap->shell_prev_cwd, sizeof ap->shell_prev_cwd, "%.1023s", ap->shell_cwd);
@@ -2071,7 +2072,76 @@ static void app_shell_state_restore(App *ap) {
     }
 }
 
+static void app_shell_profiles_path(char *buf, size_t n) {
+    char *home = fs_home_dir();
+    snprintf(buf, n, "%s/.config/fdx/shell-profiles.json", home);
+    free(home);
+}
+
+static void app_shell_profile_mark_custom(App *ap) {
+    if (!ap->shell_profile[0]) return;
+    char path[1024];
+    app_shell_profiles_path(path, sizeof path);
+    (void)shellstate_profile_set_active(path, "");
+    ap->shell_profile[0] = 0;
+}
+
+static void app_shell_profile_handle(App *ap, int action, const char *name) {
+    char path[1024], clean[SHELLSTATE_PROFILE_NAME];
+    snprintf(clean, sizeof clean, "%s", name ? name : "");
+    char *end = clean + strlen(clean);
+    while (end > clean && (end[-1] == ' ' || end[-1] == '\t')) *--end = 0;
+    app_shell_profiles_path(path, sizeof path);
+    if (action == ED_SHELL_PROFILE_LIST) {
+        char names[SHELLSTATE_MAX_PROFILES][SHELLSTATE_PROFILE_NAME], active[SHELLSTATE_PROFILE_NAME] = "";
+        int count = shellstate_profile_list(path, names, SHELLSTATE_MAX_PROFILES, active, sizeof active);
+        if (count < 0) { sys_msg_error(ap, "Could not read shell profiles."); return; }
+        Sb b; sb_init(&b);
+        sb_addf(&b, "Shell profiles (active: %s):", active[0] ? active : "custom");
+        for (int i = 0; i < count; i++) sb_addf(&b, "\n  %s%s", names[i], !strcmp(names[i], active) ? " (active)" : "");
+        if (count == 0) sb_add(&b, "\n  (none)");
+        sys_msg(ap, b.s);
+        sb_free(&b);
+        return;
+    }
+    if (!clean[0]) { sys_msg_error(ap, "A profile name is required."); return; }
+    if (action == ED_SHELL_PROFILE_SAVE) {
+        if (!ap->shell_cwd[0]) { sys_msg_error(ap, "Shell state is not initialized yet."); return; }
+        if (shellstate_profile_save(path, clean, ap->shell_cwd, ap->shell_exports, ap->shell_nexports) != 0) {
+            sys_msg_error(ap, "Could not save the shell profile.");
+            return;
+        }
+        snprintf(ap->shell_profile, sizeof ap->shell_profile, "%s", clean);
+        sys_msg(ap, xstrdupf("Saved shell profile \"%s\".", clean));
+    } else if (action == ED_SHELL_PROFILE_APPLY) {
+        char cwd[1024], exports[SHELLSTATE_MAX_EXPORTS][SHELLSTATE_EXPORT_LEN];
+        int n = shellstate_profile_apply(path, clean, cwd, sizeof cwd, exports, SHELLSTATE_MAX_EXPORTS);
+        if (n < 0) { sys_msg_error(ap, xstrdupf("No shell profile named \"%s\".", clean)); return; }
+        if (cwd[0]) snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%s", cwd);
+        snprintf(ap->shell_prev_cwd, sizeof ap->shell_prev_cwd, "%s", ap->shell_cwd);
+        ap->shell_nexports = 0;
+        for (int i = 0; i < n; i++) snprintf(ap->shell_exports[i], sizeof ap->shell_exports[i], "%.255s", exports[i]);
+        ap->shell_nexports = n;
+        snprintf(ap->shell_profile, sizeof ap->shell_profile, "%s", clean);
+        app_shell_state_save(ap);
+        sys_msg(ap, xstrdupf("Applied shell profile \"%s\" (cwd %s, %d exports).", clean, ap->shell_cwd, n));
+    } else if (action == ED_SHELL_PROFILE_DELETE) {
+        if (shellstate_profile_delete(path, clean) != 0) {
+            sys_msg_error(ap, xstrdupf("No shell profile named \"%s\".", clean));
+            return;
+        }
+        if (!strcmp(ap->shell_profile, clean)) ap->shell_profile[0] = 0;
+        sys_msg(ap, xstrdupf("Deleted shell profile \"%s\".", clean));
+    }
+}
+
 void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
+    int profile_action = ED_SHELL_PROFILE_NONE;
+    const char *profile_name = "";
+    if (ed_shell_profile_parse(cmd, &profile_action, &profile_name)) {
+        app_shell_profile_handle(ap, profile_action, profile_name);
+        return;
+    }
     int job_kind = ED_SHELL_RUN, job_id = 0;
     ed_shell_job_parse(cmd, &job_kind, &job_id);
     if (job_kind == ED_SHELL_JOBS) { shell_job_list(ap); return; }
@@ -2108,6 +2178,7 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
             }
             snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%.1023s", resolved);
             snprintf(ap->shell_prev_cwd, sizeof ap->shell_prev_cwd, "%s", old);
+            app_shell_profile_mark_custom(ap);
             app_shell_state_save(ap);
             sys_msg(ap, xstrdupf("shell cwd = %s%s", ap->shell_cwd, from_prev ? " (previous)" : ""));
             return;
@@ -2146,6 +2217,7 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
             for (int i = found; i + 1 < ap->shell_nexports; i++)
                 memcpy(ap->shell_exports[i], ap->shell_exports[i + 1], sizeof ap->shell_exports[i]);
             ap->shell_nexports--;
+            app_shell_profile_mark_custom(ap);
             app_shell_state_save(ap);
             sys_msg(ap, xstrdupf("unset %s", name));
             return;
@@ -2158,6 +2230,7 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
             char path[1200];
             app_shell_state_path(ap, path, sizeof path);
             if (path[0]) (void)shellstate_clear(path);
+            app_shell_profile_mark_custom(ap);
             sys_msg(ap, xstrdupf("shell state reset: cwd = %s, exports cleared", ap->shell_cwd));
             return;
         }
@@ -2181,6 +2254,7 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
                 at = ap->shell_nexports++;
             }
             snprintf(ap->shell_exports[at], sizeof ap->shell_exports[at], "%s", entry);
+            app_shell_profile_mark_custom(ap);
             app_shell_state_save(ap);
             sys_msg(ap, xstrdupf("exported %s", entry));
             return;
