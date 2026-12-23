@@ -202,3 +202,10 @@ the emphasised word. Code spans keep backslashes verbatim (`a\*b`), like the
 reference. Block starts are only recognised when unescaped (`\#` is text, not
 a heading; `\-` is not a list). Captures:
 `research/fdx/parity-markdown/cc-escape.ansi` and `fdx-escape.ansi`.
+
+## Line breaks
+
+A line ending in two or more spaces, or in a backslash, is a hard break: the
+paragraph continues on a new indented row instead of joining with a space.
+Every other line end is soft and joins as before. The trailing spaces or
+backslash are removed from the rendered text.
