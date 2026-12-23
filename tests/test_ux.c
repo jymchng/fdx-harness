@@ -1531,8 +1531,18 @@ static void test_transient_activity(void) {
     CHECK(!ux_transient_activity(NULL));
 }
 
+static void test_emoji_shortcodes(void) {
+    char out[128];
+    CHECK(ux_emoji_expand("plain text", out, sizeof out) == 10);
+    CHECK(strcmp(out, "plain text") == 0);
+    CHECK(ux_emoji_expand("hi :smile: :ROCKET: :nope:", out, sizeof out) > 0);
+    CHECK(strstr(out, "😄") && strstr(out, "🚀") && strstr(out, ":nope:"));
+    CHECK(ux_emoji_expand(":thumbsup:", out, 4) == -1);  /* too small */
+}
+
 int main(void) {
     test_command_registry();
+    test_emoji_shortcodes();
     test_permissions_and_modes();
     test_spinner_stateful();
     test_paste_and_history();

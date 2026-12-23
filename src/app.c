@@ -535,7 +535,14 @@ int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment *
     if (!t) return -1;
     /* expand pasted-text attachments into the prompt (PRD 14.1) */
     Sb prompt; sb_init(&prompt);
-    sb_add(&prompt, text);
+    char *emoji = NULL;
+    if (text && strchr(text, ':')) {
+        size_t cap = strlen(text) * 4 + 1;
+        emoji = xmalloc(cap);
+        if (ux_emoji_expand(text, emoji, cap) < 0) { free(emoji); emoji = NULL; }
+    }
+    sb_add(&prompt, emoji ? emoji : text);
+    free(emoji);
     JVal *payload = j_arr();
     int images = 0;
     int images_ok = config_supports_images(&ap->cfg);

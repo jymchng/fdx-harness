@@ -1989,6 +1989,44 @@ int ux_paste_should_collapse(size_t len, size_t lines) {
     return len > UX_PASTE_MAX_CHARS || lines > UX_PASTE_MAX_LINES;
 }
 
+static const struct { const char *code; const char *emoji; } EMOJI[] = {
+    { "smile", "😄" },   { "grin", "😁" },       { "heart", "❤️" },
+    { "thumbsup", "👍" }, { "thumbsdown", "👎" }, { "tada", "🎉" },
+    { "rocket", "🚀" },   { "fire", "🔥" },       { "warning", "⚠️" },
+    { "check", "✅" },    { "white_check_mark", "✅" }, { "x", "❌" },
+    { "wave", "👋" },     { "eyes", "👀" },       { "bug", "🐛" },
+    { "sparkles", "✨" },
+};
+
+int ux_emoji_expand(const char *in, char *out, size_t n) {
+    if (!in || !out || n == 0) return -1;
+    size_t used = 0;
+    for (size_t i = 0; in[i]; ) {
+        if (in[i] == ':') {
+            const char *close = strchr(in + i + 1, ':');
+            size_t code_len = close ? (size_t)(close - (in + i + 1)) : 0;
+            if (close && code_len > 0 && code_len < 32) {
+                for (size_t k = 0; k < sizeof EMOJI / sizeof EMOJI[0]; k++) {
+                    if (strlen(EMOJI[k].code) != code_len ||
+                        strncasecmp(in + i + 1, EMOJI[k].code, code_len))
+                        continue;
+                    size_t elen = strlen(EMOJI[k].emoji);
+                    if (used + elen + 1 > n) return -1;
+                    memcpy(out + used, EMOJI[k].emoji, elen);
+                    used += elen;
+                    i = (size_t)(close - in) + 1;
+                    goto next;
+                }
+            }
+        }
+        if (used + 2 > n) return -1;
+        out[used++] = in[i++];
+    next:;
+    }
+    out[used] = 0;
+    return (int)used;
+}
+
 int ux_hist_match(const char *entry, const char *query) {
     if (!entry) return 0;
     if (!query || !*query) return 1;
