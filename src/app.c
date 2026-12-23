@@ -3895,6 +3895,12 @@ void app_do_command(App *ap, const char *line) {
         extra_dirs_reindex(ap);
         sys_msg(ap, xstrdupf("Added %s to the @ picker (%zu files).", real, ap->nextra_files));
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
+    else if (!strcmp(cmd, "/recap")) {
+        if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
+        char *text = conv_recap_text(&ap->cur->conv);
+        sys_msg(ap, text);
+        free(text);
+    }
     else if (!strcmp(cmd, "/init")) cmd_init(ap);
     else if (!strcmp(cmd, "/reload-skills")) {
         /* pick up SKILL.md files added or edited since startup */
