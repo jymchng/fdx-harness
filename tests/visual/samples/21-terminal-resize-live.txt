@@ -3,7 +3,7 @@
     2
     3 Created by fdx agent on <TIMESTAMP>.
     … +3 lines (ctrl+o to expand)
-● Created report.md.
+  Created report.md.
 
   Type /diff to review the change, or ask me to edit it further.
 > hi
@@ -15,7 +15,7 @@
   - list the files — inspect the project structure
   - read @path/file.c — read and outline a file
   - search term — find text across the project
-  - create notes.txt — create a file (
+  - create notes.txt — create a file (with approval)
 ✻ Thinking… (Ns)
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"

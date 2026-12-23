@@ -1,6 +1,6 @@
   │ 3. Report what changed.                                  │
   ╰──────────────────────────────────────────────────────────╯
-● Plan decision: Plan rejected; keep planning.
+  Plan decision: Plan rejected; keep planning.
 
   I'll keep planning and wait for your direction.
 > hello

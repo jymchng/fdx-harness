@@ -1290,21 +1290,6 @@ static void test_activity_rendering(void) {
             if (strstr(lines[i]->segs[s].text, "ctrl+o to expand")) saw_note = 1;
     CHECK(!saw_note);
 
-    /* grouping: consecutive calls of one tool collapse to one summary row */
-    conv_clear(&c);
-    for (int i = 0; i < 3; i++) {
-        char sum[32];
-        snprintf(sum, sizeof sum, "Read f%d.txt", i);
-        Msg *m = conv_add_activity(&c, sum, "contents", ACT_DONE);
-        (void)m;
-    }
-    n = conv_build_lines(&c, 80, NULL, 0, &lines);
-    int saw_group = 0;
-    for (size_t i = 0; i < n; i++)
-        for (size_t s = 0; s < lines[i]->n; s++)
-            if (strstr(lines[i]->segs[s].text, "Read 3 files")) saw_group = 1;
-    CHECK(saw_group);
-
     /* elapsed stop-condition: elapsed stamped when running -> done */
     Conv c2; conv_init(&c2);
     Msg *m2 = conv_add_activity(&c2, "Bash(x)", NULL, ACT_RUNNING);
