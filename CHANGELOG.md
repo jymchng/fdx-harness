@@ -7,7 +7,6 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-<<<<<<< HEAD
 - The TUI sets the terminal window title (`✳ fdx · <project>`) at startup and
   clears it on exit, matching the reference. Control bytes in the project name
   are sanitized; `tests/pty_title.py` covers both sequences.
@@ -18,13 +17,9 @@ project uses [Semantic Versioning](https://semver.org/).
   cell's source, insert a new code/markdown/raw cell after a target, or delete
   it, selected by cell id or index. Writes are atomic and keep the file mode;
   `test_notebook` covers the three modes and the error paths.
->>>>>>> origin/parity/notebook-edit
-=======
 - Ctrl+Z suspends the TUI: it restores the terminal first and repaints when
   the shell resumes it. `tests/pty_suspend.py` asserts the alternate-screen
   handoff and that the TUI still exits cleanly afterwards.
-<<<<<<< HEAD
-<<<<<<< HEAD
 - The `Skill` model tool loads a discovered skill (project or user) into the
   conversation with its arguments substituted. `skills_invoke` is shared with
   the slash-command path and covered by `test_skills`.
@@ -38,33 +33,29 @@ project uses [Semantic Versioning](https://semver.org/).
   `ux_autocompact_parse` and the slider helpers are covered by `test_ux`.
 
 
-=======
 - `/goal [text|clear]` sets a per-session goal that is prepended to every
   prompt ("keep working until the goal is met; check it before stopping") and
   shown by `/goal`. `ux_goal_prompt` is covered by `test_ux`.
->>>>>>> origin/parity/goal-command
+- `/subtask <task>` spawns a subagent (the hub's `agent.create` path) with
+  the current session's task as context and reports its name. The result
+  arrives through the normal agent/team events.
 - `/copy [N]` copies the Nth latest agent reply (1 = latest, empty replies
   skipped) to the terminal clipboard via OSC 52 and reports the reply kind and
   size. `conv_nth_agent_reply` is covered by `test_conversation`.
-<<<<<<< HEAD
 - `/color` resolves to `/theme` (Claude Code's color command maps to the
   fdx theme picker).
 
-=======
 - `AskUserQuestion` lets the model ask up to four short questions. The
   question and options render in the approval pane, the answer field opens for
   typing, and the answer (or a dismissal notice) returns as the tool result.
   `ux_questions_text` is covered by `test_ux`.
->>>>>>> origin/parity/ask-user-question2
 - The working status row shows an output-token counter (`↓ N tokens`) as the
   reply streams, estimated from streamed characters; `ux_estimate_tokens` and
   `ux_token_counter` are covered by `test_ux`.
 
-=======
 - `/changelog [N]` shows the first N lines (default 40, capped at 500) of the
   project's `CHANGELOG.md`, falling back to `~/.config/fdx/CHANGELOG.md`.
   `ux_excerpt_lines` is covered by `test_ux`.
->>>>>>> origin/parity/changelog-command
 - `ExitPlanMode` is declared to the model, so a real provider can present a
   plan and request approval instead of only the mock doing it. The engine
   already enforced plan mode and the approval channel; `test_agent_loop`
