@@ -71,6 +71,15 @@ typedef struct {
     int theme_slots[9];
     char theme_name[32];
     char theme_original[32];
+    char theme_query[32];
+    int theme_searching;
+    int theme_category;
+    int theme_rows[32];
+    int theme_count;
+    char theme_favorites[8][32];
+    int theme_nfavorites;
+    char theme_recent[8][32];
+    int theme_nrecent;
     /* POPUP_SETTINGS: search, row mapping, baseline and confirmation state */
     char query[64];
     int settings_rows[16];
@@ -106,6 +115,11 @@ typedef struct {
     char theme_import_conflict[16];
     char theme_import_preview[512];
     int theme_import_ready;
+    /* Session-level gallery memory (kept when the popup closes). */
+    char theme_recent[8][32];
+    int theme_nrecent;
+    char theme_favorites[8][32];
+    int theme_nfavorites;
     /* /config import=<json> is previewed first; import_apply commits it. */
     char config_import_json[4096];
     char config_import_conflict[16];
@@ -228,7 +242,8 @@ typedef struct {
     int subagent_wrap;             /* wrap long lines (default 1) */
     int subagent_follow;           /* auto-scroll to new lines (default 1) */
     int subagent_new_lines;        /* lines appended while paused */
-    char *subagent_summary;        /* Markdown summary view (owned, may be NULL) */
+    char *subagent_summary;        /* Summary view (owned, may be NULL) */
+    int subagent_summary_format;   /* UX_SUMMARY_MD / JSON / TEXT */
     int subagent_save_active;      /* save prompt owns the keys */
     int subagent_save_confirm;      /* path accepted: second Enter writes */
     Editor subagent_save_ed;

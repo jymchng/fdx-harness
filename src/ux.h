@@ -90,10 +90,16 @@ void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t
 int ux_safe_project_path(const char *root, const char *rel, char *out, size_t n);
 /* "follow", "paused" or "paused +N new" for the transcript indicator. */
 void ux_follow_label(int follow, int new_lines, char *out, size_t n);
-/* Markdown summary of a subagent transcript (malloc'd): status, elapsed,
- * task, tool-call/error counts and a short timeline. */
+/* Summary output formats for a subagent transcript. */
+enum { UX_SUMMARY_MD = 0, UX_SUMMARY_JSON = 1, UX_SUMMARY_TEXT = 2 };
+/* "Markdown" / "JSON" / "text", and the save extension ("md"/"json"/"txt"). */
+const char *ux_summary_format_name(int format);
+const char *ux_summary_format_ext(int format);
+/* Summary of a subagent transcript (malloc'd) in the chosen format: status,
+ * elapsed, task, per-tool/total tool counts, errors and a short timeline. */
 char *ux_subagent_summary(const char *name, const char *status, long elapsed,
-                          const char *task, const char *const *lines, size_t nlines);
+                          const char *task, const char *const *lines, size_t nlines,
+                          int format);
 
 /* Footer hints for the Agents Hub, filling as many actions as fit `width`.
  * Actions, in priority order, cover attach, reply, details, help, select,
@@ -542,6 +548,21 @@ void ux_theme_preview_end(void);
 /* Copy a theme's slots (ignoring any preview) and tell built-in from custom. */
 int ux_theme_slots(size_t idx, int slots[UXC_SLOT_COUNT]);
 int ux_theme_is_custom(size_t idx);
+/* Theme gallery filters. */
+enum {
+    UX_THEME_ALL = 0,
+    UX_THEME_BUILTIN,
+    UX_THEME_CUSTOM,
+    UX_THEME_RECENT,
+    UX_THEME_FAVORITES,
+    UX_THEME_CATEGORY_COUNT
+};
+const char *ux_theme_category_name(int category);
+const char *ux_theme_color_name(int color);
+int ux_theme_matches(size_t idx, const char *query);
+int ux_theme_in_category(size_t idx, int category, const char *const *recent, int nrecent,
+                         const char *const *favorites, int nfavorites);
+void ux_theme_preview_label(size_t idx, char *buf, size_t n);
 /* Import confirmation for the /theme command. */
 void ux_theme_import_summary(int changes, char *buf, size_t n);
 /* active theme selection (persisted via config in the app layer) */

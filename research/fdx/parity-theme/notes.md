@@ -135,3 +135,14 @@ The picker now has an editor workflow for user palettes:
   overwrites it; skip adds only non-conflicting themes.
 - The settings JSON is parsed and rewritten atomically, so unrelated and
   unknown keys survive.
+
+## Gallery search, categories and favorites
+
+- `/` searches theme names and the color names used by their roles.
+- `f` cycles `all`, `built-in`, `custom`, `recent` and `favorites`.
+- `*` toggles a favorite; recent/favorites are kept in the app session so
+  reopening the picker still shows them.
+- Rows carry a compact palette preview:
+  `a:<accent> s:<success> e:<error> m:<mention>`.
+- The filtered row map keeps selection/preview pointed at the real theme index
+  rather than the filtered position.

@@ -198,7 +198,9 @@ External providers run over HTTP through `src/agent/provider_http.c`: it spawns 
 
 `themes` adds user palettes to the theme picker (live preview, then persisted like a built-in). In the picker, `n` creates a theme, `c` clones the selected one, `e` edits a custom theme (↑/↓ role, ←/→ or Enter color, `s` save), `r` renames and `d` deletes after confirmation; built-ins stay read-only. Roles are `text`, `dim`, `accent`, `success`, `error`, `warning`, `permission`, `plan` and `mention`; colors are `default`, `gray`, `cyan`, `green`, `red`, `yellow`, `blue`, `magenta` (or 0-7). Missing roles inherit the dark defaults, and an invalid role/color skips that theme.
 
-Theme transfer: `/theme export` prints all custom themes, `/theme export=<name>` prints a shareable single-theme snippet, and `/theme import=<json>` previews an import without writing (`import=rename:`, `import=replace:` or `import=skip:` chooses the conflict rule). `/theme import_apply` commits it atomically and `/theme import_cancel` discards it; the settings file keeps its unknown keys:
+Theme transfer: `/theme export` prints all custom themes, `/theme export=<name>` prints a shareable single-theme snippet, and `/theme import=<json>` previews an import without writing (`import=rename:`, `import=replace:` or `import=skip:` chooses the conflict rule). `/theme import_apply` commits it atomically and `/theme import_cancel` discards it; the settings file keeps its unknown keys.
+
+The picker is also a gallery: `/` searches theme names and color roles, `f` cycles all / built-in / custom / recent / favorites, and `*` favorites the selected theme (remembered for the session). Each row shows a compact palette (`a:accent s:success e:error m:mention`):
 
 ```json
 {

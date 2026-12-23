@@ -830,7 +830,10 @@ static void app_theme_update_notice(App *ap) {
             break;
         default:
             snprintf(p->notice, sizeof p->notice,
-                     "↑/↓ preview · Enter select · n new · c clone · e edit · r rename · d delete · Esc close");
+                     "%s · ↑/↓ preview · Enter select · / search%s%s · f category (%s) · * favorite · n new · c clone · e edit · r rename · d delete · Esc close",
+                     p->theme_searching ? "Searching" : "Gallery",
+                     p->theme_query[0] ? ": " : "", p->theme_query,
+                     ux_theme_category_name(p->theme_category));
             break;
     }
 }
@@ -884,11 +887,18 @@ void app_build_theme_popup(App *ap) {
     int sel = p->sel, before = p->theme_before, preview = p->theme_preview;
     int mode = p->theme_mode, role = p->theme_role, slots[9];
     memcpy(slots, p->theme_slots, sizeof slots);
-    char name[32], original[32];
+    char name[32], original[32], query[32];
     snprintf(name, sizeof name, "%s", p->theme_name);
     snprintf(original, sizeof original, "%s", p->theme_original);
+    snprintf(query, sizeof query, "%s", p->theme_query);
+    int searching = p->theme_searching, category = p->theme_category;
+    char favorites[8][32], recent[8][32];
+    memcpy(favorites, p->theme_favorites, sizeof favorites);
+    memcpy(recent, p->theme_recent, sizeof recent);
+    int nfavorites = p->theme_nfavorites, nrecent = p->theme_nrecent;
 
     size_t n;
+    int rows[32] = { 0 }, row_count = 0;
     char **items;
     char **descs;
     if (mode == 1) {
@@ -901,13 +911,28 @@ void app_build_theme_popup(App *ap) {
                                (int)i == role ? " · editing" : "");
         }
     } else {
-        n = ux_theme_count();
+        const char *favorite_names[8], *recent_names[8];
+        for (int i = 0; i < nfavorites; i++) favorite_names[i] = favorites[i];
+        for (int i = 0; i < nrecent; i++) recent_names[i] = recent[i];
+        for (size_t i = 0; i < ux_theme_count() && row_count < 32; i++) {
+            if (!ux_theme_matches(i, query)) continue;
+            if (!ux_theme_in_category(i, category, recent_names, nrecent,
+                                      favorite_names, nfavorites))
+                continue;
+            rows[row_count++] = (int)i;
+        }
+        n = (size_t)row_count;
         items = xmalloc((n + 1) * sizeof *items);
         descs = xmalloc((n + 1) * sizeof *descs);
-        for (size_t i = 0; i < n; i++) {
-            items[i] = xstrdup(ux_theme_name(i));
-            descs[i] = xstrdupf("%s%s", ux_theme_is_custom(i) ? "custom" : "built-in",
-                               ux_theme_get() == i ? " · active" : "");
+        for (size_t j = 0; j < n; j++) {
+            size_t i = (size_t)rows[j];
+            char palette[96];
+            ux_theme_preview_label(i, palette, sizeof palette);
+            int favorite = 0;
+            for (int f = 0; f < nfavorites; f++) if (!strcmp(favorites[f], ux_theme_name(i))) favorite = 1;
+            items[j] = xstrdup(ux_theme_name(i));
+            descs[j] = xstrdupf("%s · %s%s%s", palette, ux_theme_is_custom(i) ? "custom" : "built-in",
+                               ux_theme_get() == i ? " · active" : "", favorite ? " · ★" : "");
         }
     }
     popup_set_owned(ap, POPUP_THEME, items, descs, n);
@@ -920,10 +945,49 @@ void app_build_theme_popup(App *ap) {
     memcpy(p->theme_slots, slots, sizeof slots);
     snprintf(p->theme_name, sizeof p->theme_name, "%s", name);
     snprintf(p->theme_original, sizeof p->theme_original, "%s", original);
+    snprintf(p->theme_query, sizeof p->theme_query, "%s", query);
+    p->theme_searching = searching;
+    p->theme_category = category;
+    memcpy(p->theme_favorites, favorites, sizeof favorites);
+    memcpy(p->theme_recent, recent, sizeof recent);
+    p->theme_nfavorites = nfavorites;
+    p->theme_nrecent = nrecent;
+    p->theme_count = row_count;
+    for (int i = 0; i < row_count; i++) p->theme_rows[i] = rows[i];
     p->sel = (int)n == 0 ? 0 : (sel >= (int)n ? (int)n - 1 : sel);
     if (mode == 1) ux_theme_preview(p->theme_slots);
     else ux_theme_preview_end();
     app_theme_update_notice(ap);
+}
+
+static int app_selected_theme_index(Popup *p) {
+    return p->theme_count > 0 && p->sel >= 0 && p->sel < p->theme_count ? p->theme_rows[p->sel] : -1;
+}
+
+static void app_theme_recent_add(Popup *p, const char *name) {
+    for (int i = 0; i < p->theme_nrecent; i++)
+        if (!strcmp(p->theme_recent[i], name)) {
+            for (int j = i; j + 1 < p->theme_nrecent; j++) memcpy(p->theme_recent[j], p->theme_recent[j + 1], 32);
+            p->theme_nrecent--;
+            break;
+        }
+    if (p->theme_nrecent >= 8) p->theme_nrecent = 7;
+    for (int i = p->theme_nrecent; i > 0; i--) memcpy(p->theme_recent[i], p->theme_recent[i - 1], 32);
+    snprintf(p->theme_recent[0], 32, "%s", name);
+    p->theme_nrecent++;
+}
+
+static void app_theme_favorite_toggle(Popup *p, const char *name) {
+    for (int i = 0; i < p->theme_nfavorites; i++)
+        if (!strcmp(p->theme_favorites[i], name)) {
+            for (int j = i; j + 1 < p->theme_nfavorites; j++) memcpy(p->theme_favorites[j], p->theme_favorites[j + 1], 32);
+            p->theme_nfavorites--;
+            return;
+        }
+    if (p->theme_nfavorites >= 8) p->theme_nfavorites = 7;
+    for (int i = p->theme_nfavorites; i > 0; i--) memcpy(p->theme_favorites[i], p->theme_favorites[i - 1], 32);
+    snprintf(p->theme_favorites[0], 32, "%s", name);
+    p->theme_nfavorites++;
 }
 
 static void app_open_theme_popup(App *ap) {
@@ -931,6 +995,10 @@ static void app_open_theme_popup(App *ap) {
     Popup *p = &ap->popup;
     p->theme_before = (int)ux_theme_get();
     p->theme_mode = 0;
+    memcpy(p->theme_recent, ap->theme_recent, sizeof p->theme_recent);
+    p->theme_nrecent = ap->theme_nrecent;
+    memcpy(p->theme_favorites, ap->theme_favorites, sizeof p->theme_favorites);
+    p->theme_nfavorites = ap->theme_nfavorites;
     app_build_theme_popup(ap);
 }
 
@@ -1556,6 +1624,9 @@ void app_popup_accept(App *ap) {
             if (strcmp(ux_theme_name(i), ap->popup.items[ap->popup.sel]) == 0) {
                 ux_theme_set(i);
                 snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%s", ux_theme_name(i));
+                app_theme_recent_add(&ap->popup, ux_theme_name(i));
+                memcpy(ap->theme_recent, ap->popup.theme_recent, sizeof ap->theme_recent);
+                ap->theme_nrecent = ap->popup.theme_nrecent;
                 char path[1024];
                 perm_scope_path(ap, "user", path, sizeof path);
                 (void)config_theme_save(path, ux_theme_name(i));
@@ -3130,7 +3201,8 @@ static void dispatch_conversation(App *ap, Key *k) {
                         ap->popup.theme_role = ap->popup.sel;
                         app_build_theme_popup(ap);
                     } else if (ap->popup.theme_mode == 0) {
-                        ux_theme_set((size_t)ap->popup.sel);
+                        int selected_theme = app_selected_theme_index(&ap->popup);
+                        if (selected_theme >= 0) ux_theme_set((size_t)selected_theme);
                         ap->popup.theme_preview = 1;
                         ap->dirty = 1;
                     }
@@ -3144,7 +3216,8 @@ static void dispatch_conversation(App *ap, Key *k) {
                         ap->popup.theme_role = ap->popup.sel;
                         app_build_theme_popup(ap);
                     } else if (ap->popup.theme_mode == 0) {
-                        ux_theme_set((size_t)ap->popup.sel);
+                        int selected_theme = app_selected_theme_index(&ap->popup);
+                        if (selected_theme >= 0) ux_theme_set((size_t)selected_theme);
                         ap->popup.theme_preview = 1;
                         ap->dirty = 1;
                     }
@@ -3200,6 +3273,14 @@ static void dispatch_conversation(App *ap, Key *k) {
                 /* fall through */
             case K_TAB: app_popup_accept(ap); return;
             case K_ESC:
+                if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode == 0 &&
+                    (ap->popup.theme_searching || ap->popup.theme_query[0])) {
+                    ap->popup.theme_searching = 0;
+                    ap->popup.theme_query[0] = 0;
+                    ap->popup.sel = 0;
+                    app_build_theme_popup(ap);
+                    return;
+                }
                 if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode != 0) {
                     ap->popup.theme_mode = 0;
                     ux_theme_preview_end();
@@ -3272,32 +3353,59 @@ static void dispatch_conversation(App *ap, Key *k) {
                             p->theme_name[len + 1] = 0;
                             app_build_theme_popup(ap);
                         }
-                    } else if (p->theme_mode == 0 && p->n > 0) {
-                        const char *name = ux_theme_name((size_t)p->sel);
-                        int slots[UXC_SLOT_COUNT];
-                        if (k->cp == 'n') {
-                            (void)ux_theme_slots(ux_theme_get(), slots);
-                            char unique[32];
-                            app_theme_unique_name("custom", unique, sizeof unique);
-                            app_theme_begin_edit(ap, unique, slots, "");
-                        } else if (k->cp == 'c') {
-                            (void)ux_theme_slots((size_t)p->sel, slots);
-                            char base[32], unique[32];
-                            snprintf(base, sizeof base, "%s-copy", name);
-                            app_theme_unique_name(base, unique, sizeof unique);
-                            app_theme_begin_edit(ap, unique, slots, "");
-                        } else if (k->cp == 'e' && ux_theme_is_custom((size_t)p->sel)) {
-                            (void)ux_theme_slots((size_t)p->sel, slots);
-                            app_theme_begin_edit(ap, name, slots, name);
-                        } else if (k->cp == 'r' && ux_theme_is_custom((size_t)p->sel)) {
-                            p->theme_mode = 2;
-                            snprintf(p->theme_original, sizeof p->theme_original, "%s", name);
-                            snprintf(p->theme_name, sizeof p->theme_name, "%s", name);
+                    } else if (p->theme_mode == 0) {
+                        if (p->theme_searching) {
+                            if (k->cp >= 32 && k->cp < 127 && strlen(p->theme_query) + 1 < sizeof p->theme_query) {
+                                size_t len = strlen(p->theme_query);
+                                p->theme_query[len] = (char)k->cp;
+                                p->theme_query[len + 1] = 0;
+                                p->sel = 0;
+                                app_build_theme_popup(ap);
+                            }
+                        } else if (k->cp == '/') {
+                            p->theme_searching = 1;
+                            app_theme_update_notice(ap);
+                        } else if (k->cp == 'f') {
+                            p->theme_category = (p->theme_category + 1) % UX_THEME_CATEGORY_COUNT;
+                            p->sel = 0;
                             app_build_theme_popup(ap);
-                        } else if (k->cp == 'd' && ux_theme_is_custom((size_t)p->sel)) {
-                            p->theme_mode = 3;
-                            snprintf(p->theme_original, sizeof p->theme_original, "%s", name);
-                            app_build_theme_popup(ap);
+                        } else if (k->cp == '*') {
+                            int selected_theme = app_selected_theme_index(p);
+                            if (selected_theme >= 0) {
+                                app_theme_favorite_toggle(p, ux_theme_name((size_t)selected_theme));
+                                memcpy(ap->theme_favorites, p->theme_favorites, sizeof ap->theme_favorites);
+                                ap->theme_nfavorites = p->theme_nfavorites;
+                                app_build_theme_popup(ap);
+                            }
+                        } else if (p->n > 0) {
+                            int selected_theme = app_selected_theme_index(p);
+                            if (selected_theme < 0) return;
+                            const char *name = ux_theme_name((size_t)selected_theme);
+                            int slots[UXC_SLOT_COUNT];
+                            if (k->cp == 'n') {
+                                (void)ux_theme_slots(ux_theme_get(), slots);
+                                char unique[32];
+                                app_theme_unique_name("custom", unique, sizeof unique);
+                                app_theme_begin_edit(ap, unique, slots, "");
+                            } else if (k->cp == 'c') {
+                                (void)ux_theme_slots((size_t)selected_theme, slots);
+                                char base[32], unique[32];
+                                snprintf(base, sizeof base, "%s-copy", name);
+                                app_theme_unique_name(base, unique, sizeof unique);
+                                app_theme_begin_edit(ap, unique, slots, "");
+                            } else if (k->cp == 'e' && ux_theme_is_custom((size_t)selected_theme)) {
+                                (void)ux_theme_slots((size_t)selected_theme, slots);
+                                app_theme_begin_edit(ap, name, slots, name);
+                            } else if (k->cp == 'r' && ux_theme_is_custom((size_t)selected_theme)) {
+                                p->theme_mode = 2;
+                                snprintf(p->theme_original, sizeof p->theme_original, "%s", name);
+                                snprintf(p->theme_name, sizeof p->theme_name, "%s", name);
+                                app_build_theme_popup(ap);
+                            } else if (k->cp == 'd' && ux_theme_is_custom((size_t)selected_theme)) {
+                                p->theme_mode = 3;
+                                snprintf(p->theme_original, sizeof p->theme_original, "%s", name);
+                                app_build_theme_popup(ap);
+                            }
                         }
                     }
                     return;
@@ -3370,6 +3478,14 @@ static void dispatch_conversation(App *ap, Key *k) {
                 return;
             }
             case K_BSP:
+                if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode == 0 &&
+                    ap->popup.theme_searching) {
+                    size_t len = strlen(ap->popup.theme_query);
+                    if (len > 0) ap->popup.theme_query[len - 1] = 0;
+                    ap->popup.sel = 0;
+                    app_build_theme_popup(ap);
+                    return;
+                }
                 if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode == 2) {
                     size_t len = strlen(ap->popup.theme_name);
                     if (len > 0) ap->popup.theme_name[len - 1] = 0;
@@ -4234,6 +4350,23 @@ static void subagent_cycle_child(App *ap, int dir) {
     }
     ap->subagent_child_idx = ((ap->subagent_child_idx + dir) % nk + nk) % nk;
     open_subagent_named(ap, kids[ap->subagent_child_idx]);
+}
+
+/* Build/copy the summary in the current format; S toggles it, F re-renders. */
+static void subagent_build_summary(App *ap) {
+    JVal *a = team_agent_by_name(ap, ap->subagent_name);
+    free(ap->subagent_summary);
+    ap->subagent_summary = ux_subagent_summary(
+        ap->subagent_name,
+        j_as_str(j_obj_get(a, "status"), "?"),
+        ap->subagent_elapsed,
+        j_as_str(j_obj_get(a, "task"), ""),
+        (const char *const *)ap->subagent_lines,
+        ap->subagent_nlines, ap->subagent_summary_format);
+    ed_kill_push(ap->subagent_summary);
+    snprintf(ap->subagent_note, sizeof ap->subagent_note,
+             "summary copied (%s) · s saves · S clears",
+             ux_summary_format_name(ap->subagent_summary_format));
 }
 
 /* Merge a fresh conversation snapshot into the open transcript. Follow mode
@@ -5437,12 +5570,19 @@ static void dispatch(App *ap, Key *k) {
                         ap->subagent_match = subagent_find_match(
                             ap, ap->subagent_match < 0 ? (dir > 0 ? -1 : 0) : ap->subagent_match, dir);
                     } else if (k->cp == 'y') {
-                        int idx = ap->subagent_match >= 0 ? ap->subagent_match
-                                                          : (int)ap->subagent_nlines - 1;
-                        if (idx >= 0 && (size_t)idx < ap->subagent_nlines) {
-                            ed_kill_push(ap->subagent_lines[idx]);
+                        if (ap->subagent_summary) {
+                            ed_kill_push(ap->subagent_summary);
                             snprintf(ap->subagent_note, sizeof ap->subagent_note,
-                                     "copied line %d to the yank ring", idx + 1);
+                                     "summary copied (%s)",
+                                     ux_summary_format_name(ap->subagent_summary_format));
+                        } else {
+                            int idx = ap->subagent_match >= 0 ? ap->subagent_match
+                                                              : (int)ap->subagent_nlines - 1;
+                            if (idx >= 0 && (size_t)idx < ap->subagent_nlines) {
+                                ed_kill_push(ap->subagent_lines[idx]);
+                                snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                         "copied line %d to the yank ring", idx + 1);
+                            }
                         }
                     } else if (k->cp == 'Y') {
                         Sb all; sb_init(&all);
@@ -5459,18 +5599,14 @@ static void dispatch(App *ap, Key *k) {
                             snprintf(ap->subagent_note, sizeof ap->subagent_note,
                                      "summary cleared");
                         } else {
-                            JVal *a = team_agent_by_name(ap, ap->subagent_name);
-                            ap->subagent_summary = ux_subagent_summary(
-                                ap->subagent_name,
-                                j_as_str(j_obj_get(a, "status"), "?"),
-                                ap->subagent_elapsed,
-                                j_as_str(j_obj_get(a, "task"), ""),
-                                (const char *const *)ap->subagent_lines,
-                                ap->subagent_nlines);
-                            ed_kill_push(ap->subagent_summary);
-                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
-                                     "summary copied · s saves Markdown · S clears");
+                            subagent_build_summary(ap);
                         }
+                    } else if (k->cp == 'F') {
+                        ap->subagent_summary_format = (ap->subagent_summary_format + 1) % 3;
+                        if (ap->subagent_summary) subagent_build_summary(ap);
+                        else snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                      "summary format: %s (S to copy)",
+                                      ux_summary_format_name(ap->subagent_summary_format));
                     } else if (k->cp == 'w') {
                         ap->subagent_wrap = !ap->subagent_wrap;
                         snprintf(ap->subagent_note, sizeof ap->subagent_note,
@@ -5483,7 +5619,9 @@ static void dispatch(App *ap, Key *k) {
                     } else if (k->cp == 's') {
                         char def[160];
                         if (ap->subagent_summary)
-                            snprintf(def, sizeof def, "subagent-%s-summary.md", ap->subagent_name);
+                            snprintf(def, sizeof def, "subagent-%s-summary.%s",
+                                     ap->subagent_name,
+                                     ux_summary_format_ext(ap->subagent_summary_format));
                         else
                             snprintf(def, sizeof def, "subagent-%s.txt", ap->subagent_name);
                         ap->subagent_save_active = 1;
