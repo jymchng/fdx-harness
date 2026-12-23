@@ -30,6 +30,9 @@ project uses [Semantic Versioning](https://semver.org/).
   mcpServers settings chain as a session without spawning servers. JSON rows
   carry name, scope, command, args, env key names (never values) and disabled;
   plain mode prints a table.
+- `/background` moves the current session to the Agents Hub, matching the
+  Ctrl+B action: the TUI detaches from the conversation and the session keeps
+  running.
 - `/changelog [N]` shows the first N lines (default 40, capped at 500) of the
   project's `CHANGELOG.md`, falling back to `~/.config/fdx/CHANGELOG.md`.
   `ux_excerpt_lines` is covered by `test_ux`.
