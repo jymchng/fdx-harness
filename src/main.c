@@ -802,6 +802,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     App ap;
     memset(&ap, 0, sizeof ap);
     ap.subagent_wrap = 0;
+    ap.subagent_follow = 1;
     pthread_mutex_init(&ap.smgr_mx, NULL);
     config_load(&ap.cfg, NULL);
     config_load_settings(&ap.cfg, ap.root ? ap.root : NULL);

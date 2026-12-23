@@ -29,6 +29,7 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Live subagent transcript: while the view is open, the background sweep fetches the selected agent's history and merges new messages/activity. Follow mode auto-scrolls; scrolling pauses it and shows `paused +N new`, and `f` toggles it back. Search, copy, save and parent/child navigation keep working on the updated lines.
 - Subagent transcript tools: `w` toggles line wrapping, `Y` copies the whole transcript to the yank ring, and `s` saves it to a project-relative file with a two-step confirmation (absolute paths and `..` escapes are rejected by `ux_safe_project_path`).
 - Subagent transcript navigation: `/` or `Ctrl+F` searches the read-only transcript (`n`/`N` cycle hits, matches highlighted and kept in view), `y` copies the current line onto the editor's yank ring (paste with `Ctrl+Y`), `p` opens the parent agent, `g` the lead, and `[`/`]` cycle nested child agents. Scrolling stays on `↑↓/PgUp/PgDn`.
 - Subagent transcript view: `V` on a `Ctrl+T` row opens that agent's own conversation read-only, with a `From main / parent / agent` breadcrumb, elapsed status, `↑↓/PgUp/PgDn` scrolling and `Esc` back to the team panel. `engine_agent_history_json` serves the per-agent history over `agent.get_history`.

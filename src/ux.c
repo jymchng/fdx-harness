@@ -269,6 +269,13 @@ int ux_safe_project_path(const char *root, const char *rel, char *out, size_t n)
     return 0;
 }
 
+void ux_follow_label(int follow, int new_lines, char *out, size_t n) {
+    if (!out || !n) return;
+    if (follow) snprintf(out, n, "follow");
+    else if (new_lines > 0) snprintf(out, n, "paused +%d new", new_lines);
+    else snprintf(out, n, "paused");
+}
+
 static int hint_append(char *out, size_t n, size_t *len, const char *hint) {
     size_t add = strlen(hint) + (*len ? 3 : 0);   /* " · " separator */
     if (*len + add + 1 > n) return 0;
