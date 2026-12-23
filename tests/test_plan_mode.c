@@ -112,6 +112,9 @@ static void test_gate(void) {
     config_defaults(&cfg);
     cfg.auto_approve_writes = 1;
     cfg.auto_approve_commands = 1;
+    /* a deny rule still wins over plan mode's read-only allowance */
+    config_perm_add(&cfg.perm_deny, "WebFetch", PERM_SRC_RUNTIME);
+    config_perm_add(&cfg.perm_deny, "WebSearch", PERM_SRC_RUNTIME);
 
     AgentMgr mgr;
     mgr_init(&mgr, proj, &cfg);
@@ -134,6 +137,8 @@ static void test_gate(void) {
     queue_prompt(lead, "probe delete f.txt");
     queue_prompt(lead, "probe run touch c.txt");
     queue_prompt(lead, "probe run ls .");   /* read-only exec is allowed */
+    queue_prompt(lead, "probe web.fetch https://example.com");
+    queue_prompt(lead, "probe web.search fdx parity");
     queue_prompt(lead, "probe git.commit x");
     queue_prompt(lead, "probe mcp__srv__do x");
     queue_prompt(lead, "probe create always.txt");
@@ -155,8 +160,11 @@ static void test_gate(void) {
     CHECK(fs_read_file(path, &body, &blen) == 0 && body && strstr(body, "hello"));
     free(body);
 
-    /* eight refusals (create/write/edit/delete/run/git.commit/mcp/always) */
+    /* eight refusals (create/write/edit/delete/run/git.commit/mcp/always);
+     * the network read tool is allowed by plan mode but denied by the rule */
     CHECK(conv_count(lead, "(plan mode)") == 8);
+    CHECK(conv_count(lead, "(permission rule)") >= 2);
+    CHECK(conv_count(lead, "Denied Web search") >= 1);
     /* reads are not refused */
     CHECK(conv_count(lead, "probe read:") >= 1);
     CHECK(conv_count(lead, "probe list:") >= 1);
@@ -218,6 +226,19 @@ static void run_plan_case(const char *name, int allow, int choice,
     else {
         CHECK(conv_count(lead, "Plan rejected") >= 1);
         if (comment) CHECK(conv_count(lead, comment) >= 1);
+        /* the plan stays visible as a bordered block, and the mode above
+         * stayed plan: the next message is the planning feedback */
+        SegLine **lines = NULL;
+        size_t nl = conv_build_lines(&lead->conv, 80, NULL, 0, &lines);
+        int box = 0, plan = 0;
+        for (size_t i = 0; i < nl; i++)
+            for (size_t j = 0; j < lines[i]->n; j++) {
+                const char *txt = lines[i]->segs[j].text;
+                if (txt && (strstr(txt, "╭") || strstr(txt, "╰"))) box = 1;
+                if (txt && strstr(txt, "plan write a demo file")) plan = 1;
+            }
+        CHECK(box);
+        CHECK(plan);
     }
 
     engine_free(&e);

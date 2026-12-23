@@ -1,0 +1,32 @@
+⚠ Model "gpt-6-luna" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see
+  ]8;id=6mdv8p;https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id\the docs]8;;\
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Tools for instabox
+  24 tools
+
+  ❯ help
+    list_topics
+    how_to
+    get_machine_guide
+    read_machine_md
+    read_agents_md
+    whoami
+    list_machines
+    get_machine
+    list_templates
+    list_snapshots
+    get_snapshot
+    list_ports
+    get_operation
+    get_ssh_connection_info
+    create_machine
+    start_machine
+    stop_machine
+    suspend_machine
+    resume_machine
+    wake_machine
+    update_machine
+    exec
+    create_snapshot
+
+  ↑/↓ to navigate · Enter to view · Esc to go back
