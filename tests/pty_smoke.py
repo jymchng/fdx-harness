@@ -31,9 +31,12 @@ class Screen:
                 s = s[:osc]
         # hold back a trailing incomplete escape sequence (read boundary)
         idx = s.rfind("\x1b")
-        if idx != -1 and len(s) - idx < 8:
+        if idx != -1:
             tail = s[idx:]
-            if tail.endswith("\x1b") or all(c in "\x1b[];0123456789OHF~" for c in tail[1:]):
+            # Hold any incomplete CSI sequence, however long. A fixed-length
+            # heuristic leaked the tail of long SGR color runs into the grid
+            # (a stray "m" on the last line), depending on read boundaries.
+            if tail == "\x1b" or re.fullmatch(r"\x1b\[[0-9;?]*", tail):
                 self.pending = tail
                 s = s[:idx]
         i = 0
