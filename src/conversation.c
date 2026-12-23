@@ -1346,6 +1346,23 @@ const char *conv_line_link(Conv *c, size_t line) {
     return c->flat_link[line];
 }
 
+/* First word of a tool activity summary ("Read", "Ran", "Modified" ...). */
+static void summary_verb(const char *summary, char *out, size_t n) {
+    size_t i = 0;
+    while (summary[i] && summary[i] != ' ' && i + 1 < n) { out[i] = summary[i]; i++; }
+    out[i] = 0;
+}
+
+static const char *verb_noun(const char *verb) {
+    if (!strcmp(verb, "Read") || !strcmp(verb, "Modified") ||
+        !strcmp(verb, "Created") || !strcmp(verb, "Deleted")) return "files";
+    if (!strcmp(verb, "Ran")) return "commands";
+    if (!strcmp(verb, "Searched")) return "searches";
+    if (!strcmp(verb, "Listed")) return "directories";
+    if (!strcmp(verb, "Checked")) return "checks";
+    return "calls";
+}
+
 size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
                         SegLine ***out) {
     size_t total = 0;
@@ -1358,8 +1375,7 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
          * as a continuation, and a blank line separates the prompt from the
          * reply. Both depend on the neighbour, so they are part of the cache
          * key. */
-        int cont = pv && m->type == MSG_AGENT &&
-                   (pv->type == MSG_AGENT || pv->type == MSG_ACTIVITY);
+        int cont = pv && m->type == MSG_AGENT && pv->type == MSG_AGENT;
         /* A blank line separates the prompt from the reply and also each
          * separate agent response from the one before it. */
         int sep = pv && m->type == MSG_AGENT &&
@@ -1386,34 +1402,51 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
     memset(&c->synth, 0, sizeof c->synth);
     size_t *runlen = xmalloc((c->n ? c->n : 1) * sizeof *runlen);
     size_t nruns = 0;
-    for (size_t i = 0; i < c->n; i++) {
-        Msg *m = c->msgs[i];
-        Msg *pv = i ? c->msgs[i - 1] : NULL;
-        int cont = pv && m->type == MSG_ACTIVITY && pv->type == MSG_ACTIVITY &&
-                   m->act.status == ACT_DONE && pv->act.status == ACT_DONE &&
-                   m->act.summary && pv->act.summary &&
-                   strcmp(m->act.summary, pv->act.summary) == 0;
-        if (cont) { runlen[i] = 0; continue; }
-        size_t r = 1;
-        while (i + r < c->n) {
-            Msg *q = c->msgs[i + r];
-            if (q->type != MSG_ACTIVITY || q->act.status != ACT_DONE ||
-                !q->act.summary || !m->act.summary ||
-                strcmp(q->act.summary, m->act.summary) != 0) break;
-            r++;
+    {
+        size_t i = 0;
+        while (i < c->n) {
+            Msg *m = c->msgs[i];
+            int ok = !expand_all && m->type == MSG_ACTIVITY &&
+                     (m->act.status == ACT_DONE || m->act.status == ACT_FAIL) &&
+                     m->act.summary && m->act.summary[0];
+            if (!ok) { runlen[i++] = 1; continue; }
+            char verb[32];
+            summary_verb(m->act.summary, verb, sizeof verb);
+            size_t r = 1;
+            while (i + r < c->n) {
+                Msg *q = c->msgs[i + r];
+                if (q->type != MSG_ACTIVITY ||
+                    (q->act.status != ACT_DONE && q->act.status != ACT_FAIL) ||
+                    !q->act.summary || !q->act.summary[0]) break;
+                char v2[32];
+                summary_verb(q->act.summary, v2, sizeof v2);
+                if (strcmp(v2, verb)) break;
+                r++;
+            }
+            runlen[i] = r;
+            for (size_t j = 1; j < r; j++) runlen[i + j] = 0;
+            if (r >= 2) nruns++;
+            i += r;
         }
-        runlen[i] = r;
-        if (r >= 3) nruns++;
     }
     if (nruns) {
         for (size_t i = 0; i < c->n; i++) {
-            if (runlen[i] < 3) continue;
+            size_t r = runlen[i];
+            if (r < 2) continue;
             Msg *m = c->msgs[i];
+            char verb[32];
+            summary_verb(m->act.summary, verb, sizeof verb);
+            int failed = 0;
+            for (size_t j = 0; j < r; j++)
+                if (c->msgs[i + j]->act.status == ACT_FAIL) failed++;
             SegLine l; memset(&l, 0, sizeof l);
             char cnt[192];
-            snprintf(cnt, sizeof cnt, "⏺ %s ×%zu (ctrl+o to expand)",
-                     m->act.summary, runlen[i]);
-            seg_add(&l, "  ⏎ ", FG_GRAY, AT_DIM);
+            if (failed > 0)
+                snprintf(cnt, sizeof cnt, "%s %zu %s · %d failed",
+                         verb, r, verb_noun(verb), failed);
+            else
+                snprintf(cnt, sizeof cnt, "%s %zu %s", verb, r, verb_noun(verb));
+            seg_add(&l, "  ", FG_GRAY, AT_DIM);
             seg_add(&l, cnt, FG_GRAY, AT_DIM);
             push_line(&c->synth, l);
         }
@@ -1425,6 +1458,14 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
     for (size_t i = 0; i < c->n; i++) {
         if (runlen[i] == 0) continue;          /* consumed by the run head */
         size_t r = runlen[i];
+        if (r >= 2 && si < nruns) {            /* one consolidated row */
+            arr[k] = &c->synth.lines[si++];
+            marr[k] = (int)i;
+            larr[k] = NULL;
+            k++;
+            i += r - 1;
+            continue;
+        }
         for (size_t j = 0; j < c->msgs[i]->cache.n; j++) {
             SegLine *l = &c->msgs[i]->cache.lines[j];
             arr[k] = l;
@@ -1434,7 +1475,7 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
                 if (l->segs[q].link) { larr[k] = l->segs[q].link; break; }
             k++;
         }
-        if (r >= 3 && si < nruns) {
+        if (r >= 2 && si < nruns) {
             arr[k] = &c->synth.lines[si++];
             marr[k] = (int)i;
             larr[k] = NULL;
