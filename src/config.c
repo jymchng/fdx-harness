@@ -657,6 +657,16 @@ void config_load_settings(Config *c, const char *project_root) {
     apply_env_overrides(c);
     /* a custom provider's defaults fill whatever is still unset */
     config_apply_provider(c);
+    /* theme files, lowest scope first: user themes, then project themes */
+    char tdir[1024];
+    char *thome = fs_home_dir();
+    snprintf(tdir, sizeof tdir, "%s/.config/fdx/themes", thome);
+    free(thome);
+    config_themes_load_dir(c, tdir, NULL, 0);
+    if (project_root && project_root[0]) {
+        snprintf(tdir, sizeof tdir, "%s/.fdx/themes", project_root);
+        config_themes_load_dir(c, tdir, NULL, 0);
+    }
 }
 
 const CustomProvider *config_provider_find(const Config *c, const char *id) {
@@ -1822,6 +1832,48 @@ static int theme_doc_parse(const char *json, ThemeImport *out, int max, char *er
     j_free(root);
     if (count == 0) { snprintf(err, errn, "theme document is empty"); return -1; }
     return count;
+}
+
+int config_themes_load_dir(Config *c, const char *dir, char *err, size_t errn) {
+    if (!c || !dir || !dir[0]) return -1;
+    if (err && errn) err[0] = 0;
+    size_t nfiles = 0;
+    char **names = fs_list_dir(dir, &nfiles);
+    if (!names) return 0;   /* missing or unreadable: nothing to load */
+    int loaded = 0;
+    for (size_t i = 0; i < nfiles; i++) {
+        const char *nm = names[i];
+        size_t len = strlen(nm);
+        if (len < 6 || strcmp(nm + len - 5, ".json")) { free(names[i]); continue; }
+        char path[1024];
+        snprintf(path, sizeof path, "%s/%s", dir, nm);
+        char *json = NULL; size_t jlen = 0;
+        if (fs_read_file(path, &json, &jlen) != 0) { free(names[i]); continue; }
+        ThemeImport imports[FDX_MAX_CUSTOM_THEMES];
+        char perr[160] = "";
+        int count = theme_doc_parse(json, imports, FDX_MAX_CUSTOM_THEMES, perr, sizeof perr);
+        free(json);
+        if (count < 0) {
+            if (err && errn) snprintf(err, errn, "%s: %s", nm, perr);
+            free(names[i]);
+            continue;
+        }
+        for (int k = 0; k < count; k++) {
+            int at = -1;
+            for (int e = 0; e < c->ncustom_themes; e++)
+                if (!strcmp(c->custom_themes[e].name, imports[k].name)) { at = e; break; }
+            if (at < 0) {
+                if (c->ncustom_themes >= FDX_MAX_CUSTOM_THEMES) continue;
+                at = c->ncustom_themes++;
+                snprintf(c->custom_themes[at].name, sizeof c->custom_themes[at].name, "%s", imports[k].name);
+            }
+            memcpy(c->custom_themes[at].slot, imports[k].slot, sizeof imports[k].slot);
+            loaded++;
+        }
+        free(names[i]);
+    }
+    free(names);
+    return loaded;
 }
 
 int config_themes_export_json(const Config *c, char *buf, size_t n) {

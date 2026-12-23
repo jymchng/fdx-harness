@@ -135,8 +135,9 @@ evidence: unit suites (`make test`, 45 suites), headless PTY smoke
 - Ctrl+G = Agents Hub (fdx multi-session core) — CC uses it for the
   external editor; the editor flow lives on Ctrl+X Ctrl+E ($VISUAL/$EDITOR,
   fallback vi; terminal handed over and restored, draft kept on failure).
-- ANSI-16 theme palettes vs the reference's truecolor tokens; custom
-  theme files P3.
+- ANSI-16 theme palettes vs the reference's truecolor tokens; custom themes
+  come from settings or from `~/.config/fdx/themes/*.json` and
+  `<project>/.fdx/themes/*.json` (project wins on a name clash).
 - Spinner cadence is 240 ms against the reference's measured ~250 ms; the
   frame glyphs are the measured ping-pong set (see
   `animation-specification.md` and `claude-code-animation-timelines.md`).
