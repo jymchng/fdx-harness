@@ -10,6 +10,16 @@
 #define FDX_PERM_MAX_RULES 64
 #define FDX_PERM_RULE_MAX  256
 
+/* User themes from settings.json ("themes": {"name": {"accent": "red"}}).
+ * Slots follow UxColorSlot order: text, dim, accent, success, error, warning,
+ * permission, plan, mention. */
+#define FDX_MAX_CUSTOM_THEMES 8
+#define FDX_THEME_SLOT_COUNT  9
+typedef struct {
+    char name[32];
+    int slot[FDX_THEME_SLOT_COUNT];
+} CustomThemeDef;
+
 /* Custom provider definitions ("providers" in settings.json) and the
  * free-form provider identity: a provider id is a slug, independent of the
  * wire dialect it speaks. */
@@ -49,8 +59,13 @@ typedef struct PermRuleSet {
 } PermRuleSet;
 
 typedef struct Config {
-    char theme[16];
+    char theme[32];
+    int  ncustom_themes;
+    CustomThemeDef custom_themes[FDX_MAX_CUSTOM_THEMES];
     int  show_timestamps;
+    int  clipboard;                   /* [ui] clipboard / FDX_CLIPBOARD */
+    int  tab_width;                   /* [ui] tab_width / FDX_TAB_WIDTH */
+    int  ambiguous_width;             /* 0 auto, 1 narrow, 2 wide */
     int  auto_scroll;
 
     char default_model[64];
@@ -58,6 +73,9 @@ typedef struct Config {
     char provider_base_url[256];
     char dialect[FDX_DIALECT_MAX];     /* explicit wire dialect, "" = auto */
     char api_key_env[FDX_KEY_ENV_MAX]; /* explicit API-key env var, "" = auto */
+    char web_search_url[512];          /* [web] search_url / FDX_WEB_SEARCH_URL */
+    char web_search_allow[512];        /* comma-separated domain allow list */
+    char web_search_deny[512];         /* comma-separated domain deny list */
     int  nproviders;                  /* custom "providers" definitions */
     CustomProvider providers[FDX_MAX_CUSTOM_PROVIDERS];
     int  discover_models;             /* GET <baseUrl>/models for the /model picker */
@@ -79,6 +97,7 @@ typedef struct Config {
     /* Phase 2: multi-session runtime limits (PRD section 17) */
     int  max_sessions;
     int  max_clients_per_session;
+    int  auto_respawn;                /* respawn a dead hub session (default on) */
     long max_message_size;
     long client_queue_limit;
     int  startup_timeout_seconds;
@@ -116,7 +135,19 @@ typedef struct Config {
 
     /* user-configurable lifecycle hooks (Claude Code settings.json shape) */
     HookSet hooks;
+
+    /* where each /config row's effective value came from (CONFIG_SCOPE_*) */
+    unsigned char setting_source[16];
 } Config;
+
+/* /config row provenance, low to high precedence like the settings files. */
+enum {
+    CONFIG_SCOPE_DEFAULT = 0,
+    CONFIG_SCOPE_USER,
+    CONFIG_SCOPE_PROJECT,
+    CONFIG_SCOPE_LOCAL,
+    CONFIG_SCOPE_ENV,
+};
 
 void config_defaults(Config *c);
 /* loads ~/.config/fdx/config.toml (or $FDX_CONFIG); missing file -> defaults.
@@ -133,6 +164,83 @@ int  config_load(Config *c, const char *explicit_path);
  * "trustProjectHooks" (allow project/local hooks to run). Environment
  * variables keep their per-key precedence after the files are applied. */
 void config_load_settings(Config *c, const char *project_root);
+
+/* ---- /config settings rows (shared by the TUI popup and tests) ---- */
+
+/* Number of rows in the interactive settings menu. */
+int config_setting_count(void);
+/* Canonical command key (e.g. "animation") and human label (e.g. "Animation"). */
+const char *config_setting_key(int index);
+const char *config_setting_label(int index);
+/* Current display value ("on"/"off" or the permission mode name). */
+void config_setting_value(const Config *c, int index, char *buf, size_t n);
+/* Finds a row by command key; -1 when unknown. */
+int config_setting_find(const char *key);
+/* Applies a left/right step (or a boolean toggle). Returns 1 when handled. */
+int config_setting_adjust(Config *c, int index, int delta);
+/* Validates a textual value; 0 = valid, -1 = invalid with a message. */
+int config_setting_validate(int index, const char *value, char *err, size_t n);
+/* Sets a row from a textual value ("on"/"off" or a mode name). */
+int config_setting_set(Config *c, int index, const char *value);
+/* Resets one row / every row to its built-in default. */
+int config_setting_reset(Config *c, int index);
+int config_setting_reset_all(Config *c);
+/* "user" | "project" | "env-managed" | "default" for the scope indicator. */
+const char *config_setting_scope_label(const Config *c, int index);
+/* Fills rows[] with the settings matching query (key/label/value/scope) and
+ * returns the count. An empty query matches every row. */
+int config_setting_filter(const Config *c, const char *query, int *rows, int max);
+/* Formats "Label before→after" for one row against a saved baseline.
+ * Returns 1 when it changed, 0 when unchanged. */
+int config_setting_diff(const Config *c, int index, int beforeValue, const char *beforeMode,
+                        char *buf, size_t n);
+/* Writes one row / every row to a JSON settings file, atomically and while
+ * preserving unknown keys. */
+int config_setting_save(const Config *c, int index, const char *path);
+/* Persists the chosen theme (atomic, preserves unknown keys). */
+int config_theme_save(const char *path, const char *theme);
+/* Create/update, rename or delete one user theme in the JSON settings file.
+ * Writes are atomic and preserve every other key. */
+int config_custom_theme_save(const char *path, const char *name, const int slots[FDX_THEME_SLOT_COUNT]);
+int config_custom_theme_rename(const char *path, const char *from, const char *to);
+int config_custom_theme_delete(const char *path, const char *name);
+int config_settings_save_all(const Config *c, const char *path);
+
+/* Settings import/export. The exported document carries the effective rows;
+ * env-managed values are redacted and provider credentials/hooks are omitted.
+ * Import previews without writing; the save variant applies, persists and
+ * rolls the in-memory Config back when persistence fails.
+ * conflict = "replace" (default) or "keep" (keep non-default current values). */
+int config_settings_export_json(const Config *c, char *buf, size_t n);
+int config_settings_preview_json(const Config *c, const char *json, const char *conflict,
+                                char *preview, size_t n, char *err, size_t errn);
+int config_settings_import_save(Config *c, const char *json, const char *conflict,
+                                const char *path, char *preview, size_t n,
+                                char *err, size_t errn);
+
+/* Named profiles in the user config dir (profiles.json, atomic + validated).
+ * Applying a profile goes through config_settings_import_save, so it gets the
+ * same preview, conflict and rollback behavior as a JSON import. */
+#define FDX_PROFILE_MAX 32
+#define FDX_PROFILE_NAME_MAX 64
+int config_profile_save(const Config *c, const char *profiles_path, const char *name,
+                        char *err, size_t errn);
+int config_profile_list(const char *profiles_path, char names[][FDX_PROFILE_NAME_MAX],
+                        int max, char *active, size_t active_n, char *err, size_t errn);
+int config_profile_preview(const Config *c, const char *profiles_path, const char *name,
+                           char *preview, size_t n, char *err, size_t errn);
+int config_profile_apply(Config *c, const char *profiles_path, const char *name,
+                         const char *settings_path, char *preview, size_t n,
+                         char *err, size_t errn);
+int config_profile_rename(const char *profiles_path, const char *from, const char *to,
+                          char *err, size_t errn);
+int config_profile_delete(const char *profiles_path, const char *name, char *err, size_t errn);
+int config_profile_clear_active(const char *profiles_path);
+
+/* Permission default-mode vocabulary shared with ux.c and the settings UI. */
+int config_perm_mode_count(void);
+const char *config_perm_mode_name(int index);
+int config_perm_mode_index(const char *name);
 
 /* Look up a custom provider definition by (normalized) id; NULL when absent. */
 const CustomProvider *config_provider_find(const Config *c, const char *id);

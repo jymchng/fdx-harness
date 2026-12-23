@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Haiku 5.5 with high effort · API Usage Billing
+ ▝▝   ▝▝   /data/tmp/parity-errors-claude
+
+
+❯ /clear
+
+❯ MOCK_STEPS=[[["Bash",{"command":"sleep 5","timeout":500,"description":"Sleep past the
+  timeout"}]]]
+
+                                                                          05:22 PM claude-haiku-5-5
+● Working on it.
+
+● Bash(sleep 5)
+  ⎿  Error: Exit code 143
+     Command timed out after 500ms
+
+                                                                          05:22 PM claude-haiku-5-5
+● The tool result came back, so this is the final turn: the task is complete and I will not call the
+  same tool again.
+
+✻ Brewed for 2s · done 5:22 PM
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Showing detailed transcript · ctrl+o to toggle · ? for shortcuts                          verbose

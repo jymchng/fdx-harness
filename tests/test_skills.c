@@ -60,6 +60,7 @@ static void test_discovery_and_frontmatter(void) {
         "---\n"
         "name: alpha\n"
         "description: Alpha does a thing\n"
+        "argument-hint: [topic]\n"
         "---\n"
         "\n"
         "# Alpha\n"
@@ -94,6 +95,11 @@ static void test_discovery_and_frontmatter(void) {
         CHECK(!sk->truncated);
         CHECK(sk->source == SKILL_SRC_USER);
         CHECK(strstr(sk->path, "SKILL.md") != NULL);
+        CHECK(sk->arg_hint && strcmp(sk->arg_hint, "[topic]") == 0);
+        CHECK(strcmp(skills_source_label(sk->source), "user") == 0);
+        char *menu = skills_menu_desc(sk);
+        CHECK(menu && strcmp(menu, "Alpha does a thing (user)") == 0);
+        free(menu);
     }
     sk = skills_find(&set, "beta");
     CHECK(sk != NULL);
@@ -121,11 +127,37 @@ static void test_project_precedence(void) {
     const Skill *sk = skills_find(&set, "dup");
     CHECK(sk != NULL);
     if (sk) {
-        CHECK(strcmp(sk->desc, "from project") == 0);
-        CHECK(sk->source == SKILL_SRC_PROJECT);
-        CHECK(strstr(sk->body, "project body") != NULL);
-        CHECK(strstr(sk->body, "user body") == NULL);
+        /* Claude Code: personal/user skills win over project skills. */
+        CHECK(strcmp(sk->desc, "from user") == 0);
+        CHECK(sk->source == SKILL_SRC_USER);
+        CHECK(strstr(sk->body, "user body") != NULL);
+        CHECK(strstr(sk->body, "project body") == NULL);
+        CHECK(strcmp(skills_source_label(sk->source), "user") == 0);
+        char *menu = skills_menu_desc(sk);
+        CHECK(menu && strcmp(menu, "from user (user)") == 0);
+        free(menu);
     }
+    skills_free(&set);
+}
+
+static void test_same_source_precedence(void) {
+    reset_dirs();
+    write_skill(g_home, ".config/fdx/skills/dup-a",
+        "---\nname: same\ndescription: user-a\n---\na\n");
+    write_skill(g_home, ".config/fdx/skills/dup-b",
+        "---\nname: same\ndescription: user-b\n---\nb\n");
+    write_skill(g_proj, ".fdx/skills/pdup-a",
+        "---\nname: psame\ndescription: project-a\n---\na\n");
+    write_skill(g_proj, ".fdx/skills/pdup-b",
+        "---\nname: psame\ndescription: project-b\n---\nb\n");
+
+    SkillSet set;
+    skills_init(&set);
+    CHECK(skills_discover(&set, g_proj) == 2);
+    const Skill *sk = skills_find(&set, "same");
+    CHECK(sk && sk->source == SKILL_SRC_USER && strcmp(sk->desc, "user-a") == 0);
+    sk = skills_find(&set, "psame");
+    CHECK(sk && sk->source == SKILL_SRC_PROJECT && strcmp(sk->desc, "project-a") == 0);
     skills_free(&set);
 }
 
@@ -197,13 +229,22 @@ static void test_arguments_and_command_files(void) {
     write_command(g_home, ".config/fdx/commands", "deploy.md",
         "---\nname: ignored\ndescription: Deploy a build\n---\n"
         "Deploy $ARGUMENTS to production.\n");
+    /* declared named arguments: inline and block list forms */
+    write_skill(g_home, ".config/fdx/skills/named",
+        "---\nname: named\ndescription: named arguments\n"
+        "arguments: [first, second]\n---\n"
+        "F=$first S=$second ONE=$1 TWO=$2 ALL=$ARGUMENTS\n");
+    write_skill(g_home, ".config/fdx/skills/blockargs",
+        "---\nname: blockargs\ndescription: block arguments\n"
+        "arguments:\n  - left\n  - right\n---\n"
+        "L=$left R=$right\n");
     /* project command file: plain body, no placeholder -> args appended */
     write_command(g_proj, ".fdx/commands", "triage.md",
         "Triage this report.\n");
 
     SkillSet set;
     skills_init(&set);
-    CHECK(skills_discover(&set, g_proj) == 3);
+    CHECK(skills_discover(&set, g_proj) == 5);
     CHECK(skills_find(&set, "ignored") == NULL);
 
     const Skill *sk = skills_find(&set, "argy");
@@ -235,6 +276,25 @@ static void test_arguments_and_command_files(void) {
         char *r = skills_render(sk, "one two");
         CHECK(strstr(r, "Triage this report.") != NULL);
         CHECK(strstr(r, "ARGUMENTS: one two") != NULL);   /* fallback append */
+        free(r);
+    }
+    sk = skills_find(&set, "named");
+    CHECK(sk != NULL);
+    if (sk) {
+        CHECK(sk->narg_names == 2);
+        char *r = skills_render(sk, "\"alpha beta\" gamma");
+        CHECK(strstr(r, "F=alpha beta S=gamma ONE=gamma TWO=$2 ALL=\"alpha beta\" gamma") != NULL);
+        free(r);
+        r = skills_render(sk, "");
+        CHECK(strstr(r, "F= S= ONE=$1 TWO=$2 ALL=") != NULL);
+        free(r);
+    }
+    sk = skills_find(&set, "blockargs");
+    CHECK(sk != NULL);
+    if (sk) {
+        CHECK(sk->narg_names == 2);
+        char *r = skills_render(sk, "one two");
+        CHECK(strstr(r, "L=one R=two") != NULL);
         free(r);
     }
     skills_free(&set);
@@ -270,6 +330,23 @@ static void test_command_lookup(void) {
     CHECK(ux_command_count() == base);
 }
 
+static void test_user_invocable(void) {
+    reset_dirs();
+    write_skill(g_home, ".config/fdx/skills/visible",
+        "---\nname: visible\ndescription: Visible.\n---\nbody\n");
+    write_skill(g_home, ".config/fdx/skills/hidden",
+        "---\nname: hidden\ndescription: Hidden from the menu.\n"
+        "user-invocable: false\n---\nhidden body\n");
+    SkillSet set;
+    skills_init(&set);
+    CHECK(skills_discover(&set, g_proj) == 2);
+    const Skill *sk = skills_find(&set, "visible");
+    CHECK(sk && sk->user_invocable == 1 && skills_menu_visible(sk));
+    sk = skills_find(&set, "hidden");
+    CHECK(sk && sk->user_invocable == 0 && !skills_menu_visible(sk));
+    skills_free(&set);
+}
+
 int main(void) {
     snprintf(g_home, sizeof g_home, "/tmp/fdx-test-skills-home-%ld", (long)getpid());
     snprintf(g_proj, sizeof g_proj, "/tmp/fdx-test-skills-proj-%ld", (long)getpid());
@@ -277,9 +354,11 @@ int main(void) {
     test_missing_dirs();
     test_discovery_and_frontmatter();
     test_project_precedence();
+    test_same_source_precedence();
     test_malformed();
     test_truncation();
     test_arguments_and_command_files();
+    test_user_invocable();
     test_command_lookup();
 
     char cmd[2200];

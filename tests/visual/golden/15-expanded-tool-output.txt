@@ -1,4 +1,4 @@
-✻ fdx / Transcript (ctrl+o to close)            lines 58-78 of 78 · ↑↓ PgUp/PgDn
+✻ fdx / Transcript (ctrl+o to close)            lines 59-79 of 79 · ↑↓ PgUp/PgDn
 
 ● I'll read the referenced files and summarise what I find.
 [HH:MM] ⏺ Read README.md  ✓
@@ -20,5 +20,5 @@
 
   Tell me what to do with it — e.g. 'search usage of it' or 'add a comment to
   README.md'.
-
+                                                                notices paused
   ↑↓ scroll · { } prompts · ? help · Q close

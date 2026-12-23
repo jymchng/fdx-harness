@@ -103,23 +103,39 @@ static void sb_add_scalar(Sb *b, const char *v, size_t n) {
 /* ---------- frontmatter ---------- */
 
 typedef struct {
-    Sb name, desc;
-    int have_name, have_desc;
-    int key;    /* 0 none, 1 name, 2 description */
+    Sb name, desc, arg_hint, arguments;
+    int have_name, have_desc, have_arg_hint, have_arguments;
+    int user_invocable, have_user_invocable;
+    int key;    /* 0 none, 1 name, 2 description, 3 argument-hint, 4 arguments */
     int mode;   /* 0 none, 1 plain, 2 folded (>), 3 literal (|) */
     int chomp;  /* 0 clip, -1 strip, +1 keep */
 } Fm;
 
 static Sb *fm_target(Fm *fm) {
-    return fm->key == 1 ? &fm->name : &fm->desc;
+    if (fm->key == 1) return &fm->name;
+    if (fm->key == 3) return &fm->arg_hint;
+    if (fm->key == 4) return &fm->arguments;
+    return &fm->desc;
 }
 
 static void fm_flush(Fm *fm) {
     if (fm->key == 1 && fm->name.len) fm->have_name = 1;
     if (fm->key == 2 && fm->desc.len) fm->have_desc = 1;
+    if (fm->key == 3 && fm->arg_hint.len) fm->have_arg_hint = 1;
+    if (fm->key == 4 && fm->arguments.len) fm->have_arguments = 1;
     fm->key = 0;
     fm->mode = 0;
     fm->chomp = 0;
+}
+
+static int yaml_bool(const char *s, int def) {
+    while (s && *s == ' ') s++;
+    if (!s || !*s) return def;
+    if (!strncasecmp(s, "true", 4) || !strncasecmp(s, "yes", 3) ||
+        !strncasecmp(s, "on", 2) || *s == '1') return 1;
+    if (!strncasecmp(s, "false", 5) || !strncasecmp(s, "no", 2) ||
+        !strncasecmp(s, "off", 3) || *s == '0') return 0;
+    return def;
 }
 
 static void fm_line(Fm *fm, const char *line, size_t n) {
@@ -145,6 +161,17 @@ static void fm_line(Fm *fm, const char *line, size_t n) {
                 fm->key = 2;
                 sb_clear(&fm->desc);
                 fm->have_desc = 0;
+            } else if (klen == 13 && memcmp(line, "argument-hint", 13) == 0) {
+                fm->key = 3;
+                sb_clear(&fm->arg_hint);
+                fm->have_arg_hint = 0;
+            } else if (klen == 9 && memcmp(line, "arguments", 9) == 0) {
+                fm->key = 4;
+                sb_clear(&fm->arguments);
+                fm->have_arguments = 0;
+            } else if (klen == 14 && memcmp(line, "user-invocable", 14) == 0) {
+                fm->user_invocable = yaml_bool(val, 1);
+                fm->have_user_invocable = 1;
             }
             if (!fm->key) return;
 
@@ -183,6 +210,8 @@ static void fm_parse(const char *start, const char *end, Fm *fm) {
     memset(fm, 0, sizeof *fm);
     sb_init(&fm->name);
     sb_init(&fm->desc);
+    sb_init(&fm->arg_hint);
+    sb_init(&fm->arguments);
     const char *p = start;
     while (p < end) {
         const char *nl = memchr(p, '\n', (size_t)(end - p));
@@ -196,6 +225,8 @@ static void fm_parse(const char *start, const char *end, Fm *fm) {
 static void fm_free(Fm *fm) {
     sb_free(&fm->name);
     sb_free(&fm->desc);
+    sb_free(&fm->arg_hint);
+    sb_free(&fm->arguments);
 }
 
 /* ---------- skill loading ---------- */
@@ -242,18 +273,21 @@ static char *first_line_desc(const char *b, size_t n) {
 static void skill_fields_free(Skill *sk) {
     free(sk->name);
     free(sk->desc);
+    free(sk->arg_hint);
+    for (size_t i = 0; i < sk->narg_names; i++) free(sk->arg_names[i]);
+    free(sk->arg_names);
     free(sk->body);
     free(sk->path);
     free(sk->dir);
     memset(sk, 0, sizeof *sk);
 }
 
-/* insert or replace: project skills shadow user skills; within one source
- * the first (directory-sorted) skill keeps the name */
+/* insert or replace: Claude Code's precedence is user over project; within
+ * one source the first (directory-sorted) skill keeps the name */
 static void skills_push(SkillSet *s, Skill sk) {
     for (size_t i = 0; i < s->n; i++) {
         if (strcmp(s->v[i].name, sk.name) != 0) continue;
-        if (s->v[i].source >= sk.source) {
+        if (s->v[i].source <= sk.source) {
             skill_fields_free(&sk);
             return;
         }
@@ -266,6 +300,28 @@ static void skills_push(SkillSet *s, Skill sk) {
         s->v = xrealloc(s->v, s->cap * sizeof *s->v);
     }
     s->v[s->n++] = sk;
+}
+
+/* "arguments: [first, second]" (or a "- first" block list) -> ordered names.
+ * Anything that is not an identifier-shaped token is ignored. */
+static void parse_arg_names(Skill *sk, const char *raw) {
+    size_t cap = 0;
+    const char *p = raw ? raw : "";
+    while (*p) {
+        while (*p && (isspace((unsigned char)*p) || *p == '[' || *p == ']' ||
+                      *p == ',' || *p == '-' || *p == '"' || *p == '\''))
+            p++;
+        const char *start = p;
+        while (*p && !isspace((unsigned char)*p) && *p != ',' && *p != ']' && *p != '[')
+            p++;
+        size_t len = (size_t)(p - start);
+        if (!len) continue;
+        if (sk->narg_names == cap) {
+            cap = cap ? cap * 2 : 4;
+            sk->arg_names = xrealloc(sk->arg_names, cap * sizeof *sk->arg_names);
+        }
+        sk->arg_names[sk->narg_names++] = xstrndup(start, len);
+    }
 }
 
 static void load_skill(SkillSet *s, const char *dir, const char *path,
@@ -350,12 +406,15 @@ static void load_skill(SkillSet *s, const char *dir, const char *path,
     memset(&sk, 0, sizeof sk);
     sk.name = name;
     sk.desc = cap_desc(desc);
+    sk.arg_hint = fm.have_arg_hint && fm.arg_hint.s ? normalize_ws(fm.arg_hint.s) : NULL;
     sk.body = xstrndup(b, keep);
     sk.body_len = blen;
     sk.truncated = keep < blen;
     sk.path = xstrdup(path);
     sk.dir = xstrdup(dir);
     sk.source = src;
+    if (fm.have_arguments && fm.arguments.s) parse_arg_names(&sk, fm.arguments.s);
+    sk.user_invocable = fm.have_user_invocable ? fm.user_invocable : 1;
     skills_push(s, sk);
 
     fm_free(&fm);
@@ -444,6 +503,19 @@ const Skill *skills_find(const SkillSet *s, const char *name) {
     return NULL;
 }
 
+const char *skills_source_label(SkillSource src) {
+    return src == SKILL_SRC_PROJECT ? "project" : "user";
+}
+
+char *skills_menu_desc(const Skill *sk) {
+    if (!sk) return NULL;
+    return xstrdupf("%s (%s)", sk->desc ? sk->desc : "", skills_source_label(sk->source));
+}
+
+int skills_menu_visible(const Skill *sk) {
+    return sk && sk->user_invocable;
+}
+
 /* ---------- argument substitution ---------- */
 
 /* shell-style split: whitespace separates, single/double quotes group,
@@ -483,11 +555,14 @@ static char **split_args(const char *args, size_t *out_n) {
  *   $ARGUMENTS        the full argument string
  *   $ARGUMENTS[N]     the N-th argument, 0-based (quotes group words)
  *   $N                shorthand for $ARGUMENTS[N], one digit
+ *   $name             a name declared by the "arguments" frontmatter list
  *   \$                a literal dollar sign
- * An indexed placeholder with no matching argument stays literal. When no
- * placeholder receives the input, it is appended as "ARGUMENTS: <value>"
+ * An indexed placeholder with no matching argument stays literal; a declared
+ * name with no matching argument renders empty (Claude Code behavior). When
+ * no placeholder receives the input, it is appended as "ARGUMENTS: <value>"
  * so typed arguments are never silently dropped. */
-static char *render_arguments(const char *body, const char *args) {
+static char *render_arguments(const char *body, const char *args,
+                              char *const *names, size_t nnames) {
     size_t ntok = 0;
     char **tok = split_args(args, &ntok);
     Sb out; sb_init(&out);
@@ -523,6 +598,23 @@ static char *render_arguments(const char *body, const char *args) {
                 p += 2;
                 continue;
             }
+            int named = 0;
+            for (size_t i = 0; i < nnames; i++) {
+                const char *nm = names[i];
+                if (!nm || !*nm) continue;
+                size_t nl = strlen(nm);
+                if (strncmp(p + 1, nm, nl) != 0) continue;
+                char after = p[1 + nl];
+                if (after && (isalnum((unsigned char)after) || after == '_')) continue;
+                /* Declared names are positional: missing ones render empty
+                 * (unlike $N, which stays literal). */
+                if (i < ntok) sb_add(&out, tok[i]);
+                used = 1;
+                p += 1 + nl;
+                named = 1;
+                break;
+            }
+            if (named) continue;
         }
         sb_addch(&out, *p++);
     }
@@ -540,7 +632,8 @@ char *skills_render(const Skill *sk, const char *args) {
         return b.s;
     }
     sb_addf(&b, "Skill: %s\n\n", sk->name);
-    char *body = render_arguments(sk->body ? sk->body : "", args);
+    char *body = render_arguments(sk->body ? sk->body : "", args,
+                                  sk->arg_names, sk->narg_names);
     sb_add(&b, body);
     free(body);
     if (sk->truncated)

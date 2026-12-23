@@ -13,6 +13,28 @@ enum { AT_BOLD = 1, AT_DIM = 2, AT_REV = 4 };
 /* decode the next codepoint; advances *i; sets *w_out to display width (1 or 2, 0 for control) */
 uint32_t utf8_next(const char *s, size_t len, size_t *i, int *w_out);
 int utf8_cp_width(uint32_t cp);
+/* Next/previous extended-grapheme boundary (combining marks, ZWJ emoji,
+ * flags). Used by the input editor so a cursor never lands inside one. */
+size_t utf8_next_grapheme(const char *s, size_t len, size_t i);
+size_t utf8_prev_grapheme(const char *s, size_t len, size_t i);
+/* East Asian Ambiguous width: 0 = narrow (default), 1 = wide. Auto-detected
+ * from the locale unless the config overrides it. */
+int utf8_ambiguous_wide(void);
+void utf8_set_ambiguous_wide(int wide);
+int utf8_cp_ambiguous(uint32_t cp);
+int utf8_ambiguous_wide_from_locale(void);
+/* Simple NFD (Latin-1/Extended-A precomposed letters) with canonical mark
+ * ordering, and canonical equivalence for search/history comparison. */
+char *utf8_nfd_simple(const char *s);
+int utf8_canonical_eq(const char *a, const char *b);
+/* Right-to-left script detection (Hebrew/Arabic blocks). */
+int utf8_cp_rtl(uint32_t cp);
+int utf8_has_rtl(const char *s);
+/* Simplified bidi display support (LTR paragraph): visual column of a logical
+ * offset, LRI/PDI isolation of code runs in RTL text, bracket mirroring. */
+int utf8_bidi_col(const char *row, size_t prefix_bytes);
+char *utf8_bidi_display(const char *s);
+uint32_t utf8_mirror_bracket(uint32_t cp);
 int str_disp_width(const char *s);
 /* append the UTF-8 encoding of one codepoint to a string builder */
 void sb_add_cp(Sb *b, uint32_t cp);
