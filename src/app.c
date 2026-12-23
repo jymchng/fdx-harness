@@ -2637,6 +2637,7 @@ static int open_text_in_editor(App *ap, char **text, const char *what, int read_
 /* ---- help overlay ---- */
 void app_show_help(App *ap) {
     if (ap->state != ST_HELP) ap->help_return = ap->state;
+    ap->help_off = 0;
     ap->state = ST_HELP;
     ap->dirty = 1;
 }
@@ -7608,6 +7609,10 @@ static void dispatch(App *ap, Key *k) {
         }
         case ST_HELP: {
             switch (k->code) {
+                case K_UP: case K_PGUP: if (ap->help_off > 0) ap->help_off--; ap->dirty = 1; break;
+                case K_DOWN: case K_PGDN: ap->help_off++; ap->dirty = 1; break;
+                case K_HOME: ap->help_off = 0; ap->dirty = 1; break;
+                case K_END: ap->help_off = 1000000; ap->dirty = 1; break;
                 case K_ESC: case CTRL_KEY('c'): case K_CHAR:
                     if (k->code == K_CHAR && k->cp != 'q' && k->cp != 'Q' && k->cp != '?') break;
                     ap->state = ap->help_return;

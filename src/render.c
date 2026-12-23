@@ -980,8 +980,12 @@ static void draw_help(App *ap, int y0, int rows) {
     if (cols < 1) cols = 1;
     int colw = W / cols;
     int maxrows = rows - 2;
-    for (int i = 0; i < n; i++) {
-        int row = i / cols, col = i % cols;
+    if (maxrows < 1) maxrows = 1;
+    int nrows = (n + cols - 1) / cols;
+    int start_row = ux_help_start_row(ap->help_off, nrows, maxrows);
+    ap->help_off = start_row;
+    for (int i = start_row * cols; i < n; i++) {
+        int row = i / cols - start_row, col = i % cols;
         if (row >= maxrows || row < 0) break;
         int x = 2 + col * colw;
         int y = y0 + 1 + row;
@@ -993,8 +997,13 @@ static void draw_help(App *ap, int y0, int rows) {
         sb_addf(&ap->pane_copy, "%s  %s\n", items[i].k, items[i].d);
         free(cut);
     }
-    put_text(0, y0 + rows - 1, hub ? "? close · esc back to the hub" : "? close",
-             FG_GRAY, AT_DIM, W);
+    char foot[128];
+    if (nrows > maxrows)
+        snprintf(foot, sizeof foot, "↑↓ PgUp/PgDn scroll · rows %d-%d of %d · ? close",
+                 start_row + 1, start_row + maxrows, nrows);
+    else
+        snprintf(foot, sizeof foot, "%s", hub ? "? close · esc back to the hub" : "? close");
+    put_text(0, y0 + rows - 1, foot, FG_GRAY, AT_DIM, W);
 }
 
 /* ---- footer (PRD 10, 13.3): one hint row, Claude-style ---- */

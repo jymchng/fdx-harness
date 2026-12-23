@@ -64,6 +64,9 @@ const char *ux_key_action_list(void);
 
 /* Multiline keyboard-shortcut reference shown by /keybindings. */
 const char *ux_keybinding_help(void);
+/* First visible page row for a scrolling help overlay: clamps the requested
+ * offset so the last page stays full when it can. */
+int ux_help_start_row(int off, int nrows, int maxrows);
 
 /* ---------- dynamic commands (skills) ---------- */
 

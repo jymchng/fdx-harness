@@ -607,6 +607,13 @@ const char *ux_key_action_list(void) {
     return "hub, transcript, search, model, tasks, paste_yank";
 }
 
+int ux_help_start_row(int off, int nrows, int maxrows) {
+    if (maxrows < 1) return 0;
+    int last = nrows > maxrows ? nrows - maxrows : 0;
+    if (off < 0) return 0;
+    return off > last ? last : off;
+}
+
 /* ---------- permission modes ---------- */
 
 /* ---------- transient notices ---------- */

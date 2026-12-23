@@ -7,6 +7,10 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- The help overlay (`?`) scrolls with ↑↓/PgUp/PgDn/Home/End and says which
+  rows are shown when the list does not fit, instead of silently cutting the
+  last entries off on a short terminal (`ux_help_start_row`, covered by
+  `test_ux`).
 - `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu
   without restarting, reporting how many skills are loaded.
 - `fdx session logs <id>` prints a session's log file

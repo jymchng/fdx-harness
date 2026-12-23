@@ -1633,6 +1633,17 @@ static void test_keybindings(void) {
     CHECK(strstr(ux_key_action_list(), "hub") != NULL);
 }
 
+/* the help overlay scroll offset is clamped to a full last page */
+static void test_help_scroll(void) {
+    CHECK(ux_help_start_row(0, 10, 4) == 0);
+    CHECK(ux_help_start_row(3, 10, 4) == 3);
+    CHECK(ux_help_start_row(6, 10, 4) == 6);    /* last full page */
+    CHECK(ux_help_start_row(99, 10, 4) == 6);   /* clamped */
+    CHECK(ux_help_start_row(-5, 10, 4) == 0);
+    CHECK(ux_help_start_row(3, 3, 4) == 0);     /* everything fits */
+    CHECK(ux_help_start_row(3, 10, 0) == 0);    /* degenerate rows */
+}
+
 int main(void) {
     test_command_registry();
     test_emoji_shortcodes();
@@ -1652,6 +1663,7 @@ int main(void) {
     test_hyperlinks();
     test_transient_activity();
     test_image_paths();
+    test_help_scroll();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
     return fails ? 1 : 0;
