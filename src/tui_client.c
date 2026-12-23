@@ -464,6 +464,18 @@ int tui_set_theme(TuiSession *t, const char *theme, int force) {
     return (rc == 0 && ok) ? 0 : -1;
 }
 
+int tui_unpin_theme(TuiSession *t) {
+    if (!t->cl || !t->attached) return -1;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "unpin", j_bool(1));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "session.set_theme", pl, 1500, &ok, &resp);
+    j_free(resp);
+    if (rc == 0 && ok) t->theme_override = 0;
+    return (rc == 0 && ok) ? 0 : -1;
+}
+
 int tui_refresh_changes(TuiSession *t, int diff_index) {
     if (!t->cl || !t->attached) return -1;
     JVal *pl = j_obj();
