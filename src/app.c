@@ -517,6 +517,8 @@ static int attach_and_open(App *ap, TuiSession *t) {
     }
     ap->cur = t;
     ap->state = ST_CONVERSATION;
+    /* A pinned session keeps its palette; otherwise the global theme wins. */
+    (void)ux_theme_apply_name(t->theme[0] ? t->theme : ap->cfg.theme);
     int um = ux_mode_from_name(t->mode);
     if (um >= 0) ap->mode = (UxMode)um;   /* reattach shows the true mode */
     app_popup_close(ap);
