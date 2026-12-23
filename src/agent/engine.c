@@ -1494,10 +1494,12 @@ static char *session_start(EngCtx *c, char *prompt) {
     hook_activity(c, "SessionStart", &o);
     hooks_outcome_free(&o);
     if (!ctx) return prompt;
-    char *full = xstrdupf("<session-start-hook>\n%s\n</session-start-hook>\n\n%s", ctx, prompt);
+    Sb full; sb_init(&full);
+    sb_addf(&full, "<session-start-hook>\n%s\n</session-start-hook>\n\n", ctx);
+    sb_add(&full, prompt);
     free(ctx);
     free(prompt);
-    return full;
+    return full.s;
 }
 
 /* PreToolUse/PostToolUse wrapper around the tool execution path. */
