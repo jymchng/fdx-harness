@@ -77,6 +77,14 @@ int ed_path_commands(const char *prefix, char out[][ED_COMPLETION_LEN], int max)
 enum { ED_SHELL_RUN = 0, ED_SHELL_BG, ED_SHELL_JOBS, ED_SHELL_SHOW, ED_SHELL_FG, ED_SHELL_KILL, ED_SHELL_KILL9 };
 int ed_shell_job_parse(const char *cmd, int *kind, int *job);
 
+/* Persistent shell built-ins. */
+enum { ED_SHELL_BUILTIN_NONE = 0, ED_SHELL_BUILTIN_CD, ED_SHELL_BUILTIN_EXPORT };
+int ed_shell_builtin_parse(const char *cmd, int *kind, const char **arg);
+/* Resolve cd's argument against cwd (lexical; the caller checks the dir). */
+int ed_shell_cd_target(const char *cwd, const char *arg, char *out, size_t n);
+/* Split NAME=VALUE; 0 ok, -1 for a missing/invalid name. */
+int ed_shell_export_parse(const char *arg, char *name, size_t name_n, char *value, size_t value_n);
+
 /* routing of a submitted line, shared by app.c and the unit tests */
 typedef enum {
     ED_SEND_AGENT = 0,   /* plain message to the agent */

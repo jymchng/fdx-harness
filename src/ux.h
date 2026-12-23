@@ -681,6 +681,8 @@ int ux_color(UxColorSlot slot);
 UxColorSlot ux_shell_ink(int shell_mode);
 /* Prefix a rule badge with a persistent "! shell" marker in shell mode. */
 void ux_shell_badge(const char *base, int shell_mode, char *buf, size_t n);
+/* " · <cwd>" suffix for the shell badge (empty without a cwd). */
+void ux_shell_cwd_suffix(const char *cwd, char *buf, size_t n);
 /* Longest common byte prefix of n strings (at most cap-1 bytes). */
 size_t ux_common_prefix(char *const *items, size_t n, char *out, size_t cap);
 /* One shell-job row: "%1 · sleep 5". */
