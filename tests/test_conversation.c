@@ -618,6 +618,11 @@ int main(void) {
         CHECK(has(hr, "  ---\n"));
         CHECK(!has(hr, "────"));
         free(hr);
+        /* a pipe line without a delimiter row is text, not a table */
+        char *pt = render_md("| not | a table |", 80);
+        CHECK(!has(pt, "┌"));
+        CHECK(has(pt, "not"));
+        free(pt);
         /* an escaped delimiter never closes emphasis */
         char *es = render_md("\\**bold?\\** and `a\\*b`", 80);
         CHECK(has(es, "*bold?*"));

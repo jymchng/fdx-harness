@@ -738,7 +738,8 @@ static int md_row_sep(char **cells, size_t n) {
 static int md_table_start(char **lines, size_t n, size_t i) {
     const char *s = md_skip_ws(lines[i]);
     if (!strchr(s, '|')) return 0;
-    if (*s == '|') return 1;
+    /* a pipe line is only a table when the next line is its delimiter row;
+     * otherwise it is ordinary paragraph text (CommonMark) */
     if (i + 1 < n) {
         char **cells; size_t nc;
         md_row_split(lines[i + 1], &cells, &nc);
