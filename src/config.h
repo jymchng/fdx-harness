@@ -52,6 +52,7 @@ typedef struct Config {
     char theme[16];
     int  show_timestamps;
     int  clipboard;                   /* [ui] clipboard / FDX_CLIPBOARD */
+    int  tab_width;                   /* [ui] tab_width / FDX_TAB_WIDTH */
     int  auto_scroll;
 
     char default_model[64];

@@ -488,6 +488,174 @@ static void test_permissions_and_modes(void) {
     CHECK(tr && !strcmp(tr, "AB cd EF"));
     free(tr);
     CHECK(tprim.anchor == 0 && tprim.head == 2 && tsel[0].anchor == 6 && tsel[0].head == 8);
+
+    /* select all occurrences, vertical cursors, skip a range */
+    UxSelection ap2, av[8];
+    int an = 0;
+    memset(&ap2, 0, sizeof ap2);
+    memset(av, 0, sizeof av);
+    ux_selection_start(&ap2, 0);
+    ux_selection_head(&ap2, 2);
+    const char *at = "01 xx 01 yy 01";
+    CHECK(ux_multisel_all(&ap2, av, &an, UX_SEL_MAX - 1, at) == 2);
+    CHECK(an == 2 && av[0].anchor == 6 && av[1].anchor == 12);
+
+    UxSelection vp, vv[4];
+    int vn = 0;
+    memset(&vp, 0, sizeof vp);
+    memset(vv, 0, sizeof vv);
+    const char *vt = "abc\ndef\nghi";
+    ux_selection_start(&vp, 5);       /* "ef" on line 1, column 1 */
+    ux_selection_head(&vp, 7);
+    CHECK(ux_multisel_vertical(&vp, vv, &vn, 3, vt, -1) == 0);
+    CHECK(vv[0].anchor == 1 && vv[0].head == 3);
+    CHECK(ux_multisel_vertical(&vp, vv, &vn, 3, vt, 1) == 1);
+    CHECK(vv[1].anchor == 9 && vv[1].head == 11);
+    CHECK(ux_multisel_remove(vv, &vn, 0) == 1);
+    CHECK(vn == 1 && vv[0].anchor == 9);
+    CHECK(ux_multisel_remove(vv, &vn, 5) == 0);
+
+    /* surround, indent/outdent and comment on every range */
+    UxSelection sp, sv[2];
+    int sn = 0;
+    memset(&sp, 0, sizeof sp);
+    memset(sv, 0, sizeof sv);
+    ux_selection_start(&sp, 0);
+    ux_selection_head(&sp, 2);
+    ux_multisel_add(sv, &sn, 2, 6, 8);
+    char *se = ux_multisel_surround(&sp, sv, sn, "ab cd ef", "[", "]");
+    CHECK(se && !strcmp(se, "[ab] cd [ef]"));
+    free(se);
+    CHECK(sp.anchor == 0 && sp.head == 4 && sv[0].anchor == 8 && sv[0].head == 12);
+
+    UxSelection ip, iv[1];
+    int in = 0;
+    memset(&ip, 0, sizeof ip);
+    memset(iv, 0, sizeof iv);
+    ux_selection_start(&ip, 2);       /* line "b" in "a\nb\nc" */
+    ux_selection_head(&ip, 3);
+    char *ie = ux_multisel_indent(&ip, iv, in, "a\nb\nc", 0);
+    CHECK(ie && !strcmp(ie, "a\n  b\nc"));
+    free(ie);
+
+    UxSelection op, ov[1];
+    int on = 0;
+    memset(&op, 0, sizeof op);
+    memset(ov, 0, sizeof ov);
+    ux_selection_start(&op, 0);       /* "  a\n  b" */
+    ux_selection_head(&op, 7);
+    char *oe = ux_multisel_indent(&op, ov, on, "  a\n  b", 1);
+    CHECK(oe && !strcmp(oe, "a\nb"));
+    free(oe);
+
+    UxSelection cp, cv[1];
+    int cn = 0;
+    memset(&cp, 0, sizeof cp);
+    memset(cv, 0, sizeof cv);
+    ux_selection_start(&cp, 0);       /* "x\ny" */
+    ux_selection_head(&cp, 3);
+    char *ce = ux_multisel_comment(&cp, cv, cn, "x\ny", "# ");
+    CHECK(ce && !strcmp(ce, "# x\n# y"));
+    free(ce);
+    ux_selection_start(&cp, 0);
+    ux_selection_head(&cp, 7);
+    ce = ux_multisel_comment(&cp, cv, cn, "# x\n# y", "# ");
+    CHECK(ce && !strcmp(ce, "x\ny"));   /* toggles back */
+    free(ce);
+
+    /* line/selection operations */
+    UxSelection lp, lv[2];
+    int ln = 0;
+    memset(&lp, 0, sizeof lp);
+    memset(lv, 0, sizeof lv);
+    ux_selection_start(&lp, 2);             /* empty range on line "b" */
+    ux_selection_head(&lp, 2);
+    char *lo = ux_multisel_line_op(&lp, lv, ln, "a\nb\nc\n", UX_LINE_DUP);
+    CHECK(lo && !strcmp(lo, "a\nb\nb\nc\n"));
+    free(lo);
+
+    memset(&lp, 0, sizeof lp);
+    ux_selection_start(&lp, 2);
+    ux_selection_head(&lp, 3);
+    lo = ux_multisel_line_op(&lp, lv, ln, "a\nb\nc\n", UX_LINE_MOVE_UP);
+    CHECK(lo && !strcmp(lo, "b\na\nc\n"));
+    free(lo);
+
+    memset(&lp, 0, sizeof lp);
+    ux_selection_start(&lp, 2);
+    ux_selection_head(&lp, 3);
+    lo = ux_multisel_line_op(&lp, lv, ln, "a\nb\nc\n", UX_LINE_MOVE_DOWN);
+    CHECK(lo && !strcmp(lo, "a\nc\nb\n"));
+    free(lo);
+
+    memset(&lp, 0, sizeof lp);
+    ux_selection_start(&lp, 0);
+    ux_selection_head(&lp, 3);             /* "a\nb" */
+    lo = ux_multisel_line_op(&lp, lv, ln, "a\nb\nc\n", UX_LINE_JOIN);
+    CHECK(lo && !strcmp(lo, "a b\nc\n"));
+    free(lo);
+
+    memset(&lp, 0, sizeof lp);
+    ux_selection_start(&lp, 1);
+    ux_selection_head(&lp, 1);             /* join the line with the next */
+    lo = ux_multisel_line_op(&lp, lv, ln, "a\nb\nc\n", UX_LINE_JOIN);
+    CHECK(lo && !strcmp(lo, "a b\nc\n"));
+    free(lo);
+
+    memset(&lp, 0, sizeof lp);
+    ux_selection_start(&lp, 0);
+    ux_selection_head(&lp, 2);             /* split "abc" at the head */
+    lo = ux_multisel_line_op(&lp, lv, ln, "abc", UX_LINE_SPLIT);
+    CHECK(lo && !strcmp(lo, "ab\nc"));
+    free(lo);
+    CHECK(ux_multisel_line_op(&lp, lv, ln, "a\nb", UX_LINE_MOVE_UP) != NULL ||
+          ux_multisel_line_op(&lp, lv, ln, "a\nb", UX_LINE_MOVE_UP) == NULL);
+
+    /* whitespace operations */
+    UxSelection wp, wv[2];
+    int wn = 0;
+    memset(&wp, 0, sizeof wp);
+    memset(wv, 0, sizeof wv);
+    ux_selection_start(&wp, 0);
+    ux_selection_head(&wp, 8);
+    char *we = ux_multisel_whitespace(&wp, wv, wn, "a  \nb\t\nc", UX_WS_TRAILING, 4);
+    CHECK(we && !strcmp(we, "a\nb\nc"));
+    free(we);
+
+    memset(&wp, 0, sizeof wp);
+    ux_selection_start(&wp, 0);
+    ux_selection_head(&wp, 3);
+    we = ux_multisel_whitespace(&wp, wv, wn, "a\tb", UX_WS_TABS_TO_SPACES, 4);
+    CHECK(we && !strcmp(we, "a    b"));
+    free(we);
+
+    memset(&wp, 0, sizeof wp);
+    ux_selection_start(&wp, 0);
+    ux_selection_head(&wp, 5);
+    we = ux_multisel_whitespace(&wp, wv, wn, "a    b", UX_WS_SPACES_TO_TABS, 4);
+    CHECK(we && !strcmp(we, "a\tb"));
+    free(we);
+
+    memset(&wp, 0, sizeof wp);
+    ux_selection_start(&wp, 0);
+    ux_selection_head(&wp, 6);
+    we = ux_multisel_whitespace(&wp, wv, wn, "a\r\nb\r\n", UX_WS_CRLF_TO_LF, 4);
+    CHECK(we && !strcmp(we, "a\nb\n"));
+    free(we);
+
+    memset(&wp, 0, sizeof wp);
+    ux_selection_start(&wp, 0);
+    ux_selection_head(&wp, 3);
+    we = ux_multisel_whitespace(&wp, wv, wn, "a\nb", UX_WS_LF_TO_CRLF, 4);
+    CHECK(we && !strcmp(we, "a\r\nb"));
+    free(we);
+
+    memset(&wp, 0, sizeof wp);
+    ux_selection_start(&wp, 0);
+    ux_selection_head(&wp, 6);
+    we = ux_multisel_whitespace(&wp, wv, wn, "a\n\n\n\nb", UX_WS_COLLAPSE_BLANKS, 4);
+    CHECK(we && !strcmp(we, "a\n\nb"));
+    free(we);
     CHECK(ux_is_double_click(1000, 2, 2, 1300));
     CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */

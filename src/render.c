@@ -953,7 +953,10 @@ static void draw_footer(App *ap, int y0) {
         size_t a = 0, b = 0;
         ux_selection_range(&ap->sel, &a, &b);
         char vline[384];
-        if (ap->sel_replace_active) {
+        if (ap->sel_pair_active) {
+            snprintf(vline, sizeof vline, "  PAIR: %s█ · enter surround · esc cancel",
+                     ap->sel_pair.s ? ap->sel_pair.s : "");
+        } else if (ap->sel_replace_active) {
             size_t ra = 0, rb = 0;
             ux_selection_range(&ap->sel, &ra, &rb);
             size_t cnt = ux_regex_count_range(ap->sel_text.s, ap->sel_regex, ra, rb, 200);
@@ -969,7 +972,7 @@ static void draw_footer(App *ap, int y0) {
                      b > a ? b - a : 0, ap->sel_match_count);
         else
             snprintf(vline, sizeof vline,
-                     "  VISUAL %zu chars · %d selection%s │ y copy │ a append │ g next │ r regex │ A all │ U/L/T/W/O/D transform │ esc cancel",
+                     "  VISUAL %zu chars · %d selection%s │ y copy │ a append │ g/G next/all │ alt+↑↓ cursor │ x skip │ ()[]{} surround │ P pair │ > < indent │ # comment │ ctrl+d dup │ ctrl+k/j move │ J join │ S split │ e trim │ t/V tabs │ F eol │ B blanks │ r regex │ U/L/T/W/O/D transform │ esc cancel",
                      b > a ? b - a : 0, ap->nmulti + 1, ap->nmulti ? "s" : "");
         char *vcut = ellipsize(vline, W);
         put_text(0, y0, vcut, ux_color(UXC_ACCENT), AT_BOLD, W);

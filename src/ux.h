@@ -278,7 +278,63 @@ char *ux_multisel_text(const UxSelection *primary, const UxSelection *v, int n,
 /* Applies a transform to every range (last first so offsets stay valid) and
  * returns the whole new text; ranges are updated in place. */
 char *ux_multisel_transform(UxSelection *primary, UxSelection *v, int n,
+                            const char *text, UxTransform kind);char *ux_multisel_transform(UxSelection *primary, UxSelection *v, int n,
                             const char *text, UxTransform kind);
+/* Adds every occurrence of the primary selection text (bounded, deduped).
+ * Returns how many were added. */
+int ux_multisel_all(UxSelection *primary, UxSelection *v, int *n, int max,
+                    const char *text);
+/* Adds a range on the line above/below (dir -1/+1) at the same column and
+ * width. Returns its index, or -1. */
+int ux_multisel_vertical(UxSelection *primary, UxSelection *v, int *n, int max,
+                         const char *text, int dir);
+/* Drops extra range idx. Returns 1 when removed. */
+int ux_multisel_remove(UxSelection *v, int *n, int idx);int ux_multisel_remove(UxSelection *v, int *n, int idx);
+/* Edit every range (primary + extras), last-to-first so offsets stay valid.
+ * Each returns the whole new text and updates the ranges in place. */
+char *ux_multisel_surround(UxSelection *primary, UxSelection *v, int n,
+                           const char *text, const char *open, const char *close);
+/* Indent by two spaces, or outdent when outdent is set, on every selected
+ * line. */
+char *ux_multisel_indent(UxSelection *primary, UxSelection *v, int n,
+                         const char *text, int outdent);
+/* Toggle a line-comment prefix on every selected line. */
+char *ux_multisel_comment(UxSelection *primary, UxSelection *v, int n,
+                          const char *text, const char *prefix);char *ux_multisel_comment(UxSelection *primary, UxSelection *v, int n,
+                          const char *text, const char *prefix);
+/* ---- line / selection operations ---- */
+typedef enum {
+    UX_LINE_DUP = 0,     /* duplicate the selection, or its line */
+    UX_LINE_MOVE_UP,     /* move whole selected lines up */
+    UX_LINE_MOVE_DOWN,
+    UX_LINE_JOIN,        /* join selected lines (or the line with the next) */
+    UX_LINE_SPLIT,       /* split at the cursor/head of every range */
+    UX_LINE_OP_COUNT
+} UxLineOp;
+
+const char *ux_line_op_label(UxLineOp op);
+/* Applies op to every range (last-to-first, stable offsets), returning the
+ * whole new text and updating the ranges. NULL when nothing changed. */
+char *ux_multisel_line_op(UxSelection *primary, UxSelection *v, int n,
+                          const char *text, UxLineOp op);char *ux_multisel_line_op(UxSelection *primary, UxSelection *v, int n,
+                          const char *text, UxLineOp op);
+/* ---- whitespace operations ---- */
+typedef enum {
+    UX_WS_TRAILING = 0,   /* strip trailing spaces/tabs per line */
+    UX_WS_TABS_TO_SPACES,
+    UX_WS_SPACES_TO_TABS,
+    UX_WS_CRLF_TO_LF,
+    UX_WS_LF_TO_CRLF,
+    UX_WS_COLLAPSE_BLANKS, /* runs of blank lines become one */
+    UX_WS_OP_COUNT
+} UxWhitespaceOp;
+
+const char *ux_ws_label(UxWhitespaceOp op);
+/* Applies op to every range (last-to-first, stable offsets), returning the
+ * whole new text and updating ranges. tab_width applies to the tab
+ * conversions (clamped to 1..16). NULL when nothing changed. */
+char *ux_multisel_whitespace(UxSelection *primary, UxSelection *v, int n,
+                             const char *text, UxWhitespaceOp op, int tab_width);
 /* ---- bounded undo/redo for selection edits ---- */
 #define UX_UNDO_MAX 16
 typedef struct { char *text; size_t anchor, head; } UxUndoEntry;

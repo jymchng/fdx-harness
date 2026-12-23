@@ -147,3 +147,16 @@ in the tmux study under `research/fdx/parity-input/`.
   delivery-ordering guarantees (see `assistant-response-presentation.md`).
 - Session state (input text, cursor, scroll) survives terminal resize
   (visual screen 21) and detach/reattach.
+
+## Unicode and grapheme editing `[FDX]`
+
+- Cursor movement, Backspace and Delete step over extended grapheme
+  clusters (`utf8_next_grapheme` / `utf8_prev_grapheme`), so a combining
+  sequence (`e` + U+0301), a ZWJ emoji (`👨👩👧👦`) or a flag is never split
+  in half.
+- Display width gives zero columns to the zero-width joiner, variation
+  selectors, bidi/zero-width marks and emoji skin-tone modifiers; CJK and
+  emoji stay double-width. This keeps ZWJ sequences from showing gaps.
+- The cluster rules are a pragmatic subset of UAX #29 (enough for input
+  editing), not a full grapheme-break table; invalid UTF-8 bytes are still
+  consumed one byte at a time as U+FFFD.

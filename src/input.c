@@ -31,12 +31,6 @@ void ed_free(Editor *e) {
     memset(e, 0, sizeof *e);
 }
 
-static int cp_len(unsigned char c) {
-    if ((c & 0xE0) == 0xC0) return 2;
-    if ((c & 0xF0) == 0xE0) return 3;
-    if ((c & 0xF8) == 0xF0) return 4;
-    return 1;
-}
 static int is_cont(unsigned char c) { return (c & 0xC0) == 0x80; }
 
 void ed_insert(Editor *e, const char *s, size_t n) {
@@ -68,8 +62,7 @@ void ed_backspace(Editor *e) {
     if (e->cur == 0) return;
     kill_break();
     ed_push_undo(e);
-    size_t i = e->cur - 1;
-    while (i > 0 && is_cont((unsigned char)e->buf.s[i])) i--;
+    size_t i = utf8_prev_grapheme(e->buf.s, e->buf.len, e->cur);
     size_t n = e->cur - i;
     memmove(e->buf.s + i, e->buf.s + e->cur, e->buf.len - e->cur);
     e->buf.len -= n;
@@ -81,8 +74,7 @@ void ed_delete(Editor *e) {
     if (e->cur >= e->buf.len) return;
     kill_break();
     ed_push_undo(e);
-    size_t n = (size_t)cp_len((unsigned char)e->buf.s[e->cur]);
-    if (e->cur + n > e->buf.len) n = e->buf.len - e->cur;
+    size_t n = utf8_next_grapheme(e->buf.s, e->buf.len, e->cur) - e->cur;
     memmove(e->buf.s + e->cur, e->buf.s + e->cur + n, e->buf.len - e->cur - n);
     e->buf.len -= n;
     e->buf.s[e->buf.len] = 0;
@@ -91,15 +83,12 @@ void ed_delete(Editor *e) {
 void ed_left(Editor *e) {
     kill_break();
     if (e->cur == 0) return;
-    size_t i = e->cur - 1;
-    while (i > 0 && is_cont((unsigned char)e->buf.s[i])) i--;
-    e->cur = i;
+    e->cur = utf8_prev_grapheme(e->buf.s, e->buf.len, e->cur);
 }
 void ed_right(Editor *e) {
     kill_break();
     if (e->cur >= e->buf.len) return;
-    e->cur += (size_t)cp_len((unsigned char)e->buf.s[e->cur]);
-    if (e->cur > e->buf.len) e->cur = e->buf.len;
+    e->cur = utf8_next_grapheme(e->buf.s, e->buf.len, e->cur);
 }
 void ed_home(Editor *e) {                     /* Ctrl+A: current line start */
     kill_break();
