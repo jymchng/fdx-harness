@@ -2514,6 +2514,7 @@ void app_do_command(App *ap, const char *line) {
     if (canon) snprintf(cmd, sizeof cmd, "%s", canon);
 
     if (!strcmp(cmd, "/help")) cmd_help(ap);
+    else if (!strcmp(cmd, "/keybindings")) sys_msg(ap, ux_keybinding_help());
     else if (!strcmp(cmd, "/clear")) {
         if (ap->cur) { tui_clear_history(ap->cur); sys_msg(ap, "Conversation cleared."); }
     } else if (!strcmp(cmd, "/compact")) {
