@@ -42,6 +42,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/memory",      "",          "Show memory files and session notes", 0 },
     { "/code-review", "[focus]",    "Ask the agent to review the working-tree diff", 0 },
     { "/security-review", "[focus]", "Ask the agent to review the diff for security issues", 0 },
+    { "/skills",      "",          "List available skills and their sources", 0 },
     { "/rename",      "<name>",    "Rename this session", 0 },
     { "/resume",      "",          "Open the session picker", 0 },
     { "/rewind",      "",          "Restore conversation/code to a checkpoint", 0 },

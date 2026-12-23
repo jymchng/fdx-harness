@@ -3796,6 +3796,11 @@ void app_do_command(App *ap, const char *line) {
         app_send_user_message(ap, ap->cur, prompt, NULL, 0);
         free(prompt);
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
+    else if (!strcmp(cmd, "/skills")) {
+        char *text = skills_list_text(&ap->skills);
+        sys_msg(ap, text);
+        free(text);
+    }
     else if (!strcmp(cmd, "/rename")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
         if (!arg[0]) { sys_msg_error(ap, "Usage: /rename <name>"); return; }
