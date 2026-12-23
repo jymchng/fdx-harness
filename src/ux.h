@@ -758,6 +758,8 @@ int ux_autocompact_slider_index(int pct);
 /* Render AskUserQuestion arguments ({questions:[{question,header,options,
  * multiSelect}]}) for the approval pane. NULL when malformed/no questions. */
 char *ux_questions_text(const char *json);
+/* Prefix a prompt with the session goal (empty goal returns text as-is). */
+char *ux_goal_prompt(const char *goal, const char *text);
 /* "profile: <name>" or "profile: custom". */
 void ux_shell_profile_label(const char *profile, char *buf, size_t n);
 /* Secret-looking env names are redacted by !env. */

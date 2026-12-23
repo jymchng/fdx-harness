@@ -1860,7 +1860,21 @@ static void test_questions_text(void) {
     CHECK(ux_questions_text("not json") == NULL);
 }
 
+static void test_goal_prompt(void) {
+    char *p = ux_goal_prompt("", "do work");
+    CHECK(p && !strcmp(p, "do work"));
+    free(p);
+    p = ux_goal_prompt("ship the fix", "do work");
+    CHECK(p && strstr(p, "Goal: ship the fix"));
+    CHECK(p && strstr(p, "check it before you stop"));
+    CHECK(p && strstr(p, "do work"));
+    free(p);
+}
+
 int main(void) {
+
+    test_goal_prompt();
+
 
     test_questions_text();
 

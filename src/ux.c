@@ -67,6 +67,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/autocompact", "[on|off|N]", "Toggle automatic context compaction", 0 },
     { "/copy",        "[N]",       "Copy the Nth latest reply to the clipboard", 0 },
     { "/changelog",   "[N]",       "Show the project changelog", 0 },
+    { "/goal",        "[text|clear]", "Set a goal the agent checks before stopping", 0 },
     { "/export",      "[file]",    "Export the conversation to a file", 0 },
     { "/doctor",      "",          "Check runtime and configuration health", 0 },
     { "/hooks",       "",          "View configured hooks", 0 },
@@ -2762,6 +2763,14 @@ char *ux_questions_text(const char *json) {
             sb_add(&b, "  (multiple answers allowed)\n");
     }
     j_free(in);
+    return b.s;
+}
+
+char *ux_goal_prompt(const char *goal, const char *text) {
+    if (!goal || !goal[0]) return xstrdup(text ? text : "");
+    Sb b; sb_init(&b);
+    sb_addf(&b, "Goal: %s\nKeep working until the goal is met, and check it "
+                "before you stop.\n\n%s", goal, text ? text : "");
     return b.s;
 }
 
