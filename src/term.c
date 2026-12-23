@@ -360,7 +360,7 @@ static int parse_one(Key *k, int allow_lone_esc) {
             size_t j = 2;
             while (j < n) {
                 char d = PEND.s[j];
-                if ((d >= 'A' && d <= 'Z') || d == '~' || d == 'H' || d == 'F') break;
+                if ((d >= 'A' && d <= 'Z') || d == '~' || d == 'H' || d == 'F' || d == 'u') break;
                 j++;
             }
             if (j >= n) {

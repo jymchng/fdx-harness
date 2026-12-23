@@ -192,6 +192,24 @@ def behaviour():
               app.wait(lambda t: "reverse-search" in t and ": hello" in t, 3), app)
         app.send("\x1b")
 
+        # Shift+Enter inserts a newline in both terminal encodings
+        def two_lines(t):
+            rows = t.split("\n")
+            a = [i for i, l in enumerate(rows) if "first" in l]
+            b = [i for i, l in enumerate(rows) if "second" in l]
+            return bool(a) and bool(b) and b[0] > a[0]
+        app.send("\x15")
+        app.send("first")
+        app.send("\x1b[13;2u")                      # kitty keyboard protocol
+        app.send("second")
+        check("kitty Shift+Enter inserts a newline", app.wait(two_lines, 3), app)
+        app.send("\x15")
+        app.send("first")
+        app.send("\x1b[27;2;13~")                   # xterm modifyOtherKeys
+        app.send("second")
+        check("modifyOtherKeys Shift+Enter inserts a newline", app.wait(two_lines, 3), app)
+        app.send("\x1b"); app.send("\x1b")          # Esc Esc clears the multiline draft
+
         app.send("open @nosuch.txt")
         app.send("\r")
         check("Enter submits when nothing matches",
