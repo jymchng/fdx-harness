@@ -37,7 +37,7 @@ typedef enum {
     ST_EXIT
 } AppState;
 
-enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL };
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT };
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
@@ -127,6 +127,7 @@ typedef struct {
     pid_t pid;
     int running;
     int outfd;
+    int exit_code;   /* shell-style: exit status or 128+signal */
     char cmd[256];
     char output[4096];
 } ShellJob;

@@ -458,6 +458,9 @@ static void test_shell_job_parse(void) {
     CHECK(ed_shell_job_parse("jobs", &kind, &job) == 1 && kind == ED_SHELL_JOBS);
     CHECK(ed_shell_job_parse("fg %3", &kind, &job) == 1 && kind == ED_SHELL_FG && job == 3);
     CHECK(ed_shell_job_parse("kill 2", &kind, &job) == 1 && kind == ED_SHELL_KILL && job == 2);
+    CHECK(ed_shell_job_parse("kill -KILL %4", &kind, &job) == 1 && kind == ED_SHELL_KILL9 && job == 4);
+    CHECK(ed_shell_job_parse("kill -9 5", &kind, &job) == 1 && kind == ED_SHELL_KILL9 && job == 5);
+    CHECK(ed_shell_job_parse("jobs show %2", &kind, &job) == 1 && kind == ED_SHELL_SHOW && job == 2);
     CHECK(ed_shell_job_parse("echo hi", &kind, &job) == 1 && kind == ED_SHELL_RUN);
     CHECK(ed_shell_job_parse("echo jobs", &kind, &job) == 1 && kind == ED_SHELL_RUN);
 }

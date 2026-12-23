@@ -154,6 +154,10 @@ static void test_permissions_and_modes(void) {
     char job_label[64];
     ux_job_label(3, "sleep 5", job_label, sizeof job_label);
     CHECK(strcmp(job_label, "%3 · sleep 5") == 0);
+    ux_job_row(3, 1, 0, "sleep 5", job_label, sizeof job_label);
+    CHECK(strcmp(job_label, "%3 running · sleep 5") == 0);
+    ux_job_row(3, 0, 7, "sleep 5", job_label, sizeof job_label);
+    CHECK(strcmp(job_label, "%3 exit 7 · sleep 5") == 0);
     CHECK(strcmp(ux_perm_label(UX_PERM_YES), "Yes") == 0);
     CHECK(strstr(ux_perm_label(UX_PERM_YES_SESSION), "session") != NULL);
     CHECK(strstr(ux_perm_label(UX_PERM_YES_PROJECT), "from this project") != NULL);

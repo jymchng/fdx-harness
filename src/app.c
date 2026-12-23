@@ -1903,7 +1903,12 @@ static void shell_jobs_poll(App *ap) {
         pid_t done = waitpid(job->pid, &status, WNOHANG);
         if (done != job->pid) continue;
         job->running = 0;
+        job->exit_code = WIFEXITED(status) ? WEXITSTATUS(status)
+                         : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1;
         shell_job_capture(job);
+        char msg[128];
+        snprintf(msg, sizeof msg, "shell %%%d finished (exit %d)", job->id, job->exit_code);
+        toast(ap, UX_TOAST_BACKGROUND, msg);
     }
 }
 
@@ -1948,8 +1953,8 @@ static void shell_job_list(App *ap) {
         if (!job->id) continue;
         any = 1;
         char label[320];
-        ux_job_label(job->id, job->cmd, label, sizeof label);
-        sb_addf(&b, "\n%s  %s", job->running ? "running" : "done   ", label);
+        ux_job_row(job->id, job->running, job->exit_code, job->cmd, label, sizeof label);
+        sb_addf(&b, "\n%s", label);
     }
     if (!any) sb_add(&b, "\nNo background shell jobs.");
     /* Reuse the session process list for the other background work. */
@@ -1962,12 +1967,41 @@ static void shell_job_list(App *ap) {
     sb_free(&b);
 }
 
-static void shell_job_kill(App *ap, int id) {
+static void shell_job_kill(App *ap, int id, int sig) {
     shell_jobs_poll(ap);
     ShellJob *job = shell_job_by_id(ap, id);
     if (!job) { sys_msg_error(ap, xstrdupf("No shell job %%%d.", id)); return; }
-    if (job->running) kill(job->pid, SIGTERM);
-    sys_msg(ap, xstrdupf("Sent SIGTERM to %%%d (%s).", id, job->cmd));
+    if (job->running) kill(job->pid, sig);
+    sys_msg(ap, xstrdupf("Sent %s to %%%d (%s).", sig == SIGKILL ? "SIGKILL" : "SIGTERM", id, job->cmd));
+}
+
+/* Paged output viewer: reuses the popup list with Up/Down and PgUp/PgDn. */
+static void shell_job_show(App *ap, int id) {
+    shell_jobs_poll(ap);
+    ShellJob *job = shell_job_by_id(ap, id);
+    if (!job) { sys_msg_error(ap, xstrdupf("No shell job %%%d.", id)); return; }
+    if (job->running) { sys_msg_error(ap, xstrdupf("%%%d is still running; use fg %%%d to wait for it.", id, id)); return; }
+    char *copy = xstrdup(job->output[0] ? job->output : "(no output)");
+    size_t lines = 1;
+    for (const char *q = copy; *q; q++) if (*q == '\n') lines++;
+    if (lines > 1000) lines = 1000;
+    char **items = xmalloc((lines + 1) * sizeof *items);
+    char **descs = xmalloc((lines + 1) * sizeof *descs);
+    size_t n = 0;
+    char *p = copy;
+    while (p && n < lines) {
+        char *nl = strchr(p, '\n');
+        if (nl) *nl = 0;
+        items[n] = xstrdup(p);
+        descs[n] = xstrdup("");
+        n++;
+        p = nl ? nl + 1 : NULL;
+    }
+    free(copy);
+    popup_set_owned(ap, POPUP_JOB_OUTPUT, items, descs, n);
+    snprintf(ap->popup.notice, sizeof ap->popup.notice,
+             "%%%d · %s · exit %d · ↑/↓ PgUp/PgDn scroll · Esc close",
+             id, job->cmd, job->exit_code);
 }
 
 static void shell_job_foreground(App *ap, int id) {
@@ -1978,16 +2012,20 @@ static void shell_job_foreground(App *ap, int id) {
         int status = 0;
         (void)waitpid(job->pid, &status, 0);
         job->running = 0;
+        job->exit_code = WIFEXITED(status) ? WEXITSTATUS(status)
+                         : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1;
         shell_job_capture(job);
     }
-    sys_msg(ap, xstrdupf("%%%d · %s\n%s", id, job->cmd, job->output[0] ? job->output : "(no output)"));
+    shell_job_show(ap, id);
 }
 
 void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
     int job_kind = ED_SHELL_RUN, job_id = 0;
     ed_shell_job_parse(cmd, &job_kind, &job_id);
     if (job_kind == ED_SHELL_JOBS) { shell_job_list(ap); return; }
-    if (job_kind == ED_SHELL_KILL) { shell_job_kill(ap, job_id); return; }
+    if (job_kind == ED_SHELL_SHOW) { shell_job_show(ap, job_id); return; }
+    if (job_kind == ED_SHELL_KILL) { shell_job_kill(ap, job_id, SIGTERM); return; }
+    if (job_kind == ED_SHELL_KILL9) { shell_job_kill(ap, job_id, SIGKILL); return; }
     if (job_kind == ED_SHELL_FG) { shell_job_foreground(ap, job_id); return; }
     if (job_kind == ED_SHELL_BG) {
         char bg[sizeof ap->shell_cmd];
@@ -3658,6 +3696,19 @@ static void dispatch_conversation(App *ap, Key *k) {
                 }
                 if (ap->popup.kind == POPUP_PROFILES) app_profiles_update_notice(ap);
                 return;
+            case K_PGUP:
+                if (ap->popup.kind == POPUP_JOB_OUTPUT) {
+                    ap->popup.sel = ap->popup.sel > 15 ? ap->popup.sel - 15 : 0;
+                    return;
+                }
+                break;
+            case K_PGDN:
+                if (ap->popup.kind == POPUP_JOB_OUTPUT) {
+                    int last = (int)ap->popup.n - 1;
+                    ap->popup.sel = ap->popup.sel + 15 < last ? ap->popup.sel + 15 : last;
+                    return;
+                }
+                break;
             case K_LEFT:
                 if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, -1); return; }
                 if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode == 1) {
@@ -3677,6 +3728,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 }
                 break;
             case K_ENTER:
+                if (ap->popup.kind == POPUP_JOB_OUTPUT) { app_popup_close(ap); return; }
                 if (ap->popup.kind == POPUP_THEME) {
                     if (ap->popup.theme_mode == 1) {
                         int role = ap->popup.theme_role;
