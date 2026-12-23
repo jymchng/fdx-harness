@@ -89,14 +89,14 @@ int term_init(void) {
     sb_init(&PEND);
     sb_init(&PASTE);
 
-    term_write_str("\033[?1049h\033[?25l\033[?2004h\033[?1000h\033[?1006h\033[2J\033[H");
+    term_write_str("\033[?1049h\033[?25l\033[?2004h\033[?1000h\033[?1006h\033[?1003h\033[2J\033[H");
     inited = 1;
     return 0;
 }
 
 void term_restore(void) {
     if (!inited) return;
-    term_write_str("\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1000l\033[?1049l");
+    term_write_str("\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1003l\033[?1000l\033[?1049l");
     if (raw_on) { tcsetattr(0, TCSANOW, &ORIG); raw_on = 0; }
     inited = 0;
 }
@@ -106,7 +106,7 @@ void term_restore(void) {
  * initialized: term_resume() re-enters raw mode and repaints in place. */
 void term_suspend(void) {
     if (!inited) return;
-    term_write_str("\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1000l\033[?1049l");
+    term_write_str("\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1003l\033[?1000l\033[?1049l");
     if (raw_on) { tcsetattr(0, TCSANOW, &ORIG); raw_on = 0; }
 }
 
@@ -116,7 +116,7 @@ void term_resume(void) {
     cfmakeraw(&t);
     tcsetattr(0, TCSANOW, &t);
     raw_on = 1;
-    term_write_str("\033[?1049h\033[?25l\033[?2004h\033[?1000h\033[?1006h\033[2J\033[H");
+    term_write_str("\033[?1049h\033[?25l\033[?2004h\033[?1000h\033[?1006h\033[?1003h\033[2J\033[H");
     /* the editor may have changed the size: term_check_resize() in the main
      * loop reallocates if needed; repaint with the current grid either way */
     memset(front, 0xff, (size_t)W * H * sizeof(Cell));
@@ -377,6 +377,12 @@ static int parse_one(Key *k, int allow_lone_esc) {
                     pend_take(j + 1);
                     if (btn == 64) { k->code = K_WHEELUP; k->cp = 0; return 1; }
                     if (btn == 65) { k->code = K_WHEELDOWN; k->cp = 0; return 1; }
+                    if (btn == 35) {   /* pointer motion with no button held */
+                        k->code = K_MOUSEMOVE;
+                        k->cp = ((uint32_t)(my > 0 ? my - 1 : 0) << 16) |
+                                (uint32_t)(mx > 0 ? mx - 1 : 0);
+                        return 1;
+                    }
                     if ((btn == 0 || btn == 8 || btn == 32) && fin == 'M') {
                         /* left press (alt = 8) or a drag with the button held */
                         k->code = btn == 32 ? K_MOUSEDRAG : btn == 8 ? K_MOUSE_ALT : K_MOUSE;
