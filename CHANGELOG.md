@@ -7,6 +7,10 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `ExitPlanMode` is declared to the model, so a real provider can present a
+  plan and request approval instead of only the mock doing it. The engine
+  already enforced plan mode and the approval channel; `test_agent_loop`
+  checks the declaration.
 - `/add-dir <path>` offers another directory's files in the `@` picker (shown
   by full path, walked in the background-free bounded way, max 8 dirs),
   `/add-dir remove <path>` drops one and `/add-dir` lists them.
