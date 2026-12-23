@@ -151,6 +151,8 @@ typedef struct {
     int team_confirm_stop;         /* S pressed once: press again to stop */
     int team_msg_active;           /* M compose owns the keys */
     Editor team_msg_ed;
+    char team_msg_targets[32][32];  /* agents the open composer sends to */
+    int team_msg_nt;
     char team_ack[32][32];          /* locally acknowledged completed agents */
     int team_nack;
     char team_note[256];

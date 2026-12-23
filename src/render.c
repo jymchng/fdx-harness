@@ -1071,9 +1071,13 @@ static void draw_team(App *ap, int y0, int rows) {
     }
     if (ap->team_msg_active) {
         int yb = y0 + rows - 1;
-        JVal *a = j_arr_get(ap->team, (size_t)ap->team_view[ap->team_sel]);
         char label[80];
-        snprintf(label, sizeof label, "Message %s: ", j_as_str(j_obj_get(a, "name"), "?"));
+        if (ap->team_msg_nt > 1)
+            snprintf(label, sizeof label, "Message %d agents: ", ap->team_msg_nt);
+        else if (ap->team_msg_nt == 1)
+            snprintf(label, sizeof label, "Message %s: ", ap->team_msg_targets[0]);
+        else
+            snprintf(label, sizeof label, "Message: ");
         int lw = str_disp_width(label);
         put_text(0, yb, label, FG_GRAY, AT_DIM, W);
         put_text(lw, yb, ap->team_msg_ed.buf.s, FG_DEFAULT, 0, W - lw);

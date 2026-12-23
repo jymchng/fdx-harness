@@ -29,6 +29,7 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Team panel batch message and acknowledge: `M` composes one message for every marked agent (or the selected one) and reports per-agent results; `A` acknowledges all marked completed/failed agents and reports how many were acknowledged or skipped. Marks, filters, sorting and grouping stay intact.
 - Team panel batch actions: `Space` marks agents (marks persist across search/filter/sort/group), `U` clears them, and `P`/`R`/`S` apply pause/resume/stop to every marked agent (or the selected one). Stop uses one batch confirmation and the footer reports each agent's result (`paused 2/2 · lead-1: ok · coder-2: ok`).
 - Team panel sorting and grouping: `O` cycles default/status/elapsed/name and `G` cycles off/parent/status. Group headers are drawn above their rows, the selection follows the agent by name, and search/filter plus all actions keep working.
 - Team panel search and filter: `/` searches agent name/task/status, `F` cycles all/running/paused/stopped/completed, `C` clears both, and the filtered rows keep their expanded details and actions (the selected agent is followed by name).

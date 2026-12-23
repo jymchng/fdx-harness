@@ -822,6 +822,10 @@ def render_subagent():
         settle(app)
         goldens["54-team-batch-confirm"] = frame(app)
         send(app, "\x1b", 0.3)                          # cancel
+        send(app, "M", 0.3)                             # batch message composer
+        settle(app)
+        goldens["55-team-batch-message"] = frame(app)
+        send(app, "\x1b", 0.3)                          # cancel the composer
         send(app, "\x1b[A", 0.2)                        # back to the coder row
         send(app, "v", 0.6)                             # open the subagent transcript
         assert wait_for(app, "From main / lead-1 / coder-2", 6.0), "subagent transcript"

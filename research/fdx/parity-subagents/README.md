@@ -308,3 +308,18 @@ expanded coder row and its action states.
 
 Visual golden `54-team-batch-confirm` shows two marked rows and the armed
 batch stop; the earlier team goldens are regenerated for the mark column.
+
+### Follow-up: batch message and acknowledge
+
+- `M` with marks present opens one composer addressed to all marked agents
+  (`Message 2 agents:`) instead of the single selected one. `Enter` sends to
+  each and the footer reports `messaged 2/2 · lead-1: ok · coder-2: ok`
+  (red when any failed).
+- `A` acknowledges every marked completed/failed agent and reports
+  `acknowledged 2/2`, or how many were skipped as not completed/failed. With
+  no marks it still acknowledges the selected row.
+- Marks survive search/filter/sort/group changes; `U` clears them.
+- `tests/test_subagents` exercises pause/resume over two children through the
+  same engine calls; `tests/test_ux` covers the status matching.
+
+Visual golden `55-team-batch-message` shows the two-agent composer.

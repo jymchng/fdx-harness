@@ -34,6 +34,8 @@
 #include <sys/stat.h>
 
 /* ---- helpers ---- */
+static JVal *team_agent_by_name(App *ap, const char *name);
+static void team_mark_acked(App *ap, const char *name);
 static void sys_msg(App *ap, const char *text) {
     if (!ap->cur) return;
     conv_add_system(&ap->cur->conv, text);
@@ -2700,18 +2702,24 @@ void team_refresh_view(App *ap) {
     if (ap->team_sel < 0) ap->team_sel = 0;
 }
 
-/* Apply one manager operation to every marked agent, or to the selected row
- * when nothing is marked, and summarize each result in the footer. */
-static void team_apply(App *ap, const char *method, const char *verb) {
-    const char *targets[32];
+/* Marked agents, or the selected row when nothing is marked. */
+static int team_targets(App *ap, const char *targets[], int max) {
     int nt = 0;
     if (ap->team_nmarked) {
-        for (int i = 0; i < ap->team_nmarked && nt < 32; i++) targets[nt++] = ap->team_marked[i];
+        for (int i = 0; i < ap->team_nmarked && nt < max; i++) targets[nt++] = ap->team_marked[i];
     } else {
         JVal *a = team_selected_agent(ap);
         const char *name = j_as_str(j_obj_get(a, "name"), "");
         if (name[0]) targets[nt++] = name;
     }
+    return nt;
+}
+
+/* Apply one manager operation to every marked agent, or to the selected row
+ * when nothing is marked, and summarize each result in the footer. */
+static void team_apply(App *ap, const char *method, const char *verb) {
+    const char *targets[32];
+    int nt = team_targets(ap, targets, 32);
     if (!nt || !ap->cur) return;
     Sb res; sb_init(&res);
     int ok = 0, bad = 0;
@@ -2726,6 +2734,47 @@ static void team_apply(App *ap, const char *method, const char *verb) {
     j_free(ap->team);
     ap->team = tui_team_fetch(ap->cur);
     team_refresh_view(ap);
+}
+
+/* Send the composer text to every target and summarize each result. */
+static void team_message_send(App *ap) {
+    if (!ap->cur || ap->team_msg_ed.buf.len == 0) return;
+    Sb res; sb_init(&res);
+    int ok = 0, bad = 0;
+    for (int i = 0; i < ap->team_msg_nt; i++) {
+        int rc = tui_team_message(ap->cur, ap->team_msg_targets[i], ap->team_msg_ed.buf.s);
+        if (rc == 0) ok++; else bad++;
+        sb_addf(&res, "%s%s: %s", i ? " · " : "", ap->team_msg_targets[i],
+                rc == 0 ? "ok" : "failed");
+    }
+    snprintf(ap->team_note, sizeof ap->team_note, "messaged %d/%d · %s", ok,
+             ap->team_msg_nt, res.s);
+    ap->team_note_err = bad > 0;
+    sb_free(&res);
+    ap->team_msg_active = 0;
+    ed_clear(&ap->team_msg_ed);
+}
+
+/* Acknowledge every marked completed/failed agent (or the selected one). */
+static void team_ack(App *ap) {
+    const char *targets[32];
+    int nt = team_targets(ap, targets, 32);
+    int ok = 0, skipped = 0;
+    for (int i = 0; i < nt; i++) {
+        JVal *a = team_agent_by_name(ap, targets[i]);
+        const char *status = j_as_str(j_obj_get(a, "status"), "");
+        if (!ux_agent_action_enabled(status, 'a')) { skipped++; continue; }
+        team_mark_acked(ap, targets[i]);
+        ok++;
+    }
+    if (nt == 0) {
+        snprintf(ap->team_note, sizeof ap->team_note, "no agent selected");
+        ap->team_note_err = 1;
+    } else {
+        snprintf(ap->team_note, sizeof ap->team_note, "acknowledged %d/%d%s", ok, nt,
+                 skipped ? " (not completed/failed)" : "");
+        ap->team_note_err = ok == 0;
+    }
 }
 
 static void team_mark_acked(App *ap, const char *name) {
@@ -3437,22 +3486,9 @@ static void dispatch(App *ap, Key *k) {
                     case CTRL_KEY('u'): ed_kill_home(&ap->team_msg_ed); break;
                     case CTRL_KEY('k'): ed_kill_end(&ap->team_msg_ed); break;
                     case CTRL_KEY('w'): ed_kill_word(&ap->team_msg_ed); break;
-                    case K_ENTER: {
-                        JVal *a = team_selected_agent(ap);
-                        const char *name = j_as_str(j_obj_get(a, "name"), "");
-                        if (tui_team_message(ap->cur, name, ap->team_msg_ed.buf.s) == 0) {
-                            snprintf(ap->team_note, sizeof ap->team_note,
-                                     "message queued for %s", name);
-                            ap->team_note_err = 0;
-                            ed_clear(&ap->team_msg_ed);
-                            ap->team_msg_active = 0;
-                        } else {
-                            snprintf(ap->team_note, sizeof ap->team_note,
-                                     "could not message %s", name);
-                            ap->team_note_err = 1;
-                        }
+                    case K_ENTER:
+                        team_message_send(ap);
                         break;
-                    }
                     case K_ESC:
                         ap->team_msg_active = 0;
                         ed_clear(&ap->team_msg_ed);
@@ -3558,25 +3594,23 @@ static void dispatch(App *ap, Key *k) {
                             team_apply(ap, "agent.stop", "stopped");
                         }
                     } else if (k->cp == 'm' || k->cp == 'M') {
-                        if (!ux_agent_action_enabled(status, 'm')) {
+                        if (!ap->team_nmarked && !ux_agent_action_enabled(status, 'm')) {
                             snprintf(ap->team_note, sizeof ap->team_note,
                                      "message unavailable while %s", status);
                             ap->team_note_err = 1;
                         } else {
+                            const char *tg[32];
+                            int nt = team_targets(ap, tg, 32);
+                            ap->team_msg_nt = 0;
+                            for (int i = 0; i < nt; i++)
+                                snprintf(ap->team_msg_targets[ap->team_msg_nt++],
+                                         sizeof ap->team_msg_targets[0], "%s", tg[i]);
                             ap->team_msg_active = 1;
                             ed_clear(&ap->team_msg_ed);
                             ap->team_note[0] = 0;
                         }
                     } else if (k->cp == 'a' || k->cp == 'A') {
-                        if (!ux_agent_action_enabled(status, 'a')) {
-                            snprintf(ap->team_note, sizeof ap->team_note,
-                                     "nothing to acknowledge while %s", status);
-                            ap->team_note_err = 1;
-                        } else {
-                            team_mark_acked(ap, name);
-                            snprintf(ap->team_note, sizeof ap->team_note, "acknowledged %s", name);
-                            ap->team_note_err = 0;
-                        }
+                        team_ack(ap);
                     } else if (k->cp == 'v' || k->cp == 'V') {
                         open_subagent(ap);
                     } else if (k->cp == 'f' || k->cp == 'F') {
