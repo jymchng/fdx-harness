@@ -564,6 +564,20 @@ int main(void) {
         CHECK(has(bq, "▎ int x;"));
         CHECK(!has(bq, "```"));
         free(bq);
+        /* list items keep continuation rows; fences and quotes normalize */
+        char *ls = render_md("- outer\n  continuation\n  - nested", 80);
+        CHECK(has(ls, "● - outer\n"));
+        CHECK(has(ls, "\n    continuation\n"));
+        CHECK(has(ls, "\n    - nested\n"));
+        free(ls);
+        ls = render_md("1. item\n   ```c\n   int x;\n   ```", 80);
+        CHECK(has(ls, "1. item"));
+        CHECK(has(ls, "int x;"));
+        CHECK(!has(ls, "```"));
+        free(ls);
+        ls = render_md("- item\n  > quoted", 80);
+        CHECK(has(ls, "▎ quoted"));
+        free(ls);
         char *o = render_md("```c\nint main(void) {\n    return 0;\n}\n```", 80);
         CHECK(has(o, "● int main(void) {\n"));
         CHECK(has(o, "\n      return 0;\n"));

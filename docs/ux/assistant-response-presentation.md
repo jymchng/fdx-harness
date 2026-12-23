@@ -173,3 +173,13 @@ nesting level (`> > nested` → `▎ ▎ nested`), matching the reference captur
 are dropped (the code lines keep the gutter), heading hashes are removed, and
 list markers stay literal text - the reference does the same rather than
 re-parsing the quote as a full nested document.
+
+## Lists
+
+Ordered lists keep the source numbers (the reference does not renumber), and
+nesting uses two spaces per level. Continuation lines of an item stay on their
+own rows under the item's continuation indent instead of being flattened into
+the item text; fence markers inside an item are dropped while code lines stay,
+and `>` lines render with the quote gutter. Task-list checkboxes stay literal
+(`- [ ]`, `- [x]`), like the reference. Captures:
+`research/fdx/parity-markdown/cc-lists.ansi` and `fdx-lists.ansi`.

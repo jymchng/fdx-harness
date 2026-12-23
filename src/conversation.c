@@ -906,7 +906,7 @@ static size_t md_para(Md *md, char **lines, size_t n, size_t i) {
 }
 
 static size_t md_list_block(Md *md, char **lines, size_t n, size_t i) {
-    typedef struct { int level, indent; char *marker; char *text; } MdItem;
+    typedef struct { int level, indent; char *marker; char *text; char *extra; } MdItem;
     MdItem *its = NULL;
     size_t ni = 0, cap = 0;
     while (i < n) {
@@ -923,17 +923,24 @@ static size_t md_list_block(Md *md, char **lines, size_t n, size_t i) {
             its[ni].indent = ind;
             its[ni].marker = xstrdup(mk);
             its[ni].text = xstrdup(t);
+            its[ni].extra = NULL;
             ni++;
             i++;
             continue;
         }
         if (ni && !md_blank_line(lines[i]) && (lines[i][0] == ' ' || lines[i][0] == '\t')) {
             const char *cont_text = md_skip_ws(lines[i]);
+            char fch; size_t fl;
+            if (md_fence(cont_text, &fch, &fl)) { i++; continue; }  /* markers */
             Sb b; sb_init(&b);
-            sb_add(&b, its[ni - 1].text);
-            if (*cont_text) { sb_addch(&b, ' '); sb_add(&b, cont_text); }
-            free(its[ni - 1].text);
-            its[ni - 1].text = xstrdup(b.s);
+            if (its[ni - 1].extra) { sb_add(&b, its[ni - 1].extra); sb_addch(&b, '\n'); }
+            if (*cont_text == '>') {          /* quote inside an item */
+                cont_text = md_skip_ws(cont_text + 1);
+                sb_add(&b, "\xe2\x96\x8e ");
+            }
+            sb_add(&b, cont_text);
+            free(its[ni - 1].extra);
+            its[ni - 1].extra = xstrdup(b.s);
             sb_free(&b);
             i++;
             continue;
@@ -960,9 +967,18 @@ static size_t md_list_block(Md *md, char **lines, size_t n, size_t i) {
         char *clean = md_inline(its[k].text, NULL);
         md_wrap_block(md, clean, pre.s, con.s, FG_DEFAULT, 0);
         free(clean);
+        if (its[k].extra) {
+            char *copy = xstrdup(its[k].extra);
+            for (char *ln = strtok(copy, "\n"); ln; ln = strtok(NULL, "\n")) {
+                char *ec = md_inline(ln, NULL);
+                md_wrap_block(md, ec, con.s, con.s, FG_DEFAULT, 0);
+                free(ec);
+            }
+            free(copy);
+        }
         sb_free(&pre); sb_free(&con);
     }
-    for (size_t k = 0; k < ni; k++) { free(its[k].marker); free(its[k].text); }
+    for (size_t k = 0; k < ni; k++) { free(its[k].marker); free(its[k].text); free(its[k].extra); }
     free(its);
     return i;
 }
