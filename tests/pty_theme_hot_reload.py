@@ -169,6 +169,10 @@ def run():
     unpinned_before = snap("pinned_before")
     send("/theme light\r", 1.0, "Theme set to")
     unpinned_after = snap("unpinned_after")
+    # A second global change must still reach the unpinned session. This is
+    # what catches a broadcast accidentally pinning it on the first change.
+    send("/theme dark\r", 1.0, "Theme set to")
+    unpinned_after_second = snap("unpinned_after_second")
 
     # Revisit the pinned session: it must not have followed the global change.
     send("\x07", 0.6)
@@ -195,6 +199,7 @@ def run():
         "pinned_after": pinned_after,
         "unpinned_before": unpinned_before,
         "unpinned_after": unpinned_after,
+        "unpinned_after_second": unpinned_after_second,
         "unpinned_return": unpinned_return,
     }
 
@@ -204,10 +209,12 @@ def main():
     fails = []
     if got["unpinned_before"] == got["unpinned_after"]:
         fails.append("unpinned session did not update: %r -> %r" % (got["unpinned_before"], got["unpinned_after"]))
+    if got["unpinned_after"] == got["unpinned_after_second"]:
+        fails.append("unpinned session stopped following global changes: %r" % (got["unpinned_after"],))
     if got["pinned_before"] != got["pinned_after"]:
         fails.append("pinned session changed: %r -> %r" % (got["pinned_before"], got["pinned_after"]))
-    if got["unpinned_return"] != got["unpinned_after"]:
-        fails.append("background session lost state: %r -> %r" % (got["unpinned_after"], got["unpinned_return"]))
+    if got["unpinned_return"] != got["unpinned_after_second"]:
+        fails.append("background session lost state: %r -> %r" % (got["unpinned_after_second"], got["unpinned_return"]))
     print(got)
     if fails:
         for f in fails: print("FAIL:", f, file=sys.stderr)
