@@ -41,6 +41,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/undo",        "",          "Undo the last file change", 0 },
     { "/memory",      "",          "Show memory files and session notes", 0 },
     { "/insights",    "",          "Write an HTML report of recent sessions", 0 },
+    { "/recap",       "",          "Summarize the conversation so far", 0 },
     { "/reload-skills", "",        "Re-scan SKILL.md files and rebuild the menu", 0 },
     { "/init",        "",          "Create a starter AGENTS.md memory file", 0 },
     { "/skills",      "",          "List available skills and their sources", 0 },
