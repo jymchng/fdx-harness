@@ -29,6 +29,10 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Subagent transcript view: `V` on a `Ctrl+T` row opens that agent's own conversation read-only, with a `From main / parent / agent` breadcrumb, elapsed status, `↑↓/PgUp/PgDn` scrolling and `Esc` back to the team panel. `engine_agent_history_json` serves the per-agent history over `agent.get_history`.
+- Subagent task-panel actions: `S` stops (second press confirms), `M` composes a message that is queued through `agent.message`, `R` resumes when the agent is paused/stopped, and `A` acknowledges a completed agent. Each action is enabled or disabled from the agent's status, and the expanded row lists the states.
+- Subagent task panel expansion: `Enter`/`Ctrl+O` on a `Ctrl+T` row shows the selected agent's parent, workspace, task, operation, restarts and queued messages, alongside its nested position and elapsed time.
+- Subagent UI nesting: `agent.list` carries `elapsed_seconds`, the in-session team panel indents delegated agents under their parent and shows status, elapsed time and the current task/operation, and Agents Hub details rows indent by delegation depth.
 - Agents Hub empty state now mirrors Claude's agents view: the lifecycle
   blocks stay visible with their explanations when nothing is running, above
   the create/detach hint.

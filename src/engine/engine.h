@@ -411,6 +411,8 @@ JVal *engine_status_json(Engine *e);
 
 /* agent-facing operations (PRD 14.2) */
 JVal *engine_agents_json(Engine *e);
+/* Conversation snapshot of one agent (empty name = the session's lead). */
+JVal *engine_agent_history_json(Engine *e, const char *name);
 JVal *engine_agent_json(Engine *e, const char *name_or_id);
 int  engine_agent_create(Engine *e, const char *role, const char *task,
                          unsigned caps, char *name_out, size_t n,

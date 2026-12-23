@@ -288,6 +288,7 @@ def normalize(text):
     t = re.sub(r"\d+s\)", "Ns)", t)                 # elapsed seconds
     t = re.sub(r"([✓✗]) \d+s\b", r"\1", t)         # tool elapsed suffix is timing-dependent
     t = re.sub(r"\b(running|done)\s+\d+s\b", r"\1 Ns", t)  # task-manager runtime
+    t = re.sub(r"\b(Running|Completed|Failed|Stopped|Waiting|Idle)\s+\d+s\b", r"\1 Ns", t)  # team elapsed
     t = re.sub(r"\[\d\d:\d\d\]", "[HH:MM]", t)      # transcript timestamps
     # content previews can embed a generated date/time; it changes every run
     t = re.sub(r"\b\d{4}-\d\d-\d\d \d\d:\d\d(?::\d\d)?\b", "<TIMESTAMP>", t)
@@ -835,6 +836,41 @@ def render_mcp():
         cleanup(app)
     return goldens
 
+def render_subagent():
+    """46 hub details with a real delegated subagent (indented under lead)."""
+    goldens = {}
+    app = start_app(MAIN_COLS, MAIN_ROWS)
+    try:
+        time.sleep(0.6)
+        send(app, "N", 0.6)
+        send(app, "hello\r", 0.5)
+        assert wait_for(app, "Anything else becomes a plan", 16.0), "greet subagent run"
+        assert wait_idle(app), "idle subagent run"
+        send(app, "@do: spawn\x0a@role: coder\x0a@label: nested\x0a"
+                 "@target: src/nested.c\x0a@wait: 2000\x0awrite a nested helper\r", 6.0)
+        assert wait_for(app, "Delegating to a subagent", 10.0), "subagent delegated"
+        send(app, "\x07", 0.8)                          # Ctrl+G hub
+        send(app, "\t", 0.8)                            # Tab details
+        assert wait_for(app, "agents · 2", 15.0), "delegated subagent listed"
+        settle(app)
+        goldens["46-hub-subagent-nested"] = frame(app)
+        send(app, "\x1b", 0.3)                          # close details
+        send(app, "\x07", 0.5)                          # back to conversation
+        send(app, "\x14", 0.6)                          # Ctrl+T team panel
+        assert wait_for(app, "coder-2", 6.0), "team panel lists the subagent"
+        send(app, "\x1b[B", 0.2)                        # select coder-2
+        send(app, "\r", 0.4)                            # expand its details
+        settle(app)
+        goldens["47-team-subagent-expanded"] = frame(app)
+        send(app, "v", 0.6)                             # open the subagent transcript
+        assert wait_for(app, "From main / lead-1 / coder-2", 6.0), "subagent transcript"
+        settle(app)
+        goldens["48-subagent-transcript"] = frame(app)
+        send(app, "\x1b", 0.4)                          # back to the team panel
+    finally:
+        cleanup(app)
+    return goldens
+
 
 def main():
     check = "--check" in sys.argv
@@ -845,6 +881,7 @@ def main():
     goldens.update(render_background())
     goldens.update(render_markdown())
     goldens.update(render_tasks())
+    goldens.update(render_subagent())
     invs.update(render_tiny())
     fails = 0
 

@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <signal.h>
+#include <time.h>
 
 #define ENGINE_EVQ_MAX 512
 
@@ -155,7 +156,11 @@ static JVal *agent_json(Agent *a) {
     j_obj_set(o, "delegation_depth", j_num(a->delegation_depth));
     int parent_id = a->parent_id;
     unsigned caps = a->caps;
+    time_t created = a->created;
     pthread_mutex_unlock(&a->mx);
+    long elapsed = created > 0 ? (long)(time(NULL) - created) : 0;
+    if (elapsed < 0) elapsed = 0;
+    j_obj_set(o, "elapsed_seconds", j_num((double)elapsed));
     if (parent_id) {
         /* parent-child linkage is visible in agent.list (PRD 3.2D) */
         Agent *p = mgr_by_id(a->mgr, parent_id);
@@ -187,6 +192,41 @@ JVal *engine_agents_json(Engine *e) {
     JVal *arr = j_arr();
     for (size_t i = 0; i < e->mgr->n; i++)
         j_arr_add(arr, agent_json(e->mgr->a[i]));
+    return arr;
+}
+
+JVal *engine_agent_history_json(Engine *e, const char *name) {
+    JVal *arr = j_arr();
+    if (!e || !e->mgr) return arr;
+    Agent *a = name && *name ? mgr_by_name(e->mgr, name)
+                             : (e->mgr->n ? e->mgr->a[0] : NULL);
+    if (!a) return arr;
+    pthread_mutex_lock(&a->mx);
+    for (size_t i = 0; i < a->conv.n; i++) {
+        Msg *m = a->conv.msgs[i];
+        JVal *o = j_obj();
+        const char *type = "agent";
+        switch (m->type) {
+            case MSG_USER: type = "user"; break;
+            case MSG_AGENT: type = "agent"; break;
+            case MSG_ACTIVITY: type = "activity"; break;
+            case MSG_PASTED: type = "pasted"; break;
+            case MSG_ERROR: type = "error"; break;
+            case MSG_SYSTEM: type = "system"; break;
+        }
+        j_obj_set(o, "type", j_str(type));
+        j_obj_set(o, "text", j_str(m->type == MSG_ACTIVITY
+                                   ? (m->act.summary ? m->act.summary : "")
+                                   : (m->text ? m->text : "")));
+        if (m->type == MSG_ACTIVITY) {
+            j_obj_set(o, "detail", j_str(m->act.detail ? m->act.detail : ""));
+            j_obj_set(o, "status", j_str(m->act.status == ACT_RUNNING ? "running"
+                                          : m->act.status == ACT_DONE ? "done"
+                                          : m->act.status == ACT_FAIL ? "failed" : "pending"));
+        }
+        j_arr_add(arr, o);
+    }
+    pthread_mutex_unlock(&a->mx);
     return arr;
 }
 

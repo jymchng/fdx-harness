@@ -387,9 +387,15 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         }
 
     } else if (!strcmp(method, "agent.get_history")) {
-        char *json = sagent_history_json(s);
-        JVal *arr = j_parse(json, strlen(json));
-        free(json);
+        const char *agent = j_as_str(j_obj_get(pl, "agent"), "");
+        JVal *arr;
+        if (agent[0]) {
+            arr = engine_agent_history_json(s->eng, agent);
+        } else {
+            char *json = sagent_history_json(s);
+            arr = j_parse(json, strlen(json));
+            free(json);
+        }
         j_free(resp);
         resp = arr ? arr : j_arr();
 

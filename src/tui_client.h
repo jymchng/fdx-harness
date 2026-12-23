@@ -103,6 +103,10 @@ int  tui_apply_probe(TuiSession *t, const SweepEntry *e);
 /* execution engine team panel (PRD 15.1): agent.list + agent ops */
 JVal *tui_team_fetch(TuiSession *t);              /* owned JVal array or NULL */
 int  tui_team_op(TuiSession *t, const char *method, const char *agent_name);
+/* agent.get_history for one team agent (owned array, NULL on failure). */
+JVal *tui_agent_history(TuiSession *t, const char *agent_name);
+/* agent.message (queued when the agent is busy); 0 when the session accepted. */
+int  tui_team_message(TuiSession *t, const char *agent_name, const char *text);
 /* Background terminal manager: the terminal.list response (owned) and a
  * stop request for one process id. */
 JVal *tui_terminal_list(TuiSession *t);
