@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- The `Skill` model tool loads a discovered skill (project or user) into the
+  conversation with its arguments substituted. `skills_invoke` is shared with
+  the slash-command path and covered by `test_skills`.
 - `/autocompact` opens an overlay with the current threshold and context usage;
   ←/→ picks off or 50-95% and Enter applies (Esc cancels). `/autocompact
   [on|off|N|status]` still sets it directly. Applying pushes the value to the
