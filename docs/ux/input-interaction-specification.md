@@ -30,15 +30,23 @@ matching the reference `[DOCS]`); render cache rebuilt on width change.
 | --- | --- |
 | `/` | slash command (registry: `src/ux.c`; menu + ghost completion) |
 | `!` | shell mode: runs through fdx's tool runtime in the session process; output enters the conversation; border label `! shell` |
-| `@` | file mention with path autocomplete; the resolved file context is attached to the message (not decorative) |
+| `@` | file, directory, agent or MCP-topic mention with path autocomplete; the resolved file context is attached to the message (not decorative) |
 | `#` | memory note: saved to the session's notes (`/memory` lists them) |
-| `[Pasted text #N +K lines]` | paste chip (see below) |
+| `[Pasted text #N]` | paste chip (see below) |
 
 ## Pasted content (§6.2) `[DOCS]`+`[FDX]`
 
 - Bracketed-paste detection (`term.c`: `\x1b[200~…\x1b[201~`, CR→LF).
+- The paste goes to the active surface: normally the input, but with the
+  `/` or `@` menu open it is inserted into that token and the menu
+  refilters, and during `Ctrl+R` search it becomes the search query
+  (reference behavior, verified in `research/fdx/parity-input/`, round AF).
+- The reference shows `paste again to expand` under a paste chip; a second
+  paste appended a new chip in 2.1.336 (both clients), so fdx does not show
+  that hint.
 - Collapse thresholds aligned to the reference: **>800 chars or >3 lines**
-  → chip `[Pasted text #N +K lines]` `[DOCS]` (thresholds `ux.h`:
+  → chip `[Pasted text #N]` (one line) or `[Pasted text #N +K lines]`
+  (K = lines after the first) `[DOCS]` (thresholds `ux.h`:
   `UX_PASTE_MAX_CHARS 800`, `UX_PASTE_MAX_LINES 3`; chip format fixed to
   the reference's exact spelling this session — see compatibility matrix).
 - The displayed chip and the submitted content agree: on submit the chip
@@ -68,20 +76,30 @@ matching the reference `[DOCS]`); render cache rebuilt on width change.
 
 - Per-session history; Up/Down recall after cursor reaches the first/last
   logical line (column preserved across lines); consecutive duplicate
-  submissions record once.
+  submissions record once. While browsing, the rule above the input shows
+  `History N/M` (N = 1-based position from the oldest entry, M = entries),
+  like the reference.
 - **Persistent per-project history:** submitted prompts are appended to
   `~/.local/state/fdx/history-<hash of the project root>` and loaded into
   every session editor (and the New Session input) when it is created, so
   a new run in the same directory recalls earlier prompts, like the
   reference. Entries are stored one per line with `\\`, `\n`, `\r` escapes
   so multiline prompts round-trip; the newest `ED_HISTORY_MAX` (200)
-  entries are kept. Paste chips are expanded before storing, because
-  attachments are session-scoped: a recalled prompt keeps the pasted
-  content (as plain text, not a chip).
-- `Ctrl+R` reverse search: inline match renders in the input; `Ctrl+R`
-  again cycles older matches; Tab/Esc accept-and-edit; Enter accept-and-
-  run; Ctrl+C cancels and restores the original input; Backspace on empty
-  query cancels `[DOCS]`.
+  entries are kept. Reading is defensive: only complete newline-terminated
+  lines load, CRLF endings are accepted, and entries with an embedded NUL
+  are skipped, so a truncated write cannot inject a partial prompt. Paste
+  chips are expanded before storing, because attachments are session-scoped:
+  a recalled prompt keeps the pasted content (as plain text, not a chip).
+- `Ctrl+R` reverse search: inline match renders in the input; every query
+  edit re-filters from the newest entry; `Ctrl+R`/Up step older and Down
+  newer (no wrapping); Tab/Enter accept into the input without running it;
+  Esc or Ctrl+C cancels and restores the original input; a query with no
+  match clears the match and shows `(no match)`. Multiline entries are
+  inserted as multiline text. `Ctrl+S` cycles the search scope
+  `everywhere` -> `session` -> `project` (the scope is labelled on the
+  reverse-search line), keeping the query; the scope resets to `everywhere`
+  when search reopens and the temporary list is dropped when it closes
+  `[DOCS]`+`[FDX]` (verified in `research/fdx/parity-input/`, round AB).
 - Cleared-draft recovery: a draft cleared by Ctrl+C is recalled with Up
   (10 most recent, session-scoped) `[DOCS]` `[FDX]`.
 
@@ -91,16 +109,24 @@ matching the reference `[DOCS]`); render cache rebuilt on width change.
 multiline buffer (falls back to history at the edges, like Up/Down) ·
 `Ctrl+K/U/W` kill-to-end /
 kill-to-start / kill-previous-whitespace-run (multi-entry kill ring;
-consecutive kills append to the newest entry, identical repeats are not
+consecutive kills combine into the newest entry in buffer order - backward
+kills prepend, forward kills append - and identical repeats are not
 pushed) · `Ctrl+Y` yank newest kill · `Alt+Y` cycle older kills (yank-pop;
 wraps, only while the cursor is still at the end of the yanked text) ·
 `Alt+B/F` word motion · `Alt+D` delete-to-word-end · `Ctrl+_` undo input
 edit · `Ctrl+D` forward-delete when input has text (exit-confirm when empty).
+The same kill/yank keys work while a menu is open (the input is edited and
+the menu refilters) and during `Ctrl+R` search, where they edit the search
+query (verified against Claude Code 2.1.336 in
+`research/fdx/parity-input/`, round AM).
 
 Word boundaries follow the reference exactly: Alt+B/F/D treat
 letters+digits as words (punctuation separates: `src/utils/foo.ts` stops
 at ts, foo, utils, src); `Ctrl+W` ignores punctuation (one press removes
 the whole path) `[DOCS]`. Unit-tested in `test_ux` (word-rule cases).
+`Ctrl+U`/`Ctrl+K` respect logical line boundaries (a multiline draft is not
+wiped by one `Ctrl+U`) `[OBSERVED]` - verified against Claude Code 2.1.336
+in the tmux study under `research/fdx/parity-input/`.
 
 ## Stash and interrupt `[FDX]`
 
@@ -121,3 +147,16 @@ the whole path) `[DOCS]`. Unit-tested in `test_ux` (word-rule cases).
   delivery-ordering guarantees (see `assistant-response-presentation.md`).
 - Session state (input text, cursor, scroll) survives terminal resize
   (visual screen 21) and detach/reattach.
+
+## Unicode and grapheme editing `[FDX]`
+
+- Cursor movement, Backspace and Delete step over extended grapheme
+  clusters (`utf8_next_grapheme` / `utf8_prev_grapheme`), so a combining
+  sequence (`e` + U+0301), a ZWJ emoji (`👨👩👧👦`) or a flag is never split
+  in half.
+- Display width gives zero columns to the zero-width joiner, variation
+  selectors, bidi/zero-width marks and emoji skin-tone modifiers; CJK and
+  emoji stay double-width. This keeps ZWJ sequences from showing gaps.
+- The cluster rules are a pragmatic subset of UAX #29 (enough for input
+  editing), not a full grapheme-break table; invalid UTF-8 bytes are still
+  consumed one byte at a time as U+FFFD.

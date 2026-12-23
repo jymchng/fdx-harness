@@ -7,6 +7,7 @@ review), reconstructs the visible screen from the ANSI stream after every
 step and asserts key UI invariants.
 """
 import os, pty, sys, time, select, subprocess, tempfile, shutil, fcntl, termios, struct, signal, re, copy
+from pty_trust import trust_env
 
 BIN = os.path.join(os.path.dirname(__file__), "..", "fdx")
 COLS, ROWS = 100, 30
@@ -99,7 +100,8 @@ def run_session(steps, final_wait=1.5):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
     env = dict(os.environ, TERM="xterm-256color", FDX_CONFIG=cfg.name,
-               FDX_RUNTIME_DIR=rtdir, VISUAL="", EDITOR=edpath,
+               FDX_RUNTIME_DIR=rtdir, FDX_TRUST_FILE=trust_env(proj, rtdir),
+               VISUAL="", EDITOR=edpath,
                FDX_SESSION_BIN=os.environ.get("FDX_SESSION_BIN_OVERRIDE") or os.path.abspath(BIN + "-session"))
     p = subprocess.Popen([BIN, proj], stdin=slave, stdout=slave, stderr=slave,
                          env=env, preexec_fn=os.setsid, close_fds=True)
@@ -107,6 +109,7 @@ def run_session(steps, final_wait=1.5):
 
     screen = Screen(ROWS, COLS)
     snaps = []
+    raw = bytearray()
     time.sleep(0.6)  # let the app finish terminal setup before driving keys
     def pump(seconds):
         end = time.time() + seconds
@@ -118,6 +121,7 @@ def run_session(steps, final_wait=1.5):
                 except OSError:
                     break
                 if not data: break
+                raw.extend(data)
                 screen.feed(data)
 
     def wait_for(needle, extra_seconds):
@@ -139,6 +143,9 @@ def run_session(steps, final_wait=1.5):
     # (tag -> substring that must appear; pump up to +Ns beyond the base wait)
     sync = {
         "created":    "session-",
+        "permplan":    "plan mode on",
+        "planblocked": "(plan mode)",
+        "permmanual":  "manual mode on",
         "help":       "independent processes",
         "list":       "README.md",
         "read":       "README.md",
@@ -167,7 +174,10 @@ def run_session(steps, final_wait=1.5):
     pump(final_wait)
     snaps.append(("final", screen.snapshot()))
 
-    os.write(master, b"\x15/exit\r\r")   # Ctrl+U clears input; popup Enter + submit
+    # Ctrl+U kills one logical line but never the newline before it, so a
+    # multiline draft (the external editor appended lines) is cleared with
+    # Esc Esc, which empties the whole buffer while it has text.
+    os.write(master, b"\x1b\x1b/exit\r")
     pump(1.5)
     for _ in range(50):
         if p.poll() is not None:
@@ -178,6 +188,7 @@ def run_session(steps, final_wait=1.5):
         os.killpg(os.getpgid(p.pid), signal.SIGKILL)
         p.wait()
         rc = "TIMEOUT"
+    snaps.append(("exit", screen.snapshot()))
     try: os.close(master)
     except OSError: pass
     # sessions survive the TUI by design (PRD Rule 2): clean them up here.
@@ -189,13 +200,17 @@ def run_session(steps, final_wait=1.5):
     shutil.rmtree(rtdir, ignore_errors=True)
     shutil.rmtree(eddir, ignore_errors=True)
     os.unlink(cfg.name)
-    return rc, snaps
+    return rc, snaps, raw.decode("utf-8", "replace")
 
 def main():
     steps = [
         ("N", 0.5, "newsession"),                     # hub -> New Session screen
         ("review the project\r", 6.0, "created"),     # create session + attach + task runs
-        ("/help\r\r", 1.5, "help"),
+        ("/permissions mode plan\r\r", 1.5, "permplan"),
+        # a write is refused by the ENGINE only if /permissions reached it
+        ("create planned.txt\r\r", 4.0, "planblocked"),
+        ("/permissions mode manual\r\r", 1.5, "permmanual"),
+        ("/help\r", 1.5, "help"),
         ("list the files\r", 4.5, "list"),
         ("read @README.md\r\r", 4.5, "read"),
         ("create notes.txt\r\r", 3.2, "approval"),    # approval screen (over IPC)
@@ -210,15 +225,15 @@ def main():
         ("\x1b", 0.4, "back1"),
         ("\x07", 0.8, "hub2"),
         ("\r", 1.2, "back2"),                         # attach first (has changes)
-        ("/diff\r\r", 1.2, "diff"),                   # change review (mirrored via IPC)
+        ("/diff\r", 1.2, "diff"),                   # change review (mirrored via IPC)
         ("\r", 0.7, "diffopen"),
         ("\x1b", 0.4, "diffback"),
-        ("\x15/status\r\r", 1.2, "status"),
+        ("\x15/status\r", 1.2, "status"),
         ("draft for the editor", 0.4, "drafted"),
         ("\x18\x05", 1.5, "edited"),                  # Ctrl+X Ctrl+E -> $EDITOR
     ]
 
-    rc, snaps = run_session(steps)
+    rc, snaps, raw_output = run_session(steps)
     by_tag = dict(snaps)
     def text_of(tag):
         return "\n".join("".join(r).rstrip() for r in by_tag[tag])
@@ -231,6 +246,9 @@ def main():
 
     expect("newsession", "New Session")
     expect("created", "session-")
+    expect("permplan", "plan mode on")
+    expect("planblocked", "(plan mode)")
+    expect("permmanual", "manual mode on")
     expect("help", "Sessions are independent processes")
     expect("list", "README.md")
     expect("approval", "Permission Required")
@@ -250,7 +268,7 @@ def main():
     # --- Phase 4 (Claude Code UX parity) ---
     expect("created", "? for shortcuts")            # CC-style footer hint
     expect("created", "\u23fa")                      # tool block bullet
-    expect("created", "\u23bf")                      # tool result marker
+    expect("created", "\u2713")                      # completed tool marker (no result detail)
     expect("approval", "Do you want to proceed?")       # CC-style permission card
     expect("approval", "1. Yes")
     expect("approval", "don't ask again")
@@ -259,6 +277,10 @@ def main():
     # --- Ctrl+X Ctrl+E external editor ---
     expect("edited", "EDITED-BY-EDITOR")           # edited text replaced the draft
     expect("edited", "draft for the editor")       # original draft preserved as prefix
+    # The post-exit hint must name the session, not a freed TuiSession.
+    hint = re.search(r"Resume this session with: fdx --resume ([0-9a-f]{8})\b", raw_output)
+    if not hint:
+        failures.append("exit hint missing or malformed: %r" % raw_output[-300:])
 
     print("exit code:", rc)
     for f in failures:

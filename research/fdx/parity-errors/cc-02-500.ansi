@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Haiku 5.5 with high effort · API Usage Billing
+ ▝▝   ▝▝   /data/tmp/parity-errors-claude
+
+
+❯ /clear
+
+❯ MOCK_FAULT=500x10
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✻ 500 injected mock fault 500 · retrying in 3s · attempt 5/10
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt

@@ -13,6 +13,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -35,6 +36,7 @@ typedef struct BgProc {
     int exit_code;
     Sb out;
     time_t started;
+    time_t ended;              /* when it stopped, 0 while running */
 } BgProc;
 
 struct ProcMgr {
@@ -187,8 +189,10 @@ void pm_pump(ProcMgr *m) {
                 p->exit_code = WIFEXITED(st) ? WEXITSTATUS(st)
                              : WIFSIGNALED(st) ? 128 + WTERMSIG(st) : -1;
                 p->running = 0;
+                p->ended = time(NULL);
             } else if (w < 0) {
                 p->running = 0;
+                p->ended = time(NULL);
             }
         }
         /* finished: release stdin, keep output + exit code for listing */
@@ -259,12 +263,71 @@ int pm_stop(ProcMgr *m, int id) {
         p->exit_code = WIFEXITED(st) ? WEXITSTATUS(st)
                      : WIFSIGNALED(st) ? 128 + WTERMSIG(st) : -1;
         p->running = 0;
+        p->ended = time(NULL);
         pm_close_fds(p);
         p->pid = -1;
         rc = 0;
     }
     pthread_mutex_unlock(&m->mx);
     return rc;
+}
+
+static const char *pm_view_agent(JVal *p) {
+    return j_as_str(j_obj_get(p, "agent"), "");
+}
+
+static int pm_view_cmp(JVal *procs, int ai, int bi, const PmViewFilter *f) {
+    JVal *a = j_arr_get(procs, (size_t)ai);
+    JVal *b = j_arr_get(procs, (size_t)bi);
+    if (f->group) {
+        int g = strcasecmp(pm_view_agent(a), pm_view_agent(b));
+        if (g) return g;
+    }
+    long ra = j_as_long(j_obj_get(a, "runtime_seconds"), 0);
+    long rb = j_as_long(j_obj_get(b, "runtime_seconds"), 0);
+    int runa = j_as_bool(j_obj_get(a, "running"), 0);
+    int runb = j_as_bool(j_obj_get(b, "running"), 0);
+    if (f->sort == 1) {
+        if (ra != rb) return ra > rb ? -1 : 1;
+    } else if (f->sort == 2) {
+        if (runa != runb) return runa > runb ? -1 : 1;
+        if (ra != rb) return ra > rb ? -1 : 1;
+    }
+    long ia = j_as_long(j_obj_get(a, "proc_id"), 0);
+    long ib = j_as_long(j_obj_get(b, "proc_id"), 0);
+    return ia == ib ? 0 : ia < ib ? -1 : 1;
+}
+
+int *pm_view_order(JVal *procs, const PmViewFilter *f, size_t *n) {
+    size_t total = procs ? j_arr_len(procs) : 0;
+    int *order = xmalloc((total ? total : 1) * sizeof *order);
+    size_t k = 0;
+    for (size_t i = 0; i < total; i++) {
+        JVal *p = j_arr_get(procs, i);
+        int running = j_as_bool(j_obj_get(p, "running"), 0);
+        if (f->status == 1 && !running) continue;
+        if (f->status == 2 && running) continue;
+        if (f->agent[0] && strcasecmp(pm_view_agent(p), f->agent)) continue;
+        order[k++] = (int)i;
+    }
+    for (size_t i = 1; i < k; i++) {
+        int key = order[i];
+        size_t j = i;
+        while (j > 0 && pm_view_cmp(procs, order[j - 1], key, f) > 0) {
+            order[j] = order[j - 1];
+            j--;
+        }
+        order[j] = key;
+    }
+    if (n) *n = k;
+    return order;
+}
+
+int pm_view_running_count(JVal *procs, const int *order, size_t n) {
+    int running = 0;
+    for (size_t i = 0; i < n; i++)
+        if (j_as_bool(j_obj_get(j_arr_get(procs, (size_t)order[i]), "running"), 0)) running++;
+    return running;
 }
 
 int pm_running_count(ProcMgr *m) {
@@ -291,6 +354,14 @@ JVal *pm_list_json(ProcMgr *m) {
         j_obj_set(o, "exit_code", j_num(p->exit_code));
         j_obj_set(o, "output_bytes", j_num((double)p->out.len));
         j_obj_set(o, "started_at", j_num((double)p->started));
+        j_obj_set(o, "runtime_seconds", j_num((double)((p->ended ? p->ended : time(NULL)) - p->started)));
+        /* Bounded live tail; the full output stays in the process buffer. */
+        const char *tail = p->out.s ? p->out.s : "";
+        size_t tail_len = p->out.len;
+        if (tail_len > 2048) { tail += tail_len - 2048; tail_len = 2048; }
+        char *preview = xstrndup(tail, tail_len);
+        j_obj_set(o, "output", j_str(preview));
+        free(preview);
         j_arr_add(arr, o);
     }
     pthread_mutex_unlock(&m->mx);

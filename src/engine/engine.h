@@ -173,6 +173,19 @@ int  pm_stop(ProcMgr *m, int id);
 int  pm_running_count(ProcMgr *m);
 JVal *pm_list_json(ProcMgr *m);
 
+/* Presentation view over pm_list_json's processes array. */
+typedef struct {
+    int status;      /* 0 all, 1 running, 2 finished */
+    char agent[64];  /* empty = every agent */
+    int group;       /* group rows by agent */
+    int sort;        /* 0 default (id), 1 runtime desc, 2 status then runtime */
+} PmViewFilter;
+
+/* Returns a malloc'd array of indices into procs, filtered and ordered. */
+int *pm_view_order(JVal *procs, const PmViewFilter *f, size_t *n);
+/* Counts running processes among the ordered rows. */
+int pm_view_running_count(JVal *procs, const int *order, size_t n);
+
 /* ------------------------------------------------------------------ */
 /* code intelligence (PRD 5.4) — heuristic, dependency-free            */
 /* ------------------------------------------------------------------ */
@@ -360,6 +373,10 @@ typedef struct Engine {
     SharedCtx sctx;
     Mailbox mail;
     ProcMgr *pm;
+    /* MCP tool bridge: the session owns the McpSet, the engine only calls it */
+    int (*mcp_call)(void *ud, const char *tool, const char *args_json,
+                    char **out, char *err, size_t errn);
+    void *mcp_ud;
     Mission mission;
 
     /* orchestrator thread */
@@ -385,6 +402,11 @@ int  engine_init(Engine *e, AgentMgr *mgr, const Config *cfg,
                  const char *session_id, const char *project, char *err, size_t errn);
 void engine_free(Engine *e);
 void engine_set_persist(Engine *e, struct EPersist *ep);
+/* Wire MCP tool execution (the session owns the client). */
+void engine_set_mcp(Engine *e,
+                    int (*call)(void *ud, const char *tool, const char *args_json,
+                                char **out, char *err, size_t errn),
+                    void *ud);
 /* drain internal events; fn(ud, event, payload) is called per event */
 void engine_pump(Engine *e, EngPublishFn fn, void *ud);
 /* internal event producer (consumes payload) */
@@ -398,6 +420,8 @@ JVal *engine_status_json(Engine *e);
 
 /* agent-facing operations (PRD 14.2) */
 JVal *engine_agents_json(Engine *e);
+/* Conversation snapshot of one agent (empty name = the session's lead). */
+JVal *engine_agent_history_json(Engine *e, const char *name);
 JVal *engine_agent_json(Engine *e, const char *name_or_id);
 int  engine_agent_create(Engine *e, const char *role, const char *task,
                          unsigned caps, char *name_out, size_t n,

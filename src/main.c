@@ -7,6 +7,7 @@
 #include "headless.h"
 #include "render.h"
 #include "term.h"
+#include "trust.h"
 #include "session/manager.h"
 #include "session/session.h"
 #include "util.h"
@@ -51,6 +52,8 @@ static void usage(void) {
         "  fdx auth set|login <provider> store a provider credential (hidden input)\n"
         "  fdx auth list|status         show stored credentials (masked)\n"
         "  fdx auth remove <provider>   delete a stored credential\n"
+        "  fdx trust list|grant|revoke|status [dir]\n"
+        "                               show or change per-directory workspace trust\n"
         "\n"
         "Execution engine (per session <id>):\n"
         "  fdx execution status|start|interrupt|resume <id> [\"task\"]\n"
@@ -754,6 +757,41 @@ static int cli_main(int argc, char **argv) {
 
 /* ---------- TUI entry ---------- */
 
+/* First interactive run in a directory: ask once, remember Yes per directory.
+ * Returns 1 when the directory is trusted, 0 when the user declined (No/Esc).
+ * Mirrors Claude Code 2.1.336's workspace-trust prompt. */
+static int trust_prompt(App *ap) {
+    ap->state = ST_TRUST;
+    ap->trust_sel = 0;
+    ap->trust_parent_found = trust_parent_trusted(ap->root, ap->trust_parent,
+                                                  sizeof ap->trust_parent);
+    for (;;) {
+        ap->dirty = 1;
+        ui_render(ap);
+        Key k;
+        if (!term_read_key(&k, -1)) {
+            if (term_eof()) return 0;
+            continue;
+        }
+        switch (k.code) {
+            case K_UP: case K_DOWN: case K_TAB:
+                ap->trust_sel = !ap->trust_sel;
+                break;
+            case K_ESC:
+                return 0;
+            case K_ENTER:
+                if (ap->trust_sel == 1) return trust_set(ap->root, 1) == 0;
+                return 0;
+            case K_CHAR:
+                if (k.cp == 'y' || k.cp == 'Y') return trust_set(ap->root, 1) == 0;
+                if (k.cp == 'n' || k.cp == 'N') return 0;
+                break;
+            default:
+                break;
+        }
+    }
+}
+
 static int tui_main(int argc, char **argv, const char *attach_id,
                     const char *resume_id, int resume_picker, int want_continue) {
     if (term_init() != 0) {
@@ -766,6 +804,11 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     pthread_mutex_init(&ap.smgr_mx, NULL);
     config_load(&ap.cfg, NULL);
     config_load_settings(&ap.cfg, ap.root ? ap.root : NULL);
+    snprintf(ap.launch_provider, sizeof ap.launch_provider, "%s", ap.cfg.provider);
+    snprintf(ap.launch_model, sizeof ap.launch_model, "%s", ap.cfg.default_model);
+    snprintf(ap.launch_base_url, sizeof ap.launch_base_url, "%s", ap.cfg.provider_base_url);
+    snprintf(ap.launch_dialect, sizeof ap.launch_dialect, "%s", ap.cfg.dialect);
+    snprintf(ap.launch_key_env, sizeof ap.launch_key_env, "%s", ap.cfg.api_key_env);
     {
         int pm = ux_mode_from_name(ap.cfg.perm_default_mode);
         if (pm >= 0 && (UxMode)pm == UX_MODE_BYPASS && ap.cfg.perm_disable_bypass) {
@@ -785,6 +828,9 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ed_init(&ap.new_ed);
     ed_init(&ap.rename_ed);
     ed_init(&ap.hub_spawn_ed);
+    ed_init(&ap.hub_reply_ed);
+    ed_init(&ap.hub_filter_ed);
+    ed_init(&ap.team_msg_ed);
     ed_init(&ap.resume_ed);
     ed_init(&ap.resume_rename_ed);
     sb_init(&ap.stash);
@@ -816,22 +862,38 @@ static int tui_main(int argc, char **argv, const char *attach_id,
         ap.root = xstrdup(buf);
     }
     ap.root_label = path_tilde(ap.root);
+    /* Workspace trust: the reference asks once per directory and exits on
+     * No/Esc. Nothing in the project is opened before the answer. */
+    int trust_ok = 1;
+    if (!trust_is_trusted(ap.root)) {
+        trust_ok = trust_prompt(&ap);
+        if (!trust_ok) {
+            ap.trust_declined = 1;
+            ap.state = ST_EXIT;
+        }
+    }
     ap.attach_id = attach_id ? xstrdup(attach_id) : NULL;
 
     /* prompt history is per working directory (Claude Code semantics) */
     ap.hist_path = xstrdupf("%s/.local/state/fdx/history-%016llx",
                             fs_home_dir(), (unsigned long long)hash_str(ap.root));
     ed_history_load(&ap.new_ed, ap.hist_path);
+    ap.new_ed.hist_base = ap.new_ed.nh;   /* earlier entries are persisted history */
 
     if (smgr_init(&ap.smgr, &ap.cfg) != 0) {
         term_restore();
         fprintf(stderr, "fdx: runtime directory unavailable\n");
         return 1;
     }
+    /* The TUI owns the terminal: warnings (e.g. an unreachable session's
+     * hello timeout) must go to a file, never onto the screen. */
+    char logpath[700];
+    snprintf(logpath, sizeof logpath, "%s/fdx.log", ap.smgr.rt.logs);
+    if (log_set_file(logpath) != 0) log_set_level(LOG_ERROR);
     app_sync_sessions(&ap);
 
     /* attach to a specific session (fdx session attach <id>) */
-    if (ap.attach_id) {
+    if (trust_ok && ap.attach_id) {
         TuiSession *t = app_session_by_id(&ap, ap.attach_id);
         if (!t) {
             term_restore();
@@ -847,7 +909,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
         }
         ap.cur = t;
         ap.state = ST_CONVERSATION;
-    } else {
+    } else if (trust_ok) {
         /* --continue resolves to the most recent saved conversation */
         char continue_id[64] = "";
         const char *open_id = resume_id;
@@ -912,17 +974,31 @@ static int tui_main(int argc, char **argv, const char *attach_id,
 
     ed_free(&ap.rename_ed);
     ed_free(&ap.hub_spawn_ed);
+    ed_free(&ap.hub_reply_ed);
+    ed_free(&ap.hub_filter_ed);
+    ed_free(&ap.team_msg_ed);
     ed_free(&ap.resume_ed);
     ed_free(&ap.resume_rename_ed);
     free(ap.resume_v);
     free(ap.resume_idx);
     free(ap.rewind_v);
+    for (size_t i = 0; i < ap.trust_n; i++) free(ap.trust_v[i]);
+    free(ap.trust_v);
+    /* The hint must survive the frees below: ap.cur points into ap.sess. */
+    char resume_hint_id[16] = "";
+    if (ap.cur) snprintf(resume_hint_id, sizeof resume_hint_id, "%s", ap.cur->id);
     for (size_t i = 0; i < ap.nsess; i++) tui_free(ap.sess[i]);
     free(ap.sess);
+    free(ap.hub_rows);
+    j_free(ap.subagent_hist);
     smgr_free(&ap.smgr);
+    log_close();
     term_restore();
-    if (ap.cur)
-        printf("Resume this session with: fdx --resume %s\n", ap.cur->id);
+    if (ap.trust_declined)
+        printf("fdx did not start because this folder isn't trusted.\n"
+               "Run fdx again and choose Yes, or run it in another folder.\n");
+    else if (resume_hint_id[0])
+        printf("Resume this session with: fdx --resume %s\n", resume_hint_id);
     free(ap.root);
     free(ap.root_label);
     free(ap.hist_path);
@@ -1055,6 +1131,10 @@ int main(int argc, char **argv) {
     /* credential management needs no session runtime */
     if (argc >= 2 && !strcmp(argv[1], "auth"))
         return auth_cli(argc - 1, argv + 1);
+
+    /* workspace trust is a local sidecar, no session runtime needed */
+    if (argc >= 2 && !strcmp(argv[1], "trust"))
+        return trust_cli(argc - 1, argv + 1);
 
     /* subcommands: fdx session ... / fdx runtime ... / engine groups */
     static const char *groups[] = { "session", "runtime", "execution", "agent",

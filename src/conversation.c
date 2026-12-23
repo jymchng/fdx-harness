@@ -39,9 +39,28 @@ Attachment *att_new(const char *id, const char *content) {
     a->expanded = 0;
     return a;
 }
+Attachment *att_new_image(const char *id, const char *path, size_t bytes) {
+    Attachment *a = xcalloc(1, sizeof *a);
+    a->id = xstrdup(id);
+    a->content = xstrdup("");
+    a->path = xstrdup(path ? path : "");
+    a->bytes = bytes;
+    a->image = 1;
+    return a;
+}
 void att_free(Attachment *a) {
     if (!a) return;
-    free(a->id); free(a->content); free(a);
+    free(a->id); free(a->content); free(a->path); free(a);
+}
+void att_ref(char *buf, size_t n, const Attachment *a) {
+    if (a->image) {
+        snprintf(buf, n, "[Image #%s %s]", a->id, path_base(a->path));
+        return;
+    }
+    if (a->lines > 1)
+        snprintf(buf, n, "[Pasted text #%s +%zu lines]", a->id, a->lines - 1);
+    else
+        snprintf(buf, n, "[Pasted text #%s]", a->id);
 }
 
 static Msg *conv_alloc_msg(Conv *c, MsgType type) {
@@ -98,6 +117,13 @@ void conv_set_activity(Msg *m, const char *summary, const char *detail, ActStatu
     if (detail) {
         free(m->act.detail);
         m->act.detail = *detail ? xstrdup(detail) : NULL;
+        m->act.detail_kind = ACT_DETAIL_TEXT;
+    } else if (st == ACT_DONE || st == ACT_FAIL) {
+        /* A completion that brings no detail must not keep the transient
+         * running text (e.g. "Waiting for the model") under a ✓ row. */
+        free(m->act.detail);
+        m->act.detail = NULL;
+        m->act.detail_kind = ACT_DETAIL_TEXT;
     }
     if ((st == ACT_DONE || st == ACT_FAIL) &&
         (m->act.status == ACT_RUNNING || m->act.status == ACT_PENDING))
@@ -105,10 +131,23 @@ void conv_set_activity(Msg *m, const char *summary, const char *detail, ActStatu
     m->act.status = st;
     m->dirty = 1;
 }
+void conv_set_activity_kind(Msg *m, ActDetailKind kind) {
+    if (!m || m->type != MSG_ACTIVITY || m->act.detail_kind == kind) return;
+    m->act.detail_kind = kind;
+    m->dirty = 1;
+}
+void conv_set_activity_expanded(Msg *m, const char *text) {
+    if (!m || m->type != MSG_ACTIVITY) return;
+    free(m->act.expanded);
+    m->act.expanded = text && *text ? xstrdup(text) : NULL;
+    m->dirty = 1;
+}
+
 static void msg_free(Msg *m) {
     free(m->text);
     free(m->act.summary);
     free(m->act.detail);
+    free(m->act.expanded);
     free(m->atts);
     seglines_free(&m->cache);
     free(m);
@@ -121,6 +160,10 @@ void conv_free_msgs(Conv *c) {
     seglines_free(&c->synth);
     free(c->flat);
     c->flat = NULL;
+    free(c->flat_msg);
+    c->flat_msg = NULL;
+    free(c->flat_link);
+    c->flat_link = NULL;
     c->flat_n = 0;
     c->gen++;   /* the flattened view is stale */
 }
@@ -145,6 +188,10 @@ void conv_truncate(Conv *c, size_t keep) {
     seglines_free(&c->synth);
     free(c->flat);
     c->flat = NULL;
+    free(c->flat_msg);
+    c->flat_msg = NULL;
+    free(c->flat_link);
+    c->flat_link = NULL;
     c->flat_n = 0;
     c->gen++;   /* the flattened view is stale */
 }
@@ -166,7 +213,75 @@ static void push_line(SegLines *sl, SegLine l) {
     sl->lines[sl->n++] = l;
 }
 
+/* A plan shown as a bordered block, like the reference's rejected-plan box.
+ * Long lines are clipped to the pane; the box hugs the widest shown line. */
+static void push_plan_box(SegLines *sl, const char *text, int width, int fg, int attr) {
+    const char *lines[32];
+    size_t lens[32];
+    int n = 0;
+    const char *p = text;
+    while (*p && n < 32) {
+        const char *nl = strchr(p, '\n');
+        lines[n] = p;
+        lens[n] = nl ? (size_t)(nl - p) : strlen(p);
+        n++;
+        if (!nl) break;
+        p = nl + 1;
+    }
+    int inner = 0;
+    for (int i = 0; i < n; i++)
+        if ((int)lens[i] > inner) inner = (int)lens[i];
+    int maxinner = width - 6;
+    if (maxinner < 8) maxinner = 8;
+    if (inner > maxinner) inner = maxinner;
+    SegLine top; memset(&top, 0, sizeof top);
+    seg_add(&top, "  ╭", FG_GRAY, AT_DIM);
+    for (int i = 0; i < inner + 2; i++) seg_add(&top, "─", FG_GRAY, AT_DIM);
+    seg_add(&top, "╮", FG_GRAY, AT_DIM);
+    push_line(sl, top);
+    for (int i = 0; i < n; i++) {
+        SegLine d; memset(&d, 0, sizeof d);
+        seg_add(&d, "  │ ", fg, attr);
+        char *line = xstrndup(lines[i], lens[i]);
+        char *cut = ellipsize(line, inner);
+        seg_add(&d, cut, fg, attr);
+        int pad = inner - (int)str_disp_width(cut);
+        for (int j = 0; j < pad; j++) seg_add(&d, " ", fg, attr);
+        seg_add(&d, " │", fg, attr);
+        push_line(sl, d);
+        free(cut); free(line);
+    }
+    SegLine bot; memset(&bot, 0, sizeof bot);
+    seg_add(&bot, "  ╰", FG_GRAY, AT_DIM);
+    for (int i = 0; i < inner + 2; i++) seg_add(&bot, "─", FG_GRAY, AT_DIM);
+    seg_add(&bot, "╯", FG_GRAY, AT_DIM);
+    push_line(sl, bot);
+}
+
 static void build_attachment_box(SegLines *sl, int width, Attachment *a) {
+    if (a->image) {
+        SegLine l; memset(&l, 0, sizeof l);
+        char head[160];
+        snprintf(head, sizeof head, "  ┌─ image %s ─", path_base(a->path));
+        seg_add(&l, head, FG_GRAY, AT_DIM);
+        push_line(sl, l);
+        memset(&l, 0, sizeof l);
+        seg_add(&l, "  │ ", FG_GRAY, AT_DIM);
+        seg_add(&l, a->path, FG_DEFAULT, 0);
+        push_line(sl, l);
+        memset(&l, 0, sizeof l);
+        char size[64];
+        snprintf(size, sizeof size, "  │ %.1f KB", (double)a->bytes / 1024.0);
+        seg_add(&l, size, FG_GRAY, AT_DIM);
+        push_line(sl, l);
+        memset(&l, 0, sizeof l);
+        seg_add(&l, "  │ image input is not supported by this provider", FG_YELLOW, AT_DIM);
+        push_line(sl, l);
+        memset(&l, 0, sizeof l);
+        seg_add(&l, "  └────────────────", FG_GRAY, AT_DIM);
+        push_line(sl, l);
+        return;
+    }
     int inner = width - 8;
     if (inner > 56) inner = 56;
     if (inner < 8) inner = 8;
@@ -739,7 +854,7 @@ static size_t md_list_block(Md *md, char **lines, size_t n, size_t i) {
         its[k].level = (int)depth - 1;
     }
     for (size_t k = 0; k < ni; k++) {
-        int indent = 2 + 3 * its[k].level;
+        int indent = 2 + 2 * its[k].level;
         Sb pre, con;
         sb_init(&pre); sb_init(&con);
         for (int s = 0; s < indent; s++) { sb_addch(&pre, ' '); sb_addch(&con, ' '); }
@@ -792,10 +907,42 @@ static void md_code_line(Md *md, const char *s) {
     }
 }
 
+typedef struct { char *label; char *url; } MdLink;
+
+/* Collect [label](url) pairs from the raw markdown. Images are skipped. */
+static void md_collect_links(const char *text, MdLink **out, size_t *n) {
+    *out = NULL; *n = 0;
+    size_t cap = 0;
+    for (const char *p = text; *p; p++) {
+        if (p[0] == '!' && p[1] == '[') continue;
+        if (*p != '[') continue;
+        const char *lb = p + 1, *q = lb;
+        while (*q && *q != ']') q++;
+        if (!*q || q[1] != '(') continue;
+        const char *u = q + 2, *e = u;
+        while (*e && *e != ')') e++;
+        if (!*e || e == u || q == lb) continue;
+        if (*n == cap) { cap = cap ? cap * 2 : 4; *out = xrealloc(*out, cap * sizeof **out); }
+        (*out)[*n].label = xstrndup(lb, (size_t)(q - lb));
+        (*out)[*n].url = xstrndup(u, (size_t)(e - u));
+        (*n)++;
+        p = e;
+    }
+}
+
+static void md_apply_links(SegLines *out, size_t start, MdLink *links, size_t n) {
+    for (size_t k = 0; k < n; k++)
+        for (size_t i = start; i < out->n; i++)
+            segline_set_link(&out->lines[i], links[k].label, links[k].url);
+}
+
 static void md_render(SegLines *out, int width, const char *text, int cont) {
     /* A continued reply block keeps the 2-column indent instead of a new
      * ● bullet: the reference marks the start of a reply once (CC 29/32). */
     Md md = { out, width, cont ? 0 : 1 };
+    size_t first = out->n;
+    MdLink *links = NULL; size_t nlinks = 0;
+    if (ux_hyperlinks_supported()) md_collect_links(text ? text : "", &links, &nlinks);
     size_t n = 0;
     char **lines = md_split(text ? text : "", &n);
     size_t i = 0;
@@ -840,6 +987,9 @@ static void md_render(SegLines *out, int width, const char *text, int cont) {
     }
     for (size_t k = 0; k < n; k++) free(lines[k]);
     free(lines);
+    if (nlinks) md_apply_links(out, first, links, nlinks);
+    for (size_t k = 0; k < nlinks; k++) { free(links[k].label); free(links[k].url); }
+    free(links);
 }
 
 static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
@@ -878,7 +1028,7 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
                 seg_add(&l, tsbuf, FG_GRAY, AT_DIM);
                 seg_add(&l, "> ", FG_DEFAULT, AT_BOLD);
                 char ref[128];
-                snprintf(ref, sizeof ref, "[Pasted text #%s +%zu lines]", at->id, at->lines);
+                att_ref(ref, sizeof ref, at);
                 seg_add(&l, ref, FG_CYAN, 0);
                 push_line(&m->cache, l);
                 if (at->expanded) build_attachment_box(&m->cache, width, at);
@@ -910,6 +1060,7 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
             SegLine l; memset(&l, 0, sizeof l);
             const char *summ = m->act.summary && *m->act.summary ? m->act.summary : "Working";
             if (m->act.status == ACT_RUNNING) {
+                if (show_ts) seg_add(&l, tsbuf, FG_GRAY, AT_DIM);
                 seg_add(&l, "⏺ ", ux_color(UXC_ACCENT), AT_BOLD);
                 seg_add(&l, summ, ux_color(UXC_ACCENT), AT_BOLD);
                 if (spin) {
@@ -926,6 +1077,7 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
                 break;
             }
             /* pending / done / fail */
+            if (show_ts) seg_add(&l, tsbuf, FG_GRAY, AT_DIM);
             seg_add(&l, "⏺ ", m->act.status == ACT_FAIL ? ux_color(UXC_ERROR) : ux_color(UXC_ACCENT), AT_BOLD);
             seg_add(&l, summ, bodyfg, AT_BOLD);
             if (m->act.status == ACT_DONE && m->act.elapsed >= 0) {
@@ -942,6 +1094,10 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
             if (m->act.detail && *m->act.detail) {
                 int fg = m->act.status == ACT_FAIL ? ux_color(UXC_ERROR) : FG_GRAY;
                 int attr = m->act.status == ACT_FAIL ? 0 : AT_DIM;
+                if (m->act.detail_kind == ACT_DETAIL_PLAN) {
+                    push_plan_box(&m->cache, m->act.detail, width, FG_DEFAULT, 0);
+                    goto detail_done;
+                }
                 /* split detail lines; collapse long output like Claude Code */
                 size_t dlen = strlen(m->act.detail);
                 size_t total = count_lines(m->act.detail);
@@ -954,13 +1110,19 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
                     size_t ll = nl ? (size_t)(nl - p) : strlen(p);
                     SegLine d; memset(&d, 0, sizeof d);
                     seg_add(&d, shown == 0 ? "  ⎿ " : "    ", fg, attr);
+                    int line_fg = fg, line_attr = attr;
+                    if (m->act.detail_kind == ACT_DETAIL_DIFF && m->act.status != ACT_FAIL && ll > 0) {
+                        if (p[0] == '+') { line_fg = ux_color(UXC_SUCCESS); line_attr = 0; }
+                        else if (p[0] == '-') { line_fg = ux_color(UXC_ERROR); line_attr = 0; }
+                        else if (p[0] == '@') { line_fg = ux_color(UXC_ACCENT); line_attr = AT_DIM; }
+                    }
                     if ((int)ll > width - 4 && width > 8) {
                         char *tr = xstrndup(p, ll);
                         char *cut = ellipsize(tr, width - 6);
-                        seg_add(&d, cut, fg, attr);
+                        seg_add(&d, cut, line_fg, line_attr);
                         free(cut); free(tr);
                     } else {
-                        seg_addn(&d, p, ll, fg, attr);
+                        seg_addn(&d, p, ll, line_fg, line_attr);
                     }
                     push_line(&m->cache, d);
                     shown++;
@@ -974,6 +1136,31 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
                     seg_add(&d, "    ", FG_GRAY, AT_DIM);
                     seg_add(&d, note, FG_GRAY, AT_DIM);
                     push_line(&m->cache, d);
+                }
+            detail_done: ;
+            }
+            /* The detailed transcript additionally carries the full tool
+             * arguments and result; the normal view never renders it. */
+            if (expand_all && m->act.expanded && *m->act.expanded) {
+                const char *p = m->act.expanded;
+                int first = 1;
+                while (*p) {
+                    const char *nl = strchr(p, '\n');
+                    size_t ll = nl ? (size_t)(nl - p) : strlen(p);
+                    SegLine d; memset(&d, 0, sizeof d);
+                    seg_add(&d, first ? "  \xe2\x87\x92 " : "    ", FG_GRAY, AT_DIM);
+                    if ((int)ll > width - 4 && width > 8) {
+                        char *tr = xstrndup(p, ll);
+                        char *cut = ellipsize(tr, width - 6);
+                        seg_add(&d, cut, FG_GRAY, AT_DIM);
+                        free(cut); free(tr);
+                    } else {
+                        seg_addn(&d, p, ll, FG_GRAY, AT_DIM);
+                    }
+                    push_line(&m->cache, d);
+                    first = 0;
+                    if (!nl) break;
+                    p = nl + 1;
                 }
             }
             break;
@@ -999,9 +1186,56 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
         }
     }
     m->cache_w = width;
+    m->act_expand = expand_all;
     m->cache_cont = cont;
     m->cache_sep = sep;
     m->dirty = 0;
+}
+
+char *conv_copy_block(const Msg *m, const char **kind) {
+    if (kind) *kind = "text";
+    if (!m) return NULL;
+    switch (m->type) {
+        case MSG_ACTIVITY: {
+            const char *text = NULL;
+            const char *label = "tool output";
+            if (m->act.expanded && m->act.expanded[0]) {
+                text = m->act.expanded;
+            } else if (m->act.detail && m->act.detail[0]) {
+                text = m->act.detail;
+                if (m->act.detail_kind == ACT_DETAIL_DIFF) label = "diff";
+            } else if (m->act.summary && m->act.summary[0]) {
+                text = m->act.summary;
+            }
+            if (!text) return NULL;
+            if (kind) *kind = label;
+            return xstrdup(text);
+        }
+        case MSG_ERROR:
+            if (!m->text || !m->text[0]) return NULL;
+            if (kind) *kind = "error";
+            return xstrdup(m->text);
+        case MSG_AGENT:
+            if (!m->text || !m->text[0]) return NULL;
+            if (kind) *kind = strstr(m->text, "```") ? "code" : "message";
+            return xstrdup(m->text);
+        case MSG_SYSTEM:
+            if (!m->text || !m->text[0]) return NULL;
+            if (kind) *kind = "message";
+            return xstrdup(m->text);
+        default:
+            return NULL;
+    }
+}
+
+int conv_line_msg(Conv *c, size_t line) {
+    if (!c || !c->flat_msg || line >= c->flat_n) return -1;
+    return c->flat_msg[line];
+}
+
+const char *conv_line_link(Conv *c, size_t line) {
+    if (!c || !c->flat_link || line >= c->flat_n) return NULL;
+    return c->flat_link[line];
 }
 
 size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
@@ -1022,9 +1256,10 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
          * separate agent response from the one before it. */
         int sep = pv && m->type == MSG_AGENT &&
                   (pv->type == MSG_USER || pv->type == MSG_AGENT);
-        if (m->dirty || m->cache_w != width || m->act_expand != expand_all ||
+        int ea = expand_all || m->force_expand;
+        if (m->dirty || m->cache_w != width || m->act_expand != ea ||
             m->cache_cont != cont || m->cache_sep != sep) {
-            msg_build_cache(m, width, spin, expand_all, expand_all, cont, sep);
+            msg_build_cache(m, width, spin, ea, ea, cont, sep);
             rebuilt = 1;
         }
         total += m->cache.n;
@@ -1076,19 +1311,36 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
         }
     }
     SegLine **arr = xmalloc((total + nruns + 1) * sizeof *arr);
+    int *marr = xmalloc((total + nruns + 1) * sizeof *marr);
+    const char **larr = xmalloc((total + nruns + 1) * sizeof *larr);
     size_t k = 0, si = 0;
     for (size_t i = 0; i < c->n; i++) {
         if (runlen[i] == 0) continue;          /* consumed by the run head */
         size_t r = runlen[i];
-        for (size_t j = 0; j < c->msgs[i]->cache.n; j++)
-            arr[k++] = &c->msgs[i]->cache.lines[j];
-        if (r >= 3 && si < nruns)
-            arr[k++] = &c->synth.lines[si++];
+        for (size_t j = 0; j < c->msgs[i]->cache.n; j++) {
+            SegLine *l = &c->msgs[i]->cache.lines[j];
+            arr[k] = l;
+            marr[k] = (int)i;
+            larr[k] = NULL;
+            for (size_t q = 0; q < l->n; q++)
+                if (l->segs[q].link) { larr[k] = l->segs[q].link; break; }
+            k++;
+        }
+        if (r >= 3 && si < nruns) {
+            arr[k] = &c->synth.lines[si++];
+            marr[k] = (int)i;
+            larr[k] = NULL;
+            k++;
+        }
         i += r - 1;
     }
     free(runlen);
     free(c->flat);
+    free(c->flat_msg);
+    free(c->flat_link);
     c->flat = arr;
+    c->flat_msg = marr;
+    c->flat_link = larr;
     c->flat_n = k;
     c->flat_w = width;
     c->flat_expand = expand_all;

@@ -51,6 +51,8 @@ typedef struct PermRuleSet {
 typedef struct Config {
     char theme[16];
     int  show_timestamps;
+    int  clipboard;                   /* [ui] clipboard / FDX_CLIPBOARD */
+    int  tab_width;                   /* [ui] tab_width / FDX_TAB_WIDTH */
     int  auto_scroll;
 
     char default_model[64];
@@ -58,6 +60,9 @@ typedef struct Config {
     char provider_base_url[256];
     char dialect[FDX_DIALECT_MAX];     /* explicit wire dialect, "" = auto */
     char api_key_env[FDX_KEY_ENV_MAX]; /* explicit API-key env var, "" = auto */
+    char web_search_url[512];          /* [web] search_url / FDX_WEB_SEARCH_URL */
+    char web_search_allow[512];        /* comma-separated domain allow list */
+    char web_search_deny[512];         /* comma-separated domain deny list */
     int  nproviders;                  /* custom "providers" definitions */
     CustomProvider providers[FDX_MAX_CUSTOM_PROVIDERS];
     int  discover_models;             /* GET <baseUrl>/models for the /model picker */
@@ -79,6 +84,7 @@ typedef struct Config {
     /* Phase 2: multi-session runtime limits (PRD section 17) */
     int  max_sessions;
     int  max_clients_per_session;
+    int  auto_respawn;                /* respawn a dead hub session (default on) */
     long max_message_size;
     long client_queue_limit;
     int  startup_timeout_seconds;
@@ -218,6 +224,9 @@ int config_perm_mode_index(const char *name);
 
 /* Look up a custom provider definition by (normalized) id; NULL when absent. */
 const CustomProvider *config_provider_find(const Config *c, const char *id);
+/* Whether the configured provider can carry image content blocks. The mock
+ * provider cannot; anthropic/openai dialects (and auto HTTP providers) can. */
+int config_supports_images(const Config *c);
 /* Apply the custom definition of c->provider to the explicit fields that are
  * still empty (base URL, dialect, key env). Called after settings load. */
 void config_apply_provider(Config *c);

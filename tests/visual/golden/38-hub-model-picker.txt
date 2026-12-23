@@ -1,0 +1,24 @@
+ ▟██████▙  fdx X.Y.Z
+ █  ✻   █  Agents Hub · 1 session · 1 completed
+ ▜██████▛  /tmp/fdx_vis_TMP
+  Completed
+  Finished sessions wait here for review
+  ❯ ✓ session-XXXXXXXX                                                      DONE
+      hello
+
+
+
+
+
+
+  ❯ mock/default ✔                   model · current
+    anthropic/claude-opus-5-5        model · Anthropic · 200k ctx · Messages A…
+    anthropic/claude-sonnet-5        model · Anthropic · 200k ctx · Messages A…
+    xai/grok-4                       model · xAI · 131k ctx · OpenAI-compatibl…
+    opencode/default                 model · OpenCode · OpenAI-compatible · co…
+    openai/gpt-5                     model · OpenAI · 128k ctx · OpenAI-compat…
+    google/gemini-2.5-pro            model · Google · 1m ctx · OpenAI-compatib…
+    default                          model · Reset to configured default
+
+
+  enter attach · space reply · tab details · ? help · ctrl+f filter · m model

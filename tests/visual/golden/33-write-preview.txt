@@ -1,0 +1,24 @@
+
+  Outline of what I see:
+
+  - (no obvious top-level definitions found)
+
+  Tell me what to do with it — e.g. 'search usage of it' or 'add a comment to
+  README.md'.
+> create notes.txt
+
+● I'll create notes.txt with a starter template. This will ask for your approval
+  first.
+⏺ Working  ·
+  ⎿ Creating file
+⏺ Created notes.txt  ✓
+  ⎿ 1 created by fdx agent on <TIMESTAMP>
+    2 task: create notes.txt
+    … +1 lines (ctrl+o to expand)
+  Created notes.txt.
+
+  Type /diff to review the change, or ask me to edit it further.
+────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

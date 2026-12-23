@@ -45,6 +45,9 @@ static JVal *msg_to_json(Msg *m) {
     if (m->type == MSG_ACTIVITY) {
         j_obj_set(o, "summary", j_str(m->act.summary ? m->act.summary : ""));
         j_obj_set(o, "detail", j_str(m->act.detail ? m->act.detail : ""));
+        j_obj_set(o, "detail_kind", j_str(m->act.detail_kind == ACT_DETAIL_DIFF ? "diff" :
+                                       m->act.detail_kind == ACT_DETAIL_PLAN ? "plan" : "text"));
+        j_obj_set(o, "expanded", j_str(m->act.expanded ? m->act.expanded : ""));
         const char *st = m->act.status == ACT_RUNNING ? "running"
                        : m->act.status == ACT_DONE ? "done"
                        : m->act.status == ACT_FAIL ? "failed" : "pending";
@@ -203,21 +206,34 @@ int sagent_send_message(FdxSession *s, const char *text, JVal *attachments, int 
     if (!a) return -1;
     *queued = 0;
 
-    /* build the full prompt: text + pasted-attachment sections */
+    /* Build the full prompt (text + attachment sections) and the display
+     * version. Image data travels as a marker the provider turns into a real
+     * image block; it must never enter the visible conversation or storage. */
     Sb prompt; sb_init(&prompt);
+    Sb display; sb_init(&display);
     sb_add(&prompt, text);
+    sb_add(&display, text);
     size_t natt = j_arr_len(attachments);
     for (size_t i = 0; i < natt; i++) {
         JVal *at = j_arr_get(attachments, i);
         const char *name = j_as_str(j_obj_get(at, "name"), "");
+        const char *kind = j_as_str(j_obj_get(at, "kind"), "text");
+        if (!strcmp(kind, "image")) {
+            const char *media = j_as_str(j_obj_get(at, "media_type"), "image/png");
+            const char *data = j_as_str(j_obj_get(at, "data"), "");
+            if (*data) sb_addf(&prompt, "\x01" "FDXIMG:%s:%s\x01", media, data);
+            continue;
+        }
         const char *content = j_as_str(j_obj_get(at, "content"), "");
         sb_addf(&prompt, "\n\n--- %s ---\n%s\n--- end ---",
+                name && *name ? name : "Attachment", content);
+        sb_addf(&display, "\n\n--- %s ---\n%s\n--- end ---",
                 name && *name ? name : "Attachment", content);
     }
 
     pthread_mutex_lock(&a->mx);
     size_t nch_before = a->nch;
-    Msg *m = conv_add_user(&a->conv, prompt.s, NULL, 0);
+    Msg *m = conv_add_user(&a->conv, display.s, NULL, 0);
     int busy = (a->status == AG_WORKING || a->status == AG_WAITING);
     /* checkpoint: this user message is a rewind target, and the changes it
      * causes start at the current count */
@@ -236,6 +252,7 @@ int sagent_send_message(FdxSession *s, const char *text, JVal *attachments, int 
     storage_save_agent(a);
     storage_save_message(a, m);
     free(prompt.s);
+    free(display.s);
 
     if (busy) {
         *queued = 1;
@@ -350,11 +367,17 @@ static void pump_activity(FdxSession *s) {
     pthread_mutex_lock(&a->mx);
     char summary[512] = "";
     char opcopy[256] = "";
+    char detailcopy[4096] = "";
+    char expandedcopy[16384] = "";
+    ActDetailKind dkind = ACT_DETAIL_TEXT;
     ActStatus st = ACT_PENDING;
     for (size_t i = a->conv.n; i > 0; i--) {
         Msg *m = a->conv.msgs[i - 1];
         if (m->type == MSG_ACTIVITY) {
             if (m->act.summary) snprintf(summary, sizeof summary, "%s", m->act.summary);
+            if (m->act.detail) snprintf(detailcopy, sizeof detailcopy, "%s", m->act.detail);
+            if (m->act.expanded) snprintf(expandedcopy, sizeof expandedcopy, "%s", m->act.expanded);
+            dkind = m->act.detail_kind;
             st = m->act.status;
             break;
         }
@@ -365,9 +388,17 @@ static void pump_activity(FdxSession *s) {
     if (a->op) snprintf(opcopy, sizeof opcopy, "%s", a->op);
     pthread_mutex_unlock(&a->mx);
 
-    if (strcmp(summary, s->last_activity) == 0) return;
+    /* Hash the detail and status too: a preview can land while the summary
+     * stays the same, and skipping it would leave the mirror stale. */
+    unsigned long hash = (unsigned long)st + 1;
+    for (const char *q = detailcopy; *q; q++)
+        hash = (hash ^ (unsigned char)*q) * 1099511628211UL;
+    for (const char *q = expandedcopy; *q; q++)
+        hash = (hash ^ (unsigned char)*q) * 1099511628211UL;
+    if (strcmp(summary, s->last_activity) == 0 && hash == s->last_detail_hash) return;
     int had = s->last_activity[0] != 0;
     snprintf(s->last_activity, sizeof s->last_activity, "%s", summary);
+    s->last_detail_hash = hash;
 
     if (had && summary[0]) {
         /* coarse tool events (PRD 9.5): activity transitions */
@@ -378,6 +409,10 @@ static void pump_activity(FdxSession *s) {
     JVal *pl = j_obj();
     j_obj_set(pl, "operation", j_str(opcopy));
     j_obj_set(pl, "description", j_str(summary));
+    j_obj_set(pl, "detail", j_str(detailcopy));
+    j_obj_set(pl, "detail_kind", j_str(dkind == ACT_DETAIL_DIFF ? "diff" :
+                                        dkind == ACT_DETAIL_PLAN ? "plan" : "text"));
+    j_obj_set(pl, "expanded", j_str(expandedcopy));
     j_obj_set(pl, "status", j_str(
         st == ACT_RUNNING ? "running" : st == ACT_DONE ? "done"
       : st == ACT_FAIL ? "failed" : "pending"));
@@ -421,6 +456,7 @@ static void pump_status(FdxSession *s) {
             sess_publish(s, "agent.message.completed", pl);
         }
         s->last_activity[0] = 0;
+        s->last_detail_hash = 0;
     }
     sess_sync_state(s);
 }
@@ -480,6 +516,7 @@ static void pump_approval(FdxSession *s) {
             j_obj_set(pl, "title", j_str(req->title));
             j_obj_set(pl, "target", j_str(req->target));
             j_obj_set(pl, "reason", j_str(req->reason));
+            if (req->preview) j_obj_set(pl, "preview", j_str(req->preview));
             j_obj_set(pl, "destructive", j_bool(req->destructive));
             j_obj_set(pl, "kind", j_str(req->kind[0] ? req->kind : "tool"));
             if (req->plan) j_obj_set(pl, "plan", j_str(req->plan));

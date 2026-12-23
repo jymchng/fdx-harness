@@ -9,6 +9,8 @@ typedef struct {
     Sb buf;
     size_t cur;        /* byte offset, always on a codepoint boundary */
     char **hist; size_t nh, hcap;
+    size_t hist_base;  /* nh when persisted history was loaded: entries from
+                        * hist_base on were submitted in this session */
     int hist_idx;      /* -1 = not browsing */
     Sb draft;          /* saved draft while browsing */
     int browsing;
@@ -49,6 +51,9 @@ EdSendKind ed_send_kind(const char *text);
 char *ed_submit(Editor *e);
 void ed_history_prev(Editor *e);
 void ed_history_next(Editor *e);
+/* When the editor is browsing history, write the `History N/M` rule label
+ * (N = 1-based position from the oldest, M = entries) and return 1. */
+int ed_history_label(const Editor *e, char *buf, size_t n);
 /* number of hard-wrapped display lines the content needs at given width */
 int ed_count_lines(Editor *e, int width);
 /* word boundary before cursor (for @ token detection): returns byte offset of
@@ -93,6 +98,9 @@ int ed_backslash_newline(Editor *e);
 #define ED_HISTORY_MAX 200
 int ed_history_load(Editor *e, const char *path);          /* entries added */
 int ed_history_append(const char *path, const char *text); /* 0 = ok */
+/* Reads a history file into a malloc'd array (oldest first); the caller
+ * frees each string and the array. Used for the "everywhere" search scope. */
+char **ed_history_read(const char *path, size_t *n);
 
 /* --- external editor handoff (Ctrl+X Ctrl+E) ---
  * ed_draft_write() writes the draft to an open descriptor (0 = ok, -1 = error).

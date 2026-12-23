@@ -15,7 +15,7 @@ Sources: official docs `[DOCS]`; fdx code `src/app.c` (`app_popup_*`),
 | `#` (start) | memory note | — | Adapted (session notes store) |
 | `:` | emoji shortcode | emoji table | Pending (P3) |
 | Ctrl+V | clipboard image chip | clipboard | Adapted (chip + provider notice) |
-| bracketed paste | `[Pasted text #N +K lines]` chip | clipboard stream | Exact (thresholds 800/3) |
+| bracketed paste | `[Pasted text #N]` / `[Pasted text #N +K lines]` chip (K = lines after the first) | clipboard stream | Exact (thresholds 800/3) |
 
 ## Mention → context resolution (must not be decorative) `[FDX]`
 
@@ -45,23 +45,41 @@ read) — the UI never fakes success.
 - Candidates (`src/fileindex.c`): in a git work tree, tracked plus untracked
   files with ignore rules applied, including nested repositories and
   submodules; elsewhere a directory walk that skips VCS metadata and common
-  build directories. Directories themselves are not offered (the reference
-  does offer them) `[DEVIATION]`.
+  build directories. Directories are offered too, with a trailing `/`
+  (`src/`), matching the reference's `+ src/` rows.
+- The list also carries picker-only rows, ranked together with the paths:
+  agents (`* lead (agent)` plus a description, one per `AgentRole`), skill
+  paths (`<skill dir>/` and `<skill dir>/SKILL.md` for every discovered
+  skill) and MCP resource topics (`◇ <uri>` plus the resource description,
+  read from the session's `resources/list`). Agents are offered only for a
+  non-empty query; an empty query lists paths first and topics last, like
+  the reference.
 - The index is built on a worker thread, cached for the session and refreshed
   each time the picker opens. The menu shows `indexing files…` until the first
   list exists.
-- Limits: 50,000 files, 16 MB of path text and 30 s per build. When one is hit
-  the menu says that only the first N files are indexed.
+- Limits: 50,000 files, 16 MB of path text and 30 s per build (directories are
+  indexed alongside the files and do not consume the file cap). When one is
+  hit the menu says that only the first N files are indexed.
 - Symlinked directories are never entered; a symlink is offered only if it
   resolves to a regular file inside the project.
 - Ranking: basename prefix, basename substring, path substring, subsequence;
-  then shorter paths, then byte order. ASCII case is ignored. The best 200 are
-  selectable; the badge counts all matches.
+  then shorter text, then byte order. ASCII case is ignored. Because a
+  directory's basename keeps its trailing slash, `@src` ranks `src/` before
+  `src/main.c`, and a deeper directory before its children. The `(agent)`
+  suffix is part of the name, so `@a` or `@gen` match every agent, as in the
+  reference. The best 200 are selectable; the badge counts all matches.
 - Every edit filters the full list again, so Backspace widens the results.
-- Keys: ↑↓ select · Tab/Enter accept · Esc close. Enter sends the prompt when
-  the mention is already a complete path or nothing matches, as in the
-  reference. Other editing keys close the menu and act normally.
-- Insertion: `@path` plus a space; `@"my path"` when the path has blanks.
+- Keys: ↑↓ select · Tab/Enter accept · Esc close. Tab first extends the input
+  to the longest common prefix of the visible rows when that is longer than
+  what was typed (`@topic` -> `@instabox://topic/`) and keeps the menu open;
+  otherwise it accepts the selection. Enter always accepts the selection,
+  and sends the prompt when the mention is already a complete path or
+  nothing matches, as in the reference. Other editing keys close the menu
+  and act normally.
+- Insertion: `@path` plus a space; `@"my path"` when the path has blanks. A
+  directory is inserted with its trailing slash (`@src/ `), a topic as its
+  URI, and an agent row quoted with its label (`@"lead (agent)" `), as the
+  reference does.
 - Cross-session mentions (reference v2.1.232+ suggests live sessions
   after `@`+letter): fdx's equivalent is the Agents Hub (Ctrl+G) —
   different surface, same capability class `[DEVIATION]`.
@@ -69,8 +87,9 @@ read) — the UI never fakes success.
 ## Paste chip behavior `[DOCS]`+`[FDX]`
 
 - Thresholds: >800 chars or >3 lines collapse to
-  `[Pasted text #N +K lines]` (exact reference format; aligned this
-  session — writer, conversation renderer and submit parser all use the
+  `[Pasted text #N]` (one line) or `[Pasted text #N +K lines]` (K = lines
+  after the first; reference format verified against 2.1.336; writer,
+  conversation renderer and submit parser all use the
   same string so history recall resends correctly).
 - Editing: deleting across a chip removes it whole; Ctrl+Y restores.
 - Expansion: toggling the last attachment expands a boxed preview in the

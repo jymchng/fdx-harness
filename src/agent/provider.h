@@ -23,6 +23,12 @@ typedef struct AgentOps {
     void (*brk)(void *ud);
     /* current operation description (shows as "⠋ <desc>" while running) */
     void (*op)(void *ud, const char *desc);
+    /* Optional: a transient failure is being retried. attempt is the
+     * upcoming attempt (2-based), delay_ms the wait before it, reason a
+     * short label such as "HTTP 429 · Retry-After". The wait is cancellable
+     * through cancel, so the UI can offer an interrupt. */
+    void (*retry)(void *ud, int attempt, int max_attempts, long delay_ms,
+                  const char *reason);
     /* request a tool execution. name/p/q/r semantics per tool:
          list   p=directory        read    p=file
          search p=term             git     p=status|diff|log

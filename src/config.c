@@ -19,6 +19,8 @@ void config_defaults(Config *c) {
     hooks_init(&c->hooks);
     snprintf(c->theme, sizeof c->theme, "dark");
     c->show_timestamps = 0;
+    c->clipboard = 1;
+    c->tab_width = 4;
     c->auto_scroll = 1;
     snprintf(c->default_model, sizeof c->default_model, "default");
     snprintf(c->provider, sizeof c->provider, "mock");
@@ -38,6 +40,7 @@ void config_defaults(Config *c) {
     /* Phase 2 runtime limits (PRD section 17) */
     c->max_sessions = 8;
     c->max_clients_per_session = 4;
+    c->auto_respawn = 1;
     c->max_message_size = 8388608l;          /* 8 MiB */
     c->client_queue_limit = 1048576l;        /* 1 MiB */
     c->startup_timeout_seconds = 10;
@@ -133,6 +136,8 @@ static void apply(Config *c, const char *section, const char *key, const char *v
     } else if (!strcmp(section, "ui")) {
         if (!strcmp(key, "animation")) c->animation = bval;
         else if (!strcmp(key, "show_activity")) c->show_activity = bval;
+        else if (!strcmp(key, "clipboard")) c->clipboard = bval;
+        else if (!strcmp(key, "tab_width")) c->tab_width = ival > 0 ? ival : 4;
     } else if (!strcmp(section, "permissions")) {
         /* one block for every [permissions] key: a second `else if` for the
          * same section would be unreachable and silently drop keys */
@@ -150,9 +155,17 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         else if (!strcmp(key, "auto_approve_reads")) c->auto_approve_reads = bval;
         else if (!strcmp(key, "auto_approve_writes")) c->auto_approve_writes = bval;
         else if (!strcmp(key, "auto_approve_commands")) c->auto_approve_commands = bval;
+    } else if (!strcmp(section, "web")) {
+        if (!strcmp(key, "search_url"))
+            snprintf(c->web_search_url, sizeof c->web_search_url, "%s", val);
+        else if (!strcmp(key, "search_allow_domains"))
+            snprintf(c->web_search_allow, sizeof c->web_search_allow, "%s", val);
+        else if (!strcmp(key, "search_deny_domains"))
+            snprintf(c->web_search_deny, sizeof c->web_search_deny, "%s", val);
     } else if (!strcmp(section, "sessions")) {
         if (!strcmp(key, "max_sessions")) c->max_sessions = ival > 0 ? ival : 8;
         else if (!strcmp(key, "max_clients_per_session")) c->max_clients_per_session = ival > 0 ? ival : 4;
+        else if (!strcmp(key, "auto_respawn")) c->auto_respawn = bval;
     } else if (!strcmp(section, "ipc")) {
         if (!strcmp(key, "max_message_size")) c->max_message_size = ival > 1024 ? ival : 8388608l;
         else if (!strcmp(key, "client_queue_limit")) c->client_queue_limit = ival > 1024 ? ival : 1048576l;
@@ -230,7 +243,16 @@ static void apply_env_overrides(Config *c) {
     if (de && *de) config_set_dialect(c, de);
     const char *ke = getenv("FDX_API_KEY_ENV");
     if (ke && *ke) snprintf(c->api_key_env, sizeof c->api_key_env, "%s", ke);
+    const char *wsu = getenv("FDX_WEB_SEARCH_URL");
+    if (wsu && *wsu) snprintf(c->web_search_url, sizeof c->web_search_url, "%s", wsu);
+    const char *wsa = getenv("FDX_WEB_SEARCH_ALLOW_DOMAINS");
+    if (wsa) snprintf(c->web_search_allow, sizeof c->web_search_allow, "%s", wsa);
+    const char *wsd = getenv("FDX_WEB_SEARCH_DENY_DOMAINS");
+    if (wsd) snprintf(c->web_search_deny, sizeof c->web_search_deny, "%s", wsd);
+    c->clipboard = env_bool(getenv("FDX_CLIPBOARD"), c->clipboard);
+    { const char *tw = getenv("FDX_TAB_WIDTH"); if (tw && *tw) c->tab_width = atoi(tw) > 0 ? atoi(tw) : 4; }
     c->discover_models = env_bool(getenv("FDX_DISCOVER_MODELS"), c->discover_models);
+    c->auto_respawn = env_bool(getenv("FDX_AUTO_RESPAWN"), c->auto_respawn);
     const char *pme = getenv("FDX_PERMISSION_MODE");
     if (pme && *pme) snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", pme);
 }
@@ -1423,4 +1445,17 @@ int config_perm_settings_add(const char *path, const char *list, const char *rul
     if (fclose(out) != 0) rc = -1;
     free(dump);
     return rc;
+}
+
+int config_supports_images(const Config *c) {
+    if (!c) return 0;
+    if (!strcmp(c->provider, "mock")) return 0;
+    const char *d = c->dialect;
+    if (!d[0]) {
+        if (!strcmp(c->provider, "anthropic")) d = "anthropic";
+        else if (!strcmp(c->provider, "openai")) d = "openai";
+    }
+    if (!strcmp(d, "anthropic") || !strcmp(d, "openai")) return 1;
+    /* An HTTP provider with auto dialect still speaks one of the two. */
+    return c->provider_base_url[0] != 0 || d[0] == 0;
 }

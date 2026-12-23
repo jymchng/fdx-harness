@@ -1,16 +1,16 @@
  ▟██████▙  fdx X.Y.Z
  █  ✻   █  Agents Hub · 0 sessions
  ▜██████▛  /tmp/fdx_vis_TMP
-  No live sessions discovered.
-  Press N to create one - it runs as an independent process.
+  Needs input
+  Sessions with a question or a permission request land here
 
+  Working
+  Agents at work, even while you are detached
 
+  Completed
+  Finished sessions wait here for review
 
-
-
-
-
-
+  No live sessions discovered. Press N to create one.
 
 
 
@@ -21,4 +21,4 @@
 
   Sessions keep running after you detach; reattach any time.
 
-  ⏸ manual mode on (shift+tab to cycle) · N to create · ? for shortcuts
+  N to create · ? help

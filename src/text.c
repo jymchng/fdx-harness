@@ -7,6 +7,10 @@
 int utf8_cp_width(uint32_t cp) {
     if (cp < 32 || cp == 127) return 0;
     if (cp >= 0x0300 && cp <= 0x036F) return 0;   /* combining marks */
+    if (cp == 0x200D) return 0;                   /* zero-width joiner */
+    if (cp >= 0x200B && cp <= 0x200F) return 0;   /* zero-width / bidi marks */
+    if (cp >= 0xFE00 && cp <= 0xFE0F) return 0;   /* variation selectors */
+    if (cp >= 0x1F3FB && cp <= 0x1F3FF) return 0; /* emoji skin tones */
     if ((cp >= 0x1100 && cp <= 0x115F) ||
         (cp >= 0x2E80 && cp <= 0x303E) ||
         (cp >= 0x3041 && cp <= 0x33FF) ||
@@ -39,6 +43,53 @@ uint32_t utf8_next(const char *s, size_t len, size_t *i, int *w_out) {
     *i += adv;
     if (w_out) *w_out = utf8_cp_width(cp);
     return cp;
+}
+
+/* Extended grapheme clusters, simplified: a cluster keeps combining marks,
+ * variation selectors, emoji modifiers, the character after a ZWJ, and a
+ * regional-indicator pair. Enough for editing, not a full UAX #29 table. */
+static int cp_is_extend(uint32_t cp) {
+    return (cp >= 0x0300 && cp <= 0x036F) || (cp >= 0x0483 && cp <= 0x0489) ||
+           (cp >= 0x0591 && cp <= 0x05BD) || (cp >= 0x0610 && cp <= 0x061A) ||
+           (cp >= 0x064B && cp <= 0x065F) || (cp >= 0x1AB0 && cp <= 0x1AFF) ||
+           (cp >= 0x1DC0 && cp <= 0x1DFF) || (cp >= 0x20D0 && cp <= 0x20FF) ||
+           (cp >= 0xFE00 && cp <= 0xFE0F) || (cp >= 0xFE20 && cp <= 0xFE2F) ||
+           (cp >= 0x1F3FB && cp <= 0x1F3FF) || cp == 0x200D;
+}
+
+size_t utf8_next_grapheme(const char *s, size_t len, size_t i) {
+    if (!s || i >= len) return len;
+    int w;
+    size_t pos = i;
+    uint32_t cp = utf8_next(s, len, &pos, &w);
+    int ri = cp >= 0x1F1E6 && cp <= 0x1F1FF;
+    int after_zwj = 0;
+    while (pos < len) {
+        size_t save = pos;
+        int w2;
+        uint32_t nx = utf8_next(s, len, &pos, &w2);
+        if (pos == save) break;
+        if (nx == 0x200D) { after_zwj = 1; continue; }
+        if (after_zwj || cp_is_extend(nx) || (ri && nx >= 0x1F1E6 && nx <= 0x1F1FF)) {
+            after_zwj = 0;
+            if (nx >= 0x1F1E6 && nx <= 0x1F1FF && ri) ri = 0;   /* one flag pair */
+            continue;
+        }
+        pos = save;
+        break;
+    }
+    return pos;
+}
+
+size_t utf8_prev_grapheme(const char *s, size_t len, size_t i) {
+    if (!s || i == 0) return 0;
+    if (i > len) i = len;
+    size_t pos = 0, last = 0;
+    while (pos < i) {
+        last = pos;
+        pos = utf8_next_grapheme(s, len, pos);
+    }
+    return last;
 }
 
 int str_disp_width(const char *s) {
@@ -80,12 +131,22 @@ void seg_addn(SegLine *l, const char *text, size_t n, int fg, int attr) {
     if (l->n == l->cap) { l->cap = l->cap ? l->cap * 2 : 2; l->segs = xrealloc(l->segs, l->cap * sizeof *l->segs); }
     Seg *s = &l->segs[l->n++];
     s->text = xstrndup(text ? text : "", n);
-    s->fg = (uint8_t)fg; s->attr = (uint8_t)attr;
+    s->fg = (uint8_t)fg; s->attr = (uint8_t)attr; s->link = NULL;
 }
 void seg_add(SegLine *l, const char *text, int fg, int attr) { seg_addn(l, text, text ? strlen(text) : 0, fg, attr); }
 void segline_free(SegLine *l) {
-    for (size_t i = 0; i < l->n; i++) free(l->segs[i].text);
+    for (size_t i = 0; i < l->n; i++) { free(l->segs[i].text); free(l->segs[i].link); }
     free(l->segs); l->segs = NULL; l->n = l->cap = 0;
+}
+void segline_set_link(SegLine *l, const char *label, const char *url) {
+    if (!l || !label || !*label || !url || !*url) return;
+    for (size_t i = 0; i < l->n; i++) {
+        if (strstr(l->segs[i].text, label)) {
+            free(l->segs[i].link);
+            l->segs[i].link = xstrdup(url);
+            return;
+        }
+    }
 }
 void seglines_free(SegLines *sl) {
     for (size_t i = 0; i < sl->n; i++) segline_free(&sl->lines[i]);

@@ -271,6 +271,18 @@ static long retry_delay_ms(int attempt, long retry_after_ms) {
     return delay;
 }
 
+/* Short label for the visible retry line: what failed and whether the wait
+ * came from the server. */
+static void retry_reason(const CurlResult *cr, char *buf, size_t n) {
+    if (cr->status >= 400)
+        snprintf(buf, n, "HTTP %d%s", cr->status,
+                 cr->retry_after_ms >= 0 ? " · Retry-After" : "");
+    else if (cr->curl_rc)
+        snprintf(buf, n, "network error %d", cr->curl_rc);
+    else
+        snprintf(buf, n, "transient error");
+}
+
 /* Sleep in short slices so a cancel flag ends the wait promptly instead of
  * after a full Retry-After. Returns -1 when cancelled. */
 static int wait_cancel(AgentOps *ops, long ms) {
@@ -654,6 +666,12 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
                        j_as_str(j_obj_get(in, "agent"),
                                 j_as_str(j_obj_get(in, "task_id"), "all")),
                        tb, NULL, out, &outlen, fail);
+    } else if (!strcasecmp(name, "WebFetch")) {
+        rc = ops->tool(ops->ud, "web.fetch", j_as_str(j_obj_get(in, "url"), ""),
+                       NULL, NULL, out, &outlen, fail);
+    } else if (!strcasecmp(name, "WebSearch")) {
+        rc = ops->tool(ops->ud, "web.search", j_as_str(j_obj_get(in, "query"), ""),
+                       NULL, NULL, out, &outlen, fail);
     } else {
         *fail = 1;
         *out = xstrdupf("unsupported tool: %.100s", name);
@@ -787,6 +805,78 @@ static void add_text_block(JVal *blocks, const char *text) {
     j_arr_add(blocks, b);
 }
 
+/* Turn a user prompt into a Messages API message. Image markers left by the
+ * session transport (\x01FDXIMG:<media>:<base64>\x01) become real image
+ * blocks; everything else is ordinary text. */
+static JVal *user_message_content(const char *text, int anthropic) {
+    static const char mark[] = "\x01" "FDXIMG:";
+    JVal *blocks = j_arr();
+    int images = 0;
+    const char *p = text ? text : "";
+    const char *m;
+    while ((m = strstr(p, mark)) != NULL) {
+        if (m > p) {
+            char *seg = xstrndup(p, (size_t)(m - p));
+            char *clean = utf8_sanitize(seg, strlen(seg));
+            if (anthropic) {
+                add_text_block(blocks, clean);
+            } else {
+                JVal *tp = j_obj();
+                j_obj_set(tp, "type", j_str("text"));
+                j_obj_set(tp, "text", j_str(clean));
+                j_arr_add(blocks, tp);
+            }
+            free(clean); free(seg);
+        }
+        const char *media = m + strlen(mark);
+        const char *colon = strchr(media, ':');
+        const char *end = colon ? strchr(colon + 1, '\x01') : NULL;
+        if (!colon || !end) break;
+        char *mt = xstrndup(media, (size_t)(colon - media));
+        char *data = xstrndup(colon + 1, (size_t)(end - colon - 1));
+        if (anthropic) {
+            JVal *src = j_obj(), *img = j_obj();
+            j_obj_set(src, "type", j_str("base64"));
+            j_obj_set(src, "media_type", j_str(mt));
+            j_obj_set(src, "data", j_str(data));
+            j_obj_set(img, "type", j_str("image"));
+            j_obj_set(img, "source", src);
+            j_arr_add(blocks, img);
+        } else {
+            char *url = xstrdupf("data:%s;base64,%s", mt, data);
+            JVal *iu = j_obj(), *iuo = j_obj();
+            j_obj_set(iuo, "url", j_str(url));
+            j_obj_set(iu, "type", j_str("image_url"));
+            j_obj_set(iu, "image_url", iuo);
+            j_arr_add(blocks, iu);
+            free(url);
+        }
+        free(mt); free(data);
+        images++;
+        p = end + 1;
+    }
+    if (images == 0) {
+        j_free(blocks);
+        char *clean = utf8_sanitize(p, strlen(p));
+        JVal *msg = message("user", j_str(clean));
+        free(clean);
+        return msg;
+    }
+    if (*p) {
+        char *clean = utf8_sanitize(p, strlen(p));
+        if (anthropic) {
+            add_text_block(blocks, clean);
+        } else {
+            JVal *tp = j_obj();
+            j_obj_set(tp, "type", j_str("text"));
+            j_obj_set(tp, "text", j_str(clean));
+            j_arr_add(blocks, tp);
+        }
+        free(clean);
+    }
+    return message("user", blocks);
+}
+
 /* Append one Messages API message to a chat completions history. */
 static void to_openai(JVal *out, JVal *m) {
     const char *role = jstr(m, "role", "user");
@@ -798,11 +888,32 @@ static void to_openai(JVal *out, JVal *m) {
     Sb text;
     sb_init(&text);
     JVal *calls = j_arr();
+    JVal *parts = j_arr();
+    int has_image = 0;
     for (size_t i = 0; i < j_arr_len(content); i++) {
         JVal *b = j_arr_get(content, i);
         const char *type = jstr(b, "type", "");
         if (!strcmp(type, "text")) {
             sb_add(&text, jstr(b, "text", ""));
+        } else if (!strcmp(type, "image")) {
+            JVal *src = j_obj_get(b, "source");
+            const char *mt = jstr(src, "media_type", "image/png");
+            const char *data = jstr(src, "data", "");
+            if (text.len) {
+                JVal *tp = j_obj();
+                j_obj_set(tp, "type", j_str("text"));
+                j_obj_set(tp, "text", j_str(text.s));
+                j_arr_add(parts, tp);
+                sb_clear(&text);
+            }
+            char *url = xstrdupf("data:%s;base64,%s", mt, data);
+            JVal *iu = j_obj(), *iuo = j_obj();
+            j_obj_set(iuo, "url", j_str(url));
+            j_obj_set(iu, "type", j_str("image_url"));
+            j_obj_set(iu, "image_url", iuo);
+            j_arr_add(parts, iu);
+            free(url);
+            has_image = 1;
         } else if (!strcmp(type, "tool_use")) {
             char *args = j_dump(j_obj_get(b, "input"));
             JVal *fn = j_obj(), *c = j_obj();
@@ -823,12 +934,28 @@ static void to_openai(JVal *out, JVal *m) {
         }
     }
     size_t ncalls = j_arr_len(calls);
-    if (text.len || ncalls) {
-        JVal *t = message(role, text.len ? j_str(text.s) : j_null());
+    if (has_image) {
+        if (text.len) {
+            JVal *tp = j_obj();
+            j_obj_set(tp, "type", j_str("text"));
+            j_obj_set(tp, "text", j_str(text.s));
+            j_arr_add(parts, tp);
+        }
+        JVal *t = message(role, parts);
         if (ncalls) j_obj_set(t, "tool_calls", calls);
+        else j_free(calls);
         j_arr_add(out, t);
+    } else {
+        j_free(parts);
+        if (text.len || ncalls) {
+            JVal *t = message(role, text.len ? j_str(text.s) : j_null());
+            if (ncalls) j_obj_set(t, "tool_calls", calls);
+            else j_free(calls);
+            j_arr_add(out, t);
+        } else {
+            j_free(calls);
+        }
     }
-    if (!ncalls) j_free(calls);
     sb_free(&text);
 }
 
@@ -991,12 +1118,33 @@ static int adapt_limit_field(HttpCtx *h, const Stream *s, const CurlResult *cr) 
 
 /* Final, user-visible failure: keep a provider-reported message when the
  * stream carried one, otherwise name the HTTP status or curl exit code. */
+/* A curl exit code means nothing to most users: name what failed and what
+ * they can do about it, like the reference's "Connection refused - a
+ * firewall or proxy may be blocking it". NULL for unknown codes. */
+static const char *curl_error_text(int rc) {
+    switch (rc) {
+        case 5:  return "could not resolve the proxy";
+        case 6:  return "could not resolve the host - check the network or the base URL";
+        case 7:  return "connection refused - the provider may be down, or a firewall or proxy is blocking it";
+        case 28: return "timed out - the provider did not answer in time";
+        case 35: return "TLS handshake failed - check the certificate or proxy";
+        case 52: return "the provider closed the connection without a reply";
+        case 55: return "failed to send data to the provider";
+        case 56: return "connection lost while receiving - retry when the network is back";
+        case 60: return "the provider's certificate could not be verified";
+        default: return NULL;
+    }
+}
+
 static void report_failure(AgentOps *ops, Stream *s, const CurlResult *cr) {
-    char fallback[128];
+    char fallback[256];
     const char *msg = (s->errmsg.s && s->errmsg.s[0]) ? s->errmsg.s : NULL;
     if (!msg) {
         if (cr->status >= 400)
             snprintf(fallback, sizeof fallback, "provider error: HTTP %d", cr->status);
+        else if (cr->curl_rc && curl_error_text(cr->curl_rc))
+            snprintf(fallback, sizeof fallback, "provider error: %s (curl %d)",
+                     curl_error_text(cr->curl_rc), cr->curl_rc);
         else if (cr->curl_rc)
             snprintf(fallback, sizeof fallback, "provider error: curl exit %d",
                      cr->curl_rc);
@@ -1182,6 +1330,11 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
             int transient = status_retryable(cr.status) || curl_rc_retryable(cr.curl_rc);
             if (!transient || attempt >= HTTP_MAX_ATTEMPTS) break;
             long delay = retry_delay_ms(attempt, cr.retry_after_ms);
+            if (ops && ops->retry) {
+                char reason[80];
+                retry_reason(&cr, reason, sizeof reason);
+                ops->retry(ops->ud, attempt + 1, HTTP_MAX_ATTEMPTS, delay, reason);
+            }
             stream_clear_turn(&st);
             if (ops) { if (wait_cancel(ops, delay) != 0) break; }
             else msleep((int)delay);
@@ -1321,12 +1474,10 @@ static int http_run(AgentOps *ops, const char *prompt) {
         }
         pthread_mutex_unlock(&h->hx);
     }
-    char *user = utf8_sanitize(prompt ? prompt : "", prompt ? strlen(prompt) : 0);
     pthread_mutex_lock(&h->hx);
-    j_arr_add(h->msgs, message("user", j_str(user)));
+    j_arr_add(h->msgs, user_message_content(prompt ? prompt : "", h->dialect == PROV_DIALECT_ANTHROPIC));
     h->hist_gen++;
     pthread_mutex_unlock(&h->hx);
-    free(user);
     maybe_autocompact(h, ops);
 
     int max_steps = h->cfg.max_iterations > 0 ? h->cfg.max_iterations : HTTP_MAX_STEPS;
@@ -1385,6 +1536,11 @@ static int http_run(AgentOps *ops, const char *prompt) {
                     h->cfg.provider, cr.status, cr.curl_rc,
                     attempt + 1, HTTP_MAX_ATTEMPTS, delay);
             stream_clear_turn(&s);
+            if (ops->retry) {
+                char reason[80];
+                retry_reason(&cr, reason, sizeof reason);
+                ops->retry(ops->ud, attempt + 1, HTTP_MAX_ATTEMPTS, delay, reason);
+            }
             if (wait_cancel(ops, delay) != 0) break;
         }
         free(payload);

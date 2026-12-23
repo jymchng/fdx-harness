@@ -1,0 +1,36 @@
+===== 13-ctrl-s-scope =====
+keys: Ctrl+S scope
+cursor: 82,31  pane: 100x32
+---
+[1m> [0mgamma one
+  gamma two
+
+● I'll start by looking at the project so the plan is grounded in the real code.
+[1m⏺ Listed .[0;2m  ✓[0m
+[2m  ⎿ Inspecting project structure[0m
+  Task: gamma one gamma two
+
+  Here is how I would proceed:
+
+  1. Inspect the relevant files (reference them with @, e.g. @src/main.c).
+  2. Make the changes (I will ask for your approval before writing).
+  3. Run the project's checks and report the results.
+
+  fdx is running on the simulated backend, so I paused after planning. Say 'read @file', 'create
+  file.txt', 'search term' or 'run make' to see real executed steps.
+[1m> [0mbeta two
+
+● I'll start by looking at the project so the plan is grounded in the real code.
+[1m⏺ Listed .[0;2m  ✓[0m
+[2m  ⎿ Inspecting project structure[0m
+  Task: beta two
+
+  Here is how I would proceed:
+
+  1. Inspect the relevant files (reference them with @, e.g. @src/main.c).
+  2. Make the change
+[2m· Interrupted — completed work is kept.[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0;7m [0m                                                       reverse-search:   (esc cancel · enter run)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · type to search · tab accept · esc cancel[0m

@@ -1,0 +1,24 @@
+ ▟██████▙  fdx X.Y.Z
+ █  ✻   █  Agents Hub · 1 session · 1 completed
+ ▜██████▛  /tmp/fdx_vis_TMP
+  Completed
+  Finished sessions wait here for review
+  ❯ ✓ session-XXXXXXXX                                                      DONE
+      hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Reply to session-XXXXXXXX: one more question             enter send · esc cancel
+
+  enter send · esc cancel

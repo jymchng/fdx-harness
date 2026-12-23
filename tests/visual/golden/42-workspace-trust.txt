@@ -1,0 +1,24 @@
+✻ fdx  /tmp/fdx_vis_TMP
+
+  Accessing workspace:
+
+    /tmp/fdx_vis_TMP
+    /tmp/fdx_vis_TMP
+
+  Quick safety check: Is this a project you created or one you trust?
+  fdx can read, edit and execute files in this folder.
+  Trust is remembered for the canonical path above, not for a name.
+  Trusting a parent or child directory does not trust this one.
+
+
+  ❯ No, exit
+    Yes, I trust this folder
+
+
+
+
+
+
+
+
+  ↑↓ select · enter confirm · esc cancel

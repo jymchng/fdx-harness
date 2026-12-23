@@ -1,5 +1,5 @@
  ▟██████▙  fdx X.Y.Z
- █  ✻   █  Agents Hub · 1 session
+ █  ✻   █  Agents Hub · 1 session · 1 completed
  ▜██████▛  /tmp/fdx_vis_TMP
   Completed
   Finished sessions wait here for review
@@ -15,10 +15,10 @@ Details · session-XXXXXXXX                                             tab clos
   project  /tmp/fdx_vis_TMP
   task     hello
   status   DONE · process READY
-  agents · 1                                                    A spawn subagent
-  lead-1          lead      Completed
+  agents · 1                                       A spawn · J/K select · x stop
+❯ lead-1          lead      Completed
 
 
 
 
-  ⏸ manual mode on (shift+tab to cycle) · ↑↓ session · A spawn subagent · tab...
+  ↑↓ session · ? help · j/k agent · x stop · A spawn · m model

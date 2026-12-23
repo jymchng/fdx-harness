@@ -1,0 +1,24 @@
+ ▟██████▙  fdx X.Y.Z
+ █  ✻   █  session-XXXXXXXX ✓
+ ▜██████▛  /tmp/fdx_vis_TMP
+
+> markdown demo
+
+● Markdown demo
+
+  - top level
+    - nested
+      - deeper nested
+
+  1. first ordered
+  2. second ordered
+
+  ▎ a quoted line
+
+  ────────────────────────────────────────────────
+
+
+────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

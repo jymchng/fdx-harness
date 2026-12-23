@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-typedef struct { uint32_t cp; uint8_t fg, attr, flags; } Cell; /* flags: 1=wide start, 2=wide cont */
+typedef struct { uint32_t cp; uint8_t fg, attr, flags; uint16_t link; } Cell; /* flags: 1=wide start, 2=wide cont; link = OSC 8 id */
 
 int  term_init(void);          /* 0 ok, -1 if not a tty */
 void term_restore(void);
@@ -24,8 +24,13 @@ int  term_eof(void);           /* stdin hit EOF */
 
 void put_cell(int x, int y, uint32_t cp, int fg, int attr);
 void put_text(int x, int y, const char *s, int fg, int attr, int max_w);
+/* Same, but every cell carries an OSC 8 hyperlink (NULL clears it). */
+void put_text_link(int x, int y, const char *s, int fg, int attr, int max_w,
+                   const char *url);
 void term_flip(void);          /* emit diff of back buffer vs front buffer */
 void term_clear_screen(void);  /* force full repaint next flip */
+void term_copy(const char *text);  /* OSC52 copy to the terminal clipboard */
+int  term_osc52_enabled(void);     /* FDX_OSC52 / TERM capability */
 Cell *term_back_buffer(void);  /* renderer clears this at frame start */
 size_t term_pending(void);     /* debug: pending input bytes */
 
@@ -34,7 +39,8 @@ typedef struct { int code; uint32_t cp; } Key;
 enum {
     K_NONE = 0, K_CHAR, K_ENTER, K_ALTENTER, K_CTRLJ, K_ESC, K_TAB, K_BTAB,
     K_UP, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN,
-    K_BSP, K_DEL, K_PASTE, K_WHEELUP, K_WHEELDOWN,
+    K_BSP, K_DEL, K_PASTE, K_WHEELUP, K_WHEELDOWN, K_MOUSE, K_MOUSEREL, K_MOUSEDRAG, K_MOUSE_ALT,
+    K_ALTUP, K_ALTDOWN,        /* Alt/Option + arrow (group jumps) */
     K_ALT,                     /* Alt/Option + printable: cp holds the char */
     K_CTRL = 100 /* K_CTRL + control byte, e.g. Ctrl+C arrives as byte 3 */
 };

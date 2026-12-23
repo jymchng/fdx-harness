@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  gpt-6-luna with low effort · API Usage Billing
+ ▝▝   ▝▝   /data/tmp/parity-errors-claude
+
+⚠ Model "gpt-6-luna" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see
+  ]8;id=6mdv8p;https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id\the docs]8;;\
+
+❯ /clear
+
+❯ MOCK_STEPS=[[["Read",{"file_path":"README.md"}]]]
+
+● Working on it.
+
+  Read 1 file
+
+● The tool result came back, so this is the final turn: the task is complete and I will not call the
+  same tool again.
+
+✻ Crunched for 2s · done 6:16 PM
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ plan mode on (shift+tab to cycle)

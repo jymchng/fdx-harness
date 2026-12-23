@@ -1,0 +1,32 @@
+claude --bare --resume 952e69cb-bfe5-49a7-ad60-fbfc3ecced43
+[1m[32muser@instabox-silver-glacier-7229[0m:[1m[34m/data/tmp/parity-e-project[0m$ export CLAUDE_CODE_DISABLE_THINKING=1
+CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1 MAX_THINKING_TOKENS=0 DISABLE_INTERLEAVED_THINKING=1; claud
+e --bare
+
+Resume this session with:
+claude --bare --resume 2b326ff1-f8f1-48b0-8b72-19943b821e86
+[1m[32muser@instabox-silver-glacier-7229[0m:[1m[34m/data/tmp/parity-e-project[0m$ export ANTHROPIC_BASE_URL=http://127.0
+.0.1:8787; claude --bare
+
+Resume this session with:
+claude --bare --resume f03b079d-42f4-46a2-bba2-2f976a383c54
+[1m[32muser@instabox-silver-glacier-7229[0m:[1m[34m/data/tmp/parity-e-project[0m$ claude --continue --bare
+
+Resume this session with:
+claude --bare --resume f03b079d-42f4-46a2-bba2-2f976a383c54
+[1m[32muser@instabox-silver-glacier-7229[0m:[1m[34m/data/tmp/parity-e-project[0m$ claude --resume --bare
+[1m[32muser@instabox-silver-glacier-7229[0m:[1m[34m/data/tmp/parity-e-project[0m$ claude --bare --resume 952e69cb-bfe5-4
+9a7-ad60-fbfc3ecced43
+
+Resume this session with:
+claude --bare --resume 952e69cb-bfe5-49a7-ad60-fbfc3ecced43
+[1m[32muser@instabox-silver-glacier-7229[0m:[1m[34m/data/tmp/parity-e-project[0m$ claude --bare
+[1m[32muser@instabox-silver-glacier-7229[0m:[1m[34m/data/tmp/parity-e-project[0m$ export FDX_PROVIDER=gw FDX_MODEL=gpt-6
+-luna FDX_BASE_URL=https://openai-agt.wasmer.app FDX_DIALECT=anthropic FDX_API_KEY_ENV=GW_API_KEY; /
+data/workspace/fdx-worktrees/parity-lifecycle/fdx
+Resume this session with: fdx --resume  l-V
+[1m[32muser@instabox-silver-glacier-7229[0m:[1m[34m/data/tmp/parity-e-project[0m$ export FDX_PROVIDER=gw FDX_MODEL=gpt-6
+-luna FDX_BASE_URL=https://openai-agt.wasmer.app FDX_DIALECT=anthropic FDX_API_KEY_ENV=GW_API_KEY; /
+data/workspace/fdx-worktrees/parity-lifecycle/fdx
+[1m[32muser@instabox-silver-glacier-7229[0m:[1m[34m/data/tmp/parity-e-project[0m$ ^C
+[1m[32muser@instabox-silver-glacier-7229[0m:[1m[34m/data/tmp/parity-e-project[0m$

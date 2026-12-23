@@ -27,7 +27,9 @@ Evidence: `research/claude-code/interactions/input/`.
 - `Ctrl+U` on a wrapped line removed only the last display row; on a
   single-line input it cleared the line. `Ctrl+Y` restored all of it.
 - History: Up/Down recalls prompts, including prompts from earlier sessions
-  in the same project directory.
+  in the same project directory. While browsing, the rule above the input
+  reads `─── History N/M ───` (N counts from the oldest, M is the total) and
+  updates on every Up/Down.
 - `Esc` arms a clear; a second `Esc` clears the entire buffer. On empty
   input, a fast double Esc opens Rewind.
 - `Ctrl+J` inserts a newline. `Shift+Enter` acted as Enter in tmux without
@@ -40,16 +42,27 @@ Evidence: `research/claude-code/interactions/input/`.
 | trigger | observed |
 |---|---|
 | `/` | command menu (fuzzy, includes description matches) |
-| `@` | file mention menu after ~2 s indexing; cwd entries with `+ ` prefix, `/` for directories |
+| `@` | mention menu after ~2 s indexing; `+` files/directories (skills are paths), `*` agents, `◇` MCP topics |
 | `?` (empty input) | help panel |
 | `Esc Esc` | clear / rewind |
 
-Paste behaviour, image paste, and URL/file special-casing were not
-exercised.
+Paste was studied later (round AF, `research/fdx/parity-input/`):
+bracketed paste is inline up to 800 chars / 3 lines, then becomes a
+`[Pasted text #N]` / `[Pasted text #N +K lines]` chip with ids from 1; with a
+menu open it feeds the active token and during Ctrl+R it becomes the search
+query. Image paste and URL/file special-casing were not exercised.
 
 ## fdx comparison
 
-fdx's editor supports multiline, wrapping, history, kill ring, undo and
-paste chips, but its input area caps at **3 rows** (`ui_input_rows`) with no
-`↑/↓ N more` indicators. fdx's prompt is `> ` by product convention (the
-reference uses `❯`). fdx has no Rewind menu; double-Esc only clears.
+fdx's editor matches the reference on multiline growth (11 content rows at
+100x32, capped by the height budget), `↑ N more` / `↓ N more` rule
+indicators, 2-column continuation indent, history, kill ring, undo and
+paste chips. `Ctrl+U`/`Ctrl+K` are scoped to the current logical line like
+the reference (readline); the reference's wrapped-row `Ctrl+U` quirk (only
+the last display row is removed) is not copied. fdx's prompt is `> ` by
+product convention (the reference uses `❯`). fdx has a Rewind menu on
+double-Esc, same as the reference.
+
+Evidence for this comparison: `research/fdx/parity-input/` (real tmux
+captures of both clients).
+

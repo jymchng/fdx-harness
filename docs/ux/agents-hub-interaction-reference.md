@@ -87,12 +87,31 @@ Implemented in this delivery:
 - width-aware hints (`↑↓ Nav   ↵ Attach   N New   Q Quit` at 60,
   `↑↓   ↵   N   Q` at 40);
 - footer convention `Ctrl+G Agents Hub ← N agents`;
-- empty state explaining creation and detach persistence.
+- details-pane agent selection (`J`/`K`) and stop (`X` → `agent.stop`, the
+  row turns `Stopped` and the `agent.list` mirror refreshes);
+- `Ctrl+S` compact view: one flat row per session with `STATUS · task`
+  inline, matching Claude's toggled view;
+- inline reply composer (`Space`): targeted at the session it was opened on,
+  `Enter` sends through `agent.send_message`, `Esc` cancels, and stopped or
+  unreachable sessions explain why it did not open;
+- hub-level model picker (`M`): applies only to new sessions from this window,
+  with the catalog's context hints, a current marker and a
+  `default · Reset to configured default` row;
+- hub filter (`Ctrl+F`): case-insensitive match over id, task, project, state
+  and lifecycle section, with an explicit empty state and selection preserved
+  across list reorders;
+- two-step session stop (`Ctrl+X` twice, 4s timeout, `Esc` cancels) run in the
+  background with the row kept under `Stopped`;
+- selectable lifecycle headers: `Alt+↑/↓` jumps groups, `Enter` collapses or
+  expands one (collapsed headers show the count), and the selection follows
+  its row by identity when the list re-sorts;
+- empty state keeps the lifecycle blocks visible with their explanations and explains creation/detach persistence.
 
 ## Gaps against the directive
 
 - No expandable details (role, progress, activity, output, errors).
-- No message/cancel actions from the hub.
+- No undo after stopping a session from the hub (`Ctrl+X`, twice); restart is
+  `fdx session restart`. Individual agents can be stopped in the details pane.
 - The 12 directive states collapse to the 6 `AgentStatus` values; the
   engine's finer task states are not in the session status event.
 - No dedicated live-update animation beyond the status glyph/spinner.

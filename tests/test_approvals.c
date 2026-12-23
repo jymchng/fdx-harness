@@ -49,7 +49,8 @@ int main(void) {
     ApprovalRec *r2 = ac_raise(&e, w, "Write file", "src/x.c", "wants to write", 1, 300);
     /* simulate the agent's blocking gate as the engine does */
     pthread_mutex_lock(&w->mx);
-    Approval *gate = approval_new("create", "Write file", "src/x.c", "reason", 0);
+    Approval *gate = approval_new("create", "Write file", "src/x.c", "reason", "1 hello", 0);
+    CHECK(gate->preview && !strcmp(gate->preview, "1 hello"));
     w->req = gate;
     pthread_mutex_unlock(&w->mx);
     CHECK(ac_respond(&e, r2->id, "reject", "user") == 0);
@@ -63,7 +64,7 @@ int main(void) {
     /* expiry: expired requests resolve as denial (PRD 6.4 expiration) */
     ApprovalRec *r3 = ac_raise(&e, w, "Execute command", "make", "wants", 1, 1);
     pthread_mutex_lock(&w->mx);
-    gate = approval_new("run", "Execute command", "make", "reason", 0);
+    gate = approval_new("run", "Execute command", "make", "reason", NULL, 0);
     w->req = gate;
     pthread_mutex_unlock(&w->mx);
     msleep(1100);
@@ -75,6 +76,20 @@ int main(void) {
     pthread_mutex_unlock(&w->mx);
     CHECK(resolved);
     approval_free(gate);
+
+    /* the card preview shows what changes, bounded */
+    char *pv = perm_approval_preview(NULL, "hello\nworld\n");
+    CHECK(pv && strstr(pv, "  1 hello") && strstr(pv, "  2 world"));
+    free(pv);
+    pv = perm_approval_preview("old line\n", "new line\n");
+    CHECK(pv && strstr(pv, "- old line") && strstr(pv, "+ new line"));
+    free(pv);
+    CHECK(perm_approval_preview(NULL, "") == NULL);
+    char many[256] = "";
+    for (int i = 0; i < 20; i++) strcat(many, "line\n");
+    pv = perm_approval_preview(NULL, many);
+    CHECK(pv && strstr(pv, "preview truncated"));
+    free(pv);
 
     /* ---------- direct messaging (PRD 7.2) ---------- */
     char merr[256];

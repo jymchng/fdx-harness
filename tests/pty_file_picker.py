@@ -11,6 +11,7 @@ import os, pty, sys, time, select, subprocess, tempfile, shutil, fcntl, termios,
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from visual_capture import StreamScreen
+from pty_trust import trust_env
 
 BIN = os.path.abspath(os.environ.get("FDX_BIN", os.path.join(HERE, "..", "fdx")))
 COLS, ROWS = 100, 30
@@ -25,7 +26,8 @@ class App:
         self.fd, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
         env = dict(os.environ, TERM="xterm-256color", FDX_CONFIG=self.cfg,
-                   FDX_RUNTIME_DIR=self.rt, FDX_SESSION_BIN=BIN + "-session")
+                   FDX_RUNTIME_DIR=self.rt, FDX_TRUST_FILE=trust_env(proj, self.rt),
+                   FDX_SESSION_BIN=BIN + "-session")
         self.p = subprocess.Popen([BIN, proj], stdin=slave, stdout=slave, stderr=slave,
                                   env=env, preexec_fn=os.setsid, close_fds=True)
         os.close(slave)
@@ -51,6 +53,10 @@ class App:
         end = time.time() + settle
         while time.time() < end:
             self.pump(0.05)
+
+    def paste(self, text, settle=0.6):
+        """bracketed paste, as a terminal delivers clipboard content"""
+        self.send("\x1b[200~" + text + "\x1b[201~", settle)
 
     def open_session(self):
         assert self.wait(lambda t: "Agents Hub" in t), "hub"
@@ -109,6 +115,11 @@ def behaviour():
     git(proj, "add", "src", ".gitignore")
     fails = []
 
+    def query_of(t):
+        if "reverse-search" not in t:
+            return None
+        return t.split("reverse-search", 1)[1].split(":", 1)[1].split("(")[0].strip()
+
     def check(name, ok, app):
         print(("ok   " if ok else "FAIL ") + name)
         if not ok:
@@ -120,28 +131,34 @@ def behaviour():
         app.open_session()
         app.send("@")
         check("@ lists files with the true total",
-              app.wait(lambda t: "lib/mod_1.txt" in t and "287 more" in t, 5), app)
+              app.wait(lambda t: "lib/mod_1.txt" in t and "290 more" in t, 5), app)
         app.send("zeta")
         check("@zeta offers src/zeta_main.c",
-              app.wait(lambda t: "❯ src/zeta_main.c" in t, 3), app)
+              app.wait(lambda t: "❯ + src/zeta_main.c" in t, 3), app)
         check("gitignored file is not offered", "secret_zeta" not in app.scr.text(), app)
         app.send("\x7f\x7f\x7f\x7f")
         check("Backspace restores the wider list",
-              app.wait(lambda t: "lib/mod_1.txt" in t and "287 more" in t, 3), app)
+              app.wait(lambda t: "lib/mod_1.txt" in t and "290 more" in t, 3), app)
         app.send("zmain")
         check("subsequence @zmain matches",
-              app.wait(lambda t: "❯ src/zeta_main.c" in t, 3), app)
+              app.wait(lambda t: "❯ + src/zeta_main.c" in t, 3), app)
         app.send("qq")
         check("no match is stated", app.wait(lambda t: "no matching files" in t, 3), app)
         app.send("\x7f\x7f")
         check("Backspace recovers from no match",
-              app.wait(lambda t: "❯ src/zeta_main.c" in t, 3), app)
+              app.wait(lambda t: "❯ + src/zeta_main.c" in t, 3), app)
         app.send("\t")
         check("Tab inserts the path", app.input_line() == "> @src/zeta_main.c", app)
 
         app.send("\x15")
+        app.send("@lib")
+        app.send("\t")
+        check("Tab completes the common path prefix",
+              app.wait(lambda t: app.input_line() == "> @lib/" and "lib/mod_1.txt" in t, 3), app)
+
+        app.send("\x15")
         app.send("open @notes")
-        check("@ works mid-prompt", app.wait(lambda t: "❯ docs/my notes.txt" in t, 3), app)
+        check("@ works mid-prompt", app.wait(lambda t: "❯ + docs/my notes.txt" in t, 3), app)
         app.send("\t")
         check("a path with a space is quoted",
               app.input_line() == '> open @"docs/my notes.txt"', app)
@@ -150,8 +167,31 @@ def behaviour():
         write(proj + "/src/later.c")
         app.send("@later")
         check("a file created after the first index is found",
-              app.wait(lambda t: "❯ src/later.c" in t, 5), app)
+              app.wait(lambda t: "❯ + src/later.c" in t, 5), app)
         app.send("\x15")
+        app.send("@")
+        app.wait(lambda t: "src/" in t, 3)
+        app.paste("zeta")
+        check("paste feeds the open @ menu",
+              app.wait(lambda t: "@zeta" in app.input_line() and "src/zeta_main.c" in t, 3), app)
+        app.send("\x1b")
+        app.send("\x15")
+
+        app.send("/")
+        app.wait(lambda t: "/help" in t, 3)
+        app.paste("help")
+        check("paste feeds the open / menu",
+              app.wait(lambda t: app.input_line().startswith("> /help"), 3), app)
+        app.send("\x1b")
+        app.send("\x15")
+
+        app.send("\x12")                            # Ctrl+R reverse search
+        app.wait(lambda t: "reverse-search" in t, 3)
+        app.paste("hello")
+        check("paste feeds reverse search",
+              app.wait(lambda t: "reverse-search" in t and ": hello" in t, 3), app)
+        app.send("\x1b")
+
         app.send("open @nosuch.txt")
         app.send("\r")
         check("Enter submits when nothing matches",
@@ -163,11 +203,35 @@ def behaviour():
         check("/hel narrows", "/help" in app.scr.text() and "/clear" not in app.scr.text(), app)
         app.send("\x7f\x7f\x7f")
         check("Backspace widens the command menu",
-              app.wait(lambda t: "/clear" in t and "/help" in t, 3), app)
-        app.send("hx")
+              app.wait(lambda t: "/agents" in t and "/clear" in t, 3), app)
+        for _ in range(10):
+            app.send("\x1b[B")                     # Down: 5-row window scrolls
+        check("the 5-row command window scrolls to /help",
+              app.wait(lambda t: "/help" in t, 3), app)
+        app.send("\x15")
+        app.send("\x1b")                        # close the menu first
+        app.send("/hx")
         app.send("\x7f")
         check("Backspace after a command typo reopens the menu",
-              app.wait(lambda t: "❯ /help" in t, 3), app)
+              app.wait(lambda t: "❯ /help" in t, 5), app)
+
+        app.send("\x15")
+        app.send("/he")
+        app.send("\x17")                        # Ctrl+W in the command menu
+        check("Ctrl+W edits the command menu input",
+              app.wait(lambda t: app.input_line() == ">", 3), app)
+        app.send("\x15")
+        app.send("\x1b")                        # close the command menu
+
+        app.send("\x12")                        # Ctrl+R reverse search
+        app.send("hello")
+        app.send("\x17")                        # Ctrl+W kills the query word
+        check("Ctrl+W edits the search query",
+              app.wait(lambda t: query_of(t) == "", 3), app)
+        app.send("\x19")                        # Ctrl+Y restores it
+        check("Ctrl+Y restores the search query",
+              app.wait(lambda t: query_of(t) == "hello", 3), app)
+        app.send("\x1b")
     finally:
         app.close()
         shutil.rmtree(proj, ignore_errors=True)

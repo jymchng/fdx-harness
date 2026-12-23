@@ -1,5 +1,6 @@
 /* fdx - tests/test_util.c */
 #include "../src/util.h"
+#include "../src/log.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -73,10 +74,31 @@ int main(void) {
     CHECK(lst && cnt == 2); /* f.txt + sub/a.txt */
     fs_free_list(lst, cnt);
 
+    /* base64 */
+    char *b64 = base64_encode((const unsigned char *)"hello", 5);
+    CHECK(strcmp(b64, "aGVsbG8=") == 0);
+    free(b64);
+    b64 = base64_encode((const unsigned char *)"", 0);
+    CHECK(strcmp(b64, "") == 0);
+    free(b64);
+
     /* misc */
     CHECK(str_contains_ci("Hello World", "world"));
     CHECK(str_starts_ci("README.md", "read"));
     CHECK(hash_str("abc") != hash_str("abd"));
+
+    /* log redirection: the TUI sends warnings to a file, not the terminal */
+    const char *logpath = "/tmp/fdx_test_util_dir/fdx.log";
+    unlink(logpath);
+    CHECK(log_set_file(logpath) == 0);
+    log_set_level(LOG_WARN);
+    log_msg(LOG_WARN, "redirected-%d", 42);
+    log_close();
+    data = NULL; len = 0;
+    CHECK(fs_read_file(logpath, &data, &len) == 0);
+    CHECK(data && strstr(data, "redirected-42"));
+    free(data);
+    unlink(logpath);
 
     if (fails == 0) { printf("test_util: OK\n"); return 0; }
     return 1;

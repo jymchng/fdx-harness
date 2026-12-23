@@ -31,12 +31,6 @@ void ed_free(Editor *e) {
     memset(e, 0, sizeof *e);
 }
 
-static int cp_len(unsigned char c) {
-    if ((c & 0xE0) == 0xC0) return 2;
-    if ((c & 0xF0) == 0xE0) return 3;
-    if ((c & 0xF8) == 0xF0) return 4;
-    return 1;
-}
 static int is_cont(unsigned char c) { return (c & 0xC0) == 0x80; }
 
 void ed_insert(Editor *e, const char *s, size_t n) {
@@ -68,8 +62,7 @@ void ed_backspace(Editor *e) {
     if (e->cur == 0) return;
     kill_break();
     ed_push_undo(e);
-    size_t i = e->cur - 1;
-    while (i > 0 && is_cont((unsigned char)e->buf.s[i])) i--;
+    size_t i = utf8_prev_grapheme(e->buf.s, e->buf.len, e->cur);
     size_t n = e->cur - i;
     memmove(e->buf.s + i, e->buf.s + e->cur, e->buf.len - e->cur);
     e->buf.len -= n;
@@ -81,8 +74,7 @@ void ed_delete(Editor *e) {
     if (e->cur >= e->buf.len) return;
     kill_break();
     ed_push_undo(e);
-    size_t n = (size_t)cp_len((unsigned char)e->buf.s[e->cur]);
-    if (e->cur + n > e->buf.len) n = e->buf.len - e->cur;
+    size_t n = utf8_next_grapheme(e->buf.s, e->buf.len, e->cur) - e->cur;
     memmove(e->buf.s + e->cur, e->buf.s + e->cur + n, e->buf.len - e->cur - n);
     e->buf.len -= n;
     e->buf.s[e->buf.len] = 0;
@@ -91,18 +83,21 @@ void ed_delete(Editor *e) {
 void ed_left(Editor *e) {
     kill_break();
     if (e->cur == 0) return;
-    size_t i = e->cur - 1;
-    while (i > 0 && is_cont((unsigned char)e->buf.s[i])) i--;
-    e->cur = i;
+    e->cur = utf8_prev_grapheme(e->buf.s, e->buf.len, e->cur);
 }
 void ed_right(Editor *e) {
     kill_break();
     if (e->cur >= e->buf.len) return;
-    e->cur += (size_t)cp_len((unsigned char)e->buf.s[e->cur]);
-    if (e->cur > e->buf.len) e->cur = e->buf.len;
+    e->cur = utf8_next_grapheme(e->buf.s, e->buf.len, e->cur);
 }
-void ed_home(Editor *e) { kill_break(); e->cur = 0; }
-void ed_end(Editor *e) { kill_break(); e->cur = e->buf.len; }
+void ed_home(Editor *e) {                     /* Ctrl+A: current line start */
+    kill_break();
+    while (e->cur > 0 && e->buf.s[e->cur - 1] != '\n') e->cur--;
+}
+void ed_end(Editor *e) {                      /* Ctrl+E: current line end */
+    kill_break();
+    while (e->cur < e->buf.len && e->buf.s[e->cur] != '\n') e->cur++;
+}
 void ed_clear(Editor *e) {
     kill_break();
     sb_clear(&e->buf);
@@ -171,13 +166,20 @@ void ed_history_prev(Editor *e) {
     } else if (e->hist_idx > 0) {
         e->hist_idx--;
     }
-    ed_set_text(e, e->hist[e->hist_idx]);
+    /* ed_set_text leaves history browsing; keep the position across it so
+     * repeated Up walks the history instead of recalling the newest entry. */
+    int idx = e->hist_idx;
+    ed_set_text(e, e->hist[idx]);
+    e->browsing = 1;
+    e->hist_idx = idx;
 }
 void ed_history_next(Editor *e) {
     if (!e->browsing) return;
     if (e->hist_idx < (int)e->nh - 1) {
-        e->hist_idx++;
-        ed_set_text(e, e->hist[e->hist_idx]);
+        int idx = ++e->hist_idx;
+        ed_set_text(e, e->hist[idx]);
+        e->browsing = 1;
+        e->hist_idx = idx;
     } else {
         e->browsing = 0; e->hist_idx = -1;
         sb_clear(&e->buf);
@@ -185,6 +187,11 @@ void ed_history_next(Editor *e) {
         e->cur = e->buf.len;
         kill_break();
     }
+}
+int ed_history_label(const Editor *e, char *buf, size_t n) {
+    if (!e || !e->browsing || e->hist_idx < 0 || e->nh == 0) return 0;
+    snprintf(buf, n, "History %d/%zu", e->hist_idx + 1, e->nh);
+    return 1;
 }
 int ed_count_lines(Editor *e, int width) {
     int w = width - 2; /* "> " prefix */
@@ -285,33 +292,62 @@ static void hist_decode(const char *s, size_t n, Sb *out) {
     }
 }
 
-int ed_history_load(Editor *e, const char *path) {
+/* Decodes a history file into owned entries. Only complete (newline
+ * terminated) lines are read, so a truncated tail from an interrupted write
+ * is dropped. CRLF files lose the carriage return; empty entries and entries
+ * with an embedded NUL are skipped. */
+static char **hist_read_entries(const char *path, size_t *n) {
+    if (n) *n = 0;
     char *data = NULL;
     size_t len = 0;
-    if (!path || fs_read_file(path, &data, &len) != 0) { free(data); return 0; }
-    int added = 0;
-    size_t i = 0;
+    if (!path || fs_read_file(path, &data, &len) != 0) { free(data); return NULL; }
+    char **v = NULL;
+    size_t cnt = 0, cap = 0, i = 0;
     while (i < len) {
         size_t j = i;
         while (j < len && data[j] != '\n') j++;
+        if (j == len) break;               /* no newline: truncated write */
+        size_t end = j;
+        if (end > i && data[end - 1] == '\r') end--;   /* CRLF */
         Sb dec; sb_init(&dec);
-        hist_decode(data + i, j - i, &dec);
-        if (dec.len) {
-            size_t before = e->nh;
-            hist_push(e, dec.s);
-            if (e->nh != before) added++;
+        hist_decode(data + i, end - i, &dec);
+        if (dec.len && !memchr(dec.s, 0, dec.len)) {
+            if (cnt == cap) {
+                cap = cap ? cap * 2 : 16;
+                v = xrealloc(v, cap * sizeof *v);
+            }
+            v[cnt++] = xstrndup(dec.s, dec.len);
         }
         sb_free(&dec);
-        i = j < len ? j + 1 : j;
+        i = j + 1;
     }
+    free(data);
+    if (n) *n = cnt;
+    return v;
+}
+
+int ed_history_load(Editor *e, const char *path) {
+    size_t n = 0;
+    char **v = hist_read_entries(path, &n);
+    int added = 0;
+    for (size_t i = 0; i < n; i++) {
+        size_t before = e->nh;
+        hist_push(e, v[i]);
+        if (e->nh != before) added++;
+        free(v[i]);
+    }
+    free(v);
     /* keep only the newest entries */
     while (e->nh > ED_HISTORY_MAX) {
         free(e->hist[0]);
         memmove(e->hist, e->hist + 1, (e->nh - 1) * sizeof *e->hist);
         e->nh--;
     }
-    free(data);
     return added;
+}
+
+char **ed_history_read(const char *path, size_t *n) {
+    return hist_read_entries(path, n);
 }
 
 int ed_history_append(const char *path, const char *text) {
@@ -336,8 +372,9 @@ int ed_history_append(const char *path, const char *text) {
 /* ---- readline-style editing (Claude Code parity) ---- */
 
 /* kill ring: process-global like emacs, newest entry at g_kill_head.
- * Ctrl+K/U/W push killed text; consecutive kills append to the head entry
- * instead of pushing (emacs behavior), and a kill identical to the head is
+ * Ctrl+K/U/W push killed text; consecutive kills combine into the head entry
+ * instead of pushing (backward kills prepend, forward kills append, so the
+ * yanked text keeps buffer order), and a kill identical to the head is
  * not pushed at all. Ctrl+Y yanks the head; Alt+Y (ed_yank_pop) replaces a
  * just-yanked region with older entries, cycling and wrapping. */
 #define KILL_RING_MAX 16
@@ -364,14 +401,25 @@ static int kill_prev(int idx) {
     return (idx - 1 + KILL_RING_MAX) % KILL_RING_MAX;
 }
 
-static void kill_set(const char *s, size_t n) {
+static void kill_set(const char *s, size_t n, int prepend) {
     if (!n) return;
-    if (g_kill_append && g_kill_count) {          /* consecutive kill: append */
+    if (g_kill_append && g_kill_count) {   /* consecutive kill: combine */
         size_t hl = g_kill_len[g_kill_head];
-        g_kill[g_kill_head] = xrealloc(g_kill[g_kill_head], hl + n + 1);
-        memcpy(g_kill[g_kill_head] + hl, s, n);
-        g_kill[g_kill_head][hl + n] = 0;
+        char *old = g_kill[g_kill_head];
+        char *joined = xmalloc(hl + n + 1);
+        /* backward kills (Ctrl+W/U) prepend, forward kills (Ctrl+K) append,
+         * so the yanked text keeps buffer order */
+        if (prepend) {
+            memcpy(joined, s, n);
+            memcpy(joined + n, old, hl);
+        } else {
+            memcpy(joined, old, hl);
+            memcpy(joined + hl, s, n);
+        }
+        joined[hl + n] = 0;
+        g_kill[g_kill_head] = joined;
         g_kill_len[g_kill_head] = hl + n;
+        free(old);
         g_yank_valid = 0;
         return;
     }
@@ -409,7 +457,8 @@ static void ed_push_undo(Editor *e) {
 static void ed_erase(Editor *e, size_t from, size_t to, int kill) {
     if (to <= from || from > e->buf.len || to > e->buf.len) return;
     ed_push_undo(e);
-    if (kill) kill_set(e->buf.s + from, to - from);
+    if (kill) kill_set(e->buf.s + from, to - from,
+                       to == e->cur && from < e->cur);
     size_t n = to - from;
     memmove(e->buf.s + from, e->buf.s + to, e->buf.len - to);
     e->buf.len -= n;
@@ -456,9 +505,21 @@ size_t ed_word_end(Editor *e) {
 void ed_word_left(Editor *e)  { e->cur = ed_word_start(e); }
 void ed_word_right(Editor *e) { e->cur = ed_word_end(e); }
 
-void ed_kill_end(Editor *e)  { ed_erase(e, e->cur, e->buf.len, 1); }
+/* Ctrl+K: kill to the end of the current logical line. At end of line the
+ * newline itself is killed, joining the next line (readline/Claude Code). */
+void ed_kill_end(Editor *e) {
+    size_t end = e->cur;
+    while (end < e->buf.len && e->buf.s[end] != '\n') end++;
+    if (end < e->buf.len && end == e->cur) end++;   /* at EOL: join next line */
+    ed_erase(e, e->cur, end, 1);
+}
 
-void ed_kill_home(Editor *e) { ed_erase(e, 0, e->cur, 1); }
+/* Ctrl+U: kill to the start of the current logical line (not the buffer). */
+void ed_kill_home(Editor *e) {
+    size_t start = e->cur;
+    while (start > 0 && e->buf.s[start - 1] != '\n') start--;
+    ed_erase(e, start, e->cur, 1);
+}
 
 void ed_kill_word(Editor *e) {           /* Ctrl+W: to previous whitespace */
     size_t i = e->cur;

@@ -69,12 +69,23 @@ none of the shapes above, is malformed.
 
 The first row is **always** the configured `provider/model`, marked current
 with `✔`, even when it is not in the catalog. Its description shows the
-effective base URL when one is known (`current · https://...`). Live ids come
+effective base URL and, when the catalog knows it, the context window
+(`current · https://... · 200k ctx`). Live ids come
 next, then the remaining catalog entries. Rows are deduplicated, so a
 configured catalog model, or a live id equal to the configured model, appears
-exactly once. Selecting a live row keeps the configured base URL; selecting a
-catalog row applies that entry's default endpoint. `/model <name>` still sets
-the model directly.
+exactly once. Catalog rows lead with the provider label and context window
+(`Anthropic · 200k ctx · Messages API · ...`). Selecting a live row keeps the
+configured base URL; selecting a catalog row applies that entry's default
+endpoint. `/model <name>` still sets the model directly.
+
+`Enter` (or Tab) applies the choice to this process (new sessions) and to the
+attached session when it is idle. `Ctrl+S` applies it to the attached session
+only, leaving the process default alone; the conversation notes which one
+happened (`session updated`, `applies to new sessions (...)`, `session only`).
+In the Agents Hub, `M` opens the same picker with a
+`default · Reset to configured default` row and applies the choice only to
+new sessions started from that window (`new sessions: ...` note); it never
+changes the attached session.
 
 Example: with
 

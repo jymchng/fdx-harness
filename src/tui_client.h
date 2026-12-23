@@ -8,11 +8,13 @@
 #define FDX_TUI_CLIENT_H
 
 #include "conversation.h"
+#include "ux.h"
 #include "input.h"
 #include "agent/agent.h"        /* AgentStatus + Change for the mirror */
 #include "ipc/ipc.h"
 #include "runtime/runtime.h"    /* FDX_SESSION_ID_LEN */
 #include "session/sweep.h"
+#include "session/respawn.h"
 
 typedef struct TuiSession {
     char id[FDX_SESSION_ID_LEN + 1];
@@ -23,6 +25,7 @@ typedef struct TuiSession {
     char op[256];
     pid_t pid;
     int responds;
+    AgentStatus seen_status;   /* last status noticed for toast transitions */
     int hung;                  /* process is there but misses its probes */
 
     /* IPC connection (only while attached) */
@@ -38,17 +41,28 @@ typedef struct TuiSession {
     int text_open;
 
     /* pending approval payload (agent.approval_required) */
-    char *appr_tool, *appr_title, *appr_target, *appr_reason;
+    char *appr_tool, *appr_title, *appr_target, *appr_reason, *appr_preview;
     int appr_destructive;
     int appr_pending;
     char appr_kind[16];        /* "tool" or "plan" */
     char *appr_plan;          /* plan text for plan approvals */
+    UxPlanHistory plan_hist;  /* every revision of the current plan */
+    int plan_diff;            /* showing the diff against the previous revision */
+    char *appr_plan_diff;     /* rendered diff, owned */
     char mode[24];            /* session-owned permission mode */
+    char model[96];          /* model reported by the session, "" = unknown */
+    long context_tokens;     /* estimated context use, 0 = unknown */
+    long context_window;     /* model window, 0 = unknown */
+    int context_pct;         /* used percentage, valid with context_known */
+    int context_known;       /* a session reported context metadata */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
 
     /* change list mirror (agent.get_changes) */
     Change *changes; size_t nch, chcap;
     int changes_dirty;
+    /* bounded automatic respawn when the process dies unexpectedly */
+    Respawn respawn;
+    int exited_cleanly;       /* session.shutdown seen: leave it stopped */
 } TuiSession;
 
 /* allocate an unattached record (metadata only) */
@@ -89,6 +103,14 @@ int  tui_apply_probe(TuiSession *t, const SweepEntry *e);
 /* execution engine team panel (PRD 15.1): agent.list + agent ops */
 JVal *tui_team_fetch(TuiSession *t);              /* owned JVal array or NULL */
 int  tui_team_op(TuiSession *t, const char *method, const char *agent_name);
+/* agent.get_history for one team agent (owned array, NULL on failure). */
+JVal *tui_agent_history(TuiSession *t, const char *agent_name);
+/* agent.message (queued when the agent is busy); 0 when the session accepted. */
+int  tui_team_message(TuiSession *t, const char *agent_name, const char *text);
+/* Background terminal manager: the terminal.list response (owned) and a
+ * stop request for one process id. */
+JVal *tui_terminal_list(TuiSession *t);
+int  tui_terminal_stop(TuiSession *t, const char *proc_id);
 
 /* Agents Hub details pane: inspect a selected session that may not be
  * attached (short-lived observer connection) and spawn a subagent into it
@@ -97,6 +119,14 @@ JVal *tui_hub_agents(TuiSession *t, const char *socket_path);
 int  tui_hub_spawn(TuiSession *t, const char *socket_path, const char *role,
                    const char *task, char *name_out, size_t name_n,
                    char *err, size_t errn);
+/* agent.stop for the agent selected in the details pane; controller lease
+ * is claimed for the request when no controller client is attached. */
+int  tui_hub_stop(TuiSession *t, const char *socket_path, const char *agent_name,
+                  char *err, size_t errn);
+/* agent.send_message for the hub reply composer (no attach); queued reports
+ * whether the session queued it behind a running turn. */
+int  tui_hub_reply(TuiSession *t, const char *socket_path, const char *text,
+                   int *queued, char *err, size_t errn);
 
 AgentStatus tui_status_from_str(const char *s);
 const char *tui_session_socket(TuiSession *t, char *out, size_t n); /* via runtime dir */

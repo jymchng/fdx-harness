@@ -32,7 +32,7 @@ endif
 # ---- shared core (conversation, agent engine, tools, persistence) ----
 CORE = src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c \
        src/input.c src/ux.c src/skills.c src/config.c src/events.c src/log.c \
-       src/auth.c \
+       src/auth.c src/mention.c \
        src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/mcp.c src/agent/provider_mock.c \
        src/agent/provider_registry.c \
        src/agent/provider_http.c \
@@ -56,7 +56,7 @@ SESSION_SRC = src/session/session.c src/session/session_ipc.c \
 
 # ---- TUI + manager + CLI (PRD 6, 13, 14, 20) ----
 UI_SRC = src/main.c src/app.c src/fileindex.c src/headless.c src/render.c src/term.c src/tui_client.c \
-	 src/session/manager.c src/session/persisted.c src/session/sweep.c
+	 src/trust.c src/session/manager.c src/session/persisted.c src/session/sweep.c src/session/respawn.c src/session/actions.c
 
 SRC = $(UI_SRC) $(CORE) $(RUNTIME) $(IPC)
 SESSION_OBJ = $(SESSION_SRC:.c=.o) $(CORE:.c=.o) $(RUNTIME:.c=.o) $(IPC:.c=.o)
@@ -92,7 +92,8 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_skills \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
 	tests/test_tools_exec tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop \
-	tests/test_resume tests/test_rewind tests/test_auth tests/test_model_discovery
+	tests/test_resume tests/test_rewind tests/test_auth tests/test_model_discovery \
+	tests/test_trust
 
 test: $(TESTS)
 	@fail=0; for t in $(TESTS); do \
@@ -101,8 +102,8 @@ test: $(TESTS)
 	pkill -9 -x fdx-session >/dev/null 2>&1 || true; \
 	if [ $$fail = 0 ]; then echo "ALL TESTS PASSED"; else echo "TESTS FAILED"; exit 1; fi
 
-tests/test_util: tests/test_util.c src/util.c
-	$(CC) $(CFLAGS) -o $@ tests/test_util.c src/util.c $(LDLIBS)
+tests/test_util: tests/test_util.c src/util.c src/log.c
+	$(CC) $(CFLAGS) -o $@ tests/test_util.c src/util.c src/log.c $(LDLIBS)
 tests/test_text: tests/test_text.c src/text.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_text.c src/text.c src/util.c $(LDLIBS)
 tests/test_diff: tests/test_diff.c src/diffutil.c src/util.c
@@ -141,8 +142,8 @@ tests/test_model_discovery: tests/test_model_discovery.c src/agent/model_discove
 	$(CC) $(CFLAGS) -o $@ tests/test_model_discovery.c src/agent/model_discovery.c \
 		src/agent/provider_registry.c src/config.c src/engine/hooks.c \
 		src/auth.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
-tests/test_fileindex: tests/test_fileindex.c src/fileindex.c src/util.c
-	$(CC) $(CFLAGS) -o $@ tests/test_fileindex.c src/fileindex.c src/util.c $(LDLIBS)
+tests/test_fileindex: tests/test_fileindex.c src/fileindex.c src/mention.c src/util.c
+	$(CC) $(CFLAGS) -o $@ tests/test_fileindex.c src/fileindex.c src/mention.c src/util.c $(LDLIBS)
 tests/test_storage: tests/test_storage.c $(CORE) src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_storage.c $(CORE) src/ipc/json.c $(LDLIBS)
 
@@ -166,20 +167,20 @@ tests/test_framing: tests/test_framing.c src/ipc/framing.c src/ipc/json.c src/lo
 	$(CC) $(CFLAGS) -o $@ tests/test_framing.c src/ipc/framing.c src/ipc/json.c src/log.c src/util.c $(LDLIBS)
 tests/test_ipc: tests/test_ipc.c $(IPC) src/log.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_ipc.c $(IPC) src/log.c src/util.c $(LDLIBS)
-tests/test_sessions: tests/test_sessions.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c src/engine/hooks.c
-	$(CC) $(CFLAGS) -o $@ tests/test_sessions.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c src/engine/hooks.c $(LDLIBS)
+tests/test_sessions: tests/test_sessions.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/config.c src/engine/hooks.c
+	$(CC) $(CFLAGS) -o $@ tests/test_sessions.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/config.c src/engine/hooks.c $(LDLIBS)
 tests/test_spawn: tests/test_spawn.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c src/engine/hooks.c $(BIN) $(BIN_SESSION)
-	$(CC) $(CFLAGS) -o $@ tests/test_spawn.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c src/engine/hooks.c $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ tests/test_spawn.c $(RUNTIME) $(IPC) src/session/manager.c src/session/actions.c src/log.c src/util.c src/config.c src/engine/hooks.c $(LDLIBS)
 tests/test_headless: tests/test_headless.c src/util.c src/ipc/json.c $(BIN) $(BIN_SESSION)
 	$(CC) $(CFLAGS) -o $@ tests/test_headless.c src/util.c src/ipc/json.c $(LDLIBS)
-tests/test_recovery: tests/test_recovery.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c src/engine/hooks.c
-	$(CC) $(CFLAGS) -o $@ tests/test_recovery.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c src/engine/hooks.c $(LDLIBS)
-tests/test_security: tests/test_security.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c src/engine/hooks.c
-	$(CC) $(CFLAGS) -o $@ tests/test_security.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c src/engine/hooks.c $(LDLIBS)
-tests/test_stress: tests/test_stress.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c src/engine/hooks.c
-	$(CC) $(CFLAGS) -o $@ tests/test_stress.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/config.c src/engine/hooks.c $(LDLIBS)
+tests/test_recovery: tests/test_recovery.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/config.c src/engine/hooks.c
+	$(CC) $(CFLAGS) -o $@ tests/test_recovery.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/config.c src/engine/hooks.c $(LDLIBS)
+tests/test_security: tests/test_security.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/config.c src/engine/hooks.c
+	$(CC) $(CFLAGS) -o $@ tests/test_security.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/config.c src/engine/hooks.c $(LDLIBS)
+tests/test_stress: tests/test_stress.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/config.c src/engine/hooks.c
+	$(CC) $(CFLAGS) -o $@ tests/test_stress.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/config.c src/engine/hooks.c $(LDLIBS)
 
-SWEEP_TEST_SRC = $(RUNTIME) $(IPC) src/session/manager.c src/session/sweep.c src/tui_client.c \
+SWEEP_TEST_SRC = $(RUNTIME) $(IPC) src/session/manager.c src/session/sweep.c src/session/actions.c src/session/respawn.c src/tui_client.c \
 	src/conversation.c src/input.c src/ux.c src/text.c src/config.c src/engine/hooks.c src/log.c src/util.c
 tests/test_sweep: tests/test_sweep.c src/session/sweep.h $(SWEEP_TEST_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_sweep.c $(SWEEP_TEST_SRC) $(LDLIBS)
@@ -190,7 +191,7 @@ ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.
 	src/engine/hooks.c \
 	src/engine/comm.c src/engine/review.c src/engine/integration.c \
 	src/engine/persist.c src/engine/core.c src/engine/orchestrator.c \
-	src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
+	src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/mcp.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
 	src/agent/prompt_cache.c src/agent/compact.c src/agent/sysprompt.c src/agent/tool_schema.c \
 	src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/ux.c \
 	src/input.c src/config.c src/events.c src/log.c src/auth.c src/ipc/json.c $(STORAGE_SRC)
@@ -219,6 +220,8 @@ tests/test_plan_mode: tests/test_plan_mode.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_plan_mode.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_prompt_cache: tests/test_prompt_cache.c src/agent/prompt_cache.c src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_prompt_cache.c src/agent/prompt_cache.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
+tests/test_trust: tests/test_trust.c src/trust.c src/ipc/json.c src/util.c src/log.c
+	$(CC) $(CFLAGS) -o $@ tests/test_trust.c src/trust.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 IPC_NOJSON = src/ipc/framing.c src/ipc/socket.c src/ipc/server.c \
 	src/ipc/client.c src/ipc/protocol.c src/ipc/events.c
 tests/test_engine_ipc: tests/test_engine_ipc.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE)
@@ -231,6 +234,7 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/pty_smoke.py
 	python3 tests/pty_shell_mode.py
 	python3 tests/pty_file_picker.py
+	python3 tests/pty_exit_semantics.py
 
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation
 mock-check:

@@ -8,10 +8,28 @@
 
 typedef enum { MSG_USER, MSG_AGENT, MSG_ACTIVITY, MSG_PASTED, MSG_ERROR, MSG_SYSTEM } MsgType;
 typedef enum { ACT_PENDING, ACT_RUNNING, ACT_DONE, ACT_FAIL } ActStatus;
+/* How to present an activity's detail lines. Diff lines are colored by their
+ * +/-/@@ prefix; everything else is plain text. */
+typedef enum { ACT_DETAIL_TEXT, ACT_DETAIL_DIFF, ACT_DETAIL_PLAN } ActDetailKind;
 
-typedef struct { char *summary; char *detail; ActStatus status; int elapsed; } Activity;
+typedef struct {
+    char *summary;
+    char *detail;
+    ActDetailKind detail_kind;
+    char *expanded;            /* full args/result, transcript view only */
+    ActStatus status;
+    int elapsed;
+} Activity;
 
-typedef struct { char *id; char *content; size_t lines; int expanded; } Attachment;
+typedef struct {
+    char *id;
+    char *content;
+    size_t lines;
+    int expanded;
+    int image;        /* content is empty; path is the source file */
+    char *path;
+    size_t bytes;
+} Attachment;
 
 typedef struct Msg {
     MsgType type;
@@ -24,6 +42,7 @@ typedef struct Msg {
     SegLines cache;
     int cache_w;
     int act_expand;               /* cache built with expand_all */
+    int force_expand;             /* per-message expand override (mouse) */
     int cache_cont;               /* cache built as a continued reply block */
     int cache_sep;                /* cache built with a leading blank line */
     int dirty;
@@ -47,6 +66,11 @@ typedef struct {
          one changed message does not re-render the rest.
        - synth is rebuilt together with flat, never on its own. */
     SegLine **flat;
+    /* Parallel maps for the flattened view (owned, rebuilt with flat):
+     * the message each line came from (-1 synthetic) and the first link on
+     * the line (borrowed from the segment, NULL when none). */
+    int *flat_msg;
+    const char **flat_link;
     size_t flat_n;
     int flat_w;
     int flat_expand;
@@ -59,7 +83,12 @@ void conv_init(Conv *c);
 void conv_free(Conv *c);
 
 Attachment *att_new(const char *id, const char *content);
+Attachment *att_new_image(const char *id, const char *path, size_t bytes);
 void att_free(Attachment *a);
+/* Reference chip as the input and transcript render it (Claude Code
+ * 2.1.336): `[Pasted text #N]` for a one-line paste, and
+ * `[Pasted text #N +K lines]` with K = lines beyond the first otherwise. */
+void att_ref(char *buf, size_t n, const Attachment *a);
 size_t count_lines(const char *s);
 
 Msg *conv_add_user(Conv *c, const char *text, Attachment **atts, size_t natt);
@@ -69,6 +98,10 @@ Msg *conv_add_error(Conv *c, const char *text);
 Msg *conv_add_system(Conv *c, const char *text);
 void msg_append(Msg *m, const char *text, size_t n);
 void conv_set_activity(Msg *m, const char *summary, const char *detail, ActStatus st);
+/* Classify the detail lines set by the last conv_set_activity call. */
+void conv_set_activity_kind(Msg *m, ActDetailKind kind);
+/* Full tool arguments/result shown only in the expanded transcript. */
+void conv_set_activity_expanded(Msg *m, const char *text);
 void conv_clear(Conv *c);
 void conv_free_msgs(Conv *c);
 void conv_compact(Conv *c, size_t keep);
@@ -85,6 +118,17 @@ void conv_toggle_last_attachment(Conv *c);
    timestamps are shown. */
 size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
                         SegLine ***out);
+/* Line maps for the last conv_build_lines result: the message index that
+ * produced a flattened line (-1 for synthetic lines) and the line's first
+ * hyperlink (borrowed, NULL when none). Both return safe defaults when the
+ * line is out of range or the view has not been built. */
+int conv_line_msg(Conv *c, size_t line);
+/* Copyable text of one message (expanded tool detail first, then detail,
+ * summary or text) and a short kind for the feedback ("diff", "tool output",
+ * "error", "code", "message"). The caller frees the text; NULL means there is
+ * nothing to copy. */
+char *conv_copy_block(const Msg *m, const char **kind);
+const char *conv_line_link(Conv *c, size_t line);
 
 /* spinner glyph helper (declared here so app/render share one animation) */
 const char *spin_frame(int idx, int animated);

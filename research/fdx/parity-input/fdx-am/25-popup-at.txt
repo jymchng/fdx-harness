@@ -1,0 +1,36 @@
+===== 25-popup-at =====
+keys: @sr menu
+cursor: 41,23  pane: 100x32
+---
+[1m ▟██████▙  fdx 4.0.54[0m
+[1m █  ✻   █  [0msession-5e07a52d ✓ · gpt-6-luna
+[1m ▜██████▛  [0;2m/data/workspace/parity-input-lab[0m
+
+[1m> [0mhi
+
+● Hi — I'm an fdx agent working in this project.
+
+  On the simulated backend you can ask me to:
+
+  - list the files — inspect the project structure
+  - read @path/file.c — read and outline a file
+  - search term — find text across the project
+  - create notes.txt — create a file (with approval)
+  - add a comment to @src/main.c — edit a file (with approval)
+  - run make — execute a command (with approval)
+  - git status / git diff / git log
+
+  Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
+
+    + src/                           [2mdirectory[0m
+    + src/main/                      [2mdirectory[0m
+    + src/main.c                     [2mfile[0m
+    + src/main/helper.c              [2mfile[0m
+  ❯ * [1mtester (agent)[0m                 Runs tests and verifies that a change behaves as intended.
+    * researcher (agent)             [2mExplores the project and gathers the context a task needs.[0m
+    + /data/workspace/parity-input…  [2mdirectory[0m
+    + /data/workspace/parity-input…  [2mfile[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0m@sr[7m [0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close[0m

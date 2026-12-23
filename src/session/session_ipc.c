@@ -34,6 +34,8 @@ static int role_allows(ClientRole role, const char *method) {
         "task.list", "task.get",
         "workspace.list",
         "tool.list", "tool.get_invocations",
+        "mcp.resources",
+        "mcp.status",
         "approval.list", "approval.get",
         "review.list", "review.get",
         "integration.get",
@@ -48,6 +50,7 @@ static int role_allows(ClientRole role, const char *method) {
         "session.rename",
         "session.set_model",
         "session.set_mode",
+        "terminal.stop",
         "session.detach", "context.add_file", "context.add_attachment",
         "context.clear",
         /* execution engine (PRD 14.2) */
@@ -55,6 +58,7 @@ static int role_allows(ClientRole role, const char *method) {
         "agent.stop",
         "task.create", "task.assign", "task.cancel", "task.priority",
         "tool.execute",
+        "mcp.reconnect", "mcp.disable", "mcp.enable",
         "approval.respond",
         "execution.start", "execution.interrupt", "execution.resume",
         "context.publish",
@@ -122,6 +126,28 @@ static AgentMode session_mode(FdxSession *s) {
     return m;
 }
 
+/* Model and context accounting for session.status/hello. A session whose
+ * provider has no HTTP context stats (mock), or an older build, simply omits
+ * the keys: clients must treat a missing field as unknown, never as zero. */
+static void session_metadata_fill(FdxSession *s, JVal *o) {
+    Agent *a = s->agent;
+    if (!a || !a->prov) return;
+    JVal *ctx = j_obj();
+    provider_context_stats(a->prov, ctx);
+    const char *model = j_as_str(j_obj_get(ctx, "model"), NULL);
+    if (model && model[0]) j_obj_set(o, "model", j_str(model));
+    long window = j_as_long(j_obj_get(ctx, "context_window"), 0);
+    if (window > 0) {
+        j_obj_set(o, "context_window", j_num((double)window));
+        j_obj_set(o, "context_tokens", j_num((double)j_as_long(j_obj_get(ctx, "total_tokens"), 0)));
+        j_obj_set(o, "context_used_pct", j_num((double)j_as_long(j_obj_get(ctx, "used_pct"), 0)));
+        j_obj_set(o, "input_tokens", j_num((double)j_as_long(j_obj_get(ctx, "input_tokens"), 0)));
+        j_obj_set(o, "cache_read_tokens",
+                  j_num((double)j_as_long(j_obj_get(ctx, "cache_read_tokens"), 0)));
+    }
+    j_free(ctx);
+}
+
 static JVal *session_status_payload(FdxSession *s) {    JVal *o = j_obj();
     j_obj_set(o, "session_id", j_str(s->id));
     j_obj_set(o, "state", j_str(sess_state_str(s->state)));
@@ -136,6 +162,7 @@ static JVal *session_status_payload(FdxSession *s) {    JVal *o = j_obj();
     j_obj_set(o, "connected_clients", j_num((double)s->ncli));
     j_obj_set(o, "controller_client", j_num(s->controller_cid));
     pthread_mutex_unlock(&s->mx);
+    session_metadata_fill(s, o);
     return o;
 }
 
@@ -263,6 +290,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         j_obj_set(resp, "protocol_version", j_num(FDX_PROTO_VERSION));
         j_obj_set(resp, "status", j_str(sess_state_str(s->state)));
         j_obj_set(resp, "mode", j_str(agent_mode_str(session_mode(s))));
+        session_metadata_fill(s, resp);
 
     } else if (!strcmp(method, "system.ping")) {
         j_obj_set(resp, "alive", j_bool(1));
@@ -359,9 +387,15 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         }
 
     } else if (!strcmp(method, "agent.get_history")) {
-        char *json = sagent_history_json(s);
-        JVal *arr = j_parse(json, strlen(json));
-        free(json);
+        const char *agent = j_as_str(j_obj_get(pl, "agent"), "");
+        JVal *arr;
+        if (agent[0]) {
+            arr = engine_agent_history_json(s->eng, agent);
+        } else {
+            char *json = sagent_history_json(s);
+            arr = j_parse(json, strlen(json));
+            free(json);
+        }
         j_free(resp);
         resp = arr ? arr : j_arr();
 
@@ -797,6 +831,45 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         j_obj_set(resp, "tools", arr);
         j_obj_set(resp, "mcp_tools", mcp);
 
+    } else if (!strcmp(method, "mcp.resources")) {
+        j_free(resp);
+        resp = mcp_resources_json(s->mcp);
+
+    } else if (!strcmp(method, "mcp.status")) {
+        j_free(resp);
+        resp = mcp_status_json(s->mcp);
+
+    } else if (!strcmp(method, "mcp.reconnect") || !strcmp(method, "mcp.disable") ||
+               !strcmp(method, "mcp.enable")) {
+        const char *server = j_as_str(j_obj_get(pl, "server"), "");
+        char merr[160] = "";
+        int mrc;
+        if (!strcmp(method, "mcp.reconnect"))
+            mrc = mcp_reconnect(s->mcp, server, 0, merr, sizeof merr);
+        else
+            mrc = mcp_set_disabled(s->mcp, server, !strcmp(method, "mcp.disable"), 0,
+                                   merr, sizeof merr);
+        j_free(resp);
+        resp = j_obj();
+        j_obj_set(resp, "ok", j_bool(mrc == 0));
+        if (mrc != 0) {
+            j_obj_set(resp, "error", j_str(merr));
+        } else if (!strcmp(method, "mcp.reconnect")) {
+            j_obj_set(resp, "message", j_str("reconnected"));
+        } else {
+            int dis = !strcmp(method, "mcp.disable");
+            char perr[160] = "";
+            int prc = mcp_persist_disabled(s->project, server, dis, perr, sizeof perr);
+            if (prc == 0)
+                j_obj_set(resp, "message", j_str(dis ? "disabled for this project"
+                                                     : "enabled for this project"));
+            else if (prc == 1)
+                j_obj_set(resp, "message", j_str(dis ? "disabled for this session (persistence off)"
+                                                     : "enabled for this session (persistence off)"));
+            else
+                j_obj_set(resp, "error", j_str(perr));
+        }
+
     } else if (!strcmp(method, "tool.get_invocations")) {
         long limit = j_as_long(j_obj_get(pl, "limit"), 50);
         j_free(resp);
@@ -1007,6 +1080,18 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         JVal *o = j_obj();
         j_obj_set(o, "processes", arr);
         resp = o;
+
+    } else if (!strcmp(method, "terminal.stop")) {
+        const char *proc = j_as_str(j_obj_get(pl, "proc_id"), "");
+        int procID = atoi(!strncmp(proc, "proc-", 5) ? proc + 5 : proc);
+        if (!s->eng->pm || procID <= 0 || pm_stop(s->eng->pm, procID) != 0) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "not_found", "no running terminal process");
+        } else {
+            j_obj_set(resp, "stopped", j_bool(1));
+        }
 
     } else {
         ok = 0;

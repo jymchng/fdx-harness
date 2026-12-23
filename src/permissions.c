@@ -174,6 +174,63 @@ int perm_is_fs_edit_command(const char *command) {
     return hit;
 }
 
+/* Plan mode stays read-only but must still let the agent look around: the
+ * reference runs `ls` and blocks `touch`. Only one simple command is accepted
+ * (no pipes, lists, redirects or substitutions), the first word must be an
+ * inspection tool, and write flags are refused. */
+int perm_command_read_only(const char *command) {
+    if (!command || !*command) return 0;
+    for (const char *c = command; *c; c++) {
+        if (strchr("\n;|&`><", *c)) return 0;
+        if (*c == '$' && c[1] == '(') return 0;
+    }
+    char *low = str_lower(command);
+    char *p = low;
+    while (*p == ' ' || *p == '\t') p++;
+    char word[64];
+    size_t n = 0;
+    while (p[n] && !isspace((unsigned char)p[n]) && n + 1 < sizeof word) { word[n] = p[n]; n++; }
+    word[n] = 0;
+    static const char *const RO[] = {
+        "ls", "cat", "head", "tail", "grep", "egrep", "fgrep", "rg", "find",
+        "wc", "pwd", "echo", "printf", "stat", "file", "tree", "du", "df",
+        "sort", "uniq", "cut", "tr", "jq", "sed", "awk", "diff", "cmp", "nl",
+        "tac", "column", "date", "which", "type", "basename", "dirname",
+        "realpath", "readlink", "md5sum", "sha1sum", "sha256sum", "git", NULL
+    };
+    int ok = 0;
+    for (int i = 0; RO[i]; i++)
+        if (!strcmp(word, RO[i])) ok = 1;
+    if (ok && !strcmp(word, "git")) {
+        const char *sub = p + n;
+        while (*sub == ' ' || *sub == '\t') sub++;
+        char sw[32];
+        size_t sn = 0;
+        while (sub[sn] && !isspace((unsigned char)sub[sn]) && sn + 1 < sizeof sw) { sw[sn] = sub[sn]; sn++; }
+        sw[sn] = 0;
+        static const char *const GIT_RO[] = {
+            "status", "diff", "log", "show", "branch", "rev-parse", "ls-files",
+            "blame", "grep", "describe", "remote", "config", "tag", "shortlog",
+            "whatchanged", NULL
+        };
+        ok = 0;
+        for (int i = 0; GIT_RO[i]; i++)
+            if (!strcmp(sw, GIT_RO[i])) ok = 1;
+        if (ok && (strstr(sub, "-d") || strstr(sub, "-D") || strstr(sub, "--delete")))
+            ok = 0;   /* branch/tag deletion */
+    }
+    if (ok) {
+        if (!strcmp(word, "sed") && (strstr(p, " -i") || strstr(p, "--in-place"))) ok = 0;
+        if (!strcmp(word, "sort") && strstr(p, " -o")) ok = 0;
+        if (!strcmp(word, "find") && (strstr(p, "-exec") || strstr(p, "-delete") ||
+                                     strstr(p, "-fprint"))) ok = 0;
+        if (!strcmp(word, "awk") && strstr(p, "system")) ok = 0;
+        if (!strcmp(word, "date") && (strstr(p, " -s") || strstr(p, "--set"))) ok = 0;
+    }
+    free(low);
+    return ok;
+}
+
 int perm_risk_level(const char *tool, const char *arg, int destructive) {
     if (destructive) return 3;
     if (perm_is_network(arg)) return 2;
@@ -204,21 +261,59 @@ int perm_allows(const Config *cfg, PermClass cls) {
 }
 
 Approval *approval_new(const char *tool, const char *title, const char *target,
-                       const char *reason, int destructive) {
+                       const char *reason, const char *preview, int destructive) {
     Approval *a = xcalloc(1, sizeof *a);
     a->tool = xstrdup(tool ? tool : "");
     a->title = xstrdup(title);
     a->target = xstrdup(target ? target : "");
     a->reason = xstrdup(reason ? reason : "");
+    a->preview = preview && preview[0] ? xstrdup(preview) : NULL;
     a->destructive = destructive;
     snprintf(a->kind, sizeof a->kind, "tool");
     return a;
 }
 
+/* The approval card shows what will change, not just where: a create/write
+ * lists the content, an edit shows the removed and added lines. Bounded so a
+ * huge write cannot flood the card or the event stream. */
+#define PREVIEW_MAX_LINES 12
+#define PREVIEW_MAX_BYTES 2048
+
+char *perm_approval_preview(const char *old_text, const char *new_text) {
+    Sb s; sb_init(&s);
+    int lines = 0, truncated = 0;
+    const char *parts[2] = { old_text, new_text };
+    const char markers[2] = { '-', '+' };
+    int first = old_text ? 0 : 1;
+    for (int part = first; part < 2 && !truncated; part++) {
+        const char *text = parts[part];
+        if (!text) continue;
+        const char *at = text;
+        while (*at) {
+            const char *nl = strchr(at, '\n');
+            size_t len = nl ? (size_t)(nl - at) : strlen(at);
+            if (lines >= PREVIEW_MAX_LINES || s.len + len > PREVIEW_MAX_BYTES) {
+                truncated = 1;
+                break;
+            }
+            if (old_text) sb_addf(&s, "%c ", markers[part]);
+            else sb_addf(&s, "%3d ", lines + 1);
+            sb_addn(&s, at, len);
+            sb_addch(&s, '\n');
+            lines++;
+            if (!nl) break;
+            at = nl + 1;
+        }
+    }
+    if (truncated) sb_addf(&s, "… preview truncated\n");
+    if (s.len == 0) { sb_free(&s); return NULL; }
+    return s.s;
+}
+
 Approval *approval_new_plan(const char *plan) {
     Approval *a = approval_new("ExitPlanMode", "Ready to code?", "",
                                "Review the plan below before any file is changed.",
-                               0);
+                               NULL, 0);
     snprintf(a->kind, sizeof a->kind, "plan");
     a->plan = xstrdup(plan ? plan : "");
     return a;
@@ -227,7 +322,7 @@ Approval *approval_new_plan(const char *plan) {
 void approval_free(Approval *a) {
     if (!a) return;
     free(a->tool); free(a->title); free(a->target); free(a->reason);
-    free(a->plan); free(a->comment);
+    free(a->preview); free(a->plan); free(a->comment);
     free(a);
 }
 

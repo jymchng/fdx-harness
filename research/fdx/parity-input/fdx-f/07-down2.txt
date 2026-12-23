@@ -1,0 +1,36 @@
+===== 07-down2 =====
+keys: Down #2
+cursor: 25,19  pane: 100x32
+---
+[1m ▟██████▙  fdx 4.0.36[0m
+[1m █  ✻   █  [0msession-bd15e409 ● · gpt-6-luna
+[1m ▜██████▛  [0;2m/data/workspace/parity-input-lab[0m
+
+[1m> [0mhi
+
+● Hi! What can I help you with?
+[1m> [0mhist-alpha
+[1m> [0mhist-beta
+[2m· Message queued — it will run when the current task finishes.[0m
+[2m· Message queued — it will run when the current task finishes.[0m
+[1m⏺ Listed .[0;2m  ✓[0m
+[2m  ⎿ Waiting for the model[0m
+[1m> [0mhist-gamma
+[2m· Message queued — it will run when the current task finishes.[0m
+[2m· Message queued — it will run when the current task finishes.[0m
+[1m⏺ Searched {"pattern":"hist-alpha","output_mode":"content"}[0;2m  ✓[0m
+[2m  ⎿ Waiting for the model[0m
+[1m⏺ Read README.md[0;2m  ✓[0m
+[2m  ⎿ Waiting for the model[0m
+
+
+
+
+
+
+✽ Musing… (23s)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0mhist-gamma[7m [0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+[2m  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt · 1 background task[0m

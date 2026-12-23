@@ -20,6 +20,7 @@
 #include "agent.h"
 #include "provider.h"
 #include "tools.h"
+#include "mcp.h"
 #include "events.h"
 #include "config.h"
 #include "../storage.h"
@@ -28,6 +29,7 @@
 #include "../engine/engine.h"
 #include "../engine/hooks.h"
 #include "../ipc/json.h"
+#include "../diffutil.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +44,9 @@ typedef struct {
     Msg *live;         /* running activity message (or NULL) */
     int fail;
     char *fail_note;
+    char *detail;      /* bounded content/diff preview for the activity */
+    ActDetailKind detail_kind;
+    char *expanded;    /* bounded full args/results for the transcript view */
 } Bucket;
 
 typedef struct {
@@ -53,17 +58,182 @@ typedef struct {
     Msg *cur_msg;      /* streaming agent message */
     int text_open;
     int tool_calls;
+    int retry_note;    /* the live row currently shows a retry line */
 } EngCtx;
 
 static void eng_lock(Agent *a) { pthread_mutex_lock(&a->mx); }
 static void eng_unlock(Agent *a) { pthread_mutex_unlock(&a->mx); }
 static const char *a_root(EngCtx *c) { return engine_agent_root(c->a->mgr->eng, c->a); }
 
+/* ---- bounded tool-result previews ---- */
+/* The activity detail is both rendered (3 lines collapsed, all expanded in
+ * the transcript) and persisted, so previews are capped by lines, line width
+ * and total bytes. */
+#define ACT_PREVIEW_MAX_LINES 40
+#define ACT_PREVIEW_MAX_LINE_CHARS 200
+#define ACT_PREVIEW_MAX_BYTES 4096
+
+/* Whole-file tools get a numbered content preview; edits get a diff. */
+static int preview_is_content_tool(const char *name) {
+    return !strcmp(name, "write") || !strcmp(name, "create") ||
+           !strcmp(name, "fs.write") || !strcmp(name, "fs.create");
+}
+
+static char *preview_numbered(const char *content) {
+    Sb s; sb_init(&s);
+    const char *p = content ? content : "";
+    int line = 1;
+    while (*p && line <= ACT_PREVIEW_MAX_LINES && s.len < ACT_PREVIEW_MAX_BYTES) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        size_t take = len > ACT_PREVIEW_MAX_LINE_CHARS ? ACT_PREVIEW_MAX_LINE_CHARS : len;
+        sb_addf(&s, "%d ", line);
+        sb_addn(&s, p, take);
+        if (take < len) sb_add(&s, "\xe2\x80\xa6");
+        sb_addch(&s, '\n');
+        line++;
+        if (!nl) break;
+        p = nl + 1;
+    }
+    if (*p) {
+        int rest = 1;
+        for (const char *q = p; *q; q++) if (*q == '\n') rest++;
+        sb_addf(&s, "\xe2\x80\xa6 (%d more lines)\n", rest);
+    }
+    return s.s;
+}
+
+static char *preview_diff(const char *before, const char *after, const char *path) {
+    char *uni = diff_unified(before, after, NULL, path ? path : "");
+    Sb s; sb_init(&s);
+    int lines = 0;
+    if (uni) {
+        const char *p = uni;
+        while (*p && lines < ACT_PREVIEW_MAX_LINES && s.len < ACT_PREVIEW_MAX_BYTES) {
+            const char *nl = strchr(p, '\n');
+            size_t len = nl ? (size_t)(nl - p) : strlen(p);
+            int keep = 0;
+            if (len > 0) {
+                char ch = p[0];
+                if (ch == '+' && !(len >= 3 && p[1] == '+' && p[2] == '+')) keep = 1;
+                else if (ch == '-' && !(len >= 3 && p[1] == '-' && p[2] == '-')) keep = 1;
+                else if (ch == '@') keep = 1;
+            }
+            if (keep) {
+                size_t take = len > ACT_PREVIEW_MAX_LINE_CHARS ? ACT_PREVIEW_MAX_LINE_CHARS : len;
+                sb_addn(&s, p, take);
+                if (take < len) sb_add(&s, "\xe2\x80\xa6");
+                sb_addch(&s, '\n');
+                lines++;
+            }
+            if (!nl) break;
+            p = nl + 1;
+        }
+        free(uni);
+    }
+    if (lines == 0) {
+        int add = 0, del = 0;
+        diff_stats(before, after, &add, &del);
+        if (add || del) sb_addf(&s, "+%d -%d\n", add, del);
+    }
+    if (s.len == 0) { sb_free(&s); return NULL; }
+    return s.s;
+}
+
+/* Append one preview to the consolidated bucket, staying under the byte cap. */
+static void bucket_set_detail(Bucket *b, char *detail, ActDetailKind kind) {
+    if (!detail) return;
+    if (b->detail) {
+        size_t old = strlen(b->detail), add = strlen(detail);
+        if (old + add + 2 < ACT_PREVIEW_MAX_BYTES) {
+            b->detail = xrealloc(b->detail, old + add + 2);
+            b->detail[old] = '\n';
+            memcpy(b->detail + old + 1, detail, add + 1);
+            free(detail);
+        } else {
+            free(b->detail);
+            b->detail = detail;
+        }
+    } else {
+        b->detail = detail;
+    }
+    b->detail_kind = kind;
+}
+
+char *terminal_activity_detail(const char *name, const char *arg,
+                               const char *input, const char *output, int ok) {
+    if (!name || strncmp(name, "terminal.", 9)) return NULL;
+    Sb d; sb_init(&d);
+    if (!strcmp(name, "terminal.start"))
+        sb_addf(&d, "$ %s\nstatus: %s", arg ? arg : "",
+                ok ? "running in background" : "failed to start");
+    else if (!strcmp(name, "terminal.read"))
+        sb_addf(&d, "%s", output && *output ? output : "(no output yet)");
+    else if (!strcmp(name, "terminal.stop") || !strcmp(name, "terminal.signal"))
+        sb_addf(&d, "status: %s", ok ? "stopped" : "stop failed");
+    else if (!strcmp(name, "terminal.list"))
+        sb_add(&d, output ? output : "[]");
+    else if (!strcmp(name, "terminal.write"))
+        sb_addf(&d, "wrote %zu bytes", input ? strlen(input) : 0);
+    if (d.len == 0) { sb_free(&d); return NULL; }
+    return d.s;
+}
+
+/* Caps for the transcript-only expansion: enough to inspect a file or a
+ * command result, still safe to persist and send over IPC. */
+#define TRANSCRIPT_ARG_MAX 2000
+#define TRANSCRIPT_RESULT_MAX 12000
+#define TRANSCRIPT_TOTAL_MAX 16000
+
+static void sb_add_capped(Sb *b, const char *text, size_t max) {
+    if (!text) return;
+    size_t len = strlen(text);
+    if (len > max) {
+        sb_addn(b, text, max);
+        sb_addf(b, "\n\xe2\x80\xa6 (%zu bytes truncated)", len - max);
+    } else {
+        sb_add(b, text);
+    }
+}
+
+/* Full arguments and result of one tool call, for the Ctrl+O transcript. */
+char *tool_transcript_detail(const char *name, const char *p, const char *q,
+                             const char *r, const char *out, int ok) {
+    Sb s; sb_init(&s);
+    sb_addf(&s, "args: %s", name && *name ? name : "tool");
+    if (p && *p) { sb_add(&s, " "); sb_add_capped(&s, p, TRANSCRIPT_ARG_MAX); }
+    if (q && *q) { sb_add(&s, "\ninput:\n"); sb_add_capped(&s, q, TRANSCRIPT_ARG_MAX); }
+    if (r && *r) { sb_add(&s, "\nreplacement:\n"); sb_add_capped(&s, r, TRANSCRIPT_ARG_MAX); }
+    if (out && *out) {
+        sb_add(&s, "\nresult:\n");
+        sb_add_capped(&s, out, TRANSCRIPT_RESULT_MAX);
+    } else {
+        sb_addf(&s, "\nresult: %s", ok ? "(ok)" : "(failed)");
+    }
+    return s.s;
+}
+
+static void bucket_add_expanded(Bucket *b, char *text) {
+    if (!text || !*text) { free(text); return; }
+    if (!b->expanded) { b->expanded = text; return; }
+    size_t old = strlen(b->expanded), add = strlen(text);
+    if (old + add + 2 > TRANSCRIPT_TOTAL_MAX) {
+        free(text);
+        return;
+    }
+    b->expanded = xrealloc(b->expanded, old + add + 2);
+    b->expanded[old] = '\n';
+    memcpy(b->expanded + old + 1, text, add + 1);
+    free(text);
+}
+
 /* ---- bucket (activity consolidation, PRD section 6.4) ---- */
 static void bucket_reset(EngCtx *c) {
     for (size_t i = 0; i < c->bucket.n; i++) free(c->bucket.targets[i]);
     free(c->bucket.targets);
     free(c->bucket.fail_note);
+    free(c->bucket.detail);
+    free(c->bucket.expanded);
     memset(&c->bucket, 0, sizeof c->bucket);
 }
 
@@ -95,11 +265,15 @@ static void bucket_flush(EngCtx *c, ActStatus force_status) {
     Msg *m = NULL;
     eng_lock(c->a);
     if (b->live) {
-        if (b->n > 0) conv_set_activity(b->live, summary, NULL, st);
-        else conv_set_activity(b->live, NULL, NULL, st); /* keep shown summary */
+        if (b->n > 0) conv_set_activity(b->live, summary, b->detail, st);
+        else conv_set_activity(b->live, NULL, b->detail, st); /* keep shown summary */
+        if (b->detail) conv_set_activity_kind(b->live, b->detail_kind);
+        if (b->expanded) conv_set_activity_expanded(b->live, b->expanded);
         m = b->live;
     } else if (b->n > 0) {
-        m = conv_add_activity(&c->a->conv, summary, NULL, st);
+        m = conv_add_activity(&c->a->conv, summary, b->detail, st);
+        if (b->detail) conv_set_activity_kind(m, b->detail_kind);
+        if (b->expanded) conv_set_activity_expanded(m, b->expanded);
     }
     eng_unlock(c->a);
     if (m) {
@@ -124,9 +298,12 @@ static void bucket_ensure_live(EngCtx *c) {
 }
 
 /* ---- ops callbacks ---- */
+static void clear_retry_note(EngCtx *c);
+
 static void eng_text(void *ud, const char *s, size_t n) {
     EngCtx *c = ud;
     if (c->bucket.n) bucket_flush(c, (ActStatus)-1);
+    clear_retry_note(c);
     eng_lock(c->a);
     if (!c->text_open || !c->cur_msg) {
         c->cur_msg = conv_add_agent(&c->a->conv);
@@ -155,6 +332,7 @@ static void eng_brk(void *ud) {
 static void eng_op(void *ud, const char *desc) {
     EngCtx *c = ud;
     int live_update = 0;
+    clear_retry_note(c);
     eng_lock(c->a);
     free(c->a->op);
     c->a->op = desc && *desc ? xstrdup(desc) : NULL;
@@ -169,6 +347,35 @@ static void eng_op(void *ud, const char *desc) {
     if (live_update) ev_post(EV_ACT, c->a->id);
 }
 
+/* The retry line is transient: the first sign of a successful attempt (text
+ * or the next operation) removes it again. */
+static void clear_retry_note(EngCtx *c) {
+    if (!c->retry_note) return;
+    c->retry_note = 0;
+    free(c->a->op);
+    c->a->op = NULL;
+    if (c->bucket.live) conv_set_activity(c->bucket.live, NULL, "", ACT_RUNNING);
+}
+
+/* Visible retry progress (attempt, delay, reason), matching the reference's
+ * "retrying in Ns · attempt X/Y" line. The provider's wait stays cancellable
+ * (Esc sets the agent's cancel flag), so this never traps the user. */
+static void eng_retry(void *ud, int attempt, int max_attempts, long delay_ms,
+                      const char *reason) {
+    EngCtx *c = ud;
+    char msg[256];
+    snprintf(msg, sizeof msg, "retrying in %lds · attempt %d/%d%s%s",
+             (delay_ms + 999) / 1000, attempt, max_attempts,
+             reason && reason[0] ? " · " : "", reason ? reason : "");
+    eng_lock(c->a);
+    free(c->a->op);
+    c->a->op = xstrdup(msg);
+    if (c->bucket.live) conv_set_activity(c->bucket.live, NULL, msg, ACT_RUNNING);
+    c->retry_note = 1;
+    eng_unlock(c->a);
+    ev_post(EV_ACT, c->a->id);
+}
+
 /* classify tools (canonical engine names and short provider names) */
 static void classify_tool(const char *name, PermClass *cls, const char **verb,
                           const char **title, int *single_line) {
@@ -177,6 +384,8 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "list"))  { *cls = PC_READ;  *verb = "Listed";   *title = "List directory"; }
     else if (!strcmp(name, "search")){ *cls = PC_READ;  *verb = "Searched"; *title = "Search code"; }
     else if (!strcmp(name, "git"))   { *cls = PC_READ;  *verb = "Checked";  *title = "Run git"; }
+    else if (!strcmp(name, "web.fetch")) { *cls = PC_READ; *verb = "Fetched"; *title = "Fetch URL"; }
+    else if (!strcmp(name, "web.search")) { *cls = PC_READ; *verb = "Searched"; *title = "Web search"; }
     else if (!strcmp(name, "glob") || !strcmp(name, "grep")) {
         *cls = PC_READ; *verb = "Searched"; *title = "Search files";
     }
@@ -211,6 +420,9 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
              !strcmp(name, "lint.run") || !strcmp(name, "format.run") ||
              !strcmp(name, "diagnostics.collect")) {
         *cls = PC_EXEC; *verb = "Ran"; *title = "Validation"; *single_line = 1;
+    }
+    else if (!strncmp(name, "mcp__", 5)) {
+        *cls = PC_EXEC; *verb = "Called"; *title = "MCP tool";
     }
     else if (!strncmp(name, "terminal.", 9)) {
         *cls = PC_EXEC; *verb = "Terminal"; *title = "Terminal process"; *single_line = 1;
@@ -259,9 +471,10 @@ static void record_tool_call(EngCtx *c, const char *tool, const char *args,
 
 static int request_approval(EngCtx *c, const char *tool, const char *title,
                             const char *target, const char *reason,
-                            int destructive, const char *remember_key) {
+                            const char *preview, int destructive,
+                            const char *remember_key, char **comment_out) {
     Agent *a = c->a;
-    Approval *ap = approval_new(tool, title, target, reason, destructive);
+    Approval *ap = approval_new(tool, title, target, reason, preview, destructive);
     eng_lock(a);
     a->req = ap;
     a->status = AG_WAITING;
@@ -281,6 +494,8 @@ static int request_approval(EngCtx *c, const char *tool, const char *title,
     a->req = NULL;
     int allow = ap->resolved && ap->allow;
     int always = ap->always;
+    if (comment_out)
+        *comment_out = ap->comment && ap->comment[0] ? xstrdup(ap->comment) : NULL;
     eng_unlock(a);
 
     if (allow && always) mgr_always_add(c->mgr, remember_key ? remember_key : target);
@@ -314,6 +529,7 @@ static int tool_known_read_only(const char *name) {
         "git.status", "git.diff", "git.log", "git.branch", "git.worktree",
         "ci.symbols", "ci.definition", "ci.references", "test.discover",
         "spawn_agent", "wait_agent", "terminal.list", "terminal.read",
+        "web.fetch", "web.search",
         NULL
     };
     if (!strcmp(name, "git")) return 1;   /* tool_git runs a read subcommand */
@@ -420,7 +636,8 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
         *fail = 0;   /* the tool ran; the plan was declined */
         record_tool_call(c, "ExitPlanMode", plan, TI_OK, *out);
         eng_lock(a);
-        Msg *m = conv_add_activity(&a->conv, "Plan kept for revision", NULL, ACT_DONE);
+        Msg *m = conv_add_activity(&a->conv, "Rejected the plan", plan, ACT_DONE);
+        conv_set_activity_kind(m, ACT_DETAIL_PLAN);
         eng_unlock(a);
         storage_note_activity(a, m);
     }
@@ -549,10 +766,15 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     /* --- plan mode gate: read-only until the plan is approved. Runs before
      * capability/always-allow/auto-approve so no configuration can bypass it.
      * Subagents inherit the mode, so the same check covers them. --- */
-    if (agent_plan_mode(a)) {
+    int planmode = agent_plan_mode(a);
+    int plan_read_only = 0;
+    if (planmode) {
         if (!strcmp(name, "ExitPlanMode"))
             return eng_plan_tool(c, p, out, outlen, fail);
-        int refuse = (cls == PC_WRITE || cls == PC_EXEC);
+        /* the reference allows inspection commands in plan mode (ls runs,
+         * touch is blocked); everything else keeps the read-only gate */
+        plan_read_only = cls == PC_EXEC && perm_command_read_only(p ? p : "");
+        int refuse = (cls == PC_WRITE || cls == PC_EXEC) && !plan_read_only;
         if (!refuse && is_mcp_tool(name) && !tool_known_read_only(name))
             refuse = 1;
         if (refuse)
@@ -622,8 +844,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
      * destructive operations always require explicit approval. */
     /* enter the gate for every class that needs it: main's class policy,
      * plus any explicit permission rule (ask must prompt, allow may skip) */
-    if (cls == PC_EXEC || cls == PC_WRITE || pd == PERM_ASK || pd == PERM_ALLOW ||
-        !perm_allows(c->cfg, cls)) {
+    int is_web = !strcmp(name, "web.fetch") || !strcmp(name, "web.search");
+    if (cls == PC_EXEC || cls == PC_WRITE || is_web ||
+        pd == PERM_ASK || pd == PERM_ALLOW || !perm_allows(c->cfg, cls)) {
         /* autonomous-with-guardrails applies inside a worker's OWN isolated
          * workspace only (PRD 6.3 example: "Write: automatic within
          * workspace"; local git ops on its own branch). The primary agent
@@ -632,8 +855,8 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         /* network access is a sandbox boundary: without an explicit allow
          * rule (or [permissions] network = true) it prompts even when
          * commands are otherwise auto-approved */
-        int network = cls == PC_EXEC && !c->cfg->perm_network &&
-                      perm_is_network(p ? p : "");
+        int network = !c->cfg->perm_network &&
+                      (is_web || (cls == PC_EXEC && perm_is_network(p ? p : "")));
         int allowlisted = in_own_workspace && !destructive && !network &&
                           (!strcmp(name, "test.run") || !strcmp(name, "build.run") ||
                            !strcmp(name, "lint.run") || !strcmp(name, "format.run") ||
@@ -643,14 +866,31 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         perm_remember_key(name, p, remember_key, sizeof remember_key);
         int allowed = (in_own_workspace && cls == PC_WRITE && !destructive) ||
                       allowlisted ||
+                      (plan_read_only && !destructive && !network) ||
                       (!destructive && !network && perm_allows(c->cfg, cls));
         if (pd == PERM_ALLOW && !destructive) allowed = 1;
         if (pd == PERM_ASK) allowed = 0;
         int always_ok = mgr_always_allows(c->mgr, remember_key);
         if (pd == PERM_ASK) always_ok = 0;   /* ask always prompts */
         if (!allowed && !always_ok) {
+            char mcp_title[192];
+            if (is_mcp_tool(name)) {
+                const char *srv = name + 5;
+                const char *sep = strstr(srv, "__");
+                snprintf(mcp_title, sizeof mcp_title, "MCP tool · %.*s · %s",
+                         sep ? (int)(sep - srv) : (int)strlen(srv), srv,
+                         sep ? sep + 2 : srv);
+                title = mcp_title;
+            }
             Sb reason; sb_init(&reason);
-            if (cls == PC_EXEC) {
+            if (is_web) {
+                sb_addf(&reason, "The agent wants to fetch %s over the network.",
+                        p && *p ? p : "a URL");
+            } else if (is_mcp_tool(name)) {
+                sb_addf(&reason, "The agent wants to call this MCP tool with the "
+                                 "arguments below. Approve once, remember it, or deny "
+                                 "with a note.");
+            } else if (cls == PC_EXEC) {
                 if (destructive) {
                     const char *why = perm_destructive_reason(p);
                     sb_addf(&reason, "%s", why ? why : "This command may be destructive.");
@@ -668,12 +908,35 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                         !strcmp(name, "delete") ? "delete" : "modify",
                         cls == PC_READ ? "" : "the file ", p);
             }
-            int ok = request_approval(c, name, title, p, reason.s, destructive, remember_key);
+            /* Show the pending change itself, like the reference: content
+             * for a create/write, removed and added lines for an edit. */
+            char *preview = NULL;
+            if (is_mcp_tool(name)) {
+                preview = mcp_preview_args(p, 512);
+            } else if (cls == PC_WRITE) {
+                if (!strcmp(name, "write") || !strcmp(name, "create") ||
+                    !strcmp(name, "fs.write") || !strcmp(name, "fs.create"))
+                    preview = perm_approval_preview(NULL, q);
+                else if (!strcmp(name, "edit") || !strcmp(name, "fs.edit") ||
+                         !strcmp(name, "edit_once") || !strcmp(name, "edit_all"))
+                    preview = perm_approval_preview(q, r);
+            }
+            char *feedback = NULL;
+            int ok = request_approval(c, name, title, p, reason.s, preview,
+                                      destructive, remember_key, &feedback);
+            free(preview);
             sb_free(&reason);
             if (!ok) {
                 *fail = 1;
-                *out = xstrdup("Operation denied by the user.");
-                *outlen = strlen(*out);
+                /* The user's note on "No" is the retry hint the model needs;
+                 * dropping it (as before) made a denial a dead end. */
+                Sb denied; sb_init(&denied);
+                sb_add(&denied, "Operation denied by the user.");
+                if (feedback && feedback[0])
+                    sb_addf(&denied, " User feedback: %s", feedback);
+                *out = denied.s;
+                *outlen = denied.len;
+                free(feedback);
                 record_tool_call(c, name, p ? p : "", TI_DENIED, *out);
                 if (c->bucket.live || c->bucket.n) bucket_flush(c, (ActStatus)-1);
                 char summary[512];
@@ -727,6 +990,8 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     else if (!strcmp(name, "read")) tr = tool_read_file(root, p);
     else if (!strcmp(name, "search")) tr = tool_search_content(root, p, NULL);
     else if (!strcmp(name, "git")) tr = tool_git(root, p);
+    else if (!strcmp(name, "web.fetch")) tr = tool_web_fetch(p);
+    else if (!strcmp(name, "web.search")) tr = tool_web_search(c->cfg->web_search_url, p, c->cfg->web_search_allow, c->cfg->web_search_deny);
     else if (!strcmp(name, "write")) tr = tool_write_file(root, p, q ? q : "");
     else if (!strcmp(name, "create")) tr = tool_create_file(root, p, q ? q : "");
     else if (!strcmp(name, "edit")) tr = tool_edit_file(root, p, q ? q : "", r ? r : "");
@@ -842,6 +1107,21 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         tr = tool_git_ext(root, name + 4, p);
     else if (!strncmp(name, "git.", 4))
         tr = tool_git_ext(root, name + 4, p);
+    else if (!strncmp(name, "mcp__", 5)) {
+        Engine *eng = a->mgr ? a->mgr->eng : NULL;
+        if (!eng || !eng->mcp_call) tr = tr_err("MCP is not available in this session");
+        else {
+            char *mout = NULL;
+            char merr[256] = "";
+            int mrc = eng->mcp_call(eng->mcp_ud, name, p ? p : "{}", &mout, merr, sizeof merr);
+            if (mrc == 0) {
+                tr = tr_ok(mout);          /* takes ownership */
+            } else {
+                tr = tr_err("%s", merr[0] ? merr : "MCP call failed");
+                free(mout);
+            }
+        }
+    }
     else tr = tr_err("unknown tool '%s'", name);
 
     if (a->cancel) {
@@ -864,6 +1144,21 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         eng_lock(a);
         agent_changes_add(a, p, before, before_len, after, after_len);
         eng_unlock(a);
+        /* Show what changed inline: numbered content for a whole-file write,
+         * a red/green diff for edits and deletes. */
+        char *preview = NULL;
+        ActDetailKind preview_kind = ACT_DETAIL_TEXT;
+        /* Prefer the file on disk; fall back to the tool arguments when the
+         * target lives outside the readable root. */
+        const char *new_content = after ? after
+            : preview_is_content_tool(name) ? q : r;
+        if (preview_is_content_tool(name)) {
+            if (new_content) preview = preview_numbered(new_content);
+        } else {
+            preview = preview_diff(before ? before : q, new_content, p);
+            preview_kind = ACT_DETAIL_DIFF;
+        }
+        if (preview) bucket_set_detail(&c->bucket, preview, preview_kind);
         free(after);
         ev_post(EV_CHANGES, a->id);
     }
@@ -884,17 +1179,43 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     }
 
     /* --- record activity --- */
+    /* Background terminal tools are long-lived resources, not one-shot
+     * commands: show what was started, what it printed and whether it was
+     * stopped instead of leaving the request status as the row's detail. */
+    char *term_detail = terminal_activity_detail(name, p, q, tr.out, tr.ok);
+    bucket_add_expanded(&c->bucket,
+                        tool_transcript_detail(name, p, q, r, tr.out, tr.ok));
+
     if (tr.ok) {
         if (single) {
             Sb s; sb_init(&s);
-            if (tr.code > 0) sb_addf(&s, "Ran `%s` · exit %d", p, tr.code);
+            if (!strncmp(name, "terminal.", 9)) {
+                if (!strcmp(name, "terminal.start")) sb_addf(&s, "Started terminal `%s`", p ? p : "");
+                else if (!strcmp(name, "terminal.read")) sb_addf(&s, "Read terminal %s", p ? p : "");
+                else if (!strcmp(name, "terminal.stop")) sb_addf(&s, "Stopped terminal %s", p ? p : "");
+                else if (!strcmp(name, "terminal.signal")) sb_addf(&s, "Signalled terminal %s", p ? p : "");
+                else if (!strcmp(name, "terminal.write")) sb_addf(&s, "Wrote to terminal %s", p ? p : "");
+                else if (!strcmp(name, "terminal.list")) sb_add(&s, "Listed terminal processes");
+                else sb_addf(&s, "%s %s", verb, p ? p : "");
+            } else if (tr.code > 0) sb_addf(&s, "Ran `%s` · exit %d", p, tr.code);
             else sb_addf(&s, "Ran `%s`", p);
             eng_lock(a);
-            if (c->bucket.live) conv_set_activity(c->bucket.live, s.s, NULL, ACT_DONE);
+            if (c->bucket.live) {
+                conv_set_activity(c->bucket.live, s.s, term_detail, ACT_DONE);
+                conv_set_activity_expanded(c->bucket.live, c->bucket.expanded);
+            }
             eng_unlock(a);
             storage_note_activity(a, c->bucket.live);
             free(s.s);
             ev_post(EV_ACT, a->id);
+            /* bucket_flush also completes the row; hand it the detail so a
+             * NULL completion does not clear what we just set. */
+            if (term_detail) {
+                free(c->bucket.detail);
+                c->bucket.detail = term_detail;
+                c->bucket.detail_kind = ACT_DETAIL_TEXT;
+                term_detail = NULL;
+            }
             bucket_flush(c, (ActStatus)-1);
         } else {
             if (c->bucket.n == c->bucket.cap) {
@@ -904,7 +1225,12 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             c->bucket.targets[c->bucket.n++] = xstrdup(p);
             char *summary = bucket_summary(c);
             eng_lock(a);
-            if (c->bucket.live) conv_set_activity(c->bucket.live, summary, NULL, ACT_RUNNING);
+            if (c->bucket.live) {
+                conv_set_activity(c->bucket.live, summary, c->bucket.detail, ACT_RUNNING);
+                if (c->bucket.detail)
+                    conv_set_activity_kind(c->bucket.live, c->bucket.detail_kind);
+                conv_set_activity_expanded(c->bucket.live, c->bucket.expanded);
+            }
             eng_unlock(a);
             free(summary);
             ev_post(EV_ACT, a->id);
@@ -913,21 +1239,35 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         Sb s; sb_init(&s);
         sb_addf(&s, "%s %s", verb, p);
         if (tr.err) sb_addf(&s, " · %s", tr.err);
+        /* Keep the failure output visible, like the reference's
+         * "Error: Exit code N" block: the reason first, then what the
+         * command printed, bounded. It used to be dropped here, so a failed
+         * command showed a red row with no explanation anywhere. */
+        Sb d; sb_init(&d);
+        if (tr.err) sb_addf(&d, "Error: %s\n", tr.err);
+        if (tr.out && tr.out[0]) sb_add(&d, tr.out);
+        if (d.len > ACT_PREVIEW_MAX_BYTES) {
+            d.len = ACT_PREVIEW_MAX_BYTES;
+            d.s[d.len] = 0;
+        }
+        const char *detail = d.len ? d.s : NULL;
         eng_lock(a);
         if (c->bucket.live) {
-            conv_set_activity(c->bucket.live, s.s, NULL, ACT_FAIL);
+            conv_set_activity(c->bucket.live, s.s, detail, ACT_FAIL);
         } else {
-            Msg *m = conv_add_activity(&a->conv, s.s, NULL, ACT_FAIL);
+            Msg *m = conv_add_activity(&a->conv, s.s, detail, ACT_FAIL);
             eng_unlock(a);
             storage_note_activity(a, m);
             ev_post(EV_ACT, a->id);
             eng_lock(a);
         }
         eng_unlock(a);
+        sb_free(&d);
         free(s.s);
         ev_post(EV_ACT, a->id);
         bucket_reset(c);
     }
+    free(term_detail);
 
     /* hand output to provider (ownership of *out transfers to caller) */
     if (tr.out && !tr.ok && tr.err) {
@@ -1109,6 +1449,7 @@ static void *engine_main(void *arg) {
     c.ops.text = eng_text;
     c.ops.brk = eng_brk;
     c.ops.op = eng_op;
+    c.ops.retry = eng_retry;
     c.ops.tool = eng_tool;
     c.ops.tool_json = eng_tool_json;
     c.ops.cancel = &c.a->cancel;

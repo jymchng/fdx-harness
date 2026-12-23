@@ -1,0 +1,35 @@
+===== 07-tab-topic =====
+keys: Tab on @topic
+---
+[1m ▟██████▙  fdx 4.0.41[0m
+[1m █  ✻   █  [0msession-091bfc17 ✓ · gpt-6-luna
+[1m ▜██████▛  [0;2m/data/workspace/parity-input-lab[0m
+
+[1m> [0mhi
+
+● Hi! What would you like help with?
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ ◇ [1minstabox://topic/topic_0[0m       test topic 0
+    ◇ instabox://topic/topic_1       [2mtest topic 1[0m
+    ◇ instabox://topic/topic_2       [2mtest topic 2[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0m@instabox://topic/topic_[7m [0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close[0m

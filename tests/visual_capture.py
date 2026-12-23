@@ -34,7 +34,7 @@ Screens covered (directive numbering):
  extra: 25 hub details pane · 26 hub details at 60x20 · 27 hub details at 40x16 (inv)
         28 capped multiline input · 29 multiline input scrolled with both badges
 """
-import os, sys, pty, time, select, subprocess, fcntl, termios, struct, signal, shutil, tempfile, re, codecs
+import os, sys, pty, time, select, subprocess, fcntl, termios, struct, signal, shutil, tempfile, re, codecs, json
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.path.join(HERE, "..", "fdx")
@@ -42,6 +42,7 @@ GOLDEN = os.path.join(HERE, "visual", "golden")
 SAMPLES = os.path.join(HERE, "visual", "samples")
 sys.path.insert(0, HERE)
 from pty_smoke import Screen
+from pty_trust import trust_env
 
 MAIN_COLS, MAIN_ROWS = 80, 24
 NARROW_COLS, NARROW_ROWS = 60, 20
@@ -66,9 +67,12 @@ class StreamScreen(Screen):
             super().feed(text.encode("utf-8"))
 
 
-def start_app(cols, rows):
+def start_app(cols, rows, trusted=True, mcp=False):
     proj = tempfile.mkdtemp(prefix="fdx_vis_")
     rtdir = tempfile.mkdtemp(prefix="fdx_vis_rt_")
+    trust_file = os.path.join(rtdir, "trust.json")
+    if trusted:
+        trust_file = trust_env(proj, rtdir)
     with open(os.path.join(proj, "README.md"), "w") as f:
         f.write("# sample\n\nhello world TODO\n\nA longer paragraph lives here so the\n"
                 "collapsed tool output has more than six\nlines of detail to fold away.\n")
@@ -79,18 +83,32 @@ def start_app(cols, rows):
     cfg.write("[ui]\nanimation = false\n[agent]\nmax_iterations = 40\nprovider = mock\n")
     cfg.close()
 
+    settings_path = None
+    if mcp:
+        fixture = os.path.abspath(os.path.join(HERE, "fixtures", "mcp_test_server.py"))
+        sf = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        json.dump({"mcpServers": {"visual-mcp": {
+            "command": "python3",
+            "args": [fixture, "--tools", "3", "--resources", "2"],
+        }}}, sf)
+        sf.close()
+        settings_path = sf.name
+
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     env = dict(os.environ, TERM="xterm-256color", FDX_CONFIG=cfg.name,
                FDX_PROVIDER="mock",
-               FDX_RUNTIME_DIR=rtdir,
+               FDX_RUNTIME_DIR=rtdir, FDX_TRUST_FILE=trust_file,
                FDX_SESSION_BIN=os.environ.get("FDX_SESSION_BIN_OVERRIDE")
                or os.path.abspath(BIN + "-session"))
+    if settings_path:
+        env["FDX_SETTINGS"] = settings_path
     p = subprocess.Popen([BIN, proj], stdin=slave, stdout=slave, stderr=slave,
                          env=env, preexec_fn=os.setsid, close_fds=True)
     os.close(slave)
     return {"proj": proj, "rtdir": rtdir, "cfg": cfg.name, "p": p,
-            "master": master, "scr": StreamScreen(rows, cols), "rows": rows, "cols": cols}
+            "master": master, "scr": StreamScreen(rows, cols), "rows": rows,
+            "cols": cols, "settings": settings_path}
 
 
 def cleanup(app):
@@ -111,6 +129,11 @@ def cleanup(app):
         os.unlink(app["cfg"])
     except OSError:
         pass
+    if app.get("settings"):
+        try:
+            os.unlink(app["settings"])
+        except OSError:
+            pass
 
 
 def pump(app, sec):
@@ -257,9 +280,22 @@ def normalize(text):
         return head + token + " " * (len(m.group(0)) - len(head) - len(token) - 1) + "│"
     t = re.sub(r"(│ cwd: )\S+ +│", _cwd_line, t)
     t = re.sub(r"\S*fdx_vis_[A-Za-z0-9_]+", "/tmp/fdx_vis_TMP", t)
+    # the trust screen right-aligns the project path in the header; the padding
+    # depends on the real temp path length, so pin it after normalization
+    t = re.sub(r"(?m)^(✻ fdx) +/tmp/fdx_vis_TMP$", r"\1  /tmp/fdx_vis_TMP", t)
+    t = re.sub(r"(?m)^(✻ fdx · session-XXXXXXXX ✓) +/tmp/fdx_vis_TMP$",
+               r"\1  /tmp/fdx_vis_TMP", t)
     t = re.sub(r"\d+s\)", "Ns)", t)                 # elapsed seconds
-    t = re.sub(r"([✓✗]) \d+s\b", r"\1 Ns", t)      # tool elapsed suffix
+    t = re.sub(r"([✓✗]) \d+s\b", r"\1", t)         # tool elapsed suffix is timing-dependent
+    t = re.sub(r"\b(running|done)\s+\d+s\b", r"\1 Ns", t)  # task-manager runtime
+    t = re.sub(r"\b\d+s\b", "Ns", t)                # remaining elapsed/runtime counters
+    t = re.sub(r"\b(Running|Completed|Failed|Stopped|Waiting|Idle)\s+\d+s\b", r"\1 Ns", t)  # team elapsed
     t = re.sub(r"\[\d\d:\d\d\]", "[HH:MM]", t)      # transcript timestamps
+    # content previews can embed a generated date/time; it changes every run
+    t = re.sub(r"\b\d{4}-\d\d-\d\d \d\d:\d\d(?::\d\d)?\b", "<TIMESTAMP>", t)
+    # the checkout root differs between worktrees and CI runners and leaks into
+    # the MCP fixture command line; pin it so goldens are portable
+    t = t.replace(os.path.dirname(HERE), "<REPO>")
     return t
 
 
@@ -270,9 +306,17 @@ def frame(app):
 def render_main():
     """The 24-screen sweep in one 80x24 session (resize screen ends at 100x30)."""
     goldens, invs = {}, {}
-    app = start_app(MAIN_COLS, MAIN_ROWS)
+    app = start_app(MAIN_COLS, MAIN_ROWS, trusted=False)
     try:
         time.sleep(0.6)
+
+        # 42 workspace trust prompt (first run in a directory); accepting it
+        # makes the rest of this sweep run in a trusted project.
+        assert wait_for(app, "Yes, I trust this folder", 10.0), "workspace trust prompt"
+        settle(app)
+        goldens["42-workspace-trust"] = frame(app)
+        send(app, "\x1b[B", 0.2)                        # Down -> Yes
+        send(app, "\r", 0.8)                            # trust this folder
 
         # 01 initial application screen (Agents Hub, empty)
         settle(app)                       # first paint can land after 0.6 s
@@ -356,10 +400,19 @@ def render_main():
         assert wait_for(app, "Do you want to proceed?", 10.0), "approval card"
         settle(app)
         goldens["10-permission-request"] = frame(app)
+        # 10b denial feedback: "No" opens the note field before rejecting
+        send(app, "3", 0.3)                             # select No
+        send(app, "\r", 0.5)                            # opens the feedback field
+        send(app, "use a safer path", 0.4)
+        goldens["10b-denial-feedback"] = frame(app)
+        send(app, "\t", 0.3)                            # close the field
+        send(app, "1", 0.2)                             # back to Yes
         send(app, "\r", 2.0)                            # approve once
         assert wait_for(app, "Created notes.txt", 14.0), "file created"
         assert wait_idle(app), "idle after create"
         settle(app)
+        # 33 write result: numbered content preview under the tool row
+        goldens["33-write-preview"] = frame(app)
 
         # 32 plan approval dialog: Shift+Tab to plan, ask for a plan, the
         # model calls ExitPlanMode and the dialog waits for a decision
@@ -395,8 +448,8 @@ def render_main():
         send(app, "\x1b", 0.3)                          # Escape leaves the mode
         send(app, "\x15", 0.3)
 
-        # 13 model selector
-        send(app, "/model\r", 0.6)
+        # 13 model selector (Alt+P opens the actual picker)
+        send(app, "\x1bp", 0.6)
         goldens["13-model-selector"] = frame(app)
         send(app, "\x1b", 0.4)
 
@@ -474,13 +527,78 @@ def render_main():
         # 24 completed response (reflowed screen after the live resize)
         goldens["24-completed-response"] = frame(app)
 
+        # 34 edit result: red/green diff preview under the tool row
+        send(app, "\x15", 0.3)
+        send(app, "add a comment to @src/main.c\r", 0.6)
+        assert wait_for(app, "Do you want to proceed?", 10.0), "approval for edit"
+        send(app, "\r", 2.0)
+        assert wait_for(app, "Modified src/main.c", 14.0), "edit done"
+        assert wait_idle(app), "idle after edit"
+        settle(app)
+        goldens["34-edit-diff"] = frame(app)
+
         # 25 Agents Hub details pane (Tab) for the selected session
         send(app, "\x07", 0.8)                          # Ctrl+G hub
+        send(app, "\x13", 0.5)                          # Ctrl+S compact view
+        settle(app)
+        goldens["35-hub-compact"] = frame(app)
+        send(app, "\x13", 0.5)                          # Ctrl+S back to sections
+        send(app, " ", 0.5)                             # Space opens the reply composer
+        send(app, "one more question", 0.4)
+        settle(app)
+        goldens["36-hub-reply"] = frame(app)
+        send(app, "\x1b", 0.5)                          # cancel the composer
+        send(app, "m", 0.5)                             # hub model picker
+        goldens["38-hub-model-picker"] = frame(app)
+        send(app, "\x1b", 0.4)                          # close the picker
+        send(app, "\x06", 0.5)                          # Ctrl+F filter
+        send(app, "zzz", 0.4)
+        assert wait_for(app, 'No sessions match "zzz"', 2.0), "empty filter state"
+        send(app, "\x15", 0.2)                          # clear the query
+        send(app, "hello", 0.4)
+        send(app, "\r", 0.3)                            # apply the filter
+        send(app, "\x1b[1;3A", 0.4)                     # Alt+Up: group jump (single group)
+        send(app, "\x1b[A", 0.3)                        # Up onto the section header
+        send(app, "\r", 0.5)                            # collapse the group
+        assert wait_for(app, "Completed 1", 2.0), "collapsed group count"
+        goldens["39-hub-filter"] = frame(app)
+        send(app, "\r", 0.4)                            # expand again
+        send(app, "\x1b", 0.4)                          # clear the filter
+        send(app, "\x1b[B", 0.3)                        # Down off the header
+        send(app, "?", 0.5)                             # hub help
+        assert wait_for(app, "model for new sessions", 3.0), "hub help lists model key"
+        send(app, "\x1b", 0.4)
+        send(app, "\x18", 0.5)                          # Ctrl+X arms the stop
+        assert wait_for(app, "ctrl+x to confirm", 2.0), "stop confirmation"
+        goldens["40-hub-stop-confirm"] = frame(app)
+        send(app, "\x1b", 0.4)                          # cancel the stop
         send(app, "\t", 0.8)                            # Tab details
+        send(app, "j", 0.4)                             # select the first agent
         settle(app)
         goldens["25-hub-details"] = frame(app)
         send(app, "\t", 0.4)                            # close details
+        send(app, "?", 0.6)                             # width-aware hub help
+        settle(app)
+        goldens["37-hub-help"] = frame(app)
+        send(app, "?", 0.5)                             # close help
         send(app, "\x1b", 0.5)                          # back to conversation
+
+        # 43 trusted-directory settings view (/trust): list, revoke, reset.
+        send(app, "/trust\r\r", 0.8)
+        assert wait_for(app, "Workspace trust", 3.0), "trust manager"
+        settle(app)
+        goldens["43-trust-manager"] = frame(app)
+        send(app, "\x1b", 0.4)                          # back to conversation
+
+        # 10c exec approval: wider option set (project allow + switch to auto)
+        send(app, "\x15", 0.3)
+        send(app, "run echo hello\r", 0.6)
+        assert wait_for(app, "Execute command", 10.0), "exec approval card"
+        settle(app)
+        goldens["10c-exec-approval"] = frame(app)
+        send(app, "\r", 2.0)                            # approve once; echo runs
+        assert wait_idle(app), "idle after exec approval"
+        settle(app)
 
         # 23 interrupted response — last screen so the timing-variable partial
         # stream text never lands in the background of any golden frame.
@@ -501,6 +619,29 @@ def render_main():
     finally:
         cleanup(app)
     return goldens, invs
+
+
+def render_model():
+    """37 model picker: Ctrl+S applies the pick to this session only and
+    leaves the process default (used by new sessions) alone. A fresh app keeps
+    the frame deterministic."""
+    goldens = {}
+    app = start_app(MAIN_COLS, MAIN_ROWS)
+    try:
+        time.sleep(0.6)
+        send(app, "N", 0.6)
+        send(app, "hello\r", 0.5)
+        assert wait_for(app, "Anything else becomes a plan", 16.0), "greet model run"
+        assert wait_idle(app), "idle model run"
+        settle(app)
+        send(app, "\x1bp", 0.6)                          # Alt+P model picker
+        send(app, "\x13", 0.5)                          # Ctrl+S session only
+        assert wait_for(app, "session only", 3.0), "session-only model note"
+        settle(app)
+        goldens["37-model-session-only"] = frame(app)
+    finally:
+        cleanup(app)
+    return goldens
 
 
 def render_narrow():
@@ -525,6 +666,99 @@ def render_narrow():
         cleanup(app)
     return goldens
 
+
+def render_markdown():
+    """Nested markdown lists use the reference's 2-column nesting step."""
+    goldens = {}
+    app = start_app(MAIN_COLS, MAIN_ROWS)
+    try:
+        time.sleep(0.6)
+        send(app, "N", 0.6)
+        send(app, "markdown demo\r", 0.6)
+        assert wait_for(app, "deeper nested", 12.0), "markdown demo"
+        assert wait_idle(app), "idle after markdown demo"
+        settle(app)
+        goldens["44-markdown-nested-list"] = frame(app)
+    finally:
+        cleanup(app)
+    return goldens
+
+
+def render_background():
+    """Background terminal tools: start, read output, stop, with approvals."""
+    goldens = {}
+    app = start_app(MAIN_COLS, MAIN_ROWS)
+    try:
+        time.sleep(0.6)
+        send(app, "N", 0.6)
+        send(app, "terminal demo\r", 0.6)
+        for step in ("start", "read", "stop"):
+            assert wait_for(app, "Do you want to proceed?", 12.0), "approval for " + step
+            send(app, "\r", 1.0)
+        assert wait_for(app, "Stopped the background command.", 16.0), "terminal scenario done"
+        assert wait_idle(app), "idle after terminal scenario"
+        settle(app)
+        goldens["37-background-terminal"] = frame(app)
+    finally:
+        cleanup(app)
+    return goldens
+
+
+def render_tasks():
+    """Background task manager: empty list, running row, kill confirmation and
+    the stopped state."""
+    goldens = {}
+
+    app = start_app(MAIN_COLS, MAIN_ROWS)
+    try:
+        time.sleep(0.6)
+        send(app, "N", 0.6)
+        send(app, "hello\r", 0.5)
+        assert wait_for(app, "Anything else becomes a plan", 16.0), "greet for tasks"
+        assert wait_idle(app), "idle before tasks"
+        send(app, "\x14", 0.5)                          # Ctrl+T agents panel
+        send(app, "b", 0.6)                             # background tasks
+        settle(app)
+        goldens["38-task-manager-empty"] = frame(app)
+    finally:
+        cleanup(app)
+
+    app = start_app(MAIN_COLS, MAIN_ROWS)
+    try:
+        time.sleep(0.6)
+        send(app, "N", 0.6)
+        send(app, "terminal long\r", 0.6)
+        for step in ("first", "second"):
+            assert wait_for(app, "Do you want to proceed?", 12.0), "approval for " + step
+            send(app, "\r", 1.2)
+        assert wait_idle(app), "idle after long terminal start"
+        send(app, "\x14", 0.5)
+        send(app, "b", 0.6)
+        assert wait_for(app, "proc-", 5.0), "task rows"
+        settle(app)
+        goldens["39-task-manager-running"] = frame(app)
+
+        send(app, "x", 0.4)
+        goldens["40-task-manager-confirm"] = frame(app)
+        send(app, "n", 0.4)                             # cancel the single stop
+
+        send(app, "g", 0.3)                             # group by agent
+        send(app, "o", 0.3)                             # sort by runtime
+        send(app, "s", 0.3)                             # running only
+        assert wait_for(app, "filter: running", 2.0), "filter bar"
+        settle(app)
+        goldens["41-task-manager-grouped"] = frame(app)
+
+        send(app, "X", 0.4)                             # batch stop visible
+        goldens["42-task-manager-batch-confirm"] = frame(app)
+        send(app, "y", 1.5)
+        send(app, "c", 0.4)                             # clear filters to see done rows
+        assert wait_for(app, "done", 5.0), "stopped rows"
+        settle(app)
+        goldens["43-task-manager-batch-stopped"] = frame(app)
+    finally:
+        cleanup(app)
+    return goldens
 
 TINY_COLS, TINY_ROWS = 40, 16
 
@@ -569,15 +803,120 @@ def render_tiny():
         assert wait_for(app, "New subagent: summarize the readme", 3.0), "spawn bar"
         send(app, "\r", 1.0)
         assert wait_for(app, "agents · 2", 12.0), "spawned agent listed"
+        send(app, "j", 0.4)                             # select the spawned coder
+        assert wait_for(app, "❯ coder-2", 3.0), "agent row selected"
+        send(app, "x", 0.5)                             # stop the selected agent
+        assert wait_for(app, "stopped coder-2", 12.0), "agent stopped"
     finally:
         cleanup(app)
     return invs
+
+
+def render_mcp():
+    """41 /mcp status for a session with one mock MCP server (3 tools, 2 resources)."""
+    goldens = {}
+    app = start_app(MAIN_COLS, MAIN_ROWS, mcp=True)
+    try:
+        time.sleep(0.8)
+        send(app, "N", 0.6)
+        send(app, "hello\r", 0.5)
+        assert wait_for(app, "Anything else becomes a plan", 20.0), "greet mcp run"
+        assert wait_idle(app), "idle mcp run"
+        settle(app)
+        send(app, "/mcp\r\r", 1.0)
+        assert wait_for(app, "visual-mcp", 8.0), "mcp status lists the server"
+        settle(app)
+        goldens["41-mcp-status"] = frame(app)
+        send(app, "/mcp disable visual-mcp\r\r", 1.0)
+        assert wait_for(app, "MCP disable: disabled", 8.0), "mcp disabled"
+        settle(app)
+        goldens["42-mcp-disabled"] = frame(app)
+        send(app, "/mcp enable visual-mcp\r\r", 1.0)
+        assert wait_for(app, "MCP enable: enabled", 8.0), "mcp enabled"
+    finally:
+        cleanup(app)
+    return goldens
+
+def render_subagent():
+    """46 hub details with a real delegated subagent (indented under lead)."""
+    goldens = {}
+    app = start_app(MAIN_COLS, MAIN_ROWS)
+    try:
+        time.sleep(0.6)
+        send(app, "N", 0.6)
+        send(app, "hello\r", 0.5)
+        assert wait_for(app, "Anything else becomes a plan", 16.0), "greet subagent run"
+        assert wait_idle(app), "idle subagent run"
+        send(app, "@do: spawn\x0a@role: coder\x0a@label: nested\x0a"
+                 "@target: src/nested.c\x0a@wait: 2000\x0awrite a nested helper\r", 6.0)
+        assert wait_for(app, "Delegating to a subagent", 10.0), "subagent delegated"
+        send(app, "\x07", 0.8)                          # Ctrl+G hub
+        send(app, "\t", 0.8)                            # Tab details
+        assert wait_for(app, "agents · 2", 15.0), "delegated subagent listed"
+        settle(app)
+        goldens["46-hub-subagent-nested"] = frame(app)
+        send(app, "\x1b", 0.3)                          # close details
+        send(app, "\x07", 0.5)                          # back to conversation
+        send(app, "\x14", 0.6)                          # Ctrl+T team panel
+        assert wait_for(app, "coder-2", 6.0), "team panel lists the subagent"
+        send(app, "\x1b[B", 0.2)                        # select coder-2
+        send(app, "\r", 0.4)                            # expand its details
+        settle(app)
+        goldens["47-team-subagent-expanded"] = frame(app)
+        send(app, "v", 0.6)                             # open the subagent transcript
+        assert wait_for(app, "From main / lead-1 / coder-2", 6.0), "subagent transcript"
+        settle(app)
+        goldens["48-subagent-transcript"] = frame(app)
+        send(app, "\x1b", 0.4)                          # back to the team panel
+    finally:
+        cleanup(app)
+    return goldens
+
+def render_mcp_approval():
+    """43 MCP tool approval card for a mock MCP server."""
+    goldens = {}
+    app = start_app(MAIN_COLS, MAIN_ROWS, mcp=True)
+    try:
+        time.sleep(0.8)
+        send(app, "N", 0.6)
+        send(app, "hello\r", 0.5)
+        assert wait_for(app, "Anything else becomes a plan", 20.0), "greet mcp approval run"
+        assert wait_idle(app), "idle mcp approval run"
+        settle(app)
+        send(app, "probe mcp__visual-mcp__tool_0 {\"alpha\":1}\r", 1.0)
+        assert wait_for(app, "MCP tool · visual-mcp · tool_0", 10.0), "mcp approval card"
+        settle(app)
+        goldens["43-mcp-approval"] = frame(app)
+        for _ in range(4):
+            send(app, "\x1b[B", 0.2)                    # Down to "No, tell fdx..."
+        send(app, "\t", 0.3)                            # amend with feedback
+        send(app, "use a safer tool", 0.3)
+        send(app, "\r", 1.0)
+        assert wait_for(app, "safer tool", 8.0), "deny feedback"
+        settle(app)
+        goldens["44-mcp-denied"] = frame(app)
+        send(app, "probe mcp__visual-mcp__tool_0 {\"rich\":true}\r", 1.0)
+        assert wait_for(app, "MCP tool · visual-mcp · tool_0", 8.0), "mcp approval for rich"
+        send(app, "\r", 1.0)                            # allow once
+        assert wait_for(app, "plain text part", 12.0), "rich mcp result"
+        settle(app)
+        goldens["45-mcp-rich-result"] = frame(app)
+    finally:
+        cleanup(app)
+    return goldens
 
 
 def main():
     check = "--check" in sys.argv
     goldens, invs = render_main()
     goldens.update(render_narrow())
+    goldens.update(render_model())
+    goldens.update(render_mcp())
+    goldens.update(render_background())
+    goldens.update(render_markdown())
+    goldens.update(render_tasks())
+    goldens.update(render_subagent())
+    goldens.update(render_mcp_approval())
     invs.update(render_tiny())
     fails = 0
 

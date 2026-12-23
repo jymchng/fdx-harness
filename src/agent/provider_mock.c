@@ -363,6 +363,52 @@ static void scenario_probe(AgentOps *o, const char *rest) {
     free(out);
 }
 
+static void scenario_terminal_long(AgentOps *o) {
+    emit(o, "I'll start two long background commands and leave them running.\n\n");
+    o->brk(o->ud);
+    static const char *cmds[] = {
+        "echo first task; sleep 30",
+        "echo second task; sleep 25",
+    };
+    for (size_t i = 0; i < sizeof cmds / sizeof cmds[0]; i++) {
+        o->op(o->ud, "Starting long background command");
+        char *out = call_tool(o, "terminal.start", cmds[i], NULL, NULL);
+        emit(o, "Started ");
+        emit(o, out && *out ? out : "nothing");
+        emit(o, ".\n");
+        free(out);
+    }
+}
+
+static void scenario_terminal(AgentOps *o) {
+    emit(o, "I'll start a background command, read it and stop it.\n\n");
+    o->brk(o->ud);
+
+    o->op(o->ud, "Starting background command");
+    char *out = call_tool(o, "terminal.start", "echo hello from background; sleep 30", NULL, NULL);
+    char id[32] = "";
+    if (out) snprintf(id, sizeof id, "%s", out);
+    free(out);
+    emit(o, "Started ");
+    emit(o, id[0] ? id : "nothing");
+    emit(o, ".\n\n");
+    o->brk(o->ud);
+    if (!id[0]) return;
+
+    o->op(o->ud, "Reading background output");
+    out = call_tool(o, "terminal.read", id, NULL, NULL);
+    emit(o, "Output: ");
+    emit(o, out && *out ? out : "(no output yet)");
+    emit(o, "\n\n");
+    o->brk(o->ud);
+    free(out);
+
+    o->op(o->ud, "Stopping background command");
+    out = call_tool(o, "terminal.stop", id, NULL, NULL);
+    emit(o, "Stopped the background command.\n");
+    free(out);
+}
+
 static void scenario_default(AgentOps *o, const char *task) {
     emit(o, "I'll start by looking at the project so the plan is grounded in the real code.\n\n");
     o->brk(o->ud);
@@ -383,6 +429,14 @@ static void scenario_default(AgentOps *o, const char *task) {
     emit(o, "  3. Run the project's checks and report the results.\n\n");
     o->brk(o->ud);
     emit(o, "fdx is running on the simulated backend, so I paused after planning. Say 'read @file', 'create file.txt', 'search term' or 'run make' to see real executed steps.");
+}
+
+static void scenario_markdown(AgentOps *o) {
+    emit(o, "# Markdown demo\n\n");
+    o->brk(o->ud);
+    emit(o, "- top level\n  - nested\n    - deeper nested\n\n");
+    emit(o, "1. first ordered\n2. second ordered\n\n");
+    emit(o, "> a quoted line\n\n---\n");
 }
 
 static void scenario_greet(AgentOps *o) {
@@ -747,6 +801,12 @@ static int mock_run(AgentOps *ops, const char *prompt) {
         }
     } else if (str_starts_ci(prompt, "plan ") || str_ieq(prompt, "plan")) {
         scenario_plan(ops, prompt);
+    } else if (str_contains_ci(low, "markdown demo")) {
+        scenario_markdown(ops);
+    } else if (str_contains_ci(low, "terminal long")) {
+        scenario_terminal_long(ops);
+    } else if (str_contains_ci(low, "terminal demo")) {
+        scenario_terminal(ops);
     } else if (str_contains_ci(low, "git status")) {
         scenario_git(ops, "status");
     } else if (str_contains_ci(low, "git diff")) {

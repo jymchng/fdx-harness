@@ -20,10 +20,23 @@ live this session) `[DOCS]`; `claude --help` + binary strings
 - Up to six skills can chain in one message; `/status`, `/tasks`,
   `/usage`-class commands run immediately without interrupting a running
   turn `[DOCS]`.
-- Unknown command: menu/trust-guard in the reference; fdx keeps the menu
-  open with `No commands match "/<typed>"` (Enter then sends the text as
-  typed) and dispatch answers `Unknown command '<cmd>' — try /help.` (no
-  silent success) `[FDX]`.
+- Unknown command: the reference keeps `No commands match "/<typed>"` in
+  the menu and, on Enter, silently clears the input `[OBSERVED]`
+  (`research/fdx/parity-slash/claude/19-zzz-enter.txt`). fdx deliberately
+  deviates: it keeps the menu open and dispatch answers
+  `Unknown command '<cmd>' — try /help.` (`fdx/19-zzz-enter.txt`), because a
+  typo should not disappear without feedback `[FDX]`.
+- Menu filtering ranks one pass over every row: command-name prefix first,
+  then a name or alias substring, then the rest of the row, then the
+  description. Description matches are kept even when a name match exists
+  (the reference behaves the same way) `[OBSERVED]`+`[FDX]`.
+- Enter on a token that already is an exact command name or alias runs the
+  command immediately instead of accepting the selected menu row; otherwise
+  Enter accepts the row `[OBSERVED]`+`[FDX]`.
+- The menu is the reference's fixed 5-row scrolling window with the
+  selection kept visible (no `↑/↓` badge, as in the reference), and the base
+  order is alphabetical; scored filtering reorders matches within it
+  `[OBSERVED]`+`[FDX]`.
 
 ## fdx command registry (verbatim, `UX_COMMANDS`) `[FDX]`
 
@@ -57,12 +70,17 @@ Visible commands (menu order):
 ```
 
 Argument hints render in the menu's left column exactly as shown above
-(`[focus]`, `[name]`, `[key=val]`, `<name>`, `[file]`) `[FDX]`.
+(`[focus]`, `[name]`, `[key=val]`, `<name>`, `[file]`) `[FDX]`. After Tab
+accepts a command, the input shows the hint dim after two spaces
+(`/rename  [<name>]`), matching the reference's post-completion hint
+`[OBSERVED]`.
 
 ## Aliases `[FDX]`
 
-Claude Code alias names are accepted and dispatch as their target; they are
-not separate menu rows. `/help` appends `(also …)` to the target's line.
+Claude Code alias names are accepted and dispatch as their target. The menu
+shows them next to the target (`/clear (reset)`) and matches them while
+filtering (`/res` finds `/clear (reset)`) `[OBSERVED]`; `/help` appends
+`(also …)` to the target's line.
 
 | Alias | Target |
 | --- | --- |
@@ -115,10 +133,11 @@ invoked with the same slash UX.
 
 ## Testing `[FDX]`
 
-`test_ux`: registry lookup, alias resolution, hidden-command visibility,
-prefix/substring filtering, ghost completion + `+N` count (including the
-ambiguous-prefix ghost), help alias text. `test_skills`: command files
-(`.fdx/commands/*.md`), `$ARGUMENTS`/`$N` interpolation and the argument
-fallback. PTY smoke: `/help` output, `/status` panel, `/model` picker. Visual
-screens 11 (command autocomplete), 13 (model selector), 14 (help view),
-08 (status panel area).
+`test_ux`: registry lookup, alias resolution, argument hints, hidden-command
+visibility, prefix/substring filtering, ghost completion + `+N` count
+(including the ambiguous-prefix ghost), help alias text. `test_skills`:
+command files (`.fdx/commands/*.md`), `$ARGUMENTS`/`$N` interpolation and the
+argument fallback. PTY smoke: `/help` output, `/status` panel, `/model`
+picker. Visual screens 11 (command autocomplete), 13 (model selector), 14
+(help view), 08 (status panel area). Real terminal captures of the reference
+menu are in `research/fdx/parity-slash/`.

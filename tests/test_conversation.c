@@ -112,8 +112,137 @@ static void test_reply_block(void) {
     conv_free(&c);
 }
 
+/* The Ctrl+O transcript view timestamps tool rows too, matching the
+   reference's detailed transcript. */
+static void test_transcript_timestamps(void) {
+    Conv c; conv_init(&c);
+    Msg *a = conv_add_agent(&c);
+    msg_append(a, "reply", 5);
+    a->ts = 1700000000;
+    Msg *act = conv_add_activity(&c, "Read(file)", NULL, ACT_DONE);
+    act->ts = 1700000060;
+    conv_set_activity_expanded(act, "args: read README.md\nresult:\nHIDDEN-CONTENT");
+
+    SegLine **lines = NULL;
+    size_t total = conv_build_lines(&c, 60, NULL, 0, &lines);
+    int stamps = 0;
+    int saw_hidden = 0;
+    for (size_t i = 0; i < total; i++) {
+        if (lines[i]->n && lines[i]->segs[0].text[0] == '[') stamps++;
+        for (size_t j = 0; j < lines[i]->n; j++)
+            if (strstr(lines[i]->segs[j].text, "HIDDEN-CONTENT")) saw_hidden = 1;
+    }
+    CHECK(stamps == 0);                    /* normal view stays compact */
+    CHECK(!saw_hidden);                    /* full args/result are transcript-only */
+
+    total = conv_build_lines(&c, 60, NULL, 1, &lines);
+    stamps = 0; saw_hidden = 0;
+    for (size_t i = 0; i < total; i++) {
+        if (lines[i]->n && lines[i]->segs[0].text[0] == '[') stamps++;
+        for (size_t j = 0; j < lines[i]->n; j++)
+            if (strstr(lines[i]->segs[j].text, "HIDDEN-CONTENT")) saw_hidden = 1;
+    }
+    CHECK(stamps >= 1);                    /* the tool row carries the timestamp */
+    CHECK(saw_hidden);                     /* the transcript expands args/result */
+    CHECK(lines[0]->segs[0].text[0] != '['); /* the reply stays untimestamped */
+    conv_free(&c);
+}
+
+/* Image attachments are chips with a metadata box; they never carry the
+   binary into the prompt as pasted text. */
+static void test_image_attachment(void) {
+    Attachment *a = att_new_image("7", "/tmp/shot.png", 2048);
+    char ref[128];
+    att_ref(ref, sizeof ref, a);
+    CHECK(strstr(ref, "[Image #7 shot.png]") != NULL);
+    a->expanded = 1;
+
+    Conv ic; conv_init(&ic);
+    Attachment *list[1] = { a };
+    conv_add_user(&ic, "see this", list, 1);
+    SegLine **img_lines = NULL;
+    size_t img_total = conv_build_lines(&ic, 60, NULL, 0, &img_lines);
+    int saw_name = 0, saw_notice = 0;
+    for (size_t i = 0; i < img_total; i++) {
+        for (size_t j = 0; j < img_lines[i]->n; j++) {
+            if (strstr(img_lines[i]->segs[j].text, "shot.png")) saw_name = 1;
+            if (strstr(img_lines[i]->segs[j].text, "not supported")) saw_notice = 1;
+        }
+    }
+    CHECK(saw_name);
+    CHECK(saw_notice);
+    conv_free(&ic);
+    att_free(a);
+}
+
+/* the flattened view carries a line -> message/link map, and a message can
+   override its own expansion without touching the global view mode */
+static void test_line_maps(void) {
+    setenv("FDX_HYPERLINKS", "1", 1);   /* links are only embedded when the terminal supports them */
+    Conv c;
+    conv_init(&c);
+    Msg *agent = conv_add_agent(&c);
+    const char *md = "see [docs](https://example.com/page)";
+    msg_append(agent, md, strlen(md));
+    Msg *act = conv_add_activity(&c, "Ran(cmd)", "l1\nl2\nl3\nl4\nl5", ACT_DONE);
+    SegLine **lines = NULL;
+    size_t n = conv_build_lines(&c, 80, NULL, 0, &lines);
+    int saw_agent = 0, saw_link = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (conv_line_msg(&c, i) == 0) saw_agent = 1;
+        const char *lnk = conv_line_link(&c, i);
+        if (lnk) {
+            saw_link = 1;
+            CHECK(strcmp(lnk, "https://example.com/page") == 0);
+        }
+    }
+    CHECK(saw_agent);
+    CHECK(saw_link);
+    CHECK(conv_line_msg(&c, n) == -1);
+    CHECK(conv_line_link(&c, n) == NULL);
+
+    size_t before = act->cache.n;
+    act->force_expand = 1;
+    act->dirty = 1;
+    n = conv_build_lines(&c, 80, NULL, 0, &lines);
+    CHECK(act->cache.n > before);
+    conv_free(&c);
+}
+
+/* the generic copy action picks the richest text of a message */
+static void test_copy_block(void) {
+    Conv c;
+    conv_init(&c);
+    const char *kind = NULL;
+    Msg *err = conv_add_error(&c, "boom");
+    char *t = conv_copy_block(err, &kind);
+    CHECK(t && !strcmp(t, "boom") && !strcmp(kind, "error"));
+    free(t);
+    Msg *act = conv_add_activity(&c, "Ran(cmd)", "out line", ACT_FAIL);
+    act->act.detail_kind = ACT_DETAIL_DIFF;
+    t = conv_copy_block(act, &kind);
+    CHECK(t && !strcmp(kind, "diff") && strstr(t, "out line"));
+    free(t);
+    Msg *code = conv_add_agent(&c);
+    const char *src = "```c\nint x;\n```";
+    msg_append(code, src, strlen(src));
+    t = conv_copy_block(code, &kind);
+    CHECK(t && !strcmp(kind, "code"));
+    free(t);
+    Msg *plain = conv_add_agent(&c);
+    msg_append(plain, "hello", 5);
+    t = conv_copy_block(plain, &kind);
+    CHECK(t && !strcmp(kind, "message"));
+    free(t);
+    Msg *user = conv_add_user(&c, "hi", NULL, 0);
+    CHECK(conv_copy_block(user, &kind) == NULL);
+    conv_free(&c);
+}
+
 int main(void) {
     test_reply_block();
+    test_transcript_timestamps();
+    test_image_attachment();
     Conv c;
     conv_init(&c);
 
@@ -155,7 +284,7 @@ int main(void) {
     total = conv_build_lines(&c, 60, NULL, 0, &lines);
     int found_ref = 0;
     for (size_t i = 0; i < total; i++)
-        if (line_has(lines, total, i, "3 lines]")) found_ref = 1;
+        if (line_has(lines, total, i, "[Pasted text #1 +2 lines]")) found_ref = 1;
     CHECK(found_ref);
 
     at->expanded = 1;
@@ -218,11 +347,30 @@ int main(void) {
         free(o);
     }
     {
-        /* bullet + numbered lists; nested bullets 3 columns deeper */
+        /* with OSC 8 enabled the label keeps its URL on the segment */
+        setenv("FDX_HYPERLINKS", "1", 1);
+        Conv c; conv_init(&c);
+        Msg *m = conv_add_agent(&c);
+        msg_append(m, "see [the docs](https://example.test/x)", 38);
+        SegLine **lines = NULL;
+        size_t total = conv_build_lines(&c, 80, NULL, 0, &lines);
+        int found = 0;
+        for (size_t i = 0; i < total; i++)
+            for (size_t j = 0; j < lines[i]->n; j++)
+                if (strstr(lines[i]->segs[j].text, "the docs") &&
+                    lines[i]->segs[j].link &&
+                    !strcmp(lines[i]->segs[j].link, "https://example.test/x"))
+                    found = 1;
+        CHECK(found);
+        conv_free(&c);
+        unsetenv("FDX_HYPERLINKS");
+    }
+    {
+        /* bullet + numbered lists; nested bullets 2 columns deeper */
         char *o = render_md("- one\n- two\n  - nested\n\n1. first\n2. second", 80);
         CHECK(has(o, "● - one\n"));
         CHECK(has(o, "\n  - two\n"));
-        CHECK(has(o, "\n     - nested\n"));
+        CHECK(has(o, "\n    - nested\n"));
         CHECK(has(o, "\n  1. first\n"));
         CHECK(has(o, "\n  2. second\n"));
         free(o);
@@ -273,8 +421,8 @@ int main(void) {
             "\n"
             "  1. first item\n"
             "  2. second item\n"
-            "     - nested bullet\n"
-            "     - another bullet\n"
+            "    - nested bullet\n"
+            "    - another bullet\n"
             "\n"
             "  ▎ A block quote with some text.\n"
             "\n"
@@ -293,6 +441,8 @@ int main(void) {
         free(o);
     }
     test_view_cache();
+    test_line_maps();
+    test_copy_block();
     if (fails == 0) { printf("test_conversation: OK\n"); return 0; }
     return 1;
 }

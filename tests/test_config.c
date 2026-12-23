@@ -15,6 +15,16 @@ int main(void) {
     CHECK(c.max_iterations == 50);
     CHECK(c.max_concurrent_agents == 4);
     CHECK(c.auto_approve_reads == 1 && c.auto_approve_writes == 0);
+    CHECK(c.auto_respawn == 1);
+
+    /* image capability follows the provider/dialect */
+    snprintf(c.provider, sizeof c.provider, "mock");
+    CHECK(!config_supports_images(&c));
+    snprintf(c.provider, sizeof c.provider, "anthropic");
+    CHECK(config_supports_images(&c));
+    snprintf(c.provider, sizeof c.provider, "custom");
+    snprintf(c.dialect, sizeof c.dialect, "openai");
+    CHECK(config_supports_images(&c));
 
     /* parse a file */
     FILE *f = fopen("/tmp/fdx_test_config.toml", "w");
@@ -42,7 +52,10 @@ int main(void) {
         "network = true\n"
         "default_mode = \"plan\"\n"
         "disable_bypass = true\n"
-        "allow = \"Bash(git status)\"\n");
+        "allow = \"Bash(git status)\"\n"
+        "\n"
+        "[sessions]\n"
+        "auto_respawn = false\n");
     fclose(f);
     CHECK(config_load(&c, "/tmp/fdx_test_config.toml") == 0);
     CHECK(strcmp(c.theme, "mono") == 0);
@@ -56,6 +69,7 @@ int main(void) {
     CHECK(c.animation == 0);
     CHECK(c.auto_approve_reads == 0);
     CHECK(c.auto_approve_writes == 1);
+    CHECK(c.auto_respawn == 0);
     /* every [permissions] key goes through one block (no unreachable branch) */
     CHECK(strcmp(c.perm_mode, "always_ask") == 0);
     CHECK(c.perm_network == 1);

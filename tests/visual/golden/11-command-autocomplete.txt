@@ -1,23 +1,23 @@
-  Created notes.txt.
+⏺ Listed .  ✓
+  ⎿ Inspecting project structure
+  Here is the plan I would like to run:
 
-  Type /diff to review the change, or ask me to edit it further.
-  ❯ /help                            command · Show help and available commands
-    /clear                           command · Clear conversation and start fr…
+  Plan for: plan write a demo file
+
+  1. Inspect the project structure and the relevant files.
+  2. Create plan-demo.txt with a short summary.
+  3. Report what changed.
+⏺ Rejected the plan  ✓
+  ╭──────────────────────────────────────────────────────────╮
+  │ ## Plan for: plan write a demo file                      │
+  │                                                          │
+  │ 1. Inspect the project structure and the relevant files. │
+  │ 2. Create plan-demo.txt with a short summary.            │
+  ❯ /agents (list-agents, peers)     command · Open the Agents Hub
+    /clear (reset)                   command · Clear conversation and start fr…
     /compact [focus]                 command · Compact the model history and k…
+    /config [key=val] (settings)     command · Show or change settings
     /context                         command · Show context usage breakdown
-    /model [name]                    command · Show or switch the AI model
-    /config [key=val]                command · Show or change settings
-    /status                          command · Show session and runtime status
-    /theme [name]                    command · Change the color theme
-    /permissions                     command · Show permission rules and mode
-    /agents                          command · Open the Agents Hub
-    /tasks                           command · Show the agent task board
-    /files                           command · List project files
-    /diff                            command · Review working-tree changes
-    /undo                            command · Undo the last file change
-    /memory                          command · Show memory files and session n…
-    /rename <name>                   command · Rename this session
-    ↓ 7 more
 ────────────────────────────────────────────────────────────────────────────────
 > /
 ────────────────────────────────────────────────────────────────────────────────

@@ -55,6 +55,8 @@ char *path_normalize(const char *path);    /* lexical, malloc'd */
 int   path_is_within(const char *root, const char *p); /* lexical containment after normalize */
 char *path_tilde(const char *path);        /* abbreviate $HOME to ~ */
 const char *path_base(const char *p);
+/* Standard base64 (no line breaks); malloc'd NUL-terminated result. */
+char *base64_encode(const unsigned char *data, size_t len);
 
 /* ---- fuzzy matching ---- */
 int fuzzy_match(const char *pattern, const char *text);  /* 1 = subsequence match */

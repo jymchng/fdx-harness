@@ -1,0 +1,24 @@
+ ▟██████▙  fdx X.Y.Z
+ █  ✻   █  Agents Hub · 1 session · 1 completed
+ ▜██████▛  /tmp/fdx_vis_TMP
+❯ Completed 1
+  Finished sessions wait here for review
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Filter: hello                                            ctrl+f edit · esc clear
+
+  enter attach · space reply · tab details · ? help · ctrl+f filter · m model

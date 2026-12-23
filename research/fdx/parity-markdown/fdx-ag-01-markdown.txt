@@ -1,0 +1,40 @@
+[1m ▜██████▛  [0;2m/data/tmp/parity-c-project[0m
+
+[1m> [0mReply with a markdown showcase only, no commentary: a level-1 heading, a level-2 heading, a nested bullet list, an
+  ordered list, a small table, a fenced code block tagged python, inline code, a link, a blockquote, a horizontal rule,
+  and one very long paragraph line that must wrap.
+
+[1m● Markdown Showcase[0m
+
+[1m  Formatting Examples[0m
+
+  - Lists
+     - Nested bullet
+        - Deeper nested bullet
+  - Inline code: print("Hello, world!")
+  - Link: Python
+
+  1. First ordered item
+  2. Second ordered item
+
+  ┌──────┬─────────┐
+  │ Item │ Example │
+  ├──────┼─────────┤
+  │ Code │ 42      │
+  │ Text │ Hello   │
+  └──────┴─────────┘
+
+  def greet(name):
+      return f"Hello, {name}!"
+
+  ▎ A blockquote for emphasis.
+
+  [2m────────────────────────────────────────────────[0m
+
+  This is a deliberately long paragraph line meant to wrap naturally across the page when displayed, demonstrating how a
+  single continuous stretch of text can flow from one line to the next without explicit line breaks while remaining
+  readable and easy to follow for anyone viewing this Markdown showcase.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0;7mT[0;2mry "how does this project work?"[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

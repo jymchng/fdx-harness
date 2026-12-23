@@ -146,6 +146,43 @@ static int run_prompt(Run *r, const char *prompt, int decide, const char *cancel
     return asked;
 }
 
+/* Like run_prompt, but every approval is allowed and remembered for the
+ * session ("don't ask again"). */
+static int run_prompt_allow_always(Run *r, const char *prompt) {
+    int asked = 0;
+    agent_push_queue(r->a, prompt);
+    engine_start(&r->mgr, r->a);
+    int64_t end = now_ms() + 30000;
+    while (r->a->thread_state != 2 && now_ms() < end) {
+        pthread_mutex_lock(&r->a->mx);
+        int waiting = r->a->req && !r->a->req->resolved;
+        pthread_mutex_unlock(&r->a->mx);
+        if (waiting) { asked++; agent_resolve_approval_ex(r->a, 1, 1, NULL, 0); }
+        msleep(5);
+    }
+    CHECK(r->a->thread_state == 2);
+    mgr_reap_finished(&r->mgr);
+    return asked;
+}
+
+/* Like run_prompt, but every approval is denied with a note for the model. */
+static int run_prompt_deny_with_comment(Run *r, const char *prompt, const char *comment) {
+    int asked = 0;
+    agent_push_queue(r->a, prompt);
+    engine_start(&r->mgr, r->a);
+    int64_t end = now_ms() + 30000;
+    while (r->a->thread_state != 2 && now_ms() < end) {
+        pthread_mutex_lock(&r->a->mx);
+        int waiting = r->a->req && !r->a->req->resolved;
+        pthread_mutex_unlock(&r->a->mx);
+        if (waiting) { asked++; agent_resolve_approval_ex(r->a, 0, 0, comment, 0); }
+        msleep(5);
+    }
+    CHECK(r->a->thread_state == 2);
+    mgr_reap_finished(&r->mgr);
+    return asked;
+}
+
 /* All results in the last request in history order, as "id|error|text\n". */
 static char *results_of(Run *r, JVal *req) {
     Sb out;
@@ -244,7 +281,7 @@ static void test_schema(void) {
         JVal *a = tool_schema_build(anthropic), *b = tool_schema_build(anthropic);
         char *sa = j_dump(a), *sb = j_dump(b);
         CHECK(!strcmp(sa, sb));
-        CHECK(j_arr_len(a) == 12);
+        CHECK(j_arr_len(a) == 14);
         for (size_t i = 0; i < j_arr_len(a); i++) {
             JVal *d = j_arr_get(a, i);
             if (!anthropic) d = j_obj_get(d, "function");
@@ -615,6 +652,18 @@ static void test_dialect(int anthropic) {
     res = results_of(&r, req);
     CHECK(count(res, "|1|Operation denied by the user.") == 4);
     free(res); j_free(req);
+    /* the note typed on "No" is handed back to the model, not dropped */
+    CHECK(run_prompt_deny_with_comment(&r, "MOCK_STEPS=[[[\"Write\",{\"file_path\":\"w.txt\",\"content\":\"x\"}]]]",
+                                       "use notes.txt instead") == 1);
+    req = check_requests(&r, 2);
+    res = results_of(&r, req);
+    CHECK(strstr(res, "Operation denied by the user. User feedback: use notes.txt instead"));
+    free(res); j_free(req);
+    /* session scope: "don't ask again" resolves the identical call silently */
+    CHECK(run_prompt_allow_always(&r, "MOCK_STEPS=[[[\"Write\",{\"file_path\":\"s.txt\",\"content\":\"x\"}]]]") == 1);
+    req = check_requests(&r, 2); j_free(req);
+    CHECK(run_prompt(&r, "MOCK_STEPS=[[[\"Write\",{\"file_path\":\"s.txt\",\"content\":\"x\"}]]]", 0, NULL) == 0);
+    req = check_requests(&r, 2); j_free(req);
     /* a missing capability denies without asking */
     r.a->caps = CAP_READ;
     CHECK(run_prompt(&r, "MOCK_STEPS=[[[\"Bash\",{\"command\":\"echo hi > b.txt\"}]]]", 1, NULL) == 0);
@@ -640,6 +689,16 @@ static void test_dialect(int anthropic) {
     CHECK(count(res, "|1|Cancelled by the user") == 2);
     CHECK(strstr(res, "|1|partial\n(exit 3)"));
     free(res); j_free(req);
+    /* the failure output is kept in the transcript detail, not just sent
+     * back to the model */
+    int saw_partial = 0;
+    for (size_t i = 0; i < r.a->conv.n; i++) {
+        Msg *m = r.a->conv.msgs[i];
+        if (m->type == MSG_ACTIVITY && m->act.status == ACT_FAIL &&
+            m->act.detail && strstr(m->act.detail, "partial"))
+            saw_partial = 1;
+    }
+    CHECK(saw_partial);
     mgr_free(&r.mgr);
 
     /* step limit: a clear message, and the history can be continued */
@@ -838,6 +897,32 @@ static void test_history_ops(int anthropic) {
     mgr_free(&r.mgr);
 }
 
+/* An image marker from the session transport becomes a real image content
+ * block/part in both dialects, never literal marker text. */
+static void test_image_blocks(int anthropic) {
+    fprintf(stderr, "-- image blocks, %s\n", anthropic ? "anthropic" : "openai");
+    Run r;
+    run_init(&r, anthropic);
+    run_open(&r);
+    drain_requests();
+    run_prompt(&r, "see \x01" "FDXIMG:image/png:aGVsbG8=\x01", 1, NULL);
+    CHECK(r.a->status == AG_DONE);
+    JVal *req = check_requests(&r, 1);
+    char *all = j_dump(req);
+    CHECK(strstr(all, "FDXIMG") == NULL);
+    CHECK(strstr(all, "aGVsbG8=") != NULL);
+    if (anthropic) {
+        CHECK(strstr(all, "\"type\":\"image\"") != NULL);
+        CHECK(strstr(all, "\"media_type\":\"image/png\"") != NULL);
+    } else {
+        CHECK(strstr(all, "\"type\":\"image_url\"") != NULL);
+        CHECK(strstr(all, "data:image/png;base64,aGVsbG8=") != NULL);
+    }
+    free(all);
+    j_free(req);
+    mgr_free(&r.mgr);
+}
+
 int main(int argc, char **argv) {
     (void)argc;
     const char *base = getenv("TMPDIR");
@@ -869,6 +954,8 @@ int main(int argc, char **argv) {
     if (port > 0) {
         test_dialect(1);
         test_dialect(0);
+        test_image_blocks(1);
+        test_image_blocks(0);
         test_history_ops(1);
         test_history_ops(0);
         test_switch(1, 1);

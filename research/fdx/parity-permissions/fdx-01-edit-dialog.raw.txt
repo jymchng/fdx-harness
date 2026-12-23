@@ -1,0 +1,32 @@
+[1m✻ fdx / Permission Required[0m
+ [1mWrite file[0m
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ perm-demo.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[2m │ The agent wants to modify the file perm-demo.txt.[0m
+
+ Do you want to proceed?
+ [1m❯ 1. Yes[0m
+   2. Yes, and don't ask again (session)
+   3. No, tell fdx what to do differently (esc)
+ [2mTab to add a comment[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m  Esc to cancel · Tab to amend · Enter to confirm[0m

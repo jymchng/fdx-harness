@@ -1,0 +1,36 @@
+===== 10-beta-before-enter =====
+keys: typed beta
+cursor: 8,29  pane: 100x32
+---
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  gpt-6-luna with low effort · API Usage Billing
+ ▝▝   ▝▝   /data/workspace/ctrl-r-lab2
+
+⚠ Model "gpt-6-luna" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see
+  ]8;id=6mdv8p;https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id\the docs]8;;\
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Search prompts · everywhere
+    ↑ 4 more                                         ╭───────────────────────────────────────────╮
+    3h ago   Write a very long, detailed essay abo…  │ beta two                                  │
+    2h ago   Remember the codeword MANGO. Reply OK.  │                                           │
+    1h ago   Write a very long detailed essay abou…  │                                           │
+    1h ago   Write a very long detailed essay abou…  │                                           │
+    13m ago  Read README.md, then fix math.py so a…  │                                           │
+    3h ago   hist-beta                               │                                           │
+  ❯ 2m ago   beta two                                ╰───────────────────────────────────────────╯
+  ⌕ beta
+
+  ↑/↓ to navigate · ctrl+s to change scope · Enter to use · Esc to cancel

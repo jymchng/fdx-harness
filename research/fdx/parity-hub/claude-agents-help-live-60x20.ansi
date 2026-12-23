@@ -1,0 +1,20 @@
+
+Claude Code v2.1.336
+New sessions: gpt-6-luna · low effort
+/data/tmp/parity-claude
+7 completed
+
+❯ Completed
+  ✻ /status/model  API Error: 400 Message role must be…  13s
+  ∙ meta-long      Delivered a detailed essay tracing …   2m
+  ∙ meta-file      Created meta.txt containing hello      1m
+  ∙ meta-quick     Four-line poem about tmux panes       22s
+  ∙ long-essay     Detailed essay traces the history o…   2m
+
+────────────────────────────────────────────────────────────
+❯ describe a task for a new session
+────────────────────────────────────────────────────────────
+  ctrl+f to find            @ to mention
+  alt+↑/↓ to jump groups    esc to quit
+  ctrl+s to switch views    ? to close
+  ctrl+j for newline

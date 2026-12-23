@@ -1,8 +1,9 @@
-/* fdx - mcp.h: Model Context Protocol client (slice 1: stdio discovery).
+/* fdx - mcp.h: Model Context Protocol client (stdio).
  *
  * Reads `mcpServers` from the same JSON settings chain as config.c, spawns
  * stdio servers, performs the initialize handshake and registers their tools
- * under `mcp__<server>__<tool>`. No tool execution yet: discovery only. */
+ * under `mcp__<server>__<tool>`. Tools execute through mcp_call_tool(); the
+ * engine owns permissions and approval. */
 #ifndef FDX_MCP_H
 #define FDX_MCP_H
 
@@ -16,7 +17,11 @@
 #define FDX_MCP_MAX_ARGS             32
 #define FDX_MCP_MAX_MSG              (1024 * 1024)
 #define FDX_MCP_MAX_NAME            128
+#define FDX_MCP_MAX_RESULT          (16 * 1024)
 #define FDX_MCP_MAX_PAGES            32
+#define FDX_MCP_MAX_RESOURCES       128
+#define FDX_MCP_MAX_RESOURCES_PER_SERVER 64
+#define FDX_MCP_MAX_URI             512
 #define FDX_MCP_DEFAULT_TIMEOUT_MS   5000
 
 /* One configured server. `env` entries are "KEY=VALUE" strings. */
@@ -38,6 +43,15 @@ typedef struct McpTool {
     char *schema_json;            /* owned inputSchema JSON, may be NULL */
 } McpTool;
 
+/* One MCP resource (a "topic" in the @ picker). */
+typedef struct McpResource {
+    char server[64];
+    char uri[FDX_MCP_MAX_URI];
+    char *name;                   /* owned, never NULL */
+    char *description;            /* owned, may be NULL */
+    char *mime;                   /* owned, may be NULL */
+} McpResource;
+
 /* One running (or configured) stdio server. */
 typedef struct McpServer {
     McpServerCfg cfg;
@@ -48,6 +62,8 @@ typedef struct McpServer {
     long next_id;
     int  ntools;
     McpTool tools[FDX_MCP_MAX_TOOLS_PER_SERVER];
+    int  nresources;
+    McpResource resources[FDX_MCP_MAX_RESOURCES_PER_SERVER];
     Sb   rbuf;                    /* buffered stdout */
 } McpServer;
 
@@ -55,6 +71,7 @@ typedef struct McpSet {
     McpServer srv[FDX_MCP_MAX_SERVERS];
     int n;                        /* configured entries (incl. disabled) */
     int ntool;                    /* discovered tools across servers */
+    int nresource;                /* discovered resources across servers */
 } McpSet;
 
 McpSet *mcp_set_new(void);
@@ -76,6 +93,39 @@ int  mcp_tool_count(const McpSet *m);
 /* [{name, server, tool, description, input_schema}, ...] (owned array). */
 JVal *mcp_tools_json(const McpSet *m);
 const McpTool *mcp_find_tool(const McpSet *m, const char *full_name);
+
+int  mcp_resource_count(const McpSet *m);
+/* [{server, uri, name, description, mime}, ...] (owned array). */
+JVal *mcp_resources_json(const McpSet *m);
+
+/* [{name, scope, command, disabled, alive, initialized, tools, resources}]
+ * for the /mcp status view (owned array). */
+JVal *mcp_status_json(const McpSet *m);
+
+/* Reconnect one configured server (stop, clear its catalog, start,
+ * initialize, list tools/resources). 0 on success. */
+int mcp_reconnect(McpSet *m, const char *server, int timeout_ms,
+                  char *err, size_t errn);
+/* Session-scoped enable/disable: stops a disabled server and clears its
+ * catalog, or starts it again. */
+int mcp_set_disabled(McpSet *m, const char *server, int disabled, int timeout_ms,
+                     char *err, size_t errn);
+
+/* Persist one server in disabledMcpServers inside
+ * <project>/.fdx/settings.local.json. The file is merged (every other key is
+ * kept) and replaced atomically. FDX_MCP_PERSIST=0 opts out.
+ * Returns 0 written, 1 skipped (opt-out), -1 error. */
+int mcp_persist_disabled(const char *project_root, const char *server, int disabled,
+                         char *err, size_t errn);
+
+/* Execute a discovered tool with JSON object arguments; *out is malloc'd
+ * text. The server must still be connected. */
+int mcp_call_tool(McpSet *m, const char *full_name, const char *args_json,
+                  char **out, char *err, size_t errn);
+
+/* Bounded one-line argument preview for the approval card (malloc'd; UTF-8
+ * safe cut with an ellipsis and the original byte count). */
+char *mcp_preview_args(const char *args, size_t max);
 
 /* Exposed for tests: replace characters outside [A-Za-z0-9_-] with '_'. */
 void mcp_sanitize_name(const char *in, char *out, size_t n);

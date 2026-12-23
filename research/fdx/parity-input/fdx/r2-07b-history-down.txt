@@ -1,0 +1,36 @@
+===== 07b-history-down =====
+keys: Down
+cursor: 35,29  pane: 100x32
+---
+[1m ▟██████▙  fdx 4.0.36[0m
+[1m █  ✻   █  [0msession-d10d7124 ✓ · gpt-6-luna
+[1m ▜██████▛  [0;2m/data/workspace/parity-input-lab[0m
+
+[1m> [0mreply with OK
+
+● OK
+[1m> [0mreply with the single word OK2
+
+● OK2
+[1m> [0mreply with the single word OK2
+
+● OK2
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0mbs
+  alt
+  [7m [0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

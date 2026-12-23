@@ -144,16 +144,36 @@ shows `dead` in the error color.
 
 Implemented in the hub (`src/app.c` dispatch, `draw_hub` in `src/render.c`):
 
-- `↑`/`↓` - move the selection (clamped, stable order); the details mirror
-  refreshes when the pane is open.
+- `↑`/`↓` - move the selection through visible rows, including lifecycle
+  section headers (clamped); the details mirror refreshes when the pane is
+  open.
+- `Alt+↑`/`Alt+↓` - jump to the previous/next lifecycle group header.
+- `Enter` on a section header - collapse or expand that group; a collapsed
+  header shows its matching session count (`Completed 10`).
 - `Enter` or `→` - attach to the selected session and open its conversation.
-- `Space` - reply: open the selected session (same attach path, reply
-  intent).
+- `Space` - reply: open an inline composer at the bottom of the hub,
+  targeted at the selected session; `Enter` sends, `Esc` cancels. Stopped,
+  failed or unreachable sessions explain why instead of opening it.
 - `Ctrl+R` - rename the selected session (persisted through session IPC).
 - `Tab` - toggle the details pane (status, project, task, agents).
 - `A` - with details open, open the spawn bar and create a subagent on the
   selected session with `agent.create`.
+- `J`/`K` - with details open, move the agent selection in the details list.
+- `X` - with details open, stop the selected agent (`agent.stop`); the row
+  shows `Stopped` and the pane refreshes.
+- `Ctrl+S` - toggle the compact hub view: one flat row per session with its
+  status and current task inline, instead of lifecycle sections.
+- `Ctrl+F` - filter the hub by session id, task, project, state or lifecycle
+  section. The filter stays applied (`Esc` clears it); up/down walk only the
+  matches and the selection follows its session when the list reorders.
+- `M` - model for new sessions from this window: a picker over the same
+  catalog (context hints, current `✔`) plus `default · Reset to configured
+  default`. It changes only what this TUI starts next, never the attached
+  session, mirroring Claude's detached agents-view modal.
 - `N` - new session form; `Esc` returns.
+- `Ctrl+X` - stop the selected session. The first press arms a confirmation
+  (`ctrl+x to confirm`, 4-second timeout, `Esc` cancels); the second stops it
+  in the background and leaves the row under `Stopped`.
 - `D` - detach/stop following the selected session (hub action).
 - `Q` - quit the TUI (sessions keep running).
 - `Ctrl+G` - conversation <-> hub.
@@ -165,7 +185,6 @@ Planned (not implemented, listed so they are not claimed):
 
 - Per-agent detail beyond the agent list: role, progress, activity,
   latest output, errors.
-- Cancel an agent from the detail view (the spawn bar is create-only).
 - Paging for very long lists (the current fallback windows around the
   selection instead).
 
@@ -211,8 +230,9 @@ only.
 
 - The details pane shows project, task, status and the agent list;
   per-agent activity, progress and output are not surfaced.
-- The hub can open a session to reply (`Space`) but has no cancel action;
-  the spawn bar only creates subagents.
+- The hub replies in place (`Space`, `Enter` sends, `Esc` cancels) and can
+  stop a session (`Ctrl+X`, confirmed); there is no undo, and restarting is
+  from the CLI. The details pane stops individual agents (`X`).
 - The twelve directive states collapse to six IPC statuses; extending the
   status event is a runtime change, not a TUI one.
 - The hub header is fdx's own compact brand rather than Claude's logo

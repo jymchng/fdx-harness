@@ -30,6 +30,10 @@ int perm_is_network(const char *command);
 /* 1 for filesystem commands that accept-edits mode may auto-approve
  * (mkdir, touch, mv, cp, ln); never true for destructive rm. */
 int perm_is_fs_edit_command(const char *command);
+/* True for a single simple command that only inspects (no chaining,
+ * redirects, substitutions or write flags). Plan mode uses it to stay
+ * read-only without blocking `ls`, `git status`, `grep`, ... */
+int perm_command_read_only(const char *command);
 /* Risk level recorded with an approval: 0 read-only, 1 write,
  * 2 command/network, 3 destructive. */
 int perm_risk_level(const char *tool, const char *arg, int destructive);
@@ -42,6 +46,7 @@ typedef struct Approval {
     char *title;    /* "Execute command", "Create file", ... */
     char *target;   /* the command line or path */
     char *reason;   /* human explanation */
+    char *preview;  /* optional content/diff of the pending write */
     int destructive;
     /* resolution (guarded by the owning agent's mutex) */
     int resolved;
@@ -57,8 +62,10 @@ typedef struct Approval {
 } Approval;
 
 Approval *approval_new(const char *tool, const char *title, const char *target,
-                       const char *reason, int destructive);
+                       const char *reason, const char *preview, int destructive);
 Approval *approval_new_plan(const char *plan);
+/* Bounded, line-oriented preview of a pending write (old_text NULL) or edit. */
+char *perm_approval_preview(const char *old_text, const char *new_text);
 void approval_free(Approval *a);
 
 #endif

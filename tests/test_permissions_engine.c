@@ -19,12 +19,28 @@ int main(void) {
     snprintf(cmd, sizeof cmd, "rm -rf %s && mkdir -p %s", proj, proj);
     system(cmd);
 
+    /* plan-mode read-only classifier: inspection yes, mutation no */
+    CHECK(perm_command_read_only("ls -la"));
+    CHECK(perm_command_read_only("git status"));
+    CHECK(perm_command_read_only("grep -rn foo src"));
+    CHECK(!perm_command_read_only("touch x"));
+    CHECK(!perm_command_read_only("ls; rm -rf x"));
+    CHECK(!perm_command_read_only("cat a > b"));
+    CHECK(!perm_command_read_only("git branch -D main"));
+    CHECK(!perm_command_read_only("sed -i s/a/b/ f"));
+
     Config cfg;
     config_defaults(&cfg);
     cfg.auto_approve_commands = 0;       /* shell commands normally need approval */
     config_perm_add(&cfg.perm_deny,  "Bash(touch *)", PERM_SRC_RUNTIME);
     config_perm_add(&cfg.perm_allow, "Bash(echo *)",  PERM_SRC_RUNTIME);
     config_perm_add(&cfg.perm_ask,   "Bash(whoami)",  PERM_SRC_RUNTIME);
+    config_perm_add(&cfg.perm_deny,  "WebFetch",      PERM_SRC_RUNTIME);
+    config_perm_add(&cfg.perm_deny,  "WebSearch",     PERM_SRC_RUNTIME);
+    /* project/dir scope: what "always allow access to <dir>" writes */
+    char dirrule[400];
+    snprintf(dirrule, sizeof dirrule, "Bash(*%s*)", proj);
+    config_perm_add(&cfg.perm_allow, dirrule, PERM_SRC_RUNTIME);
 
     AgentMgr mgr;
     mgr_init(&mgr, proj, &cfg);
@@ -68,6 +84,34 @@ int main(void) {
                              &out, err, sizeof err);
     CHECK(rc == 0);
     CHECK(access(allowed, F_OK) == 0);
+    free(out);
+
+    /* project/dir allow: a command mentioning the project dir runs without
+     * a prompt, while an unrelated path is still not covered by that rule */
+    char scoped[400], scopeddir[300];
+    snprintf(scoped, sizeof scoped, "mkdir -p %s/scoped-dir", proj);
+    snprintf(scopeddir, sizeof scopeddir, "%s/scoped-dir", proj);
+    unlink(scopeddir);
+    out = NULL;
+    rc = engine_tool_execute(&e, "lead", "run", scoped, NULL, NULL, &out, err, sizeof err);
+    CHECK(rc == 0);
+    CHECK(access(scopeddir, F_OK) == 0);
+    free(out);
+    CHECK(perm_evaluate(&cfg, "run", "mkdir -p /elsewhere/dir") != PERM_ALLOW);
+
+    /* the read-only network tool goes through the same deny rules (no
+     * request is made: the rule stops it before execution) */
+    out = NULL;
+    rc = engine_tool_execute(&e, "lead", "web.fetch", "https://example.com", NULL, NULL,
+                             &out, err, sizeof err);
+    CHECK(rc == -1);
+    CHECK((out && strstr(out, "permission rule")) || strstr(err, "permission rule"));
+    free(out);
+    out = NULL;
+    rc = engine_tool_execute(&e, "lead", "web.search", "fdx parity", NULL, NULL,
+                             &out, err, sizeof err);
+    CHECK(rc == -1);
+    CHECK((out && strstr(out, "permission rule")) || strstr(err, "permission rule"));
     free(out);
 
     engine_free(&e);

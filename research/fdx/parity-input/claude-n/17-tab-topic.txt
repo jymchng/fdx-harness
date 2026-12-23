@@ -1,0 +1,36 @@
+===== 17-tab-topic =====
+keys: Tab on @topic
+cursor: 29,29
+---
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  gpt-6-luna with low effort · API Usage Billing
+ ▝▝   ▝▝   /data/workspace/parity-input-lab
+
+⚠ Model "gpt-6-luna" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see
+  ]8;id=6mdv8p;https://code.claude.com/docs/en/model-config#correct-the-window-for-a-gateway-or-custom-model-id\the docs]8;;\
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    ◇ instabox:instabox://topic/ove…   What this machine is and how to work on it
+    ◇ instabox:instabox://topic/wor…   Where files go and what survives
+    ◇ instabox:instabox://topic/lif…   Stop vs suspend vs snapshot; what survives
+    ◇ instabox:instabox://topic/por…   Give an HTTP service a public URL (instabox-port)
+    ◇ instabox:instabox://topic/des…   The desktop, headed browsers and the computer-use MCP
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ @instabox:instabox://topic/
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

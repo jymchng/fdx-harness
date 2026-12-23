@@ -1,0 +1,32 @@
+[1m ▟██████▙[0m  [1mfdx 4.0.47[0m
+[1m █  ✻   █[0m  Agents Hub · 1 session
+[1m ▜██████▛[0m  [2m/data/workspace/fdx-worktrees/parity-hub[0m
+  [1mCompleted[0m
+  [2mFinished sessions wait here for review[0m
+  ❯ ✓ [1msession-c384b11c[0m                                                                          DONE
+16:55:39.487 WARN client: timeout waiting for response to system.hello
+    ✓ session-d1f65dae                                                16:55:44.521 WARN client: time
+out waiting for response to system.hellog for response to system.hello
+                                        16:55:49.600 WARN client: timeout waiting for response to sy
+stem.hellog for response to system.hello
+          16:55:54.687 WARN client: timeout waiting for response to system.hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m  ⏸ manual mode on (shift+tab to cycle) · enter to resume · space to reply · tab details · ctrl+f...

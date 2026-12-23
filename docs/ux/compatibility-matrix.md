@@ -13,6 +13,8 @@ code, all rows test-backed.
 | --- | --- | --- | --- | --- |
 | Slash menu (`/`): filter, desc, arg hints, ↑↓/Tab/Enter/Esc | yes `[D]` | same (golden 11) | Exact | `[T]` |
 | Mid-prompt command completion (ghost + `+N`) | ghost text + count `[D]` | same (unit-tested) | Equivalent | `[T]` |
+| Command menu aliases | shown as `/clear (reset)` and matched while filtering `[O]` | same annotation and alias-aware ranking | Exact | `[T]` golden 11 |
+| Argument hint after Tab | dim `[args]` after two spaces `[O]` | same (`ux_command_arg_hint`) | Exact | `[T]` test_ux |
 | Commands only at message start | yes `[D]` | yes | Exact | `[D][T]` |
 | Unknown command → explicit error | menu/trust guard `[O]` | `Unknown command … try /help` | Equivalent | `[T]` |
 | `/help /clear /compact /context /model /config /status /theme /permissions /agents /tasks /rename /resume /export /doctor /memory /diff /exit` | yes `[D]` | all implemented with fdx semantics | Exact/Equivalent | `[T]` |
@@ -22,8 +24,8 @@ code, all rows test-backed.
 | `/vim`, `/rewind`, emoji shortcodes, `/keybindings` | yes | backlog | Pending (P2/P3) | — |
 | `!` shell mode (output → session, agent responds) | yes `[D]` | via fdx tool runtime over IPC | Equivalent | `[T]` |
 | `#` memory shortcut | CLAUDE.md save `[D]` | session notes + `/memory` | Adapted | `[T]` |
-| `@` file mention with autocomplete + real context | yes `[D]` | same; context resolved by session | Exact | `[T]` |
-| `[Pasted text #N +K lines]` chips (800/3) | exact format `[D]` | exact format (aligned this session: writer/renderer/parser) | Exact | `[T]` golden 20 |
+| `@` mention with autocomplete (files, dirs, agents, MCP topics) | yes `[D]` | same sources; context resolved by session | Exact | `[T]` |
+| `[Pasted text #N]` / `[Pasted text #N +K lines]` chips (800/3, K = extra lines) | same format, ids from 1 `[D]` | same (writer/renderer/parser via `att_ref`) | Exact | `[T]` golden 20 |
 | `[Image #N]` chip | clipboard paste `[D]` | chip + provider notice | Adapted | `[T]` |
 | Multiline: `\`+Enter, Ctrl+J, Alt+Enter, Shift+Enter | yes `[D]` | same | Exact | `[T]` golden 19 |
 | Ctrl+C interrupt→clear→exit (3-stage) | yes `[D]` | same | Exact | `[T]` |
