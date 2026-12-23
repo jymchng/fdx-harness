@@ -18,6 +18,7 @@ TuiSession *tui_new(const char *id, const char *project, const char *task, pid_t
     snprintf(t->task, sizeof t->task, "%s", task ? task : "");
     t->pid = pid;
     t->status = AG_IDLE;
+    t->seen_status = AG_IDLE;
     t->responds = 1;
     t->mirror_msg_id = -1;
     respawn_init(&t->respawn, 0);

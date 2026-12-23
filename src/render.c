@@ -220,6 +220,37 @@ static void draw_status_row(App *ap, int y) {
     put_text(0, y, line, ux_color(UXC_ACCENT), 0, W);
 }
 
+/* Transient notices above the footer: newest at the bottom, older stacked
+ * upward, bounded by UX_TOAST_MAX, with an overflow badge above them. */
+static void draw_toasts(App *ap, int y0) {
+    int W = term_w();
+    int y = y0 - 1;
+    for (int i = 0; i < ap->toasts.n && y >= 0; i++, y--) {
+        UxToast *t = &ap->toasts.v[i];
+        int fg = (t->kind == UX_TOAST_ERROR || t->kind == UX_TOAST_PERMISSION)
+                 ? ux_color(UXC_ERROR)
+                 : t->kind == UX_TOAST_RETRY ? ux_color(UXC_WARNING)
+                 : t->kind == UX_TOAST_TURN_DONE ? ux_color(UXC_SUCCESS) : FG_GRAY;
+        char line[256];
+        int w = ux_toast_line(t, line, sizeof line);
+        char *cut = ellipsize(line, W - 2);
+        int cw = str_disp_width(cut);
+        (void)w;
+        put_text(W - 1 - cw, y, cut, fg, AT_REV, cw);
+        free(cut);
+    }
+    if (y >= 0 && (ap->toasts.overflow > 0 || ap->toasts.paused)) {
+        char more[64];
+        if (ap->toasts.overflow > 0)
+            snprintf(more, sizeof more, " +%d more%s ", ap->toasts.overflow,
+                     ap->toasts.paused ? " · paused" : "");
+        else
+            snprintf(more, sizeof more, " notices paused ");
+        int w = str_disp_width(more);
+        put_text(W - 1 - w, y, more, FG_GRAY, AT_REV, w);
+    }
+}
+
 /* ---- conversation viewport (PRD 5.3, 9) ---- */
 
 /* Header as transcript lines: Claude's header is content, not chrome, so it
@@ -278,6 +309,7 @@ static int build_header_lines(App *ap, SegLine *out, int max) {
 static void draw_conversation(App *ap, int y0, int rows) {
     if (rows <= 0 || !ap->cur) return;
     int W = term_w();
+    ap->conv_hit_n = 0;
     const char *spin = spin_frame(ap->spin, ap->cfg.animation);
 
     /* mark running activities dirty so their spinner animates */
@@ -304,6 +336,11 @@ static void draw_conversation(App *ap, int y0, int rows) {
     for (int r = 0; r < avail && start + (size_t)r < gtotal; r++) {
         size_t gi = start + (size_t)r;
         SegLine *l = gi < (size_t)nh ? &hdr[gi] : lines[gi - (size_t)nh];
+        if (gi >= (size_t)nh && ap->conv_hit_n < 256) {
+            ap->conv_hit_y[ap->conv_hit_n] = y0 + r;
+            ap->conv_hit_line[ap->conv_hit_n] = (int)(gi - (size_t)nh);
+            ap->conv_hit_n++;
+        }
         int x = 0;
         for (size_t s = 0; s < l->n; s++) {
             put_text_link(x, y0 + r, l->segs[s].text, l->segs[s].fg, l->segs[s].attr,
@@ -325,6 +362,8 @@ static void draw_conversation(App *ap, int y0, int rows) {
 static void draw_transcript(App *ap, int y0, int rows) {
     if (!ap->cur || rows <= 0) return;
     int W = term_w();
+    sb_clear(&ap->pane_copy);
+    snprintf(ap->pane_copy_kind, sizeof ap->pane_copy_kind, "transcript");
     TuiSession *t = ap->cur;
     for (size_t i = 0; i < t->conv.n; i++) {
         Msg *m = t->conv.msgs[i];
@@ -357,9 +396,11 @@ static void draw_transcript(App *ap, int y0, int rows) {
         for (size_t s = 0; s < l->n; s++) {
             put_text_link(x, y0 + r, l->segs[s].text, l->segs[s].fg, l->segs[s].attr,
                           W - x, l->segs[s].link);
+            if (ap->pane_copy.len < 65536) sb_add(&ap->pane_copy, l->segs[s].text);
             x += str_disp_width(l->segs[s].text);
             if (x >= W) break;
         }
+        if (ap->pane_copy.len < 65536) sb_addch(&ap->pane_copy, '\n');
     }
     if (ap->transcript_help) {
         const char *help = "↑↓ scroll · PgUp/PgDn page · { } prompts · ? close help · q/Esc close";
@@ -455,6 +496,7 @@ static int draw_popup(App *ap, int y_bottom) {
         return 1;
     }
     int W = term_w();
+    ap->popup_hit_n = 0;
     int avail = y_bottom - 1;              /* never overwrite the top row */
     if (avail < 2) return 0;
     /* the reference's slash menu is a fixed 5-row window; other pickers get
@@ -487,6 +529,11 @@ static int draw_popup(App *ap, int y_bottom) {
     int idx = first;
     while (y < y_bottom - (indicator ? 1 : 0) && idx < total) {
         int is_sel = idx == sel;
+        if (ap->popup_hit_n < 32) {
+            ap->popup_hit_y[ap->popup_hit_n] = y;
+            ap->popup_hit_idx[ap->popup_hit_n] = idx;
+            ap->popup_hit_n++;
+        }
         clear_row(y, W);
         const char *raw = ap->popup.items[idx] ? ap->popup.items[idx] : "";
         const char *row_group = group;
@@ -771,6 +818,8 @@ int ui_input_rows(App *ap) {
 /* ---- help overlay ("?" / Ctrl+G?) ---- */
 static void draw_help(App *ap, int y0, int rows) {
     int W = term_w();
+    sb_clear(&ap->pane_copy);
+    snprintf(ap->pane_copy_kind, sizeof ap->pane_copy_kind, "help");
     typedef struct { const char *k, *d; } HelpItem;
     static const HelpItem ITEMS[] = {
         { "Enter",           "send message" },
@@ -847,6 +896,7 @@ static void draw_help(App *ap, int y0, int rows) {
         if (dw < 6) dw = 6;
         char *cut = ellipsize(items[i].d, dw);
         put_text(x + keyw + 2, y, cut, FG_GRAY, 0, dw);
+        sb_addf(&ap->pane_copy, "%s  %s\n", items[i].k, items[i].d);
         free(cut);
     }
     put_text(0, y0 + rows - 1, hub ? "? close · esc back to the hub" : "? close",
@@ -856,6 +906,33 @@ static void draw_help(App *ap, int y0, int rows) {
 /* ---- footer (PRD 10, 13.3): one hint row, Claude-style ---- */
 static void draw_footer(App *ap, int y0) {
     int W = term_w();
+    if (ux_selection_active(&ap->sel)) {
+        size_t a = 0, b = 0;
+        ux_selection_range(&ap->sel, &a, &b);
+        char vline[384];
+        if (ap->sel_replace_active) {
+            size_t ra = 0, rb = 0;
+            ux_selection_range(&ap->sel, &ra, &rb);
+            size_t cnt = ux_regex_count_range(ap->sel_text.s, ap->sel_regex, ra, rb, 200);
+            snprintf(vline, sizeof vline,
+                     "  REPLACE %s -> \"%s\" · %zu matches · enter one · tab all · esc cancel",
+                     ap->sel_regex, ap->sel_replace.s ? ap->sel_replace.s : "", cnt);
+        } else if (ap->sel_pattern_active)
+            snprintf(vline, sizeof vline, "  REGEX: %s█ · enter search · esc cancel",
+                     ap->sel_pattern.s ? ap->sel_pattern.s : "");
+        else if (ap->sel_regex[0])
+            snprintf(vline, sizeof vline,
+                     "  VISUAL %zu chars │ %zu matches │ n/N match │ y copy │ a append │ esc cancel",
+                     b > a ? b - a : 0, ap->sel_match_count);
+        else
+            snprintf(vline, sizeof vline,
+                     "  VISUAL %zu chars · %d selection%s │ y copy │ a append │ g next │ r regex │ A all │ U/L/T/W/O/D transform │ esc cancel",
+                     b > a ? b - a : 0, ap->nmulti + 1, ap->nmulti ? "s" : "");
+        char *vcut = ellipsize(vline, W);
+        put_text(0, y0, vcut, ux_color(UXC_ACCENT), AT_BOLD, W);
+        free(vcut);
+        return;
+    }
     char line[512];
     const char *pill = ap->state == ST_CONVERSATION ? ux_mode_pill(ap->mode) : NULL;
     char pbuf[80];
@@ -1000,6 +1077,9 @@ static void task_runtime(int seconds, char *buf, size_t n) {
 
 static void draw_tasks(App *ap, int y0, int rows) {
     int W = term_w();
+    ap->tasks_hit_n = 0;
+    sb_clear(&ap->pane_copy);
+    snprintf(ap->pane_copy_kind, sizeof ap->pane_copy_kind, "task");
     JVal *procs = ap->tasks ? j_obj_get(ap->tasks, "processes") : NULL;
     size_t total = procs ? j_arr_len(procs) : 0;
     int y = y0;
@@ -1044,10 +1124,16 @@ static void draw_tasks(App *ap, int y0, int rows) {
         task_runtime(runtime, rt, sizeof rt);
         if (running) snprintf(status, sizeof status, "running %s", rt);
         else snprintf(status, sizeof status, "done");
+        if (ap->tasks_hit_n < 64) {
+            ap->tasks_hit_y[ap->tasks_hit_n] = y;
+            ap->tasks_hit_row[ap->tasks_hit_n] = (int)row;
+            ap->tasks_hit_n++;
+        }
         put_text(0, y, sel ? "› " : "  ", ux_color(UXC_ACCENT), sel ? AT_BOLD : 0, W);
         char rowbuf[700];
         snprintf(rowbuf, sizeof rowbuf, "proc-%s  %-12s  %s  %s", pid, status,
                  agent[0] ? agent : "-", cmd);
+        if (sel) sb_add(&ap->pane_copy, rowbuf);
         put_text(2, y, rowbuf, running ? FG_DEFAULT : FG_GRAY, sel ? AT_REV : 0, W - 2);
         if (!running && exitc >= 0) {
             char ec[32];
@@ -1755,6 +1841,7 @@ static void draw_hub(App *ap, int y0, int height) {
                     y++;
                 } else {
                     int with_task = (row->sess->task[0] || row->sess->respawn.note[0]) && y + 1 < y0 + listrows;
+                    row->screen_y = y;
                     draw_hub_row(ap, y, row->sess, sel, with_task, W);
                     y += with_task ? 2 : 1;
                 }
@@ -1770,6 +1857,7 @@ static void draw_hub(App *ap, int y0, int height) {
                 if (idx >= ap->hub_rows_n) break;
                 HubRow *row = &ap->hub_rows[idx];
                 int sel = (int)idx == ap->hub_sel;
+                row->screen_y = y0 + r;
                 if (row->header) draw_hub_header(ap, y0 + r, row, sel, 0, W);
                 else draw_hub_row_compact(ap, y0 + r, row->sess, sel, W);
             }
@@ -1933,7 +2021,9 @@ static void draw_approval(App *ap, int y0, int rows) {
     int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title);
     UxPermOption opts[UX_PERM_OPTION_COUNT];
     int nopts = ux_perm_options(is_exec, opts);
+    for (int i = 0; i < 8; i++) ap->appr_opt_y[i] = -1;
     for (int i = 0; i < nopts && y < ymax - 2; i++) {
+        ap->appr_opt_y[i] = y;
         int sel = ap->appr_sel == i;
         char opt[256];
         if (opts[i] == UX_PERM_YES_PROJECT) {
@@ -2288,6 +2378,7 @@ void ui_render(App *ap) {
         draw_transcript(ap, header, conv_rows);
     }
 
+    draw_toasts(ap, H - footer);
     draw_footer(ap, H - footer);
     term_flip();
 }

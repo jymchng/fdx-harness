@@ -51,6 +51,7 @@ typedef struct PermRuleSet {
 typedef struct Config {
     char theme[16];
     int  show_timestamps;
+    int  clipboard;                   /* [ui] clipboard / FDX_CLIPBOARD */
     int  auto_scroll;
 
     char default_model[64];
