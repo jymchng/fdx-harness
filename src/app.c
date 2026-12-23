@@ -2683,6 +2683,20 @@ static void selection_begin(App *ap) {
     ap->dirty = 1;
 }
 
+/* Record one undo step and swap the buffer for a multi-range edit. */
+static void selection_apply_multi(App *ap, char *next, const char *what) {
+    if (!next) {
+        toast(ap, UX_TOAST_ERROR, "nothing to edit");
+        return;
+    }
+    ux_undo_record(&ap->sel_undo, ap->sel_text.s, ap->sel.anchor, ap->sel.head);
+    sb_clear(&ap->sel_text);
+    sb_add(&ap->sel_text, next);
+    free(next);
+    toast(ap, UX_TOAST_TURN_DONE, what);
+    ap->dirty = 1;
+}
+
 /* Record one undo step and swap the selection buffer for a transform result. */
 static void selection_apply_transform(App *ap, char *next, size_t a, size_t b,
                                       UxTransform kind) {
@@ -2972,6 +2986,33 @@ static void dispatch(App *ap, Key *k) {
             ap->dirty = 1;
             return;
         }
+        if (ap->sel_pair_active) {       /* custom surround pair */
+            if (k->code == K_ESC) {
+                ap->sel_pair_active = 0;
+            } else if (k->code == K_ENTER) {
+                const char *pair = ap->sel_pair.s ? ap->sel_pair.s : "";
+                size_t pl = strlen(pair);
+                if (pl >= 2) {
+                    char open[2] = { pair[0], 0 }, close[2] = { pair[pl - 1], 0 };
+                    selection_apply_multi(ap,
+                        ux_multisel_surround(&ap->sel, ap->multi, ap->nmulti,
+                                             ap->sel_text.s, open, close),
+                        "surrounded");
+                } else {
+                    toast(ap, UX_TOAST_ERROR, "type a pair like <>");
+                }
+                ap->sel_pair_active = 0;
+            } else if (k->code == K_BSP) {
+                if (ap->sel_pair.len) {
+                    ap->sel_pair.len--;
+                    ap->sel_pair.s[ap->sel_pair.len] = 0;
+                }
+            } else if (k->code == K_CHAR) {
+                sb_add_cp(&ap->sel_pair, k->cp);
+            }
+            ap->dirty = 1;
+            return;
+        }
         if (ap->sel_pattern_active) {    /* regex prompt owns the keys */
             if (k->code == K_ESC) {
                 ap->sel_pattern_active = 0;
@@ -3080,6 +3121,25 @@ static void dispatch(App *ap, Key *k) {
                 snprintf(fb, sizeof fb, "%d selections", ap->nmulti + 1);
                 toast(ap, UX_TOAST_TURN_DONE, fb);
             }
+        } else if (ch == '(' || ch == '[' || ch == '{' || ch == '"' || ch == '\'') {
+            const char *open = ch == '(' ? "(" : ch == '[' ? "[" : ch == '{' ? "{" : ch == '"' ? "\"" : "'";
+            const char *close = ch == '(' ? ")" : ch == ']' ? "]" : ch == '}' ? "}" : open;
+            selection_apply_multi(ap,
+                ux_multisel_surround(&ap->sel, ap->multi, ap->nmulti, ap->sel_text.s,
+                                     open, close), "surrounded");
+        } else if (ch == '>') {
+            selection_apply_multi(ap, ux_multisel_indent(&ap->sel, ap->multi, ap->nmulti,
+                                                         ap->sel_text.s, 0), "indented");
+        } else if (ch == '<') {
+            selection_apply_multi(ap, ux_multisel_indent(&ap->sel, ap->multi, ap->nmulti,
+                                                         ap->sel_text.s, 1), "outdented");
+        } else if (ch == '#') {
+            selection_apply_multi(ap, ux_multisel_comment(&ap->sel, ap->multi, ap->nmulti,
+                                                          ap->sel_text.s, "# "),
+                                  "comment toggled");
+        } else if (ch == 'P') {
+            ap->sel_pair_active = 1;
+            sb_clear(&ap->sel_pair);
         } else if (ch == 'R') {
             if (!ap->sel_regex[0]) toast(ap, UX_TOAST_ERROR, "press r first to set a pattern");
             else { ap->sel_replace_active = 1; sb_clear(&ap->sel_replace); }

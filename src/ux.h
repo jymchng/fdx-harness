@@ -280,7 +280,18 @@ int ux_multisel_all(UxSelection *primary, UxSelection *v, int *n, int max,
 int ux_multisel_vertical(UxSelection *primary, UxSelection *v, int *n, int max,
                          const char *text, int dir);
 /* Drops extra range idx. Returns 1 when removed. */
-int ux_multisel_remove(UxSelection *v, int *n, int idx);
+int ux_multisel_remove(UxSelection *v, int *n, int idx);int ux_multisel_remove(UxSelection *v, int *n, int idx);
+/* Edit every range (primary + extras), last-to-first so offsets stay valid.
+ * Each returns the whole new text and updates the ranges in place. */
+char *ux_multisel_surround(UxSelection *primary, UxSelection *v, int n,
+                           const char *text, const char *open, const char *close);
+/* Indent by two spaces, or outdent when outdent is set, on every selected
+ * line. */
+char *ux_multisel_indent(UxSelection *primary, UxSelection *v, int n,
+                         const char *text, int outdent);
+/* Toggle a line-comment prefix on every selected line. */
+char *ux_multisel_comment(UxSelection *primary, UxSelection *v, int n,
+                          const char *text, const char *prefix);
 /* ---- bounded undo/redo for selection edits ---- */
 #define UX_UNDO_MAX 16
 typedef struct { char *text; size_t anchor, head; } UxUndoEntry;

@@ -462,6 +462,54 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_multisel_remove(vv, &vn, 0) == 1);
     CHECK(vn == 1 && vv[0].anchor == 9);
     CHECK(ux_multisel_remove(vv, &vn, 5) == 0);
+
+    /* surround, indent/outdent and comment on every range */
+    UxSelection sp, sv[2];
+    int sn = 0;
+    memset(&sp, 0, sizeof sp);
+    memset(sv, 0, sizeof sv);
+    ux_selection_start(&sp, 0);
+    ux_selection_head(&sp, 2);
+    ux_multisel_add(sv, &sn, 2, 6, 8);
+    char *se = ux_multisel_surround(&sp, sv, sn, "ab cd ef", "[", "]");
+    CHECK(se && !strcmp(se, "[ab] cd [ef]"));
+    free(se);
+    CHECK(sp.anchor == 0 && sp.head == 4 && sv[0].anchor == 8 && sv[0].head == 12);
+
+    UxSelection ip, iv[1];
+    int in = 0;
+    memset(&ip, 0, sizeof ip);
+    memset(iv, 0, sizeof iv);
+    ux_selection_start(&ip, 2);       /* line "b" in "a\nb\nc" */
+    ux_selection_head(&ip, 3);
+    char *ie = ux_multisel_indent(&ip, iv, in, "a\nb\nc", 0);
+    CHECK(ie && !strcmp(ie, "a\n  b\nc"));
+    free(ie);
+
+    UxSelection op, ov[1];
+    int on = 0;
+    memset(&op, 0, sizeof op);
+    memset(ov, 0, sizeof ov);
+    ux_selection_start(&op, 0);       /* "  a\n  b" */
+    ux_selection_head(&op, 7);
+    char *oe = ux_multisel_indent(&op, ov, on, "  a\n  b", 1);
+    CHECK(oe && !strcmp(oe, "a\nb"));
+    free(oe);
+
+    UxSelection cp, cv[1];
+    int cn = 0;
+    memset(&cp, 0, sizeof cp);
+    memset(cv, 0, sizeof cv);
+    ux_selection_start(&cp, 0);       /* "x\ny" */
+    ux_selection_head(&cp, 3);
+    char *ce = ux_multisel_comment(&cp, cv, cn, "x\ny", "# ");
+    CHECK(ce && !strcmp(ce, "# x\n# y"));
+    free(ce);
+    ux_selection_start(&cp, 0);
+    ux_selection_head(&cp, 7);
+    ce = ux_multisel_comment(&cp, cv, cn, "# x\n# y", "# ");
+    CHECK(ce && !strcmp(ce, "x\ny"));   /* toggles back */
+    free(ce);
     CHECK(ux_is_double_click(1000, 2, 2, 1300));
     CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */

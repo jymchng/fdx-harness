@@ -903,6 +903,120 @@ int ux_multisel_vertical(UxSelection *primary, UxSelection *v, int *n, int max,
     return ux_multisel_add(v, n, max, toff + col, toff + col + width);
 }
 
+typedef char *(*MultiEditFn)(const char *text, size_t a, size_t b, void *ud);
+
+/* Shared last-to-first edit: fn returns the replacement for one range. */
+static char *multisel_edit(UxSelection *primary, UxSelection *v, int n,
+                           const char *text, MultiEditFn fn, void *ud) {
+    UxSelection *all[UX_SEL_MAX];
+    int k = multisel_collect(primary, v, n, all, UX_SEL_MAX);
+    if (!text || k == 0) return NULL;
+    for (int i = 1; i < k; i++) {          /* descending by head */
+        UxSelection *cur = all[i];
+        int j = i;
+        while (j > 0 && all[j - 1]->head > cur->head) { all[j] = all[j - 1]; j--; }
+        all[j] = cur;
+    }
+    char *cur = xstrdup(text);
+    for (int i = k - 1; i >= 0; i--) {
+        size_t a, b;
+        if (!ux_selection_range(all[i], &a, &b)) continue;
+        char *repl = fn(cur, a, b, ud);
+        if (!repl) continue;
+        size_t old = strlen(cur);
+        Sb next; sb_init(&next);
+        sb_addn(&next, cur, a);
+        sb_add(&next, repl);
+        sb_add(&next, cur + b);
+        free(repl);
+        free(cur);
+        cur = next.s;
+        size_t delta = strlen(cur) - old;
+        all[i]->anchor = a;
+        all[i]->head = b + delta;
+        for (int j = 0; j < k; j++) {
+            if (j == i || all[j]->anchor < b) continue;
+            all[j]->anchor += delta;
+            all[j]->head += delta;
+        }
+    }
+    return cur;
+}
+
+typedef struct { const char *open, *close; } SurroundOpts;
+
+static char *edit_surround(const char *text, size_t a, size_t b, void *ud) {
+    SurroundOpts *o = ud;
+    Sb s; sb_init(&s);
+    sb_add(&s, o->open);
+    sb_addn(&s, text + a, b - a);
+    sb_add(&s, o->close);
+    return s.s;
+}
+
+char *ux_multisel_surround(UxSelection *primary, UxSelection *v, int n,
+                           const char *text, const char *open, const char *close) {
+    SurroundOpts o = { open ? open : "", close ? close : "" };
+    return multisel_edit(primary, v, n, text, edit_surround, &o);
+}
+
+static void expand_range_to_lines(const char *text, UxSelection *s) {
+    size_t a, b;
+    if (!ux_selection_range(s, &a, &b)) return;
+    size_t ls = a;
+    while (ls > 0 && text[ls - 1] != '\n') ls--;
+    size_t le = b;
+    while (text[le] && text[le] != '\n') le++;
+    s->anchor = ls;
+    s->head = le;
+}
+
+typedef struct { const char *prefix; int outdent; int comment; } LineOpts;
+
+static char *edit_lines(const char *text, size_t a, size_t b, void *ud) {
+    LineOpts *o = ud;
+    size_t pl = o->prefix ? strlen(o->prefix) : 0;
+    Sb out; sb_init(&out);
+    size_t pos = a;
+    while (pos <= b) {
+        const char *nl = strchr(text + pos, '\n');
+        size_t end = nl ? (size_t)(nl - text) : strlen(text);
+        if (end > b) end = b;
+        if (o->comment) {
+            if (pl && !strncmp(text + pos, o->prefix, pl)) pos += pl;
+            else if (pl) sb_add(&out, o->prefix);
+        } else if (o->outdent) {
+            if (text[pos] == ' ') pos += (text[pos + 1] == ' ') ? 2 : 1;
+            else if (text[pos] == '\t') pos += 1;
+        } else {
+            sb_add(&out, "  ");
+        }
+        sb_addn(&out, text + pos, end - pos);
+        if (end < b && text[end] == '\n') sb_addch(&out, '\n');
+        pos = end + 1;
+        if (end >= b) break;
+    }
+    return out.s;
+}
+
+char *ux_multisel_indent(UxSelection *primary, UxSelection *v, int n,
+                         const char *text, int outdent) {
+    if (!text) return NULL;
+    expand_range_to_lines(text, primary);
+    for (int i = 0; i < n; i++) expand_range_to_lines(text, &v[i]);
+    LineOpts o = { NULL, outdent, 0 };
+    return multisel_edit(primary, v, n, text, edit_lines, &o);
+}
+
+char *ux_multisel_comment(UxSelection *primary, UxSelection *v, int n,
+                          const char *text, const char *prefix) {
+    if (!text || !prefix || !*prefix) return NULL;
+    expand_range_to_lines(text, primary);
+    for (int i = 0; i < n; i++) expand_range_to_lines(text, &v[i]);
+    LineOpts o = { prefix, 0, 1 };
+    return multisel_edit(primary, v, n, text, edit_lines, &o);
+}
+
 int ux_multisel_remove(UxSelection *v, int *n, int idx) {
     if (!v || !n || idx < 0 || idx >= *n) return 0;
     memmove(&v[idx], &v[idx + 1], (size_t)(*n - idx - 1) * sizeof *v);

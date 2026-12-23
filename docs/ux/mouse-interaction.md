@@ -86,6 +86,10 @@ The footer switches to `VISUAL · N chars` with the keys:
 | `U` / `L` / `T` | uppercase / lowercase / title case |
 | `W` | trim surrounding whitespace |
 | `O` / `D` | sort lines / sort and drop duplicates |
+| `(` `[` `{` `"` `'` | surround every range with the matching pair |
+| `P` | custom pair: type it (e.g. `<>`) and press Enter |
+| `>` / `<` | indent / outdent every selected line |
+| `#` | toggle a line comment on every selected line |
 | Esc | cancel |
 | any other key | leaves visual mode |
 
@@ -110,7 +114,9 @@ Mouse and keyboard share one selection:
   and the regex match count once a pattern has run. Replacement is literal,
   stays inside the selected range, previews the match count in the action bar,
   and edits only the selection buffer (use `y` to copy it or `a` to append it);
-  `u` walks a bounded (16-entry) undo stack and Ctrl+R redoes; a new edit
+  Surround, indent and comment apply to every range with stable offsets and
+  are each one undo step. `u` walks a bounded (16-entry) undo stack and Ctrl+R
+  redoes; a new edit
   clears the redo stack and a new selection resets the history, while the
   saved selection range is restored with each step. Transforms (case, trim, sort,
   sort+dedupe) edit the same selection buffer, each as one undo step, and the

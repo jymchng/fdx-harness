@@ -151,6 +151,8 @@ typedef struct {
     UxUndoStack sel_undo;      /* bounded undo/redo of selection edits */
     UxSelection multi[UX_SEL_MAX]; /* extra ranges beside the primary */
     int nmulti;
+    Sb sel_pair;               /* custom surround pair prompt */
+    int sel_pair_active;
     char pane_copy_kind[24];
     int appr_plan_off;         /* plan dialog scroll offset (lines) */
     int diff_sel, diff_open, diff_off;
