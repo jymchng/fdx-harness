@@ -85,7 +85,11 @@ def start_app(cols, rows, trusted=True, mcp=False):
 
     settings_path = None
     if mcp:
-        fixture = os.path.abspath(os.path.join(HERE, "fixtures", "mcp_test_server.py"))
+        # A fixed, short path keeps the rendered MCP command identical on
+        # every machine (the screen wraps it by terminal width, so a
+        # checkout- or TMPDIR-dependent path would change the frame).
+        fixture = "/tmp/fdx-mcp.py"
+        shutil.copyfile(os.path.join(HERE, "fixtures", "mcp_test_server.py"), fixture)
         sf = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
         json.dump({"mcpServers": {"visual-mcp": {
             "command": "python3",
