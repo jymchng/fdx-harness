@@ -69,5 +69,9 @@ int skills_menu_visible(const Skill *sk);
  * "Skill: <name>" followed by the body, an optional truncation notice and
  * the invocation arguments. */
 char *skills_render(const Skill *sk, const char *args);
+/* Discover project skills, find `name` and render it with `args`.
+ * NULL with err filled when the skill does not exist. Caller frees. */
+char *skills_invoke(const char *project_root, const char *name, const char *args,
+                    char *err, size_t errn);
 
 #endif

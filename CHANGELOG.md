@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- The `Skill` model tool loads a discovered skill (project or user) into the
+  conversation with its arguments substituted. `skills_invoke` is shared with
+  the slash-command path and covered by `test_skills`.
 - `/background` moves the current session to the Agents Hub, matching the
   Ctrl+B action: the TUI detaches from the conversation and the session keeps
   running.

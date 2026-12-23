@@ -121,6 +121,14 @@ static const ToolDecl TOOLS[] = {
       "\"activeForm\":{\"type\":\"string\",\"description\":\"Present continuous form shown while in progress\"}},"
       "\"required\":[\"content\",\"status\"]}}},"
       "\"required\":[\"todos\"]}" },
+    { "Skill",
+      "Load a skill's instructions into the conversation. Skills are discovered "
+      "from <project>/.fdx/skills and ~/.config/fdx/skills; the returned text is "
+      "the skill body with the arguments substituted.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"skill\":{\"type\":\"string\",\"description\":\"Skill name, without a leading slash\"},"
+      "\"args\":{\"type\":\"string\",\"description\":\"Arguments substituted into the skill\"}},"
+      "\"required\":[\"skill\"]}" },
     { "TaskStop",
       "Stop a subagent started with Agent. Its descendants are stopped too.",
       "{\"type\":\"object\",\"properties\":{"
