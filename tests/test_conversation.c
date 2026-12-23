@@ -377,8 +377,26 @@ static void test_copy_block(void) {
     conv_free(&c);
 }
 
+/* a blank line separates tool activity from the agent text after it */
+static void test_blank_after_activity(void) {
+    Conv c; conv_init(&c);
+    conv_add_user(&c, "run it", NULL, 0);
+    conv_add_activity(&c, "Ran(cmd)", "out", ACT_DONE);
+    Msg *a = conv_add_agent(&c);
+    msg_append(a, "Done.", strlen("Done."));
+    SegLine **lines = NULL;
+    size_t nlines = conv_build_lines(&c, 60, NULL, 0, &lines);
+    int agent_i = -1;
+    for (size_t i = 0; i < nlines; i++)
+        if (line_has(lines, nlines, i, "Done.")) agent_i = (int)i;
+    CHECK(agent_i > 0);
+    CHECK(lines[agent_i - 1]->n == 0);   /* exactly one blank line before it */
+    conv_free(&c);
+}
+
 int main(void) {
     test_reply_block();
+    test_blank_after_activity();
     test_transcript_timestamps();
     test_image_attachment();
     Conv c;

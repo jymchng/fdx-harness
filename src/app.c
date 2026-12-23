@@ -6428,7 +6428,14 @@ static void sweep_tick(App *ap) {
         smgr_reap(&ap->smgr);
         pthread_mutex_unlock(&ap->smgr_mx);
     }
-    TuiSession *sel = ap->hub_details && ap->state == ST_AGENTS_HUB ? hub_selected(ap) : NULL;
+TuiSession *sel = NULL;
+    const char *focus_agent = NULL;
+    if (!sel && ap->state == ST_SUBAGENT && ap->cur) {
+        sel = ap->cur;
+        if (!ap->subagent_search_active && !ap->subagent_save_active &&
+            !ap->subagent_summary)
+            focus_agent = ap->subagent_name;   /* live transcript */
+    }
     if (ap->hub_stop.armed) {
         TuiSession *st = hub_selected(ap);
         if (!st || !stop_confirm_active(&ap->hub_stop, st->id, now_ms())) {
@@ -6436,13 +6443,6 @@ static void sweep_tick(App *ap) {
             if (strstr(ap->hub_note, "ctrl+x to confirm")) ap->hub_note[0] = 0;
             ap->dirty = 1;
         }
-    }
-    const char *focus_agent = NULL;
-    if (!sel && ap->state == ST_SUBAGENT && ap->cur) {
-        sel = ap->cur;
-        if (!ap->subagent_search_active && !ap->subagent_save_active &&
-            !ap->subagent_summary)
-            focus_agent = ap->subagent_name;   /* live transcript */
     }
     sweeper_request(ap->sweeper, sel ? sel->id : NULL, focus_agent);
 }

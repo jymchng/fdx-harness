@@ -162,15 +162,15 @@ static void test_permissions_and_modes(void) {
     CHECK(!strcmp(bc, "From main / lead-1 / coder-2"));
     ux_agent_breadcrumb(NULL, "lead-1", bc, sizeof bc);
     CHECK(!strcmp(bc, "From main / lead-1"));
-    char sp[256];
-    CHECK(ux_safe_project_path("/tmp/proj", "notes/a.txt", sp, sizeof sp) == 0);
-    CHECK(!strcmp(sp, "/tmp/proj/notes/a.txt"));
-    CHECK(ux_safe_project_path("/tmp/proj", "a/../b.txt", sp, sizeof sp) == 0);
-    CHECK(!strcmp(sp, "/tmp/proj/b.txt"));
-    CHECK(ux_safe_project_path("/tmp/proj", "/etc/passwd", sp, sizeof sp) == -1);
-    CHECK(ux_safe_project_path("/tmp/proj", "../x", sp, sizeof sp) == -1);
-    CHECK(ux_safe_project_path("/tmp/proj", "a/../../x", sp, sizeof sp) == -1);
-    CHECK(ux_safe_project_path("/tmp/proj", "", sp, sizeof sp) == -1);
+    char safe_path[256];
+    CHECK(ux_safe_project_path("/tmp/proj", "notes/a.txt", safe_path, sizeof safe_path) == 0);
+    CHECK(!strcmp(safe_path, "/tmp/proj/notes/a.txt"));
+    CHECK(ux_safe_project_path("/tmp/proj", "a/../b.txt", safe_path, sizeof safe_path) == 0);
+    CHECK(!strcmp(safe_path, "/tmp/proj/b.txt"));
+    CHECK(ux_safe_project_path("/tmp/proj", "/etc/passwd", safe_path, sizeof safe_path) == -1);
+    CHECK(ux_safe_project_path("/tmp/proj", "../x", safe_path, sizeof safe_path) == -1);
+    CHECK(ux_safe_project_path("/tmp/proj", "a/../../x", safe_path, sizeof safe_path) == -1);
+    CHECK(ux_safe_project_path("/tmp/proj", "", safe_path, sizeof safe_path) == -1);
     char fl[64];
     ux_follow_label(1, 0, fl, sizeof fl);
     CHECK(!strcmp(fl, "follow"));
@@ -290,15 +290,15 @@ static void test_permissions_and_modes(void) {
     CHECK(!ux_hist_match("tea", "caf\xC3\xA9"));
 
     /* prompt display: isolate RTL-mixed text, clip by width */
-    char *bclip = ux_bidi_clip("src/main.c \u05D0\u05D1", 80);
-    CHECK(bclip && strstr(bclip, "\xE2\x81\xA6src/main.c\xE2\x81\xA9"));
-    free(bclip);
-    bclip = ux_bidi_clip("plain ascii", 80);
-    CHECK(bclip && !strcmp(bclip, "plain ascii"));
-    free(bclip);
-    bclip = ux_bidi_clip("plain ascii text", 8);
-    CHECK(bclip && strstr(bclip, "..."));
-    free(bclip);
+    char *bidiclip = ux_bidi_clip("src/main.c \u05D0\u05D1", 80);
+    CHECK(bidiclip && strstr(bidiclip, "\xE2\x81\xA6src/main.c\xE2\x81\xA9"));
+    free(bidiclip);
+    bidiclip = ux_bidi_clip("plain ascii", 80);
+    CHECK(bidiclip && !strcmp(bidiclip, "plain ascii"));
+    free(bidiclip);
+    bidiclip = ux_bidi_clip("plain ascii text", 8);
+    CHECK(bidiclip && strstr(bidiclip, "..."));
+    free(bidiclip);
 
     /* toast stack: dedupe, sticky permission, expiry, bound, dismiss */
     UxToastStack ts;

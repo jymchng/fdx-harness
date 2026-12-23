@@ -1376,10 +1376,12 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
          * reply. Both depend on the neighbour, so they are part of the cache
          * key. */
         int cont = pv && m->type == MSG_AGENT && pv->type == MSG_AGENT;
-        /* A blank line separates the prompt from the reply and also each
-         * separate agent response from the one before it. */
+        /* A blank line separates the prompt from the reply, each separate
+         * agent response from the one before it, and agent text from the tool
+         * activity that preceded it. */
         int sep = pv && m->type == MSG_AGENT &&
-                  (pv->type == MSG_USER || pv->type == MSG_AGENT);
+                  (pv->type == MSG_USER || pv->type == MSG_AGENT ||
+                   pv->type == MSG_ACTIVITY);
         int ea = expand_all || m->force_expand;
         if (m->dirty || m->cache_w != width || m->act_expand != ea ||
             m->cache_cont != cont || m->cache_sep != sep) {
