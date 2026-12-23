@@ -37,6 +37,13 @@ matching the reference `[DOCS]`); render cache rebuilt on width change.
 ## Pasted content (§6.2) `[DOCS]`+`[FDX]`
 
 - Bracketed-paste detection (`term.c`: `\x1b[200~…\x1b[201~`, CR→LF).
+- The paste goes to the active surface: normally the input, but with the
+  `/` or `@` menu open it is inserted into that token and the menu
+  refilters, and during `Ctrl+R` search it becomes the search query
+  (reference behavior, verified in `research/fdx/parity-input/`, round AF).
+- The reference shows `paste again to expand` under a paste chip; a second
+  paste appended a new chip in 2.1.336 (both clients), so fdx does not show
+  that hint.
 - Collapse thresholds aligned to the reference: **>800 chars or >3 lines**
   → chip `[Pasted text #N]` (one line) or `[Pasted text #N +K lines]`
   (K = lines after the first) `[DOCS]` (thresholds `ux.h`:
@@ -78,9 +85,11 @@ matching the reference `[DOCS]`); render cache rebuilt on width change.
   a new run in the same directory recalls earlier prompts, like the
   reference. Entries are stored one per line with `\\`, `\n`, `\r` escapes
   so multiline prompts round-trip; the newest `ED_HISTORY_MAX` (200)
-  entries are kept. Paste chips are expanded before storing, because
-  attachments are session-scoped: a recalled prompt keeps the pasted
-  content (as plain text, not a chip).
+  entries are kept. Reading is defensive: only complete newline-terminated
+  lines load, CRLF endings are accepted, and entries with an embedded NUL
+  are skipped, so a truncated write cannot inject a partial prompt. Paste
+  chips are expanded before storing, because attachments are session-scoped:
+  a recalled prompt keeps the pasted content (as plain text, not a chip).
 - `Ctrl+R` reverse search: inline match renders in the input; every query
   edit re-filters from the newest entry; `Ctrl+R`/Up step older and Down
   newer (no wrapping); Tab/Enter accept into the input without running it;
@@ -138,3 +147,16 @@ in the tmux study under `research/fdx/parity-input/`.
   delivery-ordering guarantees (see `assistant-response-presentation.md`).
 - Session state (input text, cursor, scroll) survives terminal resize
   (visual screen 21) and detach/reattach.
+
+## Unicode and grapheme editing `[FDX]`
+
+- Cursor movement, Backspace and Delete step over extended grapheme
+  clusters (`utf8_next_grapheme` / `utf8_prev_grapheme`), so a combining
+  sequence (`e` + U+0301), a ZWJ emoji (`👨👩👧👦`) or a flag is never split
+  in half.
+- Display width gives zero columns to the zero-width joiner, variation
+  selectors, bidi/zero-width marks and emoji skin-tone modifiers; CJK and
+  emoji stay double-width. This keeps ZWJ sequences from showing gaps.
+- The cluster rules are a pragmatic subset of UAX #29 (enough for input
+  editing), not a full grapheme-break table; invalid UTF-8 bytes are still
+  consumed one byte at a time as U+FFFD.

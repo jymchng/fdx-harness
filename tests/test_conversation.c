@@ -175,6 +175,70 @@ static void test_image_attachment(void) {
     att_free(a);
 }
 
+/* the flattened view carries a line -> message/link map, and a message can
+   override its own expansion without touching the global view mode */
+static void test_line_maps(void) {
+    setenv("FDX_HYPERLINKS", "1", 1);   /* links are only embedded when the terminal supports them */
+    Conv c;
+    conv_init(&c);
+    Msg *agent = conv_add_agent(&c);
+    const char *md = "see [docs](https://example.com/page)";
+    msg_append(agent, md, strlen(md));
+    Msg *act = conv_add_activity(&c, "Ran(cmd)", "l1\nl2\nl3\nl4\nl5", ACT_DONE);
+    SegLine **lines = NULL;
+    size_t n = conv_build_lines(&c, 80, NULL, 0, &lines);
+    int saw_agent = 0, saw_link = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (conv_line_msg(&c, i) == 0) saw_agent = 1;
+        const char *lnk = conv_line_link(&c, i);
+        if (lnk) {
+            saw_link = 1;
+            CHECK(strcmp(lnk, "https://example.com/page") == 0);
+        }
+    }
+    CHECK(saw_agent);
+    CHECK(saw_link);
+    CHECK(conv_line_msg(&c, n) == -1);
+    CHECK(conv_line_link(&c, n) == NULL);
+
+    size_t before = act->cache.n;
+    act->force_expand = 1;
+    act->dirty = 1;
+    n = conv_build_lines(&c, 80, NULL, 0, &lines);
+    CHECK(act->cache.n > before);
+    conv_free(&c);
+}
+
+/* the generic copy action picks the richest text of a message */
+static void test_copy_block(void) {
+    Conv c;
+    conv_init(&c);
+    const char *kind = NULL;
+    Msg *err = conv_add_error(&c, "boom");
+    char *t = conv_copy_block(err, &kind);
+    CHECK(t && !strcmp(t, "boom") && !strcmp(kind, "error"));
+    free(t);
+    Msg *act = conv_add_activity(&c, "Ran(cmd)", "out line", ACT_FAIL);
+    act->act.detail_kind = ACT_DETAIL_DIFF;
+    t = conv_copy_block(act, &kind);
+    CHECK(t && !strcmp(kind, "diff") && strstr(t, "out line"));
+    free(t);
+    Msg *code = conv_add_agent(&c);
+    const char *src = "```c\nint x;\n```";
+    msg_append(code, src, strlen(src));
+    t = conv_copy_block(code, &kind);
+    CHECK(t && !strcmp(kind, "code"));
+    free(t);
+    Msg *plain = conv_add_agent(&c);
+    msg_append(plain, "hello", 5);
+    t = conv_copy_block(plain, &kind);
+    CHECK(t && !strcmp(kind, "message"));
+    free(t);
+    Msg *user = conv_add_user(&c, "hi", NULL, 0);
+    CHECK(conv_copy_block(user, &kind) == NULL);
+    conv_free(&c);
+}
+
 int main(void) {
     test_reply_block();
     test_transcript_timestamps();
@@ -377,6 +441,8 @@ int main(void) {
         free(o);
     }
     test_view_cache();
+    test_line_maps();
+    test_copy_block();
     if (fails == 0) { printf("test_conversation: OK\n"); return 0; }
     return 1;
 }

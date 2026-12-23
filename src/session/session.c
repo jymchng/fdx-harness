@@ -21,6 +21,18 @@ static const char *state_names[] = {
     "WAITING", "APPROVAL", "COMPLETED", "STOPPING", "STOPPED", "FAILED"
 };
 
+/* Engine -> MCP bridge: the engine gates the call, this session owns the
+ * client that executes it. */
+static int session_mcp_call(void *ud, const char *tool, const char *args_json,
+                            char **out, char *err, size_t errn) {
+    FdxSession *s = ud;
+    if (!s || !s->mcp) {
+        if (err && errn) snprintf(err, errn, "MCP is not available in this session");
+        return -1;
+    }
+    return mcp_call_tool(s->mcp, tool, args_json, out, err, errn);
+}
+
 const char *sess_state_str(SessState s) {
     if (s < 0 || (size_t)s >= sizeof state_names / sizeof *state_names) return "?";
     return state_names[s];
@@ -264,7 +276,7 @@ int sess_run(FdxSession *s) {
             log_msg(LOG_ERROR, "orchestrator thread failed to start");
     }
 
-    /* ---- MCP servers (slice 1: discovery only, no tool execution) ---- */
+    /* ---- MCP servers (stdio discovery + tool calls through the engine) ---- */
     s->mcp = mcp_set_new();
     mcp_config_load(s->mcp, s->project);
     {
@@ -272,6 +284,7 @@ int sess_run(FdxSession *s) {
         log_msg(LOG_INFO, "MCP: %d configured server(s), %d tool(s)",
                 s->mcp->n, mtools);
     }
+    engine_set_mcp(s->eng, session_mcp_call, s);
 
     /* metadata (PRD 21.3 atomic write) */
     FdxSessionMeta meta;

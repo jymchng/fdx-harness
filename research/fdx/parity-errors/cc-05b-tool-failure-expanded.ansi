@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Haiku 5.5 with high effort · API Usage Billing
+ ▝▝   ▝▝   /data/tmp/parity-errors-claude
+
+
+❯ /clear
+
+❯ MOCK_STEPS=[[["Read",{"file_path":"missing.txt"}]]]
+
+                                                                          05:20 PM claude-haiku-5-5
+● Working on it.
+
+● Read(missing.txt)
+  ⎿  Error: File does not exist. Note: your current working directory is
+     /data/tmp/parity-errors-claude.
+
+                                                                          05:20 PM claude-haiku-5-5
+● The tool result came back, so this is the final turn: the task is complete and I will not call the
+  same tool again.
+
+✻ Crunched for 2s · done 5:20 PM
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Showing detailed transcript · ctrl+o to toggle · ? for shortcuts                          verbose

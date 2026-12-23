@@ -8,11 +8,13 @@
 #define FDX_TUI_CLIENT_H
 
 #include "conversation.h"
+#include "ux.h"
 #include "input.h"
 #include "agent/agent.h"        /* AgentStatus + Change for the mirror */
 #include "ipc/ipc.h"
 #include "runtime/runtime.h"    /* FDX_SESSION_ID_LEN */
 #include "session/sweep.h"
+#include "session/respawn.h"
 
 typedef struct TuiSession {
     char id[FDX_SESSION_ID_LEN + 1];
@@ -23,6 +25,7 @@ typedef struct TuiSession {
     char op[256];
     pid_t pid;
     int responds;
+    AgentStatus seen_status;   /* last status noticed for toast transitions */
     int hung;                  /* process is there but misses its probes */
 
     /* IPC connection (only while attached) */
@@ -43,6 +46,9 @@ typedef struct TuiSession {
     int appr_pending;
     char appr_kind[16];        /* "tool" or "plan" */
     char *appr_plan;          /* plan text for plan approvals */
+    UxPlanHistory plan_hist;  /* every revision of the current plan */
+    int plan_diff;            /* showing the diff against the previous revision */
+    char *appr_plan_diff;     /* rendered diff, owned */
     char mode[24];            /* session-owned permission mode */
     char model[96];          /* model reported by the session, "" = unknown */
     long context_tokens;     /* estimated context use, 0 = unknown */
@@ -54,6 +60,9 @@ typedef struct TuiSession {
     /* change list mirror (agent.get_changes) */
     Change *changes; size_t nch, chcap;
     int changes_dirty;
+    /* bounded automatic respawn when the process dies unexpectedly */
+    Respawn respawn;
+    int exited_cleanly;       /* session.shutdown seen: leave it stopped */
 } TuiSession;
 
 /* allocate an unattached record (metadata only) */

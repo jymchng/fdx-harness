@@ -13,6 +13,10 @@ enum { AT_BOLD = 1, AT_DIM = 2, AT_REV = 4 };
 /* decode the next codepoint; advances *i; sets *w_out to display width (1 or 2, 0 for control) */
 uint32_t utf8_next(const char *s, size_t len, size_t *i, int *w_out);
 int utf8_cp_width(uint32_t cp);
+/* Next/previous extended-grapheme boundary (combining marks, ZWJ emoji,
+ * flags). Used by the input editor so a cursor never lands inside one. */
+size_t utf8_next_grapheme(const char *s, size_t len, size_t i);
+size_t utf8_prev_grapheme(const char *s, size_t len, size_t i);
 int str_disp_width(const char *s);
 /* append the UTF-8 encoding of one codepoint to a string builder */
 void sb_add_cp(Sb *b, uint32_t cp);
