@@ -1,5 +1,5 @@
-⏺ Plan kept for revision  ✓
-  ⎿ Inspecting project structure
+  ╰──────────────────────────────────────────────────────────╯
+
 ● Plan decision: Plan rejected; keep planning.
 
   I'll keep planning and wait for your direction.
