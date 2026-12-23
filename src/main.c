@@ -844,6 +844,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
         fprintf(stderr, "fdx needs an interactive terminal (tty) to run.\n");
         return 1;
     }
+    term_install_signal_handlers();
 
     App ap;
     memset(&ap, 0, sizeof ap);

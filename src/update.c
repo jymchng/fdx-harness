@@ -53,6 +53,15 @@ UpdateDecision update_decide(const char *current, const char *available, int for
     return force ? UPDATE_AVAILABLE : UPDATE_UP_TO_DATE;
 }
 
+int update_check_json(const char *current, const char *available, int update_available,
+                      char *out, size_t n) {
+    if (!out || n == 0) return -1;
+    int wrote = snprintf(out, n,
+        "{\"current\":\"%s\",\"available\":\"%s\",\"update_available\":%s}",
+        current ? current : "", available ? available : "", update_available ? "true" : "false");
+    return wrote > 0 && (size_t)wrote < n ? 0 : -1;
+}
+
 /* --------------------------------------------------------------- selection */
 
 static int valid_tag(const char *tag) {
@@ -361,21 +370,26 @@ static int copy_replace(const char *src, const char *dest_dir, const char *name,
 int update_cli(int argc, char **argv, const char *current_version, const char *auto_mode) {
     int check_only = auto_mode && !strcmp(auto_mode, "check");
     int assume_yes = auto_mode && !strcmp(auto_mode, "true");
-    int force = 0;
+    int force = 0, json_out = 0;
     const char *requested = NULL;
     for (int i = 0; i < argc; i++) {
         if (!strcmp(argv[i], "--check")) check_only = 1;
+        else if (!strcmp(argv[i], "--json")) json_out = 1;
         else if (!strcmp(argv[i], "--yes") || !strcmp(argv[i], "-y")) assume_yes = 1;
         else if (!strcmp(argv[i], "--force")) force = 1;
         else if (!strcmp(argv[i], "--version") && i + 1 < argc) requested = argv[++i];
         else if (!strncmp(argv[i], "--version=", 10)) requested = argv[i] + 10;
         else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
-            printf("usage: fdx update [--check] [--yes] [--version <tag>] [--force]\n");
+            printf("usage: fdx update [--check] [--yes] [--version <tag>] [--force] [--json]\n");
             return 0;
         } else {
             fprintf(stderr, "fdx update: unknown option %s\n", argv[i]);
             return 2;
         }
+    }
+    if (json_out && !check_only) {
+        fprintf(stderr, "fdx update: --json is only supported with --check\n");
+        return 2;
     }
     if (requested && !valid_tag(requested)) {
         fprintf(stderr, "fdx update: invalid version tag\n");
@@ -411,7 +425,17 @@ int update_cli(int argc, char **argv, const char *current_version, const char *a
     }
     UpdateDecision decision = update_decide(current_version, rel.version, force);
     if (check_only) {
-        printf("current: %s\navailable: %s\n", current_version, rel.version);
+        if (json_out) {
+            char line[512];
+            if (update_check_json(current_version, rel.version, decision != UPDATE_UP_TO_DATE,
+                                  line, sizeof line) != 0) {
+                fprintf(stderr, "fdx update: could not format JSON\n");
+                return 1;
+            }
+            printf("%s\n", line);
+        } else {
+            printf("current: %s\navailable: %s\n", current_version, rel.version);
+        }
         return decision == UPDATE_UP_TO_DATE ? 0 : 1;
     }
     if (decision == UPDATE_UP_TO_DATE) {

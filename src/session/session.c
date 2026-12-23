@@ -24,13 +24,18 @@ static const char *state_names[] = {
 /* Engine -> MCP bridge: the engine gates the call, this session owns the
  * client that executes it. */
 static int session_mcp_call(void *ud, const char *tool, const char *args_json,
-                            char **out, char *err, size_t errn) {
+                            volatile int *cancel, char **out, char *err, size_t errn) {
     FdxSession *s = ud;
     if (!s || !s->mcp) {
         if (err && errn) snprintf(err, errn, "MCP is not available in this session");
         return -1;
     }
-    return mcp_call_tool(s->mcp, tool, args_json, out, err, errn);
+    return mcp_call_tool_cancel(s->mcp, tool, args_json, cancel, out, err, errn);
+}
+
+static JVal *session_mcp_tools(void *ud) {
+    FdxSession *s = ud;
+    return s && s->mcp ? mcp_tools_json(s->mcp) : NULL;
 }
 
 const char *sess_state_str(SessState s) {
@@ -285,7 +290,7 @@ int sess_run(FdxSession *s) {
         log_msg(LOG_INFO, "MCP: %d configured server(s), %d tool(s)",
                 s->mcp->n, mtools);
     }
-    engine_set_mcp(s->eng, session_mcp_call, s);
+    engine_set_mcp(s->eng, session_mcp_call, session_mcp_tools, s);
 
     /* metadata (PRD 21.3 atomic write) */
     FdxSessionMeta meta;

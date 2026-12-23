@@ -7,6 +7,10 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `ExitPlanMode` is declared to the model, so a real provider can present a
+  plan and request approval instead of only the mock doing it. The engine
+  already enforced plan mode and the approval channel; `test_agent_loop`
+  checks the declaration.
 - `/add-dir <path>` offers another directory's files in the `@` picker (shown
   by full path, walked in the background-free bounded way, max 8 dirs),
   `/add-dir remove <path>` drops one and `/add-dir` lists them.
@@ -22,13 +26,22 @@ project uses [Semantic Versioning](https://semver.org/).
   user sees it as `☐/◐/☑` rows with a done/in-progress summary. The list lives
   on the session engine (`todo.list` over IPC), is capped at 64 items and is
   validated before it is stored; `ux_todo_list_text` is covered by `test_ux`.
+- The model can call the tools of connected MCP servers
+  (`mcp__<server>__<tool>`), in both API dialects and through the usual
+  approval gate. Agents can use a server at the same time, interrupting the
+  agent ends its call, and servers get `FDX_SESSION_ID`.
 - `/insights` writes a self-contained HTML report of recent session logs
   (`~/.local/state/fdx/sessions/*.log`, newest first, up to 100): per-session
   size, modified time and ERROR-line count, plus totals. The page builder is
   `ux_insights_html` (covered by `test_ux`); the report path is printed.
+- `agent.send_message` takes `from` and `reply_to` for a message of another
+  session or program: the model sees who sent it and that it has no authority of
+  the user, and the conversation shows `Message from …`.
 - `/focus` toggles a focus view of the conversation: the last user prompt,
   one line summarizing the tool runs after it, the final reply and any errors
   (`conv_focus_view`, covered by `test_conversation`).
+- A message sent while the agent works reaches it after its current step
+  instead of when the whole turn is over.
 - `/loop <interval> <prompt>` repeats a prompt while the session is idle
   (`30s`, `5m`, `1h` or plain seconds; `/loop stop` ends it). The interval
   parser is `ux_interval_ms`, covered by `test_ux`.
@@ -81,6 +94,8 @@ project uses [Semantic Versioning](https://semver.org/).
   fails (e.g. an sshd without Unix-socket forwarding reports
   `direct-streamlocal`), instead of only a generic connect message. The tail
   is bounded, has ANSI/control bytes stripped and the home directory redacted.
+- The TUI restores the terminal (alternate screen, cursor, termios) on
+  SIGTERM/SIGHUP/SIGQUIT as well as on normal exit, covered by a PTY test.
 - SSH fdx sessions no longer fail with `handshake failed: connection error`
   when the forwarded socket is up before the remote session is listening:
   the connect, peer check and hello are retried for up to 3 seconds.

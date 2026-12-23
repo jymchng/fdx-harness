@@ -379,7 +379,8 @@ typedef struct Engine {
     ProcMgr *pm;
     /* MCP tool bridge: the session owns the McpSet, the engine only calls it */
     int (*mcp_call)(void *ud, const char *tool, const char *args_json,
-                    char **out, char *err, size_t errn);
+                    volatile int *cancel, char **out, char *err, size_t errn);
+    JVal *(*mcp_tools)(void *ud);
     void *mcp_ud;
     Mission mission;
 
@@ -410,10 +411,13 @@ int  engine_init(Engine *e, AgentMgr *mgr, const Config *cfg,
                  const char *session_id, const char *project, char *err, size_t errn);
 void engine_free(Engine *e);
 void engine_set_persist(Engine *e, struct EPersist *ep);
-/* Wire MCP tool execution (the session owns the client). */
+/* Wire MCP tools (the session owns the client): call executes one and gives
+ * up when *cancel (may be NULL) becomes non-zero; tools lists them as
+ * mcp_tools_json() does. Both are called from agent threads. */
 void engine_set_mcp(Engine *e,
                     int (*call)(void *ud, const char *tool, const char *args_json,
-                                char **out, char *err, size_t errn),
+                                volatile int *cancel, char **out, char *err, size_t errn),
+                    JVal *(*tools)(void *ud),
                     void *ud);
 /* drain internal events; fn(ud, event, payload) is called per event */
 void engine_pump(Engine *e, EngPublishFn fn, void *ud);

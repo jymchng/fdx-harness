@@ -7,6 +7,7 @@
 #ifndef FDX_MCP_H
 #define FDX_MCP_H
 
+#include <pthread.h>
 #include <stddef.h>
 #include "../util.h"
 #include "../ipc/json.h"
@@ -77,6 +78,7 @@ typedef struct McpServer {
     int  nprompts;
     McpPrompt prompts[FDX_MCP_MAX_PROMPTS_PER_SERVER];
     Sb   rbuf;                    /* buffered stdout */
+    pthread_mutex_t io;           /* one request at a time on the pipes */
 } McpServer;
 
 typedef struct McpSet {
@@ -85,10 +87,18 @@ typedef struct McpSet {
     int ntool;                    /* discovered tools across servers */
     int nresource;                /* discovered resources across servers */
     int nprompt;                  /* discovered prompts across servers */
+    /* Agents call tools from their own threads while the session thread
+     * reconnects, disables or frees servers. mx guards the tool catalogue and
+     * the two fields below. Lock order: a server's io, then mx. */
+    pthread_mutex_t mx;
+    pthread_cond_t  idle;         /* signalled when calls drops to 0 */
+    int calls;                    /* mcp_call_tool() calls in progress */
+    int closing;                  /* mcp_set_free() started: no new calls */
 } McpSet;
 
 McpSet *mcp_set_new(void);
-/* Stops every child (SIGTERM, then SIGKILL) and frees the set. */
+/* Stops every child (SIGTERM, then SIGKILL) and frees the set. Calls still in
+ * progress on other threads are ended first. */
 void mcp_set_free(McpSet *m);
 
 /* Loads mcpServers from the settings chain: user, project, project-local,
@@ -104,7 +114,7 @@ int mcp_discover(McpSet *m, int timeout_ms);
 
 int  mcp_tool_count(const McpSet *m);
 /* [{name, server, tool, description, input_schema}, ...] (owned array). */
-JVal *mcp_tools_json(const McpSet *m);
+JVal *mcp_tools_json(McpSet *m);
 const McpTool *mcp_find_tool(const McpSet *m, const char *full_name);
 
 int  mcp_resource_count(const McpSet *m);
@@ -123,7 +133,9 @@ int mcp_get_prompt(McpSet *m, const char *server, const char *name,
 JVal *mcp_status_json(const McpSet *m);
 
 /* Reconnect one configured server (stop, clear its catalog, start,
- * initialize, list tools/resources). 0 on success. */
+ * initialize, list tools/resources). 0 on success. Like mcp_set_disabled()
+ * and mcp_get_prompt(), it fails at once while an agent is calling one of the
+ * server's tools. */
 int mcp_reconnect(McpSet *m, const char *server, int timeout_ms,
                   char *err, size_t errn);
 /* Session-scoped enable/disable: stops a disabled server and clears its
@@ -142,6 +154,10 @@ int mcp_persist_disabled(const char *project_root, const char *server, int disab
  * text. The server must still be connected. */
 int mcp_call_tool(McpSet *m, const char *full_name, const char *args_json,
                   char **out, char *err, size_t errn);
+/* The same, but gives up soon after *cancel becomes non-zero and tells the
+ * server so (notifications/cancelled). cancel may be NULL. */
+int mcp_call_tool_cancel(McpSet *m, const char *full_name, const char *args_json,
+                         volatile int *cancel, char **out, char *err, size_t errn);
 
 /* Bounded one-line argument preview for the approval card (malloc'd; UTF-8
  * safe cut with an ellipsis and the original byte count). */

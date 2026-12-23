@@ -243,8 +243,19 @@ This confirms the stdio framing is **one JSON object per line**, not
   methods). Disable/enable persist to `<project>/.fdx/settings.local.json`
   (`disabledMcpServers`) through an atomic merge that keeps every other key;
   `FDX_MCP_PERSIST=0` keeps it session-only. `disabledMcpServers` /
-  `enabledMcpServers` are also honoured when loading settings. MCP tools are
-  **not executable** yet.
+  `enabledMcpServers` are also honoured when loading settings.
+- MCP tools are declared to the model as `mcp__<server>__<tool>`, after fdx's
+  own tools, in both API dialects. The list is read again at the start of each
+  prompt, so a server that was reconnected, disabled or enabled counts from the
+  next one; an unchanged list keeps the prompt cache. Not declared: tools that a
+  deny rule refuses whatever their arguments, and, for OpenAI-compatible
+  endpoints, names over 64 characters and tools beyond the 128th.
+- Agents and subagents may call tools at the same time: calls to one server run
+  one after another, calls to different servers in parallel. Interrupting the
+  agent ends its call (`notifications/cancelled`). `/mcp reconnect|disable` and
+  `/mcp prompt` report a server as busy while a tool call is running.
+- Servers get `FDX_SESSION_ID` and `FDX_RUNTIME_DIR` in their environment and
+  can find the session they serve with them.
   chain, spawn/handshake, paginated `tools/list` and `resources/list`, and
   `tools/call` through `mcp_call_tool`. The session wires an MCP bridge into
   the engine (`engine_set_mcp`), so MCP tool calls go through the normal
