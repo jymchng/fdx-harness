@@ -30,6 +30,9 @@ project uses [Semantic Versioning](https://semver.org/).
   mcpServers settings chain as a session without spawning servers. JSON rows
   carry name, scope, command, args, env key names (never values) and disabled;
   plain mode prints a table.
+- `/changelog [N]` shows the first N lines (default 40, capped at 500) of the
+  project's `CHANGELOG.md`, falling back to `~/.config/fdx/CHANGELOG.md`.
+  `ux_excerpt_lines` is covered by `test_ux`.
 - The `Skill` model tool loads a discovered skill (project or user) into the
   conversation with its arguments substituted. `skills_invoke` is shared with
   the slash-command path and covered by `test_skills`.

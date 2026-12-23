@@ -4178,6 +4178,7 @@ void app_do_command(App *ap, const char *line) {
         sys_msg(ap, excerpt);
         free(excerpt);
         free(data);
+<<<<<<< HEAD
     } else if (!strcmp(cmd, "/goal")) {
         if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
         if (!arg[0]) {
@@ -4217,6 +4218,28 @@ void app_do_command(App *ap, const char *line) {
         free(task);
         if (rc == 0) sys_msg(ap, xstrdupf("Side question sent to subagent %s.", name));
         else sys_msg_error(ap, err[0] ? err : "Could not spawn a subagent.");
+=======
+
+    } else if (!strcmp(cmd, "/autocompact")) {
+        if (!arg[0]) { app_open_autocompact(ap); return; }
+        int pct = ap->cfg.autocompact_pct;
+        int change = ux_autocompact_parse(arg, pct, &pct);
+        if (change < 0) {
+            sys_msg_error(ap, "Usage: /autocompact [on|off|N|status] (N = percent)");
+            return;
+        }
+        char label[64];
+        if (pct == 0) snprintf(label, sizeof label, "off");
+        else snprintf(label, sizeof label, "at %d%%", pct);
+        if (change == 0) {
+            sys_msg(ap, xstrdupf("autocompact %s", label));
+            return;
+        }
+        ap->cfg.autocompact_pct = pct;
+        int live = ap->cur && ap->cur->attached ? tui_set_autocompact(ap->cur, pct) : -1;
+        sys_msg(ap, xstrdupf("autocompact %s · %s", label,
+                             live == 0 ? "session updated" : "applies to new sessions"));
+>>>>>>> origin/main
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
     else if (!strcmp(cmd, "/loop")) {
         if (!arg[0]) {
