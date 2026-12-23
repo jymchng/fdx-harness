@@ -456,6 +456,7 @@ static void em_ch(Sb *b, Sb *mask, char c, int attrs) {
 static size_t md_find_close(const char *s, size_t from, size_t to, char c, size_t run) {
     size_t i = from;
     while (i < to) {
+        if (s[i] == '\\' && i + 1 < to) { i += 2; continue; }   /* escaped */
         if (s[i] != c) { i++; continue; }
         size_t j = i;
         while (j < to && s[j] == c) j++;
@@ -475,6 +476,12 @@ static void md_inline_range(Sb *b, Sb *mask, int attrs, const char *s,
     while (i < to) {
         char c = s[i];
         if (c == '\\' && i + 1 < to) { em_ch(b, mask, s[i + 1], attrs); i += 2; continue; }
+        /* the reference leaves &amp; etc. literal but renders &nbsp; as a space */
+        if (c == '&' && i + 6 <= to && !strncmp(s + i, "&nbsp;", 6)) {
+            em_ch(b, mask, ' ', attrs);
+            i += 6;
+            continue;
+        }
         if (c == '`') {
             size_t j = i;
             while (j < to && s[j] == '`') j++;
@@ -511,6 +518,18 @@ static void md_inline_range(Sb *b, Sb *mask, int attrs, const char *s,
             i = j;
             continue;
         }
+        if (c == '<') {
+            /* autolink: <https://…> shows the URL, not the brackets */
+            const char *gt = memchr(s + i, '>', to - i);
+            if (gt) {
+                size_t ilen = (size_t)(gt - (s + i + 1));
+                char *inner = xstrndup(s + i + 1, ilen);
+                int ok = ux_link_scheme_allowed(inner);
+                if (ok) em_add(b, mask, inner, ilen, attrs);
+                free(inner);
+                if (ok) { i = (size_t)(gt - s) + 1; continue; }
+            }
+        }
         if (c == '[' || (c == '!' && i + 1 < to && s[i + 1] == '[')) {
             size_t lb = c == '[' ? i + 1 : i + 2, q = lb;
             while (q < to && s[q] != ']') q++;
@@ -518,8 +537,32 @@ static void md_inline_range(Sb *b, Sb *mask, int attrs, const char *s,
                 size_t e = q + 2;
                 while (e < to && s[e] != ')') e++;
                 if (e < to) {
-                    if (q == lb) em_add(b, mask, s + q + 2, e - q - 2, attrs);   /* empty label: url */
-                    else md_inline_range(b, mask, attrs, s, lb, q, depth + 1);
+                    if (c == '!') {
+                        /* an image keeps its source visible: alt (url) */
+                        if (q > lb) md_inline_range(b, mask, attrs, s, lb, q, depth + 1);
+                        em_add(b, mask, " (", 2, attrs);
+                        em_add(b, mask, s + q + 2, e - q - 2, attrs);
+                        em_ch(b, mask, ')', attrs);
+                    } else if (q == lb) {
+                        em_add(b, mask, s + q + 2, e - q - 2, attrs);   /* empty label: url */
+                    } else {
+                        /* [label](url "title") shows both, like the reference */
+                        const char *u = s + q + 2, *ue = s + e;
+                        const char *sp = memchr(u, ' ', (size_t)(ue - u));
+                        const char *tq = sp ? sp : ue;
+                        while (tq < ue && (*tq == ' ' || *tq == '\t')) tq++;
+                        const char *tend = NULL;
+                        if (sp && tq < ue && (*tq == '"' || *tq == '\''))
+                            tend = memchr(tq + 1, *tq, (size_t)(ue - (tq + 1)));
+                        md_inline_range(b, mask, attrs, s, lb, q, depth + 1);
+                        if (tend) {
+                            em_add(b, mask, " (", 2, attrs);
+                            em_add(b, mask, u, (size_t)(sp - u), attrs);
+                            em_add(b, mask, ") (\"", 4, attrs);
+                            em_add(b, mask, tq + 1, (size_t)(tend - (tq + 1)), attrs);
+                            em_add(b, mask, "\")", 2, attrs);
+                        }
+                    }
                     i = e + 1;
                     continue;
                 }
@@ -552,6 +595,40 @@ static int md_fence(const char *s, char *ch, size_t *len) {
     while (s[n] == c) n++;
     if (n < 3) return 0;
     *ch = c; *len = n;
+    return 1;
+}
+
+static int md_list_item(const char *s, int *level, int *ordered, int *num, const char **text);
+static int md_quote(const char *s);
+static int md_html_block(const char *s);
+static int md_heading(const char *s, const char **text);
+
+/* Setext heading: a text line underlined by = (level 1) or - (level 2).
+ * Standalone rules and list/quote/fence starts are not headings. */
+static int md_setext(char **lines, size_t n, size_t i, const char **text) {
+    if (i + 1 >= n || md_blank_line(lines[i])) return 0;
+    const char *u = md_skip_ws(lines[i + 1]);
+    char c = *u;
+    if (c != '=' && c != '-') return 0;
+    size_t r = 0;
+    while (u[r] == c) r++;
+    if (r == 0) return 0;
+    const char *q = u + r;
+    while (*q == ' ' || *q == '\t' || *q == '\r') q++;
+    if (*q) return 0;
+    int lv, ord, num;
+    const char *it, *ht;
+    char fch;
+    size_t fl;
+    /* Four spaces (or a tab) is an indented code block, not a paragraph. */
+    const char *ln = lines[i];
+    size_t spaces = 0;
+    while (ln[spaces] == ' ') spaces++;
+    if (ln[0] == '\t' || spaces >= 4) return 0;
+    if (md_heading(lines[i], &ht) ||
+        md_list_item(lines[i], &lv, &ord, &num, &it) || md_quote(lines[i]) ||
+        md_fence(lines[i], &fch, &fl) || md_html_block(lines[i])) return 0;
+    *text = lines[i];
     return 1;
 }
 
@@ -600,6 +677,19 @@ static int md_hr(const char *s) {
         else if (*s != ' ' && *s != '\t' && *s != '\r') return 0;
     }
     return cnt >= 3;
+}
+
+/* A line that starts a raw HTML block (not an autolink/email). */
+static int md_html_block(const char *s) {
+    s = md_skip_ws(s);
+    if (*s != '<') return 0;
+    const char *p = s + 1;
+    if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z'))) return 0;
+    const char *gt = strchr(p, '>');
+    if (!gt) return 0;
+    for (const char *q = p; q < gt; q++)
+        if ((q[0] == ':' && q[1] == '/' && q[2] == '/') || q[0] == '@') return 0;
+    return 1;
 }
 
 /* ---- pipe tables ---- */
@@ -896,7 +986,7 @@ static size_t md_para(Md *md, char **lines, size_t n, size_t i) {
 }
 
 static size_t md_list_block(Md *md, char **lines, size_t n, size_t i) {
-    typedef struct { int level, indent; char *marker; char *text; } MdItem;
+    typedef struct { int level, indent; char *marker; char *text; char *extra; } MdItem;
     MdItem *its = NULL;
     size_t ni = 0, cap = 0;
     while (i < n) {
@@ -913,17 +1003,24 @@ static size_t md_list_block(Md *md, char **lines, size_t n, size_t i) {
             its[ni].indent = ind;
             its[ni].marker = xstrdup(mk);
             its[ni].text = xstrdup(t);
+            its[ni].extra = NULL;
             ni++;
             i++;
             continue;
         }
         if (ni && !md_blank_line(lines[i]) && (lines[i][0] == ' ' || lines[i][0] == '\t')) {
             const char *cont_text = md_skip_ws(lines[i]);
+            char fch; size_t fl;
+            if (md_fence(cont_text, &fch, &fl)) { i++; continue; }  /* markers */
             Sb b; sb_init(&b);
-            sb_add(&b, its[ni - 1].text);
-            if (*cont_text) { sb_addch(&b, ' '); sb_add(&b, cont_text); }
-            free(its[ni - 1].text);
-            its[ni - 1].text = xstrdup(b.s);
+            if (its[ni - 1].extra) { sb_add(&b, its[ni - 1].extra); sb_addch(&b, '\n'); }
+            if (*cont_text == '>') {          /* quote inside an item */
+                cont_text = md_skip_ws(cont_text + 1);
+                sb_add(&b, "\xe2\x96\x8e ");
+            }
+            sb_add(&b, cont_text);
+            free(its[ni - 1].extra);
+            its[ni - 1].extra = xstrdup(b.s);
             sb_free(&b);
             i++;
             continue;
@@ -950,26 +1047,48 @@ static size_t md_list_block(Md *md, char **lines, size_t n, size_t i) {
         char *clean = md_inline(its[k].text, NULL);
         md_wrap_block(md, clean, pre.s, con.s, FG_DEFAULT, 0);
         free(clean);
+        if (its[k].extra) {
+            char *copy = xstrdup(its[k].extra);
+            for (char *ln = strtok(copy, "\n"); ln; ln = strtok(NULL, "\n")) {
+                char *ec = md_inline(ln, NULL);
+                md_wrap_block(md, ec, con.s, con.s, FG_DEFAULT, 0);
+                free(ec);
+            }
+            free(copy);
+        }
         sb_free(&pre); sb_free(&con);
     }
-    for (size_t k = 0; k < ni; k++) { free(its[k].marker); free(its[k].text); }
+    for (size_t k = 0; k < ni; k++) { free(its[k].marker); free(its[k].text); free(its[k].extra); }
     free(its);
     return i;
 }
 
 static size_t md_quote_block(Md *md, char **lines, size_t n, size_t i) {
-    Sb b; sb_init(&b);
+    /* One source line at a time, like the reference: a gutter per nesting
+       level, fences treated as markers and heading hashes dropped. */
     while (i < n && md_quote(lines[i])) {
         const char *s = md_skip_ws(lines[i]);
-        s++;
+        int levels = 0;
+        while (*s == '>') {
+            levels++;
+            s++;
+            if (*s == ' ') s++;
+        }
+        char fch; size_t fl;
+        if (md_fence(s, &fch, &fl)) { i++; continue; }   /* fence markers */
+        while (*s == '#') s++;
         if (*s == ' ') s++;
-        if (b.len) sb_addch(&b, ' ');
-        sb_add(&b, s);
+        char pre[96] = "  ", con[96] = "  ";
+        int lv = levels > 0 ? levels : 1;
+        for (int l = 0; l < lv && strlen(pre) + 4 < sizeof pre; l++) {
+            strcat(pre, "\xe2\x96\x8e ");   /* ▎ */
+            strcat(con, "  ");
+        }
+        char *clean = md_inline(s, NULL);
+        md_wrap_block(md, clean, pre, con, FG_DEFAULT, 0);
+        free(clean);
         i++;
     }
-    char *clean = md_inline(b.s, NULL);
-    md_wrap_block(md, clean, "  ▎ ", "  ▎ ", FG_DEFAULT, 0);
-    free(clean); sb_free(&b);
     return i;
 }
 
@@ -1013,17 +1132,22 @@ static void md_collect_links(const char *text, MdLink **out, size_t *n) {
         while (*e && *e != ')') e++;
         if (!*e || e == u || q == lb) continue;
         if (*n == cap) { cap = cap ? cap * 2 : 4; *out = xrealloc(*out, cap * sizeof **out); }
+        const char *uend = u;
+        while (uend < e && *uend != ' ' && *uend != '\t') uend++;
         (*out)[*n].label = xstrndup(lb, (size_t)(q - lb));
-        (*out)[*n].url = xstrndup(u, (size_t)(e - u));
+        (*out)[*n].url = xstrndup(u, (size_t)(uend - u));
         (*n)++;
         p = e;
     }
 }
 
 static void md_apply_links(SegLines *out, size_t start, MdLink *links, size_t n) {
-    for (size_t k = 0; k < n; k++)
+    for (size_t k = 0; k < n; k++) {
+        /* only real URL schemes become OSC8 links; a relative path stays text */
+        if (!ux_link_scheme_allowed(links[k].url)) continue;
         for (size_t i = start; i < out->n; i++)
             segline_set_link(&out->lines[i], links[k].label, links[k].url);
+    }
 }
 
 static void md_render(SegLines *out, int width, const char *text, int cont) {
@@ -1053,6 +1177,22 @@ static void md_render(SegLines *out, int width, const char *text, int cont) {
             i = j < n ? j + 1 : n;
             continue;
         }
+        if (md_html_block(lines[i])) {
+            /* raw HTML is passed through line by line (the reference keeps
+             * the author's line breaks and indentation) */
+            while (i < n && !md_blank_line(lines[i])) {
+                md_code_line(&md, lines[i], 0);
+                i++;
+            }
+            continue;
+        }
+        const char *st;
+        if (md_setext(lines, n, i, &st)) {
+            md_blank(&md);
+            md_heading_block(&md, st);
+            i += 2;
+            continue;
+        }
         const char *ht;
         if (md_heading(lines[i], &ht)) { md_blank(&md); md_heading_block(&md, ht); i++; continue; }
         if (md_table_start(lines, n, i)) { md_blank(&md); i = md_table(&md, lines, n, i); continue; }
@@ -1062,13 +1202,8 @@ static void md_render(SegLines *out, int width, const char *text, int cont) {
         if (md_quote(lines[i])) { md_blank(&md); i = md_quote_block(&md, lines, n, i); continue; }
         if (md_hr(lines[i])) {
             md_blank(&md);
-            int rw = width - 2;
-            if (rw < 4) rw = 4;
-            if (rw > 48) rw = 48;
-            Sb b; sb_init(&b);
-            for (int k = 0; k < rw; k++) sb_add(&b, "─");
-            md_push_text(&md, b.s, FG_GRAY, AT_DIM);
-            sb_free(&b);
+            /* the reference draws a short literal rule, not a full-width bar */
+            md_push_text(&md, "---", FG_GRAY, AT_DIM);
             i++;
             continue;
         }
@@ -1349,7 +1484,9 @@ const char *conv_line_link(Conv *c, size_t line) {
 /* First word of a tool activity summary ("Read", "Ran", "Modified" ...). */
 static void summary_verb(const char *summary, char *out, size_t n) {
     size_t i = 0;
-    while (summary[i] && summary[i] != ' ' && i + 1 < n) { out[i] = summary[i]; i++; }
+    while (summary[i] && summary[i] != ' ' && summary[i] != '(' && i + 1 < n) {
+        out[i] = summary[i]; i++;
+    }
     out[i] = 0;
 }
 
@@ -1360,6 +1497,12 @@ static int groupable_verb(const char *verb) {
            !strcmp(verb, "Searched") || !strcmp(verb, "Modified") ||
            !strcmp(verb, "Created") || !strcmp(verb, "Deleted") ||
            !strcmp(verb, "Checked");
+}
+
+/* Shell runs carry their output in the row detail, so they are never folded
+ * into a count row (the output would disappear). */
+static int summary_is_shell(const char *summary) {
+    return summary && strncmp(summary, "Bash(", 5) == 0;
 }
 
 static const char *verb_noun(const char *verb) {
@@ -1419,7 +1562,8 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
             Msg *m = c->msgs[i];
             int ok = !expand_all && m->type == MSG_ACTIVITY &&
                      (m->act.status == ACT_DONE || m->act.status == ACT_FAIL) &&
-                     m->act.summary && m->act.summary[0];
+                     m->act.summary && m->act.summary[0] &&
+                     !summary_is_shell(m->act.summary);
             if (!ok) { runlen[i++] = 1; continue; }
             char verb[32];
             summary_verb(m->act.summary, verb, sizeof verb);
@@ -1429,7 +1573,8 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
                 Msg *q = c->msgs[i + r];
                 if (q->type != MSG_ACTIVITY ||
                     (q->act.status != ACT_DONE && q->act.status != ACT_FAIL) ||
-                    !q->act.summary || !q->act.summary[0]) break;
+                    !q->act.summary || !q->act.summary[0] ||
+                    summary_is_shell(q->act.summary)) break;
                 char v2[32];
                 summary_verb(q->act.summary, v2, sizeof v2);
                 if (strcmp(v2, verb) || !groupable_verb(v2)) break;

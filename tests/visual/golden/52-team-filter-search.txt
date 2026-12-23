@@ -1,0 +1,24 @@
+✻ fdx / Agents                                                          2 agents
+› ▢ └ coder-2           coder           Completed   nested                    Ns
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Search: coder                                            enter apply · esc clear
+
+  ↑↓ agent · enter expand · V view · S stop · M message · R resume · A ack · ...

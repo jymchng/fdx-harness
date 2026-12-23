@@ -132,6 +132,20 @@ wrapped. Inline code carries no extra color or attribute in the reference
 capture, so fdx keeps it plain; a terminal without hyperlink support simply
 shows the label text (graceful fallback).
 
+Images keep their text and source: `![alt](src)` renders as `alt (src)`,
+matching the reference capture (`research/fdx/parity-markdown/cc-images.ansi`);
+the source is shown even when it is a relative path. Only real URL schemes
+(http, https, mailto) become OSC8 hyperlinks - a relative file link stays
+plain text (`ux_link_scheme_allowed`), so a click can never hand an arbitrary
+scheme to the terminal.
+
+Other link forms: an autolink (`<https://example.com/x>`) renders as its URL
+without the angle brackets (and is hyperlinked when the scheme is allowed).
+A link with a title shows the destination and title after the label:
+`[doc](docs/a.md "Read me")` → `doc (docs/a.md) ("Read me")`, while the OSC8
+target stays the bare URL. Reference-style links (`[label][ref]` with a
+definition) are not resolved - the reference capture leaves them literal too.
+
 ## Tool rows and reply continuation
 
 Consecutive calls of one tool collapse to a single row that reads like the
@@ -142,3 +156,49 @@ nouns are files/commands/searches/directories per verb). The transcript view
 Assistant text that follows a tool result starts a new `●` block instead of
 continuing the previous reply with an indent, matching the reference capture
 in `research/fdx/parity-conversation/`.
+
+## Inline HTML and entities
+
+The reference leaves entities and inline tags literal (`&amp;`, `&lt;`,
+`&#39;`, `<b>`, `<i>`, `<code>`, `<u>`, `<br>`) and only renders `&nbsp;` as a
+space; fdx now matches that. Raw HTML blocks keep their own line breaks and
+indentation instead of being joined into one paragraph. Captures:
+`research/fdx/parity-markdown/cc-html.ansi` and `fdx-html.ansi`.
+
+## Blockquotes
+
+Each quoted source line is rendered on its own with one `▎` gutter per
+nesting level (`> > nested` → `▎ ▎ nested`), matching the reference capture
+`research/fdx/parity-markdown/cc-quote.ansi`. Within a quote, fence markers
+are dropped (the code lines keep the gutter), heading hashes are removed, and
+list markers stay literal text - the reference does the same rather than
+re-parsing the quote as a full nested document.
+
+## Lists
+
+Ordered lists keep the source numbers (the reference does not renumber), and
+nesting uses two spaces per level. Continuation lines of an item stay on their
+own rows under the item's continuation indent instead of being flattened into
+the item text; fence markers inside an item are dropped while code lines stay,
+and `>` lines render with the quote gutter. Task-list checkboxes stay literal
+(`- [ ]`, `- [x]`), like the reference. Captures:
+`research/fdx/parity-markdown/cc-lists.ansi` and `fdx-lists.ansi`.
+
+## Headings and rules
+
+ATX headings render without the hashes (a closing hash run is stripped) and
+are marked once per block. Setext headings - a text line underlined by `===`
+or `---` - are recognized as headings too, so the underline never turns into a
+horizontal rule by accident. Thematic breaks (`---`, `***`, `___`) render as
+the reference's short literal `---`. Captures: `research/fdx/parity-markdown/cc-headings.ansi` and
+`fdx-headings.ansi`.
+
+## Escaping
+
+A backslash escapes the next markdown delimiter (`\*`, `\_`, `` \` ``,
+`\[`, `\\`, …), and an escaped delimiter never opens or closes emphasis:
+`\**bold?\**` renders as `*bold?*` - the escaped stars stay literal around
+the emphasised word. Code spans keep backslashes verbatim (`a\*b`), like the
+reference. Block starts are only recognised when unescaped (`\#` is text, not
+a heading; `\-` is not a list). Captures:
+`research/fdx/parity-markdown/cc-escape.ansi` and `fdx-escape.ansi`.

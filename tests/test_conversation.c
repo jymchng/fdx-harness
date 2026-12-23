@@ -227,7 +227,8 @@ static void test_inline_link(void) {
     Conv c;
     conv_init(&c);
     Msg *m = conv_add_agent(&c);
-    const char *src = "before [link](https://example.com) after";
+    const char *src = "before [link](https://example.com) after [rel](README.md) "
+                      "end [t](https://example.com/t \"T\") done";
     msg_append(m, src, strlen(src));
     SegLine **lines = NULL;
     size_t n = conv_build_lines(&c, 80, NULL, 0, &lines);
@@ -236,10 +237,11 @@ static void test_inline_link(void) {
         for (size_t j = 0; j < lines[i]->n; j++) {
             Seg *sg = &lines[i]->segs[j];
             if (!sg->link) continue;
-            if (!strcmp(sg->text, "link")) linked++;
+            if (!strcmp(sg->text, "link") || !strcmp(sg->text, "t")) linked++;
             else leaked++;
+            CHECK(strchr(sg->link, ' ') == NULL);   /* title is not part of the URL */
         }
-    CHECK(linked == 1);
+    CHECK(linked == 2);
     CHECK(leaked == 0);
     conv_free(&c);
 }
@@ -540,6 +542,92 @@ int main(void) {
     }
     {
         /* fenced code: fences dropped, 2-space indent plus own indentation */
+        /* an image keeps its alt and source, like the reference */
+        char *img = render_md("![alt text](https://example.com/pic.png)", 80);
+        CHECK(has(img, "alt text (https://example.com/pic.png)"));
+        free(img);
+        /* autolinks drop the angle brackets; titled links show url + title */
+        img = render_md("see <https://example.com/x> now", 80);
+        CHECK(has(img, "see https://example.com/x now"));
+        CHECK(!has(img, "<https"));
+        free(img);
+        img = render_md("[doc](docs/a.md \"Read me\")", 80);
+        CHECK(has(img, "doc (docs/a.md) (\"Read me\")"));
+        free(img);
+        img = render_md("[web](https://example.com \"Web title\")", 80);
+        CHECK(has(img, "web (https://example.com) (\"Web title\")"));
+        free(img);
+        /* entities: only &nbsp; becomes a space, like the reference */
+        char *ent = render_md("a&nbsp;b &amp; c", 80);
+        CHECK(has(ent, "a b &amp; c"));
+        free(ent);
+        /* raw HTML keeps its lines and indentation (not joined) */
+        char *raw = render_md("<div>\n  <p>hi <b>there</b></p>\n</div>", 80);
+        CHECK(has(raw, "<div>\n"));
+        CHECK(has(raw, "    <p>hi <b>there</b></p>\n"));
+        CHECK(has(raw, "  </div>"));
+        CHECK(!has(raw, "<div> <p>"));
+        free(raw);
+        /* blockquotes keep line structure, nesting and inner constructs */
+        char *bq = render_md("> one\n> two", 80);
+        CHECK(has(bq, "● ▎ one\n"));
+        CHECK(has(bq, "\n  ▎ two\n"));
+        free(bq);
+        bq = render_md("> outer\n> > nested", 80);
+        CHECK(has(bq, "▎ outer"));
+        CHECK(has(bq, "▎ ▎ nested"));
+        free(bq);
+        bq = render_md("> # head\n> ```c\n> int x;\n> ```", 80);
+        CHECK(has(bq, "▎ head"));
+        CHECK(has(bq, "▎ int x;"));
+        CHECK(!has(bq, "```"));
+        free(bq);
+        /* list items keep continuation rows; fences and quotes normalize */
+        char *ls = render_md("- outer\n  continuation\n  - nested", 80);
+        CHECK(has(ls, "● - outer\n"));
+        CHECK(has(ls, "\n    continuation\n"));
+        CHECK(has(ls, "\n    - nested\n"));
+        free(ls);
+        ls = render_md("1. item\n   ```c\n   int x;\n   ```", 80);
+        CHECK(has(ls, "1. item"));
+        CHECK(has(ls, "int x;"));
+        CHECK(!has(ls, "```"));
+        free(ls);
+        ls = render_md("- item\n  > quoted", 80);
+        CHECK(has(ls, "▎ quoted"));
+        free(ls);
+        /* setext headings are headings, not text plus a rule */
+        char *st = render_md("Title\n=====\n\nSub\n---", 80);
+        CHECK(has(st, "● Title\n"));
+        CHECK(has(st, "  Sub\n"));
+        CHECK(!has(st, "====="));
+        CHECK(!has(st, "─"));
+        free(st);
+        st = render_md("## H2 ##", 80);
+        CHECK(has(st, "H2"));
+        CHECK(!has(st, "##"));
+        free(st);
+        /* thematic breaks are a short literal rule, like the reference */
+        char *hr = render_md("above\n\n---\n\nbelow", 80);
+        CHECK(has(hr, "  ---\n"));
+        CHECK(!has(hr, "────"));
+        free(hr);
+        /* an escaped delimiter never closes emphasis */
+        char *es = render_md("\\**bold?\\** and `a\\*b`", 80);
+        CHECK(has(es, "*bold?*"));
+        CHECK(!has(es, "\\*bold"));
+        CHECK(has(es, "a\\*b"));     /* code spans keep the backslash */
+        free(es);
+        /* An ATX heading wins over setext; --- stays a rule. */
+        st = render_md("# Title\n---", 80);
+        CHECK(has(st, "Title"));
+        CHECK(has(st, "---"));
+        free(st);
+        /* Indented code is not a setext paragraph; --- stays a rule. */
+        st = render_md("    code\n---", 80);
+        CHECK(has(st, "code"));
+        CHECK(has(st, "---"));
+        free(st);
         char *o = render_md("```c\nint main(void) {\n    return 0;\n}\n```", 80);
         CHECK(has(o, "● int main(void) {\n"));
         CHECK(has(o, "\n      return 0;\n"));

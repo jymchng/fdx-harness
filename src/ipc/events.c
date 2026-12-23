@@ -81,6 +81,13 @@ long evlog_publish(FdxEventLog *l, const char *event, JVal *payload, char **json
     return seq;
 }
 
+JVal *theme_event_payload(const char *theme, int override) {
+    JVal *payload = j_obj();
+    j_obj_set(payload, "theme", j_str(theme ? theme : ""));
+    j_obj_set(payload, "override", j_bool(override ? 1 : 0));
+    return payload;
+}
+
 /* collect serialized envelopes with seq > after_seq; caller frees strings+array */
 char **evlog_since(const FdxEventLog *l, long after_seq, size_t *n_out) {
     *n_out = 0;

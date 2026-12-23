@@ -33,6 +33,10 @@ static void test_command_registry(void) {
     CHECK(ux_theme_find("dark") == 0);
     CHECK(ux_theme_find("LIGHT") == 1);
     CHECK(ux_theme_find("no-such-theme") == -1);
+    ux_theme_set(0);
+    CHECK(ux_theme_apply_name("light") == 1 && ux_theme_get() == 1);
+    CHECK(ux_theme_apply_name("no-such-theme") == -1 && ux_theme_get() == 1);
+    ux_theme_set(0);
 
     ux_theme_clear_custom();
     size_t builtin_themes = ux_theme_count();
@@ -80,6 +84,8 @@ static void test_command_registry(void) {
     CHECK(strcmp(scope_badge, "scope: project (local)") == 0);
     ux_theme_scope_badge("", scope_badge, sizeof scope_badge);
     CHECK(strcmp(scope_badge, "scope: default") == 0);
+    ux_theme_scope_notice("ocean", "workspace ws-1", scope_badge, sizeof scope_badge);
+    CHECK(strcmp(scope_badge, "theme: ocean · scope: workspace ws-1") == 0);
 
     char marks[UX_THEME_MARK_MAX][32] = { "dark", "ocean", "dark", "ghost", "light" };
     int nmarks = 5;
@@ -151,6 +157,101 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_agent_action_enabled("Running", 'p'));
     CHECK(!ux_agent_action_enabled("Paused", 'p') && !ux_agent_action_enabled("Completed", 'p'));
     CHECK(!ux_agent_action_enabled("Stopped", 's'));
+    CHECK(!strcmp(ux_team_filter_name(UX_TEAM_RUNNING), "running"));
+    CHECK(ux_team_matches("lead-1", "hello", "Running", "", UX_TEAM_RUNNING));
+    CHECK(!ux_team_matches("lead-1", "hello", "Completed", "", UX_TEAM_RUNNING));
+    CHECK(ux_team_matches("coder-2", "nested", "Completed", "coder", UX_TEAM_ALL));
+    CHECK(!ux_team_matches("coder-2", "nested", "Completed", "zzz", UX_TEAM_ALL));
+    CHECK(ux_team_matches("x", "y", "Paused", "", UX_TEAM_PAUSED));
+    CHECK(!strcmp(ux_team_sort_name(UX_TEAM_SORT_ELAPSED), "elapsed"));
+    CHECK(!strcmp(ux_team_sort_name(99), "default"));
+    CHECK(!strcmp(ux_team_group_name(UX_TEAM_GROUP_PARENT), "parent"));
+    CHECK(!strcmp(ux_team_group_name(99), "off"));
+    CHECK(!strcmp(ux_team_status_group("Running"), "running"));
+    CHECK(!strcmp(ux_team_status_group("Paused"), "paused"));
+    CHECK(!strcmp(ux_team_status_group("Failed"), "stopped"));
+    CHECK(!strcmp(ux_team_status_group("Completed"), "completed"));
+    UxTeamAgent rv[2] = {
+        { "lead-1", "Completed", "main", "hello", 12, 0, "remember" },
+        { "coder-2", "Running", "lead-1", "nested|x", 5, 2 },
+    };
+    char *rm = ux_team_roster(rv, 2, UX_ROSTER_MD);
+    CHECK(rm && strstr(rm, "| lead-1 | Completed | main | 12s | hello | 0 | remember |"));
+    CHECK(rm && strstr(rm, "nested\\|x"));
+    free(rm);
+    char *rj = ux_team_roster(rv, 2, UX_ROSTER_JSON);
+    CHECK(rj && strstr(rj, "\"name\":\"coder-2\""));
+    CHECK(rj && strstr(rj, "\"elapsed_seconds\":5") && strstr(rj, "\"queued\":2"));
+    CHECK(rj && strstr(rj, "\"note\":\"remember\""));
+    CHECK(!strcmp(ux_roster_format_ext(UX_ROSTER_JSON), "json"));
+    CHECK(!strcmp(ux_roster_format_name(UX_ROSTER_MD), "Markdown"));
+    free(rj);
+
+    UxRosterEntry rows[8];
+    size_t nr = 0;
+    char rerr[128];
+    const char *md = "| Agent | Status | Parent | Elapsed | Task | Queued |\n"
+                     "| --- | --- | --- | --- | --- | --- |\n"
+                     "| lead-1 | Completed | main | 12s | hello | 0 |\n"
+                     "| coder-2 | Running | lead-1 | 5s | nested\\|x | 2 |\n";
+    CHECK(ux_roster_parse(md, rows, 8, &nr, rerr, sizeof rerr) == 0);
+    CHECK(nr == 2 && !strcmp(rows[0].name, "lead-1") && !strcmp(rows[0].status, "Completed"));
+    CHECK(!strcmp(rows[1].task, "nested|x"));
+    const char *js = "[{\"name\":\"lead-1\",\"status\":\"Running\",\"task\":\"hello\"}]";
+    CHECK(ux_roster_parse(js, rows, 8, &nr, rerr, sizeof rerr) == 0 && nr == 1);
+    CHECK(ux_roster_parse("{}", rows, 8, &nr, rerr, sizeof rerr) == -1);
+    char warn[1024];
+    const char *badmd =
+        "| Agent | Status | Parent | Elapsed | Task | Queued |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
+        "| lead-1 | Running | main | 1s | a | 0 |\n"
+        "| lead-1 | Completed | main | 2s | b | 0 |\n"
+        "| ghost | banana | main | 3s | c | 0 |\n"
+        "{\"name\":\"mixed\"}\n";
+    CHECK(ux_roster_parse_ex(badmd, rows, 8, &nr, rerr, sizeof rerr, warn, sizeof warn) == 0);
+    CHECK(nr == 2);
+    CHECK(strstr(warn, "duplicate agent name \"lead-1\""));
+    CHECK(strstr(warn, "unrecognized status \"banana\""));
+    CHECK(strstr(warn, "mixed formats"));
+    CHECK(ux_roster_parse_policy(badmd, rows, 8, &nr, rerr, sizeof rerr, warn, sizeof warn,
+                                  UX_DUP_KEEP_LAST) == 0);
+    CHECK(nr == 2 && !strcmp(rows[0].name, "lead-1"));
+    CHECK(!strcmp(rows[0].status, "Completed") && !strcmp(rows[0].task, "b"));
+    CHECK(strstr(warn, "kept last"));
+    CHECK(ux_roster_parse_policy(badmd, rows, 8, &nr, rerr, sizeof rerr, warn, sizeof warn,
+                                  UX_DUP_MERGE) == 0);
+    CHECK(nr == 2 && !strcmp(rows[0].status, "Completed") && !strcmp(rows[0].task, "b"));
+    CHECK(strstr(warn, "merged") && strstr(warn, "preview:"));
+    CHECK(!strcmp(ux_dup_policy_name(UX_DUP_MERGE), "merge-fields"));
+    CHECK(!strcmp(ux_dup_policy_name(UX_DUP_KEEP_FIRST), "keep-first"));
+    const char *badjson = "[{\"name\":\"a\",\"status\":\"Running\",\"bogus\":1},"
+                          "{\"status\":\"Completed\"}]";
+    CHECK(ux_roster_parse_ex(badjson, rows, 8, &nr, rerr, sizeof rerr, warn, sizeof warn) == 0);
+    CHECK(nr == 1);
+    CHECK(strstr(warn, "unknown field \"bogus\""));
+    CHECK(strstr(warn, "missing name"));
+    UxTeamAgent cur[2] = {
+        { "lead-1", "Completed", "main", "hello", 12, 0, "remember" },
+        { "coder-2", "Completed", "lead-1", "nested", 5, 0 },
+    };
+    UxRosterEntry imp[2] = {
+        { .name = "lead-1", .status = "Running", .parent = "lead-0", .queued = 2,
+          .task = "hello", .note = "imported-note" },
+        { .name = "ghost", .status = "Completed", .task = "gone" },
+    };
+    char *rd = ux_roster_diff(cur, 2, imp, 2);
+    CHECK(rd && strstr(rd, "~ lead-1") && strstr(rd, "Completed -> Running"));
+    CHECK(rd && strstr(rd, "parent main -> lead-0") && strstr(rd, "queued 0 -> 2"));
+    CHECK(rd && strstr(rd, "note \"remember\" -> \"imported-note\""));
+    CHECK(rd && strstr(rd, "- coder-2") && strstr(rd, "+ ghost"));
+    CHECK(rd && strstr(rd, "Summary: 0 unchanged") && strstr(rd, "1 changed") &&
+          strstr(rd, "1 missing") && strstr(rd, "1 new"));
+    free(rd);
+    char *rdj = ux_roster_diff_fmt(cur, 2, imp, 2, UX_ROSTER_JSON);
+    CHECK(rdj && strstr(rdj, "\"summary\"") && strstr(rdj, "\"changed\":1"));
+    CHECK(rdj && strstr(rdj, "\"status\":[\"Completed\",\"Running\"]"));
+    CHECK(rdj && strstr(rdj, "\"queued\":[0,2]"));
+    free(rdj);
     char bc[128];
     ux_agent_breadcrumb("lead-1", "coder-2", bc, sizeof bc);
     CHECK(!strcmp(bc, "From main / lead-1 / coder-2"));
@@ -199,6 +300,11 @@ static void test_permissions_and_modes(void) {
     CHECK(!strcmp(ux_summary_format_ext(UX_SUMMARY_JSON), "json"));
     CHECK(!strcmp(ux_summary_format_ext(UX_SUMMARY_MD), "md"));
     CHECK(!strcmp(ux_summary_format_ext(UX_SUMMARY_TEXT), "txt"));
+    char mline[128];
+    ux_subagent_msg_line(0, "queued", "hello", mline, sizeof mline);
+    CHECK(strstr(mline, "↳") && strstr(mline, "queued") && strstr(mline, "hello"));
+    ux_subagent_msg_line(0, "failed", "retry me", mline, sizeof mline);
+    CHECK(strstr(mline, "failed") && strstr(mline, "retry me"));
 
     /* plan approval: the reference's default is manual, not accept-edits */
     CHECK(UX_PLAN_MANUAL == 0 && UX_PLAN_ACCEPT_EDITS == 1 && UX_PLAN_KEEP == 2);
@@ -343,13 +449,13 @@ static void test_permissions_and_modes(void) {
     CHECK(ux_toast_expire(&ts, 11000) == 1 && ts.n == 0);
 
     /* mouse routing: row hit-testing and the double-click window */
-    int rows[] = { 5, 8, 11 };
-    CHECK(ux_hit_row(8, rows, 3) == 1);
-    CHECK(ux_hit_row(7, rows, 3) == -1);
+    int mrows[] = { 5, 8, 11 };
+    CHECK(ux_hit_row(8, mrows, 3) == 1);
+    CHECK(ux_hit_row(7, mrows, 3) == -1);
     CHECK(ux_hit_row(8, NULL, 0) == -1);
     int targets[] = { 40, 41, 42 };
-    CHECK(ux_hit_target(8, rows, targets, 3) == 41);
-    CHECK(ux_hit_target(9, rows, targets, 3) == -1);
+    CHECK(ux_hit_target(8, mrows, targets, 3) == 41);
+    CHECK(ux_hit_target(9, mrows, targets, 3) == -1);
     CHECK(ux_hit_target(8, NULL, targets, 3) == -1);
     CHECK(ux_link_scheme_allowed("https://example.com/x"));
     CHECK(ux_link_scheme_allowed("http://example.com"));
@@ -483,18 +589,18 @@ static void test_permissions_and_modes(void) {
     /* bounded regex search: next/previous, wrap, count, invalid pattern */
     const char *rxtext = "a1 bb 22 ccc 333";
     size_t ra = 0, rb = 0;
-    char rerr[128];
-    CHECK(ux_regex_find(rxtext, "[0-9]+", 0, 1, &ra, &rb, rerr, sizeof rerr) == 1);
+    char rxerr[128];
+    CHECK(ux_regex_find(rxtext, "[0-9]+", 0, 1, &ra, &rb, rxerr, sizeof rxerr) == 1);
     CHECK(ra == 1 && rb == 2);
-    CHECK(ux_regex_find(rxtext, "[0-9]+", 3, 1, &ra, &rb, rerr, sizeof rerr) == 1);
+    CHECK(ux_regex_find(rxtext, "[0-9]+", 3, 1, &ra, &rb, rxerr, sizeof rxerr) == 1);
     CHECK(ra == 6 && rb == 8);
-    CHECK(ux_regex_find(rxtext, "[0-9]+", 99, 1, &ra, &rb, rerr, sizeof rerr) == 1);
+    CHECK(ux_regex_find(rxtext, "[0-9]+", 99, 1, &ra, &rb, rxerr, sizeof rxerr) == 1);
     CHECK(ra == 1);                             /* wraps */
-    CHECK(ux_regex_find(rxtext, "[0-9]+", 9, -1, &ra, &rb, rerr, sizeof rerr) == 1);
+    CHECK(ux_regex_find(rxtext, "[0-9]+", 9, -1, &ra, &rb, rxerr, sizeof rxerr) == 1);
     CHECK(rb == 8);                             /* previous match */
-    CHECK(ux_regex_find(rxtext, "zzz", 0, 1, &ra, &rb, rerr, sizeof rerr) == 0);
-    CHECK(ux_regex_find(rxtext, "(", 0, 1, &ra, &rb, rerr, sizeof rerr) == -1);
-    CHECK(rerr[0] != 0);
+    CHECK(ux_regex_find(rxtext, "zzz", 0, 1, &ra, &rb, rxerr, sizeof rxerr) == 0);
+    CHECK(ux_regex_find(rxtext, "(", 0, 1, &ra, &rb, rxerr, sizeof rxerr) == -1);
+    CHECK(rxerr[0] != 0);
     CHECK(ux_regex_count(rxtext, "[0-9]", 100) == 6);
     CHECK(ux_regex_count(rxtext, "[0-9]", 2) == 2);
     ux_selection_all(&sel, rxtext);
@@ -504,17 +610,17 @@ static void test_permissions_and_modes(void) {
     const char *rt = "a1 b2 c3";
     size_t rep = 0;
     char rerr2[128] = "";
-    char *nr = ux_regex_replace(rt, "[0-9]", "X", 3, 5, 1, 3, &rep, rerr2, sizeof rerr2);
-    CHECK(nr && rep == 1 && !strcmp(nr, "a1 bX c3"));
-    free(nr);
-    nr = ux_regex_replace(rt, "[0-9]", "X", 0, 5, 1, 0, &rep, rerr2, sizeof rerr2);
-    CHECK(nr && rep == 2 && !strcmp(nr, "aX bX c3"));
-    free(nr);
-    nr = ux_regex_replace(rt, "[0-9]", "X", 3, 5, 0, 5, &rep, rerr2, sizeof rerr2);
-    CHECK(nr == NULL && rep == 0);
-    nr = ux_regex_replace(rt, "[0-9]", "X", 0, 8, 1, 0, &rep, rerr2, sizeof rerr2);
-    CHECK(nr && rep == 3 && !strcmp(nr, "aX bX cX"));
-    free(nr);
+    char *nrep = ux_regex_replace(rt, "[0-9]", "X", 3, 5, 1, 3, &rep, rerr2, sizeof rerr2);
+    CHECK(nrep && rep == 1 && !strcmp(nrep, "a1 bX c3"));
+    free(nrep);
+    nrep = ux_regex_replace(rt, "[0-9]", "X", 0, 5, 1, 0, &rep, rerr2, sizeof rerr2);
+    CHECK(nrep && rep == 2 && !strcmp(nrep, "aX bX c3"));
+    free(nrep);
+    nrep = ux_regex_replace(rt, "[0-9]", "X", 3, 5, 0, 5, &rep, rerr2, sizeof rerr2);
+    CHECK(nrep == NULL && rep == 0);
+    nrep = ux_regex_replace(rt, "[0-9]", "X", 0, 8, 1, 0, &rep, rerr2, sizeof rerr2);
+    CHECK(nrep && rep == 3 && !strcmp(nrep, "aX bX cX"));
+    free(nrep);
     CHECK(ux_regex_count_range(rt, "[0-9]", 3, 5, 100) == 1);
     CHECK(ux_regex_count_range(rt, "[0-9]", 0, 8, 100) == 3);
     CHECK(ux_regex_count_range(rt, "(", 0, 8, 100) == 0);

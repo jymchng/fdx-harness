@@ -332,6 +332,15 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             snprintf(t->mode, sizeof t->mode, "%s",
                      j_as_str(j_obj_get(pl, "mode"), "default"));
             changed = 1;
+        } else if (!strcmp(ev, "session.theme_changed")) {
+            int override = j_as_bool(j_obj_get(pl, "override"), 0);
+            /* A session-level override is not clobbered by a global change. */
+            if (!t->theme_override || override) {
+                snprintf(t->theme, sizeof t->theme, "%s", j_as_str(j_obj_get(pl, "theme"), ""));
+                if (override) t->theme_override = 1;
+                t->theme_dirty = 1;
+                changed = 1;
+            }
         } else if (!strcmp(ev, "context.updated")) {
             t->changes_dirty = 1;
             changed = 1;
@@ -439,6 +448,31 @@ int tui_set_mode(TuiSession *t, const char *mode) {
         snprintf(t->mode, sizeof t->mode, "%s",
                  j_as_str(j_obj_get(resp, "mode"), mode ? mode : "default"));
     j_free(resp);
+    return (rc == 0 && ok) ? 0 : -1;
+}
+
+int tui_set_theme(TuiSession *t, const char *theme, int force) {
+    if (!t->cl || !t->attached) return -1;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "theme", j_str(theme ? theme : ""));
+    j_obj_set(pl, "force", j_bool(force ? 1 : 0));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "session.set_theme", pl, 1500, &ok, &resp);
+    if (rc == 0 && ok && force) t->theme_override = 1;
+    j_free(resp);
+    return (rc == 0 && ok) ? 0 : -1;
+}
+
+int tui_unpin_theme(TuiSession *t) {
+    if (!t->cl || !t->attached) return -1;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "unpin", j_bool(1));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "session.set_theme", pl, 1500, &ok, &resp);
+    j_free(resp);
+    if (rc == 0 && ok) t->theme_override = 0;
     return (rc == 0 && ok) ? 0 : -1;
 }
 
