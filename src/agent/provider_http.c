@@ -644,6 +644,15 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
             *out = xstrdup("Grep is not available from this provider");
         }
         free(args);
+    } else if (!strcasecmp(name, "NotebookEdit")) {
+        char *args = j_dump(in);
+        if (ops->tool_json)
+            rc = ops->tool_json(ops->ud, "notebook.edit", args, out, &outlen, fail);
+        else {
+            *fail = 1;
+            *out = xstrdup("NotebookEdit is not available from this provider");
+        }
+        free(args);
     } else if (!strcasecmp(name, "Glob")) {
         rc = ops->tool(ops->ud, "glob", j_as_str(j_obj_get(in, "pattern"), ""),
                        path[0] ? path : NULL, NULL, out, &outlen, fail);

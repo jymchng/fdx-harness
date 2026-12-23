@@ -32,7 +32,7 @@ endif
 # ---- shared core (conversation, agent engine, tools, persistence) ----
 CORE = src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c \
        src/input.c src/ux.c src/skills.c src/config.c src/shellstate.c src/events.c src/log.c \
-       src/auth.c src/mention.c \
+       src/auth.c src/mention.c src/notebook.c \
        src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/mcp.c src/agent/provider_mock.c \
        src/agent/provider_registry.c \
        src/agent/provider_http.c \
@@ -93,7 +93,7 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
 	tests/test_tools_exec tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop \
 	tests/test_resume tests/test_rewind tests/test_auth tests/test_model_discovery \
-	tests/test_trust tests/test_update
+	tests/test_notebook tests/test_trust tests/test_update
 
 test: $(TESTS)
 	@fail=0; for t in $(TESTS); do \
@@ -197,7 +197,7 @@ ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.
 	src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/mcp.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
 	src/agent/prompt_cache.c src/agent/compact.c src/agent/sysprompt.c src/agent/tool_schema.c \
 	src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/ux.c \
-	src/input.c src/config.c src/events.c src/log.c src/auth.c src/ipc/json.c $(STORAGE_SRC)
+	src/input.c src/config.c src/events.c src/log.c src/auth.c src/notebook.c src/ipc/json.c $(STORAGE_SRC)
 
 tests/test_taskboard: tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
@@ -223,6 +223,8 @@ tests/test_plan_mode: tests/test_plan_mode.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_plan_mode.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_prompt_cache: tests/test_prompt_cache.c src/agent/prompt_cache.c src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_prompt_cache.c src/agent/prompt_cache.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
+tests/test_notebook: tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c
+	$(CC) $(CFLAGS) -o $@ tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 tests/test_trust: tests/test_trust.c src/trust.c src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_trust.c src/trust.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 IPC_NOJSON = src/ipc/framing.c src/ipc/socket.c src/ipc/server.c \

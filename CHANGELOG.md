@@ -9,6 +9,7 @@ project uses [Semantic Versioning](https://semver.org/).
 ### Added
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
 - The `Skill` model tool loads a discovered skill (project or user) into the
   conversation with its arguments substituted. `skills_invoke` is shared with
   the slash-command path and covered by `test_skills`.
@@ -25,6 +26,12 @@ project uses [Semantic Versioning](https://semver.org/).
 - `/copy [N]` copies the Nth latest agent reply (1 = latest, empty replies
   skipped) to the terminal clipboard via OSC 52 and reports the reply kind and
   size. `conv_nth_agent_reply` is covered by `test_conversation`.
+=======
+- `NotebookEdit` edits Jupyter `.ipynb` cells at the JSON level: replace a
+  cell's source, insert a new code/markdown/raw cell after a target, or delete
+  it, selected by cell id or index. Writes are atomic and keep the file mode;
+  `test_notebook` covers the three modes and the error paths.
+>>>>>>> origin/parity/notebook-edit
 - `/color` resolves to `/theme` (Claude Code's color command maps to the
   fdx theme picker).
 
