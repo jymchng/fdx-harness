@@ -573,6 +573,8 @@ int ux_emoji_expand(const char *in, char *out, size_t n);
 size_t ux_emoji_count(void);
 const char *ux_emoji_code(size_t idx);
 const char *ux_emoji_glyph(size_t idx);
+const char *ux_emoji_description(size_t idx);
+const char *ux_emoji_category(size_t idx);
 /* Fills rows with matching catalogue indexes; returns the total matches. */
 int ux_emoji_filter(const char *query, int *rows, int max);
 /* Writes ":canonical:" for a known code; 0 ok, -1 unknown/too small. */

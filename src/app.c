@@ -650,14 +650,31 @@ static void popup_set_owned(App *ap, int kind, char **items, char **descs, size_
 }
 
 void app_build_emoji_popup(App *ap) {
-    size_t n = ux_emoji_count();
-    char **items = xmalloc((n + 1) * sizeof *items);
-    char **descs = xmalloc((n + 1) * sizeof *descs);
-    for (size_t i = 0; i < n; i++) {
-        items[i] = xstrdup(ux_emoji_code(i));
-        descs[i] = xstrdup(ux_emoji_glyph(i));
+    size_t total = ux_emoji_count();
+    size_t cap = total + 8 + 1;
+    char **items = xmalloc(cap * sizeof *items);
+    char **descs = xmalloc(cap * sizeof *descs);
+    int k = 0;
+    for (int r = 0; r < ap->emoji_nrecent; r++) {
+        const char *code = ap->emoji_recent[r];
+        int idx = -1;
+        for (size_t i = 0; i < total; i++) if (!strcmp(ux_emoji_code(i), code)) { idx = (int)i; break; }
+        if (idx < 0) continue;
+        items[k] = xstrdup(code);
+        descs[k] = xstrdupf("Recent · %s · %s", ux_emoji_glyph((size_t)idx),
+                            ux_emoji_description((size_t)idx));
+        k++;
     }
-    popup_set_owned(ap, POPUP_EMOJI, items, descs, n);
+    for (size_t i = 0; i < total; i++) {
+        int seen = 0;
+        for (int r = 0; r < ap->emoji_nrecent; r++) if (!strcmp(ap->emoji_recent[r], ux_emoji_code(i))) seen = 1;
+        if (seen) continue;
+        items[k] = xstrdup(ux_emoji_code(i));
+        descs[k] = xstrdupf("%s · %s · %s", ux_emoji_category(i), ux_emoji_glyph(i),
+                            ux_emoji_description(i));
+        k++;
+    }
+    popup_set_owned(ap, POPUP_EMOJI, items, descs, (size_t)k);
 }
 
 void app_build_command_popup(App *ap) {
@@ -1491,8 +1508,10 @@ void app_popup_filter(App *ap) {
         if (p->sel >= (int)p->n) p->sel = p->n > 0 ? (int)p->n - 1 : 0;
     } else {
         for (size_t i = 0; i < p->nall; i++) {
-            if (token[0] && !strcasestr(p->all_items[i], token))
-                continue;
+            int hit = !token[0] || strcasestr(p->all_items[i], token);
+            if (!hit && p->kind == POPUP_EMOJI && p->all_descs[i])
+                hit = strcasestr(p->all_descs[i], token) != NULL;
+            if (!hit) continue;
             p->items[p->n] = p->all_items[i];
             p->descs[p->n++] = p->all_descs[i];
         }
@@ -1700,8 +1719,9 @@ void app_popup_accept(App *ap) {
         Editor *e = ap->cur ? &ap->cur->ed : &ap->new_ed;
         char completed[64];
         if (ux_emoji_complete(ap->popup.items[ap->popup.sel], completed, sizeof completed) == 0 &&
-            ed_replace_range(e, ap->popup.token_start, e->cur, completed) == 0) {
-            ed_insert(e, " ", 1);
+            ed_complete_emoji(e, ap->popup.token_start, completed) == 0) {
+            ux_theme_mark_add(ap->emoji_recent, &ap->emoji_nrecent,
+                              ap->popup.items[ap->popup.sel], 8);
         }
         app_popup_close(ap);
         return;

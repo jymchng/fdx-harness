@@ -1989,13 +1989,28 @@ int ux_paste_should_collapse(size_t len, size_t lines) {
     return len > UX_PASTE_MAX_CHARS || lines > UX_PASTE_MAX_LINES;
 }
 
-static const struct { const char *code; const char *emoji; } EMOJI[] = {
-    { "smile", "😄" },   { "grin", "😁" },       { "heart", "❤️" },
-    { "thumbsup", "👍" }, { "thumbsdown", "👎" }, { "tada", "🎉" },
-    { "rocket", "🚀" },   { "fire", "🔥" },       { "warning", "⚠️" },
-    { "check", "✅" },    { "white_check_mark", "✅" }, { "x", "❌" },
-    { "wave", "👋" },     { "eyes", "👀" },       { "bug", "🐛" },
-    { "sparkles", "✨" },
+static const struct {
+    const char *code;
+    const char *emoji;
+    const char *description;
+    const char *category;
+} EMOJI[] = {
+    { "smile", "😄", "grinning face with smiling eyes", "Smileys" },
+    { "grin", "😁", "beaming face", "Smileys" },
+    { "heart", "❤️", "red heart", "Symbols" },
+    { "thumbsup", "👍", "thumbs up", "People" },
+    { "thumbsdown", "👎", "thumbs down", "People" },
+    { "tada", "🎉", "party popper", "Objects" },
+    { "rocket", "🚀", "rocket ship", "Objects" },
+    { "fire", "🔥", "flame", "Nature" },
+    { "warning", "⚠️", "warning sign", "Symbols" },
+    { "check", "✅", "check mark", "Symbols" },
+    { "white_check_mark", "✅", "check mark", "Symbols" },
+    { "x", "❌", "cross mark", "Symbols" },
+    { "wave", "👋", "waving hand", "People" },
+    { "eyes", "👀", "eyes", "People" },
+    { "bug", "🐛", "bug", "Nature" },
+    { "sparkles", "✨", "sparkles", "Symbols" },
 };
 
 size_t ux_emoji_count(void) { return sizeof EMOJI / sizeof EMOJI[0]; }
@@ -2004,10 +2019,19 @@ const char *ux_emoji_code(size_t idx) { return idx < ux_emoji_count() ? EMOJI[id
 
 const char *ux_emoji_glyph(size_t idx) { return idx < ux_emoji_count() ? EMOJI[idx].emoji : ""; }
 
+const char *ux_emoji_description(size_t idx) { return idx < ux_emoji_count() ? EMOJI[idx].description : ""; }
+
+const char *ux_emoji_category(size_t idx) { return idx < ux_emoji_count() ? EMOJI[idx].category : ""; }
+
 int ux_emoji_filter(const char *query, int *rows, int max) {
     int count = 0;
     for (size_t i = 0; i < ux_emoji_count(); i++) {
-        if (query && query[0] && !strcasestr(EMOJI[i].code, query)) continue;
+        if (query && query[0]) {
+            char haystack[256];
+            snprintf(haystack, sizeof haystack, "%s %s %s %s", EMOJI[i].code, EMOJI[i].emoji,
+                     EMOJI[i].description, EMOJI[i].category);
+            if (!strcasestr(haystack, query)) continue;
+        }
         if (rows && count < max) rows[count] = (int)i;
         count++;
     }

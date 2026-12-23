@@ -1548,6 +1548,14 @@ static void test_emoji_shortcodes(void) {
     for (int i = 0; i < matches && i < 8; i++)
         if (!strcmp(ux_emoji_code((size_t)rows[i]), "rocket")) found_rocket = 1;
     CHECK(found_rocket);
+    int heart_idx = -1;
+    for (size_t i = 0; i < ux_emoji_count(); i++)
+        if (!strcmp(ux_emoji_code(i), "heart")) heart_idx = (int)i;
+    CHECK(heart_idx >= 0);
+    CHECK(strcmp(ux_emoji_description((size_t)heart_idx), "red heart") == 0);
+    CHECK(strcmp(ux_emoji_category((size_t)heart_idx), "Symbols") == 0);
+    CHECK(ux_emoji_filter("heart", rows, 8) >= 1);
+    CHECK(ux_emoji_filter("❤", rows, 8) >= 1);   /* glyph search too */
     CHECK(ux_emoji_filter("no-such-emoji", rows, 8) == 0);
     char completed[32];
     CHECK(ux_emoji_complete("SMILE", completed, sizeof completed) == 0);

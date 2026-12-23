@@ -54,6 +54,12 @@ int ed_replace_range(Editor *e, size_t start, size_t end, const char *text) {
     return 0;
 }
 
+int ed_complete_emoji(Editor *e, size_t token_start, const char *completed) {
+    if (ed_replace_range(e, token_start, e->cur, completed) != 0) return -1;
+    ed_insert(e, " ", 1);
+    return 0;
+}
+
 void ed_insert(Editor *e, const char *s, size_t n) {
     if (!n) return;
     kill_break();
