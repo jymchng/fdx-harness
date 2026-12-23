@@ -490,6 +490,7 @@ static const char *popup_group(int kind) {
         case POPUP_THEME:    return "theme";
         case POPUP_SETTINGS: return "setting";
         case POPUP_PROFILES: return "profile";
+        case POPUP_EMOJI:    return "emoji";
         default:             return NULL;
     }
 }
