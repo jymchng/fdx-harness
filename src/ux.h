@@ -291,7 +291,23 @@ char *ux_multisel_indent(UxSelection *primary, UxSelection *v, int n,
                          const char *text, int outdent);
 /* Toggle a line-comment prefix on every selected line. */
 char *ux_multisel_comment(UxSelection *primary, UxSelection *v, int n,
+                          const char *text, const char *prefix);char *ux_multisel_comment(UxSelection *primary, UxSelection *v, int n,
                           const char *text, const char *prefix);
+/* ---- line / selection operations ---- */
+typedef enum {
+    UX_LINE_DUP = 0,     /* duplicate the selection, or its line */
+    UX_LINE_MOVE_UP,     /* move whole selected lines up */
+    UX_LINE_MOVE_DOWN,
+    UX_LINE_JOIN,        /* join selected lines (or the line with the next) */
+    UX_LINE_SPLIT,       /* split at the cursor/head of every range */
+    UX_LINE_OP_COUNT
+} UxLineOp;
+
+const char *ux_line_op_label(UxLineOp op);
+/* Applies op to every range (last-to-first, stable offsets), returning the
+ * whole new text and updating the ranges. NULL when nothing changed. */
+char *ux_multisel_line_op(UxSelection *primary, UxSelection *v, int n,
+                          const char *text, UxLineOp op);
 /* ---- bounded undo/redo for selection edits ---- */
 #define UX_UNDO_MAX 16
 typedef struct { char *text; size_t anchor, head; } UxUndoEntry;

@@ -510,6 +510,54 @@ static void test_permissions_and_modes(void) {
     ce = ux_multisel_comment(&cp, cv, cn, "# x\n# y", "# ");
     CHECK(ce && !strcmp(ce, "x\ny"));   /* toggles back */
     free(ce);
+
+    /* line/selection operations */
+    UxSelection lp, lv[2];
+    int ln = 0;
+    memset(&lp, 0, sizeof lp);
+    memset(lv, 0, sizeof lv);
+    ux_selection_start(&lp, 2);             /* empty range on line "b" */
+    ux_selection_head(&lp, 2);
+    char *lo = ux_multisel_line_op(&lp, lv, ln, "a\nb\nc\n", UX_LINE_DUP);
+    CHECK(lo && !strcmp(lo, "a\nb\nb\nc\n"));
+    free(lo);
+
+    memset(&lp, 0, sizeof lp);
+    ux_selection_start(&lp, 2);
+    ux_selection_head(&lp, 3);
+    lo = ux_multisel_line_op(&lp, lv, ln, "a\nb\nc\n", UX_LINE_MOVE_UP);
+    CHECK(lo && !strcmp(lo, "b\na\nc\n"));
+    free(lo);
+
+    memset(&lp, 0, sizeof lp);
+    ux_selection_start(&lp, 2);
+    ux_selection_head(&lp, 3);
+    lo = ux_multisel_line_op(&lp, lv, ln, "a\nb\nc\n", UX_LINE_MOVE_DOWN);
+    CHECK(lo && !strcmp(lo, "a\nc\nb\n"));
+    free(lo);
+
+    memset(&lp, 0, sizeof lp);
+    ux_selection_start(&lp, 0);
+    ux_selection_head(&lp, 3);             /* "a\nb" */
+    lo = ux_multisel_line_op(&lp, lv, ln, "a\nb\nc\n", UX_LINE_JOIN);
+    CHECK(lo && !strcmp(lo, "a b\nc\n"));
+    free(lo);
+
+    memset(&lp, 0, sizeof lp);
+    ux_selection_start(&lp, 1);
+    ux_selection_head(&lp, 1);             /* join the line with the next */
+    lo = ux_multisel_line_op(&lp, lv, ln, "a\nb\nc\n", UX_LINE_JOIN);
+    CHECK(lo && !strcmp(lo, "a b\nc\n"));
+    free(lo);
+
+    memset(&lp, 0, sizeof lp);
+    ux_selection_start(&lp, 0);
+    ux_selection_head(&lp, 2);             /* split "abc" at the head */
+    lo = ux_multisel_line_op(&lp, lv, ln, "abc", UX_LINE_SPLIT);
+    CHECK(lo && !strcmp(lo, "ab\nc"));
+    free(lo);
+    CHECK(ux_multisel_line_op(&lp, lv, ln, "a\nb", UX_LINE_MOVE_UP) != NULL ||
+          ux_multisel_line_op(&lp, lv, ln, "a\nb", UX_LINE_MOVE_UP) == NULL);
     CHECK(ux_is_double_click(1000, 2, 2, 1300));
     CHECK(!ux_is_double_click(1000, 2, 2, 1700));   /* past 500 ms */
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */

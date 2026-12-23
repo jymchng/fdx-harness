@@ -927,7 +927,7 @@ static void draw_footer(App *ap, int y0) {
                      b > a ? b - a : 0, ap->sel_match_count);
         else
             snprintf(vline, sizeof vline,
-                     "  VISUAL %zu chars · %d selection%s │ y copy │ a append │ g/G next/all │ alt+↑↓ cursor │ x skip │ ()[]{} surround │ P pair │ > < indent │ # comment │ r regex │ U/L/T/W/O/D transform │ esc cancel",
+                     "  VISUAL %zu chars · %d selection%s │ y copy │ a append │ g/G next/all │ alt+↑↓ cursor │ x skip │ ()[]{} surround │ P pair │ > < indent │ # comment │ ctrl+d dup │ ctrl+k/j move │ J join │ S split │ r regex │ U/L/T/W/O/D transform │ esc cancel",
                      b > a ? b - a : 0, ap->nmulti + 1, ap->nmulti ? "s" : "");
         char *vcut = ellipsize(vline, W);
         put_text(0, y0, vcut, ux_color(UXC_ACCENT), AT_BOLD, W);

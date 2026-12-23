@@ -3060,6 +3060,15 @@ static void dispatch(App *ap, Key *k) {
             sb_clear(&ap->sel_pattern);
             char *sel = ux_selection_text(&ap->sel, ap->sel_text.s);
             if (sel) { sb_add(&ap->sel_pattern, sel); free(sel); }
+        } else if (k->code == CTRL_KEY('d') || k->code == CTRL_KEY('k') ||
+                   k->code == CTRL_KEY('j') || ch == 'J' || ch == 'S') {
+            UxLineOp lop = k->code == CTRL_KEY('d') ? UX_LINE_DUP
+                          : k->code == CTRL_KEY('k') ? UX_LINE_MOVE_UP
+                          : k->code == CTRL_KEY('j') ? UX_LINE_MOVE_DOWN
+                          : ch == 'J' ? UX_LINE_JOIN : UX_LINE_SPLIT;
+            selection_apply_multi(ap,
+                ux_multisel_line_op(&ap->sel, ap->multi, ap->nmulti, ap->sel_text.s, lop),
+                ux_line_op_label(lop));
         } else if (ch == 'U' || ch == 'L' || ch == 'T' || ch == 'W' ||
                    ch == 'O' || ch == 'D') {
             static const struct { char key; UxTransform kind; } X[] = {
@@ -3189,7 +3198,7 @@ static void dispatch(App *ap, Key *k) {
                 toast(ap, UX_TOAST_ERROR, "nothing selected");
             }
             ux_selection_cancel(&ap->sel);
-        } else if (ch == 's' || ch == 'S') {
+        } else if (ch == 's') {
             size_t ma = 0, mb = 0;
             if (ux_selection_find(&ap->sel, ap->sel_text.s, &ma, &mb)) {
                 ux_selection_start(&ap->sel, ma);
