@@ -830,6 +830,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ed_init(&ap.hub_spawn_ed);
     ed_init(&ap.hub_reply_ed);
     ed_init(&ap.hub_filter_ed);
+    ed_init(&ap.team_msg_ed);
     ed_init(&ap.resume_ed);
     ed_init(&ap.resume_rename_ed);
     sb_init(&ap.stash);
@@ -975,6 +976,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ed_free(&ap.hub_spawn_ed);
     ed_free(&ap.hub_reply_ed);
     ed_free(&ap.hub_filter_ed);
+    ed_free(&ap.team_msg_ed);
     ed_free(&ap.resume_ed);
     ed_free(&ap.resume_rename_ed);
     free(ap.resume_v);
@@ -988,6 +990,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     for (size_t i = 0; i < ap.nsess; i++) tui_free(ap.sess[i]);
     free(ap.sess);
     free(ap.hub_rows);
+    j_free(ap.subagent_hist);
     smgr_free(&ap.smgr);
     log_close();
     term_restore();

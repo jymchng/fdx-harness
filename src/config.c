@@ -19,6 +19,8 @@ void config_defaults(Config *c) {
     hooks_init(&c->hooks);
     snprintf(c->theme, sizeof c->theme, "dark");
     c->show_timestamps = 0;
+    c->clipboard = 1;
+    c->tab_width = 4;
     c->auto_scroll = 1;
     snprintf(c->default_model, sizeof c->default_model, "default");
     snprintf(c->provider, sizeof c->provider, "mock");
@@ -134,6 +136,8 @@ static void apply(Config *c, const char *section, const char *key, const char *v
     } else if (!strcmp(section, "ui")) {
         if (!strcmp(key, "animation")) c->animation = bval;
         else if (!strcmp(key, "show_activity")) c->show_activity = bval;
+        else if (!strcmp(key, "clipboard")) c->clipboard = bval;
+        else if (!strcmp(key, "tab_width")) c->tab_width = ival > 0 ? ival : 4;
     } else if (!strcmp(section, "permissions")) {
         /* one block for every [permissions] key: a second `else if` for the
          * same section would be unreachable and silently drop keys */
@@ -245,6 +249,8 @@ static void apply_env_overrides(Config *c) {
     if (wsa) snprintf(c->web_search_allow, sizeof c->web_search_allow, "%s", wsa);
     const char *wsd = getenv("FDX_WEB_SEARCH_DENY_DOMAINS");
     if (wsd) snprintf(c->web_search_deny, sizeof c->web_search_deny, "%s", wsd);
+    c->clipboard = env_bool(getenv("FDX_CLIPBOARD"), c->clipboard);
+    { const char *tw = getenv("FDX_TAB_WIDTH"); if (tw && *tw) c->tab_width = atoi(tw) > 0 ? atoi(tw) : 4; }
     c->discover_models = env_bool(getenv("FDX_DISCOVER_MODELS"), c->discover_models);
     c->auto_respawn = env_bool(getenv("FDX_AUTO_RESPAWN"), c->auto_respawn);
     const char *pme = getenv("FDX_PERMISSION_MODE");
@@ -387,6 +393,8 @@ static void settings_apply_providers(Config *c, JVal *provs) {
     }
 }
 
+static void setting_note_source(Config *c, const char *json_path, int source);
+
 static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_src) {
     if (!o || o->t != J_OBJ) return;
     const char *model = j_as_str(j_obj_get(o, "model"), "");
@@ -429,13 +437,22 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     const char *theme = j_as_str(j_obj_get(o, "theme"), "");
     if (theme[0]) snprintf(c->theme, sizeof c->theme, "%s", theme);
     JVal *v;
-    if ((v = j_obj_get(o, "animation"))) c->animation = j_as_bool(v, c->animation);
-    if ((v = j_obj_get(o, "showTimestamps")) || (v = j_obj_get(o, "show_timestamps")))
+    if ((v = j_obj_get(o, "animation"))) {
+        c->animation = j_as_bool(v, c->animation);
+        setting_note_source(c, "animation", source);
+    }
+    if ((v = j_obj_get(o, "showTimestamps")) || (v = j_obj_get(o, "show_timestamps"))) {
         c->show_timestamps = j_as_bool(v, c->show_timestamps);
-    if ((v = j_obj_get(o, "autoScroll")) || (v = j_obj_get(o, "auto_scroll")))
+        setting_note_source(c, "showTimestamps", source);
+    }
+    if ((v = j_obj_get(o, "autoScroll")) || (v = j_obj_get(o, "auto_scroll"))) {
         c->auto_scroll = j_as_bool(v, c->auto_scroll);
-    if ((v = j_obj_get(o, "showActivity")) || (v = j_obj_get(o, "show_activity")))
+        setting_note_source(c, "autoScroll", source);
+    }
+    if ((v = j_obj_get(o, "showActivity")) || (v = j_obj_get(o, "show_activity"))) {
         c->show_activity = j_as_bool(v, c->show_activity);
+        setting_note_source(c, "showActivity", source);
+    }
 
     /* Claude Code permission rules. Lists merge across scopes; evaluation
      * (deny -> ask -> allow) lives in permissions.c. */
@@ -445,11 +462,26 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
         settings_apply_rule_list(&c->perm_ask,   j_obj_get(perms, "ask"),   source);
         settings_apply_rule_list(&c->perm_allow, j_obj_get(perms, "allow"), source);
         const char *dm = j_as_str(j_obj_get(perms, "defaultMode"), "");
-        if (dm[0]) snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", dm);
-        if ((v = j_obj_get(perms, "autoApproveReads"))) c->auto_approve_reads = j_as_bool(v, c->auto_approve_reads);
-        if ((v = j_obj_get(perms, "autoApproveWrites"))) c->auto_approve_writes = j_as_bool(v, c->auto_approve_writes);
-        if ((v = j_obj_get(perms, "autoApproveCommands"))) c->auto_approve_commands = j_as_bool(v, c->auto_approve_commands);
-        if ((v = j_obj_get(perms, "network"))) c->perm_network = j_as_bool(v, c->perm_network);
+        if (dm[0]) {
+            snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", dm);
+            setting_note_source(c, "permissions.defaultMode", source);
+        }
+        if ((v = j_obj_get(perms, "autoApproveReads"))) {
+            c->auto_approve_reads = j_as_bool(v, c->auto_approve_reads);
+            setting_note_source(c, "permissions.autoApproveReads", source);
+        }
+        if ((v = j_obj_get(perms, "autoApproveWrites"))) {
+            c->auto_approve_writes = j_as_bool(v, c->auto_approve_writes);
+            setting_note_source(c, "permissions.autoApproveWrites", source);
+        }
+        if ((v = j_obj_get(perms, "autoApproveCommands"))) {
+            c->auto_approve_commands = j_as_bool(v, c->auto_approve_commands);
+            setting_note_source(c, "permissions.autoApproveCommands", source);
+        }
+        if ((v = j_obj_get(perms, "network"))) {
+            c->perm_network = j_as_bool(v, c->perm_network);
+            setting_note_source(c, "permissions.network", source);
+        }
         JVal *db = j_obj_get(perms, "disableBypassPermissionsMode");
         if (db) c->perm_disable_bypass =
             (db->t == J_STR && !strcmp(j_as_str(db, ""), "disable")) ||
@@ -583,6 +615,91 @@ int config_setting_find(const char *key) {
     return -1;
 }
 
+static unsigned char scope_from_source(int source) {
+    switch (source) {
+        case PERM_SRC_USER:    return CONFIG_SCOPE_USER;
+        case PERM_SRC_PROJECT: return CONFIG_SCOPE_PROJECT;
+        case PERM_SRC_LOCAL:   return CONFIG_SCOPE_LOCAL;
+        case PERM_SRC_ENV:     return CONFIG_SCOPE_ENV;
+        default:               return CONFIG_SCOPE_DEFAULT;
+    }
+}
+
+static void setting_note_source(Config *c, const char *json_path, int source) {
+    if (!c || !json_path) return;
+    for (int i = 0; i < config_setting_count(); i++) {
+        if (!strcmp(SETTINGS[i].json_path, json_path)) {
+            c->setting_source[i] = scope_from_source(source);
+            return;
+        }
+    }
+}
+
+const char *config_setting_scope_label(const Config *c, int index) {
+    if (!c || index < 0 || index >= config_setting_count()) return "default";
+    switch (c->setting_source[index]) {
+        case CONFIG_SCOPE_USER:    return "user";
+        case CONFIG_SCOPE_PROJECT: return "project";
+        case CONFIG_SCOPE_LOCAL:   return "project (local)";
+        case CONFIG_SCOPE_ENV:     return "env-managed";
+        default:                  return "default";
+    }
+}
+
+int config_setting_filter(const Config *c, const char *query, int *rows, int max) {
+    int count = 0;
+    const char *needle = query ? query : "";
+    for (int i = 0; i < config_setting_count(); i++) {
+        char value[64], haystack[256];
+        config_setting_value(c, i, value, sizeof value);
+        snprintf(haystack, sizeof haystack, "%s %s %s %s", SETTINGS[i].key, SETTINGS[i].label,
+                 value, config_setting_scope_label(c, i));
+        if (needle[0] && !strcasestr(haystack, needle)) continue;
+        if (rows && count < max) rows[count] = i;
+        count++;
+    }
+    return count;
+}
+
+int config_setting_diff(const Config *c, int index, int beforeValue, const char *beforeMode,
+                        char *buf, size_t n) {
+    if (!c || index < 0 || index >= config_setting_count()) return 0;
+    char after[64];
+    config_setting_value(c, index, after, sizeof after);
+    char before[64];
+    if (index == 8) snprintf(before, sizeof before, "%s", beforeMode && beforeMode[0] ? beforeMode : "manual");
+    else snprintf(before, sizeof before, "%s", beforeValue ? "on" : "off");
+    if (!strcmp(before, after)) return 0;
+    if (buf && n) snprintf(buf, n, "%s %s→%s", SETTINGS[index].label, before, after);
+    return 1;
+}
+
+int config_setting_validate(int index, const char *value, char *err, size_t n) {
+    if (index < 0 || index >= config_setting_count() || !value) {
+        if (err && n) snprintf(err, n, "unknown setting");
+        return -1;
+    }
+    if (index == 8) {
+        if (config_perm_mode_index(value) < 0) {
+            if (err && n) {
+                snprintf(err, n, "permission_mode must be one of: ");
+                size_t used = strlen(err);
+                for (int i = 0; i < config_perm_mode_count() && used < n; i++)
+                    used += (size_t)snprintf(err + used, n - used, "%s%s", i ? ", " : "", config_perm_mode_name(i));
+            }
+            return -1;
+        }
+        return 0;
+    }
+    if (strcasecmp(value, "on") && strcasecmp(value, "off") &&
+        strcasecmp(value, "true") && strcasecmp(value, "false") &&
+        strcmp(value, "1") && strcmp(value, "0")) {
+        if (err && n) snprintf(err, n, "%s must be on or off", SETTINGS[index].key);
+        return -1;
+    }
+    return 0;
+}
+
 static int *setting_bool_ptr(Config *c, int index) {
     switch (index) {
         case 0: return &c->animation;
@@ -623,19 +740,39 @@ int config_setting_adjust(Config *c, int index, int delta) {
 }
 
 int config_setting_set(Config *c, int index, const char *value) {
-    if (index < 0 || index >= config_setting_count() || !value) return 0;
+    if (config_setting_validate(index, value, NULL, 0) != 0) return 0;
     if (index == 8) {
         int at = config_perm_mode_index(value);
-        if (at < 0) return 0;
         snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", PERM_MODES[at]);
         return 1;
     }
     int *target = setting_bool_ptr(c, index);
     if (!target) return 0;
-    if (!strcasecmp(value, "on") || !strcasecmp(value, "true") || !strcmp(value, "1")) *target = 1;
-    else if (!strcasecmp(value, "off") || !strcasecmp(value, "false") || !strcmp(value, "0")) *target = 0;
-    else return 0;
+    *target = !strcasecmp(value, "on") || !strcasecmp(value, "true") || !strcmp(value, "1");
     return 1;
+}
+
+int config_setting_reset(Config *c, int index) {
+    if (!c || index < 0 || index >= config_setting_count()) return 0;
+    Config defaults;
+    config_defaults(&defaults);
+    if (index == 8) {
+        snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", defaults.perm_default_mode);
+    } else {
+        int *target = setting_bool_ptr(c, index);
+        int *initial = setting_bool_ptr(&defaults, index);
+        if (!target || !initial) return 0;
+        *target = *initial;
+    }
+    c->setting_source[index] = CONFIG_SCOPE_DEFAULT;
+    return 1;
+}
+
+int config_setting_reset_all(Config *c) {
+    if (!c) return 0;
+    int n = 0;
+    for (int i = 0; i < config_setting_count(); i++) n += config_setting_reset(c, i);
+    return n;
 }
 
 /* Sets one dotted key in a JSON object, creating intermediate objects. */
@@ -655,10 +792,9 @@ static void json_set_dotted(JVal *obj, const char *path, JVal *value) {
     json_set_dotted(child, dot + 1, value);
 }
 
-int config_setting_save(const Config *c, int index, const char *path) {
-    if (!path || !*path || index < 0 || index >= config_setting_count()) return -1;
+static JVal *load_json_object(const char *path) {
     JVal *root = NULL;
-    FILE *f = fopen(path, "r");
+    FILE *f = path ? fopen(path, "r") : NULL;
     if (f) {
         Sb b; sb_init(&b);
         char buf[4096]; size_t n;
@@ -668,25 +804,498 @@ int config_setting_save(const Config *c, int index, const char *path) {
         sb_free(&b);
     }
     if (!root || root->t != J_OBJ) { j_free(root); root = j_obj(); }
+    return root;
+}
 
-    char value[64];
-    config_setting_value(c, index, value, sizeof value);
-    JVal *json = SETTINGS[index].kind == SETTING_MODE ? j_str(value) : j_bool(!strcmp(value, "on"));
-    json_set_dotted(root, SETTINGS[index].json_path, json);
-    char *dump = j_dump(root);
-    j_free(root);
-    if (!dump) return -1;
-
+/* Write via a same-directory temp file + rename so a crash never leaves a
+ * half-written settings file. */
+static int write_json_atomic(const char *path, const char *dump) {
     char dir[1024];
     snprintf(dir, sizeof dir, "%s", path);
     char *slash = strrchr(dir, '/');
     if (slash) { *slash = 0; if (dir[0]) fs_mkdir_p(dir); }
-    FILE *out = fopen(path, "w");
-    if (!out) { free(dump); return -1; }
+
+    char tmp[1100];
+    snprintf(tmp, sizeof tmp, "%s.XXXXXX", path);
+    int fd = mkstemp(tmp);
+    if (fd < 0) return -1;
+    FILE *out = fdopen(fd, "w");
+    if (!out) { close(fd); unlink(tmp); return -1; }
     int rc = fprintf(out, "%s\n", dump) < 0 ? -1 : 0;
+    if (rc == 0 && fflush(out) != 0) rc = -1;
+    if (rc == 0 && fsync(fd) != 0) rc = -1;
     if (fclose(out) != 0) rc = -1;
+    if (rc == 0 && rename(tmp, path) != 0) rc = -1;
+    if (rc != 0) unlink(tmp);
+    return rc;
+}
+
+static int save_settings_object(JVal *root, const char *path) {
+    char *dump = j_dump(root);
+    j_free(root);
+    if (!dump) return -1;
+    int rc = write_json_atomic(path, dump);
     free(dump);
     return rc;
+}
+
+int config_setting_save(const Config *c, int index, const char *path) {
+    if (!path || !*path || index < 0 || index >= config_setting_count()) return -1;
+    JVal *root = load_json_object(path);
+    char value[64];
+    config_setting_value(c, index, value, sizeof value);
+    JVal *json = SETTINGS[index].kind == SETTING_MODE ? j_str(value) : j_bool(!strcmp(value, "on"));
+    json_set_dotted(root, SETTINGS[index].json_path, json);
+    return save_settings_object(root, path);
+}
+
+int config_settings_save_all(const Config *c, const char *path) {
+    if (!path || !*path) return -1;
+    JVal *root = load_json_object(path);
+    for (int i = 0; i < config_setting_count(); i++) {
+        char value[64];
+        config_setting_value(c, i, value, sizeof value);
+        JVal *json = SETTINGS[i].kind == SETTING_MODE ? j_str(value) : j_bool(!strcmp(value, "on"));
+        json_set_dotted(root, SETTINGS[i].json_path, json);
+    }
+    return save_settings_object(root, path);
+}
+
+/* ---- /config import / export ---- */
+
+typedef struct {
+    int index;
+    char value[64];
+    int keep;
+} ImportRow;
+
+int config_settings_export_json(const Config *c, char *buf, size_t n) {
+    if (!c || !buf || n == 0) return -1;
+    JVal *root = j_obj();
+    j_obj_set(root, "format", j_str("fdx.config/v1"));
+    JVal *settings = j_obj();
+    JVal *redacted = j_arr();
+    for (int i = 0; i < config_setting_count(); i++) {
+        char value[64];
+        config_setting_value(c, i, value, sizeof value);
+        if (c->setting_source[i] == CONFIG_SCOPE_ENV) {
+            j_obj_set(settings, SETTINGS[i].key, j_str("<redacted: env-managed>"));
+            j_arr_add(redacted, j_str(SETTINGS[i].key));
+        } else {
+            j_obj_set(settings, SETTINGS[i].key,
+                      SETTINGS[i].kind == SETTING_MODE ? j_str(value) : j_bool(!strcmp(value, "on")));
+        }
+    }
+    j_obj_set(root, "settings", settings);
+    j_obj_set(root, "redacted", redacted);
+    JVal *omitted = j_arr();
+    j_arr_add(omitted, j_str("api_key_env"));
+    j_arr_add(omitted, j_str("providers"));
+    j_arr_add(omitted, j_str("hooks"));
+    j_obj_set(root, "omitted", omitted);
+    char *dump = j_dump(root);
+    j_free(root);
+    if (!dump) return -1;
+    int rc = strlen(dump) + 1 > n ? -1 : 0;
+    if (rc == 0) snprintf(buf, n, "%s", dump);
+    free(dump);
+    return rc;
+}
+
+static int parse_settings_import(const Config *c, const char *json, const char *conflict,
+                                 ImportRow *rows, int max, int *skipped,
+                                 char *err, size_t errn) {
+    *skipped = 0;
+    JVal *root = json ? j_parse(json, strlen(json)) : NULL;
+    if (!root || root->t != J_OBJ) { j_free(root); snprintf(err, errn, "settings JSON must be an object"); return -1; }
+    JVal *settings = j_obj_get(root, "settings");
+    if (!settings || settings->t != J_OBJ) {
+        j_free(root);
+        snprintf(err, errn, "settings object is required");
+        return -1;
+    }
+    int keep_mode = conflict && !strcmp(conflict, "keep");
+    int count = 0;
+    for (size_t i = 0; i < settings->n; i++) {
+        const char *key = settings->keys[i];
+        JVal *raw = settings->items[i];
+        int index = config_setting_find(key);
+        if (index < 0) {
+            snprintf(err, errn, "unknown setting \"%s\"", key);
+            j_free(root);
+            return -1;
+        }
+        char value[64] = "";
+        if (raw->t == J_BOOL) snprintf(value, sizeof value, "%s", raw->boolean ? "on" : "off");
+        else if (raw->t == J_STR) snprintf(value, sizeof value, "%s", raw->str);
+        else {
+            snprintf(err, errn, "%s must be a string or boolean", key);
+            j_free(root);
+            return -1;
+        }
+        if (!strncmp(value, "<redacted", 9)) { (*skipped)++; continue; }
+        char reason[192];
+        if (config_setting_validate(index, value, reason, sizeof reason) != 0) {
+            snprintf(err, errn, "%s", reason);
+            j_free(root);
+            return -1;
+        }
+        if (count >= max) {
+            snprintf(err, errn, "too many settings");
+            j_free(root);
+            return -1;
+        }
+        rows[count].index = index;
+        snprintf(rows[count].value, sizeof rows[count].value, "%s", value);
+        rows[count].keep = keep_mode && c->setting_source[index] != CONFIG_SCOPE_DEFAULT;
+        count++;
+    }
+    j_free(root);
+    return count;
+}
+
+static int build_import_preview(const Config *c, const ImportRow *rows, int count, int skipped,
+                                char *preview, size_t n) {
+    size_t used = 0;
+    int changes = 0;
+    if (preview && n) preview[0] = 0;
+    for (int i = 0; i < count; i++) {
+        char before[64], line[192];
+        config_setting_value(c, rows[i].index, before, sizeof before);
+        const char *action;
+        if (rows[i].keep) action = "kept";
+        else if (!strcmp(before, rows[i].value)) action = "unchanged";
+        else {
+            action = "change";
+            changes++;
+        }
+        if (rows[i].keep)
+            snprintf(line, sizeof line, "%s: %s (kept %s, scope %s)\n", SETTINGS[rows[i].index].key,
+                     rows[i].value, before, config_setting_scope_label(c, rows[i].index));
+        else if (!strcmp(action, "unchanged"))
+            snprintf(line, sizeof line, "%s: unchanged %s\n", SETTINGS[rows[i].index].key, before);
+        else
+            snprintf(line, sizeof line, "%s: %s → %s\n", SETTINGS[rows[i].index].key, before, rows[i].value);
+        if (preview && used + strlen(line) < n) {
+            memcpy(preview + used, line, strlen(line));
+            used += strlen(line);
+            preview[used] = 0;
+        }
+    }
+    if (skipped > 0 && preview && used < n)
+        snprintf(preview + used, n - used, "%d redacted value%s skipped\n", skipped, skipped == 1 ? "" : "s");
+    return changes;
+}
+
+int config_settings_preview_json(const Config *c, const char *json, const char *conflict,
+                                char *preview, size_t n, char *err, size_t errn) {
+    ImportRow rows[16];
+    int skipped = 0;
+    int count = parse_settings_import(c, json, conflict, rows, 16, &skipped, err, errn);
+    if (count < 0) return -1;
+    return build_import_preview(c, rows, count, skipped, preview, n);
+}
+
+int config_settings_import_save(Config *c, const char *json, const char *conflict,
+                                const char *path, char *preview, size_t n,
+                                char *err, size_t errn) {
+    ImportRow rows[16];
+    int skipped = 0;
+    int count = parse_settings_import(c, json, conflict, rows, 16, &skipped, err, errn);
+    if (count < 0) return -1;
+    int changes = build_import_preview(c, rows, count, skipped, preview, n);
+    if (changes == 0) return 0;
+
+    Config backup = *c;
+    for (int i = 0; i < count; i++) {
+        if (rows[i].keep) continue;
+        char before[64];
+        config_setting_value(c, rows[i].index, before, sizeof before);
+        if (!strcmp(before, rows[i].value)) continue;
+        config_setting_set(c, rows[i].index, rows[i].value);
+        c->setting_source[rows[i].index] = CONFIG_SCOPE_USER;
+    }
+    if (config_settings_save_all(c, path) != 0) {
+        *c = backup;                    /* rollback the in-memory change */
+        return -1;
+    }
+    return changes;
+}
+
+/* ---- named config profiles ---- */
+
+static JVal *profiles_load(const char *path, char *err, size_t errn) {
+    FILE *f = path ? fopen(path, "r") : NULL;
+    JVal *root = NULL;
+    if (f) {
+        Sb b; sb_init(&b);
+        char buf[4096]; size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) sb_addn(&b, buf, n);
+        fclose(f);
+        root = b.len ? j_parse(b.s, b.len) : NULL;
+        sb_free(&b);
+    } else {
+        root = j_obj();
+    }
+    if (!root || root->t != J_OBJ) {
+        j_free(root);
+        snprintf(err, errn, "profiles file is not a JSON object");
+        return NULL;
+    }
+    JVal *version = j_obj_get(root, "version");
+    if (version && j_as_num(version, 1) != 1) {
+        j_free(root);
+        snprintf(err, errn, "unsupported profiles version");
+        return NULL;
+    }
+    JVal *profiles = j_obj_get(root, "profiles");
+    if (!profiles || profiles->t != J_OBJ) {
+        profiles = j_obj();
+        j_obj_set(root, "profiles", profiles);
+    }
+    return root;
+}
+
+static int profiles_store(const char *path, JVal *root) {
+    char *dump = j_dump(root);
+    j_free(root);
+    if (!dump) return -1;
+    int rc = write_json_atomic(path, dump);
+    free(dump);
+    return rc;
+}
+
+static int profile_name(const char *name, char *out, size_t n) {
+    if (!name) return -1;
+    char *clean = trim_dup(name, strlen(name));
+    int ok = clean[0] && strlen(clean) < n;
+    for (const char *p = clean; ok && *p; p++)
+        if ((unsigned char)*p < 32) ok = 0;
+    if (ok) snprintf(out, n, "%s", clean);
+    free(clean);
+    return ok ? 0 : -1;
+}
+
+static JVal *settings_obj_from_config(const Config *c) {
+    JVal *settings = j_obj();
+    for (int i = 0; i < config_setting_count(); i++) {
+        char value[64];
+        config_setting_value(c, i, value, sizeof value);
+        j_obj_set(settings, SETTINGS[i].key,
+                  SETTINGS[i].kind == SETTING_MODE ? j_str(value) : j_bool(!strcmp(value, "on")));
+    }
+    return settings;
+}
+
+static int profile_validate(JVal *settings, char *err, size_t errn) {
+    if (!settings || settings->t != J_OBJ) {
+        snprintf(err, errn, "profile settings must be an object");
+        return -1;
+    }
+    for (size_t i = 0; i < settings->n; i++) {
+        const char *key = settings->keys[i];
+        JVal *raw = settings->items[i];
+        int index = config_setting_find(key);
+        if (index < 0) {
+            snprintf(err, errn, "unknown setting \"%s\"", key);
+            return -1;
+        }
+        char value[64] = "";
+        if (raw->t == J_BOOL) snprintf(value, sizeof value, "%s", raw->boolean ? "on" : "off");
+        else if (raw->t == J_STR) snprintf(value, sizeof value, "%s", raw->str);
+        else {
+            snprintf(err, errn, "%s must be a string or boolean", key);
+            return -1;
+        }
+        char reason[160];
+        if (config_setting_validate(index, value, reason, sizeof reason) != 0) {
+            snprintf(err, errn, "%s", reason);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+int config_profile_save(const Config *c, const char *profiles_path, const char *name,
+                        char *err, size_t errn) {
+    char clean[FDX_PROFILE_NAME_MAX];
+    if (profile_name(name, clean, sizeof clean) != 0) {
+        snprintf(err, errn, "profile name must be 1-%d printable characters", FDX_PROFILE_NAME_MAX - 1);
+        return -1;
+    }
+    JVal *root = profiles_load(profiles_path, err, errn);
+    if (!root) return -1;
+    JVal *profiles = j_obj_get(root, "profiles");
+    j_obj_set(profiles, clean, settings_obj_from_config(c));
+    j_obj_set(root, "active", j_str(clean));
+    int rc = profiles_store(profiles_path, root);
+    if (rc != 0) snprintf(err, errn, "could not write profiles file");
+    return rc;
+}
+
+int config_profile_list(const char *profiles_path, char names[][FDX_PROFILE_NAME_MAX],
+                        int max, char *active, size_t active_n, char *err, size_t errn) {
+    JVal *root = profiles_load(profiles_path, err, errn);
+    if (!root) return -1;
+    JVal *profiles = j_obj_get(root, "profiles");
+    int count = 0;
+    for (size_t i = 0; i < profiles->n; i++) {
+        char reason[160];
+        if (profile_validate(profiles->items[i], reason, sizeof reason) != 0) {
+            snprintf(err, errn, "profile \"%s\": %s", profiles->keys[i], reason);
+            j_free(root);
+            return -1;
+        }
+        if (names && count < max)
+            snprintf(names[count], FDX_PROFILE_NAME_MAX, "%s", profiles->keys[i]);
+        count++;
+    }
+    if (active && active_n) snprintf(active, active_n, "%s", j_as_str(j_obj_get(root, "active"), ""));
+    j_free(root);
+    return count;
+}
+
+int config_profile_preview(const Config *c, const char *profiles_path, const char *name,
+                           char *preview, size_t n, char *err, size_t errn) {
+    char clean[FDX_PROFILE_NAME_MAX];
+    if (profile_name(name, clean, sizeof clean) != 0) {
+        snprintf(err, errn, "invalid profile name");
+        return -1;
+    }
+    JVal *root = profiles_load(profiles_path, err, errn);
+    if (!root) return -1;
+    JVal *target = j_obj_get(j_obj_get(root, "profiles"), clean);
+    if (!target) {
+        snprintf(err, errn, "profile \"%s\" not found", clean);
+        j_free(root);
+        return -1;
+    }
+    char reason[160];
+    if (profile_validate(target, reason, sizeof reason) != 0) {
+        snprintf(err, errn, "profile \"%s\": %s", clean, reason);
+        j_free(root);
+        return -1;
+    }
+    char *settings_dump = j_dump(target);
+    if (!settings_dump) { j_free(root); return -1; }
+    Sb document; sb_init(&document);
+    sb_addf(&document, "{\"settings\":%s}", settings_dump);
+    free(settings_dump);
+    int changes = config_settings_preview_json(c, document.s, "replace", preview, n, err, errn);
+    sb_free(&document);
+    j_free(root);
+    return changes;
+}
+
+int config_profile_apply(Config *c, const char *profiles_path, const char *name,
+                         const char *settings_path, char *preview, size_t n,
+                         char *err, size_t errn) {
+    char clean[FDX_PROFILE_NAME_MAX];
+    if (profile_name(name, clean, sizeof clean) != 0) {
+        snprintf(err, errn, "invalid profile name");
+        return -1;
+    }
+    JVal *root = profiles_load(profiles_path, err, errn);
+    if (!root) return -1;
+    JVal *profiles = j_obj_get(root, "profiles");
+    JVal *target = j_obj_get(profiles, clean);
+    if (!target) {
+        snprintf(err, errn, "profile \"%s\" not found", clean);
+        j_free(root);
+        return -1;
+    }
+    char reason[160];
+    if (profile_validate(target, reason, sizeof reason) != 0) {
+        snprintf(err, errn, "profile \"%s\": %s", clean, reason);
+        j_free(root);
+        return -1;
+    }
+    char *settings_dump = j_dump(target);
+    if (!settings_dump) { j_free(root); return -1; }
+    Sb document; sb_init(&document);
+    sb_addf(&document, "{\"settings\":%s}", settings_dump);
+    free(settings_dump);
+
+    Config backup = *c;
+    int changes = config_settings_import_save(c, document.s, "replace", settings_path,
+                                              preview, n, err, errn);
+    sb_free(&document);
+    if (changes < 0) {
+        *c = backup;
+        j_free(root);
+        return -1;
+    }
+    j_obj_set(root, "active", j_str(clean));
+    if (profiles_store(profiles_path, root) != 0) {
+        *c = backup;
+        (void)config_settings_save_all(&backup, settings_path);
+        snprintf(err, errn, "could not update the active profile");
+        return -1;
+    }
+    return changes;
+}
+
+int config_profile_rename(const char *profiles_path, const char *from, const char *to,
+                          char *err, size_t errn) {
+    char old_name[FDX_PROFILE_NAME_MAX], new_name[FDX_PROFILE_NAME_MAX];
+    if (profile_name(from, old_name, sizeof old_name) != 0 || profile_name(to, new_name, sizeof new_name) != 0) {
+        snprintf(err, errn, "profile names must be 1-%d printable characters", FDX_PROFILE_NAME_MAX - 1);
+        return -1;
+    }
+    if (!strcmp(old_name, new_name)) return 0;
+    JVal *root = profiles_load(profiles_path, err, errn);
+    if (!root) return -1;
+    JVal *profiles = j_obj_get(root, "profiles");
+    if (j_obj_get(profiles, new_name)) {
+        snprintf(err, errn, "profile \"%s\" already exists", new_name);
+        j_free(root);
+        return -1;
+    }
+    JVal *moved = j_obj_take(profiles, old_name);
+    if (!moved) {
+        snprintf(err, errn, "profile \"%s\" not found", old_name);
+        j_free(root);
+        return -1;
+    }
+    j_obj_set(profiles, new_name, moved);
+    if (!strcmp(j_as_str(j_obj_get(root, "active"), ""), old_name))
+        j_obj_set(root, "active", j_str(new_name));
+    int rc = profiles_store(profiles_path, root);
+    if (rc != 0) snprintf(err, errn, "could not write profiles file");
+    return rc;
+}
+
+int config_profile_delete(const char *profiles_path, const char *name, char *err, size_t errn) {
+    char clean[FDX_PROFILE_NAME_MAX];
+    if (profile_name(name, clean, sizeof clean) != 0) {
+        snprintf(err, errn, "invalid profile name");
+        return -1;
+    }
+    JVal *root = profiles_load(profiles_path, err, errn);
+    if (!root) return -1;
+    JVal *profiles = j_obj_get(root, "profiles");
+    JVal *removed = j_obj_take(profiles, clean);
+    if (!removed) {
+        snprintf(err, errn, "profile \"%s\" not found", clean);
+        j_free(root);
+        return -1;
+    }
+    j_free(removed);
+    if (!strcmp(j_as_str(j_obj_get(root, "active"), ""), clean))
+        j_obj_set(root, "active", j_str(""));
+    int rc = profiles_store(profiles_path, root);
+    if (rc != 0) snprintf(err, errn, "could not write profiles file");
+    return rc;
+}
+
+int config_profile_clear_active(const char *profiles_path) {
+    if (!profiles_path || access(profiles_path, F_OK) != 0) return 0;
+    char err[160];
+    JVal *root = profiles_load(profiles_path, err, sizeof err);
+    if (!root) return -1;
+    if (!strcmp(j_as_str(j_obj_get(root, "active"), ""), "")) { j_free(root); return 0; }
+    j_obj_set(root, "active", j_str(""));
+    return profiles_store(profiles_path, root);
 }
 
 /* ---- permission rule storage (shared with permissions.c) ---- */
