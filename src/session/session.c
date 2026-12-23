@@ -250,6 +250,7 @@ int sess_run(FdxSession *s) {
         }
     }
     if (s->eng) {
+        s->eng->start_source = restored ? "resume" : "startup";
         s->eng->ep = epersist_open(s->project, s->id);
         int engine_restored = epersist_load(s->eng);
         if (engine_restored)
