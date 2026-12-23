@@ -132,6 +132,13 @@ wrapped. Inline code carries no extra color or attribute in the reference
 capture, so fdx keeps it plain; a terminal without hyperlink support simply
 shows the label text (graceful fallback).
 
+Images keep their text and source: `![alt](src)` renders as `alt (src)`,
+matching the reference capture (`research/fdx/parity-markdown/cc-images.ansi`);
+the source is shown even when it is a relative path. Only real URL schemes
+(http, https, mailto) become OSC8 hyperlinks - a relative file link stays
+plain text (`ux_link_scheme_allowed`), so a click can never hand an arbitrary
+scheme to the terminal.
+
 ## Tool rows and reply continuation
 
 Consecutive calls of one tool collapse to a single row that reads like the

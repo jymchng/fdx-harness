@@ -227,7 +227,7 @@ static void test_inline_link(void) {
     Conv c;
     conv_init(&c);
     Msg *m = conv_add_agent(&c);
-    const char *src = "before [link](https://example.com) after";
+    const char *src = "before [link](https://example.com) after [rel](README.md) end";
     msg_append(m, src, strlen(src));
     SegLine **lines = NULL;
     size_t n = conv_build_lines(&c, 80, NULL, 0, &lines);
@@ -522,6 +522,10 @@ int main(void) {
     }
     {
         /* fenced code: fences dropped, 2-space indent plus own indentation */
+        /* an image keeps its alt and source, like the reference */
+        char *img = render_md("![alt text](https://example.com/pic.png)", 80);
+        CHECK(has(img, "alt text (https://example.com/pic.png)"));
+        free(img);
         char *o = render_md("```c\nint main(void) {\n    return 0;\n}\n```", 80);
         CHECK(has(o, "● int main(void) {\n"));
         CHECK(has(o, "\n      return 0;\n"));

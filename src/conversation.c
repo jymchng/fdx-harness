@@ -473,8 +473,17 @@ static void md_inline_range(Sb *b, Sb *mask, int attrs, const char *s,
                 size_t e = q + 2;
                 while (e < to && s[e] != ')') e++;
                 if (e < to) {
-                    if (q == lb) em_add(b, mask, s + q + 2, e - q - 2, attrs);   /* empty label: url */
-                    else md_inline_range(b, mask, attrs, s, lb, q, depth + 1);
+                    if (c == '!') {
+                        /* an image keeps its source visible: alt (url) */
+                        if (q > lb) md_inline_range(b, mask, attrs, s, lb, q, depth + 1);
+                        em_add(b, mask, " (", 2, attrs);
+                        em_add(b, mask, s + q + 2, e - q - 2, attrs);
+                        em_ch(b, mask, ')', attrs);
+                    } else if (q == lb) {
+                        em_add(b, mask, s + q + 2, e - q - 2, attrs);   /* empty label: url */
+                    } else {
+                        md_inline_range(b, mask, attrs, s, lb, q, depth + 1);
+                    }
                     i = e + 1;
                     continue;
                 }
@@ -976,9 +985,12 @@ static void md_collect_links(const char *text, MdLink **out, size_t *n) {
 }
 
 static void md_apply_links(SegLines *out, size_t start, MdLink *links, size_t n) {
-    for (size_t k = 0; k < n; k++)
+    for (size_t k = 0; k < n; k++) {
+        /* only real URL schemes become OSC8 links; a relative path stays text */
+        if (!ux_link_scheme_allowed(links[k].url)) continue;
         for (size_t i = start; i < out->n; i++)
             segline_set_link(&out->lines[i], links[k].label, links[k].url);
+    }
 }
 
 static void md_render(SegLines *out, int width, const char *text, int cont) {
