@@ -45,6 +45,7 @@ static void sh_quote(char *out, size_t n, const char *s);
 static void app_shell_state_save(App *ap);
 static void app_shell_state_restore(App *ap);
 static void app_shell_profiles_path(char *buf, size_t n);
+static int shell_cwd_valid(const char *path, char *out, size_t n);
 
 static JVal *team_agent_by_name(App *ap, const char *name);
 static void team_mark_acked(App *ap, const char *name);
@@ -2110,21 +2111,52 @@ static void app_shell_state_restore(App *ap) {
     else if (!getcwd(ap->shell_cwd, sizeof ap->shell_cwd)) snprintf(ap->shell_cwd, sizeof ap->shell_cwd, ".");
     snprintf(ap->shell_prev_cwd, sizeof ap->shell_prev_cwd, "%.1023s", ap->shell_cwd);
     ap->shell_nexports = 0;
-    if (!ap->cfg.persist_shell) return;
-    char path[1200];
-    app_shell_state_path(ap, path, sizeof path);
-    if (!path[0] || access(path, F_OK) != 0) return;
-    char cwd[1024], exports[SHELLSTATE_MAX_EXPORTS][SHELLSTATE_EXPORT_LEN];
-    int n = shellstate_load(path, cwd, sizeof cwd, exports, SHELLSTATE_MAX_EXPORTS);
-    if (n < 0) { sys_msg_error(ap, "saved shell state is corrupt; starting from the project root."); return; }
-    if (cwd[0]) snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%s", cwd);
-    snprintf(ap->shell_prev_cwd, sizeof ap->shell_prev_cwd, "%.1023s", ap->shell_cwd);
-    for (int i = 0; i < n && i < SHELLSTATE_MAX_EXPORTS; i++) snprintf(ap->shell_exports[i], sizeof ap->shell_exports[i], "%.255s", exports[i]);
-    ap->shell_nexports = n;
-    if (cwd[0] || n > 0) {
-        char notice[1200];
-        ux_shell_restored_notice(ap->shell_cwd, n, notice, sizeof notice);
-        sys_msg(ap, notice);
+    if (ap->cfg.persist_shell) {
+        char path[1200];
+        app_shell_state_path(ap, path, sizeof path);
+        if (path[0] && access(path, F_OK) == 0) {
+            char cwd[1024], exports[SHELLSTATE_MAX_EXPORTS][SHELLSTATE_EXPORT_LEN];
+            int n = shellstate_load(path, cwd, sizeof cwd, exports, SHELLSTATE_MAX_EXPORTS);
+            if (n < 0) {
+                sys_msg_error(ap, "saved shell state is corrupt; starting from the project root.");
+            } else {
+                char resolved[4096];
+                if (cwd[0] && shell_cwd_valid(cwd, resolved, sizeof resolved))
+                    snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%.1023s", resolved);
+                else if (cwd[0])
+                    sys_msg_error(ap, "saved shell cwd is gone; using the project root.");
+                snprintf(ap->shell_prev_cwd, sizeof ap->shell_prev_cwd, "%.1023s", ap->shell_cwd);
+                for (int i = 0; i < n && i < SHELLSTATE_MAX_EXPORTS; i++)
+                    snprintf(ap->shell_exports[i], sizeof ap->shell_exports[i], "%.255s", exports[i]);
+                ap->shell_nexports = n;
+                if (cwd[0] || n > 0) {
+                    char notice[1200];
+                    ux_shell_restored_notice(ap->shell_cwd, n, notice, sizeof notice);
+                    sys_msg(ap, notice);
+                }
+                return;      /* saved session state wins over the default */
+            }
+        }
+    }
+    char def[SHELLSTATE_PROFILE_NAME] = "";
+    if (ap->cfg.persist_shell &&
+        shellstate_profile_default(profiles, def, sizeof def) == 0 && def[0]) {
+        char cwd[1024], exports[SHELLSTATE_MAX_EXPORTS][SHELLSTATE_EXPORT_LEN];
+        int n = shellstate_profile_apply(profiles, def, cwd, sizeof cwd, exports, SHELLSTATE_MAX_EXPORTS);
+        if (n >= 0) {
+            char resolved[4096];
+            if (cwd[0] && shell_cwd_valid(cwd, resolved, sizeof resolved))
+                snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%.1023s", resolved);
+            else if (cwd[0])
+                sys_msg_error(ap, xstrdupf("default shell profile cwd is gone (%s); using the project root.", cwd));
+            snprintf(ap->shell_prev_cwd, sizeof ap->shell_prev_cwd, "%.1023s", ap->shell_cwd);
+            for (int i = 0; i < n && i < SHELLSTATE_MAX_EXPORTS; i++)
+                snprintf(ap->shell_exports[i], sizeof ap->shell_exports[i], "%.255s", exports[i]);
+            ap->shell_nexports = n;
+            snprintf(ap->shell_profile, sizeof ap->shell_profile, "%s", def);
+            (void)shellstate_profile_set_active(profiles, def);
+            sys_msg(ap, xstrdupf("default shell profile \"%s\" applied (cwd %s, %d exports).", def, ap->shell_cwd, n));
+        }
     }
 }
 
@@ -2174,7 +2206,71 @@ static void app_shell_profile_handle(App *ap, int action, const char *name) {
         sb_free(&b);
         return;
     }
+    if (action == ED_SHELL_PROFILE_EXPORT) {
+        char json[4096];
+        if (shellstate_profile_export(path, clean[0] ? clean : NULL, json, sizeof json) == 0)
+            sys_msg(ap, json);
+        else
+            sys_msg_error(ap, "Could not export shell profiles.");
+        return;
+    }
+    if (action == ED_SHELL_PROFILE_IMPORT) {
+        if (strlen(name) >= SHELLSTATE_IMPORT_MAX) {
+            sys_msg_error(ap, xstrdupf("Profile import is too large (max %d bytes).",
+                                       SHELLSTATE_IMPORT_MAX - 1));
+            return;
+        }
+        char err[192] = "";
+        int changes = shellstate_profile_import_preview(path, name, ap->profile_import_preview,
+                                                        sizeof ap->profile_import_preview,
+                                                        err, sizeof err);
+        if (changes < 0) { sys_msg_error(ap, xstrdupf("Profile import rejected: %s", err)); return; }
+        snprintf(ap->profile_import_json, sizeof ap->profile_import_json, "%s", name);
+        ap->profile_import_ready = 1;
+        sys_msg(ap, xstrdupf("Profile import preview (%d change%s):\n%sRun /profile import_apply to apply or /profile import_cancel to discard.",
+                             changes, changes == 1 ? "" : "s", ap->profile_import_preview));
+        return;
+    }
+    if (action == ED_SHELL_PROFILE_IMPORT_APPLY) {
+        if (!ap->profile_import_ready) { sys_msg_error(ap, "No profile import preview is pending."); return; }
+        char err[192] = "";
+        int changes = shellstate_profile_import(path, ap->profile_import_json,
+                                                ap->profile_import_preview,
+                                                sizeof ap->profile_import_preview, err, sizeof err);
+        ap->profile_import_ready = 0;
+        if (changes < 0) sys_msg_error(ap, xstrdupf("Profile import failed: %s", err));
+        else sys_msg(ap, xstrdupf("Imported %d profile change%s:\n%s", changes, changes == 1 ? "" : "s",
+                                  ap->profile_import_preview));
+        return;
+    }
+    if (action == ED_SHELL_PROFILE_IMPORT_CANCEL) {
+        ap->profile_import_ready = 0;
+        ap->profile_import_preview[0] = 0;
+        sys_msg(ap, "Pending profile import discarded.");
+        return;
+    }
     if (!clean[0]) { sys_msg_error(ap, "A profile name is required."); return; }
+    if (action == ED_SHELL_PROFILE_DEFAULT) {
+        if (shellstate_profile_set_default(path, clean) != 0) sys_msg_error(ap, xstrdupf("No shell profile named \"%s\".", clean));
+        else sys_msg(ap, xstrdupf("Default shell profile set to \"%s\".", clean));
+        return;
+    }
+    if (action == ED_SHELL_PROFILE_RENAME) {
+        char *space = strchr(clean, ' ');
+        if (!space) { space = strchr(clean, '\t'); }
+        if (!space) { sys_msg_error(ap, "Usage: profile rename OLD NEW"); return; }
+        *space = 0;
+        char *to = space + 1;
+        while (*to == ' ' || *to == '\t') to++;
+        if (!*to) { sys_msg_error(ap, "Usage: profile rename OLD NEW"); return; }
+        if (shellstate_profile_rename(path, clean, to) != 0) {
+            sys_msg_error(ap, "Could not rename the profile (name may already exist).");
+            return;
+        }
+        if (!strcmp(ap->shell_profile, clean)) snprintf(ap->shell_profile, sizeof ap->shell_profile, "%s", to);
+        sys_msg(ap, xstrdupf("Renamed shell profile \"%s\" to \"%s\".", clean, to));
+        return;
+    }
     if (action == ED_SHELL_PROFILE_SAVE) {
         if (!ap->shell_cwd[0]) { sys_msg_error(ap, "Shell state is not initialized yet."); return; }
         if (shellstate_profile_save(path, clean, ap->shell_cwd, ap->shell_exports, ap->shell_nexports) != 0) {

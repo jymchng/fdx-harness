@@ -298,6 +298,12 @@ int ed_shell_profile_parse(const char *cmd, int *action, const char **name) {
     if (*p && *p != ' ' && *p != '\t') return 0;
     while (*p == ' ' || *p == '\t') p++;
     if (!*p) { if (action) *action = ED_SHELL_PROFILE_LIST; return 1; }
+    if (!strncmp(p, "import=", 7)) {
+        if (!p[7]) return 0;
+        if (action) *action = ED_SHELL_PROFILE_IMPORT;
+        if (name) *name = p + 7;
+        return 1;
+    }
     char verb[16];
     size_t len = 0;
     while (p[len] && p[len] != ' ' && p[len] != '\t' && len + 1 < sizeof verb) len++;
@@ -307,10 +313,16 @@ int ed_shell_profile_parse(const char *cmd, int *action, const char **name) {
     int act = !strcmp(verb, "save") ? ED_SHELL_PROFILE_SAVE
             : !strcmp(verb, "list") ? ED_SHELL_PROFILE_LIST
             : !strcmp(verb, "apply") ? ED_SHELL_PROFILE_APPLY
-            : !strcmp(verb, "delete") ? ED_SHELL_PROFILE_DELETE : ED_SHELL_PROFILE_NONE;
+            : !strcmp(verb, "delete") ? ED_SHELL_PROFILE_DELETE
+            : !strcmp(verb, "export") ? ED_SHELL_PROFILE_EXPORT
+            : !strcmp(verb, "import_apply") ? ED_SHELL_PROFILE_IMPORT_APPLY
+            : !strcmp(verb, "import_cancel") ? ED_SHELL_PROFILE_IMPORT_CANCEL
+            : !strcmp(verb, "default") ? ED_SHELL_PROFILE_DEFAULT
+            : !strcmp(verb, "rename") ? ED_SHELL_PROFILE_RENAME : ED_SHELL_PROFILE_NONE;
     if (act == ED_SHELL_PROFILE_NONE) return 0;
     if ((act == ED_SHELL_PROFILE_SAVE || act == ED_SHELL_PROFILE_APPLY ||
-         act == ED_SHELL_PROFILE_DELETE) && !*p) return 0;
+         act == ED_SHELL_PROFILE_DELETE || act == ED_SHELL_PROFILE_DEFAULT ||
+         act == ED_SHELL_PROFILE_RENAME) && !*p) return 0;
     if (action) *action = act;
     if (name) *name = p;
     return 1;
