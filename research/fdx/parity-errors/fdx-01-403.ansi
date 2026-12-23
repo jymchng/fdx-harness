@@ -1,0 +1,32 @@
+[1m ▟██████▙  fdx 4.0.54[0m
+[1m █  ✻   █  [0msession-54b96db8 ✗ · gpt-6-luna
+[1m ▜██████▛  [0;2m/data/tmp/parity-errors-fdx[0m
+
+[1m> [0mMOCK_FAULT=403x10
+
+● injected mock fault 403 The endpoint refused the API key for provider 'gw'. Run fdx auth set gw or
+  set GW_API_KEY, then try again.
+[1m⏺ Run failed  ✗[0m
+  ⎿ provider error
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m> [0;7mT[0;2mry "how does this project work?"[0m
+────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

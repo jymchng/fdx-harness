@@ -9,6 +9,8 @@
  * crash isolation, stale cleanup, stop, restart with preserved history. */
 #include "../src/session/manager.h"
 #include "../src/session/session.h"
+#include "../src/session/respawn.h"
+#include "../src/session/actions.h"
 #include "../src/ipc/ipc.h"
 #include "../src/util.h"
 #include <stdio.h>
@@ -238,6 +240,50 @@ int main(void) {
     /* ============ discovery reflects real processes (PRD 6.3) ============ */
     CHECK(smgr_discover(&mgr) >= 0);
     CHECK(smgr_ping_all(&mgr) == 0);             /* all stopped/killed */
+
+    /* ============ bounded auto-respawn policy (card AH) ============ */
+    Respawn rp;
+    respawn_init(&rp, 1);
+    CHECK(respawn_ready(&rp, 0));
+    respawn_started(&rp, 1000);
+    CHECK(rp.attempts == 1 && !respawn_ready(&rp, 1000));
+    respawn_result(&rp, 0, 1000);
+    CHECK(!respawn_ready(&rp, 2999));            /* 2s backoff */
+    CHECK(respawn_ready(&rp, 3000));
+    respawn_started(&rp, 3000);
+    respawn_result(&rp, 0, 3000);
+    CHECK(!respawn_ready(&rp, 6999));            /* 4s backoff */
+    CHECK(respawn_ready(&rp, 7000));
+    respawn_started(&rp, 7000);
+    respawn_result(&rp, 0, 7000);
+    CHECK(rp.attempts == RESPAWN_MAX_ATTEMPTS);
+    CHECK(!respawn_ready(&rp, 1000000));         /* budget exhausted */
+    CHECK(strstr(rp.note, "giving up") != NULL);
+    respawn_init(&rp, 0);
+    CHECK(!respawn_ready(&rp, 0));               /* opt-out */
+    respawn_init(&rp, 1);
+    respawn_started(&rp, 0);
+    respawn_result(&rp, 1, 0);
+    CHECK(!respawn_ready(&rp, 14999));           /* startup grace */
+    CHECK(respawn_ready(&rp, 15000));            /* still bounded */
+    CHECK(respawn_backoff_ms(1) == RESPAWN_BASE_MS);
+    CHECK(respawn_backoff_ms(2) == 2 * RESPAWN_BASE_MS);
+    CHECK(respawn_backoff_ms(20) == RESPAWN_MAX_MS);
+    /* ============ two-step stop confirmation (card AI) ============ */
+    StopConfirm sc;
+    stop_confirm_clear(&sc);
+    CHECK(stop_confirm_hit(&sc, "aaaaaaaa", 1000) == 0);   /* not armed */
+    stop_confirm_arm(&sc, "aaaaaaaa", 1000);
+    CHECK(stop_confirm_active(&sc, "aaaaaaaa", 1000));
+    CHECK(!stop_confirm_active(&sc, "bbbbbbbb", 1000));    /* per-session */
+    CHECK(stop_confirm_hit(&sc, "bbbbbbbb", 1000) == 0);    /* wrong id: no-op */
+    CHECK(sc.armed);
+    CHECK(stop_confirm_hit(&sc, "aaaaaaaa", 1500) == 1);    /* second press */
+    CHECK(!sc.armed);
+    stop_confirm_arm(&sc, "aaaaaaaa", 1000);
+    CHECK(stop_confirm_hit(&sc, "aaaaaaaa",
+                           1000 + STOP_CONFIRM_TIMEOUT_MS + 1) == -1);  /* expired */
+    CHECK(!sc.armed);
 
     smgr_free(&mgr);
     system("rm -rf " PROJ_A " " PROJ_B " " PROJ_C " /tmp/fdx-test-sessions-rt");
