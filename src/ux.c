@@ -64,6 +64,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/rename",      "<name>",    "Rename this session", 0 },
     { "/resume",      "",          "Open the session picker", 0 },
     { "/rewind",      "",          "Restore conversation/code to a checkpoint", 0 },
+    { "/changelog",   "[N]",       "Show the project changelog", 0 },
     { "/autocompact", "[on|off|N]", "Toggle automatic context compaction", 0 },
     { "/copy",        "[N]",       "Copy the Nth latest reply to the clipboard", 0 },
     { "/export",      "[file]",    "Export the conversation to a file", 0 },
@@ -2773,6 +2774,25 @@ void ux_job_row(int id, int running, int exit_code, const char *cmd, char *buf, 
     if (!buf || n == 0) return;
     if (running) snprintf(buf, n, "%%%d running · %s", id, cmd ? cmd : "");
     else snprintf(buf, n, "%%%d exit %d · %s", id, exit_code, cmd ? cmd : "");
+}
+
+char *ux_excerpt_lines(const char *text, size_t max_lines) {
+    if (!text) return xstrdup("");
+    if (max_lines == 0) max_lines = 1;
+    const char *p = text, *cut = text;
+    size_t lines = 0;
+    while (*p && lines < max_lines) {
+        const char *nl = strchr(p, '\n');
+        if (!nl) { cut = p + strlen(p); break; }
+        cut = nl + 1;
+        p = nl + 1;
+        lines++;
+    }
+    if (!*cut) return xstrdup(text);
+    Sb b; sb_init(&b);
+    sb_addn(&b, text, (size_t)(cut - text));
+    sb_add(&b, "…\n");
+    return b.s;
 }
 
 size_t ux_common_prefix(char *const *items, size_t n, char *out, size_t cap) {

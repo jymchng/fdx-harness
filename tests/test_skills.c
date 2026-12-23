@@ -358,6 +358,18 @@ static void test_user_invocable(void) {
     skills_free(&set);
 }
 
+static void test_invoke(void) {
+    reset_dirs();
+    write_skill(g_proj, ".fdx/skills/greet",
+        "---\nname: greet\ndescription: Greet.\n---\nSay hello to $ARGUMENTS.\n");
+    char err[128] = "";
+    char *out = skills_invoke(g_proj, "greet", "world", err, sizeof err);
+    CHECK(out && strstr(out, "Skill: greet") && strstr(out, "Say hello to world."));
+    free(out);
+    out = skills_invoke(g_proj, "missing", NULL, err, sizeof err);
+    CHECK(out == NULL && strstr(err, "missing"));
+}
+
 int main(void) {
     snprintf(g_home, sizeof g_home, "/tmp/fdx-test-skills-home-%ld", (long)getpid());
     snprintf(g_proj, sizeof g_proj, "/tmp/fdx-test-skills-proj-%ld", (long)getpid());
@@ -371,6 +383,7 @@ int main(void) {
     test_arguments_and_command_files();
     test_user_invocable();
     test_command_lookup();
+    test_invoke();
 
     char cmd[2200];
     snprintf(cmd, sizeof cmd, "rm -rf '%s' '%s'", g_home, g_proj);
