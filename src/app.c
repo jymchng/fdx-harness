@@ -23,6 +23,7 @@
 #include "util.h"
 #include "conversation.h"
 #include "diffutil.h"
+#include "shellstate.h"
 #include "agent/provider_registry.h"
 #include "auth.h"
 #include "trust.h"
@@ -41,6 +42,8 @@
 /* ---- helpers ---- */
 static void toast(App *ap, UxToastKind kind, const char *text);
 static void sh_quote(char *out, size_t n, const char *s);
+static void app_shell_state_save(App *ap);
+static void app_shell_state_restore(App *ap);
 
 static JVal *team_agent_by_name(App *ap, const char *name);
 static void team_mark_acked(App *ap, const char *name);
@@ -524,6 +527,7 @@ static int attach_and_open(App *ap, TuiSession *t) {
     ap->state = ST_CONVERSATION;
     /* A pinned session keeps its palette; otherwise the global theme wins. */
     (void)ux_theme_apply_name(t->theme[0] ? t->theme : ap->cfg.theme);
+    app_shell_state_restore(ap);
     int um = ux_mode_from_name(t->mode);
     if (um >= 0) ap->mode = (UxMode)um;   /* reattach shows the true mode */
     app_popup_close(ap);
@@ -2077,6 +2081,44 @@ static void shell_job_foreground(App *ap, int id) {
     shell_job_show(ap, id);
 }
 
+static void app_shell_state_path(App *ap, char *buf, size_t n) {
+    if (!ap->cur || !ap->smgr.rt.base[0]) { if (buf && n) buf[0] = 0; return; }
+    snprintf(buf, n, "%s/shell-%s.json", ap->smgr.rt.base, ap->cur->id);
+}
+
+static void app_shell_state_save(App *ap) {
+    if (!ap->cfg.persist_shell) return;
+    char path[1200];
+    app_shell_state_path(ap, path, sizeof path);
+    if (!path[0]) return;
+    (void)shellstate_save(path, ap->shell_cwd, ap->shell_exports, ap->shell_nexports);
+}
+
+/* Per-session state: start from the project root, then opt in to the stored
+ * file. Switching sessions therefore never leaks another session's cwd. */
+static void app_shell_state_restore(App *ap) {
+    if (ap->root && ap->root[0]) snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%s", ap->root);
+    else if (!getcwd(ap->shell_cwd, sizeof ap->shell_cwd)) snprintf(ap->shell_cwd, sizeof ap->shell_cwd, ".");
+    snprintf(ap->shell_prev_cwd, sizeof ap->shell_prev_cwd, "%.1023s", ap->shell_cwd);
+    ap->shell_nexports = 0;
+    if (!ap->cfg.persist_shell) return;
+    char path[1200];
+    app_shell_state_path(ap, path, sizeof path);
+    if (!path[0] || access(path, F_OK) != 0) return;
+    char cwd[1024], exports[SHELLSTATE_MAX_EXPORTS][SHELLSTATE_EXPORT_LEN];
+    int n = shellstate_load(path, cwd, sizeof cwd, exports, SHELLSTATE_MAX_EXPORTS);
+    if (n < 0) { sys_msg_error(ap, "saved shell state is corrupt; starting from the project root."); return; }
+    if (cwd[0]) snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%s", cwd);
+    snprintf(ap->shell_prev_cwd, sizeof ap->shell_prev_cwd, "%.1023s", ap->shell_cwd);
+    for (int i = 0; i < n && i < 16; i++) snprintf(ap->shell_exports[i], sizeof ap->shell_exports[i], "%.255s", exports[i]);
+    ap->shell_nexports = n;
+    if (cwd[0] || n > 0) {
+        char notice[1200];
+        ux_shell_restored_notice(ap->shell_cwd, n, notice, sizeof notice);
+        sys_msg(ap, notice);
+    }
+}
+
 void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
     int job_kind = ED_SHELL_RUN, job_id = 0;
     ed_shell_job_parse(cmd, &job_kind, &job_id);
@@ -2117,6 +2159,7 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
             }
             snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%.1023s", resolved);
             snprintf(ap->shell_prev_cwd, sizeof ap->shell_prev_cwd, "%s", old);
+            app_shell_state_save(ap);
             sys_msg(ap, xstrdupf("shell cwd = %s%s", ap->shell_cwd, from_prev ? " (previous)" : ""));
             return;
         }
@@ -2154,6 +2197,7 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
             for (int i = found; i + 1 < ap->shell_nexports; i++)
                 memcpy(ap->shell_exports[i], ap->shell_exports[i + 1], sizeof ap->shell_exports[i]);
             ap->shell_nexports--;
+            app_shell_state_save(ap);
             sys_msg(ap, xstrdupf("unset %s", name));
             return;
         }
@@ -2161,7 +2205,10 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
             ap->shell_nexports = 0;
             if (ap->root && ap->root[0]) snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%s", ap->root);
             else snprintf(ap->shell_cwd, sizeof ap->shell_cwd, ".");
-            snprintf(ap->shell_prev_cwd, sizeof ap->shell_prev_cwd, "%s", ap->shell_cwd);
+            snprintf(ap->shell_prev_cwd, sizeof ap->shell_prev_cwd, "%.1023s", ap->shell_cwd);
+            char path[1200];
+            app_shell_state_path(ap, path, sizeof path);
+            if (path[0]) (void)shellstate_clear(path);
             sys_msg(ap, xstrdupf("shell state reset: cwd = %s, exports cleared", ap->shell_cwd));
             return;
         }
@@ -2185,6 +2232,7 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
                 at = ap->shell_nexports++;
             }
             snprintf(ap->shell_exports[at], sizeof ap->shell_exports[at], "%s", entry);
+            app_shell_state_save(ap);
             char shown[256];
             ux_env_redact(name, value, shown, sizeof shown);
             sys_msg(ap, xstrdupf("exported %s=%s", name, shown));

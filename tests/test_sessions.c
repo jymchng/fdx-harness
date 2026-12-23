@@ -8,6 +8,7 @@
  * Plus session lifecycle tests (PRD 23.3): attach/detach, controller lease,
  * crash isolation, stale cleanup, stop, restart with preserved history. */
 #include "../src/session/manager.h"
+#include "../src/shellstate.h"
 #include "../src/session/session.h"
 #include "../src/session/respawn.h"
 #include "../src/session/actions.h"
@@ -556,6 +557,20 @@ int main(void) {
     CHECK(stop_confirm_hit(&sc, "aaaaaaaa",
                            1000 + STOP_CONFIRM_TIMEOUT_MS + 1) == -1);  /* expired */
     CHECK(!sc.armed);
+
+    /* ============ opt-in shell state persistence ============ */
+    {
+        const char *state = "/tmp/fdx-test-shellstate.json";
+        char ex[8][256] = { "A=1", "TOKEN=secret", "B=2", "" };
+        CHECK(shellstate_save(state, "/tmp", ex, 3) == 0);
+        char cwd[1024], got[8][256];
+        int n = shellstate_load(state, cwd, sizeof cwd, got, 8);
+        CHECK(strcmp(cwd, "/tmp") == 0);
+        CHECK(n == 2 && !strcmp(got[0], "A=1") && !strcmp(got[1], "B=2"));
+        FILE *cf = fopen(state, "w"); CHECK(cf != NULL); fputs("{bad", cf); fclose(cf);
+        CHECK(shellstate_load(state, cwd, sizeof cwd, got, 8) == -1);
+        CHECK(shellstate_clear(state) == 0);
+    }
 
     smgr_free(&mgr);
     system("rm -rf " PROJ_A " " PROJ_B " " PROJ_C " /tmp/fdx-test-sessions-rt");
