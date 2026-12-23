@@ -100,7 +100,7 @@ fdx's `/new` creates a session.
 | --- | --- | --- |
 | `/help` `/clear` `/compact` `/config` `/context` `/model` `/status` `/exit` `/permissions` `/theme` `/rename` `/resume` `/export` `/doctor` `/memory` `/tasks` `/agents` `/diff` | implemented (fdx semantics, CC names/UX) | Exact/Equivalent |
 | `/add-dir <path>` `/cd <path>` | supported by the session runtime (project root switching) | Equivalent |
-| `/vim [on\|off]` | editor vim layer: insert/normal/visual indicator, `h l 0 $ w b`, `x`, `dd`/`dw`, `yy`/`yw`, `p`, `u`, `i`/`a` (visual range operators are a follow-up) | Equivalent (subset) |
+| `/vim [on\|off]` | editor vim layer: counts (`3w`, `2dd`), `r`, `c`, `o`/`O`, `gg`/`G`, char/line visual with `o` swap, motions, `x`, `dd`/`dw`, `yy`/`yw`, `p`, `u`, `i`/`a` | Equivalent (subset) |
 | `/rewind` | checkpoint picker over user messages: restores the conversation and (toggle) the file changes made since; also opened by fast double Esc on empty input. Code restore covers checkpoints of the running session process | Equivalent |
 | `:emoji:` shortcodes | pending (P3) | Pending |
 | `/usage` `/cost` `/login` `/logout` `/upgrade` `/teleport` `/remote-control` `/mobile` `/fast` `/effort` | Anthropic-account / provider-specific — no fdx equivalent (provider-independent runtime) | N/A |

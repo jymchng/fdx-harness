@@ -1743,6 +1743,7 @@ const char *ux_vim_mode_label(int mode) {
     switch (mode) {
         case 0: return "-- INSERT --";
         case 2: return "-- VISUAL --";
+        case 3: return "-- VISUAL LINE --";
         default: return "-- NORMAL --";
     }
 }
