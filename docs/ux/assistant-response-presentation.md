@@ -164,3 +164,12 @@ The reference leaves entities and inline tags literal (`&amp;`, `&lt;`,
 space; fdx now matches that. Raw HTML blocks keep their own line breaks and
 indentation instead of being joined into one paragraph. Captures:
 `research/fdx/parity-markdown/cc-html.ansi` and `fdx-html.ansi`.
+
+## Blockquotes
+
+Each quoted source line is rendered on its own with one `▎` gutter per
+nesting level (`> > nested` → `▎ ▎ nested`), matching the reference capture
+`research/fdx/parity-markdown/cc-quote.ansi`. Within a quote, fence markers
+are dropped (the code lines keep the gutter), heading hashes are removed, and
+list markers stay literal text - the reference does the same rather than
+re-parsing the quote as a full nested document.

@@ -968,18 +968,31 @@ static size_t md_list_block(Md *md, char **lines, size_t n, size_t i) {
 }
 
 static size_t md_quote_block(Md *md, char **lines, size_t n, size_t i) {
-    Sb b; sb_init(&b);
+    /* One source line at a time, like the reference: a gutter per nesting
+       level, fences treated as markers and heading hashes dropped. */
     while (i < n && md_quote(lines[i])) {
         const char *s = md_skip_ws(lines[i]);
-        s++;
+        int levels = 0;
+        while (*s == '>') {
+            levels++;
+            s++;
+            if (*s == ' ') s++;
+        }
+        char fch; size_t fl;
+        if (md_fence(s, &fch, &fl)) { i++; continue; }   /* fence markers */
+        while (*s == '#') s++;
         if (*s == ' ') s++;
-        if (b.len) sb_addch(&b, ' ');
-        sb_add(&b, s);
+        char pre[96] = "  ", con[96] = "  ";
+        int lv = levels > 0 ? levels : 1;
+        for (int l = 0; l < lv && strlen(pre) + 4 < sizeof pre; l++) {
+            strcat(pre, "\xe2\x96\x8e ");   /* ▎ */
+            strcat(con, "  ");
+        }
+        char *clean = md_inline(s, NULL);
+        md_wrap_block(md, clean, pre, con, FG_DEFAULT, 0);
+        free(clean);
         i++;
     }
-    char *clean = md_inline(b.s, NULL);
-    md_wrap_block(md, clean, "  ▎ ", "  ▎ ", FG_DEFAULT, 0);
-    free(clean); sb_free(&b);
     return i;
 }
 

@@ -550,6 +550,20 @@ int main(void) {
         CHECK(has(raw, "  </div>"));
         CHECK(!has(raw, "<div> <p>"));
         free(raw);
+        /* blockquotes keep line structure, nesting and inner constructs */
+        char *bq = render_md("> one\n> two", 80);
+        CHECK(has(bq, "● ▎ one\n"));
+        CHECK(has(bq, "\n  ▎ two\n"));
+        free(bq);
+        bq = render_md("> outer\n> > nested", 80);
+        CHECK(has(bq, "▎ outer"));
+        CHECK(has(bq, "▎ ▎ nested"));
+        free(bq);
+        bq = render_md("> # head\n> ```c\n> int x;\n> ```", 80);
+        CHECK(has(bq, "▎ head"));
+        CHECK(has(bq, "▎ int x;"));
+        CHECK(!has(bq, "```"));
+        free(bq);
         char *o = render_md("```c\nint main(void) {\n    return 0;\n}\n```", 80);
         CHECK(has(o, "● int main(void) {\n"));
         CHECK(has(o, "\n      return 0;\n"));
