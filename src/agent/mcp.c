@@ -581,7 +581,47 @@ static int mcp_fetch_resources(McpSet *m, McpServer *s, int timeout_ms) {
     return added;
 }
 
-/* drop one server's discovered tools/resources (the owning arrays stay) */
+static int mcp_add_prompt(McpSet *m, McpServer *s, JVal *r) {
+    const char *name = j_as_str(j_obj_get(r, "name"), "");
+    if (!name[0] || s->nprompts >= FDX_MCP_MAX_PROMPTS_PER_SERVER) return 0;
+    if (m->nprompt >= FDX_MCP_MAX_PROMPTS) {
+        log_msg(LOG_WARN, "mcp: prompt limit %d reached", FDX_MCP_MAX_PROMPTS);
+        return 0;
+    }
+    for (int k = 0; k < s->nprompts; k++)
+        if (!strcmp(s->prompts[k].name, name)) return 0;
+    McpPrompt *mp = &s->prompts[s->nprompts++];
+    memset(mp, 0, sizeof *mp);
+    mcp_sanitize_name(s->cfg.name, mp->server, sizeof mp->server);
+    snprintf(mp->name, sizeof mp->name, "%s", name);
+    const char *d = j_as_str(j_obj_get(r, "description"), "");
+    if (d[0]) mp->description = xstrdup(d);
+    m->nprompt++;
+    return 1;
+}
+
+static int mcp_fetch_prompts(McpSet *m, McpServer *s, int timeout_ms) {
+    char cursor[512] = "";
+    int added = 0;
+    for (int page = 0; page < FDX_MCP_MAX_PAGES; page++) {
+        JVal *params = j_obj();
+        if (cursor[0]) j_obj_set(params, "cursor", j_str(cursor));
+        JVal *res = NULL;
+        if (mcp_request(s, "prompts/list", params, timeout_ms, &res) != 0)
+            return added;
+        JVal *list = j_obj_get(res, "prompts");
+        if (list && list->t == J_ARR)
+            for (size_t i = 0; i < j_arr_len(list); i++)
+                added += mcp_add_prompt(m, s, j_arr_get(list, i));
+        snprintf(cursor, sizeof cursor, "%s",
+                 j_as_str(j_obj_get(res, "nextCursor"), ""));
+        j_free(res);
+        if (!cursor[0]) break;
+    }
+    return added;
+}
+
+/* drop one server's discovered tools/resources/prompts (the owning arrays stay) */
 static void mcp_server_clear_catalog(McpServer *s) {
     for (int k = 0; k < s->ntools; k++) {
         free(s->tools[k].description);
@@ -625,6 +665,7 @@ static int mcp_server_connect(McpSet *m, McpServer *s, int timeout_ms) {
     }
     mcp_fetch_tools(m, s, timeout_ms);
     mcp_fetch_resources(m, s, timeout_ms);
+    mcp_fetch_prompts(m, s, timeout_ms);
     return 0;
 }
 
@@ -798,7 +839,9 @@ int mcp_discover(McpSet *m, int timeout_ms) {
         }
         int n = mcp_fetch_tools(m, s, timeout_ms);
         int nr = mcp_fetch_resources(m, s, timeout_ms);
-        log_msg(LOG_INFO, "mcp: '%s': %d tool(s), %d resource(s)", s->cfg.name, n, nr);
+        int np = mcp_fetch_prompts(m, s, timeout_ms);
+        log_msg(LOG_INFO, "mcp: '%s': %d tool(s), %d resource(s), %d prompt(s)",
+                s->cfg.name, n, nr, np);
     }
     return m->ntool;
 }
@@ -982,6 +1025,22 @@ JVal *mcp_resources_json(const McpSet *m) {
     return arr;
 }
 
+JVal *mcp_prompts_json(const McpSet *m) {
+    JVal *arr = j_arr();
+    if (!m) return arr;
+    for (int i = 0; i < m->n; i++) {
+        for (int k = 0; k < m->srv[i].nprompts; k++) {
+            const McpPrompt *p = &m->srv[i].prompts[k];
+            JVal *o = j_obj();
+            j_obj_set(o, "server", j_str(p->server));
+            j_obj_set(o, "name", j_str(p->name));
+            j_obj_set(o, "description", j_str(p->description ? p->description : ""));
+            j_arr_add(arr, o);
+        }
+    }
+    return arr;
+}
+
 JVal *mcp_status_json(const McpSet *m) {
     JVal *arr = j_arr();
     if (!m) return arr;
@@ -1003,6 +1062,7 @@ JVal *mcp_status_json(const McpSet *m) {
         j_obj_set(o, "initialized", j_bool(s->initialized));
         j_obj_set(o, "tools", j_num((double)s->ntools));
         j_obj_set(o, "resources", j_num((double)s->nresources));
+        j_obj_set(o, "prompts", j_num((double)s->nprompts));
         j_arr_add(arr, o);
     }
     return arr;
@@ -1037,6 +1097,8 @@ void mcp_set_free(McpSet *m) {
             free(s->resources[k].mime);
         }
         s->nresources = 0;
+        for (int k = 0; k < s->nprompts; k++) free(s->prompts[k].description);
+        s->nprompts = 0;
         sb_free(&s->rbuf);
     }
     free(m);
