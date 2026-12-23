@@ -192,6 +192,16 @@ def behaviour():
               app.wait(lambda t: "reverse-search" in t and ": hello" in t, 3), app)
         app.send("\x1b")
 
+        # transcript export: `[` dumps to scrollback, Enter returns to the UI
+        app.send("\x0f")                        # Ctrl+O transcript
+        app.send("[")
+        check("[ dumps the transcript to scrollback",
+              app.wait(lambda t: "-- end of transcript" in t, 3), app)
+        app.send("\r")                          # back to the UI
+        check("Enter returns from the transcript dump",
+              app.wait(lambda t: "> " in t, 3), app)
+        app.send("\x0f")                        # close the transcript
+
         app.send("open @nosuch.txt")
         app.send("\r")
         check("Enter submits when nothing matches",
