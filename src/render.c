@@ -978,10 +978,41 @@ static void draw_team(App *ap, int y0, int rows) {
     }
     int foot = (ap->team_msg_active || ap->team_search_active ||
                 ap->team_save_active || ap->team_export_active ||
+                ap->team_import_active ||
                 ap->team_search_ed.buf.len || ap->team_filter != UX_TEAM_ALL ||
                 ap->team_note[0]) ? 1 : 0;
     int listrows = rows - foot;
     if (listrows < 1) listrows = 1;
+    if (ap->team_import_diff) {
+        /* read-only roster diff, scrolled by PgUp/PgDn */
+        const char *d = ap->team_import_diff;
+        int total = 0;
+        for (const char *q = d; *q; q++) if (*q == '\n') total++;
+        total++;
+        int view = rows - 1;
+        int maxoff = total > view ? total - view : 0;
+        if (ap->team_import_scroll > maxoff) ap->team_import_scroll = maxoff;
+        if (ap->team_import_scroll < 0) ap->team_import_scroll = 0;
+        int line = 0, shown = 0;
+        const char *q = d;
+        while (*q && shown < view) {
+            const char *nl = strchr(q, '\n');
+            size_t len = nl ? (size_t)(nl - q) : strlen(q);
+            if (line++ >= ap->team_import_scroll) {
+                char *raw = xstrndup(q, len);
+                char *cut = ellipsize(raw, W);
+                int fg = raw[0] == '+' ? ux_color(UXC_SUCCESS)
+                       : raw[0] == '-' ? ux_color(UXC_ERROR)
+                       : raw[0] == '~' ? ux_color(UXC_WARNING) : FG_GRAY;
+                put_text(0, y0 + shown++, cut, fg, 0, W);
+                free(cut); free(raw);
+            }
+            q = nl ? nl + 1 : q + len;
+        }
+        put_text(0, y0 + rows - 1, "I new import · PgUp/PgDn scroll · Esc close",
+                 FG_GRAY, AT_DIM, W);
+        return;
+    }
     team_refresh_view(ap);
     size_t n = ap->team_view_n;
     char last_group[64] = "";
@@ -1069,6 +1100,19 @@ static void draw_team(App *ap, int y0, int rows) {
             }
         }
         y++;
+    }
+    if (ap->team_import_active) {
+        const char *label = "Import roster (Markdown/JSON): ";
+        int lw = str_disp_width(label);
+        put_text(0, y0 + rows - 1, label, FG_GRAY, AT_DIM, W);
+        char flat[512];
+        size_t fi = 0;
+        for (const char *q = ap->team_import_ed.buf.s; q && *q && fi < sizeof flat - 2; q++)
+            flat[fi++] = *q == '\n' ? ' ' : *q;
+        flat[fi] = 0;
+        put_text(lw, y0 + rows - 1, flat, FG_DEFAULT, 0, W - lw);
+        put_right(y0 + rows - 1, "enter diff · esc cancel", FG_GRAY, AT_DIM);
+        return;
     }
     if (ap->team_save_active) {
         const char *label = ap->team_save_confirm ? "Confirm roster save: " : "Save roster: ";

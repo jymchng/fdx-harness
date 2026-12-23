@@ -836,6 +836,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ed_init(&ap.subagent_msg_ed);
     ed_init(&ap.team_search_ed);
     ed_init(&ap.team_save_ed);
+    ed_init(&ap.team_import_ed);
     ed_init(&ap.resume_ed);
     ed_init(&ap.resume_rename_ed);
     sb_init(&ap.stash);
@@ -987,6 +988,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ed_free(&ap.subagent_msg_ed);
     ed_free(&ap.team_search_ed);
     ed_free(&ap.team_save_ed);
+    ed_free(&ap.team_import_ed);
     ed_free(&ap.resume_ed);
     ed_free(&ap.resume_rename_ed);
     free(ap.resume_v);
@@ -1004,6 +1006,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     free(ap.subagent_summary);
     free(ap.team_view);
     free(ap.team_export_text);
+    free(ap.team_import_diff);
     smgr_free(&ap.smgr);
     log_close();
     term_restore();

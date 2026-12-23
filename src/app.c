@@ -2800,6 +2800,35 @@ static void team_export_build(App *ap) {
     free(v);
 }
 
+/* Parse the pasted roster and show a read-only diff; never touches agents. */
+static void team_import_submit(App *ap) {
+    UxRosterEntry rows[64];
+    size_t nr = 0;
+    char err[128] = "";
+    free(ap->team_import_diff);
+    ap->team_import_diff = NULL;
+    if (ux_roster_parse(ap->team_import_ed.buf.s, rows, 64, &nr, err, sizeof err) != 0) {
+        ap->team_import_diff = xstrdupf("Import error: %s", err[0] ? err : "could not parse roster");
+    } else {
+        size_t n = ap->team ? j_arr_len(ap->team) : 0;
+        UxTeamAgent *cur = xcalloc(n ? n : 1, sizeof *cur);
+        for (size_t i = 0; i < n; i++) {
+            JVal *a = j_arr_get(ap->team, i);
+            cur[i].name = j_as_str(j_obj_get(a, "name"), "");
+            cur[i].status = j_as_str(j_obj_get(a, "status"), "");
+            cur[i].parent = j_as_str(j_obj_get(a, "parent"), "");
+            cur[i].task = j_as_str(j_obj_get(a, "task"), "");
+            cur[i].elapsed = j_as_long(j_obj_get(a, "elapsed_seconds"), 0);
+            cur[i].queued = (int)j_as_long(j_obj_get(a, "pending_messages"), 0);
+        }
+        ap->team_import_diff = ux_roster_diff(cur, n, rows, nr);
+        free(cur);
+    }
+    ap->team_import_active = 0;
+    ap->team_import_scroll = 0;
+    ap->dirty = 1;
+}
+
 static void team_mark_acked(App *ap, const char *name) {
     if (!name || !*name || team_is_acked(ap, name) || ap->team_nack >= 32) return;
     snprintf(ap->team_ack[ap->team_nack++], sizeof ap->team_ack[0], "%s", name);
@@ -3474,6 +3503,52 @@ static void dispatch(App *ap, Key *k) {
             size_t n = ap->team_view_n;
             if (ap->team_sel >= (int)n) ap->team_sel = (int)n - 1;
             if (ap->team_sel < 0) ap->team_sel = 0;
+            if (ap->team_import_diff) {      /* read-only diff view */
+                if (k->code == K_PGUP) { ap->team_import_scroll += 10; ap->dirty = 1; break; }
+                if (k->code == K_PGDN) {
+                    ap->team_import_scroll -= 10;
+                    if (ap->team_import_scroll < 0) ap->team_import_scroll = 0;
+                    ap->dirty = 1;
+                    break;
+                }
+                if (k->code == K_ESC || k->code == CTRL_KEY('c') || k->code == CTRL_KEY('g')) {
+                    free(ap->team_import_diff);
+                    ap->team_import_diff = NULL;
+                    ap->team_import_scroll = 0;
+                    ap->dirty = 1;
+                    break;
+                }
+            }
+            if (ap->team_import_active) {    /* paste prompt owns the keys */
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(&ap->team_import_ed, k->cp); break;
+                    case K_BSP: ed_backspace(&ap->team_import_ed); break;
+                    case K_DEL: ed_delete(&ap->team_import_ed); break;
+                    case K_LEFT: ed_left(&ap->team_import_ed); break;
+                    case K_RIGHT: ed_right(&ap->team_import_ed); break;
+                    case K_HOME: ed_home(&ap->team_import_ed); break;
+                    case K_END: ed_end(&ap->team_import_ed); break;
+                    case K_CTRLJ: ed_insert(&ap->team_import_ed, "\n", 1); break;
+                    case CTRL_KEY('u'): ed_kill_home(&ap->team_import_ed); break;
+                    case CTRL_KEY('k'): ed_kill_end(&ap->team_import_ed); break;
+                    case K_PASTE: {
+                        size_t pn = 0;
+                        const char *pt = term_paste(&pn);
+                        if (pt && pn) ed_insert(&ap->team_import_ed, pt, pn);
+                        break;
+                    }
+                    case K_ENTER:
+                        team_import_submit(ap);
+                        break;
+                    case K_ESC:
+                        ap->team_import_active = 0;
+                        ed_clear(&ap->team_import_ed);
+                        break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
             if (ap->team_save_active) {      /* roster save prompt owns the keys */
                 switch (k->code) {
                     case K_CHAR: ed_insert_cp(&ap->team_save_ed, k->cp); break;
@@ -3686,6 +3761,11 @@ static void dispatch(App *ap, Key *k) {
                         ap->team_export_active = 1;
                         ap->team_export_format = UX_ROSTER_MD;
                         team_export_build(ap);
+                    } else if (k->cp == 'i' || k->cp == 'I') {
+                        ap->team_import_active = 1;
+                        ed_clear(&ap->team_import_ed);
+                        free(ap->team_import_diff);
+                        ap->team_import_diff = NULL;
                     } else if (k->cp == 'p' || k->cp == 'P') {
                         team_apply(ap, "agent.pause", "paused");
                     } else if (k->cp == 'r' || k->cp == 'R') {

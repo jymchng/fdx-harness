@@ -5,6 +5,7 @@
 #include "ux.h"
 #include "text.h"
 #include "term.h"
+#include "ipc/json.h"
 #include "agent/agent.h"
 
 #include <stdlib.h>
@@ -877,5 +878,131 @@ char *ux_team_roster(const UxTeamAgent *v, size_t n, int format) {
         md_cell(&b, v[i].task);
         sb_addf(&b, " | %d |\n", v[i].queued);
     }
+    return b.s;
+}
+
+/* ---- roster import / diff ------------------------------------------- */
+
+static void roster_trim(char *s) {
+    size_t n = strlen(s);
+    while (n && (s[n - 1] == ' ' || s[n - 1] == '\r' || s[n - 1] == '\t')) s[--n] = 0;
+    char *p = s;
+    while (*p == ' ' || *p == '\t') p++;
+    if (p != s) memmove(s, p, strlen(p) + 1);
+    if (s[0] == '"' && n > 1 && s[n - 1] == '"') {
+        memmove(s, s + 1, n - 2);
+        s[n - 2] = 0;
+    }
+}
+
+int ux_roster_parse(const char *text, UxRosterEntry *out, size_t max,
+                    size_t *n, char *err, size_t errn) {
+    if (n) *n = 0;
+    if (err && errn) err[0] = 0;
+    if (!text || !*text) { if (err && errn) snprintf(err, errn, "empty roster"); return -1; }
+
+    JVal *root = j_parse(text, strlen(text));
+    if (root && root->t == J_ARR) {
+        size_t k = 0;
+        for (size_t i = 0; i < j_arr_len(root) && k < max; i++) {
+            JVal *o = j_arr_get(root, i);
+            if (!o || o->t != J_OBJ) continue;
+            const char *name = j_as_str(j_obj_get(o, "name"), "");
+            if (!name[0]) continue;
+            snprintf(out[k].name, sizeof out[k].name, "%s", name);
+            snprintf(out[k].status, sizeof out[k].status, "%s",
+                     j_as_str(j_obj_get(o, "status"), ""));
+            snprintf(out[k].task, sizeof out[k].task, "%s",
+                     j_as_str(j_obj_get(o, "task"), ""));
+            k++;
+        }
+        j_free(root);
+        if (n) *n = k;
+        if (k == 0) { if (err && errn) snprintf(err, errn, "no roster rows"); return -1; }
+        return 0;
+    }
+    j_free(root);
+
+    size_t k = 0;
+    const char *p = text;
+    while (*p && k < max) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        char line[1024];
+        if (len >= sizeof line) len = sizeof line - 1;
+        memcpy(line, p, len);
+        line[len] = 0;
+        p = nl ? nl + 1 : p + strlen(p);
+        char *bar = strchr(line, '|');
+        if (!bar) continue;
+        char cells[8][512];
+        int nc = 0;
+        char *q = bar;
+        while (*q && nc < 8) {
+            q++;                                /* skip '|' */
+            size_t ci = 0;
+            while (*q && *q != '|' && ci < sizeof cells[0] - 1) {
+                if (*q == '\\' && q[1] == '|') { cells[nc][ci++] = '|'; q += 2; }
+                else cells[nc][ci++] = *q++;
+            }
+            cells[nc][ci] = 0;
+            roster_trim(cells[nc]);
+            nc++;
+            if (*q == '|') continue;
+            break;
+        }
+        if (nc < 2) continue;
+        if (!cells[0][0] || !strcmp(cells[0], "Agent") || strstr(cells[0], "---")) continue;
+        snprintf(out[k].name, sizeof out[k].name, "%.31s", cells[0]);
+        snprintf(out[k].status, sizeof out[k].status, "%.63s", cells[1]);
+        snprintf(out[k].task, sizeof out[k].task, "%.255s", nc > 4 ? cells[4] : "");
+        k++;
+    }
+    if (n) *n = k;
+    if (k == 0) { if (err && errn) snprintf(err, errn, "no roster rows"); return -1; }
+    return 0;
+}
+
+char *ux_roster_diff(const UxTeamAgent *cur, size_t ncur,
+                     const UxRosterEntry *imp, size_t nimp) {
+    Sb b; sb_init(&b);
+    sb_add(&b, "Roster diff (read-only; no agents are created or modified)\n");
+    int changed = 0, missing = 0, added = 0, same = 0;
+    for (size_t i = 0; i < ncur; i++) {
+        const UxRosterEntry *hit = NULL;
+        for (size_t k = 0; k < nimp; k++)
+            if (!strcmp(cur[i].name, imp[k].name)) { hit = &imp[k]; break; }
+        if (!hit) {
+            sb_addf(&b, "- %s  missing from import (%s)\n", cur[i].name,
+                    cur[i].status ? cur[i].status : "");
+            missing++;
+            continue;
+        }
+        int st = strcmp(cur[i].status ? cur[i].status : "", hit->status);
+        int tk = strcmp(cur[i].task ? cur[i].task : "", hit->task);
+        if (st || tk) {
+            sb_addf(&b, "~ %s", cur[i].name);
+            if (st) sb_addf(&b, "  status %s -> %s",
+                           cur[i].status ? cur[i].status : "", hit->status);
+            if (tk) sb_addf(&b, "  task \"%s\" -> \"%s\"",
+                           cur[i].task ? cur[i].task : "", hit->task);
+            sb_addch(&b, '\n');
+            changed++;
+        } else {
+            same++;
+        }
+    }
+    for (size_t k = 0; k < nimp; k++) {
+        int found = 0;
+        for (size_t i = 0; i < ncur && !found; i++)
+            found = !strcmp(cur[i].name, imp[k].name);
+        if (!found) {
+            sb_addf(&b, "+ %s  new in import (%s) %s\n", imp[k].name,
+                    imp[k].status, imp[k].task);
+            added++;
+        }
+    }
+    sb_addf(&b, "%d unchanged · %d changed · %d missing · %d new\n",
+            same, changed, missing, added);
     return b.s;
 }

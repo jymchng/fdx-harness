@@ -153,6 +153,10 @@ typedef struct {
     int team_save_confirm;
     Editor team_save_ed;
     char team_save_path[512];
+    int team_import_active;        /* paste prompt owns the keys */
+    Editor team_import_ed;
+    char *team_import_diff;        /* read-only diff text (owned) */
+    int team_import_scroll;
     int team_search_active;        /* "/" query owns the keys */
     Editor team_search_ed;
     int team_confirm_stop;         /* S pressed once: press again to stop */

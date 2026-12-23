@@ -29,6 +29,7 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Team roster import/diff: `I` opens a paste prompt for an exported roster (Markdown table or JSON); Enter shows a read-only diff against the current team (`+` new, `-` missing, `~` changed status/task, unchanged count). It never creates or modifies agents; `Esc` closes, PgUp/PgDn scrolls.
 - Team roster export: `E` exports the current filtered/sorted/grouped view as Markdown (or `J` for JSON) with agent name, status, parent, elapsed, task and queued-message count. The result is copied to the yank ring; `C` copies again and `S` saves it to a project-relative file with confirmation.
 - Team panel batch message and acknowledge: `M` composes one message for every marked agent (or the selected one) and reports per-agent results; `A` acknowledges all marked completed/failed agents and reports how many were acknowledged or skipped. Marks, filters, sorting and grouping stay intact.
 - Team panel batch actions: `Space` marks agents (marks persist across search/filter/sort/group), `U` clears them, and `P`/`R`/`S` apply pause/resume/stop to every marked agent (or the selected one). Stop uses one batch confirmation and the footer reports each agent's result (`paused 2/2 · lead-1: ok · coder-2: ok`).

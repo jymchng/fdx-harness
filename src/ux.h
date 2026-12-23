@@ -135,6 +135,21 @@ const char *ux_roster_format_ext(int format);
 /* Markdown table or JSON array of the roster (malloc'd). */
 char *ux_team_roster(const UxTeamAgent *v, size_t n, int format);
 
+/* Imported roster row (owned strings) and the read-only diff against the
+ * current team. No agent is created or modified. */
+typedef struct {
+    char name[32];
+    char status[64];
+    char task[256];
+} UxRosterEntry;
+/* Parse a Markdown table or JSON array produced by ux_team_roster.
+ * Returns 0 and fills out/n, or -1 with err set. */
+int ux_roster_parse(const char *text, UxRosterEntry *out, size_t max,
+                    size_t *n, char *err, size_t errn);
+/* Human-readable diff: + new, - missing, ~ changed status/task. */
+char *ux_roster_diff(const UxTeamAgent *cur, size_t ncur,
+                     const UxRosterEntry *imp, size_t nimp);
+
 /* Footer hints for the Agents Hub, filling as many actions as fit `width`.
  * Actions, in priority order, cover attach, reply, details, help, select,
  * new session, rename, compact and (with the details pane) agent select and

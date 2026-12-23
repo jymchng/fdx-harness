@@ -114,6 +114,33 @@ static void test_permissions_and_modes(void) {
     CHECK(!strcmp(ux_roster_format_ext(UX_ROSTER_JSON), "json"));
     CHECK(!strcmp(ux_roster_format_name(UX_ROSTER_MD), "Markdown"));
     free(rj);
+
+    UxRosterEntry rows[8];
+    size_t nr = 0;
+    char rerr[128];
+    const char *md = "| Agent | Status | Parent | Elapsed | Task | Queued |\n"
+                     "| --- | --- | --- | --- | --- | --- |\n"
+                     "| lead-1 | Completed | main | 12s | hello | 0 |\n"
+                     "| coder-2 | Running | lead-1 | 5s | nested\\|x | 2 |\n";
+    CHECK(ux_roster_parse(md, rows, 8, &nr, rerr, sizeof rerr) == 0);
+    CHECK(nr == 2 && !strcmp(rows[0].name, "lead-1") && !strcmp(rows[0].status, "Completed"));
+    CHECK(!strcmp(rows[1].task, "nested|x"));
+    const char *js = "[{\"name\":\"lead-1\",\"status\":\"Running\",\"task\":\"hello\"}]";
+    CHECK(ux_roster_parse(js, rows, 8, &nr, rerr, sizeof rerr) == 0 && nr == 1);
+    CHECK(ux_roster_parse("{}", rows, 8, &nr, rerr, sizeof rerr) == -1);
+    UxTeamAgent cur[2] = {
+        { "lead-1", "Completed", "main", "hello", 12, 0 },
+        { "coder-2", "Completed", "lead-1", "nested", 5, 0 },
+    };
+    UxRosterEntry imp[2] = {
+        { "lead-1", "Running", "hello" },
+        { "ghost", "Completed", "gone" },
+    };
+    char *rd = ux_roster_diff(cur, 2, imp, 2);
+    CHECK(rd && strstr(rd, "~ lead-1") && strstr(rd, "Completed -> Running"));
+    CHECK(rd && strstr(rd, "- coder-2") && strstr(rd, "+ ghost"));
+    CHECK(rd && strstr(rd, "1 changed") && strstr(rd, "1 missing") && strstr(rd, "1 new"));
+    free(rd);
     char bc[128];
     ux_agent_breadcrumb("lead-1", "coder-2", bc, sizeof bc);
     CHECK(!strcmp(bc, "From main / lead-1 / coder-2"));

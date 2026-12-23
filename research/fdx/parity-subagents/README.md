@@ -341,3 +341,19 @@ Visual golden `55-team-batch-message` shows the two-agent composer.
   cells from an earlier approval card cannot leak into goldens.
 
 Visual golden `56-team-export` shows the export bar over the grouped team view.
+
+### Follow-up: roster import and diff
+
+- `I` opens a paste prompt; a Markdown table or JSON array (the two export
+  formats) is accepted, including bracketed multi-line paste.
+- `Enter` parses it and shows a read-only diff against the **full current
+  team**, independent of the current filter:
+  `+` new in import, `-` missing from import, `~` changed status/task, and an
+  unchanged count. No agent is created, modified or stopped.
+- `PgUp/PgDn` scrolls the diff, `Esc` closes it and returns to the panel.
+- `ux_roster_parse` / `ux_roster_diff` live in `ux.c` and are covered in
+  `tests/test_ux` (Markdown pipe unescaping, JSON parsing, bad input, all diff
+  categories).
+
+Visual golden `57-team-import-diff` imports a roster with one changed, one
+missing and one new agent.

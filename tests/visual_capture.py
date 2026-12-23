@@ -831,6 +831,17 @@ def render_subagent():
         settle(app)
         goldens["56-team-export"] = frame(app)
         send(app, "\x1b", 0.3)                          # close the export bar
+        send(app, "I", 0.3)                             # import/diff prompt
+        paste = ("\x1b[200~| Agent | Status | Parent | Elapsed | Task | Queued |\n"
+                 "| --- | --- | --- | --- | --- | --- |\n"
+                 "| lead-1 | Running | main | 3s | hello | 0 |\n"
+                 "| ghost | Completed | main | 9s | gone | 0 |\x1b[201~")
+        send(app, paste, 0.6)
+        send(app, "\r", 0.6)
+        assert wait_for(app, "Roster diff", 3.0), "roster diff"
+        settle(app)
+        goldens["57-team-import-diff"] = frame(app)
+        send(app, "\x1b", 0.3)                          # close the diff
         send(app, "\x1b[A", 0.2)                        # back to the coder row
         send(app, "v", 0.6)                             # open the subagent transcript
         assert wait_for(app, "From main / lead-1 / coder-2", 6.0), "subagent transcript"
