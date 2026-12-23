@@ -138,6 +138,7 @@ typedef struct {
     int shell_job_next;
     /* persistent `!` shell state */
     char shell_cwd[1024];
+    char shell_prev_cwd[1024];
     char shell_exports[16][256];
     int shell_nexports;
     /* Optional host-provided scope ids for workspace/board theme overrides. */

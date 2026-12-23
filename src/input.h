@@ -73,12 +73,24 @@ enum { ED_SHELL_RUN = 0, ED_SHELL_BG, ED_SHELL_JOBS, ED_SHELL_SHOW, ED_SHELL_FG,
 int ed_shell_job_parse(const char *cmd, int *kind, int *job);
 
 /* Persistent shell built-ins. */
-enum { ED_SHELL_BUILTIN_NONE = 0, ED_SHELL_BUILTIN_CD, ED_SHELL_BUILTIN_EXPORT };
+enum {
+    ED_SHELL_BUILTIN_NONE = 0,
+    ED_SHELL_BUILTIN_CD,
+    ED_SHELL_BUILTIN_EXPORT,
+    ED_SHELL_BUILTIN_PWD,
+    ED_SHELL_BUILTIN_ENV,
+    ED_SHELL_BUILTIN_UNSET,
+    ED_SHELL_BUILTIN_RESET,
+};
 int ed_shell_builtin_parse(const char *cmd, int *kind, const char **arg);
 /* Resolve cd's argument against cwd (lexical; the caller checks the dir). */
 int ed_shell_cd_target(const char *cwd, const char *arg, char *out, size_t n);
+/* Same, with `cd -` using the previous directory; from_prev reports it. */
+int ed_shell_cd_resolve(const char *cwd, const char *prev, const char *arg,
+                        char *out, size_t n, int *from_prev);
 /* Split NAME=VALUE; 0 ok, -1 for a missing/invalid name. */
 int ed_shell_export_parse(const char *arg, char *name, size_t name_n, char *value, size_t value_n);
+int ed_shell_env_name_valid(const char *name);
 
 /* routing of a submitted line, shared by app.c and the unit tests */
 typedef enum {

@@ -2272,6 +2272,32 @@ void ux_shell_cwd_suffix(const char *cwd, char *buf, size_t n) {
     else snprintf(buf, n, " · %s", cwd);
 }
 
+void ux_shell_state_suffix(const char *cwd, int exports, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    buf[0] = 0;
+    size_t used = 0;
+    if (cwd && cwd[0]) used += (size_t)snprintf(buf, n, " · %s", cwd);
+    if (exports > 0 && used < n)
+        snprintf(buf + used, n - used, " · %d export%s", exports, exports == 1 ? "" : "s");
+}
+
+int ux_env_name_secret(const char *name) {
+    if (!name) return 0;
+    static const char *const parts[] = {
+        "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "COOKIE",
+        "PRIVATE", "API_KEY", "APIKEY", "ACCESS_KEY", "AUTH", NULL,
+    };
+    for (int i = 0; parts[i]; i++)
+        if (strcasestr(name, parts[i])) return 1;
+    return 0;
+}
+
+void ux_env_redact(const char *name, const char *value, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    if (ux_env_name_secret(name)) snprintf(buf, n, "<redacted>");
+    else snprintf(buf, n, "%s", value ? value : "");
+}
+
 void ux_job_label(int id, const char *cmd, char *buf, size_t n) {
     if (!buf || n == 0) return;
     snprintf(buf, n, "%%%d · %s", id, cmd ? cmd : "");

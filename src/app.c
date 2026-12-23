@@ -2054,15 +2054,64 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
     const char *builtin_arg = "";
     if (ed_shell_builtin_parse(cmd, &builtin, &builtin_arg)) {
         if (builtin == ED_SHELL_BUILTIN_CD) {
-            char candidate[1024], resolved[4096];
-            ed_shell_cd_target(ap->shell_cwd, builtin_arg, candidate, sizeof candidate);
+            char candidate[1024], resolved[4096], old[1024];
+            int from_prev = 0;
+            snprintf(old, sizeof old, "%s", ap->shell_cwd);
+            ed_shell_cd_resolve(ap->shell_cwd, ap->shell_prev_cwd, builtin_arg,
+                                candidate, sizeof candidate, &from_prev);
             struct stat st;
             if (!realpath(candidate, resolved) || stat(resolved, &st) != 0 || !S_ISDIR(st.st_mode)) {
                 sys_msg_error(ap, xstrdupf("cd: not a directory: %s", candidate));
                 return;
             }
             snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%.1023s", resolved);
-            sys_msg(ap, xstrdupf("shell cwd = %s", ap->shell_cwd));
+            snprintf(ap->shell_prev_cwd, sizeof ap->shell_prev_cwd, "%s", old);
+            sys_msg(ap, xstrdupf("shell cwd = %s%s", ap->shell_cwd, from_prev ? " (previous)" : ""));
+            return;
+        }
+        if (builtin == ED_SHELL_BUILTIN_PWD) {
+            sys_msg(ap, ap->shell_cwd);
+            return;
+        }
+        if (builtin == ED_SHELL_BUILTIN_ENV) {
+            Sb b; sb_init(&b);
+            if (ap->shell_nexports == 0) sb_add(&b, "(no exported variables)");
+            for (int i = 0; i < ap->shell_nexports; i++) {
+                char tmp[256], shown[256];
+                snprintf(tmp, sizeof tmp, "%s", ap->shell_exports[i]);
+                char *eq = strchr(tmp, '=');
+                if (!eq) continue;
+                *eq = 0;
+                ux_env_redact(tmp, eq + 1, shown, sizeof shown);
+                sb_addf(&b, "%s%s=%s", i ? "\n" : "", tmp, shown);
+            }
+            sys_msg(ap, b.s);
+            sb_free(&b);
+            return;
+        }
+        if (builtin == ED_SHELL_BUILTIN_UNSET) {
+            char name[64];
+            snprintf(name, sizeof name, "%s", builtin_arg);
+            char *space = strchr(name, ' ');
+            if (space) *space = 0;
+            if (!ed_shell_env_name_valid(name)) { sys_msg_error(ap, "unset: invalid variable name."); return; }
+            int found = -1;
+            size_t nlen = strlen(name);
+            for (int i = 0; i < ap->shell_nexports; i++)
+                if (!strncmp(ap->shell_exports[i], name, nlen) && ap->shell_exports[i][nlen] == '=') { found = i; break; }
+            if (found < 0) { sys_msg(ap, xstrdupf("%s was not exported.", name)); return; }
+            for (int i = found; i + 1 < ap->shell_nexports; i++)
+                memcpy(ap->shell_exports[i], ap->shell_exports[i + 1], sizeof ap->shell_exports[i]);
+            ap->shell_nexports--;
+            sys_msg(ap, xstrdupf("unset %s", name));
+            return;
+        }
+        if (builtin == ED_SHELL_BUILTIN_RESET) {
+            ap->shell_nexports = 0;
+            if (ap->root && ap->root[0]) snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%s", ap->root);
+            else snprintf(ap->shell_cwd, sizeof ap->shell_cwd, ".");
+            snprintf(ap->shell_prev_cwd, sizeof ap->shell_prev_cwd, "%s", ap->shell_cwd);
+            sys_msg(ap, xstrdupf("shell state reset: cwd = %s, exports cleared", ap->shell_cwd));
             return;
         }
         if (builtin == ED_SHELL_BUILTIN_EXPORT) {
