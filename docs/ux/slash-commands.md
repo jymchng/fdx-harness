@@ -109,7 +109,7 @@ fdx's `/new` creates a session.
 | `/install-github-app` `/ide` `/mcp` `/plugin` `/chrome` | integrations fdx does not have | N/A |
 | `/code-review` `/security-review` `/review` | fdx executes an adversarial review in its engine (`/diff` + review surface); not a bundled-skill clone | Adapted |
 | `/focus` `/recap` `/insights` `/export`-class reporting | `/export` implemented; reporting extras P3 | Partial |
-| `/copy [N]` `/todos` `/color` `/statusline` `/output-style` `/keybindings` `/loop` `/goal` `/btw` `/subtask` `/fork` `/branch` `/background` `/notifications` `/changelog` `/bug` `/init` `/import` `/reload-*` `/autocompact` | not implemented; tracked in roadmap with notes (`/list-agents`, `/peers` and other CC aliases resolve to their fdx target) | Unsupported |
+| `/copy [N]` `/todos` `/color` `/statusline` `/output-style` `/keybindings` `/loop` `/goal` `/btw` `/subtask` `/fork` `/branch` `/notifications` `/changelog` `/bug` `/init` `/import` `/reload-*` `/autocompact` | not implemented; tracked in roadmap with notes (`/list-agents`, `/peers` and other CC aliases resolve to their fdx target) | Unsupported |
 
 `[FDX]` fdx additionally registers session-runtime commands the reference
 gains from its background-session CLI: `/new`, `/files`, `/undo` —
