@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
@@ -383,6 +384,47 @@ static void test_vim_mode(void) {
     ed_free(&e);
 }
 
+static void test_shell_completion(void) {
+    char dir[] = "/tmp/fdx_cmpl_XXXXXX";
+    CHECK(mkdtemp(dir) != NULL);
+    const char *names[] = { "gitx", "grep", "go", "notexec" };
+    for (int i = 0; i < 4; i++) {
+        char path[256];
+        snprintf(path, sizeof path, "%s/%s", dir, names[i]);
+        FILE *f = fopen(path, "w");
+        CHECK(f != NULL);
+        fclose(f);
+        chmod(path, i == 3 ? 0644 : 0755);
+    }
+    char oldpath[1024];
+    snprintf(oldpath, sizeof oldpath, "%s", getenv("PATH") ? getenv("PATH") : "");
+    setenv("PATH", dir, 1);
+
+    char out[ED_COMPLETION_MAX][ED_COMPLETION_LEN];
+    int n = ed_path_commands("g", out, ED_COMPLETION_MAX);
+    CHECK(n == 3);
+    CHECK(strcmp(out[0], "gitx") == 0 && strcmp(out[1], "go") == 0 && strcmp(out[2], "grep") == 0);
+    CHECK(ed_path_commands("zzz", out, ED_COMPLETION_MAX) == 0);
+
+    Editor e; ed_init(&e);
+    ed_set_text(&e, "!git");
+    size_t start = 0; int is_command = 0;
+    CHECK(ed_shell_token(&e, &start, &is_command) == 1 && start == 1 && is_command == 1);
+    ed_set_text(&e, "!git st");
+    CHECK(ed_shell_token(&e, &start, &is_command) == 1 && start == 5 && is_command == 0);
+    ed_set_text(&e, "plain");
+    CHECK(ed_shell_token(&e, &start, &is_command) == 0);
+    ed_free(&e);
+
+    setenv("PATH", oldpath, 1);
+    for (int i = 0; i < 4; i++) {
+        char path[256];
+        snprintf(path, sizeof path, "%s/%s", dir, names[i]);
+        unlink(path);
+    }
+    rmdir(dir);
+}
+
 int main(void) {
     test_send_kind();
     test_shell_mode();
@@ -394,6 +436,7 @@ int main(void) {
     test_submit_history_dedup();
     test_kill_ring_copy();
     test_vim_mode();
+    test_shell_completion();
     if (fails == 0) printf("test_input: all checks passed\n");
     else printf("test_input: %d FAILURES\n", fails);
     return fails ? 1 : 0;

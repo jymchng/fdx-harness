@@ -5,6 +5,7 @@
 #include "input.h"
 #include "term.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -156,6 +157,51 @@ EdSendKind ed_send_kind(const char *text) {
     if (text[0] == '#') return ED_SEND_NOTE;
     return ED_SEND_AGENT;
 }
+int ed_shell_token(const Editor *e, size_t *start, int *is_command) {
+    if (!ed_shell_mode(e) || !start || !is_command) return 0;
+    size_t s = e->cur;
+    while (s > 1 && !strchr(" \t\n", e->buf.s[s - 1])) s--;
+    *start = s;
+    size_t p = 1;
+    while (p < s && strchr(" \t\n", e->buf.s[p])) p++;
+    *is_command = p == s;
+    return 1;
+}
+
+static int cmp_completion(const void *a, const void *b) {
+    return strcmp((const char *)a, (const char *)b);
+}
+
+int ed_path_commands(const char *prefix, char out[][ED_COMPLETION_LEN], int max) {
+    const char *path = getenv("PATH");
+    if (!path || !out || max <= 0) return 0;
+    size_t plen = prefix ? strlen(prefix) : 0;
+    char *dirs = xstrdup(path);
+    int count = 0;
+    for (char *dir = strtok(dirs, ":"); dir && count < max; dir = strtok(NULL, ":")) {
+        DIR *d = opendir(dir[0] ? dir : ".");
+        if (!d) continue;
+        struct dirent *entry;
+        while ((entry = readdir(d)) != NULL && count < max) {
+            const char *name = entry->d_name;
+            if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+            if (plen && strncmp(name, prefix, plen)) continue;
+            char full[1200];
+            snprintf(full, sizeof full, "%s/%s", dir[0] ? dir : ".", name);
+            if (access(full, X_OK) != 0) continue;
+            int duplicate = 0;
+            for (int i = 0; i < count; i++) if (!strcmp(out[i], name)) duplicate = 1;
+            if (duplicate) continue;
+            snprintf(out[count], ED_COMPLETION_LEN, "%.*s", ED_COMPLETION_LEN - 1, name);
+            count++;
+        }
+        closedir(d);
+    }
+    free(dirs);
+    qsort(out, (size_t)count, ED_COMPLETION_LEN, cmp_completion);
+    return count;
+}
+
 /* append to history unless it repeats the newest entry */
 static void hist_push(Editor *e, const char *text) {
     if (!text) return;

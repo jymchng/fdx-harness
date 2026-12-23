@@ -81,6 +81,11 @@ static void test_large_plain(void) {
     CHECK(filelist_search(l, "", hit, 200, &total) == 200 && total == 6062);
     CHECK(filelist_search(l, "file_5999", hit, 200, &total) == 1 && total == 1);
     CHECK(filelist_search(l, "file_", hit, 200, &total) == 200 && total == 6000); /* widens */
+    size_t pref = filelist_prefix(l, "pkg00/", hit, 200, &total);
+    CHECK(pref > 0 && total >= pref);
+    for (size_t i = 0; i < pref; i++) CHECK(!strncmp(filelist_path(l, hit[i]), "pkg00/", 6));
+    /* subsequence search finds these, strict shell prefix does not */
+    CHECK(filelist_prefix(l, "file_", hit, 200, &total) == 0 && total == 0);
     fileindex_release(ix, l);
     fileindex_free(ix);
 

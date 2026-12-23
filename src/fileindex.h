@@ -48,4 +48,8 @@ static inline const char *filelist_path(const FileList *l, size_t i) { return l-
 size_t filelist_search(const FileList *l, const char *query,
                        uint32_t *out, size_t max, size_t *total);
 
+/* Strict path-prefix matches (case-sensitive), for shell-path completion. */
+size_t filelist_prefix(const FileList *l, const char *prefix,
+                       uint32_t *out, size_t max, size_t *total);
+
 #endif

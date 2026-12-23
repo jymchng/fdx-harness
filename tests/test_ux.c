@@ -147,6 +147,10 @@ static void test_permissions_and_modes(void) {
     CHECK(strcmp(shell_badge, "! shell · History 1/2") == 0);
     ux_shell_badge("", 1, shell_badge, sizeof shell_badge);
     CHECK(strcmp(shell_badge, "! shell") == 0);
+    char *cp_items[] = { "foobar", "foobaz", "foo" };
+    char common[16];
+    CHECK(ux_common_prefix(cp_items, 3, common, sizeof common) == 3);
+    CHECK(strcmp(common, "foo") == 0);
     CHECK(strcmp(ux_perm_label(UX_PERM_YES), "Yes") == 0);
     CHECK(strstr(ux_perm_label(UX_PERM_YES_SESSION), "session") != NULL);
     CHECK(strstr(ux_perm_label(UX_PERM_YES_PROJECT), "from this project") != NULL);
