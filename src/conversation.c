@@ -932,8 +932,11 @@ static size_t md_quote_block(Md *md, char **lines, size_t n, size_t i) {
     return i;
 }
 
-static void md_code_line(Md *md, const char *s) {
+static void md_code_line(Md *md, const char *s, int first) {
     if (md_blank_line(s)) { md_push_blank(md); return; }
+    /* the reference marks the first line of every code block, not only the
+     * first block of the message */
+    if (first) md->first = 1;
     int avail = md->width - 2;
     if (avail < 4) avail = 4;
     size_t len = strlen(s), pos = 0;
@@ -1004,7 +1007,7 @@ static void md_render(SegLines *out, int width, const char *text, int cont) {
             }
             if (j > body) {              /* an empty fence leaves no trace */
                 md_blank(&md);
-                for (size_t k = body; k < j; k++) md_code_line(&md, lines[k]);
+                for (size_t k = body; k < j; k++) md_code_line(&md, lines[k], k == body);
             }
             i = j < n ? j + 1 : n;
             continue;

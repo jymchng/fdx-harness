@@ -90,3 +90,19 @@ The mixed RTL/LTR capture in `research/fdx/parity-markdown/` compares the same
 document in Claude and fdx. An earlier observation that fdx "splits a table
 into separate boxes" was an artifact of the capture script emitting a blank
 line after every row; with correct input fdx already drew one box.
+
+## Code fences
+
+A fenced block renders line by line under a `●` marker on its first line. The
+marker is per code block, not per message: a fence that follows a heading or
+paragraph still gets its own `●`, like the reference. Continuation lines use
+the two-column block indent plus the source's own indentation, blank source
+lines stay blank, an empty fence leaves no trace, and over-long lines wrap at
+the pane width instead of scrolling horizontally. The language tag is not
+echoed and no syntax highlighting is applied (the reference capture is plain
+too).
+
+Study captures: `research/fdx/parity-markdown/cc-fence-60x24.ansi` and
+`fdx-fence-60x24.ansi` (60x24, unique tmux socket). Both also show the same
+empty-fence quirk: an empty fence followed immediately by another fence is
+closed by that next fence line, so the following block renders as text.

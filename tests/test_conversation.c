@@ -482,7 +482,7 @@ int main(void) {
             "\n"
             "  ▎ A block quote with some text.\n"
             "\n"
-            "  int main(void) {\n"
+            "● int main(void) {\n"
             "      return 0;\n"
             "  }\n"
             "\n"
