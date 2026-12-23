@@ -841,6 +841,9 @@ def render_subagent():
         assert wait_for(app, "Roster diff", 3.0), "roster diff"
         settle(app)
         goldens["57-team-import-diff"] = frame(app)
+        send(app, "J", 0.4)                             # switch the diff to JSON
+        settle(app)
+        goldens["58-team-import-json"] = frame(app)
         send(app, "\x1b", 0.3)                          # close the diff
         send(app, "\x1b[A", 0.2)                        # back to the coder row
         send(app, "v", 0.6)                             # open the subagent transcript

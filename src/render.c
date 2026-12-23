@@ -1009,7 +1009,7 @@ static void draw_team(App *ap, int y0, int rows) {
             }
             q = nl ? nl + 1 : q + len;
         }
-        put_text(0, y0 + rows - 1, "I new import · PgUp/PgDn scroll · Esc close",
+        put_text(0, y0 + rows - 1, "M Markdown · J JSON · C copy · PgUp/PgDn scroll · Esc close",
                  FG_GRAY, AT_DIM, W);
         return;
     }

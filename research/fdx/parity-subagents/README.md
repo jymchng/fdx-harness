@@ -357,3 +357,17 @@ Visual golden `56-team-export` shows the export bar over the grouped team view.
 
 Visual golden `57-team-import-diff` imports a roster with one changed, one
 missing and one new agent.
+
+### Follow-up: roster diff detail and formats
+
+- Imported rows now carry parent, elapsed and queued count as well as
+  name/status/task (Markdown cells and JSON fields).
+- The Markdown diff lists every changed field for a matched agent
+  (`~ lead-1  status Completed -> Running parent  -> main queued 0 -> 2 ...`),
+  keeps `+`/`-` rows, and ends with a `Summary:` bar.
+- `J`/`M` in the diff view re-render it as JSON or Markdown; `C` copies the
+  current text to the yank ring. Nothing is ever created, modified or stopped.
+- `ux_roster_diff_fmt` is covered in `tests/test_ux` for both formats.
+
+Visual goldens: `57-team-import-diff` (Markdown detail + summary) and
+`58-team-import-json`.

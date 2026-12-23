@@ -1,9 +1,9 @@
 ✻ fdx / Agents                                                          2 agents
 Roster diff (read-only; no agents are created or modified)
-~ lead-1  status Completed -> Running
+~ lead-1  status Completed -> Running parent  -> main
 - coder-2  missing from import (Completed)
 + ghost  new in import (Completed) gone
-0 unchanged · 1 changed · 1 missing · 1 new
+Summary: 0 unchanged · 1 changed · 1 missing · 1 new
 
 
 
@@ -19,6 +19,6 @@ Roster diff (read-only; no agents are created or modified)
 
 
 
-I new import · PgUp/PgDn scroll · Esc close
+M Markdown · J JSON · C copy · PgUp/PgDn scroll · Esc close
 
   ↑↓ agent · enter expand · V view · S stop · M message · R resume · A ack · ...

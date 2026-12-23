@@ -140,15 +140,21 @@ char *ux_team_roster(const UxTeamAgent *v, size_t n, int format);
 typedef struct {
     char name[32];
     char status[64];
+    char parent[32];
+    long elapsed;
+    int queued;
     char task[256];
 } UxRosterEntry;
 /* Parse a Markdown table or JSON array produced by ux_team_roster.
  * Returns 0 and fills out/n, or -1 with err set. */
 int ux_roster_parse(const char *text, UxRosterEntry *out, size_t max,
                     size_t *n, char *err, size_t errn);
-/* Human-readable diff: + new, - missing, ~ changed status/task. */
+/* Human-readable diff: + new, - missing, ~ changed status/task/parent/queued.
+ * `format` is UX_ROSTER_MD (text) or UX_ROSTER_JSON. */
 char *ux_roster_diff(const UxTeamAgent *cur, size_t ncur,
                      const UxRosterEntry *imp, size_t nimp);
+char *ux_roster_diff_fmt(const UxTeamAgent *cur, size_t ncur,
+                         const UxRosterEntry *imp, size_t nimp, int format);
 
 /* Footer hints for the Agents Hub, filling as many actions as fit `width`.
  * Actions, in priority order, cover attach, reply, details, help, select,

@@ -157,6 +157,9 @@ typedef struct {
     Editor team_import_ed;
     char *team_import_diff;        /* read-only diff text (owned) */
     int team_import_scroll;
+    UxRosterEntry team_import_rows[64];
+    size_t team_import_n;
+    int team_import_format;        /* UX_ROSTER_MD / JSON */
     int team_search_active;        /* "/" query owns the keys */
     Editor team_search_ed;
     int team_confirm_stop;         /* S pressed once: press again to stop */

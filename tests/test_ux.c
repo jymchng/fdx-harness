@@ -133,14 +133,21 @@ static void test_permissions_and_modes(void) {
         { "coder-2", "Completed", "lead-1", "nested", 5, 0 },
     };
     UxRosterEntry imp[2] = {
-        { "lead-1", "Running", "hello" },
-        { "ghost", "Completed", "gone" },
+        { .name = "lead-1", .status = "Running", .parent = "lead-0", .queued = 2, .task = "hello" },
+        { .name = "ghost", .status = "Completed", .task = "gone" },
     };
     char *rd = ux_roster_diff(cur, 2, imp, 2);
     CHECK(rd && strstr(rd, "~ lead-1") && strstr(rd, "Completed -> Running"));
+    CHECK(rd && strstr(rd, "parent main -> lead-0") && strstr(rd, "queued 0 -> 2"));
     CHECK(rd && strstr(rd, "- coder-2") && strstr(rd, "+ ghost"));
-    CHECK(rd && strstr(rd, "1 changed") && strstr(rd, "1 missing") && strstr(rd, "1 new"));
+    CHECK(rd && strstr(rd, "Summary: 0 unchanged") && strstr(rd, "1 changed") &&
+          strstr(rd, "1 missing") && strstr(rd, "1 new"));
     free(rd);
+    char *rdj = ux_roster_diff_fmt(cur, 2, imp, 2, UX_ROSTER_JSON);
+    CHECK(rdj && strstr(rdj, "\"summary\"") && strstr(rdj, "\"changed\":1"));
+    CHECK(rdj && strstr(rdj, "\"status\":[\"Completed\",\"Running\"]"));
+    CHECK(rdj && strstr(rdj, "\"queued\":[0,2]"));
+    free(rdj);
     char bc[128];
     ux_agent_breadcrumb("lead-1", "coder-2", bc, sizeof bc);
     CHECK(!strcmp(bc, "From main / lead-1 / coder-2"));

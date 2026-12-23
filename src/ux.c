@@ -912,6 +912,10 @@ int ux_roster_parse(const char *text, UxRosterEntry *out, size_t max,
             snprintf(out[k].name, sizeof out[k].name, "%s", name);
             snprintf(out[k].status, sizeof out[k].status, "%s",
                      j_as_str(j_obj_get(o, "status"), ""));
+            snprintf(out[k].parent, sizeof out[k].parent, "%s",
+                     j_as_str(j_obj_get(o, "parent"), ""));
+            out[k].elapsed = j_as_long(j_obj_get(o, "elapsed_seconds"), 0);
+            out[k].queued = (int)j_as_long(j_obj_get(o, "queued"), 0);
             snprintf(out[k].task, sizeof out[k].task, "%s",
                      j_as_str(j_obj_get(o, "task"), ""));
             k++;
@@ -955,7 +959,10 @@ int ux_roster_parse(const char *text, UxRosterEntry *out, size_t max,
         if (!cells[0][0] || !strcmp(cells[0], "Agent") || strstr(cells[0], "---")) continue;
         snprintf(out[k].name, sizeof out[k].name, "%.31s", cells[0]);
         snprintf(out[k].status, sizeof out[k].status, "%.63s", cells[1]);
+        snprintf(out[k].parent, sizeof out[k].parent, "%.31s", nc > 2 ? cells[2] : "");
+        out[k].elapsed = nc > 3 ? atol(cells[3]) : 0;
         snprintf(out[k].task, sizeof out[k].task, "%.255s", nc > 4 ? cells[4] : "");
+        out[k].queued = nc > 5 ? atoi(cells[5]) : 0;
         k++;
     }
     if (n) *n = k;
@@ -965,44 +972,142 @@ int ux_roster_parse(const char *text, UxRosterEntry *out, size_t max,
 
 char *ux_roster_diff(const UxTeamAgent *cur, size_t ncur,
                      const UxRosterEntry *imp, size_t nimp) {
+    return ux_roster_diff_fmt(cur, ncur, imp, nimp, UX_ROSTER_MD);
+}
+
+char *ux_roster_diff_fmt(const UxTeamAgent *cur, size_t ncur,
+                         const UxRosterEntry *imp, size_t nimp, int format) {
+    int changed = 0, missing = 0, added = 0, same = 0;
+    int *cur_hit = xcalloc(ncur ? ncur : 1, sizeof *cur_hit);
+    for (size_t i = 0; i < ncur; i++)
+        for (size_t k = 0; k < nimp; k++)
+            if (!strcmp(cur[i].name, imp[k].name)) { cur_hit[i] = (int)k + 1; break; }
+    int *imp_hit = xcalloc(nimp ? nimp : 1, sizeof *imp_hit);
+    for (size_t k = 0; k < nimp; k++)
+        for (size_t i = 0; i < ncur; i++)
+            if (!strcmp(cur[i].name, imp[k].name)) { imp_hit[k] = 1; break; }
+    for (size_t i = 0; i < ncur; i++) {
+        if (!cur_hit[i]) { missing++; continue; }
+        const UxRosterEntry *h = &imp[cur_hit[i] - 1];
+        if (strcmp(cur[i].status ? cur[i].status : "", h->status) ||
+            strcmp(cur[i].task ? cur[i].task : "", h->task) ||
+            strcmp(cur[i].parent ? cur[i].parent : "", h->parent) ||
+            cur[i].queued != h->queued) changed++;
+        else same++;
+    }
+    for (size_t k = 0; k < nimp; k++) if (!imp_hit[k]) added++;
+
+    if (format == UX_ROSTER_JSON) {
+        JVal *root = j_obj();
+        JVal *sum = j_obj();
+        j_obj_set(sum, "unchanged", j_num(same));
+        j_obj_set(sum, "changed", j_num(changed));
+        j_obj_set(sum, "missing", j_num(missing));
+        j_obj_set(sum, "new", j_num(added));
+        j_obj_set(root, "summary", sum);
+        JVal *ch = j_arr();
+        for (size_t i = 0; i < ncur; i++) {
+            if (!cur_hit[i]) continue;
+            const UxRosterEntry *h = &imp[cur_hit[i] - 1];
+            JVal *fields = j_obj();
+            if (strcmp(cur[i].status ? cur[i].status : "", h->status)) {
+                JVal *pair = j_arr();
+                j_arr_add(pair, j_str(cur[i].status ? cur[i].status : ""));
+                j_arr_add(pair, j_str(h->status));
+                j_obj_set(fields, "status", pair);
+            }
+            if (strcmp(cur[i].task ? cur[i].task : "", h->task)) {
+                JVal *pair = j_arr();
+                j_arr_add(pair, j_str(cur[i].task ? cur[i].task : ""));
+                j_arr_add(pair, j_str(h->task));
+                j_obj_set(fields, "task", pair);
+            }
+            if (strcmp(cur[i].parent ? cur[i].parent : "", h->parent)) {
+                JVal *pair = j_arr();
+                j_arr_add(pair, j_str(cur[i].parent ? cur[i].parent : ""));
+                j_arr_add(pair, j_str(h->parent));
+                j_obj_set(fields, "parent", pair);
+            }
+            if (cur[i].queued != h->queued) {
+                JVal *pair = j_arr();
+                j_arr_add(pair, j_num(cur[i].queued));
+                j_arr_add(pair, j_num(h->queued));
+                j_obj_set(fields, "queued", pair);
+            }
+            if (j_obj_get(fields, "status") || j_obj_get(fields, "task") ||
+                j_obj_get(fields, "parent") || j_obj_get(fields, "queued")) {
+                JVal *o = j_obj();
+                j_obj_set(o, "name", j_str(cur[i].name));
+                j_obj_set(o, "fields", fields);
+                j_arr_add(ch, o);
+            } else {
+                j_free(fields);
+            }
+        }
+        j_obj_set(root, "changed", ch);
+        JVal *miss = j_arr();
+        for (size_t i = 0; i < ncur; i++) {
+            if (cur_hit[i]) continue;
+            JVal *o = j_obj();
+            j_obj_set(o, "name", j_str(cur[i].name));
+            j_obj_set(o, "status", j_str(cur[i].status ? cur[i].status : ""));
+            j_arr_add(miss, o);
+        }
+        j_obj_set(root, "missing", miss);
+        JVal *nw = j_arr();
+        for (size_t k = 0; k < nimp; k++) {
+            if (imp_hit[k]) continue;
+            JVal *o = j_obj();
+            j_obj_set(o, "name", j_str(imp[k].name));
+            j_obj_set(o, "status", j_str(imp[k].status));
+            j_obj_set(o, "task", j_str(imp[k].task));
+            j_arr_add(nw, o);
+        }
+        j_obj_set(root, "new", nw);
+        char *js = j_dump(root);
+        j_free(root);
+        free(cur_hit);
+        free(imp_hit);
+        return js;
+    }
+
     Sb b; sb_init(&b);
     sb_add(&b, "Roster diff (read-only; no agents are created or modified)\n");
-    int changed = 0, missing = 0, added = 0, same = 0;
     for (size_t i = 0; i < ncur; i++) {
-        const UxRosterEntry *hit = NULL;
-        for (size_t k = 0; k < nimp; k++)
-            if (!strcmp(cur[i].name, imp[k].name)) { hit = &imp[k]; break; }
-        if (!hit) {
+        if (!cur_hit[i]) {
             sb_addf(&b, "- %s  missing from import (%s)\n", cur[i].name,
                     cur[i].status ? cur[i].status : "");
-            missing++;
             continue;
         }
-        int st = strcmp(cur[i].status ? cur[i].status : "", hit->status);
-        int tk = strcmp(cur[i].task ? cur[i].task : "", hit->task);
-        if (st || tk) {
-            sb_addf(&b, "~ %s", cur[i].name);
-            if (st) sb_addf(&b, "  status %s -> %s",
-                           cur[i].status ? cur[i].status : "", hit->status);
-            if (tk) sb_addf(&b, "  task \"%s\" -> \"%s\"",
-                           cur[i].task ? cur[i].task : "", hit->task);
-            sb_addch(&b, '\n');
-            changed++;
-        } else {
-            same++;
+        const UxRosterEntry *h = &imp[cur_hit[i] - 1];
+        int any = 0;
+        sb_addf(&b, "~ %s ", cur[i].name);
+        if (strcmp(cur[i].status ? cur[i].status : "", h->status)) {
+            sb_addf(&b, " status %s -> %s", cur[i].status ? cur[i].status : "", h->status);
+            any = 1;
         }
+        if (strcmp(cur[i].task ? cur[i].task : "", h->task)) {
+            sb_addf(&b, " task \"%s\" -> \"%s\"", cur[i].task ? cur[i].task : "", h->task);
+            any = 1;
+        }
+        if (strcmp(cur[i].parent ? cur[i].parent : "", h->parent)) {
+            sb_addf(&b, " parent %s -> %s", cur[i].parent ? cur[i].parent : "", h->parent);
+            any = 1;
+        }
+        if (cur[i].queued != h->queued) {
+            sb_addf(&b, " queued %d -> %d", cur[i].queued, h->queued);
+            any = 1;
+        }
+        if (any) sb_addch(&b, '\n');
+        else { sb_add(&b, " unchanged\n"); }
     }
     for (size_t k = 0; k < nimp; k++) {
-        int found = 0;
-        for (size_t i = 0; i < ncur && !found; i++)
-            found = !strcmp(cur[i].name, imp[k].name);
-        if (!found) {
-            sb_addf(&b, "+ %s  new in import (%s) %s\n", imp[k].name,
-                    imp[k].status, imp[k].task);
-            added++;
-        }
+        if (imp_hit[k]) continue;
+        sb_addf(&b, "+ %s  new in import (%s) %s\n", imp[k].name, imp[k].status, imp[k].task);
     }
-    sb_addf(&b, "%d unchanged · %d changed · %d missing · %d new\n",
+    sb_addf(&b, "Summary: %d unchanged · %d changed · %d missing · %d new\n",
             same, changed, missing, added);
+    free(cur_hit);
+    free(imp_hit);
     return b.s;
 }
