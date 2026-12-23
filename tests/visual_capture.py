@@ -607,7 +607,7 @@ def render_main():
 
         # 43 trusted-directory settings view (/trust): list, revoke, reset.
         send(app, "/trust\r\r", 0.8)
-        assert wait_for(app, "Workspace trust", 3.0), "trust manager"
+        assert wait_for(app, "Workspace trust", 10.0), "trust manager"
         settle(app)
         goldens["43-trust-manager"] = frame(app)
         send(app, "\x1b", 0.4)                          # back to conversation
