@@ -47,7 +47,7 @@ static void usage(void) {
         "  fdx session spawn  [--project DIR] [--task \"...\"] [--json]\n"
         "                               start a detached session (spawn = create)\n"
         "  fdx session attach <id>      open the TUI attached to a session\n"
-        "  fdx session stop|kill|restart|inspect <id>\n"
+        "  fdx session stop|kill|restart|inspect|logs <id>\n"
         "  fdx runtime info             show runtime directory + discovery\n"
         "  fdx auth set|login <provider> store a provider credential (hidden input)\n"
         "  fdx auth list|status         show stored credentials (masked)\n"
@@ -589,6 +589,26 @@ static int cmd_session_create(SessionManager *m, const char *project,
     return 0;
 }
 
+/* Print a session's log (the session process writes it to
+ * ~/.local/state/fdx/sessions/<id>.log). */
+static int cmd_session_logs(const char *id) {
+    char path[1200];
+    if (smgr_log_path(id, path, sizeof path) != 0) {
+        fprintf(stderr, "fdx: invalid session id '%s'\n", id ? id : "");
+        return 2;
+    }
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        fprintf(stderr, "fdx: no log for session '%s' (%s)\n", id, path);
+        return 1;
+    }
+    char buf[8192];
+    size_t r;
+    while ((r = fread(buf, 1, sizeof buf, f)) > 0) fwrite(buf, 1, r, stdout);
+    fclose(f);
+    return 0;
+}
+
 static int cmd_session_inspect(SessionManager *m, const char *id) {
     char sock[700];
     session_socket_path(&m->rt, id, sock, sizeof sock);
@@ -741,6 +761,9 @@ static int cli_main(int argc, char **argv) {
         } else if (!strcmp(action, "inspect")) {
             if (argc < 3) { fprintf(stderr, "usage: fdx session inspect <id>\n"); rc = 2; }
             else rc = cmd_session_inspect(&mgr, argv[2]);
+        } else if (!strcmp(action, "logs")) {
+            if (argc < 3) { fprintf(stderr, "usage: fdx session logs <id>\n"); rc = 2; }
+            else rc = cmd_session_logs(argv[2]);
         } else if (!strcmp(action, "attach")) {
             rc = 3;   /* handled by caller: needs the TUI */
         } else {
