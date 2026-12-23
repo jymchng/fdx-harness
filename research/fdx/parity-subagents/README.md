@@ -225,3 +225,16 @@ managed without leaving it:
 `tests/test_ux` covers the pause predicate; `tests/test_subagents` pauses and
 resumes a live child through the engine APIs. New golden
 `50-subagent-stop-confirm` captures the armed stop.
+
+### Follow-up: message composer
+
+`m` in the transcript opens an inline composer for the viewed agent:
+`Enter` sends through `agent.message` (the session queues it when the agent
+is busy) and the footer confirms `message queued for <name>`; `Esc` cancels.
+The action is unavailable for completed/stopped agents (`ux_agent_action_enabled
+(status, 'm')`), which shows `message unavailable while Completed` instead of
+opening an input that cannot deliver.
+
+Pause/resume/stop, search, copy/save, parent/child navigation and live updates
+are unchanged. `tests/test_subagents` checks that a message reaches an agent's
+mailbox; golden `51-subagent-message-disabled` covers the disabled state.

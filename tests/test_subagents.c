@@ -184,6 +184,11 @@ static void test_spawn_two(void) {
             saw_prompt = 1;
     CHECK(saw_prompt);
     j_free(hist);
+    char merr[256] = "";
+    CHECK(engine_agent_message(&e, lead->name, "follow-up please", merr, sizeof merr) == 0);
+    JVal *msgs = mail_list_json(&e, lead->name);
+    CHECK(j_arr_len(msgs) >= 1);
+    j_free(msgs);
 
     /* results are retrievable directly from the engine */
     char *res = NULL;

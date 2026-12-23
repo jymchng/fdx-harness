@@ -1318,6 +1318,17 @@ static void draw_subagent(App *ap, int y0, int rows) {
                   FG_GRAY, AT_DIM);
         return;
     }
+    if (ap->subagent_msg_active) {
+        char label[80];
+        snprintf(label, sizeof label, "Message %s: ", ap->subagent_name);
+        int lw = str_disp_width(label);
+        put_text(0, fy, label, FG_GRAY, AT_DIM, W);
+        put_text(lw, fy, ap->subagent_msg_ed.buf.s, FG_DEFAULT, 0, W - lw);
+        int cx = lw + prefix_width(ap->subagent_msg_ed.buf.s, ap->subagent_msg_ed.cur);
+        if (cx < W) put_cell(cx, fy, ' ', FG_DEFAULT, AT_REV);
+        put_right(fy, "enter send · esc cancel", FG_GRAY, AT_DIM);
+        return;
+    }
     if (ap->subagent_search_active) {
         const char *label = "Find: ";
         int lw = str_disp_width(label);
@@ -1333,7 +1344,7 @@ static void draw_subagent(App *ap, int y0, int rows) {
         snprintf(foot, sizeof foot, "%s", ap->subagent_note);
     else
         snprintf(foot, sizeof foot,
-                 "read-only content · / find · y/Y copy · w wrap · f follow · S summary · F format · s save · P pause · R resume · X stop · p parent · g lead · [ ] child · esc back");
+                 "read-only content · / find · y/Y copy · w wrap · f follow · m message · S summary · F format · s save · P pause · R resume · X stop · p parent · g lead · [ ] child · esc back");
     char *cut = ellipsize(foot, W - 24);
     put_text(0, fy, cut, FG_GRAY, AT_DIM, W);
     free(cut);

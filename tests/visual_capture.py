@@ -894,6 +894,9 @@ def render_subagent():
         settle(app)
         goldens["50-subagent-stop-confirm"] = frame(app)
         send(app, "\x1b", 0.4)                          # cancel the stop
+        send(app, "m", 0.4)                             # message is disabled when completed
+        assert wait_for(app, "message unavailable while Completed", 2.0), "message disabled"
+        goldens["51-subagent-message-disabled"] = frame(app)
         send(app, "S", 0.5)                             # structured summary + yank
         send(app, "F", 0.5)                             # cycle to JSON
         send(app, "s", 0.5)                             # save prompt (JSON default)
