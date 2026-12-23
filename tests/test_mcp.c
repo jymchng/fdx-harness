@@ -203,6 +203,20 @@ static void test_discovery(void) {
     }
     j_free(pj);
 
+    char *pout = NULL; char perr[160] = "";
+    CHECK(mcp_get_prompt(m, "test.srv", "prompt_0", "{}", &pout, perr, sizeof perr) != 0);
+    CHECK(strstr(perr, "missing required argument 'topic'") != NULL);
+    CHECK(mcp_get_prompt(m, "test.srv", "prompt_0", "{\"topic\":\"hi\"}", &pout,
+                         perr, sizeof perr) == 0);
+    CHECK(pout && strstr(pout, "user: prompt prompt_0 says") && strstr(pout, "assistant: ack"));
+    free(pout);
+    pout = NULL;
+    CHECK(mcp_get_prompt(m, "test.srv", "prompt_1", "{\"fail\":true}", &pout,
+                         perr, sizeof perr) != 0);
+    CHECK(strstr(perr, "failed on server") != NULL);
+    CHECK(mcp_get_prompt(m, "missing", "prompt_0", "{}", &pout, perr, sizeof perr) != 0);
+    CHECK(strstr(perr, "unknown MCP server") != NULL);
+
     JVal *sj = mcp_status_json(m);
     CHECK(j_arr_len(sj) == 1);
     JVal *s0 = j_arr_get(sj, 0);
@@ -227,6 +241,9 @@ static void test_discovery(void) {
     CHECK(strstr(merr, "unknown MCP server") != NULL);
     CHECK(mcp_set_disabled(m, "test.srv", 1, 3000, merr, sizeof merr) == 0);
     CHECK(mcp_tool_count(m) == 0);
+    CHECK(mcp_get_prompt(m, "test.srv", "prompt_0", "{\"topic\":\"x\"}", &pout,
+                         perr, sizeof perr) != 0);
+    CHECK(strstr(perr, "disabled") != NULL);
     sj = mcp_status_json(m);
     s0 = j_arr_get(sj, 0);
     CHECK(s0 && j_as_bool(j_obj_get(s0, "disabled"), 0));
