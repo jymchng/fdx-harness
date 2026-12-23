@@ -41,6 +41,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/undo",        "",          "Undo the last file change", 0 },
     { "/memory",      "",          "Show memory files and session notes", 0 },
     { "/findings",      "[id|waive <id>]", "List, show or waive code-review findings", 0 },
+    { "/init",        "",          "Create a starter AGENTS.md memory file", 0 },
     { "/skills",      "",          "List available skills and their sources", 0 },
     { "/rename",      "<name>",    "Rename this session", 0 },
     { "/resume",      "",          "Open the session picker", 0 },
