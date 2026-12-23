@@ -144,6 +144,8 @@ void sagent_clear_history(FdxSession *s) {
     /* /clear must empty the model's context too, not only the display:
      * otherwise the next request still carries (and bills) the old turns. */
     if (idle && a->prov && a->prov->reset) a->prov->reset(a->prov);
+    /* what the SessionStart hooks had told the model is gone as well */
+    if (idle && s->eng) s->eng->start_source = "clear";
 }
 
 void sagent_save_all(FdxSession *s) {

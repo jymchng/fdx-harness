@@ -1512,6 +1512,29 @@ static void hook_activity(EngCtx *c, const char *label, const HookOutcome *ho) {
     sb_free(&d);
 }
 
+/* SessionStart hooks, before the first prompt of the session's own agent.
+ * Their context goes to the model in front of that prompt, not into the
+ * visible conversation. Takes and returns an owned prompt. */
+static char *session_start(EngCtx *c, char *prompt) {
+    Engine *e = c->mgr->eng;
+    if (!e || !e->start_source || c->mgr->n == 0 || c->mgr->a[0] != c->a) return prompt;
+    const char *source = e->start_source;
+    e->start_source = NULL;
+    if (!c->cfg) return prompt;
+    HookOutcome o;
+    char *ctx = hooks_session_start(&c->cfg->hooks, source, c->ops.root,
+                                    hook_session_id(c), &o);
+    hook_activity(c, "SessionStart", &o);
+    hooks_outcome_free(&o);
+    if (!ctx) return prompt;
+    Sb full; sb_init(&full);
+    sb_addf(&full, "<session-start-hook>\n%s\n</session-start-hook>\n\n", ctx);
+    sb_add(&full, prompt);
+    free(ctx);
+    free(prompt);
+    return full.s;
+}
+
 /* PreToolUse/PostToolUse wrapper around the tool execution path. */
 static int eng_tool(void *ud, const char *name, const char *p, const char *q,
                     const char *r, char **out, size_t *outlen, int *fail) {
@@ -1637,6 +1660,7 @@ next_prompt:
         if (c.a->cancel) { free(prompt); break; }
         c.ops.root = a_root(&c);
         c.tool_calls = 0;   /* the call budget is per prompt */
+        prompt = session_start(&c, prompt);
         int stop_active = 0, stop_rounds = 0;
         for (;;) {
             run_rc = c.a->prov->run(&c.ops, prompt);

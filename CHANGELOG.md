@@ -13,6 +13,10 @@ project uses [Semantic Versioning](https://semver.org/).
   attached session (`session.set_autocompact`) and the provider's live copy.
   `ux_autocompact_parse` and the slider helpers are covered by `test_ux`.
 
+
+- `/color` resolves to `/theme` (Claude Code's color command maps to the
+  fdx theme picker).
+
 - The working status row shows an output-token counter (`↓ N tokens`) as the
   reply streams, estimated from streamed characters; `ux_estimate_tokens` and
   `ux_token_counter` are covered by `test_ux`.
@@ -57,6 +61,8 @@ project uses [Semantic Versioning](https://semver.org/).
   parser is `ux_interval_ms`, covered by `test_ux`.
 - `fdx session logs <id>` takes `-n N` (show only the last N lines) and
   `-f`/`--follow` (keep printing appended lines until Ctrl+C), like tail.
+- `SessionStart` hooks run (source `startup`, `resume` or `clear`), and what they
+  print becomes context for the model.
 - `/code-review [focus]` and `/security-review [focus]` send a review request
   for the working-tree diff to the agent (correctness/style vs security
   lenses), asking for file:line, risk and a suggested fix without editing.

@@ -46,7 +46,7 @@ int hook_event_from_name(const char *name) {
 }
 
 int hook_event_dispatched(HookEvent ev) {
-    return ev == HOOK_PRE_TOOL_USE || ev == HOOK_POST_TOOL_USE || ev == HOOK_STOP;
+    return ev == HOOK_PRE_TOOL_USE || ev == HOOK_POST_TOOL_USE || ev == HOOK_STOP || ev == HOOK_SESSION_START;
 }
 
 const char *hook_source_str(HookSource s) {
@@ -483,6 +483,60 @@ int hooks_run(const HookSet *hs, HookEvent ev, const char *tool_name,
     }
     free(payload);
     return out->blocked ? 1 : 0;
+}
+
+/* What one SessionStart hook has to tell the model (malloc'd), or NULL. */
+static char *hook_context(const char *stdout_text) {
+    if (!stdout_text) return NULL;
+    const char *p = stdout_text + strspn(stdout_text, " \t\r\n");
+    if (!*p) return NULL;
+    JVal *v = *p == '{' ? j_parse(p, strlen(p)) : NULL;
+    if (!v || v->t != J_OBJ) { j_free(v); return xstrdup(p); }
+    const char *c = j_as_str(j_obj_get(j_obj_get(v, "hookSpecificOutput"),
+                                       "additionalContext"), "");
+    char *ctx = *c ? xstrdup(c) : NULL;
+    j_free(v);
+    return ctx;
+}
+
+char *hooks_session_start(const HookSet *hs, const char *source,
+                          const char *project_dir, const char *session_id,
+                          HookOutcome *out) {
+    hooks_outcome_init(out);
+    if (!hs || !hooks_configured(hs, HOOK_SESSION_START)) return NULL;
+    char *base = hooks_payload(hook_event_name(HOOK_SESSION_START), session_id, "",
+                               project_dir, NULL, NULL, NULL, 0);
+    JVal *pl = j_parse(base, strlen(base));
+    free(base);
+    j_obj_set(pl, "source", j_str(source));
+    char *payload = j_dump(pl), *ctx = NULL;
+    j_free(pl);
+    for (size_t i = 0; i < hs->ngroups; i++) {
+        const HookGroup *g = &hs->groups[i];
+        if (g->event != HOOK_SESSION_START || !hooks_match(g->matcher, source)) continue;
+        if (!hooks_trusted(hs, g->source)) { out->untrusted += (int)g->ncmds; continue; }
+        for (size_t k = 0; k < g->ncmds; k++) {
+            int timeout = g->cmds[k].timeout_seconds > 0
+                        ? g->cmds[k].timeout_seconds : FDX_HOOK_DEFAULT_TIMEOUT;
+            HookOutcome one;
+            hooks_outcome_init(&one);
+            if (run_one(g->cmds[k].command, payload, project_dir, timeout, &one) == 0) {
+                merge_outcome(out, &one, HOOK_SESSION_START);
+                char *c = one.exit_code == 0 ? hook_context(one.stdout_text) : NULL;
+                append_text(&ctx, c);
+                free(c);
+            }
+            hooks_outcome_free(&one);
+        }
+    }
+    free(payload);
+    if (ctx && strlen(ctx) > FDX_HOOK_CONTEXT_MAX) {
+        size_t cut = FDX_HOOK_CONTEXT_MAX;
+        while (cut > 0 && ((unsigned char)ctx[cut] & 0xC0) == 0x80) cut--;
+        ctx[cut] = 0;
+        append_text(&ctx, "(truncated)");
+    }
+    return ctx;
 }
 
 /* ------------------------------------------------------------------ */
