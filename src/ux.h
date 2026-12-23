@@ -64,6 +64,9 @@ const char *ux_key_action_list(void);
 
 /* Multiline keyboard-shortcut reference shown by /keybindings. */
 const char *ux_keybinding_help(void);
+/* Parse a loop interval ("30s", "5m", "1h" or plain seconds) into
+ * milliseconds. Returns 0 on success; rejects 0, bad units and > 24h. */
+int ux_interval_ms(const char *spec, long *out);
 
 /* ---------- dynamic commands (skills) ---------- */
 

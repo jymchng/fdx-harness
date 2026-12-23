@@ -1614,6 +1614,19 @@ static void test_emoji_shortcodes(void) {
     CHECK(ux_emoji_complete("nope", completed, sizeof completed) == -1);
 }
 
+/* /loop intervals parse from s/m/h suffixes or plain seconds */
+static void test_loop_interval(void) {
+    long ms = 0;
+    CHECK(ux_interval_ms("30s", &ms) == 0 && ms == 30000);
+    CHECK(ux_interval_ms("5m", &ms) == 0 && ms == 300000);
+    CHECK(ux_interval_ms("1h", &ms) == 0 && ms == 3600000);
+    CHECK(ux_interval_ms("90", &ms) == 0 && ms == 90000);
+    CHECK(ux_interval_ms("0", &ms) != 0);
+    CHECK(ux_interval_ms("5x", &ms) != 0);
+    CHECK(ux_interval_ms("25h", &ms) != 0);      /* capped at a day */
+    CHECK(ux_interval_ms("", &ms) != 0);
+    CHECK(ux_interval_ms(NULL, &ms) != 0);
+}
 /* user keybinding specs parse into the Key fields the dispatch compares */
 static void test_keybindings(void) {
     int code = 0; unsigned cp = 0;
@@ -1652,6 +1665,7 @@ int main(void) {
     test_hyperlinks();
     test_transient_activity();
     test_image_paths();
+    test_loop_interval();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
     return fails ? 1 : 0;

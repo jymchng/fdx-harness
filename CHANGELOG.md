@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `/loop <interval> <prompt>` repeats a prompt while the session is idle
+  (`30s`, `5m`, `1h` or plain seconds; `/loop stop` ends it). The interval
+  parser is `ux_interval_ms`, covered by `test_ux`.
 - `fdx session logs <id>` takes `-n N` (show only the last N lines) and
   `-f`/`--follow` (keep printing appended lines until Ctrl+C), like tail.
 - `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu
