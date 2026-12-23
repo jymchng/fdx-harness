@@ -11,6 +11,7 @@
   M            model for new sessions from this window
   Ctrl+S       compact / section view
   Ctrl+R       rename the selected session
+  Ctrl+X       stop the selected session (press twice)
   N            new session
   D            detach (the session keeps running)
   Q            quit the TUI
@@ -18,7 +19,6 @@
   ?            this help
 
 
-
 ? close · esc back to the hub
-
+                                                                notices paused
   ? or esc close

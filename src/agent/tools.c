@@ -24,6 +24,7 @@
 #include <limits.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <pthread.h>
 #include <regex.h>
 
 #define MAX_READ_SIZE   (256 * 1024)
@@ -669,6 +670,396 @@ ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
     else if (killed == 1) t.err = xstrdup("command cancelled");
     else if (code != 0) { char e[64]; snprintf(e, sizeof e, "exit %d", code); t.err = xstrdup(e); }
     return t;
+}
+
+/* Literal-host policy for WebFetch: http(s) only, and no loopback, private,
+ * link-local or CGNAT address, so the tool cannot be turned into an SSRF
+ * probe. Names are allowed (curl resolves them); numeric spellings that do
+ * not parse as a public dotted quad are refused too. */
+int web_fetch_url_allowed(const char *url) {
+    if (!url || !*url) return 0;
+    const char *rest;
+    if (!strncmp(url, "http://", 7)) rest = url + 7;
+    else if (!strncmp(url, "https://", 8)) rest = url + 8;
+    else return 0;
+    if (*rest == '[') {                       /* IPv6 literal */
+        const char *end = strchr(rest, ']');
+        if (!end) return 0;
+        char host[64];
+        size_t len = (size_t)(end - rest - 1);
+        if (len == 0 || len >= sizeof host) return 0;
+        memcpy(host, rest + 1, len); host[len] = 0;
+        if (!strcmp(host, "::1") || !strncmp(host, "fe80", 4) ||
+            !strncmp(host, "fc", 2) || !strncmp(host, "fd", 2) ||
+            !strncmp(host, "::ffff:127.", 11)) return 0;
+        return 1;
+    }
+    char host[256];
+    size_t n = 0;
+    while (rest[n] && rest[n] != '/' && rest[n] != ':' && rest[n] != '?' &&
+           rest[n] != '#' && n + 1 < sizeof host) { host[n] = rest[n]; n++; }
+    host[n] = 0;
+    if (!host[0]) return 0;
+    char low[256];
+    size_t i = 0;
+    for (; host[i] && i + 1 < sizeof low; i++)
+        low[i] = (host[i] >= 'A' && host[i] <= 'Z') ? (char)(host[i] + 32) : host[i];
+    low[i] = 0;
+    size_t l = strlen(low);
+    while (l && low[l - 1] == '.') low[--l] = 0;
+    if (!strcmp(low, "localhost") || !strcmp(low, "localhost.localdomain")) return 0;
+    unsigned a = 0, b = 0, c = 0, d = 0;
+    if (sscanf(low, "%u.%u.%u.%u", &a, &b, &c, &d) == 4) {
+        if (a == 0 || a == 10 || a == 127 || (a == 169 && b == 254) ||
+            (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) ||
+            (a == 100 && b >= 64 && b <= 127)) return 0;
+        return 1;
+    }
+    /* numeric shorthand (127.1, 0x7f000001, 2130706433) is not a public name */
+    int numeric = 1;
+    for (const char *q = low; *q; q++)
+        if (!((*q >= '0' && *q <= '9') || *q == '.' || *q == 'x' ||
+              (*q >= 'a' && *q <= 'f'))) { numeric = 0; break; }
+    return !numeric;
+}
+
+/* Reduce an HTML document to readable text; non-HTML is returned unchanged. */
+char *web_html_to_text(const char *html) {
+    if (!html) return NULL;
+    if (!strcasestr(html, "<html") && !strcasestr(html, "<!doctype") &&
+        !strcasestr(html, "<body")) return xstrdup(html);
+    Sb out; sb_init(&out);
+    int in_tag = 0;
+    for (const char *p = html; *p; p++) {
+        if (*p == '<') {
+            in_tag = 1;
+            if (!strncasecmp(p, "<br", 3) || !strncasecmp(p, "<p", 2) ||
+                !strncasecmp(p, "</p", 3) || !strncasecmp(p, "<div", 4) ||
+                !strncasecmp(p, "</div", 5) || !strncasecmp(p, "<li", 3) ||
+                !strncasecmp(p, "<tr", 3) || !strncasecmp(p, "<h", 2))
+                sb_addch(&out, '\n');
+            continue;
+        }
+        if (*p == '>') { in_tag = 0; continue; }
+        if (in_tag) continue;
+        if (*p == '&') {
+            if (!strncmp(p, "&amp;", 5)) { sb_addch(&out, '&'); p += 4; }
+            else if (!strncmp(p, "&lt;", 4)) { sb_addch(&out, '<'); p += 3; }
+            else if (!strncmp(p, "&gt;", 4)) { sb_addch(&out, '>'); p += 3; }
+            else if (!strncmp(p, "&quot;", 6)) { sb_addch(&out, '"'); p += 5; }
+            else if (!strncmp(p, "&#39;", 5)) { sb_addch(&out, '\''); p += 4; }
+            else if (!strncmp(p, "&apos;", 6)) { sb_addch(&out, '\''); p += 5; }
+            else sb_addch(&out, '&');
+            continue;
+        }
+        sb_addch(&out, *p);
+    }
+    /* trim each line and drop runs of blank lines */
+    Sb clean; sb_init(&clean);
+    int blanks = 0;
+    for (const char *p = out.s; p && *p; ) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        while (len && (p[len - 1] == ' ' || p[len - 1] == '\t')) len--;
+        if (len == 0) {
+            if (++blanks <= 1) sb_addch(&clean, '\n');
+        } else {
+            blanks = 0;
+            sb_addn(&clean, p, len);
+            sb_addch(&clean, '\n');
+        }
+        if (!nl) break;
+        p = nl + 1;
+    }
+    sb_free(&out);
+    return clean.s;
+}
+
+/* Per-process cache: a session that re-reads the same URL does not hit the
+ * network again. Small, FIFO, cleared by tests on demand. */
+#define WEB_CACHE_MAX 16
+typedef struct { char *url; char *text; time_t at; } WebCacheEntry;
+static WebCacheEntry g_web_cache[WEB_CACHE_MAX];
+static size_t g_web_cache_n;
+static pthread_mutex_t g_web_cache_mx = PTHREAD_MUTEX_INITIALIZER;
+
+void web_fetch_cache_clear(void) {
+    pthread_mutex_lock(&g_web_cache_mx);
+    for (size_t i = 0; i < g_web_cache_n; i++) { free(g_web_cache[i].url); free(g_web_cache[i].text); }
+    g_web_cache_n = 0;
+    pthread_mutex_unlock(&g_web_cache_mx);
+}
+
+size_t web_fetch_cache_count(void) {
+    pthread_mutex_lock(&g_web_cache_mx);
+    size_t n = g_web_cache_n;
+    pthread_mutex_unlock(&g_web_cache_mx);
+    return n;
+}
+
+/* ttl_s <= 0 means "for the session"; searches use a short TTL. */
+static char *web_cache_get(const char *url, int ttl_s) {
+    char *hit = NULL;
+    time_t now = time(NULL);
+    pthread_mutex_lock(&g_web_cache_mx);
+    for (size_t i = 0; i < g_web_cache_n; i++)
+        if (!strcmp(g_web_cache[i].url, url) &&
+            (ttl_s <= 0 || now - g_web_cache[i].at < ttl_s)) {
+            hit = xstrdup(g_web_cache[i].text);
+            break;
+        }
+    pthread_mutex_unlock(&g_web_cache_mx);
+    return hit;
+}
+
+static void web_cache_put(const char *url, const char *text) {
+    if (!url || !text) return;
+    pthread_mutex_lock(&g_web_cache_mx);
+    for (size_t i = 0; i < g_web_cache_n; i++) {
+        if (!strcmp(g_web_cache[i].url, url)) {
+            free(g_web_cache[i].text);
+            g_web_cache[i].text = xstrdup(text);
+            g_web_cache[i].at = time(NULL);
+            pthread_mutex_unlock(&g_web_cache_mx);
+            return;
+        }
+    }
+    if (g_web_cache_n == WEB_CACHE_MAX) {
+        free(g_web_cache[0].url); free(g_web_cache[0].text);
+        memmove(g_web_cache, g_web_cache + 1, (WEB_CACHE_MAX - 1) * sizeof *g_web_cache);
+        g_web_cache_n--;
+    }
+    g_web_cache[g_web_cache_n].url = xstrdup(url);
+    g_web_cache[g_web_cache_n].text = xstrdup(text);
+    g_web_cache[g_web_cache_n].at = time(NULL);
+    g_web_cache_n++;
+    pthread_mutex_unlock(&g_web_cache_mx);
+}
+
+/* Read-only http(s) fetch. The URL is shell-quoted and validated; the network
+ * policy is enforced by the engine before this runs. */
+ToolResult tool_web_fetch(const char *url) {
+    if (!url || !*url) return tr_err("WebFetch needs a url");
+    if (!web_fetch_url_allowed(url))
+        return tr_err("WebFetch refuses this url (only public http(s) hosts)");
+    for (const char *c = url; *c; c++)
+        if ((unsigned char)*c < 0x20 || *c == 0x7f) return tr_err("invalid url");
+    Sb q; sb_init(&q);
+    sb_addch(&q, '\'');
+    for (const char *c = url; *c; c++) {
+        if (*c == '\'') sb_add(&q, "'\\''");
+        else sb_addch(&q, *c);
+    }
+    sb_addch(&q, '\'');
+    char *cached = web_cache_get(url, 0);
+    if (cached) return tr_ok(cached);
+    char cmd[4096];
+    /* http(s) only, including every redirect hop; a bounded redirect chain */
+    snprintf(cmd, sizeof cmd,
+             "curl -fsSL --proto '=http,https' --proto-redir '=http,https' "
+             "--max-redirs 3 --max-time 20 --max-filesize 2000000 -- %s", q.s);
+    sb_free(&q);
+    int code = 0;
+    ToolResult t = tool_run_command(".", cmd, 25, NULL, &code);
+    if (!t.err && t.out) {
+        char *text = web_html_to_text(t.out);
+        free(t.out);
+        t.out = text;
+        if (t.out && strlen(t.out) > 100000) t.out[100000] = 0;
+        if (t.out) web_cache_put(url, t.out);
+    }
+    return t;
+}
+
+/* Read-only web search against an endpoint from the environment/config (not
+ * from the model). The query is form-encoded by curl and never interpolated
+ * into the shell. */
+/* Pull the result array out of the common search API shapes. */
+static JVal *search_results(JVal *v) {
+    if (!v) return NULL;
+    if (v->t == J_ARR) return v;
+    if (v->t != J_OBJ) return NULL;
+    static const char *const KEYS[] = { "results", "items", "organic_results", "data", "web", NULL };
+    for (int i = 0; KEYS[i]; i++) {
+        JVal *c = j_obj_get(v, KEYS[i]);
+        if (!c) continue;
+        if (c->t == J_ARR) return c;
+        JVal *r = search_results(c);
+        if (r) return r;
+    }
+    return NULL;
+}
+
+static int domain_list_match(const char *host, const char *list) {
+    if (!list || !*list) return 0;
+    const char *p = list;
+    while (*p) {
+        while (*p == ',' || *p == ' ' || *p == '\t') p++;
+        const char *start = p;
+        while (*p && *p != ',' && *p != ' ' && *p != '\t') p++;
+        size_t len = (size_t)(p - start);
+        if (!len) continue;
+        size_t hl = strlen(host);
+        if ((hl == len && !strncasecmp(host, start, len)) ||
+            (hl > len && host[hl - len - 1] == '.' &&
+             !strncasecmp(host + hl - len, start, len))) return 1;
+    }
+    return 0;
+}
+
+/* A result URL is kept when it is not denied and, if an allow list exists,
+ * it matches it. Subdomains match their parent entry. */
+int web_search_domain_allowed(const char *url, const char *allow, const char *deny) {
+    if (!url) return 0;
+    const char *rest = strstr(url, "://");
+    rest = rest ? rest + 3 : url;
+    char host[256];
+    size_t n = 0;
+    while (rest[n] && rest[n] != '/' && rest[n] != ':' && rest[n] != '?' &&
+           rest[n] != '#' && n + 1 < sizeof host) { host[n] = rest[n]; n++; }
+    host[n] = 0;
+    for (char *h = host; *h; h++)
+        if (*h >= 'A' && *h <= 'Z') *h = (char)(*h + 32);
+    if (domain_list_match(host, deny)) return 0;
+    if (allow && *allow) return domain_list_match(host, allow);
+    return 1;
+}
+
+/* Normalize a search endpoint body into numbered title/url/snippet blocks,
+ * deduped by URL and capped. Returns NULL when nothing usable was found;
+ * count is the number of structured results, or -1 for unstructured text. */
+char *web_search_format(const char *raw, const char *allow, const char *deny, int *count) {
+    if (count) *count = 0;
+    if (!raw) return NULL;
+    JVal *v = j_parse(raw, strlen(raw));
+    char *fallback = v ? NULL : web_html_to_text(raw);
+    JVal *arr = search_results(v);
+    Sb out; sb_init(&out);
+    int n = 0, nseen = 0;
+    char seen[WEB_SEARCH_MAX_RESULTS][256];
+    if (arr) {
+        for (size_t i = 0; i < j_arr_len(arr) && n < WEB_SEARCH_MAX_RESULTS; i++) {
+            JVal *it = j_arr_get(arr, i);
+            if (!it || it->t != J_OBJ) continue;
+            const char *url = j_as_str(j_obj_get(it, "url"),
+                                       j_as_str(j_obj_get(it, "link"), NULL));
+            if (!url || !*url) continue;
+            if (!web_search_domain_allowed(url, allow, deny)) continue;
+            int dup = 0;
+            for (int k = 0; k < nseen; k++)
+                if (!strcmp(seen[k], url)) { dup = 1; break; }
+            if (dup) continue;
+            snprintf(seen[nseen++], sizeof seen[0], "%s", url);
+            const char *title = j_as_str(j_obj_get(it, "title"),
+                                         j_as_str(j_obj_get(it, "name"), ""));
+            const char *snip = j_as_str(j_obj_get(it, "snippet"),
+                               j_as_str(j_obj_get(it, "description"),
+                               j_as_str(j_obj_get(it, "content"),
+                               j_as_str(j_obj_get(it, "summary"), ""))));
+            n++;
+            sb_addf(&out, "%d. %s\n   %s\n", n, title && *title ? title : "(untitled)", url);
+            if (snip && *snip) {
+                char *clean = web_html_to_text(snip);
+                sb_addf(&out, "   %s\n", clean ? clean : snip);
+                free(clean);
+            }
+        }
+    }
+    j_free(v);
+    if (n == 0) {
+        sb_free(&out);
+        if (fallback && fallback[0]) { if (count) *count = -1; return fallback; }
+        free(fallback);
+        return NULL;
+    }
+    free(fallback);
+    if (count) *count = n;
+    return out.s;
+}
+
+/* HTTP status and transport failures become something a user can act on. */
+static char *web_search_error(int status, const char *curl_err) {
+    if (status == 401 || status == 403)
+        return xstrdupf("WebSearch was refused by the endpoint (HTTP %d) - check its credentials", status);
+    if (status == 429)
+        return xstrdup("WebSearch is rate-limited (HTTP 429) - retry in a moment");
+    if (status >= 500)
+        return xstrdupf("WebSearch endpoint failed (HTTP %d) - retry later", status);
+    if (status >= 400)
+        return xstrdupf("WebSearch endpoint rejected the query (HTTP %d)", status);
+    if (curl_err) {
+        if (strstr(curl_err, "timed out"))
+            return xstrdup("WebSearch timed out - check the endpoint or try again");
+        if (strstr(curl_err, "exit 7"))
+            return xstrdup("WebSearch could not connect to the endpoint - is it running?");
+        if (strstr(curl_err, "exit 6"))
+            return xstrdup("WebSearch could not resolve the endpoint host");
+        return xstrdupf("WebSearch failed: %s", curl_err);
+    }
+    return NULL;
+}
+
+/* Read-only web search against an endpoint from the environment/config (not
+ * from the model). The query is form-encoded by curl and never interpolated
+ * into the shell. */
+ToolResult tool_web_search(const char *endpoint, const char *query,
+                           const char *allow_domains, const char *deny_domains) {
+    if (!query || !*query) return tr_err("WebSearch needs a query");
+    if (!endpoint || !*endpoint)
+        return tr_err("WebSearch is not configured: set FDX_WEB_SEARCH_URL "
+                      "(or [web] search_url in settings) to a search endpoint");
+    if (strncmp(endpoint, "http://", 7) != 0 && strncmp(endpoint, "https://", 8) != 0)
+        return tr_err("WebSearch endpoint must be an http(s) URL");
+    for (const char *c = endpoint; *c; c++)
+        if ((unsigned char)*c < 0x20 || *c == 0x7f) return tr_err("invalid WebSearch endpoint");
+    char key[1024];
+    snprintf(key, sizeof key, "search:%s", query);
+    char *cached = web_cache_get(key, WEB_SEARCH_CACHE_TTL_S);
+    if (cached) return tr_ok(cached);
+    Sb pair; sb_init(&pair);
+    sb_addf(&pair, "q=%s", query);
+    Sb quoted; sb_init(&quoted);
+    for (const char *c = pair.s; *c; c++) {
+        if (*c == '\'') sb_add(&quoted, "'\\''");
+        else sb_addch(&quoted, *c);
+    }
+    sb_free(&pair);
+    char cmd[4096];
+    snprintf(cmd, sizeof cmd,
+             "curl -sSL --proto '=http,https' --proto-redir '=http,https' "
+             "--max-redirs 3 --max-time 20 --max-filesize 2000000 --get "
+             "--data-urlencode '%s' -w '\\n__FDX_HTTP__%%{http_code}' -- '%s'",
+             quoted.s, endpoint);
+    sb_free(&quoted);
+    int code = 0;
+    ToolResult t = tool_run_command(".", cmd, 25, NULL, &code);
+    int status = 0;
+    if (t.out) {
+        char *mark = strstr(t.out, "__FDX_HTTP__");
+        if (mark) {
+            status = atoi(mark + strlen("__FDX_HTTP__"));
+            *mark = 0;
+            size_t l = strlen(t.out);
+            while (l && (t.out[l - 1] == '\n' || t.out[l - 1] == '\r')) t.out[--l] = 0;
+        }
+    }
+    char *why = web_search_error(status, t.err);
+    if (why) {
+        tr_free(&t);
+        ToolResult e = tr_err("%s", why);
+        free(why);
+        return e;
+    }
+    int n = 0;
+    char *formatted = web_search_format(t.out, allow_domains, deny_domains, &n);
+    tr_free(&t);
+    if (!formatted || !formatted[0]) {
+        free(formatted);
+        return tr_err("WebSearch returned no results for '%s'", query);
+    }
+    if (strlen(formatted) > 100000) formatted[100000] = 0;
+    if (n > 0) web_cache_put(key, formatted);
+    return tr_ok(formatted);
 }
 
 ToolResult tool_git(const char *root, const char *sub) {

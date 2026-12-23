@@ -30,6 +30,10 @@ static void test_command_registry(void) {
     CHECK(ux_command_ghost("") == NULL);
 
     /* aliases resolve to their target but stay out of the menu */
+    CHECK(ux_theme_find("dark") == 0);
+    CHECK(ux_theme_find("LIGHT") == 1);
+    CHECK(ux_theme_find("no-such-theme") == -1);
+
     const UxCmd *clear = ux_command_find("/clear");
     CHECK(clear != NULL && ux_command_find("/reset") == clear);
     CHECK(strcmp(ux_command_alias("/quit"), "/exit") == 0);
@@ -78,7 +82,27 @@ static void test_permissions_and_modes(void) {
     CHECK(n == 5 && opts[2] == UX_PERM_YES_PROJECT && opts[3] == UX_PERM_YES_AUTO && opts[4] == UX_PERM_NO);
     CHECK(ux_perm_is_exec("run", "Execute command"));
     CHECK(ux_perm_is_exec("test.run", "Run validation"));
+    CHECK(ux_perm_is_exec("mcp__srv__tool", "MCP tool"));
     CHECK(!ux_perm_is_exec("create", "Create file"));
+    CHECK(ux_agent_action_enabled("Running", 's') && ux_agent_action_enabled("Running", 'm'));
+    CHECK(!ux_agent_action_enabled("Running", 'r') && !ux_agent_action_enabled("Running", 'a'));
+    CHECK(ux_agent_action_enabled("Completed", 'a') && !ux_agent_action_enabled("Completed", 'm'));
+    CHECK(ux_agent_action_enabled("Paused", 'r') && ux_agent_action_enabled("Paused", 'm'));
+    CHECK(!ux_agent_action_enabled("Stopped", 's'));
+    char bc[128];
+    ux_agent_breadcrumb("lead-1", "coder-2", bc, sizeof bc);
+    CHECK(!strcmp(bc, "From main / lead-1 / coder-2"));
+    ux_agent_breadcrumb(NULL, "lead-1", bc, sizeof bc);
+    CHECK(!strcmp(bc, "From main / lead-1"));
+    char safe_path[256];
+    CHECK(ux_safe_project_path("/tmp/proj", "notes/a.txt", safe_path, sizeof safe_path) == 0);
+    CHECK(!strcmp(safe_path, "/tmp/proj/notes/a.txt"));
+    CHECK(ux_safe_project_path("/tmp/proj", "a/../b.txt", safe_path, sizeof safe_path) == 0);
+    CHECK(!strcmp(safe_path, "/tmp/proj/b.txt"));
+    CHECK(ux_safe_project_path("/tmp/proj", "/etc/passwd", safe_path, sizeof safe_path) == -1);
+    CHECK(ux_safe_project_path("/tmp/proj", "../x", safe_path, sizeof safe_path) == -1);
+    CHECK(ux_safe_project_path("/tmp/proj", "a/../../x", safe_path, sizeof safe_path) == -1);
+    CHECK(ux_safe_project_path("/tmp/proj", "", safe_path, sizeof safe_path) == -1);
 
     /* plan approval: the reference's default is manual, not accept-edits */
     CHECK(UX_PLAN_MANUAL == 0 && UX_PLAN_ACCEPT_EDITS == 1 && UX_PLAN_KEEP == 2);
@@ -111,6 +135,47 @@ static void test_permissions_and_modes(void) {
     CHECK(strstr(ux_mode_pill(UX_MODE_PLAN), "plan") != NULL);
     CHECK(strstr(ux_mode_pill(UX_MODE_AUTO), "auto") != NULL);
     CHECK(strstr(ux_mode_pill(UX_MODE_DONT_ASK), "don't ask") != NULL);
+    /* plan approval transitions land in the same mode the engine applies */
+    CHECK(ux_plan_approval_mode(1) == UX_MODE_ACCEPT_EDITS);
+    CHECK(ux_plan_approval_mode(0) == UX_MODE_MANUAL);
+
+    /* the note sent to the model carries edits and/or the user's comment */
+    char *note = ux_plan_note("tighten the scope", "1. Parse\n2. Test\n", 1);
+    CHECK(note && strstr(note, "tighten the scope") && strstr(note, "Edited plan:") &&
+          strstr(note, "1. Parse"));
+    free(note);
+    note = ux_plan_note("", "1. Parse\n", 1);
+    CHECK(note && strstr(note, "Edited plan:") && strncmp(note, "\n\n", 2) != 0);
+    free(note);
+    note = ux_plan_note("just a comment", NULL, 0);
+    CHECK(note && !strcmp(note, "just a comment"));
+    free(note);
+    CHECK(ux_plan_note("", NULL, 0) == NULL);
+
+    /* plan revisions: kept, deduped, selectable and bounded */
+    UxPlanHistory hist;
+    memset(&hist, 0, sizeof hist);
+    CHECK(ux_plan_history_current(&hist) == NULL);
+    CHECK(ux_plan_history_step(&hist, 1) == 0);
+    CHECK(ux_plan_history_push(&hist, "rev one") == 0);
+    CHECK(ux_plan_history_push(&hist, "rev two") == 1);
+    CHECK(ux_plan_history_push(&hist, "rev two") == 1);   /* consecutive duplicate */
+    CHECK(hist.n == 2);
+    CHECK(strcmp(ux_plan_history_current(&hist), "rev two") == 0);
+    CHECK(ux_plan_history_step(&hist, -1) == 1);
+    CHECK(strcmp(ux_plan_history_current(&hist), "rev one") == 0);
+    CHECK(ux_plan_history_step(&hist, -1) == 0);          /* clamped */
+    CHECK(ux_plan_history_step(&hist, 9) == 1);
+    CHECK(strcmp(ux_plan_history_current(&hist), "rev two") == 0);
+    for (int i = 3; i < 30; i++) {
+        char rev[16]; snprintf(rev, sizeof rev, "rev %d", i);
+        ux_plan_history_push(&hist, rev);
+    }
+    CHECK(hist.n == UX_PLAN_HISTORY_MAX);
+    CHECK(strcmp(hist.v[0], "rev 14") == 0);               /* oldest dropped */
+    CHECK(strcmp(ux_plan_history_current(&hist), "rev 29") == 0);
+    ux_plan_history_free(&hist);
+    CHECK(hist.n == 0 && hist.v == NULL);
 
     /* history matching treats NFC and NFD as the same text, case-insensitively */
     CHECK(ux_hist_match("caf\xC3\xA9 au lait", "cafe\xCC\x81"));
@@ -625,14 +690,51 @@ static void test_permissions_and_modes(void) {
     CHECK(!ux_is_double_click(1000, 1, 2, 1100));   /* different row */
     CHECK(!ux_is_double_click(0, 2, 2, 100));       /* no previous click */
 
+    /* hub header summary: nonzero sections only, in urgency order */
+    char summary[96];
+    ux_hub_count_line(1, 3, 0, 2, summary, sizeof summary);
+    CHECK(strcmp(summary, "1 waiting · 3 working · 2 completed") == 0);
+    ux_hub_count_line(0, 0, 0, 0, summary, sizeof summary);
+    CHECK(strcmp(summary, "no sessions") == 0);
+
     /* Claude Code mode names parse (and unknown names are rejected) */
     CHECK(ux_mode_from_name("default") == UX_MODE_MANUAL);
+    CHECK(ux_mode_from_name("manual") == UX_MODE_MANUAL);
     CHECK(ux_mode_from_name("acceptEdits") == UX_MODE_ACCEPT_EDITS);
     CHECK(ux_mode_from_name("plan") == UX_MODE_PLAN);
     CHECK(ux_mode_from_name("auto") == UX_MODE_AUTO);
     CHECK(ux_mode_from_name("dontAsk") == UX_MODE_DONT_ASK);
     CHECK(ux_mode_from_name("bypassPermissions") == UX_MODE_BYPASS);
     CHECK(ux_mode_from_name("nonsense") == -1);
+    /* every mode round-trips through the wire name the TUI sends to the
+     * session, so /permissions and Shift+Tab cannot drift apart */
+    for (int i = 0; i < UX_MODE_COUNT; i++)
+        CHECK(ux_mode_from_name(ux_mode_ipc_name((UxMode)i)) == i);
+    /* every mode exposed by /config is a real UX mode */
+    const char *config_modes[] = { "manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions" };
+    for (size_t i = 0; i < sizeof config_modes / sizeof config_modes[0]; i++)
+        CHECK(ux_mode_from_name(config_modes[i]) >= 0);
+
+    char leave[128];
+    ux_settings_leave_prompt(1, leave, sizeof leave);
+    CHECK(strstr(leave, "1 change?") && strstr(leave, "Enter = leave") && strstr(leave, "Esc = keep editing"));
+    ux_settings_leave_prompt(3, leave, sizeof leave);
+    CHECK(strstr(leave, "3 changes?"));
+    ux_settings_import_summary(1, leave, sizeof leave);
+    CHECK(strcmp(leave, "Imported 1 setting change") == 0);
+    ux_settings_import_summary(4, leave, sizeof leave);
+    CHECK(strcmp(leave, "Imported 4 setting changes") == 0);
+    ux_settings_profile_label("focus", leave, sizeof leave);
+    CHECK(strcmp(leave, "active: focus") == 0);
+    ux_settings_profile_label("", leave, sizeof leave);
+    CHECK(strcmp(leave, "active: custom") == 0);
+    ux_profile_row("focus", "focus", leave, sizeof leave);
+    CHECK(strcmp(leave, "focus · active") == 0);
+    ux_profile_row("other", "focus", leave, sizeof leave);
+    CHECK(strcmp(leave, "other") == 0);
+    char help[256];
+    ux_settings_key_help(help, sizeof help);
+    CHECK(strstr(help, "r reset row") && strstr(help, "R reset all") && strstr(help, "p profiles"));
 
     /* mode auto-responses: destructive requests are never auto-approved */
     CHECK(ux_mode_decide(UX_MODE_MANUAL, 1, 0) == UX_DECIDE_ASK);
@@ -732,6 +834,81 @@ static void test_history_scope(void) {
         CHECK(strcmp(v[0], "first entry") == 0);
         CHECK(strcmp(v[1], "second\nentry") == 0);   /* escaped newline decoded */
     }
+    for (size_t i = 0; i < n; i++) free(v[i]);
+    free(v);
+    unlink(path);
+}
+
+/* corrupted, truncated, duplicated and very long history entries */
+static void test_history_edges(void) {
+    char path[] = "/tmp/fdx_hist_edge_XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    if (fd >= 0) close(fd);
+
+    /* special characters round-trip through the escaped line format */
+    const char *special = "quote \"q\" back\\slash\nnew line\rreturn\ttab café";
+    CHECK(ed_history_append(path, special) == 0);
+    size_t n = 0;
+    char **v = ed_history_read(path, &n);
+    CHECK(n == 1);
+    if (n == 1) CHECK(strcmp(v[0], special) == 0);
+    for (size_t i = 0; i < n; i++) free(v[i]);
+    free(v);
+
+    /* a very long entry is kept whole */
+    unlink(path);
+    char *big = xmalloc(200001);
+    memset(big, 'x', 200000);
+    big[200000] = 0;
+    CHECK(ed_history_append(path, big) == 0);
+    v = ed_history_read(path, &n);
+    CHECK(n == 1 && v && strlen(v[0]) == 200000);
+    for (size_t i = 0; i < n; i++) free(v[i]);
+    free(v);
+    free(big);
+
+    /* duplicates stay in the file; loading into the editor dedupes only
+     * consecutive identical entries (the reference keeps separate rows) */
+    unlink(path);
+    CHECK(ed_history_append(path, "dup") == 0);
+    CHECK(ed_history_append(path, "dup") == 0);
+    CHECK(ed_history_append(path, "other") == 0);
+    CHECK(ed_history_append(path, "dup") == 0);
+    v = ed_history_read(path, &n);
+    CHECK(n == 4);
+    for (size_t i = 0; i < n; i++) free(v[i]);
+    free(v);
+    Editor e; ed_init(&e);
+    CHECK(ed_history_load(&e, path) == 3);
+    CHECK(e.nh == 3);
+    if (e.nh == 3) {
+        CHECK(strcmp(e.hist[0], "dup") == 0);
+        CHECK(strcmp(e.hist[1], "other") == 0);
+        CHECK(strcmp(e.hist[2], "dup") == 0);
+    }
+    ed_free(&e);
+
+    /* damaged files: CRLF line endings, a truncated final write and an
+     * embedded NUL are handled without injecting garbage entries */
+    unlink(path);
+    const char raw[] = "win\r\nsecond\\nentry\r\ntruncated-tail";
+    CHECK(fs_write_file(path, raw, strlen(raw)) == 0);
+    v = ed_history_read(path, &n);
+    CHECK(n == 2);
+    if (n == 2) {
+        CHECK(strcmp(v[0], "win") == 0);
+        CHECK(strcmp(v[1], "second\nentry") == 0);
+    }
+    for (size_t i = 0; i < n; i++) free(v[i]);
+    free(v);
+
+    unlink(path);
+    const char nuldata[] = "bad\0line\ngood\n";
+    CHECK(fs_write_file(path, nuldata, sizeof nuldata - 1) == 0);
+    v = ed_history_read(path, &n);
+    CHECK(n == 1);
+    if (n == 1) CHECK(strcmp(v[0], "good") == 0);
     for (size_t i = 0; i < n; i++) free(v[i]);
     free(v);
     unlink(path);
@@ -1128,6 +1305,14 @@ static void test_image_paths(void) {
     CHECK(!ux_image_path("x.png", out, 5));
 }
 
+static void test_transient_activity(void) {
+    CHECK(ux_transient_activity("Waiting for the model"));
+    CHECK(ux_transient_activity("Waiting for the provider"));
+    CHECK(!ux_transient_activity("Reading README.md"));
+    CHECK(!ux_transient_activity(""));
+    CHECK(!ux_transient_activity(NULL));
+}
+
 int main(void) {
     test_command_registry();
     test_permissions_and_modes();
@@ -1135,6 +1320,7 @@ int main(void) {
     test_paste_and_history();
     test_history_browse();
     test_history_scope();
+    test_history_edges();
     test_editor_readline();
     test_editor_external_handoff();
     test_kill_ring();
@@ -1142,6 +1328,7 @@ int main(void) {
     test_prompt_geometry();
     test_collapse_note();
     test_hyperlinks();
+    test_transient_activity();
     test_image_paths();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
