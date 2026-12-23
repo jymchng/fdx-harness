@@ -438,6 +438,20 @@ static void kill_set(const char *s, size_t n, int prepend) {
     g_yank_valid = 0;
 }
 
+void ed_kill_push(const char *text) {
+    if (!text || !*text) return;
+    kill_break();                  /* a copied line starts a fresh entry */
+    size_t n = strlen(text);
+    if (g_kill_count && g_kill_len[g_kill_head] == n &&
+        memcmp(g_kill[g_kill_head], text, n) == 0)
+        return;                    /* identical to the head: keep it */
+    g_kill_head = g_kill_count ? (g_kill_head + 1) % KILL_RING_MAX : 0;
+    if (g_kill_count < KILL_RING_MAX) g_kill_count++;
+    free(g_kill[g_kill_head]);
+    g_kill[g_kill_head] = xstrndup(text, n);
+    g_kill_len[g_kill_head] = n;
+}
+
 static void ed_push_undo(Editor *e) {
     if (e->nu == e->ucap) {
         e->ucap = e->ucap ? e->ucap * 2 : 8;

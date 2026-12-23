@@ -201,8 +201,16 @@ typedef struct {
     char subagent_name[32];
     char subagent_parent[32];
     JVal *subagent_hist;
+    char **subagent_lines;
+    size_t subagent_nlines;
     int subagent_off;              /* lines scrolled up from the end */
     long subagent_elapsed;
+    int subagent_search_active;
+    Editor subagent_search_ed;
+    char subagent_query[128];
+    int subagent_match;            /* line index of the current search hit, -1 */
+    int subagent_child_idx;        /* cycling through child agents */
+    char subagent_note[128];
     JVal *team;            /* agent.list snapshot (owned) */
     int tasks_sel;
     JVal *tasks;           /* terminal.list snapshot (owned) */
