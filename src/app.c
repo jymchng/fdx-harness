@@ -598,7 +598,7 @@ int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment *
                         "Image input is not supported by the current provider; "
                         "the image was sent as a text reference.");
     if (queued)
-        conv_add_system(&t->conv, "Message queued — it will run when the current task finishes.");
+        conv_add_system(&t->conv, "Message queued — the agent reads it after its current step.");
     ap->dirty = 1;
     return 0;
 }
@@ -4216,6 +4216,28 @@ void app_do_command(App *ap, const char *line) {
         app_open_resume_picker(ap);   /* Tab in the picker opens the live hub */
     } else if (!strcmp(cmd, "/rewind")) {
         app_open_rewind(ap);
+    } else if (!strcmp(cmd, "/copy")) {
+        if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
+        int which = 1;
+        if (arg[0]) {
+            char *end = NULL;
+            long value = strtol(arg, &end, 10);
+            while (end && (*end == ' ' || *end == '\t')) end++;
+            if (value < 1 || (end && *end)) {
+                sys_msg_error(ap, "Usage: /copy [N] (1 = latest reply)");
+                return;
+            }
+            which = (int)value;
+        }
+        Msg *reply = conv_nth_agent_reply(&ap->cur->conv, which);
+        if (!reply) { sys_msg_error(ap, xstrdupf("No reply #%d to copy.", which)); return; }
+        const char *kind = NULL;
+        char *text = conv_copy_block(reply, &kind);
+        if (!text || !text[0]) { free(text); sys_msg_error(ap, "That reply has no text to copy."); return; }
+        term_copy(text);
+        sys_msg(ap, xstrdupf("Copied reply %d (%s, %zu chars) to the clipboard.",
+                             which, kind ? kind : "text", strlen(text)));
+        free(text);
     } else if (!strcmp(cmd, "/export")) cmd_export(ap, arg);
     else if (!strcmp(cmd, "/doctor")) cmd_doctor(ap);
     else if (!strcmp(cmd, "/bug")) cmd_bug(ap, arg);

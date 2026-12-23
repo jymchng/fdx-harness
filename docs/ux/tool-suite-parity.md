@@ -24,7 +24,7 @@ each "present" mark. Code: `src/agent/tool_schema.c` (declarations),
 | NotebookEdit | — | missing | no Jupyter model in fdx yet |
 | MCP tools | `mcp__server__tool` | partial | discovery only (`src/agent/mcp.c`) |
 | AskUserQuestion | — | missing | approval UI exists, no question tool |
-| Enter/ExitPlanMode | — | missing | plan mode exists, no tool gate |
+| ExitPlanMode | `ExitPlanMode` | present | plan approval tool: presents the plan through the approval channel (engine.c) |
 | Skill | `Skill` | present | loads a discovered skill body with argument substitution (`skills_invoke`) |
 
 ## Present tools and their semantics

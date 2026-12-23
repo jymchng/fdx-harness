@@ -85,6 +85,10 @@ Msg *conv_add_user(Conv *c, const char *text, Attachment **atts, size_t natt) {
     }
     return m;
 }
+char *conv_sender_text(const char *from, const char *text) {
+    if (!text) text = "";
+    return from && *from ? xstrdupf("Message from %s:\n%s", from, text) : xstrdup(text);
+}
 Msg *conv_add_agent(Conv *c) { return conv_alloc_msg(c, MSG_AGENT); }
 Msg *conv_add_error(Conv *c, const char *text) {
     Msg *m = conv_alloc_msg(c, MSG_ERROR);
@@ -1554,6 +1558,16 @@ void conv_focus_view(const Conv *src, Conv *dst) {
         if (m->type == MSG_ERROR && m->text) conv_add_error(dst, m->text);
     }
 }
+Msg *conv_nth_agent_reply(const Conv *c, int n) {
+    if (!c || n < 1) return NULL;
+    for (size_t i = c->n; i > 0; i--) {
+        Msg *m = c->msgs[i - 1];
+        if (m->type != MSG_AGENT || !m->text || !m->text[0]) continue;
+        if (--n == 0) return m;
+    }
+    return NULL;
+}
+
 char *conv_recap_text(const Conv *c) {
     if (!c || c->n == 0) return xstrdup("Nothing to recap yet.");
     size_t nu = 0, na = 0, nt = 0, ne = 0;

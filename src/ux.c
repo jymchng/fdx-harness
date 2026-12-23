@@ -63,6 +63,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/rename",      "<name>",    "Rename this session", 0 },
     { "/resume",      "",          "Open the session picker", 0 },
     { "/rewind",      "",          "Restore conversation/code to a checkpoint", 0 },
+    { "/copy",        "[N]",       "Copy the Nth latest reply to the clipboard", 0 },
     { "/export",      "[file]",    "Export the conversation to a file", 0 },
     { "/doctor",      "",          "Check runtime and configuration health", 0 },
     { "/hooks",       "",          "View configured hooks", 0 },
@@ -85,6 +86,7 @@ static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
     { "/quit",          "/exit" },
     { "/detach",        "/exit" },
     { "/settings",      "/config" },
+    { "/color",         "/theme" },
     { "/checkup",       "/doctor" },
     { "/allowed-tools", "/permissions" },
     { "/list-agents",   "/agents" },
@@ -2677,6 +2679,16 @@ void ux_shell_cwd_suffix(const char *cwd, char *buf, size_t n) {
     if (!buf || n == 0) return;
     if (!cwd || !cwd[0]) buf[0] = 0;
     else snprintf(buf, n, " · %s", cwd);
+}
+
+long ux_estimate_tokens(size_t chars) {
+    return (long)((chars + 3) / 4);
+}
+
+void ux_token_counter(long tokens, char *buf, size_t n) {
+    if (!buf || n == 0) return;
+    if (tokens < 1000) snprintf(buf, n, "\u2193 %ld token%s", tokens, tokens == 1 ? "" : "s");
+    else snprintf(buf, n, "\u2193 %.1fk tokens", (double)tokens / 1000.0);
 }
 
 void ux_shell_profile_label(const char *profile, char *buf, size_t n) {

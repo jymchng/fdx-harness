@@ -21,6 +21,10 @@ typedef struct AgentOps {
     void (*text)(void *ud, const char *s, size_t n);
     /* paragraph break: next text() starts a new agent message */
     void (*brk)(void *ud);
+    /* Optional: the next message that arrived while this prompt is running
+       (malloc'd), or NULL. A provider that asks between two steps passes it to
+       the model there; what it does not take runs as a prompt of its own. */
+    char *(*next_message)(void *ud);
     /* current operation description (shows as "⠋ <desc>" while running) */
     void (*op)(void *ud, const char *desc);
     /* Optional: a transient failure is being retried. attempt is the

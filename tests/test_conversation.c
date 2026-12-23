@@ -379,6 +379,24 @@ static void test_copy_block(void) {
     conv_free(&c);
 }
 
+static void test_sender_text(void) {
+    char *t = conv_sender_text("build box", "it is red");
+    CHECK(!strcmp(t, "Message from build box:\nit is red"));
+    free(t);
+    t = conv_sender_text("", "hi");
+    CHECK(!strcmp(t, "hi"));
+    free(t);
+    char big[6001];
+    memset(big, 'x', 6000);
+    big[6000] = 0;
+    t = conv_sender_text("a", big);
+    CHECK(strlen(t) == 6000 + strlen("Message from a:\n"));
+    free(t);
+    t = conv_sender_text(NULL, NULL);
+    CHECK(!strcmp(t, ""));
+    free(t);
+}
+
 /* a blank line separates tool activity from the agent text after it */
 static void test_blank_after_activity(void) {
     Conv c; conv_init(&c);
@@ -474,14 +492,34 @@ static void test_recap_text(void) {
     conv_free(&c);
 }
 
+static void test_nth_agent_reply(void) {
+    Conv c; conv_init(&c);
+    conv_add_user(&c, "question", NULL, 0);
+    Msg *first = conv_add_agent(&c);
+    msg_append(first, "first", strlen("first"));
+    conv_add_activity(&c, "tool", NULL, ACT_DONE);
+    Msg *empty = conv_add_agent(&c);
+    (void)empty;
+    Msg *second = conv_add_agent(&c);
+    msg_append(second, "second", strlen("second"));
+
+    CHECK(conv_nth_agent_reply(&c, 1) == second);
+    CHECK(conv_nth_agent_reply(&c, 2) == first);   /* the empty reply is skipped */
+    CHECK(conv_nth_agent_reply(&c, 3) == NULL);
+    CHECK(conv_nth_agent_reply(&c, 0) == NULL);
+    conv_free(&c);
+}
+
 int main(void) {
     test_reply_block();
+    test_sender_text();
     test_blank_after_activity();
     test_transcript_timestamps();
     test_image_attachment();
     test_export_text();
     test_focus_view();
     test_recap_text();
+    test_nth_agent_reply();
     Conv c;
     conv_init(&c);
 

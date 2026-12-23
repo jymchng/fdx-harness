@@ -120,6 +120,18 @@ typedef struct HookOutcome {
 void hooks_outcome_init(HookOutcome *o);
 void hooks_outcome_free(HookOutcome *o);
 
+/* Longest context taken from the SessionStart hooks together, in bytes. */
+#define FDX_HOOK_CONTEXT_MAX 10000
+
+/* Run the SessionStart hooks whose matcher matches source ("startup",
+ * "resume" or "clear"; also in the payload). They cannot block. Returns the
+ * context they have for the model (malloc'd), or NULL: from each hook that
+ * exited 0, hookSpecificOutput.additionalContext when it printed a JSON
+ * object, else its plain output. */
+char *hooks_session_start(const HookSet *hs, const char *source,
+                          const char *project_dir, const char *session_id,
+                          HookOutcome *out);
+
 /* Run every matching hook for an event. Returns 1 when the event was
  * blocked (PreToolUse/Stop with exit 2), 0 otherwise. Never hangs: each
  * command is killed at its timeout. */

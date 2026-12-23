@@ -19,6 +19,7 @@ static void test_command_registry(void) {
     CHECK(ux_command_count() >= 20);
     CHECK(ux_command_find("/help") != NULL);
     CHECK(ux_command_find("/keybindings") != NULL);
+    CHECK(ux_command_find("/color") == ux_command_find("/theme"));
     const char *keyhelp = ux_keybinding_help();
     CHECK(strstr(keyhelp, "Ctrl+R") && strstr(keyhelp, "Shift+Tab") && strstr(keyhelp, "Esc Esc"));
     CHECK(ux_command_find("/nope") == NULL);
@@ -1796,7 +1797,21 @@ static void test_help_scroll(void) {
     CHECK(ux_help_start_row(3, 10, 0) == 0);    /* degenerate rows */
 }
 
+static void test_token_counter(void) {
+    char buf[32];
+    CHECK(ux_estimate_tokens(0) == 0);
+    CHECK(ux_estimate_tokens(4) == 1);
+    CHECK(ux_estimate_tokens(5) == 2);
+    ux_token_counter(1, buf, sizeof buf);
+    CHECK(strcmp(buf, "\u2193 1 token") == 0);
+    ux_token_counter(999, buf, sizeof buf);
+    CHECK(strcmp(buf, "\u2193 999 tokens") == 0);
+    ux_token_counter(1200, buf, sizeof buf);
+    CHECK(strcmp(buf, "\u2193 1.2k tokens") == 0);
+}
+
 int main(void) {
+    test_token_counter();
     test_command_registry();
     test_emoji_shortcodes();
     test_permissions_and_modes();

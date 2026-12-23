@@ -10,6 +10,20 @@ project uses [Semantic Versioning](https://semver.org/).
 - The `Skill` model tool loads a discovered skill (project or user) into the
   conversation with its arguments substituted. `skills_invoke` is shared with
   the slash-command path and covered by `test_skills`.
+- `/copy [N]` copies the Nth latest agent reply (1 = latest, empty replies
+  skipped) to the terminal clipboard via OSC 52 and reports the reply kind and
+  size. `conv_nth_agent_reply` is covered by `test_conversation`.
+- `/color` resolves to `/theme` (Claude Code's color command maps to the
+  fdx theme picker).
+- The working status row shows an output-token counter (`↓ N tokens`) as the
+  reply streams, estimated from streamed characters; `ux_estimate_tokens` and
+  `ux_token_counter` are covered by `test_ux`.
+
+- `ExitPlanMode` is declared to the model, so a real provider can present a
+  plan and request approval instead of only the mock doing it. The engine
+  already enforced plan mode and the approval channel; `test_agent_loop`
+  checks the declaration.
+
 - `/add-dir <path>` offers another directory's files in the `@` picker (shown
   by full path, walked in the background-free bounded way, max 8 dirs),
   `/add-dir remove <path>` drops one and `/add-dir` lists them.
@@ -33,14 +47,21 @@ project uses [Semantic Versioning](https://semver.org/).
   (`~/.local/state/fdx/sessions/*.log`, newest first, up to 100): per-session
   size, modified time and ERROR-line count, plus totals. The page builder is
   `ux_insights_html` (covered by `test_ux`); the report path is printed.
+- `agent.send_message` takes `from` and `reply_to` for a message of another
+  session or program: the model sees who sent it and that it has no authority of
+  the user, and the conversation shows `Message from …`.
 - `/focus` toggles a focus view of the conversation: the last user prompt,
   one line summarizing the tool runs after it, the final reply and any errors
   (`conv_focus_view`, covered by `test_conversation`).
+- A message sent while the agent works reaches it after its current step
+  instead of when the whole turn is over.
 - `/loop <interval> <prompt>` repeats a prompt while the session is idle
   (`30s`, `5m`, `1h` or plain seconds; `/loop stop` ends it). The interval
   parser is `ux_interval_ms`, covered by `test_ux`.
 - `fdx session logs <id>` takes `-n N` (show only the last N lines) and
   `-f`/`--follow` (keep printing appended lines until Ctrl+C), like tail.
+- `SessionStart` hooks run (source `startup`, `resume` or `clear`), and what they
+  print becomes context for the model.
 - `/code-review [focus]` and `/security-review [focus]` send a review request
   for the working-tree diff to the agent (correctness/style vs security
   lenses), asking for file:line, risk and a suggested fix without editing.
