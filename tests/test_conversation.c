@@ -195,6 +195,27 @@ static void test_table_layout(void) {
     free(o);
 }
 
+/* inline emphasis keeps its style as a segment attribute */
+static void test_inline_bold(void) {
+    Conv c;
+    conv_init(&c);
+    Msg *m = conv_add_agent(&c);
+    const char *src = "**bold** plain";
+    msg_append(m, src, strlen(src));
+    SegLine **lines = NULL;
+    size_t n = conv_build_lines(&c, 80, NULL, 0, &lines);
+    int bold = 0, plain = 0;
+    for (size_t i = 0; i < n; i++)
+        for (size_t j = 0; j < lines[i]->n; j++) {
+            const char *t = lines[i]->segs[j].text;
+            if (t && strstr(t, "bold") && (lines[i]->segs[j].attr & AT_BOLD)) bold = 1;
+            if (t && strstr(t, "plain") && !(lines[i]->segs[j].attr & AT_BOLD)) plain = 1;
+        }
+    CHECK(bold);
+    CHECK(plain);
+    conv_free(&c);
+}
+
 /* mixed RTL/LTR markdown is isolated for display only */
 static void test_bidi_isolation(void) {
     Conv c;
@@ -481,6 +502,7 @@ int main(void) {
     test_view_cache();
     test_line_maps();
     test_bidi_isolation();
+    test_inline_bold();
     test_table_layout();
     test_copy_block();
     if (fails == 0) { printf("test_conversation: OK\n"); return 0; }

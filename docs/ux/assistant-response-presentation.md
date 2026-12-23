@@ -106,3 +106,18 @@ Study captures: `research/fdx/parity-markdown/cc-fence-60x24.ansi` and
 `fdx-fence-60x24.ansi` (60x24, unique tmux socket). Both also show the same
 empty-fence quirk: an empty fence followed immediately by another fence is
 closed by that next fence line, so the following block renders as text.
+
+## Inline markdown
+
+The inline parser strips emphasis markers and keeps the text, like the
+reference: `**bold**`, `*italic*`, `***both***`, `` `code` ``, links,
+`_under_` and `__strong__`, and it unescapes `\*`. Bold (`**`/`__`) is now
+carried out of the parser as a per-byte mask, and a paragraph line that fits
+unwrapped is emitted as segments with `AT_BOLD`, so the emphasis is visible
+instead of only removed.
+
+Known limits: the text attribute set has only bold, dim and reverse, so
+italic cannot be represented; `~~strike~~` stays literal, which matches the
+reference capture (`research/fdx/parity-markdown/cc-inline.ansi` and
+`fdx-inline.ansi`). Long lines fall back to the plain wrapping path (text is
+still correct, the bold attribute is dropped).
