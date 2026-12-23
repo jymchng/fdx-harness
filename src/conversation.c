@@ -1554,6 +1554,16 @@ void conv_focus_view(const Conv *src, Conv *dst) {
         if (m->type == MSG_ERROR && m->text) conv_add_error(dst, m->text);
     }
 }
+Msg *conv_nth_agent_reply(const Conv *c, int n) {
+    if (!c || n < 1) return NULL;
+    for (size_t i = c->n; i > 0; i--) {
+        Msg *m = c->msgs[i - 1];
+        if (m->type != MSG_AGENT || !m->text || !m->text[0]) continue;
+        if (--n == 0) return m;
+    }
+    return NULL;
+}
+
 char *conv_recap_text(const Conv *c) {
     if (!c || c->n == 0) return xstrdup("Nothing to recap yet.");
     size_t nu = 0, na = 0, nt = 0, ne = 0;
