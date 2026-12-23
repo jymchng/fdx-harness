@@ -84,12 +84,62 @@ static void test_permissions_and_modes(void) {
     CHECK(!ux_agent_action_enabled("Running", 'r') && !ux_agent_action_enabled("Running", 'a'));
     CHECK(ux_agent_action_enabled("Completed", 'a') && !ux_agent_action_enabled("Completed", 'm'));
     CHECK(ux_agent_action_enabled("Paused", 'r') && ux_agent_action_enabled("Paused", 'm'));
+    CHECK(ux_agent_action_enabled("Running", 'p'));
+    CHECK(!ux_agent_action_enabled("Paused", 'p') && !ux_agent_action_enabled("Completed", 'p'));
     CHECK(!ux_agent_action_enabled("Stopped", 's'));
     char bc[128];
     ux_agent_breadcrumb("lead-1", "coder-2", bc, sizeof bc);
     CHECK(!strcmp(bc, "From main / lead-1 / coder-2"));
     ux_agent_breadcrumb(NULL, "lead-1", bc, sizeof bc);
     CHECK(!strcmp(bc, "From main / lead-1"));
+    char sp[256];
+    CHECK(ux_safe_project_path("/tmp/proj", "notes/a.txt", sp, sizeof sp) == 0);
+    CHECK(!strcmp(sp, "/tmp/proj/notes/a.txt"));
+    CHECK(ux_safe_project_path("/tmp/proj", "a/../b.txt", sp, sizeof sp) == 0);
+    CHECK(!strcmp(sp, "/tmp/proj/b.txt"));
+    CHECK(ux_safe_project_path("/tmp/proj", "/etc/passwd", sp, sizeof sp) == -1);
+    CHECK(ux_safe_project_path("/tmp/proj", "../x", sp, sizeof sp) == -1);
+    CHECK(ux_safe_project_path("/tmp/proj", "a/../../x", sp, sizeof sp) == -1);
+    CHECK(ux_safe_project_path("/tmp/proj", "", sp, sizeof sp) == -1);
+    char fl[64];
+    ux_follow_label(1, 0, fl, sizeof fl);
+    CHECK(!strcmp(fl, "follow"));
+    ux_follow_label(0, 0, fl, sizeof fl);
+    CHECK(!strcmp(fl, "paused"));
+    ux_follow_label(0, 7, fl, sizeof fl);
+    CHECK(!strcmp(fl, "paused +7 new"));
+    const char *ls[] = {"> do it", "⏺ Listed .", "⏺ Read x", "✗ Failed y", "● done"};
+    char *sum = ux_subagent_summary("coder-2", "Completed", 75, "nested task", ls, 5,
+                                    UX_SUMMARY_MD);
+    CHECK(sum && strstr(sum, "# Subagent coder-2"));
+    CHECK(sum && strstr(sum, "- Status: Completed"));
+    CHECK(sum && strstr(sum, "- Elapsed: 1m15s"));
+    CHECK(sum && strstr(sum, "- Tool calls: 2 (Listed 1, Read 1)"));
+    CHECK(sum && strstr(sum, "- Errors: 1"));
+    CHECK(sum && strstr(sum, "- ⏺ Listed .") && strstr(sum, "- ✗ Failed y"));
+    CHECK(sum && !strstr(sum, "> do it"));
+    free(sum);
+    sum = ux_subagent_summary("coder-2", "Completed", 75, "nested task", ls, 5,
+                               UX_SUMMARY_JSON);
+    CHECK(sum && strstr(sum, "\"elapsed_seconds\":75"));
+    CHECK(sum && strstr(sum, "\"tool_calls\":2"));
+    CHECK(sum && strstr(sum, "\"Listed\":1") && strstr(sum, "\"Read\":1"));
+    CHECK(sum && strstr(sum, "\"errors\":1"));
+    free(sum);
+    sum = ux_subagent_summary("coder-2", "Completed", 75, "nested task", ls, 5,
+                               UX_SUMMARY_TEXT);
+    CHECK(sum && strstr(sum, "Tool calls: 2 (Listed 1, Read 1)"));
+    CHECK(sum && strstr(sum, "Timeline:\n  ⏺ Listed ."));
+    free(sum);
+    CHECK(!strcmp(ux_summary_format_name(UX_SUMMARY_JSON), "JSON"));
+    CHECK(!strcmp(ux_summary_format_ext(UX_SUMMARY_JSON), "json"));
+    CHECK(!strcmp(ux_summary_format_ext(UX_SUMMARY_MD), "md"));
+    CHECK(!strcmp(ux_summary_format_ext(UX_SUMMARY_TEXT), "txt"));
+    char mline[128];
+    ux_subagent_msg_line(0, "queued", "hello", mline, sizeof mline);
+    CHECK(strstr(mline, "↳") && strstr(mline, "queued") && strstr(mline, "hello"));
+    ux_subagent_msg_line(0, "failed", "retry me", mline, sizeof mline);
+    CHECK(strstr(mline, "failed") && strstr(mline, "retry me"));
 
     /* plan approval: the reference's default is manual, not accept-edits */
     CHECK(UX_PLAN_MANUAL == 0 && UX_PLAN_ACCEPT_EDITS == 1 && UX_PLAN_KEEP == 2);

@@ -83,6 +83,13 @@ typedef struct {
     int screen_y;        /* last drawn row, for mouse hit-testing */
 } HubRow;
 
+/* One message the transcript sent to its agent (TUI-side history). */
+typedef struct {
+    char text[512];
+    char status[12];   /* queued | failed */
+    int64_t ts;
+} SubagentMsg;
+
 typedef struct {
     Config cfg;
     /* /config import=<json> is previewed first; import_apply commits it. */
@@ -193,9 +200,33 @@ typedef struct {
     /* read-only subagent transcript (opened from the team panel) */
     char subagent_name[32];
     char subagent_parent[32];
+    char subagent_status[32];
+    int subagent_stop_armed;
+    int64_t subagent_stop_at;
     JVal *subagent_hist;
+    char **subagent_lines;
+    size_t subagent_nlines;
     int subagent_off;              /* lines scrolled up from the end */
     long subagent_elapsed;
+    int subagent_search_active;
+    Editor subagent_search_ed;
+    char subagent_query[128];
+    int subagent_match;            /* line index of the current search hit, -1 */
+    int subagent_child_idx;        /* cycling through child agents */
+    char subagent_note[128];
+    int subagent_wrap;             /* wrap long lines (default 1) */
+    int subagent_follow;           /* auto-scroll to new lines (default 1) */
+    int subagent_new_lines;        /* lines appended while paused */
+    char *subagent_summary;        /* Summary view (owned, may be NULL) */
+    int subagent_summary_format;   /* UX_SUMMARY_MD / JSON / TEXT */
+    int subagent_save_active;      /* save prompt owns the keys */
+    int subagent_save_confirm;      /* path accepted: second Enter writes */
+    Editor subagent_save_ed;
+    char subagent_save_path[512];
+    int subagent_msg_active;       /* inline message composer owns the keys */
+    Editor subagent_msg_ed;
+    SubagentMsg subagent_msg[32];  /* queued/failed sends from this view */
+    int subagent_nmsg;
     JVal *team;            /* agent.list snapshot (owned) */
     int tasks_sel;
     JVal *tasks;           /* terminal.list snapshot (owned) */

@@ -289,6 +289,8 @@ def normalize(text):
     t = re.sub(r"([✓✗]) \d+s\b", r"\1", t)         # tool elapsed suffix is timing-dependent
     t = re.sub(r"\b(running|done)\s+\d+s\b", r"\1 Ns", t)  # task-manager runtime
     t = re.sub(r"\b(Running|Completed|Failed|Stopped|Waiting|Idle)\s+\d+s\b", r"\1 Ns", t)  # team elapsed
+    t = re.sub(r"(?m)([ \t]{2,})\d+s$", r"\1Ns", t)  # right-aligned elapsed (team/tasks)
+    t = re.sub(r"\b\d+s( · read-only)", r"Ns\1", t)  # subagent status strip
     t = re.sub(r"\[\d\d:\d\d\]", "[HH:MM]", t)      # transcript timestamps
     # content previews can embed a generated date/time; it changes every run
     t = re.sub(r"\b\d{4}-\d\d-\d\d \d\d:\d\d(?::\d\d)?\b", "<TIMESTAMP>", t)
@@ -866,6 +868,23 @@ def render_subagent():
         assert wait_for(app, "From main / lead-1 / coder-2", 6.0), "subagent transcript"
         settle(app)
         goldens["48-subagent-transcript"] = frame(app)
+        send(app, "X", 0.4)                             # arm subagent stop
+        assert wait_for(app, "press X again", 2.0), "subagent stop confirmation"
+        settle(app)
+        goldens["50-subagent-stop-confirm"] = frame(app)
+        send(app, "\x1b", 0.4)                          # cancel the stop
+        send(app, "m", 0.4)                             # message is disabled when completed
+        assert wait_for(app, "message unavailable while Completed", 2.0), "message disabled"
+        goldens["51-subagent-message-disabled"] = frame(app)
+        send(app, "S", 0.5)                             # structured summary + yank
+        send(app, "F", 0.5)                             # cycle to JSON
+        send(app, "s", 0.5)                             # save prompt (JSON default)
+        send(app, "\r", 0.4)                            # arm the confirmation
+        assert wait_for(app, "Confirm save:", 2.0), "save confirmation"
+        settle(app)
+        goldens["49-subagent-save-confirm"] = frame(app)
+        send(app, "\x1b", 0.4)                          # cancel the save
+        send(app, "S", 0.4)                             # clear the summary
         send(app, "\x1b", 0.4)                          # back to the team panel
     finally:
         cleanup(app)

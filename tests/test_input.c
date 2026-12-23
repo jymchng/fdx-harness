@@ -243,6 +243,24 @@ static void test_editor_keys(void) {
     ed_free(&e);
 }
 
+static void test_kill_ring_copy(void) {
+    Editor e; ed_init(&e);
+    ed_kill_push("copied line");
+    ed_yank(&e);
+    CHECK(strcmp(e.buf.s, "copied line") == 0);
+    ed_clear(&e);
+    ed_kill_push("newer line");
+    ed_yank(&e);
+    CHECK(strcmp(e.buf.s, "newer line") == 0);
+    ed_yank_pop(&e);
+    CHECK(strcmp(e.buf.s, "copied line") == 0);   /* the ring kept the older entry */
+    ed_clear(&e);
+    ed_kill_push("");
+    ed_yank(&e);
+    CHECK(strcmp(e.buf.s, "newer line") == 0);   /* empty text is not pushed */
+    ed_free(&e);
+}
+
 int main(void) {
     test_send_kind();
     test_shell_mode();
@@ -252,6 +270,7 @@ int main(void) {
     test_editor_keys();
     test_history_persistence();
     test_submit_history_dedup();
+    test_kill_ring_copy();
     if (fails == 0) printf("test_input: all checks passed\n");
     else printf("test_input: %d FAILURES\n", fails);
     return fails ? 1 : 0;

@@ -13,6 +13,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <strings.h>
+#include <time.h>
 
 /* ---------- slash command registry ---------- */
 /* fdx command set: Claude Code names + fdx-native extensions. Descriptions
@@ -238,6 +239,7 @@ int ux_agent_action_enabled(const char *status, char action) {
                    strcasestr(s, "fail");
     int paused = strcasestr(s, "paus") != NULL;
     switch (action) {
+        case 'p': return !terminal && !paused;
         case 's': return !stopped;
         case 'm': return !terminal || paused;
         case 'r': return paused || stopped || strcasestr(s, "fail") != NULL;
@@ -252,6 +254,157 @@ void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t
         snprintf(out, n, "From main / %s / %s", parent, name && *name ? name : "?");
     else
         snprintf(out, n, "From main / %s", name && *name ? name : "?");
+}
+
+int ux_safe_project_path(const char *root, const char *rel, char *out, size_t n) {
+    if (!root || !*root || !rel || !*rel || rel[0] == '/') return -1;
+    char *joined = path_join(root, rel);
+    char *norm = path_normalize(joined);
+    free(joined);
+    if (!norm) return -1;
+    if (!strcmp(norm, root) || !path_is_within(root, norm)) {
+        free(norm);
+        return -1;
+    }
+    if (out && n) snprintf(out, n, "%s", norm);
+    free(norm);
+    return 0;
+}
+
+void ux_follow_label(int follow, int new_lines, char *out, size_t n) {
+    if (!out || !n) return;
+    if (follow) snprintf(out, n, "follow");
+    else if (new_lines > 0) snprintf(out, n, "paused +%d new", new_lines);
+    else snprintf(out, n, "paused");
+}
+
+const char *ux_summary_format_name(int format) {
+    return format == UX_SUMMARY_JSON ? "JSON"
+         : format == UX_SUMMARY_TEXT ? "text" : "Markdown";
+}
+
+const char *ux_summary_format_ext(int format) {
+    return format == UX_SUMMARY_JSON ? "json"
+         : format == UX_SUMMARY_TEXT ? "txt" : "md";
+}
+
+static void json_escape_into(Sb *b, const char *s) {
+    for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) {
+        switch (*p) {
+            case '"': sb_add(b, "\\\""); break;
+            case '\\': sb_add(b, "\\\\"); break;
+            case '\n': sb_add(b, "\\n"); break;
+            case '\r': sb_add(b, "\\r"); break;
+            case '\t': sb_add(b, "\\t"); break;
+            default:
+                if (*p < 0x20) sb_addf(b, "\\u%04x", *p);
+                else sb_addch(b, (char)*p);
+        }
+    }
+}
+
+char *ux_subagent_summary(const char *name, const char *status, long elapsed,
+                          const char *task, const char *const *lines, size_t nlines,
+                          int format) {
+    typedef struct { char name[40]; int count; } ToolCount;
+    ToolCount tools[24];
+    int ntools = 0, total = 0, errors = 0;
+    for (size_t i = 0; i < nlines; i++) {
+        if (!lines[i]) continue;
+        if (!strncmp(lines[i], "\xe2\x8f\xba ", 4)) {   /* "⏺ " */
+            const char *w = lines[i] + 4;
+            while (*w == ' ') w++;
+            char label[40];
+            size_t n = 0;
+            while (w[n] && w[n] != ' ' && n < sizeof label - 1) { label[n] = w[n]; n++; }
+            label[n] = 0;
+            if (n) {
+                int found = 0;
+                for (int k = 0; k < ntools; k++)
+                    if (!strcmp(tools[k].name, label)) { tools[k].count++; found = 1; }
+                if (!found && ntools < 24) {
+                    snprintf(tools[ntools].name, sizeof tools[ntools].name, "%s", label);
+                    tools[ntools++].count = 1;
+                }
+                total++;
+            }
+        }
+        if (!strncmp(lines[i], "\xe2\x9c\x97 ", 4)) errors++;   /* "✗ " */
+    }
+
+    Sb b; sb_init(&b);
+    char elapsed_s[32];
+    if (elapsed >= 60) snprintf(elapsed_s, sizeof elapsed_s, "%ldm%02lds", elapsed / 60, elapsed % 60);
+    else snprintf(elapsed_s, sizeof elapsed_s, "%lds", elapsed);
+
+    if (format == UX_SUMMARY_JSON) {
+        sb_add(&b, "{\"name\":\"");
+        json_escape_into(&b, name && *name ? name : "?");
+        sb_add(&b, "\",\"status\":\"");
+        json_escape_into(&b, status && *status ? status : "?");
+        sb_addf(&b, "\",\"elapsed_seconds\":%ld,\"task\":\"", elapsed);
+        json_escape_into(&b, task && *task ? task : "");
+        sb_addf(&b, "\",\"tool_calls\":%d,\"tools\":{", total);
+        for (int k = 0; k < ntools; k++) {
+            if (k) sb_addch(&b, ',');
+            sb_addch(&b, '"');
+            json_escape_into(&b, tools[k].name);
+            sb_addf(&b, "\":%d", tools[k].count);
+        }
+        sb_addf(&b, "},\"errors\":%d,\"timeline\":[", errors);
+        int shown = 0;
+        for (size_t i = 0; i < nlines && shown < 20; i++) {
+            if (!lines[i]) continue;
+            if (strncmp(lines[i], "\xe2\x8f\xba ", 4) && strncmp(lines[i], "\xe2\x9c\x97 ", 4))
+                continue;
+            if (shown++) sb_addch(&b, ',');
+            sb_addch(&b, '"');
+            json_escape_into(&b, lines[i]);
+            sb_addch(&b, '"');
+        }
+        sb_add(&b, "]}\n");
+        return b.s;
+    }
+
+    if (format == UX_SUMMARY_TEXT) {
+        sb_addf(&b, "Subagent %s\n", name && *name ? name : "?");
+        sb_addf(&b, "Status: %s\n", status && *status ? status : "?");
+        sb_addf(&b, "Elapsed: %s\n", elapsed_s);
+        sb_addf(&b, "Task: %s\n", task && *task ? task : "(none)");
+        sb_addf(&b, "Tool calls: %d", total);
+        for (int k = 0; k < ntools; k++) sb_addf(&b, "%s%s %d", k ? ", " : " (", tools[k].name, tools[k].count);
+        sb_add(&b, ntools ? ")\n" : "\n");
+        sb_addf(&b, "Errors: %d\nTimeline:\n", errors);
+        int shown = 0;
+        for (size_t i = 0; i < nlines && shown < 20; i++) {
+            if (!lines[i]) continue;
+            if (strncmp(lines[i], "\xe2\x8f\xba ", 4) && strncmp(lines[i], "\xe2\x9c\x97 ", 4))
+                continue;
+            sb_addf(&b, "  %s\n", lines[i]);
+            shown++;
+        }
+        if (!shown) sb_add(&b, "  (no activity)\n");
+        return b.s;
+    }
+
+    sb_addf(&b, "# Subagent %s\n\n", name && *name ? name : "?");
+    sb_addf(&b, "- Status: %s\n", status && *status ? status : "?");
+    sb_addf(&b, "- Elapsed: %s\n", elapsed_s);
+    sb_addf(&b, "- Task: %s\n", task && *task ? task : "(none)");
+    sb_addf(&b, "- Tool calls: %d", total);
+    for (int k = 0; k < ntools; k++) sb_addf(&b, "%s%s %d", k ? ", " : " (", tools[k].name, tools[k].count);
+    sb_add(&b, ntools ? ")\n" : "\n");
+    sb_addf(&b, "- Errors: %d\n\n## Timeline\n", errors);
+    int shown = 0;
+    for (size_t i = 0; i < nlines && shown < 20; i++) {
+        if (!lines[i]) continue;
+        if (strncmp(lines[i], "\xe2\x8f\xba ", 4) && strncmp(lines[i], "\xe2\x9c\x97 ", 4))
+            continue;
+        sb_addf(&b, "- %s\n", lines[i]);
+        shown++;
+    }
+    if (!shown) sb_add(&b, "- (no activity)\n");
+    return b.s;
 }
 
 static int hint_append(char *out, size_t n, size_t *len, const char *hint) {
@@ -1908,4 +2061,14 @@ int ux_plan_history_step(UxPlanHistory *h, int delta) {
 
 UxMode ux_plan_approval_mode(int accept_edits) {
     return accept_edits ? UX_MODE_ACCEPT_EDITS : UX_MODE_MANUAL;
+}
+
+void ux_subagent_msg_line(long ts, const char *status, const char *text, char *out, size_t n) {
+    if (!out || !n) return;
+    time_t t = (time_t)ts;
+    struct tm tm;
+    localtime_r(&t, &tm);
+    snprintf(out, n, "↳ %02d:%02d:%02d %-6s %s",
+             tm.tm_hour, tm.tm_min, tm.tm_sec,
+             status && *status ? status : "?", text ? text : "");
 }

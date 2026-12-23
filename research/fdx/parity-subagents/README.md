@@ -121,3 +121,138 @@ fdx now has the read-only half:
 `tests/test_subagents` checks that a child's history is retrievable and
 contains its delegated prompt; `tests/test_ux` covers the breadcrumb helper.
 Visual golden `48-subagent-transcript` captures the view.
+
+### Follow-up: transcript navigation
+
+On top of the read-only view:
+
+- `/` or `Ctrl+F` opens a find prompt; `Enter` applies it, `n`/`N` cycle
+  matching lines (wrapping), the current hit is reverse-video and the window
+  scrolls to keep it visible. The footer shows the query and hit number.
+- `y` pushes the current hit (or the last visible line) onto the editor's
+  kill ring; `Ctrl+Y` pastes it into any prompt and `Alt+Y` cycles older
+  entries (`ed_kill_push` in `src/input.c`, covered by `tests/test_input`).
+- `p` opens the parent agent, `g` the lead (depth-0 agent), and `[`/`]` cycle
+  through that agent's nested children; the breadcrumb is rebuilt each time.
+- Scrolling stays on arrows/PgUp/PgDn and the header/footer stay read-only.
+
+Visual golden `48-subagent-transcript` is regenerated (and the elapsed values
+in the team/task goldens are normalized so the captures stay deterministic).
+
+### Follow-up: transcript tools
+
+- `w` toggles wrapping of long transcript lines; the footer shows
+  `wrap on|off` and the offset window is computed over display lines, so a
+  wrapped line cannot push the footer off screen.
+- `Y` joins the whole transcript and pushes it onto the editor kill ring
+  (`Ctrl+Y` pastes it anywhere).
+- `s` opens a save prompt with a default `subagent-<name>.txt`; `Enter`
+  validates and arms the confirmation, a second `Enter` writes it, `Esc`
+  cancels. Paths must stay inside the project root: absolute paths and
+  `..` escapes are rejected by `ux_safe_project_path` (normalized first, so
+  `a/../b.txt` is accepted as `b.txt`).
+
+Search, scrolling, parent/lead jumps, child cycling and the read-only framing
+are unchanged. Focused tests: `ux_safe_project_path` in `tests/test_ux`, the
+kill-ring push in `tests/test_input`. Visual golden
+`49-subagent-save-confirm` captures the armed save prompt.
+
+### Follow-up: live transcript
+
+The transcript used to be a snapshot. The background sweep now also asks the
+focused session for `agent.get_history` of the open subagent
+(`SweepEntry.has_history/history_agent`), and the UI merges each snapshot:
+
+- **Follow mode** (default): new lines scroll the view to the bottom.
+- **Paused:** scrolling turns follow off; the viewport stays put and the footer
+  shows `paused +N new`. `f` toggles back and clears the counter.
+- Search re-runs against the merged lines, and copy/save/parent/child actions
+  use the current buffer. Updates pause while a search or save prompt owns the
+  keys.
+- The sweep is the existing 1s-ish background probe, so updates are batched,
+  not token-by-token; a completed/failed agent simply stops producing lines.
+
+`ux_follow_label` formats the indicator (`tests/test_ux`); the golden
+`48-subagent-transcript` shows the new `wrap off · follow` status.
+
+### Follow-up: structured summary
+
+`S` in the transcript builds a Markdown digest from the current buffer:
+status, elapsed, task, tool-call count, error count and up to 20 timeline
+entries (activity/error lines). It is pushed onto the yank ring
+(`Ctrl+Y` pastes it) and shown as `summary copied · s saves Markdown · S
+clears`.
+
+While a summary is held, live history fetching pauses so the digest cannot
+go stale; `S` again clears it and resumes updates. `s` saves the summary as
+`subagent-<name>-summary.md`, or the plain transcript as
+`subagent-<name>.txt` when no summary is held. `ux_subagent_summary` is
+covered in `tests/test_ux`, and golden `49-subagent-save-confirm` now shows
+the Markdown save confirmation.
+
+### Follow-up: summary formats
+
+`F` cycles the summary format (Markdown -> JSON -> plain text) and re-copies
+a held summary immediately; `S` builds/copies in the current format and `S`
+again clears it. Every format includes the status, elapsed seconds, task,
+per-tool counts (derived from the activity labels, e.g. `Listed 1, Read 1`),
+total tool calls, errors and a short timeline. Per-tool timing is not
+available - the agent model has no per-call timers - so only total elapsed is
+reported. `s` saves with the matching extension
+(`subagent-<name>-summary.md|json|txt`); the plain transcript remains `.txt`.
+`y` copies the held summary, `Y` still copies the whole transcript.
+
+`ux_subagent_summary` now takes a format and is covered for all three in
+`tests/test_ux`; golden `49-subagent-save-confirm` shows the JSON save
+confirmation.
+
+### Follow-up: controls from the transcript
+
+The transcript content stays read-only, but the viewed agent can now be
+managed without leaving it:
+
+- `P` pauses (`agent.pause`), `R` resumes (`agent.resume`), `X` stops
+  (`agent.stop`). Stop is two-step (`stop coder-2? press X again`, 4s window);
+  `Esc` cancels the armed stop before leaving the view.
+- The header shows `Completed · Ns · read-only` (status + elapsed), and the
+  footer reports the result (`paused …`, `resumed …`, `stopped …` or the
+  failure).
+- Availability uses `ux_agent_action_enabled`: pause is offered while the
+  agent runs, resume when paused/stopped, stop unless already stopped.
+- Actions refresh the team snapshot and the header through
+  `subagent_refresh`.
+
+`tests/test_ux` covers the pause predicate; `tests/test_subagents` pauses and
+resumes a live child through the engine APIs. New golden
+`50-subagent-stop-confirm` captures the armed stop.
+
+### Follow-up: message composer
+
+`m` in the transcript opens an inline composer for the viewed agent:
+`Enter` sends through `agent.message` (the session queues it when the agent
+is busy) and the footer confirms `message queued for <name>`; `Esc` cancels.
+The action is unavailable for completed/stopped agents (`ux_agent_action_enabled
+(status, 'm')`), which shows `message unavailable while Completed` instead of
+opening an input that cannot deliver.
+
+Pause/resume/stop, search, copy/save, parent/child navigation and live updates
+are unchanged. `tests/test_subagents` checks that a message reaches an agent's
+mailbox; golden `51-subagent-message-disabled` covers the disabled state.
+
+### Follow-up: message history
+
+Messages sent from the transcript are kept in a small TUI-side outbox and
+rendered at the end of the transcript under `Messages`:
+
+```
+↳ 17:42:10 queued follow up
+↳ 17:43:02 failed second attempt
+```
+
+- A successful `agent.message` is recorded as `queued` (the session queues it
+  when the agent is busy); a rejected one as `failed`.
+- `t` retries the newest failed entry, updating its timestamp and status.
+- `ux_subagent_msg_line` formats the rows (`tests/test_ux`); the mailbox
+  delivery itself stays covered by `tests/test_subagents`.
+- Entries are per transcript view and are cleared when another agent is
+  opened; they are not a server-side delivery log.

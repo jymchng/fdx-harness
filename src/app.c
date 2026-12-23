@@ -3542,11 +3542,105 @@ static void team_mark_acked(App *ap, const char *name) {
 }
 
 /* Open the selected team agent's own conversation, read-only. */
-static void open_subagent(App *ap) {
-    JVal *a = team_selected_agent(ap);
-    if (!a || !ap->cur) return;
-    const char *name = j_as_str(j_obj_get(a, "name"), "");
-    if (!name[0]) return;
+static void subagent_lines_clear(App *ap) {
+    for (size_t i = 0; i < ap->subagent_nlines; i++) free(ap->subagent_lines[i]);
+    free(ap->subagent_lines);
+    ap->subagent_lines = NULL;
+    ap->subagent_nlines = 0;
+}
+
+static void subagent_line_add(App *ap, const char *text) {
+    ap->subagent_lines = xrealloc(ap->subagent_lines,
+                                  (ap->subagent_nlines + 1) * sizeof *ap->subagent_lines);
+    ap->subagent_lines[ap->subagent_nlines++] = xstrdup(text ? text : "");
+}
+
+static void subagent_lines_build(App *ap) {
+    subagent_lines_clear(ap);
+    size_t nm = j_arr_len(ap->subagent_hist);
+    for (size_t i = 0; i < nm; i++) {
+        JVal *m = j_arr_get(ap->subagent_hist, i);
+        const char *type = j_as_str(j_obj_get(m, "type"), "agent");
+        const char *text = j_as_str(j_obj_get(m, "text"), "");
+        const char *prefix = "· ";
+        if (!strcmp(type, "user")) prefix = "> ";
+        else if (!strcmp(type, "agent")) prefix = "● ";
+        else if (!strcmp(type, "activity")) prefix = "⏺ ";
+        else if (!strcmp(type, "error")) prefix = "✗ ";
+        const char *p = text;
+        int first = 1;
+        do {
+            const char *nl = strchr(p, '\n');
+            size_t len = nl ? (size_t)(nl - p) : strlen(p);
+            char *raw = xstrndup(p, len);
+            char *line = first ? xstrdupf("%s%s", prefix, raw) : xstrdupf("  %s", raw);
+            subagent_line_add(ap, line);
+            free(line);
+            free(raw);
+            first = 0;
+            p = nl ? nl + 1 : NULL;
+        } while (p);
+    }
+    if (ap->subagent_nmsg) {
+        subagent_line_add(ap, "");
+        subagent_line_add(ap, "Messages");
+        for (int i = 0; i < ap->subagent_nmsg; i++) {
+            char line[700];
+            ux_subagent_msg_line((long)ap->subagent_msg[i].ts,
+                                 ap->subagent_msg[i].status,
+                                 ap->subagent_msg[i].text, line, sizeof line);
+            subagent_line_add(ap, line);
+        }
+    }
+}
+
+/* Record the outcome of a composer send and fold it into the transcript. */
+static void subagent_msg_record(App *ap, const char *status, const char *text) {
+    if (!text || !*text) return;
+    if (ap->subagent_nmsg >= 32) {   /* keep the newest 31 */
+        memmove(&ap->subagent_msg[0], &ap->subagent_msg[1],
+                31 * sizeof ap->subagent_msg[0]);
+        ap->subagent_nmsg = 31;
+    }
+    SubagentMsg *m = &ap->subagent_msg[ap->subagent_nmsg++];
+    snprintf(m->text, sizeof m->text, "%s", text);
+    snprintf(m->status, sizeof m->status, "%s", status);
+    m->ts = (long)(now_ms() / 1000);
+    subagent_lines_build(ap);
+}
+
+static int subagent_last_failed(App *ap) {
+    for (int i = ap->subagent_nmsg - 1; i >= 0; i--)
+        if (!strcmp(ap->subagent_msg[i].status, "failed")) return i;
+    return -1;
+}
+
+static JVal *team_agent_by_name(App *ap, const char *name) {
+    for (size_t i = 0; ap->team && name && i < j_arr_len(ap->team); i++) {
+        JVal *a = j_arr_get(ap->team, i);
+        if (!strcmp(j_as_str(j_obj_get(a, "name"), ""), name)) return a;
+    }
+    return NULL;
+}
+
+/* Refresh the team snapshot after an action and mirror the viewed agent's
+ * status/elapsed into the transcript header. */
+static void subagent_refresh(App *ap) {
+    if (!ap->cur) return;
+    j_free(ap->team);
+    ap->team = tui_team_fetch(ap->cur);
+    JVal *a = team_agent_by_name(ap, ap->subagent_name);
+    snprintf(ap->subagent_status, sizeof ap->subagent_status, "%s",
+             j_as_str(j_obj_get(a, "status"), "?"));
+    ap->subagent_elapsed = j_as_long(j_obj_get(a, "elapsed_seconds"), 0);
+}
+
+/* Open one team agent's transcript read-only. Called for the selected row,
+ * a parent/lead jump, or a child cycle. */
+static void open_subagent_named(App *ap, const char *name) {
+    if (!ap->cur || !name || !*name) return;
+    JVal *a = team_agent_by_name(ap, name);
+    if (!a) return;
     JVal *hist = tui_agent_history(ap->cur, name);
     if (!hist) {
         snprintf(ap->team_note, sizeof ap->team_note, "could not open %s's transcript", name);
@@ -3559,8 +3653,110 @@ static void open_subagent(App *ap) {
     snprintf(ap->subagent_parent, sizeof ap->subagent_parent, "%s",
              j_as_str(j_obj_get(a, "parent"), ""));
     ap->subagent_elapsed = j_as_long(j_obj_get(a, "elapsed_seconds"), 0);
+    snprintf(ap->subagent_status, sizeof ap->subagent_status, "%s",
+             j_as_str(j_obj_get(a, "status"), "?"));
+    ap->subagent_stop_armed = 0;
     ap->subagent_off = 0;
+    ap->subagent_match = -1;
+    ap->subagent_query[0] = 0;
+    ap->subagent_search_active = 0;
+    ap->subagent_follow = 1;
+    ap->subagent_new_lines = 0;
+    free(ap->subagent_summary);
+    ap->subagent_summary = NULL;
+    subagent_lines_build(ap);
     ap->state = ST_SUBAGENT;
+    ap->dirty = 1;
+}
+
+static void open_subagent(App *ap) {
+    JVal *a = team_selected_agent(ap);
+    if (!a) return;
+    ap->subagent_child_idx = 0;
+    open_subagent_named(ap, j_as_str(j_obj_get(a, "name"), ""));
+}
+
+static int subagent_find_match(App *ap, int from, int dir) {
+    if (!ap->subagent_query[0] || ap->subagent_nlines == 0) return -1;
+    int n = (int)ap->subagent_nlines;
+    for (int step = 1; step <= n; step++) {
+        int idx = ((from + dir * step) % n + n) % n;
+        if (strcasestr(ap->subagent_lines[idx], ap->subagent_query)) return idx;
+    }
+    return -1;
+}
+
+static void subagent_open_parent(App *ap) {
+    if (!ap->subagent_parent[0]) {
+        snprintf(ap->subagent_note, sizeof ap->subagent_note, "already at the lead agent");
+        return;
+    }
+    open_subagent_named(ap, ap->subagent_parent);
+}
+
+static void subagent_open_root(App *ap) {
+    for (size_t i = 0; ap->team && i < j_arr_len(ap->team); i++) {
+        JVal *a = j_arr_get(ap->team, i);
+        if (j_as_long(j_obj_get(a, "delegation_depth"), 0) == 0) {
+            open_subagent_named(ap, j_as_str(j_obj_get(a, "name"), ""));
+            return;
+        }
+    }
+}
+
+static void subagent_cycle_child(App *ap, int dir) {
+    const char *kids[32];
+    int nk = 0;
+    for (size_t i = 0; ap->team && i < j_arr_len(ap->team) && nk < 32; i++) {
+        JVal *a = j_arr_get(ap->team, i);
+        const char *name = j_as_str(j_obj_get(a, "name"), "");
+        if (strcmp(j_as_str(j_obj_get(a, "parent"), ""), ap->subagent_name) == 0 && name[0])
+            kids[nk++] = name;
+    }
+    if (nk == 0) {
+        snprintf(ap->subagent_note, sizeof ap->subagent_note, "no child agents");
+        return;
+    }
+    ap->subagent_child_idx = ((ap->subagent_child_idx + dir) % nk + nk) % nk;
+    open_subagent_named(ap, kids[ap->subagent_child_idx]);
+}
+
+/* Build/copy the summary in the current format; S toggles it, F re-renders. */
+static void subagent_build_summary(App *ap) {
+    JVal *a = team_agent_by_name(ap, ap->subagent_name);
+    free(ap->subagent_summary);
+    ap->subagent_summary = ux_subagent_summary(
+        ap->subagent_name,
+        j_as_str(j_obj_get(a, "status"), "?"),
+        ap->subagent_elapsed,
+        j_as_str(j_obj_get(a, "task"), ""),
+        (const char *const *)ap->subagent_lines,
+        ap->subagent_nlines, ap->subagent_summary_format);
+    ed_kill_push(ap->subagent_summary);
+    snprintf(ap->subagent_note, sizeof ap->subagent_note,
+             "summary copied (%s) · s saves · S clears",
+             ux_summary_format_name(ap->subagent_summary_format));
+}
+
+/* Merge a fresh conversation snapshot into the open transcript. Follow mode
+ * jumps to the newest line; paused mode keeps the viewport and counts what
+ * arrived, like Claude's "new lines" indicator. */
+static void apply_subagent_history(App *ap, JVal *hist) {
+    if (!hist) return;
+    j_free(ap->subagent_hist);
+    ap->subagent_hist = hist;
+    size_t old = ap->subagent_nlines;
+    subagent_lines_build(ap);
+    size_t added = ap->subagent_nlines > old ? ap->subagent_nlines - old : 0;
+    if (added) {
+        if (ap->subagent_follow) ap->subagent_off = 0;
+        else {
+            ap->subagent_off += (int)added;
+            ap->subagent_new_lines += (int)added;
+        }
+    }
+    if (ap->subagent_query[0])
+        ap->subagent_match = subagent_find_match(ap, ap->subagent_match, 1);
     ap->dirty = 1;
 }
 
@@ -4639,12 +4835,298 @@ static void dispatch(App *ap, Key *k) {
             break;
         }
         case ST_SUBAGENT: {
+            if (ap->subagent_save_active) {    /* save prompt owns the keys */
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(&ap->subagent_save_ed, k->cp); break;
+                    case K_BSP: ed_backspace(&ap->subagent_save_ed); break;
+                    case K_DEL: ed_delete(&ap->subagent_save_ed); break;
+                    case K_LEFT: ed_left(&ap->subagent_save_ed); break;
+                    case K_RIGHT: ed_right(&ap->subagent_save_ed); break;
+                    case K_HOME: ed_home(&ap->subagent_save_ed); break;
+                    case K_END: ed_end(&ap->subagent_save_ed); break;
+                    case CTRL_KEY('u'): ed_kill_home(&ap->subagent_save_ed); break;
+                    case K_ENTER: {
+                        char abs[1200];
+                        if (ux_safe_project_path(ap->root, ap->subagent_save_ed.buf.s,
+                                                 abs, sizeof abs) != 0) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "path must stay inside the project");
+                            ap->subagent_save_confirm = 0;
+                        } else if (!ap->subagent_save_confirm) {
+                            snprintf(ap->subagent_save_path, sizeof ap->subagent_save_path,
+                                     "%s", ap->subagent_save_ed.buf.s);
+                            ap->subagent_save_confirm = 1;
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "save to %.100s? enter to confirm", ap->subagent_save_path);
+                        } else {
+                            int rc;
+                            if (ap->subagent_summary) {
+                                rc = fs_write_file(abs, ap->subagent_summary,
+                                                   strlen(ap->subagent_summary));
+                            } else {
+                                Sb b; sb_init(&b);
+                                for (size_t i = 0; i < ap->subagent_nlines; i++)
+                                    sb_addf(&b, "%s\n", ap->subagent_lines[i]);
+                                rc = fs_write_file(abs, b.s, b.len);
+                                sb_free(&b);
+                            }
+                            if (rc == 0)
+                                snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                         "saved %.100s", ap->subagent_save_path);
+                            else
+                                snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                         "could not write %.100s", ap->subagent_save_path);
+                            ap->subagent_save_active = 0;
+                            ap->subagent_save_confirm = 0;
+                        }
+                        break;
+                    }
+                    case K_ESC:
+                        ap->subagent_save_active = 0;
+                        ap->subagent_save_confirm = 0;
+                        ap->subagent_note[0] = 0;
+                        break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
+            if (ap->subagent_msg_active) {     /* inline message owns the keys */
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(&ap->subagent_msg_ed, k->cp); break;
+                    case K_BSP: ed_backspace(&ap->subagent_msg_ed); break;
+                    case K_DEL: ed_delete(&ap->subagent_msg_ed); break;
+                    case K_LEFT: ed_left(&ap->subagent_msg_ed); break;
+                    case K_RIGHT: ed_right(&ap->subagent_msg_ed); break;
+                    case K_HOME: ed_home(&ap->subagent_msg_ed); break;
+                    case K_END: ed_end(&ap->subagent_msg_ed); break;
+                    case CTRL_KEY('a'): ed_home(&ap->subagent_msg_ed); break;
+                    case CTRL_KEY('e'): ed_end(&ap->subagent_msg_ed); break;
+                    case CTRL_KEY('u'): ed_kill_home(&ap->subagent_msg_ed); break;
+                    case CTRL_KEY('k'): ed_kill_end(&ap->subagent_msg_ed); break;
+                    case CTRL_KEY('w'): ed_kill_word(&ap->subagent_msg_ed); break;
+                    case K_ENTER:
+                        if (ap->subagent_msg_ed.buf.len == 0) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "type a message first");
+                        } else if (tui_team_message(ap->cur, ap->subagent_name,
+                                                    ap->subagent_msg_ed.buf.s) == 0) {
+                            subagent_msg_record(ap, "queued", ap->subagent_msg_ed.buf.s);
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "message queued for %s", ap->subagent_name);
+                            ap->subagent_msg_active = 0;
+                            ed_clear(&ap->subagent_msg_ed);
+                        } else {
+                            subagent_msg_record(ap, "failed", ap->subagent_msg_ed.buf.s);
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "send failed · t retries");
+                            ap->subagent_msg_active = 0;
+                            ed_clear(&ap->subagent_msg_ed);
+                        }
+                        break;
+                    case K_ESC:
+                        ap->subagent_msg_active = 0;
+                        ed_clear(&ap->subagent_msg_ed);
+                        break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
+            if (ap->subagent_search_active) {   /* search prompt owns the keys */
+                switch (k->code) {
+                    case K_CHAR: ed_insert_cp(&ap->subagent_search_ed, k->cp); break;
+                    case K_BSP: ed_backspace(&ap->subagent_search_ed); break;
+                    case K_DEL: ed_delete(&ap->subagent_search_ed); break;
+                    case K_LEFT: ed_left(&ap->subagent_search_ed); break;
+                    case K_RIGHT: ed_right(&ap->subagent_search_ed); break;
+                    case K_HOME: ed_home(&ap->subagent_search_ed); break;
+                    case K_END: ed_end(&ap->subagent_search_ed); break;
+                    case CTRL_KEY('a'): ed_home(&ap->subagent_search_ed); break;
+                    case CTRL_KEY('e'): ed_end(&ap->subagent_search_ed); break;
+                    case CTRL_KEY('u'): ed_kill_home(&ap->subagent_search_ed); break;
+                    case CTRL_KEY('k'): ed_kill_end(&ap->subagent_search_ed); break;
+                    case CTRL_KEY('w'): ed_kill_word(&ap->subagent_search_ed); break;
+                    case K_ENTER:
+                        snprintf(ap->subagent_query, sizeof ap->subagent_query, "%s",
+                                 ap->subagent_search_ed.buf.s);
+                        ap->subagent_match = subagent_find_match(ap, -1, 1);
+                        if (ap->subagent_query[0] && ap->subagent_match < 0)
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note, "no match");
+                        ap->subagent_search_active = 0;
+                        break;
+                    case K_ESC:
+                        ap->subagent_search_active = 0;
+                        break;
+                    default: break;
+                }
+                ap->dirty = 1;
+                break;
+            }
             switch (k->code) {
-                case K_UP: ap->subagent_off++; break;
-                case K_DOWN: if (ap->subagent_off > 0) ap->subagent_off--; break;
-                case K_PGUP: ap->subagent_off += 10; break;
-                case K_PGDN: ap->subagent_off -= 10; if (ap->subagent_off < 0) ap->subagent_off = 0; break;
-                case K_ESC: case CTRL_KEY('c'): case CTRL_KEY('g'):
+                case K_UP: ap->subagent_off++; ap->subagent_match = -1; ap->subagent_follow = 0; break;
+                case K_DOWN: if (ap->subagent_off > 0) ap->subagent_off--; ap->subagent_match = -1; ap->subagent_follow = 0; break;
+                case K_PGUP: ap->subagent_off += 10; ap->subagent_match = -1; ap->subagent_follow = 0; break;
+                case K_PGDN: ap->subagent_off -= 10; if (ap->subagent_off < 0) ap->subagent_off = 0; ap->subagent_match = -1; ap->subagent_follow = 0; break;
+                case CTRL_KEY('f'):
+                    ap->subagent_search_active = 1;
+                    ed_set_text(&ap->subagent_search_ed, ap->subagent_query);
+                    break;
+                case K_CHAR:
+                    if (k->cp == '/') {
+                        ap->subagent_search_active = 1;
+                        ed_set_text(&ap->subagent_search_ed, ap->subagent_query);
+                    } else if (k->cp == 'n' || k->cp == 'N') {
+                        int dir = k->cp == 'n' ? 1 : -1;
+                        ap->subagent_match = subagent_find_match(
+                            ap, ap->subagent_match < 0 ? (dir > 0 ? -1 : 0) : ap->subagent_match, dir);
+                    } else if (k->cp == 'y') {
+                        if (ap->subagent_summary) {
+                            ed_kill_push(ap->subagent_summary);
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "summary copied (%s)",
+                                     ux_summary_format_name(ap->subagent_summary_format));
+                        } else {
+                            int idx = ap->subagent_match >= 0 ? ap->subagent_match
+                                                              : (int)ap->subagent_nlines - 1;
+                            if (idx >= 0 && (size_t)idx < ap->subagent_nlines) {
+                                ed_kill_push(ap->subagent_lines[idx]);
+                                snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                         "copied line %d to the yank ring", idx + 1);
+                            }
+                        }
+                    } else if (k->cp == 'Y') {
+                        Sb all; sb_init(&all);
+                        for (size_t i = 0; i < ap->subagent_nlines; i++)
+                            sb_addf(&all, "%s\n", ap->subagent_lines[i]);
+                        ed_kill_push(all.s);
+                        snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                 "copied %zu lines to the yank ring", ap->subagent_nlines);
+                        sb_free(&all);
+                    } else if (k->cp == 't') {
+                        int idx = subagent_last_failed(ap);
+                        if (idx < 0) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "no failed message to retry");
+                        } else {
+                            SubagentMsg *m = &ap->subagent_msg[idx];
+                            if (tui_team_message(ap->cur, ap->subagent_name, m->text) == 0) {
+                                snprintf(m->status, sizeof m->status, "queued");
+                                snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                         "retried message %d", idx + 1);
+                            } else {
+                                snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                         "retry failed again");
+                            }
+                            m->ts = (long)(now_ms() / 1000);
+                            subagent_lines_build(ap);
+                        }
+                    } else if (k->cp == 'm') {
+                        if (!ux_agent_action_enabled(ap->subagent_status, 'm')) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "message unavailable while %s", ap->subagent_status);
+                        } else {
+                            ap->subagent_msg_active = 1;
+                            ed_clear(&ap->subagent_msg_ed);
+                            ap->subagent_note[0] = 0;
+                        }
+                    } else if (k->cp == 'P') {
+                        if (!ux_agent_action_enabled(ap->subagent_status, 'p')) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "pause unavailable while %s", ap->subagent_status);
+                        } else if (tui_team_op(ap->cur, "agent.pause", ap->subagent_name) == 0) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "paused %s (finishes the current step)", ap->subagent_name);
+                            subagent_refresh(ap);
+                        } else {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "could not pause %s", ap->subagent_name);
+                        }
+                    } else if (k->cp == 'R') {
+                        if (!ux_agent_action_enabled(ap->subagent_status, 'r')) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "resume unavailable while %s", ap->subagent_status);
+                        } else if (tui_team_op(ap->cur, "agent.resume", ap->subagent_name) == 0) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "resumed %s", ap->subagent_name);
+                            subagent_refresh(ap);
+                        } else {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "could not resume %s", ap->subagent_name);
+                        }
+                    } else if (k->cp == 'X') {
+                        int64_t now = now_ms();
+                        if (ap->subagent_stop_armed && now - ap->subagent_stop_at <= 4000) {
+                            ap->subagent_stop_armed = 0;
+                            if (tui_team_op(ap->cur, "agent.stop", ap->subagent_name) == 0) {
+                                snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                         "stopped %s", ap->subagent_name);
+                                subagent_refresh(ap);
+                            } else {
+                                snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                         "could not stop %s", ap->subagent_name);
+                            }
+                        } else {
+                            ap->subagent_stop_armed = 1;
+                            ap->subagent_stop_at = now;
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "stop %s? press X again", ap->subagent_name);
+                        }
+                    } else if (k->cp == 'S') {
+                        if (ap->subagent_summary) {
+                            free(ap->subagent_summary);
+                            ap->subagent_summary = NULL;
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "summary cleared");
+                        } else {
+                            subagent_build_summary(ap);
+                        }
+                    } else if (k->cp == 'F') {
+                        ap->subagent_summary_format = (ap->subagent_summary_format + 1) % 3;
+                        if (ap->subagent_summary) subagent_build_summary(ap);
+                        else snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                      "summary format: %s (S to copy)",
+                                      ux_summary_format_name(ap->subagent_summary_format));
+                    } else if (k->cp == 'w') {
+                        ap->subagent_wrap = !ap->subagent_wrap;
+                        snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                 "wrap %s", ap->subagent_wrap ? "on" : "off");
+                    } else if (k->cp == 'f') {
+                        ap->subagent_follow = !ap->subagent_follow;
+                        if (ap->subagent_follow) { ap->subagent_off = 0; ap->subagent_new_lines = 0; }
+                        snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                 "follow %s", ap->subagent_follow ? "on" : "paused");
+                    } else if (k->cp == 's') {
+                        char def[160];
+                        if (ap->subagent_summary)
+                            snprintf(def, sizeof def, "subagent-%s-summary.%s",
+                                     ap->subagent_name,
+                                     ux_summary_format_ext(ap->subagent_summary_format));
+                        else
+                            snprintf(def, sizeof def, "subagent-%s.txt", ap->subagent_name);
+                        ap->subagent_save_active = 1;
+                        ap->subagent_save_confirm = 0;
+                        ed_set_text(&ap->subagent_save_ed, def);
+                        ap->subagent_note[0] = 0;
+                    } else if (k->cp == 'p') {
+                        subagent_open_parent(ap);
+                    } else if (k->cp == 'g') {
+                        subagent_open_root(ap);
+                    } else if (k->cp == ']') {
+                        subagent_cycle_child(ap, 1);
+                    } else if (k->cp == '[') {
+                        subagent_cycle_child(ap, -1);
+                    }
+                    break;
+                case K_ESC:
+                    if (ap->subagent_stop_armed) {
+                        ap->subagent_stop_armed = 0;
+                        snprintf(ap->subagent_note, sizeof ap->subagent_note, "stop cancelled");
+                    } else {
+                        ap->state = ST_TEAM;
+                    }
+                    break;
+                case CTRL_KEY('c'): case CTRL_KEY('g'):
                     ap->state = ST_TEAM;
                     break;
                 default: break;
@@ -5046,6 +5528,12 @@ static void sweep_apply(App *ap) {
             snprintf(ap->hub_agents_id, sizeof ap->hub_agents_id, "%s", t->id);
             ap->dirty = 1;
         }
+        if (v[i].has_history && ap->state == ST_SUBAGENT && ap->cur &&
+            !strcmp(v[i].id, ap->cur->id) &&
+            !strcmp(v[i].history_agent, ap->subagent_name)) {
+            apply_subagent_history(ap, v[i].history);
+            v[i].history = NULL;
+        }
     }
     sweeper_entries_free(v, n);
 }
@@ -5077,7 +5565,14 @@ static void sweep_tick(App *ap) {
             ap->dirty = 1;
         }
     }
-    sweeper_request(ap->sweeper, sel ? sel->id : NULL);
+    const char *focus_agent = NULL;
+    if (!sel && ap->state == ST_SUBAGENT && ap->cur) {
+        sel = ap->cur;
+        if (!ap->subagent_search_active && !ap->subagent_save_active &&
+            !ap->subagent_summary)
+            focus_agent = ap->subagent_name;   /* live transcript */
+    }
+    sweeper_request(ap->sweeper, sel ? sel->id : NULL, focus_agent);
 }
 
 int app_run(App *ap) {
