@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `/loop <interval> <prompt>` repeats a prompt while the session is idle
+  (`30s`, `5m`, `1h` or plain seconds; `/loop stop` ends it). The interval
+  parser is `ux_interval_ms`, covered by `test_ux`.
 - `fdx session logs <id>` prints a session's log file
   (`~/.local/state/fdx/sessions/<id>.log`, the same file the session process
   writes), completing the documented `logs` parity gap for background

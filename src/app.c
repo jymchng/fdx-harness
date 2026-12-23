@@ -3791,6 +3791,36 @@ void app_do_command(App *ap, const char *line) {
         else
             sys_msg(ap, "Nothing to undo.");
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
+    else if (!strcmp(cmd, "/loop")) {
+        if (!arg[0]) {
+            if (ap->loop_active)
+                sys_msg(ap, xstrdupf("Looping every %lds: %s (/loop stop)",
+                                     ap->loop_interval_ms / 1000, ap->loop_prompt));
+            else
+                sys_msg(ap, "Usage: /loop <interval, e.g. 5m> <prompt> · /loop stop");
+            return;
+        }
+        if (!strcmp(arg, "stop") || !strcmp(arg, "off")) {
+            ap->loop_active = 0;
+            sys_msg(ap, "Loop stopped.");
+            return;
+        }
+        char spec[32]; size_t sl = 0;
+        while (arg[sl] && arg[sl] != ' ' && sl + 1 < sizeof spec) { spec[sl] = arg[sl]; sl++; }
+        spec[sl] = 0;
+        const char *prompt = arg + sl;
+        while (*prompt == ' ') prompt++;
+        long ms = 0;
+        if (ux_interval_ms(spec, &ms) != 0 || !*prompt) {
+            sys_msg_error(ap, "Usage: /loop <interval, e.g. 5m> <prompt>");
+            return;
+        }
+        ap->loop_active = 1;
+        ap->loop_interval_ms = ms;
+        ap->loop_next_ms = now_ms() + ms;
+        snprintf(ap->loop_prompt, sizeof ap->loop_prompt, "%s", prompt);
+        sys_msg(ap, xstrdupf("Looping every %lds: %s (/loop stop)", ms / 1000, prompt));
+    }
     else if (!strcmp(cmd, "/rename")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
         if (!arg[0]) { sys_msg_error(ap, "Usage: /rename <name>"); return; }
@@ -7995,6 +8025,20 @@ int app_run(App *ap) {
             ap->last_discover = now;
             sweep_tick(ap);
             ap->dirty = 1;
+        }
+        /* /loop: resend the prompt once the session is idle again */
+        if (ap->loop_active && now >= ap->loop_next_ms) {
+            int busy = ap->shell_busy ||
+                       (ap->cur && (ap->cur->status == AG_WORKING ||
+                                    ap->cur->status == AG_WAITING));
+            if (ap->cur && !busy && !app_pending_approval_session(ap) &&
+                ap->state == ST_CONVERSATION) {
+                app_send_user_message(ap, ap->cur, ap->loop_prompt, NULL, 0);
+                ap->loop_next_ms = now + ap->loop_interval_ms;
+                ap->dirty = 1;
+            } else {
+                ap->loop_next_ms = now + 500;   /* wait for the session to be ready */
+            }
         }
         sweep_apply(ap);
 
