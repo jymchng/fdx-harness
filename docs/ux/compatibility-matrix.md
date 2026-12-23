@@ -61,14 +61,14 @@ code, all rows test-backed.
 | Long-conversation scroll discipline (no auto-jump) | yes `[D]` | `scroll_off` follow model (goldens 05/18) | Exact | `[T]` |
 | Transcript `{`/`}` prompt jumps | yes `[D]` | implemented | Exact | `[T]` |
 | `[` scrollback dump, `v` editor view | fullscreen `[D]` | transcript overlay: `[` dumps the expanded conversation to the terminal scrollback, `v` opens it in `$EDITOR` (read-only) | Equivalent | `[T]` test_conversation |
-| Mouse support (fullscreen) | wheel + click in menus `[D]` | keyboard-first; SGR wheel/touch scrolling only (no fullscreen renderer, no clicks/drag) | Unsupported | — |
+| Mouse support (fullscreen) | wheel + click in menus `[D]` | SGR wheel, click, press-drag selection and hover highlight (no alternate fullscreen renderer: fdx owns the screen with diff flips) | Adapted | `[T]` test_ux |
 | Background sessions + attach/stop/kill/logs | `--bg/attach/stop/logs` `[D]` | session runtime + attach/stop/kill/restart/logs (`fdx session logs <id>` reads the session log file) | Equivalent | `[T]` |
 | Streaming integrity (no dropped/split text) | n/a (reference internal) | coalesced deltas + tail-flush + attach adoption (fixed this session) | Exact | `[T]` harness-caught |
 | Renderer | classic + fullscreen `[D]` | single diff-flip screen (flicker-free) | Adapted | `[T]` |
 | Ctrl+G external editor | `$EDITOR` flow | Agents Hub (fdx core); editor P3 | Adapted `[DEVIATION]` | — |
 
-Summary counts (50 rows): **Exact 23 · Equivalent 14 · Adapted 7 ·
-Exact/Equivalent 3 · Pending 1 · Unsupported 1 · N/A 1** — every
+Summary counts (50 rows): **Exact 23 · Equivalent 14 · Adapted 8 ·
+Exact/Equivalent 3 · Pending 1 · Unsupported 0 · N/A 1** — every
 Implemented row has unit, smoke, or golden-frame evidence in-repo; the
 Pending + Unsupported rows are documented in the roadmap, never silently
 absent.

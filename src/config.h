@@ -64,6 +64,15 @@ typedef struct PermRuleSet {
     PermRule v[FDX_PERM_MAX_RULES];
 } PermRuleSet;
 
+/* one entry of the settings "keybindings" table: an action name and the key
+ * that triggers it (parsed by ux_key_spec_parse) */
+#define FDX_MAX_KEYBINDINGS 32
+typedef struct {
+    char action[24];
+    int code;
+    unsigned cp;
+} KeyBindingDef;
+
 typedef struct Config {
     char theme[32];
     char statusline[256];          /* footer template, empty = the mode line */
@@ -79,6 +88,8 @@ typedef struct Config {
     ThemeScopeDef workspace_themes[FDX_MAX_THEME_SCOPES];
     int  nboard_themes;
     ThemeScopeDef board_themes[FDX_MAX_THEME_SCOPES];
+    int  nkeybindings;
+    KeyBindingDef keybindings[FDX_MAX_KEYBINDINGS];
     int  show_timestamps;
     int  clipboard;                   /* [ui] clipboard / FDX_CLIPBOARD */
     int  tab_width;                   /* [ui] tab_width / FDX_TAB_WIDTH */
