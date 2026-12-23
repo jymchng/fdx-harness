@@ -321,12 +321,16 @@ uint64_t hash_str(const char *s) {
 }
 
 char *xstrdupf(const char *fmt, ...) {
-    char buf[2048];
-    va_list ap;
+    va_list ap, ap2;
     va_start(ap, fmt);
-    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_copy(ap2, ap);
+    int need = vsnprintf(NULL, 0, fmt, ap);
     va_end(ap);
-    return xstrdup(buf);
+    char *out = xmalloc((size_t)(need > 0 ? need : 0) + 1);
+    out[0] = 0;
+    if (need > 0) vsnprintf(out, (size_t)need + 1, fmt, ap2);
+    va_end(ap2);
+    return out;
 }
 
 char *utf8_sanitize(const char *s, size_t n) {

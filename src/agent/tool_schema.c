@@ -6,6 +6,8 @@
 #define _GNU_SOURCE
 #endif
 #include "tool_schema.h"
+#include "prompt_cache.h"
+#include "../log.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -160,6 +162,14 @@ static const ToolDecl TOOLS[] = {
       "\"allow\":{\"type\":\"boolean\",\"description\":\"Approve the pending request (ack)\"},"
       "\"timeout_ms\":{\"type\":\"integer\",\"description\":\"Receive timeout (default 1000)\"}},"
       "\"required\":[\"action\"]}" },
+    { "ExitPlanMode",
+      "Present a plan for approval and leave plan mode. Only available while "
+      "the session is in plan mode: the user accepts (switching to accept-edits "
+      "or manual mode), rejects and keeps planning with a comment, or cancels. "
+      "Do the read-only research first, then call this with the plan.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"plan\":{\"type\":\"string\",\"description\":\"The plan: what you will change and why\"}},"
+      "\"required\":[\"plan\"]}" },
     { "WebSearch",
       "Search the web and return the results. Read-only, but it uses the "
       "network, so it follows the network permission policy.",
@@ -169,24 +179,74 @@ static const ToolDecl TOOLS[] = {
 };
 #define NTOOLS (sizeof TOOLS / sizeof TOOLS[0])
 
+static void add_decl(JVal *arr, const char *name, const char *description,
+                     JVal *schema, int anthropic) {
+    JVal *decl = j_obj();
+    j_obj_set(decl, "name", j_str(name));
+    j_obj_set(decl, "description", j_str(description));
+    j_obj_set(decl, anthropic ? "input_schema" : "parameters", schema);
+    if (!anthropic) {
+        JVal *wrap = j_obj();
+        j_obj_set(wrap, "type", j_str("function"));
+        j_obj_set(wrap, "function", decl);
+        decl = wrap;
+    }
+    j_arr_add(arr, decl);
+}
+
 JVal *tool_schema_build(int anthropic) {
     JVal *arr = j_arr();
     for (size_t i = 0; i < NTOOLS; i++) {
         const ToolDecl *d = &TOOLS[i];
-        JVal *decl = j_obj();
-        j_obj_set(decl, "name", j_str(d->name));
-        j_obj_set(decl, "description", j_str(d->description));
-        j_obj_set(decl, anthropic ? "input_schema" : "parameters",
-                  j_parse(d->schema, strlen(d->schema)));
-        if (!anthropic) {
-            JVal *wrap = j_obj();
-            j_obj_set(wrap, "type", j_str("function"));
-            j_obj_set(wrap, "function", decl);
-            decl = wrap;
-        }
-        j_arr_add(arr, decl);
+        add_decl(arr, d->name, d->description,
+                 j_parse(d->schema, strlen(d->schema)), anthropic);
     }
     return arr;
+}
+
+/* Documented limits: Messages API names are up to 128 characters; Chat
+ * Completions function names up to 64, and 128 tools per request. */
+#define OPENAI_NAME_MAX  64
+#define OPENAI_TOOLS_MAX 128
+
+static int declared(const JVal *arr, const char *name, int anthropic) {
+    for (size_t i = 0; i < j_arr_len(arr); i++) {
+        const JVal *d = j_arr_get(arr, i);
+        if (!anthropic) d = j_obj_get(d, "function");
+        if (!strcmp(j_as_str(j_obj_get(d, "name"), ""), name)) return 1;
+    }
+    return 0;
+}
+
+int tool_schema_add_mcp(JVal *arr, const JVal *mcp, int anthropic) {
+    int added = 0;
+    for (size_t i = 0; i < j_arr_len(mcp); i++) {
+        const JVal *t = j_arr_get(mcp, i);
+        const char *name = j_as_str(j_obj_get(t, "name"), "");
+        if (!name[0] || declared(arr, name, anthropic)) continue;
+        if (!anthropic && strlen(name) > OPENAI_NAME_MAX) {
+            log_msg(LOG_WARN, "mcp: tool not offered, its name is over %d characters: %s",
+                    OPENAI_NAME_MAX, name);
+            continue;
+        }
+        if (!anthropic && j_arr_len(arr) >= OPENAI_TOOLS_MAX) {
+            log_msg(LOG_WARN, "mcp: only the first %d tools are offered", OPENAI_TOOLS_MAX);
+            break;
+        }
+        const JVal *given = j_obj_get(t, "input_schema");
+        JVal *schema = given && given->t == J_OBJ ? prompt_cache_clone(given) : j_obj();
+        const char *type = j_as_str(j_obj_get(schema, "type"), "");
+        if (strcmp(type, "object")) {
+            if (type[0]) { j_free(schema); schema = j_obj(); }
+            j_obj_set(schema, "type", j_str("object"));
+        }
+        const JVal *props = j_obj_get(schema, "properties");
+        if (!props || props->t != J_OBJ) j_obj_set(schema, "properties", j_obj());
+        const char *desc = j_as_str(j_obj_get(t, "description"), "");
+        add_decl(arr, name, desc[0] ? desc : name, schema, anthropic);
+        added++;
+    }
+    return added;
 }
 
 int tool_schema_check(const char *name, const JVal *input, char *err, size_t errn) {

@@ -9,11 +9,13 @@
 #endif
 #include "../src/agent/agent.h"
 #include "../src/agent/compact.h"
+#include "../src/agent/mcp.h"
 #include "../src/agent/prompt_cache.h"
 #include "../src/agent/provider_http.h"
 #include "../src/agent/sysprompt.h"
 #include "../src/agent/tool_schema.h"
 #include "../src/config.h"
+#include "../src/engine/engine.h"
 #include "../src/ipc/json.h"
 #include "../src/util.h"
 
@@ -281,7 +283,7 @@ static void test_schema(void) {
         JVal *a = tool_schema_build(anthropic), *b = tool_schema_build(anthropic);
         char *sa = j_dump(a), *sb = j_dump(b);
         CHECK(!strcmp(sa, sb));
-        CHECK(j_arr_len(a) == 17);
+        CHECK(j_arr_len(a) == 18);
         for (size_t i = 0; i < j_arr_len(a); i++) {
             JVal *d = j_arr_get(a, i);
             if (!anthropic) d = j_obj_get(d, "function");
@@ -289,7 +291,7 @@ static void test_schema(void) {
             CHECK(!strcmp(j_as_str(j_obj_get(schema, "type"), ""), "object"));
             CHECK(j_as_str(j_obj_get(d, "description"), "")[0]);
         }
-        CHECK(!strstr(sa, "ExitPlanMode") && strstr(sa, "Glob") && strstr(sa, "Grep"));
+        CHECK(strstr(sa, "ExitPlanMode") && strstr(sa, "Glob") && strstr(sa, "Grep"));
         free(sa); free(sb); j_free(a); j_free(b);
     }
     char err[256];
@@ -303,6 +305,39 @@ static void test_schema(void) {
     CHECK(!strcmp(u, "a\xEF\xBF\xBD\xc3\xa9\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBDz"
                      "\xEF\xBF\xBD\xEF\xBF\xBD"));
     free(u);
+}
+
+/* Declarations of MCP tools: what one API or the other would refuse is left
+ * out or repaired, since it would refuse the whole request. */
+static void test_mcp_schema(void) {
+    char longname[101], list[1200];
+    memset(longname, 'n', 100);
+    memcpy(longname, "mcp__s__", 8);
+    longname[100] = 0;
+    snprintf(list, sizeof list,
+        "[{\"name\":\"mcp__s__a\",\"description\":\"does a\",\"input_schema\":"
+        "{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"string\"}},\"required\":[\"x\"]}},"
+        "{\"name\":\"mcp__s__a\",\"description\":\"again\"},"
+        "{\"name\":\"mcp__s__bare\",\"description\":\"\"},"
+        "{\"name\":\"mcp__s__odd\",\"description\":\"odd\",\"input_schema\":{\"type\":\"array\"}},"
+        "{\"name\":\"%s\",\"description\":\"long\"}]", longname);
+    JVal *mcp = j_parse(list, strlen(list));
+    CHECK(mcp != NULL);
+    for (int anthropic = 0; anthropic < 2; anthropic++) {
+        JVal *a = tool_schema_build(anthropic);
+        size_t own = j_arr_len(a);
+        CHECK(tool_schema_add_mcp(a, mcp, anthropic) == (anthropic ? 4 : 3));
+        for (size_t i = own; i < j_arr_len(a); i++) {
+            JVal *d = j_arr_get(a, i);
+            if (!anthropic) d = j_obj_get(d, "function");
+            JVal *schema = j_obj_get(d, anthropic ? "input_schema" : "parameters");
+            CHECK(!strcmp(j_as_str(j_obj_get(schema, "type"), ""), "object"));
+            CHECK(j_obj_get(schema, "properties") != NULL);
+            CHECK(j_as_str(j_obj_get(d, "description"), "")[0]);
+        }
+        j_free(a);
+    }
+    j_free(mcp);
 }
 
 static void test_memory(void) {
@@ -782,6 +817,90 @@ static void check_tool_pairs(JVal *msgs) {
     CHECK(uses == results);
 }
 
+/* A message sent while a tool runs is in the next request, behind the tool's
+ * result, and does not run a second time afterwards. */
+static void test_message_between_steps(int anthropic) {
+    fprintf(stderr, "-- message between steps, %s\n", anthropic ? "anthropic" : "openai");
+    Run r;
+    run_init(&r, anthropic);
+    run_open(&r);
+    drain_requests();
+    del(proj, "started");
+    char *flag = path_join(proj, "started");
+    agent_push_queue(r.a, "MOCK_STEPS=[[[\"Bash\",{\"command\":\"touch started && sleep 0.4\"}]]]");
+    engine_start(&r.mgr, r.a);
+    int64_t end = now_ms() + 30000;
+    int sent = 0;
+    while (r.a->thread_state != 2 && now_ms() < end) {
+        pthread_mutex_lock(&r.a->mx);
+        int waiting = r.a->req && !r.a->req->resolved;
+        if (!sent && fs_exists(flag)) {
+            agent_push_queue(r.a, "use the blue one");
+            agent_push_queue(r.a, "see \x01" "FDXIMG:image/png:aGVsbG8=\x01");
+            sent = 1;
+        }
+        pthread_mutex_unlock(&r.a->mx);
+        if (waiting) agent_resolve_approval(r.a, 1, 0);
+        msleep(5);
+    }
+    CHECK(sent && r.a->thread_state == 2 && r.a->status == AG_DONE);
+    CHECK(r.a->nq == 0);
+    mgr_reap_finished(&r.mgr);
+
+    JVal *req = check_requests(&r, 2);
+    JVal *msgs = j_obj_get(req, "messages");
+    size_t n = j_arr_len(msgs);
+    char *all = j_dump(req);
+    CHECK(count(all, "use the blue one") == 1 && count(all, "aGVsbG8=") == 1);
+    free(all);
+    if (anthropic) {
+        JVal *last = j_obj_get(j_arr_get(msgs, n - 1), "content");
+        CHECK(j_arr_len(last) == 5);     /* result, text, text + image + text */
+        CHECK(!strcmp(j_as_str(j_obj_get(j_arr_get(last, 0), "type"), ""), "tool_result"));
+        CHECK(strstr(j_as_str(j_obj_get(j_arr_get(last, 1), "text"), ""),
+                     "while you were working:\n\nuse the blue one\n\nCarry on") != NULL);
+        CHECK(!strcmp(j_as_str(j_obj_get(j_arr_get(last, 3), "type"), ""), "image"));
+    } else {
+        CHECK(!strcmp(j_as_str(j_obj_get(j_arr_get(msgs, n - 3), "role"), ""), "tool"));
+        CHECK(strstr(j_as_str(j_obj_get(j_arr_get(msgs, n - 2), "content"), ""),
+                     "while you were working:\n\nuse the blue one\n\nCarry on") != NULL);
+        CHECK(!strcmp(j_as_str(j_obj_get(j_arr_get(msgs, n - 1), "role"), ""), "user"));
+    }
+    j_free(req);
+    free(flag);
+    mgr_free(&r.mgr);
+}
+
+/* A message accepted at any moment is answered, also when it comes just as the
+ * agent finishes. */
+static void test_message_at_the_end(void) {
+    fprintf(stderr, "-- message while the agent finishes\n");
+    Run r;
+    run_init(&r, 1);
+    run_open(&r);
+    drain_requests();
+    enum { N = 60 };
+    for (int i = 0; i < N; i++) {
+        char text[32];
+        snprintf(text, sizeof text, "number %d", i);
+        pthread_mutex_lock(&r.a->mx);
+        int busy = r.a->status == AG_WORKING;
+        agent_push_queue(r.a, text);
+        pthread_mutex_unlock(&r.a->mx);
+        if (!busy) { mgr_reap_finished(&r.mgr); engine_start(&r.mgr, r.a); }
+        msleep(i % 7);
+    }
+    int64_t end = now_ms() + 20000;
+    while ((r.a->thread_state == 1 || r.a->nq) && now_ms() < end) msleep(5);
+    CHECK(r.a->nq == 0 && r.a->thread_state == 2);
+    mgr_reap_finished(&r.mgr);
+    JVal *v[N + 4];
+    size_t n = requests(v, N + 4);
+    CHECK(n == N);
+    for (size_t i = 0; i < n; i++) j_free(v[i]);
+    mgr_free(&r.mgr);
+}
+
 static void test_history_ops(int anthropic) {
     Run r;
     JVal *reqs[8];
@@ -897,6 +1016,76 @@ static void test_history_ops(int anthropic) {
     mgr_free(&r.mgr);
 }
 
+/* SessionStart hooks speak to the model once, in front of the first prompt,
+ * and again after /clear; the person sees only what they typed. */
+static void test_session_start_hook(int anthropic) {
+    fprintf(stderr, "-- SessionStart hook, %s\n", anthropic ? "anthropic" : "openai");
+    Run r;
+    run_init(&r, anthropic);
+    static const char block[] =
+        "[{\"matcher\":\"\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo started by $FDX_TEST_WHO\"}]}]";
+    setenv("FDX_TEST_WHO", "the hook", 1);
+    JVal *groups = j_parse(block, strlen(block));
+    CHECK(hooks_parse_event(&r.cfg.hooks, "SessionStart", groups, HOOK_SRC_USER) == 1);
+    j_free(groups);
+    run_open(&r);
+    Engine eng;
+    char err[256];
+    CHECK(engine_init(&eng, &r.mgr, &r.cfg, "starthk1", proj, err, sizeof err) == 0);
+    eng.start_source = "startup";
+    drain_requests();
+
+    run_prompt(&r, "first words", 1, NULL);
+    run_prompt(&r, "second words", 1, NULL);
+    JVal *req = check_requests(&r, 2);
+    char *all = j_dump(req);
+    CHECK(count(all, "started by the hook") == 1);
+    CHECK(strstr(all, "</session-start-hook>\\n\\nfirst words") != NULL);
+    CHECK(strstr(all, "\"second words\"") != NULL);
+    free(all);
+    j_free(req);
+    for (size_t i = 0; i < r.a->conv.n; i++)
+        if (r.a->conv.msgs[i]->type == MSG_USER)
+            CHECK(!strstr(r.a->conv.msgs[i]->text, "started by"));
+
+    eng.start_source = "clear";
+    run_prompt(&r, "third words", 1, NULL);
+    req = check_requests(&r, 1);
+    all = j_dump(req);
+    CHECK(count(all, "started by the hook") == 2);
+    free(all);
+    j_free(req);
+
+    engine_free(&eng);
+    mgr_free(&r.mgr);
+    unsetenv("FDX_TEST_WHO");
+}
+
+/* Consecutive reads consolidate into one row even when one fails. */
+static void test_consolidated_reads(void) {
+    fprintf(stderr, "-- consolidated read batch\n");
+    Run r;
+    put(proj, "notes.txt", "SEEN\n");
+    run_init(&r, 1);
+    run_open(&r);
+    run_prompt(&r, "MOCK_STEPS=[[[\"Read\",{\"file_path\":\"notes.txt\"}],"
+               "[\"Read\",{\"file_path\":\"missing.txt\"}]]]", 1, NULL);
+    CHECK(r.a->status == AG_DONE);
+    int activity_rows = 0, consolidated = 0;
+    for (size_t i = 0; i < r.a->conv.n; i++) {
+        Msg *m = r.a->conv.msgs[i];
+        if (m->type != MSG_ACTIVITY) continue;
+        activity_rows++;
+        if (m->act.summary && strstr(m->act.summary, "Read 2 files") &&
+            strstr(m->act.summary, "1 failed") && m->act.status == ACT_FAIL &&
+            m->act.detail && strstr(m->act.detail, "cannot read file"))
+            consolidated = 1;
+    }
+    CHECK(activity_rows == 1);
+    CHECK(consolidated);
+    mgr_free(&r.mgr);
+}
+
 /* An image marker from the session transport becomes a real image content
  * block/part in both dialects, never literal marker text. */
 static void test_image_blocks(int anthropic) {
@@ -921,6 +1110,94 @@ static void test_image_blocks(int anthropic) {
     free(all);
     j_free(req);
     mgr_free(&r.mgr);
+}
+
+/* ---- MCP tools ---- */
+
+static int bridge_call(void *ud, const char *tool, const char *args,
+                       volatile int *cancel, char **out, char *err, size_t errn) {
+    return mcp_call_tool_cancel(ud, tool, args, cancel, out, err, errn);
+}
+static JVal *bridge_tools(void *ud) { return mcp_tools_json(ud); }
+
+static int offers(JVal *req, const char *tool) {
+    char *tools = j_dump(j_obj_get(req, "tools")), name[160];
+    snprintf(name, sizeof name, "\"name\":\"%s\"", tool);
+    int n = count(tools, name);
+    free(tools);
+    return n;
+}
+
+/* A real stdio server: the model sees its tools, a call passes the approval
+ * gate and reaches the server, and the answer reaches the model. */
+static void test_mcp_tools(int anthropic) {
+    fprintf(stderr, "-- mcp tools, %s\n", anthropic ? "anthropic" : "openai");
+    char settings[900], err[256] = "";
+    char *server_py = xstrdup(script), *slash = strstr(server_py, "tools/mock_");
+    CHECK(slash != NULL);
+    if (slash) *slash = 0;
+    snprintf(settings, sizeof settings,
+             "{\"mcpServers\":{\"fix\":{\"command\":\"python3\",\"args\":"
+             "[\"%stests/fixtures/mcp_test_server.py\"]}}}", server_py);
+    free(server_py);
+    char *dir = path_join(proj, ".fdx");
+    fs_mkdir_p(dir);
+    put(dir, "settings.json", settings);
+
+    McpSet *mcp = mcp_set_new();
+    CHECK(mcp_config_load(mcp, proj) == 1);
+    CHECK(mcp_discover(mcp, 5000) == 3);
+
+    Run r;
+    run_init(&r, anthropic);
+    /* a tool that is denied anyway is not offered */
+    CHECK(config_perm_add(&r.cfg.perm_deny, "mcp__fix__tool_2", PERM_SRC_RUNTIME) == 0);
+    run_open(&r);
+    Engine eng;
+    char eerr[256];
+    CHECK(engine_init(&eng, &r.mgr, &r.cfg, "mcploop1", proj, eerr, sizeof eerr) == 0);
+    engine_set_mcp(&eng, bridge_call, bridge_tools, mcp);
+    drain_requests();
+
+    int asked = run_prompt(&r, "MOCK_STEPS=[[[\"mcp__fix__tool_0\",{\"x\":\"hello\"}]],"
+                               "[[\"mcp__fix__tool_1\",{\"error\":true}]]]", 1, NULL);
+    CHECK(r.a->status == AG_DONE);
+    CHECK(asked == 2);
+    JVal *req = check_requests(&r, 3);
+    CHECK(offers(req, "mcp__fix__tool_0") == 1 && offers(req, "mcp__fix__tool_2") == 0);
+    char *res = results_of(&r, req);
+    CHECK(strstr(res, "|0|called tool_0 {\"x\": \"hello\"}") != NULL);
+    CHECK(strstr(res, "|1|") && strstr(res, "tool exploded"));
+    free(res);
+    j_free(req);
+
+    /* a refused call never reaches the server */
+    CHECK(run_prompt(&r, "MOCK_STEPS=[[[\"mcp__fix__tool_0\",{\"x\":\"no\"}]]]", 0, NULL) == 1);
+    req = check_requests(&r, 2);
+    res = results_of(&r, req);
+    CHECK(!strstr(res, "called tool_0 {\"x\": \"no\"}"));
+    free(res);
+    j_free(req);
+
+    /* the next prompt follows a server that was switched off, and on again */
+    CHECK(mcp_set_disabled(mcp, "fix", 1, 5000, err, sizeof err) == 0);
+    run_prompt(&r, "hello", 1, NULL);
+    req = check_requests(&r, 1);
+    CHECK(offers(req, "mcp__fix__tool_0") == 0 && offers(req, "Bash") == 1);
+    j_free(req);
+    CHECK(mcp_set_disabled(mcp, "fix", 0, 5000, err, sizeof err) == 0);
+    run_prompt(&r, "hello", 1, NULL);
+    req = check_requests(&r, 1);
+    CHECK(offers(req, "mcp__fix__tool_0") == 1);
+    j_free(req);
+
+    r.mgr.eng = NULL;
+    r.a->eng = NULL;
+    engine_free(&eng);
+    mgr_free(&r.mgr);
+    mcp_set_free(mcp);
+    del(dir, "settings.json");
+    free(dir);
 }
 
 int main(int argc, char **argv) {
@@ -948,19 +1225,28 @@ int main(int argc, char **argv) {
 
     test_provider_choice();
     test_schema();
+    test_mcp_schema();
     test_memory();
     test_compact();
     server_start();
     if (port > 0) {
         test_dialect(1);
         test_dialect(0);
+        test_message_between_steps(1);
+        test_message_between_steps(0);
+        test_message_at_the_end();
         test_image_blocks(1);
         test_image_blocks(0);
+        test_consolidated_reads();
+        test_mcp_tools(1);
+        test_mcp_tools(0);
         test_history_ops(1);
         test_history_ops(0);
         test_switch(1, 1);
         test_switch(1, 0);
         test_switch(0, 1);
+        test_session_start_hook(1);
+        test_session_start_hook(0);
     }
     if (server > 0) { kill(server, SIGTERM); waitpid(server, NULL, 0); }
 

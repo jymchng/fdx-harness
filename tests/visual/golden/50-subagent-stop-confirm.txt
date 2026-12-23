@@ -1,7 +1,7 @@
 ✻ fdx / Subagent                                                       read-only
 From main / lead-1 / coder-2 · note: needs follow-up Completed · Ns · read-only
 ⏺ Listed .
-⏺ Read src/nested.c · cannot stat: src/nested.c
+⏺ Read src/nested.c · 1 failed
 ⏺ Created src/nested.c
 ● Task sub-nested complete: artifact src/nested.c written in this workspace.
 

@@ -10,7 +10,13 @@ Options:
   --malformed      emit a non-JSON line before every response
   --crash          exit immediately
   --slow           sleep forever (initialize timeout test)
+  --env-note NAME  variable shown in the tool descriptions
+                   (default FDX_MCP_TEST_ENV)
   --touch PATH     create PATH at startup (proves the server was spawned)
+
+tools/call arguments with a meaning: rich, huge, error, sleep (seconds before
+the answer), env (a variable to report), cancelled (report the ids of the
+requests the client gave up on).
 
 Speaks newline-delimited JSON-RPC 2.0 on stdin/stdout, like the real servers.
 """
@@ -32,6 +38,7 @@ def main():
     nprom = 0
     malformed = crash = slow = False
     touch = None
+    noted = "FDX_MCP_TEST_ENV"
     i = 0
     while i < len(args):
         a = args[i]
@@ -53,6 +60,8 @@ def main():
             crash = True; i += 1
         elif a == "--slow":
             slow = True; i += 1
+        elif a == "--env-note" and i + 1 < len(args):
+            noted = args[i + 1]; i += 2
         elif a == "--touch" and i + 1 < len(args):
             touch = args[i + 1]; i += 2
         else:
@@ -66,7 +75,7 @@ def main():
     if slow:
         time.sleep(3600)
 
-    env_note = os.environ.get("FDX_MCP_TEST_ENV", "")
+    env_note = os.environ.get(noted, "")
     tools = [{
         "name": "%s_%d" % (base, k),
         "description": "test tool %d env=%s" % (k, env_note),
@@ -95,6 +104,7 @@ def main():
                                    "required": False}]
         prompts.append(entry)
 
+    given_up = []
     while True:
         line = sys.stdin.readline()
         if not line:
@@ -122,6 +132,8 @@ def main():
             }})
         elif method == "notifications/initialized":
             pass
+        elif method == "notifications/cancelled":
+            given_up.append((msg.get("params") or {}).get("requestId"))
         elif method == "tools/list":
             params = msg.get("params") or {}
             cursor = params.get("cursor")
@@ -171,7 +183,15 @@ def main():
             params = msg.get("params") or {}
             name = params.get("name")
             arguments = params.get("arguments") or {}
-            if arguments.get("rich"):
+            if arguments.get("sleep"):
+                time.sleep(arguments["sleep"])
+            if arguments.get("env"):
+                result = {"content": [{"type": "text", "text": "env %s=%s" % (
+                    arguments["env"], os.environ.get(arguments["env"], ""))}]}
+            elif arguments.get("cancelled"):
+                result = {"content": [{"type": "text",
+                                       "text": "given up: %d" % len(given_up)}]}
+            elif arguments.get("rich"):
                 result = {
                     "content": [
                         {"type": "text", "text": "plain text part"},

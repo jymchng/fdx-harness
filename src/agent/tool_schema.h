@@ -18,4 +18,12 @@ JVal *tool_schema_build(int anthropic);
  * Returns 0 when valid, -1 with a message for the model otherwise. */
 int tool_schema_check(const char *name, const JVal *input, char *err, size_t errn);
 
+/* Append the session's MCP tools to declarations made by tool_schema_build().
+ * mcp is the array of mcp_tools_json(): [{name, description, input_schema}].
+ * One tool the API would refuse makes it refuse the whole request, so a name
+ * that is a duplicate or too long for the dialect is left out, and a schema
+ * that is not an object is replaced by an empty one. Returns the number of
+ * tools added. */
+int tool_schema_add_mcp(JVal *arr, const JVal *mcp, int anthropic);
+
 #endif

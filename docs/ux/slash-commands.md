@@ -99,7 +99,7 @@ fdx's `/new` creates a session.
 
 | Reference command | fdx disposition | Class |
 | --- | --- | --- |
-| `/help` `/keybindings` `/clear` `/compact` `/config` `/context` `/model` `/status` `/exit` `/permissions` `/theme` `/rename` `/resume` `/export` `/doctor` `/memory` `/tasks` `/agents` `/diff` | implemented (fdx semantics, CC names/UX) | Exact/Equivalent |
+| `/help` `/keybindings` `/clear` `/compact` `/config` `/context` `/model` `/status` `/exit` `/permissions` `/theme` (`/color`) `/rename` `/resume` `/export` `/doctor` `/memory` `/tasks` `/agents` `/diff` | implemented (fdx semantics, CC names/UX) | Exact/Equivalent |
 | `/add-dir <path>` `/cd <path>` | supported by the session runtime (project root switching) | Equivalent |
 | `/vim [on\|off]` | editor vim layer: counts, `r/c/o/O/gg/G`, char/line visual with `o` swap, registers (`"a`-`"z`, `"+`/`"*`), `.` repeat, text objects (`iw`, `aw`, `i"`, `a(`, …), motions, `x`, `dd`/`dw`, `yy`/`yw`, `p`, `u`, `i`/`a` | Equivalent (subset) |
 | `/rewind` | checkpoint picker over user messages: restores the conversation and (toggle) the file changes made since; also opened by fast double Esc on empty input. Code restore covers checkpoints of the running session process | Equivalent |
@@ -109,7 +109,7 @@ fdx's `/new` creates a session.
 | `/install-github-app` `/ide` `/mcp` `/plugin` `/chrome` | integrations fdx does not have | N/A |
 | `/code-review` `/security-review` `/review` | fdx executes an adversarial review in its engine (`/diff` + review surface); not a bundled-skill clone | Adapted |
 | `/focus` `/recap` `/insights` `/export`-class reporting | `/export` implemented; reporting extras P3 | Partial |
-| `/copy [N]` `/todos` `/color` `/statusline` `/output-style` `/keybindings` `/loop` `/goal` `/btw` `/subtask` `/fork` `/branch` `/notifications` `/changelog` `/bug` `/init` `/import` `/reload-*` `/autocompact` | not implemented; tracked in roadmap with notes (`/list-agents`, `/peers` and other CC aliases resolve to their fdx target) | Unsupported |
+| `/copy [N]` `/todos` `/statusline` `/output-style` `/keybindings` `/loop` `/goal` `/btw` `/subtask` `/fork` `/branch` `/notifications` `/changelog` `/bug` `/init` `/import` `/reload-*` `/autocompact` | not implemented; tracked in roadmap with notes (`/list-agents`, `/peers` and other CC aliases resolve to their fdx target) | Unsupported |
 
 `[FDX]` fdx additionally registers session-runtime commands the reference
 gains from its background-session CLI: `/new`, `/files`, `/undo` —

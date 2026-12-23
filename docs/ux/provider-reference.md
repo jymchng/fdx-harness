@@ -109,7 +109,7 @@ Background and delegation notes:
   `reviewer`, `test-runner` → `tester`. An fdx role name passes through.
 
 Not declared: `ExitPlanMode` (there is no plan mode for external models yet)
-and MCP tools (discovery only). Absolute paths inside the project are accepted.
+and MCP tools (declared after the built-in ones, see `mcp-reference.md`). Absolute paths inside the project are accepted.
 All calls go through the engine's capability and approval gates.
 
 History: an assistant turn is stored only after a successful attempt, together
@@ -117,7 +117,11 @@ with exactly one result per call, in call order. The Anthropic dialect puts all
 results of a turn in one user message with `is_error`; the OpenAI dialect uses
 `tool_calls` and one `role: "tool"` message each, with `Error: ` in the text.
 Denied, invalid and cancelled calls get an error result. One result is capped
-at 64 KB. A task ends after `[agent] max_iterations` steps (default 50).
+at 64 KB. A message that arrives while the agent works is added after the tool
+results of the current step, so the next request already answers it (as a text
+block behind them for Anthropic, as a `role: "user"` message for OpenAI), with a
+line saying that it arrived meanwhile and has to be addressed. When
+no step follows, it runs as the next prompt. A task ends after `[agent] max_iterations` steps (default 50).
 
 Project memory, in this order: `~/.config/fdx/AGENTS.md`, then
 `<project>/CLAUDE.md`, or `<project>/AGENTS.md` when there is no usable

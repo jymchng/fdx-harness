@@ -10,6 +10,8 @@ typedef struct { uint32_t cp; uint8_t fg, attr, flags; uint16_t link; } Cell; /*
 
 int  term_init(void);          /* 0 ok, -1 if not a tty */
 void term_restore(void);
+/* Restore the terminal if the process is killed externally (best effort). */
+void term_install_signal_handlers(void);
 /* hand the terminal to an external program (Ctrl+X Ctrl+E editor): leave the
  * alternate screen and restore the original mode; term_resume() re-enters raw
  * mode and forces a full repaint. Buffers are kept across the pair. */

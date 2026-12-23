@@ -190,7 +190,7 @@ External providers run over HTTP through `src/agent/provider_http.c`: it spawns 
 
 **Transient failures** (HTTP 429, retryable 5xx, curl transport errors) are retried up to 3 attempts with bounded exponential backoff, honoring `Retry-After` and cancellation. A failed attempt never enters the conversation history, so retries cannot duplicate a turn or resend truncated text. Details: `docs/ux/provider-reference.md`.
 
-**Agent loop.** Requests declare fdx's tools (Read, Write, Edit, Bash, Grep, LS, Agent, TaskOutput) and a system prompt that includes project memory: `~/.config/fdx/AGENTS.md`, then `CLAUDE.md`, or `AGENTS.md` when there is no usable `CLAUDE.md`. Every call the model requests goes through the same capability and approval gates; memory files cannot change them. Details: `docs/ux/provider-reference.md`.
+**Agent loop.** Requests declare fdx's tools (Read, Write, Edit, Bash, Grep, LS, Agent, TaskOutput), the tools of the connected MCP servers (`mcp__<server>__<tool>`) and a system prompt that includes project memory: `~/.config/fdx/AGENTS.md`, then `CLAUDE.md`, or `AGENTS.md` when there is no usable `CLAUDE.md`. Every call the model requests goes through the same capability and approval gates; memory files cannot change them. Details: `docs/ux/provider-reference.md`.
 
 **Prompt caching** follows the dialect. Anthropic uses explicit `cache_control: {type: ephemeral}` breakpoints (max 4) on the tools, the system prompt, the last stable turn and the current turn. OpenAI-compatible endpoints cache automatically on a byte-stable prefix, so fdx keeps the prompt prefix stable and relies on the server-side cache.
 

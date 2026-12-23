@@ -30,6 +30,7 @@
 #include "../engine/hooks.h"
 #include "../ipc/json.h"
 #include "../diffutil.h"
+#include "prompt_cache.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -43,6 +44,7 @@ typedef struct {
     char **targets; size_t n, cap;
     Msg *live;         /* running activity message (or NULL) */
     int fail;
+    int fail_count;
     char *fail_note;
     char *detail;      /* bounded content/diff preview for the activity */
     ActDetailKind detail_kind;
@@ -1207,12 +1209,15 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         else {
             char *mout = NULL;
             char merr[256] = "";
-            int mrc = eng->mcp_call(eng->mcp_ud, name, p ? p : "{}", &mout, merr, sizeof merr);
+            int mrc = eng->mcp_call(eng->mcp_ud, name, p ? p : "{}", &a->cancel,
+                                    &mout, merr, sizeof merr);
             if (mrc == 0) {
                 tr = tr_ok(mout);          /* takes ownership */
             } else {
                 tr = tr_err("%s", merr[0] ? merr : "MCP call failed");
-                free(mout);
+                /* merr is short: give the model the tool's whole error text */
+                if (mout && *mout) { free(tr.err); tr.err = mout; }
+                else free(mout);
             }
         }
     }
@@ -1329,6 +1334,34 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             free(summary);
             ev_post(EV_ACT, a->id);
         }
+    } else if (cls == PC_READ && c->bucket.live) {
+        /* One consolidated row for a read batch, even when one read fails:
+         * the reference shows `Read 2 files · 1 failed`, not two rows. */
+        if (c->bucket.n == c->bucket.cap) {
+            c->bucket.cap = c->bucket.cap ? c->bucket.cap * 2 : 4;
+            c->bucket.targets = xrealloc(c->bucket.targets, c->bucket.cap * sizeof *c->bucket.targets);
+        }
+        c->bucket.targets[c->bucket.n++] = xstrdup(p ? p : "");
+        c->bucket.fail = 1;
+        c->bucket.fail_count++;
+        free(c->bucket.fail_note);
+        char note[32];
+        snprintf(note, sizeof note, "%d failed", c->bucket.fail_count);
+        c->bucket.fail_note = xstrdup(note);
+        char *summary = bucket_summary(c);
+        Sb d; sb_init(&d);
+        if (tr.err) sb_addf(&d, "Error: %s\n", tr.err);
+        if (tr.out && tr.out[0]) sb_add(&d, tr.out);
+        if (d.len > ACT_PREVIEW_MAX_BYTES) { d.len = ACT_PREVIEW_MAX_BYTES; d.s[d.len] = 0; }
+        /* Keep the error on the bucket: the completion flush would otherwise
+         * clear a detail that only lived on the live row. */
+        if (d.len) bucket_set_detail(&c->bucket, xstrdup(d.s), ACT_DETAIL_TEXT);
+        eng_lock(a);
+        conv_set_activity(c->bucket.live, summary, d.len ? d.s : NULL, ACT_RUNNING);
+        eng_unlock(a);
+        sb_free(&d);
+        free(summary);
+        ev_post(EV_ACT, a->id);
     } else {
         Sb s; sb_init(&s);
         sb_addf(&s, "%s %s", verb, p);
@@ -1479,6 +1512,29 @@ static void hook_activity(EngCtx *c, const char *label, const HookOutcome *ho) {
     sb_free(&d);
 }
 
+/* SessionStart hooks, before the first prompt of the session's own agent.
+ * Their context goes to the model in front of that prompt, not into the
+ * visible conversation. Takes and returns an owned prompt. */
+static char *session_start(EngCtx *c, char *prompt) {
+    Engine *e = c->mgr->eng;
+    if (!e || !e->start_source || c->mgr->n == 0 || c->mgr->a[0] != c->a) return prompt;
+    const char *source = e->start_source;
+    e->start_source = NULL;
+    if (!c->cfg) return prompt;
+    HookOutcome o;
+    char *ctx = hooks_session_start(&c->cfg->hooks, source, c->ops.root,
+                                    hook_session_id(c), &o);
+    hook_activity(c, "SessionStart", &o);
+    hooks_outcome_free(&o);
+    if (!ctx) return prompt;
+    Sb full; sb_init(&full);
+    sb_addf(&full, "<session-start-hook>\n%s\n</session-start-hook>\n\n", ctx);
+    sb_add(&full, prompt);
+    free(ctx);
+    free(prompt);
+    return full.s;
+}
+
 /* PreToolUse/PostToolUse wrapper around the tool execution path. */
 static int eng_tool(void *ud, const char *name, const char *p, const char *q,
                     const char *r, char **out, size_t *outlen, int *fail) {
@@ -1521,9 +1577,36 @@ static int eng_tool(void *ud, const char *name, const char *p, const char *q,
 
 /* Structured arguments: the tool dispatcher parses the JSON object itself
  * (Glob, Grep). Everything else keeps using the positional tool() path. */
+static char *eng_next_message(void *ud) {
+    EngCtx *c = ud;
+    eng_lock(c->a);
+    /* paused: messages wait for the resume, like prompts do */
+    char *m = c->a->paused || c->a->cancel ? NULL : agent_pop_queue(c->a);
+    eng_unlock(c->a);
+    if (m) c->tool_calls = 0;   /* the call budget is per message */
+    return m;
+}
+
 static int eng_tool_json(void *ud, const char *name, const char *args_json,
                          char **out, size_t *outlen, int *fail) {
     return eng_tool(ud, name, args_json, NULL, NULL, out, outlen, fail);
+}
+
+/* MCP tools for the model: all of the session's, minus those a permission
+ * rule denies whatever their arguments are. */
+static JVal *eng_mcp_tools(void *ud) {
+    EngCtx *c = ud;
+    Engine *e = c->mgr ? c->mgr->eng : NULL;
+    if (!e || !e->mcp_call || !e->mcp_tools) return NULL;
+    JVal *all = e->mcp_tools(e->mcp_ud), *arr = j_arr();
+    for (size_t i = 0; i < j_arr_len(all); i++) {
+        JVal *t = j_arr_get(all, i);
+        const char *name = j_as_str(j_obj_get(t, "name"), "");
+        if (perm_evaluate(c->cfg, name, "") == PERM_DENY) continue;
+        j_arr_add(arr, prompt_cache_clone(t));
+    }
+    j_free(all);
+    return arr;
 }
 
 /* ---- thread body ---- */
@@ -1542,14 +1625,17 @@ static void *engine_main(void *arg) {
     c.ops.prov_ctx = c.a->prov ? c.a->prov->ctx : NULL;
     c.ops.text = eng_text;
     c.ops.brk = eng_brk;
+    c.ops.next_message = eng_next_message;
     c.ops.op = eng_op;
     c.ops.retry = eng_retry;
     c.ops.tool = eng_tool;
     c.ops.tool_json = eng_tool_json;
+    c.ops.mcp_tools = eng_mcp_tools;
     c.ops.cancel = &c.a->cancel;
     c.ops.root = a_root(&c);
 
     int run_rc = 0;
+next_prompt:
     for (;;) {
         /* pause between prompts (PRD 8.2): wait until resumed */
         eng_lock(c.a);
@@ -1557,7 +1643,9 @@ static void *engine_main(void *arg) {
             pthread_cond_wait(&c.a->cv, &c.a->mx);
         eng_unlock(c.a);
 
+        eng_lock(c.a);
         char *prompt = agent_pop_queue(c.a);
+        eng_unlock(c.a);
         if (!prompt) {
             /* paused with an empty queue: keep waiting instead of exiting */
             eng_lock(c.a);
@@ -1572,6 +1660,7 @@ static void *engine_main(void *arg) {
         if (c.a->cancel) { free(prompt); break; }
         c.ops.root = a_root(&c);
         c.tool_calls = 0;   /* the call budget is per prompt */
+        prompt = session_start(&c, prompt);
         int stop_active = 0, stop_rounds = 0;
         for (;;) {
             run_rc = c.a->prov->run(&c.ops, prompt);
@@ -1611,6 +1700,13 @@ static void *engine_main(void *arg) {
     bucket_flush(&c, (ActStatus)-1);
 
     eng_lock(c.a);
+    /* A message queued since the queue was found empty was accepted as "queued"
+     * and nobody else would start it. Checked under the lock that sets the
+     * final status, so there is no gap. */
+    if (c.a->nq && !c.a->cancel) {
+        eng_unlock(c.a);
+        goto next_prompt;
+    }
     free(c.a->op); c.a->op = NULL;
     AgentStatus st;
     if (c.a->cancel) st = AG_STOPPED;
@@ -1624,13 +1720,12 @@ static void *engine_main(void *arg) {
     } else st = AG_DONE;
     c.a->status = st;
     c.a->updated = time(NULL);
-    eng_unlock(c.a);
-    ev_post(EV_STATUS, c.a->id);
-
-    eng_lock(c.a);
+    /* together with the status: engine_start() does nothing while this thread
+     * counts as running, so a message sent in between would never start */
     c.a->thread_state = 2;
     pthread_cond_broadcast(&c.a->cv);
     eng_unlock(c.a);
+    ev_post(EV_STATUS, c.a->id);
     return NULL;
 }
 
