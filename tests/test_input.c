@@ -193,11 +193,34 @@ static void test_submit_history_dedup(void) {
     ed_free(&e);
 }
 
+/* A cursor never lands inside a grapheme: one backspace removes a whole
+ * ZWJ emoji or a combining sequence. */
+static void test_graphemes(void) {
+    Editor e;
+    ed_init(&e);
+    ed_set_text(&e, "\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466");
+    ed_backspace(&e);
+    CHECK(e.buf.len == 0);
+    ed_set_text(&e, "a\U0001F468\u200D\U0001F469");
+    ed_backspace(&e);
+    CHECK(strcmp(e.buf.s, "a") == 0);
+    ed_set_text(&e, "e\xCC\x81x");     /* é (2 cps) then x */
+    ed_left(&e);                        /* before x */
+    ed_left(&e);                        /* before é */
+    CHECK(e.cur == 0);
+    ed_right(&e);                       /* past the whole é */
+    CHECK(e.cur == 3);
+    ed_delete(&e);                      /* deletes x */
+    CHECK(strcmp(e.buf.s, "e\xCC\x81") == 0);
+    ed_free(&e);
+}
+
 int main(void) {
     test_send_kind();
     test_shell_mode();
     test_shell_submit();
     test_multiline_editing();
+    test_graphemes();
     test_history_persistence();
     test_submit_history_dedup();
     if (fails == 0) printf("test_input: all checks passed\n");
