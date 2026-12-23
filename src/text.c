@@ -383,7 +383,7 @@ int utf8_bidi_col(const char *row, size_t prefix_bytes) {
     size_t n = 0;
     while (i <= len && n < 4096) {
         offs[n] = i;
-        if (i == len) { n++; break; }
+        if (i == len) { cps[n] = 0; widths[n] = 0; n++; break; }
         int w;
         cps[n] = utf8_next(row, len, &i, &w);
         widths[n] = w;
@@ -394,8 +394,14 @@ int utf8_bidi_col(const char *row, size_t prefix_bytes) {
     int col = 0;
     for (size_t q = 0; q < at; q++) col += widths[q];
     if (at >= n || !utf8_cp_rtl(cps[at])) {
-        /* not inside an RTL run */
-        if (at < n && utf8_cp_rtl(cps[at])) return col;
+        /* just after an RTL run: the cursor sits at its left edge */
+        if (at > 0 && utf8_cp_rtl(cps[at - 1])) {
+            size_t rs = at;
+            while (rs > 0 && utf8_cp_rtl(cps[rs - 1])) rs--;
+            int run_start = 0;
+            for (size_t q = 0; q < rs; q++) run_start += widths[q];
+            return run_start;
+        }
         return col;
     }
     size_t rs = at, re = at;
@@ -409,6 +415,15 @@ int utf8_bidi_col(const char *row, size_t prefix_bytes) {
         if (q < at) prefix_in_run += widths[q];
     }
     return run_start + (run_width - prefix_in_run);
+}
+
+/* Visual columns of a logical selection span on one row, normalized. */
+void utf8_bidi_span(const char *row, size_t start, size_t end, int *c0, int *c1) {
+    int a = utf8_bidi_col(row, start);
+    int b = utf8_bidi_col(row, end);
+    if (a > b) { int t = a; a = b; b = t; }
+    if (c0) *c0 = a;
+    if (c1) *c1 = b;
 }
 
 /* Display-only isolation: in text that contains RTL, wrap LTR code/path runs

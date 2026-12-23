@@ -1522,10 +1522,22 @@ int ux_toast_hit(const UxToastStack *s, int x, int y, int footer_y, int width) {
 }
 
 char *ux_bidi_clip(const char *s, int width) {
-    char *disp = utf8_bidi_display(s ? s : "");
-    char *cut = ellipsize(disp ? disp : "", width);
-    free(disp);
-    return cut;
+    if (!s) return xstrdup("");
+    Sb out; sb_init(&out);
+    const char *p = s;
+    for (;;) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        char *line = xstrndup(p, len);
+        char *disp = utf8_bidi_display(line);
+        char *cut = ellipsize(disp ? disp : "", width);
+        if (out.len) sb_addch(&out, '\n');
+        sb_add(&out, cut);
+        free(line); free(disp); free(cut);
+        if (!nl) break;
+        p = nl + 1;
+    }
+    return out.s;
 }
 
 const char *ux_mode_label(UxMode m) {
