@@ -110,6 +110,21 @@ int auth_exchange_curl(const char *token_url, const char *code,
                        char *expires_at, size_t expires_n,
                        char *err, size_t err_n);
 
+/* Refresh hook: exchange a refresh token for a new access token. */
+typedef int (*AuthRefresher)(const char *token_url, const char *refresh_token,
+                             char *access, size_t access_n,
+                             char *refresh, size_t refresh_n,
+                             char *expires_at, size_t expires_n,
+                             char *err, size_t err_n);
+
+/* Refresh a stored OAuth credential against FDX_AUTH_<PROVIDER>_TOKEN_URL
+ * and store the rotated tokens. 0 = refreshed. */
+int auth_refresh(const char *provider, AuthRefresher refresh,
+                 AuthCredential *out, char *msg, size_t msgn);
+int auth_refresh_curl(const char *token_url, const char *refresh_token,
+                      char *access, size_t access_n, char *refresh, size_t refresh_n,
+                      char *expires_at, size_t expires_n, char *err, size_t err_n);
+
 /* `fdx auth ...` entry point (argv[0] == "auth"). 0 = ok. */
 int auth_cli(int argc, char **argv);
 
