@@ -189,3 +189,19 @@ go stale; `S` again clears it and resumes updates. `s` saves the summary as
 `subagent-<name>.txt` when no summary is held. `ux_subagent_summary` is
 covered in `tests/test_ux`, and golden `49-subagent-save-confirm` now shows
 the Markdown save confirmation.
+
+### Follow-up: summary formats
+
+`F` cycles the summary format (Markdown -> JSON -> plain text) and re-copies
+a held summary immediately; `S` builds/copies in the current format and `S`
+again clears it. Every format includes the status, elapsed seconds, task,
+per-tool counts (derived from the activity labels, e.g. `Listed 1, Read 1`),
+total tool calls, errors and a short timeline. Per-tool timing is not
+available - the agent model has no per-call timers - so only total elapsed is
+reported. `s` saves with the matching extension
+(`subagent-<name>-summary.md|json|txt`); the plain transcript remains `.txt`.
+`y` copies the held summary, `Y` still copies the whole transcript.
+
+`ux_subagent_summary` now takes a format and is covered for all three in
+`tests/test_ux`; golden `49-subagent-save-confirm` shows the JSON save
+confirmation.

@@ -19,6 +19,6 @@ From main / lead-1 / coder-2                                      Ns · read-onl
 
 
 
-Confirm save: subagent-coder-2-summary.md               enter write · esc cancel
+Confirm save: subagent-coder-2-summary.json             enter write · esc cancel
 
   ↑↓/PgUp/PgDn scroll · esc back · read-only

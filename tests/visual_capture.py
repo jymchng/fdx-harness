@@ -810,7 +810,8 @@ def render_subagent():
         settle(app)
         goldens["48-subagent-transcript"] = frame(app)
         send(app, "S", 0.5)                             # structured summary + yank
-        send(app, "s", 0.5)                             # save prompt (Markdown default)
+        send(app, "F", 0.5)                             # cycle to JSON
+        send(app, "s", 0.5)                             # save prompt (JSON default)
         send(app, "\r", 0.4)                            # arm the confirmation
         assert wait_for(app, "Confirm save:", 2.0), "save confirmation"
         settle(app)
