@@ -47,7 +47,7 @@ static void usage(void) {
         "  fdx session spawn  [--project DIR] [--task \"...\"] [--json]\n"
         "                               start a detached session (spawn = create)\n"
         "  fdx session attach <id>      open the TUI attached to a session\n"
-        "  fdx session stop|kill|restart|inspect|logs <id>\n"
+        "  fdx session stop|kill|restart|inspect|logs <id> [-f] [-n N]\n"
         "  fdx runtime info             show runtime directory + discovery\n"
         "  fdx auth set|login <provider> store a provider credential (hidden input)\n"
         "  fdx auth list|status         show stored credentials (masked)\n"
@@ -591,7 +591,7 @@ static int cmd_session_create(SessionManager *m, const char *project,
 
 /* Print a session's log (the session process writes it to
  * ~/.local/state/fdx/sessions/<id>.log). */
-static int cmd_session_logs(const char *id) {
+static int cmd_session_logs(const char *id, int follow, long lines) {
     char path[1200];
     if (smgr_log_path(id, path, sizeof path) != 0) {
         fprintf(stderr, "fdx: invalid session id '%s'\n", id ? id : "");
@@ -602,11 +602,30 @@ static int cmd_session_logs(const char *id) {
         fprintf(stderr, "fdx: no log for session '%s' (%s)\n", id, path);
         return 1;
     }
+    if (lines > 0) {
+        /* start the output N lines before the end: count, then skip */
+        long total = 0; int ch, last = 0;
+        while ((ch = fgetc(f)) != EOF) { if (ch == '\n') total++; last = ch; }
+        if (last != 0 && last != '\n') total++;   /* unterminated last line */
+        rewind(f);
+        long skip = total > lines ? total - lines : 0, seen = 0;
+        while (seen < skip && (ch = fgetc(f)) != EOF)
+            if (ch == '\n') seen++;
+    }
     char buf[8192];
     size_t r;
     while ((r = fread(buf, 1, sizeof buf, f)) > 0) fwrite(buf, 1, r, stdout);
-    fclose(f);
-    return 0;
+    fflush(stdout);
+    if (!follow) { fclose(f); return 0; }
+    /* tail -f: poll for appended lines until the user interrupts (Ctrl+C) */
+    for (;;) {
+        clearerr(f);
+        while ((r = fread(buf, 1, sizeof buf, f)) > 0) {
+            fwrite(buf, 1, r, stdout);
+            fflush(stdout);
+        }
+        usleep(200000);
+    }
 }
 
 static int cmd_session_inspect(SessionManager *m, const char *id) {
@@ -762,8 +781,18 @@ static int cli_main(int argc, char **argv) {
             if (argc < 3) { fprintf(stderr, "usage: fdx session inspect <id>\n"); rc = 2; }
             else rc = cmd_session_inspect(&mgr, argv[2]);
         } else if (!strcmp(action, "logs")) {
-            if (argc < 3) { fprintf(stderr, "usage: fdx session logs <id>\n"); rc = 2; }
-            else rc = cmd_session_logs(argv[2]);
+            if (argc < 3) { fprintf(stderr, "usage: fdx session logs <id> [-f] [-n N]\n"); rc = 2; }
+            else {
+                int follow = 0; long lines = 0; int bad = 0;
+                for (int i = 3; i < argc; i++) {
+                    if (!strcmp(argv[i], "-f") || !strcmp(argv[i], "--follow")) follow = 1;
+                    else if ((!strcmp(argv[i], "-n") || !strcmp(argv[i], "--lines")) && i + 1 < argc)
+                        lines = atol(argv[++i]);
+                    else bad = 1;
+                }
+                if (bad) { fprintf(stderr, "usage: fdx session logs <id> [-f] [-n N]\n"); rc = 2; }
+                else rc = cmd_session_logs(argv[2], follow, lines);
+            }
         } else if (!strcmp(action, "attach")) {
             rc = 3;   /* handled by caller: needs the TUI */
         } else {
