@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `/focus` toggles a focus view of the conversation: the last user prompt,
+  one line summarizing the tool runs after it, the final reply and any errors
+  (`conv_focus_view`, covered by `test_conversation`).
 - `fdx session logs <id>` prints a session's log file
   (`~/.local/state/fdx/sessions/<id>.log`, the same file the session process
   writes), completing the documented `logs` parity gap for background

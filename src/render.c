@@ -348,15 +348,24 @@ static void draw_conversation(App *ap, int y0, int rows) {
     ap->conv_hit_n = 0;
     const char *spin = spin_frame(ap->spin, ap->cfg.animation);
 
+    /* focus view: draw a condensed copy of the mirror instead */
+    Conv focus;
+    Conv *view = &ap->cur->conv;
+    if (ap->focus) {
+        conv_init(&focus);
+        conv_focus_view(view, &focus);
+        view = &focus;
+    }
+
     /* mark running activities dirty so their spinner animates */
-    for (size_t i = 0; i < ap->cur->conv.n; i++) {
-        Msg *m = ap->cur->conv.msgs[i];
+    for (size_t i = 0; i < view->n; i++) {
+        Msg *m = view->msgs[i];
         if (m->type == MSG_ACTIVITY && m->act.status == ACT_RUNNING) m->dirty = 1;
     }
 
     /* the mirror is owned by the UI thread: no locking needed */
     SegLine **lines = NULL;
-    size_t total = conv_build_lines(&ap->cur->conv, W, spin, 0, &lines);
+    size_t total = conv_build_lines(view, W, spin, 0, &lines);
     SegLine hdr[5];
     int nh = build_header_lines(ap, hdr, 5);
     size_t gtotal = total + (size_t)nh;
@@ -372,7 +381,7 @@ static void draw_conversation(App *ap, int y0, int rows) {
     for (int r = 0; r < avail && start + (size_t)r < gtotal; r++) {
         size_t gi = start + (size_t)r;
         SegLine *l = gi < (size_t)nh ? &hdr[gi] : lines[gi - (size_t)nh];
-        if (gi >= (size_t)nh && ap->conv_hit_n < 256) {
+        if (!ap->focus && gi >= (size_t)nh && ap->conv_hit_n < 256) {
             ap->conv_hit_y[ap->conv_hit_n] = y0 + r;
             ap->conv_hit_line[ap->conv_hit_n] = (int)(gi - (size_t)nh);
             ap->conv_hit_n++;
@@ -392,6 +401,7 @@ static void draw_conversation(App *ap, int y0, int rows) {
         snprintf(buf, sizeof buf, "↑ %d lines above · End = latest", (int)start);
         put_right(y0 + rows - 1, buf, FG_GRAY, AT_DIM);
     }
+    if (ap->focus) conv_free(&focus);
 }
 
 /* ---- transcript viewer (Ctrl+O): everything expanded + timestamps ---- */

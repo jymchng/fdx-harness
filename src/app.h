@@ -368,6 +368,7 @@ typedef struct {
     Sb search_orig;            /* pre-search draft (restored on cancel) */
     /* transcript overlay (Ctrl+O) */
     int transcript_off;
+    int focus;                        /* focus view: last prompt, tools, reply */
     int transcript_help;
     /* `!` shell mode (TUI-local execution, output added to the session) */
     volatile int shell_busy;

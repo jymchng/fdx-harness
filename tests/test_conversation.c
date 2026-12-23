@@ -416,12 +416,48 @@ static void test_export_text(void) {
     conv_free(&c);
 }
 
+/* focus view keeps the last prompt, a tool summary, the reply and errors */
+static int focus_has(SegLine **lines, size_t n, const char *needle) {
+    for (size_t i = 0; i < n; i++)
+        for (size_t j = 0; j < lines[i]->n; j++)
+            if (lines[i]->segs[j].text && strstr(lines[i]->segs[j].text, needle)) return 1;
+    return 0;
+}
+
+static void test_focus_view(void) {
+    Conv c; conv_init(&c);
+    conv_add_user(&c, "first prompt", NULL, 0);
+    conv_add_activity(&c, "Read a.txt", NULL, ACT_DONE);
+    Msg *a1 = conv_add_agent(&c);
+    msg_append(a1, "first answer", strlen("first answer"));
+    conv_add_user(&c, "second prompt", NULL, 0);
+    conv_add_activity(&c, "Read b.txt", NULL, ACT_DONE);
+    conv_add_activity(&c, "Ran(ls)", NULL, ACT_DONE);
+    conv_add_error(&c, "boom");
+    Msg *a2 = conv_add_agent(&c);
+    msg_append(a2, "final answer", strlen("final answer"));
+
+    Conv f; conv_init(&f);
+    conv_focus_view(&c, &f);
+    SegLine **lines = NULL;
+    size_t n = conv_build_lines(&f, 80, NULL, 0, &lines);
+    CHECK(focus_has(lines, n, "second prompt"));
+    CHECK(focus_has(lines, n, "2 tool calls: Read 1, Ran 1"));
+    CHECK(focus_has(lines, n, "final answer"));
+    CHECK(focus_has(lines, n, "boom"));
+    CHECK(!focus_has(lines, n, "first prompt"));
+    CHECK(!focus_has(lines, n, "first answer"));
+    conv_free(&f);
+    conv_free(&c);
+}
+
 int main(void) {
     test_reply_block();
     test_blank_after_activity();
     test_transcript_timestamps();
     test_image_attachment();
     test_export_text();
+    test_focus_view();
     Conv c;
     conv_init(&c);
 
