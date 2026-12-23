@@ -64,6 +64,9 @@ const char *ux_key_action_list(void);
 
 /* Multiline keyboard-shortcut reference shown by /keybindings. */
 const char *ux_keybinding_help(void);
+/* How to make Shift+Enter send a newline in `term` (TERM_PROGRAM or TERM).
+ * NULL or an unknown name gives generic advice. Caller frees. */
+char *ux_terminal_setup_text(const char *term);
 
 /* ---------- dynamic commands (skills) ---------- */
 
