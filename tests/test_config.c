@@ -215,10 +215,42 @@ int main(void) {
     CHECK(config_setting_set(&c, mode_row, "not-a-mode") == 0);
     CHECK(config_setting_find("nope") == -1);
 
+    char err[192];
+    CHECK(config_setting_validate(mode_row, "not-a-mode", err, sizeof err) == -1);
+    CHECK(strstr(err, "permission_mode must be one of") != NULL);
+    CHECK(config_setting_validate(0, "maybe", err, sizeof err) == -1);
+    CHECK(strstr(err, "on or off") != NULL);
+    CHECK(config_setting_validate(0, "off", err, sizeof err) == 0);
+
+    int rows[16];
+    CHECK(config_setting_filter(&c, "", rows, 16) == config_setting_count());
+    CHECK(config_setting_filter(&c, "animation", rows, 16) == 1 && rows[0] == 0);
+    CHECK(config_setting_filter(&c, "permission", rows, 16) >= 1);
+    CHECK(config_setting_filter(&c, "no-such-setting", rows, 16) == 0);
+
+    char one[160];
+    c.animation = 0;
+    CHECK(config_setting_diff(&c, 0, 1, NULL, one, sizeof one) == 1);
+    CHECK(strstr(one, "Animation on→off") != NULL);
+    c.animation = 1;
+    CHECK(config_setting_diff(&c, 0, 1, NULL, one, sizeof one) == 0);
+    snprintf(c.perm_default_mode, sizeof c.perm_default_mode, "auto");
+    CHECK(config_setting_diff(&c, mode_row, 0, "manual", one, sizeof one) == 1);
+    CHECK(strstr(one, "manual→auto") != NULL);
+
+    /* per-key and reset-all restore defaults and clear the scope marker */
+    c.animation = 0;
+    snprintf(c.perm_default_mode, sizeof c.perm_default_mode, "auto");
+    CHECK(config_setting_reset(&c, 0) == 1);
+    CHECK(c.animation == 1);
+    CHECK(strcmp(config_setting_scope_label(&c, 0), "default") == 0);
+    CHECK(config_setting_reset_all(&c) >= 9);
+    CHECK(strcmp(c.perm_default_mode, "manual") == 0);
+
     system("mkdir -p /tmp/fdx_test_ui_home/.config/fdx");
     FILE *uf = fopen("/tmp/fdx_test_ui_home/.config/fdx/settings.json", "w");
     CHECK(uf != NULL);
-    fputs("{\"keep\":1,\"permissions\":{\"defaultMode\":\"manual\"}}", uf);
+    fputs("{\"keep\":1,\"unknown\":{\"nested\":true},\"permissions\":{\"defaultMode\":\"manual\",\"keepRule\":\"x\"}}", uf);
     fclose(uf);
     setenv("HOME", "/tmp/fdx_test_ui_home", 1);
     c.animation = 0;
@@ -229,7 +261,152 @@ int main(void) {
     config_load_settings(&c, "");
     CHECK(c.animation == 0);
     CHECK(strcmp(c.perm_default_mode, "auto") == 0);
-    system("rm -rf /tmp/fdx_test_ui_home");
+    CHECK(strcmp(config_setting_scope_label(&c, 0), "user") == 0);
+
+    /* unknown keys survive the atomic rewrite */
+    FILE *rf = fopen("/tmp/fdx_test_ui_home/.config/fdx/settings.json", "r");
+    CHECK(rf != NULL);
+    char raw[2048] = "";
+    size_t got = fread(raw, 1, sizeof raw - 1, rf);
+    raw[got] = 0;
+    fclose(rf);
+    CHECK(strstr(raw, "\"keep\"") != NULL);
+    CHECK(strstr(raw, "\"nested\"") != NULL);
+    CHECK(strstr(raw, "\"keepRule\"") != NULL);
+
+    /* project scope overrides user, and an explicit settings file is env scope */
+    system("mkdir -p /tmp/fdx_test_ui_proj/.fdx");
+    FILE *pf = fopen("/tmp/fdx_test_ui_proj/.fdx/settings.json", "w");
+    CHECK(pf != NULL);
+    fputs("{\"animation\":true}", pf);
+    fclose(pf);
+    config_load_settings(&c, "/tmp/fdx_test_ui_proj");
+    CHECK(c.animation == 1);
+    CHECK(strcmp(config_setting_scope_label(&c, 0), "project") == 0);
+
+    FILE *ef = fopen("/tmp/fdx_test_ui_env.json", "w");
+    CHECK(ef != NULL);
+    fputs("{\"animation\":false}", ef);
+    fclose(ef);
+    setenv("FDX_SETTINGS", "/tmp/fdx_test_ui_env.json", 1);
+    config_load_settings(&c, "/tmp/fdx_test_ui_proj");
+    CHECK(c.animation == 0);
+    CHECK(strcmp(config_setting_scope_label(&c, 0), "env-managed") == 0);
+    unsetenv("FDX_SETTINGS");
+    system("rm -rf /tmp/fdx_test_ui_home /tmp/fdx_test_ui_proj /tmp/fdx_test_ui_env.json");
+
+    /* ---- /config import / export ---- */
+    config_defaults(&c);
+    c.animation = 0;
+    c.setting_source[0] = CONFIG_SCOPE_ENV;
+    snprintf(c.perm_default_mode, sizeof c.perm_default_mode, "plan");
+    char exported[4096];
+    CHECK(config_settings_export_json(&c, exported, sizeof exported) == 0);
+    CHECK(strstr(exported, "\"animation\":\"<redacted: env-managed>\"") != NULL);
+    CHECK(strstr(exported, "\"permission_mode\":\"plan\"") != NULL);
+    CHECK(strstr(exported, "\"omitted\"") != NULL && strstr(exported, "api_key_env") != NULL);
+
+    const char *import_doc = "{\"settings\":{\"animation\":false,\"permission_mode\":\"plan\"}}";
+    char preview[512], ierr[192];
+    config_defaults(&c);
+    int changes = config_settings_preview_json(&c, import_doc, "replace", preview, sizeof preview, ierr, sizeof ierr);
+    CHECK(changes == 2);
+    CHECK(strstr(preview, "animation: on → off") != NULL);
+    CHECK(strstr(preview, "permission_mode: manual → plan") != NULL);
+    c.setting_source[0] = CONFIG_SCOPE_USER;
+    changes = config_settings_preview_json(&c, import_doc, "keep", preview, sizeof preview, ierr, sizeof ierr);
+    CHECK(changes == 1);
+    CHECK(strstr(preview, "animation: off (kept on") != NULL);
+
+    CHECK(config_settings_preview_json(&c, "{broken", "replace", preview, sizeof preview, ierr, sizeof ierr) == -1);
+    CHECK(strstr(ierr, "object") != NULL);
+    CHECK(config_settings_preview_json(&c, "{\"settings\":{\"nope\":true}}", "replace", preview, sizeof preview, ierr, sizeof ierr) == -1);
+    CHECK(strstr(ierr, "unknown setting") != NULL);
+    CHECK(config_settings_preview_json(&c, "{\"settings\":{\"permission_mode\":\"bad\"}}", "replace", preview, sizeof preview, ierr, sizeof ierr) == -1);
+    CHECK(strstr(ierr, "permission_mode must be one of") != NULL);
+
+    FILE *ifile = fopen("/tmp/fdx_test_import.json", "w");
+    CHECK(ifile != NULL);
+    fputs("{\"unknown\":{\"nested\":1},\"permissions\":{\"keep\":\"x\"}}", ifile);
+    fclose(ifile);
+    config_defaults(&c);
+    int applied = config_settings_import_save(&c, import_doc, "replace", "/tmp/fdx_test_import.json",
+                                              preview, sizeof preview, ierr, sizeof ierr);
+    CHECK(applied == 2);
+    CHECK(c.animation == 0 && strcmp(c.perm_default_mode, "plan") == 0);
+    CHECK(strcmp(config_setting_scope_label(&c, 0), "user") == 0);
+    FILE *irf = fopen("/tmp/fdx_test_import.json", "r");
+    CHECK(irf != NULL);
+    char iraw[2048] = "";
+    size_t igot = fread(iraw, 1, sizeof iraw - 1, irf);
+    iraw[igot] = 0;
+    fclose(irf);
+    CHECK(strstr(iraw, "\"nested\"") != NULL && strstr(iraw, "\"keep\"") != NULL);
+
+    char before_rollback[64];
+    config_setting_value(&c, 0, before_rollback, sizeof before_rollback);
+    CHECK(config_settings_import_save(&c, "{\"settings\":{\"animation\":true}}", "replace",
+                                      "/proc/fdx-no-write/settings.json", preview, sizeof preview,
+                                      ierr, sizeof ierr) == -1);
+    char after_rollback[64];
+    config_setting_value(&c, 0, after_rollback, sizeof after_rollback);
+    CHECK(strcmp(before_rollback, after_rollback) == 0);
+    system("rm -f /tmp/fdx_test_import.json");
+
+    /* ---- named config profiles ---- */
+    const char *profiles = "/tmp/fdx_test_profiles.json";
+    const char *profile_settings = "/tmp/fdx_test_profile_settings.json";
+    system("rm -f /tmp/fdx_test_profiles.json /tmp/fdx_test_profile_settings.json");
+    config_defaults(&c);
+    c.animation = 0;
+    snprintf(c.perm_default_mode, sizeof c.perm_default_mode, "plan");
+    char perr[192] = "";
+    CHECK(config_profile_save(&c, profiles, "focus", perr, sizeof perr) == 0);
+    char pnames[FDX_PROFILE_MAX][FDX_PROFILE_NAME_MAX], pactive[FDX_PROFILE_NAME_MAX];
+    CHECK(config_profile_list(profiles, pnames, FDX_PROFILE_MAX, pactive, sizeof pactive, perr, sizeof perr) == 1);
+    CHECK(strcmp(pnames[0], "focus") == 0 && strcmp(pactive, "focus") == 0);
+
+    Config d;
+    config_defaults(&d);
+    char ppreview[512];
+    int pchanges = config_profile_apply(&d, profiles, "focus", profile_settings,
+                                        ppreview, sizeof ppreview, perr, sizeof perr);
+    CHECK(pchanges >= 2);
+    CHECK(d.animation == 0 && strcmp(d.perm_default_mode, "plan") == 0);
+    CHECK(strstr(ppreview, "animation: on → off") != NULL);
+
+    CHECK(config_profile_delete(profiles, "focus", perr, sizeof perr) == 0);
+    CHECK(config_profile_list(profiles, pnames, FDX_PROFILE_MAX, pactive, sizeof pactive, perr, sizeof perr) == 0);
+    CHECK(strcmp(pactive, "") == 0);
+
+    FILE *prof_file = fopen(profiles, "w");
+    CHECK(prof_file != NULL);
+    fputs("{broken", prof_file);
+    fclose(prof_file);
+    CHECK(config_profile_list(profiles, pnames, FDX_PROFILE_MAX, pactive, sizeof pactive, perr, sizeof perr) == -1);
+    CHECK(strstr(perr, "not a JSON object") != NULL);
+
+    prof_file = fopen(profiles, "w");
+    CHECK(prof_file != NULL);
+    fputs("{\"version\":1,\"profiles\":{\"bad\":{\"permission_mode\":\"nope\"}}}", prof_file);
+    fclose(prof_file);
+    CHECK(config_profile_list(profiles, pnames, FDX_PROFILE_MAX, pactive, sizeof pactive, perr, sizeof perr) == -1);
+    CHECK(strstr(perr, "permission_mode must be one of") != NULL);
+
+    config_defaults(&c);
+    c.animation = 0;
+    CHECK(config_profile_save(&c, profiles, "focus", perr, sizeof perr) == 0);
+    config_defaults(&d);
+    char before_profile[64];
+    config_setting_value(&d, 0, before_profile, sizeof before_profile);
+    CHECK(config_profile_apply(&d, profiles, "focus", "/proc/fdx-no-write/settings.json",
+                               ppreview, sizeof ppreview, perr, sizeof perr) == -1);
+    char after_profile[64];
+    config_setting_value(&d, 0, after_profile, sizeof after_profile);
+    CHECK(strcmp(before_profile, after_profile) == 0);
+    CHECK(config_profile_apply(&d, profiles, "missing", profile_settings,
+                               ppreview, sizeof ppreview, perr, sizeof perr) == -1);
+    system("rm -f /tmp/fdx_test_profiles.json /tmp/fdx_test_profile_settings.json");
 
     /* missing file keeps defaults */
     config_defaults(&c);

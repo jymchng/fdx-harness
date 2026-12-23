@@ -20,5 +20,5 @@
 
   Tell me what to do with it — e.g. 'search usage of it' or 'add a comment to
   README.md'.
-
+                                                                notices paused
   ↑↓ scroll · { } prompts · ? help · Q close
