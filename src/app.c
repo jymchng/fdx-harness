@@ -3796,6 +3796,10 @@ void app_do_command(App *ap, const char *line) {
         char *text = conv_recap_text(&ap->cur->conv);
         sys_msg(ap, text);
         free(text);
+    } else if (!strcmp(cmd, "/skills")) {
+        char *text = skills_list_text(&ap->skills);
+        sys_msg(ap, text);
+        free(text);
     }
     else if (!strcmp(cmd, "/rename")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }

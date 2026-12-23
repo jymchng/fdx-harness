@@ -38,10 +38,14 @@ project uses [Semantic Versioning](https://semver.org/).
 - `/recap` summarizes the conversation so far: message counts by kind, the
   tools that ran, and the last few prompts (`conv_recap_text`, covered by
   `test_conversation`).
+- `/skills` lists the discovered skills with their source (`user`/`project`)
+  and description, or explains where it looked when there are none
+  (`skills_list_text`, covered by `test_skills`).
 - Custom themes from files: `~/.config/fdx/themes/*.json` and
   `<project>/.fdx/themes/*.json` are loaded on startup (sorted by name, project
   after user so it wins on a clash). Each file is a `fdx.theme/v1` snippet or
   an `fdx.themes/v1` document; malformed files are skipped.
+
 - Transcript overlay (Ctrl+O): `[` dumps the fully expanded conversation to
   the terminal scrollback for native search, and `v` opens it in `$EDITOR` as
   a read-only view. Both share `conv_export_text`.
