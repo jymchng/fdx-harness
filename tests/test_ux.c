@@ -1798,6 +1798,19 @@ static void test_help_scroll(void) {
     CHECK(ux_help_start_row(3, 10, 0) == 0);    /* degenerate rows */
 }
 
+static void test_autocompact_parse(void) {
+    int pct = -1;
+    CHECK(ux_autocompact_parse("", 85, &pct) == 0 && pct == 85);
+    CHECK(ux_autocompact_parse("status", 42, &pct) == 0 && pct == 42);
+    CHECK(ux_autocompact_parse("on", 0, &pct) == 1 && pct == 85);
+    CHECK(ux_autocompact_parse("off", 85, &pct) == 1 && pct == 0);
+    CHECK(ux_autocompact_parse("60", 85, &pct) == 1 && pct == 60);
+    CHECK(ux_autocompact_parse("101", 85, &pct) == -1);
+    CHECK(ux_autocompact_parse("nope", 85, &pct) == -1);
+}
+
+
+
 static void test_token_counter(void) {
     char buf[32];
     CHECK(ux_estimate_tokens(0) == 0);
@@ -1811,8 +1824,22 @@ static void test_token_counter(void) {
     CHECK(strcmp(buf, "\u2193 1.2k tokens") == 0);
 }
 
+
+static void test_autocompact_slider(void) {
+    CHECK(ux_autocompact_slider_count() == 8);
+    CHECK(ux_autocompact_slider_pct(0) == 0 && ux_autocompact_slider_pct(7) == 95);
+    CHECK(!strcmp(ux_autocompact_slider_label(0), "off"));
+    CHECK(!strcmp(ux_autocompact_slider_label(5), "85% (auto)"));
+    CHECK(ux_autocompact_slider_index(0) == 0);
+    CHECK(ux_autocompact_slider_index(84) == 5);
+    CHECK(ux_autocompact_slider_index(100) == 7);
+}
+
 int main(void) {
+    test_autocompact_parse();
+    test_autocompact_slider();
     test_token_counter();
+
     test_command_registry();
     test_emoji_shortcodes();
     test_permissions_and_modes();

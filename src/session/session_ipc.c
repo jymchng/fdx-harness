@@ -54,6 +54,7 @@ static int role_allows(ClientRole role, const char *method) {
         "session.rename",
         "session.set_model",
         "session.set_mode",
+        "session.set_autocompact",
         "session.set_theme",
         "terminal.stop",
         "session.detach", "context.add_file", "context.add_attachment",
@@ -533,6 +534,20 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             JVal *evpl = j_obj();
             j_obj_set(evpl, "mode", j_str(agent_mode_str(mode)));
             sess_publish(s, "session.mode_changed", evpl);
+        }
+    } else if (!strcmp(method, "session.set_autocompact")) {
+        int pct = (int)j_as_long(j_obj_get(pl, "pct"), -1);
+        if (pct < 0 || pct > 100) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "bad_request", "pct must be 0-100");
+        } else {
+            s->cfg.autocompact_pct = pct;
+            if (s->agent && s->agent->prov && s->agent->prov->set_autocompact)
+                s->agent->prov->set_autocompact(s->agent->prov, pct);
+            j_obj_set(resp, "pct", j_num(pct));
+            JVal *evpl = j_obj();
+            j_obj_set(evpl, "pct", j_num(pct));
+            sess_publish(s, "session.autocompact_changed", evpl);
         }
     } else if (!strcmp(method, "session.set_theme")) {
         const char *name = j_as_str(j_obj_get(pl, "theme"), "");

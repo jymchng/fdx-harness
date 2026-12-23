@@ -519,6 +519,7 @@ static const char *popup_group(int kind) {
         case POPUP_SHELL:    return "shell";
         case POPUP_JOB_OUTPUT: return "output";
         case POPUP_EMOJI:    return "emoji";
+        case POPUP_AUTOCOMPACT: return "window";
         default:             return NULL;
     }
 }

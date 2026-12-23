@@ -64,6 +64,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/rename",      "<name>",    "Rename this session", 0 },
     { "/resume",      "",          "Open the session picker", 0 },
     { "/rewind",      "",          "Restore conversation/code to a checkpoint", 0 },
+    { "/autocompact", "[on|off|N]", "Toggle automatic context compaction", 0 },
     { "/copy",        "[N]",       "Copy the Nth latest reply to the clipboard", 0 },
     { "/export",      "[file]",    "Export the conversation to a file", 0 },
     { "/doctor",      "",          "Check runtime and configuration health", 0 },
@@ -2682,6 +2683,48 @@ void ux_shell_cwd_suffix(const char *cwd, char *buf, size_t n) {
     else snprintf(buf, n, " · %s", cwd);
 }
 
+static const int AUTOCOMPACT_PCTS[] = { 0, 50, 60, 70, 80, 85, 90, 95 };
+static const char *const AUTOCOMPACT_LABELS[] = {
+    "off", "50%", "60%", "70%", "80%", "85% (auto)", "90%", "95%"
+};
+
+int ux_autocompact_slider_count(void) {
+    return (int)(sizeof AUTOCOMPACT_PCTS / sizeof AUTOCOMPACT_PCTS[0]);
+}
+int ux_autocompact_slider_pct(int index) {
+    if (index < 0) index = 0;
+    if (index >= ux_autocompact_slider_count()) index = ux_autocompact_slider_count() - 1;
+    return AUTOCOMPACT_PCTS[index];
+}
+const char *ux_autocompact_slider_label(int index) {
+    if (index < 0) index = 0;
+    if (index >= ux_autocompact_slider_count()) index = ux_autocompact_slider_count() - 1;
+    return AUTOCOMPACT_LABELS[index];
+}
+int ux_autocompact_slider_index(int pct) {
+    int best = 0, dist = -1;
+    for (int i = 0; i < ux_autocompact_slider_count(); i++) {
+        int d = AUTOCOMPACT_PCTS[i] > pct ? AUTOCOMPACT_PCTS[i] - pct : pct - AUTOCOMPACT_PCTS[i];
+        if (dist < 0 || d < dist) { best = i; dist = d; }
+    }
+    return best;
+}
+
+int ux_autocompact_parse(const char *arg, int current, int *pct) {
+    if (pct) *pct = current;
+    if (!arg || !arg[0] || !strcmp(arg, "status")) return 0;
+    if (!strcmp(arg, "on")) { if (pct) *pct = 85; return 1; }
+    if (!strcmp(arg, "off")) { if (pct) *pct = 0; return 1; }
+    char *end = NULL;
+    long value = strtol(arg, &end, 10);
+    while (end && (*end == ' ' || *end == '\t')) end++;
+    if (end == arg || (end && *end) || value < 0 || value > 100) return -1;
+    if (pct) *pct = (int)value;
+    return 1;
+
+}
+
+
 long ux_estimate_tokens(size_t chars) {
     return (long)((chars + 3) / 4);
 }
@@ -2690,6 +2733,7 @@ void ux_token_counter(long tokens, char *buf, size_t n) {
     if (!buf || n == 0) return;
     if (tokens < 1000) snprintf(buf, n, "\u2193 %ld token%s", tokens, tokens == 1 ? "" : "s");
     else snprintf(buf, n, "\u2193 %.1fk tokens", (double)tokens / 1000.0);
+
 }
 
 void ux_shell_profile_label(const char *profile, char *buf, size_t n) {
