@@ -17,8 +17,9 @@ typedef struct {
     /* undo stack (text + cursor snapshots), Claude Code Ctrl+_ */
     struct { char *text; size_t cur; } *undo;
     size_t nu, ucap;
-    /* optional vim layer: 0 = insert, 1 = normal, 2 = visual */
-    int vim, vim_mode, vim_pending;
+    /* optional vim layer: 0 = insert, 1 = normal, 2 = visual,
+     * 3 = visual line */
+    int vim, vim_mode, vim_pending, vim_count;
     size_t vim_anchor;
 } Editor;
 

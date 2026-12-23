@@ -81,3 +81,20 @@ Implement a small vim layer in the editor:
 
 Visual-range operators are intentionally out of the first subset; the mode
 indicator and motions are in place for a follow-up.
+
+## Round 2
+
+Added after the first subset:
+
+- Counts before motions/operators: `3w`, `2dd`, `2x`, `3p`, `2u`.
+- `r<c>` replaces the character under the cursor (count replaces several).
+- `c` uses the same motion vocabulary as `d` and enters insert mode
+  (`cw`, `cc`, `c$`).
+- `o` / `O` open a line below/above and enter insert mode.
+- `gg` goes to the start and `G` to the last character.
+- Visual polish: `v` is charwise, `V` is linewise (`-- VISUAL LINE --`),
+  `o` swaps the ends, and `d`/`y` honor the selection kind.
+
+Still intentionally simple: no registers beyond the shared kill ring, no
+`.` repeat, no text objects or `/`-based vim search (the fdx slash surface
+keeps its own meaning).
