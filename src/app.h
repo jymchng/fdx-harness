@@ -37,7 +37,7 @@ typedef enum {
     ST_EXIT
 } AppState;
 
-enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS };
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES };
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
@@ -71,6 +71,13 @@ typedef struct {
     int searching;
     int confirm_leave;
     char notice[512];
+    /* POPUP_PROFILES: search, inline name entry and confirmation state */
+    char profile_query[FDX_PROFILE_NAME_MAX];
+    int profile_searching;
+    int profile_mode; /* 0 browse, 1 save-as, 2 rename, 3 delete, 4 apply */
+    char profile_input[FDX_PROFILE_NAME_MAX];
+    char profile_pending[FDX_PROFILE_NAME_MAX];
+    char profile_preview[512];
 } Popup;
 
 /* One row of the Agents Hub: either a lifecycle section header (selectable,
@@ -174,6 +181,8 @@ typedef struct {
     UxUndoStack sel_undo;      /* bounded undo/redo of selection edits */
     UxSelection multi[UX_SEL_MAX]; /* extra ranges beside the primary */
     int nmulti;
+    Sb sel_pair;               /* custom surround pair prompt */
+    int sel_pair_active;
     char pane_copy_kind[24];
     int appr_plan_off;         /* plan dialog scroll offset (lines) */
     int appr_plan_edited;      /* the user edited the plan before deciding */
