@@ -1500,6 +1500,72 @@ int conv_line_msg(Conv *c, size_t line) {
     return c->flat_msg[line];
 }
 
+char *conv_recap_text(const Conv *c) {
+    if (!c || c->n == 0) return xstrdup("Nothing to recap yet.");
+    size_t nu = 0, na = 0, nt = 0, ne = 0;
+    char verbs[16][24]; int vcount[16]; int nv = 0;
+    size_t last_user[3] = { 0, 0, 0 }; int nlast = 0;
+    for (size_t i = 0; i < c->n; i++) {
+        const Msg *m = c->msgs[i];
+        switch (m->type) {
+            case MSG_USER:
+                nu++;
+                if (nlast < 3) last_user[nlast++] = i;
+                else {
+                    last_user[0] = last_user[1];
+                    last_user[1] = last_user[2];
+                    last_user[2] = i;
+                }
+                break;
+            case MSG_AGENT: na++; break;
+            case MSG_ERROR: ne++; break;
+            case MSG_ACTIVITY: {
+                nt++;
+                const char *sum = m->act.summary ? m->act.summary : "";
+                char verb[24]; size_t v = 0;
+                while (sum[v] && sum[v] != ' ' && sum[v] != '(' && v + 1 < sizeof verb) {
+                    verb[v] = sum[v]; v++;
+                }
+                verb[v] = 0;
+                if (!verb[0]) break;
+                int at = -1;
+                for (int k = 0; k < nv; k++) if (!strcmp(verbs[k], verb)) { at = k; break; }
+                if (at < 0 && nv < 16) {
+                    at = nv++;
+                    snprintf(verbs[at], sizeof verbs[at], "%s", verb);
+                    vcount[at] = 0;
+                }
+                if (at >= 0) vcount[at]++;
+                break;
+            }
+            default: break;
+        }
+    }
+    Sb b; sb_init(&b);
+    sb_addf(&b, "Recap · %zu message%s\n", c->n, c->n == 1 ? "" : "s");
+    sb_addf(&b, "  user %zu · agent %zu · tools %zu · errors %zu\n", nu, na, nt, ne);
+    if (nv) {
+        sb_add(&b, "  tools: ");
+        for (int k = 0; k < nv; k++) sb_addf(&b, "%s%s %d", k ? ", " : "", verbs[k], vcount[k]);
+        sb_addch(&b, '\n');
+    }
+    if (nlast) {
+        sb_add(&b, "  recent prompts:\n");
+        for (int k = nlast; k > 0; k--) {
+            const Msg *m = c->msgs[last_user[k - 1]];
+            const char *text = m->text ? m->text : "";
+            char one[80]; size_t j = 0;
+            for (size_t q = 0; text[q] && j + 1 < sizeof one; q++) {
+                if (text[q] == '\n') break;
+                one[j++] = text[q];
+            }
+            one[j] = 0;
+            sb_addf(&b, "    - %s\n", one);
+        }
+    }
+    return b.s;
+}
+
 char *conv_export_text(Conv *c, int width) {
     if (!c) return NULL;
     SegLine **lines = NULL;
