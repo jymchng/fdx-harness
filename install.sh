@@ -63,6 +63,12 @@ install -m 0755 "$tmp/fdx" "$BIN_DIR/fdx"
 [ -f "$tmp/fdx-session" ] && install -m 0755 "$tmp/fdx-session" "$BIN_DIR/fdx-session"
 
 say "fdx installed to $BIN_DIR"
+installed_version=$("$BIN_DIR/fdx" --version 2>/dev/null || true)
+if [ -n "$installed_version" ]; then
+    say "Version: $installed_version"
+elif [ "$VERSION" != latest ]; then
+    say "Version: $VERSION"
+fi
 case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
     *) say "Add it to PATH:  export PATH=\"$BIN_DIR:\$PATH\"" ;;
