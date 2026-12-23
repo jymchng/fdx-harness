@@ -162,6 +162,14 @@ static const ToolDecl TOOLS[] = {
       "\"allow\":{\"type\":\"boolean\",\"description\":\"Approve the pending request (ack)\"},"
       "\"timeout_ms\":{\"type\":\"integer\",\"description\":\"Receive timeout (default 1000)\"}},"
       "\"required\":[\"action\"]}" },
+    { "ExitPlanMode",
+      "Present a plan for approval and leave plan mode. Only available while "
+      "the session is in plan mode: the user accepts (switching to accept-edits "
+      "or manual mode), rejects and keeps planning with a comment, or cancels. "
+      "Do the read-only research first, then call this with the plan.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"plan\":{\"type\":\"string\",\"description\":\"The plan: what you will change and why\"}},"
+      "\"required\":[\"plan\"]}" },
     { "WebSearch",
       "Search the web and return the results. Read-only, but it uses the "
       "network, so it follows the network permission policy.",

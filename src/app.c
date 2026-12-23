@@ -598,7 +598,7 @@ int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment *
                         "Image input is not supported by the current provider; "
                         "the image was sent as a text reference.");
     if (queued)
-        conv_add_system(&t->conv, "Message queued — it will run when the current task finishes.");
+        conv_add_system(&t->conv, "Message queued — the agent reads it after its current step.");
     ap->dirty = 1;
     return 0;
 }

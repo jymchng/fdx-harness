@@ -29,7 +29,7 @@ minor difference · **Adapted** = fdx-architecture variant ·
 | Up/Down (Ctrl+P/N) | cursor in wrapped/multiline first, then history; Up takes back queued messages | same (multi-row aware, column kept; history persists per project directory) | Exact |
 | Esc | interrupt mid-turn (work kept); close dialogs; on permission prompt = No; deselect footer items | same | Exact |
 | Esc Esc | clear draft (saved to history, Up recalls); empty input → rewind menu | same (rewind menu P2) | Equivalent |
-| Ctrl+Enter / Ctrl+X Ctrl+S | send queued messages now | Ctrl+X prefix binds only Ctrl+E (external editor); queued messages run when the task finishes | Adapted |
+| Ctrl+Enter / Ctrl+X Ctrl+S | send queued messages now | Ctrl+X prefix binds only Ctrl+E (external editor); queued messages reach the model after its current step (tool calls), without interrupting it | Adapted |
 | Shift+Tab | cycle permission modes default→acceptEdits→plan→bypass(→auto); on file prompts closes comment / session-allow; approves plan | cycles fdx modes manual→accept-edits→plan→bypass (fdx labels; destructive ops always prompt) | Adapted |
 | Alt+P / Option+P | switch model without clearing prompt | model picker overlay | Equivalent |
 | Alt+T / Option+T | toggle extended thinking | toggle provider reasoning when supported, else status notice | Adapted |

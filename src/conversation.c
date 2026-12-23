@@ -85,6 +85,10 @@ Msg *conv_add_user(Conv *c, const char *text, Attachment **atts, size_t natt) {
     }
     return m;
 }
+char *conv_sender_text(const char *from, const char *text) {
+    if (!text) text = "";
+    return from && *from ? xstrdupf("Message from %s:\n%s", from, text) : xstrdup(text);
+}
 Msg *conv_add_agent(Conv *c) { return conv_alloc_msg(c, MSG_AGENT); }
 Msg *conv_add_error(Conv *c, const char *text) {
     Msg *m = conv_alloc_msg(c, MSG_ERROR);
