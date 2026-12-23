@@ -70,8 +70,9 @@ are restored. Byte-exact SGR comparison before/after was not performed.
 
 fdx's terminal backend also enters and restores the alternate screen
 (`term.c`: `?1049h` / `?1049l`), so the shell restoration model is the same
-on normal exit. fdx has no signal handler that restores the terminal if the
-TUI is killed externally - an edge case not covered by the reference
-observation either. fdx's TUI is a disposable IPC client, so exiting it
-never stops a session; Claude's foreground session does not survive its TUI
-exit (the session is resumable by id).
+on normal exit. fdx also installs best-effort handlers for SIGTERM, SIGHUP
+and SIGQUIT that leave the alternate screen, show the cursor and restore the
+original termios before re-raising the signal; `tests/pty_signal_restore.py`
+drives a real PTY and checks the emitted sequence. fdx's TUI is a disposable
+IPC client, so exiting it never stops a session; Claude's foreground session
+does not survive its TUI exit (the session is resumable by id).

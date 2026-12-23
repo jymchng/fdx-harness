@@ -92,6 +92,9 @@ void att_ref(char *buf, size_t n, const Attachment *a);
 size_t count_lines(const char *s);
 
 Msg *conv_add_user(Conv *c, const char *text, Attachment **atts, size_t natt);
+/* How a message from another session is shown and stored: the sender on a line
+ * of its own, then the text (malloc'd). Without a sender: just the text. */
+char *conv_sender_text(const char *from, const char *text);
 Msg *conv_add_agent(Conv *c);
 Msg *conv_add_activity(Conv *c, const char *summary, const char *detail, ActStatus st);
 Msg *conv_add_error(Conv *c, const char *text);
