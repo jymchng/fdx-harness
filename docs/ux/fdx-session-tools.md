@@ -45,8 +45,12 @@ fuzzes the argument bounds (oversized, deeply nested, many arrays).
 ## Planned
 
 - **Remote preset** (`RemoteFDXSession`): connect to an already-running
-  remote session/bridge UDS through local forwarding, same operations, with
-  reconnect support.
+  remote session/bridge UDS through local forwarding. `connect` takes an
+  absolute socket path with no `..` component, verifies the socket (Unix,
+  owned, 0600) and then `SO_PEERCRED`, and reuses the same send/receive/ack/
+  attach/list operations. `stop` only disconnects - it never kills the peer
+  or removes its socket - and the preset keeps reconnect support
+  (`FDX_SESS_FULL_IPC`), unlike SSH-only sessions.
 - **SSH-only transport**: `ssh -L <local.sock>:<remote.sock>` (no `-R`),
   started inside a fresh 0700 directory with `StreamLocalBindUnlink=no`,
   then `lstat` requiring 0600; host/user/options reject a leading `-`,

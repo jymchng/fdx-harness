@@ -94,6 +94,27 @@ static void test_fdxsession_local(Config *cfg) {
     free(ev);
     CHECK(fdxs_ack(h, 1, err, sizeof err) == 0);
 
+    /* the preset attaches to a running session through its socket; stopping
+     * the preset only disconnects */
+    char rh[FDXS_HANDLE_LEN + 1] = "";
+    /* release the controller lease so the preset can take it */
+    CHECK(fdxs_disconnect(h, err, sizeof err) == 0);
+    int rslot = fdxs_remote_connect(sock, rh, sizeof rh, err, sizeof err);
+    CHECK(rslot >= 0);
+    if (rslot >= 0) {
+        CHECK(fdxs_send(rslot, "remote hello", err, sizeof err) == 0);
+        char *rev = fdxs_receive(rslot, 5000, err, sizeof err);
+        CHECK(rev != NULL);
+        free(rev);
+        CHECK(fdxs_stop(rslot, err, sizeof err) == 0);
+        CHECK(fdxs_find(handle) >= 0);       /* the peer survives */
+    }
+    CHECK(fdxs_remote_connect("relative.sock", rh, sizeof rh, err, sizeof err) != 0);
+    CHECK(strstr(err, "absolute") != NULL);
+    char up[800];
+    snprintf(up, sizeof up, "../%s", sock);
+    CHECK(fdxs_remote_connect(up, rh, sizeof rh, err, sizeof err) != 0);
+
     CHECK(fdxs_stop(h, err, sizeof err) == 0);
     CHECK(kill(pid, 0) != 0);              /* process gone */
 
