@@ -108,6 +108,10 @@ void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t
 int ux_safe_project_path(const char *root, const char *rel, char *out, size_t n);
 /* "follow", "paused" or "paused +N new" for the transcript indicator. */
 void ux_follow_label(int follow, int new_lines, char *out, size_t n);
+/* Complete a bare argument prefix against prompt metadata names. Returns 1
+ * and fills "name=" when exactly one name matches, 0 otherwise. */
+int ux_arg_complete(const char *prefix, const char *const *names, size_t n,
+                    char *out, size_t outn);
 /* Summary output formats for a subagent transcript. */
 enum { UX_SUMMARY_MD = 0, UX_SUMMARY_JSON = 1, UX_SUMMARY_TEXT = 2 };
 /* "Markdown" / "JSON" / "text", and the save extension ("md"/"json"/"txt"). */
@@ -675,5 +679,9 @@ size_t ux_theme_get(void);
 int ux_color(UxColorSlot slot);
 /* Semantic ink for the input panel: warning in shell mode, accent otherwise. */
 UxColorSlot ux_shell_ink(int shell_mode);
+/* Prefix a rule badge with a persistent "! shell" marker in shell mode. */
+void ux_shell_badge(const char *base, int shell_mode, char *buf, size_t n);
+/* Longest common byte prefix of n strings (at most cap-1 bytes). */
+size_t ux_common_prefix(char *const *items, size_t n, char *out, size_t cap);
 
 #endif

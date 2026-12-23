@@ -12,6 +12,7 @@ typedef struct {
     size_t hist_base;  /* nh when persisted history was loaded: entries from
                         * hist_base on were submitted in this session */
     int hist_idx;      /* -1 = not browsing */
+    int hist_shell_only; /* browsing started from `!` shell mode */
     Sb draft;          /* saved draft while browsing */
     int browsing;
     /* undo stack (text + cursor snapshots), Claude Code Ctrl+_ */
@@ -63,6 +64,14 @@ void ed_set_text(Editor *e, const char *s);
 int ed_shell_mode(const Editor *e);   /* buffer starts with `!` */
 void ed_shell_leave(Editor *e);        /* drop the leading `!`, keep the rest */
 const char *ed_mode_label(const Editor *e);  /* rule label ("! shell") or NULL */
+
+/* Shell-mode completion helpers. */
+#define ED_COMPLETION_MAX 64
+#define ED_COMPLETION_LEN 128
+/* Locate the token before the cursor; is_command is true for the first word. */
+int ed_shell_token(const Editor *e, size_t *start, int *is_command);
+/* Executable names on PATH matching prefix, sorted and de-duplicated. */
+int ed_path_commands(const char *prefix, char out[][ED_COMPLETION_LEN], int max);
 
 /* routing of a submitted line, shared by app.c and the unit tests */
 typedef enum {

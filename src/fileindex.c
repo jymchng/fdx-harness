@@ -534,6 +534,18 @@ static int rank_path(const char *path, const char *base, const char *q, size_t q
     return 3;
 }
 
+size_t filelist_prefix(const FileList *l, const char *prefix,
+                       uint32_t *out, size_t max, size_t *total) {
+    size_t plen = prefix ? strlen(prefix) : 0, n = 0;
+    *total = 0;
+    for (size_t i = 0; i < l->n; i++) {
+        if (plen && strncmp(filelist_path(l, i), prefix, plen)) continue;
+        if (n < max) out[n++] = (uint32_t)i;
+        (*total)++;
+    }
+    return n;
+}
+
 size_t filelist_search(const FileList *l, const char *query,
                        uint32_t *out, size_t max, size_t *total) {
     size_t ql = strlen(query), n = 0;
