@@ -369,9 +369,33 @@ static void test_log_path(void) {
     rmdir(home);
 }
 
+/* `session logs -n N` starts at the last N lines */
+static void test_log_tail(void) {
+    char path[] = "/tmp/fdx-tail-XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    FILE *f = fdopen(fd, "w+");
+    CHECK(f != NULL);
+    fputs("one\ntwo\nthree\nfour\n", f);
+    fflush(f);
+    rewind(f);
+    CHECK(smgr_log_tail(f, 2) == 2);
+    char buf[64] = "";
+    size_t n = fread(buf, 1, sizeof buf - 1, f);
+    buf[n] = 0;
+    CHECK(strcmp(buf, "three\nfour\n") == 0);
+    rewind(f);
+    CHECK(smgr_log_tail(f, 99) == 4);
+    rewind(f);
+    CHECK(smgr_log_tail(f, 0) == 0);          /* no-op */
+    fclose(f);
+    unlink(path);
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     test_log_path();
+    test_log_tail();
     char rtdir[300];
     snprintf(rtdir, sizeof rtdir, "/tmp/fdx-test-sessions-rt-%d", (int)getpid());
     snprintf(proj_a, sizeof proj_a, "/tmp/fdx-test-proj-a-%d", (int)getpid());
