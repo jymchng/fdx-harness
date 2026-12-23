@@ -155,15 +155,32 @@ static void test_permissions_and_modes(void) {
     ux_follow_label(0, 7, fl, sizeof fl);
     CHECK(!strcmp(fl, "paused +7 new"));
     const char *ls[] = {"> do it", "⏺ Listed .", "⏺ Read x", "✗ Failed y", "● done"};
-    char *sum = ux_subagent_summary("coder-2", "Completed", 75, "nested task", ls, 5);
+    char *sum = ux_subagent_summary("coder-2", "Completed", 75, "nested task", ls, 5,
+                                    UX_SUMMARY_MD);
     CHECK(sum && strstr(sum, "# Subagent coder-2"));
     CHECK(sum && strstr(sum, "- Status: Completed"));
     CHECK(sum && strstr(sum, "- Elapsed: 1m15s"));
-    CHECK(sum && strstr(sum, "- Tool calls: 2"));
+    CHECK(sum && strstr(sum, "- Tool calls: 2 (Listed 1, Read 1)"));
     CHECK(sum && strstr(sum, "- Errors: 1"));
     CHECK(sum && strstr(sum, "- ⏺ Listed .") && strstr(sum, "- ✗ Failed y"));
     CHECK(sum && !strstr(sum, "> do it"));
     free(sum);
+    sum = ux_subagent_summary("coder-2", "Completed", 75, "nested task", ls, 5,
+                               UX_SUMMARY_JSON);
+    CHECK(sum && strstr(sum, "\"elapsed_seconds\":75"));
+    CHECK(sum && strstr(sum, "\"tool_calls\":2"));
+    CHECK(sum && strstr(sum, "\"Listed\":1") && strstr(sum, "\"Read\":1"));
+    CHECK(sum && strstr(sum, "\"errors\":1"));
+    free(sum);
+    sum = ux_subagent_summary("coder-2", "Completed", 75, "nested task", ls, 5,
+                               UX_SUMMARY_TEXT);
+    CHECK(sum && strstr(sum, "Tool calls: 2 (Listed 1, Read 1)"));
+    CHECK(sum && strstr(sum, "Timeline:\n  ⏺ Listed ."));
+    free(sum);
+    CHECK(!strcmp(ux_summary_format_name(UX_SUMMARY_JSON), "JSON"));
+    CHECK(!strcmp(ux_summary_format_ext(UX_SUMMARY_JSON), "json"));
+    CHECK(!strcmp(ux_summary_format_ext(UX_SUMMARY_MD), "md"));
+    CHECK(!strcmp(ux_summary_format_ext(UX_SUMMARY_TEXT), "txt"));
 
     /* plan approval: the reference's default is manual, not accept-edits */
     CHECK(UX_PLAN_MANUAL == 0 && UX_PLAN_ACCEPT_EDITS == 1 && UX_PLAN_KEEP == 2);

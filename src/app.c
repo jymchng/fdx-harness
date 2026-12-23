@@ -4352,6 +4352,23 @@ static void subagent_cycle_child(App *ap, int dir) {
     open_subagent_named(ap, kids[ap->subagent_child_idx]);
 }
 
+/* Build/copy the summary in the current format; S toggles it, F re-renders. */
+static void subagent_build_summary(App *ap) {
+    JVal *a = team_agent_by_name(ap, ap->subagent_name);
+    free(ap->subagent_summary);
+    ap->subagent_summary = ux_subagent_summary(
+        ap->subagent_name,
+        j_as_str(j_obj_get(a, "status"), "?"),
+        ap->subagent_elapsed,
+        j_as_str(j_obj_get(a, "task"), ""),
+        (const char *const *)ap->subagent_lines,
+        ap->subagent_nlines, ap->subagent_summary_format);
+    ed_kill_push(ap->subagent_summary);
+    snprintf(ap->subagent_note, sizeof ap->subagent_note,
+             "summary copied (%s) · s saves · S clears",
+             ux_summary_format_name(ap->subagent_summary_format));
+}
+
 /* Merge a fresh conversation snapshot into the open transcript. Follow mode
  * jumps to the newest line; paused mode keeps the viewport and counts what
  * arrived, like Claude's "new lines" indicator. */
@@ -5553,12 +5570,19 @@ static void dispatch(App *ap, Key *k) {
                         ap->subagent_match = subagent_find_match(
                             ap, ap->subagent_match < 0 ? (dir > 0 ? -1 : 0) : ap->subagent_match, dir);
                     } else if (k->cp == 'y') {
-                        int idx = ap->subagent_match >= 0 ? ap->subagent_match
-                                                          : (int)ap->subagent_nlines - 1;
-                        if (idx >= 0 && (size_t)idx < ap->subagent_nlines) {
-                            ed_kill_push(ap->subagent_lines[idx]);
+                        if (ap->subagent_summary) {
+                            ed_kill_push(ap->subagent_summary);
                             snprintf(ap->subagent_note, sizeof ap->subagent_note,
-                                     "copied line %d to the yank ring", idx + 1);
+                                     "summary copied (%s)",
+                                     ux_summary_format_name(ap->subagent_summary_format));
+                        } else {
+                            int idx = ap->subagent_match >= 0 ? ap->subagent_match
+                                                              : (int)ap->subagent_nlines - 1;
+                            if (idx >= 0 && (size_t)idx < ap->subagent_nlines) {
+                                ed_kill_push(ap->subagent_lines[idx]);
+                                snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                         "copied line %d to the yank ring", idx + 1);
+                            }
                         }
                     } else if (k->cp == 'Y') {
                         Sb all; sb_init(&all);
@@ -5575,18 +5599,14 @@ static void dispatch(App *ap, Key *k) {
                             snprintf(ap->subagent_note, sizeof ap->subagent_note,
                                      "summary cleared");
                         } else {
-                            JVal *a = team_agent_by_name(ap, ap->subagent_name);
-                            ap->subagent_summary = ux_subagent_summary(
-                                ap->subagent_name,
-                                j_as_str(j_obj_get(a, "status"), "?"),
-                                ap->subagent_elapsed,
-                                j_as_str(j_obj_get(a, "task"), ""),
-                                (const char *const *)ap->subagent_lines,
-                                ap->subagent_nlines);
-                            ed_kill_push(ap->subagent_summary);
-                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
-                                     "summary copied · s saves Markdown · S clears");
+                            subagent_build_summary(ap);
                         }
+                    } else if (k->cp == 'F') {
+                        ap->subagent_summary_format = (ap->subagent_summary_format + 1) % 3;
+                        if (ap->subagent_summary) subagent_build_summary(ap);
+                        else snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                      "summary format: %s (S to copy)",
+                                      ux_summary_format_name(ap->subagent_summary_format));
                     } else if (k->cp == 'w') {
                         ap->subagent_wrap = !ap->subagent_wrap;
                         snprintf(ap->subagent_note, sizeof ap->subagent_note,
@@ -5599,7 +5619,9 @@ static void dispatch(App *ap, Key *k) {
                     } else if (k->cp == 's') {
                         char def[160];
                         if (ap->subagent_summary)
-                            snprintf(def, sizeof def, "subagent-%s-summary.md", ap->subagent_name);
+                            snprintf(def, sizeof def, "subagent-%s-summary.%s",
+                                     ap->subagent_name,
+                                     ux_summary_format_ext(ap->subagent_summary_format));
                         else
                             snprintf(def, sizeof def, "subagent-%s.txt", ap->subagent_name);
                         ap->subagent_save_active = 1;

@@ -90,10 +90,16 @@ void ux_agent_breadcrumb(const char *parent, const char *name, char *out, size_t
 int ux_safe_project_path(const char *root, const char *rel, char *out, size_t n);
 /* "follow", "paused" or "paused +N new" for the transcript indicator. */
 void ux_follow_label(int follow, int new_lines, char *out, size_t n);
-/* Markdown summary of a subagent transcript (malloc'd): status, elapsed,
- * task, tool-call/error counts and a short timeline. */
+/* Summary output formats for a subagent transcript. */
+enum { UX_SUMMARY_MD = 0, UX_SUMMARY_JSON = 1, UX_SUMMARY_TEXT = 2 };
+/* "Markdown" / "JSON" / "text", and the save extension ("md"/"json"/"txt"). */
+const char *ux_summary_format_name(int format);
+const char *ux_summary_format_ext(int format);
+/* Summary of a subagent transcript (malloc'd) in the chosen format: status,
+ * elapsed, task, per-tool/total tool counts, errors and a short timeline. */
 char *ux_subagent_summary(const char *name, const char *status, long elapsed,
-                          const char *task, const char *const *lines, size_t nlines);
+                          const char *task, const char *const *lines, size_t nlines,
+                          int format);
 
 /* Footer hints for the Agents Hub, filling as many actions as fit `width`.
  * Actions, in priority order, cover attach, reply, details, help, select,
