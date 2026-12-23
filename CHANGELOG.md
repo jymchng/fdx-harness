@@ -64,6 +64,12 @@ project uses [Semantic Versioning](https://semver.org/).
   (`ctrl+x to confirm`, four-second timeout, `Esc` cancels) and the second
   stops the selected session in the background, keeping its row under
   `Stopped`. Restart remains `fdx session restart`.
+- MCP result rendering: `tools/call` output now labels and bounds every content type - text, resource links, embedded resources, images/audio (size + "not rendered"), unknown types, and `structuredContent` - capped at 16 KiB with a truncation notice. Errors keep the server text inline.
+- MCP tool calls: `mcp__<server>__<tool>` invocations now execute through the
+  engine's normal permission gate and reach the stdio server
+  (`mcp_call_tool`). The approval card names the server and tool, previews the
+  JSON arguments (bounded, UTF-8 safe), offers allow once/session/project/auto
+  or deny with feedback, and a failed call is summarized inline.
 - Agents Hub grouping parity: lifecycle headers are selectable rows,
   `Alt+↑/↓` jumps between groups, `Enter` collapses or expands one (collapsed
   headers show their count), and the selection follows its row by identity

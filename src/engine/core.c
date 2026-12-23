@@ -46,6 +46,14 @@ int engine_init(Engine *e, AgentMgr *mgr, const Config *cfg,
     return 0;
 }
 
+void engine_set_mcp(Engine *e,
+                    int (*call)(void *ud, const char *tool, const char *args_json,
+                                char **out, char *err, size_t errn),
+                    void *ud) {
+    e->mcp_call = call;
+    e->mcp_ud = ud;
+}
+
 void engine_free(Engine *e) {
     orch_stop(e);
     for (int i = 0; i < 3; i++) pm_pump(e->pm);
@@ -665,6 +673,10 @@ int engine_agent_stop(Engine *e, const char *name, char *err, size_t errn) {
 /* ---- controller-invoked tools (PRD 14.2 tool.execute) ---- */
 
 static int tool_requires(const char *tool, unsigned *cap, PermClass *cls) {
+    if (!strncmp(tool, "mcp__", 5)) {
+        /* MCP tools are gated like commands: the approval card decides. */
+        *cap = CAP_READ; *cls = PC_EXEC; return 0;
+    }
     if (!strncmp(tool, "fs.read", 8) || !strcmp(tool, "list") || !strcmp(tool, "read") ||
         !strcmp(tool, "search") || !strcmp(tool, "fs.list") || !strcmp(tool, "fs.search") ||
         !strcmp(tool, "fs.stat") || !strcmp(tool, "ci.symbols") ||
@@ -742,7 +754,20 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
 
     const char *root = engine_agent_root(e, a);
     ToolResult tr;
-    if (!strcmp(tool, "list")) tr = tool_list_dir(root, p ? p : ".");
+    if (!strncmp(tool, "mcp__", 5)) {
+        if (!e->mcp_call) tr = tr_err("MCP is not available in this session");
+        else {
+            char *mout = NULL;
+            char merr[256] = "";
+            int mrc = e->mcp_call(e->mcp_ud, tool, p ? p : "{}", &mout, merr, sizeof merr);
+            if (mrc == 0) {
+                tr = tr_ok(mout);      /* takes ownership */
+            } else {
+                tr = tr_err("%s", merr[0] ? merr : "MCP call failed");
+                free(mout);
+            }
+        }
+    } else if (!strcmp(tool, "list")) tr = tool_list_dir(root, p ? p : ".");
     else if (!strcmp(tool, "read")) tr = tool_read_file(root, p);
     else if (!strcmp(tool, "search")) tr = tool_search_content(root, p, NULL);
     else if (!strcmp(tool, "fs.stat")) tr = tool_stat_file(root, p);

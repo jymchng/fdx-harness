@@ -871,6 +871,39 @@ def render_subagent():
         cleanup(app)
     return goldens
 
+def render_mcp_approval():
+    """43 MCP tool approval card for a mock MCP server."""
+    goldens = {}
+    app = start_app(MAIN_COLS, MAIN_ROWS, mcp=True)
+    try:
+        time.sleep(0.8)
+        send(app, "N", 0.6)
+        send(app, "hello\r", 0.5)
+        assert wait_for(app, "Anything else becomes a plan", 20.0), "greet mcp approval run"
+        assert wait_idle(app), "idle mcp approval run"
+        settle(app)
+        send(app, "probe mcp__visual-mcp__tool_0 {\"alpha\":1}\r", 1.0)
+        assert wait_for(app, "MCP tool · visual-mcp · tool_0", 10.0), "mcp approval card"
+        settle(app)
+        goldens["43-mcp-approval"] = frame(app)
+        for _ in range(4):
+            send(app, "\x1b[B", 0.2)                    # Down to "No, tell fdx..."
+        send(app, "\t", 0.3)                            # amend with feedback
+        send(app, "use a safer tool", 0.3)
+        send(app, "\r", 1.0)
+        assert wait_for(app, "safer tool", 8.0), "deny feedback"
+        settle(app)
+        goldens["44-mcp-denied"] = frame(app)
+        send(app, "probe mcp__visual-mcp__tool_0 {\"rich\":true}\r", 1.0)
+        assert wait_for(app, "MCP tool · visual-mcp · tool_0", 8.0), "mcp approval for rich"
+        send(app, "\r", 1.0)                            # allow once
+        assert wait_for(app, "plain text part", 12.0), "rich mcp result"
+        settle(app)
+        goldens["45-mcp-rich-result"] = frame(app)
+    finally:
+        cleanup(app)
+    return goldens
+
 
 def main():
     check = "--check" in sys.argv
@@ -882,6 +915,7 @@ def main():
     goldens.update(render_markdown())
     goldens.update(render_tasks())
     goldens.update(render_subagent())
+    goldens.update(render_mcp_approval())
     invs.update(render_tiny())
     fails = 0
 
