@@ -1823,8 +1823,19 @@ static void test_token_counter(void) {
 }
 
 
+static void test_autocompact_slider(void) {
+    CHECK(ux_autocompact_slider_count() == 8);
+    CHECK(ux_autocompact_slider_pct(0) == 0 && ux_autocompact_slider_pct(7) == 95);
+    CHECK(!strcmp(ux_autocompact_slider_label(0), "off"));
+    CHECK(!strcmp(ux_autocompact_slider_label(5), "85% (auto)"));
+    CHECK(ux_autocompact_slider_index(0) == 0);
+    CHECK(ux_autocompact_slider_index(84) == 5);
+    CHECK(ux_autocompact_slider_index(100) == 7);
+}
+
 int main(void) {
     test_autocompact_parse();
+    test_autocompact_slider();
     test_token_counter();
 
     test_command_registry();

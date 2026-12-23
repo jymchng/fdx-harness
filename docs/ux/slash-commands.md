@@ -99,7 +99,7 @@ fdx's `/new` creates a session.
 
 | Reference command | fdx disposition | Class |
 | --- | --- | --- |
-| `/help` `/keybindings` `/clear` `/compact` `/config` `/context` `/model` `/status` `/exit` `/permissions` `/theme` `/rename` `/resume` `/export` `/doctor` `/memory` `/tasks` `/agents` `/diff` | implemented (fdx semantics, CC names/UX) | Exact/Equivalent |
+| `/help` `/keybindings` `/clear` `/compact` `/config` `/context` `/model` `/status` `/exit` `/permissions` `/theme` `/rename` `/resume` `/export` `/doctor` `/memory` `/tasks` `/agents` `/diff` `/autocompact` | implemented (fdx semantics, CC names/UX) | Exact/Equivalent |
 | `/add-dir <path>` `/cd <path>` | supported by the session runtime (project root switching) | Equivalent |
 | `/vim [on\|off]` | editor vim layer: counts, `r/c/o/O/gg/G`, char/line visual with `o` swap, registers (`"a`-`"z`, `"+`/`"*`), `.` repeat, text objects (`iw`, `aw`, `i"`, `a(`, …), motions, `x`, `dd`/`dw`, `yy`/`yw`, `p`, `u`, `i`/`a` | Equivalent (subset) |
 | `/rewind` | checkpoint picker over user messages: restores the conversation and (toggle) the file changes made since; also opened by fast double Esc on empty input. Code restore covers checkpoints of the running session process | Equivalent |

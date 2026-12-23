@@ -7,10 +7,11 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- `/autocompact [on|off|N|status]` changes the auto-compaction threshold for
-  the TUI and pushes it to the attached session (`session.set_autocompact`);
-  the provider's live copy is updated too. `ux_autocompact_parse` is covered by
-  `test_ux`.
+- `/autocompact` opens an overlay with the current threshold and context usage;
+  ←/→ picks off or 50-95% and Enter applies (Esc cancels). `/autocompact
+  [on|off|N|status]` still sets it directly. Applying pushes the value to the
+  attached session (`session.set_autocompact`) and the provider's live copy.
+  `ux_autocompact_parse` and the slider helpers are covered by `test_ux`.
 
 - The working status row shows an output-token counter (`↓ N tokens`) as the
   reply streams, estimated from streamed characters; `ux_estimate_tokens` and

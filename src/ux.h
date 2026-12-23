@@ -749,6 +749,12 @@ void ux_shell_restored_notice(const char *cwd, int exports, char *buf, size_t n)
 /* Parse /autocompact's argument: 1 = apply a new pct, 0 = just show the
  * current one (empty/status), -1 = invalid. */
 int ux_autocompact_parse(const char *arg, int current, int *pct);
+/* The /autocompact overlay's slider: off, then 50..95 percent. */
+int ux_autocompact_slider_count(void);
+int ux_autocompact_slider_pct(int index);
+const char *ux_autocompact_slider_label(int index);
+/* Nearest slider entry for a threshold (0 = off). */
+int ux_autocompact_slider_index(int pct);
 /* "profile: <name>" or "profile: custom". */
 void ux_shell_profile_label(const char *profile, char *buf, size_t n);
 /* Secret-looking env names are redacted by !env. */

@@ -2680,6 +2680,33 @@ void ux_shell_cwd_suffix(const char *cwd, char *buf, size_t n) {
     else snprintf(buf, n, " · %s", cwd);
 }
 
+static const int AUTOCOMPACT_PCTS[] = { 0, 50, 60, 70, 80, 85, 90, 95 };
+static const char *const AUTOCOMPACT_LABELS[] = {
+    "off", "50%", "60%", "70%", "80%", "85% (auto)", "90%", "95%"
+};
+
+int ux_autocompact_slider_count(void) {
+    return (int)(sizeof AUTOCOMPACT_PCTS / sizeof AUTOCOMPACT_PCTS[0]);
+}
+int ux_autocompact_slider_pct(int index) {
+    if (index < 0) index = 0;
+    if (index >= ux_autocompact_slider_count()) index = ux_autocompact_slider_count() - 1;
+    return AUTOCOMPACT_PCTS[index];
+}
+const char *ux_autocompact_slider_label(int index) {
+    if (index < 0) index = 0;
+    if (index >= ux_autocompact_slider_count()) index = ux_autocompact_slider_count() - 1;
+    return AUTOCOMPACT_LABELS[index];
+}
+int ux_autocompact_slider_index(int pct) {
+    int best = 0, dist = -1;
+    for (int i = 0; i < ux_autocompact_slider_count(); i++) {
+        int d = AUTOCOMPACT_PCTS[i] > pct ? AUTOCOMPACT_PCTS[i] - pct : pct - AUTOCOMPACT_PCTS[i];
+        if (dist < 0 || d < dist) { best = i; dist = d; }
+    }
+    return best;
+}
+
 int ux_autocompact_parse(const char *arg, int current, int *pct) {
     if (pct) *pct = current;
     if (!arg || !arg[0] || !strcmp(arg, "status")) return 0;
