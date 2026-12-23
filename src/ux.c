@@ -557,6 +557,11 @@ int ux_hyperlinks_supported(void) {
     return ct && *ct;
 }
 
+int ux_transient_activity(const char *s) {
+    return s && (!strcmp(s, "Waiting for the model") ||
+                 !strcmp(s, "Waiting for the provider"));
+}
+
 /* ---------- display helpers ---------- */
 
 void ux_collapse_note(char *buf, size_t n, size_t extra_lines) {

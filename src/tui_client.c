@@ -95,6 +95,7 @@ static int mirror_load_history(TuiSession *t) {
             ActStatus as = !strcmp(st, "running") ? ACT_RUNNING
                          : !strcmp(st, "done") ? ACT_DONE
                          : !strcmp(st, "failed") ? ACT_FAIL : ACT_PENDING;
+            if (as != ACT_RUNNING && ux_transient_activity(det)) det = "";
             Msg *am = conv_add_activity(&t->conv, sum, det, as);
             if (det && *det && !strcmp(dk, "diff")) conv_set_activity_kind(am, ACT_DETAIL_DIFF);
             else if (det && *det && !strcmp(dk, "plan")) conv_set_activity_kind(am, ACT_DETAIL_PLAN);
@@ -201,8 +202,10 @@ static void mirror_activity(TuiSession *t, const char *summary, const char *op,
                  : !strcmp(status, "failed") ? ACT_FAIL : ACT_PENDING;
     if (!summary || !*summary) summary = "Working";
     /* Prefer the activity detail (a result preview); the operation is the
-     * fallback while the model is still working. */
-    const char *shown = detail && *detail ? detail : op && *op ? op : NULL;
+     * fallback while the model is still working. Request status must not
+     * survive under a completed tool row. */
+    const char *shown = detail && *detail ? detail
+        : op && *op && !(as != ACT_RUNNING && ux_transient_activity(op)) ? op : NULL;
     Msg *live = mirror_running_activity(t);
     Msg *m = live;
     if (m) {
