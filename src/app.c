@@ -2127,7 +2127,7 @@ static void cmd_mcp(App *ap, const char *arg) {
         }
     }
     int ok = 0;
-    JVal *st = NULL, *tl = NULL, *rs = NULL;
+    JVal *st = NULL, *tl = NULL, *rs = NULL, *pm = NULL;
     if (ipc_client_request(t->cl, "mcp.status", j_obj(), 1500, &ok, &st) != 0 || !ok) {
         j_free(st);
         sys_msg_error(ap, "MCP: could not read server status.");
@@ -2141,13 +2141,18 @@ static void cmd_mcp(App *ap, const char *arg) {
     if (ipc_client_request(t->cl, "mcp.resources", j_obj(), 1500, &ok, &rs) != 0 || !ok) {
         j_free(rs); rs = NULL;
     }
+    ok = 0;
+    if (ipc_client_request(t->cl, "mcp.prompts", j_obj(), 1500, &ok, &pm) != 0 || !ok) {
+        j_free(pm); pm = NULL;
+    }
     JVal *tools = tl ? j_obj_get(tl, "mcp_tools") : NULL;
-    size_t ns = j_arr_len(st), nt = j_arr_len(tools), nr = j_arr_len(rs);
+    size_t ns = j_arr_len(st), nt = j_arr_len(tools), nr = j_arr_len(rs), np = j_arr_len(pm);
     Sb b; sb_init(&b);
     if (ns == 0) {
         sb_add(&b, "MCP: no servers configured.");
     } else {
-        sb_addf(&b, "MCP servers: %zu · %zu tools · %zu resources\n", ns, nt, nr);
+        sb_addf(&b, "MCP servers: %zu · %zu tools · %zu resources · %zu prompts\n",
+                ns, nt, nr, np);
         for (size_t i = 0; i < ns; i++) {
             JVal *s = j_arr_get(st, i);
             const char *name = j_as_str(j_obj_get(s, "name"), "?");
@@ -2158,9 +2163,10 @@ static void cmd_mcp(App *ap, const char *arg) {
             const char *state = disabled ? "disabled"
                               : alive ? (init ? "connected" : "starting")
                               : "disconnected";
-            sb_addf(&b, "\n%s [%s] %s · %ld tools · %ld resources\n", name, scope,
+            sb_addf(&b, "\n%s [%s] %s · %ld tools · %ld resources · %ld prompts\n", name, scope,
                     state, j_as_long(j_obj_get(s, "tools"), 0),
-                    j_as_long(j_obj_get(s, "resources"), 0));
+                    j_as_long(j_obj_get(s, "resources"), 0),
+                    j_as_long(j_obj_get(s, "prompts"), 0));
             const char *cmd = j_as_str(j_obj_get(s, "command"), "");
             if (cmd[0]) sb_addf(&b, "  command: %s\n", cmd);
             for (size_t k = 0; k < nt; k++) {
@@ -2176,6 +2182,12 @@ static void cmd_mcp(App *ap, const char *arg) {
                 sb_addf(&b, "  topic %s - %s\n", j_as_str(j_obj_get(r, "uri"), "?"),
                         j_as_str(j_obj_get(r, "name"), ""));
             }
+            for (size_t k = 0; k < np; k++) {
+                JVal *pr = j_arr_get(pm, k);
+                if (strcmp(j_as_str(j_obj_get(pr, "server"), ""), name) != 0) continue;
+                sb_addf(&b, "  prompt %s - %.160s\n", j_as_str(j_obj_get(pr, "name"), "?"),
+                        j_as_str(j_obj_get(pr, "description"), ""));
+            }
         }
         sb_add(&b, "\n/mcp reconnect|disable|enable <server> · disable/enable persist to .fdx/settings.local.json (FDX_MCP_PERSIST=0 = this session only).");
     }
@@ -2184,6 +2196,7 @@ static void cmd_mcp(App *ap, const char *arg) {
     j_free(st);
     j_free(tl);
     j_free(rs);
+    j_free(pm);
 }
 
 static void cmd_export(App *ap, const char *arg) {

@@ -89,7 +89,7 @@ def start_app(cols, rows, trusted=True, mcp=False):
         sf = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
         json.dump({"mcpServers": {"visual-mcp": {
             "command": "python3",
-            "args": [fixture, "--tools", "3", "--resources", "2"],
+            "args": [fixture, "--tools", "3", "--resources", "2", "--prompts", "2"],
         }}}, sf)
         sf.close()
         settings_path = sf.name
