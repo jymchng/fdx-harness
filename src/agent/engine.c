@@ -20,6 +20,7 @@
 #include "agent.h"
 #include "provider.h"
 #include "tools.h"
+#include "mcp.h"
 #include "events.h"
 #include "config.h"
 #include "../storage.h"
@@ -383,6 +384,8 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "list"))  { *cls = PC_READ;  *verb = "Listed";   *title = "List directory"; }
     else if (!strcmp(name, "search")){ *cls = PC_READ;  *verb = "Searched"; *title = "Search code"; }
     else if (!strcmp(name, "git"))   { *cls = PC_READ;  *verb = "Checked";  *title = "Run git"; }
+    else if (!strcmp(name, "web.fetch")) { *cls = PC_READ; *verb = "Fetched"; *title = "Fetch URL"; }
+    else if (!strcmp(name, "web.search")) { *cls = PC_READ; *verb = "Searched"; *title = "Web search"; }
     else if (!strcmp(name, "glob") || !strcmp(name, "grep")) {
         *cls = PC_READ; *verb = "Searched"; *title = "Search files";
     }
@@ -417,6 +420,9 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
              !strcmp(name, "lint.run") || !strcmp(name, "format.run") ||
              !strcmp(name, "diagnostics.collect")) {
         *cls = PC_EXEC; *verb = "Ran"; *title = "Validation"; *single_line = 1;
+    }
+    else if (!strncmp(name, "mcp__", 5)) {
+        *cls = PC_EXEC; *verb = "Called"; *title = "MCP tool";
     }
     else if (!strncmp(name, "terminal.", 9)) {
         *cls = PC_EXEC; *verb = "Terminal"; *title = "Terminal process"; *single_line = 1;
@@ -523,6 +529,7 @@ static int tool_known_read_only(const char *name) {
         "git.status", "git.diff", "git.log", "git.branch", "git.worktree",
         "ci.symbols", "ci.definition", "ci.references", "test.discover",
         "spawn_agent", "wait_agent", "terminal.list", "terminal.read",
+        "web.fetch", "web.search",
         NULL
     };
     if (!strcmp(name, "git")) return 1;   /* tool_git runs a read subcommand */
@@ -629,7 +636,8 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
         *fail = 0;   /* the tool ran; the plan was declined */
         record_tool_call(c, "ExitPlanMode", plan, TI_OK, *out);
         eng_lock(a);
-        Msg *m = conv_add_activity(&a->conv, "Plan kept for revision", NULL, ACT_DONE);
+        Msg *m = conv_add_activity(&a->conv, "Rejected the plan", plan, ACT_DONE);
+        conv_set_activity_kind(m, ACT_DETAIL_PLAN);
         eng_unlock(a);
         storage_note_activity(a, m);
     }
@@ -836,8 +844,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
      * destructive operations always require explicit approval. */
     /* enter the gate for every class that needs it: main's class policy,
      * plus any explicit permission rule (ask must prompt, allow may skip) */
-    if (cls == PC_EXEC || cls == PC_WRITE || pd == PERM_ASK || pd == PERM_ALLOW ||
-        !perm_allows(c->cfg, cls)) {
+    int is_web = !strcmp(name, "web.fetch") || !strcmp(name, "web.search");
+    if (cls == PC_EXEC || cls == PC_WRITE || is_web ||
+        pd == PERM_ASK || pd == PERM_ALLOW || !perm_allows(c->cfg, cls)) {
         /* autonomous-with-guardrails applies inside a worker's OWN isolated
          * workspace only (PRD 6.3 example: "Write: automatic within
          * workspace"; local git ops on its own branch). The primary agent
@@ -846,8 +855,8 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         /* network access is a sandbox boundary: without an explicit allow
          * rule (or [permissions] network = true) it prompts even when
          * commands are otherwise auto-approved */
-        int network = cls == PC_EXEC && !c->cfg->perm_network &&
-                      perm_is_network(p ? p : "");
+        int network = !c->cfg->perm_network &&
+                      (is_web || (cls == PC_EXEC && perm_is_network(p ? p : "")));
         int allowlisted = in_own_workspace && !destructive && !network &&
                           (!strcmp(name, "test.run") || !strcmp(name, "build.run") ||
                            !strcmp(name, "lint.run") || !strcmp(name, "format.run") ||
@@ -864,8 +873,24 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         int always_ok = mgr_always_allows(c->mgr, remember_key);
         if (pd == PERM_ASK) always_ok = 0;   /* ask always prompts */
         if (!allowed && !always_ok) {
+            char mcp_title[192];
+            if (is_mcp_tool(name)) {
+                const char *srv = name + 5;
+                const char *sep = strstr(srv, "__");
+                snprintf(mcp_title, sizeof mcp_title, "MCP tool · %.*s · %s",
+                         sep ? (int)(sep - srv) : (int)strlen(srv), srv,
+                         sep ? sep + 2 : srv);
+                title = mcp_title;
+            }
             Sb reason; sb_init(&reason);
-            if (cls == PC_EXEC) {
+            if (is_web) {
+                sb_addf(&reason, "The agent wants to fetch %s over the network.",
+                        p && *p ? p : "a URL");
+            } else if (is_mcp_tool(name)) {
+                sb_addf(&reason, "The agent wants to call this MCP tool with the "
+                                 "arguments below. Approve once, remember it, or deny "
+                                 "with a note.");
+            } else if (cls == PC_EXEC) {
                 if (destructive) {
                     const char *why = perm_destructive_reason(p);
                     sb_addf(&reason, "%s", why ? why : "This command may be destructive.");
@@ -886,7 +911,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             /* Show the pending change itself, like the reference: content
              * for a create/write, removed and added lines for an edit. */
             char *preview = NULL;
-            if (cls == PC_WRITE) {
+            if (is_mcp_tool(name)) {
+                preview = mcp_preview_args(p, 512);
+            } else if (cls == PC_WRITE) {
                 if (!strcmp(name, "write") || !strcmp(name, "create") ||
                     !strcmp(name, "fs.write") || !strcmp(name, "fs.create"))
                     preview = perm_approval_preview(NULL, q);
@@ -963,6 +990,8 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     else if (!strcmp(name, "read")) tr = tool_read_file(root, p);
     else if (!strcmp(name, "search")) tr = tool_search_content(root, p, NULL);
     else if (!strcmp(name, "git")) tr = tool_git(root, p);
+    else if (!strcmp(name, "web.fetch")) tr = tool_web_fetch(p);
+    else if (!strcmp(name, "web.search")) tr = tool_web_search(c->cfg->web_search_url, p, c->cfg->web_search_allow, c->cfg->web_search_deny);
     else if (!strcmp(name, "write")) tr = tool_write_file(root, p, q ? q : "");
     else if (!strcmp(name, "create")) tr = tool_create_file(root, p, q ? q : "");
     else if (!strcmp(name, "edit")) tr = tool_edit_file(root, p, q ? q : "", r ? r : "");
@@ -1078,6 +1107,21 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         tr = tool_git_ext(root, name + 4, p);
     else if (!strncmp(name, "git.", 4))
         tr = tool_git_ext(root, name + 4, p);
+    else if (!strncmp(name, "mcp__", 5)) {
+        Engine *eng = a->mgr ? a->mgr->eng : NULL;
+        if (!eng || !eng->mcp_call) tr = tr_err("MCP is not available in this session");
+        else {
+            char *mout = NULL;
+            char merr[256] = "";
+            int mrc = eng->mcp_call(eng->mcp_ud, name, p ? p : "{}", &mout, merr, sizeof merr);
+            if (mrc == 0) {
+                tr = tr_ok(mout);          /* takes ownership */
+            } else {
+                tr = tr_err("%s", merr[0] ? merr : "MCP call failed");
+                free(mout);
+            }
+        }
+    }
     else tr = tr_err("unknown tool '%s'", name);
 
     if (a->cancel) {
@@ -1195,17 +1239,30 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         Sb s; sb_init(&s);
         sb_addf(&s, "%s %s", verb, p);
         if (tr.err) sb_addf(&s, " · %s", tr.err);
+        /* Keep the failure output visible, like the reference's
+         * "Error: Exit code N" block: the reason first, then what the
+         * command printed, bounded. It used to be dropped here, so a failed
+         * command showed a red row with no explanation anywhere. */
+        Sb d; sb_init(&d);
+        if (tr.err) sb_addf(&d, "Error: %s\n", tr.err);
+        if (tr.out && tr.out[0]) sb_add(&d, tr.out);
+        if (d.len > ACT_PREVIEW_MAX_BYTES) {
+            d.len = ACT_PREVIEW_MAX_BYTES;
+            d.s[d.len] = 0;
+        }
+        const char *detail = d.len ? d.s : NULL;
         eng_lock(a);
         if (c->bucket.live) {
-            conv_set_activity(c->bucket.live, s.s, NULL, ACT_FAIL);
+            conv_set_activity(c->bucket.live, s.s, detail, ACT_FAIL);
         } else {
-            Msg *m = conv_add_activity(&a->conv, s.s, NULL, ACT_FAIL);
+            Msg *m = conv_add_activity(&a->conv, s.s, detail, ACT_FAIL);
             eng_unlock(a);
             storage_note_activity(a, m);
             ev_post(EV_ACT, a->id);
             eng_lock(a);
         }
         eng_unlock(a);
+        sb_free(&d);
         free(s.s);
         ev_post(EV_ACT, a->id);
         bucket_reset(c);

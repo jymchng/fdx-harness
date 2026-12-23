@@ -21,6 +21,10 @@ typedef struct {
 
 void ed_init(Editor *e);
 void ed_free(Editor *e);
+/* Applies one key to the editor (movement, deletion, line start/end, kills,
+ * yank, newline). 1 = handled, 0 = not an editor key. Used by every prompt so
+ * arrow keys work the same everywhere. */
+int ed_key(Editor *e, int code, uint32_t cp);
 void ed_insert(Editor *e, const char *s, size_t n);   /* raw bytes at cursor */
 void ed_insert_cp(Editor *e, uint32_t cp);
 void ed_backspace(Editor *e);

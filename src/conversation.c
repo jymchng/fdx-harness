@@ -160,6 +160,10 @@ void conv_free_msgs(Conv *c) {
     seglines_free(&c->synth);
     free(c->flat);
     c->flat = NULL;
+    free(c->flat_msg);
+    c->flat_msg = NULL;
+    free(c->flat_link);
+    c->flat_link = NULL;
     c->flat_n = 0;
     c->gen++;   /* the flattened view is stale */
 }
@@ -184,6 +188,10 @@ void conv_truncate(Conv *c, size_t keep) {
     seglines_free(&c->synth);
     free(c->flat);
     c->flat = NULL;
+    free(c->flat_msg);
+    c->flat_msg = NULL;
+    free(c->flat_link);
+    c->flat_link = NULL;
     c->flat_n = 0;
     c->gen++;   /* the flattened view is stale */
 }
@@ -203,6 +211,51 @@ void conv_toggle_last_attachment(Conv *c) {
 static void push_line(SegLines *sl, SegLine l) {
     if (sl->n == sl->cap) { sl->cap = sl->cap ? sl->cap * 2 : 8; sl->lines = xrealloc(sl->lines, sl->cap * sizeof *sl->lines); }
     sl->lines[sl->n++] = l;
+}
+
+/* A plan shown as a bordered block, like the reference's rejected-plan box.
+ * Long lines are clipped to the pane; the box hugs the widest shown line. */
+static void push_plan_box(SegLines *sl, const char *text, int width, int fg, int attr) {
+    const char *lines[32];
+    size_t lens[32];
+    int n = 0;
+    const char *p = text;
+    while (*p && n < 32) {
+        const char *nl = strchr(p, '\n');
+        lines[n] = p;
+        lens[n] = nl ? (size_t)(nl - p) : strlen(p);
+        n++;
+        if (!nl) break;
+        p = nl + 1;
+    }
+    int inner = 0;
+    for (int i = 0; i < n; i++)
+        if ((int)lens[i] > inner) inner = (int)lens[i];
+    int maxinner = width - 6;
+    if (maxinner < 8) maxinner = 8;
+    if (inner > maxinner) inner = maxinner;
+    SegLine top; memset(&top, 0, sizeof top);
+    seg_add(&top, "  ╭", FG_GRAY, AT_DIM);
+    for (int i = 0; i < inner + 2; i++) seg_add(&top, "─", FG_GRAY, AT_DIM);
+    seg_add(&top, "╮", FG_GRAY, AT_DIM);
+    push_line(sl, top);
+    for (int i = 0; i < n; i++) {
+        SegLine d; memset(&d, 0, sizeof d);
+        seg_add(&d, "  │ ", fg, attr);
+        char *line = xstrndup(lines[i], lens[i]);
+        char *cut = ellipsize(line, inner);
+        seg_add(&d, cut, fg, attr);
+        int pad = inner - (int)str_disp_width(cut);
+        for (int j = 0; j < pad; j++) seg_add(&d, " ", fg, attr);
+        seg_add(&d, " │", fg, attr);
+        push_line(sl, d);
+        free(cut); free(line);
+    }
+    SegLine bot; memset(&bot, 0, sizeof bot);
+    seg_add(&bot, "  ╰", FG_GRAY, AT_DIM);
+    for (int i = 0; i < inner + 2; i++) seg_add(&bot, "─", FG_GRAY, AT_DIM);
+    seg_add(&bot, "╯", FG_GRAY, AT_DIM);
+    push_line(sl, bot);
 }
 
 static void build_attachment_box(SegLines *sl, int width, Attachment *a) {
@@ -1041,6 +1094,10 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
             if (m->act.detail && *m->act.detail) {
                 int fg = m->act.status == ACT_FAIL ? ux_color(UXC_ERROR) : FG_GRAY;
                 int attr = m->act.status == ACT_FAIL ? 0 : AT_DIM;
+                if (m->act.detail_kind == ACT_DETAIL_PLAN) {
+                    push_plan_box(&m->cache, m->act.detail, width, FG_DEFAULT, 0);
+                    goto detail_done;
+                }
                 /* split detail lines; collapse long output like Claude Code */
                 size_t dlen = strlen(m->act.detail);
                 size_t total = count_lines(m->act.detail);
@@ -1080,6 +1137,7 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
                     seg_add(&d, note, FG_GRAY, AT_DIM);
                     push_line(&m->cache, d);
                 }
+            detail_done: ;
             }
             /* The detailed transcript additionally carries the full tool
              * arguments and result; the normal view never renders it. */
@@ -1134,6 +1192,52 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
     m->dirty = 0;
 }
 
+char *conv_copy_block(const Msg *m, const char **kind) {
+    if (kind) *kind = "text";
+    if (!m) return NULL;
+    switch (m->type) {
+        case MSG_ACTIVITY: {
+            const char *text = NULL;
+            const char *label = "tool output";
+            if (m->act.expanded && m->act.expanded[0]) {
+                text = m->act.expanded;
+            } else if (m->act.detail && m->act.detail[0]) {
+                text = m->act.detail;
+                if (m->act.detail_kind == ACT_DETAIL_DIFF) label = "diff";
+            } else if (m->act.summary && m->act.summary[0]) {
+                text = m->act.summary;
+            }
+            if (!text) return NULL;
+            if (kind) *kind = label;
+            return xstrdup(text);
+        }
+        case MSG_ERROR:
+            if (!m->text || !m->text[0]) return NULL;
+            if (kind) *kind = "error";
+            return xstrdup(m->text);
+        case MSG_AGENT:
+            if (!m->text || !m->text[0]) return NULL;
+            if (kind) *kind = strstr(m->text, "```") ? "code" : "message";
+            return xstrdup(m->text);
+        case MSG_SYSTEM:
+            if (!m->text || !m->text[0]) return NULL;
+            if (kind) *kind = "message";
+            return xstrdup(m->text);
+        default:
+            return NULL;
+    }
+}
+
+int conv_line_msg(Conv *c, size_t line) {
+    if (!c || !c->flat_msg || line >= c->flat_n) return -1;
+    return c->flat_msg[line];
+}
+
+const char *conv_line_link(Conv *c, size_t line) {
+    if (!c || !c->flat_link || line >= c->flat_n) return NULL;
+    return c->flat_link[line];
+}
+
 size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
                         SegLine ***out) {
     size_t total = 0;
@@ -1148,13 +1252,16 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
          * key. */
         int cont = pv && m->type == MSG_AGENT &&
                    (pv->type == MSG_AGENT || pv->type == MSG_ACTIVITY);
-        /* A blank line separates the prompt from the reply and also each
-         * separate agent response from the one before it. */
+        /* A blank line separates the prompt from the reply, each separate
+         * agent response from the one before it, and agent text from the tool
+         * activity that preceded it. */
         int sep = pv && m->type == MSG_AGENT &&
-                  (pv->type == MSG_USER || pv->type == MSG_AGENT);
-        if (m->dirty || m->cache_w != width || m->act_expand != expand_all ||
+                  (pv->type == MSG_USER || pv->type == MSG_AGENT ||
+                   pv->type == MSG_ACTIVITY);
+        int ea = expand_all || m->force_expand;
+        if (m->dirty || m->cache_w != width || m->act_expand != ea ||
             m->cache_cont != cont || m->cache_sep != sep) {
-            msg_build_cache(m, width, spin, expand_all, expand_all, cont, sep);
+            msg_build_cache(m, width, spin, ea, ea, cont, sep);
             rebuilt = 1;
         }
         total += m->cache.n;
@@ -1206,19 +1313,36 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
         }
     }
     SegLine **arr = xmalloc((total + nruns + 1) * sizeof *arr);
+    int *marr = xmalloc((total + nruns + 1) * sizeof *marr);
+    const char **larr = xmalloc((total + nruns + 1) * sizeof *larr);
     size_t k = 0, si = 0;
     for (size_t i = 0; i < c->n; i++) {
         if (runlen[i] == 0) continue;          /* consumed by the run head */
         size_t r = runlen[i];
-        for (size_t j = 0; j < c->msgs[i]->cache.n; j++)
-            arr[k++] = &c->msgs[i]->cache.lines[j];
-        if (r >= 3 && si < nruns)
-            arr[k++] = &c->synth.lines[si++];
+        for (size_t j = 0; j < c->msgs[i]->cache.n; j++) {
+            SegLine *l = &c->msgs[i]->cache.lines[j];
+            arr[k] = l;
+            marr[k] = (int)i;
+            larr[k] = NULL;
+            for (size_t q = 0; q < l->n; q++)
+                if (l->segs[q].link) { larr[k] = l->segs[q].link; break; }
+            k++;
+        }
+        if (r >= 3 && si < nruns) {
+            arr[k] = &c->synth.lines[si++];
+            marr[k] = (int)i;
+            larr[k] = NULL;
+            k++;
+        }
         i += r - 1;
     }
     free(runlen);
     free(c->flat);
+    free(c->flat_msg);
+    free(c->flat_link);
     c->flat = arr;
+    c->flat_msg = marr;
+    c->flat_link = larr;
     c->flat_n = k;
     c->flat_w = width;
     c->flat_expand = expand_all;

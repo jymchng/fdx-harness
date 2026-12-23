@@ -1,0 +1,32 @@
+[1m✻ fdx / Transcript (ctrl+o to close)[0m                                                [2mall 28 lines fit
+[0;1m[17:24] > [0mMOCK_FAULT=403x10
+
+● injected mock fault 403 The endpoint refused the API key for provider 'gw'. Run fdx auth set gw or
+  set GW_API_KEY, then try again.
+[2m[17:24] [0;1m⏺ Run failed  ✗[0m
+  ⎿ provider error
+[1m[17:25] > [0mMOCK_FAULT=429x10:ra=2
+[2m[17:25] [0;1m⏺ Working[0;2m  ·[0m
+[2m  ⎿ Waiting for the model[0m
+  I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+[1m[17:25] > [0mMOCK_STEPS=[[["Bash",{"command":"printf \"line one\\nline two\\nline three\\n\" >&2; exit
+[17:25]           3"}]]]
+[2m[17:25] [0;1m⏺ Working[0;2m  ·[0m
+[2m  ⎿ Waiting for the model[0m
+  Working on it.
+[2m[17:25] [0;1m⏺ Ran printf "line one\nline two\nline three\n" >&2; exit 3 · exit 3  ✗[0m
+  ⎿ Waiting for the model
+  The tool result came back, so this is the final turn: the task is complete and I will not call the
+  same tool again.
+
+
+[2m  ↑↓ scroll · { } prompts · ? help · Q close[0m
