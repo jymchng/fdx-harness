@@ -29,6 +29,9 @@ project uses [Semantic Versioning](https://semver.org/).
   build after an update could produce sessions that exit at startup.
 
 ### Added
+- Mouse hover: moving the pointer highlights the row under it in popups,
+  the Agents Hub, the task manager and the approval dialog, using the same
+  hit-test tables as clicks (SGR any-motion tracking).
 - MCP prompt argument UX: `/mcp prompt <server> <name>` shows each argument's required/optional marker, description and current value, validates unknown and missing arguments before calling the server, offers metadata-based completions for bare prefixes, and accepts `cancel` to abort. Golden 62 covers the form.
 - MCP prompt invocation: `/mcp prompt <server> <name> [key=value ...]` calls `prompts/get` and inserts the returned messages into the input; required arguments, disabled/disconnected servers and server errors are reported instead. `mcp.prompt.get` is the IPC method behind it.
 - MCP prompts are discovered (`prompts/list`, paginated), counted in `mcp.status`, exposed as `mcp.prompts` over IPC, and listed in the `/mcp` report as `prompt <name> - <description>` rows.
