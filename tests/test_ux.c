@@ -143,6 +143,8 @@ static void test_permissions_and_modes(void) {
     CHECK(!ux_agent_action_enabled("Running", 'r') && !ux_agent_action_enabled("Running", 'a'));
     CHECK(ux_agent_action_enabled("Completed", 'a') && !ux_agent_action_enabled("Completed", 'm'));
     CHECK(ux_agent_action_enabled("Paused", 'r') && ux_agent_action_enabled("Paused", 'm'));
+    CHECK(ux_agent_action_enabled("Running", 'p'));
+    CHECK(!ux_agent_action_enabled("Paused", 'p') && !ux_agent_action_enabled("Completed", 'p'));
     CHECK(!ux_agent_action_enabled("Stopped", 's'));
     char bc[128];
     ux_agent_breadcrumb("lead-1", "coder-2", bc, sizeof bc);

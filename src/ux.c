@@ -238,6 +238,7 @@ int ux_agent_action_enabled(const char *status, char action) {
                    strcasestr(s, "fail");
     int paused = strcasestr(s, "paus") != NULL;
     switch (action) {
+        case 'p': return !terminal && !paused;
         case 's': return !stopped;
         case 'm': return !terminal || paused;
         case 'r': return paused || stopped || strcasestr(s, "fail") != NULL;

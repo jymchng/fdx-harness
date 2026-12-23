@@ -4286,6 +4286,18 @@ static JVal *team_agent_by_name(App *ap, const char *name) {
     return NULL;
 }
 
+/* Refresh the team snapshot after an action and mirror the viewed agent's
+ * status/elapsed into the transcript header. */
+static void subagent_refresh(App *ap) {
+    if (!ap->cur) return;
+    j_free(ap->team);
+    ap->team = tui_team_fetch(ap->cur);
+    JVal *a = team_agent_by_name(ap, ap->subagent_name);
+    snprintf(ap->subagent_status, sizeof ap->subagent_status, "%s",
+             j_as_str(j_obj_get(a, "status"), "?"));
+    ap->subagent_elapsed = j_as_long(j_obj_get(a, "elapsed_seconds"), 0);
+}
+
 /* Open one team agent's transcript read-only. Called for the selected row,
  * a parent/lead jump, or a child cycle. */
 static void open_subagent_named(App *ap, const char *name) {
@@ -4304,6 +4316,9 @@ static void open_subagent_named(App *ap, const char *name) {
     snprintf(ap->subagent_parent, sizeof ap->subagent_parent, "%s",
              j_as_str(j_obj_get(a, "parent"), ""));
     ap->subagent_elapsed = j_as_long(j_obj_get(a, "elapsed_seconds"), 0);
+    snprintf(ap->subagent_status, sizeof ap->subagent_status, "%s",
+             j_as_str(j_obj_get(a, "status"), "?"));
+    ap->subagent_stop_armed = 0;
     ap->subagent_off = 0;
     ap->subagent_match = -1;
     ap->subagent_query[0] = 0;
@@ -5609,6 +5624,48 @@ static void dispatch(App *ap, Key *k) {
                         snprintf(ap->subagent_note, sizeof ap->subagent_note,
                                  "copied %zu lines to the yank ring", ap->subagent_nlines);
                         sb_free(&all);
+                    } else if (k->cp == 'P') {
+                        if (!ux_agent_action_enabled(ap->subagent_status, 'p')) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "pause unavailable while %s", ap->subagent_status);
+                        } else if (tui_team_op(ap->cur, "agent.pause", ap->subagent_name) == 0) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "paused %s (finishes the current step)", ap->subagent_name);
+                            subagent_refresh(ap);
+                        } else {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "could not pause %s", ap->subagent_name);
+                        }
+                    } else if (k->cp == 'R') {
+                        if (!ux_agent_action_enabled(ap->subagent_status, 'r')) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "resume unavailable while %s", ap->subagent_status);
+                        } else if (tui_team_op(ap->cur, "agent.resume", ap->subagent_name) == 0) {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "resumed %s", ap->subagent_name);
+                            subagent_refresh(ap);
+                        } else {
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "could not resume %s", ap->subagent_name);
+                        }
+                    } else if (k->cp == 'X') {
+                        int64_t now = now_ms();
+                        if (ap->subagent_stop_armed && now - ap->subagent_stop_at <= 4000) {
+                            ap->subagent_stop_armed = 0;
+                            if (tui_team_op(ap->cur, "agent.stop", ap->subagent_name) == 0) {
+                                snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                         "stopped %s", ap->subagent_name);
+                                subagent_refresh(ap);
+                            } else {
+                                snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                         "could not stop %s", ap->subagent_name);
+                            }
+                        } else {
+                            ap->subagent_stop_armed = 1;
+                            ap->subagent_stop_at = now;
+                            snprintf(ap->subagent_note, sizeof ap->subagent_note,
+                                     "stop %s? press X again", ap->subagent_name);
+                        }
                     } else if (k->cp == 'S') {
                         if (ap->subagent_summary) {
                             free(ap->subagent_summary);
@@ -5655,7 +5712,15 @@ static void dispatch(App *ap, Key *k) {
                         subagent_cycle_child(ap, -1);
                     }
                     break;
-                case K_ESC: case CTRL_KEY('c'): case CTRL_KEY('g'):
+                case K_ESC:
+                    if (ap->subagent_stop_armed) {
+                        ap->subagent_stop_armed = 0;
+                        snprintf(ap->subagent_note, sizeof ap->subagent_note, "stop cancelled");
+                    } else {
+                        ap->state = ST_TEAM;
+                    }
+                    break;
+                case CTRL_KEY('c'): case CTRL_KEY('g'):
                     ap->state = ST_TEAM;
                     break;
                 default: break;

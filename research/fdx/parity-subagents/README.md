@@ -205,3 +205,23 @@ reported. `s` saves with the matching extension
 `ux_subagent_summary` now takes a format and is covered for all three in
 `tests/test_ux`; golden `49-subagent-save-confirm` shows the JSON save
 confirmation.
+
+### Follow-up: controls from the transcript
+
+The transcript content stays read-only, but the viewed agent can now be
+managed without leaving it:
+
+- `P` pauses (`agent.pause`), `R` resumes (`agent.resume`), `X` stops
+  (`agent.stop`). Stop is two-step (`stop coder-2? press X again`, 4s window);
+  `Esc` cancels the armed stop before leaving the view.
+- The header shows `Completed · Ns · read-only` (status + elapsed), and the
+  footer reports the result (`paused …`, `resumed …`, `stopped …` or the
+  failure).
+- Availability uses `ux_agent_action_enabled`: pause is offered while the
+  agent runs, resume when paused/stopped, stop unless already stopped.
+- Actions refresh the team snapshot and the header through
+  `subagent_refresh`.
+
+`tests/test_ux` covers the pause predicate; `tests/test_subagents` pauses and
+resumes a live child through the engine APIs. New golden
+`50-subagent-stop-confirm` captures the armed stop.

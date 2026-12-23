@@ -889,6 +889,11 @@ def render_subagent():
         assert wait_for(app, "From main / lead-1 / coder-2", 6.0), "subagent transcript"
         settle(app)
         goldens["48-subagent-transcript"] = frame(app)
+        send(app, "X", 0.4)                             # arm subagent stop
+        assert wait_for(app, "press X again", 2.0), "subagent stop confirmation"
+        settle(app)
+        goldens["50-subagent-stop-confirm"] = frame(app)
+        send(app, "\x1b", 0.4)                          # cancel the stop
         send(app, "S", 0.5)                             # structured summary + yank
         send(app, "F", 0.5)                             # cycle to JSON
         send(app, "s", 0.5)                             # save prompt (JSON default)
