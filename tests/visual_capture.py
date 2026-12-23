@@ -319,6 +319,9 @@ def normalize(text):
     t = re.sub(r"\[\d\d:\d\d\]", "[HH:MM]", t)      # transcript timestamps
     # content previews can embed a generated date/time; it changes every run
     t = re.sub(r"\b\d{4}-\d\d-\d\d \d\d:\d\d(?::\d\d)?\b", "<TIMESTAMP>", t)
+    # the shell-mode badge rule is padded to the terminal width: the real
+    # path length differs with TMPDIR, so pin the trailing rule
+    t = re.sub(r"(?m)^(─── ! shell · /tmp/fdx_vis_TMP )─+$", r"\1───", t)
     # the checkout root differs between worktrees and CI runners and leaks into
     # the MCP fixture command line; pin it so goldens are portable
     t = t.replace(os.path.dirname(HERE), "<REPO>")
@@ -859,6 +862,10 @@ def render_mcp():
         goldens["42-mcp-disabled"] = frame(app)
         send(app, "/mcp enable visual-mcp\r\r", 1.0)
         assert wait_for(app, "MCP enable: enabled", 8.0), "mcp enabled"
+        send(app, "/mcp prompt visual-mcp prompt_0\r", 1.0)
+        assert wait_for(app, "current:", 6.0), "mcp prompt argument form"
+        settle(app)
+        goldens["62-mcp-prompt-args"] = frame(app)
         send(app, "/mcp prompt visual-mcp prompt_0 topic=terminals\r", 1.0)
         assert wait_for(app, "prompt prompt_0 inserted", 8.0), "mcp prompt inserted"
         settle(app)

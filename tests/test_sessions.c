@@ -22,6 +22,9 @@
 #include <signal.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; fflush(stderr); } } while (0)
@@ -92,6 +95,27 @@ static void test_fdxsession_local(Config *cfg) {
     free(ev);
     CHECK(fdxs_ack(h, 1, err, sizeof err) == 0);
 
+    /* the preset attaches to a running session through its socket; stopping
+     * the preset only disconnects */
+    char rh[FDXS_HANDLE_LEN + 1] = "";
+    /* release the controller lease so the preset can take it */
+    CHECK(fdxs_disconnect(h, err, sizeof err) == 0);
+    int rslot = fdxs_remote_connect(sock, rh, sizeof rh, err, sizeof err);
+    CHECK(rslot >= 0);
+    if (rslot >= 0) {
+        CHECK(fdxs_send(rslot, "remote hello", err, sizeof err) == 0);
+        char *rev = fdxs_receive(rslot, 5000, err, sizeof err);
+        CHECK(rev != NULL);
+        free(rev);
+        CHECK(fdxs_stop(rslot, err, sizeof err) == 0);
+        CHECK(fdxs_find(handle) >= 0);       /* the peer survives */
+    }
+    CHECK(fdxs_remote_connect("relative.sock", rh, sizeof rh, err, sizeof err) != 0);
+    CHECK(strstr(err, "absolute") != NULL);
+    char up[800];
+    snprintf(up, sizeof up, "../%s", sock);
+    CHECK(fdxs_remote_connect(up, rh, sizeof rh, err, sizeof err) != 0);
+
     CHECK(fdxs_stop(h, err, sizeof err) == 0);
     CHECK(kill(pid, 0) != 0);              /* process gone */
 
@@ -107,6 +131,84 @@ static void test_fdxsession_local(Config *cfg) {
     sb_add(&many, "}");
     CHECK(!fdxs_args_allowed(many.s, err, sizeof err));
     sb_free(&many);
+}
+
+/* Start the dual-dialect mock provider on an ephemeral-ish port and wait for
+ * it to accept TCP connections. */
+static int start_mock_provider(int port, char *pidfile, size_t n) {
+    char log[256];
+    snprintf(log, sizeof log, "/tmp/fdx-mock-provider-%d.log", port);
+    snprintf(pidfile, n, "/tmp/fdx-mock-provider-%d.pid", port);
+    char cmd[1024];
+    snprintf(cmd, sizeof cmd,
+             "python3 tools/mock_anthropic_server.py --port %d --delay 0 --log %s >%s.out 2>&1 & echo $! > %s",
+             port, log, log, pidfile);
+    if (system(cmd) != 0) return -1;
+    for (int i = 0; i < 150; i++) {
+        int fd = socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0) return -1;
+        struct sockaddr_in addr;
+        memset(&addr, 0, sizeof addr);
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons((unsigned short)port);
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        int rc = connect(fd, (struct sockaddr *)&addr, sizeof addr);
+        close(fd);
+        if (rc == 0) return 0;
+        msleep(20);
+    }
+    return -1;
+}
+
+static void stop_mock_provider(const char *pidfile) {
+    char cmd[512];
+    snprintf(cmd, sizeof cmd, "kill $(cat %s) 2>/dev/null; rm -f %s", pidfile, pidfile);
+    system(cmd);
+}
+
+/* The same forwarded FDXSession operations work against both provider
+ * dialects served by the dual-dialect mock API. */
+static void test_fdxsession_ssh_dialects(Config *cfg) {
+    fprintf(stderr, "== FDXSession ssh provider dialects ==\n");
+    make_project(PROJ_C);
+    int port = 20000 + (int)(getpid() % 10000);
+    char pidfile[128];
+    if (start_mock_provider(port, pidfile, sizeof pidfile) != 0) {
+        fprintf(stderr, "mock provider did not start\n");
+        fails++;
+        return;
+    }
+    setenv("FDX_SSH_BIN", "./tests/mock_ssh.py", 1);
+    setenv("FDX_MOCK_PROJECT", PROJ_C, 1);
+    setenv("FDX_MOCK_SSH_MODE", "ok", 1);
+    char base[128];
+    snprintf(base, sizeof base, "http://127.0.0.1:%d", port);
+    setenv("FDX_BASE_URL", base, 1);
+    setenv("FDX_MODEL", "mock-model", 1);
+    setenv("ANTHROPIC_API_KEY", "test-key", 1);
+    setenv("OPENAI_API_KEY", "test-key", 1);
+
+    const char *dialects[] = {"anthropic", "openai"};
+    for (size_t i = 0; i < sizeof dialects / sizeof dialects[0]; i++) {
+        setenv("FDX_PROVIDER", dialects[i], 1);
+        setenv("FDX_DIALECT", dialects[i], 1);
+        char err[256] = "", handle[FDXS_HANDLE_LEN + 1] = "";
+        int h = fdxs_ssh_spawn(cfg, "mock-host", PROJ_C, "", NULL, handle, sizeof handle, err, sizeof err);
+        CHECK(h >= 0);
+        if (h < 0) { fprintf(stderr, "%s spawn: %s\n", dialects[i], err); continue; }
+        CHECK(fdxs_send(h, "hello", err, sizeof err) == 0);
+        int saw = 0;
+        for (int n = 0; n < 12 && !saw; n++) {
+            char *ev = fdxs_receive(h, 5000, err, sizeof err);
+            if (ev) { saw = 1; free(ev); CHECK(fdxs_ack(h, 1, err, sizeof err) == 0); }
+        }
+        CHECK(saw);
+        CHECK(fdxs_stop(h, err, sizeof err) == 0);
+    }
+    stop_mock_provider(pidfile);
+    unsetenv("FDX_PROVIDER"); unsetenv("FDX_DIALECT"); unsetenv("FDX_BASE_URL"); unsetenv("FDX_MODEL");
+    unsetenv("ANTHROPIC_API_KEY"); unsetenv("OPENAI_API_KEY"); unsetenv("FDX_MOCK_SSH_MODE");
+    unsetenv("FDX_SSH_BIN"); unsetenv("FDX_MOCK_PROJECT");
 }
 
 /* SSH failures are classified from the child's stderr and leave nothing behind. */
@@ -132,6 +234,17 @@ static void test_fdxsession_ssh_failures(Config *cfg) {
     }
     unsetenv("FDX_MOCK_SSH_MODE");
     unsetenv("FDX_SSH_READY_TIMEOUT_MS");
+    /* post-bind lstat: a 0644 forward socket is refused */
+    setenv("FDX_MOCK_SSH_SOCKMODE", "644", 1);
+    {
+        char hbuf[FDXS_HANDLE_LEN + 1] = "", herr[256] = "";
+        int hb = fdxs_ssh_spawn(cfg, "mock-host", PROJ_C, "", NULL,
+                                hbuf, sizeof hbuf, herr, sizeof herr);
+        CHECK(hb < 0);
+        CHECK(strstr(herr, "0600") != NULL);
+        if (hb >= 0) fdxs_stop(hb, herr, sizeof herr);
+    }
+    unsetenv("FDX_MOCK_SSH_SOCKMODE");
     unsetenv("FDX_SSH_BIN");
     unsetenv("FDX_MOCK_PROJECT");
 }
@@ -144,6 +257,7 @@ static void test_fdxsession_ssh(Config *cfg) {
     setenv("FDX_SSH_BIN", "./tests/mock_ssh.py", 1);
     setenv("FDX_MOCK_PROJECT", PROJ_C, 1);
     char err[256] = "", handle[FDXS_HANDLE_LEN + 1] = "";
+    setenv("GW_API_KEY", "SENTINEL-SECRET-XYZ", 1);
     int h = fdxs_ssh_spawn(cfg, "mock-host", PROJ_C, "", NULL, handle, sizeof handle, err, sizeof err);
     CHECK(h >= 0);
     if (h < 0) { fprintf(stderr, "ssh spawn: %s\n", err); unsetenv("FDX_SSH_BIN"); unsetenv("FDX_MOCK_PROJECT"); return; }
@@ -165,6 +279,13 @@ static void test_fdxsession_ssh(Config *cfg) {
 
     CHECK(sock[0] != 0);
     CHECK(fdxs_check_socket(sock, err, sizeof err) == 0);
+    /* the forward socket lives in a fresh 0700 directory */
+    char fdir[700];
+    snprintf(fdir, sizeof fdir, "%s", sock);
+    char *slash = strrchr(fdir, '/');
+    if (slash) *slash = 0;
+    struct stat dst;
+    CHECK(stat(fdir, &dst) == 0 && (dst.st_mode & 0777) == 0700);
 
     /* The ssh argv carries the forward but no credentials. */
     char proc[64], cmd[8192] = "";
@@ -179,6 +300,9 @@ static void test_fdxsession_ssh(Config *cfg) {
         fclose(pf);
         CHECK(strstr(cmd, "-L") != NULL);
         CHECK(strstr(cmd, "-R") == NULL);
+        CHECK(strstr(cmd, "StreamLocalBindUnlink=no") != NULL);
+        CHECK(strstr(cmd, " -- ") != NULL);      /* host is never a flag */
+        CHECK(strstr(cmd, "SENTINEL-SECRET-XYZ") == NULL);
         CHECK(strstr(cmd, "TOKEN") == NULL);
         CHECK(strstr(cmd, "SECRET") == NULL);
     }
@@ -190,6 +314,7 @@ static void test_fdxsession_ssh(Config *cfg) {
     CHECK(fdxs_ack(h, 1, err, sizeof err) == 0);
     CHECK(fdxs_stop(h, err, sizeof err) == 0);
     CHECK(kill(ssh_pid, 0) != 0);
+    unsetenv("GW_API_KEY");
 
     /* targets and options are allowlisted before anything is spawned */
     CHECK(fdxs_ssh_spawn(cfg, "-oProxyCommand=evil", PROJ_C, "", NULL,
@@ -560,6 +685,7 @@ int main(void) {
     test_fdxsession_local(&cfg);
     test_fdxsession_ssh(&cfg);
     test_fdxsession_ssh_failures(&cfg);
+    test_fdxsession_ssh_dialects(&cfg);
 
     if (fails == 0) {
         printf("test_sessions: ALL PASSED (PRD milestone verified)\n");
