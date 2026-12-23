@@ -18,6 +18,7 @@ TuiSession *tui_new(const char *id, const char *project, const char *task, pid_t
     snprintf(t->task, sizeof t->task, "%s", task ? task : "");
     t->pid = pid;
     t->status = AG_IDLE;
+    t->seen_status = AG_IDLE;
     t->responds = 1;
     t->mirror_msg_id = -1;
     respawn_init(&t->respawn, 0);
@@ -95,6 +96,7 @@ static int mirror_load_history(TuiSession *t) {
             ActStatus as = !strcmp(st, "running") ? ACT_RUNNING
                          : !strcmp(st, "done") ? ACT_DONE
                          : !strcmp(st, "failed") ? ACT_FAIL : ACT_PENDING;
+            if (as != ACT_RUNNING && ux_transient_activity(det)) det = "";
             Msg *am = conv_add_activity(&t->conv, sum, det, as);
             if (det && *det && !strcmp(dk, "diff")) conv_set_activity_kind(am, ACT_DETAIL_DIFF);
             else if (det && *det && !strcmp(dk, "plan")) conv_set_activity_kind(am, ACT_DETAIL_PLAN);
@@ -201,8 +203,10 @@ static void mirror_activity(TuiSession *t, const char *summary, const char *op,
                  : !strcmp(status, "failed") ? ACT_FAIL : ACT_PENDING;
     if (!summary || !*summary) summary = "Working";
     /* Prefer the activity detail (a result preview); the operation is the
-     * fallback while the model is still working. */
-    const char *shown = detail && *detail ? detail : op && *op ? op : NULL;
+     * fallback while the model is still working. Request status must not
+     * survive under a completed tool row. */
+    const char *shown = detail && *detail ? detail
+        : op && *op && !(as != ACT_RUNNING && ux_transient_activity(op)) ? op : NULL;
     Msg *live = mirror_running_activity(t);
     Msg *m = live;
     if (m) {
@@ -694,6 +698,29 @@ int tui_team_op(TuiSession *t, const char *method, const char *agent_name) {
     int rc = ipc_client_request(t->cl, method, pl, 3000, &ok, &resp);
     j_free(resp);
     return (rc == 0 && ok) ? 0 : -1;
+}
+
+int tui_team_message(TuiSession *t, const char *agent_name, const char *text) {
+    if (!t || !t->cl || !t->attached || !text || !*text) return -1;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "to", j_str(agent_name));
+    j_obj_set(pl, "text", j_str(text));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "agent.message", pl, 3000, &ok, &resp);
+    j_free(resp);
+    return (rc == 0 && ok) ? 0 : -1;
+}
+
+JVal *tui_agent_history(TuiSession *t, const char *agent_name) {
+    if (!t || !t->cl || !t->attached) return NULL;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "agent", j_str(agent_name ? agent_name : ""));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "agent.get_history", pl, 3000, &ok, &resp);
+    if (rc != 0 || !ok) { j_free(resp); return NULL; }
+    return resp;
 }
 
 JVal *tui_terminal_list(TuiSession *t) {

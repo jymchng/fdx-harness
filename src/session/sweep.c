@@ -31,6 +31,7 @@ struct Sweeper {
     pthread_cond_t cv;
     int want, busy;
     char focus[FDX_SESSION_ID_LEN + 1];
+    char focus_agent[32];
     SweepEntry *q; size_t qn, qcap;
     long done;
 
@@ -41,7 +42,8 @@ struct Sweeper {
  * Stops at the first failure: a session that did not answer hello will not
  * answer the next request either. 0 = answered, 1 = alive but it turned the
  * connection away (client limit), -1 = no answer. */
-static int probe(Sweeper *s, const char *sock, int want_agents, SweepEntry *e) {
+static int probe(Sweeper *s, const char *sock, int want_agents,
+                 const char *focus_agent, SweepEntry *e) {
     FdxIpcClient *c = ipc_client_new(sock, FDX_DEFAULT_MAX_MSG);
     ipc_client_set_cancel(c, &s->cancel);
     int rc = -1, ok = 0, hrc;
@@ -79,6 +81,19 @@ static int probe(Sweeper *s, const char *sock, int want_agents, SweepEntry *e) {
             j_free(agents);
         }
     }
+    if (focus_agent && *focus_agent) {
+        JVal *hist = NULL;
+        JVal *pl = j_obj();
+        j_obj_set(pl, "agent", j_str(focus_agent));
+        if (ipc_client_request(c, "agent.get_history", pl, SWEEP_TIMEOUT_MS,
+                               &ok, &hist) == 0 && ok) {
+            e->has_history = 1;
+            snprintf(e->history_agent, sizeof e->history_agent, "%s", focus_agent);
+            e->history = hist;
+        } else {
+            j_free(hist);
+        }
+    }
 done:
     j_free(resp);
     ipc_client_free(c);
@@ -95,7 +110,8 @@ static void publish(Sweeper *s, const SweepEntry *e) {
     pthread_mutex_unlock(&s->mx);
 }
 
-static void sweep_one(Sweeper *s, SweepRec *r, const char *focus) {
+static void sweep_one(Sweeper *s, SweepRec *r, const char *focus,
+                      const char *focus_agent) {
     r->probed = 1;
     if (r->skip) { r->skip = 0; return; }
     SweepEntry e;
@@ -103,8 +119,10 @@ static void sweep_one(Sweeper *s, SweepRec *r, const char *focus) {
     snprintf(e.id, sizeof e.id, "%s", r->id);
     char sock[700];
     session_socket_path(&s->rt, r->id, sock, sizeof sock);
-    int rc = probe(s, sock, focus[0] && !strcmp(focus, r->id), &e);
-    if (atomic_load(&s->cancel)) { j_free(e.agents); return; }
+    int rc = probe(s, sock, focus[0] && !strcmp(focus, r->id),
+                   focus_agent && focus_agent[0] && focus[0] && !strcmp(focus, r->id)
+                       ? focus_agent : NULL, &e);
+    if (atomic_load(&s->cancel)) { j_free(e.agents); j_free(e.history); return; }
     if (rc >= 0) {
         r->misses = 0;
         e.health = SWEEP_OK;
@@ -116,7 +134,7 @@ static void sweep_one(Sweeper *s, SweepRec *r, const char *focus) {
     publish(s, &e);
 }
 
-static void run_sweep(Sweeper *s, const char *focus) {
+static void run_sweep(Sweeper *s, const char *focus, const char *focus_agent) {
     FdxDiscoveryEntry *ents = NULL;
     size_t n = 0;
     discovery_scan_and_cleanup(&s->rt, &ents, &n, 1);
@@ -143,9 +161,9 @@ static void run_sweep(Sweeper *s, const char *focus) {
     /* sessions that answered last time first: they must not wait for the
      * timeouts of the ones that did not */
     for (size_t i = 0; i < nrec && !atomic_load(&s->cancel); i++)
-        if (!rec[i].misses) sweep_one(s, &rec[i], focus);
+        if (!rec[i].misses) sweep_one(s, &rec[i], focus, focus_agent);
     for (size_t i = 0; i < nrec && !atomic_load(&s->cancel); i++)
-        if (!rec[i].probed) sweep_one(s, &rec[i], focus);
+        if (!rec[i].probed) sweep_one(s, &rec[i], focus, focus_agent);
 }
 
 static void *sweep_main(void *arg) {
@@ -156,10 +174,12 @@ static void *sweep_main(void *arg) {
         if (atomic_load(&s->cancel)) break;
         char focus[sizeof s->focus];
         memcpy(focus, s->focus, sizeof focus);
+        char focus_agent[sizeof s->focus_agent];
+        memcpy(focus_agent, s->focus_agent, sizeof focus_agent);
         s->want = 0;
         s->busy = 1;
         pthread_mutex_unlock(&s->mx);
-        run_sweep(s, focus);
+        run_sweep(s, focus, focus_agent);
         pthread_mutex_lock(&s->mx);
         s->busy = 0;
         s->done++;
@@ -177,7 +197,7 @@ Sweeper *sweeper_new(const FdxRuntimeDir *rt) {
     return s;
 }
 
-int sweeper_request(Sweeper *s, const char *focus_id) {
+int sweeper_request(Sweeper *s, const char *focus_id, const char *focus_agent) {
     if (!s->live) {
         /* signals (SIGWINCH, ...) belong to the UI thread */
         sigset_t all, old;
@@ -196,6 +216,7 @@ int sweeper_request(Sweeper *s, const char *focus_id) {
     if (accepted) {
         s->want = 1;
         snprintf(s->focus, sizeof s->focus, "%s", focus_id ? focus_id : "");
+        snprintf(s->focus_agent, sizeof s->focus_agent, "%s", focus_agent ? focus_agent : "");
         pthread_cond_signal(&s->cv);
     }
     pthread_mutex_unlock(&s->mx);
@@ -213,7 +234,7 @@ size_t sweeper_take(Sweeper *s, SweepEntry **out) {
 }
 
 void sweeper_entries_free(SweepEntry *v, size_t n) {
-    for (size_t i = 0; i < n; i++) j_free(v[i].agents);
+    for (size_t i = 0; i < n; i++) { j_free(v[i].agents); j_free(v[i].history); }
     free(v);
 }
 

@@ -99,7 +99,7 @@ static void fake_stop(Fake *f) {
 static void sweep(Sweeper *s) {
     long before = sweeper_completed(s);
     int64_t t = now_ms();
-    CHECK(sweeper_request(s, NULL) == 1);
+    CHECK(sweeper_request(s, NULL, NULL) == 1);
     CHECK(now_ms() - t < 200);
     while (sweeper_completed(s) == before && now_ms() - t < 20000) msleep(5);
     CHECK(sweeper_completed(s) == before + 1);
@@ -140,8 +140,8 @@ int main(void) {
     /* the caller is never blocked, one sweep at a time, and the healthy
      * result arrives (with its agents) although the other one hangs */
     t = now_ms();
-    CHECK(sweeper_request(s, GOOD) == 1);
-    CHECK(sweeper_request(s, GOOD) == 0);
+    CHECK(sweeper_request(s, GOOD, NULL) == 1);
+    CHECK(sweeper_request(s, GOOD, NULL) == 0);
     CHECK(now_ms() - t < 200);
     TuiSession *tg = tui_new(GOOD, "/p", "", 0), *tm = tui_new(MUTE, "/p", "", 0);
     int64_t worst = 0;
@@ -278,7 +278,7 @@ int main(void) {
     /* quitting cancels the probe in flight */
     atomic_store(&mute.mute, 1);
     h = atomic_load(&mute.hellos);
-    CHECK(sweeper_request(s, NULL) == 1);
+    CHECK(sweeper_request(s, NULL, NULL) == 1);
     t = now_ms();
     while (atomic_load(&mute.hellos) == h && now_ms() - t < 5000) msleep(2);
     t = now_ms();

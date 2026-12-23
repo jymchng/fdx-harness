@@ -175,8 +175,128 @@ static void test_image_attachment(void) {
     att_free(a);
 }
 
+/* the flattened view carries a line -> message/link map, and a message can
+   override its own expansion without touching the global view mode */
+/* table columns honour alignment rows and wrap long cells */
+static void test_table_layout(void) {
+    char *o = render_md("| h1 | h2 |\n|:---|--:|\n| x | y |", 80);
+    CHECK(has(o, "┌────┬────┐"));
+    CHECK(has(o, "│ h1 │ h2 │"));
+    CHECK(has(o, "├────┼────┤"));
+    CHECK(has(o, "│ x  │  y │"));    /* left, right */
+    free(o);
+    o = render_md("| header |\n| --- |\n| one two three |", 14);
+    CHECK(has(o, "┌"));
+    CHECK(has(o, "one two"));
+    CHECK(has(o, "three"));
+    int tops = 0;
+    for (const char *q = o; (q = strstr(q, "┌")) != NULL; q++) tops++;
+    CHECK(tops == 1);               /* one box, not one per line */
+    free(o);
+}
+
+/* mixed RTL/LTR markdown is isolated for display only */
+static void test_bidi_isolation(void) {
+    Conv c;
+    conv_init(&c);
+    Msg *m = conv_add_agent(&c);
+    const char *src = "טקסט src/main.c ועוד";
+    msg_append(m, src, strlen(src));
+    SegLine **lines = NULL;
+    size_t n = conv_build_lines(&c, 80, NULL, 0, &lines);
+    int isolated = 0;
+    for (size_t i = 0; i < n; i++)
+        for (size_t j = 0; j < lines[i]->n; j++)
+            if (lines[i]->segs[j].text &&
+                strstr(lines[i]->segs[j].text, "\xE2\x81\xA6src/main.c\xE2\x81\xA9"))
+                isolated = 1;
+    CHECK(isolated);
+    CHECK(strcmp(m->text, src) == 0);   /* logical content untouched */
+    conv_free(&c);
+}
+
+static void test_line_maps(void) {
+    setenv("FDX_HYPERLINKS", "1", 1);   /* links are only embedded when the terminal supports them */
+    Conv c;
+    conv_init(&c);
+    Msg *agent = conv_add_agent(&c);
+    const char *md = "see [docs](https://example.com/page)";
+    msg_append(agent, md, strlen(md));
+    Msg *act = conv_add_activity(&c, "Ran(cmd)", "l1\nl2\nl3\nl4\nl5", ACT_DONE);
+    SegLine **lines = NULL;
+    size_t n = conv_build_lines(&c, 80, NULL, 0, &lines);
+    int saw_agent = 0, saw_link = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (conv_line_msg(&c, i) == 0) saw_agent = 1;
+        const char *lnk = conv_line_link(&c, i);
+        if (lnk) {
+            saw_link = 1;
+            CHECK(strcmp(lnk, "https://example.com/page") == 0);
+        }
+    }
+    CHECK(saw_agent);
+    CHECK(saw_link);
+    CHECK(conv_line_msg(&c, n) == -1);
+    CHECK(conv_line_link(&c, n) == NULL);
+
+    size_t before = act->cache.n;
+    act->force_expand = 1;
+    act->dirty = 1;
+    n = conv_build_lines(&c, 80, NULL, 0, &lines);
+    CHECK(act->cache.n > before);
+    conv_free(&c);
+}
+
+/* the generic copy action picks the richest text of a message */
+static void test_copy_block(void) {
+    Conv c;
+    conv_init(&c);
+    const char *kind = NULL;
+    Msg *err = conv_add_error(&c, "boom");
+    char *t = conv_copy_block(err, &kind);
+    CHECK(t && !strcmp(t, "boom") && !strcmp(kind, "error"));
+    free(t);
+    Msg *act = conv_add_activity(&c, "Ran(cmd)", "out line", ACT_FAIL);
+    act->act.detail_kind = ACT_DETAIL_DIFF;
+    t = conv_copy_block(act, &kind);
+    CHECK(t && !strcmp(kind, "diff") && strstr(t, "out line"));
+    free(t);
+    Msg *code = conv_add_agent(&c);
+    const char *src = "```c\nint x;\n```";
+    msg_append(code, src, strlen(src));
+    t = conv_copy_block(code, &kind);
+    CHECK(t && !strcmp(kind, "code"));
+    free(t);
+    Msg *plain = conv_add_agent(&c);
+    msg_append(plain, "hello", 5);
+    t = conv_copy_block(plain, &kind);
+    CHECK(t && !strcmp(kind, "message"));
+    free(t);
+    Msg *user = conv_add_user(&c, "hi", NULL, 0);
+    CHECK(conv_copy_block(user, &kind) == NULL);
+    conv_free(&c);
+}
+
+/* a blank line separates tool activity from the agent text after it */
+static void test_blank_after_activity(void) {
+    Conv c; conv_init(&c);
+    conv_add_user(&c, "run it", NULL, 0);
+    conv_add_activity(&c, "Ran(cmd)", "out", ACT_DONE);
+    Msg *a = conv_add_agent(&c);
+    msg_append(a, "Done.", strlen("Done."));
+    SegLine **lines = NULL;
+    size_t nlines = conv_build_lines(&c, 60, NULL, 0, &lines);
+    int agent_i = -1;
+    for (size_t i = 0; i < nlines; i++)
+        if (line_has(lines, nlines, i, "Done.")) agent_i = (int)i;
+    CHECK(agent_i > 0);
+    CHECK(lines[agent_i - 1]->n == 0);   /* exactly one blank line before it */
+    conv_free(&c);
+}
+
 int main(void) {
     test_reply_block();
+    test_blank_after_activity();
     test_transcript_timestamps();
     test_image_attachment();
     Conv c;
@@ -377,6 +497,10 @@ int main(void) {
         free(o);
     }
     test_view_cache();
+    test_line_maps();
+    test_bidi_isolation();
+    test_table_layout();
+    test_copy_block();
     if (fails == 0) { printf("test_conversation: OK\n"); return 0; }
     return 1;
 }
