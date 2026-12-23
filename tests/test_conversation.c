@@ -589,6 +589,16 @@ int main(void) {
         CHECK(has(st, "H2"));
         CHECK(!has(st, "##"));
         free(st);
+        /* An ATX heading wins over setext; --- stays a rule. */
+        st = render_md("# Title\n---", 80);
+        CHECK(has(st, "Title"));
+        CHECK(has(st, "─"));
+        free(st);
+        /* Indented code is not a setext paragraph; --- stays a rule. */
+        st = render_md("    code\n---", 80);
+        CHECK(has(st, "code"));
+        CHECK(has(st, "─"));
+        free(st);
         char *o = render_md("```c\nint main(void) {\n    return 0;\n}\n```", 80);
         CHECK(has(o, "● int main(void) {\n"));
         CHECK(has(o, "\n      return 0;\n"));
