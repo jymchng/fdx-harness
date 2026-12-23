@@ -102,6 +102,8 @@ int  tui_set_model(TuiSession *t, const Config *c);
 int  tui_set_mode(TuiSession *t, const char *mode);
 /* Push a theme to one running session; force also replaces its override. */
 int  tui_set_theme(TuiSession *t, const char *theme, int force);
+/* Drop a session's theme pin so global changes apply again. */
+int  tui_unpin_theme(TuiSession *t);
 /* fold a background probe result into the record (UI thread); 1 = changed */
 int  tui_apply_probe(TuiSession *t, const SweepEntry *e);
 /* execution engine team panel (PRD 15.1): agent.list + agent ops */
