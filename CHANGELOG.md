@@ -8,6 +8,7 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 <<<<<<< HEAD
+<<<<<<< HEAD
 - `/add-dir <path>` offers another directory's files in the `@` picker (shown
   by full path, walked in the background-free bounded way, max 8 dirs),
   `/add-dir remove <path>` drops one and `/add-dir` lists them.
@@ -67,6 +68,11 @@ project uses [Semantic Versioning](https://semver.org/).
   `/findings <id>` shows one with evidence and the suggested correction, and
   `/findings waive <id>` waives it. Formatting lives in `ux_review_list_text` /
   `ux_review_finding_text` (covered by `test_ux`).
+=======
+- `/cd [dir]` changes the project directory the TUI works in (file `@`
+  mentions, skills, memory, new sessions); bare `/cd` prints the current one.
+  The attached session keeps its own project, and the message says so.
+>>>>>>> origin/parity-cd
 - `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu
   without restarting, reporting how many skills are loaded.
 - `/reload-skills` re-scans `SKILL.md` files and rebuilds the slash-command menu

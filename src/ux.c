@@ -55,6 +55,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/terminal-setup", "",        "How to enable Shift+Enter in your terminal", 0 },
     { "/todos",       "",          "Show the agent's task checklist", 0 },
     { "/insights",    "",          "Write an HTML report of recent sessions", 0 },
+    { "/cd",          "[dir]",     "Change the project directory of this TUI", 0 },
     { "/recap",       "",          "Summarize the conversation so far", 0 },
     { "/reload-skills", "",        "Re-scan SKILL.md files and rebuild the menu", 0 },
     { "/init",        "",          "Create a starter AGENTS.md memory file", 0 },
