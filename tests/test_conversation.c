@@ -386,6 +386,12 @@ static void test_sender_text(void) {
     t = conv_sender_text("", "hi");
     CHECK(!strcmp(t, "hi"));
     free(t);
+    char big[6001];
+    memset(big, 'x', 6000);
+    big[6000] = 0;
+    t = conv_sender_text("a", big);
+    CHECK(strlen(t) == 6000 + strlen("Message from a:\n"));
+    free(t);
     t = conv_sender_text(NULL, NULL);
     CHECK(!strcmp(t, ""));
     free(t);

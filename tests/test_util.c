@@ -10,6 +10,15 @@ static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
 
 int main(void) {
+    {   /* xstrdupf has no length limit */
+        char *big = xmalloc(5001);
+        memset(big, 'b', 5000);
+        big[5000] = 0;
+        char *f = xstrdupf("<%s>", big);
+        CHECK(strlen(f) == 5002 && f[5001] == '>');
+        free(f);
+        free(big);
+    }
     /* strbuf */
     Sb b; sb_init(&b);
     sb_add(&b, "hello");
