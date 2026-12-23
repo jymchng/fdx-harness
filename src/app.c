@@ -3823,6 +3823,14 @@ void app_do_command(App *ap, const char *line) {
             sys_msg(ap, "Reverted last file change.");
         else
             sys_msg(ap, "Nothing to undo.");
+    } else if (!strcmp(cmd, "/todos")) {
+        if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
+        JVal *resp = tui_todos(ap->cur);
+        if (!resp) { sys_msg(ap, "The session did not answer."); return; }
+        char *text = ux_todo_list_text(resp);
+        sys_msg(ap, text);
+        free(text);
+        j_free(resp);
     } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
     else if (!strcmp(cmd, "/init")) cmd_init(ap);
     else if (!strcmp(cmd, "/skills")) {

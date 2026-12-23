@@ -109,6 +109,16 @@ static const ToolDecl TOOLS[] = {
       "\"task_id\":{\"type\":\"string\",\"description\":\"Alias for agent (older clients)\"},"
       "\"block\":{\"type\":\"boolean\",\"description\":\"Wait for completion (default true)\"},"
       "\"timeout\":{\"type\":\"integer\",\"description\":\"Maximum wait in milliseconds (default 30000, at most 600000)\"}}}" },
+    { "TodoWrite",
+      "Replace the session's todo checklist. Use it to track multi-step work: "
+      "one item per step, with its current status.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"todos\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{"
+      "\"content\":{\"type\":\"string\",\"description\":\"What to do, imperative\"},"
+      "\"status\":{\"type\":\"string\",\"enum\":[\"pending\",\"in_progress\",\"completed\"]},"
+      "\"activeForm\":{\"type\":\"string\",\"description\":\"Present continuous form shown while in progress\"}},"
+      "\"required\":[\"content\",\"status\"]}}},"
+      "\"required\":[\"todos\"]}" },
     { "TaskStop",
       "Stop a subagent started with Agent. Its descendants are stopped too.",
       "{\"type\":\"object\",\"properties\":{"

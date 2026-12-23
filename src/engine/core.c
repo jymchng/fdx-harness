@@ -39,6 +39,7 @@ int engine_init(Engine *e, AgentMgr *mgr, const Config *cfg,
     pthread_mutex_init(&e->spawn_mx, NULL);
     pthread_cond_init(&e->cv, NULL);
     pthread_mutex_init(&e->evmx, NULL);
+    pthread_mutex_init(&e->todos_mx, NULL);
     e->mission.state = MS_IDLE;
     mgr->eng = e;
     for (size_t i = 0; i < mgr->n; i++)
@@ -64,6 +65,11 @@ void engine_free(Engine *e) {
     rl_free(&e->findings);
     sctx_free(&e->sctx);
     mail_free(&e->mail);
+    pthread_mutex_lock(&e->todos_mx);
+    free(e->todos_json);
+    e->todos_json = NULL;
+    pthread_mutex_unlock(&e->todos_mx);
+    pthread_mutex_destroy(&e->todos_mx);
     pthread_mutex_lock(&e->evmx);
     for (size_t i = 0; i < e->evn; i++) free(e->ev[i].json);
     free(e->ev);

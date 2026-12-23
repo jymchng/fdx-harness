@@ -40,6 +40,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/diff",        "",          "Review working-tree changes", 0 },
     { "/undo",        "",          "Undo the last file change", 0 },
     { "/memory",      "",          "Show memory files and session notes", 0 },
+    { "/todos",       "",          "Show the agent's task checklist", 0 },
     { "/init",        "",          "Create a starter AGENTS.md memory file", 0 },
     { "/skills",      "",          "List available skills and their sources", 0 },
     { "/rename",      "<name>",    "Rename this session", 0 },
@@ -603,6 +604,35 @@ int ux_key_action(const char *name) {
 
 const char *ux_key_action_list(void) {
     return "hub, transcript, search, model, tasks, paste_yank";
+}
+
+char *ux_todo_list_text(JVal *resp) {
+    Sb b; sb_init(&b);
+    JVal *arr = resp ? j_obj_get(resp, "todos") : NULL;
+    size_t n = arr ? j_arr_len(arr) : 0;
+    if (n == 0) {
+        sb_add(&b, "No todos. The agent writes them with TodoWrite.");
+        return b.s;
+    }
+    size_t done = 0, active = 0;
+    for (size_t i = 0; i < n; i++) {
+        JVal *it = j_arr_get(arr, i);
+        const char *status = j_as_str(j_obj_get(it, "status"), "pending");
+        const char *content = j_as_str(j_obj_get(it, "content"), "");
+        if (!strcmp(status, "completed")) { done++; sb_addf(&b, "  ☑ %s\n", content); }
+        else if (!strcmp(status, "in_progress")) { active++; sb_addf(&b, "  ◐ %s\n", content); }
+        else sb_addf(&b, "  ☐ %s\n", content);
+    }
+    Sb head; sb_init(&head);
+    sb_addf(&head, "Todos (%zu/%zu done", done, n);
+    if (active) sb_addf(&head, ", %zu in progress", active);
+    sb_add(&head, "):\n");
+    char *h = head.s;
+    Sb out; sb_init(&out);
+    sb_add(&out, h);
+    sb_add(&out, b.s);
+    sb_free(&head); sb_free(&b);
+    return out.s;
 }
 
 /* ---------- permission modes ---------- */

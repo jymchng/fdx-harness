@@ -10,6 +10,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "ipc/json.h"
 
 /* ---------- slash command registry ---------- */
 
@@ -64,6 +65,9 @@ const char *ux_key_action_list(void);
 
 /* Multiline keyboard-shortcut reference shown by /keybindings. */
 const char *ux_keybinding_help(void);
+/* The todo checklist rendered for /todos: a box per item and a summary.
+ * Takes the todo.list response ({"todos":[...]}). Caller frees. */
+char *ux_todo_list_text(JVal *resp);
 
 /* ---------- dynamic commands (skills) ---------- */
 

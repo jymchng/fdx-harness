@@ -1633,6 +1633,22 @@ static void test_keybindings(void) {
     CHECK(strstr(ux_key_action_list(), "hub") != NULL);
 }
 
+/* /todos renders the checklist with a summary */
+static void test_todo_list_text(void) {
+    char *t = ux_todo_list_text(NULL);
+    CHECK(t && strstr(t, "No todos"));
+    free(t);
+    const char *js = "{\"todos\":[{\"content\":\"read code\",\"status\":\"completed\"},"
+        "{\"content\":\"fix bug\",\"status\":\"in_progress\"},"
+        "{\"content\":\"test\",\"status\":\"pending\"}]}";
+    JVal *r = j_parse(js, strlen(js));
+    t = ux_todo_list_text(r);
+    CHECK(t && strstr(t, "Todos (1/3 done, 1 in progress)"));
+    CHECK(t && strstr(t, "☑ read code") && strstr(t, "◐ fix bug") && strstr(t, "☐ test"));
+    free(t);
+    j_free(r);
+}
+
 int main(void) {
     test_command_registry();
     test_emoji_shortcodes();
@@ -1652,6 +1668,7 @@ int main(void) {
     test_hyperlinks();
     test_transient_activity();
     test_image_paths();
+    test_todo_list_text();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
     return fails ? 1 : 0;
