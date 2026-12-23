@@ -139,6 +139,13 @@ the source is shown even when it is a relative path. Only real URL schemes
 plain text (`ux_link_scheme_allowed`), so a click can never hand an arbitrary
 scheme to the terminal.
 
+Other link forms: an autolink (`<https://example.com/x>`) renders as its URL
+without the angle brackets (and is hyperlinked when the scheme is allowed).
+A link with a title shows the destination and title after the label:
+`[doc](docs/a.md "Read me")` → `doc (docs/a.md) ("Read me")`, while the OSC8
+target stays the bare URL. Reference-style links (`[label][ref]` with a
+definition) are not resolved - the reference capture leaves them literal too.
+
 ## Tool rows and reply continuation
 
 Consecutive calls of one tool collapse to a single row that reads like the

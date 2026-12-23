@@ -466,6 +466,18 @@ static void md_inline_range(Sb *b, Sb *mask, int attrs, const char *s,
             i = j;
             continue;
         }
+        if (c == '<') {
+            /* autolink: <https://…> shows the URL, not the brackets */
+            const char *gt = memchr(s + i, '>', to - i);
+            if (gt) {
+                size_t ilen = (size_t)(gt - (s + i + 1));
+                char *inner = xstrndup(s + i + 1, ilen);
+                int ok = ux_link_scheme_allowed(inner);
+                if (ok) em_add(b, mask, inner, ilen, attrs);
+                free(inner);
+                if (ok) { i = (size_t)(gt - s) + 1; continue; }
+            }
+        }
         if (c == '[' || (c == '!' && i + 1 < to && s[i + 1] == '[')) {
             size_t lb = c == '[' ? i + 1 : i + 2, q = lb;
             while (q < to && s[q] != ']') q++;
@@ -482,7 +494,22 @@ static void md_inline_range(Sb *b, Sb *mask, int attrs, const char *s,
                     } else if (q == lb) {
                         em_add(b, mask, s + q + 2, e - q - 2, attrs);   /* empty label: url */
                     } else {
+                        /* [label](url "title") shows both, like the reference */
+                        const char *u = s + q + 2, *ue = s + e;
+                        const char *sp = memchr(u, ' ', (size_t)(ue - u));
+                        const char *tq = sp ? sp : ue;
+                        while (tq < ue && (*tq == ' ' || *tq == '\t')) tq++;
+                        const char *tend = NULL;
+                        if (sp && tq < ue && (*tq == '"' || *tq == '\''))
+                            tend = memchr(tq + 1, *tq, (size_t)(ue - (tq + 1)));
                         md_inline_range(b, mask, attrs, s, lb, q, depth + 1);
+                        if (tend) {
+                            em_add(b, mask, " (", 2, attrs);
+                            em_add(b, mask, u, (size_t)(sp - u), attrs);
+                            em_add(b, mask, ") (\"", 4, attrs);
+                            em_add(b, mask, tq + 1, (size_t)(tend - (tq + 1)), attrs);
+                            em_add(b, mask, "\")", 2, attrs);
+                        }
                     }
                     i = e + 1;
                     continue;
@@ -977,8 +1004,10 @@ static void md_collect_links(const char *text, MdLink **out, size_t *n) {
         while (*e && *e != ')') e++;
         if (!*e || e == u || q == lb) continue;
         if (*n == cap) { cap = cap ? cap * 2 : 4; *out = xrealloc(*out, cap * sizeof **out); }
+        const char *uend = u;
+        while (uend < e && *uend != ' ' && *uend != '\t') uend++;
         (*out)[*n].label = xstrndup(lb, (size_t)(q - lb));
-        (*out)[*n].url = xstrndup(u, (size_t)(e - u));
+        (*out)[*n].url = xstrndup(u, (size_t)(uend - u));
         (*n)++;
         p = e;
     }

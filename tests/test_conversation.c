@@ -227,7 +227,8 @@ static void test_inline_link(void) {
     Conv c;
     conv_init(&c);
     Msg *m = conv_add_agent(&c);
-    const char *src = "before [link](https://example.com) after [rel](README.md) end";
+    const char *src = "before [link](https://example.com) after [rel](README.md) "
+                      "end [t](https://example.com/t \"T\") done";
     msg_append(m, src, strlen(src));
     SegLine **lines = NULL;
     size_t n = conv_build_lines(&c, 80, NULL, 0, &lines);
@@ -236,10 +237,11 @@ static void test_inline_link(void) {
         for (size_t j = 0; j < lines[i]->n; j++) {
             Seg *sg = &lines[i]->segs[j];
             if (!sg->link) continue;
-            if (!strcmp(sg->text, "link")) linked++;
+            if (!strcmp(sg->text, "link") || !strcmp(sg->text, "t")) linked++;
             else leaked++;
+            CHECK(strchr(sg->link, ' ') == NULL);   /* title is not part of the URL */
         }
-    CHECK(linked == 1);
+    CHECK(linked == 2);
     CHECK(leaked == 0);
     conv_free(&c);
 }
@@ -525,6 +527,17 @@ int main(void) {
         /* an image keeps its alt and source, like the reference */
         char *img = render_md("![alt text](https://example.com/pic.png)", 80);
         CHECK(has(img, "alt text (https://example.com/pic.png)"));
+        free(img);
+        /* autolinks drop the angle brackets; titled links show url + title */
+        img = render_md("see <https://example.com/x> now", 80);
+        CHECK(has(img, "see https://example.com/x now"));
+        CHECK(!has(img, "<https"));
+        free(img);
+        img = render_md("[doc](docs/a.md \"Read me\")", 80);
+        CHECK(has(img, "doc (docs/a.md) (\"Read me\")"));
+        free(img);
+        img = render_md("[web](https://example.com \"Web title\")", 80);
+        CHECK(has(img, "web (https://example.com) (\"Web title\")"));
         free(img);
         char *o = render_md("```c\nint main(void) {\n    return 0;\n}\n```", 80);
         CHECK(has(o, "● int main(void) {\n"));
