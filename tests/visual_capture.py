@@ -814,6 +814,15 @@ def render_subagent():
         send(app, "O", 0.3)                             # sort by status
         settle(app)
         goldens["53-team-grouped"] = frame(app)
+        send(app, " ", 0.2)                             # mark the selected agent
+        send(app, "\x1b[B", 0.2)                        # next row
+        send(app, " ", 0.2)                             # mark it too
+        send(app, "S", 0.3)                             # arm the batch stop
+        assert wait_for(app, "press S again", 2.0), "batch stop confirmation"
+        settle(app)
+        goldens["54-team-batch-confirm"] = frame(app)
+        send(app, "\x1b", 0.3)                          # cancel
+        send(app, "\x1b[A", 0.2)                        # back to the coder row
         send(app, "v", 0.6)                             # open the subagent transcript
         assert wait_for(app, "From main / lead-1 / coder-2", 6.0), "subagent transcript"
         settle(app)

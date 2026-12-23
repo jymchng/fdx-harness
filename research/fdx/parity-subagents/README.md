@@ -290,3 +290,21 @@ Visual golden `52-team-filter-search` shows the team panel narrowed to
 
 Visual golden `53-team-grouped` shows the parent-grouped panel with the
 expanded coder row and its action states.
+
+### Follow-up: batch actions
+
+- `Space` marks/unmarks the selected agent (`▣`/`▢`); `U` clears all marks.
+  Marks are kept by agent name, so search/filter/sort/group changes do not
+  lose them.
+- `P`/`R`/`S` apply pause/resume/stop to every marked agent, or to the
+  selected row when nothing is marked.
+- Stop uses one batch confirmation (`stop N agents? press S again`); `Esc`
+  cancels it.
+- The footer summarizes each result (`stopped 2/2 · lead-1: ok · coder-2:
+  ok`) and is red when any agent failed. The panel refreshes afterwards.
+- `tests/test_subagents` pauses/resumes two children through the same engine
+  APIs the batch uses; `tests/test_ux` covers the status matching the filter
+  uses.
+
+Visual golden `54-team-batch-confirm` shows two marked rows and the armed
+batch stop; the earlier team goldens are regenerated for the mark column.

@@ -1,5 +1,5 @@
 ✻ fdx / Agents                                                          2 agents
-› └ coder-2             coder           Completed   nested                    Ns
+› ▢ └ coder-2           coder           Completed   nested                    Ns
 
 
 

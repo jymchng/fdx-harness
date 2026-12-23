@@ -1003,9 +1003,11 @@ static void draw_team(App *ap, int y0, int rows) {
         if (depth < 0) depth = 0;
         if (depth > 4) depth = 4;
         int sel = (int)i == ap->team_sel;
-        int name_x = 2 + depth * 2;
+        int marked = team_is_marked(ap, name);
+        int name_x = 4 + depth * 2;
         put_text(0, y, sel ? "› " : "  ", ux_color(UXC_ACCENT), 0, W);
-        if (depth) put_text(2, y, "└", FG_GRAY, AT_DIM, W - 2);
+        put_text(2, y, marked ? "▣" : "▢", marked ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W - 2);
+        if (depth) put_text(4, y, "└", FG_GRAY, AT_DIM, W - 4);
         put_text(name_x, y, name, FG_DEFAULT, sel ? AT_REV : AT_BOLD, W - name_x);
         int role_x = name_x + 16;
         if (role_x < 24) role_x = 24;
@@ -1090,9 +1092,12 @@ static void draw_team(App *ap, int y0, int rows) {
         put_right(y0 + rows - 1, "enter apply · esc clear", FG_GRAY, AT_DIM);
     } else if (ap->team_search_ed.buf.len || ap->team_filter != UX_TEAM_ALL) {
         char line[256];
-        snprintf(line, sizeof line, "filter: %s · %s · c clear",
+        snprintf(line, sizeof line, "filter: %s · %s · sort: %s · group: %s%s",
                  ap->team_search_ed.buf.len ? ap->team_search_ed.buf.s : "*",
-                 ux_team_filter_name(ap->team_filter));
+                 ux_team_filter_name(ap->team_filter),
+                 ux_team_sort_name(ap->team_sort),
+                 ux_team_group_name(ap->team_group),
+                 ap->team_nmarked ? " · MARKED" : "");
         char *cut = ellipsize(line, W);
         put_text(0, y0 + rows - 1, cut, FG_GRAY, AT_DIM, W);
         free(cut);

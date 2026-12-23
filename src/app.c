@@ -2596,6 +2596,25 @@ static int team_is_acked(App *ap, const char *name) {
     return 0;
 }
 
+int team_is_marked(App *ap, const char *name) {
+    for (int i = 0; name && i < ap->team_nmarked; i++)
+        if (!strcmp(ap->team_marked[i], name)) return 1;
+    return 0;
+}
+
+static void team_toggle_mark(App *ap, const char *name) {
+    if (!name || !*name) return;
+    for (int i = 0; i < ap->team_nmarked; i++) {
+        if (strcmp(ap->team_marked[i], name) != 0) continue;
+        memmove(&ap->team_marked[i], &ap->team_marked[i + 1],
+                (size_t)(ap->team_nmarked - i - 1) * sizeof ap->team_marked[0]);
+        ap->team_nmarked--;
+        return;
+    }
+    if (ap->team_nmarked < 32)
+        snprintf(ap->team_marked[ap->team_nmarked++], sizeof ap->team_marked[0], "%s", name);
+}
+
 /* Group key for the team panel: parent name ("main" for roots) or status. */
 const char *team_group_key(App *ap, JVal *a) {
     if (ap->team_group == UX_TEAM_GROUP_PARENT) {
@@ -2679,6 +2698,34 @@ void team_refresh_view(App *ap) {
     if (ap->team_sel >= (int)ap->team_view_n)
         ap->team_sel = ap->team_view_n ? (int)ap->team_view_n - 1 : 0;
     if (ap->team_sel < 0) ap->team_sel = 0;
+}
+
+/* Apply one manager operation to every marked agent, or to the selected row
+ * when nothing is marked, and summarize each result in the footer. */
+static void team_apply(App *ap, const char *method, const char *verb) {
+    const char *targets[32];
+    int nt = 0;
+    if (ap->team_nmarked) {
+        for (int i = 0; i < ap->team_nmarked && nt < 32; i++) targets[nt++] = ap->team_marked[i];
+    } else {
+        JVal *a = team_selected_agent(ap);
+        const char *name = j_as_str(j_obj_get(a, "name"), "");
+        if (name[0]) targets[nt++] = name;
+    }
+    if (!nt || !ap->cur) return;
+    Sb res; sb_init(&res);
+    int ok = 0, bad = 0;
+    for (int i = 0; i < nt; i++) {
+        int rc = tui_team_op(ap->cur, method, targets[i]);
+        if (rc == 0) ok++; else bad++;
+        sb_addf(&res, "%s%s: %s", i ? " · " : "", targets[i], rc == 0 ? "ok" : "failed");
+    }
+    snprintf(ap->team_note, sizeof ap->team_note, "%s %d/%d · %s", verb, ok, nt, res.s);
+    ap->team_note_err = bad > 0;
+    sb_free(&res);
+    j_free(ap->team);
+    ap->team = tui_team_fetch(ap->cur);
+    team_refresh_view(ap);
 }
 
 static void team_mark_acked(App *ap, const char *name) {
@@ -3418,12 +3465,12 @@ static void dispatch(App *ap, Key *k) {
             switch (k->code) {
                 case K_UP:
                     if (ap->team_sel > 0) ap->team_sel--;
-                    ap->team_confirm_stop = 0;
+                    ap->team_confirm_stop = 0; ap->team_batch_confirm = 0;
                     ap->team_note[0] = 0;
                     break;
                 case K_DOWN:
                     if (ap->team_sel < (int)n - 1) ap->team_sel++;
-                    ap->team_confirm_stop = 0;
+                    ap->team_confirm_stop = 0; ap->team_batch_confirm = 0;
                     ap->team_note[0] = 0;
                     break;
                 case K_ENTER:
@@ -3484,41 +3531,31 @@ static void dispatch(App *ap, Key *k) {
                     JVal *a = team_selected_agent(ap);
                     const char *name = j_as_str(j_obj_get(a, "name"), "");
                     const char *status = j_as_str(j_obj_get(a, "status"), "");
-                    if (k->cp == 'p' || k->cp == 'P') {
-                        if (tui_team_op(ap->cur, "agent.pause", name) == 0)
-                            snprintf(ap->team_note, sizeof ap->team_note, "%s paused", name);
-                        else
-                            snprintf(ap->team_note, sizeof ap->team_note, "could not pause %s", name);
+                    if (k->cp == ' ') {
+                        team_toggle_mark(ap, name);
+                        snprintf(ap->team_note, sizeof ap->team_note, "marked %d agent%s",
+                                 ap->team_nmarked, ap->team_nmarked == 1 ? "" : "s");
                         ap->team_note_err = 0;
+                    } else if (k->cp == 'u' || k->cp == 'U') {
+                        ap->team_nmarked = 0;
+                        ap->team_batch_confirm = 0;
+                        snprintf(ap->team_note, sizeof ap->team_note, "marks cleared");
+                        ap->team_note_err = 0;
+                    } else if (k->cp == 'p' || k->cp == 'P') {
+                        team_apply(ap, "agent.pause", "paused");
                     } else if (k->cp == 'r' || k->cp == 'R') {
-                        if (!ux_agent_action_enabled(status, 'r')) {
-                            snprintf(ap->team_note, sizeof ap->team_note,
-                                     "resume unavailable while %s", status);
-                            ap->team_note_err = 1;
-                        } else if (tui_team_op(ap->cur, "agent.resume", name) == 0) {
-                            snprintf(ap->team_note, sizeof ap->team_note, "%s resumed", name);
-                            ap->team_note_err = 0;
-                        } else {
-                            snprintf(ap->team_note, sizeof ap->team_note, "could not resume %s", name);
-                            ap->team_note_err = 1;
-                        }
+                        team_apply(ap, "agent.resume", "resumed");
                     } else if (k->cp == 's' || k->cp == 'S') {
-                        if (!ux_agent_action_enabled(status, 's')) {
+                        int count = ap->team_nmarked ? ap->team_nmarked : 1;
+                        if (!ap->team_batch_confirm) {
+                            ap->team_batch_confirm = 1;
                             snprintf(ap->team_note, sizeof ap->team_note,
-                                     "stop unavailable: %s", status);
-                            ap->team_note_err = 1;
-                        } else if (!ap->team_confirm_stop) {
-                            ap->team_confirm_stop = 1;
-                            snprintf(ap->team_note, sizeof ap->team_note,
-                                     "stop %s? press S again", name);
+                                     "stop %d agent%s? press S again", count,
+                                     count == 1 ? "" : "s");
                             ap->team_note_err = 1;
                         } else {
-                            ap->team_confirm_stop = 0;
-                            if (tui_team_op(ap->cur, "agent.stop", name) == 0)
-                                snprintf(ap->team_note, sizeof ap->team_note, "%s stopped", name);
-                            else
-                                snprintf(ap->team_note, sizeof ap->team_note, "could not stop %s", name);
-                            ap->team_note_err = 0;
+                            ap->team_batch_confirm = 0;
+                            team_apply(ap, "agent.stop", "stopped");
                         }
                     } else if (k->cp == 'm' || k->cp == 'M') {
                         if (!ux_agent_action_enabled(status, 'm')) {
@@ -3554,8 +3591,8 @@ static void dispatch(App *ap, Key *k) {
                     break;
                 }
                 case K_ESC:
-                    if (ap->team_confirm_stop) {
-                        ap->team_confirm_stop = 0;
+                    if (ap->team_confirm_stop || ap->team_batch_confirm) {
+                        ap->team_confirm_stop = 0; ap->team_batch_confirm = 0;
                         ap->team_note[0] = 0;
                         ap->dirty = 1;
                     } else {

@@ -143,6 +143,9 @@ typedef struct {
     int team_filter;               /* UX_TEAM_* */
     int team_sort;                 /* UX_TEAM_SORT_* */
     int team_group;                /* UX_TEAM_GROUP_* */
+    char team_marked[32][32];       /* marked agent names, stable across views */
+    int team_nmarked;
+    int team_batch_confirm;        /* S pressed once for a batch stop */
     int team_search_active;        /* "/" query owns the keys */
     Editor team_search_ed;
     int team_confirm_stop;         /* S pressed once: press again to stop */
@@ -270,6 +273,8 @@ void app_build_model_popup(App *ap);
 void team_refresh_view(App *ap);
 /* Group label for a team row (parent name or status group). */
 const char *team_group_key(App *ap, JVal *a);
+/* Is this agent marked for a batch action? */
+int team_is_marked(App *ap, const char *name);
 void app_build_theme_popup(App *ap);
 void app_popup_filter(App *ap);
 void app_popup_close(App *ap);
