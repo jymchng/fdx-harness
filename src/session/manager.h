@@ -27,6 +27,7 @@ typedef struct {
     ManagedSession *v;
     size_t n, cap;
     const Config *cfg;
+    int print_mode;        /* sessions are for `fdx -p` (see PROJECT_PRINT) */
 } SessionManager;
 
 /* Result codes for smgr_init()/smgr_create(): 0 = success, < 0 = failure.

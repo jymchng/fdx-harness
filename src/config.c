@@ -539,35 +539,69 @@ static void settings_apply_themes(Config *c, JVal *themes) {
 }
 static void setting_note_source(Config *c, const char *json_path, int source);
 
+/* May this file use a key that needs `level`? Counts the ones left out. */
+static int settings_may(Config *c, int source, int level, const JVal *key) {
+    if (!key) return 0;
+    if ((source != PERM_SRC_PROJECT && source != PERM_SRC_LOCAL) || c->project_level >= level)
+        return 1;
+    c->project_held++;
+    return 0;
+}
+
+/* A switch that saves the user a question: turning it off is always fine,
+ * turning it on takes a trusted directory. */
+static int settings_switch(Config *c, int source, JVal *v, int current) {
+    int on = j_as_bool(v, current);
+    return !on || on == current || settings_may(c, source, PROJECT_TRUSTED, v) ? on : current;
+}
+
+/* Variables that decide whom fdx trusts or where it finds the user's own
+ * files are not for a project file to set. */
+static int env_key_reserved(const char *k) {
+    static const char *const KEYS[] = {
+        "HOME", "XDG_RUNTIME_DIR", "FDX_TRUST_FILE", "FDX_TRUST_PROJECT_HOOKS",
+        "FDX_PERMISSION_MODE", "FDX_SETTINGS", "FDX_CONFIG", "FDX_AUTH_FILE",
+        "FDX_RUNTIME_DIR", "FDX_SESSION_BIN", "FDX_SSH_BIN", NULL
+    };
+    for (int i = 0; KEYS[i]; i++) if (!strcmp(k, KEYS[i])) return 1;
+    return 0;
+}
+
 static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_src) {
     if (!o || o->t != J_OBJ) return;
+    int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
     const char *model = j_as_str(j_obj_get(o, "model"), "");
     if (model[0]) set_text(c->default_model, sizeof c->default_model, "model", model);
-    const char *prov = j_as_str(j_obj_get(o, "provider"), "");
+    /* where requests and the API key go */
+    JVal *to = j_obj_get(o, "provider");
+    const char *prov = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
     if (prov[0]) set_text(c->provider, sizeof c->provider, "provider", prov);
-    const char *base = j_as_str(j_obj_get(o, "baseUrl"),
-                               j_as_str(j_obj_get(o, "base_url"), ""));
+    to = j_obj_get(o, "baseUrl");
+    if (!to) to = j_obj_get(o, "base_url");
+    const char *base = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
     if (base[0]) set_text(c->provider_base_url, sizeof c->provider_base_url, "base url", base);
     JVal *discover = j_obj_get(o, "discoverModels");
     if (!discover) discover = j_obj_get(o, "discover_models");
-    if (discover) c->discover_models = j_as_bool(discover, c->discover_models);
+    if (settings_may(c, source, PROJECT_PRINT, discover)) c->discover_models = j_as_bool(discover, c->discover_models);
 
     const char *dial = j_as_str(j_obj_get(o, "dialect"), "");
     if (dial[0]) config_set_dialect(c, dial);
-    const char *kenv = j_as_str(j_obj_get(o, "apiKeyEnv"),
-                               j_as_str(j_obj_get(o, "api_key_env"), ""));
+    to = j_obj_get(o, "apiKeyEnv");
+    if (!to) to = j_obj_get(o, "api_key_env");
+    const char *kenv = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
     if (kenv[0]) set_text(c->api_key_env, sizeof c->api_key_env, "API key variable", kenv);
     JVal *provdefs = j_obj_get(o, "providers");
-    if (provdefs) settings_apply_providers(c, provdefs);
+    if (settings_may(c, source, PROJECT_PRINT, provdefs)) settings_apply_providers(c, provdefs);
 
     /* "env" sets process environment variables for this session, exactly
      * like Claude Code's env block; FDX_* also feed the config. */
     JVal *env = j_obj_get(o, "env");
-    if (env && env->t == J_OBJ) {
+    if (settings_may(c, source, PROJECT_PRINT, env) && env->t == J_OBJ) {
         for (size_t i = 0; i < env->n; i++) {
             const char *k = env->keys[i];
             const char *v = j_as_str(env->items[i], "");
             if (!k || !k[0]) continue;
+            if (from_project && env_key_reserved(k)) { c->project_held++; continue; }
             setenv(k, v, 1);
             if (!strcmp(k, "FDX_PROVIDER")) set_text(c->provider, sizeof c->provider, "provider", v);
             else if (!strcmp(k, "FDX_MODEL")) set_text(c->default_model, sizeof c->default_model, "model", v);
@@ -591,7 +625,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     settings_apply_theme_scopes(c, o);
     /* user keybinding overrides: {"keybindings": {"hub": "ctrl+g", ...}} */
     JVal *kb = j_obj_get(o, "keybindings");
-    if (kb && kb->t == J_OBJ) {
+    if (settings_may(c, source, PROJECT_TRUSTED, kb) && kb->t == J_OBJ) {
         for (size_t i = 0; i < kb->n; i++) {
             const char *action = kb->keys[i];
             const char *spec = j_as_str(kb->items[i], "");
@@ -633,32 +667,43 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     if (perms && perms->t == J_OBJ) {
         settings_apply_rule_list(&c->perm_deny,  j_obj_get(perms, "deny"),  source);
         settings_apply_rule_list(&c->perm_ask,   j_obj_get(perms, "ask"),   source);
-        settings_apply_rule_list(&c->perm_allow, j_obj_get(perms, "allow"), source);
-        const char *dm = j_as_str(j_obj_get(perms, "defaultMode"), "");
+        JVal *allow = j_obj_get(perms, "allow");
+        if (settings_may(c, source, PROJECT_TRUSTED, allow))
+            settings_apply_rule_list(&c->perm_allow, allow, source);
+        JVal *dmv = j_obj_get(perms, "defaultMode");
+        const char *dm = settings_may(c, source, PROJECT_TRUSTED, dmv) ? j_as_str(dmv, "") : "";
+        int dmi = ux_mode_from_name(dm);
+        if (source == PERM_SRC_PROJECT && (dmi == UX_MODE_AUTO || dmi == UX_MODE_BYPASS)) {
+            c->project_held++;
+            dm = "";
+        }
         if (dm[0]) {
             snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", dm);
             setting_note_source(c, "permissions.defaultMode", source);
         }
         if ((v = j_obj_get(perms, "autoApproveReads"))) {
-            c->auto_approve_reads = j_as_bool(v, c->auto_approve_reads);
+            c->auto_approve_reads = settings_switch(c, source, v, c->auto_approve_reads);
             setting_note_source(c, "permissions.autoApproveReads", source);
         }
         if ((v = j_obj_get(perms, "autoApproveWrites"))) {
-            c->auto_approve_writes = j_as_bool(v, c->auto_approve_writes);
+            c->auto_approve_writes = settings_switch(c, source, v, c->auto_approve_writes);
             setting_note_source(c, "permissions.autoApproveWrites", source);
         }
         if ((v = j_obj_get(perms, "autoApproveCommands"))) {
-            c->auto_approve_commands = j_as_bool(v, c->auto_approve_commands);
+            c->auto_approve_commands = settings_switch(c, source, v, c->auto_approve_commands);
             setting_note_source(c, "permissions.autoApproveCommands", source);
         }
         if ((v = j_obj_get(perms, "network"))) {
-            c->perm_network = j_as_bool(v, c->perm_network);
+            c->perm_network = settings_switch(c, source, v, c->perm_network);
             setting_note_source(c, "permissions.network", source);
         }
         JVal *db = j_obj_get(perms, "disableBypassPermissionsMode");
-        if (db) c->perm_disable_bypass =
-            (db->t == J_STR && !strcmp(j_as_str(db, ""), "disable")) ||
-            j_as_bool(db, c->perm_disable_bypass);
+        if (db) {
+            int off = (db->t == J_STR && !strcmp(j_as_str(db, ""), "disable")) ||
+                      j_as_bool(db, c->perm_disable_bypass);
+            /* a project file can only add this restriction */
+            c->perm_disable_bypass = off || (from_project && c->perm_disable_bypass);
+        }
     }
     /* "hooks": Claude Code's matcher-group map keyed by lifecycle event.
      * All documented event names are parsed (so /hooks can show them);
@@ -669,7 +714,8 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
             hooks_parse_event(&c->hooks, hooks->keys[i], hooks->items[i], hook_src);
     }
     JVal *trust = j_obj_get(o, "trustProjectHooks");
-    if (trust) c->hooks.trust_project = j_as_bool(trust, c->hooks.trust_project);
+    if (settings_may(c, source, PROJECT_TRUSTED, trust))
+        c->hooks.trust_project = j_as_bool(trust, c->hooks.trust_project);
 }
 
 static void settings_load_file(Config *c, const char *path, int source, HookSource hook_src) {
@@ -689,7 +735,9 @@ static void settings_load_file(Config *c, const char *path, int source, HookSour
     j_free(root);
 }
 
-void config_load_settings(Config *c, const char *project_root) {
+void config_load_settings(Config *c, const char *project_root, int project_level) {
+    c->project_level = project_level;
+    c->project_held = 0;
     char user[1024] = "", proj[1024] = "", local[1024] = "";
     char *home = fs_home_dir();
     snprintf(user, sizeof user, "%s/.config/fdx/settings.json", home);

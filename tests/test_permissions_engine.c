@@ -86,6 +86,34 @@ int main(void) {
     CHECK(access(allowed, F_OK) == 0);
     free(out);
 
+    /* the rule for echo covers neither a command joined to it nor a file
+     * outside the project: the marker is never written */
+    static const char *const JOINED[] = {
+        "echo a; touch joined.txt", "echo a && touch joined.txt", "echo a | tee joined.txt",
+        "echo a\ntouch joined.txt", "echo $(touch joined.txt)", "echo `touch joined.txt`",
+    };
+    char joined[300];
+    snprintf(joined, sizeof joined, "%s/joined.txt", proj);
+    config_perm_add(&cfg.perm_allow, "Bash(printf *)", PERM_SRC_RUNTIME);
+    for (size_t i = 0; i < sizeof JOINED / sizeof JOINED[0]; i++) {
+        char *in = strdup(JOINED[i]);
+        /* not `touch` itself: the deny rule above would stop that one */
+        for (char *t; (t = strstr(in, "touch")) != NULL; ) memcpy(t, "mkdir", 5);
+        out = NULL;
+        rc = engine_tool_execute(&e, "lead", "run", in, NULL, NULL, &out, err, sizeof err);
+        CHECK(rc == -1);
+        CHECK(access(joined, F_OK) != 0);
+        rmdir(joined); unlink(joined);
+        free(out); free(in);
+    }
+    out = NULL;
+    rc = engine_tool_execute(&e, "lead", "run", "printf x > ../fdx-test-perm-outside", NULL, NULL,
+                             &out, err, sizeof err);
+    CHECK(rc == -1);
+    CHECK(access("/tmp/fdx-test-perm-outside", F_OK) != 0);
+    unlink("/tmp/fdx-test-perm-outside");
+    free(out);
+
     /* project/dir allow: a command mentioning the project dir runs without
      * a prompt, while an unrelated path is still not covered by that rule */
     char scoped[400], scopeddir[300];

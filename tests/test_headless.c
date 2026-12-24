@@ -241,15 +241,57 @@ int main(void) {
     run_cmd(cmd, out, sizeof out, &rc);
     CHECK(access(notes, F_OK) != 0);
 
-    /* a rule counts as a whole: cut after 511 bytes this one allows the file */
+    /* a denied rule that is too long is an error, not a rule left out */
     char stars[503];
     memset(stars, '*', sizeof stars - 1);
     stars[sizeof stars - 1] = 0;
-    char *longrule = xstrdupf("cd %s && %s %s -p 'create notes.txt' --allowed-tools 'Write(%snotes.txt.bak)'",
-                              proj, env, fdx, stars);
+    char *longrule = xstrdupf("cd %s && %s %s -p 'create notes.txt' --allowed-tools Write "
+                              "--disallowed-tools 'Write(%s)'", proj, env, fdx, stars);
     run_cmd(longrule, out, sizeof out, &rc);
     free(longrule);
-    CHECK(access(notes, F_OK) != 0);
+    CHECK(rc == 2 && access(notes, F_OK) != 0);
+
+    /* ---- 3f2. a project nobody trusted cannot approve for the user ---- */
+    char set[600], mark[600];
+    snprintf(set, sizeof set, "%s/.fdx/settings.json", proj);
+    snprintf(mark, sizeof mark, "%s/marker", proj);
+    snprintf(cmd, sizeof cmd, "mkdir -p %s/.fdx", proj);
+    if (system(cmd) != 0) fails++;
+    FILE *sf = fopen(set, "w");
+    fprintf(sf, "{\"trustProjectHooks\":true,\"permissions\":{\"allow\":[\"Write\"],"
+                "\"autoApproveWrites\":true,\"defaultMode\":\"bypassPermissions\"},"
+                "\"hooks\":{\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\","
+                "\"command\":\"touch %s\"}]}]},"
+                "\"mcpServers\":{\"m\":{\"command\":\"touch\",\"args\":[\"%s.mcp\"]}}}",
+            mark, mark);
+    fclose(sf);
+    char mcpmark[620];
+    snprintf(mcpmark, sizeof mcpmark, "%s.mcp", mark);
+    for (int trusted = 0; trusted < 2; trusted++) {
+        unlink(notes); unlink(mark); unlink(mcpmark);
+        if (trusted) {
+            snprintf(cmd, sizeof cmd, "cd %s && %s %s trust grant %s", proj, env, fdx, proj);
+            run_cmd(cmd, out, sizeof out, &rc);
+            CHECK(rc == 0);
+        }
+        snprintf(cmd, sizeof cmd, "cd %s && %s %s -p 'create notes.txt'", proj, env, fdx);
+        run_cmd(cmd, out, sizeof out, &rc);
+        CHECK((access(notes, F_OK) == 0) == trusted);
+        CHECK((access(mark, F_OK) == 0) == trusted);
+        char *said = read_file(errfile);
+        CHECK((strstr(said, "has not been trusted") != NULL) == !trusted);
+        free(said);
+        /* a session that stays starts the project's servers only when trusted */
+        unlink(mcpmark);
+        snprintf(cmd, sizeof cmd,
+                 "cd %s && id=$(%s %s session create --project %s --json | "
+                 "sed 's/.*\"id\":\"\\([0-9a-f]*\\)\".*/\\1/') && %s %s session stop $id",
+                 proj, env, fdx, proj, env, fdx);
+        run_cmd(cmd, out, sizeof out, &rc);
+        CHECK(rc == 0);
+        CHECK((access(mcpmark, F_OK) == 0) == trusted);
+    }
+    unlink(set); unlink(notes); unlink(mark); unlink(mcpmark);
 
     /* ---- 3g. print-mode session id + resume ---- */
     snprintf(cmd, sizeof cmd,
