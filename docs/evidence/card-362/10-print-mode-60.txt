@@ -1,0 +1,4 @@
+fdx: 3 hooks of this project do not run (.claude/settings.js
+on, .fdx/settings.json): it was trusted before that covered
+hooks; see `fdx trust grant`
+Hello from the stand-in. You said: say hello

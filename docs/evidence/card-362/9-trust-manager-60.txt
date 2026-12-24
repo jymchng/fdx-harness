@@ -1,0 +1,30 @@
+✻ fdx              /home/user/proj
+
+  Workspace trust
+
+  Current project:
+    /home/user/proj
+    trusted, but its hooks do not run (g changes that)
+  Trust is per canonical directory. A trusted parent does
+
+  Trusted directories:
+  ❯ /home/user/proj
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · r revoke · R reset all · g trust current · ...
