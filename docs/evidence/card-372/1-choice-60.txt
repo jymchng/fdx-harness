@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.148
+ █  ✻   █  session-0bc43829 ✓ · claude-opus-5-5
+ ▜██████▛  /data/workspace/wt/tmp-fdx-372/c160/proj
+
+> what do the notes say
+
+● I look.
+⏺ Read notes  ✓
+
+● done
+
+
+
+
+
+
+
+
+
+
+
+    low                     effort · short tasks, fast and…
+    medium                  effort · a balance of cost and…
+  ❯ high                    effort · work that needs care
+    xhigh                   effort · long and hard tasks
+    Effort · now medium · ←/→ choose · enter save · s this s
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab...

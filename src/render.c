@@ -575,6 +575,8 @@ static int draw_popup(App *ap, int y_bottom) {
     }
     int W = term_w();
     ap->popup_hit_n = 0;
+    int note_y = y_bottom - 1;
+    if (ap->popup.kind == POPUP_EFFORT) y_bottom--;     /* all its rows and the line below */
     int avail = y_bottom - 1;              /* never overwrite the top row */
     if (avail < 2) return 0;
     /* the reference's slash menu is a fixed 5-row window; other pickers get
@@ -690,8 +692,8 @@ static int draw_popup(App *ap, int y_bottom) {
         put_text(4, y_bottom - 1, badge, FG_GRAY, AT_DIM, W - 4);
     }
     if (ap->popup.notice[0]) {
-        clear_row(y_bottom - 1, W);
-        put_text(4, y_bottom - 1, ap->popup.notice, FG_GRAY, AT_DIM, W - 4);
+        clear_row(note_y, W);
+        put_text(4, note_y, ap->popup.notice, FG_GRAY, AT_DIM, W - 4);
     }
     return maxrows;
 }

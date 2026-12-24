@@ -2089,8 +2089,8 @@ static void app_set_effort(App *ap, int level, int session_only) {
 
 /* /effort: the levels the model has. */
 static void app_open_effort(App *ap) {
-    static const char *const WHAT[] = { "", "short tasks, fast and cheap", "a balance of cost and care",
-                                        "work that needs care", "long and hard tasks", "no limit, this session only" };
+    static const char *const WHAT[] = { "", "fast and cheap", "balanced", "work that needs care",
+                                        "long, hard tasks", "this session only" };
     TuiEffort e;
     if (!ap->cur || tui_effort(ap->cur, NULL, &e) != 0) { sys_msg_error(ap, "No session attached."); return; }
     if (!e.levels) { sys_msg_owned(ap, xstrdupf("%s has no effort levels.", e.model[0] ? e.model : "This model")); return; }
@@ -2105,7 +2105,7 @@ static void app_open_effort(App *ap) {
     popup_set_owned(ap, POPUP_EFFORT, items, descs, n);
     ap->popup.sel = (int)sel;
     snprintf(ap->popup.notice, sizeof ap->popup.notice,
-             "Effort · now %s · ←/→ choose · enter save · s this session only · esc cancel",
+             "now %s · enter save · s this session only · esc",
              e.level ? effort_name(e.level) : "auto");
     ap->dirty = 1;
 }

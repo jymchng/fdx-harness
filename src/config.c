@@ -2109,6 +2109,7 @@ int config_effort_save(const char *path, const char *model, const char *level) {
         if (level) j_obj_set(own, "effortLevel", j_str(level));
         else j_free(j_obj_take(own, "effortLevel"));
         if (!own->n) j_free(j_obj_take(all, model));
+        if (!all->n) j_free(j_obj_take(root, "modelSettings"));
         return settings_root_store(path, root);
     }
     if (level) {
