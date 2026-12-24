@@ -193,6 +193,8 @@ typedef struct {
     int next_att_id;
     int hub_sel;
     int trust_sel;                   /* workspace trust prompt: 0 = exit, 1 = trust */
+    int trust_old;                   /* it asks about the hooks of a project trusted before */
+    ProjectHooks trust_ph;           /* what the question says about them */
     int trust_declined;              /* the user declined the trust prompt */
     const McpServerCfg *mcp_ask;     /* the project's server in question */
     char *mcp_ask_others;            /* names of those that .mcp.json has besides, or NULL */
@@ -455,6 +457,7 @@ typedef struct {
     int start_new;                   /* start a session even without a prompt */
     int start_fork;                  /* the picker opens a copy */
     int start_resumed;               /* the options are for a resumed session */
+    int start_prompt_kept;           /* the resumed conversation keeps its own system prompt */
     int start_model;                 /* --model was given; cfg already has it */
 } App;
 

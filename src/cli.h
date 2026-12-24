@@ -8,6 +8,8 @@
 
 #include "util.h"
 
+#define CLI_MAX_MCP 32
+
 typedef struct {
     int help, version;
     int print;                    /* -p: answer and exit */
@@ -20,6 +22,17 @@ typedef struct {
     const char *permission_mode;
     const char *output_format, *input_format;
     int max_turns;                /* 0 = no limit */
+    const char *system, *system_file, *append, *append_file;
+    int snapshot;                 /* --system-prompt-snapshot: 1 on, -1 off, 0 not given */
+    const char *settings;         /* file or JSON */
+    const char *setting_sources;
+    const char *mcp_config[CLI_MAX_MCP];    /* files or JSON */
+    int nmcp_config;
+    int strict_mcp, no_commands, bare;
+    const char *tools;
+    double max_budget;            /* USD, 0 = none */
+    const char *json_schema, *fallback;
+    int partial, no_save;
     Sb allowed, disallowed;       /* comma separated tool rules */
     Sb add_dirs;                  /* folders of --add-dir, resolved, one a line */
     const char *dir;              /* existing folder given as argument */
@@ -30,6 +43,11 @@ typedef struct {
  * has been printed and the result is the exit code. */
 int  cli_parse(int argc, char **argv, CliArgs *out);
 void cli_args_free(CliArgs *a);
+
+/* Read and check the files and JSON of the options that runopts.h passes on
+ * and put them in force for this process. 0 = go on; otherwise the message has
+ * been printed and the result is the exit code. */
+int  cli_run_options(const CliArgs *a);
 
 /* `fdx <command> ...`: argv[0] is the command. Refuses options the command
  * does not have and splits --name=value into two arguments. 0 = go on with

@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.142
+ █  ✻   █  session-3ed4baf0 ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-362/cap/demo
+
+> fix the bug
+
+● Hello from the stand-in. You said: fix the bug
+⏺ Stop hook says: Run the tests before you finish.  ✓
+
+● Hello from the stand-in. You said: Stop hook feedback: Run the tests before you finish.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

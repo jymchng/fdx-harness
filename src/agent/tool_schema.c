@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #endif
 #include "tool_schema.h"
+#include "../runopts.h"
 #include "prompt_cache.h"
 #include "../log.h"
 
@@ -226,18 +227,39 @@ static void add_decl(JVal *arr, const char *name, const char *description,
     j_arr_add(arr, decl);
 }
 
-JVal *tool_schema_build(int anthropic) { return tool_schema_build_for(anthropic, 0); }
+JVal *tool_schema_build(int anthropic) { return tool_schema_build_only(anthropic, 0, NULL); }
 
 JVal *tool_schema_build_for(int anthropic, int print_mode) {
+    return tool_schema_build_only(anthropic, print_mode, NULL);
+}
+
+JVal *tool_schema_build_only(int anthropic, int print_mode, const char *const *names) {
     JVal *arr = j_arr();
     for (size_t i = 0; i < NTOOLS; i++) {
         const ToolDecl *d = &TOOLS[i];
+        size_t k = 0;
+        while (names && names[k] && strcmp(names[k], d->name)) k++;
+        if (names && !names[k]) continue;
         if (print_mode && (!strcmp(d->name, "AskUserQuestion") || !strcmp(d->name, "ExitPlanMode")))
             continue;
+        if (!run_tool_offered(d->name)) continue;
         add_decl(arr, d->name, d->description,
                  j_parse(d->schema, strlen(d->schema)), anthropic);
     }
     return arr;
+}
+
+void tool_schema_add_output(JVal *arr, const JVal *schema, int anthropic) {
+    if (schema)
+        add_decl(arr, STRUCTURED_OUTPUT, "Gives the final answer to the person's request. Call it exactly once, when "
+                 "the work is done, with the whole answer in the form of this schema. Text outside of it is not read.",
+                 prompt_cache_clone(schema), anthropic);
+}
+
+int tool_schema_known(const char *name) {
+    for (size_t i = 0; i < NTOOLS; i++) if (!strcasecmp(TOOLS[i].name, name)) return 1;
+    /* declared only while an MCP server has resources */
+    return !strcasecmp(name, "ListMcpResourcesTool") || !strcasecmp(name, "ReadMcpResourceTool");
 }
 
 /* Documented limits: Messages API names are up to 128 characters; Chat

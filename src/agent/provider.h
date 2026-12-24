@@ -13,9 +13,22 @@
 #include "config.h"
 #include "../ipc/json.h"
 
+/* What the model has to know about plan mode: off, or where the plan goes. */
+typedef enum { PLAN_OFF, PLAN_ASK, PLAN_ANSWER, PLAN_REPORT } PlanTold;
+
 /* How the line begins that tells of an automatic compaction: a message of its
  * own in the conversation, and no part of the answer. */
 #define FDX_COMPACT_NOTE "(Context auto-compacted"
+#define FDX_SWITCH_NOTE  "(Switched to "
+
+/* Why a prompt ended before the model was done. */
+typedef enum {
+    LIMIT_NOT = 0,
+    LIMIT_TURNS,         /* --max-turns */
+    LIMIT_BUDGET,        /* --max-budget-usd */
+    LIMIT_PRICE,         /* the same, and the model has no known price */
+    LIMIT_SCHEMA         /* --json-schema: no answer that fits it */
+} TurnLimit;
 
 typedef struct AgentOps {
     void *ud; /* engine context */
@@ -60,17 +73,52 @@ typedef struct AgentOps {
        tool() with the name mcp__<server>__<tool> and p=JSON arguments. */
     JVal *(*mcp_tools)(void *ud);
 
+    /* Optional: lifecycle hooks around each tool call of the model, with the
+       tool's name and arguments as the model gave them.
+       before_tool: 0 = go on (perhaps with another *in, the old one freed),
+       1 = refused, *out says why, -2 = cancelled.
+       changed_input: other arguments to run the same call with, or NULL;
+       asked after each run.
+       after_tool: for every call that has a result; may replace *out. */
+    int (*before_tool)(void *ud, const char *name, const char *id, JVal **in, char **out);
+    JVal *(*changed_input)(void *ud);
+    void (*after_tool)(void *ud, const char *name, const char *id, const JVal *in,
+                       char **out, int fail);
+    /* Optional: all calls of one reply have a result. *context (malloc'd) goes
+       to the model with them; 1 = the turn ends here. */
+    int (*after_batch)(void *ud, char **context);
+    /* Optional: around an automatic compaction. before: 1 = leave it, else
+       *instructions (malloc'd or NULL) go into the request for the summary.
+       after: text for the model that follows the summary, or NULL. */
+    int (*before_compact)(void *ud, char **instructions);
+    char *(*after_compact)(void *ud, const char *summary);
+    /* Optional: the run ends because the provider failed. type is one of
+       Claude Code's StopFailure types ("rate_limit", ...). */
+    void (*failed)(void *ud, const char *type, const char *details, const char *text);
     /* Optional: the list of skills for the model (malloc'd, "" when there is
        none). Asked at the start of a prompt (start = 1) and between two steps
        (0), where NULL says that nothing new became available. `window` is the
        model's context window in tokens. */
     char *(*skills)(void *ud, long window, int start);
+    /* Optional: does the agent only plan right now? Asked like skills(). */
+    PlanTold (*plan)(void *ud);
     const char *model;  /* the model for this prompt, or NULL */
 
     /* The whole argument object of the call that tool() is asked for, as the
        model sent it; NULL when there is none. For the permission rules. */
     const JVal *input;
 
+    /* Optional: a side question. `system` stands in for the prompt of a coding
+       agent, only the tools named in `only_tools` (NULL-terminated) are
+       offered. */
+    const char *system;
+    const char *const *only_tools;
+
+    /* --max-turns: how many answers of the model this prompt may take, 0 = no
+       such limit. `turns` counts them, turn_limit (TurnLimit) says which limit
+       ended the run. */
+    int max_turns, turns, turn_limit;
+    int subagent;       /* works for another agent: the system prompt is not the person's */
     /* Optional: the id of the conversation message that holds the prompt just
        taken, or of an earlier one when it has none of its own. */
     int (*prompt_msg)(void *ud);

@@ -1,0 +1,22 @@
+$ fdx -p "count the files" --max-budget-usd 0.01 </dev/null;
+ echo exit code $?
+fdx: reached --max-budget-usd (0.01)
+exit code 1
+$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

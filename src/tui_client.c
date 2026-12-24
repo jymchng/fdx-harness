@@ -36,6 +36,7 @@ void tui_free(TuiSession *t) {
     notices_drop(t);
     conv_free(&t->conv);
     ed_free(&t->ed);
+    free(t->terminal_sequence);
     free(t->appr_tool);
     free(t->appr_title);
     free(t->appr_target);
@@ -459,6 +460,8 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             t->retry_note[0] = 0;
             t->status = tui_status_from_str(j_as_str(j_obj_get(pl, "status"), ""));
             if (!strcmp(ev, "agent.started")) t->turns_begun++;
+            t->turns = (int)j_as_long(j_obj_get(pl, "turns"), 0);
+            t->turn_limit = (int)j_as_long(j_obj_get(pl, "limit"), 0);
             if (prev != AG_WORKING && t->status == AG_WORKING) {
                 t->turn_started = now_ms();          /* elapsed timer for the status row */
                 t->turn_output_chars = 0;
@@ -486,6 +489,13 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             snprintf(t->mode, sizeof t->mode, "%s",
                      j_as_str(j_obj_get(pl, "mode"), "default"));
             changed = 1;
+        } else if (!strcmp(ev, "hook.terminal")) {
+            /* only while it is news: events are replayed after an attach */
+            if (time(NULL) - (time_t)j_as_num(j_obj_get(pl, "at"), 0) < 10) {
+                free(t->terminal_sequence);
+                t->terminal_sequence = xstrdup(j_as_str(j_obj_get(pl, "sequence"), ""));
+                changed = 1;
+            }
         } else if (!strcmp(ev, "session.theme_changed")) {
             int override = j_as_bool(j_obj_get(pl, "override"), 0);
             /* A session-level override is not clobbered by a global change. */
@@ -530,6 +540,7 @@ int tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued) {
     JVal *pl = j_obj();
     j_obj_set(pl, "text", j_str(text));
     if (t->goal) j_obj_set(pl, "goal", j_str(t->goal));
+    if (t->max_turns > 0) j_obj_set(pl, "max_turns", j_num(t->max_turns));
     if (attachments && j_arr_len(attachments) > 0)
         j_obj_set(pl, "attachments", attachments);   /* consumed */
     int ok = 0;
@@ -635,6 +646,7 @@ int tui_change_dir_list(TuiSession *t, int add, const char *path, char *said, si
     if (!t->cl || !t->attached) return -1;
     JVal *pl = j_obj(), *resp = NULL;
     j_obj_set(pl, "path", j_str(path));
+    if (add == 1) j_obj_set(pl, "command", j_bool(1));      /* its hooks run for /add-dir alone */
     int ok = 0;
     int rc = ipc_client_request(t->cl, add ? "session.add_dir" : "session.remove_dir", pl, 3000, &ok, &resp);
     const char *note = j_as_str(j_obj_get(resp, ok ? "note" : "message"), "");
@@ -653,7 +665,7 @@ int tui_add_env_dirs(TuiSession *t, char *said, size_t n) {
     unsetenv("FDX_ADD_DIRS");
     int rc = 0;
     for (char *d = strtok_r(all, "\n", &save); d && rc == 0; d = strtok_r(NULL, "\n", &save))
-        if (tui_change_dir_list(t, 1, d, said, n) < 0) rc = -1;
+        if (tui_change_dir_list(t, 2, d, said, n) < 0) rc = -1;
     free(all);
     return rc;
 }
@@ -878,7 +890,9 @@ JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn) {
 }
 
 /* Ask the attached session to switch provider/model (must be idle). */
-int tui_set_model(TuiSession *t, const Config *c) {
+int tui_set_model(TuiSession *t, const Config *c, const char *source, const char *requested,
+                  char *err, size_t errn) {
+    if (errn) err[0] = 0;
     if (!t->cl || !t->attached) return -1;
     JVal *pl = j_obj();
     j_obj_set(pl, "provider", j_str(c->provider));
@@ -887,9 +901,15 @@ int tui_set_model(TuiSession *t, const Config *c) {
         j_obj_set(pl, "base_url", j_str(c->provider_base_url));
     j_obj_set(pl, "dialect", j_str(c->dialect));
     j_obj_set(pl, "api_key_env", j_str(c->api_key_env));
+    j_obj_set(pl, "source", j_str(source));
+    j_obj_set(pl, "requested", j_str(requested));
     int ok = 0;
     JVal *resp = NULL;
-    int rc = ipc_client_request(t->cl, "session.set_model", pl, 1500, &ok, &resp);
+    /* the hooks of the session are asked first, and may take their time */
+    int wait = hooks_wanted(&c->hooks, HOOK_PRE_MODEL_SWITCH) ? 60000 : 1500;
+    int rc = ipc_client_request(t->cl, "session.set_model", pl, wait, &ok, &resp);
+    if (rc == 0 && !ok && errn && !strcmp(j_as_str(j_obj_get(resp, "error"), ""), "blocked"))
+        snprintf(err, errn, "%s", j_as_str(j_obj_get(resp, "message"), ""));
     j_free(resp);
     return (rc == 0 && ok) ? 0 : -1;
 }

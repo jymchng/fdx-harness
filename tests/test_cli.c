@@ -1,6 +1,7 @@
 /* fdx - tests/test_cli.c: the option table. Every option of the command line
  * is used, or refused with exit code 2; none is ignored. */
 #include "../src/cli.h"
+#include "../src/runopts.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,6 +42,13 @@ static int parse_v(char **argv) {
     cli_args_free(&A);
     catch_begin();
     int rc = cli_parse(argc, argv, &A);
+    catch_end();
+    return rc;
+}
+
+static int run_options_of_a(void) {
+    catch_begin();
+    int rc = cli_run_options(&A);
     catch_end();
     return rc;
 }
@@ -109,9 +117,8 @@ static void test_refused(void) {
     }
     /* never a run with fewer limits than the person asked for */
     static char *const limits[] = {
-        "--tools", "--max-budget-usd", "--restricted", "--safe-mode", "--strict-mcp-config",
-        "--setting-sources", "--permission-prompts", "--permission-prompt-tool",
-        "--no-session-persistence", "--settings", "--bare", "--disable-slash-commands"
+        "--restricted", "--safe-mode", "--permission-prompts", "--permission-prompt-tool",
+        "--no-chrome"
     };
     for (size_t i = 0; i < sizeof limits / sizeof *limits; i++) {
         char with_value[80];
@@ -129,13 +136,53 @@ static void test_refused(void) {
     CHECK(parse("-p", "x", "--add-dir", "/usr", "-c") == 0 && A.want_continue);
     CHECK(parse("--add-dir") == 2 && strstr(said, "folder"));
     CHECK(parse("--add-dir", "/no/such", "/usr") == 2 && strstr(said, "'/no/such' is not a directory"));
-    CHECK(parse("--append-system-prompt", "x") == 2 && strstr(said, "not supported yet"));
+    CHECK(parse("--append-subagent-system-prompt", "x") == 2 && strstr(said, "not supported yet"));
     CHECK(parse("--model") == 2 && strstr(said, "needs a value"));
     CHECK(parse("--model", "--name", "x") == 2);
     CHECK(parse("--model=") == 2);
     CHECK(parse("-c=1") == 2);
     CHECK(parse("--continue=1") == 2);
     CHECK(parse("--permission-mode", "strict") == 2 && strstr(said, "strict"));
+}
+
+static void test_run_options(void) {
+    CHECK(parse("--system-prompt", "be brief", "--append-system-prompt", "in French", "hi") == 0);
+    CHECK(same(A.system, "be brief") && same(A.append, "in French") && same(A.prompt, "hi"));
+    CHECK(parse("--system-prompt") == 2 && parse("--system-prompt=") == 2);
+    CHECK(parse("--system-prompt-snapshot", "off", "hi") == 0 && A.snapshot < 0);
+    CHECK(parse("--system-prompt-snapshot", "maybe") == 2 && strstr(said, "maybe"));
+    CHECK(parse("--tools", "", "hi") == 0 && same(A.tools, "") && same(A.prompt, "hi"));
+    CHECK(parse("--tools") == 2);
+    CHECK(parse("--setting-sources=", "hi") == 0 && same(A.setting_sources, ""));
+    CHECK(parse("--mcp-config", "a.json", "b.json", "--strict-mcp-config", "hi") == 0);
+    CHECK(A.nmcp_config == 2 && A.strict_mcp && same(A.prompt, "hi"));
+    CHECK(parse("--mcp-config") == 2);
+
+    /* the parts are checked before anything starts */
+    CHECK(parse("--settings", "{\"model\":\"m\"}", "--tools", "Bash, Read", "--setting-sources", "user,local",
+                "--system-prompt", "S", "--bare") == 0);
+    CHECK(cli_run_options(&A) == 0);
+    const RunOptions *r = run_options();
+    CHECK(same(j_as_str(j_obj_get(r->settings, "model"), ""), "m") && same(r->system, "S"));
+    CHECK(r->sources == (SETTINGS_USER | SETTINGS_LOCAL) && r->bare && r->strict_mcp);
+    CHECK(run_tool_offered("bash") && run_tool_offered("Read") && !run_tool_offered("Edit"));
+    CHECK(!run_tool_offered("run") && run_tool_offered("mcp__a__b"));
+    char *copy = xstrdup(r->text);          /* a session process gets the same */
+    CHECK(run_options_set(copy) == 0 && j_arr_len(run_options()->tools) == 2);
+    free(copy);
+    CHECK(run_options_set("[]") == -1 && run_options()->bare);
+    run_options_set(NULL);
+    CHECK(run_tool_offered("Edit") && !run_options()->text);
+
+    static char *const bad[][2] = {
+        { "--settings", "{oops" }, { "--settings", "/no/such/file" }, { "--settings", "/tmp" },
+        { "--settings", "/dev/zero" }, { "--settings", "[1]" }, { "--mcp-config", "{}" },
+        { "--mcp-config", "/no/such/file" }, { "--system-prompt-file", "/no/such/file" },
+        { "--append-system-prompt-file", "/tmp" }, { "--setting-sources", "user,managed" } };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        CHECK(parse(bad[i][0], bad[i][1]) == 0);
+        CHECK(run_options_of_a() != 0 && strstr(said, bad[i][0]) && !run_options()->text);
+    }
 }
 
 static void test_sessions(void) {
@@ -190,6 +237,7 @@ int main(void) {
     test_prompt_and_folder();
     test_print();
     test_refused();
+    test_run_options();
     test_sessions();
     test_commands();
     if (fails) { printf("test_cli: %d failure(s)\n", fails); return 1; }

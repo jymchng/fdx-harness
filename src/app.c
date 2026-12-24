@@ -16,6 +16,7 @@
 #define _GNU_SOURCE
 #endif
 #include "app.h"
+#include "runopts.h"
 #include "engine/engine.h"
 #include "render.h"
 #include "term.h"
@@ -956,10 +957,10 @@ void app_build_emoji_popup(App *ap) {
 }
 
 void app_build_command_popup(App *ap) {
-    size_t n = ux_command_count();
+    size_t n = run_options()->no_commands ? 0 : ux_command_count();
     JVal *prompts = NULL;
     int pok = 0;
-    if (ap->cur && ap->cur->cl &&
+    if (!run_options()->no_commands && ap->cur && ap->cur->cl &&
         (ipc_client_request(ap->cur->cl, "mcp.prompts", j_obj(), 500, &pok, &prompts) != 0 || !pok)) {
         j_free(prompts);
         prompts = NULL;
@@ -2040,11 +2041,18 @@ void app_choose_model(Config *c, const char *spec) {
 /* Switch provider/model for this process, for sessions it starts and, when it
  * is idle, for the attached one. `session_only` leaves the process default
  * untouched and only updates the attached session (Claude's `s` in /model). */
-static void app_set_model_ex(App *ap, const char *prov, const char *model, int session_only) {
+static void app_set_model_ex(App *ap, const char *prov, const char *model, int session_only,
+                             const char *source) {
     if (!prov[0] || !model[0]) return;
     Config next = ap->cfg;
     resolve_model_config(&next, prov, model);
-    int live = ap->cur ? tui_set_model(ap->cur, &next) : -1;
+    char refused[512] = "";
+    int live = ap->cur ? tui_set_model(ap->cur, &next, source, model, refused, sizeof refused) : -1;
+    if (refused[0]) {
+        sys_msg_error(ap, xstrdupf("A PreModelSwitch hook blocked the switch to %s: %s",
+                                   next.default_model, refused));
+        return;
+    }
     const char *result;
     if (session_only) {
         result = live == 0 ? "session only"
@@ -2076,7 +2084,7 @@ static void app_reset_model_default(App *ap) {
 }
 
 static void app_set_model(App *ap, const char *prov, const char *model) {
-    app_set_model_ex(ap, prov, model, 0);
+    app_set_model_ex(ap, prov, model, 0, "command");
 }
 
 /* Apply the highlighted /model row. session_only leaves the process default
@@ -2117,7 +2125,7 @@ static void app_accept_model_popup(App *ap, int session_only) {
         }
         ap->hub_note_err = 0;
     } else {
-        app_set_model_ex(ap, prov, model, session_only);
+        app_set_model_ex(ap, prov, model, session_only, "picker");
     }
     app_popup_close(ap);
     ap->dirty = 1;
@@ -3148,8 +3156,26 @@ static void cmd_debug(App *ap) {
     sb_free(&b);
 }
 
-/* /cost: what the session has used. fdx has no price table, so this reports
- * tokens (provider-reported when available) instead of a dollar amount. */
+/* All requests since the session started; what is not known is said, not 0. */
+static void cost_total(Sb *b, const JVal *total) {
+    const JVal *models = j_obj_get(total, "models"), *usd = j_obj_get(total, "total_cost_usd");
+    for (size_t i = 0; models && models->t == J_OBJ && i < models->n; i++) {
+        const JVal *m = models->items[i], *in = j_obj_get(m, "inputTokens"), *cost = j_obj_get(m, "costUSD");
+        sb_addf(b, "  %s  ", models->keys[i]);
+        if (in && in->t == J_NUM)
+            sb_addf(b, "%ld input · %ld output · %ld cache read · %ld cache write", j_as_long(in, 0),
+                    j_as_long(j_obj_get(m, "outputTokens"), 0), j_as_long(j_obj_get(m, "cacheReadInputTokens"), 0),
+                    j_as_long(j_obj_get(m, "cacheCreationInputTokens"), 0));
+        else sb_add(b, "tokens not known");
+        if (cost && cost->t == J_NUM) sb_addf(b, " · $%.4f\n", cost->num);
+        else sb_add(b, " · no price known\n");
+    }
+    if (usd && usd->t == J_NUM) sb_addf(b, "  total cost    $%.4f (estimated)\n", usd->num);
+    else if (total) sb_add(b, "  total cost    not known (modelPricing in your settings sets prices)\n");
+}
+
+/* /cost: tokens as the provider reported them, and the cost where the price
+ * is known (usage.c). */
 static void cmd_cost(App *ap) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
@@ -3163,7 +3189,7 @@ static void cmd_cost(App *ap) {
     long cr = j_as_long(j_obj_get(st, "cache_read_tokens"), 0);
     long cw = j_as_long(j_obj_get(st, "cache_write_tokens"), 0);
     Sb b; sb_init(&b);
-    sb_add(&b, "Usage (no price table is configured)\n");
+    sb_add(&b, "Usage\n");
     sb_addf(&b, "  last request  %ld input tokens%s\n", used,
             real > 0 ? " (provider-reported)" : " (estimated)");
     if (cp || cr || cw)
@@ -3171,6 +3197,7 @@ static void cmd_cost(App *ap) {
     if (window > 0)
         sb_addf(&b, "  context       %ld of %ld tokens (%ld%%)\n", used, window,
                 used * 100 / window);
+    cost_total(&b, j_obj_get(st, "total_usage"));
     j_free(st);
     sys_msg(ap, b.s);
     sb_free(&b);
@@ -3910,7 +3937,9 @@ void app_do_command(App *ap, const char *line) {
     const char *canon = ux_command_alias(cmd);
     if (canon) snprintf(cmd, sizeof cmd, "%s", canon);
 
-    if (!strcmp(cmd, "/help")) cmd_help(ap);
+    if (run_options()->no_commands)
+        sys_msg_error(ap, "Commands and skills are off for this run (--disable-slash-commands).");
+    else if (!strcmp(cmd, "/help")) cmd_help(ap);
     else if (!strcmp(cmd, "/keybindings")) sys_msg(ap, ux_keybinding_help());
     else if (!strcmp(cmd, "/clear")) {
         if (ap->cur) { tui_clear_history(ap->cur); sys_msg(ap, "Conversation cleared."); }
@@ -5855,11 +5884,17 @@ static void continue_from_command_line(App *ap) {
     if (ap->state == ST_CONVERSATION && ap->cur && ap->cur->attached) {
         ap->start_resumed = 0;
         ap->start_fork = 0;
+        if (ap->start_prompt_kept || run_prompt_kept(ap->cur->project, ap->cur->id))
+            sys_msg(ap, "This conversation keeps the system prompt it began with until it is compacted. "
+                        "With --system-prompt-snapshot off the new one counts at once.");
+        ap->start_prompt_kept = 0;
         apply_start_name(ap);
         /* a session that was already running has a model and a mode of its own */
-        if (ap->start_model && tui_set_model(ap->cur, &ap->cfg) != 0) {
-            sys_msg_error(ap, "Could not switch the model of this session: it is busy. "
-                              "The prompt was not sent.");
+        char hook[512] = "";
+        if (ap->start_model && tui_set_model(ap->cur, &ap->cfg, "command", ap->cfg.default_model,
+                                             hook, sizeof hook) != 0) {
+            sys_msg_error(ap, xstrdupf("Could not switch the model of this session: %s. "
+                                       "The prompt was not sent.", hook[0] ? hook : "it is busy"));
             if (ap->start_prompt) ed_set_text(&ap->cur->ed, ap->start_prompt);
         } else {
             int mode = ap->start_mode ? ux_mode_from_name(ap->start_mode) : -1;
@@ -6996,6 +7031,7 @@ static void compose_paste(App *ap) {
 /* The few commands that make sense without a session; the rest of the "/"
  * text is a prompt like any other (skills). Returns 1 when it ran one. */
 static int hub_command(App *ap, const char *text) {
+    if (run_options()->no_commands) return 0;
     if (!strcmp(text, "/trust")) trust_manager_open(ap);
     else if (!strcmp(text, "/exit") || !strcmp(text, "/quit")) ap->state = ST_EXIT;
     else if (!strcmp(text, "/resume")) app_open_resume_picker(ap);
@@ -9269,6 +9305,13 @@ int app_run(App *ap) {
 
         /* A session may push a theme change (or another client may). Apply it
          * only to the view that is showing, keeping other sessions' state. */
+        for (size_t i = 0; i < ap->nsess; i++) {
+            char *seq = ap->sess[i]->terminal_sequence;
+            if (!seq) continue;
+            ap->sess[i]->terminal_sequence = NULL;
+            if (hooks_terminal_sequence_ok(seq)) term_pass(seq);
+            free(seq);
+        }
         if (ap->cur && ap->cur->theme_dirty) {
             if (ux_theme_apply_name(ap->cur->theme) >= 0) ap->dirty = 1;
             ap->cur->theme_dirty = 0;

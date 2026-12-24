@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.142
+ █  ✻   █  session-df6d1f84 ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-362/cap/demo
+
+> the password is in config.txt
+⏺ Prompt blocked by a hook  ✗
+  ⎿ No passwords in a prompt, please.
+
+    Original prompt: the password is in config.txt
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

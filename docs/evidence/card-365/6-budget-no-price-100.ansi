@@ -1,0 +1,22 @@
+$ fdx -p hi --model other-1 --max-budget-usd 5 </dev/null; echo exit code $?
+fdx: --max-budget-usd cannot be kept: the price of other-1 is not known; set it with modelPricing in
+ your settings
+exit code 1
+$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

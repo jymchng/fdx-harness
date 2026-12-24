@@ -12,10 +12,21 @@
 /* Owned array: [{name, description, input_schema}] (Anthropic) or
  * [{type:"function", function:{name, description, parameters}}] (OpenAI). */
 JVal *tool_schema_build(int anthropic);
+/* the same with nothing but these (NULL-terminated) */
+JVal *tool_schema_build_only(int anthropic, int print_mode, const char *const *names);
 
 /* The same for a session of `fdx -p`: without the tools that need a person to
- * answer (AskUserQuestion, ExitPlanMode). */
+ * answer (AskUserQuestion, ExitPlanMode). Both leave out what --tools, --bare
+ * and --disable-slash-commands take away (runopts.h). */
 JVal *tool_schema_build_for(int anthropic, int print_mode);
+
+/* 1 when fdx has a tool of this name */
+int tool_schema_known(const char *name);
+
+/* The tool that takes the answer of a run with --json-schema: its input is the
+ * schema. Nothing is added without one. */
+#define STRUCTURED_OUTPUT "StructuredOutput"
+void tool_schema_add_output(JVal *arr, const JVal *schema, int anthropic);
 
 /* Check a model-supplied argument object against the declaration: required
  * arguments must be present and typed values must have the declared type.

@@ -1,0 +1,4 @@
+$ fdx --settings '{"model": oops}' "tidy up"
+fdx: --settings is not supported yet. It restricts what a se
+ssion may do, so fdx does not start without it.
+$

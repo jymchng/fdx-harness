@@ -1,0 +1,26 @@
+    "is_error": false,
+    "permissionMode": "default",
+    "usage": {
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0
+    },
+    "modelUsage": {
+        "standin-1": {
+            "inputTokens": 100,
+            "outputTokens": 20,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "costUSD": null,
+            "costBasis": "unknown"
+        }
+    },
+    "total_cost_usd": null,
+    "duration_api_ms": 92,
+    "num_turns": 1,
+    "duration_ms": 292,
+    "permission_denials": [],
+    "uuid": "6b2d4ecb-68e7-4001-8000-8b016fb00001"
+}
+$

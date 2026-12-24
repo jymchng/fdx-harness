@@ -45,6 +45,7 @@ typedef struct TuiSession {
     /* pending approval payload (agent.approval_required) */
     char *appr_tool, *appr_title, *appr_target, *appr_reason, *appr_preview;
     int appr_destructive;
+    char *terminal_sequence;  /* a hook's, to be written to the terminal */
     int appr_by_rule;          /* an ask rule wants the person's own answer */
     int appr_no_bypass;        /* the session's settings turn bypass mode off */
     int appr_no_auto;          /* and auto mode */
@@ -65,6 +66,8 @@ typedef struct TuiSession {
     int context_pct;         /* used percentage, valid with context_known */
     int context_known;       /* a session reported context metadata */
     unsigned turns_begun;      /* agent.started events seen */
+    int max_turns;             /* sent with every message; 0 = no limit */
+    int turns, turn_limit;     /* how the last turn ended: answers of the model, TurnLimit */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
     char *goal;                 /* /goal, sent with every message; NULL = none */
     long turn_output_chars;     /* streamed reply characters this turn */
@@ -127,7 +130,9 @@ JVal *tui_todos(TuiSession *t);
 /* compact the provider history for /compact [focus]; owned stats or NULL */
 JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn);
 int  tui_rename(TuiSession *t, const char *socket_path, const char *name);
-int  tui_set_model(TuiSession *t, const Config *c);
+/* `err`: why a hook of the session refused, else "". */
+int  tui_set_model(TuiSession *t, const Config *c, const char *source, const char *requested,
+                   char *err, size_t errn);
 /* Set the session-owned permission mode; 0 only when the session accepted. */
 int  tui_set_mode(TuiSession *t, const char *mode);
 /* Add a "deny" or "ask" rule to a running session, attached or not, which

@@ -13,6 +13,7 @@
 #include "../ipc/events.h"
 #include "../config.h"
 #include "../agent/agent.h"
+#include "../agent/agent_hooks.h"
 #include "../agent/mcp.h"
 #include "../engine/engine.h"
 #include <signal.h>
@@ -126,6 +127,7 @@ int  sagent_run_skill(FdxSession *s, const char *name, const char *args, const c
                       char *err, size_t errn, int *queued);
 int  sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal *attachments,
                          const char *from, const char *reply_to, int *queued);
+int  sagent_rename(FdxSession *s, const char *name);
 void sagent_interrupt(FdxSession *s);
 char *sagent_history_json(FdxSession *s);      /* malloc'd JVal-ready JSON array */
 JVal *sagent_history_so_far(FdxSession *s);    /* only what the events told already */
