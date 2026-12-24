@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.131
+ █  ✻   █  session-05e67d5a ✓
+ ▜██████▛  ~/project
+
+> please run ls *.c | head -3
+
+● I'll run ls *.c | head -3 in the project directory. This
+  needs your approval.
+⏺ Ran `ls *.c | head -3`  ✓
+  ⎿ Running command
+
+● Command output:
+
+  Anything above is the raw command output. Ask me to run a
+  fix if it failed.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
