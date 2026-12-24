@@ -524,6 +524,7 @@ static const char *popup_group(int kind) {
         case POPUP_JOB_OUTPUT: return "output";
         case POPUP_EMOJI:    return "emoji";
         case POPUP_AUTOCOMPACT: return "window";
+        case POPUP_EFFORT:   return "effort";
         default:             return NULL;
     }
 }

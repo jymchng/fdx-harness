@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "tui_client.h"
+#include "agent/effort.h"
 #include "runtime/runtime.h"
 #include "util.h"
 #include "log.h"
@@ -276,6 +277,7 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
     const char *hello_model = j_as_str(j_obj_get(hello, "model"), NULL);
     mirror_dirs(t, j_obj_get(hello, "added_dirs"));
     if (hello_model && hello_model[0]) snprintf(t->model, sizeof t->model, "%s", hello_model);
+    snprintf(t->effort, sizeof t->effort, "%s", j_as_str(j_obj_get(hello, "effort"), ""));
     long hello_window = j_as_long(j_obj_get(hello, "context_window"), 0);
     if (hello_window > 0) {
         t->context_window = hello_window;
@@ -887,6 +889,25 @@ JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn) {
         return NULL;
     }
     return resp;
+}
+
+/* Set the effort of the attached session (level NULL: only ask). */
+int tui_effort(TuiSession *t, const char *level, TuiEffort *out) {
+    memset(out, 0, sizeof *out);
+    if (!t || !t->cl || !t->attached) return -1;
+    JVal *pl = j_obj(), *resp = NULL;
+    if (level) j_obj_set(pl, "level", j_str(level));
+    int ok = 0, rc = ipc_client_request(t->cl, "session.set_effort", pl, 1500, &ok, &resp);
+    if (rc == 0 && ok) {
+        snprintf(out->model, sizeof out->model, "%s", j_as_str(j_obj_get(resp, "model"), ""));
+        out->levels = (unsigned)j_as_long(j_obj_get(resp, "levels"), 0);
+        out->level = effort_parse(j_as_str(j_obj_get(resp, "effort"), ""));
+        out->wanted = effort_parse(j_as_str(j_obj_get(resp, "wanted"), ""));
+        out->from = (int)j_as_long(j_obj_get(resp, "from"), 0);
+        snprintf(t->effort, sizeof t->effort, "%s", effort_name(out->level));
+    }
+    j_free(resp);
+    return rc == 0 && ok ? 0 : -1;
 }
 
 /* Ask the attached session to switch provider/model (must be idle). */

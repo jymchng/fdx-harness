@@ -248,9 +248,10 @@ Claude Code specifics `[DOCS]`:
 | `context: fork`, `agent`, `background` | The skill's text is the task of a new agent. `Explore` is the role researcher, `Plan` planner, `general-purpose` (the default) coder; fdx's own role names work too. In the background a skill the person ran sends its report to the session as a message; one the model ran is collected with `wait_agent`. `background: false`, and always in `fdx -p`: the prompt waits. |
 | `paths` | Globs relative to the project (`*`, `**`, `?`, `{a,b}`), not in command files. |
 | `` !`command` ``, ` ```! ` | See below. |
-| `${CLAUDE_SKILL_DIR}`, `${CLAUDE_PROJECT_DIR}`, `${CLAUDE_SESSION_ID}` | In the body; also in the two fields with rules. |
+| `${CLAUDE_SKILL_DIR}`, `${CLAUDE_PROJECT_DIR}`, `${CLAUDE_SESSION_ID}`, `${CLAUDE_EFFORT}` | In the body; also in the two fields with rules. |
 | `license`, `compatibility`, `metadata` | Accepted, no effect, as documented. |
-| `effort`, `hooks`, `shell: powershell`, `${CLAUDE_EFFORT}`, a field that does not exist | No effect. `/skills` and the row of the skill name them. |
+| `effort` | The level until the prompt ends, or of the agent of `context: fork`. |
+| `hooks`, `shell: powershell`, a field that does not exist | No effect. `/skills` and the row of the skill name them. |
 
 ### Commands in a body
 
