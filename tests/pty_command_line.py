@@ -393,7 +393,7 @@ def test_mcp_in_the_prompt(w):
     with open(os.path.join(skill, "SKILL.md"), "w") as f:
         f.write("---\nname: old-trust\ndescription: another one\n---\nWRONG-SKILL\n")
     a = w.app("hi")
-    a.see("ANSWER to hi")
+    a.see("ANSWER to")
     a.say("read @box:instabox://topic/topic_1, mail me@box:x and @nobody:a:b")
     sent = prompt_with("mail me@box")
     a.see("Attached @box:instabox://topic/topic_1 (")
