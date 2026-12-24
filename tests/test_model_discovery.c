@@ -186,28 +186,28 @@ static void test_config_parsing(void) {
 
     write_settings("{\"discoverModels\":true}");
     config_defaults(&c);
-    config_load_settings(&c, NULL);
+    config_load_settings(&c, NULL, PROJECT_TRUSTED);
     CHECK(c.discover_models == 1);
 
     write_settings("{\"discover_models\":true}");
     config_defaults(&c);
-    config_load_settings(&c, NULL);
+    config_load_settings(&c, NULL, PROJECT_TRUSTED);
     CHECK(c.discover_models == 1);
 
     write_settings("{\"discoverModels\":false}");
     config_defaults(&c);
-    config_load_settings(&c, NULL);
+    config_load_settings(&c, NULL, PROJECT_TRUSTED);
     CHECK(c.discover_models == 0);
 
     write_settings("{\"discoverModels\":true}");
     setenv("FDX_DISCOVER_MODELS", "false", 1);
     config_defaults(&c);
-    config_load_settings(&c, NULL);
+    config_load_settings(&c, NULL, PROJECT_TRUSTED);
     CHECK(c.discover_models == 0);          /* env wins */
 
     setenv("FDX_DISCOVER_MODELS", "1", 1);
     config_defaults(&c);
-    config_load_settings(&c, NULL);
+    config_load_settings(&c, NULL, PROJECT_TRUSTED);
     CHECK(c.discover_models == 1);
 
     unsetenv("FDX_DISCOVER_MODELS");
@@ -215,13 +215,13 @@ static void test_config_parsing(void) {
     /* dialect and key env from settings and env */
     write_settings("{\"dialect\":\"anthropic\",\"apiKeyEnv\":\"GW_ENV\"}");
     config_defaults(&c);
-    config_load_settings(&c, NULL);
+    config_load_settings(&c, NULL, PROJECT_TRUSTED);
     CHECK(!strcmp(c.dialect, "anthropic"));
     CHECK(!strcmp(c.api_key_env, "GW_ENV"));
     setenv("FDX_DIALECT", "openai", 1);
     setenv("FDX_API_KEY_ENV", "ENV_KEY", 1);
     config_defaults(&c);
-    config_load_settings(&c, NULL);
+    config_load_settings(&c, NULL, PROJECT_TRUSTED);
     CHECK(!strcmp(c.dialect, "openai"));       /* env wins */
     CHECK(!strcmp(c.api_key_env, "ENV_KEY"));
     unsetenv("FDX_DIALECT");
@@ -433,7 +433,7 @@ static void test_popup_rows(void) {
                    "\"baseUrl\":\"https://openai-agt.wasmer.app\"}");
     Config c;
     config_defaults(&c);
-    config_load_settings(&c, NULL);
+    config_load_settings(&c, NULL, PROJECT_TRUSTED);
     CHECK(!strcmp(c.default_model, "gpt-6-luna"));
     CHECK(!strcmp(c.provider, "anthropic"));
 
@@ -457,7 +457,7 @@ static void test_popup_rows(void) {
                    "\"dialect\":\"anthropic\",\"apiKeyEnv\":\"GW_API_KEY\","
                    "\"models\":[\"gpt-6-luna\",\"gpt-6-luna\",\"gpt-7\"]}}}");
     config_defaults(&c);
-    config_load_settings(&c, NULL);
+    config_load_settings(&c, NULL, PROJECT_TRUSTED);
     CHECK(!strcmp(c.provider, "gw"));
     CHECK(!strcmp(c.provider_base_url, "https://openai-agt.wasmer.app"));
     CHECK(!strcmp(c.dialect, "anthropic"));
