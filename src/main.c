@@ -811,13 +811,11 @@ static int trust_prompt(App *ap) {
     ap->trust_sel = 0;
     ap->trust_parent_found = trust_parent_trusted(ap->root, ap->trust_parent,
                                                   sizeof ap->trust_parent);
-    for (int first = 1;; first = 0) {
+    msleep(300);                    /* a "y" typed ahead is no answer: only keys */
+    term_discard_input();           /* from here on, with the question drawn, are */
+    for (;;) {
         ap->dirty = 1;
         ui_render(ap);
-        if (first) {                /* a "y" typed ahead, or before anybody */
-            msleep(300);            /* can have read the question, is no answer */
-            term_discard_input();
-        }
         Key k;
         if (!term_read_key(&k, -1)) {
             if (term_eof()) return 0;
@@ -877,7 +875,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ap.subagent_follow = 1;
     pthread_mutex_init(&ap.smgr_mx, NULL);
     config_load(&ap.cfg, NULL);
-    config_load_settings(&ap.cfg, ap.root ? ap.root : NULL);
+    config_load_settings(&ap.cfg, NULL, PROJECT_UNTRUSTED);   /* the project comes after the trust question */
     snprintf(ap.workspace_id, sizeof ap.workspace_id, "%s", getenv("FDX_WORKSPACE_ID") ? getenv("FDX_WORKSPACE_ID") : "");
     snprintf(ap.board_id, sizeof ap.board_id, "%s", getenv("FDX_BOARD_ID") ? getenv("FDX_BOARD_ID") : "");
     {   /* East Asian Ambiguous width: config wins, else the locale decides */

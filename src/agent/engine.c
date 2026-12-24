@@ -988,7 +988,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
      * A deny always stops the tool, even in bypass mode or when the TUI
      * would auto-accept; ask forces a prompt; allow skips it. With no
      * matching rule the mode/class behaviour below applies. */
-    PermDecision pd = perm_evaluate(c->cfg, name, p ? p : "");
+    PermDecision pd = perm_evaluate_in(c->cfg, a_root(c), name, p ? p : "");
     if (pd == PERM_DENY) {
         *fail = 1;
         *out = xstrdup("Operation denied by a permission rule.");
@@ -1041,7 +1041,8 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         char *remember_key = perm_remember_key(name, p);
         int allowed = (in_own_workspace && cls == PC_WRITE && !destructive) ||
                       allowlisted ||
-                      (plan_read_only && !destructive && !network) ||
+                      (plan_read_only && !destructive && !network &&
+                       perm_command_inside(p ? p : "", a_root(c))) ||
                       (!destructive && !network && perm_allows(c->cfg, cls));
         if (pd == PERM_ALLOW && !destructive) allowed = 1;
         if (pd == PERM_ASK) allowed = 0;

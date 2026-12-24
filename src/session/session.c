@@ -316,7 +316,8 @@ int sess_run(FdxSession *s) {
 
     /* ---- MCP servers (stdio discovery + tool calls through the engine) ---- */
     s->mcp = mcp_set_new();
-    mcp_config_load(s->mcp, s->project);
+    /* a server is a command to start: not from a directory nobody trusted */
+    mcp_config_load(s->mcp, s->cfg.project_level >= PROJECT_PRINT ? s->project : NULL);
     {
         int mtools = mcp_discover(s->mcp, 0);
         log_msg(LOG_INFO, "MCP: %d configured server(s), %d tool(s)",

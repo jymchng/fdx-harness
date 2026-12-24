@@ -167,6 +167,11 @@ typedef struct Config {
     /* user-configurable lifecycle hooks (Claude Code settings.json shape) */
     HookSet hooks;
 
+    /* what the project's own settings files may do (PROJECT_*), and how many
+     * of their keys were left out because of it */
+    int project_level;
+    int project_held;
+
     /* where each /config row's effective value came from (CONFIG_SCOPE_*) */
     unsigned char setting_source[16];
 } Config;
@@ -194,7 +199,18 @@ int  config_load(Config *c, const char *explicit_path);
  * (lifecycle hook matcher groups, see engine/hooks.h) and
  * "trustProjectHooks" (allow project/local hooks to run). Environment
  * variables keep their per-key precedence after the files are applied. */
-void config_load_settings(Config *c, const char *project_root);
+void config_load_settings(Config *c, const char *project_root, int project_level);
+
+/* The files in <project>/.fdx come with the project, so what they may do
+ * depends on whether the user trusts the directory (trust.h):
+ *   PROJECT_UNTRUSTED  only what restricts (deny and ask rules, switches
+ *                      turned off) and how things look
+ *   PROJECT_PRINT      `fdx -p` in a directory that is not trusted: also env,
+ *                      model, provider and MCP servers, as in the reference;
+ *                      nothing that answers a permission question
+ *   PROJECT_TRUSTED    everything, except that the shared project file never
+ *                      starts a session in auto or bypassPermissions mode */
+enum { PROJECT_UNTRUSTED = 0, PROJECT_PRINT, PROJECT_TRUSTED };
 
 /* ---- /config settings rows (shared by the TUI popup and tests) ---- */
 

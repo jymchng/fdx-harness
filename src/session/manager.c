@@ -236,6 +236,7 @@ static int spawn_session(SessionManager *m, const char *id, const char *project,
         argv[ac++] = (char *)"--task";
         argv[ac++] = (char *)task;
     }
+    if (m->print_mode) argv[ac++] = (char *)"--print";
     argv[ac] = NULL;
     int search_path = (strchr(bin, '/') == NULL);
     long maxfd = sysconf(_SC_OPEN_MAX);
