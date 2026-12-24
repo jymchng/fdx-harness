@@ -37,6 +37,8 @@ typedef struct TuiSession {
     /* local mirror of the server conversation */
     Conv conv;
     Editor ed;
+    struct TuiNotice *notices; /* own notices, while the mirror is replaced */
+    size_t nnotices;
     int mirror_msg_id;         /* currently streamed agent message id */
     int text_open;
 
