@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <limits.h>
 #include <math.h>
 #include <ctype.h>
 
@@ -82,7 +83,10 @@ const char *j_as_str(const JVal *v, const char *dflt) { return v && v->t == J_ST
 double j_as_num(const JVal *v, double dflt) { return v && v->t == J_NUM ? v->num : dflt; }
 int j_as_bool(const JVal *v, int dflt) { return v && v->t == J_BOOL ? v->boolean : dflt; }
 long j_as_long(const JVal *v, long dflt) {
-    if (!v || v->t != J_NUM) return dflt;
+    if (!v || v->t != J_NUM || isnan(v->num)) return dflt;
+    /* the cast is undefined outside the range of long */
+    if (v->num >= (double)LONG_MAX) return LONG_MAX;
+    if (v->num <= (double)LONG_MIN) return LONG_MIN;
     return (long)v->num;
 }
 
@@ -122,7 +126,7 @@ void j_escape_sb(Sb *sb, const char *s, size_t n) {
 
 static void j_dump_num(Sb *sb, double d) {
     if (isnan(d) || isinf(d)) { sb_add(sb, "null"); return; }
-    if (d == (long long)d && fabs(d) < 9.0e15) {
+    if (fabs(d) < 9.0e15 && d == (long long)d) {
         sb_addf(sb, "%lld", (long long)d);
     } else {
         char tmp[64];
@@ -247,11 +251,14 @@ static char *jp_string(JP *p) {
                             cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
                         } else { cp = 0xFFFD; }                  /* lone surrogate */
                     } else if (cp >= 0xDC00 && cp <= 0xDFFF) cp = 0xFFFD;
+                    if (cp == 0) cp = 0xFFFD;   /* it would end the string here */
                     jp_utf8_emit(&sb, cp);
                     break;
                 }
                 default: p->err = 1; sb_free(&sb); return NULL;
             }
+        } else if (c == 0) {
+            jp_utf8_emit(&sb, 0xFFFD);          /* as above */
         } else {
             sb_addch(&sb, (char)c);
         }
@@ -259,6 +266,39 @@ static char *jp_string(JP *p) {
     p->err = 1;
     sb_free(&sb);
     return NULL;
+}
+
+typedef struct { const char *key; size_t at; } KeyAt;
+
+static int key_cmp(const void *a, const void *b) {
+    const KeyAt *x = a, *y = b;
+    int c = strcmp(x->key, y->key);
+    return c ? c : (x->at > y->at) - (x->at < y->at);
+}
+
+/* Parsing appends without a search, which would take hours for an object of a
+ * million keys. Here the last value of a repeated key takes the first place. */
+static void obj_dedupe(JVal *o) {
+    if (o->n < 2) return;
+    KeyAt *k = xmalloc(o->n * sizeof *k);
+    for (size_t i = 0; i < o->n; i++) k[i] = (KeyAt){ o->keys[i], i };
+    qsort(k, o->n, sizeof *k, key_cmp);
+    size_t first = 0;
+    for (size_t i = 1; i < o->n; i++) {
+        if (strcmp(k[first].key, k[i].key)) { first = i; continue; }
+        JVal *old = o->items[k[first].at];
+        o->items[k[first].at] = o->items[k[i].at];
+        o->items[k[i].at] = NULL;
+        j_free(old);
+    }
+    free(k);
+    size_t n = 0;
+    for (size_t i = 0; i < o->n; i++) {
+        if (!o->items[i]) { free(o->keys[i]); continue; }
+        o->keys[n] = o->keys[i];
+        o->items[n++] = o->items[i];
+    }
+    o->n = n;
 }
 
 static JVal *jp_object(JP *p) {
@@ -277,12 +317,13 @@ static JVal *jp_object(JP *p) {
         jp_ws(p);
         JVal *val = jp_value(p);
         if (!val) { free(key); j_free(obj); return NULL; }
-        j_obj_set(obj, key, val);
-        free(key);
+        j_grow(obj);
+        obj->keys[obj->n] = key;
+        obj->items[obj->n++] = val;
         jp_ws(p);
         if (p->pos >= p->len) { j_free(obj); p->err = 1; return NULL; }
         if (p->s[p->pos] == ',') { p->pos++; continue; }
-        if (p->s[p->pos] == '}') { p->pos++; return obj; }
+        if (p->s[p->pos] == '}') { p->pos++; obj_dedupe(obj); return obj; }
         j_free(obj); p->err = 1; return NULL;
     }
 }

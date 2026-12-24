@@ -80,9 +80,9 @@ static int rm_tree(const char *path) {
     int rc = 0;
     while ((e = readdir(d)) != NULL) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-        char child[1024];
-        snprintf(child, sizeof child, "%s/%s", path, e->d_name);
+        char *child = path_join(path, e->d_name);
         if (rm_tree(child) != 0) rc = -1;
+        free(child);
     }
     closedir(d);
     if (rmdir(path) != 0) rc = -1;
@@ -161,6 +161,7 @@ void fdxs_ssh_error_tail(const char *stderr_text, char *out, size_t n) {
                        !(stderr_text[i] == 0x1b && stderr_text[i + 1] == '\\')) i++;
                 if (stderr_text[i] == 0x1b) i++;
             }
+            if (!stderr_text[i]) break;       /* the text ends inside the sequence */
             continue;
         }
         if (ch == '\n' || ch == '\r') { clean[w++] = '\n'; continue; }
@@ -291,11 +292,13 @@ int fdxs_find(const char *handle) {
 
 /* ---- spawn ---- */
 
-/* Single-quote one shell word (remote commands are executed by a shell). */
-static void shell_quote(const char *in, char *out, size_t n) {
+/* Single-quote one shell word (remote commands are executed by a shell).
+ * -1 when it does not fit. */
+static int shell_quote(const char *in, char *out, size_t n) {
     size_t k = 0;
     if (k + 1 < n) out[k++] = '\'';
-    for (const char *p = in; *p && k + 5 < n; p++) {
+    const char *p = in;
+    for (; *p && k + 5 < n; p++) {
         if (*p == '\'') {
             memcpy(out + k, "'\\''", 4);
             k += 4;
@@ -305,6 +308,7 @@ static void shell_quote(const char *in, char *out, size_t n) {
     }
     if (k + 1 < n) out[k++] = '\'';
     out[k] = 0;
+    return *p ? -1 : 0;
 }
 
 static int valid_ssh_host(const char *host) {
@@ -515,6 +519,14 @@ int fdxs_ssh_spawn(const Config *cfg, const char *host, const char *project,
     }
     if (!ssh_options_allowed(ssh_options, err, errn)) return -1;
     if (!project || !*project) { snprintf(err, errn, "project is required"); return -1; }
+    /* a cut path or task would start another project or task over there */
+    char qproj[2100], qtask[2100];
+    if (shell_quote(project, qproj, sizeof qproj) != 0 ||
+        shell_quote(task ? task : "", qtask, sizeof qtask) != 0) {
+        snprintf(err, errn, "remote command is too long");
+        return -1;
+    }
+    if (j_arr_len(ssh_options) > 48) { snprintf(err, errn, "too many ssh_options"); return -1; }
 
     FdxRuntimeDir main_rt;
     if (runtime_dir_init(&main_rt) != 0) { snprintf(err, errn, "runtime directory unavailable"); return -1; }
@@ -536,9 +548,6 @@ int fdxs_ssh_spawn(const Config *cfg, const char *host, const char *project,
     snprintf(rdir, sizeof rdir, "/tmp/fdx-ssh-%s", id);
     snprintf(remote, sizeof remote, "%s/sockets/%s.sock", rdir, id);
 
-    char qproj[2100], qtask[2100];
-    shell_quote(project, qproj, sizeof qproj);
-    shell_quote(task ? task : "", qtask, sizeof qtask);
     char remote_cmd[4096];
     int cl = snprintf(remote_cmd, sizeof remote_cmd,
         "umask 077; d=%s; mkdir -m 700 -p \"$d\"; p=; "

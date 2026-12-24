@@ -76,16 +76,27 @@ static void cfg_apply(McpServerCfg *c, JVal *v, const char *scope) {
         c->disabled = 1;
         return;
     }
+    JVal *args = j_obj_get(v, "args");
+    JVal *envs = j_obj_get(v, "env");
+    /* never start a server with a part of what the file says */
+    if (strlen(cmd) >= sizeof c->command ||
+        (args && args->t == J_ARR && args->n > FDX_MCP_MAX_ARGS) ||
+        (envs && envs->t == J_OBJ && envs->n > FDX_MCP_MAX_ARGS)) {
+        log_msg(LOG_WARN, "mcp: server '%s': command longer than %zu bytes or more than "
+                "%d arguments or variables, disabled",
+                c->name, sizeof c->command - 1, FDX_MCP_MAX_ARGS);
+        c->disabled = 1;
+        return;
+    }
     snprintf(c->command, sizeof c->command, "%s", cmd);
 
-    JVal *args = j_obj_get(v, "args");
     if (args && args->t == J_ARR) {
         for (size_t i = 0; i < j_arr_len(args) && c->nargs < FDX_MCP_MAX_ARGS; i++) {
             JVal *a = j_arr_get(args, i);
             if (a && a->t == J_STR) c->args[c->nargs++] = xstrdup(a->str);
         }
     }
-    JVal *env = j_obj_get(v, "env");
+    JVal *env = envs;
     if (env && env->t == J_OBJ) {
         for (size_t i = 0; i < env->n && c->nenv < FDX_MCP_MAX_ARGS; i++) {
             const char *k = env->keys[i];
@@ -120,6 +131,10 @@ static void config_load_file(McpSet *m, const char *path, const char *scope) {
             const char *name = servers->keys[i];
             JVal *v = servers->items[i];
             if (!name || !name[0] || !v || v->t != J_OBJ) continue;
+            if (strlen(name) >= sizeof m->srv[0].cfg.name) {
+                log_msg(LOG_WARN, "mcp: server name too long, ignored: %s", name);
+                continue;
+            }
             McpServerCfg *c = cfg_find(m, name);
             if (!c) {
                 if (m->n >= FDX_MCP_MAX_SERVERS) {
@@ -258,6 +273,8 @@ static int mcp_server_start(McpServer *s) {
     close(out[1]);
     s->pid = (int)pid;
     s->in_fd = in[1];
+    /* a server that does not read must not hold the session: see mcp_write_all */
+    fcntl(s->in_fd, F_SETFL, fcntl(s->in_fd, F_GETFL) | O_NONBLOCK);
     s->out_fd = out[0];
     s->alive = 1;
     s->initialized = 0;
@@ -290,8 +307,11 @@ static void mcp_server_stop(McpServer *s) {
     s->alive = 0;
 }
 
-/* write that never lets a closed server pipe kill the caller */
-static int mcp_write_all(McpServer *s, const char *buf, size_t n) {
+/* write that never lets a closed server pipe kill the caller, and gives up
+ * after timeout_ms or a cancel when the server does not read */
+static int mcp_write_all(McpServer *s, const char *buf, size_t n, int timeout_ms,
+                         volatile int *cancel) {
+    int64_t deadline = now_ms() + timeout_ms;
     sigset_t set, old, pending;
     sigemptyset(&set);
     sigaddset(&set, SIGPIPE);
@@ -302,6 +322,13 @@ static int mcp_write_all(McpServer *s, const char *buf, size_t n) {
         ssize_t w = write(s->in_fd, buf + off, n - off);
         if (w < 0) {
             if (errno == EINTR) continue;
+            if (errno == EAGAIN && now_ms() < deadline && !(cancel && *cancel)) {
+                struct pollfd p = { .fd = s->in_fd, .events = POLLOUT, .revents = 0 };
+                poll(&p, 1, 100);
+                continue;
+            }
+            if (errno == EAGAIN)
+                log_msg(LOG_WARN, "mcp: '%s' does not read its input", s->cfg.name);
             if (errno == EPIPE) {
                 sigpending(&pending);
                 if (sigismember(&pending, SIGPIPE)) {
@@ -315,11 +342,14 @@ static int mcp_write_all(McpServer *s, const char *buf, size_t n) {
         off += (size_t)w;
     }
     pthread_sigmask(SIG_SETMASK, &old, NULL);
-    if (rc != 0) s->alive = 0;
+    /* cancelled before the first byte: the stream is still in step */
+    if (rc != 0 && !(off == 0 && cancel && *cancel)) s->alive = 0;
     return rc;
 }
 
-static int mcp_send(McpServer *s, JVal *msg) {
+#define MCP_NOTE_TIMEOUT_MS 2000   /* messages nobody waits for */
+
+static int mcp_send(McpServer *s, JVal *msg, int timeout_ms, volatile int *cancel) {
     if (!s->alive || s->in_fd < 0) return -1;
     char *js = j_dump(msg);
     if (!js) return -1;
@@ -329,7 +359,7 @@ static int mcp_send(McpServer *s, JVal *msg) {
         Sb line; sb_init(&line);
         sb_addn(&line, js, n);
         sb_addch(&line, '\n');
-        rc = mcp_write_all(s, line.s, line.len);
+        rc = mcp_write_all(s, line.s, line.len, timeout_ms, cancel);
         sb_free(&line);
     } else {
         log_msg(LOG_WARN, "mcp: '%s': outgoing message too large (%zu bytes)",
@@ -346,7 +376,7 @@ static int mcp_next_line(McpServer *s, char **line, int timeout_ms,
     if (!s->alive) return -1;
     int64_t deadline = now_ms() + timeout_ms;
     for (;;) {
-        char *nl = s->rbuf.s ? strchr(s->rbuf.s, '\n') : NULL;
+        char *nl = s->rbuf.len ? memchr(s->rbuf.s, '\n', s->rbuf.len) : NULL;
         if (nl) {
             size_t n = (size_t)(nl - s->rbuf.s);
             if (n && s->rbuf.s[n - 1] == '\r') n--;
@@ -389,7 +419,7 @@ static void mcp_reply_error(McpServer *s, JVal *id, int code, const char *msg) {
     j_obj_set(err, "code", j_num(code));
     j_obj_set(err, "message", j_str(msg));
     j_obj_set(o, "error", err);
-    mcp_send(s, o);
+    mcp_send(s, o, MCP_NOTE_TIMEOUT_MS, NULL);
     j_free(o);
 }
 
@@ -401,7 +431,7 @@ static void mcp_notify_cancelled(McpServer *s, long id) {
     j_obj_set(o, "method", j_str("notifications/cancelled"));
     j_obj_set(params, "requestId", j_num((double)id));
     j_obj_set(o, "params", params);
-    mcp_send(s, o);
+    mcp_send(s, o, MCP_NOTE_TIMEOUT_MS, NULL);
     j_free(o);
 }
 
@@ -418,11 +448,11 @@ static int mcp_request_cancel(McpServer *s, const char *method, JVal *params,
     j_obj_set(req, "id", j_num((double)id));
     j_obj_set(req, "method", j_str(method));
     if (params) j_obj_set(req, "params", params);
-    int rc = mcp_send(s, req);
+    int64_t deadline = now_ms() + timeout_ms;
+    int rc = mcp_send(s, req, timeout_ms, cancel);
     j_free(req);
     if (rc != 0) return -1;
 
-    int64_t deadline = now_ms() + timeout_ms;
     int bad = 0;
     for (;;) {
         int64_t left = deadline - now_ms();
@@ -447,7 +477,9 @@ static int mcp_request_cancel(McpServer *s, const char *method, JVal *params,
             continue;
         }
         long rid = j_as_long(idv, -1);
-        if (rid != id) {                  /* server-initiated request */
+        /* The server numbers its own requests: one of them can carry the id
+         * we wait for, and is still not the answer. */
+        if (rid != id || rm[0]) {         /* server-initiated request */
             if (rm[0]) mcp_reply_error(s, idv, -32601, "method not supported by fdx");
             j_free(v);
             continue;
@@ -498,7 +530,7 @@ static int mcp_initialize(McpServer *s, int timeout_ms) {
     JVal *note = j_obj();
     j_obj_set(note, "jsonrpc", j_str("2.0"));
     j_obj_set(note, "method", j_str("notifications/initialized"));
-    int rc = mcp_send(s, note);
+    int rc = mcp_send(s, note, timeout_ms, NULL);
     j_free(note);
     if (rc != 0) return -1;
     s->initialized = 1;
@@ -537,6 +569,17 @@ static int mcp_add_tool(McpSet *m, McpServer *s, JVal *t) {
     return 1;
 }
 
+/* The next page, or "" at the end. A cut cursor would ask for another page. */
+static void next_cursor(McpServer *s, JVal *res, char *cursor, size_t n) {
+    const char *next = j_as_str(j_obj_get(res, "nextCursor"), "");
+    if (strlen(next) >= n) {
+        log_msg(LOG_WARN, "mcp: '%s': page cursor too long, the rest is not listed",
+                s->cfg.name);
+        next = "";
+    }
+    snprintf(cursor, n, "%s", next);
+}
+
 static int mcp_fetch_tools(McpSet *m, McpServer *s, int timeout_ms) {
     char cursor[512] = "";
     int added = 0;
@@ -552,8 +595,7 @@ static int mcp_fetch_tools(McpSet *m, McpServer *s, int timeout_ms) {
         if (tools && tools->t == J_ARR)
             for (size_t i = 0; i < j_arr_len(tools); i++)
                 added += mcp_add_tool(m, s, j_arr_get(tools, i));
-        snprintf(cursor, sizeof cursor, "%s",
-                 j_as_str(j_obj_get(res, "nextCursor"), ""));
+        next_cursor(s, res, cursor, sizeof cursor);
         j_free(res);
         if (!cursor[0]) break;
     }
@@ -565,6 +607,10 @@ static int mcp_add_resource(McpSet *m, McpServer *s, JVal *r) {
     if (!uri[0] || s->nresources >= FDX_MCP_MAX_RESOURCES_PER_SERVER) return 0;
     if (m->nresource >= FDX_MCP_MAX_RESOURCES) {
         log_msg(LOG_WARN, "mcp: resource limit %d reached", FDX_MCP_MAX_RESOURCES);
+        return 0;
+    }
+    if (strlen(uri) >= FDX_MCP_MAX_URI) {
+        log_msg(LOG_WARN, "mcp: '%s': resource address too long, skipped", s->cfg.name);
         return 0;
     }
     for (int k = 0; k < s->nresources; k++)
@@ -595,8 +641,7 @@ static int mcp_fetch_resources(McpSet *m, McpServer *s, int timeout_ms) {
         if (list && list->t == J_ARR)
             for (size_t i = 0; i < j_arr_len(list); i++)
                 added += mcp_add_resource(m, s, j_arr_get(list, i));
-        snprintf(cursor, sizeof cursor, "%s",
-                 j_as_str(j_obj_get(res, "nextCursor"), ""));
+        next_cursor(s, res, cursor, sizeof cursor);
         j_free(res);
         if (!cursor[0]) break;
     }
@@ -608,6 +653,10 @@ static int mcp_add_prompt(McpSet *m, McpServer *s, JVal *r) {
     if (!name[0] || s->nprompts >= FDX_MCP_MAX_PROMPTS_PER_SERVER) return 0;
     if (m->nprompt >= FDX_MCP_MAX_PROMPTS) {
         log_msg(LOG_WARN, "mcp: prompt limit %d reached", FDX_MCP_MAX_PROMPTS);
+        return 0;
+    }
+    if (strlen(name) >= sizeof s->prompts[0].name) {
+        log_msg(LOG_WARN, "mcp: '%s': prompt name too long, skipped", s->cfg.name);
         return 0;
     }
     for (int k = 0; k < s->nprompts; k++)
@@ -637,8 +686,7 @@ static int mcp_fetch_prompts(McpSet *m, McpServer *s, int timeout_ms) {
         if (list && list->t == J_ARR)
             for (size_t i = 0; i < j_arr_len(list); i++)
                 added += mcp_add_prompt(m, s, j_arr_get(list, i));
-        snprintf(cursor, sizeof cursor, "%s",
-                 j_as_str(j_obj_get(res, "nextCursor"), ""));
+        next_cursor(s, res, cursor, sizeof cursor);
         j_free(res);
         if (!cursor[0]) break;
     }
@@ -955,11 +1003,10 @@ static int mcp_call_locked(McpSet *m, const char *full_name, const char *args_js
         return -1;
     }
     McpServer *s = NULL;
-    for (int i = 0; i < m->n && !s; i++) {
-        char sn[64];
-        mcp_sanitize_name(m->srv[i].cfg.name, sn, sizeof sn);
-        if (!strcmp(sn, mt->server)) s = &m->srv[i];
-    }
+    /* the owner of the entry: two names can look the same once sanitized */
+    for (int i = 0; i < m->n && !s; i++)
+        for (int k = 0; k < m->srv[i].ntools && !s; k++)
+            if (&m->srv[i].tools[k] == mt) s = &m->srv[i];
     if (!s || !s->alive) {
         if (err && errn) snprintf(err, errn, "MCP server '%s' is not connected", mt->server);
         return -1;
@@ -1028,8 +1075,9 @@ static int mcp_call_locked(McpSet *m, const char *full_name, const char *args_js
         } else if (!strcmp(type, "image") || !strcmp(type, "audio")) {
             const char *mime = j_as_str(j_obj_get(item, "mimeType"), "application/octet-stream");
             const char *data = j_as_str(j_obj_get(item, "data"), "");
-            size_t n = strlen(data), bytes = n / 4 * 3;
-            while (n && data[n - 1] == '=') { bytes--; n--; }
+            size_t n = strlen(data);
+            while (n && data[n - 1] == '=') n--;
+            size_t bytes = n / 4 * 3 + (n % 4) * 3 / 4;
             snprintf(label, sizeof label, "[%s %s, ~%zu bytes - not rendered]",
                      type, mime, bytes);
             truncated |= mcp_result_add(&text, label, limit);

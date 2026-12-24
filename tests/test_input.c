@@ -4,9 +4,11 @@
 #include "../src/input.h"
 #include "../src/text.h"
 #include "../src/term.h"
+#include "../src/util.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 #include <unistd.h>
 #include <sys/stat.h>
 
@@ -522,7 +524,69 @@ static void test_shell_job_parse(void) {
     CHECK(ed_shell_job_parse("echo jobs", &kind, &job) == 1 && kind == ED_SHELL_RUN);
 }
 
+/* ---- the terminal's side: bytes on standard input to keys ---- */
+
+static int feed_fd;
+static void feed(const char *s, size_t n) { CHECK(write(feed_fd, s, n) == (ssize_t)n); }
+static int next_key(Key *k) { return term_read_key(k, 20); }
+
+static void on_alarm(int sig) {
+    (void)sig;
+    static const char m[] = "FAIL test_input: term_read_key() does not return\n";
+    if (write(2, m, sizeof m - 1) < 0) _exit(2);
+    _exit(1);
+}
+
+static void test_terminal_keys(void) {
+    int fd[2], old = dup(0);
+    CHECK(pipe(fd) == 0);
+    dup2(fd[0], 0);
+    close(fd[0]);
+    feed_fd = fd[1];
+    signal(SIGALRM, on_alarm);
+    alarm(20);
+    Key k;
+
+    /* a click is a press and a release, each a key of its own */
+    feed("\033[<0;12;5M\033[<0;12;5m", 20);
+    CHECK(next_key(&k) == 1 && k.code == K_MOUSE && k.cp == (4u << 16 | 11));
+    CHECK(next_key(&k) == 1 && k.code == K_MOUSEREL);
+    CHECK(next_key(&k) == 0);
+
+    /* half a sequence with nothing behind it once held the program for ever:
+     * Alt+[ and a byte of a Latin-1 terminal */
+    feed("\033[", 2);
+    CHECK(next_key(&k) == 0);
+    feed("\xE9", 1);
+    CHECK(next_key(&k) == 1 && k.code == K_CHAR && k.cp == 0xFFFD);
+    feed("a", 1);
+    CHECK(next_key(&k) == 1 && k.code == K_CHAR && k.cp == 'a');
+
+    /* a paste of any length: its end marker can fall between two reads */
+    for (size_t n = 495; n < 520; n++) {
+        char *p = xmalloc(n + 13);
+        memcpy(p, "\033[200~", 6);
+        memset(p + 6, 'p', n);
+        memcpy(p + 6 + n, "\033[201~", 6);
+        feed(p, n + 12);
+        size_t len = 0;
+        CHECK(next_key(&k) == 1 && k.code == K_PASTE);
+        CHECK(term_paste(&len) && len == n && strlen(term_paste(NULL)) == n);
+        feed("z", 1);
+        CHECK(next_key(&k) == 1 && k.code == K_CHAR && k.cp == 'z');
+        free(p);
+    }
+    feed("\033[200~a\0b\033[201~", 15);       /* a NUL is left out */
+    CHECK(next_key(&k) == 1 && k.code == K_PASTE && !strcmp(term_paste(NULL), "ab"));
+
+    alarm(0);
+    close(feed_fd);
+    dup2(old, 0);
+    close(old);
+}
+
 int main(void) {
+    test_terminal_keys();
     test_send_kind();
     test_shell_mode();
     test_shell_submit();

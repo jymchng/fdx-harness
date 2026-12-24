@@ -133,13 +133,12 @@ static int rule_match(const char *rule, const char *tool, const char *cc,
         return 0;
     if (!open) return 1;
 
-    char spec[512];
     size_t sl = strlen(open + 1);
     if (sl && open[1 + sl - 1] == ')') sl--;
-    if (sl >= sizeof spec) sl = sizeof spec - 1;
-    memcpy(spec, open + 1, sl);
-    spec[sl] = 0;
-    return glob_match(spec, target ? target : "");
+    char *spec = xstrndup(open + 1, sl);      /* whole: a cut rule is another rule */
+    int hit = glob_match(spec, target ? target : "");
+    free(spec);
+    return hit;
 }
 
 static int rules_match(char **rules, size_t n, const char *tool,

@@ -126,14 +126,15 @@ int fs_write_file(const char *path, const char *data, size_t len) {
     return w == len ? 0 : -1;
 }
 int fs_mkdir_p(const char *path) {
-    char tmp[1024];
-    snprintf(tmp, sizeof tmp, "%s", path);
+    char *tmp = xstrdup(path);      /* whole: a cut path is another folder */
     size_t l = strlen(tmp);
     if (l && tmp[l - 1] == '/') tmp[l - 1] = 0;
-    for (char *p = tmp + 1; *p; p++) {
-        if (*p == '/') { *p = 0; mkdir(tmp, 0755); *p = '/'; }
+    for (char *p = tmp; *p; p++) {
+        if (p > tmp && *p == '/') { *p = 0; mkdir(tmp, 0755); *p = '/'; }
     }
-    return (mkdir(tmp, 0755) == 0 || errno == EEXIST) ? 0 : -1;
+    int rc = (mkdir(tmp, 0755) == 0 || errno == EEXIST) ? 0 : -1;
+    free(tmp);
+    return rc;
 }
 
 static int cmp_pstr(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
@@ -339,6 +340,15 @@ char *xstrdupf(const char *fmt, ...) {
     if (need > 0) vsnprintf(out, (size_t)need + 1, fmt, ap2);
     va_end(ap2);
     return out;
+}
+
+void sb_add_shell_word(Sb *b, const char *s) {
+    sb_addch(b, '\'');
+    for (; *s; s++) {
+        if (*s == '\'') sb_add(b, "'\\''");
+        else sb_addch(b, *s);
+    }
+    sb_addch(b, '\'');
 }
 
 char *utf8_sanitize(const char *s, size_t n) {

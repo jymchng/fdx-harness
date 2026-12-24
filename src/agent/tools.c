@@ -180,6 +180,10 @@ ToolResult tool_create_file(const char *root, const char *rel, const char *data)
     return rc == 0 ? tr_ok(NULL) : tr_err("cannot create file: %s", rel);
 }
 
+/* The edit tools work on C strings: a file with a NUL byte would lose
+ * everything behind it, so they refuse such a file. */
+static int is_binary(const char *data, size_t len) { return memchr(data, 0, len) != NULL; }
+
 ToolResult tool_edit_file(const char *root, const char *rel, const char *old, const char *new) {
     char *abs;
     if (tools_validate_path(root, rel, &abs) != 0)
@@ -187,6 +191,7 @@ ToolResult tool_edit_file(const char *root, const char *rel, const char *old, co
     char *data = NULL; size_t len = 0;
     if (fs_read_file(abs, &data, &len) != 0) { free(abs); return tr_err("cannot read file: %s", rel); }
     free(abs);
+    if (is_binary(data, len)) { free(data); return tr_err("%s is a binary file; edit it with a command", rel); }
     char *pos = strstr(data, old);
     if (!pos) { free(data); return tr_err("search text not found in %s", rel); }
     Sb out; sb_init(&out);
@@ -289,19 +294,40 @@ static int glob_class(const char *cls, char ch, const char **end) {
     return neg ? !matched : matched;
 }
 
+#define PATTERN_MAX 4096             /* bytes of a glob or regular expression */
+
 /* Shell-style glob: '*' and '?' stay inside one path component, "**" crosses
  * directories, '[...]' is a character class and '\' escapes. */
-static int glob_match(const char *pat, const char *s) {
+typedef struct {
+    const char *pat, *s;             /* the whole pattern and text */
+    size_t width;
+    unsigned char *seen;             /* pairs that do not match, or NULL */
+} GlobMemo;
+
+static int glob_at(GlobMemo *g, const char *pat, const char *s);
+
+/* The pairs that failed are kept: without them a pattern like *a*a*a*a*b
+ * takes a time that doubles with each star. */
+static int glob_try(GlobMemo *g, const char *pat, const char *s) {
+    if (!g->seen) return glob_at(g, pat, s);
+    unsigned char *seen = &g->seen[(size_t)(pat - g->pat) * g->width + (size_t)(s - g->s)];
+    if (*seen) return 0;
+    int hit = glob_at(g, pat, s);
+    if (!hit) *seen = 1;
+    return hit;
+}
+
+static int glob_at(GlobMemo *g, const char *pat, const char *s) {
     while (*pat) {
         if (*pat == '*') {
             int dstar = pat[1] == '*';
             const char *p = pat + 1;
             while (*p == '*') p++;
             if (dstar && *p == '/') {
-                if (glob_match(p + 1, s)) return 1;   /* double-star slash matches zero dirs */
+                if (glob_try(g, p + 1, s)) return 1;   /* double-star slash matches zero dirs */
             }
             for (const char *t = s; ; t++) {
-                if (glob_match(p, t)) return 1;
+                if (glob_try(g, p, t)) return 1;
                 if (!*t) return 0;
                 if (!dstar && *t == '/') return 0;
             }
@@ -326,6 +352,16 @@ static int glob_match(const char *pat, const char *s) {
     return *s == 0;
 }
 
+static int glob_match(const char *pat, const char *s) {
+    size_t pn = strlen(pat) + 1, sn = strlen(s) + 1;
+    int stars = 0;
+    for (const char *p = pat; *p; p++) stars += *p == '*';
+    GlobMemo g = { pat, s, sn, stars > 2 ? xcalloc(pn, sn) : NULL };
+    int hit = glob_at(&g, pat, s);
+    free(g.seen);
+    return hit;
+}
+
 /* Match a file path against a pattern: patterns with a slash match the whole
  * relative path, bare patterns match the file name at any depth (ripgrep). */
 static int glob_match_rel(const char *pattern, const char *rel) {
@@ -344,6 +380,7 @@ static int glob_hit_cmp(const void *a, const void *b) {
 
 ToolResult tool_glob(const char *root, const char *pattern, const char *base) {
     if (!pattern || !*pattern) return tr_err("empty glob pattern");
+    if (strlen(pattern) > PATTERN_MAX) return tr_err("the pattern is longer than %d bytes", PATTERN_MAX);
     char *abs = NULL;
     const char *b = (base && *base && strcmp(base, ".")) ? base : NULL;
     if (b) {
@@ -385,6 +422,60 @@ ToolResult tool_glob(const char *root, const char *pattern, const char *base) {
     return tr_ok(out.s);
 }
 
+/* regcomp() writes out each x{m,n} m to n times, nested ones multiplied, and
+ * calls itself for each parenthesis: a short pattern can take all memory or
+ * the whole stack. This counts the characters it would have to write. */
+static int regex_too_heavy(const char *p) {
+    enum { DEPTH = 100, WEIGHT = 20000 };
+    long sum[DEPTH + 1] = { 0 }, last[DEPTH + 1] = { 0 };
+    int d = 0;
+    for (; *p; p++) {
+        if (*p == '(') {
+            if (d == DEPTH) return 1;
+            d++;
+            sum[d] = last[d] = 0;
+            continue;
+        }
+        if (*p == ')' && d) {
+            long w = sum[d] + last[d] + 1;
+            d--;
+            sum[d] += last[d];
+            last[d] = w;
+        } else if (*p == '{' && p[1] >= '0' && p[1] <= '9') {
+            long m = 0;
+            for (p++; *p && *p != '}'; p++) {
+                long v = 0;
+                while (*p >= '0' && *p <= '9') { if (v < WEIGHT) v = v * 10 + (*p - '0'); p++; }
+                if (v > m) m = v;
+                if (*p != ',') break;
+            }
+            if (!*p) return 0;                /* regcomp() reports it */
+            last[d] *= m ? m : 1;
+        } else {
+            if (*p == '\\' && p[1]) p++;
+            else if (*p == '[') {             /* a class is one character */
+                const char *q = p + 1;
+                if (*q == '^') q++;
+                if (*q == ']') q++;
+                while (*q && *q != ']') {
+                    if (*q == '[' && (q[1] == ':' || q[1] == '.' || q[1] == '=')) {
+                        char c = q[1];
+                        for (q += 2; *q && !(*q == c && q[1] == ']'); q++) {}
+                        if (*q) q++;
+                    }
+                    if (*q) q++;
+                }
+                if (!*q) return 0;
+                p = q;
+            }
+            sum[d] += last[d];
+            last[d] = 1;
+        }
+        if (sum[d] + last[d] > WEIGHT) return 1;
+    }
+    return 0;
+}
+
 ToolResult tool_grep(const char *root, const char *pattern, const GrepOpts *opts,
                      int *nmatch) {
     GrepOpts o;
@@ -394,6 +485,10 @@ ToolResult tool_grep(const char *root, const char *pattern, const GrepOpts *opts
     if (o.head_limit <= 0) o.head_limit = 250;
     int numbers = o.line_numbers < 0 ? o.mode == 0 : o.line_numbers;
     if (!pattern || !*pattern) return tr_err("empty search pattern");
+    if (strlen(pattern) > PATTERN_MAX) return tr_err("the pattern is longer than %d bytes", PATTERN_MAX);
+    if (o.glob && strlen(o.glob) > PATTERN_MAX) return tr_err("the glob is longer than %d bytes", PATTERN_MAX);
+    if (regex_too_heavy(pattern))
+        return tr_err("the regular expression repeats or nests too much; use a simpler one");
 
     regex_t re;
     int flags = REG_EXTENDED | REG_NOSUB;
@@ -478,6 +573,7 @@ static ToolResult edit_strict(const char *root, const char *rel, const char *old
     char *data = NULL; size_t len = 0;
     if (fs_read_file(abs, &data, &len) != 0) { free(abs); return tr_err("cannot read file: %s", rel); }
     free(abs);
+    if (is_binary(data, len)) { free(data); return tr_err("%s is a binary file; edit it with a command", rel); }
 
     size_t n = 0;
     for (const char *p = data; (p = strstr(p, old)) != NULL; p += strlen(old)) n++;
@@ -849,16 +945,6 @@ static void web_cache_put(const char *url, const char *text) {
     pthread_mutex_unlock(&g_web_cache_mx);
 }
 
-/* one shell word in single quotes */
-static void sb_add_shell_word(Sb *b, const char *s) {
-    sb_addch(b, '\'');
-    for (; *s; s++) {
-        if (*s == '\'') sb_add(b, "'\\''");
-        else sb_addch(b, *s);
-    }
-    sb_addch(b, '\'');
-}
-
 /* Read-only http(s) fetch. The URL is shell-quoted and validated; the network
  * policy is enforced by the engine before this runs. */
 ToolResult tool_web_fetch(const char *url) {
@@ -1146,6 +1232,7 @@ ToolResult tool_patch_file(const char *root, const char *rel, const char *ops_js
     char *data = NULL; size_t len = 0;
     if (fs_read_file(abs, &data, &len) != 0) { free(abs); return tr_err("cannot read file: %s", rel); }
     free(abs);
+    if (is_binary(data, len)) { free(data); return tr_err("%s is a binary file; edit it with a command", rel); }
     JVal *ops = j_parse(ops_json, strlen(ops_json));
     if (!ops || ops->t != J_ARR) { free(data); j_free(ops); return tr_err("patch must be a JSON array of ops"); }
     Sb out; sb_init(&out);

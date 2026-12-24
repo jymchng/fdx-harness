@@ -77,7 +77,7 @@ typedef struct {
     JVal *tools;         /* tool declarations for this dialect */
     unsigned long next_call; /* ids for calls the endpoint sent without one */
     char url[512];
-    char key[512];
+    char key[8192];
     /* context accounting, guarded by hx (read by /context from the session
      * thread while the agent thread appends to the history) */
     pthread_mutex_t hx;
@@ -121,7 +121,7 @@ static long header_retry_after(const char *path) {
         while (*p == ' ' || *p == '\t') p++;
         char *end = NULL;
         long v = strtol(p, &end, 10);
-        if (end != p && v >= 0) out = v * 1000;
+        if (end != p && v >= 0) out = (v < 86400 ? v : 86400) * 1000;
     }
     fclose(fp);
     return out;
@@ -163,7 +163,7 @@ static int curl_stream(const char *url, const char *key, int anthropic,
 
     /* The credential header goes through curl's stdin ("-H @-"): argv is
      * visible to every local process. It always fits in the pipe buffer. */
-    char auth[600];
+    char auth[8300];
     snprintf(auth, sizeof auth, anthropic ? "x-api-key: %s\n"
                                           : "authorization: Bearer %s\n", key ? key : "");
     int op[2], ap[2];
@@ -191,7 +191,8 @@ static int curl_stream(const char *url, const char *key, int anthropic,
         snprintf(dataarg, sizeof dataarg, "@%s", tmp);
         /* -w appends the final status as a marker line after the body; the
          * stream reader strips it before on_line ever sees it. */
-        execlp("curl", "curl", "-sS", "-N", "--max-time", "180", "-X", "POST", url,
+        execlp("curl", "curl", "-sS", "-N", "--max-time", "180", "-X", "POST",
+               "-g", "--url", url,
                "-H", "content-type: application/json", "-H", "@-",
                "-H", anthropic ? "anthropic-version: 2023-06-01"
                                : "accept: text/event-stream",

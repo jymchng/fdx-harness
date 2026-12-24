@@ -79,6 +79,29 @@ static char *trim_dup(const char *s, size_t n) {
     return xstrndup(s, n);
 }
 
+/* A setting that does not fit keeps its former value: a cut address, model or
+ * variable name is another address, model or variable. */
+static void set_text(char *dst, size_t n, const char *what, const char *val) {
+    if (strlen(val) >= n) {
+        fprintf(stderr, "fdx: ignoring a %s longer than %zu bytes\n", what, n - 1);
+        return;
+    }
+    memmove(dst, val, strlen(val) + 1);
+}
+
+/* A comma-separated list keeps the whole entries that fit. */
+static void set_list(char *dst, size_t n, const char *what, const char *val) {
+    size_t len = strlen(val);
+    if (len >= n) {
+        len = n - 1;
+        while (len && val[len] != ',') len--;
+        fprintf(stderr, "fdx: %s longer than %zu bytes: its last entries are ignored\n",
+                what, n - 1);
+    }
+    memmove(dst, val, len);
+    dst[len] = 0;
+}
+
 static void config_set_dialect(Config *c, const char *val) {
     if (!val || !*val) return;
     if (!strcasecmp(val, "anthropic")) snprintf(c->dialect, sizeof c->dialect, "anthropic");
@@ -115,11 +138,11 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         else if (!strcmp(key, "show_timestamps")) c->show_timestamps = bval;
         else if (!strcmp(key, "auto_scroll")) c->auto_scroll = bval;
     } else if (!strcmp(section, "agent")) {
-        if (!strcmp(key, "default_model")) snprintf(c->default_model, sizeof c->default_model, "%s", val);
-        else if (!strcmp(key, "provider")) snprintf(c->provider, sizeof c->provider, "%s", val);
-        else if (!strcmp(key, "base_url")) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", val);
+        if (!strcmp(key, "default_model")) set_text(c->default_model, sizeof c->default_model, "model", val);
+        else if (!strcmp(key, "provider")) set_text(c->provider, sizeof c->provider, "provider", val);
+        else if (!strcmp(key, "base_url")) set_text(c->provider_base_url, sizeof c->provider_base_url, "base url", val);
         else if (!strcmp(key, "dialect")) config_set_dialect(c, val);
-        else if (!strcmp(key, "api_key_env")) snprintf(c->api_key_env, sizeof c->api_key_env, "%s", val);
+        else if (!strcmp(key, "api_key_env")) set_text(c->api_key_env, sizeof c->api_key_env, "API key variable", val);
         else if (!strcmp(key, "discover_models")) c->discover_models = bval;
         else if (!strcmp(key, "max_iterations")) c->max_iterations = ival > 0 ? ival : 50;
         else if (!strcmp(key, "max_concurrent_agents")) c->max_concurrent_agents = ival > 0 ? ival : 4;
@@ -170,11 +193,11 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         else if (!strcmp(key, "auto_approve_commands")) c->auto_approve_commands = bval;
     } else if (!strcmp(section, "web")) {
         if (!strcmp(key, "search_url"))
-            snprintf(c->web_search_url, sizeof c->web_search_url, "%s", val);
+            set_text(c->web_search_url, sizeof c->web_search_url, "web search url", val);
         else if (!strcmp(key, "search_allow_domains"))
-            snprintf(c->web_search_allow, sizeof c->web_search_allow, "%s", val);
+            set_list(c->web_search_allow, sizeof c->web_search_allow, "web search allow list", val);
         else if (!strcmp(key, "search_deny_domains"))
-            snprintf(c->web_search_deny, sizeof c->web_search_deny, "%s", val);
+            set_list(c->web_search_deny, sizeof c->web_search_deny, "web search deny list", val);
     } else if (!strcmp(section, "sessions")) {
         if (!strcmp(key, "max_sessions")) c->max_sessions = ival > 0 ? ival : 8;
         else if (!strcmp(key, "max_clients_per_session")) c->max_clients_per_session = ival > 0 ? ival : 4;
@@ -247,21 +270,21 @@ static int env_bool(const char *v, int dflt) {
 
 static void apply_env_overrides(Config *c) {
     const char *pe = getenv("FDX_PROVIDER");
-    if (pe && *pe) snprintf(c->provider, sizeof c->provider, "%s", pe);
+    if (pe && *pe) set_text(c->provider, sizeof c->provider, "provider", pe);
     const char *me = getenv("FDX_MODEL");
-    if (me && *me) snprintf(c->default_model, sizeof c->default_model, "%s", me);
+    if (me && *me) set_text(c->default_model, sizeof c->default_model, "model", me);
     const char *be = getenv("FDX_BASE_URL");
-    if (be && *be) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", be);
+    if (be && *be) set_text(c->provider_base_url, sizeof c->provider_base_url, "base url", be);
     const char *de = getenv("FDX_DIALECT");
     if (de && *de) config_set_dialect(c, de);
     const char *ke = getenv("FDX_API_KEY_ENV");
-    if (ke && *ke) snprintf(c->api_key_env, sizeof c->api_key_env, "%s", ke);
+    if (ke && *ke) set_text(c->api_key_env, sizeof c->api_key_env, "API key variable", ke);
     const char *wsu = getenv("FDX_WEB_SEARCH_URL");
-    if (wsu && *wsu) snprintf(c->web_search_url, sizeof c->web_search_url, "%s", wsu);
+    if (wsu && *wsu) set_text(c->web_search_url, sizeof c->web_search_url, "web search url", wsu);
     const char *wsa = getenv("FDX_WEB_SEARCH_ALLOW_DOMAINS");
-    if (wsa) snprintf(c->web_search_allow, sizeof c->web_search_allow, "%s", wsa);
+    if (wsa) set_list(c->web_search_allow, sizeof c->web_search_allow, "web search allow list", wsa);
     const char *wsd = getenv("FDX_WEB_SEARCH_DENY_DOMAINS");
-    if (wsd) snprintf(c->web_search_deny, sizeof c->web_search_deny, "%s", wsd);
+    if (wsd) set_list(c->web_search_deny, sizeof c->web_search_deny, "web search deny list", wsd);
     c->clipboard = env_bool(getenv("FDX_CLIPBOARD"), c->clipboard);
     { const char *tw = getenv("FDX_TAB_WIDTH"); if (tw && *tw) c->tab_width = atoi(tw) > 0 ? atoi(tw) : 4; }
     { const char *aw = getenv("FDX_AMBIGUOUS_WIDTH");
@@ -290,9 +313,10 @@ int config_load(Config *c, const char *explicit_path) {
     FILE *f = fopen(path, "r");
     if (!f) { apply_env_overrides(c); return 0; } /* missing file is fine */
 
-    char line[1024];
+    char *line = NULL;      /* the whole line: the rest of a cut one would be read as a line */
+    size_t cap = 0;
     char section[64] = "";
-    while (fgets(line, sizeof line, f)) {
+    while (getline(&line, &cap, f) > 0) {
         char *p = line;
         /* strip comments (# outside quotes) */
         int in_q = 0;
@@ -323,6 +347,7 @@ int config_load(Config *c, const char *explicit_path) {
         set_value(c, section, key, val);
         free(key);
     }
+    free(line);
     fclose(f);
     if (!strcmp(c->theme, "mono") || !strcmp(c->theme, "none")) {
         /* caller reads theme to decide color usage */
@@ -392,7 +417,7 @@ static void settings_apply_providers(Config *c, JVal *provs) {
         }
         const char *base = j_as_str(j_obj_get(def, "baseUrl"),
                                     j_as_str(j_obj_get(def, "base_url"), ""));
-        if (base[0]) snprintf(cp->base_url, sizeof cp->base_url, "%s", base);
+        if (base[0]) set_text(cp->base_url, sizeof cp->base_url, "base url", base);
         const char *dial = j_as_str(j_obj_get(def, "dialect"), "");
         if (dial[0]) {
             if (!strcasecmp(dial, "anthropic"))
@@ -404,7 +429,7 @@ static void settings_apply_providers(Config *c, JVal *provs) {
         }
         const char *ke = j_as_str(j_obj_get(def, "apiKeyEnv"),
                                   j_as_str(j_obj_get(def, "api_key_env"), ""));
-        if (ke[0]) snprintf(cp->api_key_env, sizeof cp->api_key_env, "%s", ke);
+        if (ke[0]) set_text(cp->api_key_env, sizeof cp->api_key_env, "API key variable", ke);
         JVal *models = j_obj_get(def, "models");
         if (models && models->t == J_ARR) {
             cp->nmodels = 0;
@@ -429,8 +454,8 @@ static int theme_color_index(const JVal *value) {
         return -1;
     }
     if (value->t == J_NUM) {
-        int n = (int)value->num;
-        return n >= 0 && n < (int)(sizeof THEME_COLOR_NAMES / sizeof THEME_COLOR_NAMES[0]) ? n : -1;
+        long n = j_as_long(value, -1);
+        return n >= 0 && n < (int)(sizeof THEME_COLOR_NAMES / sizeof THEME_COLOR_NAMES[0]) ? (int)n : -1;
     }
     return -1;
 }
@@ -517,12 +542,12 @@ static void setting_note_source(Config *c, const char *json_path, int source);
 static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_src) {
     if (!o || o->t != J_OBJ) return;
     const char *model = j_as_str(j_obj_get(o, "model"), "");
-    if (model[0]) snprintf(c->default_model, sizeof c->default_model, "%s", model);
+    if (model[0]) set_text(c->default_model, sizeof c->default_model, "model", model);
     const char *prov = j_as_str(j_obj_get(o, "provider"), "");
-    if (prov[0]) snprintf(c->provider, sizeof c->provider, "%s", prov);
+    if (prov[0]) set_text(c->provider, sizeof c->provider, "provider", prov);
     const char *base = j_as_str(j_obj_get(o, "baseUrl"),
                                j_as_str(j_obj_get(o, "base_url"), ""));
-    if (base[0]) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", base);
+    if (base[0]) set_text(c->provider_base_url, sizeof c->provider_base_url, "base url", base);
     JVal *discover = j_obj_get(o, "discoverModels");
     if (!discover) discover = j_obj_get(o, "discover_models");
     if (discover) c->discover_models = j_as_bool(discover, c->discover_models);
@@ -531,7 +556,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     if (dial[0]) config_set_dialect(c, dial);
     const char *kenv = j_as_str(j_obj_get(o, "apiKeyEnv"),
                                j_as_str(j_obj_get(o, "api_key_env"), ""));
-    if (kenv[0]) snprintf(c->api_key_env, sizeof c->api_key_env, "%s", kenv);
+    if (kenv[0]) set_text(c->api_key_env, sizeof c->api_key_env, "API key variable", kenv);
     JVal *provdefs = j_obj_get(o, "providers");
     if (provdefs) settings_apply_providers(c, provdefs);
 
@@ -544,9 +569,9 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
             const char *v = j_as_str(env->items[i], "");
             if (!k || !k[0]) continue;
             setenv(k, v, 1);
-            if (!strcmp(k, "FDX_PROVIDER")) snprintf(c->provider, sizeof c->provider, "%s", v);
-            else if (!strcmp(k, "FDX_MODEL")) snprintf(c->default_model, sizeof c->default_model, "%s", v);
-            else if (!strcmp(k, "FDX_BASE_URL")) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", v);
+            if (!strcmp(k, "FDX_PROVIDER")) set_text(c->provider, sizeof c->provider, "provider", v);
+            else if (!strcmp(k, "FDX_MODEL")) set_text(c->default_model, sizeof c->default_model, "model", v);
+            else if (!strcmp(k, "FDX_BASE_URL")) set_text(c->provider_base_url, sizeof c->provider_base_url, "base url", v);
             else if (!strcmp(k, "FDX_DISCOVER_MODELS")) c->discover_models = env_bool(v, c->discover_models);
         }
     }

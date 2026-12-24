@@ -2565,10 +2565,27 @@ static void draw_approval(App *ap, int y0, int rows) {
 
     /* the command / path being approved, fenced */
     if (t && t->appr_target[0] && y < ymax) {
-        char *tr = ellipsize(t->appr_target, W - 2);
-        put_text(1, y, tr, FG_DEFAULT, 0, W - 2);
-        free(tr);
-        y++;
+        /* All of it: nobody can approve the part of a command that is not
+         * shown. What does not fit on the screen is counted. */
+        SegLines sl;
+        wrap_text(t->appr_target, W - 2, "", FG_DEFAULT, 0, "", FG_DEFAULT, 0,
+                  FG_DEFAULT, 0, &sl);
+        size_t room = ymax - y > 12 ? (size_t)(ymax - y - 11) : 1;
+        size_t shown = sl.n <= room ? sl.n : room > 1 ? room - 1 : 0;
+        for (size_t i = 0; i < shown; i++, y++) {
+            int x = 1;
+            for (size_t s = 0; s < sl.lines[i].n; s++) {
+                put_text(x, y, sl.lines[i].segs[s].text, FG_DEFAULT, 0, W - 1 - x);
+                x += str_disp_width(sl.lines[i].segs[s].text);
+            }
+        }
+        if (shown < sl.n) {
+            char more[96];
+            snprintf(more, sizeof more, "… %zu more line%s not shown here",
+                     sl.n - shown, sl.n - shown == 1 ? "" : "s");
+            put_text(1, y++, more, ux_color(UXC_WARNING), AT_BOLD, W - 2);
+        }
+        seglines_free(&sl);
     }
     /* the pending change itself (content or diff), like the reference */
     if (t && t->appr_preview && t->appr_preview[0]) {
