@@ -1,0 +1,34 @@
+● I read: hello
+· Skills (4):
+  /deploy (project) - Ships the service
+  only you can run it
+  not supported, without effect: effort
+  /greet (project) - Greets somebody by name
+  /review (project) - Reviews the change
+  /state (project) - Shows the state
+
+> please greet Ada
+⏺ Loaded skill greet  ✓
+  ⎿ Skill: greet
+
+    Say hello to Ada.
+
+● The tool said: Skill: greet
+
+  Say hello to Ada.
+> /deploy api
+⏺ Loaded skill deploy (not supported, without effect: effort
+  ⎿ Skill: deploy
+
+    Ship api now.
+
+● I read: Skill: deploy
+
+  Ship api now.
+> /state
+⏺ The skill state did not run  ✗
+  ⎿ Shell command permission check failed for pattern "...
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

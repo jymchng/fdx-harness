@@ -559,7 +559,7 @@ int engine_agent_wait(Engine *e, Agent *caller, const char *name,
     return 0;
 }
 
-int engine_agent_spawn(Engine *e, Agent *parent, const char *prompt,
+static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal *item,
                        const char *role, const char *label,
                        char *name_out, size_t n, char *err, size_t errn) {
     if (name_out && n) name_out[0] = 0;
@@ -597,7 +597,8 @@ int engine_agent_spawn(Engine *e, Agent *parent, const char *prompt,
         child->mode = pmode;   /* subagents inherit the permission mode */
         free(child->task);
         child->task = xstrdup(label && *label ? label : prompt);
-        agent_push_queue(child, prompt);
+        if (item) agent_push_item(child, item);
+        else agent_push_queue(child, prompt);
         pthread_mutex_unlock(&child->mx);
         engine_start(e->mgr, child);
         JVal *pl = j_obj();
@@ -610,6 +611,19 @@ int engine_agent_spawn(Engine *e, Agent *parent, const char *prompt,
     }
     pthread_mutex_unlock(&e->spawn_mx);
     return child ? 0 : -1;
+}
+
+int engine_agent_spawn(Engine *e, Agent *parent, const char *prompt,
+                       const char *role, const char *label,
+                       char *name_out, size_t n, char *err, size_t errn) {
+    return agent_spawn(e, parent, prompt, NULL, role, label, name_out, n, err, errn);
+}
+
+int engine_agent_spawn_item(Engine *e, Agent *parent, const JVal *item,
+                            const char *role, const char *label,
+                            char *name_out, size_t n, char *err, size_t errn) {
+    return agent_spawn(e, parent, j_as_str(j_obj_get(item, "text"), ""), item, role, label,
+                       name_out, n, err, errn);
 }
 
 int engine_agent_message(Engine *e, const char *to, const char *text,

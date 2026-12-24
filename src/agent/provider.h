@@ -56,6 +56,13 @@ typedef struct AgentOps {
        tool() with the name mcp__<server>__<tool> and p=JSON arguments. */
     JVal *(*mcp_tools)(void *ud);
 
+    /* Optional: the list of skills for the model (malloc'd, "" when there is
+       none). Asked at the start of a prompt (start = 1) and between two steps
+       (0), where NULL says that nothing new became available. `window` is the
+       model's context window in tokens. */
+    char *(*skills)(void *ud, long window, int start);
+    const char *model;  /* the model for this prompt, or NULL */
+
     /* The whole argument object of the call that tool() is asked for, as the
        model sent it; NULL when there is none. For the permission rules. */
     const JVal *input;

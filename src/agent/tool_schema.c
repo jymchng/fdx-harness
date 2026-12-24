@@ -144,9 +144,10 @@ static const ToolDecl TOOLS[] = {
       "\"required\":[\"content\",\"status\"]}}},"
       "\"required\":[\"todos\"]}" },
     { "Skill",
-      "Load a skill's instructions into the conversation. Skills are discovered "
-      "from <project>/.fdx/skills and ~/.config/fdx/skills; the returned text is "
-      "the skill body with the arguments substituted.",
+      "Load a skill's instructions into the conversation. The skills there are "
+      "stand in a <system-reminder> of the conversation, with what each is for; "
+      "the result is the skill's text with the arguments filled in, or the start "
+      "of an agent that works on it.",
       "{\"type\":\"object\",\"properties\":{"
       "\"skill\":{\"type\":\"string\",\"description\":\"Skill name, without a leading slash\"},"
       "\"args\":{\"type\":\"string\",\"description\":\"Arguments substituted into the skill\"}},"
