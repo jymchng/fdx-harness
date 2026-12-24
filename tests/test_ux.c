@@ -1862,15 +1862,23 @@ static void test_autocompact_slider(void) {
     CHECK(ux_autocompact_slider_index(100) == 7);
 }
 
-
-
-
+static void test_goal_prompt(void) {
+    char *p = ux_goal_prompt("", "do work");
+    CHECK(p && !strcmp(p, "do work"));
+    free(p);
+    p = ux_goal_prompt("ship the fix", "do work");
+    CHECK(p && strstr(p, "Goal: ship the fix"));
+    CHECK(p && strstr(p, "check it before you stop"));
+    CHECK(p && strstr(p, "do work"));
+    free(p);
+}
 
 int main(void) {
     test_questions_text();
     test_excerpt_lines();
     test_autocompact_parse();
     test_autocompact_slider();
+    test_goal_prompt();
     test_token_counter();
     test_command_registry();
     test_emoji_shortcodes();
