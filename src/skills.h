@@ -41,6 +41,7 @@ typedef struct {
     char *path;        /* SKILL.md path */
     char *dir;         /* skill directory (supporting files live here) */
     SkillSource source;
+    int claude;        /* from the .claude of a project */
     char *listing;     /* description and when_to_use, for the model */
     int no_model;      /* disable-model-invocation */
     SkillList allowed, disallowed;   /* permission rules for the turn */
@@ -65,6 +66,10 @@ void skills_free(SkillSet *s);
  * Returns the number of
  * skills loaded (s->n). */
 size_t skills_discover(SkillSet *s, const char *project_root);
+
+/* How many skills in .claude of this project run commands or bring rules that
+ * allow something: they wait for the user's trust as its settings do. */
+int skills_claude_acting(const char *project_root);
 
 /* Exact lookup by command name (no leading slash). */
 const Skill *skills_find(const SkillSet *s, const char *name);

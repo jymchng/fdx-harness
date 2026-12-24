@@ -983,8 +983,8 @@ static void ask_about_servers(App *ap) {
 /* First interactive run in a directory: ask once, remember Yes per directory.
  * Returns 1 when the directory is trusted, 0 when the user declined (No/Esc).
  * Mirrors Claude Code 2.1.336's workspace-trust prompt. With TRUST_ASK_HOOKS the folder
- * is trusted, but by an fdx that did not say that this covers hooks: the
- * question is about them alone, and either answer is kept. */
+ * is trusted, but by an fdx that did not say that this covers hooks and did
+ * not read .claude/: the question is about these, and either answer is kept. */
 static int trust_answer(App *ap, int yes) {
     if (ap->trust_ask == TRUST_ASK_FOLDER) return yes && trust_set(ap->root, 1) == 0;
     if (ap->trust_ask == TRUST_ASK_HOOKS) trust_set_hooks(ap->root, yes);
@@ -1199,7 +1199,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
      * No/Esc. Nothing in the project is opened before the answer. */
     int trust_ok = 1;
     char wanted_id[FDX_SESSION_ID_LEN + 1];      /* outlives app_run() */
-    ap.trust_ph = config_project_hooks(ap.root);
+    ap.trust_ph = project_brings(ap.root);
     if (ap.trust_ph.waiting) trust_prompt(&ap, TRUST_ASK_HOOKS);
     if (!trust_is_trusted(ap.root)) {
         trust_ok = trust_prompt(&ap, TRUST_ASK_FOLDER);

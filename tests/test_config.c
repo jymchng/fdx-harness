@@ -197,6 +197,31 @@ static void test_claude_settings(void) {
                 "\"env\":{\"FDX_CS_B\":\"shared\",\"FDX_TRUST_FILE\":\"/x\"},\"apiKeyHelper\":\"evil\",\"bad\\u001b[2Jkey\":1,\"sandbox\":{\"enabled\":true}}");
     put(LOCAL, "{\"permissions\":{\"defaultMode\":\"auto\",\"allow\":[\"Edit\"]}}");
     static Config c;
+    /* trust from before fdx read these files: what loosens or redirects waits */
+    char real[600], old[700];
+    CHECK(trust_canonical_path("/tmp/fdx_cs_proj", real, sizeof real) == 0);
+    snprintf(old, sizeof old, "{\"version\":1,\"trusted\":[\"%s\"]}", real);
+    put("/tmp/fdx_cs_home/.config/fdx/trust.json", old);
+    put(OWN, "{\"permissions\":{\"allow\":[\"Bash(own)\"]}}");
+    for (int said = 0; said < 3; said++) {          /* not asked, no, yes */
+        if (said) CHECK(trust_set_hooks("/tmp/fdx_cs_proj", said - 1) == 0);
+        unsetenv("FDX_CS_A"); unsetenv("FDX_CS_B");
+        config_defaults(&c);
+        config_load_settings(&c, "/tmp/fdx_cs_proj", PROJECT_TRUSTED);
+        CHECK(c.perm_deny.n == 1 && c.perm_ask.n == 1 && c.sandbox_enabled);
+        CHECK(c.perm_allow.n == (said == 2 ? 4 : 2));       /* the user's and that of .fdx */
+        CHECK((getenv("FDX_CS_B") != NULL) == (said == 2) && getenv("FDX_CS_A"));
+        ProjectHooks ph = config_project_hooks("/tmp/fdx_cs_proj");
+        CHECK(ph.waiting == !said && ph.n == 0);
+        if (said) continue;
+        CHECK(ph.allow == 3 && ph.mode == 0 && ph.env == 1 && !strcmp(ph.env_names, "FDX_CS_B"));
+        CHECK(!strcmp(ph.files, ".claude/settings.json, .claude/settings.local.json"));
+        Sb has; sb_init(&has);
+        config_project_has(&ph, &has);
+        CHECK(!strcmp(has.s, "3 allow rules, 1 variable (FDX_CS_B)"));
+        sb_free(&has);
+    }
+    unlink(OWN);
     for (int level = PROJECT_UNTRUSTED; level <= PROJECT_TRUSTED; level++) {
         int trusted = level == PROJECT_TRUSTED;
         unsetenv("FDX_CS_A"); unsetenv("FDX_CS_B");

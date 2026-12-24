@@ -274,7 +274,7 @@ int trust_cli(int argc, char **argv) {
         int trusted = trust_is_trusted(dir);
         printf("%s %s\n", trusted ? "trusted" : "untrusted", dir);
         if (trusted && trust_hooks(dir) != TRUST_HOOKS_ON)
-            printf("its hooks do not run; `fdx trust grant` lets them\n");
+            printf("its hooks and what .claude/ allows are not used; `fdx trust grant` changes that\n");
         return trusted ? 0 : 1;
     }
     if (!strcmp(action, "reset")) {

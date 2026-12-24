@@ -588,12 +588,26 @@ size_t skills_discover(SkillSet *s, const char *project_root) {
             below += 8;
         }
         char *dir = path_join(base, below);
+        size_t before = s->n;
         if (PLACES[i].commands) discover_commands_dir(s, dir, "", PLACES[i].src);
         else discover_dir(s, dir, PLACES[i].src);
         free(dir);
+        for (size_t k = before; k < s->n; k++)
+            s->v[k].claude = PLACES[i].src == SKILL_SRC_PROJECT && !strncmp(PLACES[i].dir, ".claude/", 8);
     }
     free(home);
     return s->n;
+}
+
+int skills_claude_acting(const char *project_root) {
+    SkillSet s;
+    skills_init(&s);
+    skills_discover(&s, project_root);
+    int n = 0;
+    for (size_t i = 0; i < s.n; i++)
+        n += s.v[i].claude && (s.v[i].allowed.n || (s.v[i].body && strstr(s.v[i].body, "!`")));
+    skills_free(&s);
+    return n;
 }
 
 const Skill *skills_find(const SkillSet *s, const char *name) {

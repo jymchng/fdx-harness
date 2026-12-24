@@ -38,4 +38,7 @@ void headless_opts_init(HeadlessOpts *o);
 int headless_main(const char *project, const char *prompt_arg,
                   const HeadlessOpts *opts);
 
+/* config_project_hooks() with the skills of .claude counted in. */
+ProjectHooks project_brings(const char *project_root);
+
 #endif

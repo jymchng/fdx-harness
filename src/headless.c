@@ -24,6 +24,7 @@
 #include "config.h"
 #include "permissions.h"
 #include "trust.h"
+#include "skills.h"
 #include "ux.h"
 #include "util.h"
 #include "agent/mcp.h"
@@ -803,11 +804,17 @@ int headless_main(const char *project, const char *prompt_arg,
         config_load(&eff, NULL);
         int trusted = trust_is_trusted(proj);
         config_load_settings(&eff, proj, trusted ? PROJECT_TRUSTED : PROJECT_PRINT);
-        ProjectHooks ph = config_project_hooks(proj);
-        if (ph.waiting || (!trusted && ph.n && !hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT)))
+        ProjectHooks ph = project_brings(proj);
+        Sb has; sb_init(&has);
+        config_project_has(&ph, &has);
+        if (ph.waiting && (!ph.n || strchr(has.s, ',')))
+            fprintf(stderr, "fdx: not used from this project: %s (%s): it was trusted before that covered this; "
+                            "see `fdx trust grant`\n", has.s, ph.files);
+        else if (ph.waiting || (!trusted && ph.n && !hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT)))
             fprintf(stderr, "fdx: %d hook%s of this project %s not run (%s): it %s; see `fdx trust grant`\n",
                     ph.n, ph.n == 1 ? "" : "s", ph.n == 1 ? "does" : "do", ph.files,
                     trusted ? "was trusted before that covered hooks" : "is not trusted");
+        sb_free(&has);
         Sb servers; sb_init(&servers);
         int nwait = mcp_waiting(proj, &servers);
         if (nwait)
@@ -954,4 +961,15 @@ int headless_main(const char *project, const char *prompt_arg,
         free(r.denials[i].target);
     }
     return rc;
+}
+
+ProjectHooks project_brings(const char *project_root) {
+    ProjectHooks ph = config_project_hooks(project_root);
+    int trusted = trust_is_trusted(project_root), asked = trust_hooks(project_root) != TRUST_HOOKS_NOT_ASKED;
+    ph.skills = trusted && asked ? 0 : skills_claude_acting(project_root);
+    if (!ph.skills) return ph;
+    ph.waiting |= trusted;
+    size_t at = strlen(ph.files);
+    snprintf(ph.files + at, sizeof ph.files - at, "%s.claude/", at ? ", " : "");
+    return ph;
 }

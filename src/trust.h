@@ -24,8 +24,9 @@ int trust_parent_trusted(const char *project, char *ancestor, size_t n);
  * This trust covers the hooks that come with the project. */
 int trust_set(const char *project, int trusted);
 
-/* May the hooks of a trusted directory run? Trust given by an fdx that did not
- * say so does not cover them: the user is asked once, and the answer kept. */
+/* May the hooks of a trusted directory run, and does what its .claude/ allows
+ * count? Trust given by an fdx that did not
+ * say so does not cover these: the user is asked once, and the answer kept. */
 enum { TRUST_HOOKS_NOT_ASKED = 0, TRUST_HOOKS_OFF, TRUST_HOOKS_ON };
 int trust_hooks(const char *project);
 /* Keep that answer. -1 when the directory is not trusted, or on I/O error. */

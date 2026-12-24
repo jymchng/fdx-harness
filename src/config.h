@@ -199,6 +199,7 @@ typedef struct Config {
     /* what the project's own settings files may do (PROJECT_*), and how many
      * of their keys were left out because of it */
     int project_level;
+    int claude_covered;            /* the trust covers what .claude/ allows, too (trust_hooks()) */
     int print_mode;                /* the session of an `fdx -p`: nobody to ask */
     int skill_shell_off;           /* disableSkillShellExecution */
     int skill_desc_max;            /* skillListingMaxDescChars, 0 = 1536 */
@@ -270,12 +271,20 @@ typedef struct {
  * may be believed: that is settings_may() and hooks_trusted(). */
 int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTINGS_FILES]);
 
-/* The hooks in the four files of a project, read without any other effect. */
+/* What the four files of a project bring along that takes the user's trust,
+ * read without any other effect. Trust given by an fdx that ran no hooks of a
+ * project and did not read .claude/ covers neither: then that is what is
+ * counted, and it waits for one answer. */
 typedef struct {
-    int n;                      /* that can run in fdx */
-    int waiting;                /* the project is trusted, but nobody was asked about them */
+    int n;                      /* hooks that can run in fdx */
+    int allow, mode, env, other;/* allow rules, a defaultMode, variables, more settings */
+    int skills;                 /* in .claude, that run commands or bring rules (skills.h) */
+    char env_names[120];
+    int waiting;                /* the project is trusted, but nobody was asked about these */
     char files[400];            /* ".claude/settings.json, .fdx/settings.json" */
 } ProjectHooks;
+/* "3 hooks, 2 allow rules, 1 variable (NAME)", without the files; "" for none. */
+void config_project_has(const ProjectHooks *ph, Sb *out);
 ProjectHooks config_project_hooks(const char *project_root);
 /* The settings files that c was loaded from, lowest precedence first, for
  * /status and /doctor. */

@@ -604,6 +604,7 @@ static void settings_apply_hooks(Config *c, JVal *o, int source, HookSource hook
     hooks_parse_http_limits(&c->hooks, settings_may(c, source, PROJECT_TRUSTED, urls) ? urls : NULL,
                             settings_may(c, source, PROJECT_TRUSTED, env) ? env : NULL);
     JVal *trust = j_obj_get(o, "trustProjectHooks");
+    if (trust && !j_as_bool(trust, 1)) c->hooks.trust_project = 0;      /* a no counts from anywhere */
     if (settings_may(c, source, PROJECT_TRUSTED, trust)) {
         int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
         int yes = j_as_bool(trust, c->hooks.trust_project);
@@ -960,8 +961,12 @@ static void settings_load_file(Config *c, const SettingsFile *file) {
     if (root) c->settings_read |= 1u << file->index;
     if (!file->claude) settings_apply_obj(c, root, file->source, file->scope);
     else if (root && root->t == J_OBJ) {
+        int level = c->project_level;
+        if (!c->claude_covered && (file->source == PERM_SRC_PROJECT || file->source == PERM_SRC_LOCAL))
+            c->project_level = PROJECT_UNTRUSTED;
         settings_apply_permissions(c, root, file->source, 1);
         if (!c->permissions_only) settings_apply_claude(c, root, file);
+        c->project_level = level;
         note_claude_unused(c, root, file);
     }
     settings_note_unread(c, root, file->path);
@@ -972,36 +977,81 @@ static void settings_load_file(Config *c, const SettingsFile *file) {
  * "trustProjectHooks" is not false. */
 static void hooks_begin(Config *c, const char *project_root, int project_level) {
     c->project_level = project_level;
+    c->claude_covered = 0;
     hooks_clear(&c->hooks);
     if (project_level != PROJECT_TRUSTED) return;
     int said = trust_hooks(project_root);
-    c->hooks.trust_project = said == TRUST_HOOKS_ON;
+    c->hooks.trust_project = c->claude_covered = said == TRUST_HOOKS_ON;
     c->hooks.consent = said == TRUST_HOOKS_NOT_ASKED ? HOOKS_NOT_ASKED : HOOKS_DECIDED;
+}
+
+/* What of a file waits for the user's trust, hooks aside. */
+static int project_wants(ProjectHooks *ph, const JVal *o) {
+    if (!o || o->t != J_OBJ) return 0;
+    int before = ph->allow + ph->mode + ph->env + ph->other;
+    const JVal *perms = j_obj_get(o, "permissions"), *env = j_obj_get(o, "env"), *v;
+    if ((v = j_obj_get(perms, "allow")) && v->t == J_ARR) ph->allow += (int)v->n;
+    int mode = ux_mode_from_name(j_as_str(j_obj_get(perms, "defaultMode"), ""));
+    /* these two no file of a project can choose */
+    ph->mode += mode > 0 && mode != UX_MODE_AUTO && mode != UX_MODE_BYPASS;
+    for (size_t i = 0; env && env->t == J_OBJ && i < env->n; i++) {
+        if (env_key_reserved(env->keys[i])) continue;
+        size_t at = strlen(ph->env_names);
+        snprintf(ph->env_names + at, sizeof ph->env_names - at, "%s%s", at ? ", " : "", env->keys[i]);
+        for (char *p = ph->env_names + at; *p; p++) if ((unsigned char)*p < 32 || *p == 127) *p = '?';
+        ph->env++;
+    }
+    static const char *const SWITCHES[] = { "autoApproveReads", "autoApproveWrites", "autoApproveCommands", "network" };
+    for (int i = 0; i < 4; i++) ph->other += j_as_bool(j_obj_get(perms, SWITCHES[i]), 0);
+    ph->other += j_as_bool(j_obj_get(o, "disableAllHooks"), 0);
+    return ph->allow + ph->mode + ph->env + ph->other > before;
 }
 
 ProjectHooks config_project_hooks(const char *project_root) {
     ProjectHooks ph = { 0 };
     Config *c = xcalloc(1, sizeof *c);
     SettingsFile files[FDX_SETTINGS_FILES];
-    int nfiles = config_settings_files(project_root, files);
-    hooks_begin(c, project_root, trust_is_trusted(project_root) ? PROJECT_TRUSTED : PROJECT_UNTRUSTED);
+    int nfiles = config_settings_files(project_root, files), hooks[FDX_SETTINGS_FILES] = { 0 };
+    int more[FDX_SETTINGS_FILES] = { 0 }, trusted = trust_is_trusted(project_root);
+    hooks_begin(c, project_root, trusted ? PROJECT_TRUSTED : PROJECT_UNTRUSTED);
+    int asked = trusted && trust_hooks(project_root) != TRUST_HOOKS_NOT_ASKED;
     for (int i = 0; i < nfiles; i++) {
         size_t before = c->hooks.n;
         JVal *root = settings_read(files[i].path);
         settings_apply_hooks(c, root, files[i].source, files[i].scope);
+        if (files[i].source == PERM_SRC_PROJECT || files[i].source == PERM_SRC_LOCAL) {
+            for (size_t k = before; k < c->hooks.n; k++) hooks[i] += hooks_can_run(c->hooks.h[k]);
+            ph.n += hooks[i];
+            if (!trusted || (!asked && files[i].claude)) more[i] = project_wants(&ph, root);
+        }
         j_free(root);
-        if (files[i].source != PERM_SRC_PROJECT && files[i].source != PERM_SRC_LOCAL) continue;
-        int here = 0;
-        for (size_t k = before; k < c->hooks.n; k++) here += hooks_can_run(c->hooks.h[k]);
-        ph.n += here;
-        size_t at = strlen(ph.files);
-        if (here) snprintf(ph.files + at, sizeof ph.files - at, "%s%s", at ? ", " : "",
-                           files[i].path + strlen(project_root) + 1);
     }
-    ph.waiting = ph.n && c->hooks.consent == HOOKS_NOT_ASKED && !c->hooks.disabled &&
-                 !hooks_trusted(&c->hooks, HOOK_SRC_PROJECT);
+    int hooks_wait = ph.n && c->hooks.consent == HOOKS_NOT_ASKED && !c->hooks.disabled &&
+                     !hooks_trusted(&c->hooks, HOOK_SRC_PROJECT);
+    if (trusted && !asked && !hooks_wait) ph.n = 0;     /* decided in the user's own settings */
+    ph.waiting = trusted && !asked && (hooks_wait || ph.allow || ph.mode || ph.env || ph.other);
+    for (int i = 0; i < nfiles; i++) {
+        size_t at = strlen(ph.files);
+        if ((ph.n && hooks[i]) || more[i])
+            snprintf(ph.files + at, sizeof ph.files - at, "%s%s", at ? ", " : "",
+                     files[i].path + strlen(project_root) + 1);
+    }
     free(c);
     return ph;
+}
+
+void config_project_has(const ProjectHooks *ph, Sb *out) {
+    const struct { int n; const char *one, *many; } PART[] = {
+        { ph->n, "hook", "hooks" }, { ph->allow, "allow rule", "allow rules" },
+        { ph->mode, "permission mode", "permission modes" }, { ph->env, "variable", "variables" },
+        { ph->skills, "skill with commands or rules", "skills with commands or rules" },
+        { ph->other, "more setting", "more settings" },
+    };
+    for (size_t i = 0; i < sizeof PART / sizeof PART[0]; i++) {
+        if (!PART[i].n) continue;
+        sb_addf(out, "%s%d %s", out->len ? ", " : "", PART[i].n, PART[i].n == 1 ? PART[i].one : PART[i].many);
+        if (i == 3) sb_addf(out, " (%s)", ph->env_names);
+    }
 }
 
 void config_sources_report(const Config *c, const char *project_root, Sb *out) {
@@ -1012,7 +1062,9 @@ void config_sources_report(const Config *c, const char *project_root, Sb *out) {
         char *path = settings_shown(&files[i]);
         int held = (files[i].source == PERM_SRC_PROJECT || files[i].source == PERM_SRC_LOCAL) &&
                    c->project_level != PROJECT_TRUSTED;
-        sb_addf(out, "%s%s%s", n++ ? ", " : "", path, held ? " (not trusted: only what restricts)" : "");
+        int part = !held && files[i].claude && files[i].source != PERM_SRC_USER && !c->claude_covered;
+        sb_addf(out, "%s%s%s", n++ ? ", " : "", path, held ? " (not trusted: only what restricts)"
+                : part ? " (only what restricts: g in /trust changes that)" : "");
         free(path);
     }
     if (!n) sb_add(out, "none");

@@ -2892,7 +2892,11 @@ static void draw_trust(App *ap, int y0, int rows) {
     int y = y0 + 1;
     char line[1200];
     const ProjectHooks *ph = &ap->trust_ph;
-    put_text(2, y++, ap->trust_ask == TRUST_ASK_HOOKS ? "Hooks of this project:" :
+    Sb has; sb_init(&has);
+    config_project_has(ph, &has);
+    snprintf(line, sizeof line, "It has %s: %s", has.len ? has.s : "", ph->files);
+    sb_free(&has);
+    put_text(2, y++, ap->trust_ask == TRUST_ASK_HOOKS ? "New from this project:" :
              ap->trust_ask == TRUST_ASK_SERVER ? "New MCP server in .mcp.json:" : "Accessing workspace:", FG_DEFAULT, AT_BOLD, maxw);
     y++;
     put_text(4, y++, ap->root_label ? ap->root_label : "", ux_color(UXC_ACCENT), 0, maxw);
@@ -2919,21 +2923,21 @@ static void draw_trust(App *ap, int y0, int rows) {
         y = put_wrapped(2, y + 1, "It comes with the project, runs as you, and its answers go to the model. "
                         "esc decides later; until then it does not run.", FG_GRAY, AT_DIM, maxw);
     } else if (ap->trust_ask == TRUST_ASK_HOOKS) {
-        y = put_wrapped(2, y, "You trusted this folder with an earlier fdx, which did not say that this covers "
-                        "hooks: commands that come with the project and run by themselves while you work.",
+        y = put_wrapped(2, y, "You trusted this folder with an earlier fdx, which did not read all that it brings: "
+                        "hooks run by themselves while you work, allow rules and modes save questions, and "
+                        "variables can send requests elsewhere.",
                         FG_DEFAULT, 0, maxw);
-        snprintf(line, sizeof line, "It has %d hook%s: %s", ph->n, ph->n == 1 ? "" : "s", ph->files);
         y = put_wrapped(2, y + 1, line, FG_DEFAULT, AT_BOLD, maxw);
-        y = put_wrapped(2, y, "Until you say yes they do not run. /trust changes it later.", FG_GRAY, AT_DIM, maxw);
+        y = put_wrapped(2, y, "Until you say yes fdx uses none of it. /trust changes it later.", FG_GRAY, AT_DIM, maxw);
     } else {
         y = put_wrapped(2, y, "Quick safety check: Is this a project you created or one you trust?",
                         FG_DEFAULT, 0, maxw);
         y = put_wrapped(2, y, "fdx can read, edit and execute files in this folder.", FG_GRAY, AT_DIM, maxw);
         y = put_wrapped(2, y, "If you trust it, commands that come with the project run by themselves: "
                         "hooks, MCP servers and commands in skills.", FG_DEFAULT, 0, maxw);
-        if (ph->n) snprintf(line, sizeof line, "It has %d hook%s: %s", ph->n, ph->n == 1 ? "" : "s", ph->files);
-        y = put_wrapped(2, y, ph->n ? line : "It has no hooks now.", ph->n ? FG_DEFAULT : FG_GRAY,
-                        ph->n ? AT_BOLD : AT_DIM, maxw);
+        int any = ph->files[0] != 0;
+        y = put_wrapped(2, y, any ? line : "It has no hooks now.", any ? FG_DEFAULT : FG_GRAY,
+                        any ? AT_BOLD : AT_DIM, maxw);
         put_text(2, y++, "Trust is remembered for the canonical path above, not for a name.", FG_GRAY, AT_DIM, maxw);
         if (ap->trust_parent_found) {
             snprintf(line, sizeof line, "A parent directory is trusted (%s), but trust is not inherited.",
@@ -2947,7 +2951,7 @@ static void draw_trust(App *ap, int y0, int rows) {
     y++;
     static const char *const OPTIONS[][3] = {
         [TRUST_ASK_FOLDER] = { "No, exit", "Yes, I trust this folder" },
-        [TRUST_ASK_HOOKS] = { "No, keep them off", "Yes, run these hooks" },
+        [TRUST_ASK_HOOKS] = { "No, keep them off", "Yes, use them" },
         [TRUST_ASK_SERVER] = { "No, do not use it", "Yes, use this server",
                                "Yes, and every server in this project's .mcp.json" },
     };
@@ -2974,7 +2978,7 @@ static void draw_trust_manager(App *ap, int y0, int rows) {
     put_text(4, y++, ap->root ? ap->root : "", ux_color(UXC_ACCENT), 0, maxw);
     put_text(4, y++, !trust_is_trusted(ap->root) ? "not trusted"
                      : trust_hooks(ap->root) == TRUST_HOOKS_ON ? "trusted"
-                     : "trusted, but its hooks do not run (g changes that)",
+                     : "trusted, but not its hooks and .claude/ (g changes that)",
              trust_is_trusted(ap->root) ? ux_color(UXC_SUCCESS) : FG_GRAY, 0, maxw);
     put_text(2, y++, "Trust is per canonical directory. A trusted parent does not trust a nested project.",
              FG_GRAY, AT_DIM, maxw);

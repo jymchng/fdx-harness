@@ -215,7 +215,7 @@ The files in `<project>/.fdx` and `<project>/.claude` come with the project, so 
 | `env`, provider, base URL, key variable, MCP servers | no | yes, from `.fdx` | yes |
 | `allow` rules, `autoApprove*`, `network`, `defaultMode`, `trustProjectHooks`, key bindings | no | no, with a warning | yes |
 
-The question says that commands of the project will then run by themselves (hooks, MCP servers, commands in skills), and how many hooks it has, in which files. Trust you gave with an fdx that did not say this does not cover the hooks: fdx asks about them once, and until you say yes there, with `g` in `/trust` or with `fdx trust grant`, they stay off. `fdx -p` says so on stderr and goes on without them.
+The question says that commands of the project will then run by themselves (hooks, MCP servers, commands in skills), and what it brings along, in which files. Trust you gave with an fdx that did not say this covers neither the hooks nor what `.claude/` loosens or redirects: `allow` rules, `defaultMode`, `env`, `disableAllHooks`, and skills with commands or `allowed-tools`. fdx asks about all of it once. Until you say yes there, with `g` in `/trust` or with `fdx trust grant`, none of it is used, and `fdx -p` says so on stderr. `deny` and `ask` rules count at once.
 
 `<project>/.fdx/settings.json` never starts a session in `auto` or `bypassPermissions` mode. Neither do the two files in `.claude`. `env` in a project's file cannot set the variables that decide what fdx trusts or where it finds your own files.
 

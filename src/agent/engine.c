@@ -1043,7 +1043,8 @@ static SkillVars skill_vars(EngCtx *c) {
 /* May what this skill says loosen a rule or start a command? What comes with
  * a project does so only when the person trusts the directory. */
 static int skill_trusted(EngCtx *c, const Skill *sk) {
-    return sk->source == SKILL_SRC_USER || c->cfg->project_level == PROJECT_TRUSTED;
+    return sk->source == SKILL_SRC_USER ||
+           (c->cfg->project_level == PROJECT_TRUSTED && (!sk->claude || c->cfg->claude_covered));
 }
 
 static void note(Sb *b, const char *text) { sb_addf(b, "%s%s", b->len ? "; " : "", text); }
@@ -1141,7 +1142,7 @@ static const char *skill_command_refused(SkillUse *u, const char *cmd) {
     EngCtx *c = u->c;
     const char *root = a_root(c);
     if (!skill_trusted(c, u->sk))
-        return "commands in a skill of this project need a trusted directory (fdx trust grant)";
+        return "commands in a skill of this project need your trust (fdx trust grant)";
     if (!(c->a->caps & cap_for_tool("run"))) return "this agent may not run commands";
     JVal *in = j_obj();
     j_obj_set(in, "command", j_str(cmd));
@@ -1255,7 +1256,7 @@ static char *skill_open(EngCtx *c, const Skill *sk, const char *args, int by_use
     TurnRules *own = xcalloc(1, sizeof *own), *before = c->rules;
     if (sk->problems) sb_addf(notes, "not supported, without effect: %s", sk->problems);
     if (skill_trusted(c, sk)) skill_rules(c, sk, &sk->allowed, "allowed-tools", &own->allow, notes);
-    else if (sk->allowed.n) note(notes, "allowed-tools needs a trusted directory");
+    else if (sk->allowed.n) note(notes, "allowed-tools needs your trust (fdx trust grant)");
     skill_rules(c, sk, &sk->disallowed, "disallowed-tools", &own->deny, notes);
 
     c->rules = xcalloc(1, sizeof *c->rules);

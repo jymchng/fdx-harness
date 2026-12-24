@@ -256,14 +256,15 @@ names how many it has, and the files. Until then they are listed in `/hooks`, do
 run, and the session says so once. This holds for `fdx -p`, too.
 
 Trust that was given before fdx said that it covers hooks does not cover them. In
-such a project with hooks the TUI asks once, about the hooks alone. Your answer is
-kept: "yes" runs them, "no" leaves them off and fdx goes on. `g` in `/trust` and
+such a project the TUI asks once, about the hooks and about what `.claude/` loosens
+or redirects (see the README). Your answer is kept: "yes" uses them, "no" leaves them
+off and fdx goes on. `g` in `/trust` and
 `fdx trust grant` turn them on later, for new sessions. `fdx -p` cannot ask: it names
 the number and the files on stderr and goes on without them. With
-`"trustProjectHooks"` in your own settings there is no question.
+`"trustProjectHooks"` in your own settings there is no question about hooks.
 
 In `~/.config/fdx/trust.json`, `trusted` lists the directories as before; `hooks` and
-`hooksOff` list those with an answer about hooks. An older fdx reads only `trusted`.
+`hooksOff` list those with an answer to this question. An older fdx reads only `trusted`.
 When it changes the file it drops the other two, so the question comes again.
 
 ## Known differences from Claude Code
