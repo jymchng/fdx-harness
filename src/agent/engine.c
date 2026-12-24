@@ -1048,9 +1048,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         if (pd == PERM_ASK) allowed = 0;
         int always_ok = mgr_always_allows(c->mgr, remember_key);
         if (pd == PERM_ASK) always_ok = 0;   /* ask always prompts */
-        if (allowed || always_ok) {
-            free(remember_key);
-        } else {
+        if (!allowed && !always_ok) {
             char mcp_title[192];
             if (is_mcp_tool(name)) {
                 const char *srv = name + 5;
