@@ -1,0 +1,34 @@
+✻ fdx / Permission Required
+ Execute command
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ echo step-1 && echo step-2 && echo step-3 && echo step-4 && echo step-5 && echo step-6 && echo
+ step-7 && echo step-8 && echo step-9 && echo step-10 && echo step-11 && echo step-12 && echo
+ step-13 && echo step-14 && echo step-15 && echo step-16 && echo step-17 && echo step-18 && echo
+ step-19 && echo step-20 && echo step-21 && echo step-22 && echo step-23 && echo step-24 && echo
+ step-25 && echo step-26 && echo step-27 && echo step-28 && echo THE-END-OF-THE-COMMAND
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ The agent wants to run this command in the project directory.
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again (session)
+   3. Yes, and always allow access to /tmp/fdx/tm-322...
+      from this project
+   4. Yes, and switch to auto mode
+   5. No, tell fdx what to do differently (esc)
+ Tab to add a comment
+
+
+
+
+
+
+
+
+
+
+
+                                                                                    notices paused
+                                                                    ! session-28ff85ad needs input
+
+  Esc to cancel · Tab to amend · Enter to confirm

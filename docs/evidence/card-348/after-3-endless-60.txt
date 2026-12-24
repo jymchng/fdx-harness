@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0
+ █  ✻   █  session-a9a15b0f ✗ · stand-in
+ ▜██████▛  /data/workspace/wt/tmp-fdx-348/w/a1yG/proj
+
+> fetch: http://93.184.216.34/moved
+⏺ Fetched http://93.184.216.34/moved  ✓
+
+● The model received: Not fetched:
+  http://93.184.216.34/moved redirects to another site:
+  http://other.example/new-home To read that page, call
+  WebFetch again with this address.
+> endless
+⏺ Run failed  ✗
+  ⎿ provider error
+
+● provider error: the answer is larger than fdx accepts and
+  was stopped (curl 63)
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

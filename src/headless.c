@@ -82,11 +82,13 @@ static long timeout_ms(void) {
 /* tool policy: Claude-style rules ("Bash(git *)", "Edit", "mcp__s__t") */
 /* ------------------------------------------------------------------ */
 
-/* Split on commas/whitespace, but keep "Name(spec with spaces)" intact. */
-static void rules_parse(const char *list, char **out, size_t *n) {
-    if (!list || !out || !n) return;
+/* Split on commas/whitespace, but keep "Name(spec with spaces)" intact.
+ * -1 when a rule is too long or there are too many: a denied tool that is
+ * silently left out would be allowed. */
+static int rules_parse(const char *list, char **out, size_t *n) {
+    if (!list || !out || !n) return 0;
     const char *p = list;
-    while (*p && *n < HEADLESS_MAX_RULES) {
+    while (*p) {
         while (*p == ' ' || *p == '\t' || *p == ',' || *p == '\n') p++;
         if (!*p) break;
         const char *start = p;
@@ -98,8 +100,10 @@ static void rules_parse(const char *list, char **out, size_t *n) {
                      (*p == ',' || *p == ' ' || *p == '\t' || *p == '\n')) break;
             p++;
         }
+        if (*n == HEADLESS_MAX_RULES || p - start >= FDX_PERM_RULE_MAX) return -1;
         out[(*n)++] = xstrndup(start, (size_t)(p - start));
     }
+    return 0;
 }
 
 static void rules_free(char **v, size_t n) {
@@ -565,8 +569,14 @@ int headless_main(const char *project, const char *prompt_arg,
         return 2;
     }
 
-    rules_parse(opts->allowed_tools, r.allow, &r.nallow);
-    rules_parse(opts->disallowed_tools, r.deny, &r.ndeny);
+    if (rules_parse(opts->allowed_tools, r.allow, &r.nallow) != 0 ||
+        rules_parse(opts->disallowed_tools, r.deny, &r.ndeny) != 0) {
+        fprintf(stderr, "fdx: --allowed-tools and --disallowed-tools take at most %d rules "
+                        "of less than %d bytes\n", HEADLESS_MAX_RULES, FDX_PERM_RULE_MAX);
+        rules_free(r.allow, r.nallow);
+        rules_free(r.deny, r.ndeny);
+        return 2;
+    }
 
     /* ---- resolve the prompt up front in text mode ---- */
     char *prompt = NULL;

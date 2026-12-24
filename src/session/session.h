@@ -137,6 +137,7 @@ void sagent_flush(FdxSession *s);
 /* Give the model the conversation the screen shows (restore, rewind). The
  * agent must be idle. */
 void sagent_restore_model(FdxSession *s);
+void sagent_mark_published(FdxSession *s);
 /* The agent, main or subagent, whose published question waits for an answer. */
 Agent *sagent_asking(FdxSession *s);
 /* The unanswered permission request or question, or NULL; owned payload. */

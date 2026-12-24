@@ -153,7 +153,7 @@ static int http_get(const char *url, const char *key, int anthropic,
     if (pipe(op) != 0) return -1;
     if (pipe(ap) != 0) { close(op[0]); close(op[1]); return -1; }
 
-    char auth[600];
+    char auth[8300];
     snprintf(auth, sizeof auth, anthropic ? "x-api-key: %s\n"
                                           : "authorization: Bearer %s\n",
              key ? key : "");
@@ -179,7 +179,7 @@ static int http_get(const char *url, const char *key, int anthropic,
         if (devnull >= 0) { dup2(devnull, 2); close(devnull); }
         char timeout[16];
         snprintf(timeout, sizeof timeout, "%d", timeout_s);
-        execlp("curl", "curl", "-sS", "--max-time", timeout, "-X", "GET", url,
+        execlp("curl", "curl", "-sS", "--max-time", timeout, "-X", "GET", "-g", "--url", url,
                "-H", "@-", "-H", "accept: application/json",
                "-w", "\n" MODELS_STATUS_MARKER "%{http_code}\n", (char *)NULL);
         _exit(127);

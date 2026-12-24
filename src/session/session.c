@@ -312,6 +312,7 @@ int sess_run(FdxSession *s) {
     }
 
     if (restored) sagent_restore_model(s);
+    if (restored) sagent_mark_published(s);
     provider_http_clear_leftovers();
 
     /* ---- MCP servers (stdio discovery + tool calls through the engine) ---- */

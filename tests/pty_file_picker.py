@@ -11,7 +11,7 @@ import os, pty, sys, time, select, subprocess, tempfile, shutil, fcntl, termios,
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from visual_capture import StreamScreen
-from pty_trust import trust_env
+from pty_trust import time_limit, trust_env
 
 BIN = os.path.abspath(os.environ.get("FDX_BIN", os.path.join(HERE, "..", "fdx")))
 COLS, ROWS = 100, 30
@@ -104,6 +104,7 @@ def git(proj, *args):
 
 
 def behaviour():
+    time_limit(240)
     proj = tempfile.mkdtemp(prefix="fdx_pick_")
     for i in range(1, 301):
         write("%s/lib/mod_%d.txt" % (proj, i))

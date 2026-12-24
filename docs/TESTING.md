@@ -82,11 +82,29 @@ frames; leaked session processes are cleaned up with
 
 ## Sanitizers
 
-`make asan` rebuilds the tree with AddressSanitizer + UndefinedBehaviorSanitizer
-and runs every unit suite, failing on any memory error or UB report.
+`make -j4 asan` builds the suites with AddressSanitizer + UndefinedBehaviorSanitizer
+and runs every one, failing on any memory error or UB report (logs in
+`/tmp/asan-tests`). `tools/cc-once.sh` compiles each source file once for all
+suites. CI runs it as a job of its own.
 `ASAN_LEAKS=1 make asan` also fails on leaks (some suites intentionally keep
 fixtures alive, so this is opt-in). The tree is left sanitizer-built - run
 `make clean` afterwards.
+
+## Fuzz runs
+
+```sh
+make fuzz                                 # 20 seconds for each reader
+make fuzz FUZZ_SECONDS=300 FUZZ_SEED=7    # longer, with other inputs
+```
+
+What reads text from outside has a harness in `tests/fuzz/`: `json` (the JSON
+reader), `sse` (a model's answer in both dialects and its tool calls), `ipc`
+(frames and envelopes), `mcp` (the output of an MCP server), `config`
+(`config.toml` and `settings.json`), `keys` (terminal bytes, pastes, the
+editor) and `shell` (a command line, and whether it runs without a question). They need only a C compiler: `tests/fuzz/fuzz.h` changes the files of
+`tests/fuzz/seeds/` at random with a fixed random seed. An input that ends the
+program is saved as `crash-fuzz_<name>-<pid>`; run the harness with that file as
+its only argument to see it again, mend the fault, and add the file to the seeds.
 
 ## Visual regression (mission section 20 — 78 screen entries)
 

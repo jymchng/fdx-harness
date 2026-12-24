@@ -1,0 +1,34 @@
+  part-61 && echo part-62 && echo part-63 && echo part-64 && echo part-65 && echo part-66 && echo
+  part-67 && echo part-68 && echo part-69 && echo part-70 && echo part-71 && echo part-72 && echo
+  part-73 && echo part-74 && echo part-75 && echo part-76 && echo part-77 && echo part-78 && echo
+  part-79 && echo part-80 && echo part-81 && echo part-82 && echo part-83 && echo part-84 && echo
+  part-85 && echo part-86 && echo part-87 && echo part-88 && echo part-89 && echo part-90 && echo
+  part-91 && echo part-92 && echo part-93 && echo part-94 && echo part-95 && echo part-96 && echo
+  part-97 && echo part-98 && echo part-99 && echo part-100 && echo part-101 && echo part-102 && echo
+  part-103 && echo part-104 && echo part-105 && echo part-106 && echo part-107 && echo part-108 &&
+  echo part-109 && echo part-110 && echo part-111 && echo part-112 && echo part-113 && echo part-114
+  && echo part-115 && echo part-116 && echo part-117 && echo part-118 && echo part-119 && echo
+  part-120 && echo part-121 && echo part-122 && echo part-123 && echo part-124 && echo part-125 &&
+  echo part-126 && echo part-127 && echo part-128 && echo part-129 && echo part-130 && echo part-131
+  && echo part-132 && echo part-133 && echo part-134 && echo part-135 && echo part-136 && echo
+  part-137 && echo part-138 && echo part-139 && echo part-140 && echo part-141 && echo part-142 &&
+  echo part-143 && echo part-144 && echo part-145 && echo part-146 && echo part-147 && echo part-148
+  && echo part-149 && echo part-150 && echo part-151 && echo part-152 && echo part-153 && echo
+  part-154 && echo part-155 && echo part-156 && echo part-157 && echo part-158 && echo part-159 &&
+  echo part-160 && echo part-161 && echo part-162 && echo part-163 && echo part-164 && echo part-165
+  && echo part-166 && echo part-167 && echo part-168 && echo part-169 && echo part-170 && echo
+  part-171 && echo part-172 && echo part-173 && echo part-174 && echo part-175 && echo part-176 &&
+  echo part-177 && echo part-178 && echo part-179 && echo part-180 && echo part-181 && echo part-182
+  && echo part-183 && echo part-184 && echo part-185 && echo part-186 && echo part-187 && echo
+  part-188 && echo part-189 && echo part-190 && echo part-191 && echo part-192 && echo part-193 &&
+  echo part-194 && echo part-195 && echo part-196 && echo part-197 && echo part-198 && echo part-199
+  && echo part-200
+⏺ Working  ·
+⏺ Denied Execute command · echo part-1 && echo part-2 && echo part-3 && echo part-4 && echo part-5 &
+
+● The command said: Error: Operation denied by the user.
+· Press Ctrl+C again to end this session (Ctrl+D detaches instead).
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> typed after it
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
