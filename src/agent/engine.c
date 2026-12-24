@@ -358,6 +358,30 @@ static void eng_text(void *ud, const char *s, size_t n) {
     ev_post(EV_MSG, c->a->id);
 }
 
+static void eng_brk(void *ud);
+
+/* A block of thinking is complete. What the provider keeps to itself is one
+ * line, and none between two steps with tools, which it would tear apart. */
+static void eng_thought(void *ud, const char *text) {
+    EngCtx *c = ud;
+    Agent *a = c->a;
+    if (!text) text = "";
+    if (!*text) {
+        eng_lock(a);
+        const Msg *last = a->conv.n ? a->conv.msgs[a->conv.n - 1] : NULL;
+        int skip = c->bucket.n || (last && (last->type == MSG_THINKING || last->type == MSG_ACTIVITY));
+        eng_unlock(a);
+        if (skip) return;
+    }
+    eng_brk(c);
+    clear_retry_note(c);
+    eng_lock(a);
+    Msg *m = conv_add_thinking(&a->conv, text);
+    eng_unlock(a);
+    storage_save_message(a, m);
+    ev_post(EV_MSG, a->id);
+}
+
 static void eng_brk(void *ud) {
     EngCtx *c = ud;
     bucket_flush(c, (ActStatus)-1);
@@ -3174,6 +3198,7 @@ static void *engine_main(void *arg) {
     c.ops.prov_ctx = c.a->prov ? c.a->prov->ctx : NULL;
     c.ops.text = eng_text;
     c.ops.brk = eng_brk;
+    c.ops.thought = eng_thought;
     c.ops.next_message = eng_next_message;
     c.ops.prompt_msg = eng_prompt_msg;
     c.ops.compacted = eng_compacted;

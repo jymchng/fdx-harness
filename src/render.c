@@ -960,6 +960,8 @@ static void draw_help(App *ap, int y0, int rows) {
         { "Ctrl+_",          "undo input edit" },
         { "Shift+Tab",       "cycle permission mode" },
         { "Alt+P",           "model picker" },
+        { "Shift+Up/Down",   "effort level (also Ctrl+X = and Ctrl+X -)" },
+        { "Alt+T",           "thinking on / off" },
         { "Alt+B/F/D",       "word motion / delete (punctuation-aware)" },
         { "Up/Down",         "move cursor, then history" },
         { "PgUp/PgDn",       "scroll conversation" },

@@ -150,12 +150,18 @@ the next lower one. A new level counts from the next message on.
 - **`/effort`** opens the levels of the model: Enter saves the choice for this
   model in your settings, `s` keeps it to the session, as `max` always is.
   `/effort high`, `/effort auto`, `/effort status`.
+  Shift+Up and Shift+Down, or Ctrl+X and then `=` or `-`, go one level up or
+  down for the session.
+- **On the screen** a thought is one line, `∴ Thinking`. When the model gave its
+  text, Ctrl+O or a click shows it. Claude gives it with
+  `showThinkingSummaries: true`; providers that send their reasoning as text need
+  no setting. `stream-json` output has the text as a `thinking` block.
 - **`ultrathink`** in a prompt asks the model to think it through. Typed in the
   terminal, outside quotes, brackets and paths, it also raises that prompt to
   `xhigh` on the models with the default `medium` and Fable 5.1.
   `CLAUDE_CODE_DISABLE_ULTRATHINK=1` turns it off.
 - **Thinking off**, on the models that allow it: `alwaysThinkingEnabled: false`
-  or `MAX_THINKING_TOKENS=0`. A number there is the budget of the older models.
+  or `MAX_THINKING_TOKENS=0`, or Alt+T for the session. A number there is the budget of the older models.
   `CLAUDE_CODE_DISABLE_THINKING=1` leaves the field out.
 - **Room for the answer.** `max_tokens` is 64000 for models with adaptive
   thinking, 32000 for those with a budget, of which 8192 stay for the answer,

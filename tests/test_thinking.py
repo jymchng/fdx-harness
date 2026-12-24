@@ -212,6 +212,18 @@ def test_blocks_go_back():
         w.close()
 
 
+def test_shown():
+    """stream-json has the thinking as blocks of its own, the result does not."""
+    for w in (World({"showThinkingSummaries": True}), World(model="gpt-5.2", provider="openai")):
+        r = w.run(*ALLOW, "--output-format", "stream-json", "--verbose", calls=[READ])
+        out = [json.loads(line) for line in r.stdout.splitlines()]
+        said = [b for e in out if e["type"] == "assistant" for b in e["message"]["content"]]
+        check([b["type"] for b in said].count("thinking") == 2, "%s: %s" % (w.provider, said))
+        check(all(b["thinking"] == w.thought for b in said if b["type"] == "thinking"), "%s" % said)
+        check([e["result"] for e in out if e["type"] == "result"] == ["done"], "the result: %s" % out[-1])
+        w.close()
+
+
 def test_no_cache_mark_on_thinking():
     w = World()
     w.run(*ALLOW, calls=[READ, READ])
