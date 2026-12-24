@@ -5,6 +5,9 @@ session) `[DOCS]`; `claude --help` cross-check `[OBSERVED]`. fdx column
 verified against `src/app.c` / `src/input.c` / `src/term.c` and covered by
 `test_ux` + PTY smoke + visual screens `[FDX]`.
 
+Which keys are the same as in Claude Code is kept in
+[parity.md](parity.md#keyboard); where the two differ, that table is right.
+
 Class legend: **Exact** = same behavior · **Equivalent** = same function,
 minor difference · **Adapted** = fdx-architecture variant ·
 **Unsupported** = not implemented (documented, roadmap-tracked) · **N/A**.
@@ -18,9 +21,9 @@ minor difference · **Adapted** = fdx-architecture variant ·
 | Ctrl+L | force full redraw | same (`term_clear_screen`) | Exact |
 | Ctrl+O | toggle transcript viewer (tool detail; expands collapsed; timestamps + model per message) | same overlay (scroll, `?`, `{`/`}`, q/Esc/Ctrl+C exit) | Exact |
 | Ctrl+R | reverse search history (browser: Up/Ctrl+R older, Down newer, Ctrl+S scope everywhere/session/project) | inline search: re-filter from newest, Up/Ctrl+R older, Down newer, Enter/Tab use, Esc restore, Ctrl+S cycles the same scope labels | Equivalent |
-| Ctrl+V / Alt+V | paste clipboard image → `[Image #N]` chip | chip + provider notice | Adapted |
-| Ctrl+B | background running tasks (tmux users press twice) | backgrounds current tool run via session IPC | Equivalent |
-| Ctrl+T | toggle task checklist in status area | toggles fdx task-board strip | Equivalent |
+| Ctrl+V / Alt+V | paste clipboard image → `[Image #N]` chip | the pasted path of an image file becomes a chip; the clipboard is not read. Alt+V starts a selection | Adapted |
+| Ctrl+B | background running tasks (tmux users press twice) | back to the Agents Hub, the session keeps running; does not send a running command to the background | Adapted |
+| Ctrl+T | toggle task checklist in status area | opens the board of agents; the checklist is `/todos` | Adapted |
 | Ctrl+S | stash/restore prompt (incl. mode + pastes) | stash text | Equivalent |
 | Ctrl+Z | suspend process (Unix) | same | Exact |
 | Ctrl+G / Ctrl+X Ctrl+E | open prompt in `$EDITOR` | Ctrl+G = Agents Hub (fdx multi-session core, kept); Ctrl+X Ctrl+E opens the draft in `$VISUAL`/`$EDITOR` (fallback `vi`) | Adapted |
@@ -30,9 +33,9 @@ minor difference · **Adapted** = fdx-architecture variant ·
 | Esc | interrupt mid-turn (work kept); close dialogs; on permission prompt = No; deselect footer items | same | Exact |
 | Esc Esc | clear draft (saved to history, Up recalls); empty input → rewind menu | same (rewind menu P2) | Equivalent |
 | Ctrl+Enter / Ctrl+X Ctrl+S | send queued messages now | Ctrl+X prefix binds only Ctrl+E (external editor); queued messages reach the model after its current step (tool calls), without interrupting it | Adapted |
-| Shift+Tab | cycle permission modes default→acceptEdits→plan→bypass(→auto); on file prompts closes comment / session-allow; approves plan | cycles fdx modes manual→accept-edits→plan→bypass (fdx labels; destructive ops always prompt) | Adapted |
+| Shift+Tab | cycle permission modes default→acceptEdits→plan→bypass(→auto); on file prompts closes comment / session-allow; approves plan | cycles manual→accept-edits→plan→auto (destructive ops always prompt) | Adapted |
 | Alt+P / Option+P | switch model without clearing prompt | model picker overlay | Equivalent |
-| Alt+T / Option+T | toggle extended thinking | toggle provider reasoning when supported, else status notice | Adapted |
+| Alt+T / Option+T | toggle extended thinking | no key in the conversation; in the hub: trusted directories | Unsupported |
 | Alt+O / Option+O | toggle fast mode | unsupported (provider-specific) | Unsupported |
 | `?` on empty input | toggle shortcut help panel | same | Exact |
 | `!` / `/` / `@` / `#` / `:` | mode prefixes | same (see input spec; `:` emoji shortcodes P3) | Exact/Pending |
@@ -96,4 +99,4 @@ vs select permission option).
    terminal handed over and restored; the draft survives editor failure).
 2. Fast mode / effort flags (`Alt+O`, `/effort`) — provider-specific, N/A
    to fdx's provider-independent runtime.
-3. Vim editing mode — P2/P3 backlog (documented in roadmap).
+3. Vim editing mode exists (`/vim`), with a part of the documented keys.

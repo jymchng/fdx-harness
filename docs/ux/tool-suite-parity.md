@@ -1,33 +1,12 @@
-# fdx tool suite parity with Claude Code
+# How the tools of fdx behave
 
-Status of every Claude Code built-in tool in fdx, and the semantics behind
-each "present" mark. Code: `src/agent/tool_schema.c` (declarations),
-`src/agent/provider_http.c` (`run_tool`, argument translation),
-`src/agent/engine.c` (permissions, execution dispatch),
-`src/agent/tools.c` (implementations). Research notes:
-`docs/research/claude-code-tool-ux.md`.
+Which tools of Claude Code fdx has is in [parity.md](parity.md#tools); this page
+says how the ones that exist work. Code: `src/agent/tool_schema.c`
+(declarations), `src/agent/provider_http.c` (`run_tool`, argument translation),
+`src/agent/engine.c` (permissions, execution dispatch), `src/agent/tools.c`
+(implementations). Research notes: `docs/research/claude-code-tool-ux.md`.
 
-## Summary
-
-| Claude Code tool | fdx tool | Status | Where |
-| --- | --- | --- | --- |
-| Bash | `Bash` | present | `tool_run_command` |
-| Read | `Read` | present | `tool_read_file` + `slice_lines` |
-| Edit | `Edit` | present | `tool_edit_file_once` / `_all` |
-| Write | `Write` | present | `tool_write_file` |
-| Glob | `Glob` | present | `tool_glob` |
-| Grep | `Grep` | present (core options) | `tool_grep` |
-| WebFetch | `WebFetch` | present | `tool_web_fetch` (http(s) GET; SSRF/redirect guards, text output, session cache; network policy applies) |
-| WebSearch | `WebSearch` | present | `tool_web_search` (endpoint from `FDX_WEB_SEARCH_URL` / `[web] search_url`) |
-| Task / Agent | `Agent`, `TaskOutput` | present | subagent delegation (FDX-ID-5) |
-| TodoWrite | `TodoWrite` | present | the engine keeps the checklist; design in `docs/ux/fdx-todos-design.md` |
-| NotebookEdit | `NotebookEdit` | present | replaces, inserts or deletes one cell and leaves the rest of the file as it is (`src/notebook.c`); `Edit` rules, approval, `/undo` and `/diff` apply as for a file edit |
-| MCP tools | `mcp__server__tool` | partial | discovery only (`src/agent/mcp.c`) |
-| AskUserQuestion | `AskUserQuestion` | present | question approval: the questions/options render in the approval pane and the typed answer returns as the tool result |
-| ExitPlanMode | `ExitPlanMode` | present | plan approval tool: presents the plan through the approval channel (engine.c) |
-| Skill | `Skill` | present | loads a discovered skill body with argument substitution (`skills_invoke`) |
-
-## Present tools and their semantics
+## The tools
 
 ### Bash
 
@@ -39,9 +18,8 @@ each "present" mark. Code: `src/agent/tool_schema.c` (declarations),
 - Background children that keep the pipe open do not block the call; their
   later output is discarded (see `tests/test_tools_exec.c`).
 - `description` is accepted and ignored (fdx derives the activity label).
-- Gap: `run_in_background` is not wired to the Bash tool. fdx has background
-  processes (`terminal.start` and friends, `ProcMgr`) but Claude Code's
-  background-Bash shortcut is not exposed.
+- `run_in_background` starts the command as a background process and returns its
+  id at once; `BashOutput` reads its output, `KillShell` stops it.
 
 ### Read
 
@@ -105,18 +83,6 @@ filters come from `FDX_WEB_SEARCH_ALLOW_DOMAINS` /
 `search_deny_domains`; deny wins, an empty allow list means all). Successful
 searches cache for 5 minutes, unlike WebFetch's session-long cache, and HTTP,
 timeout and empty-result failures are reported with an actionable message.
-
-## Missing tools
-
-- **WebFetch / WebSearch** are implemented as read-only network tools that
-  follow the network permission policy and deny rules. WebSearch needs an
-  endpoint: set `FDX_WEB_SEARCH_URL` or `[web] search_url`; without one it
-  returns an actionable error instead of failing silently.
-- **NotebookEdit**: needs `.ipynb` cell handling; no other fdx feature
-  models notebooks today.
-- **MCP tools**: servers are configured, spawned and their tools discovered
-  (`mcp__server__tool`), and the session exposes them to clients, but the
-  HTTP provider does not declare or execute them yet.
 
 ## Truncation and error semantics
 

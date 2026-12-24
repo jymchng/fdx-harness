@@ -93,5 +93,5 @@ reference natively on its own runtime — provider-independent, multi-session
 engine and tool runtime. Claude Code is never a runtime dependency and no
 proprietary code was copied; only observable behavior was reproduced.
 The mapping per area is documented in the 15 companion documents, with
-`compatibility-matrix.md` as the summary and `implementation-status.md` as
+`parity.md` as the summary and `implementation-status.md` as
 the acceptance checklist.
