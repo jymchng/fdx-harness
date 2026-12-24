@@ -14,6 +14,7 @@
 #include <limits.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <glob.h>
 
 typedef struct { const char *pat; const char *why; } DangerRule;
 static const DangerRule RULES[] = {
@@ -510,6 +511,9 @@ static int command_reads(const ShellCmd *c, size_t k) {
     };
     if (k >= c->nw || c->w[k].dyn) return 0;
     const char *cmd = c->w[k].s;
+    /* bash's `printf -v PATH x` changes what the next command is */
+    if (!strcmp(cmd, "printf") && k + 1 < c->nw &&
+        (c->w[k + 1].s[0] == '-' || c->w[k + 1].dyn)) return 0;
     if (word_is(cmd, RO)) return 1;
     if (!word_is(cmd, SOME)) return 0;
     if (!strcmp(cmd, "git")) k = k + 1;
@@ -532,7 +536,8 @@ static int command_reads(const ShellCmd *c, size_t k) {
         if (!strcmp(cmd, "date") && (has_short(w, 's') || !strncmp(w, "--s", 3))) return 0;
         if (!strcmp(cmd, "awk") &&
             ((w[0] == '-' && w[1] != 'F' && w[1] != 'v') || strchr(w, '@') ||
-             strchr(w, '>') || strchr(w, '|') || strstr(w, "system"))) return 0;
+             strchr(w, '>') || strchr(w, '|') || strstr(w, "system") ||
+             strstr(w, "getline") || strstr(w, "ARGV"))) return 0;
     }
     if (!strcmp(cmd, "git")) return k < c->nw && !c->w[k].dyn && git_reads(c, k);
     if (!strcmp(cmd, "uniq")) return operands <= 1;       /* the second is written */
@@ -1014,7 +1019,7 @@ static int rules_hit_files(const char *const *rules, size_t n, const char *root,
     static const char *const READS[] = {
         "cat", "head", "tail", "sed", "grep", "egrep", "fgrep", "less", "more", "awk", "cp",
         "mv", "wc", "sort", "uniq", "cut", "diff", "tac", "nl", "od", "xxd", "strings",
-        "base64", "source", ".", NULL
+        "base64", "source", ".", "rg", "jq", "column", "cmp", NULL
     };
     static const char *const WRITES[] = {
         "tee", "cp", "mv", "rm", "rmdir", "touch", "mkdir", "sed", "truncate", "ln", "chmod", NULL
@@ -1128,6 +1133,242 @@ int perm_read_denied(const Config *cfg, const char *root, const char *path) {
     size_t n = cfg ? (size_t)cfg->perm_deny.n : 0;
     for (size_t i = 0; i < n; i++) rules[i] = cfg->perm_deny.v[i].text;
     return perm_rules_hit(rules, n, root, "read", path);
+}
+
+/* ---- commands that run without a question ----
+ *
+ * command_reads() above says which commands only look, and perm_path_inside()
+ * where. That is enough when the user has allowed the line or is planning with
+ * the model. To run a line nobody was asked about, every option must be a
+ * known one too: of the many a command has, some follow links out of the
+ * project, take a list of files from a file, or start a program. */
+
+/* Options after which a command still only looks at the files it names. In
+ * `letters` a ':' marks one whose value is the rest of the word. */
+static const struct { const char *cmd, *letters, *names; } PLAIN_OPTIONS[] = {
+    { "ls", "aAbBcCdDfFgGhiI:klmnNopqQrRsStT:uUvw:xXZ",
+      "all almost-all classify color directory escape file-type full-time group-directories-first "
+      "hide human-readable ignore indicator-style inode literal no-group numeric-uid-gid recursive "
+      "reverse si size sort time time-style width" },
+    { "cat", "AbeEnstTuv", "number number-nonblank show-all show-ends show-nonprinting show-tabs squeeze-blank" },
+    { "head", "c:n:qvz", "bytes lines quiet silent verbose" },
+    { "tail", "c:n:qvz", "bytes lines quiet silent verbose" },
+    { "grep", "A:B:bC:cEe:FGhHiIlLm:noPqrsUvwxyzZ",
+      "after-context basic-regexp before-context byte-offset color colour context count exclude "
+      "exclude-dir extended-regexp files-with-matches files-without-match fixed-strings ignore-case "
+      "include invert-match line-number line-regexp max-count no-filename no-messages null "
+      "only-matching perl-regexp quiet recursive regexp text with-filename word-regexp" },
+    { "wc", "clLmw", "bytes chars lines max-line-length words" },
+    { "pwd", "LP", "" },
+    { "echo", "neE", "" },
+    { "printf", "", "" },
+    { "stat", "c:t", "format printf terse" },
+    { "du", "abcd:hkmsSx", "all apparent-size bytes exclude human-readable max-depth summarize total" },
+    { "df", "ahHikPT", "all human-readable inodes portability print-type si" },
+    { "cut", "b:c:d:f:ns", "bytes characters complement delimiter fields only-delimited output-delimiter" },
+    { "tr", "cCdst", "complement delete squeeze-repeats truncate-set1" },
+    { "diff", "abBcC:dEiNpqstTuU:wW:yZ",
+      "brief color context expand-tabs ignore-all-space ignore-blank-lines ignore-case "
+      "ignore-space-change minimal new-file report-identical-files show-c-function side-by-side "
+      "suppress-common-lines text unified width" },
+    { "cmp", "bi:ln:s", "bytes ignore-initial print-bytes quiet silent verbose" },
+    { "nl", "b:d:f:h:i:l:n:ps:v:w:", "" },
+    { "tac", "brs:", "before regex separator" },
+    { "column", "c:s:tx", "" },
+    { "which", "a", "all" },
+    { "type", "apPt", "" },
+    { "basename", "as:z", "multiple suffix zero" },
+    { "dirname", "z", "zero" },
+    { "realpath", "emqsz", "canonicalize-existing canonicalize-missing no-symlinks quiet strip" },
+    { "readlink", "efmnqsvz", "canonicalize canonicalize-existing canonicalize-missing no-newline" },
+    { "md5sum", "btz", "binary tag text zero" },
+    { "sha1sum", "btz", "binary tag text zero" },
+    { "sha256sum", "btz", "binary tag text zero" },
+    { "file", "bi", "brief mime mime-encoding mime-type" },
+    { "find", NULL,
+      "a amin and atime cmin ctime depth empty false group iname ipath iregex links maxdepth "
+      "mindepth mmin mount mtime name newer not o or path perm print print0 printf prune regex "
+      "regextype size true type user wholename xdev" },
+    { "tree", "aCdDfghI:iL:nNpP:rstuvF", "dirsfirst noreport prune" },
+    { "sort", "bcCdfghiMnk:Rrst:uVz",
+      "field-separator ignore-case key numeric-sort human-numeric-sort reverse stable unique version-sort" },
+    { "uniq", "cdDf:is:uw:z", "count ignore-case repeated unique" },
+    { "sed", "n", "" },
+    { "date", "d:uRI:", "date iso-8601 rfc-3339 rfc-email universal utc" },
+    { "rg", "A:B:C:cFe:g:hHiIlm:nNoPsSt:T:UvwxV0",
+      "after-context before-context color context count count-matches files files-with-matches "
+      "files-without-match fixed-strings glob heading hidden ignore-case line-number max-count "
+      "multiline no-heading no-ignore no-line-number only-matching pcre2 regexp smart-case sort "
+      "type type-not word-regexp" },
+    { "git", "abcCdeG:giklL:MmnpqrsS:tuU:vwWz",
+      "abbrev abbrev-commit abbrev-ref after all always author before branch cached color contains "
+      "count date decorate deleted diff-filter dirty exclude-standard files-with-matches "
+      "find-renames first-parent fixed-strings follow format full-index graph grep ignore-all-space "
+      "ignore-case ignore-space-change ignored is-inside-work-tree left-right line-number list long "
+      "max-count merged merges minimal modified name-only name-status no-color no-ext-diff "
+      "no-merged no-merges no-patch no-renames no-textconv not numstat oneline others patch points-at "
+      "porcelain pretty raw remotes reverse short shortstat show-current show-toplevel since sort "
+      "stage staged stat summary tags unified until untracked-files verify word-diff word-regexp" },
+};
+
+static int name_listed(const char *names, const char *name, size_t len) {
+    for (const char *p = names; *p; ) {
+        size_t n = strcspn(p, " ");
+        if (len && n == len && !strncmp(p, name, n)) return 1;
+        p += n;
+        while (*p == ' ') p++;
+    }
+    return 0;
+}
+
+static int options_known(const ShellCmd *c, size_t k) {
+    const char *cmd = c->w[k].s, *letters = NULL, *names = NULL;
+    for (size_t i = 0; i < sizeof PLAIN_OPTIONS / sizeof PLAIN_OPTIONS[0]; i++)
+        if (!strcmp(PLAIN_OPTIONS[i].cmd, cmd)) {
+            letters = PLAIN_OPTIONS[i].letters;
+            names = PLAIN_OPTIONS[i].names;
+        }
+    if (!names) return 0;
+    for (size_t i = k + 1; i < c->nw; i++) {
+        const char *w = c->w[i].s;
+        if (w[0] != '-' || !w[1]) continue;
+        if (c->w[i].dyn) return 0;
+        if (!strcmp(w, "--")) return 1;
+        if (w[1] == '-' || !letters) {
+            const char *name = w + (w[1] == '-' ? 2 : 1);
+            if (!letters && strspn(name, "0123456789cwbkMG") == strlen(name)) continue;  /* -mtime -1 */
+            if (!name_listed(names, name, strcspn(name, "="))) return 0;
+            continue;
+        }
+        for (const char *p = w + 1; *p; p++) {
+            if (*p >= '0' && *p <= '9') continue;
+            const char *known = *p == ':' ? NULL : strchr(letters, *p);
+            if (!known) return 0;
+            if (known[1] == ':') break;
+        }
+    }
+    return 1;
+}
+
+/* A word that may name a file, as the shell would hand it on: not a protected
+ * path, and if it is a pattern, no match that is one, leads out of the project
+ * or looks like an option. */
+static int operand_plain(const ShellWord *w, const char *root, const char *dir) {
+    char *full = w->s[0] == '/' ? xstrdup(w->s) : path_join(dir ? dir : root, w->s);
+    int ok = !perm_path_protected(root, full);
+    if (ok && (w->dyn & SW_GLOB)) {
+        Sb pat; sb_init(&pat);
+        const char *base = w->s[0] == '/' ? "" : dir ? dir : root;
+        for (const char *p = base; *p; p++) {
+            if (strchr("*?[]\\", *p)) sb_addch(&pat, '\\');
+            sb_addch(&pat, *p);
+        }
+        if (*base) sb_addch(&pat, '/');
+        size_t from = *base ? strlen(base) + 1 : 0;
+        for (const char *p = w->s; *p; p++) {
+            if (*p == '\\') sb_addch(&pat, '\\');
+            sb_addch(&pat, *p);
+        }
+        glob_t g;
+        int rc = glob(pat.s, 0, NULL, &g);
+        ok = perm_path_inside(root, full) && (rc == 0 || rc == GLOB_NOMATCH);
+        if (rc == 0) {
+            if (g.gl_pathc > 5000) ok = 0;
+            for (size_t i = 0; i < g.gl_pathc && ok; i++) {
+                const char *m = g.gl_pathv[i];
+                ok = perm_path_inside(root, m) && !perm_path_protected(root, m) &&
+                     strlen(m) > from && m[from] != '-';
+            }
+            globfree(&g);
+        }
+        sb_free(&pat);
+    }
+    free(full);
+    return ok;
+}
+
+/* Does any deny or ask rule speak about reading files? */
+static int has_read_rules(const Config *cfg) {
+    const PermRuleSet *sets[] = { &cfg->perm_deny, &cfg->perm_ask };
+    char spec[FDX_PERM_RULE_MAX];
+    for (int s = 0; s < 2; s++)
+        for (int i = 0; i < sets[s]->n; i++)
+            if (rule_for_tool(sets[s]->v[i].text, "read", spec, sizeof spec)) return 1;
+    return 0;
+}
+
+/* Commands that show the content of files they do not name. */
+static int reads_unnamed_files(const ShellCmd *c, size_t k) {
+    const char *cmd = c->w[k].s;
+    if (!strcmp(cmd, "rg")) return 1;
+    if (!strcmp(cmd, "git")) {
+        static const char *const NAMES_ONLY[] = {
+            "status", "branch", "tag", "remote", "rev-parse", "ls-files", "describe", NULL
+        };
+        return !word_is(c->w[k + 1].s, NAMES_ONLY);
+    }
+    for (size_t i = k + 1; i < c->nw; i++) {
+        if (c->w[i].dyn & SW_GLOB) return 1;
+        if (!strcmp(cmd, "grep") && (has_short(c->w[i].s, 'r') || !strcmp(c->w[i].s, "--recursive")))
+            return 1;
+    }
+    return 0;
+}
+
+static int runs_unasked(const Config *cfg, const ShellCmd *c, const char *root, const char *dir) {
+    size_t k = shell_skip_wrappers(c, 0);
+    for (size_t i = 0; i < k && i < c->nw; i++) if (c->w[i].dyn) return 0;
+    if (!command_reads(c, k) || !options_known(c, k) || !moved_inside(c, k + 1, root, dir, 0)) return 0;
+    const char *cmd = c->w[k].s;
+    int is_diff = !strcmp(cmd, "diff");
+    if (!strcmp(cmd, "git")) {
+        /* the directory decides which programs git starts: it must be the
+         * project's own repository, not one made up of plain files */
+        char *own = path_join(root, ".git"), *made_up = path_join(root, "HEAD");
+        int ok = !dir && (fs_exists(own) || !fs_exists(made_up));
+        free(own); free(made_up);
+        const char *sub = c->w[k + 1].s;
+        if (!ok || !strcmp(sub, "config")) return 0;           /* may hold credentials */
+        for (size_t i = k + 2; i < c->nw; i++)
+            if (strstr(c->w[i].s, "%G") ||                       /* runs gpg */
+                (!strcmp(sub, "remote") && !strcmp(c->w[i].s, "show"))) return 0;  /* network */
+    }
+    for (size_t i = k + 1; i < c->nw; i++) {
+        const char *s = c->w[i].s;
+        if (!*s || s[0] == '-') continue;
+        if (!operand_plain(&c->w[i], root, dir)) return 0;
+        if (is_diff) {                      /* compares what is in a folder, through links */
+            char *full = s[0] == '/' ? xstrdup(s) : path_join(dir ? dir : root, s);
+            int folder = fs_is_dir(full);
+            free(full);
+            if (folder) return 0;
+        }
+    }
+    return !(has_read_rules(cfg) && reads_unnamed_files(c, k));
+}
+
+int perm_reads_unasked(const Config *cfg, const char *root, const char *command) {
+    if (!cfg || !root || !*root || !command || strlen(command) > 10000) return 0;
+    if (cfg->project_level != PROJECT_TRUSTED || !cfg->auto_approve_reads ||
+        !strcmp(cfg->perm_mode, "always_ask")) return 0;
+    if (perm_is_destructive(command) || perm_is_network(command)) return 0;
+    ShellLine l;
+    shell_split(command, &l);
+    char *dir = leading_cd(&l, root);
+    int ok = !l.opaque && l.n && redirections_inside(&l, root, dir != NULL);
+    for (size_t i = 0; i < l.nr && ok; i++)
+        ok = l.r[i].write ? !strncmp(l.r[i].s, "/dev/", 5)       /* null, stdout, stderr */
+                          : !perm_path_protected(root, l.r[i].s);
+    for (size_t i = dir ? 1 : 0; i < l.n && ok; i++) {
+        const ShellCmd *c = &l.c[i];
+        /* a last `cd` moves nothing that follows */
+        if (i + 1 == l.n && !dir && c->nw == 2 && !strcmp(c->w[0].s, "cd"))
+            ok = !c->w[1].dyn && c->w[1].s[0] != '-' && perm_path_inside(root, c->w[1].s);
+        else ok = runs_unasked(cfg, c, root, dir);
+    }
+    free(dir);
+    shell_line_free(&l);
+    return ok;
 }
 
 PermDecision perm_evaluate(const Config *cfg, const char *tool, const char *arg) {

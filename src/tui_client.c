@@ -458,6 +458,18 @@ int tui_set_mode(TuiSession *t, const char *mode) {
     return (rc == 0 && ok) ? 0 : -1;
 }
 
+int tui_add_rule(TuiSession *t, const char *list, const char *rule) {
+    if (!t->cl || !t->attached) return -1;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "list", j_str(list));
+    j_obj_set(pl, "rule", j_str(rule));
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "session.add_rule", pl, 1500, &ok, &resp);
+    j_free(resp);
+    return (rc == 0 && ok) ? 0 : -1;
+}
+
 int tui_set_autocompact(TuiSession *t, int pct) {
     if (!t->cl || !t->attached) return -1;
     JVal *pl = j_obj();
