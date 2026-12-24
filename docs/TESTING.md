@@ -64,6 +64,8 @@ build for Macs is compiled and its signature checked there, not run; the
 make smoke      # PTY-driven UI flow with on-screen assertions, then @ picker, ! shell-mode, exit and theme hot-reload tests
 python3 tests/pty_hub_typing.py [name…]  # typed text is never lost or a shortcut; cut and simulated answers say so (part of smoke)
 python3 tests/pty_command_line.py [name…]  # fdx "do this", -c/-r with a prompt, names, forks, models; no option is ignored (part of smoke)
+python3 tests/pty_resume_anywhere.py [name…]  # --resume ID from another folder, a worktree, a folder that is gone (part of smoke)
+python3 tests/pty_mcp_json.py [name…]  # the project's .mcp.json: approval, change, refusal, -p, trust (part of smoke)
 python3 tests/pty_daily_use.py [name…]  # a day of real use: crash, hang, 429, resume, late attach, idle stop (part of smoke)
 python3 tests/test_print_run.py [name…]  # fdx -p from outside: arguments, piped input, resume, signals, failures, lost output, MCP (part of smoke)
 make mock-check # mock Messages API: SSE, validation, MOCK_FAULT injection

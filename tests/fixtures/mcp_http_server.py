@@ -25,6 +25,7 @@ and announces it on the stream of /push.
 import json
 import os
 import queue
+import socketserver
 import sys
 import threading
 import time
@@ -172,7 +173,14 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(200, json.dumps(got, indent=1).encode(), **head)
 
 
-server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+
+class Server(ThreadingHTTPServer):
+    def server_bind(self):      # without the host name lookup, 30 s on macOS
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+server = Server(("127.0.0.1", 0), Handler)
 server.daemon_threads = True
 PORT = server.server_address[1]
 with open(sys.argv[1] + ".part", "w") as f:

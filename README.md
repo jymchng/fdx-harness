@@ -119,6 +119,15 @@ Requires a POSIX system (Linux/macOS), a UTF-8 terminal, a C17 compiler and pthr
   The todo list and the permission mode come back too, except that bypassing
   the permissions has to be asked for again; `fdx -p` sets its own mode. Work,
   an open question or a background command keeps a session alive.
+- **An id works from any folder.** `fdx --resume <id>` and `fdx -p --resume
+  <id>` look in the current folder, in the other git worktrees of its
+  repository and then in every other project. The session goes on in its own
+  folder, with the settings and the trust of that folder. If the folder is
+  gone, the conversation is copied here and fdx says so; `--fork-session`
+  always works here. When no folder, or more than one, has the id, fdx says
+  `No conversation found with session ID: <id>`. Names, `--continue` and the
+  picker stay with the current folder. A build without SQLite finds the
+  conversations that were saved since this came in.
 - **Roles.** Each session serves one controller (send/interrupt/approve),
   any number of observers (read + subscribe), and administrators (lifecycle
   stop, rules that restrict). Peer credentials (SO_PEERCRED) authenticate local clients.
@@ -211,8 +220,8 @@ The two files in `<project>/.fdx` come with the project, so what they may do dep
 | | not trusted, a session | not trusted, `fdx -p` | trusted |
 | --- | --- | --- | --- |
 | `deny` and `ask` rules, switches turned off, theme, model | yes | yes | yes |
-| `env`, provider, base URL, key variable, MCP servers started as a command | no | yes | yes |
-| MCP servers over HTTP | no | yes, named on stderr | after you approved each of them |
+| `env`, provider, base URL, key variable, MCP servers of `.fdx` | no | yes | yes; a session asks first about a remote one |
+| servers of `<project>/.mcp.json`, see below | no | no, with a warning | yes; a session asks first, `fdx -p` does not |
 | `allow` rules, `autoApprove*`, `network`, `defaultMode`, `trustProjectHooks`, key bindings | no | no, with a warning | yes |
 
 `<project>/.fdx/settings.json` never starts a session in `auto` or `bypassPermissions` mode. `env` in either file cannot set the variables that decide what fdx trusts or where it finds your own files.
@@ -289,6 +298,7 @@ Other settings of Claude Code that restrict something. A project's file can add 
 | `permissions.blockWritesOutsideWorkingDirectories` | the file tools never leave the project; with this they do not change a `settings.json` or `settings.local.json` in `.fdx` or `.claude` either. It does not limit commands |
 | `allowedMcpServers`, `deniedMcpServers` | entries `{"serverName": "x"}`, `{"serverCommand": ["cmd", "arg"]}` and `{"serverUrl": "https://*.example.com/*"}`; the lists of all files count together, a denied server never starts, and an empty allow list leaves none |
 | `disabledMcpServers` in your own settings | the server stays off, whatever a project's `enabledMcpServers` or `mcpServers` says |
+| `disabledMcpjsonServers` | these servers of a `.mcp.json` never start; wins over every approval |
 | `sandbox.enabled` with `sandbox.failIfUnavailable` | fdx has no sandbox, so it does not start |
 
 One that fdx knows and does not follow, such as `sandbox.enabled` alone, `availableModels`, `maxEffortLevel` or `skillOverrides`, is named with its file and what to do instead: when a session opens, in `/doctor`, and on stderr by `fdx -p`.
@@ -307,12 +317,18 @@ One that fdx knows and does not follow, such as `sandbox.enabled` alone, `availa
 - `type` is `stdio` (a command, the default), `http` (streamable HTTP, also written `streamable-http`) or `sse`. An `http` server that knows only the older transport is found all the same. Keys go into headers; `fdx mcp login` does not exist yet.
 - `${VAR}` and `${VAR:-default}` are filled in from the environment. The keys of model providers and tokens such as `GITHUB_TOKEN` and `NPM_TOKEN` are never sent to a remote server: copy one into a variable of your own if a server is to have it. `/mcp`, `fdx mcp list` and the log show a variable by its name and a header without its value.
 - Servers that only you use in one project belong in your own `~/.config/fdx/settings.json`, under `"projects": { "/path/of/the/project": { "mcpServers": ... } }`.
-- `fdx mcp add` writes these entries: `fdx mcp add files -e ROOT=/srv -- npx -y some-server`, `fdx mcp add -t http docs https://mcp.example.com/mcp -H 'Authorization: Bearer ${DOCS_KEY}'`, or `fdx mcp add-json <name> '<json>'` (`-` reads it from stdin, so that it is not in the history of the shell). `--scope` is `local` (you, in this project; the default), `user` (you, everywhere) or `project` (`.fdx/settings.json`, for the team: put `${VAR}` there, not a key). `fdx mcp remove <name>` takes a server out; `fdx mcp list` and `get` show them. A session that is running keeps the servers it started with.
+- `fdx mcp add` writes these entries: `fdx mcp add files -e ROOT=/srv -- npx -y some-server`, `fdx mcp add -t http docs https://mcp.example.com/mcp -H 'Authorization: Bearer ${DOCS_KEY}'`, or `fdx mcp add-json <name> '<json>'` (`-` reads it from stdin, so that it is not in the history of the shell). `--scope` is `local` (you, in this project; the default), `user` (you, everywhere) or `project` (`.mcp.json`, for the team: put `${VAR}` there, not a key). `fdx mcp remove <name>` takes a server out of these places (not out of `.fdx/settings.json`); `fdx mcp list` and `get` show them. A session that is running keeps the servers it started with.
 - `@server:uri` in a message sends the text of that resource along (the `@` menu lists them), and the model can list and read resources itself with `ListMcpResourcesTool` and `ReadMcpResourceTool`, without asking; a `deny` rule forbids it. A server's prompts are commands: `/server:prompt` in the `/` menu, or `/mcp__server__prompt`, with the arguments behind it. With `fdx -p` both stay plain text.
 - When a server says that its tools, prompts or resources have changed, fdx fetches the new list before the next request.
 - A remote server connects in the background: one that is away does not hold up the start. It gets three more tries, and later calls connect anew. `MCP_TIMEOUT` (30 s) limits the connection, `MCP_TOOL_TIMEOUT` a call, and a call without a sign of life for five minutes ends (`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`, in ms, 0 for never).
-- **A remote server in a file of the project** is not contacted before you approve it: `/mcp` names its host, and says when that is on this machine or in the private network; `/mcp approve <name>` lets it connect, `/mcp disable <name>` refuses. The approval holds for this entry at this host and is asked again when either changes. `fdx -p` cannot ask, so it connects to the servers of the project without a question, as Claude Code does, and names each one that you have not approved on stderr; one that you refused, or that `deniedMcpServers` names, stays closed. **Use `fdx -p` only in folders that you trust.** In one that you do not trust it leaves out variables whose names look like secrets.
 - Redirects are followed only at the same scheme, host and port.
+
+**The project's `.mcp.json`** holds servers that a repository shares, in the form `{"mcpServers": {"name": {"command": "...", "args": [], "env": {}}}}`, or with `type`, `url` and `headers`. An entry of the same name in `.fdx/settings.local.json` or `.fdx/settings.json` replaces it, and it replaces one of your own settings. A variable that is not set and has no default stays as it is written, with a warning in the log.
+
+- In the terminal fdx asks about each new server of the file before it starts, and shows the whole command. It asks the same about a remote server in the project's `.fdx/settings.json`, before anything is sent: the question names the host, the headers, and says when the host is on this machine or in the private network. You can say yes to the others of the file as well, as they are now; one at such a private address is still asked about. The answer is kept in `~/.config/fdx/mcp-approvals.json` for this folder, this text of the entry and the host it leads to: when one of them changes, fdx asks again. `Esc` leaves the question for the next start. Until then one of your own servers with the same name stays in use, and the server is `pending approval` in `/mcp` and `fdx mcp list`, and `/mcp enable` does not start it.
+- `fdx mcp reset-project-choices` forgets the answers for the current folder.
+- `"enableAllProjectMcpServers": true` or `"enabledMcpjsonServers": ["name"]` in your own settings (`~/.config/fdx/settings.json` or `$FDX_SETTINGS`) approve without a question. In a project's files they have no effect.
+- **`fdx -p` cannot ask, so it starts the servers of the project, also remote ones, without your approval,** as Claude Code does, and names on stderr each one that has none. Use it only in folders whose content you trust. What you refused stays closed, also after the entry changed, and so does what `disabledMcpjsonServers` or `deniedMcpServers` names; `allowedMcpServers` holds. In a folder that you have not trusted in fdx it starts none of `.mcp.json`, and fills in no variable for a remote server whose name looks like a secret.
 
 **Hooks** use the Claude Code `"hooks"` block in the same settings files: matcher groups per lifecycle event (`PreToolUse`, `PostToolUse`, `Stop`, ...), a regex matcher on the tool name, and `command` hooks with an optional `timeout` in seconds. Commands get a JSON payload on stdin and follow the exit-code contract (0 proceed, 2 block with stderr fed back to the model, other non-zero warn). Project and local hooks stay disabled until trusted with `"trustProjectHooks": true` (or `FDX_TRUST_PROJECT_HOOKS=1`); `/hooks` lists what is configured. Full reference: `docs/ux/hooks-reference.md`.
 

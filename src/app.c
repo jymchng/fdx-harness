@@ -645,7 +645,6 @@ static int attach_and_open(App *ap, TuiSession *t) {
     ap->cur = t;
     ap->unopened[0] = 0;
     app_add_start_dirs(ap, t);
-    app_tell_pending(ap, t);
     ap->state = ST_CONVERSATION;
     /* A pinned session keeps its palette; otherwise the global theme wins. */
     (void)ux_theme_apply_name(t->theme[0] ? t->theme : ap->cfg.theme);
@@ -668,29 +667,6 @@ void app_add_start_dirs(App *ap, TuiSession *t) {
         sys_msg_error(ap, text);
         free(text);
     }
-}
-
-/* Remote MCP servers of the project that nobody approved are not contacted:
- * without this line they would only be missing. */
-void app_tell_pending(App *ap, TuiSession *t) {
-    int ok = 0;
-    JVal *st = NULL;
-    if (!t->mcp_told && ipc_client_request(t->cl, "mcp.status", j_obj(), 1500, &ok, &st) == 0 && ok) {
-        Sb b; sb_init(&b);
-        for (size_t i = 0; i < j_arr_len(st); i++) {
-            JVal *s = j_arr_get(st, i);
-            if (!j_as_bool(j_obj_get(s, "pending"), 0)) continue;
-            sb_addf(&b, "This project wants to connect to an MCP server: %s at %s\n",
-                    j_as_str(j_obj_get(s, "name"), "?"), j_as_str(j_obj_get(s, "origin"), "?"));
-        }
-        if (b.len) {
-            sb_add(&b, "Nothing is sent before you approve it. /mcp shows how.");
-            sys_msg(ap, b.s);
-        }
-        sb_free(&b);
-        t->mcp_told = 1;
-    }
-    j_free(st);
 }
 
 /* /add-dir [path | remove path] */
@@ -3417,17 +3393,12 @@ static void cmd_mcp(App *ap, const char *arg) {
         }
         const char *method = !strcmp(action, "reconnect") ? "mcp.reconnect"
                            : !strcmp(action, "disable") ? "mcp.disable"
-                           : !strcmp(action, "enable") ? "mcp.enable"
-                           : !strcmp(action, "approve") ? "mcp.approve" : NULL;
-        char *more = strchr(server, ' ');
-        int private = more && !strcmp(more + 1, "private") && !strcmp(action, "approve");
-        if (private) *more = 0;
+                           : !strcmp(action, "enable") ? "mcp.enable" : NULL;
         if (!method || !server[0]) {
-            sys_msg(ap, "usage: /mcp approve|reconnect|disable|enable <server>");
+            sys_msg(ap, "usage: /mcp reconnect|disable|enable <server>");
         } else {
             JVal *pl = j_obj();
             j_obj_set(pl, "server", j_str(server));
-            if (private) j_obj_set(pl, "private", j_bool(1));
             int aok = 0;
             JVal *resp = NULL;
             if (ipc_client_request(t->cl, method, pl, 5000, &aok, &resp) != 0 || !aok) {
@@ -3475,10 +3446,10 @@ static void cmd_mcp(App *ap, const char *arg) {
             int disabled = j_as_bool(j_obj_get(s, "disabled"), 0);
             int alive = j_as_bool(j_obj_get(s, "alive"), 0);
             int init = j_as_bool(j_obj_get(s, "initialized"), 0);
-            int waits = j_as_bool(j_obj_get(s, "pending"), 0);
             const char *problem = j_as_str(j_obj_get(s, "problem"), "");
-            const char *state = disabled ? "disabled"
-                              : waits ? "waits for your approval"
+            const char *state = j_as_bool(j_obj_get(s, "pending"), 0) ? "pending approval"
+                              : j_as_bool(j_obj_get(s, "rejected"), 0) ? "rejected"
+                              : disabled ? "disabled"
                               : j_as_bool(j_obj_get(s, "connecting"), 0) ? "connecting"
                               : alive ? (init ? "connected" : "starting")
                               : "disconnected";
@@ -3490,12 +3461,6 @@ static void cmd_mcp(App *ap, const char *arg) {
             const char *origin = j_as_str(j_obj_get(s, "origin"), "");
             if (cmd[0]) sb_addf(&b, "  %s: %s\n", origin[0] ? "address" : "command", cmd);
             if (problem[0]) sb_addf(&b, "  problem: %s\n", problem);
-            if (waits) {
-                const char *where = j_as_str(j_obj_get(s, "where"), "");
-                sb_addf(&b, "  a file of this project wants fdx to connect to %s%s%s\n"
-                            "  /mcp approve %s lets it, /mcp disable %s refuses\n", origin,
-                        where[0] ? ", which is on " : "", where, name, name);
-            }
             for (size_t k = 0; k < nt; k++) {
                 JVal *tool = j_arr_get(tools, k);
                 if (strcmp(j_as_str(j_obj_get(tool, "server"), ""), name) != 0) continue;
@@ -6093,7 +6058,7 @@ static void resume_restore(App *ap) {
     StoredSession *s = &ap->resume_v[ap->resume_idx[ap->resume_sel]];
     if (ap->start_fork) {
         char copy[FDX_SESSION_ID_LEN + 1];
-        int rc = smgr_fork(ap->root, s->id, ap->start_id, copy);
+        int rc = smgr_fork(ap->root, s->id, ap->root, ap->start_id, copy);
         if (rc != SMGR_OK) {
             snprintf(ap->resume_note, sizeof ap->resume_note, "%s", smgr_strerror(rc));
             ap->dirty = 1;

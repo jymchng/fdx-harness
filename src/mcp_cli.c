@@ -18,6 +18,16 @@ static int list_or_get(int argc, char **argv) {
     const char *want = NULL;
     int json = 0, bad = 0;
     int get = argc > 0 && !strcmp(argv[0], "get");
+    char cwd[PATH_MAX];
+    if (!getcwd(cwd, sizeof cwd)) snprintf(cwd, sizeof cwd, ".");
+    if (argc == 1 && !strcmp(argv[0], "reset-project-choices")) {
+        if (mcp_project_reset(cwd) != 0) {
+            fprintf(stderr, "fdx: could not write ~/.config/fdx/mcp-approvals.json\n");
+            return 1;
+        }
+        printf("fdx asks again about the servers in %s/.mcp.json.\n", cwd);
+        return 0;
+    }
     if (argc > 0 && !get && strcmp(argv[0], "list")) bad = 1;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--json")) json = 1;
@@ -25,11 +35,9 @@ static int list_or_get(int argc, char **argv) {
         else bad = 1;
     }
     if (bad || (get && !(want && *want))) {
-        fprintf(stderr, "usage: fdx mcp list|get|add|add-json|remove (see fdx --help)\n");
+        fprintf(stderr, "usage: fdx mcp list|get|add|add-json|remove|reset-project-choices (see fdx --help)\n");
         return 2;
     }
-    char cwd[PATH_MAX];
-    if (!getcwd(cwd, sizeof cwd)) snprintf(cwd, sizeof cwd, ".");
     McpSet *set = mcp_set_new();
     mcp_config_load(set, cwd);
 
@@ -43,18 +51,17 @@ static int list_or_get(int argc, char **argv) {
             j_obj_set(o, "scope", j_str(cfg->scope));
             j_obj_set(o, "type", j_str(cfg->type));
             if (cfg->url) {
-                char *shown = mcp_cfg_shown(cfg);
+                char *shown = mcp_command_text(cfg, 0);
                 j_obj_set(o, "url", j_str(shown));
                 free(shown);
-                JVal *hs = j_obj_get(cfg->entry, "headers"), *names = j_arr();
+                JVal *hs = j_obj_get(cfg->written, "headers"), *names = j_arr();
                 for (size_t k = 0; hs && k < hs->n; k++) j_arr_add(names, j_str(hs->keys[k]));
                 j_obj_set(o, "header_keys", names);      /* names only: never values */
             }
             if (cfg->problem[0]) j_obj_set(o, "problem", j_str(cfg->problem));
-            if (cfg->pending) j_obj_set(o, "pending", j_bool(1));
             /* as the file has them: a variable by its name, not by its value */
-            j_obj_set(o, "command", j_str(j_as_str(j_obj_get(cfg->entry, "command"), "")));
-            JVal *args = j_arr(), *have = j_obj_get(cfg->entry, "args");
+            j_obj_set(o, "command", j_str(j_as_str(j_obj_get(cfg->written, "command"), "")));
+            JVal *args = j_arr(), *have = j_obj_get(cfg->written, "args");
             for (size_t k = 0; k < j_arr_len(have); k++)
                 j_arr_add(args, j_str(j_as_str(j_arr_get(have, k), "")));
             j_obj_set(o, "args", args);
@@ -68,6 +75,8 @@ static int list_or_get(int argc, char **argv) {
             }
             j_obj_set(o, "env_keys", env);
             j_obj_set(o, "disabled", j_bool(cfg->disabled));
+            j_obj_set(o, "pending", j_bool(cfg->pending));
+            j_obj_set(o, "rejected", j_bool(cfg->rejected));
             j_arr_add(arr, o);
         }
         int found = j_arr_len(arr) > 0;
@@ -85,11 +94,13 @@ static int list_or_get(int argc, char **argv) {
         if (want && strcmp(cfg->name, want)) continue;
         if (shown == 0) printf("%-20s %-8s %s\n", "NAME", "SCOPE", "COMMAND");
         shown++;
-        char *line = mcp_cfg_shown(cfg);
-        printf("%-20s %-8s %s%s\n", cfg->name, cfg->scope, line,
-               cfg->disabled ? " (disabled)" : cfg->pending ? " (waits for approval: /mcp)" : "");
+        char *name = utf8_visible(cfg->name), *cmd = mcp_command_text(cfg, 0);
+        printf("%-20s %-8s %s%s\n", name, cfg->scope, cmd,
+               cfg->pending ? " (pending approval: start fdx here)" : cfg->rejected ? " (rejected)"
+               : cfg->disabled ? " (disabled)" : "");
         if (cfg->problem[0]) printf("%-20s %-8s %s\n", "", "", cfg->problem);
-        free(line);
+        free(name);
+        free(cmd);
     }
     if (!shown && want) printf("No MCP server named '%s'.\n", want);
     else if (!shown) printf("No MCP servers configured.\n");
@@ -210,8 +221,7 @@ static int add(const char *how, Opts *o, const char *project) {
     char *shown = path_tilde(path);
     printf("Added MCP server '%s' (%s) to the %s configuration: %s\n", o->rest[0],
            remote ? "remote" : "command", scope, shown);
-    if (!strcmp(scope, "project") && remote)
-        printf("A session asks before it connects: /mcp approve %s\n", o->rest[0]);
+    if (!strcmp(scope, "project")) printf("fdx asks about it when it starts here the next time.\n");
     free(shown);
     return 0;
 }

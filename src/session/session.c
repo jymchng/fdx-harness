@@ -306,7 +306,13 @@ int sess_run(FdxSession *s) {
 
     /* session lock: held for the whole process lifetime; proves liveness
      * during discovery (PRD 6.4) */
-    s->lock_fd = session_lock_acquire(&s->rt, s->id);
+    /* The one before under this id takes its socket away first and lets go of
+     * the lock a moment later, which can be long on a busy machine; and a
+     * discovery holds the lock of a stopped session while it looks. */
+    for (int64_t end = now_ms() + 5000;; msleep(20)) {
+        s->lock_fd = session_lock_acquire(&s->rt, s->id);
+        if (s->lock_fd >= 0 || now_ms() >= end) break;
+    }
     if (s->lock_fd < 0) {
         log_msg(LOG_ERROR, "session %s lock unavailable (already running?)", s->id);
         return 2;
@@ -386,8 +392,8 @@ int sess_run(FdxSession *s) {
 
     /* ---- MCP servers (stdio discovery + tool calls through the engine) ---- */
     s->mcp = mcp_set_new();
+    s->mcp->untrusted = s->cfg.project_level != PROJECT_TRUSTED;
     s->mcp->print_mode = s->print_mode;
-    s->mcp->untrusted = s->cfg.project_level < PROJECT_TRUSTED;
     /* a server is a command to start: not from a directory nobody trusted */
     mcp_config_load(s->mcp, s->cfg.project_level >= PROJECT_PRINT ? s->project : NULL);
     {

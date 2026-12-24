@@ -1702,7 +1702,7 @@ int perm_is_settings_file(const char *root, const char *path) {
             hit = ((json || !strcasecmp(base, "/settings.local.json")) &&
                    (ends_in(norm, n, ".fdx") || ends_in(norm, n, ".claude"))) ||
                   ((json || !strcasecmp(base, "/config.toml") || !strcasecmp(base, "/trust.json") ||
-                    !strcasecmp(base, "/mcp-approved.json")) &&
+                    !strcasecmp(base, "/mcp-approvals.json")) &&
                    ends_in(norm, n, ".config/fdx"));
         }
         static const char *const NAMED[] = { "FDX_SETTINGS", "FDX_CONFIG", "FDX_TRUST_FILE" };

@@ -249,11 +249,21 @@ def test_project_mcp_server(w):
         with open(os.path.join(w.proj, ".fdx", "settings.json"), "w") as f:
             json.dump({"mcpServers": {"docs": {"type": "http", "url": url}}}, f)
         a = w.app("hi")
-        a.see("wants to connect to an MCP server: docs")
+        a.see("New MCP server in .fdx/settings.json: docs")
+        a.see("wants to connect to " + url[:-4])
+        a.see("This address is on this machine.")
+        a.keys("\x1b")
         a.see("ANSWER to")
+        a.say("/mcp")
+        a.see("docs [project] pending approval")
         assert not os.path.getsize(log), "contacted without approval"
-        a.say("/mcp approve docs")
-        a.see("approved, connecting")
+        a.close()
+        w.stop_all()
+        a = w.app("hi")
+        a.see("New MCP server")
+        a.pump(0.5)
+        a.keys("\x1b[B\r")
+        a.see("ANSWER to")
         for _ in range(1000):
             with open(log) as f:
                 if "tools/list" in f.read():
@@ -268,7 +278,7 @@ def test_project_mcp_server(w):
 
 def test_mcp_from_the_shell(w):
     """fdx mcp add, add-json and remove, in each scope, without a word of the keys."""
-    mine, theirs = w.base + "/home/.config/fdx/settings.json", w.proj + "/.fdx/settings.json"
+    mine, theirs = w.base + "/home/.config/fdx/settings.json", w.proj + "/.mcp.json"
 
     def load(path):
         with open(path) as f:
@@ -282,7 +292,7 @@ def test_mcp_from_the_shell(w):
         (0, "Added MCP server 'files'", ("add", "files", "-e", "KEY=s3cret", "B=2", "--", "npx", "-y", "srv")),
         (0, "to the user configuration", ("add", "--scope", "user", "-t", "http", "docs", "https://a.example/mcp",
                                           "--header", "Authorization: Bearer s3cret")),
-        (0, "/mcp approve docs", ("add", "-s", "project", "--transport=sse", "docs", "https://b.example/sse")),
+        (0, "fdx asks about it", ("add", "-s", "project", "--transport=sse", "docs", "https://b.example/sse")),
         (0, "Added", ("add-json", "j", '{"type":"http","url":"https://c.example/mcp"}')),
         (1, "exists already", ("add", "files", "other")),
         (1, "letters, digits", ("add", "a b", "x")),

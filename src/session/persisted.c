@@ -16,6 +16,7 @@
 #include "../util.h"
 
 #include <ctype.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -175,7 +176,99 @@ int smgr_find_ref(SessionManager *m, const char *project, const char *ref, char 
     return hits ? SMGR_ERR_AMBIGUOUS : SMGR_ERR_NOTFOUND;
 }
 
-int smgr_fork(const char *project, const char *from, const char *new_id, char *id_out) {
+/* ---- a session of another folder ---- */
+
+/* The git directory that all worktrees of path's repository share, or "" */
+static void repository_of(const char *path, char *out, size_t n) {
+    char dir[PATH_MAX], full[PATH_MAX];
+    out[0] = 0;
+    snprintf(dir, sizeof dir, "%s", path);
+    for (;;) {
+        char *git = path_join(dir, ".git"), *text = NULL;
+        size_t len = 0;
+        if (fs_is_dir(git)) {
+            if (realpath(git, full)) snprintf(out, n, "%s", full);
+        } else if (fs_exists(git) && fs_read_file(git, &text, &len) == 0 && !strncmp(text, "gitdir: ", 8)) {
+            /* a worktree: "gitdir: <its folder>", where "commondir" leads on */
+            text[strcspn(text, "\r\n")] = 0;
+            char *own = text[8] == '/' ? xstrdup(text + 8) : path_join(dir, text + 8);
+            char *file = path_join(own, "commondir"), *common = NULL;
+            if (fs_read_file(file, &common, &len) == 0) {
+                common[strcspn(common, "\r\n")] = 0;
+                char *shared = common[0] == '/' ? xstrdup(common) : path_join(own, common);
+                if (realpath(shared, full)) snprintf(out, n, "%s", full);
+                free(shared);
+                free(common);
+            }
+            free(file);
+            free(own);
+        }
+        int found = fs_exists(git);
+        free(text);
+        free(git);
+        char *slash = strrchr(dir, '/');
+        if (found || !slash || !dir[1]) return;
+        slash[slash == dir] = 0;
+    }
+}
+
+/* 1 when the session id of project is the one that ref names */
+static int same_session(const char *project, const char *id, const char *uuid) {
+    Sidecar sc;
+    if (!uuid[0]) return 1;
+    sidecar_read(project, id, &sc);
+    return !strcmp(sc.uuid, uuid);
+}
+
+int smgr_locate(SessionManager *m, const char *project, const char *ref, char *home, size_t n) {
+    char id[FDX_SESSION_ID_LEN + 1] = "", uuid[37] = "", repo[PATH_MAX], other[PATH_MAX];
+    snprintf(home, n, "%s", project);
+    if (!session_id_valid(ref) && !uuid_parse(ref, uuid)) return SMGR_OK;    /* a name */
+    snprintf(id, sizeof id, "%.8s", uuid[0] ? uuid : ref);
+    if (smgr_has_persisted(project, id) && same_session(project, id, uuid)) return SMGR_OK;
+    smgr_discover(m);                    /* one that runs may have saved nothing */
+    const ManagedSession *live = smgr_find(m, id);
+    if (live && live->responds && same_session(live->project, id, uuid)) {
+        snprintf(home, n, "%s", live->project);
+        return SMGR_OK;
+    }
+
+    /* best[0]: worktrees of this repository, [1]: other folders, [2]: gone */
+    char **v, *best[3] = { NULL, NULL, NULL };
+    int hits[3] = { 0, 0, 0 };
+    size_t nv = storage_find_projects(id, &v);
+    repository_of(project, repo, sizeof repo);
+    for (size_t i = 0; i < nv; i++) {
+        if (!strcmp(v[i], project) || !same_session(v[i], id, uuid)) continue;
+        int k = 2;
+        if (fs_is_dir(v[i])) {
+            repository_of(v[i], other, sizeof other);
+            k = !(repo[0] && !strcmp(repo, other));
+        }
+        hits[k]++;
+        best[k] = v[i];
+    }
+    int k = 0;
+    while (k < 2 && !hits[k]) k++;
+    int rc = hits[k] == 1 ? SMGR_OK : SMGR_ERR_NOTFOUND;
+    if (rc == SMGR_OK) snprintf(home, n, "%s", best[k]);
+    fs_free_list(v, nv);
+    return rc;
+}
+
+int smgr_bring(const char *from_project, const char *ref, const char *project) {
+    char id[FDX_SESSION_ID_LEN + 1];
+    snprintf(id, sizeof id, "%.8s", ref);
+    for (char *p = id; *p; p++) *p = (char)tolower((unsigned char)*p);
+    if (!session_id_valid(id) || smgr_has_persisted(project, id)) return SMGR_ERR_ID_TAKEN;
+    if (storage_copy_session(from_project, id, project, id) != 0) return SMGR_ERR_GENERIC;
+    Sidecar sc;
+    if (sidecar_read(from_project, id, &sc) == 0) sidecar_write(project, id, &sc);
+    return SMGR_OK;
+}
+
+int smgr_fork(const char *from_project, const char *from, const char *project,
+              const char *new_id, char *id_out) {
     char id[FDX_SESSION_ID_LEN + 1] = "";
     id_out[0] = 0;
     if (new_id) {
@@ -185,10 +278,10 @@ int smgr_fork(const char *project, const char *from, const char *new_id, char *i
     } else {
         do session_id_new(id); while (smgr_has_persisted(project, id));
     }
-    if (!smgr_has_persisted(project, from)) return SMGR_ERR_NOTFOUND;
-    if (storage_copy_session(project, from, id) != 0) return SMGR_ERR_GENERIC;
+    if (!smgr_has_persisted(from_project, from)) return SMGR_ERR_NOTFOUND;
+    if (storage_copy_session(from_project, from, project, id) != 0) return SMGR_ERR_GENERIC;
     Sidecar sc;
-    if (sidecar_read(project, from, &sc) == 0 && sc.title[0]) {
+    if (sidecar_read(from_project, from, &sc) == 0 && sc.title[0]) {
         /* a name of its own, or --resume <name> could not tell them apart */
         char title[600];
         snprintf(title, sizeof title, "%s (fork)", sc.title);
