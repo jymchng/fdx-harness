@@ -758,6 +758,9 @@ static pid_t start_child(const HookHandler *h, const HookCall *call,
         dup2(p[0][0], STDIN_FILENO);
         dup2(p[1][1], STDOUT_FILENO);
         dup2(p[2][1], STDERR_FILENO);
+        /* without pipe2() (macOS) another thread may be between its pipe() and
+         * fcntl() just now: a hook gets nothing but its three */
+        for (int fd = 3; fd < 1024; fd++) fcntl(fd, F_SETFD, FD_CLOEXEC);
         if ((!call->cwd || chdir(call->cwd) != 0) &&
             (!call->project || chdir(call->project) != 0) &&
             (!home || chdir(home) != 0) && chdir("/tmp") != 0) { /* stay where we are */ }

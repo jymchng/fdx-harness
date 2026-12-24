@@ -361,9 +361,12 @@ static void test_misbehaving(void) {
         add("PreToolUse", "", c, "");
         free(c);
     }
-    int keep[12];
+    /* a pipe that nobody marked: what macOS shows for a moment, and some callers for good */
+    int keep[12], open_pipe[2];
     for (int i = 0; i < 12; i++) keep[i] = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    CHECK(pipe(open_pipe) == 0);
     CHECK(fire(HOOK_PRE_TOOL_USE, "Bash") == 0 && o.ran == 6 && !o.failed);
+    close(open_pipe[0]); close(open_pipe[1]);
     if (o.reason) fprintf(stderr, "%s\n", o.reason);
     for (int i = 0; i < 12; i++) close(keep[i]);
     done();
@@ -516,8 +519,6 @@ static void test_background(void) {
 }
 
 int main(void) {
-    /* what the caller of this test left open is no pipe of a hook */
-    for (int fd = 3; fd < 256; fd++) fcntl(fd, F_SETFD, FD_CLOEXEC);
     snprintf(dir, sizeof dir, "/tmp/fdx-test-hooks-XXXXXX");
     if (!mkdtemp(dir)) { perror("mkdtemp"); return 2; }
     test_matcher();
