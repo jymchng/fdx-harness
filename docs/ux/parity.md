@@ -85,7 +85,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/security-review` | partly | a prompt about the working tree, not about the branch (`src/app.c:4057`) |
 | `/simplify`, `/batch` | missing | run: unknown command |
 | `/skill-doctor` | missing | |
-| `/skills` | partly | a list; no sorting, no switching off (`src/app.c:4350`); card 367 |
+| `/skills` | partly | a list with the source, the restrictions and the fields without effect; no sorting, no switching off (`pty_daily_use skills`) |
 | `/status` | partly | session, task, state, mode; no version, model or account (`src/app.c:3994`) |
 | `/statusline` | partly | a template with five placeholders (`src/ux.c:638`); card 378 |
 | `/stop` | same | `src/app.c:4421` |
@@ -206,7 +206,7 @@ are set with `fdx auth`.
 | `EnterPlanMode` | missing | card 382 |
 | `TodoWrite` | same | `/todos` shows the list; `test_agent_loop` |
 | `TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate` | missing | card 382 |
-| `Skill` | partly | the model is not told which skills exist; card 367, and see card 373 |
+| `Skill` | same | the list, the body on use, the rules (`test_agent_loop`, [captures](../evidence/card-367/README.md)) |
 | `EnterWorktree`, `ExitWorktree` | missing | card 380 |
 | `CronCreate`, `CronList`, `CronDelete`, `ScheduleWakeup`, `Monitor` | missing | card 381 |
 | `ToolSearch`, `WaitForMcpServers` | missing | card 384 |
@@ -229,7 +229,7 @@ Card 362 is changing this part; the state before it:
 | `Setup`, `InstructionsLoaded`, `UserPromptExpansion`, `PreSkillShellCommand`, `MessageDisplay`, `PermissionRequest`, `PermissionDenied`, `PostToolUseFailure`, `PostToolBatch`, `SubagentStart`, `TaskCreated`, `TaskCompleted`, `StopFailure`, `Interrupt`, `TeammateIdle`, `ConfigChange`, `CwdChanged`, `DirectoryAdded`, `FileChanged`, `WorktreeCreate`, `WorktreeRemove`, `PostCompact`, `PreModelSwitch`, `PostModelSwitch`, `Elicitation`, `ElicitationResult` | missing | |
 | Type `command` | same | `src/engine/hooks.c:355` |
 | Other types (HTTP, prompt and so on) | missing | `src/engine/hooks.c:114` |
-| Hooks in skills and subagents | missing | cards 367 and 368 |
+| Hooks in skills and subagents | missing | `/skills` names the field of a skill as without effect; card 368 |
 | Hooks of a project only after trust | same | `test_trust` |
 
 ## Permission modes and rules
@@ -286,15 +286,17 @@ Card 362 is changing this part; the state before it:
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
 | `SKILL.md` and command files | partly | only below `.fdx/` and `~/.config/fdx/` (`src/skills.c`); card 366 |
-| The model knows names and descriptions | missing | card 367 |
+| The model knows names and descriptions | partly | 1% of the context window, as documented; beyond it the last descriptions go first, not the least used (`test_agent_loop`) |
 | `name`, `description`, `argument-hint`, `arguments`, `user-invocable` | same | `test_skills` |
-| `disable-model-invocation`, `allowed-tools`, `disallowed-tools` | partly | see cards 367 and 373 |
-| `when_to_use`, `model`, `effort`, `context`, `agent`, `background`, `hooks`, `paths`, `shell` | missing | card 367 |
+| `disable-model-invocation`, `allowed-tools`, `disallowed-tools` | partly | `allowed-tools` of a project's skill needs a trusted directory in `fdx -p` too; a `/name` in the middle of a message does not let the model run a skill that is only for the user |
+| `when_to_use`, `model`, `context`, `agent`, `background`, `paths` | same | `test_skills`, `test_agent_loop`; own agents for `agent`: card 368 |
+| `effort`, `hooks`, `shell: powershell` | missing | named as without effect where the skill is used and in `/skills`; `effort`: card 372 |
 | `metadata`, `license`, `compatibility` | same | information only |
 | `$ARGUMENTS`, `$ARGUMENTS[N]`, `$N`, `$name` | same | `test_skills` |
-| `${CLAUDE_SESSION_ID}`, `${CLAUDE_EFFORT}`, `${CLAUDE_SKILL_DIR}`, `${CLAUDE_PROJECT_DIR}` | missing | card 367 |
+| `${CLAUDE_SESSION_ID}`, `${CLAUDE_SKILL_DIR}`, `${CLAUDE_PROJECT_DIR}` | same | `test_skills` |
+| `${CLAUDE_EFFORT}` | missing | named as without effect; card 372 |
 | `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}` | missing | no plugins |
-| `` !`command` `` | missing | card 367 |
+| `` !`command` `` | same | follows the permission rules; what would ask does not run (`test_agent_loop`) |
 | Skills that come with the program | missing | |
 
 ## Memory
@@ -348,6 +350,7 @@ Places: Claude Code reads `~/.claude/settings.json`, `.claude/settings.json`,
 | Setting | Status | Difference, and proof |
 | --- | --- | --- |
 | `permissions.allow`, `.ask`, `.deny`, `.defaultMode` | partly | `src/config.c:655`; see card 373 |
+| `disableSkillShellExecution`, `skillListingBudgetFraction`, `skillListingMaxDescChars` | same | `test_agent_loop` |
 | `permissions.disableBypassPermissionsMode` | partly | see card 373 |
 | `env` | same | `src/config.c:585` |
 | `hooks` | partly | card 362 |
@@ -355,7 +358,7 @@ Places: Claude Code reads `~/.claude/settings.json`, `.claude/settings.json`,
 | `theme` | partly | own names |
 | `statusLine` | missing | card 378 |
 | `permissions.additionalDirectories` | missing | card 370 |
-| `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories`, `permissions.denyInsteadOfPrompting`, `disableAllHooks`, `disableAutoMode`, `sandbox` with all its keys, `allowedMcpServers`, `deniedMcpServers`, `disabledMcpjsonServers`, `availableModels`, `availableModelsMatch`, `deniedModels`, `enforceAvailableModels`, `skillOverrides`, `disableSkillShellExecution`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | partly | see card 388 |
+| `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories`, `permissions.denyInsteadOfPrompting`, `disableAllHooks`, `disableAutoMode`, `sandbox` with all its keys, `allowedMcpServers`, `deniedMcpServers`, `disabledMcpjsonServers`, `availableModels`, `availableModelsMatch`, `deniedModels`, `enforceAvailableModels`, `skillOverrides`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | partly | see card 388 |
 | `enableAllProjectMcpServers`, `enabledMcpjsonServers` | missing | card 366 |
 | `effortLevel`, `maxEffortLevel`, `alwaysThinkingEnabled`, `showThinkingSummaries`, `modelSettings` | missing | card 372 |
 | `fallbackModel`, `modelPricing` | missing | card 365 |
@@ -369,7 +372,7 @@ Places: Claude Code reads `~/.claude/settings.json`, `.claude/settings.json`,
 | `prefersReducedMotion` | partly | `animation` |
 | `apiKeyHelper`, `attribution` with `.commit`, `.pr` and `.sessionUrl`, `includeCoAuthoredBy`, `language`, `cleanupPeriodDays`, `showTurnDuration`, `spinnerTipsEnabled`, `spinnerTipsOverride`, `spinnerVerbs`, `terminalProgressBarEnabled`, `verbose` | missing | card 379 |
 | `bashOutputMaxChars`, `respectGitignore`, `defaultShell`, `taskOutputMaxChars` | missing | card 376 |
-| `askUserQuestionTimeout`, `autoContinueAtUsageLimit`, `awaySummaryEnabled`, `axScreenReader`, `bashEditDiffEnabled`, `companyAnnouncements`, `copyFullResponse`, `copyOnSelect`, `crossSessionInbound`, `customHeadersHelper`, `defaultToAgentsView`, `dialogExpiry`, `diffTool`, `disableAgentView`, `disableBundledSkills`, `emojiCompletionEnabled`, `externalEditorContext`, `fileCheckpointingEnabled`, `fileSuggestion`, `footerLinksRegexes`, `idleCompaction`, `includeGitInstructions`, `inputNeededNotifEnabled`, `isolatePeerMachines`, `keybindingFlavor`, `leftArrowOpensAgents`, `maxProseWidth`, `modelOverrides`, `modelPicker`, `permissionExplainerEnabled`, `plansDirectory`, `precomputeCompactionEnabled`, `preferredNotifChannel`, `processWrapper`, `promptCacheTtl`, `promptSuggestionEnabled`, `prStatusFooterEnabled`, `prUrlTemplate`, `respondToBashCommands`, `showClearContextOnPlanAccept`, `showNotificationPreviews`, `skillListingBudgetFraction`, `skillListingMaxDescChars`, `skipDangerousModePermissionPrompt`, `spellcheck`, `syntaxHighlightingDisabled`, `teammateDefaultModel`, `teammateMode`, `terminalTitleFromRename`, `timeFormat`, `timeZone`, `tui`, `viewMode`, `vimInsertModeRemaps`, `wheelScrollAccelerationEnabled` | missing | |
+| `askUserQuestionTimeout`, `autoContinueAtUsageLimit`, `awaySummaryEnabled`, `axScreenReader`, `bashEditDiffEnabled`, `companyAnnouncements`, `copyFullResponse`, `copyOnSelect`, `crossSessionInbound`, `customHeadersHelper`, `defaultToAgentsView`, `dialogExpiry`, `diffTool`, `disableAgentView`, `disableBundledSkills`, `emojiCompletionEnabled`, `externalEditorContext`, `fileCheckpointingEnabled`, `fileSuggestion`, `footerLinksRegexes`, `idleCompaction`, `includeGitInstructions`, `inputNeededNotifEnabled`, `isolatePeerMachines`, `keybindingFlavor`, `leftArrowOpensAgents`, `maxProseWidth`, `modelOverrides`, `modelPicker`, `permissionExplainerEnabled`, `plansDirectory`, `precomputeCompactionEnabled`, `preferredNotifChannel`, `processWrapper`, `promptCacheTtl`, `promptSuggestionEnabled`, `prStatusFooterEnabled`, `prUrlTemplate`, `respondToBashCommands`, `showClearContextOnPlanAccept`, `showNotificationPreviews`, `skipDangerousModePermissionPrompt`, `spellcheck`, `syntaxHighlightingDisabled`, `teammateDefaultModel`, `teammateMode`, `terminalTitleFromRename`, `timeFormat`, `timeZone`, `tui`, `viewMode`, `vimInsertModeRemaps`, `wheelScrollAccelerationEnabled` | missing | |
 | `autoUpdatesChannel`, `minimumVersion`, `requiredMinimumVersion`, `requiredMaximumVersion` | missing | `[update] auto` in `config.toml` |
 | Workflows: `disableWorkflows`, `enableWorkflows`, `workflowKeywordTriggerEnabled`, `workflowSizeGuideline`, `ultracode` | missing | |
 | Plugins: `enabledPlugins`, `extraKnownMarketplaces`, `pluginConfigs`, `prependPlugins`, `appendPlugins`, `allowedChannelPlugins`, `blockedMarketplaces`, `disableCommandPluginSources`, `pluginSuggestionMarketplaces`, `pluginTrustMessage`, `strictKnownMarketplaces`, `strictPluginOnlyCustomization`, `disableSideloadFlags` | missing | no plugins |
@@ -452,7 +455,6 @@ Each line is one pull request.
 | 364 | System prompt, settings and tools from the command line |
 | 365 | Usage, cost, JSON schema, budget and fallback model for `-p` |
 | 366 | `.claude/`, `~/.claude/` and `.mcp.json` |
-| 367 | Skills the model knows about, all their fields |
 | 368 | Own subagents |
 | 369 | Memory: nested files, rules, auto memory |
 | 370 | More working folders |

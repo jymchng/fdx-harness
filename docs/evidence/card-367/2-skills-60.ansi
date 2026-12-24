@@ -1,0 +1,34 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.143[0m
+[1m[36m █  ✻   █  [0m[90msession-3aa5ae26 ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/tmp/demo/greeter[0m
+
+[1m> [0mhello
+
+[1m[36m● [0mI read: hello
+[2m[90m· Skills (4):[0m
+[2m[90m  /deploy (project) - Ships the service[0m
+[2m[90m  only you can run it[0m
+[2m[90m  not supported, without effect: effort[0m
+[2m[90m  /greet (project) - Greets somebody by name[0m
+[2m[90m  /review (project) - Reviews the change[0m
+[2m[90m  /state (project) - Shows the state[0m
+[2m[90m  [0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

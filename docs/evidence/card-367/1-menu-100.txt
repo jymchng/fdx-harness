@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.143
+ █  ✻   █  session-5ae0faaa ✓ · stand-in
+ ▜██████▛  /tmp/demo/greeter
+
+> hello
+
+● I read: hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ /debug                           command · Show paths and build details for a bug report
+    /deploy                          command · Ships the service (project)
+    /code-review [focus]             command · Ask the agent to review the working-tree diff
+    /exit (quit, detach)             command · Detach from fdx (sessions keep running)
+    /model [name]                    command · Show or switch the AI model
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> /de
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close

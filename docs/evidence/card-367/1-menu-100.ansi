@@ -1,0 +1,34 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.143[0m
+[1m[36m █  ✻   █  [0m[90msession-5ae0faaa ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/tmp/demo/greeter[0m
+
+[1m> [0mhello
+
+[1m[36m● [0mI read: hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[36m  ❯ [1m[39m/debug[0m                           command · Show paths and build details for a bug report
+[90m    [39m/deploy                          [2m[90mcommand · Ships the service (project)[0m
+[90m    [39m/code-review [focus]             [2m[90mcommand · Ask the agent to review the working-tree diff[0m
+[90m    [39m/exit (quit, detach)             [2m[90mcommand · Detach from fdx (sessions keep running)[0m
+[90m    [39m/model [name]                    [2m[90mcommand · Show or switch the AI model[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0m/de[7m [0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close[0m

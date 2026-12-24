@@ -733,6 +733,13 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
         setting_note_source(c, "persistShell", source);
     }
 
+    if ((v = j_obj_get(o, "disableSkillShellExecution")))   /* no file can undo another's */
+        c->skill_shell_off |= j_as_bool(v, 0);
+    long chars = j_as_long(j_obj_get(o, "skillListingMaxDescChars"), 0);
+    if (chars > 0 && chars <= 100000) c->skill_desc_max = (int)chars;
+    v = j_obj_get(o, "skillListingBudgetFraction");
+    if (v && v->t == J_NUM && v->num > 0 && v->num <= 1) c->skill_budget = v->num;
+
     settings_apply_permissions(c, o, source);
     /* "hooks": Claude Code's matcher-group map keyed by lifecycle event.
      * All documented event names are parsed (so /hooks can show them);
