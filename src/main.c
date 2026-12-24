@@ -112,9 +112,11 @@ static void usage(void) {
         "      --allowed-tools <tools...>            auto-approve tool rules\n"
         "      --disallowed-tools <tools...>         deny tool rules\n"
         "      --permission-mode bypassPermissions|acceptEdits|dontAsk\n"
+        "      --model <name>                        model of this run\n"
         "      --session-id <id> | --resume <id> | --continue\n"
         "                                            continue a saved conversation\n"
-        "                               (prompt from stdin when omitted or '-')\n"
+        "                               (prompt from stdin when omitted or '-';\n"
+        "                               with both, stdin is added to the prompt)\n"
         "  fdx --permission-mode <mode> start in manual|acceptEdits|plan|auto|dontAsk|bypassPermissions\n"
         "  fdx --dangerously-skip-permissions  alias for --permission-mode bypassPermissions\n"
         "  fdx session list [--json]    list discovered sessions\n"
@@ -1295,16 +1297,15 @@ int main(int argc, char **argv) {
      * The prompt value is optional: when it is omitted (or '-') it is read from
      * stdin if stdin is piped, so `echo hi | fdx -p` works without a tty. */
     int print_mode = 0;
-    const char *print_prompt = NULL, *print_session_id = NULL;
+    const char *print_prompt = NULL, *print_session_id = NULL, *model = NULL;
     HeadlessOpts hopts;
     headless_opts_init(&hopts);
     char allow_buf[4096] = "", deny_buf[4096] = "";
+    const char *unknown = NULL, *extra = NULL, *bad_id = NULL;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "-p") || !strcmp(a, "--print")) {
             print_mode = 1;
-            if (i + 1 < argc && (argv[i + 1][0] != '-' || !strcmp(argv[i + 1], "-")))
-                print_prompt = argv[++i];
         } else if (!strncmp(a, "--print=", 8)) {
             print_mode = 1;
             print_prompt = a + 8;
@@ -1342,9 +1343,37 @@ int main(int argc, char **argv) {
             print_session_id = argv[++i];
         } else if (!strncmp(a, "--session-id=", 13)) {
             print_session_id = a + 13;
+        } else if (!strcmp(a, "--model") && i + 1 < argc) {
+            model = argv[++i];
+        } else if (!strncmp(a, "--model=", 8)) {
+            model = a + 8;
+        } else if (!strcmp(a, "--resume") || !strcmp(a, "-r")) {
+            if (i + 1 < argc && argv[i + 1][0] != '-' && !session_id_valid(argv[++i])) bad_id = argv[i];
+        } else if (!strncmp(a, "--resume=", 9)) {
+            if (!session_id_valid(a + 9)) bad_id = a + 9;
+        } else if (!strcmp(a, "--continue") || !strcmp(a, "-c") || !strcmp(a, "--verbose")) {
+            /* read above; the output of -p is complete without --verbose */
+        } else if (!strcmp(a, "--")) {
+            if (i + 1 < argc) print_prompt = argv[++i];
+            if (i + 1 < argc) extra = argv[i + 1];
+            break;
+        } else if (a[0] == '-' && a[1]) {
+            if (!unknown) unknown = a;
+        } else if (!print_prompt) {           /* the prompt stands anywhere */
+            print_prompt = a;
+        } else if (!extra) {
+            extra = a;
         }
     }
     if (print_mode) {
+        if (unknown || extra || bad_id) {
+            if (unknown) fprintf(stderr, "fdx: unknown option '%s', or its value is missing (see fdx --help)\n", unknown);
+            else if (extra) fprintf(stderr, "fdx: unexpected argument '%s': put the whole prompt in quotes\n", extra);
+            else fprintf(stderr, "fdx: --resume: '%s' is not a session id (%d hex characters, as in "
+                                 "\"session_id\" of --output-format json)\n", bad_id, FDX_SESSION_ID_LEN);
+            return 2;
+        }
+        if (model && *model) setenv("FDX_MODEL", model, 1);
         hopts.allowed_tools = allow_buf[0] ? allow_buf : NULL;
         hopts.disallowed_tools = deny_buf[0] ? deny_buf : NULL;
         hopts.session_id = print_session_id;

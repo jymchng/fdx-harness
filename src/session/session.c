@@ -236,6 +236,17 @@ static int sess_idle_too_long(FdxSession *s, int64_t now) {
            now - s->last_attached >= (int64_t)s->cfg.idle_stop_seconds * 1000;
 }
 
+/* The session of an `fdx -p` that was killed has nobody to stop it. A little
+ * later than that, so as not to be in the way of a normal stop. */
+static int sess_print_run_gone(FdxSession *s, int64_t now) {
+    if (!s->print_mode) return 0;
+    pthread_mutex_lock(&s->mx);
+    int served = s->controller_cid >= 0;
+    pthread_mutex_unlock(&s->mx);
+    if (served) s->print_gone = now + 5000;
+    return s->print_gone && now > s->print_gone;
+}
+
 int sess_run(FdxSession *s) {
     /* lifecycle: CREATE -> INITIALIZING (PRD 5.3) */
     sess_set_state(s, SS_INITIALIZING);
@@ -319,7 +330,10 @@ int sess_run(FdxSession *s) {
     /* a server is a command to start: not from a directory nobody trusted */
     mcp_config_load(s->mcp, s->cfg.project_level >= PROJECT_PRINT ? s->project : NULL);
     {
-        int mtools = mcp_discover(s->mcp, 0);
+        /* as documented: a run without a person waits longer for a slow server,
+         * and starts one that has exited again when it is needed */
+        s->mcp->restart = s->print_mode;
+        int mtools = mcp_discover(s->mcp, s->print_mode ? mcp_start_timeout(FDX_MCP_PRINT_TIMEOUT_MS) : 0);
         log_msg(LOG_INFO, "MCP: %d configured server(s), %d tool(s)",
                 s->mcp->n, mtools);
     }
@@ -384,6 +398,10 @@ int sess_run(FdxSession *s) {
         if (!mgr_working_count(&s->mgr)) sagent_flush(s);
 
         int64_t now = now_ms();
+        if (sess_print_run_gone(s, now)) {
+            log_msg(LOG_INFO, "the fdx -p of this session has gone: stopping");
+            s->shutdown = 1;
+        }
         if (now - last_meta > 4000) {
             last_meta = now;
             pthread_mutex_lock(&s->agent->mx);

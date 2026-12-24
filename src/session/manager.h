@@ -10,6 +10,7 @@
 #include "../config.h"
 #include "../storage.h"
 
+#include <signal.h>
 #include <stdio.h>
 
 typedef struct {
@@ -28,6 +29,8 @@ typedef struct {
     size_t n, cap;
     const Config *cfg;
     int print_mode;        /* sessions are for `fdx -p` (see PROJECT_PRINT) */
+    int print_wait_ms;     /* what their MCP servers may need to start, more than the usual */
+    const volatile sig_atomic_t *stop;   /* not 0: give up waiting for a session to start */
 } SessionManager;
 
 /* Result codes for smgr_init()/smgr_create(): 0 = success, < 0 = failure.

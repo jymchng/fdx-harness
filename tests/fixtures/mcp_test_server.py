@@ -207,7 +207,7 @@ def main():
                     "structuredContent": {"answer": 42, "items": ["a", "b"]},
                 }
             elif arguments.get("huge"):
-                result = {"content": [{"type": "text", "text": "x" * 20000}]}
+                result = {"content": [{"type": "text", "text": "x" * 60000}]}
             elif arguments.get("error"):
                 result = {"content": [{"type": "text", "text": "tool exploded"}],
                           "isError": True}

@@ -24,11 +24,14 @@
 #include "trust.h"
 #include "ux.h"
 #include "util.h"
+#include "agent/mcp.h"
+#include "agent/provider.h"
 #include "engine/hooks.h"
 #include "ipc/json.h"
 
 #include <errno.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,7 +39,11 @@
 #include <time.h>
 #include <unistd.h>
 
-#define HEADLESS_TIMEOUT_MS_DEFAULT 120000
+/* without FDX_PRINT_TIMEOUT_MS a turn may take as long as it needs, but not go
+ * on when nothing at all was heard for this long (a command may run 10 min) */
+#define HEADLESS_SILENCE_MS (15 * 60 * 1000)
+#define HEADLESS_STDIN_WAIT_MS 3000
+#define HEADLESS_STDIN_MAX (10u * 1024 * 1024)
 #define HEADLESS_PUMP_MS 100
 #define HEADLESS_MAX_RULES 64
 #define HEADLESS_MAX_DENIALS 64
@@ -52,6 +59,8 @@ typedef struct {
     int turns;
     int64_t started;
     unsigned uuid_seq;
+    int shared;              /* the session ran before: it is not ours to stop */
+    int out_lost;            /* nobody can read the output any more */
     char session_id[FDX_SESSION_ID_LEN + 1];
     char *allow[HEADLESS_MAX_RULES]; size_t nallow;
     char *deny[HEADLESS_MAX_RULES];  size_t ndeny;
@@ -60,9 +69,22 @@ typedef struct {
 
 static volatile sig_atomic_t g_interrupted = 0;
 
-static void on_sigint(int sig) {
-    (void)sig;
-    g_interrupted = 1;
+static void on_signal(int sig) {
+    g_interrupted = sig;
+}
+
+/* SIGINT ends the turn, with its result. SIGTERM and SIGHUP end the run at
+ * once; whichever comes, the session and its commands do not stay behind. */
+static void catch_signals(void) {
+    static const int SIGS[] = { SIGINT, SIGTERM, SIGHUP };
+    struct sigaction sa, was;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_signal;
+    sigemptyset(&sa.sa_mask);
+    g_interrupted = 0;
+    for (size_t i = 0; i < sizeof SIGS / sizeof SIGS[0]; i++)
+        if (sigaction(SIGS[i], NULL, &was) == 0 && was.sa_handler != SIG_IGN)   /* nohup */
+            sigaction(SIGS[i], &sa, NULL);
 }
 
 void headless_opts_init(HeadlessOpts *o) {
@@ -75,7 +97,7 @@ void headless_opts_init(HeadlessOpts *o) {
 static long timeout_ms(void) {
     const char *e = getenv("FDX_PRINT_TIMEOUT_MS");
     long v = e && *e ? atol(e) : 0;
-    return v > 0 ? v : HEADLESS_TIMEOUT_MS_DEFAULT;
+    return v > 0 ? v : 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -140,12 +162,19 @@ static void record_denial(Run *r) {
 /* output events                                                       */
 /* ------------------------------------------------------------------ */
 
-static void out_line(JVal *o) {
+static void out_flush(Run *r) {
+    if ((fflush(stdout) != 0 || ferror(stdout)) && !r->out_lost) {
+        r->out_lost = 1;
+        fprintf(stderr, "fdx: could not write the output: %s\n", strerror(errno));
+    }
+}
+
+static void out_line(Run *r, JVal *o) {
     char *s = j_dump(o);
     if (s) {
         fputs(s, stdout);
         fputc('\n', stdout);
-        fflush(stdout);
+        out_flush(r);
         free(s);
     }
     j_free(o);
@@ -155,9 +184,9 @@ static void out_line(JVal *o) {
 static void uuid_for(Run *r, char *buf, size_t n) {
     unsigned seq = ++r->uuid_seq;
     snprintf(buf, n, "%08lx-%04lx-4%03x-8%03x-%012llx",
-             (unsigned long)time(NULL), (unsigned long)getpid(),
+             (unsigned long)time(NULL) & 0xffffffffUL, (unsigned long)getpid() & 0xffff,
              seq & 0xfff, (seq >> 12) & 0xfff,
-             (unsigned long long)(((unsigned long long)now_ms() << 20) ^ seq));
+             (((unsigned long long)now_ms() << 20) ^ seq) & 0xffffffffffffULL);
 }
 
 static void emit_init(Run *r) {
@@ -167,7 +196,7 @@ static void emit_init(Run *r) {
     j_obj_set(o, "subtype", j_str("init"));
     j_obj_set(o, "session_id", j_str(r->session_id));
     j_obj_set(o, "cwd", j_str(r->project));
-    j_obj_set(o, "model", j_str("fdx"));
+    j_obj_set(o, "model", j_str(r->t && r->t->model[0] ? r->t->model : "fdx"));
     j_obj_set(o, "permissionMode",
               j_str(r->o->permission_mode ? r->o->permission_mode : "dontAsk"));
     JVal *tools = j_arr();
@@ -180,7 +209,7 @@ static void emit_init(Run *r) {
     char u[48];
     uuid_for(r, u, sizeof u);
     j_obj_set(o, "uuid", j_str(u));
-    out_line(o);
+    out_line(r, o);
 }
 
 static void emit_assistant(Run *r, const char *text, int idx) {
@@ -191,7 +220,7 @@ static void emit_assistant(Run *r, const char *text, int idx) {
     j_obj_set(msg, "id", j_str(mid));
     j_obj_set(msg, "type", j_str("message"));
     j_obj_set(msg, "role", j_str("assistant"));
-    j_obj_set(msg, "model", j_str("fdx"));
+    j_obj_set(msg, "model", j_str(r->t && r->t->model[0] ? r->t->model : "fdx"));
     JVal *content = j_arr();
     JVal *block = j_obj();
     j_obj_set(block, "type", j_str("text"));
@@ -212,7 +241,7 @@ static void emit_assistant(Run *r, const char *text, int idx) {
     char u[48];
     uuid_for(r, u, sizeof u);
     j_obj_set(o, "uuid", j_str(u));
-    out_line(o);
+    out_line(r, o);
 }
 
 static void emit_result(Run *r, const char *subtype, const char *text,
@@ -223,7 +252,7 @@ static void emit_result(Run *r, const char *subtype, const char *text,
             size_t n = strlen(text);
             if (text[n - 1] != '\n') fputc('\n', stdout);
         }
-        fflush(stdout);
+        out_flush(r);
         return;
     }
 
@@ -257,21 +286,46 @@ static void emit_result(Run *r, const char *subtype, const char *text,
         uuid_for(r, u, sizeof u);
         j_obj_set(o, "uuid", j_str(u));
     }
-    out_line(o);
+    out_line(r, o);
 }
 
 /* ------------------------------------------------------------------ */
 /* prompt input                                                        */
 /* ------------------------------------------------------------------ */
 
-/* read all of stdin into a malloc'd string (trailing newline trimmed) */
-static char *read_stdin_all(void) {
+/* All of stdin (malloc'd, trailing newlines trimmed). With a prompt from the
+ * command line, stdin may be a pipe that nobody writes to: the first byte is
+ * waited for a moment only. NULL: too much. */
+static char *read_stdin_all(int have_prompt) {
     Sb sb;
     sb_init(&sb);
-    char buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof buf, stdin)) > 0)
-        sb_addn(&sb, buf, n);
+    char buf[65536];
+    ssize_t n = 0;
+    struct pollfd pfd = { .fd = STDIN_FILENO, .events = POLLIN };
+    int64_t until = now_ms() + HEADLESS_STDIN_WAIT_MS;
+    int ready = !have_prompt;
+    while (!ready && !g_interrupted && now_ms() < until)
+        ready = poll(&pfd, 1, (int)(until - now_ms())) > 0;
+    if (!ready && !g_interrupted)
+        fprintf(stderr, "fdx: warning: nothing came on stdin in %d seconds, going on without it "
+                        "(use < /dev/null to skip this wait)\n", HEADLESS_STDIN_WAIT_MS / 1000);
+    while (ready && !g_interrupted) {
+        n = read(STDIN_FILENO, buf, sizeof buf);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        sb_addn(&sb, buf, (size_t)n);
+        if (sb.len > HEADLESS_STDIN_MAX) {
+            fprintf(stderr, "fdx: more than 10 MB on stdin: write it to a file and name the file in the prompt\n");
+            sb_free(&sb);
+            return NULL;
+        }
+    }
+    if (n < 0) fprintf(stderr, "fdx: warning: could not read stdin: %s\n", strerror(errno));
+    if (sb.len && memchr(sb.s, 0, sb.len)) {
+        fprintf(stderr, "fdx: stdin is not text: write it to a file and name the file in the prompt\n");
+        sb_free(&sb);
+        return NULL;
+    }
     while (sb.len && (sb.s[sb.len - 1] == '\n' || sb.s[sb.len - 1] == '\r'))
         sb.s[--sb.len] = 0;
     if (!sb.s) sb_add(&sb, "");
@@ -321,17 +375,29 @@ static int user_text_from_line(const char *line, char **out) {
 /* one turn                                                            */
 /* ------------------------------------------------------------------ */
 
-/* Concatenate every assistant message added after `base` in the mirror. */
+/* Adds one text of the agent to the answer. After a tool call a new text
+ * replaces what was said before it; fdx's own note is left out. */
+static void add_answer(Sb *sb, const char *text, int *after_tool) {
+    const char *p = text ? text : "";
+    while (*p == '\n') p++;
+    if (!*p || !strncmp(p, FDX_COMPACT_NOTE, sizeof FDX_COMPACT_NOTE - 1)) return;
+    if (*after_tool) sb_clear(sb);
+    *after_tool = 0;
+    if (sb->len) sb_add(sb, "\n\n");
+    sb_add(sb, text);
+}
+
 static char *collect_answer_mirror(TuiSession *t, size_t base) {
-    Sb sb;
-    sb_init(&sb);
+    Sb last;
+    sb_init(&last);
+    int after_tool = 0;
     for (size_t i = base; i < t->conv.n; i++) {
         Msg *m = t->conv.msgs[i];
-        if (m->type != MSG_AGENT || !m->text) continue;
-        sb_add(&sb, m->text);
+        if (m->type == MSG_ACTIVITY) after_tool = 1;
+        if (m->type == MSG_AGENT) add_answer(&last, m->text, &after_tool);
     }
-    if (!sb.s) sb_add(&sb, "");
-    return sb.s;
+    if (!last.s) sb_add(&last, "");
+    return last.s;
 }
 
 /* Authoritative final text: the session's own history (the live delta stream
@@ -348,19 +414,23 @@ static char *collect_answer(Run *r, size_t base) {
             JVal *m = j_arr_get(hist, i);
             if (!strcmp(j_as_str(j_obj_get(m, "type"), ""), "user")) start = i + 1;
         }
-        Sb sb;
-        sb_init(&sb);
-        int idx = 0;
+        /* as documented, the result is the final text: what was said between
+         * the tool calls is in the assistant events */
+        Sb last;
+        sb_init(&last);
+        int idx = 0, after_tool = 0;
         for (size_t i = start; i < n; i++) {
             JVal *m = j_arr_get(hist, i);
-            if (strcmp(j_as_str(j_obj_get(m, "type"), ""), "agent")) continue;
+            const char *type = j_as_str(j_obj_get(m, "type"), "");
+            if (!strcmp(type, "activity")) after_tool = 1;
+            if (strcmp(type, "agent")) continue;
             const char *text = j_as_str(j_obj_get(m, "text"), "");
-            sb_add(&sb, text);
+            add_answer(&last, text, &after_tool);
             emit_assistant(r, text, ++idx);
         }
         j_free(hist);
-        if (!sb.s) sb_add(&sb, "");
-        return sb.s;
+        if (!last.s) sb_add(&last, "");
+        return last.s;
     }
     j_free(hist);
     return collect_answer_mirror(t, base);
@@ -370,16 +440,26 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
     TuiSession *t = r->t;
     size_t base = t->conv.n;
     int queued = 0;
+    t->status = AG_IDLE;             /* the end of an earlier turn is not the end of this one */
     int send_rc = tui_send(t, prompt, NULL, &queued);
 
     int done = 0, failed = 0, interrupted = 0, timed_out = 0, lost = 0;
     if (send_rc != 0) {
         failed = 1;
     } else {
-        int64_t deadline = now_ms() + timeout_ms();
+        long limit = timeout_ms();
+        int64_t deadline = now_ms() + (limit ? limit : HEADLESS_SILENCE_MS);
+        struct pollfd out = { .fd = STDOUT_FILENO, .events = 0 };
         while (now_ms() < deadline) {
             if (g_interrupted) { interrupted = 1; tui_interrupt(t); break; }
-            tui_pump(t, HEADLESS_PUMP_MS);
+            if (tui_pump(t, HEADLESS_PUMP_MS) && !limit) deadline = now_ms() + HEADLESS_SILENCE_MS;
+            /* the reader of the pipe has gone */
+            if (poll(&out, 1, 0) > 0 && (out.revents & (POLLERR | POLLHUP))) {
+                r->out_lost = 1;
+                interrupted = 1;
+                tui_interrupt(t);
+                break;
+            }
             /* headless mode has no human to ask: explicit tool rules first,
              * then the permission mode (bypass/acceptEdits may approve,
              * dontAsk declines) */
@@ -426,30 +506,52 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
         if (timed_out) tui_interrupt(t);
     }
 
+    if (g_interrupted == SIGTERM || g_interrupted == SIGHUP) return 128 + g_interrupted;
     char *answer = collect_answer(r, base);
-    const char *why = send_rc != 0 ? "could not send the prompt"
+    const char *why = send_rc != 0 ? (strlen(prompt) > 4000000 ? "the prompt is too long to send" :
+                                      t->is_controller ? "could not send the prompt" :
+                                      "this conversation is open in another terminal")
                     : timed_out   ? "timed out waiting for the agent"
                     : lost        ? "the session stopped responding"
                     : failed      ? "the agent failed"
+                    : r->out_lost ? "nothing reads the output any more"
                     : interrupted ? "interrupted"
                     : NULL;
     if (why) fprintf(stderr, "fdx: %s\n", why);
 
-    emit_result(r, done ? "success" : "error_during_execution",
-                answer, !done, turn_no);
+    /* a failure begins with a line break in the history; one without a text
+     * says what it was */
+    const char *said = answer;
+    while (!done && *said == '\n') said++;
+    if (why && !*said && strcmp(r->o->format, "text")) said = why;
+    /* as documented, an error of the API has the subtype "success" */
+    emit_result(r, done || (failed && send_rc == 0) ? "success" : "error_during_execution",
+                said, !done, turn_no);
     free(answer);
-    if (interrupted) return 130;
-    return done ? 0 : 1;
+    if (g_interrupted) return 130;
+    return done && !r->out_lost ? 0 : 1;
 }
 
 /* ------------------------------------------------------------------ */
 /* session setup                                                       */
 /* ------------------------------------------------------------------ */
 
+static int session_lives(SessionManager *mgr, const char *id) {
+    ManagedSession *s = smgr_find(mgr, id);
+    return s && s->responds;
+}
+
+/* The session of this run ends with it; one that ran before goes on. */
+static void end_session(Run *r, SessionManager *mgr) {
+    if (r->t) { tui_detach(r->t); tui_free(r->t); r->t = NULL; }
+    if (r->session_id[0] && !r->shared) smgr_stop(mgr, r->session_id, 5000);
+}
+
 static int open_session(Run *r, SessionManager *mgr) {
     const HeadlessOpts *o = r->o;
     char id[FDX_SESSION_ID_LEN + 1] = "";
     int src;
+    smgr_discover(mgr);              /* what runs now is somebody's session */
 
     if (o->session_id && *o->session_id) {
         if (!session_id_valid(o->session_id)) {
@@ -458,6 +560,7 @@ static int open_session(Run *r, SessionManager *mgr) {
                     o->session_id, FDX_SESSION_ID_LEN);
             return 2;
         }
+        r->shared = session_lives(mgr, o->session_id);
         src = smgr_start_id(mgr, r->project, NULL, o->session_id, id);
     } else if (o->resume_id && *o->resume_id) {
         if (!session_id_valid(o->resume_id)) {
@@ -466,6 +569,7 @@ static int open_session(Run *r, SessionManager *mgr) {
                     o->resume_id, FDX_SESSION_ID_LEN);
             return 2;
         }
+        r->shared = session_lives(mgr, o->resume_id);
         src = smgr_resume(mgr, r->project, o->resume_id, id);
     } else if (o->continue_latest) {
         StoredSession *v = NULL;
@@ -476,12 +580,14 @@ static int open_session(Run *r, SessionManager *mgr) {
                     r->project);
             return 1;
         }
+        r->shared = session_lives(mgr, v[0].id);
         src = smgr_resume(mgr, r->project, v[0].id, id);
         free(v);
     } else {
         src = smgr_create(mgr, r->project, NULL, id);
     }
 
+    if (src != SMGR_OK && g_interrupted) return 128 + g_interrupted;
     if (src != SMGR_OK) {
         fprintf(stderr, "fdx: session creation failed: %s\n", smgr_strerror(src));
         return 1;
@@ -491,7 +597,7 @@ static int open_session(Run *r, SessionManager *mgr) {
     char sock[700] = "";
     if (smgr_socket_path(mgr, id, sock, sizeof sock) != SMGR_OK) {
         fprintf(stderr, "fdx: session %s has an invalid socket path\n", id);
-        smgr_stop(mgr, id, 5000);
+        end_session(r, mgr);
         return 1;
     }
 
@@ -499,9 +605,7 @@ static int open_session(Run *r, SessionManager *mgr) {
     char err[256] = "";
     if (tui_attach(r->t, sock, err, sizeof err) != 0) {
         fprintf(stderr, "fdx: %s\n", err[0] ? err : "could not attach to the session");
-        tui_free(r->t);
-        r->t = NULL;
-        smgr_stop(mgr, id, 5000);
+        end_session(r, mgr);
         return 1;
     }
     return 0;
@@ -518,6 +622,7 @@ int headless_main(const char *project, const char *prompt_arg,
 
     Run r;
     memset(&r, 0, sizeof r);
+    catch_signals();
     r.o = opts;
     r.started = now_ms();
     r.stream_out = opts->format && !strcmp(opts->format, "stream-json");
@@ -550,6 +655,20 @@ int headless_main(const char *project, const char *prompt_arg,
     if (!stream_in) {
         if (prompt_arg && strcmp(prompt_arg, "-") != 0) {
             prompt = xstrdup(prompt_arg);
+            /* what is piped in belongs to the prompt */
+            char *piped = isatty(STDIN_FILENO) ? NULL : read_stdin_all(1);
+            if (!piped && !isatty(STDIN_FILENO)) {
+                free(prompt);
+                rules_free(r.allow, r.nallow);
+                rules_free(r.deny, r.ndeny);
+                return g_interrupted ? 128 + g_interrupted : 1;
+            }
+            if (piped && *piped) {
+                char *both = xstrdupf("%s\n\n%s", prompt, piped);
+                free(prompt);
+                prompt = both;
+            }
+            free(piped);
         } else {
             if (isatty(STDIN_FILENO)) {
                 fprintf(stderr, "fdx: no prompt given "
@@ -558,7 +677,13 @@ int headless_main(const char *project, const char *prompt_arg,
                 rules_free(r.deny, r.ndeny);
                 return 2;
             }
-            prompt = read_stdin_all();
+            prompt = read_stdin_all(0);
+            if (!prompt || g_interrupted) {
+                free(prompt);
+                rules_free(r.allow, r.nallow);
+                rules_free(r.deny, r.ndeny);
+                return g_interrupted ? 128 + g_interrupted : 1;
+            }
         }
         if (!prompt || !*prompt) {
             fprintf(stderr, "fdx: empty prompt\n");
@@ -623,6 +748,8 @@ int headless_main(const char *project, const char *prompt_arg,
         return 1;
     }
     mgr.print_mode = 1;
+    mgr.print_wait_ms = mcp_start_timeout(FDX_MCP_PRINT_TIMEOUT_MS);
+    mgr.stop = &g_interrupted;
     int rc = open_session(&r, &mgr);
     if (rc != 0) {
         smgr_free(&mgr);
@@ -638,9 +765,7 @@ int headless_main(const char *project, const char *prompt_arg,
         if (config_perm_valid(r.deny[i]) && tui_add_rule(r.t, NULL, "deny", r.deny[i]) != 0) rc = 1;
     if (rc != 0) {
         fprintf(stderr, "fdx: the session did not accept --disallowed-tools\n");
-        tui_detach(r.t);
-        tui_free(r.t);
-        smgr_stop(&mgr, r.session_id, 5000);
+        end_session(&r, &mgr);
         smgr_free(&mgr);
         free(prompt);
         rules_free(r.allow, r.nallow);
@@ -648,17 +773,11 @@ int headless_main(const char *project, const char *prompt_arg,
         return rc;
     }
 
-    /* Ctrl+C interrupts the turn instead of killing us mid-cleanup */
-    struct sigaction sa, old_sa;
-    memset(&sa, 0, sizeof sa);
-    sa.sa_handler = on_sigint;
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGINT, &sa, &old_sa);
-    g_interrupted = 0;
-
     emit_init(&r);
 
-    if (!stream_in) {
+    if (g_interrupted) {
+        rc = 128 + g_interrupted;
+    } else if (!stream_in) {
         r.turns = 1;
         rc = run_turn(&r, prompt, 1);
     } else {
@@ -698,13 +817,11 @@ int headless_main(const char *project, const char *prompt_arg,
             fprintf(stderr, "fdx: empty prompt\n");
             rc = 2;
         }
-        if (g_interrupted) rc = 130;
+        if (g_interrupted) rc = 128 + g_interrupted;
+        else if (r.out_lost && !rc) rc = 1;
     }
 
-    sigaction(SIGINT, &old_sa, NULL);
-    tui_detach(r.t);
-    tui_free(r.t);
-    smgr_stop(&mgr, r.session_id, 5000);
+    end_session(&r, &mgr);
     smgr_free(&mgr);
     free(prompt);
     rules_free(r.allow, r.nallow);

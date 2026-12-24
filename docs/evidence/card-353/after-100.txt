@@ -1,0 +1,30 @@
+$ printf "one\ntwo\n" | fdx -p "explain"
+Hello, you said 16 chars: explain
+
+one
+two
+$ fdx -p "hi" --no-such; echo "exit $?"
+fdx: unknown option '--no-such', or its value is missing (see fdx --help)
+exit 2
+$ fdx -p "hi" --resume latest; echo "exit $?"
+fdx: --resume: 'latest' is not a session id (8 hex characters, as in "session_id" of --output-format
+ json)
+exit 2
+$ M=401 fdx -p "hi"; echo "exit $?"
+fdx: the agent failed
+HTTP 401: stand-in says 401: reason text
+The endpoint refused the API key for provider 'openai'. Run `fdx auth set openai` or set OPENAI_API_
+KEY, then try again.
+exit 1
+$ fdx -p "hi" > /dev/full; echo "exit $?"
+fdx: could not write the output: No space left on device
+exit 1
+$ M=slow fdx -p "hi"; echo "exit $?"
+^Cfdx: interrupted
+word0 word1 word2 word3 word4 word5 word6 word7 word8
+exit 130
+$
+
+
+
+

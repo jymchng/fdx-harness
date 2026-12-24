@@ -123,7 +123,7 @@ are set with `fdx auth`.
 | `claude` | partly | `fdx` opens the Agents Hub, not a conversation (golden 01) |
 | `claude "query"` | missing | run: "is not a directory"; card 363 |
 | `claude -p "query"`, also from a pipe | same | `test_headless` |
-| `claude -c`, `-c -p` | same | `src/main.c`; with `-p` card 353 walks through it |
+| `claude -c`, `-c -p` | same | `test_print_mode.py` |
 | `claude -r ID "query"` | partly | `-r` with an id of 8 hex digits or the picker; no name, no prompt in the terminal program; card 363 |
 | `claude update` | same | `fdx update`, `test_update` |
 | `claude install` | not for fdx | the install script does it |
@@ -141,7 +141,7 @@ are set with `fdx auth`.
 
 | Option | Status | Difference, and proof |
 | --- | --- | --- |
-| `--print`, `-p` | same | `test_headless` |
+| `--print`, `-p` | same | `test_headless`, `test_print_mode.py` |
 | `--output-format`, `--input-format` | partly | see [Output of -p](#output-of--p) |
 | `--max-turns` | same | `test_headless` |
 | `--allowedTools`, `--disallowedTools`, `--allowed-tools`, `--disallowed-tools` | partly | see card 373 |
@@ -150,7 +150,8 @@ are set with `fdx auth`.
 | `--continue`, `--resume` | partly | as above |
 | `--session-id` | partly | 8 hex digits, only with `-p`; run: a UUID is refused, exit code 2 |
 | `--version` | partly | no `-v` |
-| `--model`, `--name`, `--verbose`, `--debug`, `--debug-file` | missing | card 363 |
+| `--model`, `--verbose` | partly | with `-p`; `--verbose` changes nothing; card 363 |
+| `--name`, `--debug`, `--debug-file` | missing | card 363 |
 | `--add-dir` | missing | card 370 |
 | `--settings`, `--setting-sources`, `--mcp-config`, `--strict-mcp-config` | missing | cards 364 and 371 |
 | `--system-prompt`, `--system-prompt-file`, `--append-system-prompt`, `--append-system-prompt-file`, `--append-subagent-system-prompt`, `--append-subagent-system-prompt-file`, `--exclude-dynamic-system-prompt-sections`, `--system-prompt-snapshot` | missing | card 364 |
@@ -183,7 +184,7 @@ are set with `fdx auth`.
 | `stream-json`: `permission_denials`, `uuid`, `duration_ms` | same | `src/headless.c:236` |
 | `stream-json` as input | partly | user messages with text; no images (`src/headless.c:286`) |
 | Slash commands and skills in the prompt | missing | run: `/cost` goes to the model as text |
-| MCP, resume and compaction with `-p` | partly | being walked through in card 353 |
+| MCP, resume and compaction with `-p` | partly | walked through in card 353 (`docs/evidence/card-353`); a resumed conversation forgets that it was compacted, and is found only from its own folder |
 | Time limit | partly | stops after 120 s unless `FDX_PRINT_TIMEOUT_MS` says otherwise (`src/headless.c:76`) |
 
 ## Tools
@@ -264,7 +265,7 @@ Card 362 is changing this part; the state before it:
 | Prompts as commands | same | goldens 61 and 62 |
 | Resources, `@server:resource` | partly | listed (`src/agent/mcp.c:592`), not read; card 371 |
 | Changed tool lists, elicitation, reconnecting by itself | missing | reconnecting by hand with `/mcp`; card 371 |
-| Limits: `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT`, `MAX_MCP_OUTPUT_TOKENS` | partly | one limit, `FDX_MCP_TIMEOUT_MS` (`src/agent/mcp.c:865`); card 379 |
+| Limits: `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT`, `MAX_MCP_OUTPUT_TOKENS` | partly | the first two; a result is cut at 50,000 characters, not saved; card 379 |
 | Tool search | missing | tools over 128 are left out for OpenAI-compatible providers; card 384 |
 | MCP tasks, channels, skills from servers, the program itself as a server | missing | |
 | Connectors of claude.ai | not for fdx | |
@@ -413,7 +414,7 @@ is likely to set.
 | `CLAUDE_CONFIG_DIR` | missing | card 366 |
 | `CLAUDE_CODE_EFFORT_LEVEL` | missing | card 372 |
 | `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | missing | always 8192 (`src/agent/provider_http.c:55`); card 379 |
-| `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT` | partly | `FDX_MCP_TIMEOUT_MS`; card 379 |
+| `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT` | partly | default 30 s with `-p`, 5 s in a session; card 379 |
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `API_TIMEOUT_MS` | missing | card 379 |
 | `ENABLE_TOOL_SEARCH` | missing | card 384 |
 | `NO_COLOR`, `EDITOR`, `VISUAL` | same | `src/app.c:2617` |

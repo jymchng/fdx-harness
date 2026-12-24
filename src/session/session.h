@@ -80,6 +80,8 @@ typedef struct FdxSession {
     int max_clients;
     int run_queue;                     /* after an interrupt: start queued messages */
     int64_t last_attached;             /* now_ms() when somebody was last attached */
+    int print_mode;            /* started for one `fdx -p`: ends when that is gone */
+    int64_t print_gone;        /* since when it is */
 
     /* rewind checkpoints (this process only; the conversation itself is
      * persisted, so a restarted session can still rewind the conversation) */

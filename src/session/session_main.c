@@ -150,6 +150,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     G_SESS = &sess;
+    sess.print_mode = print_mode;
 
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
