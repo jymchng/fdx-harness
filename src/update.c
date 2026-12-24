@@ -315,9 +315,8 @@ static void install_dir(const char *argv0, char *out, size_t n) {
         return;
     }
     char exe[4096];
-    ssize_t len = readlink("/proc/self/exe", exe, sizeof exe - 1);
-    if (len > 0) {
-        exe[len] = 0;
+    if (self_exe_path(exe, sizeof exe) == 0) {
+        /* exe holds the path */
     } else if (argv0 && strchr(argv0, '/') && realpath(argv0, exe)) {
         /* exe already holds the path */
     } else {

@@ -10,12 +10,17 @@
 #include <string.h>
 #include <strings.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <pwd.h>
 #include <unistd.h>
 #include <unistd.h>
 #include <errno.h>
 #include <ctype.h>
+#include <limits.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 void *xmalloc(size_t n) { void *p = malloc(n ? n : 1); if (!p) { fprintf(stderr, "fdx: out of memory\n"); exit(1); } return p; }
 void *xcalloc(size_t n, size_t sz) { void *p = calloc(n ? n : 1, sz ? sz : 1); if (!p) { fprintf(stderr, "fdx: out of memory\n"); exit(1); } return p; }
@@ -97,13 +102,20 @@ long fs_size(const char *path) { struct stat st; return path && stat(path, &st) 
 
 int fs_read_file(const char *path, char **out, size_t *len) {
     *out = NULL; *len = 0;
-    FILE *f = fopen(path, "rb");
-    if (!f) return -1;
+    /* non-blocking: opening a named pipe would wait for a writer */
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    FILE *f = fd >= 0 ? fdopen(fd, "rb") : NULL;
+    if (!f) { if (fd >= 0) close(fd); return -1; }
+    /* A directory opens as well, and reports the largest possible size. */
+    struct stat st;
+    if (fstat(fileno(f), &st) != 0 || S_ISDIR(st.st_mode)) { fclose(f); return -1; }
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
     fseek(f, 0, SEEK_SET);
     if (sz < 0) { fclose(f); return -1; }
-    char *buf = xmalloc((size_t)sz + 1);
+    /* no xmalloc: one file that does not fit must not end the program */
+    char *buf = malloc((size_t)sz + 1);
+    if (!buf) { fclose(f); return -1; }
     size_t rd = fread(buf, 1, (size_t)sz, f);
     fclose(f);
     buf[rd] = 0;
@@ -380,5 +392,21 @@ int env_name_is_secret(const char *name) {
     };
     for (int i = 0; parts[i]; i++)
         if (strcasestr(name, parts[i])) return 1;
+    return 0;
+}
+
+int self_exe_path(char *buf, size_t n) {
+    char real[PATH_MAX];
+#ifdef __APPLE__
+    char raw[PATH_MAX];
+    uint32_t size = sizeof raw;
+    if (_NSGetExecutablePath(raw, &size) != 0 || !realpath(raw, real)) return -1;
+#else
+    ssize_t r = readlink("/proc/self/exe", real, sizeof real - 1);
+    if (r <= 0) return -1;
+    real[r] = 0;
+#endif
+    if (strlen(real) >= n) return -1;
+    strcpy(buf, real);
     return 0;
 }

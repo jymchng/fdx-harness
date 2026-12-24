@@ -508,10 +508,9 @@ static void orch_monitor_once(Engine *e, int *integration_done) {
             char why[256];
             if (task_acceptance(e, t, a, why, sizeof why)) {
                 char *paths = paths_from_task(a);
-                char res[512];
-                snprintf(res, sizeof res, "completed by %s%s%s",
-                         a->name, paths ? " (changed: " : "", paths ? paths : "");
-                if (paths) strcat(res, ")");
+                char *res = xstrdupf("completed by %s%s%s%s", a->name,
+                                     paths ? " (changed: " : "", paths ? paths : "",
+                                     paths ? ")" : "");
                 tb_set_state(&e->board, t->id, TK_REVIEW, res);
                 tb_set_state(&e->board, t->id, TK_COMPLETED, res);
                 JVal *pl = j_obj();
@@ -523,6 +522,7 @@ static void orch_monitor_once(Engine *e, int *integration_done) {
                 snprintf(note, sizeof note, "%s completed %s", a->name, t->id);
                 orch_note_lead(e, note);
                 free(paths);
+                free(res);
             } else {
                 t->attempts++;
                 if (t->attempts <= ORCH_MAX_ATTEMPTS && e->cfg->orch_continuous) {
