@@ -366,6 +366,20 @@ const char *term_paste(size_t *len) {
     return PASTE.s;
 }
 
+/* how long the rest of a started key sequence may take to come */
+#ifndef KEY_GRACE_MS
+#define KEY_GRACE_MS 50
+#endif
+
+/* How many bytes at the end of the input can be the start of the paste end
+ * marker: the marker can be split between two reads. */
+static size_t paste_end_part(const char *s, size_t n) {
+    static const char mark[] = "\033[201~";
+    for (size_t k = n < 5 ? n : 5; k; k--)
+        if (!memcmp(s + n - k, mark, k)) return k;
+    return 0;
+}
+
 /* returns 1 when a full key was parsed into k */
 static int parse_one(Key *k, int allow_lone_esc) {
     size_t n = PEND.len;
@@ -377,15 +391,15 @@ static int parse_one(Key *k, int allow_lone_esc) {
         pasting = 1;
         sb_clear(&PASTE);
         pend_take(6);
-        return 0;
+        n -= 6;
     }
     if (pasting) {
         char *end = n >= 6 ? memmem(PEND.s, n, "\033[201~", 6) : NULL;
-        size_t take = end ? (size_t)(end - PEND.s) : n;
+        size_t take = end ? (size_t)(end - PEND.s) : n - paste_end_part(PEND.s, n);
         for (size_t i = 0; i < take; i++) {
             char ch = PEND.s[i];
             if (ch == '\r') ch = '\n';
-            sb_addch(&PASTE, ch);
+            if (ch) sb_addch(&PASTE, ch);     /* a NUL would hide the rest */
         }
         pend_take(end ? take + 6 : take);
         if (end) { pasting = 0; k->code = K_PASTE; k->cp = 0; return 1; }
@@ -405,17 +419,19 @@ static int parse_one(Key *k, int allow_lone_esc) {
             while (j < n) {
                 char d = PEND.s[j];
                 if ((d >= 'A' && d <= 'Z') || d == '~' || d == 'H' || d == 'F' || d == 'u') break;
+                if (d == 'm' && PEND.s[2] == '<') break;      /* mouse button released */
                 j++;
             }
             if (j >= n) {
                 if (n > 16) { pend_take(n); k->code = K_ESC; k->cp = 0; return 1; }
+                if (allow_lone_esc) pend_take(n);   /* the rest never came: Alt+[ */
                 return 0; /* incomplete sequence, wait */
             }
             char fin = PEND.s[j];
 
             /* SGR mouse report: ESC [ < button ; x ; y M/m. Wheel up/down
              * (64/65) is what a touchpad/touchscreen scroll becomes. */
-            if (fin == 'M' && n > 3 && PEND.s[2] == '<') {
+            if ((fin == 'M' || fin == 'm') && n > 3 && PEND.s[2] == '<') {
                 int btn = -1, mx = 0, my = 0;
                 if (sscanf(PEND.s + 3, "%d;%d;%d", &btn, &mx, &my) == 3) {
                     pend_take(j + 1);
@@ -505,7 +521,7 @@ static int parse_one(Key *k, int allow_lone_esc) {
     if ((c & 0xE0) == 0xC0) exp = 2;
     else if ((c & 0xF0) == 0xE0) exp = 3;
     else if ((c & 0xF8) == 0xF0) exp = 4;
-    if (c >= 0x80 && (int)n < exp) return 0; /* wait for the rest */
+    if (c >= 0x80 && (int)n < exp && !allow_lone_esc) return 0; /* wait for the rest */
     size_t i = 0; int w;
     uint32_t cp = utf8_next(PEND.s, n, &i, &w);
     if (i == 0) i = 1;
@@ -521,23 +537,35 @@ void term_discard_input(void) {
 
 int term_read_key(Key *k, int timeout_ms) {
     k->code = K_NONE; k->cp = 0;
-    int allow_lone = 0;
+    int allow_lone = 0, waited = 0;
     for (;;) {
+        size_t had = PEND.len;
         if (parse_one(k, allow_lone)) return 1;
+        if (PEND.len && PEND.len < had) {     /* no key, but more input behind it */
+            allow_lone = waited = 0;
+            continue;
+        }
         if (eof_flag) return 0;
         struct pollfd p = { .fd = 0, .events = POLLIN, .revents = 0 };
         int r = poll(&p, 1, timeout_ms);
         if (r < 0) { if (errno == EINTR) continue; return 0; }
         if (r == 0) {
-            if (PEND.len > 0) { allow_lone = 1; continue; }
-            return 0;
+            if (PEND.len == 0 || pasting || allow_lone) return 0;
+            if (!waited && !(PEND.len == 1 && PEND.s[0] == 0x1b)) {
+                /* half a sequence: the other half can come with a second read */
+                waited = 1;
+                timeout_ms = KEY_GRACE_MS;
+                continue;
+            }
+            allow_lone = 1;
+            continue;
         }
         char buf[512];
         ssize_t rn = read(0, buf, sizeof buf);
         if (rn == 0) { eof_flag = 1; return 0; }
         if (rn < 0) { if (errno == EINTR) continue; eof_flag = 1; return 0; }
         sb_addn(&PEND, buf, (size_t)rn);
-        allow_lone = 0;
+        allow_lone = waited = 0;
         timeout_ms = 0; /* drain what is already buffered without blocking */
     }
 }

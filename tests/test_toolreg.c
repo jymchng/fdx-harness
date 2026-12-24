@@ -190,6 +190,19 @@ int main(void) {
     free(data);
     r = tool_edit_file_once(proj, "edit.txt", "b", "y");
     CHECK(r.ok); tr_free(&r);
+    {   /* a file with a NUL byte is refused: the text behind it was lost */
+        char *bin = path_join(proj, "data.bin"), *got = NULL;
+        size_t got_n = 0;
+        CHECK(fs_write_file(bin, "aa\0bb", 5) == 0);
+        ToolResult t = tool_edit_file(proj, "data.bin", "aa", "x");
+        CHECK(!t.ok && t.err && strstr(t.err, "binary")); tr_free(&t);
+        t = tool_edit_file_all(proj, "data.bin", "aa", "x");
+        CHECK(!t.ok); tr_free(&t);
+        t = tool_patch_file(proj, "data.bin", "[{\"append\":\"x\"}]");
+        CHECK(!t.ok); tr_free(&t);
+        CHECK(fs_read_file(bin, &got, &got_n) == 0 && got_n == 5 && !memcmp(got, "aa\0bb", 5));
+        free(got); free(bin);
+    }
     r = tool_edit_file_once(proj, "edit.txt", "zzz", "y");
     CHECK(!r.ok && strstr(r.err, "not found"));
     tr_free(&r);

@@ -1,6 +1,4 @@
 
-● README.md — 8 lines, 0.1 KB.
-
   Outline of what I see:
 
   - (no obvious top-level definitions found)
@@ -17,7 +15,9 @@
     … +1 lines (ctrl+o to expand)
 
 ● Created notes.txt.
-                                                 ↑ 64 lines above · End = latest
+
+  Type /diff to review the change, or ask me to edit it further.
+                                                 ↑ 68 lines above · End = latest
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────

@@ -1,0 +1,4 @@
+$ fdx -p -n plan "second" > /dev/null; fdx -r plan
+fdx: no prompt given (pass one as an argument or pipe it on stdin)
+fdx: 'plan' is not a directory
+$

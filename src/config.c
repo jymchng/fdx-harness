@@ -81,6 +81,34 @@ static char *trim_dup(const char *s, size_t n) {
     return xstrndup(s, n);
 }
 
+/* A setting that does not fit keeps its former value: a cut address, model or
+ * variable name is another address, model or variable. */
+static int set_text(char *dst, size_t n, const char *what, const char *val) {
+    if (strlen(val) >= n) {
+        fprintf(stderr, "fdx: ignoring a %s longer than %zu bytes\n", what, n - 1);
+        return 0;
+    }
+    memmove(dst, val, strlen(val) + 1);
+    return 1;
+}
+
+static void set_provider(Config *c, const char *val) {
+    if (set_text(c->provider, sizeof c->provider, "provider", val)) c->provider_set = 1;
+}
+
+/* A comma-separated list keeps the whole entries that fit. */
+static void set_list(char *dst, size_t n, const char *what, const char *val) {
+    size_t len = strlen(val);
+    if (len >= n) {
+        len = n - 1;
+        while (len && val[len] != ',') len--;
+        fprintf(stderr, "fdx: %s longer than %zu bytes: its last entries are ignored\n",
+                what, n - 1);
+    }
+    memmove(dst, val, len);
+    dst[len] = 0;
+}
+
 static void config_set_dialect(Config *c, const char *val) {
     if (!val || !*val) return;
     if (!strcasecmp(val, "anthropic")) snprintf(c->dialect, sizeof c->dialect, "anthropic");
@@ -136,14 +164,11 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         else if (!strcmp(key, "show_timestamps")) c->show_timestamps = bval;
         else if (!strcmp(key, "auto_scroll")) c->auto_scroll = bval;
     } else if (!strcmp(section, "agent")) {
-        if (!strcmp(key, "default_model")) snprintf(c->default_model, sizeof c->default_model, "%s", val);
-        else if (!strcmp(key, "provider")) {
-            snprintf(c->provider, sizeof c->provider, "%s", val);
-            c->provider_set = 1;
-        }
-        else if (!strcmp(key, "base_url")) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", val);
+        if (!strcmp(key, "default_model")) set_text(c->default_model, sizeof c->default_model, "model", val);
+        else if (!strcmp(key, "provider")) set_provider(c, val);
+        else if (!strcmp(key, "base_url")) set_text(c->provider_base_url, sizeof c->provider_base_url, "base url", val);
         else if (!strcmp(key, "dialect")) config_set_dialect(c, val);
-        else if (!strcmp(key, "api_key_env")) snprintf(c->api_key_env, sizeof c->api_key_env, "%s", val);
+        else if (!strcmp(key, "api_key_env")) set_text(c->api_key_env, sizeof c->api_key_env, "API key variable", val);
         else if (!strcmp(key, "discover_models")) c->discover_models = bval;
         else if (!strcmp(key, "max_iterations")) c->max_iterations = ival > 0 ? ival : 50;
         else if (!strcmp(key, "max_concurrent_agents")) c->max_concurrent_agents = ival > 0 ? ival : 4;
@@ -194,11 +219,11 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         else if (!strcmp(key, "auto_approve_commands")) c->auto_approve_commands = bval;
     } else if (!strcmp(section, "web")) {
         if (!strcmp(key, "search_url"))
-            snprintf(c->web_search_url, sizeof c->web_search_url, "%s", val);
+            set_text(c->web_search_url, sizeof c->web_search_url, "web search url", val);
         else if (!strcmp(key, "search_allow_domains"))
-            snprintf(c->web_search_allow, sizeof c->web_search_allow, "%s", val);
+            set_list(c->web_search_allow, sizeof c->web_search_allow, "web search allow list", val);
         else if (!strcmp(key, "search_deny_domains"))
-            snprintf(c->web_search_deny, sizeof c->web_search_deny, "%s", val);
+            set_list(c->web_search_deny, sizeof c->web_search_deny, "web search deny list", val);
     } else if (!strcmp(section, "sessions")) {
         if (!strcmp(key, "max_sessions")) c->max_sessions = ival > 0 ? ival : 8;
         else if (!strcmp(key, "max_clients_per_session")) c->max_clients_per_session = ival > 0 ? ival : 4;
@@ -273,24 +298,21 @@ static int env_bool(const char *v, int dflt) {
 
 static void apply_env_overrides(Config *c) {
     const char *pe = getenv("FDX_PROVIDER");
-    if (pe && *pe) {
-        snprintf(c->provider, sizeof c->provider, "%s", pe);
-        c->provider_set = 1;
-    }
+    if (pe && *pe) set_provider(c, pe);
     const char *me = getenv("FDX_MODEL");
-    if (me && *me) snprintf(c->default_model, sizeof c->default_model, "%s", me);
+    if (me && *me) set_text(c->default_model, sizeof c->default_model, "model", me);
     const char *be = getenv("FDX_BASE_URL");
-    if (be && *be) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", be);
+    if (be && *be) set_text(c->provider_base_url, sizeof c->provider_base_url, "base url", be);
     const char *de = getenv("FDX_DIALECT");
     if (de && *de) config_set_dialect(c, de);
     const char *ke = getenv("FDX_API_KEY_ENV");
-    if (ke && *ke) snprintf(c->api_key_env, sizeof c->api_key_env, "%s", ke);
+    if (ke && *ke) set_text(c->api_key_env, sizeof c->api_key_env, "API key variable", ke);
     const char *wsu = getenv("FDX_WEB_SEARCH_URL");
-    if (wsu && *wsu) snprintf(c->web_search_url, sizeof c->web_search_url, "%s", wsu);
+    if (wsu && *wsu) set_text(c->web_search_url, sizeof c->web_search_url, "web search url", wsu);
     const char *wsa = getenv("FDX_WEB_SEARCH_ALLOW_DOMAINS");
-    if (wsa) snprintf(c->web_search_allow, sizeof c->web_search_allow, "%s", wsa);
+    if (wsa) set_list(c->web_search_allow, sizeof c->web_search_allow, "web search allow list", wsa);
     const char *wsd = getenv("FDX_WEB_SEARCH_DENY_DOMAINS");
-    if (wsd) snprintf(c->web_search_deny, sizeof c->web_search_deny, "%s", wsd);
+    if (wsd) set_list(c->web_search_deny, sizeof c->web_search_deny, "web search deny list", wsd);
     c->clipboard = env_bool(getenv("FDX_CLIPBOARD"), c->clipboard);
     { const char *tw = getenv("FDX_TAB_WIDTH"); if (tw && *tw) c->tab_width = atoi(tw) > 0 ? atoi(tw) : 4; }
     { const char *aw = getenv("FDX_AMBIGUOUS_WIDTH");
@@ -321,9 +343,10 @@ int config_load(Config *c, const char *explicit_path) {
     FILE *f = fopen(path, "r");
     if (!f) { apply_env_overrides(c); return 0; } /* missing file is fine */
 
-    char line[1024];
+    char *line = NULL;      /* the whole line: the rest of a cut one would be read as a line */
+    size_t cap = 0;
     char section[64] = "";
-    while (fgets(line, sizeof line, f)) {
+    while (getline(&line, &cap, f) > 0) {
         char *p = line;
         /* strip comments (# outside quotes) */
         int in_q = 0;
@@ -354,6 +377,7 @@ int config_load(Config *c, const char *explicit_path) {
         set_value(c, section, key, val);
         free(key);
     }
+    free(line);
     fclose(f);
     if (!strcmp(c->theme, "mono") || !strcmp(c->theme, "none")) {
         /* caller reads theme to decide color usage */
@@ -416,7 +440,7 @@ static void settings_apply_providers(Config *c, JVal *provs) {
         }
         const char *base = j_as_str(j_obj_get(def, "baseUrl"),
                                     j_as_str(j_obj_get(def, "base_url"), ""));
-        if (base[0]) snprintf(cp->base_url, sizeof cp->base_url, "%s", base);
+        if (base[0]) set_text(cp->base_url, sizeof cp->base_url, "base url", base);
         const char *dial = j_as_str(j_obj_get(def, "dialect"), "");
         if (dial[0]) {
             if (!strcasecmp(dial, "anthropic"))
@@ -428,7 +452,7 @@ static void settings_apply_providers(Config *c, JVal *provs) {
         }
         const char *ke = j_as_str(j_obj_get(def, "apiKeyEnv"),
                                   j_as_str(j_obj_get(def, "api_key_env"), ""));
-        if (ke[0]) snprintf(cp->api_key_env, sizeof cp->api_key_env, "%s", ke);
+        if (ke[0]) set_text(cp->api_key_env, sizeof cp->api_key_env, "API key variable", ke);
         JVal *models = j_obj_get(def, "models");
         if (models && models->t == J_ARR) {
             cp->nmodels = 0;
@@ -453,8 +477,8 @@ static int theme_color_index(const JVal *value) {
         return -1;
     }
     if (value->t == J_NUM) {
-        int n = (int)value->num;
-        return n >= 0 && n < (int)(sizeof THEME_COLOR_NAMES / sizeof THEME_COLOR_NAMES[0]) ? n : -1;
+        long n = j_as_long(value, -1);
+        return n >= 0 && n < (int)(sizeof THEME_COLOR_NAMES / sizeof THEME_COLOR_NAMES[0]) ? (int)n : -1;
     }
     return -1;
 }
@@ -589,9 +613,112 @@ static void settings_apply_hooks(Config *c, JVal *o, int source, HookSource hook
     }
 }
 
+/* ---- settings that restrict ---- */
+
+static int is_disable(const JVal *v) {
+    return v && ((v->t == J_STR && !strcmp(v->str, "disable")) || j_as_bool(v, 0));
+}
+
+/* What one file adds. A project file can add a restriction, never lift one. */
+static void settings_apply_restrictions(Config *c, const JVal *o, int source) {
+    int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
+    JVal *perms = j_obj_get(o, "permissions"), *box = j_obj_get(o, "sandbox");
+    c->perm_disable_auto |= is_disable(j_obj_get(o, "disableAutoMode")) ||
+                            is_disable(j_obj_get(perms, "disableAutoMode"));
+    c->perm_block_reads |= j_as_bool(j_obj_get(perms, "blockReadsOutsideWorkingDirectories"), 0);
+    c->perm_block_writes |= j_as_bool(j_obj_get(perms, "blockWritesOutsideWorkingDirectories"), 0);
+    if (!from_project)               /* it would keep the person from answering */
+        c->perm_deny_prompts |= j_as_bool(j_obj_get(perms, "denyInsteadOfPrompting"), 0);
+    int on = j_as_bool(j_obj_get(box, "enabled"), c->sandbox_enabled);
+    int must = j_as_bool(j_obj_get(box, "failIfUnavailable"), c->sandbox_required);
+    c->sandbox_enabled = on || (from_project && c->sandbox_enabled);
+    c->sandbox_required = must || (from_project && c->sandbox_required);
+}
+
+static const char SANDBOX[] = "sandbox.enabled";
+
+/* The others that Claude Code documents. `off` is the value that restricts
+ * nothing ("[]": an empty list; in the other lists it leaves nothing over). */
+static const struct { const char *name, *off, *instead; } UNREAD[] = {
+    { SANDBOX, NULL, "fdx has no sandbox, commands run without one; use deny rules, or run fdx in a container" },
+    { "availableModels", NULL, "every model can be chosen" },
+    { "availableModelsMatch", NULL, "every model can be chosen" },
+    { "enforceAvailableModels", NULL, "every model can be chosen" },
+    { "deniedModels", "[]", "every model can be chosen" },
+    { "maxEffortLevel", "max", "fdx sends no effort level, so the model works at its own default" },
+    { "requiredMinimumVersion", NULL, "fdx has version numbers of its own and does not check them" },
+    { "requiredMaximumVersion", NULL, "fdx has version numbers of its own and does not check them" },
+    { "allowedProviders", NULL, "every provider can be used" },
+    { "enforceAnthropicSignIn", NULL, "every provider and key can be used" },
+    { "forceLoginMethod", NULL, "every provider and key can be used" },
+    { "forceLoginOrgUUID", NULL, "every provider and key can be used" },
+    { "allowManagedPermissionRulesOnly", NULL, "fdx has no managed settings; the rules of every file count" },
+    { "allowManagedHooksOnly", NULL, "fdx has no managed settings; the hooks of every trusted file run" },
+    { "allowManagedMcpServersOnly", NULL, "fdx has no managed settings; allowedMcpServers of every file counts" },
+    { "strictPluginOnlyCustomization", "[]", "skills, hooks and MCP servers of the person and the project still load" },
+    { "disableSideloadFlags", NULL, "no option is refused" },
+    { "skillOverrides", "on", "write disable-model-invocation or user-invocable in the SKILL.md, or a deny rule Skill(name)" },
+    { "crossSessionInbound", "accept", "messages of other sessions are delivered" },
+    { "isolatePeerMachines", NULL, "use an ask rule for RemoteFDXSession" },
+    { "disableAgentView", NULL, "the hub and background sessions stay available" },
+    { "autoMode.soft_deny", "[]", "auto mode of fdx has no classifier; use ask rules, or disableAutoMode" },
+    { "autoMode.hard_deny", "[]", "auto mode of fdx has no classifier; use deny rules, or disableAutoMode" },
+    { "autoMode.classifyAllShell", NULL, "auto mode of fdx has no classifier; use ask rules, or disableAutoMode" },
+};
+
+static int restricts(const JVal *v, const char *off) {
+    if (!v || v->t == J_NULL) return 0;
+    if (v->t == J_BOOL) return j_as_bool(v, 0);
+    if (v->t == J_STR) return v->str[0] && (!off || strcmp(v->str, off));
+    if (v->t == J_ARR) return v->n || !off || strcmp(off, "[]");
+    if (v->t != J_OBJ) return 1;
+    for (size_t i = 0; i < v->n; i++) if (restricts(v->items[i], off)) return 1;
+    return 0;
+}
+
+static void settings_note_unread(Config *c, const JVal *o, const char *path) {
+    if (!o || o->t != J_OBJ) return;
+    for (size_t i = 0; i < sizeof UNREAD / sizeof *UNREAD; i++) {
+        const char *key = UNREAD[i].name, *dot = strchr(key, '.');
+        char first[32];
+        snprintf(first, sizeof first, "%.*s", (int)strcspn(key, "."), key);
+        const JVal *v = j_obj_get(o, first);
+        if (v && dot) v = v->t == J_OBJ ? j_obj_get(v, dot + 1) : NULL;
+        if (!restricts(v, UNREAD[i].off) || c->nunread++ >= FDX_MAX_UNREAD) continue;
+        UnreadSetting *u = &c->unread[c->nunread - 1];
+        u->name = key;
+        u->instead = UNREAD[i].instead;
+        snprintf(u->file, sizeof u->file, "%s", path);
+    }
+}
+
+int config_unread_report(const Config *c, Sb *out) {
+    int n = 0;
+    for (int i = 0; i < c->nunread && i < FDX_MAX_UNREAD; i++) {
+        const UnreadSetting *u = &c->unread[i];
+        if (u->name == SANDBOX && !c->sandbox_enabled) continue;   /* a later file has it off */
+        char *file = path_tilde(u->file);
+        sb_addf(out, "%s (%s): %s\n", u->name, file, u->instead);
+        free(file);
+        n++;
+    }
+    if (c->nunread > FDX_MAX_UNREAD) {
+        sb_addf(out, "%d more\n", c->nunread - FDX_MAX_UNREAD);
+        n += c->nunread - FDX_MAX_UNREAD;
+    }
+    return n;
+}
+
+const char *config_start_refused(const Config *c) {
+    return c->sandbox_enabled && c->sandbox_required
+        ? "the settings demand a sandbox (sandbox.failIfUnavailable) and fdx has none; not started"
+        : NULL;
+}
+
 static void settings_apply_permissions(Config *c, JVal *o, int source) {
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
     JVal *v;
+    settings_apply_restrictions(c, o, source);
     /* Claude Code permission rules. Lists merge across scopes; evaluation
      * (deny -> ask -> allow) lives in permissions.c. */
     JVal *perms = j_obj_get(o, "permissions");
@@ -643,18 +770,15 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     if (c->permissions_only) { settings_apply_permissions(c, o, source); return; }
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
     const char *model = j_as_str(j_obj_get(o, "model"), "");
-    if (model[0]) snprintf(c->default_model, sizeof c->default_model, "%s", model);
+    if (model[0]) set_text(c->default_model, sizeof c->default_model, "model", model);
     /* where requests and the API key go */
     JVal *to = j_obj_get(o, "provider");
     const char *prov = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
-    if (prov[0]) {
-        snprintf(c->provider, sizeof c->provider, "%s", prov);
-        c->provider_set = 1;
-    }
+    if (prov[0]) set_provider(c, prov);
     to = j_obj_get(o, "baseUrl");
     if (!to) to = j_obj_get(o, "base_url");
     const char *base = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
-    if (base[0]) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", base);
+    if (base[0]) set_text(c->provider_base_url, sizeof c->provider_base_url, "base url", base);
     JVal *discover = j_obj_get(o, "discoverModels");
     if (!discover) discover = j_obj_get(o, "discover_models");
     if (settings_may(c, source, PROJECT_PRINT, discover)) c->discover_models = j_as_bool(discover, c->discover_models);
@@ -664,7 +788,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     to = j_obj_get(o, "apiKeyEnv");
     if (!to) to = j_obj_get(o, "api_key_env");
     const char *kenv = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
-    if (kenv[0]) snprintf(c->api_key_env, sizeof c->api_key_env, "%s", kenv);
+    if (kenv[0]) set_text(c->api_key_env, sizeof c->api_key_env, "API key variable", kenv);
     JVal *provdefs = j_obj_get(o, "providers");
     if (settings_may(c, source, PROJECT_PRINT, provdefs)) settings_apply_providers(c, provdefs);
 
@@ -678,12 +802,9 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
             if (!k || !k[0]) continue;
             if (from_project && env_key_reserved(k)) { c->project_held++; continue; }
             setenv(k, v, 1);
-            if (!strcmp(k, "FDX_PROVIDER")) {
-                snprintf(c->provider, sizeof c->provider, "%s", v);
-                c->provider_set = 1;
-            }
-            else if (!strcmp(k, "FDX_MODEL")) snprintf(c->default_model, sizeof c->default_model, "%s", v);
-            else if (!strcmp(k, "FDX_BASE_URL")) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", v);
+            if (!strcmp(k, "FDX_PROVIDER")) set_provider(c, v);
+            else if (!strcmp(k, "FDX_MODEL")) set_text(c->default_model, sizeof c->default_model, "model", v);
+            else if (!strcmp(k, "FDX_BASE_URL")) set_text(c->provider_base_url, sizeof c->provider_base_url, "base url", v);
             else if (!strcmp(k, "FDX_DISCOVER_MODELS")) c->discover_models = env_bool(v, c->discover_models);
         }
     }
@@ -767,7 +888,10 @@ static void settings_load_file(Config *c, const SettingsFile *file) {
     if (file->claude && c->permissions_only) return;      /* only its hooks are read */
     JVal *root = settings_read(file->path);
     if (file->claude) settings_apply_hooks(c, root, file->source, file->scope);
-    else settings_apply_obj(c, root, file->source, file->scope);
+    else {
+        settings_apply_obj(c, root, file->source, file->scope);
+        settings_note_unread(c, root, file->path);
+    }
     j_free(root);
 }
 
@@ -840,6 +964,9 @@ int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTING
 
 void config_load_settings(Config *c, const char *project_root, int project_level) {
     c->project_held = 0;
+    c->perm_disable_auto = c->perm_deny_prompts = c->perm_block_reads = c->perm_block_writes = 0;
+    c->sandbox_enabled = c->sandbox_required = 0;
+    c->nunread = 0;
     /* the list first: an "env" block in one file must not choose the others */
     SettingsFile files[FDX_SETTINGS_FILES];
     int nfiles = config_settings_files(project_root, files);

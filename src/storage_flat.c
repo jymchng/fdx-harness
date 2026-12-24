@@ -8,9 +8,11 @@
 #include "util.h"
 #include "events.h"
 
+#include <limits.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <pthread.h>
 
 static char PATH_[1200] = "";
@@ -137,6 +139,12 @@ void storage_clear_agent(Agent *a) {
 
 /* --- loading --- */
 static char *read_payload(FILE *f, size_t len) {
+    /* a damaged length must not ask for more than the file holds */
+    struct stat st;
+    long at = ftell(f);
+    size_t left = at >= 0 && fstat(fileno(f), &st) == 0 && st.st_size > at
+                  ? (size_t)(st.st_size - at) : 0;
+    if (len > left) len = left;
     char *buf = xmalloc(len + 1);
     size_t rd = fread(buf, 1, len, f);
     buf[rd] = 0;
@@ -162,7 +170,8 @@ int storage_load(AgentMgr *m) {
         if (line[0] == 'A') {
             int id, status; long created, updated;
             size_t nl, tl;
-            if (sscanf(line, "A %d %d %ld %ld %zu %zu", &id, &status, &created, &updated, &nl, &tl) != 6) continue;
+            if (sscanf(line, "A %d %d %ld %ld %zu %zu", &id, &status, &created, &updated, &nl, &tl) != 6 ||
+                id < 0 || id == INT_MAX) continue;
             char *name = read_payload(f, nl);
             fgetc(f); /* newline between name and task payloads */
             char *task = read_payload(f, tl);
@@ -171,7 +180,8 @@ int storage_load(AgentMgr *m) {
             cur->id = id;
             snprintf(cur->name, sizeof cur->name, "%s", name);
             AgentStatus st = (AgentStatus)status;
-            if (st == AG_WORKING || st == AG_WAITING) st = AG_STOPPED;
+            if (st == AG_WORKING || st == AG_WAITING || status < AG_IDLE || status > AG_STOPPED)
+                st = AG_STOPPED;
             cur->status = st;
             cur->created = (time_t)created;
             cur->updated = (time_t)updated;
@@ -180,7 +190,8 @@ int storage_load(AgentMgr *m) {
             cur_msg = NULL;
         } else if (line[0] == 'M' && cur) {
             int id, type; long ts; size_t len;
-            if (sscanf(line, "M %d %d %ld %zu", &id, &type, &ts, &len) != 4) continue;
+            if (sscanf(line, "M %d %d %ld %zu", &id, &type, &ts, &len) != 4 ||
+                id < 0 || id == INT_MAX) continue;
             char *content = read_payload(f, len);
             fgetc(f);
             Msg *msg = NULL;
@@ -345,4 +356,25 @@ int storage_list_sessions(const char *project_root, StoredSession **out, size_t 
     *out = v;
     *n = nv;
     return (int)nv;
+}
+
+int storage_copy_session(const char *project_root, const char *from, const char *to) {
+    char *home = fs_home_dir();
+    unsigned long long h = (unsigned long long)hash_str(project_root);
+    char *src = xstrdupf("%s/.local/share/fdx/sessions/%016llx-%s.fdx", home, h, from);
+    char *dst = xstrdupf("%s/.local/share/fdx/sessions/%016llx-%s.fdx", home, h, to);
+    char *tmp = xstrdupf("%s.tmp", dst);
+    free(home);
+    char *data = NULL;
+    size_t len = 0;
+    int rc = -1;
+    if (fs_read_file(src, &data, &len) == 0) {
+        rc = fs_write_file(tmp, data, len) == 0 && rename(tmp, dst) == 0 ? 0 : -1;
+        if (rc != 0) remove(tmp);
+        free(data);
+    }
+    free(src);
+    free(dst);
+    free(tmp);
+    return rc;
 }

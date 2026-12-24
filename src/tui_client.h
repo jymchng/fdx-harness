@@ -48,6 +48,7 @@ typedef struct TuiSession {
     char *terminal_sequence;  /* a hook's, to be written to the terminal */
     int appr_by_rule;          /* an ask rule wants the person's own answer */
     int appr_no_bypass;        /* the session's settings turn bypass mode off */
+    int appr_no_auto;          /* and auto mode */
     int appr_pending;
     char appr_kind[16];        /* "tool" or "plan" */
     char *appr_plan;          /* plan text for plan approvals */
@@ -63,6 +64,7 @@ typedef struct TuiSession {
     long context_window;     /* model window, 0 = unknown */
     int context_pct;         /* used percentage, valid with context_known */
     int context_known;       /* a session reported context metadata */
+    unsigned turns_begun;      /* agent.started events seen */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
     char *goal;                 /* /goal, sent with every message; NULL = none */
     long turn_output_chars;     /* streamed reply characters this turn */

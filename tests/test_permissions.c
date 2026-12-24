@@ -3,6 +3,7 @@
  * deny -> ask -> allow precedence, settings parsing and persistence. */
 #include "../src/config.h"
 #include "../src/permissions.h"
+#include "../src/shellwords.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -507,10 +508,49 @@ static void test_cd_rules(void) {
     free(real);
 }
 
+static void test_outside(void) {
+    char root[] = "/tmp/fdx_outside_XXXXXX", path[128];
+    CHECK(mkdtemp(root) != NULL);
+    snprintf(path, sizeof path, "%s/sub", root); mkdir(path, 0700);
+    snprintf(path, sizeof path, "%s/.fdx", root); mkdir(path, 0700);
+    snprintf(path, sizeof path, "%s/.fdx/settings.json", root);
+    FILE *f = fopen(path, "w"); if (f) fclose(f);
+    snprintf(path, sizeof path, "%s/link", root); CHECK(symlink("/etc", path) == 0);
+    snprintf(path, sizeof path, "%s/other", root); CHECK(symlink(".fdx/settings.json", path) == 0);
+    static const char *const INSIDE[] = {
+        "", "ls", "cat a.c | head -5", "cd sub && cat ../a.c", "make -j2", "grep -r x . > /tmp/out",
+        "cat a.c 2>/dev/null", "wc < a.c", "cd sub", "echo /etc/passwd",
+    };
+    static const char *const OUTSIDE[] = {
+        "cat /etc/passwd", "cat ../x", "cat ~/.ssh/id", "head < /etc/passwd", "cat link/passwd", "cp /etc/passwd .",
+        "cat $HOME/x", "cat $(echo x)", "(cd sub; ls)", "cd && cat x", "cd / && ls", "cd sub && cd .. && ls",
+        "cd sub; cat ../../x", "grep -f/etc/x a.c", "ls; tail /var/log/x", "env cat /etc/passwd", "cd",
+    };
+    for (size_t i = 0; i < sizeof INSIDE / sizeof *INSIDE; i++)
+        if (perm_may_read_outside(root, INSIDE[i])) { fprintf(stderr, "outside? %s\n", INSIDE[i]); fails++; }
+    for (size_t i = 0; i < sizeof OUTSIDE / sizeof *OUTSIDE; i++)
+        if (!perm_may_read_outside(root, OUTSIDE[i])) { fprintf(stderr, "inside? %s\n", OUTSIDE[i]); fails++; }
+    CHECK(perm_is_settings_file(root, ".fdx/settings.json") && perm_is_settings_file(root, "sub/../.fdx/settings.local.json"));
+    CHECK(perm_is_settings_file(root, "x/.claude/settings.json") && perm_is_settings_file(root, "other"));
+    CHECK(!perm_is_settings_file(root, "settings.json") && !perm_is_settings_file(root, ".fdx/skills/a/SKILL.md"));
+    static const char *const MADE[] = { "other", "link", ".fdx/settings.json", ".fdx", "sub", "" };
+    for (size_t i = 0; i < sizeof MADE / sizeof *MADE; i++) {
+        snprintf(path, sizeof path, "%s/%s", root, MADE[i]);
+        if (unlink(path) != 0) rmdir(path);
+    }
+}
+
 int main(void) {
+    {   /* a word of carriage returns at the end lies inside the text */
+        ShellLine l;
+        shell_split("timeout 5 \r\r\r", &l);
+        CHECK(l.n == 1 && l.c[0].nw == 3 && l.c[0].w[2].off <= strlen(l.c[0].text));
+        shell_line_free(&l);
+    }
     test_documented_rules();
     test_rule_problems();
     test_cd_rules();
+    test_outside();
     /* ---- rule syntax ---- */
     CHECK(config_perm_valid("Bash"));
     CHECK(config_perm_valid("*"));

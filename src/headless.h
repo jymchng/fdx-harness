@@ -8,6 +8,8 @@
 #ifndef FDX_HEADLESS_H
 #define FDX_HEADLESS_H
 
+#include "config.h"
+
 typedef struct {
     const char *format;         /* text (default) | json | stream-json */
     const char *input_format;   /* text (default) | stream-json */
@@ -15,9 +17,12 @@ typedef struct {
     const char *allowed_tools;  /* comma/space separated allow rules, or NULL */
     const char *disallowed_tools;
     const char *permission_mode;/* a mode name, or NULL: permissions.defaultMode */
-    const char *session_id;     /* start under this id, or NULL */
-    const char *resume_id;      /* resume this saved conversation, or NULL */
+    const char *session_id;     /* start (or fork) under this id or UUID, or NULL */
+    const char *resume_id;      /* resume this conversation (id, UUID, name), or NULL */
     int         continue_latest;/* resume the most recent saved conversation */
+    int         fork;           /* resume a copy under a new id */
+    const char *name;           /* name of the session, or NULL */
+    const Config *model;        /* provider and model given with --model, or NULL */
 } HeadlessOpts;
 
 void headless_opts_init(HeadlessOpts *o);

@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""fdx -p from outside: arguments, piped input, signals, failures, output that
+cannot be written, live sessions and MCP servers. Runs the real binaries against
+a stand-in model on 127.0.0.1: no network, no key.
+
+  python3 tests/test_print_run.py [name...]      FDX=path of another fdx
+"""
+import http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FDX = os.path.abspath(os.environ.get("FDX", os.path.join(ROOT, "fdx")))
+fails, seen = [], []
+
+
+class Model(http.server.BaseHTTPRequestHandler):
+    """The first part of the path is what goes wrong: ok 401 500 hang."""
+    def log_message(self, *a): pass
+
+    def do_GET(self):
+        self.answer(200, "application/json", b'{"data":[]}')
+
+    def answer(self, code, kind, body):
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        mode = self.path.split("/")[1]
+        seen.append(req)
+        if mode == "hang":
+            time.sleep(60)
+            return
+        if mode.isdigit():
+            return self.answer(int(mode), "application/json",
+                               json.dumps({"error": {"message": "the stand-in says " + mode}}).encode())
+        last = req["messages"][-1]
+        text = last.get("content") or ""
+        if not isinstance(text, str):
+            text = " ".join(p.get("text", "") for p in text)
+        text = re.sub(r"<system-reminder>.*?</system-reminder>", "", text, flags=re.S).strip()
+        call = re.search(r"call: (\S+) (.*)", text) if last["role"] == "user" else None
+        d, end = {"role": "assistant"}, "stop"
+        if call:
+            end = "tool_calls"
+            d["content"] = "I look first."
+            d["tool_calls"] = [{"index": 0, "id": "c%d" % len(req["messages"]), "type": "function",
+                                "function": {"name": call[1], "arguments": call[2]}}]
+        else:
+            d["content"] = "answer to <%s>" % text[-300:]
+        out = b""
+        for delta, fin in ((d, None), ({}, end)):
+            out += b"data: " + json.dumps({
+                "id": "x", "object": "chat.completion.chunk", "model": req["model"],
+                "choices": [{"index": 0, "delta": delta, "finish_reason": fin}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 2}}).encode() + b"\n\n"
+        try:
+            self.answer(200, "text/event-stream", out + b"data: [DONE]\n\n")
+        except OSError:
+            pass
+
+
+MCP = r'''
+import json, os, sys, time
+time.sleep(float(sys.argv[1]))
+for line in sys.stdin:
+    q = json.loads(line)
+    if "id" not in q: continue
+    m, r = q["method"], {}
+    if m == "initialize":
+        r = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "t"}}
+    elif m == "tools/list":
+        r = {"tools": [{"name": n, "description": n, "inputSchema": {"type": "object"}} for n in ("pid", "die", "big")]}
+    elif m == "tools/call":
+        n = q["params"]["name"]
+        if n == "die": os._exit(3)
+        r = {"content": [{"type": "text", "text": "x" * 40000 + "END" if n == "big" else "pid %d." % os.getpid()}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": q["id"], "result": r}), flush=True)
+'''
+
+
+def check(ok, what, *more):
+    if not ok:
+        fails.append(what)
+        print("FAIL", what, *[repr(m)[:600] for m in more], flush=True)
+
+
+class World:
+    def __init__(self, port):
+        self.d = os.path.realpath(tempfile.mkdtemp(prefix="fdx-print-", dir="/tmp"))
+        self.home, self.proj = self.d + "/home", self.d + "/proj"
+        for p in (self.home + "/.config/fdx", self.proj, self.d + "/run"):
+            os.makedirs(p, 0o700)
+        self.port = port
+        self.env = {k: v for k, v in os.environ.items()
+                    if not k.startswith(("FDX", "MCP_", "XDG_", "OPENAI", "ANTHROPIC"))}
+        self.env.update(HOME=self.home, XDG_RUNTIME_DIR=self.d + "/run", FDX_RUNTIME_DIR=self.d + "/rt",
+                        FDX_SESSION_BIN=FDX + "-session", FDX_CONFIG="/dev/null", FDX_PROVIDER="openai",
+                        FDX_MODEL="stand-in-1", OPENAI_API_KEY="stand-in")
+
+    def start(self, *args, mode="ok", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, **env):
+        e = dict(self.env, FDX_BASE_URL="http://127.0.0.1:%d/%s/v1" % (self.port, mode), **env)
+        return subprocess.Popen([FDX, *args], env=e, cwd=self.proj, stdin=stdin, stdout=stdout,
+                                stderr=subprocess.PIPE, text=True, start_new_session=True)
+
+    def run(self, *args, limit=60, feed=None, **kw):
+        if feed is not None:
+            kw["stdin"] = subprocess.PIPE
+        p = self.start(*args, **kw)
+        try:
+            out, err = p.communicate(feed, timeout=limit)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            out, err = p.communicate()
+            return "hangs", out, err
+        return p.returncode, out, err
+
+    def left(self):
+        """Processes of this world: its folder stands in their arguments."""
+        r = subprocess.run(["ps", "-axww", "-o", "pid=,command="], stdout=subprocess.PIPE, text=True)
+        return [ln.strip() for ln in r.stdout.splitlines()
+                if (self.d in ln or "sleep 4317" in ln) and "ps -axww" not in ln]
+
+    def gone(self, seconds):
+        end = time.time() + seconds
+        while self.left() and time.time() < end:
+            time.sleep(.2)
+        return not self.left()
+
+    def close(self):
+        for ln in self.left():
+            try:
+                os.kill(int(ln.split()[0]), signal.SIGKILL)
+            except OSError:
+                pass
+        shutil.rmtree(self.d, ignore_errors=True)
+
+
+def arguments(w):
+    for args in (["-p", "one"], ["one", "-p"], ["-p", "--output-format", "text", "one"], ["-p", "--", "one"]):
+        rc, out, err = w.run(*args, limit=20)
+        check(rc == 0 and "answer to <one>" in out, "prompt in %r" % args, rc, out, err)
+    for args, said in ((["-p", "one", "--no-such"], "--no-such"), (["-p", "one", "two"], "two"),
+                       (["-p", "one", "--resume", "no such id"], "no such id")):
+        rc, out, err = w.run(*args, limit=20)
+        check(rc == 2 and said in err and not out, "refused: %r" % args, rc, out, err)
+    rc, out, err = w.run("-p", "one", "--model", "other-9", "--output-format", "stream-json", "--verbose")
+    init = json.loads(out.splitlines()[0]) if out else {}
+    check(rc == 0 and init.get("model") == "other-9" and seen[-1]["model"] == "other-9", "--model", rc, out, err)
+    check(re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", init.get("uuid", "")),
+          "uuid", init)
+    rc, out, err = w.run("-p", 'call: bash {"command":"echo from the tool"}', "--permission-mode", "bypassPermissions")
+    check(rc == 0 and "from the tool" in out and "I look first" not in out, "the result is the final text", rc, out, err)
+
+
+def piped(w):
+    rc, out, err = w.run("-p", "explain", feed="the piped text\n")
+    check(rc == 0 and "explain" in out and "the piped text" in out, "prompt and stdin together", rc, out, err)
+    r, wr = os.pipe()
+    rc, out, err = w.run("-p", "alone", stdin=r, limit=20)
+    os.close(r); os.close(wr)
+    check(rc == 0 and "answer to <alone>" in out and "stdin" in err, "a silent pipe is not waited for", rc, out, err)
+    for n in (400000, 3000000):
+        rc, out, err = w.run("-p", "explain", feed="a line\n" * (n // 7) + "the end")
+        check(rc == 0 and "the end>" in out, "%d bytes of input" % n, rc, out[-200:], err)
+    n = len(seen)
+    rc, out, err = w.run("-p", "explain", feed="x" * (10 * 1024 * 1024 + 1))
+    check(rc == 1 and "10 MB" in err and len(seen) == n, "more than 10 MB", rc, out, err)
+
+
+def resume(w):
+    rc, out, err = w.run("-p", "first", "--output-format", "json")
+    r = json.loads(out)
+    for args in (["--resume", r["session_id"], "-p", "second"], ["-p", "--resume", r["session_id"], "third"],
+                 ["-p", "--continue", "fourth"]):
+        rc, out, err = w.run(*args, limit=20)
+        word = args[-1]
+        check(rc == 0 and "answer to <%s>" % word in out, "answer of the new turn: %r" % args, rc, out, err)
+        check("first" in json.dumps(seen[-1]["messages"][:-1]), "what was said before: %r" % args)
+
+
+def compaction(w):
+    with open(w.d + "/small.ini", "w") as f:
+        f.write("[agent]\ncontext_window = 9000\nautocompact = 60\n")
+    ini, n = {"FDX_CONFIG": w.d + "/small.ini"}, len(seen)
+    for i in range(4):
+        rc, out, err = w.run("-p", *(["--continue"] if i else []), "w%d " % i + "word " * 2000, **ini)
+        check(rc == 0 and "Context auto-compacted" not in out, "a long conversation, turn %d" % i, rc, out[:200], err)
+    check(any("[fdx compact]" in json.dumps(q["messages"][-1]) for q in seen[n:]), "it was compacted")
+
+
+def live_session(w):
+    rc, out, err = w.run("session", "create", "--project", w.proj, "--json")
+    sid = re.search(r'"(?:session_)?id"\s*:\s*"([0-9a-f]+)"', out)
+    check(sid, "a session to begin with", rc, out, err)
+    if not sid:
+        return
+    rc, out, err = w.run("-p", "--resume", sid[1], "hello", limit=20)
+    check(rc == 0 and "answer to <hello>" in out, "a turn in a live session", rc, out, err)
+    rc, out, err = w.run("session", "list", "--json")
+    check(sid[1] in out, "fdx -p does not stop a session it did not start", out)
+    w.run("session", "stop", sid[1])
+
+
+def signals(w):
+    sleep = 'call: bash {"command":"sleep 4317"}'
+    for sig, mode, prompt, rc in ((signal.SIGTERM, "hang", "hi", 143), (signal.SIGHUP, "hang", "hi", 129),
+                                  (signal.SIGTERM, "ok", sleep, 143), (signal.SIGINT, "ok", sleep, 130)):
+        p = w.start("-p", prompt, "--permission-mode", "bypassPermissions", mode=mode)
+        n, end = len(seen), time.time() + 20
+        while len(seen) == n and time.time() < end:
+            time.sleep(.05)
+        time.sleep(.5)
+        p.send_signal(sig)
+        try:
+            p.communicate(timeout=15)
+        except subprocess.TimeoutExpired:
+            p.kill(); p.communicate()
+        check(p.returncode == rc, "%s ends the run with %d" % (sig.name, rc), p.returncode)
+        check(w.gone(15), "%s leaves nothing behind (%s)" % (sig.name, prompt), w.left())
+    p = w.start("-p", "hi", mode="hang")
+    time.sleep(.05)
+    p.send_signal(signal.SIGINT)
+    p.communicate(timeout=20)
+    check(p.returncode == 130 and w.gone(15), "Ctrl+C while it starts", p.returncode, w.left())
+    p = w.start("-p", "hi", mode="hang")
+    time.sleep(2)
+    p.kill(); p.communicate()
+    check(w.gone(15), "a killed fdx -p leaves no session for good", w.left())
+
+
+def failures(w):
+    rc, out, err = w.run("-p", "hi", "--output-format", "json", mode="401")
+    r = json.loads(out)
+    check(rc == 1 and r["is_error"] and r["subtype"] == "success" and "401" in r["result"]
+          and r["result"][0] != "\n", "an error of the API", rc, r)
+    rc, out, err = w.run("-p", "hi", "--output-format", "json", mode="hang", FDX_PRINT_TIMEOUT_MS="1500")
+    r = json.loads(out)
+    check(rc == 1 and r["is_error"] and r["subtype"] == "error_during_execution" and r["result"], "timeout", rc, r)
+
+
+def lost_output(w):
+    if os.path.exists("/dev/full"):
+        with open("/dev/full", "w") as full:
+            rc, _, err = w.run("-p", "hi", stdout=full)
+        check(rc == 1 and "could not write the output" in err, "output to a full disk", rc, err)
+    r, wr = os.pipe()
+    p = w.start("-p", "hi", "--output-format", "json", mode="hang", stdout=wr)
+    os.close(wr); os.close(r)
+    try:
+        p.communicate(timeout=20)
+    except subprocess.TimeoutExpired:
+        p.kill(); p.communicate()
+    check(p.returncode == 1 and w.gone(15), "nobody reads the output", p.returncode, w.left())
+
+
+def mcp(w):
+    with open(w.d + "/server.py", "w") as f:
+        f.write(MCP)
+
+    def servers(**delay):
+        with open(w.home + "/.config/fdx/settings.json", "w") as f:
+            json.dump({"mcpServers": {n: {"command": sys.executable, "args": [w.d + "/server.py", str(s)]}
+                                      for n, s in delay.items()}}, f)
+
+    def names():
+        return [t["function"]["name"] for t in seen[-1]["tools"]]
+
+    go = ["--permission-mode", "bypassPermissions"]
+    servers(a=6.5, b=6.5)
+    t = time.time()
+    rc, out, err = w.run("-p", "call: mcp__b__pid {}", *go)
+    t = time.time() - t
+    check(rc == 0 and "pid" in out and "mcp__a__pid" in names(), "servers that need 6.5 s to start", rc, out, err)
+    check(t < 13, "servers start together", t)
+    rc, out, err = w.run("-p", "hello", *go, MCP_TIMEOUT="1000")
+    check(rc == 0 and "mcp__a__pid" not in names(), "MCP_TIMEOUT", rc, out, err)
+    servers(a=0)
+    rc, out, err = w.run("-p", "call: mcp__a__big {}", *go)
+    check("END>" in out, "40,000 characters arrive whole", out[-200:], err)
+    msgs = "".join(json.dumps({"type": "user", "message": {"role": "user", "content": "call: mcp__a__%s {}" % n}}) + "\n"
+                   for n in ("pid", "die", "pid"))
+    rc, out, err = w.run("-p", "--input-format", "stream-json", "--output-format", "stream-json", *go, feed=msgs)
+    res = [json.loads(ln).get("result", "") for ln in out.splitlines() if '"type":"result"' in ln]
+    pids = [re.findall(r"pid (\d+)", r) for r in res]
+    check(len(res) == 3 and pids[0] and pids[2] and pids[0] != pids[2], "a server that exits is started again", rc, res, err)
+
+
+TESTS = [arguments, piped, resume, compaction, live_session, signals, failures, lost_output, mcp]
+
+
+def main():
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    for t in TESTS:
+        if sys.argv[1:] and t.__name__ not in sys.argv[1:]:
+            continue
+        before, w = len(fails), World(srv.server_address[1])
+        try:
+            t(w)
+        except Exception as e:                       # one broken part does not hide the others
+            check(False, "%s: %r" % (t.__name__, e))
+        finally:
+            w.close()
+        print("ok" if len(fails) == before else "FAILED", t.__name__, flush=True)
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

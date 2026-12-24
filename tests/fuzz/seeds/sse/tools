@@ -1,0 +1,26 @@
+data: {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "i0", "function": {"name": "Write", "arguments": "{\"file_path\": \"/proj/n\", \"content\": \"c\"}"}}]}}]}
+
+data: {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 1, "id": "i1", "function": {"name": "TaskOutput", "arguments": "{\"task_id\": \"proc-1\"}"}}]}}]}
+
+data: {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 2, "id": "i2", "function": {"name": "BashOutput", "arguments": "{\"shell_id\": \"1\", \"filter\": \"x\"}"}}]}}]}
+
+data: {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 3, "id": "i3", "function": {"name": "KillShell", "arguments": "{\"shell_id\": \"proc-2\"}"}}]}}]}
+
+data: {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 4, "id": "i4", "function": {"name": "Glob", "arguments": "{\"pattern\": \"**/*.c\"}"}}]}}]}
+
+data: {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 5, "id": "i5", "function": {"name": "WebFetch", "arguments": "{\"url\": \"https://example.com/\", \"prompt\": \"p\"}"}}]}}]}
+
+data: {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 6, "id": "i6", "function": {"name": "WebSearch", "arguments": "{\"query\": \"q\"}"}}]}}]}
+
+data: {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 7, "id": "i7", "function": {"name": "Task", "arguments": "{\"prompt\": \"p\", \"description\": \"d\", \"subagent_type\": \"Explore\"}"}}]}}]}
+
+data: {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 8, "id": "i8", "function": {"name": "TodoWrite", "arguments": "{\"todos\": [{\"content\": \"a\", \"status\": \"pending\", \"activeForm\": \"b\"}]}"}}]}}]}
+
+data: {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 9, "id": "i9", "function": {"name": "MultiEdit", "arguments": "{\"file_path\": \"a\", \"edits\": [{\"old_string\": \"a\", \"new_string\": \"b\"}]}"}}]}}]}
+
+data: {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 10, "id": "i10", "function": {"name": "LocalFDXSession", "arguments": "{\"action\": \"list\"}"}}]}}]}
+
+data: {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 11, "id": "i11", "function": {"name": "mcp__s__t", "arguments": "{\"a\": 1}"}}]}}]}
+
+data: {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 12, "id": "i12", "function": {"name": "LS", "arguments": "{\"path\": \"/proj\"}"}}]}}]}
+

@@ -23,6 +23,8 @@ terminal or left a process behind:
   project_rules       an ask rule of the project asks in bypass and auto mode, a
                       project can turn bypass mode off, and a rule that is not
                       understood is named
+  restricting_settings  no auto mode when the settings turn it off, a refusal in
+                      place of a question, and the ones without effect are named
   idle_with_subagent  a subagent at work keeps the session, its report is saved
   idle_stop           a finished session nobody uses ends by itself, and the
                       TUI says on exit what is still running
@@ -46,7 +48,7 @@ import threading
 import time
 
 from pty_smoke import Screen
-from pty_trust import trust_env
+from pty_trust import time_limit, trust_env
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BIN = os.environ.get("FDX_BIN") or os.path.join(ROOT, "fdx")
@@ -672,6 +674,51 @@ def test_project_rules(w):
     b.see(CARD)
 
 
+def test_restricting_settings(w):
+    folder = os.path.join(w.env["HOME"], ".config", "fdx")
+    os.makedirs(folder)
+
+    def settings(**s):
+        with open(os.path.join(folder, "settings.json"), "w") as f:
+            json.dump(s, f)
+
+    settings(availableModels=["a"], permissions={"disableAutoMode": "disable", "defaultMode": "auto"})
+    a = w.app()
+    a.new_session("hello")
+    a.see("availableModels (~/.config/fdx/settings.json)")
+    a.see("ANSWER to hello")
+    a.gone("esc to interrupt")
+    a.see("manual mode on")
+    a.say("run: touch one")
+    a.see(CARD)
+    assert "switch to auto mode" not in a.text(), a.text()
+    a.keys("\x1b")
+    a.gone(CARD)
+    a.gone("esc to interrupt")
+    for pill in ("accept edits on", "plan mode on", "manual mode on"):
+        a.keys("\x1b[Z")
+        a.see(pill)
+    a.say("/clear")
+    a.say("/permissions mode auto")
+    a.see("Auto mode is disabled by settings (disableAutoMode)")
+    a.say("/doctor")
+    a.see("availableModels (~/.config/fdx/settings.json)")
+    a.close()
+    settings(permissions={"denyInsteadOfPrompting": True})
+    b = w.app()
+    b.new_session("hello again")
+    b.see("ANSWER to hello again")
+    b.gone("esc to interrupt")
+    b.say("run: touch two")
+    b.see("Declined without asking")
+    b.gone("esc to interrupt")
+    assert CARD not in b.text() and not os.path.exists(os.path.join(w.proj, "two")), b.text()
+    b.close()
+    settings(sandbox={"enabled": True, "failIfUnavailable": True})
+    c = w.app()
+    assert "demand a sandbox" in c.output_after_exit()
+
+
 def test_idle_with_subagent(w):
     w.env["FDX_IDLE_STOP_SECONDS"] = "3"
     a = w.app()
@@ -720,6 +767,7 @@ if __name__ == "__main__":
         if not name.startswith("test_") or (wanted and name[5:] not in wanted):
             continue
         world = World()
+        time_limit(120, name[5:])
         try:
             test(world)
             print("ok   " + name[5:], flush=True)

@@ -1,0 +1,4 @@
+$ fdx doctor; echo "exit $?"
+fdx: 'doctor' is not a directory
+exit 1
+$

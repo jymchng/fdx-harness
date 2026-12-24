@@ -242,6 +242,14 @@ static void test_ssh_error_tail(void) {
     fdxs_ssh_error_tail(line, out, sizeof out);
     CHECK(strstr(out, "~") != NULL);
     CHECK(getenv("HOME") == NULL || strstr(out, getenv("HOME")) == NULL);
+    /* a sequence cut off by the end of the text: `make asan` sees a read behind it */
+    static const char *const ends[] = { "boom\x1b[", "boom\x1b[31", "boom\x1b]", "boom\x1b]0;t", "boom\x1b" };
+    for (size_t i = 0; i < sizeof ends / sizeof ends[0]; i++) {
+        char *t = xstrdup(ends[i]);
+        fdxs_ssh_error_tail(t, out, sizeof out);
+        CHECK(strcmp(out, "boom") == 0);
+        free(t);
+    }
     fdxs_ssh_error_tail(NULL, out, sizeof out);
     CHECK(out[0] == 0);
 }

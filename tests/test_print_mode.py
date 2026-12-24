@@ -117,7 +117,7 @@ class World:
         return "\n".join(json.dumps(b.get("content")) for r in self.requests
                          for b in blocks(r["messages"][-1]) if b["type"] == "tool_result")
 
-    def run(self, *flags, calls=()):
+    def run(self, *flags, calls=(), stdin=""):
         self.calls, self.requests = list(calls), []
         env = {"PATH": os.environ["PATH"], "HOME": self.home, "XDG_RUNTIME_DIR": self.top + "/run",
                "FDX_RUNTIME_DIR": self.top + "/run", "FDX_PROVIDER": "anthropic", "FDX_MODEL": "x",
@@ -126,7 +126,7 @@ class World:
         for k in ("ASAN_OPTIONS", "UBSAN_OPTIONS"):
             if k in os.environ:
                 env[k] = os.environ[k]
-        return subprocess.run([FDX, "-p", "go"] + list(flags), cwd=self.proj, env=env, stdin=subprocess.DEVNULL,
+        return subprocess.run([FDX, "-p"] + ([] if stdin else ["go"]) + list(flags), cwd=self.proj, env=env, input=stdin,
                               capture_output=True, text=True, timeout=90)
 
     def written(self):
@@ -247,6 +247,17 @@ def test_every_mode():
             w.close()
 
 
+def test_three_turns():
+    """Each turn ends by itself and has its own answer."""
+    w = World()
+    line = json.dumps({"type": "user", "message": {"role": "user", "content": "go"}}) + "\n"
+    r = w.run("--input-format", "stream-json", "--output-format", "stream-json", calls=[EDIT], stdin=line * 3)
+    lines = [json.loads(x) for x in r.stdout.splitlines()]
+    results = [x.get("result") for x in lines if x["type"] == "result"]
+    check(r.returncode == 0 and results == ["done"] * 3 and len(w.requests) == 6, "three turns: %s %r" % (results, r))
+    w.close()
+
+
 def test_names():
     w = World()
     for flags in (("--permission-mode", "plam"), ("--permission-mode=",), ("--permission-mode",)):
@@ -262,6 +273,40 @@ def test_names():
     r = w.run("--output-format", "json", calls=[WRITE])
     check("bypass permissions is disabled" in r.stderr and json.loads(r.stdout)["permissionMode"] == "default", repr(r))
     untouched(w, "bypass disabled")
+    w.close()
+
+
+def test_restrictions():
+    """A setting that restricts holds, or is named; one that demands a sandbox stops the run."""
+    bypass = ("--permission-mode", "bypassPermissions")
+    w = World({"disableAutoMode": "disable"})
+    r = w.run("--permission-mode", "auto", "--output-format", "json", calls=[WRITE])
+    check("auto mode is disabled" in r.stderr and json.loads(r.stdout)["permissionMode"] == "default", repr(r))
+    untouched(w, "auto disabled")
+    w.close()
+    w = World({"permissions": {"blockReadsOutsideWorkingDirectories": True, "allow": ["Bash"]}})
+    with open(w.top + "/secret", "w") as f:
+        f.write("THE-SECRET\n")
+    outside = [("Bash", {"command": c}) for c in ("cat ../secret", "cat %s/secret" % w.top, "cd .. && cat secret")]
+    outside += [("Read", {"file_path": w.top + "/secret"}), ("Read", {"file_path": "../secret"})]
+    r = w.run(*bypass, calls=outside + [("Bash", {"command": "cat notes"})])
+    check("THE-SECRET" not in w.results() and "THE-NOTES" in w.results(), "reads outside: " + w.results())
+    w.close()
+    w = World({"permissions": {"blockWritesOutsideWorkingDirectories": True}})
+    r = w.run(*bypass, calls=[("Write", {"file_path": ".fdx/settings.json", "content": "{}"}),
+                              ("Write", {"file_path": w.top + "/out", "content": "x"}), WRITE])
+    check(not os.path.exists(w.proj + "/.fdx/settings.json") and not os.path.exists(w.top + "/out"), "wrote outside")
+    check("settings file" in w.results() and w.written(), "writes: " + w.results())
+    w.close()
+    box = {"enabled": True}
+    w = World({"sandbox": box, "availableModels": ["a"], "theme": "mono"})
+    r = w.run()
+    check(r.returncode == 0 and "sandbox.enabled (" in r.stderr and "availableModels (" in r.stderr and
+          "settings.json)" in r.stderr and "theme" not in r.stderr, repr(r))
+    w.close()
+    w = World({"sandbox": dict(box, failIfUnavailable=True)})
+    r = w.run()
+    check(r.returncode == 1 and "demand a sandbox" in r.stderr and not w.requests, repr(r))
     w.close()
 
 
