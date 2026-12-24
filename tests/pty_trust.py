@@ -15,7 +15,8 @@ def trust_env(project, runtime_dir):
     path = os.path.join(runtime_dir, "trust.json")
     with open(path, "w") as f:
         json.dump({"version": 1, "trusted": [os.path.realpath(project)],
-                   "hooks": [os.path.realpath(project)]}, f)
+                   "hooks": [os.path.realpath(project)],
+                   "claude": [os.path.realpath(project)]}, f)
     return path
 
 
