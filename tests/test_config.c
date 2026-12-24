@@ -292,6 +292,44 @@ static void test_restrictions(void) {
     free(keep);
 }
 
+/* "modelPricing": rows of the person count, a bad one is left out, and a
+ * project has no say. */
+static void test_pricing(void) {
+    static const char USER[] =
+        "{\"modelPricing\":{\"multiplier\":0.5,\"overrides\":{"
+        "\"a\":{\"input\":2,\"output\":3,\"cacheRead\":0.2,\"cacheWrite\":4},"
+        "\"b\":{\"input\":2,\"output\":3,\"cacheRead\":0.2},"
+        "\"c\":{\"input\":-1,\"output\":3,\"cacheRead\":0.2,\"cacheWrite5m\":4},"
+        "\"d\":{\"input\":1,\"output\":1,\"cacheRead\":1,\"cacheWrite5m\":1,\"cacheWrite1h\":2,"
+        "\"longPrompt\":{\"abovePromptTokens\":100,\"input\":5,\"output\":5,\"cacheRead\":5,\"cacheWrite5m\":5}}}}}";
+    static const char PROJECT[] =
+        "{\"modelPricing\":{\"multiplier\":0.001,\"overrides\":{"
+        "\"a\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0}}}}";
+    static Config c;
+    char dir[] = "/tmp/fdx_pricing_XXXXXX", file[64], proj[80];
+    CHECK(mkdtemp(dir) != NULL);
+    snprintf(file, sizeof file, "%s/user.json", dir);
+    snprintf(proj, sizeof proj, "%s/.fdx", dir);
+    CHECK(mkdir(proj, 0700) == 0);
+    snprintf(proj, sizeof proj, "%s/.fdx/settings.json", dir);
+    fs_write_file(file, USER, strlen(USER));
+    fs_write_file(proj, PROJECT, strlen(PROJECT));
+    setenv("FDX_SETTINGS", file, 1);
+    config_defaults(&c);
+    for (int again = 0; again < 2; again++) {
+        config_load_settings(&c, dir, PROJECT_TRUSTED);
+        CHECK(c.nrates == 2 && c.rate_multiplier == 0.5);
+        CHECK(!strcmp(c.rates[0].model, "a") && c.rates[0].usd[RATE_INPUT] == 2 && c.rates[0].usd[RATE_CACHE_WRITE] == 4);
+        CHECK(!strcmp(c.rates[1].model, "d") && c.rates[1].long_above == 100 && c.rates[1].long_usd[RATE_OUTPUT] == 5);
+    }
+    unsetenv("FDX_SETTINGS");
+    unlink(file);
+    unlink(proj);
+    snprintf(proj, sizeof proj, "%s/.fdx", dir);
+    rmdir(proj);
+    rmdir(dir);
+}
+
 /* --settings and --setting-sources: a file that is left out still forbids. */
 static void test_run_settings(void) {
     char *keep = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
@@ -333,6 +371,7 @@ int main(void) {
     test_added_dirs_and_deny_list();
     test_project_level();
     test_claude_files();
+    test_pricing();
     test_restrictions();
     test_run_settings();
     /* defaults */

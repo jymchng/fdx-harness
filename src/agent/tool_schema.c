@@ -249,6 +249,13 @@ JVal *tool_schema_build_only(int anthropic, int print_mode, const char *const *n
     return arr;
 }
 
+void tool_schema_add_output(JVal *arr, const JVal *schema, int anthropic) {
+    if (schema)
+        add_decl(arr, STRUCTURED_OUTPUT, "Gives the final answer to the person's request. Call it exactly once, when "
+                 "the work is done, with the whole answer in the form of this schema. Text outside of it is not read.",
+                 prompt_cache_clone(schema), anthropic);
+}
+
 int tool_schema_known(const char *name) {
     for (size_t i = 0; i < NTOOLS; i++) if (!strcasecmp(TOOLS[i].name, name)) return 1;
     return 0;

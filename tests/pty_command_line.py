@@ -241,7 +241,7 @@ def test_run_options(w):
 
 def test_nothing_is_ignored(w):
     for args in (["--nonsense"], ["--nonsense", "hi"], ["-c", "--nonsense"],
-                 ["--max-budget-usd", "1", "hi"],
+                 ["--restricted", "hi"],
                  ["--safe-mode"], ["--max-turns", "2", "hi"],
                  ["--disallowed-tools", "Bash"], ["fix", "the", "bug"], ["plugin", "list"]):
         a = w.app(*args)

@@ -67,7 +67,7 @@ typedef struct TuiSession {
     int context_known;       /* a session reported context metadata */
     unsigned turns_begun;      /* agent.started events seen */
     int max_turns;             /* sent with every message; 0 = no limit */
-    int turns, turn_limit;     /* how the last turn ended: answers of the model, stopped at the limit */
+    int turns, turn_limit;     /* how the last turn ended: answers of the model, TurnLimit */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
     char *goal;                 /* /goal, sent with every message; NULL = none */
     long turn_output_chars;     /* streamed reply characters this turn */

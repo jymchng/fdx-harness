@@ -803,6 +803,56 @@ static void settings_apply_permissions(Config *c, JVal *o, int source) {
     }
 }
 
+/* The last list given is the whole chain: files do not add to each other. */
+static void settings_apply_fallback(Config *c, const JVal *list) {
+    if (!list || list->t != J_ARR) return;
+    c->nfallback = 0;
+    for (size_t i = 0; i < list->n && c->nfallback < FDX_MAX_FALLBACK; i++) {
+        const char *name = j_as_str(list->items[i], "");
+        int seen = !*name || strlen(name) >= sizeof c->fallback[0];
+        for (int k = 0; k < c->nfallback; k++) seen |= !strcmp(c->fallback[k], name);
+        if (!seen) snprintf(c->fallback[c->nfallback++], sizeof c->fallback[0], "%s", name);
+    }
+}
+
+/* 0, or -1 when a rate is missing or no price */
+static int rates_read(const JVal *o, double usd[RATE_COUNT]) {
+    static const char *const NAMES[RATE_COUNT] = { "input", "output", "cacheRead", "cacheWrite5m" };
+    for (int i = 0; i < RATE_COUNT; i++) {
+        const JVal *v = j_obj_get(o, NAMES[i]);
+        if (!v && i == RATE_CACHE_WRITE) v = j_obj_get(o, "cacheWrite");
+        usd[i] = j_as_num(v, -1);
+        if (!(usd[i] >= 0 && usd[i] <= 10000)) return -1;
+    }
+    return 0;
+}
+
+/* "modelPricing": what the person pays, for the cost of a run. A project has
+ * no say in it, its prices could hide what the project spends. */
+static void settings_apply_pricing(Config *c, const JVal *p) {
+    if (!p || p->t != J_OBJ) return;
+    const JVal *v = j_obj_get(p, "multiplier"), *rows = j_obj_get(p, "overrides");
+    double m = j_as_num(v, 0);
+    if (m > 0 && m <= 10) c->rate_multiplier = m;
+    else if (v) fprintf(stderr, "fdx: ignoring modelPricing.multiplier: not a number above 0 and up to 10\n");
+    for (size_t i = 0; rows && rows->t == J_OBJ && i < rows->n; i++) {
+        const JVal *o = rows->items[i], *lp = j_obj_get(o, "longPrompt");
+        ModelRate r = { 0 };
+        int at = 0;
+        r.long_above = j_as_long(j_obj_get(lp, "abovePromptTokens"), 0);
+        while (at < c->nrates && strcmp(c->rates[at].model, rows->keys[i])) at++;
+        if (strlen(rows->keys[i]) >= sizeof r.model || at == FDX_MAX_RATES || rates_read(o, r.usd) ||
+            (lp && (r.long_above <= 0 || rates_read(lp, r.long_usd)))) {
+            fprintf(stderr, "fdx: ignoring the prices of '%s' in modelPricing: a rate is missing or "
+                            "not from 0 to 10000\n", rows->keys[i]);
+            continue;
+        }
+        snprintf(r.model, sizeof r.model, "%s", rows->keys[i]);
+        c->rates[at] = r;
+        if (at == c->nrates) c->nrates++;
+    }
+}
+
 static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_src) {
     if (!o || o->t != J_OBJ) return;
     if (c->permissions_only || c->restrict_only) {
@@ -811,6 +861,8 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
         return;
     }
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
+    settings_apply_fallback(c, j_obj_get(o, "fallbackModel"));
+    if (!from_project) settings_apply_pricing(c, j_obj_get(o, "modelPricing"));
     const char *model = j_as_str(j_obj_get(o, "model"), "");
     if (model[0]) set_text(c->default_model, sizeof c->default_model, "model", model);
     /* where requests and the API key go */
@@ -1020,7 +1072,8 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->perm_add_dirs[0] = 0;
     c->perm_disable_auto = c->perm_deny_prompts = c->perm_block_reads = c->perm_block_writes = 0;
     c->sandbox_enabled = c->sandbox_required = 0;
-    c->nunread = 0;
+    c->nunread = c->nrates = c->nfallback = 0;
+    c->rate_multiplier = 0;
     /* the list first: an "env" block in one file must not choose the others */
     SettingsFile files[FDX_SETTINGS_FILES];
     int nfiles = config_settings_files(project_root, files);
@@ -1040,6 +1093,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->restrict_only = 0;
     settings_apply_obj(c, (JVal *)run->settings, PERM_SRC_FLAG, HOOK_SRC_EXPLICIT);
     settings_note_unread(c, run->settings, "--settings");
+    settings_apply_fallback(c, run->fallback);
     if (run->bare) hooks_clear(&c->hooks);
     if (c->permissions_only) return;
     /* environment variables keep their per-key precedence (Claude: a paired

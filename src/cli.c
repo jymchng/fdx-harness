@@ -8,9 +8,11 @@
 #include "cli.h"
 #include "ux.h"
 #include "runopts.h"
+#include "agent/json_schema.h"
 
 #include <ctype.h>
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,7 +35,8 @@ enum {
     O_NAME, O_MODEL, O_PERMISSION_MODE, O_SKIP_PERMISSIONS, O_OUTPUT_FORMAT,
     O_INPUT_FORMAT, O_MAX_TURNS, O_ALLOWED, O_DISALLOWED, O_VERBOSE, O_ADD_DIR,
     O_SYSTEM, O_SYSTEM_FILE, O_APPEND, O_APPEND_FILE, O_SNAPSHOT, O_SETTINGS, O_SOURCES,
-    O_MCP, O_STRICT_MCP, O_TOOLS, O_NO_COMMANDS, O_BARE, O_COUNT
+    O_MCP, O_STRICT_MCP, O_TOOLS, O_NO_COMMANDS, O_BARE,
+    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_COUNT
 };
 
 typedef struct {
@@ -74,6 +77,11 @@ static const Option OPTIONS[] = {
     { O_TOOLS,             "--tools",             NULL,                ARG_VALUE,    IN_ALL },
     { O_NO_COMMANDS,       "--disable-slash-commands", NULL,                ARG_NONE,     IN_ALL },
     { O_BARE,              "--bare",              NULL,                ARG_NONE,     IN_ALL },
+    { O_BUDGET,            "--max-budget-usd",    NULL,                ARG_VALUE,    IN_PRINT },
+    { O_SCHEMA,            "--json-schema",       NULL,                ARG_VALUE,    IN_PRINT },
+    { O_PARTIAL,           "--include-partial-messages", NULL,         ARG_NONE,     IN_PRINT },
+    { O_NO_SAVE,           "--no-session-persistence", NULL,           ARG_NONE,     IN_PRINT },
+    { O_FALLBACK,          "--fallback-model",    NULL,                ARG_VALUE,    IN_ALL },
 };
 #define N_OPTIONS (sizeof OPTIONS / sizeof *OPTIONS)
 
@@ -81,10 +89,10 @@ static const Option OPTIONS[] = {
  * restrict what a run may do, read or spend: starting without them would do
  * more than the person allowed. */
 static const struct { const char *name; int limits; } NOT_YET[] = {
-    { "--max-budget-usd", 1 }, { "--restricted", 1 },
+    { "--restricted", 1 },
     { "--safe-mode", 1 },
     { "--permission-prompts", 1 }, { "--permission-prompt-tool", 1 },
-    { "--no-session-persistence", 1 }, { "--no-chrome", 1 },
+    { "--no-chrome", 1 },
     { "--append-subagent-system-prompt", 0 },
     { "--append-subagent-system-prompt-file", 0 },
     { "--exclude-dynamic-system-prompt-sections", 0 },
@@ -96,9 +104,9 @@ static const struct { const char *name; int limits; } NOT_YET[] = {
     { "--dangerously-load-development-channels", 0 }, { "--debug", 0 }, { "-d", 0 },
     { "--debug-file", 0 }, { "--desktop", 0 }, { "--effort", 0 },
     { "--enable-auto-mode", 0 }, { "--environment", 0 }, { "--exec", 0 },
-    { "--fallback-model", 0 }, { "--forward-subagent-text", 0 }, { "--from-pr", 0 },
+    { "--forward-subagent-text", 0 }, { "--from-pr", 0 },
     { "--ide", 0 }, { "--init", 0 }, { "--init-only", 0 }, { "--include-hook-events", 0 },
-    { "--include-partial-messages", 0 }, { "--json-schema", 0 }, { "--maintenance", 0 },
+    { "--maintenance", 0 },
     { "--metadata", 0 }, { "--plugin-dir", 0 }, { "--plugin-url", 0 },
     { "--prompt-suggestions", 0 }, { "--ref", 0 }, { "--remote", 0 },
     { "--remote-control", 0 }, { "--rc", 0 },
@@ -213,6 +221,19 @@ static int set_option(CliArgs *a, const Option *o, const char *v) {
         case O_TOOLS:            a->tools = v; break;
         case O_NO_COMMANDS:      a->no_commands = 1; break;
         case O_BARE:             a->bare = 1; break;
+        case O_SCHEMA:           a->json_schema = v; break;
+        case O_FALLBACK:         a->fallback = v; break;
+        case O_PARTIAL:          a->partial = 1; break;
+        case O_NO_SAVE:          a->no_save = 1; break;
+        case O_BUDGET: {
+            char *end = NULL;
+            a->max_budget = strtod(v, &end);
+            if (*end || !isfinite(a->max_budget) || a->max_budget <= 0) {
+                fprintf(stderr, "fdx: --max-budget-usd needs an amount above 0, not '%s'\n", v);
+                return 2;
+            }
+            break;
+        }
         case O_MCP:
             if (a->nmcp_config == CLI_MAX_MCP) {
                 fprintf(stderr, "fdx: --mcp-config takes at most %d values\n", CLI_MAX_MCP);
@@ -351,6 +372,10 @@ int cli_parse(int argc, char **argv, CliArgs *a) {
                         "needs --fork-session\n");
         return 2;
     }
+    if (a->partial && !(a->output_format && !strcmp(a->output_format, "stream-json"))) {
+        fprintf(stderr, "fdx: --include-partial-messages needs --output-format stream-json\n");
+        return 2;
+    }
     if (a->verbose && !(a->print && a->output_format && !strcmp(a->output_format, "stream-json")))
         fprintf(stderr, "fdx: note: --verbose changes nothing here\n");
     return 0;
@@ -446,6 +471,21 @@ static int mcp_values(JVal *doc, const CliArgs *a) {
     return 0;
 }
 
+/* The schema of --json-schema. NULL: said why. */
+static JVal *schema_value(const char *v) {
+    char why[600] = "";
+    JVal *o = j_parse(v, strlen(v));
+    if (json_schema_valid(o, why, sizeof why) == 0) {
+        /* it becomes the input of a tool, and that is always an object */
+        const char *type = j_as_str(j_obj_get(o, "type"), "");
+        if (!strcmp(type, "object")) return o;
+        snprintf(why, sizeof why, "the top level must have \"type\": \"object\"");
+    }
+    fprintf(stderr, "fdx: --json-schema is not a valid JSON Schema: %s\n", why);
+    j_free(o);
+    return NULL;
+}
+
 int cli_run_options(const CliArgs *a) {
     JVal *doc = j_obj();
     int rc = prompt_text(doc, "system", "--system-prompt-file", a->system_file, a->system);
@@ -476,6 +516,19 @@ int cli_run_options(const CliArgs *a) {
         for (char *s; (s = next_part(&p)); free(s)) j_arr_add(list, j_str(s));
         j_obj_set(doc, "tools", list);
     }
+    if (!rc && a->json_schema) {
+        JVal *o = schema_value(a->json_schema);
+        if (o) j_obj_set(doc, "jsonSchema", o);
+        else rc = 2;
+    }
+    if (!rc && a->fallback) {
+        JVal *list = j_arr();
+        const char *p = a->fallback;
+        for (char *s; (s = next_part(&p)); free(s)) j_arr_add(list, j_str(s));
+        j_obj_set(doc, "fallbackModel", list);
+    }
+    if (a->max_budget > 0) j_obj_set(doc, "maxBudgetUsd", j_num(a->max_budget));
+    if (a->no_save) j_obj_set(doc, "noSave", j_bool(1));
     if (a->strict_mcp) j_obj_set(doc, "strictMcp", j_bool(1));
     if (a->no_commands) j_obj_set(doc, "noCommands", j_bool(1));
     if (a->bare) j_obj_set(doc, "bare", j_bool(1));

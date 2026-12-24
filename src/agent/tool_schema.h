@@ -23,6 +23,11 @@ JVal *tool_schema_build_for(int anthropic, int print_mode);
 /* 1 when fdx has a tool of this name */
 int tool_schema_known(const char *name);
 
+/* The tool that takes the answer of a run with --json-schema: its input is the
+ * schema. Nothing is added without one. */
+#define STRUCTURED_OUTPUT "StructuredOutput"
+void tool_schema_add_output(JVal *arr, const JVal *schema, int anthropic);
+
 /* Check a model-supplied argument object against the declaration: required
  * arguments must be present and typed values must have the declared type.
  * Returns 0 when valid, -1 with a message for the model otherwise. */

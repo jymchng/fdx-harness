@@ -39,6 +39,10 @@ int run_options_set(const char *json) {
         n.rebuild_prompt = !j_as_bool(j_obj_get(n.doc, "promptSnapshot"), !n.bare);
         n.system = text_of(n.doc, "system");
         n.append = text_of(n.doc, "append");
+        n.max_budget = j_as_num(j_obj_get(n.doc, "maxBudgetUsd"), 0);
+        n.schema = j_obj_get(n.doc, "jsonSchema");
+        n.fallback = j_obj_get(n.doc, "fallbackModel");
+        n.no_save = j_as_bool(j_obj_get(n.doc, "noSave"), 0);
     }
     free(G.text);
     j_free(G.doc);
@@ -125,7 +129,7 @@ static JVal *record_read(const char *path) {
 
 /* what this run was given, written down for the next one */
 static void record_write(void) {
-    if (!P.path[0] || G.rebuild_prompt) return;
+    if (!P.path[0] || G.rebuild_prompt || G.no_save) return;
     if (!G.system && !G.append) { unlink(P.path); return; }
     JVal *o = j_obj();
     if (G.system) j_obj_set(o, "system", j_str(G.system));

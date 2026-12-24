@@ -155,6 +155,8 @@ static void usage(void) {
         "      --strict-mcp-config      no other MCP servers than those\n"
         "      --tools <list>           built-in tools the model has; \"\" for none\n"
         "      --disable-slash-commands no skills and no commands\n"
+        "      --fallback-model <list>  models to go on with when the model is overloaded or\n"
+        "                               not available\n"
         "      --bare                   no hooks, skills, MCP servers or memory files;\n"
         "                               only Bash, Read and Edit\n"
         "  -v, --version                print the version\n"
@@ -164,6 +166,11 @@ static void usage(void) {
         "      --input-format text|stream-json         stream-json reads NDJSON user\n"
         "                                              messages from stdin\n"
         "      --max-turns <n>          answers of the model that one prompt may take\n"
+        "      --max-budget-usd <n>     stop when the run has cost this much\n"
+        "      --json-schema <json>     the answer as JSON that fits this schema\n"
+        "      --include-partial-messages\n"
+        "                               the text while it is written (stream-json)\n"
+        "      --no-session-persistence do not save the conversation\n"
         "      --allowed-tools <rules>  auto-approve tool rules\n"
         "      --disallowed-tools <rules>\n"
         "                               deny tool rules\n"
@@ -1497,6 +1504,7 @@ static int print_main(const CliArgs *a) {
     if (a->output_format) o.format = a->output_format;
     if (a->input_format) o.input_format = a->input_format;
     o.max_turns = a->max_turns;
+    o.partial = a->partial;
     o.allowed_tools = a->allowed.len ? a->allowed.s : NULL;
     o.disallowed_tools = a->disallowed.len ? a->disallowed.s : NULL;
     o.permission_mode = a->permission_mode;

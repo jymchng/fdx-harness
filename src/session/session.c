@@ -288,7 +288,9 @@ int sess_run(FdxSession *s) {
     storage_open(s->project);
     mgr_init(&s->mgr, s->project, &s->cfg);
     int restored = 0;
-    if (storage_load(&s->mgr) <= 0) {
+    int loaded = storage_load(&s->mgr);
+    if (run_options()->no_save) storage_stop();
+    if (loaded <= 0) {
         s->agent = mgr_create_idle(&s->mgr, s->task[0] ? s->task : NULL);
         snprintf(s->agent->name, sizeof s->agent->name, "session-%s", s->id);
         mgr_set_role(s->agent, ROLE_LEAD, CAP_DEFAULT);
@@ -315,7 +317,7 @@ int sess_run(FdxSession *s) {
         s->eng->start_source = restored ? "resume" : "startup";
         s->eng->print_mode = s->print_mode;
         agent_hooks_start(&s->mgr);
-        s->eng->ep = epersist_open(s->project, s->id);
+        if (!run_options()->no_save) s->eng->ep = epersist_open(s->project, s->id);
         int engine_restored = epersist_load(s->eng);
         if (engine_restored)
             log_msg(LOG_INFO, "engine state restored: mission in progress, "

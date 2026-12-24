@@ -38,7 +38,7 @@ All options: `cli-reference.md`. In stream-json input mode stdin is the message 
 | --- | --- |
 | 0 | every turn completed successfully |
 | 1 | execution error: agent failed, timed out, session lost, resume target missing, output that could not be written, too much on stdin |
-| 2 | usage / bad input: unknown or unsupported option, unknown format, empty prompt, invalid session id, malformed tool rule, `--max-turns` value |
+| 2 | usage / bad input: unknown or unsupported option, unknown format, empty prompt, invalid session id, malformed tool rule, `--max-turns` or `--max-budget-usd` value, wrong JSON Schema |
 | 130 | interrupted with Ctrl+C (the turn is interrupted, then the process exits) |
 | 129, 143 | ended by SIGHUP or SIGTERM: at once and without a result |
 
@@ -64,11 +64,38 @@ another terminal, is used and not stopped.
 
 ```json
 {"type":"result","subtype":"success","result":"Hi ...","session_id":"795f5e33",
- "is_error":false,"usage":{"input_tokens":0,"output_tokens":0},"num_turns":1}
+ "is_error":false,"permissionMode":"default",
+ "usage":{"input_tokens":812,"output_tokens":96,"cache_creation_input_tokens":0,"cache_read_input_tokens":4096},
+ "modelUsage":{"claude-sonnet-5-6":{"inputTokens":812,"outputTokens":96,"cacheReadInputTokens":4096,
+   "cacheCreationInputTokens":0,"costUSD":0.0029936,"costBasis":"list"}},
+ "total_cost_usd":0.0029936,"num_turns":1,"duration_ms":3120,"duration_api_ms":2875,
+ "permission_denials":[],"uuid":"..."}
 ```
 
-`stream-json` results additionally carry `duration_ms`, `duration_api_ms`,
-`total_cost_usd`, `permission_denials` and `uuid`.
+**Usage and cost.** The tokens are those the provider reported.
+
+- `usage` is the main agent in this turn, `input_tokens` without what came
+  from or went to the cache. Subagents are not in it.
+- `modelUsage`, `total_cost_usd` and `duration_api_ms` count every request of
+  the session up to now, subagents and compaction included. They start at zero
+  when the session process starts: a conversation taken up again with
+  `--continue` or `--resume` does not bring the cost of earlier runs with it.
+- A number that is not known is `null`, never 0: a provider that sends no
+  usage, a request that was stopped or still runs, or a model without a price.
+- The price is Anthropic's list price for requests that go to
+  `api.anthropic.com`. For everything else, and for prices of your own, set
+  `modelPricing` in your settings, in USD per million tokens:
+
+```json
+{"modelPricing": {"overrides": {"my-model":
+  {"input": 2, "output": 10, "cacheRead": 0.2, "cacheWrite5m": 2.5}}}}
+```
+
+`multiplier` (up to 10) scales every cost, and a row can have `longPrompt` with
+`abovePromptTokens` and the same four prices. In Claude Code this key is for
+managed settings only; fdx has none and reads it from your own settings
+(`~/.config/fdx/settings.json`, `$FDX_SETTINGS`), never from a project. The
+cost is an estimate, not a bill.
 
 `subtype` is one of:
 
@@ -78,6 +105,46 @@ another terminal, is used and not stopped.
 | `success` | true | the provider refused or failed; `result` says why. So look at `is_error`, not at `subtype` |
 | `error_during_execution` | true | send failed, timeout, lost session, interrupt; `result` holds what the agent had said, or the reason |
 | `error_max_turns` | true | the model needed more answers than `--max-turns`; no final text |
+| `error_max_budget_usd` | true | the run reached `--max-budget-usd` |
+| `error_max_structured_output_retries` | true | no answer that fits `--json-schema` |
+
+The results of a limit have `errors`, a list with the reason.
+
+### An answer as data (`--json-schema`)
+
+```sh
+fdx -p "Name the functions of auth.c" --output-format json --json-schema \
+  '{"type":"object","properties":{"functions":{"type":"array","items":{"type":"string"}}},"required":["functions"]}' \
+  | jq .structured_output
+```
+
+The model gets a tool, `StructuredOutput`, whose input is the schema. fdx checks
+what it gives, tells it what does not fit, and asks for the call when the model
+stops without one. After five answers without a fitting value the run ends with
+`error_max_structured_output_retries` and exit code 1. `structured_output` is
+there only when it fits the schema. With `--output-format text` the JSON itself
+is printed. Each message of a `stream-json` input gets its own.
+
+The schema is checked before anything starts (exit code 2). Its top level is an
+object. fdx knows `type`, `enum`, `const`, `properties`, `required`,
+`additionalProperties`, `items`, `anyOf`, `oneOf`, `allOf`, `not`, `$ref` inside
+the schema, and the limits of numbers, texts, lists and objects. `format` is an
+annotation, as in Claude Code. A keyword that restricts and that fdx cannot
+check, such as `pattern`, is refused.
+
+### A limit in dollars (`--max-budget-usd`)
+
+The cost (see above) is compared before each request, with that of subagents
+included. The answer that reaches the amount is the last one: if it asks for
+tools, they are not run, and the result is `error_max_budget_usd`, exit code 1.
+So a run can cost one answer more than the amount, and more with subagents at
+work. Without a price for the model fdx asks nothing at all and says so; when a
+provider reports no usage, the run ends after that answer.
+
+### Not saved (`--no-session-persistence`)
+
+The conversation is not written to disk and cannot be resumed. With `--resume`
+or `--continue` the saved one is read, and stays as it was.
 
 ### stream-json events
 
@@ -86,9 +153,12 @@ Every line is a JSON object. The first is always the init event:
 ```json
 {"type":"system","subtype":"init","session_id":"fa82a237","cwd":"/work/proj",
  "model":"my-model","permissionMode":"dontAsk",
- "tools":["Bash","Read","Write","Edit","Glob","Grep","LS","Agent","TaskOutput"],
- "mcp_servers":[],"apiKeySource":"none","uuid":"6b29e7a3-c0ba-4001-8000-6451b1900001"}
+ "tools":["Bash","Read","Write","mcp__docs__search"],
+ "mcp_servers":[{"name":"docs","status":"connected"}],"apiKeySource":"none","uuid":"6b29e7a3-c0ba-4001-8000-6451b1900001"}
 ```
+
+`tools` lists what the model is offered (shortened here). `status` of a server
+is `connected`, `failed` or `disabled`.
 
 Each completed agent message is one assistant event:
 
@@ -96,15 +166,20 @@ Each completed agent message is one assistant event:
 {"type":"assistant","message":{"id":"msg_fa82a237_1","type":"message",
  "role":"assistant","model":"my-model",
  "content":[{"type":"text","text":"Hi ..."}],
- "stop_reason":"end_turn","usage":{"input_tokens":0,"output_tokens":0}},
+ "stop_reason":"end_turn"},
  "parent_tool_use_id":null,"session_id":"fa82a237","uuid":"..."}
 ```
 
 Then one result event per turn. `uuid` values are opaque, UUID-shaped ids.
 
-Not emitted yet: `stream_event` partial chunks (`--include-partial-messages`),
-hook lifecycle events (`--include-hook-events`), tool-use blocks inside
-assistant messages, and per-message token usage (the counters are 0).
+With `--include-partial-messages` the text also comes while it is written, as
+`stream_event` lines in front of the assistant event: `message_start`,
+`content_block_start`, `content_block_delta` (`text_delta`),
+`content_block_stop`, `message_stop`. Only text; not the input of tools.
+
+Not emitted yet: hook lifecycle events (`--include-hook-events`), tool-use blocks inside
+assistant messages, and per-message token usage (`usage` is in the
+result only).
 
 ## 3. Input formats (`--input-format`)
 
@@ -323,15 +398,16 @@ else wrote, read its `.fdx/` folder. The README has the whole table.
 | Claude Code surface | fdx | Status |
 | --- | --- | --- |
 | `-p/--print`, prompt from stdin | `-p`, `-`, piped stdin, both together | Match |
-| `--output-format text/json` | same result fields (`type`, `subtype`, `result`, `session_id`, `is_error`, `usage`, `num_turns`) | Match (usage counters are 0) |
-| `--output-format stream-json` | `system/init`, `assistant`, `result` events | Adapted (no partial/hook events yet) |
+| `--output-format text/json` | same result fields (`type`, `subtype`, `result`, `session_id`, `is_error`, `usage`, `modelUsage`, `total_cost_usd`, `num_turns`) | Match; `null` for what is not known |
+| `--output-format stream-json` | `system/init`, `assistant`, `result` events | Adapted (no hook events yet) |
 | `--input-format text/stream-json` | same, multi-turn | Match for user text messages |
 | `--max-turns` | same: answers of the model to one message, `error_max_turns` result | Match |
 | `--allowed-tools/--disallowed-tools` | same rule syntax, both name spellings | Adapted (no wildcard MCP server rules beyond glob) |
 | `--permission-mode`, `--dangerously-skip-permissions` | all six modes and `manual` | Same |
 | `--session-id`, `--resume`, `--continue`, `--fork-session`, `--name`, `--model` | same; UUIDs map to 8-hex ids | Adapted (output shows the 8-hex id) |
-| `--include-partial-messages`, `--include-hook-events`, `--replay-user-messages` | - | Missing |
-| `--json-schema`, `--max-budget-usd` | refused with exit code 2 | Missing |
+| `--include-partial-messages` | text only | Adapted |
+| `--include-hook-events`, `--replay-user-messages` | - | Missing |
+| `--json-schema`, `--max-budget-usd`, `--fallback-model`, `--no-session-persistence` | same | Adapted (no `pattern` in a schema; a budget needs a known price) |
 | IDE extension / `--ide` | protocol only | Missing |
 | MCP client config (`mcpServers`) | stdio discovery, restart of a server that exited | Match for stdio; a large result is cut, not saved to a file |
 

@@ -2,6 +2,8 @@
  * Prompt-cache request shaping (Anthropic breakpoints), history immutability,
  * usage parsing per dialect and stable-prefix hashing. */
 #include "../src/agent/prompt_cache.h"
+#include "../src/agent/usage.h"
+#include "../src/agent/json_schema.h"
 #include "../src/ipc/json.h"
 
 #include <stdio.h>
@@ -278,7 +280,153 @@ static void test_prefix_hash(void) {
     j_free(msgs);
 }
 
+/* ---- tokens and prices ---- */
+
+static void test_usage_merge(void) {
+    PromptCacheUsage u = { 0 }, end = { 0 };
+    JVal *a = P("{\"input_tokens\":100,\"cache_read_input_tokens\":40,\"output_tokens\":1}");
+    JVal *b = P("{\"input_tokens\":100,\"cache_read_input_tokens\":40,\"output_tokens\":9}");
+    prompt_cache_usage_anthropic(&u, a);
+    prompt_cache_usage_anthropic(&end, b);
+    prompt_cache_usage_merge(&u, &end);
+    CHECK(u.prompt_tokens == 140 && u.cached_tokens == 40 && u.output_tokens == 9 && u.reported);
+    PromptCacheUsage start = { 0 }, only_out = { .output_tokens = 9 };
+    prompt_cache_usage_merge(&start, &end);          /* a gateway: 0 first, then the counts */
+    CHECK(start.prompt_tokens == 140 && start.output_tokens == 9 && start.reported);
+    prompt_cache_usage_merge(&u, &only_out);
+    CHECK(u.prompt_tokens == 140 && u.cached_tokens == 40 && u.reported);
+    prompt_cache_usage_clear(&u);
+    JVal *zero = P("{\"input_tokens\":0,\"output_tokens\":0}");
+    prompt_cache_usage_anthropic(&u, zero);
+    CHECK(!u.reported);
+    JVal *o = P("{\"prompt_tokens\":50,\"completion_tokens\":6,\"prompt_tokens_details\":{\"cached_tokens\":20}}");
+    prompt_cache_usage_openai(&u, o);
+    CHECK(u.prompt_tokens == 50 && u.cached_tokens == 20 && u.output_tokens == 6 && u.reported);
+    j_free(a); j_free(b); j_free(zero); j_free(o);
+}
+
+static int costs(const Config *c, const char *url, const char *model, PromptCacheUsage u,
+                 const char *basis, double want) {
+    double usd = -1;
+    const char *got = usage_price(c, url, model, &u, &usd);
+    return !strcmp(got, basis) && usd > want - 1e-9 && usd < want + 1e-9;
+}
+
+static void test_prices(void) {
+    static Config c;
+    const char *home = "https://api.anthropic.com/v1/messages";
+    PromptCacheUsage m = { 1000000, 0, 0, 1000000, 1 }, mixed = { 1000000, 500000, 250000, 0, 1 };
+    PromptCacheUsage small = { 100000, 0, 0, 0, 1 }, big = { 100001, 0, 0, 0, 1 };
+    CHECK(costs(&c, home, "claude-opus-5-6", m, "list", 24));
+    CHECK(costs(&c, home, "claude-sonnet-4-6", mixed, "list", 0.75 + 0.15 + 0.9375));
+    CHECK(costs(&c, home, "claude-haiku-4-5-20251001", m, "list", 6));
+    CHECK(costs(&c, home, "claude-haiku-5-5", small, "list", 0.01));
+    CHECK(costs(&c, home, "claude-haiku-5-5", big, "list", 0.0500005));
+    /* another model, another place, a name that only begins the same */
+    CHECK(costs(&c, home, "claude-opus-9", m, "unknown", 0));
+    CHECK(costs(&c, home, "claude-opus-5-fast", m, "unknown", 0));
+    CHECK(costs(&c, "https://api.anthropic.com.example/v1/messages", "claude-opus-5-6", m, "unknown", 0));
+    CHECK(costs(&c, "http://127.0.0.1:1/v1/messages", "claude-opus-5-6", m, "unknown", 0));
+    /* the person's own prices hold everywhere, and for the snapshots of a model */
+    c.nrates = 2;
+    c.rates[0] = (ModelRate){ "claude-haiku-4-5", { 1, 1, 1, 1 }, 0, { 0 } };
+    c.rates[1] = (ModelRate){ "gpt", { 2, 3, 0, 0 }, 0, { 0 } };
+    c.rate_multiplier = 0.5;
+    CHECK(costs(&c, "http://127.0.0.1:1/", "claude-haiku-4-5-20251001", m, "managed", 1));
+    CHECK(costs(&c, "http://127.0.0.1:1/", "gpt", m, "managed", 2.5));
+    CHECK(costs(&c, "http://127.0.0.1:1/", "gpt-20250101", m, "unknown", 0));
+    CHECK(costs(&c, home, "claude-opus-5-6", m, "list", 12));
+}
+
+static void test_sums(void) {
+    static Config c;
+    UsageSum own = { 0 };
+    PromptCacheUsage u = { 10, 4, 0, 3, 1 }, none = { 0 };
+    c.nrates = 1;
+    c.rates[0] = (ModelRate){ "a", { 1000000, 0, 0, 0 }, 0, { 0 } };
+    usage_begin(&own, &c, "", "a");
+    JVal *t = usage_total_json();
+    CHECK(j_obj_get(t, "total_cost_usd")->t == J_NULL);        /* it still runs */
+    j_free(t);
+    usage_end(&own, &c, "", "a", &u, 1, 5);
+    usage_begin(&own, &c, "", "a");
+    usage_end(&own, &c, "", "a", &none, 0, 5);                 /* refused: nothing used */
+    t = usage_total_json();
+    CHECK(j_as_num(j_obj_get(t, "total_cost_usd"), 0) == 6 && j_as_num(j_obj_get(t, "api_ms"), 0) == 10);
+    j_free(t);
+    CHECK(own.input == 6 && own.output == 3 && own.cache_read == 4 && !own.unreported && !own.running);
+    usage_begin(&own, &c, "", "b");
+    usage_end(&own, &c, "", "b", &u, 1, 0);                    /* no price */
+    t = usage_total_json();
+    CHECK(j_obj_get(t, "total_cost_usd")->t == J_NULL);
+    CHECK(j_as_num(j_obj_get(j_obj_get(j_obj_get(t, "models"), "a"), "costUSD"), 0) == 6);
+    CHECK(j_as_num(j_obj_get(j_obj_get(j_obj_get(t, "models"), "b"), "inputTokens"), 0) == 6);
+    j_free(t);
+}
+
+/* ---- --json-schema ---- */
+
+static int schema_ok(const char *schema) {
+    char why[600];
+    JVal *s = j_parse(schema, strlen(schema));
+    int rc = json_schema_valid(s, why, sizeof why);
+    j_free(s);
+    return rc == 0;
+}
+
+static int value_ok(const char *schema, const char *value) {
+    char why[600];
+    JVal *s = P(schema), *v = P(value);
+    CHECK(schema_ok(schema));
+    int rc = json_schema_check(s, v, why, sizeof why);
+    j_free(s);
+    j_free(v);
+    return rc == 0;
+}
+
+static void test_json_schema(void) {
+    static const struct { const char *schema, *good, *bad; } T[] = {
+        { "{\"type\":\"integer\"}", "3", "3.5" },
+        { "{\"type\":[\"string\",\"null\"]}", "null", "1" },
+        { "{\"enum\":[\"a\",{\"b\":[1]}]}", "{\"b\":[1]}", "{\"b\":[2]}" },
+        { "{\"const\":\"a\"}", "\"a\"", "\"b\"" },
+        { "{\"required\":[\"a\"]}", "{\"a\":null}", "{}" },
+        { "{\"properties\":{\"a\":{\"type\":\"string\"}},\"additionalProperties\":false}", "{\"a\":\"\"}", "{\"b\":1}" },
+        { "{\"additionalProperties\":{\"type\":\"number\"}}", "{\"a\":1}", "{\"a\":\"1\"}" },
+        { "{\"items\":{\"type\":\"string\"},\"minItems\":1,\"maxItems\":2}", "[\"a\"]", "[\"a\",1]" },
+        { "{\"minItems\":1}", "[1]", "[]" },
+        { "{\"uniqueItems\":true}", "[1,2]", "[{\"a\":1},{\"a\":1}]" },
+        { "{\"minLength\":2,\"maxLength\":3}", "\"\xc3\xa9\xc3\xa9\xc3\xa9\"", "\"\xc3\xa9\"" },
+        { "{\"exclusiveMinimum\":0,\"maximum\":5}", "5", "0" },
+        { "{\"multipleOf\":0.1}", "0.3", "0.35" },
+        { "{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"null\"}]}", "null", "1" },
+        { "{\"oneOf\":[{\"minimum\":1},{\"minimum\":5}]}", "2", "6" },
+        { "{\"allOf\":[{\"minimum\":1},{\"maximum\":5}]}", "2", "6" },
+        { "{\"not\":{\"type\":\"string\"}}", "1", "\"a\"" },
+        { "{\"$defs\":{\"n\":{\"properties\":{\"next\":{\"$ref\":\"#/$defs/n\"}},\"required\":[\"v\"]}},\"$ref\":\"#/$defs/n\"}",
+          "{\"v\":1,\"next\":{\"v\":2}}", "{\"v\":1,\"next\":{}}" },
+        /* an annotation; and a schema that never ends fits nothing, also under "not" */
+        { "{\"format\":\"email\",\"type\":\"string\"}", "\"x\"", "1" },
+        { "{\"properties\":{\"a\":{\"not\":{\"$ref\":\"#/properties/a\"}}}}", "{}", "{\"a\":1}" },
+    };
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        if (!value_ok(T[i].schema, T[i].good)) { fails++; fprintf(stderr, "FAIL %s refuses %s\n", T[i].schema, T[i].good); }
+        if (value_ok(T[i].schema, T[i].bad)) { fails++; fprintf(stderr, "FAIL %s takes %s\n", T[i].schema, T[i].bad); }
+    }
+    static const char *const WRONG[] = {
+        "3", "{\"type\":\"text\"}", "{\"type\":[]}", "{\"enum\":[]}", "{\"required\":[1]}", "{\"properties\":[]}",
+        "{\"minItems\":-1}", "{\"minimum\":\"1\"}", "{\"multipleOf\":0}", "{\"anyOf\":[]}", "{\"items\":{\"type\":1}}",
+        "{\"$ref\":\"#/nowhere\"}", "{\"$ref\":\"http://example.com/a\"}", "{\"pattern\":\"a\"}",
+    };
+    for (size_t i = 0; i < sizeof WRONG / sizeof *WRONG; i++)
+        if (schema_ok(WRONG[i])) { fails++; fprintf(stderr, "FAIL %s is a schema\n", WRONG[i]); }
+}
+
 int main(void) {
+    test_usage_merge();
+    test_prices();
+    test_sums();
+    test_json_schema();
     test_breakpoints_tools_system_messages();
     test_breakpoints_single_and_short();
     test_system_string_normalised();

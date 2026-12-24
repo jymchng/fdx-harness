@@ -30,6 +30,9 @@ typedef struct {
     int nmcp_config;
     int strict_mcp, no_commands, bare;
     const char *tools;
+    double max_budget;            /* USD, 0 = none */
+    const char *json_schema, *fallback;
+    int partial, no_save;
     Sb allowed, disallowed;       /* comma separated tool rules */
     Sb add_dirs;                  /* folders of --add-dir, resolved, one a line */
     const char *dir;              /* existing folder given as argument */

@@ -17,7 +17,7 @@
 
 static char PATH_[1200] = "";
 static char G_NS[80] = "";
-static int DIRTY = 0;
+static int DIRTY = 0, STOPPED = 0;
 static pthread_mutex_t MX = PTHREAD_MUTEX_INITIALIZER;
 
 static AgentMgr *G_MGR = NULL; /* set by load; used to rewrite the file */
@@ -32,6 +32,7 @@ int storage_open(const char *project_root) {
     return 0;
 }
 void storage_close(void) { storage_flush(); }
+void storage_stop(void) { STOPPED = 1; }
 
 static const char *session_path(void) {
     if (!PATH_[0]) {
@@ -104,7 +105,7 @@ static void rewrite_locked(void) {
 
 void storage_flush(void) {
     pthread_mutex_lock(&MX);
-    if (DIRTY) rewrite_locked();
+    if (DIRTY && !STOPPED) rewrite_locked();
     pthread_mutex_unlock(&MX);
 }
 
