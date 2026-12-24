@@ -23,11 +23,12 @@ typedef struct {
 void prompt_cache_usage_clear(PromptCacheUsage *u);
 
 /* Parse a `usage` object from an Anthropic Messages event. Returns 1 when a
- * cache field was present. prompt_tokens = input + cache_creation + read.
- * Called for message_start and again for message_delta: each field keeps its
- * largest value, as some gateways send 0 at the start and the real counts at
- * the end. */
+ * cache field was present. prompt_tokens = input + cache_creation + read. */
 int prompt_cache_usage_anthropic(PromptCacheUsage *u, const JVal *usage);
+
+/* Usage of the same answer from a later event: each field keeps its largest
+ * value. Some gateways send 0 in message_start and the counts in message_delta. */
+void prompt_cache_usage_merge(PromptCacheUsage *u, const PromptCacheUsage *more);
 
 /* Parse a `usage` object from an OpenAI-compatible chunk (OpenAI, xAI,
  * OpenCode, Google compat). Reads prompt_tokens_details.cached_tokens with

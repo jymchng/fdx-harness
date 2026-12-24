@@ -282,12 +282,18 @@ static void test_prefix_hash(void) {
 /* ---- tokens and prices ---- */
 
 static void test_usage_merge(void) {
-    PromptCacheUsage u = { 0 };
+    PromptCacheUsage u = { 0 }, end = { 0 };
     JVal *a = P("{\"input_tokens\":100,\"cache_read_input_tokens\":40,\"output_tokens\":1}");
     JVal *b = P("{\"input_tokens\":100,\"cache_read_input_tokens\":40,\"output_tokens\":9}");
     prompt_cache_usage_anthropic(&u, a);
-    prompt_cache_usage_anthropic(&u, b);
+    prompt_cache_usage_anthropic(&end, b);
+    prompt_cache_usage_merge(&u, &end);
     CHECK(u.prompt_tokens == 140 && u.cached_tokens == 40 && u.output_tokens == 9 && u.reported);
+    PromptCacheUsage start = { 0 }, only_out = { .output_tokens = 9 };
+    prompt_cache_usage_merge(&start, &end);          /* a gateway: 0 first, then the counts */
+    CHECK(start.prompt_tokens == 140 && start.output_tokens == 9 && start.reported);
+    prompt_cache_usage_merge(&u, &only_out);
+    CHECK(u.prompt_tokens == 140 && u.cached_tokens == 40 && u.reported);
     prompt_cache_usage_clear(&u);
     JVal *zero = P("{\"input_tokens\":0,\"output_tokens\":0}");
     prompt_cache_usage_anthropic(&u, zero);
