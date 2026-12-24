@@ -28,6 +28,7 @@
 #include "compact.h"
 #include "sysprompt.h"
 #include "tool_schema.h"
+#include "../runopts.h"
 #include "../auth.h"
 #include "../ipc/json.h"
 #include "../permissions.h"
@@ -86,6 +87,8 @@ typedef struct {
     char *system;        /* system prompt, built once per working directory */
     char *system_root;
     unsigned system_dirs;         /* workdirs_version() it was built with */
+    unsigned system_version;   /* of the texts of the command line in it */
+    int subagent;
     JVal *tools;         /* tool declarations for this dialect */
     unsigned long next_call; /* ids for calls the endpoint sent without one */
     char url[512];
@@ -723,6 +726,16 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
         *fail = 1;
         *out = xstrdup("the tool arguments are not a valid JSON object (the reply "
                        "may have been cut off); nothing was executed");
+        return 0;
+    }
+    if (!run_tool_offered(name)) {        /* it was not declared either */
+        *fail = 1;
+        *out = xstrdupf("%s is not available in this session", name);
+        return 0;
+    }
+    if (run_options()->bare && j_as_bool(j_obj_get(in, "run_in_background"), 0)) {
+        *fail = 1;
+        *out = xstrdup("background commands are not available in this session");
         return 0;
     }
     if (tool_schema_check(name, in, err, sizeof err) != 0) {
@@ -1770,6 +1783,7 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
             from = marks_compacted(h, cut);
             h->hist_gen++;
             h->compactions++;
+            if (!h->subagent) run_prompt_renew();
             free(h->skills_told);      /* it may have been in what is gone */
             h->skills_told = NULL;
             if (h->plan_told != PLAN_OFF) h->plan_told = -1;     /* the summary may name it */
@@ -1868,6 +1882,25 @@ static void refresh_tools(HttpCtx *h, AgentOps *ops) {
     free(now);
 }
 
+/* Built once for a directory, so that the cached request prefix stays; again
+ * when a compaction put other texts of the command line in force. */
+static void refresh_system(HttpCtx *h, const AgentOps *ops, const char *root) {
+    unsigned version = h->subagent ? 0 : run_prompt_version();
+    unsigned dirs = workdirs_version();
+    if (h->system && !strcmp(h->system_root, root) && h->system_version == version && h->system_dirs == dirs) return;
+    char *nsys = ops->system ? xstrdup(ops->system) : h->subagent ? sysprompt_build(root) : sysprompt_build_main(root);
+    char *nroot = xstrdup(root);
+    pthread_mutex_lock(&h->hx);
+    free(h->system);
+    free(h->system_root);
+    h->system = nsys;
+    h->system_root = nroot;
+    h->system_version = version;
+    h->system_dirs = dirs;
+    h->system_tokens = compact_estimate_text(nsys, strlen(nsys));
+    pthread_mutex_unlock(&h->hx);
+}
+
 static int http_run(AgentOps *ops, const char *prompt) {
     HttpCtx *h = ops->prov_ctx;
     if (!h) return -1;
@@ -1884,19 +1917,8 @@ static int http_run(AgentOps *ops, const char *prompt) {
     if (!h->key[0]) load_key(h);
     if (!h->msgs) h->msgs = j_arr();
     const char *root = ops->root ? ops->root : ".";
-    unsigned dirs = workdirs_version();
-    if (!h->system || h->system_dirs != dirs || strcmp(h->system_root, root) != 0) {
-        char *nsys = ops->system ? xstrdup(ops->system) : sysprompt_build(root);
-        char *nroot = xstrdup(root);
-        pthread_mutex_lock(&h->hx);
-        free(h->system);
-        free(h->system_root);
-        h->system = nsys;
-        h->system_root = nroot;
-        h->system_dirs = dirs;
-        h->system_tokens = compact_estimate_text(nsys, strlen(nsys));
-        pthread_mutex_unlock(&h->hx);
-    }
+    h->subagent = ops->subagent;
+    refresh_system(h, ops, root);
     refresh_tools(h, ops);
     int id = ops->prompt_msg ? ops->prompt_msg(ops->ud) : 0;
     pthread_mutex_lock(&h->hx);
@@ -1905,13 +1927,18 @@ static int http_run(AgentOps *ops, const char *prompt) {
     h->hist_gen++;
     pthread_mutex_unlock(&h->hx);
     maybe_autocompact(h, ops);
+    refresh_system(h, ops, root);
     tell_skills(h, ops, 1);
     tell_plan(h, ops, 1, 0);
     h->turn_model = ops->model;
 
     int max_steps = h->cfg.max_iterations > 0 ? h->cfg.max_iterations : HTTP_MAX_STEPS;
-    for (int step = 0; step < max_steps; step++) {
+    for (int step = 0; ops->max_turns || step < max_steps; step++) {
         if (ops->cancel && *ops->cancel) return -1;
+        if (ops->max_turns && ops->turns >= ops->max_turns) {
+            ops->turn_limit = 1;
+            return -1;
+        }
         JVal *req = build_request(h);
         char *payload = j_dump(req);
         j_free(req);
@@ -2046,6 +2073,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
         else j_free(blocks);
         pthread_mutex_unlock(&h->hx);
 
+        ops->turns++;
         int had_tools = s.ntool > 0;
         int cut_off = !strcmp(s.stop, "max_tokens") || !strcmp(s.stop, "length");
         stream_free(&s);
@@ -2072,7 +2100,8 @@ static int http_run(AgentOps *ops, const char *prompt) {
             }
             return 0;
         }
-        take_messages(h, ops);
+        /* at the limit a waiting message begins a turn of its own */
+        if (!ops->max_turns || ops->turns < ops->max_turns) take_messages(h, ops);
         tell_skills(h, ops, 0);
         tell_plan(h, ops, 0, exited);
         ops->brk(ops->ud);

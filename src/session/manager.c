@@ -10,6 +10,7 @@
 #define _GNU_SOURCE
 #endif
 #include "manager.h"
+#include "../runopts.h"
 #include "../log.h"
 #include "../util.h"
 
@@ -47,6 +48,9 @@ const char *smgr_strerror(int rc) {
         case SMGR_ERR_NOTFOUND: return "no saved conversation with that id or name";
         case SMGR_ERR_AMBIGUOUS: return "more than one conversation has the name";
         case SMGR_ERR_ID_TAKEN: return "another session already uses the id";
+        case SMGR_ERR_OPTIONS:  return "the session is already running without the options of this run "
+                                       "(settings, tools, MCP servers, system prompt); stop it first with "
+                                       "fdx session stop";
         default:              return "unknown error";
     }
 }
@@ -207,12 +211,48 @@ static char *last_error(const char *id) {
     return xstrdup(found ? found : "");
 }
 
+/* What the command line gave to this run goes to the session in a file only the
+ * user can read. It stays until the session is stopped, for a restart. */
+static void options_path(const SessionManager *m, const char *id, char *out, size_t n) {
+    snprintf(out, n, "%s/%s.options", m->rt.sessions, id);
+}
+
+static int options_write(const SessionManager *m, const char *id, const char *text) {
+    char path[700], tmp[720];
+    options_path(m, id, path, sizeof path);
+    if (!text) { unlink(path); return fs_exists(path) ? -1 : 0; }
+    snprintf(tmp, sizeof tmp, "%s.%d", path, (int)getpid());
+    unlink(tmp);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0) return -1;
+    size_t len = strlen(text), done = 0;
+    while (done < len) {
+        ssize_t w = write(fd, text + done, len - done);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) break;
+        done += (size_t)w;
+    }
+    if (close(fd) != 0 || done < len || rename(tmp, path) != 0) { unlink(tmp); return -1; }
+    return 0;
+}
+
+int smgr_options_differ(const SessionManager *m, const char *id) {
+    const char *mine = run_options()->text;
+    if (!mine) return 0;
+    char path[700], *its = NULL;
+    size_t len = 0;
+    options_path(m, id, path, sizeof path);
+    int differ = fs_read_file(path, &its, &len) != 0 || strcmp(its, mine) != 0;
+    free(its);
+    return differ;
+}
+
 /* spawn + bounded handshake wait; id provided or generated.
  * The child is fully detached: own session (setsid), stdin/stdout/stderr on
  * /dev/null (the session process re-opens its log), every other inherited fd
  * closed. Only async-signal-safe calls happen between fork and exec. */
 static int spawn_session(SessionManager *m, const char *id, const char *project,
-                         const char *task, char *id_out) {
+                         const char *task, const char *options, char *id_out) {
     int timeout_ms = (m->cfg && m->cfg->startup_timeout_seconds > 0
                       ? m->cfg->startup_timeout_seconds : 10) * 1000 + m->print_wait_ms;
 
@@ -235,6 +275,14 @@ static int spawn_session(SessionManager *m, const char *id, const char *project,
         return SMGR_ERR_SOCKET;
     }
 
+    char opath[700];
+    options_path(m, id, opath, sizeof opath);
+    if (options_write(m, id, options) != 0) {
+        manager_lock_release(&lk);
+        log_msg(LOG_ERROR, "spawn: cannot pass on the options of this run: %s", opath);
+        return SMGR_ERR_SPAWN;
+    }
+
     char bin[800];
     smgr_session_binary(bin, sizeof bin);
 
@@ -244,7 +292,7 @@ static int spawn_session(SessionManager *m, const char *id, const char *project,
     /* prepare argv before fork so the child only uses async-signal-safe calls */
     char idbuf[FDX_SESSION_ID_LEN + 1];
     snprintf(idbuf, sizeof idbuf, "%s", id);
-    char *argv[12];
+    char *argv[14];
     int ac = 0;
     argv[ac++] = (char *)"fdx-session";
     argv[ac++] = (char *)"--id";      argv[ac++] = idbuf;
@@ -254,6 +302,7 @@ static int spawn_session(SessionManager *m, const char *id, const char *project,
         argv[ac++] = (char *)"--task";
         argv[ac++] = (char *)task;
     }
+    if (options) { argv[ac++] = (char *)"--options"; argv[ac++] = opath; }
     if (m->print_mode) argv[ac++] = (char *)"--print";
     argv[ac] = NULL;
     int search_path = (strchr(bin, '/') == NULL);
@@ -378,7 +427,7 @@ int smgr_create(SessionManager *m, const char *project, const char *task,
     do { session_id_new(id); tries++; } while (id_in_use(m, id) && tries < 64);
     if (id_in_use(m, id)) return SMGR_ERR_GENERIC;
 
-    return spawn_session(m, id, project, task, id_out);
+    return spawn_session(m, id, project, task, run_options()->text, id_out);
 }
 
 int smgr_start_id(SessionManager *m, const char *project, const char *task,
@@ -390,12 +439,13 @@ int smgr_start_id(SessionManager *m, const char *project, const char *task,
     smgr_discover(m);
     ManagedSession *rec = smgr_find(m, id);
     if (rec && rec->responds) {
+        if (smgr_options_differ(m, id)) return SMGR_ERR_OPTIONS;
         if (id_out) snprintf(id_out, FDX_SESSION_ID_LEN + 1, "%s", id);
         return SMGR_OK;
     }
     /* same id => the session process reopens its storage namespace and
      * restores the conversation (identity + history preserved) */
-    return spawn_session(m, id, project, task, id_out);
+    return spawn_session(m, id, project, task, run_options()->text, id_out);
 }
 
 static int discover(SessionManager *m, int ask) {
@@ -491,6 +541,9 @@ int smgr_stop(SessionManager *m, const char *id, int timeout_ms) {
                 if (rec->pid > 0 && waitpid(rec->pid, NULL, WNOHANG) == rec->pid)
                     rec->pid = 0;
             }
+            char opath[700];
+            options_path(m, id, opath, sizeof opath);
+            unlink(opath);
             log_msg(LOG_INFO, "session %s stopped", id);
             return 0;
         }
@@ -538,11 +591,18 @@ int smgr_restart(SessionManager *m, const char *id, char *id_out) {
         log_msg(LOG_ERROR, "restart: no project known for %s", id);
         return -1;
     }
+    /* it goes on under the options it was started with, not those of this fdx */
+    char opath[700], *options = NULL;
+    size_t olen = 0;
+    options_path(m, id, opath, sizeof opath);
+    if (fs_exists(opath) && fs_read_file(opath, &options, &olen) != 0) return SMGR_ERR_SPAWN;
     if (smgr_stop(m, id, 5000) != 0) smgr_kill(m, id);
     session_stop_mark(&m->rt, id, 0);       /* wanted again, also if this start fails */
     /* identity + conversation history live in the per-session storage
      * namespace; respawning with the SAME id restores them (PRD 12.7) */
-    return spawn_session(m, id, project, task[0] ? task : NULL, id_out);
+    int rc = spawn_session(m, id, project, task[0] ? task : NULL, options, id_out);
+    free(options);
+    return rc;
 }
 
 int smgr_ping_all(SessionManager *m) {

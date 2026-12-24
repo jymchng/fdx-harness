@@ -4,6 +4,7 @@
  *   make tests/test_mcp && ./tests/test_mcp
  */
 #include "../src/agent/mcp.h"
+#include "../src/runopts.h"
 #include "../src/log.h"
 #include "../src/util.h"
 #include "../src/ipc/json.h"
@@ -769,6 +770,34 @@ static void test_mcpjson_settings(void) {
 }
 
 /* What a running session can do about a server that waits */
+/* --setting-sources and the options for the servers of one run */
+static void test_mcpjson_run_options(void) {
+    reset_dirs();
+    write_mcpjson("{\"mcpServers\":{\"s1\":{\"command\":\"true\"}}}");
+    write_text(USER_SETTINGS, "{\"enableAllProjectMcpServers\":true}");
+    STATE("s1", "started");
+    run_options_set("{\"sources\":6}");         /* the yes of a file that is left out */
+    STATE("s1", "pending");
+    run_options_set("{\"sources\":6,\"settings\":{\"enableAllProjectMcpServers\":true}}");
+    STATE("s1", "started");
+    write_text(USER_SETTINGS, "{\"disabledMcpjsonServers\":[\"s1\"]}");       /* its no holds */
+    STATE("s1", "rejected");
+    static const char *const NONE[] = { "{\"sources\":1}", "{\"strictMcp\":true}", "{\"bare\":true}" };
+    for (int i = 0; i < 3; i++) {
+        run_options_set(NONE[i]);
+        McpSet *m = mcp_set_new();
+        CHECK(mcp_config_load(m, PROJ) == 0);
+        mcp_set_free(m);
+    }
+    run_options_set("{\"mcp\":{\"s1\":{\"command\":\"given\"}}}");
+    STATE("s1", "started");
+    McpSet *m = mcp_set_new();
+    mcp_config_load(m, PROJ);
+    CHECK(m->n == 1 && !strcmp(m->srv[0].cfg.command, "given") && !m->srv[0].cfg.shared);
+    mcp_set_free(m);
+    run_options_set(NULL);
+}
+
 static void test_mcpjson_running(void) {
     reset_dirs();
     char text[600], mark[400];
@@ -867,6 +896,7 @@ int main(void) {
     log_set_level(LOG_ERROR);
     test_mcpjson_approval();
     test_mcpjson_settings();
+    test_mcpjson_run_options();
     test_mcpjson_running();
     test_mcpjson_variables();
     test_mcpjson_print();

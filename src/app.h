@@ -456,6 +456,7 @@ typedef struct {
     int start_new;                   /* start a session even without a prompt */
     int start_fork;                  /* the picker opens a copy */
     int start_resumed;               /* the options are for a resumed session */
+    int start_prompt_kept;           /* the resumed conversation keeps its own system prompt */
     int start_model;                 /* --model was given; cfg already has it */
 } App;
 

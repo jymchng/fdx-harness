@@ -20,10 +20,12 @@ UUID = "550e8400-e29b-41d4-a716-446655440000"
 class Model(day.Model):
     """Keeps the name of the model that was asked for, too."""
     models = []
+    tools = []
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         Model.models.append(json.loads(body)["model"])
+        Model.tools.append([t["function"]["name"] for t in json.loads(body).get("tools", [])])
         self.rfile = io.BytesIO(body)
         super().do_POST()
 
@@ -207,10 +209,40 @@ def test_mode_of_a_running_session(w):
     b.see("plan mode")
 
 
+def test_run_options(w):
+    """In the TUI, after a crash of the session and after --resume."""
+    os.makedirs(os.path.join(w.proj, ".fdx", "commands"))
+    with open(os.path.join(w.proj, ".fdx", "commands", "greet.md"), "w") as f:
+        f.write("say GREETING")
+    a = w.app("--append-system-prompt", "RULE-ONE", "--tools", "Read", "--disable-slash-commands", "remember alpha")
+    a.see("ANSWER to")
+    assert "RULE-ONE" in day.Model.requests[-1][0]["content"]
+    assert Model.tools[-1] == ["Read"], Model.tools[-1]
+    sent = len(day.Model.requests)
+    for command in ("/greet", "/help"):
+        a.say(command)
+        a.see("Commands and skills are off")
+    assert len(day.Model.requests) == sent
+    sid, pid = list(w.pids().items())[0]
+    os.kill(pid, signal.SIGKILL)         # the TUI starts it again
+    a.until("the session is back", lambda: w.pids().get(sid) not in (None, pid))
+    a.until("an answer after the crash", lambda: a.say("go on") or a.pump(1) or len(day.Model.requests) > sent)
+    assert "RULE-ONE" in day.Model.requests[-1][0]["content"] and Model.tools[-1] == ["Read"]
+    a.close()
+    # another run on the running session would not have its own options
+    rc, _, err = w.run("-p", "-r", sid, "--tools", "", "x")
+    assert rc == 1 and "already running" in err, (rc, err)
+    w.stop_all()
+    b = w.app("-r", sid, "--append-system-prompt", "RULE-TWO", "once more")
+    b.until("the answer", lambda: "once more" in last_prompts()[-1])
+    b.see("keeps the system prompt it began with")
+    assert "RULE-ONE" in day.Model.requests[-1][0]["content"] and len(Model.tools[-1]) > 5
+
+
 def test_nothing_is_ignored(w):
     for args in (["--nonsense"], ["--nonsense", "hi"], ["-c", "--nonsense"],
-                 ["--max-budget-usd", "1", "hi"], ["--tools", "Read", "hi"],
-                 ["--safe-mode"], ["--strict-mcp-config", "hi"], ["--max-turns", "2", "hi"],
+                 ["--max-budget-usd", "1", "hi"],
+                 ["--safe-mode"], ["--max-turns", "2", "hi"],
                  ["--disallowed-tools", "Bash"], ["fix", "the", "bug"], ["plugin", "list"]):
         a = w.app(*args)
         a.until("the end of fdx %s" % args, lambda: a.p.poll() is not None)

@@ -1,0 +1,22 @@
+ ▟██████▙  fdx 4.0.145
+ █  ✻   █  session-4ee4c2fc ✓ · stand-in-1
+ ▜██████▛  /work/proj
+
+> remember alpha
+
+● answer to <remember alpha>
+· This conversation keeps the system prompt it began with until it is compacted. With
+  --system-prompt-snapshot off the new one counts at once.
+> and now?
+
+● answer to <and now?>
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

@@ -733,6 +733,12 @@ static void status_changed(FdxSession *s, AgentStatus st) {
         JVal *pl = j_obj();
         j_obj_set(pl, "agent", j_str(a->name));
         j_obj_set(pl, "status", j_str(agent_status_str(st)));
+        if (st == AG_DONE || st == AG_FAILED) {
+            pthread_mutex_lock(&a->mx);
+            j_obj_set(pl, "turns", j_num(a->turns));
+            if (a->turn_limit) j_obj_set(pl, "reason", j_str("max_turns"));
+            pthread_mutex_unlock(&a->mx);
+        }
         sess_publish(s, ev, pl);
     }
     if (st != AG_WORKING && st != AG_WAITING && s->run_queue) {

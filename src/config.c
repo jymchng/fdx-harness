@@ -5,6 +5,7 @@
 #endif
 #include "config.h"
 #include "trust.h"
+#include "runopts.h"
 #include "util.h"
 #include "ux.h"
 #include "ipc/json.h"
@@ -603,6 +604,15 @@ static int env_key_reserved(const char *k) {
  * project are always read, so that /hooks can show them; whether they run is
  * for hooks_trusted() to say. */
 static void settings_apply_hooks(Config *c, JVal *o, int source, HookSource hook_src) {
+    if (c->restrict_only) {             /* a file that is left out can only switch them off */
+        if (j_as_bool(j_obj_get(o, "disableAllHooks"), 0) &&
+            settings_may(c, source, PROJECT_TRUSTED, j_obj_get(o, "disableAllHooks"))) c->hooks.disabled = 1;
+        if (!j_as_bool(j_obj_get(o, "trustProjectHooks"), 1)) {
+            c->hooks.trust_project = 0;
+            c->hooks.consent = HOOKS_DECIDED;
+        }
+        return;
+    }
     hooks_parse(&c->hooks, j_obj_get(o, "hooks"), hook_src);
     /* nobody untrusted switches off the hooks that watch over a project */
     JVal *off = j_obj_get(o, "disableAllHooks");
@@ -650,6 +660,7 @@ static void settings_apply_restrictions(Config *c, const JVal *o, int source) {
     JVal *perms = j_obj_get(o, "permissions"), *box = j_obj_get(o, "sandbox");
     c->perm_disable_auto |= is_disable(j_obj_get(o, "disableAutoMode")) ||
                             is_disable(j_obj_get(perms, "disableAutoMode"));
+    c->skill_shell_off |= j_as_bool(j_obj_get(o, "disableSkillShellExecution"), 0);
     c->perm_block_reads |= j_as_bool(j_obj_get(perms, "blockReadsOutsideWorkingDirectories"), 0);
     c->perm_block_writes |= j_as_bool(j_obj_get(perms, "blockWritesOutsideWorkingDirectories"), 0);
     if (!from_project)               /* it would keep the person from answering */
@@ -749,6 +760,14 @@ static void settings_apply_permissions(Config *c, JVal *o, int source) {
     JVal *perms = j_obj_get(o, "permissions");
     if (perms && perms->t == J_OBJ) {
         settings_apply_rule_list(c, "deny", j_obj_get(perms, "deny"), source);
+        JVal *db = j_obj_get(perms, "disableBypassPermissionsMode");
+        if (db) {
+            int off = (db->t == J_STR && !strcmp(j_as_str(db, ""), "disable")) ||
+                      j_as_bool(db, c->perm_disable_bypass);
+            /* a project file can only add this restriction */
+            c->perm_disable_bypass = off || (from_project && c->perm_disable_bypass);
+        }
+        if (c->restrict_only) return;
         settings_apply_rule_list(c, "ask", j_obj_get(perms, "ask"), source);
         JVal *allow = j_obj_get(perms, "allow");
         if (settings_may(c, source, PROJECT_TRUSTED, allow))
@@ -781,19 +800,16 @@ static void settings_apply_permissions(Config *c, JVal *o, int source) {
             c->perm_network = settings_switch(c, source, v, c->perm_network);
             setting_note_source(c, "permissions.network", source);
         }
-        JVal *db = j_obj_get(perms, "disableBypassPermissionsMode");
-        if (db) {
-            int off = (db->t == J_STR && !strcmp(j_as_str(db, ""), "disable")) ||
-                      j_as_bool(db, c->perm_disable_bypass);
-            /* a project file can only add this restriction */
-            c->perm_disable_bypass = off || (from_project && c->perm_disable_bypass);
-        }
     }
 }
 
 static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_src) {
     if (!o || o->t != J_OBJ) return;
-    if (c->permissions_only) { settings_apply_permissions(c, o, source); return; }
+    if (c->permissions_only || c->restrict_only) {
+        settings_apply_permissions(c, o, source);
+        if (c->restrict_only) settings_apply_hooks(c, o, source, hook_src);
+        return;
+    }
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
     const char *model = j_as_str(j_obj_get(o, "model"), "");
     if (model[0]) set_text(c->default_model, sizeof c->default_model, "model", model);
@@ -886,8 +902,6 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
         setting_note_source(c, "persistShell", source);
     }
 
-    if ((v = j_obj_get(o, "disableSkillShellExecution")))   /* no file can undo another's */
-        c->skill_shell_off |= j_as_bool(v, 0);
     long chars = j_as_long(j_obj_get(o, "skillListingMaxDescChars"), 0);
     if (chars > 0 && chars <= 100000) c->skill_desc_max = (int)chars;
     v = j_obj_get(o, "skillListingBudgetFraction");
@@ -908,6 +922,16 @@ static JVal *settings_read(const char *path) {
     JVal *root = b.len ? j_parse(b.s, b.len) : NULL;
     sb_free(&b);
     return root;
+}
+
+/* --setting-sources: 0 = nothing of this file counts. Of the user's own ones
+ * that are left out, what forbids something does. */
+static int settings_file_begin(Config *c, const SettingsFile *file) {
+    unsigned bit = file->source == PERM_SRC_USER ? SETTINGS_USER : file->source == PERM_SRC_PROJECT ? SETTINGS_PROJECT
+                 : file->source == PERM_SRC_LOCAL ? SETTINGS_LOCAL : 0;
+    int left_out = bit && !(run_options()->sources & bit);
+    c->restrict_only = left_out;
+    return !left_out || bit != SETTINGS_PROJECT;
 }
 
 static void settings_load_file(Config *c, const SettingsFile *file) {
@@ -935,12 +959,14 @@ static void hooks_begin(Config *c, const char *project_root, int project_level) 
 
 ProjectHooks config_project_hooks(const char *project_root) {
     ProjectHooks ph = { 0 };
+    if (run_options()->bare) return ph;
     Config *c = xcalloc(1, sizeof *c);
     SettingsFile files[FDX_SETTINGS_FILES];
     int nfiles = config_settings_files(project_root, files);
     hooks_begin(c, project_root, trust_is_trusted(project_root) ? PROJECT_TRUSTED : PROJECT_UNTRUSTED);
     for (int i = 0; i < nfiles; i++) {
         size_t before = c->hooks.n;
+        if (!settings_file_begin(c, &files[i])) continue;
         JVal *root = settings_read(files[i].path);
         settings_apply_hooks(c, root, files[i].source, files[i].scope);
         j_free(root);
@@ -1005,7 +1031,16 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->nworkspace_themes = 0;
     c->nboard_themes = 0;
     c->nkeybindings = 0;
-    for (int i = 0; i < nfiles; i++) settings_load_file(c, &files[i]);
+    const RunOptions *run = run_options();
+    for (int i = 0; i < nfiles; i++) {
+        if (!settings_file_begin(c, &files[i])) continue;
+        settings_load_file(c, &files[i]);
+        c->restrict_only = 0;
+    }
+    c->restrict_only = 0;
+    settings_apply_obj(c, (JVal *)run->settings, PERM_SRC_FLAG, HOOK_SRC_EXPLICIT);
+    settings_note_unread(c, run->settings, "--settings");
+    if (run->bare) hooks_clear(&c->hooks);
     if (c->permissions_only) return;
     /* environment variables keep their per-key precedence (Claude: a paired
      * env var overrides the settings key) */
@@ -1106,7 +1141,8 @@ static unsigned char scope_from_source(int source) {
         case PERM_SRC_USER:    return CONFIG_SCOPE_USER;
         case PERM_SRC_PROJECT: return CONFIG_SCOPE_PROJECT;
         case PERM_SRC_LOCAL:   return CONFIG_SCOPE_LOCAL;
-        case PERM_SRC_ENV:     return CONFIG_SCOPE_ENV;
+        case PERM_SRC_ENV:
+        case PERM_SRC_FLAG:    return CONFIG_SCOPE_ENV;
         default:               return CONFIG_SCOPE_DEFAULT;
     }
 }
@@ -1794,6 +1830,7 @@ const char *config_perm_source_name(int source) {
         case PERM_SRC_PROJECT: return "project";
         case PERM_SRC_LOCAL:   return "local";
         case PERM_SRC_ENV:     return "env";
+        case PERM_SRC_FLAG:    return "--settings";
         case PERM_SRC_RUNTIME: return "runtime";
     }
     return "unknown";
@@ -2036,6 +2073,7 @@ const char *config_theme_scope_label(const Config *c) {
         case PERM_SRC_PROJECT: return "project";
         case PERM_SRC_LOCAL:   return "project (local)";
         case PERM_SRC_ENV:     return "env-managed";
+        case PERM_SRC_FLAG:    return "--settings";
         case PERM_SRC_RUNTIME: return "runtime";
         default:               return "config file";
     }

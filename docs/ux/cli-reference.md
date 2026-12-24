@@ -46,6 +46,16 @@ Print mode in detail: `headless-sdk-reference.md`.
 | `--model <model>` | what `/model <model>` does, for this run |
 | `--permission-mode <mode>` | `manual` (`default`), `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions` |
 | `--dangerously-skip-permissions` | `--permission-mode bypassPermissions` |
+| `--system-prompt <text>`, `--system-prompt-file <file>` | instead of fdx's own system prompt |
+| `--append-system-prompt <text>`, `--append-system-prompt-file <file>` | behind the system prompt |
+| `--system-prompt-snapshot on\|off` | whether a conversation keeps the texts it began with (`on`) |
+| `--settings <file or JSON>` | settings for this run, above those of your files |
+| `--setting-sources <list>` | which of `user`, `project`, `local` are read; `""` for none |
+| `--mcp-config <files or JSON...>` | MCP servers for this run |
+| `--strict-mcp-config` | no MCP servers but those |
+| `--tools <list>` | the built-in tools the model has: `"Bash,Read"`, `""` for none, `default` |
+| `--disable-slash-commands` | no skills and no commands |
+| `--bare` | no hooks, skills, commands, MCP servers or memory files; only Bash, Read and Edit |
 | `-v`, `--version`; `-h`, `--help` | |
 | `--verbose` | accepted; `stream-json` output is complete without it |
 | `--output-format`, `--input-format`, `--max-turns`, `--allowed-tools`, `--disallowed-tools` | only with `-p`: an error in the TUI, where they would do nothing |
@@ -65,6 +75,42 @@ Print mode in detail: `headless-sdk-reference.md`.
   `--permission-mode` before the prompt. If it is busy, the prompt stays in the
   input and is not sent.
 
+## Options for one run
+
+They are checked before anything starts: a file that cannot be read or JSON that
+is wrong ends with a message and exit code 1. They belong to the session, not to
+the terminal: it keeps them when it is restarted or comes back after a crash.
+A session that is already running cannot take them over; `-r` or `-c` with other
+options then ends with an error, because running without them would do more than
+was allowed.
+
+- **System prompt.** A file and a text given together make one text, the file
+  first. `--system-prompt` replaces fdx's rules and the facts about the
+  environment. The memory files (`CLAUDE.md`, `AGENTS.md`) still follow, and
+  subagents keep their own prompt.
+- **System prompt of a resumed conversation.** It keeps the texts it began with,
+  also without the options and against others; fdx says so when yours have no
+  effect yet. After a compaction or `/clear` those of the current run count.
+  With `--system-prompt-snapshot off` they count at once.
+- **`--settings`** takes a file of at most 2 MB or JSON. Single values win over
+  your files and `$FDX_SETTINGS`, lists of rules add up. `FDX_*` variables still
+  win over every setting.
+- **`--setting-sources`** also decides about memory files, skills, commands and
+  MCP servers of the user and the project. What your own `settings.json` and
+  `.fdx/settings.local.json` **forbid** holds all the same: their deny rules, and
+  the other settings that restrict. A rule is never lifted; a single value, such
+  as `sandbox.enabled`, only by the same key in `--settings`.
+- **`--mcp-config`** takes several values, so the prompt goes in front of it or
+  behind `--`. fdx connects to local servers only; another entry is left out with
+  a warning.
+- **`--tools`** decides what the model is offered. A tool that is left out cannot
+  be called either, whatever the rules allow. MCP tools are not affected. An
+  unknown name gives a warning.
+- **`--bare`** still reads settings and rules. There are no background commands.
+- **`--max-turns N`** (with `-p`) counts the answers of the model to one message:
+  each one with tool calls, and the final text. `--max-turns 1` is enough for an
+  answer without tools. At the limit the run ends with exit code 1.
+
 ## No option is ignored
 
 An option that fdx does not know ends the program with a message and exit code
@@ -73,15 +119,14 @@ an option without its value, and one used where it has no effect. (`--verbose`
 prints a note.)
 
 Options of Claude Code that fdx does not have yet are named as such. For those
-that restrict a run (`--tools`, `--max-budget-usd`, `--restricted`,
-`--safe-mode`, `--strict-mcp-config`, `--setting-sources`,
-`--permission-prompts`, `--settings`, ...) this is a matter of safety: running
-without them would do more than was allowed.
+that restrict a run (`--max-budget-usd`, `--restricted`, `--safe-mode`,
+`--permission-prompts`, ...) this is a matter of safety: running without them
+would do more than was allowed.
 
 | Exit code | |
 | --- | --- |
 | 0 | done |
-| 1 | it did not work: no such conversation, folder or session |
+| 1 | it did not work: no such conversation, folder or session; a file or JSON of an option is wrong |
 | 2 | the command line is wrong; nothing was started. With `-p` also a `--resume` value that is no id and no name |
 
 ## `fdx doctor`
@@ -93,6 +138,7 @@ a session or asking a model.
 ## Differences from Claude Code
 
 - The folder argument, and `--` as the way around it.
-- `--max-turns` counts prompts read from stdin, not the model's rounds of tool
-  calls within one prompt.
+- `--setting-sources` does not switch off what your own files forbid.
+- `--bare` offers Bash, Read and Edit under those names; a session that is
+  already running refuses options of another run.
 - `--session-id` with the id of an existing conversation continues it.

@@ -253,16 +253,16 @@ int main(void) {
     ndjson_scan(out, ftype, sizeof ftype, fsub, sizeof fsub, sub, sizeof sub, &nassistant);
     CHECK(strcmp(sub, "success") == 0);
 
-    /* ---- 3e. max-turns: a second message is refused with error_max_turns ---- */
+    /* ---- 3e. max-turns is the limit of one message: the second has its own
+     * (that it counts the model's rounds: tests/test_run_options.py) ---- */
     snprintf(cmd, sizeof cmd,
              "cd %s && printf '{\"type\":\"user\",\"content\":\"hello\"}\\n"
              "{\"type\":\"user\",\"content\":\"hello again\"}\\n' "
              "| %s %s -p --input-format stream-json --output-format stream-json --max-turns 1",
              proj, env, fdx);
     run_cmd(cmd, out, sizeof out, &rc);
-    CHECK(rc != 0);
-    ndjson_scan(out, ftype, sizeof ftype, fsub, sizeof fsub, sub, sizeof sub, &nassistant);
-    CHECK(strcmp(sub, "error_max_turns") == 0);
+    CHECK(rc == 0);
+    CHECK(count_str(out, "\"subtype\":\"success\"") == 2);
 
     /* ---- 3f. tool policy: allowed Write auto-approves, an explicit deny wins ---- */
     char notes[512];
@@ -429,8 +429,8 @@ int main(void) {
     /* ---- 3g3. no option is ignored ---- */
     {
         static const char *const bad[] = {
-            "-p hello --nonsense", "-p hello --max-budget-usd 1", "-p hello --tools Read",
-            "-p hello --safe-mode", "-p hello --strict-mcp-config",
+            "-p hello --nonsense", "-p hello --max-budget-usd 1",
+            "-p hello --safe-mode",
             "-p hello --disallowed-tools 'Bash(rm'",
             "-p hello --input-format stream-json </dev/null",
             "session list --nonsense", "runtime info --json", "agents --nonsense",

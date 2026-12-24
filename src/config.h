@@ -51,6 +51,7 @@ enum {
     PERM_SRC_PROJECT,      /* <project>/.fdx/settings.json */
     PERM_SRC_LOCAL,        /* <project>/.fdx/settings.local.json */
     PERM_SRC_ENV,          /* $FDX_SETTINGS */
+    PERM_SRC_FLAG,         /* --settings */
     PERM_SRC_RUNTIME       /* added at runtime (/permissions, "don't ask again") */
 };
 
@@ -180,6 +181,7 @@ typedef struct Config {
     PermRuleSet perm_ask;              /* permissions.ask rules */
     int  nperm_refused;                /* may be more than are kept */
     PermRefused perm_refused[FDX_PERM_MAX_REFUSED];
+    int  restrict_only;                /* the file is left out: only what forbids counts */
     int  permissions_only;             /* config_load_settings() reads nothing else */
     int  exec_max_runtime_seconds;     /* [execution] max_runtime_seconds */
     int  exec_detect_stuck;            /* [execution] detect_stuck_agents */
@@ -233,7 +235,9 @@ int  config_load(Config *c, const char *explicit_path);
  * config), "hooks" (see engine/hooks.h), "disableAllHooks" and
  * "trustProjectHooks" (false: hooks of a project stay off even when the
  * project is trusted). Environment variables keep their per-key precedence
- * after the files are applied. */
+ * after the files are applied. --settings comes last;
+ * --setting-sources leaves files out: of the user's own two scopes, what
+ * forbids something still counts. */
 void config_load_settings(Config *c, const char *project_root, int project_level);
 
 /* The files in <project>/.fdx come with the project, so what they may do
