@@ -7,6 +7,9 @@ project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- The TUI sets the terminal window title (`✳ fdx · <project>`) at startup and
+  clears it on exit, matching the reference. Control bytes in the project name
+  are sanitized; `tests/pty_title.py` covers both sequences.
 - `AskUserQuestion` lets the model ask up to four short questions. The
   question and options render in the approval pane, the answer field opens for
   typing, and the answer (or a dismissal notice) returns as the tool result.
