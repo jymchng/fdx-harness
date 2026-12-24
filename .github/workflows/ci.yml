@@ -44,7 +44,7 @@ jobs:
       - name: runtime folder, sockets, sessions
         run: |
           fail=0
-          for t in security runtime_dir registry ipc spawn; do
+          for t in security runtime_dir registry ipc spawn tools_exec; do
             make "tests/test_$t" && "./tests/test_$t" || { echo "FAILED: $t"; fail=1; }
           done
           exit $fail
