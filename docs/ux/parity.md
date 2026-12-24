@@ -163,7 +163,10 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--append-subagent-system-prompt`, `--append-subagent-system-prompt-file`, `--exclude-dynamic-system-prompt-sections` | missing | |
 | `--tools`, `--disable-slash-commands`, `--bare` | same | `test_run_options.py` |
 | `--safe-mode`, `--restricted` | missing | |
-| `--json-schema`, `--max-budget-usd`, `--fallback-model`, `--include-partial-messages`, `--include-hook-events`, `--replay-user-messages`, `--forward-subagent-text`, `--prompt-suggestions`, `--no-session-persistence` | missing | card 365 |
+| `--json-schema`, `--max-budget-usd` | partly | `test_print_mode.py` schema, budget; no `pattern` and other keywords fdx cannot check; a budget needs a known price |
+| `--fallback-model`, `--no-session-persistence` | same | `test_print_mode.py` fallback, not_saved; the chain does not cover compaction |
+| `--include-partial-messages` | partly | text, not the input of tools (`test_print_mode.py` partial) |
+| `--include-hook-events`, `--replay-user-messages`, `--forward-subagent-text`, `--prompt-suggestions` | missing | |
 | `--permission-prompt-tool`, `--permission-prompts` | missing | |
 | `--effort` | missing | card 372 |
 | `--agent`, `--agents` | missing | card 368 |
@@ -373,7 +376,7 @@ Places: Claude Code reads `~/.claude/settings.json`, `.claude/settings.json`,
 | `disabledMcpjsonServers` | missing | fdx reads no `.mcp.json`; card 366 |
 | `enableAllProjectMcpServers`, `enabledMcpjsonServers` | missing | card 366 |
 | `effortLevel`, `maxEffortLevel`, `alwaysThinkingEnabled`, `showThinkingSummaries`, `modelSettings` | missing | card 372 |
-| `fallbackModel` | missing | card 365 |
+| `fallbackModel` | same | `test_print_mode.py` fallback |
 | `modelPricing` | partly | read from the settings of the person, fdx has no managed ones (`test_config`, `test_prompt_cache`) |
 | `outputStyle` | missing | card 383 |
 | `autoMemoryEnabled`, `autoMemoryDirectory`, `claudeMd`, `claudeMdExcludes` | missing | card 369 |

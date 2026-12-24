@@ -56,9 +56,10 @@ Print mode in detail: `headless-sdk-reference.md`.
 | `--tools <list>` | the built-in tools the model has: `"Bash,Read"`, `""` for none, `default` |
 | `--disable-slash-commands` | no skills and no commands |
 | `--bare` | no hooks, skills, commands, MCP servers or memory files; only Bash, Read and Edit |
+| `--fallback-model <list>` | models to go on with when the model is overloaded or not available |
 | `-v`, `--version`; `-h`, `--help` | |
 | `--verbose` | accepted; `stream-json` output is complete without it |
-| `--output-format`, `--input-format`, `--max-turns`, `--allowed-tools`, `--disallowed-tools` | only with `-p`: an error in the TUI, where they would do nothing |
+| `--output-format`, `--input-format`, `--max-turns`, `--allowed-tools`, `--disallowed-tools`, `--max-budget-usd`, `--json-schema`, `--include-partial-messages`, `--no-session-persistence` | only with `-p` ([print mode](headless-sdk-reference.md)): an error in the TUI, where they would do nothing |
 
 `--option value` and `--option=value` are the same.
 
@@ -110,6 +111,14 @@ was allowed.
 - **`--max-turns N`** (with `-p`) counts the answers of the model to one message:
   each one with tool calls, and the final text. `--max-turns 1` is enough for an
   answer without tools. At the limit the run ends with exit code 1.
+- **`--fallback-model a,b`** (setting: `fallbackModel`, a list) names up to three
+  models. When the model answers with a server error (5xx, after the usual
+  retries) or is not there (404), the next one answers instead, for this prompt;
+  the next prompt begins with the first model again. fdx says so in the
+  conversation. The models are asked at the same address with the same key.
+  `default` is the configured model. A wrong key, a rate limit, a network error
+  and a compaction do not switch. A project may set the list, as it may set
+  `model`; the last file that has the key gives the whole list.
 
 ## No option is ignored
 
@@ -119,7 +128,7 @@ an option without its value, and one used where it has no effect. (`--verbose`
 prints a note.)
 
 Options of Claude Code that fdx does not have yet are named as such. For those
-that restrict a run (`--max-budget-usd`, `--restricted`, `--safe-mode`,
+that restrict a run (`--restricted`, `--safe-mode`,
 `--permission-prompts`, ...) this is a matter of safety: running without them
 would do more than was allowed.
 

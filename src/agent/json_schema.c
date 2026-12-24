@@ -1,7 +1,6 @@
 /* fdx - json_schema.c: JSON Schema, as far as --json-schema needs it. */
 #include "json_schema.h"
 
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,6 +31,18 @@ static int known_type(const JVal *v) {
     return 0;
 }
 
+/* without libm; from 2^53 on every double is whole */
+static int is_whole(double n) {
+    return n >= 9007199254740992.0 || n <= -9007199254740992.0 || (double)(long long)n == n;
+}
+
+static int is_multiple(double n, double of) {
+    double q = n / of;
+    if (is_whole(q)) return 1;
+    double near = (double)(long long)(q < 0 ? q - 0.5 : q + 0.5), off = q - near;
+    return off < 1e-9 && off > -1e-9;         /* 0.3 is a multiple of 0.1 */
+}
+
 static int has_type(const JVal *v, const char *type) {
     switch (v->t) {
         case J_OBJ:  return !strcmp(type, "object");
@@ -39,7 +50,7 @@ static int has_type(const JVal *v, const char *type) {
         case J_STR:  return !strcmp(type, "string");
         case J_BOOL: return !strcmp(type, "boolean");
         case J_NULL: return !strcmp(type, "null");
-        case J_NUM:  return !strcmp(type, "number") || (!strcmp(type, "integer") && floor(v->num) == v->num);
+        case J_NUM:  return !strcmp(type, "number") || (!strcmp(type, "integer") && is_whole(v->num));
     }
     return 0;
 }
@@ -134,14 +145,14 @@ static int valid_keyword(Ctx *c, Kind kind, const JVal *v, const char *at) {
                 return fail(c, at, kind == K_MAP ? "must be an object of schemas" : "must be a list of schemas", NULL);
             for (size_t i = 0; i < v->n; i++) {
                 if (kind == K_MAP) snprintf(sub, sizeof sub, "%s/%s", at, v->keys[i]);
-                else snprintf(sub, sizeof sub, "%s/%zu", at, i);
+                else snprintf(sub, sizeof sub, "%.480s/%zu", at, i);
                 if (valid(c, v->items[i], sub) != 0) return -1;
             }
             return 0;
         case K_TYPE:     return type_ok(v) ? 0 : fail(c, at, "must be object, array, string, number, integer, boolean or null", NULL);
         case K_ENUM:     return v->t == J_ARR && v->n ? 0 : fail(c, at, "must be a list of values", NULL);
         case K_NAMES:    return names_ok(v) ? 0 : fail(c, at, "must be a list of names", NULL);
-        case K_COUNT:    return v->t == J_NUM && v->num >= 0 && floor(v->num) == v->num
+        case K_COUNT:    return v->t == J_NUM && v->num >= 0 && is_whole(v->num)
                                 ? 0 : fail(c, at, "must be a whole number from 0", NULL);
         case K_NUMBER:   return v->t == J_NUM ? 0 : fail(c, at, "must be a number", NULL);
         case K_POSITIVE: return v->t == J_NUM && v->num > 0 ? 0 : fail(c, at, "must be a number above 0", NULL);
@@ -234,7 +245,7 @@ static int check_array(Ctx *c, const JVal *s, const JVal *v, const char *path) {
     const JVal *items = j_obj_get(s, "items");
     for (size_t i = 0; items && i < v->n; i++) {
         char at[512];
-        snprintf(at, sizeof at, "%s/%zu", path, i);
+        snprintf(at, sizeof at, "%.480s/%zu", path, i);
         if (check(c, items, v->items[i], at) != 0) return -1;
     }
     if (j_as_bool(j_obj_get(s, "uniqueItems"), 0))
@@ -254,7 +265,7 @@ static int check_number(Ctx *c, const JVal *s, double n, const char *path) {
     else if ((x = j_obj_get(s, "maximum")) && n > x->num) what = "must be at most ";
     else if ((x = j_obj_get(s, "exclusiveMinimum")) && n <= x->num) what = "must be more than ";
     else if ((x = j_obj_get(s, "exclusiveMaximum")) && n >= x->num) what = "must be less than ";
-    else if ((x = j_obj_get(s, "multipleOf")) && fabs(n / x->num - round(n / x->num)) > 1e-9)
+    else if ((x = j_obj_get(s, "multipleOf")) && !is_multiple(n, x->num))
         what = "must be a multiple of ";
     if (!what) return 0;
     snprintf(num, sizeof num, "%g", x->num);
