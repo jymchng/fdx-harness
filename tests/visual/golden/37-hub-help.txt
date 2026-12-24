@@ -16,9 +16,9 @@
   Ctrl+N       new session
   Alt+T        trusted directories (also /trust)
   Alt+D        detach (the session keeps running)
-  Esc          back to the conversation
   Ctrl+C       quit the TUI (press twice)
-  Ctrl+G       back to the conversation
-↑↓ PgUp/PgDn scroll · rows 1-19 of 20 · ? close                 notices paused
+  Esc/Ctrl+G   back to the conversation
+  ?            this help
+? close · esc back to the hub                                   notices paused
 
   ? or esc close

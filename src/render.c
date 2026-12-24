@@ -2099,9 +2099,9 @@ static void draw_hub_details(App *ap, int y0, int rows, int W) {
     else snprintf(line, sizeof line, "  agents · unavailable");
     put_text(0, y, line, FG_DEFAULT, AT_BOLD, W);
     if (W >= 72 && !ap->hub_spawn_active && !ap->hub_reply_active)
-        put_right(y, "A spawn · J/K select · x stop", FG_GRAY, AT_DIM);
+        put_right(y, "alt+a spawn · alt+j/k select · alt+s stop", FG_GRAY, AT_DIM);
     else if (W >= 44 && !ap->hub_spawn_active && !ap->hub_reply_active)
-        put_right(y, "A spawn", FG_GRAY, AT_DIM);
+        put_right(y, "alt+a spawn", FG_GRAY, AT_DIM);
     y++;
     if (ap->hub_note[0] && y < ymax) {
         cut = ellipsize(ap->hub_note, W);
