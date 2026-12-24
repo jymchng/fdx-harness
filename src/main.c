@@ -811,9 +811,13 @@ static int trust_prompt(App *ap) {
     ap->trust_sel = 0;
     ap->trust_parent_found = trust_parent_trusted(ap->root, ap->trust_parent,
                                                   sizeof ap->trust_parent);
-    for (;;) {
+    for (int first = 1;; first = 0) {
         ap->dirty = 1;
         ui_render(ap);
+        if (first) {                /* a "y" typed ahead, or before anybody */
+            msleep(300);            /* can have read the question, is no answer */
+            term_discard_input();
+        }
         Key k;
         if (!term_read_key(&k, -1)) {
             if (term_eof()) return 0;
