@@ -16,6 +16,10 @@
 #include <unistd.h>
 #include <errno.h>
 #include <ctype.h>
+#include <limits.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 void *xmalloc(size_t n) { void *p = malloc(n ? n : 1); if (!p) { fprintf(stderr, "fdx: out of memory\n"); exit(1); } return p; }
 void *xcalloc(size_t n, size_t sz) { void *p = calloc(n ? n : 1, sz ? sz : 1); if (!p) { fprintf(stderr, "fdx: out of memory\n"); exit(1); } return p; }
@@ -380,5 +384,21 @@ int env_name_is_secret(const char *name) {
     };
     for (int i = 0; parts[i]; i++)
         if (strcasestr(name, parts[i])) return 1;
+    return 0;
+}
+
+int self_exe_path(char *buf, size_t n) {
+    char real[PATH_MAX];
+#ifdef __APPLE__
+    char raw[PATH_MAX];
+    uint32_t size = sizeof raw;
+    if (_NSGetExecutablePath(raw, &size) != 0 || !realpath(raw, real)) return -1;
+#else
+    ssize_t r = readlink("/proc/self/exe", real, sizeof real - 1);
+    if (r <= 0) return -1;
+    real[r] = 0;
+#endif
+    if (strlen(real) >= n) return -1;
+    strcpy(buf, real);
     return 0;
 }

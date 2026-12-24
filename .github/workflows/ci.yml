@@ -25,3 +25,17 @@ jobs:
         run: make smoke
       - name: visual regression
         run: make visual-check
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        run: make -k -j"$(sysctl -n hw.ncpu)"
+      - name: the binaries start
+        run: ./fdx --version
+      - name: socket peer check
+        run: |
+          make tests/test_security
+          ./tests/test_security

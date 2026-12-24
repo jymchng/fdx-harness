@@ -23,6 +23,9 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#ifdef __APPLE__
+#include <libproc.h>
+#endif
 
 static FdxRtSource G_SOURCE = FDX_RT_RUN;
 static const char *G_SOURCE_NAME = "run";
@@ -258,6 +261,11 @@ void runtime_dir_destroy(FdxRuntimeDir *rt) {
 /* ---- process liveness ---- */
 int process_is_fdx_session(pid_t pid) {
     if (pid <= 1) return 0;
+#ifdef __APPLE__
+    char exe[PROC_PIDPATHINFO_MAXSIZE];
+    if (proc_pidpath(pid, exe, sizeof exe) <= 0) return 0;   /* gone */
+    return strstr(path_base(exe), "fdx-session") != NULL;
+#else
     char path[64];
     char cmdline[512] = "";
     snprintf(path, sizeof path, "/proc/%d/cmdline", pid);
@@ -270,4 +278,5 @@ int process_is_fdx_session(pid_t pid) {
     /* cmdline is NUL-separated; argv[0] should reference fdx-session */
     for (size_t i = 0; i < n; i++) if (cmdline[i] == 0) cmdline[i] = ' ';
     return strstr(cmdline, "fdx-session") != NULL;
+#endif
 }

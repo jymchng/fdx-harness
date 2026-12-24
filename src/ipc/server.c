@@ -11,6 +11,7 @@
 #define _GNU_SOURCE
 #endif
 #include "ipc.h"
+#include "../compat.h"
 #include "../log.h"
 #include "../util.h"
 
@@ -178,7 +179,7 @@ void ipc_server_poll(IpcServer *s, int timeout_ms) {
             if (fds[i].revents & POLLIN) {
                 /* accept as many as possible */
                 for (;;) {
-                    int cfd = accept4(s->listen_fd, NULL, NULL, SOCK_CLOEXEC);
+                    int cfd = compat_accept(s->listen_fd);
                     if (cfd < 0) break;
                     if (s->nclients >= IPC_MAX_CLIENTS) {
                         log_msg(LOG_WARN, "client limit reached, refusing connection");
@@ -188,7 +189,7 @@ void ipc_server_poll(IpcServer *s, int timeout_ms) {
                     IpcSrvClient *nc = xcalloc(1, sizeof *nc);
                     nc->fd = cfd;
                     nc->cid = s->next_cid++;
-                    nc->uid = 0;
+                    nc->uid = (uid_t)-1;   /* unknown, never root */
                     nc->queue_limit = s->client_queue_limit;
                     nc->max_msg = s->max_msg;
                     sock_peer_uid(cfd, &nc->uid, NULL);
