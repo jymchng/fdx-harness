@@ -1466,8 +1466,12 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
             seg_add(&l, "∴ Thinking", FG_GRAY, AT_DIM | AT_ITALIC);
             if (any && !expand_all) seg_add(&l, " (ctrl+o to expand)", FG_GRAY, AT_DIM);
             push_line(&m->cache, l);
-            if (any && expand_all)
-                wrap_text(m->text, width, "  ", FG_GRAY, 0, "  ", FG_GRAY, 0, FG_GRAY, AT_ITALIC, &m->cache);
+            if (any && expand_all) {
+                SegLines text;                  /* wrap_text() begins a new list */
+                wrap_text(m->text, width, "  ", FG_GRAY, 0, "  ", FG_GRAY, 0, FG_GRAY, AT_ITALIC, &text);
+                for (size_t i = 0; i < text.n; i++) push_line(&m->cache, text.lines[i]);
+                free(text.lines);
+            }
             break;
         }
         case MSG_SYSTEM: case MSG_PASTED: {
