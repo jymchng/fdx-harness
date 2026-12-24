@@ -69,6 +69,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/copy",        "[N]",       "Copy the Nth latest reply to the clipboard", 0 },
     { "/goal",        "[text|clear]", "Set a goal the agent checks before stopping", 0 },
     { "/subtask",     "<task>",    "Send a subagent off with the current context", 0 },
+    { "/btw",         "<question>", "Ask a side question in a subagent", 0 },
     { "/export",      "[file]",    "Export the conversation to a file", 0 },
     { "/doctor",      "",          "Check runtime and configuration health", 0 },
     { "/hooks",       "",          "View configured hooks", 0 },
