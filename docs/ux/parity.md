@@ -65,7 +65,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/list-agents` | partly | alias of `/agents` |
 | `/loop` | partly | interval and prompt; not self-paced, no built-in prompt, no `loop.md` (`src/app.c:4265`); card 381 |
 | `/mcp` | partly | list, reconnect, enable, disable; no login (`src/app.c:2953`, goldens 41 and 42); card 386 |
-| `/memory` | partly | lists the files and notes; no editing, no auto memory (`src/app.c:3490`); card 369 |
+| `/memory` | partly | lists what is loaded, what waits, what is not loaded and why, and the notes; no editing, no auto memory |
 | `/model` | partly | picker, also for this session only; no effort slider (goldens 13 and 37) |
 | `/notifications` | same | `src/app.c:4053` |
 | `/output-style` | missing | run: unknown command; card 383 |
@@ -315,14 +315,18 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
-| `CLAUDE.md` and `AGENTS.md` from the root down to the project | same | `src/agent/sysprompt.c:298` |
-| `CLAUDE.local.md` | partly | only in the project folder (`src/agent/sysprompt.c:303`) |
-| `~/.claude/CLAUDE.md` | missing | `~/.config/fdx/AGENTS.md` or `CLAUDE.md` instead; card 366 |
-| `CLAUDE.md` in folders below, when files there are read | missing | card 369 |
-| `@path` imports | partly | only at the start of a line, five hops instead of four, also inside code blocks (`src/agent/sysprompt.c:180`); card 369 |
-| `.claude/rules/` with `paths` | missing | card 369 |
-| Auto memory | missing | card 369 |
-| Memory for the whole organization, `claudeMdExcludes` | missing | |
+| `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md` from the top down to the project | same | `load_dir()` in `src/agent/memory.c`, `tests/test_memory.c` |
+| `~/.claude/CLAUDE.md`, `~/.claude/rules/`, `CLAUDE_CONFIG_DIR` | same | `~/.config/fdx/AGENTS.md` or `CLAUDE.md` comes behind them |
+| `AGENTS.md` and `.claude/AGENTS.md` when there is no `CLAUDE.md` | same | also the setting `instructionFiles`, in a settings file only, not in `/config` |
+| `CLAUDE.md` in folders below, when files there are used | same | `memory_used()`; the 40,000 characters of a file do not grow with the context window |
+| `@path` imports, four deep, not in code | same | |
+| The question about imports from outside the project | same | asked for a trusted folder; `fdx trust revoke` forgets the answer |
+| `.claude/rules/` with `paths` | same | `memory_glob()` |
+| `claudeMdExcludes` | same | those of a project count when it is trusted |
+| `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, `CLAUDE_CODE_DISABLE_CLAUDE_MDS` | missing | |
+| Warning in `/status` about large files | partly | in `/memory`, for each file |
+| Auto memory | missing | no card yet |
+| Memory for the whole organization | missing | |
 
 A `#` at the start of a message is fdx's own: a note for the session.
 
@@ -380,7 +384,8 @@ only the hooks: **partly**, card 366.
 | `fallbackModel` | same | `test_print_mode.py` fallback |
 | `modelPricing` | partly | read from the settings of the person, fdx has no managed ones (`test_config`, `test_prompt_cache`) |
 | `outputStyle` | missing | card 383 |
-| `autoMemoryEnabled`, `autoMemoryDirectory`, `claudeMd`, `claudeMdExcludes` | missing | card 369 |
+| `autoMemoryEnabled`, `autoMemoryDirectory`, `claudeMd` | missing | |
+| `claudeMdExcludes` | same | `take_settings()` in `src/agent/memory.c` |
 | `agent` | same | in a project only when it is trusted; `test_own_agents.py` |
 | `subagentPromptCacheTtl` | missing | |
 | `worktree`: `worktree.baseRef`, `worktree.symlinkDirectories`, `worktree.sparsePaths`, `worktree.bgIsolation`, `worktree.location` | missing | card 380 |
@@ -472,7 +477,7 @@ Each line is one pull request.
 | 365 | Usage, cost, JSON schema, budget and fallback model for `-p` |
 | 366 | `.claude/` and `~/.claude/` |
 | 368 | Own subagents |
-| 369 | Memory: nested files, rules, auto memory |
+| 369 | Memory: nested files, rules, imports (done; auto memory has no card yet) |
 | 370 | More working folders |
 | 371 | MCP over HTTP, `fdx mcp add` |
 | 372 | Thinking and effort |

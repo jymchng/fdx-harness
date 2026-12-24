@@ -169,6 +169,10 @@ static int change(const char *project, int trusted, int hooks) {
     put(root, "trusted", want, trusted);
     put(root, "hooks", want, trusted && hooks);
     put(root, "hooksOff", want, trusted && !hooks);
+    if (!trusted) {
+        put(root, "imports", want, 0);
+        put(root, "importsOff", want, 0);
+    }
     char *after = j_dump(root);
     int rc = strcmp(before, after) ? save(root) : 0;    /* 0: already as wanted */
     free(before);
@@ -181,6 +185,32 @@ int trust_set(const char *project, int trusted) { return change(project, trusted
 
 int trust_set_hooks(const char *project, int on) {
     return trust_is_trusted(project) ? change(project, 1, on) : -1;
+}
+
+int trust_imports(const char *project) {
+    char want[PATH_MAX];
+    if (canonical(project, want, sizeof want) != 0) return TRUST_HOOKS_NOT_ASKED;
+    JVal *root = load();
+    int said = !listed(root, "trusted", want) ? TRUST_HOOKS_NOT_ASKED
+             : listed(root, "importsOff", want) ? TRUST_HOOKS_OFF
+             : listed(root, "imports", want) ? TRUST_HOOKS_ON : TRUST_HOOKS_NOT_ASKED;
+    j_free(root);
+    return said;
+}
+
+int trust_set_imports(const char *project, int on) {
+    char want[PATH_MAX];
+    if (canonical(project, want, sizeof want) != 0) return -1;
+    JVal *root = load();
+    if (!root) return -1;
+    int rc = -1;
+    if (listed(root, "trusted", want)) {
+        put(root, "imports", want, on);
+        put(root, "importsOff", want, !on);
+        rc = save(root);
+    }
+    j_free(root);
+    return rc;
 }
 
 int trust_list(char ***out, size_t *n) {

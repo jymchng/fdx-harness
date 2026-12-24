@@ -1154,7 +1154,7 @@ static void draw_footer(App *ap, int y0) {
             hints = "↑↓ scroll · { } prompts · ? help · Q close";
         else if (ap->state == ST_HELP)
             hints = "? or esc close";
-        else if (ap->state == ST_MCP_ASK)
+        else if (ap->state == ST_MCP_ASK || ap->state == ST_IMPORT_ASK)
             hints = "↑↓ select · enter confirm · esc ask me later";
         else if (ap->state == ST_TRUST)
             hints = "↑↓ select · enter confirm · esc cancel";
@@ -2957,6 +2957,42 @@ static void draw_trust(App *ap, int y0, int rows) {
     }
 }
 
+/* Files from outside that the project's instruction files import */
+static void draw_import_ask(App *ap, int y0, int rows) {
+    int maxw = term_w() - 4, y = y0 + 1, end = y0 + rows - 6;
+    if (!ap->import_ask || maxw < 4) return;
+    put_text(2, y++, "Imports from outside this folder", FG_DEFAULT, AT_BOLD, maxw);
+    put_text(2, y++, ap->root ? ap->root : "", FG_GRAY, AT_DIM, maxw);
+    y++;
+    put_text(2, y++, "The project's instruction files import:", FG_DEFAULT, 0, maxw);
+    for (const char *p = ap->import_ask; *p;) {
+        size_t n = strcspn(p, "\n");
+        int left = 1;
+        for (const char *q = p; *q; q++) left += *q == '\n';
+        if (y >= end - 1 && left > 1) {
+            char more[64];
+            snprintf(more, sizeof more, "… and %d more", left);
+            put_text(4, y++, more, ux_color(UXC_WARNING), AT_BOLD, maxw - 2);
+            break;
+        }
+        char *one = xstrndup(p, n), *t = path_tilde(one), *shown = utf8_visible(t);
+        put_text(4, y++, shown, ux_color(UXC_ACCENT), 0, maxw - 2);
+        free(shown);
+        free(t);
+        free(one);
+        p += n + (p[n] == '\n');
+    }
+    y++;
+    put_text(2, y++, "Yes sends their text to the model, now and for later imports.", FG_GRAY, AT_DIM, maxw);
+    y++;
+    static const char *const OPTIONS[2] = { "No, leave such files out", "Yes, load them for this project" };
+    for (int i = 0; i < 2; i++, y++) {
+        int sel = ap->import_sel == i;
+        put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, maxw);
+        put_text(4, y, OPTIONS[i], FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 2);
+    }
+}
+
 /* A server that the project brings and that needs the person's yes */
 static void draw_mcp_ask(App *ap, int y0, int rows) {
     const McpServerCfg *c = ap->mcp_ask;
@@ -3101,6 +3137,8 @@ void ui_render(App *ap) {
         draw_input(ap, header + conv_rows + 1, input_rows);
     } else if (ap->state == ST_TRUST) {
         draw_trust(ap, header, conv_rows);
+    } else if (ap->state == ST_IMPORT_ASK) {
+        draw_import_ask(ap, header, conv_rows);
     } else if (ap->state == ST_MCP_ASK) {
         draw_mcp_ask(ap, header, conv_rows);
     } else if (ap->state == ST_TRUST_MANAGER) {

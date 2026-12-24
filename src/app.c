@@ -30,7 +30,6 @@
 #include "auth.h"
 #include "trust.h"
 #include "agent/model_discovery.h"
-#include "agent/sysprompt.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -3777,19 +3776,12 @@ static void cmd_memory(App *ap) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
     Sb b; sb_init(&b);
-    /* project/user memory files, same walk the model's system prompt uses */
-    char *files = sysprompt_memory_list(ap->root);
-    if (files && *files) {
-        sb_add(&b, "Memory files (loaded in order):\n");
-        char *save = NULL;
-        for (char *ln = strtok_r(files, "\n", &save); ln;
-             ln = strtok_r(NULL, "\n", &save))
-            sb_addf(&b, "  %s\n", ln);
-    } else {
-        sb_add(&b, "No memory files (AGENTS.md / CLAUDE.md in the project, "
-               "or ~/.config/fdx/AGENTS.md).\n");
-    }
-    free(files);
+    int ok = 0;
+    JVal *resp = NULL;
+    if (ipc_client_request(t->cl, "agent.memory", j_obj(), 3000, &ok, &resp) == 0 && ok)
+        sb_add(&b, j_as_str(j_obj_get(resp, "text"), ""));
+    else sb_add(&b, "The session did not say which memory files it has loaded.\n");
+    j_free(resp);
     char path[1024];
     snprintf(path, sizeof path, "%s/.local/state/fdx/notes-%s.md",
              fs_home_dir(), t->id);

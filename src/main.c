@@ -15,6 +15,7 @@
 #include "trust.h"
 #include "session/manager.h"
 #include "agent/mcp.h"
+#include "agent/memory.h"
 #include "session/session.h"
 #include "util.h"
 #include "log.h"
@@ -1086,6 +1087,33 @@ static void mcp_prompt(App *ap) {
     mcp_set_free(set);
 }
 
+/* Instruction files of the project that import from outside of it: the answer
+ * is kept for the project. Esc leaves it open until the next start. */
+static void import_prompt(App *ap) {
+    ap->import_ask = memory_outside(&ap->cfg, ap->root);
+    if (!ap->import_ask) return;
+    ap->state = ST_IMPORT_ASK;
+    ap->import_sel = 0;
+    msleep(300);                    /* keys typed ahead are no answer, as for trust */
+    term_discard_input();
+    int choice = -1;
+    while (choice < 0) {
+        ap->dirty = 1;
+        ui_render(ap);
+        Key k;
+        if (!term_read_key(&k, -1)) { if (term_eof()) break; continue; }
+        if (k.code == K_UP || k.code == K_DOWN || k.code == K_TAB) ap->import_sel = !ap->import_sel;
+        else if (k.code == K_ESC || k.code == CTRL_KEY('c')) break;
+        else if (k.code == K_ENTER) choice = ap->import_sel;
+    }
+    if (choice >= 0 && trust_set_imports(ap->root, choice) != 0) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "your answer about imports could not be stored");
+        ap->hub_note_err = 1;
+    }
+    free(ap->import_ask);
+    ap->import_ask = NULL;
+}
+
 /* Sessions outlive the TUI on purpose. Say which ones do and how to end them,
  * so that no process stays behind without the person knowing. */
 static void print_running_sessions(SessionManager *m, const Config *cfg) {
@@ -1311,7 +1339,10 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     snprintf(logpath, sizeof logpath, "%s/fdx.log", ap.smgr.rt.logs);
     if (log_set_file(logpath) != 0) log_set_level(LOG_ERROR);
     app_sync_sessions(&ap);
-    if (trust_ok && !ap.attach_id) mcp_prompt(&ap);
+    if (trust_ok && !ap.attach_id) {
+        import_prompt(&ap);
+        mcp_prompt(&ap);
+    }
 
     /* attach to a specific session (fdx session attach <id>) */
     if (trust_ok && ap.attach_id) {

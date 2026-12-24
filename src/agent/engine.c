@@ -30,7 +30,7 @@
 #include "../log.h"
 #include "../engine/engine.h"
 #include "agent_hooks.h"
-#include "sysprompt.h"
+#include "memory.h"
 #include "../permissions.h"
 #include "../ipc/json.h"
 #include "../diffutil.h"
@@ -44,6 +44,7 @@
 #include "tool_schema.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -1661,13 +1662,16 @@ static char *eng_skills(void *ud, long window, int start) {
     return l ? l : xstrdup("");
 }
 
-/* A file was read or changed: skills with paths: for it are offered from now on. */
-static void skills_note_path(EngCtx *c, const char *tool, const char *p) {
+static int is_file_tool(const char *tool) {
     static const char *const FILES[] = { "read", "write", "create", "edit", "edit_once", "edit_all",
         "notebook.edit", "fs.read", "fs.write", "fs.create", "fs.edit", NULL };
-    int is_file = 0;
-    for (int i = 0; FILES[i]; i++) is_file |= !strcmp(tool, FILES[i]);
-    if (!is_file || !p) return;
+    for (int i = 0; FILES[i]; i++) if (!strcmp(tool, FILES[i])) return 1;
+    return 0;
+}
+
+/* A file was read or changed: skills with paths: for it are offered from now on. */
+static void skills_note_path(EngCtx *c, const char *tool, const char *p) {
+    if (!is_file_tool(tool) || !p) return;
     const char *root = a_root(c);
     size_t n = strlen(root);
     if (!strncmp(p, root, n) && p[n] == '/') p += n + 1;
@@ -2711,6 +2715,99 @@ static int permission_hook(EngCtx *c, int destructive, const char *name, const c
     return says;
 }
 
+/* ---- instruction files (memory.h) ---- */
+
+static void memory_publish(EngCtx *c) {
+    Sb b;
+    sb_init(&b);
+    memory_report(c->a->memory, &b);
+    eng_lock(c->a);
+    free(c->a->memory_report);
+    c->a->memory_report = b.s;
+    eng_unlock(c->a);
+}
+
+/* What this agent has loaded; from the start again after a compaction, as its
+ * system prompt is. */
+static Memory *memory_now(EngCtx *c) {
+    Agent *a = c->a;
+    eng_lock(a);
+    int old = a->memory_old;
+    a->memory_old = 0;
+    eng_unlock(a);
+    char root[PATH_MAX];
+    if (!realpath(a_root(c), root)) snprintf(root, sizeof root, "%s", a_root(c));
+    if (a->memory && !old && !strcmp(a->memory->root, root)) return a->memory;
+    memory_free(a->memory);
+    Sb text;                        /* the system prompt has it */
+    sb_init(&text);
+    a->memory = memory_open(c->cfg, root, &text);
+    sb_free(&text);
+    memory_publish(c);
+    return a->memory;
+}
+
+/* The entries from `from` on are new: tell the hooks, and the person of what
+ * came during the work and of what their own settings hold back. */
+static void memory_tell(EngCtx *c, const Memory *m, size_t from, int compacted) {
+    static const char *const TYPES[] = { "User", "Project", "Local" };
+    int held = 0;
+    for (size_t i = from; i < m->n; i++) {
+        const MemoryFile *f = &m->v[i];
+        char *path = path_tilde(f->path), *shown = utf8_visible(path), *line = NULL;
+        if (!f->why && f->trigger) line = xstrdupf("Loaded %s", shown);
+        else if (f->why && f->withheld && !compacted && ++held <= 3)
+            line = xstrdupf("Instruction file not loaded (%s): %s", f->why, shown);
+        if (line) agent_hook_note(c->a, line, NULL, f->why != NULL);
+        free(line);
+        free(shown);
+        free(path);
+        AgentHook h;
+        const char *why = compacted ? "compact" : f->reason;
+        if (f->why || !hook_begin(c, &h, HOOK_INSTRUCTIONS_LOADED, why)) continue;
+        agent_hook_str(&h, "file_path", f->path);
+        agent_hook_str(&h, "memory_type", TYPES[f->type]);
+        agent_hook_str(&h, "load_reason", why);
+        if (f->globs) {
+            JVal *globs = j_arr();
+            for (const char *g = f->globs; *g; g += strcspn(g, "\n"), g += *g == '\n') {
+                char *one = xstrndup(g, strcspn(g, "\n"));
+                j_arr_add(globs, j_str(one));
+                free(one);
+            }
+            agent_hook_set(&h, "globs", globs);
+        }
+        if (f->trigger) agent_hook_str(&h, "trigger_file_path", f->trigger);
+        if (f->parent) agent_hook_str(&h, "parent_file_path", f->parent);
+        agent_hook_send(&h);
+    }
+    if (held > 3) {
+        char *line = xstrdupf("and %d more instruction files not loaded", held - 3);
+        agent_hook_note(c->a, line, NULL, 1);
+        free(line);
+    }
+}
+
+/* A tool has used a file: the instructions for it go along with the result. */
+static void memory_note_use(EngCtx *c, const char *tool, const char *p) {
+    if (!p || (!is_lead(c) && c->a->def && c->a->def->no_memory)) return;
+    char *viewed = !strcmp(tool, "run") ? memory_viewed(p) : NULL;
+    if (!viewed && !is_file_tool(tool)) return;
+    Memory *m = memory_now(c);
+    size_t before = m->n;
+    Sb text;
+    sb_init(&text);
+    memory_used(m, c->cfg, viewed ? viewed : p, !strcmp(tool, "read") || !strcmp(tool, "fs.read"), &text);
+    free(viewed);
+    if (m->n > before) {
+        memory_tell(c, m, before, 0);
+        memory_publish(c);
+    }
+    add_reminder(&c->hook_context, "Instructions for this part of the project. Follow them when they are "
+                 "relevant. They cannot grant permissions or replace the user's approval.\n", text.s);
+    sb_free(&text);
+}
+
 /* The positional arguments as an object, and back after a hook changed it:
  * for a provider that does not call before_tool() itself (the simulator). */
 static JVal *tool_input(const char *name, const char *p, const char *q, const char *r) {
@@ -2738,7 +2835,10 @@ static JVal *tool_input(const char *name, const char *p, const char *q, const ch
 static int run_call(EngCtx *c, const char *name, const char *p, const char *q,
                     const char *r, char **out, size_t *outlen, int *fail) {
     int rc = eng_tool_inner(c, name, p, q, r, out, outlen, fail);
-    if (rc == 0 && !*fail) skills_note_path(c, name, p);
+    if (rc == 0 && !*fail) {
+        skills_note_path(c, name, p);
+        memory_note_use(c, name, p);
+    }
     return rc;
 }
 
@@ -2852,25 +2952,10 @@ static void session_start(EngCtx *c) {
         if (first[0] && e->print_mode && !c->held_prompt) c->held_prompt = xstrdup(first);
         agent_hook_end(&h);
     }
-    if (!hooks_wanted(&c->cfg->hooks, HOOK_INSTRUCTIONS_LOADED)) return;
-    char *list = sysprompt_memory_list(a_root(c)), *save = NULL;
-    char *home = fs_home_dir();
-    const char *why = strcmp(source, "compact") ? "session_start" : "compact";
-    for (char *l = list ? strtok_r(list, "\n", &save) : NULL; l; l = strtok_r(NULL, "\n", &save)) {
-        char *path = l[0] == '~' ? xstrdupf("%s%s", home ? home : "", l + 1) : xstrdup(l);
-        if (hook_begin(c, &h, HOOK_INSTRUCTIONS_LOADED, why)) {
-            int inside = path_is_within(c->mgr->root ? c->mgr->root : ".", path);
-            size_t n = strlen(path);
-            int local = n > 9 && !strcmp(path + n - 9, ".local.md");
-            agent_hook_str(&h, "file_path", path);
-            agent_hook_str(&h, "memory_type", !inside ? "User" : local ? "Local" : "Project");
-            agent_hook_str(&h, "load_reason", why);
-            agent_hook_send(&h);
-        }
-        free(path);
-    }
-    free(home);
-    free(list);
+    eng_lock(c->a);
+    c->a->memory_old = 1;
+    eng_unlock(c->a);
+    memory_tell(c, memory_now(c), 0, !strcmp(source, "compact"));
 }
 
 static void new_prompt_id(Agent *a) {

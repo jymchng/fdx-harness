@@ -31,6 +31,11 @@ int trust_hooks(const char *project);
 /* Keep that answer. -1 when the directory is not trusted, or on I/O error. */
 int trust_set_hooks(const char *project, int on);
 
+/* The person's answer to imports from outside of a trusted directory in its
+ * instruction files, with the same values. Taking the trust back forgets it. */
+int trust_imports(const char *project);
+int trust_set_imports(const char *project, int on);
+
 /* Owned, sorted list of trusted directories. Free each entry and the array.
  * Returns the number of entries, or -1 on I/O error. */
 int trust_list(char ***out, size_t *n);
