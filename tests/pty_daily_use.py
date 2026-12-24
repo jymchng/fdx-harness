@@ -34,7 +34,7 @@ import threading
 import time
 
 from pty_smoke import Screen
-from pty_trust import trust_env
+from pty_trust import time_limit, trust_env
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BIN = os.environ.get("FDX_BIN") or os.path.join(ROOT, "fdx")
@@ -390,6 +390,7 @@ if __name__ == "__main__":
         if not name.startswith("test_") or (wanted and name[5:] not in wanted):
             continue
         world = World()
+        time_limit(120, name[5:])
         try:
             test(world)
             print("ok   " + name[5:], flush=True)
