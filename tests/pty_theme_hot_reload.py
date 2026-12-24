@@ -6,8 +6,9 @@ session's palette, changes the global theme, then revisits both views.
 The ANSI screen keeps each cell's foreground color so the assertions are
 about what is actually drawn, not just status text.
 """
+import codecs
 import os, pty, re, select, shutil, signal, struct, subprocess, sys, tempfile, termios, time, fcntl
-from pty_trust import trust_env
+from pty_trust import time_limit, trust_env
 
 BIN = os.path.join(os.path.dirname(__file__), "..", "fdx")
 COLS, ROWS = 100, 30
@@ -19,6 +20,7 @@ class ColorScreen:
     """Small ANSI screen that also tracks the current foreground color."""
 
     def __init__(self, rows, cols):
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self.rows, self.cols = rows, cols
         self.grid = [[" "] * cols for _ in range(rows)]
         self.colors = [["default"] * cols for _ in range(rows)]
@@ -36,7 +38,7 @@ class ColorScreen:
                 self.fg = COLOR_NAMES.get(part, "default")
 
     def feed(self, data: bytes):
-        s = self.pending + data.decode("utf-8", "replace")
+        s = self.pending + self.decoder.decode(data)
         self.pending = ""
         idx = s.rfind("\x1b")
         if idx != -1 and len(s) - idx < 8:
@@ -220,6 +222,7 @@ def run():
 
 
 def main():
+    time_limit(120)
     got = run()
     fails = []
     if got["unpinned_before"] == got["unpinned_after"]:

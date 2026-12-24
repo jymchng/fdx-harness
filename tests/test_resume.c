@@ -226,10 +226,24 @@ int main(void) {
 
     /* a new turn appends to the restored conversation: the earlier turn is
      * still ahead of it in the context the engine feeds the model */
+    CHECK(ipc_client_request(c, "session.subscribe", j_obj(), 3000, &ok, &resp) == 0 && ok);
+    j_free(resp);
     JVal *msg = j_obj();
     j_obj_set(msg, "text", j_str("hello again"));
     CHECK(ipc_client_request(c, "agent.send_message", msg, 3000, &ok, &resp) == 0 && ok);
     j_free(resp);
+    /* the turn is announced before the answer to the request: a client could
+     * not tell its end from what the session says about the turn before */
+    int begun = 0;
+    char *ev = NULL;
+    JVal *pl = NULL;
+    long seq = 0;
+    while (ipc_client_poll_event(c, 0, &ev, &pl, &seq) > 0) {
+        if (!strcmp(ev, "agent.started")) begun = 1;
+        free(ev);
+        j_free(pl);
+    }
+    CHECK(begun);
     CHECK(capture_contains("hello again", 15000));
     CHECK(wait_history(c, "hello again", 15000));
     CHECK(ipc_client_request(c, "agent.get_history", j_obj(), 3000, &ok, &resp) == 0 && ok);

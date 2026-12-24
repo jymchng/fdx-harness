@@ -81,6 +81,14 @@ long evlog_publish(FdxEventLog *l, const char *event, JVal *payload, char **json
     return seq;
 }
 
+int event_must_arrive(const char *event) {
+    static const char *const names[] = { "agent.started", "agent.completed", "agent.failed",
+        "agent.interrupted", "agent.approval_required", "session.status", "session.shutdown" };
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++)
+        if (!strcmp(event, names[i])) return 1;
+    return 0;
+}
+
 JVal *theme_event_payload(const char *theme, int override) {
     JVal *payload = j_obj();
     j_obj_set(payload, "theme", j_str(theme ? theme : ""));

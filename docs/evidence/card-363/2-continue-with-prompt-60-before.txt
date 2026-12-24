@@ -1,0 +1,3 @@
+$ fdx -c "and the tests?"
+fdx: 'and the tests?' is not a directory
+$

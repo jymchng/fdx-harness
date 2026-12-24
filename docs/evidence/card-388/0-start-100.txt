@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.145
+ █  ✻   █  Agents Hub · 0 sessions
+ ▜██████▛  /tmp/demo/p
+  Needs input
+  Sessions with a question or a permission request land here
+
+  Working
+  Agents at work, even while you are detached
+
+  Completed
+  Finished sessions wait here for review
+
+  No live sessions discovered. Type a task to start one.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Sessions keep running after you detach; reattach any time.
+  2 restricting settings have no effect in fdx: a session names them, and /doctor there
+
+  type a task to start · ? help

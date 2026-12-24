@@ -1,0 +1,9 @@
+$ fdx doctor; echo "exit $?"
+✓ fdx runtime: /work/rt
+✓ runtime directory present
+· sessions discovered: 1
+· model: stand-in (provider: openai)
+· theme: dark · animation: on
+· config: (defaults) (none loaded)
+exit 0
+$

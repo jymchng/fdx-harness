@@ -637,7 +637,7 @@ static int is_mcp_tool(const char *name) {
 static int plan_refuse(EngCtx *c, const char *name, const char *p,
                        const char *title, char **out, size_t *outlen, int *fail) {
     Agent *a = c->a;
-    const char *msg = c->cfg->print_mode
+    const char *msg = c->cfg->print_mode || c->cfg->perm_deny_prompts
         ? "plan mode: read-only; nobody can approve a plan in this run, so give it as your answer"
         : "plan mode: read-only; present a plan with ExitPlanMode";
     *fail = 1;
@@ -1156,6 +1156,8 @@ static const char *skill_command_refused(SkillUse *u, const char *cmd) {
     if (pd == PERM_DENY) return "a permission rule denies it";
     if (pd == PERM_ASK) return "a permission rule asks before it runs";
     if (perm_is_destructive(cmd)) return "it may be destructive";
+    if (c->cfg->perm_block_reads && perm_may_read_outside(root, cmd))
+        return "it may read files outside the project";
     int looks = perm_reads_unasked(c->cfg, root, cmd);
     if (agent_plan_mode(c->a) && !looks &&
         !(pd == PERM_ALLOW && perm_command_read_only(cmd)))
@@ -1608,6 +1610,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     PermDecision pd = call_decision(c, name, p);
     /* a PreToolUse hook that asks is like an ask rule */
     if (c->hook_says == HOOK_ASK && pd != PERM_DENY) pd = PERM_ASK;
+    int outside = c->cfg->perm_block_reads && cls == PC_EXEC && strncmp(name, "git.", 4) &&
+                  perm_may_read_outside(a_root(c), p);
+    if (outside && pd != PERM_DENY) pd = PERM_ASK;      /* in every mode */
 
     /* tools that touch no file and need no approval of their own; the last two
      * are a prompt to the user themselves, which is what an ask rule wants */
@@ -1691,6 +1696,13 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     }
     int guarded = perm_writes_protected(name, target, a_root(c));
     if (pd == PERM_DENY) return rule_refused(c, name, title, p, out, outlen, fail);
+    if (c->cfg->perm_block_writes && cls == PC_WRITE &&
+        (perm_is_settings_file(a_root(c), p) || perm_is_settings_file(a_root(c), q)))
+        return call_refused(c, name, title, p, " (settings file)",
+                            xstrdup("A settings file cannot be changed here: the settings block writes outside "
+                                    "the project (permissions.blockWritesOutsideWorkingDirectories), and a "
+                                    "settings file could lift that. Ask the user to edit it."),
+                            out, outlen, fail);
 
     /* What a PreToolUse hook said counts after the rules: "allow" is like an
      * allow rule where there is none, "ask" like an ask rule. */
@@ -1775,6 +1787,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                     sb_addf(&reason, "The agent wants to access the network. "
                                      "Approve once, add an allow rule, or set "
                                      "[permissions] network = true.");
+                } else if (outside) {
+                    sb_add(&reason, "This command may read files outside the project "
+                                    "(permissions.blockReadsOutsideWorkingDirectories).");
                 } else {
                     sb_addf(&reason, "The agent wants to run this command in the project directory.");
                 }

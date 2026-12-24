@@ -1,0 +1,5 @@
+$ fdx --max-budget-usd 1 "tidy up"; echo "exit $?"
+fdx: --max-budget-usd is not supported yet. It restricts what a session may do, so fdx does not star
+t without it.
+exit 2
+$

@@ -14,11 +14,63 @@
 #include <signal.h>
 #include <sys/stat.h>
 
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; fflush(stderr); } } while (0)
 
 #define CAP (256 * 1024)
 #define NOTICE "\n(truncated: first "
+
+/* The name server of these tests: no lookup leaves the machine. Takes the
+ * place of the C library's function in this program. */
+static const struct { const char *name, *addr[3]; } HOSTS[] = {
+    { "example.com",     { "93.184.216.34", "2606:2800:220:1::1" } },
+    { "www.example.com", { "93.184.216.34" } },
+    { "other.example",   { "93.184.216.35" } },
+    { "inside.example",  { "10.1.2.3" } },
+    { "inside6.example", { "fd00::1" } },
+    { "mapped.example",  { "::ffff:127.0.0.1" } },
+    { "mixed.example",   { "93.184.216.34", "127.0.0.1" } },
+};
+
+int getaddrinfo(const char *node, const char *service, const struct addrinfo *hints,
+                struct addrinfo **res) {
+    (void)service; (void)hints;
+    *res = NULL;
+    for (size_t i = 0; i < sizeof HOSTS / sizeof HOSTS[0]; i++) {
+        if (!node || strcmp(node, HOSTS[i].name)) continue;
+        struct addrinfo **tail = res;
+        for (int k = 0; k < 3 && HOSTS[i].addr[k]; k++) {
+            struct addrinfo *r = xcalloc(1, sizeof *r);
+            struct sockaddr_storage *sa = xcalloc(1, sizeof *sa);
+            int v6 = strchr(HOSTS[i].addr[k], ':') != NULL;
+            r->ai_family = sa->ss_family = v6 ? AF_INET6 : AF_INET;
+            inet_pton(r->ai_family, HOSTS[i].addr[k],
+                      v6 ? (void *)&((struct sockaddr_in6 *)(void *)sa)->sin6_addr
+                         : (void *)&((struct sockaddr_in *)(void *)sa)->sin_addr);
+            r->ai_addr = (struct sockaddr *)(void *)sa;
+            r->ai_addrlen = v6 ? sizeof(struct sockaddr_in6) : sizeof(struct sockaddr_in);
+            *tail = r;
+            tail = &r->ai_next;
+        }
+        return 0;
+    }
+    return EAI_NONAME;
+}
+
+void freeaddrinfo(struct addrinfo *r) {
+    while (r) {
+        struct addrinfo *next = r->ai_next;
+        free(r->ai_addr);
+        free(r);
+        r = next;
+    }
+}
 
 static char dir[] = "/tmp/fdx-test-exec-XXXXXX";
 
@@ -257,7 +309,8 @@ static void test_web_long(void) {
     char bin[] = "/tmp/fdx-test-curl-XXXXXX";
     CHECK(mkdtemp(bin) != NULL);
     char *curl = path_join(bin, "curl"), *old = xstrdup(getenv("PATH"));
-    const char *sh = "#!/bin/sh\nfor a; do :; done\nprintf %s \"$a\"\n";
+    const char *sh = "#!/bin/sh\nfor a; do :; done\n"
+                     "printf '%s\\n__FDX_HTTP__200 ' \"$a\"\n";
     CHECK(fs_write_file(curl, sh, strlen(sh)) == 0 && chmod(curl, 0700) == 0);
     char *path = xstrdupf("%s:%s", bin, old);
     setenv("PATH", path, 1);
@@ -277,7 +330,245 @@ static void test_web_long(void) {
     free(path); free(old); free(curl);
 }
 
+/* an empty folder is readable: it has nothing in it */
+static void test_list_empty_dir(void) {
+    char sub[256];
+    snprintf(sub, sizeof sub, "%s/nothing", dir);
+    CHECK(mkdir(sub, 0700) == 0);
+    ToolResult t = tool_list_dir(dir, "nothing");
+    CHECK(t.ok);
+    CHECK(t.out && strstr(t.out, "empty") != NULL);
+    tr_free(&t);
+    rmdir(sub);
+}
+
+/* One fetch; what the stand-in curl was started with is left in *args. */
+static ToolResult fetch(const char *log, const char *url, char **args) {
+    size_t n = 0;
+    unlink(log);
+    web_fetch_cache_clear();
+    ToolResult t = tool_web_fetch(url);
+    *args = NULL;
+    if (fs_read_file(log, args, &n) != 0) *args = xstrdup("");
+    return t;
+}
+
+static int count_of(const char *s, const char *what) {
+    int n = 0;
+    for (; (s = strstr(s, what)); s++) n++;
+    return n;
+}
+
+/* Which requests go out: a stand-in curl notes its arguments and answers by
+ * the last one, the address. */
+static void test_web_requests(void) {
+    char bin[] = "/tmp/fdx-test-web-XXXXXX";
+    CHECK(mkdtemp(bin) != NULL);
+    char *curl = path_join(bin, "curl"), *log = path_join(bin, "log");
+    char *old = xstrdup(getenv("PATH")), *path = xstrdupf("%s:%s", bin, old), *args;
+    const char *sh =
+        "#!/bin/sh\n"
+        "for a; do printf '%s ' \"$a\" >> \"${0%/*}/log\"; done; echo >> \"${0%/*}/log\"\n"
+        "to() { printf 'moved\\n__FDX_HTTP__302 %s' \"$1\"; exit 0; }\n"
+        "case \"$a\" in\n"
+        "*/in-site) to http://example.com/end ;;\n"
+        "*/www) to https://www.example.com/end ;;\n"
+        "*/away) to http://other.example/x?y=1 ;;\n"
+        "*/port) to http://example.com:8080/ ;;\n"
+        "*/inside) to http://127.0.0.1/ ;;\n"
+        "*/file) to file:///etc/hosts ;;\n"
+        "*/round) to http://example.com/round ;;\n"
+        "*/missing) printf 'no\\n__FDX_HTTP__404 ' ;;\n"
+        "*/tags) printf '<html>\\n__FDX_HTTP__200 ' ;;\n"
+        "*/fake) printf 'a\\n__FDX_HTTP__302 http://other.example/ b\\n__FDX_HTTP__200 ' ;;\n"
+        "*/endless) while :; do printf '%01000d' 0; done ;;\n"
+        "*) printf 'the page\\n__FDX_HTTP__200 ' ;;\n"
+        "esac\n";
+    CHECK(fs_write_file(curl, sh, strlen(sh)) == 0 && chmod(curl, 0700) == 0);
+    setenv("PATH", path, 1);
+
+    /* the checked addresses are the ones curl gets */
+    ToolResult t = fetch(log, "http://Example.COM./page", &args);
+    CHECK(t.ok && t.out && !strcmp(t.out, "the page"));
+    CHECK(strstr(args, "--resolve example.com:80:93.184.216.34,[2606:2800:220:1::1] ") != NULL);
+    CHECK(strstr(args, "--url http://example.com/page ") != NULL);
+    CHECK(strstr(args, "=http,https ") != NULL);
+    tr_free(&t); free(args);
+
+    /* no request to a name with an internal address, not even one of several */
+    static const char *const REFUSED[] = {
+        "http://inside.example/", "http://inside6.example/", "https://mapped.example/",
+        "http://mixed.example/", "http://unknown.example/", NULL };
+    for (int i = 0; REFUSED[i]; i++) {
+        t = fetch(log, REFUSED[i], &args);
+        CHECK(t.err != NULL && !args[0]);
+        tr_free(&t); free(args);
+    }
+
+    /* redirects: one request for each step, each with its own check */
+    t = fetch(log, "http://example.com/in-site", &args);
+    CHECK(t.out && !strcmp(t.out, "the page") && count_of(args, "--resolve") == 2);
+    tr_free(&t); free(args);
+    t = fetch(log, "http://example.com/www", &args);
+    CHECK(t.out && !strcmp(t.out, "the page"));
+    CHECK(strstr(args, "www.example.com:443:93.184.216.34 ") != NULL);
+    tr_free(&t); free(args);
+    static const char *const AWAY[][2] = {
+        { "http://example.com/away", "http://other.example/x?y=1" },
+        { "http://example.com/port", "http://example.com:8080/" } };
+    for (int i = 0; i < 2; i++) {
+        t = fetch(log, AWAY[i][0], &args);
+        CHECK(t.ok && t.out && strstr(t.out, AWAY[i][1]) && strstr(t.out, "redirects"));
+        CHECK(t.out && !strstr(t.out, "the page"));
+        CHECK(count_of(args, "--url") == 1 && web_fetch_cache_count() == 0);
+        tr_free(&t); free(args);
+    }
+    static const char *const BAD[] = { "http://example.com/inside", "http://example.com/file", NULL };
+    for (int i = 0; BAD[i]; i++) {
+        t = fetch(log, BAD[i], &args);
+        CHECK(t.err != NULL && count_of(args, "--url") == 1);
+        tr_free(&t); free(args);
+    }
+    t = fetch(log, "http://example.com/round", &args);
+    CHECK(t.err && strstr(t.err, "too many redirects") && count_of(args, "--url") == 6);
+    tr_free(&t); free(args);
+
+    t = fetch(log, "http://example.com/missing", &args);
+    CHECK(t.err && strstr(t.err, "404"));
+    tr_free(&t); free(args);
+    t = fetch(log, "http://example.com/tags", &args);
+    CHECK(t.ok && t.out && !t.out[strspn(t.out, "\n")]);
+    tr_free(&t); free(args);
+    t = fetch(log, "http://example.com/fake", &args);
+    CHECK(t.ok && t.out && strstr(t.out, "a\n") == t.out);
+    tr_free(&t); free(args);
+    int64_t t0 = now_ms();
+    t = fetch(log, "http://example.com/endless", &args);
+    CHECK(t.err && strstr(t.err, "larger than 2 MB") && now_ms() - t0 < 20000);
+    tr_free(&t); free(args);
+
+    /* a proxy of the environment: it finds names that this machine does not,
+     * but internal addresses stay refused, and no_proxy counts */
+    setenv("http_proxy", "http://127.0.0.1:9", 1);
+    t = fetch(log, "http://unknown.example/", &args);
+    CHECK(t.ok && args[0]);
+    tr_free(&t); free(args);
+    static const char *const VIA[] = { "http://inside.example/", "http://10.0.0.1/", NULL };
+    for (int i = 0; VIA[i]; i++) {
+        t = fetch(log, VIA[i], &args);
+        CHECK(t.err != NULL && !args[0]);
+        tr_free(&t); free(args);
+    }
+    setenv("no_proxy", "a.test, .example", 1);
+    t = fetch(log, "http://unknown.example/", &args);
+    CHECK(t.err != NULL && !args[0]);
+    tr_free(&t); free(args);
+    unsetenv("no_proxy");
+    setenv("http_proxy", "socks5://127.0.0.1:9", 1);
+    t = fetch(log, "http://unknown.example/", &args);
+    CHECK(t.err != NULL && !args[0]);
+    tr_free(&t); free(args);
+    unsetenv("http_proxy");
+
+    web_fetch_cache_clear();
+    setenv("PATH", old, 1);
+    unlink(curl); unlink(log); rmdir(bin);
+    free(path); free(old); free(curl); free(log);
+}
+
+/* The real curl against a stand-in proxy on this machine. */
+static void test_web_real_curl(void) {
+    static const char SERVER[] =
+        "import http.server\n"
+        "class H(http.server.BaseHTTPRequestHandler):\n"
+        "  def log_message(self,*a): pass\n"
+        "  def do_GET(self):\n"
+        "    p=self.path\n"
+        "    if p.endswith('/go'):\n"
+        "      self.send_response(302); self.send_header('Location','/end'); self.end_headers(); return\n"
+        "    self.send_response(200); self.end_headers()\n"
+        "    if p.endswith('/endless'):\n"
+        "      try:\n"
+        "        while 1: self.wfile.write(b'x'*65536)\n"
+        "      except OSError: return\n"
+        "    self.wfile.write(('asked '+p).encode())\n"
+        "s=http.server.ThreadingHTTPServer(('127.0.0.1',0),H)\n"
+        "print(s.server_port,flush=True)\n"
+        "s.serve_forever()\n";
+    int fds[2];
+    CHECK(pipe(fds) == 0);
+    pid_t pid = fork();
+    if (pid == 0) {
+        dup2(fds[1], 1);
+        close(fds[0]); close(fds[1]);
+        execlp("python3", "python3", "-c", SERVER, (char *)NULL);
+        _exit(127);
+    }
+    close(fds[1]);
+    FILE *f = fdopen(fds[0], "r");
+    char line[64] = "", proxy[96];
+    CHECK(f && fgets(line, sizeof line, f) != NULL);
+    snprintf(proxy, sizeof proxy, "http://127.0.0.1:%d", atoi(line));
+    setenv("http_proxy", proxy, 1);
+    web_fetch_cache_clear();
+    ToolResult t = tool_web_fetch("http://93.184.216.34/go");
+    CHECK(t.out && !strcmp(t.out, "asked http://93.184.216.34/end"));
+    tr_free(&t);
+    t = tool_web_fetch("http://example.com/a?b={c,d}[1-2]");
+    CHECK(t.out && !strcmp(t.out, "asked http://example.com/a?b={c,d}[1-2]"));
+    tr_free(&t);
+    t = tool_web_fetch("http://example.com/endless");
+    CHECK(t.err && strstr(t.err, "larger than 2 MB"));
+    tr_free(&t);
+    unsetenv("http_proxy");
+    web_fetch_cache_clear();
+    if (f) fclose(f);
+    kill(pid, SIGKILL);
+    waitpid(pid, NULL, 0);
+}
+
+/* Patterns that a model can send: heavy ones end soon or are refused. */
+static void test_heavy_patterns(void) {
+    char d[] = "/tmp/fdx-test-pat-XXXXXX";
+    CHECK(mkdtemp(d) != NULL);
+    char *f = path_join(d, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    CHECK(fs_write_file(f, "2026-12-24 ab\n", 14) == 0);
+    int64_t t0 = now_ms();
+    ToolResult t = tool_glob(d, "*a*a*a*a*a*a*a*a*a*a*a*a*b", NULL);
+    CHECK(t.ok && t.out && !strcmp(t.out, "no files found"));
+    tr_free(&t);
+    t = tool_glob(d, "*a*a*a*a*a*a*a*a", NULL);
+    CHECK(t.ok && t.out && strstr(t.out, "aaaa"));
+    tr_free(&t);
+    CHECK(now_ms() - t0 < 5000);
+
+    GrepOpts o;
+    memset(&o, 0, sizeof o);
+    o.line_numbers = -1;
+    char deep[3001];
+    memset(deep, '(', 1000); deep[1000] = 'a'; memset(deep + 1001, ')', 1000); deep[2001] = 0;
+    const char *bad[] = { "((a{1,1000}){1,1000}){1,1000}", "a{200}{200}{200}", deep };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        t = tool_grep(d, bad[i], &o, NULL);
+        CHECK(!t.ok && t.err && strstr(t.err, "too much"));
+        tr_free(&t);
+    }
+    const char *good[] = { "[0-9]{4}-[0-9]{2}-[0-9]{2}", "([[:digit:]]{2,4}-?){3}", "[]a]b|\\{x" };
+    for (size_t i = 0; i < sizeof good / sizeof good[0]; i++) {
+        t = tool_grep(d, good[i], &o, NULL);
+        CHECK(t.ok && t.out && strstr(t.out, "2026"));
+        tr_free(&t);
+    }
+    unlink(f);
+    rmdir(d);
+    free(f);
+}
+
 int main(void) {
+    static const char *const PROXY[] = { "http_proxy", "https_proxy", "HTTPS_PROXY",
+                                         "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY" };
+    for (size_t i = 0; i < sizeof PROXY / sizeof PROXY[0]; i++) unsetenv(PROXY[i]);
+    test_heavy_patterns();
     {
         /* web.fetch validates before any network use */
         ToolResult w = tool_web_fetch("ftp://example.com");
@@ -312,7 +603,25 @@ int main(void) {
         CHECK(web_fetch_url_allowed("http://1.1.1.1/"));
         CHECK(web_fetch_url_allowed("https://example.com/@user?to=a@b"));
 
+        /* other forms that carry an internal address, or are no address at all */
+        static const char *const INSIDE[] = {
+            "http://[2002:7f00:1::1]/", "http://[2002:a00:1::]/", "http://[64:ff9b:1::a00:1]/",
+            "http://[::7f00:1]/", "http://[fec0::1]/", "http://[ff02::1]/", "http://[fd00::1]/",
+            "http://[fe80::1]/", "http://[2001:0:1::1]/", "http://[2606:4700::5efe:a00:1]/",
+            "http://224.0.0.1/", "http://255.255.255.255/", "http://192.0.0.8/",
+            "http://localhost./", "http://a.localhost/", "http://2130706433/", "http://0x7f.0.0.1/",
+            "http://1.2.3/", "http://%31%32%37.0.0.1/", "http://exa mple.com/", "http://[::1%25lo]/",
+            "http://example.com:0/", "http://example.com:99999/", "http://example.com:8a/", NULL };
+        for (int i = 0; INSIDE[i]; i++) {
+            if (web_fetch_url_allowed(INSIDE[i])) fprintf(stderr, "allowed: %s\n", INSIDE[i]);
+            CHECK(!web_fetch_url_allowed(INSIDE[i]));
+        }
+        CHECK(web_fetch_url_allowed("HTTP://[2002:5db8:d822::1]:8080"));
+        CHECK(web_fetch_url_allowed("https://xn--bcher-kva.example?q"));
+
         test_web_long();
+        test_web_requests();
+        test_web_real_curl();
 
         /* HTML is reduced to text; plain text is untouched */
         char *txt = web_html_to_text("<html><body><h1>Hi &amp; bye</h1><p>one</p><p>two</p></body></html>");
@@ -382,6 +691,7 @@ int main(void) {
     test_fds();
     test_search();
     test_arguments();
+    test_list_empty_dir();
     char cmd[300];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
     if (system(cmd) != 0) fails++;

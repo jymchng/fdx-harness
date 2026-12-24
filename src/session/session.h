@@ -82,6 +82,8 @@ typedef struct FdxSession {
     int max_clients;
     int run_queue;                     /* after an interrupt: start queued messages */
     int64_t last_attached;             /* now_ms() when somebody was last attached */
+    int print_mode;            /* started for one `fdx -p`: ends when that is gone */
+    int64_t print_gone;        /* since when it is */
 
     /* rewind checkpoints (this process only; the conversation itself is
      * persisted, so a restarted session can still rewind the conversation) */
@@ -140,6 +142,7 @@ void sagent_flush(FdxSession *s);
 /* Give the model the conversation the screen shows (restore, rewind). The
  * agent must be idle. */
 void sagent_restore_model(FdxSession *s);
+void sagent_mark_published(FdxSession *s);
 /* The agent, main or subagent, whose published question waits for an answer. */
 Agent *sagent_asking(FdxSession *s);
 /* The unanswered permission request or question, or NULL; owned payload. */

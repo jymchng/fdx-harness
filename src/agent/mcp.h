@@ -18,7 +18,7 @@
 #define FDX_MCP_MAX_ARGS             32
 #define FDX_MCP_MAX_MSG              (1024 * 1024)
 #define FDX_MCP_MAX_NAME            128
-#define FDX_MCP_MAX_RESULT          (16 * 1024)
+#define FDX_MCP_MAX_RESULT          50000     /* characters, as in Claude Code */
 #define FDX_MCP_MAX_PAGES            32
 #define FDX_MCP_MAX_RESOURCES       128
 #define FDX_MCP_MAX_RESOURCES_PER_SERVER 64
@@ -26,6 +26,7 @@
 #define FDX_MCP_MAX_PROMPTS         128
 #define FDX_MCP_MAX_PROMPTS_PER_SERVER 64
 #define FDX_MCP_DEFAULT_TIMEOUT_MS   5000
+#define FDX_MCP_PRINT_TIMEOUT_MS     30000  /* fdx -p: nobody can reconnect a server later */
 
 /* One configured server. `env` entries are "KEY=VALUE" strings. */
 typedef struct McpServerCfg {
@@ -35,6 +36,8 @@ typedef struct McpServerCfg {
     char *args[FDX_MCP_MAX_ARGS]; int nargs;
     char *env[FDX_MCP_MAX_ARGS];  int nenv;
     int  disabled;
+    int  by_user;                 /* 1: the person disabled it, no project file enables it */
+    int  blocked;                 /* by allowedMcpServers or deniedMcpServers */
 } McpServerCfg;
 
 /* One discovered tool. `full` is the callable fdx name. */
@@ -69,6 +72,7 @@ typedef struct McpServer {
     int  pid;                     /* -1 when not running */
     int  in_fd, out_fd;           /* -1 when not running */
     int  alive;
+    int  too_long;                /* dropped: a message above FDX_MCP_MAX_MSG */
     int  initialized;
     long next_id;
     int  ntools;
@@ -82,6 +86,7 @@ typedef struct McpServer {
 } McpServer;
 
 typedef struct McpSet {
+    int  restart;                 /* start a server that has exited again at its next call */
     McpServer srv[FDX_MCP_MAX_SERVERS];
     int n;                        /* configured entries (incl. disabled) */
     int ntool;                    /* discovered tools across servers */
@@ -111,6 +116,8 @@ int mcp_config_load(McpSet *m, const char *project_root);
  * Returns the total number of discovered tools; individual server failures
  * are logged and skipped. */
 int mcp_discover(McpSet *m, int timeout_ms);
+/* MCP_TIMEOUT (or FDX_MCP_TIMEOUT_MS) in ms, else `otherwise`. */
+int  mcp_start_timeout(int otherwise);
 
 int  mcp_tool_count(const McpSet *m);
 /* [{name, server, tool, description, input_schema}, ...] (owned array). */

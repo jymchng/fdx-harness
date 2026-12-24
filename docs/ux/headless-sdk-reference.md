@@ -14,23 +14,39 @@ CLI capture `docs/ux/captures/cli-help-fresh.txt` for the reference flags.
 fdx -p "summarize this repository"
 echo "summarize this repository" | fdx -p
 fdx -p - < prompt.txt
+git diff | fdx -p "review this change"
 ```
 
-The prompt is the next argument, or `-`, or stdin when no argument is given
-(and stdin is not a tty). In stream-json input mode stdin is the message
-stream (section 3).
+The prompt is the one argument that is not an option, wherever it stands
+(`fdx -p --output-format json "hi"`; after `--` it may begin with a dash). `-`
+or no argument reads it from stdin. With an argument and something piped in,
+both are sent: the argument first, then the text from stdin.
+
+- At most 10 MB is read from stdin; more is an error (exit 1), and so is input
+  that is not text. Name a file in the prompt instead.
+- With an argument, a pipe that says nothing for 3 seconds is left alone, with a
+  warning. `< /dev/null` skips the wait.
+- An option fdx does not know, a second prompt, or a `--resume` value that is
+  neither an id nor the name of a conversation is an error (exit 2), and nothing
+  is sent.
+
+All options: `cli-reference.md`. In stream-json input mode stdin is the message stream (section 3).
 
 ### Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | 0 | every turn completed successfully |
-| 1 | execution error: agent failed, timed out, session lost, resume target missing |
-| 2 | usage / bad input: unknown format, empty prompt, invalid session id, `--max-turns` value |
+| 1 | execution error: agent failed, timed out, session lost, resume target missing, output that could not be written, too much on stdin |
+| 2 | usage / bad input: unknown or unsupported option, unknown format, empty prompt, invalid session id, malformed tool rule, `--max-turns` value |
 | 130 | interrupted with Ctrl+C (the turn is interrupted, then the process exits) |
+| 129, 143 | ended by SIGHUP or SIGTERM: at once and without a result |
 
-A session is spawned for the run and stopped when it exits; the conversation
-stays persisted for `--resume` / `--continue` (section 6).
+A session is spawned for the run and stopped when it exits, with the commands it
+runs, also after a signal; when `fdx -p` itself is killed (SIGKILL), its session
+ends about five seconds later. The conversation stays persisted for `--resume` /
+`--continue` (section 6). A session that was already running, for example in
+another terminal, is used and not stopped.
 
 ## 2. Output formats (`--output-format`)
 
@@ -59,7 +75,8 @@ stays persisted for `--resume` / `--continue` (section 6).
 | subtype | is_error | when |
 | --- | --- | --- |
 | `success` | false | the turn finished |
-| `error_during_execution` | true | send failed, agent failed, timeout, lost session, interrupt |
+| `success` | true | the provider refused or failed; `result` says why. So look at `is_error`, not at `subtype` |
+| `error_during_execution` | true | send failed, timeout, lost session, interrupt; `result` holds what the agent had said, or the reason |
 | `error_max_turns` | true | a message arrived after `--max-turns` was reached |
 
 ### stream-json events
@@ -68,7 +85,7 @@ Every line is a JSON object. The first is always the init event:
 
 ```json
 {"type":"system","subtype":"init","session_id":"fa82a237","cwd":"/work/proj",
- "model":"fdx","permissionMode":"dontAsk",
+ "model":"my-model","permissionMode":"dontAsk",
  "tools":["Bash","Read","Write","Edit","Glob","Grep","LS","Agent","TaskOutput"],
  "mcp_servers":[],"apiKeySource":"none","uuid":"6b29e7a3-c0ba-4001-8000-6451b1900001"}
 ```
@@ -77,7 +94,7 @@ Each completed agent message is one assistant event:
 
 ```json
 {"type":"assistant","message":{"id":"msg_fa82a237_1","type":"message",
- "role":"assistant","model":"fdx",
+ "role":"assistant","model":"my-model",
  "content":[{"type":"text","text":"Hi ..."}],
  "stop_reason":"end_turn","usage":{"input_tokens":0,"output_tokens":0}},
  "parent_tool_use_id":null,"session_id":"fa82a237","uuid":"..."}
@@ -119,9 +136,10 @@ unlimited). In stream-json input mode the next message is read before the cap
 is checked: if one arrives after the cap, an `error_max_turns` result is
 emitted and the process exits 1. A one-shot text prompt is a single turn.
 
-Each turn waits up to `FDX_PRINT_TIMEOUT_MS` (default 120000) for the agent to
-finish; a timeout interrupts the turn, emits an `error_during_execution`
-result and exits 1.
+A turn may take as long as it needs, but it is given up when nothing at all was
+heard from the session for 15 minutes. `FDX_PRINT_TIMEOUT_MS` sets a limit for
+the whole turn instead. Both interrupt the turn, emit an
+`error_during_execution` result and exit 1.
 
 ## 5. Tool permissions
 
@@ -161,6 +179,9 @@ fdx -p "review src/" --allowed-tools "Read,Grep" --disallowed-tools "Bash(rm *)"
 A rule that fdx does not understand is named on stderr. An `ask` rule of the
 settings declines the call in every mode, also when `--allowed-tools` names it.
 
+A rule that fdx cannot read, or more than 64 of them, is a usage error: the run
+never starts with fewer rules than were given.
+
 Rules accept both the Claude Code tool name and the internal fdx name, so
 `Write` matches fdx's `create` and `Bash` matches `run`, `test.run`, `git.*`,
 etc. MCP tools are named `mcp__<server>__<tool>`.
@@ -168,19 +189,23 @@ etc. MCP tools are named `mcp__<server>__<tool>`.
 Every declined approval is listed in the `permission_denials` array of
 stream-json results (`{"tool_name":"Write","tool_input":{"target":"..."}}`).
 
-## 6. Sessions: `--session-id`, `--resume`, `--continue`
+## 6. Sessions: `--session-id`, `--resume`, `--continue`, `--fork-session`
 
 | Flag | Behaviour |
 | --- | --- |
-| `--session-id <id>` | run under this id (created if unknown) |
-| `--resume <id>` | reopen a saved (or live) conversation under its id |
+| `--session-id <id>` | run under this id (created if unknown); a UUID or 8 hex characters |
+| `--resume <id or name>` | reopen a saved (or live) conversation under its id |
 | `--continue` | reopen the most recent saved conversation in the project |
-| `--resume` (no id) | same as `--continue` in print mode |
+| `--resume` (no value) | same as `--continue` in print mode |
+| `--fork-session` | with the two above: go on in a copy under a new id |
+| `--name <name>` | name the session |
+| `--model <model>` | the model for this run |
 
 fdx session ids are 8 lowercase hex characters (`session_id` in every output
-event), not UUIDs. `--session-id` wins if several are given. The result's
-`session_id` is what a host passes to `--resume` on the next call, which is
-how a multi-call conversation keeps context.
+event). A UUID is accepted and goes by its first 8 characters. `--session-id`
+together with `--resume` or `--continue` needs `--fork-session` (it used to win
+silently). The result's `session_id` is what a host passes to `--resume` on the
+next call, which is how a multi-call conversation keeps context.
 
 ## 7. SDK surface
 
@@ -252,8 +277,9 @@ an MCP server instead (section 9).
 
 fdx is an MCP client for stdio servers configured in the `mcpServers` object of
 the same JSON settings chain as the rest of the configuration
-(`~/.config/fdx/settings.json`, project `.fdx/settings.json`, `.mcp.json`, ...;
-scopes user / project / local). Discovered tools are registered as
+(`~/.config/fdx/settings.json`, project `.fdx/settings.json` and
+`.fdx/settings.local.json`, `$FDX_SETTINGS`; scopes user / project / local). A
+`.mcp.json` file is not read. Discovered tools are registered as
 `mcp__<server>__<tool>` and are addressed by tool rules with that name.
 
 ```json
@@ -270,25 +296,41 @@ scopes user / project / local). Discovered tools are registered as
 
 Server names are sanitized to `[A-Za-z0-9_-]`. See `docs/ux/mcp-reference.md`
 for scopes, precedence, timeouts and the discovery handshake. `--mcp-config`
-and `--strict-mcp-config` flags are not implemented; configuration is read
-from the settings chain only.
+and `--strict-mcp-config` flags are not implemented and end with exit code 2;
+configuration is read from the settings chain only.
+
+In `fdx -p` the servers have 30 seconds to start, all at the same time
+(`MCP_TIMEOUT`, in ms); one that is not ready by then is left out of the run, and
+the log of the session says so. A server that exits during the run is started again at the next call of one of its tools; the call that it was working
+on fails. A call has no time limit unless `MCP_TOOL_TIMEOUT` (ms) sets one. A
+result is cut at 50,000 characters, with a note.
+
+### Settings of a project you have not trusted
+
+`fdx -p` asks no trust question. In a directory that is not trusted it **does
+use**, from the settings files of the project: the provider and its address, the
+model, the name of the variable that holds the key, `env`, and `mcpServers`,
+whose commands it **starts**. It does **not** use what would answer a permission
+question or turn a check off: allow rules, the permission mode, hooks. Deny and
+ask rules always count. So before you run `fdx -p` in a repository that somebody
+else wrote, read its `.fdx/` folder. The README has the whole table.
 
 ## 10. Parity table
 
 | Claude Code surface | fdx | Status |
 | --- | --- | --- |
-| `-p/--print`, prompt from stdin | `-p`, `-`, piped stdin | Match |
+| `-p/--print`, prompt from stdin | `-p`, `-`, piped stdin, both together | Match |
 | `--output-format text/json` | same result fields (`type`, `subtype`, `result`, `session_id`, `is_error`, `usage`, `num_turns`) | Match (usage counters are 0) |
 | `--output-format stream-json` | `system/init`, `assistant`, `result` events | Adapted (no partial/hook events yet) |
 | `--input-format text/stream-json` | same, multi-turn | Match for user text messages |
 | `--max-turns` | same, `error_max_turns` result | Match |
 | `--allowed-tools/--disallowed-tools` | same rule syntax, both name spellings | Adapted (no wildcard MCP server rules beyond glob) |
 | `--permission-mode`, `--dangerously-skip-permissions` | all six modes and `manual` | Same |
-| `--session-id`, `--resume`, `--continue` | same, 8-hex ids | Adapted (ids are not UUIDs) |
+| `--session-id`, `--resume`, `--continue`, `--fork-session`, `--name`, `--model` | same; UUIDs map to 8-hex ids | Adapted (output shows the 8-hex id) |
 | `--include-partial-messages`, `--include-hook-events`, `--replay-user-messages` | - | Missing |
-| `--json-schema`, `--max-budget-usd` | - | Missing |
+| `--json-schema`, `--max-budget-usd` | refused with exit code 2 | Missing |
 | IDE extension / `--ide` | protocol only | Missing |
-| MCP client config (`mcpServers`) | stdio discovery | Match for discovery; `--mcp-config` missing |
+| MCP client config (`mcpServers`) | stdio discovery, restart of a server that exited | Match for stdio; `--mcp-config` missing; a large result is cut, not saved to a file |
 
 ## 11. Verification
 
@@ -297,3 +339,7 @@ checks: text output and exit code, json result fields, prompt from stdin and
 `-`, stream-json event order and shape, two-message stream-json input,
 `--max-turns`, allowed/disallowed tool policy against a real approval, print
 session id and resume, invalid format handling, timeout and spawn failure.
+
+`python3 tests/test_print_run.py [name...]` (part of `make smoke`) runs them
+against a stand-in model: arguments, piped input, resume, live sessions, signals
+and what they leave behind, failures, lost output, MCP servers.

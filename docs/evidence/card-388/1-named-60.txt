@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.145
+ █  ✻   █  session-65f15809 ✓ · stand-in
+ ▜██████▛  /tmp/demo/p
+
+> hello
+
+● Hello from the stand-in. You said: hello
+✗ These settings restrict something and have no effect in
+  fdx:
+  sandbox.enabled (~/.config/fdx/settings.json): fdx has no
+  sandbox, commands run without one; use deny rules, or run
+  fdx in a container
+  availableModels (~/.config/fdx/settings.json): every model
+  can be chosen
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

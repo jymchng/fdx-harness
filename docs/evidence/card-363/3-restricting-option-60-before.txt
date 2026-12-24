@@ -1,0 +1,4 @@
+$ fdx --max-budget-usd 1 "tidy up"; echo "exit $?"
+fdx: '1' is not a directory
+exit 1
+$
