@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.140
+ █  ✻   █  session-aae2a1c3 ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-362/cap/demo
+
+> run: git push origin main
+⏺ Blocked by a hook: Bash · git push origin main  ✗
+  ⎿ Pushes go through the pipeline.
+
+● The command said: Error: PreToolUse:Bash hook error: [grep -q 'git push' && { echo 'Pushes go
+  through the pipeline.' >&2; exit 2; }; exit 0]: Pushes go through the pipeline.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

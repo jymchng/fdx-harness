@@ -144,6 +144,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "fdx-session: %s\n", err);
         return 2;
     }
+    sess.print_mode = print_mode;
     G_SESS = &sess;
 
     struct sigaction sa;

@@ -1742,11 +1742,18 @@ static void app_export_model_env(const Config *c) {
 /* Switch provider/model for this process, for sessions it starts and, when it
  * is idle, for the attached one. `session_only` leaves the process default
  * untouched and only updates the attached session (Claude's `s` in /model). */
-static void app_set_model_ex(App *ap, const char *prov, const char *model, int session_only) {
+static void app_set_model_ex(App *ap, const char *prov, const char *model, int session_only,
+                             const char *source) {
     if (!prov[0] || !model[0]) return;
     Config next = ap->cfg;
     resolve_model_config(&next, prov, model);
-    int live = ap->cur ? tui_set_model(ap->cur, &next) : -1;
+    char refused[512] = "";
+    int live = ap->cur ? tui_set_model(ap->cur, &next, source, model, refused, sizeof refused) : -1;
+    if (refused[0]) {
+        sys_msg_error(ap, xstrdupf("A PreModelSwitch hook blocked the switch to %s: %s",
+                                   next.default_model, refused));
+        return;
+    }
     const char *result;
     if (session_only) {
         result = live == 0 ? "session only"
@@ -1778,7 +1785,7 @@ static void app_reset_model_default(App *ap) {
 }
 
 static void app_set_model(App *ap, const char *prov, const char *model) {
-    app_set_model_ex(ap, prov, model, 0);
+    app_set_model_ex(ap, prov, model, 0, "command");
 }
 
 /* Apply the highlighted /model row. session_only leaves the process default
@@ -1819,7 +1826,7 @@ static void app_accept_model_popup(App *ap, int session_only) {
         }
         ap->hub_note_err = 0;
     } else {
-        app_set_model_ex(ap, prov, model, session_only);
+        app_set_model_ex(ap, prov, model, session_only, "picker");
     }
     app_popup_close(ap);
     ap->dirty = 1;
@@ -3535,6 +3542,12 @@ static void app_run_skill(App *ap, const Skill *sk, const char *arg) {
      * protocol here has user/assistant turns only); it is prefixed with the
      * skill name so the model can tell it apart from the user's own text. */
     char *injected = skills_render(sk, arg);
+    JVal *command = j_obj();
+    j_obj_set(command, "name", j_str(sk->name));
+    j_obj_set(command, "args", j_str(arg ? arg : ""));
+    j_obj_set(command, "source", j_str(sk->source == SKILL_SRC_USER ? "user" : "project"));
+    j_free(t->command);
+    t->command = command;
     int rc = app_send_user_message(ap, t, injected, NULL, 0);
     free(injected);
     if (rc != 0) return;
@@ -4101,6 +4114,7 @@ void app_do_command(App *ap, const char *line) {
         }
         ap->extra_dirs[ap->nextra_dirs++] = xstrdup(real);
         extra_dirs_reindex(ap);
+        if (ap->cur) tui_directory_added(ap->cur, real);
         sys_msg(ap, xstrdupf("Added %s to the @ picker (%zu files).", real, ap->nextra_files));
     } else if (!strcmp(cmd, "/terminal-setup")) {
         const char *prog = getenv("TERM_PROGRAM");
@@ -8801,6 +8815,7 @@ int app_run(App *ap) {
             if (!strcmp(pending->appr_kind, "question") && ap->mode != UX_MODE_DONT_ASK) guarded = 1;
             int decision;
             if (pd == PERM_DENY) decision = UX_DECIDE_DECLINE;
+            else if (pending->appr_must_ask && ap->mode != UX_MODE_DONT_ASK) decision = UX_DECIDE_ASK;
             else if (pd == PERM_ASK || guarded) decision = UX_DECIDE_ASK;   /* ask always prompts */
             else if (pd == PERM_ALLOW && !pending->appr_destructive) decision = UX_DECIDE_APPROVE;
             else decision = ux_mode_decide(ap->mode, is_edit, pending->appr_destructive);
@@ -8850,6 +8865,13 @@ int app_run(App *ap) {
 
         /* A session may push a theme change (or another client may). Apply it
          * only to the view that is showing, keeping other sessions' state. */
+        for (size_t i = 0; i < ap->nsess; i++) {
+            char *seq = ap->sess[i]->terminal_sequence;
+            if (!seq) continue;
+            ap->sess[i]->terminal_sequence = NULL;
+            if (hooks_terminal_sequence_ok(seq)) term_pass(seq);
+            free(seq);
+        }
         if (ap->cur && ap->cur->theme_dirty) {
             if (ux_theme_apply_name(ap->cur->theme) >= 0) ap->dirty = 1;
             ap->cur->theme_dirty = 0;

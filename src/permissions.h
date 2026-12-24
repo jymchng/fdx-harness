@@ -81,6 +81,7 @@ typedef struct Approval {
     char *reason;   /* human explanation */
     char *preview;  /* optional content/diff of the pending write */
     int destructive;
+    int must_ask;   /* a hook wants a person to look: no mode or rule answers */
     /* resolution (guarded by the owning agent's mutex) */
     int resolved;
     int allow;

@@ -33,6 +33,8 @@ void tui_free(TuiSession *t) {
     tui_detach(t);
     conv_free(&t->conv);
     ed_free(&t->ed);
+    free(t->terminal_sequence);
+    j_free(t->command);
     free(t->appr_tool);
     free(t->appr_title);
     free(t->appr_target);
@@ -101,6 +103,7 @@ static void approval_show(TuiSession *t, JVal *pl) {
     t->appr_plan_diff = NULL;
     t->plan_diff = 0;
     t->appr_destructive = j_as_bool(j_obj_get(pl, "destructive"), 0);
+    t->appr_must_ask = j_as_bool(j_obj_get(pl, "must_ask"), 0);
     t->appr_pending = 1;
     /* a subagent that asks does not stop the turn shown here */
     if (!j_as_bool(j_obj_get(pl, "worker"), 0)) t->status = AG_WAITING;
@@ -388,6 +391,13 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             snprintf(t->mode, sizeof t->mode, "%s",
                      j_as_str(j_obj_get(pl, "mode"), "default"));
             changed = 1;
+        } else if (!strcmp(ev, "hook.terminal")) {
+            /* only while it is news: events are replayed after an attach */
+            if (time(NULL) - (time_t)j_as_num(j_obj_get(pl, "at"), 0) < 10) {
+                free(t->terminal_sequence);
+                t->terminal_sequence = xstrdup(j_as_str(j_obj_get(pl, "sequence"), ""));
+                changed = 1;
+            }
         } else if (!strcmp(ev, "session.theme_changed")) {
             int override = j_as_bool(j_obj_get(pl, "override"), 0);
             /* A session-level override is not clobbered by a global change. */
@@ -432,6 +442,8 @@ int tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued) {
     JVal *pl = j_obj();
     j_obj_set(pl, "text", j_str(text));
     if (t->goal) j_obj_set(pl, "goal", j_str(t->goal));
+    if (t->command) j_obj_set(pl, "command", t->command);    /* consumed */
+    t->command = NULL;
     if (attachments && j_arr_len(attachments) > 0)
         j_obj_set(pl, "attachments", attachments);   /* consumed */
     int ok = 0;
@@ -716,7 +728,9 @@ JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn) {
 }
 
 /* Ask the attached session to switch provider/model (must be idle). */
-int tui_set_model(TuiSession *t, const Config *c) {
+int tui_set_model(TuiSession *t, const Config *c, const char *source, const char *requested,
+                  char *err, size_t errn) {
+    if (errn) err[0] = 0;
     if (!t->cl || !t->attached) return -1;
     JVal *pl = j_obj();
     j_obj_set(pl, "provider", j_str(c->provider));
@@ -725,11 +739,27 @@ int tui_set_model(TuiSession *t, const Config *c) {
         j_obj_set(pl, "base_url", j_str(c->provider_base_url));
     j_obj_set(pl, "dialect", j_str(c->dialect));
     j_obj_set(pl, "api_key_env", j_str(c->api_key_env));
+    j_obj_set(pl, "source", j_str(source));
+    j_obj_set(pl, "requested", j_str(requested));
     int ok = 0;
     JVal *resp = NULL;
-    int rc = ipc_client_request(t->cl, "session.set_model", pl, 1500, &ok, &resp);
+    /* the hooks of the session are asked first, and may take their time */
+    int wait = hooks_wanted(&c->hooks, HOOK_PRE_MODEL_SWITCH) ? 60000 : 1500;
+    int rc = ipc_client_request(t->cl, "session.set_model", pl, wait, &ok, &resp);
+    if (rc == 0 && !ok && errn && !strcmp(j_as_str(j_obj_get(resp, "error"), ""), "blocked"))
+        snprintf(err, errn, "%s", j_as_str(j_obj_get(resp, "message"), ""));
     j_free(resp);
     return (rc == 0 && ok) ? 0 : -1;
+}
+
+/* Tell the session of a directory the user added: its hooks may want to know. */
+void tui_directory_added(TuiSession *t, const char *dir) {
+    if (!t->cl || !t->attached || !t->is_controller) return;
+    JVal *pl = j_obj(), *resp = NULL;
+    j_obj_set(pl, "directory", j_str(dir));
+    int ok = 0;
+    ipc_client_request(t->cl, "session.directory_added", pl, 1500, &ok, &resp);
+    j_free(resp);
 }
 
 /* Rename a session. Uses the attached client when there is one, otherwise a

@@ -168,6 +168,12 @@ int sagent_revert_change(FdxSession *s, int index) {
 void sagent_clear_history(FdxSession *s) {
     Agent *a = s->agent;
     if (!a) return;
+    AgentHook h;
+    if (s->eng && agent_hook_begin(&h, &s->mgr, NULL, HOOK_SESSION_END, "clear")) {
+        agent_hook_str(&h, "reason", "clear");
+        agent_hook_fire(&h);
+        agent_hook_end(&h);
+    }
     pthread_mutex_lock(&a->mx);
     conv_clear(&a->conv);
     int idle = a->status != AG_WORKING && a->status != AG_WAITING;
@@ -353,7 +359,7 @@ void sagent_flush(FdxSession *s) {
 }
 
 int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal *attachments,
-                        const char *from, const char *reply_to, int *queued) {
+                        const char *from, const char *reply_to, const JVal *command, int *queued) {
     Agent *a = s->agent;
     if (!a) return -1;
     *queued = 0;
@@ -363,6 +369,15 @@ int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal 
      * image block; it must never enter the visible conversation or storage. */
     Sb prompt; sb_init(&prompt);
     Sb display; sb_init(&display);
+    /* the marks inside a prompt are fdx's own: a sender cannot write one */
+    while (*text == '\x01') text++;
+    const char *cmd = j_as_str(j_obj_get(command, "name"), "");
+    if (cmd[0] && !(from && *from)) {
+        const char *args = j_as_str(j_obj_get(command, "args"), "");
+        const char *source = j_as_str(j_obj_get(command, "source"), "");
+        if (!strpbrk(cmd, "\x01\x1f") && !strpbrk(args, "\x01\x1f") && !strpbrk(source, "\x01\x1f"))
+            sb_addf(&prompt, AGENT_HOOK_COMMAND "%s\x1f%s\x1f%s\x01", cmd, args, source);
+    }
     char *with_goal = ux_goal_prompt(goal, text);
     sb_add(&prompt, with_goal);
     free(with_goal);
@@ -439,10 +454,43 @@ int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal 
     return 0;
 }
 
+int sagent_rename(FdxSession *s, const char *name) {
+    size_t n = strlen(name);
+    if (!n || n >= sizeof s->task) return -1;
+    snprintf(s->task, sizeof s->task, "%s", name);
+    if (s->eng) s->eng->named = 1;
+    if (s->agent) {
+        pthread_mutex_lock(&s->agent->mx);
+        free(s->agent->task);
+        s->agent->task = xstrdup(name);
+        pthread_mutex_unlock(&s->agent->mx);
+    }
+    FdxSessionMeta meta;
+    if (meta_read(&s->rt, s->id, &meta) == 0) {
+        snprintf(meta.task, sizeof meta.task, "%s", name);
+        meta.last_active = time(NULL);
+        meta_write(&s->rt, &meta);
+    }
+    JVal *pl = j_obj();
+    j_obj_set(pl, "name", j_str(name));
+    sess_publish(s, "session.renamed", pl);
+    return 0;
+}
+
 void sagent_interrupt(FdxSession *s) {
     Agent *a = s->agent;
     if (!a) return;
     log_msg(LOG_INFO, "interrupt requested");
+    pthread_mutex_lock(&a->mx);
+    int waits = a->status == AG_WAITING, works = waits || a->status == AG_WORKING;
+    pthread_mutex_unlock(&a->mx);
+    AgentHook h;
+    if (works && s->eng && agent_hook_begin(&h, &s->mgr, NULL, HOOK_INTERRUPT, "user")) {
+        agent_hook_str(&h, "source", "user");
+        agent_hook_str(&h, "reason", waits ? "permission_denied" : "stop");
+        agent_hook_str(&h, "via", s->print_mode ? "client" : "terminal");
+        agent_hook_send(&h);
+    }
     mgr_cancel(a);
     s->run_queue = 1;         /* what the person queued goes next */
     sess_sync_state(s);
@@ -716,6 +764,11 @@ static void pump_worker_status(FdxSession *s) {
 
 /* engine internal events -> protocol events (PRD 14.2 event streaming) */
 void sess_engine_bridge(void *ud, const char *event, JVal *payload) {
+    if (!strcmp(event, "hook.title")) {         /* a hook names the session */
+        sagent_rename(ud, j_as_str(j_obj_get(payload, "name"), ""));
+        j_free(payload);
+        return;
+    }
     sess_publish((FdxSession *)ud, event, payload);
 }
 
@@ -730,6 +783,7 @@ static JVal *approval_payload(const Agent *a, const Approval *req) {
     j_obj_set(pl, "reason", j_str(req->reason));
     if (req->preview) j_obj_set(pl, "preview", j_str(req->preview));
     j_obj_set(pl, "destructive", j_bool(req->destructive));
+    if (req->must_ask) j_obj_set(pl, "must_ask", j_bool(1));
     j_obj_set(pl, "kind", j_str(req->kind[0] ? req->kind : "tool"));
     if (req->plan) j_obj_set(pl, "plan", j_str(req->plan));
     return pl;

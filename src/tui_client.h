@@ -43,6 +43,10 @@ typedef struct TuiSession {
     /* pending approval payload (agent.approval_required) */
     char *appr_tool, *appr_title, *appr_target, *appr_reason, *appr_preview;
     int appr_destructive;
+    int appr_must_ask;        /* a hook wants the user himself to answer */
+    char *terminal_sequence;  /* a hook's, to be written to the terminal */
+    JVal *command;            /* the slash command the next message comes from;
+                                 tui_send() takes it */
     int appr_pending;
     char appr_kind[16];        /* "tool" or "plan" */
     char *appr_plan;          /* plan text for plan approvals */
@@ -110,7 +114,10 @@ JVal *tui_todos(TuiSession *t);
 /* compact the provider history for /compact [focus]; owned stats or NULL */
 JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn);
 int  tui_rename(TuiSession *t, const char *socket_path, const char *name);
-int  tui_set_model(TuiSession *t, const Config *c);
+/* `err`: why a hook of the session refused, else "". */
+int  tui_set_model(TuiSession *t, const Config *c, const char *source, const char *requested,
+                   char *err, size_t errn);
+void tui_directory_added(TuiSession *t, const char *dir);
 /* Set the session-owned permission mode; 0 only when the session accepted. */
 int  tui_set_mode(TuiSession *t, const char *mode);
 /* Add a "deny" or "ask" rule to a running session, attached or not, which

@@ -280,6 +280,8 @@ int sess_run(FdxSession *s) {
     }
     if (s->eng) {
         s->eng->start_source = restored ? "resume" : "startup";
+        s->eng->print_mode = s->print_mode;
+        agent_hooks_start(&s->mgr);
         s->eng->ep = epersist_open(s->project, s->id);
         int engine_restored = epersist_load(s->eng);
         if (engine_restored)
@@ -378,6 +380,7 @@ int sess_run(FdxSession *s) {
             engine_pump(s->eng, sess_engine_bridge, s);
             pm_pump(s->eng->pm);
         }
+        agent_hooks_tick(&s->mgr);
         sess_sync_state(s);
         /* Crash durability for the flat backend: snapshot at turn
          * boundaries, and every few seconds while an agent works (below). */
@@ -422,6 +425,7 @@ int sess_run(FdxSession *s) {
         if (busy) mgr_cancel(s->agent);
     }
     mgr_reap_finished(&s->mgr);
+    if (s->eng) agent_hooks_stop(&s->mgr, "other");     /* before what they use goes */
     sagent_save_all(s);
     if (s->mcp) { mcp_set_free(s->mcp); s->mcp = NULL; }
     if (s->eng) {

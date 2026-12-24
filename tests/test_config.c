@@ -12,6 +12,70 @@
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
 
+static void put(const char *path, const char *text) {
+    FILE *f = fopen(path, "w");
+    CHECK(f != NULL);
+    if (f) { fputs(text, f); fclose(f); }
+}
+
+/* Claude Code's settings files: the hooks in them count, in one fixed order,
+ * and nothing else is read from them yet. */
+static void test_claude_files(void) {
+#define ONE_HOOK(name) "{\"model\":\"m-" name "\",\"hooks\":{\"Stop\":[{\"hooks\":[" \
+        "{\"type\":\"command\",\"command\":\"" name "\"}]}]}}"
+    char *keep = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
+    unsetenv("FDX_SETTINGS"); unsetenv("CLAUDE_CONFIG_DIR"); unsetenv("FDX_TRUST_PROJECT_HOOKS");
+    setenv("HOME", "/tmp/fdx_claude_home", 1);
+    system("rm -rf /tmp/fdx_claude_home /tmp/fdx_claude_proj; mkdir -p /tmp/fdx_claude_home/.claude "
+           "/tmp/fdx_claude_home/.config/fdx /tmp/fdx_claude_home/moved /tmp/fdx_claude_proj/.claude /tmp/fdx_claude_proj/.fdx");
+    static const char *const WANT[] = {
+        "/tmp/fdx_claude_home/.claude/settings.json", "/tmp/fdx_claude_home/.config/fdx/settings.json",
+        "/tmp/fdx_claude_proj/.claude/settings.json", "/tmp/fdx_claude_proj/.fdx/settings.json",
+        "/tmp/fdx_claude_proj/.claude/settings.local.json", "/tmp/fdx_claude_proj/.fdx/settings.local.json" };
+    put(WANT[0], ONE_HOOK("a")); put(WANT[2], ONE_HOOK("c")); put(WANT[3], ONE_HOOK("d")); put(WANT[4], ONE_HOOK("e"));
+    SettingsFile f[FDX_SETTINGS_FILES];
+    CHECK(config_settings_files("/tmp/fdx_claude_proj", f) == 6);
+    for (int i = 0; i < 6; i++) CHECK(!strcmp(f[i].path, WANT[i]) && f[i].claude == !(i % 2));
+    CHECK(config_settings_files(NULL, f) == 2);
+
+    static Config c;
+    config_defaults(&c);
+    config_load_settings(&c, "/tmp/fdx_claude_proj", PROJECT_TRUSTED);
+    CHECK(c.hooks.n == 4 && !strcmp(c.hooks.h[0]->command, "a") && !strcmp(c.hooks.h[3]->command, "e"));
+    CHECK(!strcmp(c.default_model, "m-d"));
+    CHECK(hooks_trusted(&c.hooks, HOOK_SRC_PROJECT));       /* trust in the folder is enough */
+    for (int level = PROJECT_UNTRUSTED; level <= PROJECT_PRINT; level++) {
+        config_defaults(&c);
+        config_load_settings(&c, "/tmp/fdx_claude_proj", level);
+        CHECK(!hooks_trusted(&c.hooks, HOOK_SRC_PROJECT) && !hooks_trusted(&c.hooks, HOOK_SRC_LOCAL));
+        CHECK(hooks_trusted(&c.hooks, HOOK_SRC_USER));
+    }
+    /* the user said no: a project cannot say yes */
+    put(WANT[1], "{\"trustProjectHooks\":false}");
+    put(WANT[3], "{\"trustProjectHooks\":true}");
+    config_load_settings(&c, "/tmp/fdx_claude_proj", PROJECT_TRUSTED);
+    CHECK(!hooks_trusted(&c.hooks, HOOK_SRC_PROJECT));
+    /* the last file that says something about disableAllHooks decides, and a
+     * project nobody trusts says nothing */
+    put(WANT[0], "{\"disableAllHooks\":true}");
+    config_load_settings(&c, "/tmp/fdx_claude_proj", PROJECT_TRUSTED);
+    CHECK(c.hooks.disabled);
+    put(WANT[2], "{\"disableAllHooks\":false}");
+    config_load_settings(&c, "/tmp/fdx_claude_proj", PROJECT_TRUSTED);
+    CHECK(!c.hooks.disabled);
+    put(WANT[0], "{\"disableAllHooks\":false}");
+    put(WANT[2], "{\"disableAllHooks\":true}");
+    config_load_settings(&c, "/tmp/fdx_claude_proj", PROJECT_UNTRUSTED);
+    CHECK(!c.hooks.disabled);
+    setenv("CLAUDE_CONFIG_DIR", "/tmp/fdx_claude_home/moved", 1);
+    config_settings_files(NULL, f);
+    CHECK(!strcmp(f[0].path, "/tmp/fdx_claude_home/moved/settings.json"));
+    unsetenv("CLAUDE_CONFIG_DIR");
+    system("rm -rf /tmp/fdx_claude_home /tmp/fdx_claude_proj");
+    if (keep) setenv("HOME", keep, 1);
+    free(keep);
+}
+
 /* A cloned project's own files: what they may do at each level of trust. */
 static void test_project_level(void) {
     static const char *const FILES[] = { "settings.json", "settings.local.json" };
@@ -89,6 +153,7 @@ static void test_project_level(void) {
 
 int main(void) {
     test_project_level();
+    test_claude_files();
     /* defaults */
     Config c;
     config_defaults(&c);
@@ -194,20 +259,14 @@ int main(void) {
     CHECK(strcmp(c.provider, "anthropic") == 0);            /* env block */
     CHECK(strcmp(c.provider_base_url, "http://flag") == 0);
     /* hooks merge across all four sources, each tagged with its origin */
-    CHECK(c.hooks.ngroups == 4);
-    CHECK(c.hooks.trust_project == 1);                      /* project approved */
-    CHECK(hooks_configured(&c.hooks, HOOK_PRE_TOOL_USE));
-    CHECK(hooks_configured(&c.hooks, HOOK_POST_TOOL_USE));
-    CHECK(hooks_configured(&c.hooks, HOOK_STOP));
-    CHECK(!strcmp(c.hooks.groups[0].matcher, "Bash"));
-    CHECK(c.hooks.groups[0].source == HOOK_SRC_USER);
-    CHECK(c.hooks.groups[0].cmds[0].timeout_seconds == 5);
-    CHECK(c.hooks.groups[1].source == HOOK_SRC_PROJECT);
-    CHECK(!strcmp(c.hooks.groups[1].matcher, "Write"));
-    CHECK(c.hooks.groups[1].cmds[0].timeout_seconds == 7);
-    CHECK(c.hooks.groups[2].event == HOOK_STOP);
-    CHECK(c.hooks.groups[2].source == HOOK_SRC_LOCAL);
-    CHECK(c.hooks.groups[3].source == HOOK_SRC_EXPLICIT);
+    CHECK(c.hooks.n == 4);
+    CHECK(c.hooks.trust_project == 1);
+    CHECK(c.hooks.h[0]->source == HOOK_SRC_USER && !strcmp(c.hooks.h[0]->matcher, "Bash"));
+    CHECK(c.hooks.h[0]->timeout_seconds == 5);
+    CHECK(c.hooks.h[1]->source == HOOK_SRC_PROJECT && !strcmp(c.hooks.h[1]->matcher, "Write"));
+    CHECK(c.hooks.h[1]->timeout_seconds == 7);
+    CHECK(c.hooks.h[2]->event == HOOK_STOP && c.hooks.h[2]->source == HOOK_SRC_LOCAL);
+    CHECK(c.hooks.h[3]->source == HOOK_SRC_EXPLICIT);
 
     unsetenv("FDX_SETTINGS"); unsetenv("FDX_PROVIDER");
     config_defaults(&c);
@@ -215,10 +274,10 @@ int main(void) {
     CHECK(strcmp(c.default_model, "local-model") == 0);     /* local wins */
     CHECK(strcmp(c.provider_base_url, "http://local") == 0);
     CHECK(strcmp(c.provider, "anthropic") == 0);            /* env block re-applied */
-    CHECK(c.hooks.ngroups == 3);                            /* no explicit file */
+    CHECK(c.hooks.n == 3);                            /* no explicit file */
     /* reloading the same files replaces, never duplicates, their hooks */
     config_load_settings(&c, "/tmp/fdx_test_proj", PROJECT_TRUSTED);
-    CHECK(c.hooks.ngroups == 3);
+    CHECK(c.hooks.n == 3);
     unsetenv("FDX_PROVIDER");
 
     setenv("FDX_MODEL", "shell-model", 1);                   /* env wins */

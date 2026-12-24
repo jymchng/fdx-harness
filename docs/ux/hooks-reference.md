@@ -1,172 +1,243 @@
 # Hooks reference
 
-Source of truth: `src/engine/hooks.c` / `src/engine/hooks.h` (dispatch),
-`src/config.c` (settings parsing), `src/agent/engine.c` (`PreToolUse` /
-`PostToolUse` / `Stop` call sites) and `src/app.c` (`/hooks`).
+A hook is a command of yours that runs when something happens in a session. It
+reads one JSON object on stdin and answers with its exit code, or with JSON on
+stdout. The settings, events, inputs and answers are those of Claude Code as its
+public documentation describes them, so a settings file written for Claude Code
+works in fdx as it is. What differs is listed at the end.
 
-Hooks are user-defined shell commands that run at lifecycle points of an
-agent turn. They use the Claude Code settings shape and exit-code contract,
-so an existing `"hooks"` block can be dropped into an fdx settings file.
+Source: `src/engine/hooks.c` (parsing, running, reading the answer),
+`src/agent/agent_hooks.c` and `src/agent/engine.c` (where the events happen),
+`src/config.c` (the files). Tests: `tests/test_hooks.c`, `tests/hooks_events.py`.
 
-## Settings schema
+## Settings files
 
-The `"hooks"` key is read from every file in the normal settings chain
-(low to high precedence):
+`config_settings_files()` in `src/config.c` is the one list, from low to high:
 
-1. `~/.config/fdx/settings.json` (`user`)
-2. `<project>/.fdx/settings.json` (`project`)
-3. `<project>/.fdx/settings.local.json` (`local`)
-4. `$FDX_SETTINGS` (`explicit`)
+| File | Shown as | Runs |
+| :- | :- | :- |
+| `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR/settings.json`) | `user` | always |
+| `~/.config/fdx/settings.json` | `user` | always |
+| `<project>/.claude/settings.json` | `project` | in a trusted project |
+| `<project>/.fdx/settings.json` | `project` | in a trusted project |
+| `<project>/.claude/settings.local.json` | `local` | in a trusted project |
+| `<project>/.fdx/settings.local.json` | `local` | in a trusted project |
+| `$FDX_SETTINGS` | `explicit` | always |
+
+From Claude Code's files fdx takes `hooks`, `disableAllHooks` and
+`trustProjectHooks`; the other keys in them are not read yet. The hooks of all
+files are added up. The same handler in two files runs once. A session reads the
+files when it starts.
+
+- `"disableAllHooks": true` switches every hook off. In a project that is not
+  trusted it has no effect.
+- `"trustProjectHooks": false` in your own settings keeps project hooks off even
+  in a trusted project; `true` there (or `FDX_TRUST_PROJECT_HOOKS=1`) runs them
+  in every project. A project file cannot give itself this permission.
+
+Something fdx does not know (an event, a field, a handler type) is a warning in
+`/hooks` and in the session's log. The rest of the file still counts.
+
+## A handler
 
 ```json
 {
   "hooks": {
     "PreToolUse": [
-      {
-        "matcher": "Bash|Write",
+      { "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "my-script.sh", "timeout": 30 }
-        ]
-      }
-    ],
-    "Stop": [
-      { "hooks": [ { "type": "command", "command": "check.sh" } ] }
+          { "type": "command", "if": "Bash(git push *)", "command": "scripts/guard.sh", "timeout": 30 }
+        ] }
     ]
   }
 }
 ```
 
-- `matcher` is optional. Empty, absent or `"*"` matches every tool; otherwise
-  it is a POSIX extended regular expression matched against the tool name.
-  An invalid regex falls back to an exact string comparison.
-- `hooks` is an array of command hooks. `type` defaults to `"command"`;
-  other types are ignored. `timeout` is in seconds (default 60, capped at
-  3600).
-- Groups from all files are merged in load order. Reloading a file replaces
-  its previous groups instead of duplicating them. At most 32 groups and 4
-  commands per group are kept.
-- `"trustProjectHooks": true` (normally in the user settings file) permits
-  project/local hooks to run; see Trust below.
+| Field | Meaning |
+| :- | :- |
+| `type` | `command`. `http`, `mcp_tool`, `prompt` and `agent` are recognised and not run yet: `/hooks` says so |
+| `command` | run with `/bin/sh -c`; with `args` it is a program and starts without a shell. `${CLAUDE_PROJECT_DIR}` is replaced |
+| `args` | the arguments, each passed as it is |
+| `if` | a permission rule; tool events only. A command that cannot be taken apart runs the hook |
+| `timeout` | seconds. The default is 600; 30 for `UserPromptSubmit`, `PreModelSwitch`, `PostModelSwitch` and `Interrupt`; 1.5 for `SessionEnd` (`CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS`), where a timeout of your own counts up to 60 |
+| `statusMessage` | shown while the hook of a tool call runs |
+| `async` | do not wait. What it prints reaches the model with the next request |
+| `asyncRewake` | as `async`; exit code 2 starts a turn if the session is idle |
+| `onFailure` | `"block"`: a hook that fails or times out blocks |
+
+**Matchers.** Empty, absent or `*`: everything. Letters, digits, `_`, `-`, spaces,
+`,` and `|` only: a list of whole names (`Edit|Write`). Anything else: a regular
+expression that may match anywhere (`mcp__.*`). An expression this system cannot
+evaluate, such as a look-ahead, runs the hook every time and gives a warning.
+
+All hooks that match run side by side. Every one gets the input as it was at the
+start. A hook that hangs is ended with everything it started when its time is
+over, or at once on Esc.
 
 ## Events
 
-All documented event names are parsed so `/hooks` can show them, but only
-these are dispatched:
+| Event | When | Matcher | Exit code 2 |
+| :- | :- | :- | :- |
+| `SessionStart` | before the first prompt | `startup`, `resume`, `clear`, `compact` | shown to you |
+| `InstructionsLoaded` | with `SessionStart`, for each instruction file | `session_start`, `compact` | ignored |
+| `UserPromptSubmit` | a prompt is about to go to the model, also one from another session | - | refuses the prompt |
+| `UserPromptExpansion` | a skill command became a prompt | the command | refuses the prompt |
+| `PreToolUse` | before a tool call | the tool | refuses the call |
+| `PermissionRequest` | the user would be asked, or the call refused because nobody can be | the tool | shown to you; use JSON |
+| `PostToolUse` | a tool call succeeded | the tool | the model reads stderr |
+| `PostToolUseFailure` | a tool call failed | the tool | the model reads stderr |
+| `PostToolBatch` | every call of one reply has a result | - | ends the turn |
+| `Notification` | a question has been open for 6 seconds; a session has waited for a minute | `permission_prompt`, `idle_prompt` | ignored |
+| `SubagentStart` | a subagent begins | the agent type | shown to you |
+| `SubagentStop` | a subagent is done | the agent type | sends it back to work |
+| `Stop` | the turn is over | - | sends the agent back to work |
+| `StopFailure` | the turn ended because the provider failed | `rate_limit`, `authentication_failed`, `billing_error`, `model_not_found`, `invalid_request`, `server_error`, `unknown` | ignored |
+| `Interrupt` | the turn was interrupted | `user`, `system` | ignored |
+| `PreCompact` | before a compaction | `manual`, `auto` | keeps the conversation as it is |
+| `PostCompact` | after it | `manual`, `auto` | shown to you |
+| `PreModelSwitch` | before `/model` changes the model of the session | the new model | keeps the model; so does a timeout |
+| `PostModelSwitch` | after it | the new model | shown to you |
+| `FileChanged` | a watched file changed, was made or removed | the names of the files, separated by `\|` | shown to you |
+| `DirectoryAdded` | `/add-dir` | `slash_command` | ignored |
+| `SessionEnd` | the session process ends (`other`), `/clear` (`clear`) | the reason | shown to you |
 
-| Event | When | Can block |
-| :- | :- | :- |
-| `PreToolUse` | before every tool execution (including `spawn_agent` / `wait_agent` / `stop_agent`) | yes, exit 2 |
-| `PostToolUse` | after the tool returned | no |
-| `Stop` | when the agent's turn ends | yes, exit 2 |
-| `SessionStart` | before the session's first prompt: `startup`, `resume` (the session process was started again) or `clear` (after `/clear`) | no |
+These are accepted and listed, and never happen in fdx:
 
-The other documented names (`UserPromptSubmit`, `Notification`,
-`SubagentStop`, `PreCompact`, `SessionEnd`) are accepted and
-listed but not dispatched yet.
-
-## SessionStart
-
-The matcher is compared with the source (`startup`, `resume`, `clear`), which
-the payload has as `source`; there is no `tool_name`. What a hook that exits 0
-prints is context for the model: `hookSpecificOutput.additionalContext` when it
-is a JSON object, else the plain text, together at most 10,000 bytes. It goes in
-front of the first prompt and is shown as hook activity, not as a message.
-Subagents do not run these hooks. Difference from Claude Code: the hooks run
-with the first prompt, not when the empty session opens.
-
-## Tool names
-
-Matchers and `tool_name` use Claude Code-compatible names. fdx's internal
-tool names map as follows:
-
-| fdx tools | hook `tool_name` |
+| Event | Why |
 | :- | :- |
-| `run`, `test.run`, `build.run`, `lint.run`, `format.run`, `diagnostics.collect`, `git*`, `terminal.*` | `Bash` |
+| `Setup` | there are no `--init` and `--maintenance` options |
+| `PreSkillShellCommand` | skills do not run commands while they load |
+| `MessageDisplay` | not done: a hook cannot replace text on the screen |
+| `PermissionDenied` | there is no classifier that refuses calls in auto mode |
+| `TaskCreated`, `TaskCompleted` | there is a todo list, no tasks of this kind |
+| `TeammateIdle` | there are no agent teams |
+| `ConfigChange` | a session reads its settings files only when it starts |
+| `CwdChanged` | every command starts in the project directory |
+| `WorktreeCreate`, `WorktreeRemove` | not done: fdx makes worktrees only for its own agents, with git |
+| `Elicitation`, `ElicitationResult` | questions from MCP servers are not supported |
+
+## Input
+
+Every event has `session_id`, `transcript_path`, `cwd` and `hook_event_name`, and
+where they are known `prompt_id`, `permission_mode`, `agent_id` and `agent_type`
+(only inside a subagent). Besides that:
+
+| Event | Fields |
+| :- | :- |
+| `SessionStart` | `source`, `model`, `session_title` |
+| `InstructionsLoaded` | `file_path`, `memory_type` (`User`, `Project`, `Local`), `load_reason` |
+| `UserPromptSubmit` | `prompt`, `session_title` (a name you gave the session), `attachments` (`type`, `media_type`). For a skill command the prompt is the line as you typed it |
+| `UserPromptExpansion` | `prompt`, `expansion_type`, `command_name`, `command_args`, `command_source` |
+| `PreToolUse` | `tool_name`, `tool_input`, `tool_use_id`; `mcp_server` for MCP tools |
+| `PermissionRequest` | `tool_name`, `tool_input`, `permission_suggestions` |
+| `PostToolUse` | as `PreToolUse`, and `tool_response`, `duration_ms` |
+| `PostToolUseFailure` | as `PreToolUse`, and `error`, `is_interrupt`, `duration_ms` |
+| `PostToolBatch` | `tool_calls`: a list of `tool_name`, `tool_input`, `tool_use_id`, `tool_response` |
+| `Notification` | `message`, `notification_type` |
+| `Stop`, `SubagentStop` | `stop_hook_active`, `last_assistant_message`, `background_tasks`, `session_crons` (always empty) |
+| `StopFailure` | `error`, `error_details`, `last_assistant_message` |
+| `Interrupt` | `source`, `reason`, `via` |
+| `PreCompact` | `trigger`, `custom_instructions` |
+| `PostCompact` | `trigger`, `compact_summary` |
+| `PreModelSwitch`, `PostModelSwitch` | `from_model`, `to_model`, `requested_model`, `source`, `context_tokens` |
+| `FileChanged` | `file_path`, `event` (`change`, `add`, `unlink`) |
+| `DirectoryAdded` | `directory`, `source` |
+| `SessionEnd` | `reason` |
+
+**Tool names** are Claude Code's:
+
+| fdx | `tool_name` |
+| :- | :- |
+| `run`, `test.run`, `build.run`, `lint.run`, `format.run`, `diagnostics.collect`, `git.*`, `terminal.*` | `Bash` |
 | `read`, `fs.read`, `fs.stat` | `Read` |
 | `write`, `create`, `fs.write`, `fs.create` | `Write` |
 | `edit`, `fs.edit`, `fs.patch` | `Edit` |
 | `list`, `fs.list` | `Glob` |
 | `search`, `fs.search` | `Grep` |
-| `spawn_agent`, `wait_agent`, `stop_agent` | unchanged |
+| `spawn_agent` | `Agent` (a matcher `spawn_agent` or `Task` works, too) |
 | `mcp__<server>__<tool>` | unchanged |
 
-So `"matcher": "Bash|Write"` also covers fdx's `run` and `create`.
-
-## stdin payload
-
-Every command receives one JSON object on stdin:
-
-```json
-{
-  "hook_event_name": "PreToolUse",
-  "session_id": "abcd1234",
-  "transcript_path": "",
-  "cwd": "/path/to/project",
-  "stop_hook_active": false,
-  "tool_name": "Write",
-  "tool_input": { "file_path": "notes.txt", "content": "..." },
-  "tool_response": "..."
-}
-```
-
-- `tool_input` is always an object with tool-specific keys (`command`,
-  `file_path`, `content`, `old_string`, `new_string`, `prompt`, ...).
-- `tool_response` is only present for `PostToolUse`; fdx tool results are
-  text, so it is a JSON string (Claude Code may send a structured value).
-- `stop_hook_active` is true while a turn continues because a `Stop` hook
-  exited 2.
-- `transcript_path` is currently empty: fdx has no Claude-style transcript
-  file. This is a deliberate difference.
+`tool_response` is an object for `Bash` (`stdout`, `stderr`, `interrupted`,
+`isImage`; fdx puts both streams into `stdout`), `Read` (`type`, `file`), `Write`
+and `Edit` (`filePath`, `success`, `message`), and text for the others. **Agent
+types**: `researcher` is `Explore`, `planner` `Plan`, `coder` `general-purpose`,
+`reviewer` `code-reviewer`, `tester` `test-runner`; a matcher may name either.
 
 ## Exit codes
 
 | Exit | Effect |
 | :- | :- |
-| `0` | proceed |
-| `2` | `PreToolUse`: block the call; stderr becomes the tool result shown to the model. `Stop`: keep the turn going with stderr as feedback (at most 3 consecutive continuations). `PostToolUse`: cannot block; stderr is reported. |
-| other non-zero | non-blocking error: the tool still runs, the output is shown in the transcript |
-| timeout | the process group is killed and reported as exit 124 |
+| `0` | go on. stdout is read as JSON if it is an object; plain text is context for the model for `SessionStart`, `UserPromptSubmit`, `UserPromptExpansion` and `PostModelSwitch`, and instructions for the summary for `PreCompact` |
+| `2` | the column in the table above |
+| other, a timeout, a command that cannot start | "... hook failed" with the first lines of stderr in the conversation. The action goes on, unless `onFailure` is `block` |
 
-Hook stdout/stderr and the exit code are added to the transcript as activity
-messages. Output is capped at 64 KiB per stream.
+A hook that succeeds and says nothing leaves no line.
+
+## JSON answers
+
+For every event: `continue` (`false` ends the turn), `stopReason`,
+`systemMessage` (shown to you), `terminalSequence` (window title, notification or
+bell, nothing else), `suppressOutput`.
+
+| Event | Answer |
+| :- | :- |
+| `UserPromptSubmit`, `UserPromptExpansion` | `decision: "block"` with `reason`, `suppressOriginalPrompt`, `additionalContext`, `sessionTitle` |
+| `PreToolUse` | `permissionDecision` (`allow`, `ask`, `deny`, `defer`), `permissionDecisionReason`, `updatedInput`, `additionalContext` |
+| `PermissionRequest` | `decision`: `behavior` (`allow`, `deny`), `updatedInput`, `updatedPermissions`, `message`, `interrupt` |
+| `PostToolUse` | `decision: "block"` with `reason`, `additionalContext`, `updatedToolOutput` |
+| `PostToolUseFailure`, `PostToolBatch`, `SubagentStart`, `PostModelSwitch` | `additionalContext`; `PostToolBatch` also `decision` |
+| `Stop`, `SubagentStop` | `decision: "block"` with `reason`, `additionalContext`: both send the agent back |
+| `PreCompact`, `PreModelSwitch` | `decision: "block"`; `PreModelSwitch` also `permissionDecision` |
+| `SessionStart` | `additionalContext`, `sessionTitle`, `watchPaths`, `initialUserMessage` (only `fdx -p`) |
+| `FileChanged` | `watchPaths` |
+
+- Where hooks disagree, `deny` beats `defer`, `ask` and `allow`, in this order.
+- Text for the model is wrapped in a system reminder. More than 10,000 characters
+  go into a file, and the model gets the beginning and the path.
+- After 8 rounds in a row without a tool call a `Stop` hook no longer keeps the
+  agent at work (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`).
+
+### What a hook cannot do
+
+No hook gets past a `deny` rule, and after `updatedInput` the rules look at the
+new input. "allow" from `PreToolUse` counts only where no rule says otherwise:
+`ask` rules, the questions about destructive commands and protected files, and
+plan mode stay. "ask" is stronger than the mode and every `allow` rule; in
+`fdx -p`, where nobody can answer, the call is refused. A `PermissionRequest` hook
+answers a question in place of the user; `updatedPermissions` knows `addRules`
+and `setMode`, holds for the session and cannot switch to `bypassPermissions`.
 
 ## Environment
 
-Hook processes run with `/bin/sh -c` in the project root and receive:
-
-- `CLAUDE_PROJECT_DIR` set to the project root;
-- the parent environment with credential-looking variables removed
-  (names containing `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `API_KEY`,
-  `APIKEY`, `CREDENTIAL` or `PRIVATE_KEY`).
+- the working directory is the agent's; `CLAUDE_PROJECT_DIR` is the project;
+- `CLAUDE_ENV_FILE` for `SessionStart` and `FileChanged`: what they append to it
+  runs before every command of the session;
+- variables that look like credentials are removed (names with `TOKEN`, `SECRET`,
+  `PASSWORD`, `PASSWD`, `API_KEY`, `APIKEY`, `CREDENTIAL` or `PRIVATE_KEY`).
 
 ## Trust
 
-A settings file in a checked-out repository is untrusted input. `project`
-and `local` hooks are therefore **listed but not executed** until the user
-approves them:
-
-- `"trustProjectHooks": true` in settings (a project file can say so only when the
-  directory is trusted, see `fdx trust`), or
-- `FDX_TRUST_PROJECT_HOOKS=1` in the environment.
-
-`user` and `explicit` (`$FDX_SETTINGS`) hooks run without an extra prompt.
-Skipped hooks produce a warning in the transcript and `/hooks` marks them
-`untrusted, not run`. This satisfies the fdx security model with a static
-approval instead of an interactive prompt.
-
-## /hooks
-
-`/hooks` prints the configured groups per event with their matcher, source
-(`user`, `project`, `local`, `explicit`), timeout and trust status. It is a
-read-only view (matching Claude Code's `/hooks` discovery command).
+A settings file in a repository somebody sent you is a program. Hooks of a
+project run once you trust its directory (`/trust`, `fdx trust`). Until then they
+are listed in `/hooks`, do not run, and the session says so once. This holds for
+`fdx -p`, too.
 
 ## Known differences from Claude Code
 
-- Only `PreToolUse`, `PostToolUse` and `Stop` are dispatched.
-- Project/local hooks are disabled until trusted instead of approved in an
-  interactive dialog.
-- `transcript_path` is empty and `tool_response` is a string.
-- Skill-scoped hooks (`hooks:` in SKILL.md frontmatter) are not loaded; only
-  settings-file hooks are.
-- The advanced JSON-output control protocol and async hooks are not
-  implemented: only the exit-code contract described above.
+- `fdx -p` does not take the directory for trusted.
+- Handler types other than `command` do not run yet.
+- `transcript_path` is empty: fdx has no transcript file in that format.
+- Credentials are not in the environment of a hook.
+- `SessionStart` runs with the first prompt, not when the empty session opens.
+- `PreModelSwitch`: "ask" refuses the switch, there is no question for it; the
+  fields about the prompt cache and its price are not there. A model restored
+  with a session runs no `PostModelSwitch`.
+- `PermissionRequest` also runs for a call that `fdx -p --allowed-tools` is going to
+  allow: the session does not know that list.
+- `updatedPermissions` other than `addRules` and `setMode` are ignored, and
+  nothing is written to a settings file.
+- `SessionEnd` says `other` when a session is stopped: the session goes on when
+  you leave the terminal.
+- `FileChanged` looks once a second.
+- Hooks in the front matter of skills and agents, of plugins and of managed
+  settings are not read.

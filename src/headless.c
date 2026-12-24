@@ -358,6 +358,19 @@ static char *collect_answer(Run *r, size_t base) {
     return collect_answer_mirror(t, base);
 }
 
+/* Why a hook refused the prompt (malloc'd), or NULL. */
+static char *prompt_blocked(TuiSession *t) {
+    int ok = 0;
+    JVal *resp = NULL;
+    char *why = NULL;
+    if (ipc_client_request(t->cl, "agent.get_status", j_obj(), 2000, &ok, &resp) == 0 && ok) {
+        const char *e = j_as_str(j_obj_get(resp, "last_error"), "");
+        if (!strncmp(e, HOOK_BLOCKED_PROMPT, strlen(HOOK_BLOCKED_PROMPT))) why = xstrdup(e);
+    }
+    j_free(resp);
+    return why;
+}
+
 static int run_turn(Run *r, const char *prompt, int turn_no) {
     TuiSession *t = r->t;
     size_t base = t->conv.n;
@@ -377,7 +390,13 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
              * dontAsk declines) */
             if (t->appr_pending) {
                 int rule = approval_rule_decision(r);
-                if (rule == 1) {
+                if (t->appr_must_ask && rule != 0) {        /* nobody is here to answer */
+                    char *why = xstrdupf("a hook asks for a confirmation, and nobody can give one here: %s",
+                                         t->appr_reason ? t->appr_reason : "");
+                    record_denial(r);
+                    tui_reject_ex(t, why);
+                    free(why);
+                } else if (rule == 1) {
                     tui_approve_ex(t, 0, "allowed by headless policy");
                 } else if (rule == 0) {
                     record_denial(r);
@@ -425,7 +444,10 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
                     : failed      ? "the agent failed"
                     : interrupted ? "interrupted"
                     : NULL;
-    if (why) fprintf(stderr, "fdx: %s\n", why);
+    /* a prompt that a hook refused says so: there is no answer to look at */
+    char *blocked = failed && send_rc == 0 ? prompt_blocked(t) : NULL;
+    if (why) fprintf(stderr, "fdx: %s\n", blocked ? blocked : why);
+    free(blocked);
 
     emit_result(r, done ? "success" : "error_during_execution",
                 answer, !done, turn_no);
@@ -496,6 +518,12 @@ static int open_session(Run *r, SessionManager *mgr) {
         smgr_stop(mgr, id, 5000);
         return 1;
     }
+    /* the session has to know it, too: its hooks are told, and plan mode is
+     * more than what is approved here */
+    const char *mode = r->o->permission_mode && *r->o->permission_mode ? r->o->permission_mode
+                                                                       : r->cfg->perm_default_mode;
+    if (*mode && !(r->cfg->perm_disable_bypass && ux_mode_from_name(mode) == UX_MODE_BYPASS))
+        tui_set_mode(r->t, mode);
     return 0;
 }
 
@@ -589,6 +617,11 @@ int headless_main(const char *project, const char *prompt_arg,
         config_load(&eff, NULL);
         int trusted = trust_is_trusted(proj);
         config_load_settings(&eff, proj, trusted ? PROJECT_TRUSTED : PROJECT_PRINT);
+        size_t held = 0;
+        for (size_t k = 0; k < eff.hooks.n; k++) held += !hooks_trusted(&eff.hooks, eff.hooks.h[k]->source);
+        if (!trusted && held)
+            fprintf(stderr, "fdx: %zu hook%s of this project %s not run: it is not trusted; see `fdx trust grant`\n",
+                    held, held == 1 ? "" : "s", held == 1 ? "does" : "do");
         if (!trusted && eff.project_held)
             fprintf(stderr, "fdx: warning: this directory has not been trusted, so %d setting%s "
                             "in its .fdx folder (allow rules, permission mode, hook trust) "

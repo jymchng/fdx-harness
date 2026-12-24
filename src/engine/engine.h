@@ -364,10 +364,13 @@ typedef struct Engine {
     const Config *cfg;
     char session_id[FDX_SESSION_ID_LEN + 1];
     char project[1024];
-    /* why the session's conversation (re)starts: "startup", "resume" or
-     * "clear" until the SessionStart hooks have run for it, then NULL. Set
+    /* why the session's conversation (re)starts: "startup", "resume",
+     * "clear" or "compact" until the SessionStart hooks have run for it, then NULL. Set
      * while the primary agent is idle, read by its thread. */
     const char *start_source;
+    int named;                  /* the title is one that somebody chose */
+    int print_mode;             /* `fdx -p`: nobody looks at the transcript */
+    int hooks_untrusted_told;   /* the user knows that project hooks stay off */
 
     TaskBoard board;
     WorkspaceMgr wsm;

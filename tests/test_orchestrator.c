@@ -354,8 +354,11 @@ static void test_hook_blocks_tool(void) {
     j_obj_set(grp, "matcher", j_str("Write"));   /* fdx "create" maps to Write */
     j_obj_set(grp, "hooks", cmds);
     j_arr_add(groups, grp);
-    CHECK(hooks_parse_event(&cfg.hooks, "PreToolUse", groups, HOOK_SRC_USER) == 1);
-    j_free(groups);
+    JVal *hooks = j_obj();
+    j_obj_set(hooks, "PreToolUse", groups);
+    hooks_parse(&cfg.hooks, hooks, HOOK_SRC_USER);
+    CHECK(cfg.hooks.n == 1);
+    j_free(hooks);
 
     AgentMgr mgr;
     mgr_init(&mgr, proj, &cfg);

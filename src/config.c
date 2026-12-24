@@ -545,12 +545,30 @@ static int settings_switch(Config *c, int source, JVal *v, int current) {
  * files are not for a project file to set. */
 static int env_key_reserved(const char *k) {
     static const char *const KEYS[] = {
-        "HOME", "XDG_RUNTIME_DIR", "FDX_TRUST_FILE", "FDX_TRUST_PROJECT_HOOKS",
+        "HOME", "XDG_RUNTIME_DIR", "CLAUDE_CONFIG_DIR", "FDX_TRUST_FILE", "FDX_TRUST_PROJECT_HOOKS",
         "FDX_PERMISSION_MODE", "FDX_SETTINGS", "FDX_CONFIG", "FDX_AUTH_FILE",
         "FDX_RUNTIME_DIR", "FDX_SESSION_BIN", "FDX_SSH_BIN", NULL
     };
     for (int i = 0; KEYS[i]; i++) if (!strcmp(k, KEYS[i])) return 1;
     return 0;
+}
+
+/* "hooks": matcher groups by event, as Claude Code has them. The hooks of a
+ * project are always read, so that /hooks can show them; whether they run is
+ * for hooks_trusted() to say. */
+static void settings_apply_hooks(Config *c, JVal *o, int source, HookSource hook_src) {
+    hooks_parse(&c->hooks, j_obj_get(o, "hooks"), hook_src);
+    /* nobody untrusted switches off the hooks that watch over a project */
+    JVal *off = j_obj_get(o, "disableAllHooks");
+    if (settings_may(c, source, PROJECT_TRUSTED, off))
+        c->hooks.disabled = j_as_bool(off, c->hooks.disabled);
+    JVal *trust = j_obj_get(o, "trustProjectHooks");
+    if (settings_may(c, source, PROJECT_TRUSTED, trust)) {
+        int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
+        int yes = j_as_bool(trust, c->hooks.trust_project);
+        /* the user's own "no" is not for the project to change */
+        c->hooks.trust_project = yes && !(from_project && !c->hooks.trust_project);
+    }
 }
 
 static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_src) {
@@ -697,22 +715,11 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
             c->perm_disable_bypass = off || (from_project && c->perm_disable_bypass);
         }
     }
-    /* "hooks": Claude Code's matcher-group map keyed by lifecycle event.
-     * All documented event names are parsed (so /hooks can show them);
-     * fdx dispatches PreToolUse, PostToolUse and Stop. */
-    JVal *hooks = j_obj_get(o, "hooks");
-    if (hooks && hooks->t == J_OBJ) {
-        for (size_t i = 0; i < hooks->n; i++)
-            hooks_parse_event(&c->hooks, hooks->keys[i], hooks->items[i], hook_src);
-    }
-    JVal *trust = j_obj_get(o, "trustProjectHooks");
-    if (settings_may(c, source, PROJECT_TRUSTED, trust))
-        c->hooks.trust_project = j_as_bool(trust, c->hooks.trust_project);
+    settings_apply_hooks(c, o, source, hook_src);
 }
 
-static void settings_load_file(Config *c, const char *path, int source, HookSource hook_src) {
-    if (!path || !path[0]) return;
-    FILE *f = fopen(path, "r");
+static void settings_load_file(Config *c, const SettingsFile *file) {
+    FILE *f = fopen(file->path, "r");
     if (!f) return;
     Sb b; sb_init(&b);
     char buf[4096];
@@ -721,34 +728,58 @@ static void settings_load_file(Config *c, const char *path, int source, HookSour
     fclose(f);
     JVal *root = b.len ? j_parse(b.s, b.len) : NULL;
     sb_free(&b);
-    /* a reload of the same source replaces its previous hooks */
-    hooks_clear_source(&c->hooks, hook_src);
-    settings_apply_obj(c, root, source, hook_src);
+    if (file->claude) settings_apply_hooks(c, root, file->source, file->scope);
+    else settings_apply_obj(c, root, file->source, file->scope);
     j_free(root);
+}
+
+int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTINGS_FILES]) {
+    static const struct { const char *name; int source; HookSource scope; } SCOPE[] = {
+        { "settings.json", PERM_SRC_USER, HOOK_SRC_USER },
+        { "settings.json", PERM_SRC_PROJECT, HOOK_SRC_PROJECT },
+        { "settings.local.json", PERM_SRC_LOCAL, HOOK_SRC_LOCAL },
+    };
+    int n = 0;
+    char *home = fs_home_dir();
+    const char *moved = getenv("CLAUDE_CONFIG_DIR");
+    for (int i = 0; i < 3; i++) {
+        int user = SCOPE[i].scope == HOOK_SRC_USER;
+        if (!user && !(project_root && project_root[0])) continue;
+        for (int claude = 1; claude >= 0; claude--) {
+            SettingsFile *f = &out[n++];
+            *f = (SettingsFile){ .source = SCOPE[i].source, .scope = SCOPE[i].scope, .claude = claude };
+            if (user && claude && moved && moved[0])
+                snprintf(f->path, sizeof f->path, "%s/%s", moved, SCOPE[i].name);
+            else
+                snprintf(f->path, sizeof f->path, "%s/%s/%s", user ? home : project_root,
+                         claude ? ".claude" : user ? ".config/fdx" : ".fdx", SCOPE[i].name);
+        }
+    }
+    free(home);
+    const char *explicit = getenv("FDX_SETTINGS");
+    if (explicit && explicit[0]) {
+        out[n] = (SettingsFile){ .source = PERM_SRC_ENV, .scope = HOOK_SRC_EXPLICIT };
+        snprintf(out[n++].path, sizeof out[0].path, "%s", explicit);
+    }
+    return n;
 }
 
 void config_load_settings(Config *c, const char *project_root, int project_level) {
     c->project_level = project_level;
     c->project_held = 0;
-    char user[1024] = "", proj[1024] = "", local[1024] = "";
-    char *home = fs_home_dir();
-    snprintf(user, sizeof user, "%s/.config/fdx/settings.json", home);
-    free(home);
+    /* the list first: an "env" block in one file must not choose the others */
+    SettingsFile files[FDX_SETTINGS_FILES];
+    int nfiles = config_settings_files(project_root, files);
+    /* trusting a project covers its hooks, unless "trustProjectHooks" is false */
+    hooks_clear(&c->hooks);
+    c->hooks.trust_project = project_level == PROJECT_TRUSTED;
     /* provider and custom-theme definitions are re-read from every scope */
     c->nproviders = 0;
     c->ncustom_themes = 0;
     c->nworkspace_themes = 0;
     c->nboard_themes = 0;
     c->nkeybindings = 0;
-    if (project_root && project_root[0]) {
-        snprintf(proj, sizeof proj, "%s/.fdx/settings.json", project_root);
-        snprintf(local, sizeof local, "%s/.fdx/settings.local.json", project_root);
-    }
-    const char *explicit = getenv("FDX_SETTINGS");
-    settings_load_file(c, user, PERM_SRC_USER, HOOK_SRC_USER);
-    settings_load_file(c, proj, PERM_SRC_PROJECT, HOOK_SRC_PROJECT);
-    settings_load_file(c, local, PERM_SRC_LOCAL, HOOK_SRC_LOCAL);
-    settings_load_file(c, explicit, PERM_SRC_ENV, HOOK_SRC_EXPLICIT);
+    for (int i = 0; i < nfiles; i++) settings_load_file(c, &files[i]);
     /* environment variables keep their per-key precedence (Claude: a paired
      * env var overrides the settings key) */
     apply_env_overrides(c);

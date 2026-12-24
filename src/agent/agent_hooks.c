@@ -1,0 +1,645 @@
+/* fdx - agent_hooks.c: see agent_hooks.h. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "agent_hooks.h"
+#include "provider.h"
+#include "provider_http.h"
+#include "sysprompt.h"
+#include "../engine/engine.h"
+#include "../events.h"
+#include "../log.h"
+#include "../permissions.h"
+#include "../shellwords.h"
+#include "../storage.h"
+
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define IDLE_PROMPT_MS 60000        /* as the reference: a minute without input */
+#define WATCH_EVERY_MS 1000
+#define WATCH_MAX      256
+
+/* ---- where a session keeps what hooks leave behind ---- */
+
+static char *session_dir(const AgentMgr *m) {
+    const char *id = m->eng ? m->eng->session_id : "";
+    if (!id[0]) return NULL;
+    char *home = fs_home_dir();
+    char *d = home ? xstrdupf("%s/.local/share/fdx/hooks/%s", home, id) : NULL;
+    free(home);
+    return d;
+}
+
+static char *env_path(const AgentMgr *m) {
+    char *dir = session_dir(m), *p = dir ? path_join(dir, "env.sh") : NULL;
+    free(dir);
+    return p;
+}
+
+char *agent_hooks_env_file(AgentMgr *m) {
+    char *p = env_path(m);
+    if (p && fs_size(p) > 0) return p;
+    free(p);
+    return NULL;
+}
+
+/* ---- one event ---- */
+
+static Agent *primary(AgentMgr *m) { return m->n ? m->a[0] : NULL; }
+
+const char *agent_hook_type(const Agent *a) {
+    switch (a->role) {
+        case ROLE_CODER:      return "general-purpose";
+        case ROLE_RESEARCHER: return "Explore";
+        case ROLE_PLANNER:    return "Plan";
+        case ROLE_REVIEWER:   return "code-reviewer";
+        case ROLE_TESTER:     return "test-runner";
+        default:              return agent_role_str(a->role);
+    }
+}
+
+int agent_hook_begin(AgentHook *h, AgentMgr *m, Agent *a, HookEvent ev, const char *match) {
+    memset(h, 0, sizeof *h);
+    if (!m || !m->cfg || !hooks_wanted(&m->cfg->hooks, ev)) return 0;
+    if (!a) a = primary(m);
+    h->m = m;
+    h->a = a;
+    const char *cwd = a && a->root && a->root[0] ? a->root : m->root ? m->root : ".";
+    HookCommon cm = { .session_id = m->eng ? m->eng->session_id : "", .cwd = cwd,
+                      .model = m->cfg->default_model, .context_window = m->cfg->context_window };
+    char id[48] = "", prompt[48] = "";
+    if (a) {
+        pthread_mutex_lock(&a->mx);
+        cm.permission_mode = agent_mode_str(a->mode);
+        snprintf(prompt, sizeof prompt, "%s", a->prompt_id);
+        if (a != primary(m)) {
+            snprintf(id, sizeof id, "%s", a->name);
+            cm.agent_type = agent_hook_type(a);
+        }
+        pthread_mutex_unlock(&a->mx);
+    }
+    cm.agent_id = id;
+    cm.prompt_id = prompt;
+    h->own[0] = match ? xstrdup(match) : NULL;
+    h->own[1] = xstrdup(cwd);
+    h->own[2] = session_dir(m);
+    h->call = (HookCall){ .event = ev, .match = h->own[0], .cwd = h->own[1],
+                          .project = m->root, .spill_dir = h->own[2],
+                          .input = hooks_input(ev, &cm) };
+    if (a && a != primary(m)) h->call.alias = agent_role_str(a->role);
+    /* these may leave variables for the commands of the session */
+    if ((ev == HOOK_SESSION_START || ev == HOOK_FILE_CHANGED) && h->own[2] &&
+        fs_mkdir_p(h->own[2]) == 0) {
+        chmod(h->own[2], 0700);
+        h->call.env_file = h->own[3] = env_path(m);
+    }
+    return 1;
+}
+
+void agent_hook_set(AgentHook *h, const char *key, JVal *v) { j_obj_set(h->call.input, key, v); }
+
+void agent_hook_str(AgentHook *h, const char *key, const char *v) {
+    agent_hook_set(h, key, v ? j_str(v) : j_null());
+}
+
+void agent_hook_note(Agent *a, const char *summary, const char *detail, int failed) {
+    if (!a) return;
+    pthread_mutex_lock(&a->mx);
+    Msg *msg = conv_add_activity(&a->conv, summary, detail && detail[0] ? detail : NULL,
+                                 failed ? ACT_FAIL : ACT_DONE);
+    pthread_mutex_unlock(&a->mx);
+    storage_note_activity(a, msg);
+    ev_post(EV_ACT, a->id);
+}
+
+/* "PreToolUse:Bash" */
+static char *label_of(const HookCall *c) {
+    const char *name = hook_event_name(c->event);
+    return c->match && c->match[0] ? xstrdupf("%s:%s", name, c->match) : xstrdup(name);
+}
+
+static void post_text(AgentMgr *m, const char *event, const char *key, const char *value) {
+    if (!m->eng) return;
+    JVal *pl = j_obj();
+    j_obj_set(pl, key, j_str(value));
+    engev_post(m->eng, event, pl);
+}
+
+/* With the time: an event is also replayed to a client that comes later, and a
+ * bell of an hour ago is not for him. */
+static void post_terminal(AgentMgr *m, const char *sequence) {
+    if (!m->eng) return;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "sequence", j_str(sequence));
+    j_obj_set(pl, "at", j_num((double)time(NULL)));
+    engev_post(m->eng, "hook.terminal", pl);
+}
+
+static void watch_replace(const JVal *paths);
+
+/* What the outcome says beyond the event itself. */
+static void pass_on(AgentHook *h) {
+    HookOutcome *o = &h->o;
+    char *label = label_of(&h->call);
+    if (o->untrusted && h->m->eng && !h->m->eng->hooks_untrusted_told) {
+        h->m->eng->hooks_untrusted_told = 1;
+        agent_hook_note(h->a, "Hooks of this project do not run: it is not trusted (/trust)", NULL, 1);
+    }
+    if (o->errors) {
+        char *s = xstrdupf("%s hook failed", label);
+        agent_hook_note(h->a, s, o->errors, 1);
+        free(s);
+    }
+    if (o->system_message) {
+        char *s = xstrdupf("%s hook says: %.*s", label, (int)strcspn(o->system_message, "\n"),
+                           o->system_message);
+        agent_hook_note(h->a, s, strchr(o->system_message, '\n') ? o->system_message : NULL, 0);
+        free(s);
+    }
+    if (o->terminal_sequence) post_terminal(h->m, o->terminal_sequence);
+    const char *title = j_as_str(j_obj_get(o->specific, "sessionTitle"), "");
+    if (title[0] && h->call.event != HOOK_SUBAGENT_START) post_text(h->m, "hook.title", "name", title);
+    const JVal *watch = j_obj_get(o->specific, "watchPaths");
+    if (watch) watch_replace(watch);
+    free(label);
+}
+
+int agent_hook_fire(AgentHook *h) {
+    hooks_fire(&h->m->cfg->hooks, &h->call, &h->o);
+    pass_on(h);
+    return h->o.blocked;
+}
+
+void agent_hook_end(AgentHook *h) {
+    hooks_outcome_free(&h->o);
+    j_free(h->call.input);
+    for (int i = 0; i < 4; i++) free(h->own[i]);
+    memset(h, 0, sizeof *h);
+}
+
+/* Hooks that are not waited for finish on a thread of their own. The session
+ * may be gone by then: stop() counts them down before it goes on. */
+static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
+static int g_sent, g_stopping;
+static int g_models;            /* PostModelSwitch hooks on their way */
+
+static void sent_done(void *ud, HookOutcome *o) {
+    AgentHook *h = ud;
+    pthread_mutex_lock(&g_mx);
+    int stopping = g_stopping, model = h->call.event == HOOK_POST_MODEL_SWITCH;
+    pthread_mutex_unlock(&g_mx);
+    if (!stopping) {
+        h->o = *o;
+        hooks_outcome_init(o);
+        pass_on(h);
+        if (model)
+            agent_hook_context(h->a, "PostModelSwitch hook additional context: ", h->o.context);
+    }
+    h->call.input = NULL;               /* the runner frees that one */
+    agent_hook_end(h);
+    free(h);
+    pthread_mutex_lock(&g_mx);
+    g_sent--;
+    g_models -= model;
+    pthread_mutex_unlock(&g_mx);
+}
+
+void agent_hook_send(AgentHook *h) {
+    pthread_mutex_lock(&g_mx);
+    int stopping = g_stopping;
+    if (!stopping) {
+        g_sent++;
+        g_models += h->call.event == HOOK_POST_MODEL_SWITCH;
+    }
+    pthread_mutex_unlock(&g_mx);
+    if (stopping) { agent_hook_end(h); return; }
+    AgentHook *copy = xmalloc(sizeof *copy);
+    *copy = *h;
+    memset(h, 0, sizeof *h);
+    hooks_fire_detached(&copy->m->cfg->hooks, &copy->call, sent_done, copy);
+}
+
+/* ---- text for the model ---- */
+
+void agent_hook_context(Agent *a, const char *label, const char *text) {
+    if (!a || !text || !text[0]) return;
+    char *r = hooks_reminder(label, text);
+    pthread_mutex_lock(&a->mx);
+    char *all = a->hook_context ? xstrdupf("%s\n\n%s", a->hook_context, r) : xstrdup(r);
+    free(a->hook_context);
+    a->hook_context = all;
+    pthread_mutex_unlock(&a->mx);
+    free(r);
+}
+
+char *agent_hook_take_context(Agent *a) {
+    pthread_mutex_lock(&a->mx);
+    char *t = a->hook_context;
+    a->hook_context = NULL;
+    pthread_mutex_unlock(&a->mx);
+    return t;
+}
+
+/* ---- tools ---- */
+
+static const struct { const char *model, *name; } TOOLS[] = {
+    { "Read", "Read" }, { "Bash", "Bash" }, { "Write", "Write" }, { "Edit", "Edit" },
+    { "Grep", "Grep" }, { "Glob", "Glob" }, { "LS", "Glob" }, { "NotebookEdit", "NotebookEdit" },
+    { "BashOutput", "BashOutput" }, { "KillShell", "KillShell" }, { "TodoWrite", "TodoWrite" },
+    { "TaskStop", "TaskStop" }, { "Agent", "Agent" }, { "Task", "Agent" }, { "spawn_agent", "Agent" },
+    { "TaskOutput", "TaskOutput" }, { "wait_agent", "TaskOutput" }, { "WebFetch", "WebFetch" },
+    { "WebSearch", "WebSearch" }, { "Skill", "Skill" }, { "AskUserQuestion", "AskUserQuestion" },
+    { "ExitPlanMode", "ExitPlanMode" }, { NULL, NULL }
+};
+
+const char *agent_hook_tool(const char *name) {
+    /* the tools take any case, so the matcher must not be fooled by one */
+    for (int i = 0; TOOLS[i].model; i++)
+        if (!strcasecmp(TOOLS[i].model, name)) return TOOLS[i].name;
+    return hooks_tool_name(name);
+}
+
+JVal *agent_hook_tool_input(const char *root, const char *model_name, const JVal *in) {
+    char *d = in ? j_dump(in) : xstrdup("{}");
+    JVal *v = j_parse(d, strlen(d));
+    free(d);
+    if (!v || v->t != J_OBJ) { j_free(v); v = j_obj(); }
+    static const char *const PATHS[] = { "file_path", "notebook_path", NULL };
+    if (!j_obj_get(v, "file_path") && j_obj_get(v, "path") &&
+        (!strcasecmp(model_name, "Read") || !strcasecmp(model_name, "Write") || !strcasecmp(model_name, "Edit")))
+        j_obj_set(v, "file_path", j_obj_take(v, "path"));
+    for (int i = 0; PATHS[i]; i++) {
+        const char *p = j_as_str(j_obj_get(v, PATHS[i]), "");
+        if (!p[0] || p[0] == '/' || !root || root[0] != '/') continue;
+        char *joined = path_join(root, p), *abs = path_normalize(joined);
+        j_obj_set(v, PATHS[i], j_str(abs));
+        free(joined);
+        free(abs);
+    }
+    if (!strcasecmp(model_name, "spawn_agent")) {
+        const char *was[] = { "task", "label", "role" }, *is[] = { "prompt", "description", "subagent_type" };
+        for (int i = 0; i < 3; i++) {
+            const char *s = j_as_str(j_obj_get(v, was[i]), NULL);
+            if (s && !j_obj_get(v, is[i])) j_obj_set(v, is[i], j_str(s));
+        }
+    }
+    return v;
+}
+
+/* the argument a permission rule is about */
+static const char *rule_argument(const JVal *in) {
+    static const char *const KEYS[] = { "command", "file_path", "notebook_path", "url", "query",
+                                        "path", "pattern", "subagent_type", "skill", NULL };
+    for (int i = 0; KEYS[i]; i++) {
+        const char *s = j_as_str(j_obj_get(in, KEYS[i]), "");
+        if (s[0]) return s;
+    }
+    return "";
+}
+
+int agent_hook_condition(const char *root, const char *tool, const JVal *in, const char *rule) {
+    static const char *const NAMES[][2] = {
+        { "Bash", "run" }, { "Read", "read" }, { "Write", "write" }, { "Edit", "edit" },
+        { "NotebookEdit", "notebook.edit" }, { "Glob", "glob" }, { "Grep", "grep" },
+        { "WebFetch", "web.fetch" }, { "WebSearch", "web.search" }, { "Agent", "spawn_agent" }, { NULL, NULL } };
+    const char *own = tool;
+    for (int i = 0; NAMES[i][0]; i++) if (!strcmp(tool, NAMES[i][0])) own = NAMES[i][1];
+    const char *arg = rule_argument(in);
+    char *rel = NULL;
+    if (arg[0] == '/' && root && strcmp(own, "run") && path_is_within(root, arg)) {
+        char *nr = path_normalize(root), *na = path_normalize(arg);
+        const char *r = na + strlen(nr);
+        while (*r == '/') r++;
+        rel = xstrdup(*r ? r : ".");
+        free(nr);
+        free(na);
+        arg = rel;
+    }
+    int hit = perm_rules_hit(&rule, 1, root, own, arg);
+    free(rel);
+    char rt[128] = "", spec[FDX_PERM_RULE_MAX] = "";
+    if (hit || strcmp(own, "run") || config_perm_split(rule, rt, sizeof rt, spec, sizeof spec) != 0 ||
+        !perm_tool_matches(rt, own)) return hit;
+    /* A command this cannot take apart runs the hook; so does an expansion
+     * when the rule says more than the name of a program. */
+    ShellLine l;
+    shell_split(arg, &l);
+    int expands = 0;
+    for (size_t i = 0; i < l.n && !expands; i++)
+        for (size_t k = 0; k < l.c[i].nw; k++) expands |= (l.c[i].w[k].dyn & SW_EXPAND) != 0;
+    expands |= strstr(arg, "$(") || strchr(arg, '`');
+    size_t first = strcspn(spec, " :*");
+    const char *rest = spec + first + strspn(spec + first, " :*");
+    hit = l.n == 0 || (expands && *rest);
+    shell_line_free(&l);
+    return hit;
+}
+
+JVal *agent_hook_tool_response(const char *tool, const JVal *in, const char *out) {
+    const char *path = j_as_str(j_obj_get(in, "file_path"), NULL);
+    JVal *o = j_obj();
+    if (!strcmp(tool, "Bash")) {
+        j_obj_set(o, "stdout", j_str(out));
+        j_obj_set(o, "stderr", j_str(""));
+        j_obj_set(o, "interrupted", j_bool(0));
+        j_obj_set(o, "isImage", j_bool(0));
+    } else if (!strcmp(tool, "Read") && path) {
+        JVal *f = j_obj();
+        j_obj_set(f, "filePath", j_str(path));
+        j_obj_set(f, "content", j_str(out));
+        j_obj_set(o, "type", j_str("text"));
+        j_obj_set(o, "file", f);
+    } else if ((!strcmp(tool, "Write") || !strcmp(tool, "Edit")) && path) {
+        j_obj_set(o, "filePath", j_str(path));
+        j_obj_set(o, "success", j_bool(1));
+        j_obj_set(o, "message", j_str(out));
+    } else {
+        j_free(o);
+        return j_str(out);
+    }
+    return o;
+}
+
+char *agent_hook_output_text(const JVal *v) {
+    if (v->t == J_STR) return xstrdup(v->str);
+    Sb b; sb_init(&b);
+    if (v->t == J_OBJ) {
+        const char *so = j_as_str(j_obj_get(v, "stdout"), NULL), *se = j_as_str(j_obj_get(v, "stderr"), "");
+        if (so) {
+            sb_add(&b, so);
+            if (*se) sb_addf(&b, "%s%s", *so ? "\n" : "", se);
+            return b.s;
+        }
+        const char *file = j_as_str(j_obj_get(j_obj_get(v, "file"), "content"),
+                                    j_as_str(j_obj_get(v, "message"), NULL));
+        if (file) return xstrdup(file);
+    } else if (v->t == J_ARR) {
+        for (size_t i = 0; i < j_arr_len(v); i++) {
+            const char *t = j_as_str(j_obj_get(j_arr_get(v, i), "text"), "");
+            if (*t) sb_addf(&b, "%s%s", b.len ? "\n" : "", t);
+        }
+        if (b.len) return b.s;
+    }
+    sb_free(&b);
+    return j_dump(v);
+}
+
+/* ---- compaction and model ---- */
+
+int agent_hooks_pre_compact(AgentMgr *m, Agent *a, const char *trigger, const char *custom,
+                            char **instructions, char **why) {
+    AgentHook h;
+    *instructions = *why = NULL;
+    if (!agent_hook_begin(&h, m, a, HOOK_PRE_COMPACT, trigger)) return 0;
+    agent_hook_str(&h, "trigger", trigger);
+    agent_hook_str(&h, "custom_instructions", custom && custom[0] ? custom : NULL);
+    int blocked = agent_hook_fire(&h);
+    if (blocked) *why = xstrdup(h.o.reason ? h.o.reason : "a PreCompact hook blocked it");
+    else if (h.o.output) *instructions = xstrdup(h.o.output);
+    agent_hook_end(&h);
+    return blocked;
+}
+
+void agent_hooks_post_compact(AgentMgr *m, Agent *a, const char *trigger, const char *summary) {
+    AgentHook h;
+    if (agent_hook_begin(&h, m, a, HOOK_POST_COMPACT, trigger)) {
+        agent_hook_str(&h, "trigger", trigger);
+        agent_hook_str(&h, "compact_summary", summary);
+        agent_hook_send(&h);
+    }
+    /* what the first SessionStart said went into the summary at best */
+    if (m->eng && (!a || a == primary(m))) m->eng->start_source = "compact";
+}
+
+static void model_input(AgentHook *h, const char *from, const char *to, const char *source,
+                        const char *requested) {
+    agent_hook_str(h, "from_model", from);
+    agent_hook_str(h, "to_model", to);
+    agent_hook_str(h, "requested_model", requested);
+    agent_hook_str(h, "source", source);
+    j_free(j_obj_take(h->call.input, "model"));
+    JVal *stats = j_obj();
+    if (h->a && h->a->prov) provider_context_stats(h->a->prov, stats);
+    agent_hook_set(h, "context_tokens", j_num(j_as_num(j_obj_get(stats, "input_tokens"), 0)));
+    j_free(stats);
+}
+
+int agent_hooks_pre_model(AgentMgr *m, const char *from, const char *to, const char *source,
+                          const char *requested, char **why) {
+    AgentHook h;
+    *why = NULL;
+    if (!agent_hook_begin(&h, m, NULL, HOOK_PRE_MODEL_SWITCH, to)) return 0;
+    model_input(&h, from, to, source, requested);
+    int refused = agent_hook_fire(&h) || h.o.decision == HOOK_ASK;
+    if (refused) {
+        const char *r = h.o.reason ? h.o.reason : h.o.decision_reason;
+        *why = r ? xstrdup(r) : xstrdup("a PreModelSwitch hook refused it");
+    }
+    agent_hook_end(&h);
+    return refused;
+}
+
+void agent_hooks_post_model(AgentMgr *m, const char *from, const char *to, const char *source,
+                            const char *requested) {
+    AgentHook h;
+    if (!agent_hook_begin(&h, m, NULL, HOOK_POST_MODEL_SWITCH, to)) return;
+    model_input(&h, from, to, source, requested);
+    agent_hook_send(&h);
+}
+
+void agent_hooks_settle(void) {
+    for (int i = 0; i < 250; i++) {
+        pthread_mutex_lock(&g_mx);
+        int left = g_models;
+        pthread_mutex_unlock(&g_mx);
+        if (!left) return;
+        msleep(20);
+    }
+}
+
+/* ---- files that change ---- */
+
+typedef struct {
+    char *path;
+    int dynamic;            /* from "watchPaths", not from a matcher */
+    int known, there;
+    time_t sec;
+    long nsec;
+    off_t size;
+    ino_t ino;
+} Watched;
+
+static Watched g_watch[WATCH_MAX];      /* under g_mx */
+static int g_nwatch;
+
+static void look(Watched *w) {
+    struct stat st;
+    w->there = stat(w->path, &st) == 0;
+    w->known = 1;
+    w->sec = 0; w->nsec = 0; w->size = 0; w->ino = 0;
+    if (!w->there) return;
+    w->sec = st.st_mtime;
+#ifdef __APPLE__
+    w->nsec = st.st_mtimespec.tv_nsec;
+#else
+    w->nsec = st.st_mtim.tv_nsec;
+#endif
+    w->size = st.st_size;
+    w->ino = st.st_ino;
+}
+
+static void watch_add(const char *path, int dynamic) {      /* g_mx held */
+    for (int i = 0; i < g_nwatch; i++) if (!strcmp(g_watch[i].path, path)) return;
+    if (g_nwatch == WATCH_MAX) return;
+    Watched *w = &g_watch[g_nwatch++];
+    *w = (Watched){ .path = xstrdup(path), .dynamic = dynamic };
+    look(w);
+}
+
+static void watch_drop(int all) {                           /* g_mx held */
+    int n = 0;
+    for (int i = 0; i < g_nwatch; i++) {
+        if (all || g_watch[i].dynamic) free(g_watch[i].path);
+        else g_watch[n++] = g_watch[i];
+    }
+    g_nwatch = n;
+}
+
+static void watch_replace(const JVal *paths) {
+    pthread_mutex_lock(&g_mx);
+    watch_drop(0);
+    for (size_t i = 0; i < j_arr_len(paths); i++) {
+        const char *p = j_as_str(j_arr_get(paths, i), "");
+        if (p[0] == '/') watch_add(p, 1);
+    }
+    pthread_mutex_unlock(&g_mx);
+}
+
+/* The matchers of FileChanged name the files, separated by '|'. */
+static void watch_matchers(AgentMgr *m) {
+    const HookSet *hs = &m->cfg->hooks;
+    pthread_mutex_lock(&g_mx);
+    for (size_t i = 0; i < hs->n; i++) {
+        const HookHandler *h = hs->h[i];
+        if (h->event != HOOK_FILE_CHANGED || !hooks_trusted(hs, h->source)) continue;
+        for (const char *p = h->matcher; *p; ) {
+            size_t n = strcspn(p, "|");
+            char *name = xstrndup(p, n);
+            if (n) {
+                char *abs = path_join(m->root ? m->root : ".", name);
+                watch_add(abs, 0);
+                free(abs);
+            }
+            free(name);
+            p += n + (p[n] != 0);
+        }
+    }
+    pthread_mutex_unlock(&g_mx);
+}
+
+static void watch_look(AgentMgr *m) {
+    for (int i = 0; ; i++) {
+        const char *what = NULL;
+        char *path = NULL;
+        pthread_mutex_lock(&g_mx);
+        int more = i < g_nwatch;
+        if (more) {
+            Watched was = g_watch[i], *w = &g_watch[i];
+            look(w);
+            if (was.there != w->there) what = w->there ? "add" : "unlink";
+            else if (w->there && (was.sec != w->sec || was.nsec != w->nsec || was.size != w->size ||
+                                  was.ino != w->ino)) what = "change";
+            if (what) path = xstrdup(w->path);
+        }
+        pthread_mutex_unlock(&g_mx);
+        if (!more) return;
+        AgentHook h;
+        if (what && agent_hook_begin(&h, m, NULL, HOOK_FILE_CHANGED, path_base(path))) {
+            agent_hook_str(&h, "file_path", path);
+            agent_hook_str(&h, "event", what);
+            agent_hook_send(&h);
+        }
+        free(path);
+    }
+}
+
+/* ---- the session as a whole ---- */
+
+void agent_hooks_start(AgentMgr *m) {
+    pthread_mutex_lock(&g_mx);
+    g_stopping = 0;
+    watch_drop(1);
+    pthread_mutex_unlock(&g_mx);
+    char *env = env_path(m);
+    if (env) unlink(env);           /* the hooks of this start write it again */
+    free(env);
+    if (m->cfg) watch_matchers(m);
+    for (size_t i = 0; m->cfg && i < m->cfg->hooks.nwarnings; i++)
+        log_msg(LOG_WARN, "hooks: %s", m->cfg->hooks.warning[i]);
+}
+
+void agent_hooks_stop(AgentMgr *m, const char *reason) {
+    AgentHook h;
+    if (agent_hook_begin(&h, m, NULL, HOOK_SESSION_END, reason)) {
+        agent_hook_str(&h, "reason", reason);
+        agent_hook_fire(&h);
+        agent_hook_end(&h);
+    }
+    pthread_mutex_lock(&g_mx);
+    g_stopping = 1;
+    pthread_mutex_unlock(&g_mx);
+    hooks_kill_all();
+    for (int i = 0; i < 200; i++) {
+        pthread_mutex_lock(&g_mx);
+        int left = g_sent;
+        pthread_mutex_unlock(&g_mx);
+        if (!left) break;
+        msleep(10);
+        hooks_kill_all();           /* one that was just being started */
+    }
+    char *dir = session_dir(m);
+    if (dir) {                      /* what they printed goes with the session */
+        size_t n = 0;
+        char **names = fs_is_dir(dir) ? fs_list_dir(dir, &n) : NULL;
+        for (size_t i = 0; i < n; i++) {
+            char *p = path_join(dir, names[i]);
+            unlink(p);
+            free(p);
+        }
+        fs_free_list(names, n);
+        rmdir(dir);
+    }
+    free(dir);
+}
+
+void agent_hooks_tick(AgentMgr *m) {
+    static int64_t looked;
+    Agent *a = primary(m);
+    if (!a || !m->cfg || !m->cfg->hooks.n) return;
+    int64_t now = now_ms();
+    if (now - looked >= WATCH_EVERY_MS) {
+        looked = now;
+        if (hooks_wanted(&m->cfg->hooks, HOOK_FILE_CHANGED)) watch_look(m);
+    }
+    pthread_mutex_lock(&a->mx);
+    int idle = a->status != AG_WORKING && a->status != AG_WAITING && !a->nq;
+    int64_t since = a->turn_ended_ms;
+    int tell = idle && since && now - since >= IDLE_PROMPT_MS;
+    if (tell) a->turn_ended_ms = 0;             /* once for each turn */
+    int wake = idle && hooks_async_wake();
+    if (wake) agent_push_queue(a, AGENT_HOOK_WAKE);
+    pthread_mutex_unlock(&a->mx);
+    if (wake) engine_start(m, a);
+    AgentHook h;
+    if (tell && !wake && agent_hook_begin(&h, m, NULL, HOOK_NOTIFICATION, "idle_prompt")) {
+        agent_hook_str(&h, "message", "fdx is waiting for your input");
+        agent_hook_str(&h, "notification_type", "idle_prompt");
+        agent_hook_send(&h);
+    }
+}

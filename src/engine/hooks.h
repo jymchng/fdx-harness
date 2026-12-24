@@ -1,8 +1,7 @@
 /* fdx - hooks.h: user-configurable lifecycle hooks (Claude Code parity).
  *
- * Hooks are shell commands declared in the `"hooks"` block of the JSON
- * settings files (see config.h). Grouped by event, filtered by a regex
- * matcher on the tool name, and executed with a JSON payload on stdin:
+ * Hooks are declared in the "hooks" block of the settings files (config.h),
+ * grouped by event and filtered by a matcher:
  *
  *   "hooks": {
  *     "PreToolUse": [
@@ -11,14 +10,14 @@
  *     ]
  *   }
  *
- * Exit-code contract (same as Claude Code):
- *   0  proceed
- *   2  block (PreToolUse/Stop) and feed stderr back to the model
- *   other non-zero: non-blocking error, shown to the user
+ * A command hook gets the event as JSON on stdin and answers with its exit
+ * code (0 go on, 2 block, other: an error that does not block) or with one
+ * JSON object on stdout. All hooks of one event run side by side.
  *
- * Project and local hooks are never executed until the project is trusted
- * (HookSet.trust_project or FDX_TRUST_PROJECT_HOOKS=1): the fdx security
- * model treats a checked-out settings file as untrusted input. */
+ * Project and local hooks never run until the project is trusted: the fdx
+ * security model treats a checked-out settings file as untrusted input. This
+ * file only reports what the hooks answered; that an "allow" never outranks a
+ * deny or ask rule is decided where the answer is used (agent/engine.c). */
 #ifndef FDX_HOOKS_H
 #define FDX_HOOKS_H
 
@@ -26,120 +25,168 @@
 #include "../ipc/json.h"
 #include "../util.h"
 
-#define FDX_HOOK_MAX_GROUPS   32
-#define FDX_HOOK_MAX_CMDS      4
-#define FDX_HOOK_CMD_MAX     512
-#define FDX_HOOK_MATCHER_MAX 128
-#define FDX_HOOK_EVENT_MAX    24
-#define FDX_HOOK_DEFAULT_TIMEOUT 60   /* seconds, Claude Code default */
-#define FDX_HOOK_MAX_TIMEOUT   3600
-#define FDX_HOOK_OUTPUT_MAX  (64 * 1024)
+#define FDX_HOOK_MAX          512          /* handlers of all files together */
+#define FDX_HOOK_MAX_WARNINGS 16
+#define FDX_HOOK_DEFAULT_TIMEOUT 600       /* seconds */
+#define FDX_HOOK_MAX_TIMEOUT  86400
+#define FDX_HOOK_OUTPUT_MAX  (1024 * 1024) /* bytes kept of each stream */
+#define FDX_HOOK_CONTEXT_MAX 10000         /* bytes of one text for the model */
 
 typedef enum {
-    HOOK_SRC_USER = 0,   /* ~/.config/fdx/settings.json      */
-    HOOK_SRC_PROJECT,   /* <project>/.fdx/settings.json     */
-    HOOK_SRC_LOCAL,     /* <project>/.fdx/settings.local.json */
-    HOOK_SRC_EXPLICIT   /* $FDX_SETTINGS                    */
+    HOOK_SRC_USER = 0,  /* the user's own files         */
+    HOOK_SRC_PROJECT,   /* settings.json of the project */
+    HOOK_SRC_LOCAL,     /* settings.local.json there    */
+    HOOK_SRC_EXPLICIT   /* $FDX_SETTINGS                */
 } HookSource;
 const char *hook_source_str(HookSource s);
 
+/* Every event Claude Code documents, so that a settings file written for it
+ * is understood. hook_event_never() tells which ones cannot happen in fdx. */
 typedef enum {
-    HOOK_PRE_TOOL_USE = 0,
-    HOOK_POST_TOOL_USE,
-    HOOK_STOP,
-    HOOK_USER_PROMPT_SUBMIT,
-    HOOK_NOTIFICATION,
-    HOOK_SUBAGENT_STOP,
-    HOOK_PRE_COMPACT,
-    HOOK_SESSION_START,
-    HOOK_SESSION_END,
+    HOOK_SESSION_START = 0, HOOK_SETUP, HOOK_INSTRUCTIONS_LOADED,
+    HOOK_USER_PROMPT_SUBMIT, HOOK_USER_PROMPT_EXPANSION, HOOK_PRE_SKILL_SHELL_COMMAND,
+    HOOK_MESSAGE_DISPLAY, HOOK_PRE_TOOL_USE, HOOK_PERMISSION_REQUEST, HOOK_POST_TOOL_USE,
+    HOOK_POST_TOOL_USE_FAILURE, HOOK_POST_TOOL_BATCH, HOOK_PERMISSION_DENIED,
+    HOOK_NOTIFICATION, HOOK_SUBAGENT_START, HOOK_SUBAGENT_STOP, HOOK_TASK_CREATED,
+    HOOK_TASK_COMPLETED, HOOK_STOP, HOOK_STOP_FAILURE, HOOK_INTERRUPT, HOOK_TEAMMATE_IDLE,
+    HOOK_CONFIG_CHANGE, HOOK_CWD_CHANGED, HOOK_DIRECTORY_ADDED, HOOK_FILE_CHANGED,
+    HOOK_WORKTREE_CREATE, HOOK_WORKTREE_REMOVE, HOOK_PRE_COMPACT, HOOK_POST_COMPACT,
+    HOOK_PRE_MODEL_SWITCH, HOOK_POST_MODEL_SWITCH, HOOK_SESSION_END, HOOK_ELICITATION,
+    HOOK_ELICITATION_RESULT,
     HOOK_EVENT_COUNT
 } HookEvent;
 
 const char *hook_event_name(HookEvent ev);
 /* -1 when the name is not part of the documented hook contract */
 int hook_event_from_name(const char *name);
-/* 1 for the events fdx dispatches (PreToolUse, PostToolUse, Stop) */
-int hook_event_dispatched(HookEvent ev);
+/* why fdx never runs hooks of this event, or NULL when it does */
+const char *hook_event_never(HookEvent ev);
 
-typedef struct HookCmd {
-    char command[FDX_HOOK_CMD_MAX];
-    int  timeout_seconds;                  /* 0 = default */
-} HookCmd;
-
-typedef struct HookGroup {
+/* One handler. Never changed or freed once made, so a copy of a HookSet and a
+ * hook that still runs in the background can go on using it. */
+typedef struct HookHandler {
     HookEvent event;
-    char matcher[FDX_HOOK_MATCHER_MAX];    /* regex on the tool name; "" = all */
     HookSource source;
-    HookCmd cmds[FDX_HOOK_MAX_CMDS];
-    size_t ncmds;
-} HookGroup;
+    const char *matcher;            /* "" = all */
+    const char *type;               /* "command", ... */
+    const char *command;
+    char *const *args;              /* exec form, NULL-terminated; NULL = shell form */
+    const char *condition;          /* "if": a permission rule, or NULL */
+    const char *status_message;     /* or NULL */
+    const char *not_run;            /* why fdx cannot run this one, or NULL */
+    int timeout_seconds;            /* 0 = default of the event */
+    int async, async_rewake;        /* async_rewake implies async */
+    int block_on_failure;           /* "onFailure": "block" */
+    const char *key;                /* the same handler has the same key */
+    const struct HookHandler *next; /* (hooks.c) */
+} HookHandler;
 
 typedef struct HookSet {
-    HookGroup groups[FDX_HOOK_MAX_GROUPS];
-    size_t ngroups;
-    int trust_project;   /* project/local hooks may run */
+    const HookHandler *h[FDX_HOOK_MAX];
+    size_t n;
+    int trust_project;              /* project/local hooks may run */
+    int disabled;                   /* "disableAllHooks" */
+    const char *warning[FDX_HOOK_MAX_WARNINGS];
+    size_t nwarnings;
 } HookSet;
 
+/* how the error of a run begins whose prompt a hook refused */
+#define HOOK_BLOCKED_PROMPT "The prompt was blocked by a hook"
+
 void hooks_init(HookSet *hs);
-/* drop every group loaded from one settings source (idempotent reloads) */
-void hooks_clear_source(HookSet *hs, HookSource src);
-/* parse one event's matcher-group array ("PreToolUse" -> [ {...}, ... ]).
- * Returns the number of groups added (0 for unknown events / empty arrays). */
-int hooks_parse_event(HookSet *hs, const char *event_name, JVal *groups,
-                      HookSource src);
+/* drop every handler and warning (before the files are read again) */
+void hooks_clear(HookSet *hs);
+/* Parse the "hooks" object of one file and add its handlers. Something fdx
+ * does not know becomes a warning; the rest of the file still counts. */
+void hooks_parse(HookSet *hs, const JVal *hooks, HookSource src);
 int hooks_trusted(const HookSet *hs, HookSource src);
-/* 1 when the matcher (POSIX ERE, "" or "*" = every tool) matches tool_name */
-int hooks_match(const char *matcher, const char *tool_name);
-int hooks_configured(const HookSet *hs, HookEvent ev);
-int hooks_count(const HookSet *hs, HookEvent ev);
-/* Claude Code-compatible tool name for matcher/payload purposes:
- * run, git.*, terminal.* -> Bash; read -> Read; write/create -> Write;
- * edit -> Edit; list -> Glob; search -> Grep; spawn_agent and
- * mcp__server__tool keep their names. */
+/* Is there a handler for this event that may run? Cheap: ask it before the
+ * input is put together. */
+int hooks_wanted(const HookSet *hs, HookEvent ev);
+/* "" and "*" match all; a list of names ("Edit|Write", "Edit, Write") matches
+ * whole names; anything else is a regular expression that may match anywhere */
+int hooks_match(HookEvent ev, const char *matcher, const char *value);
+/* Claude Code's name of an fdx tool: run, git.* -> Bash; read -> Read;
+ * spawn_agent -> Agent; mcp__server__tool keeps its name. */
 const char *hooks_tool_name(const char *fdx_tool);
 
-/* Build the JSON payload written to a hook's stdin. tool_input_json must be
- * a JSON object (invalid input becomes {}); tool_response may be NULL. */
-char *hooks_payload(const char *event_name, const char *session_id,
-                    const char *transcript_path, const char *cwd,
-                    const char *tool_name, const char *tool_input_json,
-                    const char *tool_response, int stop_hook_active);
+typedef enum {              /* in the order in which one outranks another */
+    HOOK_NO_DECISION = 0, HOOK_ALLOW, HOOK_ASK,
+    HOOK_DEFER,             /* "defer": the normal permission flow decides */
+    HOOK_DENY
+} HookDecision;
 
+/* What happened, for the hooks of one event together. */
 typedef struct HookOutcome {
-    int ran;            /* commands executed */
-    int blocked;        /* exit 2 from a blocking event */
-    int warned;         /* non-zero, non-blocking exit or timeout */
-    int timed_out;      /* at least one command was killed */
-    int untrusted;      /* matching project/local hooks skipped */
-    int exit_code;      /* blocking/last failing exit code (124 = timeout) */
-    char *stdout_text;  /* concatenated hook stdout */
-    char *stderr_text;  /* concatenated hook stderr */
+    int ran;                /* handlers executed */
+    int untrusted;          /* matching project/local handlers skipped */
+    int failed;             /* handlers that failed without blocking */
+    int blocked;            /* exit 2, "decision":"block", "deny" */
+    char *reason;           /* why it is blocked, for the model */
+    char *said;             /* the same for the user: the hook's own words */
+    char *feedback;         /* for the model, where the event cannot block */
+    int stop;               /* "continue": false */
+    char *stop_reason;
+    HookDecision decision;
+    char *decision_reason;
+    JVal *updated_input;    /* object, or NULL */
+    JVal *updated_output;   /* any value, or NULL */
+    char *context;          /* additionalContext and plain output, joined */
+    char *system_message;   /* for the user */
+    char *errors;           /* what to show of the failed ones, one per line */
+    char *terminal_sequence;
+    char *output;           /* plain stdout, joined */
+    JVal *specific;         /* the hookSpecificOutput objects merged, or NULL */
 } HookOutcome;
 
 void hooks_outcome_init(HookOutcome *o);
 void hooks_outcome_free(HookOutcome *o);
 
-/* Longest context taken from the SessionStart hooks together, in bytes. */
-#define FDX_HOOK_CONTEXT_MAX 10000
+/* The fields every event has. Empty ones are left out of the input. */
+typedef struct HookCommon {
+    const char *session_id, *prompt_id, *transcript_path, *cwd, *scratchpad_dir;
+    const char *permission_mode, *model, *effort, *agent_id, *agent_type;
+    long context_window;
+} HookCommon;
+JVal *hooks_input(HookEvent ev, const HookCommon *cm);
 
-/* Run the SessionStart hooks whose matcher matches source ("startup",
- * "resume" or "clear"; also in the payload). They cannot block. Returns the
- * context they have for the model (malloc'd), or NULL: from each hook that
- * exited 0, hookSpecificOutput.additionalContext when it printed a JSON
- * object, else its plain output. */
-char *hooks_session_start(const HookSet *hs, const char *source,
-                          const char *project_dir, const char *session_id,
-                          HookOutcome *out);
+typedef struct HookCall {
+    HookEvent event;
+    const char *match;      /* what the matcher is compared with, or NULL */
+    const char *alias;      /* a second name for it, or NULL */
+    JVal *input;            /* the JSON for the hook; stays the caller's */
+    const char *cwd;        /* where hooks run */
+    const char *project;    /* $CLAUDE_PROJECT_DIR; NULL: the same as cwd */
+    const char *spill_dir;  /* texts over the cap are kept here, or NULL */
+    const char *env_file;   /* $CLAUDE_ENV_FILE, or NULL */
+    volatile int *cancel;   /* becomes non-zero: stop waiting, or NULL */
+    /* does a handler's "if" rule cover this call? NULL: no tool event */
+    int (*condition)(void *ud, const char *rule);
+    void *ud;
+} HookCall;
 
-/* Run every matching hook for an event. Returns 1 when the event was
- * blocked (PreToolUse/Stop with exit 2), 0 otherwise. Never hangs: each
- * command is killed at its timeout. */
-int hooks_run(const HookSet *hs, HookEvent ev, const char *tool_name,
-              const char *tool_input_json, const char *tool_response,
-              int stop_hook_active, const char *project_dir,
-              const char *session_id, const char *transcript_path,
-              HookOutcome *out);
+/* Run every handler that matches, side by side, and wait for them. Returns 1
+ * when the event is blocked. Fills *out; never hangs. */
+int hooks_fire(const HookSet *hs, const HookCall *call, HookOutcome *out);
+/* The status message of the first handler that would run, or NULL. */
+const char *hooks_status_message(const HookSet *hs, const HookCall *call);
+/* The same without waiting, for an event whose answer changes nothing. Takes
+ * call->input over. `done`, if any, gets the outcome in another thread. */
+void hooks_fire_detached(const HookSet *hs, const HookCall *call,
+                         void (*done)(void *ud, HookOutcome *o), void *ud);
+/* What finished "async" hooks have for the model (malloc'd) or NULL. */
+char *hooks_take_async(void);
+/* 1 when an "asyncRewake" hook ended with exit code 2 and nobody has taken
+ * its text yet: the session starts a turn for it. */
+int hooks_async_wake(void);
+/* End every hook that still runs: the process is about to go. */
+void hooks_kill_all(void);
+
+/* `text` as a system reminder: it cannot end the reminder itself. */
+char *hooks_reminder(const char *label, const char *text);
+/* 1 when s consists of nothing but the title, notification and bell sequences
+ * that a hook may have written to the terminal. */
+int hooks_terminal_sequence_ok(const char *s);
 
 /* human-readable configuration listing for /hooks */
 void hooks_describe(const HookSet *hs, Sb *out);

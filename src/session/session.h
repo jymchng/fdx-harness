@@ -13,6 +13,7 @@
 #include "../ipc/events.h"
 #include "../config.h"
 #include "../agent/agent.h"
+#include "../agent/agent_hooks.h"
 #include "../agent/mcp.h"
 #include "../engine/engine.h"
 #include <signal.h>
@@ -73,6 +74,7 @@ typedef struct FdxSession {
     SessClient *clients; size_t ncli, ccap;
     int controller_cid;                /* -1 = lease available */
 
+    int print_mode;                    /* started for `fdx -p` */
     volatile int shutdown;             /* graceful shutdown requested */
     volatile sig_atomic_t sig_shutdown;/* set by signal handler */
     pthread_mutex_t mx;                /* guards clients + controller lease */
@@ -120,7 +122,8 @@ int  sagent_sender_valid(const char *s);
 /* goal (may be NULL) goes to the model with the text, not into the visible
  * conversation. */
 int  sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal *attachments,
-                         const char *from, const char *reply_to, int *queued);
+                         const char *from, const char *reply_to, const JVal *command, int *queued);
+int  sagent_rename(FdxSession *s, const char *name);
 void sagent_interrupt(FdxSession *s);
 char *sagent_history_json(FdxSession *s);      /* malloc'd JVal-ready JSON array */
 JVal *sagent_history_so_far(FdxSession *s);    /* only what the events told already */

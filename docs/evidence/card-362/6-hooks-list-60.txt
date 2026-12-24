@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.140
+ █  ✻   █  session-c461c84b ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-362/cap/demo
+
+> hello
+
+● Hello from the stand-in. You said: hello
+· Hooks (settings.json):
+  Setup (never in fdx)
+  matcher "*" [user]
+  command: echo x
+  PreToolUse
+  matcher "Bash" [user]
+  command: scripts/guard.sh (if Bash(git push *)) (timeout
+  30s)
+  Stop
+  matcher "*" [user]
+  prompt: (see the settings file) - not run
+  Warning: user settings: Setup hooks never run: fdx has no
+  --init and --maintenance options
+  Warning: user settings: unknown hook event "FutureEvent"
+  is ignored
+  Warning: user settings: a Stop hook does not run: fdx does
+  not run "prompt" hooks yet
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
