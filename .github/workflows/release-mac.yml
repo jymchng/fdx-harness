@@ -18,7 +18,7 @@ permissions:
 jobs:
   mac:
     # Intel, also for arm64: those runners can take 20 minutes to come, or not
-    # come at all. mac-arm64-check.yml runs the result on one, by hand.
+    # come at all. So the arm64 files are built and signed here, but not started.
     runs-on: macos-15-intel
     timeout-minutes: 20
     env:
