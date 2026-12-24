@@ -56,11 +56,13 @@ jobs:
           gh release upload "$TAG" SHA256SUMS --clobber
           gh release upload "$TAG" fdx-darwin-*.tar.gz --clobber
 
-  # GitHub gives a job up when no Mac runner came for 15 minutes. Then, or when
-  # the build failed, a new run tries again, four times in all.
+  # GitHub gives a job up when no Mac runner came for 15 minutes: the job is
+  # "cancelled" then, and failure() does not see it. Then, or when the build
+  # failed, a new run tries again, four times in all. A run that somebody
+  # cancels stays cancelled.
   again:
     needs: mac
-    if: ${{ failure() && contains(fromJSON('["1", "2", "3"]'), inputs.try) }}
+    if: ${{ !cancelled() && needs.mac.result != 'success' && contains(fromJSON('["1", "2", "3"]'), inputs.try) }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
