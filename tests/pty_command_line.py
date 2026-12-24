@@ -249,11 +249,21 @@ def test_project_mcp_server(w):
         with open(os.path.join(w.proj, ".fdx", "settings.json"), "w") as f:
             json.dump({"mcpServers": {"docs": {"type": "http", "url": url}}}, f)
         a = w.app("hi")
-        a.see("wants to connect to an MCP server: docs")
+        a.see("New MCP server in .fdx/settings.json: docs")
+        a.see("wants to connect to " + url[:-4])
+        a.see("This address is on this machine.")
+        a.keys("\x1b")
         a.see("ANSWER to")
+        a.say("/mcp")
+        a.see("docs [project] pending approval")
         assert not os.path.getsize(log), "contacted without approval"
-        a.say("/mcp approve docs")
-        a.see("approved, connecting")
+        a.close()
+        w.stop_all()
+        a = w.app("hi")
+        a.see("New MCP server")
+        a.pump(0.5)
+        a.keys("\x1b[B\r")
+        a.see("ANSWER to")
         for _ in range(1000):
             with open(log) as f:
                 if "tools/list" in f.read():

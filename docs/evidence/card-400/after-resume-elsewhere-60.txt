@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.146
+ █  ✻   █  session-4e013599 ✓ · stand-in
+ ▜██████▛  /tmp/demo/proj
+
+> remember alpha
+
+● ANSWER to remember alpha
+> and then?
+
+● ANSWER to and then?
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

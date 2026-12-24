@@ -116,6 +116,14 @@ int main(void) {
     CHECK(lst && cnt == 2); /* f.txt + sub/a.txt */
     fs_free_list(lst, cnt);
 
+    /* what a repository wrote, shown on a terminal */
+    char *seen = utf8_visible("a\x1b[2J\tb\xc2\x9b" "c\xe2\x80\xae" "d\xff \xe2\x9c\xbb \xf0\x9f\x98\x80");
+    CHECK(strcmp(seen, "a<001B>[2J<0009>b<009B>c<202E>d\xef\xbf\xbd \xe2\x9c\xbb \xf0\x9f\x98\x80") == 0);
+    free(seen);
+    seen = utf8_visible("");
+    CHECK(strcmp(seen, "") == 0);
+    free(seen);
+
     /* base64 */
     char *b64 = base64_encode((const unsigned char *)"hello", 5);
     CHECK(strcmp(b64, "aGVsbG8=") == 0);

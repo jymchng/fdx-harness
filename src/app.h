@@ -13,6 +13,7 @@
 #include "skills.h"
 #include "ux.h"
 #include "agent/agent.h"
+#include "agent/mcp.h"
 #include "agent/provider.h"
 #include "session/manager.h"
 #include "session/actions.h"
@@ -22,6 +23,7 @@
 typedef enum {
     ST_CONVERSATION,
     ST_TRUST,              /* workspace trust prompt (first run in a directory) */
+    ST_MCP_ASK,            /* approve a server of the project's .mcp.json */
     ST_TRUST_MANAGER,      /* trusted directories: revoke/reset (settings view) */
     ST_AGENTS_HUB,
     ST_TEAM,               /* in-session agents panel (PRD 15.1) */
@@ -192,6 +194,10 @@ typedef struct {
     int hub_sel;
     int trust_sel;                   /* workspace trust prompt: 0 = exit, 1 = trust */
     int trust_declined;              /* the user declined the trust prompt */
+    const McpServerCfg *mcp_ask;     /* the project's server in question */
+    char *mcp_ask_others;            /* names of those that .mcp.json has besides, or NULL */
+    const char *mcp_ask_where;      /* "this machine", "the private network" or "" */
+    int mcp_ask_sel;                 /* 0 = no, 1 = yes, 2 = yes to those as well */
     int trust_parent_found;          /* an ancestor is trusted (never inherited) */
     char trust_parent[1024];         /* nearest trusted ancestor, for the explanation */
     char **trust_v;                  /* trust manager: trusted directories (owned) */
@@ -458,7 +464,6 @@ int app_simulated(const App *ap); /* the built-in simulator answers, unasked */
 int app_run(App *ap);            /* returns process exit code */
 /* give a session that was just opened the folders of --add-dir */
 void app_add_start_dirs(App *ap, TuiSession *t);
-void app_tell_pending(App *ap, TuiSession *t);
 /* What `/model X` and `--model X` mean: resolve spec against the catalog and
  * the configured providers, store it in c and in the environment that sessions
  * started from here inherit. */

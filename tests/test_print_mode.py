@@ -333,10 +333,10 @@ def test_remote_server():
         save(mine + "/settings.json", {})
         save(w.proj + "/.fdx/settings.json", conf)
         r = w.run("--allowed-tools", "mcp__r", calls=calls)
-        check("connected to " + origin in r.stderr and "nobody has approved" in r.stderr
+        check(r.stderr.count("start without a question: r (%s)" % origin) == 1
               and 'echo {\\"n\\": 7}' in w.results(), "a project's server: %r" % r)
-        save(mine + "/mcp-approved.json", {os.path.realpath(w.proj): {"r": {
-            "server": origin + " " + json.dumps(entry, separators=(",", ":")), "private": True}}})
+        save(mine + "/mcp-approvals.json", {os.path.realpath(w.proj): {"r": {
+            "approved": True, "private": True, "entry": origin + " " + json.dumps(entry, separators=(",", ":"))}}})
         r = w.run("--allowed-tools", "mcp__r", calls=calls)
         check(not r.stderr and 'echo {\\"n\\": 7}' in w.results(), "approved: %r" % r)
         save(mine + "/settings.json", {"deniedMcpServers": [{"serverUrl": "http://127.0.0.1:*/*"}]})

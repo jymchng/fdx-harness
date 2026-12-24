@@ -31,6 +31,16 @@ static int cmd_mcp(int argc, char **argv) {
     const char *want = NULL;
     int json = 0, bad = 0;
     int get = argc > 0 && !strcmp(argv[0], "get");
+    char cwd[PATH_MAX];
+    if (!getcwd(cwd, sizeof cwd)) snprintf(cwd, sizeof cwd, ".");
+    if (argc == 1 && !strcmp(argv[0], "reset-project-choices")) {
+        if (mcp_project_reset(cwd) != 0) {
+            fprintf(stderr, "fdx: could not write ~/.config/fdx/mcp-approvals.json\n");
+            return 1;
+        }
+        printf("fdx asks again about the servers in %s/.mcp.json.\n", cwd);
+        return 0;
+    }
     if (argc > 0 && !get && strcmp(argv[0], "list")) bad = 1;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--json")) json = 1;
@@ -38,11 +48,10 @@ static int cmd_mcp(int argc, char **argv) {
         else bad = 1;
     }
     if (bad || (get && !(want && *want))) {
-        fprintf(stderr, "usage: fdx mcp list [--json] | fdx mcp get <name> [--json]\n");
+        fprintf(stderr, "usage: fdx mcp list [--json] | fdx mcp get <name> [--json] | "
+                        "fdx mcp reset-project-choices\n");
         return 2;
     }
-    char cwd[PATH_MAX];
-    if (!getcwd(cwd, sizeof cwd)) snprintf(cwd, sizeof cwd, ".");
     McpSet *set = mcp_set_new();
     mcp_config_load(set, cwd);
 
@@ -56,18 +65,17 @@ static int cmd_mcp(int argc, char **argv) {
             j_obj_set(o, "scope", j_str(cfg->scope));
             j_obj_set(o, "type", j_str(cfg->type));
             if (cfg->url) {
-                char *shown = mcp_cfg_shown(cfg);
+                char *shown = mcp_command_text(cfg, 0);
                 j_obj_set(o, "url", j_str(shown));
                 free(shown);
-                JVal *hs = j_obj_get(cfg->entry, "headers"), *names = j_arr();
+                JVal *hs = j_obj_get(cfg->written, "headers"), *names = j_arr();
                 for (size_t k = 0; hs && k < hs->n; k++) j_arr_add(names, j_str(hs->keys[k]));
                 j_obj_set(o, "header_keys", names);      /* names only: never values */
             }
             if (cfg->problem[0]) j_obj_set(o, "problem", j_str(cfg->problem));
-            if (cfg->pending) j_obj_set(o, "pending", j_bool(1));
             /* as the file has them: a variable by its name, not by its value */
-            j_obj_set(o, "command", j_str(j_as_str(j_obj_get(cfg->entry, "command"), "")));
-            JVal *args = j_arr(), *have = j_obj_get(cfg->entry, "args");
+            j_obj_set(o, "command", j_str(j_as_str(j_obj_get(cfg->written, "command"), "")));
+            JVal *args = j_arr(), *have = j_obj_get(cfg->written, "args");
             for (size_t k = 0; k < j_arr_len(have); k++)
                 j_arr_add(args, j_str(j_as_str(j_arr_get(have, k), "")));
             j_obj_set(o, "args", args);
@@ -81,6 +89,8 @@ static int cmd_mcp(int argc, char **argv) {
             }
             j_obj_set(o, "env_keys", env);
             j_obj_set(o, "disabled", j_bool(cfg->disabled));
+            j_obj_set(o, "pending", j_bool(cfg->pending));
+            j_obj_set(o, "rejected", j_bool(cfg->rejected));
             j_arr_add(arr, o);
         }
         int found = j_arr_len(arr) > 0;
@@ -98,11 +108,13 @@ static int cmd_mcp(int argc, char **argv) {
         if (want && strcmp(cfg->name, want)) continue;
         if (shown == 0) printf("%-20s %-8s %s\n", "NAME", "SCOPE", "COMMAND");
         shown++;
-        char *line = mcp_cfg_shown(cfg);
-        printf("%-20s %-8s %s%s\n", cfg->name, cfg->scope, line,
-               cfg->disabled ? " (disabled)" : cfg->pending ? " (waits for approval: /mcp)" : "");
+        char *name = utf8_visible(cfg->name), *cmd = mcp_command_text(cfg, 0);
+        printf("%-20s %-8s %s%s\n", name, cfg->scope, cmd,
+               cfg->pending ? " (pending approval: start fdx here)" : cfg->rejected ? " (rejected)"
+               : cfg->disabled ? " (disabled)" : "");
         if (cfg->problem[0]) printf("%-20s %-8s %s\n", "", "", cfg->problem);
-        free(line);
+        free(name);
+        free(cmd);
     }
     if (!shown && want) printf("No MCP server named '%s'.\n", want);
     else if (!shown) printf("No MCP servers configured.\n");
@@ -151,6 +163,7 @@ static void usage(void) {
         "  fdx session list [--json]    list discovered sessions\n"
         "  fdx agents [--json]          same listing under the reference's name\n"
         "  fdx mcp list|get [<name>] [--json]\n"
+        "  fdx mcp reset-project-choices  ask again about this folder's .mcp.json\n"
         "                               show the configured MCP servers (starts none)\n"
         "  fdx session create [--project DIR] [--task \"...\"] [--model M]\n"
         "                     [--permission-mode MODE] [--json]\n"
@@ -995,6 +1008,58 @@ static int trust_prompt(App *ap) {
     }
 }
 
+/* The servers that this project brings and nobody has said yes or no to, one
+ * after the other. Esc leaves the rest open: they do not start, and the next
+ * start asks again. */
+static void mcp_prompt(App *ap) {
+    McpSet *set = mcp_set_new();
+    set->asking = 1;
+    mcp_config_load(set, ap->root);
+    int failed = 0, stop = 0, all = 0;
+    for (int i = 0; i < set->n && !stop; i++) {
+        const McpServerCfg *c = &set->srv[i].cfg;
+        if (!c->ask) continue;
+        const char *where = mcp_where(c, 1);
+        int choice = all && c->shared && !*where ? 1 : -1;
+        Sb others; sb_init(&others);
+        for (int k = i + 1; c->shared && k < set->n; k++)
+            if (set->srv[k].cfg.ask && set->srv[k].cfg.shared)
+                sb_addf(&others, "%s%s", others.len ? ", " : "", set->srv[k].cfg.name);
+        ap->state = ST_MCP_ASK;
+        ap->mcp_ask = c;
+        ap->mcp_ask_where = where;
+        ap->mcp_ask_others = others.len ? utf8_visible(others.s) : NULL;
+        ap->mcp_ask_sel = 0;
+        int options = ap->mcp_ask_others ? 3 : 2;
+        if (choice < 0) {
+            msleep(300);            /* keys typed ahead are no answer, as for trust */
+            term_discard_input();
+        }
+        while (choice < 0 && !stop) {
+            ap->dirty = 1;
+            ui_render(ap);
+            Key k;
+            if (!term_read_key(&k, -1)) { stop = term_eof(); continue; }
+            if (k.code == K_UP) ap->mcp_ask_sel = (ap->mcp_ask_sel + options - 1) % options;
+            else if (k.code == K_DOWN || k.code == K_TAB) ap->mcp_ask_sel = (ap->mcp_ask_sel + 1) % options;
+            else if (k.code == K_ESC || k.code == CTRL_KEY('c')) stop = 1;
+            else if (k.code == K_ENTER) choice = ap->mcp_ask_sel;
+        }
+        if (choice == 2) all = 1;   /* as they are now: a later change asks again, and so does
+                                     * a server on this machine or in the private network */
+        if (choice >= 0 && mcp_project_choose(ap->root, c, choice > 0, *where != 0) != 0) failed = 1;
+        free(ap->mcp_ask_others);
+        ap->mcp_ask_others = NULL;
+        sb_free(&others);
+    }
+    ap->mcp_ask = NULL;
+    if (failed) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "your answer about an MCP server could not be stored");
+        ap->hub_note_err = 1;
+    }
+    mcp_set_free(set);
+}
+
 /* Sessions outlive the TUI on purpose. Say which ones do and how to end them,
  * so that no process stays behind without the person knowing. */
 static void print_running_sessions(SessionManager *m, const Config *cfg) {
@@ -1151,6 +1216,28 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
         if (!realpath(cwd, buf)) strcpy(buf, cwd);
         ap.root = xstrdup(buf);
     }
+    char launch[PATH_MAX], home[PATH_MAX];
+    snprintf(launch, sizeof launch, "%s", ap.root);
+    snprintf(home, sizeof home, "%s", ap.root);
+    if (args->resume_ref) {
+        /* an id works from any folder: what follows, the trust question first,
+         * is about the session's own */
+        SessionManager look;
+        int lrc = smgr_init(&look, &ap.cfg);
+        if (lrc == SMGR_OK) {
+            lrc = smgr_locate(&look, launch, args->resume_ref, home, sizeof home);
+            smgr_free(&look);
+        }
+        if (lrc == SMGR_ERR_NOTFOUND) {
+            term_restore();
+            fprintf(stderr, "No conversation found with session ID: %s\n", args->resume_ref);
+            return 1;
+        }
+        if (!args->fork && fs_is_dir(home) && strcmp(home, launch)) {
+            free(ap.root);
+            ap.root = xstrdup(home);
+        }
+    }
     ap.root_label = path_tilde(ap.root);
     {
         char title[300];
@@ -1195,6 +1282,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     snprintf(logpath, sizeof logpath, "%s/fdx.log", ap.smgr.rt.logs);
     if (log_set_file(logpath) != 0) log_set_level(LOG_ERROR);
     app_sync_sessions(&ap);
+    if (trust_ok && !ap.attach_id) mcp_prompt(&ap);
 
     /* attach to a specific session (fdx session attach <id>) */
     if (trust_ok && ap.attach_id) {
@@ -1213,14 +1301,20 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
         }
         ap.cur = t;
         app_add_start_dirs(&ap, t);
-        app_tell_pending(&ap, t);
         ap.state = ST_CONVERSATION;
     } else if (trust_ok) {
         char found_id[FDX_SESSION_ID_LEN + 1] = "";
         const char *open_id = NULL;
         int ambiguous = 0;
         if (args->resume_ref) {
-            int frc = smgr_find_ref(&ap.smgr, ap.root, args->resume_ref, found_id);
+            const char *gone = !args->fork && !fs_is_dir(home) ? home : NULL;
+            if (gone && smgr_bring(gone, args->resume_ref, ap.root) == SMGR_OK) {
+                char *note = xstrdupf("The session's folder is gone: continued here (it was %s)", gone);
+                ux_toast_push(&ap.toasts, UX_TOAST_ERROR, note, now_ms());
+                free(note);
+                snprintf(home, sizeof home, "%s", ap.root);
+            }
+            int frc = smgr_find_ref(&ap.smgr, home, args->resume_ref, found_id);
             ambiguous = frc == SMGR_ERR_AMBIGUOUS;      /* the picker decides */
             if (frc != SMGR_OK && !ambiguous)
                 return start_failed(smgr_strerror(frc), args->resume_ref);
@@ -1250,7 +1344,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
             ap.start_resumed = 1;
             if (args->fork) {
                 char copy[FDX_SESSION_ID_LEN + 1];
-                int frc = smgr_fork(ap.root, found_id, args->session_id, copy);
+                int frc = smgr_fork(home, found_id, ap.root, args->session_id, copy);
                 if (frc != SMGR_OK) return start_failed(smgr_strerror(frc), found_id);
                 epersist_copy_terms(ap.root, found_id, copy);
                 memcpy(found_id, copy, sizeof found_id);
@@ -1289,7 +1383,6 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
             }
             ap.cur = t;
             app_add_start_dirs(&ap, t);
-            app_tell_pending(&ap, t);
             ap.state = ST_CONVERSATION;
         } else if (args->resume) {
             ap.start_resumed = 1;

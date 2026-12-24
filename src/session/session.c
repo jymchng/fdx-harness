@@ -354,8 +354,8 @@ int sess_run(FdxSession *s) {
 
     /* ---- MCP servers (stdio discovery + tool calls through the engine) ---- */
     s->mcp = mcp_set_new();
+    s->mcp->untrusted = s->cfg.project_level != PROJECT_TRUSTED;
     s->mcp->print_mode = s->print_mode;
-    s->mcp->untrusted = s->cfg.project_level < PROJECT_TRUSTED;
     /* a server is a command to start: not from a directory nobody trusted */
     mcp_config_load(s->mcp, s->cfg.project_level >= PROJECT_PRINT ? s->project : NULL);
     {
