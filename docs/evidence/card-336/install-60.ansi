@@ -1,0 +1,48 @@
+
+$ sh install.sh    # checksum right
+Downloading fdx-linux-x64.tar.gz ...
+Checksum OK
+fdx installed to /data/workspace/wt/tmp-fdx-336/home/bin
+Version: fdx 4.0.126
+Add it to PATH:  export PATH="/data/workspace/wt/tmp-fdx-336
+/home/bin:$PATH"
+Run:  fdx
+exit 0
+
+$ sh install.sh    # checksum wrong
+Downloading fdx-linux-x64.tar.gz ...
+fdx: checksum mismatch for fdx-linux-x64.tar.gz: nothing was
+ installed
+exit 1
+
+$ sh install.sh    # no SHA256SUMS in the release
+Downloading fdx-linux-x64.tar.gz ...
+fdx: warning: the download was NOT checked: this release has
+ no SHA256SUMS, or it could not be downloaded
+fdx installed to /data/workspace/wt/tmp-fdx-336/home/bin
+Version: fdx 4.0.126
+Add it to PATH:  export PATH="/data/workspace/wt/tmp-fdx-336
+/home/bin:$PATH"
+Run:  fdx
+exit 0
+
+$ sh install.sh    # Mac, latest release has no file for it
+Downloading fdx-darwin-arm64.tar.gz ...
+curl: (22) The requested URL returned error: 404
+The latest release has no fdx-darwin-arm64.tar.gz; taking v9
+.9.8 instead
+Checksum OK
+fdx installed to /data/workspace/wt/tmp-fdx-336/home/bin
+Version: fdx 4.0.126
+Add it to PATH:  export PATH="/data/workspace/wt/tmp-fdx-336
+/home/bin:$PATH"
+Run:  fdx
+exit 0
+
+$ sh install.sh    # unknown processor
+fdx: unsupported architecture: riscv64
+exit 1
+
+
+
+

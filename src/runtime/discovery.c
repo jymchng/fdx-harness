@@ -55,7 +55,8 @@ static void disc_push(struct DiscVec *vec, DiscEntry *e) {
 
 /* non-blocking connect probe; 0 = somebody listens, -1 = refused/absent.
  * A listener that stopped accepting fills its backlog: a blocking connect()
- * would then wait forever, a non-blocking one fails with EAGAIN. */
+ * would then wait forever, a non-blocking one fails with EAGAIN. macOS
+ * refuses it instead: there the lock and the pid tell that the owner lives. */
 static int probe_socket(const char *path) {
     int fd = compat_unix_socket();
     if (fd < 0) return -1;
