@@ -17,8 +17,23 @@ int perm_allows(const Config *cfg, PermClass cls);
 int perm_tool_matches(const char *pattern, const char *tool);
 /* Does one rule ("Tool" or "Tool(spec)") match a concrete invocation? */
 int perm_rule_matches(const char *rule, const char *tool, const char *arg);
-/* Evaluate deny -> ask -> allow, first match wins. PERM_NONE = no rule. */
+/* Evaluate deny -> ask -> allow, first match wins. PERM_NONE = no rule.
+ * A command line is split first: deny and ask apply when any command in it
+ * matches, allow only when every one is covered and its output stays inside
+ * `root` (NULL: only relative paths can be checked). */
+PermDecision perm_evaluate_in(const Config *cfg, const char *root, const char *tool,
+                              const char *arg);
 PermDecision perm_evaluate(const Config *cfg, const char *tool, const char *arg);
+/* The two halves of it, for a caller with rule lists of its own. */
+int perm_rules_hit(const char *const *rules, size_t n, const char *tool, const char *arg);
+int perm_rules_allow(const char *const *rules, size_t n, const char *root,
+                     const char *tool, const char *arg);
+/* Does `path`, as the shell or a tool would open it from `root`, stay inside
+ * root once links are followed? */
+int perm_path_inside(const char *root, const char *path);
+/* Files that make other programs run something or hold fdx's own settings
+ * (.git, .fdx, shell start files, ...), looked at from `root`. */
+int perm_path_protected(const char *root, const char *path);
 const char *perm_decision_name(PermDecision d);
 
 /* destructive-command detection */
@@ -27,13 +42,18 @@ const char *perm_destructive_reason(const char *command);
 
 /* 1 when the command reaches the network (curl, wget, ssh, ...). */
 int perm_is_network(const char *command);
-/* 1 for filesystem commands that accept-edits mode may auto-approve
- * (mkdir, touch, mv, cp, ln); never true for destructive rm. */
-int perm_is_fs_edit_command(const char *command);
+/* 1 when accept-edits mode may auto-approve the line: every command in it is
+ * mkdir, touch, mv or cp (or only inspects), on unprotected paths in root. */
+int perm_is_fs_edit_command(const char *command, const char *root);
+/* 1 when accept-edits mode covers this call: a file tool, or such a line.
+ * Decided by the tool's name, never by a title an MCP server can choose. */
+int perm_accept_edits(const char *tool, const char *target, const char *root);
 /* True for a single simple command that only inspects (no chaining,
  * redirects, substitutions or write flags). Plan mode uses it to stay
  * read-only without blocking `ls`, `git status`, `grep`, ... */
 int perm_command_read_only(const char *command);
+/* 1 when every path the command names is inside root. */
+int perm_command_inside(const char *command, const char *root);
 /* Risk level recorded with an approval: 0 read-only, 1 write,
  * 2 command/network, 3 destructive. */
 int perm_risk_level(const char *tool, const char *arg, int destructive);

@@ -3,12 +3,16 @@
 #define _GNU_SOURCE
 #endif
 #include "permissions.h"
+#include "shellwords.h"
 #include "util.h"
 
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
 #include <stdio.h>
+#include <limits.h>
+#include <strings.h>
+#include <sys/stat.h>
 
 typedef struct { const char *pat; const char *why; } DangerRule;
 static const DangerRule RULES[] = {
@@ -103,19 +107,136 @@ static const char *destructive_reason(const char *low) {
     return NULL;
 }
 
-int perm_is_destructive(const char *command) {
-    if (!command) return 0;
-    char *low = str_lower(command);
-    int hit = destructive_reason(low) != NULL;
-    free(low);
-    return hit;
+/* ---- the same checks on the commands a line really runs ----
+ * The text rules above miss a command that is quoted, escaped, given by its
+ * path or handed to another shell; the split line does not. */
+
+static int is_shell(const char *b) {
+    static const char *const SH[] = { "sh", "bash", "zsh", "dash", "ksh", "ash", NULL };
+    for (int i = 0; SH[i]; i++) if (!strcmp(b, SH[i])) return 1;
+    return 0;
 }
+
+/* "-rf" holds the short option 'r'; "--recursive" does not */
+static int has_short(const char *w, char opt) {
+    return w[0] == '-' && w[1] != '-' && strchr(w + 1, opt) != NULL;
+}
+
+/* the subcommand of a git call, behind git's own options */
+static size_t git_subcommand(const ShellCmd *c, size_t k) {
+    for (k++; k < c->nw && c->w[k].s[0] == '-'; k++) {
+        const char *o = c->w[k].s;
+        if (!strcmp(o, "-C") || !strcmp(o, "-c") || !strcmp(o, "--git-dir") ||
+            !strcmp(o, "--work-tree") || !strcmp(o, "--namespace")) k++;
+    }
+    return k < c->nw ? k : c->nw;
+}
+
+/* words k.. joined with single spaces, quotes removed */
+static char *words_joined(const ShellCmd *c, size_t k) {
+    Sb b; sb_init(&b);
+    for (; k < c->nw; k++) {
+        if (b.len) sb_addch(&b, ' ');
+        sb_add(&b, c->w[k].s);
+    }
+    if (!b.s) return xstrdup("");
+    return b.s;
+}
+
+static const char *command_destructive(const ShellCmd *c, int depth);
+
+static const char *line_destructive(const char *command, int depth) {
+    if (depth > 4) return NULL;
+    ShellLine l;
+    shell_split(command, &l);
+    const char *why = NULL;
+    int fetched = 0;
+    for (size_t i = 0; i < l.n && !why; i++) {
+        const ShellCmd *c = &l.c[i];
+        why = command_destructive(c, depth);
+        size_t k = shell_skip_wrappers(c, 1);
+        const char *b = k < c->nw ? path_base(c->w[k].s) : "";
+        if (!c->piped) fetched = 0;
+        if (!strcmp(b, "curl") || !strcmp(b, "wget")) fetched = 1;
+        else if (!why && fetched && (is_shell(b) || !strncmp(b, "python", 6)))
+            why = "This pipes remote content straight into a shell.";
+    }
+    for (size_t i = 0; i < l.nr && !why; i++) {
+        const char *t = l.r[i].s;
+        if (l.r[i].write && !strncmp(t, "/dev/", 5) && strcmp(t, "/dev/null") &&
+            strcmp(t, "/dev/stdout") && strcmp(t, "/dev/stderr") && strcmp(t, "/dev/tty"))
+            why = "This operation writes directly to a device.";
+    }
+    shell_line_free(&l);
+    return why;
+}
+
+static const char *command_destructive(const ShellCmd *c, int depth) {
+    size_t k = shell_skip_wrappers(c, 1);
+    for (size_t i = 0; i < k; i++)
+        if (!strcmp(path_base(c->w[i].s), "sudo"))
+            return "This operation runs a command with elevated privileges.";
+    if (k >= c->nw) return NULL;
+    const char *b = path_base(c->w[k].s);
+    if (!strcmp(b, "rm")) {
+        for (size_t i = k + 1; i < c->nw; i++) {
+            const char *w = c->w[i].s;
+            if (has_short(w, 'r') || has_short(w, 'R') || !strncmp(w, "--r", 3))
+                return "This operation recursively deletes files and directories.";
+        }
+    } else if (!strcmp(b, "find")) {
+        for (size_t i = k + 1; i < c->nw; i++) {
+            const char *w = c->w[i].s;
+            int runs = !strcmp(w, "-exec") || !strcmp(w, "-execdir") ||
+                       !strcmp(w, "-ok") || !strcmp(w, "-okdir");
+            if (!strcmp(w, "-delete") ||
+                (runs && i + 1 < c->nw && !strcmp(path_base(c->w[i + 1].s), "rm")))
+                return "This find command deletes files (check its -delete/-exec arguments).";
+        }
+    } else if (!strcmp(b, "chmod")) {
+        int rec = 0, all = 0;
+        for (size_t i = k + 1; i < c->nw; i++) {
+            const char *w = c->w[i].s;
+            if (has_short(w, 'R') || !strcmp(w, "--recursive")) rec = 1;
+            if (!strcmp(w, "777") || !strcmp(w, "0777")) all = 1;
+        }
+        if (rec && all) return "This operation grants unrestricted permissions recursively.";
+    } else if (!strcmp(b, "git")) {
+        size_t s = git_subcommand(c, k);
+        if (s >= c->nw) return NULL;
+        for (size_t i = s + 1; i < c->nw; i++) {
+            const char *w = c->w[i].s;
+            if (!strcmp(c->w[s].s, "reset") && !strcmp(w, "--hard"))
+                return "This operation discards uncommitted changes.";
+            if (!strcmp(c->w[s].s, "push") &&
+                (has_short(w, 'f') || !strncmp(w, "--force", 7) || w[0] == '+'))
+                return "This operation force-overwrites remote history.";
+        }
+    } else if (is_shell(b)) {
+        for (size_t i = k + 1; i + 1 < c->nw; i++)
+            if (has_short(c->w[i].s, 'c')) return line_destructive(c->w[i + 1].s, depth + 1);
+    } else if (!strcmp(b, "eval")) {
+        char *rest = words_joined(c, k + 1);
+        const char *why = line_destructive(rest, depth + 1);
+        free(rest);
+        return why;
+    } else {
+        for (int i = 0; RULES[i].pat; i++)
+            if (!strcmp(b, RULES[i].pat)) return RULES[i].why;
+        if (!strncmp(b, "mkfs", 4)) return "This operation formats a filesystem.";
+    }
+    return NULL;
+}
+
 const char *perm_destructive_reason(const char *command) {
     if (!command) return NULL;
     char *low = str_lower(command);
     const char *why = destructive_reason(low);
     free(low);
-    return why;
+    return why ? why : line_destructive(command, 0);
+}
+int perm_is_destructive(const char *command) {
+    return perm_destructive_reason(command) != NULL;
 }
 
 /* Is `word` the first word of a simple command (start of the line or after
@@ -160,75 +281,387 @@ int perm_is_network(const char *command) {
     for (int i = 0; NET[i] && !hit; i++)
         if (command_position_match(low, NET[i])) hit = 1;
     free(low);
+    if (hit) return 1;
+    /* again on the split line: quoted, given by its path, in a substitution */
+    ShellLine l;
+    shell_split(command, &l);
+    for (size_t c = 0; c < l.n && !hit; c++) {
+        size_t k = shell_skip_wrappers(&l.c[c], 1);
+        if (k >= l.c[c].nw) continue;
+        const char *b = path_base(l.c[c].w[k].s);
+        size_t sub = !strcmp(b, "git") ? git_subcommand(&l.c[c], k) : l.c[c].nw;
+        for (int i = 0; NET[i] && !hit; i++)
+            hit = !strncmp(NET[i], "git ", 4)
+                ? sub < l.c[c].nw && !strcmp(l.c[c].w[sub].s, NET[i] + 4)
+                : !strcmp(b, NET[i]);
+    }
+    shell_line_free(&l);
     return hit;
 }
 
-int perm_is_fs_edit_command(const char *command) {
-    if (!command) return 0;
-    static const char *const FS[] = { "mkdir", "touch", "mv", "cp", "ln", NULL };
-    char *low = str_lower(command);
+static const char *cc_alias(const char *tool);
+
+/* ---- paths ---- */
+
+int perm_path_inside(const char *root, const char *path) {
+    if (!path || !*path || path[0] == '~') return 0;
+    if (!root || !*root) {
+        if (path[0] == '/') return 0;
+        for (const char *p = path; (p = strstr(p, "..")) != NULL; p += 2)
+            if ((p == path || p[-1] == '/') && (!p[2] || p[2] == '/')) return 0;
+        return 1;
+    }
+    char rootreal[PATH_MAX], real[PATH_MAX];
+    if (!realpath(root, rootreal)) return 0;
+    /* Follow the links of the part that exists. path_normalize() would not
+     * do: "link/.." is the parent of the link's target. */
+    char *full = path[0] == '/' ? xstrdup(path) : path_join(root, path);
+    int ok = 0;
+    for (;;) {
+        if (realpath(full, real)) { ok = path_is_within(rootreal, real); break; }
+        struct stat st;
+        if (lstat(full, &st) == 0 && S_ISLNK(st.st_mode)) break;   /* dangling */
+        char *slash = strrchr(full, '/');
+        if (!slash) break;
+        if (!strcmp(slash, "/..")) break;
+        if (slash == full) { ok = !strcmp(rootreal, "/"); break; }
+        *slash = 0;
+    }
+    free(full);
+    return ok;
+}
+
+static int component_protected(const char *name, const char *next) {
+    static const char *const P[] = {
+        /* directories */
+        ".git", ".fdx", ".claude", ".vscode", ".idea", ".husky", ".cargo",
+        ".devcontainer", ".yarn", ".mvn",
+        /* files */
+        ".gitconfig", ".gitmodules", ".bashrc", ".bash_profile", ".bash_login",
+        ".bash_aliases", ".bash_logout", ".zshrc", ".zprofile", ".zshenv",
+        ".zlogin", ".zlogout", ".profile", ".envrc", ".npmrc", ".yarnrc",
+        ".yarnrc.yml", ".pnp.cjs", ".pnp.loader.mjs", ".pnpmfile.cjs",
+        "bunfig.toml", ".bunfig.toml", ".bazelrc", ".bazelversion",
+        ".bazeliskrc", ".pre-commit-config.yaml", "lefthook.yml",
+        "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml",
+        "gradle-wrapper.properties", "maven-wrapper.properties",
+        ".devcontainer.json", ".ripgreprc", "pyrightconfig.json", ".mcp.json",
+        ".claude.json", NULL
+    };
+    for (int i = 0; P[i]; i++) if (!strcasecmp(name, P[i])) return 1;
+    return !strcasecmp(name, ".config") && next &&
+           (!strcasecmp(next, "git") || !strcasecmp(next, "fdx"));
+}
+
+static int components_protected(const char *path) {
+    char *copy = path_normalize(path), *save = NULL;
+    char *cur = strtok_r(copy, "/", &save);
     int hit = 0;
-    for (int i = 0; FS[i] && !hit; i++)
-        if (command_position_match(low, FS[i])) hit = 1;
-    free(low);
+    while (cur && !hit) {
+        char *next = strtok_r(NULL, "/", &save);
+        hit = component_protected(cur, next);
+        cur = next;
+    }
+    free(copy);
     return hit;
+}
+
+int perm_path_protected(const char *root, const char *path) {
+    if (!path || !*path) return 0;
+    char rootreal[PATH_MAX], real[PATH_MAX];
+    if (!root || !*root || !realpath(root, rootreal)) return components_protected(path);
+    /* the root's own path does not count: an agent's workspace lives under
+     * .fdx/workspaces */
+    size_t rl = strlen(root), rrl = strlen(rootreal);
+    const char *rel = path;
+    if (path[0] == '/' && path_is_within(root, path) && strlen(path) >= rl) rel = path + rl;
+    if (components_protected(rel)) return 1;
+    char *full = path[0] == '/' ? xstrdup(path) : path_join(root, path);
+    int hit = 0;
+    for (;;) {
+        if (realpath(full, real)) {
+            hit = components_protected(path_is_within(rootreal, real) ? real + rrl : real);
+            break;
+        }
+        struct stat st;
+        if (lstat(full, &st) == 0 && S_ISLNK(st.st_mode)) { hit = 1; break; }  /* dangling */
+        char *slash = strrchr(full, '/');
+        if (!slash || slash == full) break;
+        *slash = 0;
+    }
+    free(full);
+    return hit;
+}
+
+/* ---- commands that only look ---- */
+
+/* a glob in front of a dot can name what the text does not show (.g*) */
+static int glob_hides_dotfile(const ShellWord *w) {
+    if (!(w->dyn & SW_GLOB)) return 0;
+    for (const char *p = w->s; *p; p++)
+        if (*p == '.' && (p == w->s || p[-1] == '/')) {
+            size_t n = strcspn(p, "/");
+            if (memchr(p, '*', n) || memchr(p, '?', n) || memchr(p, '[', n)) return 1;
+        }
+    return 0;
+}
+
+/* echo and printf open no files; of the variables only $? says nothing */
+static int only_status_expanded(const ShellCmd *c) {
+    for (size_t k = 1; k < c->nw; k++) {
+        if (!(c->w[k].dyn & SW_EXPAND)) continue;
+        for (const char *p = c->w[k].s; (p = strchr(p, '$')) != NULL; p++)
+            if (p[1] != '?') return 0;
+    }
+    return 1;
+}
+
+/* Are all paths among words k.. inside root? Words that are no paths (a
+ * pattern, a name) resolve to something inside it and pass. */
+static int words_inside(const ShellCmd *c, size_t k, const char *root, int write) {
+    if (k == 1 && (!strcmp(c->w[0].s, "echo") || !strcmp(c->w[0].s, "printf")))
+        return only_status_expanded(c);
+    for (; k < c->nw; k++) {
+        const ShellWord *w = &c->w[k];
+        const char *s = w->s;
+        if (w->dyn & SW_EXPAND) return 0;
+        if (s[0] == '-') {
+            const char *eq = strchr(s, '=');
+            if (s[1] == '-' && eq) s = eq + 1;
+            else if (strchr(s, '/') || strstr(s, "..")) return 0;  /* -f/etc/x */
+            else continue;
+        }
+        if (!*s) continue;
+        if (!perm_path_inside(root, s)) return 0;
+        if (write && (perm_path_protected(root, s) || glob_hides_dotfile(w))) return 0;
+    }
+    return 1;
+}
+
+static int word_is(const char *w, const char *const *list) {
+    for (int i = 0; list[i]; i++) if (!strcmp(w, list[i])) return 1;
+    return 0;
+}
+
+/* git branch/tag/remote/config both show and change: only known forms that
+ * show pass, so an option missing here asks once too often, no more */
+static int git_reads(const ShellCmd *c, size_t s) {
+    static const char *const PLAIN[] = {
+        "status", "diff", "log", "show", "rev-parse", "ls-files", "blame",
+        "grep", "describe", "shortlog", "whatchanged", NULL
+    };
+    if (s >= c->nw) return 0;
+    const char *sub = c->w[s].s;
+    const char *first = s + 1 < c->nw ? c->w[s + 1].s : "";
+    if (word_is(sub, PLAIN)) {
+        for (size_t i = s + 1; i < c->nw; i++) {
+            const char *w = c->w[i].s;
+            if (!strcmp(w, "--")) break;
+            /* --output writes, the others start a program; git accepts
+             * shortened options */
+            if (!strncmp(w, "--ou", 4) || !strncmp(w, "--op", 4) || !strncmp(w, "--ext", 5))
+                return 0;
+            if (!strcmp(sub, "grep") && has_short(w, 'O')) return 0;
+        }
+        return 1;
+    }
+    if (!strcmp(sub, "branch") || !strcmp(sub, "tag")) {
+        static const char *const SHOW[] = {
+            "-a", "-r", "-v", "-vv", "-l", "-n", "--all", "--remotes", "--list",
+            "--show-current", "--column", "--no-column", "--ignore-case", NULL
+        };
+        static const char *const LIST[] = {      /* makes the operands filters */
+            "-l", "--list", "--contains", "--no-contains", "--merged",
+            "--no-merged", "--points-at", NULL
+        };
+        int lists = 0, operands = 0;
+        for (size_t i = s + 1; i < c->nw; i++) {
+            const char *w = c->w[i].s;
+            if (word_is(w, LIST)) lists = 1;
+            else if (w[0] != '-') operands = 1;
+            else if (!word_is(w, SHOW) && strncmp(w, "--sort=", 7) &&
+                     strncmp(w, "--format=", 9)) return 0;
+        }
+        return lists || !operands;
+    }
+    if (!strcmp(sub, "remote"))
+        return s + 1 == c->nw || (s + 2 == c->nw && !strcmp(first, "-v")) ||
+               !strcmp(first, "show") || !strcmp(first, "get-url");
+    if (!strcmp(sub, "config")) {
+        static const char *const GET[] = {
+            "--get", "--get-all", "--get-regexp", "--list", "-l", "get", "list", NULL
+        };
+        return word_is(first, GET) || (s + 2 == c->nw && first[0] != '-');
+    }
+    return 0;
+}
+
+static int command_reads(const ShellCmd *c, size_t k) {
+    static const char *const RO[] = {
+        "ls", "cat", "head", "tail", "grep", "egrep", "fgrep", "wc", "pwd",
+        "echo", "printf", "stat", "du", "df", "cut", "tr", "jq", "diff",
+        "cmp", "nl", "tac", "column", "which", "type", "basename", "dirname",
+        "realpath", "readlink", "md5sum", "sha1sum", "sha256sum", NULL
+    };
+    /* these can also write or start a program, depending on their options */
+    static const char *const SOME[] = {
+        "rg", "find", "file", "tree", "sort", "uniq", "sed", "awk", "date", "git", NULL
+    };
+    if (k >= c->nw || c->w[k].dyn) return 0;
+    const char *cmd = c->w[k].s;
+    if (word_is(cmd, RO)) return 1;
+    if (!word_is(cmd, SOME)) return 0;
+    if (!strcmp(cmd, "git")) k = k + 1;
+    int operands = 0;
+    for (size_t i = k + 1; i < c->nw; i++) {
+        const char *w = c->w[i].s;
+        if (c->w[i].dyn) return 0;            /* could become such an option */
+        if (w[0] != '-') operands++;
+        if (!strcmp(cmd, "rg") && (!strncmp(w, "--pre", 5) || !strncmp(w, "--host", 6))) return 0;
+        if (!strcmp(cmd, "find") &&
+            (!strncmp(w, "-exec", 5) || !strncmp(w, "-ok", 3) || !strcmp(w, "-delete") ||
+             !strncmp(w, "-fprint", 7) || !strcmp(w, "-fls"))) return 0;
+        if (!strcmp(cmd, "file") && (has_short(w, 'C') || has_short(w, 'm') ||
+                                     has_short(w, 'f') || !strncmp(w, "--c", 3) ||
+                                     !strncmp(w, "--m", 3) || !strncmp(w, "--f", 3))) return 0;
+        if (!strcmp(cmd, "tree") && (has_short(w, 'o') || has_short(w, 'R') ||
+                                     !strncmp(w, "--output", 8))) return 0;
+        if (!strcmp(cmd, "sort") && (has_short(w, 'o') || !strncmp(w, "--o", 3) ||
+                                     !strncmp(w, "--co", 4))) return 0;
+        if (!strcmp(cmd, "date") && (has_short(w, 's') || !strncmp(w, "--s", 3))) return 0;
+        if (!strcmp(cmd, "awk") &&
+            ((w[0] == '-' && w[1] != 'F' && w[1] != 'v') || strchr(w, '@') ||
+             strchr(w, '>') || strchr(w, '|') || strstr(w, "system"))) return 0;
+    }
+    if (!strcmp(cmd, "git")) return k < c->nw && !c->w[k].dyn && git_reads(c, k);
+    if (!strcmp(cmd, "uniq")) return operands <= 1;       /* the second is written */
+    if (!strcmp(cmd, "date")) {                           /* an operand sets the clock */
+        for (size_t i = k + 1; i < c->nw; i++)
+            if (c->w[i].s[0] != '-' && c->w[i].s[0] != '+' &&
+                strcmp(c->w[i - 1].s, "-d") && strcmp(c->w[i - 1].s, "-r") &&
+                strcmp(c->w[i - 1].s, "--date")) return 0;
+        return 1;
+    }
+    if (!strcmp(cmd, "sed")) {      /* w and e write and run: only "-n 1,20p" */
+        if (k + 2 >= c->nw || strcmp(c->w[k + 1].s, "-n")) return 0;
+        const char *s = c->w[k + 2].s;
+        size_t n = strlen(s);
+        if (!n || s[n - 1] != 'p' || strspn(s, "0123456789,$") != n - 1) return 0;
+        for (size_t i = k + 3; i < c->nw; i++) if (c->w[i].s[0] == '-') return 0;
+        return 1;
+    }
+    return 1;
 }
 
 /* Plan mode stays read-only but must still let the agent look around: the
  * reference runs `ls` and blocks `touch`. Only one simple command is accepted
  * (no pipes, lists, redirects or substitutions), the first word must be an
- * inspection tool, and write flags are refused. */
+ * inspection tool, and options that write or run something are refused. */
 int perm_command_read_only(const char *command) {
     if (!command || !*command) return 0;
     for (const char *c = command; *c; c++) {
         if (strchr("\n;|&`><", *c)) return 0;
         if (*c == '$' && c[1] == '(') return 0;
     }
-    char *low = str_lower(command);
-    char *p = low;
-    while (*p == ' ' || *p == '\t') p++;
-    char word[64];
-    size_t n = 0;
-    while (p[n] && !isspace((unsigned char)p[n]) && n + 1 < sizeof word) { word[n] = p[n]; n++; }
-    word[n] = 0;
-    static const char *const RO[] = {
-        "ls", "cat", "head", "tail", "grep", "egrep", "fgrep", "rg", "find",
-        "wc", "pwd", "echo", "printf", "stat", "file", "tree", "du", "df",
-        "sort", "uniq", "cut", "tr", "jq", "sed", "awk", "diff", "cmp", "nl",
-        "tac", "column", "date", "which", "type", "basename", "dirname",
-        "realpath", "readlink", "md5sum", "sha1sum", "sha256sum", "git", NULL
-    };
-    int ok = 0;
-    for (int i = 0; RO[i]; i++)
-        if (!strcmp(word, RO[i])) ok = 1;
-    if (ok && !strcmp(word, "git")) {
-        const char *sub = p + n;
-        while (*sub == ' ' || *sub == '\t') sub++;
-        char sw[32];
-        size_t sn = 0;
-        while (sub[sn] && !isspace((unsigned char)sub[sn]) && sn + 1 < sizeof sw) { sw[sn] = sub[sn]; sn++; }
-        sw[sn] = 0;
-        static const char *const GIT_RO[] = {
-            "status", "diff", "log", "show", "branch", "rev-parse", "ls-files",
-            "blame", "grep", "describe", "remote", "config", "tag", "shortlog",
-            "whatchanged", NULL
-        };
-        ok = 0;
-        for (int i = 0; GIT_RO[i]; i++)
-            if (!strcmp(sw, GIT_RO[i])) ok = 1;
-        if (ok && (strstr(sub, "-d") || strstr(sub, "-D") || strstr(sub, "--delete")))
-            ok = 0;   /* branch/tag deletion */
-    }
-    if (ok) {
-        if (!strcmp(word, "sed") && (strstr(p, " -i") || strstr(p, "--in-place"))) ok = 0;
-        if (!strcmp(word, "sort") && strstr(p, " -o")) ok = 0;
-        if (!strcmp(word, "find") && (strstr(p, "-exec") || strstr(p, "-delete") ||
-                                     strstr(p, "-fprint"))) ok = 0;
-        if (!strcmp(word, "awk") && strstr(p, "system")) ok = 0;
-        if (!strcmp(word, "date") && (strstr(p, " -s") || strstr(p, "--set"))) ok = 0;
-    }
-    free(low);
+    ShellLine l;
+    shell_split(command, &l);
+    int ok = !l.opaque && l.n == 1 && !l.nr && command_reads(&l.c[0], 0);
+    shell_line_free(&l);
     return ok;
+}
+
+int perm_command_inside(const char *command, const char *root) {
+    ShellLine l;
+    shell_split(command, &l);
+    int ok = !l.opaque;
+    for (size_t i = 0; i < l.n && ok; i++) ok = words_inside(&l.c[i], 1, root, 0);
+    for (size_t i = 0; i < l.nr && ok; i++)
+        ok = !l.r[i].dyn && perm_path_inside(root, l.r[i].s);
+    shell_line_free(&l);
+    return ok;
+}
+
+/* Files a line writes or reads through < and >. After a cd it is not known
+ * which directory they are in. */
+static int redirections_inside(const ShellLine *l, const char *root, int moved) {
+    for (size_t i = 0; i < l->nr; i++) {
+        const char *s = l->r[i].s;
+        if (!strcmp(s, "/dev/null") || !strcmp(s, "/dev/stdout") || !strcmp(s, "/dev/stderr"))
+            continue;
+        if (l->r[i].dyn || moved || !perm_path_inside(root, s)) return 0;
+        if (l->r[i].write && perm_path_protected(root, s)) return 0;
+    }
+    return 1;
+}
+
+/* `cd dir` at the start of a line, into an existing directory inside root:
+ * returns that directory (malloc'd), else NULL */
+static char *leading_cd(const ShellLine *l, const char *root) {
+    if (!root || !*root || !l->n) return NULL;
+    const ShellCmd *c = &l->c[0];
+    if (c->sep != ';' && c->sep != 'A') return NULL;       /* not in this shell */
+    if (c->nw != 2 || strcmp(c->w[0].s, "cd") || c->w[1].dyn || c->w[1].s[0] == '-') return NULL;
+    if (!perm_path_inside(root, c->w[1].s)) return NULL;
+    char *dir = c->w[1].s[0] == '/' ? xstrdup(c->w[1].s) : path_join(root, c->w[1].s);
+    if (fs_is_dir(dir)) return dir;
+    free(dir);
+    return NULL;
+}
+
+/* words of a command behind a leading cd: inside root from there as well */
+static int moved_inside(const ShellCmd *c, size_t k, const char *root, const char *dir, int write) {
+    if (!dir || !strcmp(c->w[0].s, "echo") || !strcmp(c->w[0].s, "printf"))
+        return words_inside(c, k, root, write);
+    for (; k < c->nw; k++) {
+        ShellCmd one = { .w = &c->w[k], .nw = 1 };
+        const char *s = c->w[k].s;
+        if (s[0] == '-' || s[0] == '/') {
+            if (!words_inside(&one, 0, root, write) || strchr(s, '=')) return 0;
+            continue;
+        }
+        if (c->w[k].dyn & SW_EXPAND) return 0;
+        if (!*s) continue;
+        if (s[0] == '~') return 0;
+        char *full = path_join(dir, s);
+        int ok = perm_path_inside(root, full) &&
+                 !(write && (perm_path_protected(root, full) || glob_hides_dotfile(&c->w[k])));
+        free(full);
+        if (!ok) return 0;
+    }
+    return 1;
+}
+
+int perm_accept_edits(const char *tool, const char *target, const char *root) {
+    if (!tool) return 0;
+    const char *alias = cc_alias(tool);
+    if (!strcmp(tool, "run")) return perm_is_fs_edit_command(target, root);
+    return !strncmp(tool, "edit_", 5) ||
+           (alias && (!strcmp(alias, "Edit") || !strcmp(alias, "Write") || !strcmp(alias, "Delete")));
+}
+
+int perm_is_fs_edit_command(const char *command, const char *root) {
+    static const char *const FS[] = { "mkdir", "touch", "mv", "cp", NULL };
+    if (!command) return 0;
+    ShellLine l;
+    shell_split(command, &l);
+    char *dir = leading_cd(&l, root);
+    int edits = 0, ok = !l.opaque && redirections_inside(&l, root, dir != NULL);
+    for (size_t i = dir ? 1 : 0; i < l.n && ok; i++) {
+        const ShellCmd *c = &l.c[i];
+        size_t k = shell_skip_wrappers(c, 0);
+        if (k < c->nw && !c->w[k].dyn && word_is(c->w[k].s, FS)) {
+            edits = 1;
+            ok = moved_inside(c, k + 1, root, dir, 1);
+            if (!strcmp(c->w[k].s, "touch"))
+                for (size_t w = k + 1; w < c->nw && ok; w++) ok = c->w[w].s[0] != '-';
+        } else {
+            ok = command_reads(c, k) && moved_inside(c, k + 1, root, dir, 0) &&
+                 !(dir && !strcmp(c->w[k].s, "git"));
+        }
+    }
+    free(dir);
+    shell_line_free(&l);
+    return ok && edits;
 }
 
 int perm_risk_level(const char *tool, const char *arg, int destructive) {
@@ -374,6 +807,11 @@ static const char *cc_alias(const char *tool) {
         !strcmp(tool, "lint.run") || !strcmp(tool, "format.run") ||
         !strcmp(tool, "diagnostics.collect") || !strncmp(tool, "git", 3))
         return "Bash";
+    if (!strcmp(tool, "fs.write") || !strcmp(tool, "fs.create")) return "Write";
+    if (!strcmp(tool, "fs.delete")) return "Delete";
+    if (!strncmp(tool, "fs.", 3) && strcmp(tool, "fs.read") && strcmp(tool, "fs.list") &&
+        strcmp(tool, "fs.search") && strcmp(tool, "fs.stat") && strcmp(tool, "fs.diff"))
+        return "Edit";
     if (!strcmp(tool, "read") || !strcmp(tool, "list") || !strcmp(tool, "search") ||
         !strncmp(tool, "fs.", 3) || !strncmp(tool, "ci.", 3) ||
         !strcmp(tool, "test.discover"))
@@ -393,35 +831,133 @@ int perm_tool_matches(const char *pattern, const char *tool) {
 
 /* the string a rule's specifier is matched against: the command for shell
  * tools (git.* synthesized as "git <sub> <args>"), the path for file tools */
-static void invocation_text(const char *tool, const char *arg, char *buf, size_t n) {
+static char *invocation_text(const char *tool, const char *arg) {
+    if (!arg) arg = "";
     if (!strncmp(tool, "git.", 4))
-        snprintf(buf, n, "git %s%s%s", tool + 4, arg && *arg ? " " : "", arg ? arg : "");
-    else if (!strcmp(tool, "git"))
-        snprintf(buf, n, "git%s%s", arg && *arg ? " " : "", arg ? arg : "");
-    else
-        snprintf(buf, n, "%s", arg ? arg : "");
+        return xstrdupf("git %s%s%s", tool + 4, *arg ? " " : "", arg);
+    if (!strcmp(tool, "git")) return xstrdupf("git%s%s", *arg ? " " : "", arg);
+    return xstrdup(arg);
 }
 
+static int is_command_tool(const char *tool) {
+    const char *alias = cc_alias(tool);
+    return alias && !strcmp(alias, "Bash");
+}
+
+/* Does the rule name this tool? Its specifier goes to spec. */
+static int rule_for_tool(const char *rule, const char *tool, char *spec, size_t n) {
+    char pat[FDX_PERM_RULE_MAX];
+    return rule && tool && config_perm_split(rule, pat, sizeof pat, spec, n) == 0 &&
+           perm_tool_matches(pat, tool);
+}
+
+/* "Bash" and "Bash(*)": the rule covers the tool whatever it is given */
+static int spec_is_any(const char *spec) { return strspn(spec, "*") == strlen(spec); }
+
 int perm_rule_matches(const char *rule, const char *tool, const char *arg) {
-    if (!rule || !tool) return 0;
-    char pat[FDX_PERM_RULE_MAX], spec[FDX_PERM_RULE_MAX];
-    if (config_perm_split(rule, pat, sizeof pat, spec, sizeof spec) != 0) return 0;
-    if (!perm_tool_matches(pat, tool)) return 0;
-    if (!spec[0]) return 1;
-    char text[2048];
-    invocation_text(tool, arg, text, sizeof text);
-    return glob_match(spec, text);
+    char spec[FDX_PERM_RULE_MAX];
+    if (!rule_for_tool(rule, tool, spec, sizeof spec)) return 0;
+    if (spec_is_any(spec)) return 1;
+    char *text = invocation_text(tool, arg);
+    int hit = glob_match(spec, text);
+    free(text);
+    return hit;
+}
+
+/* One command of a line against a deny or ask rule, in every spelling that
+ * runs the same thing: as written, without quotes, behind wrappers. */
+static int spec_hits_command(const char *spec, const ShellCmd *c) {
+    if (glob_match(spec, c->text)) return 1;
+    size_t k = shell_skip_wrappers(c, 1);
+    for (size_t from = 0;; from = k) {
+        char *joined = words_joined(c, from);
+        int hit = glob_match(spec, joined);
+        free(joined);
+        if (hit || from == k || k >= c->nw) return hit;
+    }
+}
+
+int perm_rules_hit(const char *const *rules, size_t n, const char *tool, const char *arg) {
+    if (!rules || !tool) return 0;
+    int hit = 0;
+    for (size_t i = 0; i < n && !hit; i++) hit = perm_rule_matches(rules[i], tool, arg);
+    if (hit || !is_command_tool(tool)) return hit;
+    char *text = invocation_text(tool, arg);
+    ShellLine l;
+    shell_split(text, &l);
+    free(text);
+    for (size_t i = 0; i < n && !hit; i++) {
+        char spec[FDX_PERM_RULE_MAX];
+        if (!rule_for_tool(rules[i], tool, spec, sizeof spec)) continue;
+        for (size_t c = 0; c < l.n && !hit; c++) hit = spec_hits_command(spec, &l.c[c]);
+    }
+    shell_line_free(&l);
+    return hit;
+}
+
+int perm_rules_allow(const char *const *rules, size_t n, const char *root,
+                     const char *tool, const char *arg) {
+    if (!rules || !tool) return 0;
+    if (!is_command_tool(tool)) return perm_rules_hit(rules, n, tool, arg);
+    char *text = invocation_text(tool, arg);
+    char spec[FDX_PERM_RULE_MAX];
+    int whole = 0;
+    for (size_t i = 0; i < n && !whole; i++)
+        whole = rule_for_tool(rules[i], tool, spec, sizeof spec) &&
+                (spec_is_any(spec) || !strcmp(spec, text));
+    if (whole) { free(text); return 1; }
+
+    ShellLine l;
+    shell_split(text, &l);
+    free(text);
+    char *dir = leading_cd(&l, root);
+    /* any other cd (a rule may allow it) leads who knows where: from there on
+     * only the rules decide, not what a relative path looks like */
+    int lost = 0;
+    for (size_t c = dir ? 1 : 0; c < l.n; c++) {
+        size_t k = shell_skip_wrappers(&l.c[c], 1);
+        static const char *const CD[] = { "cd", "pushd", "popd", "chdir", NULL };
+        if (k < l.c[c].nw && (word_is(l.c[c].w[k].s, CD) || l.c[c].w[k].dyn)) lost = 1;
+    }
+    int matched = 0;
+    int ok = !l.opaque && l.n && redirections_inside(&l, root, dir || lost);
+    for (size_t c = dir ? 1 : 0; c < l.n && ok; c++) {
+        const ShellCmd *cmd = &l.c[c];
+        size_t k = shell_skip_wrappers(cmd, 0);
+        if (!cmd->nw || k >= cmd->nw) { ok = 0; break; }
+        /* git runs what the configuration of the directory says */
+        if ((dir || lost) && !strcmp(cmd->w[k].s, "git")) { ok = 0; break; }
+        int hit = 0;
+        for (size_t i = 0; i < n && !hit; i++)
+            hit = rule_for_tool(rules[i], tool, spec, sizeof spec) &&
+                  (glob_match(spec, cmd->text) ||
+                   glob_match(spec, cmd->text + cmd->w[k].off));
+        if (hit) matched = 1;
+        else ok = !lost && command_reads(cmd, k) && moved_inside(cmd, k + 1, root, dir, 0);
+    }
+    free(dir);
+    shell_line_free(&l);
+    return ok && matched;
+}
+
+PermDecision perm_evaluate_in(const Config *cfg, const char *root, const char *tool,
+                              const char *arg) {
+    if (!cfg || !tool) return PERM_NONE;
+    const PermRuleSet *sets[] = { &cfg->perm_deny, &cfg->perm_ask, &cfg->perm_allow };
+    static const PermDecision result[] = { PERM_DENY, PERM_ASK, PERM_ALLOW };
+    for (int s = 0; s < 3; s++) {
+        const char *rules[FDX_PERM_MAX_RULES];
+        size_t n = (size_t)sets[s]->n;
+        for (size_t i = 0; i < n; i++) rules[i] = sets[s]->v[i].text;
+        if (s < 2 ? perm_rules_hit(rules, n, tool, arg)
+                  : perm_rules_allow(rules, n, root, tool, arg))
+            return result[s];
+    }
+    return PERM_NONE;
 }
 
 PermDecision perm_evaluate(const Config *cfg, const char *tool, const char *arg) {
-    if (!cfg || !tool) return PERM_NONE;
-    for (int i = 0; i < cfg->perm_deny.n; i++)
-        if (perm_rule_matches(cfg->perm_deny.v[i].text, tool, arg)) return PERM_DENY;
-    for (int i = 0; i < cfg->perm_ask.n; i++)
-        if (perm_rule_matches(cfg->perm_ask.v[i].text, tool, arg)) return PERM_ASK;
-    for (int i = 0; i < cfg->perm_allow.n; i++)
-        if (perm_rule_matches(cfg->perm_allow.v[i].text, tool, arg)) return PERM_ALLOW;
-    return PERM_NONE;
+    return perm_evaluate_in(cfg, NULL, tool, arg);
 }
 
 const char *perm_decision_name(PermDecision d) {

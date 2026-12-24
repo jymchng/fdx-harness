@@ -8548,15 +8548,17 @@ int app_run(App *ap) {
          * fdx security boundary) */
         TuiSession *pending = app_pending_approval_session(ap);
         if (pending && !ap->shell_busy && strcmp(pending->appr_kind, "plan") != 0) {
-            const char *tool = approval_tool_name(pending->appr_title);
-            int is_edit = !strcmp(tool, "edit") || !strcmp(tool, "create") ||
-                          !strcmp(tool, "delete") ||
-                          (!strcmp(tool, "run") && perm_is_fs_edit_command(pending->appr_target));
-            PermDecision pd = perm_evaluate(&ap->cfg, tool, pending->appr_target);
+            /* the tool itself, not its title: an MCP server names its tools */
+            const char *tool = pending->appr_tool && pending->appr_tool[0]
+                                   ? pending->appr_tool
+                                   : approval_tool_name(pending->appr_title);
+            int is_edit = perm_accept_edits(tool, pending->appr_target, pending->project);
+            PermDecision pd = perm_evaluate_in(&ap->cfg, pending->project, tool,
+                                               pending->appr_target);
             int decision;
             if (pd == PERM_DENY) decision = UX_DECIDE_DECLINE;
             else if (pd == PERM_ASK) decision = UX_DECIDE_ASK;   /* ask always prompts */
-            else if (pd == PERM_ALLOW) decision = UX_DECIDE_APPROVE;
+            else if (pd == PERM_ALLOW && !pending->appr_destructive) decision = UX_DECIDE_APPROVE;
             else decision = ux_mode_decide(ap->mode, is_edit, pending->appr_destructive);
             if (decision == UX_DECIDE_APPROVE) {
                 tui_approve(pending, 0);

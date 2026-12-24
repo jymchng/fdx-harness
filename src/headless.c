@@ -106,58 +106,15 @@ static void rules_free(char **v, size_t n) {
     return;
 }
 
-/* glob with * (any run) and ? (one char) */
-static int glob_match(const char *pat, const char *s) {
-    const char *star = NULL, *ss = s;
-    while (*s) {
-        if (*pat == '?' || *pat == *s) { pat++; s++; }
-        else if (*pat == '*') { star = pat++; ss = s; }
-        else if (star) { pat = star + 1; s = ++ss; }
-        else return 0;
-    }
-    while (*pat == '*') pat++;
-    return *pat == 0;
-}
-
-static int rule_match(const char *rule, const char *tool, const char *cc,
-                      const char *target) {
-    if (!rule || !*rule) return 0;
-    char name[160];
-    const char *open = strchr(rule, '(');
-    size_t nl = open ? (size_t)(open - rule) : strlen(rule);
-    if (nl >= sizeof name) nl = sizeof name - 1;
-    memcpy(name, rule, nl);
-    name[nl] = 0;
-
-    if (strcmp(name, "*") != 0 && strcmp(name, tool) != 0 && strcmp(name, cc) != 0)
-        return 0;
-    if (!open) return 1;
-
-    char spec[512];
-    size_t sl = strlen(open + 1);
-    if (sl && open[1 + sl - 1] == ')') sl--;
-    if (sl >= sizeof spec) sl = sizeof spec - 1;
-    memcpy(spec, open + 1, sl);
-    spec[sl] = 0;
-    return glob_match(spec, target ? target : "");
-}
-
-static int rules_match(char **rules, size_t n, const char *tool,
-                       const char *cc, const char *target) {
-    for (size_t i = 0; i < n; i++)
-        if (rule_match(rules[i], tool, cc, target)) return 1;
-    return 0;
-}
-
 static int approval_rule_decision(Run *r) {
     TuiSession *t = r->t;
     const char *tool = t->appr_tool ? t->appr_tool : "";
     const char *target = t->appr_target ? t->appr_target : "";
-    const char *cc = hooks_tool_name(tool);
 
     /* an explicit deny always wins */
-    if (rules_match(r->deny, r->ndeny, tool, cc, target)) return 0;
-    if (rules_match(r->allow, r->nallow, tool, cc, target)) return 1;
+    if (perm_rules_hit((const char *const *)r->deny, r->ndeny, tool, target)) return 0;
+    if (perm_rules_allow((const char *const *)r->allow, r->nallow, r->project, tool, target))
+        return 1;
     return -1;   /* no explicit rule: fall back to the permission mode */
 }
 
@@ -429,12 +386,7 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
                                                              : r->cfg->perm_default_mode);
                     if (pm == UX_MODE_BYPASS && r->cfg->perm_disable_bypass)
                         pm = UX_MODE_MANUAL;
-                    int is_edit = (t->appr_title &&
-                                   (strcasestr(t->appr_title, "file") ||
-                                    strcasestr(t->appr_title, "edit") ||
-                                    strcasestr(t->appr_title, "write") ||
-                                    strcasestr(t->appr_title, "create"))) ||
-                                  perm_is_fs_edit_command(t->appr_target);
+                    int is_edit = perm_accept_edits(t->appr_tool, t->appr_target, r->project);
                     int dec = pm >= 0
                         ? ux_mode_decide((UxMode)pm, is_edit, t->appr_destructive)
                         : UX_DECIDE_ASK;

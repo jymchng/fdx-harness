@@ -988,7 +988,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
      * A deny always stops the tool, even in bypass mode or when the TUI
      * would auto-accept; ask forces a prompt; allow skips it. With no
      * matching rule the mode/class behaviour below applies. */
-    PermDecision pd = perm_evaluate(c->cfg, name, p ? p : "");
+    PermDecision pd = perm_evaluate_in(c->cfg, a_root(c), name, p ? p : "");
     if (pd == PERM_DENY) {
         *fail = 1;
         *out = xstrdup("Operation denied by a permission rule.");
@@ -1038,17 +1038,22 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                            !strcmp(name, "lint.run") || !strcmp(name, "format.run") ||
                            !strcmp(name, "diagnostics.collect") ||
                            !strncmp(name, "git.", 4));
-        char remember_key[1024];
-        perm_remember_key(name, p, remember_key, sizeof remember_key);
+        /* never shortened: two long commands must not share a key */
+        size_t key_size = strlen(name) + (p ? strlen(p) : 0) + 2;
+        char *remember_key = xmalloc(key_size);
+        perm_remember_key(name, p, remember_key, key_size);
         int allowed = (in_own_workspace && cls == PC_WRITE && !destructive) ||
                       allowlisted ||
-                      (plan_read_only && !destructive && !network) ||
+                      (plan_read_only && !destructive && !network &&
+                       perm_command_inside(p ? p : "", a_root(c))) ||
                       (!destructive && !network && perm_allows(c->cfg, cls));
         if (pd == PERM_ALLOW && !destructive) allowed = 1;
         if (pd == PERM_ASK) allowed = 0;
         int always_ok = mgr_always_allows(c->mgr, remember_key);
         if (pd == PERM_ASK) always_ok = 0;   /* ask always prompts */
-        if (!allowed && !always_ok) {
+        if (allowed || always_ok) {
+            free(remember_key);
+        } else {
             char mcp_title[192];
             if (is_mcp_tool(name)) {
                 const char *srv = name + 5;
@@ -1100,6 +1105,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             char *feedback = NULL;
             int ok = request_approval(c, name, title, p, reason.s, preview,
                                       destructive, remember_key, &feedback);
+            free(remember_key);
             free(preview);
             sb_free(&reason);
             if (!ok) {
