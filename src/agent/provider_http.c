@@ -99,6 +99,8 @@ typedef struct {
     int last_shortened;
     unsigned long hist_gen;  /* bumped whenever the history changes */
     int compacting;          /* a /compact summary request is in flight */
+    char *skills_told;       /* the list of skills as this history has it, or NULL */
+    const char *turn_model;  /* the model of the running prompt, or NULL */
 } HttpCtx;
 
 /* ---- small helpers ---- */
@@ -1087,6 +1089,42 @@ static void take_messages(HttpCtx *h, AgentOps *ops) {
     }
 }
 
+/* Tell the model which skills there are: with the first prompt, and again when
+ * the list is another one, always as text behind what was already sent. In the
+ * system prompt or the tool declarations a change would cost the provider's
+ * prompt cache for the whole conversation. */
+static void tell_skills(HttpCtx *h, AgentOps *ops, int start) {
+    char *now = ops->skills ? ops->skills(ops->ud, h->cfg.context_window, start) : NULL;
+    if (!now || !strcmp(now, h->skills_told ? h->skills_told : "")) { free(now); return; }
+    char *clean = utf8_sanitize(now, strlen(now));
+    char *note = !*now ? xstrdup("<system-reminder>\nThere are no skills any more; the earlier list "
+                                 "is out of date.\n</system-reminder>")
+        : xstrdupf("<system-reminder>\n%s When one fits the task, load it with the Skill tool "
+                   "before you start; only its name and description are here.\n\n%s</system-reminder>",
+                   h->skills_told ? "The skills changed; this list replaces the earlier one."
+                                  : "These skills are available.", clean);
+    free(clean);
+    pthread_mutex_lock(&h->hx);
+    JVal *last = h->msgs->n ? h->msgs->items[h->msgs->n - 1] : NULL;
+    JVal *content = j_obj_get(last, "content");
+    int user = !strcmp(j_as_str(j_obj_get(last, "role"), ""), "user");
+    if (start && user && content && content->t == J_STR) {
+        char *both = xstrdupf("%s\n\n%s", note, content->str);
+        j_obj_set(last, "content", j_str(both));
+        free(both);
+    } else if (user && content && content->t == J_ARR &&
+               (start || h->dialect == PROV_DIALECT_ANTHROPIC)) {
+        add_text_block(content, note);
+    } else {
+        j_arr_add(h->msgs, message("user", j_str(note)));
+    }
+    h->hist_gen++;
+    free(h->skills_told);
+    h->skills_told = now;
+    pthread_mutex_unlock(&h->hx);
+    free(note);
+}
+
 /* Append one Messages API message to a chat completions history. */
 static void to_openai(JVal *out, JVal *m) {
     const char *role = jstr(m, "role", "user");
@@ -1231,6 +1269,9 @@ void provider_adopt_history(Provider *to, Provider *from) {
     j_free(a->msgs);
     a->msgs = msgs;
     a->next_call = next_call;
+    free(a->skills_told);
+    a->skills_told = b->skills_told;
+    b->skills_told = NULL;
     pthread_mutex_unlock(&a->hx);
 }
 
@@ -1244,7 +1285,7 @@ void provider_adopt_history(Provider *to, Provider *from) {
 static JVal *build_request(HttpCtx *h) {
     pthread_mutex_lock(&h->hx);
     JVal *req = j_obj();
-    j_obj_set(req, "model", j_str(h->cfg.default_model));
+    j_obj_set(req, "model", j_str(h->turn_model ? h->turn_model : h->cfg.default_model));
     if (h->dialect == PROV_DIALECT_ANTHROPIC || h->limit == LIMIT_MAX_TOKENS)
         j_obj_set(req, "max_tokens", j_num(HTTP_MAX_TOKENS));
     else if (h->limit == LIMIT_MAX_COMPLETION)
@@ -1613,6 +1654,8 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
             h->msgs = nh;
             h->hist_gen++;
             h->compactions++;
+            free(h->skills_told);      /* it may have been in what is gone */
+            h->skills_told = NULL;
             h->last_dropped = cut;
             h->last_shortened = 0;
             h->last_input_tokens = 0;  /* stale: the next prompt is smaller */
@@ -1735,6 +1778,8 @@ static int http_run(AgentOps *ops, const char *prompt) {
     h->hist_gen++;
     pthread_mutex_unlock(&h->hx);
     maybe_autocompact(h, ops);
+    tell_skills(h, ops, 1);
+    h->turn_model = ops->model;
 
     int max_steps = h->cfg.max_iterations > 0 ? h->cfg.max_iterations : HTTP_MAX_STEPS;
     for (int step = 0; step < max_steps; step++) {
@@ -1899,6 +1944,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
             return 0;
         }
         take_messages(h, ops);
+        tell_skills(h, ops, 0);
         ops->brk(ops->ud);
     }
 
@@ -1975,6 +2021,8 @@ int provider_reset(Provider *p) {
     if (h->msgs) j_free(h->msgs);
     h->msgs = j_arr();
     h->hist_gen++;
+    free(h->skills_told);
+    h->skills_told = NULL;
     h->compactions = 0;
     h->last_dropped = 0;
     h->last_shortened = 0;
@@ -2003,6 +2051,7 @@ static void http_free(Provider *p) {
         if (h->tools) j_free(h->tools);
         free(h->system);
         free(h->system_root);
+        free(h->skills_told);
         free(h);
     }
     free(p);

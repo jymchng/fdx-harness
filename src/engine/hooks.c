@@ -61,8 +61,7 @@ static const EventDef EVENTS[HOOK_EVENT_COUNT] = {
     [HOOK_INSTRUCTIONS_LOADED]     = { "InstructionsLoaded", IGNORED, 1, 0, 0, 0, NULL },
     [HOOK_USER_PROMPT_SUBMIT]      = { "UserPromptSubmit", BLOCKS, 0, 0, 1, 30, NULL },
     [HOOK_USER_PROMPT_EXPANSION]   = { "UserPromptExpansion", BLOCKS, 1, 0, 1, 0, NULL },
-    [HOOK_PRE_SKILL_SHELL_COMMAND] = { "PreSkillShellCommand", BLOCKS, 1, 1, 0, 0,
-                                       "skills in fdx do not run commands while they load" },
+    [HOOK_PRE_SKILL_SHELL_COMMAND] = { "PreSkillShellCommand", BLOCKS, 1, 1, 0, 0, NULL },
     [HOOK_MESSAGE_DISPLAY]         = { "MessageDisplay", IGNORED, 0, 0, 0, 10,
                                        "fdx does not let a hook replace text on the screen" },
     [HOOK_PRE_TOOL_USE]            = { "PreToolUse", BLOCKS, 1, 1, 0, 0, NULL },
@@ -914,7 +913,7 @@ static char *schema_error(const JVal *v, HookEvent ev) {
     const JVal *s = j_obj_get(v, "hookSpecificOutput");
     if (!s) return NULL;
     const char *name = j_as_str(j_obj_get(s, "hookEventName"), "");
-    if (strcmp(name, hook_event_name(ev)))
+    if (strcmp(name, hook_event_name(ev)) && !(ev == HOOK_PRE_SKILL_SHELL_COMMAND && !strcmp(name, "PreToolUse")))
         return xstrdupf("hook JSON output: \"hookSpecificOutput.hookEventName\" must be \"%s\"%s%.40s%s",
                         hook_event_name(ev), *name ? ", not \"" : "", name, *name ? "\"" : "");
     for (int i = 0; SPECIFIC_FIELDS[i].key; i++) {
@@ -1018,7 +1017,7 @@ static void take_specific(HookOutcome *o, const HookCall *call, JVal *s) {
     append_capped(&o->context, j_as_str(j_obj_get(s, "additionalContext"), ""), call->spill_dir);
     const char *pd = j_as_str(j_obj_get(s, "permissionDecision"), "");
     const char *why = j_as_str(j_obj_get(s, "permissionDecisionReason"), "");
-    if (ev == HOOK_PRE_TOOL_USE || ev == HOOK_PRE_MODEL_SWITCH) {
+    if (ev == HOOK_PRE_TOOL_USE || ev == HOOK_PRE_MODEL_SWITCH || ev == HOOK_PRE_SKILL_SHELL_COMMAND) {
         if (!strcmp(pd, "deny")) {
             o->blocked = 1;
             append_line(&o->reason, *why ? why : "Denied by a hook");

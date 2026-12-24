@@ -3601,29 +3601,11 @@ static void app_run_skill(App *ap, const Skill *sk, const char *arg) {
         sys_msg_error(ap, "No session attached - open one to use a skill.");
         return;
     }
-    if (!t->cl || !t->attached || !t->is_controller) {
-        sys_msg_error(ap, xstrdupf("Skill '%s': session is not attached as controller.",
-                                   sk->name));
-        return;
-    }
-    /* The injected instruction is a normal message on the wire (the provider
-     * protocol here has user/assistant turns only); it is prefixed with the
-     * skill name so the model can tell it apart from the user's own text. */
-    char *injected = skills_render(sk, arg);
-    JVal *command = j_obj();
-    j_obj_set(command, "name", j_str(sk->name));
-    j_obj_set(command, "args", j_str(arg ? arg : ""));
-    j_obj_set(command, "source", j_str(sk->source == SKILL_SRC_USER ? "user" : "project"));
-    j_free(t->command);
-    t->command = command;
-    int rc = app_send_user_message(ap, t, injected, NULL, 0);
-    free(injected);
-    if (rc != 0) return;
-    char *where = path_tilde(sk->path);
-    sys_msg(ap, xstrdupf("Skill '%s' loaded%s from %s.",
-                         sk->name, sk->truncated ? " (body truncated)" : "",
-                         where));
-    free(where);
+    /* The session reads the skill and puts it together: the permission rules
+     * and the working directory are there. */
+    char err[256] = "";
+    if (tui_run_skill(t, sk->name, arg, err, sizeof err) != 0) sys_msg_error(ap, err);
+    ap->dirty = 1;
 }
 
 /* /btw and /subtask: hand the text to an agent of its own. Its conversation is
@@ -4436,8 +4418,7 @@ void app_do_command(App *ap, const char *line) {
             sys_msg_error(ap, "Status line set, but it could not be saved to settings.json.");
         else sys_msg(ap, "Status line updated.");
         ap->dirty = 1;
-    } else if (!strcmp(cmd, "/skills")) {
-}
+    }
     else if (!strcmp(cmd, "/debug")) cmd_debug(ap);
     else if (!strcmp(cmd, "/cost")) cmd_cost(ap);
     else if (!strcmp(cmd, "/bg")) hub_enter(ap);
@@ -4458,7 +4439,8 @@ void app_do_command(App *ap, const char *line) {
     } else if (!strcmp(cmd, "/skills")) {
         char *text = skills_list_text(&ap->skills);
         sys_msg(ap, text);
-        free(text);    }
+        free(text);
+    }
     else if (!strcmp(cmd, "/rename")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
         if (!arg[0]) { sys_msg_error(ap, "Usage: /rename <name>"); return; }

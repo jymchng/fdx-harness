@@ -46,8 +46,6 @@ typedef struct TuiSession {
     char *appr_tool, *appr_title, *appr_target, *appr_reason, *appr_preview;
     int appr_destructive;
     char *terminal_sequence;  /* a hook's, to be written to the terminal */
-    JVal *command;            /* the slash command the next message comes from;
-                                 tui_send() takes it */
     int appr_by_rule;          /* an ask rule wants the person's own answer */
     int appr_no_bypass;        /* the session's settings turn bypass mode off */
     int appr_pending;
@@ -95,6 +93,8 @@ int  tui_pump(TuiSession *t, int timeout_ms);
 
 /* control operations (controller) */
 int  tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued);
+/* Run a skill as the person: /name args. */
+int  tui_run_skill(TuiSession *t, const char *name, const char *args, char *err, size_t errn);
 int  tui_interrupt(TuiSession *t);
 void tui_approve(TuiSession *t, int always);
 void tui_approve_ex(TuiSession *t, int always, const char *comment);  /* Tab comment */

@@ -126,6 +126,7 @@ void agent_free(Agent *a) {
     free(a->task);
     free(a->op);
     free(a->root);
+    free(a->skill_paths);
     conv_free(&a->conv);
     ed_free(&a->ed);
     for (size_t i = 0; i < a->nch; i++) {
@@ -280,6 +281,14 @@ void mgr_reap_finished(AgentMgr *m) {
 void agent_push_queue(Agent *a, const char *msg) {
     if (a->nq == a->qcap) { a->qcap = a->qcap ? a->qcap * 2 : 4; a->queue = xrealloc(a->queue, a->qcap * sizeof *a->queue); }
     a->queue[a->nq++] = xstrdup(msg ? msg : "");
+    if (a->queue[a->nq - 1][0] == AGENT_ITEM) a->queue[a->nq - 1][0] = ' ';
+}
+void agent_push_item(Agent *a, const JVal *item) {
+    agent_push_queue(a, " ");
+    char *json = j_dump(item);
+    free(a->queue[a->nq - 1]);
+    a->queue[a->nq - 1] = xstrdupf("%c%s", AGENT_ITEM, json);
+    free(json);
 }
 char *agent_pop_queue(Agent *a) {
     if (a->nq == 0) return NULL;

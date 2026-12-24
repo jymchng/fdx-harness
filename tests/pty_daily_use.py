@@ -11,6 +11,8 @@ terminal or left a process behind:
   busy_model          a 429 shows the wait, the attempt and the reason
   resume_memory       the model still knows the conversation after a restart
   rewind_memory       ... and forgets the turns that were rewound
+  skills              /skills lists them and names a field without effect, /name
+                      gives the model the text, which a resumed session keeps
   crash_keeps_prompt  a crash in the middle of a turn does not lose the prompt
   stop_stays_stopped  a hub does not restart a session stopped elsewhere
   side_agents         /goal, /btw: the goal and the report survive a crash, once
@@ -469,6 +471,34 @@ def test_rewind_memory(w):
     a.see("ANSWER to what is left")
     told = json.dumps(Model.requests[-1])
     assert "APPLE" in told and "BANANA" not in told, user_texts(Model.requests[-1])
+
+
+def test_skills(w):
+    folder = os.path.join(w.proj, ".fdx", "skills", "greet")
+    os.makedirs(folder)
+    path = os.path.join(folder, "SKILL.md")
+    with open(path, "w") as f:
+        f.write("---\ndescription: Greets by name\neffort: high\n---\nSay hello to $ARGUMENTS.\n")
+    a = w.app()
+    sid = a.new_session("begin")
+    a.see("ANSWER to")
+    assert "- greet: Greets by name" in json.dumps(Model.requests[0]), user_texts(Model.requests[0])
+    a.gone("esc to interrupt")
+    a.say("/skills")
+    a.see("effort")
+    a.say("/greet Ada")
+    a.see("Loaded skill greet")
+    a.see("ANSWER to")
+    a.until("the skill in a request", lambda: "Say hello to Ada." in user_texts(Model.requests[-1])[-1])
+    a.gone("esc to interrupt")
+    a.say("/stop")
+    a.output_after_exit()
+    os.remove(path)                # the model is told what it had, not what is there now
+    b = w.app("--resume", sid)
+    b.see("Loaded skill greet")
+    b.say("and now")
+    b.see("ANSWER to and now")
+    assert "Say hello to Ada." in json.dumps(Model.requests[-1]), user_texts(Model.requests[-1])
 
 
 def test_crash_keeps_prompt(w):

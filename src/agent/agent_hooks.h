@@ -84,8 +84,5 @@ void agent_hooks_stop(AgentMgr *m, const char *reason);
 
 /* A prompt that a background hook asked for: only what it has to say. */
 #define AGENT_HOOK_WAKE "\x01" "FDXWAKE" "\x01"
-/* In front of a prompt that a slash command became:
- * \x01 FDXCMD: name \x1f arguments \x1f source \x01 */
-#define AGENT_HOOK_COMMAND "\x01" "FDXCMD:"
 
 #endif

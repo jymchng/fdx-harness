@@ -113,7 +113,9 @@ typedef struct Agent {
     char prompt_id[48];    /* of the prompt being worked on */
     char *hook_context;    /* what hooks have for the next request (guarded by mx) */
     int64_t turn_ended_ms; /* since when it waits for the user, 0 = told already */
-    int report_due;        /* session thread: its last text goes into the session's conversation */
+    int report_due;        /* its last text goes into the session's conversation: 1 for the
+                            * person, 2 as a message to the model */
+    char *skill_paths;     /* "\nname\n...": skills with paths: that a used file made available */
 } Agent;
 
 typedef struct AgentMgr {
@@ -159,6 +161,13 @@ void   agent_resolve_approval_ex(Agent *a, int allow, int always,
 
 /* Both need the agent lock when its thread may be running. */
 void agent_push_queue(Agent *a, const char *msg);
+/* Queue a prompt with terms, as JSON: {"skill", "args"[, "frame"]} runs that
+ * skill for the user (frame: what to put around its text, \x03 being the
+ * text); {"text"[, "allow", "deny", "model"]} is a text with the permission
+ * rules and the model it runs under. Only the session's own code makes one:
+ * no text a person or a model writes counts as one. */
+#define AGENT_ITEM '\x02'         /* what such a prompt starts with */
+void agent_push_item(Agent *a, const JVal *item);
 char *agent_pop_queue(Agent *a);        /* malloc'd, caller frees; NULL if empty */
 void agent_changes_add(Agent *a, const char *path,
                        const char *before, size_t blen,

@@ -17,6 +17,7 @@
 #include "../util.h"
 #include "../log.h"
 #include "../ux.h"
+#include "../skills.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -210,7 +211,10 @@ void sagent_restore_model(FdxSession *s) {
     for (size_t i = 0; i <= a->conv.n; i++) {
         const Msg *m = i < a->conv.n ? a->conv.msgs[i] : NULL;
         const char *want = NULL;
-        if (m && m->type == MSG_USER) want = "user";
+        /* the text of a skill was the user's or a tool's, never the model's */
+        int skill = m && m->type == MSG_ACTIVITY && m->act.summary && m->act.detail &&
+                    !strncmp(m->act.summary, SKILL_ROW, strlen(SKILL_ROW));
+        if (m && (m->type == MSG_USER || skill)) want = "user";
         else if (m && (m->type == MSG_AGENT || m->type == MSG_ACTIVITY)) want = "assistant";
         if (m && !want) continue;         /* notices and errors are for the person */
         /* one message for each change of role; empty ones are not allowed */
@@ -225,10 +229,10 @@ void sagent_restore_model(FdxSession *s) {
         }
         if (!m) break;
         role = want;
-        const char *text = m->type == MSG_ACTIVITY ? m->act.summary : m->text;
+        const char *text = skill ? m->act.detail : m->type == MSG_ACTIVITY ? m->act.summary : m->text;
         if (!text || !*text) continue;
         if (cur.len) sb_add(&cur, "\n\n");
-        if (m->type == MSG_ACTIVITY) {
+        if (m->type == MSG_ACTIVITY && !skill) {
             const char *d = m->act.detail;
             sb_addf(&cur, "[Tool use, from the saved session] %s", text);
             if (d && *d) {
@@ -358,8 +362,82 @@ void sagent_flush(FdxSession *s) {
     }
 }
 
+/* Take one more prompt: `display` goes into the conversation, `prompt` or
+ * `item` to the model. text and from as the clients are told. */
+static void accept_prompt(FdxSession *s, const char *display, const char *prompt, const JVal *item,
+                          const char *text, const char *from, const char *reply_to, int *queued) {
+    Agent *a = s->agent;
+    pthread_mutex_lock(&a->mx);
+    size_t nch_before = a->nch;
+    Msg *m = conv_add_user(&a->conv, display, NULL, 0);
+    int busy = (a->status == AG_WORKING || a->status == AG_WAITING);
+    /* checkpoint: this user message is a rewind target, and the changes it
+     * causes start at the current count */
+    if (s->nckpt == s->ckptcap) {
+        s->ckptcap = s->ckptcap ? s->ckptcap * 2 : 8;
+        s->ckpt = xrealloc(s->ckpt, s->ckptcap * sizeof *s->ckpt);
+    }
+    s->ckpt[s->nckpt].msg_id = m->id;
+    s->ckpt[s->nckpt].nch = nch_before;
+    s->nckpt++;
+    if (item) agent_push_item(a, item);
+    else agent_push_queue(a, prompt);
+    if (!a->task) a->task = xstrdup(text);
+    a->updated = time(NULL);
+    pthread_mutex_unlock(&a->mx);
+    if (!s->task[0]) snprintf(s->task, sizeof s->task, "%s", text);
+    storage_save_agent(a);
+    storage_save_message(a, m);
+    sagent_flush(s);          /* a crash during the turn must not lose the prompt */
+
+    if (busy) {
+        *queued = 1;
+    } else {
+        engine_start(&s->mgr, a);
+    }
+    log_msg(LOG_INFO, "user message accepted (queued=%d)", *queued);
+
+    /* notify every client (incl. this one's mirrors) */
+    JVal *pl = j_obj();
+    j_obj_set(pl, "text", j_str(text));
+    if (from && *from) {
+        j_obj_set(pl, "from", j_str(from));
+        if (reply_to && *reply_to) j_obj_set(pl, "reply_to", j_str(reply_to));
+    }
+    j_obj_set(pl, "queued", j_bool(*queued));
+    sess_publish(s, "agent.user_message", pl);
+    sess_sync_state(s);
+}
+
+int sagent_run_skill(FdxSession *s, const char *name, const char *args, const char *goal,
+                     char *err, size_t errn, int *queued) {
+    Agent *a = s->agent;
+    *queued = 0;
+    if (!a) { snprintf(err, errn, "the session has no agent"); return -1; }
+    SkillSet set;
+    skills_init(&set);
+    skills_discover(&set, a->root ? a->root : s->mgr.root);
+    const Skill *sk = skills_find(&set, name);
+    int ok = sk && sk->user_invocable;
+    if (!sk) snprintf(err, errn, "The session finds no skill '%.64s'.", name);
+    else if (!ok) snprintf(err, errn, "Only the model can run the skill '%.64s' (user-invocable: false).", name);
+    skills_free(&set);
+    if (!ok) return -1;
+    char *text = xstrdupf("/%s%s%s", name, args && *args ? " " : "", args ? args : "");
+    char *frame = ux_goal_prompt(goal, "\x03");
+    JVal *item = j_obj();
+    j_obj_set(item, "skill", j_str(name));
+    j_obj_set(item, "args", j_str(args ? args : ""));
+    j_obj_set(item, "frame", j_str(frame));
+    accept_prompt(s, text, NULL, item, text, NULL, NULL, queued);
+    j_free(item);
+    free(frame);
+    free(text);
+    return 0;
+}
+
 int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal *attachments,
-                        const char *from, const char *reply_to, const JVal *command, int *queued) {
+                        const char *from, const char *reply_to, int *queued) {
     Agent *a = s->agent;
     if (!a) return -1;
     *queued = 0;
@@ -371,13 +449,6 @@ int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal 
     Sb display; sb_init(&display);
     /* the marks inside a prompt are fdx's own: a sender cannot write one */
     while (*text == '\x01') text++;
-    const char *cmd = j_as_str(j_obj_get(command, "name"), "");
-    if (cmd[0] && !(from && *from)) {
-        const char *args = j_as_str(j_obj_get(command, "args"), "");
-        const char *source = j_as_str(j_obj_get(command, "source"), "");
-        if (!strpbrk(cmd, "\x01\x1f") && !strpbrk(args, "\x01\x1f") && !strpbrk(source, "\x01\x1f"))
-            sb_addf(&prompt, AGENT_HOOK_COMMAND "%s\x1f%s\x1f%s\x01", cmd, args, source);
-    }
     char *with_goal = ux_goal_prompt(goal, text);
     sb_add(&prompt, with_goal);
     free(with_goal);
@@ -410,47 +481,9 @@ int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal 
         free(wrapped);
     }
 
-    pthread_mutex_lock(&a->mx);
-    size_t nch_before = a->nch;
-    Msg *m = conv_add_user(&a->conv, display.s, NULL, 0);
-    int busy = (a->status == AG_WORKING || a->status == AG_WAITING);
-    /* checkpoint: this user message is a rewind target, and the changes it
-     * causes start at the current count */
-    if (s->nckpt == s->ckptcap) {
-        s->ckptcap = s->ckptcap ? s->ckptcap * 2 : 8;
-        s->ckpt = xrealloc(s->ckpt, s->ckptcap * sizeof *s->ckpt);
-    }
-    s->ckpt[s->nckpt].msg_id = m->id;
-    s->ckpt[s->nckpt].nch = nch_before;
-    s->nckpt++;
-    agent_push_queue(a, prompt.s);
-    if (!a->task) a->task = xstrdup(text);
-    a->updated = time(NULL);
-    pthread_mutex_unlock(&a->mx);
-    if (!s->task[0]) snprintf(s->task, sizeof s->task, "%s", text);
-    storage_save_agent(a);
-    storage_save_message(a, m);
-    sagent_flush(s);          /* a crash during the turn must not lose the prompt */
-    free(prompt.s);
-    free(display.s);
-
-    if (busy) {
-        *queued = 1;
-    } else {
-        engine_start(&s->mgr, a);
-    }
-    log_msg(LOG_INFO, "user message accepted (queued=%d)", *queued);
-
-    /* notify every client (incl. this one's mirrors) */
-    JVal *pl = j_obj();
-    j_obj_set(pl, "text", j_str(text));
-    if (from && *from) {
-        j_obj_set(pl, "from", j_str(from));
-        if (reply_to && *reply_to) j_obj_set(pl, "reply_to", j_str(reply_to));
-    }
-    j_obj_set(pl, "queued", j_bool(*queued));
-    sess_publish(s, "agent.user_message", pl);
-    sess_sync_state(s);
+    accept_prompt(s, display.s ? display.s : "", prompt.s, NULL, text, from, reply_to, queued);
+    sb_free(&prompt);
+    sb_free(&display);
     return 0;
 }
 
@@ -725,7 +758,8 @@ static void pump_worker_status(FdxSession *s) {
         pthread_mutex_lock(&a->mx);
         AgentStatus st = a->status;
         int ended = st == AG_DONE || st == AG_FAILED || st == AG_STOPPED;
-        char *report = ended && a->report_due ? side_report(a) : NULL;
+        int due = a->report_due;
+        char *report = ended && due ? side_report(a) : NULL;
         if (ended) a->report_due = 0;
         pthread_mutex_unlock(&a->mx);
         const char *ev = NULL;
@@ -744,7 +778,12 @@ static void pump_worker_status(FdxSession *s) {
             j_obj_set(pl, "worker", j_bool(1));
             sess_publish(s, ev, pl);
         }
-        if (report) {
+        if (report && due == 2 && st != AG_STOPPED && !s->shutdown && !s->sig_shutdown) {
+            /* a skill's agent: the model of the session takes it up */
+            int queued = 0;
+            sagent_send_message(s, report, NULL, NULL, a->name, NULL, &queued);
+            free(report);
+        } else if (report) {
             /* in the saved conversation, so it is there after a detach or a
              * restart; a notice, so the model of the session does not get it */
             Agent *lead = s->agent;

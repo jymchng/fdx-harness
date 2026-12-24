@@ -182,6 +182,30 @@ def test_user_prompt_expansion(w):
     assert "FDXCMD" not in a.text()
 
 
+def test_pre_skill_shell_command(w):
+    folder = os.path.join(w.proj, ".fdx", "skills", "state")
+    os.makedirs(folder)
+    with open(os.path.join(folder, "SKILL.md"), "w") as f:
+        f.write("---\nname: state\ndescription: d\n---\nOne: !`echo first-$((1+1))`\nTwo: !`echo secret-$((1+1))`\n")
+    h = (Hooks(w).add("PreSkillShellCommand", matcher="Bash|PowerShell", code=2, err="not that one",
+                      before='case "$p" in *secret*) ;; *) exit 0;; esac;')
+         .add("PreToolUse"))
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.gone("esc to interrupt")
+    a.say("/state")
+    a.see("Not run in /state")
+    a.until("the request", lambda: len(Model.requests) > 1)
+    sent = user_texts(Model.requests[-1])[-1]
+    assert "One: first-2" in sent and "Two: [not run: blocked by hook: not that one]" in sent, sent
+    told = h.seen("PreSkillShellCommand")
+    assert [e["tool_input"]["command"] for e in told] == ["echo first-$((1+1))", "echo secret-$((1+1))"], told
+    e = told[0]
+    assert (e["tool_name"], e["command_name"], e["command_source"], e["invoked_by"]) == ("Bash", "state", "projectSettings", "user"), e
+    assert e["tool_use_id"] and not h.seen("PreToolUse")
+
+
 # ---- tool calls ----
 
 def test_pre_tool_use_blocks(w):

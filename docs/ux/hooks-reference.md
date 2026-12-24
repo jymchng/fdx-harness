@@ -82,6 +82,7 @@ over, or at once on Esc.
 | `InstructionsLoaded` | with `SessionStart`, for each instruction file | `session_start`, `compact` | ignored |
 | `UserPromptSubmit` | a prompt is about to go to the model, also one from another session | - | refuses the prompt |
 | `UserPromptExpansion` | a skill command became a prompt | the command | refuses the prompt |
+| `PreSkillShellCommand` | a command in a skill (`` !`cmd` ``) is about to run while the skill loads | `Bash` | the skill loads without the output of the command |
 | `PreToolUse` | before a tool call | the tool | refuses the call |
 | `PermissionRequest` | the user would be asked, or the call refused because nobody can be | the tool | shown to you; use JSON |
 | `PostToolUse` | a tool call succeeded | the tool | the model reads stderr |
@@ -106,7 +107,6 @@ These are accepted and listed, and never happen in fdx:
 | Event | Why |
 | :- | :- |
 | `Setup` | there are no `--init` and `--maintenance` options |
-| `PreSkillShellCommand` | skills do not run commands while they load |
 | `MessageDisplay` | not done: a hook cannot replace text on the screen |
 | `PermissionDenied` | there is no classifier that refuses calls in auto mode |
 | `TaskCreated`, `TaskCompleted` | there is a todo list, no tasks of this kind |
@@ -128,6 +128,7 @@ where they are known `prompt_id`, `permission_mode`, `agent_id` and `agent_type`
 | `InstructionsLoaded` | `file_path`, `memory_type` (`User`, `Project`, `Local`), `load_reason` |
 | `UserPromptSubmit` | `prompt`, `session_title` (a name you gave the session), `attachments` (`type`, `media_type`). For a skill command the prompt is the line as you typed it |
 | `UserPromptExpansion` | `prompt`, `expansion_type`, `command_name`, `command_args`, `command_source` |
+| `PreSkillShellCommand` | `tool_name`, `tool_input`, `tool_use_id`, `command_name`, `command_source`, `invoked_by` (`user`, `claude`). It can only block: `ask`, `defer` and `updatedInput` count as a refusal, too |
 | `PreToolUse` | `tool_name`, `tool_input`, `tool_use_id`; `mcp_server` for MCP tools |
 | `PermissionRequest` | `tool_name`, `tool_input`, `permission_suggestions` |
 | `PostToolUse` | as `PreToolUse`, and `tool_response`, `duration_ms` |

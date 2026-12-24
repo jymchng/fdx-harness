@@ -182,6 +182,9 @@ typedef struct Config {
      * of their keys were left out because of it */
     int project_level;
     int print_mode;                /* the session of an `fdx -p`: nobody to ask */
+    int skill_shell_off;           /* disableSkillShellExecution */
+    int skill_desc_max;            /* skillListingMaxDescChars, 0 = 1536 */
+    double skill_budget;           /* skillListingBudgetFraction, 0 = 0.01 */
     int project_held;
 
     /* where each /config row's effective value came from (CONFIG_SCOPE_*) */

@@ -689,7 +689,7 @@ static void test_dialect(int anthropic) {
     CHECK(count(res, "|1|Operation denied by the user.") == 4);
     free(res); j_free(req);
     /* the note typed on "No" is handed back to the model, not dropped */
-    CHECK(run_prompt_deny_with_comment(&r, "MOCK_STEPS=[[[\"Write\",{\"file_path\":\"w.txt\",\"content\":\"x\"}]]]",
+    CHECK(run_prompt_deny_with_comment(&r, "MOCK_STEPS=[[[\"LS\",{\"path\":\".\"}]]]",
                                        "use notes.txt instead") == 1);
     req = check_requests(&r, 2);
     res = results_of(&r, req);
@@ -1277,6 +1277,305 @@ static void test_edit_rules(int anthropic) {
     free(dir);
 }
 
+/* ---- skills ---- */
+
+static void put_skill(const char *name, const char *text) {
+    char *dir = xstrdupf("%s/.fdx/skills/%s", proj, name);
+    fs_mkdir_p(dir);
+    put(dir, "SKILL.md", text);
+    free(dir);
+}
+static void no_skills(void) {
+    char cmd[400];
+    snprintf(cmd, sizeof cmd, "rm -r '%s/.fdx/skills'", proj);
+    CHECK(system(cmd) == 0);
+}
+/* the i-th of n requests as text; the others are dropped */
+static void texts(JVal **reqs, size_t n, char **out) {
+    for (size_t i = 0; i < n; i++) { out[i] = j_dump(reqs[i]); j_free(reqs[i]); }
+}
+static int shows(Run *r, const char *summary) {
+    for (size_t i = 0; i < r->a->conv.n; i++) {
+        const Msg *m = r->a->conv.msgs[i];
+        if (m->type == MSG_ACTIVITY && m->act.summary && strstr(m->act.summary, summary)) return 1;
+    }
+    return 0;
+}
+
+/* Names and descriptions reach the model, a body when it is used, and a new
+ * list leaves what was sent before as it was. */
+static void test_skill_list(int anthropic) {
+    fprintf(stderr, "-- skills for the model, %s\n", anthropic ? "anthropic" : "openai");
+    put_skill("tidy", "---\ndescription: Tidies the shelf\nwhen_to_use: when it is messy\n---\nBODY-OF-TIDY $ARGUMENTS\n");
+    put_skill("launch", "---\ndescription: Launches a rocket\ndisable-model-invocation: true\n---\nBODY-OF-LAUNCH\n");
+    put_skill("types", "---\ndescription: Knows the types\npaths: \"lib/**/*.ts\"\n---\nBODY-OF-TYPES\n");
+    char *lib = path_join(proj, "lib/x");
+    fs_mkdir_p(lib);
+    put(lib, "a.ts", "let a\n");
+    Run r;
+    run_init(&r, anthropic);
+    run_open(&r);
+    drain_requests();
+    JVal *reqs[8];
+    char *t[8];
+    run_prompt(&r, "hello", 1, NULL);
+    run_prompt(&r, "hello again", 1, NULL);
+    put_skill("tidy", "---\ndescription: Tidies the cupboard\n---\nBODY-OF-TIDY $ARGUMENTS\n");
+    run_prompt(&r, "hello once more", 1, NULL);
+    size_t n = requests(reqs, 8);
+    CHECK(n == 3);
+    if (n == 3) {
+        /* the cache: every message, the tools and the system prompt stay */
+        for (size_t i = 1; i < n; i++) {
+            JVal *was = j_obj_get(reqs[i - 1], "messages"), *is = j_obj_get(reqs[i], "messages");
+            const char *stable[] = { "tools", "system" };
+            for (int k = 0; k < 2; k++) {
+                char *x = j_dump(j_obj_get(reqs[i - 1], stable[k])), *y = j_dump(j_obj_get(reqs[i], stable[k]));
+                if (anthropic || !k) CHECK(!strcmp(x, y));
+                free(x); free(y);
+            }
+            /* (the breakpoint marks move with the end) */
+            for (size_t m = 0; !anthropic && m < j_arr_len(was); m++) {
+                char *x = j_dump(j_arr_get(was, m)), *y = j_dump(j_arr_get(is, m));
+                CHECK(!strcmp(x, y));
+                free(x); free(y);
+            }
+        }
+        texts(reqs, n, t);
+        CHECK(strstr(t[0], "- tidy: Tidies the shelf - when it is messy") != NULL);
+        CHECK(!strstr(t[0], "launch") && !strstr(t[0], "types:") && !strstr(t[0], "BODY-OF"));
+        CHECK(count(t[1], "These skills are available") == 1 && count(t[1], "- tidy:") == 1);
+        CHECK(count(t[2], "Tidies the shelf") == 1 && count(t[2], "Tidies the cupboard") == 1);
+        CHECK(strstr(t[2], "this list replaces the earlier one") != NULL);
+        for (size_t i = 0; i < n; i++) free(t[i]);
+    }
+
+    /* the tool: the body comes, a skill of the user's own does not, and a file
+     * that a skill has a path for makes it known */
+    run_prompt(&r, "MOCK_STEPS=[[[\"Skill\",{\"skill\":\"tidy\",\"args\":\"fast\"}],"
+                   "[\"Skill\",{\"skill\":\"launch\"}],[\"Skill\",{\"skill\":\"nope\"}]],"
+                   "[[\"Read\",{\"file_path\":\"lib/x/a.ts\"}]]]", 1, NULL);
+    n = requests(reqs, 8);
+    CHECK(n == 3);
+    if (n == 3) {
+        char *res = results_of(&r, reqs[1]);
+        CHECK(strstr(res, "|0|Skill: tidy\n\nBODY-OF-TIDY fast\n") != NULL);
+        CHECK(strstr(res, "|1|Only the user can run the skill 'launch'") != NULL);
+        CHECK(strstr(res, "|1|unknown skill 'nope'") != NULL);
+        free(res);
+        texts(reqs, n, t);
+        CHECK(!strstr(t[2], "BODY-OF-LAUNCH"));
+        CHECK(!strstr(t[1], "- types: Knows the types"));
+        CHECK(strstr(t[2], "- types: Knows the types") != NULL);
+        for (size_t i = 0; i < n; i++) free(t[i]);
+    }
+    CHECK(shows(&r, "Loaded skill tidy"));
+
+    /* a new history has to be told again; a denied skill is left out */
+    provider_reset(r.a->prov);
+    CHECK(config_perm_add(&r.cfg.perm_deny, "Skill(tidy)", PERM_SRC_RUNTIME) == 0);
+    run_prompt(&r, "a new start", 1, NULL);
+    n = requests(reqs, 8);
+    CHECK(n == 1);
+    if (n) {
+        texts(reqs, n, t);
+        CHECK(strstr(t[0], "- types: Knows") && !strstr(t[0], "- tidy"));
+        for (size_t i = 0; i < n; i++) free(t[i]);
+    }
+    mgr_free(&r.mgr);
+    no_skills();
+    free(lib);
+}
+
+/* What a skill may and may not change about the rules, and its commands. */
+static void test_skill_rules(int anthropic) {
+    fprintf(stderr, "-- the rules of a skill, %s\n", anthropic ? "anthropic" : "openai");
+    put_skill("maker", "---\ndescription: m\nallowed-tools: Bash(touch *) Bash(mkdir *)\n"
+                       "disallowed-tools: LS\n---\nmake\n");
+    put_skill("looker", "---\ndescription: l\nallowed-tools: Bash(touch *)\n---\n"
+                        "Now: !`touch by-skill && echo SEEN-$0`\n");
+    put_skill("plain", "---\ndescription: p\n---\nNow: !`mkdir by-plain`\n");
+    const char *use = "MOCK_STEPS=[[[\"Skill\",{\"skill\":\"maker\"}]],"
+                      "[[\"Bash\",{\"command\":\"touch made\"}],[\"Bash\",{\"command\":\"mkdir kept\"}],"
+                      "[\"LS\",{\"path\":\".\"}]]]";
+    const char *after = "MOCK_STEPS=[[[\"Bash\",{\"command\":\"touch later\"}],"
+                        "[\"LS\",{\"path\":\".\"}]]]";
+    const char *look = "MOCK_STEPS=[[[\"Skill\",{\"skill\":\"looker\",\"args\":\"x\"}],"
+                       "[\"Skill\",{\"skill\":\"plain\"}]]]";
+    Run r;
+    JVal *req;
+    char *res, *f;
+
+    /* a directory nobody trusts: no rule is loosened, no command starts */
+    run_init(&r, anthropic);
+    run_open(&r);
+    drain_requests();
+    CHECK(run_prompt(&r, use, 0, NULL) == 2);
+    CHECK(shows(&r, "allowed-tools needs a trusted directory"));
+    drain_requests();
+    run_prompt(&r, look, 0, NULL);
+    req = check_requests(&r, 2);
+    res = results_of(&r, req);
+    CHECK(count(res, "need a trusted directory") == 2);
+    free(res);
+    j_free(req);
+    f = get("by-skill"); CHECK(!strcmp(f, "<missing>")); free(f);
+    f = get("made"); CHECK(!strcmp(f, "<missing>")); free(f);
+    mgr_free(&r.mgr);
+
+    /* trusted: one question for the skill, none for what it names; a deny rule
+     * still wins; what it forbids comes back with the next prompt */
+    run_init(&r, anthropic);
+    r.cfg.project_level = PROJECT_TRUSTED;
+    CHECK(config_perm_add(&r.cfg.perm_deny, "Bash(mkdir *)", PERM_SRC_RUNTIME) == 0);
+    run_open(&r);
+    drain_requests();
+    CHECK(run_prompt(&r, use, 1, NULL) == 1);
+    req = check_requests(&r, 3);
+    res = results_of(&r, req);
+    CHECK(count(res, "|1|Operation denied by a permission rule.") == 2);
+    free(res);
+    j_free(req);
+    f = get("made"); CHECK(!strcmp(f, "")); free(f);
+    f = path_join(proj, "kept"); CHECK(!fs_exists(f)); free(f);
+    drain_requests();
+    CHECK(run_prompt(&r, after, 0, NULL) == 1);      /* touch asks again */
+    f = get("later"); CHECK(!strcmp(f, "<missing>")); free(f);
+    req = check_requests(&r, 2);
+    res = results_of(&r, req);
+    CHECK(strstr(res, "|0|") && strstr(strrchr(res, '|'), "made"));   /* LS works again */
+    free(res);
+    j_free(req);
+    drain_requests();
+    CHECK(run_prompt(&r, use, 0, NULL) == 2);        /* the skill, then touch */
+
+    /* the commands in a skill: those it may run do, others stop it */
+    CHECK(config_perm_add(&r.cfg.perm_allow, "Skill(looker *)", PERM_SRC_RUNTIME) == 0);
+    CHECK(config_perm_add(&r.cfg.perm_allow, "Bash(echo *)", PERM_SRC_RUNTIME) == 0);
+    drain_requests();
+    CHECK(run_prompt(&r, look, 0, NULL) == 0);
+    req = check_requests(&r, 2);
+    res = results_of(&r, req);
+    CHECK(strstr(res, "|0|Skill: looker\n\nNow: SEEN-x") != NULL);
+    CHECK(strstr(res, "|1|Shell command permission check failed for pattern \"mkdir by-plain\"") != NULL);
+    free(res);
+    j_free(req);
+    f = get("by-skill"); CHECK(!strcmp(f, "")); free(f);
+    f = path_join(proj, "by-plain"); CHECK(!fs_exists(f)); free(f);
+    mgr_free(&r.mgr);
+
+    /* the settings: no commands from skills, and a shorter list */
+    char *dir = path_join(proj, ".fdx");
+    put_skill("long", "---\ndescription: 0123456789012345678901234567890123456789\n---\nx\n");
+    put(dir, "settings.json", "{\"disableSkillShellExecution\":true,\"skillListingMaxDescChars\":20}");
+    run_init(&r, anthropic);
+    config_load_settings(&r.cfg, proj, PROJECT_TRUSTED);
+    run_open(&r);
+    drain_requests();
+    run_prompt(&r, look, 1, NULL);
+    req = check_requests(&r, 2);
+    res = results_of(&r, req);
+    CHECK(count(res, "Now: [shell command execution disabled by policy]") == 2);
+    free(res);
+    res = j_dump(req);
+    CHECK(strstr(res, "- long: 01234") && !strstr(res, "012345678901234567890"));
+    free(res);
+    j_free(req);
+    mgr_free(&r.mgr);
+    put(dir, "settings.json", "{\"skillListingBudgetFraction\":0.00001}");
+    run_init(&r, anthropic);
+    config_load_settings(&r.cfg, proj, PROJECT_TRUSTED);
+    run_open(&r);
+    drain_requests();
+    run_prompt(&r, "hello", 1, NULL);
+    req = check_requests(&r, 1);
+    res = j_dump(req);
+    CHECK(strstr(res, "- long") && !strstr(res, "- long: 0"));   /* the names stay */
+    free(res);
+    j_free(req);
+    mgr_free(&r.mgr);
+    del(dir, "settings.json");
+    free(dir);
+    del(proj, "made"); del(proj, "by-skill");
+    no_skills();
+}
+
+static int run_item(Run *r, const char *json) {
+    JVal *item = j_parse(json, strlen(json));
+    agent_push_item(r->a, item);
+    j_free(item);
+    engine_start(&r->mgr, r->a);
+    int64_t end = now_ms() + 30000;
+    while (r->a->thread_state != 2 && now_ms() < end) msleep(5);
+    CHECK(r->a->thread_state == 2);
+    mgr_reap_finished(&r->mgr);
+    return r->a->status == AG_DONE;
+}
+
+/* The person runs a skill: its model for that prompt, and an agent of its own. */
+static void test_skill_by_person(int anthropic) {
+    fprintf(stderr, "-- a skill the person runs, %s\n", anthropic ? "anthropic" : "openai");
+    put_skill("other", "---\ndescription: o\nmodel: mock-large\neffort: high\n"
+                       "disable-model-invocation: true\n---\nBODY-OF-OTHER $0\n");
+    put_skill("away", "---\ndescription: a\ncontext: fork\nagent: Explore\nbackground: false\n"
+                      "disallowed-tools: Read\nmodel: mock-large\n---\n"
+                      "FORK-TASK MOCK_STEPS=[[[\"Read\",{\"file_path\":\"notes\"}]]]\n");
+    put_skill("inner", "---\ndescription: i\nuser-invocable: false\n---\nBODY-OF-INNER\n");
+    put(proj, "notes", "n\n");
+    Run r;
+    run_init(&r, anthropic);
+    r.cfg.project_level = PROJECT_TRUSTED;
+    run_open(&r);
+    Engine eng;
+    char err[256];
+    CHECK(engine_init(&eng, &r.mgr, &r.cfg, "skillrun", proj, err, sizeof err) == 0);
+    drain_requests();
+    JVal *reqs[8];
+    char *t[8];
+
+    CHECK(run_item(&r, "{\"skill\":\"other\",\"args\":\"now\",\"frame\":\"Goal: G\\n\\n\\u0003\"}"));
+    CHECK(run_prompt(&r, "\x02{\"skill\":\"other\"}", 1, NULL) == 0);   /* typed: only text */
+    size_t n = requests(reqs, 8);
+    CHECK(n == 2);
+    if (n == 2) {
+        CHECK(!strcmp(j_as_str(j_obj_get(reqs[0], "model"), ""), "mock-large"));
+        CHECK(!strcmp(j_as_str(j_obj_get(reqs[1], "model"), ""), "mock-model"));
+        texts(reqs, n, t);
+        CHECK(strstr(t[0], "Goal: G\\n\\nSkill: other\\n\\nBODY-OF-OTHER now") != NULL);
+        CHECK(count(t[1], "BODY-OF-OTHER") == 1);
+        for (size_t i = 0; i < n; i++) free(t[i]);
+    }
+    CHECK(shows(&r, "Loaded skill other (not supported, without effect: effort)"));
+
+    /* its own agent: its own history, model and rules; the result comes back */
+    CHECK(run_item(&r, "{\"skill\":\"away\"}"));
+    n = requests(reqs, 8);
+    CHECK(n >= 3);            /* the stand-in may call a tool of its own at the end */
+    if (n >= 3) {
+        char *res = results_of(&r, reqs[1]);
+        CHECK(strstr(res, "|1|Operation denied by a permission rule.") != NULL);
+        free(res);
+        CHECK(!strcmp(j_as_str(j_obj_get(reqs[0], "model"), ""), "mock-large"));
+        CHECK(!strcmp(j_as_str(j_obj_get(reqs[2], "model"), ""), "mock-model"));
+        texts(reqs, n, t);
+        CHECK(strstr(t[0], "FORK-TASK") && !strstr(t[0], "BODY-OF-OTHER"));
+        CHECK(!strstr(t[2], "FORK-TASK") && strstr(t[2], "an agent of its own worked on it"));
+        for (size_t i = 0; i < n; i++) free(t[i]);
+    }
+    CHECK(shows(&r, "for the skill away"));
+
+    /* not for a person, and one that is gone: no request at all */
+    run_item(&r, "{\"skill\":\"inner\"}");
+    run_item(&r, "{\"skill\":\"gone\"}");
+    CHECK(requests(reqs, 8) == 0);
+    CHECK(shows(&r, "The skill inner did not run") && shows(&r, "The skill gone did not run"));
+
+    engine_free(&eng);
+    mgr_free(&r.mgr);
+    del(proj, "notes");
+    no_skills();
+}
+
 /* A valid value for one property of a tool's schema. */
 static JVal *sample(const JVal *spec) {
     const char *type = j_as_str(j_obj_get(spec, "type"), "");
@@ -1634,6 +1933,13 @@ int main(int argc, char **argv) {
         test_switch(0, 1);
         test_session_start_hook(1);
         test_session_start_hook(0);
+        test_skill_list(1);
+        test_skill_list(0);
+        test_skill_rules(1);
+        test_skill_rules(0);
+        test_skill_by_person(1);
+        test_skill_by_person(0);
+
         test_every_tool(1);
         test_every_tool(0);
         test_tools_of_the_talk(1);

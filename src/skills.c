@@ -2,10 +2,9 @@
  * instruction rendering. See skills.h and docs/ux/skills-reference.md.
  *
  * The frontmatter parser is a deliberately small YAML subset: top-level
- * `name:` / `description:` scalars (plain, quoted, folded `>` or literal `|`
- * blocks with chomping indicators). Every other key - including nested maps
- * such as `metadata:` or `hooks:` - is ignored, so real-world SKILL.md files
- * from Claude Code load without a YAML library. */
+ * scalars (plain, quoted, folded `>` or literal `|` blocks) and lists. The
+ * lines of nested maps such as `metadata:` or `hooks:` are skipped, so
+ * real-world SKILL.md files load without a YAML library. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -102,31 +101,31 @@ static void sb_add_scalar(Sb *b, const char *v, size_t n) {
 
 /* ---------- frontmatter ---------- */
 
+/* The fields fdx reads. LIST: one entry on each line may follow; ITEMS of a
+ * list are told apart later, so their lines are kept. */
+enum { F_NAME, F_DESC, F_HINT, F_ARGS, F_WHEN, F_USER, F_NO_MODEL, F_ALLOW, F_DENY,
+       F_MODEL, F_CONTEXT, F_AGENT, F_BACKGROUND, F_PATHS, F_SHELL,
+       F_KNOWN,                     /* the rest is only looked at to name it */
+       F_EFFORT = F_KNOWN, F_HOOKS, F_INERT, F_N };
+static const struct { const char *key; int field, list; } FIELDS[] = {
+    { "name", F_NAME, 0 }, { "description", F_DESC, 0 }, { "argument-hint", F_HINT, 0 },
+    { "arguments", F_ARGS, 0 }, { "when_to_use", F_WHEN, 0 }, { "user-invocable", F_USER, 0 },
+    { "disable-model-invocation", F_NO_MODEL, 0 }, { "allowed-tools", F_ALLOW, 1 },
+    { "disallowed-tools", F_DENY, 1 }, { "model", F_MODEL, 0 }, { "context", F_CONTEXT, 0 },
+    { "agent", F_AGENT, 0 }, { "background", F_BACKGROUND, 0 }, { "paths", F_PATHS, 1 },
+    { "shell", F_SHELL, 0 }, { "effort", F_EFFORT, 0 }, { "hooks", F_HOOKS, 0 },
+    /* accepted, and there is nothing to do for them */
+    { "license", F_INERT, 0 }, { "compatibility", F_INERT, 0 }, { "metadata", F_INERT, 0 },
+};
+
 typedef struct {
-    Sb name, desc, arg_hint, arguments;
-    int have_name, have_desc, have_arg_hint, have_arguments;
-    int user_invocable, have_user_invocable;
-    int key;    /* 0 none, 1 name, 2 description, 3 argument-hint, 4 arguments */
+    Sb v[F_N];
+    int have[F_N];
+    Sb unknown; /* keys that are no field, "a, b" */
+    int field;  /* the one being read, -1 none */
+    int list;
     int mode;   /* 0 none, 1 plain, 2 folded (>), 3 literal (|) */
-    int chomp;  /* 0 clip, -1 strip, +1 keep */
 } Fm;
-
-static Sb *fm_target(Fm *fm) {
-    if (fm->key == 1) return &fm->name;
-    if (fm->key == 3) return &fm->arg_hint;
-    if (fm->key == 4) return &fm->arguments;
-    return &fm->desc;
-}
-
-static void fm_flush(Fm *fm) {
-    if (fm->key == 1 && fm->name.len) fm->have_name = 1;
-    if (fm->key == 2 && fm->desc.len) fm->have_desc = 1;
-    if (fm->key == 3 && fm->arg_hint.len) fm->have_arg_hint = 1;
-    if (fm->key == 4 && fm->arguments.len) fm->have_arguments = 1;
-    fm->key = 0;
-    fm->mode = 0;
-    fm->chomp = 0;
-}
 
 static int yaml_bool(const char *s, int def) {
     while (s && *s == ' ') s++;
@@ -138,12 +137,31 @@ static int yaml_bool(const char *s, int def) {
     return def;
 }
 
+static void fm_key(Fm *fm, const char *key, size_t klen) {
+    fm->field = -1;
+    fm->mode = fm->list = 0;
+    for (size_t i = 0; i < sizeof FIELDS / sizeof FIELDS[0]; i++) {
+        if (strlen(FIELDS[i].key) != klen || memcmp(FIELDS[i].key, key, klen) != 0) continue;
+        fm->field = FIELDS[i].field;
+        fm->list = FIELDS[i].list;
+        fm->have[fm->field] = 1;
+        sb_clear(&fm->v[fm->field]);
+        return;
+    }
+    if (!klen || klen > 64 || fm->unknown.len > 256) return;
+    for (size_t i = 0; i < klen; i++)
+        if (!isalnum((unsigned char)key[i]) && key[i] != '-' && key[i] != '_') return;
+    if (fm->unknown.len) sb_add(&fm->unknown, ", ");
+    sb_addn(&fm->unknown, key, klen);
+}
+
 static void fm_line(Fm *fm, const char *line, size_t n) {
     while (n && line[n - 1] == '\r') n--;
     size_t ind = 0;
     while (ind < n && (line[ind] == ' ' || line[ind] == '\t')) ind++;
 
-    if (ind == 0) {
+    if (ind == 0 && n && line[0] == '#') return;
+    if (ind == 0 && !(n && line[0] == '-')) {
         const char *colon = memchr(line, ':', n);
         if (colon) {
             size_t klen = (size_t)(colon - line);
@@ -152,66 +170,35 @@ static void fm_line(Fm *fm, const char *line, size_t n) {
             size_t vlen = n - (size_t)(val - line);
             while (vlen && (val[0] == ' ' || val[0] == '\t')) { val++; vlen--; }
 
-            fm_flush(fm);
-            if (klen == 4 && memcmp(line, "name", 4) == 0) {
-                fm->key = 1;
-                sb_clear(&fm->name);
-                fm->have_name = 0;
-            } else if (klen == 11 && memcmp(line, "description", 11) == 0) {
-                fm->key = 2;
-                sb_clear(&fm->desc);
-                fm->have_desc = 0;
-            } else if (klen == 13 && memcmp(line, "argument-hint", 13) == 0) {
-                fm->key = 3;
-                sb_clear(&fm->arg_hint);
-                fm->have_arg_hint = 0;
-            } else if (klen == 9 && memcmp(line, "arguments", 9) == 0) {
-                fm->key = 4;
-                sb_clear(&fm->arguments);
-                fm->have_arguments = 0;
-            } else if (klen == 14 && memcmp(line, "user-invocable", 14) == 0) {
-                fm->user_invocable = yaml_bool(val, 1);
-                fm->have_user_invocable = 1;
-            }
-            if (!fm->key) return;
-
+            fm_key(fm, line, klen);
+            if (fm->field < 0) return;
             if (vlen && (val[0] == '>' || val[0] == '|')) {
                 fm->mode = val[0] == '>' ? 2 : 3;
-                for (size_t i = 1; i < vlen; i++) {
-                    if (val[i] == '-') fm->chomp = -1;
-                    else if (val[i] == '+') fm->chomp = 1;
-                }
-            } else if (vlen) {
-                fm->mode = 1;
-                sb_add_scalar(fm_target(fm), val, vlen);
             } else {
-                fm->mode = 1;   /* plain multi-line scalar follows */
+                fm->mode = 1;   /* without a value, lines with it follow */
+                if (vlen) sb_add_scalar(&fm->v[fm->field], val, vlen);
             }
             return;
         }
     }
 
-    if (!fm->key) return;
-    Sb *dst = fm_target(fm);
+    if (fm->field < 0) return;
+    Sb *dst = &fm->v[fm->field];
     if (fm->mode == 3) {                     /* literal block */
         sb_addn(dst, line + ind, n - ind);
         sb_addch(dst, '\n');
     } else if (fm->mode == 2) {              /* folded block */
         if (n == ind) { sb_addch(dst, '\n'); return; }
-        if (dst->len) sb_addch(dst, ' ');
+        if (dst->len) sb_addch(dst, fm->list ? '\n' : ' ');
         sb_addn(dst, line + ind, n - ind);
     } else if (fm->mode == 1 && n > ind) {   /* plain continuation */
-        if (dst->len) sb_addch(dst, ' ');
+        if (dst->len) sb_addch(dst, fm->list ? '\n' : ' ');
         sb_addn(dst, line + ind, n - ind);
     }
 }
 
 static void fm_parse(const char *start, const char *end, Fm *fm) {
-    memset(fm, 0, sizeof *fm);
-    sb_init(&fm->name);
-    sb_init(&fm->desc);
-    sb_init(&fm->arg_hint);
-    sb_init(&fm->arguments);
+    fm->field = -1;
     const char *p = start;
     while (p < end) {
         const char *nl = memchr(p, '\n', (size_t)(end - p));
@@ -219,14 +206,67 @@ static void fm_parse(const char *start, const char *end, Fm *fm) {
         fm_line(fm, p, (size_t)(le - p));
         p = nl ? nl + 1 : end;
     }
-    fm_flush(fm);
 }
 
 static void fm_free(Fm *fm) {
-    sb_free(&fm->name);
-    sb_free(&fm->desc);
-    sb_free(&fm->arg_hint);
-    sb_free(&fm->arguments);
+    for (int i = 0; i < F_N; i++) sb_free(&fm->v[i]);
+    sb_free(&fm->unknown);
+}
+
+/* the text of a field, NULL when it is absent or empty */
+static const char *fm_get(const Fm *fm, int field) {
+    return fm->have[field] && fm->v[field].len ? fm->v[field].s : NULL;
+}
+
+/* one value on one line, or NULL */
+static char *fm_word(const Fm *fm, int field) {
+    char *w = fm_get(fm, field) ? normalize_ws(fm->v[field].s) : NULL;
+    if (w && !*w) { free(w); w = NULL; }
+    return w;
+}
+
+static void list_add(SkillList *l, const char *s, size_t n) {
+    while (n && isspace((unsigned char)*s)) { s++; n--; }
+    while (n && isspace((unsigned char)s[n - 1])) n--;
+    if (n >= 2 && (*s == '"' || *s == '\'') && s[n - 1] == *s) { s++; n -= 2; }
+    if (!n) return;
+    l->v = xrealloc(l->v, (l->n + 1) * sizeof *l->v);
+    l->v[l->n++] = xstrndup(s, n);
+}
+
+static void list_free(SkillList *l) {
+    for (size_t i = 0; i < l->n; i++) free(l->v[i]);
+    free(l->v);
+    memset(l, 0, sizeof *l);
+}
+
+/* "Read, Bash(git add *)", "Read Bash(git add *)", "[Read, ...]" or lines with
+ * "- Read". A separator inside ( ) or { } is part of the entry; `blanks`: a
+ * space separates too. */
+static void parse_list(SkillList *l, const char *raw, int blanks) {
+    for (const char *p = raw ? raw : ""; *p;) {
+        size_t n = strcspn(p, "\n");
+        const char *s = p, *e = p + n;
+        p += n + (p[n] == '\n');
+        while (s < e && isspace((unsigned char)*s)) s++;
+        while (e > s && isspace((unsigned char)e[-1])) e--;
+        int item = e - s >= 2 && s[0] == '-' && isspace((unsigned char)s[1]);
+        if (item) s += 2;
+        else if (e - s >= 2 && *s == '[' && e[-1] == ']') { s++; e--; }
+        while (s < e && isspace((unsigned char)*s)) s++;
+        if (item && e - s >= 2 && (*s == '"' || *s == '\'') && e[-1] == *s) { s++; e--; }
+        const char *from = s;
+        int depth = 0;
+        for (; s < e; s++) {
+            if (*s == '(' || *s == '{') depth++;
+            else if ((*s == ')' || *s == '}') && depth) depth--;
+            else if (!depth && (*s == ',' || (blanks && isspace((unsigned char)*s)))) {
+                list_add(l, from, (size_t)(s - from));
+                from = s + 1;
+            }
+        }
+        list_add(l, from, (size_t)(e - from));
+    }
 }
 
 /* ---------- skill loading ---------- */
@@ -279,6 +319,13 @@ static void skill_fields_free(Skill *sk) {
     free(sk->body);
     free(sk->path);
     free(sk->dir);
+    free(sk->listing);
+    free(sk->model);
+    free(sk->agent);
+    free(sk->problems);
+    list_free(&sk->allowed);
+    list_free(&sk->disallowed);
+    list_free(&sk->paths);
     memset(sk, 0, sizeof *sk);
 }
 
@@ -322,6 +369,26 @@ static void parse_arg_names(Skill *sk, const char *raw) {
         }
         sk->arg_names[sk->narg_names++] = xstrndup(start, len);
     }
+}
+
+/* Everything in the frontmatter that has no effect here, in words. */
+static char *field_problems(const Fm *fm, const Skill *sk, int command_file) {
+    Sb b; sb_init(&b);
+    if (fm->have[F_EFFORT]) sb_add(&b, ", effort");
+    if (fm->have[F_HOOKS]) sb_add(&b, ", hooks");
+    char *shell = fm_word(fm, F_SHELL);
+    if (shell && strcasecmp(shell, "bash")) sb_addf(&b, ", shell: %.40s", shell);
+    free(shell);
+    char *ctx = fm_word(fm, F_CONTEXT);
+    if (ctx && strcasecmp(ctx, "fork")) sb_addf(&b, ", context: %.40s", ctx);
+    free(ctx);
+    if (command_file && fm->have[F_PATHS]) sb_add(&b, ", paths (in a command file)");
+    if (!sk->fork && fm->have[F_AGENT]) sb_add(&b, ", agent (without context: fork)");
+    if (sk->body && strstr(sk->body, "${CLAUDE_EFFORT}")) sb_add(&b, ", ${CLAUDE_EFFORT}");
+    if (fm->unknown.len) sb_addf(&b, ", %s", fm->unknown.s);
+    char *out = b.len ? xstrdup(b.s + 2) : NULL;
+    sb_free(&b);
+    return out;
 }
 
 static void load_skill(SkillSet *s, const char *dir, const char *path,
@@ -380,7 +447,7 @@ static void load_skill(SkillSet *s, const char *dir, const char *path,
     /* command files are named by their file name: frontmatter name is
      * ignored there (fallback_name set); SKILL.md keeps frontmatter name. */
     char *name = fallback_name && *fallback_name ? xstrdup(fallback_name)
-                 : fm.have_name && fm.name.s ? normalize_ws(fm.name.s) : NULL;
+                 : fm_word(&fm, F_NAME);
     if (!valid_name(name)) {
         free(name);
         name = xstrdup(base);
@@ -392,11 +459,9 @@ static void load_skill(SkillSet *s, const char *dir, const char *path,
         return;
     }
 
-    char *desc = fm.have_desc && fm.desc.s ? normalize_ws(fm.desc.s) : NULL;
-    if (!desc || !*desc) {
-        free(desc);
-        desc = first_line_desc(b, blen);
-    }
+    char *desc = fm_word(&fm, F_DESC);
+    if (!desc) desc = first_line_desc(b, blen);
+    char *when = fm_word(&fm, F_WHEN);
 
     size_t keep = blen > SKILL_MAX_BODY ? SKILL_MAX_BODY : blen;
     if (keep < blen)   /* never split a UTF-8 sequence */
@@ -405,16 +470,32 @@ static void load_skill(SkillSet *s, const char *dir, const char *path,
     Skill sk;
     memset(&sk, 0, sizeof sk);
     sk.name = name;
+    sk.listing = when ? xstrdupf("%s%s%s", desc, *desc ? " - " : "", when) : xstrdup(desc);
+    free(when);
     sk.desc = cap_desc(desc);
-    sk.arg_hint = fm.have_arg_hint && fm.arg_hint.s ? normalize_ws(fm.arg_hint.s) : NULL;
+    sk.arg_hint = fm_word(&fm, F_HINT);
     sk.body = xstrndup(b, keep);
     sk.body_len = blen;
     sk.truncated = keep < blen;
     sk.path = xstrdup(path);
     sk.dir = xstrdup(dir);
     sk.source = src;
-    if (fm.have_arguments && fm.arguments.s) parse_arg_names(&sk, fm.arguments.s);
-    sk.user_invocable = fm.have_user_invocable ? fm.user_invocable : 1;
+    parse_arg_names(&sk, fm_get(&fm, F_ARGS));
+    int command_file = fallback_name && *fallback_name;
+    sk.user_invocable = yaml_bool(fm_get(&fm, F_USER), 1);
+    /* a value that is neither yes nor no still says that somebody cared */
+    sk.no_model = yaml_bool(fm_get(&fm, F_NO_MODEL), fm_get(&fm, F_NO_MODEL) != NULL);
+    parse_list(&sk.allowed, fm_get(&fm, F_ALLOW), 1);
+    parse_list(&sk.disallowed, fm_get(&fm, F_DENY), 1);
+    if (!command_file) parse_list(&sk.paths, fm_get(&fm, F_PATHS), 0);
+    sk.model = fm_word(&fm, F_MODEL);
+    if (sk.model && !strcasecmp(sk.model, "inherit")) { free(sk.model); sk.model = NULL; }
+    char *ctx = fm_word(&fm, F_CONTEXT);
+    sk.fork = ctx && !strcasecmp(ctx, "fork");
+    free(ctx);
+    sk.agent = sk.fork ? fm_word(&fm, F_AGENT) : NULL;
+    sk.background = yaml_bool(fm_get(&fm, F_BACKGROUND), 1);
+    sk.problems = field_problems(&fm, &sk, command_file);
     skills_push(s, sk);
 
     fm_free(&fm);
@@ -475,24 +556,27 @@ void skills_free(SkillSet *s) {
     memset(s, 0, sizeof *s);
 }
 
+/* Where skills are looked for, in this order; a user's folder is below the home
+ * folder, a project's below the project. Of two skills with one name the
+ * user's counts, then the one that is found first. */
+static const struct { SkillSource src; const char *dir; int commands; } PLACES[] = {
+    { SKILL_SRC_USER,    ".config/fdx/skills",   0 },
+    { SKILL_SRC_USER,    ".config/fdx/commands", 1 },
+    { SKILL_SRC_PROJECT, ".fdx/skills",          0 },
+    { SKILL_SRC_PROJECT, ".fdx/commands",        1 },
+};
+
 size_t skills_discover(SkillSet *s, const char *project_root) {
     if (!s) return 0;
     char *home = fs_home_dir();
-    char *userdir = path_join(home, ".config/fdx/skills");
-    discover_dir(s, userdir, SKILL_SRC_USER);
-    free(userdir);
-    char *usercmd = path_join(home, ".config/fdx/commands");
-    discover_commands_dir(s, usercmd, SKILL_SRC_USER);
-    free(usercmd);
-    free(home);
-    if (project_root && *project_root) {
-        char *pdir = path_join(project_root, ".fdx/skills");
-        discover_dir(s, pdir, SKILL_SRC_PROJECT);
-        free(pdir);
-        char *pcmd = path_join(project_root, ".fdx/commands");
-        discover_commands_dir(s, pcmd, SKILL_SRC_PROJECT);
-        free(pcmd);
+    for (size_t i = 0; i < sizeof PLACES / sizeof PLACES[0]; i++) {
+        const char *base = PLACES[i].src == SKILL_SRC_USER ? home : project_root;
+        if (!base || !*base) continue;
+        char *dir = path_join(base, PLACES[i].dir);
+        (PLACES[i].commands ? discover_commands_dir : discover_dir)(s, dir, PLACES[i].src);
+        free(dir);
     }
+    free(home);
     return s->n;
 }
 
@@ -516,6 +600,15 @@ char *skills_list_text(const SkillSet *s) {
         sb_addf(&b, "  /%s (%s)%s%s\n", sk->name, skills_source_label(sk->source),
                 sk->desc && sk->desc[0] ? " - " : "",
                 sk->desc && sk->desc[0] ? sk->desc : "");
+        if (sk->no_model) sb_add(&b, "      only you can run it\n");
+        if (!sk->user_invocable) sb_add(&b, "      only the model can run it\n");
+        if (sk->paths.n) {
+            sb_add(&b, "      offered to the model for");
+            for (size_t k = 0; k < sk->paths.n; k++)
+                sb_addf(&b, "%s %s", k ? "," : "", sk->paths.v[k]);
+            sb_addch(&b, '\n');
+        }
+        if (sk->problems) sb_addf(&b, "      not supported, without effect: %s\n", sk->problems);
     }
     return b.s;
 }
@@ -568,115 +661,273 @@ static char **split_args(const char *args, size_t *out_n) {
     return v;
 }
 
+typedef struct {
+    const char *args;
+    char **tok; size_t ntok;
+    char *const *names; size_t nnames;
+    int used;                   /* a placeholder took an argument */
+} Args;
+
+/* Length of the argument placeholder that starts at p[0] == '$', 0 when it is
+ * none. *index is its position, -1 for all arguments; *named: it was declared. */
+static size_t placeholder(const Args *a, const char *p, long *index, int *named) {
+    *named = 0;
+    if (!strncmp(p, "$ARGUMENTS", 10)) {
+        *index = -1;
+        size_t d = p[10] == '[' ? strspn(p + 11, "0123456789") : 0;
+        if (!d || d > 6 || p[11 + d] != ']') return 10;
+        *index = atol(p + 11);
+        return 12 + d;
+    }
+    if (isdigit((unsigned char)p[1])) { *index = p[1] - '0'; return 2; }
+    for (size_t i = 0; i < a->nnames; i++) {
+        size_t nl = strlen(a->names[i]);
+        if (!nl || strncmp(p + 1, a->names[i], nl)) continue;
+        if (isalnum((unsigned char)p[1 + nl]) || p[1 + nl] == '_') continue;
+        *index = (long)i;
+        *named = 1;
+        return 1 + nl;
+    }
+    return 0;
+}
+
 /* Claude Code argument interpolation for skills and command files:
  *   $ARGUMENTS        the full argument string
  *   $ARGUMENTS[N]     the N-th argument, 0-based (quotes group words)
  *   $N                shorthand for $ARGUMENTS[N], one digit
  *   $name             a name declared by the "arguments" frontmatter list
- *   \$                a literal dollar sign
+ *   \$1               a literal $1; other backslashes stay
  * An indexed placeholder with no matching argument stays literal; a declared
- * name with no matching argument renders empty (Claude Code behavior). When
- * no placeholder receives the input, it is appended as "ARGUMENTS: <value>"
- * so typed arguments are never silently dropped. */
-static char *render_arguments(const char *body, const char *args,
-                              char *const *names, size_t nnames) {
-    size_t ntok = 0;
-    char **tok = split_args(args, &ntok);
-    Sb out; sb_init(&out);
-    int used = 0;
-    const char *p = body ? body : "";
-    while (*p) {
-        if (*p == '\\' && p[1] == '$') { sb_addch(&out, '$'); p += 2; continue; }
-        if (*p == '$') {
-            if (strncmp(p, "$ARGUMENTS[", 11) == 0) {
-                char *end = NULL;
-                long idx = strtol(p + 11, &end, 10);
-                if (end && end > p + 11 && *end == ']') {
-                    if (idx >= 0 && (size_t)idx < ntok) {
-                        sb_add(&out, tok[idx]);
-                        used = 1;
-                    } else {
-                        sb_addn(&out, p, (size_t)(end + 1 - p));
-                    }
-                    p = end + 1;
-                    continue;
-                }
-            }
-            if (strncmp(p, "$ARGUMENTS", 10) == 0) {
-                sb_add(&out, args ? args : "");
-                used = 1;
-                p += 10;
-                continue;
-            }
-            if (p[1] >= '0' && p[1] <= '9') {
-                long idx = p[1] - '0';
-                if ((size_t)idx < ntok) { sb_add(&out, tok[idx]); used = 1; }
-                else sb_addn(&out, p, 2);
-                p += 2;
-                continue;
-            }
-            int named = 0;
-            for (size_t i = 0; i < nnames; i++) {
-                const char *nm = names[i];
-                if (!nm || !*nm) continue;
-                size_t nl = strlen(nm);
-                if (strncmp(p + 1, nm, nl) != 0) continue;
-                char after = p[1 + nl];
-                if (after && (isalnum((unsigned char)after) || after == '_')) continue;
-                /* Declared names are positional: missing ones render empty
-                 * (unlike $N, which stays literal). */
-                if (i < ntok) sb_add(&out, tok[i]);
-                used = 1;
-                p += 1 + nl;
-                named = 1;
-                break;
-            }
-            if (named) continue;
+ * name with no matching argument renders empty. What an argument brings in is
+ * not looked at again. */
+static void add_with_args(Sb *out, Args *a, const char *p, size_t n) {
+    char *text = xstrndup(p, n);
+    for (p = text; *p;) {
+        long at;
+        int named;
+        size_t len;
+        if (p[0] == '\\' && p[1] == '\\') { sb_add(out, "\\\\"); p += 2; continue; }
+        if (p[0] == '\\' && p[1] == '$' && (len = placeholder(a, p + 1, &at, &named))) {
+            sb_addn(out, p + 1, len);
+            p += 1 + len;
+            continue;
         }
-        sb_addch(&out, *p++);
+        if (*p != '$' || !(len = placeholder(a, p, &at, &named))) { sb_addch(out, *p++); continue; }
+        if (at < 0) sb_add(out, a->args);
+        else if ((size_t)at < a->ntok) sb_add(out, a->tok[at]);
+        else if (!named) sb_addn(out, p, len);
+        if (named || at < 0 || (size_t)at < a->ntok) a->used = 1;
+        p += len;
     }
-    if (args && *args && !used)
-        sb_addf(&out, "\n\nARGUMENTS: %s", args);
-    for (size_t i = 0; i < ntok; i++) free(tok[i]);
-    free(tok);
+    free(text);
+}
+
+char *skills_expand_vars(const Skill *sk, const SkillVars *vars, const char *text) {
+    const struct { const char *name, *value; } V[] = {
+        { "${CLAUDE_SKILL_DIR}", sk ? sk->dir : NULL },
+        { "${CLAUDE_PROJECT_DIR}", vars ? vars->project_dir : NULL },
+        { "${CLAUDE_SESSION_ID}", vars ? vars->session_id : NULL },
+    };
+    Sb out; sb_init(&out);
+    for (const char *p = text ? text : ""; *p;) {
+        size_t i = 0, n = sizeof V / sizeof V[0];
+        while (i < n && !(V[i].value && !strncmp(p, V[i].name, strlen(V[i].name)))) i++;
+        if (i == n) { sb_addch(&out, *p++); continue; }
+        sb_add(&out, V[i].value);
+        p += strlen(V[i].name);
+    }
+    sb_add(&out, "");
     return out.s;
 }
 
-char *skills_render(const Skill *sk, const char *args) {
-    Sb b; sb_init(&b);
-    if (!sk) {
-        sb_add(&b, "Skill: (missing)");
-        return b.s;
+/* The next command of a body from p on: !`command` at the start of a line or
+ * behind a blank, or a block that ```! opens. Sets where the placeholder and
+ * the command begin and end; 0 when there is none. */
+static int next_command(const char *body, const char *p, const char **from, const char **cmd,
+                        const char **cmd_end, const char **to) {
+    for (; *p; p++) {
+        int bol = p == body || p[-1] == '\n';
+        if (bol) {
+            const char *f = p + strspn(p, " \t");
+            size_t rest = !strncmp(f, "```!", 4) ? strspn(f + 4, " \t\r") : 0;
+            if (!strncmp(f, "```!", 4) && f[4 + rest] == '\n') {
+                *cmd = f + 5 + rest;
+                for (const char *l = *cmd; l && *l; l = strchr(l, '\n'), l = l ? l + 1 : NULL) {
+                    const char *t = l + strspn(l, " \t");
+                    if (strncmp(t, "```", 3)) continue;
+                    *from = p;
+                    *cmd_end = l;
+                    *to = t + 3;
+                    return 1;
+                }
+            }
+        }
+        if (p[0] != '!' || p[1] != '`' || !(bol || isspace((unsigned char)p[-1]))) continue;
+        const char *e = p + 2 + strcspn(p + 2, "`\n");
+        if (*e != '`' || e == p + 2) continue;
+        *from = p;
+        *cmd = p + 2;
+        *cmd_end = e;
+        *to = e + 1;
+        return 1;
     }
+    return 0;
+}
+
+int skills_has_commands(const Skill *sk) {
+    const char *a, *b, *c, *d;
+    return sk && sk->body && next_command(sk->body, sk->body, &a, &b, &c, &d);
+}
+
+char *skills_render_run(const Skill *sk, const char *args, const SkillVars *vars,
+                        SkillCommand run, void *ud, char **err) {
+    if (err) *err = NULL;
+    if (!sk) return xstrdup("Skill: (missing)");
+    const char *body = sk->body ? sk->body : "";
+    Args a = { .args = args ? args : "", .names = sk->arg_names, .nnames = sk->narg_names };
+    a.tok = split_args(a.args, &a.ntok);
+    Sb b; sb_init(&b);
     sb_addf(&b, "Skill: %s\n\n", sk->name);
-    char *body = render_arguments(sk->body ? sk->body : "", args,
-                                  sk->arg_names, sk->narg_names);
-    sb_add(&b, body);
-    free(body);
+    /* The commands are found in the file as it is written: neither an argument
+     * nor the output of a command can bring in another. All are checked before
+     * the first one runs. */
+    int ok = 1;
+    for (int pass = run ? 0 : 1; pass < 2 && ok; pass++) {
+        const char *p = body, *from, *cmd, *cmd_end, *to;
+        while (ok && run && next_command(body, p, &from, &cmd, &cmd_end, &to)) {
+            Sb line; sb_init(&line);
+            add_with_args(&line, &a, cmd, (size_t)(cmd_end - cmd));
+            char *full = skills_expand_vars(sk, vars, line.s);
+            sb_free(&line);
+            char *out = run(ud, full, pass, err);
+            free(full);
+            if (pass) {
+                Sb t; sb_init(&t);
+                add_with_args(&t, &a, p, (size_t)(from - p));
+                char *text = skills_expand_vars(sk, vars, t.s);
+                sb_free(&t);
+                sb_add(&b, text);
+                free(text);
+                sb_add(&b, out ? out : "");
+            }
+            ok = out != NULL;
+            free(out);
+            p = to;
+        }
+        if (!ok || !pass) continue;
+        Sb t; sb_init(&t);
+        add_with_args(&t, &a, p, strlen(p));
+        char *text = skills_expand_vars(sk, vars, t.s);
+        sb_free(&t);
+        sb_add(&b, text);
+        free(text);
+    }
+    for (size_t i = 0; i < a.ntok; i++) free(a.tok[i]);
+    free(a.tok);
+    if (!ok) { sb_free(&b); return NULL; }
+    if (*a.args && !a.used) sb_addf(&b, "\n\nARGUMENTS: %s", a.args);
     if (sk->truncated)
-        sb_addf(&b, "\n\n[skill truncated: showing %zu of %zu bytes]",
-                strlen(sk->body), sk->body_len);
-    sb_add(&b, "");
+        sb_addf(&b, "\n\n[skill truncated: showing %zu of %zu bytes]", strlen(body), sk->body_len);
     return b.s;
 }
 
-char *skills_invoke(const char *project_root, const char *name, const char *args,
-                    char *err, size_t errn) {
-    if (err && errn) err[0] = 0;
-    if (!name || !name[0]) {
-        if (err && errn) snprintf(err, errn, "a skill name is required");
-        return NULL;
+char *skills_render(const Skill *sk, const char *args) {
+    return skills_render_run(sk, args, NULL, NULL, NULL, NULL);
+}
+
+/* ---------- what the model is told ---------- */
+
+/* s as one entry of the list: at most max characters, no tags */
+static void add_listing(Sb *b, const char *s, size_t max) {
+    size_t n = 0;
+    for (const char *p = s; *p; p++) {
+        if (((unsigned char)*p & 0xC0) != 0x80 && n++ == max) { sb_add(b, "…"); return; }
+        if (*p == '<') sb_add(b, "&lt;");
+        else if (*p == '>') sb_add(b, "&gt;");
+        else sb_addch(b, *p);
     }
-    SkillSet set;
-    skills_init(&set);
-    skills_discover(&set, project_root);
-    const Skill *sk = skills_find(&set, name);
-    if (!sk) {
-        if (err && errn) snprintf(err, errn, "unknown skill '%s'", name);
-        skills_free(&set);
-        return NULL;
+}
+
+static size_t characters(const char *s) {
+    size_t n = 0;
+    for (; *s; s++) n += ((unsigned char)*s & 0xC0) != 0x80;
+    return n;
+}
+
+char *skills_listing(const SkillSet *s, int (*offered)(void *ud, const Skill *sk), void *ud,
+                     size_t max_desc, size_t budget) {
+    size_t n = s ? s->n : 0, total = 0, kept = 0;
+    char **line = xcalloc(n + 1, sizeof *line);
+    for (size_t i = 0; i < n; i++) {
+        const Skill *sk = &s->v[i];
+        if (sk->no_model || (offered && !offered(ud, sk))) continue;
+        Sb b; sb_init(&b);
+        sb_addf(&b, "- %s: ", sk->name);
+        add_listing(&b, sk->listing ? sk->listing : "", max_desc);
+        line[i] = b.s;
+        total += characters(b.s) + 1;
+        kept++;
     }
-    char *out = skills_render(sk, args);
-    skills_free(&set);
-    return out;
+    /* every name stays; over the limit the last descriptions go first */
+    for (size_t i = n; i > 0 && total > budget; i--) {
+        if (!line[i - 1]) continue;
+        total -= characters(line[i - 1]);
+        snprintf(line[i - 1], strlen(line[i - 1]) + 1, "- %s", s->v[i - 1].name);
+        total += characters(line[i - 1]);
+    }
+    Sb out; sb_init(&out);
+    for (size_t i = 0; i < n; i++) {
+        if (line[i]) sb_addf(&out, "%s\n", line[i]);
+        free(line[i]);
+    }
+    free(line);
+    if (!kept) { sb_free(&out); return NULL; }
+    return out.s;
+}
+
+/* a path against one pattern: * and ? stay inside a folder, ** does not,
+ * {a,b} is either */
+static int path_glob(const char *g, const char *p) {
+    for (; *g; g++, p++) {
+        if (g[0] == '*' && g[1] == '*') {
+            g += 2;
+            if (*g == '/') {                      /* "**" + "/" is also no folder */
+                if (path_glob(g + 1, p)) return 1;
+                for (; *p; p++) if (*p == '/' && path_glob(g + 1, p + 1)) return 1;
+                return 0;
+            }
+            for (;; p++) { if (path_glob(g, p)) return 1; if (!*p) return 0; }
+        }
+        if (*g == '*') {
+            for (;; p++) { if (path_glob(g + 1, p)) return 1; if (!*p || *p == '/') return 0; }
+        }
+        const char *close = *g == '{' ? strchr(g, '}') : NULL;
+        if (close) {
+            for (const char *o = g + 1; o <= close; o++) {
+                size_t n = strcspn(o, ",}");
+                char *one = xstrdupf("%.*s%s", (int)n, o, close + 1);
+                int hit = path_glob(one, p);
+                free(one);
+                if (hit) return 1;
+                o += n;
+            }
+            return 0;
+        }
+        if (!*p || (*g == '?' ? *p == '/' : *g != *p)) return 0;
+    }
+    return !*p;
+}
+
+int skills_path_matches(const Skill *sk, const char *path) {
+    if (!sk || !path) return 0;
+    while (!strncmp(path, "./", 2)) path += 2;
+    for (size_t i = 0; i < sk->paths.n; i++) {
+        const char *g = sk->paths.v[i];
+        if (!strncmp(g, "./", 2)) g += 2;
+        /* bounded: a pattern with many stars takes very long */
+        int stars = 0;
+        for (const char *q = g; *q; q++) stars += *q == '*' && q[1] != '*';
+        if (stars <= 6 && strlen(g) < 512 && path_glob(g, path)) return 1;
+    }
+    return 0;
 }

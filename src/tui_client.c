@@ -37,7 +37,6 @@ void tui_free(TuiSession *t) {
     conv_free(&t->conv);
     ed_free(&t->ed);
     free(t->terminal_sequence);
-    j_free(t->command);
     free(t->appr_tool);
     free(t->appr_title);
     free(t->appr_target);
@@ -523,8 +522,6 @@ int tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued) {
     JVal *pl = j_obj();
     j_obj_set(pl, "text", j_str(text));
     if (t->goal) j_obj_set(pl, "goal", j_str(t->goal));
-    if (t->command) j_obj_set(pl, "command", t->command);    /* consumed */
-    t->command = NULL;
     if (attachments && j_arr_len(attachments) > 0)
         j_obj_set(pl, "attachments", attachments);   /* consumed */
     int ok = 0;
@@ -536,6 +533,34 @@ int tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued) {
     /* local mirror: user message + task capture */
     conv_add_user(&t->conv, text, NULL, 0);
     if (!t->task[0]) snprintf(t->task, sizeof t->task, "%s", text);
+    return 0;
+}
+
+int tui_run_skill(TuiSession *t, const char *name, const char *args, char *err, size_t errn) {
+    if (!t->cl || !t->attached || !t->is_controller) {
+        snprintf(err, errn, "Skill '%.64s': session is not attached as controller.", name);
+        return -1;
+    }
+    JVal *pl = j_obj(), *resp = NULL;
+    j_obj_set(pl, "name", j_str(name));
+    j_obj_set(pl, "args", j_str(args ? args : ""));
+    if (t->goal) j_obj_set(pl, "goal", j_str(t->goal));
+    int ok = 0;
+    int rc = ipc_client_request(t->cl, "agent.run_skill", pl, 3000, &ok, &resp);
+    if (rc != 0 || !ok) {
+        /* a session started by an earlier fdx does not have the method */
+        int old = !strcmp(j_as_str(j_obj_get(resp, "error"), ""), "unknown_method");
+        snprintf(err, errn, "%s", old ? "This session was started by an earlier fdx; end it with "
+                 "/stop and open it again to use skills." : j_as_str(j_obj_get(resp, "message"),
+                 "The session did not take the skill."));
+        j_free(resp);
+        return -1;
+    }
+    j_free(resp);
+    char *text = xstrdupf("/%s%s%s", name, args && *args ? " " : "", args ? args : "");
+    conv_add_user(&t->conv, text, NULL, 0);
+    if (!t->task[0]) snprintf(t->task, sizeof t->task, "%s", text);
+    free(text);
     return 0;
 }
 

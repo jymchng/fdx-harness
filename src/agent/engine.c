@@ -35,7 +35,10 @@
 #include "../ux.h"
 #include "../skills.h"
 #include "../notebook.h"
+#include "../auth.h"
+#include "../shellwords.h"
 #include "prompt_cache.h"
+#include "provider_registry.h"
 
 #include <errno.h>
 #include <stdlib.h>
@@ -57,6 +60,9 @@ typedef struct {
     ActDetailKind detail_kind;
     char *expanded;    /* bounded full args/results for the transcript view */
 } Bucket;
+
+/* permission rules that hold for one prompt */
+typedef struct { PermRuleSet allow, deny; } TurnRules;
 
 typedef struct {
     AgentMgr *mgr;
@@ -86,6 +92,11 @@ typedef struct {
     char *fail_type, *fail_details, *fail_text;     /* the provider gave up */
     char *held_prompt;          /* the message a SessionStart hook begins with */
     int stop_rounds;            /* how often Stop hooks sent it back in a row */
+    /* the terms of the running prompt, from the skills used in it */
+    TurnRules *rules;  /* or NULL */
+    char *model;       /* or NULL: the session's */
+    SkillSet skills;   /* as found at the start of the prompt */
+    int skills_new;    /* one more is available since the model was told */
 } EngCtx;
 
 static void eng_lock(Agent *a) { pthread_mutex_lock(&a->mx); }
@@ -822,6 +833,19 @@ static int eng_session_tool(EngCtx *c, const char *args, char **out,
     return 0;
 }
 
+/* A prompt for another agent with the rules it runs under (either may be NULL). */
+static JVal *prompt_item(const char *text, const PermRuleSet *allow, const PermRuleSet *deny) {
+    const PermRuleSet *sets[] = { allow, deny };
+    JVal *item = j_obj();
+    j_obj_set(item, "text", j_str(text));
+    for (int s = 0; s < 2; s++) {
+        JVal *l = j_arr();
+        for (int i = 0; sets[s] && i < sets[s]->n; i++) j_arr_add(l, j_str(sets[s]->v[i].text));
+        j_obj_set(item, s ? "deny" : "allow", l);
+    }
+    return item;
+}
+
 static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
                              const char *q, const char *r, char **out,
                              size_t *outlen, int *fail) {
@@ -857,7 +881,12 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
     int ok = 0;
     if (!strcmp(name, "spawn_agent")) {
         char nm[32] = "";
-        if (engine_agent_spawn(e, a, p, q, r, nm, sizeof nm, err, sizeof err) == 0) {
+        /* what a skill forbids for this prompt is not to be had through an agent */
+        JVal *item = c->rules && c->rules->deny.n && p && *p ? prompt_item(p, NULL, &c->rules->deny) : NULL;
+        int rc = item ? engine_agent_spawn_item(e, a, item, q, r, nm, sizeof nm, err, sizeof err)
+                      : engine_agent_spawn(e, a, p, q, r, nm, sizeof nm, err, sizeof err);
+        j_free(item);
+        if (rc == 0) {
             Agent *child = mgr_by_name(c->mgr, nm);
             char ws[80] = "shared";
             if (child && child->ws_id[0]) snprintf(ws, sizeof ws, "%s", child->ws_id);
@@ -948,29 +977,6 @@ static int eng_todo_tool(EngCtx *c, const char *args, char **out, size_t *outlen
     return 0;
 }
 
-/* Skill: load a project/user skill's instructions into the conversation.
- * Reads SKILL.md only: a permission rule stops it or asks. */
-static int eng_skill_tool(EngCtx *c, const char *args, char **out, size_t *outlen, int *fail) {
-    JVal *in = args && *args ? j_parse(args, strlen(args)) : NULL;
-    const char *name = in ? j_as_str(j_obj_get(in, "skill"), "") : "";
-    const char *sargs = in ? j_as_str(j_obj_get(in, "args"), "") : "";
-    char err[192] = "";
-    char *text = skills_invoke(a_root(c), name, sargs, err, sizeof err);
-    j_free(in);                     /* name and sargs point into it */
-    if (!text) {
-        *fail = 1;
-        *out = xstrdup(err[0] ? err : "Skill failed");
-        *outlen = strlen(*out);
-        record_tool_call(c, "Skill", args ? args : "", TI_FAILED, *out);
-        note_fail(c, "Skill", args);
-        return 0;
-    }
-    *out = text;
-    *outlen = strlen(text);
-    record_tool_call(c, "Skill", args ? args : "", TI_OK, "skill loaded");
-    return 0;
-}
-
 /* NotebookEdit: p is the notebook, args the call's arguments as JSON. */
 static ToolResult notebook_tool(const char *root, const char *p, const char *args_json) {
     char msg[256], *full = NULL;
@@ -1009,10 +1015,522 @@ static char *notebook_preview(const char *args_json) {
     return b.s;
 }
 
+/* ---- skills ----
+ *
+ * The model learns the names and descriptions through ops.skills; the text of
+ * a skill only enters the conversation when it is used: by the model through
+ * the Skill tool, by the person as a queued item (agent_push_item). */
+
+static void skill_row(EngCtx *c, const char *summary, const char *detail, ActStatus st) {
+    if (c->bucket.live || c->bucket.n) bucket_flush(c, (ActStatus)-1);
+    eng_lock(c->a);
+    Msg *m = conv_add_activity(&c->a->conv, summary, detail, st);
+    eng_unlock(c->a);
+    storage_note_activity(c->a, m);
+    ev_post(EV_ACT, c->a->id);
+}
+
+static SkillVars skill_vars(EngCtx *c) {
+    return (SkillVars){ c->mgr->root, c->mgr->eng ? c->mgr->eng->session_id : NULL };
+}
+
+/* May what this skill says loosen a rule or start a command? What comes with
+ * a project does so only when the person trusts the directory. */
+static int skill_trusted(EngCtx *c, const Skill *sk) {
+    return sk->source == SKILL_SRC_USER || c->cfg->project_level == PROJECT_TRUSTED;
+}
+
+static void note(Sb *b, const char *text) { sb_addf(b, "%s%s", b->len ? "; " : "", text); }
+
+/* Rules of one field into a set; what is no rule is named. */
+static void skill_rules(EngCtx *c, const Skill *sk, const SkillList *l, const char *field,
+                        PermRuleSet *set, Sb *notes) {
+    SkillVars vars = skill_vars(c);
+    for (size_t i = 0; i < l->n; i++) {
+        char *rule = skills_expand_vars(sk, &vars, l->v[i]);
+        if (!config_perm_valid(rule) || config_perm_add(set, rule, PERM_SRC_RUNTIME) != 0) {
+            char *why = xstrdupf("%s: %.120s is not used", field, rule);
+            note(notes, why);
+            free(why);
+        }
+        free(rule);
+    }
+}
+
+static void rules_append(PermRuleSet *to, const PermRuleSet *from) {
+    for (int i = 0; i < from->n; i++) config_perm_add(to, from->v[i].text, PERM_SRC_RUNTIME);
+}
+
+/* exit 1 of these says "nothing found" or "they differ" */
+static int exit_one_is_an_answer(const char *cmd) {
+    static const char *const OK[] = { "grep", "egrep", "fgrep", "rg", "find", "diff", "cmp",
+                                      "test", "[", NULL };
+    ShellLine l;
+    shell_split(cmd, &l);
+    int ok = 0;
+    if (!l.opaque && l.n) {
+        const ShellCmd *last = &l.c[l.n - 1];
+        size_t k = shell_skip_wrappers(last, 0);
+        for (int i = 0; OK[i] && k < last->nw; i++) ok |= !strcmp(path_base(last->w[k].s), OK[i]);
+    }
+    shell_line_free(&l);
+    return ok;
+}
+
+/* The rules for one call: the session's, then those of the skill in use. The
+ * skill's deny always counts; its allow only where the session has no rule. */
+static PermDecision decide(EngCtx *c, const char *name, const char *p, const char *input) {
+    PermDecision pd = perm_evaluate_call(c->cfg, a_root(c), name, p ? p : "", input);
+    if (pd == PERM_DENY || !c->rules) return pd;
+    Config *t = xcalloc(1, sizeof *t);
+    t->perm_deny = c->rules->deny;
+    t->perm_allow = c->cfg->perm_allow;
+    rules_append(&t->perm_allow, &c->rules->allow);
+    PermDecision own = perm_evaluate_call(t, a_root(c), name, p ? p : "", input);
+    free(t);
+    return own == PERM_DENY || pd == PERM_NONE ? own : pd;
+}
+
+/* The call the model asked for. */
+static PermDecision call_decision(EngCtx *c, const char *name, const char *p) {
+    char *input = c->ops.input ? j_dump((JVal *)c->ops.input) : NULL;
+    PermDecision pd = decide(c, name, p, input);
+    free(input);
+    return pd;
+}
+
+/* The model a skill names, as this provider knows it (malloc'd). NULL keeps
+ * the session's: another provider's model cannot answer here. */
+static char *skill_model(EngCtx *c, const char *spec, Sb *notes) {
+    const char *mine = c->cfg->provider, *slash = strchr(spec, '/');
+    const ProviderModel *pm = provider_catalog_find(spec);
+    if (pm && !strcmp(pm->provider, mine)) return xstrdup(pm->model);
+    static const char *const ALIASES[] = { "opus", "sonnet", "haiku", "fable", NULL };
+    int alias = 0;
+    for (int i = 0; ALIASES[i]; i++) alias |= !strcasecmp(spec, ALIASES[i]);
+    size_t n = 0;
+    const ProviderModel *all = provider_catalog(&n);
+    for (size_t i = 0; alias && i < n; i++)
+        if (!strcmp(all[i].provider, mine) && strcasestr(all[i].model, spec)) return xstrdup(all[i].model);
+    if (slash && strlen(mine) == (size_t)(slash - spec) && !strncmp(spec, mine, strlen(mine)))
+        return xstrdup(slash + 1);
+    char prov[FDX_PROVIDER_ID_MAX] = "";
+    if (slash) snprintf(prov, sizeof prov, "%.*s", (int)(slash - spec), spec);
+    if (!pm && !alias && !(prov[0] && (auth_provider_valid(prov) || config_provider_find(c->cfg, prov))))
+        return xstrdup(spec);           /* a model fdx does not know, as with /model */
+    char *why = xstrdupf("model: %.80s is not one of %s, the model stays", spec, mine);
+    note(notes, why);
+    free(why);
+    return NULL;
+}
+
+typedef struct {
+    EngCtx *c;
+    const Skill *sk;
+    int by_user;                /* typed, not asked for by the model */
+    char **said;                /* for each command: what a hook that blocks it says, or NULL */
+    size_t n, at;
+    const JVal *in;             /* the command a hook is asked about */
+} SkillUse;
+
+/* May !`cmd` of a skill run? There is nobody to ask while a skill is put
+ * together: what would need a question is a no. Returns why not, or NULL. */
+static const char *skill_command_refused(SkillUse *u, const char *cmd) {
+    EngCtx *c = u->c;
+    const char *root = a_root(c);
+    if (!skill_trusted(c, u->sk))
+        return "commands in a skill of this project need a trusted directory (fdx trust grant)";
+    if (!(c->a->caps & cap_for_tool("run"))) return "this agent may not run commands";
+    JVal *in = j_obj();
+    j_obj_set(in, "command", j_str(cmd));
+    char *input = j_dump(in);
+    j_free(in);
+    PermDecision pd = decide(c, "run", cmd, input);
+    free(input);
+    if (pd == PERM_DENY) return "a permission rule denies it";
+    if (pd == PERM_ASK) return "a permission rule asks before it runs";
+    if (perm_is_destructive(cmd)) return "it may be destructive";
+    int looks = perm_reads_unasked(c->cfg, root, cmd);
+    if (agent_plan_mode(c->a) && !looks &&
+        !(pd == PERM_ALLOW && perm_command_read_only(cmd)))
+        return "plan mode only reads";
+    if (pd == PERM_ALLOW || looks) return NULL;
+    eng_lock(c->a);
+    int bypass = c->a->mode == AGM_BYPASS && !c->cfg->perm_disable_bypass;
+    eng_unlock(c->a);
+    if (bypass) return NULL;
+    if (perm_allows(c->cfg, PC_EXEC) && (c->cfg->perm_network || !perm_is_network(cmd))) return NULL;
+    char *key = perm_remember_key("run", cmd);
+    int always = mgr_always_allows(c->mgr, key);
+    free(key);
+    return always ? NULL : "no permission rule allows it; add one, or name it in the "
+                           "skill's allowed-tools";
+}
+
+static int skill_condition(void *ud, const char *rule) {
+    SkillUse *u = ud;
+    return agent_hook_condition(a_root(u->c), "Bash", u->in, rule);
+}
+
+/* The PreSkillShellCommand hooks: they can only block. 0 when one of them ends
+ * it all, with *err. */
+static int skill_command_hooks(SkillUse *u, const char *cmd, char **err) {
+    EngCtx *c = u->c;
+    AgentHook h;
+    u->said = xrealloc(u->said, (u->n + 1) * sizeof *u->said);
+    u->said[u->n++] = NULL;
+    if (!agent_hook_begin(&h, c->mgr, c->a, HOOK_PRE_SKILL_SHELL_COMMAND, "Bash")) return 1;
+    JVal *in = j_obj();
+    j_obj_set(in, "command", j_str(cmd));
+    u->in = in;
+    h.call.cancel = &c->a->cancel;
+    h.call.condition = skill_condition;
+    h.call.ud = u;
+    char id[48];
+    snprintf(id, sizeof id, "skill_%llx_%zu", (unsigned long long)now_ms(), u->n);
+    agent_hook_str(&h, "tool_name", "Bash");
+    agent_hook_set(&h, "tool_input", in);
+    agent_hook_str(&h, "tool_use_id", id);
+    agent_hook_str(&h, "command_name", u->sk->name);
+    agent_hook_str(&h, "command_source", u->sk->source == SKILL_SRC_USER ? "userSettings" : "projectSettings");
+    agent_hook_str(&h, "invoked_by", u->by_user ? "user" : "claude");
+    int blocked = agent_hook_fire(&h);
+    HookOutcome *o = &h.o;
+    int stop = o->stop;
+    if (stop) {
+        *err = xstrdupf("Operation stopped by hook: %s", o->stop_reason ? o->stop_reason : "");
+    } else if (blocked || o->decision == HOOK_ASK || o->decision == HOOK_DEFER || o->updated_input) {
+        const char *why = o->reason && *o->reason ? o->reason
+                        : o->decision_reason && *o->decision_reason ? o->decision_reason
+                        : o->updated_input ? "a hook cannot change this command" : "no reason given";
+        u->said[u->n - 1] = xstrdupf("blocked by hook: %s", why);
+        char *line = xstrdupf("Not run in /%s: %.200s", u->sk->name, cmd);
+        record_tool_call(c, "run", cmd, TI_DENIED, u->said[u->n - 1]);
+        agent_hook_note(c->a, line, u->said[u->n - 1], 1);
+        free(line);
+    }
+    agent_hook_end(&h);
+    return !stop;
+}
+
+static char *skill_command(void *ud, const char *cmd, int run, char **err) {
+    SkillUse *u = ud;
+    EngCtx *c = u->c;
+    if (c->cfg->skill_shell_off) return xstrdup("[shell command execution disabled by policy]");
+    if (!run) {
+        const char *why = skill_command_refused(u, cmd);
+        if (!why) return skill_command_hooks(u, cmd, err) ? xstrdup("") : NULL;
+        *err = xstrdupf("Shell command permission check failed for pattern \"%.300s\": %s", cmd, why);
+        record_tool_call(c, "run", cmd, TI_DENIED, *err);
+        return NULL;
+    }
+    if (u->at < u->n && u->said[u->at++]) return xstrdupf("[not run: %s]", u->said[u->at - 1]);
+    eng_op(c, "Running a command of the skill");
+    int code = 0;
+    ToolResult tr = tool_run_command(a_root(c), cmd, 120, &c->a->cancel, &code);
+    int ok = tr.ok || (code == 1 && exit_one_is_an_answer(cmd));
+    record_tool_call(c, "run", cmd, ok ? TI_OK : TI_FAILED, tr.err ? tr.err : tr.out);
+    char *out = NULL;
+    if (ok) {
+        size_t n = tr.out ? strlen(tr.out) : 0;
+        while (n && (tr.out[n - 1] == '\n' || tr.out[n - 1] == '\r')) n--;
+        out = xstrndup(tr.out ? tr.out : "", n);
+    } else {
+        *err = xstrdupf("Shell command failed for pattern \"%.300s\": %s\n%.2000s", cmd,
+                        tr.err ? tr.err : "failed", tr.out ? tr.out : "");
+    }
+    tr_free(&tr);
+    return out;
+}
+
+/* Put a skill together. Its permission rules hold from its own commands to the
+ * end of the prompt; for a skill that runs in an agent of its own they go into
+ * *item with the text, and hold there. NULL with *err when it did not work. */
+static char *skill_open(EngCtx *c, const Skill *sk, const char *args, int by_user, Sb *notes,
+                        JVal **item, char **err) {
+    TurnRules *own = xcalloc(1, sizeof *own), *before = c->rules;
+    if (sk->problems) sb_addf(notes, "not supported, without effect: %s", sk->problems);
+    if (skill_trusted(c, sk)) skill_rules(c, sk, &sk->allowed, "allowed-tools", &own->allow, notes);
+    else if (sk->allowed.n) note(notes, "allowed-tools needs a trusted directory");
+    skill_rules(c, sk, &sk->disallowed, "disallowed-tools", &own->deny, notes);
+
+    c->rules = xcalloc(1, sizeof *c->rules);
+    if (before) *c->rules = *before;
+    rules_append(&c->rules->allow, &own->allow);
+    rules_append(&c->rules->deny, &own->deny);
+
+    SkillUse use = { .c = c, .sk = sk, .by_user = by_user };
+    SkillVars vars = skill_vars(c);
+    char *text = skills_render_run(sk, args, &vars, skill_command, &use, err);
+    for (size_t i = 0; i < use.n; i++) free(use.said[i]);
+    free(use.said);
+    if (text && sk->fork) {
+        *item = prompt_item(text, &own->allow, &c->rules->deny);
+        char *model = sk->model ? skill_model(c, sk->model, notes) : NULL;
+        if (model) j_obj_set(*item, "model", j_str(model));
+        free(model);
+    }
+    free(own);
+    if (!text || sk->fork) { free(c->rules); c->rules = before; }
+    else free(before);
+    return text;
+}
+
+/* Start the agent of a context: fork skill. Its name is put in nm; with *wait
+ * its result (malloc'd) is returned. NULL otherwise; err says why it failed. */
+static char *skill_fork(EngCtx *c, const Skill *sk, const JVal *item, int *wait,
+                        char *nm, size_t n, char *err, size_t errn) {
+    Engine *e = c->mgr->eng;
+    nm[0] = err[0] = 0;
+    if (!e) { snprintf(err, errn, "a skill with context: fork needs the execution engine"); return NULL; }
+    *wait = !sk->background || c->cfg->print_mode;
+    char *label = xstrdupf("skill %s", sk->name);
+    int rc = engine_agent_spawn_item(e, c->a, item, perm_agent_role(sk->agent), label,
+                                     nm, n, err, errn);
+    free(label);
+    if (rc != 0 || !*wait) return NULL;
+    char op[96];
+    snprintf(op, sizeof op, "Waiting for %s", nm);
+    eng_op(c, op);
+    Agent *child = mgr_by_name(c->mgr, nm);
+    char *out = NULL;
+    for (int going = 1; going && child;) {
+        free(out);
+        out = NULL;
+        if (c->a->cancel) { engine_agent_stop(e, nm, err, errn); break; }
+        if (engine_agent_wait(e, c->a, nm, 1000, &out, err, errn) != 0) break;
+        eng_lock(child);
+        going = child->status != AG_DONE && child->status != AG_FAILED && child->status != AG_STOPPED;
+        eng_unlock(child);
+    }
+    return out;
+}
+
+/* The row of a skill in use. Its detail is the text the model got, from which
+ * a restored session is told again (sagent_restore_model). */
+static void skill_loaded_row(EngCtx *c, const Skill *sk, const char *text, const Sb *notes) {
+    char *s = xstrdupf(SKILL_ROW "%s%s%.300s%s", sk->name, notes->len ? " (" : "",
+                       notes->len ? notes->s : "", notes->len ? ")" : "");
+    skill_row(c, s, text, ACT_DONE);
+    free(s);
+}
+
+static void skill_started_row(EngCtx *c, const Skill *sk, const char *agent, const Sb *notes) {
+    char *s = xstrdupf("Started %s for the skill %s%s%.300s%s", agent, sk->name,
+                       notes->len ? " (" : "", notes->len ? notes->s : "", notes->len ? ")" : "");
+    skill_row(c, s, NULL, ACT_DONE);
+    free(s);
+}
+
+/* A skill of the project that brings permissions along: ask, unless a rule or
+ * the person said so before. */
+static int skill_agreed(EngCtx *c, const Skill *sk, const char *args, char **feedback) {
+    if (sk->source != SKILL_SRC_PROJECT || !sk->allowed.n || !skill_trusted(c, sk) ||
+        c->cfg->print_mode || decide(c, "Skill", args, args) != PERM_NONE) return 1;
+    char *key = xstrdupf("Skill:%s", sk->name);
+    int ok = mgr_always_allows(c->mgr, key);
+    if (!ok) {
+        Sb why; sb_init(&why);
+        sb_add(&why, "This skill comes with the project. While it is used, these run without a question:");
+        for (size_t i = 0; i < sk->allowed.n; i++) sb_addf(&why, "%s %s", i ? "," : "", sk->allowed.v[i]);
+        ok = request_approval(c, "Skill", "Use skill", sk->name, why.s, NULL, 0, 0, key, feedback);
+        sb_free(&why);
+    }
+    free(key);
+    return ok;
+}
+
+/* The Skill tool. A skill's text comes back as the result. */
+static int eng_skill_tool(EngCtx *c, const char *args, char **out, size_t *outlen, int *fail) {
+    JVal *in = args && *args ? j_parse(args, strlen(args)) : NULL;
+    const char *name = j_as_str(j_obj_get(in, "skill"), "");
+    if (*name == '/') name++;
+    const char *sargs = j_as_str(j_obj_get(in, "args"), "");
+    char *said = NULL, *text = NULL, *feedback = NULL;
+    Sb notes; sb_init(&notes);
+    JVal *item = NULL;
+    SkillSet set;
+    skills_init(&set);
+    skills_discover(&set, a_root(c));
+    const Skill *sk = skills_find(&set, name);
+    if (!sk) {
+        said = xstrdupf("unknown skill '%.100s'", name);
+    } else if (sk->no_model) {
+        said = xstrdupf("Only the user can run the skill '%s' (disable-model-invocation). "
+                        "When it is needed, ask them to type /%s.", sk->name, sk->name);
+    } else if (!skill_agreed(c, sk, args, &feedback)) {
+        said = xstrdupf("Operation denied by the user.%s%s", feedback ? " User feedback: " : "",
+                        feedback ? feedback : "");
+    } else {
+        text = skill_open(c, sk, sargs, 0, &notes, &item, &said);
+    }
+    free(feedback);
+    if (text && sk->fork) {
+        char nm[32], err[256];
+        int wait = 0;
+        free(text);
+        text = skill_fork(c, sk, item, &wait, nm, sizeof nm, err, sizeof err);
+        if (*nm) skill_started_row(c, sk, nm, &notes);
+        if (*nm && !text)
+            text = xstrdupf("The skill runs in the agent %s, in the background; use wait_agent "
+                            "to collect its result.", nm);
+        if (!text) said = xstrdup(*err ? err : "the skill's agent did not start");
+    } else if (text) {
+        skill_loaded_row(c, sk, text, &notes);
+    }
+    j_free(item);
+    sb_free(&notes);
+    skills_free(&set);
+    j_free(in);                     /* name and sargs point into it */
+    if (c->a->cancel) { free(text); free(said); return -2; }
+    *fail = !text;
+    *out = text ? text : said ? said : xstrdup("Skill failed");
+    *outlen = strlen(*out);
+    record_tool_call(c, "Skill", args ? args : "", text ? TI_OK : TI_FAILED,
+                     text ? "skill loaded" : *out);
+    if (text) return 0;
+    note_fail(c, "Skill", args);
+    return 0;
+}
+
+/* A queued item becomes the text of a prompt; NULL when there is nothing to
+ * ask the model. */
+static char *prompt_from_item(EngCtx *c, const char *json) {
+    JVal *in = j_parse(json, strlen(json));
+    const char *name = j_as_str(j_obj_get(in, "skill"), NULL);
+    const char *model = j_as_str(j_obj_get(in, "model"), NULL);
+    char *prompt = NULL;
+    if (!name) {
+        c->rules = xcalloc(1, sizeof *c->rules);
+        for (int s = 0; s < 2; s++) {
+            JVal *l = j_obj_get(in, s ? "deny" : "allow");
+            for (size_t i = 0; i < j_arr_len(l); i++)
+                config_perm_add(s ? &c->rules->deny : &c->rules->allow,
+                                j_as_str(j_arr_get(l, i), ""), PERM_SRC_RUNTIME);
+        }
+        if (model) c->model = xstrdup(model);
+        prompt = xstrdup(j_as_str(j_obj_get(in, "text"), ""));
+        j_free(in);
+        return prompt;
+    }
+    Sb notes; sb_init(&notes);
+    char *text = NULL, *why = NULL;
+    JVal *item = NULL;
+    SkillSet set;
+    skills_init(&set);
+    skills_discover(&set, a_root(c));
+    const Skill *sk = skills_find(&set, name);
+    if (!sk) why = xstrdup("there is no such skill any more");
+    else if (!sk->user_invocable) why = xstrdup("only the model can run it (user-invocable: false)");
+    else text = skill_open(c, sk, j_as_str(j_obj_get(in, "args"), ""), 1, &notes, &item, &why);
+    if (text && sk->fork) {
+        char nm[32], err[256];
+        int wait = 0;
+        free(text);
+        text = skill_fork(c, sk, item, &wait, nm, sizeof nm, err, sizeof err);
+        if (*nm) skill_started_row(c, sk, nm, &notes);
+        if (text) {
+            char *all = xstrdupf("The user ran the skill '%s'; an agent of its own worked on it. "
+                                 "Tell the user what came out:\n\n%s", sk->name, text);
+            free(text);
+            text = all;
+        } else if (*nm && !wait) {
+            Agent *child = mgr_by_name(c->mgr, nm);
+            if (child) { eng_lock(child); child->report_due = 2; eng_unlock(child); }
+        } else if (!c->a->cancel) {
+            why = xstrdup(*err ? err : "its agent did not start");
+        }
+    } else if (text) {
+        if (sk->model) c->model = skill_model(c, sk->model, &notes);
+        skill_loaded_row(c, sk, text, &notes);
+    }
+    if (why) {
+        char *s = xstrdupf("The skill %.100s did not run", name);
+        skill_row(c, s, why, ACT_FAIL);
+        free(s);
+        free(why);
+    }
+    const char *frame = j_as_str(j_obj_get(in, "frame"), "\x03"), *at = strchr(frame, 3);
+    if (text) prompt = at ? xstrdupf("%.*s%s%s", (int)(at - frame), frame, text, at + 1) : xstrdup(text);
+    free(text);
+    j_free(item);
+    sb_free(&notes);
+    skills_free(&set);
+    j_free(in);
+    return prompt;
+}
+
+/* the terms of a prompt end with it */
+static void turn_reset(EngCtx *c) {
+    free(c->rules);
+    c->rules = NULL;
+    c->ops.model = NULL;
+    free(c->model);
+    c->model = NULL;
+}
+
+/* ---- the list of skills for the model ---- */
+
+static int skill_path_on(const Agent *a, const Skill *sk) {
+    char *line = xstrdupf("\n%s\n", sk->name);
+    int on = a->skill_paths && strstr(a->skill_paths, line);
+    free(line);
+    return on;
+}
+
+static int skill_offered(void *ud, const Skill *sk) {
+    EngCtx *c = ud;
+    if (sk->paths.n && !skill_path_on(c->a, sk)) return 0;
+    JVal *in = j_obj();
+    j_obj_set(in, "skill", j_str(sk->name));
+    char *args = j_dump(in);
+    j_free(in);
+    int denied = decide(c, "Skill", args, args) == PERM_DENY;
+    free(args);
+    return !denied;
+}
+
+static char *eng_skills(void *ud, long window, int start) {
+    EngCtx *c = ud;
+    if (start) {
+        skills_free(&c->skills);
+        skills_discover(&c->skills, a_root(c));
+    } else if (!c->skills_new) {
+        return NULL;
+    }
+    c->skills_new = 0;
+    double part = c->cfg->skill_budget > 0 ? c->cfg->skill_budget : 0.01;
+    size_t budget = (size_t)(part * 4 * (double)(window > 0 ? window : 200000));
+    char *l = skills_listing(&c->skills, skill_offered, c,
+                             c->cfg->skill_desc_max > 0 ? (size_t)c->cfg->skill_desc_max : 1536, budget);
+    return l ? l : xstrdup("");
+}
+
+/* A file was read or changed: skills with paths: for it are offered from now on. */
+static void skills_note_path(EngCtx *c, const char *tool, const char *p) {
+    static const char *const FILES[] = { "read", "write", "create", "edit", "edit_once", "edit_all",
+        "notebook.edit", "fs.read", "fs.write", "fs.create", "fs.edit", NULL };
+    int is_file = 0;
+    for (int i = 0; FILES[i]; i++) is_file |= !strcmp(tool, FILES[i]);
+    if (!is_file || !p) return;
+    const char *root = a_root(c);
+    size_t n = strlen(root);
+    if (!strncmp(p, root, n) && p[n] == '/') p += n + 1;
+    for (size_t i = 0; i < c->skills.n; i++) {
+        const Skill *sk = &c->skills.v[i];
+        if (!sk->paths.n || skill_path_on(c->a, sk) || !skills_path_matches(sk, p)) continue;
+        char *all = xstrdupf("%s%s\n", c->a->skill_paths ? c->a->skill_paths : "\n", sk->name);
+        free(c->a->skill_paths);
+        c->a->skill_paths = all;
+        c->skills_new = 1;
+    }
+}
+
 /* search tools leave out what a rule denies to read */
 static int eng_hidden(void *ud, const char *rel) {
     EngCtx *c = ud;
-    return perm_read_denied(c->cfg, a_root(c), rel);
+    if (perm_read_denied(c->cfg, a_root(c), rel)) return 1;
+    return c->rules && c->rules->deny.n && decide(c, "read", rel, NULL) == PERM_DENY;
 }
 
 static int permission_hook(EngCtx *c, int destructive, const char *name, const char *target,
@@ -1053,13 +1571,6 @@ static int rule_refused(EngCtx *c, const char *name, const char *title, const ch
                         char **out, size_t *outlen, int *fail) {
     return call_refused(c, name, title, p, " (permission rule)",
                         xstrdup("Operation denied by a permission rule."), out, outlen, fail);
-}
-
-static PermDecision call_decision(EngCtx *c, const char *name, const char *p) {
-    char *input = c->ops.input ? j_dump((JVal *)c->ops.input) : NULL;
-    PermDecision pd = perm_evaluate_call(c->cfg, a_root(c), name, p ? p : "", input);
-    free(input);
-    return pd;
 }
 
 /* An ask rule for a tool that has no gate of its own: 1 when the call may go on. */
@@ -1165,8 +1676,8 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     /* a move or copy writes to its second path */
     const char *target = p;
     if ((!strcmp(name, "fs.move") || !strcmp(name, "fs.copy")) && q && *q) {
-        PermDecision to = perm_evaluate_in(c->cfg, a_root(c), name, q);
-        PermDecision from = perm_read_denied(c->cfg, a_root(c), p) ? PERM_DENY : pd;
+        PermDecision to = call_decision(c, name, q);
+        PermDecision from = eng_hidden(c, p) ? PERM_DENY : pd;
         if (from == PERM_DENY || to == PERM_DENY) pd = PERM_DENY;
         else if (from == PERM_ASK || to == PERM_ASK) pd = PERM_ASK;
         else if (from != to) pd = PERM_NONE;
@@ -1347,7 +1858,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     /* --- execute --- */
     ProcMgr *pm = a->mgr->eng ? engine_procmgr(a->mgr->eng) : NULL;
     ToolResult tr = { 0 };
-    tools_set_hidden(c->cfg->perm_deny.n ? eng_hidden : NULL, c);
+    tools_set_hidden(c->cfg->perm_deny.n || (c->rules && c->rules->deny.n) ? eng_hidden : NULL, c);
     if (!strcmp(name, "list")) tr = tool_list_dir(root, p);
     else if (!strcmp(name, "read")) tr = tool_read_file(root, p);
     else if (!strcmp(name, "search")) tr = tool_search_content(root, p, NULL);
@@ -2045,10 +2556,17 @@ static JVal *tool_input(const char *name, const char *p, const char *q, const ch
     return in;
 }
 
+static int run_call(EngCtx *c, const char *name, const char *p, const char *q,
+                    const char *r, char **out, size_t *outlen, int *fail) {
+    int rc = eng_tool_inner(c, name, p, q, r, out, outlen, fail);
+    if (rc == 0 && !*fail) skills_note_path(c, name, p);
+    return rc;
+}
+
 static int eng_tool(void *ud, const char *name, const char *p, const char *q,
                     const char *r, char **out, size_t *outlen, int *fail) {
     EngCtx *c = ud;
-    if (c->in_call) return eng_tool_inner(ud, name, p, q, r, out, outlen, fail);
+    if (c->in_call) return run_call(c, name, p, q, r, out, outlen, fail);
     JVal *in = tool_input(name, p, q, r);
     char *own[3] = { NULL, NULL, NULL };
     *out = NULL;
@@ -2072,7 +2590,7 @@ static int eng_tool(void *ud, const char *name, const char *p, const char *q,
             if (own[2]) r = own[2];
             given = in;
         }
-        rc = eng_tool_inner(ud, name, p, q, r, out, outlen, fail);
+        rc = run_call(c, name, p, q, r, out, outlen, fail);
         JVal *other = rc == 0 ? eng_changed_input(ud) : NULL;
         if (!other) break;
         free(*out);
@@ -2194,30 +2712,31 @@ static void new_prompt_id(Agent *a) {
 
 /* A prompt on its way to the model: the hooks may refuse it (NULL) or add to
  * it. Takes and returns an owned text. */
-static char *open_prompt(EngCtx *c, char *prompt) {
+static char *open_prompt(EngCtx *c, char *prompt, int *blocked) {
     Agent *a = c->a;
-    char *cmd = NULL, *args = NULL, *source = NULL, *extra = NULL, *why = NULL;
+    char *cmd = NULL, *args = NULL, *extra = NULL, *why = NULL;
+    const char *source = "";
     int refused = 0;
+    if (prompt[0] == AGENT_ITEM) {
+        JVal *in = j_parse(prompt + 1, strlen(prompt + 1));
+        const char *name = j_as_str(j_obj_get(in, "skill"), "");
+        if (*name) {
+            cmd = xstrdup(name);
+            args = xstrdup(j_as_str(j_obj_get(in, "args"), ""));
+            SkillSet set;
+            skills_init(&set);
+            skills_discover(&set, a_root(c));
+            const Skill *sk = skills_find(&set, name);
+            if (sk) source = sk->source == SKILL_SRC_USER ? "user" : "project";
+            skills_free(&set);
+        }
+        j_free(in);
+    }
     if (is_lead(c) && !strcmp(prompt, AGENT_HOOK_WAKE)) {
         free(prompt);
         prompt = NULL;
     } else if (is_lead(c)) {
         new_prompt_id(a);
-        if (!strncmp(prompt, AGENT_HOOK_COMMAND, strlen(AGENT_HOOK_COMMAND))) {
-            char *at = prompt + strlen(AGENT_HOOK_COMMAND), *end = strchr(at, '\x01');
-            if (end) {
-                char *head = xstrndup(at, (size_t)(end - at));
-                char *f1 = strchr(head, '\x1f'), *f2 = f1 ? strchr(f1 + 1, '\x1f') : NULL;
-                if (f2) {
-                    *f1 = *f2 = 0;
-                    cmd = xstrdup(head); args = xstrdup(f1 + 1); source = xstrdup(f2 + 1);
-                }
-                free(head);
-                char *body = xstrdup(end + 1);
-                free(prompt);
-                prompt = body;
-            }
-        }
         char *typed = cmd ? xstrdupf("/%s%s%s", cmd, *args ? " " : "", args) : without_images(prompt);
         int quiet = 0;
         AgentHook h;
@@ -2258,8 +2777,19 @@ static char *open_prompt(EngCtx *c, char *prompt) {
         }
         free(typed);
     }
-    free(cmd); free(args); free(source); free(why);
+    free(cmd); free(args); free(why);
+    *blocked = refused;
     if (refused || a->cancel) { free(prompt); free(extra); return NULL; }
+    if (prompt && prompt[0] == AGENT_ITEM) {    /* only now: a skill may run commands */
+        char *text = prompt_from_item(c, prompt + 1);
+        free(prompt);
+        if (!text || a->cancel) {
+            agent_hook_context(a, "", extra);
+            free(text); free(extra);
+            return NULL;
+        }
+        prompt = text;
+    }
     if (is_lead(c)) {
         char *t = hooks_take_async();
         add_reminder(&extra, "A hook in the background reports: ", t);
@@ -2419,11 +2949,14 @@ static char *eng_next_message(void *ud) {
     EngCtx *c = ud;
     eng_lock(c->a);
     /* paused: messages wait for the resume, like prompts do */
-    char *m = c->a->paused || c->a->cancel ? NULL : agent_pop_queue(c->a);
+    /* a skill the person runs is a prompt of its own, with its own terms */
+    int stays = c->a->paused || c->a->cancel || (c->a->nq && c->a->queue[0][0] == AGENT_ITEM);
+    char *m = stays ? NULL : agent_pop_queue(c->a);
     eng_unlock(c->a);
     if (!m) return NULL;
     c->tool_calls = 0;          /* the call budget is per message */
-    m = open_prompt(c, m);
+    int refused = 0;
+    m = open_prompt(c, m, &refused);
     return m || c->a->cancel ? m : eng_next_message(ud);    /* a hook refused that one */
 }
 
@@ -2478,6 +3011,7 @@ static void *engine_main(void *arg) {
     c.ops.before_compact = eng_before_compact;
     c.ops.after_compact = eng_after_compact;
     c.ops.failed = eng_failed;
+    c.ops.skills = eng_skills;
     c.ops.cancel = &c.a->cancel;
     c.ops.root = a_root(&c);
 
@@ -2515,26 +3049,30 @@ next_prompt:
         if (c.a->cancel) { free(prompt); break; }
         c.ops.root = a_root(&c);
         c.tool_calls = 0;   /* the call budget is per prompt */
+        turn_reset(&c);
         session_start(&c);
         if (c.held_prompt) {        /* the hook's message first, this one after it */
             eng_lock(c.a);
-            agent_push_queue(c.a, prompt);
+            agent_push_queue(c.a, "");
+            free(c.a->queue[c.a->nq - 1]);
+            c.a->queue[c.a->nq - 1] = prompt;       /* as it is: it may be an item */
             for (size_t i = c.a->nq - 1; i > 0; i--) {
                 char *x = c.a->queue[i];
                 c.a->queue[i] = c.a->queue[i - 1];
                 c.a->queue[i - 1] = x;
             }
             eng_unlock(c.a);
-            free(prompt);
             prompt = c.held_prompt;
             c.held_prompt = NULL;
         }
-        prompt = open_prompt(&c, prompt);
+        int refused = 0;
+        prompt = open_prompt(&c, prompt, &refused);
         if (!prompt) {
             if (c.a->cancel) break;
-            run_rc = c.mgr->eng && c.mgr->eng->print_mode ? -1 : 0;
+            run_rc = refused && c.mgr->eng && c.mgr->eng->print_mode ? -1 : 0;
             continue;
         }
+        c.ops.model = c.model;
         int stop_active = 0;
         c.stop_rounds = 0;
         c.hook_stop = 0;
@@ -2559,6 +3097,8 @@ next_prompt:
         if (c.a->cancel) break;
     }
     bucket_flush(&c, (ActStatus)-1);
+    turn_reset(&c);
+    skills_free(&c.skills);
 
     eng_lock(c.a);
     /* A message queued since the queue was found empty was accepted as "queued"
