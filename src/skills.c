@@ -9,6 +9,7 @@
 #define _GNU_SOURCE
 #endif
 #include "skills.h"
+#include "agent/effort.h"
 #include "runopts.h"
 #include "util.h"
 
@@ -106,8 +107,9 @@ static void sb_add_scalar(Sb *b, const char *v, size_t n) {
  * list are told apart later, so their lines are kept. */
 enum { F_NAME, F_DESC, F_HINT, F_ARGS, F_WHEN, F_USER, F_NO_MODEL, F_ALLOW, F_DENY,
        F_MODEL, F_CONTEXT, F_AGENT, F_BACKGROUND, F_PATHS, F_SHELL,
+       F_EFFORT,
        F_KNOWN,                     /* the rest is only looked at to name it */
-       F_EFFORT = F_KNOWN, F_HOOKS, F_INERT, F_N };
+       F_HOOKS = F_KNOWN, F_INERT, F_N };
 static const struct { const char *key; int field, list; } FIELDS[] = {
     { "name", F_NAME, 0 }, { "description", F_DESC, 0 }, { "argument-hint", F_HINT, 0 },
     { "arguments", F_ARGS, 0 }, { "when_to_use", F_WHEN, 0 }, { "user-invocable", F_USER, 0 },
@@ -375,7 +377,9 @@ static void parse_arg_names(Skill *sk, const char *raw) {
 /* Everything in the frontmatter that has no effect here, in words. */
 static char *field_problems(const Fm *fm, const Skill *sk, int command_file) {
     Sb b; sb_init(&b);
-    if (fm->have[F_EFFORT]) sb_add(&b, ", effort");
+    char *effort = fm_word(fm, F_EFFORT);
+    if (effort && !sk->effort) sb_addf(&b, ", effort: %.40s", effort);
+    free(effort);
     if (fm->have[F_HOOKS]) sb_add(&b, ", hooks");
     char *shell = fm_word(fm, F_SHELL);
     if (shell && strcasecmp(shell, "bash")) sb_addf(&b, ", shell: %.40s", shell);
@@ -385,7 +389,6 @@ static char *field_problems(const Fm *fm, const Skill *sk, int command_file) {
     free(ctx);
     if (command_file && fm->have[F_PATHS]) sb_add(&b, ", paths (in a command file)");
     if (!sk->fork && fm->have[F_AGENT]) sb_add(&b, ", agent (without context: fork)");
-    if (sk->body && strstr(sk->body, "${CLAUDE_EFFORT}")) sb_add(&b, ", ${CLAUDE_EFFORT}");
     if (fm->unknown.len) sb_addf(&b, ", %s", fm->unknown.s);
     char *out = b.len ? xstrdup(b.s + 2) : NULL;
     sb_free(&b);
@@ -491,6 +494,9 @@ static void load_skill(SkillSet *s, const char *dir, const char *path,
     if (!command_file) parse_list(&sk.paths, fm_get(&fm, F_PATHS), 0);
     sk.model = fm_word(&fm, F_MODEL);
     if (sk.model && !strcasecmp(sk.model, "inherit")) { free(sk.model); sk.model = NULL; }
+    char *effort = fm_word(&fm, F_EFFORT);
+    sk.effort = effort_parse(effort);
+    free(effort);
     char *ctx = fm_word(&fm, F_CONTEXT);
     sk.fork = ctx && !strcasecmp(ctx, "fork");
     free(ctx);
@@ -731,6 +737,7 @@ char *skills_expand_vars(const Skill *sk, const SkillVars *vars, const char *tex
         { "${CLAUDE_SKILL_DIR}", sk ? sk->dir : NULL },
         { "${CLAUDE_PROJECT_DIR}", vars ? vars->project_dir : NULL },
         { "${CLAUDE_SESSION_ID}", vars ? vars->session_id : NULL },
+        { "${CLAUDE_EFFORT}", sk && sk->effort ? effort_name(sk->effort) : vars ? vars->effort : NULL },
     };
     Sb out; sb_init(&out);
     for (const char *p = text ? text : ""; *p;) {

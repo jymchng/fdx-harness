@@ -466,8 +466,8 @@ static int parse_one(Key *k, int allow_lone_esc) {
                 int first = 0, mod = 0;
                 if (sscanf(PEND.s + 2, "%d;%d", &first, &mod) == 2) modifier = mod;
             }
-            if (fin == 'A') code = modifier == 3 ? K_ALTUP : K_UP;
-            else if (fin == 'B') code = modifier == 3 ? K_ALTDOWN : K_DOWN;
+            if (fin == 'A') code = modifier == 3 ? K_ALTUP : modifier == 2 ? K_SHIFTUP : K_UP;
+            else if (fin == 'B') code = modifier == 3 ? K_ALTDOWN : modifier == 2 ? K_SHIFTDOWN : K_DOWN;
             else if (fin == 'Z') code = K_BTAB;      /* Shift+Tab */
             else if (fin == 'C') code = K_RIGHT;
             else if (fin == 'D') code = K_LEFT;

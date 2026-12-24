@@ -27,6 +27,7 @@
 #include "trust.h"
 #include "ux.h"
 #include "util.h"
+#include "agent/effort.h"
 #include "agent/mcp.h"
 #include "agent/provider.h"
 #include "engine/engine.h"
@@ -345,19 +346,20 @@ static void part_pump(Run *r, size_t base) {
     if (text) part_text(r, idx, text, 0);
 }
 
-static void emit_assistant(Run *r, const char *text, int idx) {
+/* `kind`: "text", or "thinking", which is never a part of the result */
+static void emit_assistant(Run *r, const char *text, int idx, const char *kind) {
     if (!r->stream_out || !text || !*text) return;
     JVal *msg = j_obj();
     char mid[64];
-    snprintf(mid, sizeof mid, "msg_%s_%d", r->session_id, idx);
+    snprintf(mid, sizeof mid, "msg_%s_%s%d", r->session_id, strcmp(kind, "text") ? "t" : "", idx);
     j_obj_set(msg, "id", j_str(mid));
     j_obj_set(msg, "type", j_str("message"));
     j_obj_set(msg, "role", j_str("assistant"));
     j_obj_set(msg, "model", j_str(model_name(r)));
     JVal *content = j_arr();
     JVal *block = j_obj();
-    j_obj_set(block, "type", j_str("text"));
-    j_obj_set(block, "text", j_str(text));
+    j_obj_set(block, "type", j_str(kind));
+    j_obj_set(block, kind, j_str(text));
     j_arr_add(content, block);
     j_obj_set(msg, "content", content);
     j_obj_set(msg, "stop_reason", j_str("end_turn"));
@@ -572,16 +574,17 @@ static char *collect_answer(Run *r, size_t base) {
          * the tool calls is in the assistant events */
         Sb last;
         sb_init(&last);
-        int idx = 0, after_tool = 0;
+        int idx = 0, after_tool = 0, thoughts = 0;
         for (size_t i = start; i < n; i++) {
             JVal *m = j_arr_get(hist, i);
             const char *type = j_as_str(j_obj_get(m, "type"), "");
             if (!strcmp(type, "activity")) after_tool = 1;
+            if (!strcmp(type, "thinking")) emit_assistant(r, j_as_str(j_obj_get(m, "text"), ""), ++thoughts, "thinking");
             if (strcmp(type, "agent")) continue;
             const char *text = j_as_str(j_obj_get(m, "text"), "");
             add_answer(&last, text, &after_tool);
             part_text(r, ++idx, text, 1);
-            emit_assistant(r, text, idx);
+            emit_assistant(r, text, idx, "text");
         }
         j_free(hist);
         if (!last.s) sb_add(&last, "");
@@ -833,6 +836,11 @@ static int open_session(Run *r, SessionManager *mgr) {
         end_session(r, mgr);
         return 1;
     }
+    TuiEffort e;                    /* documented: with plain text, a level that is cut is named */
+    if (run_options()->effort && !strcmp(r->o->format, "text") && tui_effort(r->t, NULL, &e) == 0 &&
+        e.wanted == run_options()->effort && e.level && e.level < e.wanted)
+        fprintf(stderr, "fdx: warning: --effort %s is not available here, this run works at %s\n",
+                effort_name(e.wanted), effort_name(e.level));
     return 0;
 }
 

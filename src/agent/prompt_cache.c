@@ -126,7 +126,13 @@ static JVal *message_last_block(JVal *msg) {
         j_obj_set(msg, "content", arr);
         return b;
     }
-    if (content->t == J_ARR) return content->n ? content->items[content->n - 1] : NULL;
+    if (content->t == J_ARR) {
+        for (size_t i = content->n; i > 0; i--) {       /* a thinking block may not be marked */
+            const char *type = j_as_str(j_obj_get(content->items[i - 1], "type"), "");
+            if (strcmp(type, "thinking") && strcmp(type, "redacted_thinking")) return content->items[i - 1];
+        }
+        return NULL;
+    }
     if (content->t == J_OBJ) return content;
     return NULL;
 }

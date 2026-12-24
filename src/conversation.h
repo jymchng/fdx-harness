@@ -6,7 +6,8 @@
 #include "util.h"
 #include "text.h"
 
-typedef enum { MSG_USER, MSG_AGENT, MSG_ACTIVITY, MSG_PASTED, MSG_ERROR, MSG_SYSTEM } MsgType;
+typedef enum { MSG_USER, MSG_AGENT, MSG_ACTIVITY, MSG_PASTED, MSG_ERROR, MSG_SYSTEM,
+               MSG_THINKING   /* text "" = the provider kept it to itself */ } MsgType;
 typedef enum { ACT_PENDING, ACT_RUNNING, ACT_DONE, ACT_FAIL } ActStatus;
 /* How to present an activity's detail lines. Diff lines are colored by their
  * +/-/@@ prefix; everything else is plain text. */
@@ -106,6 +107,7 @@ char *conv_sender_text(const char *from, const char *text);
 Msg *conv_add_agent(Conv *c);
 Msg *conv_add_activity(Conv *c, const char *summary, const char *detail, ActStatus st);
 Msg *conv_add_error(Conv *c, const char *text);
+Msg *conv_add_thinking(Conv *c, const char *text);
 Msg *conv_add_system(Conv *c, const char *text);
 void msg_append(Msg *m, const char *text, size_t n);
 void conv_set_activity(Msg *m, const char *summary, const char *detail, ActStatus st);

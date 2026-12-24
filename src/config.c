@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #endif
 #include "config.h"
+#include "agent/effort.h"
 #include "trust.h"
 #include "runopts.h"
 #include "util.h"
@@ -681,7 +682,6 @@ static const struct { const char *name, *off, *instead; } UNREAD[] = {
     { "availableModelsMatch", NULL, "every model can be chosen" },
     { "enforceAvailableModels", NULL, "every model can be chosen" },
     { "deniedModels", "[]", "every model can be chosen" },
-    { "maxEffortLevel", "max", "fdx sends no effort level, so the model works at its own default" },
     { "requiredMinimumVersion", NULL, "fdx has version numbers of its own and does not check them" },
     { "requiredMaximumVersion", NULL, "fdx has version numbers of its own and does not check them" },
     { "allowedProviders", NULL, "every provider can be used" },
@@ -853,15 +853,53 @@ static void settings_apply_pricing(Config *c, const JVal *p) {
     }
 }
 
+static int level_setting(const JVal *v, const char *key, int max) {
+    int level = effort_parse(j_as_str(v, ""));
+    if (level && (max || level != EFFORT_MAX)) return level;
+    if (v) fprintf(stderr, "fdx: ignoring %s: it is low, medium, high%s xhigh%s\n", key,
+                   max ? "," : " or", max ? " or max" : "");
+    return EFFORT_NOT;
+}
+
+/* One file: first what counts for every model, then the entries of models. Of a
+ * file that is left out only the caps count. */
+static void settings_apply_effort(Config *c, const JVal *o, int source) {
+    int file = c->nefforts ? c->efforts[c->nefforts - 1].file + 1 : 0;
+    const JVal *models = j_obj_get(o, "modelSettings"), *v;
+    size_t n = models && models->t == J_OBJ ? models->n : 0;
+    for (size_t i = 0; i <= n; i++) {
+        const JVal *from = i ? models->items[i - 1] : o;
+        const char *name = i ? models->keys[i - 1] : "";
+        EffortSetting s = { .source = (unsigned char)source, .file = file };
+        if (!c->restrict_only)
+            s.level = (unsigned char)level_setting(j_obj_get(from, "effortLevel"), "effortLevel", 0);
+        s.cap = (unsigned char)level_setting(j_obj_get(from, "maxEffortLevel"), "maxEffortLevel", 1);
+        if ((!s.level && !s.cap) || strlen(name) >= sizeof s.model) continue;
+        if (c->nefforts == FDX_MAX_EFFORTS) {
+            fprintf(stderr, "fdx: more than %d effort settings, the rest is left out\n", FDX_MAX_EFFORTS);
+            break;
+        }
+        snprintf(s.model, sizeof s.model, "%s", name);
+        c->efforts[c->nefforts++] = s;
+    }
+    if (c->restrict_only) return;
+    if ((v = j_obj_get(o, "alwaysThinkingEnabled"))) c->thinking_off = !j_as_bool(v, 1);
+    if ((v = j_obj_get(o, "showThinkingSummaries"))) c->thinking_summaries = j_as_bool(v, 0);
+}
+
 static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_src) {
     if (!o || o->t != J_OBJ) return;
     if (c->permissions_only || c->restrict_only) {
         settings_apply_permissions(c, o, source);
-        if (c->restrict_only) settings_apply_hooks(c, o, source, hook_src);
+        if (c->restrict_only) {
+            settings_apply_hooks(c, o, source, hook_src);
+            settings_apply_effort(c, o, source);
+        }
         return;
     }
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
     settings_apply_fallback(c, j_obj_get(o, "fallbackModel"));
+    settings_apply_effort(c, o, source);
     if (!from_project) settings_apply_pricing(c, j_obj_get(o, "modelPricing"));
     const char *model = j_as_str(j_obj_get(o, "model"), "");
     if (model[0]) set_text(c->default_model, sizeof c->default_model, "model", model);
@@ -1073,6 +1111,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->perm_disable_auto = c->perm_deny_prompts = c->perm_block_reads = c->perm_block_writes = 0;
     c->sandbox_enabled = c->sandbox_required = 0;
     c->nunread = c->nrates = c->nfallback = 0;
+    c->nefforts = c->thinking_off = c->thinking_summaries = 0;
     c->rate_multiplier = 0;
     /* the list first: an "env" block in one file must not choose the others */
     SettingsFile files[FDX_SETTINGS_FILES];
@@ -2054,6 +2093,31 @@ static int settings_root_store(const char *path, JVal *root) {
     if (rc != 0) unlink(tmp);
     free(dump);
     return rc;
+}
+
+int config_effort_save(const char *path, const char *model, const char *level) {
+    if (!path || !*path || !model || !*model) return -1;
+    JVal *root = settings_root_load(path), *all = j_obj_get(root, "modelSettings");
+    if (!all || all->t != J_OBJ) {
+        if (!level) { j_free(root); return 0; }
+        all = j_obj();
+        j_obj_set(root, "modelSettings", all);
+    }
+    for (size_t i = 0; i < all->n; i++) {
+        JVal *own = all->items[i];
+        if (strcmp(all->keys[i], model) || own->t != J_OBJ) continue;
+        if (level) j_obj_set(own, "effortLevel", j_str(level));
+        else j_free(j_obj_take(own, "effortLevel"));
+        if (!own->n) j_free(j_obj_take(all, model));
+        if (!all->n) j_free(j_obj_take(root, "modelSettings"));
+        return settings_root_store(path, root);
+    }
+    if (level) {
+        JVal *own = j_obj();
+        j_obj_set(own, "effortLevel", j_str(level));
+        j_obj_set(all, model, own);
+    }
+    return settings_root_store(path, root);
 }
 
 int config_theme_save(const char *path, const char *theme) {

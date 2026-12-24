@@ -524,6 +524,7 @@ static const char *popup_group(int kind) {
         case POPUP_JOB_OUTPUT: return "output";
         case POPUP_EMOJI:    return "emoji";
         case POPUP_AUTOCOMPACT: return "window";
+        case POPUP_EFFORT:   return "effort";
         default:             return NULL;
     }
 }
@@ -574,6 +575,8 @@ static int draw_popup(App *ap, int y_bottom) {
     }
     int W = term_w();
     ap->popup_hit_n = 0;
+    int note_y = y_bottom - 1;
+    if (ap->popup.kind == POPUP_EFFORT) y_bottom--;     /* all its rows and the line below */
     int avail = y_bottom - 1;              /* never overwrite the top row */
     if (avail < 2) return 0;
     /* the reference's slash menu is a fixed 5-row window; other pickers get
@@ -689,8 +692,8 @@ static int draw_popup(App *ap, int y_bottom) {
         put_text(4, y_bottom - 1, badge, FG_GRAY, AT_DIM, W - 4);
     }
     if (ap->popup.notice[0]) {
-        clear_row(y_bottom - 1, W);
-        put_text(4, y_bottom - 1, ap->popup.notice, FG_GRAY, AT_DIM, W - 4);
+        clear_row(note_y, W);
+        put_text(4, note_y, ap->popup.notice, FG_GRAY, AT_DIM, W - 4);
     }
     return maxrows;
 }
@@ -957,6 +960,8 @@ static void draw_help(App *ap, int y0, int rows) {
         { "Ctrl+_",          "undo input edit" },
         { "Shift+Tab",       "cycle permission mode" },
         { "Alt+P",           "model picker" },
+        { "Shift+Up/Down",   "effort level (also Ctrl+X = and Ctrl+X -)" },
+        { "Alt+T",           "thinking on / off" },
         { "Alt+B/F/D",       "word motion / delete (punctuation-aware)" },
         { "Up/Down",         "move cursor, then history" },
         { "PgUp/PgDn",       "scroll conversation" },
