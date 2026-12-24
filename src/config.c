@@ -108,6 +108,15 @@ static void set_list(char *dst, size_t n, const char *what, const char *val) {
     dst[len] = 0;
 }
 
+/* A deny list is never cut: without its end it would let something through. */
+static void set_deny_list(char *dst, size_t n, const char *val) {
+    size_t len = strlen(val);
+    if (len < n) { memmove(dst, val, len + 1); return; }
+    snprintf(dst, n, "!%zu", len);
+    fprintf(stderr, "fdx: the deny list for web search is longer than %zu bytes: "
+                    "web search is off\n", n - 1);
+}
+
 static void config_set_dialect(Config *c, const char *val) {
     if (!val || !*val) return;
     if (!strcasecmp(val, "anthropic")) snprintf(c->dialect, sizeof c->dialect, "anthropic");
@@ -222,7 +231,7 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         else if (!strcmp(key, "search_allow_domains"))
             set_list(c->web_search_allow, sizeof c->web_search_allow, "web search allow list", val);
         else if (!strcmp(key, "search_deny_domains"))
-            set_list(c->web_search_deny, sizeof c->web_search_deny, "web search deny list", val);
+            set_deny_list(c->web_search_deny, sizeof c->web_search_deny, val);
     } else if (!strcmp(section, "sessions")) {
         if (!strcmp(key, "max_sessions")) c->max_sessions = ival > 0 ? ival : 8;
         else if (!strcmp(key, "max_clients_per_session")) c->max_clients_per_session = ival > 0 ? ival : 4;
@@ -311,7 +320,7 @@ static void apply_env_overrides(Config *c) {
     const char *wsa = getenv("FDX_WEB_SEARCH_ALLOW_DOMAINS");
     if (wsa) set_list(c->web_search_allow, sizeof c->web_search_allow, "web search allow list", wsa);
     const char *wsd = getenv("FDX_WEB_SEARCH_DENY_DOMAINS");
-    if (wsd) set_list(c->web_search_deny, sizeof c->web_search_deny, "web search deny list", wsd);
+    if (wsd) set_deny_list(c->web_search_deny, sizeof c->web_search_deny, wsd);
     c->clipboard = env_bool(getenv("FDX_CLIPBOARD"), c->clipboard);
     { const char *tw = getenv("FDX_TAB_WIDTH"); if (tw && *tw) c->tab_width = atoi(tw) > 0 ? atoi(tw) : 4; }
     { const char *aw = getenv("FDX_AMBIGUOUS_WIDTH");

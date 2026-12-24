@@ -1498,6 +1498,9 @@ ToolResult tool_web_search(const char *endpoint, const char *query,
         ToolResult e = tr_err("%s", why);
         free(why);
         return e;
+    if (deny_domains && *deny_domains == '!')
+        return tr_err("the deny list for WebSearch is too long to be used whole (%s bytes), "
+                      "so WebSearch is off; shorten it", deny_domains + 1);
     }
     int n = 0;
     char *formatted = web_search_format(t.out, allow_domains, deny_domains, &n);
