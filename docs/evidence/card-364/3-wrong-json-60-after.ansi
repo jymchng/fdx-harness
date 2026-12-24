@@ -1,0 +1,3 @@
+$ fdx --settings '{"model": oops}' "tidy up"
+fdx: --settings: the value is not a JSON object
+$

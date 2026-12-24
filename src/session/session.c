@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #endif
 #include "session.h"
+#include "../runopts.h"
 #include "../agent/provider_http.h"
 #include "../storage.h"
 #include "../util.h"
@@ -322,6 +323,7 @@ int sess_run(FdxSession *s) {
             log_msg(LOG_ERROR, "orchestrator thread failed to start");
     }
 
+    run_prompt_open(s->project, s->id, restored && s->agent && s->agent->conv.n > 0);
     if (restored) sagent_restore_model(s);
     if (restored) sagent_mark_published(s);
     provider_http_clear_leftovers();

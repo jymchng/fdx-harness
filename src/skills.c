@@ -9,6 +9,7 @@
 #define _GNU_SOURCE
 #endif
 #include "skills.h"
+#include "runopts.h"
 #include "util.h"
 
 #include <ctype.h>
@@ -567,11 +568,14 @@ static const struct { SkillSource src; const char *dir; int commands; } PLACES[]
 };
 
 size_t skills_discover(SkillSet *s, const char *project_root) {
-    if (!s) return 0;
+    const RunOptions *run = run_options();
+    if (!s || run->no_commands || run->bare) return 0;
     char *home = fs_home_dir();
     for (size_t i = 0; i < sizeof PLACES / sizeof PLACES[0]; i++) {
         const char *base = PLACES[i].src == SKILL_SRC_USER ? home : project_root;
         if (!base || !*base) continue;
+        if (!(run->sources & (PLACES[i].src == SKILL_SRC_USER ? SETTINGS_USER : SETTINGS_PROJECT)))
+            continue;
         char *dir = path_join(base, PLACES[i].dir);
         (PLACES[i].commands ? discover_commands_dir : discover_dir)(s, dir, PLACES[i].src);
         free(dir);

@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #endif
 #include "tool_schema.h"
+#include "../runopts.h"
 #include "prompt_cache.h"
 #include "../log.h"
 
@@ -234,10 +235,16 @@ JVal *tool_schema_build_for(int anthropic, int print_mode) {
         const ToolDecl *d = &TOOLS[i];
         if (print_mode && (!strcmp(d->name, "AskUserQuestion") || !strcmp(d->name, "ExitPlanMode")))
             continue;
+        if (!run_tool_offered(d->name)) continue;
         add_decl(arr, d->name, d->description,
                  j_parse(d->schema, strlen(d->schema)), anthropic);
     }
     return arr;
+}
+
+int tool_schema_known(const char *name) {
+    for (size_t i = 0; i < NTOOLS; i++) if (!strcasecmp(TOOLS[i].name, name)) return 1;
+    return 0;
 }
 
 /* Documented limits: Messages API names are up to 128 characters; Chat

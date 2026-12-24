@@ -51,6 +51,7 @@ enum {
     PERM_SRC_PROJECT,      /* <project>/.fdx/settings.json */
     PERM_SRC_LOCAL,        /* <project>/.fdx/settings.local.json */
     PERM_SRC_ENV,          /* $FDX_SETTINGS */
+    PERM_SRC_FLAG,         /* --settings */
     PERM_SRC_RUNTIME       /* added at runtime (/permissions, "don't ask again") */
 };
 
@@ -189,6 +190,7 @@ typedef struct Config {
     PermRuleSet perm_ask;              /* permissions.ask rules */
     int  nperm_refused;                /* may be more than are kept */
     PermRefused perm_refused[FDX_PERM_MAX_REFUSED];
+    int  restrict_only;                /* the file is left out: only what forbids counts */
     int  permissions_only;             /* config_load_settings() reads nothing else */
     int  exec_max_runtime_seconds;     /* [execution] max_runtime_seconds */
     int  exec_detect_stuck;            /* [execution] detect_stuck_agents */
@@ -241,7 +243,8 @@ int  config_load(Config *c, const char *explicit_path);
 /* Claude-Code-style JSON settings, applied on top of the TOML config.
  * Precedence (low to high): ~/.config/fdx/settings.json,
  * <project>/.fdx/settings.json, <project>/.fdx/settings.local.json,
- * $FDX_SETTINGS. Recognized keys: "model", "provider", "baseUrl",
+ * $FDX_SETTINGS, --settings. --setting-sources leaves files out: of the
+ * user's own two, what forbids something still counts. Recognized keys: "model", "provider", "baseUrl",
  * "discoverModels" (or "discover_models"), an
  * "env" object (exported; FDX_* values also update the config), "hooks"
  * (lifecycle hook matcher groups, see engine/hooks.h) and

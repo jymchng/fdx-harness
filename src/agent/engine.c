@@ -1518,7 +1518,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         if (question) return eng_question_tool(c, p, out, outlen, fail);
         return eng_plan_tool(c, p, out, outlen, fail);
     }
-    if (++c->tool_calls > c->cfg->max_iterations) {
+    if (++c->tool_calls > c->cfg->max_iterations && !c->ops.max_turns) {
         *fail = 1;
         *out = xstrdup("max tool-call iterations reached");
         *outlen = strlen(*out);
@@ -2319,6 +2319,7 @@ static void *engine_main(void *arg) {
     c.ops.plan = eng_plan;
     c.ops.cancel = &c.a->cancel;
     c.ops.root = a_root(&c);
+    c.ops.subagent = c.mgr->n && c.mgr->a[0] != c.a;
 
     int run_rc = 0;
 next_prompt:
@@ -2346,6 +2347,10 @@ next_prompt:
         if (c.a->cancel) { free(prompt); break; }
         c.ops.root = a_root(&c);
         c.tool_calls = 0;   /* the call budget is per prompt */
+        c.ops.turns = c.ops.turn_limit = 0;
+        eng_lock(c.a);
+        c.ops.max_turns = c.a->max_turns;
+        eng_unlock(c.a);
         turn_reset(&c);
         if (prompt[0] == AGENT_ITEM) {
             char *text = prompt_from_item(&c, prompt + 1);
@@ -2363,6 +2368,8 @@ next_prompt:
             prompt = NULL;
             if (c.a->cancel) break;
             eng_lock(c.a);
+            c.a->turns = c.ops.turns;
+            c.a->turn_limit = c.ops.turn_limit;
             if (c.text_open && c.cur_msg) {
                 Msg *m = c.cur_msg;
                 c.cur_msg = NULL; c.text_open = 0;
@@ -2374,7 +2381,7 @@ next_prompt:
 
             /* Stop hook: exit 2 feeds stderr back and keeps the turn going,
              * bounded so a hook can never trap the session in a loop. */
-            if (!c.cfg || !hooks_configured(&c.cfg->hooks, HOOK_STOP)) break;
+            if (c.ops.turn_limit || !c.cfg || !hooks_configured(&c.cfg->hooks, HOOK_STOP)) break;
             HookOutcome stop;
             hooks_run(&c.cfg->hooks, HOOK_STOP, NULL, NULL, NULL, stop_active,
                       c.ops.root, hook_session_id(&c), "", &stop);
@@ -2409,7 +2416,11 @@ next_prompt:
     if (c.a->cancel) st = AG_STOPPED;
     else if (run_rc != 0) {
         st = AG_FAILED;
-        if (!c.a->last_error) c.a->last_error = xstrdup("provider error");
+        if (!c.a->last_error)
+            c.a->last_error = c.ops.turn_limit
+                ? xstrdupf("reached the limit of %d turn%s (--max-turns)", c.ops.max_turns,
+                           c.ops.max_turns == 1 ? "" : "s")
+                : xstrdup("provider error");
         Msg *m = conv_add_activity(&c.a->conv, "Run failed", c.a->last_error, ACT_FAIL);
         eng_unlock(c.a);
         storage_note_activity(c.a, m);

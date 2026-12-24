@@ -17,6 +17,7 @@
 #include "../permissions.h"
 #include "../ipc/events.h"
 #include "../util.h"
+#include "../runopts.h"
 #include "../log.h"
 
 #include <stdlib.h>
@@ -421,6 +422,12 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             int queued = 0;
             /* a goal is the user's: another sender cannot set one */
             const char *goal = from ? NULL : j_as_str(j_obj_get(pl, "goal"), NULL);
+            /* a message without a limit does not lift that of the running turn */
+            int max_turns = (int)j_as_long(j_obj_get(pl, "max_turns"), 0);
+            if (a) pthread_mutex_lock(&a->mx);
+            if (a && (max_turns > 0 || (a->status != AG_WORKING && a->status != AG_WAITING)))
+                a->max_turns = max_turns > 0 ? max_turns : 0;
+            if (a) pthread_mutex_unlock(&a->mx);
             sagent_send_message(s, text, goal, j_obj_get(pl, "attachments"), from, reply_to, &queued);
             j_obj_set(resp, "queued", j_bool(queued));
         }
@@ -505,6 +512,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
 
     } else if (!strcmp(method, "agent.clear_history")) {
         sagent_clear_history(s);
+        run_prompt_renew();
         j_obj_set(resp, "cleared", j_bool(1));
 
     } else if (!strcmp(method, "agent.context_stats")) {

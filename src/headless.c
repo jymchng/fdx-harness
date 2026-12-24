@@ -8,7 +8,7 @@
  *   -p/--print                 one-shot prompt (argument or stdin text)
  *   --output-format            text | json | stream-json
  *   --input-format             text | stream-json (NDJSON user messages)
- *   --max-turns                cap the number of turns
+ *   --max-turns                cap the answers of the model to one prompt
  *   --allowed/--disallowed-tools  answer approval requests by policy
  *   --permission-mode          bypassPermissions / acceptEdits / dontAsk
  *   --session-id/--resume/--continue  continue a saved conversation
@@ -18,6 +18,7 @@
 #define _GNU_SOURCE
 #endif
 #include "headless.h"
+#include "runopts.h"
 #include "session/manager.h"
 #include "session/session.h"
 #include "tui_client.h"
@@ -63,6 +64,7 @@ typedef struct {
     unsigned uuid_seq;
     int shared;              /* the session ran before: it is not ours to stop */
     JVal *used;              /* tokens of the main agent up to the last result, or NULL */
+    int limited;             /* the last turn ended at --max-turns */
     int out_lost;            /* nobody can read the output any more */
     char session_id[FDX_SESSION_ID_LEN + 1];
     char *allow[HEADLESS_MAX_RULES]; size_t nallow;
@@ -571,6 +573,14 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
                     : r->out_lost ? "nothing reads the output any more"
                     : interrupted ? "interrupted"
                     : NULL;
+    r->limited = failed && send_rc == 0 && t->turn_limit;
+    if (t->turns > 0) turn_no = t->turns;       /* as documented: the answers of the model */
+    if (r->limited) {
+        fprintf(stderr, "fdx: reached --max-turns (%d)\n", r->o->max_turns);
+        emit_result(r, "error_max_turns", "", 1, turn_no);
+        free(answer);
+        return 1;
+    }
     if (why) fprintf(stderr, "fdx: %s\n", why);
 
     /* a failure begins with a line break in the history; one without a text
@@ -631,6 +641,9 @@ static int open_session(Run *r, SessionManager *mgr) {
             memcpy(from, copy, sizeof from);
         }
         r->shared = src == SMGR_OK && session_lives(mgr, from);
+        if (src == SMGR_OK && run_prompt_kept(r->project, from))
+            fprintf(stderr, "fdx: warning: this conversation keeps the system prompt it began with until "
+                            "it is compacted (--system-prompt-snapshot off changes that)\n");
         if (src == SMGR_OK) src = smgr_resume(mgr, r->project, from, id);
         if (src != SMGR_OK && o->resume_id && !g_interrupted) {
             fprintf(stderr, "fdx: cannot resume '%s': %s\n", o->resume_id, smgr_strerror(src));
@@ -896,6 +909,7 @@ int headless_main(const char *project, const char *prompt_arg,
             fprintf(stderr, "fdx: warning: the session could not be named\n");
     }
 
+    r.t->max_turns = opts->max_turns;
     emit_init(&r);
 
     if (g_interrupted) {
@@ -905,7 +919,7 @@ int headless_main(const char *project, const char *prompt_arg,
         rc = run_turn(&r, prompt, 1);
     } else {
         rc = 0;
-        int turns = 0;
+        int turns = 0, limited = 0;
         char *line = NULL;
         size_t cap = 0;
         ssize_t len;
@@ -922,24 +936,20 @@ int headless_main(const char *project, const char *prompt_arg,
                 break;
             }
             if (kind == 0) continue;   /* control/other message: ignore */
-            if (opts->max_turns > 0 && turns >= opts->max_turns) {
-                fprintf(stderr, "fdx: reached --max-turns (%d)\n", opts->max_turns);
-                emit_result(&r, "error_max_turns", "", 1, turns);
-                free(text);
-                rc = 1;
-                break;
-            }
             turns++;
             r.turns = turns;
             rc = run_turn(&r, text, turns);
             free(text);
-            if (rc != 0) break;
+            /* the limit is that of one message: the next one has its own */
+            if (rc != 0 && !r.limited) break;
+            limited |= r.limited;
         }
         free(line);
         if (rc == 0 && turns == 0) {
             fprintf(stderr, "fdx: empty prompt\n");
             rc = 2;
         }
+        if (rc == 0 && limited) rc = 1;
         if (g_interrupted) rc = 128 + g_interrupted;
         else if (r.out_lost && !rc) rc = 1;
     }

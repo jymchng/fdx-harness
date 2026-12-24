@@ -16,6 +16,7 @@
 #define _GNU_SOURCE
 #endif
 #include "app.h"
+#include "runopts.h"
 #include "engine/engine.h"
 #include "render.h"
 #include "term.h"
@@ -797,7 +798,7 @@ void app_build_emoji_popup(App *ap) {
 }
 
 void app_build_command_popup(App *ap) {
-    size_t n = ux_command_count();
+    size_t n = run_options()->no_commands ? 0 : ux_command_count();
     char **items = xmalloc((n + 1) * sizeof *items);
     char **descs = xmalloc((n + 1) * sizeof *descs);
     size_t k = 0;
@@ -3744,7 +3745,9 @@ void app_do_command(App *ap, const char *line) {
     const char *canon = ux_command_alias(cmd);
     if (canon) snprintf(cmd, sizeof cmd, "%s", canon);
 
-    if (!strcmp(cmd, "/help")) cmd_help(ap);
+    if (run_options()->no_commands)
+        sys_msg_error(ap, "Commands and skills are off for this run (--disable-slash-commands).");
+    else if (!strcmp(cmd, "/help")) cmd_help(ap);
     else if (!strcmp(cmd, "/keybindings")) sys_msg(ap, ux_keybinding_help());
     else if (!strcmp(cmd, "/clear")) {
         if (ap->cur) { tui_clear_history(ap->cur); sys_msg(ap, "Conversation cleared."); }
@@ -5679,6 +5682,10 @@ static void continue_from_command_line(App *ap) {
     if (ap->state == ST_CONVERSATION && ap->cur && ap->cur->attached) {
         ap->start_resumed = 0;
         ap->start_fork = 0;
+        if (ap->start_prompt_kept || run_prompt_kept(ap->cur->project, ap->cur->id))
+            sys_msg(ap, "This conversation keeps the system prompt it began with until it is compacted. "
+                        "With --system-prompt-snapshot off the new one counts at once.");
+        ap->start_prompt_kept = 0;
         apply_start_name(ap);
         /* a session that was already running has a model and a mode of its own */
         if (ap->start_model && tui_set_model(ap->cur, &ap->cfg) != 0) {
@@ -6827,6 +6834,7 @@ static void compose_paste(App *ap) {
 /* The few commands that make sense without a session; the rest of the "/"
  * text is a prompt like any other (skills). Returns 1 when it ran one. */
 static int hub_command(App *ap, const char *text) {
+    if (run_options()->no_commands) return 0;
     if (!strcmp(text, "/trust")) trust_manager_open(ap);
     else if (!strcmp(text, "/exit") || !strcmp(text, "/quit")) ap->state = ST_EXIT;
     else if (!strcmp(text, "/resume")) app_open_resume_picker(ap);

@@ -1,5 +1,6 @@
 /* fdx - tests/test_config.c */
 #include "../src/config.h"
+#include "../src/runopts.h"
 #include "../src/ipc/json.h"
 #include "../src/text.h"
 #include "../src/term.h"
@@ -182,10 +183,48 @@ static void test_pricing(void) {
     rmdir(dir);
 }
 
+/* --settings and --setting-sources: a file that is left out still forbids. */
+static void test_run_settings(void) {
+    char *keep = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
+    char home[] = "/tmp/fdx_runset_XXXXXX", file[200];
+    CHECK(mkdtemp(home) != NULL);
+    setenv("HOME", home, 1);
+    unsetenv("FDX_SETTINGS");
+    snprintf(file, sizeof file, "%s/.config/fdx", home);
+    fs_mkdir_p(file);
+    snprintf(file, sizeof file, "%s/.config/fdx/settings.json", home);
+    const char *text = "{\"model\":\"of-the-user\",\"disableSkillShellExecution\":true,\"availableModels\":[],"
+                       "\"permissions\":{\"deny\":[\"Bash(curl *)\"],\"allow\":[\"Edit\"],\"disableAutoMode\":\"disable\","
+                       "\"disableBypassPermissionsMode\":\"disable\",\"defaultMode\":\"acceptEdits\"}}";
+    fs_write_file(file, text, strlen(text));
+    static Config c;
+    for (int left_out = 0; left_out < 2; left_out++) {
+        CHECK(run_options_set(left_out ? "{\"sources\":0}" : NULL) == 0);
+        config_defaults(&c);
+        config_load_settings(&c, home, PROJECT_TRUSTED);
+        CHECK(!strcmp(c.default_model, "of-the-user") == !left_out);
+        CHECK(!strcmp(c.perm_default_mode, "acceptEdits") == !left_out);
+        CHECK(c.perm_deny.n == 1 && c.perm_allow.n == !left_out);
+        CHECK(c.perm_disable_bypass && c.perm_disable_auto && c.skill_shell_off && c.nunread == 1);
+    }
+    CHECK(run_options_set("{\"settings\":{\"model\":\"of-the-flag\",\"skillOverrides\":{\"a\":\"off\"},"
+                          "\"permissions\":{\"allow\":[\"Bash\"]}}}") == 0);
+    config_defaults(&c);
+    config_load_settings(&c, home, PROJECT_UNTRUSTED);
+    CHECK(!strcmp(c.default_model, "of-the-flag") && c.perm_allow.n == 2 && c.perm_deny.n == 1 && c.nunread == 2);
+    CHECK(!strcmp(c.unread[1].file, "--settings"));
+    CHECK(c.perm_allow.v[1].source == PERM_SRC_FLAG);
+    run_options_set(NULL);
+    unlink(file);
+    if (keep) setenv("HOME", keep, 1);
+    free(keep);
+}
+
 int main(void) {
     test_project_level();
     test_pricing();
     test_restrictions();
+    test_run_settings();
     /* defaults */
     Config c;
     config_defaults(&c);
