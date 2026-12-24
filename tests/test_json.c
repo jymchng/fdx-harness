@@ -1,5 +1,7 @@
 /* fdx - tests/test_json.c: parser/serializer edge cases (PRD 8, 23.2). */
 #include "../src/ipc/json.h"
+#include "../src/util.h"
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -73,6 +75,56 @@ int main(void) {
     j_free(taken);
     CHECK(j_obj_get(o, "k") == NULL);
     j_free(o);
+
+    /* a NUL cannot be kept in a C string; it must not hide the rest either */
+    {
+        const char raw[] = "{\"cmd\":\"a\\u0000b\",\"r\":\"c\0d\",\"k\\u0000x\":1}";
+        JVal *z = j_parse(raw, sizeof raw - 1);
+        CHECK(z != NULL);
+        CHECK(!strcmp(j_as_str(j_obj_get(z, "cmd"), ""), "a\xEF\xBF\xBD" "b"));
+        CHECK(!strcmp(j_as_str(j_obj_get(z, "r"), ""), "c\xEF\xBF\xBD" "d"));
+        CHECK(j_obj_get(z, "k") == NULL);
+        j_free(z);
+    }
+
+    /* numbers outside the range of long (`make asan` stops on a bad cast) */
+    {
+        const char *big = "[1e30,-1e30,1e999,-1e999,9223372036854775807]";
+        JVal *z = j_parse(big, strlen(big));
+        CHECK(j_as_long(j_arr_get(z, 0), 0) == LONG_MAX);
+        CHECK(j_as_long(j_arr_get(z, 1), 0) == LONG_MIN);
+        CHECK(j_as_long(j_arr_get(z, 2), 0) == LONG_MAX);
+        CHECK(j_as_long(j_arr_get(z, 3), 0) == LONG_MIN);
+        CHECK(j_as_long(j_arr_get(z, 4), 0) == LONG_MAX);
+        char *d = j_dump(z);
+        CHECK(!strncmp(d, "[1e+30,-1e+30,null,null,", 24));
+        free(d);
+        j_free(z);
+    }
+
+    /* repeated keys: the last value, in the place of the first */
+    {
+        const char *rep = "{\"b\":1,\"a\":2,\"b\":[3],\"c\":4,\"a\":5,\"b\":6}";
+        JVal *z = j_parse(rep, strlen(rep));
+        char *d = j_dump(z);
+        CHECK(!strcmp(d, "{\"b\":6,\"a\":5,\"c\":4}"));
+        free(d);
+        j_free(z);
+    }
+
+    /* an object of very many keys is read in a moment, not in hours */
+    {
+        Sb many; sb_init(&many);
+        sb_addch(&many, '{');
+        for (int i = 0; i < 300000; i++) sb_addf(&many, "%s\"key%d\":%d", i ? "," : "", i, i);
+        sb_addch(&many, '}');
+        int64_t t0 = now_ms();
+        JVal *z = j_parse(many.s, many.len);
+        CHECK(z && z->n == 300000 && now_ms() - t0 < 10000);
+        CHECK(j_as_long(j_obj_get(z, "key299999"), 0) == 299999);
+        j_free(z);
+        sb_free(&many);
+    }
 
     if (fails == 0) printf("test_json: ALL PASSED\n");
     else printf("test_json: %d FAILURES\n", fails);

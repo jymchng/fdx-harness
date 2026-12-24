@@ -687,6 +687,40 @@ int main(void) {
         system("rm -rf /tmp/fdx_theme_home /tmp/fdx_theme_proj");
     }
 
+    /* long lines and values: nothing is cut into another setting */
+    {
+        const char *file = "/tmp/fdx_test_config_long.toml";
+        f = fopen(file, "w");
+        fprintf(f, "[permissions]\n# %*s\n", 1021 + 28, "auto_approve_commands = true");
+        fprintf(f, "[agent]\ndefault_model = \"kept\"\ndefault_model = \"m%0100d\"\n", 0);
+        fprintf(f, "base_url = \"http://example.com/%0400d\"\n", 0);
+        fprintf(f, "[web]\nsearch_deny_domains = \"one.example,%0480d.example,evil.example.com,cut.example\"\n", 0);
+        fclose(f);
+        CHECK(config_load(&c, file) == 0);
+        CHECK(!c.auto_approve_commands);
+        CHECK(!strcmp(c.default_model, "kept"));
+        CHECK(!c.provider_base_url[0]);
+        CHECK(!strncmp(c.web_search_deny, "one.example,", 12));
+        CHECK(!strcmp(c.web_search_deny + strlen(c.web_search_deny) - 8, ".example"));
+        unlink(file);
+    }
+
+    /* theme colors far outside the range (`make asan` stops on a bad cast) */
+    {
+        mkdir("/tmp/fdx_test_cfg_range", 0755);
+        mkdir("/tmp/fdx_test_cfg_range/.fdx", 0755);
+        f = fopen("/tmp/fdx_test_cfg_range/.fdx/settings.json", "w");
+        fprintf(f, "{\"themes\":{\"far-out\":{\"text\":1e300}}}");
+        fclose(f);
+        config_defaults(&c);
+        config_load_settings(&c, "/tmp/fdx_test_cfg_range");
+        for (int i = 0; i < c.ncustom_themes; i++)
+            CHECK(strcmp(c.custom_themes[i].name, "far-out"));
+        unlink("/tmp/fdx_test_cfg_range/.fdx/settings.json");
+        rmdir("/tmp/fdx_test_cfg_range/.fdx");
+        rmdir("/tmp/fdx_test_cfg_range");
+    }
+
     /* missing file keeps defaults */
     config_defaults(&c);
     CHECK(config_load(&c, "/tmp/definitely_missing_fdx.toml") == 0);

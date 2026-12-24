@@ -50,3 +50,16 @@ jobs:
           exit $fail
       - name: installer
         run: make install-check
+
+  sanitizers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: suites under AddressSanitizer and UndefinedBehaviorSanitizer
+        run: make -j"$(nproc)" asan
+      - name: logs of failed suites
+        if: failure()
+        run: grep -lE "ERROR:|runtime error|FAIL" /tmp/asan-tests/*.log | xargs -r tail -n 60
+      - name: short fuzz runs
+        run: make fuzz FUZZ_SECONDS=10

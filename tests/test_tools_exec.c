@@ -235,7 +235,45 @@ static void test_web_long(void) {
     free(path); free(old); free(curl);
 }
 
+/* Patterns that a model can send: heavy ones end soon or are refused. */
+static void test_heavy_patterns(void) {
+    char d[] = "/tmp/fdx-test-pat-XXXXXX";
+    CHECK(mkdtemp(d) != NULL);
+    char *f = path_join(d, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    CHECK(fs_write_file(f, "2026-12-24 ab\n", 14) == 0);
+    int64_t t0 = now_ms();
+    ToolResult t = tool_glob(d, "*a*a*a*a*a*a*a*a*a*a*a*a*b", NULL);
+    CHECK(t.ok && t.out && !strcmp(t.out, "no files found"));
+    tr_free(&t);
+    t = tool_glob(d, "*a*a*a*a*a*a*a*a", NULL);
+    CHECK(t.ok && t.out && strstr(t.out, "aaaa"));
+    tr_free(&t);
+    CHECK(now_ms() - t0 < 5000);
+
+    GrepOpts o;
+    memset(&o, 0, sizeof o);
+    o.line_numbers = -1;
+    char deep[3001];
+    memset(deep, '(', 1000); deep[1000] = 'a'; memset(deep + 1001, ')', 1000); deep[2001] = 0;
+    const char *bad[] = { "((a{1,1000}){1,1000}){1,1000}", "a{200}{200}{200}", deep };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        t = tool_grep(d, bad[i], &o, NULL);
+        CHECK(!t.ok && t.err && strstr(t.err, "too much"));
+        tr_free(&t);
+    }
+    const char *good[] = { "[0-9]{4}-[0-9]{2}-[0-9]{2}", "([[:digit:]]{2,4}-?){3}", "[]a]b|\\{x" };
+    for (size_t i = 0; i < sizeof good / sizeof good[0]; i++) {
+        t = tool_grep(d, good[i], &o, NULL);
+        CHECK(t.ok && t.out && strstr(t.out, "2026"));
+        tr_free(&t);
+    }
+    unlink(f);
+    rmdir(d);
+    free(f);
+}
+
 int main(void) {
+    test_heavy_patterns();
     {
         /* web.fetch validates before any network use */
         ToolResult w = tool_web_fetch("ftp://example.com");

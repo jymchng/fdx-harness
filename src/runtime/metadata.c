@@ -9,6 +9,7 @@
 #include "../util.h"
 #include "../log.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -93,7 +94,9 @@ int meta_read(const FdxRuntimeDir *rt, const char *id, FdxSessionMeta *out) {
     snprintf(out->task, sizeof out->task, "%s", j_as_str(j_obj_get(v, "task"), ""));
     snprintf(out->status, sizeof out->status, "%s",
              j_as_str(j_obj_get(v, "status"), "UNKNOWN"));
-    out->pid = (pid_t)j_as_long(j_obj_get(v, "pid"), 0);
+    /* 0 when it is no process id: cut to an int it could become -1, "all" */
+    long pid = j_as_long(j_obj_get(v, "pid"), 0);
+    out->pid = pid > 1 && pid <= INT_MAX ? (pid_t)pid : 0;
     out->protocol_version = (int)j_as_long(j_obj_get(v, "protocol_version"), 0);
     out->created_at = (time_t)j_as_long(j_obj_get(v, "created_at"), 0);
     out->last_active = (time_t)j_as_long(j_obj_get(v, "last_active"), 0);

@@ -29,6 +29,10 @@ else
   STORAGE_SRC = src/storage_flat.c
 endif
 
+# Extra flags for compiling and linking (the sanitizer run sets them).
+SAN ?=
+override CFLAGS += $(SAN)
+
 # ---- shared core (conversation, agent engine, tools, persistence) ----
 CORE = src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c \
        src/input.c src/ux.c src/skills.c src/config.c src/shellstate.c src/events.c src/log.c \
@@ -119,8 +123,8 @@ tests/test_conversation: tests/test_conversation.c src/conversation.c src/text.c
 	$(CC) $(CFLAGS) -o $@ tests/test_conversation.c src/conversation.c src/text.c src/util.c src/ux.c src/ipc/json.c $(LDLIBS)
 tests/test_ux: tests/test_ux.c src/ux.c src/input.c src/conversation.c src/text.c src/util.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_ux.c src/ux.c src/input.c src/conversation.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
-tests/test_input: tests/test_input.c src/input.c src/text.c src/util.c
-	$(CC) $(CFLAGS) -o $@ tests/test_input.c src/input.c src/text.c src/util.c $(LDLIBS)
+tests/test_input: tests/test_input.c src/input.c src/term.c src/text.c src/util.c
+	$(CC) $(CFLAGS) -o $@ tests/test_input.c src/input.c src/term.c src/text.c src/util.c $(LDLIBS)
 tests/test_skills: tests/test_skills.c src/skills.c src/ux.c src/text.c src/util.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c src/ux.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_mcp: tests/test_mcp.c src/agent/mcp.c src/util.c src/ipc/json.c src/log.c
@@ -274,22 +278,52 @@ clean:
 	rm -f $(OBJ) $(DEP) $(SESSION_OBJ) $(BIN) $(BIN_SESSION) $(TESTS)
 	rm -f tests/*.o tests/*.d
 
-.PHONY: all test smoke milestone clean mock-check docs-check install-check asan
+.PHONY: all test smoke milestone clean mock-check docs-check install-check asan fuzz
 -include $(DEP)
 
 shell-check: ## PTY regression: Ctrl+L during a running ! shell must not crash
 	python3 tests/pty_shell_bg.py
 
 # ---- sanitizer run (opt-in; rebuilds the tree, so `make clean` after) ----
-ASAN_FLAGS = -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
+# -fno-sanitize-recover: without it UBSan only prints and the suite still passes.
+ASAN_FLAGS = -O1 -g -fsanitize=address,undefined,float-cast-overflow \
+	-fno-sanitize-recover=all -fno-omit-frame-pointer
 # some suites keep fixtures alive on purpose; enable leak checks with ASAN_LEAKS=1
 ASAN_LEAKS ?= 0
+ASAN_LOGS  ?= /tmp/asan-tests
+ASAN_OBJ   = bin/asan
 asan:
 	$(MAKE) clean
-	$(MAKE) CFLAGS="$(ASAN_FLAGS) -std=c17 -Wall -Wextra -Wshadow -Wno-unused-parameter -Isrc -D_GNU_SOURCE -MMD -MP" \
-	        LDLIBS="-pthread -fsanitize=address,undefined" $(TESTS)
-	@mkdir -p /tmp/asan-tests; fail=0; for t in $(TESTS); do \
-	    ASAN_OPTIONS=detect_leaks=$(ASAN_LEAKS) ./$$t >/tmp/asan-$$t.log 2>&1 || { \
-	        echo "ASAN FAIL $$t (/tmp/asan-$$t.log)"; fail=1; }; done; \
+	rm -f $(ASAN_OBJ)/*.o $(ASAN_OBJ)/*.d
+	CC_ONCE_CC="$(CC)" CC_ONCE_DIR=$(ASAN_OBJ) \
+	    $(MAKE) CC=tools/cc-once.sh SAN="$(ASAN_FLAGS)" $(TESTS)
+	@mkdir -p $(ASAN_LOGS); fail=0; for t in $(TESTS); do \
+	    log=$(ASAN_LOGS)/$$(basename $$t).log; \
+	    ASAN_OPTIONS=detect_leaks=$(ASAN_LEAKS) UBSAN_OPTIONS=print_stacktrace=1 \
+	        ./$$t >$$log 2>&1 || { echo "ASAN FAIL $$t ($$log)"; fail=1; }; done; \
 	[ $$fail = 0 ] && echo "ASAN/UBSAN CLEAN ($(words $(TESTS)) suites)"; exit $$fail
+
+# ---- fuzz runs of what reads text from outside (docs/TESTING.md) ----
+# The same random seed gives the same inputs: FUZZ_SEED=2 tries others.
+FUZZ_SECONDS ?= 20
+FUZZ_SEED    ?= 1
+FUZZ_FMT  = src/ipc/json.c src/util.c src/log.c
+FUZZ_CONF = src/config.c src/engine/hooks.c src/ux.c src/text.c src/permissions.c
+FUZZ_HTTP = src/agent/provider_registry.c src/agent/prompt_cache.c src/agent/compact.c \
+	src/agent/sysprompt.c src/agent/tool_schema.c src/auth.c
+FUZZ = json sse ipc mcp config keys
+
+fuzz_src_json   = $(FUZZ_FMT)
+fuzz_src_sse    = $(FUZZ_FMT) $(FUZZ_HTTP)
+fuzz_src_ipc    = $(FUZZ_FMT) src/ipc/framing.c src/ipc/protocol.c
+fuzz_src_mcp    = $(FUZZ_FMT)
+fuzz_src_config = $(FUZZ_FMT) $(FUZZ_CONF)
+fuzz_src_keys   = src/input.c src/text.c src/util.c
+
+fuzz:
+	@mkdir -p bin/fuzz
+	rm -f bin/fuzz/*.o bin/fuzz/*.d
+	$(foreach f,$(FUZZ),CC_ONCE_CC="$(CC)" CC_ONCE_DIR=bin/fuzz tools/cc-once.sh $(CFLAGS) $(ASAN_FLAGS) \
+	    -o bin/fuzz/fuzz_$(f) tests/fuzz/fuzz_$(f).c $(fuzz_src_$(f)) $(LDLIBS) &&) true
+	$(foreach f,$(FUZZ),bin/fuzz/fuzz_$(f) -t $(FUZZ_SECONDS) -s $(FUZZ_SEED) tests/fuzz/seeds/$(f)/* &&) true
 

@@ -241,6 +241,16 @@ int main(void) {
     run_cmd(cmd, out, sizeof out, &rc);
     CHECK(access(notes, F_OK) != 0);
 
+    /* a rule counts as a whole: cut after 511 bytes this one allows the file */
+    char stars[503];
+    memset(stars, '*', sizeof stars - 1);
+    stars[sizeof stars - 1] = 0;
+    char *longrule = xstrdupf("cd %s && %s %s -p 'create notes.txt' --allowed-tools 'Write(%snotes.txt.bak)'",
+                              proj, env, fdx, stars);
+    run_cmd(longrule, out, sizeof out, &rc);
+    free(longrule);
+    CHECK(access(notes, F_OK) != 0);
+
     /* ---- 3g. print-mode session id + resume ---- */
     snprintf(cmd, sizeof cmd,
              "cd %s && %s %s -p hello --session-id deadbeef --output-format json",

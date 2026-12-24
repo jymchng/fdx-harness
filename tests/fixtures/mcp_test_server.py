@@ -16,7 +16,9 @@ Options:
 
 tools/call arguments with a meaning: rich, huge, error, sleep (seconds before
 the answer), env (a variable to report), cancelled (report the ids of the
-requests the client gave up on).
+requests the client gave up on), sameid (send a request of our own with the id
+of the call, and a line with a NUL byte, before the answer), deaf (answer, then
+read nothing for a while).
 
 Speaks newline-delimited JSON-RPC 2.0 on stdin/stdout, like the real servers.
 """
@@ -214,7 +216,12 @@ def main():
             else:
                 text = "called %s %s" % (name, json.dumps(arguments, sort_keys=True))
                 result = {"content": [{"type": "text", "text": text}]}
+            if arguments.get("sameid"):
+                sys.stdout.write("a\0b\n")
+                send({"jsonrpc": "2.0", "id": mid, "method": "roots/list"})
             send({"jsonrpc": "2.0", "id": mid, "result": result})
+            if arguments.get("deaf"):
+                time.sleep(20)
         elif mid is not None:
             send({"jsonrpc": "2.0", "id": mid, "error": {
                 "code": -32601, "message": "method not found"}})

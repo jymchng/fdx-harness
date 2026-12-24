@@ -363,6 +363,7 @@ int ed_shell_export_parse(const char *arg, char *name, size_t name_n, char *valu
     if (!(isalpha((unsigned char)name[0]) || name[0] == '_')) return -1;
     for (size_t i = 1; i < len; i++)
         if (!(isalnum((unsigned char)name[i]) || name[i] == '_')) return -1;
+    if (strlen(eq + 1) >= value_n) return -1;     /* never export a part */
     snprintf(value, value_n, "%s", eq + 1);
     return 0;
 }
@@ -378,7 +379,7 @@ int ed_shell_job_parse(const char *cmd, int *kind, int *job) {
         while (*q == ' ' || *q == '\t') q++;
         if (*q == '%') q++;
         int id = 0;
-        while (*q >= '0' && *q <= '9') id = id * 10 + (*q++ - '0');
+        while (*q >= '0' && *q <= '9') { if (id < 100000000) id = id * 10 + (*q - '0'); q++; }
         if (job) *job = id;
         *kind = ED_SHELL_SHOW;
         return 1;
@@ -401,7 +402,7 @@ int ed_shell_job_parse(const char *cmd, int *kind, int *job) {
         while (*q == ' ' || *q == '\t') q++;
         if (*q == '%') q++;
         int id = 0;
-        while (*q >= '0' && *q <= '9') id = id * 10 + (*q++ - '0');
+        while (*q >= '0' && *q <= '9') { if (id < 100000000) id = id * 10 + (*q - '0'); q++; }
         if (job) *job = id;
         *kind = kill ? (kill9 ? ED_SHELL_KILL9 : ED_SHELL_KILL) : ED_SHELL_FG;
         return 1;
