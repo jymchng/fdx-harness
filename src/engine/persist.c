@@ -330,6 +330,50 @@ static int engine_state_apply(Engine *e, JVal *doc) {
     return restored;
 }
 
+/* The permission mode and the todo list: kept apart from the state above,
+ * because every thread may change them at any time. */
+static char *terms_dump(Engine *e) {
+    JVal *doc = j_obj();
+    j_obj_set(doc, "permission_mode", j_str(agent_mode_str(mgr_mode(e->mgr))));
+    pthread_mutex_lock(&e->todos_mx);
+    if (e->todos_json) j_obj_set(doc, "todos", j_str(e->todos_json));
+    pthread_mutex_unlock(&e->todos_mx);
+    char *json = j_dump(doc);
+    j_free(doc);
+    return json;
+}
+
+/* As documented, a fork does not resume plan mode. */
+static char *terms_for_fork(const char *json) {
+    JVal *doc = json ? j_parse(json, strlen(json)) : NULL;
+    if (!doc) return NULL;
+    AgentMode mode;
+    if (agent_mode_from_str(j_as_str(j_obj_get(doc, "permission_mode"), ""), &mode) == 0 && mode == AGM_PLAN)
+        j_free(j_obj_take(doc, "permission_mode"));
+    char *out = j_dump(doc);
+    j_free(doc);
+    return out;
+}
+
+static void terms_apply(Engine *e, const char *json, size_t len) {
+    JVal *doc = json ? j_parse(json, len) : NULL;
+    if (!doc) return;
+    const char *todos = j_as_str(j_obj_get(doc, "todos"), NULL);
+    if (todos) {
+        pthread_mutex_lock(&e->todos_mx);
+        free(e->todos_json);
+        e->todos_json = xstrdup(todos);
+        pthread_mutex_unlock(&e->todos_mx);
+    }
+    /* The mode the session was in, as Claude Code resumes one; only bypassing
+     * the permissions has to be asked for again. `fdx -p` sets its own. */
+    AgentMode mode;
+    if (agent_mode_from_str(j_as_str(j_obj_get(doc, "permission_mode"), ""), &mode) == 0 &&
+        mode != AGM_BYPASS)
+        mgr_set_mode(e->mgr, mode);
+    j_free(doc);
+}
+
 /* ---------------- SQLite backend ---------------- */
 
 #ifdef FDX_HAVE_SQLITE
@@ -397,6 +441,33 @@ void epersist_close(EPersist *p) {
     free(p);
 }
 
+static void snapshot_put(EPersist *p, const char *key, const char *json) {
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(p->db,
+        "INSERT INTO engine_snapshots(session_id, updated, doc) VALUES(?1,?2,?3)"
+        " ON CONFLICT(session_id) DO UPDATE SET updated=?2, doc=?3;",
+        -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(st, 1, key, -1, SQLITE_STATIC);
+        sqlite3_bind_int64(st, 2, (sqlite3_int64)time(NULL));
+        sqlite3_bind_text(st, 3, json, -1, SQLITE_TRANSIENT);
+        sqlite3_step(st);
+        sqlite3_finalize(st);
+    }
+}
+
+static char *snapshot_get(EPersist *p, const char *key) {
+    sqlite3_stmt *st = NULL;
+    char *json = NULL;
+    if (sqlite3_prepare_v2(p->db, "SELECT doc FROM engine_snapshots WHERE session_id=?1;",
+                           -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(st, 1, key, -1, SQLITE_STATIC);
+        if (sqlite3_step(st) == SQLITE_ROW && sqlite3_column_text(st, 0))
+            json = xstrdup((const char *)sqlite3_column_text(st, 0));
+        sqlite3_finalize(st);
+    }
+    return json;
+}
+
 void epersist_save(Engine *e) {
     EPersist *p = e->ep;
     if (!p) return;
@@ -404,42 +475,57 @@ void epersist_save(Engine *e) {
     char *json = j_dump(doc);
     j_free(doc);
     pthread_mutex_lock(&p->mx);
-    sqlite3_stmt *st = NULL;
-    if (sqlite3_prepare_v2(p->db,
-        "INSERT INTO engine_snapshots(session_id, updated, doc) VALUES(?1,?2,?3)"
-        " ON CONFLICT(session_id) DO UPDATE SET updated=?2, doc=?3;",
-        -1, &st, NULL) == SQLITE_OK) {
-        sqlite3_bind_text(st, 1, p->session_id, -1, SQLITE_STATIC);
-        sqlite3_bind_int64(st, 2, (sqlite3_int64)time(NULL));
-        sqlite3_bind_text(st, 3, json, -1, SQLITE_TRANSIENT);
-        sqlite3_step(st);
-        sqlite3_finalize(st);
-    }
+    snapshot_put(p, p->session_id, json);
     pthread_mutex_unlock(&p->mx);
     free(json);
+}
+
+static void terms_key(EPersist *p, char *out, size_t n) {
+    snprintf(out, n, "%s/terms", p->session_id);
+}
+
+void epersist_copy_terms(const char *project, const char *from, const char *to) {
+    EPersist *a = epersist_open(project, from), *b = epersist_open(project, to);
+    if (a && b) {
+        char key[96];
+        terms_key(a, key, sizeof key);
+        char *json = snapshot_get(a, key), *copy = terms_for_fork(json);
+        terms_key(b, key, sizeof key);
+        if (copy) snapshot_put(b, key, copy);
+        free(json);
+        free(copy);
+    }
+    epersist_close(a);
+    epersist_close(b);
+}
+
+void engine_terms_save(Engine *e) {
+    EPersist *p = e->ep;
+    if (!p) return;
+    char key[96];
+    terms_key(p, key, sizeof key);
+    pthread_mutex_lock(&p->mx);
+    char *json = terms_dump(e);
+    snapshot_put(p, key, json);
+    free(json);
+    pthread_mutex_unlock(&p->mx);
 }
 
 int epersist_load(Engine *e) {
     EPersist *p = e->ep;
     if (!p) return 0;
+    char key[96];
+    terms_key(p, key, sizeof key);
     pthread_mutex_lock(&p->mx);
-    int restored = 0;
-    sqlite3_stmt *st = NULL;
-    if (sqlite3_prepare_v2(p->db,
-        "SELECT doc FROM engine_snapshots WHERE session_id=?1;",
-        -1, &st, NULL) == SQLITE_OK) {
-        sqlite3_bind_text(st, 1, p->session_id, -1, SQLITE_STATIC);
-        if (sqlite3_step(st) == SQLITE_ROW) {
-            const char *doc = (const char *)sqlite3_column_text(st, 0);
-            if (doc) {
-                JVal *v = j_parse(doc, strlen(doc));
-                restored = engine_state_apply(e, v);
-                j_free(v);
-            }
-        }
-        sqlite3_finalize(st);
-    }
+    char *json = snapshot_get(p, p->session_id);
+    char *terms = snapshot_get(p, key);
     pthread_mutex_unlock(&p->mx);
+    JVal *v = json ? j_parse(json, strlen(json)) : NULL;
+    int restored = v ? engine_state_apply(e, v) : 0;
+    j_free(v);
+    terms_apply(e, terms, terms ? strlen(terms) : 0);
+    free(json);
+    free(terms);
     if (restored)
         log_msg(LOG_INFO, "engine state restored for session %s (mission in progress)", p->session_id);
     return restored;
@@ -552,26 +638,59 @@ static void flat_path(EPersist *p, const char *what, char *out, size_t n) {
     snprintf(out, n, "%s/%s.%s", p->dir, p->session_id, what);
 }
 
+static void flat_put(EPersist *p, const char *what, const char *json) {
+    char path[1200], tmp[1240];
+    flat_path(p, what, path, sizeof path);
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    fs_write_file(tmp, json, strlen(json));
+    rename(tmp, path);
+}
+
 void epersist_save(Engine *e) {
     EPersist *p = e->ep;
     if (!p) return;
     JVal *doc = engine_state_doc(e);
     char *json = j_dump(doc);
     j_free(doc);
-    char path[1200], tmp[1240];
-    flat_path(p, "state.json", path, sizeof path);
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    fs_write_file(tmp, json, strlen(json));
-    rename(tmp, path);
+    flat_put(p, "state.json", json);
     free(json);
+}
+
+void epersist_copy_terms(const char *project, const char *from, const char *to) {
+    EPersist *a = epersist_open(project, from), *b = epersist_open(project, to);
+    char path[1200], *json = NULL;
+    size_t len = 0;
+    if (a && b) {
+        flat_path(a, "terms.json", path, sizeof path);
+        char *copy = fs_read_file(path, &json, &len) == 0 ? terms_for_fork(json) : NULL;
+        if (copy) flat_put(b, "terms.json", copy);
+        free(json);
+        free(copy);
+    }
+    epersist_close(a);
+    epersist_close(b);
+}
+
+void engine_terms_save(Engine *e) {
+    EPersist *p = e->ep;
+    if (!p) return;
+    pthread_mutex_lock(&p->mx);
+    char *json = terms_dump(e);
+    flat_put(p, "terms.json", json);
+    free(json);
+    pthread_mutex_unlock(&p->mx);
 }
 
 int epersist_load(Engine *e) {
     EPersist *p = e->ep;
     if (!p) return 0;
     char path[1200];
-    flat_path(p, "state.json", path, sizeof path);
     char *json = NULL; size_t len = 0;
+    flat_path(p, "terms.json", path, sizeof path);
+    if (fs_read_file(path, &json, &len) == 0) terms_apply(e, json, len);
+    free(json);
+    json = NULL;
+    flat_path(p, "state.json", path, sizeof path);
     if (fs_read_file(path, &json, &len) != 0) return 0;
     JVal *v = j_parse(json, len);
     free(json);

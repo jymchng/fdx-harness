@@ -7,6 +7,7 @@
 #include "provider_http.h"
 #include "events.h"
 #include "config.h"
+#include "../storage.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -140,6 +141,7 @@ void agent_free(Agent *a) {
     for (size_t i = 0; i < a->nq; i++) free(a->queue[i]);
     free(a->queue);
     free(a->last_error);
+    free(a->summary);
     if (a->prov && a->prov->free) a->prov->free(a->prov);
     pthread_mutex_destroy(&a->mx);
     pthread_cond_destroy(&a->cv);
@@ -275,6 +277,18 @@ void mgr_reap_finished(AgentMgr *m) {
             a->thread_state = 0;
         }
     }
+}
+
+void agent_set_summary(Agent *a, const char *summary, int from) {
+    pthread_mutex_lock(&a->mx);
+    int there = 0;                    /* cleared meanwhile? then it tells of what is gone */
+    for (size_t i = 0; summary && *summary && i < a->conv.n; i++)
+        if (a->conv.msgs[i]->id == from) there = 1;
+    free(a->summary);
+    a->summary = there ? xstrdup(summary) : NULL;
+    a->summary_from = a->summary ? from : 0;
+    pthread_mutex_unlock(&a->mx);
+    storage_save_summary(a);
 }
 
 void agent_push_queue(Agent *a, const char *msg) {
