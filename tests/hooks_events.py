@@ -763,6 +763,102 @@ def test_untrusted_project(w):
     assert not os.path.exists(h.log), open(h.log).read()
 
 
+def old_trust(w):
+    """The trust file as an fdx left it that did not say that trust covers hooks."""
+    with open(w.env["FDX_TRUST_FILE"], "w") as f:
+        json.dump({"version": 1, "trusted": [os.path.realpath(w.proj)]}, f)
+
+
+def project_hooks(w):
+    Hooks(w, os.path.join(w.proj, ".fdx", "settings.json")).add("SessionStart")
+    return Hooks(w, os.path.join(w.proj, ".claude", "settings.json")).add("UserPromptSubmit").add("Stop")
+
+
+ASKED = "Hooks of this project:"
+FILES = ".claude/settings.json, .fdx/settings.json"
+
+
+def test_old_trust_in_print_mode(w):
+    h = project_hooks(w)
+    old_trust(w)
+    r = ask(w, "hello")
+    assert "3 hooks of this project do not run (%s)" % FILES in r.stderr, r.stderr
+    assert "fdx trust grant" in r.stderr and "ANSWER to hello" in r.stdout
+    time.sleep(0.5)
+    assert not os.path.exists(h.log), open(h.log).read()
+    w.cli("trust", "grant")
+    r = ask(w, "hello")
+    assert "do not run" not in r.stderr, r.stderr
+    assert h.wait("SessionStart") and h.wait("Stop")
+
+
+def test_old_trust_own_setting(w):
+    h = project_hooks(w)
+    old_trust(w)
+    own = Hooks(w)
+    own.settings["trustProjectHooks"] = True
+    own.add("PreToolUse")
+    r = ask(w, "hello")
+    assert "do not run" not in r.stderr, r.stderr
+    assert h.wait("SessionStart")
+
+
+def test_old_trust_says_no(w):
+    h = project_hooks(w)
+    old_trust(w)
+    a = w.app()
+    a.see(ASKED)
+    a.see("It has 3 hooks: " + FILES)
+    a.pump(0.5)
+    a.keys("\r")                             # the first answer is no
+    a.new_session("hello")                   # and fdx goes on
+    a.see("ANSWER to hello")
+    assert not os.path.exists(h.log), open(h.log).read()
+    assert "do not run" not in a.text(), "told again"
+    a.close()
+    b = w.app()                              # asked once
+    b.see("Agents Hub")
+    b.pump(0.5)
+    assert ASKED not in b.text()
+    b.keys("/trust\r")
+    b.see("trusted, but its hooks do not run")
+    b.keys("g")
+    b.gone("its hooks do not run")
+    ask(w, "hello")
+    assert h.wait("SessionStart")
+
+
+def test_old_trust_says_yes(w):
+    h = project_hooks(w)
+    old_trust(w)
+    a = w.app()
+    a.see(ASKED)
+    a.pump(0.5)
+    a.keys("y")
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    assert h.wait("SessionStart") and h.wait("Stop")
+
+
+def test_old_trust_without_hooks(w):
+    old_trust(w)
+    a = w.app()
+    a.see("Agents Hub")
+    assert ASKED not in a.text()
+
+
+def test_trust_question_names_hooks(w):
+    h = project_hooks(w)
+    os.unlink(w.env["FDX_TRUST_FILE"])
+    a = w.app()
+    a.see("It has 3 hooks: " + FILES)
+    a.see("MCP servers")
+    a.pump(0.5)
+    a.keys("y")
+    a.new_session("hello")
+    assert h.wait("SessionStart")
+
+
 def test_disable_all_hooks(w):
     h = Hooks(w)
     h.settings["disableAllHooks"] = True

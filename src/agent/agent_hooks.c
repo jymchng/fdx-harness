@@ -160,9 +160,13 @@ static void watch_replace(const JVal *paths);
 static void pass_on(AgentHook *h) {
     HookOutcome *o = &h->o;
     char *label = label_of(&h->call);
-    if (o->untrusted && h->m->eng && !h->m->eng->hooks_untrusted_told) {
+    HookConsent said = h->m->cfg ? h->m->cfg->hooks.consent : HOOKS_UNTRUSTED;
+    if (o->untrusted && said != HOOKS_DECIDED && h->m->eng && !h->m->eng->hooks_untrusted_told) {
         h->m->eng->hooks_untrusted_told = 1;
-        agent_hook_note(h->a, "Hooks of this project do not run: it is not trusted (/trust)", NULL, 1);
+        agent_hook_note(h->a, said == HOOKS_UNTRUSTED
+                        ? "Hooks of this project do not run: it is not trusted (/trust)"
+                        : "Hooks of this project do not run: it was trusted before that covered hooks (/trust)",
+                        NULL, 1);
     }
     if (o->errors) {
         char *s = xstrdupf("%s hook failed", label);

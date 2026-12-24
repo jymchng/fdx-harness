@@ -231,7 +231,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Type `command` | same | `test_hooks` |
 | Types `http`, `mcp_tool`, `prompt`, `agent` | partly | without a `model` the last two use the model of the session; `tests/hooks_events.py` |
 | Hooks in skills and subagents | missing | `/skills` names the field of a skill as without effect; card 368 |
-| Hooks of a project only after trust | same | `test_trust` |
+| Hooks of a project only after trust | same | trust from before it covered hooks asks once more; `test_trust`, `tests/hooks_events.py` |
 
 ## Permission modes and rules
 

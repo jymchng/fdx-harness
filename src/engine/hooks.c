@@ -553,6 +553,8 @@ int hooks_trusted(const HookSet *hs, HookSource src) {
                    !strcasecmp(env, "yes"));
 }
 
+int hooks_can_run(const HookHandler *h) { return !h->not_run && !EVENTS[h->event].never; }
+
 int hooks_wanted(const HookSet *hs, HookEvent ev) {
     if (!hs || hs->disabled) return 0;
     for (size_t i = 0; i < hs->n; i++)
@@ -1772,7 +1774,7 @@ void hooks_describe(const HookSet *hs, Sb *out) {
             if (!trusted) any_untrusted = 1;
             if (!last || last->source != h->source || strcmp(last->matcher, h->matcher))
                 sb_addf(out, "    matcher \"%s\" [%s]%s\n", h->matcher[0] ? h->matcher : "*",
-                        hook_source_str(h->source), trusted ? "" : " - untrusted, not run");
+                        hook_source_str(h->source), trusted ? "" : hs->consent == HOOKS_UNTRUSTED ? " - untrusted, not run" : " - not run");
             last = h;
             char *cmd = handler_text(h);
             sb_addf(out, "      %s: %s", h->type,
@@ -1786,7 +1788,13 @@ void hooks_describe(const HookSet *hs, Sb *out) {
         }
     }
     if (any_untrusted)
-        sb_add(out, "Hooks of a project run once you trust the project (/trust), unless "
-                    "\"trustProjectHooks\" is false.\n");
+        sb_add(out, hs->consent == HOOKS_NOT_ASKED
+                    ? "You trusted this folder before trust covered its hooks. Press g in /trust to let "
+                      "them run in new sessions.\n"
+                    : hs->consent == HOOKS_DECIDED
+                    ? "You keep the hooks of this project off: g in /trust lets them run in new sessions, "
+                      "unless \"trustProjectHooks\" is false.\n"
+                    : "Hooks of a project run once you trust the project (/trust), unless "
+                      "\"trustProjectHooks\" is false.\n");
     for (size_t i = 0; i < hs->nwarnings; i++) sb_addf(out, "Warning: %s\n", hs->warning[i]);
 }

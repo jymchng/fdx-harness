@@ -245,6 +245,14 @@ typedef struct {
  * may be believed: that is settings_may() and hooks_trusted(). */
 int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTINGS_FILES]);
 
+/* The hooks in the four files of a project, read without any other effect. */
+typedef struct {
+    int n;                      /* that can run in fdx */
+    int waiting;                /* the project is trusted, but nobody was asked about them */
+    char files[400];            /* ".claude/settings.json, .fdx/settings.json" */
+} ProjectHooks;
+ProjectHooks config_project_hooks(const char *project_root);
+
 /* ---- /config settings rows (shared by the TUI popup and tests) ---- */
 
 /* Number of rows in the interactive settings menu. */

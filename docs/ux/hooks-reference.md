@@ -252,9 +252,20 @@ and `setMode`, holds for the session and cannot switch to `bypassPermissions`.
 ## Trust
 
 A settings file in a repository somebody sent you is a program. Hooks of a
-project run once you trust its directory (`/trust`, `fdx trust`). Until then they
-are listed in `/hooks`, do not run, and the session says so once. This holds for
-`fdx -p`, too.
+project run once you trust its directory (`/trust`, `fdx trust grant`). The question
+names how many it has, and the files. Until then they are listed in `/hooks`, do not
+run, and the session says so once. This holds for `fdx -p`, too.
+
+Trust that was given before fdx said that it covers hooks does not cover them. In
+such a project with hooks the TUI asks once, about the hooks alone. Your answer is
+kept: "yes" runs them, "no" leaves them off and fdx goes on. `g` in `/trust` and
+`fdx trust grant` turn them on later, for new sessions. `fdx -p` cannot ask: it names
+the number and the files on stderr and goes on without them. With
+`"trustProjectHooks"` in your own settings there is no question.
+
+In `~/.config/fdx/trust.json`, `trusted` lists the directories as before; `hooks` and
+`hooksOff` list those with an answer about hooks. An older fdx reads only `trusted`.
+When it changes the file it drops the other two, so the question comes again.
 
 ## Known differences from Claude Code
 

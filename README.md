@@ -209,6 +209,8 @@ The two files in `<project>/.fdx` come with the project, so what they may do dep
 | `env`, provider, base URL, key variable, MCP servers | no | yes | yes |
 | `allow` rules, `autoApprove*`, `network`, `defaultMode`, `trustProjectHooks`, key bindings | no | no, with a warning | yes |
 
+The question says that commands of the project will then run by themselves (hooks, MCP servers, commands in skills), and how many hooks it has, in which files. Trust you gave with an fdx that did not say this does not cover the hooks: fdx asks about them once, and until you say yes there, with `g` in `/trust` or with `fdx trust grant`, they stay off. `fdx -p` says so on stderr and goes on without them.
+
 `<project>/.fdx/settings.json` never starts a session in `auto` or `bypassPermissions` mode. `env` in either file cannot set the variables that decide what fdx trusts or where it finds your own files.
 
 `themes` adds user palettes to the theme picker (live preview, then persisted like a built-in). In the picker, `n` creates a theme, `c` clones the selected one, `e` edits a custom theme (↑/↓ role, ←/→ or Enter color, `s` save), `r` renames and `d` deletes after confirmation; built-ins stay read-only. Roles are `text`, `dim`, `accent`, `success`, `error`, `warning`, `permission`, `plan` and `mention`; colors are `default`, `gray`, `cyan`, `green`, `red`, `yellow`, `blue`, `magenta` (or 0-7). Missing roles inherit the dark defaults, and an invalid role/color skips that theme.

@@ -642,11 +642,11 @@ int headless_main(const char *project, const char *prompt_arg,
         config_load(&eff, NULL);
         int trusted = trust_is_trusted(proj);
         config_load_settings(&eff, proj, trusted ? PROJECT_TRUSTED : PROJECT_PRINT);
-        size_t held = 0;
-        for (size_t k = 0; k < eff.hooks.n; k++) held += !hooks_trusted(&eff.hooks, eff.hooks.h[k]->source);
-        if (!trusted && held)
-            fprintf(stderr, "fdx: %zu hook%s of this project %s not run: it is not trusted; see `fdx trust grant`\n",
-                    held, held == 1 ? "" : "s", held == 1 ? "does" : "do");
+        ProjectHooks ph = config_project_hooks(proj);
+        if (ph.waiting || (!trusted && ph.n && !hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT)))
+            fprintf(stderr, "fdx: %d hook%s of this project %s not run (%s): it %s; see `fdx trust grant`\n",
+                    ph.n, ph.n == 1 ? "" : "s", ph.n == 1 ? "does" : "do", ph.files,
+                    trusted ? "was trusted before that covered hooks" : "is not trusted");
         if (!trusted && eff.project_held)
             fprintf(stderr, "fdx: warning: this directory has not been trusted, so %d setting%s "
                             "in its .fdx folder (allow rules, permission mode, hook trust) "

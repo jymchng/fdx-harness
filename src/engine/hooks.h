@@ -89,10 +89,18 @@ typedef struct HookHandler {
     const struct HookHandler *next; /* (hooks.c) */
 } HookHandler;
 
+/* What the user has said about the hooks that come with a project */
+typedef enum {
+    HOOKS_UNTRUSTED = 0,            /* the project is not trusted */
+    HOOKS_NOT_ASKED,                /* it is, by an fdx that did not mention hooks */
+    HOOKS_DECIDED
+} HookConsent;
+
 typedef struct HookSet {
     const HookHandler *h[FDX_HOOK_MAX];
     size_t n;
     int trust_project;              /* project/local hooks may run */
+    HookConsent consent;            /* and if not, why */
     int disabled;                   /* "disableAllHooks" */
     const char *warning[FDX_HOOK_MAX_WARNINGS];
     /* "allowedHttpHookUrls" and "httpHookAllowedEnvVars" */
@@ -114,6 +122,8 @@ void hooks_parse(HookSet *hs, const JVal *hooks, HookSource src);
 /* The settings that limit HTTP hooks; the lists of several files add up. */
 void hooks_parse_http_limits(HookSet *hs, const JVal *urls, const JVal *env);
 int hooks_trusted(const HookSet *hs, HookSource src);
+/* Can this handler ever run in fdx? */
+int hooks_can_run(const HookHandler *h);
 /* Is there a handler for this event that may run? Cheap: ask it before the
  * input is put together. */
 int hooks_wanted(const HookSet *hs, HookEvent ev);

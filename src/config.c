@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #endif
 #include "config.h"
+#include "trust.h"
 #include "util.h"
 #include "ux.h"
 #include "ipc/json.h"
@@ -584,6 +585,7 @@ static void settings_apply_hooks(Config *c, JVal *o, int source, HookSource hook
         int yes = j_as_bool(trust, c->hooks.trust_project);
         /* the user's own "no" is not for the project to change */
         c->hooks.trust_project = yes && !(from_project && !c->hooks.trust_project);
+        if (c->hooks.consent == HOOKS_NOT_ASKED && !(from_project && yes)) c->hooks.consent = HOOKS_DECIDED;
     }
 }
 
@@ -748,10 +750,9 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     settings_apply_hooks(c, o, source, hook_src);
 }
 
-static void settings_load_file(Config *c, const SettingsFile *file) {
-    if (file->claude && c->permissions_only) return;      /* only its hooks are read */
-    FILE *f = fopen(file->path, "r");
-    if (!f) return;
+static JVal *settings_read(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (!f) return NULL;
     Sb b; sb_init(&b);
     char buf[4096];
     size_t n;
@@ -759,9 +760,51 @@ static void settings_load_file(Config *c, const SettingsFile *file) {
     fclose(f);
     JVal *root = b.len ? j_parse(b.s, b.len) : NULL;
     sb_free(&b);
+    return root;
+}
+
+static void settings_load_file(Config *c, const SettingsFile *file) {
+    if (file->claude && c->permissions_only) return;      /* only its hooks are read */
+    JVal *root = settings_read(file->path);
     if (file->claude) settings_apply_hooks(c, root, file->source, file->scope);
     else settings_apply_obj(c, root, file->source, file->scope);
     j_free(root);
+}
+
+/* Trusting a project covers its hooks, when the question said so and
+ * "trustProjectHooks" is not false. */
+static void hooks_begin(Config *c, const char *project_root, int project_level) {
+    c->project_level = project_level;
+    hooks_clear(&c->hooks);
+    if (project_level != PROJECT_TRUSTED) return;
+    int said = trust_hooks(project_root);
+    c->hooks.trust_project = said == TRUST_HOOKS_ON;
+    c->hooks.consent = said == TRUST_HOOKS_NOT_ASKED ? HOOKS_NOT_ASKED : HOOKS_DECIDED;
+}
+
+ProjectHooks config_project_hooks(const char *project_root) {
+    ProjectHooks ph = { 0 };
+    Config *c = xcalloc(1, sizeof *c);
+    SettingsFile files[FDX_SETTINGS_FILES];
+    int nfiles = config_settings_files(project_root, files);
+    hooks_begin(c, project_root, trust_is_trusted(project_root) ? PROJECT_TRUSTED : PROJECT_UNTRUSTED);
+    for (int i = 0; i < nfiles; i++) {
+        size_t before = c->hooks.n;
+        JVal *root = settings_read(files[i].path);
+        settings_apply_hooks(c, root, files[i].source, files[i].scope);
+        j_free(root);
+        if (files[i].source != PERM_SRC_PROJECT && files[i].source != PERM_SRC_LOCAL) continue;
+        int here = 0;
+        for (size_t k = before; k < c->hooks.n; k++) here += hooks_can_run(c->hooks.h[k]);
+        ph.n += here;
+        size_t at = strlen(ph.files);
+        if (here) snprintf(ph.files + at, sizeof ph.files - at, "%s%s", at ? ", " : "",
+                           files[i].path + strlen(project_root) + 1);
+    }
+    ph.waiting = ph.n && c->hooks.consent == HOOKS_NOT_ASKED && !c->hooks.disabled &&
+                 !hooks_trusted(&c->hooks, HOOK_SRC_PROJECT);
+    free(c);
+    return ph;
 }
 
 int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTINGS_FILES]) {
@@ -796,14 +839,11 @@ int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTING
 }
 
 void config_load_settings(Config *c, const char *project_root, int project_level) {
-    c->project_level = project_level;
     c->project_held = 0;
     /* the list first: an "env" block in one file must not choose the others */
     SettingsFile files[FDX_SETTINGS_FILES];
     int nfiles = config_settings_files(project_root, files);
-    /* trusting a project covers its hooks, unless "trustProjectHooks" is false */
-    hooks_clear(&c->hooks);
-    c->hooks.trust_project = project_level == PROJECT_TRUSTED;
+    hooks_begin(c, project_root, project_level);
     /* provider and custom-theme definitions are re-read from every scope */
     c->nproviders = 0;
     c->ncustom_themes = 0;

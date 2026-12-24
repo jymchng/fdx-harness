@@ -192,6 +192,8 @@ typedef struct {
     int next_att_id;
     int hub_sel;
     int trust_sel;                   /* workspace trust prompt: 0 = exit, 1 = trust */
+    int trust_old;                   /* it asks about the hooks of a project trusted before */
+    ProjectHooks trust_ph;           /* what the question says about them */
     int trust_declined;              /* the user declined the trust prompt */
     int trust_parent_found;          /* an ancestor is trusted (never inherited) */
     char trust_parent[1024];         /* nearest trusted ancestor, for the explanation */

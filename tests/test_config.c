@@ -1,5 +1,6 @@
 /* fdx - tests/test_config.c */
 #include "../src/config.h"
+#include "../src/trust.h"
 #include "../src/ipc/json.h"
 #include "../src/text.h"
 #include "../src/term.h"
@@ -40,10 +41,38 @@ static void test_claude_files(void) {
 
     static Config c;
     config_defaults(&c);
+    unsetenv("FDX_TRUST_FILE");
+    ProjectHooks ph = config_project_hooks("/tmp/fdx_claude_proj");
+    CHECK(ph.n == 3 && !ph.waiting);        /* counted for the question, before any trust */
+    CHECK(!strcmp(ph.files, ".claude/settings.json, .fdx/settings.json, .claude/settings.local.json"));
+    /* trust from before it covered hooks: they wait for a yes */
+    char real[600], old[700];
+    CHECK(trust_canonical_path("/tmp/fdx_claude_proj", real, sizeof real) == 0);
+    snprintf(old, sizeof old, "{\"version\":1,\"trusted\":[\"%s\"]}", real);
+    const char *trust_json = "/tmp/fdx_claude_home/.config/fdx/trust.json";
+    put(trust_json, old);
+    config_load_settings(&c, "/tmp/fdx_claude_proj", PROJECT_TRUSTED);
+    CHECK(!hooks_trusted(&c.hooks, HOOK_SRC_PROJECT) && !hooks_trusted(&c.hooks, HOOK_SRC_LOCAL));
+    CHECK(!strcmp(c.default_model, "m-d") && c.hooks.consent == HOOKS_NOT_ASKED);
+    CHECK(config_project_hooks("/tmp/fdx_claude_proj").waiting);
+    put(WANT[3], "{\"trustProjectHooks\":true}");           /* the project cannot say it */
+    config_load_settings(&c, "/tmp/fdx_claude_proj", PROJECT_TRUSTED);
+    CHECK(!hooks_trusted(&c.hooks, HOOK_SRC_PROJECT));
+    CHECK(config_project_hooks("/tmp/fdx_claude_proj").waiting);
+    put(WANT[3], ONE_HOOK("d"));
+    for (int yes = 0; yes < 2; yes++) {                     /* the user's own setting does */
+        put(WANT[1], yes ? "{\"trustProjectHooks\":true}" : "{\"trustProjectHooks\":false}");
+        config_load_settings(&c, "/tmp/fdx_claude_proj", PROJECT_TRUSTED);
+        CHECK(hooks_trusted(&c.hooks, HOOK_SRC_PROJECT) == yes);
+        CHECK(!config_project_hooks("/tmp/fdx_claude_proj").waiting);
+    }
+    unlink(WANT[1]);
+    CHECK(trust_set("/tmp/fdx_claude_proj", 1) == 0);
+    config_defaults(&c);
     config_load_settings(&c, "/tmp/fdx_claude_proj", PROJECT_TRUSTED);
     CHECK(c.hooks.n == 4 && !strcmp(c.hooks.h[0]->command, "a") && !strcmp(c.hooks.h[3]->command, "e"));
     CHECK(!strcmp(c.default_model, "m-d"));
-    CHECK(hooks_trusted(&c.hooks, HOOK_SRC_PROJECT));       /* trust in the folder is enough */
+    CHECK(hooks_trusted(&c.hooks, HOOK_SRC_PROJECT));       /* trust that covers hooks is enough */
     for (int level = PROJECT_UNTRUSTED; level <= PROJECT_PRINT; level++) {
         config_defaults(&c);
         config_load_settings(&c, "/tmp/fdx_claude_proj", level);
@@ -95,6 +124,7 @@ static void test_project_level(void) {
     setenv("HOME", "/tmp/fdx_level_home", 1);
     system("rm -rf /tmp/fdx_level_proj /tmp/fdx_level_home; mkdir -p /tmp/fdx_level_proj/.fdx /tmp/fdx_level_home");
     static Config c;
+    CHECK(trust_set("/tmp/fdx_level_proj", 1) == 0);
     for (int file = 0; file < 2; file++)
         for (int level = PROJECT_UNTRUSTED; level <= PROJECT_TRUSTED; level++) {
             char path[256];
@@ -252,6 +282,7 @@ int main(void) {
                     "{\"type\":\"command\",\"command\":\"flag-hook.sh\"}]}]}}");
         fclose(sf);
     }
+    CHECK(trust_set("/tmp/fdx_test_proj", 1) == 0);
     setenv("FDX_SETTINGS", "/tmp/fdx_test_settings.json", 1);
     config_defaults(&c);
     config_load_settings(&c, "/tmp/fdx_test_proj", PROJECT_TRUSTED);

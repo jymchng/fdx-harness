@@ -909,9 +909,18 @@ static int cli_main(int argc, char **argv) {
 
 /* First interactive run in a directory: ask once, remember Yes per directory.
  * Returns 1 when the directory is trusted, 0 when the user declined (No/Esc).
- * Mirrors Claude Code 2.1.336's workspace-trust prompt. */
-static int trust_prompt(App *ap) {
+ * Mirrors Claude Code 2.1.336's workspace-trust prompt. With `old` the folder
+ * is trusted, but by an fdx that did not say that this covers hooks: the
+ * question is about them alone, and either answer is kept. */
+static int trust_answer(App *ap, int yes) {
+    if (!ap->trust_old) return yes && trust_set(ap->root, 1) == 0;
+    trust_set_hooks(ap->root, yes);
+    return 1;
+}
+
+static int trust_prompt(App *ap, int old) {
     ap->state = ST_TRUST;
+    ap->trust_old = old;
     ap->trust_sel = 0;
     ap->trust_parent_found = trust_parent_trusted(ap->root, ap->trust_parent,
                                                   sizeof ap->trust_parent);
@@ -922,7 +931,7 @@ static int trust_prompt(App *ap) {
         ui_render(ap);
         Key k;
         if (!term_read_key(&k, -1)) {
-            if (term_eof()) return 0;
+            if (term_eof()) return old;
             continue;
         }
         switch (k.code) {
@@ -930,13 +939,12 @@ static int trust_prompt(App *ap) {
                 ap->trust_sel = !ap->trust_sel;
                 break;
             case K_ESC:
-                return 0;
+                return trust_answer(ap, 0);
             case K_ENTER:
-                if (ap->trust_sel == 1) return trust_set(ap->root, 1) == 0;
-                return 0;
+                return trust_answer(ap, ap->trust_sel == 1);
             case K_CHAR:
-                if (k.cp == 'y' || k.cp == 'Y') return trust_set(ap->root, 1) == 0;
-                if (k.cp == 'n' || k.cp == 'N') return 0;
+                if (k.cp == 'y' || k.cp == 'Y') return trust_answer(ap, 1);
+                if (k.cp == 'n' || k.cp == 'N') return trust_answer(ap, 0);
                 break;
             default:
                 break;
@@ -1074,8 +1082,10 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     /* Workspace trust: the reference asks once per directory and exits on
      * No/Esc. Nothing in the project is opened before the answer. */
     int trust_ok = 1;
+    ap.trust_ph = config_project_hooks(ap.root);
+    if (ap.trust_ph.waiting) trust_prompt(&ap, 1);
     if (!trust_is_trusted(ap.root)) {
-        trust_ok = trust_prompt(&ap);
+        trust_ok = trust_prompt(&ap, 0);
         if (!trust_ok) {
             ap.trust_declined = 1;
             ap.state = ST_EXIT;
