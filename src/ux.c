@@ -34,6 +34,8 @@ const UxCmd UX_COMMANDS[] = {
     { "/status",      "",          "Show session and runtime status", 0 },
     { "/theme",       "[name]",    "Change the color theme", 0 },
     { "/permissions", "",          "Show permission rules and mode", 0 },
+    { "/mcp",         "[reconnect|enable|disable <server>]", "Show MCP servers and turn them on or off", 0 },
+    { "/trust",       "",          "Show, revoke and reset trusted folders", 0 },
     { "/background",  "",          "Move this session to the Agents Hub (it keeps running)", 0 },
     { "/agents",      "",          "Open the Agents Hub", 0 },
     { "/tasks",       "",          "Show the agent task board", 0 },

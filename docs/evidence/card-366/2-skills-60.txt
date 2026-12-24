@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.149
+ █  ✻   █  session-3027ed5a ✓ · stand-in
+ ▜██████▛  /home/user/proj
+
+> begin
+
+● Hello from the stand-in. You said: begin
+· Skills (2):
+  /tidy (project) - Tidies up
+  /team:greet (project) - Say hello to $ARGUMENTS.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

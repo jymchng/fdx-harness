@@ -39,6 +39,7 @@ class StandIn:
         self.wrong = []             # what the real API would not have taken
         self.thought = "Let me look at the notes first.\nThey should say what to do."
         self.given = {}             # signature -> block
+        self.quiet = False          # calls a tool without a word before it
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -114,8 +115,9 @@ class StandIn:
                           [{"type": "signature_delta", "signature": b["signature"]}]))
             if call:
                 parts.append((r, []))
-        parts.append(({"type": "text", "text": ""},
-                      [{"type": "text_delta", "text": "I look." if call else "done"}]))
+        if not (call and self.quiet):
+            parts.append(({"type": "text", "text": ""},
+                          [{"type": "text_delta", "text": "I look." if call else "done"}]))
         if call:
             parts.append(({"type": "tool_use", "id": "t%d" % n, "name": call[0], "input": {}},
                           [{"type": "input_json_delta", "partial_json": json.dumps(call[1])}]))
@@ -131,7 +133,9 @@ class StandIn:
 
     def openai(self, d):
         call = self.step(d)
-        deltas = [{"reasoning_content": self.thought}, {"content": "I look." if call else "done"}]
+        deltas = [{"reasoning_content": self.thought}]
+        if not (call and self.quiet):
+            deltas.append({"content": "I look." if call else "done"})
         if call:
             deltas.append({"tool_calls": [{"index": 0, "id": "c%d" % len(self.requests), "type": "function",
                                            "function": {"name": call[0], "arguments": json.dumps(call[1])}}]})
@@ -213,14 +217,17 @@ def test_blocks_go_back():
 
 
 def test_shown():
-    """stream-json has the thinking as blocks of its own, the result does not."""
+    """stream-json has the thinking as blocks of its own, in their order; the result does not."""
     for w in (World({"showThinkingSummaries": True}), World(model="gpt-5.2", provider="openai")):
-        r = w.run(*ALLOW, "--output-format", "stream-json", "--verbose", calls=[READ])
-        out = [json.loads(line) for line in r.stdout.splitlines()]
-        said = [b for e in out if e["type"] == "assistant" for b in e["message"]["content"]]
-        check([b["type"] for b in said].count("thinking") == 2, "%s: %s" % (w.provider, said))
-        check(all(b["thinking"] == w.thought for b in said if b["type"] == "thinking"), "%s" % said)
-        check([e["result"] for e in out if e["type"] == "result"] == ["done"], "the result: %s" % out[-1])
+        for w.quiet in (False, True):
+            r = w.run(*ALLOW, "--output-format", "stream-json", "--verbose", calls=[READ, READ])
+            out = [json.loads(line) for line in r.stdout.splitlines()]
+            blocks = [b for e in out if e["type"] in ("assistant", "user") for b in e["message"]["content"]]
+            step = ["thinking"] + ["text"] * (not w.quiet) + ["tool_use", "tool_result"]
+            order = [b["type"] for b in blocks]
+            check(order == step * 2 + ["thinking", "text"], "%s, quiet %s: %s" % (w.provider, w.quiet, order))
+            check(all(b["thinking"] == w.thought for b in blocks if b["type"] == "thinking"), "%s" % blocks)
+            check([e["result"] for e in out if e["type"] == "result"] == ["done"], "the result: %s" % out[-1])
         w.close()
 
 
