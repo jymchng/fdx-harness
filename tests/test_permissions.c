@@ -125,6 +125,117 @@ static void test_read_only(void) {
         }
 }
 
+/* What runs without a question in a trusted project, and what does not. */
+static void test_unasked(void) {
+    char dir[] = "/tmp/fdx-test-unasked-XXXXXX", root[64], cmd[1200];
+    CHECK(mkdtemp(dir) != NULL);
+    snprintf(root, sizeof root, "%s/proj", dir);
+    snprintf(cmd, sizeof cmd,
+             "cd %s && mkdir -p proj/sub proj/links proj/opts proj/.git/hooks out && "
+             "echo secret > out/s && cd proj && touch a.c b.c sub/c.c .env .bashrc 'opts/-la' && "
+             "ln -s ../../out/s links/away && ln -s ../out outlink && ln -s a.c near", dir);
+    CHECK(system(cmd) == 0);
+    static Config c;
+    config_defaults(&c);
+    c.project_level = PROJECT_TRUSTED;
+    static const char *const RUNS[] = {
+        "ls", "ls -la", "ls *.c", "ls -la sub", "cat a.c b.c", "cat near", "head -n 5 a.c", "head -5 sub/*.c",
+        "tail -n +3 a.c", "grep -rn foo .", "grep -rn --include='*.c' foo sub", "wc -l *.c",
+        "pwd", "echo hello", "echo done: $?", "which make", "diff a.c b.c", "diff -u a.c b.c", "stat a.c",
+        "du -sh sub", "find . -name '*.c' -type f", "find . -maxdepth 2 -mtime -1 -print0",
+        "sort -u a.c", "sort -t, -k2,2n a.c", "uniq -c a.c", "sed -n 1,20p a.c", "tree -L 2", "rg -n foo sub",
+        "git status", "git status --short", "git diff", "git diff --stat HEAD~1", "git log --oneline -5",
+        "git log -n 3 -- a.c", "git show --stat", "git branch -a", "git ls-files", "git blame a.c",
+        "ls | head -3", "ls && pwd; git status", "cat a.c | grep foo | wc -l", "ls\npwd",
+        "ls nothere 2>/dev/null", "ls 2>&1 | tail -1", "wc -l < a.c", "cd sub", "cd sub && ls",
+        "cd sub && cat c.c 2>/dev/null", "timeout 5 ls", "date +%s", NULL
+    };
+    for (int i = 0; RUNS[i]; i++)
+        if (!perm_reads_unasked(&c, root, RUNS[i])) {
+            fprintf(stderr, "FAIL asks: %s\n", RUNS[i]);
+            fails++;
+        }
+    static const char *const ASKS[] = {
+        /* not a command that only looks */
+        "", "touch x", "make", "rm a.c", "curl http://localhost", "sh -c ls", "./ls", "A=1 ls", "PATH=sub ls",
+        "env ls", "xargs ls", "ls; touch x", "ls && make", "ls | tee x", "ls | sh", "ls &\ntouch x",
+        /* substitutions, variables, what the reader does not follow */
+        "ls $(pwd)", "ls `pwd`", "cat $F", "echo $HOME", "ls ${F}", "ls {a,b}.c", "(ls)", "if ls; then ls; fi",
+        "for f in *; do cat $f; done", "cat <<x\nx", "cat <(ls)", "ls 'a", "timeout $T ls",
+        "printf -v PATH sub; ls", "printf -v PATH %s sub",
+        /* output to files */
+        "ls > x", "ls >> a.c", "ls 2> x", "ls &> x", "echo x > .git/hooks/pre-commit", "cat a.c >| b.c",
+        /* outside the project, also through links and patterns */
+        "ls ..", "ls /", "cat /etc/hostname", "cat ../out/s", "cat sub/../../out/s", "ls ~", "cat ~/x",
+        "cat links/away", "cat links/*", "ls outlink", "ls outlink/*", "ls */s", "echo /etc/*", "echo ../*", "ls .*",
+        "cat < ../out/s", "wc -l < links/away", "cd ..", "cd .. && ls", "cd outlink && ls", "cd -", "cd",
+        "grep -f../out/s x a.c", "grep --file=/etc/hostname x a.c", "du -sh ..", "find .. -name x",
+        "cd sub && cat ../../out/s", "cd sub && cd .. && ls",
+        /* options that follow links, read lists of files, write or start something */
+        "grep -R foo .", "grep --dereference-recursive foo .", "grep -f links/away a.c", "grep -flist a.c",
+        "ls -L links", "find -L . -name x", "find . -follow", "du -L .", "tree -l", "rg -L foo", "rg --follow foo",
+        "wc --files0-from=list", "du --files0-from=list", "sort --files0-from=list", "find -files0-from list",
+        "rg -z x", "rg --pre ./x y", "rg --search-zip x", "sort -o x a.c", "sort --compress-program=./x a.c",
+        "sort -T sub a.c", "find . -delete", "find . -exec ls", "find . -fprint x", "find . -ok ls",
+        "uniq a.c b.c", "sed -i s/a/b/ a.c", "sed -n 'w x' a.c", "sed s/a/b/ a.c", "tree -o x", "file -m x a.c",
+        "file -f list", "file -C -m x", "date -s now", "date 01010101", "date -f a.c", "which -i ls",
+        "md5sum -c list", "tail -f a.c", "diff -r sub opts", "diff sub opts", "ls --no-such-option", "cat -Q a.c",
+        /* show the environment, or read what the program text says */
+        "jq -n env", "jq . a.c", "awk 1 a.c", "awk 'BEGIN{getline x<\"/etc/hostname\";print x}'",
+        /* patterns where an option can write, and names that become options */
+        "find *", "sort *.c", "git diff *.c", "sed -n 1p *.c", "cd opts && ls *", "cd opts && cat *",
+        /* protected files */
+        "cat .bashrc", "cat .git/config", "ls .git", "cat .git/*", "ls .git/hooks", "cat < .bashrc",
+        /* git */
+        "git push", "git fetch", "git commit -m x", "git branch x", "git checkout a.c", "git -C sub status",
+        "git -c core.pager=x log", "git diff --output=x", "git diff --ext-diff", "git grep -O x", "git config -l",
+        "git config --get user.name", "git remote show origin", "git log --format=%G?", "git log --show-signature",
+        "git diff --no-index a.c /etc/hostname", "git diff --no-index a.c b.c", "cd sub && git status",
+        "git stash", "git status; git gc", NULL
+    };
+    for (int i = 0; ASKS[i]; i++)
+        if (perm_reads_unasked(&c, root, ASKS[i])) {
+            fprintf(stderr, "FAIL runs without a question: %s\n", ASKS[i]);
+            fails++;
+        }
+    char *longer = xmalloc(10100);
+    memset(longer, 'a', 10099);
+    memcpy(longer, "echo ", 5);
+    longer[10099] = 0;
+    CHECK(!perm_reads_unasked(&c, root, longer));
+    free(longer);
+
+    /* a repository made of plain files is not the project's own */
+    snprintf(cmd, sizeof cmd, "cd %s/proj && mv .git moved && touch HEAD", dir);
+    CHECK(system(cmd) == 0);
+    CHECK(!perm_reads_unasked(&c, root, "git status"));
+    snprintf(cmd, sizeof cmd, "cd %s/proj && mv moved .git", dir);
+    CHECK(system(cmd) == 0);
+
+    /* with a rule about reading, commands that show files they do not name ask */
+    config_perm_add(&c.perm_deny, "Read(./.env)", PERM_SRC_RUNTIME);
+    static const char *const HIDES[] = { "grep -r x .", "grep -rn x", "rg x", "cat *", "git diff", "git show", "git grep x" };
+    for (size_t i = 0; i < sizeof HIDES / sizeof HIDES[0]; i++) CHECK(!perm_reads_unasked(&c, root, HIDES[i]));
+    CHECK(perm_reads_unasked(&c, root, "cat a.c") && perm_reads_unasked(&c, root, "git status"));
+    static const char *const NAMED[] = { "cat .env", "rg x .env", "jq . .env", "column .env", "cmp a.c .env", "ls; head sub/../.env" };
+    for (size_t i = 0; i < sizeof NAMED / sizeof NAMED[0]; i++)
+        CHECK(perm_evaluate_in(&c, root, "run", NAMED[i]) == PERM_DENY);
+    c.perm_deny.n = 0;
+
+    /* no more than before without trust, or when the user wants to be asked */
+    static const int LEVELS[] = { PROJECT_UNTRUSTED, PROJECT_PRINT };
+    for (int i = 0; i < 2; i++) { c.project_level = LEVELS[i]; CHECK(!perm_reads_unasked(&c, root, "ls")); }
+    c.project_level = PROJECT_TRUSTED;
+    c.auto_approve_reads = 0;
+    CHECK(!perm_reads_unasked(&c, root, "ls"));
+    c.auto_approve_reads = 1;
+    snprintf(c.perm_mode, sizeof c.perm_mode, "always_ask");
+    CHECK(!perm_reads_unasked(&c, root, "ls"));
+    CHECK(!perm_reads_unasked(&c, NULL, "ls") && !perm_reads_unasked(&c, root, NULL));
+    snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
+    CHECK(system(cmd) == 0);
+}
+
 /* Accept-edits mode: file commands in the project and nothing next to them. */
 static void test_accept_edits(void) {
     char dir[] = "/tmp/fdx-test-perm-XXXXXX", q[600];
@@ -344,6 +455,7 @@ int main(void) {
 
     test_joined_commands();
     test_read_only();
+    test_unasked();
     test_accept_edits();
     test_destructive_spellings();
 

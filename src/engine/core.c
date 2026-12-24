@@ -781,7 +781,8 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
         engine_record_tool(e, a, tool, p ? p : "", TI_DENIED, err);
         return -1;
     }
-    if (pd != PERM_ALLOW && !perm_allows(e->cfg, cls)) {
+    if (pd != PERM_ALLOW && !perm_allows(e->cfg, cls) &&
+        !(!strcmp(tool, "run") && perm_reads_unasked(e->cfg, engine_agent_root(e, a), p))) {
         snprintf(err, errn, "operation requires approval under the active policy");
         engine_record_tool(e, a, tool, p ? p : "", TI_DENIED, err);
         return -1;

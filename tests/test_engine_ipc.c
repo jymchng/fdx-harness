@@ -418,6 +418,21 @@ int main(void) {
         int rc2 = ipc_client_request(obs, "session.set_mode", opl, 3000, &ok2, &resp2);
         CHECK(rc2 == 0 && ok2 == 0);       /* denied */
         j_free(resp2);
+        /* a rule can be added while the session runs, but only one that
+         * restricts, and not by an observer */
+        static const struct { const char *list, *rule; int by_observer, ok; } RULES[] = {
+            { "deny", "Bash(stat *)", 1, 0 }, { "allow", "Bash(stat *)", 0, 0 },
+            { "deny", "Bash(", 0, 0 }, { "ask", "Bash(stat *)", 0, 1 }, { "deny", "Bash(stat *)", 0, 1 },
+        };
+        for (size_t i = 0; i < sizeof RULES / sizeof RULES[0]; i++) {
+            opl = j_obj();
+            j_obj_set(opl, "list", j_str(RULES[i].list));
+            j_obj_set(opl, "rule", j_str(RULES[i].rule));
+            ok2 = 0; resp2 = NULL;
+            rc2 = ipc_client_request(RULES[i].by_observer ? obs : c, "session.add_rule", opl, 3000, &ok2, &resp2);
+            CHECK(rc2 == 0 && ok2 == RULES[i].ok);
+            j_free(resp2);
+        }
         ipc_client_free(obs);
 
         /* restore */
