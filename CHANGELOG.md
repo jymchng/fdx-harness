@@ -4,12 +4,101 @@ All notable changes to fdx are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## Since 4.0.125 - 2026-12-24
+
+Every merge is a release of its own; the number in brackets is the pull request.
+
+### Security
+Use 4.0.135 or later: it has all of these.
+- Permission rules look at every command of a line. A line with substitutions,
+  loops, here-documents or output outside the project asks. A rule sees a
+  command to its end, however long it is. (#294, #298)
+- `Edit(...)` rules hold for the edits a model makes. (#292)
+- Rules for files hold for every spelling of a path, for the file a link leads
+  to, and for search results. (#299)
+- A file tool that writes to a protected path (`.git`, `.fdx`, shell start
+  files, `.mcp.json`) always asks, except in bypass mode. (#299)
+- What a project's own settings allow waits until you trust the directory:
+  allow rules, permission mode, hooks, key bindings, environment, provider and
+  MCP servers. `fdx -p` still uses environment, provider and MCP servers, and
+  warns about the settings it did not use. (#295)
+- WebFetch checks the host that curl really connects to, on macOS too. (#294,
+  #300)
+- The arguments of the git tools are passed as text, never run by the shell.
+  (#299)
+- fdx's state folders are readable by you only, also those an earlier version
+  made. (#299)
 
 ### Added
-- The TUI sets the terminal window title (`✳ fdx · <project>`) at startup and
-  clears it on exit, matching the reference. Control bytes in the project name
-  are sanitized; `tests/pty_title.py` covers both sequences.
+- Release files for Linux on arm64 and for Macs, arm64 and Intel. (#291, #293)
+- `NotebookEdit` replaces, inserts or deletes one cell of a Jupyter notebook
+  and leaves the rest of the file as it is. (#297)
+- `/goal <text>` goes to the agent with every message until `/goal clear`.
+  `/subtask <task>` gives a task to an agent of its own. `/btw <question>` asks
+  an agent that can only read. Their reports come back into the conversation.
+  (#297)
+- `fdx agents [--json]`, `fdx session list --json` and
+  `fdx mcp list|get [--json]`. (#297)
+- Exit names the sessions that go on running. While fdx waits to try a request
+  again, the status row shows the wait, the attempt and the HTTP status. (#301)
+- Without a provider, the hub and the first answer say that answers are
+  simulated, and how to connect one. (#306)
+- The TUI sets the terminal window title (`✳ fdx · <project>`) and clears it on
+  exit. (#282)
+
+### Changed
+- Any text typed in the hub is a task for a new session, so the shortcuts there
+  are Ctrl and Alt keys now: Ctrl+N new, Alt+P model, Alt+T trust, Alt+D
+  detach, Alt+A spawn, Alt+S twice stops an agent, Ctrl+X twice stops a session,
+  Ctrl+C twice quits. Taking trust away asks first. (#306)
+- Commands that only look at files of a trusted project (`ls`,
+  `cat a.c | head`, `git status`) run without a question, in `fdx -p` too. An
+  `ask` rule brings the question back. (#303)
+- A session nobody is attached to and that has nothing to do ends its process
+  after 60 minutes. The conversation stays, and `fdx --resume <id>` continues
+  it. `[sessions] idle_stop_minutes` sets the time, 0 is never. (#301)
+- "Always allow access to <dir>" is now "don't ask again (this project)" and
+  saves a rule for the command shown, or for the MCP tool, only. (#299)
+- A release is "latest" only once its Linux files are there. The Mac files
+  follow some minutes later. (#293)
+- `install.sh` and `fdx update` take the newest release that has the file for
+  this platform when the latest has none yet, and say so. `fdx update` never
+  goes back to an older version for that. (#293)
+- `install.sh` says when a download was not checked, and why. (#291)
+
+### Fixed
+- fdx builds on macOS, starts sessions there, and checks who is on the other end
+  of a session socket. (#291)
+- A resumed, restarted or rewound session gives the model the conversation on
+  the screen. (#301)
+- A permission question asked before the TUI was attached is shown, a
+  subagent's too, and the answer reaches the agent that asked. After an
+  automatic answer no empty permission card stays. (#297, #299, #301)
+- A session process that dies no longer traps the terminal or loses the prompt.
+  `fdx session stop` is not undone by an open hub. (#301)
+- Esc ends a request at once also while the model is silent, and queued messages
+  go next. (#301)
+- A long first prompt is no longer cut at 511 bytes, and a long answer no longer
+  after 180 seconds. (#301)
+- Keys typed before the first screen or while a session starts are kept, and so
+  is text said while a terminal attaches. (#306)
+- An answer that the server cut off is marked as incomplete. (#306)
+- A killed session leaves no files with text of the conversation behind, and on
+  Linux its request ends with it. (#306)
+- `--disallowed-tools`, and deny and ask rules added with `/permissions`, reach
+  the session that is already running. (#303)
+- Subagents that have ended no longer count against `max_concurrent`, and their
+  end no longer shows the main turn as finished. (#297)
+- Reading a folder or a named pipe as a file no longer ends or blocks the
+  session. (#294)
+- `fdx update --version <tag>` and `fdx update --help` work: they printed the
+  version and the general help. With `--force` it also goes back to an older
+  version.
+- `make test` leaves the sessions of the user alone. (#301)
+
+## 4.0.3 to 4.0.125
+
+### Added
 - `AskUserQuestion` lets the model ask up to four short questions. The
   question and options render in the approval pane, the answer field opens for
   typing, and the answer (or a dismissal notice) returns as the tool result.
