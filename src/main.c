@@ -1267,7 +1267,9 @@ int main(int argc, char **argv) {
 
     const char *resume_id = NULL;
     int resume_picker = 0, want_continue = 0;
-    for (int i = 1; i < argc; i++) {
+    /* `fdx update` has a --help and a --version TAG of its own */
+    int is_update = argc >= 2 && !strcmp(argv[1], "update");
+    for (int i = 1; i < argc && !is_update; i++) {
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(); return 0; }
         else if (!strcmp(argv[i], "--version")) { printf("fdx " FDX_VERSION "\n"); return 0; }
         else if (!strcmp(argv[i], "--continue") || !strcmp(argv[i], "-c")) {
@@ -1358,7 +1360,7 @@ int main(int argc, char **argv) {
     }
 
     /* self-update needs no session runtime */
-    if (argc >= 2 && !strcmp(argv[1], "update")) {
+    if (is_update) {
         Config cfg;
         config_load(&cfg, NULL);
         return update_cli(argc - 2, argv + 2, FDX_VERSION, cfg.update_auto);

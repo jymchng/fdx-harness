@@ -30,9 +30,16 @@ UpdateDecision update_decide(const char *current, const char *available, int for
 int update_check_json(const char *current, const char *available, int update_available,
                       char *out, size_t n);
 
-/* Picks fdx-<os>-<arch>.tar.gz from a GitHub release JSON document. */
+/* Reads one GitHub release. 0 = it has fdx-<os>-<arch>.tar.gz and SHA256SUMS,
+ * both fully uploaded; 1 = it lacks one of them (out->tag and out->version are
+ * set, err says which release); -1 = not a release. */
 int update_parse_release(const char *json, const char *os, const char *arch,
                          UpdateRelease *out, char *err, size_t errn);
+
+/* The same from a list of releases: the highest version that has both files,
+ * drafts and pre-releases left out. 1 = none has. */
+int update_pick_release(const char *json, const char *os, const char *arch,
+                        UpdateRelease *out, char *err, size_t errn);
 
 /* Finds the hex digest for an asset in a SHA256SUMS body. */
 int update_checksum_for(const char *sums, const char *asset, char *hex, size_t n);
