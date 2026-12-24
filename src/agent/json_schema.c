@@ -135,7 +135,7 @@ static int type_ok(const JVal *v) {
 static int valid(Ctx *c, const JVal *s, const char *path);
 
 static int valid_keyword(Ctx *c, Kind kind, const JVal *v, const char *at) {
-    char sub[512];
+    char sub[640];
     switch (kind) {
         case K_ANY:      return 0;
         case K_SCHEMA:   return valid(c, v, at);

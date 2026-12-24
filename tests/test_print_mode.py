@@ -330,7 +330,7 @@ PRICES = {"modelPricing": {"overrides": {"x": {"input": 10, "output": 100, "cach
 
 def used(result):
     u = result["usage"]
-    return [u[k] for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")]
+    return [u.get(k, "none") for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")]
 
 
 def near(a, b):

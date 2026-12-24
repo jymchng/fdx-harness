@@ -397,7 +397,7 @@ else wrote, read its `.fdx/` folder. The README has the whole table.
 | Claude Code surface | fdx | Status |
 | --- | --- | --- |
 | `-p/--print`, prompt from stdin | `-p`, `-`, piped stdin, both together | Match |
-| `--output-format text/json` | same result fields (`type`, `subtype`, `result`, `session_id`, `is_error`, `usage`, `num_turns`) | Match (usage counters are 0) |
+| `--output-format text/json` | same result fields (`type`, `subtype`, `result`, `session_id`, `is_error`, `usage`, `modelUsage`, `total_cost_usd`, `num_turns`) | Match; `null` for what is not known |
 | `--output-format stream-json` | `system/init`, `assistant`, `result` events | Adapted (no hook events yet) |
 | `--input-format text/stream-json` | same, multi-turn | Match for user text messages |
 | `--max-turns` | same: answers of the model to one message, `error_max_turns` result | Match |
