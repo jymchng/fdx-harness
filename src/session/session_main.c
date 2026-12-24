@@ -11,6 +11,7 @@
 #endif
 #include "session.h"
 #include "../log.h"
+#include "../trust.h"
 #include "../util.h"
 #include "../version.h"
 
@@ -52,7 +53,7 @@ static void usage(void) {
         "fdx-session - independent fdx coding session process\n"
         "\n"
         "Usage: fdx-session --id <8-hex-id> --project <dir> [--task \"...\"]\n"
-        "                   [--runtime-dir <dir>] [--log-level LEVEL]\n"
+        "                   [--runtime-dir <dir>] [--log-level LEVEL] [--print]\n"
         "\n"
         "Runs until stopped over IPC (system.shutdown) or signalled.\n");
 }
@@ -80,6 +81,7 @@ static int redirect_output(const char *id) {
 
 int main(int argc, char **argv) {
     const char *id = NULL, *project = NULL, *task = NULL, *rtdir = NULL, *loglevel = NULL;
+    int print_mode = 0;
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--id") && i + 1 < argc) id = argv[++i];
@@ -87,6 +89,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--task") && i + 1 < argc) task = argv[++i];
         else if (!strcmp(argv[i], "--runtime-dir") && i + 1 < argc) rtdir = argv[++i];
         else if (!strcmp(argv[i], "--log-level") && i + 1 < argc) loglevel = argv[++i];
+        else if (!strcmp(argv[i], "--print")) print_mode = 1;
         else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(); return 0; }
         else if (!strcmp(argv[i], "--version")) { printf("fdx-session " FDX_VERSION "\n"); return 0; }
     }
@@ -127,7 +130,11 @@ int main(int argc, char **argv) {
 
     Config cfg;
     config_load(&cfg, NULL);
-    config_load_settings(&cfg, project ? project : NULL);
+    config_load_settings(&cfg, rpath, trust_is_trusted(rpath) ? PROJECT_TRUSTED
+                                      : print_mode ? PROJECT_PRINT : PROJECT_UNTRUSTED);
+    if (cfg.project_held)
+        log_msg(LOG_WARN, "%d project setting(s) not used: the directory is not trusted",
+                cfg.project_held);
 
     FdxSession sess;
     char err[256];

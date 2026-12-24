@@ -3193,6 +3193,10 @@ static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n) {
     }
 }
 
+static int app_project_level(const App *ap) {
+    return ap->root && trust_is_trusted(ap->root) ? PROJECT_TRUSTED : PROJECT_UNTRUSTED;
+}
+
 static void profiles_path(char *buf, size_t n) {
     char *home = fs_home_dir();
     snprintf(buf, n, "%s/.config/fdx/profiles.json", home);
@@ -3828,7 +3832,7 @@ void app_do_command(App *ap, const char *line) {
             char path[1024];
             perm_scope_path(ap, "local", path, sizeof path);
             (void)config_theme_clear(path);
-            config_load_settings(&ap->cfg, ap->root);
+            config_load_settings(&ap->cfg, ap->root, app_project_level(ap));
             app_theme_register_custom(ap);
             app_broadcast_theme(ap, ap->cfg.theme);
             sys_msg(ap, xstrdupf("Project-local theme override cleared; scope is now %s.",
@@ -3895,7 +3899,7 @@ void app_do_command(App *ap, const char *line) {
             if (applied < 0) {
                 sys_msg_error(ap, xstrdupf("Theme import failed: %s", err));
             } else {
-                config_load_settings(&ap->cfg, ap->root ? ap->root : NULL);
+                config_load_settings(&ap->cfg, ap->root, app_project_level(ap));
                 app_theme_register_custom(ap);
                 char summary[96];
                 ux_theme_import_summary(applied, summary, sizeof summary);
@@ -4933,7 +4937,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                             char path[1024];
                             perm_scope_path(ap, "local", path, sizeof path);
                             (void)config_theme_clear(path);
-                            config_load_settings(&ap->cfg, ap->root);
+                            config_load_settings(&ap->cfg, ap->root, app_project_level(ap));
                             app_theme_register_custom(ap);
                             app_broadcast_theme(ap, ap->cfg.theme);
                             app_build_theme_popup(ap);

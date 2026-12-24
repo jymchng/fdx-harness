@@ -173,7 +173,7 @@ int main(void) {
     fclose(f);
 
     config_defaults(&c);
-    config_load_settings(&c, proj);
+    config_load_settings(&c, proj, PROJECT_TRUSTED);
     CHECK(c.perm_allow.n == 2);
     CHECK(c.perm_deny.n == 1);
     CHECK(c.perm_ask.n == 1);
@@ -190,7 +190,7 @@ int main(void) {
     CHECK(config_perm_settings_add(path, "allow", "Bash(don't ask:*)") == 0); /* idempotent */
     CHECK(config_perm_settings_add(path, "deny", "mcp__github__get_issue") == 0);
     config_defaults(&c);
-    config_load_settings(&c, proj);
+    config_load_settings(&c, proj, PROJECT_TRUSTED);
     int found = 0;
     for (int i = 0; i < c.perm_allow.n; i++)
         if (!strcmp(c.perm_allow.v[i].text, "Bash(don't ask:*)") &&
