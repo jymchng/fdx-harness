@@ -29,14 +29,14 @@ jobs:
         run: make visual-check
 
   macos:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, macos-15-intel]   # arm64 and x64
-    runs-on: ${{ matrix.os }}
+    # Intel: arm64 runners can take 20 minutes to come, or not come at all,
+    # and jobs that wait for one hold up every other Mac job
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: build for arm64 Macs, as the release does
+        run: make CC="cc -arch arm64" -j"$(sysctl -n hw.ncpu)" && file fdx fdx-session && make clean
       - name: build
         run: make -j"$(sysctl -n hw.ncpu)"
       - name: the binaries start
