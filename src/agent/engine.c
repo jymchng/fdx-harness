@@ -494,10 +494,11 @@ int fdxsession_tool(const Config *cfg, const char *args_json, char **out,
 
 static int request_approval(EngCtx *c, const char *tool, const char *title,
                             const char *target, const char *reason,
-                            const char *preview, int destructive,
+                            const char *preview, int destructive, int by_rule,
                             const char *remember_key, char **comment_out) {
     Agent *a = c->a;
     Approval *ap = approval_new(tool, title, target, reason, preview, destructive);
+    ap->by_rule = by_rule;
     eng_lock(a);
     a->req = ap;
     a->status = AG_WAITING;
@@ -671,8 +672,8 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
 }
 
 /* AskUserQuestion: present the model's question(s) through the approval
- * channel and return the user's typed answer. Asking is read-only, so it runs
- * before the permission gates; the approval itself is the interaction. */
+ * channel and return the user's typed answer. Asking is read-only: only a deny
+ * rule stops it; the approval itself is the interaction. */
 static int eng_question_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
                              int *fail) {
     Agent *a = c->a;
@@ -849,7 +850,7 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
 }
 
 /* TodoWrite: keep the model's checklist as validated JSON on the engine.
- * Never needs approval (it touches no files), so it runs before the gates. */
+ * Touches no files: only a permission rule stops it or asks. */
 static int eng_todo_tool(EngCtx *c, const char *args, char **out, size_t *outlen, int *fail) {
     JVal *in = args && *args ? j_parse(args, strlen(args)) : NULL;
     JVal *arr = in ? j_obj_get(in, "todos") : NULL;
@@ -897,7 +898,7 @@ static int eng_todo_tool(EngCtx *c, const char *args, char **out, size_t *outlen
 }
 
 /* Skill: load a project/user skill's instructions into the conversation.
- * Reads SKILL.md only, so it runs before the approval gates. */
+ * Reads SKILL.md only: a permission rule stops it or asks. */
 static int eng_skill_tool(EngCtx *c, const char *args, char **out, size_t *outlen, int *fail) {
     JVal *in = args && *args ? j_parse(args, strlen(args)) : NULL;
     const char *name = in ? j_as_str(j_obj_get(in, "skill"), "") : "";
@@ -963,6 +964,57 @@ static int eng_hidden(void *ud, const char *rel) {
     return perm_read_denied(c->cfg, a_root(c), rel);
 }
 
+/* One call that does not run: the model reads `said` (owned by the caller of
+ * the tool afterwards), the conversation gets a line. */
+static int call_refused(EngCtx *c, const char *name, const char *title, const char *p,
+                        const char *note, char *said, char **out, size_t *outlen, int *fail) {
+    Agent *a = c->a;
+    *fail = 1;
+    *out = said;
+    *outlen = strlen(said);
+    record_tool_call(c, name, p ? p : "", TI_DENIED, said);
+    if (c->bucket.live || c->bucket.n) bucket_flush(c, (ActStatus)-1);
+    char summary[512];
+    snprintf(summary, sizeof summary, "Denied %s · %s%s", title, p ? p : "", note);
+    eng_lock(a);
+    Msg *m = conv_add_activity(&a->conv, summary, NULL, ACT_FAIL);
+    eng_unlock(a);
+    storage_note_activity(a, m);
+    ev_post(EV_ACT, a->id);
+    note_fail(c, name, p);
+    return 0;
+}
+
+/* The user's note on "No" (owned) is the retry hint the model needs. */
+static int user_refused(EngCtx *c, const char *name, const char *title, const char *p,
+                        char *feedback, char **out, size_t *outlen, int *fail) {
+    char *said = feedback && *feedback
+        ? xstrdupf("Operation denied by the user. User feedback: %s", feedback)
+        : xstrdup("Operation denied by the user.");
+    free(feedback);
+    return call_refused(c, name, title, p, "", said, out, outlen, fail);
+}
+
+static int rule_refused(EngCtx *c, const char *name, const char *title, const char *p,
+                        char **out, size_t *outlen, int *fail) {
+    return call_refused(c, name, title, p, " (permission rule)",
+                        xstrdup("Operation denied by a permission rule."), out, outlen, fail);
+}
+
+static PermDecision call_decision(EngCtx *c, const char *name, const char *p) {
+    char *input = c->ops.input ? j_dump((JVal *)c->ops.input) : NULL;
+    PermDecision pd = perm_evaluate_call(c->cfg, a_root(c), name, p ? p : "", input);
+    free(input);
+    return pd;
+}
+
+/* An ask rule for a tool that has no gate of its own: 1 when the call may go on. */
+static int rule_asks(EngCtx *c, const char *name, const char *title, const char *p,
+                     char **feedback) {
+    return request_approval(c, name, title, p ? p : "", "A permission rule asks before this tool runs.",
+                            NULL, 0, 1, NULL, feedback);
+}
+
 static int eng_tool_inner(void *ud, const char *name, const char *p, const char *q,
                     const char *r, char **out, size_t *outlen, int *fail) {
     EngCtx *c = ud;
@@ -970,9 +1022,32 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     *out = NULL; *outlen = 0; *fail = 0;
 
     if (a->cancel) return -2;
-    if (!strcmp(name, "todo.write")) return eng_todo_tool(c, p, out, outlen, fail);
-    if (!strcmp(name, "AskUserQuestion")) return eng_question_tool(c, p, out, outlen, fail);
-    if (!strcmp(name, "Skill")) return eng_skill_tool(c, p, out, outlen, fail);
+    PermClass cls; const char *verb, *title; int single;
+    classify_tool(name, &cls, &verb, &title, &single);
+
+    /* --- permission rules (deny -> ask -> allow, first match wins) ---
+     * They come before anything a tool does: a deny always stops it, even in
+     * bypass mode or when the TUI would auto-accept; ask forces a prompt;
+     * allow skips it. With no matching rule the behaviour below applies. */
+    PermDecision pd = call_decision(c, name, p);
+
+    /* tools that touch no file and need no approval of their own; the last two
+     * are a prompt to the user themselves, which is what an ask rule wants */
+    int planmode = agent_plan_mode(a);
+    int todo = !strcmp(name, "todo.write"), skill = !strcmp(name, "Skill");
+    int question = !strcmp(name, "AskUserQuestion");
+    int plan = planmode && !strcmp(name, "ExitPlanMode");
+    if (todo || skill || question || plan) {
+        if (pd == PERM_DENY) return rule_refused(c, name, title, p, out, outlen, fail);
+        char *feedback = NULL;
+        if (pd == PERM_ASK && (todo || skill) && !rule_asks(c, name, title, p, &feedback))
+            return user_refused(c, name, title, p, feedback, out, outlen, fail);
+        free(feedback);
+        if (todo) return eng_todo_tool(c, p, out, outlen, fail);
+        if (skill) return eng_skill_tool(c, p, out, outlen, fail);
+        if (question) return eng_question_tool(c, p, out, outlen, fail);
+        return eng_plan_tool(c, p, out, outlen, fail);
+    }
     if (++c->tool_calls > c->cfg->max_iterations) {
         *fail = 1;
         *out = xstrdup("max tool-call iterations reached");
@@ -982,17 +1057,11 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         return 0;
     }
 
-    PermClass cls; const char *verb, *title; int single;
-    classify_tool(name, &cls, &verb, &title, &single);
-
     /* --- plan mode gate: read-only until the plan is approved. Runs before
      * capability/always-allow/auto-approve so no configuration can bypass it.
      * Subagents inherit the mode, so the same check covers them. --- */
-    int planmode = agent_plan_mode(a);
     int plan_read_only = 0;
     if (planmode) {
-        if (!strcmp(name, "ExitPlanMode"))
-            return eng_plan_tool(c, p, out, outlen, fail);
         /* the reference allows inspection commands in plan mode (ls runs,
          * touch is blocked); everything else keeps the read-only gate */
         plan_read_only = cls == PC_EXEC &&
@@ -1032,11 +1101,6 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         return 0;
     }
 
-    /* --- permission rules (deny -> ask -> allow, first match wins) ---
-     * A deny always stops the tool, even in bypass mode or when the TUI
-     * would auto-accept; ask forces a prompt; allow skips it. With no
-     * matching rule the mode/class behaviour below applies. */
-    PermDecision pd = perm_evaluate_in(c->cfg, a_root(c), name, p ? p : "");
     /* a move or copy writes to its second path */
     const char *target = p;
     if ((!strcmp(name, "fs.move") || !strcmp(name, "fs.copy")) && q && *q) {
@@ -1048,28 +1112,18 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         if (!perm_writes_protected(name, p, a_root(c))) target = q;
     }
     int guarded = perm_writes_protected(name, target, a_root(c));
-    if (pd == PERM_DENY) {
-        *fail = 1;
-        *out = xstrdup("Operation denied by a permission rule.");
-        *outlen = strlen(*out);
-        record_tool_call(c, name, p ? p : "", TI_DENIED, *out);
-        if (c->bucket.live || c->bucket.n) bucket_flush(c, (ActStatus)-1);
-        char summary[512];
-        snprintf(summary, sizeof summary, "Denied %s · %s (permission rule)", title, p ? p : "");
-        eng_lock(a);
-        Msg *m = conv_add_activity(&a->conv, summary, NULL, ACT_FAIL);
-        eng_unlock(a);
-        storage_note_activity(a, m);
-        ev_post(EV_ACT, a->id);
-        note_fail(c, name, p);
-        return 0;
-    }
+    if (pd == PERM_DENY) return rule_refused(c, name, title, p, out, outlen, fail);
 
     /* --- subagent delegation (PRD 3.2D): no filesystem target, handled by
      * the execution engine; permissions are inherited by the child --- */
     if (!strcmp(name, "spawn_agent") || !strcmp(name, "wait_agent") ||
-        !strcmp(name, "stop_agent"))
+        !strcmp(name, "stop_agent")) {
+        char *feedback = NULL;
+        if (pd == PERM_ASK && !rule_asks(c, name, title, p, &feedback))
+            return user_refused(c, name, title, p, feedback, out, outlen, fail);
+        free(feedback);
         return eng_subagent_tool(c, name, p, q, r, out, outlen, fail);
+    }
 
     /* --- permission gate (PRD section 14 / 6.3) ---
      * Combined policies: writes inside the agent's own isolated workspace
@@ -1164,34 +1218,13 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             }
             char *feedback = NULL;
             int ok = request_approval(c, name, title, target, reason.s, preview,
-                                      destructive, remember_key, &feedback);
+                                      destructive, pd == PERM_ASK, remember_key, &feedback);
             free(preview);
             free(remember_key);
             remember_key = NULL;
             sb_free(&reason);
-            if (!ok) {
-                *fail = 1;
-                /* The user's note on "No" is the retry hint the model needs;
-                 * dropping it (as before) made a denial a dead end. */
-                Sb denied; sb_init(&denied);
-                sb_add(&denied, "Operation denied by the user.");
-                if (feedback && feedback[0])
-                    sb_addf(&denied, " User feedback: %s", feedback);
-                *out = denied.s;
-                *outlen = denied.len;
-                free(feedback);
-                record_tool_call(c, name, p ? p : "", TI_DENIED, *out);
-                if (c->bucket.live || c->bucket.n) bucket_flush(c, (ActStatus)-1);
-                char summary[512];
-                snprintf(summary, sizeof summary, "Denied %s · %s", title, p);
-                eng_lock(a);
-                Msg *m = conv_add_activity(&a->conv, summary, NULL, ACT_FAIL);
-                eng_unlock(a);
-                storage_note_activity(a, m);
-                ev_post(EV_ACT, a->id);
-                note_fail(c, name, p);
-                return 0;
-            }
+            if (!ok) return user_refused(c, name, title, p, feedback, out, outlen, fail);
+            free(feedback);
         }
         free(remember_key);
     }

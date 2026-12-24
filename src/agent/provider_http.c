@@ -30,6 +30,7 @@
 #include "tool_schema.h"
 #include "../auth.h"
 #include "../ipc/json.h"
+#include "../permissions.h"
 #include "../util.h"
 #include "../log.h"
 
@@ -630,23 +631,6 @@ static void shell_id_arg(char *buf, size_t n, const char *v) {
     else buf[0] = 0;
 }
 
-/* Claude Code subagent types -> fdx roles. Unknown values pass through so the
- * engine can report a precise error for a genuinely bad role. */
-static const char *map_subagent_type(const char *t) {
-    if (!t || !*t) return "coder";
-    if (str_ieq(t, "general-purpose") || str_ieq(t, "general") ||
-        str_ieq(t, "default")) return "coder";
-    if (str_ieq(t, "explore") || str_ieq(t, "explorer") ||
-        str_ieq(t, "search")) return "researcher";
-    if (str_ieq(t, "plan") || str_ieq(t, "planning")) return "planner";
-    if (str_ieq(t, "code-reviewer") || str_ieq(t, "review")) return "reviewer";
-    if (str_ieq(t, "test") || str_ieq(t, "testing") ||
-        str_ieq(t, "test-runner")) return "tester";
-    if (str_ieq(t, "debug") || str_ieq(t, "debugger")) return "debugger";
-    if (str_ieq(t, "integrate") || str_ieq(t, "integration")) return "integrator";
-    return t;
-}
-
 /* Keep only the lines of text that contain needle (BashOutput filter). */
 static char *filter_lines(const char *text, const char *needle) {
     if (!needle || !*needle) return xstrdup(text ? text : "");
@@ -774,12 +758,12 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
         /* Claude Code's Agent/Task tool -> fdx subagent delegation */
         const char *desc = j_as_str(j_obj_get(in, "description"), "");
         rc = ops->tool(ops->ud, "spawn_agent", j_as_str(j_obj_get(in, "prompt"), desc),
-                       map_subagent_type(j_as_str(j_obj_get(in, "subagent_type"), "")),
+                       perm_agent_role(j_as_str(j_obj_get(in, "subagent_type"), "")),
                        desc, out, &outlen, fail);
     } else if (!strcasecmp(name, "spawn_agent")) {
         rc = ops->tool(ops->ud, "spawn_agent",
                        j_as_str(j_obj_get(in, "prompt"), j_as_str(j_obj_get(in, "task"), "")),
-                       map_subagent_type(j_as_str(j_obj_get(in, "role"), "")),
+                       perm_agent_role(j_as_str(j_obj_get(in, "role"), "")),
                        j_as_str(j_obj_get(in, "label"), ""), out, &outlen, fail);
     } else if (!strcasecmp(name, "TaskOutput") || !strcasecmp(name, "wait_agent")) {
         char tb[32];
@@ -1805,8 +1789,10 @@ static int http_run(AgentOps *ops, const char *prompt) {
             int fail = 1;
             if (!interrupted && ops->cancel && *ops->cancel) interrupted = 1;
             if (!interrupted) {
+                ops->input = inputs[i];
                 if (run_tool(ops, s.tools[i].name, inputs[i], &out, &fail) == -2)
                     interrupted = 1;
+                ops->input = NULL;
             }
             add_result(h, blocks, s.tools[i].id,
                        out ? out : "Cancelled by the user; not executed.", fail);

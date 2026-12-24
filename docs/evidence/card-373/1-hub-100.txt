@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.139
+ █  ✻   █  Agents Hub · 0 sessions
+ ▜██████▛  /data/workspace/wt/tmp-fdx-373/cap100/project
+  Needs input
+  Sessions with a question or a permission request land here
+
+  Working
+  Agents at work, even while you are detached
+
+  Completed
+  Finished sessions wait here for review
+
+  No live sessions discovered. Type a task to start one.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Sessions keep running after you detach; reattach any time.
+  1 permission rule is not understood: a session names it, and /permissions there
+
+  type a task to start · ? help

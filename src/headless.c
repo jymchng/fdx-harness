@@ -111,6 +111,13 @@ static void rules_free(char **v, size_t n) {
     return;
 }
 
+static void warn_flag_rules(const char *list, const char *flag, char **v, size_t n) {
+    char why[200];
+    for (size_t i = 0; i < n; i++)
+        if (perm_rule_problem(list, v[i], why, sizeof why))
+            fprintf(stderr, "fdx: warning: %s rule %s is not understood: %s\n", flag, v[i], why);
+}
+
 static int approval_rule_decision(Run *r) {
     TuiSession *t = r->t;
     const char *tool = t->appr_tool ? t->appr_tool : "";
@@ -118,6 +125,7 @@ static int approval_rule_decision(Run *r) {
 
     /* an explicit deny always wins */
     if (perm_rules_hit((const char *const *)r->deny, r->ndeny, r->project, tool, target)) return 0;
+    if (t->appr_by_rule) return 0;            /* nobody is there to be asked */
     if (perm_writes_protected(tool, target, r->project)) return -1;    /* only bypass mode */
     if (perm_rules_allow((const char *const *)r->allow, r->nallow, r->project, tool, target))
         return 1;
@@ -390,7 +398,7 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
                     const char *mode = r->o->permission_mode;
                     int pm = ux_mode_from_name(mode && *mode ? mode
                                                              : r->cfg->perm_default_mode);
-                    if (pm == UX_MODE_BYPASS && r->cfg->perm_disable_bypass)
+                    if (pm == UX_MODE_BYPASS && (r->cfg->perm_disable_bypass || t->appr_no_bypass))
                         pm = UX_MODE_MANUAL;
                     int is_edit = perm_accept_edits(t->appr_tool, t->appr_target, r->project);
                     int guarded = pm != UX_MODE_BYPASS && pm != UX_MODE_DONT_ASK &&
@@ -605,6 +613,12 @@ int headless_main(const char *project, const char *prompt_arg,
                             "%s not used; see `fdx trust grant`\n",
                     eff.project_held, eff.project_held == 1 ? "" : "s",
                     eff.project_held == 1 ? "is" : "are");
+        Sb bad; sb_init(&bad);
+        if (perm_rules_report(&eff, &bad))
+            fprintf(stderr, "fdx: warning: permission rules that are not understood:\n%s", bad.s);
+        sb_free(&bad);
+        warn_flag_rules("deny", "--disallowed-tools", r.deny, r.ndeny);
+        warn_flag_rules("allow", "--allowed-tools", r.allow, r.nallow);
         if (!eff.provider[0] || !strcmp(eff.provider, "mock"))
             fprintf(stderr, "fdx: warning: no model provider is configured; "
                             "this answer comes from the built-in simulator\n");

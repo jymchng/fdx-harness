@@ -313,6 +313,201 @@ static void test_destructive_spellings(void) {
     CHECK(perm_is_network("git -C sub push"));
 }
 
+/* Each documented form against a call as the model sends it: what a deny (or
+ * ask) rule and what an allow rule makes of it. */
+static void test_documented_rules(void) {
+    static const struct { const char *rule, *tool, *arg, *input; int deny, allow; } T[] = {
+        /* WebFetch(domain:...) */
+        { "WebFetch(domain:example.com)", "web.fetch", "https://example.com/a?b", NULL, 1, 1 },
+        { "WebFetch(domain:example.com)", "web.fetch", "HTTP://EXAMPLE.com.:8080", NULL, 1, 1 },
+        { "WebFetch(domain: Example.com)", "web.fetch", "https://example.com", NULL, 1, 1 },
+        { "WebFetch(domain:example.com)", "web.fetch", "https://sub.example.com/", NULL, 0, 0 },
+        { "WebFetch(domain:example.com)", "web.fetch", "https://example.com.evil.test/", NULL, 0, 0 },
+        { "WebFetch(domain:example.com)", "web.fetch", "https://evil.test/example.com", NULL, 0, 0 },
+        { "WebFetch(domain:example.com)", "web.fetch", "https://evil.test/?u=https://example.com", NULL, 0, 0 },
+        { "WebFetch(domain:example.com)", "web.fetch", "https://notexample.com/", NULL, 0, 0 },
+        { "WebFetch(domain:example.com)", "web.fetch", "https://example.com@evil.test/", NULL, 1, 0 },
+        { "WebFetch(domain:example.com)", "web.fetch", "https://ex%61mple.com/", NULL, 1, 0 },
+        { "WebFetch(domain:*.example.com)", "web.fetch", "https://a.b.example.com/", NULL, 1, 1 },
+        { "WebFetch(domain:*.example.com)", "web.fetch", "https://example.com/", NULL, 0, 0 },
+        { "WebFetch(domain:*.example.com)", "web.fetch", "https://a.example.com.evil.test/", NULL, 0, 0 },
+        { "WebFetch(domain:*)", "web.fetch", "https://any.test/", NULL, 1, 1 },
+        { "WebFetch(domain:example.*)", "web.fetch", "https://example.org/", NULL, 1, 1 },
+        { "WebFetch(domain:example.*)", "web.fetch", "https://example.co.uk/", NULL, 0, 0 },
+        { "WebFetch(domain:10.0.0.1)", "web.fetch", "http://0x0a.1/", NULL, 1, 1 },
+        { "WebFetch(domain:[2001:db8::1])", "web.fetch", "http://[2001:DB8:0::1]:80/", NULL, 1, 1 },
+        { "WebFetch", "web.fetch", "https://a.test", NULL, 1, 1 },
+        { "WebSearch", "web.search", "words", NULL, 1, 1 },
+        { "WebSearch", "web.fetch", "https://a.test", NULL, 0, 0 },
+        { "WebFetch", "web.search", "words", NULL, 1, 0 },
+        /* MCP: a server, a pattern, one tool, one parameter */
+        { "mcp__docs", "mcp__docs__get", "{}", NULL, 1, 1 },
+        { "mcp__docs__*", "mcp__docs__get", "{}", NULL, 1, 1 },
+        { "mcp__docs__get", "mcp__docs__get", "{}", NULL, 1, 1 },
+        { "mcp__docs__get", "mcp__docs__get_all", "{}", NULL, 0, 0 },
+        { "mcp__docs", "mcp__docs2__get", "{}", NULL, 0, 0 },
+        { "mcp__docs", "mcp__docs__v2__get", "{}", NULL, 1, 0 },
+        { "mcp__docs__v2", "mcp__docs__v2__get", "{}", NULL, 1, 0 },
+        { "mcp__my docs", "mcp__my_docs__get", "{}", NULL, 0, 0 },
+        { "mcp__my.docs", "mcp__my_docs__get", "{}", NULL, 1, 0 },
+        { "mcp__*", "mcp__docs__get", "{}", NULL, 1, 0 },
+        { "mcp__*__get", "mcp__docs__get", "{}", NULL, 1, 0 },
+        { "mcp__docs__get(env:prod*)", "mcp__docs__get", "{\"env\":\"PROD-1\"}", NULL, 1, 0 },
+        { "mcp__docs__get(env:prod)", "mcp__docs__get", "{\"env\":[\"dev\",\"prod\"]}", NULL, 1, 0 },
+        { "mcp__docs__get(env:prod)", "mcp__docs__get", "{\"env\":\"dev\"}", NULL, 0, 0 },
+        { "mcp__docs__get(env:prod)", "mcp__docs__get", "{}", NULL, 0, 0 },
+        { "*", "mcp__docs__get", "{}", NULL, 1, 0 },
+        { "*", "read", "a", NULL, 1, 0 },
+        /* Agent and Agent(type) */
+        { "Agent", "spawn_agent", "do it", "{\"prompt\":\"do it\"}", 1, 1 },
+        { "Task", "spawn_agent", "do it", "{\"prompt\":\"do it\"}", 1, 1 },
+        { "Agent", "wait_agent", "all", "{}", 0, 0 },
+        { "Agent(Explore)", "spawn_agent", "p", "{\"subagent_type\":\"Explore\"}", 1, 0 },
+        { "Agent(Explore)", "spawn_agent", "p", "{\"subagent_type\":\"researcher\"}", 1, 0 },
+        { "Agent(Explore)", "spawn_agent", "p", "{\"subagent_type\":\"plan\"}", 0, 0 },
+        { "Agent(Explore)", "spawn_agent", "p", "{}", 0, 0 },
+        { "Agent(general-purpose)", "spawn_agent", "p", "{}", 1, 0 },
+        { "Agent(subagent_type:Explore)", "spawn_agent", "p", "{\"subagent_type\":\"Explore\"}", 1, 0 },
+        /* Tool(parameter:value) */
+        { "Bash(run_in_background:true)", "terminal.start", "ls", "{\"command\":\"ls\",\"run_in_background\":true}", 1, 0 },
+        { "Bash(run_in_background:true)", "run", "ls", "{\"command\":\"ls\"}", 0, 0 },
+        { "Bash(timeout : 6*)", "run", "ls", "{\"command\":\"ls\",\"timeout\":600}", 1, 0 },
+        { "Bash(command:ls)", "run", "ls", "{\"command\":\"ls\"}", 0, 0 },
+        { "Bash(timeout:*)", "run", "timeout 5 make", "{\"command\":\"timeout 5 make\"}", 1, 1 },
+        { "Edit(replace_all:true)", "edit_all", "a", "{\"file_path\":\"a\",\"replace_all\":true}", 1, 0 },
+        { "Grep(glob:*.key)", "grep", "{\"pattern\":\"x\",\"glob\":\"*.key\"}", NULL, 1, 0 },
+        { "WebSearch(query:secret *)", "web.search", "secret plan", "{\"query\":\"secret plan\"}", 1, 0 },
+        /* Skill */
+        { "Skill(deploy)", "Skill", "{\"skill\":\"deploy\"}", NULL, 1, 1 },
+        { "Skill(deploy)", "Skill", "{\"skill\":\"deploy\",\"args\":\"prod\"}", NULL, 1, 0 },
+        { "Skill(deploy *)", "Skill", "{\"skill\":\"deploy\",\"args\":\"prod\"}", NULL, 1, 1 },
+        { "Skill(deploy *)", "Skill", "{\"skill\":\"deploy\"}", NULL, 1, 1 },
+        { "Skill(deploy)", "Skill", "{\"skill\":\"deploy2\"}", NULL, 0, 0 },
+        /* the bare command, the place of a search, the other tools */
+        { "Bash(ls *)", "run", "ls", NULL, 1, 1 },
+        { "Bash(ls *)", "run", "lsof", NULL, 0, 0 },
+        { "Bash(git push *)", "run", "git push", NULL, 1, 1 },
+        { "Bash(git push *)", "run", "git pushx", NULL, 0, 0 },
+        { "Glob(./secrets/**)", "glob", "*.key", "{\"pattern\":\"*.key\",\"path\":\"secrets/a\"}", 1, 0 },
+        { "TodoWrite", "todo.write", "{}", NULL, 1, 1 },
+        { "TaskOutput", "wait_agent", "all", "{}", 1, 1 },
+        { "TaskStop", "stop_agent", "a", "{}", 1, 1 },
+        { "KillShell", "terminal.stop", "proc-1", "{}", 1, 1 },
+        { "BashOutput", "terminal.read", "proc-1", "{}", 1, 1 },
+        { "LS", "list", ".", "{}", 1, 1 },
+        { "LS", "read", "a", "{}", 0, 0 },
+    };
+    static Config c;
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++)
+        for (int list = 0; list < 3; list++) {
+            config_defaults(&c);
+            PermRuleSet *set = list == 0 ? &c.perm_deny : list == 1 ? &c.perm_ask : &c.perm_allow;
+            if (config_perm_add(set, T[i].rule, PERM_SRC_RUNTIME) != 0) continue;
+            PermDecision want = list == 2 ? (T[i].allow ? PERM_ALLOW : PERM_NONE)
+                              : !T[i].deny ? PERM_NONE : list == 0 ? PERM_DENY : PERM_ASK;
+            PermDecision got = perm_evaluate_call(&c, "/p", T[i].tool, T[i].arg, T[i].input);
+            if (got == want) continue;
+            fprintf(stderr, "FAIL %s rule %s, call %s %s %s: %s\n",
+                    list == 0 ? "deny" : list == 1 ? "ask" : "allow", T[i].rule, T[i].tool,
+                    T[i].arg, T[i].input ? T[i].input : "", perm_decision_name(got));
+            fails++;
+        }
+}
+
+/* A rule that cannot work is named; one that works is not. */
+static void test_rule_problems(void) {
+    static const struct { const char *list, *rule; int bad; } T[] = {
+        { "deny", "Bash(", 1 }, { "deny", "Bsh(ls)", 1 }, { "ask", "WebFech", 1 },
+        { "deny", "WebFetch(example.com)", 1 }, { "deny", "WebFetch(domain:https://a.test/x)", 1 },
+        { "deny", "WebFetch(domain:a.test:80)", 1 }, { "deny", "WebFetch(url:https://a.test)", 1 },
+        { "deny", "Bash(command:ls)", 1 }, { "deny", "Read(file_path:a)", 1 },
+        { "deny", "Agent(model:opus)", 1 }, { "deny", "Agent(Explorr)", 1 },
+        { "deny", "mcp__docs(env:prod)", 1 }, { "deny", "mcp__docs__*(env:prod)", 1 },
+        { "allow", "mcp__docs__get(env:prod)", 1 }, { "allow", "*", 1 }, { "allow", "mcp__*", 1 },
+        { "allow", "Agent(subagent_type:Explore)", 1 }, { "ask", "Cd(/x)", 1 },
+        { "deny", "TodoWrite(x)", 1 },
+        { "deny", "Bash", 0 }, { "deny", "Bash(ls *)", 0 }, { "deny", "Bash(git diff:*)", 0 },
+        { "deny", "Bash(command:*)", 0 }, { "allow", "Bash(timeout:*)", 0 },
+        { "deny", "Bash(run_in_background:true)", 0 }, { "deny", "*", 0 },
+        { "deny", "WebFetch(domain:*.a.test)", 0 }, { "deny", "WebFetch(domain:[::1])", 0 },
+        { "allow", "WebFetch(https://a.test/*)", 0 }, { "deny", "WebSearch", 0 },
+        { "deny", "Agent(Explore)", 0 }, { "deny", "Agent(coder)", 0 }, { "deny", "Task", 0 },
+        { "deny", "mcp__docs", 0 }, { "deny", "mcp__docs__get(env:prod)", 0 }, { "deny", "mcp__*", 0 },
+        { "allow", "mcp__docs__*", 0 }, { "allow", "mcp__docs", 0 }, { "allow", "Skill(deploy *)", 0 },
+        { "deny", "Read(./.env)", 0 }, { "deny", "Edit(/src/**)", 0 }, { "deny", "Cd(~/x)", 0 },
+        { "allow", "NoSuchTool", 0 }, { "deny", "Glob(./a)", 0 }, { "deny", "MultiEdit", 1 },
+    };
+    char why[200];
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+        int bad = perm_rule_problem(T[i].list, T[i].rule, why, sizeof why);
+        if (bad == T[i].bad && !!why[0] == bad) continue;
+        fprintf(stderr, "FAIL %s rule %s: %s\n", T[i].list, T[i].rule, bad ? why : "not named");
+        fails++;
+    }
+    /* what could not be read at all is kept to be named, and once only */
+    static Config c;
+    config_defaults(&c);
+    const char *file = "/tmp/fdx-test-perm-rules.json";
+    FILE *f = fopen(file, "w");
+    fputs("{\"permissions\":{\"deny\":[\"Bash(\",7,\"Bsh\",\"Read(a)\"],\"ask\":\"Bash\"}}", f);
+    fclose(f);
+    setenv("FDX_SETTINGS", file, 1);
+    c.permissions_only = 1;
+    config_load_settings(&c, NULL, PROJECT_UNTRUSTED);
+    config_load_settings(&c, NULL, PROJECT_UNTRUSTED);
+    unsetenv("FDX_SETTINGS");
+    unlink(file);
+    Sb b; sb_init(&b);
+    CHECK(perm_rules_report(&c, &b) == 4);
+    CHECK(b.s && strstr(b.s, "deny rule Bash( ") && strstr(b.s, "deny rule Bsh ") &&
+          strstr(b.s, "ask rule (not a list of rules)") && !strstr(b.s, "Read(a)"));
+    sb_free(&b);
+}
+
+/* Cd rules: where /cd may go */
+static void test_cd_rules(void) {
+    char base[] = "/tmp/fdxcdXXXXXX", at[300];
+    CHECK(mkdtemp(base) != NULL);
+    char *real = realpath(base, NULL);
+    static const char *const DIRS[] = { "p", "p/sub", "p/sub/deep", "out" };
+    for (int i = 0; i < 4; i++) { snprintf(at, sizeof at, "%s/%s", real, DIRS[i]); CHECK(mkdir(at, 0700) == 0); }
+    snprintf(at, sizeof at, "%s/p/link", real);
+    CHECK(symlink("../out", at) == 0);
+    static const struct { const char *deny, *allow, *to; int refused; } T[] = {
+        { NULL, NULL, "out", 0 }, { "Cd", NULL, "p", 1 },
+        { "Cd(/%s/out)", NULL, "out", 1 }, { "Cd(/%s/out)", NULL, "p", 0 },
+        { "Cd(/%s/out)", NULL, "p/link", 1 }, { "Cd(./link)", NULL, "p/link", 1 },
+        { "Cd(/sub)", NULL, "p/sub", 1 }, { "Cd(/sub)", NULL, "p/sub/deep", 0 },
+        { "Cd(/sub/*)", NULL, "p/sub/deep", 1 }, { "Cd(/sub/**)", NULL, "p/sub", 1 },
+        { "Cd(/**)", NULL, "p/sub/deep", 1 }, { "Cd(/**)", NULL, "out", 0 },
+        { NULL, "Cd(/**)", "p/sub", 0 }, { NULL, "Cd(/**)", "out", 1 },
+        { NULL, "Cd(/**)", "p/link", 1 }, { NULL, "Cd", "out", 0 },
+        { "Cd(/sub)", "Cd(/**)", "p/sub", 1 },
+    };
+    static Config c;
+    char root[300], rule[600], to[400];
+    snprintf(root, sizeof root, "%s/p", real);
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+        config_defaults(&c);
+        for (int l = 0; l < 2; l++) {
+            const char *r = l ? T[i].allow : T[i].deny, *at_s = r ? strstr(r, "%s") : NULL;
+            if (!r) continue;
+            if (at_s) snprintf(rule, sizeof rule, "%.*s%s%s", (int)(at_s - r), r, real, at_s + 2);
+            else snprintf(rule, sizeof rule, "%s", r);
+            CHECK(config_perm_add(l ? &c.perm_allow : &c.perm_deny, rule, PERM_SRC_RUNTIME) == 0);
+        }
+        snprintf(to, sizeof to, "%s/%s", real, T[i].to);
+        if (perm_cd_refused(&c, root, to) == T[i].refused) continue;
+        fprintf(stderr, "FAIL /cd %s with deny %s, allow %s\n", T[i].to,
+                T[i].deny ? T[i].deny : "-", T[i].allow ? T[i].allow : "-");
+        fails++;
+    }
+    unlink(at);
+    for (int i = 3; i >= 0; i--) { snprintf(at, sizeof at, "%s/%s", real, DIRS[i]); rmdir(at); }
+    rmdir(real);
+    free(real);
+}
+
 int main(void) {
     {   /* a word of carriage returns at the end lies inside the text */
         ShellLine l;
@@ -320,6 +515,9 @@ int main(void) {
         CHECK(l.n == 1 && l.c[0].nw == 3 && l.c[0].w[2].off <= strlen(l.c[0].text));
         shell_line_free(&l);
     }
+    test_documented_rules();
+    test_rule_problems();
+    test_cd_rules();
     /* ---- rule syntax ---- */
     CHECK(config_perm_valid("Bash"));
     CHECK(config_perm_valid("*"));
