@@ -381,6 +381,9 @@ def render_main():
         send(app, "hello\r", 0.5)
         assert wait_for(app, "On the simulated backend", 16.0), "greet response"
         assert wait_for(app, "Ctrl+C interrupts me at any time.", 16.0), "greet complete"
+        # the last line can be on screen before the turn has ended; the next
+        # message would then be queued, which adds a line to later screens
+        assert wait_for(app, "\u2713", 16.0), "greet turn ended"
         settle(app)
         goldens["03-user-message"] = frame(app)
 
