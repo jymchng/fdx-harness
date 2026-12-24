@@ -1,0 +1,34 @@
+  line, a long line, a long line, a long line, a long line,
+  a long line, a long line, a long line, a long line, a long
+  line, a long line, a long line, a long line, a long line,
+  a long line,
+
+[1m[36m● [0mok
+[1m> [0mbeta-word please
+
+[1m[36m● [0mok
+[1m> [0mgamma-word please
+
+[1m[36m● [0mok
+[1m> [0mdelta-word please
+
+[1m[36m● [0mok
+[1m> [0mafter-word
+
+[1m[36m● [0mok
+[2m[90m· Context anthropic · m[0m
+[2m[90m  system prompt 250 tok (est.)[0m
+[2m[90m  memory files 0 tok (est.)[0m
+[2m[90m  tools 2938 tok (est.)[0m
+[2m[90m  messages 4327 tok (est.) (10 in history)[0m
+[2m[90m  -----------------------------[0m
+[2m[90m  last request 1 input tok (provider-reported)[0m
+[2m[90m  used 1 tok of 14000 (0%) · measured[0m
+[2m[90m  free 13999 tok[0m
+[2m[90m  autocompact off[0m
+[2m[90m  prompt cache last request: 1 prompt, 0 read, 0 written[0m
+[2m[90m  /compact frees space; /clear starts fresh.[0m
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

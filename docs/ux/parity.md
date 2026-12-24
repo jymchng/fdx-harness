@@ -440,7 +440,7 @@ is likely to set.
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
 | Checkpoints: conversation and files | same | `test_rewind` |
-| Compaction by itself, and by hand | same | golden 44 |
+| Compaction by itself, and by hand | same | golden 44; a resume keeps it: `test_resume_compacted.py` |
 | Extended thinking, effort | missing | card 372 |
 | Prompt cache | same | `test_prompt_cache` |
 | Output styles | missing | card 383 |

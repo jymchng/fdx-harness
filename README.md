@@ -114,7 +114,10 @@ Requires a POSIX system (Linux/macOS), a UTF-8 terminal, a C17 compiler and pthr
 - **Nothing stays behind silently.** On exit fdx prints the sessions that are
   still running. A finished session that nobody has been attached to for
   `idle_stop_minutes` (60) ends its process; the conversation stays on disk
-  and `fdx --resume <id>` continues it, with the model's memory of it. Work,
+  and `fdx --resume <id>` continues it, with the model's memory of it: after a
+  compaction the summary and what came after it, while the screen shows it all.
+  The todo list and the permission mode come back too, except that bypassing
+  the permissions has to be asked for again; `fdx -p` sets its own mode. Work,
   an open question or a background command keeps a session alive.
 - **Roles.** Each session serves one controller (send/interrupt/approve),
   any number of observers (read + subscribe), and administrators (lifecycle

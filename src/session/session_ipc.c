@@ -532,6 +532,9 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         } else if (provider_compact(a->prov, focus, resp) != 0) {
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "unsupported", "provider keeps no compactable history");
+        } else if (j_as_bool(j_obj_get(resp, "compacted"), 0)) {
+            agent_set_summary(a, j_as_str(j_obj_get(resp, "summary"), ""),
+                              (int)j_as_long(j_obj_get(resp, "from_message"), 0));
         }
 
     } else if (!strcmp(method, "session.set_model")) {
@@ -577,6 +580,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             respond_error(cl, rid, "denied", "auto mode is disabled by settings");
         } else {
             mgr_set_mode(&s->mgr, mode);
+            if (s->eng) engine_terms_save(s->eng);
             j_obj_set(resp, "mode", j_str(agent_mode_str(mode)));
             JVal *evpl = j_obj();
             j_obj_set(evpl, "mode", j_str(agent_mode_str(mode)));

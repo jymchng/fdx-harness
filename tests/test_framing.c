@@ -5,11 +5,50 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
 
+/* The other side: it begins to read when the sender's socket is long full. */
+static void *read_late(void *arg) {
+    int fd = *(int *)arg;
+    size_t *total = xmalloc(sizeof *total);
+    char buf[4096];
+    ssize_t n;
+    *total = 0;
+    msleep(200);
+    while ((n = read(fd, buf, sizeof buf)) > 0) *total += (size_t)n;
+    return total;
+}
+
+/* A client's socket does not block. A frame larger than its buffer, which is
+ * small on macOS, must wait for the reader and not be given up. */
+static void test_small_socket_buffer(void) {
+    enum { LEN = 300000 };
+    int sv[2], small = 4096;
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    CHECK(setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &small, sizeof small) == 0);
+    CHECK(fcntl(sv[0], F_SETFL, fcntl(sv[0], F_GETFL) | O_NONBLOCK) == 0);
+    char *text = xmalloc(LEN);
+    memset(text, 'x', LEN);
+    pthread_t th;
+    void *total = NULL;
+    CHECK(pthread_create(&th, NULL, read_late, &sv[1]) == 0);
+    CHECK(fr_send_frame(sv[0], text, LEN, LEN) == 0);
+    close(sv[0]);
+    pthread_join(th, &total);
+    CHECK(total && *(size_t *)total == LEN + 4);
+    free(total);
+    free(text);
+    close(sv[1]);
+}
+
 int main(void) {
+    test_small_socket_buffer();
     /* encode + single feed */
     Sb sb; sb_init(&sb);
     fr_encode(&sb, "{\"x\":1}", 8);

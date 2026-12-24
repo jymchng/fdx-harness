@@ -1,0 +1,34 @@
+  a long line, a long line, a long line, a long line, a long
+  line, a long line, a long line, a long line, a long line,
+  a long line, a long line, a long line, a long line, a long
+  line, a long line, a long line, a long line, a long line,
+  a long line, a long line, a long line, a long line, a long
+  line, a long line, a long line, a long line, a long line,
+  a long line, a long line, a long line, a long line, a long
+  line, a long line, a long line, a long line, a long line,
+  a long line, a long line, a long line, a long line, a long
+  line, a long line, a long line, a long line, a long line,
+  a long line, a long line, a long line, a long line, a long
+  line, a long line, a long line, a long line, a long line,
+  a long line, a long line, a long line, a long line, a long
+  line, a long line, a long line, a long line, a long line,
+  a long line, a long line, a long line, a long line, a long
+  line, a long line, a long line, a long line, a long line,
+  a long line, a long line, a long line, a long line, a long
+  line, a long line, a long line, a long line, a long line,
+  a long line,
+
+● ok
+> beta-word please
+
+● ok
+> gamma-word please
+
+● ok
+> delta-word please
+
+● ok
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
