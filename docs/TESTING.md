@@ -45,16 +45,15 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 
 ## Platforms
 
-CI runs everything on Linux x64. On Linux arm64 and on macOS (Intel) it runs
-all suites, `make install-check`, `make mock-check` and `make smoke`. The arm64
-build for Macs is compiled and its signature checked there, not run; the
-`mac-arm64-check` workflow, started by hand, does that for a release. Left out:
+CI runs everything on Linux x64. On Linux arm64 it runs all suites,
+`make install-check`, `make mock-check` and `make smoke`; `make visual-check` is
+left out there, because the golden frames are the same on every platform.
 
-| Not run | Where | Reason |
-| --- | --- | --- |
-| `make visual-check` | arm64, macOS | the golden frames are the same on every platform; once is enough |
-| `test_sweep`: listener with a full backlog | macOS | the kernel refuses that `connect()` as if nobody listened |
-| the memory figure of `pty_file_picker.py --bench` | macOS | read from `/proc`; not part of `make smoke` |
+There are no tests on a Mac. After a release is out, `release-mac.yml` builds its
+files for Macs, checks the signature of the arm64 ones and starts the Intel one.
+Nothing more is known of them. Some tests skip on macOS what cannot work there:
+in `test_sweep` the listener with a full backlog, whose `connect()` the kernel
+refuses, and the memory figure of `pty_file_picker.py --bench`, read from `/proc`.
 
 `make tests` only builds the suites. `make test RUN="perl -e 'alarm 180; exec @ARGV'"` stops a suite that hangs.
 
