@@ -1684,7 +1684,7 @@ static void test_skill_by_person(int anthropic) {
         CHECK(count(t[1], "BODY-OF-OTHER") == 1);
         for (size_t i = 0; i < n; i++) free(t[i]);
     }
-    CHECK(shows(&r, "Loaded skill other (not supported, without effect: effort)"));
+    CHECK(shows(&r, "Loaded skill other"));
 
     /* its own agent: its own history, model and rules; the result comes back */
     CHECK(run_item(&r, "{\"skill\":\"away\"}"));

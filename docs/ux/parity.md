@@ -47,7 +47,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/debug` | partly | prints paths, versions and the log file; does not look for the problem (`src/app.c:2819`) |
 | `/diff` | same | `src/app.c:4033` |
 | `/doctor` | partly | a few facts about runtime and config; no checks of settings, no repairs (`src/app.c:2798`) |
-| `/effort` | missing | run: unknown command; card 372 |
+| `/effort` | partly | levels, `auto`, `status`, saved for the model or for the session only; no `ultracode`, not in `-p` (`tests/test_effort.c`, `tests/test_thinking.py`) |
 | `/exit` | partly | leaves the session running, as fdx sessions are processes of their own (`src/app.c:4419`) |
 | `/export` | partly | writes a file, replaces an existing one, no dialog (`src/app.c:3179`) |
 | `/fewer-permission-prompts` | missing | |
@@ -168,7 +168,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--include-partial-messages` | partly | text, not the input of tools (`test_print_mode.py` partial) |
 | `--include-hook-events`, `--replay-user-messages`, `--forward-subagent-text`, `--prompt-suggestions` | missing | |
 | `--permission-prompt-tool`, `--permission-prompts` | missing | |
-| `--effort` | missing | card 372 |
+| `--effort` | partly | `ultracode` works as `xhigh`, with a warning (`test_thinking.py` order_of_levels) |
 | `--agent`, `--agents` | missing | card 368 |
 | `--fork-session` | same | `tests/pty_command_line.py`; `/fork` and `/branch`: card 377 |
 | `--worktree`, `--tmux` | missing | card 380 |
@@ -302,11 +302,12 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | `name`, `description`, `argument-hint`, `arguments`, `user-invocable` | same | `test_skills` |
 | `disable-model-invocation`, `allowed-tools`, `disallowed-tools` | partly | `allowed-tools` of a project's skill needs a trusted directory in `fdx -p` too; a `/name` in the middle of a message does not let the model run a skill that is only for the user |
 | `when_to_use`, `model`, `context`, `agent`, `background`, `paths` | same | `test_skills`, `test_agent_loop`; own agents for `agent`: card 368 |
-| `effort`, `hooks`, `shell: powershell` | missing | named as without effect where the skill is used and in `/skills`; `effort`: card 372 |
+| `effort` | same | `test_thinking.py` commands_hooks_and_skills |
+| `hooks`, `shell: powershell` | missing | named as without effect where the skill is used and in `/skills` |
 | `metadata`, `license`, `compatibility` | same | information only |
 | `$ARGUMENTS`, `$ARGUMENTS[N]`, `$N`, `$name` | same | `test_skills` |
 | `${CLAUDE_SESSION_ID}`, `${CLAUDE_SKILL_DIR}`, `${CLAUDE_PROJECT_DIR}` | same | `test_skills` |
-| `${CLAUDE_EFFORT}` | missing | named as without effect; card 372 |
+| `${CLAUDE_EFFORT}` | same | `test_thinking.py` commands_hooks_and_skills |
 | `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}` | missing | no plugins |
 | `` !`command` `` | same | follows the permission rules; what would ask does not run (`test_agent_loop`) |
 | Skills that come with the program | missing | |
@@ -375,7 +376,9 @@ managed settings, and `/doctor` names the keys without effect.
 | `sandbox` with all its keys, `availableModels`, `availableModelsMatch`, `deniedModels`, `enforceAvailableModels`, `skillOverrides` | missing | named with a warning when set (`UNREAD` in `src/config.c`); `sandbox.failIfUnavailable` stops the start |
 | `disabledMcpjsonServers` | same | from any settings file; `test_mcp` |
 | `enableAllProjectMcpServers`, `enabledMcpjsonServers` | same | from your own settings only; `test_mcp`, `tests/pty_mcp_json.py` |
-| `effortLevel`, `maxEffortLevel`, `alwaysThinkingEnabled`, `showThinkingSummaries`, `modelSettings` | missing | card 372 |
+| `effortLevel`, `maxEffortLevel`, `alwaysThinkingEnabled` | same | `test_thinking.py` order_of_levels, thinking_off |
+| `modelSettings` | partly | `effortLevel` and `maxEffortLevel` |
+| `showThinkingSummaries` | partly | the summaries are asked for, the screen does not show them yet; card 372 |
 | `fallbackModel` | same | `test_print_mode.py` fallback |
 | `modelPricing` | partly | read from the settings of the person, fdx has no managed ones (`test_config`, `test_prompt_cache`) |
 | `outputStyle` | missing | card 383 |
@@ -430,7 +433,7 @@ is likely to set.
 | `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` | missing | card 379 |
 | `BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`, `BASH_MAX_OUTPUT_LENGTH`, `CLAUDE_ENV_FILE` | missing | card 376 |
 | `CLAUDE_CONFIG_DIR` | partly | settings, skills and commands; fdx writes nothing there |
-| `CLAUDE_CODE_EFFORT_LEVEL` | missing | card 372 |
+| `CLAUDE_CODE_EFFORT_LEVEL`, `CLAUDE_CODE_SUBAGENT_EFFORT`, `MAX_THINKING_TOKENS`, `CLAUDE_CODE_DISABLE_THINKING`, `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | same | `test_thinking.py` |
 | `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | missing | always 8192 (`src/agent/provider_http.c:55`); card 379 |
 | `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT` | partly | default 30 s with `-p`, 5 s in a session; card 379 |
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `API_TIMEOUT_MS` | missing | card 379 |
@@ -443,7 +446,7 @@ is likely to set.
 | --- | --- | --- |
 | Checkpoints: conversation and files | same | `test_rewind` |
 | Compaction by itself, and by hand | same | golden 44; a resume keeps it: `test_resume_compacted.py` |
-| Extended thinking, effort | missing | card 372 |
+| Extended thinking, effort | partly | asked for, sent back unchanged, dropped when refused (`test_thinking.py`); not shown on the screen yet: card 372 |
 | Prompt cache | same | `test_prompt_cache` |
 | Output styles | missing | card 383 |
 | Status line from a command | missing | card 378 |

@@ -758,12 +758,15 @@ static char **hook_env(const HookCall *call) {
     extern char **environ;
     size_t cap = 0, n = 0;
     for (char **e = environ; e && *e; e++) cap++;
-    char **env = xcalloc(cap + 3, sizeof *env);
+    char **env = xcalloc(cap + 4, sizeof *env);
     for (char **e = environ; e && *e && n < cap; e++)
-        if (!env_sensitive(*e) && !env_is(*e, "CLAUDE_PROJECT_DIR") && !env_is(*e, "CLAUDE_ENV_FILE"))
+        if (!env_sensitive(*e) && !env_is(*e, "CLAUDE_PROJECT_DIR") && !env_is(*e, "CLAUDE_ENV_FILE") &&
+            !env_is(*e, "CLAUDE_EFFORT"))
             env[n++] = xstrdup(*e);
     const char *project = call->project ? call->project : call->cwd;
     if (project) env[n++] = xstrdupf("CLAUDE_PROJECT_DIR=%s", project);
+    const char *effort = j_as_str(j_obj_get(j_obj_get(call->input, "effort"), "level"), "");
+    if (*effort) env[n++] = xstrdupf("CLAUDE_EFFORT=%s", effort);
     if (call->env_file) env[n++] = xstrdupf("CLAUDE_ENV_FILE=%s", call->env_file);
     return env;
 }

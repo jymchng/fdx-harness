@@ -105,7 +105,8 @@ fdx's `/new` creates a session.
 | `/vim [on\|off]` | editor vim layer: counts, `r/c/o/O/gg/G`, char/line visual with `o` swap, registers (`"a`-`"z`, `"+`/`"*`), `.` repeat, text objects (`iw`, `aw`, `i"`, `a(`, …), motions, `x`, `dd`/`dw`, `yy`/`yw`, `p`, `u`, `i`/`a` | Equivalent (subset) |
 | `/rewind` | checkpoint picker over user messages: restores the conversation and (toggle) the file changes made since; also opened by fast double Esc on empty input. Code restore covers checkpoints of the running session process | Equivalent |
 | `:emoji:` shortcodes | curated set expanded in agent input (`ux_emoji_expand`); typing `:smi` opens a filtered glyph popup (Tab/Enter complete, Esc cancels), searchable by name/glyph/category with recent-first grouping; unknown codes stay literal | Equivalent |
-| `/usage` `/cost` `/login` `/logout` `/upgrade` `/teleport` `/remote-control` `/mobile` `/fast` `/effort` | Anthropic-account / provider-specific — no fdx equivalent (provider-independent runtime) | N/A |
+| `/usage` `/cost` `/login` `/logout` `/upgrade` `/teleport` `/remote-control` `/mobile` `/fast` | Anthropic-account / provider-specific — no fdx equivalent (provider-independent runtime) | N/A |
+| `/effort [level\|auto\|status]` | how much the model thinks: a choice of its levels, saved for the model or (`s`, and always `max`) for the session ([details](cli-reference.md#thinking-and-effort)) | Equivalent, no `ultracode` |
 | `/hooks` | read-only listing of the hooks configured in settings.json (see `docs/ux/hooks-reference.md`) | Exact |
 | `/install-github-app` `/ide` `/mcp` `/plugin` `/chrome` | integrations fdx does not have | N/A |
 | `/code-review` `/security-review` `/review` | fdx executes an adversarial review in its engine (`/diff` + review surface); not a bundled-skill clone | Adapted |

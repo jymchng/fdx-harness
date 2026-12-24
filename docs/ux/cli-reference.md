@@ -56,6 +56,7 @@ Print mode in detail: `headless-sdk-reference.md`.
 | `--tools <list>` | the built-in tools the model has: `"Bash,Read"`, `""` for none, `default` |
 | `--disable-slash-commands` | no skills and no commands |
 | `--bare` | no hooks, skills, commands, MCP servers or memory files; only Bash, Read and Edit |
+| `--effort <level>` | how much the model thinks: `low`, `medium`, `high`, `xhigh`, `max` |
 | `--fallback-model <list>` | models to go on with when the model is overloaded or not available |
 | `-v`, `--version`; `-h`, `--help` | |
 | `--verbose` | accepted; `stream-json` output is complete without it |
@@ -119,6 +120,54 @@ was allowed.
   `default` is the configured model. A wrong key, a rate limit, a network error
   and a compaction do not switch. A project may set the list, as it may set
   `model`; the last file that has the key gives the whole list.
+
+## Thinking and effort
+
+fdx knows from the name of a Claude model what it can do, and asks it for the
+same as Claude Code does: adaptive thinking and an effort level from 4.6 on, a
+thinking budget for the older 4.x models, nothing for others. Thinking is never
+part of an answer. It goes back to the model unchanged with the results of its
+tools, and it is dropped when the system prompt or the tools change, after a
+compaction and at another address.
+
+The level is the first of these that is given:
+
+1. `CLAUDE_CODE_EFFORT_LEVEL`; `auto` sends none
+2. `effort` of a skill, until the prompt ends; for subagents
+   `CLAUDE_CODE_SUBAGENT_EFFORT`
+3. `/effort` in this session
+4. `--effort`
+5. the settings: `modelSettings.<model>.effortLevel`, then `effortLevel` (`low`
+   to `xhigh`). `effortLevel` of your own file does not count for models whose
+   default is `medium`: save one for the model instead, as `/effort` does
+6. the model's default: `medium` for Opus, Sonnet and Haiku 5.5 and later and
+   Fable 5.2, `xhigh` for Opus 4.7, else `high`
+
+`maxEffortLevel`, for all models or in `modelSettings`, limits every one of
+them, the lowest of all files counts. A level the model does not have becomes
+the next lower one. A new level counts from the next message on.
+
+- **`/effort`** opens the levels of the model: Enter saves the choice for this
+  model in your settings, `s` keeps it to the session, as `max` always is.
+  `/effort high`, `/effort auto`, `/effort status`.
+- **`ultrathink`** in a prompt asks the model to think it through. Typed in the
+  terminal, outside quotes, brackets and paths, it also raises that prompt to
+  `xhigh` on the models with the default `medium` and Fable 5.1.
+  `CLAUDE_CODE_DISABLE_ULTRATHINK=1` turns it off.
+- **Thinking off**, on the models that allow it: `alwaysThinkingEnabled: false`
+  or `MAX_THINKING_TOKENS=0`. A number there is the budget of the older models.
+  `CLAUDE_CODE_DISABLE_THINKING=1` leaves the field out.
+- **Room for the answer.** `max_tokens` is 64000 for models with adaptive
+  thinking, 32000 for those with a budget, of which 8192 stay for the answer,
+  and 8192 for models that do not think. `CLAUDE_CODE_MAX_OUTPUT_TOKENS` sets it.
+- **OpenAI-compatible providers** get `reasoning_effort`, and only when you
+  chose a level. `max` is `xhigh` where the model has it, else `high`.
+- **A provider that refuses** the level or the thinking field gets the request
+  once more without it. The session remembers that for the model.
+- Commands and hooks get `CLAUDE_EFFORT`, hooks also `effort.level` in their
+  input, skills `${CLAUDE_EFFORT}`.
+
+fdx has no `ultracode`: `--effort ultracode` warns and works at `xhigh`.
 
 ## No option is ignored
 

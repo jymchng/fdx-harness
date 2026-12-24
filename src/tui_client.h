@@ -79,10 +79,20 @@ typedef struct TuiSession {
     /* bounded automatic respawn when the process dies unexpectedly */
     Respawn respawn;
     int exited_cleanly;       /* session.shutdown seen: leave it stopped */
+    int asked_stop;             /* the person interrupted this turn here */
     char retry_note[160];     /* "retrying in 3s · attempt 2/3 · HTTP 429", for the status row */
     int lost;                 /* the process went away while we were attached */
     int lost_told;            /* ... and the conversation says so */
 } TuiSession;
+
+/* what session.set_effort answers */
+typedef struct {
+    char model[128];
+    unsigned levels;          /* bit (1 << EFFORT_*) of each level the model has */
+    int level;                /* what the next message gets, 0 = none is sent */
+    int wanted;               /* before the caps and the limits of the model */
+    int from;                 /* EffortFrom */
+} TuiEffort;
 
 /* allocate an unattached record (metadata only) */
 TuiSession *tui_new(const char *id, const char *project, const char *task, pid_t pid);
@@ -139,6 +149,8 @@ int  tui_set_mode(TuiSession *t, const char *mode);
 /* Add a "deny" or "ask" rule to a running session, attached or not, which
  * decides on its own about calls it never asks for. 0 when it took the rule. */
 int  tui_add_rule(TuiSession *t, const char *socket_path, const char *list, const char *rule);
+/* Set the effort of the attached session, a level or "auto"; NULL: only ask. */
+int  tui_effort(TuiSession *t, const char *level, TuiEffort *out);
 /* Push the auto-compaction threshold (0 = off) to the attached session. */
 int  tui_set_autocompact(TuiSession *t, int pct);
 /* Push a theme to one running session; force also replaces its override. */

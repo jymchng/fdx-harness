@@ -20,6 +20,7 @@
 #include "agent.h"
 #include "provider.h"
 #include "usage.h"
+#include "provider_http.h"
 #include "../runopts.h"
 #include "tools.h"
 #include "mcp.h"
@@ -100,6 +101,7 @@ typedef struct {
     /* the terms of the running prompt, from the skills used in it */
     TurnRules *rules;  /* or NULL */
     char *model;       /* or NULL: the session's */
+    int effort;        /* EFFORT_*, 0 = the session's */
     SkillSet skills;   /* as found at the start of the prompt */
     int skills_new;    /* one more is available since the model was told */
 } EngCtx;
@@ -1058,7 +1060,8 @@ static void skill_row(EngCtx *c, const char *summary, const char *detail, ActSta
 }
 
 static SkillVars skill_vars(EngCtx *c) {
-    return (SkillVars){ c->mgr->root, c->mgr->eng ? c->mgr->eng->session_id : NULL };
+    return (SkillVars){ c->mgr->root, c->mgr->eng ? c->mgr->eng->session_id : NULL,
+                        effort_name(provider_effort_now(c->a->prov)) };
 }
 
 /* May what this skill says loosen a rule or start a command? What comes with
@@ -1294,6 +1297,7 @@ static char *skill_open(EngCtx *c, const Skill *sk, const char *args, int by_use
         *item = prompt_item(text, &own->allow, &c->rules->deny);
         char *model = sk->model ? skill_model(c, sk->model, notes) : NULL;
         if (model) j_obj_set(*item, "model", j_str(model));
+        if (sk->effort) j_obj_set(*item, "effort", j_num(sk->effort));
         free(model);
     }
     free(own);
@@ -1403,6 +1407,7 @@ static int eng_skill_tool(EngCtx *c, const char *args, char **out, size_t *outle
         if (!text) said = xstrdup(*err ? err : "the skill's agent did not start");
     } else if (text) {
         skill_loaded_row(c, sk, text, &notes);
+        if (sk->effort) c->effort = c->ops.effort = sk->effort;     /* for the rest of the turn */
     }
     j_free(item);
     sb_free(&notes);
@@ -1435,6 +1440,7 @@ static char *prompt_from_item(EngCtx *c, const char *json) {
                                 j_as_str(j_arr_get(l, i), ""), PERM_SRC_RUNTIME);
         }
         if (model) c->model = xstrdup(model);
+        c->effort = (int)j_as_long(j_obj_get(in, "effort"), 0);
         prompt = xstrdup(j_as_str(j_obj_get(in, "text"), ""));
         j_free(in);
         return prompt;
@@ -1468,6 +1474,7 @@ static char *prompt_from_item(EngCtx *c, const char *json) {
         }
     } else if (text) {
         if (sk->model) c->model = skill_model(c, sk->model, &notes);
+        if (sk->effort) c->effort = sk->effort;
         skill_loaded_row(c, sk, text, &notes);
     }
     if (why) {
@@ -1493,6 +1500,7 @@ static void turn_reset(EngCtx *c) {
     c->ops.model = NULL;
     free(c->model);
     c->model = NULL;
+    c->effort = c->ops.effort = c->ops.ultrathink = 0;
 }
 
 /* ---- the list of skills for the model ---- */
@@ -1934,7 +1942,10 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         if (tmo > 600) tmo = 600;
         /* what the hooks of this session wrote into $CLAUDE_ENV_FILE */
         char *env = agent_hooks_env_file(c->mgr), *cmd = NULL;
-        if (env) cmd = xstrdupf(". '%s'\n%s", env, p);
+        const char *effort = effort_name(provider_effort_now(c->a->prov));
+        if (env || *effort)
+            cmd = xstrdupf("%s%s%s%s%s%s%s", *effort ? "export CLAUDE_EFFORT=" : "", effort, *effort ? "\n" : "",
+                           env ? ". '" : "", env ? env : "", env ? "'\n" : "", p);
         tr = tool_run_command(root, cmd ? cmd : p, tmo, &a->cancel, NULL);
         free(cmd);
         free(env);
@@ -3292,6 +3303,8 @@ next_prompt:
             c.held_prompt = NULL;
         }
         int refused = 0;
+        /* typed by the person, a word can ask for more; a script says it with --effort */
+        int ultra = is_lead(&c) && prompt[0] != AGENT_ITEM ? ultrathink_in(prompt) : 0;
         prompt = open_prompt(&c, prompt, &refused);
         if (!prompt) {
             if (c.a->cancel) break;
@@ -3299,6 +3312,8 @@ next_prompt:
             continue;
         }
         c.ops.model = c.model;
+        c.ops.effort = c.effort;
+        c.ops.ultrathink = ultra > 1 && c.cfg->print_mode ? 1 : ultra;
         int stop_active = 0;
         c.stop_rounds = 0;
         c.hook_stop = 0;

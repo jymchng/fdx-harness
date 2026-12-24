@@ -63,7 +63,7 @@ static int role_allows(ClientRole role, const char *method) {
         "session.set_mode",
         "session.add_rule",
         "session.add_dir", "session.remove_dir",
-        "session.set_autocompact",
+        "session.set_autocompact", "session.set_effort",
         "session.set_theme",
         "terminal.stop",
         "session.detach", "context.add_file", "context.add_attachment",
@@ -560,10 +560,15 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                     ok = 0; j_free(resp); resp = NULL;
                     respond_error(cl, rid, "unsupported", "provider keeps no compactable history");
                 } else if (j_as_bool(j_obj_get(resp, "compacted"), 0)) {
-                    agent_set_summary(a, j_as_str(j_obj_get(resp, "summary"), ""),
-                                      (int)j_as_long(j_obj_get(resp, "from_message"), 0));
-                    agent_hooks_post_compact(&s->mgr, NULL, "manual",
-                                             j_as_str(j_obj_get(resp, "summary"), ""));
+                    const char *summary = j_as_str(j_obj_get(resp, "summary"), "");
+                    agent_set_summary(a, summary, (int)j_as_long(j_obj_get(resp, "from_message"), 0));
+                    sagent_notice(s, FDX_COMPACTED_NOTE, summary);
+                    JVal *evpl = j_obj();
+                    j_obj_set(evpl, "text", j_str(FDX_COMPACTED_NOTE));
+                    j_obj_set(evpl, "detail", j_str(summary));
+                    sess_publish(s, "agent.compacted", evpl);
+                    j_obj_set(resp, "noted", j_bool(1));
+                    agent_hooks_post_compact(&s->mgr, NULL, "manual", summary);
                 }
                 free(all);
             }
@@ -673,6 +678,24 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             }
             j_obj_set(resp, "added_dirs", dirs_payload());
             if (did) j_obj_set(resp, "note", j_str(why));
+        }
+    } else if (!strcmp(method, "session.set_effort")) {
+        /* {level}: a name, or "auto". Without it: only what counts now. It holds
+         * from the next message on. */
+        const char *name = j_as_str(j_obj_get(pl, "level"), "");
+        int level = effort_parse(name);
+        if (*name && !level && strcmp(name, "auto")) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "bad_request", "unknown effort level");
+        } else {
+            if (*name) effort_pick(level ? level : EFFORT_AUTO);
+            EffortTerms t;
+            provider_effort(s->agent ? s->agent->prov : NULL, &t);
+            j_obj_set(resp, "effort", j_str(effort_name(t.level)));
+            j_obj_set(resp, "wanted", j_str(effort_name(t.wanted)));
+            j_obj_set(resp, "from", j_num(t.from));
+            j_obj_set(resp, "levels", j_num(t.levels));
+            j_obj_set(resp, "model", j_str(t.model));
         }
     } else if (!strcmp(method, "session.set_autocompact")) {
         int pct = (int)j_as_long(j_obj_get(pl, "pct"), -1);

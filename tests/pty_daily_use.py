@@ -7,6 +7,8 @@ terminal or left a process behind:
   long_first_prompt   the first prompt of a session reaches the model whole
   approval_on_attach  a question asked before the TUI attached is shown
   dead_session        a killed session frees the screen and keeps the prompt
+  marks_come_back     'Interrupted' and 'Compacted' are in their places after a
+                      restart, the summary behind ctrl+o
   hanging_model       Esc ends a silent request; the queued message goes next
   busy_model          a 429 shows the wait, the attempt and the reason
   resume_memory       the model still knows the conversation after a restart
@@ -59,7 +61,7 @@ class Model(http.server.BaseHTTPRequestHandler):
     """The last text picks the answer: `run: CMD` calls bash (`again: CMD` in
     the output of a command does it once more), `read: FILE` and
     `write: FILE` do that, `hang` says
-    nothing at all, `busy` gets a 429, `slowly` streams for a while, the rest is echoed."""
+    nothing at all, `column` puts a number on each line, `busy` gets a 429, `slowly` streams for a while, the rest is echoed."""
     requests = []
     release = threading.Event()
 
@@ -113,6 +115,8 @@ class Model(http.server.BaseHTTPRequestHandler):
                 call = {"index": 0, "id": "call_3", "type": "function",
                         "function": {"name": "Read", "arguments": args}}
                 self.chunk({"role": "assistant", "tool_calls": [call]}, "tool_calls")
+            elif re.search(r"\bcolumn$", text):
+                self.chunk({"content": "\n".join("row%d" % i for i in range(1, 9))}, "stop")
             elif "slowly" in text:
                 for i in range(100):
                     self.chunk({"content": "part %d " % i})
@@ -412,6 +416,45 @@ def test_dead_session(w):
     assert list(w.pids()) == [sid]
 
 
+def test_marks_come_back(w):
+    a = w.app()
+    sid = a.new_session("print a column")
+    a.see("row8")
+    lines = [x.strip(" ●") for x in a.text().split("\n")]
+    assert [x for x in lines if x.startswith("row")] == ["row%d" % i for i in range(1, 9)], a.text()
+    a.gone("esc to interrupt")
+    a.say("count slowly")
+    a.see("part 3 ")
+    a.keys("\x1b")
+    a.see("Interrupted")
+    a.gone("esc to interrupt")
+    a.say("go on")
+    a.see("ANSWER to go on")
+    a.gone("esc to interrupt")
+    a.say("/compact")
+    a.see("Compacted (ctrl+o to see full summary)")
+    a.say("after it")
+    a.see("ANSWER to after it")
+    a.gone("esc to interrupt")
+    a.say("/stop")
+    a.output_after_exit()
+    b = w.app("--resume", sid)
+    b.see("ANSWER to after it")
+    wanted = ["part 3 ", "Interrupted", "ANSWER to go on", "Compacted", "ANSWER to after it"]
+    found = re.findall("|".join(wanted), b.text())
+    assert found == wanted, "%s\n%s" % (found, b.text())
+    summary = b.text().split("full summary).", 1)[1].split("> after it")[0].strip()
+    assert not summary, "the summary shows without ctrl+o: " + summary
+    b.keys("\x0f")
+    b.until("the summary", lambda: b.text().split("full summary).", 1)[-1].split("> after it")[0].strip())
+    # notices are for the person: the model never gets them
+    b.keys("\x0f")
+    b.say("one more")
+    b.see("ANSWER to one more")
+    told = json.dumps(Model.requests[-1])
+    assert "Interrupted" not in told and "Compacted (" not in told, told[-1500:]
+
+
 def test_hanging_model(w):
     a = w.app()
     a.new_session("please hang")
@@ -480,14 +523,14 @@ def test_skills(w):
     os.makedirs(folder)
     path = os.path.join(folder, "SKILL.md")
     with open(path, "w") as f:
-        f.write("---\ndescription: Greets by name\neffort: high\n---\nSay hello to $ARGUMENTS.\n")
+        f.write("---\ndescription: Greets by name\nshell: powershell\n---\nSay hello to $ARGUMENTS.\n")
     a = w.app()
     sid = a.new_session("begin")
     a.see("ANSWER to")
     assert "- greet: Greets by name" in json.dumps(Model.requests[0]), user_texts(Model.requests[0])
     a.gone("esc to interrupt")
     a.say("/skills")
-    a.see("effort")
+    a.see("powershell")
     a.say("/greet Ada")
     a.see("Loaded skill greet")
     a.see("ANSWER to")

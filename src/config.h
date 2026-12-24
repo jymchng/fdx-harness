@@ -92,6 +92,7 @@ typedef struct UnreadSetting {
 /* What a model costs, in USD per million tokens ("modelPricing"). */
 enum { RATE_INPUT, RATE_OUTPUT, RATE_CACHE_READ, RATE_CACHE_WRITE, RATE_COUNT };
 #define FDX_MAX_RATES 32
+#define FDX_MAX_EFFORTS 48
 #define FDX_MAX_FALLBACK 3        /* as documented, further ones are ignored */
 typedef struct {
     char model[128];
@@ -99,6 +100,12 @@ typedef struct {
     long long_above;               /* a longer prompt costs long_usd, 0 = no such price */
     double long_usd[RATE_COUNT];
 } ModelRate;
+typedef struct {                   /* one entry of the effort settings (agent/effort.h) */
+    char model[96];                /* "" = every model */
+    unsigned char level, cap;      /* EFFORT_*, 0 = not given */
+    unsigned char source;          /* PERM_SRC_* */
+    int file;                      /* entries of one file have the same number */
+} EffortSetting;
 
 typedef struct Config {
     char theme[32];
@@ -221,6 +228,10 @@ typedef struct Config {
     char fallback[FDX_MAX_FALLBACK][64];   /* "default" is written out */
     int nrates;                    /* modelPricing.overrides */
     ModelRate rates[FDX_MAX_RATES];
+    int nefforts;                  /* effortLevel, maxEffortLevel, modelSettings */
+    EffortSetting efforts[FDX_MAX_EFFORTS];
+    int thinking_off;              /* alwaysThinkingEnabled: false */
+    int thinking_summaries;        /* showThinkingSummaries */
     double rate_multiplier;        /* modelPricing.multiplier, 0 = 1 */
     double skill_budget;           /* skillListingBudgetFraction, 0 = 0.01 */
     int project_held;
@@ -346,6 +357,8 @@ int config_setting_diff(const Config *c, int index, int beforeValue, const char 
  * preserving unknown keys. */
 int config_setting_save(const Config *c, int index, const char *path);
 /* Persists the chosen theme (atomic, preserves unknown keys). */
+/* The level saved for a model under modelSettings; level NULL removes it. */
+int config_effort_save(const char *path, const char *model, const char *level);
 int config_theme_save(const char *path, const char *theme);
 /* Persists (or clears, when tmpl is empty) the footer status-line template,
  * atomically and preserving unknown keys. */

@@ -29,6 +29,7 @@
 #include "auth.h"
 #include "trust.h"
 #include "agent/model_discovery.h"
+#include "agent/effort.h"
 #include "agent/sysprompt.h"
 
 #include <errno.h>
@@ -2051,6 +2052,71 @@ static void app_open_autocompact(App *ap) {
     ap->dirty = 1;
 }
 
+static void sys_msg_owned(App *ap, char *text) { sys_msg(ap, text); free(text); }
+
+/* Set the effort of this session and, unless it is only for the session, save
+ * it for the model. `level` 0: auto. */
+static void app_set_effort(App *ap, int level, int session_only) {
+    TuiEffort e;
+    const char *name = level ? effort_name(level) : "auto";
+    if (!ap->cur || tui_effort(ap->cur, name, &e) != 0) {
+        sys_msg_error(ap, "The effort level was not set: no session is attached, or it is an older one.");
+        return;
+    }
+    if (!e.levels) {
+        sys_msg_owned(ap, xstrdupf("%s has no effort levels.", e.model[0] ? e.model : "This model"));
+        return;
+    }
+    Sb b; sb_init(&b);
+    if (!level) sb_addf(&b, "Effort level: auto (currently %s)", e.level ? effort_name(e.level) : "the API's default");
+    else sb_addf(&b, "Effort level: %s", name);
+    if (e.from == FROM_ENV) sb_add(&b, " · CLAUDE_CODE_EFFORT_LEVEL is set and goes first");
+    if (level && !e.level) sb_addf(&b, " · %s refused the field, so none is sent", e.model);
+    else if (level && e.level != level) sb_addf(&b, " · the next message gets %s", effort_name(e.level));
+    if (level == EFFORT_MAX || (level && session_only)) {
+        sb_add(&b, " · this session only");
+    } else {
+        char path[1024], model[128];
+        perm_scope_path(ap, "user", path, sizeof path);
+        model_plain_name(e.model, model, sizeof model);
+        if (config_effort_save(path, model, level ? name : NULL) != 0)
+            sb_addf(&b, " · it could not be saved in %s", path);
+        else if (level) sb_addf(&b, " · saved for %s", model);
+    }
+    sys_msg(ap, b.s);
+    sb_free(&b);
+}
+
+/* /effort: the levels the model has. */
+static void app_open_effort(App *ap) {
+    static const char *const WHAT[] = { "", "fast and cheap", "balanced", "work that needs care",
+                                        "long, hard tasks", "this session only" };
+    TuiEffort e;
+    if (!ap->cur || tui_effort(ap->cur, NULL, &e) != 0) { sys_msg_error(ap, "No session attached."); return; }
+    if (!e.levels) { sys_msg_owned(ap, xstrdupf("%s has no effort levels.", e.model[0] ? e.model : "This model")); return; }
+    char **items = xmalloc(EFFORT_MAX * sizeof *items), **descs = xmalloc(EFFORT_MAX * sizeof *descs);
+    size_t n = 0, sel = 0;
+    for (int l = EFFORT_LOW; l <= EFFORT_MAX; l++) {
+        if (!(e.levels & (1u << l))) continue;
+        if (l == e.level || (!e.level && l == EFFORT_MEDIUM)) sel = n;
+        items[n] = xstrdup(effort_name(l));
+        descs[n++] = xstrdup(WHAT[l]);
+    }
+    popup_set_owned(ap, POPUP_EFFORT, items, descs, n);
+    ap->popup.sel = (int)sel;
+    snprintf(ap->popup.notice, sizeof ap->popup.notice,
+             "now %s · enter save · s this session only · esc",
+             e.level ? effort_name(e.level) : "auto");
+    ap->dirty = 1;
+}
+
+static void app_accept_effort(App *ap, int session_only) {
+    int level = effort_parse(ap->popup.items[ap->popup.sel]);
+    app_popup_close(ap);
+    app_set_effort(ap, level, session_only);
+    ap->dirty = 1;
+}
+
 void app_popup_accept(App *ap) {
     if (ap->popup.kind == POPUP_NONE || ap->popup.n == 0) return;
     if (ap->popup.kind == POPUP_SHELL) {
@@ -2091,6 +2157,7 @@ void app_popup_accept(App *ap) {
         ap->dirty = 1;
         return;
     }
+    if (ap->popup.kind == POPUP_EFFORT) { app_accept_effort(ap, 0); return; }
     if (ap->popup.kind == POPUP_MODEL) {
         app_accept_model_popup(ap, 0);
         return;
@@ -3833,14 +3900,11 @@ void app_do_command(App *ap, const char *line) {
             const char *perr = st ? j_as_str(j_obj_get(st, "error"), "") : "";
             if (st && j_as_bool(j_obj_get(st, "compacted"), 0)) {
                 /* history is now the model summary plus recent turns; the
-                 * full summary stays in the transcript (Ctrl+O) */
-                sys_msg(ap, "Compacted (ctrl+o to see full summary).");
+                 * session sends the mark, with the summary behind it (Ctrl+O) */
                 conv_compact(&ap->cur->conv, 4);
-                Sb s; sb_init(&s);
-                sb_add(&s, "[compaction summary]\n");
-                sb_add(&s, j_as_str(j_obj_get(st, "summary"), ""));
-                conv_add_system(&ap->cur->conv, s.s);
-                sb_free(&s);
+                if (!j_as_bool(j_obj_get(st, "noted"), 0))     /* of an earlier fdx */
+                    msg_set_detail(conv_add_system(&ap->cur->conv, "Compacted (ctrl+o to see full summary)."),
+                                   j_as_str(j_obj_get(st, "summary"), ""));
                 ap->dirty = 1;
             } else {
                 sys_msg_error(ap, perr[0] ? perr
@@ -4449,6 +4513,24 @@ void app_do_command(App *ap, const char *line) {
         int live = ap->cur && ap->cur->attached ? tui_set_autocompact(ap->cur, pct) : -1;
         sys_msg(ap, xstrdupf("autocompact %s · %s", label,
                              live == 0 ? "session updated" : "applies to new sessions"));
+    } else if (!strcmp(cmd, "/effort")) {
+        int level = effort_parse(arg);
+        if (!arg[0]) { app_open_effort(ap); return; }
+        if (!strcmp(arg, "status")) {
+            TuiEffort e;
+            if (!ap->cur || tui_effort(ap->cur, NULL, &e) != 0) { sys_msg_error(ap, "No session attached."); return; }
+            if (!e.levels) sys_msg_owned(ap, xstrdupf("%s has no effort levels.", e.model[0] ? e.model : "This model"));
+            else if (e.from == FROM_NOWHERE && !e.level) sys_msg(ap, "Effort level: auto");
+            else if (e.from == FROM_DEFAULT || e.from == FROM_NOWHERE)
+                sys_msg_owned(ap, xstrdupf("Effort level: auto (currently %s)", e.level ? effort_name(e.level) : "none is sent"));
+            else sys_msg_owned(ap, xstrdupf("Effort level: %s", e.level ? effort_name(e.level) : "auto"));
+        } else if (!strncmp(arg, "ultracode", 9)) {
+            sys_msg_error(ap, "fdx has no ultracode. /effort xhigh gives the same effort without its workflows.");
+        } else if (level || !strcmp(arg, "auto")) {
+            app_set_effort(ap, level, 0);
+        } else {
+            sys_msg_error(ap, "Usage: /effort [low|medium|high|xhigh|max|auto|status]");
+        }
     } else if (!strcmp(cmd, "/goal")) {
         if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
         if (!arg[0]) {
@@ -5049,7 +5131,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 }
                 break;
             case K_LEFT:
-                if (ap->popup.kind == POPUP_AUTOCOMPACT && ap->popup.sel > 0) { ap->popup.sel--; ap->dirty = 1; return; }
+                if ((ap->popup.kind == POPUP_AUTOCOMPACT || ap->popup.kind == POPUP_EFFORT) && ap->popup.sel > 0) { ap->popup.sel--; ap->dirty = 1; return; }
                 if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, -1); return; }
                 if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode == 1) {
                     int role = ap->popup.theme_role;
@@ -5059,7 +5141,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 }
                 break;
             case K_RIGHT:
-                if (ap->popup.kind == POPUP_AUTOCOMPACT && ap->popup.sel < (int)ap->popup.n - 1) { ap->popup.sel++; ap->dirty = 1; return; }
+                if ((ap->popup.kind == POPUP_AUTOCOMPACT || ap->popup.kind == POPUP_EFFORT) && ap->popup.sel < (int)ap->popup.n - 1) { ap->popup.sel++; ap->dirty = 1; return; }
                 if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, 1); return; }
                 if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode == 1) {
                     int role = ap->popup.theme_role;
@@ -5169,6 +5251,10 @@ static void dispatch_conversation(App *ap, Key *k) {
                 if (k->cp == 'y') { ed_yank_pop(e); popup_after_edit(ap); }
                 return;
             case K_CHAR: {
+                if (ap->popup.kind == POPUP_EFFORT) {
+                    if (k->cp == 's') app_accept_effort(ap, 1);
+                    return;
+                }
                 if (ap->popup.kind == POPUP_THEME) {
                     Popup *p = &ap->popup;
                     if (p->theme_mode == 1) {
@@ -5492,8 +5578,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 return;
             }
             if (t->status == AG_WORKING || t->status == AG_WAITING) {
-                tui_interrupt(t);
-                sys_msg(ap, "Interrupted — completed work is kept.");
+                tui_interrupt(t);          /* the session puts the mark */
                 ap->esc_arm = 0;
             } else if (e->buf.len && ap->esc_arm && now_ms() - ap->esc_arm_ms < 800) {
                 char *draft = xstrndup(e->buf.s, e->buf.len);

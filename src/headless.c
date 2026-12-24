@@ -28,6 +28,7 @@
 #include "skills.h"
 #include "ux.h"
 #include "util.h"
+#include "agent/effort.h"
 #include "agent/mcp.h"
 #include "agent/provider.h"
 #include "engine/engine.h"
@@ -925,6 +926,11 @@ static int open_session(Run *r, SessionManager *mgr) {
         end_session(r, mgr);
         return 1;
     }
+    TuiEffort e;                    /* documented: with plain text, a level that is cut is named */
+    if (run_options()->effort && !strcmp(r->o->format, "text") && tui_effort(r->t, NULL, &e) == 0 &&
+        e.wanted == run_options()->effort && e.level && e.level < e.wanted)
+        fprintf(stderr, "fdx: warning: --effort %s is not available here, this run works at %s\n",
+                effort_name(e.wanted), effort_name(e.level));
     return 0;
 }
 

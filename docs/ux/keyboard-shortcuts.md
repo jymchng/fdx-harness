@@ -97,6 +97,6 @@ vs select permission option).
 1. `Ctrl+G` — fdx repurposes for the Agents Hub (CC: external editor).
    The external-editor flow is on `Ctrl+X Ctrl+E` (`$VISUAL`/`$EDITOR`,
    terminal handed over and restored; the draft survives editor failure).
-2. Fast mode / effort flags (`Alt+O`, `/effort`) — provider-specific, N/A
-   to fdx's provider-independent runtime.
+2. Fast mode (`Alt+O`) — provider-specific, N/A to fdx's
+   provider-independent runtime. The keys for the effort level are missing.
 3. Vim editing mode exists (`/vim`), with a part of the documented keys.

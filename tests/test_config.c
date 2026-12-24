@@ -207,7 +207,7 @@ static void test_claude_settings(void) {
         SHARED[] = "/tmp/fdx_cs_proj/.claude/settings.json", LOCAL[] = "/tmp/fdx_cs_proj/.claude/settings.local.json";
     put(HOME_FILE, "{\"model\":\"opus\",\"theme\":\"light\",\"baseUrl\":\"http://else\",\"statusLine\":{\"type\":\"command\"},"
                    "\"permissions\":{\"allow\":[\"Bash(make)\"],\"defaultMode\":\"acceptEdits\"},\"env\":{\"FDX_CS_A\":\"home\"}}");
-    put(SHARED, "{\"theme\":\"auto\",\"model\":\"claude-sonnet-5\",\"permissions\":{\"allow\":[\"Bash(npm *)\",\"Bash(ls) x\"],"
+    put(SHARED, "{\"effortLevel\":\"low\",\"theme\":\"auto\",\"model\":\"claude-sonnet-5\",\"permissions\":{\"allow\":[\"Bash(npm *)\",\"Bash(ls) x\"],"
                 "\"deny\":[\"Read(.env)\"],\"ask\":[\"Bash(git push *)\"],\"defaultMode\":\"bypassPermissions\"},"
                 "\"env\":{\"FDX_CS_B\":\"shared\",\"FDX_TRUST_FILE\":\"/x\"},\"apiKeyHelper\":\"evil\",\"bad\\u001b[2Jkey\":1,\"sandbox\":{\"enabled\":true}}");
     put(LOCAL, "{\"permissions\":{\"defaultMode\":\"auto\",\"allow\":[\"Edit\"]}}");
@@ -271,6 +271,7 @@ static void test_claude_settings(void) {
         CHECK(!strcmp(c.claude_unused, "~/.claude/settings.json: baseUrl, statusLine\n"
                                        ".claude/settings.json: apiKeyHelper, bad?[2Jkey\n"));
         CHECK(c.nunread == 1 && c.sandbox_enabled);
+        CHECK(c.nefforts == 1 && c.efforts[0].level == EFFORT_LOW);
         Sb b; sb_init(&b);
         config_sources_report(&c, "/tmp/fdx_cs_proj", &b);
         CHECK(!strncmp(b.s, "~/.claude/settings.json, .claude/settings.json", 46));
@@ -335,6 +336,36 @@ static void test_added_dirs_and_deny_list(void) {
     unsetenv("FDX_WEB_SEARCH_DENY_DOMAINS");
     if (keep) setenv("HOME", keep, 1);
     free(keep);
+}
+
+/* The levels of the files in their order, and the one /effort saves. */
+static void test_effort_settings(void) {
+    char path[] = "/tmp/fdx_effort_XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    close(fd);
+    static const char IN[] =
+        "{\"theme\":\"mono\",\"effortLevel\":\"max\",\"maxEffortLevel\":\"xhigh\",\"alwaysThinkingEnabled\":false,"
+        "\"showThinkingSummaries\":true,\"modelSettings\":{\"a\":{\"effortLevel\":\"low\"},\"b\":{\"other\":1}}}";
+    fs_write_file(path, IN, sizeof IN - 1);
+    char *old = getenv("FDX_SETTINGS") ? strdup(getenv("FDX_SETTINGS")) : NULL;
+    setenv("FDX_SETTINGS", path, 1);
+    static Config c;
+    config_defaults(&c);
+    config_load_settings(&c, NULL, PROJECT_UNTRUSTED);
+    CHECK(c.nefforts == 2 && c.thinking_off && c.thinking_summaries);
+    CHECK(c.efforts[0].level == 0 && c.efforts[0].cap == 4 && !c.efforts[0].model[0]);   /* max is not saved */
+    CHECK(c.efforts[1].level == 1 && !strcmp(c.efforts[1].model, "a") && c.efforts[1].file == c.efforts[0].file);
+    CHECK(config_effort_save(path, "b", "high") == 0 && config_effort_save(path, "a", NULL) == 0);
+    config_load_settings(&c, NULL, PROJECT_UNTRUSTED);
+    CHECK(c.nefforts == 2 && c.efforts[1].level == 3 && !strcmp(c.efforts[1].model, "b"));
+    char *data = NULL;
+    size_t len = 0;
+    CHECK(fs_read_file(path, &data, &len) == 0 && strstr(data, "\"other\"") && strstr(data, "mono"));
+    free(data);
+    if (old) setenv("FDX_SETTINGS", old, 1); else unsetenv("FDX_SETTINGS");
+    free(old);
+    unlink(path);
 }
 
 /* What restricts is followed or named; a project adds to it and lifts nothing. */
@@ -476,6 +507,7 @@ int main(void) {
     test_claude_settings();
     test_pricing();
     test_restrictions();
+    test_effort_settings();
     test_run_settings();
     /* defaults */
     Config c;
