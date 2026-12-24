@@ -3319,6 +3319,30 @@ static int app_set_mode(App *ap, UxMode mode) {
     return 0;
 }
 
+/* A deny or ask rule holds at once in every running session it is for: those
+ * of this project, or all for a rule of the user. The person hears of each one
+ * that did not take it. */
+static void send_rule(App *ap, const char *scope, const char *list, const char *rule) {
+    app_sync_sessions(ap);
+    Sb missed; sb_init(&missed);
+    for (size_t i = 0; i < ap->nsess; i++) {
+        TuiSession *t = ap->sess[i];
+        if (!t->attached && !t->responds && !t->hung) continue;
+        if (!t->attached && strcmp(scope, "user") &&
+            (!ap->root || strcmp(t->project, ap->root))) continue;
+        char sock[700];
+        pthread_mutex_lock(&ap->smgr_mx);
+        session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
+        pthread_mutex_unlock(&ap->smgr_mx);
+        if (tui_add_rule(t, sock, list, rule) != 0 && fs_exists(sock))
+            sb_addf(&missed, "%ssession-%s", missed.len ? ", " : "", t->id);
+    }
+    if (missed.len)
+        sys_msg_error(ap, xstrdupf("Did not take the rule: %s. Stop and resume to apply it there.",
+                                   missed.s));
+    sb_free(&missed);
+}
+
 static void cmd_permissions(App *ap, const char *arg) {
     if (arg && *arg) {
         /* /permissions mode [name]: show or switch the permission mode */
@@ -3381,9 +3405,6 @@ static void cmd_permissions(App *ap, const char *arg) {
         PermRuleSet *set = !strcmp(list, "deny") ? &ap->cfg.perm_deny :
                            !strcmp(list, "ask") ? &ap->cfg.perm_ask : &ap->cfg.perm_allow;
         config_perm_add(set, rest, PERM_SRC_RUNTIME);
-        for (size_t i = 0; i < ap->nsess && strcmp(list, "allow"); i++)
-            if (ap->sess[i]->attached && tui_add_rule(ap->sess[i], list, rest) != 0)
-                sys_msg_error(ap, xstrdupf("Session %s did not take the rule; restart it.", ap->sess[i]->id));
         if (!scope[0])
             snprintf(scope, sizeof scope, "%s",
                      ap->root && ap->root[0] ? "local" : "user");
@@ -3395,6 +3416,8 @@ static void cmd_permissions(App *ap, const char *arg) {
         else
             sys_msg_error(ap, xstrdupf("Added %s rule %s for this session, but could not write %s.",
                                        list, rest, path_tilde(path)));
+        /* after the file: a session that starts now reads the rule there */
+        if (strcmp(list, "allow")) send_rule(ap, scope, list, rest);
         return;
     }
 
@@ -4011,7 +4034,7 @@ void app_do_command(App *ap, const char *line) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
         if (tui_refresh_changes(ap->cur, -1) != 0 || ap->cur->nch == 0)
             sys_msg(ap, "No file changes recorded for this session yet.");
-        else { ap->state = ST_CHANGE_REVIEW; ap->diff_sel = 0; ap->diff_open = 0; ap->diff_off = 0; }
+        else { ap->state = ST_CHANGE_REVIEW; ap->diff_sel = 0; ap->diff_open = 0; ap->diff_off = 0; ap->diff_ask = 0; }
     } else if (!strcmp(cmd, "/undo")) {
         TuiSession *t = ap->cur;
         if (!t) { sys_msg(ap, "No session attached."); return; }
@@ -8544,7 +8567,22 @@ static void dispatch(App *ap, Key *k) {
         case ST_CHANGE_REVIEW: {
             TuiSession *t = ap->cur;
             if (!t) { ap->state = ST_AGENTS_HUB; break; }
+            if (ap->diff_ask && k->code != CTRL_KEY('x')) {
+                ap->diff_ask = 0;                /* any other key withdraws the question */
+                if (k->code == K_ESC) break;
+            }
             switch (k->code) {
+                case CTRL_KEY('x'):              /* confirms what r asked; no letter does it */
+                    if (ap->diff_ask && ap->diff_sel < (int)t->nch) {
+                        char msg[512];
+                        int ok = tui_revert_change(t, ap->diff_sel) == 0;
+                        snprintf(msg, sizeof msg, ok ? "Reverted %s" : "Could not revert %s",
+                                 t->changes[ap->diff_sel].path);
+                        if (ok) { tui_refresh_changes(t, -1); sys_msg(ap, msg); }
+                        else sys_msg_error(ap, msg);
+                    }
+                    ap->diff_ask = 0;
+                    break;
                 case K_UP:
                     if (ap->diff_open) { ap->diff_off -= 10; if (ap->diff_off < 0) ap->diff_off = 0; }
                     else if (ap->diff_sel > 0) ap->diff_sel--;
@@ -8565,13 +8603,8 @@ static void dispatch(App *ap, Key *k) {
                     if (k->cp == 'a' || k->cp == 'A') {
                         if (ap->diff_sel < (int)t->nch) t->changes[ap->diff_sel].accepted = 1;
                     } else if (k->cp == 'r' || k->cp == 'R') {
-                        if (ap->diff_sel < (int)t->nch) {
-                            if (tui_revert_change(t, ap->diff_sel) == 0)
-                                tui_refresh_changes(t, -1);
-                            char msg[512];
-                            snprintf(msg, sizeof msg, "Reverted %s", t->changes[ap->diff_sel].path);
-                            sys_msg(ap, msg);
-                        }
+                        if (ap->diff_sel < (int)t->nch && !t->changes[ap->diff_sel].reverted)
+                            ap->diff_ask = 1;
                     }
                     break;
                 }
@@ -8585,7 +8618,19 @@ static void dispatch(App *ap, Key *k) {
                 app_show_help(ap);
                 break;
             }
-            if (k->code == CTRL_KEY('u')) { ed_clear(e); break; }
+            if (e->buf.len && (k->code == K_ESC || k->code == CTRL_KEY('c') ||
+                               k->code == CTRL_KEY('u'))) {
+                /* as in Claude Code's agents view: Esc clears a text only when
+                 * pressed twice, and Ctrl+Y brings back what was cleared */
+                int64_t now = now_ms();
+                int clear = k->code != K_ESC || (ap->esc_arm && now - ap->esc_arm_ms < 800);
+                if (clear) { ed_kill_push(e->buf.s); ed_clear(e); }
+                ap->esc_arm = !clear;
+                ap->esc_arm_ms = now;
+                ap->dirty = 1;
+                break;
+            }
+            ap->esc_arm = 0;
             if (k->code == K_PASTE) { compose_paste(ap); break; }
             /* arrows/home/end/delete/kills work like every other prompt */
             if (ed_key(e, k->code, k->cp)) break;

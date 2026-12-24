@@ -78,7 +78,9 @@ static int role_allows(ClientRole role, const char *method) {
     if (role == ROLE_CONTROLLER)
         for (int i = 0; controller_ok[i]; i++)
             if (!strcmp(controller_ok[i], method)) return 1;
-    if (role == ROLE_ADMIN && !strcmp(method, "system.shutdown")) return 1;
+    /* a rule only restricts, so it needs no lease: the session may be open elsewhere */
+    if (role == ROLE_ADMIN &&
+        (!strcmp(method, "system.shutdown") || !strcmp(method, "session.add_rule"))) return 1;
     return 0;
 }
 

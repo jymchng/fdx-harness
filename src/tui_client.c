@@ -302,16 +302,11 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                  * to the same message instead of splitting it */
                 t->text_open = 1;
             }
-            /* append to the streamed agent message — if an activity row
-             * landed after it, walk back instead of corrupting the row */
-            Msg *dst = t->conv.n ? t->conv.msgs[t->conv.n - 1] : NULL;
-            if (!dst || dst->type != MSG_AGENT) {
-                for (size_t i = t->conv.n; i > 0; i--) {
-                    Msg *m = t->conv.msgs[i - 1];
-                    if (m->type == MSG_AGENT) { dst = m; break; }
-                    if (m->type == MSG_USER) break;
-                }
-            }
+            /* append to the streamed agent message: activity rows, notices and
+             * a message the person queued may stand behind it */
+            Msg *dst = NULL;
+            for (size_t i = t->conv.n; i > 0 && !dst; i--)
+                if (t->conv.msgs[i - 1]->type == MSG_AGENT) dst = t->conv.msgs[i - 1];
             if (dst) msg_append(dst, delta, strlen(delta));
             changed = 1;
         } else if (!strcmp(ev, "agent.message.completed")) {
@@ -509,16 +504,34 @@ int tui_set_mode(TuiSession *t, const char *mode) {
     return (rc == 0 && ok) ? 0 : -1;
 }
 
-int tui_add_rule(TuiSession *t, const char *list, const char *rule) {
-    if (!t->cl || !t->attached) return -1;
+static int add_rule(FdxIpcClient *c, const char *list, const char *rule) {
     JVal *pl = j_obj();
     j_obj_set(pl, "list", j_str(list));
     j_obj_set(pl, "rule", j_str(rule));
     int ok = 0;
     JVal *resp = NULL;
-    int rc = ipc_client_request(t->cl, "session.add_rule", pl, 1500, &ok, &resp);
+    int rc = ipc_client_request(c, "session.add_rule", pl, 1500, &ok, &resp);
     j_free(resp);
     return (rc == 0 && ok) ? 0 : -1;
+}
+
+int tui_add_rule(TuiSession *t, const char *socket_path, const char *list, const char *rule) {
+    if (t->cl && t->attached && t->is_controller) return add_rule(t->cl, list, rule);
+    /* Not ours: an administrator may restrict a session that another client
+     * controls. One of fdx 4.0.136 or older takes a rule from its controller
+     * only, which works while nobody has it open. */
+    static const char *const ROLES[] = { "administrator", "controller" };
+    int rc = -1;
+    for (int i = 0; i < 2 && rc != 0; i++) {
+        char err[256];
+        FdxIpcClient *c = ipc_client_new(socket_path, FDX_DEFAULT_MAX_MSG);
+        int said = ipc_client_connect(c, 900) == 0 &&
+                   ipc_client_hello_timeout(c, "fdx", ROLES[i], 1500, NULL, err, sizeof err) == 0;
+        if (said) rc = add_rule(c, list, rule);
+        ipc_client_free(c);
+        if (!said) break;                 /* no answer: not a matter of the role */
+    }
+    return rc;
 }
 
 int tui_set_autocompact(TuiSession *t, int pct) {

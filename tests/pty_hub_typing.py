@@ -71,6 +71,65 @@ def test_paste_in_the_hub(w):
     assert "quite a task\nin two lines" in day.user_texts(day.Model.requests[0])[-1]
 
 
+def test_esc_keeps_the_task(w):
+    a = w.app()
+    a.see("Agents Hub")
+    a.pump(0.5)
+    a.keys("a long task")
+    a.keys("\x1b")
+    a.pump(1.2)
+    a.see("a long task")                # one Esc loses nothing
+    a.keys("\x1b")
+    a.keys("\x1b")
+    a.gone("a long task")               # two clear it, as in Claude Code
+    a.keys("\x19")
+    a.see("a long task")                # and Ctrl+Y brings it back
+    a.keys("\x03")
+    a.gone("a long task")
+    a.keys("\x1b")
+    a.see("Agents Hub")
+    a.keys(HUB_NEW)
+    a.keys("\x19")
+    a.see("a long task")                # from the hub, too
+
+
+def test_revert_asks(w):
+    path = os.path.join(w.proj, "kept.txt")
+    with open(path, "w") as f:
+        f.write("old\n")
+    a = w.app()
+    a.new_session("write: kept.txt")
+    a.see(day.CARD)
+    a.keys("\r")
+    a.see("ANSWER to")
+    a.gone("esc to interrupt")
+
+    def content():
+        with open(path) as f:
+            return f.read()
+
+    assert content() == "new\n"
+    a.say("/diff")
+    a.see("Modified files:")
+    a.keys("r")
+    a.see("ctrl+x to confirm")
+    a.keys("r")                          # letters never confirm
+    a.keys("y")
+    a.keys("\x18")                       # and nothing is asked any more
+    a.pump(0.5)
+    assert content() == "new\n"
+    a.keys("r")
+    a.see("ctrl+x to confirm")
+    a.keys("\x1b")                       # withdraws the question, stays here
+    a.gone("ctrl+x to confirm")
+    a.see("Modified files:")
+    assert content() == "new\n"
+    a.keys("r")
+    a.keys("\x18")
+    a.see("(reverted)")
+    assert content() == "old\n"
+
+
 def test_trust_asks_twice(w):
     a = w.app()
     a.see("Agents Hub")

@@ -621,7 +621,7 @@ int headless_main(const char *project, const char *prompt_arg,
     /* the session runs some calls without asking us: it must know what is
      * not allowed before the first prompt */
     for (size_t i = 0; i < r.ndeny && rc == 0; i++)
-        if (config_perm_valid(r.deny[i]) && tui_add_rule(r.t, "deny", r.deny[i]) != 0) rc = 1;
+        if (config_perm_valid(r.deny[i]) && tui_add_rule(r.t, NULL, "deny", r.deny[i]) != 0) rc = 1;
     if (rc != 0) {
         fprintf(stderr, "fdx: the session did not accept --disallowed-tools\n");
         tui_detach(r.t);

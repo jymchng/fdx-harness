@@ -116,7 +116,7 @@ Requires a POSIX system (Linux/macOS), a UTF-8 terminal, a C17 compiler and pthr
   an open question or a background command keeps a session alive.
 - **Roles.** Each session serves one controller (send/interrupt/approve),
   any number of observers (read + subscribe), and administrators (lifecycle
-  stop). Peer credentials (SO_PEERCRED) authenticate local clients.
+  stop, rules that restrict). Peer credentials (SO_PEERCRED) authenticate local clients.
 - **Protocol.** Length-prefixed JSON envelopes, 8 MiB cap, versioned
   handshake (`system.hello`), request/response + streamed events with
   per-client bounded queues - a slow viewer never blocks an agent.
@@ -272,7 +272,7 @@ A `Bash(...)` rule is about one command. fdx splits a line at `;`, `&&`, `||`, `
 }
 ```
 
-Tool names accept fdx's own names and the Claude Code aliases: `Bash` (`run`, `terminal.*`, `test.run`, `build.run`, `git.*`), `Read` (`read`, `list`, `search`, `glob`, `grep`, `fs.stat`, `ci.*`), `Edit` (every tool that changes a file; as an `allow` rule not `delete`), `NotebookEdit` (`notebook.edit`), `Write` (`write`, `create`), `Delete` (`delete`), `Task` (`spawn_agent`, `wait_agent`) and `WebFetch` (`web.*`). MCP tools keep their `mcp__server__tool` names, so `mcp__github__get_*` works directly. A `Bash(...)` specifier matches the command line (`git diff:*` is the legacy prefix form); `Read`/`Edit`/`Write` specifiers match the path below the project, however it is written, and the file a link leads to; `deny` and `ask` also match a bare name at any depth, everything in a folder, the results of searches and the files that commands like `cat` name. `/permissions` lists the effective rules with their source and `/permissions allow|deny|ask [user|project|local] <rule>` adds one and persists it to that settings scope.
+Tool names accept fdx's own names and the Claude Code aliases: `Bash` (`run`, `terminal.*`, `test.run`, `build.run`, `git.*`), `Read` (`read`, `list`, `search`, `glob`, `grep`, `fs.stat`, `ci.*`), `Edit` (every tool that changes a file; as an `allow` rule not `delete`), `NotebookEdit` (`notebook.edit`), `Write` (`write`, `create`), `Delete` (`delete`), `Task` (`spawn_agent`, `wait_agent`) and `WebFetch` (`web.*`). MCP tools keep their `mcp__server__tool` names, so `mcp__github__get_*` works directly. A `Bash(...)` specifier matches the command line (`git diff:*` is the legacy prefix form); `Read`/`Edit`/`Write` specifiers match the path below the project, however it is written, and the file a link leads to; `deny` and `ask` also match a bare name at any depth, everything in a folder, the results of searches and the files that commands like `cat` name. `/permissions` lists the effective rules with their source and `/permissions allow|deny|ask [user|project|local] <rule>` adds one and persists it to that settings scope. A `deny` or `ask` rule also holds at once in every running session of the project (of every project for `user`), whoever has it open; a session that did not take it is named.
 
 ### The built-in mock provider
 

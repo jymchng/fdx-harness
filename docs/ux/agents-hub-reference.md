@@ -174,7 +174,8 @@ Implemented in the hub (`src/app.c` dispatch, `draw_hub` in `src/render.c`):
   catalog (context hints, current `✔`) plus `default · Reset to configured
   default`. It changes only what this TUI starts next, never the attached
   session, mirroring Claude's detached agents-view modal.
-- `Ctrl+N` - empty new session prompt; `Esc` returns.
+- `Ctrl+N` - empty new session prompt; `Esc` returns. With text in it `Esc`
+  twice or `Ctrl+C` clears it, and `Ctrl+Y` brings the cleared text back.
 - `Ctrl+X` - stop the selected session. The first press arms a confirmation
   (`ctrl+x to confirm`, 4-second timeout, `Esc` cancels); the second stops it
   in the background and leaves the row under `Stopped`.

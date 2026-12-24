@@ -265,6 +265,7 @@ typedef struct {
     int appr_plan_off;         /* plan dialog scroll offset (lines) */
     int appr_plan_edited;      /* the user edited the plan before deciding */
     int diff_sel, diff_open, diff_off;
+    int diff_ask;                    /* reverting the selected file waits for ctrl+x */
     /* in-session agents panel (PRD 15.1) */
     int team_sel;
     int team_expanded;             /* Enter / Ctrl+O: show the selected agent's details */

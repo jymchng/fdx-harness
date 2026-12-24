@@ -83,8 +83,9 @@ JVal *sagent_history_so_far(FdxSession *s) {
     if (!a) return arr;
     pthread_mutex_lock(&a->mx);
     size_t turn = a->conv.n;                       /* where this turn begins */
-    if (a->status == AG_WORKING || a->status == AG_WAITING)
-        while (turn > 0 && a->conv.msgs[turn - 1]->type != MSG_USER) turn--;
+    /* a message queued meanwhile stands behind the text that still grows */
+    if (s->delta_open || a->status == AG_WORKING || a->status == AG_WAITING)
+        while (turn > 0 && (s->delta_open || a->conv.msgs[turn - 1]->type != MSG_USER)) turn--;
     size_t last = a->conv.n;                       /* the turn's latest text */
     while (last > turn && a->conv.msgs[last - 1]->type != MSG_AGENT) last--;
     for (size_t i = 0; i < a->conv.n; i++) {
@@ -462,7 +463,8 @@ static void pump_deltas(FdxSession *s) {
     Msg *last = NULL;
     for (size_t i = a->conv.n; i > 0; i--) {
         if (a->conv.msgs[i - 1]->type == MSG_AGENT) { last = a->conv.msgs[i - 1]; break; }
-        if (a->conv.msgs[i - 1]->type == MSG_USER) break;
+        /* a message queued meanwhile stands behind the text that still grows */
+        if (a->conv.msgs[i - 1]->type == MSG_USER && !s->delta_open) break;
     }
     if (!last) { pthread_mutex_unlock(&a->mx); return; }
     if (last->id != s->delta_msg_id) {
@@ -472,7 +474,7 @@ static void pump_deltas(FdxSession *s) {
         if (prev_id >= 0) {
             for (size_t i = a->conv.n; i > 0; i--) {
                 Msg *m = a->conv.msgs[i - 1];
-                if (m->type == MSG_USER) break;
+                if (m->type == MSG_USER && !s->delta_open) break;
                 if (m->type == MSG_AGENT && m->id == prev_id) {
                     size_t plen = strlen(m->text);
                     if (plen > s->delta_sent)

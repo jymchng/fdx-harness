@@ -1147,7 +1147,8 @@ static void draw_footer(App *ap, int y0) {
                     ? "enter to type an answer · esc to cancel"
                     : "Esc to cancel · Tab to amend · Enter to confirm";
         else if (ap->state == ST_CHANGE_REVIEW)
-            hints = "↑↓ files · ↵ diff · A accept · R revert · esc back";
+            hints = ap->diff_ask ? "revert this file? ctrl+x to confirm · esc cancel"
+                  : "↑↓ files · ↵ diff · A accept · R revert · esc back";
         else if (ap->state == ST_TRANSCRIPT)
             hints = "↑↓ scroll · { } prompts · ? help · Q close";
         else if (ap->state == ST_HELP)
@@ -1158,7 +1159,9 @@ static void draw_footer(App *ap, int y0) {
             hints = ap->trustm_ask ? "ctrl+x to confirm · esc cancel"
                   : "↑↓ select · r revoke · R reset all · g trust current · esc back";
         else if (ap->state == ST_NEW_AGENT)
-            hints = "↵ create · esc back · ? for shortcuts";
+            hints = ap->new_ed.buf.len && ap->esc_arm && now_ms() - ap->esc_arm_ms < 800
+                  ? "esc again to clear · ctrl+y brings a cleared text back"
+                  : "↵ create · esc back · ? for shortcuts";
         else
             hints = "↵ create · esc back";
         if (pill && pill[0]) snprintf(line, sizeof line, "  %s · %s", pill, hints);
