@@ -12,6 +12,7 @@
 #define _GNU_SOURCE
 #endif
 #include "manager.h"
+#include "../runopts.h"
 #include "../storage.h"
 #include "../util.h"
 
@@ -20,6 +21,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static void sidecar_dir(char *out, size_t n) {
@@ -287,6 +289,18 @@ int smgr_fork(const char *from_project, const char *from, const char *project,
         snprintf(title, sizeof title, "%s (fork)", sc.title);
         smgr_rename_persisted(project, id, title);
     }
+    /* the copy keeps the system prompt texts of the conversation as well */
+    char pfrom[1300], pto[1300], *text = NULL;
+    size_t len = 0;
+    run_prompt_path(project, from, pfrom, sizeof pfrom);
+    run_prompt_path(project, id, pto, sizeof pto);
+    unlink(pto);
+    if (fs_read_file(pfrom, &text, &len) == 0 &&
+        (fs_write_file(pto, text, len) != 0 || chmod(pto, 0600) != 0)) {
+        free(text);
+        return SMGR_ERR_GENERIC;
+    }
+    free(text);
     if (new_id) smgr_note_uuid(project, id, new_id);
     memcpy(id_out, id, sizeof id);
     return SMGR_OK;

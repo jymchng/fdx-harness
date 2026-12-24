@@ -1,0 +1,5 @@
+$ fdx -r 13aaa40a --append-system-prompt "Answer in French."
+ "and now?"
+fdx: --append-system-prompt is not supported yet; nothing wa
+s started
+$

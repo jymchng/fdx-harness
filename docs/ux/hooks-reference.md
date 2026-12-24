@@ -265,8 +265,11 @@ files on stderr. With
 `"trustProjectHooks"` in your own settings there is no question about hooks.
 
 In `~/.config/fdx/trust.json`, `trusted` lists the directories as before; `hooks` and
-`hooksOff` list those with an answer to this question. An older fdx reads only `trusted`.
-When it changes the file it drops the other two, so the question comes again.
+`hooksOff` list those with an answer about hooks, `claude` and `claudeOff` those with one
+about what `.claude/` loosens. An answer covers only what its question named: after a yes
+to hooks alone, allow rules that come to `.claude/` later are asked about once. After a no
+to hooks alone, `fdx -p` leaves them out too. An older fdx reads only `trusted`. When it
+changes the file it drops the other lists, so the question comes again.
 
 ## Known differences from Claude Code
 

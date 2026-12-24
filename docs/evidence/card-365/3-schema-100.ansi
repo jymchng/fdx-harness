@@ -1,0 +1,22 @@
+$ fdx -p "name the functions" --json-schema "$(cat s.json)" </dev/null; echo exit code $?
+{"functions":["main","parse"]}
+exit code 0
+$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

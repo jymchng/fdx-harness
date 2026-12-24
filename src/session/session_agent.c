@@ -151,7 +151,7 @@ int sagent_revert_change(FdxSession *s, int index) {
     Change *ch = &a->changes[index];
     int rc = 0;
     if (!ch->reverted) {
-        char *abs = path_join(s->project, ch->path);
+        char *abs = ch->path[0] == '/' ? xstrdup(ch->path) : path_join(s->project, ch->path);
         if (ch->before) rc = fs_write_file(abs, ch->before, ch->before_len);
         else rc = unlink(abs) == 0 ? 0 : -1;
         free(abs);
@@ -733,6 +733,13 @@ static void status_changed(FdxSession *s, AgentStatus st) {
         JVal *pl = j_obj();
         j_obj_set(pl, "agent", j_str(a->name));
         j_obj_set(pl, "status", j_str(agent_status_str(st)));
+        if (st == AG_DONE || st == AG_FAILED) {
+            pthread_mutex_lock(&a->mx);
+            j_obj_set(pl, "turns", j_num(a->turns));
+            if (a->turn_limit) j_obj_set(pl, "limit", j_num(a->turn_limit));
+            if (a->turn_limit == LIMIT_TURNS) j_obj_set(pl, "reason", j_str("max_turns"));
+            pthread_mutex_unlock(&a->mx);
+        }
         sess_publish(s, ev, pl);
     }
     if (st != AG_WORKING && st != AG_WAITING && s->run_queue) {

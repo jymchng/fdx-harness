@@ -821,7 +821,7 @@ def test_old_trust_says_no(w):
     r = ask(w, "hello")                      # a no holds for `fdx -p` too
     assert "of this project" not in r.stderr and not os.path.exists(h.log), r
     b.keys("/trust\r")
-    b.see("trusted, but not its hooks and .claude/")
+    b.see("trusted, but not its hooks (g")
     b.keys("g")
     b.gone("but not its hooks")
     ask(w, "hello")
@@ -879,6 +879,35 @@ def test_old_trust_and_claude_settings(w):
     r = ask(w, "run: touch made")
     assert "used from this project: " + BRINGS in r.stderr, r.stderr
     assert os.path.exists(os.path.join(w.proj, "made")) and h.wait("Stop")
+
+
+def test_yes_to_hooks_covers_no_claude_settings(w):
+    """Said to an fdx that did not read the rest of .claude/: it asks once more."""
+    h = claude_loosens(w)
+    h.settings["env"] = {"CLAUDE_T_NAME": "x"}
+    h.add("Notification")
+    old_trust(w)
+    with open(w.env["FDX_TRUST_FILE"]) as f:
+        old = json.load(f)
+    old["hooks"] = old["trusted"]
+    with open(w.env["FDX_TRUST_FILE"], "w") as f:
+        json.dump(old, f)
+    a = w.app()
+    a.see(ASKED)
+    a.see("It has 1 allow rule, 1 permission mode, 1 variable (CLAUDE_T_NAME)")
+    a.pump(0.5)
+    a.keys("n")
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    assert h.wait("Stop")                    # that no is not about the hooks
+    a.close()
+    b = w.app()                              # asked once
+    b.see("Agents Hub")
+    b.pump(0.5)
+    assert ASKED not in b.text()
+    r = ask(w, "run: touch made")
+    assert "from this project" not in r.stderr, r.stderr
+    assert not os.path.exists(os.path.join(w.proj, "made"))
 
 
 def test_old_trust_and_restricting_settings(w):

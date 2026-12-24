@@ -107,12 +107,18 @@ int main(void) {
     put(path, "{\"version\":1,\"trusted\":[\"%s\"]}", dirA);
     CHECK(trust_is_trusted(dirA) == 1);
     CHECK(trust_hooks(dirA) == TRUST_HOOKS_NOT_ASKED);
-    CHECK(trust_set_hooks(dirA, 0) == 0);                       /* "no" is kept too */
+    CHECK(trust_answer(dirA, TRUST_HOOKS, 0) == 0);                       /* "no" is kept too */
     CHECK(trust_is_trusted(dirA) == 1 && trust_hooks(dirA) == TRUST_HOOKS_OFF);
+    CHECK(trust_claude(dirA) == TRUST_HOOKS_NOT_ASKED);         /* the question did not name it */
+    CHECK(!strcmp(trust_kept_off(dirA), "its hooks"));
+    CHECK(trust_answer(dirA, TRUST_CLAUDE, 1) == 0);
+    CHECK(trust_claude(dirA) == TRUST_HOOKS_ON && trust_hooks(dirA) == TRUST_HOOKS_OFF);
+    CHECK(trust_answer(dirA, TRUST_CLAUDE, 0) == 0 && trust_claude(dirA) == TRUST_HOOKS_OFF);
     CHECK(trust_set(dirA, 1) == 0);                             /* a new grant covers them */
+    CHECK(trust_claude(dirA) == TRUST_HOOKS_ON && !trust_kept_off(dirA));
     CHECK(trust_hooks(dirA) == TRUST_HOOKS_ON);
     CHECK(trust_hooks(dirB) == TRUST_HOOKS_NOT_ASKED);
-    CHECK(trust_set_hooks(dirB, 1) != 0 && trust_is_trusted(dirB) == 0);
+    CHECK(trust_answer(dirB, TRUST_HOOKS, 1) != 0 && trust_is_trusted(dirB) == 0);
     /* An older fdx reads "trusted" as a list of texts: it keeps that form. */
     char want[600];
     snprintf(want, sizeof want, "\"trusted\":[\"%s\"]", dirA);

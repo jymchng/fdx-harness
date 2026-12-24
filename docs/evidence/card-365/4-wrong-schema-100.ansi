@@ -1,0 +1,22 @@
+$ fdx -p hi --json-schema '{"type":"objekt"}' </dev/null; echo exit code $?
+fdx: --json-schema is not a valid JSON Schema: /type: must be object, array, string, number, integer
+, boolean or null
+exit code 2
+$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

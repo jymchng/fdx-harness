@@ -21,6 +21,7 @@ typedef struct {
     const char *resume_id;      /* resume this conversation (id, UUID, name), or NULL */
     int         continue_latest;/* resume the most recent saved conversation */
     int         fork;           /* resume a copy under a new id */
+    int         partial;        /* stream_event lines while the text is written */
     const char *name;           /* name of the session, or NULL */
     const Config *model;        /* provider and model given with --model, or NULL */
 } HeadlessOpts;

@@ -46,6 +46,7 @@ typedef struct {
 #define SMGR_ERR_NOTFOUND  -8
 #define SMGR_ERR_AMBIGUOUS -9
 #define SMGR_ERR_ID_TAKEN  -10
+#define SMGR_ERR_OPTIONS   -11
 
 int  smgr_init(SessionManager *m, const Config *cfg);
 void smgr_free(SessionManager *m);
@@ -56,6 +57,9 @@ const char *smgr_strerror(int rc);
  * on success id_out receives the new session id */
 int  smgr_create(SessionManager *m, const char *project, const char *task,
                  char *id_out);
+/* 1 when this fdx was given options (runopts.h) and the live session was not
+ * started with the same: it would do what the options forbid */
+int  smgr_options_differ(const SessionManager *m, const char *id);
 /* start (or adopt, when live) a session under an explicit id */
 int  smgr_start_id(SessionManager *m, const char *project, const char *task,
                    const char *id, char *id_out);

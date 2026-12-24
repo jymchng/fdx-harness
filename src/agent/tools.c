@@ -61,7 +61,8 @@ void tr_free(ToolResult *t) {
     t->out = t->err = NULL;
 }
 
-int tools_validate_path(const char *root, const char *rel, char **abs_out) {
+/* a path below root, and nowhere else */
+static int validate_in(const char *root, const char *rel, char **abs_out) {
     *abs_out = NULL;
     if (!rel || !*rel) { errno = 0; return -1; }
     if (rel[0] == '/') return -1;                       /* absolute paths not allowed */
@@ -114,6 +115,39 @@ int tools_validate_path(const char *root, const char *rel, char **abs_out) {
     free(norm);
     *abs_out = full;
     return 0;
+}
+
+int tools_path_own(const char *root, const char *path) {
+    char *abs = NULL;
+    int own = validate_in(root, path, &abs) == 0;
+    free(abs);
+    return own;
+}
+
+int tools_validate_path(const char *root, const char *rel, char **abs_out) {
+    if (validate_in(root, rel, abs_out) == 0) return 0;
+    char rootreal[PATH_MAX];
+    if (!rel || !*rel || !realpath(root, rootreal)) return -1;
+    /* one of the folders added to the project, by an absolute path or ../ */
+    char *full = rel[0] == '/' ? path_normalize(rel) : NULL;
+    if (!full) {
+        char *joined = path_join(rootreal, rel);
+        full = path_normalize(joined);
+        free(joined);
+    }
+    char *leads = path_canonical(full);
+    if (leads && workdirs_has(leads)) {
+        /* the name itself is not followed: deleting a link deletes the link */
+        char *slash = strrchr(full, '/');
+        *slash = 0;
+        char *parent = path_canonical(*full ? full : "/");
+        if (parent && workdirs_has(parent)) *abs_out = path_join(parent, slash + 1);
+        else { *abs_out = leads; leads = NULL; }
+        free(parent);
+    }
+    free(leads);
+    free(full);
+    return *abs_out ? 0 : -1;
 }
 
 ToolResult tool_list_dir(const char *root, const char *rel) {
@@ -254,7 +288,7 @@ ToolResult tool_search_content(const char *root, const char *term, int *nmatch) 
         char *abs = NULL;
         struct stat st;
         if (file_hidden(NULL, files[i])) continue;
-        if (tools_validate_path(root, files[i], &abs) != 0) continue;
+        if (validate_in(root, files[i], &abs) != 0) continue;
         int rc = -1;
         if (stat(abs, &st) == 0 && S_ISREG(st.st_mode) && st.st_size <= MAX_READ_SIZE)
             rc = fs_read_file(abs, &data, &len);
@@ -420,7 +454,7 @@ ToolResult tool_glob(const char *root, const char *pattern, const char *base) {
     for (size_t i = 0; i < nf; i++) {
         if (!glob_match_rel(pattern, files[i]) || file_hidden(b, files[i])) continue;
         char *full = NULL;                    /* rejects symlinks out of the root */
-        if (tools_validate_path(abs, files[i], &full) != 0) continue;
+        if (validate_in(abs, files[i], &full) != 0) continue;
         struct stat st;
         int regular = stat(full, &st) == 0 && S_ISREG(st.st_mode);
         free(full);
@@ -542,7 +576,7 @@ ToolResult tool_grep(const char *root, const char *pattern, const GrepOpts *opts
         if (o.glob && !glob_match_rel(o.glob, files[i])) continue;
         if (file_hidden(b, files[i])) continue;
         char *full = NULL;                    /* rejects symlinks out of the root */
-        if (tools_validate_path(abs, files[i], &full) != 0) continue;
+        if (validate_in(abs, files[i], &full) != 0) continue;
         struct stat st;
         if (stat(full, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > MAX_READ_SIZE) {
             free(full); continue;
@@ -1465,6 +1499,9 @@ ToolResult tool_web_search(const char *endpoint, const char *query,
                       "(or [web] search_url in settings) to a search endpoint");
     if (strncmp(endpoint, "http://", 7) != 0 && strncmp(endpoint, "https://", 8) != 0)
         return tr_err("WebSearch endpoint must be an http(s) URL");
+    if (deny_domains && *deny_domains == '!')
+        return tr_err("the deny list for WebSearch is too long to be used whole (%s bytes), "
+                      "so WebSearch is off; shorten it", deny_domains + 1);
     for (const char *c = endpoint; *c; c++)
         if ((unsigned char)*c < 0x20 || *c == 0x7f) return tr_err("invalid WebSearch endpoint");
     char *key = xstrdupf("search:%s", query);

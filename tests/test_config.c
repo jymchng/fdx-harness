@@ -1,6 +1,7 @@
 /* fdx - tests/test_config.c */
 #include "../src/config.h"
 #include "../src/trust.h"
+#include "../src/runopts.h"
 #include "../src/ipc/json.h"
 #include "../src/text.h"
 #include "../src/term.h"
@@ -65,6 +66,20 @@ static void test_claude_files(void) {
         CHECK(hooks_trusted(&c.hooks, HOOK_SRC_PROJECT) == yes);
         CHECK(!config_project_hooks("/tmp/fdx_claude_proj").waiting);
     }
+    /* --setting-sources: hooks of a file that is left out do not run, but its
+     * "off" holds; --bare has no hooks at all */
+    put(WANT[1], "{\"trustProjectHooks\":false}");
+    CHECK(run_options_set("{\"sources\":2}") == 0);
+    config_load_settings(&c, "/tmp/fdx_claude_proj", PROJECT_TRUSTED);
+    CHECK(c.hooks.n == 2 && !hooks_trusted(&c.hooks, HOOK_SRC_PROJECT));
+    CHECK(!config_project_hooks("/tmp/fdx_claude_proj").waiting);
+    CHECK(run_options_set("{\"sources\":1}") == 0);
+    config_load_settings(&c, "/tmp/fdx_claude_proj", PROJECT_TRUSTED);
+    CHECK(c.hooks.n == 1 && config_project_hooks("/tmp/fdx_claude_proj").n == 0);
+    CHECK(run_options_set("{\"bare\":true}") == 0);
+    config_load_settings(&c, "/tmp/fdx_claude_proj", PROJECT_TRUSTED);
+    CHECK(c.hooks.n == 0 && config_project_hooks("/tmp/fdx_claude_proj").n == 0);
+    run_options_set(NULL);
     unlink(WANT[1]);
     CHECK(trust_set("/tmp/fdx_claude_proj", 1) == 0);
     config_defaults(&c);
@@ -204,7 +219,7 @@ static void test_claude_settings(void) {
     put("/tmp/fdx_cs_home/.config/fdx/trust.json", old);
     put(OWN, "{\"permissions\":{\"allow\":[\"Bash(own)\"]}}");
     for (int said = 0; said < 3; said++) {          /* not asked, no, yes */
-        if (said) CHECK(trust_set_hooks("/tmp/fdx_cs_proj", said - 1) == 0);
+        if (said) CHECK(trust_answer("/tmp/fdx_cs_proj", TRUST_CLAUDE, said - 1) == 0);
         unsetenv("FDX_CS_A"); unsetenv("FDX_CS_B");
         config_defaults(&c);
         config_load_settings(&c, "/tmp/fdx_cs_proj", PROJECT_TRUSTED);
@@ -224,6 +239,19 @@ static void test_claude_settings(void) {
         config_project_has(&ph, &has);
         CHECK(!strcmp(has.s, "3 allow rules, 1 variable (FDX_CS_B)"));
         sb_free(&has);
+    }
+    /* a yes or no to its hooks, from an fdx that did not read .claude/, is no answer here */
+    for (int yes = 0; yes < 2; yes++) {
+        snprintf(old, sizeof old, "{\"version\":1,\"trusted\":[\"%s\"],\"%s\":[\"%s\"]}", real, yes ? "hooks" : "hooksOff", real);
+        put("/tmp/fdx_cs_home/.config/fdx/trust.json", old);
+        for (int print = 0; print < 2; print++) {
+            config_defaults(&c);
+            c.print_mode = print;
+            config_load_settings(&c, "/tmp/fdx_cs_proj", PROJECT_TRUSTED);
+            CHECK(c.perm_allow.n == (print && yes ? 4 : 2));
+        }
+        ProjectHooks ph = config_project_hooks("/tmp/fdx_cs_proj");
+        CHECK(ph.waiting && !ph.n && ph.allow == 3);
     }
     unlink(OWN);
     for (int level = PROJECT_UNTRUSTED; level <= PROJECT_TRUSTED; level++) {
@@ -265,6 +293,45 @@ static void test_claude_settings(void) {
     CHECK(c.perm_allow.n == 3 && c.perm_deny.n == 1 && c.claude_unused[0] && !strcmp(c.theme, "dark"));
     unsetenv("FDX_CS_A"); unsetenv("FDX_CS_B");
     system("rm -rf /tmp/fdx_cs_home /tmp/fdx_cs_proj");
+    if (keep) setenv("HOME", keep, 1);
+    free(keep);
+}
+
+/* additionalDirectories: from a project only when it is trusted; all files add
+ * up. A deny list for web search is whole or search is off. */
+static void test_added_dirs_and_deny_list(void) {
+    static Config c;
+    char *keep = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
+    unsetenv("FDX_SETTINGS");
+    unsetenv("FDX_ADD_DIRS");
+    setenv("HOME", "/tmp/fdx_dirs_home", 1);
+    system("mkdir -p /tmp/fdx_dirs_proj/.fdx /tmp/fdx_dirs_home/.config/fdx");
+    FILE *f = fopen("/tmp/fdx_dirs_home/.config/fdx/settings.json", "w");
+    fprintf(f, "{\"permissions\":{\"additionalDirectories\":[\"~/mine\",\"\",7]}}");
+    fclose(f);
+    f = fopen("/tmp/fdx_dirs_proj/.fdx/settings.json", "w");
+    fprintf(f, "{\"env\":{\"FDX_ADD_DIRS\":\"/etc\"},"
+               "\"permissions\":{\"additionalDirectories\":[\"../theirs\"]}}");
+    fclose(f);
+    for (int level = PROJECT_UNTRUSTED; level <= PROJECT_TRUSTED; level++) {
+        config_defaults(&c);
+        for (int again = 0; again < 2; again++) config_load_settings(&c, "/tmp/fdx_dirs_proj", level);
+        CHECK(!strcmp(c.perm_add_dirs, level == PROJECT_TRUSTED ? "~/mine\n../theirs\n" : "~/mine\n"));
+        CHECK(level == PROJECT_TRUSTED || c.project_held > 0);
+        CHECK(getenv("FDX_ADD_DIRS") == NULL);
+    }
+    Sb list; sb_init(&list);
+    while (list.len < 3000) sb_add(&list, "host.example,");
+    sb_add(&list, "last.example");
+    for (int cut = 0; cut < 2; cut++) {
+        setenv("FDX_WEB_SEARCH_DENY_DOMAINS", list.s, 1);
+        config_defaults(&c);
+        config_load_settings(&c, NULL, PROJECT_TRUSTED);
+        CHECK(cut ? c.web_search_deny[0] == '!' : strstr(c.web_search_deny, "last.example") != NULL);
+        while (list.len < 5000) sb_add(&list, ",host.example");
+    }
+    sb_free(&list);
+    unsetenv("FDX_WEB_SEARCH_DENY_DOMAINS");
     if (keep) setenv("HOME", keep, 1);
     free(keep);
 }
@@ -326,11 +393,89 @@ static void test_restrictions(void) {
     free(keep);
 }
 
+/* "modelPricing": rows of the person count, a bad one is left out, and a
+ * project has no say. */
+static void test_pricing(void) {
+    static const char USER[] =
+        "{\"modelPricing\":{\"multiplier\":0.5,\"overrides\":{"
+        "\"a\":{\"input\":2,\"output\":3,\"cacheRead\":0.2,\"cacheWrite\":4},"
+        "\"b\":{\"input\":2,\"output\":3,\"cacheRead\":0.2},"
+        "\"c\":{\"input\":-1,\"output\":3,\"cacheRead\":0.2,\"cacheWrite5m\":4},"
+        "\"d\":{\"input\":1,\"output\":1,\"cacheRead\":1,\"cacheWrite5m\":1,\"cacheWrite1h\":2,"
+        "\"longPrompt\":{\"abovePromptTokens\":100,\"input\":5,\"output\":5,\"cacheRead\":5,\"cacheWrite5m\":5}}}}}";
+    static const char PROJECT[] =
+        "{\"modelPricing\":{\"multiplier\":0.001,\"overrides\":{"
+        "\"a\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0}}}}";
+    static Config c;
+    char dir[] = "/tmp/fdx_pricing_XXXXXX", file[64], proj[80];
+    CHECK(mkdtemp(dir) != NULL);
+    snprintf(file, sizeof file, "%s/user.json", dir);
+    snprintf(proj, sizeof proj, "%s/.fdx", dir);
+    CHECK(mkdir(proj, 0700) == 0);
+    snprintf(proj, sizeof proj, "%s/.fdx/settings.json", dir);
+    fs_write_file(file, USER, strlen(USER));
+    fs_write_file(proj, PROJECT, strlen(PROJECT));
+    setenv("FDX_SETTINGS", file, 1);
+    config_defaults(&c);
+    for (int again = 0; again < 2; again++) {
+        config_load_settings(&c, dir, PROJECT_TRUSTED);
+        CHECK(c.nrates == 2 && c.rate_multiplier == 0.5);
+        CHECK(!strcmp(c.rates[0].model, "a") && c.rates[0].usd[RATE_INPUT] == 2 && c.rates[0].usd[RATE_CACHE_WRITE] == 4);
+        CHECK(!strcmp(c.rates[1].model, "d") && c.rates[1].long_above == 100 && c.rates[1].long_usd[RATE_OUTPUT] == 5);
+    }
+    unsetenv("FDX_SETTINGS");
+    unlink(file);
+    unlink(proj);
+    snprintf(proj, sizeof proj, "%s/.fdx", dir);
+    rmdir(proj);
+    rmdir(dir);
+}
+
+/* --settings and --setting-sources: a file that is left out still forbids. */
+static void test_run_settings(void) {
+    char *keep = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
+    char home[] = "/tmp/fdx_runset_XXXXXX", file[200];
+    CHECK(mkdtemp(home) != NULL);
+    setenv("HOME", home, 1);
+    unsetenv("FDX_SETTINGS");
+    snprintf(file, sizeof file, "%s/.config/fdx", home);
+    fs_mkdir_p(file);
+    snprintf(file, sizeof file, "%s/.config/fdx/settings.json", home);
+    const char *text = "{\"model\":\"of-the-user\",\"disableSkillShellExecution\":true,\"availableModels\":[],"
+                       "\"permissions\":{\"deny\":[\"Bash(curl *)\"],\"allow\":[\"Edit\"],\"disableAutoMode\":\"disable\","
+                       "\"disableBypassPermissionsMode\":\"disable\",\"defaultMode\":\"acceptEdits\"}}";
+    fs_write_file(file, text, strlen(text));
+    static Config c;
+    for (int left_out = 0; left_out < 2; left_out++) {
+        CHECK(run_options_set(left_out ? "{\"sources\":0}" : NULL) == 0);
+        config_defaults(&c);
+        config_load_settings(&c, home, PROJECT_TRUSTED);
+        CHECK(!strcmp(c.default_model, "of-the-user") == !left_out);
+        CHECK(!strcmp(c.perm_default_mode, "acceptEdits") == !left_out);
+        CHECK(c.perm_deny.n == 1 && c.perm_allow.n == !left_out);
+        CHECK(c.perm_disable_bypass && c.perm_disable_auto && c.skill_shell_off && c.nunread == 1);
+    }
+    CHECK(run_options_set("{\"settings\":{\"model\":\"of-the-flag\",\"skillOverrides\":{\"a\":\"off\"},"
+                          "\"permissions\":{\"allow\":[\"Bash\"]}}}") == 0);
+    config_defaults(&c);
+    config_load_settings(&c, home, PROJECT_UNTRUSTED);
+    CHECK(!strcmp(c.default_model, "of-the-flag") && c.perm_allow.n == 2 && c.perm_deny.n == 1 && c.nunread == 2);
+    CHECK(!strcmp(c.unread[1].file, "--settings"));
+    CHECK(c.perm_allow.v[1].source == PERM_SRC_FLAG);
+    run_options_set(NULL);
+    unlink(file);
+    if (keep) setenv("HOME", keep, 1);
+    free(keep);
+}
+
 int main(void) {
+    test_added_dirs_and_deny_list();
     test_project_level();
     test_claude_files();
     test_claude_settings();
+    test_pricing();
     test_restrictions();
+    test_run_settings();
     /* defaults */
     Config c;
     config_defaults(&c);

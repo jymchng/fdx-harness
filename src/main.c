@@ -5,6 +5,8 @@
 #include "app.h"
 #include "auth.h"
 #include "cli.h"
+#include "runopts.h"
+#include "agent/tool_schema.h"
 #include "engine/engine.h"
 #include "headless.h"
 #include "render.h"
@@ -136,17 +138,40 @@ static void usage(void) {
         "      --model <model>          model for this run (provider/model works too)\n"
         "  -n, --name <name>            name of the session\n"
         "      --session-id <id>        id to start under: a UUID or 8 hex characters\n"
+        "      --add-dir <folders...>   more folders the tools may work in\n"
         "      --fork-session           with -c or -r: go on in a copy\n"
         "      --permission-mode <mode> manual|acceptEdits|plan|auto|dontAsk|bypassPermissions\n"
         "      --dangerously-skip-permissions\n"
         "                               same as --permission-mode bypassPermissions\n"
+        "      --system-prompt[-file] <text|file>\n"
+        "                               instead of fdx's own system prompt\n"
+        "      --append-system-prompt[-file] <text|file>\n"
+        "                               behind the system prompt\n"
+        "      --system-prompt-snapshot on|off\n"
+        "                               off: a resumed conversation takes the new texts\n"
+        "      --settings <file|json>   settings for this run, above your files\n"
+        "      --setting-sources <list> of user,project,local: the files to read\n"
+        "      --mcp-config <file|json...>\n"
+        "                               MCP servers for this run\n"
+        "      --strict-mcp-config      no other MCP servers than those\n"
+        "      --tools <list>           built-in tools the model has; \"\" for none\n"
+        "      --disable-slash-commands no skills and no commands\n"
+        "      --fallback-model <list>  models to go on with when the model is overloaded or\n"
+        "                               not available\n"
+        "      --bare                   no hooks, skills, MCP servers or memory files;\n"
+        "                               only Bash, Read and Edit\n"
         "  -v, --version                print the version\n"
         "  -h, --help                   print this text\n"
         "  only with -p:\n"
         "      --output-format text|json|stream-json   (default text)\n"
         "      --input-format text|stream-json         stream-json reads NDJSON user\n"
         "                                              messages from stdin\n"
-        "      --max-turns <n>          cap the number of prompts from stdin\n"
+        "      --max-turns <n>          answers of the model that one prompt may take\n"
+        "      --max-budget-usd <n>     stop when the run has cost this much\n"
+        "      --json-schema <json>     the answer as JSON that fits this schema\n"
+        "      --include-partial-messages\n"
+        "                               the text while it is written (stream-json)\n"
+        "      --no-session-persistence do not save the conversation\n"
         "      --allowed-tools <rules>  auto-approve tool rules\n"
         "      --disallowed-tools <rules>\n"
         "                               deny tool rules\n"
@@ -970,9 +995,12 @@ static int cli_main(int argc, char **argv) {
  * Mirrors Claude Code 2.1.336's workspace-trust prompt. With TRUST_ASK_HOOKS the folder
  * is trusted, but by an fdx that did not say that this covers hooks and did
  * not read .claude/: the question is about these, and either answer is kept. */
-static int trust_answer(App *ap, int yes) {
+static int trust_reply(App *ap, int yes) {
     if (ap->trust_ask == TRUST_ASK_FOLDER) return yes && trust_set(ap->root, 1) == 0;
-    trust_set_hooks(ap->root, yes);
+    /* the question named these and no more */
+    const ProjectHooks *ph = &ap->trust_ph;
+    int claude = ph->allow || ph->dirs || ph->mode || ph->env || ph->other || ph->skills;
+    trust_answer(ap->root, (ph->n ? TRUST_HOOKS : 0) | (claude ? TRUST_CLAUDE : 0), yes);
     return 1;
 }
 
@@ -997,12 +1025,12 @@ static int trust_prompt(App *ap, int ask) {
                 ap->trust_sel = !ap->trust_sel;
                 break;
             case K_ESC:
-                return trust_answer(ap, 0);
+                return trust_reply(ap, 0);
             case K_ENTER:
-                return trust_answer(ap, ap->trust_sel);
+                return trust_reply(ap, ap->trust_sel);
             case K_CHAR:
-                if (k.cp == 'y' || k.cp == 'Y') return trust_answer(ap, 1);
-                if (k.cp == 'n' || k.cp == 'N') return trust_answer(ap, 0);
+                if (k.cp == 'y' || k.cp == 'Y') return trust_reply(ap, 1);
+                if (k.cp == 'n' || k.cp == 'N') return trust_reply(ap, 0);
                 break;
             default:
                 break;
@@ -1303,6 +1331,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
             return 1;
         }
         ap.cur = t;
+        app_add_start_dirs(&ap, t);
         ap.state = ST_CONVERSATION;
     } else if (trust_ok) {
         char found_id[FDX_SESSION_ID_LEN + 1] = "";
@@ -1360,6 +1389,9 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
             /* attach when live; otherwise reopen the same id so the session
              * process restores its persisted history (never a duplicate) */
             TuiSession *t = app_session_by_id(&ap, open_id);
+            if (t && t->responds && smgr_options_differ(&ap.smgr, open_id))
+                return start_failed(smgr_strerror(SMGR_ERR_OPTIONS), open_id);
+            ap.start_prompt_kept = run_prompt_kept(ap.root, open_id);
             if (!t || !t->responds) {
                 char got[9] = "";
                 int rrc = smgr_resume(&ap.smgr, ap.root, open_id, got);
@@ -1384,6 +1416,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
                 return 1;
             }
             ap.cur = t;
+            app_add_start_dirs(&ap, t);
             ap.state = ST_CONVERSATION;
         } else if (args->resume) {
             ap.start_resumed = 1;
@@ -1456,7 +1489,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     if (!ap.trust_declined) print_running_sessions(&ap.smgr, &ap.cfg);
     smgr_free(&ap.smgr);
     free(ap.root);
-    for (size_t i = 0; i < ap.nextra_dirs; i++) free(ap.extra_dirs[i]);
+    free(ap.extra_dirs);
     for (size_t i = 0; i < ap.nextra_files; i++) free(ap.extra_files[i]);
     free(ap.extra_files);
     free(ap.root_label);
@@ -1478,6 +1511,7 @@ static int print_main(const CliArgs *a) {
     if (a->output_format) o.format = a->output_format;
     if (a->input_format) o.input_format = a->input_format;
     o.max_turns = a->max_turns;
+    o.partial = a->partial;
     o.allowed_tools = a->allowed.len ? a->allowed.s : NULL;
     o.disallowed_tools = a->disallowed.len ? a->disallowed.s : NULL;
     o.permission_mode = a->permission_mode;
@@ -1547,8 +1581,17 @@ int main(int argc, char **argv) {
     if (rc) { cli_args_free(&a); return rc; }
     if (a.help) { usage(); return 0; }
     if (a.version) { printf("fdx " FDX_VERSION "\n"); return 0; }
+    rc = cli_run_options(&a);
+    if (rc) { cli_args_free(&a); return rc; }
+    const JVal *tools = run_options()->tools;
+    for (size_t i = 0; i < j_arr_len(tools); i++) {
+        const char *t = j_as_str(j_arr_get(tools, i), "");
+        if (!tool_schema_known(t)) fprintf(stderr, "fdx: warning: --tools: fdx has no tool '%s'\n", t);
+    }
     /* sessions started from here inherit it */
     if (a.permission_mode) setenv("FDX_PERMISSION_MODE", a.permission_mode, 1);
+    /* the session takes these from it, see tui_add_env_dirs() */
+    if (a.add_dirs.len) setenv("FDX_ADD_DIRS", a.add_dirs.s, 1);
     rc = a.print ? print_main(&a) : tui_main(&a, NULL);
     cli_args_free(&a);
     return rc;

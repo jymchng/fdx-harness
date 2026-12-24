@@ -37,6 +37,8 @@ int  storage_copy_session(const char *project_root, const char *from,
  * flat backend: separate file suffix; sqlite backend: project_path key suffix. */
 void storage_set_namespace(const char *ns);
 void storage_close(void);
+/* From now on nothing is written (--no-session-persistence). */
+void storage_stop(void);
 
 void storage_save_agent(Agent *a);                  /* insert or update metadata */
 void storage_save_message(Agent *a, Msg *m);        /* insert or update message  */

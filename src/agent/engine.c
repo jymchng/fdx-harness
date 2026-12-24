@@ -19,6 +19,8 @@
 #endif
 #include "agent.h"
 #include "provider.h"
+#include "usage.h"
+#include "../runopts.h"
 #include "tools.h"
 #include "mcp.h"
 #include "events.h"
@@ -633,6 +635,14 @@ static int is_mcp_tool(const char *name) {
     return !strncmp(name, "mcp__", 5) || !strncmp(name, "mcp.", 4);
 }
 
+/* What the model is told of plan mode, before it runs into a refusal. */
+static PlanTold eng_plan(void *ud) {
+    EngCtx *c = ud;
+    if (!agent_plan_mode(c->a)) return PLAN_OFF;
+    if (c->mgr->n && c->a != c->mgr->a[0]) return PLAN_REPORT;     /* a subagent */
+    return c->cfg->print_mode || c->cfg->perm_deny_prompts ? PLAN_ANSWER : PLAN_ASK;
+}
+
 /* Refuse one tool call in plan mode: no prompt, no side effect. */
 static int plan_refuse(EngCtx *c, const char *name, const char *p,
                        const char *title, char **out, size_t *outlen, int *fail) {
@@ -867,6 +877,14 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
         return 0;
     }
 
+    if (!strcmp(name, "spawn_agent") && run_options()->max_budget > 0 && usage_spent(run_options()->max_budget)) {
+        *fail = 1;
+        *out = xstrdup("Budget limit reached");
+        *outlen = strlen(*out);
+        record_tool_call(c, name, p ? p : "", TI_FAILED, *out);
+        return 0;
+    }
+
     char summary[256];
     if (!strcmp(name, "spawn_agent"))
         snprintf(summary, sizeof summary, "Spawning subagent%s%s",
@@ -989,7 +1007,7 @@ static int eng_todo_tool(EngCtx *c, const char *args, char **out, size_t *outlen
 static ToolResult notebook_tool(const char *root, const char *p, const char *args_json) {
     char msg[256], *full = NULL;
     if (tools_validate_path(root, p, &full) != 0 || !full)
-        return tr_err("path is outside the project");
+        return tr_err("invalid path '%s': it is outside the project", p);
     JVal *args = args_json ? j_parse(args_json, strlen(args_json)) : NULL;
     int rc = notebook_edit(full, j_as_str(j_obj_get(args, "cell_id"), NULL),
                            j_as_long(j_obj_get(args, "cell_index"), -1),
@@ -1630,7 +1648,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         if (question) return eng_question_tool(c, p, out, outlen, fail);
         return eng_plan_tool(c, p, out, outlen, fail);
     }
-    if (++c->tool_calls > c->cfg->max_iterations) {
+    if (++c->tool_calls > c->cfg->max_iterations && !c->ops.max_turns) {
         *fail = 1;
         *out = xstrdup("max tool-call iterations reached");
         *outlen = strlen(*out);
@@ -1736,6 +1754,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
          * workspace"; local git ops on its own branch). The primary agent
          * working on the shared project keeps the existing defaults. */
         int in_own_workspace = a->root && a->root[0] && !c->answer;
+        /* a folder added to the project is not its own */
+        int own_file = in_own_workspace && cls == PC_WRITE && tools_path_own(a->root, p) &&
+                       (target == p || tools_path_own(a->root, target));
         /* network access is a sandbox boundary: without an explicit allow
          * rule (or [permissions] network = true) it prompts even when
          * commands are otherwise auto-approved */
@@ -1747,7 +1768,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                            !strcmp(name, "diagnostics.collect") ||
                            !strncmp(name, "git.", 4));
         char *remember_key = perm_remember_key(name, p);
-        int allowed = (in_own_workspace && cls == PC_WRITE && !destructive) ||
+        int allowed = (own_file && !destructive) ||
                       allowlisted ||
                       (plan_read_only && !destructive && !network &&
                        perm_command_inside(p ? p : "", a_root(c))) ||
@@ -3093,7 +3114,7 @@ int agent_hook_judge(void *ud, int agent, const char *model, const char *prompt,
     c.answer = &text;
     c.ops = (AgentOps){ .ud = &c, .prov_ctx = prov->ctx, .text = side_text, .brk = side_brk,
                         .op = side_op, .tool = side_tool, .tool_json = side_tool_json,
-                        .failed = eng_failed, .cancel = stop, .root = a_root(&c),
+                        .failed = eng_failed, .cancel = stop, .root = a_root(&c), .subagent = 1,
                         .system = agent
                             ? "You check one condition for a hook of a coding agent. You may read files, "
                               "search and run commands to find out. " JUDGE_RULES
@@ -3110,6 +3131,17 @@ int agent_hook_judge(void *ud, int agent, const char *model, const char *prompt,
     free(a);
     free(cfg);
     return rc == 0 ? 0 : -1;
+}
+
+static char *limit_text(const AgentOps *ops) {
+    switch ((TurnLimit)ops->turn_limit) {
+        case LIMIT_BUDGET: return xstrdup("reached the limit of --max-budget-usd");
+        case LIMIT_PRICE:  return xstrdup("--max-budget-usd cannot be kept: the price of the model is not known "
+                                          "(modelPricing in your settings sets it)");
+        case LIMIT_SCHEMA: return xstrdup("the model gave no answer that fits --json-schema");
+        default:           return xstrdupf("reached the limit of %d turn%s (--max-turns)", ops->max_turns,
+                                           ops->max_turns == 1 ? "" : "s");
+    }
 }
 
 /* ---- thread body ---- */
@@ -3144,8 +3176,10 @@ static void *engine_main(void *arg) {
     c.ops.after_compact = eng_after_compact;
     c.ops.failed = eng_failed;
     c.ops.skills = eng_skills;
+    c.ops.plan = eng_plan;
     c.ops.cancel = &c.a->cancel;
     c.ops.root = a_root(&c);
+    c.ops.subagent = c.mgr->n && c.mgr->a[0] != c.a;
 
     int run_rc = 0;
     AgentHook born;
@@ -3181,6 +3215,10 @@ next_prompt:
         if (c.a->cancel) { free(prompt); break; }
         c.ops.root = a_root(&c);
         c.tool_calls = 0;   /* the call budget is per prompt */
+        c.ops.turns = c.ops.turn_limit = 0;
+        eng_lock(c.a);
+        c.ops.max_turns = c.a->max_turns;
+        eng_unlock(c.a);
         turn_reset(&c);
         session_start(&c);
         if (c.held_prompt) {        /* the hook's message first, this one after it */
@@ -3214,6 +3252,8 @@ next_prompt:
             prompt = NULL;
             if (c.a->cancel) break;
             eng_lock(c.a);
+            c.a->turns = c.ops.turns;
+            c.a->turn_limit = c.ops.turn_limit;
             if (c.text_open && c.cur_msg) {
                 Msg *m = c.cur_msg;
                 c.cur_msg = NULL; c.text_open = 0;
@@ -3222,6 +3262,7 @@ next_prompt:
                 eng_lock(c.a);
             }
             eng_unlock(c.a);
+            if (c.ops.turn_limit) break;        /* --max-turns: no hook goes on */
             if (run_rc != 0) stop_failure(&c);
             else if (!c.hook_stop) prompt = stop_hooks(&c, stop_active);
             stop_active = 1;
@@ -3245,7 +3286,10 @@ next_prompt:
     if (c.a->cancel) st = AG_STOPPED;
     else if (run_rc != 0) {
         st = AG_FAILED;
-        if (!c.a->last_error) c.a->last_error = xstrdup("provider error");
+        if (!c.a->last_error)
+            c.a->last_error = c.ops.turn_limit
+                ? limit_text(&c.ops)
+                : xstrdup("provider error");
         Msg *m = conv_add_activity(&c.a->conv, "Run failed", c.a->last_error, ACT_FAIL);
         eng_unlock(c.a);
         storage_note_activity(c.a, m);

@@ -8,6 +8,7 @@
 #define _GNU_SOURCE
 #endif
 #include "mcp.h"
+#include "../runopts.h"
 #include "../compat.h"
 #include "../config.h"
 #include "../log.h"
@@ -352,12 +353,15 @@ static int name_in_list(JVal *arr, const char *name) {
     return 0;
 }
 
-/* One settings file, or the project's .mcp.json */
+/* One settings file, the project's .mcp.json, --settings or --mcp-config */
 typedef struct Settings {
     const char *path, *scope;
     int project, shared;
     int claude;                   /* one of Claude Code's: it holds lists, no servers */
-    JVal *root;
+    unsigned source;              /* its name in --setting-sources, 0 = none */
+    int left_out;
+    JVal *read;                   /* what came from the file */
+    const JVal *root;
 } Settings;
 
 /* allowedMcpServers and deniedMcpServers of every file together */
@@ -380,13 +384,13 @@ static int entry_matches(const JVal *e, const McpServerCfg *c, int names) {
     return 1;
 }
 
-/* The lists of one settings file, applied to the already-loaded servers. A
- * later scope wins, but a project file cannot enable what the person disabled.
+/* The disabled and enabled lists of one settings file, applied to the servers
+ * that are loaded. A later scope wins, but a project file cannot enable what the
+ * person disabled, and a file that this run leaves out enables nothing.
  * Silent: the first pass already warned about invalid JSON. */
-static void apply_server_lists(McpSet *m, const JVal *root, int project, ServerLists *l) {
+static void apply_server_lists(McpSet *m, const JVal *root, int project, int left_out) {
     JVal *dis = j_obj_get(root, "disabledMcpServers");
-    JVal *ena = j_obj_get(root, "enabledMcpServers");
-    JVal *allow = j_obj_get(root, "allowedMcpServers"), *deny = j_obj_get(root, "deniedMcpServers");
+    JVal *ena = left_out ? NULL : j_obj_get(root, "enabledMcpServers");
     for (int i = 0; i < m->n; i++) {
         McpServerCfg *c = &m->srv[i].cfg;
         if (name_in_list(dis, c->name)) {
@@ -394,13 +398,7 @@ static void apply_server_lists(McpSet *m, const JVal *root, int project, ServerL
             if (!project) c->by_user = 1;
         }
         if (name_in_list(ena, c->name) && !(project && c->by_user)) c->disabled = c->by_user = 0;
-        for (size_t k = 0; k < j_arr_len(deny); k++)
-            if (entry_matches(j_arr_get(deny, k), c, 1)) c->blocked = 1;
     }
-    if (!allow || allow->t != J_ARR) return;
-    l->allow_set = 1;
-    for (size_t k = 0; k < allow->n; k++)
-        if (j_obj_get(allow->items[k], "serverCommand")) l->allow_commands = 1;
 }
 
 /* What the person says about a server that needs a yes. Any file may reject a
@@ -411,7 +409,7 @@ static int verdict(const McpSet *m, const Settings *f, int nf, McpServerCfg *c) 
     for (int i = 0; c->shared && i < nf; i++) {
         if (f[i].shared) continue;              /* .mcp.json holds no settings */
         if (name_in_list(j_obj_get(f[i].root, "disabledMcpjsonServers"), c->name)) return MCP_NO;
-        if (f[i].project) continue;
+        if (f[i].project || f[i].left_out) continue;
         if (name_in_list(j_obj_get(f[i].root, "enabledMcpjsonServers"), c->name) ||
             j_as_bool(j_obj_get(f[i].root, "enableAllProjectMcpServers"), 0)) yes = 1;
     }
@@ -419,9 +417,8 @@ static int verdict(const McpSet *m, const Settings *f, int nf, McpServerCfg *c) 
     return (said == MCP_NOT_ASKED || said == MCP_WAS_NO) && yes ? MCP_YES : said;
 }
 
-/* The mcpServers of file `at` */
-static void load_servers(McpSet *m, const Settings *f, int nf, int at) {
-    JVal *servers = j_obj_get(f[at].root, "mcpServers");
+/* The servers of file `at` */
+static void load_servers(McpSet *m, const Settings *f, int nf, int at, const JVal *servers) {
     int project = f[at].project, shared = f[at].shared;
     if (!servers || servers->t != J_OBJ) return;
     for (size_t i = 0; i < servers->n; i++) {
@@ -470,39 +467,67 @@ static void load_servers(McpSet *m, const Settings *f, int nf, int at) {
 
 int mcp_config_load(McpSet *m, const char *project_root) {
     if (!m) return 0;
+    const RunOptions *run = run_options();
     int project = project_root && project_root[0];
     if (project) {
         free(m->root);
         m->root = xstrdup(project_root);
     }
-    /* the settings files in their order, and .mcp.json after the person's own */
-    enum { NFILES = FDX_SETTINGS_FILES + 1 };
+    /* the settings files in their order, .mcp.json after the person's own, and
+     * what the command line gives */
+    enum { MAX_FILES = FDX_SETTINGS_FILES + 3 };
     static const char *const SCOPE[] = { [HOOK_SRC_USER] = "user", [HOOK_SRC_PROJECT] = "project",
                                          [HOOK_SRC_LOCAL] = "local", [HOOK_SRC_EXPLICIT] = "local" };
+    static const unsigned SOURCE[] = { [HOOK_SRC_USER] = SETTINGS_USER, [HOOK_SRC_PROJECT] = SETTINGS_PROJECT,
+                                       [HOOK_SRC_LOCAL] = SETTINGS_LOCAL, [HOOK_SRC_EXPLICIT] = 0 };
     SettingsFile from[FDX_SETTINGS_FILES];
-    Settings files[NFILES] = { 0 };
-    int nfrom = config_settings_files(project_root, from), n = 0;
+    Settings files[MAX_FILES] = { 0 };
+    int nfrom = config_settings_files(project_root, from), named = 0;
     char shared[PATH_MAX];
     snprintf(shared, sizeof shared, "%s/.mcp.json", project ? project_root : "");
     for (int i = 0; i < nfrom; i++) {
         int own = from[i].scope != HOOK_SRC_PROJECT && from[i].scope != HOOK_SRC_LOCAL;
-        if (!own && from[i].scope == HOOK_SRC_PROJECT && from[i].claude && !m->untrusted)
-            files[n++] = (Settings){ .path = shared, .scope = "project", .project = 1, .shared = 1 };
-        files[n++] = (Settings){ .path = from[i].path, .scope = SCOPE[from[i].scope],
-                                 .project = !own, .claude = from[i].claude };
+        if (from[i].scope == HOOK_SRC_PROJECT && from[i].claude && !m->untrusted)
+            files[named++] = (Settings){ .path = shared, .scope = "project", .project = 1, .shared = 1,
+                                         .source = SETTINGS_PROJECT };
+        files[named++] = (Settings){ .path = from[i].path, .scope = SCOPE[from[i].scope], .project = !own,
+                                     .claude = from[i].claude, .source = SOURCE[from[i].scope] };
     }
-    for (int i = 0; i < NFILES; i++) files[i].root = read_settings(files[i].path);
-    for (int i = 0; i < NFILES; i++)
-        if (!files[i].claude) load_servers(m, files, NFILES, i);
+    files[named++] = (Settings){ .scope = "--settings", .root = run->settings };
+    files[named] = (Settings){ .scope = "--mcp-config" };
+    const int nfiles = named + 1;
+    /* Of the project's shared files nothing counts when they are left out; of the
+     * others what they forbid does. */
+    for (int i = 0; i < nfiles; i++) {
+        Settings *f = &files[i];
+        f->left_out = f->source && !(run->sources & f->source);
+        if (f->path && !(f->left_out && f->source == SETTINGS_PROJECT)) f->root = f->read = read_settings(f->path);
+    }
+    for (int i = 0; i < named && !run->strict_mcp; i++)
+        if (!files[i].left_out && !files[i].claude) load_servers(m, files, nfiles, i, j_obj_get(files[i].root, "mcpServers"));
     /* The lists come after every mcpServers entry is known, in the same order. */
     ServerLists l = { 0, 0 };
-    for (int i = 0; i < NFILES; i++)
-        if (!files[i].shared) apply_server_lists(m, files[i].root, files[i].project, &l);
+    for (int i = 0; i < named; i++) {
+        if (files[i].shared) continue;
+        apply_server_lists(m, files[i].root, files[i].project, files[i].left_out);
+        const JVal *allow = j_obj_get(files[i].root, "allowedMcpServers");
+        if (!allow || allow->t != J_ARR) continue;
+        l.allow_set = 1;
+        for (size_t k = 0; k < allow->n; k++)
+            if (j_obj_get(allow->items[k], "serverCommand")) l.allow_commands = 1;
+    }
+    /* Named for this run: a disabled list does not switch them off, but what is
+     * denied or not allowed stays so. */
+    load_servers(m, files, nfiles, named, run->mcp);
     for (int s = 0; s < m->n; s++) {
         McpServerCfg *c = &m->srv[s].cfg;
         int allowed = !l.allow_set;
-        for (int i = 0; i < NFILES && !allowed; i++) {
-            const JVal *allow = files[i].shared ? NULL : j_obj_get(files[i].root, "allowedMcpServers");
+        for (int i = 0; i < named; i++) {
+            if (files[i].shared) continue;
+            const JVal *allow = j_obj_get(files[i].root, "allowedMcpServers");
+            const JVal *deny = j_obj_get(files[i].root, "deniedMcpServers");
+            for (size_t k = 0; k < j_arr_len(deny); k++)
+                if (entry_matches(j_arr_get(deny, k), c, 1)) c->blocked = 1;
             for (size_t k = 0; k < j_arr_len(allow) && !allowed; k++)
                 allowed = entry_matches(j_arr_get(allow, k), c, !l.allow_commands);
         }
@@ -520,7 +545,7 @@ int mcp_config_load(McpSet *m, const char *project_root) {
         c->off = c->disabled;
         if (c->pending || c->rejected) c->disabled = 1;
     }
-    for (int i = 0; i < NFILES; i++) j_free(files[i].root);
+    for (int i = 0; i < nfiles; i++) j_free(files[i].read);
     return m->n;
 }
 

@@ -3008,9 +3008,11 @@ static void draw_trust_manager(App *ap, int y0, int rows) {
     y++;
     put_text(2, y++, "Current project:", FG_GRAY, AT_DIM, maxw);
     put_text(4, y++, ap->root ? ap->root : "", ux_color(UXC_ACCENT), 0, maxw);
-    put_text(4, y++, !trust_is_trusted(ap->root) ? "not trusted"
-                     : trust_hooks(ap->root) == TRUST_HOOKS_ON ? "trusted"
-                     : "trusted, but not its hooks and .claude/ (g changes that)",
+    const char *off = trust_kept_off(ap->root);
+    char state[120];
+    snprintf(state, sizeof state, off ? "trusted, but not %s (g changes that)" : "%s",
+             off ? off : trust_is_trusted(ap->root) ? "trusted" : "not trusted");
+    put_text(4, y++, state,
              trust_is_trusted(ap->root) ? ux_color(UXC_SUCCESS) : FG_GRAY, 0, maxw);
     put_text(2, y++, "Trust is per canonical directory. A trusted parent does not trust a nested project.",
              FG_GRAY, AT_DIM, maxw);

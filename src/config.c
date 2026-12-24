@@ -5,6 +5,7 @@
 #endif
 #include "config.h"
 #include "trust.h"
+#include "runopts.h"
 #include "util.h"
 #include "ux.h"
 #include "ipc/json.h"
@@ -107,6 +108,15 @@ static void set_list(char *dst, size_t n, const char *what, const char *val) {
     }
     memmove(dst, val, len);
     dst[len] = 0;
+}
+
+/* A deny list is never cut: without its end it would let something through. */
+static void set_deny_list(char *dst, size_t n, const char *val) {
+    size_t len = strlen(val);
+    if (len < n) { memmove(dst, val, len + 1); return; }
+    snprintf(dst, n, "!%zu", len);
+    fprintf(stderr, "fdx: the deny list for web search is longer than %zu bytes: "
+                    "web search is off\n", n - 1);
 }
 
 static void config_set_dialect(Config *c, const char *val) {
@@ -223,7 +233,7 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         else if (!strcmp(key, "search_allow_domains"))
             set_list(c->web_search_allow, sizeof c->web_search_allow, "web search allow list", val);
         else if (!strcmp(key, "search_deny_domains"))
-            set_list(c->web_search_deny, sizeof c->web_search_deny, "web search deny list", val);
+            set_deny_list(c->web_search_deny, sizeof c->web_search_deny, val);
     } else if (!strcmp(section, "sessions")) {
         if (!strcmp(key, "max_sessions")) c->max_sessions = ival > 0 ? ival : 8;
         else if (!strcmp(key, "max_clients_per_session")) c->max_clients_per_session = ival > 0 ? ival : 4;
@@ -312,7 +322,7 @@ static void apply_env_overrides(Config *c) {
     const char *wsa = getenv("FDX_WEB_SEARCH_ALLOW_DOMAINS");
     if (wsa) set_list(c->web_search_allow, sizeof c->web_search_allow, "web search allow list", wsa);
     const char *wsd = getenv("FDX_WEB_SEARCH_DENY_DOMAINS");
-    if (wsd) set_list(c->web_search_deny, sizeof c->web_search_deny, "web search deny list", wsd);
+    if (wsd) set_deny_list(c->web_search_deny, sizeof c->web_search_deny, wsd);
     c->clipboard = env_bool(getenv("FDX_CLIPBOARD"), c->clipboard);
     { const char *tw = getenv("FDX_TAB_WIDTH"); if (tw && *tw) c->tab_width = atoi(tw) > 0 ? atoi(tw) : 4; }
     { const char *aw = getenv("FDX_AMBIGUOUS_WIDTH");
@@ -584,7 +594,7 @@ static int env_key_reserved(const char *k) {
     static const char *const KEYS[] = {
         "HOME", "XDG_RUNTIME_DIR", "CLAUDE_CONFIG_DIR", "FDX_TRUST_FILE", "FDX_TRUST_PROJECT_HOOKS",
         "FDX_PERMISSION_MODE", "FDX_SETTINGS", "FDX_CONFIG", "FDX_AUTH_FILE",
-        "FDX_RUNTIME_DIR", "FDX_SESSION_BIN", "FDX_SSH_BIN", NULL
+        "FDX_RUNTIME_DIR", "FDX_SESSION_BIN", "FDX_SSH_BIN", "FDX_ADD_DIRS", NULL
     };
     for (int i = 0; KEYS[i]; i++) if (!strcmp(k, KEYS[i])) return 1;
     return 0;
@@ -594,6 +604,15 @@ static int env_key_reserved(const char *k) {
  * project are always read, so that /hooks can show them; whether they run is
  * for hooks_trusted() to say. */
 static void settings_apply_hooks(Config *c, JVal *o, int source, HookSource hook_src) {
+    if (c->restrict_only) {             /* a file that is left out can only switch them off */
+        if (j_as_bool(j_obj_get(o, "disableAllHooks"), 0) &&
+            settings_may(c, source, PROJECT_TRUSTED, j_obj_get(o, "disableAllHooks"))) c->hooks.disabled = 1;
+        if (!j_as_bool(j_obj_get(o, "trustProjectHooks"), 1)) {
+            c->hooks.trust_project = 0;
+            c->hooks.consent = HOOKS_DECIDED;
+        }
+        return;
+    }
     hooks_parse(&c->hooks, j_obj_get(o, "hooks"), hook_src);
     /* nobody untrusted switches off the hooks that watch over a project */
     JVal *off = j_obj_get(o, "disableAllHooks");
@@ -614,6 +633,22 @@ static void settings_apply_hooks(Config *c, JVal *o, int source, HookSource hook
     }
 }
 
+/* permissions.additionalDirectories: the lists of all files count. */
+static void settings_apply_dirs(Config *c, JVal *dirs, int source) {
+    if (!settings_may(c, source, PROJECT_TRUSTED, dirs)) return;
+    for (size_t i = 0; i < j_arr_len(dirs); i++) {
+        const char *dir = j_as_str(j_arr_get(dirs, i), "");
+        size_t used = strlen(c->perm_add_dirs), len = strlen(dir);
+        if (!len || strchr(dir, '\n')) continue;
+        if (used + len + 2 > sizeof c->perm_add_dirs) {
+            fprintf(stderr, "fdx: too many additionalDirectories: %s and those behind it "
+                            "are ignored\n", dir);
+            return;
+        }
+        snprintf(c->perm_add_dirs + used, sizeof c->perm_add_dirs - used, "%s\n", dir);
+    }
+}
+
 /* ---- settings that restrict ---- */
 
 static int is_disable(const JVal *v) {
@@ -626,6 +661,7 @@ static void settings_apply_restrictions(Config *c, const JVal *o, int source) {
     JVal *perms = j_obj_get(o, "permissions"), *box = j_obj_get(o, "sandbox");
     c->perm_disable_auto |= is_disable(j_obj_get(o, "disableAutoMode")) ||
                             is_disable(j_obj_get(perms, "disableAutoMode"));
+    c->skill_shell_off |= j_as_bool(j_obj_get(o, "disableSkillShellExecution"), 0);
     c->perm_block_reads |= j_as_bool(j_obj_get(perms, "blockReadsOutsideWorkingDirectories"), 0);
     c->perm_block_writes |= j_as_bool(j_obj_get(perms, "blockWritesOutsideWorkingDirectories"), 0);
     if (!from_project)               /* it would keep the person from answering */
@@ -725,10 +761,19 @@ static void settings_apply_permissions(Config *c, JVal *o, int source, int claud
     JVal *perms = j_obj_get(o, "permissions");
     if (perms && perms->t == J_OBJ) {
         settings_apply_rule_list(c, "deny", j_obj_get(perms, "deny"), source);
+        JVal *db = j_obj_get(perms, "disableBypassPermissionsMode");
+        if (db) {
+            int off = (db->t == J_STR && !strcmp(j_as_str(db, ""), "disable")) ||
+                      j_as_bool(db, c->perm_disable_bypass);
+            /* a project file can only add this restriction */
+            c->perm_disable_bypass = off || (from_project && c->perm_disable_bypass);
+        }
+        if (c->restrict_only) return;
         settings_apply_rule_list(c, "ask", j_obj_get(perms, "ask"), source);
         JVal *allow = j_obj_get(perms, "allow");
         if (settings_may(c, source, PROJECT_TRUSTED, allow))
             settings_apply_rule_list(c, "allow", allow, source);
+        settings_apply_dirs(c, j_obj_get(perms, "additionalDirectories"), source);
         JVal *dmv = j_obj_get(perms, "defaultMode");
         const char *dm = settings_may(c, source, PROJECT_TRUSTED, dmv) ? j_as_str(dmv, "") : "";
         int dmi = ux_mode_from_name(dm);
@@ -758,13 +803,56 @@ static void settings_apply_permissions(Config *c, JVal *o, int source, int claud
             c->perm_network = settings_switch(c, source, v, c->perm_network);
             setting_note_source(c, "permissions.network", source);
         }
-        JVal *db = j_obj_get(perms, "disableBypassPermissionsMode");
-        if (db) {
-            int off = (db->t == J_STR && !strcmp(j_as_str(db, ""), "disable")) ||
-                      j_as_bool(db, c->perm_disable_bypass);
-            /* a project file can only add this restriction */
-            c->perm_disable_bypass = off || (from_project && c->perm_disable_bypass);
+    }
+}
+
+/* The last list given is the whole chain: files do not add to each other. */
+static void settings_apply_fallback(Config *c, const JVal *list) {
+    if (!list || list->t != J_ARR) return;
+    c->nfallback = 0;
+    for (size_t i = 0; i < list->n && c->nfallback < FDX_MAX_FALLBACK; i++) {
+        const char *name = j_as_str(list->items[i], "");
+        int seen = !*name || strlen(name) >= sizeof c->fallback[0];
+        for (int k = 0; k < c->nfallback; k++) seen |= !strcmp(c->fallback[k], name);
+        if (!seen) snprintf(c->fallback[c->nfallback++], sizeof c->fallback[0], "%s", name);
+    }
+}
+
+/* 0, or -1 when a rate is missing or no price */
+static int rates_read(const JVal *o, double usd[RATE_COUNT]) {
+    static const char *const NAMES[RATE_COUNT] = { "input", "output", "cacheRead", "cacheWrite5m" };
+    for (int i = 0; i < RATE_COUNT; i++) {
+        const JVal *v = j_obj_get(o, NAMES[i]);
+        if (!v && i == RATE_CACHE_WRITE) v = j_obj_get(o, "cacheWrite");
+        usd[i] = j_as_num(v, -1);
+        if (!(usd[i] >= 0 && usd[i] <= 10000)) return -1;
+    }
+    return 0;
+}
+
+/* "modelPricing": what the person pays, for the cost of a run. A project has
+ * no say in it, its prices could hide what the project spends. */
+static void settings_apply_pricing(Config *c, const JVal *p) {
+    if (!p || p->t != J_OBJ) return;
+    const JVal *v = j_obj_get(p, "multiplier"), *rows = j_obj_get(p, "overrides");
+    double m = j_as_num(v, 0);
+    if (m > 0 && m <= 10) c->rate_multiplier = m;
+    else if (v) fprintf(stderr, "fdx: ignoring modelPricing.multiplier: not a number above 0 and up to 10\n");
+    for (size_t i = 0; rows && rows->t == J_OBJ && i < rows->n; i++) {
+        const JVal *o = rows->items[i], *lp = j_obj_get(o, "longPrompt");
+        ModelRate r = { 0 };
+        int at = 0;
+        r.long_above = j_as_long(j_obj_get(lp, "abovePromptTokens"), 0);
+        while (at < c->nrates && strcmp(c->rates[at].model, rows->keys[i])) at++;
+        if (strlen(rows->keys[i]) >= sizeof r.model || at == FDX_MAX_RATES || rates_read(o, r.usd) ||
+            (lp && (r.long_above <= 0 || rates_read(lp, r.long_usd)))) {
+            fprintf(stderr, "fdx: ignoring the prices of '%s' in modelPricing: a rate is missing or "
+                            "not from 0 to 10000\n", rows->keys[i]);
+            continue;
         }
+        snprintf(r.model, sizeof r.model, "%s", rows->keys[i]);
+        c->rates[at] = r;
+        if (at == c->nrates) c->nrates++;
     }
 }
 
@@ -856,8 +944,14 @@ static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) 
 
 static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_src) {
     if (!o || o->t != J_OBJ) return;
-    if (c->permissions_only) { settings_apply_permissions(c, o, source, 0); return; }
+    if (c->permissions_only || c->restrict_only) {
+        settings_apply_permissions(c, o, source, 0);
+        if (c->restrict_only) settings_apply_hooks(c, o, source, hook_src);
+        return;
+    }
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
+    settings_apply_fallback(c, j_obj_get(o, "fallbackModel"));
+    if (!from_project) settings_apply_pricing(c, j_obj_get(o, "modelPricing"));
     const char *model = j_as_str(j_obj_get(o, "model"), "");
     if (model[0]) {
         set_text(c->default_model, sizeof c->default_model, "model", model);
@@ -956,18 +1050,29 @@ static JVal *settings_read(const char *path) {
     return root;
 }
 
+/* --setting-sources: 0 = nothing of this file counts. Of the user's own ones
+ * that are left out, what forbids something does. */
+static int settings_file_begin(Config *c, const SettingsFile *file) {
+    unsigned bit = file->source == PERM_SRC_USER ? SETTINGS_USER : file->source == PERM_SRC_PROJECT ? SETTINGS_PROJECT
+                 : file->source == PERM_SRC_LOCAL ? SETTINGS_LOCAL : 0;
+    int left_out = bit && !(run_options()->sources & bit);
+    c->restrict_only = left_out;
+    return !left_out || bit != SETTINGS_PROJECT;
+}
+
 static void settings_load_file(Config *c, const SettingsFile *file) {
     JVal *root = settings_read(file->path);
-    if (root) c->settings_read |= 1u << file->index;
+    if (root && !c->restrict_only) c->settings_read |= 1u << file->index;
     if (!file->claude) settings_apply_obj(c, root, file->source, file->scope);
     else if (root && root->t == J_OBJ) {
         int level = c->project_level;
         if (!c->claude_covered && (file->source == PERM_SRC_PROJECT || file->source == PERM_SRC_LOCAL))
             c->project_level = PROJECT_UNTRUSTED;
         settings_apply_permissions(c, root, file->source, 1);
-        if (!c->permissions_only) settings_apply_claude(c, root, file);
+        if (c->restrict_only) settings_apply_hooks(c, root, file->source, file->scope);
+        else if (!c->permissions_only) settings_apply_claude(c, root, file);
         c->project_level = level;
-        note_claude_unused(c, root, file);
+        if (!c->restrict_only) note_claude_unused(c, root, file);
     }
     settings_note_unread(c, root, file->path);
     j_free(root);
@@ -980,19 +1085,22 @@ static void hooks_begin(Config *c, const char *project_root, int project_level) 
     c->claude_covered = 0;
     hooks_clear(&c->hooks);
     if (project_level != PROJECT_TRUSTED) return;
-    int said = trust_hooks(project_root);
+    int said = trust_hooks(project_root), claude = trust_claude(project_root);
     /* `fdx -p` cannot ask, and as documented uses what the project brings */
-    c->claude_covered = said == TRUST_HOOKS_ON || (said == TRUST_HOOKS_NOT_ASKED && c->print_mode);
-    c->hooks.trust_project = c->claude_covered;
+    c->hooks.trust_project = said == TRUST_HOOKS_ON || (said == TRUST_HOOKS_NOT_ASKED && c->print_mode);
+    /* but nobody who said no to its hooks has said yes to more */
+    c->claude_covered = claude == TRUST_HOOKS_ON ||
+                        (claude == TRUST_HOOKS_NOT_ASKED && c->print_mode && said != TRUST_HOOKS_OFF);
     c->hooks.consent = said == TRUST_HOOKS_NOT_ASKED ? HOOKS_NOT_ASKED : HOOKS_DECIDED;
 }
 
 /* What of a file waits for the user's trust, hooks aside. */
 static int project_wants(ProjectHooks *ph, const JVal *o) {
     if (!o || o->t != J_OBJ) return 0;
-    int before = ph->allow + ph->mode + ph->env + ph->other;
+    int before = ph->allow + ph->dirs + ph->mode + ph->env + ph->other;
     const JVal *perms = j_obj_get(o, "permissions"), *env = j_obj_get(o, "env"), *v;
     if ((v = j_obj_get(perms, "allow")) && v->t == J_ARR) ph->allow += (int)v->n;
+    if ((v = j_obj_get(perms, "additionalDirectories")) && v->t == J_ARR) ph->dirs += (int)v->n;
     int mode = ux_mode_from_name(j_as_str(j_obj_get(perms, "defaultMode"), ""));
     /* these two no file of a project can choose */
     ph->mode += mode > 0 && mode != UX_MODE_AUTO && mode != UX_MODE_BYPASS;
@@ -1006,32 +1114,34 @@ static int project_wants(ProjectHooks *ph, const JVal *o) {
     static const char *const SWITCHES[] = { "autoApproveReads", "autoApproveWrites", "autoApproveCommands", "network" };
     for (int i = 0; i < 4; i++) ph->other += j_as_bool(j_obj_get(perms, SWITCHES[i]), 0);
     ph->other += j_as_bool(j_obj_get(o, "disableAllHooks"), 0);
-    return ph->allow + ph->mode + ph->env + ph->other > before;
+    return ph->allow + ph->dirs + ph->mode + ph->env + ph->other > before;
 }
 
 ProjectHooks config_project_hooks(const char *project_root) {
     ProjectHooks ph = { 0 };
+    if (run_options()->bare) return ph;
     Config *c = xcalloc(1, sizeof *c);
     SettingsFile files[FDX_SETTINGS_FILES];
     int nfiles = config_settings_files(project_root, files), hooks[FDX_SETTINGS_FILES] = { 0 };
     int more[FDX_SETTINGS_FILES] = { 0 }, trusted = trust_is_trusted(project_root);
     hooks_begin(c, project_root, trusted ? PROJECT_TRUSTED : PROJECT_UNTRUSTED);
-    int asked = trusted && trust_hooks(project_root) != TRUST_HOOKS_NOT_ASKED;
+    int asked = trusted && trust_claude(project_root) != TRUST_HOOKS_NOT_ASKED;
     for (int i = 0; i < nfiles; i++) {
         size_t before = c->hooks.n;
+        if (!settings_file_begin(c, &files[i])) continue;
         JVal *root = settings_read(files[i].path);
         settings_apply_hooks(c, root, files[i].source, files[i].scope);
         if (files[i].source == PERM_SRC_PROJECT || files[i].source == PERM_SRC_LOCAL) {
             for (size_t k = before; k < c->hooks.n; k++) hooks[i] += hooks_can_run(c->hooks.h[k]);
             ph.n += hooks[i];
-            if (!trusted || (!asked && files[i].claude)) more[i] = project_wants(&ph, root);
+            if (!c->restrict_only && (!trusted || (!asked && files[i].claude))) more[i] = project_wants(&ph, root);
         }
         j_free(root);
     }
     int hooks_wait = ph.n && c->hooks.consent == HOOKS_NOT_ASKED && !c->hooks.disabled &&
                      !hooks_trusted(&c->hooks, HOOK_SRC_PROJECT);
-    if (trusted && !asked && !hooks_wait) ph.n = 0;     /* decided in the user's own settings */
-    ph.waiting = trusted && !asked && (hooks_wait || ph.allow || ph.mode || ph.env || ph.other);
+    if (trusted && !hooks_wait) ph.n = 0;       /* answered, or decided in the user's own settings */
+    ph.waiting = trusted && (hooks_wait || ph.allow || ph.dirs || ph.mode || ph.env || ph.other);
     for (int i = 0; i < nfiles; i++) {
         size_t at = strlen(ph.files);
         if ((ph.n && hooks[i]) || more[i])
@@ -1045,6 +1155,7 @@ ProjectHooks config_project_hooks(const char *project_root) {
 void config_project_has(const ProjectHooks *ph, Sb *out) {
     const struct { int n; const char *one, *many; } PART[] = {
         { ph->n, "hook", "hooks" }, { ph->allow, "allow rule", "allow rules" },
+        { ph->dirs, "added folder", "added folders" },
         { ph->mode, "permission mode", "permission modes" }, { ph->env, "variable", "variables" },
         { ph->skills, "skill with commands or rules", "skills with commands or rules" },
         { ph->other, "more setting", "more settings" },
@@ -1052,7 +1163,7 @@ void config_project_has(const ProjectHooks *ph, Sb *out) {
     for (size_t i = 0; i < sizeof PART / sizeof PART[0]; i++) {
         if (!PART[i].n) continue;
         sb_addf(out, "%s%d %s", out->len ? ", " : "", PART[i].n, PART[i].n == 1 ? PART[i].one : PART[i].many);
-        if (i == 3) sb_addf(out, " (%s)", ph->env_names);
+        if (i == 4) sb_addf(out, " (%s)", ph->env_names);
     }
 }
 
@@ -1105,11 +1216,13 @@ int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTING
 
 void config_load_settings(Config *c, const char *project_root, int project_level) {
     c->project_held = 0;
+    c->perm_add_dirs[0] = 0;
     c->perm_disable_auto = c->perm_deny_prompts = c->perm_block_reads = c->perm_block_writes = 0;
     c->sandbox_enabled = c->sandbox_required = 0;
-    c->nunread = 0;
     c->claude_model[0] = c->claude_unused[0] = 0;
     c->settings_read = 0;
+    c->nunread = c->nrates = c->nfallback = 0;
+    c->rate_multiplier = 0;
     /* the list first: an "env" block in one file must not choose the others */
     SettingsFile files[FDX_SETTINGS_FILES];
     int nfiles = config_settings_files(project_root, files);
@@ -1120,7 +1233,17 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->nworkspace_themes = 0;
     c->nboard_themes = 0;
     c->nkeybindings = 0;
-    for (int i = 0; i < nfiles; i++) settings_load_file(c, &files[i]);
+    const RunOptions *run = run_options();
+    for (int i = 0; i < nfiles; i++) {
+        if (!settings_file_begin(c, &files[i])) continue;
+        settings_load_file(c, &files[i]);
+        c->restrict_only = 0;
+    }
+    c->restrict_only = 0;
+    settings_apply_obj(c, (JVal *)run->settings, PERM_SRC_FLAG, HOOK_SRC_EXPLICIT);
+    settings_note_unread(c, run->settings, "--settings");
+    settings_apply_fallback(c, run->fallback);
+    if (run->bare) hooks_clear(&c->hooks);
     if (c->permissions_only) return;
     /* environment variables keep their per-key precedence (Claude: a paired
      * env var overrides the settings key) */
@@ -1223,7 +1346,8 @@ static unsigned char scope_from_source(int source) {
         case PERM_SRC_USER:    return CONFIG_SCOPE_USER;
         case PERM_SRC_PROJECT: return CONFIG_SCOPE_PROJECT;
         case PERM_SRC_LOCAL:   return CONFIG_SCOPE_LOCAL;
-        case PERM_SRC_ENV:     return CONFIG_SCOPE_ENV;
+        case PERM_SRC_ENV:
+        case PERM_SRC_FLAG:    return CONFIG_SCOPE_ENV;
         default:               return CONFIG_SCOPE_DEFAULT;
     }
 }
@@ -1911,6 +2035,7 @@ const char *config_perm_source_name(int source) {
         case PERM_SRC_PROJECT: return "project";
         case PERM_SRC_LOCAL:   return "local";
         case PERM_SRC_ENV:     return "env";
+        case PERM_SRC_FLAG:    return "--settings";
         case PERM_SRC_RUNTIME: return "runtime";
     }
     return "unknown";
@@ -2153,6 +2278,7 @@ const char *config_theme_scope_label(const Config *c) {
         case PERM_SRC_PROJECT: return "project";
         case PERM_SRC_LOCAL:   return "project (local)";
         case PERM_SRC_ENV:     return "env-managed";
+        case PERM_SRC_FLAG:    return "--settings";
         case PERM_SRC_RUNTIME: return "runtime";
         default:               return "config file";
     }

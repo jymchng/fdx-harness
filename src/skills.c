@@ -9,6 +9,7 @@
 #define _GNU_SOURCE
 #endif
 #include "skills.h"
+#include "runopts.h"
 #include "util.h"
 
 #include <ctype.h>
@@ -577,12 +578,15 @@ static const struct { SkillSource src; const char *dir; int commands; } PLACES[]
 };
 
 size_t skills_discover(SkillSet *s, const char *project_root) {
-    if (!s) return 0;
+    const RunOptions *run = run_options();
+    if (!s || run->no_commands || run->bare) return 0;
     char *home = fs_home_dir();
     const char *moved = getenv("CLAUDE_CONFIG_DIR");
     for (size_t i = 0; i < sizeof PLACES / sizeof PLACES[0]; i++) {
         const char *base = PLACES[i].src == SKILL_SRC_USER ? home : project_root, *below = PLACES[i].dir;
         if (!base || !*base) continue;
+        if (!(run->sources & (PLACES[i].src == SKILL_SRC_USER ? SETTINGS_USER : SETTINGS_PROJECT)))
+            continue;
         if (base == home && moved && *moved && !strncmp(below, ".claude/", 8)) {
             base = moved;
             below += 8;

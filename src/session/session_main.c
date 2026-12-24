@@ -10,6 +10,7 @@
 #define _GNU_SOURCE
 #endif
 #include "session.h"
+#include "../runopts.h"
 #include "../log.h"
 #include "../trust.h"
 #include "../permissions.h"
@@ -56,6 +57,7 @@ static void usage(void) {
         "\n"
         "Usage: fdx-session --id <8-hex-id> --project <dir> [--task \"...\"]\n"
         "                   [--runtime-dir <dir>] [--log-level LEVEL] [--print]\n"
+        "                   [--options <file of runopts.h>]\n"
         "\n"
         "Runs until stopped over IPC (system.shutdown) or signalled.\n");
 }
@@ -83,6 +85,7 @@ static int redirect_output(const char *id) {
 
 int main(int argc, char **argv) {
     const char *id = NULL, *project = NULL, *task = NULL, *rtdir = NULL, *loglevel = NULL;
+    const char *options = NULL;
     int print_mode = 0;
 
     for (int i = 1; i < argc; i++) {
@@ -91,6 +94,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--task") && i + 1 < argc) task = argv[++i];
         else if (!strcmp(argv[i], "--runtime-dir") && i + 1 < argc) rtdir = argv[++i];
         else if (!strcmp(argv[i], "--log-level") && i + 1 < argc) loglevel = argv[++i];
+        else if (!strcmp(argv[i], "--options") && i + 1 < argc) options = argv[++i];
         else if (!strcmp(argv[i], "--print")) print_mode = 1;
         else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(); return 0; }
         else if (!strcmp(argv[i], "--version")) { printf("fdx-session " FDX_VERSION "\n"); return 0; }
@@ -133,6 +137,17 @@ int main(int argc, char **argv) {
         log_msg(LOG_ERROR, "project directory invalid: %s", project);
         fprintf(stderr, "fdx-session: '%s' is not a directory\n", project);
         return 2;
+    }
+
+    if (options) {           /* they restrict: never start without them */
+        char why[200];
+        char *text = run_read_file(options, 256u << 20, why, sizeof why);
+        int bad = !text || run_options_set(text) != 0;
+        free(text);
+        if (bad) {
+            log_msg(LOG_ERROR, "options of this run cannot be read: %s", options);
+            return 2;
+        }
     }
 
     Config cfg;

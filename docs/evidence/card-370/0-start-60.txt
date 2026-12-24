@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0
+ █  ✻   █  session-73417c0b ✓ · x
+ ▜██████▛  /tmp/demo____________/p
+
+> hello
+⏺ Read /tmp/demo____________/lib/api.h · 1 failed  ✗
+  ⎿ Error: invalid path '/tmp/demo____________/lib/api.h'
+    … +1 lines (ctrl+o to expand)
+
+● done
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
