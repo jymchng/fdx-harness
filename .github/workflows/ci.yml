@@ -44,16 +44,6 @@ jobs:
         run: ./fdx --version
       - name: installer
         run: make install-check
-      - name: look at a hang (temporary)
-        if: runner.os == 'macOS'
-        run: |
-          make tests/test_provider_retry 2>/dev/null >/dev/null
-          ./tests/test_provider_retry > /tmp/out 2>&1 & pid=$!
-          sleep 50
-          tail -20 /tmp/out; ps -axo pid,ppid,etime,args | grep -E "curl|mock_anth|provider_retry" | grep -v grep
-          sample $pid 1 2>/dev/null | sed -n 1,60p
-          for f in $(find ${TMPDIR:-/tmp} -name requests.log 2>/dev/null | tail -2); do echo "== $f"; tail -5 "$f" | cut -c1-600; done
-          kill $pid || true
       - name: unit and integration suites
         run: make test RUN="perl -e 'alarm 180; exec @ARGV'"   # macOS has no timeout(1)
       - name: mock API
