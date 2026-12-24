@@ -789,7 +789,7 @@ int main(void) {
         fprintf(f, "{\"themes\":{\"far-out\":{\"text\":1e300}}}");
         fclose(f);
         config_defaults(&c);
-        config_load_settings(&c, "/tmp/fdx_test_cfg_range");
+        config_load_settings(&c, "/tmp/fdx_test_cfg_range", PROJECT_TRUSTED);
         for (int i = 0; i < c.ncustom_themes; i++)
             CHECK(strcmp(c.custom_themes[i].name, "far-out"));
         unlink("/tmp/fdx_test_cfg_range/.fdx/settings.json");
