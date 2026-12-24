@@ -346,6 +346,9 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         pthread_mutex_lock(&ag->mx);
         j_obj_set(resp, "agent_status", j_str(agent_status_str(ag->status)));
         pthread_mutex_unlock(&ag->mx);
+        /* likewise a question that was asked before this client came */
+        JVal *req = sagent_pending_approval_json(s);
+        if (req) j_obj_set(resp, "approval", req);
 
     } else if (!strcmp(method, "session.unsubscribe")) {
         pthread_mutex_lock(&s->mx);

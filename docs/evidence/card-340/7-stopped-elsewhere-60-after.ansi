@@ -1,0 +1,26 @@
+[1m[36m ▟██████▙[0m  [1mfdx 4.0.126[0m
+[1m[36m █  ✻   █[0m  [90mAgents Hub · 1 session · 1 completed[39m
+[1m[36m ▜██████▛[0m  [2m[90m/work/demo[0m
+[90m  [1m[39mCompleted[0m
+  [2m[90mFinished sessions wait here for review[0m
+[90m    [32m✓[39m session-e0edd33a  [2m[90mstandin-1 · 0% ctx[0m              [90mDONE
+[39m      [90mrun: ls[39m
+
+[90m  [1m[39mStopped[0m
+  [2m[90mEnter starts a stopped session again[0m
+[36m  ❯ [90m■[39m [1msession-b9b8e21b[0m  [2m[90mstandin-1 · 0% ctx[0m           [31mSTOPPED
+[39m      [90mwhat was the word?[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m[90m  enter attach · space reply · tab details · ? help[0m

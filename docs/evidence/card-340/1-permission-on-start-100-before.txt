@@ -1,0 +1,26 @@
+✻ fdx / Permission Required
+ Execute command
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ ls
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ The agent wants to run this command in the project directory.
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again (session)
+   3. Yes, and always allow access to /data/workspace/wt/tmp-fdx-340/ev-bef...
+      from this project
+   4. Yes, and switch to auto mode
+   5. No, tell fdx what to do differently (esc)
+ Tab to add a comment
+
+
+
+
+
+
+
+                                                                                    notices paused
+                                                                    ! session-5b8237ad needs input
+
+  Esc to cancel · Tab to amend · Enter to confirm

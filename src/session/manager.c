@@ -489,6 +489,7 @@ int smgr_kill(SessionManager *m, const char *id) {
             pid = meta.pid;
     }
     if (pid > 0 && process_is_fdx_session(pid)) {
+        session_stop_mark(&m->rt, id, 1);       /* on purpose: not to be respawned */
         kill(pid, SIGKILL);
         if (waitpid(pid, NULL, WNOHANG) == pid && rec) rec->pid = 0;
         msleep(100);
@@ -517,6 +518,7 @@ int smgr_restart(SessionManager *m, const char *id, char *id_out) {
         return -1;
     }
     if (smgr_stop(m, id, 5000) != 0) smgr_kill(m, id);
+    session_stop_mark(&m->rt, id, 0);       /* wanted again, also if this start fails */
     /* identity + conversation history live in the per-session storage
      * namespace; respawning with the SAME id restores them (PRD 12.7) */
     return spawn_session(m, id, project, task[0] ? task : NULL, id_out);

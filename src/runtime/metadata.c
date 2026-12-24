@@ -117,6 +117,26 @@ int meta_remove(const FdxRuntimeDir *rt, const char *id) {
     return 0;
 }
 
+static int stop_mark_path(const FdxRuntimeDir *rt, const char *id, char *out, size_t n) {
+    if (!session_id_valid(id)) return -1;
+    snprintf(out, n, "%s/%s.stopped", rt->sessions, id);
+    return 0;
+}
+
+void session_stop_mark(const FdxRuntimeDir *rt, const char *id, int stopped) {
+    char path[700];
+    if (stop_mark_path(rt, id, path, sizeof path) != 0) return;
+    if (!stopped) { unlink(path); return; }
+    int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd >= 0) close(fd);
+}
+
+int session_stop_marked(const FdxRuntimeDir *rt, const char *id) {
+    char path[700];
+    struct stat st;
+    return stop_mark_path(rt, id, path, sizeof path) == 0 && lstat(path, &st) == 0;
+}
+
 /* ---- manager lock ---- */
 int manager_lock_acquire(const FdxRuntimeDir *rt, FdxManagerLock *lk) {
     memset(lk, 0, sizeof *lk);

@@ -1,0 +1,26 @@
+ ▟██████▙  fdx 4.0.126
+ █  ✻   █  session-7cf27a65 ✓ · standin-1
+ ▜██████▛  /work/demo
+
+> please hang
+> a message for afterwards
+· Message queued — the agent reads it after its current
+  step.
+· Interrupted — completed work is kept.
+⏺ Working  ·
+
+● Hello from the stand-in. You said: a message for
+  afterwards
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
