@@ -7,6 +7,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/bin" "$work/site" "$work/pack"
 fails=0
+want=latest               # the version asked for
+path="$work/bin:$PATH"    # where install.sh finds its tools
 
 cat > "$work/bin/curl" <<'C'
 #!/bin/sh
@@ -41,8 +43,8 @@ site() {
 try() {
     rm -rf "$work/out"
     code=0
-    SITE="$work/site" FDX_VERSION="${FDX_VERSION:-latest}" FAKE_OS="$2" FAKE_ARCH="$3" HOME="$work" FDX_INSTALL_DIR="$work/out" \
-        PATH="${ONLY_PATH:-$work/bin:$PATH}" /bin/sh "$here/install.sh" > "$work/log" 2>&1 || code=$?
+    SITE="$work/site" FDX_VERSION="$want" FAKE_OS="$2" FAKE_ARCH="$3" HOME="$work" FDX_INSTALL_DIR="$work/out" \
+        PATH="$path" /bin/sh "$here/install.sh" > "$work/log" 2>&1 || code=$?
     got=refused
     [ -x "$work/out/fdx" ] && got=installed
     if [ "$got" != "$4" ] || { [ "$got" = refused ] && [ "$code" = 0 ]; } ||
@@ -61,7 +63,7 @@ try "unknown system" Plan9 x86_64 refused "unsupported OS: Plan9"
 try "unknown processor" Linux riscv64 refused "unsupported architecture: riscv64"
 site "$L"
 try "file missing" Darwin arm64 refused "no recent release has a file for darwin-arm64"
-FDX_VERSION=v9.9.9 try "file missing, version named" Darwin arm64 refused "does v9.9.9 have a file for darwin-arm64?"
+want=v9.9.9; try "file missing, version named" Darwin arm64 refused "does v9.9.9 have a file for darwin-arm64?"; want=latest
 dl=https://github.com/jymchng/fdx-harness/releases/download
 printf '[{"assets":[{"browser_download_url":"%s"}]},\n{"assets":[{"browser_download_url":"%s"},{"browser_download_url":"%s"}]}]\n' \
     "$dl/v9.9.9/$L" "$dl/v9.9.8/$L" "$dl/v9.9.8/$M" > "$work/site/releases.json"
@@ -80,7 +82,7 @@ site "$L"
 mkdir "$work/few"
 for t in tar gzip mktemp rm cat awk mkdir install cp; do ln -s "$(command -v $t)" "$work/few/$t"; done
 ln -s "$work/bin/curl" "$work/few/curl"; ln -s "$work/bin/uname" "$work/few/uname"
-ONLY_PATH="$work/few" try "no checksum tool" Linux x86_64 installed "neither sha256sum nor shasum"
+path="$work/few"; try "no checksum tool" Linux x86_64 installed "neither sha256sum nor shasum"
 
 [ "$fails" = 0 ] || { echo "install_check: $fails FAILURES"; exit 1; }
 echo "install_check: ALL PASSED"
