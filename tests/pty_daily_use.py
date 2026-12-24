@@ -248,12 +248,12 @@ def test_long_first_prompt(w):
 
 def test_approval_on_attach(w):
     a = w.app()
-    sid = a.new_session("run: touch from-the-command")
+    sid = a.new_session("run: touch made && echo from-the-command")
     a.see(CARD)
     a.close()                       # the terminal is closed with the card open
     b = w.app("session", "attach", sid)
     b.see(CARD)
-    b.see("touch from-the-command")
+    b.see("echo from-the-command")
     b.keys("\r")
     b.gone(CARD)
     b.see("ANSWER to")
@@ -262,7 +262,7 @@ def test_approval_on_attach(w):
 def test_dead_session(w):
     w.env["FDX_AUTO_RESPAWN"] = "0"
     a = w.app()
-    sid = a.new_session("run: touch hi")
+    sid = a.new_session("run: touch made")
     a.see(CARD)
     os.kill(w.pids()[sid], signal.SIGKILL)
     a.gone(CARD, 5)

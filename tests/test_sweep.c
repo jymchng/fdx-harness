@@ -255,6 +255,7 @@ int main(void) {
     CHECK(e && e->health == SWEEP_OK);
     sweeper_entries_free(v, n);
 
+#ifndef __APPLE__   /* there connect() to a full backlog is refused, as if nobody listened */
     /* a listener whose backlog is full must not block discovery */
     char sock[700], err[256];
     session_socket_path(&mgr.rt, FULL, sock, sizeof sock);
@@ -274,6 +275,7 @@ int main(void) {
     CHECK(hung);
     sweeper_entries_free(v, n);
     while (nf > 0) close(fds[--nf]);
+#endif
 
     /* quitting cancels the probe in flight */
     atomic_store(&mute.mute, 1);
@@ -288,8 +290,10 @@ int main(void) {
     s = sweeper_new(&mgr.rt);
     sweeper_free(s);
 
+#ifndef __APPLE__
     close(lfd);
     unlink(sock);
+#endif
     fake_stop(&good);
     fake_stop(&mute);
     tui_free(tg);

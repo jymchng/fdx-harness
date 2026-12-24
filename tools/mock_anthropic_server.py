@@ -40,6 +40,7 @@ import argparse
 import json
 import os
 import re
+import socketserver
 import sys
 import threading
 import time
@@ -783,6 +784,12 @@ class H(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+
+    def server_bind(self):
+        # HTTPServer asks for the host name of the address here. Nothing uses
+        # it, and on a Mac without a name for 127.0.0.1 it takes 35 seconds.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def handle_error(self, request, client_address):
         exc = sys.exc_info()[1]
