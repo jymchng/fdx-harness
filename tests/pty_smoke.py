@@ -198,6 +198,7 @@ def run_session(steps, final_wait=1.5):
         pump(wait)
         if tag in sync:
             wait_for(sync[tag], budget.get(tag, 6.0))
+            pump(0.4)       # the rest of that frame: macOS hands it over in small parts
         snaps.append((tag, screen.snapshot()))
 
     time_limit(60, "the end")
