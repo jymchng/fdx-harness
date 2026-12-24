@@ -83,6 +83,26 @@ Project `.mcp.json` [DOCS]:
 `${VAR}` and `${VAR:-default}` are expanded in `.mcp.json` values; a missing
 variable warns and is left unexpanded. [DOCS]
 
+Some variables never reach a remote server, whoever set it up [DOCS,
+<https://code.claude.com/docs/en/mcp>, "Credential variables that read as
+empty"]: "In a remote server's `url` and `headers`, Claude Code reads credential
+variables from your environment as empty rather than expanding them." The
+covered names are "Claude Code's own credentials, such as `ANTHROPIC_API_KEY`
+and `ANTHROPIC_AUTH_TOKEN`", "Your cloud provider's credentials, such as
+`AWS_BEARER_TOKEN_BEDROCK`" and "Other credentials your environment carries,
+such as `HTTPS_PROXY` and `NPM_TOKEN`"; "A covered name reads as empty whether
+or not you have set the variable, and a `:-default` fallback on it is ignored."
+The cure it gives: "copy it into a variable with a name of your own and
+reference that name instead."
+
+The full list is not published. fdx covers the names above, the keys of its own
+providers and `AZURE_CLIENT_SECRET`, `NODE_AUTH_TOKEN`, `GOOGLE_APPLICATION_CREDENTIALS`
+and the proxies as members of these groups. `GITHUB_TOKEN` and `GH_TOKEN` are not named on that page, so fdx
+sends them where the person put them or approved it, and withholds them only
+from a server of the project that nobody approved (`fdx -p`). Claude Code says
+nothing on the screen about a covered variable; fdx names it in `/mcp`, in
+`fdx mcp list` and with `-p` on stderr.
+
 ### 1.4 Enabled, disabled and approved servers
 
 - `enabledMcpjsonServers` / `disabledMcpjsonServers`: approve or reject

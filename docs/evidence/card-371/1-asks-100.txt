@@ -5,7 +5,7 @@
 
   This project wants to connect to http://127.0.0.1:3000
   This address is on this machine.
-    http://127.0.0.1:3000/mcp, with the headers X-Key
+    http://127.0.0.1:3000/mcp, with the headers X-Key. It gets the value of DOCS_KEY
 
   Your answer holds until this entry changes.
 

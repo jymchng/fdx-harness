@@ -763,7 +763,8 @@ static void end_session(Run *r, SessionManager *mgr) {
     if (r->session_id[0] && !r->shared) smgr_stop(mgr, r->session_id, 5000);
 }
 
-/* Says which remote server of the project this run cannot reach. */
+/* Says which remote server of the project this run cannot reach, and which
+ * server does not get a variable that its entry names. */
 static void tell_project_servers(TuiSession *t) {
     int ok = 0;
     JVal *st = NULL;
@@ -771,10 +772,11 @@ static void tell_project_servers(TuiSession *t) {
         for (size_t i = 0; i < j_arr_len(st); i++) {
             JVal *s = j_arr_get(st, i);
             const char *origin = j_as_str(j_obj_get(s, "origin"), ""), *why = j_as_str(j_obj_get(s, "problem"), "");
-            if (*origin && !j_as_bool(j_obj_get(s, "disabled"), 0) && j_as_bool(j_obj_get(s, "project"), 0) &&
-                !j_as_bool(j_obj_get(s, "alive"), 0))
-                fprintf(stderr, "fdx: warning: MCP server '%s' of this project (%s): %s\n",
-                        j_as_str(j_obj_get(s, "name"), ""), origin, *why ? why : "not connected");
+            int project = j_as_bool(j_obj_get(s, "project"), 0);
+            if (*origin && !j_as_bool(j_obj_get(s, "disabled"), 0) &&
+                ((project && !j_as_bool(j_obj_get(s, "alive"), 0)) || j_as_bool(j_obj_get(s, "withheld"), 0)))
+                fprintf(stderr, "fdx: warning: MCP server '%s'%s (%s): %s\n", j_as_str(j_obj_get(s, "name"), ""),
+                        project ? " of this project" : "", origin, *why ? why : "not connected");
         }
     j_free(st);
 }

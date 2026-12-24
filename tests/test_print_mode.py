@@ -345,6 +345,10 @@ def test_remote_server():
         save(mine + "/settings.json", conf)
         r = w.run("--allowed-tools", "mcp__r", calls=calls)
         check(r.returncode == 0 and 'echo {\\"n\\": 7}' in w.results() and not r.stderr, "own server: %r %s" % (r, w.results()))
+        save(mine + "/settings.json", {"mcpServers": {"r": dict(entry, headers={"X-Key": "${NPM_TOKEN}"})}})
+        r = w.run("--allowed-tools", "mcp__r", calls=calls)
+        check(r.stderr.count("NPM_TOKEN is not sent to remote servers") == 1 and 'echo {\\"n\\": 7}' in w.results(),
+              "a variable that is held back: %r" % r)
         save(mine + "/settings.json", {})
         save(w.proj + "/.fdx/settings.json", conf)
         r = w.run("--allowed-tools", "mcp__r", calls=calls)

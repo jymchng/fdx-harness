@@ -854,10 +854,13 @@ static void test_variables(void) {
         { 0, 0, "x${OPENAI_API_KEY}${NPM_TOKEN:-d}", "H: x" },
         { 0, 0, "${T_OWN_TOKEN}", "H: secret" },
         { 1, 1, "x${T_OWN_TOKEN}${T_PLAIN}", "H: xplain" },     /* not from a folder nobody trusts */
+        { 0, 0, "x${GITHUB_TOKEN}", "H: xsecret" },             /* the question names it */
+        { 0, 1, "x${GITHUB_TOKEN}${T_OWN_TOKEN}", "H: xsecret" },       /* fdx -p: nobody was asked */
     };
     setenv("T_PLAIN", "plain", 1);
     setenv("T_OWN_TOKEN", "secret", 1);
     setenv("OPENAI_API_KEY", "secret", 1);
+    setenv("GITHUB_TOKEN", "secret", 1);
     unsetenv("T_NONE");
     for (size_t i = 0; i < sizeof CASES / sizeof *CASES; i++) {
         reset_dirs();
@@ -876,13 +879,37 @@ static void test_variables(void) {
             fails++;
         }
         if (r && i == 2) CHECK(strstr(r->problem, "T_NONE") != NULL);
+        const char *held = i == 4 ? "NPM_TOKEN" : i == 6 ? "T_OWN_TOKEN" : i == 8 ? "GITHUB_TOKEN is not sent to a server that" : NULL;
+        CHECK(r && r->withheld == (held != NULL) && (!held || strstr(r->problem, held)));
+        char *asked = r ? mcp_command_text(r, 1) : NULL;
+        if (i == 0) CHECK(asked && strstr(asked, ", with the headers H. It gets the value of T_PLAIN"));
+        if (i == 4) CHECK(asked && !strstr(asked, "It gets"));
+        if (i == 7) CHECK(asked && strstr(asked, "the value of GITHUB_TOKEN") && !strstr(asked, "secret"));
+        free(asked);
         CHECK(s && !strcmp(s->command, "plain") && s->nargs == 1 && !strcmp(s->args[0], "secret"));
         char *shown = s ? mcp_command_text(s, 0) : NULL;
         CHECK(shown && !strcmp(shown, "${T_PLAIN} ${T_OWN_TOKEN}"));
         free(shown);
         mcp_set_free(m);
     }
+    /* yes, or written by the person: it gets the token, and still no provider key */
+    for (int own = 0; own < 2; own++) {
+        reset_dirs();
+        write_text(own ? USER_SETTINGS : PROJ_SETTINGS, "{\"mcpServers\":{\"r\":{\"type\":\"http\",\"url\":\"https://h.example/\","
+                   "\"headers\":{\"H\":\"${GITHUB_TOKEN}${OPENAI_API_KEY}\"}}}}");
+        McpSet *m = mcp_set_new();
+        mcp_config_load(m, PROJ);
+        if (!own) CHECK(mcp_project_choose(PROJ, find_cfg(m, "r"), 1, 0) == 0);
+        mcp_set_free(m);
+        m = mcp_set_new();
+        m->print_mode = 1;
+        mcp_config_load(m, PROJ);
+        McpServerCfg *r = find_cfg(m, "r");
+        CHECK(r && !r->unasked && !strcmp(r->headers[0], "H: secret") && strstr(r->problem, "OPENAI_API_KEY"));
+        mcp_set_free(m);
+    }
     unsetenv("OPENAI_API_KEY");
+    unsetenv("GITHUB_TOKEN");
     /* entries that cannot be used say why */
     static const char *const BAD[][2] = {
         { "\"url\":\"https://h\"", "no \"type\"" }, { "\"type\":\"http\"", "no url" },

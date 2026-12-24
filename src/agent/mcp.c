@@ -43,13 +43,14 @@ static void cfg_clear(McpServerCfg *c) {
     for (int i = 0; i < c->nheaders; i++) free(c->headers[i]);
     j_free(c->written);
     free(c->entry);
+    free(c->sends);
     free(c->url);
     c->written = NULL;
-    c->entry = NULL;
+    c->entry = c->sends = NULL;
     c->url = NULL;
     c->nargs = c->nenv = c->nheaders = 0;
     c->project = c->shared = c->approved = c->private_ok = c->pending = c->unasked = 0;
-    c->rejected = c->ask = c->off = c->unusable = 0;
+    c->rejected = c->ask = c->off = c->unusable = c->withheld = 0;
     c->command[0] = c->type[0] = c->problem[0] = 0;
     c->scope[0] = 0;
     c->disabled = 0;
@@ -75,8 +76,9 @@ static McpServerCfg *cfg_find(McpSet *m, const char *name) {
     return NULL;
 }
 
-/* Variables that never go to a remote server, whatever its entry says: the
- * keys of fdx's own providers and what else an environment carries. */
+/* Variables that never go to a remote server, whatever its entry says, as
+ * documented for Claude Code (docs/ux/mcp-reference.md, 1.3): the keys of fdx's
+ * own providers, of clouds, and what else an environment carries. */
 static int var_withheld(const char *name) {
     static const char *const NAMES[] = {
         "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS",
@@ -84,7 +86,7 @@ static int var_withheld(const char *name) {
         "OPENAI_API_KEY", "XAI_API_KEY", "OPENCODE_API_KEY", "GOOGLE_API_KEY",
         "GEMINI_API_KEY", "CODEX_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS",
         "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
-        "AWS_BEARER_TOKEN_BEDROCK", "AZURE_CLIENT_SECRET", "GITHUB_TOKEN", "GH_TOKEN",
+        "AWS_BEARER_TOKEN_BEDROCK", "AZURE_CLIENT_SECRET",
         "NPM_TOKEN", "NODE_AUTH_TOKEN", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
         "http_proxy", "https_proxy", "all_proxy", NULL
     };
@@ -93,11 +95,30 @@ static int var_withheld(const char *name) {
     return own && !strcmp(name, own);
 }
 
-/* ${VAR} and ${VAR:-default}. withhold: 0 for a command, 1 for a remote
- * server, 2 for one that the person has neither approved nor trusted: then no
- * name that looks like a secret is filled in. A name that is not set stays as
- * it is, and `c` carries the warning. */
-static char *expand(McpServerCfg *c, const char *in, int withhold) {
+/* How much an entry gets of the environment: a command everything, a remote
+ * server not the names above; one that nobody approved (fdx -p) no token of
+ * GitHub either, and one in a folder that nobody trusts nothing that looks
+ * like a secret. */
+enum { EXPAND_ALL, EXPAND_REMOTE, EXPAND_UNASKED, EXPAND_UNTRUSTED };
+
+static int may_expand(const char *name, int who) {
+    if (who == EXPAND_ALL) return 1;
+    if (var_withheld(name) || (who == EXPAND_UNTRUSTED && env_name_is_secret(name))) return 0;
+    return who == EXPAND_REMOTE || (strcmp(name, "GITHUB_TOKEN") && strcmp(name, "GH_TOKEN"));
+}
+
+static void note_sent(McpServerCfg *c, const char *name) {
+    size_t n = strlen(name);
+    for (const char *p = c->sends; p && (p = strstr(p, name)); p += n)
+        if ((p == c->sends || p[-1] == ' ') && (!p[n] || p[n] == ',')) return;
+    char *more = c->sends ? xstrdupf("%s, %s", c->sends, name) : xstrdup(name);
+    free(c->sends);
+    c->sends = more;
+}
+
+/* ${VAR} and ${VAR:-default}. A name that is not set stays as it is, and `c`
+ * carries the warning. */
+static char *expand(McpServerCfg *c, const char *in, int who) {
     Sb b; sb_init(&b);
     sb_add(&b, "");
     for (const char *p = in; *p; ) {
@@ -109,9 +130,17 @@ static char *expand(McpServerCfg *c, const char *in, int withhold) {
         if (!end || (!has_default && end != after)) { sb_addch(&b, *p++); continue; }
         char *name = xstrndup(p + 2, n);
         const char *v = getenv(name);
-        if (withhold && (var_withheld(name) || (withhold > 1 && env_name_is_secret(name)))) {
-            log_msg(LOG_WARN, "mcp: server '%s': %s is not sent to a remote server", c->name, name);
-        } else if (v) sb_add(&b, v);
+        if (!may_expand(name, who)) {
+            c->withheld = 1;
+            snprintf(c->problem, sizeof c->problem, "%.60s is not sent to %s", name,
+                     who == EXPAND_UNTRUSTED ? "a server of a folder that you have not trusted"
+                     : who == EXPAND_UNASKED ? "a server that you have not approved"
+                     : "remote servers; copy it into a variable with another name");
+            log_msg(LOG_WARN, "mcp: server '%s': %s", c->name, c->problem);
+        } else if (v) {
+            sb_add(&b, v);
+            if (who != EXPAND_ALL) note_sent(c, name);
+        }
         else if (has_default) sb_addn(&b, after + 2, (size_t)(end - after - 2));
         else {
             sb_addn(&b, p, (size_t)(end + 1 - p));
@@ -130,10 +159,10 @@ static void cfg_refuse(McpServerCfg *c, const char *why) {
     c->disabled = c->unusable = 1;
 }
 
-static void cfg_apply_remote(McpServerCfg *c, JVal *v, int withhold) {
+static void cfg_apply_remote(McpServerCfg *c, JVal *v, int who) {
     const char *url = j_as_str(j_obj_get(v, "url"), "");
     if (!*url) { cfg_refuse(c, "no url configured"); return; }
-    c->url = expand(c, url, withhold);
+    c->url = expand(c, url, who);
     char *origin = mcp_http_origin(c->url);
     if (!origin) {
         cfg_refuse(c, "'url' is not a plain http(s) address (a key goes into a header, not before an @)");
@@ -147,7 +176,7 @@ static void cfg_apply_remote(McpServerCfg *c, JVal *v, int withhold) {
     }
     for (size_t i = 0; hs && i < hs->n; i++) {
         const char *k = hs->keys[i];
-        char *val = expand(c, j_as_str(hs->items[i], ""), withhold);
+        char *val = expand(c, j_as_str(hs->items[i], ""), who);
         int ok = *k && !k[strspn(k, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")];
         for (const char *p = val; *p; p++) if ((unsigned char)*p < 0x20 && *p != '\t') ok = 0;
         if (ok) c->headers[c->nheaders++] = xstrdupf("%s: %s", k, val);
@@ -156,7 +185,7 @@ static void cfg_apply_remote(McpServerCfg *c, JVal *v, int withhold) {
     }
 }
 
-static void cfg_apply(McpServerCfg *c, JVal *v, const char *scope, int withhold) {
+static void cfg_apply(McpServerCfg *c, JVal *v, const char *scope, int who) {
     snprintf(c->scope, sizeof c->scope, "%s", scope ? scope : "");
     char *js = j_dump(v);
     c->written = js ? j_parse(js, strlen(js)) : NULL;
@@ -168,7 +197,7 @@ static void cfg_apply(McpServerCfg *c, JVal *v, const char *scope, int withhold)
     const char *cmd = j_as_str(j_obj_get(v, "command"), "");
     if (!strcmp(type, "http") || !strcmp(type, "streamable-http") || !strcmp(type, "sse")) {
         snprintf(c->type, sizeof c->type, "%s", *type == 's' && type[1] == 's' ? "sse" : "http");
-        cfg_apply_remote(c, v, withhold);
+        cfg_apply_remote(c, v, who);
         return;
     }
     snprintf(c->type, sizeof c->type, "stdio");
@@ -188,7 +217,7 @@ static void cfg_apply(McpServerCfg *c, JVal *v, const char *scope, int withhold)
     }
     JVal *args = j_obj_get(v, "args");
     JVal *envs = j_obj_get(v, "env");
-    char *run = expand(c, cmd, 0);
+    char *run = expand(c, cmd, EXPAND_ALL);
     /* never start a server with a part of what the file says */
     if (strlen(run) >= sizeof c->command ||
         (args && args->t == J_ARR && args->n > FDX_MCP_MAX_ARGS) ||
@@ -203,14 +232,14 @@ static void cfg_apply(McpServerCfg *c, JVal *v, const char *scope, int withhold)
     if (args && args->t == J_ARR) {
         for (size_t i = 0; i < j_arr_len(args) && c->nargs < FDX_MCP_MAX_ARGS; i++) {
             JVal *a = j_arr_get(args, i);
-            if (a && a->t == J_STR) c->args[c->nargs++] = expand(c, a->str, 0);
+            if (a && a->t == J_STR) c->args[c->nargs++] = expand(c, a->str, EXPAND_ALL);
         }
     }
     if (envs && envs->t == J_OBJ) {
         for (size_t i = 0; i < envs->n && c->nenv < FDX_MCP_MAX_ARGS; i++) {
             const char *k = envs->keys[i];
             if (!k || !k[0]) continue;
-            char *val = expand(c, j_as_str(envs->items[i], ""), 0);
+            char *val = expand(c, j_as_str(envs->items[i], ""), EXPAND_ALL);
             c->env[c->nenv++] = xstrdupf("%s=%s", k, val);
             free(val);
         }
@@ -378,6 +407,7 @@ char *mcp_command_text(const McpServerCfg *c, int all) {
             if (!remote) sb_addf(&b, "=%s", j_as_str(more->items[i], ""));
         }
     }
+    if (all && c->sends) sb_addf(&b, ". It gets the value of %s", c->sends);
     char *text = utf8_visible(b.s ? b.s : "");
     sb_free(&b);
     return text;
@@ -563,7 +593,7 @@ static void load_servers(McpSet *m, const Settings *f, int nf, int at, const JVa
         McpServerCfg fresh;
         memset(&fresh, 0, sizeof fresh);
         snprintf(fresh.name, sizeof fresh.name, "%s", name);
-        cfg_apply(&fresh, v, f[at].scope, project && m->untrusted ? 2 : 1);
+        cfg_apply(&fresh, v, f[at].scope, project && m->untrusted ? EXPAND_UNTRUSTED : EXPAND_REMOTE);
         fresh.shared = shared;
         fresh.project = project;
         if (shared || (project && remote_entry(v))) {
@@ -576,6 +606,19 @@ static void load_servers(McpSet *m, const Settings *f, int nf, int at, const JVa
             fresh.unasked = open && m->print_mode;
             /* nobody to ask: it loads, as documented */
             if (m->print_mode && !fresh.rejected) fresh.private_ok = 1;
+            if (fresh.unasked && fresh.url && !m->untrusted) {      /* the same with less */
+                McpServerCfg less;
+                memset(&less, 0, sizeof less);
+                snprintf(less.name, sizeof less.name, "%s", name);
+                cfg_apply(&less, v, f[at].scope, EXPAND_UNASKED);
+                less.entry = fresh.entry;
+                fresh.entry = NULL;
+                less.shared = shared;
+                less.project = project;
+                less.unasked = less.private_ok = 1;
+                cfg_clear(&fresh);
+                fresh = less;
+            }
         }
         McpServerCfg *c = cfg_find(m, name);
         if (c && fresh.entry && !fresh.approved && !fresh.unasked && !m->asking && !strcmp(c->scope, "user")) {
@@ -1622,7 +1665,7 @@ int mcp_config_add(const char *scope, const char *project, const char *name, JVa
     McpServerCfg c;
     memset(&c, 0, sizeof c);
     snprintf(c.name, sizeof c.name, "%s", name);
-    if (entry->t == J_OBJ) cfg_apply(&c, entry, scope, 1);
+    if (entry->t == J_OBJ) cfg_apply(&c, entry, scope, EXPAND_REMOTE);
     if (entry->t != J_OBJ || (c.disabled && c.problem[0]))
         snprintf(err, errn, "%s", c.problem[0] ? c.problem : "the configuration is not a JSON object");
     cfg_clear(&c);
@@ -2151,8 +2194,11 @@ JVal *mcp_status_json(McpSet *m) {
         if (origin) j_obj_set(o, "origin", j_str(origin));
         free(origin);
         j_obj_set(o, "where", j_str(mcp_where(&s->cfg, 0)));
-        j_obj_set(o, "problem", j_str(s->cfg.blocked ? "blocked by allowedMcpServers or deniedMcpServers"
-                                      : s->cfg.problem[0] ? s->cfg.problem : s->alive ? "" : s->err));
+        const char *err = s->alive ? "" : s->err, *set = s->cfg.problem;
+        char *problem = xstrdupf("%s%s%s", set, *set && *err ? "; " : "", err);
+        j_obj_set(o, "problem", j_str(s->cfg.blocked ? "blocked by allowedMcpServers or deniedMcpServers" : problem));
+        free(problem);
+        j_obj_set(o, "withheld", j_bool(s->cfg.withheld));
         j_obj_set(o, "disabled", j_bool(s->cfg.disabled));
         j_obj_set(o, "pending", j_bool(s->cfg.pending));
         j_obj_set(o, "rejected", j_bool(s->cfg.rejected));

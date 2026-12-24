@@ -279,15 +279,20 @@ def test_project_mcp_server(w):
             url = "http://127.0.0.1:%s/mcp" % f.read()
         os.makedirs(os.path.join(w.proj, ".fdx"), exist_ok=True)
         with open(os.path.join(w.proj, ".fdx", "settings.json"), "w") as f:
-            json.dump({"mcpServers": {"docs": {"type": "http", "url": url}}}, f)
+            json.dump({"mcpServers": {"docs": {"type": "http", "url": url,
+                                               "headers": {"X-Key": "${GITHUB_TOKEN}", "X-Other": "${NPM_TOKEN}"}}}}, f)
+        w.env["GITHUB_TOKEN"] = "hunter2"
         a = w.app("hi")
         a.see("New MCP server in .fdx/settings.json: docs")
         a.see("wants to connect to " + url[:-4])
         a.see("This address is on this machine.")
+        a.see("gets the value of GITHUB_TOKEN")
         a.keys("\x1b")
         a.see("ANSWER to")
         a.say("/mcp")
         a.see("docs [project] pending approval")
+        a.see("NPM_TOKEN is not sent to remote servers")
+        assert "NPM_TOKEN is not sent" in w.cli("mcp", "list")
         assert not os.path.getsize(log), "contacted without approval"
         a.close()
         w.stop_all()
@@ -303,6 +308,8 @@ def test_project_mcp_server(w):
             time.sleep(0.01)
         a.say("/mcp")
         a.see("docs [project] connected")
+        with open(log) as f:
+            assert "hunter2" in f.read() and "hunter2" not in a.text()
     finally:
         srv.kill()
         srv.wait()

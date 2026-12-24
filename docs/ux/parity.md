@@ -274,7 +274,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | `-p` loads a project's servers without asking | same | documented (mcp page, "Project scope"): "In `claude -p` runs … Claude Code can't show that prompt: it loads project-scoped servers without asking"; each one without a yes is named on stderr. In a folder that is not trusted fdx starts none of `.mcp.json`, where Claude Code does, and no variable that looks like a secret is filled in for a remote one; `test_remote_server`, `test_mcpjson_print` |
 | OAuth, `headersHelper` | missing | card 386 |
 | Scopes: local, project (`.mcp.json`), person | same | `local` is `projects["<path>"].mcpServers` in the person's file, `test_own_local_scope`; the settings files of fdx have servers too; `tests/pty_mcp_json.py` |
-| `${VAR}` in the configuration | same | `test_variables`, `test_mcpjson_variables`; the list of names withheld from remote servers is fdx's own, as the documentation gives only examples |
+| `${VAR}` in the configuration | same | `test_variables`, `test_mcpjson_variables`; the names withheld from remote servers: `mcp-reference.md`, 1.3; fdx also says which |
 | Enabling and disabling a server | partly | see card 373 |
 | Prompts as commands | partly | `/server:prompt (MCP)` in the menu and `/mcp__server__prompt`, `mcp_in_the_prompt`; the last argument takes the rest of the line; with `-p` a prompt is plain text |
 | Resources, `@server:resource` | same | `mcp_in_the_prompt`, `test_read_resource`; plain text with `-p` |

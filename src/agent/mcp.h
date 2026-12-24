@@ -39,6 +39,8 @@ typedef struct McpServerCfg {
     char *url;                    /* owned; NULL for stdio */
     char *headers[FDX_MCP_MAX_ARGS]; int nheaders;
     int  project;                 /* 1: a file of the project has it */
+    char *sends;                  /* remote: the variables whose values it gets, or NULL */
+    int  withheld;                /* 1: `problem` names a variable that it does not get */
     int  unusable;                /* 1: `problem` says why it can never start */
     char problem[200];            /* why it cannot be used, or a warning */
     char command[512];

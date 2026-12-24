@@ -5,7 +5,7 @@
 
   This project wants to connect to http://127.0.0.1:3000
   [1m[33mThis address is on this machine.[0m
-    [36mhttp://127.0.0.1:3000/mcp, with the headers X-Key[39m
+    [36mhttp://127.0.0.1:3000/mcp, with the headers X-Key. It gets the value of DOCS_KEY[39m
 
   [2m[90mYour answer holds until this entry changes.[0m
 
