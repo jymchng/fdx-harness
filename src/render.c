@@ -1144,7 +1144,8 @@ static void draw_footer(App *ap, int y0) {
         else if (ap->state == ST_APPROVAL)
             hints = (app_pending_approval_session(ap) &&
                      !strcmp(app_pending_approval_session(ap)->appr_kind, "question"))
-                    ? "enter to type an answer · esc to cancel"
+                    ? ap->appr_comment_open ? "type your answer · enter to send · esc to cancel"
+                                            : "enter to type an answer · esc to cancel"
                     : "Esc to cancel · Tab to amend · Enter to confirm";
         else if (ap->state == ST_CHANGE_REVIEW)
             hints = ap->diff_ask ? "revert this file? ctrl+x to confirm · esc cancel"
