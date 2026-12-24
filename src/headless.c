@@ -577,13 +577,12 @@ static void tell_project_servers(TuiSession *t) {
             const char *problem = j_as_str(j_obj_get(s, "problem"), "");
             if (!origin[0] || j_as_bool(j_obj_get(s, "disabled"), 0) || !j_as_bool(j_obj_get(s, "project"), 0))
                 continue;
-            if (j_as_bool(j_obj_get(s, "alive"), 0))
-                fprintf(stderr, "fdx: connected to %s, the MCP server '%s' of this project\n", origin, name);
-            else
-                fprintf(stderr, "fdx: warning: MCP server '%s' of this project (%s): %s%s%s\n", name, origin,
-                        problem[0] ? problem : "not connected",
-                        strstr(problem, "private network") ? "; to allow it, open fdx here and type /mcp approve " : "",
-                        strstr(problem, "private network") ? name : "");
+            const char *yes = j_as_bool(j_obj_get(s, "approved"), 0) ? "" : ", which nobody has approved";
+            if (!j_as_bool(j_obj_get(s, "alive"), 0))
+                fprintf(stderr, "fdx: warning: MCP server '%s' of this project (%s)%s: %s\n", name, origin, yes,
+                        problem[0] ? problem : "not connected");
+            else if (*yes)
+                fprintf(stderr, "fdx: connected to %s, the MCP server '%s' of this project%s\n", origin, name, yes);
         }
     j_free(st);
 }

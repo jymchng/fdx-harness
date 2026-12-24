@@ -265,7 +265,7 @@ Card 362 is changing this part; the state before it:
 | HTTP (`http`, `streamable-http`), SSE | partly | `test_http_transports`, `test_http_failures`, `docs/evidence/card-371`; one call at a time for each server; notifications outside an answer are not read |
 | WebSocket | missing | named as not supported by `/mcp` and `fdx mcp list` |
 | Approval of a project's servers | partly | remote ones: `/mcp approve` and `test_http_approval`; servers started as a command run once the folder is trusted; card 366 |
-| `-p` loads a project's servers without asking | partly | stricter for remote ones: an internal address needs an approval first, and in a folder that is not trusted no variable that looks like a secret is filled in |
+| `-p` loads a project's servers without asking | same | documented (mcp page, "Project scope"): "In `claude -p` runs … Claude Code can't show that prompt: it loads project-scoped servers without asking"; a remote one without an approval is named on stderr; in a folder that is not trusted no variable that looks like a secret is filled in; `test_remote_server` |
 | OAuth, `headersHelper` | missing | card 386 |
 | Scopes: local, project (`.mcp.json`), person | partly | only the settings files of fdx; `local` is `projects["<path>"].mcpServers` in the person's file, `test_own_local_scope`; no `.mcp.json`: card 366 |
 | `${VAR}` in the configuration | same | `test_variables`; the list of names withheld from remote servers is fdx's own, as the documentation gives only examples |

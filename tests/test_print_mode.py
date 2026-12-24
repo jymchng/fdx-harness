@@ -307,7 +307,7 @@ def test_added_folder_of_a_project():
 
 def test_remote_server():
     """An MCP server over HTTP: the person's own just works; one of the project
-    is named on stderr, and stays out of the person's network until approved."""
+    connects without a question, and is named on stderr until it is approved."""
     w = World()
     log, port = w.top + "/http.log", w.top + "/port"
     srv = subprocess.Popen([sys.executable, os.path.join(HERE, "fixtures", "mcp_http_server.py"), port, log])
@@ -332,14 +332,13 @@ def test_remote_server():
         check(r.returncode == 0 and 'echo {\\"n\\": 7}' in w.results() and not r.stderr, "own server: %r %s" % (r, w.results()))
         save(mine + "/settings.json", {})
         save(w.proj + "/.fdx/settings.json", conf)
-        os.truncate(log, 0)
         r = w.run("--allowed-tools", "mcp__r", calls=calls)
-        check("private network" in r.stderr and "/mcp approve r" in r.stderr and not os.path.getsize(log),
-              "a project's server in the network of the person: %r" % r)
+        check("connected to " + origin in r.stderr and "nobody has approved" in r.stderr
+              and 'echo {\\"n\\": 7}' in w.results(), "a project's server: %r" % r)
         save(mine + "/mcp-approved.json", {os.path.realpath(w.proj): {"r": {
             "server": origin + " " + json.dumps(entry, separators=(",", ":")), "private": True}}})
         r = w.run("--allowed-tools", "mcp__r", calls=calls)
-        check("connected to " + origin in r.stderr and 'echo {\\"n\\": 7}' in w.results(), "approved: %r" % r)
+        check(not r.stderr and 'echo {\\"n\\": 7}' in w.results(), "approved: %r" % r)
         save(mine + "/settings.json", {"deniedMcpServers": [{"serverUrl": "http://127.0.0.1:*/*"}]})
         os.truncate(log, 0)
         r = w.run("--allowed-tools", "mcp__r", calls=calls)

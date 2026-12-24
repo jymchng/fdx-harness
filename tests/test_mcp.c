@@ -823,10 +823,11 @@ static void test_http_approval(void) {
     m = connect_set(0, 3000);
     CHECK(m->srv[0].cfg.pending == 1);
     mcp_set_free(m);
-    /* fdx -p asks nobody, but does not go into the network of the person */
+    /* fdx -p asks nobody: the server loads */
     m = connect_set(1, 3000);
-    CHECK(mcp_tool_count(m) == 0 && strstr(m->srv[0].err, "private network"));
+    CHECK(!m->srv[0].cfg.approved && mcp_tool_count(m) == 1);
     mcp_set_free(m);
+    before = logged(" initialize\n");
     /* and one that the person refused stays closed */
     write_text(LOCAL_SETTINGS, "{\"disabledMcpServers\":[\"r\"]}");
     m = connect_set(1, 3000);

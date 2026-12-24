@@ -472,6 +472,7 @@ int mcp_config_load(McpSet *m, const char *project_root) {
         if (c->url && c->project) {
             read_approval(m, c);
             c->pending = !c->approved && !m->print_mode;
+            if (m->print_mode) c->private_ok = 1;    /* nobody to ask: as documented, it loads */
         }
     }
     for (int i = 0; i < NFILES; i++) j_free(root[i]);
@@ -1821,6 +1822,7 @@ JVal *mcp_status_json(McpSet *m) {
         if (origin) j_obj_set(o, "origin", j_str(origin));
         free(origin);
         j_obj_set(o, "where", j_str(internal_text(&s->cfg)));
+        j_obj_set(o, "approved", j_bool(s->cfg.approved));
         j_obj_set(o, "problem", j_str(s->cfg.blocked ? "blocked by allowedMcpServers or deniedMcpServers"
                                       : s->cfg.problem[0] ? s->cfg.problem : s->alive ? "" : s->err));
         j_obj_set(o, "disabled", j_bool(s->cfg.disabled));
