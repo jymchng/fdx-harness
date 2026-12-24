@@ -2897,8 +2897,7 @@ static void draw_trust(App *ap, int y0, int rows) {
     const ProjectHooks *ph = &ap->trust_ph;
     put_text(2, y++, ap->trust_old ? "Hooks of this project:" : "Accessing workspace:", FG_DEFAULT, AT_BOLD, maxw);
     y++;
-    put_text(4, y++, ap->root_label ? ap->root_label : "", ux_color(UXC_ACCENT), 0, maxw);
-    put_text(4, y++, ap->root ? ap->root : "", FG_GRAY, AT_DIM, maxw);
+    put_text(4, y++, ap->root ? ap->root : "", ux_color(UXC_ACCENT), 0, maxw);
     y++;
     if (ap->trust_old) {
         y = put_wrapped(2, y, "You trusted this folder with an earlier fdx, which did not say that this covers "
