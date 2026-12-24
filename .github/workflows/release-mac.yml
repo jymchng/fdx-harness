@@ -8,6 +8,9 @@ on:
       tag:
         description: the release, such as v4.0.130
         required: true
+      try:
+        description: which try this is; after the fourth it gives up
+        default: "1"
 
 permissions:
   contents: write
@@ -52,3 +55,19 @@ jobs:
           cat SHA256SUMS
           gh release upload "$TAG" SHA256SUMS --clobber
           gh release upload "$TAG" fdx-darwin-*.tar.gz --clobber
+
+  # GitHub gives a job up when no Mac runner came for 15 minutes. Then, or when
+  # the build failed, a new run tries again, four times in all.
+  again:
+    needs: mac
+    if: ${{ failure() && contains(fromJSON('["1", "2", "3"]'), inputs.try) }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          TRY: ${{ inputs.try }}
+        run: gh workflow run release-mac.yml -f tag="$TAG" -f try="$((TRY + 1))"
