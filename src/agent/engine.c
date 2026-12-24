@@ -2371,6 +2371,7 @@ static void eng_after_tool(void *ud, const char *name, const char *id, const JVa
         AgentHook h;
         HookEvent ev = fail ? HOOK_POST_TOOL_USE_FAILURE : HOOK_POST_TOOL_USE;
         int64_t took = now_ms() - c->ran_from;
+        if (took < 0) took = 0;         /* in some virtual machines the clock steps back */
         if (call_begin(c, &h, ev)) {
             if (fail) {
                 agent_hook_str(&h, "error", *out ? *out : "");
