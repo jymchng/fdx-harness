@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.143
+ █  ✻   █  session-5ae0faaa ✓ · stand-in
+ ▜██████▛  /tmp/demo/greeter
+
+> hello
+
+● I read: hello
+· Skills (4):
+  /deploy (project) - Ships the service
+  only you can run it
+  not supported, without effect: effort
+  /greet (project) - Greets somebody by name
+  /review (project) - Reviews the change
+  /state (project) - Shows the state
+
+> please greet Ada
+⏺ Loaded skill greet  ✓
+  ⎿ Skill: greet
+
+    Say hello to Ada.
+
+● The tool said: Skill: greet
+
+  Say hello to Ada.
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
