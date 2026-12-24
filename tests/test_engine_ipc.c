@@ -25,6 +25,7 @@ static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; fflush(stderr); } } while (0)
 
 #define PROJ "/tmp/fdx-test-engine-proj"
+#define TRUST_FILE "/tmp/fdx-test-engine-trust.json"
 
 static void make_project(const char *path) {
     char cmd[800];
@@ -113,6 +114,12 @@ int main(void) {
              "[\"%s\",\"--env-note\",\"FDX_SESSION_ID\"]}}}", fixture);
     fs_mkdir_p(PROJ "/.fdx");
     CHECK(fs_write_file(PROJ "/.fdx/settings.json", settings, strlen(settings)) == 0);
+    /* the project's MCP servers start only in a directory the user trusts */
+    char where[4096], trusted[4200];
+    CHECK(realpath(PROJ, where) != NULL);
+    snprintf(trusted, sizeof trusted, "{\"version\":1,\"trusted\":[\"%s\"]}", where);
+    CHECK(fs_write_file(TRUST_FILE, trusted, strlen(trusted)) == 0);
+    setenv("FDX_TRUST_FILE", TRUST_FILE, 1);
     CHECK(smgr_create(&mgr, PROJ, NULL, id) == 0);
     FdxIpcClient *c = connect_controller(&mgr, id);
     CHECK(c != NULL);
@@ -124,6 +131,7 @@ int main(void) {
     free(listed_s);
     j_free(listed);
     unlink(PROJ "/.fdx/settings.json");
+    unlink(TRUST_FILE);
 
     JVal *pl = j_obj();
     j_obj_set(pl, "task", j_str("create notes/task_one.md describing the first task"));
