@@ -147,7 +147,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | --- | --- | --- |
 | `--print`, `-p` | same | `test_headless`, `test_print_run.py` |
 | `--output-format`, `--input-format` | partly | see [Output of -p](#output-of--p) |
-| `--max-turns` | same | `test_headless` |
+| `--max-turns` | same: the model's answers to one message | `test_run_options.py` |
 | `--allowedTools`, `--disallowedTools`, `--allowed-tools`, `--disallowed-tools` | partly | see card 373 |
 | `--permission-mode` | same | all six modes and `manual`, also with `fdx -p` (`tests/test_print_mode.py`) |
 | `--dangerously-skip-permissions` | partly | destructive commands still ask; meant so |
@@ -158,9 +158,11 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--verbose` | partly | accepted; `stream-json` needs no more, elsewhere a note says that it changes nothing |
 | `--debug`, `--debug-file` | missing | |
 | `--add-dir` | missing | card 370 |
-| `--settings`, `--setting-sources`, `--mcp-config`, `--strict-mcp-config` | missing | cards 364 and 371 |
-| `--system-prompt`, `--system-prompt-file`, `--append-system-prompt`, `--append-system-prompt-file`, `--append-subagent-system-prompt`, `--append-subagent-system-prompt-file`, `--exclude-dynamic-system-prompt-sections`, `--system-prompt-snapshot` | missing | card 364 |
-| `--tools`, `--disable-slash-commands`, `--bare`, `--safe-mode`, `--restricted` | missing | card 364 |
+| `--settings`, `--setting-sources`, `--mcp-config`, `--strict-mcp-config` | same | `test_run_options.py`; only local (stdio) MCP servers; what the user's own files forbid holds although they are left out |
+| `--system-prompt`, `--system-prompt-file`, `--append-system-prompt`, `--append-system-prompt-file`, `--system-prompt-snapshot` | same | `test_run_options.py`, `pty_command_line.py` |
+| `--append-subagent-system-prompt`, `--append-subagent-system-prompt-file`, `--exclude-dynamic-system-prompt-sections` | missing | |
+| `--tools`, `--disable-slash-commands`, `--bare` | same | `test_run_options.py` |
+| `--safe-mode`, `--restricted` | missing | |
 | `--json-schema`, `--max-budget-usd`, `--fallback-model`, `--include-partial-messages`, `--include-hook-events`, `--replay-user-messages`, `--forward-subagent-text`, `--prompt-suggestions`, `--no-session-persistence` | missing | card 365 |
 | `--permission-prompt-tool`, `--permission-prompts` | missing | |
 | `--effort` | missing | card 372 |

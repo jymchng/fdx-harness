@@ -8,6 +8,7 @@
 #define _GNU_SOURCE
 #endif
 #include "mcp.h"
+#include "../runopts.h"
 #include "../compat.h"
 #include "../log.h"
 #include "../util.h"
@@ -110,6 +111,8 @@ static void cfg_apply(McpServerCfg *c, JVal *v, const char *scope) {
                   !j_as_bool(j_obj_get(v, "enabled"), 1);
 }
 
+static void config_load_servers(McpSet *m, const JVal *servers, const char *scope);
+
 static void config_load_file(McpSet *m, const char *path, const char *scope) {
     if (!path || !*path) return;
     FILE *f = fopen(path, "r");
@@ -126,7 +129,11 @@ static void config_load_file(McpSet *m, const char *path, const char *scope) {
         if (blen) log_msg(LOG_WARN, "mcp: invalid JSON in %s", path);
         return;
     }
-    JVal *servers = j_obj_get(root, "mcpServers");
+    config_load_servers(m, j_obj_get(root, "mcpServers"), scope);
+    j_free(root);
+}
+
+static void config_load_servers(McpSet *m, const JVal *servers, const char *scope) {
     if (servers && servers->t == J_OBJ) {
         for (size_t i = 0; i < servers->n; i++) {
             const char *name = servers->keys[i];
@@ -151,7 +158,6 @@ static void config_load_file(McpSet *m, const char *path, const char *scope) {
             cfg_apply(c, v, scope);
         }
     }
-    j_free(root);
 }
 
 static int name_in_list(JVal *arr, const char *name) {
@@ -162,6 +168,8 @@ static int name_in_list(JVal *arr, const char *name) {
     }
     return 0;
 }
+
+static void server_lists(McpSet *m, const JVal *root);
 
 /* Apply disabledMcpServers / enabledMcpServers from one settings file to the
  * already-loaded server entries. Silent: the first pass already warned about
@@ -178,17 +186,26 @@ static void apply_server_lists(McpSet *m, const char *path) {
     JVal *root = b.len ? j_parse(b.s, b.len) : NULL;
     sb_free(&b);
     if (!root) return;
+    server_lists(m, root);
+    j_free(root);
+}
+
+static void server_lists(McpSet *m, const JVal *root) {
     JVal *dis = j_obj_get(root, "disabledMcpServers");
     JVal *ena = j_obj_get(root, "enabledMcpServers");
     for (int i = 0; i < m->n; i++) {
         if (name_in_list(dis, m->srv[i].cfg.name)) m->srv[i].cfg.disabled = 1;
         if (name_in_list(ena, m->srv[i].cfg.name)) m->srv[i].cfg.disabled = 0;
     }
-    j_free(root);
 }
 
 int mcp_config_load(McpSet *m, const char *project_root) {
     if (!m) return 0;
+    const RunOptions *run = run_options();
+    if (run->strict_mcp) {               /* nothing but --mcp-config */
+        config_load_servers(m, run->mcp, "--mcp-config");
+        return m->n;
+    }
     char user[1024] = "", proj[1024] = "", local[1024] = "";
     char *home = fs_home_dir();
     snprintf(user, sizeof user, "%s/.config/fdx/settings.json", home);
@@ -198,16 +215,23 @@ int mcp_config_load(McpSet *m, const char *project_root) {
         snprintf(local, sizeof local, "%s/.fdx/settings.local.json", project_root);
     }
     const char *explicit = getenv("FDX_SETTINGS");
+    if (!(run->sources & SETTINGS_USER)) user[0] = 0;
+    if (!(run->sources & SETTINGS_PROJECT)) proj[0] = 0;
+    if (!(run->sources & SETTINGS_LOCAL)) local[0] = 0;
     config_load_file(m, user, "user");
     config_load_file(m, proj, "project");
     config_load_file(m, local, "local");
     config_load_file(m, explicit, "local");
+    config_load_servers(m, j_obj_get(run->settings, "mcpServers"), "--settings");
     /* Enable/disable lists come after every mcpServers entry is known, in the
      * same file order so a later scope overrides an earlier one. */
     apply_server_lists(m, user);
     apply_server_lists(m, proj);
     apply_server_lists(m, local);
     apply_server_lists(m, explicit);
+    server_lists(m, run->settings);
+    /* named for this run, so no list of a file turns them off */
+    config_load_servers(m, run->mcp, "--mcp-config");
     return m->n;
 }
 

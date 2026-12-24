@@ -77,7 +77,7 @@ another terminal, is used and not stopped.
 | `success` | false | the turn finished |
 | `success` | true | the provider refused or failed; `result` says why. So look at `is_error`, not at `subtype` |
 | `error_during_execution` | true | send failed, timeout, lost session, interrupt; `result` holds what the agent had said, or the reason |
-| `error_max_turns` | true | a message arrived after `--max-turns` was reached |
+| `error_max_turns` | true | the model needed more answers than `--max-turns`; no final text |
 
 ### stream-json events
 
@@ -131,10 +131,12 @@ line is parsed independently. Accepted user-message shapes:
 
 ## 4. Turns and limits
 
-`--max-turns N` caps how many turns run in one invocation (0 or omitted means
-unlimited). In stream-json input mode the next message is read before the cap
-is checked: if one arrives after the cap, an `error_max_turns` result is
-emitted and the process exits 1. A one-shot text prompt is a single turn.
+`--max-turns N` caps how often the model may answer one message (0 or omitted
+means unlimited): every answer with tool calls counts, and so does the final
+text. The calls of the last answer still run. Then the run ends with an
+`error_max_turns` result, without a final text, and exit code 1. In stream-json
+input mode the next message starts with a limit of its own; the exit code is 1
+when any of them reached it. `num_turns` in the result is the same count.
 
 A turn may take as long as it needs, but it is given up when nothing at all was
 heard from the session for 15 minutes. `FDX_PRINT_TIMEOUT_MS` sets a limit for
@@ -296,8 +298,8 @@ the same JSON settings chain as the rest of the configuration
 
 Server names are sanitized to `[A-Za-z0-9_-]`. See `docs/ux/mcp-reference.md`
 for scopes, precedence, timeouts and the discovery handshake. `--mcp-config`
-and `--strict-mcp-config` flags are not implemented and end with exit code 2;
-configuration is read from the settings chain only.
+adds servers for one run and `--strict-mcp-config` leaves out all others. These
+and the system prompt, settings and tool options: `cli-reference.md`.
 
 In `fdx -p` the servers have 30 seconds to start, all at the same time
 (`MCP_TIMEOUT`, in ms); one that is not ready by then is left out of the run, and
@@ -323,14 +325,14 @@ else wrote, read its `.fdx/` folder. The README has the whole table.
 | `--output-format text/json` | same result fields (`type`, `subtype`, `result`, `session_id`, `is_error`, `usage`, `num_turns`) | Match (usage counters are 0) |
 | `--output-format stream-json` | `system/init`, `assistant`, `result` events | Adapted (no partial/hook events yet) |
 | `--input-format text/stream-json` | same, multi-turn | Match for user text messages |
-| `--max-turns` | same, `error_max_turns` result | Match |
+| `--max-turns` | same: answers of the model to one message, `error_max_turns` result | Match |
 | `--allowed-tools/--disallowed-tools` | same rule syntax, both name spellings | Adapted (no wildcard MCP server rules beyond glob) |
 | `--permission-mode`, `--dangerously-skip-permissions` | all six modes and `manual` | Same |
 | `--session-id`, `--resume`, `--continue`, `--fork-session`, `--name`, `--model` | same; UUIDs map to 8-hex ids | Adapted (output shows the 8-hex id) |
 | `--include-partial-messages`, `--include-hook-events`, `--replay-user-messages` | - | Missing |
 | `--json-schema`, `--max-budget-usd` | refused with exit code 2 | Missing |
 | IDE extension / `--ide` | protocol only | Missing |
-| MCP client config (`mcpServers`) | stdio discovery, restart of a server that exited | Match for stdio; `--mcp-config` missing; a large result is cut, not saved to a file |
+| MCP client config (`mcpServers`) | stdio discovery, restart of a server that exited | Match for stdio; a large result is cut, not saved to a file |
 
 ## 11. Verification
 

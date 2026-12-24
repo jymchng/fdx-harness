@@ -71,6 +71,11 @@ typedef struct AgentOps {
        model sent it; NULL when there is none. For the permission rules. */
     const JVal *input;
 
+    /* --max-turns: how many answers of the model this prompt may take, 0 = no
+       such limit. `turns` counts them, turn_limit says that it ended the run. */
+    int max_turns, turns, turn_limit;
+    int subagent;       /* works for another agent: the system prompt is not the person's */
+
     volatile int *cancel;
     const char *root; /* project root */
 } AgentOps;

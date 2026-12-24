@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #endif
 #include "config.h"
+#include "runopts.h"
 #include "util.h"
 #include "ux.h"
 #include "ipc/json.h"
@@ -597,6 +598,14 @@ static void settings_apply_permissions(Config *c, JVal *o, int source) {
     JVal *perms = j_obj_get(o, "permissions");
     if (perms && perms->t == J_OBJ) {
         settings_apply_rule_list(c, "deny", j_obj_get(perms, "deny"), source);
+        JVal *db = j_obj_get(perms, "disableBypassPermissionsMode");
+        if (db) {
+            int off = (db->t == J_STR && !strcmp(j_as_str(db, ""), "disable")) ||
+                      j_as_bool(db, c->perm_disable_bypass);
+            /* a project file can only add this restriction */
+            c->perm_disable_bypass = off || (from_project && c->perm_disable_bypass);
+        }
+        if (c->restrict_only) return;
         settings_apply_rule_list(c, "ask", j_obj_get(perms, "ask"), source);
         JVal *allow = j_obj_get(perms, "allow");
         if (settings_may(c, source, PROJECT_TRUSTED, allow))
@@ -628,19 +637,12 @@ static void settings_apply_permissions(Config *c, JVal *o, int source) {
             c->perm_network = settings_switch(c, source, v, c->perm_network);
             setting_note_source(c, "permissions.network", source);
         }
-        JVal *db = j_obj_get(perms, "disableBypassPermissionsMode");
-        if (db) {
-            int off = (db->t == J_STR && !strcmp(j_as_str(db, ""), "disable")) ||
-                      j_as_bool(db, c->perm_disable_bypass);
-            /* a project file can only add this restriction */
-            c->perm_disable_bypass = off || (from_project && c->perm_disable_bypass);
-        }
     }
 }
 
 static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_src) {
     if (!o || o->t != J_OBJ) return;
-    if (c->permissions_only) { settings_apply_permissions(c, o, source); return; }
+    if (c->permissions_only || c->restrict_only) { settings_apply_permissions(c, o, source); return; }
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
     const char *model = j_as_str(j_obj_get(o, "model"), "");
     if (model[0]) set_text(c->default_model, sizeof c->default_model, "model", model);
@@ -789,10 +791,19 @@ void config_load_settings(Config *c, const char *project_root, int project_level
         snprintf(local, sizeof local, "%s/.fdx/settings.local.json", project_root);
     }
     const char *explicit = getenv("FDX_SETTINGS");
+    const RunOptions *run = run_options();
+    c->restrict_only = !(run->sources & SETTINGS_USER);
     settings_load_file(c, user, PERM_SRC_USER, HOOK_SRC_USER);
-    settings_load_file(c, proj, PERM_SRC_PROJECT, HOOK_SRC_PROJECT);
+    c->restrict_only = 0;
+    if (run->sources & SETTINGS_PROJECT)
+        settings_load_file(c, proj, PERM_SRC_PROJECT, HOOK_SRC_PROJECT);
+    c->restrict_only = !(run->sources & SETTINGS_LOCAL);
     settings_load_file(c, local, PERM_SRC_LOCAL, HOOK_SRC_LOCAL);
+    c->restrict_only = 0;
+    hooks_clear_source(&c->hooks, HOOK_SRC_EXPLICIT);
     settings_load_file(c, explicit, PERM_SRC_ENV, HOOK_SRC_EXPLICIT);
+    settings_apply_obj(c, (JVal *)run->settings, PERM_SRC_FLAG, HOOK_SRC_EXPLICIT);
+    if (run->bare) hooks_init(&c->hooks);
     if (c->permissions_only) return;
     /* environment variables keep their per-key precedence (Claude: a paired
      * env var overrides the settings key) */
@@ -893,7 +904,8 @@ static unsigned char scope_from_source(int source) {
         case PERM_SRC_USER:    return CONFIG_SCOPE_USER;
         case PERM_SRC_PROJECT: return CONFIG_SCOPE_PROJECT;
         case PERM_SRC_LOCAL:   return CONFIG_SCOPE_LOCAL;
-        case PERM_SRC_ENV:     return CONFIG_SCOPE_ENV;
+        case PERM_SRC_ENV:
+        case PERM_SRC_FLAG:    return CONFIG_SCOPE_ENV;
         default:               return CONFIG_SCOPE_DEFAULT;
     }
 }
@@ -1581,6 +1593,7 @@ const char *config_perm_source_name(int source) {
         case PERM_SRC_PROJECT: return "project";
         case PERM_SRC_LOCAL:   return "local";
         case PERM_SRC_ENV:     return "env";
+        case PERM_SRC_FLAG:    return "--settings";
         case PERM_SRC_RUNTIME: return "runtime";
     }
     return "unknown";
@@ -1823,6 +1836,7 @@ const char *config_theme_scope_label(const Config *c) {
         case PERM_SRC_PROJECT: return "project";
         case PERM_SRC_LOCAL:   return "project (local)";
         case PERM_SRC_ENV:     return "env-managed";
+        case PERM_SRC_FLAG:    return "--settings";
         case PERM_SRC_RUNTIME: return "runtime";
         default:               return "config file";
     }

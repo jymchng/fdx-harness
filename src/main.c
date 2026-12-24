@@ -5,6 +5,8 @@
 #include "app.h"
 #include "auth.h"
 #include "cli.h"
+#include "runopts.h"
+#include "agent/tool_schema.h"
 #include "headless.h"
 #include "render.h"
 #include "term.h"
@@ -121,13 +123,28 @@ static void usage(void) {
         "      --permission-mode <mode> manual|acceptEdits|plan|auto|dontAsk|bypassPermissions\n"
         "      --dangerously-skip-permissions\n"
         "                               same as --permission-mode bypassPermissions\n"
+        "      --system-prompt[-file] <text|file>\n"
+        "                               instead of fdx's own system prompt\n"
+        "      --append-system-prompt[-file] <text|file>\n"
+        "                               behind the system prompt\n"
+        "      --system-prompt-snapshot on|off\n"
+        "                               off: a resumed conversation takes the new texts\n"
+        "      --settings <file|json>   settings for this run, above your files\n"
+        "      --setting-sources <list> of user,project,local: the files to read\n"
+        "      --mcp-config <file|json...>\n"
+        "                               MCP servers for this run\n"
+        "      --strict-mcp-config      no other MCP servers than those\n"
+        "      --tools <list>           built-in tools the model has; \"\" for none\n"
+        "      --disable-slash-commands no skills and no commands\n"
+        "      --bare                   no hooks, skills, MCP servers or memory files;\n"
+        "                               only Bash, Read and Edit\n"
         "  -v, --version                print the version\n"
         "  -h, --help                   print this text\n"
         "  only with -p:\n"
         "      --output-format text|json|stream-json   (default text)\n"
         "      --input-format text|stream-json         stream-json reads NDJSON user\n"
         "                                              messages from stdin\n"
-        "      --max-turns <n>          cap the number of prompts from stdin\n"
+        "      --max-turns <n>          answers of the model that one prompt may take\n"
         "      --allowed-tools <rules>  auto-approve tool rules\n"
         "      --disallowed-tools <rules>\n"
         "                               deny tool rules\n"
@@ -1234,6 +1251,9 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
             /* attach when live; otherwise reopen the same id so the session
              * process restores its persisted history (never a duplicate) */
             TuiSession *t = app_session_by_id(&ap, open_id);
+            if (t && t->responds && smgr_options_differ(&ap.smgr, open_id))
+                return start_failed(smgr_strerror(SMGR_ERR_OPTIONS), open_id);
+            ap.start_prompt_kept = run_prompt_kept(ap.root, open_id);
             if (!t || !t->responds) {
                 char got[9] = "";
                 int rrc = smgr_resume(&ap.smgr, ap.root, open_id, got);
@@ -1417,6 +1437,13 @@ int main(int argc, char **argv) {
     if (rc) { cli_args_free(&a); return rc; }
     if (a.help) { usage(); return 0; }
     if (a.version) { printf("fdx " FDX_VERSION "\n"); return 0; }
+    rc = cli_run_options(&a);
+    if (rc) { cli_args_free(&a); return rc; }
+    const JVal *tools = run_options()->tools;
+    for (size_t i = 0; i < j_arr_len(tools); i++) {
+        const char *t = j_as_str(j_arr_get(tools, i), "");
+        if (!tool_schema_known(t)) fprintf(stderr, "fdx: warning: --tools: fdx has no tool '%s'\n", t);
+    }
     /* sessions started from here inherit it */
     if (a.permission_mode) setenv("FDX_PERMISSION_MODE", a.permission_mode, 1);
     rc = a.print ? print_main(&a) : tui_main(&a, NULL);

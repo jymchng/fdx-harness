@@ -20,6 +20,7 @@
 #define _GNU_SOURCE
 #endif
 #include "sysprompt.h"
+#include "../runopts.h"
 #include "../util.h"
 #include "../log.h"
 
@@ -241,10 +242,19 @@ static void add_dir_memory(Sb *out, const char *base, const char *dir,
     }
 }
 
-static char *build(const char *root, StrList *sources) {
+static char *build(const char *root, StrList *sources, int texts) {
     if (!root || !*root) root = ".";
     Sb out;
     sb_init(&out);
+    const RunOptions *run = run_options();
+    char *own = NULL, *append = NULL;
+    if (texts) run_prompt_texts(&own, &append);
+    if (own) {                       /* --system-prompt: instead of all of fdx's own */
+        char *clean = utf8_sanitize(own, strlen(own));
+        sb_add(&out, clean);
+        sb_addch(&out, '\n');
+        free(clean);
+    } else {
     sb_add(&out, RULES);
 
     char cwd[PATH_MAX];
@@ -262,6 +272,17 @@ static char *build(const char *root, StrList *sources) {
     free(cwd_utf8);
     sb_addf(&out, "\n- Platform: %s %s\n- Date: %s\n", have_un ? un.sysname : "unknown",
             have_un ? un.machine : "", date);
+    }
+    if (append) {
+        char *clean = utf8_sanitize(append, strlen(append));
+        sb_addch(&out, '\n');
+        sb_add(&out, clean);
+        sb_addch(&out, '\n');
+        free(clean);
+    }
+    free(own);
+    free(append);
+    if (run->bare) return out.s;     /* no memory files */
 
     Sb mem;
     sb_init(&mem);
@@ -271,8 +292,9 @@ static char *build(const char *root, StrList *sources) {
     char *home = fs_home_dir();
     char *userdir = path_join(home, ".config/fdx");
     static const char *const user_names[] = { "AGENTS.md", "CLAUDE.md" };
-    add_dir_memory(&mem, home, userdir, user_names, 2, "~/.config/fdx/", &seen,
-                   sources);
+    if (run->sources & SETTINGS_USER)
+        add_dir_memory(&mem, home, userdir, user_names, 2, "~/.config/fdx/", &seen,
+                       sources);
     free(userdir);
     free(home);
 
@@ -298,9 +320,10 @@ static char *build(const char *root, StrList *sources) {
     static const char *const proj_names[] = { "CLAUDE.md", "AGENTS.md" };
     static const char *const local_names[] = { "CLAUDE.local.md", "AGENTS.local.md" };
     for (size_t i = ndirs; i > 0; i--) {
-        add_dir_memory(&mem, dirs[i - 1], dirs[i - 1], proj_names, 2, "", &seen,
-                       sources);
-        if (i == 1)   /* local memory belongs to the project root only */
+        if (run->sources & SETTINGS_PROJECT)
+            add_dir_memory(&mem, dirs[i - 1], dirs[i - 1], proj_names, 2, "", &seen,
+                           sources);
+        if (i == 1 && (run->sources & SETTINGS_LOCAL))   /* local memory belongs to the project root only */
             add_dir_memory(&mem, dirs[0], dirs[0], local_names, 2, "", &seen,
                            sources);
     }
@@ -318,12 +341,16 @@ static char *build(const char *root, StrList *sources) {
 }
 
 char *sysprompt_build(const char *root) {
-    return build(root, NULL);
+    return build(root, NULL, 0);
+}
+
+char *sysprompt_build_main(const char *root) {
+    return build(root, NULL, 1);
 }
 
 char *sysprompt_memory_list(const char *root) {
     StrList sources = { 0 };
-    char *prompt = build(root, &sources);
+    char *prompt = build(root, &sources, 0);
     free(prompt);
     if (!sources.n) { sl_free(&sources); return NULL; }
     Sb b;
