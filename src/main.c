@@ -5,6 +5,7 @@
 #include "app.h"
 #include "auth.h"
 #include "cli.h"
+#include "engine/engine.h"
 #include "headless.h"
 #include "render.h"
 #include "term.h"
@@ -1238,12 +1239,14 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
                 char copy[FDX_SESSION_ID_LEN + 1];
                 int frc = smgr_fork(ap.root, found_id, args->session_id, copy);
                 if (frc != SMGR_OK) return start_failed(smgr_strerror(frc), found_id);
+                epersist_copy_terms(ap.root, found_id, copy);
                 memcpy(found_id, copy, sizeof found_id);
             }
         }
         ap.start_prompt = args->prompt && *args->prompt ? xstrdup(args->prompt) : NULL;
         ap.start_name = args->name;
-        ap.start_mode = args->permission_mode;
+        const char *asked = getenv("FDX_PERMISSION_MODE");       /* --permission-mode is in it */
+        ap.start_mode = asked && *asked ? asked : NULL;
         if (open_id) {
             /* attach when live; otherwise reopen the same id so the session
              * process restores its persisted history (never a duplicate) */
@@ -1284,6 +1287,10 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
             ap.state = ST_AGENTS_HUB;
             ap.hub_sel = 0;
         }
+    }
+    if (ap.cur) {        /* its own mode; one that this launch names (start_mode) comes on top */
+        int own = ux_mode_from_name(ap.cur->mode);
+        ap.mode = own >= 0 ? (UxMode)own : UX_MODE_MANUAL;
     }
     if (trust_ok) app_rules_at_start(&ap);
 

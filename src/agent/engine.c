@@ -654,6 +654,7 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
     if (allow) {
         AgentMode next = choice == 2 ? AGM_MANUAL : AGM_ACCEPT_EDITS;
         mgr_set_mode(c->mgr, next);
+        if (c->mgr->eng) engine_terms_save(c->mgr->eng);
         Sb s; sb_init(&s);
         sb_addf(&s, "Plan approved; proceeding in %s mode.", agent_mode_str(next));
         if (comment && *comment) sb_addf(&s, "\nUser note: %s", comment);
@@ -920,6 +921,7 @@ static int eng_todo_tool(EngCtx *c, const char *args, char **out, size_t *outlen
         free(e->todos_json);
         e->todos_json = xstrdup(dump);
         pthread_mutex_unlock(&e->todos_mx);
+        engine_terms_save(e);
     }
     free(dump);
     *out = xstrdupf("Todo list updated (%d item%s).", count, count == 1 ? "" : "s");
@@ -2254,6 +2256,26 @@ static int eng_tool(void *ud, const char *name, const char *p, const char *q,
 
 /* Structured arguments: the tool dispatcher parses the JSON object itself
  * (Glob, Grep). Everything else keeps using the positional tool() path. */
+/* A message enters the conversation when it is sent and its prompt the queue
+ * under the same lock: the rows of those that still wait are the last ones. */
+static int eng_prompt_msg(void *ud) {
+    EngCtx *c = ud;
+    int id = 0;
+    eng_lock(c->a);
+    size_t wait = c->a->nq;
+    for (size_t i = c->a->conv.n; i > 0 && !id; i--) {
+        const Msg *m = c->a->conv.msgs[i - 1];
+        if (m->type != MSG_USER) continue;
+        if (wait) wait--; else id = m->id;
+    }
+    eng_unlock(c->a);
+    return id;
+}
+
+static void eng_compacted(void *ud, const char *summary, int from) {
+    agent_set_summary(((EngCtx *)ud)->a, summary, from);
+}
+
 static char *eng_next_message(void *ud) {
     EngCtx *c = ud;
     eng_lock(c->a);
@@ -2305,6 +2327,8 @@ static void *engine_main(void *arg) {
     c.ops.text = eng_text;
     c.ops.brk = eng_brk;
     c.ops.next_message = eng_next_message;
+    c.ops.prompt_msg = eng_prompt_msg;
+    c.ops.compacted = eng_compacted;
     c.ops.op = eng_op;
     c.ops.retry = eng_retry;
     c.ops.tool = eng_tool;
