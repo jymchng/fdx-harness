@@ -1,3 +1,4 @@
+ █  ✻   █  session-3d7b25bf ✓ · stand-in
  ▜██████▛  /tmp/demo/proj
 
 > hello
@@ -9,8 +10,7 @@
   prompts
   command: python3
   /src/fdx/tests/fixtures/mcp_test_server.
-  py --touch /tmp/demo/started-docs, with
-  TOKEN=${DOCS_TOKEN}
+  py --touch /tmp/demo/started-docs
   tool mcp__docs__tool_0 - test tool 0 env=
   tool mcp__docs__tool_1 - test tool 1 env=
   tool mcp__docs__tool_2 - test tool 2 env=

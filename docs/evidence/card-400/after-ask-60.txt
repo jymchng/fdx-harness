@@ -9,10 +9,10 @@
     KEN=${DOCS_TOKEN}
 
   Your answer holds until this entry changes.
-  Another server follows.
 
   ❯ Continue without this server
     Use this server
+    Use this one and the others in .mcp.json: search
 
 
 

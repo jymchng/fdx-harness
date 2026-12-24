@@ -1,5 +1,5 @@
-[1m[36m ▟██████▙  [39mfdx 4.0.145[0m
-[1m[36m █  ✻   █  [0m[90msession-0f33be52 ✓ · stand-in[39m
+[1m[36m ▟██████▙  [39mfdx 4.0.146[0m
+[1m[36m █  ✻   █  [0m[90msession-65cfc8b9 ✓ · stand-in[39m
 [1m[36m ▜██████▛  [0;2m[90m/tmp/demo/proj[0m
 
 [1m> [0mhello
@@ -9,7 +9,7 @@
 [2m[90m  [0m
 [2m[90m  docs [project] connected · 3 tools · 0 resources · 0 prompts[0m
 [2m[90m  command: python3 /src/fdx/tests/fixtures/mcp_test_server.py --touch[0m
-[2m[90m  /tmp/demo/started-docs, with TOKEN=${DOCS_TOKEN}[0m
+[2m[90m  /tmp/demo/started-docs[0m
 [2m[90m  tool mcp__docs__tool_0 - test tool 0 env=[0m
 [2m[90m  tool mcp__docs__tool_1 - test tool 1 env=[0m
 [2m[90m  tool mcp__docs__tool_2 - test tool 2 env=[0m

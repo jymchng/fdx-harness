@@ -1,5 +1,5 @@
- ▟██████▙  fdx 4.0.145
- █  ✻   █  session-0f33be52 ✓ · stand-in
+ ▟██████▙  fdx 4.0.146
+ █  ✻   █  session-65cfc8b9 ✓ · stand-in
  ▜██████▛  /tmp/demo/proj
 
 > hello
@@ -9,7 +9,7 @@
 
   docs [project] connected · 3 tools · 0 resources · 0 prompts
   command: python3 /src/fdx/tests/fixtures/mcp_test_server.py --touch
-  /tmp/demo/started-docs, with TOKEN=${DOCS_TOKEN}
+  /tmp/demo/started-docs
   tool mcp__docs__tool_0 - test tool 0 env=
   tool mcp__docs__tool_1 - test tool 1 env=
   tool mcp__docs__tool_2 - test tool 2 env=

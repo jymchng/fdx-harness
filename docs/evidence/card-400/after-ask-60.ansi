@@ -9,10 +9,10 @@
     [36mKEN=${DOCS_TOKEN}[39m
 
   [2m[90mYour answer holds until this entry changes.[0m
-  [2m[90mAnother server follows.[0m
 
   [36m❯ [1m[39mContinue without this server[0m
   [36m  [39mUse this server
+  [36m  [39mUse this one and the others in .mcp.json: search
 
 
 

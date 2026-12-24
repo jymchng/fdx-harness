@@ -1,4 +1,4 @@
-$ cd /tmp/demo/other; fdx -p --resume 530fcd17 'from a script'
+$ cd /tmp/demo/other; fdx -p --resume 462f0a3b 'from a script'
 ANSWER to from a script
 fdx: the session works in its own folder, /tmp/demo/proj
 (exit code 0)
@@ -9,10 +9,17 @@ No conversation found with session ID: 0badc0de
 
 $ fdx mcp list
 NAME                 SCOPE    COMMAND
-docs                 project  python3 /src/fdx/tests/fixtures/mcp_test_server.py --touch /tmp/demo/started-docs, with TOKEN=${DOCS_TOKEN}
+docs                 project  python3 /src/fdx/tests/fixtures/mcp_test_server.py --touch /tmp/demo/started-docs
 search               project  python3 /src/fdx/tests/fixtures/mcp_test_server.py --touch /tmp/demo/started-search (pending approval: start fdx here)
+
+$ fdx -p hello     # docs has a yes, search has no answer
+ANSWER to hello
+17:46:32.042 WARN mcp: server 'docs': the variable DOCS_TOKEN is not set
+fdx: warning: MCP servers of this project that you have not approved start without a question: search
+(exit code 0)
 
 $ fdx -p hello     # in a folder that is not trusted
 ANSWER to hello
-fdx: warning: this directory has not been trusted, so no server in its .mcp.json was started; see `fdx trust grant`
+17:46:32.730 WARN mcp: server 'docs': the variable DOCS_TOKEN is not set
+fdx: warning: not started from .mcp.json: docs, search (this directory has not been trusted; see `fdx trust grant`)
 (exit code 0)

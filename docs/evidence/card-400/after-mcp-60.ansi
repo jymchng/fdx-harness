@@ -1,3 +1,4 @@
+[1m[36m █  ✻   █  [0m[90msession-3d7b25bf ✓ · stand-in[39m
 [1m[36m ▜██████▛  [0;2m[90m/tmp/demo/proj[0m
 
 [1m> [0mhello
@@ -9,8 +10,7 @@
 [2m[90m  prompts[0m
 [2m[90m  command: python3[0m
 [2m[90m  /src/fdx/tests/fixtures/mcp_test_server.
-  py --touch /tmp/demo/started-docs, with[0m
-[2m[90m  TOKEN=${DOCS_TOKEN}[0m
+  py --touch /tmp/demo/started-docs[0m
 [2m[90m  tool mcp__docs__tool_0 - test tool 0 env=[0m
 [2m[90m  tool mcp__docs__tool_1 - test tool 1 env=[0m
 [2m[90m  tool mcp__docs__tool_2 - test tool 2 env=[0m
