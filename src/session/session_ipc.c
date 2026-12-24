@@ -401,7 +401,9 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                           "reply_to likewise, and it needs from");
         } else {
             int queued = 0;
-            sagent_send_message(s, text, j_obj_get(pl, "attachments"), from, reply_to, &queued);
+            /* a goal is the user's: another sender cannot set one */
+            const char *goal = from ? NULL : j_as_str(j_obj_get(pl, "goal"), NULL);
+            sagent_send_message(s, text, goal, j_obj_get(pl, "attachments"), from, reply_to, &queued);
             j_obj_set(resp, "queued", j_bool(queued));
         }
 

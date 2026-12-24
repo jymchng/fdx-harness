@@ -1875,7 +1875,32 @@ static void test_goal_prompt(void) {
     free(p);
 }
 
+static void test_side_prompt(void) {
+    Conv c; conv_init(&c);
+    char *p = ux_side_prompt(&c, 1, "why?");
+    CHECK(strstr(p, "side question") && !strstr(p, "---") && strstr(p, "\n\nwhy?"));
+    free(p);
+    conv_add_user(&c, "old question", NULL, 0);
+    conv_add_user(&c, "make it blue", NULL, 0);
+    msg_append(conv_add_agent(&c), "Done, it is blue.", 17);
+    conv_add_system(&c, "a notice");
+    p = ux_side_prompt(&c, 0, "test it");
+    CHECK(strstr(p, "--- user ---\nmake it blue\n--- agent ---\nDone, it is blue.\n--- end ---\n\ntest it"));
+    CHECK(!strstr(p, "old question") && !strstr(p, "a notice"));
+    free(p);
+    /* a long text is cut between characters */
+    char big[6001];
+    for (int i = 0; i < 6000; i += 3) memcpy(big + i, "\xe2\x82\xac", 3);
+    big[6000] = 0;
+    conv_add_user(&c, big, NULL, 0);
+    p = ux_side_prompt(&c, 1, "?");
+    CHECK(strstr(p, "\xe2\x82\xac\n[cut]"));
+    free(p);
+    conv_free(&c);
+}
+
 int main(void) {
+    test_side_prompt();
     test_questions_text();
     test_excerpt_lines();
     test_autocompact_parse();

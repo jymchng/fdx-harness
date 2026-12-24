@@ -229,8 +229,8 @@ tests/test_trust: tests/test_trust.c src/trust.c src/ipc/json.c src/util.c src/l
 	$(CC) $(CFLAGS) -o $@ tests/test_trust.c src/trust.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 IPC_NOJSON = src/ipc/framing.c src/ipc/socket.c src/ipc/server.c \
 	src/ipc/client.c src/ipc/protocol.c src/ipc/events.c
-tests/test_engine_ipc: tests/test_engine_ipc.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE)
-	$(CC) $(CFLAGS) -o $@ tests/test_engine_ipc.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE) $(LDLIBS)
+tests/test_engine_ipc: tests/test_engine_ipc.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c src/session/respawn.c src/tui_client.c $(ENGINE_CORE)
+	$(CC) $(CFLAGS) -o $@ tests/test_engine_ipc.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c src/session/respawn.c src/tui_client.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_recovery2: tests/test_recovery2.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_recovery2.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE) $(LDLIBS)
 

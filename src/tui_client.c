@@ -40,6 +40,7 @@ void tui_free(TuiSession *t) {
     free(t->appr_preview);
     free(t->appr_plan);
     free(t->appr_plan_diff);
+    free(t->goal);
     ux_plan_history_free(&t->plan_hist);
     for (size_t i = 0; i < t->nch; i++) {
         free(t->changes[i].path);
@@ -222,6 +223,41 @@ static void mirror_activity(TuiSession *t, const char *summary, const char *op,
     if (m && expanded && *expanded) conv_set_activity_expanded(m, expanded);
 }
 
+/* ---- agents of /btw and /subtask ---- */
+
+#define SIDE_MAX (sizeof ((TuiSession *)0)->side / sizeof ((TuiSession *)0)->side[0])
+
+void tui_side_expect(TuiSession *t, const char *agent) {
+    for (size_t i = 0; i < SIDE_MAX; i++)
+        if (!t->side[i][0]) {
+            snprintf(t->side[i], sizeof t->side[i], "%s", agent);
+            return;
+        }
+}
+
+/* Another agent of the session changed state. Shows its report when it was
+ * asked for here and has ended. */
+static int mirror_side_report(TuiSession *t, JVal *pl) {
+    const char *name = j_as_str(j_obj_get(pl, "agent"), "");
+    AgentStatus st = tui_status_from_str(j_as_str(j_obj_get(pl, "status"), ""));
+    if (!name[0] || (st != AG_DONE && st != AG_FAILED && st != AG_STOPPED)) return 0;
+    for (size_t i = 0; i < SIDE_MAX; i++) {
+        if (strcmp(t->side[i], name)) continue;
+        t->side[i][0] = 0;
+        const char *report = j_as_str(j_obj_get(pl, "report"), "");
+        const char *ws = j_as_str(j_obj_get(pl, "workspace"), "");
+        Sb b; sb_init(&b);
+        sb_addf(&b, "%s %s:\n%s", name,
+                st == AG_DONE ? "reports" : st == AG_FAILED ? "failed" : "was stopped",
+                report[0] ? report : "(no text)");
+        if (ws[0]) sb_addf(&b, "\nIts changes are in %s", ws);
+        conv_add_system(&t->conv, b.s);
+        sb_free(&b);
+        return 1;
+    }
+    return 0;
+}
+
 /* ---- event pump ---- */
 
 int tui_pump(TuiSession *t, int timeout_ms) {
@@ -296,6 +332,14 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             changed = 1;
         } else if (!strcmp(ev, "agent.started") || !strcmp(ev, "agent.completed") ||
                    !strcmp(ev, "agent.failed") || !strcmp(ev, "agent.interrupted")) {
+            if (j_as_bool(j_obj_get(pl, "worker"), 0)) {
+                /* another agent of the session: its end is not the end of
+                 * the turn shown here */
+                if (mirror_side_report(t, pl)) changed = 1;
+                free(ev);
+                j_free(pl);
+                continue;
+            }
             AgentStatus prev = t->status;
             t->status = tui_status_from_str(j_as_str(j_obj_get(pl, "status"), ""));
             if (prev != AG_WORKING && t->status == AG_WORKING) {
@@ -370,6 +414,7 @@ int tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued) {
     if (!t->cl || !t->attached || !t->is_controller) return -1;
     JVal *pl = j_obj();
     j_obj_set(pl, "text", j_str(text));
+    if (t->goal) j_obj_set(pl, "goal", j_str(t->goal));
     if (attachments && j_arr_len(attachments) > 0)
         j_obj_set(pl, "attachments", attachments);   /* consumed */
     int ok = 0;
@@ -859,7 +904,7 @@ static FdxIpcClient *hub_controller_client(TuiSession *t, const char *socket_pat
 /* agent.create needs the controller lease. Use the attached controller when
  * this TUI owns one; otherwise claim it for one request (like tui_rename). */
 int tui_hub_spawn(TuiSession *t, const char *socket_path, const char *role,
-                  const char *task, char *name_out, size_t name_n,
+                  const char *cap, const char *task, char *name_out, size_t name_n,
                   char *err, size_t errn) {
     if (err && errn) err[0] = 0;
     if (name_out && name_n) name_out[0] = 0;
@@ -870,6 +915,11 @@ int tui_hub_spawn(TuiSession *t, const char *socket_path, const char *role,
     JVal *pl = j_obj();
     j_obj_set(pl, "role", j_str(role && *role ? role : "coder"));
     j_obj_set(pl, "task", j_str(task ? task : ""));
+    if (cap) {
+        JVal *caps = j_arr();
+        j_arr_add(caps, j_str(cap));
+        j_obj_set(pl, "capabilities", caps);
+    }
     int ok = 0;
     JVal *resp = NULL;
     int rc = ipc_client_request(c, "agent.create", pl, 4000, &ok, &resp);

@@ -1,21 +1,20 @@
-/* fdx - notebook.h: JSON-level .ipynb cell editing (NotebookEdit tool). */
+/* fdx - notebook.h: .ipynb cell editing (NotebookEdit tool). */
 #ifndef FDX_NOTEBOOK_H
 #define FDX_NOTEBOOK_H
 
 #include <stddef.h>
 
-typedef enum {
-    NOTEBOOK_REPLACE = 0,
-    NOTEBOOK_INSERT,
-    NOTEBOOK_DELETE,
-} NotebookMode;
-
-/* Edit one cell of a .ipynb file. cell_id selects by the cell's "id" when
- * non-empty, otherwise cell_index (0-based; equal to len appends on insert).
- * new_source is split into Jupyter's source string array. cell_type is used
- * by insert (default "code"). Returns 0 on success, -1 with err filled. */
+/* Edit one cell of a .ipynb file; everything else in it stays byte for byte.
+ * The cell is the one with cell_id, or, when that is NULL or empty, the one
+ * at cell_index (0-based, -1 = not given).
+ *   replace  new source; a code cell also loses its outputs and count
+ *   insert   after cell_id, at cell_index, or first when neither is given;
+ *            cell_type is code (default), markdown or raw
+ *   delete
+ * edit_mode NULL or empty means replace. new_source NULL means not given.
+ * Returns 0, or -1 with the file untouched; msg says what happened. */
 int notebook_edit(const char *path, const char *cell_id, long cell_index,
                   const char *new_source, const char *cell_type,
-                  NotebookMode mode, char *err, size_t errn);
+                  const char *edit_mode, char *msg, size_t msgn);
 
 #endif

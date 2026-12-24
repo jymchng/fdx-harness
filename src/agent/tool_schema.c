@@ -124,7 +124,8 @@ static const ToolDecl TOOLS[] = {
       ",\"required\":[\"label\"]}}},\"required\":[\"question\",\"options\"]}}},\"required\":[\"questions\"]}" },
     { "NotebookEdit",
       "Edit one cell of a Jupyter .ipynb notebook: replace its source, insert a "
-      "new cell after a target, or delete it. Target by cell_id or cell_index.",
+      "new cell, or delete one. Name the cell by cell_id or cell_index. An insert "
+      "goes after cell_id, at cell_index, or first when neither is given.",
       "{\"type\":\"object\",\"properties\":{\"notebook_path\":{\"type\":\"string\",\"description\":\"Path to the .ipynb no"
       "tebook\"},\"cell_id\":{\"type\":\"string\",\"description\":\"Target cell id (preferred over cell_index)\"},\"cel"
       "l_index\":{\"type\":\"integer\",\"description\":\"0-based target index; equal to the cell count appends on i"

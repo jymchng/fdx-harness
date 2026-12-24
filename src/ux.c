@@ -2776,6 +2776,37 @@ char *ux_goal_prompt(const char *goal, const char *text) {
     return b.s;
 }
 
+/* at most max bytes of s, cut between characters */
+static void add_cut(Sb *b, const char *s, size_t max) {
+    size_t n = strlen(s);
+    if (n <= max) { sb_add(b, s); return; }
+    while (max && ((unsigned char)s[max] & 0xc0) == 0x80) max--;
+    sb_addn(b, s, max);
+    sb_add(b, "\n[cut]");
+}
+
+char *ux_side_prompt(const Conv *conv, int question, const char *text) {
+    const Msg *user = NULL, *reply = NULL;
+    for (size_t i = conv ? conv->n : 0; i > 0 && !user; i--) {
+        const Msg *m = conv->msgs[i - 1];
+        if (!m->text || !m->text[0]) continue;
+        if (m->type == MSG_USER) user = m;
+        else if (m->type == MSG_AGENT && !reply) reply = m;
+    }
+    Sb b; sb_init(&b);
+    sb_add(&b, question
+        ? "Answer this side question briefly. You may read files but not change anything."
+        : "Do this subtask of a larger conversation and report what you did.");
+    if (user || reply) {
+        sb_add(&b, " For context only, the last exchange of that conversation:\n");
+        if (user) { sb_add(&b, "\n--- user ---\n"); add_cut(&b, user->text, 4000); }
+        if (reply) { sb_add(&b, "\n--- agent ---\n"); add_cut(&b, reply->text, 8000); }
+        sb_add(&b, "\n--- end ---");
+    }
+    sb_addf(&b, "\n\n%s", text);
+    return b.s;
+}
+
 void ux_shell_profile_label(const char *profile, char *buf, size_t n) {
     if (!buf || n == 0) return;
     snprintf(buf, n, "profile: %s", profile && profile[0] ? profile : "custom");

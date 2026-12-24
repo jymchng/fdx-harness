@@ -919,6 +919,44 @@ static int eng_skill_tool(EngCtx *c, const char *args, char **out, size_t *outle
     return 0;
 }
 
+/* NotebookEdit: p is the notebook, args the call's arguments as JSON. */
+static ToolResult notebook_tool(const char *root, const char *p, const char *args_json) {
+    char msg[256], *full = NULL;
+    if (tools_validate_path(root, p, &full) != 0 || !full)
+        return tr_err("path is outside the project");
+    JVal *args = args_json ? j_parse(args_json, strlen(args_json)) : NULL;
+    int rc = notebook_edit(full, j_as_str(j_obj_get(args, "cell_id"), NULL),
+                           j_as_long(j_obj_get(args, "cell_index"), -1),
+                           j_as_str(j_obj_get(args, "new_source"), NULL),
+                           j_as_str(j_obj_get(args, "cell_type"), NULL),
+                           j_as_str(j_obj_get(args, "edit_mode"), NULL),
+                           msg, sizeof msg);
+    j_free(args);
+    free(full);
+    return rc == 0 ? tr_ok(xstrdup(msg)) : tr_err("%s", msg);
+}
+
+/* The approval card: which cell, what happens to it, and the new source. */
+static char *notebook_preview(const char *args_json) {
+    JVal *args = args_json ? j_parse(args_json, strlen(args_json)) : NULL;
+    const char *mode = j_as_str(j_obj_get(args, "edit_mode"), "replace");
+    const char *id = j_as_str(j_obj_get(args, "cell_id"), "");
+    long at = j_as_long(j_obj_get(args, "cell_index"), -1);
+    int insert = !strcmp(mode, "insert");
+    Sb b; sb_init(&b);
+    sb_addf(&b, "%s cell", mode);
+    if (id[0]) sb_addf(&b, "%s %.80s", insert ? " after" : "", id);
+    else if (at >= 0) sb_addf(&b, " %s%ld", insert ? "at " : "", at);
+    sb_addch(&b, '\n');
+    if (strcmp(mode, "delete")) {
+        char *src = perm_approval_preview(NULL, j_as_str(j_obj_get(args, "new_source"), ""));
+        if (src) sb_add(&b, src);
+        free(src);
+    }
+    j_free(args);
+    return b.s;
+}
+
 static int eng_tool_inner(void *ud, const char *name, const char *p, const char *q,
                     const char *r, char **out, size_t *outlen, int *fail) {
     EngCtx *c = ud;
@@ -1098,6 +1136,8 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                 else if (!strcmp(name, "edit") || !strcmp(name, "fs.edit") ||
                          !strcmp(name, "edit_once") || !strcmp(name, "edit_all"))
                     preview = perm_approval_preview(q, r);
+                else if (!strcmp(name, "notebook.edit"))
+                    preview = notebook_preview(q);
             }
             char *feedback = NULL;
             int ok = request_approval(c, name, title, p, reason.s, preview,
@@ -1189,35 +1229,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     else if (!strcmp(name, "edit")) tr = tool_edit_file(root, p, q ? q : "", r ? r : "");
     else if (!strcmp(name, "edit_once")) tr = tool_edit_file_once(root, p, q ? q : "", r ? r : "");
     else if (!strcmp(name, "edit_all")) tr = tool_edit_file_all(root, p, q ? q : "", r ? r : "");
-    else if (!strcmp(name, "notebook.edit")) {
-        JVal *args = p ? j_parse(p, strlen(p)) : NULL;
-        if (!args || args->t != J_OBJ) {
-            tr.ok = 0;
-            tr.out = xstrdup("NotebookEdit: arguments must be a JSON object");
-        } else {
-            const char *nbpath = j_as_str(j_obj_get(args, "notebook_path"), "");
-            const char *mode = j_as_str(j_obj_get(args, "edit_mode"), "replace");
-            char *full = NULL;
-            if (tools_validate_path(root, nbpath, &full) != 0 || !full) {
-                tr.ok = 0;
-                tr.out = xstrdup("NotebookEdit: path is outside the project");
-            } else {
-                char err[256] = "";
-                NotebookMode nm = !strcmp(mode, "insert") ? NOTEBOOK_INSERT
-                                 : !strcmp(mode, "delete") ? NOTEBOOK_DELETE : NOTEBOOK_REPLACE;
-                int rc = notebook_edit(full, j_as_str(j_obj_get(args, "cell_id"), ""),
-                                       j_as_long(j_obj_get(args, "cell_index"), -1),
-                                       j_as_str(j_obj_get(args, "new_source"), ""),
-                                       j_as_str(j_obj_get(args, "cell_type"), ""),
-                                       nm, err, sizeof err);
-                tr.ok = rc == 0;
-                tr.out = rc == 0 ? xstrdup("Notebook updated.") : xstrdup(err);
-                free(full);
-            }
-        }
-        j_free(args);
-        tr.code = 0;
-    }
+    else if (!strcmp(name, "notebook.edit")) tr = notebook_tool(root, p, q);
     else if (!strcmp(name, "delete")) tr = tool_delete_file(root, p);
     else if (!strcmp(name, "run")) {
         int tmo = q && *q ? atoi(q) / 1000 : 60;   /* Bash timeout is in ms */
@@ -1560,6 +1572,7 @@ static char *tool_input_json(const char *name, const char *p, const char *q,
     /* Glob/Grep already receive their full argument object as JSON. */
     if ((!strcmp(name, "glob") || !strcmp(name, "grep")) && p && *p)
         return xstrdup(p);
+    if (!strcmp(name, "notebook.edit") && q && *q) return xstrdup(q);
     JVal *in = j_obj();
     if (!strcmp(name, "run") || !strcmp(name, "test.run") ||
         !strcmp(name, "build.run") || !strcmp(name, "lint.run") ||

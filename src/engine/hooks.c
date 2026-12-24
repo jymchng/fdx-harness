@@ -176,6 +176,7 @@ const char *hooks_tool_name(const char *fdx_tool) {
         !strcmp(fdx_tool, "edit_once") || !strcmp(fdx_tool, "edit_all") ||
         !strcmp(fdx_tool, "fs.patch"))
         return "Edit";
+    if (!strcmp(fdx_tool, "notebook.edit")) return "NotebookEdit";
     if (!strcmp(fdx_tool, "list") || !strcmp(fdx_tool, "fs.list") ||
         !strcmp(fdx_tool, "glob"))
         return "Glob";

@@ -1201,6 +1201,48 @@ static void test_mcp_tools(int anthropic) {
     free(dir);
 }
 
+/* NotebookEdit is a file edit like the others: the project path (also when the
+ * model sends it absolute) is what rules, /undo and /diff see. */
+static void test_notebook_tool(int anthropic) {
+    static const char NB[] = "{\n \"cells\": [\n  {\n   \"cell_type\": \"raw\",\n   \"id\": \"c1\",\n"
+                             "   \"metadata\": {},\n   \"source\": []\n  }\n ],\n \"metadata\": {},\n"
+                             " \"nbformat\": 4,\n \"nbformat_minor\": 5\n}\n";
+    const char *deny[] = { "Edit(locked/*)", "NotebookEdit(locked/*)" };
+    char *dir = path_join(proj, "locked"), steps[2048];
+    fs_mkdir_p(dir);
+    put(dir, "a.ipynb", NB);
+    put(proj, "b.ipynb", NB);
+    Run r;
+    run_init(&r, anthropic);
+    CHECK(config_perm_add(&r.cfg.perm_deny, deny[anthropic], PERM_SRC_RUNTIME) == 0);
+    run_open(&r);
+    drain_requests();
+    snprintf(steps, sizeof steps,
+             "MOCK_STEPS=[[[\"NotebookEdit\",{\"notebook_path\":\"locked/a.ipynb\",\"cell_id\":\"c1\",\"new_source\":\"x\"}],"
+             "[\"NotebookEdit\",{\"notebook_path\":\"%s/b.ipynb\",\"cell_id\":\"c1\",\"new_source\":\"x\"}],"
+             "[\"NotebookEdit\",{\"notebook_path\":\"b.ipynb\",\"cell_id\":\"c9\",\"new_source\":\"y\"}]]]", proj);
+    CHECK(run_prompt(&r, steps, 1, NULL) == 0);
+    JVal *req = check_requests(&r, 2);
+    char *res = results_of(&r, req);
+    CHECK(count(res, "Operation denied by a permission rule.") == 1);
+    CHECK(strstr(res, "Replaced the source of cell 0.") != NULL);
+    CHECK(strstr(res, "no cell with id 'c9'") != NULL);
+    free(res);
+    j_free(req);
+    char *f = get("locked/a.ipynb");
+    CHECK(!strcmp(f, NB));
+    free(f);
+    f = get("b.ipynb");
+    CHECK(strstr(f, "\"source\": [\n    \"x\"\n   ]") != NULL);
+    free(f);
+    CHECK(r.a->nch == 1 && !strcmp(r.a->changes[0].path, "b.ipynb") &&
+          !strcmp(r.a->changes[0].before, NB));
+    mgr_free(&r.mgr);
+    del(dir, "a.ipynb");
+    del(proj, "b.ipynb");
+    free(dir);
+}
+
 int main(int argc, char **argv) {
     (void)argc;
     const char *base = getenv("TMPDIR");
@@ -1233,6 +1275,8 @@ int main(int argc, char **argv) {
     if (port > 0) {
         test_dialect(1);
         test_dialect(0);
+        test_notebook_tool(1);
+        test_notebook_tool(0);
         test_message_between_steps(1);
         test_message_between_steps(0);
         test_message_at_the_end();

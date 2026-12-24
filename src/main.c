@@ -26,19 +26,17 @@
 /* fdx mcp list|get: read the same mcpServers chain as a session, without
  * spawning any servers. Env values are never printed, only their names. */
 static int cmd_mcp(int argc, char **argv) {
-    const char *action = argc > 0 ? argv[0] : "list";
     const char *want = NULL;
-    int json = 0;
+    int json = 0, bad = 0;
+    int get = argc > 0 && !strcmp(argv[0], "get");
+    if (argc > 0 && !get && strcmp(argv[0], "list")) bad = 1;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--json")) json = 1;
-        else if (!want) want = argv[i];
+        else if (get && !want && argv[i][0] != '-') want = argv[i];
+        else bad = 1;
     }
-    if (strcmp(action, "list") && strcmp(action, "get")) {
+    if (bad || (get && !(want && *want))) {
         fprintf(stderr, "usage: fdx mcp list [--json] | fdx mcp get <name> [--json]\n");
-        return 2;
-    }
-    if (!strcmp(action, "get") && (!want || !*want)) {
-        fprintf(stderr, "usage: fdx mcp get <name> [--json]\n");
         return 2;
     }
     char cwd[PATH_MAX];
@@ -70,12 +68,13 @@ static int cmd_mcp(int argc, char **argv) {
             j_obj_set(o, "disabled", j_bool(cfg->disabled));
             j_arr_add(arr, o);
         }
+        int found = j_arr_len(arr) > 0;
         char *dump = j_dump(arr);
-        printf("%s\n", dump ? dump : "[]");
+        printf("%s\n", dump);
         free(dump);
         j_free(arr);
         mcp_set_free(set);
-        return 0;
+        return found || !want ? 0 : 1;
     }
 
     int shown = 0;
@@ -91,8 +90,8 @@ static int cmd_mcp(int argc, char **argv) {
         printf("%-20s %-8s %s%s%s\n", cfg->name, cfg->scope, cfg->command, args,
                cfg->disabled ? " (disabled)" : "");
     }
-    if (shown == 0)
-        printf(want ? "No MCP server named '%s'.\n" : "No MCP servers configured.\n", want ? want : "");
+    if (!shown && want) printf("No MCP server named '%s'.\n", want);
+    else if (!shown) printf("No MCP servers configured.\n");
     mcp_set_free(set);
     return shown > 0 || !want ? 0 : 1;
 }
@@ -120,6 +119,8 @@ static void usage(void) {
         "  fdx --dangerously-skip-permissions  alias for --permission-mode bypassPermissions\n"
         "  fdx session list [--json]    list discovered sessions\n"
         "  fdx agents [--json]          same listing under the reference's name\n"
+        "  fdx mcp list|get [<name>] [--json]\n"
+        "                               show the configured MCP servers (starts none)\n"
         "  fdx session create [--project DIR] [--task \"...\"] [--json]\n"
         "  fdx session spawn  [--project DIR] [--task \"...\"] [--json]\n"
         "                               start a detached session (spawn = create)\n"
@@ -1341,7 +1342,13 @@ int main(int argc, char **argv) {
     if (argc >= 2 && !strcmp(argv[1], "agents")) {
         char *args[4] = { "session", "list", NULL, NULL };
         int n = 2;
-        if (argc >= 3 && !strcmp(argv[2], "--json")) args[n++] = "--json";
+        if (argc >= 3) {
+            if (argc > 3 || strcmp(argv[2], "--json")) {
+                fprintf(stderr, "usage: fdx agents [--json]\n");
+                return 2;
+            }
+            args[n++] = "--json";
+        }
         return cli_main(n, args);
     }
     if (argc >= 2 && !strcmp(argv[1], "mcp"))

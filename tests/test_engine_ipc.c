@@ -13,6 +13,7 @@
 #include "../src/session/manager.h"
 #include "../src/session/session.h"
 #include "../src/ipc/ipc.h"
+#include "../src/tui_client.h"
 #include "../src/util.h"
 #include "../src/log.h"
 #include <stdio.h>
@@ -79,6 +80,55 @@ static int wait_mission_state(FdxIpcClient *c, const char **states, size_t ns,
         msleep(150);
     }
     return 0;
+}
+
+/* wait for the report of agent in the conversation; what it says, or NULL */
+static const char *side_report(TuiSession *t, const char *agent) {
+    for (int i = 0; i < 200; i++) {
+        tui_pump(t, 100);
+        for (size_t k = 0; k < t->conv.n; k++) {
+            const Msg *m = t->conv.msgs[k];
+            if (m->type == MSG_SYSTEM && m->text && !strncmp(m->text, agent, strlen(agent)))
+                return m->text;
+        }
+    }
+    return NULL;
+}
+
+/* /btw and /subtask: the report comes back, the shown turn stays as it was,
+ * a side question can only read, and agents that ended leave their place. */
+static void test_side_agents(SessionManager *m, const char *id) {
+    fprintf(stderr, "== side agents ==\n");
+    char sock[700], name[64] = "", err[256] = "";
+    session_socket_path(&m->rt, id, sock, sizeof sock);
+    TuiSession *t = tui_new(id, PROJ, "", 0);
+    CHECK(tui_attach(t, sock, err, sizeof err) == 0);
+    t->status = AG_WORKING;
+    for (int i = 0; i < 6; i++) {
+        CHECK(tui_hub_spawn(t, sock, "planner", "read", "hello", name, sizeof name,
+                            err, sizeof err) == 0);
+        tui_side_expect(t, name);
+        const char *r = side_report(t, name);
+        CHECK(r && strstr(r, " reports:\n") && !strstr(r, "(no text)"));
+    }
+    CHECK(t->status == AG_WORKING);
+
+    JVal *agents = tui_hub_agents(t, sock), *caps = NULL;
+    for (size_t i = 0; i < j_arr_len(agents); i++)
+        if (!strcmp(j_as_str(j_obj_get(j_arr_get(agents, i), "name"), ""), name))
+            caps = j_obj_get(j_arr_get(agents, i), "capabilities");
+    CHECK(j_arr_len(caps) == 1 && !strcmp(j_as_str(j_arr_get(caps, 0), ""), "read"));
+    j_free(agents);
+
+    /* it cannot write, whatever it is asked */
+    CHECK(tui_hub_spawn(t, sock, "planner", "read", "create side.md", name, sizeof name,
+                        err, sizeof err) == 0);
+    tui_side_expect(t, name);
+    CHECK(side_report(t, name) != NULL);
+    char *f = path_join(PROJ, "side.md");
+    CHECK(!fs_exists(f));
+    free(f);
+    tui_free(t);
 }
 
 int main(void) {
@@ -362,6 +412,11 @@ int main(void) {
         j_free(resp);
         ipc_client_free(obs);
     }
+
+    ipc_client_free(c);
+    test_side_agents(&mgr, id);
+    c = connect_controller(&mgr, id);
+    CHECK(c != NULL);
 
     /* session inspect: engine fields visible */
     CHECK(rpc(c, "session.status", j_obj(), NULL) == 0);

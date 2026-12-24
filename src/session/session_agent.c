@@ -24,7 +24,8 @@
 #include <unistd.h>
 
 /* how many worker agents get status-event tracking (bounded memory, PRD 18) */
-#define FDX_WORKER_TRACK_MAX 16
+/* more than the engine creates: max_concurrent (32 at most) times 4, and the lead */
+#define FDX_WORKER_TRACK_MAX 160
 
 /* ---- history serialization (snapshot source for get_history, PRD 11.3) ---- */
 
@@ -250,7 +251,7 @@ static char *wrap_sender(const char *body, const char *from, const char *reply_t
     return b.s;
 }
 
-int sagent_send_message(FdxSession *s, const char *text, JVal *attachments,
+int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal *attachments,
                         const char *from, const char *reply_to, int *queued) {
     Agent *a = s->agent;
     if (!a) return -1;
@@ -261,7 +262,9 @@ int sagent_send_message(FdxSession *s, const char *text, JVal *attachments,
      * image block; it must never enter the visible conversation or storage. */
     Sb prompt; sb_init(&prompt);
     Sb display; sb_init(&display);
-    sb_add(&prompt, text);
+    char *with_goal = ux_goal_prompt(goal, text);
+    sb_add(&prompt, with_goal);
+    free(with_goal);
     char *shown = conv_sender_text(from, text);
     sb_add(&display, shown);
     free(shown);
@@ -538,6 +541,18 @@ static void pump_worker_status(FdxSession *s) {
         Agent *a = m->a[i];
         pthread_mutex_lock(&a->mx);
         AgentStatus st = a->status;
+        int ended = st == AG_DONE || st == AG_FAILED || st == AG_STOPPED;
+        char *report = NULL, *workspace = NULL;
+        if ((int)st != last_seen[i] && ended && !a->parent_id) {
+            /* created for the user, not for another agent: nobody else
+             * collects what it says */
+            for (size_t k = a->conv.n; k > 0 && !report; k--) {
+                const Msg *m = a->conv.msgs[k - 1];
+                if (m->type == MSG_AGENT && m->text && m->text[0]) report = xstrdup(m->text);
+            }
+            if (st == AG_FAILED && a->last_error) { free(report); report = xstrdup(a->last_error); }
+            if (a->nch && a->root) workspace = xstrdup(a->root);
+        }
         pthread_mutex_unlock(&a->mx);
         if ((int)st == last_seen[i]) continue;
         last_seen[i] = (int)st;
@@ -553,8 +568,13 @@ static void pump_worker_status(FdxSession *s) {
             JVal *pl = j_obj();
             j_obj_set(pl, "agent", j_str(a->name));
             j_obj_set(pl, "status", j_str(agent_status_str(st)));
+            j_obj_set(pl, "worker", j_bool(1));
+            if (report) j_obj_set(pl, "report", j_str(report));
+            if (workspace) j_obj_set(pl, "workspace", j_str(workspace));
             sess_publish(s, ev, pl);
         }
+        free(report);
+        free(workspace);
     }
 }
 

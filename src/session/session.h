@@ -114,7 +114,9 @@ int  sagent_sender_valid(const char *s);
 /* from: NULL or "" for the session's own user. Otherwise the message comes from
  * another session or program: the model is told so, and that it carries no
  * authority of the user. reply_to (optional) is where an answer goes. */
-int  sagent_send_message(FdxSession *s, const char *text, JVal *attachments,
+/* goal (may be NULL) goes to the model with the text, not into the visible
+ * conversation. */
+int  sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal *attachments,
                          const char *from, const char *reply_to, int *queued);
 void sagent_interrupt(FdxSession *s);
 char *sagent_history_json(FdxSession *s);      /* malloc'd JVal-ready JSON array */

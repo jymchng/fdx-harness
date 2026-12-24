@@ -501,7 +501,7 @@ static void hub_spawn_submit(App *ap) {
     pthread_mutex_lock(&ap->smgr_mx);
     session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
     pthread_mutex_unlock(&ap->smgr_mx);
-    if (tui_hub_spawn(t, sock, "coder", ap->hub_spawn_ed.buf.s,
+    if (tui_hub_spawn(t, sock, "coder", NULL, ap->hub_spawn_ed.buf.s,
                       name, sizeof name, err, sizeof err) == 0) {
         snprintf(ap->hub_note, sizeof ap->hub_note, "spawned %s", name);
         ed_clear(&ap->hub_spawn_ed);
@@ -3500,6 +3500,28 @@ static void app_run_skill(App *ap, const Skill *sk, const char *arg) {
     free(where);
 }
 
+/* /btw and /subtask: hand the text to an agent of its own. Its conversation is
+ * empty, so it gets the last exchange of this one with it; its report comes
+ * back through tui_side_expect(). A side question may only read. */
+static void cmd_side_agent(App *ap, const char *arg, int question) {
+    TuiSession *t = ap->cur;
+    if (!t) { sys_msg_error(ap, "No session attached."); return; }
+    if (!arg[0]) { sys_msg_error(ap, question ? "Usage: /btw <question>" : "Usage: /subtask <task>"); return; }
+    char *task = ux_side_prompt(&t->conv, question, arg);
+    char sock[700], name[64], err[256] = "";
+    pthread_mutex_lock(&ap->smgr_mx);
+    session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    int rc = tui_hub_spawn(t, sock, question ? "planner" : "coder", question ? "read" : NULL,
+                           task, name, sizeof name, err, sizeof err);
+    free(task);
+    if (rc != 0) { sys_msg_error(ap, err[0] ? err : "Could not start a subagent."); return; }
+    tui_side_expect(t, name);
+    sys_msg(ap, xstrdupf(question ? "Asked %s. Its answer will show here."
+                                  : "Started %s. Its report will show here; /agents has its progress.",
+                         name));
+}
+
 void app_do_command(App *ap, const char *line) {
     char cmd[64] = "";
     const char *sp = strchr(line, ' ');
@@ -4182,43 +4204,20 @@ void app_do_command(App *ap, const char *line) {
     } else if (!strcmp(cmd, "/goal")) {
         if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
         if (!arg[0]) {
-            if (ap->cur->goal[0]) sys_msg(ap, xstrdupf("Goal: %s", ap->cur->goal));
+            if (ap->cur->goal) sys_msg(ap, xstrdupf("Goal: %s", ap->cur->goal));
             else sys_msg(ap, "No goal set. /goal <text> · /goal clear");
         } else if (!strcmp(arg, "clear") || !strcmp(arg, "off")) {
-            ap->cur->goal[0] = 0;
+            free(ap->cur->goal);
+            ap->cur->goal = NULL;
             sys_msg(ap, "Goal cleared.");
         } else {
-            snprintf(ap->cur->goal, sizeof ap->cur->goal, "%s", arg);
-            sys_msg(ap, xstrdupf("Goal set: %s", ap->cur->goal));
+            free(ap->cur->goal);
+            ap->cur->goal = xstrdup(arg);
+            sys_msg(ap, xstrdupf("Goal set: %s\nIt goes to the agent with every message from here on.", arg));
         }
-    } else if (!strcmp(cmd, "/subtask")) {
-        if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
-        if (!arg[0]) { sys_msg_error(ap, "Usage: /subtask <task>"); return; }
-        char sock[700], name[64], err[160] = "";
-        pthread_mutex_lock(&ap->smgr_mx);
-        session_socket_path(&ap->smgr.rt, ap->cur->id, sock, sizeof sock);
-        pthread_mutex_unlock(&ap->smgr_mx);
-        char *task = xstrdupf("Subtask for %s: %s",
-                              ap->cur->task[0] ? ap->cur->task : "this session", arg);
-        int rc = tui_hub_spawn(ap->cur, sock, "coder", task, name, sizeof name, err, sizeof err);
-        free(task);
-        if (rc == 0) sys_msg(ap, xstrdupf("Spawned subagent %s.", name));
-        else sys_msg_error(ap, err[0] ? err : "Could not spawn a subagent.");
-    } else if (!strcmp(cmd, "/btw")) {
-        if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
-        if (!arg[0]) { sys_msg_error(ap, "Usage: /btw <question>"); return; }
-        char sock[700], name[64], err[160] = "";
-        pthread_mutex_lock(&ap->smgr_mx);
-        session_socket_path(&ap->smgr.rt, ap->cur->id, sock, sizeof sock);
-        pthread_mutex_unlock(&ap->smgr_mx);
-        char *task = xstrdupf("Side question about %s. Answer briefly and do not "
-                              "modify files: %s",
-                              ap->cur->task[0] ? ap->cur->task : "this session", arg);
-        int rc = tui_hub_spawn(ap->cur, sock, "coder", task, name, sizeof name, err, sizeof err);
-        free(task);
-        if (rc == 0) sys_msg(ap, xstrdupf("Side question sent to subagent %s.", name));
-        else sys_msg_error(ap, err[0] ? err : "Could not spawn a subagent.");
-    } else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
+    } else if (!strcmp(cmd, "/subtask")) cmd_side_agent(ap, arg, 0);
+    else if (!strcmp(cmd, "/btw")) cmd_side_agent(ap, arg, 1);
+    else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
     else if (!strcmp(cmd, "/loop")) {
         if (!arg[0]) {
             if (ap->loop_active)
@@ -4465,13 +4464,9 @@ static void submit_input(App *ap) {
         break;
     }
     case ED_SEND_AGENT:
-    default: {
-        /* the goal rides with the prompt; the mirror keeps showing the user's text */
-        char *prompt = ux_goal_prompt(ap->cur->goal, text);
-        app_send_user_message(ap, ap->cur, prompt, picked, npick);
-        free(prompt);
+    default:
+        app_send_user_message(ap, ap->cur, text, picked, npick);
         break;
-    }
     }
     free(picked);
     free(text);

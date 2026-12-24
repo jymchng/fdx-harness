@@ -164,6 +164,37 @@ int main(void) {
     }
     j_free(o);
 
+    /* ---- fdx agents and fdx mcp: listings for programs ---- */
+    static const struct { const char *args; int rc; const char *has, *not; } cli[] = {
+        { "agents --json", 0, "[", NULL },
+        { "agents --jsno", 2, "", "[" },
+        { "agents --json extra", 2, "", "[" },
+        { "mcp list", 0, "echo-srv", "s3cret" },
+        { "mcp list --json", 0, "\"env_keys\":[\"TOKEN\"]", "s3cret" },
+        { "mcp get other --json", 0, "\"other\"", "echo-srv" },
+        { "mcp get gone", 1, "No MCP server named 'gone'", NULL },
+        { "mcp get gone --json", 1, "[]", NULL },
+        { "mcp get", 2, "", "other" },
+        { "mcp list --jsno", 2, "", "other" },
+        { "mcp remove other", 2, "", "other" },
+    };
+    snprintf(cmd, sizeof cmd, "mkdir -p %s/.config/fdx", proj);
+    CHECK(system(cmd) == 0);
+    snprintf(cmd, sizeof cmd, "%s/.config/fdx/settings.json", proj);
+    const char *servers = "{\"mcpServers\":{\"echo-srv\":{\"command\":\"echo\",\"args\":[\"a\"],"
+                          "\"env\":{\"TOKEN\":\"s3cret\"}},\"other\":{\"command\":\"false\"}}}";
+    CHECK(fs_write_file(cmd, servers, strlen(servers)) == 0);
+    for (size_t i = 0; i < sizeof cli / sizeof *cli; i++) {
+        snprintf(cmd, sizeof cmd, "cd %s && %s %s %s", proj, env, fdx, cli[i].args);
+        run_cmd(cmd, out, sizeof out, &rc);
+        if (rc != cli[i].rc || !strstr(out, cli[i].has) || (cli[i].not && strstr(out, cli[i].not))) {
+            fprintf(stderr, "FAIL fdx %s: exit %d, %s\n", cli[i].args, rc, out);
+            fails++;
+        }
+    }
+    snprintf(cmd, sizeof cmd, "%s/.config/fdx/settings.json", proj);
+    unlink(cmd);
+
     /* ---- 3. prompt from stdin: value omitted and explicit '-' ---- */
     snprintf(cmd, sizeof cmd, "cd %s && printf 'hello\\n' | %s %s -p", proj, env, fdx);
     run_cmd(cmd, out, sizeof out, &rc);

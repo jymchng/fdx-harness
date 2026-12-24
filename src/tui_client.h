@@ -59,7 +59,8 @@ typedef struct TuiSession {
     int context_pct;         /* used percentage, valid with context_known */
     int context_known;       /* a session reported context metadata */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
-    char goal[512];             /* session goal prepended to prompts, "" = none */
+    char *goal;                 /* /goal, sent with every message; NULL = none */
+    char side[32][32];          /* agents of /btw and /subtask whose report is due */
     long turn_output_chars;     /* streamed reply characters this turn */
 
     /* change list mirror (agent.get_changes) */
@@ -135,8 +136,11 @@ int  tui_terminal_stop(TuiSession *t, const char *proc_id);
  * (short-lived controller connection when no controller client is open). */
 JVal *tui_hub_agents(TuiSession *t, const char *socket_path);
 int  tui_hub_spawn(TuiSession *t, const char *socket_path, const char *role,
+                   const char *cap,       /* its only capability, NULL = the default ones */
                    const char *task, char *name_out, size_t name_n,
                    char *err, size_t errn);
+/* Show the report of this agent in the conversation when it ends. */
+void tui_side_expect(TuiSession *t, const char *agent);
 /* agent.stop for the agent selected in the details pane; controller lease
  * is claimed for the request when no controller client is attached. */
 int  tui_hub_stop(TuiSession *t, const char *socket_path, const char *agent_name,
