@@ -449,7 +449,7 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
     } else {
         long limit = timeout_ms();
         int64_t deadline = now_ms() + (limit ? limit : HEADLESS_SILENCE_MS);
-        struct pollfd out = { .fd = STDOUT_FILENO, .events = 0 };
+        struct pollfd out = { .fd = STDOUT_FILENO, .events = POLLOUT };   /* macOS tells nothing without one */
         while (now_ms() < deadline) {
             if (g_interrupted) { interrupted = 1; tui_interrupt(t); break; }
             if (tui_pump(t, HEADLESS_PUMP_MS) && !limit) deadline = now_ms() + HEADLESS_SILENCE_MS;
