@@ -47,7 +47,8 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 
 CI runs everything on Linux x64. On Linux arm64 and on macOS (Intel) it runs
 all suites, `make install-check`, `make mock-check` and `make smoke`. The arm64
-build for Macs is only compiled there, not run. Left out:
+build for Macs is compiled and its signature checked there, not run; the
+`mac-arm64-check` workflow, started by hand, does that for a release. Left out:
 
 | Not run | Where | Reason |
 | --- | --- | --- |

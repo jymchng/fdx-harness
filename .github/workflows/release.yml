@@ -7,6 +7,8 @@ on:
   push:
     branches: [main]
 
+# Only Linux here: releases queue one after the other, and a Mac runner that does
+# not come would hold up the next one. release-mac.yml adds the Mac files.
 permissions:
   contents: write
 
@@ -70,13 +72,6 @@ jobs:
             asset: linux-x64
           - os: ubuntu-24.04-arm
             asset: linux-arm64
-          # Both Mac files come from the Intel runner: an arm64 one can take
-          # 15 minutes to be there, or not come at all, and clang builds both.
-          - os: macos-15-intel
-            asset: darwin-arm64
-            cc: cc -arch arm64
-          - os: macos-15-intel
-            asset: darwin-x64
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -85,7 +80,7 @@ jobs:
         with:
           fetch-depth: 0   # tags are needed for FDX_VERSION in the binary
       - name: build
-        run: make CC="${{ matrix.cc || 'cc' }}" -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
+        run: make -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
       - name: package
         run: |
           mkdir -p dist
@@ -103,6 +98,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write   # to start release-mac.yml
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -120,3 +116,9 @@ jobs:
           cat SHA256SUMS
           gh release upload "$TAG" SHA256SUMS *.tar.gz --clobber
           gh release edit "$TAG" --draft=false --latest
+      - name: start the Mac build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.patch.outputs.tag }}
+        run: gh workflow run release-mac.yml -f tag="$TAG"
