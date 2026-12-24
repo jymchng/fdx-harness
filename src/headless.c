@@ -564,6 +564,29 @@ static void end_session(Run *r, SessionManager *mgr) {
     if (r->session_id[0] && !r->shared) smgr_stop(mgr, r->session_id, 5000);
 }
 
+/* Nobody was asked about the remote servers of the project: say which of them
+ * this run talks to, and which one it cannot reach. */
+static void tell_project_servers(TuiSession *t) {
+    int ok = 0;
+    JVal *st = NULL;
+    if (ipc_client_request(t->cl, "mcp.status", j_obj(), 3000, &ok, &st) == 0 && ok)
+        for (size_t i = 0; i < j_arr_len(st); i++) {
+            JVal *s = j_arr_get(st, i);
+            const char *name = j_as_str(j_obj_get(s, "name"), ""), *origin = j_as_str(j_obj_get(s, "origin"), "");
+            const char *problem = j_as_str(j_obj_get(s, "problem"), "");
+            if (!origin[0] || j_as_bool(j_obj_get(s, "disabled"), 0) || !j_as_bool(j_obj_get(s, "project"), 0))
+                continue;
+            if (j_as_bool(j_obj_get(s, "alive"), 0))
+                fprintf(stderr, "fdx: connected to %s, the MCP server '%s' of this project\n", origin, name);
+            else
+                fprintf(stderr, "fdx: warning: MCP server '%s' of this project (%s): %s%s%s\n", name, origin,
+                        problem[0] ? problem : "not connected",
+                        strstr(problem, "private network") ? "; to allow it, open fdx here and type /mcp approve " : "",
+                        strstr(problem, "private network") ? name : "");
+        }
+    j_free(st);
+}
+
 static int open_session(Run *r, SessionManager *mgr) {
     const HeadlessOpts *o = r->o;
     char id[FDX_SESSION_ID_LEN + 1] = "";
@@ -830,6 +853,7 @@ int headless_main(const char *project, const char *prompt_arg,
         return rc;
     }
 
+    tell_project_servers(r.t);
     char why[400] = "";
     if (tui_add_env_dirs(r.t, why, sizeof why) != 0) {
         fprintf(stderr, "fdx: --add-dir: %s\n", why);

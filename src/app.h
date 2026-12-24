@@ -458,6 +458,7 @@ int app_simulated(const App *ap); /* the built-in simulator answers, unasked */
 int app_run(App *ap);            /* returns process exit code */
 /* give a session that was just opened the folders of --add-dir */
 void app_add_start_dirs(App *ap, TuiSession *t);
+void app_tell_pending(App *ap, TuiSession *t);
 /* What `/model X` and `--model X` mean: resolve spec against the catalog and
  * the configured providers, store it in c and in the environment that sessions
  * started from here inherit. */

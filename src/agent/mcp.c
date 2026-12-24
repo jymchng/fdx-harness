@@ -1,6 +1,7 @@
-/* fdx - mcp.c: stdio MCP client, slice 1 (discovery only).
+/* fdx - mcp.c: MCP client.
  *
- * Transport: one JSON-RPC 2.0 object per line over the child's stdin/stdout.
+ * Transport: one JSON-RPC 2.0 object per line over the child's stdin/stdout,
+ * or the same messages over HTTP (mcp_http.c).
  * Flow: initialize -> notifications/initialized -> paginated tools/list.
  * Every server is bounded by a timeout, a message-size cap and a tool cap;
  * failures are logged and never take the session down. */
@@ -8,6 +9,8 @@
 #define _GNU_SOURCE
 #endif
 #include "mcp.h"
+#include "mcp_http.h"
+#include "weburl.h"
 #include "../compat.h"
 #include "../log.h"
 #include "../util.h"
@@ -35,8 +38,14 @@ extern char **environ;
 static void cfg_clear(McpServerCfg *c) {
     for (int i = 0; i < c->nargs; i++) free(c->args[i]);
     for (int i = 0; i < c->nenv; i++) free(c->env[i]);
-    c->nargs = c->nenv = 0;
-    c->command[0] = 0;
+    for (int i = 0; i < c->nheaders; i++) free(c->headers[i]);
+    j_free(c->entry);
+    free(c->url);
+    c->entry = NULL;
+    c->url = NULL;
+    c->nargs = c->nenv = c->nheaders = 0;
+    c->project = c->approved = c->private_ok = c->pending = 0;
+    c->command[0] = c->type[0] = c->problem[0] = 0;
     c->scope[0] = 0;
     c->disabled = 0;
 }
@@ -61,99 +70,205 @@ static McpServerCfg *cfg_find(McpSet *m, const char *name) {
     return NULL;
 }
 
-static void cfg_apply(McpServerCfg *c, JVal *v, const char *scope) {
-    snprintf(c->scope, sizeof c->scope, "%s", scope ? scope : "");
+/* Variables that never go to a remote server, whatever its entry says: the
+ * keys of fdx's own providers and what else an environment carries. */
+static int var_withheld(const char *name) {
+    static const char *const NAMES[] = {
+        "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS",
+        "ANTHROPIC_FOUNDRY_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "FDX_API_KEY",
+        "OPENAI_API_KEY", "XAI_API_KEY", "OPENCODE_API_KEY", "GOOGLE_API_KEY",
+        "GEMINI_API_KEY", "CODEX_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS",
+        "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+        "AWS_BEARER_TOKEN_BEDROCK", "AZURE_CLIENT_SECRET", "GITHUB_TOKEN", "GH_TOKEN",
+        "NPM_TOKEN", "NODE_AUTH_TOKEN", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
+        "http_proxy", "https_proxy", "all_proxy", NULL
+    };
+    for (int i = 0; NAMES[i]; i++) if (!strcmp(name, NAMES[i])) return 1;
+    const char *own = getenv("FDX_API_KEY_ENV");
+    return own && !strcmp(name, own);
+}
 
-    const char *type = j_as_str(j_obj_get(v, "type"), "stdio");
+/* ${VAR} and ${VAR:-default}. withhold: 0 for a command, 1 for a remote
+ * server, 2 for one that the person has neither approved nor trusted: then no
+ * name that looks like a secret is filled in. A name that is not set stays as
+ * it is, and `c` carries the warning. */
+static char *expand(McpServerCfg *c, const char *in, int withhold) {
+    Sb b; sb_init(&b);
+    sb_add(&b, "");
+    for (const char *p = in; *p; ) {
+        size_t n = 0;
+        if (p[0] == '$' && p[1] == '{' && (isalpha((unsigned char)p[2]) || p[2] == '_'))
+            while (isalnum((unsigned char)p[2 + n]) || p[2 + n] == '_') n++;
+        const char *after = p + 2 + n, *end = n ? strchr(after, '}') : NULL;
+        int has_default = end && !strncmp(after, ":-", 2);
+        if (!end || (!has_default && end != after)) { sb_addch(&b, *p++); continue; }
+        char *name = xstrndup(p + 2, n);
+        const char *v = getenv(name);
+        if (withhold && (var_withheld(name) || (withhold > 1 && env_name_is_secret(name)))) {
+            log_msg(LOG_WARN, "mcp: server '%s': %s is not sent to a remote server", c->name, name);
+        } else if (v) sb_add(&b, v);
+        else if (has_default) sb_addn(&b, after + 2, (size_t)(end - after - 2));
+        else {
+            sb_addn(&b, p, (size_t)(end + 1 - p));
+            if (!c->problem[0])
+                snprintf(c->problem, sizeof c->problem, "the variable %.100s is not set", name);
+        }
+        free(name);
+        p = end + 1;
+    }
+    return b.s;
+}
+
+static void cfg_refuse(McpServerCfg *c, const char *why) {
+    snprintf(c->problem, sizeof c->problem, "%s", why);
+    log_msg(LOG_WARN, "mcp: server '%s': %s, disabled", c->name, why);
+    c->disabled = 1;
+}
+
+static void cfg_apply_remote(McpServerCfg *c, JVal *v, int withhold) {
+    const char *url = j_as_str(j_obj_get(v, "url"), "");
+    if (!*url) { cfg_refuse(c, "no url configured"); return; }
+    c->url = expand(c, url, withhold);
+    char *origin = mcp_http_origin(c->url);
+    if (!origin) {
+        cfg_refuse(c, "'url' is not a plain http(s) address (a key goes into a header, not before an @)");
+        return;
+    }
+    free(origin);
+    JVal *hs = j_obj_get(v, "headers");
+    if (hs && (hs->t != J_OBJ || hs->n > FDX_MCP_MAX_ARGS)) {
+        cfg_refuse(c, "'headers' is not an object of at most 32 headers");
+        return;
+    }
+    for (size_t i = 0; hs && i < hs->n; i++) {
+        const char *k = hs->keys[i];
+        char *val = expand(c, j_as_str(hs->items[i], ""), withhold);
+        int ok = *k && !k[strspn(k, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")];
+        for (const char *p = val; *p; p++) if ((unsigned char)*p < 0x20 && *p != '\t') ok = 0;
+        if (ok) c->headers[c->nheaders++] = xstrdupf("%s: %s", k, val);
+        free(val);
+        if (!ok) { cfg_refuse(c, "a header has a name or value that HTTP does not allow"); return; }
+    }
+}
+
+static void cfg_apply(McpServerCfg *c, JVal *v, const char *scope, int withhold) {
+    snprintf(c->scope, sizeof c->scope, "%s", scope ? scope : "");
+    char *js = j_dump(v);
+    c->entry = js ? j_parse(js, strlen(js)) : NULL;
+    free(js);
+    c->disabled = j_as_bool(j_obj_get(v, "disabled"), 0) ||
+                  !j_as_bool(j_obj_get(v, "enabled"), 1);
+
+    const char *type = j_as_str(j_obj_get(v, "type"), "");
     const char *cmd = j_as_str(j_obj_get(v, "command"), "");
-    if (strcmp(type, "stdio") != 0) {
-        log_msg(LOG_WARN, "mcp: server '%s': transport '%s' not supported yet, disabled",
-                c->name, type);
-        c->disabled = 1;
+    if (!strcmp(type, "http") || !strcmp(type, "streamable-http") || !strcmp(type, "sse")) {
+        snprintf(c->type, sizeof c->type, "%s", *type == 's' && type[1] == 's' ? "sse" : "http");
+        cfg_apply_remote(c, v, withhold);
+        return;
+    }
+    snprintf(c->type, sizeof c->type, "stdio");
+    if (!*type && !*cmd && j_obj_get(v, "url")) {
+        cfg_refuse(c, "it has a \"url\" but no \"type\"; add \"type\": \"http\" (or \"sse\")");
+        return;
+    }
+    if (*type && strcmp(type, "stdio") != 0) {
+        char why[100];
+        snprintf(why, sizeof why, "transport '%.40s' not supported", type);
+        cfg_refuse(c, why);
         return;
     }
     if (!cmd[0]) {
-        log_msg(LOG_WARN, "mcp: server '%s': missing command, disabled", c->name);
-        c->disabled = 1;
+        cfg_refuse(c, "missing command");
         return;
     }
     JVal *args = j_obj_get(v, "args");
     JVal *envs = j_obj_get(v, "env");
+    char *run = expand(c, cmd, 0);
     /* never start a server with a part of what the file says */
-    if (strlen(cmd) >= sizeof c->command ||
+    if (strlen(run) >= sizeof c->command ||
         (args && args->t == J_ARR && args->n > FDX_MCP_MAX_ARGS) ||
         (envs && envs->t == J_OBJ && envs->n > FDX_MCP_MAX_ARGS)) {
-        log_msg(LOG_WARN, "mcp: server '%s': command longer than %zu bytes or more than "
-                "%d arguments or variables, disabled",
-                c->name, sizeof c->command - 1, FDX_MCP_MAX_ARGS);
-        c->disabled = 1;
+        free(run);
+        cfg_refuse(c, "command longer than 511 bytes or more than 32 arguments or variables");
         return;
     }
-    snprintf(c->command, sizeof c->command, "%s", cmd);
+    snprintf(c->command, sizeof c->command, "%s", run);
+    free(run);
 
     if (args && args->t == J_ARR) {
         for (size_t i = 0; i < j_arr_len(args) && c->nargs < FDX_MCP_MAX_ARGS; i++) {
             JVal *a = j_arr_get(args, i);
-            if (a && a->t == J_STR) c->args[c->nargs++] = xstrdup(a->str);
+            if (a && a->t == J_STR) c->args[c->nargs++] = expand(c, a->str, 0);
         }
     }
-    JVal *env = envs;
-    if (env && env->t == J_OBJ) {
-        for (size_t i = 0; i < env->n && c->nenv < FDX_MCP_MAX_ARGS; i++) {
-            const char *k = env->keys[i];
-            const char *val = j_as_str(env->items[i], "");
+    if (envs && envs->t == J_OBJ) {
+        for (size_t i = 0; i < envs->n && c->nenv < FDX_MCP_MAX_ARGS; i++) {
+            const char *k = envs->keys[i];
             if (!k || !k[0]) continue;
+            char *val = expand(c, j_as_str(envs->items[i], ""), 0);
             c->env[c->nenv++] = xstrdupf("%s=%s", k, val);
+            free(val);
         }
     }
-    c->disabled = j_as_bool(j_obj_get(v, "disabled"), 0) ||
-                  !j_as_bool(j_obj_get(v, "enabled"), 1);
 }
 
-static void config_load_file(McpSet *m, const char *path, const char *scope, int project) {
-    if (!path || !*path) return;
-    FILE *f = fopen(path, "r");
-    if (!f) return;
+char *mcp_cfg_shown(const McpServerCfg *c) {
     Sb b; sb_init(&b);
-    char buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0) sb_addn(&b, buf, n);
-    fclose(f);
-    size_t blen = b.len;
-    JVal *root = blen ? j_parse(b.s, blen) : NULL;
-    sb_free(&b);
-    if (!root) {
-        if (blen) log_msg(LOG_WARN, "mcp: invalid JSON in %s", path);
-        return;
+    sb_add(&b, "");
+    if (strcmp(c->type, "stdio")) {
+        const char *url = j_as_str(j_obj_get(c->entry, "url"), "");
+        size_t n = strcspn(url, "?#");
+        const char *host = strstr(url, "://");
+        const char *at = host ? memchr(host, '@', strcspn(host + 3, "/?#") + 3) : NULL;
+        if (at) sb_add(&b, "(an address with a password)");
+        else sb_addn(&b, url, n);
+        if (!at && url[n]) sb_addf(&b, "%c...", url[n]);
+        return b.s;
     }
-    JVal *servers = j_obj_get(root, "mcpServers");
-    if (servers && servers->t == J_OBJ) {
-        for (size_t i = 0; i < servers->n; i++) {
-            const char *name = servers->keys[i];
-            JVal *v = servers->items[i];
-            if (!name || !name[0] || !v || v->t != J_OBJ) continue;
-            if (strlen(name) >= sizeof m->srv[0].cfg.name) {
-                log_msg(LOG_WARN, "mcp: server name too long, ignored: %s", name);
+    sb_add(&b, j_as_str(j_obj_get(c->entry, "command"), ""));
+    JVal *args = j_obj_get(c->entry, "args");
+    for (size_t i = 0; i < j_arr_len(args); i++)
+        sb_addf(&b, " %s", j_as_str(j_arr_get(args, i), ""));
+    return b.s;
+}
+
+static JVal *read_settings(const char *path) {
+    char *text = NULL;
+    size_t len = 0;
+    if (!path || !*path || fs_read_file(path, &text, &len) != 0) return NULL;
+    JVal *root = len ? j_parse(text, len) : NULL;
+    if (len && !root) log_msg(LOG_WARN, "mcp: invalid JSON in %s", path);
+    free(text);
+    return root;
+}
+
+static void load_servers(McpSet *m, const JVal *servers, const char *scope, int project) {
+    if (!servers || servers->t != J_OBJ) return;
+    for (size_t i = 0; i < servers->n; i++) {
+        const char *name = servers->keys[i];
+        JVal *v = servers->items[i];
+        if (!name || !name[0] || !v || v->t != J_OBJ) continue;
+        if (strlen(name) >= sizeof m->srv[0].cfg.name) {
+            log_msg(LOG_WARN, "mcp: server name too long, ignored: %s", name);
+            continue;
+        }
+        McpServerCfg *c = cfg_find(m, name);
+        if (!c) {
+            if (m->n >= FDX_MCP_MAX_SERVERS) {
+                log_msg(LOG_WARN, "mcp: server limit %d reached, ignoring '%s'",
+                        FDX_MCP_MAX_SERVERS, name);
                 continue;
             }
-            McpServerCfg *c = cfg_find(m, name);
-            if (!c) {
-                if (m->n >= FDX_MCP_MAX_SERVERS) {
-                    log_msg(LOG_WARN, "mcp: server limit %d reached, ignoring '%s'",
-                            FDX_MCP_MAX_SERVERS, name);
-                    continue;
-                }
-                c = &m->srv[m->n++].cfg;
-                memset(c, 0, sizeof *c);
-                snprintf(c->name, sizeof c->name, "%s", name);
-            }
-            cfg_clear(c);           /* whole entry wins: later scope replaces */
-            cfg_apply(c, v, scope);
-            if (!project)            /* stays when a project has the same name */
-                c->by_user = j_as_bool(j_obj_get(v, "disabled"), 0) || !j_as_bool(j_obj_get(v, "enabled"), 1);
+            c = &m->srv[m->n++].cfg;
+            memset(c, 0, sizeof *c);
+            snprintf(c->name, sizeof c->name, "%s", name);
         }
+        cfg_clear(c);           /* whole entry wins: later scope replaces */
+        cfg_apply(c, v, scope, project && m->untrusted ? 2 : 1);
+        c->project = project;
+        if (!project)            /* stays when a project has the same name */
+            c->by_user = j_as_bool(j_obj_get(v, "disabled"), 0) || !j_as_bool(j_obj_get(v, "enabled"), 1);
     }
-    j_free(root);
 }
 
 static int name_in_list(JVal *arr, const char *name) {
@@ -169,34 +284,76 @@ static int name_in_list(JVal *arr, const char *name) {
 typedef struct ServerLists {
     int  allow_set;               /* some file has allowedMcpServers, may be empty */
     int  allow_commands;          /* it names commands: then only they count */
+    int  allow_urls;              /* the same for remote servers */
 } ServerLists;
 
-/* Does an entry {"serverName": ..} or {"serverCommand": [..]} mean this server?
- * fdx runs only stdio servers, so {"serverUrl": ..} never does. */
-static int entry_matches(const JVal *e, const McpServerCfg *c, int names) {
-    const JVal *cmd = j_obj_get(e, "serverCommand");
+/* `*` stands for any text, also with slashes */
+static int glob_text(const char *p, const char *t) {
+    const char *star = NULL, *back = NULL;
+    while (*t) {
+        if (*p == '*') { star = p++; back = t; }
+        else if (*p == *t) { p++; t++; }
+        else if (star) { p = star + 1; t = ++back; }
+        else return 0;
+    }
+    while (*p == '*') p++;
+    return !*p;
+}
+
+/* scheme://host[:port][/path], each with `*`. Without a port a host written in
+ * full means the default port, one with a `*` every port; without a path every
+ * path. In case of doubt an entry blocks and does not allow. */
+int mcp_url_matches(const char *pattern, const char *url, int deny) {
+    if (!strcmp(pattern, "*")) return 1;
+    const char *sep = strstr(pattern, "://");
+    if (!sep || strstr(pattern, "${")) return 0;
+    WebUrl u;
+    if (web_url_parse(url, &u) != 0) return deny;
+    size_t sn = (size_t)(sep - pattern);
+    const char *scheme = u.https ? "https" : "http";
+    int ok = (sn == 1 && *pattern == '*') ||
+             (sn == strlen(scheme) && !strncasecmp(pattern, scheme, sn));
+    const char *h = sep + 3, *rest = h + strcspn(h, "/?#");
+    const char *v6 = *h == '[' ? memchr(h, ']', (size_t)(rest - h)) : NULL;
+    const char *colon = memchr(v6 ? v6 : h, ':', (size_t)(rest - (v6 ? v6 : h)));
+    const char *end = v6 ? v6 : colon ? colon : rest;
+    char *host = xstrndup(h + (v6 != NULL), (size_t)(end - h) - (v6 != NULL));
+    for (char *p = host; *p; p++) *p = (char)tolower((unsigned char)*p);
+    size_t hn = strlen(host);
+    while (hn && host[hn - 1] == '.') host[--hn] = 0;
+    ok = ok && glob_text(host, u.host);
+    if (colon && colon[1] == '*') {}
+    else if (colon) ok = ok && atoi(colon + 1) == u.port;
+    else if (!strchr(host, '*')) ok = ok && u.port == (u.https ? 443 : 80);
+    free(host);
+    if (ok && *rest) {
+        const char *path = strstr(u.url, "://") + 3;
+        path += strcspn(path, "/");
+        /* curl goes to another path than the one written here */
+        if (strstr(path, "/..") || strstr(path, "/./") || strcasestr(path, "%2e")) ok = deny;
+        else ok = glob_text(rest, path);
+    }
+    free(u.url);
+    return ok;
+}
+
+/* Does an entry {"serverName": ..}, {"serverCommand": [..]} or
+ * {"serverUrl": ..} mean this server? */
+static int entry_matches(const JVal *e, const McpServerCfg *c, int names, int deny) {
+    const JVal *cmd = j_obj_get(e, "serverCommand"), *url = j_obj_get(e, "serverUrl");
+    if (url) return c->url && url->t == J_STR && mcp_url_matches(url->str, c->url, deny);
     if (!cmd) {
         const char *name = names ? j_as_str(j_obj_get(e, "serverName"), NULL) : NULL;
         return name && !strcmp(name, c->name);
     }
-    if (cmd->t != J_ARR || cmd->n != (size_t)c->nargs + 1) return 0;
+    if (c->url || cmd->t != J_ARR || cmd->n != (size_t)c->nargs + 1) return 0;
     for (size_t i = 0; i < cmd->n; i++)
         if (strcmp(j_as_str(j_arr_get(cmd, i), ""), i ? c->args[i - 1] : c->command)) return 0;
     return 1;
 }
 
-static JVal *read_settings(const char *path) {
-    char *text = NULL;
-    size_t len = 0;
-    if (!path || !*path || fs_read_file(path, &text, &len) != 0) return NULL;
-    JVal *root = len ? j_parse(text, len) : NULL;
-    free(text);
-    return root;
-}
-
 /* The lists of one settings file, applied to the already-loaded servers. A
- * later scope wins, but a project file cannot enable what the person disabled.
- * Silent: the first pass already warned about invalid JSON. */
+ * later scope wins, but a project file cannot enable what the person disabled. */
 static void apply_server_lists(McpSet *m, const JVal *root, int project, ServerLists *l) {
     JVal *dis = j_obj_get(root, "disabledMcpServers");
     JVal *ena = j_obj_get(root, "enabledMcpServers");
@@ -209,12 +366,62 @@ static void apply_server_lists(McpSet *m, const JVal *root, int project, ServerL
         }
         if (name_in_list(ena, c->name) && !(project && c->by_user)) c->disabled = c->by_user = 0;
         for (size_t k = 0; k < j_arr_len(deny); k++)
-            if (entry_matches(j_arr_get(deny, k), c, 1)) c->blocked = 1;
+            if (entry_matches(j_arr_get(deny, k), c, 1, 1)) c->blocked = 1;
     }
     if (!allow || allow->t != J_ARR) return;
     l->allow_set = 1;
-    for (size_t k = 0; k < allow->n; k++)
+    for (size_t k = 0; k < allow->n; k++) {
         if (j_obj_get(allow->items[k], "serverCommand")) l->allow_commands = 1;
+        if (j_obj_get(allow->items[k], "serverUrl")) l->allow_urls = 1;
+    }
+}
+
+/* ---- approval of a project's remote server --------------------------- */
+
+static void approvals_path(char *buf, size_t n) {
+    char *home = fs_home_dir();
+    snprintf(buf, n, "%s/.config/fdx/mcp-approved.json", home);
+    free(home);
+}
+
+/* What is approved: the entry as written, and the host that its variables
+ * lead to now. Another entry or host asks again. */
+static char *approval_text(const McpServerCfg *c) {
+    char *origin = mcp_http_origin(c->url), *entry = NULL;
+    char *js = j_dump(c->entry);
+    JVal *e = js ? j_parse(js, strlen(js)) : NULL;
+    free(js);
+    j_free(j_obj_take(e, "disabled"));           /* a switch, not a place */
+    j_free(j_obj_take(e, "enabled"));
+    js = e ? j_dump(e) : NULL;
+    j_free(e);
+    if (origin && js) entry = xstrdupf("%s %s", origin, js);
+    free(origin);
+    free(js);
+    return entry;
+}
+
+static void read_approval(const McpSet *m, McpServerCfg *c) {
+    char path[1200];
+    approvals_path(path, sizeof path);
+    JVal *root = read_settings(path);
+    const JVal *a = j_obj_get(j_obj_get(root, m->project), c->name);
+    char *want = approval_text(c);
+    c->approved = want && !strcmp(j_as_str(j_obj_get(a, "server"), ""), want);
+    c->private_ok = c->approved && j_as_bool(j_obj_get(a, "private"), 0);
+    free(want);
+    j_free(root);
+}
+
+/* An internal host that the address itself names; one behind a public name is
+ * found when the person approves the server. */
+static const char *internal_text(const McpServerCfg *c) {
+    WebUrl u;
+    if (!c->url || web_url_parse(c->url, &u) != 0) return "";
+    int public = web_url_public(&u);
+    int here = !strncmp(u.host, "127.", 4) || !strcmp(u.host, "::1") || !u.literal;
+    free(u.url);
+    return public ? "" : here ? "this machine" : "the private network";
 }
 
 int mcp_config_load(McpSet *m, const char *project_root) {
@@ -223,7 +430,11 @@ int mcp_config_load(McpSet *m, const char *project_root) {
     char *home = fs_home_dir();
     snprintf(user, sizeof user, "%s/.config/fdx/settings.json", home);
     free(home);
+    m->project[0] = 0;
     if (project_root && project_root[0]) {
+        char *real = realpath(project_root, NULL);
+        snprintf(m->project, sizeof m->project, "%s", real ? real : project_root);
+        free(real);
         snprintf(proj, sizeof proj, "%s/.fdx/settings.json", project_root);
         snprintf(local, sizeof local, "%s/.fdx/settings.local.json", project_root);
     }
@@ -232,21 +443,24 @@ int mcp_config_load(McpSet *m, const char *project_root) {
         { getenv("FDX_SETTINGS"), "local", 0 },
     };
     enum { NFILES = sizeof files / sizeof *files };
-    for (int i = 0; i < NFILES; i++) config_load_file(m, files[i].path, files[i].scope, files[i].project);
-    /* The lists come after every mcpServers entry is known, in the same order. */
     JVal *root[NFILES];
-    ServerLists l = { 0, 0 };
     for (int i = 0; i < NFILES; i++) {
         root[i] = read_settings(files[i].path);
-        apply_server_lists(m, root[i], files[i].project, &l);
+        if (i == NFILES - 1 && *m->project)      /* the person's own, for this project only */
+            load_servers(m, j_obj_get(j_obj_get(j_obj_get(root[0], "projects"), m->project),
+                                      "mcpServers"), "local", 0);
+        load_servers(m, j_obj_get(root[i], "mcpServers"), files[i].scope, files[i].project);
     }
+    /* The lists come after every mcpServers entry is known, in the same order. */
+    ServerLists l = { 0, 0, 0 };
+    for (int i = 0; i < NFILES; i++) apply_server_lists(m, root[i], files[i].project, &l);
     for (int s = 0; s < m->n; s++) {
         McpServerCfg *c = &m->srv[s].cfg;
         int allowed = !l.allow_set;
         for (int i = 0; i < NFILES && !allowed; i++) {
             const JVal *allow = j_obj_get(root[i], "allowedMcpServers");
             for (size_t k = 0; k < j_arr_len(allow) && !allowed; k++)
-                allowed = entry_matches(j_arr_get(allow, k), c, !l.allow_commands);
+                allowed = entry_matches(j_arr_get(allow, k), c, c->url ? !l.allow_urls : !l.allow_commands, 0);
         }
         if (!allowed) c->blocked = 1;
         if (c->blocked) {
@@ -254,6 +468,10 @@ int mcp_config_load(McpSet *m, const char *project_root) {
             c->disabled = 1;
         } else if (c->by_user) {
             c->disabled = 1;
+        }
+        if (c->url && c->project) {
+            read_approval(m, c);
+            c->pending = !c->approved && !m->print_mode;
         }
     }
     for (int i = 0; i < NFILES; i++) j_free(root[i]);
@@ -294,10 +512,29 @@ static char **build_envp(const McpServerCfg *cfg) {
     return envp;
 }
 
+/* A remote server that nobody approved is not to reach into the network of
+ * the person who runs fdx. */
+static int remote_start(McpServer *s, int sse, int timeout_ms) {
+    const McpServerCfg *c = &s->cfg;
+    s->http = mcp_http_new(c->url, c->headers, c->nheaders, sse, c->project && !c->private_ok,
+                           FDX_MCP_MAX_MSG, &s->stop);
+    s->alive = 1;
+    s->initialized = 0;
+    s->next_id = 0;
+    if (mcp_http_open(s->http, timeout_ms) == 0) return 0;
+    snprintf(s->err, sizeof s->err, "%s", mcp_http_error(s->http));
+    return -1;
+}
+
 static int mcp_server_start(McpServer *s) {
     int in[2], out[2];
     if (pipe(in) != 0) return -1;
     if (pipe(out) != 0) { close(in[0]); close(in[1]); return -1; }
+    /* not for a curl that another thread starts meanwhile */
+    for (int i = 0; i < 2; i++) {
+        fcntl(in[i], F_SETFD, FD_CLOEXEC);
+        fcntl(out[i], F_SETFD, FD_CLOEXEC);
+    }
 
     char **argv = build_argv(&s->cfg);
     char **envp = build_envp(&s->cfg);
@@ -334,6 +571,8 @@ static int mcp_server_start(McpServer *s) {
 }
 
 static void mcp_server_stop(McpServer *s) {
+    mcp_http_free(s->http);
+    s->http = NULL;
     if (s->in_fd >= 0) { close(s->in_fd); s->in_fd = -1; }
     if (s->pid > 0) {
         int st = 0;
@@ -357,10 +596,8 @@ static void mcp_server_stop(McpServer *s) {
     s->alive = 0;
 }
 
-/* write that never lets a closed server pipe kill the caller, and gives up
- * after timeout_ms or a cancel when the server does not read */
-static int mcp_write_all(McpServer *s, const char *buf, size_t n, int timeout_ms,
-                         volatile int *cancel) {
+int mcp_pipe_write(int fd, const char *buf, size_t n, int timeout_ms,
+                   volatile int *cancel, size_t *done) {
     int64_t deadline = now_ms() + timeout_ms;
     sigset_t set, old, pending;
     sigemptyset(&set);
@@ -369,28 +606,35 @@ static int mcp_write_all(McpServer *s, const char *buf, size_t n, int timeout_ms
     size_t off = 0;
     int rc = 0;
     while (off < n) {
-        ssize_t w = write(s->in_fd, buf + off, n - off);
+        ssize_t w = write(fd, buf + off, n - off);
         if (w < 0) {
             if (errno == EINTR) continue;
             if (errno == EAGAIN && now_ms() < deadline && !(cancel && *cancel)) {
-                struct pollfd p = { .fd = s->in_fd, .events = POLLOUT, .revents = 0 };
+                struct pollfd p = { .fd = fd, .events = POLLOUT, .revents = 0 };
                 poll(&p, 1, 100);
                 continue;
             }
-            if (errno == EAGAIN)
-                log_msg(LOG_WARN, "mcp: '%s' does not read its input", s->cfg.name);
+            rc = errno == EAGAIN ? -2 : -1;
             if (errno == EPIPE) {
                 sigpending(&pending);
                 if (sigismember(&pending, SIGPIPE)) {
                     compat_take_pending(&set);
                 }
             }
-            rc = -1;
             break;
         }
         off += (size_t)w;
     }
     pthread_sigmask(SIG_SETMASK, &old, NULL);
+    if (done) *done = off;
+    return rc;
+}
+
+static int mcp_write_all(McpServer *s, const char *buf, size_t n, int timeout_ms,
+                         volatile int *cancel) {
+    size_t off = 0;
+    int rc = mcp_pipe_write(s->in_fd, buf, n, timeout_ms, cancel, &off);
+    if (rc == -2) log_msg(LOG_WARN, "mcp: '%s' does not read its input", s->cfg.name);
     /* cancelled before the first byte: the stream is still in step */
     if (rc != 0 && !(off == 0 && cancel && *cancel)) s->alive = 0;
     return rc;
@@ -398,13 +642,25 @@ static int mcp_write_all(McpServer *s, const char *buf, size_t n, int timeout_ms
 
 #define MCP_NOTE_TIMEOUT_MS 2000   /* messages nobody waits for */
 
+/* Keeps the reason. Without any answer the next call connects anew. */
+static void remote_failed(McpServer *s, volatile int *cancel) {
+    snprintf(s->err, sizeof s->err, "%s", mcp_http_error(s->http));
+    if (cancel && *cancel) return;
+    log_msg(LOG_WARN, "mcp: '%s': %s", s->cfg.name, s->err);
+    if (mcp_http_lost(s->http) || !mcp_http_status(s->http)) s->alive = 0;
+}
+
 static int mcp_send(McpServer *s, JVal *msg, int timeout_ms, volatile int *cancel) {
-    if (!s->alive || s->in_fd < 0) return -1;
+    if (!s->alive || (s->in_fd < 0 && !s->http)) return -1;
     char *js = j_dump(msg);
     if (!js) return -1;
     size_t n = strlen(js);
     int rc = -1;
-    if (n + 1 <= FDX_MCP_MAX_MSG) {
+    if (n + 1 <= FDX_MCP_MAX_MSG && s->http) {
+        int request = j_obj_get(msg, "id") && j_obj_get(msg, "method");
+        rc = mcp_http_send(s->http, js, !request, timeout_ms, cancel);
+        if (rc != 0) remote_failed(s, cancel);
+    } else if (n + 1 <= FDX_MCP_MAX_MSG) {
         Sb line; sb_init(&line);
         sb_addn(&line, js, n);
         sb_addch(&line, '\n');
@@ -423,6 +679,11 @@ static int mcp_send(McpServer *s, JVal *msg, int timeout_ms, volatile int *cance
 static int mcp_next_line(McpServer *s, char **line, int timeout_ms,
                          volatile int *cancel) {
     if (!s->alive) return -1;
+    if (s->http) {
+        int rc = mcp_http_next(s->http, line, timeout_ms, cancel);
+        if (rc != 0) remote_failed(s, cancel);
+        return rc;
+    }
     int64_t deadline = now_ms() + timeout_ms;
     for (;;) {
         char *nl = s->rbuf.len ? memchr(s->rbuf.s, '\n', s->rbuf.len) : NULL;
@@ -458,17 +719,21 @@ static int mcp_next_line(McpServer *s, char **line, int timeout_ms,
     }
 }
 
-static void mcp_reply_error(McpServer *s, JVal *id, int code, const char *msg) {
+/* What a server asks of us: a ping is answered, the rest is not there. */
+static void mcp_reply(McpServer *s, JVal *id, const char *method) {
     JVal *o = j_obj();
     j_obj_set(o, "jsonrpc", j_str("2.0"));
     char *idj = j_dump(id);
     JVal *idc = idj ? j_parse(idj, strlen(idj)) : j_null();
     free(idj);
     j_obj_set(o, "id", idc ? idc : j_null());
-    JVal *err = j_obj();
-    j_obj_set(err, "code", j_num(code));
-    j_obj_set(err, "message", j_str(msg));
-    j_obj_set(o, "error", err);
+    if (!strcmp(method, "ping")) j_obj_set(o, "result", j_obj());
+    else {
+        JVal *err = j_obj();
+        j_obj_set(err, "code", j_num(-32601));
+        j_obj_set(err, "message", j_str("method not supported by fdx"));
+        j_obj_set(o, "error", err);
+    }
     mcp_send(s, o, MCP_NOTE_TIMEOUT_MS, NULL);
     j_free(o);
 }
@@ -502,7 +767,11 @@ static int mcp_request_cancel(McpServer *s, const char *method, JVal *params,
     int64_t deadline = now_ms() + timeout_ms;
     int rc = mcp_send(s, req, timeout_ms, cancel);
     j_free(req);
-    if (rc != 0) return -1;
+    if (rc != 0) {
+        /* a server over HTTP may begin its answer when the work is done */
+        if (s->http && cancel && *cancel) mcp_notify_cancelled(s, id);
+        return -1;
+    }
 
     int bad = 0;
     for (;;) {
@@ -531,7 +800,7 @@ static int mcp_request_cancel(McpServer *s, const char *method, JVal *params,
         /* The server numbers its own requests: one of them can carry the id
          * we wait for, and is still not the answer. */
         if (rid != id || rm[0]) {         /* server-initiated request */
-            if (rm[0]) mcp_reply_error(s, idv, -32601, "method not supported by fdx");
+            if (rm[0]) mcp_reply(s, idv, rm);
             j_free(v);
             continue;
         }
@@ -539,8 +808,8 @@ static int mcp_request_cancel(McpServer *s, const char *method, JVal *params,
         if (err) {
             /* resources/list is optional: a server without resources is normal */
             int lvl = !strcmp(method, "resources/list") ? LOG_DEBUG : LOG_WARN;
-            log_msg(lvl, "mcp: '%s': %s failed: %s (code %ld)", s->cfg.name, method,
-                    j_as_str(j_obj_get(err, "message"), "error"),
+            snprintf(s->err, sizeof s->err, "%.200s", j_as_str(j_obj_get(err, "message"), "error"));
+            log_msg(lvl, "mcp: '%s': %s failed: %s (code %ld)", s->cfg.name, method, s->err,
                     j_as_long(j_obj_get(err, "code"), 0));
             j_free(v);
             return -1;
@@ -576,6 +845,7 @@ static int mcp_initialize(McpServer *s, int timeout_ms) {
     const char *name = j_as_str(j_obj_get(j_obj_get(res, "serverInfo"), "name"), "");
     log_msg(LOG_INFO, "mcp: '%s': connected to %s (protocol %s)",
             s->cfg.name, name[0] ? name : "?", pv[0] ? pv : "?");
+    if (s->http && pv[0]) mcp_http_set_version(s->http, pv);
     j_free(res);
 
     JVal *note = j_obj();
@@ -583,8 +853,9 @@ static int mcp_initialize(McpServer *s, int timeout_ms) {
     j_obj_set(note, "method", j_str("notifications/initialized"));
     int rc = mcp_send(s, note, timeout_ms, NULL);
     j_free(note);
-    if (rc != 0) return -1;
+    if (rc != 0 && !(s->http && s->alive)) return -1;
     s->initialized = 1;
+    s->err[0] = 0;
     return 0;
 }
 
@@ -643,9 +914,11 @@ static int mcp_fetch_tools(McpSet *m, McpServer *s, int timeout_ms) {
             return added;
         }
         JVal *tools = j_obj_get(res, "tools");
+        pthread_mutex_lock(&m->mx);
         if (tools && tools->t == J_ARR)
             for (size_t i = 0; i < j_arr_len(tools); i++)
                 added += mcp_add_tool(m, s, j_arr_get(tools, i));
+        pthread_mutex_unlock(&m->mx);
         next_cursor(s, res, cursor, sizeof cursor);
         j_free(res);
         if (!cursor[0]) break;
@@ -689,9 +962,11 @@ static int mcp_fetch_resources(McpSet *m, McpServer *s, int timeout_ms) {
         if (mcp_request(s, "resources/list", params, timeout_ms, &res) != 0)
             return added;
         JVal *list = j_obj_get(res, "resources");
+        pthread_mutex_lock(&m->mx);
         if (list && list->t == J_ARR)
             for (size_t i = 0; i < j_arr_len(list); i++)
                 added += mcp_add_resource(m, s, j_arr_get(list, i));
+        pthread_mutex_unlock(&m->mx);
         next_cursor(s, res, cursor, sizeof cursor);
         j_free(res);
         if (!cursor[0]) break;
@@ -734,9 +1009,11 @@ static int mcp_fetch_prompts(McpSet *m, McpServer *s, int timeout_ms) {
         if (mcp_request(s, "prompts/list", params, timeout_ms, &res) != 0)
             return added;
         JVal *list = j_obj_get(res, "prompts");
+        pthread_mutex_lock(&m->mx);
         if (list && list->t == J_ARR)
             for (size_t i = 0; i < j_arr_len(list); i++)
                 added += mcp_add_prompt(m, s, j_arr_get(list, i));
+        pthread_mutex_unlock(&m->mx);
         next_cursor(s, res, cursor, sizeof cursor);
         j_free(res);
         if (!cursor[0]) break;
@@ -757,11 +1034,17 @@ static void mcp_server_clear_catalog(McpServer *s) {
         free(s->resources[k].mime);
     }
     s->nresources = 0;
+    for (int k = 0; k < s->nprompts; k++) {
+        free(s->prompts[k].description);
+        free(s->prompts[k].arguments_json);
+    }
+    s->nprompts = 0;
 }
 
 static void mcp_recount(McpSet *m) {
-    m->ntool = m->nresource = 0;
+    m->ntool = m->nresource = m->nprompt = 0;
     for (int i = 0; i < m->n; i++) {
+        m->nprompt += m->srv[i].nprompts;
         m->ntool += m->srv[i].ntools;
         m->nresource += m->srv[i].nresources;
     }
@@ -783,23 +1066,91 @@ static McpServer *mcp_server_find(McpSet *m, const char *name) {
 static int mcp_server_claim(McpServer *s, char *err, size_t errn) {
     if (pthread_mutex_trylock(&s->io) == 0) return 0;
     if (err && errn)
-        snprintf(err, errn, "MCP server '%s' is busy with a tool call; try again when it is done",
+        snprintf(err, errn, "MCP server '%s' is busy; try again when it is done",
                  s->cfg.name);
     return -1;
 }
 
-/* start + handshake + catalog for one server; 0 on success */
-static int mcp_server_connect(McpSet *m, McpServer *s, int timeout_ms) {
-    if (s->alive) return 0;
-    if (mcp_server_start(s) != 0) return -1;
-    if (mcp_initialize(s, timeout_ms) != 0) {
+/* Worth another try: nobody there, or a server that has trouble. */
+static int transient(const McpServer *s) {
+    int st = s->http ? mcp_http_status(s->http) : 0;
+    return s->http && (st == 0 || st >= 500);
+}
+
+/* The handshake with a remote server, as documented for Claude Code: one that
+ * knows only the older transport is found, and a server that is away for a
+ * moment gets three more tries. */
+static int remote_connect(McpServer *s, int64_t deadline) {
+    int sse = !strcmp(s->cfg.type, "sse");
+    for (int tries = 0; ; tries++) {
+        int64_t left = deadline - now_ms();
+        if (left < 100) left = 100;
+        if (remote_start(s, sse, (int)left) == 0 && mcp_initialize(s, (int)left) == 0) return 0;
+        int st = mcp_http_status(s->http), again = transient(s);
         mcp_server_stop(s);
-        return -1;
+        if (!sse && (st == 400 || st == 404 || st == 405)) {
+            char why[sizeof s->err];
+            snprintf(why, sizeof why, "%s", s->err);
+            left = deadline - now_ms();
+            if (remote_start(s, 1, left < 100 ? 100 : (int)left) == 0 &&
+                mcp_initialize(s, left < 100 ? 100 : (int)left) == 0) return 0;
+            mcp_server_stop(s);
+            snprintf(s->err, sizeof s->err, "%s", why);     /* of the address as configured */
+            return -1;
+        }
+        int64_t until = now_ms() + (250 << tries);
+        if (!again || tries == 3 || until >= deadline) return -1;
+        while (now_ms() < until && !s->stop) msleep(20);
+        if (s->stop) return -1;
     }
-    mcp_fetch_tools(m, s, timeout_ms);
-    mcp_fetch_resources(m, s, timeout_ms);
-    mcp_fetch_prompts(m, s, timeout_ms);
+}
+
+static void fetch_catalog(McpSet *m, McpServer *s, int timeout_ms) {
+    int n = mcp_fetch_tools(m, s, timeout_ms);
+    int nr = mcp_fetch_resources(m, s, timeout_ms);
+    int np = mcp_fetch_prompts(m, s, timeout_ms);
+    log_msg(LOG_INFO, "mcp: '%s': %d tool(s), %d resource(s), %d prompt(s)",
+            s->cfg.name, n, nr, np);
+}
+
+/* Start and handshake, without the catalogue; 0 on success. */
+static int mcp_server_open(McpServer *s, int timeout_ms) {
+    s->err[0] = 0;
+    if (s->cfg.url) return remote_connect(s, now_ms() + timeout_ms);
+    if (mcp_server_start(s) != 0) return -1;
+    if (mcp_initialize(s, timeout_ms) == 0) return 0;
+    mcp_server_stop(s);
+    return -1;
+}
+
+/* start + handshake + catalog for one server; 0 on success. Called with its
+ * io held, and without mx: an agent may call other servers meanwhile. */
+static int mcp_server_connect(McpSet *m, McpServer *s, int timeout_ms) {
+    if (s->alive || s->cfg.pending) return 0;
+    if (mcp_server_open(s, timeout_ms) != 0) return -1;
+    fetch_catalog(m, s, timeout_ms);
     return 0;
+}
+
+typedef struct { McpSet *m; McpServer *s; int timeout_ms; } FirstConnection;
+
+static void *connect_thread(void *arg) {
+    FirstConnection f = *(FirstConnection *)arg;
+    free(arg);
+    pthread_mutex_lock(&f.s->io);
+    if (!f.s->cfg.disabled) mcp_server_connect(f.m, f.s, f.timeout_ms);
+    f.s->connecting = 0;
+    pthread_mutex_unlock(&f.s->io);
+    return NULL;
+}
+
+static void connect_in_background(McpSet *m, McpServer *s, int timeout_ms) {
+    FirstConnection *f = xmalloc(sizeof *f);
+    *f = (FirstConnection){ m, s, timeout_ms };
+    s->connecting = 1;
+    if (pthread_create(&s->th, NULL, connect_thread, f) == 0) { s->has_th = 1; return; }
+    s->connecting = 0;
+    free(f);
 }
 
 static int blocked(const McpServer *s, char *err, size_t errn) {
@@ -816,17 +1167,22 @@ int mcp_reconnect(McpSet *m, const char *server, int timeout_ms,
     if (!s) { if (err && errn) snprintf(err, errn, "unknown MCP server '%s'", server ? server : ""); return -1; }
     if (s->cfg.blocked) return blocked(s, err, errn);
     if (s->cfg.disabled) { if (err && errn) snprintf(err, errn, "server '%s' is disabled", s->cfg.name); return -1; }
+    if (s->cfg.pending) {
+        if (err && errn) snprintf(err, errn, "server '%s' waits for your approval: /mcp approve %s", s->cfg.name, s->cfg.name);
+        return -1;
+    }
     if (timeout_ms <= 0) timeout_ms = FDX_MCP_DEFAULT_TIMEOUT_MS;
     if (mcp_server_claim(s, err, errn) != 0) return -1;
     pthread_mutex_lock(&m->mx);
     mcp_server_stop(s);
     mcp_server_clear_catalog(s);
     mcp_recount(m);
-    int rc = mcp_server_connect(m, s, timeout_ms);
     pthread_mutex_unlock(&m->mx);
+    int rc = mcp_server_connect(m, s, timeout_ms);
+    if (rc != 0 && err && errn)
+        snprintf(err, errn, "could not reconnect '%s'%s%s", s->cfg.name, s->err[0] ? ": " : "", s->err);
     pthread_mutex_unlock(&s->io);
     if (rc != 0) {
-        if (err && errn) snprintf(err, errn, "could not reconnect '%s'", s->cfg.name);
         return -1;
     }
     return 0;
@@ -841,24 +1197,119 @@ int mcp_set_disabled(McpSet *m, const char *server, int disabled, int timeout_ms
     if (timeout_ms <= 0) timeout_ms = FDX_MCP_DEFAULT_TIMEOUT_MS;
     if (mcp_server_claim(s, err, errn) != 0) return -1;
     int rc = 0;
-    pthread_mutex_lock(&m->mx);
     if (disabled) {
+        pthread_mutex_lock(&m->mx);
         mcp_server_stop(s);
         mcp_server_clear_catalog(s);
         s->cfg.disabled = 1;
         mcp_recount(m);
+        pthread_mutex_unlock(&m->mx);
     } else {
         s->cfg.disabled = 0;
         rc = mcp_server_connect(m, s, timeout_ms);
         if (rc != 0) s->cfg.disabled = 1;
     }
-    pthread_mutex_unlock(&m->mx);
+    if (rc != 0 && err && errn)
+        snprintf(err, errn, "could not start '%s'%s%s", s->cfg.name, s->err[0] ? ": " : "", s->err);
     pthread_mutex_unlock(&s->io);
     if (rc != 0) {
-        if (err && errn) snprintf(err, errn, "could not start '%s'", s->cfg.name);
         return -1;
     }
     return 0;
+}
+
+/* A settings file, replaced as a whole. */
+static int write_private(const char *path, const char *data, char *err, size_t errn) {
+    /* atomic replace: temp file in the same directory, fsync, rename */
+    char dir[1200];
+    snprintf(dir, sizeof dir, "%s", path);
+    char *slash = strrchr(dir, '/');
+    if (slash) *slash = 0; else snprintf(dir, sizeof dir, ".");
+    if (fs_mkdir_p(dir) != 0) {
+        if (err && errn) snprintf(err, errn, "could not create %s", dir);
+        return -1;
+    }
+    char tmp[1300];
+    snprintf(tmp, sizeof tmp, "%s.tmp.XXXXXX", path);
+    int fd = mkstemp(tmp);
+    if (fd < 0) {
+        if (err && errn) snprintf(err, errn, "could not create a temporary settings file");
+        return -1;
+    }
+    size_t len = strlen(data), off = 0;
+    int ok = fchmod(fd, 0600) == 0;
+    while (ok && off < len) {
+        ssize_t w = write(fd, data + off, len - off);
+        if (w <= 0) ok = 0;
+        else off += (size_t)w;
+    }
+    if (ok) ok = fsync(fd) == 0;
+    if (close(fd) != 0) ok = 0;
+    if (!ok || rename(tmp, path) != 0) {
+        unlink(tmp);
+        if (err && errn) snprintf(err, errn, "could not write %s", path);
+        return -1;
+    }
+    int dfd = open(dir, O_RDONLY | O_DIRECTORY);
+    if (dfd >= 0) { fsync(dfd); close(dfd); }
+    return 0;
+}
+
+int mcp_approve(McpSet *m, const char *server, int allow_private,
+                char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    McpServer *s = mcp_server_find(m, server);
+    McpServerCfg *c = s ? &s->cfg : NULL;
+    if (!c || !c->url || !c->project || c->blocked || c->problem[0]) {
+        if (err && errn)
+            snprintf(err, errn, !c ? "unknown MCP server '%s'" : c->blocked ? "server '%s' is blocked by the settings"
+                     : c->problem[0] ? "server '%s' cannot be used as it is configured"
+                     : "server '%s' needs no approval", server ? server : "");
+        return -1;
+    }
+    WebUrl u;
+    if (web_url_parse(c->url, &u) != 0) return -1;
+    int private = !web_url_public(&u);
+    if (!private) {
+        Sb pin; sb_init(&pin);
+        const char *proxy = NULL;
+        private = web_url_pin(&u, now_ms() + 3000, &pin, &proxy) == 1;
+        sb_free(&pin);
+        if (private && !allow_private) {
+            if (err && errn)
+                snprintf(err, errn, "%.100s is on this machine or in the private network. "
+                         "To allow that: /mcp approve %s private", u.host, c->name);
+            free(u.url);
+            return -1;
+        }
+    }
+    free(u.url);
+    if (mcp_server_claim(s, err, errn) != 0) return -1;
+    char path[1200];
+    approvals_path(path, sizeof path);
+    JVal *root = read_settings(path);
+    if (!root || root->t != J_OBJ) { j_free(root); root = j_obj(); }
+    JVal *of = j_obj_get(root, m->project);
+    if (!of || of->t != J_OBJ) j_obj_set(root, m->project, of = j_obj());
+    char *text = approval_text(c);
+    JVal *a = j_obj();
+    j_obj_set(a, "server", j_str(text ? text : ""));
+    j_obj_set(a, "private", j_bool(private));
+    j_obj_set(of, c->name, a);
+    char *js = j_dump(root);
+    int rc = text ? write_private(path, js, err, errn) : -1;
+    free(js);
+    free(text);
+    j_free(root);
+    if (rc == 0) {
+        c->approved = 1;
+        c->private_ok = private;
+        c->pending = 0;
+        if (!c->disabled && !s->alive && !s->has_th)
+            connect_in_background(m, s, mcp_start_timeout(FDX_MCP_PRINT_TIMEOUT_MS));
+    }
+    pthread_mutex_unlock(&s->io);
+    return rc;
 }
 
 int mcp_persist_disabled(const char *project_root, const char *server, int disabled,
@@ -929,42 +1380,9 @@ int mcp_persist_disabled(const char *project_root, const char *server, int disab
     char *data = xstrdupf("%s\n", json);
     free(json);
 
-    /* atomic replace: temp file in the same directory, fsync, rename */
-    char dir[1200];
-    snprintf(dir, sizeof dir, "%s", path);
-    char *slash = strrchr(dir, '/');
-    if (slash) *slash = 0; else snprintf(dir, sizeof dir, ".");
-    if (fs_mkdir_p(dir) != 0) {
-        free(data);
-        if (err && errn) snprintf(err, errn, "could not create %s", dir);
-        return -1;
-    }
-    char tmp[1300];
-    snprintf(tmp, sizeof tmp, "%s.tmp.XXXXXX", path);
-    int fd = mkstemp(tmp);
-    if (fd < 0) {
-        free(data);
-        if (err && errn) snprintf(err, errn, "could not create a temporary settings file");
-        return -1;
-    }
-    size_t len = strlen(data), off = 0;
-    int ok = fchmod(fd, 0600) == 0;
-    while (ok && off < len) {
-        ssize_t w = write(fd, data + off, len - off);
-        if (w <= 0) ok = 0;
-        else off += (size_t)w;
-    }
-    if (ok) ok = fsync(fd) == 0;
-    if (close(fd) != 0) ok = 0;
+    int wrc = write_private(path, data, err, errn);
     free(data);
-    if (!ok || rename(tmp, path) != 0) {
-        unlink(tmp);
-        if (err && errn) snprintf(err, errn, "could not write %s", path);
-        return -1;
-    }
-    int dfd = open(dir, O_RDONLY | O_DIRECTORY);
-    if (dfd >= 0) { fsync(dfd); close(dfd); }
-    return 0;
+    return wrc;
 }
 
 static int env_ms(const char *name, int otherwise) {
@@ -984,6 +1402,7 @@ int mcp_discover(McpSet *m, int timeout_ms) {
 
     /* all of them start at once: together they get the time of one */
     int64_t deadline = now_ms() + timeout_ms;
+    int remote_ms = mcp_start_timeout(FDX_MCP_PRINT_TIMEOUT_MS);
     int fresh[FDX_MCP_MAX_SERVERS] = { 0 };
 
     for (int i = 0; i < m->n; i++) {
@@ -992,7 +1411,15 @@ int mcp_discover(McpSet *m, int timeout_ms) {
             log_msg(LOG_INFO, "mcp: '%s' disabled, skipped", s->cfg.name);
             continue;
         }
-        if (s->alive) continue;
+        if (s->cfg.pending) {
+            log_msg(LOG_INFO, "mcp: '%s' of the project waits for approval", s->cfg.name);
+            continue;
+        }
+        if (s->alive || s->has_th) continue;
+        if (s->cfg.url) {
+            connect_in_background(m, s, remote_ms);
+            continue;
+        }
         fresh[i] = mcp_server_start(s) == 0;
         if (!fresh[i])
             log_msg(LOG_WARN, "mcp: '%s': could not start %s", s->cfg.name, s->cfg.command);
@@ -1005,13 +1432,17 @@ int mcp_discover(McpSet *m, int timeout_ms) {
             mcp_server_stop(s);
             continue;
         }
-        int n = mcp_fetch_tools(m, s, timeout_ms);
-        int nr = mcp_fetch_resources(m, s, timeout_ms);
-        int np = mcp_fetch_prompts(m, s, timeout_ms);
-        log_msg(LOG_INFO, "mcp: '%s': %d tool(s), %d resource(s), %d prompt(s)",
-                s->cfg.name, n, nr, np);
+        fetch_catalog(m, s, timeout_ms);
     }
-    return m->ntool;
+    for (int i = 0; i < m->n && m->print_mode; i++)
+        if (m->srv[i].has_th) {
+            pthread_join(m->srv[i].th, NULL);
+            m->srv[i].has_th = 0;
+        }
+    pthread_mutex_lock(&m->mx);
+    int total = m->ntool;
+    pthread_mutex_unlock(&m->mx);
+    return total;
 }
 
 /* ---- queries -------------------------------------------------------- */
@@ -1082,7 +1513,7 @@ static int mcp_call_locked(McpSet *m, const char *full_name, const char *args_js
     for (int i = 0; i < m->n && !s; i++)
         for (int k = 0; k < m->srv[i].ntools && !s; k++)
             if (&m->srv[i].tools[k] == mt) s = &m->srv[i];
-    if (!s || (!s->alive && (!m->restart || s->cfg.disabled))) {
+    if (!s || (!s->alive && ((!m->restart && !s->cfg.url) || s->cfg.disabled))) {
         if (err && errn) snprintf(err, errn, "MCP server '%s' is not connected", mt->server);
         return -1;
     }
@@ -1103,18 +1534,24 @@ static int mcp_call_locked(McpSet *m, const char *full_name, const char *args_js
     pthread_mutex_unlock(&m->mx);
     pthread_mutex_lock(&s->io);
     int rc = -1, too_long = 0;
-    if (!s->alive && !(cancel && *cancel)) {
-        log_msg(LOG_WARN, "mcp: '%s' has exited, starting it again", server);
-        mcp_server_stop(s);
-        s->rbuf.len = 0;
-        if (mcp_server_start(s) == 0 &&
-            mcp_initialize(s, mcp_start_timeout(FDX_MCP_PRINT_TIMEOUT_MS)) != 0) mcp_server_stop(s);
-    }
-    if (cancel && *cancel) j_free(params);
-    else {
+    char why[sizeof s->err] = "";
+    char *kept = j_dump(params);
+    j_free(params);
+    for (int tries = 0; tries < 2 && !(cancel && *cancel); tries++) {
+        if (!s->alive) {
+            log_msg(LOG_WARN, "mcp: '%s' is gone, connecting again", server);
+            mcp_server_stop(s);
+            s->rbuf.len = 0;
+            mcp_server_open(s, mcp_start_timeout(FDX_MCP_PRINT_TIMEOUT_MS));
+        }
+        params = j_parse(kept, strlen(kept));
         rc = mcp_request_cancel(s, "tools/call", params, env_ms("MCP_TOOL_TIMEOUT", 100000000), cancel, &res);
         too_long = s->too_long;
+        /* only a call that the server has not taken is sent a second time */
+        if (rc == 0 || !s->http || mcp_http_lost(s->http) != 1) break;
     }
+    free(kept);
+    if (rc != 0 && s->cfg.url) snprintf(why, sizeof why, "%s", s->err);
     pthread_mutex_unlock(&s->io);
     pthread_mutex_lock(&m->mx);
     if (rc != 0) {
@@ -1124,6 +1561,7 @@ static int mcp_call_locked(McpSet *m, const char *full_name, const char *args_js
             else if (too_long)
                 snprintf(err, errn, "MCP server '%s' sent a message of more than %d MB "
                          "and was disconnected", server, FDX_MCP_MAX_MSG / (1024 * 1024));
+            else if (why[0]) snprintf(err, errn, "MCP server '%s': %s", server, why);
             else snprintf(err, errn, "MCP server '%s' did not answer", server);
         }
         return -1;
@@ -1232,9 +1670,10 @@ JVal *mcp_tools_json(McpSet *m) {
 
 int mcp_resource_count(const McpSet *m) { return m ? m->nresource : 0; }
 
-JVal *mcp_resources_json(const McpSet *m) {
+JVal *mcp_resources_json(McpSet *m) {
     JVal *arr = j_arr();
     if (!m) return arr;
+    pthread_mutex_lock(&m->mx);
     for (int i = 0; i < m->n; i++) {
         for (int k = 0; k < m->srv[i].nresources; k++) {
             const McpResource *r = &m->srv[i].resources[k];
@@ -1247,12 +1686,14 @@ JVal *mcp_resources_json(const McpSet *m) {
             j_arr_add(arr, o);
         }
     }
+    pthread_mutex_unlock(&m->mx);
     return arr;
 }
 
-JVal *mcp_prompts_json(const McpSet *m) {
+JVal *mcp_prompts_json(McpSet *m) {
     JVal *arr = j_arr();
     if (!m) return arr;
+    pthread_mutex_lock(&m->mx);
     for (int i = 0; i < m->n; i++) {
         for (int k = 0; k < m->srv[i].nprompts; k++) {
             const McpPrompt *p = &m->srv[i].prompts[k];
@@ -1266,6 +1707,7 @@ JVal *mcp_prompts_json(const McpSet *m) {
             j_arr_add(arr, o);
         }
     }
+    pthread_mutex_unlock(&m->mx);
     return arr;
 }
 
@@ -1287,19 +1729,25 @@ int mcp_get_prompt(McpSet *m, const char *server, const char *name,
     if (s->cfg.disabled) { if (err && errn) snprintf(err, errn, "MCP server '%s' is disabled", server); return -1; }
     if (!s->alive) { if (err && errn) snprintf(err, errn, "MCP server '%s' is not connected", server); return -1; }
     McpPrompt *pr = NULL;
+    char *declared = NULL;
+    pthread_mutex_lock(&m->mx);
     for (int k = 0; k < s->nprompts && !pr; k++)
         if (!strcmp(s->prompts[k].name, name)) pr = &s->prompts[k];
+    if (pr && pr->arguments_json) declared = xstrdup(pr->arguments_json);
+    pthread_mutex_unlock(&m->mx);
     if (!pr) { if (err && errn) snprintf(err, errn, "unknown prompt '%s'", name); return -1; }
 
     JVal *args = args_json && *args_json ? j_parse(args_json, strlen(args_json)) : j_obj();
     if (!args) args = j_obj();
     if (args->t != J_OBJ) {
         j_free(args);
+        free(declared);
         if (err && errn) snprintf(err, errn, "prompt arguments must be a JSON object");
         return -1;
     }
     /* required arguments come from prompts/list metadata */
-    JVal *decl = pr->arguments_json ? j_parse(pr->arguments_json, strlen(pr->arguments_json)) : NULL;
+    JVal *decl = declared ? j_parse(declared, strlen(declared)) : NULL;
+    free(declared);
     for (size_t i = 0; i < j_arr_len(decl); i++) {
         JVal *d = j_arr_get(decl, i);
         const char *an = j_as_str(j_obj_get(d, "name"), "");
@@ -1351,9 +1799,10 @@ int mcp_get_prompt(McpSet *m, const char *server, const char *name,
     return 0;
 }
 
-JVal *mcp_status_json(const McpSet *m) {
+JVal *mcp_status_json(McpSet *m) {
     JVal *arr = j_arr();
     if (!m) return arr;
+    pthread_mutex_lock(&m->mx);
     for (int i = 0; i < m->n; i++) {
         const McpServer *s = &m->srv[i];
         JVal *o = j_obj();
@@ -1361,12 +1810,19 @@ JVal *mcp_status_json(const McpSet *m) {
         mcp_sanitize_name(s->cfg.name, sname, sizeof sname);
         j_obj_set(o, "name", j_str(sname));
         j_obj_set(o, "scope", j_str(s->cfg.scope));
-        Sb cmd; sb_init(&cmd);
-        sb_add(&cmd, s->cfg.command);
-        for (int a = 0; a < s->cfg.nargs; a++)
-            sb_addf(&cmd, " %s", s->cfg.args[a] ? s->cfg.args[a] : "");
-        j_obj_set(o, "command", j_str(cmd.s ? cmd.s : ""));
-        sb_free(&cmd);
+        char *shown = mcp_cfg_shown(&s->cfg);
+        j_obj_set(o, "command", j_str(shown));
+        free(shown);
+        j_obj_set(o, "type", j_str(s->cfg.type));
+        j_obj_set(o, "project", j_bool(s->cfg.project));
+        j_obj_set(o, "pending", j_bool(s->cfg.pending && !s->cfg.disabled));
+        j_obj_set(o, "connecting", j_bool(s->connecting));
+        char *origin = s->cfg.url ? mcp_http_origin(s->cfg.url) : NULL;
+        if (origin) j_obj_set(o, "origin", j_str(origin));
+        free(origin);
+        j_obj_set(o, "where", j_str(internal_text(&s->cfg)));
+        j_obj_set(o, "problem", j_str(s->cfg.blocked ? "blocked by allowedMcpServers or deniedMcpServers"
+                                      : s->cfg.problem[0] ? s->cfg.problem : s->alive ? "" : s->err));
         j_obj_set(o, "disabled", j_bool(s->cfg.disabled));
         j_obj_set(o, "alive", j_bool(s->alive));
         j_obj_set(o, "initialized", j_bool(s->initialized));
@@ -1375,6 +1831,7 @@ JVal *mcp_status_json(const McpSet *m) {
         j_obj_set(o, "prompts", j_num((double)s->nprompts));
         j_arr_add(arr, o);
     }
+    pthread_mutex_unlock(&m->mx);
     return arr;
 }
 
@@ -1399,6 +1856,7 @@ void mcp_set_free(McpSet *m) {
      * the calls, and free nothing before the last call has returned. */
     pthread_mutex_lock(&m->mx);
     m->closing = 1;
+    for (int i = 0; i < m->n; i++) m->srv[i].stop = 1;
     if (m->calls)
         for (int i = 0; i < m->n; i++)
             if (m->srv[i].pid > 0) kill(m->srv[i].pid, SIGKILL);
@@ -1406,24 +1864,11 @@ void mcp_set_free(McpSet *m) {
     pthread_mutex_unlock(&m->mx);
     for (int i = 0; i < m->n; i++) {
         McpServer *s = &m->srv[i];
+        if (s->has_th) pthread_join(s->th, NULL);
+        s->stop = 0;
         mcp_server_stop(s);
         cfg_clear(&s->cfg);
-        for (int k = 0; k < s->ntools; k++) {
-            free(s->tools[k].description);
-            free(s->tools[k].schema_json);
-        }
-        s->ntools = 0;
-        for (int k = 0; k < s->nresources; k++) {
-            free(s->resources[k].name);
-            free(s->resources[k].description);
-            free(s->resources[k].mime);
-        }
-        s->nresources = 0;
-        for (int k = 0; k < s->nprompts; k++) {
-        free(s->prompts[k].description);
-        free(s->prompts[k].arguments_json);
-    }
-        s->nprompts = 0;
+        mcp_server_clear_catalog(s);
         sb_free(&s->rbuf);
     }
     for (int i = 0; i < FDX_MCP_MAX_SERVERS; i++) pthread_mutex_destroy(&m->srv[i].io);

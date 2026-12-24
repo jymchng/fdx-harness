@@ -53,9 +53,22 @@ static int cmd_mcp(int argc, char **argv) {
             JVal *o = j_obj();
             j_obj_set(o, "name", j_str(cfg->name));
             j_obj_set(o, "scope", j_str(cfg->scope));
-            j_obj_set(o, "command", j_str(cfg->command));
-            JVal *args = j_arr();
-            for (int k = 0; k < cfg->nargs; k++) j_arr_add(args, j_str(cfg->args[k]));
+            j_obj_set(o, "type", j_str(cfg->type));
+            if (cfg->url) {
+                char *shown = mcp_cfg_shown(cfg);
+                j_obj_set(o, "url", j_str(shown));
+                free(shown);
+                JVal *hs = j_obj_get(cfg->entry, "headers"), *names = j_arr();
+                for (size_t k = 0; hs && k < hs->n; k++) j_arr_add(names, j_str(hs->keys[k]));
+                j_obj_set(o, "header_keys", names);      /* names only: never values */
+            }
+            if (cfg->problem[0]) j_obj_set(o, "problem", j_str(cfg->problem));
+            if (cfg->pending) j_obj_set(o, "pending", j_bool(1));
+            /* as the file has them: a variable by its name, not by its value */
+            j_obj_set(o, "command", j_str(j_as_str(j_obj_get(cfg->entry, "command"), "")));
+            JVal *args = j_arr(), *have = j_obj_get(cfg->entry, "args");
+            for (size_t k = 0; k < j_arr_len(have); k++)
+                j_arr_add(args, j_str(j_as_str(j_arr_get(have, k), "")));
             j_obj_set(o, "args", args);
             JVal *env = j_arr();
             for (int k = 0; k < cfg->nenv; k++) {
@@ -84,12 +97,11 @@ static int cmd_mcp(int argc, char **argv) {
         if (want && strcmp(cfg->name, want)) continue;
         if (shown == 0) printf("%-20s %-8s %s\n", "NAME", "SCOPE", "COMMAND");
         shown++;
-        char args[768] = "";
-        size_t used = 0;
-        for (int k = 0; k < cfg->nargs && used < sizeof args; k++)
-            used += (size_t)snprintf(args + used, sizeof args - used, " %s", cfg->args[k]);
-        printf("%-20s %-8s %s%s%s\n", cfg->name, cfg->scope, cfg->command, args,
-               cfg->disabled ? " (disabled)" : "");
+        char *line = mcp_cfg_shown(cfg);
+        printf("%-20s %-8s %s%s\n", cfg->name, cfg->scope, line,
+               cfg->disabled ? " (disabled)" : cfg->pending ? " (waits for approval: /mcp)" : "");
+        if (cfg->problem[0]) printf("%-20s %-8s %s\n", "", "", cfg->problem);
+        free(line);
     }
     if (!shown && want) printf("No MCP server named '%s'.\n", want);
     else if (!shown) printf("No MCP servers configured.\n");
@@ -1200,6 +1212,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
         }
         ap.cur = t;
         app_add_start_dirs(&ap, t);
+        app_tell_pending(&ap, t);
         ap.state = ST_CONVERSATION;
     } else if (trust_ok) {
         char found_id[FDX_SESSION_ID_LEN + 1] = "";
@@ -1273,6 +1286,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
             }
             ap.cur = t;
             app_add_start_dirs(&ap, t);
+            app_tell_pending(&ap, t);
             ap.state = ST_CONVERSATION;
         } else if (args->resume) {
             ap.start_resumed = 1;

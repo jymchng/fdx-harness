@@ -55,6 +55,7 @@ typedef struct TuiSession {
     int plan_diff;            /* showing the diff against the previous revision */
     char *appr_plan_diff;     /* rendered diff, owned */
     char mode[24];            /* session-owned permission mode */
+    int mcp_told;             /* it was said which MCP servers wait for approval */
     char *dirs;               /* folders added to the session, one a line; NULL = none */
     char theme[32];           /* session theme from IPC, "" = inherit */
     int theme_override;       /* this session pinned its own theme */

@@ -37,7 +37,7 @@ override CFLAGS += $(SAN)
 CORE = src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/shellwords.c \
        src/input.c src/ux.c src/skills.c src/config.c src/shellstate.c src/events.c src/log.c \
        src/auth.c src/mention.c src/notebook.c \
-       src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/weburl.c src/agent/mcp.c src/agent/provider_mock.c \
+       src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/provider_mock.c \
        src/agent/provider_registry.c \
        src/agent/provider_http.c \
        src/agent/model_discovery.c \
@@ -130,8 +130,8 @@ tests/test_input: tests/test_input.c src/input.c src/term.c src/text.c src/util.
 	$(CC) $(CFLAGS) -o $@ tests/test_input.c src/input.c src/term.c src/text.c src/util.c $(LDLIBS)
 tests/test_skills: tests/test_skills.c src/skills.c src/ux.c src/text.c src/util.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c src/ux.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
-tests/test_mcp: tests/test_mcp.c src/agent/mcp.c src/util.c src/ipc/json.c src/log.c
-	$(CC) $(CFLAGS) -o $@ tests/test_mcp.c src/agent/mcp.c src/util.c src/ipc/json.c src/log.c $(LDLIBS)
+tests/test_mcp: tests/test_mcp.c src/agent/mcp.c src/agent/mcp_http.c src/agent/weburl.c src/util.c src/ipc/json.c src/log.c
+	$(CC) $(CFLAGS) -o $@ tests/test_mcp.c src/agent/mcp.c src/agent/mcp_http.c src/agent/weburl.c src/util.c src/ipc/json.c src/log.c $(LDLIBS)
 tests/test_hooks: tests/test_hooks.c src/engine/hooks.c src/util.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_hooks.c src/engine/hooks.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_provider_retry: tests/test_provider_retry.c src/agent/provider_http.c \
@@ -201,7 +201,7 @@ ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.
 	src/engine/hooks.c \
 	src/engine/comm.c src/engine/review.c src/engine/integration.c \
 	src/engine/persist.c src/engine/core.c src/engine/orchestrator.c \
-	src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/weburl.c src/agent/mcp.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
+	src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
 	src/agent/prompt_cache.c src/agent/compact.c src/agent/sysprompt.c src/agent/tool_schema.c \
 	src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/shellwords.c src/ux.c \
 	src/input.c src/config.c src/events.c src/log.c src/auth.c src/notebook.c src/ipc/json.c src/skills.c $(STORAGE_SRC)

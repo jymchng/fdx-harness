@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.146
+ █  ✻   █  session-fb24caaf ✓
+ ▜██████▛  /home/me/docs-site
+
+> hello
+
+● Hi — I'm an fdx agent working in this project.
+· This project wants to connect to an MCP server: docs at
+  http://127.0.0.1:3000
+  Nothing is sent before you approve it. /mcp shows how.
+· No model provider is connected: the answers here are
+  simulated.
+  To connect one, run `fdx auth set <provider>` in a shell,
+  then choose a model with /model. To keep the choice, set
+  "provider" and "model" in ~/.config/fdx/settings.json.
+● On the simulated backend you can ask me to:
+
+  - list the files — inspect the project structure
+  - read @path/file.c — read and outline a file
+  - search term — find text across the project
+  - create notes.txt — create a file (with approval)
+  - add a comment to @src/main.c — edit a file (with
+    approval)
+  - run make — execute a command (with approval)
+  - git status / git diff / git log
+
+  Anything else becomes a plan you can steer. Ctrl+C
+  interrupts me at any time.
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

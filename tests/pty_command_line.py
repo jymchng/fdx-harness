@@ -233,6 +233,39 @@ def test_doctor(w):
             assert line.strip()[2:40] in a.text(), (line, a.text())
 
 
+def test_project_mcp_server(w):
+    """A remote MCP server of the project is not contacted before the person says so."""
+    port, log = os.path.join(w.base, "port"), os.path.join(w.base, "http.log")
+    here = os.path.dirname(os.path.abspath(__file__))
+    srv = subprocess.Popen([sys.executable, os.path.join(here, "fixtures", "mcp_http_server.py"), port, log])
+    try:
+        for _ in range(1000):
+            if os.path.exists(port):
+                break
+            time.sleep(0.01)
+        with open(port) as f:
+            url = "http://127.0.0.1:%s/mcp" % f.read()
+        os.makedirs(os.path.join(w.proj, ".fdx"), exist_ok=True)
+        with open(os.path.join(w.proj, ".fdx", "settings.json"), "w") as f:
+            json.dump({"mcpServers": {"docs": {"type": "http", "url": url}}}, f)
+        a = w.app("hi")
+        a.see("wants to connect to an MCP server: docs")
+        a.see("ANSWER to")
+        assert not os.path.getsize(log), "contacted without approval"
+        a.say("/mcp approve docs")
+        a.see("approved, connecting")
+        for _ in range(1000):
+            with open(log) as f:
+                if "tools/list" in f.read():
+                    break
+            time.sleep(0.01)
+        a.say("/mcp")
+        a.see("docs [project] connected")
+    finally:
+        srv.kill()
+        srv.wait()
+
+
 if __name__ == "__main__":
     wanted = sys.argv[1:]
     failed = 0

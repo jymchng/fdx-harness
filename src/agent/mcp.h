@@ -1,7 +1,7 @@
-/* fdx - mcp.h: Model Context Protocol client (stdio).
+/* fdx - mcp.h: Model Context Protocol client.
  *
  * Reads `mcpServers` from the same JSON settings chain as config.c, spawns
- * stdio servers, performs the initialize handshake and registers their tools
+ * stdio servers, connects to those over HTTP (mcp_http.h), performs the initialize handshake and registers their tools
  * under `mcp__<server>__<tool>`. Tools execute through mcp_call_tool(); the
  * engine owns permissions and approval. */
 #ifndef FDX_MCP_H
@@ -28,10 +28,21 @@
 #define FDX_MCP_DEFAULT_TIMEOUT_MS   5000
 #define FDX_MCP_PRINT_TIMEOUT_MS     30000  /* fdx -p: nobody can reconnect a server later */
 
-/* One configured server. `env` entries are "KEY=VALUE" strings. */
+/* One configured server. `env` entries are "KEY=VALUE" strings, `headers`
+ * "Name: value". ${VAR} is filled in everywhere except in `entry`: only that
+ * may be shown. */
 typedef struct McpServerCfg {
     char name[64];
     char scope[8];                /* user | project | local */
+    char type[8];                 /* stdio | http | sse */
+    JVal *entry;                  /* owned: as the file has it */
+    char *url;                    /* owned; NULL for stdio */
+    char *headers[FDX_MCP_MAX_ARGS]; int nheaders;
+    int  project;                 /* 1: a file of the project has it */
+    int  approved;                /* a project's remote server: by the person */
+    int  private_ok;              /* .. and it may be at an internal address */
+    int  pending;                 /* .. waits for that: nothing is sent */
+    char problem[200];            /* why it cannot be used, or a warning */
     char command[512];
     char *args[FDX_MCP_MAX_ARGS]; int nargs;
     char *env[FDX_MCP_MAX_ARGS];  int nenv;
@@ -72,6 +83,11 @@ typedef struct McpServer {
     int  pid;                     /* -1 when not running */
     int  in_fd, out_fd;           /* -1 when not running */
     int  alive;
+    struct McpHttp *http;         /* a remote server, while connected */
+    volatile int stop;            /* ends every wait for a remote server */
+    int  connecting;              /* its first connection is under way */
+    pthread_t th; int has_th;     /* .. in this thread */
+    char err[256];                /* why the last connection or call failed */
     int  too_long;                /* dropped: a message above FDX_MCP_MAX_MSG */
     int  initialized;
     long next_id;
@@ -86,6 +102,9 @@ typedef struct McpServer {
 } McpServer;
 
 typedef struct McpSet {
+    int  print_mode;              /* fdx -p: nobody can be asked, or reconnect a server later */
+    int  untrusted;               /* the project's folder is not trusted */
+    char project[1024];           /* real path, "" when its servers are not read */
     int  restart;                 /* start a server that has exited again at its next call */
     McpServer srv[FDX_MCP_MAX_SERVERS];
     int n;                        /* configured entries (incl. disabled) */
@@ -106,12 +125,15 @@ McpSet *mcp_set_new(void);
  * progress on other threads are ended first. */
 void mcp_set_free(McpSet *m);
 
-/* Loads mcpServers from the settings chain: user, project, project-local,
- * then $FDX_SETTINGS. Later files replace a whole entry of the same name.
+/* Loads mcpServers from the settings chain: user, project, project-local, the
+ * person's own for this project (`projects` in the user's file), then
+ * $FDX_SETTINGS. Later files replace a whole entry of the same name.
  * Returns the number of configured entries. */
 int mcp_config_load(McpSet *m, const char *project_root);
 
-/* Spawns enabled servers, initializes them and lists their tools.
+/* Spawns enabled servers, initializes them and lists their tools. Remote ones
+ * connect in the background, so that one that is away does not hold up the
+ * start; only fdx -p waits for them.
  * timeout_ms <= 0 reads $FDX_MCP_TIMEOUT_MS (default 5 s).
  * Returns the total number of discovered tools; individual server failures
  * are logged and skipped. */
@@ -126,18 +148,30 @@ const McpTool *mcp_find_tool(const McpSet *m, const char *full_name);
 
 int  mcp_resource_count(const McpSet *m);
 /* [{server, uri, name, description, mime}, ...] (owned array). */
-JVal *mcp_resources_json(const McpSet *m);
+JVal *mcp_resources_json(McpSet *m);
 /* [{server, name, description, arguments}, ...] (owned array). */
-JVal *mcp_prompts_json(const McpSet *m);
+JVal *mcp_prompts_json(McpSet *m);
 /* Run prompts/get and flatten the returned messages into text (malloc'd).
  * Validates the prompt's required arguments and refuses disabled or
  * disconnected servers. args_json is a JSON object (NULL/"" = {}). */
 int mcp_get_prompt(McpSet *m, const char *server, const char *name,
                    const char *args_json, char **out, char *err, size_t errn);
 
-/* [{name, scope, command, disabled, alive, initialized, tools, resources}]
- * for the /mcp status view (owned array). */
-JVal *mcp_status_json(const McpSet *m);
+/* [{name, scope, type, command, disabled, pending, connecting, alive,
+ * initialized, tools, resources, prompts, project, origin, where, problem}]
+ * for the /mcp status view (owned array). No value of a variable or header. */
+JVal *mcp_status_json(McpSet *m);
+
+/* What may be shown of a server: its command line or address as the file has
+ * it, ${VAR} by name, without the query of an address (malloc'd). */
+char *mcp_cfg_shown(const McpServerCfg *c);
+
+/* The person lets a remote server of the project connect: exactly this entry,
+ * at the host that it now names. It is remembered in
+ * ~/.config/fdx/mcp-approved.json. A host name that leads to an internal
+ * address needs allow_private as well; err then says so. */
+int mcp_approve(McpSet *m, const char *server, int allow_private,
+                char *err, size_t errn);
 
 /* Reconnect one configured server (stop, clear its catalog, start,
  * initialize, list tools/resources). 0 on success. Like mcp_set_disabled()
@@ -169,6 +203,14 @@ int mcp_call_tool_cancel(McpSet *m, const char *full_name, const char *args_json
 /* Bounded one-line argument preview for the approval card (malloc'd; UTF-8
  * safe cut with an ellipsis and the original byte count). */
 char *mcp_preview_args(const char *args, size_t max);
+
+/* write() to a pipe that never lets a closed one kill the caller, and gives up
+ * after timeout_ms or a cancel. 0 = all written; `done` counts the bytes. */
+int mcp_pipe_write(int fd, const char *buf, size_t n, int timeout_ms,
+                   volatile int *cancel, size_t *done);
+
+/* Exposed for tests: does an address match a serverUrl pattern? */
+int mcp_url_matches(const char *pattern, const char *url, int deny);
 
 /* Exposed for tests: replace characters outside [A-Za-z0-9_-] with '_'. */
 void mcp_sanitize_name(const char *in, char *out, size_t n);

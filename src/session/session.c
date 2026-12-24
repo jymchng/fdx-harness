@@ -348,6 +348,8 @@ int sess_run(FdxSession *s) {
 
     /* ---- MCP servers (stdio discovery + tool calls through the engine) ---- */
     s->mcp = mcp_set_new();
+    s->mcp->print_mode = s->print_mode;
+    s->mcp->untrusted = s->cfg.project_level < PROJECT_TRUSTED;
     /* a server is a command to start: not from a directory nobody trusted */
     mcp_config_load(s->mcp, s->cfg.project_level >= PROJECT_PRINT ? s->project : NULL);
     {
@@ -355,7 +357,7 @@ int sess_run(FdxSession *s) {
          * and starts one that has exited again when it is needed */
         s->mcp->restart = s->print_mode;
         int mtools = mcp_discover(s->mcp, s->print_mode ? mcp_start_timeout(FDX_MCP_PRINT_TIMEOUT_MS) : 0);
-        log_msg(LOG_INFO, "MCP: %d configured server(s), %d tool(s)",
+        log_msg(LOG_INFO, "MCP: %d configured server(s), %d tool(s) so far",
                 s->mcp->n, mtools);
     }
     engine_set_mcp(s->eng, session_mcp_call, session_mcp_tools, s);

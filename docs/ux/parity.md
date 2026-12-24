@@ -262,14 +262,18 @@ Card 362 is changing this part; the state before it:
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
 | Servers over stdio, called by the model | same | `test_mcp`, goldens 43 to 45 |
-| HTTP, SSE, WebSocket | missing | card 371 |
+| HTTP (`http`, `streamable-http`), SSE | partly | `test_http_transports`, `test_http_failures`, `docs/evidence/card-371`; one call at a time for each server; notifications outside an answer are not read |
+| WebSocket | missing | named as not supported by `/mcp` and `fdx mcp list` |
+| Approval of a project's servers | partly | remote ones: `/mcp approve` and `test_http_approval`; servers started as a command run once the folder is trusted; card 366 |
+| `-p` loads a project's servers without asking | partly | stricter for remote ones: an internal address needs an approval first, and in a folder that is not trusted no variable that looks like a secret is filled in |
 | OAuth, `headersHelper` | missing | card 386 |
-| Scopes: local, project (`.mcp.json`), person | partly | only the settings files of fdx (`src/agent/mcp.c:175`); cards 366 and 371 |
-| `${VAR}` in the configuration | missing | card 371 |
+| Scopes: local, project (`.mcp.json`), person | partly | only the settings files of fdx; `local` is `projects["<path>"].mcpServers` in the person's file, `test_own_local_scope`; no `.mcp.json`: card 366 |
+| `${VAR}` in the configuration | same | `test_variables`; the list of names withheld from remote servers is fdx's own, as the documentation gives only examples |
 | Enabling and disabling a server | partly | see card 373 |
 | Prompts as commands | same | goldens 61 and 62 |
-| Resources, `@server:resource` | partly | listed (`src/agent/mcp.c:592`), not read; card 371 |
-| Changed tool lists, elicitation, reconnecting by itself | missing | reconnecting by hand with `/mcp`; card 371 |
+| Resources, `@server:resource` | partly | listed (`test_discovery`), not read; card 371 |
+| Reconnecting by itself | partly | three more tries at the start, and the next call connects anew; no tries in the background (`test_http_session_lost`) |
+| Changed tool lists, elicitation | missing | card 371 |
 | Limits: `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT`, `MAX_MCP_OUTPUT_TOKENS` | partly | the first two; a result is cut at 50,000 characters, not saved; card 379 |
 | Tool search | missing | tools over 128 are left out for OpenAI-compatible providers; card 384 |
 | MCP tasks, channels, skills from servers, the program itself as a server | missing | |
@@ -365,7 +369,7 @@ Places: Claude Code reads `~/.claude/settings.json`, `.claude/settings.json`,
 | `statusLine` | missing | card 378 |
 | `permissions.additionalDirectories` | partly | read when a session starts, not again while it runs; `test_added_folder_of_a_project` |
 | `disableAutoMode`, `permissions.denyInsteadOfPrompting`, `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories` | partly | added folders count as working directories; a refusal in place of a question needs an open interface; `tests/test_print_mode.py`, `tests/pty_daily_use.py` |
-| `allowedMcpServers`, `deniedMcpServers` | partly | no variables in `serverCommand`; `serverUrl` matches nothing, as there are no remote servers; `tests/test_mcp.c` |
+| `allowedMcpServers`, `deniedMcpServers` | partly | no variables in the entries; `serverUrl` with the documented patterns; `test_server_lists`, `test_url_patterns` |
 | `sandbox` with all its keys, `availableModels`, `availableModelsMatch`, `deniedModels`, `enforceAvailableModels`, `skillOverrides` | missing | named with a warning when set (`UNREAD` in `src/config.c`); `sandbox.failIfUnavailable` stops the start |
 | `disableAllHooks`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | missing | card 362 |
 | `disabledMcpjsonServers` | missing | fdx reads no `.mcp.json`; card 366 |
@@ -426,7 +430,7 @@ is likely to set.
 | `CLAUDE_CONFIG_DIR` | missing | card 366 |
 | `CLAUDE_CODE_EFFORT_LEVEL` | missing | card 372 |
 | `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | missing | always 8192 (`src/agent/provider_http.c:55`); card 379 |
-| `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT` | partly | default 30 s with `-p`, 5 s in a session; card 379 |
+| `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT` | partly | default 30 s for remote servers and with `-p`, 5 s for a command in a session; card 379 |
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `API_TIMEOUT_MS` | missing | card 379 |
 | `ENABLE_TOOL_SEARCH` | missing | card 384 |
 | `NO_COLOR`, `EDITOR`, `VISUAL` | same | `src/app.c:2617` |

@@ -208,10 +208,13 @@ The two files in `<project>/.fdx` come with the project, so what they may do dep
 | | not trusted, a session | not trusted, `fdx -p` | trusted |
 | --- | --- | --- | --- |
 | `deny` and `ask` rules, switches turned off, theme, model | yes | yes | yes |
-| `env`, provider, base URL, key variable, MCP servers | no | yes | yes |
+| `env`, provider, base URL, key variable, MCP servers started as a command | no | yes | yes |
+| MCP servers over HTTP | no | yes, named on stderr | after you approved each of them |
 | `allow` rules, `autoApprove*`, `network`, `defaultMode`, `trustProjectHooks`, key bindings | no | no, with a warning | yes |
 
 `<project>/.fdx/settings.json` never starts a session in `auto` or `bypassPermissions` mode. `env` in either file cannot set the variables that decide what fdx trusts or where it finds your own files.
+
+**Run `fdx -p` only in folders you trust.** It cannot ask, so, like Claude Code, it uses the project's settings without a question: it starts the MCP servers they name and connects to those over HTTP.
 
 `themes` adds user palettes to the theme picker (live preview, then persisted like a built-in). In the picker, `n` creates a theme, `c` clones the selected one, `e` edits a custom theme (↑/↓ role, ←/→ or Enter color, `s` save), `r` renames and `d` deletes after confirmation; built-ins stay read-only. Roles are `text`, `dim`, `accent`, `success`, `error`, `warning`, `permission`, `plan` and `mention`; colors are `default`, `gray`, `cyan`, `green`, `red`, `yellow`, `blue`, `magenta` (or 0-7). Missing roles inherit the dark defaults, and an invalid role/color skips that theme.
 
@@ -281,11 +284,29 @@ Other settings of Claude Code that restrict something. A project's file can add 
 | `permissions.denyInsteadOfPrompting` (not from a project) | what would ask is refused and the turn goes on; the model has no `AskUserQuestion` and `ExitPlanMode` |
 | `permissions.blockReadsOutsideWorkingDirectories` | a command that may read outside the project, or that fdx cannot follow, asks in every mode, whatever the rules allow; the file tools never leave the project |
 | `permissions.blockWritesOutsideWorkingDirectories` | the file tools never leave the project; with this they do not change a `settings.json` or `settings.local.json` in `.fdx` or `.claude` either. It does not limit commands |
-| `allowedMcpServers`, `deniedMcpServers` | entries `{"serverName": "x"}` and `{"serverCommand": ["cmd", "arg"]}`; the lists of all files count together, a denied server never starts, and an empty allow list leaves none |
+| `allowedMcpServers`, `deniedMcpServers` | entries `{"serverName": "x"}`, `{"serverCommand": ["cmd", "arg"]}` and `{"serverUrl": "https://*.example.com/*"}`; the lists of all files count together, a denied server never starts, and an empty allow list leaves none |
 | `disabledMcpServers` in your own settings | the server stays off, whatever a project's `enabledMcpServers` or `mcpServers` says |
 | `sandbox.enabled` with `sandbox.failIfUnavailable` | fdx has no sandbox, so it does not start |
 
 One that fdx knows and does not follow, such as `sandbox.enabled` alone, `availableModels`, `maxEffortLevel` or `skillOverrides`, is named with its file and what to do instead: when a session opens, in `/doctor`, and on stderr by `fdx -p`.
+
+### MCP servers
+
+`mcpServers` in any of the settings files, with the entries of Claude Code:
+
+```json
+{ "mcpServers": {
+    "files": { "command": "npx", "args": ["-y", "some-server"], "env": { "ROOT": "${HOME}/notes" } },
+    "docs":  { "type": "http", "url": "https://mcp.example.com/mcp",
+               "headers": { "Authorization": "Bearer ${DOCS_KEY}" } } } }
+```
+
+- `type` is `stdio` (a command, the default), `http` (streamable HTTP, also written `streamable-http`) or `sse`. An `http` server that knows only the older transport is found all the same. Keys go into headers; `fdx mcp login` does not exist yet.
+- `${VAR}` and `${VAR:-default}` are filled in from the environment. The keys of model providers and tokens such as `GITHUB_TOKEN` and `NPM_TOKEN` are never sent to a remote server: copy one into a variable of your own if a server is to have it. `/mcp`, `fdx mcp list` and the log show a variable by its name and a header without its value.
+- Servers that only you use in one project belong in your own `~/.config/fdx/settings.json`, under `"projects": { "/path/of/the/project": { "mcpServers": ... } }`.
+- A remote server connects in the background: one that is away does not hold up the start. It gets three more tries, and later calls connect anew. `MCP_TIMEOUT` (30 s) limits the connection, `MCP_TOOL_TIMEOUT` a call, and a call without a sign of life for five minutes ends (`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`, in ms, 0 for never).
+- **A remote server in a file of the project** is not contacted before you approve it: `/mcp` names its host, and says when that is on this machine or in the private network; `/mcp approve <name>` lets it connect, `/mcp disable <name>` refuses. The approval holds for this entry at this host and is asked again when either changes. `fdx -p` connects without asking and names the server on stderr, except for one at an internal address that you have not approved, and one that you refused. In a folder that you do not trust, `fdx -p` also leaves out variables whose names look like secrets.
+- Redirects are followed only at the same scheme, host and port.
 
 **Hooks** use the Claude Code `"hooks"` block in the same settings files: matcher groups per lifecycle event (`PreToolUse`, `PostToolUse`, `Stop`, ...), a regex matcher on the tool name, and `command` hooks with an optional `timeout` in seconds. Commands get a JSON payload on stdin and follow the exit-code contract (0 proceed, 2 block with stderr fed back to the model, other non-zero warn). Project and local hooks stay disabled until trusted with `"trustProjectHooks": true` (or `FDX_TRUST_PROJECT_HOOKS=1`); `/hooks` lists what is configured. Full reference: `docs/ux/hooks-reference.md`.
 

@@ -1699,7 +1699,8 @@ int perm_is_settings_file(const char *root, const char *path) {
             /* the person's own: in reach once their folder was added */
             hit = ((json || !strcasecmp(base, "/settings.local.json")) &&
                    (ends_in(norm, n, ".fdx") || ends_in(norm, n, ".claude"))) ||
-                  ((json || !strcasecmp(base, "/config.toml") || !strcasecmp(base, "/trust.json")) &&
+                  ((json || !strcasecmp(base, "/config.toml") || !strcasecmp(base, "/trust.json") ||
+                    !strcasecmp(base, "/mcp-approved.json")) &&
                    ends_in(norm, n, ".config/fdx"));
         }
         static const char *const NAMED[] = { "FDX_SETTINGS", "FDX_CONFIG", "FDX_TRUST_FILE" };
