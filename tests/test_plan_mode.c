@@ -122,9 +122,9 @@ static void test_gate(void) {
     snprintf(lead->name, sizeof lead->name, "lead");
     mgr_set_role(lead, ROLE_LEAD, CAP_DEFAULT);
     /* an always-allow entry for a write target: plan mode must still refuse */
-    char key[512];
-    perm_remember_key("create", "always.txt", key, sizeof key);
+    char *key = perm_remember_key("create", "always.txt");
     mgr_always_add(&mgr, key);
+    free(key);
     mgr_set_mode(&mgr, AGM_PLAN);
 
     Engine e;
@@ -178,6 +178,16 @@ static void test_gate(void) {
     CHECK(wait_finished(lead, 20000) == AG_DONE);
     snprintf(path, sizeof path, "%s/d.txt", proj);
     CHECK(access(path, F_OK) == 0);
+
+    /* a failing session tool and a skill call: both read freed or unset
+     * memory once, which `make asan` shows */
+    mgr_reap_finished(&mgr);
+    queue_prompt(lead, "probe local_fdx_session {\"action\":\"none\"}");
+    queue_prompt(lead, "probe Skill {\"skill\":\"no-such-skill-here\",\"args\":\"x\"}");
+    engine_start(&mgr, lead);
+    CHECK(wait_finished(lead, 20000) == AG_DONE);
+    CHECK(conv_count(lead, "probe local_fdx_session:") == 1);
+    CHECK(conv_count(lead, "unknown skill 'no-such-skill-here'") == 1);
 
     engine_free(&e);
     mgr_free(&mgr);

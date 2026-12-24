@@ -679,9 +679,8 @@ int perm_risk_level(const char *tool, const char *arg, int destructive) {
     return 0;
 }
 
-void perm_remember_key(const char *tool, const char *arg, char *buf, size_t n) {
-    if (!buf || !n) return;
-    snprintf(buf, n, "%s:%s", tool ? tool : "", arg ? arg : "");
+char *perm_remember_key(const char *tool, const char *arg) {
+    return xstrdupf("%s:%s", tool ? tool : "", arg ? arg : "");
 }
 
 int perm_allows(const Config *cfg, PermClass cls) {
@@ -765,32 +764,32 @@ void approval_free(Approval *a) {
  * and the Claude Code aliases (Bash, Read, Edit, Write, Task, WebFetch).
  * Evaluation is deny -> ask -> allow, first match wins. */
 
+/* Going back to the last `*` is enough, so the time stays bounded by the two
+ * lengths: the text is a whole command and can be long. */
 static int glob_match(const char *pat, const char *txt) {
-    while (*pat) {
+    const char *star = NULL, *mark = NULL;
+    for (;;) {
         if (pat[0] == ':' && pat[1] == '*') {
             /* Claude Code's legacy "command:*" form: matches the command and
              * any trailing arguments, but not a longer command word. */
-            return !*txt || isspace((unsigned char)*txt);
-        }
-        if (*pat == '*') {
-            while (*pat == '*') pat++;
+            if (!*txt || isspace((unsigned char)*txt)) return 1;
+        } else if (*pat == '*') {
+            star = ++pat;
+            mark = txt;
+            continue;
+        } else if (*pat == *txt) {
             if (!*pat) return 1;
-            for (const char *t = txt;; t++) {
-                if (glob_match(pat, t)) return 1;
-                if (!*t) return 0;
-            }
+            pat++; txt++;
+            continue;
         }
-        if (!*txt || *pat != *txt) return 0;
-        pat++; txt++;
+        if (!star || !*mark) return 0;
+        pat = star;
+        txt = ++mark;
     }
-    return *txt == 0;
 }
 
 static int glob_match_ci(const char *pat, const char *txt) {
-    char p[FDX_PERM_RULE_MAX], t[FDX_PERM_RULE_MAX];
-    snprintf(p, sizeof p, "%s", pat ? pat : "");
-    snprintf(t, sizeof t, "%s", txt ? txt : "");
-    char *lp = str_lower(p), *lt = str_lower(t);
+    char *lp = str_lower(pat), *lt = str_lower(txt);
     int r = glob_match(lp, lt);
     free(lp); free(lt);
     return r;
@@ -835,7 +834,8 @@ static char *invocation_text(const char *tool, const char *arg) {
     if (!arg) arg = "";
     if (!strncmp(tool, "git.", 4))
         return xstrdupf("git %s%s%s", tool + 4, *arg ? " " : "", arg);
-    if (!strcmp(tool, "git")) return xstrdupf("git%s%s", *arg ? " " : "", arg);
+    if (!strcmp(tool, "git"))
+        return xstrdupf("git%s%s", *arg ? " " : "", arg);
     return xstrdup(arg);
 }
 

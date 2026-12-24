@@ -900,9 +900,9 @@ static int eng_skill_tool(EngCtx *c, const char *args, char **out, size_t *outle
     JVal *in = args && *args ? j_parse(args, strlen(args)) : NULL;
     const char *name = in ? j_as_str(j_obj_get(in, "skill"), "") : "";
     const char *sargs = in ? j_as_str(j_obj_get(in, "args"), "") : "";
-    j_free(in);
     char err[192] = "";
     char *text = skills_invoke(c->a->root, name, sargs, err, sizeof err);
+    j_free(in);                     /* name and sargs point into it */
     if (!text) {
         *fail = 1;
         *out = xstrdup(err[0] ? err : "Skill failed");
@@ -1038,10 +1038,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                            !strcmp(name, "lint.run") || !strcmp(name, "format.run") ||
                            !strcmp(name, "diagnostics.collect") ||
                            !strncmp(name, "git.", 4));
-        /* never shortened: two long commands must not share a key */
-        size_t key_size = strlen(name) + (p ? strlen(p) : 0) + 2;
-        char *remember_key = xmalloc(key_size);
-        perm_remember_key(name, p, remember_key, key_size);
+        char *remember_key = perm_remember_key(name, p);
         int allowed = (in_own_workspace && cls == PC_WRITE && !destructive) ||
                       allowlisted ||
                       (plan_read_only && !destructive && !network &&
@@ -1105,8 +1102,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             char *feedback = NULL;
             int ok = request_approval(c, name, title, p, reason.s, preview,
                                       destructive, remember_key, &feedback);
-            free(remember_key);
             free(preview);
+            free(remember_key);
+            remember_key = NULL;
             sb_free(&reason);
             if (!ok) {
                 *fail = 1;
@@ -1132,6 +1130,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                 return 0;
             }
         }
+        free(remember_key);
     }
 
     /* --- activity bookkeeping --- */
@@ -1167,7 +1166,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
 
     /* --- execute --- */
     ProcMgr *pm = a->mgr->eng ? engine_procmgr(a->mgr->eng) : NULL;
-    ToolResult tr;
+    ToolResult tr = { 0 };
     if (!strcmp(name, "list")) tr = tool_list_dir(root, p);
     else if (!strcmp(name, "read")) tr = tool_read_file(root, p);
     else if (!strcmp(name, "search")) tr = tool_search_content(root, p, NULL);

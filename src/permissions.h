@@ -58,8 +58,10 @@ int perm_command_inside(const char *command, const char *root);
  * 2 command/network, 3 destructive. */
 int perm_risk_level(const char *tool, const char *arg, int destructive);
 /* Session "don't ask again" key for one invocation ("tool:argument"),
- * shared by the permission gate and the approval that remembers it. */
-void perm_remember_key(const char *tool, const char *arg, char *buf, size_t n);
+ * shared by the permission gate and the approval that remembers it.
+ * Returns an owned string: a cut key would also allow every other command
+ * that starts the same way. */
+char *perm_remember_key(const char *tool, const char *arg);
 
 typedef struct Approval {
     char *tool;     /* fdx tool name that triggered it ("run", "create", ...) */
