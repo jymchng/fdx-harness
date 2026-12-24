@@ -71,47 +71,77 @@ static int valid_tag(const char *tag) {
     return 1;
 }
 
+/* The download URL of a file that is there: GitHub lists one that is still
+ * being uploaded too, with another state. */
+static const char *asset_url(JVal *release, const char *name) {
+    JVal *assets = j_obj_get(release, "assets");
+    if (!assets || assets->t != J_ARR) return NULL;
+    for (size_t i = 0; i < assets->n; i++) {
+        JVal *item = assets->items[i];
+        if (!item || item->t != J_OBJ) continue;
+        if (strcmp(j_as_str(j_obj_get(item, "name"), ""), name)) continue;
+        if (strcmp(j_as_str(j_obj_get(item, "state"), "uploaded"), "uploaded")) return NULL;
+        const char *url = j_as_str(j_obj_get(item, "browser_download_url"), "");
+        return strncmp(url, "https://", 8) == 0 ? url : NULL;
+    }
+    return NULL;
+}
+
+/* 0 = usable, 1 = no file for this platform or no checksums (tag and version
+ * are set all the same), -1 = not a release */
+static int read_release(JVal *release, const char *os, const char *arch, UpdateRelease *out) {
+    memset(out, 0, sizeof *out);
+    if (!release || release->t != J_OBJ) return -1;
+    const char *tag = j_as_str(j_obj_get(release, "tag_name"), "");
+    if (!valid_tag(tag)) return -1;
+    snprintf(out->tag, sizeof out->tag, "%s", tag);
+    snprintf(out->version, sizeof out->version, "%s", tag[0] == 'v' || tag[0] == 'V' ? tag + 1 : tag);
+    snprintf(out->asset, sizeof out->asset, "fdx-%s-%s.tar.gz", os, arch);
+    const char *url = asset_url(release, out->asset);
+    if (!url || strlen(url) >= sizeof out->url || !asset_url(release, "SHA256SUMS")) return 1;
+    snprintf(out->url, sizeof out->url, "%s", url);
+    return 0;
+}
+
 int update_parse_release(const char *json, const char *os, const char *arch,
                          UpdateRelease *out, char *err, size_t errn) {
     if (err && errn) err[0] = 0;
     if (!json || !out) return -1;
     JVal *root = j_parse(json, strlen(json));
-    if (!root || root->t != J_OBJ) {
-        j_free(root);
-        if (err) snprintf(err, errn, "release response is not a JSON object");
-        return -1;
-    }
-    const char *tag = j_as_str(j_obj_get(root, "tag_name"), "");
-    if (!valid_tag(tag)) {
-        j_free(root);
-        if (err) snprintf(err, errn, "release has an invalid tag");
-        return -1;
-    }
-    char asset[UPDATE_ASSET_MAX];
-    snprintf(asset, sizeof asset, "fdx-%s-%s.tar.gz", os, arch);
-    JVal *assets = j_obj_get(root, "assets");
-    const char *url = NULL;
-    if (assets && assets->t == J_ARR) {
-        for (size_t i = 0; i < assets->n; i++) {
-            JVal *item = assets->items[i];
-            if (!item || item->t != J_OBJ) continue;
-            if (strcmp(j_as_str(j_obj_get(item, "name"), ""), asset)) continue;
-            url = j_as_str(j_obj_get(item, "browser_download_url"), "");
-            break;
-        }
-    }
-    if (!url || strncmp(url, "https://", 8) != 0) {
-        j_free(root);
-        if (err) snprintf(err, errn, "release has no %s asset", asset);
-        return -1;
-    }
-    memset(out, 0, sizeof *out);
-    snprintf(out->tag, sizeof out->tag, "%s", tag);
-    snprintf(out->version, sizeof out->version, "%s", tag[0] == 'v' || tag[0] == 'V' ? tag + 1 : tag);
-    snprintf(out->asset, sizeof out->asset, "%s", asset);
-    snprintf(out->url, sizeof out->url, "%s", url);
+    int rc = read_release(root, os, arch, out);
+    if (err && rc < 0)
+        snprintf(err, errn, root && root->t == J_OBJ ? "release has an invalid tag"
+                                                     : "release response is not a JSON object");
+    else if (err && rc > 0)
+        snprintf(err, errn, "%s has no %s with a checksum", out->tag, out->asset);
     j_free(root);
-    return 0;
+    return rc;
+}
+
+int update_pick_release(const char *json, const char *os, const char *arch,
+                        UpdateRelease *out, char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    if (!json || !out) return -1;
+    JVal *root = j_parse(json, strlen(json));
+    if (!root || root->t != J_ARR) {
+        j_free(root);
+        if (err) snprintf(err, errn, "release list is not a JSON array");
+        return -1;
+    }
+    int found = 0;
+    for (size_t i = 0; i < root->n; i++) {
+        UpdateRelease r;
+        if (read_release(root->items[i], os, arch, &r) != 0) continue;
+        if (j_as_bool(j_obj_get(root->items[i], "draft"), 0) ||
+            j_as_bool(j_obj_get(root->items[i], "prerelease"), 0)) continue;
+        if (found && update_semver_cmp(r.version, out->version) <= 0) continue;
+        *out = r;
+        found = 1;
+    }
+    j_free(root);
+    if (!found && err)
+        snprintf(err, errn, "no recent release has a file for %s-%s", os, arch);
+    return found ? 0 : 1;
 }
 
 int update_checksum_for(const char *sums, const char *asset, char *hex, size_t n) {
@@ -411,18 +441,51 @@ int update_cli(int argc, char **argv, const char *current_version, const char *a
     quote(api, qurl, sizeof qurl);
     char cmd[800];
     snprintf(cmd, sizeof cmd, "curl -fsSL --max-time 30 -H 'Accept: application/vnd.github+json' %s", qurl);
-    char json[262144];
-    if (run_capture(cmd, json, sizeof json) != 0) {
+    size_t json_max = 4u << 20;         /* a list of 50 releases is about 350 KB */
+    char *json = xmalloc(json_max);
+    if (run_capture(cmd, json, json_max) != 0) {
+        free(json);
         fprintf(stderr, "fdx update: could not reach GitHub (offline or rate limited)\n");
         return 1;
     }
     UpdateRelease rel;
     char err[256];
-    if (update_parse_release(json, os, arch, &rel, err, sizeof err) != 0) {
+    int got_release = update_parse_release(json, os, arch, &rel, err, sizeof err);
+    int stay = 0;                       /* nothing newer can be had now */
+    if (got_release == 1 && !requested) {
+        /* The files of some platforms follow minutes after the release, and
+         * a build can fail: take the newest release that has them, like
+         * install.sh, but never go back. */
+        char newest[UPDATE_TAG_MAX];
+        snprintf(newest, sizeof newest, "%s", rel.tag);
+        if (!force && update_semver_cmp(rel.version, current_version) <= 0) {
+            got_release = 0;
+            stay = 1;
+        } else {
+            quote("https://api.github.com/repos/jymchng/fdx-harness/releases?per_page=50",
+                  qurl, sizeof qurl);
+            snprintf(cmd, sizeof cmd, "curl -fsSL --max-time 30 -H 'Accept: application/vnd.github+json' %s", qurl);
+            if (run_capture(cmd, json, json_max) != 0) {
+                free(json);
+                fprintf(stderr, "fdx update: %s, and the list of releases could not be read\n", err);
+                return 1;
+            }
+            got_release = update_pick_release(json, os, arch, &rel, err, sizeof err);
+            if (got_release == 0) {
+                stay = update_semver_cmp(rel.version, current_version) < 0;
+                fprintf(stderr, "fdx update: %s has no file for %s-%s yet; the newest that has one is %s\n",
+                        newest, os, arch, rel.tag);
+            }
+        }
+    }
+    free(json);
+    if (got_release != 0) {
         fprintf(stderr, "fdx update: %s\n", err);
         return 1;
     }
-    UpdateDecision decision = update_decide(current_version, rel.version, force);
+    if (stay) snprintf(rel.version, sizeof rel.version, "%s", current_version);
+    UpdateDecision decision = stay ? UPDATE_UP_TO_DATE
+                                   : update_decide(current_version, rel.version, force);
     if (check_only) {
         if (json_out) {
             char line[512];
@@ -437,14 +500,15 @@ int update_cli(int argc, char **argv, const char *current_version, const char *a
         }
         return decision == UPDATE_UP_TO_DATE ? 0 : 1;
     }
-    if (decision == UPDATE_UP_TO_DATE) {
-        printf("fdx %s is up to date\n", current_version);
-        return 0;
-    }
-    if (decision == UPDATE_DOWNGRADE) {
+    /* going back takes both: the version by name, and --force */
+    if (requested && !force && update_semver_cmp(rel.version, current_version) < 0) {
         fprintf(stderr, "fdx update: %s is older than %s; pass --force to downgrade\n",
                 rel.version, current_version);
         return 1;
+    }
+    if (decision == UPDATE_UP_TO_DATE || (decision == UPDATE_DOWNGRADE && !requested)) {
+        printf("fdx %s is up to date\n", current_version);
+        return 0;
     }
     if (!assume_yes) {
         printf("Update fdx %s → %s? [y/N] ", current_version, rel.version);
@@ -493,6 +557,7 @@ int update_cli(int argc, char **argv, const char *current_version, const char *a
     }
     snprintf(cmd, sizeof cmd, "tar -xzf %s -C %s", asset_path, qtmp);
     if (run_status(cmd) != 0) { fprintf(stderr, "fdx update: could not extract %s\n", rel.asset); goto done; }
+    printf("Checksum OK\n");
 
     char dir[4096];
     install_dir(argv[0], dir, sizeof dir);
