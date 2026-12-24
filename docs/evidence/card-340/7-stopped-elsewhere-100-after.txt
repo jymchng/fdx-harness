@@ -1,0 +1,26 @@
+ ▟██████▙  fdx 4.0.126
+ █  ✻   █  Agents Hub · 1 session · 1 completed
+ ▜██████▛  /work/demo
+  Completed
+  Finished sessions wait here for review
+    ✓ session-a5c0b9cb  standin-1 · 0% ctx                                                      DONE
+      run: ls
+
+  Stopped
+  Enter starts a stopped session again
+  ❯ ■ session-897de75e  standin-1 · 0% ctx                                                   STOPPED
+      what was the word?
+
+
+
+
+
+
+
+
+
+
+
+
+
+  enter attach · space reply · tab details · ? help · ctrl+f filter · m model · ↑↓ select

@@ -1,0 +1,2 @@
+req 4 msgs 2 user the secret word is KIWI
+req 5 msgs 2 user what was the word?

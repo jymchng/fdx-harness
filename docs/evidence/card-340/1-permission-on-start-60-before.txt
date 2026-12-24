@@ -1,0 +1,26 @@
+ ▟██████▙  fdx 4.0.126
+ █  ✻   █  session-0cf0707c ! · standin-1
+ ▜██████▛  /work/demo
+
+> run: ls
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✶ Pondering… (3s)
+────────────────────────────────────────────────────────────
+> Try "how does this projec ! session-0cf0707c needs input
+────────────────────────────────────────────────────────────
+
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt

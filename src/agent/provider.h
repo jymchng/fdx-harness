@@ -75,6 +75,9 @@ typedef struct Provider {
     void (*set_autocompact)(struct Provider *p, int pct);
     /* Drop the whole model history (/clear). Returns 0 on success. */
     int (*reset)(struct Provider *p);
+    /* Replace the history with plain user/assistant turns (consumed), so a
+     * restored or rewound session tells the model what the screen shows. */
+    int (*restore)(struct Provider *p, JVal *turns);
     /* Replace the history with a model-written summary plus the most recent
      * complete turns (/compact [focus]). Fills `out` with stats and, on
      * failure, an "error" string; never leaves a partially compacted

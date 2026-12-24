@@ -21,6 +21,7 @@ show_activity = true
 [sessions]
 max_sessions = 8               # concurrent independent session processes
 max_clients_per_session = 4    # simultaneous TUI/CLI clients per session
+idle_stop_minutes = 60         # stop a finished session nobody is attached to; 0 = never
 
 [ipc]
 max_message_size = 8388608     # max framed message bytes (8 MiB, PRD 8.1)
