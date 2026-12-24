@@ -8,6 +8,7 @@
 #include "runopts.h"
 #include "agent/tool_schema.h"
 #include "engine/engine.h"
+#include "mcp_cli.h"
 #include "headless.h"
 #include "render.h"
 #include "term.h"
@@ -27,96 +28,6 @@
 #include <unistd.h>
 #include <limits.h>
 #include <signal.h>
-
-/* fdx mcp list|get: read the same mcpServers chain as a session, without
- * spawning any servers. Env values are never printed, only their names. */
-static int cmd_mcp(int argc, char **argv) {
-    const char *want = NULL;
-    int json = 0, bad = 0;
-    int get = argc > 0 && !strcmp(argv[0], "get");
-    char cwd[PATH_MAX];
-    if (!getcwd(cwd, sizeof cwd)) snprintf(cwd, sizeof cwd, ".");
-    if (argc == 1 && !strcmp(argv[0], "reset-project-choices")) {
-        if (mcp_project_reset(cwd) != 0) {
-            fprintf(stderr, "fdx: could not write ~/.config/fdx/mcp-approvals.json\n");
-            return 1;
-        }
-        printf("fdx asks again about the servers in %s/.mcp.json.\n", cwd);
-        return 0;
-    }
-    if (argc > 0 && !get && strcmp(argv[0], "list")) bad = 1;
-    for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--json")) json = 1;
-        else if (get && !want && argv[i][0] != '-') want = argv[i];
-        else bad = 1;
-    }
-    if (bad || (get && !(want && *want))) {
-        fprintf(stderr, "usage: fdx mcp list [--json] | fdx mcp get <name> [--json] | "
-                        "fdx mcp reset-project-choices\n");
-        return 2;
-    }
-    McpSet *set = mcp_set_new();
-    mcp_config_load(set, cwd);
-
-    if (json) {
-        JVal *arr = j_arr();
-        for (int i = 0; i < set->n; i++) {
-            McpServerCfg *cfg = &set->srv[i].cfg;
-            if (want && strcmp(cfg->name, want)) continue;
-            JVal *o = j_obj();
-            j_obj_set(o, "name", j_str(cfg->name));
-            j_obj_set(o, "scope", j_str(cfg->scope));
-            /* one that needs a yes as it is written: ${TOKEN} is a name */
-            JVal *entry = cfg->entry ? j_parse(cfg->entry, strlen(cfg->entry)) : NULL;
-            const JVal *written = j_obj_get(entry, "args");
-            j_obj_set(o, "command", j_str(j_as_str(j_obj_get(entry, "command"), cfg->command)));
-            JVal *args = j_arr();
-            for (int k = 0; !entry && k < cfg->nargs; k++) j_arr_add(args, j_str(cfg->args[k]));
-            for (size_t k = 0; k < j_arr_len(written); k++)
-                j_arr_add(args, j_str(j_as_str(j_arr_get(written, k), "")));
-            j_obj_set(o, "args", args);
-            j_free(entry);
-            JVal *env = j_arr();
-            for (int k = 0; k < cfg->nenv; k++) {
-                char key[128];
-                snprintf(key, sizeof key, "%s", cfg->env[k]);
-                char *eq = strchr(key, '=');
-                if (eq) *eq = 0;
-                j_arr_add(env, j_str(key));      /* names only: never values */
-            }
-            j_obj_set(o, "env_keys", env);
-            j_obj_set(o, "disabled", j_bool(cfg->disabled));
-            j_obj_set(o, "pending", j_bool(cfg->pending));
-            j_obj_set(o, "rejected", j_bool(cfg->rejected));
-            j_arr_add(arr, o);
-        }
-        int found = j_arr_len(arr) > 0;
-        char *dump = j_dump(arr);
-        printf("%s\n", dump);
-        free(dump);
-        j_free(arr);
-        mcp_set_free(set);
-        return found || !want ? 0 : 1;
-    }
-
-    int shown = 0;
-    for (int i = 0; i < set->n; i++) {
-        McpServerCfg *cfg = &set->srv[i].cfg;
-        if (want && strcmp(cfg->name, want)) continue;
-        if (shown == 0) printf("%-20s %-8s %s\n", "NAME", "SCOPE", "COMMAND");
-        shown++;
-        char *name = utf8_visible(cfg->name), *cmd = mcp_command_text(cfg, 0);
-        printf("%-20s %-8s %s%s\n", name, cfg->scope, cmd,
-               cfg->pending ? " (pending approval: start fdx here)" : cfg->rejected ? " (rejected)"
-               : cfg->disabled ? " (disabled)" : "");
-        free(name);
-        free(cmd);
-    }
-    if (!shown && want) printf("No MCP server named '%s'.\n", want);
-    else if (!shown) printf("No MCP servers configured.\n");
-    mcp_set_free(set);
-    return shown > 0 || !want ? 0 : 1;
-}
 
 static void usage(void) {
     fprintf(stderr,
@@ -183,8 +94,10 @@ static void usage(void) {
         "  fdx agents [--json]          same listing under the reference's name\n"
         "  fdx mcp list|get [<name>] [--json]\n"
         "                               show the configured MCP servers (starts none)\n"
-        "  fdx mcp reset-project-choices\n"
-        "                               ask again about the servers in .mcp.json\n"
+        "  fdx mcp add [-s local|project|user] [-t stdio|http|sse] [-e K=V] [-H 'N: V']\n"
+        "              <name> <url> | <name> -- <command> [args...]\n"
+        "  fdx mcp add-json <name> '<json>'|-  ·  fdx mcp remove <name> [-s <scope>]\n"
+        "  fdx mcp reset-project-choices  ask again about this folder's .mcp.json\n"
         "  fdx session create [--project DIR] [--task \"...\"] [--model M]\n"
         "                     [--permission-mode MODE] [--json]\n"
         "                               start a detached session (also: session spawn)\n"
@@ -1050,13 +963,15 @@ static void mcp_prompt(App *ap) {
     for (int i = 0; i < set->n && !stop; i++) {
         const McpServerCfg *c = &set->srv[i].cfg;
         if (!c->ask) continue;
-        int choice = all && c->shared ? 1 : -1;
+        const char *where = mcp_where(c, 1);
+        int choice = all && c->shared && !*where ? 1 : -1;
         Sb others; sb_init(&others);
         for (int k = i + 1; c->shared && k < set->n; k++)
             if (set->srv[k].cfg.ask && set->srv[k].cfg.shared)
                 sb_addf(&others, "%s%s", others.len ? ", " : "", set->srv[k].cfg.name);
         ap->state = ST_MCP_ASK;
         ap->mcp_ask = c;
+        ap->mcp_ask_where = where;
         ap->mcp_ask_others = others.len ? utf8_visible(others.s) : NULL;
         ap->mcp_ask_sel = 0;
         int options = ap->mcp_ask_others ? 3 : 2;
@@ -1074,8 +989,9 @@ static void mcp_prompt(App *ap) {
             else if (k.code == K_ESC || k.code == CTRL_KEY('c')) stop = 1;
             else if (k.code == K_ENTER) choice = ap->mcp_ask_sel;
         }
-        if (choice == 2) all = 1;   /* as they are now: a later change asks again */
-        if (choice >= 0 && mcp_project_choose(ap->root, c, choice > 0, 0) != 0) failed = 1;
+        if (choice == 2) all = 1;   /* as they are now: a later change asks again, and so does
+                                     * a server on this machine or in the private network */
+        if (choice >= 0 && mcp_project_choose(ap->root, c, choice > 0, *where != 0) != 0) failed = 1;
         free(ap->mcp_ask_others);
         ap->mcp_ask_others = NULL;
         sb_free(&others);
@@ -1553,7 +1469,7 @@ static int run_command(int argc, char **argv) {
         if (argc > 1) { fprintf(stderr, "usage: fdx doctor\n"); return 2; }
         return cmd_doctor();
     }
-    if (!strcmp(cmd, "mcp")) return cmd_mcp(argc - 1, argv + 1);
+    if (!strcmp(cmd, "mcp")) return mcp_cli(argc - 1, argv + 1);
     if (!strcmp(cmd, "auth")) return auth_cli(argc, argv);     /* no session runtime needed */
     if (!strcmp(cmd, "trust")) return trust_cli(argc, argv);
 

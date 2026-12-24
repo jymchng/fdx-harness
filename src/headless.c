@@ -856,6 +856,24 @@ static void end_session(Run *r, SessionManager *mgr) {
     if (r->session_id[0] && !r->shared) smgr_stop(mgr, r->session_id, 5000);
 }
 
+/* Says which remote server of the project this run cannot reach, and which
+ * server does not get a variable that its entry names. */
+static void tell_project_servers(TuiSession *t) {
+    int ok = 0;
+    JVal *st = NULL;
+    if (ipc_client_request(t->cl, "mcp.status", j_obj(), 3000, &ok, &st) == 0 && ok)
+        for (size_t i = 0; i < j_arr_len(st); i++) {
+            JVal *s = j_arr_get(st, i);
+            const char *origin = j_as_str(j_obj_get(s, "origin"), ""), *why = j_as_str(j_obj_get(s, "problem"), "");
+            int project = j_as_bool(j_obj_get(s, "project"), 0);
+            if (*origin && !j_as_bool(j_obj_get(s, "disabled"), 0) &&
+                ((project && !j_as_bool(j_obj_get(s, "alive"), 0)) || j_as_bool(j_obj_get(s, "withheld"), 0)))
+                fprintf(stderr, "fdx: warning: MCP server '%s'%s (%s): %s\n", j_as_str(j_obj_get(s, "name"), ""),
+                        project ? " of this project" : "", origin, *why ? why : "not connected");
+        }
+    j_free(st);
+}
+
 static int open_session(Run *r, SessionManager *mgr) {
     const HeadlessOpts *o = r->o;
     char id[FDX_SESSION_ID_LEN + 1] = "";
@@ -1139,11 +1157,13 @@ int headless_main(const char *project, const char *prompt_arg,
                             "%s not used; see `fdx trust grant`\n",
                     eff.project_held, eff.project_held == 1 ? "" : "s",
                     eff.project_held == 1 ? "is" : "are");
-        char *unasked = mcp_unasked(proj, !trusted);
-        if (unasked && trusted)
+        char *unasked = mcp_unasked(proj, !trusted, 1);
+        if (unasked)
             fprintf(stderr, "fdx: warning: MCP servers of this project that you have not approved "
                             "start without a question: %s\n", unasked);
-        else if (unasked)
+        free(unasked);
+        unasked = trusted ? NULL : mcp_unasked(proj, 1, 0);
+        if (unasked)
             fprintf(stderr, "fdx: warning: not started from .mcp.json: %s (this directory has not "
                             "been trusted; see `fdx trust grant`)\n", unasked);
         free(unasked);
@@ -1190,6 +1210,7 @@ int headless_main(const char *project, const char *prompt_arg,
         return rc;
     }
 
+    tell_project_servers(r.t);
     char why[400] = "";
     if (tui_add_env_dirs(r.t, why, sizeof why) != 0) {
         fprintf(stderr, "fdx: --add-dir: %s\n", why);

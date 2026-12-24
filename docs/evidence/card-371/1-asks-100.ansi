@@ -1,0 +1,34 @@
+[1m[36m✻ fdx[0m                                                  [90m/home/me/docs-site
+[39m
+  [1mNew MCP server in .fdx/settings.json: docs[0m
+  [2m[90m/home/me/docs-site[0m
+
+  This project wants to connect to http://127.0.0.1:3000
+  [1m[33mThis address is on this machine.[0m
+    [36mhttp://127.0.0.1:3000/mcp, with the headers X-Key. It gets the value of DOCS_KEY[39m
+
+  [2m[90mYour answer holds until this entry changes.[0m
+
+  [36m❯ [1m[39mContinue without this server[0m
+  [36m  [39mUse this server
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m[90m  ↑↓ select · enter confirm · esc ask me later[0m

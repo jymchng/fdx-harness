@@ -131,8 +131,8 @@ are set with `fdx auth`.
 | `claude attach`, `logs`, `stop`, `respawn` | partly | `fdx session attach`, `logs`, `stop`, `restart` |
 | `claude rm`, `claude purge` | missing | |
 | `claude auth login`, `logout`, `status` | partly | `fdx auth set`, `login`, `remove`, `status`, for any provider (`test_auth`) |
-| `claude mcp list`, `get`, `reset-project-choices` | same | `tests/pty_mcp_json.py` |
-| `claude mcp add`, `add-json`, `remove` | missing | run: usage, exit code 2; card 371 |
+| `claude mcp list`, `get`, `reset-project-choices` | partly | `list` and `get` read the configuration and do not connect; `src/mcp_cli.c`, `tests/pty_mcp_json.py` |
+| `claude mcp add`, `add-json`, `remove` | partly | `--scope`, `--transport`, `--env`, `--header`; no OAuth options (card 386); `mcp_from_the_shell` |
 | `claude mcp login`, `logout` | missing | card 386 |
 | `claude doctor` | partly | `fdx doctor` prints the facts of `/doctor`; no checks of settings, no repairs |
 | `claude import`, `claude plugin` | missing | |
@@ -221,7 +221,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `EnterWorktree`, `ExitWorktree` | missing | card 380 |
 | `CronCreate`, `CronList`, `CronDelete`, `ScheduleWakeup`, `Monitor` | missing | card 381 |
 | `ToolSearch`, `WaitForMcpServers` | missing | card 384 |
-| `ListMcpResourcesTool`, `ReadMcpResourceTool` | missing | card 371 |
+| `ListMcpResourcesTool`, `ReadMcpResourceTool` | partly | text only: an image or other data is named, not shown; `test_mcp_resources` |
 | `LSP`, `Workflow`, `REPL`, `PushNotification` | missing | |
 | `ReportFindings` | missing | fdx keeps findings of its own reviews: `/findings` |
 | `TaskOutput` | same | removed in Claude Code; fdx collects subagents with it |
@@ -268,14 +268,19 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
 | Servers over stdio, called by the model | same | `test_mcp`, goldens 43 to 45 |
-| HTTP, SSE, WebSocket | missing | card 371 |
+| HTTP (`http`, `streamable-http`), SSE | partly | `test_http_transports`, `test_http_failures`, `docs/evidence/card-371`; one call at a time for each server |
+| WebSocket | missing | named as not supported by `/mcp` and `fdx mcp list` |
+| Approval of a project's servers | partly | each server of `.mcp.json`, and each remote one of `.fdx`, is asked about: `tests/pty_mcp_json.py`, `test_http_approval`, `docs/evidence/card-371`; the question names a private address, which the documentation does not mention; commands in `.fdx`, a place that only fdx has, run once the folder is trusted |
+| `-p` loads a project's servers without asking | same | documented (mcp page, "Project scope"): "In `claude -p` runs … Claude Code can't show that prompt: it loads project-scoped servers without asking"; each one without a yes is named on stderr. In a folder that is not trusted fdx starts none of `.mcp.json`, where Claude Code does, and no variable that looks like a secret is filled in for a remote one; `test_remote_server`, `test_mcpjson_print` |
 | OAuth, `headersHelper` | missing | card 386 |
-| Scopes: local, project (`.mcp.json`), person | partly | `.mcp.json` with approval; the other two are the settings files of fdx. with `-p` fdx "loads project-scoped servers without asking", as the MCP page of Claude Code says under "Project scope", and names on stderr those without a yes; in a folder that is not trusted it starts none, where Claude Code does; `tests/pty_mcp_json.py`, `test_mcp`; card 371 |
-| `${VAR}` in the configuration | partly | in `.mcp.json` only; `test_mcp` |
+| Scopes: local, project (`.mcp.json`), person | same | `local` is `projects["<path>"].mcpServers` in the person's file, `test_own_local_scope`; the settings files of fdx have servers too; `tests/pty_mcp_json.py` |
+| `${VAR}` in the configuration | same | `test_variables`, `test_mcpjson_variables`; the names withheld from remote servers: `mcp-reference.md`, 1.3; fdx also says which |
 | Enabling and disabling a server | partly | see card 373 |
-| Prompts as commands | same | goldens 61 and 62 |
-| Resources, `@server:resource` | partly | listed (`src/agent/mcp.c:592`), not read; card 371 |
-| Changed tool lists, elicitation, reconnecting by itself | missing | reconnecting by hand with `/mcp`; card 371 |
+| Prompts as commands | partly | `/server:prompt (MCP)` in the menu and `/mcp__server__prompt`, `mcp_in_the_prompt`; the last argument takes the rest of the line; with `-p` a prompt is plain text |
+| Resources, `@server:resource` | same | `mcp_in_the_prompt`, `test_read_resource`; plain text with `-p` |
+| Reconnecting by itself | partly | three more tries at the start, and the next call connects anew; no tries in the background (`test_http_session_lost`) |
+| Changed lists of tools, prompts and resources (`list_changed`) | same | fetched before the next request to the model, with `-p` only the tools; `test_changed_lists` |
+| Elicitation | missing | |
 | Limits: `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT`, `MAX_MCP_OUTPUT_TOKENS` | partly | the first two; a result is cut at 50,000 characters, not saved; card 379 |
 | Tool search | missing | tools over 128 are left out for OpenAI-compatible providers; card 384 |
 | MCP tasks, channels, skills from servers, the program itself as a server | missing | |
@@ -372,7 +377,7 @@ managed settings, and `/doctor` names the keys without effect.
 | `statusLine` | missing | card 378 |
 | `permissions.additionalDirectories` | partly | read when a session starts, not again while it runs; `test_added_folder_of_a_project` |
 | `disableAutoMode`, `permissions.denyInsteadOfPrompting`, `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories` | partly | added folders count as working directories; a refusal in place of a question needs an open interface; `tests/test_print_mode.py`, `tests/pty_daily_use.py` |
-| `allowedMcpServers`, `deniedMcpServers` | partly | no variables in `serverCommand`; `serverUrl` matches nothing, as there are no remote servers; `tests/test_mcp.c` |
+| `allowedMcpServers`, `deniedMcpServers` | partly | no variables in the entries; `serverUrl` with the documented patterns; `test_server_lists`, `test_url_patterns` |
 | `sandbox` with all its keys, `availableModels`, `availableModelsMatch`, `deniedModels`, `enforceAvailableModels`, `skillOverrides` | missing | named with a warning when set (`UNREAD` in `src/config.c`); `sandbox.failIfUnavailable` stops the start |
 | `disabledMcpjsonServers` | same | from any settings file; `test_mcp` |
 | `enableAllProjectMcpServers`, `enabledMcpjsonServers` | same | from your own settings only; `test_mcp`, `tests/pty_mcp_json.py` |
@@ -435,7 +440,7 @@ is likely to set.
 | `CLAUDE_CONFIG_DIR` | partly | settings, skills and commands; fdx writes nothing there |
 | `CLAUDE_CODE_EFFORT_LEVEL`, `CLAUDE_CODE_SUBAGENT_EFFORT`, `MAX_THINKING_TOKENS`, `CLAUDE_CODE_DISABLE_THINKING`, `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | same | `test_thinking.py` |
 | `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | missing | always 8192 (`src/agent/provider_http.c:55`); card 379 |
-| `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT` | partly | default 30 s with `-p`, 5 s in a session; card 379 |
+| `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT` | partly | default 30 s for remote servers and with `-p`, 5 s for a command in a session; card 379 |
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `API_TIMEOUT_MS` | missing | card 379 |
 | `ENABLE_TOOL_SEARCH` | missing | card 384 |
 | `NO_COLOR`, `EDITOR`, `VISUAL` | same | `src/app.c:2617` |

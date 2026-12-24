@@ -8,6 +8,7 @@
 #endif
 #include "render.h"
 #include "app.h"
+#include "agent/mcp_http.h"
 #include "term.h"
 #include "conversation.h"
 #include "diffutil.h"
@@ -2953,14 +2954,27 @@ static void draw_mcp_ask(App *ap, int y0, int rows) {
     int maxw = term_w() - 4, y = y0 + 1, end = y0 + rows;
     if (!c || maxw < 4) return;
     char *name = utf8_visible(c->name);
-    int program = c->command[0] != 0;            /* else a remote server */
+    int program = !c->url;                       /* else a remote server */
     char *title = xstrdupf("New MCP server in %s: %s", c->shared ? ".mcp.json" :
                            strcmp(c->scope, "local") ? ".fdx/settings.json" : ".fdx/settings.local.json", name);
     put_text(2, y++, title, FG_DEFAULT, AT_BOLD, maxw);
     put_text(2, y++, ap->root ? ap->root : "", FG_GRAY, AT_DIM, maxw);
     y++;
-    put_text(2, y++, program ? "This project wants to run a program on your computer:"
-                             : "This project wants to connect to a server:", FG_DEFAULT, 0, maxw);
+    if (program) {
+        put_text(2, y++, "This project wants to run a program on your computer:", FG_DEFAULT, 0, maxw);
+    } else {
+        /* the host that the variables of the address lead to now */
+        char *origin = mcp_http_origin(c->url);
+        char *to = xstrdupf("This project wants to connect to %s", origin ? origin : "a server");
+        put_text(2, y++, to, FG_DEFAULT, 0, maxw);
+        if (*ap->mcp_ask_where) {
+            char *where = xstrdupf("This address is on %s.", ap->mcp_ask_where);
+            put_text(2, y++, where, ux_color(UXC_WARNING), AT_BOLD, maxw);
+            free(where);
+        }
+        free(to);
+        free(origin);
+    }
     char *text = mcp_command_text(c, 1);
     size_t at = 0, n = strlen(text);
     int room = end - y - 8;                 /* the choices stay on the screen */
@@ -2977,7 +2991,7 @@ static void draw_mcp_ask(App *ap, int y0, int rows) {
             at = next;
         }
         if (row == room - 1 && at < n) {
-            snprintf(line, sizeof line, "… %zu more bytes: read .mcp.json first", n - from);
+            snprintf(line, sizeof line, "… %zu more bytes: read the file first", n - from);
             put_text(4, y++, line, ux_color(UXC_WARNING), AT_BOLD, maxw - 2);
             break;
         }
@@ -3122,7 +3136,8 @@ void ui_render(App *ap) {
     }
 
     /* notices live above the input, never on top of it */
-    draw_toasts(ap, H - footer - input_rows - status_rows);
+    ap->toast_y = H - footer - input_rows - rules - status_rows;
+    draw_toasts(ap, ap->toast_y);
     draw_footer(ap, H - footer);
     term_flip();
 }

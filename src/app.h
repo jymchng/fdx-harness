@@ -203,6 +203,7 @@ typedef struct {
     int trust_declined;              /* the user declined the trust prompt */
     const McpServerCfg *mcp_ask;     /* the project's server in question */
     char *mcp_ask_others;            /* names of those that .mcp.json has besides, or NULL */
+    const char *mcp_ask_where;      /* "this machine", "the private network" or "" */
     int mcp_ask_sel;                 /* 0 = no, 1 = yes, 2 = yes to those as well */
     int trust_parent_found;          /* an ancestor is trusted (never inherited) */
     char trust_parent[1024];         /* nearest trusted ancestor, for the explanation */
@@ -259,6 +260,7 @@ typedef struct {
     int conv_hit_y[256];       /* conversation rows -> flattened line index */
     int conv_hit_line[256];
     int conv_hit_n;
+    int toast_y;                     /* the notices are in the rows above this one */
     UxYankRing yank;           /* copied blocks/links, most recent first */
     Sb pane_copy;              /* text of the current pane for Alt+C */
     UxSelection sel;           /* visual selection over sel_text */
