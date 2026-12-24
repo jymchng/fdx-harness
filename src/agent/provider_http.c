@@ -257,7 +257,22 @@ static int curl_stream(const char *url, const char *key, int anthropic,
     close(ap[1]);
     pid_t self = getpid();
     (void)self;
+    /* Until it is curl, the child has the session's signal handlers: a SIGTERM
+     * for it (below) would be swallowed there, and the request would go on with
+     * the session waiting for it. So it comes only after they are reset. */
+    sigset_t ends, before;
+    sigemptyset(&ends);
+    sigaddset(&ends, SIGTERM);
+    sigaddset(&ends, SIGINT);
+    sigaddset(&ends, SIGHUP);
+    pthread_sigmask(SIG_BLOCK, &ends, &before);
     pid_t pid = auth_ok ? fork() : -1;
+    if (pid == 0) {
+        signal(SIGTERM, SIG_DFL);
+        signal(SIGINT, SIG_DFL);
+        signal(SIGHUP, SIG_DFL);
+    }
+    pthread_sigmask(SIG_SETMASK, &before, NULL);
     if (pid < 0) {
         close(op[0]); close(op[1]); close(ap[0]); close(tfd); close(hfd);
         return -1;

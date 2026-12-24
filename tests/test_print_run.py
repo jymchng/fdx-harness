@@ -85,6 +85,7 @@ def check(ok, what, *more):
     if not ok:
         fails.append(what)
         print("FAIL", what, *[repr(m)[:600] for m in more], flush=True)
+    return ok
 
 
 class World:
@@ -254,6 +255,16 @@ def lost_output(w):
     except subprocess.TimeoutExpired:
         p.kill(); p.communicate()
     check(p.returncode == 1 and w.gone(15), "nobody reads the output", p.returncode, w.left())
+    # the same at the worst moment: the request is just being started. The long
+    # PATH makes the search for curl take a while, as starting a program does on macOS.
+    for i in range(6):
+        r, wr = os.pipe()
+        p = w.start("-p", "hi", "--output-format", "json", mode="hang", stdout=wr,
+                    PATH="x:" * 60000 + os.environ["PATH"])
+        os.close(wr); os.close(r)
+        p.communicate(timeout=30)
+        if not check(p.returncode == 1 and w.gone(10), "stopped while the request starts", i, p.returncode, w.left()):
+            break
 
 
 def mcp(w):
