@@ -87,7 +87,8 @@ int  smgr_locate(SessionManager *m, const char *project, const char *ref, char *
 /* copy a conversation, under its id, from a folder that is gone to project */
 int  smgr_bring(const char *from_project, const char *ref, const char *project);
 /* copy a saved conversation of from_project to a new id in project (new_id
- * NULL = a random one); the original stays as it is */
+ * NULL = a random one); the original stays as it is. Its mode and todos:
+ * epersist_copy_terms() */
 int  smgr_fork(const char *from_project, const char *from, const char *project,
                const char *new_id, char *id_out);
 /* attach to a live session or start it again under the same id so its

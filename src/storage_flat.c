@@ -79,6 +79,11 @@ static void write_agent(FILE *f, Agent *a) {
             fputc('\n', f);
         }
     }
+    if (a->summary) {
+        fprintf(f, "S %d %zu\n", a->summary_from, strlen(a->summary));
+        fwrite(a->summary, 1, strlen(a->summary), f);
+        fputc('\n', f);
+    }
 }
 
 static void rewrite_locked(void) {
@@ -130,6 +135,7 @@ void storage_save_attachment(Agent *a, Msg *m, Attachment *at) {
     DIRTY = 1;
     pthread_mutex_unlock(&MX);
 }
+void storage_save_summary(Agent *a) { storage_save_agent(a); }   /* the file is written in one go */
 void storage_clear_agent(Agent *a) {
     if (a && a->mgr) G_MGR = a->mgr;
     pthread_mutex_lock(&MX);
@@ -229,6 +235,13 @@ int storage_load(AgentMgr *m) {
                 if (mm->type == MSG_ACTIVITY) { free(mm->act.detail); mm->act.detail = xstrdup(detail); break; }
             }
             free(detail);
+        } else if (line[0] == 'S' && cur) {
+            int from; size_t len;
+            if (sscanf(line, "S %d %zu", &from, &len) != 2) continue;
+            free(cur->summary);
+            cur->summary = read_payload(f, len);
+            cur->summary_from = from;
+            fgetc(f);
         } else if (line[0] == 'X' && cur && cur_msg) {
             char idbuf[64]; size_t lines, len;
             if (sscanf(line, "X %63s %zu %zu", idbuf, &lines, &len) != 3) continue;
@@ -308,6 +321,12 @@ static int read_session_summary(const char *path, const char *id, StoredSession 
             free(content);
             out->msg_count++;
             if (ts > out->last_active) out->last_active = ts;
+        } else if (line[0] == 'S') {
+            int from; size_t len;
+            if (sscanf(line, "S %d %zu", &from, &len) != 2) continue;
+            char *summary = read_payload(f, len);
+            fgetc(f);
+            free(summary);
         } else if (line[0] == 'D') {
             size_t len;
             if (sscanf(line, "D %zu", &len) != 1) continue;

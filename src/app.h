@@ -449,7 +449,7 @@ typedef struct {
     char *start_prompt;              /* first message (owned) */
     const char *start_name;          /* --name */
     const char *start_id;            /* id for a new or forked session */
-    const char *start_mode;          /* --permission-mode, for a live session */
+    const char *start_mode;          /* --permission-mode, for a resumed session */
     int start_new;                   /* start a session even without a prompt */
     int start_fork;                  /* the picker opens a copy */
     int start_resumed;               /* the options are for a resumed session */
