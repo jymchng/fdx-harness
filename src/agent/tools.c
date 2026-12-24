@@ -27,7 +27,10 @@
 #include <pthread.h>
 #include <regex.h>
 #include <arpa/inet.h>
+#include <netdb.h>
 #include <netinet/in.h>
+#include <sys/socket.h>
+#include <strings.h>
 
 #define MAX_READ_SIZE   (256 * 1024)
 #define MAX_LIST        1000
@@ -183,6 +186,10 @@ ToolResult tool_create_file(const char *root, const char *rel, const char *data)
     return rc == 0 ? tr_ok(NULL) : tr_err("cannot create file: %s", rel);
 }
 
+/* The edit tools work on C strings: a file with a NUL byte would lose
+ * everything behind it, so they refuse such a file. */
+static int is_binary(const char *data, size_t len) { return memchr(data, 0, len) != NULL; }
+
 ToolResult tool_edit_file(const char *root, const char *rel, const char *old, const char *new) {
     char *abs;
     if (tools_validate_path(root, rel, &abs) != 0)
@@ -190,6 +197,7 @@ ToolResult tool_edit_file(const char *root, const char *rel, const char *old, co
     char *data = NULL; size_t len = 0;
     if (fs_read_file(abs, &data, &len) != 0) { free(abs); return tr_err("cannot read file: %s", rel); }
     free(abs);
+    if (is_binary(data, len)) { free(data); return tr_err("%s is a binary file; edit it with a command", rel); }
     char *pos = strstr(data, old);
     if (!pos) { free(data); return tr_err("search text not found in %s", rel); }
     Sb out; sb_init(&out);
@@ -310,19 +318,40 @@ static int glob_class(const char *cls, char ch, const char **end) {
     return neg ? !matched : matched;
 }
 
+#define PATTERN_MAX 4096             /* bytes of a glob or regular expression */
+
 /* Shell-style glob: '*' and '?' stay inside one path component, "**" crosses
  * directories, '[...]' is a character class and '\' escapes. */
-static int glob_match(const char *pat, const char *s) {
+typedef struct {
+    const char *pat, *s;             /* the whole pattern and text */
+    size_t width;
+    unsigned char *seen;             /* pairs that do not match, or NULL */
+} GlobMemo;
+
+static int glob_at(GlobMemo *g, const char *pat, const char *s);
+
+/* The pairs that failed are kept: without them a pattern like *a*a*a*a*b
+ * takes a time that doubles with each star. */
+static int glob_try(GlobMemo *g, const char *pat, const char *s) {
+    if (!g->seen) return glob_at(g, pat, s);
+    unsigned char *seen = &g->seen[(size_t)(pat - g->pat) * g->width + (size_t)(s - g->s)];
+    if (*seen) return 0;
+    int hit = glob_at(g, pat, s);
+    if (!hit) *seen = 1;
+    return hit;
+}
+
+static int glob_at(GlobMemo *g, const char *pat, const char *s) {
     while (*pat) {
         if (*pat == '*') {
             int dstar = pat[1] == '*';
             const char *p = pat + 1;
             while (*p == '*') p++;
             if (dstar && *p == '/') {
-                if (glob_match(p + 1, s)) return 1;   /* double-star slash matches zero dirs */
+                if (glob_try(g, p + 1, s)) return 1;   /* double-star slash matches zero dirs */
             }
             for (const char *t = s; ; t++) {
-                if (glob_match(p, t)) return 1;
+                if (glob_try(g, p, t)) return 1;
                 if (!*t) return 0;
                 if (!dstar && *t == '/') return 0;
             }
@@ -347,6 +376,16 @@ static int glob_match(const char *pat, const char *s) {
     return *s == 0;
 }
 
+static int glob_match(const char *pat, const char *s) {
+    size_t pn = strlen(pat) + 1, sn = strlen(s) + 1;
+    int stars = 0;
+    for (const char *p = pat; *p; p++) stars += *p == '*';
+    GlobMemo g = { pat, s, sn, stars > 2 ? xcalloc(pn, sn) : NULL };
+    int hit = glob_at(&g, pat, s);
+    free(g.seen);
+    return hit;
+}
+
 /* Match a file path against a pattern: patterns with a slash match the whole
  * relative path, bare patterns match the file name at any depth (ripgrep). */
 static int glob_match_rel(const char *pattern, const char *rel) {
@@ -365,6 +404,7 @@ static int glob_hit_cmp(const void *a, const void *b) {
 
 ToolResult tool_glob(const char *root, const char *pattern, const char *base) {
     if (!pattern || !*pattern) return tr_err("empty glob pattern");
+    if (strlen(pattern) > PATTERN_MAX) return tr_err("the pattern is longer than %d bytes", PATTERN_MAX);
     char *abs = NULL;
     const char *b = (base && *base && strcmp(base, ".")) ? base : NULL;
     if (b) {
@@ -406,6 +446,60 @@ ToolResult tool_glob(const char *root, const char *pattern, const char *base) {
     return tr_ok(out.s);
 }
 
+/* regcomp() writes out each x{m,n} m to n times, nested ones multiplied, and
+ * calls itself for each parenthesis: a short pattern can take all memory or
+ * the whole stack. This counts the characters it would have to write. */
+static int regex_too_heavy(const char *p) {
+    enum { DEPTH = 100, WEIGHT = 20000 };
+    long sum[DEPTH + 1] = { 0 }, last[DEPTH + 1] = { 0 };
+    int d = 0;
+    for (; *p; p++) {
+        if (*p == '(') {
+            if (d == DEPTH) return 1;
+            d++;
+            sum[d] = last[d] = 0;
+            continue;
+        }
+        if (*p == ')' && d) {
+            long w = sum[d] + last[d] + 1;
+            d--;
+            sum[d] += last[d];
+            last[d] = w;
+        } else if (*p == '{' && p[1] >= '0' && p[1] <= '9') {
+            long m = 0;
+            for (p++; *p && *p != '}'; p++) {
+                long v = 0;
+                while (*p >= '0' && *p <= '9') { if (v < WEIGHT) v = v * 10 + (*p - '0'); p++; }
+                if (v > m) m = v;
+                if (*p != ',') break;
+            }
+            if (!*p) return 0;                /* regcomp() reports it */
+            last[d] *= m ? m : 1;
+        } else {
+            if (*p == '\\' && p[1]) p++;
+            else if (*p == '[') {             /* a class is one character */
+                const char *q = p + 1;
+                if (*q == '^') q++;
+                if (*q == ']') q++;
+                while (*q && *q != ']') {
+                    if (*q == '[' && (q[1] == ':' || q[1] == '.' || q[1] == '=')) {
+                        char c = q[1];
+                        for (q += 2; *q && !(*q == c && q[1] == ']'); q++) {}
+                        if (*q) q++;
+                    }
+                    if (*q) q++;
+                }
+                if (!*q) return 0;
+                p = q;
+            }
+            sum[d] += last[d];
+            last[d] = 1;
+        }
+        if (sum[d] + last[d] > WEIGHT) return 1;
+    }
+    return 0;
+}
+
 ToolResult tool_grep(const char *root, const char *pattern, const GrepOpts *opts,
                      int *nmatch) {
     GrepOpts o;
@@ -415,6 +509,10 @@ ToolResult tool_grep(const char *root, const char *pattern, const GrepOpts *opts
     if (o.head_limit <= 0) o.head_limit = 250;
     int numbers = o.line_numbers < 0 ? o.mode == 0 : o.line_numbers;
     if (!pattern || !*pattern) return tr_err("empty search pattern");
+    if (strlen(pattern) > PATTERN_MAX) return tr_err("the pattern is longer than %d bytes", PATTERN_MAX);
+    if (o.glob && strlen(o.glob) > PATTERN_MAX) return tr_err("the glob is longer than %d bytes", PATTERN_MAX);
+    if (regex_too_heavy(pattern))
+        return tr_err("the regular expression repeats or nests too much; use a simpler one");
 
     regex_t re;
     int flags = REG_EXTENDED | REG_NOSUB;
@@ -500,6 +598,7 @@ static ToolResult edit_strict(const char *root, const char *rel, const char *old
     char *data = NULL; size_t len = 0;
     if (fs_read_file(abs, &data, &len) != 0) { free(abs); return tr_err("cannot read file: %s", rel); }
     free(abs);
+    if (is_binary(data, len)) { free(data); return tr_err("%s is a binary file; edit it with a command", rel); }
 
     size_t n = 0;
     for (const char *p = data; (p = strstr(p, old)) != NULL; p += strlen(old)) n++;
@@ -696,70 +795,125 @@ ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
     return t;
 }
 
-/* loopback, private, link-local, CGNAT and "this host" IPv4 networks */
-static int ipv4_private(unsigned a, unsigned b) {
-    return a == 0 || a == 10 || a == 127 || (a == 169 && b == 254) ||
-           (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) ||
-           (a == 100 && b >= 64 && b <= 127);
+/* Loopback, private, link-local, CGNAT, "this host", protocol assignments,
+ * multicast and reserved IPv4 networks. 198.18.0.0/15 is left out on purpose:
+ * VPN clients answer every name with an address in it. */
+static int ipv4_public(const unsigned char *a) {
+    return !(a[0] == 0 || a[0] == 10 || a[0] == 127 || (a[0] == 169 && a[1] == 254) ||
+             (a[0] == 172 && a[1] >= 16 && a[1] <= 31) || (a[0] == 192 && a[1] == 168) ||
+             (a[0] == 100 && a[1] >= 64 && a[1] <= 127) ||
+             (a[0] == 192 && a[1] == 0 && a[2] == 0) || a[0] >= 224);
 }
 
-static int ipv6_public(const char *host) {
-    struct in6_addr in6;
-    if (inet_pton(AF_INET6, host, &in6) != 1) return 0;
-    const unsigned char *x = in6.s6_addr;
-    static const unsigned char zero[10], nat64[12] = { 0x00, 0x64, 0xff, 0x9b };
-    /* ::, ::1 and the forms that carry an IPv4 address in the last 32 bits */
-    if ((!memcmp(x, zero, 10) && ((!x[10] && !x[11]) || (x[10] == 0xff && x[11] == 0xff))) ||
-        !memcmp(x, nat64, 12))
-        return !ipv4_private(x[12], x[13]);
-    return !((x[0] & 0xfe) == 0xfc || (x[0] == 0xfe && (x[1] & 0xc0) == 0x80));
+static int ipv6_public(const unsigned char *a) {
+    static const unsigned char zero[10], nat64[12] = { 0x00, 0x64, 0xff, 0x9b },
+                               isatap[3] = { 0x00, 0x5e, 0xfe };
+    /* forms that carry an IPv4 address: compatible, mapped, NAT64, 6to4, ISATAP */
+    if (!memcmp(a, zero, 10) && ((!a[10] && !a[11]) || (a[10] == 0xff && a[11] == 0xff)))
+        return ipv4_public(a + 12);
+    if (!memcmp(a, nat64, 12)) return ipv4_public(a + 12);
+    if (a[0] == 0x20 && a[1] == 0x02) return ipv4_public(a + 2);
+    if ((a[8] & 0xfd) == 0 && !memcmp(a + 9, isatap, 3) && !ipv4_public(a + 12)) return 0;
+    if (a[0] == 0x20 && a[1] == 0x01 && !a[2] && !a[3]) return 0;   /* Teredo */
+    return (a[0] & 0xe0) == 0x20;                      /* global unicast */
 }
 
-/* Literal-host policy for WebFetch: http(s) only, and no loopback, private,
- * link-local or CGNAT address, so the tool cannot be turned into an SSRF
- * probe. Names are allowed (curl resolves them); numeric spellings that do
- * not parse as a public dotted quad are refused too. The host read here must
- * be the one curl connects to, so "user@host" and a host that does not fit
- * are refused. */
-int web_fetch_url_allowed(const char *url) {
-    if (!url || !*url) return 0;
-    const char *rest;
-    if (!strncmp(url, "http://", 7)) rest = url + 7;
-    else if (!strncmp(url, "https://", 8)) rest = url + 8;
-    else return 0;
-    size_t auth = strcspn(rest, "/?#");
-    if (memchr(rest, '@', auth) || memchr(rest, '\\', auth)) return 0;
-    if (*rest == '[') {                       /* IPv6 literal */
-        const char *end = strchr(rest, ']');
-        if (!end) return 0;
-        char host[64];
-        size_t len = (size_t)(end - rest - 1);
-        if (len == 0 || len >= sizeof host) return 0;
-        memcpy(host, rest + 1, len); host[len] = 0;
-        return ipv6_public(host);
+/* What WebFetch needs of a URL. `host` is in lower case, without brackets and
+ * final dots; `url` is the same address written with exactly that host. */
+typedef struct {
+    char host[256];
+    int https, port, literal;          /* literal: 4 or 6 for an IP address */
+    char *url;                         /* owned */
+} WebUrl;
+
+/* http(s) only, no user:password@, and only plain host characters: whatever
+ * curl would still translate (percent signs, international names, numeric
+ * shorthand) could become a host that nobody has checked. */
+static int web_url_parse(const char *url, WebUrl *u) {
+    memset(u, 0, sizeof *u);
+    if (!url) return -1;
+    for (const char *c = url; *c; c++)
+        if ((unsigned char)*c <= 0x20 || *c == 0x7f) return -1;
+    const char *p;
+    if (!strncasecmp(url, "http://", 7)) p = url + 7;
+    else if (!strncasecmp(url, "https://", 8)) { p = url + 8; u->https = 1; }
+    else return -1;
+    const char *rest = p + strcspn(p, "/?#");
+    if (memchr(p, '@', (size_t)(rest - p)) || memchr(p, '\\', (size_t)(rest - p))) return -1;
+    const char *end;
+    int v6 = *p == '[';
+    if (v6) {
+        p++;
+        end = memchr(p, ']', (size_t)(rest - p));
+        if (!end) return -1;
+    } else {
+        end = p + strcspn(p, ":/?#");
     }
-    char low[256];
-    size_t l = strcspn(rest, "/:?#");
-    if (l == 0 || l >= sizeof low) return 0;
-    for (size_t i = 0; i < l; i++)
-        low[i] = (rest[i] >= 'A' && rest[i] <= 'Z') ? (char)(rest[i] + 32) : rest[i];
-    low[l] = 0;
-    while (l && low[l - 1] == '.') low[--l] = 0;
-    if (!strcmp(low, "localhost") || !strcmp(low, "localhost.localdomain")) return 0;
-    unsigned a = 0, b = 0, c = 0, d = 0;
-    if (sscanf(low, "%u.%u.%u.%u", &a, &b, &c, &d) == 4 && ipv4_private(a, b)) return 0;
-    /* only the canonical spelling: macOS takes 0177.0.0.1 here as 177.0.0.1,
-     * and curl then connects to 127.0.0.1 */
-    struct in_addr in4;
+    size_t n = (size_t)(end - p);
+    if (n == 0 || n >= sizeof u->host) return -1;
+    for (size_t i = 0; i < n; i++) {
+        char c = p[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+              (v6 ? c == ':' || c == '.' : c == '.' || c == '-' || c == '_'))) return -1;
+        u->host[i] = c;
+    }
+    while (!v6 && n && u->host[n - 1] == '.') u->host[--n] = 0;
+    if (!n) return -1;
+    if (v6) end++;
+    u->port = u->https ? 443 : 80;
+    if (*end == ':' && end + 1 < rest) {
+        long port = 0;
+        for (const char *c = end + 1; c < rest; c++) {
+            if (*c < '0' || *c > '9' || port > 65535) return -1;
+            port = port * 10 + (*c - '0');
+        }
+        if (port < 1 || port > 65535) return -1;
+        u->port = (int)port;
+    } else if (*end != ':' && end != rest) return -1;
+
+    unsigned char a[16];
     char canon[INET_ADDRSTRLEN];
-    if (inet_pton(AF_INET, low, &in4) == 1 &&
-        inet_ntop(AF_INET, &in4, canon, sizeof canon) && !strcmp(canon, low)) return 1;
-    /* numeric shorthand (127.1, 0177.0.0.1, 0x7f000001, 2130706433) is not a
-     * public name */
-    for (const char *q = low; *q; q++)
-        if (!((*q >= '0' && *q <= '9') || *q == '.' || *q == 'x' ||
-              (*q >= 'a' && *q <= 'f'))) return 1;
+    if (v6) {
+        if (inet_pton(AF_INET6, u->host, a) != 1) return -1;
+        u->literal = 6;
+    } else if (inet_pton(AF_INET, u->host, a) == 1 &&
+               inet_ntop(AF_INET, a, canon, sizeof canon) && !strcmp(canon, u->host)) {
+        /* only the canonical spelling: macOS takes 0177.0.0.1 here as
+         * 177.0.0.1, and curl then connects to 127.0.0.1 */
+        u->literal = 4;
+    } else {
+        /* a last label of digits (or 0x..) is a number to curl, not a name */
+        const char *last = strrchr(u->host, '.');
+        last = last ? last + 1 : u->host;
+        if (last[0] == '0' && last[1] == 'x') return -1;
+        if (!last[strspn(last, "0123456789")]) return -1;
+    }
+    Sb b; sb_init(&b);
+    sb_addf(&b, "%s://%s%s%s", u->https ? "https" : "http", v6 ? "[" : "", u->host, v6 ? "]" : "");
+    if (u->port != (u->https ? 443 : 80)) sb_addf(&b, ":%d", u->port);
+    if (*rest != '/') sb_addch(&b, '/');
+    sb_add(&b, rest);
+    u->url = b.s;
     return 0;
+}
+
+/* The part of the policy that needs no network: http(s), and neither a local
+ * name nor the address of a loopback, private or otherwise internal host. */
+static int web_url_public(const WebUrl *u) {
+    unsigned char a[16];
+    if (u->literal == 4) return inet_pton(AF_INET, u->host, a) == 1 && ipv4_public(a);
+    if (u->literal == 6) return inet_pton(AF_INET6, u->host, a) == 1 && ipv6_public(a);
+    return strcmp(u->host, "localhost") && !str_ends_with(u->host, ".localhost") &&
+           strcmp(u->host, "localhost.localdomain");
+}
+
+int web_fetch_url_allowed(const char *url) {
+    WebUrl u;
+    if (web_url_parse(url, &u) != 0) return 0;
+    int ok = web_url_public(&u);
+    free(u.url);
+    return ok;
 }
 
 /* Reduce an HTML document to readable text; non-HTML is returned unchanged. */
@@ -875,44 +1029,301 @@ static void web_cache_put(const char *url, const char *text) {
     pthread_mutex_unlock(&g_web_cache_mx);
 }
 
-/* one shell word in single quotes */
-static void sb_add_shell_word(Sb *b, const char *s) {
-    sb_addch(b, '\'');
-    for (; *s; s++) {
-        if (*s == '\'') sb_add(b, "'\\''");
-        else sb_addch(b, *s);
-    }
-    sb_addch(b, '\'');
+#define WEB_MAX_BYTES     2000000      /* one answer */
+#define WEB_TIMEOUT_MS    25000        /* the whole fetch, with its redirects */
+#define WEB_MAX_REDIRECTS 5
+#define WEB_MARK          "\n__FDX_HTTP__"
+
+/* A name lookup in a thread of its own: getaddrinfo() cannot be told how long
+ * it may take. Whoever is last frees it. */
+typedef struct {
+    pthread_mutex_t mx;
+    pthread_cond_t cv;
+    char host[256];
+    int done, refs, rc;
+    struct addrinfo *res;
+} WebLookup;
+
+static void web_lookup_release(WebLookup *l) {      /* called with mx held */
+    int last = --l->refs == 0;
+    pthread_mutex_unlock(&l->mx);
+    if (!last) return;
+    if (l->res) freeaddrinfo(l->res);
+    pthread_cond_destroy(&l->cv);
+    pthread_mutex_destroy(&l->mx);
+    free(l);
 }
 
-/* Read-only http(s) fetch. The URL is shell-quoted and validated; the network
- * policy is enforced by the engine before this runs. */
+static void *web_lookup_thread(void *arg) {
+    WebLookup *l = arg;
+    struct addrinfo hints = { .ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM }, *res = NULL;
+    int rc = getaddrinfo(l->host, NULL, &hints, &res);
+    pthread_mutex_lock(&l->mx);
+    l->rc = rc;
+    l->res = rc == 0 ? res : NULL;
+    l->done = 1;
+    pthread_cond_signal(&l->cv);
+    web_lookup_release(l);
+    return NULL;
+}
+
+/* The addresses of `host` as curl's --resolve wants them, "1.2.3.4,[2001::1]".
+ * 0 = all are public, 1 = one is not, -1 = no address in time. */
+static int web_lookup(const char *host, int64_t deadline, Sb *addrs) {
+    WebLookup *l = xcalloc(1, sizeof *l);
+    pthread_mutex_init(&l->mx, NULL);
+    pthread_cond_init(&l->cv, NULL);
+    snprintf(l->host, sizeof l->host, "%s", host);
+    l->refs = 2;
+    pthread_t th;
+    pthread_mutex_lock(&l->mx);
+    if (pthread_create(&th, NULL, web_lookup_thread, l) != 0) {
+        l->refs = 1;
+        web_lookup_release(l);
+        return -1;
+    }
+    pthread_detach(th);
+    int64_t left = deadline - now_ms();
+    if (left < 0) left = 0;
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += (time_t)(left / 1000);
+    until.tv_nsec += (long)(left % 1000) * 1000000L;
+    if (until.tv_nsec >= 1000000000L) { until.tv_sec++; until.tv_nsec -= 1000000000L; }
+    while (!l->done && pthread_cond_timedwait(&l->cv, &l->mx, &until) != ETIMEDOUT) {}
+    int rc = -1;
+    for (struct addrinfo *r = l->done ? l->res : NULL; r && rc != 1; r = r->ai_next) {
+        char text[INET6_ADDRSTRLEN];
+        const void *a;
+        int ok;
+        if (r->ai_family == AF_INET) {
+            a = &((struct sockaddr_in *)(void *)r->ai_addr)->sin_addr;
+            ok = ipv4_public(a);
+        } else if (r->ai_family == AF_INET6) {
+            a = &((struct sockaddr_in6 *)(void *)r->ai_addr)->sin6_addr;
+            ok = ipv6_public(a);
+        } else continue;
+        if (!ok || !inet_ntop(r->ai_family, a, text, sizeof text)) { rc = 1; break; }
+        rc = 0;
+        sb_addf(addrs, r->ai_family == AF_INET6 ? "%s[%s]" : "%s%s", addrs->len ? "," : "", text);
+    }
+    web_lookup_release(l);
+    return rc;
+}
+
+/* The proxy that curl would take from the environment for this address, or
+ * NULL. curl does not read HTTP_PROXY in capitals: a web server sets it. */
+static const char *web_proxy(const WebUrl *u) {
+    const char *names[] = { u->https ? "https_proxy" : "http_proxy",
+                            u->https ? "HTTPS_PROXY" : NULL, "all_proxy", "ALL_PROXY" };
+    const char *proxy = NULL;
+    for (size_t i = 0; i < sizeof names / sizeof names[0] && !(proxy && *proxy); i++)
+        if (names[i]) proxy = getenv(names[i]);
+    if (!proxy || !*proxy) return NULL;
+    const char *no = getenv("no_proxy");
+    if (!no || !*no) no = getenv("NO_PROXY");
+    size_t hn = strlen(u->host);
+    for (const char *p = no ? no : ""; *p; ) {
+        size_t n = strcspn(p, ", ");
+        const char *e = p;
+        size_t en = n;
+        if (en == 1 && *e == '*') return NULL;
+        if (en > 1 && e[0] == '[' && e[en - 1] == ']') { e++; en -= 2; }
+        while (en && *e == '.') { e++; en--; }
+        while (en && e[en - 1] == '.') en--;
+        if (en && en <= hn && !strncasecmp(u->host + hn - en, e, en) &&
+            (en == hn || (!u->literal && u->host[hn - en - 1] == '.'))) return NULL;
+        p += n;
+        p += strspn(p, ", ");
+    }
+    return proxy;
+}
+
+/* Run curl without a shell and collect at most WEB_MAX_BYTES of its output.
+ * Returns curl's exit code, 28 after the deadline, 63 when it is too much. */
+static int web_curl(char *const argv[], int64_t deadline, Sb *out) {
+    int fds[2];
+    if (pipe(fds) != 0) return -1;
+    fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+    fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+    pid_t pid = fork();
+    if (pid < 0) { close(fds[0]); close(fds[1]); return -1; }
+    if (pid == 0) {
+        setsid();
+        int null = open("/dev/null", O_RDWR);
+        if (null >= 0) { dup2(null, 0); dup2(null, 2); }
+        dup2(fds[1], 1);
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    close(fds[1]);
+    int stop = 0;
+    char buf[16384];
+    while (!stop) {
+        int64_t left = deadline - now_ms();
+        if (left <= 0) { stop = 28; break; }
+        struct pollfd p = { .fd = fds[0], .events = POLLIN, .revents = 0 };
+        int pr = poll(&p, 1, (int)left);
+        if (pr == 0 || (pr < 0 && errno == EINTR)) continue;
+        ssize_t n = read(fds[0], buf, sizeof buf);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        if (out->len + (size_t)n > WEB_MAX_BYTES + 16384) stop = 63;   /* the mark comes on top */
+        else sb_addn(out, buf, (size_t)n);
+    }
+    close(fds[0]);
+    int status = 0;
+    if (stop) cmd_kill(pid, &status);
+    else while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    if (stop) return stop;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static const char *web_curl_error(int rc) {
+    switch (rc) {
+        case 5:   return "the proxy's name could not be resolved";
+        case 6:   return "the host could not be resolved";
+        case 7:   return "the connection was refused";
+        case 28:  return "timed out";
+        case 35:  return "the TLS handshake failed";
+        case 52:  return "the server closed the connection without an answer";
+        case 56:  return "the connection was lost";
+        case 60:  return "the server's certificate could not be verified";
+        case 63:  return "the page is larger than 2 MB";
+        case 127: return "curl is not installed";
+        default:  return NULL;
+    }
+}
+
+/* One request, no redirect followed. On success `body` holds the page, or
+ * `next` (owned) the address that the server sends the reader to. The error
+ * text, if any, is returned. */
+static char *web_get(const WebUrl *u, int64_t deadline, Sb *body, char **next) {
+    static const char refused[] = "WebFetch refuses this url (only public http(s) hosts)";
+    if (!web_url_public(u)) return xstrdup(refused);
+    /* A proxy from the environment is the user's: it is used, and it looks
+     * the name up itself (often only it can). A name that this machine finds
+     * at an internal address is refused all the same; when it finds nothing
+     * within three seconds, the proxy is asked. SOCKS proxies without
+     * the h leave the lookup to curl, so there the rule is as without one. */
+    const char *proxy = web_proxy(u);
+    int proxy_looks_up = proxy && strncasecmp(proxy, "socks4://", 9) &&
+                         strncasecmp(proxy, "socks5://", 9) && strncasecmp(proxy, "socks://", 8);
+    Sb pin; sb_init(&pin);
+    if (!u->literal) {
+        Sb addrs; sb_init(&addrs);
+        int64_t until = now_ms() + 3000;
+        int found = web_lookup(u->host, proxy_looks_up && until < deadline ? until : deadline, &addrs);
+        if (found == 0) sb_addf(&pin, "%s:%d:%s", u->host, u->port, addrs.s);
+        sb_free(&addrs);
+        if (found == 1 || (found < 0 && !proxy_looks_up)) {
+            sb_free(&pin);
+            return xstrdup(found == 1 ? refused : "WebFetch: the host could not be resolved");
+        }
+    }
+    int64_t left = deadline - now_ms();
+    char secs[16];
+    snprintf(secs, sizeof secs, "%d", left > 1000 ? (int)(left / 1000) : 1);
+    const char *argv[32];
+    int n = 0;
+    argv[n++] = "curl";
+    argv[n++] = "-q";                /* ~/.curlrc could name another proxy or host */
+    argv[n++] = "-gsS";              /* -g: {a,b} and [1-3] are not patterns */
+    argv[n++] = "--proto";           argv[n++] = "=http,https";
+    argv[n++] = "--max-time";        argv[n++] = secs;
+    argv[n++] = "--max-filesize";    argv[n++] = "2000000";
+    argv[n++] = "--noproxy";         argv[n++] = proxy ? "" : "*";   /* as decided above */
+    if (pin.len) {
+        /* exactly the checked addresses: the next answer of the name server
+         * can be another one */
+        argv[n++] = "--resolve";     argv[n++] = pin.s;
+    }
+    argv[n++] = "-w";                argv[n++] = WEB_MARK "%{http_code} %{redirect_url}";
+    argv[n++] = "--url";             argv[n++] = u->url;
+    argv[n] = NULL;
+    int rc = web_curl((char *const *)argv, deadline, body);
+    sb_free(&pin);
+    if (rc != 0) {
+        const char *why = web_curl_error(rc);
+        return why ? xstrdupf("WebFetch: %s", why) : xstrdupf("WebFetch: curl exit %d", rc);
+    }
+    /* curl writes the mark last; one inside the page does not count */
+    size_t mn = strlen(WEB_MARK), at = body->len;
+    while (at > 0 && (at + mn > body->len || memcmp(body->s + at, WEB_MARK, mn))) at--;
+    if (body->len < mn || memcmp(body->s + at, WEB_MARK, mn))
+        return xstrdup("WebFetch: curl gave no status");
+    char *mark = body->s + at + mn, *where = NULL;
+    long status = strtol(mark, &where, 10);
+    while (*where == ' ') where++;
+    if (status >= 300 && status < 400 && *where) {
+        *next = xstrdup(where);
+        return NULL;
+    }
+    body->len = at;
+    body->s[at] = 0;
+    if (status < 200 || status >= 300) return xstrdupf("WebFetch: HTTP %ld", status);
+    return NULL;
+}
+
+/* A redirect within the same site is followed. www. may come or go, and http
+ * may become https on the usual ports; anything else is for the caller. */
+static int web_same_site(const WebUrl *a, const WebUrl *b) {
+    const char *x = strncmp(a->host, "www.", 4) ? a->host : a->host + 4;
+    const char *y = strncmp(b->host, "www.", 4) ? b->host : b->host + 4;
+    if (strcmp(x, y)) return 0;
+    if (a->https == b->https) return a->port == b->port;
+    return b->https && a->port == 80 && b->port == 443;
+}
+
+/* Read-only http(s) fetch. Each address, also that of a redirect, is checked
+ * before a request goes out. A redirect to another host is not followed but
+ * reported, as in Claude Code: a new call passes the permission rules. */
 ToolResult tool_web_fetch(const char *url) {
     if (!url || !*url) return tr_err("WebFetch needs a url");
     if (!web_fetch_url_allowed(url))
         return tr_err("WebFetch refuses this url (only public http(s) hosts)");
-    for (const char *c = url; *c; c++)
-        if ((unsigned char)*c < 0x20 || *c == 0x7f) return tr_err("invalid url");
     char *cached = web_cache_get(url, 0);
     if (cached) return tr_ok(cached);
-    /* A growing buffer: a cut command would fetch another address. http(s)
-     * only, including every redirect hop; a bounded redirect chain; -g because
-     * curl would expand {a,b} and [1-3] into hosts nobody has checked. */
-    Sb cmd; sb_init(&cmd);
-    sb_add(&cmd, "curl -gfsSL --proto '=http,https' --proto-redir '=http,https' "
-                 "--max-redirs 3 --max-time 20 --max-filesize 2000000 -- ");
-    sb_add_shell_word(&cmd, url);
-    int code = 0;
-    ToolResult t = tool_run_command(".", cmd.s, 25, NULL, &code);
-    sb_free(&cmd);
-    if (!t.err && t.out) {
-        char *text = web_html_to_text(t.out);
-        free(t.out);
-        t.out = text;
-        if (t.out && strlen(t.out) > 100000) t.out[100000] = 0;
-        if (t.out) web_cache_put(url, t.out);
+    int64_t deadline = now_ms() + WEB_TIMEOUT_MS;
+    WebUrl u;
+    if (web_url_parse(url, &u) != 0) return tr_err("invalid url");
+    char *err = NULL, *page = NULL;
+    int elsewhere = 0;
+    for (int hop = 0; !err && !page; hop++) {
+        Sb body; sb_init(&body);
+        char *next = NULL;
+        err = web_get(&u, deadline, &body, &next);
+        if (!err && !next && !(page = web_html_to_text(body.s ? body.s : ""))) page = xstrdup("");
+        sb_free(&body);
+        if (!next) continue;
+        WebUrl to;
+        if (web_url_parse(next, &to) != 0 || !web_url_public(&to)) {
+            err = xstrdup("WebFetch refuses the redirect of this page (only public http(s) hosts)");
+            free(to.url);
+        } else if (!web_same_site(&u, &to)) {
+            page = xstrdupf("Not fetched: %s redirects to another site: %s\n"
+                            "To read that page, call WebFetch again with this address.",
+                            u.url, to.url);
+            elsewhere = 1;
+            free(to.url);
+        } else if (hop == WEB_MAX_REDIRECTS) {
+            err = xstrdup("WebFetch: too many redirects");
+            free(to.url);
+        } else {
+            free(u.url);
+            u = to;
+        }
+        free(next);
     }
-    return t;
+    free(u.url);
+    if (err) {
+        ToolResult e = tr_err("%s", err);
+        free(err);
+        return e;
+    }
+    if (strlen(page) > 100000) page[100000] = 0;
+    if (!elsewhere) web_cache_put(url, page);
+    return tr_ok(page);
 }
 
 /* Read-only web search against an endpoint from the environment/config (not
@@ -1172,6 +1583,7 @@ ToolResult tool_patch_file(const char *root, const char *rel, const char *ops_js
     char *data = NULL; size_t len = 0;
     if (fs_read_file(abs, &data, &len) != 0) { free(abs); return tr_err("cannot read file: %s", rel); }
     free(abs);
+    if (is_binary(data, len)) { free(data); return tr_err("%s is a binary file; edit it with a command", rel); }
     JVal *ops = j_parse(ops_json, strlen(ops_json));
     if (!ops || ops->t != J_ARR) { free(data); j_free(ops); return tr_err("patch must be a JSON array of ops"); }
     Sb out; sb_init(&out);

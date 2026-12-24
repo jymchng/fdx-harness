@@ -147,7 +147,12 @@ int wsm_create(WorkspaceMgr *m, WsKind kind, const char *agent,
     snprintf(base, sizeof base, "%s/.fdx/workspaces", m->project);
     fs_mkdir_p(base);
     char root[1300];
-    snprintf(root, sizeof root, "%.1100s/%.180s", base, agent);
+    int rl = snprintf(root, sizeof root, "%s/%s", base, agent);
+    if (rl < 0 || (size_t)rl >= sizeof root || strlen(m->project) + 1 >= sizeof m->project) {
+        snprintf(err, errn, "the project path is too long for a workspace");
+        pthread_mutex_unlock(&m->mx);
+        return -1;
+    }
 
     /* REUSE: a workspace left by a previous run (e.g. a crashed session)
      * keeps its snapshot manifest, so its preserved work stays visible to
@@ -202,21 +207,29 @@ int wsm_create(WorkspaceMgr *m, WsKind kind, const char *agent,
         /* branch name: fdx/<agent> */
         char branch[96];
         snprintf(branch, sizeof branch, "fdx/%s", agent);
-        char cmd[3000];
-        snprintf(cmd, sizeof cmd,
-                 "git worktree add -b %.60s %.1000s 2>/dev/null || git worktree add %.1000s %.60s",
-                 branch, root, root, branch);
-        ToolResult tr = tool_run_command(m->project, cmd, 30, NULL, &code);
+        Sb again; sb_init(&again);
+        sb_add(&again, "git worktree add ");
+        sb_add_shell_word(&again, root);
+        sb_addch(&again, ' ');
+        sb_add_shell_word(&again, branch);
+        Sb cmd; sb_init(&cmd);
+        sb_add(&cmd, "git worktree add -b ");
+        sb_add_shell_word(&cmd, branch);
+        sb_addch(&cmd, ' ');
+        sb_add_shell_word(&cmd, root);
+        sb_addf(&cmd, " 2>/dev/null || %s", again.s);
+        ToolResult tr = tool_run_command(m->project, cmd.s, 30, NULL, &code);
+        sb_free(&cmd);
         int ok = tr.ok;
         tr_free(&tr);
         if (!ok) {
             /* a branch with this name may already exist from an earlier run */
-            snprintf(cmd, sizeof cmd, "git worktree add %.1000s %.60s", root, branch);
-            ToolResult tr2 = tool_run_command(m->project, cmd, 30, NULL, &code);
+            ToolResult tr2 = tool_run_command(m->project, again.s, 30, NULL, &code);
             ok = tr2.ok;
             if (!ok && tr2.err) log_msg(LOG_WARN, "worktree add: %s", tr2.err);
             tr_free(&tr2);
         }
+        sb_free(&again);
         if (!ok) {
             snprintf(err, errn, "git worktree add failed for %s", agent);
             pthread_mutex_unlock(&m->mx);
@@ -341,9 +354,11 @@ int wsm_destroy(WorkspaceMgr *m, const char *ws_id, int force) {
         Workspace *w = &m->w[i];
         if (strcmp(w->id, ws_id) != 0) continue;
         if (w->kind == WS_WORKTREE) {
-            char cmd[2200];
-            snprintf(cmd, sizeof cmd, "git worktree remove %.1100s --force", w->root);
-            ToolResult tr = tool_run_command(m->project, cmd, 30, NULL, NULL);
+            Sb cmd; sb_init(&cmd);
+            sb_add(&cmd, "git worktree remove --force ");
+            sb_add_shell_word(&cmd, w->root);
+            ToolResult tr = tool_run_command(m->project, cmd.s, 30, NULL, NULL);
+            sb_free(&cmd);
             if (!tr.ok && !force) {
                 tr_free(&tr);
                 pthread_mutex_unlock(&m->mx);
@@ -351,9 +366,13 @@ int wsm_destroy(WorkspaceMgr *m, const char *ws_id, int force) {
             }
             tr_free(&tr);
         } else if (w->kind == WS_COPY) {
-            char cmd[2200];
-            snprintf(cmd, sizeof cmd, "rm -rf '%.1100s'", w->root);
-            ToolResult tr = tool_run_command(m->project, cmd, 30, NULL, NULL);
+            /* The whole path as one word: a cut one, or a quote in it, would
+             * name another folder. */
+            Sb cmd; sb_init(&cmd);
+            sb_add(&cmd, "rm -rf -- ");
+            sb_add_shell_word(&cmd, w->root);
+            ToolResult tr = tool_run_command(m->project, cmd.s, 30, NULL, NULL);
+            sb_free(&cmd);
             tr_free(&tr);
         }
         char mpath[1400];

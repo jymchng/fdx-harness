@@ -1,0 +1,25 @@
+# comment
+[general]
+theme = "dark"
+show_timestamps = true
+
+[agent]
+default_model = "m"
+provider = "openai"
+base_url = "http://127.0.0.1:1/v1"
+api_key_env = "GW_KEY"
+max_iterations = 25
+context_window = 200000
+autocompact = 80
+
+[permissions]
+mode = "always_ask"
+allow = "Bash(git status), Edit(src/*)"
+deny = "Bash(rm *)"
+
+[web]
+search_url = "https://s.example/"
+search_deny_domains = "a.example,b.example"
+
+[agents]
+max_concurrent = 3

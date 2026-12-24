@@ -11,10 +11,10 @@
 #include "../src/agent/provider_registry.h"
 #include "../src/config.h"
 #include "../src/log.h"
+#include "../src/util.h"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
-#include <sys/stat.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <signal.h>
@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -408,6 +409,34 @@ static void test_config_errors(const char *argv0) {
     server_stop(&srv);
 }
 
+/* An answer without end is stopped with a clear error, whether it is one line
+ * or many, and is not asked for again. A stand-in curl sends it. */
+static void test_endless_answer(void) {
+    fprintf(stderr, "-- endless answers\n");
+    static const char *const SH[] = {
+        "#!/bin/sh\necho >> \"${0%/*}/log\"\nexec tr '\\0' x < /dev/zero\n",
+        "#!/bin/sh\necho >> \"${0%/*}/log\"\nexec yes ': still here, still here, still here'\n",
+    };
+    char bin[] = "/tmp/fdx-test-endless-XXXXXX";
+    if (!mkdtemp(bin)) { fails++; return; }
+    char *curl = xstrdupf("%s/curl", bin), *log = xstrdupf("%s/log", bin);
+    char *old = xstrdup(getenv("PATH")), *path = xstrdupf("%s:%s", bin, old);
+    setenv("GW_API_KEY", "test-key", 1);
+    setenv("PATH", path, 1);
+    for (size_t i = 0; i < sizeof SH / sizeof SH[0]; i++) {
+        unlink(log);
+        CHECK(fs_write_file(curl, SH[i], strlen(SH[i])) == 0 && chmod(curl, 0700) == 0);
+        Capture cap;
+        CHECK(gateway_turns("http://127.0.0.1:1", "hello", 1, &cap) != 0);
+        CHECK(strstr(cap.text, "larger than fdx accepts") != NULL);
+        struct stat st;
+        CHECK(stat(log, &st) == 0 && st.st_size == 1);
+    }
+    setenv("PATH", old, 1);
+    unlink(curl); unlink(log); rmdir(bin);
+    free(curl); free(log); free(old); free(path);
+}
+
 /* A dead endpoint must explain itself: curl codes are not user-facing. */
 static void test_network_error_text(void) {
     fprintf(stderr, "-- unreachable provider\n");
@@ -500,6 +529,7 @@ int main(int argc, char **argv) {
     test_limit_field(argv0);
     test_config_errors(argv0);
     test_network_error_text();
+    test_endless_answer();
     test_leftovers();
     test_catalog_resolve();
 

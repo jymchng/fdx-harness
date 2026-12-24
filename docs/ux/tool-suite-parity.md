@@ -71,10 +71,24 @@ says how the ones that exist work. Code: `src/agent/tool_schema.c`
 
 The `prompt` argument is accepted but not used inside the tool: fdx returns
 the fetched page text and the calling model applies its own prompt to it, so
-no second model call is hidden inside a tool. Redirects are limited to
-http(s) and three hops, loopback/private/link-local targets are refused, HTML
-is reduced to text, output is capped at 100k, and results are cached per
-process so a session re-reading a URL does not hit the network again.
+no second model call is hidden inside a tool. HTML is reduced to text, output
+is capped at 100k, and results are cached per process so a session re-reading
+a URL does not hit the network again.
+
+WebFetch reaches public hosts only, over http and https. The addresses of a
+name are looked up and checked first, and the request goes to exactly those
+addresses.
+
+- A redirect on the same host (also with or without `www.`, or from http to
+  https) is followed, at most five times, with the same check for each step. A
+  redirect to another host or port is not followed: the model gets the new
+  address and can call WebFetch with it, which passes the permission rules.
+- A proxy in `http_proxy`, `https_proxy` or `all_proxy` is used, except for the
+  hosts in `no_proxy`. It looks names up itself, so a name that this machine
+  cannot resolve still works; one that resolves to an internal address here is
+  refused. `~/.curlrc` is not read.
+- One page may have 2 MB and take 25 seconds, redirects included.
+
 WebSearch takes its endpoint from the environment/config, never from the
 model, and form-encodes the query. Results are normalized to
 `N. title / url / snippet` blocks, deduped by URL and capped at 10; domain

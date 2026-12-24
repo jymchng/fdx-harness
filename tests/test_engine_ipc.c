@@ -163,7 +163,7 @@ static void test_side_agents(SessionManager *m, const char *id) {
 /* ---- attaching in the middle of a turn ----
  * The session runs in this thread, so the test decides what the agent does
  * before and after each request of the client that attaches in the other one. */
-static const char TURN[] = "aarpaadmpaaqaaprdmape";
+static const char TURN[] = "aarpaadmpaaqaaprdmapMaTrdpXadXdpTpMe";
 static FdxSession S;
 static const char *turn;       /* what the agent does next */
 static atomic_int attached, turn_over, left;
@@ -184,6 +184,20 @@ static void agent_does(int pump) {
     switch (*turn++) {
         case 'm': said = conv_add_agent(&a->conv);       /* fall through */
         case 'a': msg_append(said, text, strlen(text)); break;
+        /* whole messages between two looks of the session at the agent: two,
+         * three, and two with a row between them */
+        case 'T': msg_append(conv_add_agent(&a->conv), "whole ", 6);          /* fall through */
+        case 'M':
+            msg_append(conv_add_agent(&a->conv), text, strlen(text));
+            msg_append(conv_add_agent(&a->conv), "and more ", 9);
+            break;
+        case 'X':
+            msg_append(conv_add_agent(&a->conv), text, strlen(text));
+            conv_add_activity(&a->conv, text, "", ACT_RUNNING);
+            msg_append(conv_add_agent(&a->conv), "behind the row ", 15);
+            ev_post(EV_MSG, a->id);
+            ev_post(EV_ACT, a->id);
+            break;
         case 'r': conv_add_activity(&a->conv, text, "", ACT_RUNNING); ev = EV_ACT; break;
         case 'd': conv_set_activity(row, text, "", ACT_DONE); ev = EV_ACT; break;
         case 'p': {                                      /* a /btw agent ends */
@@ -237,6 +251,36 @@ static void conv_says(const Conv *c, Sb *b) {
     }
 }
 
+static long last_event(const char *name) {
+    size_t n = 0;
+    long at = -1;
+    char **evs = evlog_since(&S.evlog, 0, &n);
+    for (size_t i = 0; i < n; i++) {
+        JVal *e = j_parse(evs[i], strlen(evs[i]));
+        if (!strncmp(j_as_str(j_obj_get(e, "event"), ""), name, strlen(name))) at = (long)i;
+        j_free(e);
+        free(evs[i]);
+    }
+    free(evs);
+    return at;
+}
+
+/* The next turn begins and ends before the session looks at the agent again:
+ * its end is told all the same. */
+static void turn_between_two_pumps(void) {
+    int queued = 0;
+    long before = last_event("agent.completed");
+    CHECK(sagent_send_message(&S, "hello", NULL, NULL, NULL, NULL, &queued) == 0 && !queued);
+    for (int working = 1, i = 0; working && i < 1000; i++) {
+        usleep(10000);
+        pthread_mutex_lock(&S.agent->mx);
+        working = S.agent->status != AG_DONE;
+        pthread_mutex_unlock(&S.agent->mx);
+    }
+    sagent_pump(&S);
+    CHECK(last_event("agent.completed") > before);
+}
+
 static void test_attach_mid_turn(const Config *cfg) {
     fprintf(stderr, "== attach in the middle of a turn ==\n");
     for (int k = 0; k < (int)sizeof TURN - 1; k++) {
@@ -276,6 +320,9 @@ static void test_attach_mid_turn(const Config *cfg) {
             fprintf(stderr, "FAIL attach at %d:\n%s--- shown:\n%s", k, want.s, got.s);
             fails++;
         }
+        /* who sees the end of the turn has its whole text */
+        CHECK(last_event("agent.completed") > last_event("agent.message."));
+        if (k == 0) turn_between_two_pumps();
         if (t->status != AG_DONE) {
             fprintf(stderr, "FAIL attach at %d: status %d\n", k, (int)t->status);
             fails++;

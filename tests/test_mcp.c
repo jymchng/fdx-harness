@@ -502,6 +502,94 @@ static void test_free_during_call(void) {
     free(c.out);
 }
 
+/* A server numbers its own requests; one with the id of our call is not the
+ * answer. A NUL byte in a line does not hide the lines behind it. */
+static void test_same_id(void) {
+    McpSet *m = one_server();
+    char err[160] = "", *out = NULL;
+    CHECK(mcp_call_tool(m, "mcp__s__tool_0", "{\"sameid\":true}", &out, err, sizeof err) == 0);
+    CHECK(out && strstr(out, "called tool_0"));
+    free(out);
+    mcp_set_free(m);
+}
+
+/* A server that stops reading: a big call can be interrupted all the same. */
+static void test_deaf_server(void) {
+    McpSet *m = one_server();
+    char err[160] = "", *out = NULL;
+    CHECK(mcp_call_tool(m, "mcp__s__tool_0", "{\"deaf\":true}", &out, err, sizeof err) == 0);
+    free(out);
+    size_t n = 900 * 1024;
+    char *big = xmalloc(n + 1);
+    memset(big, 'x', n);
+    memcpy(big, "{\"a\":\"", 6);
+    memcpy(big + n - 2, "\"}", 3);
+    Call c = { .m = m, .args = big };
+    pthread_t th;
+    int64_t t0 = now_ms();
+    CHECK(pthread_create(&th, NULL, call_thread, &c) == 0);
+    msleep(300);
+    c.cancel = 1;
+    pthread_join(th, NULL);
+    CHECK(now_ms() - t0 < 5000);
+    CHECK(c.rc == -1);
+    free(c.out);
+    free(big);
+    mcp_set_free(m);
+}
+
+/* A message without end is stopped, and the error says so. */
+static void test_endless_message(void) {
+    McpSet *m = one_server();
+    char err[160] = "", *out = NULL;
+    int64_t t0 = now_ms();
+    CHECK(mcp_call_tool(m, "mcp__s__tool_0", "{\"flood\":true}", &out, err, sizeof err) == -1);
+    CHECK(strstr(err, "more than 1 MB") != NULL);
+    CHECK(now_ms() - t0 < 15000);
+    free(out);
+    mcp_set_free(m);
+}
+
+/* What does not fit is left out or disabled, never cut to something else. */
+static void test_too_long(void) {
+    reset_dirs();
+    char *cmd = xmalloc(701), *name = xmalloc(101);
+    memset(cmd, 'c', 700); cmd[700] = 0;
+    memset(name, 'n', 100); name[100] = 0;
+    Sb s; sb_init(&s);
+    sb_addf(&s, "{\"mcpServers\":{\"longcmd\":{\"command\":\"%s\"},"
+                "\"%s\":{\"command\":\"true\"},\"many\":{\"command\":\"true\",\"args\":[", cmd, name);
+    for (int i = 0; i < 40; i++) sb_addf(&s, "%s\"a%d\"", i ? "," : "", i);
+    sb_add(&s, "]}}}");
+    write_text(PROJ_SETTINGS, s.s);
+    McpSet *m = mcp_set_new();
+    CHECK(mcp_config_load(m, PROJ) == 2);
+    McpServerCfg *c = find_cfg(m, "longcmd");
+    CHECK(c && c->disabled);
+    c = find_cfg(m, "many");
+    CHECK(c && c->disabled);
+    mcp_set_free(m);
+    sb_free(&s); free(cmd); free(name);
+}
+
+/* "a.b" and "a_b" look the same in a tool name; each call goes to its owner. */
+static void test_same_looking_servers(void) {
+    reset_dirs();
+    write_text(PROJ_SETTINGS,
+        "{\"mcpServers\":{\"a.b\":{\"command\":\"python3\",\"env\":{\"FDX_T\":\"one\"},"
+        "\"args\":[\"tests/fixtures/mcp_test_server.py\",\"--tool-name\",\"p\"]},"
+        "\"a_b\":{\"command\":\"python3\",\"env\":{\"FDX_T\":\"two\"},"
+        "\"args\":[\"tests/fixtures/mcp_test_server.py\",\"--tool-name\",\"q\"]}}}");
+    McpSet *m = mcp_set_new();
+    CHECK(mcp_config_load(m, PROJ) == 2);
+    CHECK(mcp_discover(m, 3000) == 6);
+    char err[160] = "", *out = NULL;
+    CHECK(mcp_call_tool(m, "mcp__a_b__q_0", "{\"env\":\"FDX_T\"}", &out, err, sizeof err) == 0);
+    CHECK(out && !strcmp(out, "env FDX_T=two"));
+    free(out);
+    mcp_set_free(m);
+}
+
 int main(void) {
     log_set_level(LOG_ERROR);
     test_config_precedence();
@@ -515,6 +603,11 @@ int main(void) {
     test_persist_disabled();
     test_parallel_calls();
     test_cancel_call();
+    test_same_id();
+    test_deaf_server();
+    test_endless_message();
+    test_too_long();
+    test_same_looking_servers();
     test_free_during_call();
     if (fails == 0) { printf("test_mcp: OK\n"); return 0; }
     fprintf(stderr, "test_mcp: %d failure(s)\n", fails);

@@ -64,9 +64,11 @@ ToolResult tool_edit_file_all(const char *root, const char *rel,
 ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
                             volatile int *cancel, int *exit_code);
 ToolResult tool_git(const char *root, const char *sub); /* "status" | "diff" | "log" */
-/* WebFetch: http(s) GET, read-only. Allowed literal hosts are public ones
- * (loopback/private/link-local are refused to avoid SSRF), redirects stay on
- * http(s), HTML is reduced to text and the result is cached per process. */
+/* WebFetch: http(s) GET, read-only, public hosts only: the addresses of a name
+ * are checked and are the ones used, for each redirect again. A redirect to
+ * another site is reported, not followed. HTML is reduced to text and the
+ * result is cached per process. web_fetch_url_allowed() is the part of the
+ * check that needs no network. */
 int web_fetch_url_allowed(const char *url);
 char *web_html_to_text(const char *html);   /* owned */
 void web_fetch_cache_clear(void);

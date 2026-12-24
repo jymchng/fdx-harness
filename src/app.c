@@ -2594,7 +2594,7 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
         if (builtin == ED_SHELL_BUILTIN_EXPORT) {
             char name[64], value[192];
             if (ed_shell_export_parse(builtin_arg, name, sizeof name, value, sizeof value) != 0) {
-                sys_msg_error(ap, "export: use NAME=value with a valid name.");
+                sys_msg_error(ap, "export: use NAME=value with a valid name and a value under 192 bytes.");
                 return;
             }
             char entry[256];

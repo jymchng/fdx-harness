@@ -69,6 +69,7 @@ typedef struct McpServer {
     int  pid;                     /* -1 when not running */
     int  in_fd, out_fd;           /* -1 when not running */
     int  alive;
+    int  too_long;                /* dropped: a message above FDX_MCP_MAX_MSG */
     int  initialized;
     long next_id;
     int  ntools;

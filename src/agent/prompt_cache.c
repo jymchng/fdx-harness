@@ -15,11 +15,17 @@ void prompt_cache_usage_clear(PromptCacheUsage *u) {
     if (u) memset(u, 0, sizeof *u);
 }
 
+/* A provider can send any number; sums of these must not overflow. */
+static long token_count(const JVal *v) {
+    long n = j_as_long(v, 0);
+    return n < 0 ? 0 : n > 1000000000L ? 1000000000L : n;
+}
+
 int prompt_cache_usage_anthropic(PromptCacheUsage *u, const JVal *usage) {
     if (!u || !usage || usage->t != J_OBJ) return 0;
-    long in = j_as_long(j_obj_get(usage, "input_tokens"), 0);
-    long wr = j_as_long(j_obj_get(usage, "cache_creation_input_tokens"), 0);
-    long rd = j_as_long(j_obj_get(usage, "cache_read_input_tokens"), 0);
+    long in = token_count(j_obj_get(usage, "input_tokens"));
+    long wr = token_count(j_obj_get(usage, "cache_creation_input_tokens"));
+    long rd = token_count(j_obj_get(usage, "cache_read_input_tokens"));
     u->prompt_tokens = in + wr + rd;  /* docs: total = read + creation + input */
     u->cached_tokens = rd;
     u->cache_write_tokens = wr;
@@ -29,15 +35,15 @@ int prompt_cache_usage_anthropic(PromptCacheUsage *u, const JVal *usage) {
 int prompt_cache_usage_openai(PromptCacheUsage *u, const JVal *usage) {
     if (!u || !usage || usage->t != J_OBJ) return 0;
     const JVal *det = j_obj_get(usage, "prompt_tokens_details");
-    long rd = j_as_long(j_obj_get(det, "cached_tokens"), 0);
-    if (!rd) rd = j_as_long(j_obj_get(usage, "cached_tokens"), 0);
-    if (!rd) rd = j_as_long(j_obj_get(usage, "prompt_cache_hit_tokens"), 0);
-    long wr = j_as_long(j_obj_get(det, "cache_write_tokens"), 0);
+    long rd = token_count(j_obj_get(det, "cached_tokens"));
+    if (!rd) rd = token_count(j_obj_get(usage, "cached_tokens"));
+    if (!rd) rd = token_count(j_obj_get(usage, "prompt_cache_hit_tokens"));
+    long wr = token_count(j_obj_get(det, "cache_write_tokens"));
     if (!wr) {
         const JVal *idet = j_obj_get(usage, "input_tokens_details");
-        wr = j_as_long(j_obj_get(idet, "cache_write_tokens"), 0);
+        wr = token_count(j_obj_get(idet, "cache_write_tokens"));
     }
-    u->prompt_tokens = j_as_long(j_obj_get(usage, "prompt_tokens"), 0);
+    u->prompt_tokens = token_count(j_obj_get(usage, "prompt_tokens"));
     u->cached_tokens = rd;
     u->cache_write_tokens = wr;
     return (rd || wr) ? 1 : 0;

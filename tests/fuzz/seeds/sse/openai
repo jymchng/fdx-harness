@@ -1,0 +1,14 @@
+data: {"choices": [{"index": 0, "delta": {"role": "assistant", "content": "Hi"}}]}
+
+data: {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "c1", "type": "function", "function": {"name": "Read", "arguments": ""}}]}}]}
+
+data: {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{\"file_path\":\"/proj/a\",\"offset\":2,\"limit\":3}"}}]}}]}
+
+data: {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 1, "id": "c2", "function": {"name": "Grep", "arguments": "{\"pattern\":\"a|b\",\"path\":\"src\"}"}}]}}]}
+
+data: {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}
+
+data: {"choices":[],"usage":{"prompt_tokens":9,"prompt_tokens_details":{"cached_tokens":4}}}
+
+data: [DONE]
+

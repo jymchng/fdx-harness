@@ -280,6 +280,16 @@ int main(void) {
     run_cmd(cmd, out, sizeof out, &rc);
     CHECK(access(notes, F_OK) != 0);
 
+    /* a denied rule that is too long is an error, not a rule left out */
+    char stars[503];
+    memset(stars, '*', sizeof stars - 1);
+    stars[sizeof stars - 1] = 0;
+    char *longrule = xstrdupf("cd %s && %s %s -p 'create notes.txt' --allowed-tools Write "
+                              "--disallowed-tools 'Write(%s)'", proj, env, fdx, stars);
+    run_cmd(longrule, out, sizeof out, &rc);
+    free(longrule);
+    CHECK(rc == 2 && access(notes, F_OK) != 0);
+
     /* ---- 3f2. a project nobody trusted cannot approve for the user ---- */
     char set[600], mark[600];
     snprintf(set, sizeof set, "%s/.fdx/settings.json", proj);

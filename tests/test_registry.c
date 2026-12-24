@@ -46,6 +46,18 @@ int main(void) {
     CHECK(r.created_at == 1700000000);
     CHECK(strcmp(r.status, "READY") == 0);
 
+    /* a number that is no process id must not become -1, which means "all" */
+    {
+        static const char *const pids[] = { "-1", "0", "1", "1e30", "4294967295", "\"7\"" };
+        char path[700], text[200];
+        session_meta_path(&rt, ID, path, sizeof path);
+        for (size_t i = 0; i < sizeof pids / sizeof pids[0]; i++) {
+            snprintf(text, sizeof text, "{\"version\":1,\"id\":\"%s\",\"protocol_version\":1,\"pid\":%s}", ID, pids[i]);
+            write_file_raw(path, text);
+            CHECK(meta_read(&rt, ID, &r) == 0);
+            CHECK(r.pid == 0);
+        }
+    }
     /* id mismatch in file content -> invalid */
     {
         char path[700];

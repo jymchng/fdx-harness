@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; fflush(stderr); } } while (0)
@@ -34,7 +35,46 @@ static void make_plain_project(const char *path) {
     system(cmd);
 }
 
+/* A project folder with a space and a quote in its name: both strategies make
+ * and remove exactly their own folder. */
+static void test_odd_names(void) {
+    char dir[] = "/tmp/fdx-test-ws-XXXXXX";
+    CHECK(mkdtemp(dir) != NULL);
+    if (fails) return;
+    char *proj = path_join(dir, "it's a project"), *src = path_join(proj, "a.txt");
+    CHECK(fs_mkdir_p(proj) == 0 && fs_write_file(src, "x\n", 2) == 0);
+    for (int git = 0; git < 2; git++) {
+        if (git) {
+            ToolResult t = tool_run_command(proj, "git init -q . && git add a.txt && "
+                "git -c user.email=t@t -c user.name=t commit -qm init", 20, NULL, NULL);
+            CHECK(t.ok);
+            tr_free(&t);
+        }
+        WorkspaceMgr m;
+        wsm_init(&m, proj);
+        char id[64] = "", err[256] = "";
+        CHECK(wsm_create(&m, WS_WORKTREE, "coder-1", id, sizeof id, err, sizeof err) == 0);
+        Workspace *w = wsm_by_id(&m, id);
+        CHECK(w && w->kind == (git ? WS_WORKTREE : WS_COPY));
+        if (w) {
+            char *root = xstrdup(w->root), *file = path_join(root, "a.txt");
+            CHECK(fs_exists(file));
+            CHECK(wsm_destroy(&m, id, 1) == 0);
+            CHECK(!fs_exists(root) && fs_exists(src));
+            free(root); free(file);
+        }
+        wsm_free(&m);
+    }
+    free(proj); free(src);
+    Sb cmd; sb_init(&cmd);
+    sb_add(&cmd, "rm -rf -- ");
+    sb_add_shell_word(&cmd, dir);
+    CHECK(system(cmd.s) == 0);
+    sb_free(&cmd);
+}
+
 int main(void) {
+    test_odd_names();
     char gitproj[256], plainproj[256];
     snprintf(gitproj, sizeof gitproj, "/tmp/fdx-test-ws-git");
     snprintf(plainproj, sizeof plainproj, "/tmp/fdx-test-ws-plain");
