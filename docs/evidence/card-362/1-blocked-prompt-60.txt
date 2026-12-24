@@ -1,5 +1,5 @@
- ▟██████▙  fdx 4.0.140
- █  ✻   █  session-d6321e0c ✓ · standin-1
+ ▟██████▙  fdx 4.0.142
+ █  ✻   █  session-4f95d73a ✓ · standin-1
  ▜██████▛  /data/workspace/wt/tmp-fdx-362/cap/demo
 
 > the password is in config.txt

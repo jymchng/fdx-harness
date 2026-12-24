@@ -535,6 +535,65 @@ static void hub_spawn_submit(App *ap) {
     ap->dirty = 1;
 }
 
+/* The permission settings that hold in `project`: ap->cfg knows only those of
+ * the user, the project's own are read by its session. */
+static Config *app_rules_of(const App *ap, const char *project) {
+    Config *c = xmalloc(sizeof *c);
+    config_load(c, NULL);
+    for (int i = 0; i < ap->cfg.perm_deny.n; i++)
+        if (ap->cfg.perm_deny.v[i].source == PERM_SRC_RUNTIME)
+            config_perm_add(&c->perm_deny, ap->cfg.perm_deny.v[i].text, PERM_SRC_RUNTIME);
+    for (int i = 0; i < ap->cfg.perm_ask.n; i++)
+        if (ap->cfg.perm_ask.v[i].source == PERM_SRC_RUNTIME)
+            config_perm_add(&c->perm_ask, ap->cfg.perm_ask.v[i].text, PERM_SRC_RUNTIME);
+    for (int i = 0; i < ap->cfg.perm_allow.n; i++)
+        if (ap->cfg.perm_allow.v[i].source == PERM_SRC_RUNTIME)
+            config_perm_add(&c->perm_allow, ap->cfg.perm_allow.v[i].text, PERM_SRC_RUNTIME);
+    c->permissions_only = 1;
+    config_load_settings(c, project, project && trust_is_trusted(project) ? PROJECT_TRUSTED
+                                                                          : PROJECT_UNTRUSTED);
+    return c;
+}
+
+static int app_bypass_off(const App *ap, const char *project) {
+    if (ap->cfg.perm_disable_bypass) return 1;
+    Config *c = app_rules_of(ap, project);
+    int off = c->perm_disable_bypass;
+    free(c);
+    return off;
+}
+
+/* Say which permission rules are not understood: they protect nothing. */
+static void app_report_rules(App *ap, const char *project) {
+    Config *c = app_rules_of(ap, project);
+    Sb b; sb_init(&b);
+    if (perm_rules_report(c, &b)) {
+        b.s[--b.len] = 0;
+        char *text = xstrdupf("Permission rules that are not understood:\n%s", b.s);
+        sys_msg_error(ap, text);
+        free(text);
+    }
+    sb_free(&b);
+    free(c);
+}
+
+void app_rules_at_start(App *ap) {
+    const char *project = ap->cur ? ap->cur->project : ap->root;
+    if (ap->mode == UX_MODE_BYPASS && app_bypass_off(ap, project)) ap->mode = UX_MODE_MANUAL;
+    if (ap->cur) { app_report_rules(ap, project); return; }
+    Config *c = app_rules_of(ap, project);
+    Sb b; sb_init(&b);
+    int n = perm_rules_report(c, &b);
+    if (n && !ap->hub_note[0]) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "%d permission rule%s not understood: "
+                 "a session names %s, and /permissions there", n, n == 1 ? " is" : "s are",
+                 n == 1 ? "it" : "them");
+        ap->hub_note_err = 1;
+    }
+    sb_free(&b);
+    free(c);
+}
+
 /* attach helper: connect a session and open its conversation */
 static int attach_and_open(App *ap, TuiSession *t) {
     char sock[700], err[256];
@@ -553,6 +612,7 @@ static int attach_and_open(App *ap, TuiSession *t) {
     app_shell_state_restore(ap);
     int um = ux_mode_from_name(t->mode);
     if (um >= 0) ap->mode = (UxMode)um;   /* reattach shows the true mode */
+    if (ap->mode == UX_MODE_BYPASS && app_bypass_off(ap, t->project)) ap->mode = UX_MODE_MANUAL;
     app_popup_close(ap);
     ap->search_active = 0;
     ap->esc_arm = 0;
@@ -3315,6 +3375,10 @@ static void plan_approval_mode(App *ap, TuiSession *t, int accept_edits) {
  * a TUI-only change leaves the engine enforcing the old one. Returns 0 when
  * the mode took effect. */
 static int app_set_mode(App *ap, UxMode mode) {
+    if (mode == UX_MODE_BYPASS && app_bypass_off(ap, ap->cur ? ap->cur->project : ap->root)) {
+        sys_msg_error(ap, "Bypass permissions is disabled by settings (permissions.disableBypassPermissionsMode).");
+        return -1;
+    }
     if (ap->cur && ap->cur->attached) {
         if (tui_set_mode(ap->cur, ux_mode_ipc_name(mode)) != 0) {
             sys_msg_error(ap, "Could not change the session permission mode.");
@@ -3371,10 +3435,6 @@ static void cmd_permissions(App *ap, const char *arg) {
                 sys_msg_error(ap, xstrdupf("Unknown permission mode '%s' (manual, acceptEdits, plan, auto, dontAsk, bypassPermissions).", name));
                 return;
             }
-            if ((UxMode)m == UX_MODE_BYPASS && ap->cfg.perm_disable_bypass) {
-                sys_msg_error(ap, "Bypass permissions is disabled by settings (permissions.disableBypassPermissionsMode).");
-                return;
-            }
             if (app_set_mode(ap, (UxMode)m) == 0)
                 sys_msg(ap, xstrdupf("Permission mode set to %s.", ux_mode_label(ap->mode)));
             return;
@@ -3423,21 +3483,25 @@ static void cmd_permissions(App *ap, const char *arg) {
         else
             sys_msg_error(ap, xstrdupf("Added %s rule %s for this session, but could not write %s.",
                                        list, rest, path_tilde(path)));
+        char why[200];
+        if (perm_rule_problem(list, rest, why, sizeof why))
+            sys_msg_error(ap, xstrdupf("This rule is not understood and does nothing: %s.", why));
         /* after the file: a session that starts now reads the rule there */
         if (strcmp(list, "allow")) send_rule(ap, scope, list, rest);
         return;
     }
 
+    Config *now = app_rules_of(ap, ap->cur ? ap->cur->project : ap->root);
     Sb b; sb_init(&b);
     sb_addf(&b, "Permission mode: %s  (Shift+Tab cycles)\n", ux_mode_label(ap->mode));
     sb_add(&b, "Engine: deny → ask → allow, first match wins\n");
-    sb_addf(&b, "  auto-approve reads:     %s\n", ap->cfg.auto_approve_reads ? "on" : "off");
-    sb_addf(&b, "  auto-approve writes:    %s\n", ap->cfg.auto_approve_writes ? "on" : "off");
-    sb_addf(&b, "  auto-approve commands:  %s\n", ap->cfg.auto_approve_commands ? "on" : "off");
+    sb_addf(&b, "  auto-approve reads:     %s\n", now->auto_approve_reads ? "on" : "off");
+    sb_addf(&b, "  auto-approve writes:    %s\n", now->auto_approve_writes ? "on" : "off");
+    sb_addf(&b, "  auto-approve commands:  %s\n", now->auto_approve_commands ? "on" : "off");
     const struct { const char *name; const PermRuleSet *set; } lists[] = {
-        { "deny",  &ap->cfg.perm_deny },
-        { "ask",   &ap->cfg.perm_ask },
-        { "allow", &ap->cfg.perm_allow },
+        { "deny",  &now->perm_deny },
+        { "ask",   &now->perm_ask },
+        { "allow", &now->perm_allow },
     };
     int total = 0;
     for (size_t i = 0; i < sizeof lists / sizeof lists[0]; i++) {
@@ -3448,6 +3512,10 @@ static void cmd_permissions(App *ap, const char *arg) {
                     config_perm_source_name(lists[i].set->v[j].source));
     }
     if (!total) sb_add(&b, "  (no allow/deny/ask rules loaded)\n");
+    Sb bad; sb_init(&bad);
+    if (perm_rules_report(now, &bad)) sb_addf(&b, "Not understood:\n%s", bad.s);
+    sb_free(&bad);
+    free(now);
     sb_add(&b, "Add: /permissions allow|deny|ask [user|project|local] <rule>\n");
     sb_add(&b, "Prompts offer: 1 Yes · 2 don't ask again · 3 No (esc).");
     sys_msg(ap, b.s);
@@ -4196,6 +4264,13 @@ void app_do_command(App *ap, const char *line) {
         char real[4096];
         if (!realpath(arg, real) || !fs_is_dir(real)) {
             sys_msg_error(ap, "Not a directory (or it does not exist).");
+            return;
+        }
+        Config *rules = app_rules_of(ap, ap->root);
+        int refused = perm_cd_refused(rules, ap->root, arg);
+        free(rules);
+        if (refused) {
+            sys_msg_error(ap, "A permission rule keeps /cd from going there.");
             return;
         }
         if (ap->root && !strcmp(real, ap->root)) {
@@ -5523,6 +5598,7 @@ static void finish_session_create(App *ap) {
                 free(typed);
             }
             if (opened && !was_resume && app_simulated(ap)) sys_msg(ap, SIMULATED_HELP);
+            if (opened) app_report_rules(ap, t->project);
             if (opened && ap->send_on_open && !ap->resend) submit_input(ap);
             ap->send_on_open = 0;
             if (!was_resume)
@@ -8809,16 +8885,19 @@ int app_run(App *ap) {
                                                pending->appr_target);
             /* what runs later or holds settings (.git/hooks, shell start files):
              * neither a rule nor auto mode answers for the user */
-            int guarded = ap->mode != UX_MODE_BYPASS && ap->mode != UX_MODE_DONT_ASK &&
+            /* the settings of the session's project can turn bypass mode off */
+            UxMode mode = ap->mode == UX_MODE_BYPASS && pending->appr_no_bypass ? UX_MODE_MANUAL : ap->mode;
+            int guarded = mode != UX_MODE_BYPASS && mode != UX_MODE_DONT_ASK &&
                           perm_writes_protected(tool, pending->appr_target, pending->project);
             /* a question to the user has no answer but the user's */
-            if (!strcmp(pending->appr_kind, "question") && ap->mode != UX_MODE_DONT_ASK) guarded = 1;
+            if (!strcmp(pending->appr_kind, "question") && mode != UX_MODE_DONT_ASK) guarded = 1;
             int decision;
             if (pd == PERM_DENY) decision = UX_DECIDE_DECLINE;
-            else if (pending->appr_must_ask && ap->mode != UX_MODE_DONT_ASK) decision = UX_DECIDE_ASK;
-            else if (pd == PERM_ASK || guarded) decision = UX_DECIDE_ASK;   /* ask always prompts */
+            else if (pd == PERM_ASK || pending->appr_by_rule)   /* ask always prompts */
+                decision = mode == UX_MODE_DONT_ASK ? UX_DECIDE_DECLINE : UX_DECIDE_ASK;
+            else if (guarded) decision = UX_DECIDE_ASK;
             else if (pd == PERM_ALLOW && !pending->appr_destructive) decision = UX_DECIDE_APPROVE;
-            else decision = ux_mode_decide(ap->mode, is_edit, pending->appr_destructive);
+            else decision = ux_mode_decide(mode, is_edit, pending->appr_destructive);
             if (decision == UX_DECIDE_APPROVE) {
                 tui_approve(pending, 0);
                 if (ap->cur == pending)

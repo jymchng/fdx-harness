@@ -1172,6 +1172,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
             ap.hub_sel = 0;
         }
     }
+    if (trust_ok) app_rules_at_start(&ap);
 
     int rc = app_run(&ap);
     /* never free App/TuiSession under a worker that is still running */

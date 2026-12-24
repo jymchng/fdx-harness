@@ -59,6 +59,14 @@ typedef struct PermRule {
     unsigned char source;
 } PermRule;
 
+/* a rule that is in no list: malformed, or one too many */
+#define FDX_PERM_MAX_REFUSED 8
+typedef struct PermRefused {
+    char text[100];
+    char list[6];
+    unsigned char source, full;    /* full: well formed, but the list was full */
+} PermRefused;
+
 typedef struct PermRuleSet {
     int n;
     PermRule v[FDX_PERM_MAX_RULES];
@@ -155,6 +163,9 @@ typedef struct Config {
     PermRuleSet perm_allow;            /* permissions.allow rules */
     PermRuleSet perm_deny;             /* permissions.deny rules */
     PermRuleSet perm_ask;              /* permissions.ask rules */
+    int  nperm_refused;                /* may be more than are kept */
+    PermRefused perm_refused[FDX_PERM_MAX_REFUSED];
+    int  permissions_only;             /* config_load_settings() reads nothing else */
     int  exec_max_runtime_seconds;     /* [execution] max_runtime_seconds */
     int  exec_detect_stuck;            /* [execution] detect_stuck_agents */
     int  exec_auto_restart;            /* [execution] automatic_restart */
@@ -358,8 +369,7 @@ int  config_perm_split(const char *rule, char *tool, size_t tooln,
 /* Syntax check for one rule ("*" and wildcards are valid). */
 int  config_perm_valid(const char *rule);
 /* Append a rule to a set. Returns 0 on success (duplicates are ignored),
- * -1 when the rule is malformed or the set is full. Malformed rules are
- * reported on stderr and never fatal. */
+ * -1 when the rule is malformed or the set is full. */
 int  config_perm_add(PermRuleSet *set, const char *rule, int source);
 const char *config_perm_source_name(int source);
 /* Persist one rule into a JSON settings file ("allow" | "deny" | "ask"),

@@ -1,5 +1,5 @@
- ▟██████▙  fdx 4.0.140
- █  ✻   █  session-f52b3095 ✓ · standin-1
+ ▟██████▙  fdx 4.0.142
+ █  ✻   █  session-07dd8503 ✓ · standin-1
  ▜██████▛  /data/workspace/wt/tmp-fdx-362/cap/demo
 
 > hello

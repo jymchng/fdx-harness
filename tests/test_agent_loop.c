@@ -1293,6 +1293,177 @@ static void test_mock_create_without_a_name(void) {
     mgr_free(&r.mgr);
 }
 
+/* ---- permission rules and every tool ---- */
+
+/* A value that fits the schema of one argument. */
+static JVal *sample_value(const JVal *prop, const char *name) {
+    const char *t = j_as_str(j_obj_get(prop, "type"), "string");
+    JVal *choices = j_obj_get(prop, "enum");
+    if (j_arr_len(choices)) return j_str(j_as_str(j_arr_get(choices, 0), ""));
+    if (!strcmp(t, "integer") || !strcmp(t, "number")) return j_num(1);
+    if (!strcmp(t, "boolean")) return j_bool(1);
+    if (!strcmp(t, "array")) {
+        JVal *a = j_arr();
+        j_arr_add(a, sample_value(j_obj_get(prop, "items"), name));
+        return a;
+    }
+    if (strcmp(t, "object")) return j_str(name);
+    JVal *o = j_obj(), *props = j_obj_get(prop, "properties"), *need = j_obj_get(prop, "required");
+    for (size_t i = 0; i < j_arr_len(need); i++) {
+        const char *k = j_as_str(j_arr_get(need, i), "");
+        j_obj_set(o, k, sample_value(j_obj_get(props, k), k));
+    }
+    return o;
+}
+
+static const char *rule_kind(int ask) { return ask ? "ask" : "deny"; }
+
+/* One call under one rule: with deny it is refused and nobody is asked, with
+ * ask somebody is. */
+static void check_rule(Run *r, const char *rule, int ask, const char *steps) {
+    config_defaults(&r->cfg);
+    config_perm_add(ask ? &r->cfg.perm_ask : &r->cfg.perm_deny, rule, PERM_SRC_RUNTIME);
+    /* nothing else asks */
+    r->cfg.auto_approve_reads = r->cfg.auto_approve_writes = r->cfg.auto_approve_commands = 1;
+    r->cfg.perm_network = 1;
+    snprintf(r->cfg.provider, sizeof r->cfg.provider, "anthropic");
+    snprintf(r->cfg.default_model, sizeof r->cfg.default_model, "mock-model");
+    snprintf(r->cfg.provider_base_url, sizeof r->cfg.provider_base_url, "http://127.0.0.1:%d", port);
+    drain_requests();
+    int asked = run_prompt(r, steps, 0, NULL);
+    JVal *req = check_requests(r, 2);
+    char *res = results_of(r, req), *last = res;
+    for (char *p = res; (p = strstr(p, "toolu_")); p++) last = p;     /* of this call */
+    if (asked != ask || !!strstr(last, "denied by a permission rule") == ask) {
+        fprintf(stderr, "FAIL %s rule %s: asked %d, answer %.200s\n", rule_kind(ask), rule, asked, last);
+        fails++;
+    }
+    free(res);
+    j_free(req);
+}
+
+/* The tools the provider does not hand on yet: straight to the engine. */
+static const char *engine_name(const char *name) {
+    static const char *const T[][2] = {
+        { "TodoWrite", "todo.write" }, { "Skill", "Skill" },
+        { "AskUserQuestion", "AskUserQuestion" }, { "ExitPlanMode", "ExitPlanMode" },
+    };
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) if (!strcmp(T[i][0], name)) return T[i][1];
+    return NULL;
+}
+
+static void check_engine_rule(const char *rule, int ask, const char *tool, const char *args) {
+    Run r;
+    memset(&r, 0, sizeof r);
+    config_defaults(&r.cfg);            /* the simulator takes "probe <tool> <argument>" */
+    CHECK(config_perm_add(ask ? &r.cfg.perm_ask : &r.cfg.perm_deny, rule, PERM_SRC_RUNTIME) == 0);
+    run_open(&r);
+    if (!strcmp(tool, "ExitPlanMode")) mgr_set_mode(&r.mgr, AGM_PLAN);
+    char *prompt = xstrdupf("probe %s %s", tool, args);
+    int asked = run_prompt(&r, prompt, 0, NULL), denied = 0;
+    for (size_t i = 0; i < r.a->conv.n; i++) {
+        const char *line = r.a->conv.msgs[i]->act.summary;
+        denied += line && strstr(line, "(permission rule)") != NULL;
+    }
+    if (asked != ask || denied == ask) {
+        fprintf(stderr, "FAIL %s rule %s: asked %d, denied %d\n", rule_kind(ask), rule, asked, denied);
+        fails++;
+    }
+    free(prompt);
+    mgr_free(&r.mgr);
+}
+
+/* No tool returns before the rules are looked at. A new tool is in here by
+ * itself, because the list is the one the model gets. */
+static void test_every_tool_heeds_rules(void) {
+    JVal *tools = tool_schema_build(1);
+    CHECK(j_arr_len(tools) >= 21);
+    for (size_t i = 0; i < j_arr_len(tools); i++) {
+        JVal *t = j_arr_get(tools, i), *schema = j_obj_get(t, "input_schema");
+        const char *name = j_as_str(j_obj_get(t, "name"), "");
+        JVal *props = j_obj_get(schema, "properties");
+        /* rules can name the tool and each of its parameters */
+        if (!perm_tool_known(name, NULL)) { fprintf(stderr, "FAIL no rule name for %s\n", name); fails++; }
+        for (size_t k = 0; props && k < props->n; k++) {
+            const char *type = j_as_str(j_obj_get(props->items[k], "type"), "string");
+            if (!strcmp(type, "array") || !strcmp(type, "object")) continue;
+            if (perm_tool_known(name, props->keys[k])) continue;
+            fprintf(stderr, "FAIL no parameter rule for %s(%s:...)\n", name, props->keys[k]);
+            fails++;
+        }
+        JVal *in = sample_value(schema, "");
+        char *args = j_dump(in), *steps = xstrdupf("MOCK_STEPS=[[[\"%s\",%s]]]", name, args);
+        for (int ask = 0; ask < 2; ask++) {
+            if (engine_name(name)) { check_engine_rule(name, ask, engine_name(name), args); continue; }
+            Run r;
+            run_init(&r, 1);
+            run_open(&r);
+            check_rule(&r, name, ask, steps);
+            mgr_free(&r.mgr);
+        }
+        free(args);
+        free(steps);
+        j_free(in);
+    }
+    j_free(tools);
+}
+
+/* The documented forms in a whole session: the rule sees the call's input. */
+static void test_rule_forms(void) {
+    static const struct { const char *rule, *call; } T[] = {
+        { "WebFetch(domain:denied.test)", "[\"WebFetch\",{\"url\":\"https://DENIED.test/x\",\"prompt\":\"p\"}]" },
+        { "WebSearch", "[\"WebSearch\",{\"query\":\"words\"}]" },
+        { "Agent(Explore)", "[\"Agent\",{\"description\":\"d\",\"prompt\":\"p\",\"subagent_type\":\"researcher\"}]" },
+        { "Agent(general-purpose)", "[\"Agent\",{\"description\":\"d\",\"prompt\":\"p\"}]" },
+        { "Bash(run_in_background:true)", "[\"Bash\",{\"command\":\"true\",\"run_in_background\":true}]" },
+        { "Bash(timeout:9000)", "[\"Bash\",{\"command\":\"true\",\"timeout\":9000}]" },
+        { "Glob(./secrets/**)", "[\"Glob\",{\"pattern\":\"*\",\"path\":\"secrets/a\"}]" },
+        { "mcp__docs", "[\"mcp__docs__get\",{}]" },
+        { "mcp__docs__get(env:prod)", "[\"mcp__docs__get\",{\"env\":\"prod\"}]" },
+    };
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++)
+        for (int ask = 0; ask < 2; ask++) {
+            Run r;
+            run_init(&r, 1);
+            run_open(&r);
+            char *steps = xstrdupf("MOCK_STEPS=[[%s]]", T[i].call);
+            check_rule(&r, T[i].rule, ask, steps);
+            free(steps);
+            mgr_free(&r.mgr);
+        }
+
+    for (int ask = 0; ask < 2; ask++)
+        check_engine_rule("Skill(deploy)", ask, "Skill", "{\"skill\":\"deploy\",\"args\":\"prod\"}");
+
+    /* a subagent has the same rules */
+    Run r;
+    run_init(&r, 1);
+    config_perm_add(&r.cfg.perm_deny, "WebFetch(domain:denied.test)", PERM_SRC_RUNTIME);
+    r.cfg.perm_network = 1;
+    run_open(&r);
+    Engine eng;
+    char eerr[256];
+    CHECK(engine_init(&eng, &r.mgr, &r.cfg, "rules001", proj, eerr, sizeof eerr) == 0);
+    drain_requests();
+    run_prompt(&r, "MOCK_STEPS=[[[\"Agent\",{\"description\":\"d\",\"prompt\":\"MOCK_STEPS=[[[\\\"WebFetch\\\","
+                   "{\\\"url\\\":\\\"https://denied.test/x\\\",\\\"prompt\\\":\\\"p\\\"}]]]\"}]],"
+                   "[[\"TaskOutput\",{\"task_id\":\"all\",\"timeout\":20000}]]]", 1, NULL);
+    JVal *req[16];
+    size_t n = requests(req, 16);
+    int denied = 0;
+    for (size_t i = 0; i < n; i++) {
+        char *res = results_of(&r, req[i]);
+        denied += res && strstr(res, "denied by a permission rule") != NULL;
+        free(res);
+        j_free(req[i]);
+    }
+    CHECK(denied == 1);
+    r.mgr.eng = NULL;
+    r.a->eng = NULL;
+    engine_free(&eng);
+    mgr_free(&r.mgr);
+}
+
 int main(int argc, char **argv) {
     (void)argc;
     const char *base = getenv("TMPDIR");
@@ -1330,6 +1501,8 @@ int main(int argc, char **argv) {
         test_notebook_tool(0);
         test_edit_rules(1);
         test_edit_rules(0);
+        test_every_tool_heeds_rules();
+        test_rule_forms();
         test_message_between_steps(1);
         test_message_between_steps(0);
         test_message_at_the_end();

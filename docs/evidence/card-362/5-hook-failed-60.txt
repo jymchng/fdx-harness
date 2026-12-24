@@ -1,14 +1,14 @@
- ▟██████▙  fdx 4.0.140
- █  ✻   █  session-e7854b62 ✓ · standin-1
+ ▟██████▙  fdx 4.0.142
+ █  ✻   █  session-362df3dd ✓ · standin-1
  ▜██████▛  /data/workspace/wt/tmp-fdx-362/cap/demo
 
 > run: echo hello
-⏺ Ran `echo hello`  ✓
 ⏺ PostToolUse:Bash hook failed  ✗
   ⎿ /bin/sh: 1: no-such-formatter: not found
     [no-such-formatter --fix]
 
 ● The command said: hello
+
 
 
 

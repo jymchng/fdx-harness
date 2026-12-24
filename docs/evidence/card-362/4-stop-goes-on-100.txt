@@ -1,5 +1,5 @@
- ▟██████▙  fdx 4.0.140
- █  ✻   █  session-133d079d ✓ · standin-1
+ ▟██████▙  fdx 4.0.142
+ █  ✻   █  session-3ed4baf0 ✓ · standin-1
  ▜██████▛  /data/workspace/wt/tmp-fdx-362/cap/demo
 
 > fix the bug

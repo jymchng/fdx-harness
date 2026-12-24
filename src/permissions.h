@@ -3,6 +3,8 @@
 #define FDX_PERMISSIONS_H
 
 #include "config.h"
+#include <strings.h>
+#include "util.h"
 
 typedef enum { PC_READ, PC_WRITE, PC_EXEC } PermClass;
 
@@ -24,6 +26,35 @@ int perm_rule_matches(const char *rule, const char *tool, const char *arg);
 PermDecision perm_evaluate_in(const Config *cfg, const char *root, const char *tool,
                               const char *arg);
 PermDecision perm_evaluate(const Config *cfg, const char *tool, const char *arg);
+/* The same with the call's whole input (a JSON object, or NULL), for the deny
+ * and ask rules that name a parameter, a subagent type or a skill. */
+PermDecision perm_evaluate_call(const Config *cfg, const char *root, const char *tool,
+                                const char *arg, const char *input_json);
+/* Is `name` a tool as the model knows it, with this parameter (or NULL)? */
+int perm_tool_known(const char *name, const char *param);
+/* The fdx role a subagent type stands for ("Explore": "researcher"); a name
+ * that is none is returned as it is. */
+static inline const char *perm_agent_role(const char *t) {
+    static const char *const ROLES[][2] = {
+        { "", "coder" }, { "general-purpose", "coder" }, { "general", "coder" }, { "default", "coder" },
+        { "explore", "researcher" }, { "explorer", "researcher" }, { "search", "researcher" },
+        { "plan", "planner" }, { "planning", "planner" },
+        { "code-reviewer", "reviewer" }, { "review", "reviewer" },
+        { "test", "tester" }, { "testing", "tester" }, { "test-runner", "tester" },
+        { "debug", "debugger" }, { "integrate", "integrator" }, { "integration", "integrator" },
+    };
+    for (size_t i = 0; i < sizeof ROLES / sizeof ROLES[0]; i++)
+        if (!strcasecmp(t ? t : "", ROLES[i][0])) return ROLES[i][1];
+    return t;
+}
+/* 1 when the Cd rules keep /cd from going to `target`. */
+int perm_cd_refused(const Config *cfg, const char *root, const char *target);
+/* 1 when a rule of this list ("deny", "ask", "allow") is not understood; why
+ * then says what to write. */
+int perm_rule_problem(const char *list, const char *rule, char *why, size_t n);
+/* One line for each rule of cfg that is not understood or was not read;
+ * returns how many. */
+int perm_rules_report(const Config *cfg, Sb *out);
 /* The two halves of it, for a caller with rule lists of its own. */
 int perm_rules_hit(const char *const *rules, size_t n, const char *root,
                    const char *tool, const char *arg);
@@ -81,7 +112,7 @@ typedef struct Approval {
     char *reason;   /* human explanation */
     char *preview;  /* optional content/diff of the pending write */
     int destructive;
-    int must_ask;   /* a hook wants a person to look: no mode or rule answers */
+    int by_rule;    /* an ask rule wants the person's answer, in every mode */
     /* resolution (guarded by the owning agent's mutex) */
     int resolved;
     int allow;

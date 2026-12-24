@@ -78,6 +78,9 @@ typedef struct AgentOps {
     /* Optional: the run ends because the provider failed. type is one of
        Claude Code's StopFailure types ("rate_limit", ...). */
     void (*failed)(void *ud, const char *type, const char *details, const char *text);
+    /* The whole argument object of the call that tool() is asked for, as the
+       model sent it; NULL when there is none. For the permission rules. */
+    const JVal *input;
 
     volatile int *cancel;
     const char *root; /* project root */

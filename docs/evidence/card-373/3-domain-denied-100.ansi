@@ -1,0 +1,34 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.139[0m
+[1m[36m █  ✻   █  [0m[90msession-ec49c4f2 ✓ · standin-1[39m
+[1m[36m ▜██████▛  [0;2m[90m/data/workspace/wt/tmp-fdx-373/cap100/project[0m
+
+[1m> [0mhello
+
+[1m[36m● [0mHello, you said 5 chars: hello
+[1m[31m✗ [0m[31mPermission rules that are not understood:[39m
+[31m  deny rule Bsh(rm *) (project): matches no tool; check for typos[39m
+[1m> [0mcall: WebFetch {"url":"https://example.com/page","prompt":"read"}
+[1m[31m⏺ Denied Fetch URL · https://example.com/page (permission rule)  ✗[0m
+
+[1m[36m● [0mTOOL SAID: Error: Operation denied by a permission rule.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m>[0;7m[31m ✗ Permission rules that are not understood: deny rule Bsh(rm *) (project): matches no tool; che..[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

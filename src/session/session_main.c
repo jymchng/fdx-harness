@@ -12,6 +12,7 @@
 #include "session.h"
 #include "../log.h"
 #include "../trust.h"
+#include "../permissions.h"
 #include "../util.h"
 #include "../version.h"
 
@@ -136,6 +137,10 @@ int main(int argc, char **argv) {
     if (cfg.project_held)
         log_msg(LOG_WARN, "%d project setting(s) not used: the directory is not trusted",
                 cfg.project_held);
+    Sb unread; sb_init(&unread);
+    if (perm_rules_report(&cfg, &unread))
+        log_msg(LOG_WARN, "permission rules that are not understood:\n%s", unread.s);
+    sb_free(&unread);
 
     FdxSession sess;
     char err[256];

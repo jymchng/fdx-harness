@@ -1,5 +1,5 @@
- ▟██████▙  fdx 4.0.140
- █  ✻   █  session-4a22032d ✓ · standin-1
+ ▟██████▙  fdx 4.0.142
+ █  ✻   █  session-c3eeafaf ✓ · standin-1
  ▜██████▛  /data/workspace/wt/tmp-fdx-362/cap/demo
 
 > run: git push origin main
