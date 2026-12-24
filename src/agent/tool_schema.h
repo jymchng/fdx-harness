@@ -12,6 +12,8 @@
 /* Owned array: [{name, description, input_schema}] (Anthropic) or
  * [{type:"function", function:{name, description, parameters}}] (OpenAI). */
 JVal *tool_schema_build(int anthropic);
+/* the same with nothing but these (NULL-terminated) */
+JVal *tool_schema_build_only(int anthropic, int print_mode, const char *const *names);
 
 /* The same for a session of `fdx -p`: without the tools that need a person to
  * answer (AskUserQuestion, ExitPlanMode). */

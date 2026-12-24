@@ -1,0 +1,30 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.142[0m
+[1m[36m █  ✻   █  [0m[90msession-c3eeafaf ✓ · standin-1[39m
+[1m[36m ▜██████▛  [0;2m[90m/data/workspace/wt/tmp-fdx-362/cap/demo[0m
+
+[1m> [0mrun: git push origin main
+[1m[31m⏺ Blocked by a hook: Bash · git push origin main  ✗[0m
+[31m  ⎿ Pushes go through the pipeline.[39m
+
+● The command said: Error: PreToolUse:Bash hook error: [grep
+  -q 'git push' && { echo 'Pushes go through the pipeline.'
+  >&2; exit 2; }; exit 0]: Pushes go through the pipeline.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

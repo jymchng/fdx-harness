@@ -54,6 +54,7 @@ static int role_allows(ClientRole role, const char *method) {
         "agent.revert_change", "agent.rewind", "agent.clear_history", "agent.compact", "session.cancel",
         "session.rename",
         "session.set_model",
+        "session.directory_added",
         "agent.run_skill",
         "session.set_mode",
         "session.add_rule",
@@ -417,7 +418,8 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             int queued = 0;
             /* a goal is the user's: another sender cannot set one */
             const char *goal = from ? NULL : j_as_str(j_obj_get(pl, "goal"), NULL);
-            sagent_send_message(s, text, goal, j_obj_get(pl, "attachments"), from, reply_to, &queued);
+            sagent_send_message(s, text, goal, j_obj_get(pl, "attachments"), from, reply_to,
+                                &queued);
             j_obj_set(resp, "queued", j_bool(queued));
         }
 
@@ -519,24 +521,48 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         } else if (a->status == AG_WORKING || a->status == AG_WAITING) {
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "busy", "agent is working; compact when it is idle");
-        } else if (provider_compact(a->prov, focus, resp) != 0) {
-            ok = 0; j_free(resp); resp = NULL;
-            respond_error(cl, rid, "unsupported", "provider keeps no compactable history");
-        } else if (j_as_bool(j_obj_get(resp, "compacted"), 0)) {
-            agent_set_summary(a, j_as_str(j_obj_get(resp, "summary"), ""),
-                              (int)j_as_long(j_obj_get(resp, "from_message"), 0));
+        } else {
+            char *more = NULL, *why = NULL;
+            if (agent_hooks_pre_compact(&s->mgr, NULL, "manual", focus, &more, &why)) {
+                char *text = xstrdupf("a PreCompact hook blocked it: %s", why);
+                ok = 0; j_free(resp); resp = NULL;
+                respond_error(cl, rid, "blocked", text);
+                free(text);
+            } else {
+                char *all = more ? xstrdupf("%s%s%s", focus, focus[0] ? "\n" : "", more) : NULL;
+                if (provider_compact(a->prov, all ? all : focus, resp) != 0) {
+                    ok = 0; j_free(resp); resp = NULL;
+                    respond_error(cl, rid, "unsupported", "provider keeps no compactable history");
+                } else if (j_as_bool(j_obj_get(resp, "compacted"), 0)) {
+                    agent_set_summary(a, j_as_str(j_obj_get(resp, "summary"), ""),
+                                      (int)j_as_long(j_obj_get(resp, "from_message"), 0));
+                    agent_hooks_post_compact(&s->mgr, NULL, "manual",
+                                             j_as_str(j_obj_get(resp, "summary"), ""));
+                }
+                free(all);
+            }
+            free(more);
+            free(why);
         }
 
     } else if (!strcmp(method, "session.set_model")) {
         const char *prov = j_as_str(j_obj_get(pl, "provider"), "");
         const char *model = j_as_str(j_obj_get(pl, "model"), "");
         const char *base = j_as_str(j_obj_get(pl, "base_url"), "");
+        const char *source = j_as_str(j_obj_get(pl, "source"), "sdk");
+        const char *asked = j_as_str(j_obj_get(pl, "requested"), model);
+        char from[sizeof s->cfg.default_model], *why = NULL;
+        snprintf(from, sizeof from, "%s", s->cfg.default_model);
+        int other = strcmp(from, model) != 0 || strcmp(s->cfg.provider, prov) != 0;
         if (!prov[0] || !model[0]) {
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "bad_request", "provider and model required");
         } else if (s->agent && s->agent->status == AG_WORKING) {
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "busy", "agent is working; change the model when it is idle");
+        } else if (other && agent_hooks_pre_model(&s->mgr, from, model, source, asked, &why)) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "blocked", why);
         } else {
             snprintf(s->cfg.provider, sizeof s->cfg.provider, "%s", prov);
             snprintf(s->cfg.default_model, sizeof s->cfg.default_model, "%s", model);
@@ -555,7 +581,9 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             }
             j_obj_set(resp, "provider", j_str(prov));
             j_obj_set(resp, "model", j_str(model));
+            if (other) agent_hooks_post_model(&s->mgr, from, model, source, asked);
         }
+        free(why);
     } else if (!strcmp(method, "session.set_mode")) {
         const char *name = j_as_str(j_obj_get(pl, "mode"), "");
         AgentMode mode;
@@ -575,6 +603,15 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             JVal *evpl = j_obj();
             j_obj_set(evpl, "mode", j_str(agent_mode_str(mode)));
             sess_publish(s, "session.mode_changed", evpl);
+        }
+    } else if (!strcmp(method, "session.directory_added")) {
+        /* the client keeps the list; the hooks of it are the session's */
+        const char *dir = j_as_str(j_obj_get(pl, "directory"), "");
+        AgentHook h;
+        if (dir[0] == '/' && agent_hook_begin(&h, &s->mgr, NULL, HOOK_DIRECTORY_ADDED, "slash_command")) {
+            agent_hook_str(&h, "directory", dir);
+            agent_hook_str(&h, "source", "slash_command");
+            agent_hook_send(&h);
         }
     } else if (!strcmp(method, "session.add_rule")) {
         /* only what restricts: an allow rule stays with the client that asks */
@@ -628,30 +665,13 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         }
     } else if (!strcmp(method, "session.rename")) {
         const char *name = j_as_str(j_obj_get(pl, "name"), "");
-        size_t nl = strlen(name);
-        if (nl == 0 || nl >= sizeof s->task) {
+        if (sagent_rename(s, name) != 0) {
             ok = 0;
             j_free(resp);
             resp = NULL;
             respond_error(cl, rid, "bad_request", "name must be 1..511 bytes");
         } else {
-            snprintf(s->task, sizeof s->task, "%s", name);
-            if (s->agent) {
-                pthread_mutex_lock(&s->agent->mx);
-                free(s->agent->task);
-                s->agent->task = xstrdup(name);
-                pthread_mutex_unlock(&s->agent->mx);
-            }
-            FdxSessionMeta meta;
-            if (meta_read(&s->rt, s->id, &meta) == 0) {
-                snprintf(meta.task, sizeof meta.task, "%s", name);
-                meta.last_active = time(NULL);
-                meta_write(&s->rt, &meta);
-            }
             j_obj_set(resp, "name", j_str(name));
-            JVal *evpl = j_obj();
-            j_obj_set(evpl, "name", j_str(name));
-            sess_publish(s, "session.renamed", evpl);
         }
 
     } else if (!strcmp(method, "context.add_file")) {

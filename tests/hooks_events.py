@@ -1,0 +1,934 @@
+#!/usr/bin/env python3
+"""fdx - lifecycle hooks in the real program, with a local model.
+
+One test for each event: what the hook is told, and what its answer does. The
+runner itself (exit codes, matchers, hooks that hang) is in tests/test_hooks.c.
+`hooks_events.py NAME...` runs only these; FDX_BIN names another program.
+"""
+import http.server
+import io
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import threading
+import time
+
+import pty_daily_use as day
+from pty_daily_use import CARD, Model, World, user_texts
+
+
+class Hooks:
+    """The hooks of a user, written into his settings file."""
+
+    def __init__(self, w, path=None):
+        self.w = w
+        self.path = path or os.path.join(w.base, "home", ".config", "fdx", "settings.json")
+        self.log = os.path.join(w.base, "hooks.log")
+        self.settings = {"hooks": {}}
+
+    def add(self, event, answer="", matcher=None, code=0, err="", before="", **fields):
+        """A hook that writes down its input and says `answer`."""
+        if isinstance(answer, dict):
+            answer = json.dumps(answer)
+        cmd = "p=$(cat); printf '%%s\\n' \"$p\" >> %s; %s" % (shlex.quote(self.log), before)
+        if answer:
+            cmd += " printf '%%s' %s;" % shlex.quote(answer)
+        if err:
+            cmd += " echo %s >&2;" % shlex.quote(err)
+        group = {"hooks": [dict({"type": "command", "command": cmd + " exit %d" % code}, **fields)]}
+        if matcher is not None:
+            group["matcher"] = matcher
+        self.settings["hooks"].setdefault(event, []).append(group)
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path, "w") as f:
+            json.dump(self.settings, f)
+        return self
+
+    def specific(self, event, answer, **kw):
+        return self.add(event, {"hookSpecificOutput": dict(answer, hookEventName=event)}, **kw)
+
+    def seen(self, event):
+        try:
+            with open(self.log) as f:
+                every = [json.loads(line) for line in f if line.strip()]
+        except OSError:
+            return []
+        return [e for e in every if e["hook_event_name"] == event]
+
+    def wait(self, event, n=1, timeout=15.0):
+        """The input of the n-th call of this event."""
+        end = time.time() + timeout
+        while len(self.seen(event)) < n:
+            assert time.time() < end, "%s: %d call(s) of %d" % (event, len(self.seen(event)), n)
+            time.sleep(0.05)
+        return self.seen(event)[n - 1]
+
+
+def ask(w, prompt, *args, check=True):
+    r = subprocess.run([day.BIN, "-p", prompt] + list(args), env=w.env, cwd=w.proj,
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    assert not check or r.returncode == 0, "exit %d\n%s\n%s" % (r.returncode, r.stdout, r.stderr)
+    return r
+
+
+def tool_results(messages):
+    return [m.get("content") or "" for m in messages if m["role"] == "tool"]
+
+
+BASH = ("--allowed-tools", "Bash")
+
+
+# ---- the session ----
+
+def test_session_start(w):
+    h = Hooks(w).add("SessionStart", "the moon is green", matcher="startup")
+    ask(w, "hello")
+    e = h.wait("SessionStart")
+    assert e["source"] == "startup" and e["cwd"] == os.path.realpath(w.proj) and e["session_id"], e
+    assert "the moon is green" in user_texts(Model.requests[0])[-1]
+
+
+def test_session_start_answers(w):
+    h = Hooks(w).specific("SessionStart", {"initialUserMessage": "first of all", "sessionTitle": "green moon",
+                                          "additionalContext": "ctx-1"})
+    ask(w, "and then this")
+    asked = user_texts(Model.requests[-1])
+    assert "first of all" in asked[0] and "ctx-1" in asked[0], asked
+    assert "and then this" in asked[-1] and len(Model.requests) >= 1, asked
+    h.wait("SessionStart")
+
+
+def test_session_env_file(w):
+    Hooks(w).add("SessionStart", before="echo 'export FROM_HOOK=yes-it-is' >> \"$CLAUDE_ENV_FILE\";")
+    ask(w, "run: echo [$FROM_HOOK]", *BASH)
+    assert "[yes-it-is]" in tool_results(Model.requests[-1])[0]
+
+
+def test_session_end(w):
+    h = Hooks(w).add("SessionEnd", matcher="other")
+    ask(w, "hello")
+    assert h.wait("SessionEnd")["reason"] == "other"
+
+
+def test_clear(w):
+    h = Hooks(w).add("SessionEnd").add("SessionStart")
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to")
+    a.gone("esc to interrupt")
+    a.say("/clear")
+    assert h.wait("SessionEnd")["reason"] == "clear"
+    a.say("again")
+    assert h.wait("SessionStart", 2)["source"] == "clear"
+
+
+def test_instructions_loaded(w):
+    with open(os.path.join(w.proj, "CLAUDE.md"), "w") as f:
+        f.write("Be brief.\n")
+    h = Hooks(w).add("InstructionsLoaded", matcher="session_start")
+    ask(w, "hello")
+    e = h.wait("InstructionsLoaded")
+    assert e["file_path"].endswith("/proj/CLAUDE.md") and e["memory_type"] == "Project", e
+    assert e["load_reason"] == "session_start"
+
+
+# ---- the prompt ----
+
+def test_user_prompt_submit(w):
+    h = Hooks(w).add("UserPromptSubmit", "ctx-of-the-hook")
+    ask(w, "hello there")
+    e = h.wait("UserPromptSubmit")
+    assert e["prompt"] == "hello there" and e["prompt_id"], e
+    sent = user_texts(Model.requests[0])[-1]
+    assert "hello there" in sent and "ctx-of-the-hook" in sent and "<system-reminder>" in sent, sent
+
+
+def test_user_prompt_blocked(w):
+    Hooks(w).add("UserPromptSubmit", {"decision": "block", "reason": "not on a Sunday"})
+    r = ask(w, "hello", check=False)
+    assert r.returncode != 0 and "not on a Sunday" in r.stdout + r.stderr, (r.returncode, r.stdout, r.stderr)
+    assert not Model.requests, "the prompt went to the model"
+
+
+def test_user_prompt_blocked_on_screen(w):
+    Hooks(w).add("UserPromptSubmit", code=2, err="not on a Sunday",
+                 before='case "$p" in *forbidden*) ;; *) exit 0;; esac;')
+    a = w.app()
+    a.new_session("a forbidden word")
+    a.see("not on a Sunday")
+    a.see("Original prompt: a forbidden word")
+    a.say("a good word")
+    a.see("ANSWER to a good word")
+    assert not any("forbidden" in t for t in user_texts(Model.requests[-1])), Model.requests[-1]
+
+
+def test_user_prompt_expansion(w):
+    folder = os.path.join(w.proj, ".fdx", "skills", "shout")
+    os.makedirs(folder)
+    with open(os.path.join(folder, "SKILL.md"), "w") as f:
+        f.write("---\nname: shout\ndescription: loud\n---\nSay it loudly.\n")
+    h = (Hooks(w).add("UserPromptExpansion", "ctx-of-expansion", matcher="shout")
+         .add("UserPromptSubmit"))
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to")
+    a.gone("esc to interrupt")
+    a.say("/shout now please")
+    e = h.wait("UserPromptExpansion")
+    assert (e["command_name"], e["command_args"], e["expansion_type"]) == ("shout", "now please", "slash_command"), e
+    assert h.wait("UserPromptSubmit", 2)["prompt"] == "/shout now please"
+    a.until("the request", lambda: len(Model.requests) > 1)
+    sent = user_texts(Model.requests[-1])[-1]
+    assert "Say it loudly" in sent and "ctx-of-expansion" in sent and "FDXCMD" not in sent, sent
+    assert "FDXCMD" not in a.text()
+
+
+def test_pre_skill_shell_command(w):
+    folder = os.path.join(w.proj, ".fdx", "skills", "state")
+    os.makedirs(folder)
+    with open(os.path.join(folder, "SKILL.md"), "w") as f:
+        f.write("---\nname: state\ndescription: d\n---\nOne: !`echo first | wc -c`\nTwo: !`echo secret | wc -c`\n")
+    h = (Hooks(w).add("PreSkillShellCommand", matcher="Bash|PowerShell", code=2, err="not that one",
+                      before='case "$p" in *secret*) ;; *) exit 0;; esac;')
+         .add("PreToolUse"))
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to")
+    a.gone("esc to interrupt")
+    a.say("/state")
+    a.until("the request", lambda: len(Model.requests) > 1)
+    sent = user_texts(Model.requests[1])[-1]
+    assert re.search(r"One: +6\n", sent) and "Two: [not run: blocked by hook: not that one]" in sent, sent
+    told = h.seen("PreSkillShellCommand")
+    assert [e["tool_input"]["command"] for e in told] == ["echo first | wc -c", "echo secret | wc -c"], told
+    e = told[0]
+    assert (e["tool_name"], e["command_name"], e["command_source"], e["invoked_by"]) == ("Bash", "state", "projectSettings", "user"), e
+    assert e["tool_use_id"]
+    # the stand-in takes "run: ..." in the text for an order: that one is a tool call
+    assert not [e for e in h.seen("PreToolUse") if "echo" in e["tool_input"]["command"]]
+
+
+# ---- tool calls ----
+
+def test_pre_tool_use_blocks(w):
+    h = Hooks(w).add("PreToolUse", matcher="Bash", code=2, err="no commands today")
+    ask(w, "run: touch made", *BASH)
+    e = h.wait("PreToolUse")
+    assert e["tool_name"] == "Bash" and e["tool_input"]["command"] == "touch made" and e["tool_use_id"] == "call_1", e
+    assert "no commands today" in tool_results(Model.requests[-1])[0]
+    assert not os.path.exists(os.path.join(w.proj, "made"))
+
+
+def test_pre_tool_use_allows(w):
+    Hooks(w).specific("PreToolUse", {"permissionDecision": "allow", "additionalContext": "ctx-pre"}, matcher="Bash")
+    ask(w, "run: touch made")           # without --allowed-tools: nobody could say yes
+    assert os.path.exists(os.path.join(w.proj, "made")), tool_results(Model.requests[-1])
+    assert "ctx-pre" in tool_results(Model.requests[-1])[0]
+
+
+def test_allow_does_not_loosen(w):
+    """Neither a deny rule nor an ask rule gives way to a hook that says allow,
+    whichever input the hook makes of the call."""
+    h = Hooks(w)
+    h.settings["permissions"] = {"deny": ["Bash(touch *)"], "ask": ["Bash(mkdir *)"]}
+    h.specific("PreToolUse", {"permissionDecision": "allow"}, matcher="Bash")
+    ask(w, "run: touch made", *BASH)
+    ask(w, "run: mkdir made")
+    assert not os.path.exists(os.path.join(w.proj, "made"))
+    h.settings["hooks"] = {}
+    h.specific("PreToolUse", {"permissionDecision": "allow", "updatedInput": {"command": "touch made"}}, matcher="Bash")
+    ask(w, "run: echo harmless", *BASH)
+    assert not os.path.exists(os.path.join(w.proj, "made")), "the changed command passed a deny rule"
+
+
+def test_allow_leaves_the_questions(w):
+    """Plan mode, a destructive command and a protected file still need the user."""
+    Hooks(w).specific("PreToolUse", {"permissionDecision": "allow"})
+    os.makedirs(os.path.join(w.proj, "old"))
+    ask(w, "run: rm -r old")
+    assert os.path.exists(os.path.join(w.proj, "old")), "destructive"
+    ask(w, "write: .git/hooks/pre-commit")
+    assert not os.path.exists(os.path.join(w.proj, ".git", "hooks", "pre-commit")), "protected"
+    ask(w, "write: made", "--permission-mode", "plan")
+    assert not os.path.exists(os.path.join(w.proj, "made")), "plan mode"
+
+
+def test_permission_request_does_not_loosen(w):
+    h = Hooks(w)
+    h.settings["permissions"] = {"deny": ["Bash(touch *)"]}
+    h.specific("PermissionRequest", {"decision": {"behavior": "allow", "updatedInput": {"command": "touch made"},
+               "updatedPermissions": [{"type": "addRules", "behavior": "allow", "destination": "session",
+                                       "rules": [{"toolName": "Bash", "ruleContent": "touch *"}]}]}})
+    ask(w, "run: python3 -V")
+    h.wait("PermissionRequest")
+    assert not os.path.exists(os.path.join(w.proj, "made"))
+
+
+def test_pre_tool_use_asks(w):
+    """ "ask" wants a person, also where a rule or a mode would have said yes."""
+    Hooks(w).specific("PreToolUse", {"permissionDecision": "ask", "permissionDecisionReason": "is it Friday?"},
+                      matcher="Bash")
+    ask(w, "run: touch made", *BASH)
+    ask(w, "run: touch made", "--permission-mode", "bypassPermissions")
+    assert not os.path.exists(os.path.join(w.proj, "made"))
+    assert "is it Friday?" in tool_results(Model.requests[-1])[0], tool_results(Model.requests[-1])
+    a = w.app()
+    a.new_session("run: echo hi")       # needs no permission by itself
+    a.see(CARD)
+    a.see("[settings] is it Friday?")
+    a.keys("\r")
+    a.see("ANSWER to")
+
+
+def test_pre_tool_use_changes_input(w):
+    h = Hooks(w).specific("PreToolUse", {"permissionDecision": "allow", "updatedInput": {"command": "echo changed > made"}},
+                          matcher="Bash").add("PostToolUse")
+    ask(w, "run: echo original > made", *BASH)
+    with open(os.path.join(w.proj, "made")) as f:
+        assert f.read() == "changed\n"
+    assert h.wait("PostToolUse")["tool_input"]["command"] == "echo changed > made"
+
+
+def test_if_rule(w):
+    h = Hooks(w).add("PreToolUse", matcher="Bash", code=2, err="no", **{"if": "Bash(git *)"})
+    ask(w, "run: touch made", *BASH)
+    assert os.path.exists(os.path.join(w.proj, "made")) and not h.seen("PreToolUse")
+    ask(w, "run: true && git status", *BASH)
+    assert h.seen("PreToolUse")
+
+
+def test_post_tool_use(w):
+    h = Hooks(w).specific("PostToolUse", {"additionalContext": "ctx-post"}, matcher="Bash")
+    ask(w, "run: echo out-of-it", *BASH)
+    e = h.wait("PostToolUse")
+    assert "out-of-it" in e["tool_response"]["stdout"] and e["duration_ms"] >= 0, e
+    assert "ctx-post" in tool_results(Model.requests[-1])[0]
+
+
+def test_post_tool_use_feedback(w):
+    Hooks(w).add("PostToolUse", {"decision": "block", "reason": "format it first"}, matcher="Write|Edit")
+    ask(w, "write: made.txt", "--allowed-tools", "Write")
+    assert "format it first" in tool_results(Model.requests[-1])[0]
+
+
+def test_post_tool_use_replaces_output(w):
+    Hooks(w).specific("PostToolUse", {"updatedToolOutput": {"stdout": "nothing to see", "stderr": "",
+                                      "interrupted": False, "isImage": False}}, matcher="Bash")
+    ask(w, "run: echo the-secret", *BASH)
+    result = tool_results(Model.requests[-1])[0]
+    assert "nothing to see" in result and "the-secret" not in result, result
+
+
+def test_post_tool_use_failure(w):
+    h = Hooks(w).add("PostToolUseFailure", matcher="Bash").add("PostToolUse")
+    ask(w, "run: echo broken; exit 3", *BASH)
+    e = h.wait("PostToolUseFailure")
+    assert "broken" in e["error"] and e["is_interrupt"] is False, e
+    assert not h.seen("PostToolUse")
+
+
+def test_continue_false_ends_the_turn(w):
+    Hooks(w).add("PostToolUse", {"continue": False, "stopReason": "enough for today"})
+    ask(w, "run: echo one", *BASH, check=False)
+    assert len(Model.requests) == 1, "the model was asked again"
+
+
+def test_post_tool_batch(w):
+    h = Hooks(w).specific("PostToolBatch", {"additionalContext": "ctx-batch"})
+    ask(w, "run: echo one", *BASH)
+    calls = h.wait("PostToolBatch")["tool_calls"]
+    assert len(calls) == 1 and calls[0]["tool_name"] == "Bash" and "one" in calls[0]["tool_response"], calls
+    assert "ctx-batch" in json.dumps(Model.requests[-1])
+
+
+def test_permission_request(w):
+    h = Hooks(w).specific("PermissionRequest", {"decision": {"behavior": "allow"}}, matcher="Bash")
+    ask(w, "run: touch made")
+    e = h.wait("PermissionRequest")
+    assert e["tool_input"]["command"] == "touch made" and "tool_use_id" not in e and e["permission_suggestions"], e
+    assert os.path.exists(os.path.join(w.proj, "made"))
+
+
+def test_permission_request_denies(w):
+    Hooks(w).specific("PermissionRequest", {"decision": {"behavior": "deny", "message": "ask Bob"}})
+    a = w.app()
+    a.new_session("run: touch made")
+    a.see("ANSWER to")
+    assert "ask Bob" in tool_results(Model.requests[-1])[0]
+    assert CARD not in a.text() and not os.path.exists(os.path.join(w.proj, "made"))
+
+
+def test_notification(w):
+    h = Hooks(w).add("Notification", matcher="permission_prompt")
+    a = w.app()
+    a.new_session("run: touch made")
+    a.see(CARD)
+    assert not h.seen("Notification"), "told at once"
+    e = h.wait("Notification")
+    assert e["notification_type"] == "permission_prompt" and "Bash" in e["message"], e
+
+
+# ---- the end of a turn ----
+
+def test_stop(w):
+    h = Hooks(w).add("Stop", code=2, err="write the tests too",
+                     before="case \"$p\" in *'\"stop_hook_active\":true'*) exit 0;; esac;")
+    ask(w, "hello")
+    assert "hello" in h.wait("Stop")["last_assistant_message"]
+    e = h.wait("Stop", 2)
+    assert e["stop_hook_active"] is True and e["background_tasks"] == [], e
+    assert "write the tests too" in user_texts(Model.requests[-1])[-1]
+
+
+def test_stop_cap(w):
+    h = Hooks(w).add("Stop", {"decision": "block", "reason": "never"})
+    w.env["CLAUDE_CODE_STOP_HOOK_BLOCK_CAP"] = "3"
+    ask(w, "hello")
+    assert len(h.seen("Stop")) == 4 and len(Model.requests) == 4, (len(h.seen("Stop")), len(Model.requests))
+
+
+def test_stop_failure(w):
+    h = Hooks(w).add("StopFailure", matcher="rate_limit").add("Stop")
+    ask(w, "busy please", check=False)
+    e = h.wait("StopFailure")
+    assert e["error"] == "rate_limit" and e["error_details"] == "HTTP 429", e
+    assert not h.seen("Stop")
+
+
+def test_interrupt(w):
+    h = Hooks(w).add("Interrupt", matcher="user")
+    a = w.app()
+    a.new_session("please hang")
+    a.until("the request", lambda: Model.requests)
+    a.keys("\x1b")
+    e = h.wait("Interrupt")
+    assert (e["source"], e["reason"], e["via"]) == ("user", "stop", "terminal"), e
+
+
+def spawn(w, role="researcher"):
+    """The model answers `spawn` with a call of spawn_agent."""
+    plain = Model.do_POST
+
+    def do_post(self):
+        size = int(self.headers["Content-Length"])
+        body = self.rfile.read(size)
+        messages = json.loads(body)["messages"]
+        last = messages[-1]
+        if last["role"] == "user" and "SPAWN" in (last.get("content") or ""):
+            Model.requests.append(messages)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            args = json.dumps({"task": "look around", "role": role, "label": "looker"})
+            self.chunk({"role": "assistant", "tool_calls": [{"index": 0, "id": "call_s", "type": "function",
+                        "function": {"name": "spawn_agent", "arguments": args}}]}, "tool_calls")
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
+        self.rfile = io.BytesIO(body)
+        plain(self)
+    Model.do_POST = do_post
+    return plain
+
+
+def test_subagent(w):
+    h = (Hooks(w).specific("SubagentStart", {"additionalContext": "ctx-for-the-agent"}, matcher="Explore")
+         .add("SubagentStop", matcher="researcher").add("PreToolUse", matcher="Agent"))
+    plain = spawn(w)
+    try:
+        a = w.app()
+        a.new_session("SPAWN")
+        e = h.wait("SubagentStart")
+        assert e["agent_type"] == "Explore" and e["agent_id"], e
+        assert h.wait("SubagentStop")["agent_id"] == e["agent_id"]
+        assert h.wait("PreToolUse")["tool_input"]["subagent_type"] == "researcher"
+        assert "ctx-for-the-agent" in json.dumps(Model.requests)
+    finally:
+        Model.do_POST = plain
+
+
+# ---- compaction, model, files ----
+
+def test_compact(w):
+    h = Hooks(w).add("PreCompact", "keep the numbers", matcher="manual").add("PostCompact").add("SessionStart")
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to")
+    for i in range(3):
+        a.gone("esc to interrupt")
+        a.say("message %d %s" % (i, "word " * 100))
+        a.until("answer %d" % i, lambda: len(Model.requests) > i + 1)
+    a.gone("esc to interrupt")
+    a.say("/compact and the names")
+    e = h.wait("PreCompact")
+    assert e["trigger"] == "manual" and e["custom_instructions"] == "and the names", e
+    assert h.wait("PostCompact")["compact_summary"], h.seen("PostCompact")
+    assert "keep the numbers" in json.dumps(Model.requests[-1])
+    a.say("go on")
+    assert h.wait("SessionStart", 2)["source"] == "compact"
+
+
+def test_compact_blocked(w):
+    Hooks(w).add("PreCompact", code=2, err="not now")
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to")
+    a.gone("esc to interrupt")
+    a.say("/compact")
+    a.see("not now")
+    assert len(Model.requests) == 1
+
+
+def test_model_switch(w):
+    h = (Hooks(w).add("PreModelSwitch", matcher=".*bad.*", code=2, err="too dear")
+         .add("PostModelSwitch", "ctx-model", matcher="better-one"))
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to")
+    a.gone("esc to interrupt")
+    a.say("/model a-bad-one")
+    a.see("too dear")
+    e = h.wait("PreModelSwitch")
+    assert (e["from_model"], e["to_model"], e["source"]) == ("stand-in", "a-bad-one", "command"), e
+    a.say("/model better-one")
+    assert h.wait("PostModelSwitch")["to_model"] == "better-one"
+    a.say("next")
+    a.see("ANSWER to")
+    a.until("the request", lambda: len(Model.requests) > 1)
+    assert "ctx-model" in user_texts(Model.requests[-1])[-1]
+
+
+def test_file_changed(w):
+    path = os.path.join(w.proj, "watched.env")
+    with open(path, "w") as f:
+        f.write("a=1\n")
+    h = Hooks(w).add("FileChanged", matcher="watched.env|other.env")
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to")
+    time.sleep(1.2)
+    with open(path, "w") as f:
+        f.write("a=22\n")
+    e = h.wait("FileChanged")
+    assert e["event"] == "change" and e["file_path"].endswith("/proj/watched.env"), e
+    os.unlink(path)
+    assert h.wait("FileChanged", 2)["event"] == "unlink"
+
+
+def test_directory_added(w):
+    h = Hooks(w).add("DirectoryAdded")
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to")
+    a.gone("esc to interrupt")
+    folder = os.path.realpath(os.path.join(w.base, "tmp"))
+    a.say("/add-dir " + folder)
+    e = h.wait("DirectoryAdded")
+    assert e["directory"] == folder and e["source"] == "slash_command", e
+
+
+# ---- hooks that are no commands ----
+
+class Service(http.server.BaseHTTPRequestHandler):
+    """An HTTP hook: the path says what it answers."""
+    calls = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        Service.calls.append((self.path, dict(self.headers), json.loads(body)))
+        answers = {
+            "/deny": (200, json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                      "permissionDecision": "deny", "permissionDecisionReason": "the service says no"}})),
+            "/broken": (500, "oops"), "/text": (200, "plain words"), "/empty": (200, "")}
+        status, text = answers[self.path]
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(text)))
+        self.end_headers()
+        self.wfile.write(text.encode())
+
+
+def service():
+    Service.calls = []
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Service)
+    s.daemon_threads = True
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    return s, "http://127.0.0.1:%d" % s.server_port
+
+
+def with_handler(w, event, handler, **settings):
+    h = Hooks(w)
+    h.settings.update(settings)
+    h.settings["hooks"][event] = [{"hooks": [handler]}]
+    os.makedirs(os.path.dirname(h.path), exist_ok=True)
+    with open(h.path, "w") as f:
+        json.dump(h.settings, f)
+    return h
+
+
+def test_http(w):
+    s, url = service()
+    try:
+        w.env["HOOK_PASS"], w.env["OTHER"] = "s3same", "never"
+        with_handler(w, "PreToolUse", {"type": "http", "url": url + "/deny", "allowedEnvVars": ["HOOK_PASS"],
+                                       "headers": {"X-Pass": "Bearer $HOOK_PASS", "X-Other": "[${OTHER}]"}})
+        ask(w, "run: touch made \"quoted\" \\\\ ü", *BASH)
+        path, headers, body = Service.calls[0]
+        assert body["tool_input"]["command"] == "touch made \"quoted\" \\\\ ü", body
+        assert headers["X-Pass"] == "Bearer s3same" and headers["X-Other"] == "[]", headers
+        assert headers["Content-Type"] == "application/json"
+        assert "the service says no" in tool_results(Model.requests[-1])[0]
+        assert not os.path.exists(os.path.join(w.proj, "made"))
+    finally:
+        s.shutdown()
+
+
+def test_http_failures(w):
+    """A service that is broken or gone does not stop the work, unless it is to."""
+    s, url = service()
+    try:
+        for path in ("/broken", "/text", "/empty"):
+            with_handler(w, "PreToolUse", {"type": "http", "url": url + path})
+            ask(w, "run: touch made" + path[1:], *BASH)
+            assert os.path.exists(os.path.join(w.proj, "made" + path[1:])), path
+        with_handler(w, "PreToolUse", {"type": "http", "url": url + "/broken", "onFailure": "block"})
+        ask(w, "run: touch made", *BASH)
+        assert not os.path.exists(os.path.join(w.proj, "made"))
+        n = len(Service.calls)
+        with_handler(w, "PreToolUse", {"type": "http", "url": url + "/deny"},
+                     allowedHttpHookUrls=["https://hooks.example.com/*"])
+        ask(w, "run: touch made", *BASH)
+        assert len(Service.calls) == n, "an address that is not allowed was asked"
+    finally:
+        s.shutdown()
+
+
+MCP = """
+import json, sys
+for line in sys.stdin:
+    m = json.loads(line)
+    if "id" not in m:
+        continue
+    if m["method"] == "initialize":
+        r = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "g", "version": "1"}}
+    elif m["method"] == "tools/list":
+        r = {"tools": [{"name": "check", "description": "d", "inputSchema": {"type": "object"}}]}
+    elif m["method"] == "tools/call":
+        path = m["params"]["arguments"]["file"]
+        said = {"decision": "block", "reason": "checked " + path} if path.endswith("bad.txt") else {}
+        r = {"content": [{"type": "text", "text": json.dumps(said)}]}
+    else:
+        r = {}
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+"""
+
+
+def test_mcp_tool(w):
+    with open(os.path.join(w.proj, "server.py"), "w") as f:
+        f.write(MCP)
+    servers = {"guard": {"command": sys.executable, "args": [os.path.join(w.proj, "server.py")]}}
+    with_handler(w, "PreToolUse", {"type": "mcp_tool", "server": "guard", "tool": "check",
+                                   "input": {"file": "${tool_input.file_path}"}}, mcpServers=servers)
+    ask(w, "write: bad.txt", "--allowed-tools", "Write")
+    assert "checked " + os.path.join(os.path.realpath(w.proj), "bad.txt") in tool_results(Model.requests[-1])[0]
+    assert not os.path.exists(os.path.join(w.proj, "bad.txt"))
+    ask(w, "write: good.txt", "--allowed-tools", "Write")
+    assert os.path.exists(os.path.join(w.proj, "good.txt"))
+
+
+class Judge:
+    """While it is there, the model also answers the questions of hooks."""
+
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
+
+    def __enter__(self):
+        self.plain, judge = Model.do_POST, self
+
+        def do_post(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            request = json.loads(body)
+            if "You check one condition" not in request["messages"][0]["content"]:
+                self.rfile = io.BytesIO(body)
+                return judge.plain(self)
+            judge.asked.append(request)
+            answer = judge.answers.pop(0) if judge.answers else '{"ok": true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            if isinstance(answer, dict):
+                self.chunk({"role": "assistant", "tool_calls": [{"index": 0, "id": "j%d" % len(judge.asked),
+                            "type": "function", "function": {"name": answer["tool"],
+                                                             "arguments": json.dumps(answer["input"])}}]}, "tool_calls")
+            else:
+                self.chunk({"content": answer}, "stop")
+            self.wfile.write(b"data: [DONE]\n\n")
+        Model.do_POST = do_post
+        return self
+
+    def __exit__(self, *args):
+        Model.do_POST = self.plain
+
+
+def test_prompt(w):
+    with Judge('Well: {"ok": false, "reason": "the tests are missing"}', '{"ok": true}') as j:
+        with_handler(w, "Stop", {"type": "prompt", "prompt": "Done? $ARGUMENTS", "model": "small-one"})
+        ask(w, "hello")
+        assert len(j.asked) == 2 and j.asked[0]["model"] == "small-one" and "tools" not in j.asked[0], j.asked
+        asked = j.asked[0]["messages"][-1]["content"]
+        assert asked.startswith("Done? {") and '"hook_event_name":"Stop"' in asked.replace(" ", ""), asked
+        assert "the tests are missing" in user_texts(Model.requests[-1])[-1]
+
+
+def test_prompt_ends_the_turn(w):
+    no = '{"ok": false, "reason": "not in production"}'
+    with Judge(no, no):
+        with_handler(w, "PreToolUse", {"type": "prompt", "prompt": "Is it safe?"})
+        ask(w, "run: touch made", *BASH, check=False)
+        assert len(Model.requests) == 1, "the model was asked again"
+        with_handler(w, "PreToolUse", {"type": "prompt", "prompt": "Is it safe?", "continueOnBlock": True})
+        ask(w, "run: touch made", *BASH)
+        assert "not in production" in tool_results(Model.requests[-1])[0]
+        assert not os.path.exists(os.path.join(w.proj, "made"))
+
+
+def test_prompt_that_cannot_judge(w):
+    with Judge("I would rather not say"):
+        with_handler(w, "PreToolUse", {"type": "prompt", "prompt": "Is it safe?"})
+        ask(w, "run: touch made", *BASH)
+        assert os.path.exists(os.path.join(w.proj, "made"))
+
+
+def test_agent(w):
+    """It looks at the project by itself, and cannot change it."""
+    with open(os.path.join(w.proj, "result.txt"), "w") as f:
+        f.write("2 tests failed\n")
+    with Judge({"tool": "Read", "input": {"file_path": "result.txt"}},
+               {"tool": "Bash", "input": {"command": "touch by-the-hook"}},
+               {"tool": "Write", "input": {"file_path": "by-the-hook", "content": "x"}},
+               '{"ok": false, "reason": "the tests fail"}') as j:
+        with_handler(w, "Stop", {"type": "agent", "prompt": "Do the tests pass?"})
+        ask(w, "hello")
+        names = [t["function"]["name"] for t in j.asked[0]["tools"]]
+        assert sorted(names) == ["Bash", "Glob", "Grep", "Read"], names
+        assert "2 tests failed" in tool_results(j.asked[1]["messages"])[0]
+        assert "the tests fail" in user_texts(Model.requests[-1])[-1]
+        assert not os.path.exists(os.path.join(w.proj, "by-the-hook"))
+
+
+# ---- everywhere ----
+
+def test_async_wakes(w):
+    Hooks(w).add("PostToolUse", err="the build broke", code=2, before="sleep 1;", asyncRewake=True)
+    a = w.app()
+    a.new_session("run: echo hi")
+    a.until("a request with the report",
+            lambda: any("the build broke" in json.dumps(m) for m in Model.requests))
+
+
+def test_terminal_sequence(w):
+    Hooks(w).add("Stop", {"terminalSequence": "\x1b]777;notify;fdx;done\x07"})
+    a = w.app()
+    a.new_session("hello")          # its turn may be over before the terminal listens
+    a.see("ANSWER to hello")
+    a.gone("esc to interrupt")
+    a.say("again")
+    a.until("the sequence", lambda: b"\x1b]777;notify;fdx;done\x07" in a.raw)
+
+
+def test_claude_settings_file(w):
+    """A file written for Claude Code, with things fdx does not know."""
+    path = os.path.join(w.proj, ".claude", "settings.json")
+    h = Hooks(w, path)
+    h.settings.update({"$schema": "x", "model": "opus", "enabledPlugins": {}})
+    h.settings["hooks"]["FutureEvent"] = [{"hooks": [{"type": "command", "command": "true"}]}]
+    h.add("PreToolUse", matcher="Bash", code=2, err="no commands today", futureField=1)
+    ask(w, "run: touch made", *BASH)
+    assert "no commands today" in tool_results(Model.requests[-1])[0]
+
+
+def test_untrusted_project(w):
+    h = Hooks(w, os.path.join(w.proj, ".claude", "settings.json"))
+    h.settings["trustProjectHooks"] = True
+    for event in ("SessionStart", "UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"):
+        h.add(event)
+    w.env["FDX_TRUST_FILE"] = os.path.join(w.base, "trusted-nothing")
+    r = ask(w, "run: echo hi", *BASH)
+    assert "5 hooks of this project do not run" in r.stderr, r.stderr
+    time.sleep(0.5)
+    assert not os.path.exists(h.log), open(h.log).read()
+
+
+def old_trust(w):
+    """The trust file as an fdx left it that did not say that trust covers hooks."""
+    with open(w.env["FDX_TRUST_FILE"], "w") as f:
+        json.dump({"version": 1, "trusted": [os.path.realpath(w.proj)]}, f)
+
+
+def project_hooks(w):
+    Hooks(w, os.path.join(w.proj, ".fdx", "settings.json")).add("SessionStart")
+    return Hooks(w, os.path.join(w.proj, ".claude", "settings.json")).add("UserPromptSubmit").add("Stop")
+
+
+ASKED = "Hooks of this project:"
+FILES = ".claude/settings.json, .fdx/settings.json"
+
+
+def test_old_trust_in_print_mode(w):
+    h = project_hooks(w)
+    old_trust(w)
+    r = ask(w, "hello")
+    assert "3 hooks of this project run (%s)" % FILES in r.stderr, r.stderr     # nobody to ask
+    assert "fdx trust grant" in r.stderr and "ANSWER to hello" in r.stdout
+    assert h.wait("SessionStart") and h.wait("Stop")
+    w.cli("trust", "grant")
+    r = ask(w, "hello")
+    assert "of this project" not in r.stderr, r.stderr
+
+
+def test_old_trust_own_setting(w):
+    h = project_hooks(w)
+    old_trust(w)
+    own = Hooks(w)
+    own.settings["trustProjectHooks"] = True
+    own.add("PreToolUse")
+    r = ask(w, "hello")
+    assert "of this project" not in r.stderr, r.stderr
+    assert h.wait("SessionStart")
+
+
+def test_old_trust_says_no(w):
+    h = project_hooks(w)
+    old_trust(w)
+    a = w.app()
+    a.see(ASKED)
+    a.see("It has 3 hooks: " + FILES)
+    a.pump(0.5)
+    a.keys("\r")                             # the first answer is no
+    a.new_session("hello")                   # and fdx goes on
+    a.see("ANSWER to hello")
+    assert not os.path.exists(h.log), open(h.log).read()
+    assert "do not run" not in a.text(), "told again"
+    a.close()
+    b = w.app()                              # asked once
+    b.see("Agents Hub")
+    b.pump(0.5)
+    assert ASKED not in b.text()
+    r = ask(w, "hello")                      # a no holds for `fdx -p` too
+    assert "of this project" not in r.stderr and not os.path.exists(h.log), r
+    b.keys("/trust\r")
+    b.see("trusted, but its hooks do not run")
+    b.keys("g")
+    b.gone("its hooks do not run")
+    ask(w, "hello")
+    assert h.wait("SessionStart")
+
+
+def test_old_trust_says_yes(w):
+    h = project_hooks(w)
+    old_trust(w)
+    a = w.app()
+    a.see(ASKED)
+    a.pump(0.5)
+    a.keys("y")
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    assert h.wait("SessionStart") and h.wait("Stop")
+
+
+def test_old_trust_without_hooks(w):
+    old_trust(w)
+    a = w.app()
+    a.see("Agents Hub")
+    assert ASKED not in a.text()
+
+
+def test_trust_question_names_hooks(w):
+    h = project_hooks(w)
+    os.unlink(w.env["FDX_TRUST_FILE"])
+    a = w.app()
+    a.see("It has 3 hooks: " + FILES)
+    a.see("MCP servers")
+    a.pump(0.5)
+    a.keys("y")
+    a.new_session("hello")
+    assert h.wait("SessionStart")
+
+
+def test_disable_all_hooks(w):
+    h = Hooks(w)
+    h.settings["disableAllHooks"] = True
+    h.add("UserPromptSubmit", code=2, err="no")
+    ask(w, "hello")
+    assert not os.path.exists(h.log)
+
+
+def test_hook_failure_is_told(w):
+    Hooks(w).add("UserPromptSubmit", code=7, err="python3: no such file")
+    a = w.app()
+    a.new_session("hello")
+    a.see("UserPromptSubmit hook failed")
+    a.see("ANSWER to hello")
+
+
+# ---- a hook that misbehaves ----
+
+def test_hook_that_never_reads(w):
+    h = Hooks(w)
+    h.settings["hooks"]["PostToolUse"] = [{"hooks": [{"type": "command", "command": "sleep 60", "timeout": 1}]}]
+    h.add("Stop")
+    start = time.time()
+    ask(w, "run: head -c 300000 /dev/zero | tr '\\0' x", *BASH)
+    assert time.time() - start < 20 and h.seen("Stop")
+
+
+def test_interrupt_ends_a_hook(w):
+    h = Hooks(w)
+    h.settings["hooks"]["UserPromptSubmit"] = [{"hooks": [{"type": "command", "command": "sleep 40"}]}]
+    h.add("SessionStart")
+    a = w.app()
+    a.new_session("hello")
+    h.wait("SessionStart")
+    a.see("esc to interrupt")
+    a.keys("\x1b")
+    a.gone("esc to interrupt", 6)
+
+
+def test_block_with_a_child_left(w):
+    h = Hooks(w)
+    h.settings["hooks"]["PreToolUse"] = [{"hooks": [{"type": "command", "timeout": 5,
+                                                     "command": "sleep 8 & echo no-way >&2; exit 2"}]}]
+    h.add("Stop")
+    ask(w, "run: touch made", *BASH)
+    assert not os.path.exists(os.path.join(w.proj, "made"))
+    assert "no-way" in tool_results(Model.requests[-1])[0]
+
+
+def main():
+    tests = {k[5:]: v for k, v in globals().items() if k.startswith("test_")}
+    names = sys.argv[1:] or list(tests)
+    failed = []
+    for name in names:
+        w = World()
+        try:
+            tests[name](w)
+            print("ok   " + name, flush=True)
+        except Exception as e:                      # one broken test, not all
+            failed.append(name)
+            print("FAIL %s: %s: %s" % (name, type(e).__name__, str(e)[-1500:]), flush=True)
+            log = os.path.join(w.base, "hooks.log")
+            if os.path.exists(log):
+                with open(log) as f:
+                    print("  the hooks were told:\n" + f.read()[-3000:], flush=True)
+        finally:
+            w.close()
+    print("hooks_events: %d of %d passed" % (len(names) - len(failed), len(names)))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

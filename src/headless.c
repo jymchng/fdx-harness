@@ -157,7 +157,7 @@ static int approval_rule_decision(Run *r) {
 
     /* an explicit deny always wins */
     if (perm_rules_hit((const char *const *)r->deny, r->ndeny, r->project, tool, target)) return 0;
-    if (t->appr_by_rule) return 0;            /* nobody is there to be asked */
+    if (t->appr_by_rule) return 2;            /* nobody is there to be asked */
     if (perm_writes_protected(tool, target, r->project)) return -1;    /* only bypass mode */
     if (perm_rules_allow((const char *const *)r->allow, r->nallow, r->project, tool, target))
         return 1;
@@ -450,6 +450,19 @@ static char *collect_answer(Run *r, size_t base) {
     return collect_answer_mirror(t, base);
 }
 
+/* Why a hook refused the prompt (malloc'd), or NULL. */
+static char *prompt_blocked(TuiSession *t) {
+    int ok = 0;
+    JVal *resp = NULL;
+    char *why = NULL;
+    if (ipc_client_request(t->cl, "agent.get_status", j_obj(), 2000, &ok, &resp) == 0 && ok) {
+        const char *e = j_as_str(j_obj_get(resp, "last_error"), "");
+        if (!strncmp(e, HOOK_BLOCKED_PROMPT, strlen(HOOK_BLOCKED_PROMPT))) why = xstrdup(e);
+    }
+    j_free(resp);
+    return why;
+}
+
 static int run_turn(Run *r, const char *prompt, int turn_no) {
     TuiSession *t = r->t;
     size_t base = t->conv.n;
@@ -484,6 +497,12 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
                     /* no rule and no mode stands in for a person here */
                     record_denial(r);
                     tui_reject_ex(t, "nobody can approve a plan in this run; give it as your answer and stop");
+                } else if (rule == 2) {
+                    char *why = xstrdupf("this needs the answer of a person, and nobody is here: %s",
+                                         t->appr_reason ? t->appr_reason : "");
+                    record_denial(r);
+                    tui_reject_ex(t, why);
+                    free(why);
                 } else if (rule == 1) {
                     tui_approve_ex(t, 0, "allowed by headless policy");
                 } else if (rule == 0) {
@@ -535,7 +554,10 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
                     : r->out_lost ? "nothing reads the output any more"
                     : interrupted ? "interrupted"
                     : NULL;
-    if (why) fprintf(stderr, "fdx: %s\n", why);
+    /* a prompt that a hook refused says so: there is no answer to look at */
+    char *blocked = failed && send_rc == 0 ? prompt_blocked(t) : NULL;
+    if (why) fprintf(stderr, "fdx: %s\n", blocked ? blocked : why);
+    free(blocked);
 
     /* a failure begins with a line break in the history; one without a text
      * says what it was */
@@ -781,8 +803,17 @@ int headless_main(const char *project, const char *prompt_arg,
          * simulator's text for a model's answer */
         static Config eff;
         config_load(&eff, NULL);
+        eff.print_mode = 1;
         int trusted = trust_is_trusted(proj);
         config_load_settings(&eff, proj, trusted ? PROJECT_TRUSTED : PROJECT_PRINT);
+        ProjectHooks ph = config_project_hooks(proj);
+        if (ph.waiting)
+            fprintf(stderr, "fdx: %d hook%s of this project run%s (%s), though it was trusted before that covered "
+                            "hooks; start fdx here to keep them off, or `fdx trust grant` to agree\n",
+                    ph.n, ph.n == 1 ? "" : "s", ph.n == 1 ? "s" : "", ph.files);
+        else if (!trusted && ph.n && !hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT))
+            fprintf(stderr, "fdx: %d hook%s of this project %s not run (%s): it is not trusted; see `fdx trust grant`\n",
+                    ph.n, ph.n == 1 ? "" : "s", ph.n == 1 ? "does" : "do", ph.files);
         if (!trusted && eff.project_held)
             fprintf(stderr, "fdx: warning: this directory has not been trusted, so %d setting%s "
                             "in its .fdx folder (allow rules, permission mode, hook trust) "
@@ -839,12 +870,15 @@ int headless_main(const char *project, const char *prompt_arg,
         if (tui_add_rule(r.t, NULL, "deny", r.deny[i]) != 0)
             refused = "--disallowed-tools";
     /* one that was already running did not start with our model */
-    if (!refused && opts->model && tui_set_model(r.t, opts->model) != 0) refused = "--model";
+    char hook[512] = "";
+    if (!refused && opts->model &&
+        tui_set_model(r.t, opts->model, "command", opts->model->default_model, hook, sizeof hook) != 0)
+        refused = "--model";
     /* plan mode is a gate in the session, ahead of every rule */
     if (!refused && tui_set_mode(r.t, ux_mode_ipc_name(r.mode)) != 0) refused = "the permission mode";
     if (refused) {
         rc = 1;
-        fprintf(stderr, "fdx: the session did not accept %s\n", refused);
+        fprintf(stderr, "fdx: the session did not accept %s%s%s\n", refused, hook[0] ? ": " : "", hook);
         end_session(&r, &mgr);
         smgr_free(&mgr);
         free(prompt);

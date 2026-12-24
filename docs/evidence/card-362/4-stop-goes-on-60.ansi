@@ -1,0 +1,30 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.142[0m
+[1m[36m █  ✻   █  [0m[90msession-5e4024d8 ✓ · standin-1[39m
+[1m[36m ▜██████▛  [0;2m[90m/data/workspace/wt/tmp-fdx-362/cap/demo[0m
+
+[1m> [0mfix the bug
+
+[1m[36m● [0mHello from the stand-in. You said: fix the bug
+[1m[36m⏺ [39mStop hook says: Run the tests before you finish.[0;2m[32m  ✓[0m
+
+● Hello from the stand-in. You said: Stop hook feedback: Run
+  the tests before you finish.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

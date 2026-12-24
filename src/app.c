@@ -1861,11 +1861,18 @@ void app_choose_model(Config *c, const char *spec) {
 /* Switch provider/model for this process, for sessions it starts and, when it
  * is idle, for the attached one. `session_only` leaves the process default
  * untouched and only updates the attached session (Claude's `s` in /model). */
-static void app_set_model_ex(App *ap, const char *prov, const char *model, int session_only) {
+static void app_set_model_ex(App *ap, const char *prov, const char *model, int session_only,
+                             const char *source) {
     if (!prov[0] || !model[0]) return;
     Config next = ap->cfg;
     resolve_model_config(&next, prov, model);
-    int live = ap->cur ? tui_set_model(ap->cur, &next) : -1;
+    char refused[512] = "";
+    int live = ap->cur ? tui_set_model(ap->cur, &next, source, model, refused, sizeof refused) : -1;
+    if (refused[0]) {
+        sys_msg_error(ap, xstrdupf("A PreModelSwitch hook blocked the switch to %s: %s",
+                                   next.default_model, refused));
+        return;
+    }
     const char *result;
     if (session_only) {
         result = live == 0 ? "session only"
@@ -1897,7 +1904,7 @@ static void app_reset_model_default(App *ap) {
 }
 
 static void app_set_model(App *ap, const char *prov, const char *model) {
-    app_set_model_ex(ap, prov, model, 0);
+    app_set_model_ex(ap, prov, model, 0, "command");
 }
 
 /* Apply the highlighted /model row. session_only leaves the process default
@@ -1938,7 +1945,7 @@ static void app_accept_model_popup(App *ap, int session_only) {
         }
         ap->hub_note_err = 0;
     } else {
-        app_set_model_ex(ap, prov, model, session_only);
+        app_set_model_ex(ap, prov, model, session_only, "picker");
     }
     app_popup_close(ap);
     ap->dirty = 1;
@@ -4236,6 +4243,7 @@ void app_do_command(App *ap, const char *line) {
         }
         ap->extra_dirs[ap->nextra_dirs++] = xstrdup(real);
         extra_dirs_reindex(ap);
+        if (ap->cur) tui_directory_added(ap->cur, real);
         sys_msg(ap, xstrdupf("Added %s to the @ picker (%zu files).", real, ap->nextra_files));
     } else if (!strcmp(cmd, "/terminal-setup")) {
         const char *prog = getenv("TERM_PROGRAM");
@@ -5662,9 +5670,11 @@ static void continue_from_command_line(App *ap) {
         ap->start_fork = 0;
         apply_start_name(ap);
         /* a session that was already running has a model and a mode of its own */
-        if (ap->start_model && tui_set_model(ap->cur, &ap->cfg) != 0) {
-            sys_msg_error(ap, "Could not switch the model of this session: it is busy. "
-                              "The prompt was not sent.");
+        char hook[512] = "";
+        if (ap->start_model && tui_set_model(ap->cur, &ap->cfg, "command", ap->cfg.default_model,
+                                             hook, sizeof hook) != 0) {
+            sys_msg_error(ap, xstrdupf("Could not switch the model of this session: %s. "
+                                       "The prompt was not sent.", hook[0] ? hook : "it is busy"));
             if (ap->start_prompt) ed_set_text(&ap->cur->ed, ap->start_prompt);
         } else {
             int mode = ap->start_mode ? ux_mode_from_name(ap->start_mode) : -1;
@@ -9080,6 +9090,13 @@ int app_run(App *ap) {
 
         /* A session may push a theme change (or another client may). Apply it
          * only to the view that is showing, keeping other sessions' state. */
+        for (size_t i = 0; i < ap->nsess; i++) {
+            char *seq = ap->sess[i]->terminal_sequence;
+            if (!seq) continue;
+            ap->sess[i]->terminal_sequence = NULL;
+            if (hooks_terminal_sequence_ok(seq)) term_pass(seq);
+            free(seq);
+        }
         if (ap->cur && ap->cur->theme_dirty) {
             if (ux_theme_apply_name(ap->cur->theme) >= 0) ap->dirty = 1;
             ap->cur->theme_dirty = 0;
