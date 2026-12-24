@@ -515,7 +515,9 @@ static void handle_anthropic_event(Stream *s, JVal *v) {
             }
         }
     } else if (!strcmp(type, "message_delta")) {
-        if (prompt_cache_usage_anthropic(&s->cache, j_obj_get(v, "usage"))) s->cache_seen = 1;
+        PromptCacheUsage end = { 0 };
+        if (prompt_cache_usage_anthropic(&end, j_obj_get(v, "usage"))) s->cache_seen = 1;
+        prompt_cache_usage_merge(&s->cache, &end);
         JVal *d = j_obj_get(v, "delta");
         snprintf(s->stop, sizeof s->stop, "%s", jstr(d, "stop_reason", ""));
     } else if (!strcmp(type, "message_stop")) {
