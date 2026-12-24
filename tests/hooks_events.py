@@ -782,14 +782,12 @@ def test_old_trust_in_print_mode(w):
     h = project_hooks(w)
     old_trust(w)
     r = ask(w, "hello")
-    assert "3 hooks of this project do not run (%s)" % FILES in r.stderr, r.stderr
+    assert "3 hooks of this project run (%s)" % FILES in r.stderr, r.stderr     # nobody to ask
     assert "fdx trust grant" in r.stderr and "ANSWER to hello" in r.stdout
-    time.sleep(0.5)
-    assert not os.path.exists(h.log), open(h.log).read()
+    assert h.wait("SessionStart") and h.wait("Stop")
     w.cli("trust", "grant")
     r = ask(w, "hello")
-    assert "do not run" not in r.stderr, r.stderr
-    assert h.wait("SessionStart") and h.wait("Stop")
+    assert "of this project" not in r.stderr, r.stderr
 
 
 def test_old_trust_own_setting(w):
@@ -799,7 +797,7 @@ def test_old_trust_own_setting(w):
     own.settings["trustProjectHooks"] = True
     own.add("PreToolUse")
     r = ask(w, "hello")
-    assert "do not run" not in r.stderr, r.stderr
+    assert "of this project" not in r.stderr, r.stderr
     assert h.wait("SessionStart")
 
 
@@ -820,6 +818,8 @@ def test_old_trust_says_no(w):
     b.see("Agents Hub")
     b.pump(0.5)
     assert ASKED not in b.text()
+    r = ask(w, "hello")                      # a no holds for `fdx -p` too
+    assert "of this project" not in r.stderr and not os.path.exists(h.log), r
     b.keys("/trust\r")
     b.see("trusted, but not its hooks and .claude/")
     b.keys("g")
@@ -852,15 +852,12 @@ def claude_loosens(w):
     return h
 
 
-BRINGS = "4 hooks, 1 allow rule, 1 permission mode, 1 variable (FDX_BASE_URL), 1 skill with commands or rules"
+BRINGS = "5 hooks, 1 allow rule, 1 permission mode, 1 variable (CLAUDE_T_NAME), 1 skill with commands or rules"
 
 
 def test_old_trust_and_claude_settings(w):
     h = claude_loosens(w)
     old_trust(w)
-    r = ask(w, "hello")
-    assert "not used from this project: " + BRINGS in r.stderr, r.stderr
-    assert "ANSWER to hello" in r.stdout and not os.path.exists(h.log), r
     a = w.app()
     a.see(ASKED)
     a.see("1 variable (FDX_BASE_URL)")
@@ -870,11 +867,18 @@ def test_old_trust_and_claude_settings(w):
     a.see("ANSWER to hello")                 # from the address of the user
     a.close()
     r = ask(w, "hello")
-    assert "not used from" not in r.stderr and "ANSWER to hello" in r.stdout, r
+    assert "used from" not in r.stderr and "ANSWER to hello" in r.stdout, r
     assert not os.path.exists(h.log)
     b = w.app()
     b.see("Agents Hub")
     assert ASKED not in b.text()
+    b.close()
+    old_trust(w)                             # nobody was asked: `fdx -p` uses it and says so
+    h.settings["env"] = {"CLAUDE_T_NAME": "x"}
+    h.add("PostToolUse")
+    r = ask(w, "run: touch made")
+    assert "used from this project: " + BRINGS in r.stderr, r.stderr
+    assert os.path.exists(os.path.join(w.proj, "made")) and h.wait("Stop")
 
 
 def test_old_trust_and_restricting_settings(w):
@@ -886,7 +890,7 @@ def test_old_trust_and_restricting_settings(w):
                                    "defaultMode": "bypassPermissions"}}, f)
     old_trust(w)
     r = ask(w, "hello")
-    assert "not used from" not in r.stderr, r.stderr
+    assert "used from" not in r.stderr, r.stderr
     a = w.app()
     a.see("Agents Hub")
     assert ASKED not in a.text()

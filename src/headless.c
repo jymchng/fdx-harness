@@ -29,6 +29,7 @@
 #include "util.h"
 #include "agent/mcp.h"
 #include "agent/provider.h"
+#include "engine/engine.h"
 #include "engine/hooks.h"
 #include "ipc/json.h"
 
@@ -614,6 +615,7 @@ static int open_session(Run *r, SessionManager *mgr) {
         if (src == SMGR_OK && o->fork) {
             char copy[FDX_SESSION_ID_LEN + 1];
             src = smgr_fork(r->project, from, o->session_id, copy);
+            if (src == SMGR_OK) epersist_copy_terms(r->project, from, copy);
             memcpy(from, copy, sizeof from);
         }
         r->shared = src == SMGR_OK && session_lives(mgr, from);
@@ -802,18 +804,22 @@ int headless_main(const char *project, const char *prompt_arg,
          * simulator's text for a model's answer */
         static Config eff;
         config_load(&eff, NULL);
+        eff.print_mode = 1;
         int trusted = trust_is_trusted(proj);
         config_load_settings(&eff, proj, trusted ? PROJECT_TRUSTED : PROJECT_PRINT);
         ProjectHooks ph = project_brings(proj);
         Sb has; sb_init(&has);
         config_project_has(&ph, &has);
         if (ph.waiting && (!ph.n || strchr(has.s, ',')))
-            fprintf(stderr, "fdx: not used from this project: %s (%s): it was trusted before that covered this; "
-                            "see `fdx trust grant`\n", has.s, ph.files);
-        else if (ph.waiting || (!trusted && ph.n && !hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT)))
-            fprintf(stderr, "fdx: %d hook%s of this project %s not run (%s): it %s; see `fdx trust grant`\n",
-                    ph.n, ph.n == 1 ? "" : "s", ph.n == 1 ? "does" : "do", ph.files,
-                    trusted ? "was trusted before that covered hooks" : "is not trusted");
+            fprintf(stderr, "fdx: used from this project: %s (%s), though it was trusted before that covered this; "
+                            "start fdx here to keep it off, or `fdx trust grant` to agree\n", has.s, ph.files);
+        else if (ph.waiting)
+            fprintf(stderr, "fdx: %d hook%s of this project run%s (%s), though it was trusted before that covered "
+                            "hooks; start fdx here to keep them off, or `fdx trust grant` to agree\n",
+                    ph.n, ph.n == 1 ? "" : "s", ph.n == 1 ? "s" : "", ph.files);
+        else if (!trusted && ph.n && !hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT))
+            fprintf(stderr, "fdx: %d hook%s of this project %s not run (%s): it is not trusted; see `fdx trust grant`\n",
+                    ph.n, ph.n == 1 ? "" : "s", ph.n == 1 ? "does" : "do", ph.files);
         sb_free(&has);
         Sb servers; sb_init(&servers);
         int nwait = mcp_waiting(proj, &servers);

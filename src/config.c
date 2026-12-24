@@ -981,7 +981,9 @@ static void hooks_begin(Config *c, const char *project_root, int project_level) 
     hooks_clear(&c->hooks);
     if (project_level != PROJECT_TRUSTED) return;
     int said = trust_hooks(project_root);
-    c->hooks.trust_project = c->claude_covered = said == TRUST_HOOKS_ON;
+    /* `fdx -p` cannot ask, and as documented uses what the project brings */
+    c->claude_covered = said == TRUST_HOOKS_ON || (said == TRUST_HOOKS_NOT_ASKED && c->print_mode);
+    c->hooks.trust_project = c->claude_covered;
     c->hooks.consent = said == TRUST_HOOKS_NOT_ASKED ? HOOKS_NOT_ASKED : HOOKS_DECIDED;
 }
 

@@ -174,6 +174,7 @@ void sagent_clear_history(FdxSession *s) {
     conv_clear(&a->conv);
     int idle = a->status != AG_WORKING && a->status != AG_WAITING;
     pthread_mutex_unlock(&a->mx);
+    agent_set_summary(a, NULL, 0);
     storage_clear_agent(a);
     /* /clear must empty the model's context too, not only the display:
      * otherwise the next request still carries (and bills) the old turns. */
@@ -186,6 +187,7 @@ void sagent_save_all(FdxSession *s) {
     Agent *a = s->agent;
     if (!a) return;
     storage_save_agent(a);
+    storage_save_summary(a);
     pthread_mutex_lock(&a->mx);
     for (size_t i = 0; i < a->conv.n; i++)
         storage_save_message(a, a->conv.msgs[i]);
@@ -202,7 +204,18 @@ void sagent_restore_model(FdxSession *s) {
     Sb cur;
     sb_init(&cur);
     const char *role = NULL;              /* role of the text in `cur` */
+    int first = 0;                        /* message it begins with */
     pthread_mutex_lock(&a->mx);
+    /* lost in a crash, a message gives its id to a new one: that one is not summarized */
+    if (a->summary_from > a->conv.next_msg_id) a->summary_from = a->conv.next_msg_id;
+    if (a->summary) {                     /* compacted: it stands for the messages before */
+        char *clean = utf8_sanitize(a->summary, strlen(a->summary));
+        JVal *o = j_obj();
+        j_obj_set(o, "role", j_str("user"));
+        j_obj_set(o, "content", j_str(clean));
+        j_arr_add(turns, o);
+        free(clean);
+    }
     for (size_t i = 0; i <= a->conv.n; i++) {
         const Msg *m = i < a->conv.n ? a->conv.msgs[i] : NULL;
         const char *want = NULL;
@@ -211,6 +224,7 @@ void sagent_restore_model(FdxSession *s) {
                     !strncmp(m->act.summary, SKILL_ROW, strlen(SKILL_ROW));
         if (m && (m->type == MSG_USER || skill)) want = "user";
         else if (m && (m->type == MSG_AGENT || m->type == MSG_ACTIVITY)) want = "assistant";
+        if (m && a->summary && m->id < a->summary_from) continue;
         if (m && !want) continue;         /* notices and errors are for the person */
         /* one message for each change of role; empty ones are not allowed */
         if (cur.len && (!m || !role || strcmp(want, role) != 0)) {
@@ -218,6 +232,7 @@ void sagent_restore_model(FdxSession *s) {
             JVal *o = j_obj();
             j_obj_set(o, "role", j_str(role));
             j_obj_set(o, "content", j_str(clean));
+            j_obj_set(o, "msg", j_num(first));
             j_arr_add(turns, o);
             free(clean);
             sb_clear(&cur);
@@ -227,6 +242,7 @@ void sagent_restore_model(FdxSession *s) {
         const char *text = skill ? m->act.detail : m->type == MSG_ACTIVITY ? m->act.summary : m->text;
         if (!text || !*text) continue;
         if (cur.len) sb_add(&cur, "\n\n");
+        else first = m->id;
         if (m->type == MSG_ACTIVITY && !skill) {
             const char *d = m->act.detail;
             sb_addf(&cur, "[Tool use, from the saved session] %s", text);
@@ -270,6 +286,7 @@ int sagent_rewind(FdxSession *s, int to_msg_id, int code, int *nrev) {
     left = a->conv.n;
     if (ck >= 0) s->nckpt = (size_t)ck;   /* this checkpoint and later ones are gone */
     pthread_mutex_unlock(&a->mx);
+    if (to_msg_id < a->summary_from) agent_set_summary(a, NULL, 0);   /* it tells of what is gone */
     sagent_restore_model(s);              /* the model forgets the turns too */
 
     /* the agent is idle, so no engine turn can add changes while we revert */

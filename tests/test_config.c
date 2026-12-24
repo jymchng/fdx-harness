@@ -214,6 +214,10 @@ static void test_claude_settings(void) {
         ProjectHooks ph = config_project_hooks("/tmp/fdx_cs_proj");
         CHECK(ph.waiting == !said && ph.n == 0);
         if (said) continue;
+        config_defaults(&c);
+        c.print_mode = 1;                                   /* nobody to ask */
+        config_load_settings(&c, "/tmp/fdx_cs_proj", PROJECT_TRUSTED);
+        CHECK(c.perm_allow.n == 4 && getenv("FDX_CS_B"));
         CHECK(ph.allow == 3 && ph.mode == 0 && ph.env == 1 && !strcmp(ph.env_names, "FDX_CS_B"));
         CHECK(!strcmp(ph.files, ".claude/settings.json, .claude/settings.local.json"));
         Sb has; sb_init(&has);

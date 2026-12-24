@@ -12,4 +12,4 @@ in `~/.claude/settings.json`. `.ansi` is the same with colours.
 7. A folder that was trusted before trust covered hooks: fdx asks about them, once.
 8. The trust question for a new folder says what will run, and how many hooks there are.
 9. `/trust` after "no": the hooks are off, `g` lets them run.
-10. `fdx -p` in the folder of 7: said on stderr, and it goes on without them.
+10. `fdx -p` in the folder of 7: it cannot ask, so the hooks run, and stderr says so.

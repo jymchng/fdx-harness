@@ -114,7 +114,10 @@ Requires a POSIX system (Linux/macOS), a UTF-8 terminal, a C17 compiler and pthr
 - **Nothing stays behind silently.** On exit fdx prints the sessions that are
   still running. A finished session that nobody has been attached to for
   `idle_stop_minutes` (60) ends its process; the conversation stays on disk
-  and `fdx --resume <id>` continues it, with the model's memory of it. Work,
+  and `fdx --resume <id>` continues it, with the model's memory of it: after a
+  compaction the summary and what came after it, while the screen shows it all.
+  The todo list and the permission mode come back too, except that bypassing
+  the permissions has to be asked for again; `fdx -p` sets its own mode. Work,
   an open question or a background command keeps a session alive.
 - **Roles.** Each session serves one controller (send/interrupt/approve),
   any number of observers (read + subscribe), and administrators (lifecycle
@@ -215,7 +218,7 @@ The files in `<project>/.fdx` and `<project>/.claude` come with the project, so 
 | `env`, provider, base URL, key variable, MCP servers | no | yes, from `.fdx` | yes |
 | `allow` rules, `autoApprove*`, `network`, `defaultMode`, `trustProjectHooks`, key bindings | no | no, with a warning | yes |
 
-The question says that commands of the project will then run by themselves (hooks, MCP servers, commands in skills), and what it brings along, in which files. Trust you gave with an fdx that did not say this covers neither the hooks nor what `.claude/` loosens or redirects: `allow` rules, `defaultMode`, `env`, `disableAllHooks`, and skills with commands or `allowed-tools`. fdx asks about all of it once. Until you say yes there, with `g` in `/trust` or with `fdx trust grant`, none of it is used, and `fdx -p` says so on stderr. `deny` and `ask` rules count at once.
+The question says that commands of the project will then run by themselves (hooks, MCP servers, commands in skills), and what it brings along, in which files. Trust you gave with an fdx that did not say this covers neither the hooks nor what `.claude/` loosens or redirects: `allow` rules, `defaultMode`, `env`, `disableAllHooks`, and skills with commands or `allowed-tools`. fdx asks about all of it once. Until you say yes there, with `g` in `/trust` or with `fdx trust grant`, none of it is used. `fdx -p` cannot ask: it uses it unless you said no, and says so on stderr. `deny` and `ask` rules count at once.
 
 `<project>/.fdx/settings.json` never starts a session in `auto` or `bypassPermissions` mode. Neither do the two files in `.claude`. `env` in a project's file cannot set the variables that decide what fdx trusts or where it finds your own files.
 

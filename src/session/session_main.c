@@ -138,9 +138,9 @@ int main(int argc, char **argv) {
     Config cfg;
     config_load(&cfg, NULL);
     fs_private_state();
+    cfg.print_mode = print_mode;
     config_load_settings(&cfg, rpath, trust_is_trusted(rpath) ? PROJECT_TRUSTED
                                       : print_mode ? PROJECT_PRINT : PROJECT_UNTRUSTED);
-    cfg.print_mode = print_mode;
     const char *model = provider_claude_model(cfg.provider, cfg.claude_model);
     if (model) snprintf(cfg.default_model, sizeof cfg.default_model, "%s", model);
     if (cfg.project_held)
