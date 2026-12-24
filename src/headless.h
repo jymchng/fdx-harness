@@ -16,7 +16,7 @@ typedef struct {
     int         max_turns;      /* 0 = unlimited */
     const char *allowed_tools;  /* comma/space separated allow rules, or NULL */
     const char *disallowed_tools;
-    const char *permission_mode;/* NULL | bypassPermissions | acceptEdits | dontAsk */
+    const char *permission_mode;/* a mode name, or NULL: permissions.defaultMode */
     const char *session_id;     /* start (or fork) under this id or UUID, or NULL */
     const char *resume_id;      /* resume this conversation (id, UUID, name), or NULL */
     int         continue_latest;/* resume the most recent saved conversation */

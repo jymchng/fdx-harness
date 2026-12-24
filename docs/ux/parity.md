@@ -149,7 +149,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--output-format`, `--input-format` | partly | see [Output of -p](#output-of--p) |
 | `--max-turns` | same | `test_headless` |
 | `--allowedTools`, `--disallowedTools`, `--allowed-tools`, `--disallowed-tools` | partly | see card 373 |
-| `--permission-mode` | same | all six modes and `manual` (`src/ux.c:2177`) |
+| `--permission-mode` | same | all six modes and `manual`, also with `fdx -p` (`tests/test_print_mode.py`) |
 | `--dangerously-skip-permissions` | partly | destructive commands still ask; meant so |
 | `--continue`, `--resume` | same | `test_headless`, `tests/pty_command_line.py` |
 | `--session-id` | partly | a UUID is accepted, but goes by its first 8 hex digits, which is the id fdx prints; the id of a saved conversation continues it |
@@ -207,10 +207,10 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `Agent` | partly | seven fixed roles; no `model`, `isolation` or own agents (`test_subagents`); card 368 |
 | `TaskStop` | partly | subagents; a background command has `KillShell` |
 | `SendMessage`, `ListAgents` | partly | `LocalFDXSession` and `RemoteFDXSession` talk to other sessions; nothing for a running subagent |
-| `AskUserQuestion` | same | `src/agent/tool_schema.c` |
-| `ExitPlanMode` | same | golden 32, `test_plan_mode` |
+| `AskUserQuestion` | same | `test_agent_loop`, [captures](../evidence/card-389/README.md) |
+| `ExitPlanMode` | same | golden 32, `test_plan_mode`, `test_agent_loop` |
 | `EnterPlanMode` | missing | card 382 |
-| `TodoWrite` | same | `/todos` shows the list |
+| `TodoWrite` | same | `/todos` shows the list; `test_agent_loop` |
 | `TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate` | missing | card 382 |
 | `Skill` | partly | the model is not told which skills exist; card 367, and see card 373 |
 | `EnterWorktree`, `ExitWorktree` | missing | card 380 |

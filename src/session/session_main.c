@@ -139,6 +139,7 @@ int main(int argc, char **argv) {
     fs_private_state();
     config_load_settings(&cfg, rpath, trust_is_trusted(rpath) ? PROJECT_TRUSTED
                                       : print_mode ? PROJECT_PRINT : PROJECT_UNTRUSTED);
+    cfg.print_mode = print_mode;
     if (cfg.project_held)
         log_msg(LOG_WARN, "%d project setting(s) not used: the directory is not trusted",
                 cfg.project_held);

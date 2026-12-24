@@ -161,7 +161,7 @@ static int set_option(CliArgs *a, const Option *o, const char *v) {
         case O_VERSION:          a->version = 1; break;
         case O_PRINT:            a->print = 1; if (v) a->prompt = v; break;
         case O_CONTINUE:         a->want_continue = 1; break;
-        case O_RESUME:           a->resume = 1; if (v) a->resume_ref = v; break;
+        case O_RESUME:           a->resume = 1; if (v && *v) a->resume_ref = v; break;
         case O_FORK:             a->fork = 1; break;
         case O_SESSION_ID:
             if (!looks_like_id(v)) {
@@ -181,8 +181,8 @@ static int set_option(CliArgs *a, const Option *o, const char *v) {
         case O_VERBOSE:          a->verbose = 1; break;
         case O_PERMISSION_MODE:
             if (ux_mode_from_name(v) < 0) {
-                fprintf(stderr, "fdx: unknown permission mode '%s' (expected default, acceptEdits, "
-                                "plan, auto, dontAsk or bypassPermissions)\n", v);
+                fprintf(stderr, "fdx: unknown --permission-mode '%s' (expected default, manual, "
+                                "acceptEdits, plan, auto, dontAsk or bypassPermissions)\n", v);
                 return 2;
             }
             a->permission_mode = v;
