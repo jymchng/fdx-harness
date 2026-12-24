@@ -9,6 +9,7 @@
 #include "ux.h"
 #include "runopts.h"
 #include "agent/json_schema.h"
+#include "agent/effort.h"
 
 #include <ctype.h>
 #include <limits.h>
@@ -36,7 +37,7 @@ enum {
     O_INPUT_FORMAT, O_MAX_TURNS, O_ALLOWED, O_DISALLOWED, O_VERBOSE, O_ADD_DIR,
     O_SYSTEM, O_SYSTEM_FILE, O_APPEND, O_APPEND_FILE, O_SNAPSHOT, O_SETTINGS, O_SOURCES,
     O_MCP, O_STRICT_MCP, O_TOOLS, O_NO_COMMANDS, O_BARE,
-    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_COUNT
+    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_EFFORT, O_COUNT
 };
 
 typedef struct {
@@ -56,6 +57,7 @@ static const Option OPTIONS[] = {
     { O_SESSION_ID,       "--session-id",       NULL,                ARG_VALUE,    IN_ALL },
     { O_NAME,             "--name",             "-n",                ARG_VALUE,    IN_ALL },
     { O_MODEL,            "--model",            NULL,                ARG_VALUE,    IN_ALL },
+    { O_EFFORT,           "--effort",           NULL,                ARG_VALUE,    IN_ALL },
     { O_PERMISSION_MODE,  "--permission-mode",  NULL,                ARG_VALUE,    IN_ALL },
     { O_SKIP_PERMISSIONS, "--dangerously-skip-permissions", NULL,    ARG_NONE,     IN_ALL },
     { O_OUTPUT_FORMAT,    "--output-format",    NULL,                ARG_VALUE,    IN_PRINT },
@@ -102,7 +104,7 @@ static const struct { const char *name; int limits; } NOT_YET[] = {
     { "--ax-screen-reader", 0 }, { "--betas", 0 }, { "--bg", 0 }, { "--background", 0 },
     { "--channels", 0 }, { "--chrome", 0 }, { "--cloud", 0 }, { "--correlation-id", 0 },
     { "--dangerously-load-development-channels", 0 }, { "--debug", 0 }, { "-d", 0 },
-    { "--debug-file", 0 }, { "--desktop", 0 }, { "--effort", 0 },
+    { "--debug-file", 0 }, { "--desktop", 0 },
     { "--enable-auto-mode", 0 }, { "--environment", 0 }, { "--exec", 0 },
     { "--forward-subagent-text", 0 }, { "--from-pr", 0 },
     { "--ide", 0 }, { "--init", 0 }, { "--init-only", 0 }, { "--include-hook-events", 0 },
@@ -225,6 +227,16 @@ static int set_option(CliArgs *a, const Option *o, const char *v) {
         case O_FALLBACK:         a->fallback = v; break;
         case O_PARTIAL:          a->partial = 1; break;
         case O_NO_SAVE:          a->no_save = 1; break;
+        case O_EFFORT:
+            /* ultracode is xhigh with workflows, which fdx does not have */
+            a->effort = !strcmp(v, "ultracode") ? "xhigh" : v;
+            if (strcmp(v, "ultracode") == 0)
+                fprintf(stderr, "fdx: warning: fdx has no ultracode, this run works at xhigh effort\n");
+            else if (!effort_parse(v)) {
+                fprintf(stderr, "fdx: unknown --effort '%s' (expected low, medium, high, xhigh or max)\n", v);
+                return 2;
+            }
+            break;
         case O_BUDGET: {
             char *end = NULL;
             a->max_budget = strtod(v, &end);
@@ -528,6 +540,7 @@ int cli_run_options(const CliArgs *a) {
         j_obj_set(doc, "fallbackModel", list);
     }
     if (a->max_budget > 0) j_obj_set(doc, "maxBudgetUsd", j_num(a->max_budget));
+    if (a->effort) j_obj_set(doc, "effort", j_str(a->effort));
     if (a->no_save) j_obj_set(doc, "noSave", j_bool(1));
     if (a->strict_mcp) j_obj_set(doc, "strictMcp", j_bool(1));
     if (a->no_commands) j_obj_set(doc, "noCommands", j_bool(1));
@@ -544,7 +557,8 @@ int cli_run_options(const CliArgs *a) {
 
 /* ---- commands ---- */
 
-/* What each command takes: "--x" is a switch, "--x=" takes a value. From
+/* What each command takes: "--x" is a switch, "--x=" takes a value, "--" ends
+ * the options and everything behind it goes along as it is. From
  * argument `text` on (counted from the command) everything is free text. */
 static const struct {
     const char *command, *action, *options;
@@ -555,6 +569,9 @@ static const struct {
     { "session", "spawn", "--project= --task= --model= --permission-mode= --dangerously-skip-permissions --json", 0 },
     { "session", "logs", "-f --follow -n= --lines=", 0 },
     { "agents", NULL, "--json", 0 },
+    { "mcp", "add", "-s= --scope= -t= --transport= -e= --env= -H= --header= --", 0 },
+    { "mcp", "add-json", "-s= --scope=", 0 },
+    { "mcp", "remove", "-s= --scope=", 0 },
     { "mcp", NULL, "--json", 0 },
     { "auth", "set", "--key=", 0 },
     { "execution", "start", "", 3 },
@@ -620,6 +637,10 @@ int cli_command_args(int *argc, char ***argv, int *help) {
         char *arg = in[i];
         if ((text && i >= text) || arg[0] != '-' || !arg[1]) { v[out++] = arg; continue; }
         if (!strcmp(arg, "--help") || !strcmp(arg, "-h")) { *help = 1; free(v); return 0; }
+        if (!strcmp(arg, "--") && in_list(options, "--", 2)) {     /* a command line of its own */
+            while (i < n) v[out++] = in[i++];
+            break;
+        }
         size_t len = arg[1] == '-' ? strcspn(arg, "=") : strlen(arg);
         int kind = in_list(options, arg, len);
         const char *what = !kind ? "unknown option"

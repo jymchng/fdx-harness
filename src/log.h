@@ -15,7 +15,7 @@ typedef enum {
     LOG_TRACE = 4
 } LogLevel;
 
-void log_set_level(LogLevel lv);
+LogLevel log_set_level(LogLevel lv);               /* returns the one before */
 LogLevel log_level_from_str(const char *s);        /* "error".."trace", NULL default */
 /* resolves $FDX_LOG_LEVEL (default INFO) */
 void log_level_from_env(void);

@@ -43,6 +43,7 @@ static int role_allows(ClientRole role, const char *method) {
         "tool.list", "tool.get_invocations",
         "mcp.resources",
         "mcp.prompts",
+        "mcp.resource.read",
         "mcp.prompt.get",
         "mcp.status",
         "approval.list", "approval.get",
@@ -63,7 +64,7 @@ static int role_allows(ClientRole role, const char *method) {
         "session.set_mode",
         "session.add_rule",
         "session.add_dir", "session.remove_dir",
-        "session.set_autocompact",
+        "session.set_autocompact", "session.set_effort",
         "session.set_theme",
         "terminal.stop",
         "session.detach", "context.add_file", "context.add_attachment",
@@ -679,6 +680,24 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             j_obj_set(resp, "added_dirs", dirs_payload());
             if (did) j_obj_set(resp, "note", j_str(why));
         }
+    } else if (!strcmp(method, "session.set_effort")) {
+        /* {level}: a name, or "auto". Without it: only what counts now. It holds
+         * from the next message on. */
+        const char *name = j_as_str(j_obj_get(pl, "level"), "");
+        int level = effort_parse(name);
+        if (*name && !level && strcmp(name, "auto")) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "bad_request", "unknown effort level");
+        } else {
+            if (*name) effort_pick(level ? level : EFFORT_AUTO);
+            EffortTerms t;
+            provider_effort(s->agent ? s->agent->prov : NULL, &t);
+            j_obj_set(resp, "effort", j_str(effort_name(t.level)));
+            j_obj_set(resp, "wanted", j_str(effort_name(t.wanted)));
+            j_obj_set(resp, "from", j_num(t.from));
+            j_obj_set(resp, "levels", j_num(t.levels));
+            j_obj_set(resp, "model", j_str(t.model));
+        }
     } else if (!strcmp(method, "session.set_autocompact")) {
         int pct = (int)j_as_long(j_obj_get(pl, "pct"), -1);
         if (pct < 0 || pct > 100) {
@@ -1030,11 +1049,24 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         j_obj_set(resp, "tools", arr);
         j_obj_set(resp, "mcp_tools", mcp);
 
+    } else if (!strcmp(method, "mcp.resource.read")) {
+        char merr[320] = "", *text = NULL;
+        if (mcp_read_resource(s->mcp, j_as_str(j_obj_get(pl, "server"), ""), j_as_str(j_obj_get(pl, "uri"), ""),
+                              4000, NULL, &text, merr, sizeof merr) != 0) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "bad_request", merr);
+        } else j_obj_set(resp, "text", j_str(text));
+        free(text);
+
     } else if (!strcmp(method, "mcp.resources")) {
+        mcp_refresh(s->mcp, 1000);
         j_free(resp);
         resp = mcp_resources_json(s->mcp);
 
     } else if (!strcmp(method, "mcp.prompts")) {
+        mcp_refresh(s->mcp, 1000);
         j_free(resp);
         resp = mcp_prompts_json(s->mcp);
 
@@ -1059,13 +1091,14 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         }
 
     } else if (!strcmp(method, "mcp.status")) {
+        mcp_refresh(s->mcp, 1000);
         j_free(resp);
         resp = mcp_status_json(s->mcp);
 
     } else if (!strcmp(method, "mcp.reconnect") || !strcmp(method, "mcp.disable") ||
                !strcmp(method, "mcp.enable")) {
         const char *server = j_as_str(j_obj_get(pl, "server"), "");
-        char merr[160] = "";
+        char merr[420] = "";
         int mrc;
         if (!strcmp(method, "mcp.reconnect"))
             mrc = mcp_reconnect(s->mcp, server, 0, merr, sizeof merr);

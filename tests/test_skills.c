@@ -395,18 +395,18 @@ static void test_fields(void) {
 
     /* what has no effect is named */
     sk = load(&set, "odd",
-        "---\ndescription: x\neffort: high\nhooks:\n  PreToolUse:\n    - matcher: Bash\n"
+        "---\ndescription: x\neffort: much\nhooks:\n  PreToolUse:\n    - matcher: Bash\n"
         "shell: powershell\nallowed_tools: Read\nmodel: inherit\nagent: Plan\n"
         "allowed-tools: [Read, \"Bash(ls *)\"]\n---\nBody\n");
     if (sk) {
-        CHECK(sk->problems && strstr(sk->problems, "effort") && strstr(sk->problems, "hooks") &&
+        CHECK(sk->problems && strstr(sk->problems, "effort: much") && !sk->effort && strstr(sk->problems, "hooks") &&
               strstr(sk->problems, "shell: powershell") && strstr(sk->problems, "allowed_tools") &&
               strstr(sk->problems, "agent (without context: fork)"));
         CHECK(sk->problems && !strstr(sk->problems, "PreToolUse"));
         CHECK(sk->model == NULL && !sk->fork && sk->background && !sk->no_model);
         CHECK(sk->allowed.n == 2 && !strcmp(sk->allowed.v[1], "Bash(ls *)"));
         char *text = skills_list_text(&set);
-        CHECK(strstr(text, "not supported, without effect: effort, hooks") != NULL);
+        CHECK(strstr(text, "not supported, without effect: effort: much, hooks") != NULL);
         free(text);
     }
     skills_free(&set);
@@ -457,7 +457,7 @@ static char *fake_command(void *ud, const char *command, int run, char **err) {
 
 static void test_commands_and_variables(void) {
     SkillSet set;
-    SkillVars vars = { "/the/project", "sess-1" };
+    SkillVars vars = { "/the/project", "sess-1", NULL };
     const Skill *sk = load(&set, "cmds",
         "---\ndescription: x\n---\n!`one $0` and\t!`two` but KEY=!`three`\n```!\nfour\nfive\n```\n"
         "${CLAUDE_PROJECT_DIR} ${CLAUDE_SESSION_ID} ${CLAUDE_SKILL_DIR}/x ${OTHER} \\$HOME \\$0 $1\n");
@@ -487,6 +487,55 @@ static void test_commands_and_variables(void) {
     skills_free(&set);
 }
 
+static const char *body_of(const SkillSet *set, const char *name) {
+    const Skill *sk = skills_find(set, name);
+    return sk ? sk->body : "(none)";
+}
+
+/* A project and a home made for Claude Code work as they are; of two with one
+ * name the user's counts, then fdx's own. */
+static void test_claude_folders(void) {
+    static const char *const SKILLS[] = { ".config/fdx/skills/", ".claude/skills/" };
+    static const char *const CMDS[] = { ".config/fdx/commands", ".claude/commands" };
+    reset_dirs();
+    unsetenv("CLAUDE_CONFIG_DIR");
+    for (int claude = 0; claude < 2; claude++) {
+        char rel[100];
+        const char *who = claude ? "claude" : "fdx";
+        snprintf(rel, sizeof rel, "%sboth", SKILLS[claude]);
+        write_skill(g_home, rel, who);
+        write_command(g_home, CMDS[claude], "cmd.md", who);
+        write_skill(g_proj, claude ? ".claude/skills/pboth" : ".fdx/skills/pboth", who);
+    }
+    write_skill(g_home, ".claude/skills/mine", "mine");
+    write_skill(g_proj, ".claude/skills/mine", "the project's");
+    write_command(g_proj, ".claude/commands", "deploy.md", "---\nname: other\n---\ndeploy $ARGUMENTS");
+    write_command(g_proj, ".claude/commands/frontend", "component.md", "a component");
+    write_command(g_proj, ".claude/commands/frontend/deep", "x.md", "deep");
+    char loop[600];
+    snprintf(loop, sizeof loop, "%s/.claude/commands/frontend/loop", g_proj);
+    CHECK(symlink("..", loop) == 0);
+    SkillSet set;
+    skills_init(&set);
+    skills_discover(&set, g_proj);
+    CHECK(!strcmp(body_of(&set, "both"), "fdx") && !strcmp(body_of(&set, "cmd"), "fdx"));
+    CHECK(!strcmp(body_of(&set, "pboth"), "fdx") && !strcmp(body_of(&set, "mine"), "mine"));
+    CHECK(!strcmp(body_of(&set, "deploy"), "deploy $ARGUMENTS"));
+    CHECK(!strcmp(body_of(&set, "frontend:component"), "a component"));
+    CHECK(!strcmp(body_of(&set, "frontend:deep:x"), "deep"));
+    CHECK(skills_find(&set, "deploy") && skills_find(&set, "deploy")->source == SKILL_SRC_PROJECT);
+    skills_free(&set);
+    /* the folder of Claude Code can be somewhere else */
+    char moved[600];
+    snprintf(moved, sizeof moved, "%s/moved", g_home);
+    write_skill(moved, "skills/elsewhere", "elsewhere");
+    setenv("CLAUDE_CONFIG_DIR", moved, 1);
+    skills_discover(&set, NULL);
+    CHECK(!strcmp(body_of(&set, "elsewhere"), "elsewhere") && !skills_find(&set, "mine"));
+    unsetenv("CLAUDE_CONFIG_DIR");
+    skills_free(&set);
+}
+
 int main(void) {
     snprintf(g_home, sizeof g_home, "/tmp/fdx-test-skills-home-%ld", (long)getpid());
     snprintf(g_proj, sizeof g_proj, "/tmp/fdx-test-skills-proj-%ld", (long)getpid());
@@ -503,6 +552,7 @@ int main(void) {
     test_fields();
     test_listing();
     test_commands_and_variables();
+    test_claude_folders();
 
     char cmd[2200];
     snprintf(cmd, sizeof cmd, "rm -rf '%s' '%s'", g_home, g_proj);

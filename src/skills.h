@@ -2,7 +2,7 @@
  *
  * A skill is a directory containing SKILL.md: YAML frontmatter (name,
  * description) followed by markdown instructions. fdx discovers skills in
- * ~/.config/fdx/skills and <project>/.fdx/skills, registers each as a slash
+ * ~/.config/fdx, ~/.claude, <project>/.fdx and <project>/.claude, registers each as a slash
  * command (user skills win on a duplicate name, like Claude Code) and injects the body into
  * the conversation when the command runs. See docs/ux/skills-reference.md. */
 #ifndef FDX_SKILLS_H
@@ -22,8 +22,8 @@
 #define SKILL_ROW "Loaded skill "
 
 typedef enum {
-    SKILL_SRC_USER = 0,     /* ~/.config/fdx/skills */
-    SKILL_SRC_PROJECT = 1   /* <project>/.fdx/skills */
+    SKILL_SRC_USER = 0,     /* ~/.config/fdx, ~/.claude */
+    SKILL_SRC_PROJECT = 1   /* <project>/.fdx, <project>/.claude */
 } SkillSource;
 
 typedef struct { char **v; size_t n; } SkillList;
@@ -41,11 +41,13 @@ typedef struct {
     char *path;        /* SKILL.md path */
     char *dir;         /* skill directory (supporting files live here) */
     SkillSource source;
+    int claude;        /* from the .claude of a project */
     char *listing;     /* description and when_to_use, for the model */
     int no_model;      /* disable-model-invocation */
     SkillList allowed, disallowed;   /* permission rules for the turn */
     SkillList paths;   /* globs; not empty: offered once such a file is used */
     char *model;       /* for the turn a person starts with it, or NULL */
+    int effort;        /* EFFORT_*, 0 = as the session */
     int fork;          /* context: fork */
     char *agent;       /* with fork: the kind of agent, or NULL */
     int background;    /* with fork: do not wait for it (default 1) */
@@ -66,6 +68,10 @@ void skills_free(SkillSet *s);
  * skills loaded (s->n). */
 size_t skills_discover(SkillSet *s, const char *project_root);
 
+/* How many skills in .claude of this project run commands or bring rules that
+ * allow something: they wait for the user's trust as its settings do. */
+int skills_claude_acting(const char *project_root);
+
 /* Exact lookup by command name (no leading slash). */
 const Skill *skills_find(const SkillSet *s, const char *name);
 
@@ -85,7 +91,7 @@ int skills_menu_visible(const Skill *sk);
 char *skills_render(const Skill *sk, const char *args);
 /* What ${CLAUDE_PROJECT_DIR} and ${CLAUDE_SESSION_ID} stand for; a NULL value
  * leaves the placeholder. ${CLAUDE_SKILL_DIR} comes from the skill. */
-typedef struct { const char *project_dir, *session_id; } SkillVars;
+typedef struct { const char *project_dir, *session_id, *effort; } SkillVars;
 char *skills_expand_vars(const Skill *sk, const SkillVars *vars, const char *text);
 
 /* Called for every !`command` of a body: first with run = 0 for all of them,

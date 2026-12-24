@@ -212,6 +212,7 @@ ToolResult tool_bash(BashCall *b) {
     char *env = b->env_file ? bash_quote(b->env_file) : NULL, *q = bash_quote(b->cmd);
     Sb s; sb_init(&s);
     if (start) sb_add(&s, start);
+    if (b->effort && *b->effort) sb_addf(&s, "export CLAUDE_EFFORT=%s\n", b->effort);
     if (env) sb_addf(&s, ". %s\n", env);
     /* eval: an alias counts from the next line that is read */
     sb_addf(&s, "eval %s\n", q);

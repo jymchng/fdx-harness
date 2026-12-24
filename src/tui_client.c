@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "tui_client.h"
+#include "agent/effort.h"
 #include "runtime/runtime.h"
 #include "util.h"
 #include "log.h"
@@ -37,6 +38,7 @@ void tui_free(TuiSession *t) {
     conv_free(&t->conv);
     ed_free(&t->ed);
     free(t->terminal_sequence);
+    j_free(t->run_calls);
     free(t->appr_tool);
     free(t->appr_title);
     free(t->appr_target);
@@ -499,6 +501,10 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             snprintf(t->mode, sizeof t->mode, "%s",
                      j_as_str(j_obj_get(pl, "mode"), "default"));
             changed = 1;
+        } else if (t->run_calls && (!strcmp(ev, "agent.tool_call") || !strcmp(ev, "agent.hook_stopped"))) {
+            j_arr_add(t->run_calls, pl);
+            pl = NULL;
+            changed = 1;
         } else if (!strcmp(ev, "hook.terminal")) {
             /* only while it is news: events are replayed after an attach */
             if (time(NULL) - (time_t)j_as_num(j_obj_get(pl, "at"), 0) < 10) {
@@ -898,6 +904,24 @@ JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn) {
         return NULL;
     }
     return resp;
+}
+
+/* Set the effort of the attached session (level NULL: only ask). */
+int tui_effort(TuiSession *t, const char *level, TuiEffort *out) {
+    memset(out, 0, sizeof *out);
+    if (!t || !t->cl || !t->attached) return -1;
+    JVal *pl = j_obj(), *resp = NULL;
+    if (level) j_obj_set(pl, "level", j_str(level));
+    int ok = 0, rc = ipc_client_request(t->cl, "session.set_effort", pl, 1500, &ok, &resp);
+    if (rc == 0 && ok) {
+        snprintf(out->model, sizeof out->model, "%s", j_as_str(j_obj_get(resp, "model"), ""));
+        out->levels = (unsigned)j_as_long(j_obj_get(resp, "levels"), 0);
+        out->level = effort_parse(j_as_str(j_obj_get(resp, "effort"), ""));
+        out->wanted = effort_parse(j_as_str(j_obj_get(resp, "wanted"), ""));
+        out->from = (int)j_as_long(j_obj_get(resp, "from"), 0);
+    }
+    j_free(resp);
+    return rc == 0 && ok ? 0 : -1;
 }
 
 /* Ask the attached session to switch provider/model (must be idle). */

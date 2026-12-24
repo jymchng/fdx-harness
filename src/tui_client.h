@@ -46,6 +46,7 @@ typedef struct TuiSession {
     char *appr_tool, *appr_title, *appr_target, *appr_reason, *appr_preview;
     int appr_destructive;
     char *terminal_sequence;  /* a hook's, to be written to the terminal */
+    JVal *run_calls;          /* for `fdx -p`: agent.tool_call and agent.hook_stopped */
     int appr_by_rule;          /* an ask rule wants the person's own answer */
     int appr_no_bypass;        /* the session's settings turn bypass mode off */
     int appr_no_auto;          /* and auto mode */
@@ -83,6 +84,15 @@ typedef struct TuiSession {
     int lost;                 /* the process went away while we were attached */
     int lost_told;            /* ... and the conversation says so */
 } TuiSession;
+
+/* what session.set_effort answers */
+typedef struct {
+    char model[128];
+    unsigned levels;          /* bit (1 << EFFORT_*) of each level the model has */
+    int level;                /* what the next message gets, 0 = none is sent */
+    int wanted;               /* before the caps and the limits of the model */
+    int from;                 /* EffortFrom */
+} TuiEffort;
 
 /* allocate an unattached record (metadata only) */
 TuiSession *tui_new(const char *id, const char *project, const char *task, pid_t pid);
@@ -139,6 +149,8 @@ int  tui_set_mode(TuiSession *t, const char *mode);
 /* Add a "deny" or "ask" rule to a running session, attached or not, which
  * decides on its own about calls it never asks for. 0 when it took the rule. */
 int  tui_add_rule(TuiSession *t, const char *socket_path, const char *list, const char *rule);
+/* Set the effort of the attached session, a level or "auto"; NULL: only ask. */
+int  tui_effort(TuiSession *t, const char *level, TuiEffort *out);
 /* Push the auto-compaction threshold (0 = off) to the attached session. */
 int  tui_set_autocompact(TuiSession *t, int pct);
 /* Push a theme to one running session; force also replaces its override. */

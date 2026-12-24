@@ -1,0 +1,30 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.149[0m
+[1m[36m █  ✻   █  [0m[90msession-3027ed5a ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/home/user/proj[0m
+
+[2m[90m· Conversation cleared.[0m
+[2m[90m· ✓ fdx runtime: /home/user/rt[0m
+[2m[90m  ✓ runtime directory present[0m
+[2m[90m  · sessions discovered: 1[0m
+[2m[90m  · model: stand-in (provider: openai)[0m
+[2m[90m  · theme: dark · animation: on[0m
+[2m[90m  · config: (defaults) (none loaded)[0m
+[2m[90m  · settings files: .claude/settings.json (only what[0m
+[2m[90m  restricts: g in /trust changes that)[0m
+[2m[90m  · no effect in fdx, from Claude Code's settings:[0m
+[2m[90m  .claude/settings.json: statusLine, enabledPlugins[0m
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

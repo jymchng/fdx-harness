@@ -1,6 +1,6 @@
-/* fdx - tests/test_mcp.c: stdio MCP discovery (slice 1).
+/* fdx - tests/test_mcp.c: MCP servers over stdio and over HTTP.
  *
- * Uses tests/fixtures/mcp_test_server.py, so run from the repository root:
+ * Uses tests/fixtures/mcp_test_server.py and mcp_http_server.py, so run from the repository root:
  *   make tests/test_mcp && ./tests/test_mcp
  */
 #include "../src/agent/mcp.h"
@@ -10,6 +10,7 @@
 #include "../src/ipc/json.h"
 
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,7 +39,7 @@ static void write_text(const char *path, const char *text) {
 }
 
 static void reset_dirs(void) {
-    snprintf(ROOT, sizeof ROOT, "/tmp/fdx_test_mcp");
+    snprintf(ROOT, sizeof ROOT, "/tmp/fdx_test_mcp.%d", (int)getpid());
     char cmd[600];
     snprintf(cmd, sizeof cmd, "rm -rf %s", ROOT);
     if (system(cmd) != 0) { /* best effort */ }
@@ -72,7 +73,7 @@ static void test_config_precedence(void) {
         "{\"mcpServers\":{"
         "\"alpha\":{\"command\":\"user-cmd\",\"args\":[\"u\"]},"
         "\"beta\":{\"command\":\"beta-user\"},"
-        "\"remote\":{\"type\":\"http\",\"url\":\"http://example.invalid\"}}}");
+        "\"remote\":{\"type\":\"ws\",\"url\":\"wss://example.invalid\"}}}");
     write_text(PROJ_SETTINGS,
         "{\"mcpServers\":{\"alpha\":{\"command\":\"proj-cmd\",\"args\":[\"p\",\"q\"]}}}");
     write_text(LOCAL_SETTINGS,
@@ -466,11 +467,12 @@ typedef struct {
     int rc;
     char *out;
     char err[160];
+    const char *tool;             /* NULL: mcp__s__tool_0 */
 } Call;
 
 static void *call_thread(void *ud) {
     Call *c = ud;
-    c->rc = mcp_call_tool_cancel(c->m, "mcp__s__tool_0", c->args, &c->cancel,
+    c->rc = mcp_call_tool_cancel(c->m, c->tool ? c->tool : "mcp__s__tool_0", c->args, &c->cancel,
                                  &c->out, c->err, sizeof c->err);
     c->done = 1;
     return NULL;
@@ -638,6 +640,430 @@ static void test_same_looking_servers(void) {
     mcp_set_free(m);
 }
 
+/* ---- servers over HTTP ---------------------------------------------- */
+
+static int http_pid, http_port;
+static char HTTP_LOG[384];
+
+static void http_server_start(void) {
+    char port[384];
+    snprintf(port, sizeof port, "%s/port", ROOT);
+    snprintf(HTTP_LOG, sizeof HTTP_LOG, "%s/http.log", ROOT);
+    http_pid = fork();
+    if (http_pid == 0) {
+        execlp("python3", "python3", "tests/fixtures/mcp_http_server.py", port, HTTP_LOG, (char *)NULL);
+        _exit(127);
+    }
+    for (int i = 0; i < 1000 && !fs_exists(port); i++) msleep(10);
+    char *text = NULL;
+    size_t n;
+    http_port = fs_read_file(port, &text, &n) == 0 ? atoi(text) : 0;
+    CHECK(http_port > 0);
+    free(text);
+}
+
+static void http_server_stop(void) {
+    kill(http_pid, SIGKILL);
+    waitpid(http_pid, NULL, 0);
+}
+
+/* how often this text is in the server's log */
+static int logged(const char *what) {
+    char *text = NULL;
+    size_t n;
+    int hits = 0;
+    if (fs_read_file(HTTP_LOG, &text, &n) != 0) return 0;
+    for (char *p = text; (p = strstr(p, what)) != NULL; p++) hits++;
+    free(text);
+    return hits;
+}
+
+/* a settings file with the server "r" at this path; more: further members */
+static void write_remote(const char *file, const char *type, const char *path, const char *more) {
+    char text[1024];
+    snprintf(text, sizeof text, "{\"mcpServers\":{\"r\":{\"type\":\"%s\",\"url\":\"http://127.0.0.1:%d%s\"%s}}}",
+             type, http_port, path, more);
+    write_text(file, text);
+}
+
+static McpSet *connect_set(int print_mode, int timeout_ms) {
+    McpSet *m = mcp_set_new();
+    m->print_mode = print_mode;           /* waits for remote servers */
+    mcp_config_load(m, PROJ);
+    char ms[16];
+    snprintf(ms, sizeof ms, "%d", timeout_ms);
+    setenv("FDX_MCP_TIMEOUT_MS", ms, 1);
+    mcp_discover(m, 0);
+    unsetenv("FDX_MCP_TIMEOUT_MS");
+    return m;
+}
+
+static void check_echo(McpSet *m, const char *args, const char *want) {
+    char err[400] = "", *out = NULL;
+    int rc = mcp_call_tool(m, "mcp__r__echo", args, &out, err, sizeof err);
+    if (rc != 0 || !out || strcmp(out, want)) {
+        fprintf(stderr, "echo %s: got '%s', error '%s'\n", args, out ? out : "", err);
+        fails++;
+    }
+    free(out);
+}
+
+static void test_http_transports(void) {
+    static const struct { const char *type, *path; } CASES[] = {
+        { "http", "/mcp" }, { "streamable-http", "/stream" }, { "sse", "/old" },
+        { "http", "/old" },            /* finds out that it is the older one */
+        { "http", "/moved" }, { "http", "/busy" },
+    };
+    for (size_t i = 0; i < sizeof CASES / sizeof *CASES; i++) {
+        reset_dirs();
+        http_server_start();
+        setenv("MY_MCP_KEY", "k-123", 1);
+        write_remote(USER_SETTINGS, CASES[i].type, CASES[i].path,
+                     ",\"headers\":{\"X-Key\":\"${MY_MCP_KEY}\"}");
+        McpSet *m = connect_set(1, 8000);
+        if (mcp_tool_count(m) != 1) {
+            fprintf(stderr, "%s %s: %s\n", CASES[i].type, CASES[i].path, m->srv[0].err);
+            fails++;
+        } else {
+            check_echo(m, "{\"a\":\"\\\"q\\\"\"}", "echo {\"a\": \"\\\"q\\\"\"}");
+            check_echo(m, "{}", "echo {}");
+        }
+        CHECK(logged(" k-123 tools/call") >= 2);
+        JVal *st = mcp_status_json(m);
+        char *js = j_dump(st);                       /* the key is nowhere to be seen */
+        CHECK(!strstr(js, "k-123") && strstr(js, "\"alive\":true"));
+        free(js);
+        j_free(st);
+        mcp_set_free(m);
+        if (i == 0) CHECK(logged("DELETE /mcp") == 1);
+        http_server_stop();
+    }
+    unsetenv("MY_MCP_KEY");
+}
+
+static void test_http_session_lost(void) {
+    reset_dirs();
+    http_server_start();
+    write_remote(USER_SETTINGS, "http", "/mcp", "");
+    McpSet *m = connect_set(1, 8000);
+    check_echo(m, "{\"forget\":1}", "echo {\"forget\": 1}");
+    check_echo(m, "{\"b\":2}", "echo {\"b\": 2}");
+    CHECK(logged(" initialize\n") == 2);
+    /* a cancelled call is told to the server, and the next one works */
+    Call a = { .m = m, .args = "{\"sleep\":3}", .tool = "mcp__r__echo" };
+    pthread_t th;
+    int64_t t0 = now_ms();
+    pthread_create(&th, NULL, call_thread, &a);
+    msleep(300);
+    a.cancel = 1;
+    pthread_join(th, NULL);
+    CHECK(a.rc != 0 && now_ms() - t0 < 2500 && logged("notifications/cancelled") == 1);
+    free(a.out);
+    check_echo(m, "{}", "echo {}");
+    mcp_set_free(m);
+    http_server_stop();
+}
+
+/* What fails says why, soon, and without the key. */
+static void test_http_failures(void) {
+    static const struct { const char *type, *path, *why; } CASES[] = {
+        { "http", "/away", "it redirects to http://localhost:" },
+        { "sse", "/oldaway", "it wants its messages at http://localhost:" },
+        { "http", "/key", "HTTP 401" },
+        { "http", "/big", "a message of more than 1 MB" },
+        { "http", "/hang", "no answer in time" },
+    };
+    reset_dirs();
+    http_server_start();
+    for (size_t i = 0; i < sizeof CASES / sizeof *CASES; i++) {
+        write_remote(USER_SETTINGS, CASES[i].type, CASES[i].path, ",\"headers\":{\"X-Key\":\"k-456\"}");
+        int64_t t0 = now_ms();
+        McpSet *m = connect_set(1, 1500);
+        if (now_ms() - t0 > 4000 || mcp_tool_count(m) || !strstr(m->srv[0].err, CASES[i].why) ||
+            strstr(m->srv[0].err, "k-456")) {
+            fprintf(stderr, "%s: %lld ms, '%s'\n", CASES[i].path, (long long)(now_ms() - t0), m->srv[0].err);
+            fails++;
+        }
+        mcp_set_free(m);
+    }
+    CHECK(logged(" localhost ") == 0);            /* nobody went there, with or without a key */
+    /* one that is away does not hold up the start of a session, or its end */
+    write_remote(USER_SETTINGS, "http", "/hang", "");
+    int64_t t0 = now_ms();
+    McpSet *m = connect_set(0, 20000);
+    CHECK(now_ms() - t0 < 500);
+    msleep(300);
+    mcp_set_free(m);
+    CHECK(now_ms() - t0 < 2500);
+    http_server_stop();
+}
+
+/* A project's server: nothing is sent before the person agreed to exactly it. */
+static void test_http_approval(void) {
+    reset_dirs();
+    http_server_start();
+    write_remote(PROJ_SETTINGS, "http", "/mcp", "");
+    McpSet *m = connect_set(0, 3000);
+    CHECK(m->srv[0].cfg.pending == 1);
+    char err[400] = "";
+    CHECK(mcp_reconnect(m, "r", 1000, err, sizeof err) != 0 && strstr(err, "not approved"));
+    CHECK(logged("/mcp") == 0);
+    JVal *st = mcp_status_json(m);
+    CHECK(!strcmp(j_as_str(j_obj_get(j_arr_get(st, 0), "where"), ""), "this machine"));
+    j_free(st);
+    CHECK(mcp_project_choose(PROJ, &m->srv[0].cfg, 1, 0) == 0);
+    CHECK(mcp_reconnect(m, "r", 3000, err, sizeof err) != 0 && strstr(err, "on this machine or in"));
+    CHECK(logged("/mcp") == 0);
+    CHECK(mcp_project_choose(PROJ, &m->srv[0].cfg, 1, 1) == 0);
+    mcp_set_free(m);
+    m = connect_set(0, 3000);
+    for (int i = 0; i < 500 && !mcp_tool_count(m); i++) msleep(10);
+    check_echo(m, "{}", "echo {}");
+    mcp_set_free(m);
+
+    /* it is remembered, also for fdx -p, until the entry changes */
+    m = connect_set(1, 3000);
+    CHECK(m->srv[0].cfg.approved && mcp_tool_count(m) == 1);
+    mcp_set_free(m);
+    int before = logged(" initialize\n");
+    write_remote(PROJ_SETTINGS, "http", "/mcp", ",\"headers\":{\"X-Key\":\"${HOME}\"}");
+    m = connect_set(0, 3000);
+    CHECK(m->srv[0].cfg.pending == 1);
+    mcp_set_free(m);
+    /* fdx -p asks nobody: the server loads */
+    m = connect_set(1, 3000);
+    CHECK(!m->srv[0].cfg.approved && mcp_tool_count(m) == 1);
+    mcp_set_free(m);
+    before = logged(" initialize\n");
+    /* and one that the person refused stays closed */
+    write_text(LOCAL_SETTINGS, "{\"disabledMcpServers\":[\"r\"]}");
+    m = connect_set(1, 3000);
+    CHECK(m->srv[0].cfg.disabled && !m->srv[0].err[0]);
+    mcp_set_free(m);
+    CHECK(logged(" initialize\n") == before);
+    http_server_stop();
+}
+
+/* ${VAR}: what is filled in, and what never goes to a remote server. */
+static void test_variables(void) {
+    static const struct { int untrusted, print; const char *header, *want; } CASES[] = {
+        { 0, 0, "Bearer ${T_PLAIN}", "H: Bearer plain" },
+        { 0, 0, "${T_NONE:-other}/x", "H: other/x" },
+        { 0, 0, "${T_NONE}", "H: ${T_NONE}" },
+        { 0, 0, "$T_PLAIN ${ ${1} ${T_PLAIN", "H: $T_PLAIN ${ ${1} ${T_PLAIN" },
+        { 0, 0, "x${OPENAI_API_KEY}${NPM_TOKEN:-d}", "H: x" },
+        { 0, 0, "${T_OWN_TOKEN}", "H: secret" },
+        { 1, 1, "x${T_OWN_TOKEN}${T_PLAIN}", "H: xplain" },     /* not from a folder nobody trusts */
+        { 0, 0, "x${GITHUB_TOKEN}", "H: xsecret" },             /* the question names it */
+        { 0, 1, "x${GITHUB_TOKEN}${T_OWN_TOKEN}", "H: xsecret" },       /* fdx -p: nobody was asked */
+    };
+    setenv("T_PLAIN", "plain", 1);
+    setenv("T_OWN_TOKEN", "secret", 1);
+    setenv("OPENAI_API_KEY", "secret", 1);
+    setenv("GITHUB_TOKEN", "secret", 1);
+    unsetenv("T_NONE");
+    for (size_t i = 0; i < sizeof CASES / sizeof *CASES; i++) {
+        reset_dirs();
+        char text[512];
+        snprintf(text, sizeof text, "{\"mcpServers\":{\"r\":{\"type\":\"http\",\"url\":\"https://${T_NONE:-h.example}/m\","
+                 "\"headers\":{\"H\":\"%s\"}},\"s\":{\"command\":\"${T_PLAIN}\",\"args\":[\"${T_OWN_TOKEN}\"]}}}", CASES[i].header);
+        write_text(PROJ_SETTINGS, text);
+        McpSet *m = mcp_set_new();
+        m->untrusted = CASES[i].untrusted;
+        m->print_mode = CASES[i].print;
+        mcp_config_load(m, PROJ);
+        McpServerCfg *r = find_cfg(m, "r"), *s = find_cfg(m, "s");
+        CHECK(r && r->url && !strcmp(r->url, "https://h.example/m"));
+        if (!r || r->nheaders != 1 || strcmp(r->headers[0], CASES[i].want)) {
+            fprintf(stderr, "variables %zu: '%s'\n", i, r && r->nheaders ? r->headers[0] : "");
+            fails++;
+        }
+        if (r && i == 2) CHECK(strstr(r->problem, "T_NONE") != NULL);
+        const char *held = i == 4 ? "NPM_TOKEN" : i == 6 ? "T_OWN_TOKEN" : i == 8 ? "GITHUB_TOKEN is not sent to a server that" : NULL;
+        CHECK(r && r->withheld == (held != NULL) && (!held || strstr(r->problem, held)));
+        char *asked = r ? mcp_command_text(r, 1) : NULL;
+        if (i == 0) CHECK(asked && strstr(asked, ", with the headers H. It gets the value of T_PLAIN"));
+        if (i == 4) CHECK(asked && !strstr(asked, "It gets"));
+        if (i == 7) CHECK(asked && strstr(asked, "the value of GITHUB_TOKEN") && !strstr(asked, "secret"));
+        free(asked);
+        CHECK(s && !strcmp(s->command, "plain") && s->nargs == 1 && !strcmp(s->args[0], "secret"));
+        char *shown = s ? mcp_command_text(s, 0) : NULL;
+        CHECK(shown && !strcmp(shown, "${T_PLAIN} ${T_OWN_TOKEN}"));
+        free(shown);
+        mcp_set_free(m);
+    }
+    /* yes, or written by the person: it gets the token, and still no provider key */
+    for (int own = 0; own < 2; own++) {
+        reset_dirs();
+        write_text(own ? USER_SETTINGS : PROJ_SETTINGS, "{\"mcpServers\":{\"r\":{\"type\":\"http\",\"url\":\"https://h.example/\","
+                   "\"headers\":{\"H\":\"${GITHUB_TOKEN}${OPENAI_API_KEY}\"}}}}");
+        McpSet *m = mcp_set_new();
+        mcp_config_load(m, PROJ);
+        if (!own) CHECK(mcp_project_choose(PROJ, find_cfg(m, "r"), 1, 0) == 0);
+        mcp_set_free(m);
+        m = mcp_set_new();
+        m->print_mode = 1;
+        mcp_config_load(m, PROJ);
+        McpServerCfg *r = find_cfg(m, "r");
+        CHECK(r && !r->unasked && !strcmp(r->headers[0], "H: secret") && strstr(r->problem, "OPENAI_API_KEY"));
+        mcp_set_free(m);
+    }
+    unsetenv("OPENAI_API_KEY");
+    unsetenv("GITHUB_TOKEN");
+    /* entries that cannot be used say why */
+    static const char *const BAD[][2] = {
+        { "\"url\":\"https://h\"", "no \"type\"" }, { "\"type\":\"http\"", "no url" },
+        { "\"type\":\"http\",\"url\":\"https://u:p@h/\"", "plain http(s)" },
+        { "\"type\":\"http\",\"url\":\"file:///etc/passwd\"", "plain http(s)" },
+        { "\"type\":\"http\",\"url\":\"https://h\",\"headers\":{\"A\":\"x\\r\\nB: y\"}", "header" },
+        { "\"type\":\"ws\",\"url\":\"wss://h\"", "not supported" },
+    };
+    for (size_t i = 0; i < sizeof BAD / sizeof *BAD; i++) {
+        reset_dirs();
+        char text[400];
+        snprintf(text, sizeof text, "{\"mcpServers\":{\"r\":{%s}}}", BAD[i][0]);
+        write_text(USER_SETTINGS, text);
+        McpSet *m = mcp_set_new();
+        mcp_config_load(m, PROJ);
+        McpServerCfg *r = find_cfg(m, "r");
+        if (!r || !r->disabled || !strstr(r->problem, BAD[i][1])) {
+            fprintf(stderr, "bad entry %zu: '%s'\n", i, r ? r->problem : "");
+            fails++;
+        }
+        mcp_set_free(m);
+    }
+}
+
+static void test_url_patterns(void) {
+    static const struct { const char *pattern, *url; int allow, deny; } CASES[] = {
+        { "https://mcp.example.com/*", "https://MCP.example.com./api", 1, 1 },
+        { "https://mcp.example.com/*", "https://mcp.example.com:8443/api", 0, 0 },
+        { "https://mcp.example.com", "https://mcp.example.com/any/path", 1, 1 },
+        { "https://mcp.example.com", "http://mcp.example.com/", 0, 0 },
+        { "https://mcp.example.com:8443/*", "https://mcp.example.com:8443/x", 1, 1 },
+        { "https://mcp.example.com:*/*", "https://mcp.example.com/x", 1, 1 },
+        { "https://*.example.com/*", "https://a.example.com:99/x", 1, 1 },
+        { "https://*.example.com/*", "https://example.com/x", 0, 0 },
+        { "https://*.example.com/*", "https://evil.com/a.example.com/x", 0, 0 },
+        { "http://localhost:*/*", "http://localhost:3000/mcp", 1, 1 },
+        { "*://mcp.example.com/*", "http://mcp.example.com/", 1, 1 },
+        { "*://mcp.example.com/*", "http://mcp.example.com:81/", 0, 0 },
+        { "https://h.example/Team/*", "https://h.example/team/x", 0, 0 },
+        { "https://h.example/team/*", "https://h.example/team/../x", 0, 1 },
+        { "h.example", "https://h.example/", 0, 0 }, { "*", "https://h.example/", 1, 1 },
+    };
+    for (size_t i = 0; i < sizeof CASES / sizeof *CASES; i++)
+        if (mcp_url_matches(CASES[i].pattern, CASES[i].url, 0) != CASES[i].allow ||
+            mcp_url_matches(CASES[i].pattern, CASES[i].url, 1) != CASES[i].deny) {
+            fprintf(stderr, "pattern %s, %s\n", CASES[i].pattern, CASES[i].url);
+            fails++;
+        }
+    static const struct { const char *lists; int runs; } LISTS[] = {
+        { "\"allowedMcpServers\":[{\"serverName\":\"r\"}]", 1 },
+        { "\"allowedMcpServers\":[{\"serverName\":\"r\"},{\"serverUrl\":\"https://a.example/*\"}]", 0 },
+        { "\"allowedMcpServers\":[{\"serverUrl\":\"https://h.example/*\"}]", 1 },
+        { "\"deniedMcpServers\":[{\"serverUrl\":\"https://h.example\"}]", 0 },
+    };
+    for (size_t i = 0; i < sizeof LISTS / sizeof *LISTS; i++) {
+        reset_dirs();
+        char text[400];
+        snprintf(text, sizeof text, "{\"mcpServers\":{\"r\":{\"type\":\"http\",\"url\":\"https://h.example/m\"}},%s}", LISTS[i].lists);
+        write_text(USER_SETTINGS, text);
+        McpSet *m = mcp_set_new();
+        mcp_config_load(m, PROJ);
+        if (find_cfg(m, "r")->disabled == LISTS[i].runs) { fprintf(stderr, "url list %zu\n", i); fails++; }
+        mcp_set_free(m);
+    }
+}
+
+/* The person's own servers for one project are in the person's own file. */
+static void test_own_local_scope(void) {
+    reset_dirs();
+    char text[900];                              /* on macOS PROJ goes through a link */
+    snprintf(text, sizeof text, "{\"projects\":{\"%s\":{\"mcpServers\":{\"r\":{\"type\":\"http\",\"url\":\"http://10.0.0.1/\"}}},"
+             "\"/elsewhere\":{\"mcpServers\":{\"no\":{\"command\":\"x\"}}}}}", PROJ);
+    write_text(USER_SETTINGS, text);
+    write_text(PROJ_SETTINGS, "{\"mcpServers\":{\"r\":{\"type\":\"http\",\"url\":\"https://other.example/\"}},"
+                              "\"projects\":{\"/x\":{}}}");
+    McpSet *m = mcp_set_new();
+    CHECK(mcp_config_load(m, PROJ) == 1);
+    McpServerCfg *r = find_cfg(m, "r");
+    CHECK(r && !strcmp(r->url, "http://10.0.0.1/") && !r->project && !r->pending && !strcmp(r->scope, "local"));
+    mcp_set_free(m);
+}
+
+static int listed(JVal *arr, const char *key, const char *value) {
+    int hits = 0;
+    for (size_t i = 0; i < j_arr_len(arr); i++)
+        hits += !strcmp(j_as_str(j_obj_get(j_arr_get(arr, i), key), ""), value);
+    j_free(arr);
+    return hits;
+}
+
+static void test_read_resource(void) {
+    reset_dirs();
+    write_text(USER_SETTINGS, "{\"mcpServers\":{\"r\":{\"command\":\"python3\",\"args\":"
+               "[\"tests/fixtures/mcp_test_server.py\",\"--resources\",\"2\",\"--ui\"]}}}");
+    McpSet *m = connect_set(0, 8000);
+    /* a page for a program that draws it is not for the model */
+    CHECK(listed(mcp_resources_json(m), "uri", "instabox://topic/topic_1") == 1);
+    CHECK(listed(mcp_resources_json(m), "uri", "ui://view") == 0);
+    static const struct { const char *server, *uri, *want; int rc; } CASES[] = {
+        { "r", "instabox://topic/topic_1", "TEXT-OF instabox://topic/topic_1", 0 },
+        { "r", "instabox://topic/picture", "[image/png, 8 base64 bytes - not rendered]", 0 },
+        { "r", "instabox://topic/none", "Resource not found", -1 },
+        { "r", "", "needs its uri", -1 },
+        { "x", "instabox://topic/topic_1", "unknown MCP server 'x'", -1 },
+    };
+    for (size_t i = 0; i < sizeof CASES / sizeof *CASES; i++) {
+        char err[400] = "", *out = NULL;
+        int rc = mcp_read_resource(m, CASES[i].server, CASES[i].uri, 0, NULL, &out, err, sizeof err);
+        if (rc != CASES[i].rc || !strstr(rc ? err : out, CASES[i].want)) {
+            fprintf(stderr, "resource %zu: %d '%s' '%s'\n", i, rc, out ? out : "", err);
+            fails++;
+        }
+        free(out);
+    }
+    char err[400] = "", *out = NULL;
+    CHECK(mcp_read_resource(m, "r", "instabox://topic/huge", 0, NULL, &out, err, sizeof err) == 0 &&
+          strlen(out) <= FDX_MCP_MAX_RESULT && strstr(out, "[MCP resource truncated"));
+    free(out);
+    mcp_set_free(m);
+}
+
+static void test_changed_lists(void) {
+    for (int http = 0; http < 2; http++) {
+        reset_dirs();
+        if (http) {
+            http_server_start();
+            write_remote(USER_SETTINGS, "http", "/push", "");
+        } else
+            write_text(USER_SETTINGS, "{\"mcpServers\":{\"r\":{\"command\":\"python3\",\"args\":"
+                       "[\"tests/fixtures/mcp_test_server.py\",\"--resources\",\"1\",\"--prompts\",\"1\"]}}}");
+        McpSet *m = connect_set(http, 8000);
+        m->print_mode = 0;
+        const char *more = http ? "mcp__r__more" : "mcp__r__grown";
+        int before = mcp_tool_count(m);
+        char err[400] = "", *out = NULL;
+        CHECK(before > 0 && mcp_call_tool(m, http ? "mcp__r__echo" : "mcp__r__tool_0", "{\"grow\":1}",
+                                          &out, err, sizeof err) == 0);
+        free(out);
+        for (int i = 0; i < 500 && mcp_tool_count(m) == before; i++) {
+            mcp_refresh(m, 5000);
+            msleep(10);
+        }
+        CHECK(mcp_tool_count(m) == before + 1 && listed(mcp_tools_json(m), "name", more) == 1);
+        if (!http) {
+            for (int i = 0; i < 100; i++) { mcp_refresh(m, 5000); msleep(2); }
+            CHECK(listed(mcp_resources_json(m), "name", "grown") == 1);
+            CHECK(listed(mcp_resources_json(m), "name", "topic 0") == 1);
+            CHECK(listed(mcp_prompts_json(m), "name", "grown") == 1);
+        } else CHECK(logged("GET /push") == 1);
+        mcp_set_free(m);
+        if (http) http_server_stop();
+    }
+}
+
 /* ---- the project's .mcp.json ---- */
 
 static void write_mcpjson(const char *text) {
@@ -677,11 +1103,11 @@ static void test_mcpjson_approval(void) {
     u->untrusted = 1;
     CHECK(mcp_config_load(u, PROJ) == 0);
     mcp_set_free(u);
-    char *names = mcp_unasked(PROJ, 0);
+    char *names = mcp_unasked(PROJ, 0, 1);
     CHECK(names && !strcmp(names, "s1, s2"));
     free(names);
     answer("s1", 1);
-    names = mcp_unasked(PROJ, 0);
+    names = mcp_unasked(PROJ, 0, 1);
     CHECK(names && !strcmp(names, "s2"));
     free(names);
     STATE("s1", "started");
@@ -696,7 +1122,7 @@ static void test_mcpjson_approval(void) {
                   "\"s2\":{\"command\":\"true\",\"env\":{\"A\":\"b\"}}}}");
     STATE("s1", "pending");
     STATE("s2", "pending");
-    names = mcp_unasked(PROJ, 0);               /* fdx -p: s2 was refused, and nobody is there to ask */
+    names = mcp_unasked(PROJ, 0, 1);               /* fdx -p: s2 was refused, and nobody is there to ask */
     CHECK(names && !strcmp(names, "s1"));
     free(names);
     write_mcpjson("{\"mcpServers\":{\"s1\":{\"command\":\"true\"},\"s2\":{\"command\":\"true\"}}}");
@@ -744,6 +1170,24 @@ static void test_mcpjson_settings(void) {
         write_text(PROJ_SETTINGS, "{\"disabledMcpjsonServers\":[\"s1\"]}");
         STATE("s1", "rejected");
         }
+    /* the same lists in Claude Code's files; servers it does not keep there */
+    reset_dirs();
+    unsetenv("CLAUDE_CONFIG_DIR");
+    char claude[2][400];
+    snprintf(claude[0], sizeof claude[0], "%s/.claude", HOME_DIR);
+    snprintf(claude[1], sizeof claude[1], "%s/.claude", PROJ);
+    for (int i = 0; i < 2; i++) {
+        fs_mkdir_p(claude[i]);
+        strcat(claude[i], "/settings.json");
+    }
+    write_mcpjson("{\"mcpServers\":{\"s1\":{\"command\":\"true\"},\"s2\":{\"command\":\"true\"}}}");
+    write_text(claude[1], "{\"enableAllProjectMcpServers\":true,\"mcpServers\":{\"s4\":{\"command\":\"true\"}}}");
+    STATE("s1", "pending");
+    STATE("s4", "none");
+    write_text(claude[0], "{\"enabledMcpjsonServers\":[\"s1\",\"s2\"]}");
+    write_text(claude[1], "{\"disabledMcpjsonServers\":[\"s2\"]}");
+    STATE("s1", "started");
+    STATE("s2", "rejected");
     /* the lists are about .mcp.json only, and an entry elsewhere replaces it */
     reset_dirs();
     write_mcpjson("{\"mcpServers\":{\"s1\":{\"command\":\"from-json\"},\"s3\":{\"command\":\"true\"}}}");
@@ -840,11 +1284,11 @@ static void test_mcpjson_print(void) {
     CHECK(find_cfg(m, "d")->disabled && find_cfg(m, "d")->blocked);
     CHECK(!find_cfg(m, "e")->disabled && !find_cfg(m, "e")->unasked);
     mcp_set_free(m);
-    char *names = mcp_unasked(PROJ, 0);
+    char *names = mcp_unasked(PROJ, 0, 1);
     CHECK(names && !strcmp(names, "a"));
     free(names);
     write_text(USER_SETTINGS, "{\"allowedMcpServers\":[{\"serverName\":\"e\"}]}");
-    CHECK(!mcp_unasked(PROJ, 0));
+    CHECK(!mcp_unasked(PROJ, 0, 1));
 }
 
 /* A remote server needs the yes from .fdx/settings.json as well */
@@ -894,6 +1338,8 @@ static void test_mcpjson_variables(void) {
 
 int main(void) {
     log_set_level(LOG_ERROR);
+    static const char *const PROXIES[] = { "http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY" };
+    for (size_t i = 0; i < sizeof PROXIES / sizeof *PROXIES; i++) unsetenv(PROXIES[i]);
     test_mcpjson_approval();
     test_mcpjson_settings();
     test_mcpjson_run_options();
@@ -919,6 +1365,18 @@ int main(void) {
     test_too_long();
     test_same_looking_servers();
     test_free_during_call();
+    test_variables();
+    test_url_patterns();
+    test_own_local_scope();
+    test_http_transports();
+    test_http_session_lost();
+    test_http_failures();
+    test_http_approval();
+    test_read_resource();
+    test_changed_lists();
+    char cmd[600];
+    snprintf(cmd, sizeof cmd, "rm -rf %s", ROOT);
+    if (system(cmd) != 0) { /* best effort */ }
     if (fails == 0) { printf("test_mcp: OK\n"); return 0; }
     fprintf(stderr, "test_mcp: %d failure(s)\n", fails);
     return 1;

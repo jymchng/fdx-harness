@@ -104,6 +104,7 @@ int agent_hook_begin(AgentHook *h, AgentMgr *m, Agent *a, HookEvent ev, const ch
         pthread_mutex_unlock(&a->mx);
     }
     cm.agent_id = id;
+    cm.effort = effort_name(provider_effort_now(a ? a->prov : NULL));
     cm.prompt_id = prompt;
     h->own[0] = match ? xstrdup(match) : NULL;
     h->own[1] = xstrdup(cwd);

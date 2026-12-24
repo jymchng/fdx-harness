@@ -493,7 +493,17 @@ static void test_popup_rows(void) {
     write_settings("{}");
 }
 
+/* the model of Claude Code's settings, only where it is one */
+static void test_claude_model(void) {
+    CHECK(!strcmp(provider_claude_model("anthropic", "claude-x-9"), "claude-x-9"));
+    CHECK(provider_claude_model("anthropic", "opus") && strstr(provider_claude_model("anthropic", "Opus"), "opus"));
+    CHECK(!provider_claude_model("anthropic", "haiku"));        /* not in the catalog */
+    CHECK(!provider_claude_model("anthropic", "opus[1m]") && !provider_claude_model("anthropic", ""));
+    CHECK(!provider_claude_model("openai", "opus") && !provider_claude_model("openai", "claude-x-9"));
+}
+
 int main(int argc, char **argv) {
+    test_claude_model();
     const char *argv0 = argc > 0 ? argv[0] : "tests/test_model_discovery";
     const char *base = getenv("TMPDIR");
     if (!base || !*base) base = "/tmp";

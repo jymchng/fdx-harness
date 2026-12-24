@@ -34,6 +34,13 @@ const ProviderModel *provider_catalog_find(const char *spec);
  * allowed). A provider outside the catalog matches on the model id alone.
  * NULL when nothing matches. */
 const ProviderModel *provider_catalog_match(const char *provider, const char *model);
+/* Is it one of Claude Code's short names (opus, sonnet, haiku, fable)? */
+int provider_model_alias(const char *spec);
+/* The model of `provider` that such a name means, or NULL. */
+const char *provider_alias_model(const char *provider, const char *alias);
+/* The model that a settings file of Claude Code asks for: used when `provider`
+ * serves Claude models under these names. NULL keeps the one there is. */
+const char *provider_claude_model(const char *provider, const char *spec);
 /* Wire dialect precedence: explicit dialect > catalog entry for the
  * provider/model > default openai. `explicit_dialect` may be NULL or "". */
 ProviderDialect provider_dialect_resolve(const char *provider, const char *model,

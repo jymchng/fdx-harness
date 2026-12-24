@@ -32,12 +32,51 @@ static int session_mcp_call(void *ud, const char *tool, const char *args_json,
         if (err && errn) snprintf(err, errn, "MCP is not available in this session");
         return -1;
     }
-    return mcp_call_tool_cancel(s->mcp, tool, args_json, cancel, out, err, errn);
+    if (!strncmp(tool, "mcp__", 5))
+        return mcp_call_tool_cancel(s->mcp, tool, args_json, cancel, out, err, errn);
+    /* the two tools for what servers have to read */
+    JVal *in = args_json ? j_parse(args_json, strlen(args_json)) : NULL;
+    const char *server = j_as_str(j_obj_get(in, "server"), "");
+    int rc = 0;
+    if (!strcmp(tool, "ReadMcpResourceTool"))
+        rc = mcp_read_resource(s->mcp, server, j_as_str(j_obj_get(in, "uri"), ""), 0, cancel, out, err, errn);
+    else {
+        JVal *all = mcp_resources_json(s->mcp), *some = j_arr();
+        for (size_t i = 0; i < j_arr_len(all); i++)
+            if (!*server || !strcmp(server, j_as_str(j_obj_get(all->items[i], "server"), ""))) {
+                j_arr_add(some, all->items[i]);
+                all->items[i] = j_null();
+            }
+        *out = j_dump(some);
+        j_free(all);
+        j_free(some);
+    }
+    j_free(in);
+    return rc;
 }
 
 static JVal *session_mcp_tools(void *ud) {
     FdxSession *s = ud;
-    return s && s->mcp ? mcp_tools_json(s->mcp) : NULL;
+    if (!s || !s->mcp) return NULL;
+    mcp_refresh(s->mcp, FDX_MCP_DEFAULT_TIMEOUT_MS);
+    JVal *arr = mcp_tools_json(s->mcp);
+    static const char *const READERS[][3] = {
+        { "ListMcpResourcesTool", "List the resources that the connected MCP servers have: server, uri, name.",
+          "{\"type\":\"object\",\"properties\":{\"server\":{\"type\":\"string\","
+          "\"description\":\"Only those of this server\"}}}" },
+        { "ReadMcpResourceTool", "Read one resource of an MCP server.",
+          "{\"type\":\"object\",\"properties\":{\"server\":{\"type\":\"string\",\"description\":\"Name of the server\"},"
+          "\"uri\":{\"type\":\"string\",\"description\":\"Address of the resource\"}},\"required\":[\"server\",\"uri\"]}" },
+    };
+    for (size_t i = 0; mcp_resource_count(s->mcp) > 0 && i < 2; i++) {
+        if (!run_tool_offered(READERS[i][0])) continue;
+        JVal *o = j_obj();
+        j_obj_set(o, "name", j_str(READERS[i][0]));
+        j_obj_set(o, "description", j_str(READERS[i][1]));
+        j_obj_set(o, "input_schema", j_parse(READERS[i][2], strlen(READERS[i][2])));
+        j_arr_add(arr, o);
+    }
+    return arr;
 }
 
 const char *sess_state_str(SessState s) {
@@ -368,7 +407,7 @@ int sess_run(FdxSession *s) {
          * and starts one that has exited again when it is needed */
         s->mcp->restart = s->print_mode;
         int mtools = mcp_discover(s->mcp, s->print_mode ? mcp_start_timeout(FDX_MCP_PRINT_TIMEOUT_MS) : 0);
-        log_msg(LOG_INFO, "MCP: %d configured server(s), %d tool(s)",
+        log_msg(LOG_INFO, "MCP: %d configured server(s), %d tool(s) so far",
                 s->mcp->n, mtools);
     }
     engine_set_mcp(s->eng, session_mcp_call, session_mcp_tools, s);

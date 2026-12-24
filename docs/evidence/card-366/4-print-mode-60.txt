@@ -1,0 +1,5 @@
+fdx: used from this project: 1 hook, 1 allow rule, 1 variabl
+e (ANTHROPIC_BASE_URL) (.claude/settings.json), though it wa
+s trusted before that covered this; start fdx here to keep i
+t off, or `fdx trust grant` to agree
+Hello from the stand-in. You said: say hello

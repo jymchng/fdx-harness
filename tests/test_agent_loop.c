@@ -1550,12 +1550,12 @@ static void test_skill_rules(int anthropic) {
     run_open(&r);
     drain_requests();
     CHECK(run_prompt(&r, use, 0, NULL) == 2);
-    CHECK(shows(&r, "allowed-tools needs a trusted directory"));
+    CHECK(shows(&r, "allowed-tools needs your trust"));
     drain_requests();
     run_prompt(&r, look, 0, NULL);
     req = check_requests(&r, 2);
     res = results_of(&r, req);
-    CHECK(count(res, "need a trusted directory") == 2);
+    CHECK(count(res, "need your trust") == 2);
     free(res);
     j_free(req);
     f = get("by-skill"); CHECK(!strcmp(f, "<missing>")); free(f);
@@ -1684,7 +1684,7 @@ static void test_skill_by_person(int anthropic) {
         CHECK(count(t[1], "BODY-OF-OTHER") == 1);
         for (size_t i = 0; i < n; i++) free(t[i]);
     }
-    CHECK(shows(&r, "Loaded skill other (not supported, without effect: effort)"));
+    CHECK(shows(&r, "Loaded skill other"));
 
     /* its own agent: its own history, model and rules; the result comes back */
     CHECK(run_item(&r, "{\"skill\":\"away\"}"));

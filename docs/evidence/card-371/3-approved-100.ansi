@@ -1,0 +1,34 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.149[0m
+[1m[36m █  ✻   █  [0m[90msession-284a17f3 ✓[39m
+[1m[36m ▜██████▛  [0;2m[90m/home/me/docs-site[0m
+
+[1m> [0mhello
+
+[1m[36m● [0mHi — I'm an fdx agent working in this project.
+[2m[90m· No model provider is connected: the answers here are simulated.[0m
+[2m[90m  To connect one, run `fdx auth set <provider>` in a shell, then choose a model with /model. To keep
+  the choice, set "provider" and "model" in ~/.config/fdx/settings.json.[0m
+[1m[36m● [0mOn the simulated backend you can ask me to:
+
+  - list the files — inspect the project structure
+  - read @path/file.c — read and outline a file
+  - search term — find text across the project
+  - create notes.txt — create a file (with approval)
+  - add a comment to @src/main.c — edit a file (with approval)
+  - run make — execute a command (with approval)
+  - git status / git diff / git log
+
+  Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
+[2m[90m· MCP servers: 1 · 1 tools · 0 resources · 0 prompts[0m
+[2m[90m  [0m
+[2m[90m  docs [project] connected · 1 tools · 0 resources · 0 prompts[0m
+[2m[90m  address: http://127.0.0.1:3000/mcp[0m
+[2m[90m  tool mcp__docs__echo - gives back its arguments[0m
+[2m[90m  [0m
+[2m[90m  /mcp reconnect|disable|enable <server> · disable/enable persist to .fdx/settings.local.json[0m
+[2m[90m  (FDX_MCP_PERSIST=0 = this session only).[0m
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

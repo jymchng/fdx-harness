@@ -248,9 +248,10 @@ Claude Code specifics `[DOCS]`:
 | `context: fork`, `agent`, `background` | The skill's text is the task of a new agent. `Explore` is the role researcher, `Plan` planner, `general-purpose` (the default) coder; fdx's own role names work too. In the background a skill the person ran sends its report to the session as a message; one the model ran is collected with `wait_agent`. `background: false`, and always in `fdx -p`: the prompt waits. |
 | `paths` | Globs relative to the project (`*`, `**`, `?`, `{a,b}`), not in command files. |
 | `` !`command` ``, ` ```! ` | See below. |
-| `${CLAUDE_SKILL_DIR}`, `${CLAUDE_PROJECT_DIR}`, `${CLAUDE_SESSION_ID}` | In the body; also in the two fields with rules. |
+| `${CLAUDE_SKILL_DIR}`, `${CLAUDE_PROJECT_DIR}`, `${CLAUDE_SESSION_ID}`, `${CLAUDE_EFFORT}` | In the body; also in the two fields with rules. |
 | `license`, `compatibility`, `metadata` | Accepted, no effect, as documented. |
-| `effort`, `hooks`, `shell: powershell`, `${CLAUDE_EFFORT}`, a field that does not exist | No effect. `/skills` and the row of the skill name them. |
+| `effort` | The level until the prompt ends, or of the agent of `context: fork`. |
+| `hooks`, `shell: powershell`, a field that does not exist | No effect. `/skills` and the row of the skill name them. |
 
 ### Commands in a body
 
@@ -268,27 +269,26 @@ settings file replaces every command by a note.
 
 An "already loaded" note for a repeated skill, bringing skills back after a
 compaction, several skills in one message, `skillOverrides`, `/name` in
-`fdx -p`, and command files in subfolders (`/frontend:component`).
+`fdx -p`, and skills in the folders above the project.
 
 Behavior:
 
-- **Discovery roots:** `~/.config/fdx/skills/<name>/SKILL.md` (user) and
-  `<project>/.fdx/skills/<name>/SKILL.md` (project), plus single-file
-  commands `~/.config/fdx/commands/<name>.md` and
-  `<project>/.fdx/commands/<name>.md`. Missing directories are a no-op. Only
-  immediate skill directories are scanned. Command files are named by their
-  file name (`deploy.md` is `/deploy`, frontmatter `name:` is ignored) and a
-  `SKILL.md` wins over a command file with the same name.
+- **Where:** skills are `skills/<name>/SKILL.md`, commands `commands/<name>.md`,
+  in `~/.config/fdx`, `~/.claude` (or `$CLAUDE_CONFIG_DIR`), `<project>/.fdx` and
+  `<project>/.claude`. Missing folders are a no-op. Of the skills only the folders
+  directly in `skills` count. Commands are named by their file
+  (`deploy.md` is `/deploy`, `frontend/component.md` is `/frontend:component`;
+  frontmatter `name:` is ignored).
 - **Parsing:** top-level fields; scalars are plain, quoted or folded/literal
   blocks (`>`/`|`), lists are separated by commas (tools also by spaces),
   `[a, b]` or lines with `- `. The lines of nested maps are skipped. `name`
   defaults to the directory name; `description` to the first non-empty body
   line. A frontmatter block that is not closed is malformed and the file is
   skipped; a closed but garbage block loads with defaults.
-- **Precedence:** Claude Code's order is kept: personal/user skills win over
-  project skills (`~/.config/fdx/skills` over `repo/.fdx/skills`), and within
-  one root the first sorted directory keeps the name. The `/` menu labels the
-  winner's source (`(user)` or `(project)`).
+- **Precedence:** as in Claude Code, a user's skill wins over a project's, and a
+  skill over a command. Between the two, fdx's own folders come first: of
+  two skills of yours the one in `~/.config/fdx` counts, not the one in `~/.claude`.
+  The `/` menu labels the winner's source (`(user)` or `(project)`).
 - **Limits:** body capped at `SKILL_MAX_BODY` (16 KiB) on a UTF-8 boundary;
   the injected text ends with a `[skill truncated: showing N of M bytes]`
   notice. The `/` menu shows up to 256 bytes of a description. Names cap at 64 bytes and reject

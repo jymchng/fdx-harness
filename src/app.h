@@ -7,6 +7,7 @@
 #define FDX_APP_H
 
 #include "config.h"
+#include "agent/mcp.h"
 #include "fileindex.h"
 #include "input.h"
 #include "mention.h"
@@ -19,6 +20,10 @@
 #include "session/actions.h"
 #include "tui_client.h"
 #include <pthread.h>
+
+/* The questions of ST_TRUST: the folder, the hooks of a folder that was trusted
+ * before this covered them, one server of its .mcp.json */
+enum { TRUST_ASK_FOLDER = 0, TRUST_ASK_HOOKS };
 
 typedef enum {
     ST_CONVERSATION,
@@ -39,7 +44,7 @@ typedef enum {
     ST_EXIT
 } AppState;
 
-enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT };
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT };
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
@@ -193,11 +198,12 @@ typedef struct {
     int next_att_id;
     int hub_sel;
     int trust_sel;                   /* workspace trust prompt: 0 = exit, 1 = trust */
-    int trust_old;                   /* it asks about the hooks of a project trusted before */
+    int trust_ask;                   /* what it asks about */
     ProjectHooks trust_ph;           /* what the question says about them */
     int trust_declined;              /* the user declined the trust prompt */
     const McpServerCfg *mcp_ask;     /* the project's server in question */
     char *mcp_ask_others;            /* names of those that .mcp.json has besides, or NULL */
+    const char *mcp_ask_where;      /* "this machine", "the private network" or "" */
     int mcp_ask_sel;                 /* 0 = no, 1 = yes, 2 = yes to those as well */
     int trust_parent_found;          /* an ancestor is trusted (never inherited) */
     char trust_parent[1024];         /* nearest trusted ancestor, for the explanation */
@@ -254,6 +260,7 @@ typedef struct {
     int conv_hit_y[256];       /* conversation rows -> flattened line index */
     int conv_hit_line[256];
     int conv_hit_n;
+    int toast_y;                     /* the notices are in the rows above this one */
     UxYankRing yank;           /* copied blocks/links, most recent first */
     Sb pane_copy;              /* text of the current pane for Alt+C */
     UxSelection sel;           /* visual selection over sel_text */
@@ -471,7 +478,8 @@ void app_add_start_dirs(App *ap, TuiSession *t);
  * started from here inherit. */
 void app_choose_model(Config *c, const char *spec);
 /* /doctor and `fdx doctor`: one finding per line, no newline at the end */
-void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *runtime_dir, int sessions);
+void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *project,
+                     const char *runtime_dir, int sessions);
 /* the resume picker with a filter already typed */
 void app_open_resume_picker_for(App *ap, const char *name);
 int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt);

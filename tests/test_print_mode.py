@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FDX = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "fdx"))
@@ -370,6 +371,71 @@ def test_added_folder_of_a_project():
     subprocess.run([FDX, "trust", "grant", w.proj], cwd=w.proj, env=env, check=True, capture_output=True)
     w.run(calls=calls)
     check("IN-LIB" in w.results(), "trusted: " + w.results())
+    w.close()
+
+
+def test_remote_server():
+    """An MCP server over HTTP: the person's own just works; one of the project
+    connects without a question, and is named on stderr until it is approved."""
+    w = World()
+    log, port = w.top + "/http.log", w.top + "/port"
+    srv = subprocess.Popen([sys.executable, os.path.join(HERE, "fixtures", "mcp_http_server.py"), port, log])
+    try:
+        for _ in range(1000):
+            if os.path.exists(port):
+                break
+            time.sleep(0.01)
+        with open(port) as f:
+            origin = "http://127.0.0.1:" + f.read()
+        entry = {"type": "http", "url": origin + "/mcp"}
+        mine, conf = w.home + "/.config/fdx", {"mcpServers": {"r": entry}}
+        calls = [("mcp__r__echo", {"n": 7})]
+
+        def save(path, what):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                json.dump(what, f)
+
+        save(mine + "/settings.json", conf)
+        r = w.run("--allowed-tools", "mcp__r", calls=calls)
+        check(r.returncode == 0 and 'echo {\\"n\\": 7}' in w.results() and not r.stderr, "own server: %r %s" % (r, w.results()))
+        save(mine + "/settings.json", {"mcpServers": {"r": dict(entry, headers={"X-Key": "${NPM_TOKEN}"})}})
+        r = w.run("--allowed-tools", "mcp__r", calls=calls)
+        check(r.stderr.count("NPM_TOKEN is not sent to remote servers") == 1 and 'echo {\\"n\\": 7}' in w.results(),
+              "a variable that is held back: %r" % r)
+        save(mine + "/settings.json", {})
+        save(w.proj + "/.fdx/settings.json", conf)
+        r = w.run("--allowed-tools", "mcp__r", calls=calls)
+        check(r.stderr.count("start without a question: r (%s)" % origin) == 1
+              and 'echo {\\"n\\": 7}' in w.results(), "a project's server: %r" % r)
+        save(mine + "/mcp-approvals.json", {os.path.realpath(w.proj): {"r": {
+            "approved": True, "private": True, "entry": origin + " " + json.dumps(entry, separators=(",", ":"))}}})
+        r = w.run("--allowed-tools", "mcp__r", calls=calls)
+        check(not r.stderr and 'echo {\\"n\\": 7}' in w.results(), "approved: %r" % r)
+        save(mine + "/settings.json", {"deniedMcpServers": [{"serverUrl": "http://127.0.0.1:*/*"}]})
+        os.truncate(log, 0)
+        r = w.run("--allowed-tools", "mcp__r", calls=calls)
+        check(not r.stderr and not os.path.getsize(log), "denied: %r" % r)
+    finally:
+        srv.kill()
+        srv.wait()
+    w.close()
+
+
+def test_mcp_resources():
+    """The model lists and reads what a server has, without asking; a rule can forbid it."""
+    w = World({"mcpServers": {"box": {"command": sys.executable, "args": [
+        os.path.join(HERE, "fixtures", "mcp_test_server.py"), "--resources", "2"]}}})
+    calls = [("ListMcpResourcesTool", {}), ("ReadMcpResourceTool", {"server": "box", "uri": "instabox://topic/topic_1"})]
+    for mode in ("default", "plan"):
+        w.requests.clear()
+        r = w.run("--permission-mode", mode, calls=calls)
+        names = [t["name"] for t in w.requests[0]["tools"]]
+        check(names.count("ReadMcpResourceTool") == 1 and "TEXT-OF instabox://topic/topic_1" in w.results()
+              and "topic 0" in w.results(), "resources in %s: %r %s" % (mode, r, w.results()))
+    w.requests.clear()
+    w.run("--disallowed-tools", "ReadMcpResourceTool", calls=calls[1:])
+    check("TEXT-OF" not in w.results(), "denied: " + w.results())
     w.close()
 
 

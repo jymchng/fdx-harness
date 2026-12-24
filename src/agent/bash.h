@@ -10,6 +10,7 @@ typedef struct {
     const char *cwd;            /* where it runs */
     const char *cmd;
     const char *env_file;       /* read before it, or NULL */
+    const char *effort;         /* $CLAUDE_EFFORT, "" or NULL: not set */
     const char *results;        /* folder for long output and the like, or NULL */
     long timeout_ms;            /* what the model asked for, 0: the default */
     volatile int *cancel;
