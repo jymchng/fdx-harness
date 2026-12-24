@@ -99,6 +99,13 @@ typedef struct AgentOps {
     const char *system;
     const char *const *only_tools;
 
+    /* Optional: the id of the conversation message that holds the prompt just
+       taken, or of an earlier one when it has none of its own. */
+    int (*prompt_msg)(void *ud);
+    /* Optional: the history now begins with `summary`, followed by what the
+       conversation holds from message `from` on. */
+    void (*compacted)(void *ud, const char *summary, int from);
+
     volatile int *cancel;
     const char *root; /* project root */
 } AgentOps;
@@ -119,7 +126,8 @@ typedef struct Provider {
     /* Drop the whole model history (/clear). Returns 0 on success. */
     int (*reset)(struct Provider *p);
     /* Replace the history with plain user/assistant turns (consumed), so a
-     * restored or rewound session tells the model what the screen shows. */
+     * restored or rewound session tells the model what the screen shows.
+     * "msg" of a turn is the id of its first message in the conversation. */
     int (*restore)(struct Provider *p, JVal *turns);
     /* Replace the history with a model-written summary plus the most recent
      * complete turns (/compact [focus]). Fills `out` with stats and, on

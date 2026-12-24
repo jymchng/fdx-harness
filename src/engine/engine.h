@@ -472,6 +472,7 @@ int  engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
 
 /* persistence glue (PRD 12.5/13) */
 void engine_state_save(Engine *e);
+void engine_terms_save(Engine *e);          /* permission mode and todos; any thread */
 
 /* persistence backend (persist.c) */
 typedef struct EPersist EPersist;
@@ -479,6 +480,8 @@ EPersist *epersist_open(const char *project, const char *session_id);
 void  epersist_close(EPersist *p);
 void  epersist_save(Engine *e);
 int   epersist_load(Engine *e);
+/* What a fork takes along: the todos, and the permission mode except plan mode. */
+void  epersist_copy_terms(const char *project, const char *from, const char *to);
 void  epersist_log_event(EPersist *p, long seq, const char *event, const char *json);
 void  epersist_log_tool(EPersist *p, ToolInv *inv);
 long  epersist_last_seq(EPersist *p);
