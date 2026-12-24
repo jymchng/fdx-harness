@@ -204,16 +204,71 @@ Claude Code specifics `[DOCS]`:
 
 ## fdx implementation `[FDX]`
 
-Minimal, real implementation added in this change:
-
 | File | Role |
 | :- | :- |
-| `src/skills.h/.c` | `Skill`/`SkillSet`, discovery, frontmatter subset parser, body capping, instruction rendering. |
-| `src/ux.c/.h` | Dynamic command registry appended to `UX_COMMANDS` (`ux_command_add_dynamic`, `ux_command_clear_dynamic`, `ux_command_at`); filtering/ghost completion see skills too. |
-| `src/app.c` | At `app_run` start, discovers skills and registers each as `/<name>` with its description; `/name` dispatch injects the body; the `/` popup and `/help` list dynamic entries. |
-| `src/app.h` | `SkillSet skills` on `App`. |
-| `Makefile` | `src/skills.c` in `CORE`, `tests/test_skills` in `TESTS`. |
-| `tests/test_skills.c` | Discovery, parsing, precedence, malformed files, truncation, command files, argument interpolation, command lookup. |
+| `src/skills.h/.c` | Discovery (the folders are the table `PLACES`), frontmatter, argument and variable substitution, finding `` !`command` ``, the list for the model, `paths` globs. |
+| `src/agent/engine.c` | The `Skill` tool, a skill the person runs, the permission rules for the prompt, running the commands, starting an agent for `context: fork`. |
+| `src/agent/provider_http.c` | `tell_skills()`: puts the list into the conversation. |
+| `src/session/session_agent.c` | `sagent_run_skill()` for the IPC method `agent.run_skill`; tells a restored model the skills it had. |
+| `src/ux.c/.h`, `src/app.c` | The `/` menu, `/skills`, `/reload-skills`, `/name args`. |
+| `tests/test_skills.c`, `tests/test_agent_loop.c` | Parsing and rendering; the whole way to the model's requests, in both dialects. |
+
+### What the model knows
+
+- **The list.** The first prompt of a conversation carries the name,
+  `description` and `when_to_use` of each skill the model may run, in a
+  `<system-reminder>`. A description is cut at 1,536 characters
+  (`skillListingMaxDescChars`), the whole list at 1% of the context window,
+  four characters counted as a token (`skillListingBudgetFraction`). Beyond
+  that the last descriptions go first; every name stays. Claude Code drops the
+  least used ones first; fdx does not count uses.
+- **The prompt cache.** The list is part of a message, not of the system prompt
+  or the tool declarations. The folders are read again at the start of each
+  prompt; when the list is another one, the new list is appended and nothing
+  already sent changes. So an edited skill counts from the next prompt on, also
+  without `/reload-skills`, which refreshes the `/` menu.
+- **Left out:** `disable-model-invocation: true`, skills a rule such as
+  `Skill(name)` denies, and skills with `paths` until a file tool has read or
+  changed a file that matches. After that the skill is offered at once, for the
+  rest of the session.
+- **The body** reaches the model when the skill is used, as the result of the
+  tool or as the prompt. The conversation shows a row `Loaded skill name`; a
+  session that is opened again gives the model the same text, without reading
+  the file or running its commands again.
+
+### Fields
+
+| Field | In fdx |
+| :- | :- |
+| `name`, `description`, `when_to_use`, `argument-hint`, `arguments`, `user-invocable` | As documented. |
+| `disable-model-invocation` | As documented. The `Skill` tool refuses it, also when the message mentions `/name` in the middle: only a message that starts with it runs the skill. |
+| `allowed-tools` | Permission rules that hold until the prompt ends. A deny or an ask rule wins. For a project's skill it takes a trusted directory, also in `fdx -p` (Claude Code applies it there without trust). When the model picks a project's skill with this field, fdx asks first, unless a `Skill(name)` rule allows it. |
+| `disallowed-tools` | Deny rules until the prompt ends, also for agents started meanwhile. |
+| `model` | For the prompt a person starts with `/name`, and for the agent of `context: fork`. A model of another provider is named and the session's stays. |
+| `context: fork`, `agent`, `background` | The skill's text is the task of a new agent. `Explore` is the role researcher, `Plan` planner, `general-purpose` (the default) coder; fdx's own role names work too. In the background a skill the person ran sends its report to the session as a message; one the model ran is collected with `wait_agent`. `background: false`, and always in `fdx -p`: the prompt waits. |
+| `paths` | Globs relative to the project (`*`, `**`, `?`, `{a,b}`), not in command files. |
+| `` !`command` ``, ` ```! ` | See below. |
+| `${CLAUDE_SKILL_DIR}`, `${CLAUDE_PROJECT_DIR}`, `${CLAUDE_SESSION_ID}` | In the body; also in the two fields with rules. |
+| `license`, `compatibility`, `metadata` | Accepted, no effect, as documented. |
+| `effort`, `hooks`, `shell: powershell`, `${CLAUDE_EFFORT}`, a field that does not exist | No effect. `/skills` and the row of the skill name them. |
+
+### Commands in a body
+
+All commands of a skill are checked before the first one runs. One that a deny
+or ask rule matches, that may be destructive, or that would need a question
+stops the skill, and the reason is shown; `allowed-tools`, an allow rule, or a
+command that only looks at the project lets it pass. The commands of a
+project's skill run only in a trusted directory. They are found in the file as
+it is written, so neither an argument nor the output of a command can bring in
+another. A failing command stops the skill too, except exit 1 of `grep`, `rg`,
+`find`, `diff`, `cmp` and `test`. `"disableSkillShellExecution": true` in any
+settings file replaces every command by a note.
+
+### Not done
+
+An "already loaded" note for a repeated skill, bringing skills back after a
+compaction, several skills in one message, `skillOverrides`, `/name` in
+`fdx -p`, and command files in subfolders (`/frontend:component`).
 
 Behavior:
 
@@ -224,21 +279,19 @@ Behavior:
   immediate skill directories are scanned. Command files are named by their
   file name (`deploy.md` is `/deploy`, frontmatter `name:` is ignored) and a
   `SKILL.md` wins over a command file with the same name.
-- **Parsing:** top-level `name:`, `description:`, `argument-hint:`,
-  `arguments:` and the boolean `user-invocable:`. Scalars are plain, quoted
-  or folded/literal block (`>`/`|` with chomping); `arguments:` is a list
-  (inline `[first, second]` or a `- first` block). Unknown keys and nested
-  maps (`metadata:`, `hooks:`) are skipped. `name` defaults to the directory
-  name; `description` defaults to the first non-empty body line. An unclosed
-  frontmatter block is treated as malformed and the file is skipped; a
-  closed but garbage block loads with defaults.
+- **Parsing:** top-level fields; scalars are plain, quoted or folded/literal
+  blocks (`>`/`|`), lists are separated by commas (tools also by spaces),
+  `[a, b]` or lines with `- `. The lines of nested maps are skipped. `name`
+  defaults to the directory name; `description` to the first non-empty body
+  line. A frontmatter block that is not closed is malformed and the file is
+  skipped; a closed but garbage block loads with defaults.
 - **Precedence:** Claude Code's order is kept: personal/user skills win over
   project skills (`~/.config/fdx/skills` over `repo/.fdx/skills`), and within
   one root the first sorted directory keeps the name. The `/` menu labels the
   winner's source (`(user)` or `(project)`).
 - **Limits:** body capped at `SKILL_MAX_BODY` (16 KiB) on a UTF-8 boundary;
   the injected text ends with a `[skill truncated: showing N of M bytes]`
-  notice. Descriptions cap at 256 bytes. Names cap at 64 bytes and reject
+  notice. The `/` menu shows up to 256 bytes of a description. Names cap at 64 bytes and reject
   whitespace, `/`, `<`, `>` and control characters.
 - **Command registration:** skills are appended to the slash registry as
   visible commands. Menu rows read `<description> (<project|user>)` and show
@@ -248,22 +301,13 @@ Behavior:
   a colliding skill is not registered (Claude Code would let some user
   skills replace built-ins).
 - **Execution:** `/name [args]` requires an attached controller session. The
-  body is rendered with Claude Code argument interpolation (`$ARGUMENTS`,
-  `$ARGUMENTS[N]`, `$N` 0-based, `$name` for names declared by `arguments:`,
-  `\$` escape; unmatched indexed placeholders stay literal while a missing
-  declared name renders empty, and unconsumed arguments are appended as
-  `ARGUMENTS: ...`). Quoting follows shell rules for positional/named
-  placeholders (`"alpha beta"` is one argument), while `$ARGUMENTS` is the raw
-  typed string including its quotes. The rendered text (`Skill: <name>`,
-  body, truncation notice) is sent to the session as an instruction message,
-  so the model actually receives it, and a system line confirms
-  `Skill '<name>' loaded ...` in the transcript. The wire protocol here has
-  user/assistant turns only, so the instruction travels as a user-role
-  message with the skill-name prefix rather than a separate system role.
-- **Not implemented:** automatic model invocation (no Skill tool in fdx's
-  tool registry), `allowed-tools` grants, subagent forks, hooks, `paths`,
-  and supporting-file preloading. Supporting files remain on disk next to
-  `SKILL.md` for the instructions to reference.
+  conversation shows what was typed; the session reads the skill and puts it
+  together (`$ARGUMENTS`, `$ARGUMENTS[N]`, `$N` 0-based, `$name` for names
+  declared by `arguments:`, `\$1` for a literal one; an indexed placeholder
+  without an argument stays, a declared one renders empty, and arguments nobody
+  used are appended as `ARGUMENTS: ...`). Quoting follows shell rules for
+  positional and named placeholders (`"alpha beta"` is one argument), while
+  `$ARGUMENTS` is the typed string including its quotes.
 
 ## Unknowns
 

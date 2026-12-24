@@ -446,6 +446,10 @@ int  engine_agent_create(Engine *e, const char *role, const char *task,
 int  engine_agent_spawn(Engine *e, Agent *parent, const char *prompt,
                         const char *role, const char *label,
                         char *name_out, size_t n, char *err, size_t errn);
+/* The same with a prompt that has terms (see agent_push_item). */
+int  engine_agent_spawn_item(Engine *e, Agent *parent, const JVal *item,
+                             const char *role, const char *label,
+                             char *name_out, size_t n, char *err, size_t errn);
 /* wait for a subagent (name, numeric id, or "all" = the caller's children)
  * and retrieve its status + last result message. timeout_ms 0 = poll only.
  * Returns 0 with *out filled (malloc'd) or -1 on error. */

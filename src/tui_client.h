@@ -93,6 +93,8 @@ int  tui_pump(TuiSession *t, int timeout_ms);
 
 /* control operations (controller) */
 int  tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued);
+/* Run a skill as the person: /name args. */
+int  tui_run_skill(TuiSession *t, const char *name, const char *args, char *err, size_t errn);
 int  tui_interrupt(TuiSession *t);
 void tui_approve(TuiSession *t, int always);
 void tui_approve_ex(TuiSession *t, int always, const char *comment);  /* Tab comment */

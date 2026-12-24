@@ -18,10 +18,15 @@
 /* Command-name cap (without the leading '/'). */
 #define SKILL_MAX_NAME 64
 
+/* The activity row of a skill in use starts with this; its detail is the text. */
+#define SKILL_ROW "Loaded skill "
+
 typedef enum {
     SKILL_SRC_USER = 0,     /* ~/.config/fdx/skills */
     SKILL_SRC_PROJECT = 1   /* <project>/.fdx/skills */
 } SkillSource;
+
+typedef struct { char **v; size_t n; } SkillList;
 
 typedef struct {
     char *name;        /* command name, without the leading '/' */
@@ -36,6 +41,15 @@ typedef struct {
     char *path;        /* SKILL.md path */
     char *dir;         /* skill directory (supporting files live here) */
     SkillSource source;
+    char *listing;     /* description and when_to_use, for the model */
+    int no_model;      /* disable-model-invocation */
+    SkillList allowed, disallowed;   /* permission rules for the turn */
+    SkillList paths;   /* globs; not empty: offered once such a file is used */
+    char *model;       /* for the turn a person starts with it, or NULL */
+    int fork;          /* context: fork */
+    char *agent;       /* with fork: the kind of agent, or NULL */
+    int background;    /* with fork: do not wait for it (default 1) */
+    char *problems;    /* fields without effect here, "effort, hooks", or NULL */
 } Skill;
 
 typedef struct {
@@ -69,9 +83,28 @@ int skills_menu_visible(const Skill *sk);
  * "Skill: <name>" followed by the body, an optional truncation notice and
  * the invocation arguments. */
 char *skills_render(const Skill *sk, const char *args);
-/* Discover project skills, find `name` and render it with `args`.
- * NULL with err filled when the skill does not exist. Caller frees. */
-char *skills_invoke(const char *project_root, const char *name, const char *args,
-                    char *err, size_t errn);
+/* What ${CLAUDE_PROJECT_DIR} and ${CLAUDE_SESSION_ID} stand for; a NULL value
+ * leaves the placeholder. ${CLAUDE_SKILL_DIR} comes from the skill. */
+typedef struct { const char *project_dir, *session_id; } SkillVars;
+char *skills_expand_vars(const Skill *sk, const SkillVars *vars, const char *text);
+
+/* Called for every !`command` of a body: first with run = 0 for all of them,
+ * only to check, then with run = 1. Returns what replaces it (malloc'd); NULL
+ * with *err set stops the skill. */
+typedef char *(*SkillCommand)(void *ud, const char *command, int run, char **err);
+/* skills_render() with the variables and the commands (NULL: commands stay as
+ * they are written). NULL with *err (malloc'd) when a command said no. */
+char *skills_render_run(const Skill *sk, const char *args, const SkillVars *vars,
+                        SkillCommand run, void *ud, char **err);
+int skills_has_commands(const Skill *sk);
+
+/* The list of skills for the model, one line for each that it may run and that
+ * offered() (or NULL) does not leave out; NULL when there is none. At most
+ * max_desc characters of a description, and budget characters together: beyond
+ * that only the names are left, from the end of the list on. */
+char *skills_listing(const SkillSet *s, int (*offered)(void *ud, const Skill *sk), void *ud,
+                     size_t max_desc, size_t budget);
+/* 1 when `path` (relative to the project) is one the skill is meant for. */
+int skills_path_matches(const Skill *sk, const char *path);
 
 #endif

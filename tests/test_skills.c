@@ -358,16 +358,133 @@ static void test_user_invocable(void) {
     skills_free(&set);
 }
 
-static void test_invoke(void) {
+static const Skill *load(SkillSet *set, const char *name, const char *text) {
     reset_dirs();
-    write_skill(g_proj, ".fdx/skills/greet",
-        "---\nname: greet\ndescription: Greet.\n---\nSay hello to $ARGUMENTS.\n");
-    char err[128] = "";
-    char *out = skills_invoke(g_proj, "greet", "world", err, sizeof err);
-    CHECK(out && strstr(out, "Skill: greet") && strstr(out, "Say hello to world."));
-    free(out);
-    out = skills_invoke(g_proj, "missing", NULL, err, sizeof err);
-    CHECK(out == NULL && strstr(err, "missing"));
+    char rel[128];
+    snprintf(rel, sizeof rel, ".fdx/skills/%s", name);
+    write_skill(g_proj, rel, text);
+    skills_init(set);
+    skills_discover(set, g_proj);
+    const Skill *sk = skills_find(set, name);
+    CHECK(sk != NULL);
+    return sk;
+}
+
+static void test_fields(void) {
+    SkillSet set;
+    const Skill *sk = load(&set, "full",
+        "---\n# a comment: with a colon\ndescription: Does it\nwhen_to_use: When asked\n"
+        "disable-model-invocation: yes\nallowed-tools: Bash(git add *) Bash(git commit *), Read\n"
+        "disallowed-tools:\n  - Write\n  - \"Bash(rm *)\"\nmodel: some-model\ncontext: fork\n"
+        "agent: Explore\nbackground: false\npaths: \"src/**/*.{ts,tsx}, docs/*.md\"\n"
+        "license: MIT\nmetadata:\n  author: somebody\n---\nBody\n");
+    if (sk) {
+        CHECK(sk->no_model && sk->user_invocable && sk->fork && !sk->background);
+        CHECK(sk->allowed.n == 3 && !strcmp(sk->allowed.v[1], "Bash(git commit *)") &&
+              !strcmp(sk->allowed.v[2], "Read"));
+        CHECK(sk->disallowed.n == 2 && !strcmp(sk->disallowed.v[1], "Bash(rm *)"));
+        CHECK(sk->model && !strcmp(sk->model, "some-model"));
+        CHECK(sk->agent && !strcmp(sk->agent, "Explore"));
+        CHECK(!strcmp(sk->listing, "Does it - When asked") && !strcmp(sk->desc, "Does it"));
+        CHECK(sk->paths.n == 2 && sk->problems == NULL);
+        CHECK(skills_path_matches(sk, "src/a.ts") && skills_path_matches(sk, "src/x/y/a.tsx"));
+        CHECK(skills_path_matches(sk, "./docs/a.md") && !skills_path_matches(sk, "docs/x/a.md"));
+        CHECK(!skills_path_matches(sk, "src/a.c") && !skills_path_matches(sk, "lib/src/a.ts"));
+    }
+    skills_free(&set);
+
+    /* what has no effect is named */
+    sk = load(&set, "odd",
+        "---\ndescription: x\neffort: high\nhooks:\n  PreToolUse:\n    - matcher: Bash\n"
+        "shell: powershell\nallowed_tools: Read\nmodel: inherit\nagent: Plan\n"
+        "allowed-tools: [Read, \"Bash(ls *)\"]\n---\nBody\n");
+    if (sk) {
+        CHECK(sk->problems && strstr(sk->problems, "effort") && strstr(sk->problems, "hooks") &&
+              strstr(sk->problems, "shell: powershell") && strstr(sk->problems, "allowed_tools") &&
+              strstr(sk->problems, "agent (without context: fork)"));
+        CHECK(sk->problems && !strstr(sk->problems, "PreToolUse"));
+        CHECK(sk->model == NULL && !sk->fork && sk->background && !sk->no_model);
+        CHECK(sk->allowed.n == 2 && !strcmp(sk->allowed.v[1], "Bash(ls *)"));
+        char *text = skills_list_text(&set);
+        CHECK(strstr(text, "not supported, without effect: effort, hooks") != NULL);
+        free(text);
+    }
+    skills_free(&set);
+    sk = load(&set, "vague", "---\ndescription: x\ndisable-model-invocation: always\n---\nBody\n");
+    if (sk) CHECK(sk->no_model);
+    skills_free(&set);
+}
+
+static int not_beta(void *ud, const Skill *sk) { (void)ud; return strcmp(sk->name, "beta") != 0; }
+
+static void test_listing(void) {
+    reset_dirs();
+    SkillSet set;
+    skills_init(&set);
+    CHECK(skills_listing(&set, NULL, NULL, 1536, 8000) == NULL);
+    write_skill(g_home, ".config/fdx/skills/alpha",
+        "---\ndescription: Run <branch>\nwhen_to_use: on Fridays\n---\nSECRET BODY\n");
+    write_skill(g_home, ".config/fdx/skills/beta", "---\ndescription: Second\n---\nB\n");
+    write_skill(g_home, ".config/fdx/skills/gamma",
+        "---\ndescription: Third\ndisable-model-invocation: true\n---\nC\n");
+    write_skill(g_home, ".config/fdx/skills/omega",
+        "---\ndescription: Fourth\nuser-invocable: false\n---\nD\n");
+    skills_discover(&set, g_proj);
+    char *l = skills_listing(&set, NULL, NULL, 1536, 8000);
+    CHECK(l && !strcmp(l, "- alpha: Run &lt;branch&gt; - on Fridays\n- beta: Second\n- omega: Fourth\n"));
+    free(l);
+    l = skills_listing(&set, not_beta, NULL, 3, 8000);
+    CHECK(l && !strcmp(l, "- alpha: Run…\n- omega: Fou…\n"));
+    free(l);
+    /* over the limit: every name, descriptions from the front */
+    l = skills_listing(&set, NULL, NULL, 1536, 64);
+    CHECK(l && !strcmp(l, "- alpha: Run &lt;branch&gt; - on Fridays\n- beta: Second\n- omega\n"));
+    free(l);
+    l = skills_listing(&set, NULL, NULL, 1536, 1);
+    CHECK(l && !strcmp(l, "- alpha\n- beta\n- omega\n"));
+    free(l);
+    skills_free(&set);
+}
+
+typedef struct { char seen[512]; const char *refuse; } Cmds;
+static char *fake_command(void *ud, const char *command, int run, char **err) {
+    Cmds *c = ud;
+    size_t n = strlen(c->seen);
+    snprintf(c->seen + n, sizeof c->seen - n, "%d:%s;", run, command);
+    if (c->refuse && strstr(command, c->refuse)) { *err = xstrdup("no"); return NULL; }
+    return xstrdup(run ? "OUT !`again` $0" : "");
+}
+
+static void test_commands_and_variables(void) {
+    SkillSet set;
+    SkillVars vars = { "/the/project", "sess-1" };
+    const Skill *sk = load(&set, "cmds",
+        "---\ndescription: x\n---\n!`one $0` and\t!`two` but KEY=!`three`\n```!\nfour\nfive\n```\n"
+        "${CLAUDE_PROJECT_DIR} ${CLAUDE_SESSION_ID} ${CLAUDE_SKILL_DIR}/x ${OTHER} \\$HOME \\$0 $1\n");
+    if (sk) {
+        CHECK(skills_has_commands(sk));
+        Cmds c = { "", NULL };
+        char *err = NULL;
+        /* an argument with a command in it stays text */
+        char *r = skills_render_run(sk, "A '!`evil`'", &vars, fake_command, &c, &err);
+        CHECK(r && !err);
+        CHECK(!strcmp(c.seen, "0:one A;0:two;0:four\nfive\n;1:one A;1:two;1:four\nfive\n;"));
+        CHECK(r && strstr(r, "OUT !`again` $0 and\tOUT !`again` $0 but KEY=!`three`\nOUT !`again` $0\n"));
+        CHECK(r && strstr(r, "/the/project sess-1 ") && strstr(r, "/.fdx/skills/cmds/x ${OTHER} \\$HOME $0 !`evil`"));
+        free(r);
+        /* the last one is refused: none runs */
+        Cmds d = { "", "four" };
+        r = skills_render_run(sk, "", &vars, fake_command, &d, &err);
+        CHECK(r == NULL && err && !strcmp(err, "no") && !strstr(d.seen, "1:"));
+        free(err);
+        r = skills_render(sk, "A");
+        CHECK(strstr(r, "!`one A` and") != NULL);   /* nobody to run it */
+        free(r);
+    }
+    skills_free(&set);
+    sk = load(&set, "plain", "---\ndescription: x\n---\nWow!`no` and ```!x``` $HOME\n");
+    if (sk) CHECK(!skills_has_commands(sk));
+    skills_free(&set);
 }
 
 int main(void) {
@@ -383,7 +500,9 @@ int main(void) {
     test_arguments_and_command_files();
     test_user_invocable();
     test_command_lookup();
-    test_invoke();
+    test_fields();
+    test_listing();
+    test_commands_and_variables();
 
     char cmd[2200];
     snprintf(cmd, sizeof cmd, "rm -rf '%s' '%s'", g_home, g_proj);
