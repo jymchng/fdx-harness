@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.145
+ █  ✻   █  session-aa84f8c9 ✓ · stand-in
+ ▜██████▛  /tmp/demo/other
+
+> remember alpha
+
+● ANSWER to remember alpha
+> and then?
+
+● ANSWER to and then?
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> ✗ The session's folder is gone: continued here (it was...
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 
 static int fails = 0;
@@ -636,8 +637,166 @@ static void test_same_looking_servers(void) {
     mcp_set_free(m);
 }
 
+/* ---- the project's .mcp.json ---- */
+
+static void write_mcpjson(const char *text) {
+    char p[400];
+    snprintf(p, sizeof p, "%s/.mcp.json", PROJ);
+    write_text(p, text);
+}
+
+/* "started", "pending", "rejected" or "off" for the server s1 */
+static const char *state_of(int mode, const char *name) {
+    McpSet *m = mcp_set_new();
+    m->mcpjson = mode;
+    mcp_config_load(m, PROJ);
+    const McpServerCfg *c = find_cfg(m, name);
+    const char *st = !c ? "none" : c->pending ? "pending" : c->rejected ? "rejected"
+                   : c->disabled ? "off" : "started";
+    if (c && (c->pending || c->rejected)) CHECK(c->disabled);
+    mcp_set_free(m);
+    return st;
+}
+#define STATE(mode, name, want) do { const char *got_ = state_of(mode, name); \
+    if (strcmp(got_, want)) { fprintf(stderr, "FAIL %s:%d: %s is %s, not %s\n", \
+        __FILE__, __LINE__, name, got_, want); fails++; } } while (0)
+
+static void answer(const char *name, int yes) {
+    McpSet *m = mcp_set_new();
+    mcp_config_load(m, PROJ);
+    const McpServerCfg *c = find_cfg(m, name);
+    CHECK(c && mcp_project_choose(PROJ, c, yes) == 0);
+    mcp_set_free(m);
+}
+
+static void test_mcpjson_approval(void) {
+    reset_dirs();
+    write_mcpjson("{\"mcpServers\":{\"s1\":{\"command\":\"true\"},\"s2\":{\"command\":\"true\"}}}");
+    STATE(MCP_JSON_ASK, "s1", "pending");
+    STATE(MCP_JSON_ALL, "s1", "started");       /* fdx -p in a trusted folder */
+    STATE(MCP_JSON_NONE, "s1", "none");         /* not trusted */
+    answer("s1", 1);
+    STATE(MCP_JSON_ASK, "s1", "started");
+    STATE(MCP_JSON_ASK, "s2", "pending");
+    answer("s2", 0);
+    STATE(MCP_JSON_ASK, "s2", "rejected");
+    STATE(MCP_JSON_ALL, "s2", "rejected");
+
+    /* any change of the entry, and nothing but that, asks again */
+    write_mcpjson("{ \"mcpServers\": {\"s2\": {\"command\":\"true\"}, \"s1\": {\"command\" : \"true\"}}}");
+    STATE(MCP_JSON_ASK, "s1", "started");
+    write_mcpjson("{\"mcpServers\":{\"s1\":{\"command\":\"true\",\"args\":[\"x\"]},"
+                  "\"s2\":{\"command\":\"true\",\"env\":{\"A\":\"b\"}}}}");
+    STATE(MCP_JSON_ASK, "s1", "pending");
+    STATE(MCP_JSON_ASK, "s2", "pending");
+    STATE(MCP_JSON_ALL, "s2", "rejected");      /* nobody there to ask */
+    write_mcpjson("{\"mcpServers\":{\"s1\":{\"command\":\"true\"},\"s2\":{\"command\":\"true\"}}}");
+    CHECK(mcp_project_reset(PROJ) == 0);
+    STATE(MCP_JSON_ASK, "s1", "pending");
+    STATE(MCP_JSON_ASK, "s2", "pending");
+
+    /* the answer belongs to one folder, and the file to the person */
+    answer("s1", 1);
+    char other[400], file[500];
+    snprintf(other, sizeof other, "%s/other", ROOT);
+    fs_mkdir_p(other);
+    snprintf(file, sizeof file, "%s/.mcp.json", other);
+    write_text(file, "{\"mcpServers\":{\"s1\":{\"command\":\"true\"}}}");
+    McpSet *m = mcp_set_new();
+    CHECK(mcp_config_load(m, other) == 1);
+    CHECK(m->srv[0].cfg.pending);
+    mcp_set_free(m);
+    struct stat st;
+    snprintf(file, sizeof file, "%s/.config/fdx/mcp-approvals.json", HOME_DIR);
+    CHECK(stat(file, &st) == 0 && (st.st_mode & 0777) == 0600);
+}
+
+static void test_mcpjson_settings(void) {
+    static const char *const YES[] = { "{\"enableAllProjectMcpServers\":true}",
+                                       "{\"enabledMcpjsonServers\":[\"s1\"]}" };
+    for (int i = 0; i < 2; i++) {
+        reset_dirs();
+        write_mcpjson("{\"mcpServers\":{\"s1\":{\"command\":\"true\"}}}");
+        /* a repository cannot approve its own servers */
+        write_text(PROJ_SETTINGS, YES[i]);
+        write_text(LOCAL_SETTINGS, YES[i]);
+        STATE(MCP_JSON_ASK, "s1", "pending");
+        write_text(USER_SETTINGS, YES[i]);
+        STATE(MCP_JSON_ASK, "s1", "started");
+        write_text(USER_SETTINGS, "{}");
+        write_text(FLAG_SETTINGS, YES[i]);
+        setenv("FDX_SETTINGS", FLAG_SETTINGS, 1);
+        STATE(MCP_JSON_ASK, "s1", "started");
+        /* but it can say no, and a no wins */
+        write_text(PROJ_SETTINGS, "{\"disabledMcpjsonServers\":[\"s1\"]}");
+        STATE(MCP_JSON_ASK, "s1", "rejected");
+        STATE(MCP_JSON_ALL, "s1", "rejected");
+    }
+    /* the lists are about .mcp.json only, and an entry elsewhere replaces it */
+    reset_dirs();
+    write_mcpjson("{\"mcpServers\":{\"s1\":{\"command\":\"from-json\"},\"s3\":{\"command\":\"true\"}}}");
+    write_text(USER_SETTINGS, "{\"mcpServers\":{\"s1\":{\"command\":\"user\"},\"s2\":{\"command\":\"user\"}},"
+                              "\"disabledMcpjsonServers\":[\"s2\"]}");
+    STATE(MCP_JSON_ASK, "s1", "pending");       /* project before user */
+    STATE(MCP_JSON_ASK, "s2", "started");
+    write_text(LOCAL_SETTINGS, "{\"mcpServers\":{\"s1\":{\"command\":\"local\"}},"
+                               "\"enabledMcpServers\":[\"s3\"]}");
+    STATE(MCP_JSON_ASK, "s1", "started");       /* local before project */
+    STATE(MCP_JSON_ASK, "s3", "pending");       /* this list approves nothing */
+}
+
+/* What a running session can do about a server that waits */
+static void test_mcpjson_running(void) {
+    reset_dirs();
+    char text[600], mark[400];
+    snprintf(mark, sizeof mark, "%s/started", ROOT);
+    snprintf(text, sizeof text, "{\"mcpServers\":{\"s1\":{\"command\":\"python3\",\"args\":"
+             "[\"tests/fixtures/mcp_test_server.py\",\"--touch\",\"%s\"]}}}", mark);
+    write_mcpjson(text);
+    McpSet *m = mcp_set_new();
+    CHECK(mcp_config_load(m, PROJ) == 1);
+    CHECK(mcp_discover(m, 3000) == 0);
+    char err[300] = "";
+    CHECK(mcp_reconnect(m, "s1", 3000, err, sizeof err) < 0 && strstr(err, "not approved"));
+    CHECK(mcp_set_disabled(m, "s1", 0, 3000, err, sizeof err) < 0);
+    CHECK(!fs_exists(mark));
+    answer("s1", 0);
+    CHECK(mcp_reconnect(m, "s1", 3000, err, sizeof err) < 0 && !fs_exists(mark));
+    answer("s1", 1);
+    CHECK(mcp_reconnect(m, "s1", 3000, err, sizeof err) >= 0);
+    CHECK(fs_exists(mark) && mcp_tool_count(m) == 3);
+    mcp_set_free(m);
+}
+
+static void test_mcpjson_variables(void) {
+    reset_dirs();
+    setenv("FDX_T_SET", "value", 1);
+    setenv("FDX_T_EMPTY", "", 1);
+    unsetenv("FDX_T_NONE");
+    write_mcpjson("{\"mcpServers\":{\"s1\":{\"command\":\"${FDX_T_SET}/run\",\"args\":"
+                  "[\"a${FDX_T_NONE:-b c}d\",\"${FDX_T_EMPTY:-x}\",\"${FDX_T_NONE}\",\"$FDX_T_SET ${1} ${\"],"
+                  "\"env\":{\"K\":\"${FDX_T_SET}\"}}}}");
+    McpSet *m = mcp_set_new();
+    CHECK(mcp_config_load(m, PROJ) == 1);
+    const McpServerCfg *c = find_cfg(m, "s1");
+    CHECK(c && !strcmp(c->command, "value/run") && c->nargs == 4);
+    if (c && c->nargs == 4) {
+        CHECK(!strcmp(c->args[0], "ab cd"));
+        CHECK(!strcmp(c->args[1], ""));
+        CHECK(!strcmp(c->args[2], "${FDX_T_NONE}"));
+        CHECK(!strcmp(c->args[3], "$FDX_T_SET ${1} ${"));
+        CHECK(c->nenv == 1 && !strcmp(c->env[0], "K=value"));
+        CHECK(strstr(c->entry, "${FDX_T_SET}") && !strstr(c->entry, "value"));
+    }
+    mcp_set_free(m);
+}
+
 int main(void) {
     log_set_level(LOG_ERROR);
+    test_mcpjson_approval();
+    test_mcpjson_settings();
+    test_mcpjson_running();
+    test_mcpjson_variables();
     test_config_precedence();
     test_discovery();
     test_malformed();

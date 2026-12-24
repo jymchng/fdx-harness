@@ -1,0 +1,18 @@
+$ cd /tmp/demo/other; fdx -p --resume 530fcd17 'from a script'
+ANSWER to from a script
+fdx: the session works in its own folder, /tmp/demo/proj
+(exit code 0)
+
+$ fdx -p --resume 0badc0de 'from a script'
+No conversation found with session ID: 0badc0de
+(exit code 1)
+
+$ fdx mcp list
+NAME                 SCOPE    COMMAND
+docs                 project  python3 /src/fdx/tests/fixtures/mcp_test_server.py --touch /tmp/demo/started-docs, with TOKEN=${DOCS_TOKEN}
+search               project  python3 /src/fdx/tests/fixtures/mcp_test_server.py --touch /tmp/demo/started-search (pending approval: start fdx here)
+
+$ fdx -p hello     # in a folder that is not trusted
+ANSWER to hello
+fdx: warning: this directory has not been trusted, so no server in its .mcp.json was started; see `fdx trust grant`
+(exit code 0)

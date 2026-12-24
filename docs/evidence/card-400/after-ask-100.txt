@@ -1,0 +1,30 @@
+✻ fdx                                                                                 /tmp/demo/proj
+
+  New MCP server in .mcp.json: docs
+  /tmp/demo/proj
+
+  This project wants to run a program on your computer:
+    python3 /src/fdx/tests/fixtures/mcp_test_server.py --touch /tmp/demo/started
+    -docs, with TOKEN=${DOCS_TOKEN}
+
+  Your answer holds until this entry changes.
+  Another server follows.
+
+  ❯ Continue without this server
+    Use this server
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · enter confirm · esc ask me later

@@ -23,6 +23,7 @@
 #include <signal.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -39,6 +40,9 @@ static void cfg_clear(McpServerCfg *c) {
     c->command[0] = 0;
     c->scope[0] = 0;
     c->disabled = 0;
+    free(c->entry);
+    c->entry = NULL;
+    c->pending = c->rejected = c->ask = c->off = 0;
 }
 
 void mcp_sanitize_name(const char *in, char *out, size_t n) {
@@ -59,6 +63,61 @@ static McpServerCfg *cfg_find(McpSet *m, const char *name) {
     for (int i = 0; i < m->n; i++)
         if (!strcmp(m->srv[i].cfg.name, name)) return &m->srv[i].cfg;
     return NULL;
+}
+
+/* ${VAR} and ${VAR:-default}, as documented for .mcp.json. A variable that is
+ * not set and has no default stays as it is written. */
+static char *expand_vars(const char *in, const char *server) {
+    Sb out; sb_init(&out);
+    for (const char *p = in; *p; ) {
+        const char *q = p + 2, *end;
+        if (p[0] != '$' || p[1] != '{') { sb_addch(&out, *p++); continue; }
+        while (isalnum((unsigned char)*q) || *q == '_') q++;
+        size_t n = (size_t)(q - p) - 2;
+        end = strchr(q, '}');
+        int has_default = q[0] == ':' && q[1] == '-';
+        if (!n || isdigit((unsigned char)p[2]) || !end || (!has_default && q != end)) {
+            sb_addch(&out, *p++);
+            continue;
+        }
+        char *name = xstrndup(p + 2, n);
+        const char *val = getenv(name);
+        if (val) sb_add(&out, val);
+        else if (has_default) sb_addn(&out, q + 2, (size_t)(end - q) - 2);
+        else {
+            log_msg(LOG_WARN, "mcp: server '%s': the variable %s is not set", server, name);
+            sb_addn(&out, p, (size_t)(end - p) + 1);
+        }
+        free(name);
+        p = end + 1;
+    }
+    return out.s ? out.s : xstrdup("");
+}
+
+/* The strings of an entry of .mcp.json with their variables filled in */
+static JVal *expand_entry(const JVal *v, const char *server) {
+    if (v->t == J_STR) {
+        char *s = expand_vars(v->str, server);
+        JVal *o = j_str(s);
+        free(s);
+        return o;
+    }
+    char *text = j_dump(v);
+    JVal *o = j_parse(text, strlen(text));
+    free(text);
+    static const char *const KEYS[] = { "command", "args", "env" };
+    for (int k = 0; o && o->t == J_OBJ && k < 3; k++) {
+        JVal *f = j_obj_get(o, KEYS[k]);
+        if (!f) continue;
+        if (f->t == J_STR) { j_obj_set(o, KEYS[k], expand_entry(f, server)); continue; }
+        for (size_t i = 0; (f->t == J_ARR || f->t == J_OBJ) && i < f->n; i++) {
+            if (!f->items[i] || f->items[i]->t != J_STR) continue;
+            JVal *was = f->items[i];
+            f->items[i] = expand_entry(was, server);
+            j_free(was);
+        }
+    }
+    return o;
 }
 
 static void cfg_apply(McpServerCfg *c, JVal *v, const char *scope) {
@@ -110,7 +169,8 @@ static void cfg_apply(McpServerCfg *c, JVal *v, const char *scope) {
                   !j_as_bool(j_obj_get(v, "enabled"), 1);
 }
 
-static void config_load_file(McpSet *m, const char *path, const char *scope, int project) {
+static void config_load_file(McpSet *m, const char *path, const char *scope, int project,
+                             int mcpjson) {
     if (!path || !*path) return;
     FILE *f = fopen(path, "r");
     if (!f) return;
@@ -148,7 +208,14 @@ static void config_load_file(McpSet *m, const char *path, const char *scope, int
                 snprintf(c->name, sizeof c->name, "%s", name);
             }
             cfg_clear(c);           /* whole entry wins: later scope replaces */
-            cfg_apply(c, v, scope);
+            if (mcpjson) {
+                JVal *full = expand_entry(v, name);
+                cfg_apply(c, full ? full : v, scope);
+                j_free(full);
+                c->entry = j_dump(v);      /* the variables as they are written */
+            } else {
+                cfg_apply(c, v, scope);
+            }
             if (!project)            /* stays when a project has the same name */
                 c->by_user = j_as_bool(j_obj_get(v, "disabled"), 0) || !j_as_bool(j_obj_get(v, "enabled"), 1);
         }
@@ -162,6 +229,131 @@ static int name_in_list(JVal *arr, const char *name) {
         JVal *v = j_arr_get(arr, i);
         if (v && v->t == J_STR && !strcmp(v->str, name)) return 1;
     }
+    return 0;
+}
+
+/* ---- the person's answers about .mcp.json ---- */
+
+static char *answers_path(void) {
+    char *home = fs_home_dir();
+    char *path = path_join(home, ".config/fdx/mcp-approvals.json");
+    free(home);
+    return path;
+}
+
+static JVal *read_settings(const char *path);
+
+static char *answers_key(const char *project_root) {
+    char full[PATH_MAX];
+    return xstrdup(project_root && realpath(project_root, full) ? full : "");
+}
+
+/* 1 approved, -1 refused, 0 never asked. An answer counts for the text it was
+ * given to; *same tells whether that is the text of today. */
+static int answer_get(const JVal *all, const char *key, const McpServerCfg *c, int *same) {
+    const JVal *a = j_obj_get(j_obj_get(all, key), c->name);
+    *same = a && c->entry && !strcmp(j_as_str(j_obj_get(a, "entry"), ""), c->entry);
+    return !a ? 0 : j_as_bool(j_obj_get(a, "approved"), 0) ? 1 : -1;
+}
+
+/* Replace the answers of one project; servers is owned, NULL forgets them. */
+static int answers_put(const char *key, JVal *servers) {
+    char *path = answers_path();
+    char *tmp = xstrdupf("%s.%d.tmp", path, (int)getpid());
+    JVal *all = read_settings(path);
+    if (!all || all->t != J_OBJ) { j_free(all); all = j_obj(); }
+    j_free(j_obj_take(all, key));
+    if (servers) j_obj_set(all, key, servers);
+    char *dir = xstrdup(path), *cut = strrchr(dir, '/');
+    if (cut) *cut = 0;
+    fs_mkdir_p(dir);
+    char *text = j_dump(all);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600), rc = -1;
+    if (fd >= 0) {
+        size_t n = strlen(text);
+        rc = write(fd, text, n) == (ssize_t)n ? 0 : -1;
+        if (close(fd) != 0 || (rc == 0 && rename(tmp, path) != 0)) rc = -1;
+        if (rc != 0) unlink(tmp);
+    }
+    free(text);
+    free(dir);
+    j_free(all);
+    free(tmp);
+    free(path);
+    return rc;
+}
+
+int mcp_project_choose(const char *project_root, const McpServerCfg *c, int approve) {
+    char *key = answers_key(project_root), *path = answers_path();
+    int rc = -1;
+    if (key[0] && c && c->entry) {
+        JVal *all = read_settings(path);
+        JVal *servers = j_obj_take(all, key);
+        if (!servers || servers->t != J_OBJ) { j_free(servers); servers = j_obj(); }
+        JVal *a = j_obj();
+        j_obj_set(a, "approved", j_bool(approve));
+        j_obj_set(a, "entry", j_str(c->entry));
+        j_obj_set(servers, c->name, a);
+        rc = answers_put(key, servers);
+        j_free(all);
+    }
+    free(path);
+    free(key);
+    return rc;
+}
+
+char *mcp_command_text(const McpServerCfg *c) {
+    Sb b; sb_init(&b);
+    if (c->entry) {
+        JVal *entry = j_parse(c->entry, strlen(c->entry));
+        const JVal *args = j_obj_get(entry, "args"), *env = j_obj_get(entry, "env");
+        sb_add(&b, j_as_str(j_obj_get(entry, "command"), ""));
+        for (size_t i = 0; i < j_arr_len(args); i++) {
+            const char *a = j_as_str(j_arr_get(args, i), NULL);
+            if (!a) continue;                   /* no string: it is not passed on */
+            sb_addf(&b, !*a || strpbrk(a, " \t\n'\"") ? " \"%s\"" : " %s", a);
+        }
+        for (size_t i = 0, k = 0; env && env->t == J_OBJ && i < env->n; i++)
+            if (env->keys[i] && *env->keys[i])
+                sb_addf(&b, "%s%s=%s", k++ ? ", " : ", with ", env->keys[i], j_as_str(env->items[i], ""));
+        j_free(entry);
+    } else {
+        sb_add(&b, c->command);
+        for (int i = 0; i < c->nargs; i++) sb_addf(&b, " %s", c->args[i] ? c->args[i] : "");
+    }
+    char *text = utf8_visible(b.s ? b.s : "");
+    sb_free(&b);
+    return text;
+}
+
+int mcp_project_reset(const char *project_root) {
+    char *key = answers_key(project_root);
+    int rc = key[0] ? answers_put(key, NULL) : -1;
+    free(key);
+    return rc;
+}
+
+/* A server whose question was still open may have its answer by now. */
+static int approved_meanwhile(const McpSet *m, McpServer *s, char *err, size_t errn) {
+    if (s->cfg.rejected) {
+        if (err && errn)
+            snprintf(err, errn, "server '%s' of .mcp.json is rejected (disabledMcpjsonServers, or your "
+                     "answer: `fdx mcp reset-project-choices` asks again)", s->cfg.name);
+        return 0;
+    }
+    char *key = answers_key(m->root), *path = answers_path();
+    JVal *all = read_settings(path);
+    int same, answer = answer_get(all, key, &s->cfg, &same);
+    j_free(all);
+    free(path);
+    free(key);
+    if (answer == 1 && same) {
+        s->cfg.pending = 0;
+        return 1;
+    }
+    if (err && errn)
+        snprintf(err, errn, "server '%s' of .mcp.json is not approved: start fdx in the "
+                 "project's folder and answer its question", s->cfg.name);
     return 0;
 }
 
@@ -219,25 +411,31 @@ static void apply_server_lists(McpSet *m, const JVal *root, int project, ServerL
 
 int mcp_config_load(McpSet *m, const char *project_root) {
     if (!m) return 0;
-    char user[1024] = "", proj[1024] = "", local[1024] = "";
+    char user[1024] = "", proj[1024] = "", local[1024] = "", shared[1024] = "";
     char *home = fs_home_dir();
     snprintf(user, sizeof user, "%s/.config/fdx/settings.json", home);
     free(home);
     if (project_root && project_root[0]) {
         snprintf(proj, sizeof proj, "%s/.fdx/settings.json", project_root);
         snprintf(local, sizeof local, "%s/.fdx/settings.local.json", project_root);
+        if (m->mcpjson != MCP_JSON_NONE)
+            snprintf(shared, sizeof shared, "%s/.mcp.json", project_root);
+        free(m->root);
+        m->root = xstrdup(project_root);
     }
+    enum { SHARED = 1 };           /* .mcp.json holds servers and no settings */
     const struct { const char *path, *scope; int project; } files[] = {
-        { user, "user", 0 }, { proj, "project", 1 }, { local, "local", 1 },
+        { user, "user", 0 }, { shared, "project", 1 }, { proj, "project", 1 }, { local, "local", 1 },
         { getenv("FDX_SETTINGS"), "local", 0 },
     };
     enum { NFILES = sizeof files / sizeof *files };
-    for (int i = 0; i < NFILES; i++) config_load_file(m, files[i].path, files[i].scope, files[i].project);
+    for (int i = 0; i < NFILES; i++)
+        config_load_file(m, files[i].path, files[i].scope, files[i].project, i == SHARED);
     /* The lists come after every mcpServers entry is known, in the same order. */
     JVal *root[NFILES];
     ServerLists l = { 0, 0 };
     for (int i = 0; i < NFILES; i++) {
-        root[i] = read_settings(files[i].path);
+        root[i] = i == SHARED ? NULL : read_settings(files[i].path);
         apply_server_lists(m, root[i], files[i].project, &l);
     }
     for (int s = 0; s < m->n; s++) {
@@ -256,6 +454,32 @@ int mcp_config_load(McpSet *m, const char *project_root) {
             c->disabled = 1;
         }
     }
+    /* .mcp.json comes with the repository. Any file may reject a server of it;
+     * only the person's own settings and answers approve one. */
+    char *key = answers_key(m->root), *path = answers_path();
+    JVal *answers = read_settings(path);
+    for (int s = 0; s < m->n; s++) {
+        McpServerCfg *c = &m->srv[s].cfg;
+        if (!c->entry) continue;
+        int approved = m->mcpjson == MCP_JSON_ALL, same;
+        int answer = answer_get(answers, key, c, &same);
+        for (int i = 0; i < NFILES; i++) {
+            if (name_in_list(j_obj_get(root[i], "disabledMcpjsonServers"), c->name)) c->rejected = 1;
+            if (files[i].project) continue;
+            if (name_in_list(j_obj_get(root[i], "enabledMcpjsonServers"), c->name) ||
+                j_as_bool(j_obj_get(root[i], "enableAllProjectMcpServers"), 0)) approved = 1;
+        }
+        if (answer == 1 && same) approved = 1;
+        /* refused, and then changed: ask again, or leave it out where nobody can be asked */
+        if (answer == -1 && (same || m->mcpjson == MCP_JSON_ALL)) c->rejected = 1;
+        c->pending = !approved && !c->rejected;
+        c->ask = c->pending && !c->blocked && c->command[0];
+        c->off = c->disabled;
+        if (c->pending || c->rejected) c->disabled = 1;
+    }
+    j_free(answers);
+    free(path);
+    free(key);
     for (int i = 0; i < NFILES; i++) j_free(root[i]);
     return m->n;
 }
@@ -815,6 +1039,10 @@ int mcp_reconnect(McpSet *m, const char *server, int timeout_ms,
     McpServer *s = mcp_server_find(m, server);
     if (!s) { if (err && errn) snprintf(err, errn, "unknown MCP server '%s'", server ? server : ""); return -1; }
     if (s->cfg.blocked) return blocked(s, err, errn);
+    if (s->cfg.pending || s->cfg.rejected) {
+        if (!approved_meanwhile(m, s, err, errn)) return -1;
+        s->cfg.disabled = s->cfg.off;
+    }
     if (s->cfg.disabled) { if (err && errn) snprintf(err, errn, "server '%s' is disabled", s->cfg.name); return -1; }
     if (timeout_ms <= 0) timeout_ms = FDX_MCP_DEFAULT_TIMEOUT_MS;
     if (mcp_server_claim(s, err, errn) != 0) return -1;
@@ -838,6 +1066,7 @@ int mcp_set_disabled(McpSet *m, const char *server, int disabled, int timeout_ms
     McpServer *s = mcp_server_find(m, server);
     if (!s) { if (err && errn) snprintf(err, errn, "unknown MCP server '%s'", server ? server : ""); return -1; }
     if (s->cfg.blocked && !disabled) return blocked(s, err, errn);
+    if ((s->cfg.pending || s->cfg.rejected) && !disabled && !approved_meanwhile(m, s, err, errn)) return -1;
     if (timeout_ms <= 0) timeout_ms = FDX_MCP_DEFAULT_TIMEOUT_MS;
     if (mcp_server_claim(s, err, errn) != 0) return -1;
     int rc = 0;
@@ -1361,13 +1590,12 @@ JVal *mcp_status_json(const McpSet *m) {
         mcp_sanitize_name(s->cfg.name, sname, sizeof sname);
         j_obj_set(o, "name", j_str(sname));
         j_obj_set(o, "scope", j_str(s->cfg.scope));
-        Sb cmd; sb_init(&cmd);
-        sb_add(&cmd, s->cfg.command);
-        for (int a = 0; a < s->cfg.nargs; a++)
-            sb_addf(&cmd, " %s", s->cfg.args[a] ? s->cfg.args[a] : "");
-        j_obj_set(o, "command", j_str(cmd.s ? cmd.s : ""));
-        sb_free(&cmd);
+        char *cmd = mcp_command_text(&s->cfg);
+        j_obj_set(o, "command", j_str(cmd));
+        free(cmd);
         j_obj_set(o, "disabled", j_bool(s->cfg.disabled));
+        j_obj_set(o, "pending", j_bool(s->cfg.pending));
+        j_obj_set(o, "rejected", j_bool(s->cfg.rejected));
         j_obj_set(o, "alive", j_bool(s->alive));
         j_obj_set(o, "initialized", j_bool(s->initialized));
         j_obj_set(o, "tools", j_num((double)s->ntools));
@@ -1429,5 +1657,6 @@ void mcp_set_free(McpSet *m) {
     for (int i = 0; i < FDX_MCP_MAX_SERVERS; i++) pthread_mutex_destroy(&m->srv[i].io);
     pthread_mutex_destroy(&m->mx);
     pthread_cond_destroy(&m->idle);
+    free(m->root);
     free(m);
 }

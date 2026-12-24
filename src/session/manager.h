@@ -78,9 +78,18 @@ int  smgr_id_from_text(const char *project, const char *text, char *id_out);
 int  smgr_note_uuid(const char *project, const char *id, const char *text);
 /* what --resume takes: an id, a UUID or the exact name of a session */
 int  smgr_find_ref(SessionManager *m, const char *project, const char *ref, char *id_out);
-/* copy a saved conversation to a new id (new_id NULL = a random one); the
- * original stays as it is */
-int  smgr_fork(const char *project, const char *from, const char *new_id, char *id_out);
+/* The folder that --resume <ref> belongs to, for a start in project: an id or
+ * a UUID is looked for there, in the other worktrees of its repository and
+ * then in every project of this machine, where it has to be the only one. home
+ * then names a folder that may be gone. A name stays with project.
+ * NOTFOUND when no folder, or more than one, has the id. */
+int  smgr_locate(SessionManager *m, const char *project, const char *ref, char *home, size_t n);
+/* copy a conversation, under its id, from a folder that is gone to project */
+int  smgr_bring(const char *from_project, const char *ref, const char *project);
+/* copy a saved conversation of from_project to a new id in project (new_id
+ * NULL = a random one); the original stays as it is */
+int  smgr_fork(const char *from_project, const char *from, const char *project,
+               const char *new_id, char *id_out);
 /* attach to a live session or start it again under the same id so its
  * persisted history is restored; never runs a duplicate process */
 int  smgr_resume(SessionManager *m, const char *project, const char *id,

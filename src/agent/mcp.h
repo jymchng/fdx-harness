@@ -38,6 +38,11 @@ typedef struct McpServerCfg {
     int  disabled;
     int  by_user;                 /* 1: the person disabled it, no project file enables it */
     int  blocked;                 /* by allowedMcpServers or deniedMcpServers */
+    char *entry;                  /* its text in the project's .mcp.json, NULL from elsewhere */
+    int  pending;                 /* from .mcp.json, and nobody has approved it */
+    int  rejected;                /* the same, and refused */
+    int  ask;                     /* pending, and not hopeless: the question makes sense */
+    int  off;                     /* pending, and switched off besides */
 } McpServerCfg;
 
 /* One discovered tool. `full` is the callable fdx name. */
@@ -85,7 +90,16 @@ typedef struct McpServer {
     pthread_mutex_t io;           /* one request at a time on the pipes */
 } McpServer;
 
+/* What becomes of the servers in the project's .mcp.json */
+enum {
+    MCP_JSON_ASK = 0,             /* only those that the person approved */
+    MCP_JSON_ALL,                 /* fdx -p in a trusted directory: all but the rejected */
+    MCP_JSON_NONE,                /* the directory is not trusted */
+};
+
 typedef struct McpSet {
+    int  mcpjson;                 /* MCP_JSON_*; set before mcp_config_load() */
+    char *root;                   /* the project they were loaded for, or NULL */
     int  restart;                 /* start a server that has exited again at its next call */
     McpServer srv[FDX_MCP_MAX_SERVERS];
     int n;                        /* configured entries (incl. disabled) */
@@ -106,10 +120,22 @@ McpSet *mcp_set_new(void);
  * progress on other threads are ended first. */
 void mcp_set_free(McpSet *m);
 
-/* Loads mcpServers from the settings chain: user, project, project-local,
- * then $FDX_SETTINGS. Later files replace a whole entry of the same name.
+/* Loads mcpServers from the settings chain: user, the project's .mcp.json,
+ * project, project-local, then $FDX_SETTINGS. Later files replace a whole
+ * entry of the same name.
  * Returns the number of configured entries. */
 int mcp_config_load(McpSet *m, const char *project_root);
+
+/* The person's answer for one server of <project>/.mcp.json. It holds for this
+ * text of the entry only and is kept in ~/.config/fdx/mcp-approvals.json, out
+ * of the repository's reach. 0 on success. */
+int mcp_project_choose(const char *project_root, const McpServerCfg *c, int approve);
+/* The command, its arguments and, for .mcp.json, its variables, safe to print.
+ * An entry of .mcp.json is shown as it is written, so that ${TOKEN} stays a
+ * name. malloc'd. */
+char *mcp_command_text(const McpServerCfg *c);
+/* Forget the answers of one project. 0 on success. */
+int mcp_project_reset(const char *project_root);
 
 /* Spawns enabled servers, initializes them and lists their tools.
  * timeout_ms <= 0 reads $FDX_MCP_TIMEOUT_MS (default 5 s).
@@ -135,7 +161,7 @@ JVal *mcp_prompts_json(const McpSet *m);
 int mcp_get_prompt(McpSet *m, const char *server, const char *name,
                    const char *args_json, char **out, char *err, size_t errn);
 
-/* [{name, scope, command, disabled, alive, initialized, tools, resources}]
+/* [{name, scope, command, disabled, pending, rejected, alive, initialized, tools, resources}]
  * for the /mcp status view (owned array). */
 JVal *mcp_status_json(const McpSet *m);
 

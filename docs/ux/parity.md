@@ -131,7 +131,7 @@ are set with `fdx auth`.
 | `claude attach`, `logs`, `stop`, `respawn` | partly | `fdx session attach`, `logs`, `stop`, `restart` |
 | `claude rm`, `claude purge` | missing | |
 | `claude auth login`, `logout`, `status` | partly | `fdx auth set`, `login`, `remove`, `status`, for any provider (`test_auth`) |
-| `claude mcp list`, `get` | same | `src/main.c:45` |
+| `claude mcp list`, `get`, `reset-project-choices` | same | `tests/pty_mcp_json.py` |
 | `claude mcp add`, `add-json`, `remove` | missing | run: usage, exit code 2; card 371 |
 | `claude mcp login`, `logout` | missing | card 386 |
 | `claude doctor` | partly | `fdx doctor` prints the facts of `/doctor`; no checks of settings, no repairs |
@@ -151,7 +151,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--allowedTools`, `--disallowedTools`, `--allowed-tools`, `--disallowed-tools` | partly | see card 373 |
 | `--permission-mode` | same | all six modes and `manual`, also with `fdx -p` (`tests/test_print_mode.py`) |
 | `--dangerously-skip-permissions` | partly | destructive commands still ask; meant so |
-| `--continue`, `--resume` | same | `test_print_run.py`, `tests/pty_command_line.py` |
+| `--continue`, `--resume` | partly | an id is found from any folder; a name only in the current one, not in the other worktrees; no path of a transcript; `tests/pty_resume_anywhere.py`, `test_print_run.py`, `tests/pty_command_line.py` |
 | `--session-id` | partly | a UUID is accepted, but goes by its first 8 hex digits, which is the id fdx prints; the id of a saved conversation continues it |
 | `--version`, `-v` | same | `test_headless` |
 | `--model`, `--name` | same | `tests/pty_command_line.py`; model aliases such as `opus` are not known |
@@ -189,7 +189,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `stream-json`: `permission_denials`, `uuid`, `duration_ms` | same | `src/headless.c:236` |
 | `stream-json` as input | partly | user messages with text; no images (`src/headless.c:286`) |
 | Slash commands and skills in the prompt | missing | run: `/cost` goes to the model as text |
-| MCP, resume and compaction with `-p` | partly | walked through in card 353 (`docs/evidence/card-353`); a resumed conversation forgets that it was compacted, and is found only from its own folder |
+| MCP, resume and compaction with `-p` | partly | walked through in card 353 (`docs/evidence/card-353`); a resumed conversation forgets that it was compacted |
 | Time limit | partly | stops after 120 s unless `FDX_PRINT_TIMEOUT_MS` says otherwise (`src/headless.c:76`) |
 
 ## Tools
@@ -264,8 +264,8 @@ Card 362 is changing this part; the state before it:
 | Servers over stdio, called by the model | same | `test_mcp`, goldens 43 to 45 |
 | HTTP, SSE, WebSocket | missing | card 371 |
 | OAuth, `headersHelper` | missing | card 386 |
-| Scopes: local, project (`.mcp.json`), person | partly | only the settings files of fdx (`src/agent/mcp.c:175`); cards 366 and 371 |
-| `${VAR}` in the configuration | missing | card 371 |
+| Scopes: local, project (`.mcp.json`), person | partly | `.mcp.json` with approval; the other two are the settings files of fdx. `fdx -p` starts nothing of it in a folder that is not trusted, where Claude Code does; `tests/pty_mcp_json.py`, `test_mcp`; card 371 |
+| `${VAR}` in the configuration | partly | in `.mcp.json` only; `test_mcp` |
 | Enabling and disabling a server | partly | see card 373 |
 | Prompts as commands | same | goldens 61 and 62 |
 | Resources, `@server:resource` | partly | listed (`src/agent/mcp.c:592`), not read; card 371 |
@@ -368,8 +368,8 @@ Places: Claude Code reads `~/.claude/settings.json`, `.claude/settings.json`,
 | `allowedMcpServers`, `deniedMcpServers` | partly | no variables in `serverCommand`; `serverUrl` matches nothing, as there are no remote servers; `tests/test_mcp.c` |
 | `sandbox` with all its keys, `availableModels`, `availableModelsMatch`, `deniedModels`, `enforceAvailableModels`, `skillOverrides` | missing | named with a warning when set (`UNREAD` in `src/config.c`); `sandbox.failIfUnavailable` stops the start |
 | `disableAllHooks`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | missing | card 362 |
-| `disabledMcpjsonServers` | missing | fdx reads no `.mcp.json`; card 366 |
-| `enableAllProjectMcpServers`, `enabledMcpjsonServers` | missing | card 366 |
+| `disabledMcpjsonServers` | same | from any settings file; `test_mcp` |
+| `enableAllProjectMcpServers`, `enabledMcpjsonServers` | same | from your own settings only; `test_mcp`, `tests/pty_mcp_json.py` |
 | `effortLevel`, `maxEffortLevel`, `alwaysThinkingEnabled`, `showThinkingSummaries`, `modelSettings` | missing | card 372 |
 | `fallbackModel`, `modelPricing` | missing | card 365 |
 | `outputStyle` | missing | card 383 |
@@ -463,7 +463,7 @@ Each line is one pull request.
 | 353 | `-p` with MCP, resume and compaction |
 | 364 | System prompt, settings and tools from the command line |
 | 365 | Usage, cost, JSON schema, budget and fallback model for `-p` |
-| 366 | `.claude/`, `~/.claude/` and `.mcp.json` |
+| 366 | `.claude/` and `~/.claude/` |
 | 368 | Own subagents |
 | 369 | Memory: nested files, rules, auto memory |
 | 370 | More working folders |
