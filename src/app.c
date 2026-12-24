@@ -5896,6 +5896,7 @@ static void resume_restore(App *ap) {
             ap->dirty = 1;
             return;
         }
+        epersist_copy_terms(ap->root, s->id, copy);
         ap->start_fork = 0;
         ap->start_id = NULL;
         ap->resume_note[0] = 0;

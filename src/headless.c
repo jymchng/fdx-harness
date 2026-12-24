@@ -28,6 +28,7 @@
 #include "util.h"
 #include "agent/mcp.h"
 #include "agent/provider.h"
+#include "engine/engine.h"
 #include "engine/hooks.h"
 #include "ipc/json.h"
 
@@ -628,6 +629,7 @@ static int open_session(Run *r, SessionManager *mgr) {
         if (src == SMGR_OK && o->fork) {
             char copy[FDX_SESSION_ID_LEN + 1];
             src = smgr_fork(r->project, from, o->session_id, copy);
+            if (src == SMGR_OK) epersist_copy_terms(r->project, from, copy);
             memcpy(from, copy, sizeof from);
         }
         r->shared = src == SMGR_OK && session_lives(mgr, from);
