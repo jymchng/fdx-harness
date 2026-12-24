@@ -1,0 +1,30 @@
+✻ fdx              /home/user/proj
+
+  Hooks of this project:
+
+    /home/user/proj
+    /home/user/proj
+
+  You trusted this folder with an earlier fdx, which did
+  not say that this covers hooks: commands that come with
+  the project and run by themselves while you work.
+
+  It has 3 hooks: .claude/settings.json,
+  .fdx/settings.json
+  Until you say yes they do not run. /trust changes it
+  later.
+
+  ❯ No, keep them off
+    Yes, run these hooks
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · enter confirm · esc cancel

@@ -4,7 +4,7 @@
 
   Current project:
     /home/user/proj
-    trusted, but its hooks do not run (g lets them, in new sessions)
+    trusted, but its hooks do not run (g changes that)
   Trust is per canonical directory. A trusted parent does not trust a nested project.
 
   Trusted directories:

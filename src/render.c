@@ -2947,7 +2947,7 @@ static void draw_trust_manager(App *ap, int y0, int rows) {
     put_text(4, y++, ap->root ? ap->root : "", ux_color(UXC_ACCENT), 0, maxw);
     put_text(4, y++, !trust_is_trusted(ap->root) ? "not trusted"
                      : trust_hooks(ap->root) == TRUST_HOOKS_ON ? "trusted"
-                     : "trusted, but its hooks do not run (g lets them, in new sessions)",
+                     : "trusted, but its hooks do not run (g changes that)",
              trust_is_trusted(ap->root) ? ux_color(UXC_SUCCESS) : FG_GRAY, 0, maxw);
     put_text(2, y++, "Trust is per canonical directory. A trusted parent does not trust a nested project.",
              FG_GRAY, AT_DIM, maxw);
