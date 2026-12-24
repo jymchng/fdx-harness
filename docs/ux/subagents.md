@@ -44,6 +44,7 @@ matter that is not closed, a name twice in one folder.
 | `disallowedTools` | what it may not use; counts before `tools`. `mcp__server` is the whole server |
 | `model` | a model of the session's provider or an alias; `inherit` or nothing: that of the agent that starts it |
 | `permissionMode` | see below |
+| `effort` | `low`, `medium`, `high`, `xhigh` or `max` instead of the session's |
 | `maxTurns` | answers of the model; at the limit it ends, and what it has said is returned as a part |
 | `skills` | their texts are in front of its first prompt (32 at most). One that only you may run is left out, with a line in its transcript |
 | `mcpServers` | names of servers of the session, which it has anyway. A server defined in the file is not started |
@@ -53,7 +54,7 @@ matter that is not closed, a name twice in one folder.
 | `initialPrompt` | the first turn with `--agent` |
 | `omitClaudeMd` | without the memory files |
 
-Any other field has no effect (`hooks`, `memory`, `effort`, ...). fdx says so
+Any other field has no effect (`hooks`, `memory`, ...). fdx says so
 where the subagent starts and in `/doctor`.
 
 Its system prompt is the text of the file, facts about the environment and the

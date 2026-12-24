@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "runopts.h"
+#include "agent/effort.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -44,6 +45,7 @@ int run_options_set(const char *json) {
         n.fallback = j_obj_get(n.doc, "fallbackModel");
         n.agents = j_obj_get(n.doc, "agents");
         n.agent = text_of(n.doc, "agent");
+        n.effort = effort_parse(j_as_str(j_obj_get(n.doc, "effort"), ""));
         n.no_save = j_as_bool(j_obj_get(n.doc, "noSave"), 0);
     }
     free(G.text);

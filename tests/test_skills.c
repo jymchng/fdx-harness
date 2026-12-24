@@ -395,18 +395,18 @@ static void test_fields(void) {
 
     /* what has no effect is named */
     sk = load(&set, "odd",
-        "---\ndescription: x\neffort: high\nhooks:\n  PreToolUse:\n    - matcher: Bash\n"
+        "---\ndescription: x\neffort: much\nhooks:\n  PreToolUse:\n    - matcher: Bash\n"
         "shell: powershell\nallowed_tools: Read\nmodel: inherit\nagent: Plan\n"
         "allowed-tools: [Read, \"Bash(ls *)\"]\n---\nBody\n");
     if (sk) {
-        CHECK(sk->problems && strstr(sk->problems, "effort") && strstr(sk->problems, "hooks") &&
+        CHECK(sk->problems && strstr(sk->problems, "effort: much") && !sk->effort && strstr(sk->problems, "hooks") &&
               strstr(sk->problems, "shell: powershell") && strstr(sk->problems, "allowed_tools") &&
               strstr(sk->problems, "agent (without context: fork)"));
         CHECK(sk->problems && !strstr(sk->problems, "PreToolUse"));
         CHECK(sk->model == NULL && !sk->fork && sk->background && !sk->no_model);
         CHECK(sk->allowed.n == 2 && !strcmp(sk->allowed.v[1], "Bash(ls *)"));
         char *text = skills_list_text(&set);
-        CHECK(strstr(text, "not supported, without effect: effort, hooks") != NULL);
+        CHECK(strstr(text, "not supported, without effect: effort: much, hooks") != NULL);
         free(text);
     }
     skills_free(&set);
@@ -457,7 +457,7 @@ static char *fake_command(void *ud, const char *command, int run, char **err) {
 
 static void test_commands_and_variables(void) {
     SkillSet set;
-    SkillVars vars = { "/the/project", "sess-1" };
+    SkillVars vars = { "/the/project", "sess-1", NULL };
     const Skill *sk = load(&set, "cmds",
         "---\ndescription: x\n---\n!`one $0` and\t!`two` but KEY=!`three`\n```!\nfour\nfive\n```\n"
         "${CLAUDE_PROJECT_DIR} ${CLAUDE_SESSION_ID} ${CLAUDE_SKILL_DIR}/x ${OTHER} \\$HOME \\$0 $1\n");

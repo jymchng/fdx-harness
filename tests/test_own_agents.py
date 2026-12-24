@@ -5,7 +5,7 @@ stand-in model and the folders come from test_print_run.py: no network, no key.
 
   python3 tests/test_own_agents.py [name...]    FDX=path of another fdx
 """
-import json, os, sys
+import json, os, sys, time
 
 import test_print_run as base
 from test_print_run import check, seen
@@ -42,13 +42,25 @@ def kinds(req):
     return []
 
 
-def child(w, kind, prompt, *args):
-    """The requests of the subagent that is started this way, and the answer."""
-    n = len(seen)
-    r = ask(w, spawn(kind, prompt), *args)
-    mark = prompt.split()[0]
-    return [q for q in seen[n:] if q["messages"][1]["role"] == "user" and
-            json.dumps(q["messages"][1]).find(mark) >= 0 and "call: Agent" not in text(q)], r
+def child(w, kind, prompt, *args, want=1):
+    """The requests of the subagent that is started this way, and the output. The
+    session stays open until `want` of them are there: a run ends with the main
+    agent, not with the subagents."""
+    n, mark = len(seen), prompt.split()[0]
+
+    def subs():
+        return [q for q in seen[n:] if q["messages"][1]["role"] == "user" and
+                mark in json.dumps(q["messages"][1]) and "call: Agent" not in text(q)]
+    p = w.start("-p", "--input-format", "stream-json", "--output-format", "stream-json", *args,
+                stdin=base.subprocess.PIPE)
+    p.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": spawn(kind, prompt)}}) + "\n")
+    p.stdin.flush()
+    end = time.time() + 30
+    while len(subs()) < want and p.poll() is None and time.time() < end:
+        time.sleep(.05)
+    time.sleep(.5)                       # one more than expected would come now
+    out, err = p.communicate(timeout=60)
+    return subs(), out[-400:] + err
 
 
 def of_a_file(w):
@@ -61,6 +73,9 @@ def of_a_file(w):
     check("PROJECT-MEMORY" in system(q) and w.proj in system(q), "the memory files and the environment", system(q)[-300:])
     check(names(q) == {"Read", "Grep"}, "only its tools", names(q))
     check(q["model"] == "other-model", "its model", q["model"])
+    agent(w, "thinker", "model: gpt-5.1\neffort: low\n")
+    subs, r = child(w, "thinker", "JOB-2 look", *BYPASS)
+    check(subs and subs[0].get("reasoning_effort") == "low", "its effort", subs and subs[0].get("reasoning_effort"))
     ask(w, "hi")
     check({"code-reviewer", "Explore", "Plan", "general-purpose", "coder"} <= set(kinds(seen[-1])), "the model is told of them",
           kinds(seen[-1]))
@@ -92,19 +107,19 @@ def not_more(w):
     agent(w, "eager", "permissionMode: bypassPermissions\n")
     agent(w, "editor", "permissionMode: acceptEdits\n")
     agent(w, "reader", "tools: Read\n")
-    subs, r = child(w, "eager", "JOB-1 " + put, "--allowed-tools", "Agent")
+    subs, r = child(w, "eager", "JOB-1 " + put, "--allowed-tools", "Agent", want=2)
     check(subs and not os.path.exists(f), "an untrusted project does not bypass", r)
     trust(w)
-    subs, r = child(w, "eager", "JOB-2 " + put, "--allowed-tools", "Agent")
+    subs, r = child(w, "eager", "JOB-2 " + put, "--allowed-tools", "Agent", want=2)
     check(subs and not os.path.exists(f), "nor a trusted one")
-    subs, r = child(w, "editor", "JOB-3 " + put, "--permission-mode", "plan")
-    check(not os.path.exists(f), "plan mode holds", r)
-    subs, r = child(w, "editor", "JOB-4 " + put, "--allowed-tools", "Agent", "--disallowed-tools", "Write")
+    subs, r = child(w, "editor", "JOB-3 " + put, "--permission-mode", "plan", want=2)
+    check(subs and not os.path.exists(f) and "plan mode" in text(subs[-1]), "plan mode holds", subs and text(subs[-1]), r)
+    subs, r = child(w, "editor", "JOB-4 " + put, "--allowed-tools", "Agent", "--disallowed-tools", "Write", want=2)
     check(subs and not os.path.exists(f) and "denied by a permission rule" in text(subs[-1]), "a deny rule holds", os.path.exists(f), subs and names(subs[0]), subs and text(subs[-1]))
-    subs, r = child(w, "reader", "JOB-5 " + put, *BYPASS)
+    subs, r = child(w, "reader", "JOB-5 " + put, *BYPASS, want=2)
     check(subs and not os.path.exists(f) and "not available to the agent" in text(subs[-1]),
           "a tool it does not have is refused", text(subs[-1])[-300:] if subs else r)
-    subs, r = child(w, "editor", "JOB-6 " + put, "--allowed-tools", "Agent")
+    subs, r = child(w, "editor", "JOB-6 " + put, "--allowed-tools", "Agent", want=2)
     check(subs and os.path.exists(f), "acceptEdits of a trusted project counts under the default mode", text(subs[-1])[-300:] if subs else r)
 
 
@@ -147,9 +162,9 @@ def flag_agents(w):
         check(rc == 1 and said in err, "refuses " + value, rc, err)
     rc, out, err = w.run("--agents", "/no/such")
     check(rc == 1 and "only with --print" in err, "a file without -p", rc, err)
-    own["helper"]["effort"] = "high"
+    own["helper"]["memory"] = "user"
     rc, out, err = w.run("-p", "hi", "--agents", json.dumps(own))
-    check(rc == 0 and "helper: effort" in err, "a field without effect is named", err)
+    check(rc == 0 and "helper: memory" in err, "a field without effect is named", err)
 
 
 def main_agent(w):
@@ -194,11 +209,11 @@ def project_setting(w):
 
 
 def doctor(w):
-    agent(w, "helper", "effort: high\n")
+    agent(w, "helper", "memory: user\n")
     write(w.proj + "/.claude/agents/broken.md", "---\nname: broken\n---\nx\n")
     out = w.run("doctor")[1]
     check("helper (project)" in out, "the agents", out)
-    check("/broken.md: it has no description\n" in out and "\n  helper: not supported, without effect: effort" in out,
+    check("/broken.md: it has no description\n" in out and "\n  helper: not supported, without effect: memory" in out,
           "and what is wrong, each on its line", out)
 
 

@@ -55,7 +55,7 @@ static void test_fields(void) {
         "---\nname: code-reviewer\ndescription: Reviews code.\ntools: Read, Grep, Bash(git *)\n"
         "disallowedTools:\n  - Write\n  - mcp__github\nmodel: haiku\npermissionMode: plan\nmaxTurns: 7\n"
         "skills:\n  - style\n  - tests\nmcpServers:\n  - docs\n  - play:\n      command: npx\nbackground: true\n"
-        "isolation: worktree\ncolor: Purple\ninitialPrompt: Start here\nomitClaudeMd: true\neffort: high\n"
+        "isolation: worktree\ncolor: Purple\ninitialPrompt: Start here\nomitClaudeMd: true\neffort: high\nhooks:\n  Stop: []\n"
         "memory: project\n---\n\nYou review code.\n");
     AgentSet s;
     agents_discover(&s, g_proj, PROJECT_TRUSTED, NULL);
@@ -72,7 +72,7 @@ static void test_fields(void) {
     CHECK(!strcmp(d->color, "purple") && !strcmp(d->initial, "Start here"));
     CHECK(d->source == AGENT_SRC_PROJECT && strstr(d->path, "reviewer.md"));
     /* what has no effect is named, and nothing else is */
-    CHECK(strstr(d->problems, "effort") && strstr(d->problems, "memory") && strstr(d->problems, "play"));
+    CHECK(d->effort == 3 && !strstr(d->problems, "effort") && strstr(d->problems, "hooks") && strstr(d->problems, "memory") && strstr(d->problems, "play"));
     CHECK(!strstr(d->problems, "color") && !strstr(d->problems, "docs"));
     /* and the way into the state of a session and back */
     AgentDef *c = agentdef_copy(d);
@@ -233,13 +233,14 @@ static void test_flag(void) {
     CHECK(wrong("{\"a\":{\"description\":\"d\",\"prompt\":\"p\",\"maxTurns\":0}}", "a.maxTurns"));
     CHECK(wrong("{\"a\":{\"description\":\"d\",\"prompt\":\"p\",\"tools\":[1]}}", "a.tools"));
     CHECK(wrong("{\"a\":{\"description\":\"d\",\"prompt\":\"p\",\"permissionMode\":\"x\"}}", "a.permissionMode"));
+    CHECK(wrong("{\"a\":{\"description\":\"d\",\"prompt\":\"p\",\"effort\":\"huge\"}}", "a.effort"));
     CHECK(wrong("{\"-a\":{\"description\":\"d\",\"prompt\":\"p\"}}", "-a: agent names must not start with '-'"));
-    const char *ok = "{\"a\":{\"description\":\"d\",\"prompt\":\"p\",\"color\":\"red\",\"effort\":\"high\"}}";
+    const char *ok = "{\"a\":{\"description\":\"d\",\"prompt\":\"p\",\"color\":\"red\",\"effort\":\"high\",\"memory\":\"user\"}}";
     JVal *o = j_parse(ok, strlen(ok));
     Sb bad, warn;
     sb_init(&bad);
     sb_init(&warn);
-    CHECK(agents_check_json(o, &bad, &warn) == 0 && warn.s && !strcmp(warn.s, "a: effort\n"));
+    CHECK(agents_check_json(o, &bad, &warn) == 0 && warn.s && !strcmp(warn.s, "a: memory\n"));
     sb_free(&bad);
     sb_free(&warn);
     j_free(o);

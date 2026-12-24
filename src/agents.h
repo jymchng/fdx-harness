@@ -38,6 +38,7 @@ typedef struct AgentDef {
     FmList mcp;                 /* mcpServers: names of configured servers */
     int mode;                   /* permissionMode as UxMode, -1 = none */
     int max_turns;              /* 0 = none */
+    int effort;                 /* EFFORT_*, 0 = that of the session */
     int background;             /* accepted: every subagent runs in the background */
     int worktree;               /* isolation: worktree */
     int no_memory;              /* omitClaudeMd: without the memory files */

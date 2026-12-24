@@ -32,6 +32,7 @@
 #define FDX_PROVIDER_HTTP_H
 
 #include "provider.h"
+#include "effort.h"
 #include "../ipc/json.h"
 
 Provider *provider_http_new(const Config *cfg);
@@ -65,6 +66,10 @@ int provider_reset(Provider *p);
 /* Replace the provider history with `turns` (consumed): plain
  * {role: "user"|"assistant", content: string} messages, used when a session is
  * restored or rewound. Returns 0 on success. */
+/* What the next prompt of the conversation gets; the level, 0 = none is sent. */
+int provider_effort(Provider *p, EffortTerms *t);
+/* The level of the running prompt, or of the last one. */
+int provider_effort_now(Provider *p);
 int provider_restore(Provider *p, JVal *turns);
 
 /* Remove request files (conversation text) that killed sessions of versions up

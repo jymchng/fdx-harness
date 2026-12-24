@@ -47,6 +47,7 @@ typedef struct {
     SkillList allowed, disallowed;   /* permission rules for the turn */
     SkillList paths;   /* globs; not empty: offered once such a file is used */
     char *model;       /* for the turn a person starts with it, or NULL */
+    int effort;        /* EFFORT_*, 0 = as the session */
     int fork;          /* context: fork */
     char *agent;       /* with fork: the kind of agent, or NULL */
     int background;    /* with fork: do not wait for it (default 1) */
@@ -86,7 +87,7 @@ int skills_menu_visible(const Skill *sk);
 char *skills_render(const Skill *sk, const char *args);
 /* What ${CLAUDE_PROJECT_DIR} and ${CLAUDE_SESSION_ID} stand for; a NULL value
  * leaves the placeholder. ${CLAUDE_SKILL_DIR} comes from the skill. */
-typedef struct { const char *project_dir, *session_id; } SkillVars;
+typedef struct { const char *project_dir, *session_id, *effort; } SkillVars;
 char *skills_expand_vars(const Skill *sk, const SkillVars *vars, const char *text);
 
 /* Called for every !`command` of a body: first with run = 0 for all of them,

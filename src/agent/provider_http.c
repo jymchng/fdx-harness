@@ -30,6 +30,7 @@
 #include "sysprompt.h"
 #include "tool_schema.h"
 #include "json_schema.h"
+#include "effort.h"
 #include "../runopts.h"
 #include "../auth.h"
 #include "../ipc/json.h"
@@ -56,7 +57,8 @@
 #include <time.h>
 #include <unistd.h>
 
-#define HTTP_MAX_TOKENS 8192
+#define HTTP_SUMMARY_TOKENS 2048       /* of a compaction, without thinking */
+#define HTTP_SUMMARY_THINKING 20000    /* with it */
 #define HTTP_BODY_MAX   (64 * 1024)     /* bytes kept of a non-SSE response */
 #define HTTP_MAX_STEPS  50              /* when [agent] max_iterations is unset */
 #define HTTP_READ_LINES 2000            /* default Read limit */
@@ -113,6 +115,9 @@ typedef struct {
     char *skills_told;       /* the list of skills as this history has it, or NULL */
     int plan_told;           /* what this history says of plan mode (PlanTold), -1 = not sure */
     const char *turn_model;  /* the model of the running prompt, or NULL */
+    EffortTerms terms;       /* how much the model thinks in the running prompt */
+    int other_model;         /* that prompt named a model of its own */
+    int asked_effort, ultra; /* of that prompt, see EffortAsk */
     char *structured;        /* the answer to --json-schema, checked, or NULL */
 } HttpCtx;
 
@@ -271,7 +276,7 @@ int provider_http_clear_leftovers(void) {
  * (optional) ends the request while the server is silent: a model that hangs
  * must not make Esc wait for the transport timeout. Returns the curl exit
  * code: 0 means the transport completed. */
-static int curl_stream(const char *url, const char *key, int anthropic,
+static int curl_stream(const char *url, const char *key, int anthropic, const char *beta,
                        const char *payload, int (*on_line)(void *, const char *),
                        void *ud, volatile int *cancel, CurlResult *res) {
     if (res) { res->status = 0; res->curl_rc = 0; res->retry_after_ms = -1; }
@@ -351,6 +356,7 @@ static int curl_stream(const char *url, const char *key, int anthropic,
                "-H", "content-type: application/json", "-H", "@-",
                "-H", anthropic ? "anthropic-version: 2023-06-01"
                                : "accept: text/event-stream",
+               "-H", beta ? beta : "anthropic-beta:",       /* that sends none */
                "-D", hdr,
                "-w", "\n" HTTP_STATUS_MARKER "%{http_code}\n",
                "--data-binary", dataarg, (char *)NULL);
@@ -489,9 +495,20 @@ typedef struct {
     int preset;              /* args came with the block start, not as deltas */
 } StreamTool;
 
+/* A thinking block goes back exactly as it came, at its place in the answer. */
+typedef struct {
+    long index;
+    Sb text, signature;
+    char *redacted;          /* the data of a redacted_thinking block, or NULL */
+    size_t text_at, tool_at; /* text and calls of the answer before it */
+} StreamThought;
+
 typedef struct {
     AgentOps *ops;
     HttpCtx *h;
+    StreamThought *thoughts;
+    size_t nthought;
+    Sb reasoning;            /* OpenAI dialect: only for the person */
     Sb text;                 /* assistant text of this step */
     StreamTool *tools;
     size_t ntool, toolcap;
@@ -526,6 +543,30 @@ static StreamTool *stream_tool_add(Stream *s, long index, const char *id,
     return t;
 }
 
+static void thought_add(Stream *s, long index, JVal *block) {
+    s->thoughts = xrealloc(s->thoughts, (s->nthought + 1) * sizeof *s->thoughts);
+    StreamThought *t = &s->thoughts[s->nthought++];
+    memset(t, 0, sizeof *t);
+    t->index = index;
+    t->text_at = s->text.len;
+    t->tool_at = s->ntool;
+    sb_init(&t->text);
+    sb_init(&t->signature);
+    if (!strcmp(jstr(block, "type", ""), "redacted_thinking")) t->redacted = xstrdup(jstr(block, "data", ""));
+    append_text(&t->text, jstr(block, "thinking", ""));
+    append_text(&t->signature, jstr(block, "signature", ""));
+}
+
+static StreamThought *thought_at(Stream *s, long index) {
+    return s->nthought && s->thoughts[s->nthought - 1].index == index ? &s->thoughts[s->nthought - 1] : NULL;
+}
+
+static void reasoning_done(Stream *s) {
+    if (!s->reasoning.len) return;
+    if (s->ops->thought) s->ops->thought(s->ops->ud, s->reasoning.s);
+    sb_clear(&s->reasoning);
+}
+
 /* `error` is an object with a message, or a plain string on some gateways. */
 static void stream_error(Stream *s, JVal *error) {
     s->error = 1;
@@ -551,7 +592,12 @@ static void handle_anthropic_event(Stream *s, JVal *v) {
                 free(json);
                 t->preset = 1;
             }
+        } else if (!strcmp(bt, "thinking") || !strcmp(bt, "redacted_thinking")) {
+            thought_add(s, j_as_long(j_obj_get(v, "index"), 0), cb);
         }
+    } else if (!strcmp(type, "content_block_stop")) {
+        StreamThought *t = thought_at(s, j_as_long(j_obj_get(v, "index"), 0));
+        if (t && s->ops->thought) s->ops->thought(s->ops->ud, t->text.s ? t->text.s : "");
     } else if (!strcmp(type, "content_block_delta")) {
         JVal *d = j_obj_get(v, "delta");
         const char *dt = jstr(d, "type", "");
@@ -565,6 +611,10 @@ static void handle_anthropic_event(Stream *s, JVal *v) {
                 if (t->preset) { sb_clear(&t->args); t->preset = 0; }
                 sb_add(&t->args, part);
             }
+        } else if (!strcmp(dt, "thinking_delta") || !strcmp(dt, "signature_delta")) {
+            StreamThought *t = thought_at(s, j_as_long(j_obj_get(v, "index"), 0));
+            if (t && dt[0] == 't') append_text(&t->text, jstr(d, "thinking", ""));
+            else if (t) append_text(&t->signature, jstr(d, "signature", ""));
         }
     } else if (!strcmp(type, "message_delta")) {
         PromptCacheUsage end = { 0 };
@@ -588,7 +638,9 @@ static void handle_openai_event(Stream *s, JVal *v) {
     JVal *ch = choices && choices->t == J_ARR ? j_arr_get(choices, 0) : NULL;
     if (!ch) return;
     JVal *d = j_obj_get(ch, "delta");
+    append_text(&s->reasoning, jstr(d, "reasoning_content", jstr(d, "reasoning", "")));
     const char *t = jstr(d, "content", "");
+    if (*t || j_arr_len(j_obj_get(d, "tool_calls"))) reasoning_done(s);
     if (t && *t) { s->ops->text(s->ops->ud, t, strlen(t)); append_text(&s->text, t); }
     JVal *tc = j_obj_get(d, "tool_calls");
     if (tc && tc->t == J_ARR) {
@@ -636,6 +688,7 @@ static int sse_line(void *ud, const char *line) {
 /* The message of a plain JSON error response (an object, or an array holding
  * one, as Google sends) is worth showing. */
 static void stream_finish_body(Stream *s) {
+    reasoning_done(s);
     if (!s->body.len) return;
     JVal *body = j_parse(s->body.s, s->body.len);
     JVal *o = body && body->t == J_ARR ? j_arr_get(body, 0) : body;
@@ -974,8 +1027,50 @@ static JVal *message(const char *role, JVal *content) {
     return m;
 }
 
+static void add_text_block(JVal *blocks, const char *text);
+
 static int has_text(const char *s) {
     return s && s[strspn(s, " \t\r\n")] != 0;
+}
+
+static void add_blocks(JVal *content, Stream *s, JVal **inputs, size_t *text_at, size_t text_to,
+                       size_t *tool_at, size_t tool_to) {
+    char *text = text_to > *text_at ? utf8_sanitize(s->text.s + *text_at, text_to - *text_at) : NULL;
+    if (has_text(text)) add_text_block(content, text);
+    free(text);
+    *text_at = text_to;
+    for (; *tool_at < tool_to; ++*tool_at) {
+        const StreamTool *t = &s->tools[*tool_at];
+        JVal *b = j_obj();
+        j_obj_set(b, "type", j_str("tool_use"));
+        j_obj_set(b, "id", j_str(t->id));
+        j_obj_set(b, "name", j_str(t->name));
+        j_obj_set(b, "input", inputs[*tool_at] ? prompt_cache_clone(inputs[*tool_at]) : j_obj());
+        j_arr_add(content, b);
+    }
+}
+
+/* The content of a Messages API answer in the order it came. A thinking block
+ * without its signature was cut off, nobody would take it back. */
+static JVal *anthropic_content(Stream *s, JVal **inputs) {
+    JVal *content = j_arr();
+    size_t text_at = 0, tool_at = 0;
+    for (size_t i = 0; i < s->nthought; i++) {
+        const StreamThought *t = &s->thoughts[i];
+        if (!t->redacted && !t->signature.len) continue;
+        add_blocks(content, s, inputs, &text_at, t->text_at, &tool_at, t->tool_at);
+        JVal *b = j_obj();
+        j_obj_set(b, "type", j_str(t->redacted ? "redacted_thinking" : "thinking"));
+        if (t->redacted) {
+            j_obj_set(b, "data", j_str(t->redacted));
+        } else {
+            j_obj_set(b, "thinking", j_str(t->text.s ? t->text.s : ""));
+            j_obj_set(b, "signature", j_str(t->signature.s));
+        }
+        j_arr_add(content, b);
+    }
+    add_blocks(content, s, inputs, &text_at, s->text.len, &tool_at, s->ntool);
+    return content;
 }
 
 /* Assistant message for a completed step: text plus every tool call, or NULL
@@ -985,25 +1080,12 @@ static JVal *assistant_message(HttpCtx *h, Stream *s, JVal **inputs) {
     /* blank text blocks are rejected by the Messages API */
     char *text = has_text(s->text.s) ? utf8_sanitize(s->text.s, s->text.len) : NULL;
     JVal *m = NULL;
-    if (!s->ntool) {
+    if (h->dialect == PROV_DIALECT_ANTHROPIC && (s->ntool || s->nthought)) {
+        JVal *content = anthropic_content(s, inputs);
+        if (content->n) m = message("assistant", content);
+        else j_free(content);
+    } else if (!s->ntool) {
         if (text) m = message("assistant", j_str(text));
-    } else if (h->dialect == PROV_DIALECT_ANTHROPIC) {
-        JVal *content = j_arr();
-        if (text) {
-            JVal *b = j_obj();
-            j_obj_set(b, "type", j_str("text"));
-            j_obj_set(b, "text", j_str(text));
-            j_arr_add(content, b);
-        }
-        for (size_t i = 0; i < s->ntool; i++) {
-            JVal *b = j_obj();
-            j_obj_set(b, "type", j_str("tool_use"));
-            j_obj_set(b, "id", j_str(s->tools[i].id));
-            j_obj_set(b, "name", j_str(s->tools[i].name));
-            j_obj_set(b, "input", inputs[i] ? prompt_cache_clone(inputs[i]) : j_obj());
-            j_arr_add(content, b);
-        }
-        m = message("assistant", content);
     } else {
         JVal *calls = j_arr();
         for (size_t i = 0; i < s->ntool; i++) {
@@ -1158,6 +1240,18 @@ static void add_user_text(HttpCtx *h, const char *text, int id) {
     pthread_mutex_unlock(&h->hx);
 }
 
+/* How much the model that answers next is to think. */
+static void set_terms(HttpCtx *h) {
+    EffortAsk q = { .cfg = &h->cfg, .url = h->url, .model = h->turn_model ? h->turn_model : h->cfg.default_model,
+                    .openai = h->dialect != PROV_DIALECT_ANTHROPIC, .subagent = h->subagent,
+                    .other_model = h->other_model, .asked = h->asked_effort, .ultra = h->ultra };
+    EffortTerms t;
+    effort_terms(&q, &t);
+    pthread_mutex_lock(&h->hx);
+    h->terms = t;
+    pthread_mutex_unlock(&h->hx);
+}
+
 /* Between two steps: add the messages that arrived meanwhile to the history, so
  * the next request answers them too. The added words matter: bare text behind a
  * tool result is often passed over by the model. */
@@ -1168,6 +1262,8 @@ static void take_messages(HttpCtx *h, AgentOps *ops) {
                               "Carry on with your task, and address this message as well "
                               "before you finish.", text);
         free(text);
+        h->asked_effort = ops->effort;
+        set_terms(h);           /* a new level counts from the next message on */
         add_user_text(h, full, ops->prompt_msg ? ops->prompt_msg(ops->ud) : 0);
         free(full);
     }
@@ -1196,6 +1292,12 @@ static void add_note(HttpCtx *h, const char *text, int start) {
     h->hist_gen++;
     pthread_mutex_unlock(&h->hx);
     free(note);
+}
+
+/* The documented "ultrathink": a word about it, for this prompt only. */
+static void tell_ultra(HttpCtx *h, AgentOps *ops) {
+    if (ops->ultrathink) add_note(h, "The user asks for deeper reasoning on this turn: think it through carefully "
+                                     "before you answer.\n", 1);
 }
 
 /* Tell the model which skills there are: with the first prompt, and again when
@@ -1396,6 +1498,7 @@ void provider_adopt_history(Provider *to, Provider *from) {
     }
     pthread_mutex_lock(&a->hx);
     j_free(a->msgs);
+    if (strcmp(a->url, b->url)) thinking_strip(msgs);     /* nobody else can read it */
     a->msgs = msgs;
     a->next_call = next_call;
     free(a->skills_told);
@@ -1418,10 +1521,11 @@ static JVal *build_request(HttpCtx *h) {
     JVal *req = j_obj();
     j_obj_set(req, "model", j_str(h->turn_model ? h->turn_model : h->cfg.default_model));
     if (h->dialect == PROV_DIALECT_ANTHROPIC || h->limit == LIMIT_MAX_TOKENS)
-        j_obj_set(req, "max_tokens", j_num(HTTP_MAX_TOKENS));
+        j_obj_set(req, "max_tokens", j_num((double)h->terms.max_out));
     else if (h->limit == LIMIT_MAX_COMPLETION)
-        j_obj_set(req, "max_completion_tokens", j_num(HTTP_MAX_TOKENS));
+        j_obj_set(req, "max_completion_tokens", j_num((double)h->terms.max_out));
     j_obj_set(req, "stream", j_bool(1));
+    effort_apply(req, &h->terms, h->dialect != PROV_DIALECT_ANTHROPIC);
     /* tools and system come first: they are the stable part of the prefix */
     if (j_arr_len(h->tools)) j_obj_set(req, "tools", prompt_cache_clone(h->tools));
     if (h->dialect == PROV_DIALECT_ANTHROPIC) {
@@ -1455,6 +1559,13 @@ static void stream_clear_turn(Stream *s) {
         sb_free(&s->tools[i].args);
     }
     s->ntool = 0;
+    for (size_t i = 0; i < s->nthought; i++) {
+        sb_free(&s->thoughts[i].text);
+        sb_free(&s->thoughts[i].signature);
+        free(s->thoughts[i].redacted);
+    }
+    s->nthought = 0;
+    s->reasoning.len = 0;
     s->text.len = 0;
     if (s->text.s) s->text.s[0] = 0;
     s->errmsg.len = 0;
@@ -1470,6 +1581,9 @@ static void stream_clear_turn(Stream *s) {
 
 static void stream_free(Stream *s) {
     stream_clear_turn(s);
+    free(s->thoughts);
+    s->thoughts = NULL;
+    sb_free(&s->reasoning);
     free(s->tools);
     s->tools = NULL;
     s->toolcap = 0;
@@ -1483,15 +1597,54 @@ static int stream_request(HttpCtx *h, const char *model, const char *payload, St
                           volatile int *cancel, CurlResult *cr) {
     int64_t from = now_ms();
     usage_begin(&h->used, &h->cfg, h->url, model);
-    int rc = curl_stream(h->url, h->key, h->dialect == PROV_DIALECT_ANTHROPIC,
+    /* thinking between tool calls, on the models with a fixed budget */
+    const char *no = getenv("DISABLE_INTERLEAVED_THINKING");
+    const char *beta = h->terms.think == THINK_BUDGET && !h->terms.stop && !(no && !strcmp(no, "1"))
+                       ? "anthropic-beta: interleaved-thinking-2025-05-14" : NULL;
+    int rc = curl_stream(h->url, h->key, h->dialect == PROV_DIALECT_ANTHROPIC, beta,
                          payload, sse_line, s, cancel, cr);
     stream_finish_body(s);
-    int began = s->text.len || s->ntool || s->stop[0];
+    int began = s->text.len || s->ntool || s->nthought || s->stop[0];
     int accepted = !s->error && cr->status >= 200 && cr->status < 300;
     int stopped = cancel && *cancel;          /* it may have been at work already */
     usage_end(&h->used, &h->cfg, h->url, model, &s->cache, began || accepted || stopped,
               (long)(now_ms() - from));
     return rc;
+}
+
+/* A model may tie its thinking to everything that stood before it. When that
+ * changes, the thinking goes: a request with it could be refused. */
+static int forget_thinking(HttpCtx *h) {
+    if (h->dialect != PROV_DIALECT_ANTHROPIC) return 0;
+    pthread_mutex_lock(&h->hx);
+    int n = thinking_strip(h->msgs);
+    if (n) h->hist_gen++;
+    pthread_mutex_unlock(&h->hx);
+    return n;
+}
+
+/* A refusal that names the thinking: ask again without what was refused, and
+ * do not send it to this model any more. 1: the request is worth sending again.
+ * Each of the three can happen once. `msgs` is the history that was sent. */
+static int adapt_thinking(HttpCtx *h, const char *model, JVal *msgs, const Stream *s, const CurlResult *cr) {
+    const char *why = s->errmsg.s ? s->errmsg.s : "";
+    if (cr->status != 400 && cr->status != 422) return 0;
+    int openai = h->dialect != PROV_DIALECT_ANTHROPIC, what = 0;
+    if (!openai && (strcasestr(why, "signature") || strcasestr(why, "thinking block") ||
+                    strcasestr(why, "redacted_thinking") || strcasestr(why, "` block")) && thinking_strip(msgs)) {
+        log_msg(LOG_INFO, "provider %s: %s does not take the earlier thinking back", h->cfg.provider, model);
+        return 1;
+    }
+    if (h->terms.level && (strcasestr(why, "effort") || strcasestr(why, "output_config") ||
+                           (openai && strcasestr(why, "reasoning")))) what = REFUSED_EFFORT;
+    else if (!openai && h->terms.think && (strcasestr(why, "thinking") || strcasestr(why, "budget_tokens")))
+        what = REFUSED_THINKING;
+    if (!what) return 0;
+    log_msg(LOG_INFO, "provider %s: %s takes no %s, asking without it", h->cfg.provider, model,
+            what == REFUSED_EFFORT ? "effort level" : "thinking field");
+    effort_refused(h->url, model, what);
+    set_terms(h);
+    return what == REFUSED_EFFORT ? !h->terms.level : !h->terms.think;
 }
 
 /* A 400 that names the output-limit field: pick the next spelling for this
@@ -1645,8 +1798,13 @@ static JVal *compact_request(HttpCtx *h, const JVal *old, const char *focus) {
     }
     JVal *req = j_obj();
     j_obj_set(req, "model", j_str(h->cfg.default_model));
-    j_obj_set(req, "max_tokens", j_num(2048));
+    /* what thinks needs room for it */
+    long most = h->terms.think || h->terms.level ? HTTP_SUMMARY_THINKING : HTTP_SUMMARY_TOKENS;
+    EffortTerms t = h->terms;
+    if (t.think == THINK_BUDGET && t.budget > most / 2) t.budget = most / 2;
+    j_obj_set(req, "max_tokens", j_num((double)most));
     j_obj_set(req, "stream", j_bool(1));
+    effort_apply(req, &t, h->dialect != PROV_DIALECT_ANTHROPIC);
     if (h->dialect == PROV_DIALECT_ANTHROPIC) {
         j_obj_set(req, "system", j_str(h->system ? h->system : ""));
         JVal *msgs = prompt_cache_clone(old);
@@ -1712,12 +1870,17 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
 
     JVal *old = j_arr();
     for (size_t i = 0; i < cut; i++) j_arr_add(old, prompt_cache_clone(snap->items[i]));
+    thinking_strip(old);            /* this request offers no tools: another prefix */
 
     char *summary = NULL;
     char err[256] = "";
     if (cut == 0) {
         snprintf(err, sizeof err, "nothing to compact yet");
     } else {
+        const char *turn_model = h->turn_model;
+        h->turn_model = NULL;       /* the conversation's own model writes it */
+        if (!ops) h->other_model = h->asked_effort = h->ultra = 0;
+        set_terms(h);
         JVal *req = compact_request(h, old, focus);
         char *payload = j_dump(req);
         j_free(req);
@@ -1746,6 +1909,15 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
             if (rc == 0 && (cr.status == 0 || (cr.status >= 200 && cr.status < 300))) {
                 done = 1;
                 break;
+            }
+            if (rc == 0 && adapt_thinking(h, h->cfg.default_model, old, &st, &cr)) {
+                stream_clear_turn(&st);
+                free(payload);
+                req = compact_request(h, old, focus);
+                payload = j_dump(req);
+                j_free(req);
+                attempt--;
+                continue;
             }
             int transient = status_retryable(cr.status) || curl_rc_retryable(cr.curl_rc);
             if (!transient || attempt >= HTTP_MAX_ATTEMPTS) break;
@@ -1783,6 +1955,8 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
         }
         stream_free(&st);
         sb_free(&cap.text);
+        h->turn_model = turn_model;
+        set_terms(h);
     }
 
     long after = before;
@@ -1799,6 +1973,7 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
             j_arr_add(nh, message("user", j_str(summary)));
             for (size_t i = cut; i < snap->n; i++)
                 j_arr_add(nh, prompt_cache_clone(snap->items[i]));
+            thinking_strip(nh);
             j_free(h->msgs);
             h->msgs = nh;
             from = marks_compacted(h, cut);
@@ -1902,6 +2077,7 @@ static void refresh_tools(HttpCtx *h, AgentOps *ops) {
         j_free(h->tools);
         h->tools = ntools;
         h->tools_tokens = compact_estimate_value(ntools);
+        if (before) thinking_strip(h->msgs);        /* see forget_thinking() */
     }
     pthread_mutex_unlock(&h->hx);
     free(before);
@@ -1917,6 +2093,7 @@ static void refresh_system(HttpCtx *h, const AgentOps *ops, const char *root) {
     char *nsys = ops->system ? xstrdup(ops->system)
                              : sysprompt_build_agent(root, !h->subagent, ops->agent_prompt, ops->no_memory);
     char *nroot = xstrdup(root);
+    if (h->system && strcmp(h->system, nsys)) forget_thinking(h);
     pthread_mutex_lock(&h->hx);
     free(h->system);
     free(h->system_root);
@@ -1998,6 +2175,7 @@ static int next_model(HttpCtx *h, AgentOps *ops, int *at, const CurlResult *cr) 
         free(note);
         log_msg(LOG_WARN, "provider %s: HTTP %d from %s, going on with %s", h->cfg.provider, cr->status, was, to);
         h->turn_model = to;
+        set_terms(h);
         return 1;
     }
     return 0;
@@ -2021,6 +2199,10 @@ static int http_run(AgentOps *ops, const char *prompt) {
     const char *root = ops->root ? ops->root : ".";
     h->subagent = ops->subagent;
     h->turn_model = ops->model;
+    h->other_model = ops->model && strcmp(ops->model, h->cfg.default_model);
+    h->asked_effort = ops->effort;
+    h->ultra = ops->ultrathink > 1;
+    set_terms(h);
     ops->turn_limit = budget_limit(h, model_now(h));
     if (ops->turn_limit) return -1;
     pthread_mutex_lock(&h->hx);
@@ -2036,6 +2218,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
     h->hist_gen++;
     pthread_mutex_unlock(&h->hx);
     maybe_autocompact(h, ops);
+    tell_ultra(h, ops);
     refresh_system(h, ops, root);
     tell_skills(h, ops, 1);
     tell_plan(h, ops, 1, 0);
@@ -2051,6 +2234,10 @@ static int http_run(AgentOps *ops, const char *prompt) {
         }
         ops->turn_limit = budget_limit(h, model_now(h));
         if (ops->turn_limit) return -1;
+        if (ops->effort != h->asked_effort) {       /* a skill was loaded that asks for another */
+            h->asked_effort = ops->effort;
+            set_terms(h);
+        }
         JVal *req = build_request(h);
         char *payload = j_dump(req);
         j_free(req);
@@ -2079,15 +2266,15 @@ static int http_run(AgentOps *ops, const char *prompt) {
                 break;
             }
             if (rc == 0 && !(ops->cancel && *ops->cancel) &&
-                adapt_limit_field(h, &s, &cr)) {
-                log_msg(LOG_INFO, "provider %s: endpoint rejects the output "
-                        "limit field, adapting", h->cfg.provider);
+                (adapt_thinking(h, model_now(h), h->msgs, &s, &cr) || adapt_limit_field(h, &s, &cr))) {
+                log_msg(LOG_INFO, "provider %s: the endpoint rejects a field, "
+                        "adapting", h->cfg.provider);
                 stream_clear_turn(&s);
                 free(payload);
                 req = build_request(h);
                 payload = j_dump(req);
                 j_free(req);
-                attempt--;      /* not a failure; bounded by LimitField */
+                attempt--;      /* not a failure; each field can go only once */
                 continue;
             }
             int transient = status_retryable(cr.status) ||
@@ -2198,7 +2385,8 @@ static int http_run(AgentOps *ops, const char *prompt) {
 
         ops->turns++;
         int had_tools = s.ntool > 0;
-        int cut_off = !strcmp(s.stop, "max_tokens") || !strcmp(s.stop, "length");
+        int cut_off = !strcmp(s.stop, "max_tokens") || !strcmp(s.stop, "length") ||
+                      !strcmp(s.stop, "model_context_window_exceeded");
         stream_free(&s);
 
         if (interrupted || (ops->cancel && *ops->cancel)) return -1;
@@ -2294,6 +2482,26 @@ void provider_context_stats(Provider *p, JVal *out) {
     j_obj_set(out, "last_dropped", j_num((double)h->last_dropped));
     j_obj_set(out, "last_shortened", j_num((double)h->last_shortened));
     pthread_mutex_unlock(&h->hx);
+}
+
+int provider_effort(Provider *p, EffortTerms *t) {
+    HttpCtx *h = http_ctx(p);
+    memset(t, 0, sizeof *t);
+    if (!h) return 0;
+    EffortAsk q = { .cfg = &h->cfg, .url = h->url, .model = h->cfg.default_model,
+                    .openai = h->dialect != PROV_DIALECT_ANTHROPIC, .subagent = h->subagent };
+    effort_terms(&q, t);
+    return t->level;
+}
+
+int provider_effort_now(Provider *p) {
+    HttpCtx *h = http_ctx(p);
+    if (!h) return 0;
+    pthread_mutex_lock(&h->hx);
+    int known = h->terms.max_out > 0, level = h->terms.level;
+    pthread_mutex_unlock(&h->hx);
+    EffortTerms t;
+    return known ? level : provider_effort(p, &t);
 }
 
 JVal *provider_structured(Provider *p) {
