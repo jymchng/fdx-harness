@@ -183,7 +183,7 @@ static void test_permissions_and_modes(void) {
     CHECK(strcmp(job_label, "%3 exit 7 · sleep 5") == 0);
     CHECK(strcmp(ux_perm_label(UX_PERM_YES), "Yes") == 0);
     CHECK(strstr(ux_perm_label(UX_PERM_YES_SESSION), "session") != NULL);
-    CHECK(strstr(ux_perm_label(UX_PERM_YES_PROJECT), "from this project") != NULL);
+    CHECK(strstr(ux_perm_label(UX_PERM_YES_PROJECT), "(this project)") != NULL);
     CHECK(strstr(ux_perm_label(UX_PERM_YES_AUTO), "auto mode") != NULL);
     CHECK(strcmp(ux_perm_label(UX_PERM_NO), ux_perm_label(UX_PERM_NO)) == 0);
     /* file edits keep three options; exec dialogs add project + auto */

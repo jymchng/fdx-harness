@@ -1,0 +1,30 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.129[0m
+[1m[36m █  ✻   █  [0m[90msession-7544b536 ●[39m
+[1m[36m ▜██████▛  [0;2m[90m~/project[0m
+
+[1m> [0mplease run make -n x
+
+[1m[36m● [0mI'll run make -n x in the project directory. This needs your approval.
+[1m[36m⏺ [39mWorking[0;2m[90m  ·[0m
+[2m[90m  ⎿ Running command[0m
+[2m[90m· Saved permission rule Bash(make -n x) to ~/project/.fdx/settings.local.json[0m
+[1m[31m⏺ Ran make -n x · exit 2  ✗[0m
+[31m  ⎿ Error: exit 2[39m
+[31m    make: *** No rule to make target 'x'.  Stop.[39m
+[2m[90m    … +1 lines (ctrl+o to expand)[0m
+
+[1m[36m● [0mCommand output:
+
+  Anything above is the raw command output. Ask me to run a fi
+
+
+
+
+
+
+[36m✽ Cogitating… (0s) · ↓ 20 tokens[39m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m
+[2m[90m  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt · 1 background task[0m

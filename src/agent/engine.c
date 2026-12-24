@@ -917,6 +917,12 @@ static int eng_skill_tool(EngCtx *c, const char *args, char **out, size_t *outle
     return 0;
 }
 
+/* search tools leave out what a rule denies to read */
+static int eng_hidden(void *ud, const char *rel) {
+    EngCtx *c = ud;
+    return perm_read_denied(c->cfg, a_root(c), rel);
+}
+
 static int eng_tool_inner(void *ud, const char *name, const char *p, const char *q,
                     const char *r, char **out, size_t *outlen, int *fail) {
     EngCtx *c = ud;
@@ -989,6 +995,17 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
      * would auto-accept; ask forces a prompt; allow skips it. With no
      * matching rule the mode/class behaviour below applies. */
     PermDecision pd = perm_evaluate_in(c->cfg, a_root(c), name, p ? p : "");
+    /* a move or copy writes to its second path */
+    const char *target = p;
+    if ((!strcmp(name, "fs.move") || !strcmp(name, "fs.copy")) && q && *q) {
+        PermDecision to = perm_evaluate_in(c->cfg, a_root(c), name, q);
+        PermDecision from = perm_read_denied(c->cfg, a_root(c), p) ? PERM_DENY : pd;
+        if (from == PERM_DENY || to == PERM_DENY) pd = PERM_DENY;
+        else if (from == PERM_ASK || to == PERM_ASK) pd = PERM_ASK;
+        else if (from != to) pd = PERM_NONE;
+        if (!perm_writes_protected(name, p, a_root(c))) target = q;
+    }
+    int guarded = perm_writes_protected(name, target, a_root(c));
     if (pd == PERM_DENY) {
         *fail = 1;
         *out = xstrdup("Operation denied by a permission rule.");
@@ -1045,7 +1062,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                        perm_command_inside(p ? p : "", a_root(c))) ||
                       (!destructive && !network && perm_allows(c->cfg, cls));
         if (pd == PERM_ALLOW && !destructive) allowed = 1;
-        if (pd == PERM_ASK) allowed = 0;
+        if (pd == PERM_ASK || guarded) allowed = 0;
         int always_ok = mgr_always_allows(c->mgr, remember_key);
         if (pd == PERM_ASK) always_ok = 0;   /* ask always prompts */
         if (!allowed && !always_ok) {
@@ -1082,7 +1099,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                         cls == PC_READ ? "inspect" :
                         !strcmp(name, "create") ? "create" :
                         !strcmp(name, "delete") ? "delete" : "modify",
-                        cls == PC_READ ? "" : "the file ", p);
+                        cls == PC_READ ? "" : "the file ", target);
+                if (target != p) sb_addf(&reason, " Its content comes from %s.", p);
+                if (guarded) sb_add(&reason, " Other programs run or trust what is in it.");
             }
             /* Show the pending change itself, like the reference: content
              * for a create/write, removed and added lines for an edit. */
@@ -1098,7 +1117,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                     preview = perm_approval_preview(q, r);
             }
             char *feedback = NULL;
-            int ok = request_approval(c, name, title, p, reason.s, preview,
+            int ok = request_approval(c, name, title, target, reason.s, preview,
                                       destructive, remember_key, &feedback);
             free(preview);
             free(remember_key);
@@ -1165,6 +1184,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     /* --- execute --- */
     ProcMgr *pm = a->mgr->eng ? engine_procmgr(a->mgr->eng) : NULL;
     ToolResult tr = { 0 };
+    tools_set_hidden(c->cfg->perm_deny.n ? eng_hidden : NULL, c);
     if (!strcmp(name, "list")) tr = tool_list_dir(root, p);
     else if (!strcmp(name, "read")) tr = tool_read_file(root, p);
     else if (!strcmp(name, "search")) tr = tool_search_content(root, p, NULL);
@@ -1319,6 +1339,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         }
     }
     else tr = tr_err("unknown tool '%s'", name);
+    tools_set_hidden(NULL, NULL);
 
     if (a->cancel) {
         record_tool_call(c, name, p ? p : "", TI_CANCELLED, "cancelled");

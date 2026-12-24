@@ -37,9 +37,9 @@ int main(void) {
     config_perm_add(&cfg.perm_ask,   "Bash(whoami)",  PERM_SRC_RUNTIME);
     config_perm_add(&cfg.perm_deny,  "WebFetch",      PERM_SRC_RUNTIME);
     config_perm_add(&cfg.perm_deny,  "WebSearch",     PERM_SRC_RUNTIME);
-    /* project/dir scope: what "always allow access to <dir>" writes */
+    /* project scope: what "don't ask again (this project)" writes */
     char dirrule[400];
-    snprintf(dirrule, sizeof dirrule, "Bash(*%s*)", proj);
+    snprintf(dirrule, sizeof dirrule, "Bash(mkdir -p %s/scoped-dir)", proj);
     config_perm_add(&cfg.perm_allow, dirrule, PERM_SRC_RUNTIME);
 
     AgentMgr mgr;
@@ -114,8 +114,8 @@ int main(void) {
     unlink("/tmp/fdx-test-perm-outside");
     free(out);
 
-    /* project/dir allow: a command mentioning the project dir runs without
-     * a prompt, while an unrelated path is still not covered by that rule */
+    /* the saved command runs without a prompt; another one that names the
+     * same directory does not */
     char scoped[400], scopeddir[300];
     snprintf(scoped, sizeof scoped, "mkdir -p %s/scoped-dir", proj);
     snprintf(scopeddir, sizeof scopeddir, "%s/scoped-dir", proj);
@@ -125,7 +125,52 @@ int main(void) {
     CHECK(rc == 0);
     CHECK(access(scopeddir, F_OK) == 0);
     free(out);
-    CHECK(perm_evaluate(&cfg, "run", "mkdir -p /elsewhere/dir") != PERM_ALLOW);
+    snprintf(scoped, sizeof scoped, "mkdir -p %s/other-dir", proj);
+    CHECK(perm_evaluate(&cfg, "run", scoped) != PERM_ALLOW);
+
+    /* what other programs run is not covered by an allow rule for files */
+    config_perm_add(&cfg.perm_allow, "Write", PERM_SRC_RUNTIME);
+    cfg.auto_approve_writes = 1;
+    snprintf(cmd, sizeof cmd, "mkdir -p %s/.git/hooks %s/sub; ln -s ../.git/hooks %s/sub/h", proj, proj, proj);
+    system(cmd);
+    static const char *const GUARDED[] = {
+        ".git/hooks/pre-commit", "./.git/hooks/pre-commit", "sub/../.git/hooks/pre-commit",
+        "sub/h/pre-commit", ".bashrc", ".fdx/settings.json", ".mcp.json",
+    };
+    for (size_t i = 0; i < sizeof GUARDED / sizeof GUARDED[0]; i++) {
+        char at[400];
+        snprintf(at, sizeof at, "%s/%s", proj, GUARDED[i]);
+        out = NULL;
+        rc = engine_tool_execute(&e, "lead", "write", GUARDED[i], "x", NULL, &out, err, sizeof err);
+        CHECK(rc == -1);
+        CHECK(access(at, F_OK) != 0);
+        unlink(at);
+        free(out);
+    }
+    out = NULL;
+    rc = engine_tool_execute(&e, "lead", "write", "sub/plain.txt", "x", NULL, &out, err, sizeof err);
+    CHECK(rc == 0);
+    free(out);
+
+    /* a denied file stays unread however it is spelled, and out of searches */
+    snprintf(cmd, sizeof cmd, "echo MARK-secret > %s/.env; echo MARK-plain > %s/open.txt; "
+                              "ln -s ../.env %s/sub/link", proj, proj, proj);
+    system(cmd);
+    config_perm_add(&cfg.perm_deny, "Read(./.env)", PERM_SRC_RUNTIME);
+    static const char *const SPELLED[] = { "./.env", ".env", "sub/../.env", ".//.env", "sub/link" };
+    for (size_t i = 0; i < sizeof SPELLED / sizeof SPELLED[0]; i++) {
+        out = NULL;
+        rc = engine_tool_execute(&e, "lead", "read", SPELLED[i], NULL, NULL, &out, err, sizeof err);
+        CHECK(rc == -1 && !(out && strstr(out, "MARK")));
+        free(out);
+    }
+    out = NULL;
+    rc = engine_tool_execute(&e, "lead", "search", "MARK", NULL, NULL, &out, err, sizeof err);
+    CHECK(rc == 0 && out && strstr(out, "MARK-plain") && !strstr(out, "MARK-secret"));
+    free(out);
+    CHECK(perm_evaluate_in(&cfg, proj, "run", "cat .env") == PERM_DENY);
+    CHECK(perm_evaluate_in(&cfg, proj, "run", "echo a; head -1 < sub/../.env") == PERM_DENY);
+    CHECK(perm_evaluate_in(&cfg, proj, "run", "cat open.txt") != PERM_DENY);
 
     /* the read-only network tool goes through the same deny rules (no
      * request is made: the rule stops it before execution) */
