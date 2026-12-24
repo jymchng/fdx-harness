@@ -19,6 +19,9 @@ void tr_free(ToolResult *t);
    symlink-safe when the target exists. Returns 0 and sets *abs_out (malloc'd)
    on success. */
 int tools_validate_path(const char *root, const char *rel, char **abs_out);
+/* Files the search tools must pass over on this thread (paths below the root,
+ * NULL: none): what a rule denies to read must not show up in a search. */
+void tools_set_hidden(int (*hidden)(void *ud, const char *rel), void *ud);
 
 ToolResult tool_list_dir(const char *root, const char *rel);
 ToolResult tool_read_file(const char *root, const char *rel);

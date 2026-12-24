@@ -43,6 +43,10 @@ long fs_size(const char *path);
 int  fs_read_file(const char *path, char **out, size_t *len);   /* 0 = ok, NUL terminated */
 int  fs_write_file(const char *path, const char *data, size_t len);
 int  fs_mkdir_p(const char *path);
+/* Conversations, prompts and logs live below ~/.local/state/fdx and
+ * ~/.local/share/fdx: make both folders the user's alone (0700), also those
+ * an earlier version left open. */
+void  fs_private_state(void);
 char **fs_list_dir(const char *path, size_t *count);            /* sorted entry names, dirs get '/' suffix */
 char **fs_walk_files(const char *root, size_t *count, size_t max_files); /* sorted relative paths */
 int  fs_skip_dir(const char *name);        /* 1 = build output / VCS metadata directory */
