@@ -183,7 +183,7 @@ def run_session(steps, final_wait=1.5):
     }
     # generous budgets for steps whose content needs an approval round-trip
     budget = {"created2": 14.0, "ran": 14.0, "runapproval": 10.0,
-              "longapproval": 10.0, "hugeapproval": 10.0,
+              "longapproval": 30.0, "hugeapproval": 45.0,
               "approval": 10.0, "created": 8.0}
     rc = None
     for keys, wait, tag in steps:
@@ -286,6 +286,7 @@ def main():
     expect("longapproval", "last-word")
     expect("hugeapproval", "Do you want to proceed?")
     expect("hugeapproval", "more lines not shown here")
+    expect("hugeapproval", "No, tell fdx what to do differently")
     expect("bang", "\u23bf hi there")
     expect("bangpipe", "X  Y")                      # quotes and pipe intact
     expect("bangpipe", "oops")                      # stderr is captured

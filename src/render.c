@@ -2570,8 +2570,8 @@ static void draw_approval(App *ap, int y0, int rows) {
         SegLines sl;
         wrap_text(t->appr_target, W - 2, "", FG_DEFAULT, 0, "", FG_DEFAULT, 0,
                   FG_DEFAULT, 0, &sl);
-        size_t room = ymax - y > 12 ? (size_t)(ymax - y - 11) : 1;
-        size_t shown = sl.n <= room ? sl.n : room > 1 ? room - 1 : 0;
+        size_t room = ymax - y > 18 ? (size_t)(ymax - y - 16) : 2;   /* 16: reason and options */
+        size_t shown = sl.n <= room ? sl.n : room - 1;
         for (size_t i = 0; i < shown; i++, y++) {
             int x = 1;
             for (size_t s = 0; s < sl.lines[i].n; s++) {
