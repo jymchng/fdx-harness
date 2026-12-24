@@ -270,14 +270,18 @@ static const char *class_to_posix(const char *p, int multi, Sb *out, const char 
     return *p ? p + 1 : p;
 }
 
+static const char LINE_BREAK[] = "a line break in the pattern needs multiline: true";
+
 /* The pattern as regcomp() reads it. NULL with *why: what it cannot say, ""
- * when it is wrong. */
+ * when it is wrong, or LINE_BREAK. */
 static char *to_posix(const char *p, int multi, int *icase, const char **why) {
     Sb out; sb_init(&out);
     *why = NULL;
     if (!strncmp(p, "(?i)", 4)) { *icase = 1; p += 4; }
     int atom = 0;                       /* something a repetition can stand behind */
     while (*p && !*why) {
+        /* as in ripgrep: an error, because it would never match */
+        if (!multi && (*p == '\n' || (*p == '\\' && p[1] == 'n'))) { *why = LINE_BREAK; break; }
         if (*p == '[') { p = class_to_posix(p, multi, &out, why); atom = 1; continue; }
         if (*p == '\\') {
             char c = p[1];
@@ -506,6 +510,7 @@ static char *search_built_in(Grep *g, const char *pattern) {
                         g->o->type);
     int icase = g->o->case_insensitive;
     char *posix = to_posix(pattern, g->o->multiline, &icase, &why);
+    if (why == LINE_BREAK) return xstrdupf("invalid regular expression: %s", why);
     if (!posix)
         return *why ? xstrdupf("invalid regular expression: %s needs ripgrep, which is not installed", why)
                     : xstrdupf("invalid regular expression: %s (a brace, bracket or parenthesis meant as "
