@@ -344,15 +344,13 @@ static void test_fdxsession_ssh(Config *cfg) {
 
     /* The ssh argv carries the forward but no credentials. */
     char proc[64], cmd[8192] = "";
-    snprintf(proc, sizeof proc, "/proc/%d/cmdline", (int)ssh_pid);
-    FILE *pf = fopen(proc, "rb");
+    snprintf(proc, sizeof proc, "ps -ww -o args= -p %d", (int)ssh_pid);
+    FILE *pf = popen(proc, "r");
     CHECK(pf != NULL);
     if (pf) {
         size_t got = fread(cmd, 1, sizeof cmd - 1, pf);
         cmd[got] = 0;
-        /* /proc cmdline is NUL-separated; flatten it for strstr. */
-        for (size_t k = 0; k + 1 < got; k++) if (cmd[k] == 0) cmd[k] = ' ';
-        fclose(pf);
+        pclose(pf);
         CHECK(strstr(cmd, "-L") != NULL);
         CHECK(strstr(cmd, "-R") == NULL);
         CHECK(strstr(cmd, "StreamLocalBindUnlink=no") != NULL);
