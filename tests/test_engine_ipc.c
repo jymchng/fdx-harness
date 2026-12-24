@@ -166,13 +166,16 @@ static void test_added_dirs(SessionManager *m, const char *id) {
     fprintf(stderr, "== added folders ==\n");
     char sock[700], err[400] = "";
     session_socket_path(&m->rt, id, sock, sizeof sock);
-    system("mkdir -p /tmp/fdx-test-engine-lib");
-    char *lib = realpath("/tmp/fdx-test-engine-lib", NULL), *line = xstrdupf("%s\n", lib);
+    char *made = path_join(ROOT, "lib");         /* beside the project */
+    CHECK(fs_mkdir_p(made) == 0);
+    char *lib = realpath(made, NULL), *line = xstrdupf("%s\n", lib);
     TuiSession *a = tui_new(id, PROJ, "", 0), *b = tui_new(id, PROJ, "", 0);
     CHECK(tui_attach(a, sock, err, sizeof err) == 0 && a->is_controller && !a->dirs);
     CHECK(tui_attach(b, sock, err, sizeof err) == 0 && !b->is_controller);
     CHECK(tui_change_dir_list(b, 1, lib, err, sizeof err) == -1 && *err);     /* only looks on */
-    CHECK(tui_change_dir_list(a, 1, "../fdx-test-engine-lib", err, sizeof err) == 0);
+    int rc = tui_change_dir_list(a, 1, "../lib", err, sizeof err);
+    if (rc) fprintf(stderr, "the folder was not added: %s\n", err);
+    CHECK(rc == 0);
     CHECK(a->dirs && !strcmp(a->dirs, line));
     CHECK(tui_change_dir_list(a, 1, lib, err, sizeof err) == 1 && strstr(err, "already"));
     CHECK(tui_change_dir_list(a, 1, "/nowhere/at/all", err, sizeof err) == -1 && strstr(err, "does not exist"));
@@ -189,6 +192,7 @@ static void test_added_dirs(SessionManager *m, const char *id) {
     tui_free(b);
     free(line);
     free(lib);
+    free(made);
 }
 
 /* ---- attaching in the middle of a turn ----
