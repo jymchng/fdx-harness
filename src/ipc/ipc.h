@@ -48,6 +48,9 @@ int  sock_connect(const char *path, int timeout_ms);
 int  sock_set_nonblock(int fd, int on);
 /* peer credentials (PRD 15.2): 0 ok; uid/gid of the connected peer */
 int  sock_peer_uid(int fd, uid_t *uid_out, gid_t *gid_out);
+/* 1 only when the kernel says the peer runs as `want`; 0 when it does not
+ * say, so a check with this fails closed */
+int  sock_peer_is(int fd, uid_t want);
 /* safe unlink: only when the path is a socket owned by us */
 int  sock_unlink_own(const char *path);
 
