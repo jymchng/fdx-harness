@@ -243,7 +243,11 @@ This confirms the stdio framing is **one JSON object per line**, not
   methods). Disable/enable persist to `<project>/.fdx/settings.local.json`
   (`disabledMcpServers`) through an atomic merge that keeps every other key;
   `FDX_MCP_PERSIST=0` keeps it session-only. `disabledMcpServers` /
-  `enabledMcpServers` are also honoured when loading settings.
+  `enabledMcpServers` are also honoured when loading settings; a project's
+  files cannot enable what the user's settings (or `$FDX_SETTINGS`) disable.
+  `allowedMcpServers` and `deniedMcpServers` (`serverName`, `serverCommand`)
+  of all files count together; a blocked server cannot be enabled or
+  reconnected in `/mcp`.
 - MCP tools are declared to the model as `mcp__<server>__<tool>`, after fdx's
   own tools, in both API dialects. The list is read again at the start of each
   prompt, so a server that was reconnected, disabled or enabled counts from the
@@ -264,7 +268,7 @@ This confirms the stdio framing is **one JSON object per line**, not
   once/session/project/auto or deny with feedback, and a failed call is
   summarized inline. Tool results are flattened with type labels (text,
   resource link, embedded resource, image/audio not rendered, unknown types,
-  structured content) and capped at 16 KiB with a truncation notice.
+  structured content) and capped at 50,000 characters with a truncation notice.
   Tool/resource/prompt discovery is exposed over session IPC (`tool.list`,
   `mcp.resources`, `mcp.prompts`, `mcp.status`) and the `/mcp` report lists
   prompt rows too. `mcp.prompt.get` runs a prompt

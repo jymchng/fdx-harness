@@ -1,0 +1,22 @@
+✻ fdx / Resume a conversation                        2 saved
+  ❯ session-c4fb19f1
+      plan                                 just now · 2 msgs
+    session-0ce195a7
+      plan                                 just now · 2 msgs
+
+
+
+
+
+
+
+
+
+
+
+
+  ⎿ Hello from the stand-in. You said: second
+Filter: plan
+enter resume · ctrl+r rename · ctrl+d archive · ctrl+a archi
+
+  type to filter · ↑↓ select · enter resume · ctrl+r rena...

@@ -354,6 +354,52 @@ static void test_empty(void) {
     CHECK(strcmp(out, "a_b_c_d") == 0);
 }
 
+/* Which servers may run: the person's switch, and the lists of every file. */
+static void test_server_lists(void) {
+    static const struct { const char *user, *project; int runs_a, runs_b; } CASES[] = {
+        /* a project cannot enable what the person disabled, in a list or in the entry */
+        { "{\"disabledMcpServers\":[\"a\"]}", "{\"enabledMcpServers\":[\"a\"],%s}", 0, 1 },
+        { "{\"mcpServers\":{\"a\":{\"command\":\"y\",\"disabled\":true}}}", "{%s}", 0, 1 },
+        /* its own it can */
+        { "{}", "{\"disabledMcpServers\":[\"a\"],%s}", 0, 1 },
+        { "{}", "{%s}", 1, 1 },
+        { "{\"mcpServers\":{\"a\":{\"type\":\"http\",\"url\":\"http://x\"}}}", "{%s}", 1, 1 },
+        { "{\"deniedMcpServers\":[{\"serverName\":\"a\"}]}", "{\"enabledMcpServers\":[\"a\"],%s}", 0, 1 },
+        { "{\"deniedMcpServers\":[{\"serverCommand\":[\"x\",\"1\"]}]}", "{%s}", 0, 1 },
+        { "{\"deniedMcpServers\":[{\"serverCommand\":[\"x\"]}]}", "{%s}", 1, 1 },
+        { "{\"allowedMcpServers\":[]}", "{%s}", 0, 0 },
+        { "{\"allowedMcpServers\":[{\"serverName\":\"b\"}]}", "{%s}", 0, 1 },
+        { "{\"allowedMcpServers\":[{\"serverUrl\":\"*\"}]}", "{%s}", 0, 0 },
+        /* with a command in the list, a name is not enough */
+        { "{\"allowedMcpServers\":[{\"serverName\":\"b\"},{\"serverCommand\":[\"x\",\"1\"]}]}", "{%s}", 1, 0 },
+        { "{\"allowedMcpServers\":[{\"serverName\":\"a\"}],\"deniedMcpServers\":[{\"serverName\":\"a\"}]}", "{%s}", 0, 0 },
+        { "{\"allowedMcpServers\":[{\"serverName\":\"a\"}]}", "{\"allowedMcpServers\":[{\"serverName\":\"b\"}],%s}", 1, 1 },
+    };
+    for (size_t i = 0; i < sizeof CASES / sizeof *CASES; i++) {
+        reset_dirs();
+        char text[1024];
+        snprintf(text, sizeof text, CASES[i].project,
+                 "\"mcpServers\":{\"a\":{\"command\":\"x\",\"args\":[\"1\"]},\"b\":{\"command\":\"z\"}}");
+        write_text(USER_SETTINGS, CASES[i].user);
+        write_text(PROJ_SETTINGS, text);
+        McpSet *m = mcp_set_new();
+        CHECK(mcp_config_load(m, PROJ) == 2);
+        McpServerCfg *a = find_cfg(m, "a"), *b = find_cfg(m, "b");
+        if (!a || !b || a->disabled == CASES[i].runs_a || b->disabled == CASES[i].runs_b) {
+            fprintf(stderr, "server lists %zu: a %d, b %d\n", i, a ? !a->disabled : -1, b ? !b->disabled : -1);
+            fails++;
+        }
+        /* and /mcp does not start a blocked one either */
+        if (a && a->blocked) {
+            char err[200];
+            CHECK(mcp_set_disabled(m, "a", 0, 500, err, sizeof err) != 0 && strstr(err, "blocked"));
+            CHECK(mcp_reconnect(m, "a", 500, err, sizeof err) != 0 && strstr(err, "blocked"));
+        }
+        mcp_set_free(m);
+    }
+    reset_dirs();
+}
+
 static void test_persist_disabled(void) {
     reset_dirs();
     write_text(LOCAL_SETTINGS,
@@ -601,6 +647,7 @@ int main(void) {
     test_long_name();
     test_empty();
     test_persist_disabled();
+    test_server_lists();
     test_parallel_calls();
     test_cancel_call();
     test_same_id();

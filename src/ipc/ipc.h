@@ -71,16 +71,17 @@ IpcServer *ipc_server_new(const char *socket_path, size_t max_msg,
 int   ipc_server_start(IpcServer *srv);
 /* one poll iteration (timeout_ms); drains inbound, flushes outbound */
 void  ipc_server_poll(IpcServer *srv, int timeout_ms);
-/* enqueue frame to client. 0 = queued, 1 = dropped (queue full, backpressure),
+/* enqueue a response. 0 = queued, 1 = dropped (too large, or far behind),
  * -1 = client gone */
 int   ipc_server_send(IpcSrvClient *cl, const char *payload, size_t len);
 void  ipc_server_close_client(IpcSrvClient *cl);
 void  ipc_server_stop(IpcServer *srv);      /* closes all + unlinks socket file */
 void  ipc_server_free(IpcServer *srv);
 size_t ipc_server_client_count(IpcServer *srv);
-/* send to every client where filter(ud2, cl) != 0 (filter NULL = all) */
+/* send to every client where filter(ud2, cl) != 0 (filter NULL = all);
+ * `event` decides whether it may be dropped for a slow one */
 typedef int (*IpcClientFilter)(void *ud2, IpcSrvClient *cl);
-void  ipc_server_broadcast(IpcServer *srv, const char *payload, size_t len,
+void  ipc_server_broadcast(IpcServer *srv, const char *event, const char *payload, size_t len,
                            IpcClientFilter filter, void *ud2);
 
 /* client handle accessors */

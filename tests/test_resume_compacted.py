@@ -313,24 +313,58 @@ def terminal(w, sid):
     w.fdx("trust", "grant", w.proj)
     for flags, shown, mode in (((), b"plan mode on", "plan"),
                                (("--permission-mode=acceptEdits",), b"accept edits on", "acceptEdits")):
-        pid, fd = pty.fork()
-        if not pid:
-            os.chdir(w.proj)
-            os.execve(FDX, [FDX, "--resume", sid, *flags], dict(w.env, TERM="xterm-256color"))
-        out, end = b"", time.time() + 15
-        while time.time() < end and shown not in out:
-            if select.select([fd], [], [], .2)[0]:
-                try:
-                    out += re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", os.read(fd, 65536))
-                except OSError:
-                    break
-        check(shown in out, "the terminal shows " + mode, out[-400:])
-        os.kill(pid, signal.SIGKILL)
-        os.waitpid(pid, 0)
-        os.close(fd)
+        on_screen(w, shown, "--resume", sid, *flags)
         w.attach(sid)
         check(w.mode == mode, "and the session is in it", w.mode)
         w.detach()
+
+
+def on_screen(w, shown, *args):
+    """The terminal is started with these arguments and killed when it shows that."""
+    pid, fd = pty.fork()
+    if not pid:
+        os.chdir(w.proj)
+        os.execve(FDX, [FDX, *args], dict(w.env, TERM="xterm-256color"))
+    out, end = b"", time.time() + 15
+    while time.time() < end and shown not in out:
+        if select.select([fd], [], [], .2)[0]:
+            try:
+                out += re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", os.read(fd, 65536))
+            except OSError:
+                break
+    check(shown in out, "the terminal shows %r" % shown, out[-400:])
+    os.kill(pid, signal.SIGKILL)
+    os.waitpid(pid, 0)
+    os.close(fd)
+
+
+def fork(w):
+    """A copy begins with the summary, and takes the todos and the mode along."""
+    sid = w.create()
+    w.attach(sid)
+    for t in ("alpha-word", "beta-word", "gamma-word"):
+        w.say(t)
+    w.compact()
+    w.say("TODO-PLEASE")
+    todos = w.ask("todo.list")
+    check("paint the door" in json.dumps(todos), "a list of todos", todos)
+    w.fdx("-p", "delta-word", "--resume", sid, "--fork-session", "--session-id", "aaaaaaaa")
+    check(last() == [summary(), "beta-word", "gamma-word", "delta-word"], "what the copy knows", last())
+    w.say("after-word")
+    check(last() == [summary(), "beta-word", "gamma-word", "after-word"], "the original goes on alone", last())
+    w.fdx("trust", "grant", w.proj)
+    # as documented, plan mode is the one that a fork does not resume
+    for copy, mode, shown, want in (("bbbbbbbb", "acceptEdits", b"accept edits on", "acceptEdits"),
+                                    ("cccccccc", "plan", b"manual mode on", "default")):
+        w.ask("session.set_mode", mode=mode)
+        w.detach()
+        on_screen(w, shown, "--resume", sid, "--fork-session", "--session-id", copy)
+        w.attach(copy)
+        check(w.mode == want, "the mode of a copy made in " + mode, w.mode)
+        check(w.ask("todo.list") == todos, "the todos of the copy", w.ask("todo.list"))
+        w.detach()
+        w.attach(sid)
+        check(w.mode == mode, "the original keeps its mode", w.mode)
 
 
 def killed(w):
@@ -359,7 +393,7 @@ def automatic(w):
     check("turn-0 " not in json.dumps(seen[-1]) and "SUMMARY-" in json.dumps(seen[-1]), "the summary is kept")
 
 
-TESTS = [twice_in_a_row, compacted_again, rewind, other_model, clear, killed, automatic, the_rest]
+TESTS = [twice_in_a_row, compacted_again, rewind, other_model, clear, fork, killed, automatic, the_rest]
 
 
 def main():

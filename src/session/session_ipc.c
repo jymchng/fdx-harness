@@ -565,6 +565,9 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         } else if (mode == AGM_BYPASS && s->cfg.perm_disable_bypass) {
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "denied", "bypass permissions is disabled by settings");
+        } else if (mode == AGM_AUTO && s->cfg.perm_disable_auto) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "denied", "auto mode is disabled by settings");
         } else {
             mgr_set_mode(&s->mgr, mode);
             if (s->eng) engine_terms_save(s->eng);

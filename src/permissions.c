@@ -1630,6 +1630,53 @@ int perm_reads_unasked(const Config *cfg, const char *root, const char *command)
     return ok;
 }
 
+int perm_may_read_outside(const char *root, const char *command) {
+    if (!command || !*command) return 0;
+    if (!root || !*root || strlen(command) > 10000) return 1;
+    ShellLine l;
+    shell_split(command, &l);
+    char *dir = leading_cd(&l, root);
+    int outside = l.opaque;
+    for (size_t i = 0; i < l.nr && !outside; i++)
+        outside = !l.r[i].write && strncmp(l.r[i].s, "/dev/", 5) &&
+                  (l.r[i].dyn || dir || !perm_path_inside(root, l.r[i].s));
+    for (size_t i = dir ? 1 : 0; i < l.n && !outside; i++) {
+        const ShellCmd *c = &l.c[i];
+        const char *cmd = c->nw ? c->w[0].s : "";
+        /* after another change of directory the words say too little */
+        if (!strcmp(cmd, "cd") || !strcmp(cmd, "pushd") || !strcmp(cmd, "popd"))
+            outside = i + 1 < l.n || c->nw < 2;
+        if (!outside) outside = !moved_inside(c, 1, root, dir, 0);
+    }
+    free(dir);
+    shell_line_free(&l);
+    return outside;
+}
+
+int perm_is_settings_file(const char *root, const char *path) {
+    if (!path || !*path || strlen(path) >= PATH_MAX) return 0;
+    char *full = path[0] == '/' ? xstrdup(path) : path_join(root ? root : ".", path);
+    char real[PATH_MAX];
+    int hit = 0;
+    for (int links = 0; links < 2 && !hit; links++) {       /* its name, then what it leads to */
+        const char *p = full;
+        if (links) {
+            if (!realpath(full, real)) break;
+            p = real;
+        }
+        char *norm = path_normalize(p);
+        const char *base = strrchr(norm, '/');
+        if (base && (!strcasecmp(base, "/settings.json") || !strcasecmp(base, "/settings.local.json"))) {
+            size_t n = (size_t)(base - norm);
+            hit = (n >= 4 && !strncasecmp(base - 4, ".fdx", 4)) ||
+                  (n >= 7 && !strncasecmp(base - 7, ".claude", 7));
+        }
+        free(norm);
+    }
+    free(full);
+    return hit;
+}
+
 /* ---- Cd(path): where /cd may go ---- */
 
 /* the whole path, piece by piece: `*` is one piece, `**` any number */

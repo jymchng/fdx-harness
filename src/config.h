@@ -81,6 +81,13 @@ typedef struct {
     unsigned cp;
 } KeyBindingDef;
 
+/* A setting that restricts something and that fdx does not follow. */
+#define FDX_MAX_UNREAD 32
+typedef struct UnreadSetting {
+    const char *name, *instead;        /* static */
+    char file[256];
+} UnreadSetting;
+
 typedef struct Config {
     char theme[32];
     char statusline[256];          /* footer template, empty = the mode line */
@@ -160,6 +167,13 @@ typedef struct Config {
     char perm_default_mode[24];        /* permissions.defaultMode / --permission-mode:
                                           manual|acceptEdits|plan|auto|dontAsk|bypassPermissions */
     int  perm_disable_bypass;          /* permissions.disableBypassPermissionsMode */
+    int  perm_disable_auto;            /* disableAutoMode, also under permissions */
+    int  perm_deny_prompts;            /* permissions.denyInsteadOfPrompting */
+    int  perm_block_reads;             /* permissions.blockReadsOutsideWorkingDirectories */
+    int  perm_block_writes;            /* permissions.blockWritesOutsideWorkingDirectories */
+    int  sandbox_enabled, sandbox_required;   /* sandbox.enabled, sandbox.failIfUnavailable */
+    int  nunread;                      /* may be more than are kept */
+    UnreadSetting unread[FDX_MAX_UNREAD];
     PermRuleSet perm_allow;            /* permissions.allow rules */
     PermRuleSet perm_deny;             /* permissions.deny rules */
     PermRuleSet perm_ask;              /* permissions.ask rules */
@@ -199,6 +213,12 @@ enum {
     CONFIG_SCOPE_LOCAL,
     CONFIG_SCOPE_ENV,
 };
+
+/* Name the settings that restrict something and have no effect in fdx, one
+ * line each with the file and what to do instead. Returns how many. */
+int config_unread_report(const Config *c, Sb *out);
+/* Why fdx must not start with these settings (they demand a sandbox), or NULL. */
+const char *config_start_refused(const Config *c);
 
 void config_defaults(Config *c);
 /* loads ~/.config/fdx/config.toml (or $FDX_CONFIG); missing file -> defaults.

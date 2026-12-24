@@ -25,6 +25,9 @@ int  storage_open(const char *project_root);
  * Returns the entry count (>= 0) and an allocated array in *out (caller
  * frees it), or -1 on error. Never changes the open store's namespace. */
 int  storage_list_sessions(const char *project_root, StoredSession **out, size_t *n);
+/* copy a saved conversation to another session id of the same project; the
+ * original is not changed. 0 = ok. The open store is not touched. */
+int  storage_copy_session(const char *project_root, const char *from, const char *to);
 /* isolate persistence per logical session (call BEFORE storage_open).
  * flat backend: separate file suffix; sqlite backend: project_path key suffix. */
 void storage_set_namespace(const char *ns);

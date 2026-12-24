@@ -343,6 +343,18 @@ static char *terms_dump(Engine *e) {
     return json;
 }
 
+/* As documented, a fork does not resume plan mode. */
+static char *terms_for_fork(const char *json) {
+    JVal *doc = json ? j_parse(json, strlen(json)) : NULL;
+    if (!doc) return NULL;
+    AgentMode mode;
+    if (agent_mode_from_str(j_as_str(j_obj_get(doc, "permission_mode"), ""), &mode) == 0 && mode == AGM_PLAN)
+        j_free(j_obj_take(doc, "permission_mode"));
+    char *out = j_dump(doc);
+    j_free(doc);
+    return out;
+}
+
 static void terms_apply(Engine *e, const char *json, size_t len) {
     JVal *doc = json ? j_parse(json, len) : NULL;
     if (!doc) return;
@@ -470,6 +482,21 @@ void epersist_save(Engine *e) {
 
 static void terms_key(EPersist *p, char *out, size_t n) {
     snprintf(out, n, "%s/terms", p->session_id);
+}
+
+void epersist_copy_terms(const char *project, const char *from, const char *to) {
+    EPersist *a = epersist_open(project, from), *b = epersist_open(project, to);
+    if (a && b) {
+        char key[96];
+        terms_key(a, key, sizeof key);
+        char *json = snapshot_get(a, key), *copy = terms_for_fork(json);
+        terms_key(b, key, sizeof key);
+        if (copy) snapshot_put(b, key, copy);
+        free(json);
+        free(copy);
+    }
+    epersist_close(a);
+    epersist_close(b);
 }
 
 void engine_terms_save(Engine *e) {
@@ -627,6 +654,21 @@ void epersist_save(Engine *e) {
     j_free(doc);
     flat_put(p, "state.json", json);
     free(json);
+}
+
+void epersist_copy_terms(const char *project, const char *from, const char *to) {
+    EPersist *a = epersist_open(project, from), *b = epersist_open(project, to);
+    char path[1200], *json = NULL;
+    size_t len = 0;
+    if (a && b) {
+        flat_path(a, "terms.json", path, sizeof path);
+        char *copy = fs_read_file(path, &json, &len) == 0 ? terms_for_fork(json) : NULL;
+        if (copy) flat_put(b, "terms.json", copy);
+        free(json);
+        free(copy);
+    }
+    epersist_close(a);
+    epersist_close(b);
 }
 
 void engine_terms_save(Engine *e) {

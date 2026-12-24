@@ -106,6 +106,7 @@ static void approval_show(TuiSession *t, JVal *pl) {
     t->appr_destructive = j_as_bool(j_obj_get(pl, "destructive"), 0);
     t->appr_by_rule = j_as_bool(j_obj_get(pl, "by_rule"), 0);
     t->appr_no_bypass = j_as_bool(j_obj_get(pl, "no_bypass"), 0);
+    t->appr_no_auto = j_as_bool(j_obj_get(pl, "no_auto"), 0);
     t->appr_pending = 1;
     /* a subagent that asks does not stop the turn shown here */
     if (!j_as_bool(j_obj_get(pl, "worker"), 0)) t->status = AG_WAITING;
@@ -446,6 +447,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             AgentStatus prev = t->status;
             t->retry_note[0] = 0;
             t->status = tui_status_from_str(j_as_str(j_obj_get(pl, "status"), ""));
+            if (!strcmp(ev, "agent.started")) t->turns_begun++;
             if (prev != AG_WORKING && t->status == AG_WORKING) {
                 t->turn_started = now_ms();          /* elapsed timer for the status row */
                 t->turn_output_chars = 0;

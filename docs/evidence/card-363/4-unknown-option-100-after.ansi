@@ -1,0 +1,4 @@
+$ fdx --nonsense; echo "exit $?"
+fdx: unknown option '--nonsense' (see fdx --help; a prompt that begins with '-' goes after --)
+exit 2
+$
