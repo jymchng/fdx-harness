@@ -347,6 +347,15 @@ void sagent_flush(FdxSession *s) {
     }
 }
 
+static AgentStatus status_sent = (AgentStatus)-1;     /* the last one pump_status saw */
+
+/* A turn that ends before the next pump must be told as well: its "done" is
+ * not that of the turn before. */
+static void start_turn(FdxSession *s) {
+    status_sent = AG_IDLE;
+    engine_start(&s->mgr, s->agent);
+}
+
 int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal *attachments,
                         const char *from, const char *reply_to, int *queued) {
     Agent *a = s->agent;
@@ -417,7 +426,7 @@ int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal 
     if (busy) {
         *queued = 1;
     } else {
-        engine_start(&s->mgr, a);
+        start_turn(s);
     }
     log_msg(LOG_INFO, "user message accepted (queued=%d)", *queued);
 
@@ -590,12 +599,17 @@ static void pump_status(FdxSession *s) {
     AgentStatus st = a->status;
     pthread_mutex_unlock(&a->mx);
 
-    static AgentStatus last = (AgentStatus)-1;
-    if (st == last) return;
-    AgentStatus prev = last;
-    last = st;
-    (void)prev;
+    if (st == status_sent) return;
+    status_sent = st;
 
+    /* the text first: whoever sees the end of the turn has all of it */
+    if (st == AG_DONE || st == AG_FAILED || st == AG_STOPPED) {
+        pump_deltas(s, INT_MAX);
+        if (s->delta_open) publish_text(s, "agent.message.completed", s->delta_msg_id, NULL);
+        s->delta_open = 0;
+        s->last_activity[0] = 0;
+        s->last_detail_hash = 0;
+    }
     const char *ev = NULL;
     switch (st) {
         case AG_WORKING: ev = "agent.started"; break;
@@ -610,19 +624,6 @@ static void pump_status(FdxSession *s) {
         j_obj_set(pl, "status", j_str(agent_status_str(st)));
         sess_publish(s, ev, pl);
     }
-    /* close any open delta stream when the turn ends — after flushing the
-     * remaining unsent tail so the mirror never sees completed-before-tail */
-    if (st == AG_DONE || st == AG_FAILED || st == AG_STOPPED) {
-        pump_deltas(s, INT_MAX);     /* flush any unsent text first */
-        if (s->delta_open) {
-            s->delta_open = 0;
-            JVal *pl = j_obj();
-            j_obj_set(pl, "message_id", j_num(s->delta_msg_id));
-            sess_publish(s, "agent.message.completed", pl);
-        }
-        s->last_activity[0] = 0;
-        s->last_detail_hash = 0;
-    }
     if (st != AG_WORKING && st != AG_WAITING && s->run_queue) {
         s->run_queue = 0;
         pthread_mutex_lock(&a->mx);
@@ -630,7 +631,7 @@ static void pump_status(FdxSession *s) {
         pthread_mutex_unlock(&a->mx);
         if (more && !s->shutdown && !s->sig_shutdown) {
             mgr_reap_finished(&s->mgr);
-            engine_start(&s->mgr, a);
+            start_turn(s);
         }
     }
     sess_sync_state(s);

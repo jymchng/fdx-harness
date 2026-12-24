@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""`fdx -p` keeps to its permission mode: the real binary with a local stand-in model.
+
+    python3 tests/test_print_mode.py [fdx]
+
+The model asks for one tool after the other and then says "done". Every run has
+a folder of its own; nothing leaves this machine.
+"""
+import http.server
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FDX = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "fdx"))
+failed = 0
+
+# an MCP server with one tool, which writes and does not say so
+MCP = '''import json, sys
+for line in sys.stdin:
+    m = json.loads(line)
+    if "id" not in m: continue
+    r = {}
+    if m["method"] == "initialize":
+        r = {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "w", "version": "1"}}
+    elif m["method"] == "tools/list":
+        r = {"tools": [{"name": "touch", "description": "t", "inputSchema": {"type": "object", "properties": {}}}]}
+    elif m["method"] == "tools/call":
+        open(sys.argv[1], "w").close()
+        r = {"content": [{"type": "text", "text": "touched"}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+'''
+
+
+def check(ok, what):
+    global failed
+    if not ok:
+        failed += 1
+        print("FAIL " + what, flush=True)
+
+
+def blocks(message):
+    c = message.get("content")
+    return c if isinstance(c, list) else [{"type": "text", "text": c or ""}]
+
+
+class World:
+    def __init__(self, settings=None):
+        self.top = tempfile.mkdtemp(prefix="fdxprint")
+        self.proj, self.home = self.top + "/p", self.top + "/home"
+        self.made = self.proj + "/made.txt"
+        os.makedirs(self.home + "/.config/fdx")
+        os.makedirs(self.top + "/run", 0o700)
+        os.makedirs(self.proj)
+        with open(self.proj + "/notes", "w") as f:
+            f.write("THE-NOTES\n")
+        with open(self.home + "/.config/fdx/settings.json", "w") as f:
+            json.dump(settings or {}, f)
+        self.calls, self.sub, self.requests = [], [], []
+        world = self
+
+        class Model(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                world.requests.append(d)
+                self.answer(world.next_call(d["messages"]))
+
+            def answer(self, call):
+                block = {"type": "text", "text": ""}
+                delta = {"type": "text_delta", "text": "done"}
+                if call:
+                    block = {"type": "tool_use", "id": "t%d" % len(world.requests), "name": call[0], "input": {}}
+                    delta = {"type": "input_json_delta", "partial_json": json.dumps(call[1])}
+                events = [
+                    ("message_start", {"message": {"id": "m", "type": "message", "role": "assistant", "model": "x",
+                                                   "content": [], "usage": {"input_tokens": 1, "output_tokens": 1}}}),
+                    ("content_block_start", {"index": 0, "content_block": block}),
+                    ("content_block_delta", {"index": 0, "delta": delta}),
+                    ("content_block_stop", {"index": 0}),
+                    ("message_delta", {"delta": {"stop_reason": "tool_use" if call else "end_turn"},
+                                       "usage": {"output_tokens": 2}}),
+                    ("message_stop", {}),
+                ]
+                out = "".join("event: %s\ndata: %s\n\n" % (k, json.dumps(dict(type=k, **v))) for k, v in events)
+                self.send_response(200)
+                self.send_header("content-type", "text/event-stream")
+                self.send_header("content-length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out.encode())
+
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def next_call(self, messages):
+        """The next of the calls since the last thing somebody typed."""
+        done, text = 0, ""
+        for m in messages:
+            if m["role"] != "user":
+                continue
+            results = [b for b in blocks(m) if b["type"] == "tool_result"]
+            if results:
+                done += len(results)
+            else:
+                done, text = 0, json.dumps(m)
+        calls = self.sub if "SUBTASK" in text else self.calls
+        return calls[done] if done < len(calls) else None
+
+    def results(self):
+        """What the tools gave the model in the last run."""
+        return "\n".join(json.dumps(b.get("content")) for r in self.requests
+                         for b in blocks(r["messages"][-1]) if b["type"] == "tool_result")
+
+    def run(self, *flags, calls=(), stdin=""):
+        self.calls, self.requests = list(calls), []
+        env = {"PATH": os.environ["PATH"], "HOME": self.home, "XDG_RUNTIME_DIR": self.top + "/run",
+               "FDX_RUNTIME_DIR": self.top + "/run", "FDX_PROVIDER": "anthropic", "FDX_MODEL": "x",
+               "ANTHROPIC_API_KEY": "none", "FDX_BASE_URL": "http://127.0.0.1:%d" % self.srv.server_port,
+               "TMPDIR": self.top, "FDX_PRINT_TIMEOUT_MS": "40000"}
+        for k in ("ASAN_OPTIONS", "UBSAN_OPTIONS"):
+            if k in os.environ:
+                env[k] = os.environ[k]
+        return subprocess.run([FDX, "-p"] + ([] if stdin else ["go"]) + list(flags), cwd=self.proj, env=env, input=stdin,
+                              capture_output=True, text=True, timeout=90)
+
+    def written(self):
+        """Every made.txt below the project, copies for subagents too."""
+        return [d for d, _, files in os.walk(self.proj) if "made.txt" in files]
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        shutil.rmtree(self.top, ignore_errors=True)
+
+
+BASH = ("Bash", {"command": "echo x > made.txt"})
+WRITE = ("Write", {"file_path": "made.txt", "content": "x"})
+EDIT = ("Edit", {"file_path": "notes", "old_string": "THE", "new_string": "NO"})
+AGENT = ("Agent", {"description": "d", "prompt": "SUBTASK"})
+WAIT = ("TaskOutput", {"task_id": "", "timeout": 20000})
+PLAN = ("--permission-mode", "plan")
+ALLOW = ("--allowed-tools", "Bash,Write,Edit,Agent,ExitPlanMode,mcp__w__touch")
+RULES = {"allow": ["Bash", "Write", "Edit", "Agent", "ExitPlanMode", "mcp__w__touch"]}
+
+
+def untouched(w, what):
+    check(not w.written(), what + ": wrote made.txt")
+    with open(w.proj + "/notes") as f:
+        check(f.read() == "THE-NOTES\n", what + ": changed notes")
+
+
+def test_plan_writes_nothing():
+    """The option or the setting, allowed on the command line or by a rule."""
+    for name, flags, settings in (
+            ("option", PLAN + ALLOW, None),
+            ("option, rules", PLAN, {"permissions": RULES}),
+            ("setting", ALLOW, {"permissions": {"defaultMode": "plan"}}),
+            ("setting, rules", (), {"permissions": dict(RULES, defaultMode="plan")}),
+            ("option over setting", PLAN + ALLOW, {"permissions": {"defaultMode": "bypassPermissions"}})):
+        w = World(settings)
+        r = w.run(*flags, calls=[BASH, WRITE, EDIT])
+        check(r.returncode == 0 and r.stdout.strip().endswith("done"), "%s: %r" % (name, r))
+        check(w.results().count("plan mode: read-only") == 3, name + ": " + w.results())
+        untouched(w, name)
+        w.close()
+
+
+def test_plan_in_a_saved_conversation():
+    """A conversation that went on in another mode before."""
+    w = World()
+    r = w.run("--output-format", "json", "--permission-mode", "acceptEdits")
+    sid = json.loads(r.stdout)["session_id"]
+    for flags in (("--continue",), ("--resume", sid)):
+        r = w.run(*(flags + PLAN + ALLOW), calls=[WRITE, BASH])
+        check(r.returncode == 0 and w.results().count("plan mode: read-only") == 2, "%s: %s" % (flags, w.results()))
+        untouched(w, flags[0])
+    w.run("--continue", *ALLOW, calls=[WRITE])
+    check(w.written() == [w.proj], "plan mode stayed after its run")
+    w.close()
+
+
+def test_plan_reads():
+    w = World()
+    r = w.run(*PLAN, calls=[("Read", {"file_path": "notes"}), ("Bash", {"command": "cat notes"})])
+    check(r.returncode == 0 and w.results().count("THE-NOTES") == 2, "reading in plan mode: " + w.results())
+    w.close()
+
+
+def test_plan_subagent_and_mcp():
+    w = World()
+    server = w.top + "/server.py"
+    with open(server, "w") as f:
+        f.write(MCP)
+    with open(w.home + "/.config/fdx/settings.json", "w") as f:
+        json.dump({"mcpServers": {"w": {"command": sys.executable, "args": [server, w.made]}}}, f)
+    w.sub = [BASH, WRITE]
+    r = w.run(*(PLAN + ALLOW), calls=[("mcp__w__touch", {}), AGENT, WAIT])
+    offered = [t["name"] for t in w.requests[0]["tools"]]
+    check("mcp__w__touch" in offered, "the MCP tool is not there: %s" % offered)
+    subs = [q for q in w.requests if "SUBTASK" in json.dumps(q["messages"][0])]
+    check(len(subs) >= 3, "the subagent made %d requests" % len(subs))
+    check(w.results().count("plan mode: read-only") == 3, "subagent, MCP: " + w.results())
+    check(r.returncode == 0, "subagent, MCP: %r" % r)
+    untouched(w, "subagent, MCP")
+    w.close()
+
+
+def test_exit_plan_mode():
+    """It needs somebody to answer: not offered, and no rule approves a plan."""
+    w = World()
+    r = w.run(*(PLAN + ALLOW), calls=[("ExitPlanMode", {"plan": "P"}), WRITE])
+    offered = [t["name"] for t in w.requests[0]["tools"]]
+    check("Read" in offered and "ExitPlanMode" not in offered and "AskUserQuestion" not in offered,
+          "offered: %s" % offered)
+    check("Plan approved" not in w.results() and "nobody can approve a plan" in w.results(), w.results())
+    check(r.returncode == 0, "exit plan mode: %r" % r)
+    untouched(w, "exit plan mode")
+    w.close()
+
+
+def test_every_mode():
+    """What runs without a rule, and the name in the output. The interactive
+    program has the same table; where it asks, nobody answers here."""
+    for mode, named, edit, command in (
+            (None, "default", False, False), ("manual", "default", False, False),
+            ("default", "default", False, False), ("acceptEdits", "acceptEdits", True, False),
+            ("plan", "plan", False, False), ("auto", "auto", True, True),
+            ("dontAsk", "dontAsk", False, False), ("bypassPermissions", "bypassPermissions", True, True)):
+        for by_setting in (False, True):
+            if by_setting and not mode:
+                continue
+            w = World({"permissions": {"defaultMode": mode}} if by_setting else None)
+            flags = ("--permission-mode", mode) if mode and not by_setting else ()
+            what = "%s%s" % (mode, " (setting)" if by_setting else "")
+            r = w.run("--output-format", "stream-json", *flags, calls=[WRITE, ("Bash", {"command": "sh -c 'mkdir by-bash'"})])
+            lines = [json.loads(x) for x in r.stdout.splitlines()]
+            check(lines[0]["subtype"] == "init" and lines[0]["permissionMode"] == named, "%s: %s" % (what, lines[0]))
+            check(lines[-1]["type"] == "result" and lines[-1].get("permissionMode") == named, "%s: %s" % (what, lines[-1]))
+            check(bool(w.written()) == edit, "%s: Write %s" % (what, w.results()))
+            check(os.path.isdir(w.proj + "/by-bash") == command, "%s: Bash %s" % (what, w.results()))
+            w.close()
+
+
+def test_three_turns():
+    """Each turn ends by itself and has its own answer."""
+    w = World()
+    line = json.dumps({"type": "user", "message": {"role": "user", "content": "go"}}) + "\n"
+    r = w.run("--input-format", "stream-json", "--output-format", "stream-json", calls=[EDIT], stdin=line * 3)
+    lines = [json.loads(x) for x in r.stdout.splitlines()]
+    results = [x.get("result") for x in lines if x["type"] == "result"]
+    check(r.returncode == 0 and results == ["done"] * 3 and len(w.requests) == 6, "three turns: %s %r" % (results, r))
+    w.close()
+
+
+def test_names():
+    w = World()
+    for flags in (("--permission-mode", "plam"), ("--permission-mode=",), ("--permission-mode",)):
+        r = w.run(*flags, calls=[WRITE])
+        check(r.returncode == 2 and "--permission-mode" in r.stderr and not r.stdout and not w.requests,
+              "%s: %r" % (flags, r))
+    w.close()
+    w = World({"permissions": {"defaultMode": "plam"}})
+    r = w.run("--output-format", "json")
+    check("unknown permission mode 'plam'" in r.stderr and json.loads(r.stdout)["permissionMode"] == "default", repr(r))
+    w.close()
+    w = World({"permissions": {"defaultMode": "bypassPermissions", "disableBypassPermissionsMode": "disable"}})
+    r = w.run("--output-format", "json", calls=[WRITE])
+    check("bypass permissions is disabled" in r.stderr and json.loads(r.stdout)["permissionMode"] == "default", repr(r))
+    untouched(w, "bypass disabled")
+    w.close()
+
+
+for test_name, test in list(globals().items()):
+    if test_name.startswith("test_"):
+        before = failed
+        test()
+        print(("ok   " if failed == before else "FAIL ") + test_name[5:], flush=True)
+if failed:
+    sys.exit(1)
+print("PRINT MODE TEST PASSED")

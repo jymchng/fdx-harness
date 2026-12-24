@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.142
+ █  ✻   █  session-417d393d ✓ · stand-in
+ ▜██████▛  /tmp/demo/greeter
+
+> please greet Ada
+
+● The tool said: Skill: greet
+
+  Say hello to Ada and ask how they are.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
