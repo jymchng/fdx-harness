@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.127
+ █  ✻   █  Agents Hub · 1 session · 1 completed
+ ▜██████▛  /data/workspace/wt/tmp-fdx-337/demo
+  Completed
+  Finished sessions wait here for review
+  ❯ ✓ session-83b89116  standin-1 · 0% ctx              DONE
+      t it blue
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  enter attach · space reply · tab details · ? help

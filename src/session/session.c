@@ -378,12 +378,8 @@ int sess_run(FdxSession *s) {
         }
         sess_sync_state(s);
         /* Crash durability for the flat backend: snapshot at turn
-         * boundaries. Only when the session has a single agent and it is
-         * not working - then this thread cannot race the engine's
-         * conversation mutations. Mid-turn history is intentionally not
-         * flushed (the turn is incomplete anyway). */
-        if (s->mgr.n == 1 && (!s->agent || s->agent->status != AG_WORKING))
-            storage_flush();
+         * boundaries, and every few seconds while an agent works (below). */
+        if (!mgr_working_count(&s->mgr)) sagent_flush(s);
 
         int64_t now = now_ms();
         if (now - last_meta > 4000) {
@@ -395,7 +391,7 @@ int sess_run(FdxSession *s) {
             snprintf(meta.task, sizeof meta.task, "%s", s->task);  /* renames win */
             meta.last_active = time(NULL);
             meta_write(&s->rt, &meta);
-            if (s->agent->status == AG_WORKING) {        /* keep a long turn, too */
+            if (mgr_working_count(&s->mgr)) {            /* keep a long turn, too */
                 storage_save_agent(s->agent);
                 sagent_flush(s);
             }

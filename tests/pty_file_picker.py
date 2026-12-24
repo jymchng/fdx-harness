@@ -231,9 +231,9 @@ def behaviour():
         check("/hel narrows", "/help" in app.scr.text() and "/clear" not in app.scr.text(), app)
         app.send("\x7f\x7f\x7f")
         # The first window is now full of the many registered commands, so
-        # assert two that only appear once the filter is cleared.
+        # assert that the 5-row menu filled up again instead of naming rows.
         check("Backspace widens the command menu",
-              app.wait(lambda t: "/agents" in t and "/bg" in t, 3), app)
+              app.wait(lambda t: t.count("command ·") >= 4, 3), app)
         # the window is 5 rows: keep scrolling until /help enters it (the
         # exact number depends on how many commands exist, so a fixed count
         # breaks every time a command is added)

@@ -67,6 +67,9 @@ const UxCmd UX_COMMANDS[] = {
     { "/changelog",   "[N]",       "Show the project changelog", 0 },
     { "/autocompact", "[on|off|N]", "Toggle automatic context compaction", 0 },
     { "/copy",        "[N]",       "Copy the Nth latest reply to the clipboard", 0 },
+    { "/goal",        "[text|clear]", "Set a goal the agent checks before stopping", 0 },
+    { "/subtask",     "<task>",    "Send a subagent off with the current context", 0 },
+    { "/btw",         "<question>", "Ask a side question in a subagent", 0 },
     { "/export",      "[file]",    "Export the conversation to a file", 0 },
     { "/doctor",      "",          "Check runtime and configuration health", 0 },
     { "/hooks",       "",          "View configured hooks", 0 },
@@ -2762,6 +2765,45 @@ char *ux_questions_text(const char *json) {
             sb_add(&b, "  (multiple answers allowed)\n");
     }
     j_free(in);
+    return b.s;
+}
+
+char *ux_goal_prompt(const char *goal, const char *text) {
+    if (!goal || !goal[0]) return xstrdup(text ? text : "");
+    Sb b; sb_init(&b);
+    sb_addf(&b, "Goal: %s\nKeep working until the goal is met, and check it "
+                "before you stop.\n\n%s", goal, text ? text : "");
+    return b.s;
+}
+
+/* at most max bytes of s, cut between characters */
+static void add_cut(Sb *b, const char *s, size_t max) {
+    size_t n = strlen(s);
+    if (n <= max) { sb_add(b, s); return; }
+    while (max && ((unsigned char)s[max] & 0xc0) == 0x80) max--;
+    sb_addn(b, s, max);
+    sb_add(b, "\n[cut]");
+}
+
+char *ux_side_prompt(const Conv *conv, int question, const char *text) {
+    const Msg *user = NULL, *reply = NULL;
+    for (size_t i = conv ? conv->n : 0; i > 0 && !user; i--) {
+        const Msg *m = conv->msgs[i - 1];
+        if (!m->text || !m->text[0]) continue;
+        if (m->type == MSG_USER) user = m;
+        else if (m->type == MSG_AGENT && !reply) reply = m;
+    }
+    Sb b; sb_init(&b);
+    sb_add(&b, question
+        ? "Answer this side question briefly. You may read files but not change anything."
+        : "Do this subtask of a larger conversation and report what you did.");
+    if (user || reply) {
+        sb_add(&b, " For context only, the last exchange of that conversation:\n");
+        if (user) { sb_add(&b, "\n--- user ---\n"); add_cut(&b, user->text, 4000); }
+        if (reply) { sb_add(&b, "\n--- agent ---\n"); add_cut(&b, reply->text, 8000); }
+        sb_add(&b, "\n--- end ---");
+    }
+    sb_addf(&b, "\n\n%s", text);
     return b.s;
 }
 

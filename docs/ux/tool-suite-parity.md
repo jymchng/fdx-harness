@@ -21,7 +21,7 @@ each "present" mark. Code: `src/agent/tool_schema.c` (declarations),
 | WebSearch | `WebSearch` | present | `tool_web_search` (endpoint from `FDX_WEB_SEARCH_URL` / `[web] search_url`) |
 | Task / Agent | `Agent`, `TaskOutput` | present | subagent delegation (FDX-ID-5) |
 | TodoWrite | — | missing | design in `docs/ux/fdx-todos-design.md` |
-| NotebookEdit | — | missing | no Jupyter model in fdx yet |
+| NotebookEdit | `NotebookEdit` | present | replaces, inserts or deletes one cell and leaves the rest of the file as it is (`src/notebook.c`); `Edit` rules, approval, `/undo` and `/diff` apply as for a file edit |
 | MCP tools | `mcp__server__tool` | partial | discovery only (`src/agent/mcp.c`) |
 | AskUserQuestion | `AskUserQuestion` | present | question approval: the questions/options render in the approval pane and the typed answer returns as the tool result |
 | ExitPlanMode | `ExitPlanMode` | present | plan approval tool: presents the plan through the approval channel (engine.c) |
