@@ -74,6 +74,9 @@ static void note_session_toast(App *ap, TuiSession *t) {
     if (!t || t->status == t->seen_status) return;
     AgentStatus before = t->seen_status;
     t->seen_status = t->status;
+    /* answered, whatever came next: a short turn can be over by now */
+    if (before == AG_WAITING && ux_toast_dismiss(&ap->toasts, UX_TOAST_PERMISSION))
+        ap->dirty = 1;
     if (t->status == AG_DONE) {
         /* the open session already shows its own result; a toast is for the
          * sessions the user is not looking at */
@@ -88,8 +91,6 @@ static void note_session_toast(App *ap, TuiSession *t) {
         snprintf(b, sizeof b, "session-%s needs input", t->id);
         ux_toast_push_ex(&ap->toasts, UX_TOAST_PERMISSION, b, t->id, now_ms());
         ap->dirty = 1;
-    } else if (before == AG_WAITING) {
-        if (ux_toast_dismiss(&ap->toasts, UX_TOAST_PERMISSION)) ap->dirty = 1;
     }
 }
 
@@ -332,41 +333,50 @@ static void trust_manager_reload(App *ap) {
 static void trust_manager_open(App *ap) {
     ap->trustm_sel = 0;
     ap->trustm_reset_ms = 0;
+    ap->trustm_ask = 0;
     ap->state = ST_TRUST_MANAGER;
+    trust_manager_reload(ap);
+}
+
+/* Taking trust away needs a second key that is no letter, so that a sentence
+ * typed into this view cannot do it: r, R or Del ask, Ctrl+X or Del confirm. */
+static void trust_manager_ask(App *ap, char what) {
+    if (ap->trust_n == 0) return;
+    ap->trustm_ask = what;
+    ap->trustm_reset_ms = now_ms();
+    ap->dirty = 1;
+}
+
+static void trust_manager_confirm(App *ap) {
+    if (now_ms() - ap->trustm_reset_ms < STOP_CONFIRM_TIMEOUT_MS) {
+        if (ap->trustm_ask == 'R') trust_clear();
+        else trust_set(ap->trust_v[ap->trustm_sel], 0);
+    }
+    ap->trustm_ask = 0;
     trust_manager_reload(ap);
 }
 
 static void dispatch_trust_manager(App *ap, Key *k) {
     int n = (int)ap->trust_n;
+    if (ap->trustm_ask && k->code != CTRL_KEY('x') && k->code != K_DEL) {
+        ap->trustm_ask = 0;                 /* any other key withdraws the question */
+        ap->dirty = 1;
+        if (k->code == K_ESC) return;
+    }
     switch (k->code) {
         case K_UP: case K_DOWN:
             if (n > 0) ap->trustm_sel = (ap->trustm_sel + (k->code == K_DOWN ? 1 : -1) + n) % n;
-            ap->trustm_reset_ms = 0;
             ap->dirty = 1;
             break;
         case K_HOME: ap->trustm_sel = 0; ap->dirty = 1; break;
         case K_END: ap->trustm_sel = n ? n - 1 : 0; ap->dirty = 1; break;
-        case K_DEL:
-            if (n > 0) {
-                trust_set(ap->trust_v[ap->trustm_sel], 0);
-                trust_manager_reload(ap);
-            }
+        case K_DEL: case CTRL_KEY('x'):
+            if (ap->trustm_ask) trust_manager_confirm(ap);
+            else trust_manager_ask(ap, 'r');
             break;
         case K_CHAR:
             if (k->cp == 'r' || k->cp == 'R') {
-                if (k->cp == 'R') {          /* reset all: double press */
-                    if (ap->trustm_reset_ms && now_ms() - ap->trustm_reset_ms < 2000) {
-                        trust_clear();
-                        ap->trustm_reset_ms = 0;
-                        trust_manager_reload(ap);
-                    } else {
-                        ap->trustm_reset_ms = now_ms();
-                        ap->dirty = 1;
-                    }
-                } else if (n > 0) {
-                    trust_set(ap->trust_v[ap->trustm_sel], 0);
-                    trust_manager_reload(ap);
-                }
+                trust_manager_ask(ap, (char)k->cp);
             } else if (k->cp == 'g' || k->cp == 'G') {
                 trust_set(ap->root, 1);
                 trust_manager_reload(ap);
@@ -384,7 +394,7 @@ static void dispatch_trust_manager(App *ap, Key *k) {
     }
 }
 
-/* x in the details pane: stop the selected agent, then refresh the mirror. */
+/* Alt+S twice in the details pane: stop the selected agent. */
 static void hub_agent_stop(App *ap) {
     ap->hub_note[0] = 0;
     ap->hub_note_err = 0;
@@ -402,6 +412,16 @@ static void hub_agent_stop(App *ap) {
     snprintf(name, sizeof name, "%s",
              j_as_str(j_obj_get(j_arr_get(ap->hub_agents, (size_t)ap->hub_agent_sel), "name"), ""));
     if (!name[0]) return;
+    char what[16], key[160];
+    snprintf(key, sizeof key, "%s/%s", t->id, name);
+    snprintf(what, sizeof what, "%08x", (unsigned)hash_str(key));
+    if (stop_confirm_hit(&ap->hub_agent_ask, what, now_ms()) != 1) {
+        stop_confirm_arm(&ap->hub_agent_ask, what, now_ms());
+        snprintf(ap->hub_note, sizeof ap->hub_note, "stop %s? alt+s to confirm", name);
+        ap->hub_note_err = 1;
+        ap->dirty = 1;
+        return;
+    }
     char sock[700];
     pthread_mutex_lock(&ap->smgr_mx);
     session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
@@ -3299,6 +3319,30 @@ static int app_set_mode(App *ap, UxMode mode) {
     return 0;
 }
 
+/* A deny or ask rule holds at once in every running session it is for: those
+ * of this project, or all for a rule of the user. The person hears of each one
+ * that did not take it. */
+static void send_rule(App *ap, const char *scope, const char *list, const char *rule) {
+    app_sync_sessions(ap);
+    Sb missed; sb_init(&missed);
+    for (size_t i = 0; i < ap->nsess; i++) {
+        TuiSession *t = ap->sess[i];
+        if (!t->attached && !t->responds && !t->hung) continue;
+        if (!t->attached && strcmp(scope, "user") &&
+            (!ap->root || strcmp(t->project, ap->root))) continue;
+        char sock[700];
+        pthread_mutex_lock(&ap->smgr_mx);
+        session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
+        pthread_mutex_unlock(&ap->smgr_mx);
+        if (tui_add_rule(t, sock, list, rule) != 0 && fs_exists(sock))
+            sb_addf(&missed, "%ssession-%s", missed.len ? ", " : "", t->id);
+    }
+    if (missed.len)
+        sys_msg_error(ap, xstrdupf("Did not take the rule: %s. Stop and resume to apply it there.",
+                                   missed.s));
+    sb_free(&missed);
+}
+
 static void cmd_permissions(App *ap, const char *arg) {
     if (arg && *arg) {
         /* /permissions mode [name]: show or switch the permission mode */
@@ -3361,9 +3405,6 @@ static void cmd_permissions(App *ap, const char *arg) {
         PermRuleSet *set = !strcmp(list, "deny") ? &ap->cfg.perm_deny :
                            !strcmp(list, "ask") ? &ap->cfg.perm_ask : &ap->cfg.perm_allow;
         config_perm_add(set, rest, PERM_SRC_RUNTIME);
-        for (size_t i = 0; i < ap->nsess && strcmp(list, "allow"); i++)
-            if (ap->sess[i]->attached && tui_add_rule(ap->sess[i], list, rest) != 0)
-                sys_msg_error(ap, xstrdupf("Session %s did not take the rule; restart it.", ap->sess[i]->id));
         if (!scope[0])
             snprintf(scope, sizeof scope, "%s",
                      ap->root && ap->root[0] ? "local" : "user");
@@ -3375,6 +3416,8 @@ static void cmd_permissions(App *ap, const char *arg) {
         else
             sys_msg_error(ap, xstrdupf("Added %s rule %s for this session, but could not write %s.",
                                        list, rest, path_tilde(path)));
+        /* after the file: a session that starts now reads the rule there */
+        if (strcmp(list, "allow")) send_rule(ap, scope, list, rest);
         return;
     }
 
@@ -3991,7 +4034,7 @@ void app_do_command(App *ap, const char *line) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
         if (tui_refresh_changes(ap->cur, -1) != 0 || ap->cur->nch == 0)
             sys_msg(ap, "No file changes recorded for this session yet.");
-        else { ap->state = ST_CHANGE_REVIEW; ap->diff_sel = 0; ap->diff_open = 0; ap->diff_off = 0; }
+        else { ap->state = ST_CHANGE_REVIEW; ap->diff_sel = 0; ap->diff_open = 0; ap->diff_off = 0; ap->diff_ask = 0; }
     } else if (!strcmp(cmd, "/undo")) {
         TuiSession *t = ap->cur;
         if (!t) { sys_msg(ap, "No session attached."); return; }
@@ -5392,6 +5435,16 @@ static void *create_thread_main(void *arg) {
     return NULL;
 }
 
+/* No provider was ever chosen, so the built-in simulator answers. */
+int app_simulated(const App *ap) {
+    return !ap->cfg.provider_set && !strcmp(ap->cfg.provider, "mock");
+}
+
+#define SIMULATED_HELP \
+    "No model provider is connected: the answers here are simulated.\n" \
+    "To connect one, run `fdx auth set <provider>` in a shell, then choose a model with /model. " \
+    "To keep the choice, set \"provider\" and \"model\" in ~/.config/fdx/settings.json."
+
 static void start_session_create(App *ap, const char *task) {
     if (ap->pending_create) return;
     ap->pending_create = 1;
@@ -5444,7 +5497,20 @@ static void finish_session_create(App *ap) {
         app_sync_sessions(ap);
         TuiSession *t = app_session_by_id(ap, ap->create_id);
         if (t) {
-            attach_and_open(ap, t);
+            int composing = ap->state == ST_NEW_AGENT && ap->new_ed.buf.len > 0;
+            int opened = attach_and_open(ap, t) == 0;
+            if (opened && composing && !t->ed.buf.len) {
+                /* typed while the session was starting: it goes on in there */
+                char *typed = xstrdup(ap->new_ed.buf.s);
+                size_t cur = ap->new_ed.cur;
+                ed_set_text(&t->ed, typed);
+                t->ed.cur = cur;
+                ed_clear(&ap->new_ed);
+                free(typed);
+            }
+            if (opened && !was_resume && app_simulated(ap)) sys_msg(ap, SIMULATED_HELP);
+            if (opened && ap->send_on_open && !ap->resend) submit_input(ap);
+            ap->send_on_open = 0;
             if (!was_resume)
                 snprintf(t->task, sizeof t->task, "%.511s",
                          ap->create_task ? ap->create_task : "");
@@ -5459,6 +5525,7 @@ static void finish_session_create(App *ap) {
         ap->create_id[0] = 0;
     } else {
         const char *err = ap->create_err[0] ? ap->create_err : "Session creation failed.";
+        ap->send_on_open = 0;
         if (ap->cur) sys_msg_error(ap, err);
         if (!was_resume && ap->create_task) {     /* never lose what was typed */
             ed_set_text(&ap->new_ed, ap->create_task);
@@ -6495,6 +6562,44 @@ static void app_suspend(App *ap) {
     ap->dirty = 1;
 }
 
+/* Model for the sessions this window starts next. */
+static void hub_model_picker(App *ap) {
+    app_build_model_popup_ex(ap, 1);
+    ap->hub_model_pick = 1;
+    ap->hub_note[0] = 0;
+    ap->dirty = 1;
+}
+
+/* The hub's prompt: what is typed there is a task for a new session. */
+static void hub_compose(App *ap) {
+    if (!ap->new_draft_kept) ed_clear(&ap->new_ed);
+    ap->new_draft_kept = 0;
+    ap->state = ST_NEW_AGENT;
+    ap->dirty = 1;
+}
+
+static void compose_paste(App *ap) {
+    size_t len = 0;
+    const char *paste = term_paste(&len);
+    if (paste && len) ed_insert(&ap->new_ed, paste, len);
+    ap->dirty = 1;
+}
+
+/* The few commands that make sense without a session; the rest of the "/"
+ * text is a prompt like any other (skills). Returns 1 when it ran one. */
+static int hub_command(App *ap, const char *text) {
+    if (!strcmp(text, "/trust")) trust_manager_open(ap);
+    else if (!strcmp(text, "/exit") || !strcmp(text, "/quit")) ap->state = ST_EXIT;
+    else if (!strcmp(text, "/resume")) app_open_resume_picker(ap);
+    else if (!strcmp(text, "/help")) { ap->state = ST_AGENTS_HUB; app_show_help(ap); }
+    else if (!strcmp(text, "/model")) {
+        ap->state = ST_AGENTS_HUB;
+        hub_model_picker(ap);
+    } else return 0;
+    ap->dirty = 1;
+    return 1;
+}
+
 static void dispatch(App *ap, Key *k) {
     /* user keybindings win over the built-in keys */
     int kb = key_binding_index(ap, k);
@@ -7233,15 +7338,18 @@ static void dispatch(App *ap, Key *k) {
                     }
                     break;
                 }
-                case K_CHAR: {
-                    if (k->cp == ' ') {
-                        /* reply in place: a composer targeted at this session */
-                        hub_reply_open(ap);
-                    } else if (k->cp == 'n' || k->cp == 'N') {
-                        ap->state = ST_NEW_AGENT;
-                        if (!ap->new_draft_kept) ed_clear(&ap->new_ed);
-                        ap->new_draft_kept = 0;
-                    } else if ((k->cp == 'a' || k->cp == 'A') && ap->hub_details) {
+                case CTRL_KEY('n'): hub_compose(ap); break;
+                case K_PASTE: hub_compose(ap); compose_paste(ap); break;
+                case K_CHAR:
+                    /* Text typed here is a task, as in Claude Code's agents
+                     * view; only these two keys mean something else, and only
+                     * as the first one. Shortcuts are Ctrl and Alt chords. */
+                    if (k->cp == ' ') hub_reply_open(ap);
+                    else if (k->cp == '?') app_show_help(ap);
+                    else { hub_compose(ap); ed_insert_cp(&ap->new_ed, k->cp); }
+                    break;
+                case K_ALT: {
+                    if (k->cp == 'a' && ap->hub_details) {
                         TuiSession *t = hub_selected(ap);
                         if (t) {         /* spawn a subagent from the details pane */
                             ap->hub_spawn_active = 1;
@@ -7251,35 +7359,35 @@ static void dispatch(App *ap, Key *k) {
                             ap->hub_note[0] = 0;
                             ap->dirty = 1;
                         }
-                    } else if ((k->cp == 'j' || k->cp == 'J') && ap->hub_details) {
+                    } else if (k->cp == 'j' && ap->hub_details) {
                         size_t na = ap->hub_agents ? j_arr_len(ap->hub_agents) : 0;
                         if (na && ap->hub_agent_sel < (int)na - 1) ap->hub_agent_sel++;
                         ap->dirty = 1;
-                    } else if ((k->cp == 'k' || k->cp == 'K') && ap->hub_details) {
+                    } else if (k->cp == 'k' && ap->hub_details) {
                         if (ap->hub_agent_sel > 0) ap->hub_agent_sel--;
                         ap->dirty = 1;
-                    } else if ((k->cp == 'x' || k->cp == 'X') && ap->hub_details) {
+                    } else if (k->cp == 's' && ap->hub_details) {
                         hub_agent_stop(ap);
-                    } else if (k->cp == 'm' || k->cp == 'M') {
-                        app_build_model_popup_ex(ap, 1);
-                        ap->hub_model_pick = 1;
-                        ap->hub_note[0] = 0;
-                        ap->dirty = 1;
-                    } else if (k->cp == '?') {
-                        app_show_help(ap);
-                    } else if (k->cp == 't' || k->cp == 'T') {
+                    } else if (k->cp == 'p') {
+                        hub_model_picker(ap);
+                    } else if (k->cp == 't') {
                         trust_manager_open(ap);
-                    } else if (k->cp == 'd' || k->cp == 'D') {
+                    } else if (k->cp == 'd') {
                         TuiSession *t = hub_selected(ap);
                         if (t) tui_detach(t);   /* session keeps running (Rule 2) */
-                    } else if (k->cp == '?') {
-                        app_show_help(ap);
-                    } else if (k->cp == 'q' || k->cp == 'Q') {
-                        ap->state = ST_EXIT;
                     }
                     break;
                 }
-                case CTRL_KEY('c'): ap->state = ap->cur ? ST_CONVERSATION : ST_EXIT; break;
+                case CTRL_KEY('c'):          /* Esc goes back, Ctrl+C twice leaves */
+                    if (!ap->cur || now_ms() - ap->hub_quit_ms < 2000) {
+                        ap->state = ST_EXIT;
+                        break;
+                    }
+                    ap->hub_quit_ms = now_ms();
+                    snprintf(ap->hub_note, sizeof ap->hub_note, "ctrl+c again to exit");
+                    ap->hub_note_err = 0;
+                    ap->dirty = 1;
+                    break;
                 case CTRL_KEY('g'): ap->state = ap->cur ? ST_CONVERSATION : ST_EXIT; break;
                 case K_ESC:
                     if (ap->hub_stop.armed) {   /* cancel a pending stop */
@@ -8459,7 +8567,22 @@ static void dispatch(App *ap, Key *k) {
         case ST_CHANGE_REVIEW: {
             TuiSession *t = ap->cur;
             if (!t) { ap->state = ST_AGENTS_HUB; break; }
+            if (ap->diff_ask && k->code != CTRL_KEY('x')) {
+                ap->diff_ask = 0;                /* any other key withdraws the question */
+                if (k->code == K_ESC) break;
+            }
             switch (k->code) {
+                case CTRL_KEY('x'):              /* confirms what r asked; no letter does it */
+                    if (ap->diff_ask && ap->diff_sel < (int)t->nch) {
+                        char msg[512];
+                        int ok = tui_revert_change(t, ap->diff_sel) == 0;
+                        snprintf(msg, sizeof msg, ok ? "Reverted %s" : "Could not revert %s",
+                                 t->changes[ap->diff_sel].path);
+                        if (ok) { tui_refresh_changes(t, -1); sys_msg(ap, msg); }
+                        else sys_msg_error(ap, msg);
+                    }
+                    ap->diff_ask = 0;
+                    break;
                 case K_UP:
                     if (ap->diff_open) { ap->diff_off -= 10; if (ap->diff_off < 0) ap->diff_off = 0; }
                     else if (ap->diff_sel > 0) ap->diff_sel--;
@@ -8480,13 +8603,8 @@ static void dispatch(App *ap, Key *k) {
                     if (k->cp == 'a' || k->cp == 'A') {
                         if (ap->diff_sel < (int)t->nch) t->changes[ap->diff_sel].accepted = 1;
                     } else if (k->cp == 'r' || k->cp == 'R') {
-                        if (ap->diff_sel < (int)t->nch) {
-                            if (tui_revert_change(t, ap->diff_sel) == 0)
-                                tui_refresh_changes(t, -1);
-                            char msg[512];
-                            snprintf(msg, sizeof msg, "Reverted %s", t->changes[ap->diff_sel].path);
-                            sys_msg(ap, msg);
-                        }
+                        if (ap->diff_sel < (int)t->nch && !t->changes[ap->diff_sel].reverted)
+                            ap->diff_ask = 1;
                     }
                     break;
                 }
@@ -8500,14 +8618,32 @@ static void dispatch(App *ap, Key *k) {
                 app_show_help(ap);
                 break;
             }
-            if (k->code == CTRL_KEY('u')) { ed_clear(e); break; }
+            if (e->buf.len && (k->code == K_ESC || k->code == CTRL_KEY('c') ||
+                               k->code == CTRL_KEY('u'))) {
+                /* as in Claude Code's agents view: Esc clears a text only when
+                 * pressed twice, and Ctrl+Y brings back what was cleared */
+                int64_t now = now_ms();
+                int clear = k->code != K_ESC || (ap->esc_arm && now - ap->esc_arm_ms < 800);
+                if (clear) { ed_kill_push(e->buf.s); ed_clear(e); }
+                ap->esc_arm = !clear;
+                ap->esc_arm_ms = now;
+                ap->dirty = 1;
+                break;
+            }
+            ap->esc_arm = 0;
+            if (k->code == K_PASTE) { compose_paste(ap); break; }
             /* arrows/home/end/delete/kills work like every other prompt */
             if (ed_key(e, k->code, k->cp)) break;
             switch (k->code) {
                 case K_ENTER: {
                     if (ed_backslash_newline(e)) break;
+                    if (ap->pending_create) {   /* a session is just starting: send it there */
+                        ap->send_on_open = e->buf.len > 0;
+                        break;
+                    }
                     char *task = ed_submit(e);
                     if (!task) break;
+                    if (hub_command(ap, task)) { free(task); break; }
                     if (ap->hist_path) ed_history_append(ap->hist_path, task);
                     start_session_create(ap, task);
                     free(task);

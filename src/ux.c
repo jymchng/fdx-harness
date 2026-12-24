@@ -539,10 +539,10 @@ void ux_hub_count_line(int waiting, int working, int ready, int completed,
 }
 
 int ux_hub_hints(int width, int details, char *out, size_t n) {
-    static const char *const base[]   = { "enter attach", "space reply", "tab details", "? help" };
-    static const char *const more[]   = { "ctrl+f filter", "m model", "↑↓ select", "n new session", "ctrl+r rename" };
-    static const char *const extra[]  = { "ctrl+s compact", "d detach", "q quit" };
-    static const char *const detail[] = { "↑↓ session", "? help", "j/k agent", "x stop", "A spawn", "m model", "tab close" };
+    static const char *const base[]   = { "type a task", "enter attach", "space reply", "? help", "tab details" };
+    static const char *const more[]   = { "ctrl+f filter", "alt+p model", "↑↓ select", "ctrl+r rename" };
+    static const char *const extra[]  = { "ctrl+s compact", "alt+d detach", "ctrl+c quit" };
+    static const char *const detail[] = { "↑↓ session", "? help", "alt+j/k agent", "alt+s stop", "alt+a spawn", "alt+p model", "tab close" };
     if (!out || n == 0) return 0;
     out[0] = 0;
     size_t len = 0;

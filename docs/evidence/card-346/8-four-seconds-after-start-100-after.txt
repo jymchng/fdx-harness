@@ -1,0 +1,26 @@
+✻ fdx / New Session
+
+
+
+            ╭──────────────────────────────────────────────────────────────────────────╮
+            │ ✻ Welcome to fdx!                                                        │
+            │                                                                          │
+            │ /help commands · /status session                                         │
+            │ cwd: /work/proj                                          │
+            │                                                                          │
+            │ Tips for getting started                                                 │
+            │ · Describe the task for the agent                                        │
+            │ · @file mentions a project file                                          │
+            │ · !cmd runs a shell command                                              │
+            │ · esc returns to the Agents Hub                                          │
+            ╰──────────────────────────────────────────────────────────────────────────╯
+
+            ╭──────────────────────────────────────────────────────────────────────────╮
+            │ ❯ open the file                                                          │
+            ╰──────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+  ↵ create · esc back · ? for shortcuts

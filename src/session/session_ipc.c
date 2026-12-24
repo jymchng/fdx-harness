@@ -78,7 +78,9 @@ static int role_allows(ClientRole role, const char *method) {
     if (role == ROLE_CONTROLLER)
         for (int i = 0; controller_ok[i]; i++)
             if (!strcmp(controller_ok[i], method)) return 1;
-    if (role == ROLE_ADMIN && !strcmp(method, "system.shutdown")) return 1;
+    /* a rule only restricts, so it needs no lease: the session may be open elsewhere */
+    if (role == ROLE_ADMIN &&
+        (!strcmp(method, "system.shutdown") || !strcmp(method, "session.add_rule"))) return 1;
     return 0;
 }
 
@@ -327,6 +329,12 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         resp = session_activity_payload(s);
 
     } else if (!strcmp(method, "session.subscribe")) {
+        /* The history comes with the subscription, taken between two events:
+         * asked for before it, whatever is said in between would be lost. */
+        if (j_as_bool(j_obj_get(pl, "history"), 0)) {
+            sagent_pump(s);
+            j_obj_set(resp, "history", sagent_history_so_far(s));
+        }
         pthread_mutex_lock(&s->mx);
         sc->subscribed = 1;
         sc->last_seq = evlog_last_seq(&s->evlog);

@@ -16,6 +16,9 @@
 #include "../src/tui_client.h"
 #include "../src/util.h"
 #include "../src/log.h"
+#include "../src/events.h"
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -157,6 +160,136 @@ static void test_side_agents(SessionManager *m, const char *id) {
     tui_free(t);
 }
 
+/* ---- attaching in the middle of a turn ----
+ * The session runs in this thread, so the test decides what the agent does
+ * before and after each request of the client that attaches in the other one. */
+static const char TURN[] = "aarpaadmpaaqaaprdmape";
+static FdxSession S;
+static const char *turn;       /* what the agent does next */
+static atomic_int attached, turn_over, left;
+
+static void agent_does(int pump) {
+    static int word;
+    if (!*turn) return;
+    Agent *a = S.agent;
+    char text[32];
+    snprintf(text, sizeof text, "w%d ", word++);
+    int ev = EV_MSG;
+    pthread_mutex_lock(&a->mx);
+    Msg *said = NULL, *row = NULL;
+    for (size_t i = 0; i < a->conv.n; i++) {
+        if (a->conv.msgs[i]->type == MSG_AGENT) said = a->conv.msgs[i];
+        if (a->conv.msgs[i]->type == MSG_ACTIVITY) row = a->conv.msgs[i];
+    }
+    switch (*turn++) {
+        case 'm': said = conv_add_agent(&a->conv);       /* fall through */
+        case 'a': msg_append(said, text, strlen(text)); break;
+        case 'r': conv_add_activity(&a->conv, text, "", ACT_RUNNING); ev = EV_ACT; break;
+        case 'd': conv_set_activity(row, text, "", ACT_DONE); ev = EV_ACT; break;
+        case 'p': {                                      /* a /btw agent ends */
+            Agent *side = S.mgr.a[1];
+            conv_add_agent(&side->conv);
+            msg_append(side->conv.msgs[side->conv.n - 1], text, strlen(text));
+            side->status = AG_DONE;
+            side->report_due = 1;
+            ev = EV_STATUS;
+            break;
+        }
+        case 'q': conv_add_user(&a->conv, "queued", NULL, 0); ev = -1; break;
+        case 'e': a->status = AG_DONE; ev = EV_STATUS; break;
+    }
+    pthread_mutex_unlock(&a->mx);
+    if (ev < 0) {                                        /* as sagent_send_message does */
+        JVal *pl = j_obj();
+        j_obj_set(pl, "text", j_str("queued"));
+        j_obj_set(pl, "queued", j_bool(1));
+        sess_publish(&S, "agent.user_message", pl);
+    } else ev_post(ev, a->id);
+    if (pump) sagent_pump(&S);
+}
+
+static void between(IpcServer *srv, IpcSrvClient *cl, char *data, size_t len, void *ud) {
+    int joins = strstr(data, "session.subscribe") || strstr(data, "agent.get_history");
+    if (joins) agent_does(0);
+    sess_on_server_msg(srv, cl, data, len, ud);
+    if (joins) agent_does(1);
+}
+
+static void *attach_main(void *arg) {
+    TuiSession *t = arg;
+    char err[256] = "";
+    CHECK(tui_attach(t, S.socket_path, err, sizeof err) == 0);
+    atomic_store(&attached, 1);
+    while (!atomic_load(&turn_over)) tui_pump(t, 10);
+    for (int64_t t0 = now_ms(); t->status != AG_DONE && now_ms() - t0 < 5000; ) tui_pump(t, 10);
+    for (int i = 0; i < 5; i++) tui_pump(t, 20);
+    tui_detach(t);
+    atomic_store(&left, 1);
+    return NULL;
+}
+
+static void conv_says(const Conv *c, Sb *b) {
+    for (size_t i = 0; i < c->n; i++) {
+        const Msg *m = c->msgs[i];
+        if (m->type == MSG_SYSTEM && strstr(m->text, "queued")) continue;   /* the client's own */
+        if (m->type == MSG_ACTIVITY) sb_addf(b, "[%s %d]\n", m->act.summary, (int)m->act.status);
+        else sb_addf(b, "%d:%s\n", (int)m->type, m->text);
+    }
+}
+
+static void test_attach_mid_turn(const Config *cfg) {
+    fprintf(stderr, "== attach in the middle of a turn ==\n");
+    for (int k = 0; k < (int)sizeof TURN - 1; k++) {
+        char err[256] = "";
+        CHECK(sess_prepare(&S, "abcdef01", PROJ, NULL, cfg, err, sizeof err) == 0);
+        S.srv = ipc_server_new(S.socket_path, FDX_DEFAULT_MAX_MSG, FDX_DEFAULT_QUEUE, between,
+                               sess_on_server_accept, sess_on_server_close, &S);
+        CHECK(ipc_server_start(S.srv) == 0);
+        mgr_init(&S.mgr, PROJ, &S.cfg);
+        S.agent = mgr_create_idle(&S.mgr, "task");
+        conv_add_user(&S.agent->conv, "go", NULL, 0);
+        conv_add_agent(&S.agent->conv);
+        S.agent->status = AG_WORKING;
+        mgr_create_idle(&S.mgr, "side");
+        ev_post(EV_STATUS, S.agent->id);
+        turn = TURN;
+        for (int i = 0; i < k; i++) agent_does(1);
+
+        TuiSession *t = tui_new("abcdef01", PROJ, "", 0);
+        atomic_store(&attached, 0);
+        atomic_store(&turn_over, 0);
+        atomic_store(&left, 0);
+        pthread_t th;
+        CHECK(pthread_create(&th, NULL, attach_main, t) == 0);
+        while (!atomic_load(&attached)) ipc_server_poll(S.srv, 5);
+        while (*turn) { agent_does(1); ipc_server_poll(S.srv, 5); }
+        sagent_pump(&S);
+        atomic_store(&turn_over, 1);
+        while (!atomic_load(&left)) ipc_server_poll(S.srv, 5);
+        pthread_join(th, NULL);
+
+        Sb want, got;
+        sb_init(&want); sb_init(&got);
+        conv_says(&S.agent->conv, &want);
+        conv_says(&t->conv, &got);
+        if (strcmp(want.s, got.s)) {
+            fprintf(stderr, "FAIL attach at %d:\n%s--- shown:\n%s", k, want.s, got.s);
+            fails++;
+        }
+        if (t->status != AG_DONE) {
+            fprintf(stderr, "FAIL attach at %d: status %d\n", k, (int)t->status);
+            fails++;
+        }
+        sb_free(&want); sb_free(&got);
+        tui_free(t);
+        ipc_server_stop(S.srv);
+        ipc_server_free(S.srv);
+        mgr_free(&S.mgr);
+        evlog_free(&S.evlog);
+        free(S.clients);
+    }
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     char binpath[4096];
@@ -173,6 +306,7 @@ int main(void) {
     Config cfg;
     config_defaults(&cfg);
     cfg.startup_timeout_seconds = 10;
+    test_attach_mid_turn(&cfg);
     SessionManager mgr;
     CHECK(smgr_init(&mgr, &cfg) == 0);
 
@@ -431,6 +565,25 @@ int main(void) {
             ok2 = 0; resp2 = NULL;
             rc2 = ipc_client_request(RULES[i].by_observer ? obs : c, "session.add_rule", opl, 3000, &ok2, &resp2);
             CHECK(rc2 == 0 && ok2 == RULES[i].ok);
+            j_free(resp2);
+        }
+        ipc_client_free(obs);
+        /* an administrator may restrict a session that somebody else controls,
+         * and nothing more */
+        obs = ipc_client_new(sock, FDX_DEFAULT_MAX_MSG);
+        CHECK(ipc_client_connect(obs, 3000) == 0);
+        CHECK(ipc_client_hello(obs, "adm", "administrator", NULL, err, sizeof err) == 0);
+        static const struct { const char *method, *key, *value; int ok; } ADMIN[] = {
+            { "session.add_rule", "list", "deny", 1 }, { "session.add_rule", "list", "allow", 0 },
+            { "session.set_mode", "mode", "default", 0 }, { "agent.send_message", "text", "hi", 0 },
+        };
+        for (size_t i = 0; i < sizeof ADMIN / sizeof ADMIN[0]; i++) {
+            opl = j_obj();
+            j_obj_set(opl, ADMIN[i].key, j_str(ADMIN[i].value));
+            j_obj_set(opl, "rule", j_str("Bash(stat *)"));
+            ok2 = 0; resp2 = NULL;
+            CHECK(ipc_client_request(obs, ADMIN[i].method, opl, 3000, &ok2, &resp2) == 0);
+            CHECK(ok2 == ADMIN[i].ok);
             j_free(resp2);
         }
         ipc_client_free(obs);

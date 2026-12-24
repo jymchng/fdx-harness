@@ -10,7 +10,7 @@
   Completed
   Finished sessions wait here for review
 
-  No live sessions discovered. Press N to create one.
+  No live sessions discovered. Type a task to start one.
 
 
 
@@ -21,4 +21,4 @@
 
   Sessions keep running after you detach; reattach any time.
 
-  N to create · ? help
+  type a task to start · ? help

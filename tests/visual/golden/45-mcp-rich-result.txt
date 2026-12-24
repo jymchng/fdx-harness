@@ -1,15 +1,15 @@
+  - add a comment to @src/main.c — edit a file (with approval)
+  - run make — execute a command (with approval)
+  - git status / git diff / git log
+
   Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
 > probe mcp__visual-mcp__tool_0 {"alpha":1}
-⏺ Working  ·
-  ⎿ Probing tool
 ⏺ Denied MCP tool · visual-mcp · tool_0 · {"alpha":1}  ✗
   ⎿ Probing tool
 
 ● probe mcp__visual-mcp__tool_0: Operation denied by the user. User feedback:
   use a safer tool
 > probe mcp__visual-mcp__tool_0 {"rich":true}
-⏺ Working  ·
-  ⎿ Probing tool
 ⏺ Called {"rich":true}  ✓
   ⎿ Probing tool
 

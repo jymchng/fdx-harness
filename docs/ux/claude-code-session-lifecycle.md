@@ -74,9 +74,9 @@ detach/stop distinctions explicit; the Agents Hub is the natural place.
 - **Workspace trust:** the first interactive run in a directory asks before
   fdx reads or executes project files, remembers Yes per canonical directory
   (`~/.config/fdx/trust.json`, override `FDX_TRUST_FILE`) and exits on
-  No/Esc. `/trust` (or `T` in the Agents Hub) opens the settings view: it
+  No/Esc. `/trust` (or `Alt+T` in the Agents Hub) opens the settings view: it
   shows the current canonical path and remembered flag, lists trusted
-  directories, and supports revoke (`r`), reset all (`R` twice) and trusting
+  directories, and supports revoke (`r`) and reset all (`R`), each confirmed with `Ctrl+X`, and trusting
   the current directory (`g`). Trust is exact per directory: a trusted parent
   is reported in the prompt but never inherited by a nested project; trusting
   the child is the explicit opt-in. The reference has no management UI (only

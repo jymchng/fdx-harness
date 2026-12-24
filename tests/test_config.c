@@ -769,6 +769,7 @@ int main(void) {
         f = fopen(file, "w");
         fprintf(f, "[permissions]\n# %*s\n", 1021 + 28, "auto_approve_commands = true");
         fprintf(f, "[agent]\ndefault_model = \"kept\"\ndefault_model = \"m%0100d\"\n", 0);
+        fprintf(f, "provider = \"p%0300d\"\n", 0);
         fprintf(f, "base_url = \"http://example.com/%0400d\"\n", 0);
         fprintf(f, "[web]\nsearch_deny_domains = \"one.example,%0480d.example,evil.example.com,cut.example\"\n", 0);
         fclose(f);
@@ -776,6 +777,7 @@ int main(void) {
         CHECK(!c.auto_approve_commands);
         CHECK(!strcmp(c.default_model, "kept"));
         CHECK(!c.provider_base_url[0]);
+        CHECK(!c.provider_set);            /* refused, so not chosen */
         CHECK(!strncmp(c.web_search_deny, "one.example,", 12));
         CHECK(!strcmp(c.web_search_deny + strlen(c.web_search_deny) - 8, ".example"));
         unlink(file);

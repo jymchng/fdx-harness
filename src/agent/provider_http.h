@@ -60,4 +60,8 @@ int provider_reset(Provider *p);
  * restored or rewound. Returns 0 on success. */
 int provider_restore(Provider *p, JVal *turns);
 
+/* Remove request files (conversation text) that killed sessions of versions up
+ * to 4.0.130 left in the temp folder. Returns how many were removed. */
+int provider_http_clear_leftovers(void);
+
 #endif

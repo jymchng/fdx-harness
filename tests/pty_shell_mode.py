@@ -90,7 +90,7 @@ def main():
     failure = None
     try:
         pump(0.6)
-        send("N", 0.5)
+        send("\x0e", 0.5)
         if not wait_for("New Session", 6.0):
             failure = "New Session screen never appeared"
         else:
