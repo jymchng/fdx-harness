@@ -248,6 +248,10 @@ mock-check:
 	python3 tests/test_mock_api.py
 	python3 tests/test_codex_oauth_e2e.py
 
+# install.sh against a stand-in for the release page: no network
+install-check:
+	sh tests/install_check.sh
+
 # documentation counts: suite and visual-screen numbers match the harness
 docs-check:
 	python3 tools/check_counts.py
@@ -270,7 +274,7 @@ clean:
 	rm -f $(OBJ) $(DEP) $(SESSION_OBJ) $(BIN) $(BIN_SESSION) $(TESTS)
 	rm -f tests/*.o tests/*.d
 
-.PHONY: all test smoke milestone clean mock-check docs-check asan
+.PHONY: all test smoke milestone clean mock-check docs-check install-check asan
 -include $(DEP)
 
 shell-check: ## PTY regression: Ctrl+L during a running ! shell must not crash

@@ -229,12 +229,7 @@ static int wait_ssh_socket(const char *path, pid_t pid, const char *errfile,
 
 /* The path check is not enough: ask the kernel who is on the other end. */
 static int peer_uid_ok(FdxIpcClient *cl) {
-    int fd = ipc_client_raw_fd(cl);
-    if (fd < 0) return 0;
-    struct ucred uc;
-    socklen_t len = sizeof uc;
-    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &uc, &len) != 0) return 0;
-    return uc.uid == getuid();
+    return sock_peer_is(ipc_client_raw_fd(cl), getuid());
 }
 
 /* Bounded before parsing: length, nesting depth and array count. */

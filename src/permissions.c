@@ -684,6 +684,7 @@ int perm_risk_level(const char *tool, const char *arg, int destructive) {
         !strncmp(tool, "git", 3) || !strcmp(tool, "diagnostics.collect"))
         return 2;
     if (!strcmp(tool, "write") || !strcmp(tool, "create") || !strcmp(tool, "edit") ||
+        !strcmp(tool, "edit_once") || !strcmp(tool, "edit_all") ||
         !strcmp(tool, "delete") || !strncmp(tool, "fs.", 3))
         return 1;
     return 0;
