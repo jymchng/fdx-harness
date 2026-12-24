@@ -387,7 +387,9 @@ char *mcp_unasked(const char *project_root, int untrusted, int started) {
     McpSet *m = mcp_set_new();
     m->print_mode = 1;
     m->untrusted = untrusted && started;
+    LogLevel was = log_set_level(LOG_ERROR);    /* the session's log says the rest */
     mcp_config_load(m, project_root);
+    log_set_level(was);
     for (int i = 0; i < m->n; i++) {
         const McpServerCfg *c = &m->srv[i].cfg;
         if (started ? !c->unasked || c->disabled : !c->shared) continue;

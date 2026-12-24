@@ -1,0 +1,34 @@
+✻ fdx                                                  /home/me/docs-site
+
+  New MCP server in .fdx/settings.json: docs
+  /home/me/docs-site
+
+  This project wants to connect to http://127.0.0.1:3000
+  This address is on this machine.
+    http://127.0.0.1:3000/mcp, with the headers X-Key
+
+  Your answer holds until this entry changes.
+
+  ❯ Continue without this server
+    Use this server
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · enter confirm · esc ask me later

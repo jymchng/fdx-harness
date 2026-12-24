@@ -1,12 +1,10 @@
- ▟██████▙  fdx 4.0.146
- █  ✻   █  session-c3905b8c ✓
+ ▟██████▙  fdx 4.0.148
+ █  ✻   █  session-4f84fe1c ✓
  ▜██████▛  /home/me/docs-site
 
 > hello
 
 ● Hi — I'm an fdx agent working in this project.
-· This project wants to connect to an MCP server: docs at http://127.0.0.1:3000
-  Nothing is sent before you approve it. /mcp shows how.
 · No model provider is connected: the answers here are simulated.
   To connect one, run `fdx auth set <provider>` in a shell, then choose a model with /model. To keep
   the choice, set "provider" and "model" in ~/.config/fdx/settings.json.
@@ -21,11 +19,13 @@
   - git status / git diff / git log
 
   Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
+· MCP servers: 1 · 0 tools · 0 resources · 0 prompts
 
+  docs [project] pending approval · 0 tools · 0 resources · 0 prompts
+  address: http://127.0.0.1:3000/mcp
 
-
-
-
+  /mcp reconnect|disable|enable <server> · disable/enable persist to .fdx/settings.local.json
+  (FDX_MCP_PERSIST=0 = this session only).
 
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
