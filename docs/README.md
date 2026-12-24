@@ -24,7 +24,8 @@ throughout the set.
 
 | Document | What it covers |
 | --- | --- |
-| [compatibility-matrix.md](ux/compatibility-matrix.md) | Claude Code vs fdx, feature by feature, with class and evidence basis. |
+| [parity.md](ux/parity.md) | Claude Code and fdx, feature by feature: same, partly, missing, with the proof and the open cards. The one table to keep up to date. |
+| [tool-suite-parity.md](ux/tool-suite-parity.md) | How the tools of fdx behave: arguments, limits, errors. |
 | [implementation-status.md](ux/implementation-status.md) | Acceptance checklist: visual, interaction, animation and functional claims with current counts. |
 | [visual-regression-tests.md](ux/visual-regression-tests.md) | The 27-entry visual harness (22 golden + 5 invariant) and what each screen asserts. |
 | [mode-mapping.md](ux/mode-mapping.md) | Why the permission-mode pills differ: Claude's cycle vs fdx's. |
@@ -97,7 +98,7 @@ The research notes behind the consolidated `ux/` reference set:
 - [claude-code-animations.md](research/claude-code-animations.md) - spinner, streaming and tool animation notes.
 - [claude-code-permissions.md](research/claude-code-permissions.md) - permission model and approval UX.
 - [claude-code-tool-ux.md](research/claude-code-tool-ux.md) - how tool calls and results are presented.
-- [claude-code-compatibility-matrix.md](research/claude-code-compatibility-matrix.md) - the first compatibility pass (superseded by `ux/compatibility-matrix.md`).
+- [claude-code-compatibility-matrix.md](research/claude-code-compatibility-matrix.md) - the first compatibility pass (superseded by [ux/parity.md](ux/parity.md)).
 - [fdx-ux-gap-analysis.md](research/fdx-ux-gap-analysis.md) - fdx gaps against Claude Code.
 - [fdx-implementation-roadmap.md](research/fdx-implementation-roadmap.md) - prioritised roadmap and design sketches for the backlog.
 
