@@ -28,15 +28,16 @@
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; fflush(stderr); } } while (0)
 
-#define PROJ "/tmp/fdx-test-engine-proj"
-#define TRUST_FILE "/tmp/fdx-test-engine-trust.json"
+/* a folder of this run only: two runs at once must not share a project */
+static char ROOT[] = "/tmp/fdx-test-engine-XXXXXX";
+static char PROJ[64], RUNTIME[64], TRUST_FILE[64], SETTINGS[96], MARKER[64];
 
 static void make_project(const char *path) {
     char cmd[800];
     snprintf(cmd, sizeof cmd,
-        "rm -rf %s && mkdir -p %s/src && printf 'int main(void){return 0;}\\n' > %s/src/main.c && "
+        "mkdir -p %s/src && printf 'int main(void){return 0;}\\n' > %s/src/main.c && "
         "printf 'all:\\n\\t@echo built\\ntest: all\\n\\t@echo tests ok\\n' > %s/Makefile",
-        path, path, path, path);
+        path, path, path);
     system(cmd);
 }
 
@@ -344,10 +345,15 @@ int main(void) {
         fprintf(stderr, "FAIL: ./fdx-session not built\n");
         return 1;
     }
-    setenv("FDX_RUNTIME_DIR", "/tmp/fdx-test-engine-rt", 1);
+    if (!mkdtemp(ROOT)) { perror("mkdtemp"); return 1; }
+    snprintf(PROJ, sizeof PROJ, "%s/proj", ROOT);
+    snprintf(RUNTIME, sizeof RUNTIME, "%s/rt", ROOT);
+    snprintf(TRUST_FILE, sizeof TRUST_FILE, "%s/trust.json", ROOT);
+    snprintf(SETTINGS, sizeof SETTINGS, "%s/.fdx/settings.json", PROJ);
+    snprintf(MARKER, sizeof MARKER, "%s/permission-marker", ROOT);
+    setenv("FDX_RUNTIME_DIR", RUNTIME, 1);
     setenv("FDX_SESSION_BIN", binpath, 1);
     setenv("FDX_LOG_LEVEL", "warn", 1);
-    system("rm -rf /tmp/fdx-test-engine-rt");
     make_project(PROJ);
 
     Config cfg;
@@ -368,8 +374,10 @@ int main(void) {
     snprintf(settings, sizeof settings,
              "{\"mcpServers\":{\"fix\":{\"command\":\"python3\",\"args\":"
              "[\"%s\",\"--env-note\",\"FDX_SESSION_ID\"]}}}", fixture);
-    fs_mkdir_p(PROJ "/.fdx");
-    CHECK(fs_write_file(PROJ "/.fdx/settings.json", settings, strlen(settings)) == 0);
+    char *dot = path_join(PROJ, ".fdx");
+    fs_mkdir_p(dot);
+    free(dot);
+    CHECK(fs_write_file(SETTINGS, settings, strlen(settings)) == 0);
     /* the project's MCP servers start only in a directory the user trusts */
     char where[4096], trusted[4200];
     CHECK(realpath(PROJ, where) != NULL);
@@ -386,7 +394,7 @@ int main(void) {
     CHECK(strstr(listed_s, noted) != NULL);
     free(listed_s);
     j_free(listed);
-    unlink(PROJ "/.fdx/settings.json");
+    unlink(SETTINGS);
     unlink(TRUST_FILE);
 
     JVal *pl = j_obj();
@@ -470,7 +478,9 @@ int main(void) {
     CHECK(rpc(c, "agent.list", j_obj(), &ag) == 0);
     const char *lead_name = j_as_str(j_obj_get(j_arr_get(ag, 0), "name"), "");
     pl = j_obj();
-    j_obj_set(pl, "text", j_str("run touch /tmp/fdx-engine-permission-marker"));
+    char touch[96];
+    snprintf(touch, sizeof touch, "run touch %s", MARKER);
+    j_obj_set(pl, "text", j_str(touch));
     CHECK(rpc(c, "agent.send_message", pl, NULL) == 0);
     j_free(ag);
 
@@ -506,7 +516,7 @@ int main(void) {
     j_obj_set(pl, "action", j_str("reject"));
     CHECK(rpc(c, "approval.respond", pl, NULL) == 0);
     msleep(600);
-    CHECK(!fs_exists("/tmp/fdx-engine-permission-marker"));
+    CHECK(!fs_exists(MARKER));
 
     /* the agent handled the rejection (its turn ended without executing) */
     /* history shows the denial was reported to the agent */
@@ -673,6 +683,9 @@ int main(void) {
     ipc_client_free(c);
     CHECK(smgr_stop(&mgr, id, 10000) == 0);
     smgr_free(&mgr);
+    char cleanup[96];
+    snprintf(cleanup, sizeof cleanup, "rm -rf -- %s", ROOT);
+    if (fails == 0) system(cleanup);        /* a failure leaves its folder to look at */
     if (fails == 0) printf("test_engine_ipc: ALL PASSED\n");
     else printf("test_engine_ipc: %d FAILURES\n", fails);
     return fails ? 1 : 0;
