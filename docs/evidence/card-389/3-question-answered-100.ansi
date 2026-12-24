@@ -1,0 +1,30 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.142[0m
+[1m[36m █  ✻   █  [0m[90msession-417d393d ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/tmp/demo/greeter[0m
+
+[1m> [0mplease greet Ada
+
+[1m[36m● [0mThe tool said: Skill: greet
+
+  Say hello to Ada and ask how they are.
+[1m> [0mlist your steps
+
+[1m[36m● [0mThe tool said: Todo list updated (3 items).
+[1m> [0mask me something
+
+[1m[36m● [0mThe tool said: SQLite
+[1m[36m⏺ [39mAnswered the question[0;2m[32m  ✓[0m
+[2m[90m  ⎿ Database: Which database should the service use?[0m
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m
