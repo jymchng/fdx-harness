@@ -242,6 +242,8 @@ The TOML equivalents are `[agent] default_model`, `provider` and `base_url`. Det
 
 `permissions.allow`, `permissions.deny` and `permissions.ask` accept string arrays in any of the settings files above (and in `[permissions]` in `config.toml`, one rule per key). Rules use Claude Code's syntax: `Tool` or `Tool(specifier)`, with `*` wildcards and `"*"` for every tool. They are evaluated **deny → ask → allow, first match wins**, before the mode/class policy; a `deny` stops the tool even in bypass mode, `ask` always prompts and `allow` skips the prompt (destructive commands still prompt). With no matching rule the normal mode/class behaviour applies. Malformed rules are reported on stderr and ignored.
 
+A `Bash(...)` rule is about one command. fdx splits a line at `;`, `&&`, `||`, `|`, `&` and newlines: `allow` needs every command to be covered by a rule or to only inspect files of the project (`head`, `grep`, `git status`, ...), and output redirected into the project's unprotected files. A line it does not follow completely (substitutions, subshells, loops, here-documents) asks. `deny` and `ask` apply when any command in the line matches, nested ones included. Only `Bash`, `Bash(*)` and a rule that is the whole line word for word allow a line without this check.
+
 ```json
 {
   "permissions": {
