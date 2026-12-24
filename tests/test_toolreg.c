@@ -165,7 +165,7 @@ int main(void) {
     memset(&go, 0, sizeof go);
     go.path = "src"; go.head_limit = 1; go.line_numbers = -1;
     r = tool_grep(proj, "helper_x", &go, &nm);
-    CHECK(r.ok && nm == 1 && strstr(r.out, "src/main.c:2:") && !strstr(r.out, "src/util.c"));
+    CHECK(r.ok && nm == 2 && strstr(r.out, "src/main.c:2:") && !strstr(r.out, "src/util.c"));
     tr_free(&r);
     r = tool_grep(proj, "(", NULL, &nm);
     CHECK(!r.ok && strstr(r.err, "invalid regular expression"));

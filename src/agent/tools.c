@@ -25,7 +25,6 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <pthread.h>
-#include <regex.h>
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -36,6 +35,8 @@
 #define MAX_LIST        1000
 #define MAX_SEARCH      200
 #define MAX_CMD_OUTPUT  (256 * 1024)
+#define CMD_SPILL_MAX   ((size_t)64 * 1024 * 1024)      /* bytes kept in a file */
+#define CMD_TOTAL_MAX   ((size_t)5 * 1024 * 1024 * 1024)
 #define CMD_READ_CHUNK  (64 * 1024)
 #define CMD_DRAIN_PASS  (1024 * 1024)   /* bytes read between cancel/deadline checks */
 #define CMD_POLL_MAX_MS 20              /* upper bound on cancel/exit latency */
@@ -150,6 +151,19 @@ int tools_validate_path(const char *root, const char *rel, char **abs_out) {
     return *abs_out ? 0 : -1;
 }
 
+static _Thread_local const char *g_results;
+
+void tools_set_results(const char *dir) { g_results = dir; }
+
+int tools_validate_read(const char *root, const char *rel, char **abs_out) {
+    if (tools_validate_path(root, rel, abs_out) == 0) return 0;
+    char dir[PATH_MAX], real[PATH_MAX];
+    if (!g_results || !rel || rel[0] != '/' || !realpath(g_results, dir) || !realpath(rel, real) ||
+        !path_is_within(dir, real)) return -1;
+    *abs_out = xstrdup(real);
+    return 0;
+}
+
 ToolResult tool_list_dir(const char *root, const char *rel) {
     char *abs;
     if (!rel || !*rel || strcmp(rel, ".") == 0) abs = xstrdup(root);
@@ -174,7 +188,7 @@ ToolResult tool_list_dir(const char *root, const char *rel) {
 
 ToolResult tool_read_file(const char *root, const char *rel) {
     char *abs;
-    if (tools_validate_path(root, rel, &abs) != 0)
+    if (tools_validate_read(root, rel, &abs) != 0)
         return tr_err("invalid path '%s'", rel);
     if (fs_is_dir(abs)) { free(abs); return tr_err("is a directory: %s", rel); }
     char *data = NULL; size_t len = 0;
@@ -266,7 +280,7 @@ void tools_set_hidden(int (*hidden)(void *ud, const char *rel), void *ud) {
 }
 
 /* base: the folder below root that was walked, or NULL */
-static int file_hidden(const char *base, const char *rel) {
+int tools_hidden(const char *base, const char *rel) {
     if (!g_hidden) return 0;
     char *path = base ? path_join(base, rel) : xstrdup(rel);
     int hit = g_hidden(g_hidden_ud, path);
@@ -287,7 +301,7 @@ ToolResult tool_search_content(const char *root, const char *term, int *nmatch) 
          * Validation also keeps symlinks from leading out of the root. */
         char *abs = NULL;
         struct stat st;
-        if (file_hidden(NULL, files[i])) continue;
+        if (tools_hidden(NULL, files[i])) continue;
         if (validate_in(root, files[i], &abs) != 0) continue;
         int rc = -1;
         if (stat(abs, &st) == 0 && S_ISREG(st.st_mode) && st.st_size <= MAX_READ_SIZE)
@@ -352,8 +366,6 @@ static int glob_class(const char *cls, char ch, const char **end) {
     return neg ? !matched : matched;
 }
 
-#define PATTERN_MAX 4096             /* bytes of a glob or regular expression */
-
 /* Shell-style glob: '*' and '?' stay inside one path component, "**" crosses
  * directories, '[...]' is a character class and '\' escapes. */
 typedef struct {
@@ -410,7 +422,7 @@ static int glob_at(GlobMemo *g, const char *pat, const char *s) {
     return *s == 0;
 }
 
-static int glob_match(const char *pat, const char *s) {
+int tools_glob_path(const char *pat, const char *s) {
     size_t pn = strlen(pat) + 1, sn = strlen(s) + 1;
     int stars = 0;
     for (const char *p = pat; *p; p++) stars += *p == '*';
@@ -420,13 +432,68 @@ static int glob_match(const char *pat, const char *s) {
     return hit;
 }
 
+/* The closing brace of the {...} that p points at, or NULL. */
+static const char *brace_end(const char *p) {
+    int depth = 0;
+    for (; *p; p++) {
+        if (*p == '\\' && p[1]) p++;
+        else if (*p == '[' && p[1]) {
+            const char *q = p + 1;
+            if (*q == '!' || *q == '^') q++;
+            if (*q == ']') q++;
+            while (*q && *q != ']') q += *q == '\\' && q[1] ? 2 : 1;
+            if (!*q) return NULL;
+            p = q;
+        } else if (*p == '{') depth++;
+        else if (*p == '}' && --depth == 0) return p;
+    }
+    return NULL;
+}
+
+/* *.{json,yaml}: each alternative in turn. The budget ends a pattern whose
+ * alternatives multiply. */
+static int glob_braces(const char *pat, const char *s, int *budget) {
+    const char *open = pat, *end = NULL;
+    for (; *open && *open != '{'; open++) if (*open == '\\' && open[1]) open++;
+    if (*open) end = brace_end(open);
+    if (!end) return --*budget >= 0 && tools_glob_path(pat, s);
+    for (const char *from = open + 1; from <= end; ) {
+        /* the comma that ends this alternative: braces inside keep theirs */
+        const char *to = from;
+        for (int depth = 0; to < end && !(*to == ',' && !depth); to++) {
+            if (*to == '\\' && to + 1 < end) to++;
+            else depth += *to == '{' ? 1 : *to == '}' ? -1 : 0;
+        }
+        char *one = xstrdupf("%.*s%.*s%s", (int)(open - pat), pat, (int)(to - from), from, end + 1);
+        int hit = glob_braces(one, s, budget);
+        free(one);
+        if (hit || *budget < 0) return hit;
+        from = to + 1;
+    }
+    return 0;
+}
+
+int tools_glob_ok(const char *pat) {
+    for (const char *p = pat; *p; p++) {
+        if (*p == '\\' && p[1]) p++;
+        else if (*p == '{' && !brace_end(p)) return 0;
+        else if (*p == '[') {
+            p += p[1] == '!' || p[1] == '^' ? 2 : 1;
+            if (*p == ']') p++;
+            while (*p && *p != ']') p += *p == '\\' && p[1] ? 2 : 1;
+            if (!*p) return 0;
+        }
+    }
+    return 1;
+}
+
 /* Match a file path against a pattern: patterns with a slash match the whole
  * relative path, bare patterns match the file name at any depth (ripgrep). */
-static int glob_match_rel(const char *pattern, const char *rel) {
+int tools_glob_match(const char *pattern, const char *rel) {
     while (pattern[0] == '.' && pattern[1] == '/') pattern += 2;
-    if (strchr(pattern, '/')) return glob_match(pattern, rel);
-    const char *base = strrchr(rel, '/');
-    return glob_match(pattern, base ? base + 1 : rel);
+    int budget = 1000;
+    const char *base = strchr(pattern, '/') ? NULL : strrchr(rel, '/');
+    return glob_braces(pattern, base ? base + 1 : rel, &budget);
 }
 
 typedef struct { char *path; long long mtime; } GlobHit;
@@ -438,7 +505,7 @@ static int glob_hit_cmp(const void *a, const void *b) {
 
 ToolResult tool_glob(const char *root, const char *pattern, const char *base) {
     if (!pattern || !*pattern) return tr_err("empty glob pattern");
-    if (strlen(pattern) > PATTERN_MAX) return tr_err("the pattern is longer than %d bytes", PATTERN_MAX);
+    if (strlen(pattern) > TOOL_PATTERN_MAX) return tr_err("the pattern is longer than %d bytes", TOOL_PATTERN_MAX);
     char *abs = NULL;
     const char *b = (base && *base && strcmp(base, ".")) ? base : NULL;
     if (b) {
@@ -452,7 +519,7 @@ ToolResult tool_glob(const char *root, const char *pattern, const char *base) {
     char **files = fs_walk_files(abs, &nf, 20000);
     GlobHit *hits = NULL; size_t nh = 0, cap = 0;
     for (size_t i = 0; i < nf; i++) {
-        if (!glob_match_rel(pattern, files[i]) || file_hidden(b, files[i])) continue;
+        if (!tools_glob_match(pattern, files[i]) || tools_hidden(b, files[i])) continue;
         char *full = NULL;                    /* rejects symlinks out of the root */
         if (validate_in(abs, files[i], &full) != 0) continue;
         struct stat st;
@@ -483,7 +550,7 @@ ToolResult tool_glob(const char *root, const char *pattern, const char *base) {
 /* regcomp() writes out each x{m,n} m to n times, nested ones multiplied, and
  * calls itself for each parenthesis: a short pattern can take all memory or
  * the whole stack. This counts the characters it would have to write. */
-static int regex_too_heavy(const char *p) {
+int tools_regex_too_heavy(const char *p) {
     enum { DEPTH = 100, WEIGHT = 20000 };
     long sum[DEPTH + 1] = { 0 }, last[DEPTH + 1] = { 0 };
     int d = 0;
@@ -532,94 +599,6 @@ static int regex_too_heavy(const char *p) {
         if (sum[d] + last[d] > WEIGHT) return 1;
     }
     return 0;
-}
-
-ToolResult tool_grep(const char *root, const char *pattern, const GrepOpts *opts,
-                     int *nmatch) {
-    GrepOpts o;
-    memset(&o, 0, sizeof o);
-    o.line_numbers = -1;                 /* default: on for content mode */
-    if (opts) o = *opts;
-    if (o.head_limit <= 0) o.head_limit = 250;
-    int numbers = o.line_numbers < 0 ? o.mode == 0 : o.line_numbers;
-    if (!pattern || !*pattern) return tr_err("empty search pattern");
-    if (strlen(pattern) > PATTERN_MAX) return tr_err("the pattern is longer than %d bytes", PATTERN_MAX);
-    if (o.glob && strlen(o.glob) > PATTERN_MAX) return tr_err("the glob is longer than %d bytes", PATTERN_MAX);
-    if (regex_too_heavy(pattern))
-        return tr_err("the regular expression repeats or nests too much; use a simpler one");
-
-    regex_t re;
-    int flags = REG_EXTENDED | REG_NOSUB;
-    if (o.case_insensitive) flags |= REG_ICASE;
-    int rc = regcomp(&re, pattern, flags);
-    if (rc != 0) {
-        char e[256];
-        regerror(rc, &re, e, sizeof e);
-        regfree(&re);
-        return tr_err("invalid regular expression: %s", e);
-    }
-
-    char *abs = NULL;
-    const char *b = (o.path && *o.path && strcmp(o.path, ".")) ? o.path : NULL;
-    if (b) {
-        if (tools_validate_path(root, b, &abs) != 0) { regfree(&re); return tr_err("invalid path '%s'", b); }
-    } else {
-        abs = xstrdup(root);
-    }
-    if (!fs_is_dir(abs)) { free(abs); regfree(&re); return tr_err("not a directory: %s", b ? b : "."); }
-
-    size_t nf = 0;
-    char **files = fs_walk_files(abs, &nf, 20000);
-    Sb out; sb_init(&out);
-    int matches = 0, shown = 0;
-    for (size_t i = 0; i < nf && shown < o.head_limit; i++) {
-        if (o.glob && !glob_match_rel(o.glob, files[i])) continue;
-        if (file_hidden(b, files[i])) continue;
-        char *full = NULL;                    /* rejects symlinks out of the root */
-        if (validate_in(abs, files[i], &full) != 0) continue;
-        struct stat st;
-        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > MAX_READ_SIZE) {
-            free(full); continue;
-        }
-        char *data = NULL; size_t len = 0;
-        if (fs_read_file(full, &data, &len) != 0) { free(full); continue; }
-        free(full);
-        if (!len || memchr(data, 0, len)) { free(data); continue; }   /* binary */
-
-        char *disp = b ? path_join(b, files[i]) : xstrdup(files[i]);
-        int lno = 0, file_hits = 0;
-        char *p = data;
-        while (p && *p) {
-            lno++;
-            char *nl = strchr(p, '\n');
-            size_t ll = nl ? (size_t)(nl - p) : strlen(p);
-            char *line = xstrndup(p, ll);
-            if (regexec(&re, line, 0, NULL, 0) == 0) {
-                matches++; file_hits++;
-                if (o.mode == 0 && shown < o.head_limit) {
-                    if (numbers) sb_addf(&out, "%s:%d:%s\n", disp, lno, line);
-                    else sb_addf(&out, "%s:%s\n", disp, line);
-                    shown++;
-                }
-            }
-            free(line);
-            if (!nl) break;
-            p = nl + 1;
-        }
-        if (o.mode == 1 && file_hits && shown < o.head_limit) {
-            sb_addf(&out, "%s\n", disp); shown++;
-        } else if (o.mode == 2 && file_hits && shown < o.head_limit) {
-            sb_addf(&out, "%s:%d\n", disp, file_hits); shown++;
-        }
-        free(disp);
-        free(data);
-    }
-    fs_free_list(files, nf);
-    free(abs);
-    regfree(&re);
-    if (nmatch) *nmatch = matches;
-    if (!matches) { sb_free(&out); return tr_ok(xstrdup("no matches")); }
-    return tr_ok(out.s);
 }
 
 /* Shared body for the strict Edit variants. Returns the number of matches
@@ -676,9 +655,23 @@ ToolResult tool_edit_file_all(const char *root, const char *rel,
  * is read and counted so the child never blocks on a full pipe */
 typedef struct {
     Sb out;
-    size_t total;
+    size_t keep, total;
     int eof;
+    const char *spill;          /* file for all of it, made when it passes `keep` */
+    int fd;                     /* that file, -1: none */
+    size_t in_file;
 } CmdOutput;
+
+static void cmd_spill(CmdOutput *o, const char *buf, size_t n) {
+    size_t room = CMD_SPILL_MAX - o->in_file;
+    if (n > room) n = room;
+    while (n > 0) {
+        ssize_t w = write(o->fd, buf, n);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) { close(o->fd); unlink(o->spill); o->fd = -1; o->spill = NULL; return; }     /* disk full */
+        buf += w; n -= (size_t)w; o->in_file += (size_t)w;
+    }
+}
 
 /* read what is available now (at most CMD_DRAIN_PASS); returns bytes read */
 static size_t cmd_drain(int fd, CmdOutput *o, char *buf) {
@@ -686,7 +679,13 @@ static size_t cmd_drain(int fd, CmdOutput *o, char *buf) {
     while (!o->eof && got < CMD_DRAIN_PASS) {
         ssize_t rn = read(fd, buf, CMD_READ_CHUNK);
         if (rn > 0) {
-            size_t room = MAX_CMD_OUTPUT - o->out.len;
+            size_t room = o->keep - o->out.len;
+            if (o->spill && o->fd < 0 && (size_t)rn > room) {
+                o->fd = open(o->spill, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+                if (o->fd < 0) o->spill = NULL;
+                else if (o->out.len) cmd_spill(o, o->out.s, o->out.len);
+            }
+            if (o->fd >= 0) cmd_spill(o, buf, (size_t)rn);
             sb_addn(&o->out, buf, (size_t)rn < room ? (size_t)rn : room);
             o->total += (size_t)rn;
             got += (size_t)rn;
@@ -755,8 +754,9 @@ static void cmd_sink(int fd) {
     }
 }
 
-ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
-                            volatile int *cancel, int *exit_code) {
+ToolResult tool_exec(ExecSpec *x) {
+    volatile int *cancel = x->cancel;
+    const char *cwd = x->cwd;
     int fds[2];
     if (pipe(fds) != 0) return tr_err("pipe failed");
     /* close-on-exec: a command started by another thread must not hold this
@@ -771,23 +771,24 @@ ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
         dup2(fds[1], 2);
         close(fds[0]); close(fds[1]);
         if (chdir(cwd) != 0) _exit(127);
-        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        execv(x->argv[0], (char *const *)x->argv);
         _exit(127);
     }
     close(fds[1]);
     fcntl(fds[0], F_SETFL, fcntl(fds[0], F_GETFL, 0) | O_NONBLOCK);
 
-    CmdOutput o = { .total = 0, .eof = 0 };
+    CmdOutput o = { .keep = x->keep, .spill = x->spill, .fd = -1 };
     sb_init(&o.out);
     char *buf = xmalloc(CMD_READ_CHUNK);
     int status = 0, killed = 0, wait_ms = 1;
-    int64_t deadline = now_ms() + (int64_t)timeout_s * 1000;
+    int64_t deadline = now_ms() + x->timeout_ms;
     for (;;) {
         if (cancel && *cancel) { killed = 1; cmd_kill(pid, &status); break; }
         pid_t w = waitpid(pid, &status, WNOHANG);
         if (w == pid) break;
         if (w < 0 && errno != EINTR) { status = -1; break; }
         if (now_ms() > deadline) { killed = 2; cmd_kill(pid, &status); break; }
+        if (o.total > CMD_TOTAL_MAX) { killed = 3; cmd_kill(pid, &status); break; }
         if (cmd_drain(fds[0], &o, buf) > 0) { wait_ms = 1; continue; }
         /* idle: wake on output or EOF, and re-check exit/cancel with backoff */
         if (o.eof) {
@@ -813,19 +814,32 @@ ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
     free(buf);
     if (o.eof || killed) close(fds[0]);
     else cmd_sink(fds[0]);
-    if (o.total > o.out.len)
-        sb_addf(&o.out, "\n(truncated: first %d of %zu output bytes shown)\n",
-                MAX_CMD_OUTPUT, o.total);
+    x->total = o.total;
+    x->spilled = o.fd >= 0;
+    if (o.fd >= 0) close(o.fd);
 
     int code = -1;
     if (WIFEXITED(status)) code = WEXITSTATUS(status);
     else if (WIFSIGNALED(status)) code = 128 + WTERMSIG(status);
-    if (exit_code) *exit_code = code;
-
     ToolResult t = { code == 0 && !killed, o.out.s, NULL, code };
-    if (killed == 2) t.err = xstrdup("command timed out");
+    if (killed == 3) t.err = xstrdup("command stopped: more than 5 GB of output");
+    else if (killed == 2) t.err = xstrdup("command timed out");
     else if (killed == 1) t.err = xstrdup("command cancelled");
     else if (code != 0) { char e[64]; snprintf(e, sizeof e, "exit %d", code); t.err = xstrdup(e); }
+    return t;
+}
+
+ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
+                            volatile int *cancel, int *exit_code) {
+    const char *const av[] = { "/bin/sh", "-c", cmd, NULL };
+    ExecSpec x = { .argv = av, .cwd = cwd, .timeout_ms = (int64_t)timeout_s * 1000, .cancel = cancel, .keep = MAX_CMD_OUTPUT };
+    ToolResult t = tool_exec(&x);
+    if (exit_code) *exit_code = t.code;
+    if (t.out && x.total > MAX_CMD_OUTPUT) {
+        char *all = xstrdupf("%s\n(truncated: first %d of %zu output bytes shown)\n", t.out, MAX_CMD_OUTPUT, x.total);
+        free(t.out);
+        t.out = all;
+    }
     return t;
 }
 

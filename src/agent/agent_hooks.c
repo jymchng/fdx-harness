@@ -36,6 +36,14 @@ static char *session_dir(const AgentMgr *m) {
     return d;
 }
 
+char *agent_results_dir(const AgentMgr *m) {
+    char *hooks = session_dir(m), *home = hooks ? fs_home_dir() : NULL;
+    char *d = home ? xstrdupf("%s/.local/share/fdx/tool-results/%s", home, m->eng->session_id) : NULL;
+    free(home);
+    free(hooks);
+    return d;
+}
+
 static char *env_path(const AgentMgr *m) {
     char *dir = session_dir(m), *p = dir ? path_join(dir, "env.sh") : NULL;
     free(dir);
