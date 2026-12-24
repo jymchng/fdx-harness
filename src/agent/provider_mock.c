@@ -281,7 +281,7 @@ static void scenario_edit(AgentOps *o, const char *fname) {
 static void scenario_run(AgentOps *o, const char *cmd) {
     emit(o, "I'll run `");
     emit(o, cmd);
-    emit(o, "` in the project directory. This needs your approval.\n\n");
+    emit(o, "` in the project directory.\n\n");
     o->brk(o->ud);
     o->op(o->ud, "Running command");
     char *out = call_tool(o, "run", cmd, NULL, NULL);

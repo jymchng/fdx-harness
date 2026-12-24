@@ -3380,6 +3380,9 @@ static void cmd_permissions(App *ap, const char *arg) {
         PermRuleSet *set = !strcmp(list, "deny") ? &ap->cfg.perm_deny :
                            !strcmp(list, "ask") ? &ap->cfg.perm_ask : &ap->cfg.perm_allow;
         config_perm_add(set, rest, PERM_SRC_RUNTIME);
+        for (size_t i = 0; i < ap->nsess && strcmp(list, "allow"); i++)
+            if (ap->sess[i]->attached && tui_add_rule(ap->sess[i], list, rest) != 0)
+                sys_msg_error(ap, xstrdupf("Session %s did not take the rule; restart it.", ap->sess[i]->id));
         if (!scope[0])
             snprintf(scope, sizeof scope, "%s",
                      ap->root && ap->root[0] ? "local" : "user");
