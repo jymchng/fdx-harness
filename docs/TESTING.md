@@ -43,6 +43,21 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_agent_loop | the agent loop for external models in both dialects against the strict mock: tool schemas, system prompt, project memory and its containment, paired tool history (parallel, failed, denied, cancelled calls), stable cache prefix, step limit |
 | test_model_discovery | live `/models` discovery (opt-in): `discoverModels`/`discover_models` settings key + `FDX_DISCOVER_MODELS`, the three response shapes, dedupe/sort, malformed/empty/HTTP-error/timeout fallback, dialect auth header, no-key short circuit, process cache, and the `/model` rows (configured model always first and current, no catalog duplicate) |
 
+## Platforms
+
+CI runs everything on Linux x64. On Linux arm64 and on macOS (Intel) it runs
+all suites, `make install-check`, `make mock-check` and `make smoke`. The arm64
+build for Macs is compiled and its signature checked there, not run; the
+`mac-arm64-check` workflow, started by hand, does that for a release. Left out:
+
+| Not run | Where | Reason |
+| --- | --- | --- |
+| `make visual-check` | arm64, macOS | the golden frames are the same on every platform; once is enough |
+| `test_sweep`: listener with a full backlog | macOS | the kernel refuses that `connect()` as if nobody listened |
+| the memory figure of `pty_file_picker.py --bench` | macOS | read from `/proc`; not part of `make smoke` |
+
+`make tests` only builds the suites. `make test RUN="perl -e 'alarm 180; exec @ARGV'"` stops a suite that hangs.
+
 ## End-to-end
 
 ```sh

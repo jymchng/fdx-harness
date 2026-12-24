@@ -6,6 +6,7 @@
  */
 #include "../src/trust.h"
 #include "../src/util.h"
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +26,11 @@ int main(void) {
     rmdir(dirA); rmdir(dirB);
     mkdir(dirA, 0700);
     mkdir(dirB, 0700);
+
+    /* the store keeps resolved paths, and macOS has /tmp as a link */
+    char real[PATH_MAX];
+    if (realpath(dirA, real)) snprintf(dirA, sizeof dirA, "%.255s", real);
+    if (realpath(dirB, real)) snprintf(dirB, sizeof dirB, "%.255s", real);
 
     CHECK(trust_is_trusted(dirA) == 0);
     CHECK(trust_set(dirA, 1) == 0);

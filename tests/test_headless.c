@@ -369,7 +369,7 @@ int main(void) {
     free(err);
 
     snprintf(cmd, sizeof cmd,
-             "cd %s && FDX_RUNTIME_DIR=%s FDX_SESSION_BIN=/bin/true FDX_CONFIG=/dev/null "
+             "cd %s && FDX_RUNTIME_DIR=%s FDX_SESSION_BIN=/usr/bin/true FDX_CONFIG=/dev/null "
              "FDX_PROVIDER=mock FDX_LOG_LEVEL=error %s -p hello", proj, rt, fdx);
     run_cmd(cmd, out, sizeof out, &rc);
     CHECK(rc != 0);
