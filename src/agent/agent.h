@@ -160,6 +160,11 @@ void   agent_resolve_approval(Agent *a, int allow, int always);
  * follow-up mode (1 = accept edits, 2 = manual, 0 = keep planning). */
 void   agent_resolve_approval_ex(Agent *a, int allow, int always,
                                  const char *comment, int choice);
+/* What permission mode `mode` (a UxMode) answers to a request instead of the
+ * person: UX_DECIDE_APPROVE, UX_DECIDE_DECLINE, or UX_DECIDE_ASK when only a
+ * person can. `pd` is what the rules say, `root` the folder of the agent. */
+int    agent_mode_answers(int mode, PermDecision pd, const char *root, const char *tool,
+                          const char *target, const char *kind, int destructive, int by_rule);
 
 /* Both need the agent lock when its thread may be running. */
 void agent_push_queue(Agent *a, const char *msg);

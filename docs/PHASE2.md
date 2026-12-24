@@ -101,6 +101,12 @@ in the session process (documented deviations from the minimal §9 list):
   reply-to="…">` with a note that it is not from the user and cannot approve
   anything; clients show `Message from …`, and `agent.user_message` carries
   both fields. Without `from` the message is the user's, as before.
+- `session.set_mode {mode}` — the permission mode belongs to the session. The
+  controller answers `agent.approval_required` by it, as the TUI does. While
+  there is no controller the session does so itself: `acceptEdits` and `auto`
+  approve, `dontAsk` declines. Plans, questions of the model, `ask` rules,
+  destructive commands and protected paths wait for a person (`dontAsk`
+  declines them too, except plans).
 - `agent.user_message` event — keeps observer mirrors in sync with user
   input.
 - `session.get_events_since` — named in §10.3, implemented as a method.
