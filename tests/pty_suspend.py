@@ -17,7 +17,7 @@ def main():
         raw = app.raw[before:].decode("utf-8", "replace")
         assert "\x1b[?1049l" in raw, "suspend did not leave the alternate screen"
         assert "\x1b[?1049h" in raw, "resume did not re-enter the alternate screen"
-        app.send("q", 0.3)
+        app.send("\x03", 0.3)
         rc = app.wait_exit(5)
         assert rc == 0, "exit code after suspend = %r" % (rc,)
     finally:

@@ -198,7 +198,11 @@ typedef struct {
     char **trust_v;                  /* trust manager: trusted directories (owned) */
     size_t trust_n;
     int trustm_sel;
-    int64_t trustm_reset_ms;         /* double-press reset-all confirmation */
+    int64_t trustm_reset_ms;         /* when trustm_ask was asked */
+    char trustm_ask;                 /* 'r' revoke one / 'R' reset all waits for ctrl+x */
+    StopConfirm hub_agent_ask;       /* stop of one agent in the details pane */
+    int64_t hub_quit_ms;             /* first Ctrl+C in the hub */
+    int send_on_open;                /* Enter came while the session was starting */
     int hub_compact;                 /* Ctrl+S: flat status rows instead of sections */
     HubRow *hub_rows;                /* sorted, filtered hub rows (headers + sessions) */
     size_t hub_rows_n;
@@ -261,6 +265,7 @@ typedef struct {
     int appr_plan_off;         /* plan dialog scroll offset (lines) */
     int appr_plan_edited;      /* the user edited the plan before deciding */
     int diff_sel, diff_open, diff_off;
+    int diff_ask;                    /* reverting the selected file waits for ctrl+x */
     /* in-session agents panel (PRD 15.1) */
     int team_sel;
     int team_expanded;             /* Enter / Ctrl+O: show the selected agent's details */
@@ -436,6 +441,7 @@ typedef struct {
     char *attach_id;                 /* fdx session attach <id> */
 } App;
 
+int app_simulated(const App *ap); /* the built-in simulator answers, unasked */
 int app_run(App *ap);            /* returns process exit code */
 int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt);
 void app_do_command(App *ap, const char *line);

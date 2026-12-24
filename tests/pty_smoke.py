@@ -223,7 +223,7 @@ def run_session(steps, final_wait=1.5):
 
 def main():
     steps = [
-        ("N", 0.5, "newsession"),                     # hub -> New Session screen
+        ("\x0e", 0.5, "newsession"),                     # hub -> New Session screen
         ("review the project\r", 6.0, "created"),     # create session + attach + task runs
         ("/permissions mode plan\r\r", 1.5, "permplan"),
         # a write is refused by the ENGINE only if /permissions reached it
@@ -239,7 +239,7 @@ def main():
         ("!echo hi there\r", 1.0, "bang"),            # shell mode: full command line
         ("!echo 'x  y' | tr xy XY; echo oops >&2\r", 1.0, "bangpipe"),
         ("\x07", 0.8, "hub1"),                        # Ctrl+G -> Agents Hub of live sessions
-        ("N", 0.5, "newagent"),
+        ("\x0e", 0.5, "newagent"),
         ("check the todo items\r", 6.0, "agent2"),    # second independent session
         ("\x1b", 0.4, "back1"),
         ("\x07", 0.8, "hub2"),

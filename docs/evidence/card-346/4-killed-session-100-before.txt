@@ -1,0 +1,3 @@
+3 s after kill -9 of the session
+curl processes left: 1
+files left: fdxhdrXXXXXX fdxhttpXXXXXX

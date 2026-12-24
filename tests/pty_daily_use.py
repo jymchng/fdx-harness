@@ -16,6 +16,8 @@ terminal or left a process behind:
   side_agents         /goal, /btw: the goal and the report survive a crash, once
   subagent_question   a subagent that asks keeps the session, and gets the answer
   subagent_rules      a deny rule added now holds for the subagent at work and /btw
+  rules_everywhere    ... and for every running session of the project, whoever has
+                      it open; one that does not answer is named
   idle_with_subagent  a subagent at work keeps the session, its report is saved
   idle_stop           a finished session nobody uses ends by itself, and the
                       TUI says on exit what is still running
@@ -29,6 +31,7 @@ import re
 import select
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -47,7 +50,8 @@ ROWS, COLS = 30, 100
 
 class Model(http.server.BaseHTTPRequestHandler):
     """The last text picks the answer: `run: CMD` calls bash (`again: CMD` in
-    the output of a command does it once more), `read: FILE` reads, `hang` says
+    the output of a command does it once more), `read: FILE` and
+    `write: FILE` do that, `hang` says
     nothing at all, `busy` gets a 429, `slowly` streams for a while, the rest is echoed."""
     requests = []
     release = threading.Event()
@@ -90,6 +94,12 @@ class Model(http.server.BaseHTTPRequestHandler):
                 args = json.dumps({"command": text.rsplit("again: ", 1)[1].split("\n")[0]})
                 call = {"index": 0, "id": "call_2", "type": "function",
                         "function": {"name": "bash", "arguments": args}}
+                self.chunk({"role": "assistant", "tool_calls": [call]}, "tool_calls")
+            elif last["role"] == "user" and "write: " in text:
+                args = json.dumps({"file_path": text.rsplit("write: ", 1)[1].split("\n")[0],
+                                   "content": "new\n"})
+                call = {"index": 0, "id": "call_4", "type": "function",
+                        "function": {"name": "Write", "arguments": args}}
                 self.chunk({"role": "assistant", "tool_calls": [call]}, "tool_calls")
             elif last["role"] == "user" and "read: " in text:
                 args = json.dumps({"file_path": text.rsplit("read: ", 1)[1].split("\n")[0]})
@@ -225,7 +235,7 @@ class App:
 
     def new_session(self, prompt):
         self.see("Agents Hub")
-        self.keys("N")
+        self.keys("\x0e")
         self.see("what should the agent do?")
         self.say(prompt)
         self.see("session-")
@@ -272,6 +282,87 @@ def test_approval_on_attach(w):
     b.keys("\r")
     b.gone(CARD)
     b.see("ANSWER to")
+
+
+def go_between(w, sid, needle, seconds, both=False):
+    """Stand between the clients and a session: a request that contains needle
+    is held back for a while, as on a busy machine; with both, it goes on at
+    once and everything the session says is held back instead."""
+    path = os.path.join(w.rt, "sockets", sid + ".sock")
+    real = path + ".real"
+    os.rename(path, real)
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(path)
+    os.chmod(path, 0o600)
+    server.listen(8)
+    quiet = [0.0]
+
+    def copy(src, dst, from_client):
+        try:
+            while True:
+                data = src.recv(65536)
+                if not data:
+                    break
+                if from_client and needle in data:
+                    quiet[0] = time.time() + seconds
+                if from_client != both:
+                    time.sleep(max(0.0, quiet[0] - time.time()))
+                dst.sendall(data)
+        except OSError:
+            pass
+        for end in (src, dst):
+            try:
+                end.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def serve():
+        while True:
+            try:
+                client, _ = server.accept()
+            except OSError:
+                return
+            up = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            up.connect(real)
+            threading.Thread(target=copy, args=(client, up, True), daemon=True).start()
+            threading.Thread(target=copy, args=(up, client, False), daemon=True).start()
+    threading.Thread(target=serve, daemon=True).start()
+    return server
+
+
+def test_notice_leaves_with_the_question(w):
+    """The turn ends at once after the answer, so that the terminal hears of
+    both together: the notice about the question must go all the same."""
+    a = w.app()
+    sid = a.new_session("run: touch hi")
+    a.see(CARD)
+    a.close()
+    server = go_between(w, sid, b'"agent.approve"', 1.5, both=True)
+    try:
+        b = w.app("session", "attach", sid)
+        b.see(CARD)
+        b.see("needs input")
+        b.keys("\r")
+        b.see("ANSWER to")
+        b.gone("needs input", 5)
+    finally:
+        server.close()
+
+
+def test_attach_in_the_middle_of_an_answer(w):
+    """What the model says while a terminal attaches is neither lost nor
+    shown twice."""
+    a = w.app()
+    sid = a.new_session("count slowly")
+    a.see("part 3 ")
+    server = go_between(w, sid, b'"session.subscribe"', 1.0)
+    try:
+        b = w.app("session", "attach", sid)
+        b.see("part 20 ")
+        seen = [int(n) for n in re.findall(r"part\s+(\d+)\s", b.text())]
+        assert seen[:21] == list(range(21)), "parts on the screen: %s" % seen
+    finally:
+        server.close()
 
 
 def test_dead_session(w):
@@ -449,6 +540,38 @@ def test_subagent_rules(w):
     assert sum("denied by a permission rule" in r for r in results) == 2, results
     assert sum("CONTENT-open.txt" in r for r in results) == 1, results
     assert not any("CONTENT-secret" in r for r in results), results
+
+
+def test_rules_everywhere(w):
+    with open(os.path.join(w.proj, "open.txt"), "w") as f:
+        f.write("CONTENT\n")
+
+    def session(word):
+        a = w.app()
+        sid = a.new_session("hello " + word)
+        a.see("ANSWER to hello " + word)
+        a.gone("esc to interrupt")
+        return a, sid
+
+    c, left = session("left")        # runs on without a terminal
+    c.close()
+    d, stuck = session("stuck")
+    d.close()
+    b, _ = session("other")          # open in another terminal
+    a, _ = session("mine")
+    os.kill(w.pids()[stuck], signal.SIGSTOP)
+    a.say("/permissions deny Bash(cat *)")
+    a.see("Added deny rule Bash(cat *)", 30)
+    a.see("Did not take the rule: session-%s. " % stuck)
+    c = w.app("--resume", left)
+    c.see("ANSWER to hello left")
+    for app, name in ((a, "a"), (b, "b"), (c, "c")):
+        app.say("run: cat open.txt #" + name)
+        app.see("ANSWER to")
+        app.until("the answer", lambda: Model.requests[-1][-1]["role"] == "tool"
+                  and any("#" + name in t for t in user_texts(Model.requests[-1])))
+        said = Model.requests[-1][-1]["content"]
+        assert "denied by a permission rule" in said, (name, said)
 
 
 def test_idle_with_subagent(w):

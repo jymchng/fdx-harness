@@ -57,7 +57,7 @@ earlier instability found and fixed two real runtime bugs (see below).
 | 24 | Completed response | golden | reflowed completed screen after live resize |
 | 25 | Agents Hub details pane | golden | details mirror at 80×24 (status, agents, `A spawn subagent`) |
 | 26 | Agents Hub details, narrow | golden | details stacked below the list at 60×20 with full labels |
-| 27 | Agents Hub details, tiny + spawn | invariant(all) | compact rows at 40×16; `A` opens the spawn bar and Enter creates a subagent (`agents · 2`) |
+| 27 | Agents Hub details, tiny + spawn | invariant(all) | compact rows at 40×16; `Alt+A` opens the spawn bar and Enter creates a subagent (`agents · 2`) |
 | 30 | New-session prompt, typed | golden | welcome panel (cwd, `/help`, `/status`, tips) + caret after the typed task |
 | 31 | New-session prompt, narrow | golden | same screen at 60×20: panel and prompt fit, shorter tips list |
 

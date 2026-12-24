@@ -21,4 +21,4 @@
 
 Filter: hello                                            ctrl+f edit · esc clear
 
-  enter attach · space reply · tab details · ? help · ctrl+f filter · m model
+  type a task · enter attach · space reply · ? help · tab details

@@ -1276,6 +1276,22 @@ static void test_edit_rules(int anthropic) {
     free(dir);
 }
 
+/* The simulator asked to create something without a file name freed the word
+ * twice (found by the allocator or the sanitizers). */
+static void test_mock_create_without_a_name(void) {
+    Run r;
+    memset(&r, 0, sizeof r);
+    config_defaults(&r.cfg);
+    run_open(&r);
+    run_prompt(&r, "create something", 0, NULL);
+    int asked = 0;
+    for (size_t i = 0; i < r.a->conv.n; i++)
+        if (r.a->conv.msgs[i]->text && strstr(r.a->conv.msgs[i]->text, "Which file should I create?"))
+            asked = 1;
+    CHECK(asked);
+    mgr_free(&r.mgr);
+}
+
 int main(int argc, char **argv) {
     (void)argc;
     const char *base = getenv("TMPDIR");
@@ -1299,6 +1315,7 @@ int main(int argc, char **argv) {
     setenv("ANTHROPIC_API_KEY", "test-key", 1);
     setenv("OPENAI_API_KEY", "test-key", 1);
 
+    test_mock_create_without_a_name();
     test_provider_choice();
     test_schema();
     test_mcp_schema();

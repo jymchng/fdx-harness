@@ -123,6 +123,7 @@ int  sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal
                          const char *from, const char *reply_to, int *queued);
 void sagent_interrupt(FdxSession *s);
 char *sagent_history_json(FdxSession *s);      /* malloc'd JVal-ready JSON array */
+JVal *sagent_history_so_far(FdxSession *s);    /* only what the events told already */
 JVal *sagent_status_json(FdxSession *s);       /* owned payload */
 JVal *sagent_changes_json(FdxSession *s, int diff_index); /* owned payload */
 int  sagent_revert_change(FdxSession *s, int index);
