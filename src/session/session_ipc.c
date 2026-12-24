@@ -567,7 +567,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             respond_error(cl, rid, "denied", "bypass permissions is disabled by settings");
         } else {
             mgr_set_mode(&s->mgr, mode);
-            if (s->eng) engine_state_save(s->eng);
+            if (s->eng) engine_terms_save(s->eng);
             j_obj_set(resp, "mode", j_str(agent_mode_str(mode)));
             JVal *evpl = j_obj();
             j_obj_set(evpl, "mode", j_str(agent_mode_str(mode)));
