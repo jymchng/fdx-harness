@@ -121,11 +121,31 @@ int main(void) {
     CHECK(perm_risk_level("run", "rm -rf x", 1) == 3);
 
     /* ---- session "don't ask again" key is shared by gate + approval ---- */
-    char remember[128];
-    perm_remember_key("edit", "notes.txt", remember, sizeof remember);
+    char *remember = perm_remember_key("edit", "notes.txt");
     CHECK(!strcmp(remember, "edit:notes.txt"));
-    perm_remember_key("run", "make test", remember, sizeof remember);
+    free(remember);
+    remember = perm_remember_key("run", "make test");
     CHECK(!strcmp(remember, "run:make test"));
+    free(remember);
+
+    /* ---- long commands: nothing is decided on a cut text ---- */
+    {
+        char *pad = xmalloc(5001);
+        memset(pad, ' ', 5000);
+        pad[5000] = 0;
+        char *one = xstrdupf("echo %s first", pad), *two = xstrdupf("echo %s second", pad);
+        char *k1 = perm_remember_key("run", one), *k2 = perm_remember_key("run", two);
+        CHECK(strcmp(k1, k2) != 0);
+        config_defaults(&c);
+        config_perm_add(&c.perm_deny, "Bash(*second*)", PERM_SRC_RUNTIME);
+        CHECK(perm_evaluate(&c, "run", one) == PERM_NONE);
+        CHECK(perm_evaluate(&c, "run", two) == PERM_DENY);
+        /* many wildcards against a long text still end at once */
+        config_defaults(&c);
+        config_perm_add(&c.perm_deny, "Bash(* * * * * * * *x)", PERM_SRC_RUNTIME);
+        CHECK(perm_evaluate(&c, "run", one) == PERM_NONE);
+        free(k1); free(k2); free(one); free(two); free(pad);
+    }
 
     /* ---- settings parsing (settings.json scopes) ---- */
     char home[256], proj[256], path[512];
