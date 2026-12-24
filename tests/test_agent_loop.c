@@ -1024,10 +1024,11 @@ static void test_session_start_hook(int anthropic) {
     Run r;
     run_init(&r, anthropic);
     static const char block[] =
-        "[{\"matcher\":\"\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo started by $FDX_TEST_WHO\"}]}]";
+        "{\"SessionStart\":[{\"matcher\":\"\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo started by $FDX_TEST_WHO\"}]}]}";
     setenv("FDX_TEST_WHO", "the hook", 1);
     JVal *groups = j_parse(block, strlen(block));
-    CHECK(hooks_parse_event(&r.cfg.hooks, "SessionStart", groups, HOOK_SRC_USER) == 1);
+    hooks_parse(&r.cfg.hooks, groups, HOOK_SRC_USER);
+    CHECK(r.cfg.hooks.n == 1);
     j_free(groups);
     run_open(&r);
     Engine eng;
@@ -1041,7 +1042,7 @@ static void test_session_start_hook(int anthropic) {
     JVal *req = check_requests(&r, 2);
     char *all = j_dump(req);
     CHECK(count(all, "started by the hook") == 1);
-    CHECK(strstr(all, "</session-start-hook>\\n\\nfirst words") != NULL);
+    CHECK(strstr(all, "</system-reminder>\\n\\nfirst words") != NULL);
     CHECK(strstr(all, "\"second words\"") != NULL);
     free(all);
     j_free(req);
@@ -1384,6 +1385,145 @@ static void test_skill_list(int anthropic) {
     mgr_free(&r.mgr);
     no_skills();
     free(lib);
+}
+
+/* One prompt: how often the requests of it, the last one at least, say that
+ * plan mode is on and off. */
+static void check_plan_told(Run *r, const char *prompt, int on, int off, int line) {
+    JVal *reqs[8];
+    char *t[8];
+    drain_requests();
+    run_prompt(r, prompt, 1, NULL);
+    size_t n = requests(reqs, 8);
+    if (!n) { fprintf(stderr, "line %d: no request\n", line); fails++; return; }
+    texts(reqs, n, t);
+    int got_on = count(t[n - 1], "Plan mode is on"), got_off = count(t[n - 1], "Plan mode is off");
+    if (got_on != on || got_off != off) {
+        fprintf(stderr, "line %d: plan mode on %d, off %d in the request, not %d and %d\n",
+                line, got_on, got_off, on, off);
+        fails++;
+    }
+    for (size_t i = 0; i < n; i++) free(t[i]);
+}
+
+/* The model hears of plan mode before it tries anything, and once each time it
+ * changes; what was sent before stays as it was. */
+static void test_plan_told(int anthropic) {
+    fprintf(stderr, "-- plan mode for the model, %s\n", anthropic ? "anthropic" : "openai");
+    Run r;
+    run_init(&r, anthropic);
+    run_open(&r);
+    JVal *reqs[8];
+    drain_requests();
+    run_prompt(&r, "hello", 1, NULL);
+    mgr_set_mode(&r.mgr, AGM_PLAN);
+    run_prompt(&r, "hello again", 1, NULL);
+    mgr_set_mode(&r.mgr, AGM_MANUAL);
+    run_prompt(&r, "hello once more", 1, NULL);
+    size_t n = requests(reqs, 8);
+    CHECK(n == 3);
+    for (size_t i = 1; i < n && n == 3; i++) {
+        char *x = prefix_of(&r, reqs[i - 1]), *y = prefix_of(&r, reqs[i]);
+        CHECK(!strcmp(x, y));
+        free(x); free(y);
+        JVal *was = j_obj_get(reqs[i - 1], "messages"), *is = j_obj_get(reqs[i], "messages");
+        for (size_t m = 0; !anthropic && m < j_arr_len(was); m++) {     /* (the marks move) */
+            x = j_dump(j_arr_get(was, m)); y = j_dump(j_arr_get(is, m));
+            CHECK(!strcmp(x, y));
+            free(x); free(y);
+        }
+    }
+    for (size_t i = 0; i < n; i++) {
+        char *x = j_dump(reqs[i]);
+        CHECK(count(x, "Plan mode is on") == (i > 0) && count(x, "Plan mode is off") == (i > 1));
+        CHECK((strstr(x, "present it with the ExitPlanMode tool") != NULL) == (i > 0));
+        free(x);
+        j_free(reqs[i]);
+    }
+    mgr_set_mode(&r.mgr, AGM_ACCEPT_EDITS);                 /* no other mode is news */
+    check_plan_told(&r, "go on", 1, 1, __LINE__);
+    /* the answer to a plan says it itself */
+    mgr_set_mode(&r.mgr, AGM_PLAN);
+    check_plan_told(&r, "MOCK_STEPS=[[[\"ExitPlanMode\",{\"plan\":\"THE PLAN\"}]]]", 2, 1, __LINE__);
+    CHECK(mgr_mode(&r.mgr) != AGM_PLAN);
+    check_plan_told(&r, "go on", 2, 1, __LINE__);
+    /* a new history, and one with a summary in front that may speak of it */
+    mgr_set_mode(&r.mgr, AGM_PLAN);
+    check_plan_told(&r, "plan", 3, 1, __LINE__);
+    provider_reset(r.a->prov);
+    check_plan_told(&r, "one", 1, 0, __LINE__);
+    check_plan_told(&r, "two", 1, 0, __LINE__);
+    JVal *st = j_obj();
+    CHECK(provider_compact(r.a->prov, NULL, st) == 0 && j_as_bool(j_obj_get(st, "compacted"), 0));
+    j_free(st);
+    check_plan_told(&r, "three", 1, 0, __LINE__);
+    st = j_obj();
+    CHECK(provider_compact(r.a->prov, NULL, st) == 0 && j_as_bool(j_obj_get(st, "compacted"), 0));
+    j_free(st);
+    mgr_set_mode(&r.mgr, AGM_MANUAL);
+    run_prompt(&r, "four", 1, NULL);
+    check_plan_told(&r, "five", 1, 1, __LINE__);
+    /* a conversation read from the disk, or cut off by a rewind */
+    static const struct { const char *said; int plan, on, off; } SAVED[] = {
+        { "[Tool use, from the saved session] Denied Write (plan mode)", 0, 0, 1 },
+        { "Hello.", 0, 0, 0 }, { "Hello.", 1, 1, 0 },
+    };
+    for (size_t i = 0; i < sizeof SAVED / sizeof *SAVED; i++) {
+        provider_reset(r.a->prov);
+        JVal *turns = j_arr();
+        for (int k = 0; k < 2; k++) {
+            JVal *m = j_obj();
+            j_obj_set(m, "role", j_str(k ? "assistant" : "user"));
+            j_obj_set(m, "content", j_str(k ? SAVED[i].said : "do it"));
+            j_arr_add(turns, m);
+        }
+        CHECK(provider_restore(r.a->prov, turns) == 0);
+        mgr_set_mode(&r.mgr, SAVED[i].plan ? AGM_PLAN : AGM_MANUAL);
+        check_plan_told(&r, "six", SAVED[i].on, SAVED[i].off, __LINE__);
+        check_plan_told(&r, "seven", SAVED[i].on, SAVED[i].off, __LINE__);
+    }
+    mgr_free(&r.mgr);
+
+    /* settings that refuse instead of asking: no plan can be approved */
+    run_init(&r, anthropic);
+    r.cfg.perm_deny_prompts = 1;
+    run_open(&r);
+    mgr_set_mode(&r.mgr, AGM_PLAN);
+    drain_requests();
+    run_prompt(&r, "hello", 1, NULL);
+    JVal *only = check_requests(&r, 1);
+    char *said = j_dump(only);
+    CHECK(strstr(said, "give the plan as your answer") && !strstr(said, "ExitPlanMode"));
+    free(said);
+    j_free(only);
+    mgr_free(&r.mgr);
+
+    /* the person changes the mode while the model works */
+    run_init(&r, anthropic);
+    r.cfg.auto_approve_writes = 0;
+    run_open(&r);
+    drain_requests();
+    agent_push_queue(r.a, "MOCK_STEPS=[[[\"Write\",{\"file_path\":\"told.txt\",\"content\":\"x\"}]]]");
+    engine_start(&r.mgr, r.a);
+    int64_t end = now_ms() + 30000;
+    while (r.a->thread_state != 2 && now_ms() < end) {
+        pthread_mutex_lock(&r.a->mx);
+        int waiting = r.a->req && !r.a->req->resolved;
+        pthread_mutex_unlock(&r.a->mx);
+        if (waiting) { mgr_set_mode(&r.mgr, AGM_PLAN); agent_resolve_approval(r.a, 1, 0); }
+        msleep(5);
+    }
+    mgr_reap_finished(&r.mgr);
+    n = requests(reqs, 8);
+    CHECK(n == 2);
+    for (size_t i = 0; i < n; i++) {
+        char *x = j_dump(reqs[i]);
+        CHECK(count(x, "Plan mode is on") == (i > 0));
+        free(x);
+        j_free(reqs[i]);
+    }
+    del(proj, "told.txt");
+    mgr_free(&r.mgr);
 }
 
 /* What a skill may and may not change about the rules, and its commands. */
@@ -1934,6 +2074,8 @@ int main(int argc, char **argv) {
         test_session_start_hook(0);
         test_skill_list(1);
         test_skill_list(0);
+        test_plan_told(1);
+        test_plan_told(0);
         test_skill_rules(1);
         test_skill_rules(0);
         test_skill_by_person(1);

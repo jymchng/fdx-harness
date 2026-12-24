@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #endif
 #include "session.h"
+#include "../runopts.h"
 #include "../agent/provider_http.h"
 #include "../storage.h"
 #include "../util.h"
@@ -236,6 +237,21 @@ static int sess_idle_too_long(FdxSession *s, int64_t now) {
            now - s->last_attached >= (int64_t)s->cfg.idle_stop_seconds * 1000;
 }
 
+static void sess_add_dirs(FdxSession *s, const char *lines, int from) {
+    char err[400];
+    int new = 0;
+    for (const char *p = lines ? lines : ""; *p; ) {
+        size_t n = strcspn(p, "\n");
+        char *one = xstrndup(p, n);
+        int rc = *one ? workdirs_add(s->project, one, from, err, sizeof err) : 1;
+        if (rc < 0) log_msg(LOG_WARN, "folder not added: %s", err);
+        else if (rc == 0) new = 1;
+        free(one);
+        p += n + (p[n] != 0);
+    }
+    if (new && from == WORKDIR_SESSION && s->eng) epersist_save(s->eng);
+}
+
 /* The session of an `fdx -p` that was killed has nobody to stop it. A little
  * later than that, so as not to be in the way of a normal stop. */
 static int sess_print_run_gone(FdxSession *s, int64_t now) {
@@ -253,7 +269,13 @@ int sess_run(FdxSession *s) {
 
     /* session lock: held for the whole process lifetime; proves liveness
      * during discovery (PRD 6.4) */
-    s->lock_fd = session_lock_acquire(&s->rt, s->id);
+    /* The one before under this id takes its socket away first and lets go of
+     * the lock a moment later, which can be long on a busy machine; and a
+     * discovery holds the lock of a stopped session while it looks. */
+    for (int64_t end = now_ms() + 5000;; msleep(20)) {
+        s->lock_fd = session_lock_acquire(&s->rt, s->id);
+        if (s->lock_fd >= 0 || now_ms() >= end) break;
+    }
     if (s->lock_fd < 0) {
         log_msg(LOG_ERROR, "session %s lock unavailable (already running?)", s->id);
         return 2;
@@ -266,7 +288,9 @@ int sess_run(FdxSession *s) {
     storage_open(s->project);
     mgr_init(&s->mgr, s->project, &s->cfg);
     int restored = 0;
-    if (storage_load(&s->mgr) <= 0) {
+    int loaded = storage_load(&s->mgr);
+    if (run_options()->no_save) storage_stop();
+    if (loaded <= 0) {
         s->agent = mgr_create_idle(&s->mgr, s->task[0] ? s->task : NULL);
         snprintf(s->agent->name, sizeof s->agent->name, "session-%s", s->id);
         mgr_set_role(s->agent, ROLE_LEAD, CAP_DEFAULT);
@@ -291,7 +315,9 @@ int sess_run(FdxSession *s) {
     }
     if (s->eng) {
         s->eng->start_source = restored ? "resume" : "startup";
-        s->eng->ep = epersist_open(s->project, s->id);
+        s->eng->print_mode = s->print_mode;
+        agent_hooks_start(&s->mgr);
+        if (!run_options()->no_save) s->eng->ep = epersist_open(s->project, s->id);
         int engine_restored = epersist_load(s->eng);
         if (engine_restored)
             log_msg(LOG_INFO, "engine state restored: mission in progress, "
@@ -322,12 +348,19 @@ int sess_run(FdxSession *s) {
             log_msg(LOG_ERROR, "orchestrator thread failed to start");
     }
 
+    /* folders added to the project: the saved ones came with the engine's state */
+    sess_add_dirs(s, s->cfg.perm_add_dirs, WORKDIR_SETTINGS);
+    sess_add_dirs(s, getenv("FDX_ADD_DIRS"), WORKDIR_SESSION);
+    unsetenv("FDX_ADD_DIRS");                 /* not for the commands of this session */
+    run_prompt_open(s->project, s->id, restored && s->agent && s->agent->conv.n > 0);
     if (restored) sagent_restore_model(s);
     if (restored) sagent_mark_published(s);
     provider_http_clear_leftovers();
 
     /* ---- MCP servers (stdio discovery + tool calls through the engine) ---- */
     s->mcp = mcp_set_new();
+    s->mcp->untrusted = s->cfg.project_level != PROJECT_TRUSTED;
+    s->mcp->print_mode = s->print_mode;
     /* a server is a command to start: not from a directory nobody trusted */
     mcp_config_load(s->mcp, s->cfg.project_level >= PROJECT_PRINT ? s->project : NULL);
     {
@@ -393,6 +426,7 @@ int sess_run(FdxSession *s) {
             engine_pump(s->eng, sess_engine_bridge, s);
             pm_pump(s->eng->pm);
         }
+        agent_hooks_tick(&s->mgr);
         sess_sync_state(s);
         /* Crash durability for the flat backend: snapshot at turn
          * boundaries, and every few seconds while an agent works (below). */
@@ -441,6 +475,7 @@ int sess_run(FdxSession *s) {
         if (busy) mgr_cancel(s->agent);
     }
     mgr_reap_finished(&s->mgr);
+    if (s->eng) agent_hooks_stop(&s->mgr, "other");     /* before what they use goes */
     sagent_save_all(s);
     if (s->mcp) { mcp_set_free(s->mcp); s->mcp = NULL; }
     if (s->eng) {

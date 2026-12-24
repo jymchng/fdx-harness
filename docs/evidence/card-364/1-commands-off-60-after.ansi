@@ -1,0 +1,22 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.145[0m
+[1m[36m █  ✻   █  [0m[90msession-68d0709e ✓ · stand-in-1[39m
+[1m[36m ▜██████▛  [0;2m[90m/work/proj[0m
+
+[1m> [0mhello
+
+[1m[36m● [0manswer to <hello>
+[1m[31m✗ [0m[31mCommands and skills are off for this run[39m
+[31m  (--disable-slash-commands).[39m
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────
+[1m[36m>[0;7m[31m ✗ Commands and skills are off for this run (--disable-...[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

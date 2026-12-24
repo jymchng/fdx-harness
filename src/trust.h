@@ -20,8 +20,16 @@ int trust_canonical_path(const char *project, char *out, size_t n);
  * nearest trusted parent. Trust is never inherited implicitly. */
 int trust_parent_trusted(const char *project, char *ancestor, size_t n);
 
-/* Add (trusted != 0) or remove one directory. 0 on success, -1 on I/O error. */
+/* Add (trusted != 0) or remove one directory. 0 on success, -1 on I/O error.
+ * This trust covers the hooks that come with the project. */
 int trust_set(const char *project, int trusted);
+
+/* May the hooks of a trusted directory run? Trust given by an fdx that did not
+ * say so does not cover them: the user is asked once, and the answer kept. */
+enum { TRUST_HOOKS_NOT_ASKED = 0, TRUST_HOOKS_OFF, TRUST_HOOKS_ON };
+int trust_hooks(const char *project);
+/* Keep that answer. -1 when the directory is not trusted, or on I/O error. */
+int trust_set_hooks(const char *project, int on);
 
 /* Owned, sorted list of trusted directories. Free each entry and the array.
  * Returns the number of entries, or -1 on I/O error. */

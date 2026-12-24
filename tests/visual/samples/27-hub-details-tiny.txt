@@ -13,4 +13,4 @@ Details · session-XXXXXXXX
   agents · 1
 ❯ lead-1 lead Completed
 
-  ↑↓ session · ? help · tab close
+  ↑↓ session · ? help · j/k agent

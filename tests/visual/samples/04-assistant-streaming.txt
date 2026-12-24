@@ -1,5 +1,3 @@
-> hello
-
 ● Hi — I'm an fdx agent working in this project.
 
   On the simulated backend you can ask me to:
@@ -16,7 +14,9 @@
 > hi
 
 ● Hi — I'm an fdx agent working in this project.
-✻ Thinking… (Ns) · ↓ 13 tokens
+
+  On
+✻ Thinking… (Ns) · ↓ 14 tokens
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────

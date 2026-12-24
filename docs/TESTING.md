@@ -35,7 +35,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_security | permission enforcement, path boundaries |
 | test_stress | bounded queues under load |
 | test_tools_exec | command tool: 4 MB throughput, 256 KB cap + truncation line, background children, timeout/cancel, exit codes, fd leaks; search outside the cwd |
-| test_hooks | settings.json lifecycle hooks: matchers, JSON stdin, exit codes, timeouts, trust |
+| test_hooks | the hook runner: settings, matchers, exit codes, JSON answers, hooks that hang, trust. Each event in the real program: `tests/hooks_events.py` |
 | test_taskboard / test_workspace / test_toolreg / test_approvals / test_orchestrator / test_subagents / test_engine_ipc | execution engine (subagents: spawn/wait, delegation depth, capability inheritance) |
 | test_permissions_engine | allow/ask/deny rules applied to real tool calls through the engine |
 | test_provider_retry | provider HTTP retry policy: 429/5xx retry-then-success, exhaustion, fail-fast 401, cancel during backoff (against the mock Messages API) |
@@ -64,7 +64,11 @@ build for Macs is compiled and its signature checked there, not run; the
 make smoke      # PTY-driven UI flow with on-screen assertions, then @ picker, ! shell-mode, exit and theme hot-reload tests
 python3 tests/pty_hub_typing.py [name…]  # typed text is never lost or a shortcut; cut and simulated answers say so (part of smoke)
 python3 tests/pty_command_line.py [name…]  # fdx "do this", -c/-r with a prompt, names, forks, models; no option is ignored (part of smoke)
+python3 tests/pty_resume_anywhere.py [name…]  # --resume ID from another folder, a worktree, a folder that is gone (part of smoke)
+python3 tests/pty_mcp_json.py [name…]  # the project's .mcp.json: approval, change, refusal, -p, trust (part of smoke)
 python3 tests/pty_daily_use.py [name…]  # a day of real use: crash, hang, 429, resume, late attach, idle stop (part of smoke)
+python3 tests/hooks_events.py [name…]  # every hook event in the real program: what it is told, what its answer does (part of smoke)
+python3 tests/test_run_options.py [name…]  # system prompt, settings, MCP, tools, --bare and --max-turns of one run (part of smoke)
 python3 tests/test_print_run.py [name…]  # fdx -p from outside: arguments, piped input, resume, signals, failures, lost output, MCP (part of smoke)
 FDX_PROVIDER=… FDX_MODEL=… ANTHROPIC_API_KEY=… python3 tests/real_model.py [name…]  # 30 tasks for fdx -p with a real model; by hand only, never in CI: it costs money
 make mock-check # mock Messages API: SSE, validation, MOCK_FAULT injection

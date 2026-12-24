@@ -25,9 +25,12 @@
 #include "provider_http.h"
 #include "provider_registry.h"
 #include "prompt_cache.h"
+#include "usage.h"
 #include "compact.h"
 #include "sysprompt.h"
 #include "tool_schema.h"
+#include "json_schema.h"
+#include "../runopts.h"
 #include "../auth.h"
 #include "../ipc/json.h"
 #include "../permissions.h"
@@ -85,6 +88,9 @@ typedef struct {
     ProviderDialect dialect;
     char *system;        /* system prompt, built once per working directory */
     char *system_root;
+    unsigned system_dirs;         /* workdirs_version() it was built with */
+    unsigned system_version;   /* of the texts of the command line in it */
+    int subagent;
     JVal *tools;         /* tool declarations for this dialect */
     unsigned long next_call; /* ids for calls the endpoint sent without one */
     char url[512];
@@ -94,6 +100,7 @@ typedef struct {
     pthread_mutex_t hx;
     PromptCacheUsage last_cache;
     long last_input_tokens;  /* real input tokens of the last completed request */
+    UsageSum used;           /* of all requests of this agent */
     long system_tokens;
     long tools_tokens;
     int compactions;
@@ -104,7 +111,9 @@ typedef struct {
     unsigned long hist_gen;  /* bumped whenever the history changes */
     int compacting;          /* a /compact summary request is in flight */
     char *skills_told;       /* the list of skills as this history has it, or NULL */
+    int plan_told;           /* what this history says of plan mode (PlanTold), -1 = not sure */
     const char *turn_model;  /* the model of the running prompt, or NULL */
+    char *structured;        /* the answer to --json-schema, checked, or NULL */
 } HttpCtx;
 
 /* ---- small helpers ---- */
@@ -558,6 +567,9 @@ static void handle_anthropic_event(Stream *s, JVal *v) {
             }
         }
     } else if (!strcmp(type, "message_delta")) {
+        PromptCacheUsage end = { 0 };
+        if (prompt_cache_usage_anthropic(&end, j_obj_get(v, "usage"))) s->cache_seen = 1;
+        prompt_cache_usage_merge(&s->cache, &end);
         JVal *d = j_obj_get(v, "delta");
         snprintf(s->stop, sizeof s->stop, "%s", jstr(d, "stop_reason", ""));
     } else if (!strcmp(type, "message_stop")) {
@@ -636,7 +648,7 @@ static void stream_finish_body(Stream *s) {
 
 /* Models often send absolute paths. Map those inside the project to the
  * relative form the tools take; anything else is left for the tool's own path
- * validation to reject. */
+ * validation, which knows the folders added to the project. */
 static char *tool_path(const char *root, const char *p) {
     if (p[0] != '/' || !root || root[0] != '/' || !path_is_within(root, p))
         return xstrdup(p);
@@ -721,6 +733,16 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
         *fail = 1;
         *out = xstrdup("the tool arguments are not a valid JSON object (the reply "
                        "may have been cut off); nothing was executed");
+        return 0;
+    }
+    if (!run_tool_offered(name)) {        /* it was not declared either */
+        *fail = 1;
+        *out = xstrdupf("%s is not available in this session", name);
+        return 0;
+    }
+    if (run_options()->bare && j_as_bool(j_obj_get(in, "run_in_background"), 0)) {
+        *fail = 1;
+        *out = xstrdup("background commands are not available in this session");
         return 0;
     }
     if (tool_schema_check(name, in, err, sizeof err) != 0) {
@@ -887,6 +909,42 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
         *out = xstrdup(*fail ? "the tool failed without a message"
                              : "Done (no output).");
     }
+    return 0;
+}
+
+/* run_tool() with the user's hooks around it. *in may be replaced. */
+static int run_with_input(AgentOps *ops, const char *name, const JVal *in, char **out, int *fail) {
+    ops->input = in;
+    int rc = run_tool(ops, name, in, out, fail);
+    ops->input = NULL;
+    return rc;
+}
+
+static int call_tool(AgentOps *ops, const char *name, const char *id, JVal **in,
+                     char **out, int *fail) {
+    char err[256];
+    int rc = 0;
+    *out = NULL;
+    /* arguments that cannot be used are the model's mistake, not a call */
+    if (ops->before_tool && *in && tool_schema_check(name, *in, err, sizeof err) == 0) {
+        rc = ops->before_tool(ops->ud, name, id, in, out);
+        if (rc == -2) {
+            free(*out);
+            *out = xstrdup("Cancelled by the user before the tool ran.");
+            *fail = 1;
+            return -2;
+        }
+    }
+    if (rc == 1) *fail = 1;
+    else rc = run_with_input(ops, name, *in, out, fail);
+    for (JVal *other; rc == 0 && ops->changed_input && (other = ops->changed_input(ops->ud)); ) {
+        j_free(*in);
+        *in = other;
+        free(*out);
+        rc = run_with_input(ops, name, *in, out, fail);
+    }
+    if (rc == -2) return -2;
+    if (ops->after_tool) ops->after_tool(ops->ud, name, id, *in, out, *fail);
     return 0;
 }
 
@@ -1076,58 +1134,51 @@ static JVal *user_message_content(const char *text, int anthropic) {
     return message("user", blocks);
 }
 
-/* Between two steps: add the messages that arrived meanwhile to the history, so
- * the next request answers them too. The last entry holds the tool results.
+/* Add text to the history behind the last entry, which may hold tool results.
  * Anthropic wants those and the text in one user message, results first; Chat
- * Completions takes a user message after the role:"tool" ones. The added words
- * matter: bare text behind a tool result is often passed over by the model. */
+ * Completions takes a user message after the role:"tool" ones. `id` is its
+ * message in the conversation, 0 when it has none. */
+static void add_user_text(HttpCtx *h, const char *text, int id) {
+    int anthropic = h->dialect == PROV_DIALECT_ANTHROPIC;
+    JVal *m = user_message_content(text, anthropic);
+    pthread_mutex_lock(&h->hx);
+    JVal *last = anthropic && h->msgs->n ? h->msgs->items[h->msgs->n - 1] : NULL;
+    JVal *results = j_obj_get(last, "content");
+    if (results && results->t == J_ARR && !strcmp(j_as_str(j_obj_get(last, "role"), ""), "user")) {
+        JVal *content = j_obj_get(m, "content");
+        if (content && content->t == J_STR) add_text_block(results, content->str);
+        else for (size_t i = 0; i < j_arr_len(content); i++)
+            j_arr_add(results, prompt_cache_clone(j_arr_get(content, i)));
+        j_free(m);
+    } else {
+        mark_next(h, h->msgs->n, id);
+        j_arr_add(h->msgs, m);
+    }
+    h->hist_gen++;
+    pthread_mutex_unlock(&h->hx);
+}
+
+/* Between two steps: add the messages that arrived meanwhile to the history, so
+ * the next request answers them too. The added words matter: bare text behind a
+ * tool result is often passed over by the model. */
 static void take_messages(HttpCtx *h, AgentOps *ops) {
     char *text;
     while (ops->next_message && (text = ops->next_message(ops->ud)) != NULL) {
-        int anthropic = h->dialect == PROV_DIALECT_ANTHROPIC;
-        Sb b;
-        sb_init(&b);
-        sb_add(&b, "A new message arrived while you were working:\n\n");
-        sb_add(&b, text);
-        sb_add(&b, "\n\nCarry on with your task, and address this message as well "
-                   "before you finish.");
+        char *full = xstrdupf("A new message arrived while you were working:\n\n%s\n\n"
+                              "Carry on with your task, and address this message as well "
+                              "before you finish.", text);
         free(text);
-        JVal *m = user_message_content(b.s, anthropic);
-        sb_free(&b);
-        int id = ops->prompt_msg ? ops->prompt_msg(ops->ud) : 0;
-        pthread_mutex_lock(&h->hx);
-        JVal *last = anthropic && h->msgs->n ? h->msgs->items[h->msgs->n - 1] : NULL;
-        JVal *results = j_obj_get(last, "content");
-        if (results && results->t == J_ARR && !strcmp(j_as_str(j_obj_get(last, "role"), ""), "user")) {
-            JVal *content = j_obj_get(m, "content");
-            if (content && content->t == J_STR) add_text_block(results, content->str);
-            else for (size_t i = 0; i < j_arr_len(content); i++)
-                j_arr_add(results, prompt_cache_clone(j_arr_get(content, i)));
-            j_free(m);
-        } else {
-            mark_next(h, h->msgs->n, id);
-            j_arr_add(h->msgs, m);
-        }
-        h->hist_gen++;
-        pthread_mutex_unlock(&h->hx);
+        add_user_text(h, full, ops->prompt_msg ? ops->prompt_msg(ops->ud) : 0);
+        free(full);
     }
 }
 
-/* Tell the model which skills there are: with the first prompt, and again when
- * the list is another one, always as text behind what was already sent. In the
- * system prompt or the tool declarations a change would cost the provider's
- * prompt cache for the whole conversation. */
-static void tell_skills(HttpCtx *h, AgentOps *ops, int start) {
-    char *now = ops->skills ? ops->skills(ops->ud, h->cfg.context_window, start) : NULL;
-    if (!now || !strcmp(now, h->skills_told ? h->skills_told : "")) { free(now); return; }
-    char *clean = utf8_sanitize(now, strlen(now));
-    char *note = !*now ? xstrdup("<system-reminder>\nThere are no skills any more; the earlier list "
-                                 "is out of date.\n</system-reminder>")
-        : xstrdupf("<system-reminder>\n%s When one fits the task, load it with the Skill tool "
-                   "before you start; only its name and description are here.\n\n%s</system-reminder>",
-                   h->skills_told ? "The skills changed; this list replaces the earlier one."
-                                  : "These skills are available.", clean);
-    free(clean);
+/* Put a note for the model behind what was already sent: in front of the prompt
+ * that starts now, else after the last tool results. In the system prompt or
+ * the tool declarations a change would cost the provider's prompt cache for
+ * the whole conversation. */
+static void add_note(HttpCtx *h, const char *text, int start) {
+    char *note = xstrdupf("<system-reminder>\n%s</system-reminder>", text);
     pthread_mutex_lock(&h->hx);
     JVal *last = h->msgs->n ? h->msgs->items[h->msgs->n - 1] : NULL;
     JVal *content = j_obj_get(last, "content");
@@ -1143,10 +1194,56 @@ static void tell_skills(HttpCtx *h, AgentOps *ops, int start) {
         j_arr_add(h->msgs, message("user", j_str(note)));
     }
     h->hist_gen++;
+    pthread_mutex_unlock(&h->hx);
+    free(note);
+}
+
+/* Tell the model which skills there are: with the first prompt, and again when
+ * the list is another one. */
+static void tell_skills(HttpCtx *h, AgentOps *ops, int start) {
+    char *now = ops->skills ? ops->skills(ops->ud, h->cfg.context_window, start) : NULL;
+    if (!now || !strcmp(now, h->skills_told ? h->skills_told : "")) { free(now); return; }
+    char *clean = utf8_sanitize(now, strlen(now));
+    char *text = !*now ? xstrdup("There are no skills any more; the earlier list is out of date.\n")
+        : xstrdupf("%s When one fits the task, load it with the Skill tool "
+                   "before you start; only its name and description are here.\n\n%s",
+                   h->skills_told ? "The skills changed; this list replaces the earlier one."
+                                  : "These skills are available.", clean);
+    free(clean);
+    add_note(h, text, start);
+    free(text);
+    pthread_mutex_lock(&h->hx);
     free(h->skills_told);
     h->skills_told = now;
     pthread_mutex_unlock(&h->hx);
-    free(note);
+}
+
+/* Tell the model that it is in plan mode, and once when that is over. `exited`:
+ * the result of ExitPlanMode has said so already. */
+static void tell_plan(HttpCtx *h, AgentOps *ops, int start, int exited) {
+    static const char LOOK[] =
+        "Plan mode is on: look, but change nothing. Read and search as much as you need, also with "
+        "commands that only show something. Edits and every other command are refused, so do not try "
+        "them. ";
+    int now = ops->plan ? (int)ops->plan(ops->ud) : PLAN_OFF;
+    if (now == h->plan_told) return;
+    const char *what =
+        now == PLAN_ASK ? "For a task, work out a plan and present it with the ExitPlanMode tool; the work "
+                          "starts when the user approves it. A question you just answer.\n"
+        : now == PLAN_ANSWER ? "Nobody can approve a plan in this run: for a task, give the plan as your "
+                               "answer and stop. A question you just answer.\n"
+        : now == PLAN_REPORT ? "You work for another agent: give what you found, or your plan, as your "
+                               "answer. Do not call ExitPlanMode.\n"
+        : "Plan mode is off now: you may change files and run commands again, as far as the "
+          "permissions allow.\n";
+    if (now != PLAN_OFF || !exited) {
+        char *text = xstrdupf("%s%s", now == PLAN_OFF ? "" : LOOK, what);
+        add_note(h, text, start);
+        free(text);
+    }
+    pthread_mutex_lock(&h->hx);
+    h->plan_told = now;
+    pthread_mutex_unlock(&h->hx);
 }
 
 /* Append one Messages API message to a chat completions history. */
@@ -1304,6 +1401,8 @@ void provider_adopt_history(Provider *to, Provider *from) {
     free(a->skills_told);
     a->skills_told = b->skills_told;
     b->skills_told = NULL;
+    a->plan_told = b->plan_told;
+    b->plan_told = PLAN_OFF;
     pthread_mutex_unlock(&a->hx);
 }
 
@@ -1324,7 +1423,7 @@ static JVal *build_request(HttpCtx *h) {
         j_obj_set(req, "max_completion_tokens", j_num(HTTP_MAX_TOKENS));
     j_obj_set(req, "stream", j_bool(1));
     /* tools and system come first: they are the stable part of the prefix */
-    j_obj_set(req, "tools", prompt_cache_clone(h->tools));
+    if (j_arr_len(h->tools)) j_obj_set(req, "tools", prompt_cache_clone(h->tools));
     if (h->dialect == PROV_DIALECT_ANTHROPIC) {
         j_obj_set(req, "system", j_str(h->system));
         JVal *msgs = prompt_cache_clone(h->msgs);
@@ -1379,6 +1478,22 @@ static void stream_free(Stream *s) {
     sb_free(&s->body);
 }
 
+/* One attempt, with what it used. */
+static int stream_request(HttpCtx *h, const char *model, const char *payload, Stream *s,
+                          volatile int *cancel, CurlResult *cr) {
+    int64_t from = now_ms();
+    usage_begin(&h->used, &h->cfg, h->url, model);
+    int rc = curl_stream(h->url, h->key, h->dialect == PROV_DIALECT_ANTHROPIC,
+                         payload, sse_line, s, cancel, cr);
+    stream_finish_body(s);
+    int began = s->text.len || s->ntool || s->stop[0];
+    int accepted = !s->error && cr->status >= 200 && cr->status < 300;
+    int stopped = cancel && *cancel;          /* it may have been at work already */
+    usage_end(&h->used, &h->cfg, h->url, model, &s->cache, began || accepted || stopped,
+              (long)(now_ms() - from));
+    return rc;
+}
+
 /* A 400 that names the output-limit field: pick the next spelling for this
  * endpoint. Returns 1 when the request is worth sending again. */
 static int adapt_limit_field(HttpCtx *h, const Stream *s, const CurlResult *cr) {
@@ -1422,6 +1537,17 @@ static const char *curl_error_text(int rc) {
     }
 }
 
+/* The status as one of Claude Code's error types (StopFailure hooks). */
+static const char *failure_type(int status) {
+    if (status == 401 || status == 403) return "authentication_failed";
+    if (status == 402) return "billing_error";
+    if (status == 404) return "model_not_found";
+    if (status == 429) return "rate_limit";
+    if (status >= 500) return "server_error";
+    if (status >= 400) return "invalid_request";
+    return "unknown";
+}
+
 static void report_failure(AgentOps *ops, Stream *s, const CurlResult *cr) {
     char fallback[256];
     const char *msg = (s->errmsg.s && s->errmsg.s[0]) ? s->errmsg.s : NULL;
@@ -1437,6 +1563,11 @@ static void report_failure(AgentOps *ops, Stream *s, const CurlResult *cr) {
         else
             snprintf(fallback, sizeof fallback, "provider error");
         msg = fallback;
+    }
+    if (ops->failed) {
+        char details[32] = "";
+        if (cr->status >= 400) snprintf(details, sizeof details, "HTTP %d", cr->status);
+        ops->failed(ops->ud, failure_type(cr->status), details, msg);
     }
     ops->text(ops->ud, "\n", 1);
     if (msg != fallback && cr->status >= 400) {      /* "slow down" says too little */
@@ -1611,9 +1742,7 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
         CurlResult cr = { 0, 0, -1 };
         for (int attempt = 1; attempt <= HTTP_MAX_ATTEMPTS && payload; attempt++) {
             if (mine.cancel && *mine.cancel) break;
-            int rc = curl_stream(h->url, h->key,
-                                 h->dialect == PROV_DIALECT_ANTHROPIC,
-                                 payload, sse_line, &st, mine.cancel, &cr);
+            int rc = stream_request(h, h->cfg.default_model, payload, &st, mine.cancel, &cr);
             if (rc == 0 && (cr.status == 0 || (cr.status >= 200 && cr.status < 300))) {
                 done = 1;
                 break;
@@ -1675,8 +1804,10 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
             from = marks_compacted(h, cut);
             h->hist_gen++;
             h->compactions++;
+            if (!h->subagent) run_prompt_renew();
             free(h->skills_told);      /* it may have been in what is gone */
             h->skills_told = NULL;
+            if (h->plan_told != PLAN_OFF) h->plan_told = -1;     /* the summary may name it */
             h->last_dropped = cut;
             h->last_shortened = 0;
             h->last_input_tokens = 0;  /* stale: the next prompt is smaller */
@@ -1716,13 +1847,20 @@ static void maybe_autocompact(HttpCtx *h, AgentOps *ops) {
     int over = compact_over_budget(total, h->cfg.context_window, h->cfg.autocompact_pct);
     pthread_mutex_unlock(&h->hx);
     if (!over) return;
+    char *instructions = NULL;
+    if (ops->before_compact && ops->before_compact(ops->ud, &instructions)) return;
 
     JVal *stats = j_obj();
-    compact_with_summary(h, NULL, stats, ops);
+    compact_with_summary(h, instructions, stats, ops);
+    free(instructions);
     if (j_as_bool(j_obj_get(stats, "compacted"), 0)) {
         if (ops->compacted)
             ops->compacted(ops->ud, j_as_str(j_obj_get(stats, "summary"), ""),
                            (int)j_as_long(j_obj_get(stats, "from_message"), 0));
+        char *more = ops->after_compact
+                   ? ops->after_compact(ops->ud, j_as_str(j_obj_get(stats, "summary"), "")) : NULL;
+        if (more) add_user_text(h, more, 0);
+        free(more);
         long b = (long)j_as_long(j_obj_get(stats, "before_tokens"), 0);
         long a = (long)j_as_long(j_obj_get(stats, "after_tokens"), 0);
         char line[256];
@@ -1745,9 +1883,11 @@ static void maybe_autocompact(HttpCtx *h, AgentOps *ops) {
  * provider's prompt cache useless. Never called in the middle of a prompt. */
 static void refresh_tools(HttpCtx *h, AgentOps *ops) {
     int anthropic = h->dialect == PROV_DIALECT_ANTHROPIC;
-    JVal *ntools = tool_schema_build_for(anthropic, h->cfg.print_mode || h->cfg.perm_deny_prompts);
+    JVal *ntools = tool_schema_build_only(anthropic, h->cfg.print_mode || h->cfg.perm_deny_prompts,
+                                          ops->only_tools);
     JVal *mcp = ops->mcp_tools ? ops->mcp_tools(ops->ud) : NULL;
     if (mcp) tool_schema_add_mcp(ntools, mcp, anthropic);
+    if (!h->subagent) tool_schema_add_output(ntools, run_options()->schema, anthropic);
     j_free(mcp);
     char *now = j_dump(ntools);
     pthread_mutex_lock(&h->hx);
@@ -1764,6 +1904,100 @@ static void refresh_tools(HttpCtx *h, AgentOps *ops) {
     free(now);
 }
 
+/* Built once for a directory, so that the cached request prefix stays; again
+ * when a compaction put other texts of the command line in force. */
+static void refresh_system(HttpCtx *h, const AgentOps *ops, const char *root) {
+    unsigned version = h->subagent ? 0 : run_prompt_version();
+    unsigned dirs = workdirs_version();
+    if (h->system && !strcmp(h->system_root, root) && h->system_version == version && h->system_dirs == dirs) return;
+    char *nsys = ops->system ? xstrdup(ops->system) : h->subagent ? sysprompt_build(root) : sysprompt_build_main(root);
+    char *nroot = xstrdup(root);
+    pthread_mutex_lock(&h->hx);
+    free(h->system);
+    free(h->system_root);
+    h->system = nsys;
+    h->system_root = nroot;
+    h->system_version = version;
+    h->system_dirs = dirs;
+    h->system_tokens = compact_estimate_text(nsys, strlen(nsys));
+    pthread_mutex_unlock(&h->hx);
+}
+
+/* ---- the limits of a run ---- */
+
+static const char *model_now(const HttpCtx *h) {
+    return h->turn_model ? h->turn_model : h->cfg.default_model;
+}
+
+static int priced(const HttpCtx *h, const char *model) {
+    PromptCacheUsage none = { 0 };
+    double usd;
+    return strcmp(usage_price(&h->cfg, h->url, model, &none, &usd), "unknown") != 0;
+}
+
+/* --max-budget-usd, before a request: LIMIT_NOT when it may be made. Without a
+ * price the amount could not be kept, so nothing is asked at all. */
+static TurnLimit budget_limit(const HttpCtx *h, const char *model) {
+    double cap = run_options()->max_budget;
+    if (cap <= 0) return LIMIT_NOT;
+    if (!priced(h, model)) return LIMIT_PRICE;
+    return usage_spent(cap) ? LIMIT_BUDGET : LIMIT_NOT;
+}
+
+#define SCHEMA_TRIES 5
+
+/* The call that gives the answer to --json-schema. */
+static void take_output(HttpCtx *h, const JVal *in, char **out, int *fail) {
+    char why[600] = "the arguments are not a JSON object";
+    *fail = !in || json_schema_check(run_options()->schema, in, why, sizeof why) != 0;
+    if (*fail) {
+        *out = xstrdupf("This does not fit the schema: %s. Call " STRUCTURED_OUTPUT " again.", why);
+        return;
+    }
+    pthread_mutex_lock(&h->hx);
+    free(h->structured);
+    h->structured = j_dump(in);
+    pthread_mutex_unlock(&h->hx);
+    *out = xstrdup("The answer was taken.");
+}
+
+/* The model stopped without having called it. */
+static void ask_output(HttpCtx *h) {
+    static const char ASK[] = "<system-reminder>The answer has to be given with the tool " STRUCTURED_OUTPUT
+                              ". Call it now.</system-reminder>";
+    pthread_mutex_lock(&h->hx);
+    j_arr_add(h->msgs, user_message_content(ASK, h->dialect == PROV_DIALECT_ANTHROPIC));
+    h->hist_gen++;
+    pthread_mutex_unlock(&h->hx);
+}
+
+/* Overloaded, broken or not there: another model may answer. Not the errors
+ * that would meet it too: the limit of an account, a key, a size, a network. */
+static int model_down(const Stream *s, const CurlResult *cr) {
+    if (s->text.len || s->ntool) return 0;
+    if (cr->curl_rc) return 0;
+    return cr->status >= 500 || cr->status == 404 ||
+           (s->error && strstr(s->errmsg.s ? s->errmsg.s : "", "verloaded"));
+}
+
+/* The next model of the chain, for the rest of this prompt. 0: there is none. */
+static int next_model(HttpCtx *h, AgentOps *ops, int *at, const CurlResult *cr) {
+    while (*at < h->cfg.nfallback) {
+        const char *was = model_now(h), *to = h->cfg.fallback[(*at)++];
+        if (!strcmp(to, "default")) to = h->cfg.default_model;
+        if (!strcmp(to, was) || budget_limit(h, to) != LIMIT_NOT) continue;
+        char *note = xstrdupf("\n" FDX_SWITCH_NOTE "%s: %s is %s.)\n", to, was,
+                              cr->status == 404 ? "not available" : "overloaded or out of order");
+        ops->text(ops->ud, note, strlen(note));
+        if (ops->brk) ops->brk(ops->ud);
+        free(note);
+        log_msg(LOG_WARN, "provider %s: HTTP %d from %s, going on with %s", h->cfg.provider, cr->status, was, to);
+        h->turn_model = to;
+        return 1;
+    }
+    return 0;
+}
+
 static int http_run(AgentOps *ops, const char *prompt) {
     HttpCtx *h = ops->prov_ctx;
     if (!h) return -1;
@@ -1771,6 +2005,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
         char *msg = xstrdupf(
             "No base URL is configured for provider '%s'. Set \"baseUrl\" in "
             "~/.config/fdx/settings.json, or FDX_BASE_URL.", h->cfg.provider);
+        if (ops->failed) ops->failed(ops->ud, "invalid_request", "", msg);
         ops->text(ops->ud, msg, strlen(msg));
         free(msg);
         return -1;
@@ -1779,17 +2014,15 @@ static int http_run(AgentOps *ops, const char *prompt) {
     if (!h->key[0]) load_key(h);
     if (!h->msgs) h->msgs = j_arr();
     const char *root = ops->root ? ops->root : ".";
-    if (!h->system || strcmp(h->system_root, root) != 0) {
-        char *nsys = sysprompt_build(root);
-        char *nroot = xstrdup(root);
-        pthread_mutex_lock(&h->hx);
-        free(h->system);
-        free(h->system_root);
-        h->system = nsys;
-        h->system_root = nroot;
-        h->system_tokens = compact_estimate_text(nsys, strlen(nsys));
-        pthread_mutex_unlock(&h->hx);
-    }
+    h->subagent = ops->subagent;
+    h->turn_model = ops->model;
+    ops->turn_limit = budget_limit(h, model_now(h));
+    if (ops->turn_limit) return -1;
+    pthread_mutex_lock(&h->hx);
+    free(h->structured);
+    h->structured = NULL;
+    pthread_mutex_unlock(&h->hx);
+    refresh_system(h, ops, root);
     refresh_tools(h, ops);
     int id = ops->prompt_msg ? ops->prompt_msg(ops->ud) : 0;
     pthread_mutex_lock(&h->hx);
@@ -1798,12 +2031,21 @@ static int http_run(AgentOps *ops, const char *prompt) {
     h->hist_gen++;
     pthread_mutex_unlock(&h->hx);
     maybe_autocompact(h, ops);
+    refresh_system(h, ops, root);
     tell_skills(h, ops, 1);
-    h->turn_model = ops->model;
+    tell_plan(h, ops, 1, 0);
 
+    const JVal *schema = h->subagent ? NULL : run_options()->schema;
+    int fallback = 0, tries = 0;
     int max_steps = h->cfg.max_iterations > 0 ? h->cfg.max_iterations : HTTP_MAX_STEPS;
-    for (int step = 0; step < max_steps; step++) {
+    for (int step = 0; ops->max_turns || step < max_steps; step++) {
         if (ops->cancel && *ops->cancel) return -1;
+        if (ops->max_turns && ops->turns >= ops->max_turns) {
+            ops->turn_limit = LIMIT_TURNS;
+            return -1;
+        }
+        ops->turn_limit = budget_limit(h, model_now(h));
+        if (ops->turn_limit) return -1;
         JVal *req = build_request(h);
         char *payload = j_dump(req);
         j_free(req);
@@ -1825,10 +2067,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
             ops->op(ops->ud, h->dialect == PROV_DIALECT_ANTHROPIC
                               ? "Waiting for the model"
                               : "Waiting for the provider");
-            int rc = curl_stream(h->url, h->key,
-                                 h->dialect == PROV_DIALECT_ANTHROPIC,
-                                 payload, sse_line, &s, ops->cancel, &cr);
-            stream_finish_body(&s);
+            int rc = stream_request(h, model_now(h), payload, &s, ops->cancel, &cr);
             if (rc == 0 && (cr.status == 0 ||
                             (cr.status >= 200 && cr.status < 300))) {
                 ok = 1;
@@ -1866,6 +2105,12 @@ static int http_run(AgentOps *ops, const char *prompt) {
         }
         free(payload);
 
+        if ((!ok || s.error) && !(ops->cancel && *ops->cancel) && model_down(&s, &cr) &&
+            next_model(h, ops, &fallback, &cr)) {
+            stream_free(&s);
+            step--;                 /* the chain is short, this ends */
+            continue;
+        }
         if (!ok) {
             if (!(ops->cancel && *ops->cancel))
                 report_failure(ops, &s, &cr);
@@ -1916,18 +2161,25 @@ static int http_run(AgentOps *ops, const char *prompt) {
         if (am) { j_arr_add(h->msgs, am); h->hist_gen++; }
         pthread_mutex_unlock(&h->hx);
 
-        int interrupted = 0;
+        int interrupted = 0, exited = 0, answered = 0;
+        /* the reply that reached the budget is kept, what it asks for is not done */
+        int spent = s.ntool && budget_limit(h, model_now(h)) != LIMIT_NOT;
         JVal *blocks = j_arr();
         for (size_t i = 0; i < s.ntool; i++) {
             char *out = NULL;
-            int fail = 1;
+            int fail = 1, leaves = !strcmp(s.tools[i].name, "ExitPlanMode");
             if (!interrupted && ops->cancel && *ops->cancel) interrupted = 1;
-            if (!interrupted) {
-                ops->input = inputs[i];
-                if (run_tool(ops, s.tools[i].name, inputs[i], &out, &fail) == -2)
+            if (schema && !strcmp(s.tools[i].name, STRUCTURED_OUTPUT)) {
+                take_output(h, inputs[i], &out, &fail);
+                answered |= !fail;
+                tries += fail;
+            } else if (spent && !interrupted) {
+                out = xstrdup("Budget limit reached; not executed.");
+            } else if (!interrupted) {
+                if (call_tool(ops, s.tools[i].name, s.tools[i].id, &inputs[i], &out, &fail) == -2)
                     interrupted = 1;
-                ops->input = NULL;
             }
+            if (leaves && !fail) exited = 1;
             add_result(h, blocks, s.tools[i].id,
                        out ? out : "Cancelled by the user; not executed.", fail);
             free(out);
@@ -1939,11 +2191,26 @@ static int http_run(AgentOps *ops, const char *prompt) {
         else j_free(blocks);
         pthread_mutex_unlock(&h->hx);
 
+        ops->turns++;
         int had_tools = s.ntool > 0;
         int cut_off = !strcmp(s.stop, "max_tokens") || !strcmp(s.stop, "length");
         stream_free(&s);
 
         if (interrupted || (ops->cancel && *ops->cancel)) return -1;
+        if (had_tools && ops->after_batch) {
+            char *context = NULL;
+            int end = ops->after_batch(ops->ud, &context);
+            if (context) add_user_text(h, context, 0);
+            free(context);
+            if (ops->cancel && *ops->cancel) return -1;
+            if (end) return 0;
+        }
+        if (answered) return 0;
+        if (schema && !broken && !cut_off) {
+            tries += !had_tools;
+            if (tries >= SCHEMA_TRIES) { ops->turn_limit = LIMIT_SCHEMA; return -1; }
+            if (!had_tools) { ask_output(h); if (ops->brk) ops->brk(ops->ud); continue; }
+        }
         if (!had_tools) {               /* end_turn / stop */
             if (cut_off) {
                 static const char note[] = "\n(The reply was cut off at the output limit.)";
@@ -1957,8 +2224,10 @@ static int http_run(AgentOps *ops, const char *prompt) {
             }
             return 0;
         }
-        take_messages(h, ops);
+        /* at the limit a waiting message begins a turn of its own */
+        if (!ops->max_turns || ops->turns < ops->max_turns) take_messages(h, ops);
         tell_skills(h, ops, 0);
+        tell_plan(h, ops, 0, exited);
         ops->brk(ops->ud);
     }
 
@@ -2022,6 +2291,20 @@ void provider_context_stats(Provider *p, JVal *out) {
     pthread_mutex_unlock(&h->hx);
 }
 
+JVal *provider_structured(Provider *p) {
+    HttpCtx *h = http_ctx(p);
+    if (!h) return NULL;
+    pthread_mutex_lock(&h->hx);
+    JVal *v = h->structured ? j_parse(h->structured, strlen(h->structured)) : NULL;
+    pthread_mutex_unlock(&h->hx);
+    return v;
+}
+
+JVal *provider_usage(Provider *p) {
+    HttpCtx *h = http_ctx(p);
+    return h ? usage_sum_json(&h->used) : NULL;
+}
+
 int provider_compact(Provider *p, const char *focus, JVal *out) {
     HttpCtx *h = http_ctx(p);
     if (!h) return -1;
@@ -2037,6 +2320,7 @@ int provider_reset(Provider *p) {
     h->hist_gen++;
     free(h->skills_told);
     h->skills_told = NULL;
+    h->plan_told = PLAN_OFF;
     h->nmarks = 0;
     h->compactions = 0;
     h->last_dropped = 0;
@@ -2050,8 +2334,14 @@ int provider_reset(Provider *p) {
 int provider_restore(Provider *p, JVal *turns) {
     HttpCtx *h = http_ctx(p);
     if (!h || !turns) { j_free(turns); return -1; }
+    /* does what is left speak of plan mode? then a session that is not in it
+     * has to hear that */
+    char *text = j_dump(turns);
+    int unsure = j_arr_len(turns) && (h->plan_told != PLAN_OFF || strcasestr(text, "plan mode"));
+    free(text);
     provider_reset(p);
     pthread_mutex_lock(&h->hx);
+    if (unsure) h->plan_told = -1;
     j_free(h->msgs);
     h->msgs = turns;
     for (size_t i = 0; i < turns->n; i++) {
@@ -2071,6 +2361,7 @@ static void http_free(Provider *p) {
         free(h->system);
         free(h->system_root);
         free(h->skills_told);
+        free(h->structured);
         free(h->marks);
         free(h);
     }

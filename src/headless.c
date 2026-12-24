@@ -8,7 +8,7 @@
  *   -p/--print                 one-shot prompt (argument or stdin text)
  *   --output-format            text | json | stream-json
  *   --input-format             text | stream-json (NDJSON user messages)
- *   --max-turns                cap the number of turns
+ *   --max-turns                cap the answers of the model to one prompt
  *   --allowed/--disallowed-tools  answer approval requests by policy
  *   --permission-mode          bypassPermissions / acceptEdits / dontAsk
  *   --session-id/--resume/--continue  continue a saved conversation
@@ -18,6 +18,7 @@
 #define _GNU_SOURCE
 #endif
 #include "headless.h"
+#include "runopts.h"
 #include "session/manager.h"
 #include "session/session.h"
 #include "tui_client.h"
@@ -56,6 +57,7 @@ typedef struct { char *tool; char *target; } Denial;
 typedef struct {
     const HeadlessOpts *o;
     const char *project;
+    const char *from;            /* where the conversation to resume is */
     UxMode mode;            /* the permission mode in force, which the session has too */
     TuiSession *t;
     int stream_out;
@@ -63,6 +65,13 @@ typedef struct {
     int64_t started;
     unsigned uuid_seq;
     int shared;              /* the session ran before: it is not ours to stop */
+    JVal *used;              /* tokens of the main agent up to the last result, or NULL */
+    int limited;             /* the last turn ended at a limit that is per prompt */
+    const char *error;       /* why this turn ended, for "errors", or NULL */
+    JVal *structured;        /* the answer to --json-schema of this turn, or NULL */
+    int part;                /* --include-partial-messages: messages of this turn begun, */
+    int part_open;           /* the last of them is not closed */
+    size_t part_len;         /* and how much of it has been given out */
     int out_lost;            /* nobody can read the output any more */
     char session_id[FDX_SESSION_ID_LEN + 1];
     char *allow[HEADLESS_MAX_RULES]; size_t nallow;
@@ -157,7 +166,7 @@ static int approval_rule_decision(Run *r) {
 
     /* an explicit deny always wins */
     if (perm_rules_hit((const char *const *)r->deny, r->ndeny, r->project, tool, target)) return 0;
-    if (t->appr_by_rule) return 0;            /* nobody is there to be asked */
+    if (t->appr_by_rule) return 2;            /* nobody is there to be asked */
     if (perm_writes_protected(tool, target, r->project)) return -1;    /* only bypass mode */
     if (perm_rules_allow((const char *const *)r->allow, r->nallow, r->project, tool, target))
         return 1;
@@ -203,26 +212,137 @@ static void uuid_for(Run *r, char *buf, size_t n) {
              (((unsigned long long)now_ms() << 20) ^ seq) & 0xffffffffffffULL);
 }
 
+static const char *model_name(const Run *r) {
+    return r->t && r->t->model[0] ? r->t->model : "mock";     /* the simulator names none */
+}
+
+/* Tools and MCP servers as the session has them now. */
+static void init_tools(Run *r, JVal *o) {
+    JVal *resp = NULL, *servers = j_arr();
+    int ok = 0;
+    if (ipc_client_request(r->t->cl, "tool.list", j_obj(), 3000, &ok, &resp) == 0 && ok) {
+        JVal *offered = j_obj_take(resp, "offered");
+        if (offered) j_obj_set(o, "tools", offered);
+    }
+    j_free(resp);
+    resp = NULL;
+    if (ipc_client_request(r->t->cl, "mcp.status", j_obj(), 3000, &ok, &resp) == 0 && ok)
+        for (size_t i = 0; i < j_arr_len(resp); i++) {
+            JVal *s = j_arr_get(resp, i), *v = j_obj();
+            j_obj_set(v, "name", j_str(j_as_str(j_obj_get(s, "name"), "")));
+            j_obj_set(v, "status", j_str(j_as_bool(j_obj_get(s, "disabled"), 0) ? "disabled"
+                                         : j_as_bool(j_obj_get(s, "initialized"), 0) ? "connected" : "failed"));
+            j_arr_add(servers, v);
+        }
+    j_free(resp);
+    j_obj_set(o, "mcp_servers", servers);
+}
+
 static void emit_init(Run *r) {
+    JVal *stats = tui_context_stats(r->t);
+    r->used = j_obj_take(stats, "usage");
+    j_free(stats);
     if (!r->stream_out) return;
     JVal *o = j_obj();
     j_obj_set(o, "type", j_str("system"));
     j_obj_set(o, "subtype", j_str("init"));
     j_obj_set(o, "session_id", j_str(r->session_id));
     j_obj_set(o, "cwd", j_str(r->project));
-    j_obj_set(o, "model", j_str(r->t && r->t->model[0] ? r->t->model : "fdx"));
+    j_obj_set(o, "model", j_str(model_name(r)));
     j_obj_set(o, "permissionMode", j_str(ux_mode_ipc_name(r->mode)));
-    JVal *tools = j_arr();
-    static const char *names[] = { "Bash", "Read", "Write", "Edit", "Glob",
-                                   "Grep", "LS", "Agent", "TaskOutput", NULL };
-    for (int i = 0; names[i]; i++) j_arr_add(tools, j_str(names[i]));
-    j_obj_set(o, "tools", tools);
-    j_obj_set(o, "mcp_servers", j_arr());
+    init_tools(r, o);
     j_obj_set(o, "apiKeySource", j_str("none"));
     char u[48];
     uuid_for(r, u, sizeof u);
     j_obj_set(o, "uuid", j_str(u));
     out_line(r, o);
+}
+
+/* One Anthropic stream event. Takes `event`. */
+static void emit_part(Run *r, JVal *event) {
+    JVal *o = j_obj();
+    j_obj_set(o, "type", j_str("stream_event"));
+    j_obj_set(o, "event", event);
+    j_obj_set(o, "parent_tool_use_id", j_null());
+    j_obj_set(o, "session_id", j_str(r->session_id));
+    char u[48];
+    uuid_for(r, u, sizeof u);
+    j_obj_set(o, "uuid", j_str(u));
+    out_line(r, o);
+}
+
+static JVal *part_event(const char *type, int block) {
+    JVal *e = j_obj();
+    j_obj_set(e, "type", j_str(type));
+    if (block) j_obj_set(e, "index", j_num(0));
+    return e;
+}
+
+static void part_close(Run *r) {
+    if (!r->part_open) return;
+    r->part_open = 0;
+    emit_part(r, part_event("content_block_stop", 1));
+    emit_part(r, part_event("message_stop", 0));
+}
+
+/* Gives out what is new of message `idx` (from 1) of this turn. Only whole
+ * characters; `last`: nothing more comes. */
+static void part_text(Run *r, int idx, const char *text, int last) {
+    if (!r->o->partial || !text || idx < r->part) return;
+    if (idx > r->part) {
+        if (!*text) return;
+        part_close(r);
+        r->part = idx;
+        r->part_len = 0;
+        r->part_open = 1;
+        JVal *e = part_event("message_start", 0), *m = j_obj(), *b = j_obj();
+        char mid[64];
+        snprintf(mid, sizeof mid, "msg_%s_%d", r->session_id, idx);
+        j_obj_set(m, "id", j_str(mid));
+        j_obj_set(m, "type", j_str("message"));
+        j_obj_set(m, "role", j_str("assistant"));
+        j_obj_set(m, "model", j_str(model_name(r)));
+        j_obj_set(m, "content", j_arr());
+        j_obj_set(e, "message", m);
+        emit_part(r, e);
+        e = part_event("content_block_start", 1);
+        j_obj_set(b, "type", j_str("text"));
+        j_obj_set(b, "text", j_str(""));
+        j_obj_set(e, "content_block", b);
+        emit_part(r, e);
+    }
+    size_t n = strlen(text);
+    if (!last) {                    /* the rest of a character may be on its way */
+        size_t k = n;
+        while (k && n - k < 3 && ((unsigned char)text[k - 1] & 0xc0) == 0x80) k--;
+        if (k && (unsigned char)text[k - 1] >= 0xc0) n = k - 1;
+    }
+    if (r->part_open && n > r->part_len) {
+        JVal *e = part_event("content_block_delta", 1), *d = j_obj();
+        char *s = xstrndup(text + r->part_len, n - r->part_len);
+        j_obj_set(d, "type", j_str("text_delta"));
+        j_obj_set(d, "text", j_str(s));
+        j_obj_set(e, "delta", d);
+        emit_part(r, e);
+        free(s);
+        r->part_len = n;
+    }
+    if (last) part_close(r);
+}
+
+/* The messages of this turn as far as they have come. */
+static void part_pump(Run *r, size_t base) {
+    if (!r->o->partial) return;
+    int idx = 0;
+    const char *text = NULL;
+    for (size_t i = base; i < r->t->conv.n; i++) {
+        const Msg *m = r->t->conv.msgs[i];
+        if (m->type != MSG_AGENT) continue;
+        if (text && idx >= r->part) part_text(r, idx, text, 1);
+        idx++;
+        text = m->text;
+    }
+    if (text) part_text(r, idx, text, 0);
 }
 
 static void emit_assistant(Run *r, const char *text, int idx) {
@@ -233,7 +353,7 @@ static void emit_assistant(Run *r, const char *text, int idx) {
     j_obj_set(msg, "id", j_str(mid));
     j_obj_set(msg, "type", j_str("message"));
     j_obj_set(msg, "role", j_str("assistant"));
-    j_obj_set(msg, "model", j_str(r->t && r->t->model[0] ? r->t->model : "fdx"));
+    j_obj_set(msg, "model", j_str(model_name(r)));
     JVal *content = j_arr();
     JVal *block = j_obj();
     j_obj_set(block, "type", j_str("text"));
@@ -241,10 +361,6 @@ static void emit_assistant(Run *r, const char *text, int idx) {
     j_arr_add(content, block);
     j_obj_set(msg, "content", content);
     j_obj_set(msg, "stop_reason", j_str("end_turn"));
-    JVal *usage = j_obj();
-    j_obj_set(usage, "input_tokens", j_num(0));
-    j_obj_set(usage, "output_tokens", j_num(0));
-    j_obj_set(msg, "usage", usage);
 
     JVal *o = j_obj();
     j_obj_set(o, "type", j_str("assistant"));
@@ -255,6 +371,30 @@ static void emit_assistant(Run *r, const char *text, int idx) {
     uuid_for(r, u, sizeof u);
     j_obj_set(o, "uuid", j_str(u));
     out_line(r, o);
+}
+
+/* Tokens of this turn, tokens and cost of the whole session. What nobody
+ * told us is null: a 0 would look like a number. */
+static void add_usage(Run *r, JVal *o) {
+    static const char *const KEYS[] = { "input_tokens", "output_tokens",
+                                        "cache_creation_input_tokens", "cache_read_input_tokens" };
+    JVal *stats = tui_context_stats(r->t), *now = j_obj_take(stats, "usage");
+    JVal *total = j_obj_take(stats, "total_usage"), *usage = j_obj();
+    int known = now && r->used &&
+                j_as_num(j_obj_get(now, "unknown"), 0) == j_as_num(j_obj_get(r->used, "unknown"), 0);
+    for (size_t i = 0; i < sizeof KEYS / sizeof *KEYS; i++) {
+        double n = j_as_num(j_obj_get(now, KEYS[i]), 0) - j_as_num(j_obj_get(r->used, KEYS[i]), 0);
+        j_obj_set(usage, KEYS[i], known && n >= 0 ? j_num(n) : j_null());
+    }
+    if (now) { j_free(r->used); r->used = now; }
+    j_free(stats);
+    JVal *cost = j_obj_take(total, "total_cost_usd"), *ms = j_obj_take(total, "api_ms");
+    JVal *models = j_obj_take(total, "models");
+    j_free(total);
+    j_obj_set(o, "usage", usage);
+    j_obj_set(o, "modelUsage", models ? models : j_obj());
+    j_obj_set(o, "total_cost_usd", cost ? cost : j_null());
+    j_obj_set(o, "duration_api_ms", ms ? ms : j_null());
 }
 
 static void emit_result(Run *r, const char *subtype, const char *text,
@@ -276,30 +416,29 @@ static void emit_result(Run *r, const char *subtype, const char *text,
     j_obj_set(o, "session_id", j_str(r->session_id));
     j_obj_set(o, "is_error", j_bool(is_error));
     j_obj_set(o, "permissionMode", j_str(ux_mode_ipc_name(r->mode)));
-    JVal *usage = j_obj();
-    j_obj_set(usage, "input_tokens", j_num(0));
-    j_obj_set(usage, "output_tokens", j_num(0));
-    j_obj_set(o, "usage", usage);
-    j_obj_set(o, "num_turns", j_num(num_turns));
-    if (r->stream_out) {
-        int64_t dur = now_ms() - r->started;
-        j_obj_set(o, "duration_ms", j_num((double)dur));
-        j_obj_set(o, "duration_api_ms", j_num((double)dur));
-        j_obj_set(o, "total_cost_usd", j_num(0));
-        JVal *pd = j_arr();
-        for (size_t i = 0; i < r->ndenial; i++) {
-            JVal *d = j_obj();
-            j_obj_set(d, "tool_name", j_str(r->denials[i].tool));
-            JVal *in = j_obj();
-            j_obj_set(in, "target", j_str(r->denials[i].target));
-            j_obj_set(d, "tool_input", in);
-            j_arr_add(pd, d);
-        }
-        j_obj_set(o, "permission_denials", pd);
-        char u[48];
-        uuid_for(r, u, sizeof u);
-        j_obj_set(o, "uuid", j_str(u));
+    add_usage(r, o);
+    if (r->structured) j_obj_set(o, "structured_output", r->structured);
+    r->structured = NULL;
+    if (r->error) {
+        JVal *errors = j_arr();
+        j_arr_add(errors, j_str(r->error));
+        j_obj_set(o, "errors", errors);
     }
+    j_obj_set(o, "num_turns", j_num(num_turns));
+    j_obj_set(o, "duration_ms", j_num((double)(now_ms() - r->started)));
+    JVal *pd = j_arr();
+    for (size_t i = 0; i < r->ndenial; i++) {
+        JVal *d = j_obj();
+        j_obj_set(d, "tool_name", j_str(r->denials[i].tool));
+        JVal *in = j_obj();
+        j_obj_set(in, "target", j_str(r->denials[i].target));
+        j_obj_set(d, "tool_input", in);
+        j_arr_add(pd, d);
+    }
+    j_obj_set(o, "permission_denials", pd);
+    char u[48];
+    uuid_for(r, u, sizeof u);
+    j_obj_set(o, "uuid", j_str(u));
     out_line(r, o);
 }
 
@@ -395,6 +534,7 @@ static void add_answer(Sb *sb, const char *text, int *after_tool) {
     const char *p = text ? text : "";
     while (*p == '\n') p++;
     if (!*p || !strncmp(p, FDX_COMPACT_NOTE, sizeof FDX_COMPACT_NOTE - 1)) return;
+    if (!strncmp(p, FDX_SWITCH_NOTE, sizeof FDX_SWITCH_NOTE - 1)) return;
     if (*after_tool) sb_clear(sb);
     *after_tool = 0;
     if (sb->len) sb_add(sb, "\n\n");
@@ -440,7 +580,8 @@ static char *collect_answer(Run *r, size_t base) {
             if (strcmp(type, "agent")) continue;
             const char *text = j_as_str(j_obj_get(m, "text"), "");
             add_answer(&last, text, &after_tool);
-            emit_assistant(r, text, ++idx);
+            part_text(r, ++idx, text, 1);
+            emit_assistant(r, text, idx);
         }
         j_free(hist);
         if (!last.s) sb_add(&last, "");
@@ -450,11 +591,26 @@ static char *collect_answer(Run *r, size_t base) {
     return collect_answer_mirror(t, base);
 }
 
+/* Why a hook refused the prompt (malloc'd), or NULL. */
+static char *prompt_blocked(TuiSession *t) {
+    int ok = 0;
+    JVal *resp = NULL;
+    char *why = NULL;
+    if (ipc_client_request(t->cl, "agent.get_status", j_obj(), 2000, &ok, &resp) == 0 && ok) {
+        const char *e = j_as_str(j_obj_get(resp, "last_error"), "");
+        if (!strncmp(e, HOOK_BLOCKED_PROMPT, strlen(HOOK_BLOCKED_PROMPT))) why = xstrdup(e);
+    }
+    j_free(resp);
+    return why;
+}
+
 static int run_turn(Run *r, const char *prompt, int turn_no) {
     TuiSession *t = r->t;
     size_t base = t->conv.n;
     int queued = 0;
     unsigned begun = t->turns_begun;
+    r->part = r->part_open = 0;
+    r->error = NULL;
     t->status = AG_IDLE;             /* the end of an earlier turn is not the end of this one */
     int send_rc = tui_send(t, prompt, NULL, &queued);
 
@@ -468,6 +624,7 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
         while (now_ms() < deadline) {
             if (g_interrupted) { interrupted = 1; tui_interrupt(t); break; }
             if (tui_pump(t, HEADLESS_PUMP_MS) && !limit) deadline = now_ms() + HEADLESS_SILENCE_MS;
+            part_pump(r, base);
             /* the reader of the pipe has gone */
             if (poll(&out, 1, 0) > 0 && (out.revents & (POLLERR | POLLHUP))) {
                 r->out_lost = 1;
@@ -484,6 +641,12 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
                     /* no rule and no mode stands in for a person here */
                     record_denial(r);
                     tui_reject_ex(t, "nobody can approve a plan in this run; give it as your answer and stop");
+                } else if (rule == 2) {
+                    char *why = xstrdupf("this needs the answer of a person, and nobody is here: %s",
+                                         t->appr_reason ? t->appr_reason : "");
+                    record_denial(r);
+                    tui_reject_ex(t, why);
+                    free(why);
                 } else if (rule == 1) {
                     tui_approve_ex(t, 0, "allowed by headless policy");
                 } else if (rule == 0) {
@@ -535,7 +698,42 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
                     : r->out_lost ? "nothing reads the output any more"
                     : interrupted ? "interrupted"
                     : NULL;
-    if (why) fprintf(stderr, "fdx: %s\n", why);
+    TurnLimit hit = failed && send_rc == 0 ? (TurnLimit)t->turn_limit : LIMIT_NOT;
+    r->limited = hit == LIMIT_TURNS || hit == LIMIT_SCHEMA;
+    if (t->turns > 0) turn_no = t->turns;       /* as documented: the answers of the model */
+    if (hit != LIMIT_NOT) {
+        static const char *const SUBTYPE[] = {
+            [LIMIT_TURNS] = "error_max_turns", [LIMIT_BUDGET] = "error_max_budget_usd",
+            [LIMIT_PRICE] = "error_during_execution", [LIMIT_SCHEMA] = "error_max_structured_output_retries",
+        };
+        char text[200];
+        if (hit == LIMIT_TURNS) snprintf(text, sizeof text, "reached --max-turns (%d)", r->o->max_turns);
+        else if (hit == LIMIT_BUDGET) snprintf(text, sizeof text, "reached --max-budget-usd (%g)", run_options()->max_budget);
+        else if (hit == LIMIT_SCHEMA) snprintf(text, sizeof text, "the model gave no answer that fits --json-schema");
+        else snprintf(text, sizeof text, "--max-budget-usd cannot be kept: the price of %s is not known; "
+                      "set it with modelPricing in your settings", model_name(r));
+        fprintf(stderr, "fdx: %s\n", text);
+        r->error = text;
+        emit_result(r, SUBTYPE[hit], "", 1, turn_no);
+        r->error = NULL;
+        free(answer);
+        return 1;
+    }
+    if (done && run_options()->schema) {
+        JVal *stats = tui_context_stats(t);
+        r->structured = j_obj_take(stats, "structured_output");
+        j_free(stats);
+        /* nobody reads the text beside it, but a script may read the text */
+        if (r->structured && (!*answer || !strcmp(r->o->format, "text"))) {
+            free(answer);
+            answer = j_dump(r->structured);
+        }
+        if (!strcmp(r->o->format, "text")) { j_free(r->structured); r->structured = NULL; }
+    }
+    /* a prompt that a hook refused says so: there is no answer to look at */
+    char *blocked = failed && send_rc == 0 ? prompt_blocked(t) : NULL;
+    if (why) fprintf(stderr, "fdx: %s\n", blocked ? blocked : why);
+    free(blocked);
 
     /* a failure begins with a line break in the history; one without a text
      * says what it was */
@@ -574,7 +772,7 @@ static int open_session(Run *r, SessionManager *mgr) {
     if (o->resume_id || o->continue_latest) {
         char from[FDX_SESSION_ID_LEN + 1] = "";
         if (o->resume_id) {
-            src = smgr_find_ref(mgr, r->project, o->resume_id, from);
+            src = smgr_find_ref(mgr, r->from, o->resume_id, from);
             unknown = src == SMGR_ERR_NOTFOUND;      /* no id, and nobody's name */
         } else {
             StoredSession *v = NULL;
@@ -591,11 +789,14 @@ static int open_session(Run *r, SessionManager *mgr) {
         }
         if (src == SMGR_OK && o->fork) {
             char copy[FDX_SESSION_ID_LEN + 1];
-            src = smgr_fork(r->project, from, o->session_id, copy);
+            src = smgr_fork(r->from, from, r->project, o->session_id, copy);
             if (src == SMGR_OK) epersist_copy_terms(r->project, from, copy);
             memcpy(from, copy, sizeof from);
         }
         r->shared = src == SMGR_OK && session_lives(mgr, from);
+        if (src == SMGR_OK && run_prompt_kept(r->project, from))
+            fprintf(stderr, "fdx: warning: this conversation keeps the system prompt it began with until "
+                            "it is compacted (--system-prompt-snapshot off changes that)\n");
         if (src == SMGR_OK) src = smgr_resume(mgr, r->project, from, id);
         if (src != SMGR_OK && o->resume_id && !g_interrupted) {
             fprintf(stderr, "fdx: cannot resume '%s': %s\n", o->resume_id, smgr_strerror(src));
@@ -606,7 +807,7 @@ static int open_session(Run *r, SessionManager *mgr) {
         src = smgr_id_from_text(r->project, o->session_id, want);
         r->shared = src == SMGR_OK && session_lives(mgr, want);
         if (src == SMGR_OK) src = smgr_start_id(mgr, r->project, NULL, want, id);
-        if (src == SMGR_OK) smgr_note_uuid(r->project, id, o->session_id);
+        if (src == SMGR_OK && !run_options()->no_save) smgr_note_uuid(r->project, id, o->session_id);
     } else {
         src = smgr_create(mgr, r->project, NULL, id);
     }
@@ -771,7 +972,40 @@ int headless_main(const char *project, const char *prompt_arg,
         rules_free(r.deny, r.ndeny);
         return 1;
     }
+    char launch[PATH_MAX], home[PATH_MAX];
+    snprintf(launch, sizeof launch, "%s", proj);
+    snprintf(home, sizeof home, "%s", proj);
+    if (opts->resume_id) {
+        /* an id works from any folder: the settings, the trust and the tools
+         * are then those of the session's own */
+        Config none;
+        SessionManager look;
+        config_load(&none, NULL);
+        int rc = smgr_init(&look, &none);
+        if (rc == SMGR_OK) {
+            rc = smgr_locate(&look, launch, opts->resume_id, home, sizeof home);
+            smgr_free(&look);
+        }
+        if (rc == SMGR_ERR_NOTFOUND) {
+            fprintf(stderr, "No conversation found with session ID: %s\n", opts->resume_id);
+            free(prompt);
+            rules_free(r.allow, r.nallow);
+            rules_free(r.deny, r.ndeny);
+            return 1;
+        }
+        if (opts->fork) {
+            /* the copy works here */
+        } else if (fs_is_dir(home)) {
+            snprintf(proj, sizeof proj, "%s", home);
+            if (strcmp(proj, launch))
+                fprintf(stderr, "fdx: the session works in its own folder, %s\n", proj);
+        } else if (smgr_bring(home, opts->resume_id, launch) == SMGR_OK) {
+            fprintf(stderr, "fdx: the session's folder %s is gone; it goes on in %s\n", home, launch);
+            snprintf(home, sizeof home, "%s", launch);
+        }
+    }
     r.project = proj;
+    r.from = home;
 
     /* ---- runtime + session ---- */
     Config cfg;
@@ -781,14 +1015,31 @@ int headless_main(const char *project, const char *prompt_arg,
          * simulator's text for a model's answer */
         static Config eff;
         config_load(&eff, NULL);
+        eff.print_mode = 1;
         int trusted = trust_is_trusted(proj);
         config_load_settings(&eff, proj, trusted ? PROJECT_TRUSTED : PROJECT_PRINT);
+        ProjectHooks ph = config_project_hooks(proj);
+        if (ph.waiting)
+            fprintf(stderr, "fdx: %d hook%s of this project run%s (%s), though it was trusted before that covered "
+                            "hooks; start fdx here to keep them off, or `fdx trust grant` to agree\n",
+                    ph.n, ph.n == 1 ? "" : "s", ph.n == 1 ? "s" : "", ph.files);
+        else if (!trusted && ph.n && !hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT))
+            fprintf(stderr, "fdx: %d hook%s of this project %s not run (%s): it is not trusted; see `fdx trust grant`\n",
+                    ph.n, ph.n == 1 ? "" : "s", ph.n == 1 ? "does" : "do", ph.files);
         if (!trusted && eff.project_held)
             fprintf(stderr, "fdx: warning: this directory has not been trusted, so %d setting%s "
                             "in its .fdx folder (allow rules, permission mode, hook trust) "
                             "%s not used; see `fdx trust grant`\n",
                     eff.project_held, eff.project_held == 1 ? "" : "s",
                     eff.project_held == 1 ? "is" : "are");
+        char *unasked = mcp_unasked(proj, !trusted);
+        if (unasked && trusted)
+            fprintf(stderr, "fdx: warning: MCP servers of this project that you have not approved "
+                            "start without a question: %s\n", unasked);
+        else if (unasked)
+            fprintf(stderr, "fdx: warning: not started from .mcp.json: %s (this directory has not "
+                            "been trusted; see `fdx trust grant`)\n", unasked);
+        free(unasked);
         r.mode = run_mode(opts, &eff);
         Sb bad; sb_init(&bad);
         if (perm_rules_report(&eff, &bad))
@@ -832,6 +1083,12 @@ int headless_main(const char *project, const char *prompt_arg,
         return rc;
     }
 
+    char why[400] = "";
+    if (tui_add_env_dirs(r.t, why, sizeof why) != 0) {
+        fprintf(stderr, "fdx: --add-dir: %s\n", why);
+        rc = 1;
+    }
+    tui_use_dirs(r.t);
     /* the session runs some calls without asking us: it must know what is
      * not allowed before the first prompt */
     const char *refused = NULL;
@@ -839,12 +1096,15 @@ int headless_main(const char *project, const char *prompt_arg,
         if (tui_add_rule(r.t, NULL, "deny", r.deny[i]) != 0)
             refused = "--disallowed-tools";
     /* one that was already running did not start with our model */
-    if (!refused && opts->model && tui_set_model(r.t, opts->model) != 0) refused = "--model";
+    char hook[512] = "";
+    if (!refused && opts->model &&
+        tui_set_model(r.t, opts->model, "command", opts->model->default_model, hook, sizeof hook) != 0)
+        refused = "--model";
     /* plan mode is a gate in the session, ahead of every rule */
     if (!refused && tui_set_mode(r.t, ux_mode_ipc_name(r.mode)) != 0) refused = "the permission mode";
     if (refused) {
         rc = 1;
-        fprintf(stderr, "fdx: the session did not accept %s\n", refused);
+        fprintf(stderr, "fdx: the session did not accept %s%s%s\n", refused, hook[0] ? ": " : "", hook);
         end_session(&r, &mgr);
         smgr_free(&mgr);
         free(prompt);
@@ -857,10 +1117,11 @@ int headless_main(const char *project, const char *prompt_arg,
         char sock[700] = "";
         smgr_socket_path(&mgr, r.session_id, sock, sizeof sock);
         if (tui_rename(r.t, sock, opts->name) != 0 ||
-            smgr_rename_persisted(r.project, r.session_id, opts->name) != 0)
+            (!run_options()->no_save && smgr_rename_persisted(r.project, r.session_id, opts->name) != 0))
             fprintf(stderr, "fdx: warning: the session could not be named\n");
     }
 
+    r.t->max_turns = opts->max_turns;
     emit_init(&r);
 
     if (g_interrupted) {
@@ -870,7 +1131,7 @@ int headless_main(const char *project, const char *prompt_arg,
         rc = run_turn(&r, prompt, 1);
     } else {
         rc = 0;
-        int turns = 0;
+        int turns = 0, limited = 0;
         char *line = NULL;
         size_t cap = 0;
         ssize_t len;
@@ -887,24 +1148,20 @@ int headless_main(const char *project, const char *prompt_arg,
                 break;
             }
             if (kind == 0) continue;   /* control/other message: ignore */
-            if (opts->max_turns > 0 && turns >= opts->max_turns) {
-                fprintf(stderr, "fdx: reached --max-turns (%d)\n", opts->max_turns);
-                emit_result(&r, "error_max_turns", "", 1, turns);
-                free(text);
-                rc = 1;
-                break;
-            }
             turns++;
             r.turns = turns;
             rc = run_turn(&r, text, turns);
             free(text);
-            if (rc != 0) break;
+            /* the limit is that of one message: the next one has its own */
+            if (rc != 0 && !r.limited) break;
+            limited |= r.limited;
         }
         free(line);
         if (rc == 0 && turns == 0) {
             fprintf(stderr, "fdx: empty prompt\n");
             rc = 2;
         }
+        if (rc == 0 && limited) rc = 1;
         if (g_interrupted) rc = 128 + g_interrupted;
         else if (r.out_lost && !rc) rc = 1;
     }
@@ -912,6 +1169,7 @@ int headless_main(const char *project, const char *prompt_arg,
     end_session(&r, &mgr);
     smgr_free(&mgr);
     free(prompt);
+    j_free(r.used);
     rules_free(r.allow, r.nallow);
     rules_free(r.deny, r.ndeny);
     for (size_t i = 0; i < r.ndenial; i++) {

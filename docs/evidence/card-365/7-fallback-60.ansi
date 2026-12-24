@@ -1,0 +1,22 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.145[0m
+[1m[36m █  ✻   █  [0m[90msession-472dee39 ✓ · busy-1[39m
+[1m[36m ▜██████▛  [0;2m[90m/work/proj[0m
+
+[1m> [0mhello there
+
+● (Switched to standin-1: busy-1 is overloaded or out of
+  order.)
+
+  Hello from standin-1.
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

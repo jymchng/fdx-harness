@@ -76,6 +76,8 @@ void storage_close(void) {
     pthread_mutex_unlock(&MX);
 }
 
+void storage_stop(void) { storage_close(); }     /* without a database every save does nothing */
+
 void storage_flush(void) { /* SQLite writes immediately; nothing to flush */ }
 
 static AgentStatus normalize_status(int st) {
@@ -115,7 +117,7 @@ static void upsert_message(Agent *a, Msg *m) {
 }
 
 void storage_save_message(Agent *a, Msg *m) {
-    if (!DB || !a || !m) return;
+    if (!DB || !a || !m || a->id < 0) return;      /* < 0: of a hook, kept nowhere */
     pthread_mutex_lock(&MX);
     upsert_message(a, m);
     /* persist its attachments idempotently: replace all rows of this message
@@ -144,7 +146,7 @@ void storage_save_message(Agent *a, Msg *m) {
 }
 
 void storage_note_activity(Agent *a, Msg *m) {
-    if (!DB || !a || !m) return;
+    if (!DB || !a || !m || a->id < 0) return;
     pthread_mutex_lock(&MX);
     upsert_message(a, m);
     pthread_mutex_unlock(&MX);
@@ -431,7 +433,34 @@ int storage_list_sessions(const char *project_root, StoredSession **out, size_t 
     return (int)nv;
 }
 
-int storage_copy_session(const char *project_root, const char *from, const char *to) {
+size_t storage_find_projects(const char *id, char ***out) {
+    *out = NULL;
+    size_t n = 0;
+    char *home = fs_home_dir();
+    char *path = path_join(home, ".local/share/fdx/fdx.db");
+    free(home);
+    char *tail = xstrdupf("::%s", id);
+    sqlite3 *db = NULL;
+    sqlite3_stmt *st = NULL;
+    if (fs_exists(path) && sqlite3_open(path, &db) == SQLITE_OK &&
+        sqlite3_prepare_v2(db, "SELECT DISTINCT project_path FROM messages"
+                               " WHERE substr(project_path, -length(?1)) = ?1;", -1, &st, NULL) == SQLITE_OK &&
+        sqlite3_bind_text(st, 1, tail, -1, SQLITE_STATIC) == SQLITE_OK)
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            const char *key = (const char *)sqlite3_column_text(st, 0);
+            if (!key) continue;
+            *out = xrealloc(*out, (n + 1) * sizeof **out);
+            (*out)[n++] = xstrndup(key, strlen(key) - strlen(tail));
+        }
+    sqlite3_finalize(st);
+    if (db) sqlite3_close(db);
+    free(tail);
+    free(path);
+    return n;
+}
+
+int storage_copy_session(const char *project_root, const char *from,
+                         const char *to_root, const char *to) {
     static const char *const COPY[] = {
         "INSERT INTO agents (id, project_path, name, task, status, created_at, updated_at)"
         " SELECT id, ?2, name, task, status, created_at, updated_at"
@@ -455,7 +484,7 @@ int storage_copy_session(const char *project_root, const char *from, const char 
     int ok = fs_exists(path) && sqlite3_open(path, &db) == SQLITE_OK;
     free(path);
     char *a = xstrdupf("%s::%s", project_root, from);
-    char *b = xstrdupf("%s::%s", project_root, to);
+    char *b = xstrdupf("%s::%s", to_root, to);
     if (ok) {
         sqlite3_busy_timeout(db, 3000);        /* the original may be running */
         ok = sqlite3_exec(db, "BEGIN IMMEDIATE;", NULL, NULL, NULL) == SQLITE_OK;

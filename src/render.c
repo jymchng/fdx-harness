@@ -1154,6 +1154,8 @@ static void draw_footer(App *ap, int y0) {
             hints = "↑↓ scroll · { } prompts · ? help · Q close";
         else if (ap->state == ST_HELP)
             hints = "? or esc close";
+        else if (ap->state == ST_MCP_ASK)
+            hints = "↑↓ select · enter confirm · esc ask me later";
         else if (ap->state == ST_TRUST)
             hints = "↑↓ select · enter confirm · esc cancel";
         else if (ap->state == ST_TRUST_MANAGER)
@@ -2868,6 +2870,21 @@ static void draw_new_agent(App *ap, int y0, int rows) {
     }
 }
 
+/* Text over as many rows as it needs, broken at spaces. The row after it. */
+static int put_wrapped(int x, int y, const char *s, uint32_t fg, int attr, int maxw) {
+    while (*s) {
+        int n = 0, cut = 0;
+        while (s[n] && n < maxw) { n++; if (!s[n] || s[n] == ' ') cut = n; }
+        if (!cut) cut = n;
+        char *row = xstrndup(s, (size_t)cut);
+        put_text(x, y++, row, fg, attr, maxw);
+        free(row);
+        s += cut;
+        while (*s == ' ') s++;
+    }
+    return y;
+}
+
 /* Workspace trust prompt: the first interactive run in a directory. The
  * reference (Claude Code 2.1.336) asks once, remembers Yes per directory and
  * exits on No/Esc. */
@@ -2875,32 +2892,101 @@ static void draw_trust(App *ap, int y0, int rows) {
     int W = term_w();
     int maxw = W - 4;
     int y = y0 + 1;
-    put_text(2, y++, "Accessing workspace:", FG_DEFAULT, AT_BOLD, maxw);
+    char line[1200];
+    const ProjectHooks *ph = &ap->trust_ph;
+    put_text(2, y++, ap->trust_old ? "Hooks of this project:" : "Accessing workspace:", FG_DEFAULT, AT_BOLD, maxw);
     y++;
     put_text(4, y++, ap->root ? ap->root : "", ux_color(UXC_ACCENT), 0, maxw);
     y++;
-    put_text(2, y++, "Quick safety check: Is this a project you created or one you trust?",
-             FG_DEFAULT, 0, maxw);
-    put_text(2, y++, "fdx can read, edit and execute files in this folder.", FG_GRAY, AT_DIM, maxw);
-    put_text(2, y++, "Trust is remembered for the canonical path above, not for a name.", FG_GRAY, AT_DIM, maxw);
-    if (ap->trust_parent_found) {
-        char line[1200];
-        snprintf(line, sizeof line, "A parent directory is trusted (%s), but trust is not inherited.",
-                 ap->trust_parent);
-        put_text(2, y++, line, FG_GRAY, AT_DIM, maxw);
-        put_text(2, y++, "Trust this directory explicitly to continue here.", FG_GRAY, AT_DIM, maxw);
+    if (ap->trust_old) {
+        y = put_wrapped(2, y, "You trusted this folder with an earlier fdx, which did not say that this covers "
+                        "hooks: commands that come with the project and run by themselves while you work.",
+                        FG_DEFAULT, 0, maxw);
+        snprintf(line, sizeof line, "It has %d hook%s: %s", ph->n, ph->n == 1 ? "" : "s", ph->files);
+        y = put_wrapped(2, y + 1, line, FG_DEFAULT, AT_BOLD, maxw);
+        y = put_wrapped(2, y, "Until you say yes they do not run. /trust changes it later.", FG_GRAY, AT_DIM, maxw);
     } else {
-        put_text(2, y++, "Trusting a parent or child directory does not trust this one.", FG_GRAY, AT_DIM, maxw);
+        y = put_wrapped(2, y, "Quick safety check: Is this a project you created or one you trust?",
+                        FG_DEFAULT, 0, maxw);
+        y = put_wrapped(2, y, "fdx can read, edit and execute files in this folder.", FG_GRAY, AT_DIM, maxw);
+        y = put_wrapped(2, y, "If you trust it, commands that come with the project run by themselves: "
+                        "hooks, MCP servers and commands in skills.", FG_DEFAULT, 0, maxw);
+        if (ph->n) snprintf(line, sizeof line, "It has %d hook%s: %s", ph->n, ph->n == 1 ? "" : "s", ph->files);
+        y = put_wrapped(2, y, ph->n ? line : "It has no hooks now.", ph->n ? FG_DEFAULT : FG_GRAY,
+                        ph->n ? AT_BOLD : AT_DIM, maxw);
+        put_text(2, y++, "Trust is remembered for the canonical path above, not for a name.", FG_GRAY, AT_DIM, maxw);
+        if (ap->trust_parent_found) {
+            snprintf(line, sizeof line, "A parent directory is trusted (%s), but trust is not inherited.",
+                     ap->trust_parent);
+            put_text(2, y++, line, FG_GRAY, AT_DIM, maxw);
+            put_text(2, y++, "Trust this directory explicitly to continue here.", FG_GRAY, AT_DIM, maxw);
+        } else {
+            put_text(2, y++, "Trusting a parent or child directory does not trust this one.", FG_GRAY, AT_DIM, maxw);
+        }
     }
-    y += 2;
-    const char *options[2] = {"No, exit", "Yes, I trust this folder"};
+    y++;
+    if (y > y0 + rows - 2) y = y0 + rows - 2;       /* the answers are always there */
+    const char *options[2] = { ap->trust_old ? "No, keep them off" : "No, exit",
+                               ap->trust_old ? "Yes, run these hooks" : "Yes, I trust this folder" };
     for (int i = 0; i < 2; i++) {
         int sel = ap->trust_sel == i;
         put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, maxw);
         put_text(4, y, options[i], FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 2);
         y++;
     }
-    (void)rows;
+}
+
+/* A server that the project brings and that needs the person's yes */
+static void draw_mcp_ask(App *ap, int y0, int rows) {
+    const McpServerCfg *c = ap->mcp_ask;
+    int maxw = term_w() - 4, y = y0 + 1, end = y0 + rows;
+    if (!c || maxw < 4) return;
+    char *name = utf8_visible(c->name);
+    int program = c->command[0] != 0;            /* else a remote server */
+    char *title = xstrdupf("New MCP server in %s: %s", c->shared ? ".mcp.json" :
+                           strcmp(c->scope, "local") ? ".fdx/settings.json" : ".fdx/settings.local.json", name);
+    put_text(2, y++, title, FG_DEFAULT, AT_BOLD, maxw);
+    put_text(2, y++, ap->root ? ap->root : "", FG_GRAY, AT_DIM, maxw);
+    y++;
+    put_text(2, y++, program ? "This project wants to run a program on your computer:"
+                             : "This project wants to connect to a server:", FG_DEFAULT, 0, maxw);
+    char *text = mcp_command_text(c, 1);
+    size_t at = 0, n = strlen(text);
+    int room = end - y - 8;                 /* the choices stay on the screen */
+    if (room < 1) room = 1;
+    for (int row = 0; at < n; row++) {
+        char line[1024];
+        size_t from = at;
+        int w = 0, cw = 0;
+        while (at < n && at - from < sizeof line - 8) {
+            size_t next = at;
+            utf8_next(text, n, &next, &cw);
+            if (w + cw > maxw - 2 && w) break;
+            w += cw;
+            at = next;
+        }
+        if (row == room - 1 && at < n) {
+            snprintf(line, sizeof line, "… %zu more bytes: read .mcp.json first", n - from);
+            put_text(4, y++, line, ux_color(UXC_WARNING), AT_BOLD, maxw - 2);
+            break;
+        }
+        snprintf(line, sizeof line, "%.*s", (int)(at - from), text + from);
+        put_text(4, y++, line, ux_color(UXC_ACCENT), 0, maxw - 2);
+    }
+    y++;
+    put_text(2, y++, "Your answer holds until this entry changes.", FG_GRAY, AT_DIM, maxw);
+    y++;
+    char *all = ap->mcp_ask_others ? xstrdupf("Use this one and the others in .mcp.json: %s", ap->mcp_ask_others) : NULL;
+    const char *options[3] = { "Continue without this server", "Use this server", all };
+    for (int i = 0; i < (all ? 3 : 2); i++, y++) {
+        int sel = ap->mcp_ask_sel == i;
+        put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, maxw);
+        put_text(4, y, options[i], FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 2);
+    }
+    free(all);
+    free(text);
+    free(title);
+    free(name);
 }
 
 /* Trusted-directory settings view (/trust, T in the hub): list, revoke and
@@ -2913,7 +2999,9 @@ static void draw_trust_manager(App *ap, int y0, int rows) {
     y++;
     put_text(2, y++, "Current project:", FG_GRAY, AT_DIM, maxw);
     put_text(4, y++, ap->root ? ap->root : "", ux_color(UXC_ACCENT), 0, maxw);
-    put_text(4, y++, trust_is_trusted(ap->root) ? "trusted" : "not trusted",
+    put_text(4, y++, !trust_is_trusted(ap->root) ? "not trusted"
+                     : trust_hooks(ap->root) == TRUST_HOOKS_ON ? "trusted"
+                     : "trusted, but its hooks do not run (g changes that)",
              trust_is_trusted(ap->root) ? ux_color(UXC_SUCCESS) : FG_GRAY, 0, maxw);
     put_text(2, y++, "Trust is per canonical directory. A trusted parent does not trust a nested project.",
              FG_GRAY, AT_DIM, maxw);
@@ -2992,6 +3080,8 @@ void ui_render(App *ap) {
         draw_input(ap, header + conv_rows + 1, input_rows);
     } else if (ap->state == ST_TRUST) {
         draw_trust(ap, header, conv_rows);
+    } else if (ap->state == ST_MCP_ASK) {
+        draw_mcp_ask(ap, header, conv_rows);
     } else if (ap->state == ST_TRUST_MANAGER) {
         draw_trust_manager(ap, header, conv_rows);
     } else if (ap->state == ST_AGENTS_HUB) {

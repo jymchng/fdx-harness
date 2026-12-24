@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.146
+ █  ✻   █  session-462f0a3b ✓ · stand-in
+ ▜██████▛  /tmp/demo/other
+
+> remember alpha
+
+● ANSWER to remember alpha
+> and then?
+
+● ANSWER to and then?
+> from a script
+
+● ANSWER to from a script
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this projec ✗ The session's folder is gone: continued here (it was /tmp/demo/proj)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

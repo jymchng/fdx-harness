@@ -164,7 +164,7 @@ int sagent_revert_change(FdxSession *s, int index) {
     Change *ch = &a->changes[index];
     int rc = 0;
     if (!ch->reverted) {
-        char *abs = path_join(s->project, ch->path);
+        char *abs = ch->path[0] == '/' ? xstrdup(ch->path) : path_join(s->project, ch->path);
         if (ch->before) rc = fs_write_file(abs, ch->before, ch->before_len);
         else rc = unlink(abs) == 0 ? 0 : -1;
         free(abs);
@@ -177,6 +177,12 @@ int sagent_revert_change(FdxSession *s, int index) {
 void sagent_clear_history(FdxSession *s) {
     Agent *a = s->agent;
     if (!a) return;
+    AgentHook h;
+    if (s->eng && agent_hook_begin(&h, &s->mgr, NULL, HOOK_SESSION_END, "clear")) {
+        agent_hook_str(&h, "reason", "clear");
+        agent_hook_fire(&h);
+        agent_hook_end(&h);
+    }
     pthread_mutex_lock(&a->mx);
     conv_clear(&a->conv);
     int idle = a->status != AG_WORKING && a->status != AG_WAITING;
@@ -484,6 +490,8 @@ int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal 
      * image block; it must never enter the visible conversation or storage. */
     Sb prompt; sb_init(&prompt);
     Sb display; sb_init(&display);
+    /* the marks inside a prompt are fdx's own: a sender cannot write one */
+    while (*text == '\x01') text++;
     char *with_goal = ux_goal_prompt(goal, text);
     sb_add(&prompt, with_goal);
     free(with_goal);
@@ -522,13 +530,44 @@ int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal 
     return 0;
 }
 
+int sagent_rename(FdxSession *s, const char *name) {
+    size_t n = strlen(name);
+    if (!n || n >= sizeof s->task) return -1;
+    snprintf(s->task, sizeof s->task, "%s", name);
+    if (s->eng) s->eng->named = 1;
+    if (s->agent) {
+        pthread_mutex_lock(&s->agent->mx);
+        free(s->agent->task);
+        s->agent->task = xstrdup(name);
+        pthread_mutex_unlock(&s->agent->mx);
+    }
+    FdxSessionMeta meta;
+    if (meta_read(&s->rt, s->id, &meta) == 0) {
+        snprintf(meta.task, sizeof meta.task, "%s", name);
+        meta.last_active = time(NULL);
+        meta_write(&s->rt, &meta);
+    }
+    JVal *pl = j_obj();
+    j_obj_set(pl, "name", j_str(name));
+    sess_publish(s, "session.renamed", pl);
+    return 0;
+}
+
 void sagent_interrupt(FdxSession *s) {
     Agent *a = s->agent;
     if (!a) return;
     log_msg(LOG_INFO, "interrupt requested");
     pthread_mutex_lock(&a->mx);
-    if (a->status == AG_WORKING || a->status == AG_WAITING) s->interrupted = 1;
+    int waits = a->status == AG_WAITING, works = waits || a->status == AG_WORKING;
+    if (works) s->interrupted = 1;
     pthread_mutex_unlock(&a->mx);
+    AgentHook h;
+    if (works && s->eng && agent_hook_begin(&h, &s->mgr, NULL, HOOK_INTERRUPT, "user")) {
+        agent_hook_str(&h, "source", "user");
+        agent_hook_str(&h, "reason", waits ? "permission_denied" : "stop");
+        agent_hook_str(&h, "via", s->print_mode ? "client" : "terminal");
+        agent_hook_send(&h);
+    }
     mgr_cancel(a);
     s->run_queue = 1;         /* what the person queued goes next */
     sess_sync_state(s);
@@ -708,11 +747,18 @@ static void status_changed(FdxSession *s, AgentStatus st) {
         JVal *pl = j_obj();
         j_obj_set(pl, "agent", j_str(a->name));
         j_obj_set(pl, "status", j_str(agent_status_str(st)));
+        if (st == AG_DONE || st == AG_FAILED) {
+            pthread_mutex_lock(&a->mx);
+            j_obj_set(pl, "turns", j_num(a->turns));
+            if (a->turn_limit) j_obj_set(pl, "limit", j_num(a->turn_limit));
+            if (a->turn_limit == LIMIT_TURNS) j_obj_set(pl, "reason", j_str("max_turns"));
+            pthread_mutex_unlock(&a->mx);
+        }
         if (st == AG_STOPPED && s->interrupted) {
             sagent_notice(s, FDX_INTERRUPTED_NOTE, NULL);
             j_obj_set(pl, "notice", j_str(FDX_INTERRUPTED_NOTE));
         }
-        if (st != AG_WORKING) s->interrupted = 0;
+        if (st != AG_WORKING && st != AG_WAITING) s->interrupted = 0;
         sess_publish(s, ev, pl);
     }
     if (st != AG_WORKING && st != AG_WAITING && s->run_queue) {
@@ -803,6 +849,11 @@ static void pump_worker_status(FdxSession *s) {
 
 /* engine internal events -> protocol events (PRD 14.2 event streaming) */
 void sess_engine_bridge(void *ud, const char *event, JVal *payload) {
+    if (!strcmp(event, "hook.title")) {         /* a hook names the session */
+        sagent_rename(ud, j_as_str(j_obj_get(payload, "name"), ""));
+        j_free(payload);
+        return;
+    }
     sess_publish((FdxSession *)ud, event, payload);
 }
 

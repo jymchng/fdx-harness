@@ -1,0 +1,30 @@
+✻ fdx / Permission Required
+ Edit file
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ /tmp/demo____________/lib/api.h
+  - api(void)
+  + api(int x)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ The agent wants to modify the file
+ │ /tmp/demo____________/lib/api.h.
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again (session)
+   3. No, tell fdx what to do differently (esc)
+ Tab to add a comment
+
+
+
+
+
+
+
+
+
+
+
+                                            notices paused
+                            ! session-73417c0b needs input
+
+  Esc to cancel · Tab to amend · Enter to confirm

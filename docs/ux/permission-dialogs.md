@@ -101,7 +101,7 @@ What happens to a call that no rule mentions. "runs" is without a question.
 | read, list, search in the project | runs | runs | runs | runs | runs | runs |
 | write or edit a file | asks | runs | refused | runs | declined | runs |
 | write to a protected path (below) | asks | asks | refused | asks | declined | runs |
-| file tool outside the project, or through a link that leads outside | refused | refused | refused | refused | refused | refused |
+| file tool outside the project and its [added folders](#added-folders), or through a link that leads outside | refused | refused | refused | refused | refused | refused |
 | command line that only looks at files of a trusted project (below) | runs | runs | runs | runs | runs | runs |
 | `mkdir`, `touch`, `mv`, `cp` on unprotected paths of the project | asks | runs | refused | runs | declined | runs |
 | any other command | asks | asks | refused | runs | declined | runs |
@@ -151,6 +151,28 @@ for variables in general, in a directory that is not trusted, for `git config` a
 `git remote show`, for `diff` on folders, and for a search text that looks like a
 path outside the project (`grep /etc`). `awk` and `jq` ask as well, because their
 programs can read other files or the environment.
+
+#### Added folders
+
+A session can work in more folders than its project:
+
+- `fdx --add-dir ../lib ../docs`, also with `-p`: for the session it starts or resumes;
+- `/add-dir ../lib` while it runs, `/add-dir remove ../lib` to take it back;
+- `permissions.additionalDirectories` in the settings: for every session. In a
+  project's own files it counts only after you trusted the folder.
+
+An added folder is treated like the project: the file tools read and write there,
+commands that only look run without a question, and each mode does what the table
+above says. Protected paths stay protected, also when you add one of them
+(`~/.config/fdx`), a link may not lead out of it,
+and `deny`, `ask` and `allow` rules with a relative path (`Read(secrets/**)`)
+count in each folder. `/path` means the project only, `//path` any place.
+
+The session keeps the folders after a restart, and its subagents have them. A
+subagent with a workspace of its own asks before it writes there. Files in an
+added folder are named by their absolute path; a search of the project does not
+cover them. `CLAUDE.md`, settings, hooks and skills in it are not loaded. `/`,
+network paths under `/net` and a folder inside the project cannot be added.
 
 #### Differences
 

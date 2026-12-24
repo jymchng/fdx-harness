@@ -1,0 +1,30 @@
+[1m[33m✻ fdx / Permission Required[0m
+ [1mEdit file[0m
+[90m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m /tmp/demo____________/lib/api.h
+  [2m[90m- api(void)[0m
+  [2m[90m+ api(int x)[0m
+[90m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[2m │ The agent wants to modify the file[0m
+[2m[90m │ /tmp/demo____________/lib/api.h.[0m
+
+ Do you want to proceed?
+ [1m❯ 1. Yes[0m
+ [90m  2. Yes, and don't ask again (session)[39m
+ [90m  3. No, tell fdx what to do differently (esc)[39m
+ [2m[90mTab to add a comment[0m
+
+
+
+
+
+
+
+
+
+
+
+                                           [7m[90m notices paused [0m
+                           [7m[31m ! session-73417c0b needs input [0m
+
+[2m[90m  Esc to cancel · Tab to amend · Enter to confirm[0m

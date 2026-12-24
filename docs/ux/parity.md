@@ -28,7 +28,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 
 | Command | Status | Difference, and proof |
 | --- | --- | --- |
-| `/add-dir` | partly | adds a folder to the `@` picker only, no file access (`src/app.c:4062`); card 370 |
+| `/add-dir` | partly | adds a folder to the session, also `remove <path>`; no panel, no trust question, does not write the settings; `test_added_folder`, `docs/evidence/card-370` |
 | `/agents` | partly | opens the Agents Hub; own subagents do not exist yet; card 368 |
 | `/autocompact` | partly | on, off or a percentage; no token count (`src/app.c:4229`, golden 44) |
 | `/background` | partly | goes to the hub, the session keeps running; takes no prompt (`src/app.c:4200`) |
@@ -56,7 +56,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/goal` | partly | the text goes along with every message; the model does not go on by itself until it is met (`src/app.c:4248`) |
 | `/heapdump` | not for fdx | no JavaScript heap; the command says so |
 | `/help` | same | golden 14 |
-| `/hooks` | partly | shows the hooks fdx knows; card 362 |
+| `/hooks` | partly | a list, no menu |
 | `/ide` | missing | |
 | `/import` | missing | |
 | `/init` | partly | writes a starter `AGENTS.md` from a template, without the model (`src/app.c:3458`) |
@@ -95,7 +95,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/theme` | partly | own names and palettes; which of the documented ones are missing was not compared |
 | `/tui` | missing | fdx has one renderer |
 | `/update-config` | missing | |
-| `/usage`, `/cost`, `/stats` | partly | only `/cost`: tokens of the last request, no money, no totals (`src/app.c:2844`); card 365 |
+| `/usage`, `/cost`, `/stats` | partly | only `/cost`: tokens and cost of the session by model (`cmd_cost` in `src/app.c`) |
 | `/vim` | same | removed in Claude Code, where the setting `editorMode` took its place; kept in fdx |
 | `/workflows`, `/workflow-authoring`, `/deep-research` | missing | run: `/workflows` is unknown; there are no workflows |
 | `/dataviz`, `/claude-api` | missing | reference skills that come with Claude Code |
@@ -131,7 +131,7 @@ are set with `fdx auth`.
 | `claude attach`, `logs`, `stop`, `respawn` | partly | `fdx session attach`, `logs`, `stop`, `restart` |
 | `claude rm`, `claude purge` | missing | |
 | `claude auth login`, `logout`, `status` | partly | `fdx auth set`, `login`, `remove`, `status`, for any provider (`test_auth`) |
-| `claude mcp list`, `get` | same | `src/main.c:45` |
+| `claude mcp list`, `get`, `reset-project-choices` | same | `tests/pty_mcp_json.py` |
 | `claude mcp add`, `add-json`, `remove` | missing | run: usage, exit code 2; card 371 |
 | `claude mcp login`, `logout` | missing | card 386 |
 | `claude doctor` | partly | `fdx doctor` prints the facts of `/doctor`; no checks of settings, no repairs |
@@ -147,21 +147,26 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | --- | --- | --- |
 | `--print`, `-p` | same | `test_headless`, `test_print_run.py` |
 | `--output-format`, `--input-format` | partly | see [Output of -p](#output-of--p) |
-| `--max-turns` | same | `test_headless` |
+| `--max-turns` | same: the model's answers to one message | `test_run_options.py` |
 | `--allowedTools`, `--disallowedTools`, `--allowed-tools`, `--disallowed-tools` | partly | see card 373 |
 | `--permission-mode` | same | all six modes and `manual`, also with `fdx -p` (`tests/test_print_mode.py`) |
 | `--dangerously-skip-permissions` | partly | destructive commands still ask; meant so |
-| `--continue`, `--resume` | same | `test_print_run.py`, `tests/pty_command_line.py` |
+| `--continue`, `--resume` | partly | an id is found from any folder; a name only in the current one, not in the other worktrees; no path of a transcript; `tests/pty_resume_anywhere.py`, `test_print_run.py`, `tests/pty_command_line.py` |
 | `--session-id` | partly | a UUID is accepted, but goes by its first 8 hex digits, which is the id fdx prints; the id of a saved conversation continues it |
 | `--version`, `-v` | same | `test_headless` |
 | `--model`, `--name` | same | `tests/pty_command_line.py`; model aliases such as `opus` are not known |
 | `--verbose` | partly | accepted; `stream-json` needs no more, elsewhere a note says that it changes nothing |
 | `--debug`, `--debug-file` | missing | |
-| `--add-dir` | missing | card 370 |
-| `--settings`, `--setting-sources`, `--mcp-config`, `--strict-mcp-config` | missing | cards 364 and 371 |
-| `--system-prompt`, `--system-prompt-file`, `--append-system-prompt`, `--append-system-prompt-file`, `--append-subagent-system-prompt`, `--append-subagent-system-prompt-file`, `--exclude-dynamic-system-prompt-sections`, `--system-prompt-snapshot` | missing | card 364 |
-| `--tools`, `--disable-slash-commands`, `--bare`, `--safe-mode`, `--restricted` | missing | card 364 |
-| `--json-schema`, `--max-budget-usd`, `--fallback-model`, `--include-partial-messages`, `--include-hook-events`, `--replay-user-messages`, `--forward-subagent-text`, `--prompt-suggestions`, `--no-session-persistence` | missing | card 365 |
+| `--add-dir` | partly | files only: skills, commands and agents of the folder are not loaded; `test_added_folder` |
+| `--settings`, `--setting-sources`, `--mcp-config`, `--strict-mcp-config` | same | `test_run_options.py`; only local (stdio) MCP servers; what the user's own files forbid holds although they are left out |
+| `--system-prompt`, `--system-prompt-file`, `--append-system-prompt`, `--append-system-prompt-file`, `--system-prompt-snapshot` | same | `test_run_options.py`, `pty_command_line.py` |
+| `--append-subagent-system-prompt`, `--append-subagent-system-prompt-file`, `--exclude-dynamic-system-prompt-sections` | missing | |
+| `--tools`, `--disable-slash-commands`, `--bare` | same | `test_run_options.py` |
+| `--safe-mode`, `--restricted` | missing | |
+| `--json-schema`, `--max-budget-usd` | partly | `test_print_mode.py` schema, budget; no `pattern` and other keywords fdx cannot check; a budget needs a known price |
+| `--fallback-model`, `--no-session-persistence` | same | `test_print_mode.py` fallback, not_saved; the chain does not cover compaction |
+| `--include-partial-messages` | partly | text, not the input of tools (`test_print_mode.py` partial) |
+| `--include-hook-events`, `--replay-user-messages`, `--forward-subagent-text`, `--prompt-suggestions` | missing | |
 | `--permission-prompt-tool`, `--permission-prompts` | missing | |
 | `--effort` | missing | card 372 |
 | `--agent`, `--agents` | missing | card 368 |
@@ -171,7 +176,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--allow-dangerously-skip-permissions` | missing | |
 | `--autocompact` | missing | only as `/autocompact` and in the settings |
 | `--ax-screen-reader` | missing | |
-| `--init`, `--init-only`, `--maintenance` | missing | they belong to the Setup hook; card 362 |
+| `--init`, `--init-only`, `--maintenance` | missing | they belong to the Setup hook |
 | `--from-pr`, `--ide`, `--teammate-mode` | missing | |
 | `--plugin-dir`, `--plugin-url` | missing | no plugins |
 | `--betas` | missing | |
@@ -183,13 +188,13 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | --- | --- | --- |
 | `text` | same | `test_headless` |
 | `json`: `result`, `session_id`, `is_error`, `subtype`, `num_turns` | same | `src/headless.c:219` |
-| `json`: usage and cost | partly | `usage` is always 0; `total_cost_usd` comes only with `stream-json` and is 0 (`src/headless.c:229`); card 365 |
-| `stream-json`: `system`/`init` | partly | model is always "fdx", a fixed list of tools, no MCP servers (`src/headless.c:155`) |
+| `json`: usage and cost | partly | tokens as reported, cost at list or `modelPricing` prices, `null` when not known; the cost of earlier runs is not carried over by `--resume` (`test_print_mode.py` usage) |
+| `stream-json`: `system`/`init` | partly | real model, tools and MCP servers (`test_print_mode.py` init); no agents, skills, slash commands or plugins |
 | `stream-json`: messages with tool calls and results | partly | only the text of the assistant (`src/headless.c:200`) |
 | `stream-json`: `permission_denials`, `uuid`, `duration_ms` | same | `src/headless.c:236` |
 | `stream-json` as input | partly | user messages with text; no images (`src/headless.c:286`) |
 | Slash commands and skills in the prompt | missing | run: `/cost` goes to the model as text |
-| MCP, resume and compaction with `-p` | partly | walked through in card 353 (`docs/evidence/card-353`); a resumed conversation forgets that it was compacted, and is found only from its own folder |
+| MCP, resume and compaction with `-p` | partly | walked through in card 353 (`docs/evidence/card-353`); a resumed conversation forgets that it was compacted |
 | Time limit | partly | stops after 120 s unless `FDX_PRINT_TIMEOUT_MS` says otherwise (`src/headless.c:76`) |
 
 ## Tools
@@ -227,16 +232,17 @@ Tools of fdx alone: `LS`, `BashOutput`, `KillShell`, `LocalFDXSession`, `RemoteF
 
 ## Hooks
 
-Card 362 is changing this part; the state before it:
+All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
-| `PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Notification`, `Stop`, `SubagentStop`, `PreCompact`, `SessionStart`, `SessionEnd` | partly | there (`test_hooks`); the input and output fields were not compared one by one |
-| `Setup`, `InstructionsLoaded`, `UserPromptExpansion`, `PreSkillShellCommand`, `MessageDisplay`, `PermissionRequest`, `PermissionDenied`, `PostToolUseFailure`, `PostToolBatch`, `SubagentStart`, `TaskCreated`, `TaskCompleted`, `StopFailure`, `Interrupt`, `TeammateIdle`, `ConfigChange`, `CwdChanged`, `DirectoryAdded`, `FileChanged`, `WorktreeCreate`, `WorktreeRemove`, `PostCompact`, `PreModelSwitch`, `PostModelSwitch`, `Elicitation`, `ElicitationResult` | missing | |
-| Type `command` | same | `src/engine/hooks.c:355` |
-| Other types (HTTP, prompt and so on) | missing | `src/engine/hooks.c:114` |
+| `SessionStart`, `InstructionsLoaded`, `UserPromptSubmit`, `UserPromptExpansion`, `PreSkillShellCommand`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Notification`, `SubagentStart`, `SubagentStop`, `Stop`, `StopFailure`, `Interrupt`, `PreCompact`, `PostCompact`, `PreModelSwitch`, `PostModelSwitch`, `FileChanged`, `DirectoryAdded`, `SessionEnd` | partly | some fields are empty or have other values, named in the reference; `tests/hooks_events.py` |
+| `ConfigChange`, `CwdChanged`, `Elicitation`, `ElicitationResult`, `MessageDisplay`, `PermissionDenied`, `Setup`, `TaskCompleted`, `TaskCreated`, `TeammateIdle`, `WorktreeCreate`, `WorktreeRemove` | missing | accepted and listed, never happen: the reason is in the reference |
+| Matchers, exit codes, JSON answers, `if`, `async`, `onFailure` | same | `tests/hooks_events.py`, `test_hooks` |
+| Type `command` | same | `test_hooks` |
+| Types `http`, `mcp_tool`, `prompt`, `agent` | partly | without a `model` the last two use the model of the session; `tests/hooks_events.py` |
 | Hooks in skills and subagents | missing | `/skills` names the field of a skill as without effect; card 368 |
-| Hooks of a project only after trust | same | `test_trust` |
+| Hooks of a project only after trust | same | trust from before it covered hooks asks once more; `test_trust`, `tests/hooks_events.py` |
 
 ## Permission modes and rules
 
@@ -253,7 +259,7 @@ Card 362 is changing this part; the state before it:
 | Rules by scope: person, project, local, command line | partly | see card 373; no managed scope |
 | "Yes, and don't ask again", a comment with the answer | same | goldens 10 and 10b |
 | Protected paths (`.git`, settings, shell start files) | same | `src/permissions.c:336` |
-| Working folders outside the project | missing | card 370 |
+| Working folders outside the project | same | `test_added_folder`, `test_added_folders` |
 | Sandbox for commands | missing | card 385 |
 | Trust of a folder | same | goldens 42 and 43, `test_trust` |
 
@@ -264,8 +270,8 @@ Card 362 is changing this part; the state before it:
 | Servers over stdio, called by the model | same | `test_mcp`, goldens 43 to 45 |
 | HTTP, SSE, WebSocket | missing | card 371 |
 | OAuth, `headersHelper` | missing | card 386 |
-| Scopes: local, project (`.mcp.json`), person | partly | only the settings files of fdx (`src/agent/mcp.c:175`); cards 366 and 371 |
-| `${VAR}` in the configuration | missing | card 371 |
+| Scopes: local, project (`.mcp.json`), person | partly | `.mcp.json` with approval; the other two are the settings files of fdx. with `-p` fdx "loads project-scoped servers without asking", as the MCP page of Claude Code says under "Project scope", and names on stderr those without a yes; in a folder that is not trusted it starts none, where Claude Code does; `tests/pty_mcp_json.py`, `test_mcp`; card 371 |
+| `${VAR}` in the configuration | partly | in `.mcp.json` only; `test_mcp` |
 | Enabling and disabling a server | partly | see card 373 |
 | Prompts as commands | same | goldens 61 and 62 |
 | Resources, `@server:resource` | partly | listed (`src/agent/mcp.c:592`), not read; card 371 |
@@ -351,7 +357,8 @@ A `#` at the start of a message is fdx's own: a note for the session.
 Places: Claude Code reads `~/.claude/settings.json`, `.claude/settings.json`,
 `.claude/settings.local.json` and managed settings. fdx reads
 `~/.config/fdx/config.toml` and `settings.json`, `.fdx/settings.json`,
-`.fdx/settings.local.json` and `$FDX_SETTINGS`: **partly**, card 366.
+`.fdx/settings.local.json` and `$FDX_SETTINGS`, and from the files of Claude Code
+only the hooks: **partly**, card 366.
 
 | Setting | Status | Difference, and proof |
 | --- | --- | --- |
@@ -359,19 +366,19 @@ Places: Claude Code reads `~/.claude/settings.json`, `.claude/settings.json`,
 | `disableSkillShellExecution`, `skillListingBudgetFraction`, `skillListingMaxDescChars` | same | `test_agent_loop` |
 | `permissions.disableBypassPermissionsMode` | partly | see card 373 |
 | `env` | same | `src/config.c:585` |
-| `hooks` | partly | card 362 |
+| `hooks`, `disableAllHooks`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | partly | also from the settings files of Claude Code (`config_settings_files()` in `src/config.c`) |
 | `model` | same | `src/config.c:559` |
 | `theme` | partly | own names |
 | `statusLine` | missing | card 378 |
-| `permissions.additionalDirectories` | missing | card 370 |
-| `disableAutoMode`, `permissions.denyInsteadOfPrompting`, `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories` | partly | no `/add-dir` or `additionalDirectories` that widens them (card 370); a refusal in place of a question needs an open interface; `tests/test_print_mode.py`, `tests/pty_daily_use.py` |
+| `permissions.additionalDirectories` | partly | read when a session starts, not again while it runs; `test_added_folder_of_a_project` |
+| `disableAutoMode`, `permissions.denyInsteadOfPrompting`, `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories` | partly | added folders count as working directories; a refusal in place of a question needs an open interface; `tests/test_print_mode.py`, `tests/pty_daily_use.py` |
 | `allowedMcpServers`, `deniedMcpServers` | partly | no variables in `serverCommand`; `serverUrl` matches nothing, as there are no remote servers; `tests/test_mcp.c` |
 | `sandbox` with all its keys, `availableModels`, `availableModelsMatch`, `deniedModels`, `enforceAvailableModels`, `skillOverrides` | missing | named with a warning when set (`UNREAD` in `src/config.c`); `sandbox.failIfUnavailable` stops the start |
-| `disableAllHooks`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | missing | card 362 |
-| `disabledMcpjsonServers` | missing | fdx reads no `.mcp.json`; card 366 |
-| `enableAllProjectMcpServers`, `enabledMcpjsonServers` | missing | card 366 |
+| `disabledMcpjsonServers` | same | from any settings file; `test_mcp` |
+| `enableAllProjectMcpServers`, `enabledMcpjsonServers` | same | from your own settings only; `test_mcp`, `tests/pty_mcp_json.py` |
 | `effortLevel`, `maxEffortLevel`, `alwaysThinkingEnabled`, `showThinkingSummaries`, `modelSettings` | missing | card 372 |
-| `fallbackModel`, `modelPricing` | missing | card 365 |
+| `fallbackModel` | same | `test_print_mode.py` fallback |
+| `modelPricing` | partly | read from the settings of the person, fdx has no managed ones (`test_config`, `test_prompt_cache`) |
 | `outputStyle` | missing | card 383 |
 | `autoMemoryEnabled`, `autoMemoryDirectory`, `claudeMd`, `claudeMdExcludes` | missing | card 369 |
 | `agent`, `subagentPromptCacheTtl` | missing | card 368 |
@@ -459,11 +466,10 @@ Each line is one pull request.
 | --- | --- |
 | 373 | Permission rules |
 | 388 | Settings that restrict something |
-| 362 | Hooks |
 | 353 | `-p` with MCP, resume and compaction |
 | 364 | System prompt, settings and tools from the command line |
 | 365 | Usage, cost, JSON schema, budget and fallback model for `-p` |
-| 366 | `.claude/`, `~/.claude/` and `.mcp.json` |
+| 366 | `.claude/` and `~/.claude/` |
 | 368 | Own subagents |
 | 369 | Memory: nested files, rules, auto memory |
 | 370 | More working folders |

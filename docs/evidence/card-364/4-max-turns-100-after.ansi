@@ -1,0 +1,5 @@
+$ fdx -p --dangerously-skip-permissions --max-turns 1 'call: Bash {"command":"echo hi"}'; echo "exit
+ code $?"
+fdx: reached --max-turns (1)
+exit code 1
+$

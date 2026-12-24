@@ -1,0 +1,30 @@
+[1m[36m ▜██████▛  [0;2m[90m/tmp/demo____________/p[0m
+
+[1m> [0mhello
+[1m[31m⏺ Read /tmp/demo____________/lib/api.h · 1 failed  ✗[0m
+[31m  ⎿ Error: invalid path '/tmp/demo____________/lib/api.h'[39m
+[2m[90m    … +1 lines (ctrl+o to expand)[0m
+
+[1m[36m● [0mdone
+[2m[90m· Added ../lib to this session. The tools work in it as in[0m
+[2m[90m  the project.[0m
+[2m[90m  To keep it for every session of this project, name it in[0m
+[2m[90m  permissions.additionalDirectories of[0m
+[2m[90m  .fdx/settings.local.json.[0m
+[1m> [0mchange the api
+[1m[36m⏺ [39mRead /tmp/demo____________/lib/api.h[0;2m[32m  ✓[0m
+[1m[36m⏺ [39mModified /tmp/demo____________/lib/api.h[0;2m[32m  ✓[0m
+[2m[90m  ⎿ [36m@@ -1,1 +1,1 @@[0m
+[2m[90m    [0m[31m-int api(void);[39m
+[2m[90m    [0m[32m+int api(int x);[39m
+[2m[90m    … +1 lines (ctrl+o to expand)[0m
+
+[1m[36m● [0mdone
+[2m[90m· Folders added to this session:[0m
+[2m[90m  /tmp/demo____________/lib[0m
+[2m[90m  /add-dir remove <path> takes one back.[0m
+[2m[90m· Removed /tmp/demo____________/lib from this session.[0m
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m
