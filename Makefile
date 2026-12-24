@@ -30,7 +30,7 @@ else
 endif
 
 # ---- shared core (conversation, agent engine, tools, persistence) ----
-CORE = src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c \
+CORE = src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/shellwords.c \
        src/input.c src/ux.c src/skills.c src/config.c src/shellstate.c src/events.c src/log.c \
        src/auth.c src/mention.c src/notebook.c \
        src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/mcp.c src/agent/provider_mock.c \
@@ -52,7 +52,7 @@ IPC     = src/ipc/json.c src/ipc/framing.c src/ipc/socket.c src/ipc/server.c \
 
 # ---- session process (PRD 5) ----
 SESSION_SRC = src/session/session.c src/session/session_ipc.c \
-	      src/session/session_agent.c src/session/session_main.c
+	      src/session/session_agent.c src/session/session_main.c src/trust.c
 
 # ---- TUI + manager + CLI (PRD 6, 13, 14, 20) ----
 UI_SRC = src/main.c src/app.c src/fileindex.c src/headless.c src/render.c src/term.c src/tui_client.c src/update.c \
@@ -113,8 +113,8 @@ tests/test_diff: tests/test_diff.c src/diffutil.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_diff.c src/diffutil.c src/util.c $(LDLIBS)
 tests/test_config: tests/test_config.c src/config.c src/engine/hooks.c src/util.c src/ipc/json.c src/ux.c src/text.c
 	$(CC) $(CFLAGS) -o $@ tests/test_config.c src/config.c src/engine/hooks.c src/util.c src/ipc/json.c src/ux.c src/text.c $(LDLIBS)
-tests/test_permissions: tests/test_permissions.c src/config.c src/engine/hooks.c src/ux.c src/text.c src/permissions.c src/util.c src/ipc/json.c
-	$(CC) $(CFLAGS) -o $@ tests/test_permissions.c src/config.c src/engine/hooks.c src/ux.c src/text.c src/permissions.c src/util.c src/ipc/json.c $(LDLIBS)
+tests/test_permissions: tests/test_permissions.c src/config.c src/engine/hooks.c src/ux.c src/text.c src/permissions.c src/shellwords.c src/util.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_permissions.c src/config.c src/engine/hooks.c src/ux.c src/text.c src/permissions.c src/shellwords.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_conversation: tests/test_conversation.c src/conversation.c src/text.c src/util.c src/ux.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_conversation.c src/conversation.c src/text.c src/util.c src/ux.c src/ipc/json.c $(LDLIBS)
 tests/test_ux: tests/test_ux.c src/ux.c src/input.c src/conversation.c src/text.c src/util.c src/ipc/json.c
@@ -196,7 +196,7 @@ ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.
 	src/engine/persist.c src/engine/core.c src/engine/orchestrator.c \
 	src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/mcp.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
 	src/agent/prompt_cache.c src/agent/compact.c src/agent/sysprompt.c src/agent/tool_schema.c \
-	src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/ux.c \
+	src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/shellwords.c src/ux.c \
 	src/input.c src/config.c src/events.c src/log.c src/auth.c src/notebook.c src/ipc/json.c src/skills.c $(STORAGE_SRC)
 
 tests/test_taskboard: tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c

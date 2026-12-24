@@ -755,7 +755,7 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
         return -1;
     }
     /* Claude-Code-style rules: deny -> ask -> allow, first match wins. */
-    PermDecision pd = perm_evaluate(e->cfg, tool, p ? p : "");
+    PermDecision pd = perm_evaluate_in(e->cfg, engine_agent_root(e, a), tool, p ? p : "");
     if (pd == PERM_DENY) {
         snprintf(err, errn, "operation denied by a permission rule");
         engine_record_tool(e, a, tool, p ? p : "", TI_DENIED, err);

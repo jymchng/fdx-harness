@@ -145,7 +145,8 @@ A settings file in a checked-out repository is untrusted input. `project`
 and `local` hooks are therefore **listed but not executed** until the user
 approves them:
 
-- `"trustProjectHooks": true` in settings, or
+- `"trustProjectHooks": true` in settings (a project file can say so only when the
+  directory is trusted, see `fdx trust`), or
 - `FDX_TRUST_PROJECT_HOOKS=1` in the environment.
 
 `user` and `explicit` (`$FDX_SETTINGS`) hooks run without an extra prompt.

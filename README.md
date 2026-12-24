@@ -196,6 +196,16 @@ External providers run over HTTP through `src/agent/provider_http.c`: it spawns 
 
 **JSON settings** are merged in this order (low to high precedence): `~/.config/fdx/settings.json`, `<project>/.fdx/settings.json`, `<project>/.fdx/settings.local.json`, then the file named by `$FDX_SETTINGS`. Recognized keys are `model`, `provider`, `baseUrl` (or `base_url`), `discoverModels` (or `discover_models`, opt-in live `/models` discovery for the picker), `theme`, `themes` and `env`, whose entries are exported into the session like Claude Code's env block. Environment variables keep per-key precedence.
 
+The two files in `<project>/.fdx` come with the project, so what they may do depends on whether you trust the directory (the question at startup, `fdx trust grant`):
+
+| | not trusted, a session | not trusted, `fdx -p` | trusted |
+| --- | --- | --- | --- |
+| `deny` and `ask` rules, switches turned off, theme, model | yes | yes | yes |
+| `env`, provider, base URL, key variable, MCP servers | no | yes | yes |
+| `allow` rules, `autoApprove*`, `network`, `defaultMode`, `trustProjectHooks`, key bindings | no | no, with a warning | yes |
+
+`<project>/.fdx/settings.json` never starts a session in `auto` or `bypassPermissions` mode. `env` in either file cannot set the variables that decide what fdx trusts or where it finds your own files.
+
 `themes` adds user palettes to the theme picker (live preview, then persisted like a built-in). In the picker, `n` creates a theme, `c` clones the selected one, `e` edits a custom theme (↑/↓ role, ←/→ or Enter color, `s` save), `r` renames and `d` deletes after confirmation; built-ins stay read-only. Roles are `text`, `dim`, `accent`, `success`, `error`, `warning`, `permission`, `plan` and `mention`; colors are `default`, `gray`, `cyan`, `green`, `red`, `yellow`, `blue`, `magenta` (or 0-7). Missing roles inherit the dark defaults, and an invalid role/color skips that theme.
 
 Theme transfer: `/theme export` prints all custom themes, `/theme export=<name>` prints a shareable single-theme snippet, and `/theme import=<json>` previews an import without writing (`import=rename:`, `import=replace:` or `import=skip:` chooses the conflict rule). `/theme import_apply` commits it atomically and `/theme import_cancel` discards it; the settings file keeps its unknown keys.
@@ -231,6 +241,8 @@ The TOML equivalents are `[agent] default_model`, `provider` and `base_url`. Det
 ### Permission rules
 
 `permissions.allow`, `permissions.deny` and `permissions.ask` accept string arrays in any of the settings files above (and in `[permissions]` in `config.toml`, one rule per key). Rules use Claude Code's syntax: `Tool` or `Tool(specifier)`, with `*` wildcards and `"*"` for every tool. They are evaluated **deny → ask → allow, first match wins**, before the mode/class policy; a `deny` stops the tool even in bypass mode, `ask` always prompts and `allow` skips the prompt (destructive commands still prompt). With no matching rule the normal mode/class behaviour applies. Malformed rules are reported on stderr and ignored.
+
+A `Bash(...)` rule is about one command. fdx splits a line at `;`, `&&`, `||`, `|`, `&` and newlines: `allow` needs every command to be covered by a rule or to only inspect files of the project (`head`, `grep`, `git status`, ...), and output redirected into the project's unprotected files. A line it does not follow completely (substitutions, subshells, loops, here-documents) asks. `deny` and `ask` apply when any command in the line matches, nested ones included. Only `Bash`, `Bash(*)` and a rule that is the whole line word for word allow a line without this check.
 
 ```json
 {
