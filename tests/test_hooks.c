@@ -516,6 +516,8 @@ static void test_background(void) {
 }
 
 int main(void) {
+    /* what the caller of this test left open is no pipe of a hook */
+    for (int fd = 3; fd < 256; fd++) fcntl(fd, F_SETFD, FD_CLOEXEC);
     snprintf(dir, sizeof dir, "/tmp/fdx-test-hooks-XXXXXX");
     if (!mkdtemp(dir)) { perror("mkdtemp"); return 2; }
     test_matcher();
