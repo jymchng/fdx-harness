@@ -160,14 +160,15 @@ char **fs_list_dir(const char *path, size_t *count) {
     *count = 0;
     DIR *d = opendir(path);
     if (!d) return NULL;
-    char **list = NULL; size_t n = 0, cap = 0;
+    size_t n = 0, cap = 16;
+    char **list = xmalloc(cap * sizeof *list);   /* NULL only means unreadable */
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
         if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
         char *full = path_join(path, e->d_name);
         int isdir = fs_is_dir(full);
         free(full);
-        if (n == cap) { cap = cap ? cap * 2 : 16; list = xrealloc(list, cap * sizeof *list); }
+        if (n == cap) { cap *= 2; list = xrealloc(list, cap * sizeof *list); }
         char *nm = xmalloc(strlen(e->d_name) + (isdir ? 2 : 1));
         strcpy(nm, e->d_name);
         if (isdir) strcat(nm, "/");
