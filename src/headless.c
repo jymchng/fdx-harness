@@ -21,6 +21,7 @@
 #include "tui_client.h"
 #include "config.h"
 #include "permissions.h"
+#include "trust.h"
 #include "ux.h"
 #include "util.h"
 #include "engine/hooks.h"
@@ -586,7 +587,14 @@ int headless_main(const char *project, const char *prompt_arg,
          * simulator's text for a model's answer */
         static Config eff;
         config_load(&eff, NULL);
-        config_load_settings(&eff, proj);
+        int trusted = trust_is_trusted(proj);
+        config_load_settings(&eff, proj, trusted ? PROJECT_TRUSTED : PROJECT_PRINT);
+        if (!trusted && eff.project_held)
+            fprintf(stderr, "fdx: warning: this directory has not been trusted, so %d setting%s "
+                            "in its .fdx folder (allow rules, permission mode, hook trust) "
+                            "%s not used; see `fdx trust grant`\n",
+                    eff.project_held, eff.project_held == 1 ? "" : "s",
+                    eff.project_held == 1 ? "is" : "are");
         if (!eff.provider[0] || !strcmp(eff.provider, "mock"))
             fprintf(stderr, "fdx: warning: no model provider is configured; "
                             "this answer comes from the built-in simulator\n");
@@ -600,6 +608,7 @@ int headless_main(const char *project, const char *prompt_arg,
         rules_free(r.deny, r.ndeny);
         return 1;
     }
+    mgr.print_mode = 1;
     int rc = open_session(&r, &mgr);
     if (rc != 0) {
         smgr_free(&mgr);

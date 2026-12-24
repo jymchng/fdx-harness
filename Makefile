@@ -52,7 +52,7 @@ IPC     = src/ipc/json.c src/ipc/framing.c src/ipc/socket.c src/ipc/server.c \
 
 # ---- session process (PRD 5) ----
 SESSION_SRC = src/session/session.c src/session/session_ipc.c \
-	      src/session/session_agent.c src/session/session_main.c
+	      src/session/session_agent.c src/session/session_main.c src/trust.c
 
 # ---- TUI + manager + CLI (PRD 6, 13, 14, 20) ----
 UI_SRC = src/main.c src/app.c src/fileindex.c src/headless.c src/render.c src/term.c src/tui_client.c src/update.c \
