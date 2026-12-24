@@ -7,6 +7,7 @@ runner itself (exit codes, matchers, hooks that hang) is in tests/test_hooks.c.
 """
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -197,7 +198,7 @@ def test_pre_skill_shell_command(w):
     a.say("/state")
     a.until("the request", lambda: len(Model.requests) > 1)
     sent = user_texts(Model.requests[1])[-1]
-    assert "One: 6" in sent and "Two: [not run: blocked by hook: not that one]" in sent, sent
+    assert re.search(r"One: +6\n", sent) and "Two: [not run: blocked by hook: not that one]" in sent, sent
     told = h.seen("PreSkillShellCommand")
     assert [e["tool_input"]["command"] for e in told] == ["echo first | wc -c", "echo secret | wc -c"], told
     e = told[0]
