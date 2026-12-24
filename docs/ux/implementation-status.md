@@ -1,5 +1,10 @@
 # fdx UX — Implementation Status (Acceptance Checklist)
 
+> What fdx does and does not do compared with Claude Code is kept in
+> [parity.md](parity.md). This checklist is about the interface that was built in
+> December 2026; "matches" here means matches the golden screens and the
+> reference notes of that time.
+
 Status as of this delivery (repo main). Every claim links to in-repo
 evidence: unit suites (`make test`, 47 suites), headless PTY smoke
 (`make smoke`), visual harness (`make visual-check`, 78 screens: 72 golden

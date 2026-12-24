@@ -1,5 +1,9 @@
 # fdx vs Claude Code — side-by-side UX/UI comparison
 
+> A snapshot of the screens, kept for its captures. Features, commands and
+> settings are compared in [parity.md](parity.md); where the two differ, that
+> table is right.
+
 Audit snapshot: 2026-12-21. The audit began at `006b2b3`; the multiline
 input work landed as `532de57` while this comparison was being written, and
 the comparison reflects that landed state (goldens 28/29).
