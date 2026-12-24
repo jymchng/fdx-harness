@@ -19,7 +19,7 @@ import termios
 import time
 
 from pty_smoke import COLS, ROWS, Screen
-from pty_trust import trust_env
+from pty_trust import time_limit, trust_env
 
 BIN = os.path.join(os.path.dirname(__file__), "..", "fdx")
 SESSION_BIN = os.path.abspath(BIN + "-session")
@@ -27,6 +27,7 @@ SESSION_BIN = os.path.abspath(BIN + "-session")
 
 class App:
     def __init__(self):
+        time_limit(60)
         self.proj = tempfile.mkdtemp(prefix="fdx_exit_")
         self.rtdir = tempfile.mkdtemp(prefix="fdx_exit_rt_")
         cfg = tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False)

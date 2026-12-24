@@ -17,7 +17,7 @@ import os, pty, sys, time, select, subprocess, tempfile, shutil, fcntl, termios,
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from pty_smoke import Screen
-from pty_trust import trust_env
+from pty_trust import time_limit, trust_env
 
 BIN = os.environ.get("FDX_BIN") or os.path.join(HERE, "..", "fdx")
 BIN = os.path.abspath(BIN)
@@ -27,6 +27,7 @@ POST_CTRL_L_WAIT = 3.0
 
 
 def main():
+    time_limit(120)
     proj = tempfile.mkdtemp(prefix="fdx_ptybg_")
     rtdir = tempfile.mkdtemp(prefix="fdx_ptybg_rt_")
     cfg = tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False)

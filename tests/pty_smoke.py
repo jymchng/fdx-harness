@@ -7,7 +7,7 @@ review), reconstructs the visible screen from the ANSI stream after every
 step and asserts key UI invariants.
 """
 import os, pty, sys, time, select, subprocess, tempfile, shutil, fcntl, termios, struct, signal, re, copy
-from pty_trust import trust_env
+from pty_trust import time_limit, trust_env
 
 BIN = os.path.join(os.path.dirname(__file__), "..", "fdx")
 COLS, ROWS = 100, 30
@@ -187,12 +187,20 @@ def run_session(steps, final_wait=1.5):
               "approval": 10.0, "created": 8.0}
     rc = None
     for keys, wait, tag in steps:
-        os.write(master, keys if isinstance(keys, bytes) else keys.encode())
+        time_limit(60 + int(wait + budget.get(tag, 6.0)), "step " + tag)
+        data = keys if isinstance(keys, bytes) else keys.encode()
+        # In parts, reading in between: a macOS terminal takes about 1 KB of
+        # input, and both sides would wait for each other to read.
+        for at in range(0, len(data), 256):
+            if at:
+                pump(0.2)
+            os.write(master, data[at:at + 256])
         pump(wait)
         if tag in sync:
             wait_for(sync[tag], budget.get(tag, 6.0))
         snaps.append((tag, screen.snapshot()))
 
+    time_limit(60, "the end")
     pump(final_wait)
     snaps.append(("final", screen.snapshot()))
 

@@ -18,7 +18,7 @@ import os, pty, sys, time, select, subprocess, tempfile, shutil, fcntl, termios,
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from pty_smoke import Screen
-from pty_trust import trust_env
+from pty_trust import time_limit, trust_env
 
 BIN = os.path.abspath(os.environ.get("FDX_BIN") or os.path.join(HERE, "..", "fdx"))
 LABEL = "! shell"
@@ -26,6 +26,7 @@ MARKER = "SHELL_OUT_OK"
 
 
 def main():
+    time_limit(120)
     proj = tempfile.mkdtemp(prefix="fdx_ptysh_")
     rtdir = tempfile.mkdtemp(prefix="fdx_ptysh_rt_")
     cfg = tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False)

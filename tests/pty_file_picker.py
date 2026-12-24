@@ -11,7 +11,7 @@ import os, pty, sys, time, select, subprocess, tempfile, shutil, fcntl, termios,
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from visual_capture import StreamScreen
-from pty_trust import trust_env
+from pty_trust import time_limit, trust_env
 
 BIN = os.path.abspath(os.environ.get("FDX_BIN", os.path.join(HERE, "..", "fdx")))
 COLS, ROWS = 100, 30
@@ -104,6 +104,7 @@ def git(proj, *args):
 
 
 def behaviour():
+    time_limit(240)
     proj = tempfile.mkdtemp(prefix="fdx_pick_")
     for i in range(1, 301):
         write("%s/lib/mod_%d.txt" % (proj, i))
@@ -230,9 +231,9 @@ def behaviour():
         check("/hel narrows", "/help" in app.scr.text() and "/clear" not in app.scr.text(), app)
         app.send("\x7f\x7f\x7f")
         # The first window is now full of the many registered commands, so
-        # assert two that only appear once the filter is cleared.
+        # assert that the 5-row menu filled up again instead of naming rows.
         check("Backspace widens the command menu",
-              app.wait(lambda t: "/agents" in t and "/bg" in t, 3), app)
+              app.wait(lambda t: t.count("command ·") >= 4, 3), app)
         # the window is 5 rows: keep scrolling until /help enters it (the
         # exact number depends on how many commands exist, so a fixed count
         # breaks every time a command is added)

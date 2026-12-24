@@ -402,12 +402,25 @@ int engine_agent_create(Engine *e, const char *role, const char *task,
         return -1;
     }
     pthread_mutex_lock(&e->mx);
-    int at_limit = (int)e->mgr->n >= e->cfg->agents_max_concurrent ||
-                   e->agents_spawned >= e->cfg->agents_max_concurrent * 4;
+    int spawned = e->agents_spawned;
     pthread_mutex_unlock(&e->mx);
-    if (at_limit) {
-        snprintf(err, errn, "agent limit reached (max_concurrent=%d)",
-                 e->cfg->agents_max_concurrent);
+    /* an agent that has ended, or was restored, works on nothing: it does not
+     * count */
+    int active = 0;
+    for (size_t i = 0; i < e->mgr->n; i++) {
+        Agent *a = e->mgr->a[i];
+        pthread_mutex_lock(&a->mx);
+        if (a->status == AG_WORKING || a->status == AG_WAITING || a->nq) active++;
+        pthread_mutex_unlock(&a->mx);
+    }
+    int max = e->cfg->agents_max_concurrent;
+    if (active >= max) {
+        snprintf(err, errn, "agent limit reached (max_concurrent=%d)", max);
+        return -1;
+    }
+    if (spawned >= max * 4) {
+        snprintf(err, errn, "agent limit reached: this session has started %d agents "
+                 "(max_concurrent=%d times 4)", spawned, max);
         return -1;
     }
     Agent *a = mgr_create_idle(e->mgr, task && *task ? task : NULL);

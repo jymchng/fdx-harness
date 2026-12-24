@@ -1,0 +1,34 @@
+⏺ Working  ·
+
+● Hello from the stand-in. You said: l the goal is met, and
+  check it before you stop.
+
+  add a test
+· Asked planner-2. Its answer will show here.
+⏺ Working  ·
+· planner-2 reports:
+  Hello from the stand-in. You said: u stop.
+
+  add a test
+  --- end ---
+
+  which colour did I ask for?
+· Started coder-3. Its report will show here; /agents has
+  its progress.
+· coder-3 reports:
+  Hello from the stand-in. You said: ore you stop.
+
+  add a test
+  --- end ---
+
+  write the change note
+> nb:
+  {"notebook_path":"a.ipynb","cell_id":"c1","new_source":"pr
+  int(2)\nprint(3)"}
+⏺ Modified a.ipynb  ✓
+
+● The command said: Replaced the source of cell 0.
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

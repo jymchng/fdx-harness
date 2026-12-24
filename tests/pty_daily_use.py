@@ -13,6 +13,10 @@ terminal or left a process behind:
   rewind_memory       ... and forgets the turns that were rewound
   crash_keeps_prompt  a crash in the middle of a turn does not lose the prompt
   stop_stays_stopped  a hub does not restart a session stopped elsewhere
+  side_agents         /goal, /btw: the goal and the report survive a crash, once
+  subagent_question   a subagent that asks keeps the session, and gets the answer
+  subagent_rules      a deny rule added now holds for the subagent at work and /btw
+  idle_with_subagent  a subagent at work keeps the session, its report is saved
   idle_stop           a finished session nobody uses ends by itself, and the
                       TUI says on exit what is still running
 """
@@ -34,7 +38,7 @@ import threading
 import time
 
 from pty_smoke import Screen
-from pty_trust import trust_env
+from pty_trust import time_limit, trust_env
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BIN = os.environ.get("FDX_BIN") or os.path.join(ROOT, "fdx")
@@ -42,7 +46,8 @@ ROWS, COLS = 30, 100
 
 
 class Model(http.server.BaseHTTPRequestHandler):
-    """The last user text picks the answer: `run: CMD` calls bash, `hang` says
+    """The last text picks the answer: `run: CMD` calls bash (`again: CMD` in
+    the output of a command does it once more), `read: FILE` reads, `hang` says
     nothing at all, `busy` gets a 429, `slowly` streams for a while, the rest is echoed."""
     requests = []
     release = threading.Event()
@@ -69,7 +74,7 @@ class Model(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if "hang" in text:
+        if re.search(r"\bhang\b", text):     # not "change"
             Model.release.wait(60)
             return
         self.send_response(200)
@@ -80,6 +85,16 @@ class Model(http.server.BaseHTTPRequestHandler):
                 args = json.dumps({"command": text.split("run: ", 1)[1].split("\n")[0]})
                 call = {"index": 0, "id": "call_1", "type": "function",
                         "function": {"name": "bash", "arguments": args}}
+                self.chunk({"role": "assistant", "tool_calls": [call]}, "tool_calls")
+            elif last["role"] == "tool" and "again: " in text:
+                args = json.dumps({"command": text.rsplit("again: ", 1)[1].split("\n")[0]})
+                call = {"index": 0, "id": "call_2", "type": "function",
+                        "function": {"name": "bash", "arguments": args}}
+                self.chunk({"role": "assistant", "tool_calls": [call]}, "tool_calls")
+            elif last["role"] == "user" and "read: " in text:
+                args = json.dumps({"file_path": text.rsplit("read: ", 1)[1].split("\n")[0]})
+                call = {"index": 0, "id": "call_3", "type": "function",
+                        "function": {"name": "Read", "arguments": args}}
                 self.chunk({"role": "assistant", "tool_calls": [call]}, "tool_calls")
             elif "slowly" in text:
                 for i in range(100):
@@ -363,6 +378,100 @@ def test_stop_stays_stopped(w):
     assert not w.pids(), "a hub started the stopped session again"
 
 
+def test_side_agents(w):
+    a = w.app()
+    sid = a.new_session("first one")
+    a.see("ANSWER to first one")
+    a.gone("esc to interrupt")
+    a.say("/goal ship the PEAR")
+    a.see("Goal set")
+    a.say("/btw which fruit")
+    a.see("planner-2 reports:")
+    a.say("second one, slowly")
+    a.see("part 3")
+    assert "PEAR" in user_texts(Model.requests[-1])[-1]
+    os.kill(w.pids()[sid], signal.SIGKILL)
+    a.see("was started again")
+    a.see("second one, slowly")     # saved although there is a second agent
+    a.pump(2)
+    assert a.text().count("planner-2 reports:") == 1, a.text()
+    assert "PEAR" not in a.text(), a.text()
+    a.say("third one")
+    a.until("the third request", lambda: "third one" in user_texts(Model.requests[-1])[-1])
+    told = user_texts(Model.requests[-1])
+    assert "PEAR" in told[-1] and "PEAR" not in "".join(told[:-1]), told
+    assert "reports:" not in json.dumps(Model.requests[-1])
+
+
+def test_subagent_question(w):
+    w.env["FDX_IDLE_STOP_SECONDS"] = "3"
+    a = w.app()
+    sid = a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.gone("esc to interrupt")
+    made = os.path.join(w.base, "asked.txt")
+    a.say("/subtask run: touch " + made)
+    a.see(CARD)
+    a.close()
+    time.sleep(9)
+    assert w.pids(), "the session ended with a question open"
+    b = w.app("--resume", sid)
+    b.see(CARD)
+    assert not os.path.exists(made)
+    b.keys("\r")
+    b.see("coder-2 reports:")
+    assert os.path.exists(made)
+
+
+def test_subagent_rules(w):
+    for name in ("secret.txt", "open.txt"):
+        with open(os.path.join(w.proj, name), "w") as f:
+            f.write("CONTENT-" + name + "\n")
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.gone("esc to interrupt")
+    a.say("/subtask run: sleep 6; echo again: cat open.txt")
+    a.see(CARD)
+    a.keys("\r")
+    a.gone(CARD)
+    a.say("/permissions deny Bash(cat *)")
+    a.see("Added deny rule Bash(cat *)")
+    a.say("/permissions deny Read(./secret.txt)")
+    a.see("Added deny rule Read(./secret.txt)")
+    assert "coder-2 reports:" not in a.text(), "the rules came too late for this test"
+    a.see("coder-2 reports:", 25)
+    a.say("/btw read: secret.txt")
+    a.see("planner-3 reports:")
+    a.say("/btw read: open.txt")
+    a.see("planner-4 reports:")
+    results = [m["content"] for r in Model.requests for m in r if m["role"] == "tool"]
+    assert sum("denied by a permission rule" in r for r in results) == 2, results
+    assert sum("CONTENT-open.txt" in r for r in results) == 1, results
+    assert not any("CONTENT-secret" in r for r in results), results
+
+
+def test_idle_with_subagent(w):
+    w.env["FDX_IDLE_STOP_SECONDS"] = "3"
+    a = w.app()
+    sid = a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.gone("esc to interrupt")
+    a.say("/subtask count slowly")
+    a.see("Started coder-2")
+    a.close()
+    time.sleep(9)
+    assert w.pids(), "the session ended while a subagent worked"
+    end = time.time() + 45
+    while w.pids() and time.time() < end:
+        time.sleep(0.2)
+    assert not w.pids(), "the idle session is still there"
+    b = w.app("--resume", sid)
+    b.see("coder-2 reports:")
+    b.pump(2)
+    assert b.text().count("coder-2 reports:") == 1, b.text()
+
+
 def test_idle_stop(w):
     w.env["FDX_IDLE_STOP_SECONDS"] = "4"
     a = w.app()
@@ -390,6 +499,7 @@ if __name__ == "__main__":
         if not name.startswith("test_") or (wanted and name[5:] not in wanted):
             continue
         world = World()
+        time_limit(120, name[5:])
         try:
             test(world)
             print("ok   " + name[5:], flush=True)

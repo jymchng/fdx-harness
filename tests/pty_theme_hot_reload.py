@@ -7,7 +7,7 @@ The ANSI screen keeps each cell's foreground color so the assertions are
 about what is actually drawn, not just status text.
 """
 import os, pty, re, select, shutil, signal, struct, subprocess, sys, tempfile, termios, time, fcntl
-from pty_trust import trust_env
+from pty_trust import time_limit, trust_env
 
 BIN = os.path.join(os.path.dirname(__file__), "..", "fdx")
 COLS, ROWS = 100, 30
@@ -212,6 +212,7 @@ def run():
 
 
 def main():
+    time_limit(120)
     got = run()
     fails = []
     if got["unpinned_before"] == got["unpinned_after"]:

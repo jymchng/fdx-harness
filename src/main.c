@@ -9,6 +9,7 @@
 #include "term.h"
 #include "trust.h"
 #include "session/manager.h"
+#include "agent/mcp.h"
 #include "session/session.h"
 #include "util.h"
 #include "log.h"
@@ -21,6 +22,79 @@
 #include <unistd.h>
 #include <limits.h>
 #include <signal.h>
+
+/* fdx mcp list|get: read the same mcpServers chain as a session, without
+ * spawning any servers. Env values are never printed, only their names. */
+static int cmd_mcp(int argc, char **argv) {
+    const char *want = NULL;
+    int json = 0, bad = 0;
+    int get = argc > 0 && !strcmp(argv[0], "get");
+    if (argc > 0 && !get && strcmp(argv[0], "list")) bad = 1;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--json")) json = 1;
+        else if (get && !want && argv[i][0] != '-') want = argv[i];
+        else bad = 1;
+    }
+    if (bad || (get && !(want && *want))) {
+        fprintf(stderr, "usage: fdx mcp list [--json] | fdx mcp get <name> [--json]\n");
+        return 2;
+    }
+    char cwd[PATH_MAX];
+    if (!getcwd(cwd, sizeof cwd)) snprintf(cwd, sizeof cwd, ".");
+    McpSet *set = mcp_set_new();
+    mcp_config_load(set, cwd);
+
+    if (json) {
+        JVal *arr = j_arr();
+        for (int i = 0; i < set->n; i++) {
+            McpServerCfg *cfg = &set->srv[i].cfg;
+            if (want && strcmp(cfg->name, want)) continue;
+            JVal *o = j_obj();
+            j_obj_set(o, "name", j_str(cfg->name));
+            j_obj_set(o, "scope", j_str(cfg->scope));
+            j_obj_set(o, "command", j_str(cfg->command));
+            JVal *args = j_arr();
+            for (int k = 0; k < cfg->nargs; k++) j_arr_add(args, j_str(cfg->args[k]));
+            j_obj_set(o, "args", args);
+            JVal *env = j_arr();
+            for (int k = 0; k < cfg->nenv; k++) {
+                char key[128];
+                snprintf(key, sizeof key, "%s", cfg->env[k]);
+                char *eq = strchr(key, '=');
+                if (eq) *eq = 0;
+                j_arr_add(env, j_str(key));      /* names only: never values */
+            }
+            j_obj_set(o, "env_keys", env);
+            j_obj_set(o, "disabled", j_bool(cfg->disabled));
+            j_arr_add(arr, o);
+        }
+        int found = j_arr_len(arr) > 0;
+        char *dump = j_dump(arr);
+        printf("%s\n", dump);
+        free(dump);
+        j_free(arr);
+        mcp_set_free(set);
+        return found || !want ? 0 : 1;
+    }
+
+    int shown = 0;
+    for (int i = 0; i < set->n; i++) {
+        McpServerCfg *cfg = &set->srv[i].cfg;
+        if (want && strcmp(cfg->name, want)) continue;
+        if (shown == 0) printf("%-20s %-8s %s\n", "NAME", "SCOPE", "COMMAND");
+        shown++;
+        char args[768] = "";
+        size_t used = 0;
+        for (int k = 0; k < cfg->nargs && used < sizeof args; k++)
+            used += (size_t)snprintf(args + used, sizeof args - used, " %s", cfg->args[k]);
+        printf("%-20s %-8s %s%s%s\n", cfg->name, cfg->scope, cfg->command, args,
+               cfg->disabled ? " (disabled)" : "");
+    }
+    if (!shown && want) printf("No MCP server named '%s'.\n", want);
+    else if (!shown) printf("No MCP servers configured.\n");
+    mcp_set_free(set);
+    return shown > 0 || !want ? 0 : 1;
+}
 
 static void usage(void) {
     fprintf(stderr,
@@ -43,7 +117,10 @@ static void usage(void) {
         "                               (prompt from stdin when omitted or '-')\n"
         "  fdx --permission-mode <mode> start in manual|acceptEdits|plan|auto|dontAsk|bypassPermissions\n"
         "  fdx --dangerously-skip-permissions  alias for --permission-mode bypassPermissions\n"
-        "  fdx session list             list discovered sessions\n"
+        "  fdx session list [--json]    list discovered sessions\n"
+        "  fdx agents [--json]          same listing under the reference's name\n"
+        "  fdx mcp list|get [<name>] [--json]\n"
+        "                               show the configured MCP servers (starts none)\n"
         "  fdx session create [--project DIR] [--task \"...\"] [--json]\n"
         "  fdx session spawn  [--project DIR] [--task \"...\"] [--json]\n"
         "                               start a detached session (spawn = create)\n"
@@ -522,9 +599,33 @@ static int cmd_tool(SessionManager *m, int argc, char **argv) {
 
 /* ---------- CLI helpers ---------- */
 
-static int cmd_session_list(SessionManager *m) {
+static int cmd_session_list(SessionManager *m, int json) {
     smgr_discover(m);
     smgr_ping_all(m);
+    if (json) {
+        /* the machine shape `fdx agents --json` / `session list --json` */
+        JVal *arr = j_arr();
+        for (size_t i = 0; i < m->n; i++) {
+            ManagedSession *r = &m->v[i];
+            if (!r->responds) continue;
+            char state[24];
+            if (smgr_query_status(m, r->id, state, sizeof state) != 0)
+                snprintf(state, sizeof state, "%s", r->state);
+            JVal *o = j_obj();
+            j_obj_set(o, "id", j_str(r->id));
+            j_obj_set(o, "status", j_str(state));
+            j_obj_set(o, "project", j_str(r->project));
+            j_obj_set(o, "task", j_str(r->task[0] ? r->task : ""));
+            j_obj_set(o, "pid", j_num((double)r->pid));
+            j_obj_set(o, "kind", j_str("session"));
+            j_arr_add(arr, o);
+        }
+        char *dump = j_dump(arr);
+        printf("%s\n", dump ? dump : "[]");
+        free(dump);
+        j_free(arr);
+        return 0;
+    }
     printf("%-10s %-22s %-26s %s\n", "ID", "STATUS", "PROJECT", "TASK");
     int n = 0;
     for (size_t i = 0; i < m->n; i++) {
@@ -732,7 +833,10 @@ static int cli_main(int argc, char **argv) {
         rc = cmd_tool(&mgr, argc, argv);
     } else if (!strcmp(group, "session")) {
         if (!strcmp(action, "list")) {
-            rc = cmd_session_list(&mgr);
+            int json = 0;
+            for (int i = 2; i < argc; i++)
+                if (!strcmp(argv[i], "--json")) json = 1;
+            rc = cmd_session_list(&mgr, json);
         } else if (!strcmp(action, "create") || !strcmp(action, "spawn")) {
             const char *project = NULL, *task = NULL;
             int json = 0;
@@ -1257,6 +1361,23 @@ int main(int argc, char **argv) {
         config_load(&cfg, NULL);
         return update_cli(argc - 2, argv + 2, FDX_VERSION, cfg.update_auto);
     }
+
+    /* `fdx agents [--json]` is the reference's machine listing of live
+     * sessions; it is the session list under a friendlier name. */
+    if (argc >= 2 && !strcmp(argv[1], "agents")) {
+        char *args[4] = { "session", "list", NULL, NULL };
+        int n = 2;
+        if (argc >= 3) {
+            if (argc > 3 || strcmp(argv[2], "--json")) {
+                fprintf(stderr, "usage: fdx agents [--json]\n");
+                return 2;
+            }
+            args[n++] = "--json";
+        }
+        return cli_main(n, args);
+    }
+    if (argc >= 2 && !strcmp(argv[1], "mcp"))
+        return cmd_mcp(argc - 2, argv + 2);
 
     /* credential management needs no session runtime */
     if (argc >= 2 && !strcmp(argv[1], "auth"))
