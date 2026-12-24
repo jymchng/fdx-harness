@@ -861,7 +861,8 @@ static int level_setting(const JVal *v, const char *key, int max) {
     return EFFORT_NOT;
 }
 
-/* one file: first what counts for every model, then the entries of models */
+/* One file: first what counts for every model, then the entries of models. Of a
+ * file that is left out only the caps count. */
 static void settings_apply_effort(Config *c, const JVal *o, int source) {
     int file = c->nefforts ? c->efforts[c->nefforts - 1].file + 1 : 0;
     const JVal *models = j_obj_get(o, "modelSettings"), *v;
@@ -870,7 +871,8 @@ static void settings_apply_effort(Config *c, const JVal *o, int source) {
         const JVal *from = i ? models->items[i - 1] : o;
         const char *name = i ? models->keys[i - 1] : "";
         EffortSetting s = { .source = (unsigned char)source, .file = file };
-        s.level = (unsigned char)level_setting(j_obj_get(from, "effortLevel"), "effortLevel", 0);
+        if (!c->restrict_only)
+            s.level = (unsigned char)level_setting(j_obj_get(from, "effortLevel"), "effortLevel", 0);
         s.cap = (unsigned char)level_setting(j_obj_get(from, "maxEffortLevel"), "maxEffortLevel", 1);
         if ((!s.level && !s.cap) || strlen(name) >= sizeof s.model) continue;
         if (c->nefforts == FDX_MAX_EFFORTS) {
@@ -880,6 +882,7 @@ static void settings_apply_effort(Config *c, const JVal *o, int source) {
         snprintf(s.model, sizeof s.model, "%s", name);
         c->efforts[c->nefforts++] = s;
     }
+    if (c->restrict_only) return;
     if ((v = j_obj_get(o, "alwaysThinkingEnabled"))) c->thinking_off = !j_as_bool(v, 1);
     if ((v = j_obj_get(o, "showThinkingSummaries"))) c->thinking_summaries = j_as_bool(v, 0);
 }
@@ -888,7 +891,10 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     if (!o || o->t != J_OBJ) return;
     if (c->permissions_only || c->restrict_only) {
         settings_apply_permissions(c, o, source);
-        if (c->restrict_only) settings_apply_hooks(c, o, source, hook_src);
+        if (c->restrict_only) {
+            settings_apply_hooks(c, o, source, hook_src);
+            settings_apply_effort(c, o, source);
+        }
         return;
     }
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;

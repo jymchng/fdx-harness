@@ -2064,7 +2064,7 @@ static void app_set_effort(App *ap, int level, int session_only) {
         return;
     }
     if (!e.levels) {
-        sys_msg_owned(ap, xstrdupf("%s has no effort levels.", e.model));
+        sys_msg_owned(ap, xstrdupf("%s has no effort levels.", e.model[0] ? e.model : "This model"));
         return;
     }
     Sb b; sb_init(&b);
@@ -2093,7 +2093,7 @@ static void app_open_effort(App *ap) {
                                         "work that needs care", "long and hard tasks", "no limit, this session only" };
     TuiEffort e;
     if (!ap->cur || tui_effort(ap->cur, NULL, &e) != 0) { sys_msg_error(ap, "No session attached."); return; }
-    if (!e.levels) { sys_msg_owned(ap, xstrdupf("%s has no effort levels.", e.model)); return; }
+    if (!e.levels) { sys_msg_owned(ap, xstrdupf("%s has no effort levels.", e.model[0] ? e.model : "This model")); return; }
     char **items = xmalloc(EFFORT_MAX * sizeof *items), **descs = xmalloc(EFFORT_MAX * sizeof *descs);
     size_t n = 0, sel = 0;
     for (int l = EFFORT_LOW; l <= EFFORT_MAX; l++) {
@@ -4511,10 +4511,10 @@ void app_do_command(App *ap, const char *line) {
         if (!strcmp(arg, "status")) {
             TuiEffort e;
             if (!ap->cur || tui_effort(ap->cur, NULL, &e) != 0) { sys_msg_error(ap, "No session attached."); return; }
-            if (!e.levels) sys_msg_owned(ap, xstrdupf("%s has no effort levels.", e.model));
+            if (!e.levels) sys_msg_owned(ap, xstrdupf("%s has no effort levels.", e.model[0] ? e.model : "This model"));
             else if (e.from == FROM_NOWHERE && !e.level) sys_msg(ap, "Effort level: auto");
             else if (e.from == FROM_DEFAULT || e.from == FROM_NOWHERE)
-                sys_msg_owned(ap, xstrdupf("Effort level: auto (currently %s)", effort_name(e.level)));
+                sys_msg_owned(ap, xstrdupf("Effort level: auto (currently %s)", e.level ? effort_name(e.level) : "none is sent"));
             else sys_msg_owned(ap, xstrdupf("Effort level: %s", e.level ? effort_name(e.level) : "auto"));
         } else if (!strncmp(arg, "ultracode", 9)) {
             sys_msg_error(ap, "fdx has no ultracode. /effort xhigh gives the same effort without its workflows.");

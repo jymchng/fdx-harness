@@ -258,6 +258,7 @@ def test_order_of_levels():
     check(w.first("--effort", "max", CLAUDE_CODE_EFFORT_LEVEL="xhigh")[0] == "medium", "the cap over the variable")
     w.model = "claude-opus-5"
     check(w.first("--effort", "max")[0] == "high", "the cap of the model")
+    check(w.first("--effort", "max", "--setting-sources", "project")[0] == "high", "a cap holds in a file that is left out")
     r = w.run("--effort", "much")
     check(r.returncode == 2 and "low, medium, high, xhigh or max" in r.stderr, "%r" % r)
     w.close()
