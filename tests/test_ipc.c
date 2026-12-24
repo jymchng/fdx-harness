@@ -54,10 +54,12 @@ static void srv_on_msg(IpcServer *srv, IpcSrvClient *cl, char *payload, size_t l
     } else if (!strcmp(method, "test.emit")) {
         /* publish + fan out to all clients */
         char *json = NULL;
-        evlog_publish(&t->evlog, "test.event", pl, &json);
+        char name[64];
+        snprintf(name, sizeof name, "%s", j_as_str(j_obj_get(pl, "event"), "test.event"));
+        evlog_publish(&t->evlog, name, pl, &json);
         pl = NULL;
         size_t jlen = strlen(json);
-        ipc_server_broadcast(t->srv, json, jlen, NULL, NULL);
+        ipc_server_broadcast(t->srv, name, json, jlen, NULL, NULL);
         free(json);
         srv_send_response(cl, rid, 1, NULL);
     } else if (!strcmp(method, "test.big")) {
@@ -255,6 +257,45 @@ int main(void) {
         }
         CHECK(got1 >= 1 && got2 >= 1);
         ipc_client_free(c2);
+    }
+
+    /* ---- a large event may cost others, never the one that says how a turn
+     * stands: behind a 3 MB prompt `fdx -p` missed agent.started and waited for
+     * ever ---- */
+    {
+        FdxIpcClient *slow = ipc_client_new(path, FDX_DEFAULT_MAX_MSG);
+        CHECK(ipc_client_connect(slow, 2000) == 0);
+        CHECK(ipc_client_hello(slow, "test", "observer", &hello, err, sizeof err) == 0);
+        j_free(hello);
+        char *name = NULL; JVal *pl2 = NULL; long seq;
+        while (ipc_client_poll_event(c, 20, &name, &pl2, &seq) == 1) { free(name); j_free(pl2); }
+        /* `slow` reads nothing meanwhile; `c` gets them all while it waits for its answers */
+        static const char *const names[] = { "test.event", "agent.started", "test.event", "test.event",
+                                             "agent.completed", "test.event" };
+        static const size_t sizes[] = { 3000000, 1, 200000, 200000, 1, 300000 };
+        for (int i = 0; i < 6; i++) {
+            char *blob = xmalloc(sizes[i] + 1);
+            memset(blob, 'x', sizes[i]);
+            blob[sizes[i]] = 0;
+            JVal *pl = j_obj();
+            j_obj_set(pl, "event", j_str(names[i]));
+            j_obj_set(pl, "data", j_str(blob));
+            free(blob);
+            CHECK(ipc_client_request(c, "test.emit", pl, 5000, &ok, &resp) == 0);
+            j_free(resp);
+        }
+        FdxIpcClient *both[] = { slow, c };
+        for (int k = 0; k < 2; k++) {
+            char order[8] = "";
+            for (int i = 0; i < 40 && strlen(order) < 2; i++) {
+                if (ipc_client_poll_event(both[k], 50, &name, &pl2, &seq) != 1) continue;
+                if (!strcmp(name, "agent.started")) strcat(order, "s");
+                if (!strcmp(name, "agent.completed")) strcat(order, "c");
+                free(name); j_free(pl2);
+            }
+            CHECK(strcmp(order, "sc") == 0);
+        }
+        ipc_client_free(slow);
     }
 
     /* ---- wrong protocol version is rejected gracefully (PRD 8.3) ---- */

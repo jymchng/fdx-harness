@@ -11,6 +11,7 @@
 #define _GNU_SOURCE
 #endif
 #include "ipc.h"
+#include "events.h"
 #include "../compat.h"
 #include "../log.h"
 #include "../util.h"
@@ -246,7 +247,7 @@ void ipc_server_close_client(IpcSrvClient *cl) {
 
 size_t ipc_server_client_count(IpcServer *srv) { return srv ? srv->nclients : 0; }
 
-void ipc_server_broadcast(IpcServer *srv, const char *payload, size_t len,
+void ipc_server_broadcast(IpcServer *srv, const char *event, const char *payload, size_t len,
                           IpcClientFilter filter, void *ud2) {
     if (!srv) return;
     for (IpcSrvClient *cl = srv->clients; cl; cl = cl->next) {
@@ -255,6 +256,7 @@ void ipc_server_broadcast(IpcServer *srv, const char *payload, size_t len,
         /* Backpressure (PRD 10.4): one event always goes through when the
          * queue is empty; once a client falls behind, further ones are dropped
          * until it catches up. */
+        if (event_must_arrive(event)) { ipc_server_send(cl, payload, len); continue; }
         size_t queued = cl->out.len - cl->out_sent;
         if (queued > 0 && queued + len > cl->queue_limit) continue;
         ipc_server_send(cl, payload, len);

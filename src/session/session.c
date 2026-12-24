@@ -100,7 +100,7 @@ void sess_publish(FdxSession *s, const char *event, JVal *payload) {
     if (s->eng && s->eng->ep)
         epersist_log_event(s->eng->ep, seq, event, json);
     size_t len = strlen(json);
-    ipc_server_broadcast(s->srv, json, len, filter_subscribed, s);
+    ipc_server_broadcast(s->srv, event, json, len, filter_subscribed, s);
     free(json);
 }
 
