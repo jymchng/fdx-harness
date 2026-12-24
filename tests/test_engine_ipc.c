@@ -160,6 +160,36 @@ static void test_side_agents(SessionManager *m, const char *id) {
     tui_free(t);
 }
 
+/* A folder added in one client is there in the other, and gone in both. */
+static void test_added_dirs(SessionManager *m, const char *id) {
+    fprintf(stderr, "== added folders ==\n");
+    char sock[700], err[400] = "";
+    session_socket_path(&m->rt, id, sock, sizeof sock);
+    system("mkdir -p /tmp/fdx-test-engine-lib");
+    char *lib = realpath("/tmp/fdx-test-engine-lib", NULL), *line = xstrdupf("%s\n", lib);
+    TuiSession *a = tui_new(id, PROJ, "", 0), *b = tui_new(id, PROJ, "", 0);
+    CHECK(tui_attach(a, sock, err, sizeof err) == 0 && a->is_controller && !a->dirs);
+    CHECK(tui_attach(b, sock, err, sizeof err) == 0 && !b->is_controller);
+    CHECK(tui_change_dir_list(b, 1, lib, err, sizeof err) == -1 && *err);     /* only looks on */
+    CHECK(tui_change_dir_list(a, 1, "../fdx-test-engine-lib", err, sizeof err) == 0);
+    CHECK(a->dirs && !strcmp(a->dirs, line));
+    CHECK(tui_change_dir_list(a, 1, lib, err, sizeof err) == 1 && strstr(err, "already"));
+    CHECK(tui_change_dir_list(a, 1, "/nowhere/at/all", err, sizeof err) == -1 && strstr(err, "does not exist"));
+    for (int i = 0; i < 50 && !b->dirs; i++) tui_pump(b, 20);
+    CHECK(b->dirs && !strcmp(b->dirs, line));
+    tui_free(b);
+    b = tui_new(id, PROJ, "", 0);
+    CHECK(tui_attach(b, sock, err, sizeof err) == 0 && b->dirs && !strcmp(b->dirs, line));
+    CHECK(tui_change_dir_list(a, 0, lib, err, sizeof err) == 0 && !a->dirs);
+    CHECK(tui_change_dir_list(a, 0, lib, err, sizeof err) == -1);
+    for (int i = 0; i < 50 && b->dirs; i++) tui_pump(b, 20);
+    CHECK(!b->dirs);
+    tui_free(a);
+    tui_free(b);
+    free(line);
+    free(lib);
+}
+
 /* ---- attaching in the middle of a turn ----
  * The session runs in this thread, so the test decides what the agent does
  * before and after each request of the client that attaches in the other one. */
@@ -663,6 +693,7 @@ int main(void) {
 
     ipc_client_free(c);
     test_side_agents(&mgr, id);
+    test_added_dirs(&mgr, id);
     c = connect_controller(&mgr, id);
     CHECK(c != NULL);
 

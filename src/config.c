@@ -592,10 +592,26 @@ static int env_key_reserved(const char *k) {
     static const char *const KEYS[] = {
         "HOME", "XDG_RUNTIME_DIR", "FDX_TRUST_FILE", "FDX_TRUST_PROJECT_HOOKS",
         "FDX_PERMISSION_MODE", "FDX_SETTINGS", "FDX_CONFIG", "FDX_AUTH_FILE",
-        "FDX_RUNTIME_DIR", "FDX_SESSION_BIN", "FDX_SSH_BIN", NULL
+        "FDX_RUNTIME_DIR", "FDX_SESSION_BIN", "FDX_SSH_BIN", "FDX_ADD_DIRS", NULL
     };
     for (int i = 0; KEYS[i]; i++) if (!strcmp(k, KEYS[i])) return 1;
     return 0;
+}
+
+/* permissions.additionalDirectories: the lists of all files count. */
+static void settings_apply_dirs(Config *c, JVal *dirs, int source) {
+    if (!settings_may(c, source, PROJECT_TRUSTED, dirs)) return;
+    for (size_t i = 0; i < j_arr_len(dirs); i++) {
+        const char *dir = j_as_str(j_arr_get(dirs, i), "");
+        size_t used = strlen(c->perm_add_dirs), len = strlen(dir);
+        if (!len || strchr(dir, '\n')) continue;
+        if (used + len + 2 > sizeof c->perm_add_dirs) {
+            fprintf(stderr, "fdx: too many additionalDirectories: %s and those behind it "
+                            "are ignored\n", dir);
+            return;
+        }
+        snprintf(c->perm_add_dirs + used, sizeof c->perm_add_dirs - used, "%s\n", dir);
+    }
 }
 
 static void settings_apply_permissions(Config *c, JVal *o, int source) {
@@ -610,6 +626,7 @@ static void settings_apply_permissions(Config *c, JVal *o, int source) {
         JVal *allow = j_obj_get(perms, "allow");
         if (settings_may(c, source, PROJECT_TRUSTED, allow))
             settings_apply_rule_list(c, "allow", allow, source);
+        settings_apply_dirs(c, j_obj_get(perms, "additionalDirectories"), source);
         JVal *dmv = j_obj_get(perms, "defaultMode");
         const char *dm = settings_may(c, source, PROJECT_TRUSTED, dmv) ? j_as_str(dmv, "") : "";
         int dmi = ux_mode_from_name(dm);
@@ -783,6 +800,7 @@ static void settings_load_file(Config *c, const char *path, int source, HookSour
 void config_load_settings(Config *c, const char *project_root, int project_level) {
     c->project_level = project_level;
     c->project_held = 0;
+    c->perm_add_dirs[0] = 0;
     char user[1024] = "", proj[1024] = "", local[1024] = "";
     char *home = fs_home_dir();
     snprintf(user, sizeof user, "%s/.config/fdx/settings.json", home);

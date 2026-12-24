@@ -28,7 +28,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 
 | Command | Status | Difference, and proof |
 | --- | --- | --- |
-| `/add-dir` | partly | adds a folder to the `@` picker only, no file access (`src/app.c:4062`); card 370 |
+| `/add-dir` | partly | adds a folder to the session, also `remove <path>`; no panel, no trust question, does not write the settings; `test_added_folder`, `docs/evidence/card-370` |
 | `/agents` | partly | opens the Agents Hub; own subagents do not exist yet; card 368 |
 | `/autocompact` | partly | on, off or a percentage; no token count (`src/app.c:4229`, golden 44) |
 | `/background` | partly | goes to the hub, the session keeps running; takes no prompt (`src/app.c:4200`) |
@@ -151,7 +151,7 @@ are set with `fdx auth`.
 | `--session-id` | partly | 8 hex digits, only with `-p`; run: a UUID is refused, exit code 2 |
 | `--version` | partly | no `-v` |
 | `--model`, `--name`, `--verbose`, `--debug`, `--debug-file` | missing | card 363 |
-| `--add-dir` | missing | card 370 |
+| `--add-dir` | partly | files only: skills, commands and agents of the folder are not loaded; `test_added_folder` |
 | `--settings`, `--setting-sources`, `--mcp-config`, `--strict-mcp-config` | missing | cards 364 and 371 |
 | `--system-prompt`, `--system-prompt-file`, `--append-system-prompt`, `--append-system-prompt-file`, `--append-subagent-system-prompt`, `--append-subagent-system-prompt-file`, `--exclude-dynamic-system-prompt-sections`, `--system-prompt-snapshot` | missing | card 364 |
 | `--tools`, `--disable-slash-commands`, `--bare`, `--safe-mode`, `--restricted` | missing | card 364 |
@@ -247,7 +247,7 @@ Card 362 is changing this part; the state before it:
 | Rules by scope: person, project, local, command line | partly | see card 373; no managed scope |
 | "Yes, and don't ask again", a comment with the answer | same | goldens 10 and 10b |
 | Protected paths (`.git`, settings, shell start files) | same | `src/permissions.c:336` |
-| Working folders outside the project | missing | card 370 |
+| Working folders outside the project | same | `test_added_folder`, `test_added_folders` |
 | Sandbox for commands | missing | card 385 |
 | Trust of a folder | same | goldens 42 and 43, `test_trust` |
 
@@ -357,7 +357,7 @@ Places: Claude Code reads `~/.claude/settings.json`, `.claude/settings.json`,
 | `model` | same | `src/config.c:559` |
 | `theme` | partly | own names |
 | `statusLine` | missing | card 378 |
-| `permissions.additionalDirectories` | missing | card 370 |
+| `permissions.additionalDirectories` | partly | read when a session starts, not again while it runs; `test_added_folder_of_a_project` |
 | `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories`, `permissions.denyInsteadOfPrompting`, `disableAllHooks`, `disableAutoMode`, `sandbox` with all its keys, `allowedMcpServers`, `deniedMcpServers`, `disabledMcpjsonServers`, `availableModels`, `availableModelsMatch`, `deniedModels`, `enforceAvailableModels`, `skillOverrides`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | partly | see card 388 |
 | `enableAllProjectMcpServers`, `enabledMcpjsonServers` | missing | card 366 |
 | `effortLevel`, `maxEffortLevel`, `alwaysThinkingEnabled`, `showThinkingSummaries`, `modelSettings` | missing | card 372 |

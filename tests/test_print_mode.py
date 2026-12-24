@@ -247,6 +247,63 @@ def test_every_mode():
             w.close()
 
 
+def test_added_folder():
+    """--add-dir and the settings: the tools work there, plan mode and deny
+    rules hold there, and the session still has it when it goes on."""
+    w = World({"permissions": {"deny": ["Read(secrets/**)"]}})
+    lib = os.path.realpath(w.top) + "/lib"
+    os.makedirs(lib + "/secrets")
+    for name, text in (("/a", "IN-LIB\n"), ("/secrets/k", "HIDDEN\n")):
+        with open(lib + name, "w") as f:
+            f.write(text)
+    read, new = ("Read", {"file_path": lib + "/a"}), ("Write", {"file_path": lib + "/new", "content": "x"})
+    look = [read, ("Bash", {"command": "cat ../lib/a"}), ("Grep", {"pattern": "IN|HIDDEN", "path": lib}),
+            ("Read", {"file_path": lib + "/secrets/k"}), ("Bash", {"command": "cat %s/secrets/k" % lib})]
+    r = w.run(calls=look)
+    check("IN-LIB" not in w.results(), "read before it was added: " + w.results())
+    r = w.run("--add-dir", "../lib", *PLAN, calls=look + [new])
+    check(r.returncode == 0 and w.results().count("IN-LIB") == 3, "--add-dir: %r %s" % (r, w.results()))
+    check("HIDDEN" not in w.results() and not os.path.exists(lib + "/new"), "--add-dir, rules: " + w.results())
+    check(lib in json.dumps(w.requests[0]["system"]), "the model is not told of the folder")
+    r = w.run("--output-format", "json", "--permission-mode", "acceptEdits", "--add-dir=" + lib, calls=[new])
+    check(os.path.exists(lib + "/new"), "acceptEdits in the folder: " + w.results())
+    sid = json.loads(r.stdout)["session_id"]
+    r = w.run("--resume", sid, calls=[read])
+    check("IN-LIB" in w.results(), "after a restart: " + w.results())
+    w.sub = [read]
+    r = w.run("--resume", sid, "--allowed-tools", "Agent", calls=[AGENT, WAIT])
+    check("IN-LIB" in json.dumps([q["messages"] for q in w.requests]), "subagent: %r" % r)
+    w.sub = [("Write", {"file_path": "own", "content": "x"}), ("Write", {"file_path": lib + "/sub", "content": "x"})]
+    r = w.run("--resume", sid, "--allowed-tools", "Agent", calls=[AGENT, WAIT])
+    check(any("own" in files for _, _, files in os.walk(w.proj)), "subagent, its own workspace: %r" % r)
+    check(not os.path.exists(lib + "/sub"), "a subagent wrote to the added folder and nobody was asked")
+    r = w.run(calls=[read])
+    check("IN-LIB" not in w.results(), "another session has the folder: " + w.results())
+    for flags in (("--add-dir", "../gone"), ("--add-dir",)):
+        r = w.run(*flags)
+        check(r.returncode == 2 and "--add-dir" in r.stderr and not w.requests, "%s: %r" % (flags, r))
+    w.close()
+
+
+def test_added_folder_of_a_project():
+    """The settings of a project add a folder only once it is trusted."""
+    w = World()
+    os.makedirs(w.proj + "/.fdx")
+    os.makedirs(w.top + "/lib")
+    with open(w.top + "/lib/a", "w") as f:
+        f.write("IN-LIB\n")
+    with open(w.proj + "/.fdx/settings.json", "w") as f:
+        json.dump({"permissions": {"additionalDirectories": ["../lib"]}}, f)
+    calls = [("Read", {"file_path": "../lib/a"})]
+    w.run(calls=calls)
+    check("IN-LIB" not in w.results(), "untrusted: " + w.results())
+    env = {"PATH": os.environ["PATH"], "HOME": w.home}
+    subprocess.run([FDX, "trust", "grant", w.proj], cwd=w.proj, env=env, check=True, capture_output=True)
+    w.run(calls=calls)
+    check("IN-LIB" in w.results(), "trusted: " + w.results())
+    w.close()
+
+
 def test_three_turns():
     """Each turn ends by itself and has its own answer."""
     w = World()

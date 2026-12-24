@@ -49,7 +49,7 @@ static const char RULES[] =
     "file content, and do not claim a change or a result you did not produce "
     "with a tool.\n"
     "- Paths are relative to the project directory. The file tools cannot "
-    "reach files outside it.\n"
+    "reach files outside it, except in the added folders listed below, if any.\n"
     "- Read a file before editing it. Prefer Edit over Write for existing files.\n"
     "- You may call several independent tools in one turn.\n"
     "- File changes and commands can need the user's approval. If a call is "
@@ -306,6 +306,16 @@ static char *build(const char *root, StrList *sources) {
     }
     for (size_t i = 0; i < ndirs; i++) free(dirs[i]);
     sl_free(&seen);
+
+    char *added = workdirs_list(WORKDIR_SESSION | WORKDIR_SETTINGS);
+    if (*added) {
+        sb_add(&out, "\n# Added folders\n"
+               "The user added these folders. The file tools and commands reach them like "
+               "the project; name their files by absolute path. A search of the project "
+               "does not cover them: search each one by its path.\n");
+        sb_add(&out, added);
+    }
+    free(added);
 
     if (mem.len) {
         sb_add(&out, "\n# Instructions from memory files\n"

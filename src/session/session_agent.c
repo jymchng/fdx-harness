@@ -151,7 +151,7 @@ int sagent_revert_change(FdxSession *s, int index) {
     Change *ch = &a->changes[index];
     int rc = 0;
     if (!ch->reverted) {
-        char *abs = path_join(s->project, ch->path);
+        char *abs = ch->path[0] == '/' ? xstrdup(ch->path) : path_join(s->project, ch->path);
         if (ch->before) rc = fs_write_file(abs, ch->before, ch->before_len);
         else rc = unlink(abs) == 0 ? 0 : -1;
         free(abs);

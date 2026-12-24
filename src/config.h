@@ -160,6 +160,7 @@ typedef struct Config {
     char perm_default_mode[24];        /* permissions.defaultMode / --permission-mode:
                                           manual|acceptEdits|plan|auto|dontAsk|bypassPermissions */
     int  perm_disable_bypass;          /* permissions.disableBypassPermissionsMode */
+    char perm_add_dirs[4096];          /* permissions.additionalDirectories, one a line */
     PermRuleSet perm_allow;            /* permissions.allow rules */
     PermRuleSet perm_deny;             /* permissions.deny rules */
     PermRuleSet perm_ask;              /* permissions.ask rules */

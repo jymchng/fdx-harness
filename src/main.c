@@ -109,6 +109,7 @@ static void usage(void) {
         "      --input-format text|stream-json        stream-json reads NDJSON\n"
         "                                            user messages from stdin\n"
         "      --max-turns N                         cap the number of turns\n"
+        "      --add-dir <folders...>                more folders the tools may work in\n"
         "      --allowed-tools <tools...>            auto-approve tool rules\n"
         "      --disallowed-tools <tools...>         deny tool rules\n"
         "      --permission-mode manual|acceptEdits|plan|auto|dontAsk|bypassPermissions\n"
@@ -1117,6 +1118,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
             return 1;
         }
         ap.cur = t;
+        app_add_start_dirs(&ap, t);
         ap.state = ST_CONVERSATION;
     } else if (trust_ok) {
         /* --continue resolves to the most recent saved conversation */
@@ -1159,6 +1161,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
                 return 1;
             }
             ap.cur = t;
+            app_add_start_dirs(&ap, t);
             ap.state = ST_CONVERSATION;
         } else if (want_continue) {
             term_restore();
@@ -1227,7 +1230,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     if (!ap.trust_declined) print_running_sessions(&ap.smgr, &ap.cfg);
     smgr_free(&ap.smgr);
     free(ap.root);
-    for (size_t i = 0; i < ap.nextra_dirs; i++) free(ap.extra_dirs[i]);
+    free(ap.extra_dirs);
     for (size_t i = 0; i < ap.nextra_files; i++) free(ap.extra_files[i]);
     free(ap.extra_files);
     free(ap.root_label);
@@ -1260,12 +1263,47 @@ static int int_arg(const char *s) {
     return (int)v;
 }
 
+static int add_dir(Sb *all, const char *path) {
+    char real[PATH_MAX];
+    if (!realpath(path, real) || !fs_is_dir(real)) {
+        fprintf(stderr, "fdx: --add-dir: '%s' is not a directory\n", path);
+        return -1;
+    }
+    sb_addf(all, "%s\n", real);
+    return 0;
+}
+
+/* --add-dir A B, up to the next option, or --add-dir=A: checked here, given to
+ * the session through FDX_ADD_DIRS and taken out of argv. Returns the new argc,
+ * -1 after an error message. */
+static int take_add_dirs(int argc, char **argv) {
+    int n = 1, bad = 0;
+    Sb all; sb_init(&all);
+    for (int i = 1; i < argc; i++) {
+        if (!strncmp(argv[i], "--add-dir=", 10)) {
+            bad |= add_dir(&all, argv[i] + 10);
+        } else if (!strcmp(argv[i], "--add-dir")) {
+            if (i + 1 == argc || argv[i + 1][0] == '-') {
+                fprintf(stderr, "fdx: --add-dir needs a folder\n");
+                bad = 1;
+            }
+            while (i + 1 < argc && argv[i + 1][0] != '-') bad |= add_dir(&all, argv[++i]);
+        } else argv[n++] = argv[i];
+    }
+    if (all.len) setenv("FDX_ADD_DIRS", all.s, 1);
+    sb_free(&all);
+    argv[n < argc ? n : argc] = NULL;
+    return bad ? -1 : n;
+}
+
 int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     log_level_from_env();
     if (getenv("FDX_LOG_LEVEL") == NULL)
         log_set_level(LOG_WARN);   /* PRD 22: never flood the terminal */
 
+    argc = take_add_dirs(argc, argv);
+    if (argc < 0) return 2;
     const char *resume_id = NULL;
     int resume_picker = 0, want_continue = 0;
     /* `fdx update` has a --help and a --version TAG of its own */

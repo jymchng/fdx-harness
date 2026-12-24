@@ -323,7 +323,7 @@ int perm_path_inside(const char *root, const char *path) {
     char *full = path[0] == '/' ? xstrdup(path) : path_join(root, path);
     int ok = 0;
     for (;;) {
-        if (realpath(full, real)) { ok = path_is_within(rootreal, real); break; }
+        if (realpath(full, real)) { ok = path_is_within(rootreal, real) || workdirs_has(real); break; }
         struct stat st;
         if (lstat(full, &st) == 0 && S_ISLNK(st.st_mode)) break;   /* dangling */
         char *slash = strrchr(full, '/');
@@ -380,6 +380,8 @@ int perm_path_protected(const char *root, const char *path) {
     size_t rl = strlen(root), rrl = strlen(rootreal);
     const char *rel = path;
     if (path[0] == '/' && path_is_within(root, path) && strlen(path) >= rl) rel = path + rl;
+    /* that of an added folder does: a person who adds ~/.config/fdx is still
+     * asked before its settings change */
     if (components_protected(rel)) return 1;
     char *full = path[0] == '/' ? xstrdup(path) : path_join(root, path);
     int hit = 0;
@@ -1070,15 +1072,29 @@ static void path_spellings(const char *root, const char *path, char **asked, cha
     free(full);
 }
 
+/* The same for a path that may lie in a folder added to the project: a relative
+ * pattern counts from there, too. */
+static int spec_hits_spelling(const char *spec, const char *root, const char *path, int below) {
+    if (spec_hits_path(spec, root, path, below)) return 1;
+    if (spec[0] == '/' || spec[0] == '~') return 0;
+    char *dir = NULL, *full = path[0] == '/' || !root ? xstrdup(path) : path_join(root, path);
+    char *rel = workdirs_relative(full, &dir);
+    int hit = rel && spec_hits_path(spec, dir, rel, below);
+    free(rel);
+    free(dir);
+    free(full);
+    return hit;
+}
+
 /* every: the asked path and the file behind it must both match (allow);
  * otherwise either is enough (deny, ask) */
 static int spec_hits_file(const char *spec, const char *root, const char *path, int every) {
     char *asked, *leads;
     path_spellings(root, path, &asked, &leads);
-    int hit = glob_match(spec, path) || spec_hits_path(spec, root, asked, !every);
+    int hit = glob_match(spec, path) || spec_hits_spelling(spec, root, asked, !every);
     /* an allowed "a/" + "**" must not cover a/../b */
-    if (every) hit = spec_hits_path(spec, root, asked, 0);
-    if (leads && hit == every) hit = spec_hits_path(spec, root, leads, !every);
+    if (every) hit = spec_hits_spelling(spec, root, asked, 0);
+    if (leads && hit == every) hit = spec_hits_spelling(spec, root, leads, !every);
     free(asked);
     free(leads);
     return hit;
@@ -1279,20 +1295,29 @@ static int rules_hit_files(const char *const *rules, size_t n, const char *root,
     for (size_t i = 0; i < l->nr; i++)
         if (!l->r[i].dyn &&
             perm_rules_hit(rules, n, root, l->r[i].write ? "write" : "read", l->r[i].s)) return 1;
-    for (size_t c = 0; c < l->n; c++) {
+    char *dir = leading_cd(l, root);
+    int hit = 0;
+    for (size_t c = 0; c < l->n && !hit; c++) {
         const ShellCmd *cmd = &l->c[c];
         size_t k = shell_skip_wrappers(cmd, 1);
         if (k >= cmd->nw) continue;
         const char *slash = strrchr(cmd->w[k].s, '/');
         const char *name = slash ? slash + 1 : cmd->w[k].s;
         int reads = word_is(name, READS), writes = word_is(name, WRITES);
-        for (size_t w = k + 1; (reads || writes) && w < cmd->nw; w++) {
+        for (size_t w = k + 1; (reads || writes) && w < cmd->nw && !hit; w++) {
             if (cmd->w[w].dyn || cmd->w[w].s[0] == '-' || !cmd->w[w].s[0]) continue;
-            if ((reads && perm_rules_hit(rules, n, root, "read", cmd->w[w].s)) ||
-                (writes && perm_rules_hit(rules, n, root, "write", cmd->w[w].s))) return 1;
+            /* after a leading cd the word means a file there */
+            char *there = dir && cmd->w[w].s[0] != '/' ? path_join(dir, cmd->w[w].s) : NULL;
+            for (int i = 0; i < (there ? 2 : 1) && !hit; i++) {
+                const char *file = i ? there : cmd->w[w].s;
+                hit = (reads && perm_rules_hit(rules, n, root, "read", file)) ||
+                      (writes && perm_rules_hit(rules, n, root, "write", file));
+            }
+            free(there);
         }
     }
-    return 0;
+    free(dir);
+    return hit;
 }
 
 int perm_rules_hit(const char *const *rules, size_t n, const char *root, const char *tool,

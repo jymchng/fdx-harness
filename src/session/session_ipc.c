@@ -57,6 +57,7 @@ static int role_allows(ClientRole role, const char *method) {
         "agent.run_skill",
         "session.set_mode",
         "session.add_rule",
+        "session.add_dir", "session.remove_dir",
         "session.set_autocompact",
         "session.set_theme",
         "terminal.stop",
@@ -140,7 +141,16 @@ static AgentMode session_mode(FdxSession *s) {
 /* Model and context accounting for session.status/hello. A session whose
  * provider has no HTTP context stats (mock), or an older build, simply omits
  * the keys: clients must treat a missing field as unknown, never as zero. */
+static JVal *dirs_payload(void) {
+    JVal *arr = j_arr();
+    char *all = workdirs_list(WORKDIR_SESSION | WORKDIR_SETTINGS), *save = NULL;
+    for (char *d = strtok_r(all, "\n", &save); d; d = strtok_r(NULL, "\n", &save)) j_arr_add(arr, j_str(d));
+    free(all);
+    return arr;
+}
+
 static void session_metadata_fill(FdxSession *s, JVal *o) {
+    j_obj_set(o, "added_dirs", dirs_payload());
     Agent *a = s->agent;
     if (!a || !a->prov) return;
     JVal *ctx = j_obj();
@@ -578,6 +588,28 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         if (!set || config_perm_add(set, rule, PERM_SRC_RUNTIME) != 0) {
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "bad_request", "expected a deny or ask rule");
+        }
+    } else if (!strcmp(method, "session.add_dir") || !strcmp(method, "session.remove_dir")) {
+        int add = !strcmp(method, "session.add_dir");
+        const char *path = j_as_str(j_obj_get(pl, "path"), "");
+        char why[400] = "";
+        int did = add ? workdirs_add(s->project, path, WORKDIR_SESSION, why, sizeof why)
+                      : workdirs_remove(path);
+        if (!add && did) snprintf(why, sizeof why, did > 0
+                ? "%.300s stays: it is in permissions.additionalDirectories of the settings"
+                : "%.300s is not an added folder", path);
+        if (did < 0 || (!add && did)) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "bad_request", why);
+        } else {
+            if (did == 0) {
+                if (s->eng) epersist_save(s->eng);
+                JVal *evpl = j_obj();
+                j_obj_set(evpl, "added_dirs", dirs_payload());
+                sess_publish(s, "session.dirs_changed", evpl);
+            }
+            j_obj_set(resp, "added_dirs", dirs_payload());
+            if (did) j_obj_set(resp, "note", j_str(why));
         }
     } else if (!strcmp(method, "session.set_autocompact")) {
         int pct = (int)j_as_long(j_obj_get(pl, "pct"), -1);

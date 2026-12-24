@@ -31,6 +31,7 @@
 #include "agent/sysprompt.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -612,6 +613,7 @@ static int attach_and_open(App *ap, TuiSession *t) {
     }
     ap->cur = t;
     ap->unopened[0] = 0;
+    app_add_start_dirs(ap, t);
     ap->state = ST_CONVERSATION;
     /* A pinned session keeps its palette; otherwise the global theme wins. */
     (void)ux_theme_apply_name(t->theme[0] ? t->theme : ap->cfg.theme);
@@ -625,6 +627,54 @@ static int attach_and_open(App *ap, TuiSession *t) {
     term_clear_screen();          /* never leave cells from the previous session */
     ap->dirty = 1;
     return 0;
+}
+
+void app_add_start_dirs(App *ap, TuiSession *t) {
+    char why[400] = "";
+    if (tui_add_env_dirs(t, why, sizeof why) != 0) {
+        char *text = xstrdupf("--add-dir: %s", why);
+        sys_msg_error(ap, text);
+        free(text);
+    }
+}
+
+/* /add-dir [path | remove path] */
+static void cmd_add_dir(App *ap, const char *arg) {
+    TuiSession *t = ap->cur;
+    if (!t) { sys_msg(ap, "No session attached."); return; }
+    int remove = !strncmp(arg, "remove ", 7);
+    if (remove) arg += 7;
+    while (*arg == ' ') arg++;
+    if (!*arg) {
+        char *text = t->dirs ? xstrdupf("Folders added to this session:\n%s"
+                                        "/add-dir remove <path> takes one back.", t->dirs)
+                             : xstrdup("No added folders. Usage: /add-dir <path>");
+        sys_msg(ap, text);
+        free(text);
+        return;
+    }
+    /* a path that was dragged in or copied can be in quotes */
+    size_t n = strlen(arg);
+    while (n && arg[n - 1] == ' ') n--;
+    int quoted = n > 1 && (arg[0] == '\'' || arg[0] == '"') && arg[n - 1] == arg[0];
+    char *path = xstrndup(arg + quoted, n - 2 * (size_t)quoted), said[400], real[PATH_MAX] = "";
+    if (remove) {                       /* by the name it has in the list */
+        char *home = !strncmp(path, "~/", 2) ? fs_home_dir() : NULL;
+        char *full = home ? path_join(home, path + 2) : path_join(path[0] == '/' ? "" : t->project, path);
+        if (realpath(full, real)) { free(path); path = xstrdup(real); }
+        free(home);
+        free(full);
+    }
+    int rc = tui_change_dir_list(t, !remove, path, said, sizeof said);
+    char *text = rc ? xstrdup(said)
+               : remove ? xstrdupf("Removed %s from this session.", path)
+               : xstrdupf("Added %s to this session. The tools work in it as in the project.\n"
+                          "To keep it for every session of this project, name it in "
+                          "permissions.additionalDirectories of .fdx/settings.local.json.", path);
+    if (rc < 0) sys_msg_error(ap, text);
+    else sys_msg(ap, text);
+    free(text);
+    free(path);
 }
 
 int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt) {
@@ -835,30 +885,32 @@ static const struct { AgentRole role; const char *desc; } AGENT_ROWS[] = {
     { ROLE_INTEGRATOR, "Integrates agent changes back into the project." },
 };
 
-/* Fills the picker-only rows: agents, skill paths and MCP resource topics. */
-/* Re-walk the /add-dir directories into the picker's extra-file cache. */
-static void extra_dirs_reindex(App *ap) {
+/* Walk the folders added to the current session for the @ picker. */
+static void extra_dirs_index(App *ap) {
     for (size_t i = 0; i < ap->nextra_files; i++) free(ap->extra_files[i]);
     free(ap->extra_files);
     ap->extra_files = NULL;
     ap->nextra_files = 0;
     size_t cap = 0;
-    for (size_t d = 0; d < ap->nextra_dirs; d++) {
+    char *all = xstrdup(ap->cur && ap->cur->dirs ? ap->cur->dirs : ""), *save = NULL;
+    free(ap->extra_dirs);
+    ap->extra_dirs = xstrdup(all);
+    for (char *dir = strtok_r(all, "\n", &save); dir; dir = strtok_r(NULL, "\n", &save)) {
         size_t n = 0;
-        char **v = fs_walk_files(ap->extra_dirs[d], &n, 2000);
+        char **v = fs_walk_files(dir, &n, 2000);
         for (size_t i = 0; i < n; i++) {
-            char *full = path_join(ap->extra_dirs[d], v[i]);
             if (ap->nextra_files == cap) {
                 cap = cap ? cap * 2 : 64;
                 ap->extra_files = xrealloc(ap->extra_files, cap * sizeof *ap->extra_files);
             }
-            ap->extra_files[ap->nextra_files++] = full;
-            free(v[i]);
+            ap->extra_files[ap->nextra_files++] = path_join(dir, v[i]);
         }
-        free(v);
+        fs_free_list(v, n);
     }
+    free(all);
 }
 
+/* Fills the picker-only rows: agents, skill paths and MCP resource topics. */
 static void mention_extras_build(App *ap, MentionExtra **v, size_t *n, size_t *cap) {
     for (size_t i = 0; i < sizeof AGENT_ROWS / sizeof *AGENT_ROWS; i++) {
         char text[80];
@@ -872,7 +924,9 @@ static void mention_extras_build(App *ap, MentionExtra **v, size_t *n, size_t *c
         free(dir);
         if (sk->path) mention_extra_push(v, n, cap, sk->path, NULL, MENT_FILE);
     }
-    /* files from /add-dir directories, shown by their full path */
+    /* files of the added folders, shown by their full path */
+    if (strcmp(ap->extra_dirs ? ap->extra_dirs : "", ap->cur && ap->cur->dirs ? ap->cur->dirs : ""))
+        extra_dirs_index(ap);
     for (size_t i = 0; i < ap->nextra_files; i++)
         mention_extra_push(v, n, cap, ap->extra_files[i], "added dir", MENT_FILE);
     /* MCP resources are the reference's `◇ topic` rows; a session without
@@ -4123,48 +4177,7 @@ void app_do_command(App *ap, const char *line) {
         app_send_user_message(ap, ap->cur, prompt, NULL, 0);
         free(prompt);
     } else if (!strcmp(cmd, "/add-dir")) {
-        if (!arg[0]) {
-            if (ap->nextra_dirs == 0) sys_msg(ap, "No added directories. Usage: /add-dir <path>");
-            else {
-                Sb b; sb_init(&b);
-                sb_addf(&b, "Added directories (%zu, %zu files indexed):\n",
-                        ap->nextra_dirs, ap->nextra_files);
-                for (size_t i = 0; i < ap->nextra_dirs; i++) sb_addf(&b, "  %s\n", ap->extra_dirs[i]);
-                sys_msg(ap, b.s);
-                sb_free(&b);
-            }
-            return;
-        }
-        if (!strncmp(arg, "remove ", 7)) {
-            const char *path = arg + 7;
-            while (*path == ' ') path++;
-            size_t i;
-            for (i = 0; i < ap->nextra_dirs; i++)
-                if (!strcmp(ap->extra_dirs[i], path)) break;
-            if (i == ap->nextra_dirs) { sys_msg_error(ap, "That directory is not added."); return; }
-            free(ap->extra_dirs[i]);
-            memmove(&ap->extra_dirs[i], &ap->extra_dirs[i + 1],
-                    (ap->nextra_dirs - i - 1) * sizeof ap->extra_dirs[0]);
-            ap->nextra_dirs--;
-            extra_dirs_reindex(ap);
-            sys_msg(ap, xstrdupf("Removed %s from the @ picker.", path));
-            return;
-        }
-        char real[4096];
-        if (!realpath(arg, real) || !fs_is_dir(real)) {
-            sys_msg_error(ap, "Not a directory (or it does not exist).");
-            return;
-        }
-        if (ap->root && !strcmp(real, ap->root)) { sys_msg(ap, "That is already the project root."); return; }
-        for (size_t i = 0; i < ap->nextra_dirs; i++)
-            if (!strcmp(ap->extra_dirs[i], real)) { sys_msg(ap, "That directory is already added."); return; }
-        if (ap->nextra_dirs >= sizeof ap->extra_dirs / sizeof ap->extra_dirs[0]) {
-            sys_msg_error(ap, "Too many added directories (max 8).");
-            return;
-        }
-        ap->extra_dirs[ap->nextra_dirs++] = xstrdup(real);
-        extra_dirs_reindex(ap);
-        sys_msg(ap, xstrdupf("Added %s to the @ picker (%zu files).", real, ap->nextra_files));
+        cmd_add_dir(ap, arg);
     } else if (!strcmp(cmd, "/terminal-setup")) {
         const char *prog = getenv("TERM_PROGRAM");
         char *text = ux_terminal_setup_text(prog && *prog ? prog : getenv("TERM"));
@@ -8904,6 +8917,7 @@ int app_run(App *ap) {
             const char *tool = pending->appr_tool && pending->appr_tool[0]
                                    ? pending->appr_tool
                                    : approval_tool_name(pending->appr_title);
+            tui_use_dirs(pending);
             int is_edit = perm_accept_edits(tool, pending->appr_target, pending->project);
             PermDecision pd = perm_evaluate_in(&ap->cfg, pending->project, tool,
                                                pending->appr_target);

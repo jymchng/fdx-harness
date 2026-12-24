@@ -187,6 +187,10 @@ static JVal *engine_state_doc(Engine *e) {
     }
     pthread_mutex_unlock(&e->sctx.mx);
     j_obj_set(doc, "context", ctx);
+
+    char *dirs = workdirs_list(WORKDIR_SESSION);
+    j_obj_set(doc, "added_dirs", j_str(dirs));
+    free(dirs);
     return doc;
 }
 
@@ -195,6 +199,17 @@ static JVal *engine_state_doc(Engine *e) {
 static int engine_state_apply(Engine *e, JVal *doc) {
     if (!doc || doc->t != J_OBJ) return 0;
     int restored = 0;
+
+    char err[400];
+    const char *dirs = j_as_str(j_obj_get(doc, "added_dirs"), "");
+    while (*dirs) {
+        size_t n = strcspn(dirs, "\n");
+        char *one = xstrndup(dirs, n);
+        if (*one && workdirs_add(e->project, one, WORKDIR_SESSION, err, sizeof err) < 0)
+            log_msg(LOG_WARN, "a folder of this session is left out: %s", err);
+        free(one);
+        dirs += n + (dirs[n] != 0);
+    }
 
     JVal *mis = j_obj_get(doc, "mission");
     if (mis) {

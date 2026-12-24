@@ -666,6 +666,12 @@ int headless_main(const char *project, const char *prompt_arg,
         return rc;
     }
 
+    char why[400] = "";
+    if (tui_add_env_dirs(r.t, why, sizeof why) != 0) {
+        fprintf(stderr, "fdx: --add-dir: %s\n", why);
+        rc = 1;
+    }
+    tui_use_dirs(r.t);
     /* the session runs some calls without asking us: it must know what is
      * not allowed before the first prompt */
     for (size_t i = 0; i < r.ndeny && rc == 0; i++)

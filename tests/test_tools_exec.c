@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <dirent.h>
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/stat.h>
@@ -552,7 +553,92 @@ static void test_heavy_patterns(void) {
     free(f);
 }
 
+static int reads(const char *root, const char *path, const char *want) {
+    ToolResult t = tool_read_file(root, path);
+    int ok = want ? t.ok && t.out && !strcmp(t.out, want) : !t.ok;
+    if (!ok) fprintf(stderr, "read %s: %s%s\n", path, t.ok ? "ok " : "", t.ok ? t.out : t.err);
+    tr_free(&t);
+    return ok;
+}
+
+static int done(ToolResult t) { int ok = t.ok; tr_free(&t); return ok; }
+
+static int says(ToolResult t, const char *a, const char *not) {
+    int ok = t.ok && t.out && strstr(t.out, a) && !(not && strstr(t.out, not));
+    if (!ok) fprintf(stderr, "%s\n", t.ok ? t.out : t.err);
+    tr_free(&t);
+    return ok;
+}
+
+/* A folder added to the project: every file tool works in it, and nothing
+ * leads out of it that would not lead out of the project. */
+static void test_added_folder(void) {
+    char tmp[] = "/tmp/fdx-test-dirs-XXXXXX", top[PATH_MAX], root[PATH_MAX], err[400], p[PATH_MAX + 64];
+    CHECK(mkdtemp(tmp) && realpath(tmp, top));
+    snprintf(root, sizeof root, "%s/proj", top);
+    char *cmd = xstrdupf("cd %s && mkdir -p proj/sub lib/deep lib2 out && echo own >proj/own && echo a needle >lib/a.c && "
+                         "echo no >lib2/x && echo secret needle >out/x && ln -s ../out/x lib/leaves && "
+                         "ln -s ../out lib/leavesdir && ln -s ../nothing lib/dangling && ln -s a.c lib/alias && "
+                         "ln -s ../lib proj/tolib && ln -s ../out proj/toout && ln -s lib short", top);
+    CHECK(system(cmd) == 0);
+    free(cmd);
+#define P(rel) (snprintf(p, sizeof p, "%s/%s", top, rel), p)
+    CHECK(reads(root, P("lib/a.c"), NULL) && reads(root, "../lib/a.c", NULL) && reads(root, "tolib/a.c", NULL));
+
+    CHECK(workdirs_add(root, "../lib", WORKDIR_SESSION, err, sizeof err) == 0);
+    CHECK(workdirs_add(root, P("short"), WORKDIR_SESSION, err, sizeof err) == 1);   /* the same one */
+    CHECK(workdirs_add(root, "sub", WORKDIR_SESSION, err, sizeof err) == 1 && strstr(err, "in the project"));
+    CHECK(workdirs_add(root, "../gone", WORKDIR_SESSION, err, sizeof err) == -1);
+    CHECK(workdirs_add(root, "own", WORKDIR_SESSION, err, sizeof err) == -1);
+    CHECK(workdirs_add(root, "/", WORKDIR_SESSION, err, sizeof err) == -1);
+    CHECK(workdirs_add(root, "/net/host/x", WORKDIR_SESSION, err, sizeof err) == -1);
+
+    CHECK(reads(root, P("lib/a.c"), "a needle\n") && reads(root, "../lib/a.c", "a needle\n"));
+    CHECK(reads(root, P("short/a.c"), "a needle\n") && reads(root, "tolib/a.c", "a needle\n"));
+    CHECK(reads(root, P("lib/alias"), "a needle\n") && reads(root, "own", "own\n"));
+    CHECK(reads(root, P("lib2/x"), NULL) && reads(root, P("out/x"), NULL) && reads(root, "../out/x", NULL));
+    CHECK(reads(root, P("lib/../out/x"), NULL) && reads(root, P("lib/leaves"), NULL));
+    CHECK(reads(root, P("lib/leavesdir/x"), NULL) && reads(root, "toout/x", NULL));
+
+    CHECK(done(tool_write_file(root, P("lib/new/dir/f"), "1\n")) && reads(root, P("lib/new/dir/f"), "1\n"));
+    CHECK(done(tool_create_file(root, "../lib/g", "2\n")) && !done(tool_create_file(root, P("lib/g"), "3\n")));
+    CHECK(done(tool_edit_file_once(root, P("lib/g"), "2", "4")) && reads(root, P("lib/g"), "4\n"));
+    CHECK(!done(tool_write_file(root, P("lib/leaves"), "x")) && !done(tool_write_file(root, P("lib/leavesdir/y"), "x")));
+    CHECK(!done(tool_write_file(root, P("lib/dangling"), "x")) && !fs_exists(P("nothing")));
+    CHECK(!done(tool_write_file(root, P("lib2/y"), "x")) && !fs_exists(P("lib2/y")));
+    CHECK(done(tool_move_file(root, "own", P("lib/own"))) && !fs_exists(P("proj/own")));
+    CHECK(done(tool_delete_file(root, P("lib/alias"))) && fs_exists(P("lib/a.c")));    /* the link only */
+
+    CHECK(says(tool_list_dir(root, P("lib")), "a.c\n", NULL));
+    CHECK(says(tool_glob(root, "**/*.c", P("lib")), "/lib/a.c\n", NULL));
+    CHECK(says(tool_glob(root, "*", P("lib")), "/lib/g\n", "leaves"));
+    GrepOpts o = { .path = P("lib") };
+    CHECK(says(tool_grep(root, "needle", &o, NULL), "/lib/a.c:a needle", "secret"));
+    o.path = P("lib2");
+    CHECK(!done(tool_grep(root, "no", &o, NULL)) && !done(tool_glob(root, "*", P("lib2"))));
+
+    /* an agent's own workspace is not the added folder */
+    CHECK(tools_path_own(root, "sub/x") && !tools_path_own(root, "../lib/a.c") && !tools_path_own(root, "tolib/a.c"));
+    CHECK(!tools_path_own(root, P("lib/a.c")));
+
+    /* what the settings say stays when the session's own entry goes */
+    CHECK(workdirs_add(root, P("lib"), WORKDIR_SETTINGS, err, sizeof err) == 1);
+    CHECK(workdirs_remove(P("lib")) == 1 && reads(root, P("lib/a.c"), "a needle\n"));
+    workdirs_clear();
+    CHECK(workdirs_remove(P("lib")) == -1 && reads(root, P("lib/a.c"), NULL));
+#undef P
+}
+
+/* A deny list that does not fit whole turns the search off. */
+static void test_search_deny_cut(void) {
+    ToolResult t = tool_web_search("http://127.0.0.1:1/", "q", "", "!5000");
+    CHECK(!t.ok && strstr(t.err, "too long"));
+    tr_free(&t);
+}
+
 int main(void) {
+    test_added_folder();
+    test_search_deny_cut();
     static const char *const PROXY[] = { "http_proxy", "https_proxy", "HTTPS_PROXY",
                                          "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY" };
     for (size_t i = 0; i < sizeof PROXY / sizeof PROXY[0]; i++) unsetenv(PROXY[i]);

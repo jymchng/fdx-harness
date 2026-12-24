@@ -85,6 +85,7 @@ typedef struct {
     ProviderDialect dialect;
     char *system;        /* system prompt, built once per working directory */
     char *system_root;
+    unsigned system_dirs;         /* workdirs_version() it was built with */
     JVal *tools;         /* tool declarations for this dialect */
     unsigned long next_call; /* ids for calls the endpoint sent without one */
     char url[512];
@@ -585,7 +586,7 @@ static void stream_finish_body(Stream *s) {
 
 /* Models often send absolute paths. Map those inside the project to the
  * relative form the tools take; anything else is left for the tool's own path
- * validation to reject. */
+ * validation, which knows the folders added to the project. */
 static char *tool_path(const char *root, const char *p) {
     if (p[0] != '/' || !root || root[0] != '/' || !path_is_within(root, p))
         return xstrdup(p);
@@ -1711,7 +1712,8 @@ static int http_run(AgentOps *ops, const char *prompt) {
     if (!h->key[0]) load_key(h);
     if (!h->msgs) h->msgs = j_arr();
     const char *root = ops->root ? ops->root : ".";
-    if (!h->system || strcmp(h->system_root, root) != 0) {
+    unsigned dirs = workdirs_version();
+    if (!h->system || h->system_dirs != dirs || strcmp(h->system_root, root) != 0) {
         char *nsys = sysprompt_build(root);
         char *nroot = xstrdup(root);
         pthread_mutex_lock(&h->hx);
@@ -1719,6 +1721,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
         free(h->system_root);
         h->system = nsys;
         h->system_root = nroot;
+        h->system_dirs = dirs;
         h->system_tokens = compact_estimate_text(nsys, strlen(nsys));
         pthread_mutex_unlock(&h->hx);
     }

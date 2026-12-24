@@ -168,9 +168,8 @@ typedef struct {
     int config_import_ready;
     char *root;
     char *root_label;    /* tilde-abbreviated */
-    /* /add-dir: extra directories the @ picker offers (files as extras) */
-    char *extra_dirs[8];
-    size_t nextra_dirs;
+    /* files of the folders added to the session, for the @ picker */
+    char *extra_dirs;                 /* the list they were read from (TuiSession.dirs) */
     char **extra_files;
     size_t nextra_files;
     char *hist_path;     /* persistent prompt history for this project dir */
@@ -446,6 +445,8 @@ typedef struct {
 void app_rules_at_start(App *ap); /* names the permission rules that are not understood */
 int app_simulated(const App *ap); /* the built-in simulator answers, unasked */
 int app_run(App *ap);            /* returns process exit code */
+/* give a session that was just opened the folders of --add-dir */
+void app_add_start_dirs(App *ap, TuiSession *t);
 int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt);
 void app_do_command(App *ap, const char *line);
 void app_build_command_popup(App *ap);
