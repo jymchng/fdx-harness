@@ -349,8 +349,8 @@ void cli_args_free(CliArgs *a) {
 
 /* ---- the options that a run passes on ---- */
 
-#define TEXT_MAX (8u << 20)       /* as documented for --settings: 2 MiB; a prompt may be longer */
-#define JSON_MAX (2u << 20)
+#define TEXT_MAX (8u << 20)       /* a system prompt */
+#define JSON_MAX (2u << 20)       /* as documented for --settings */
 
 static char *text_file(const char *option, const char *path) {
     char why[200];

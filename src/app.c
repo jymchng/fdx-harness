@@ -563,15 +563,19 @@ static Config *app_rules_of(const App *ap, const char *project) {
     return c;
 }
 
-static int app_bypass_off(const App *ap, const char *project) {
-    if (ap->cfg.perm_disable_bypass) return 1;
+/* The setting that keeps the session of this project out of a mode, or NULL. */
+static const char *app_mode_off(const App *ap, UxMode mode, const char *project) {
+    if (mode != UX_MODE_BYPASS && mode != UX_MODE_AUTO) return NULL;
     Config *c = app_rules_of(ap, project);
-    int off = c->perm_disable_bypass;
+    int bypass = ap->cfg.perm_disable_bypass || c->perm_disable_bypass;
+    int no_auto = ap->cfg.perm_disable_auto || c->perm_disable_auto;
     free(c);
-    return off;
+    if (mode == UX_MODE_BYPASS) return bypass ? "permissions.disableBypassPermissionsMode" : NULL;
+    return no_auto ? "disableAutoMode" : NULL;
 }
 
-/* Say which permission rules are not understood: they protect nothing. */
+/* Say which permission rules are not understood and which restricting settings
+ * have no effect: they protect nothing. */
 static void app_report_rules(App *ap, const char *project) {
     Config *c = app_rules_of(ap, project);
     Sb b; sb_init(&b);
@@ -581,21 +585,40 @@ static void app_report_rules(App *ap, const char *project) {
         sys_msg_error(ap, text);
         free(text);
     }
+    sb_clear(&b);
+    if (config_unread_report(c, &b)) {
+        b.s[--b.len] = 0;
+        char *text = xstrdupf("These settings restrict something and have no effect in fdx:\n%s", b.s);
+        sys_msg_error(ap, text);
+        free(text);
+    }
     sb_free(&b);
     free(c);
 }
 
+const char *app_start_refused(const App *ap) {
+    Config *c = app_rules_of(ap, ap->root);
+    const char *why = config_start_refused(c);     /* static text */
+    free(c);
+    return why;
+}
+
 void app_rules_at_start(App *ap) {
     const char *project = ap->cur ? ap->cur->project : ap->root;
-    if (ap->mode == UX_MODE_BYPASS && app_bypass_off(ap, project)) ap->mode = UX_MODE_MANUAL;
+    if (app_mode_off(ap, ap->mode, project)) ap->mode = UX_MODE_MANUAL;
     if (ap->cur) { app_report_rules(ap, project); return; }
     Config *c = app_rules_of(ap, project);
     Sb b; sb_init(&b);
-    int n = perm_rules_report(c, &b);
+    int n = perm_rules_report(c, &b), m = config_unread_report(c, &b);
     if (n && !ap->hub_note[0]) {
         snprintf(ap->hub_note, sizeof ap->hub_note, "%d permission rule%s not understood: "
                  "a session names %s, and /permissions there", n, n == 1 ? " is" : "s are",
                  n == 1 ? "it" : "them");
+        ap->hub_note_err = 1;
+    } else if (m && !ap->hub_note[0]) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "%d restricting setting%s no effect in fdx: "
+                 "a session names %s, and /doctor there", m, m == 1 ? " has" : "s have",
+                 m == 1 ? "it" : "them");
         ap->hub_note_err = 1;
     }
     sb_free(&b);
@@ -620,7 +643,7 @@ static int attach_and_open(App *ap, TuiSession *t) {
     app_shell_state_restore(ap);
     int um = ux_mode_from_name(t->mode);
     if (um >= 0) ap->mode = (UxMode)um;   /* reattach shows the true mode */
-    if (ap->mode == UX_MODE_BYPASS && app_bypass_off(ap, t->project)) ap->mode = UX_MODE_MANUAL;
+    if (app_mode_off(ap, ap->mode, t->project)) ap->mode = UX_MODE_MANUAL;
     app_popup_close(ap);
     ap->search_active = 0;
     ap->esc_arm = 0;
@@ -2892,7 +2915,7 @@ static void cmd_bug(App *ap, const char *desc) {
     sys_msg(ap, "Attach it to an issue at https://github.com/jymchng/fdx-harness/issues");
 }
 
-void app_doctor_text(Sb *b, const Config *c, const char *runtime_dir, int sessions) {
+void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *runtime_dir, int sessions) {
     int have = runtime_dir[0] && fs_is_dir(runtime_dir);
     sb_addf(b, "%s fdx runtime: %s", have ? "✓" : "✗", runtime_dir[0] ? runtime_dir : "(unset)");
     sb_add(b, have ? "\n✓ runtime directory present" : "\n✗ runtime directory missing");
@@ -2905,13 +2928,20 @@ void app_doctor_text(Sb *b, const Config *c, const char *runtime_dir, int sessio
     sb_addf(b, "\n· config: %s", fs_exists(path) ? path : "(defaults) (none loaded)");
     free(path);
     free(home);
+    Sb unread; sb_init(&unread);
+    if (config_unread_report(rules, &unread))
+        sb_addf(b, "\n✗ settings that restrict something and have no effect in fdx:\n%.*s",
+                (int)unread.len - 1, unread.s);
+    sb_free(&unread);
 }
 
 static void cmd_doctor(App *ap) {
     Sb b; sb_init(&b);
+    Config *c = app_rules_of(ap, ap->cur ? ap->cur->project : ap->root);
     pthread_mutex_lock(&ap->smgr_mx);
-    app_doctor_text(&b, &ap->cfg, ap->smgr.rt.base, app_session_count(ap));
+    app_doctor_text(&b, &ap->cfg, c, ap->smgr.rt.base, app_session_count(ap));
     pthread_mutex_unlock(&ap->smgr_mx);
+    free(c);
     sys_msg(ap, b.s);
     sb_free(&b);
 }
@@ -3367,7 +3397,8 @@ static void apply_perm_option(App *ap, TuiSession *t, UxPermOption option, const
             tui_approve_ex(t, 0, comment);
             break;
         case UX_PERM_YES_AUTO:
-            if (tui_set_mode(t, "auto") == 0) ap->mode = UX_MODE_AUTO;
+            if (!app_mode_off(ap, UX_MODE_AUTO, t->project) && tui_set_mode(t, "auto") == 0)
+                ap->mode = UX_MODE_AUTO;
             tui_approve_ex(t, 0, comment);
             break;
         case UX_PERM_YES:
@@ -3422,8 +3453,10 @@ static int rename_session(App *ap, TuiSession *t, const char *name) {
  * a TUI-only change leaves the engine enforcing the old one. Returns 0 when
  * the mode took effect. */
 static int app_set_mode(App *ap, UxMode mode) {
-    if (mode == UX_MODE_BYPASS && app_bypass_off(ap, ap->cur ? ap->cur->project : ap->root)) {
-        sys_msg_error(ap, "Bypass permissions is disabled by settings (permissions.disableBypassPermissionsMode).");
+    const char *off = app_mode_off(ap, mode, ap->cur ? ap->cur->project : ap->root);
+    if (off) {
+        sys_msg_error(ap, xstrdupf("%s is disabled by settings (%s).",
+                                   mode == UX_MODE_AUTO ? "Auto mode" : "Bypass permissions", off));
         return -1;
     }
     if (ap->cur && ap->cur->attached) {
@@ -7259,7 +7292,9 @@ static void dispatch(App *ap, Key *k) {
      * approval dialog (Tab amends) and the hub rename prompt (text input) */
     if (k->code == K_BTAB && ap->state != ST_APPROVAL &&
         !ap->rename_active && !ap->hub_spawn_active && !ap->hub_reply_active && !ap->hub_filter_active) {
-        app_set_mode(ap, ux_mode_next(ap->mode));
+        UxMode next = ux_mode_next(ap->mode);
+        if (app_mode_off(ap, next, ap->cur ? ap->cur->project : ap->root)) next = ux_mode_next(next);
+        app_set_mode(ap, next);
         return;
     }
     /* wheel/touch scroll: same direction as Up/PgUp (older content) */
@@ -8605,7 +8640,7 @@ static void dispatch(App *ap, Key *k) {
             int is_question = t && !strcmp(t->appr_kind, "question");
             int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title);
             UxPermOption opts[UX_PERM_OPTION_COUNT];
-            int nopts = is_plan ? 3 : ux_perm_options(is_exec, opts);
+            int nopts = is_plan ? 3 : ux_perm_options(is_exec && t->appr_no_auto ? 2 : is_exec, opts);
             /* Tab opens/closes the comment field (Claude Code approval UX) */
             if (ap->appr_comment_open) {
                 switch (k->code) {
@@ -8986,7 +9021,9 @@ int app_run(App *ap) {
             /* what runs later or holds settings (.git/hooks, shell start files):
              * neither a rule nor auto mode answers for the user */
             /* the settings of the session's project can turn bypass mode off */
-            UxMode mode = ap->mode == UX_MODE_BYPASS && pending->appr_no_bypass ? UX_MODE_MANUAL : ap->mode;
+            UxMode mode = ap->mode;
+            if ((mode == UX_MODE_BYPASS && pending->appr_no_bypass) ||
+                (mode == UX_MODE_AUTO && pending->appr_no_auto)) mode = UX_MODE_MANUAL;
             int guarded = mode != UX_MODE_BYPASS && mode != UX_MODE_DONT_ASK &&
                           perm_writes_protected(tool, pending->appr_target, pending->project);
             /* a question to the user has no answer but the user's */
@@ -8998,16 +9035,22 @@ int app_run(App *ap) {
             else if (guarded) decision = UX_DECIDE_ASK;
             else if (pd == PERM_ALLOW && !pending->appr_destructive) decision = UX_DECIDE_APPROVE;
             else decision = ux_mode_decide(mode, is_edit, pending->appr_destructive);
+            int unasked = decision == UX_DECIDE_ASK && ap->cfg.perm_deny_prompts;
+            if (unasked) decision = UX_DECIDE_DECLINE;
             if (decision == UX_DECIDE_APPROVE) {
                 tui_approve(pending, 0);
                 if (ap->cur == pending)
                     sys_msg(ap, xstrdupf("Auto-approved by %s mode.", ux_mode_label(ap->mode)));
             } else if (decision == UX_DECIDE_DECLINE) {
-                tui_reject_ex(pending, ap->mode == UX_MODE_DONT_ASK
+                tui_reject_ex(pending, unasked
+                                        ? "it needs an approval, and the settings deny instead of "
+                                          "asking (permissions.denyInsteadOfPrompting)"
+                                        : ap->mode == UX_MODE_DONT_ASK
                                         ? "declined by don't ask mode"
                                         : "declined by a deny rule");
                 if (ap->cur == pending)
-                    sys_msg(ap, xstrdupf("Auto-declined by %s mode.", ux_mode_label(ap->mode)));
+                    sys_msg(ap, unasked ? xstrdup("Declined without asking (permissions.denyInsteadOfPrompting).")
+                                        : xstrdupf("Auto-declined by %s mode.", ux_mode_label(ap->mode)));
             }
             /* answered: do not leave an empty card whose "Yes" would go to
              * the next request */

@@ -1692,7 +1692,7 @@ static void maybe_autocompact(HttpCtx *h, AgentOps *ops) {
  * provider's prompt cache useless. Never called in the middle of a prompt. */
 static void refresh_tools(HttpCtx *h, AgentOps *ops) {
     int anthropic = h->dialect == PROV_DIALECT_ANTHROPIC;
-    JVal *ntools = tool_schema_build_for(anthropic, h->cfg.print_mode);
+    JVal *ntools = tool_schema_build_for(anthropic, h->cfg.print_mode || h->cfg.perm_deny_prompts);
     JVal *mcp = ops->mcp_tools ? ops->mcp_tools(ops->ud) : NULL;
     if (mcp) tool_schema_add_mcp(ntools, mcp, anthropic);
     j_free(mcp);

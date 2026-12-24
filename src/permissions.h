@@ -89,6 +89,10 @@ int perm_accept_edits(const char *tool, const char *target, const char *root);
  * redirects, substitutions or write flags). Plan mode uses it to stay
  * read-only without blocking `ls`, `git status`, `grep`, ... */
 int perm_command_read_only(const char *command);
+/* May this line read files outside root? Also 1 when it cannot be followed. */
+int perm_may_read_outside(const char *root, const char *command);
+/* A settings file of fdx or Claude Code, by its name or through a link. */
+int perm_is_settings_file(const char *root, const char *path);
 /* 1 when every path the command names is inside root. */
 int perm_command_inside(const char *command, const char *root);
 /* 1 when the line runs without a question in every mode, as nobody would learn

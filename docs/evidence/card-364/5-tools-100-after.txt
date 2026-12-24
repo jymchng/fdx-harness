@@ -1,0 +1,5 @@
+$ fdx -p --dangerously-skip-permissions --tools Read 'call: Bash {"command":"echo hi"}'
+I look first.
+
+answer to <Error: Bash is not available in this session>
+$

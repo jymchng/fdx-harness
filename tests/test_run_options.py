@@ -206,6 +206,15 @@ def mcp(w):
     check(names() == [], "--strict-mcp-config alone", names())
     ask(w, "hi", "--mcp-config", json.dumps(conf("given")), "--tools", "")
     check(tools() == ["mcp__filed__ping", "mcp__given__ping"], "--tools is about the built-in tools", tools())
+    # what the person's own file forbids holds, also when this run leaves the file out
+    user, given = w.home + "/.config/fdx/settings.json", json.dumps(conf("given"))
+    write(user, {"deniedMcpServers": [{"serverName": "given"}]})
+    for more in ([], ["--strict-mcp-config"], ["--setting-sources", ""], ["--bare"]):
+        ask(w, "hi", "--mcp-config", given, *more)
+        check(names() == [], "deniedMcpServers with %r" % more, names())
+    write(user, {})
+    ask(w, "hi", "--mcp-config", given, "--settings", '{"deniedMcpServers":[{"serverName":"given"}]}')
+    check(names() == [], "deniedMcpServers in --settings", names())
 
 
 def bare(w):
