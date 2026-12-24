@@ -46,6 +46,7 @@ typedef struct TuiSession {
     char *appr_tool, *appr_title, *appr_target, *appr_reason, *appr_preview;
     int appr_destructive;
     char *terminal_sequence;  /* a hook's, to be written to the terminal */
+    JVal *run_calls;          /* for `fdx -p`: agent.tool_call and agent.hook_stopped */
     int appr_by_rule;          /* an ask rule wants the person's own answer */
     int appr_no_bypass;        /* the session's settings turn bypass mode off */
     int appr_no_auto;          /* and auto mode */

@@ -192,6 +192,10 @@ typedef struct Config {
     int  perm_block_reads;             /* permissions.blockReadsOutsideWorkingDirectories */
     int  perm_block_writes;            /* permissions.blockWritesOutsideWorkingDirectories */
     int  sandbox_enabled, sandbox_required;   /* sandbox.enabled, sandbox.failIfUnavailable */
+    char claude_model[96];             /* "model" of a settings file of Claude Code, if no later
+                                          one of fdx has it; provider_follow_claude_model() */
+    char claude_unused[800];           /* its keys without effect here, a line for each file */
+    unsigned settings_read;            /* 1 << SettingsFile.index of those that were there */
     int  nunread;                      /* may be more than are kept */
     UnreadSetting unread[FDX_MAX_UNREAD];
     PermRuleSet perm_allow;            /* permissions.allow rules */
@@ -217,6 +221,7 @@ typedef struct Config {
      * of their keys were left out because of it */
     char agent[257];                 /* "agent": what a session runs as, or "" */
     int project_level;
+    int claude_covered;            /* the trust covers what .claude/ allows, too (trust_hooks()) */
     int print_mode;                /* the session of an `fdx -p`: nobody to ask. Set before config_load_settings() */
     int skill_shell_off;           /* disableSkillShellExecution */
     int skill_desc_max;            /* skillListingMaxDescChars, 0 = 1536 */
@@ -291,20 +296,35 @@ typedef struct {
     char path[1200];
     int source;                 /* PERM_SRC_* of what is in it */
     HookSource scope;
-    int claude;                 /* one of Claude Code's: only its hooks are used so far */
+    int claude;                 /* one of Claude Code's: only the keys both have */
+    int index;
 } SettingsFile;
 /* Fill `out` in that order and return how many there are. Without a project
  * its four files are left out. Says nothing about whether a file exists or
  * may be believed: that is settings_may() and hooks_trusted(). */
 int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTINGS_FILES]);
 
-/* The hooks in the four files of a project, read without any other effect. */
+/* What the four files of a project bring along that takes the user's trust,
+ * read without any other effect. Trust given by an fdx that ran no hooks of a
+ * project and did not read .claude/ covers neither: then that is what is
+ * counted, and it waits for one answer. A yes to its hooks alone does not cover
+ * .claude/: trust.json keeps what the question named. */
 typedef struct {
-    int n;                      /* that can run in fdx */
-    int waiting;                /* the project is trusted, but nobody was asked about them */
+    int n;                      /* hooks that can run in fdx */
+    int allow, dirs, mode;      /* allow rules, additionalDirectories, a defaultMode */
+    int env, other;             /* variables, more settings */
+    int skills;                 /* in .claude, that run commands or bring rules (skills.h) */
+    int agents;                 /* in .claude, that set a looser permission mode (agents.h) */
+    char env_names[120];
+    int waiting;                /* the project is trusted, but nobody was asked about these */
     char files[400];            /* ".claude/settings.json, .fdx/settings.json" */
 } ProjectHooks;
+/* "3 hooks, 2 allow rules, 1 variable (NAME)", without the files; "" for none. */
+void config_project_has(const ProjectHooks *ph, Sb *out);
 ProjectHooks config_project_hooks(const char *project_root);
+/* The settings files that c was loaded from, lowest precedence first, for
+ * /status and /doctor. */
+void config_sources_report(const Config *c, const char *project_root, Sb *out);
 
 /* ---- /config settings rows (shared by the TUI popup and tests) ---- */
 

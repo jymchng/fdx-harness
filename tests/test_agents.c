@@ -4,6 +4,7 @@
 #include "../src/config.h"
 #include "../src/permissions.h"
 #include "../src/runopts.h"
+#include "../src/trust.h"
 #include "../src/ux.h"
 
 #include <ftw.h>
@@ -158,12 +159,21 @@ static void test_untrusted(void) {
     sb_init(&bad);
     AgentSet s;
     agents_discover(&s, g_proj, PROJECT_UNTRUSTED, &bad);
-    CHECK(agents_find(&s, "a")->mode == -1 && strstr(agents_find(&s, "a")->problems, "not trusted"));
+    CHECK(agents_find(&s, "a")->mode == -1 && strstr(agents_find(&s, "a")->problems, "needs your trust"));
     CHECK(agents_find(&s, "b")->mode == -1 && agents_find(&s, "c")->mode == UX_MODE_PLAN);
     CHECK(agents_find(&s, "explore")->source == AGENT_SRC_BUILTIN && !agents_find(&s, "reviewer"));
     CHECK(bad.s && strstr(bad.s, "e.md") && strstr(bad.s, "r.md"));
     sb_free(&bad);
     agents_free(&s);
+    /* trust from before .claude/ was asked about, or a no to it */
+    agents_discover(&s, g_proj, PROJECT_TRUSTED, NULL);
+    CHECK(agents_find(&s, "b")->mode == -1 && agents_claude_acting(g_proj) == 2);
+    agents_free(&s);
+    CHECK(trust_set(g_proj, 1) == 0 && trust_answer(g_proj, TRUST_CLAUDE, 0) == 0);
+    agents_discover(&s, g_proj, PROJECT_TRUSTED, NULL);
+    CHECK(agents_find(&s, "b")->mode == -1);
+    agents_free(&s);
+    CHECK(trust_answer(g_proj, TRUST_CLAUDE, 1) == 0);
     agents_discover(&s, g_proj, PROJECT_TRUSTED, NULL);
     CHECK(agents_find(&s, "b")->mode == UX_MODE_ACCEPT_EDITS && agents_find(&s, "reviewer"));
     agents_free(&s);
@@ -172,6 +182,10 @@ static void test_untrusted(void) {
     snprintf(sub, sizeof sub, "%s/pkg", g_proj);
     put(g_proj, ".git/HEAD", "x");
     CHECK(fs_mkdir_p(sub) == 0);
+    agents_discover(&s, sub, PROJECT_TRUSTED, NULL);
+    CHECK(agents_find(&s, "b") && agents_find(&s, "b")->mode == UX_MODE_ACCEPT_EDITS);
+    agents_free(&s);
+    CHECK(trust_set(g_proj, 0) == 0);
     agents_discover(&s, sub, PROJECT_TRUSTED, NULL);
     CHECK(agents_find(&s, "b") && agents_find(&s, "b")->mode == -1);
     agents_free(&s);

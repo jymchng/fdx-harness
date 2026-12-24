@@ -206,6 +206,13 @@ def project_setting(w):
     trust(w)
     ask(w, "hi")
     check(system().startswith("OWN-PROMPT"), "then it does")
+    os.unlink(w.proj + "/.fdx/settings.json")
+    write(w.proj + "/.claude/settings.json", {"agent": "lead"})
+    ask(w, "hi")
+    check(system().startswith("OWN-PROMPT"), "from .claude/settings.json, too")
+    w.run("trust", "revoke", w.proj)
+    ask(w, "hi")
+    check("You are fdx" in system(), "not without trust")
 
 
 def doctor(w):

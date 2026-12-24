@@ -438,6 +438,8 @@ static void skipped(Scan *c, const char *path, const char *why) {
     free(shown);
 }
 
+static int mode_loosens(int mode) { return mode >= 0 && mode != UX_MODE_PLAN && mode != UX_MODE_DONT_ASK; }
+
 static void take_file(Scan *c, const char *path) {
     AgentDef d;
     char why[200];
@@ -454,9 +456,9 @@ static void take_file(Scan *c, const char *path) {
             def_clear(&d);
             return;
         }
-        if (c->level != PROJECT_TRUSTED && d.mode >= 0 && d.mode != UX_MODE_PLAN && d.mode != UX_MODE_DONT_ASK) {
+        if (c->level != PROJECT_TRUSTED && mode_loosens(d.mode)) {
             d.mode = -1;
-            problem(&d, "permissionMode (the folder is not trusted)");
+            problem(&d, "permissionMode (needs your trust: fdx trust grant)");
         }
     }
     for (size_t i = c->first; i < c->set->n; i++)
@@ -513,12 +515,24 @@ static void project_places(Scan *c, const char *project, const char *home) {
         c->level = own || level != PROJECT_TRUSTED || trust_is_trusted(at) ? level : PROJECT_PRINT;
         if (strcmp(at, home)) {              /* there they are the person's own */
             scan_place(c, at, ".fdx/agents");
+            /* what .claude/ allows has an answer of its own */
+            if (c->level == PROJECT_TRUSTED && trust_claude(at) != TRUST_HOOKS_ON) c->level = PROJECT_PRINT;
             scan_place(c, at, ".claude/agents");
         }
         if (!strcmp(at, root)) break;
         *strrchr(at, '/') = 0;
     }
     c->level = level;
+}
+
+int agents_claude_acting(const char *project) {
+    AgentSet s = { 0 };
+    Scan c = { .set = &s, .source = AGENT_SRC_PROJECT, .level = PROJECT_TRUSTED };
+    int n = 0;
+    if (!run_options()->bare && (run_options()->sources & SETTINGS_PROJECT)) scan_place(&c, project, ".claude/agents");
+    for (size_t i = 0; i < s.n; i++) n += mode_loosens(s.v[i].mode);
+    agents_free(&s);
+    return n;
 }
 
 void agents_discover(AgentSet *s, const char *project, int level, Sb *problems) {

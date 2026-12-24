@@ -68,7 +68,8 @@ refused; an empty list is an agent without tools.
   `bypassPermissions` it has the mode of the session. Only in the default mode
   and in `dontAsk` its own `permissionMode` counts, and never
   `bypassPermissions` or `auto`.
-- A project that is not trusted cannot set a `permissionMode` other than `plan`
+- A project that is not trusted, or whose `.claude/` you did not agree to for
+  the files in there, cannot set a `permissionMode` other than `plan`
   and `dontAsk`, and its files cannot take the name of a built-in kind. Folders
   above a trusted one need trust of their own for that.
 - `AskUserQuestion` is never there, `ExitPlanMode` only with

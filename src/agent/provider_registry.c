@@ -2,6 +2,7 @@
 #include "provider_registry.h"
 
 #include <string.h>
+#include <strings.h>
 
 /* Model ids are catalog suggestions, not a hard-coded allowlist: the
  * provider accepts whatever id the endpoint serves. Availability is shown
@@ -61,6 +62,27 @@ const ProviderModel *provider_catalog_find(const char *spec) {
                 strcmp(c[i].model, slash + 1) == 0) return &c[i];
     }
     return NULL;
+}
+
+int provider_model_alias(const char *spec) {
+    static const char *const ALIASES[] = { "opus", "sonnet", "haiku", "fable", NULL };
+    for (int i = 0; ALIASES[i]; i++) if (!strcasecmp(spec, ALIASES[i])) return 1;
+    return 0;
+}
+
+const char *provider_alias_model(const char *provider, const char *alias) {
+    size_t n = 0;
+    const ProviderModel *c = provider_catalog(&n);
+    for (size_t i = 0; i < n; i++)
+        if (!strcmp(c[i].provider, provider) && strcasestr(c[i].model, alias)) return c[i].model;
+    return NULL;
+}
+
+const char *provider_claude_model(const char *provider, const char *spec) {
+    if (strcmp(provider, "anthropic")) return NULL;
+    if (provider_model_alias(spec)) return provider_alias_model(provider, spec);
+    /* "opusplan" and "...[1m]" say more than a name */
+    return !strncmp(spec, "claude-", 7) && !strchr(spec, '[') ? spec : NULL;
 }
 
 const ProviderModel *provider_catalog_match(const char *provider, const char *model) {

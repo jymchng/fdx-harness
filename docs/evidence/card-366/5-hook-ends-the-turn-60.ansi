@@ -1,0 +1,3 @@
+$ fdx -p
+fdx: Stopped by a hook: no changes on a Friday
+exit 0
