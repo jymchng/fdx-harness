@@ -570,7 +570,9 @@ static int is_mcp_tool(const char *name) {
 static int plan_refuse(EngCtx *c, const char *name, const char *p,
                        const char *title, char **out, size_t *outlen, int *fail) {
     Agent *a = c->a;
-    const char *msg = "plan mode: read-only; present a plan with ExitPlanMode";
+    const char *msg = c->cfg->print_mode
+        ? "plan mode: read-only; nobody can approve a plan in this run, so give it as your answer"
+        : "plan mode: read-only; present a plan with ExitPlanMode";
     *fail = 1;
     *out = xstrdup(msg);
     *outlen = strlen(*out);

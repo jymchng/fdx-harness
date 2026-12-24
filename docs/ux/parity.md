@@ -145,7 +145,7 @@ are set with `fdx auth`.
 | `--output-format`, `--input-format` | partly | see [Output of -p](#output-of--p) |
 | `--max-turns` | same | `test_headless` |
 | `--allowedTools`, `--disallowedTools`, `--allowed-tools`, `--disallowed-tools` | partly | see card 373 |
-| `--permission-mode` | partly | all six modes and `manual` (`src/ux.c:2177`); with `fdx -p`, `plan` refuses writes but the agent is not told that it plans |
+| `--permission-mode` | same | all six modes and `manual`, also with `fdx -p` (`tests/test_print_mode.py`) |
 | `--dangerously-skip-permissions` | partly | destructive commands still ask; meant so |
 | `--continue`, `--resume` | partly | as above |
 | `--session-id` | partly | 8 hex digits, only with `-p`; run: a UUID is refused, exit code 2 |

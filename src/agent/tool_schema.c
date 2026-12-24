@@ -224,10 +224,14 @@ static void add_decl(JVal *arr, const char *name, const char *description,
     j_arr_add(arr, decl);
 }
 
-JVal *tool_schema_build(int anthropic) {
+JVal *tool_schema_build(int anthropic) { return tool_schema_build_for(anthropic, 0); }
+
+JVal *tool_schema_build_for(int anthropic, int print_mode) {
     JVal *arr = j_arr();
     for (size_t i = 0; i < NTOOLS; i++) {
         const ToolDecl *d = &TOOLS[i];
+        if (print_mode && (!strcmp(d->name, "AskUserQuestion") || !strcmp(d->name, "ExitPlanMode")))
+            continue;
         add_decl(arr, d->name, d->description,
                  j_parse(d->schema, strlen(d->schema)), anthropic);
     }
