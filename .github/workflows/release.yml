@@ -63,6 +63,7 @@ jobs:
     needs: patch
     if: needs.patch.outputs.tag != ''
     strategy:
+      fail-fast: false # a platform that does not build must not take the files of the other
       matrix:
         include:
           - os: ubuntu-latest
