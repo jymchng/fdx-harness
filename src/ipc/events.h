@@ -25,6 +25,10 @@ long  evlog_publish(FdxEventLog *l, const char *event, JVal *payload, char **jso
 char **evlog_since(const FdxEventLog *l, long after_seq, size_t *n_out);
 long  evlog_last_seq(const FdxEventLog *l);
 
+/* 1 for the small events that say how a turn stands. Others may be dropped for a
+ * client that falls behind; without one of these it would wait for ever. */
+int   event_must_arrive(const char *event);
+
 /* Payload for the "session.theme_changed" event: {theme, override}. */
 JVal *theme_event_payload(const char *theme, int override);
 

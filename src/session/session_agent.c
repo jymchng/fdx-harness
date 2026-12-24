@@ -334,6 +334,13 @@ static char *wrap_sender(const char *body, const char *from, const char *reply_t
     return b.s;
 }
 
+/* Publishes a status other than the last one. A new turn is announced as it
+ * begins: the pump looks at the status now and then, so a short turn could
+ * begin and end unseen, and a client could not tell its end from the status
+ * of the turn before. */
+static void status_changed(FdxSession *s, AgentStatus st);
+static void pump_status(FdxSession *s);
+
 /* All agents share one file, so writing it needs all of them to hold still.
  * Another agent's thread may hold its lock for a moment, or wait for the
  * storage: never block on it, try again. */
@@ -391,6 +398,7 @@ static void accept_prompt(FdxSession *s, const char *display, const char *prompt
     if (busy) {
         *queued = 1;
     } else {
+        pump_status(s);                /* the end of the turn before, if still untold */
         start_turn(s);
     }
     log_msg(LOG_INFO, "user message accepted (queued=%d)", *queued);
@@ -404,6 +412,7 @@ static void accept_prompt(FdxSession *s, const char *display, const char *prompt
     }
     j_obj_set(pl, "queued", j_bool(*queued));
     sess_publish(s, "agent.user_message", pl);
+    if (!busy) status_changed(s, AG_WORKING);
     sess_sync_state(s);
 }
 
@@ -638,7 +647,11 @@ static void pump_status(FdxSession *s) {
     pthread_mutex_lock(&a->mx);
     AgentStatus st = a->status;
     pthread_mutex_unlock(&a->mx);
+    status_changed(s, st);
+}
 
+static void status_changed(FdxSession *s, AgentStatus st) {
+    Agent *a = s->agent;
     if (st == status_sent) return;
     status_sent = st;
 
@@ -768,6 +781,7 @@ static JVal *approval_payload(const Agent *a, const Approval *req) {
     j_obj_set(pl, "destructive", j_bool(req->destructive));
     if (req->by_rule) j_obj_set(pl, "by_rule", j_bool(1));
     if (a->mgr->cfg && a->mgr->cfg->perm_disable_bypass) j_obj_set(pl, "no_bypass", j_bool(1));
+    if (a->mgr->cfg && a->mgr->cfg->perm_disable_auto) j_obj_set(pl, "no_auto", j_bool(1));
     j_obj_set(pl, "kind", j_str(req->kind[0] ? req->kind : "tool"));
     if (req->plan) j_obj_set(pl, "plan", j_str(req->plan));
     return pl;

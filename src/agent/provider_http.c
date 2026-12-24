@@ -1661,9 +1661,10 @@ static void maybe_autocompact(HttpCtx *h, AgentOps *ops) {
         long a = (long)j_as_long(j_obj_get(stats, "after_tokens"), 0);
         char line[256];
         int n = snprintf(line, sizeof line,
-                         "\n(Context auto-compacted at %d%%: %ld -> %ld tokens.)\n",
+                         "\n" FDX_COMPACT_NOTE " at %d%%: %ld -> %ld tokens.)\n",
                          h->cfg.autocompact_pct, b, a);
         ops->text(ops->ud, line, (size_t)n);
+        if (ops->brk) ops->brk(ops->ud);      /* it is no part of the answer */
         log_msg(LOG_INFO, "context auto-compacted: %ld -> %ld tokens", b, a);
     } else if (j_as_str(j_obj_get(stats, "error"), "")[0]) {
         log_msg(LOG_INFO, "context auto-compaction skipped: %s",
@@ -1678,7 +1679,7 @@ static void maybe_autocompact(HttpCtx *h, AgentOps *ops) {
  * provider's prompt cache useless. Never called in the middle of a prompt. */
 static void refresh_tools(HttpCtx *h, AgentOps *ops) {
     int anthropic = h->dialect == PROV_DIALECT_ANTHROPIC;
-    JVal *ntools = tool_schema_build_for(anthropic, h->cfg.print_mode);
+    JVal *ntools = tool_schema_build_for(anthropic, h->cfg.print_mode || h->cfg.perm_deny_prompts);
     JVal *mcp = ops->mcp_tools ? ops->mcp_tools(ops->ud) : NULL;
     if (mcp) tool_schema_add_mcp(ntools, mcp, anthropic);
     j_free(mcp);

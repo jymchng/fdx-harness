@@ -1,0 +1,44 @@
+/* fdx - cli.h: the command line of `fdx`.
+ *
+ * One table (src/cli.c) says which options exist, what they take and where
+ * they work. Nothing is ignored: an option that is unknown, not supported
+ * yet or used where it has no effect ends the program with exit code 2. */
+#ifndef FDX_CLI_H
+#define FDX_CLI_H
+
+#include "util.h"
+
+typedef struct {
+    int help, version;
+    int print;                    /* -p: answer and exit */
+    int want_continue, resume, fork;
+    int verbose;
+    const char *resume_ref;       /* session id, UUID or name; NULL = picker */
+    const char *session_id;       /* 8 hex characters or a UUID */
+    const char *name;
+    const char *model;
+    const char *permission_mode;
+    const char *output_format, *input_format;
+    int max_turns;                /* 0 = no limit */
+    Sb allowed, disallowed;       /* comma separated tool rules */
+    Sb add_dirs;                  /* folders of --add-dir, resolved, one a line */
+    const char *dir;              /* existing folder given as argument */
+    const char *prompt;           /* first message, or NULL */
+} CliArgs;
+
+/* Parse `fdx [options] [folder] [prompt]`. 0 = go on; otherwise the message
+ * has been printed and the result is the exit code. */
+int  cli_parse(int argc, char **argv, CliArgs *out);
+void cli_args_free(CliArgs *a);
+
+/* `fdx <command> ...`: argv[0] is the command. Refuses options the command
+ * does not have and splits --name=value into two arguments. 0 = go on with
+ * argc and argv replaced; 2 = message printed. *help is set for --help. */
+int  cli_command_args(int *argc, char ***argv, int *help);
+
+/* 1 when word is a command of fdx; 0 when it is not. A command of Claude Code
+ * that fdx does not have is -1 and a message is printed: it must not become a
+ * prompt. */
+int  cli_is_command(const char *word);
+
+#endif

@@ -388,6 +388,76 @@ int main(void) {
     CHECK(rc == 0);
     CHECK(strstr(out, "\"session_id\":\"deadbeef\"") != NULL);
 
+    /* ---- 3g2. UUID, name, fork ---- */
+    {
+        const char *uuid = "abcdef01-2345-4678-9abc-def012345678";
+#define RUN(...) do { \
+            char args[1024]; \
+            snprintf(args, sizeof args, __VA_ARGS__); \
+            snprintf(cmd, sizeof cmd, "cd %s && %s %s %s", proj, env, fdx, args); \
+            run_cmd(cmd, out, sizeof out, &rc); \
+        } while (0)
+        /* like CHECK, and says what fdx said */
+#define RAN(cond) do { \
+            CHECK(cond); \
+            if (!(cond)) { \
+                char *why = read_file(errfile); \
+                fprintf(stderr, "  rc %d, out: %.300s\n  err: %.600s\n", rc, out, why); \
+                free(why); \
+            } \
+        } while (0)
+        RUN("-p --output-format json --session-id %s --name 'the plan' 'remember alpha'", uuid);
+        RAN(rc == 0);
+        RAN(strstr(out, "\"session_id\":\"abcdef01\"") != NULL);
+        /* the same UUID and the name find it again */
+        RUN("-p more --output-format json -r %s", uuid);
+        RAN(rc == 0 && strstr(out, "\"session_id\":\"abcdef01\"") != NULL);
+        RUN("-p more --output-format json --resume 'the plan'");
+        RAN(rc == 0 && strstr(out, "\"session_id\":\"abcdef01\"") != NULL);
+        /* another UUID with the same beginning is another session */
+        RUN("-p more --session-id abcdef01-0000-4000-8000-000000000000");
+        RAN(rc == 1);
+        RUN("-p more -r 'no such name'");
+        RAN(rc == 2);
+        /* a fork has an id of its own and leaves the original alone */
+        RUN("-p forked --output-format json -r abcdef01 --fork-session --session-id f0f0f0f0");
+        RAN(rc == 0 && strstr(out, "\"session_id\":\"f0f0f0f0\"") != NULL);
+        RUN("-p forked -r abcdef01 --fork-session --session-id f0f0f0f0");
+        RAN(rc == 1);                          /* taken */
+    }
+
+    /* ---- 3g3. no option is ignored ---- */
+    {
+        static const char *const bad[] = {
+            "-p hello --nonsense", "-p hello --max-budget-usd 1", "-p hello --tools Read",
+            "-p hello --safe-mode", "-p hello --strict-mcp-config",
+            "-p hello --disallowed-tools 'Bash(rm'",
+            "-p hello --input-format stream-json </dev/null",
+            "session list --nonsense", "runtime info --json", "agents --nonsense",
+            "mcp list --nonsense", "auth list --nonsense", "trust status --nonsense",
+            "doctor --nonsense", "update --nonsense", "task list deadbeef --nonsense",
+        };
+        for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+            RUN("%s", bad[i]);
+            if (rc != 2) fprintf(stderr, "  rc %d for: fdx %s\n", rc, bad[i]);
+            RAN(rc == 2 && !out[0]);
+        }
+        RUN("-v");
+        RAN(rc == 0 && !strncmp(out, "fdx ", 4));
+        RUN("doctor");
+        RAN(rc == 0 && strstr(out, "runtime directory present") != NULL);
+        RAN(strstr(out, "provider: mock") != NULL);
+        RUN("session create --model mock/other-model --permission-mode plan --json");
+        const char *made = strstr(out, "\"id\":\"");
+        RAN(rc == 0 && made != NULL);
+        if (made) {
+            char id[9];
+            snprintf(id, sizeof id, "%.8s", made + 6);
+            RUN("session stop %s", id);
+            RAN(rc == 0);
+        }
+    }
+
     /* ---- 3h. bad input-format is a usage error ---- */
     snprintf(cmd, sizeof cmd,
              "cd %s && %s %s -p hello --input-format bogus", proj, env, fdx);

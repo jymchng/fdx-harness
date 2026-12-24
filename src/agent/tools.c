@@ -166,6 +166,7 @@ ToolResult tool_list_dir(const char *root, const char *rel) {
         sb_add(&out, names[i]);
         sb_addch(&out, '\n');
     }
+    if (!n) sb_add(&out, "(empty directory)\n");
     if (n > shown) sb_addf(&out, "(%zu more entries)\n", n - shown);
     fs_free_list(names, n);
     return tr_ok(out.s);

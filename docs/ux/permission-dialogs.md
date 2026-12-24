@@ -19,7 +19,9 @@ flag values `[OBSERVED --help]`; fdx code `src/permissions.c`,
   four in the observed order (`manual -> accept edits -> plan -> auto`),
   and the other two are reachable with `--permission-mode`, the
   `permissions.defaultMode` setting or `/permissions mode <name>`.
-  `permissions.disableBypassPermissionsMode: "disable"` refuses bypass.
+  `permissions.disableBypassPermissionsMode: "disable"` refuses bypass,
+  `disableAutoMode: "disable"` auto (the cycle skips it, and the card has no
+  "switch to auto mode").
 - Rule evaluation: **deny → ask → allow**, first match wins; rules
   `Tool` or `Tool(specifier)`, wildcards `Bash(npm run *)`,
   `WebFetch(domain:example.com)`, `mcp__*`.

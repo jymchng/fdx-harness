@@ -331,6 +331,18 @@ static void test_web_long(void) {
     free(path); free(old); free(curl);
 }
 
+/* an empty folder is readable: it has nothing in it */
+static void test_list_empty_dir(void) {
+    char sub[256];
+    snprintf(sub, sizeof sub, "%s/nothing", dir);
+    CHECK(mkdir(sub, 0700) == 0);
+    ToolResult t = tool_list_dir(dir, "nothing");
+    CHECK(t.ok);
+    CHECK(t.out && strstr(t.out, "empty") != NULL);
+    tr_free(&t);
+    rmdir(sub);
+}
+
 /* One fetch; what the stand-in curl was started with is left in *args. */
 static ToolResult fetch(const char *log, const char *url, char **args) {
     size_t n = 0;
@@ -765,6 +777,7 @@ int main(void) {
     test_fds();
     test_search();
     test_arguments();
+    test_list_empty_dir();
     char cmd[300];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
     if (system(cmd) != 0) fails++;

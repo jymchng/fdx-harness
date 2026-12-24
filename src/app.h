@@ -440,13 +440,32 @@ typedef struct {
     char rewind_note[256];
 
     char *attach_id;                 /* fdx session attach <id> */
+
+    /* what the command line asked for; each is used up once */
+    char *start_prompt;              /* first message (owned) */
+    const char *start_name;          /* --name */
+    const char *start_id;            /* id for a new or forked session */
+    const char *start_mode;          /* --permission-mode, for a live session */
+    int start_new;                   /* start a session even without a prompt */
+    int start_fork;                  /* the picker opens a copy */
+    int start_resumed;               /* the options are for a resumed session */
+    int start_model;                 /* --model was given; cfg already has it */
 } App;
 
+const char *app_start_refused(const App *ap);   /* why the settings forbid to start, or NULL */
 void app_rules_at_start(App *ap); /* names the permission rules that are not understood */
 int app_simulated(const App *ap); /* the built-in simulator answers, unasked */
 int app_run(App *ap);            /* returns process exit code */
 /* give a session that was just opened the folders of --add-dir */
 void app_add_start_dirs(App *ap, TuiSession *t);
+/* What `/model X` and `--model X` mean: resolve spec against the catalog and
+ * the configured providers, store it in c and in the environment that sessions
+ * started from here inherit. */
+void app_choose_model(Config *c, const char *spec);
+/* /doctor and `fdx doctor`: one finding per line, no newline at the end */
+void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *runtime_dir, int sessions);
+/* the resume picker with a filter already typed */
+void app_open_resume_picker_for(App *ap, const char *name);
 int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt);
 void app_do_command(App *ap, const char *line);
 void app_build_command_popup(App *ap);

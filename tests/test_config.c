@@ -126,9 +126,67 @@ static void test_added_dirs_and_deny_list(void) {
     free(keep);
 }
 
+/* What restricts is followed or named; a project adds to it and lifts nothing. */
+static void test_restrictions(void) {
+    static const struct { const char *user, *project, *report; } CASES[] = {
+        { "{}", "{\"theme\":\"mono\",\"availableModels\":null,\"maxEffortLevel\":\"max\",\"deniedModels\":[],"
+          "\"sandbox\":{\"enabled\":false},\"skillOverrides\":{\"a\":\"on\"},\"crossSessionInbound\":\"accept\"}", "" },
+        { "{\"availableModels\":[],\"requiredMinimumVersion\":\"3\"}", "{\"skillOverrides\":{\"a\":\"on\",\"b\":\"off\"}}",
+          "availableModels (~/s.json): |requiredMinimumVersion (~/s.json): |skillOverrides (/tmp/" },
+        { "{\"sandbox\":{\"enabled\":true}}", "{\"sandbox\":{\"enabled\":false}}", "sandbox.enabled (~/s.json): " },
+        { "{\"autoMode\":{\"hard_deny\":[\"x\"]}}", "{\"autoMode\":7}", "autoMode.hard_deny (~/s.json): " },
+        { "{\"disableAutoMode\":\"disable\"}", "{\"disableAutoMode\":\"no\"}", "" },
+    };
+    char *keep = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
+    char home[] = "/tmp/fdx_restrict_XXXXXX", user[64], dir[64], proj[128];
+    CHECK(mkdtemp(home) != NULL);
+    setenv("HOME", home, 1);
+    snprintf(user, sizeof user, "%s/s.json", home);
+    snprintf(dir, sizeof dir, "/tmp/%s_p", home + 5);
+    snprintf(proj, sizeof proj, "%s/.fdx", dir);
+    mkdir(dir, 0700);
+    mkdir(proj, 0700);
+    snprintf(proj, sizeof proj, "%s/.fdx/settings.json", dir);
+    static Config c;
+#define LOAD(USER, PROJECT) do { \
+        fs_write_file(user, USER, strlen(USER)); fs_write_file(proj, PROJECT, strlen(PROJECT)); \
+        setenv("FDX_SETTINGS", user, 1); config_defaults(&c); \
+        config_load_settings(&c, dir, PROJECT_UNTRUSTED); } while (0)
+    for (size_t i = 0; i < sizeof CASES / sizeof *CASES; i++) {
+        LOAD(CASES[i].user, CASES[i].project);
+        Sb out; sb_init(&out);
+        int n = config_unread_report(&c, &out), want = 0;
+        char names[256];
+        snprintf(names, sizeof names, "%s", CASES[i].report);
+        for (char *w = strtok(names, "|"); w; w = strtok(NULL, "|"), want++)
+            CHECK(out.s && strstr(out.s, w));
+        if (n != want) { fprintf(stderr, "restrictions %zu: %d, not %d:\n%s", i, n, want, out.s ? out.s : ""); fails++; }
+        sb_free(&out);
+    }
+    CHECK(c.perm_disable_auto == 1);
+    LOAD("{}", "{\"permissions\":{\"disableAutoMode\":\"disable\",\"denyInsteadOfPrompting\":true,"
+               "\"blockReadsOutsideWorkingDirectories\":true,\"blockWritesOutsideWorkingDirectories\":true}}");
+    CHECK(c.perm_disable_auto && c.perm_block_reads && c.perm_block_writes);
+    CHECK(!c.perm_deny_prompts);              /* only the person says so */
+    LOAD("{\"permissions\":{\"denyInsteadOfPrompting\":true,\"blockReadsOutsideWorkingDirectories\":true}}",
+         "{\"permissions\":{\"denyInsteadOfPrompting\":false,\"blockReadsOutsideWorkingDirectories\":false}}");
+    CHECK(c.perm_deny_prompts && c.perm_block_reads && !c.perm_disable_auto);
+    CHECK(config_start_refused(&c) == NULL);
+    LOAD("{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true}}", "{\"sandbox\":{\"failIfUnavailable\":false}}");
+    CHECK(config_start_refused(&c) != NULL);
+#undef LOAD
+    unlink(user); unlink(proj);
+    snprintf(proj, sizeof proj, "%s/.fdx", dir);
+    rmdir(proj); rmdir(dir); rmdir(home);
+    unsetenv("FDX_SETTINGS");
+    if (keep) setenv("HOME", keep, 1);
+    free(keep);
+}
+
 int main(void) {
     test_added_dirs_and_deny_list();
     test_project_level();
+    test_restrictions();
     /* defaults */
     Config c;
     config_defaults(&c);

@@ -1,0 +1,37 @@
+FAIL prompt in ['one', '-p'] 2 '' 'fdx: empty prompt\n'
+FAIL prompt in ['-p', '--output-format', 'text', 'one'] 2 '' 'fdx: empty prompt\n'
+FAIL prompt in ['-p', '--', 'one'] 2 '' 'fdx: empty prompt\n'
+FAIL refused: ['-p', 'one', '--no-such'] 0 'answer to <one>\n' ''
+FAIL refused: ['-p', 'one', 'two'] 0 'answer to <one>\n' ''
+FAIL refused: ['-p', 'one', '--resume', 'no such id'] 0 'answer to <one>\n' ''
+FAIL --model 0 '{"type":"system","subtype":"init","session_id":"4cdb4929","cwd":"/tmp/fdx-print/proj","model":"fdx","permissionMode":"dontAsk","tools":["Bash","Read","Write","Edit","Glob","Grep","LS","Agent","TaskOutput"
+FAILED arguments
+FAIL prompt and stdin together 0 'answer to <explain>\n' ''
+FAIL a silent pipe is not waited for 0 'answer to <alone>\n' ''
+FAIL more than 10 MB 0 'answer to <explain>\n' ''
+FAILED piped
+FAIL resume: KeyError('uuid')
+FAILED resume
+FAIL a turn in a live session 2 '' 'fdx: empty prompt\n'
+FAILED live_session
+FAIL SIGTERM ends the run with 143 -15
+FAIL SIGTERM leaves nothing behind (hi) ['2299740 fdx-session --id 29a47e49 --project /tmp/fdx-print/proj --runtime-dir /tmp/fdx-print/rt --print']
+FAIL SIGHUP ends the run with 129 -1
+FAIL SIGHUP leaves nothing behind (hi) ['2299740 fdx-session --id 29a47e49 --project /tmp/fdx-print/proj --runtime-dir /tmp/fdx-print/rt --print', '2299987 fdx-session --id 59159360 --project /tmp/fdx-print/proj --runtim
+FAIL SIGTERM ends the run with 143 -15
+FAIL SIGTERM leaves nothing behind (call: bash {"command":"sleep 4317"}) ['2299740 fdx-session --id 29a47e49 --project /tmp/fdx-print/proj --runtime-dir /tmp/fdx-print/rt --print', '2299987 fdx-session --id 59159360 --pr
+FAIL SIGINT leaves nothing behind (call: bash {"command":"sleep 4317"}) ['2299740 fdx-session --id 29a47e49 --project /tmp/fdx-print/proj --runtime-dir /tmp/fdx-print/rt --print', '2299987 fdx-session --id 59159360 --pro
+FAIL Ctrl+C while it starts -2 ['2299740 fdx-session --id 29a47e49 --project /tmp/fdx-print/proj --runtime-dir /tmp/fdx-print/rt --print', '2299987 fdx-session --id 59159360 --project /tmp/fdx-print/proj --runtime-dir /t
+FAIL a killed fdx -p leaves no session for good ['2299740 fdx-session --id 29a47e49 --project /tmp/fdx-print/proj --runtime-dir /tmp/fdx-print/rt --print', '2299987 fdx-session --id 59159360 --project /tmp/fdx-print/proj
+FAILED signals
+FAIL an error of the API 1 {'type': 'result', 'subtype': 'error_during_execution', 'result': "\nHTTP 401: the stand-in says 401\nThe endpoint refused the API key for provider 'openai'. Run `fdx auth set openai` or set OP
+FAIL timeout 1 {'type': 'result', 'subtype': 'error_during_execution', 'result': '', 'session_id': 'ce13e1e7', 'is_error': True, 'usage': {'input_tokens': 0, 'output_tokens': 0}, 'num_turns': 1}
+FAILED failures
+FAIL output to a full disk 0 ''
+FAIL nobody reads the output -9 ['2301889 fdx-session --id e0c25297 --project /tmp/fdx-print/proj --runtime-dir /tmp/fdx-print/rt --print']
+FAILED lost_output
+FAIL servers that need 6.5 s to start 1 '' '11:53:16.446 ERROR spawn: session 4e5d0efa not ready after 10000 ms; killed\nfdx: session creation failed: timed out waiting for the session to start\n'
+FAIL MCP_TIMEOUT 1 '' '11:53:26.451 ERROR spawn: session d5a383c1 not ready after 10000 ms; killed\nfdx: session creation failed: timed out waiting for the session to start\n'
+FAIL 40,000 characters arrive whole 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n[MCP result trun
+FAIL a server that exits is started again 0 ['answer to <pid 2303860.>', "answer to <Error: MCP server 'a' did not answer>", "answer to <Error: MCP server 'a' is not connected>"] ''
+FAILED mcp

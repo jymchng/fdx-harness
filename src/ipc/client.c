@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #endif
 #include "ipc.h"
+#include "events.h"
 #include "../log.h"
 #include "../util.h"
 
@@ -93,13 +94,20 @@ void ipc_client_free(FdxIpcClient *c) {
 }
 
 static void ev_push(FdxIpcClient *c, const char *name, JVal *payload, long seq, size_t bytes) {
-    if (c->ev_count == FDX_CLIENT_EVENT_RING || c->ev_bytes + bytes > FDX_CLIENT_EVENT_BYTES) {
+    /* the new one is always kept, even when it alone is above the limit */
+    if (c->ev_count == FDX_CLIENT_EVENT_RING ||
+        (c->ev_count && c->ev_bytes + bytes > FDX_CLIENT_EVENT_BYTES)) {
         /* transient events may be dropped under pressure (PRD 10.4); the
          * client tracks the loss so the TUI can resync via snapshots */
-        PendEvent *old = &c->events[c->ev_head];
-        c->ev_bytes -= (size_t)old->bytes;
-        free(old->name);
-        j_free(old->payload);
+        size_t at = 0;                /* the oldest that may go */
+        while (at < c->ev_count && event_must_arrive(c->events[(c->ev_head + at) % c->ev_cap].name)) at++;
+        if (at == c->ev_count) at = 0;
+        PendEvent old = c->events[(c->ev_head + at) % c->ev_cap];
+        for (; at > 0; at--)
+            c->events[(c->ev_head + at) % c->ev_cap] = c->events[(c->ev_head + at - 1) % c->ev_cap];
+        c->ev_bytes -= (size_t)old.bytes;
+        free(old.name);
+        j_free(old.payload);
         c->ev_head = (c->ev_head + 1) % c->ev_cap;
         c->ev_count--;
         c->dropped_events++;

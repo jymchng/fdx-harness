@@ -1,0 +1,3 @@
+$ fdx "what is in this folder?"
+fdx: 'what is in this folder?' is not a directory
+$

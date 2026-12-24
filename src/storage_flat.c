@@ -357,3 +357,24 @@ int storage_list_sessions(const char *project_root, StoredSession **out, size_t 
     *n = nv;
     return (int)nv;
 }
+
+int storage_copy_session(const char *project_root, const char *from, const char *to) {
+    char *home = fs_home_dir();
+    unsigned long long h = (unsigned long long)hash_str(project_root);
+    char *src = xstrdupf("%s/.local/share/fdx/sessions/%016llx-%s.fdx", home, h, from);
+    char *dst = xstrdupf("%s/.local/share/fdx/sessions/%016llx-%s.fdx", home, h, to);
+    char *tmp = xstrdupf("%s.tmp", dst);
+    free(home);
+    char *data = NULL;
+    size_t len = 0;
+    int rc = -1;
+    if (fs_read_file(src, &data, &len) == 0) {
+        rc = fs_write_file(tmp, data, len) == 0 && rename(tmp, dst) == 0 ? 0 : -1;
+        if (rc != 0) remove(tmp);
+        free(data);
+    }
+    free(src);
+    free(dst);
+    free(tmp);
+    return rc;
+}

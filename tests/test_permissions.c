@@ -583,6 +583,60 @@ static void test_added_folders(void) {
     workdirs_clear();
 }
 
+static void test_outside(void) {
+    char root[] = "/tmp/fdx_outside_XXXXXX", path[128];
+    CHECK(mkdtemp(root) != NULL);
+    snprintf(path, sizeof path, "%s/sub", root); mkdir(path, 0700);
+    snprintf(path, sizeof path, "%s/.fdx", root); mkdir(path, 0700);
+    snprintf(path, sizeof path, "%s/.fdx/settings.json", root);
+    FILE *f = fopen(path, "w"); if (f) fclose(f);
+    snprintf(path, sizeof path, "%s/link", root); CHECK(symlink("/etc", path) == 0);
+    snprintf(path, sizeof path, "%s/other", root); CHECK(symlink(".fdx/settings.json", path) == 0);
+    static const char *const INSIDE[] = {
+        "", "ls", "cat a.c | head -5", "cd sub && cat ../a.c", "make -j2", "grep -r x . > /tmp/out",
+        "cat a.c 2>/dev/null", "wc < a.c", "cd sub", "echo /etc/passwd",
+    };
+    static const char *const OUTSIDE[] = {
+        "cat /etc/passwd", "cat ../x", "cat ~/.ssh/id", "head < /etc/passwd", "cat link/passwd", "cp /etc/passwd .",
+        "cat $HOME/x", "cat $(echo x)", "(cd sub; ls)", "cd && cat x", "cd / && ls", "cd sub && cd .. && ls",
+        "cd sub; cat ../../x", "grep -f/etc/x a.c", "ls; tail /var/log/x", "env cat /etc/passwd", "cd",
+    };
+    for (size_t i = 0; i < sizeof INSIDE / sizeof *INSIDE; i++)
+        if (perm_may_read_outside(root, INSIDE[i])) { fprintf(stderr, "outside? %s\n", INSIDE[i]); fails++; }
+    for (size_t i = 0; i < sizeof OUTSIDE / sizeof *OUTSIDE; i++)
+        if (!perm_may_read_outside(root, OUTSIDE[i])) { fprintf(stderr, "inside? %s\n", OUTSIDE[i]); fails++; }
+    CHECK(perm_is_settings_file(root, ".fdx/settings.json") && perm_is_settings_file(root, "sub/../.fdx/settings.local.json"));
+    CHECK(perm_is_settings_file(root, "x/.claude/settings.json") && perm_is_settings_file(root, "other"));
+    CHECK(!perm_is_settings_file(root, "settings.json") && !perm_is_settings_file(root, ".fdx/skills/a/SKILL.md"));
+    /* the person's own files, which an added folder brings into reach */
+    CHECK(perm_is_settings_file(root, "/h/.config/fdx/settings.json") && perm_is_settings_file(root, "/h/.config/fdx/config.toml") &&
+          perm_is_settings_file(root, "/h/.config/fdx/trust.json"));
+    CHECK(!perm_is_settings_file(root, "/h/.config/fdx/AGENTS.md") && !perm_is_settings_file(root, "/h/x.config/fdx/settings.json"));
+    snprintf(path, sizeof path, "%s/mine.json", root);
+    setenv("FDX_SETTINGS", path, 1);
+    CHECK(perm_is_settings_file(root, "mine.json") && !perm_is_settings_file(root, "sub/mine.json"));
+    unsetenv("FDX_SETTINGS");
+    /* a command that reads in an added folder reads in a working directory */
+    char lib[] = "/tmp/fdx_outside_lib_XXXXXX", cmd[160], err[400];
+    CHECK(mkdtemp(lib) != NULL);
+    for (int added = 0; added < 2; added++) {
+        if (added) CHECK(workdirs_add(root, lib, WORKDIR_SESSION, err, sizeof err) == 0);
+        snprintf(cmd, sizeof cmd, "cat %s/f", lib);
+        CHECK(perm_may_read_outside(root, cmd) == !added);
+        snprintf(cmd, sizeof cmd, "cd %s && cat f", lib);
+        CHECK(perm_may_read_outside(root, cmd) == !added);
+        snprintf(cmd, sizeof cmd, "cat %s/../f", lib);
+        CHECK(perm_may_read_outside(root, cmd));
+    }
+    workdirs_clear();
+    rmdir(lib);
+    static const char *const MADE[] = { "other", "link", ".fdx/settings.json", ".fdx", "sub", "" };
+    for (size_t i = 0; i < sizeof MADE / sizeof *MADE; i++) {
+        snprintf(path, sizeof path, "%s/%s", root, MADE[i]);
+        if (unlink(path) != 0) rmdir(path);
+    }
+}
+
 int main(void) {
     test_added_folders();
     {   /* a word of carriage returns at the end lies inside the text */
@@ -594,6 +648,7 @@ int main(void) {
     test_documented_rules();
     test_rule_problems();
     test_cd_rules();
+    test_outside();
     /* ---- rule syntax ---- */
     CHECK(config_perm_valid("Bash"));
     CHECK(config_perm_valid("*"));

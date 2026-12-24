@@ -1655,6 +1655,67 @@ int perm_reads_unasked(const Config *cfg, const char *root, const char *command)
     return ok;
 }
 
+int perm_may_read_outside(const char *root, const char *command) {
+    if (!command || !*command) return 0;
+    if (!root || !*root || strlen(command) > 10000) return 1;
+    ShellLine l;
+    shell_split(command, &l);
+    char *dir = leading_cd(&l, root);
+    int outside = l.opaque;
+    for (size_t i = 0; i < l.nr && !outside; i++)
+        outside = !l.r[i].write && strncmp(l.r[i].s, "/dev/", 5) &&
+                  (l.r[i].dyn || dir || !perm_path_inside(root, l.r[i].s));
+    for (size_t i = dir ? 1 : 0; i < l.n && !outside; i++) {
+        const ShellCmd *c = &l.c[i];
+        const char *cmd = c->nw ? c->w[0].s : "";
+        /* after another change of directory the words say too little */
+        if (!strcmp(cmd, "cd") || !strcmp(cmd, "pushd") || !strcmp(cmd, "popd"))
+            outside = i + 1 < l.n || c->nw < 2;
+        if (!outside) outside = !moved_inside(c, 1, root, dir, 0);
+    }
+    free(dir);
+    shell_line_free(&l);
+    return outside;
+}
+
+/* `dir` is the end of path[0..n) as whole pieces */
+static int ends_in(const char *path, size_t n, const char *dir) {
+    size_t d = strlen(dir);
+    return n > d && path[n - d - 1] == '/' && !strncasecmp(path + n - d, dir, d);
+}
+
+int perm_is_settings_file(const char *root, const char *path) {
+    if (!path || !*path || strlen(path) >= PATH_MAX) return 0;
+    char *full = path[0] == '/' ? xstrdup(path) : path_join(root ? root : ".", path);
+    char *leads = path_canonical(full);
+    int hit = 0;
+    for (int links = 0; links < 2 && !hit; links++) {       /* its name, then what it leads to */
+        if (links && !leads) break;
+        char *norm = path_normalize(links ? leads : full);
+        const char *base = strrchr(norm, '/');
+        size_t n = base ? (size_t)(base - norm) : 0;
+        if (base) {
+            int json = !strcasecmp(base, "/settings.json");
+            /* the person's own: in reach once their folder was added */
+            hit = ((json || !strcasecmp(base, "/settings.local.json")) &&
+                   (ends_in(norm, n, ".fdx") || ends_in(norm, n, ".claude"))) ||
+                  ((json || !strcasecmp(base, "/config.toml") || !strcasecmp(base, "/trust.json")) &&
+                   ends_in(norm, n, ".config/fdx"));
+        }
+        static const char *const NAMED[] = { "FDX_SETTINGS", "FDX_CONFIG", "FDX_TRUST_FILE" };
+        for (size_t i = 0; i < sizeof NAMED / sizeof *NAMED && !hit; i++) {
+            const char *env = getenv(NAMED[i]);
+            char *real = env && *env ? path_canonical(env) : NULL;
+            hit = real && !strcmp(real, norm);
+            free(real);
+        }
+        free(norm);
+    }
+    free(leads);
+    free(full);
+    return hit;
+}
+
 /* ---- Cd(path): where /cd may go ---- */
 
 /* the whole path, piece by piece: `*` is one piece, `**` any number */

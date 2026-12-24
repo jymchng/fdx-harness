@@ -4,6 +4,7 @@
 #endif
 #include "app.h"
 #include "auth.h"
+#include "cli.h"
 #include "headless.h"
 #include "render.h"
 #include "term.h"
@@ -101,30 +102,46 @@ static void usage(void) {
         "fdx " FDX_VERSION " - multi-session agentic coding runtime + execution engine\n"
         "\n"
         "Usage:\n"
-        "  fdx [project-dir]            open the TUI (Agents Hub of live sessions)\n"
-        "  fdx --continue               reopen the latest saved conversation here\n"
-        "  fdx --resume [<id>]          pick a saved conversation (or restore <id>)\n"
-        "  fdx -p [prompt] [options]  run turns headlessly and print the answer\n"
+        "  fdx [options] [project-dir] [prompt]\n"
+        "                               open the TUI; with a prompt, start with it.\n"
+        "                               An existing folder is the project; what follows\n"
+        "                               -- is always the prompt\n"
+        "  fdx -c, --continue [prompt]  reopen the latest saved conversation here\n"
+        "  fdx -r, --resume [<id|name> [prompt]]\n"
+        "                               reopen a saved conversation, or pick one\n"
+        "  fdx -p, --print [prompt]     run turns headlessly and print the answer\n"
+        "                               (prompt from stdin when omitted or '-';\n"
+        "                               with both, stdin is added to the prompt)\n"
+        "\n"
+        "Options (an unknown one is an error):\n"
+        "      --model <model>          model for this run (provider/model works too)\n"
+        "  -n, --name <name>            name of the session\n"
+        "      --session-id <id>        id to start under: a UUID or 8 hex characters\n"
+        "      --add-dir <folders...>   more folders the tools may work in\n"
+        "      --fork-session           with -c or -r: go on in a copy\n"
+        "      --permission-mode <mode> manual|acceptEdits|plan|auto|dontAsk|bypassPermissions\n"
+        "      --dangerously-skip-permissions\n"
+        "                               same as --permission-mode bypassPermissions\n"
+        "  -v, --version                print the version\n"
+        "  -h, --help                   print this text\n"
+        "  only with -p:\n"
         "      --output-format text|json|stream-json   (default text)\n"
-        "      --input-format text|stream-json        stream-json reads NDJSON\n"
-        "                                            user messages from stdin\n"
-        "      --max-turns N                         cap the number of turns\n"
-        "      --add-dir <folders...>                more folders the tools may work in\n"
-        "      --allowed-tools <tools...>            auto-approve tool rules\n"
-        "      --disallowed-tools <tools...>         deny tool rules\n"
-        "      --permission-mode manual|acceptEdits|plan|auto|dontAsk|bypassPermissions\n"
-        "      --session-id <id> | --resume <id> | --continue\n"
-        "                                            continue a saved conversation\n"
-        "                               (prompt from stdin when omitted or '-')\n"
-        "  fdx --permission-mode <mode> start in manual|acceptEdits|plan|auto|dontAsk|bypassPermissions\n"
-        "  fdx --dangerously-skip-permissions  alias for --permission-mode bypassPermissions\n"
+        "      --input-format text|stream-json         stream-json reads NDJSON user\n"
+        "                                              messages from stdin\n"
+        "      --max-turns <n>          cap the number of prompts from stdin\n"
+        "      --allowed-tools <rules>  auto-approve tool rules\n"
+        "      --disallowed-tools <rules>\n"
+        "                               deny tool rules\n"
+        "\n"
+        "Commands:\n"
+        "  fdx doctor                   check the installation and settings\n"
         "  fdx session list [--json]    list discovered sessions\n"
         "  fdx agents [--json]          same listing under the reference's name\n"
         "  fdx mcp list|get [<name>] [--json]\n"
         "                               show the configured MCP servers (starts none)\n"
-        "  fdx session create [--project DIR] [--task \"...\"] [--json]\n"
-        "  fdx session spawn  [--project DIR] [--task \"...\"] [--json]\n"
-        "                               start a detached session (spawn = create)\n"
+        "  fdx session create [--project DIR] [--task \"...\"] [--model M]\n"
+        "                     [--permission-mode MODE] [--json]\n"
+        "                               start a detached session (also: session spawn)\n"
         "  fdx session attach <id>      open the TUI attached to a session\n"
         "  fdx session stop|kill|restart|inspect|logs <id> [-f] [-n N]\n"
         "  fdx runtime info             show runtime directory + discovery\n"
@@ -801,6 +818,16 @@ static int cmd_runtime_info(SessionManager *m) {
     return 0;
 }
 
+/* --model: provider and model as this project's sessions would resolve them,
+ * exported so that the ones started from here use them. */
+static const Config *use_model(const char *project, int untrusted_level, const char *spec) {
+    static Config cfg;
+    config_load(&cfg, NULL);
+    config_load_settings(&cfg, project, trust_is_trusted(project) ? PROJECT_TRUSTED : untrusted_level);
+    app_choose_model(&cfg, spec);
+    return &cfg;
+}
+
 static int cli_main(int argc, char **argv) {
     Config cfg;
     config_load(&cfg, NULL);
@@ -839,11 +866,14 @@ static int cli_main(int argc, char **argv) {
                 if (!strcmp(argv[i], "--json")) json = 1;
             rc = cmd_session_list(&mgr, json);
         } else if (!strcmp(action, "create") || !strcmp(action, "spawn")) {
-            const char *project = NULL, *task = NULL;
+            const char *project = NULL, *task = NULL, *model = NULL, *mode = NULL;
             int json = 0;
             for (int i = 2; i < argc; i++) {
                 if (!strcmp(argv[i], "--project") && i + 1 < argc) project = argv[++i];
                 else if (!strcmp(argv[i], "--task") && i + 1 < argc) task = argv[++i];
+                else if (!strcmp(argv[i], "--model") && i + 1 < argc) model = argv[++i];
+                else if (!strcmp(argv[i], "--permission-mode") && i + 1 < argc) mode = argv[++i];
+                else if (!strcmp(argv[i], "--dangerously-skip-permissions")) mode = "bypassPermissions";
                 else if (!strcmp(argv[i], "--json")) json = 1;
             }
             char pbuf[PATH_MAX];
@@ -859,6 +889,13 @@ static int cli_main(int argc, char **argv) {
             } else {
                 have_project = 1;
             }
+            if (mode && ux_mode_from_name(mode) < 0) {
+                fprintf(stderr, "fdx: unknown permission mode '%s'\n", mode);
+                rc = 2;
+                have_project = 0;
+            }
+            if (have_project && mode) setenv("FDX_PERMISSION_MODE", mode, 1);
+            if (have_project && model) use_model(pbuf, PROJECT_UNTRUSTED, model);
             if (have_project) rc = cmd_session_create(&mgr, pbuf, task, json);
         } else if (!strcmp(action, "stop")) {
             if (argc < 3) { fprintf(stderr, "usage: fdx session stop <id>\n"); rc = 2; }
@@ -966,8 +1003,55 @@ static void print_running_sessions(SessionManager *m, const Config *cfg) {
                cfg->idle_stop_seconds / 60);
 }
 
-static int tui_main(int argc, char **argv, const char *attach_id,
-                    const char *resume_id, int resume_picker, int want_continue) {
+/* Register user palettes, then apply the workspace/board/global theme. */
+static void load_theme(const Config *cfg, const char *workspace, const char *board) {
+    ux_theme_clear_custom();
+    for (int ci = 0; ci < cfg->ncustom_themes; ci++) {
+        char err[128];
+        if (ux_theme_add_custom(cfg->custom_themes[ci].name, cfg->custom_themes[ci].slot,
+                                err, sizeof err) != 0)
+            fprintf(stderr, "fdx: ignoring theme '%s': %s\n", cfg->custom_themes[ci].name, err);
+    }
+    char scope[96];
+    const char *theme = config_theme_resolve(cfg, workspace, board, scope, sizeof scope);
+    for (size_t ti = 0; ti < ux_theme_count(); ti++)
+        if (!strcmp(theme, ux_theme_name(ti))) ux_theme_set(ti);
+}
+
+/* `fdx doctor`: /doctor without a session */
+static int cmd_doctor(void) {
+    static Config cfg;
+    char cwd[PATH_MAX], root[PATH_MAX];
+    if (!getcwd(cwd, sizeof cwd) || !realpath(cwd, root)) snprintf(root, sizeof root, ".");
+    config_load(&cfg, NULL);
+    config_load_settings(&cfg, root, trust_is_trusted(root) ? PROJECT_TRUSTED : PROJECT_UNTRUSTED);
+    const char *ws = getenv("FDX_WORKSPACE_ID"), *board = getenv("FDX_BOARD_ID");
+    load_theme(&cfg, ws ? ws : "", board ? board : "");
+    SessionManager mgr;
+    int ok = smgr_init(&mgr, &cfg) == 0;
+    int live = 0;
+    if (ok) {
+        smgr_adopt(&mgr);
+        for (size_t i = 0; i < mgr.n; i++) live += mgr.v[i].responds != 0;
+    }
+    Sb b;
+    sb_init(&b);
+    app_doctor_text(&b, &cfg, &cfg, ok ? mgr.rt.base : "", live);
+    printf("%s\n", b.s);
+    sb_free(&b);
+    if (ok) smgr_free(&mgr);
+    return ok ? 0 : 1;
+}
+
+/* An error after the screen was taken over */
+static int start_failed(const char *what, const char *name) {
+    term_restore();
+    if (name) fprintf(stderr, "fdx: %s '%s'\n", what, name);
+    else fprintf(stderr, "fdx: %s\n", what);
+    return 1;
+}
+
+static int tui_main(const CliArgs *args, const char *attach_id) {
     if (term_init() != 0) {
         fprintf(stderr, "fdx needs an interactive terminal (tty) to run.\n");
         return 1;
@@ -991,6 +1075,10 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     }
     snprintf(ap.workspace_id, sizeof ap.workspace_id, "%s", getenv("FDX_WORKSPACE_ID") ? getenv("FDX_WORKSPACE_ID") : "");
     snprintf(ap.board_id, sizeof ap.board_id, "%s", getenv("FDX_BOARD_ID") ? getenv("FDX_BOARD_ID") : "");
+    if (args->model) {              /* the default of this run, as if configured */
+        app_choose_model(&ap.cfg, args->model);
+        ap.start_model = 1;
+    }
     snprintf(ap.launch_provider, sizeof ap.launch_provider, "%s", ap.cfg.provider);
     snprintf(ap.launch_model, sizeof ap.launch_model, "%s", ap.cfg.default_model);
     snprintf(ap.launch_base_url, sizeof ap.launch_base_url, "%s", ap.cfg.provider_base_url);
@@ -1002,6 +1090,10 @@ static int tui_main(int argc, char **argv, const char *attach_id,
             fprintf(stderr, "fdx: bypass permissions is disabled by settings; using manual\n");
             pm = UX_MODE_MANUAL;
         }
+        if (pm == UX_MODE_AUTO && ap.cfg.perm_disable_auto) {
+            fprintf(stderr, "fdx: auto mode is disabled by settings; using manual\n");
+            pm = UX_MODE_MANUAL;
+        }
         if (pm >= 0) ap.mode = (UxMode)pm;
         else if (ap.cfg.perm_default_mode[0] && strcmp(ap.cfg.perm_default_mode, "manual"))
             fprintf(stderr, "fdx: unknown permission mode '%s'; using manual\n",
@@ -1009,20 +1101,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     }
     if (!strcmp(ap.cfg.theme, "mono") || !strcmp(ap.cfg.theme, "none"))
         term_set_color(0);
-    /* Register user palettes before resolving the configured theme name. */
-    ux_theme_clear_custom();
-    for (int ci = 0; ci < ap.cfg.ncustom_themes; ci++) {
-        char err[128];
-        if (ux_theme_add_custom(ap.cfg.custom_themes[ci].name, ap.cfg.custom_themes[ci].slot,
-                                err, sizeof err) != 0)
-            fprintf(stderr, "fdx: ignoring theme '%s': %s\n", ap.cfg.custom_themes[ci].name, err);
-    }
-    /* Phase 4: apply the resolved workspace/board/global theme. */
-    char theme_scope[96];
-    const char *resolved_theme = config_theme_resolve(&ap.cfg, ap.workspace_id, ap.board_id,
-                                                      theme_scope, sizeof theme_scope);
-    for (size_t ti = 0; ti < ux_theme_count(); ti++)
-        if (!strcmp(resolved_theme, ux_theme_name(ti))) ux_theme_set(ti);
+    load_theme(&ap.cfg, ap.workspace_id, ap.board_id);
     ed_init(&ap.new_ed);
     ed_init(&ap.rename_ed);
     ed_init(&ap.hub_spawn_ed);
@@ -1045,14 +1124,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     sb_init(&ap.shell_out);
 
     char cwd[PATH_MAX], buf[PATH_MAX];
-    const char *rootarg = NULL;
-    for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--resume") || !strcmp(argv[i], "-r")) {
-            if (i + 1 < argc && session_id_valid(argv[i + 1])) i++;
-            continue;
-        }
-        if (argv[i][0] != '-') { rootarg = argv[i]; break; }
-    }
+    const char *rootarg = args->dir;
     if (rootarg) {
         if (!fs_is_dir(rootarg)) {
             term_restore();
@@ -1075,11 +1147,20 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     /* Workspace trust: the reference asks once per directory and exits on
      * No/Esc. Nothing in the project is opened before the answer. */
     int trust_ok = 1;
+    char wanted_id[FDX_SESSION_ID_LEN + 1];      /* outlives app_run() */
     if (!trust_is_trusted(ap.root)) {
         trust_ok = trust_prompt(&ap);
         if (!trust_ok) {
             ap.trust_declined = 1;
             ap.state = ST_EXIT;
+        }
+    }
+    if (trust_ok) {
+        const char *why = app_start_refused(&ap);
+        if (why) {
+            term_restore();
+            fprintf(stderr, "fdx: %s\n", why);
+            return 1;
         }
     }
     ap.attach_id = attach_id ? xstrdup(attach_id) : NULL;
@@ -1121,18 +1202,48 @@ static int tui_main(int argc, char **argv, const char *attach_id,
         app_add_start_dirs(&ap, t);
         ap.state = ST_CONVERSATION;
     } else if (trust_ok) {
-        /* --continue resolves to the most recent saved conversation */
-        char continue_id[64] = "";
-        const char *open_id = resume_id;
-        if (!open_id && want_continue) {
+        char found_id[FDX_SESSION_ID_LEN + 1] = "";
+        const char *open_id = NULL;
+        int ambiguous = 0;
+        if (args->resume_ref) {
+            int frc = smgr_find_ref(&ap.smgr, ap.root, args->resume_ref, found_id);
+            ambiguous = frc == SMGR_ERR_AMBIGUOUS;      /* the picker decides */
+            if (frc != SMGR_OK && !ambiguous)
+                return start_failed(smgr_strerror(frc), args->resume_ref);
+        } else if (args->want_continue) {
+            /* --continue resolves to the most recent saved conversation */
             StoredSession *v = NULL;
             size_t n = 0;
-            if (smgr_list_persisted(&ap.smgr, ap.root, &v, &n) > 0) {
-                snprintf(continue_id, sizeof continue_id, "%s", v[0].id);
-                open_id = continue_id;
-            }
+            if (smgr_list_persisted(&ap.smgr, ap.root, &v, &n) > 0)
+                snprintf(found_id, sizeof found_id, "%.8s", v[0].id);
             free(v);
+            if (!found_id[0])
+                return start_failed("no saved conversation to continue in this directory", NULL);
+        } else if (args->session_id && !args->resume) {
+            int frc = smgr_id_from_text(ap.root, args->session_id, found_id);
+            if (frc != SMGR_OK) return start_failed(smgr_strerror(frc), args->session_id);
+            smgr_note_uuid(ap.root, found_id, args->session_id);
+            if (!smgr_has_persisted(ap.root, found_id) &&
+                !app_session_by_id(&ap, found_id)) {     /* a new one */
+                snprintf(wanted_id, sizeof wanted_id, "%s", found_id);
+                ap.start_id = wanted_id;
+                ap.start_new = 1;
+                found_id[0] = 0;
+            }
         }
+        if (found_id[0]) {
+            open_id = found_id;
+            ap.start_resumed = 1;
+            if (args->fork) {
+                char copy[FDX_SESSION_ID_LEN + 1];
+                int frc = smgr_fork(ap.root, found_id, args->session_id, copy);
+                if (frc != SMGR_OK) return start_failed(smgr_strerror(frc), found_id);
+                memcpy(found_id, copy, sizeof found_id);
+            }
+        }
+        ap.start_prompt = args->prompt && *args->prompt ? xstrdup(args->prompt) : NULL;
+        ap.start_name = args->name;
+        ap.start_mode = args->permission_mode;
         if (open_id) {
             /* attach when live; otherwise reopen the same id so the session
              * process restores its persisted history (never a duplicate) */
@@ -1163,12 +1274,11 @@ static int tui_main(int argc, char **argv, const char *attach_id,
             ap.cur = t;
             app_add_start_dirs(&ap, t);
             ap.state = ST_CONVERSATION;
-        } else if (want_continue) {
-            term_restore();
-            fprintf(stderr, "fdx: no saved conversation to continue in this directory\n");
-            return 1;
-        } else if (resume_picker) {
-            app_open_resume_picker(&ap);
+        } else if (args->resume) {
+            ap.start_resumed = 1;
+            ap.start_fork = args->fork;
+            ap.start_id = args->session_id;
+            app_open_resume_picker_for(&ap, ambiguous ? args->resume_ref : NULL);
         } else {
             /* PRD 20.1: hub of discovered sessions; offer creation when none */
             ap.state = ST_AGENTS_HUB;
@@ -1220,6 +1330,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     free(ap.team_import_raw);
     free(ap.create_task);
     free(ap.resend);
+    free(ap.start_prompt);
     log_close();
     term_restore();
     if (ap.trust_declined)
@@ -1240,60 +1351,70 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     return rc;
 }
 
-/* append a tool-list value to a comma separated buffer */
-static void list_append(char *buf, size_t n, const char *v) {
-    size_t used = strlen(buf);
-    if (used && used + 1 < n) buf[used++] = ',';
-    if (v && *v) snprintf(buf + used, n - used, "%s", v);
+/* headless print mode (Claude-Code parity): fdx -p [prompt] [options]
+ * The prompt is optional: when it is omitted (or '-') it is read from stdin
+ * if stdin is piped, so `echo hi | fdx -p` works without a tty. */
+static int print_main(const CliArgs *a) {
+    HeadlessOpts o;
+    headless_opts_init(&o);
+    char cwd[PATH_MAX], proj[PATH_MAX];
+    if (!getcwd(cwd, sizeof cwd)) strcpy(cwd, ".");
+    if (!realpath(cwd, proj)) strcpy(proj, cwd);
+    if (a->output_format) o.format = a->output_format;
+    if (a->input_format) o.input_format = a->input_format;
+    o.max_turns = a->max_turns;
+    o.allowed_tools = a->allowed.len ? a->allowed.s : NULL;
+    o.disallowed_tools = a->disallowed.len ? a->disallowed.s : NULL;
+    o.permission_mode = a->permission_mode;
+    o.session_id = a->session_id;
+    o.resume_id = a->resume_ref;
+    o.continue_latest = a->want_continue || (a->resume && !a->resume_ref);
+    o.fork = a->fork;
+    o.name = a->name;
+    o.model = a->model ? use_model(proj, PROJECT_PRINT, a->model) : NULL;
+    return headless_main(proj, a->prompt, &o);
 }
 
-/* collect one or more values for a variadic list flag ("Bash Edit" or
- * "Bash,Edit"); returns the index of the last consumed argument */
-static int take_list(int argc, char **argv, int i, char *buf, size_t n) {
-    while (i + 1 < argc && argv[i + 1][0] != '-')
-        list_append(buf, n, argv[++i]);
-    return i;
-}
+/* fdx <command> ...: argv[0] is the command */
+static int run_command(int argc, char **argv) {
+    int help = 0;
+    int rc = cli_command_args(&argc, &argv, &help);
+    if (rc) return rc;
+    if (help) { usage(); return 0; }
+    const char *cmd = argv[0];
 
-static int int_arg(const char *s) {
-    if (!s || !*s) return -1;
-    char *end = NULL;
-    long v = strtol(s, &end, 10);
-    if ((end && *end) || v < 0 || v > 1000000) return -1;
-    return (int)v;
-}
-
-static int add_dir(Sb *all, const char *path) {
-    char real[PATH_MAX];
-    if (!realpath(path, real) || !fs_is_dir(real)) {
-        fprintf(stderr, "fdx: --add-dir: '%s' is not a directory\n", path);
-        return -1;
+    /* self-update needs no session runtime */
+    if (!strcmp(cmd, "update")) {
+        Config cfg;
+        config_load(&cfg, NULL);
+        return update_cli(argc - 1, argv + 1, FDX_VERSION, cfg.update_auto);
     }
-    sb_addf(all, "%s\n", real);
-    return 0;
-}
-
-/* --add-dir A B, up to the next option, or --add-dir=A: checked here, given to
- * the session through FDX_ADD_DIRS and taken out of argv. Returns the new argc,
- * -1 after an error message. */
-static int take_add_dirs(int argc, char **argv) {
-    int n = 1, bad = 0;
-    Sb all; sb_init(&all);
-    for (int i = 1; i < argc; i++) {
-        if (!strncmp(argv[i], "--add-dir=", 10)) {
-            bad |= add_dir(&all, argv[i] + 10);
-        } else if (!strcmp(argv[i], "--add-dir")) {
-            if (i + 1 == argc || argv[i + 1][0] == '-') {
-                fprintf(stderr, "fdx: --add-dir needs a folder\n");
-                bad = 1;
-            }
-            while (i + 1 < argc && argv[i + 1][0] != '-') bad |= add_dir(&all, argv[++i]);
-        } else argv[n++] = argv[i];
+    /* `fdx agents [--json]` is the reference's machine listing of live
+     * sessions; it is the session list under a friendlier name. */
+    if (!strcmp(cmd, "agents")) {
+        char *args[4] = { "session", "list", argc > 1 ? argv[1] : NULL, NULL };
+        if (argc > 2 || (argc == 2 && strcmp(argv[1], "--json"))) {
+            fprintf(stderr, "usage: fdx agents [--json]\n");
+            return 2;
+        }
+        return cli_main(argc + 1, args);
     }
-    if (all.len) setenv("FDX_ADD_DIRS", all.s, 1);
-    sb_free(&all);
-    argv[n < argc ? n : argc] = NULL;
-    return bad ? -1 : n;
+    if (!strcmp(cmd, "doctor")) {
+        if (argc > 1) { fprintf(stderr, "usage: fdx doctor\n"); return 2; }
+        return cmd_doctor();
+    }
+    if (!strcmp(cmd, "mcp")) return cmd_mcp(argc - 1, argv + 1);
+    if (!strcmp(cmd, "auth")) return auth_cli(argc, argv);     /* no session runtime needed */
+    if (!strcmp(cmd, "trust")) return trust_cli(argc, argv);
+
+    rc = cli_main(argc, argv);
+    if (rc == 3) {   /* attach: relaunch as TUI for an existing session */
+        if (argc < 3) { fprintf(stderr, "usage: fdx session attach <id>\n"); return 2; }
+        CliArgs none;
+        memset(&none, 0, sizeof none);
+        return tui_main(&none, argv[2]);
+    }
+    return rc;
 }
 
 int main(int argc, char **argv) {
@@ -1302,153 +1423,20 @@ int main(int argc, char **argv) {
     if (getenv("FDX_LOG_LEVEL") == NULL)
         log_set_level(LOG_WARN);   /* PRD 22: never flood the terminal */
 
-    argc = take_add_dirs(argc, argv);
-    if (argc < 0) return 2;
-    const char *resume_id = NULL;
-    int resume_picker = 0, want_continue = 0;
-    /* `fdx update` has a --help and a --version TAG of its own */
-    int is_update = argc >= 2 && !strcmp(argv[1], "update");
-    for (int i = 1; i < argc && !is_update; i++) {
-        if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(); return 0; }
-        else if (!strcmp(argv[i], "--version")) { printf("fdx " FDX_VERSION "\n"); return 0; }
-        else if (!strcmp(argv[i], "--continue") || !strcmp(argv[i], "-c")) {
-            want_continue = 1;
-        } else if (!strcmp(argv[i], "--resume") || !strcmp(argv[i], "-r")) {
-            resume_picker = 1;
-            if (i + 1 < argc && session_id_valid(argv[i + 1]))
-                resume_id = argv[++i];
-        } else if (!strncmp(argv[i], "--resume=", 9)) {
-            resume_picker = 1;
-            if (session_id_valid(argv[i] + 9)) resume_id = argv[i] + 9;
-        } else if (!strcmp(argv[i], "--dangerously-skip-permissions")) {
-            setenv("FDX_PERMISSION_MODE", "bypassPermissions", 1);
-        } else if (!strcmp(argv[i], "--permission-mode") && i + 1 < argc) {
-            setenv("FDX_PERMISSION_MODE", argv[++i], 1);
-        } else if (!strncmp(argv[i], "--permission-mode=", 18)) {
-            setenv("FDX_PERMISSION_MODE", argv[i] + 18, 1);
-        }
-    }
+    int command = argc >= 2 ? cli_is_command(argv[1]) : 0;
+    if (command < 0) return 2;
+    if (command) return run_command(argc - 1, argv + 1);
 
-    /* headless print mode (Claude-Code parity): fdx -p [prompt] [options]
-     * The prompt value is optional: when it is omitted (or '-') it is read from
-     * stdin if stdin is piped, so `echo hi | fdx -p` works without a tty. */
-    int print_mode = 0;
-    const char *print_prompt = NULL, *print_session_id = NULL;
-    HeadlessOpts hopts;
-    headless_opts_init(&hopts);
-    char allow_buf[4096] = "", deny_buf[4096] = "";
-    for (int i = 1; i < argc; i++) {
-        const char *a = argv[i];
-        if (!strcmp(a, "-p") || !strcmp(a, "--print")) {
-            print_mode = 1;
-            if (i + 1 < argc && (argv[i + 1][0] != '-' || !strcmp(argv[i + 1], "-")))
-                print_prompt = argv[++i];
-        } else if (!strncmp(a, "--print=", 8)) {
-            print_mode = 1;
-            print_prompt = a + 8;
-        } else if (!strcmp(a, "--output-format") && i + 1 < argc) {
-            hopts.format = argv[++i];
-        } else if (!strncmp(a, "--output-format=", 16)) {
-            hopts.format = a + 16;
-        } else if (!strcmp(a, "--input-format") && i + 1 < argc) {
-            hopts.input_format = argv[++i];
-        } else if (!strncmp(a, "--input-format=", 15)) {
-            hopts.input_format = a + 15;
-        } else if (!strcmp(a, "--max-turns") && i + 1 < argc) {
-            hopts.max_turns = int_arg(argv[++i]);
-        } else if (!strncmp(a, "--max-turns=", 12)) {
-            hopts.max_turns = int_arg(a + 12);
-        } else if (!strcmp(a, "--allowed-tools") || !strcmp(a, "--allowedTools")) {
-            i = take_list(argc, argv, i, allow_buf, sizeof allow_buf);
-        } else if (!strncmp(a, "--allowed-tools=", 16)) {
-            list_append(allow_buf, sizeof allow_buf, a + 16);
-        } else if (!strncmp(a, "--allowedTools=", 15)) {
-            list_append(allow_buf, sizeof allow_buf, a + 15);
-        } else if (!strcmp(a, "--disallowed-tools") || !strcmp(a, "--disallowedTools")) {
-            i = take_list(argc, argv, i, deny_buf, sizeof deny_buf);
-        } else if (!strncmp(a, "--disallowed-tools=", 19)) {
-            list_append(deny_buf, sizeof deny_buf, a + 19);
-        } else if (!strncmp(a, "--disallowedTools=", 18)) {
-            list_append(deny_buf, sizeof deny_buf, a + 18);
-        } else if (!strcmp(a, "--permission-mode") && i + 1 < argc) {
-            hopts.permission_mode = argv[++i];
-        } else if (!strcmp(a, "--permission-mode")) {
-            hopts.permission_mode = "";      /* no name: an error, not the default */
-        } else if (!strncmp(a, "--permission-mode=", 18)) {
-            hopts.permission_mode = a + 18;
-        } else if (!strcmp(a, "--dangerously-skip-permissions")) {
-            hopts.permission_mode = "bypassPermissions";
-        } else if (!strcmp(a, "--session-id") && i + 1 < argc) {
-            print_session_id = argv[++i];
-        } else if (!strncmp(a, "--session-id=", 13)) {
-            print_session_id = a + 13;
-        }
-    }
-    if (print_mode) {
-        hopts.allowed_tools = allow_buf[0] ? allow_buf : NULL;
-        hopts.disallowed_tools = deny_buf[0] ? deny_buf : NULL;
-        hopts.session_id = print_session_id;
-        hopts.resume_id = resume_id;
-        hopts.continue_latest = want_continue || (resume_picker && !resume_id);
-        if (hopts.max_turns < 0) {
-            fprintf(stderr, "fdx: --max-turns needs a non-negative number\n");
-            return 2;
-        }
-        char cwd[PATH_MAX], proj[PATH_MAX];
-        if (!getcwd(cwd, sizeof cwd)) strcpy(cwd, ".");
-        if (!realpath(cwd, proj)) strcpy(proj, cwd);
-        return headless_main(proj, print_prompt, &hopts);
-    }
-
-    /* self-update needs no session runtime */
-    if (is_update) {
-        Config cfg;
-        config_load(&cfg, NULL);
-        return update_cli(argc - 2, argv + 2, FDX_VERSION, cfg.update_auto);
-    }
-
-    /* `fdx agents [--json]` is the reference's machine listing of live
-     * sessions; it is the session list under a friendlier name. */
-    if (argc >= 2 && !strcmp(argv[1], "agents")) {
-        char *args[4] = { "session", "list", NULL, NULL };
-        int n = 2;
-        if (argc >= 3) {
-            if (argc > 3 || strcmp(argv[2], "--json")) {
-                fprintf(stderr, "usage: fdx agents [--json]\n");
-                return 2;
-            }
-            args[n++] = "--json";
-        }
-        return cli_main(n, args);
-    }
-    if (argc >= 2 && !strcmp(argv[1], "mcp"))
-        return cmd_mcp(argc - 2, argv + 2);
-
-    /* credential management needs no session runtime */
-    if (argc >= 2 && !strcmp(argv[1], "auth"))
-        return auth_cli(argc - 1, argv + 1);
-
-    /* workspace trust is a local sidecar, no session runtime needed */
-    if (argc >= 2 && !strcmp(argv[1], "trust"))
-        return trust_cli(argc - 1, argv + 1);
-
-    /* subcommands: fdx session ... / fdx runtime ... / engine groups */
-    static const char *groups[] = { "session", "runtime", "execution", "agent",
-                                    "task", "approval", "review", "integration",
-                                    "workspace", "tool", NULL };
-    int is_group = 0;
-    if (argc >= 2)
-        for (int i = 0; groups[i]; i++)
-            if (!strcmp(argv[1], groups[i])) { is_group = 1; break; }
-    if (is_group) {
-        int rc = cli_main(argc - 1, argv + 1);
-        if (rc == 3) {   /* attach: relaunch as TUI for an existing session */
-            if (argc < 4) { fprintf(stderr, "usage: fdx session attach <id>\n"); return 2; }
-            /* the id is a session id, not a project directory: pass no
-             * positional argument, let tui_main resolve the session */
-            return tui_main(1, argv, argv[3], NULL, 0, 0);
-        }
-        return rc;
-    }
-    return tui_main(argc, argv, NULL, resume_id, resume_picker, want_continue);
+    CliArgs a;
+    int rc = cli_parse(argc, argv, &a);
+    if (rc) { cli_args_free(&a); return rc; }
+    if (a.help) { usage(); return 0; }
+    if (a.version) { printf("fdx " FDX_VERSION "\n"); return 0; }
+    /* sessions started from here inherit it */
+    if (a.permission_mode) setenv("FDX_PERMISSION_MODE", a.permission_mode, 1);
+    /* the session takes these from it, see tui_add_env_dirs() */
+    if (a.add_dirs.len) setenv("FDX_ADD_DIRS", a.add_dirs.s, 1);
+    rc = a.print ? print_main(&a) : tui_main(&a, NULL);
+    cli_args_free(&a);
+    return rc;
 }

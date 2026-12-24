@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 47 suites
+make test          # all 48 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (47 entries).
+The suite list is the `TESTS` variable in the `Makefile` (48 entries).
 
 `make docs-check` verifies that the suite and visual-screen counts quoted in
 the docs match the `Makefile` and `tests/visual_capture.py`.
@@ -63,7 +63,9 @@ build for Macs is compiled and its signature checked there, not run; the
 ```sh
 make smoke      # PTY-driven UI flow with on-screen assertions, then @ picker, ! shell-mode, exit and theme hot-reload tests
 python3 tests/pty_hub_typing.py [name…]  # typed text is never lost or a shortcut; cut and simulated answers say so (part of smoke)
+python3 tests/pty_command_line.py [name…]  # fdx "do this", -c/-r with a prompt, names, forks, models; no option is ignored (part of smoke)
 python3 tests/pty_daily_use.py [name…]  # a day of real use: crash, hang, 429, resume, late attach, idle stop (part of smoke)
+python3 tests/test_print_run.py [name…]  # fdx -p from outside: arguments, piped input, resume, signals, failures, lost output, MCP (part of smoke)
 make mock-check # mock Messages API: SSE, validation, MOCK_FAULT injection
 python3 tests/pty_file_picker.py --bench 50000  # @ picker latency on a big tree
 make milestone  # two independent sessions over UDS (PRD milestone)

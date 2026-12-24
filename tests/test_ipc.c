@@ -54,10 +54,12 @@ static void srv_on_msg(IpcServer *srv, IpcSrvClient *cl, char *payload, size_t l
     } else if (!strcmp(method, "test.emit")) {
         /* publish + fan out to all clients */
         char *json = NULL;
-        evlog_publish(&t->evlog, "test.event", pl, &json);
+        char name[64];
+        snprintf(name, sizeof name, "%s", j_as_str(j_obj_get(pl, "event"), "test.event"));
+        evlog_publish(&t->evlog, name, pl, &json);
         pl = NULL;
         size_t jlen = strlen(json);
-        ipc_server_broadcast(t->srv, json, jlen, NULL, NULL);
+        ipc_server_broadcast(t->srv, name, json, jlen, NULL, NULL);
         free(json);
         srv_send_response(cl, rid, 1, NULL);
     } else if (!strcmp(method, "test.big")) {
@@ -215,6 +217,27 @@ int main(void) {
         free(evs);
     }
 
+    /* ---- one large request, its event above the client's event limit and the
+     * queue limit, and the answer behind it ---- */
+    for (int round = 0; round < 3; round++) {
+        size_t n = 3u * 1024 * 1024;
+        char *text = xmalloc(n + 1);
+        memset(text, 'y', n);
+        text[n] = 0;
+        JVal *pl = j_obj();
+        j_obj_set(pl, "n", j_str(text));
+        CHECK(ipc_client_request(c, "test.emit", pl, 10000, &ok, &resp) == 0);
+        CHECK(ok);
+        j_free(resp);
+        char *name = NULL;
+        pl = NULL;
+        CHECK(ipc_client_poll_event(c, 2000, &name, &pl, NULL) == 1);
+        CHECK(strlen(j_as_str(j_obj_get(pl, "n"), "")) == n);
+        free(name);
+        j_free(pl);
+        free(text);
+    }
+
     /* ---- second client + broadcast fan-out (PRD 7.3) ---- */
     {
         FdxIpcClient *c2 = ipc_client_new(path, FDX_DEFAULT_MAX_MSG);
@@ -234,6 +257,45 @@ int main(void) {
         }
         CHECK(got1 >= 1 && got2 >= 1);
         ipc_client_free(c2);
+    }
+
+    /* ---- a large event may cost others, never the one that says how a turn
+     * stands: behind a 3 MB prompt `fdx -p` missed agent.started and waited for
+     * ever ---- */
+    {
+        FdxIpcClient *slow = ipc_client_new(path, FDX_DEFAULT_MAX_MSG);
+        CHECK(ipc_client_connect(slow, 2000) == 0);
+        CHECK(ipc_client_hello(slow, "test", "observer", &hello, err, sizeof err) == 0);
+        j_free(hello);
+        char *name = NULL; JVal *pl2 = NULL; long seq;
+        while (ipc_client_poll_event(c, 20, &name, &pl2, &seq) == 1) { free(name); j_free(pl2); }
+        /* `slow` reads nothing meanwhile; `c` gets them all while it waits for its answers */
+        static const char *const names[] = { "test.event", "agent.started", "test.event", "test.event",
+                                             "agent.completed", "test.event" };
+        static const size_t sizes[] = { 3000000, 1, 200000, 200000, 1, 300000 };
+        for (int i = 0; i < 6; i++) {
+            char *blob = xmalloc(sizes[i] + 1);
+            memset(blob, 'x', sizes[i]);
+            blob[sizes[i]] = 0;
+            JVal *pl = j_obj();
+            j_obj_set(pl, "event", j_str(names[i]));
+            j_obj_set(pl, "data", j_str(blob));
+            free(blob);
+            CHECK(ipc_client_request(c, "test.emit", pl, 5000, &ok, &resp) == 0);
+            j_free(resp);
+        }
+        FdxIpcClient *both[] = { slow, c };
+        for (int k = 0; k < 2; k++) {
+            char order[8] = "";
+            for (int64_t end = now_ms() + 10000; now_ms() < end && strlen(order) < 2; ) {
+                if (ipc_client_poll_event(both[k], 50, &name, &pl2, &seq) != 1) continue;
+                if (!strcmp(name, "agent.started")) strcat(order, "s");
+                if (!strcmp(name, "agent.completed")) strcat(order, "c");
+                free(name); j_free(pl2);
+            }
+            CHECK(strcmp(order, "sc") == 0);
+        }
+        ipc_client_free(slow);
     }
 
     /* ---- wrong protocol version is rejected gracefully (PRD 8.3) ---- */

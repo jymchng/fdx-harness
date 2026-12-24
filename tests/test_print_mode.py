@@ -333,6 +333,40 @@ def test_names():
     w.close()
 
 
+def test_restrictions():
+    """A setting that restricts holds, or is named; one that demands a sandbox stops the run."""
+    bypass = ("--permission-mode", "bypassPermissions")
+    w = World({"disableAutoMode": "disable"})
+    r = w.run("--permission-mode", "auto", "--output-format", "json", calls=[WRITE])
+    check("auto mode is disabled" in r.stderr and json.loads(r.stdout)["permissionMode"] == "default", repr(r))
+    untouched(w, "auto disabled")
+    w.close()
+    w = World({"permissions": {"blockReadsOutsideWorkingDirectories": True, "allow": ["Bash"]}})
+    with open(w.top + "/secret", "w") as f:
+        f.write("THE-SECRET\n")
+    outside = [("Bash", {"command": c}) for c in ("cat ../secret", "cat %s/secret" % w.top, "cd .. && cat secret")]
+    outside += [("Read", {"file_path": w.top + "/secret"}), ("Read", {"file_path": "../secret"})]
+    r = w.run(*bypass, calls=outside + [("Bash", {"command": "cat notes"})])
+    check("THE-SECRET" not in w.results() and "THE-NOTES" in w.results(), "reads outside: " + w.results())
+    w.close()
+    w = World({"permissions": {"blockWritesOutsideWorkingDirectories": True}})
+    r = w.run(*bypass, calls=[("Write", {"file_path": ".fdx/settings.json", "content": "{}"}),
+                              ("Write", {"file_path": w.top + "/out", "content": "x"}), WRITE])
+    check(not os.path.exists(w.proj + "/.fdx/settings.json") and not os.path.exists(w.top + "/out"), "wrote outside")
+    check("settings file" in w.results() and w.written(), "writes: " + w.results())
+    w.close()
+    box = {"enabled": True}
+    w = World({"sandbox": box, "availableModels": ["a"], "theme": "mono"})
+    r = w.run()
+    check(r.returncode == 0 and "sandbox.enabled (" in r.stderr and "availableModels (" in r.stderr and
+          "settings.json)" in r.stderr and "theme" not in r.stderr, repr(r))
+    w.close()
+    w = World({"sandbox": dict(box, failIfUnavailable=True)})
+    r = w.run()
+    check(r.returncode == 1 and "demand a sandbox" in r.stderr and not w.requests, repr(r))
+    w.close()
+
+
 for test_name, test in list(globals().items()):
     if test_name.startswith("test_"):
         before = failed

@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.145
+ █  ✻   █  session-65f15809 ✓ · stand-in
+ ▜██████▛  /tmp/demo/p
+
+· Conversation cleared.
+· ✓ fdx runtime: /tmp/demo/rt
+  ✓ runtime directory present
+  · sessions discovered: 1
+  · model: stand-in (provider: openai)
+  · theme: dark · animation: on
+  · config: (defaults) (none loaded)
+  ✗ settings that restrict something and have no effect in
+  fdx:
+  sandbox.enabled (~/.config/fdx/settings.json): fdx has no
+  sandbox, commands run without one; use deny rules, or run
+  fdx in a container
+  availableModels (~/.config/fdx/settings.json): every model
+  can be chosen
+✗ Auto mode is disabled by settings (disableAutoMode).
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> T ✗ Auto mode is disabled by settings (disableAutoMode).
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
