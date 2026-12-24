@@ -241,7 +241,8 @@ int perm_risk_level(const char *tool, const char *arg, int destructive) {
         !strncmp(tool, "git", 3) || !strcmp(tool, "diagnostics.collect"))
         return 2;
     if (!strcmp(tool, "write") || !strcmp(tool, "create") || !strcmp(tool, "edit") ||
-        !strcmp(tool, "delete") || !strncmp(tool, "fs.", 3))
+        !strcmp(tool, "edit_once") || !strcmp(tool, "edit_all") ||
+        !strcmp(tool, "notebook.edit") || !strcmp(tool, "delete") || !strncmp(tool, "fs.", 3))
         return 1;
     return 0;
 }
@@ -366,7 +367,9 @@ static int glob_match_ci(const char *pat, const char *txt) {
 /* fdx tool -> Claude Code tool family */
 static const char *cc_alias(const char *tool) {
     if (!tool) return NULL;
-    if (!strcmp(tool, "edit") || !strcmp(tool, "fs.patch")) return "Edit";
+    if (!strcmp(tool, "edit") || !strcmp(tool, "edit_once") ||
+        !strcmp(tool, "edit_all") || !strcmp(tool, "fs.patch") ||
+        !strcmp(tool, "notebook.edit")) return "Edit";
     if (!strcmp(tool, "write") || !strcmp(tool, "create")) return "Write";
     if (!strcmp(tool, "delete")) return "Delete";
     if (!strcmp(tool, "run") || !strncmp(tool, "terminal.", 9) ||
@@ -386,6 +389,7 @@ static const char *cc_alias(const char *tool) {
 int perm_tool_matches(const char *pattern, const char *tool) {
     if (!pattern || !tool) return 0;
     if (glob_match_ci(pattern, tool)) return 1;
+    if (!strcmp(tool, "notebook.edit") && glob_match_ci(pattern, "NotebookEdit")) return 1;
     const char *alias = cc_alias(tool);
     if (alias && glob_match_ci(pattern, alias)) return 1;
     return 0;

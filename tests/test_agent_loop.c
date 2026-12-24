@@ -1243,6 +1243,33 @@ static void test_notebook_tool(int anthropic) {
     free(dir);
 }
 
+/* A deny rule for Edit covers the names the model's Edit call runs under. */
+static void test_edit_rules(int anthropic) {
+    char *dir = path_join(proj, "locked");
+    fs_mkdir_p(dir);
+    put(dir, "a.txt", "old old\n");
+    Run r;
+    run_init(&r, anthropic);
+    CHECK(config_perm_add(&r.cfg.perm_deny, "Edit(locked/*)", PERM_SRC_RUNTIME) == 0);
+    run_open(&r);
+    drain_requests();
+    CHECK(run_prompt(&r, "MOCK_STEPS=[[[\"Edit\",{\"file_path\":\"locked/a.txt\","
+                         "\"old_string\":\"old old\",\"new_string\":\"x\"}],"
+                         "[\"Edit\",{\"file_path\":\"locked/a.txt\",\"replace_all\":true,"
+                         "\"old_string\":\"old\",\"new_string\":\"y\"}]]]", 1, NULL) == 0);
+    JVal *req = check_requests(&r, 2);
+    char *res = results_of(&r, req);
+    CHECK(count(res, "|1|Operation denied by a permission rule.") == 2);
+    free(res);
+    j_free(req);
+    char *f = get("locked/a.txt");
+    CHECK(!strcmp(f, "old old\n"));
+    free(f);
+    mgr_free(&r.mgr);
+    del(dir, "a.txt");
+    free(dir);
+}
+
 int main(int argc, char **argv) {
     (void)argc;
     const char *base = getenv("TMPDIR");
@@ -1277,6 +1304,8 @@ int main(int argc, char **argv) {
         test_dialect(0);
         test_notebook_tool(1);
         test_notebook_tool(0);
+        test_edit_rules(1);
+        test_edit_rules(0);
         test_message_between_steps(1);
         test_message_between_steps(0);
         test_message_at_the_end();

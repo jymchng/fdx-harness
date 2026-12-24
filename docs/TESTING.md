@@ -3,7 +3,7 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 46 suites
+make test          # all 47 suites
 ```
 
 The suite list is the `TESTS` variable in the `Makefile` (46 entries).
