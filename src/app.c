@@ -3209,24 +3209,20 @@ static const char *approval_tool_name(const char *title) {
     return "run";
 }
 
-/* "always allow access to <dir> from this project": a directory-scoped Bash
- * rule persisted in the project's local settings (never the user's). File
- * edits keep the session-scoped option instead, like Claude Code. */
+/* "don't ask again (this project)": a rule for exactly this command, or for
+ * this MCP tool, in the project's local settings. */
 static void persist_approval_rule(App *ap, TuiSession *t) {
-    if (!t || t->appr_destructive) return;
-    const char *title = t->appr_title ? t->appr_title : "";
-    if (strcasestr(title, "file") || strcasestr(title, "edit") ||
-        strcasestr(title, "write") || strcasestr(title, "delete"))
-        return;
-    const char *tool = approval_tool_name(title);
-    if (strcmp(tool, "run") && strcmp(tool, "test.run")) return;
-    if (!(ap->root && ap->root[0])) {
-        sys_msg_error(ap, xstrdup("No project directory to scope the rule to; use the session option."));
+    if (!t || t->appr_destructive || !t->appr_tool) return;
+    const char *what = t->appr_target ? t->appr_target : "";
+    char rule[FDX_PERM_RULE_MAX];
+    int n = !strncmp(t->appr_tool, "mcp__", 5) ? snprintf(rule, sizeof rule, "%s", t->appr_tool)
+                                               : snprintf(rule, sizeof rule, "Bash(%s)", what);
+    /* a `*` would make it a rule for other commands as well */
+    if (n < 0 || (size_t)n >= sizeof rule || strpbrk(rule, "*\n") || !strcmp(rule, "Bash()") ||
+        !config_perm_valid(rule) || !(ap->root && ap->root[0])) {
+        sys_msg_error(ap, xstrdup("Approved once: this cannot be saved as a rule. See /permissions."));
         return;
     }
-    char rule[FDX_PERM_RULE_MAX];
-    snprintf(rule, sizeof rule, "Bash(*%s*)", ap->root);
-    if (!config_perm_valid(rule)) return;
     config_perm_add(&ap->cfg.perm_allow, rule, PERM_SRC_RUNTIME);
     char path[1024];
     perm_scope_path(ap, "local", path, sizeof path);
@@ -8555,9 +8551,15 @@ int app_run(App *ap) {
             int is_edit = perm_accept_edits(tool, pending->appr_target, pending->project);
             PermDecision pd = perm_evaluate_in(&ap->cfg, pending->project, tool,
                                                pending->appr_target);
+            /* what runs later or holds settings (.git/hooks, shell start files):
+             * neither a rule nor auto mode answers for the user */
+            int guarded = ap->mode != UX_MODE_BYPASS && ap->mode != UX_MODE_DONT_ASK &&
+                          perm_writes_protected(tool, pending->appr_target, pending->project);
+            /* a question to the user has no answer but the user's */
+            if (!strcmp(pending->appr_kind, "question") && ap->mode != UX_MODE_DONT_ASK) guarded = 1;
             int decision;
             if (pd == PERM_DENY) decision = UX_DECIDE_DECLINE;
-            else if (pd == PERM_ASK) decision = UX_DECIDE_ASK;   /* ask always prompts */
+            else if (pd == PERM_ASK || guarded) decision = UX_DECIDE_ASK;   /* ask always prompts */
             else if (pd == PERM_ALLOW && !pending->appr_destructive) decision = UX_DECIDE_APPROVE;
             else decision = ux_mode_decide(ap->mode, is_edit, pending->appr_destructive);
             if (decision == UX_DECIDE_APPROVE) {
@@ -8570,6 +8572,13 @@ int app_run(App *ap) {
                                         : "declined by a deny rule");
                 if (ap->cur == pending)
                     sys_msg(ap, xstrdupf("Auto-declined by %s mode.", ux_mode_label(ap->mode)));
+            }
+            /* answered: do not leave an empty card whose "Yes" would go to
+             * the next request */
+            if (decision != UX_DECIDE_ASK && ap->state == ST_APPROVAL &&
+                !app_pending_approval_session(ap)) {
+                ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
+                ap->dirty = 1;
             }
         }
 

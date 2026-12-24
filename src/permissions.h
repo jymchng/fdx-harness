@@ -25,7 +25,8 @@ PermDecision perm_evaluate_in(const Config *cfg, const char *root, const char *t
                               const char *arg);
 PermDecision perm_evaluate(const Config *cfg, const char *tool, const char *arg);
 /* The two halves of it, for a caller with rule lists of its own. */
-int perm_rules_hit(const char *const *rules, size_t n, const char *tool, const char *arg);
+int perm_rules_hit(const char *const *rules, size_t n, const char *root,
+                   const char *tool, const char *arg);
 int perm_rules_allow(const char *const *rules, size_t n, const char *root,
                      const char *tool, const char *arg);
 /* Does `path`, as the shell or a tool would open it from `root`, stay inside
@@ -34,6 +35,11 @@ int perm_path_inside(const char *root, const char *path);
 /* Files that make other programs run something or hold fdx's own settings
  * (.git, .fdx, shell start files, ...), looked at from `root`. */
 int perm_path_protected(const char *root, const char *path);
+/* 1 when a file tool would write to such a path. Only the user (or bypass
+ * mode) can agree to that: no allow rule and no other mode does. */
+int perm_writes_protected(const char *tool, const char *target, const char *root);
+/* 1 when a deny rule keeps this file from being read. */
+int perm_read_denied(const Config *cfg, const char *root, const char *path);
 const char *perm_decision_name(PermDecision d);
 
 /* destructive-command detection */

@@ -85,14 +85,18 @@ int tools_validate_path(const char *root, const char *rel, char **abs_out) {
          * inside the root (symlink-safe). Missing components below it are
          * newly created directories owned by the agent (PRD 5.2 create in
          * new subdirectories such as docs/beta.md). */
-        char *fcopy = xstrdup(full);
         char *probe = xstrdup(full);
+        struct stat st;
         int ok = 0;
+        int dangling = lstat(probe, &st) == 0 && S_ISLNK(st.st_mode);
         for (;;) {
             char *slash = strrchr(probe, '/');
             if (!slash) break;
             if (slash == probe) break;             /* reached root prefix */
             *slash = 0;
+            /* a link to something that does not exist: writing through it
+             * would create its target, wherever that is */
+            if (dangling || (!fs_exists(probe) && lstat(probe, &st) == 0)) break;
             if (fs_is_dir(probe)) {
                 if (realpath(probe, parentreal) &&
                     path_is_within(rootreal, parentreal)) ok = 1;
@@ -101,9 +105,7 @@ int tools_validate_path(const char *root, const char *rel, char **abs_out) {
         }
         /* lexical containment was already checked above; the ancestor check
          * guards against symlink escapes on the existing prefix */
-        (void)fcopy;
         free(probe);
-        free(fcopy);
         if (!ok) { free(norm); free(full); return -1; }
     }
     free(norm);
@@ -212,6 +214,23 @@ ToolResult tool_delete_file(const char *root, const char *rel) {
     return rc == 0 ? tr_ok(NULL) : tr_err("cannot delete file: %s", rel);
 }
 
+static _Thread_local int (*g_hidden)(void *ud, const char *rel);
+static _Thread_local void *g_hidden_ud;
+
+void tools_set_hidden(int (*hidden)(void *ud, const char *rel), void *ud) {
+    g_hidden = hidden;
+    g_hidden_ud = ud;
+}
+
+/* base: the folder below root that was walked, or NULL */
+static int file_hidden(const char *base, const char *rel) {
+    if (!g_hidden) return 0;
+    char *path = base ? path_join(base, rel) : xstrdup(rel);
+    int hit = g_hidden(g_hidden_ud, path);
+    free(path);
+    return hit;
+}
+
 ToolResult tool_search_content(const char *root, const char *term, int *nmatch) {
     if (!term || !*term) return tr_err("empty search term");
     size_t nf = 0;
@@ -225,6 +244,7 @@ ToolResult tool_search_content(const char *root, const char *term, int *nmatch) 
          * Validation also keeps symlinks from leading out of the root. */
         char *abs = NULL;
         struct stat st;
+        if (file_hidden(NULL, files[i])) continue;
         if (tools_validate_path(root, files[i], &abs) != 0) continue;
         int rc = -1;
         if (stat(abs, &st) == 0 && S_ISREG(st.st_mode) && st.st_size <= MAX_READ_SIZE)
@@ -357,7 +377,7 @@ ToolResult tool_glob(const char *root, const char *pattern, const char *base) {
     char **files = fs_walk_files(abs, &nf, 20000);
     GlobHit *hits = NULL; size_t nh = 0, cap = 0;
     for (size_t i = 0; i < nf; i++) {
-        if (!glob_match_rel(pattern, files[i])) continue;
+        if (!glob_match_rel(pattern, files[i]) || file_hidden(b, files[i])) continue;
         char *full = NULL;                    /* rejects symlinks out of the root */
         if (tools_validate_path(abs, files[i], &full) != 0) continue;
         struct stat st;
@@ -421,6 +441,7 @@ ToolResult tool_grep(const char *root, const char *pattern, const GrepOpts *opts
     int matches = 0, shown = 0;
     for (size_t i = 0; i < nf && shown < o.head_limit; i++) {
         if (o.glob && !glob_match_rel(o.glob, files[i])) continue;
+        if (file_hidden(b, files[i])) continue;
         char *full = NULL;                    /* rejects symlinks out of the root */
         if (tools_validate_path(abs, files[i], &full) != 0) continue;
         struct stat st;
@@ -1228,18 +1249,33 @@ ToolResult tool_git_ext(const char *root, const char *sub, const char *arg) {
     else if (!strcmp(sub, "worktree")) sb_add(&cmd, "git worktree list");
     else if (!strcmp(sub, "add")) {
         if (!arg || !*arg) { sb_free(&cmd); return tr_err("git.add needs a path (\".\" for all)"); }
-        sb_addf(&cmd, "git add -- %s", arg);
+        sb_add(&cmd, "git add --");
+        /* several paths may be given, separated by spaces, unless the whole
+         * names one that exists */
+        char *whole = path_join(root ? root : ".", arg);
+        if (fs_exists(whole)) { sb_addch(&cmd, ' '); sb_add_shell_word(&cmd, arg); }
+        else {
+            char *copy = xstrdup(arg), *save = NULL;
+            for (char *w = strtok_r(copy, " \t\r\n", &save); w; w = strtok_r(NULL, " \t\r\n", &save)) {
+                sb_addch(&cmd, ' ');
+                sb_add_shell_word(&cmd, w);
+            }
+            free(copy);
+        }
+        free(whole);
     } else if (!strcmp(sub, "commit")) {
         if (!arg || !*arg) { sb_free(&cmd); return tr_err("git.commit needs a message"); }
-        char *esc = xstrdup(arg);
-        for (char *p = esc; *p; p++) if (*p == '"' || *p == '`' || *p == '$') *p = ' ';
-        sb_addf(&cmd, "git commit -m \"%s\"", esc);
-        free(esc);
+        sb_add(&cmd, "git commit -m ");
+        sb_add_shell_word(&cmd, arg);
     } else if (!strcmp(sub, "stash")) {
         sb_add(&cmd, arg && *arg ? "git stash pop" : "git stash push -m fdx-agent");
     } else if (!strcmp(sub, "checkout")) {
         if (!arg || !*arg) { sb_free(&cmd); return tr_err("git.checkout needs a branch"); }
-        sb_addf(&cmd, "git checkout -- %s 2>/dev/null || git checkout %s", arg, arg);
+        if (arg[0] == '-') { sb_free(&cmd); return tr_err("git.checkout needs a branch or a path"); }
+        sb_add(&cmd, "git checkout -- ");
+        sb_add_shell_word(&cmd, arg);
+        sb_add(&cmd, " 2>/dev/null || git checkout ");
+        sb_add_shell_word(&cmd, arg);
     } else if (!strcmp(sub, "reset")) {
         sb_add(&cmd, "git reset");     /* mixed reset: unstage, no worktree loss */
     } else {

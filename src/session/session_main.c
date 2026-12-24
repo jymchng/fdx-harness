@@ -127,6 +127,7 @@ int main(int argc, char **argv) {
 
     Config cfg;
     config_load(&cfg, NULL);
+    fs_private_state();
     config_load_settings(&cfg, project ? project : NULL);
 
     FdxSession sess;

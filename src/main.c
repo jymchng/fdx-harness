@@ -852,6 +852,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ap.subagent_follow = 1;
     pthread_mutex_init(&ap.smgr_mx, NULL);
     config_load(&ap.cfg, NULL);
+    fs_private_state();
     config_load_settings(&ap.cfg, ap.root ? ap.root : NULL);
     snprintf(ap.workspace_id, sizeof ap.workspace_id, "%s", getenv("FDX_WORKSPACE_ID") ? getenv("FDX_WORKSPACE_ID") : "");
     snprintf(ap.board_id, sizeof ap.board_id, "%s", getenv("FDX_BOARD_ID") ? getenv("FDX_BOARD_ID") : "");

@@ -57,9 +57,9 @@ flag values `[OBSERVED --help]`; fdx code `src/permissions.c`,
   `research/fdx/parity-permissions/`.
 - Options: file approvals keep three (Yes / session-allow / No). Exec
   approvals (`run`, validation commands) add the reference's two extra
-  choices: **always allow access to the project directory from this
-  project** (a `Bash(*<project dir>*)` allow rule written to the
-  project's `.fdx/settings.local.json`, never the user config) and
+  choices: **don't ask again (this project)** (an allow rule for exactly
+  this command, or for this MCP tool, written to the project's
+  `.fdx/settings.local.json`, never the user config) and
   **switch to auto mode** (approves and sets the session mode to `auto`).
   `❯ ` marks the selection; the exec card is golden `10c-exec-approval`.
 - Keys: `1-N` direct select, ↑↓ navigate, Enter confirm, **Esc =
@@ -79,25 +79,52 @@ flag values `[OBSERVED --help]`; fdx code `src/permissions.c`,
   `perm_remember_key` format) in the agent manager, so a repeated
   identical call stops prompting. Same session-scope semantics as the
   reference `[DOCS]`.
-- "always allow access to <dir> from this project" is deliberately a
-  different scope: it writes a `Bash(*<project dir>*)` allow rule to the
-  project-local `.fdx/settings.local.json`, so it survives restarts for
-  this project but does not follow the user to other projects. It does
+- "don't ask again (this project)" is deliberately a different scope: it
+  writes a `Bash(<command>)` allow rule to the project-local
+  `.fdx/settings.local.json`, so it survives restarts for this project but does not follow the user to other projects. It does
   not override a `deny` rule, destructive commands still prompt, and
   network commands still prompt unless explicitly allowed. Covered by
-  `test_permissions_engine` (dir-scoped allow runs, unrelated path does
-  not) and `test_agent_loop` (session remember skips the second prompt).
+  `test_permissions_engine` (the saved command runs, another one in the
+  same directory does not) and `test_agent_loop` (session remember skips the second prompt).
 - Bash-pattern allows persist via fdx's `permissions.allow` config with
   the same deny → ask → allow evaluation order (fdx engine, unit-tested
   in `test_permissions`/`test_permissions_engine`).
 
 ## Mode behavior `[FDX]`
 
-| fdx mode | Auto-approves | Note |
-| --- | --- | --- |
-| manual | nothing | default |
-| accept edits | non-destructive file edits/writes and `mkdir`/`touch`/`mv`/`cp`/`ln` | destructive ops still prompt |
-| plan | nothing (read-only exploration) | plan approval at the end |
+What happens to a call that no rule mentions. "runs" is without a question.
+
+| Call | manual | accept edits | plan | auto | don't ask | bypass |
+| --- | --- | --- | --- | --- | --- | --- |
+| read, list, search in the project | runs | runs | runs | runs | runs | runs |
+| write or edit a file | asks | runs | refused | runs | declined | runs |
+| write to a protected path (below) | asks | asks | refused | asks | declined | runs |
+| file tool outside the project, or through a link that leads outside | refused | refused | refused | refused | refused | refused |
+| command that only inspects files of the project | asks | asks | runs | runs | declined | runs |
+| `mkdir`, `touch`, `mv`, `cp` on unprotected paths of the project | asks | runs | refused | runs | declined | runs |
+| any other command | asks | asks | refused | runs | declined | runs |
+| network command, `WebFetch`, `WebSearch` | asks | asks | the tools ask, commands are refused | runs | declined | runs |
+| MCP tool | asks | asks | refused unless known to be read-only | runs | declined | runs |
+| destructive command (`rm -rf`, `git reset --hard`, `sudo`, ...) | asks | asks | refused | asks | declined | asks |
+| question to the user | asks | asks | asks | asks | declined | asks |
+
+- A `deny` rule stops the call in every mode, an `ask` rule asks in every mode.
+  An `allow` rule lets a call run, except a destructive command and a write to
+  a protected path.
+- `fdx -p` has nobody to ask: what would ask is declined.
+- Protected paths are what other programs run or trust: `.git`, `.fdx`,
+  `.claude`, `.vscode`, `.idea`, `.husky` and similar folders, shell start
+  files, `.gitconfig`, `.npmrc`, `.mcp.json` (`perm_path_protected`).
+- A command line is judged by each command in it; one fdx cannot follow
+  completely asks. Commands get the environment of fdx, like in Claude Code:
+  a key exported in the shell is visible to them. Hooks do not get variables
+  that look like secrets.
+
+Where this differs from Claude Code's documentation: it runs commands that only
+inspect files without a question in every mode, and also approves `rm`, `rmdir`
+and `sed` in accept edits mode; it has a classifier that checks commands in auto
+mode, which fdx does not have (auto mode runs everything that is not destructive);
+its bypass mode asks only for critical removals.
 
 ### Plan approval (`ExitPlanMode`) `[FDX]`
 
