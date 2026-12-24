@@ -20,6 +20,11 @@
  * it once so the cached request prefix stays stable. */
 char *sysprompt_build(const char *root);
 
+/* The same for the main agent, with the texts of --system-prompt (instead of
+ * fdx's rules and the environment) and --append-system-prompt (behind them, in
+ * front of the memory files). Subagents keep the default prompt. */
+char *sysprompt_build_main(const char *root);
+
 /* Newline-separated list of the top-level memory files loaded for `root`
  * (imports excluded), tilde-shortened and in load order. malloc'd; NULL when
  * there are none. Reads the files once; the project walk is the same one

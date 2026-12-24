@@ -1,0 +1,22 @@
+ ▟██████▙  fdx 4.0.145
+ █  ✻   █  session-472dee39 ✓ · busy-1
+ ▜██████▛  /work/proj
+
+> hello there
+
+● (Switched to standin-1: busy-1 is overloaded or out of
+  order.)
+
+  Hello from standin-1.
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

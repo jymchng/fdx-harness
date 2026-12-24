@@ -1,0 +1,26 @@
+ ▟██████▙  fdx 4.0.145
+ █  ✻   █  session-38f1cfdc ✓ · standin-1
+ ▜██████▛  /work/proj
+
+> hello there
+
+● Hello from the stand-in. You said: hello there
+· Usage
+  last request 100 input tokens (provider-reported)
+  prompt cache 100 prompt · 0 read · 0 written
+  context 100 of 200000 tokens (0%)
+  standin-1 100 input · 20 output · 0 cache read · 0 cache write · no price known
+  total cost not known (modelPricing in your settings sets prices)
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

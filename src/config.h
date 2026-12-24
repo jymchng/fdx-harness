@@ -51,6 +51,7 @@ enum {
     PERM_SRC_PROJECT,      /* <project>/.fdx/settings.json */
     PERM_SRC_LOCAL,        /* <project>/.fdx/settings.local.json */
     PERM_SRC_ENV,          /* $FDX_SETTINGS */
+    PERM_SRC_FLAG,         /* --settings */
     PERM_SRC_RUNTIME       /* added at runtime (/permissions, "don't ask again") */
 };
 
@@ -88,6 +89,17 @@ typedef struct UnreadSetting {
     char file[256];
 } UnreadSetting;
 
+/* What a model costs, in USD per million tokens ("modelPricing"). */
+enum { RATE_INPUT, RATE_OUTPUT, RATE_CACHE_READ, RATE_CACHE_WRITE, RATE_COUNT };
+#define FDX_MAX_RATES 32
+#define FDX_MAX_FALLBACK 3        /* as documented, further ones are ignored */
+typedef struct {
+    char model[128];
+    double usd[RATE_COUNT];
+    long long_above;               /* a longer prompt costs long_usd, 0 = no such price */
+    double long_usd[RATE_COUNT];
+} ModelRate;
+
 typedef struct Config {
     char theme[32];
     char statusline[256];          /* footer template, empty = the mode line */
@@ -120,7 +132,7 @@ typedef struct Config {
     char api_key_env[FDX_KEY_ENV_MAX]; /* explicit API-key env var, "" = auto */
     char web_search_url[512];          /* [web] search_url / FDX_WEB_SEARCH_URL */
     char web_search_allow[512];        /* comma-separated domain allow list */
-    char web_search_deny[512];         /* comma-separated domain deny list */
+    char web_search_deny[4096];        /* the same for deny; "!N": too long, search is off */
     int  nproviders;                  /* custom "providers" definitions */
     CustomProvider providers[FDX_MAX_CUSTOM_PROVIDERS];
     int  discover_models;             /* GET <baseUrl>/models for the /model picker */
@@ -167,6 +179,7 @@ typedef struct Config {
     char perm_default_mode[24];        /* permissions.defaultMode / --permission-mode:
                                           manual|acceptEdits|plan|auto|dontAsk|bypassPermissions */
     int  perm_disable_bypass;          /* permissions.disableBypassPermissionsMode */
+    char perm_add_dirs[4096];          /* permissions.additionalDirectories, one a line */
     int  perm_disable_auto;            /* disableAutoMode, also under permissions */
     int  perm_deny_prompts;            /* permissions.denyInsteadOfPrompting */
     int  perm_block_reads;             /* permissions.blockReadsOutsideWorkingDirectories */
@@ -179,6 +192,7 @@ typedef struct Config {
     PermRuleSet perm_ask;              /* permissions.ask rules */
     int  nperm_refused;                /* may be more than are kept */
     PermRefused perm_refused[FDX_PERM_MAX_REFUSED];
+    int  restrict_only;                /* the file is left out: only what forbids counts */
     int  permissions_only;             /* config_load_settings() reads nothing else */
     int  exec_max_runtime_seconds;     /* [execution] max_runtime_seconds */
     int  exec_detect_stuck;            /* [execution] detect_stuck_agents */
@@ -198,6 +212,11 @@ typedef struct Config {
     int print_mode;                /* the session of an `fdx -p`: nobody to ask. Set before config_load_settings() */
     int skill_shell_off;           /* disableSkillShellExecution */
     int skill_desc_max;            /* skillListingMaxDescChars, 0 = 1536 */
+    int nfallback;                 /* fallbackModel / --fallback-model */
+    char fallback[FDX_MAX_FALLBACK][64];   /* "default" is written out */
+    int nrates;                    /* modelPricing.overrides */
+    ModelRate rates[FDX_MAX_RATES];
+    double rate_multiplier;        /* modelPricing.multiplier, 0 = 1 */
     double skill_budget;           /* skillListingBudgetFraction, 0 = 0.01 */
     int project_held;
 
@@ -232,7 +251,9 @@ int  config_load(Config *c, const char *explicit_path);
  * config), "hooks" (see engine/hooks.h), "disableAllHooks" and
  * "trustProjectHooks" (false: hooks of a project stay off even when the
  * project is trusted). Environment variables keep their per-key precedence
- * after the files are applied. */
+ * after the files are applied. --settings comes last;
+ * --setting-sources leaves files out: of the user's own two scopes, what
+ * forbids something still counts. */
 void config_load_settings(Config *c, const char *project_root, int project_level);
 
 /* The files in <project>/.fdx come with the project, so what they may do

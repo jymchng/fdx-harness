@@ -46,6 +46,13 @@ void provider_adopt_history(Provider *to, Provider *from);
  * counters, as keys on `out` (an object). No-op for a non-HTTP provider. */
 void provider_context_stats(Provider *p, JVal *out);
 
+/* What all requests of this agent used (usage_sum_json), NULL when it does
+ * not ask a model over HTTP. */
+JVal *provider_usage(Provider *p);
+
+/* What the last prompt gave to --json-schema, or NULL. */
+JVal *provider_structured(Provider *p);
+
 /* Compact the provider history now (/compact). `focus` is optional guidance
  * for the summary. Fills `out` with before/after token counts, dropped
  * messages and shortened tool results. Returns 0, or -1 when the provider

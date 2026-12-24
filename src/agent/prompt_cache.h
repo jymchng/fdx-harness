@@ -16,6 +16,8 @@ typedef struct {
     long prompt_tokens;      /* total input tokens, 0 when not reported */
     long cached_tokens;      /* served from cache (reads) */
     long cache_write_tokens; /* written to cache */
+    long output_tokens;      /* written by the model */
+    int  reported;           /* the provider said how much was used */
 } PromptCacheUsage;
 
 void prompt_cache_usage_clear(PromptCacheUsage *u);
@@ -23,6 +25,10 @@ void prompt_cache_usage_clear(PromptCacheUsage *u);
 /* Parse a `usage` object from an Anthropic Messages event. Returns 1 when a
  * cache field was present. prompt_tokens = input + cache_creation + read. */
 int prompt_cache_usage_anthropic(PromptCacheUsage *u, const JVal *usage);
+
+/* Usage of the same answer from a later event: each field keeps its largest
+ * value. Some gateways send 0 in message_start and the counts in message_delta. */
+void prompt_cache_usage_merge(PromptCacheUsage *u, const PromptCacheUsage *more);
 
 /* Parse a `usage` object from an OpenAI-compatible chunk (OpenAI, xAI,
  * OpenCode, Google compat). Reads prompt_tokens_details.cached_tokens with

@@ -1,0 +1,4 @@
+$ fdx -p --dangerously-skip-permissions --tools Read 'call: Bash {"command":"echo hi"}'
+fdx: --tools is not supported yet. It restricts what a session may do, so fdx does not start without
+ it.
+$

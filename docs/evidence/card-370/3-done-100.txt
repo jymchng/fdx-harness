@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0
+ █  ✻   █  session-95604e05 ✓ · x
+ ▜██████▛  /tmp/demo____________/p
+
+> hello
+⏺ Read /tmp/demo____________/lib/api.h · 1 failed  ✗
+  ⎿ Error: invalid path '/tmp/demo____________/lib/api.h'
+    … +1 lines (ctrl+o to expand)
+
+● done
+· Added ../lib to this session. The tools work in it as in the project.
+  To keep it for every session of this project, name it in permissions.additionalDirectories of
+  .fdx/settings.local.json.
+> change the api
+⏺ Read /tmp/demo____________/lib/api.h  ✓
+⏺ Modified /tmp/demo____________/lib/api.h  ✓
+  ⎿ @@ -1,1 +1,1 @@
+    -int api(void);
+    +int api(int x);
+    … +1 lines (ctrl+o to expand)
+
+● done
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

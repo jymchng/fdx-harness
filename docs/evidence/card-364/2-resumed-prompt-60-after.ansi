@@ -1,0 +1,22 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.145[0m
+[1m[36m █  ✻   █  [0m[90msession-b90af10b ✓ · stand-in-1[39m
+[1m[36m ▜██████▛  [0;2m[90m/work/proj[0m
+
+[1m> [0mremember alpha
+
+[1m[36m● [0manswer to <remember alpha>
+[2m[90m· This conversation keeps the system prompt it began with[0m
+[2m[90m  until it is compacted. With --system-prompt-snapshot off[0m
+[2m[90m  the new one counts at once.[0m
+[1m> [0mand now?
+
+[1m[36m● [0manswer to <and now?>
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

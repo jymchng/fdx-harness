@@ -508,6 +508,81 @@ static void test_cd_rules(void) {
     free(real);
 }
 
+/* The rules in a folder added to the project are those of the project. */
+static void test_added_folders(void) {
+    char tmp[] = "/tmp/fdx-test-pdirs-XXXXXX", top[4096], root[4200], cmd[9000], arg[9000], err[400];
+    CHECK(mkdtemp(tmp) && realpath(tmp, top));
+    snprintf(root, sizeof root, "%s/proj", top);
+    snprintf(cmd, sizeof cmd, "cd %s && mkdir -p proj/.git conf/.fdx lib/.git lib/secrets lib/src other && echo x >lib/f && "
+             "echo x >lib/secrets/k && ln -s secrets/k lib/link && ln -s ../other lib/out", top);
+    CHECK(system(cmd) == 0);
+    static const struct { const char *tool, *arg, *deny; int inside, edits, unasked, denied; } T[] = {
+        /* %s: the folder above both */
+        { "write", "%s/lib/f",              NULL, 1, 1, 0, 0 },
+        { "write", "../lib/f",              NULL, 1, 1, 0, 0 },
+        { "write", "%s/lib/new/deep",       NULL, 1, 1, 0, 0 },
+        { "write", "%s/lib/.git/config",    NULL, 1, 0, 0, 0 },      /* protected there, too */
+        { "write", "%s/lib/.envrc",         NULL, 1, 0, 0, 0 },
+        { "write", "%s/conf/.fdx/settings.json", NULL, 1, 0, 0, 0 },  /* added itself */
+        { "write", "%s/lib/out/f",          NULL, 0, 0, 0, 0 },
+        { "write", "%s/other/f",            NULL, 0, 0, 0, 0 },
+        { "write", "%s/lib/../other/f",     NULL, 0, 0, 0, 0 },
+        { "write", "%s/library/f",          NULL, 0, 0, 0, 0 },
+        { "read",  "%s/lib/secrets/k",      "Read(secrets/**)", 1, 0, 0, 1 },
+        { "read",  "../lib/secrets/k",      "Read(./secrets/**)", 1, 0, 0, 1 },
+        { "read",  "%s/lib/link",           "Read(secrets/**)", 1, 0, 0, 1 },
+        { "read",  "%s/lib/f",              "Read(secrets/**)", 1, 0, 0, 0 },
+        { "read",  "%s/lib/secrets/k",      "Read(/secrets/**)", 1, 0, 0, 0 },    /* the project's own */
+        { "run",   "cat %s/lib/f",          NULL, 0, 0, 1, 0 },
+        { "run",   "cd %s/lib && ls src",   NULL, 0, 0, 1, 0 },
+        { "run",   "cat ../lib/f",          NULL, 0, 0, 1, 0 },
+        { "run",   "cat %s/lib/out/f",      NULL, 0, 0, 0, 0 },
+        { "run",   "cat %s/lib/.git/config", NULL, 0, 0, 0, 0 },
+        { "run",   "cat %s/other/f",        NULL, 0, 0, 0, 0 },
+        { "run",   "cat %s/lib/secrets/k",  "Read(secrets/**)", 0, 0, 1, 1 },
+        { "run",   "cd %s/lib && cat secrets/k", "Read(//**/lib/secrets/**)", 0, 0, 1, 1 },
+        { "run",   "mkdir %s/lib/x",        NULL, 0, 1, 0, 0 },
+        { "run",   "cp f %s/lib/.git/hooks", NULL, 0, 0, 0, 0 },
+        { "run",   "touch %s/other/x",      NULL, 0, 0, 0, 0 },
+    };
+    static Config c;
+    for (int added = 1; added >= 0; added--) {
+        workdirs_clear();
+        if (added) CHECK(workdirs_add(root, "../lib", WORKDIR_SETTINGS, err, sizeof err) == 0 &&
+                         workdirs_add(root, "../conf/.fdx", WORKDIR_SETTINGS, err, sizeof err) == 0);
+        for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+            int run = !strcmp(T[i].tool, "run");
+            const char *at = strstr(T[i].arg, "%s");
+            if (at) snprintf(arg, sizeof arg, "%.*s%s%s", (int)(at - T[i].arg), T[i].arg, top, at + 2);
+            else snprintf(arg, sizeof arg, "%s", T[i].arg);
+            config_defaults(&c);
+            c.project_level = PROJECT_TRUSTED;
+            if (T[i].deny) config_perm_add(&c.perm_deny, T[i].deny, PERM_SRC_RUNTIME);
+            int inside = !run && perm_path_inside(root, arg);
+            int edits = !strcmp(T[i].tool, "read") ? 0 : perm_accept_edits(T[i].tool, arg, root);
+            int unasked = run && !T[i].denied && perm_reads_unasked(&c, root, arg);
+            int denied = perm_evaluate_in(&c, root, T[i].tool, arg) == PERM_DENY;
+            int want_unasked = T[i].unasked && !T[i].denied;
+            if (added ? inside != T[i].inside || edits != T[i].edits || unasked != want_unasked ||
+                        denied != T[i].denied
+                      : inside || edits || unasked) {
+                fprintf(stderr, "FAIL %s %s (%s): inside %d, edits %d, unasked %d, denied %d\n",
+                        T[i].tool, arg, added ? "added" : "not added", inside, edits, unasked, denied);
+                fails++;
+            }
+        }
+    }
+    /* an allow rule with a relative pattern counts in the folder, not beside it */
+    CHECK(workdirs_add(root, "../lib", WORKDIR_SESSION, err, sizeof err) == 0);
+    config_defaults(&c);
+    config_perm_add(&c.perm_allow, "Edit(src/**)", PERM_SRC_RUNTIME);
+    snprintf(arg, sizeof arg, "%s/lib/src/a", top);
+    CHECK(perm_evaluate_in(&c, root, "write", arg) == PERM_ALLOW);
+    snprintf(arg, sizeof arg, "%s/other/src/a", top);
+    CHECK(perm_evaluate_in(&c, root, "write", arg) == PERM_NONE);
+    workdirs_clear();
+}
+
 static void test_outside(void) {
     char root[] = "/tmp/fdx_outside_XXXXXX", path[128];
     CHECK(mkdtemp(root) != NULL);
@@ -533,6 +608,28 @@ static void test_outside(void) {
     CHECK(perm_is_settings_file(root, ".fdx/settings.json") && perm_is_settings_file(root, "sub/../.fdx/settings.local.json"));
     CHECK(perm_is_settings_file(root, "x/.claude/settings.json") && perm_is_settings_file(root, "other"));
     CHECK(!perm_is_settings_file(root, "settings.json") && !perm_is_settings_file(root, ".fdx/skills/a/SKILL.md"));
+    /* the person's own files, which an added folder brings into reach */
+    CHECK(perm_is_settings_file(root, "/h/.config/fdx/settings.json") && perm_is_settings_file(root, "/h/.config/fdx/config.toml") &&
+          perm_is_settings_file(root, "/h/.config/fdx/trust.json"));
+    CHECK(!perm_is_settings_file(root, "/h/.config/fdx/AGENTS.md") && !perm_is_settings_file(root, "/h/x.config/fdx/settings.json"));
+    snprintf(path, sizeof path, "%s/mine.json", root);
+    setenv("FDX_SETTINGS", path, 1);
+    CHECK(perm_is_settings_file(root, "mine.json") && !perm_is_settings_file(root, "sub/mine.json"));
+    unsetenv("FDX_SETTINGS");
+    /* a command that reads in an added folder reads in a working directory */
+    char lib[] = "/tmp/fdx_outside_lib_XXXXXX", cmd[160], err[400];
+    CHECK(mkdtemp(lib) != NULL);
+    for (int added = 0; added < 2; added++) {
+        if (added) CHECK(workdirs_add(root, lib, WORKDIR_SESSION, err, sizeof err) == 0);
+        snprintf(cmd, sizeof cmd, "cat %s/f", lib);
+        CHECK(perm_may_read_outside(root, cmd) == !added);
+        snprintf(cmd, sizeof cmd, "cd %s && cat f", lib);
+        CHECK(perm_may_read_outside(root, cmd) == !added);
+        snprintf(cmd, sizeof cmd, "cat %s/../f", lib);
+        CHECK(perm_may_read_outside(root, cmd));
+    }
+    workdirs_clear();
+    rmdir(lib);
     static const char *const MADE[] = { "other", "link", ".fdx/settings.json", ".fdx", "sub", "" };
     for (size_t i = 0; i < sizeof MADE / sizeof *MADE; i++) {
         snprintf(path, sizeof path, "%s/%s", root, MADE[i]);
@@ -541,6 +638,7 @@ static void test_outside(void) {
 }
 
 int main(void) {
+    test_added_folders();
     {   /* a word of carriage returns at the end lies inside the text */
         ShellLine l;
         shell_split("timeout 5 \r\r\r", &l);

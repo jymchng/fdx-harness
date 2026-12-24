@@ -1,0 +1,26 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.145[0m
+[1m[36m █  ✻   █  [0m[90msession-1bfd26cd ✓ · standin-1[39m
+[1m[36m ▜██████▛  [0;2m[90m/work/proj[0m
+
+[1m> [0mhello there
+
+[1m[36m● [0mHello from the stand-in. You said: hello there
+[2m[90m· Usage[0m
+[2m[90m  last request 100 input tokens (provider-reported)[0m
+[2m[90m  prompt cache 100 prompt · 0 read · 0 written[0m
+[2m[90m  context 100 of 200000 tokens (0%)[0m
+[2m[90m  standin-1 100 input · 20 output · 0 cache read · 0 cache[0m
+[2m[90m  write · $0.0006[0m
+[2m[90m  total cost $0.0006 (estimated)[0m
+[2m[90m  [0m
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m
