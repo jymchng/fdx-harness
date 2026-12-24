@@ -2,7 +2,7 @@
  *
  * --settings, --setting-sources, --mcp-config, --strict-mcp-config, --tools,
  * --disable-slash-commands, --bare, the system prompt flags, --max-budget-usd,
- * --json-schema, --fallback-model and --no-session-persistence. `fdx` reads
+ * --json-schema, --fallback-model, --effort and --no-session-persistence. `fdx` reads
  * and checks them once, before anything starts, and keeps them as one JSON
  * document. Every session process it starts gets that document in a private
  * file (session/manager.c) and applies it the same way. */
@@ -29,6 +29,7 @@ typedef struct RunOptions {
     double max_budget;        /* --max-budget-usd, 0 = none */
     const JVal *schema;       /* --json-schema, checked, or NULL */
     const JVal *fallback;     /* --fallback-model: names, or NULL */
+    int effort;               /* --effort, EFFORT_* or 0 */
     int no_save;              /* --no-session-persistence */
 } RunOptions;
 

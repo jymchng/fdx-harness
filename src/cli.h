@@ -20,6 +20,7 @@ typedef struct {
     const char *name;
     const char *model;
     const char *permission_mode;
+    const char *effort;
     const char *output_format, *input_format;
     int max_turns;                /* 0 = no limit */
     const char *system, *system_file, *append, *append_file;

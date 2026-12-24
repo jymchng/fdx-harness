@@ -235,6 +235,36 @@ static void test_added_dirs_and_deny_list(void) {
     free(keep);
 }
 
+/* The levels of the files in their order, and the one /effort saves. */
+static void test_effort_settings(void) {
+    char path[] = "/tmp/fdx_effort_XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    close(fd);
+    static const char IN[] =
+        "{\"theme\":\"mono\",\"effortLevel\":\"max\",\"maxEffortLevel\":\"xhigh\",\"alwaysThinkingEnabled\":false,"
+        "\"showThinkingSummaries\":true,\"modelSettings\":{\"a\":{\"effortLevel\":\"low\"},\"b\":{\"other\":1}}}";
+    fs_write_file(path, IN, sizeof IN - 1);
+    char *old = getenv("FDX_SETTINGS") ? strdup(getenv("FDX_SETTINGS")) : NULL;
+    setenv("FDX_SETTINGS", path, 1);
+    static Config c;
+    config_defaults(&c);
+    config_load_settings(&c, NULL, PROJECT_UNTRUSTED);
+    CHECK(c.nefforts == 2 && c.thinking_off && c.thinking_summaries);
+    CHECK(c.efforts[0].level == 0 && c.efforts[0].cap == 4 && !c.efforts[0].model[0]);   /* max is not saved */
+    CHECK(c.efforts[1].level == 1 && !strcmp(c.efforts[1].model, "a") && c.efforts[1].file == c.efforts[0].file);
+    CHECK(config_effort_save(path, "b", "high") == 0 && config_effort_save(path, "a", NULL) == 0);
+    config_load_settings(&c, NULL, PROJECT_UNTRUSTED);
+    CHECK(c.nefforts == 2 && c.efforts[1].level == 3 && !strcmp(c.efforts[1].model, "b"));
+    char *data = NULL;
+    size_t len = 0;
+    CHECK(fs_read_file(path, &data, &len) == 0 && strstr(data, "\"other\"") && strstr(data, "mono"));
+    free(data);
+    if (old) setenv("FDX_SETTINGS", old, 1); else unsetenv("FDX_SETTINGS");
+    free(old);
+    unlink(path);
+}
+
 /* What restricts is followed or named; a project adds to it and lifts nothing. */
 static void test_restrictions(void) {
     static const struct { const char *user, *project, *report; } CASES[] = {
@@ -373,6 +403,7 @@ int main(void) {
     test_claude_files();
     test_pricing();
     test_restrictions();
+    test_effort_settings();
     test_run_settings();
     /* defaults */
     Config c;

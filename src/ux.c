@@ -66,6 +66,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/rewind",      "",          "Restore conversation/code to a checkpoint", 0 },
     { "/changelog",   "[N]",       "Show the project changelog", 0 },
     { "/autocompact", "[on|off|N]", "Toggle automatic context compaction", 0 },
+    { "/effort",      "[level|auto|status]", "Set how much the model thinks", 0 },
     { "/copy",        "[N]",       "Copy the Nth latest reply to the clipboard", 0 },
     { "/goal",        "[text|clear]", "Set a goal the agent checks before stopping", 0 },
     { "/subtask",     "<task>",    "Send a subagent off with the current context", 0 },
