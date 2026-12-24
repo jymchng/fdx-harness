@@ -763,7 +763,13 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
         return -1;
     }
     /* Claude-Code-style rules: deny -> ask -> allow, first match wins. */
-    PermDecision pd = perm_evaluate_in(e->cfg, engine_agent_root(e, a), tool, p ? p : "");
+    JVal *in = j_obj();
+    if (!strcmp(tool, "spawn_agent")) j_obj_set(in, "subagent_type", j_str(q ? q : ""));
+    if (!strcmp(tool, "terminal.start")) j_obj_set(in, "run_in_background", j_bool(1));
+    char *input = strncmp(tool, "mcp__", 5) ? j_dump(in) : NULL;   /* p has it */
+    PermDecision pd = perm_evaluate_call(e->cfg, engine_agent_root(e, a), tool, p ? p : "", input);
+    free(input);
+    j_free(in);
     if (pd == PERM_DENY) {
         snprintf(err, errn, "operation denied by a permission rule");
         engine_record_tool(e, a, tool, p ? p : "", TI_DENIED, err);

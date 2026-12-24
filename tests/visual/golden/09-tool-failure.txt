@@ -1,7 +1,7 @@
-⏺ Listed .  ✓
-  ⎿ Listing project structure
 
-● 2 top-level entries. Ask me to read a specific file (e.g. @README.md) for
+● README.md src/
+
+  2 top-level entries. Ask me to read a specific file (e.g. @README.md) for
   details.
 > read @missing.txt
 

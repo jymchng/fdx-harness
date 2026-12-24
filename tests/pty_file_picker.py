@@ -25,7 +25,7 @@ class App:
             f.write("[ui]\nanimation = false\n")
         self.fd, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
-        env = dict(os.environ, TERM="xterm-256color", FDX_CONFIG=self.cfg,
+        env = dict(os.environ, TERM="xterm-256color", FDX_PROVIDER="mock", FDX_CONFIG=self.cfg,
                    FDX_RUNTIME_DIR=self.rt, FDX_TRUST_FILE=trust_env(proj, self.rt),
                    FDX_SESSION_BIN=BIN + "-session")
         self.p = subprocess.Popen([BIN, proj], stdin=slave, stdout=slave, stderr=slave,

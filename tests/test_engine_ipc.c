@@ -163,7 +163,7 @@ static void test_side_agents(SessionManager *m, const char *id) {
 /* ---- attaching in the middle of a turn ----
  * The session runs in this thread, so the test decides what the agent does
  * before and after each request of the client that attaches in the other one. */
-static const char TURN[] = "aarpaadmpaaqaaprdmape";
+static const char TURN[] = "aarpaadmpaaqaaprdmapMaTrdpXadXdpTpMe";
 static FdxSession S;
 static const char *turn;       /* what the agent does next */
 static atomic_int attached, turn_over, left;
@@ -184,6 +184,20 @@ static void agent_does(int pump) {
     switch (*turn++) {
         case 'm': said = conv_add_agent(&a->conv);       /* fall through */
         case 'a': msg_append(said, text, strlen(text)); break;
+        /* whole messages between two looks of the session at the agent: two,
+         * three, and two with a row between them */
+        case 'T': msg_append(conv_add_agent(&a->conv), "whole ", 6);          /* fall through */
+        case 'M':
+            msg_append(conv_add_agent(&a->conv), text, strlen(text));
+            msg_append(conv_add_agent(&a->conv), "and more ", 9);
+            break;
+        case 'X':
+            msg_append(conv_add_agent(&a->conv), text, strlen(text));
+            conv_add_activity(&a->conv, text, "", ACT_RUNNING);
+            msg_append(conv_add_agent(&a->conv), "behind the row ", 15);
+            ev_post(EV_MSG, a->id);
+            ev_post(EV_ACT, a->id);
+            break;
         case 'r': conv_add_activity(&a->conv, text, "", ACT_RUNNING); ev = EV_ACT; break;
         case 'd': conv_set_activity(row, text, "", ACT_DONE); ev = EV_ACT; break;
         case 'p': {                                      /* a /btw agent ends */
