@@ -1,23 +1,21 @@
-✻ fdx                                                  /data/workspace/wt/tmp-fdx-372/dbg/my-project
+✻ fdx / Transcript (ctrl+o to close)        all 17 lines fit
+[22:59] > what do the notes say
 
-  Accessing workspace:
+∴ Thinking
+  Let me look at the notes first.
+  They should say what to do.
 
-    /data/workspace/wt/tmp-fdx-372/dbg/my-project
-    /data/workspace/wt/tmp-fdx-372/dbg/my-project
+● I look.
+[22:59] ⏺ Read notes  ✓
+  ⇒ args: read notes
+    result:
+    THE-NOTES
 
-  Quick safety check: Is this a project you created or one you trust?
-  fdx can read, edit and execute files in this folder.
-  If you trust it, commands that come with the project run by themselves: hooks, MCP servers and
-  commands in skills.
-  It has no hooks now.
-  Trust is remembered for the canonical path above, not for a name.
-  Trusting a parent or child directory does not trust this one.
+∴ Thinking
+  Let me look at the notes first.
+  They should say what to do.
 
-  ❯ No, exit
-    Yes, I trust this folder
-
-
-
+● done
 
 
 
@@ -27,4 +25,6 @@
 
 
 
-  ↑↓ select · enter confirm · esc cancel
+                                            notices paused
+
+  ↑↓ scroll · { } prompts · ? help · Q close

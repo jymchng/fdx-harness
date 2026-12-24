@@ -1,20 +1,17 @@
-✻ fdx                                                  /data/workspace/wt/tmp-fdx-372/dbg/my-project
+ ▟██████▙  fdx 4.0.149
+ █  ✻   █  session-4e0e2752 ✓ · claude-opus-5-5
+ ▜██████▛  /data/workspace/wt/tmp-fdx-372/c260/proj
 
-  Accessing workspace:
+> what do the notes say
 
-    /data/workspace/wt/tmp-fdx-372/dbg/my-project
-    /data/workspace/wt/tmp-fdx-372/dbg/my-project
+∴ Thinking (ctrl+o to expand)
 
-  Quick safety check: Is this a project you created or one you trust?
-  fdx can read, edit and execute files in this folder.
-  If you trust it, commands that come with the project run by themselves: hooks, MCP servers and
-  commands in skills.
-  It has no hooks now.
-  Trust is remembered for the canonical path above, not for a name.
-  Trusting a parent or child directory does not trust this one.
+● I look.
+⏺ Read notes  ✓
 
-  ❯ No, exit
-    Yes, I trust this folder
+∴ Thinking (ctrl+o to expand)
+
+● done
 
 
 
@@ -27,4 +24,7 @@
 
 
 
-  ↑↓ select · enter confirm · esc cancel
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
