@@ -14,7 +14,10 @@
 #include <string.h>
 #include <stdint.h>
 #include <errno.h>
+#include <poll.h>
 #include <unistd.h>
+
+#define FDX_SEND_STALL_MS 5000
 
 void fr_init(FdxFrameReader *fr) { sb_init(&fr->buf); }
 void fr_free(FdxFrameReader *fr) { sb_free(&fr->buf); }
@@ -68,6 +71,15 @@ int fr_feed(FdxFrameReader *fr, const char *data, size_t n,
     return 1;
 }
 
+/* The socket is full (a large frame): wait for the other side to read. */
+static int writable_again(int fd) {
+    if (errno != EAGAIN && errno != EWOULDBLOCK) return 0;
+    struct pollfd p = { fd, POLLOUT, 0 };
+    int rc;
+    do rc = poll(&p, 1, FDX_SEND_STALL_MS); while (rc < 0 && errno == EINTR);
+    return rc > 0;
+}
+
 int fr_send_frame(int fd, const char *payload, size_t len, size_t max_msg) {
     if (len > max_msg) return -1;
     unsigned char hdr[4] = {
@@ -82,7 +94,7 @@ int fr_send_frame(int fd, const char *payload, size_t len, size_t max_msg) {
     while (off < hlen) {
         ssize_t w = write(fd, hdr + off, hlen - off);
         if (w < 0) {
-            if (errno == EINTR) continue;
+            if (errno == EINTR || writable_again(fd)) continue;
             return -1;
         }
         off += (size_t)w;
@@ -91,7 +103,7 @@ int fr_send_frame(int fd, const char *payload, size_t len, size_t max_msg) {
     while (off < len) {
         ssize_t w = write(fd, payload + off, len - off);
         if (w < 0) {
-            if (errno == EINTR) continue;
+            if (errno == EINTR || writable_again(fd)) continue;
             return -1;
         }
         off += (size_t)w;

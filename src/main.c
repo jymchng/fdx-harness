@@ -1172,6 +1172,12 @@ static int tui_main(int argc, char **argv, const char *attach_id,
             ap.hub_sel = 0;
         }
     }
+    if (ap.cur) {        /* it goes on in its own mode, unless this launch names one */
+        const char *asked = resume_id || want_continue ? getenv("FDX_PERMISSION_MODE") : NULL;
+        int own = ux_mode_from_name(ap.cur->mode);
+        if (!asked || !*asked || tui_set_mode(ap.cur, ux_mode_ipc_name(ap.mode)) != 0)
+            ap.mode = own >= 0 ? (UxMode)own : UX_MODE_MANUAL;
+    }
     if (trust_ok) app_rules_at_start(&ap);
 
     int rc = app_run(&ap);

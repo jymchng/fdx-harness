@@ -1,0 +1,34 @@
+  line, a long line, a long line, a long line, a long line,
+  a long line, a long line, a long line, a long line, a long
+  line, a long line, a long line, a long line, a long line,
+  a long line,
+
+● ok
+> beta-word please
+
+● ok
+> gamma-word please
+
+● ok
+> delta-word please
+
+● ok
+> after-word
+
+● ok
+· Context anthropic · m
+  system prompt 250 tok (est.)
+  memory files 0 tok (est.)
+  tools 2952 tok (est.)
+  messages 91 tok (est.) (9 in history)
+  -----------------------------
+  last request 1 input tok (provider-reported)
+  used 1 tok of 14000 (0%) · measured
+  free 13999 tok
+  autocompact off
+  prompt cache last request: 1 prompt, 0 read, 0 written
+  /compact frees space; /clear starts fresh.
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ plan mode on (shift+tab to cycle)
