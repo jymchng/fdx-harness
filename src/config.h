@@ -195,7 +195,7 @@ typedef struct Config {
     /* what the project's own settings files may do (PROJECT_*), and how many
      * of their keys were left out because of it */
     int project_level;
-    int print_mode;                /* the session of an `fdx -p`: nobody to ask */
+    int print_mode;                /* the session of an `fdx -p`: nobody to ask. Set before config_load_settings() */
     int skill_shell_off;           /* disableSkillShellExecution */
     int skill_desc_max;            /* skillListingMaxDescChars, 0 = 1536 */
     double skill_budget;           /* skillListingBudgetFraction, 0 = 0.01 */
@@ -225,15 +225,14 @@ void config_defaults(Config *c);
    returns 0 on success, -1 if the file existed but could not be opened. */
 int  config_load(Config *c, const char *explicit_path);
 
-/* Claude-Code-style JSON settings, applied on top of the TOML config.
- * Precedence (low to high): ~/.config/fdx/settings.json,
- * <project>/.fdx/settings.json, <project>/.fdx/settings.local.json,
- * $FDX_SETTINGS. Recognized keys: "model", "provider", "baseUrl",
- * "discoverModels" (or "discover_models"), an
- * "env" object (exported; FDX_* values also update the config), "hooks"
- * (lifecycle hook matcher groups, see engine/hooks.h) and
- * "trustProjectHooks" (allow project/local hooks to run). Environment
- * variables keep their per-key precedence after the files are applied. */
+/* Claude-Code-style JSON settings, applied on top of the TOML config, from
+ * the files of config_settings_files(), a later one over an earlier one.
+ * Recognized keys: "model", "provider", "baseUrl", "discoverModels" (or
+ * "discover_models"), an "env" object (exported; FDX_* values also update the
+ * config), "hooks" (see engine/hooks.h), "disableAllHooks" and
+ * "trustProjectHooks" (false: hooks of a project stay off even when the
+ * project is trusted). Environment variables keep their per-key precedence
+ * after the files are applied. */
 void config_load_settings(Config *c, const char *project_root, int project_level);
 
 /* The files in <project>/.fdx come with the project, so what they may do
@@ -246,6 +245,33 @@ void config_load_settings(Config *c, const char *project_root, int project_level
  *   PROJECT_TRUSTED    everything, except that the shared project file never
  *                      starts a session in auto or bypassPermissions mode */
 enum { PROJECT_UNTRUSTED = 0, PROJECT_PRINT, PROJECT_TRUSTED };
+
+/* The settings files, lowest precedence first: for each scope Claude Code's
+ * file, then fdx's own, which therefore wins.
+ *   user     ~/.claude/settings.json             ~/.config/fdx/settings.json
+ *   project  <project>/.claude/settings.json     <project>/.fdx/settings.json
+ *   local    .../.claude/settings.local.json     .../.fdx/settings.local.json
+ *   explicit                                     $FDX_SETTINGS
+ * $CLAUDE_CONFIG_DIR stands for ~/.claude when it is set. */
+#define FDX_SETTINGS_FILES 7
+typedef struct {
+    char path[1200];
+    int source;                 /* PERM_SRC_* of what is in it */
+    HookSource scope;
+    int claude;                 /* one of Claude Code's: only its hooks are used so far */
+} SettingsFile;
+/* Fill `out` in that order and return how many there are. Without a project
+ * its four files are left out. Says nothing about whether a file exists or
+ * may be believed: that is settings_may() and hooks_trusted(). */
+int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTINGS_FILES]);
+
+/* The hooks in the four files of a project, read without any other effect. */
+typedef struct {
+    int n;                      /* that can run in fdx */
+    int waiting;                /* the project is trusted, but nobody was asked about them */
+    char files[400];            /* ".claude/settings.json, .fdx/settings.json" */
+} ProjectHooks;
+ProjectHooks config_project_hooks(const char *project_root);
 
 /* ---- /config settings rows (shared by the TUI popup and tests) ---- */
 

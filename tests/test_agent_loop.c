@@ -1024,10 +1024,11 @@ static void test_session_start_hook(int anthropic) {
     Run r;
     run_init(&r, anthropic);
     static const char block[] =
-        "[{\"matcher\":\"\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo started by $FDX_TEST_WHO\"}]}]";
+        "{\"SessionStart\":[{\"matcher\":\"\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo started by $FDX_TEST_WHO\"}]}]}";
     setenv("FDX_TEST_WHO", "the hook", 1);
     JVal *groups = j_parse(block, strlen(block));
-    CHECK(hooks_parse_event(&r.cfg.hooks, "SessionStart", groups, HOOK_SRC_USER) == 1);
+    hooks_parse(&r.cfg.hooks, groups, HOOK_SRC_USER);
+    CHECK(r.cfg.hooks.n == 1);
     j_free(groups);
     run_open(&r);
     Engine eng;
@@ -1041,7 +1042,7 @@ static void test_session_start_hook(int anthropic) {
     JVal *req = check_requests(&r, 2);
     char *all = j_dump(req);
     CHECK(count(all, "started by the hook") == 1);
-    CHECK(strstr(all, "</session-start-hook>\\n\\nfirst words") != NULL);
+    CHECK(strstr(all, "</system-reminder>\\n\\nfirst words") != NULL);
     CHECK(strstr(all, "\"second words\"") != NULL);
     free(all);
     j_free(req);

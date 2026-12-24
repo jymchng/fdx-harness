@@ -214,6 +214,8 @@ The two files in `<project>/.fdx` come with the project, so what they may do dep
 | `env`, provider, base URL, key variable, MCP servers | no | yes | yes |
 | `allow` rules, `autoApprove*`, `network`, `defaultMode`, `trustProjectHooks`, key bindings | no | no, with a warning | yes |
 
+The question says that commands of the project will then run by themselves (hooks, MCP servers, commands in skills), and how many hooks it has, in which files. Trust you gave with an fdx that did not say this does not cover the hooks: fdx asks about them once, and until you say yes there, with `g` in `/trust` or with `fdx trust grant`, they stay off. `fdx -p` cannot ask: it runs them unless you said no, and says so on stderr.
+
 `<project>/.fdx/settings.json` never starts a session in `auto` or `bypassPermissions` mode. `env` in either file cannot set the variables that decide what fdx trusts or where it finds your own files.
 
 `themes` adds user palettes to the theme picker (live preview, then persisted like a built-in). In the picker, `n` creates a theme, `c` clones the selected one, `e` edits a custom theme (↑/↓ role, ←/→ or Enter color, `s` save), `r` renames and `d` deletes after confirmation; built-ins stay read-only. Roles are `text`, `dim`, `accent`, `success`, `error`, `warning`, `permission`, `plan` and `mention`; colors are `default`, `gray`, `cyan`, `green`, `red`, `yellow`, `blue`, `magenta` (or 0-7). Missing roles inherit the dark defaults, and an invalid role/color skips that theme.
@@ -290,7 +292,7 @@ Other settings of Claude Code that restrict something. A project's file can add 
 
 One that fdx knows and does not follow, such as `sandbox.enabled` alone, `availableModels`, `maxEffortLevel` or `skillOverrides`, is named with its file and what to do instead: when a session opens, in `/doctor`, and on stderr by `fdx -p`.
 
-**Hooks** use the Claude Code `"hooks"` block in the same settings files: matcher groups per lifecycle event (`PreToolUse`, `PostToolUse`, `Stop`, ...), a regex matcher on the tool name, and `command` hooks with an optional `timeout` in seconds. Commands get a JSON payload on stdin and follow the exit-code contract (0 proceed, 2 block with stderr fed back to the model, other non-zero warn). Project and local hooks stay disabled until trusted with `"trustProjectHooks": true` (or `FDX_TRUST_PROJECT_HOOKS=1`); `/hooks` lists what is configured. Full reference: `docs/ux/hooks-reference.md`.
+**Hooks** are Claude Code's: commands that run at 23 events of a session (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `Stop`, `SubagentStop`, `PreCompact`, `FileChanged`, ...), get a JSON object on stdin and answer with an exit code or JSON: refuse, ask, allow, change the input, add context, end the turn. fdx also reads the `hooks` in Claude Code's own files (`~/.claude/settings.json`, `<project>/.claude/settings.json` and `settings.local.json`). No hook gets past a `deny` rule. Hooks of a project run once you trust its directory; `"trustProjectHooks": false` in your own settings keeps them off even then. `/hooks` lists what is configured and what fdx did not understand. A hook is a command, an HTTP service, an MCP tool, a prompt for a model or a small agent. Full reference: `docs/ux/hooks-reference.md`.
 
 ```json
 {

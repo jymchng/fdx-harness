@@ -56,7 +56,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/goal` | partly | the text goes along with every message; the model does not go on by itself until it is met (`src/app.c:4248`) |
 | `/heapdump` | not for fdx | no JavaScript heap; the command says so |
 | `/help` | same | golden 14 |
-| `/hooks` | partly | shows the hooks fdx knows; card 362 |
+| `/hooks` | partly | a list, no menu |
 | `/ide` | missing | |
 | `/import` | missing | |
 | `/init` | partly | writes a starter `AGENTS.md` from a template, without the model (`src/app.c:3458`) |
@@ -171,7 +171,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--allow-dangerously-skip-permissions` | missing | |
 | `--autocompact` | missing | only as `/autocompact` and in the settings |
 | `--ax-screen-reader` | missing | |
-| `--init`, `--init-only`, `--maintenance` | missing | they belong to the Setup hook; card 362 |
+| `--init`, `--init-only`, `--maintenance` | missing | they belong to the Setup hook |
 | `--from-pr`, `--ide`, `--teammate-mode` | missing | |
 | `--plugin-dir`, `--plugin-url` | missing | no plugins |
 | `--betas` | missing | |
@@ -227,16 +227,17 @@ Tools of fdx alone: `LS`, `BashOutput`, `KillShell`, `LocalFDXSession`, `RemoteF
 
 ## Hooks
 
-Card 362 is changing this part; the state before it:
+All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
-| `PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Notification`, `Stop`, `SubagentStop`, `PreCompact`, `SessionStart`, `SessionEnd` | partly | there (`test_hooks`); the input and output fields were not compared one by one |
-| `Setup`, `InstructionsLoaded`, `UserPromptExpansion`, `PreSkillShellCommand`, `MessageDisplay`, `PermissionRequest`, `PermissionDenied`, `PostToolUseFailure`, `PostToolBatch`, `SubagentStart`, `TaskCreated`, `TaskCompleted`, `StopFailure`, `Interrupt`, `TeammateIdle`, `ConfigChange`, `CwdChanged`, `DirectoryAdded`, `FileChanged`, `WorktreeCreate`, `WorktreeRemove`, `PostCompact`, `PreModelSwitch`, `PostModelSwitch`, `Elicitation`, `ElicitationResult` | missing | |
-| Type `command` | same | `src/engine/hooks.c:355` |
-| Other types (HTTP, prompt and so on) | missing | `src/engine/hooks.c:114` |
+| `SessionStart`, `InstructionsLoaded`, `UserPromptSubmit`, `UserPromptExpansion`, `PreSkillShellCommand`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Notification`, `SubagentStart`, `SubagentStop`, `Stop`, `StopFailure`, `Interrupt`, `PreCompact`, `PostCompact`, `PreModelSwitch`, `PostModelSwitch`, `FileChanged`, `DirectoryAdded`, `SessionEnd` | partly | some fields are empty or have other values, named in the reference; `tests/hooks_events.py` |
+| `ConfigChange`, `CwdChanged`, `Elicitation`, `ElicitationResult`, `MessageDisplay`, `PermissionDenied`, `Setup`, `TaskCompleted`, `TaskCreated`, `TeammateIdle`, `WorktreeCreate`, `WorktreeRemove` | missing | accepted and listed, never happen: the reason is in the reference |
+| Matchers, exit codes, JSON answers, `if`, `async`, `onFailure` | same | `tests/hooks_events.py`, `test_hooks` |
+| Type `command` | same | `test_hooks` |
+| Types `http`, `mcp_tool`, `prompt`, `agent` | partly | without a `model` the last two use the model of the session; `tests/hooks_events.py` |
 | Hooks in skills and subagents | missing | `/skills` names the field of a skill as without effect; card 368 |
-| Hooks of a project only after trust | same | `test_trust` |
+| Hooks of a project only after trust | same | trust from before it covered hooks asks once more; `test_trust`, `tests/hooks_events.py` |
 
 ## Permission modes and rules
 
@@ -351,7 +352,8 @@ A `#` at the start of a message is fdx's own: a note for the session.
 Places: Claude Code reads `~/.claude/settings.json`, `.claude/settings.json`,
 `.claude/settings.local.json` and managed settings. fdx reads
 `~/.config/fdx/config.toml` and `settings.json`, `.fdx/settings.json`,
-`.fdx/settings.local.json` and `$FDX_SETTINGS`: **partly**, card 366.
+`.fdx/settings.local.json` and `$FDX_SETTINGS`, and from the files of Claude Code
+only the hooks: **partly**, card 366.
 
 | Setting | Status | Difference, and proof |
 | --- | --- | --- |
@@ -359,7 +361,7 @@ Places: Claude Code reads `~/.claude/settings.json`, `.claude/settings.json`,
 | `disableSkillShellExecution`, `skillListingBudgetFraction`, `skillListingMaxDescChars` | same | `test_agent_loop` |
 | `permissions.disableBypassPermissionsMode` | partly | see card 373 |
 | `env` | same | `src/config.c:585` |
-| `hooks` | partly | card 362 |
+| `hooks`, `disableAllHooks`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | partly | also from the settings files of Claude Code (`config_settings_files()` in `src/config.c`) |
 | `model` | same | `src/config.c:559` |
 | `theme` | partly | own names |
 | `statusLine` | missing | card 378 |
@@ -367,7 +369,6 @@ Places: Claude Code reads `~/.claude/settings.json`, `.claude/settings.json`,
 | `disableAutoMode`, `permissions.denyInsteadOfPrompting`, `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories` | partly | no `/add-dir` or `additionalDirectories` that widens them (card 370); a refusal in place of a question needs an open interface; `tests/test_print_mode.py`, `tests/pty_daily_use.py` |
 | `allowedMcpServers`, `deniedMcpServers` | partly | no variables in `serverCommand`; `serverUrl` matches nothing, as there are no remote servers; `tests/test_mcp.c` |
 | `sandbox` with all its keys, `availableModels`, `availableModelsMatch`, `deniedModels`, `enforceAvailableModels`, `skillOverrides` | missing | named with a warning when set (`UNREAD` in `src/config.c`); `sandbox.failIfUnavailable` stops the start |
-| `disableAllHooks`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | missing | card 362 |
 | `disabledMcpjsonServers` | missing | fdx reads no `.mcp.json`; card 366 |
 | `enableAllProjectMcpServers`, `enabledMcpjsonServers` | missing | card 366 |
 | `effortLevel`, `maxEffortLevel`, `alwaysThinkingEnabled`, `showThinkingSummaries`, `modelSettings` | missing | card 372 |
@@ -459,7 +460,6 @@ Each line is one pull request.
 | --- | --- |
 | 373 | Permission rules |
 | 388 | Settings that restrict something |
-| 362 | Hooks |
 | 353 | `-p` with MCP, resume and compaction |
 | 364 | System prompt, settings and tools from the command line |
 | 365 | Usage, cost, JSON schema, budget and fallback model for `-p` |

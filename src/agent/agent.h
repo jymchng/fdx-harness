@@ -3,6 +3,7 @@
 #define FDX_AGENT_H
 
 #include <pthread.h>
+#include <stdint.h>
 #include <time.h>
 #include "conversation.h"
 #include "input.h"
@@ -110,6 +111,10 @@ typedef struct Agent {
     int parent_id;         /* id of the spawning agent (0 = root) */
     int delegation_depth;  /* 0 = root, 1 = direct subagent, ... */
     AgentMode mode;        /* permission mode (guarded by mx); plan = read-only */
+    /* lifecycle hooks (agent_hooks.h) */
+    char prompt_id[48];    /* of the prompt being worked on */
+    char *hook_context;    /* what hooks have for the next request (guarded by mx) */
+    int64_t turn_ended_ms; /* since when it waits for the user, 0 = told already */
     int report_due;        /* its last text goes into the session's conversation: 1 for the
                             * person, 2 as a message to the model */
     char *skill_paths;     /* "\nname\n...": skills with paths: that a used file made available */

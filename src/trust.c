@@ -31,28 +31,28 @@ static int canonical(const char *project, char *out, size_t n) {
     return 0;
 }
 
-static int load(char ***out, size_t *n) {
-    *out = NULL;
-    *n = 0;
+/* The file: {"version":1, "trusted":[...], "hooks":[...], "hooksOff":[...]}.
+ * An fdx from before trust covered hooks reads "trusted" and nothing else, and
+ * drops the other lists when it writes: then the question comes again. What a
+ * later fdx adds stays. Returns NULL only when there is no path. */
+static JVal *load(void) {
     char path[1024];
-    if (trust_file_path(path, sizeof path) != 0) return -1;
+    if (trust_file_path(path, sizeof path) != 0) return NULL;
     char *data = NULL;
     size_t len = 0;
-    if (fs_read_file(path, &data, &len) != 0 || !data) return 0; /* absent = none */
-    JVal *root = j_parse(data, len);
+    JVal *root = fs_read_file(path, &data, &len) == 0 && data ? j_parse(data, len) : NULL;
     free(data);
-    if (!root) return 0; /* a broken file trusts nothing */
-    JVal *arr = j_obj_get(root, "trusted");
-    size_t count = arr ? j_arr_len(arr) : 0;
-    char **paths = count ? xcalloc(count, sizeof *paths) : NULL;
-    size_t kept = 0;
-    for (size_t i = 0; i < count; i++) {
-        const char *entry = j_as_str(j_arr_get(arr, i), "");
-        if (*entry) paths[kept++] = xstrdup(entry);
+    if (!root || root->t != J_OBJ) {        /* absent or broken: trusts nothing */
+        j_free(root);
+        root = j_obj();
     }
-    j_free(root);
-    *out = paths;
-    *n = kept;
+    return root;
+}
+
+static int listed(const JVal *root, const char *list, const char *dir) {
+    const JVal *arr = j_obj_get(root, list);
+    for (size_t i = 0; i < j_arr_len(arr); i++)
+        if (!strcmp(j_as_str(j_arr_get(arr, i), ""), dir)) return 1;
     return 0;
 }
 
@@ -65,7 +65,36 @@ static void free_list(char **paths, size_t n) {
     free(paths);
 }
 
-static int save(char **paths, size_t n) {
+/* The directories of one list, sorted; each entry and the array are owned. */
+static char **dirs(const JVal *root, const char *list, size_t *n) {
+    const JVal *arr = j_obj_get(root, list);
+    size_t count = j_arr_len(arr);
+    char **v = count ? xcalloc(count, sizeof *v) : NULL;
+    *n = 0;
+    for (size_t i = 0; i < count; i++) {
+        const char *entry = j_as_str(j_arr_get(arr, i), "");
+        if (*entry) v[(*n)++] = xstrdup(entry);
+    }
+    if (*n > 1) qsort(v, *n, sizeof *v, cmp_path);
+    return v;
+}
+
+/* Put dir on a list or take it off. */
+static void put(JVal *root, const char *list, const char *dir, int on) {
+    if (listed(root, list, dir) == !!on) return;
+    size_t n;
+    char **v = dirs(root, list, &n);
+    JVal *arr = j_arr();
+    for (size_t i = 0; i < n; i++) {
+        if (on && strcmp(dir, v[i]) < 0) { j_arr_add(arr, j_str(dir)); on = 0; }
+        if (strcmp(dir, v[i])) j_arr_add(arr, j_str(v[i]));
+    }
+    if (on) j_arr_add(arr, j_str(dir));
+    free_list(v, n);
+    j_obj_set(root, list, arr);
+}
+
+static int save(JVal *root) {
     char path[1024];
     if (trust_file_path(path, sizeof path) != 0) return -1;
     char dir[1024];
@@ -75,15 +104,9 @@ static int save(char **paths, size_t n) {
         *slash = 0;
         if (dir[0] && fs_mkdir_p(dir) != 0) return -1;
     }
-    if (n > 1) qsort(paths, n, sizeof *paths, cmp_path);
-
-    JVal *root = j_obj();
     j_obj_set(root, "version", j_num(1));
-    JVal *arr = j_arr();
-    for (size_t i = 0; i < n; i++) j_arr_add(arr, j_str(paths[i]));
-    j_obj_set(root, "trusted", arr);
+    if (!j_obj_get(root, "trusted")) j_obj_set(root, "trusted", j_arr());
     char *dump = j_dump(root);
-    j_free(root);
 
     char tmp[1100];
     snprintf(tmp, sizeof tmp, "%s.tmp.%ld", path, (long)getpid());
@@ -104,76 +127,77 @@ int trust_canonical_path(const char *project, char *out, size_t n) {
 }
 
 int trust_parent_trusted(const char *project, char *ancestor, size_t n) {
-    char want[PATH_MAX];
-    if (canonical(project, want, sizeof want) != 0) return 0;
-    char **paths = NULL;
-    size_t count = 0;
-    if (load(&paths, &count) != 0) return 0;
-    int found = 0;
     char probe[PATH_MAX];
-    snprintf(probe, sizeof probe, "%s", want);
-    for (;;) {
-        char *slash = strrchr(probe, '/');
-        if (!slash || slash == probe) break;   /* stop before the root */
-        *slash = 0;
-        for (size_t i = 0; i < count && !found; i++) {
-            if (!strcmp(paths[i], probe)) {
-                snprintf(ancestor, n, "%s", probe);
-                found = 1;
-            }
-        }
-        if (found) break;
+    if (canonical(project, probe, sizeof probe) != 0) return 0;
+    JVal *root = load();
+    int found = 0;
+    for (char *slash; !found && (slash = strrchr(probe, '/')) && slash != probe; ) {
+        *slash = 0;                             /* stop before the root */
+        found = listed(root, "trusted", probe);
     }
-    free_list(paths, count);
+    if (found) snprintf(ancestor, n, "%s", probe);
+    j_free(root);
     return found;
 }
 
 int trust_is_trusted(const char *project) {
     char want[PATH_MAX];
     if (canonical(project, want, sizeof want) != 0) return 0;
-    char **paths = NULL;
-    size_t n = 0;
-    if (load(&paths, &n) != 0) return 0;
-    int found = 0;
-    for (size_t i = 0; i < n; i++)
-        if (!strcmp(paths[i], want)) found = 1;
-    free_list(paths, n);
+    JVal *root = load();
+    int found = listed(root, "trusted", want);
+    j_free(root);
     return found;
 }
 
-int trust_set(const char *project, int trusted) {
+int trust_hooks(const char *project) {
+    char want[PATH_MAX];
+    if (canonical(project, want, sizeof want) != 0) return TRUST_HOOKS_NOT_ASKED;
+    JVal *root = load();
+    int on = !listed(root, "trusted", want) ? TRUST_HOOKS_NOT_ASKED
+           : listed(root, "hooksOff", want) ? TRUST_HOOKS_OFF
+           : listed(root, "hooks", want) ? TRUST_HOOKS_ON : TRUST_HOOKS_NOT_ASKED;
+    j_free(root);
+    return on;
+}
+
+static int change(const char *project, int trusted, int hooks) {
     char want[PATH_MAX];
     if (canonical(project, want, sizeof want) != 0) return -1;
-    char **paths = NULL;
-    size_t n = 0;
-    if (load(&paths, &n) != 0) { free_list(paths, n); return -1; }
-    size_t at = n;
-    for (size_t i = 0; i < n; i++)
-        if (!strcmp(paths[i], want)) { at = i; break; }
-    if (trusted && at == n) {
-        paths = xrealloc(paths, (n + 1) * sizeof *paths);
-        paths[n++] = xstrdup(want);
-    } else if (!trusted && at < n) {
-        free(paths[at]);
-        memmove(paths + at, paths + at + 1, (n - at - 1) * sizeof *paths);
-        n--;
-    } else {
-        free_list(paths, n);
-        return 0; /* already in the wanted state */
-    }
-    int rc = save(paths, n);
-    free_list(paths, n);
+    JVal *root = load();
+    if (!root) return -1;
+    char *before = j_dump(root);
+    put(root, "trusted", want, trusted);
+    put(root, "hooks", want, trusted && hooks);
+    put(root, "hooksOff", want, trusted && !hooks);
+    char *after = j_dump(root);
+    int rc = strcmp(before, after) ? save(root) : 0;    /* 0: already as wanted */
+    free(before);
+    free(after);
+    j_free(root);
     return rc;
 }
 
+int trust_set(const char *project, int trusted) { return change(project, trusted, 1); }
+
+int trust_set_hooks(const char *project, int on) {
+    return trust_is_trusted(project) ? change(project, 1, on) : -1;
+}
+
 int trust_list(char ***out, size_t *n) {
-    if (load(out, n) != 0) return -1;
-    if (*n > 1) qsort(*out, *n, sizeof **out, cmp_path);
+    JVal *root = load();
+    *out = NULL;
+    *n = 0;
+    if (!root) return -1;
+    *out = dirs(root, "trusted", n);
+    j_free(root);
     return (int)*n;
 }
 
 int trust_clear(void) {
-    return save(NULL, 0);
+    JVal *root = j_obj();
+    int rc = save(root);
+    j_free(root);
+    return rc;
 }
 
 int trust_cli(int argc, char **argv) {
@@ -195,11 +219,14 @@ int trust_cli(int argc, char **argv) {
             return 1;
         }
         printf("%s %s\n", trusted ? "trusted" : "untrusted", dir);
+        if (trusted) printf("commands that come with it may run: hooks, MCP servers, commands in skills\n");
         return 0;
     }
     if (!strcmp(action, "status")) {
         int trusted = trust_is_trusted(dir);
         printf("%s %s\n", trusted ? "trusted" : "untrusted", dir);
+        if (trusted && trust_hooks(dir) != TRUST_HOOKS_ON)
+            printf("its hooks do not run; `fdx trust grant` lets them\n");
         return trusted ? 0 : 1;
     }
     if (!strcmp(action, "reset")) {

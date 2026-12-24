@@ -2868,6 +2868,21 @@ static void draw_new_agent(App *ap, int y0, int rows) {
     }
 }
 
+/* Text over as many rows as it needs, broken at spaces. The row after it. */
+static int put_wrapped(int x, int y, const char *s, uint32_t fg, int attr, int maxw) {
+    while (*s) {
+        int n = 0, cut = 0;
+        while (s[n] && n < maxw) { n++; if (!s[n] || s[n] == ' ') cut = n; }
+        if (!cut) cut = n;
+        char *row = xstrndup(s, (size_t)cut);
+        put_text(x, y++, row, fg, attr, maxw);
+        free(row);
+        s += cut;
+        while (*s == ' ') s++;
+    }
+    return y;
+}
+
 /* Workspace trust prompt: the first interactive run in a directory. The
  * reference (Claude Code 2.1.336) asks once, remembers Yes per directory and
  * exits on No/Esc. */
@@ -2875,33 +2890,49 @@ static void draw_trust(App *ap, int y0, int rows) {
     int W = term_w();
     int maxw = W - 4;
     int y = y0 + 1;
-    put_text(2, y++, "Accessing workspace:", FG_DEFAULT, AT_BOLD, maxw);
+    char line[1200];
+    const ProjectHooks *ph = &ap->trust_ph;
+    put_text(2, y++, ap->trust_old ? "Hooks of this project:" : "Accessing workspace:", FG_DEFAULT, AT_BOLD, maxw);
     y++;
     put_text(4, y++, ap->root_label ? ap->root_label : "", ux_color(UXC_ACCENT), 0, maxw);
     put_text(4, y++, ap->root ? ap->root : "", FG_GRAY, AT_DIM, maxw);
     y++;
-    put_text(2, y++, "Quick safety check: Is this a project you created or one you trust?",
-             FG_DEFAULT, 0, maxw);
-    put_text(2, y++, "fdx can read, edit and execute files in this folder.", FG_GRAY, AT_DIM, maxw);
-    put_text(2, y++, "Trust is remembered for the canonical path above, not for a name.", FG_GRAY, AT_DIM, maxw);
-    if (ap->trust_parent_found) {
-        char line[1200];
-        snprintf(line, sizeof line, "A parent directory is trusted (%s), but trust is not inherited.",
-                 ap->trust_parent);
-        put_text(2, y++, line, FG_GRAY, AT_DIM, maxw);
-        put_text(2, y++, "Trust this directory explicitly to continue here.", FG_GRAY, AT_DIM, maxw);
+    if (ap->trust_old) {
+        y = put_wrapped(2, y, "You trusted this folder with an earlier fdx, which did not say that this covers "
+                        "hooks: commands that come with the project and run by themselves while you work.",
+                        FG_DEFAULT, 0, maxw);
+        snprintf(line, sizeof line, "It has %d hook%s: %s", ph->n, ph->n == 1 ? "" : "s", ph->files);
+        y = put_wrapped(2, y + 1, line, FG_DEFAULT, AT_BOLD, maxw);
+        y = put_wrapped(2, y, "Until you say yes they do not run. /trust changes it later.", FG_GRAY, AT_DIM, maxw);
     } else {
-        put_text(2, y++, "Trusting a parent or child directory does not trust this one.", FG_GRAY, AT_DIM, maxw);
+        y = put_wrapped(2, y, "Quick safety check: Is this a project you created or one you trust?",
+                        FG_DEFAULT, 0, maxw);
+        y = put_wrapped(2, y, "fdx can read, edit and execute files in this folder.", FG_GRAY, AT_DIM, maxw);
+        y = put_wrapped(2, y, "If you trust it, commands that come with the project run by themselves: "
+                        "hooks, MCP servers and commands in skills.", FG_DEFAULT, 0, maxw);
+        if (ph->n) snprintf(line, sizeof line, "It has %d hook%s: %s", ph->n, ph->n == 1 ? "" : "s", ph->files);
+        y = put_wrapped(2, y, ph->n ? line : "It has no hooks now.", ph->n ? FG_DEFAULT : FG_GRAY,
+                        ph->n ? AT_BOLD : AT_DIM, maxw);
+        put_text(2, y++, "Trust is remembered for the canonical path above, not for a name.", FG_GRAY, AT_DIM, maxw);
+        if (ap->trust_parent_found) {
+            snprintf(line, sizeof line, "A parent directory is trusted (%s), but trust is not inherited.",
+                     ap->trust_parent);
+            put_text(2, y++, line, FG_GRAY, AT_DIM, maxw);
+            put_text(2, y++, "Trust this directory explicitly to continue here.", FG_GRAY, AT_DIM, maxw);
+        } else {
+            put_text(2, y++, "Trusting a parent or child directory does not trust this one.", FG_GRAY, AT_DIM, maxw);
+        }
     }
-    y += 2;
-    const char *options[2] = {"No, exit", "Yes, I trust this folder"};
+    y++;
+    if (y > y0 + rows - 2) y = y0 + rows - 2;       /* the answers are always there */
+    const char *options[2] = { ap->trust_old ? "No, keep them off" : "No, exit",
+                               ap->trust_old ? "Yes, run these hooks" : "Yes, I trust this folder" };
     for (int i = 0; i < 2; i++) {
         int sel = ap->trust_sel == i;
         put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, maxw);
         put_text(4, y, options[i], FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 2);
         y++;
     }
-    (void)rows;
 }
 
 /* Trusted-directory settings view (/trust, T in the hub): list, revoke and
@@ -2914,7 +2945,9 @@ static void draw_trust_manager(App *ap, int y0, int rows) {
     y++;
     put_text(2, y++, "Current project:", FG_GRAY, AT_DIM, maxw);
     put_text(4, y++, ap->root ? ap->root : "", ux_color(UXC_ACCENT), 0, maxw);
-    put_text(4, y++, trust_is_trusted(ap->root) ? "trusted" : "not trusted",
+    put_text(4, y++, !trust_is_trusted(ap->root) ? "not trusted"
+                     : trust_hooks(ap->root) == TRUST_HOOKS_ON ? "trusted"
+                     : "trusted, but its hooks do not run (g changes that)",
              trust_is_trusted(ap->root) ? ux_color(UXC_SUCCESS) : FG_GRAY, 0, maxw);
     put_text(2, y++, "Trust is per canonical directory. A trusted parent does not trust a nested project.",
              FG_GRAY, AT_DIM, maxw);

@@ -115,7 +115,7 @@ static void upsert_message(Agent *a, Msg *m) {
 }
 
 void storage_save_message(Agent *a, Msg *m) {
-    if (!DB || !a || !m) return;
+    if (!DB || !a || !m || a->id < 0) return;      /* < 0: of a hook, kept nowhere */
     pthread_mutex_lock(&MX);
     upsert_message(a, m);
     /* persist its attachments idempotently: replace all rows of this message
@@ -144,7 +144,7 @@ void storage_save_message(Agent *a, Msg *m) {
 }
 
 void storage_note_activity(Agent *a, Msg *m) {
-    if (!DB || !a || !m) return;
+    if (!DB || !a || !m || a->id < 0) return;
     pthread_mutex_lock(&MX);
     upsert_message(a, m);
     pthread_mutex_unlock(&MX);

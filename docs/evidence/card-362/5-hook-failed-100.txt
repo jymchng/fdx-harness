@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.142
+ █  ✻   █  session-e6104f3c ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-362/cap/demo
+
+> run: echo hello
+⏺ Ran `echo hello`  ✓
+⏺ PostToolUse:Bash hook failed  ✗
+  ⎿ /bin/sh: 1: no-such-formatter: not found
+    [no-such-formatter --fix]
+
+● The command said: hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

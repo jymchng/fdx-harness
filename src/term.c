@@ -198,6 +198,8 @@ int term_osc52_enabled(void) {
     return 1;
 }
 
+void term_pass(const char *seq) { term_write_str(seq); }
+
 void term_copy(const char *text) {
     if (!text) return;
     static const char b64[] =

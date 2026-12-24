@@ -60,6 +60,28 @@ typedef struct AgentOps {
        tool() with the name mcp__<server>__<tool> and p=JSON arguments. */
     JVal *(*mcp_tools)(void *ud);
 
+    /* Optional: lifecycle hooks around each tool call of the model, with the
+       tool's name and arguments as the model gave them.
+       before_tool: 0 = go on (perhaps with another *in, the old one freed),
+       1 = refused, *out says why, -2 = cancelled.
+       changed_input: other arguments to run the same call with, or NULL;
+       asked after each run.
+       after_tool: for every call that has a result; may replace *out. */
+    int (*before_tool)(void *ud, const char *name, const char *id, JVal **in, char **out);
+    JVal *(*changed_input)(void *ud);
+    void (*after_tool)(void *ud, const char *name, const char *id, const JVal *in,
+                       char **out, int fail);
+    /* Optional: all calls of one reply have a result. *context (malloc'd) goes
+       to the model with them; 1 = the turn ends here. */
+    int (*after_batch)(void *ud, char **context);
+    /* Optional: around an automatic compaction. before: 1 = leave it, else
+       *instructions (malloc'd or NULL) go into the request for the summary.
+       after: text for the model that follows the summary, or NULL. */
+    int (*before_compact)(void *ud, char **instructions);
+    char *(*after_compact)(void *ud, const char *summary);
+    /* Optional: the run ends because the provider failed. type is one of
+       Claude Code's StopFailure types ("rate_limit", ...). */
+    void (*failed)(void *ud, const char *type, const char *details, const char *text);
     /* Optional: the list of skills for the model (malloc'd, "" when there is
        none). Asked at the start of a prompt (start = 1) and between two steps
        (0), where NULL says that nothing new became available. `window` is the
@@ -70,6 +92,12 @@ typedef struct AgentOps {
     /* The whole argument object of the call that tool() is asked for, as the
        model sent it; NULL when there is none. For the permission rules. */
     const JVal *input;
+
+    /* Optional: a side question. `system` stands in for the prompt of a coding
+       agent, only the tools named in `only_tools` (NULL-terminated) are
+       offered. */
+    const char *system;
+    const char *const *only_tools;
 
     /* Optional: the id of the conversation message that holds the prompt just
        taken, or of an earlier one when it has none of its own. */

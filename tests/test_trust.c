@@ -14,6 +14,18 @@
 #include <unistd.h>
 
 static int fails = 0;
+static void put(const char *path, const char *fmt, const char *dir) {
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    fprintf(f, fmt, dir, dir);
+    fclose(f);
+}
+static int has(const char *path, const char *text) {
+    char buf[4096] = "";
+    FILE *f = fopen(path, "r");
+    if (f) { buf[fread(buf, 1, sizeof buf - 1, f)] = 0; fclose(f); }
+    return strstr(buf, text) != NULL;
+}
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
 
 int main(void) {
@@ -90,6 +102,27 @@ int main(void) {
     CHECK(trust_set(dirA, 0) == 0);
     CHECK(trust_is_trusted(child) == 1);
     rmdir(child);
+
+    /* A file from before trust covered hooks: trusted, and nobody was asked. */
+    put(path, "{\"version\":1,\"trusted\":[\"%s\"]}", dirA);
+    CHECK(trust_is_trusted(dirA) == 1);
+    CHECK(trust_hooks(dirA) == TRUST_HOOKS_NOT_ASKED);
+    CHECK(trust_set_hooks(dirA, 0) == 0);                       /* "no" is kept too */
+    CHECK(trust_is_trusted(dirA) == 1 && trust_hooks(dirA) == TRUST_HOOKS_OFF);
+    CHECK(trust_set(dirA, 1) == 0);                             /* a new grant covers them */
+    CHECK(trust_hooks(dirA) == TRUST_HOOKS_ON);
+    CHECK(trust_hooks(dirB) == TRUST_HOOKS_NOT_ASKED);
+    CHECK(trust_set_hooks(dirB, 1) != 0 && trust_is_trusted(dirB) == 0);
+    /* An older fdx reads "trusted" as a list of texts: it keeps that form. */
+    char want[600];
+    snprintf(want, sizeof want, "\"trusted\":[\"%s\"]", dirA);
+    CHECK(has(path, want) && has(path, "\"version\":1"));
+    CHECK(trust_set(dirA, 0) == 0 && trust_set(dirB, 1) == 0);
+    CHECK(trust_hooks(dirA) == TRUST_HOOKS_NOT_ASKED && !has(path, dirA));
+    /* on the list of hooks alone is nothing, and what a later fdx writes stays */
+    put(path, "{\"version\":1,\"trusted\":[],\"hooks\":[\"%s\"],\"later\":{\"a\":\"%s\"}}", dirA);
+    CHECK(trust_hooks(dirA) == TRUST_HOOKS_NOT_ASKED && trust_is_trusted(dirA) == 0);
+    CHECK(trust_set(dirB, 1) == 0 && has(path, "\"later\""));
 
     unlink(path);
     rmdir(dirA); rmdir(dirB);
