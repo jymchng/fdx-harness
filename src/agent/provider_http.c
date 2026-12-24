@@ -105,6 +105,8 @@ typedef struct {
     int compactions;
     size_t last_dropped;
     int last_shortened;
+    struct { size_t at; int id; } *marks;   /* which conversation message an entry of msgs came from */
+    size_t nmarks, markcap;
     unsigned long hist_gen;  /* bumped whenever the history changes */
     int compacting;          /* a /compact summary request is in flight */
     char *skills_told;       /* the list of skills as this history has it, or NULL */
@@ -117,6 +119,40 @@ typedef struct {
 
 static const char *jstr(JVal *o, const char *k, const char *d) {
     return j_as_str(j_obj_get(o, k), d);
+}
+
+/* The next entry of the history comes from conversation message `id`. */
+static void mark_next(HttpCtx *h, size_t at, int id) {
+    if (id <= 0) return;
+    if (h->nmarks == h->markcap) {
+        h->markcap = h->markcap ? h->markcap * 2 : 16;
+        h->marks = xrealloc(h->marks, h->markcap * sizeof *h->marks);
+    }
+    h->marks[h->nmarks].at = at;
+    h->marks[h->nmarks++].id = id;
+}
+
+/* The entries before `cut` became one summary in front of the others. Returns
+ * the conversation message from which on nothing is missing beside it. An entry
+ * without a mark belongs to the marked one before it: rather too much. */
+static int marks_compacted(HttpCtx *h, size_t cut) {
+    int from = 0;
+    size_t n = 0;
+    for (size_t i = 0; i < h->nmarks; i++)
+        if (h->marks[i].at <= cut) from = h->marks[i].id;
+    for (size_t i = 0; i < h->nmarks; i++)
+        if (h->marks[i].at >= cut) {
+            h->marks[n].at = h->marks[i].at - cut + 1;
+            h->marks[n++].id = h->marks[i].id;
+        }
+    h->nmarks = n;
+    if (from && (!n || h->marks[0].at > 1)) {      /* the rest of a longer turn */
+        mark_next(h, 1, from);
+        memmove(h->marks + 1, h->marks, n * sizeof *h->marks);
+        h->marks[0].at = 1;
+        h->marks[0].id = from;
+    }
+    return from;
 }
 
 static void append_text(Sb *b, const char *s) { if (s && *s) sb_add(b, s); }
@@ -265,7 +301,22 @@ static int curl_stream(const char *url, const char *key, int anthropic,
     close(ap[1]);
     pid_t self = getpid();
     (void)self;
+    /* Until it is curl, the child has the session's signal handlers: a SIGTERM
+     * for it (below) would be swallowed there, and the request would go on with
+     * the session waiting for it. So it comes only after they are reset. */
+    sigset_t ends, before;
+    sigemptyset(&ends);
+    sigaddset(&ends, SIGTERM);
+    sigaddset(&ends, SIGINT);
+    sigaddset(&ends, SIGHUP);
+    pthread_sigmask(SIG_BLOCK, &ends, &before);
     pid_t pid = auth_ok ? fork() : -1;
+    if (pid == 0) {
+        signal(SIGTERM, SIG_DFL);
+        signal(SIGINT, SIG_DFL);
+        signal(SIGHUP, SIG_DFL);
+    }
+    pthread_sigmask(SIG_SETMASK, &before, NULL);
     if (pid < 0) {
         close(op[0]); close(op[1]); close(ap[0]); close(tfd); close(hfd);
         return -1;
@@ -1064,6 +1115,7 @@ static void take_messages(HttpCtx *h, AgentOps *ops) {
         free(text);
         JVal *m = user_message_content(b.s, anthropic);
         sb_free(&b);
+        int id = ops->prompt_msg ? ops->prompt_msg(ops->ud) : 0;
         pthread_mutex_lock(&h->hx);
         JVal *last = anthropic && h->msgs->n ? h->msgs->items[h->msgs->n - 1] : NULL;
         JVal *results = j_obj_get(last, "content");
@@ -1074,6 +1126,7 @@ static void take_messages(HttpCtx *h, AgentOps *ops) {
                 j_arr_add(results, prompt_cache_clone(j_arr_get(content, i)));
             j_free(m);
         } else {
+            mark_next(h, h->msgs->n, id);
             j_arr_add(h->msgs, m);
         }
         h->hist_gen++;
@@ -1283,10 +1336,18 @@ void provider_adopt_history(Provider *to, Provider *from) {
     JVal *msgs = b->msgs;
     b->msgs = j_arr();
     unsigned long next_call = b->next_call;
+    free(a->marks);
+    a->marks = b->marks;
+    a->nmarks = b->nmarks;
+    a->markcap = b->markcap;
+    b->marks = NULL;
+    b->nmarks = b->markcap = 0;
     pthread_mutex_unlock(&b->hx);
     if (a->dialect != b->dialect) {
         JVal *out = j_arr(), *results = NULL;
+        size_t k = 0;
         for (size_t i = 0; i < j_arr_len(msgs); i++) {
+            for (; k < a->nmarks && a->marks[k].at == i; k++) a->marks[k].at = out->n;
             JVal *m = j_arr_get(msgs, i);
             if (a->dialect == PROV_DIALECT_ANTHROPIC) to_anthropic(out, m, &results);
             else to_openai(out, m);
@@ -1671,6 +1732,7 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
 
     long after = before;
     size_t dropped = 0;
+    int from = 0;
     int summarized = 0;
     pthread_mutex_lock(&h->hx);
     h->compacting = 0;
@@ -1684,6 +1746,7 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
                 j_arr_add(nh, prompt_cache_clone(snap->items[i]));
             j_free(h->msgs);
             h->msgs = nh;
+            from = marks_compacted(h, cut);
             h->hist_gen++;
             h->compactions++;
             if (!h->subagent) run_prompt_renew();
@@ -1708,6 +1771,7 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
         j_obj_set(out, "context_window", j_num((double)window));
         j_obj_set(out, "compacted", j_bool(summarized));
         if (summary) j_obj_set(out, "summary", j_str(summary));
+        if (summarized) j_obj_set(out, "from_message", j_num(from));
         if (err[0]) j_obj_set(out, "error", j_str(err));
     }
     pthread_mutex_unlock(&h->hx);
@@ -1732,6 +1796,9 @@ static void maybe_autocompact(HttpCtx *h, AgentOps *ops) {
     JVal *stats = j_obj();
     compact_with_summary(h, NULL, stats, ops);
     if (j_as_bool(j_obj_get(stats, "compacted"), 0)) {
+        if (ops->compacted)
+            ops->compacted(ops->ud, j_as_str(j_obj_get(stats, "summary"), ""),
+                           (int)j_as_long(j_obj_get(stats, "from_message"), 0));
         long b = (long)j_as_long(j_obj_get(stats, "before_tokens"), 0);
         long a = (long)j_as_long(j_obj_get(stats, "after_tokens"), 0);
         char line[256];
@@ -1891,7 +1958,9 @@ static int http_run(AgentOps *ops, const char *prompt) {
     pthread_mutex_unlock(&h->hx);
     refresh_system(h, root);
     refresh_tools(h, ops);
+    int id = ops->prompt_msg ? ops->prompt_msg(ops->ud) : 0;
     pthread_mutex_lock(&h->hx);
+    mark_next(h, h->msgs->n, id);
     j_arr_add(h->msgs, user_message_content(prompt ? prompt : "", h->dialect == PROV_DIALECT_ANTHROPIC));
     h->hist_gen++;
     pthread_mutex_unlock(&h->hx);
@@ -2180,6 +2249,7 @@ int provider_reset(Provider *p) {
     free(h->skills_told);
     h->skills_told = NULL;
     h->plan_told = PLAN_OFF;
+    h->nmarks = 0;
     h->compactions = 0;
     h->last_dropped = 0;
     h->last_shortened = 0;
@@ -2202,6 +2272,10 @@ int provider_restore(Provider *p, JVal *turns) {
     if (unsure) h->plan_told = -1;
     j_free(h->msgs);
     h->msgs = turns;
+    for (size_t i = 0; i < turns->n; i++) {
+        mark_next(h, i, (int)j_as_long(j_obj_get(turns->items[i], "msg"), 0));
+        j_free(j_obj_take(turns->items[i], "msg"));
+    }
     pthread_mutex_unlock(&h->hx);
     return 0;
 }
@@ -2216,6 +2290,7 @@ static void http_free(Provider *p) {
         free(h->system_root);
         free(h->skills_told);
         free(h->structured);
+        free(h->marks);
         free(h);
     }
     free(p);

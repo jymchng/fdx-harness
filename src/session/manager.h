@@ -83,7 +83,7 @@ int  smgr_note_uuid(const char *project, const char *id, const char *text);
 /* what --resume takes: an id, a UUID or the exact name of a session */
 int  smgr_find_ref(SessionManager *m, const char *project, const char *ref, char *id_out);
 /* copy a saved conversation to a new id (new_id NULL = a random one); the
- * original stays as it is */
+ * original stays as it is. Its mode and todos: epersist_copy_terms() */
 int  smgr_fork(const char *project, const char *from, const char *new_id, char *id_out);
 /* attach to a live session or start it again under the same id so its
  * persisted history is restored; never runs a duplicate process */

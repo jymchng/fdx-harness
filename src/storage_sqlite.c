@@ -30,7 +30,10 @@ static const char *SCHEMA =
     "  PRIMARY KEY (agent_id, id, project_path));"
     "CREATE TABLE IF NOT EXISTS attachments ("
     "  id TEXT, agent_id INTEGER, message_id INTEGER, project_path TEXT,"
-    "  content TEXT, line_count INTEGER);";
+    "  content TEXT, line_count INTEGER);"
+    "CREATE TABLE IF NOT EXISTS summaries ("
+    "  agent_id INTEGER, project_path TEXT, from_id INTEGER, content TEXT,"
+    "  PRIMARY KEY (agent_id, project_path));";
 
 static char *esc(const char *s) {
     if (!s) return xstrdup("");
@@ -87,13 +90,13 @@ void storage_save_agent(Agent *a) {
     pthread_mutex_lock(&MX);
     char *task = esc(a->task);
     char *name = esc(a->name);
-    char sql[2048];
-    snprintf(sql, sizeof sql,
+    char *sql = xstrdupf(        /* the task may be a whole prompt */
              "INSERT OR REPLACE INTO agents (id,project_path,name,task,status,created_at,updated_at)"
              " VALUES (%d,'%s','%s','%s',%d,%ld,%ld);",
              a->id, PROJ, name, task, (int)a->status,
              (long)a->created, (long)a->updated);
     sqlite3_exec(DB, sql, NULL, NULL, NULL);
+    free(sql);
     free(task); free(name);
     pthread_mutex_unlock(&MX);
 }
@@ -154,16 +157,31 @@ void storage_save_attachment(Agent *a, Msg *m, Attachment *at) {
     storage_save_message(a, m); /* attachments ride along with their message */
 }
 
+void storage_save_summary(Agent *a) {
+    if (!DB || !a) return;
+    pthread_mutex_lock(&MX);
+    char *text = esc(a->summary);
+    char *sql = a->summary
+        ? xstrdupf("INSERT OR REPLACE INTO summaries (agent_id,project_path,from_id,content)"
+                   " VALUES (%d,'%s',%d,'%s');", a->id, PROJ, a->summary_from, text)
+        : xstrdupf("DELETE FROM summaries WHERE agent_id=%d AND project_path='%s';", a->id, PROJ);
+    sqlite3_exec(DB, sql, NULL, NULL, NULL);
+    free(sql);
+    free(text);
+    pthread_mutex_unlock(&MX);
+}
+
 void storage_clear_agent(Agent *a) {
     if (!DB) return;
     pthread_mutex_lock(&MX);
-    size_t need = strlen(PROJ) * 3 + 512;
+    size_t need = strlen(PROJ) * 4 + 512;
     char *sql = xmalloc(need);
     snprintf(sql, need,
              "DELETE FROM messages WHERE agent_id=%d AND project_path='%s';"
              "DELETE FROM attachments WHERE agent_id=%d AND project_path='%s';"
+             "DELETE FROM summaries WHERE agent_id=%d AND project_path='%s';"
              "DELETE FROM agents WHERE id=%d AND project_path='%s';",
-             a->id, PROJ, a->id, PROJ, a->id, PROJ);
+             a->id, PROJ, a->id, PROJ, a->id, PROJ, a->id, PROJ);
     sqlite3_exec(DB, sql, NULL, NULL, NULL);
     free(sql);
     pthread_mutex_unlock(&MX);
@@ -220,6 +238,16 @@ static int load_cb_msgs(void *ud, int argc, char **argv, char **col) {
     return 0;
 }
 
+static int load_cb_summary(void *ud, int argc, char **argv, char **col) {
+    (void)col;
+    Agent *a = argc >= 3 && argv[0] && argv[1] && argv[2] ? mgr_by_id(ud, atoi(argv[0])) : NULL;
+    if (!a) return 0;
+    free(a->summary);
+    a->summary = xstrdup(argv[2]);
+    a->summary_from = atoi(argv[1]);
+    return 0;
+}
+
 static int load_cb_atts(void *ud, int argc, char **argv, char **col) {
     LoadCtx *lc = ud;
     (void)argc; (void)col;
@@ -260,6 +288,10 @@ int storage_load(AgentMgr *m) {
              "SELECT id,agent_id,message_id,content,line_count"
              " FROM attachments WHERE project_path='%s' ORDER BY agent_id,message_id;", PROJ);
     sqlite3_exec(DB, sql, load_cb_atts, &lc, NULL);
+
+    snprintf(sql, sizeof sql,
+             "SELECT agent_id,from_id,content FROM summaries WHERE project_path='%s';", PROJ);
+    sqlite3_exec(DB, sql, load_cb_summary, m, NULL);
 
     int n = (int)m->n;
     pthread_mutex_unlock(&MX);
@@ -411,6 +443,11 @@ int storage_copy_session(const char *project_root, const char *from, const char 
         "INSERT INTO attachments (id, agent_id, message_id, project_path, content, line_count)"
         " SELECT id, agent_id, message_id, ?2, content, line_count"
         " FROM attachments WHERE project_path = ?1;",
+        /* an earlier fdx had no such table */
+        "CREATE TABLE IF NOT EXISTS summaries (agent_id INTEGER, project_path TEXT, from_id INTEGER,"
+        " content TEXT, PRIMARY KEY (agent_id, project_path));",
+        "INSERT INTO summaries (agent_id, project_path, from_id, content)"
+        " SELECT agent_id, ?2, from_id, content FROM summaries WHERE project_path = ?1;",
     };
     char *home = fs_home_dir();
     char *path = path_join(home, ".local/share/fdx/fdx.db");
@@ -426,8 +463,9 @@ int storage_copy_session(const char *project_root, const char *from, const char 
         for (size_t i = 0; ok && i < sizeof COPY / sizeof *COPY; i++) {
             sqlite3_stmt *st = NULL;
             ok = sqlite3_prepare_v2(db, COPY[i], -1, &st, NULL) == SQLITE_OK &&
-                 sqlite3_bind_text(st, 1, a, -1, SQLITE_STATIC) == SQLITE_OK &&
-                 sqlite3_bind_text(st, 2, b, -1, SQLITE_STATIC) == SQLITE_OK &&
+                 (!sqlite3_bind_parameter_count(st) ||
+                  (sqlite3_bind_text(st, 1, a, -1, SQLITE_STATIC) == SQLITE_OK &&
+                   sqlite3_bind_text(st, 2, b, -1, SQLITE_STATIC) == SQLITE_OK)) &&
                  sqlite3_step(st) == SQLITE_DONE;
             sqlite3_finalize(st);
         }
