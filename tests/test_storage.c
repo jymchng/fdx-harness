@@ -79,6 +79,28 @@ int main(void) {
     }
     storage_close();
 
+    /* --- cleared and written again, with a whole prompt as its task --- */
+    AgentMgr m4, m5;
+    mgr_init(&m4, "/tmp/fdx_test_project_long", &cfg);
+    storage_open("/tmp/fdx_test_project_long");
+    char *prompt = xmalloc(9001);
+    memset(prompt, 'x', 9000);
+    prompt[9000] = 0;
+    Agent *lng = mgr_create_idle(&m4, prompt);
+    storage_save_agent(lng);
+    storage_clear_agent(lng);
+    storage_save_agent(lng);
+    storage_save_message(lng, conv_add_user(&lng->conv, prompt, NULL, 0));
+    storage_flush();
+    storage_close();
+    mgr_init(&m5, "/tmp/fdx_test_project_long", &cfg);
+    storage_open("/tmp/fdx_test_project_long");
+    CHECK(storage_load(&m5) == 1 && m5.a[0]->conv.n == 1);
+    storage_close();
+    mgr_free(&m4);
+    mgr_free(&m5);
+    free(prompt);
+
     /* --- a damaged file: a length that no file holds, impossible numbers.
      * Only the flat backend has such a file (*.fdx). --- */
     char dir[] = "/tmp/fdx_test_home/.local/share/fdx/sessions";

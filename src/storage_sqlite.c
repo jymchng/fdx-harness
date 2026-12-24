@@ -88,13 +88,13 @@ void storage_save_agent(Agent *a) {
     pthread_mutex_lock(&MX);
     char *task = esc(a->task);
     char *name = esc(a->name);
-    char sql[2048];
-    snprintf(sql, sizeof sql,
+    char *sql = xstrdupf(        /* the task may be a whole prompt */
              "INSERT OR REPLACE INTO agents (id,project_path,name,task,status,created_at,updated_at)"
              " VALUES (%d,'%s','%s','%s',%d,%ld,%ld);",
              a->id, PROJ, name, task, (int)a->status,
              (long)a->created, (long)a->updated);
     sqlite3_exec(DB, sql, NULL, NULL, NULL);
+    free(sql);
     free(task); free(name);
     pthread_mutex_unlock(&MX);
 }
