@@ -180,6 +180,7 @@ int sess_prepare(FdxSession *s, const char *id, const char *project,
     snprintf(s->id, sizeof s->id, "%s", id);
     snprintf(s->project, sizeof s->project, "%s", project);
     if (task) snprintf(s->task, sizeof s->task, "%s", task);
+    s->first_prompt = task && *task ? xstrdup(task) : NULL;
     s->cfg = *cfg;
     s->state = SS_CREATE;
     s->lock_fd = -1;
@@ -197,16 +198,41 @@ int sess_prepare(FdxSession *s, const char *id, const char *project,
 }
 
 static void sess_spawn_initial_task(FdxSession *s) {
-    if (!s->task[0] || !s->agent) return;
+    const char *text = s->first_prompt;
+    if (!text || !s->agent) return;
     pthread_mutex_lock(&s->agent->mx);
-    Msg *m = conv_add_user(&s->agent->conv, s->task, NULL, 0);
+    Msg *m = conv_add_user(&s->agent->conv, text, NULL, 0);
     pthread_mutex_unlock(&s->agent->mx);
     storage_save_message(s->agent, m);
-    agent_push_queue(s->agent, s->task);
+    sagent_flush(s);
+    agent_push_queue(s->agent, text);
     engine_start(&s->mgr, s->agent);
     JVal *pl = j_obj();
-    j_obj_set(pl, "text", j_str(s->task));
+    j_obj_set(pl, "text", j_str(text));
     sess_publish(s, "agent.user_message", pl);
+}
+
+/* A session whose work is finished does not keep its process for ever: after
+ * [sessions] idle_stop_minutes without anybody attached it stops, and attaching or
+ * resuming starts it again with its conversation. Work, a question to the
+ * person, a background command or a mission always keeps it. */
+static int sess_idle_too_long(FdxSession *s, int64_t now) {
+    int busy = s->state != SS_READY && s->state != SS_FAILED;
+    pthread_mutex_lock(&s->mx);
+    if (s->controller_cid >= 0) busy = 1;
+    for (size_t i = 0; i < s->ncli; i++)
+        if (s->clients[i].subscribed) busy = 1;
+    pthread_mutex_unlock(&s->mx);
+    if (s->agent) {
+        pthread_mutex_lock(&s->agent->mx);
+        if (s->agent->req || s->agent->nq) busy = 1;
+        pthread_mutex_unlock(&s->agent->mx);
+    }
+    if (mgr_working_count(&s->mgr) > 0) busy = 1;       /* subagents, too */
+    if (s->eng && s->eng->pm && pm_running_count(s->eng->pm) > 0) busy = 1;
+    if (busy || !s->last_attached) s->last_attached = now;
+    return s->cfg.idle_stop_seconds > 0 &&
+           now - s->last_attached >= (int64_t)s->cfg.idle_stop_seconds * 1000;
 }
 
 int sess_run(FdxSession *s) {
@@ -220,6 +246,8 @@ int sess_run(FdxSession *s) {
         log_msg(LOG_ERROR, "session %s lock unavailable (already running?)", s->id);
         return 2;
     }
+
+    session_stop_mark(&s->rt, s->id, 0);
 
     /* persistence namespace: this session's conversation lives under its id */
     storage_set_namespace(s->id);
@@ -282,6 +310,8 @@ int sess_run(FdxSession *s) {
             log_msg(LOG_ERROR, "orchestrator thread failed to start");
     }
 
+    if (restored) sagent_restore_model(s);
+
     /* ---- MCP servers (stdio discovery + tool calls through the engine) ---- */
     s->mcp = mcp_set_new();
     mcp_config_load(s->mcp, s->project);
@@ -332,7 +362,7 @@ int sess_run(FdxSession *s) {
 
     /* auto-start the initial task only on a fresh session; a restarted
      * session already ran it and must not duplicate it (PRD 12.7) */
-    if (s->task[0] && !restored) sess_spawn_initial_task(s);
+    if (!restored) sess_spawn_initial_task(s);
 
     log_msg(LOG_INFO, "session %s serving (%s)", s->id, s->socket_path);
 
@@ -364,6 +394,15 @@ int sess_run(FdxSession *s) {
             snprintf(meta.task, sizeof meta.task, "%s", s->task);  /* renames win */
             meta.last_active = time(NULL);
             meta_write(&s->rt, &meta);
+            if (s->agent->status == AG_WORKING) {        /* keep a long turn, too */
+                storage_save_agent(s->agent);
+                sagent_flush(s);
+            }
+            if (sess_idle_too_long(s, now)) {
+                log_msg(LOG_INFO, "nobody attached and nothing to do for %d minutes: "
+                        "stopping (the conversation is saved)", s->cfg.idle_stop_seconds / 60);
+                s->shutdown = 1;
+            }
         }
         mgr_reap_finished(&s->mgr);
     }
@@ -395,6 +434,9 @@ int sess_run(FdxSession *s) {
     }
     storage_flush();
 
+    /* stopped, not crashed: said before the socket goes, so that no hub
+     * takes this for a crash and starts the session again */
+    session_stop_mark(&s->rt, s->id, 1);
     ipc_server_stop(s->srv);          /* closes clients + removes socket file */
     ipc_server_free(s->srv);
     s->srv = NULL;
@@ -418,6 +460,7 @@ void sess_free(FdxSession *s) {
     mgr_free(&s->mgr);
     free(s->clients);
     free(s->ckpt);
+    free(s->first_prompt);
     if (s->lock_fd >= 0) session_lock_release(s->lock_fd);
     runtime_dir_destroy(&s->rt);
     pthread_mutex_destroy(&s->mx);

@@ -67,6 +67,9 @@ typedef struct TuiSession {
     /* bounded automatic respawn when the process dies unexpectedly */
     Respawn respawn;
     int exited_cleanly;       /* session.shutdown seen: leave it stopped */
+    char retry_note[160];     /* "retrying in 3s · attempt 2/3 · HTTP 429", for the status row */
+    int lost;                 /* the process went away while we were attached */
+    int lost_told;            /* ... and the conversation says so */
 } TuiSession;
 
 /* allocate an unattached record (metadata only) */

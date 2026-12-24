@@ -127,6 +127,7 @@ typedef struct Config {
     int  max_sessions;
     int  max_clients_per_session;
     int  auto_respawn;                /* respawn a dead hub session (default on) */
+    int  idle_stop_seconds;           /* stop an idle, unattached session; 0 = never */
     long max_message_size;
     long client_queue_limit;
     int  startup_timeout_seconds;

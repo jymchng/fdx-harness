@@ -109,6 +109,11 @@ Requires a POSIX system (Linux/macOS), a UTF-8 terminal, a C17 compiler and pthr
   every session running. Attaching again restores the conversation from the
   session and resubscribes to events (sequence-numbered replay for missed
   events).
+- **Nothing stays behind silently.** On exit fdx prints the sessions that are
+  still running. A finished session that nobody has been attached to for
+  `idle_stop_minutes` (60) ends its process; the conversation stays on disk
+  and `fdx --resume <id>` continues it, with the model's memory of it. Work,
+  an open question or a background command keeps a session alive.
 - **Roles.** Each session serves one controller (send/interrupt/approve),
   any number of observers (read + subscribe), and administrators (lifecycle
   stop). Peer credentials (SO_PEERCRED) authenticate local clients.
@@ -350,6 +355,7 @@ network = false               # network-capable tools are off by default
 max_sessions = 8
 max_clients_per_session = 4
 auto_respawn = true           # restart a dead hub session (bounded backoff)
+idle_stop_minutes = 60        # stop a finished session nobody is attached to; 0 = never
 
 [ipc]
 max_message_size = 8388608    # 8 MiB framed message cap

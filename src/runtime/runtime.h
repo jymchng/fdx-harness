@@ -63,6 +63,11 @@ int  meta_write(const FdxRuntimeDir *rt, const FdxSessionMeta *m);
 /* reads + validates; -1 missing/unreadable, -2 invalid/corrupt content */
 int  meta_read(const FdxRuntimeDir *rt, const char *id, FdxSessionMeta *out);
 int  meta_remove(const FdxRuntimeDir *rt, const char *id);
+/* "This session was stopped on purpose": tells a clean stop or a kill the
+ * person asked for from a crash, once the socket is gone. The session clears
+ * the mark when it starts. */
+void session_stop_mark(const FdxRuntimeDir *rt, const char *id, int stopped);
+int  session_stop_marked(const FdxRuntimeDir *rt, const char *id);
 
 /* ---- locks ---- */
 /* manager lock: held while the manager creates/spawns (serializes creation);

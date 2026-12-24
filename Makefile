@@ -99,7 +99,7 @@ test: $(TESTS)
 	@fail=0; for t in $(TESTS); do \
 	  ./$$t || fail=1; \
 	done; \
-	pkill -9 -x fdx-session >/dev/null 2>&1 || true; \
+	pkill -9 -f -- '^[^ ]*fdx-session .*--runtime-dir /tmp/fdx[-_][a-z]' >/dev/null 2>&1 || true; \
 	if [ $$fail = 0 ]; then echo "ALL TESTS PASSED"; else echo "TESTS FAILED"; exit 1; fi
 
 tests/test_update: tests/test_update.c src/update.c src/util.c src/ipc/json.c
@@ -242,6 +242,7 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/pty_title.py
 	python3 tests/pty_suspend.py
 	python3 tests/pty_theme_hot_reload.py
+	python3 tests/pty_daily_use.py
 
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation
 mock-check:

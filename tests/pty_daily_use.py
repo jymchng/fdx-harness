@@ -1,0 +1,403 @@
+#!/usr/bin/env python3
+"""fdx - PTY tests for a day of real use, with a local OpenAI-compatible model.
+
+Each test is something a person does and that once lost work, trapped the
+terminal or left a process behind:
+
+  long_first_prompt   the first prompt of a session reaches the model whole
+  approval_on_attach  a question asked before the TUI attached is shown
+  dead_session        a killed session frees the screen and keeps the prompt
+  hanging_model       Esc ends a silent request; the queued message goes next
+  busy_model          a 429 shows the wait, the attempt and the reason
+  resume_memory       the model still knows the conversation after a restart
+  rewind_memory       ... and forgets the turns that were rewound
+  crash_keeps_prompt  a crash in the middle of a turn does not lose the prompt
+  stop_stays_stopped  a hub does not restart a session stopped elsewhere
+  idle_stop           a finished session nobody uses ends by itself, and the
+                      TUI says on exit what is still running
+"""
+import fcntl
+import http.server
+import json
+import os
+import pty
+import re
+import select
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import threading
+import time
+
+from pty_smoke import Screen
+from pty_trust import trust_env
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+BIN = os.environ.get("FDX_BIN") or os.path.join(ROOT, "fdx")
+ROWS, COLS = 30, 100
+
+
+class Model(http.server.BaseHTTPRequestHandler):
+    """The last user text picks the answer: `run: CMD` calls bash, `hang` says
+    nothing at all, `busy` gets a 429, `slowly` streams for a while, the rest is echoed."""
+    requests = []
+    release = threading.Event()
+
+    def log_message(self, *args):
+        pass
+
+    def chunk(self, delta, finish=None):
+        body = {"choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+        self.wfile.write(b"data: " + json.dumps(body).encode() + b"\n\n")
+        self.wfile.flush()
+
+    def do_POST(self):
+        size = int(self.headers["Content-Length"])
+        messages = json.loads(self.rfile.read(size))["messages"]
+        Model.requests.append(messages)
+        last = messages[-1]
+        text = last.get("content") or ""
+        if "busy" in text:
+            body = b'{"error": {"message": "slow down"}}'
+            self.send_response(429)
+            self.send_header("Retry-After", "2")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if "hang" in text:
+            Model.release.wait(60)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        try:
+            if last["role"] == "user" and "run: " in text:
+                args = json.dumps({"command": text.split("run: ", 1)[1].split("\n")[0]})
+                call = {"index": 0, "id": "call_1", "type": "function",
+                        "function": {"name": "bash", "arguments": args}}
+                self.chunk({"role": "assistant", "tool_calls": [call]}, "tool_calls")
+            elif "slowly" in text:
+                for i in range(100):
+                    self.chunk({"content": "part %d " % i})
+                    if Model.release.wait(0.2):
+                        return
+                self.chunk({}, "stop")
+            else:
+                self.chunk({"content": "ANSWER to " + text[-40:]}, "stop")
+            self.wfile.write(b"data: [DONE]\n\n")
+        except OSError:
+            pass
+
+
+class World:
+    """One person: a home, a runtime folder, a project and a model."""
+
+    def __init__(self, **extra):
+        self.base = tempfile.mkdtemp(prefix="fdx_day_", dir="/tmp")
+        for name in ("home", "rt", "proj", "tmp"):
+            os.mkdir(os.path.join(self.base, name), 0o700)
+        self.proj = os.path.join(self.base, "proj")
+        self.rt = os.path.join(self.base, "rt")
+        Model.requests = []
+        Model.release = threading.Event()
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.env = dict(
+            os.environ, TERM="xterm-256color", HOME=os.path.join(self.base, "home"),
+            TMPDIR=os.path.join(self.base, "tmp"), FDX_CONFIG="/dev/null",
+            FDX_RUNTIME_DIR=self.rt, FDX_SESSION_BIN=BIN + "-session",
+            FDX_TRUST_FILE=trust_env(self.proj, self.rt),
+            FDX_PROVIDER="openai", FDX_MODEL="stand-in", OPENAI_API_KEY="none",
+            FDX_BASE_URL="http://127.0.0.1:%d/v1" % self.server.server_port,
+            **extra)
+        self.apps = []
+
+    def app(self, *args):
+        a = App(self, args)
+        self.apps.append(a)
+        return a
+
+    def cli(self, *args):
+        return subprocess.run([BIN] + list(args), env=self.env, cwd=self.proj,
+                              capture_output=True, text=True, timeout=30).stdout
+
+    def pids(self):
+        """{session id: pid} of the live session processes of this world."""
+        found = {}
+        folder = os.path.join(self.rt, "sessions")
+        for name in os.listdir(folder) if os.path.isdir(folder) else []:
+            if not name.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(folder, name)) as f:
+                    pid = json.load(f)["pid"]
+                os.kill(pid, 0)
+                found[name[:-5]] = pid
+            except (OSError, ValueError, KeyError):
+                pass
+        return found
+
+    def close(self):
+        Model.release.set()
+        for a in self.apps:
+            a.close()
+        for pid in self.pids().values():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        self.server.shutdown()
+        self.server.server_close()
+        shutil.rmtree(self.base, ignore_errors=True)
+
+
+class App:
+    def __init__(self, world, args):
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+        self.p = subprocess.Popen([BIN] + list(args), stdin=slave, stdout=slave,
+                                  stderr=slave, env=world.env, cwd=world.proj,
+                                  start_new_session=True, close_fds=True)
+        os.close(slave)
+        self.master = master
+        self.screen = Screen(ROWS, COLS)
+        self.raw = bytearray()
+
+    def pump(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            if not select.select([self.master], [], [], 0.05)[0]:
+                continue
+            try:
+                data = os.read(self.master, 65536)
+            except OSError:
+                return
+            self.raw.extend(data)
+            self.screen.feed(data)
+
+    def text(self):
+        return self.screen.text()
+
+    def until(self, what, check, timeout=15.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            self.pump(0.1)
+            if check():
+                return
+        raise AssertionError("%s did not happen in %.0f s; the screen:\n%s"
+                             % (what, timeout, self.text()))
+
+    def see(self, needle, timeout=15.0):
+        self.until("%r on the screen" % needle, lambda: needle in self.text(), timeout)
+
+    def gone(self, needle, timeout=15.0):
+        self.until("%r leaving the screen" % needle,
+                   lambda: needle not in self.text(), timeout)
+
+    def keys(self, keys):
+        os.write(self.master, keys.encode())
+        self.pump(0.3)
+
+    def say(self, text):
+        self.keys(text)
+        self.keys("\r")
+
+    def new_session(self, prompt):
+        self.see("Agents Hub")
+        self.keys("N")
+        self.see("what should the agent do?")
+        self.say(prompt)
+        self.see("session-")
+        return re.search(r"session-([0-9a-f]{8})", self.text()).group(1)
+
+    def output_after_exit(self):
+        self.until("the exit", lambda: self.p.poll() is not None)
+        self.pump(0.3)
+        return self.raw.decode("utf-8", "replace").rsplit("\x1b[?1049l", 1)[-1]
+
+    def close(self):
+        if self.p.poll() is None:
+            self.p.kill()
+        self.p.wait()
+        try:
+            os.close(self.master)
+        except OSError:
+            pass
+
+
+CARD = "Do you want to proceed?"
+
+
+def user_texts(messages):
+    return [m.get("content") or "" for m in messages if m["role"] == "user"]
+
+
+def test_long_first_prompt(w):
+    a = w.app()
+    a.new_session("BEGIN " + "word " * 180 + "THE-END")
+    a.see("ANSWER to")
+    sent = user_texts(Model.requests[0])[-1]
+    assert "BEGIN" in sent and "THE-END" in sent, "cut to %d bytes" % len(sent)
+
+
+def test_approval_on_attach(w):
+    a = w.app()
+    sid = a.new_session("run: echo from-the-command")
+    a.see(CARD)
+    a.close()                       # the terminal is closed with the card open
+    b = w.app("session", "attach", sid)
+    b.see(CARD)
+    b.see("echo from-the-command")
+    b.keys("\r")
+    b.gone(CARD)
+    b.see("ANSWER to")
+
+
+def test_dead_session(w):
+    w.env["FDX_AUTO_RESPAWN"] = "0"
+    a = w.app()
+    sid = a.new_session("run: echo hi")
+    a.see(CARD)
+    os.kill(w.pids()[sid], signal.SIGKILL)
+    a.gone(CARD, 5)
+    a.see("ended unexpectedly", 5)
+    assert "esc to interrupt" not in a.text(), a.text()
+    a.say("typed with care")
+    a.see("ANSWER to typed with care")
+    assert list(w.pids()) == [sid]
+
+
+def test_hanging_model(w):
+    a = w.app()
+    a.new_session("please hang")
+    a.until("the request", lambda: Model.requests)
+    a.say("and then this")
+    a.see("Message queued")
+    assert a.text().count("Message queued") == 1, a.text()
+    start = time.time()
+    a.keys("\x1b")
+    a.see("ANSWER to and then this", 6)
+    assert time.time() - start < 6
+    a.gone("esc to interrupt", 5)
+
+
+def test_busy_model(w):
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.gone("esc to interrupt")
+    a.say("busy please")
+    a.see("attempt 2/3 · HTTP 429")
+    a.see("HTTP 429: slow down", 20)
+    a.gone("attempt ")
+
+
+def test_resume_memory(w):
+    a = w.app()
+    sid = a.new_session("the secret word is KIWI")
+    a.see("ANSWER to")
+    a.gone("esc to interrupt")
+    a.say("/stop")
+    a.output_after_exit()
+    assert not w.pids()
+    b = w.app("--resume", sid)
+    b.see("KIWI")
+    b.say("what was it")
+    b.see("ANSWER to what was it")
+    roles = [m["role"] for m in Model.requests[-1]]
+    assert roles == ["system", "user", "assistant", "user"], roles
+    assert "KIWI" in Model.requests[-1][1]["content"]
+
+
+def test_rewind_memory(w):
+    a = w.app()
+    a.new_session("keep APPLE")
+    a.see("ANSWER to keep APPLE")
+    a.gone("esc to interrupt")
+    a.say("forget BANANA")
+    a.see("ANSWER to forget BANANA")
+    a.gone("esc to interrupt")
+    a.keys("\x1b")
+    a.keys("\x1b")
+    a.see("Rewind")
+    a.keys("\r")
+    a.see("Rewound to checkpoint")
+    a.keys("\x15")                 # the prompt is back in the editor: clear it
+    a.gone("BANANA")
+    a.say("what is left")
+    a.see("ANSWER to what is left")
+    told = json.dumps(Model.requests[-1])
+    assert "APPLE" in told and "BANANA" not in told, user_texts(Model.requests[-1])
+
+
+def test_crash_keeps_prompt(w):
+    a = w.app()
+    sid = a.new_session("first one")
+    a.see("ANSWER to first one")
+    a.gone("esc to interrupt")
+    a.say("second one, slowly")
+    a.see("part 3")
+    os.kill(w.pids()[sid], signal.SIGKILL)
+    a.see("was started again", 15)
+    a.see("second one, slowly")     # read back from the restarted session
+
+
+def test_stop_stays_stopped(w):
+    a = w.app()
+    sid = a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.gone("esc to interrupt")
+    a.keys("\x02")                 # Ctrl+B: the hub
+    hub = w.app()
+    hub.see(sid)
+    assert "stopped" in w.cli("session", "stop", sid)
+    for _ in range(4):
+        a.pump(1)
+        hub.pump(1)
+    assert not w.pids(), "a hub started the stopped session again"
+
+
+def test_idle_stop(w):
+    w.env["FDX_IDLE_STOP_SECONDS"] = "4"
+    a = w.app()
+    sid = a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.gone("esc to interrupt")
+    a.pump(9)
+    assert w.pids(), "an open session must not end by itself"
+    a.say("/exit")
+    out = a.output_after_exit()
+    assert "1 session is still running in the background:" in out and sid in out, out
+    assert "fdx session stop" in out, out
+    end = time.time() + 20
+    while w.pids() and time.time() < end:
+        time.sleep(0.2)
+    assert not w.pids(), "the idle session is still there"
+    b = w.app("--resume", sid)
+    b.see("ANSWER to hello")
+
+
+if __name__ == "__main__":
+    wanted = sys.argv[1:]
+    failed = 0
+    for name, test in list(globals().items()):
+        if not name.startswith("test_") or (wanted and name[5:] not in wanted):
+            continue
+        world = World()
+        try:
+            test(world)
+            print("ok   " + name[5:], flush=True)
+        except AssertionError as e:
+            failed += 1
+            print("FAIL %s: %s" % (name[5:], e), flush=True)
+        finally:
+            world.close()
+    if failed:
+        sys.exit(1)
+    print("DAILY USE TEST PASSED")

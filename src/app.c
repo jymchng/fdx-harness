@@ -597,8 +597,7 @@ int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment *
         conv_add_system(&t->conv,
                         "Image input is not supported by the current provider; "
                         "the image was sent as a text reference.");
-    if (queued)
-        conv_add_system(&t->conv, "Message queued — the agent reads it after its current step.");
+    (void)queued;       /* the session's own event says so in the conversation */
     ap->dirty = 1;
     return 0;
 }
@@ -4351,8 +4350,24 @@ void app_do_command(App *ap, const char *line) {
 }
 
 /* ---- submit ---- */
+/* The process of the open session is gone and the prompt needs it: start it
+ * again under the same id. The prompt stays in the editor until then. */
+static void start_session_resume(App *ap, const char *project, const char *id);
+static int submit_restarts(App *ap) {
+    TuiSession *t = ap->cur;
+    if (t->attached || !t->ed.buf.len) return 0;
+    if (ed_send_kind(t->ed.buf.s) != ED_SEND_AGENT) return 0;
+    free(ap->resend);
+    ap->resend = xstrdup(t->ed.buf.s);
+    if (ap->pending_create || ap->pending_respawn) return 1;    /* on its way */
+    sys_msg(ap, "Starting the session again…");
+    start_session_resume(ap, t->project, t->id);
+    return 1;
+}
+
 static void submit_input(App *ap) {
     if (!ap->cur) return;
+    if (submit_restarts(ap)) return;
     Editor *e = &ap->cur->ed;
     char *text = ed_submit(e);
     if (!text) return;
@@ -5319,16 +5334,16 @@ static void *create_thread_main(void *arg) {
     smgr_adopt(&ap->smgr);     /* the session limit counts what is live now */
     int rc;
     if (ap->create_resume_id[0])
-        rc = smgr_resume(&ap->smgr, ap->root, ap->create_resume_id, id);
+        rc = smgr_resume(&ap->smgr, ap->create_project, ap->create_resume_id, id);
     else
         rc = smgr_create(&ap->smgr, ap->root,
-                         ap->create_task[0] ? ap->create_task : NULL, id);
+                         ap->create_task, id);
     pthread_mutex_unlock(&ap->smgr_mx);
     snprintf(ap->create_id, sizeof ap->create_id, "%s", id);
     if (rc != 0) {
         if (rc == SMGR_ERR_LIMIT)
             snprintf(ap->create_err, sizeof ap->create_err,
-                     "Session limit reached — stop one first (hub: D).");
+                     "Session limit reached — stop one first (hub: ctrl+x twice).");
         else
             snprintf(ap->create_err, sizeof ap->create_err, "%s", smgr_strerror(rc));
     }
@@ -5344,7 +5359,8 @@ static void start_session_create(App *ap, const char *task) {
     ap->create_id[0] = 0;
     ap->create_err[0] = 0;
     ap->create_resume_id[0] = 0;
-    snprintf(ap->create_task, sizeof ap->create_task, "%s", task ? task : "");
+    free(ap->create_task);
+    ap->create_task = task && *task ? xstrdup(task) : NULL;
     if (pthread_create(&ap->create_thread, NULL, create_thread_main, ap) != 0) {
         create_thread_main(ap);   /* fallback: run inline */
         ap->pending_create = 0;
@@ -5352,18 +5368,30 @@ static void start_session_create(App *ap, const char *task) {
 }
 
 /* reopen a persisted conversation (or attach when it is already live) */
-static void start_session_resume(App *ap, const char *id) {
+static void start_session_resume(App *ap, const char *project, const char *id) {
     if (ap->pending_create) return;
     ap->pending_create = 1;
     ap->create_done = 0;
     ap->create_id[0] = 0;
     ap->create_err[0] = 0;
-    ap->create_task[0] = 0;
+    free(ap->create_task);
+    ap->create_task = NULL;
+    snprintf(ap->create_project, sizeof ap->create_project, "%s", project);
     snprintf(ap->create_resume_id, sizeof ap->create_resume_id, "%s", id);
     if (pthread_create(&ap->create_thread, NULL, create_thread_main, ap) != 0) {
         create_thread_main(ap);
         ap->pending_create = 0;
     }
+}
+
+/* A prompt sent to a session whose process had ended: the session is back, so
+ * send it, unless the person changed it meanwhile. */
+static void resend_waiting(App *ap, TuiSession *t) {
+    if (!ap->resend) return;
+    if (ap->cur == t && t->attached && t->ed.buf.s && !strcmp(t->ed.buf.s, ap->resend))
+        submit_input(ap);
+    free(ap->resend);
+    ap->resend = NULL;
 }
 
 static void finish_session_create(App *ap) {
@@ -5378,7 +5406,12 @@ static void finish_session_create(App *ap) {
         if (t) {
             attach_and_open(ap, t);
             if (!was_resume)
-                snprintf(t->task, sizeof t->task, "%.511s", ap->create_task);
+                snprintf(t->task, sizeof t->task, "%.511s",
+                         ap->create_task ? ap->create_task : "");
+            else {
+                ap->hub_note[0] = 0;
+                resend_waiting(ap, t);
+            }
             /* the session process auto-started --task at boot (PRD 20.2);
              * the attach snapshot already carries the user message — do not
              * send it again (that would queue a duplicate run) */
@@ -5387,7 +5420,17 @@ static void finish_session_create(App *ap) {
     } else {
         const char *err = ap->create_err[0] ? ap->create_err : "Session creation failed.";
         if (ap->cur) sys_msg_error(ap, err);
-        if (was_resume) {
+        if (!was_resume && ap->create_task) {     /* never lose what was typed */
+            ed_set_text(&ap->new_ed, ap->create_task);
+            ap->new_draft_kept = 1;
+        }
+        if (was_resume && ap->state == ST_CONVERSATION) {
+            free(ap->resend);                     /* the prompt is still in the editor */
+            ap->resend = NULL;
+        } else if (was_resume && ap->state == ST_AGENTS_HUB) {
+            snprintf(ap->hub_note, sizeof ap->hub_note, "%.200s", err);
+            ap->hub_note_err = 1;
+        } else if (was_resume) {
             snprintf(ap->resume_note, sizeof ap->resume_note, "%.200s", err);
             ap->state = ST_RESUME;
         } else {
@@ -5445,6 +5488,12 @@ static void finish_session_respawn(App *ap) {
     TuiSession *t = app_session_by_id(ap, ap->respawn_id);
     if (t) respawn_result(&t->respawn, ap->respawn_rc == 0, now_ms());
     app_sync_sessions(ap);
+    if (t && ap->respawn_rc == 0 && t == ap->cur && t->lost &&
+        ap->state == ST_CONVERSATION && attach_and_open(ap, t) == 0) {
+        sys_msg(ap, "The session process ended unexpectedly and was started again. "
+                    "An answer that was being written may be incomplete.");
+        resend_waiting(ap, t);
+    }
     ap->dirty = 1;
 }
 
@@ -5490,7 +5539,13 @@ static void maybe_respawn(App *ap) {
         TuiSession *t = ap->sess[i];
         if (t->attached || t->exited_cleanly || t->hung) continue;
         if (t->responds) continue;
-        if (t->status == AG_STOPPED) continue;
+        if (t->status == AG_STOPPED && !t->lost) continue;
+        if (session_stop_marked(&ap->smgr.rt, t->id)) {   /* on purpose: stays stopped */
+            t->exited_cleanly = 1;
+            t->status = AG_STOPPED;
+            snprintf(t->state, sizeof t->state, "STOPPED");
+            continue;
+        }
         if (!respawn_ready(&t->respawn, now)) continue;
         respawn_started(&t->respawn, now);
         start_session_respawn(ap, t->id);
@@ -5508,7 +5563,7 @@ static void resume_restore(App *ap) {
         return;
     }
     ap->resume_note[0] = 0;
-    start_session_resume(ap, s->id);
+    start_session_resume(ap, ap->root, s->id);
     ap->dirty = 1;
 }
 
@@ -7116,6 +7171,12 @@ static void dispatch(App *ap, Key *k) {
                             }
                         } else if (row->sess->responds) {
                             attach_and_open(ap, row->sess);
+                        } else if (!row->sess->hung && !ap->pending_create &&
+                                   !ap->pending_respawn) {   /* stopped: start it again */
+                            snprintf(ap->hub_note, sizeof ap->hub_note,
+                                     "starting session-%s…", row->sess->id);
+                            ap->hub_note_err = 0;
+                            start_session_resume(ap, row->sess->project, row->sess->id);
                         }
                     }
                     break;
@@ -7138,7 +7199,8 @@ static void dispatch(App *ap, Key *k) {
                         hub_reply_open(ap);
                     } else if (k->cp == 'n' || k->cp == 'N') {
                         ap->state = ST_NEW_AGENT;
-                        ed_clear(&ap->new_ed);
+                        if (!ap->new_draft_kept) ed_clear(&ap->new_ed);
+                        ap->new_draft_kept = 0;
                     } else if ((k->cp == 'a' || k->cp == 'A') && ap->hub_details) {
                         TuiSession *t = hub_selected(ap);
                         if (t) {         /* spawn a subagent from the details pane */
@@ -8575,6 +8637,24 @@ int app_run(App *ap) {
         for (size_t i = 0; i < ap->nsess; i++) {
             if (tui_pump(ap->sess[i], 0)) ap->dirty = 1;
             note_session_toast(ap, ap->sess[i]);
+        }
+
+        /* The process of the open session went away: say so, once, and leave a
+         * question that nobody can answer any more. */
+        if (ap->cur && ap->cur->lost && !ap->cur->lost_told) {
+            ap->cur->lost_told = 1;
+            sys_msg(ap, ap->cur->exited_cleanly || session_stop_marked(&ap->smgr.rt, ap->cur->id)
+                ? "This session was stopped; the conversation is saved. "
+                  "Your next message starts it again."
+                : "The session process ended unexpectedly; the conversation is saved. "
+                  "Your next message starts it again.");
+            ap->dirty = 1;
+        }
+        if (ap->state == ST_APPROVAL && !app_pending_approval_session(ap)) {
+            ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
+            ap->appr_comment_open = 0;
+            sb_clear(&ap->appr_comment);
+            ap->dirty = 1;
         }
 
         /* A session may push a theme change (or another client may). Apply it

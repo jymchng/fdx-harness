@@ -393,8 +393,11 @@ typedef struct {
     /* background session creation (PRD 6.2: TUI stays responsive) */
     volatile int pending_create;
     pthread_t create_thread;
-    char create_task[512];
+    char *create_task;               /* the whole first prompt, or NULL */
     char create_resume_id[64];       /* non-empty: reopen this id instead */
+    char create_project[1024];       /* where create_resume_id lives */
+    char *resend;                    /* prompt that waits for the session to come back */
+    int new_draft_kept;              /* new_ed holds a prompt whose session failed */
     volatile int create_done;
     char create_id[9];
     char create_err[256];

@@ -257,6 +257,10 @@ static void draw_status_row(App *ap, int y) {
             if (used < sizeof line)
                 snprintf(line + used, sizeof line - used, " · %s", counter);
         }
+        if (ap->cur->retry_note[0] && !ap->shell_busy) {
+            size_t used = strlen(line);
+            snprintf(line + used, sizeof line - used, " · %s", ap->cur->retry_note);
+        }
     }
     put_text(0, y, line, ux_color(UXC_ACCENT), 0, W);
 }
@@ -1730,7 +1734,7 @@ static const char *hub_section_desc(int rank) {
         case 1: return "Agents at work, even while you are detached";
         case 2: return "Idle sessions - press Enter to open one";
         case 3: return "Finished sessions wait here for review";
-        default: return "Stopped sessions can be restarted from the CLI";
+        default: return "Enter starts a stopped session again";
     }
 }
 /* stable order by urgency so the hub reads like Claude's agents view */
