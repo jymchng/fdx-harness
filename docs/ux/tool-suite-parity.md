@@ -20,7 +20,7 @@ each "present" mark. Code: `src/agent/tool_schema.c` (declarations),
 | WebFetch | `WebFetch` | present | `tool_web_fetch` (http(s) GET; SSRF/redirect guards, text output, session cache; network policy applies) |
 | WebSearch | `WebSearch` | present | `tool_web_search` (endpoint from `FDX_WEB_SEARCH_URL` / `[web] search_url`) |
 | Task / Agent | `Agent`, `TaskOutput` | present | subagent delegation (FDX-ID-5) |
-| TodoWrite | — | missing | design in `docs/ux/fdx-todos-design.md` |
+| TodoWrite | `TodoWrite` | present | the engine keeps the checklist; design in `docs/ux/fdx-todos-design.md` |
 | NotebookEdit | `NotebookEdit` | present | replaces, inserts or deletes one cell and leaves the rest of the file as it is (`src/notebook.c`); `Edit` rules, approval, `/undo` and `/diff` apply as for a file edit |
 | MCP tools | `mcp__server__tool` | partial | discovery only (`src/agent/mcp.c`) |
 | AskUserQuestion | `AskUserQuestion` | present | question approval: the questions/options render in the approval pane and the typed answer returns as the tool result |
@@ -112,9 +112,6 @@ timeout and empty-result failures are reported with an actionable message.
   follow the network permission policy and deny rules. WebSearch needs an
   endpoint: set `FDX_WEB_SEARCH_URL` or `[web] search_url`; without one it
   returns an actionable error instead of failing silently.
-- **TodoWrite**: the data model and TUI panel are designed in
-  `docs/ux/fdx-todos-design.md`; it needs a session-owned list plus an
-  `agent.todos` bridge event before the tool can have real effect.
 - **NotebookEdit**: needs `.ipynb` cell handling; no other fdx feature
   models notebooks today.
 - **MCP tools**: servers are configured, spawned and their tools discovered

@@ -303,12 +303,16 @@ int tool_schema_check(const char *name, const JVal *input, char *err, size_t err
         const char *type = j_as_str(j_obj_get(spec, "type"), "");
         int ok = !strcmp(type, "integer") ? v->t == J_NUM
                : !strcmp(type, "boolean") ? v->t == J_BOOL
+               : !strcmp(type, "array") ? v->t == J_ARR
+               : !strcmp(type, "object") ? v->t == J_OBJ
                : v->t == J_STR;
         if (!ok) {
             snprintf(err, errn, "%s: argument '%s' must be %s", d->name,
                      props->keys[i],
                      !strcmp(type, "integer") ? "an integer"
-                   : !strcmp(type, "boolean") ? "a boolean" : "a string");
+                   : !strcmp(type, "boolean") ? "a boolean"
+                   : !strcmp(type, "array") ? "an array"
+                   : !strcmp(type, "object") ? "an object" : "a string");
             rc = -1;
             break;
         }

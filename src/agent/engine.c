@@ -904,7 +904,7 @@ static int eng_skill_tool(EngCtx *c, const char *args, char **out, size_t *outle
     const char *name = in ? j_as_str(j_obj_get(in, "skill"), "") : "";
     const char *sargs = in ? j_as_str(j_obj_get(in, "args"), "") : "";
     char err[192] = "";
-    char *text = skills_invoke(c->a->root, name, sargs, err, sizeof err);
+    char *text = skills_invoke(a_root(c), name, sargs, err, sizeof err);
     j_free(in);                     /* name and sargs point into it */
     if (!text) {
         *fail = 1;
@@ -1036,7 +1036,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     int planmode = agent_plan_mode(a);
     int todo = !strcmp(name, "todo.write"), skill = !strcmp(name, "Skill");
     int question = !strcmp(name, "AskUserQuestion");
-    int plan = planmode && !strcmp(name, "ExitPlanMode");
+    int plan = !strcmp(name, "ExitPlanMode");   /* outside plan mode it says so */
     if (todo || skill || question || plan) {
         if (pd == PERM_DENY) return rule_refused(c, name, title, p, out, outlen, fail);
         char *feedback = NULL;
@@ -1634,6 +1634,8 @@ static char *tool_input_json(const char *name, const char *p, const char *q,
     if ((!strcmp(name, "glob") || !strcmp(name, "grep")) && p && *p)
         return xstrdup(p);
     if (!strcmp(name, "notebook.edit") && q && *q) return xstrdup(q);
+    if ((!strcmp(name, "todo.write") || !strcmp(name, "Skill") || !strcmp(name, "AskUserQuestion") ||
+         !strcmp(name, "ExitPlanMode")) && p && *p) return xstrdup(p);
     JVal *in = j_obj();
     if (!strcmp(name, "run") || !strcmp(name, "test.run") ||
         !strcmp(name, "build.run") || !strcmp(name, "lint.run") ||

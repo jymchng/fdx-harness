@@ -710,6 +710,13 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
         char *args = j_dump((JVal *)in);
         rc = ops->tool(ops->ud, "todo.write", args, NULL, NULL, out, &outlen, fail);
         free(args);
+    } else if (!strcasecmp(name, "Skill") || !strcasecmp(name, "AskUserQuestion") ||
+               !strcasecmp(name, "ExitPlanMode")) {
+        static const char *const OWN[] = { "Skill", "AskUserQuestion", "ExitPlanMode" };
+        int i = !strcasecmp(name, OWN[0]) ? 0 : !strcasecmp(name, OWN[1]) ? 1 : 2;
+        char *args = j_dump(in);
+        rc = ops->tool(ops->ud, OWN[i], args, NULL, NULL, out, &outlen, fail);
+        free(args);
     } else if (!strcasecmp(name, "TaskStop")) {
         const char *who = j_as_str(j_obj_get(in, "agent"),
                                    j_as_str(j_obj_get(in, "task_id"), ""));
