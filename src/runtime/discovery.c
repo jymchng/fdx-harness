@@ -12,6 +12,7 @@
 #define _GNU_SOURCE
 #endif
 #include "runtime.h"
+#include "../compat.h"
 #include "../util.h"
 #include "../log.h"
 
@@ -56,7 +57,7 @@ static void disc_push(struct DiscVec *vec, DiscEntry *e) {
  * A listener that stopped accepting fills its backlog: a blocking connect()
  * would then wait forever, a non-blocking one fails with EAGAIN. */
 static int probe_socket(const char *path) {
-    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    int fd = compat_unix_socket();
     if (fd < 0) return -1;
     int fl = fcntl(fd, F_GETFL, 0);
     if (fl >= 0) fcntl(fd, F_SETFL, fl | O_NONBLOCK);

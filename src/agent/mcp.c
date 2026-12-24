@@ -8,6 +8,7 @@
 #define _GNU_SOURCE
 #endif
 #include "mcp.h"
+#include "../compat.h"
 #include "../log.h"
 #include "../util.h"
 #include "../ipc/json.h"
@@ -249,7 +250,7 @@ static int mcp_server_start(McpServer *s) {
         /* stderr is inherited: in a session it is the session log file */
         close(in[0]); close(in[1]);
         close(out[0]); close(out[1]);
-        execvpe(s->cfg.command, argv, envp);
+        compat_execvpe(s->cfg.command, argv, envp);
         _exit(127);
     }
     free(argv);
@@ -305,8 +306,7 @@ static int mcp_write_all(McpServer *s, const char *buf, size_t n) {
             if (errno == EPIPE) {
                 sigpending(&pending);
                 if (sigismember(&pending, SIGPIPE)) {
-                    struct timespec ts = { 0, 0 };
-                    sigtimedwait(&set, NULL, &ts);
+                    compat_take_pending(&set);
                 }
             }
             rc = -1;
