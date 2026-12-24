@@ -710,6 +710,13 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
         char *args = j_dump((JVal *)in);
         rc = ops->tool(ops->ud, "todo.write", args, NULL, NULL, out, &outlen, fail);
         free(args);
+    } else if (!strcasecmp(name, "Skill") || !strcasecmp(name, "AskUserQuestion") ||
+               !strcasecmp(name, "ExitPlanMode")) {
+        static const char *const OWN[] = { "Skill", "AskUserQuestion", "ExitPlanMode" };
+        int i = !strcasecmp(name, OWN[0]) ? 0 : !strcasecmp(name, OWN[1]) ? 1 : 2;
+        char *args = j_dump(in);
+        rc = ops->tool(ops->ud, OWN[i], args, NULL, NULL, out, &outlen, fail);
+        free(args);
     } else if (!strcasecmp(name, "TaskStop")) {
         const char *who = j_as_str(j_obj_get(in, "agent"),
                                    j_as_str(j_obj_get(in, "task_id"), ""));
@@ -1616,7 +1623,7 @@ static void maybe_autocompact(HttpCtx *h, AgentOps *ops) {
  * provider's prompt cache useless. Never called in the middle of a prompt. */
 static void refresh_tools(HttpCtx *h, AgentOps *ops) {
     int anthropic = h->dialect == PROV_DIALECT_ANTHROPIC;
-    JVal *ntools = tool_schema_build(anthropic);
+    JVal *ntools = tool_schema_build_for(anthropic, h->cfg.print_mode);
     JVal *mcp = ops->mcp_tools ? ops->mcp_tools(ops->ud) : NULL;
     if (mcp) tool_schema_add_mcp(ntools, mcp, anthropic);
     j_free(mcp);

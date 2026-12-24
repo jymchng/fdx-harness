@@ -3,7 +3,7 @@
 The real binaries against a stand-in model on 127.0.0.1 and stand-in MCP
 servers; a home and a runtime folder of their own; no network and no key.
 "Before" is 4.0.139. `before.txt` and `after.txt` are the runs of
-`python3 tests/test_print_mode.py` against both.
+`python3 tests/test_print_run.py` against both.
 
 | Tried | Expected (Claude Code's documentation, or plain sense) | Before | Now |
 | --- | --- | --- | --- |

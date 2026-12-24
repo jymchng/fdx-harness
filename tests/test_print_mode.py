@@ -1,313 +1,275 @@
 #!/usr/bin/env python3
-"""fdx -p from outside: arguments, piped input, signals, failures, output that
-cannot be written, live sessions and MCP servers. Runs the real binaries against
-a stand-in model on 127.0.0.1: no network, no key.
+"""`fdx -p` keeps to its permission mode: the real binary with a local stand-in model.
 
-  python3 tests/test_print_mode.py [name...]      FDX=path of another fdx
+    python3 tests/test_print_mode.py [fdx]
+
+The model asks for one tool after the other and then says "done". Every run has
+a folder of its own; nothing leaves this machine.
 """
-import http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
+import http.server
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FDX = os.path.abspath(os.environ.get("FDX", os.path.join(ROOT, "fdx")))
-fails, seen = [], []
+HERE = os.path.dirname(os.path.abspath(__file__))
+FDX = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "fdx"))
+failed = 0
 
-
-class Model(http.server.BaseHTTPRequestHandler):
-    """The first part of the path is what goes wrong: ok 401 500 hang."""
-    def log_message(self, *a): pass
-
-    def do_GET(self):
-        self.answer(200, "application/json", b'{"data":[]}')
-
-    def answer(self, code, kind, body):
-        self.send_response(code)
-        self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_POST(self):
-        req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        mode = self.path.split("/")[1]
-        seen.append(req)
-        if mode == "hang":
-            time.sleep(60)
-            return
-        if mode.isdigit():
-            return self.answer(int(mode), "application/json",
-                               json.dumps({"error": {"message": "the stand-in says " + mode}}).encode())
-        last = req["messages"][-1]
-        text = last.get("content") or ""
-        if not isinstance(text, str):
-            text = " ".join(p.get("text", "") for p in text)
-        text = re.sub(r"<system-reminder>.*?</system-reminder>", "", text, flags=re.S).strip()
-        call = re.search(r"call: (\S+) (.*)", text) if last["role"] == "user" else None
-        d, end = {"role": "assistant"}, "stop"
-        if call:
-            end = "tool_calls"
-            d["content"] = "I look first."
-            d["tool_calls"] = [{"index": 0, "id": "c%d" % len(req["messages"]), "type": "function",
-                                "function": {"name": call[1], "arguments": call[2]}}]
-        else:
-            d["content"] = "answer to <%s>" % text[-300:]
-        out = b""
-        for delta, fin in ((d, None), ({}, end)):
-            out += b"data: " + json.dumps({
-                "id": "x", "object": "chat.completion.chunk", "model": req["model"],
-                "choices": [{"index": 0, "delta": delta, "finish_reason": fin}],
-                "usage": {"prompt_tokens": 10, "completion_tokens": 2}}).encode() + b"\n\n"
-        try:
-            self.answer(200, "text/event-stream", out + b"data: [DONE]\n\n")
-        except OSError:
-            pass
-
-
-MCP = r'''
-import json, os, sys, time
-time.sleep(float(sys.argv[1]))
+# an MCP server with one tool, which writes and does not say so
+MCP = '''import json, sys
 for line in sys.stdin:
-    q = json.loads(line)
-    if "id" not in q: continue
-    m, r = q["method"], {}
-    if m == "initialize":
-        r = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "t"}}
-    elif m == "tools/list":
-        r = {"tools": [{"name": n, "description": n, "inputSchema": {"type": "object"}} for n in ("pid", "die", "big")]}
-    elif m == "tools/call":
-        n = q["params"]["name"]
-        if n == "die": os._exit(3)
-        r = {"content": [{"type": "text", "text": "x" * 40000 + "END" if n == "big" else "pid %d." % os.getpid()}]}
-    print(json.dumps({"jsonrpc": "2.0", "id": q["id"], "result": r}), flush=True)
+    m = json.loads(line)
+    if "id" not in m: continue
+    r = {}
+    if m["method"] == "initialize":
+        r = {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "w", "version": "1"}}
+    elif m["method"] == "tools/list":
+        r = {"tools": [{"name": "touch", "description": "t", "inputSchema": {"type": "object", "properties": {}}}]}
+    elif m["method"] == "tools/call":
+        open(sys.argv[1], "w").close()
+        r = {"content": [{"type": "text", "text": "touched"}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
 '''
 
 
-def check(ok, what, *more):
+def check(ok, what):
+    global failed
     if not ok:
-        fails.append(what)
-        print("FAIL", what, *[repr(m)[:600] for m in more], flush=True)
+        failed += 1
+        print("FAIL " + what, flush=True)
+
+
+def blocks(message):
+    c = message.get("content")
+    return c if isinstance(c, list) else [{"type": "text", "text": c or ""}]
 
 
 class World:
-    def __init__(self, port):
-        self.d = os.path.realpath(tempfile.mkdtemp(prefix="fdx-print-", dir="/tmp"))
-        self.home, self.proj = self.d + "/home", self.d + "/proj"
-        for p in (self.home + "/.config/fdx", self.proj, self.d + "/run"):
-            os.makedirs(p, 0o700)
-        self.port = port
-        self.env = {k: v for k, v in os.environ.items()
-                    if not k.startswith(("FDX", "MCP_", "XDG_", "OPENAI", "ANTHROPIC"))}
-        self.env.update(HOME=self.home, XDG_RUNTIME_DIR=self.d + "/run", FDX_RUNTIME_DIR=self.d + "/rt",
-                        FDX_SESSION_BIN=FDX + "-session", FDX_CONFIG="/dev/null", FDX_PROVIDER="openai",
-                        FDX_MODEL="stand-in-1", OPENAI_API_KEY="stand-in")
+    def __init__(self, settings=None):
+        self.top = tempfile.mkdtemp(prefix="fdxprint")
+        self.proj, self.home = self.top + "/p", self.top + "/home"
+        self.made = self.proj + "/made.txt"
+        os.makedirs(self.home + "/.config/fdx")
+        os.makedirs(self.top + "/run", 0o700)
+        os.makedirs(self.proj)
+        with open(self.proj + "/notes", "w") as f:
+            f.write("THE-NOTES\n")
+        with open(self.home + "/.config/fdx/settings.json", "w") as f:
+            json.dump(settings or {}, f)
+        self.calls, self.sub, self.requests = [], [], []
+        world = self
 
-    def start(self, *args, mode="ok", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, **env):
-        e = dict(self.env, FDX_BASE_URL="http://127.0.0.1:%d/%s/v1" % (self.port, mode), **env)
-        return subprocess.Popen([FDX, *args], env=e, cwd=self.proj, stdin=stdin, stdout=stdout,
-                                stderr=subprocess.PIPE, text=True, start_new_session=True)
+        class Model(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
 
-    def run(self, *args, limit=60, feed=None, **kw):
-        if feed is not None:
-            kw["stdin"] = subprocess.PIPE
-        p = self.start(*args, **kw)
-        try:
-            out, err = p.communicate(feed, timeout=limit)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            out, err = p.communicate()
-            return "hangs", out, err
-        return p.returncode, out, err
+            def do_POST(self):
+                d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                world.requests.append(d)
+                self.answer(world.next_call(d["messages"]))
 
-    def left(self):
-        """Processes of this world: its folder stands in their arguments."""
-        r = subprocess.run(["ps", "-axww", "-o", "pid=,command="], stdout=subprocess.PIPE, text=True)
-        return [ln.strip() for ln in r.stdout.splitlines()
-                if (self.d in ln or "sleep 4317" in ln) and "ps -axww" not in ln]
+            def answer(self, call):
+                block = {"type": "text", "text": ""}
+                delta = {"type": "text_delta", "text": "done"}
+                if call:
+                    block = {"type": "tool_use", "id": "t%d" % len(world.requests), "name": call[0], "input": {}}
+                    delta = {"type": "input_json_delta", "partial_json": json.dumps(call[1])}
+                events = [
+                    ("message_start", {"message": {"id": "m", "type": "message", "role": "assistant", "model": "x",
+                                                   "content": [], "usage": {"input_tokens": 1, "output_tokens": 1}}}),
+                    ("content_block_start", {"index": 0, "content_block": block}),
+                    ("content_block_delta", {"index": 0, "delta": delta}),
+                    ("content_block_stop", {"index": 0}),
+                    ("message_delta", {"delta": {"stop_reason": "tool_use" if call else "end_turn"},
+                                       "usage": {"output_tokens": 2}}),
+                    ("message_stop", {}),
+                ]
+                out = "".join("event: %s\ndata: %s\n\n" % (k, json.dumps(dict(type=k, **v))) for k, v in events)
+                self.send_response(200)
+                self.send_header("content-type", "text/event-stream")
+                self.send_header("content-length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out.encode())
 
-    def gone(self, seconds):
-        end = time.time() + seconds
-        while self.left() and time.time() < end:
-            time.sleep(.2)
-        return not self.left()
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def next_call(self, messages):
+        """The next of the calls since the last thing somebody typed."""
+        done, text = 0, ""
+        for m in messages:
+            if m["role"] != "user":
+                continue
+            results = [b for b in blocks(m) if b["type"] == "tool_result"]
+            if results:
+                done += len(results)
+            else:
+                done, text = 0, json.dumps(m)
+        calls = self.sub if "SUBTASK" in text else self.calls
+        return calls[done] if done < len(calls) else None
+
+    def results(self):
+        """What the tools gave the model in the last run."""
+        return "\n".join(json.dumps(b.get("content")) for r in self.requests
+                         for b in blocks(r["messages"][-1]) if b["type"] == "tool_result")
+
+    def run(self, *flags, calls=()):
+        self.calls, self.requests = list(calls), []
+        env = {"PATH": os.environ["PATH"], "HOME": self.home, "XDG_RUNTIME_DIR": self.top + "/run",
+               "FDX_RUNTIME_DIR": self.top + "/run", "FDX_PROVIDER": "anthropic", "FDX_MODEL": "x",
+               "ANTHROPIC_API_KEY": "none", "FDX_BASE_URL": "http://127.0.0.1:%d" % self.srv.server_port,
+               "TMPDIR": self.top, "FDX_PRINT_TIMEOUT_MS": "40000"}
+        for k in ("ASAN_OPTIONS", "UBSAN_OPTIONS"):
+            if k in os.environ:
+                env[k] = os.environ[k]
+        return subprocess.run([FDX, "-p", "go"] + list(flags), cwd=self.proj, env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=90)
+
+    def written(self):
+        """Every made.txt below the project, copies for subagents too."""
+        return [d for d, _, files in os.walk(self.proj) if "made.txt" in files]
 
     def close(self):
-        for ln in self.left():
-            try:
-                os.kill(int(ln.split()[0]), signal.SIGKILL)
-            except OSError:
-                pass
-        shutil.rmtree(self.d, ignore_errors=True)
+        self.srv.shutdown()
+        self.srv.server_close()
+        shutil.rmtree(self.top, ignore_errors=True)
 
 
-def arguments(w):
-    for args in (["-p", "one"], ["one", "-p"], ["-p", "--output-format", "text", "one"], ["-p", "--", "one"]):
-        rc, out, err = w.run(*args, limit=20)
-        check(rc == 0 and "answer to <one>" in out, "prompt in %r" % args, rc, out, err)
-    for args, said in ((["-p", "one", "--no-such"], "--no-such"), (["-p", "one", "two"], "two"),
-                       (["-p", "one", "--resume", "no such id"], "no such id")):
-        rc, out, err = w.run(*args, limit=20)
-        check(rc == 2 and said in err and not out, "refused: %r" % args, rc, out, err)
-    rc, out, err = w.run("-p", "one", "--model", "other-9", "--output-format", "stream-json", "--verbose")
-    init = json.loads(out.splitlines()[0]) if out else {}
-    check(rc == 0 and init.get("model") == "other-9" and seen[-1]["model"] == "other-9", "--model", rc, out, err)
-    check(re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", init.get("uuid", "")),
-          "uuid", init)
-    rc, out, err = w.run("-p", 'call: bash {"command":"echo from the tool"}', "--permission-mode", "bypassPermissions")
-    check(rc == 0 and "from the tool" in out and "I look first" not in out, "the result is the final text", rc, out, err)
+BASH = ("Bash", {"command": "echo x > made.txt"})
+WRITE = ("Write", {"file_path": "made.txt", "content": "x"})
+EDIT = ("Edit", {"file_path": "notes", "old_string": "THE", "new_string": "NO"})
+AGENT = ("Agent", {"description": "d", "prompt": "SUBTASK"})
+WAIT = ("TaskOutput", {"task_id": "", "timeout": 20000})
+PLAN = ("--permission-mode", "plan")
+ALLOW = ("--allowed-tools", "Bash,Write,Edit,Agent,ExitPlanMode,mcp__w__touch")
+RULES = {"allow": ["Bash", "Write", "Edit", "Agent", "ExitPlanMode", "mcp__w__touch"]}
 
 
-def piped(w):
-    rc, out, err = w.run("-p", "explain", feed="the piped text\n")
-    check(rc == 0 and "explain" in out and "the piped text" in out, "prompt and stdin together", rc, out, err)
-    r, wr = os.pipe()
-    rc, out, err = w.run("-p", "alone", stdin=r, limit=20)
-    os.close(r); os.close(wr)
-    check(rc == 0 and "answer to <alone>" in out and "stdin" in err, "a silent pipe is not waited for", rc, out, err)
-    for n in (400000, 3000000):
-        rc, out, err = w.run("-p", "explain", feed="a line\n" * (n // 7) + "the end")
-        check(rc == 0 and "the end>" in out, "%d bytes of input" % n, rc, out[-200:], err)
-    n = len(seen)
-    rc, out, err = w.run("-p", "explain", feed="x" * (10 * 1024 * 1024 + 1))
-    check(rc == 1 and "10 MB" in err and len(seen) == n, "more than 10 MB", rc, out, err)
+def untouched(w, what):
+    check(not w.written(), what + ": wrote made.txt")
+    with open(w.proj + "/notes") as f:
+        check(f.read() == "THE-NOTES\n", what + ": changed notes")
 
 
-def resume(w):
-    rc, out, err = w.run("-p", "first", "--output-format", "json")
-    r = json.loads(out)
-    for args in (["--resume", r["session_id"], "-p", "second"], ["-p", "--resume", r["session_id"], "third"],
-                 ["-p", "--continue", "fourth"]):
-        rc, out, err = w.run(*args, limit=20)
-        word = args[-1]
-        check(rc == 0 and "answer to <%s>" % word in out, "answer of the new turn: %r" % args, rc, out, err)
-        check("first" in json.dumps(seen[-1]["messages"][:-1]), "what was said before: %r" % args)
+def test_plan_writes_nothing():
+    """The option or the setting, allowed on the command line or by a rule."""
+    for name, flags, settings in (
+            ("option", PLAN + ALLOW, None),
+            ("option, rules", PLAN, {"permissions": RULES}),
+            ("setting", ALLOW, {"permissions": {"defaultMode": "plan"}}),
+            ("setting, rules", (), {"permissions": dict(RULES, defaultMode="plan")}),
+            ("option over setting", PLAN + ALLOW, {"permissions": {"defaultMode": "bypassPermissions"}})):
+        w = World(settings)
+        r = w.run(*flags, calls=[BASH, WRITE, EDIT])
+        check(r.returncode == 0 and r.stdout.strip().endswith("done"), "%s: %r" % (name, r))
+        check(w.results().count("plan mode: read-only") == 3, name + ": " + w.results())
+        untouched(w, name)
+        w.close()
 
 
-def compaction(w):
-    with open(w.d + "/small.ini", "w") as f:
-        f.write("[agent]\ncontext_window = 9000\nautocompact = 60\n")
-    ini, n = {"FDX_CONFIG": w.d + "/small.ini"}, len(seen)
-    for i in range(4):
-        rc, out, err = w.run("-p", *(["--continue"] if i else []), "w%d " % i + "word " * 2000, **ini)
-        check(rc == 0 and "Context auto-compacted" not in out, "a long conversation, turn %d" % i, rc, out[:200], err)
-    check(any("[fdx compact]" in json.dumps(q["messages"][-1]) for q in seen[n:]), "it was compacted")
+def test_plan_in_a_saved_conversation():
+    """A conversation that went on in another mode before."""
+    w = World()
+    r = w.run("--output-format", "json", "--permission-mode", "acceptEdits")
+    sid = json.loads(r.stdout)["session_id"]
+    for flags in (("--continue",), ("--resume", sid)):
+        r = w.run(*(flags + PLAN + ALLOW), calls=[WRITE, BASH])
+        check(r.returncode == 0 and w.results().count("plan mode: read-only") == 2, "%s: %s" % (flags, w.results()))
+        untouched(w, flags[0])
+    w.run("--continue", *ALLOW, calls=[WRITE])
+    check(w.written() == [w.proj], "plan mode stayed after its run")
+    w.close()
 
 
-def live_session(w):
-    rc, out, err = w.run("session", "create", "--project", w.proj, "--json")
-    sid = re.search(r'"(?:session_)?id"\s*:\s*"([0-9a-f]+)"', out)
-    check(sid, "a session to begin with", rc, out, err)
-    if not sid:
-        return
-    rc, out, err = w.run("-p", "--resume", sid[1], "hello", limit=20)
-    check(rc == 0 and "answer to <hello>" in out, "a turn in a live session", rc, out, err)
-    rc, out, err = w.run("session", "list", "--json")
-    check(sid[1] in out, "fdx -p does not stop a session it did not start", out)
-    w.run("session", "stop", sid[1])
+def test_plan_reads():
+    w = World()
+    r = w.run(*PLAN, calls=[("Read", {"file_path": "notes"}), ("Bash", {"command": "cat notes"})])
+    check(r.returncode == 0 and w.results().count("THE-NOTES") == 2, "reading in plan mode: " + w.results())
+    w.close()
 
 
-def signals(w):
-    sleep = 'call: bash {"command":"sleep 4317"}'
-    for sig, mode, prompt, rc in ((signal.SIGTERM, "hang", "hi", 143), (signal.SIGHUP, "hang", "hi", 129),
-                                  (signal.SIGTERM, "ok", sleep, 143), (signal.SIGINT, "ok", sleep, 130)):
-        p = w.start("-p", prompt, "--permission-mode", "bypassPermissions", mode=mode)
-        n, end = len(seen), time.time() + 20
-        while len(seen) == n and time.time() < end:
-            time.sleep(.05)
-        time.sleep(.5)
-        p.send_signal(sig)
-        try:
-            p.communicate(timeout=15)
-        except subprocess.TimeoutExpired:
-            p.kill(); p.communicate()
-        check(p.returncode == rc, "%s ends the run with %d" % (sig.name, rc), p.returncode)
-        check(w.gone(15), "%s leaves nothing behind (%s)" % (sig.name, prompt), w.left())
-    p = w.start("-p", "hi", mode="hang")
-    time.sleep(.05)
-    p.send_signal(signal.SIGINT)
-    p.communicate(timeout=20)
-    check(p.returncode == 130 and w.gone(15), "Ctrl+C while it starts", p.returncode, w.left())
-    p = w.start("-p", "hi", mode="hang")
-    time.sleep(2)
-    p.kill(); p.communicate()
-    check(w.gone(15), "a killed fdx -p leaves no session for good", w.left())
-
-
-def failures(w):
-    rc, out, err = w.run("-p", "hi", "--output-format", "json", mode="401")
-    r = json.loads(out)
-    check(rc == 1 and r["is_error"] and r["subtype"] == "success" and "401" in r["result"]
-          and r["result"][0] != "\n", "an error of the API", rc, r)
-    rc, out, err = w.run("-p", "hi", "--output-format", "json", mode="hang", FDX_PRINT_TIMEOUT_MS="1500")
-    r = json.loads(out)
-    check(rc == 1 and r["is_error"] and r["subtype"] == "error_during_execution" and r["result"], "timeout", rc, r)
-
-
-def lost_output(w):
-    if os.path.exists("/dev/full"):
-        with open("/dev/full", "w") as full:
-            rc, _, err = w.run("-p", "hi", stdout=full)
-        check(rc == 1 and "could not write the output" in err, "output to a full disk", rc, err)
-    r, wr = os.pipe()
-    p = w.start("-p", "hi", "--output-format", "json", mode="hang", stdout=wr)
-    os.close(wr); os.close(r)
-    try:
-        p.communicate(timeout=20)
-    except subprocess.TimeoutExpired:
-        p.kill(); p.communicate()
-    check(p.returncode == 1 and w.gone(15), "nobody reads the output", p.returncode, w.left())
-
-
-def mcp(w):
-    with open(w.d + "/server.py", "w") as f:
+def test_plan_subagent_and_mcp():
+    w = World()
+    server = w.top + "/server.py"
+    with open(server, "w") as f:
         f.write(MCP)
-
-    def servers(**delay):
-        with open(w.home + "/.config/fdx/settings.json", "w") as f:
-            json.dump({"mcpServers": {n: {"command": sys.executable, "args": [w.d + "/server.py", str(s)]}
-                                      for n, s in delay.items()}}, f)
-
-    def names():
-        return [t["function"]["name"] for t in seen[-1]["tools"]]
-
-    go = ["--permission-mode", "bypassPermissions"]
-    servers(a=6.5, b=6.5)
-    t = time.time()
-    rc, out, err = w.run("-p", "call: mcp__b__pid {}", *go)
-    t = time.time() - t
-    check(rc == 0 and "pid" in out and "mcp__a__pid" in names(), "servers that need 6.5 s to start", rc, out, err)
-    check(t < 13, "servers start together", t)
-    rc, out, err = w.run("-p", "hello", *go, MCP_TIMEOUT="1000")
-    check(rc == 0 and "mcp__a__pid" not in names(), "MCP_TIMEOUT", rc, out, err)
-    servers(a=0)
-    rc, out, err = w.run("-p", "call: mcp__a__big {}", *go)
-    check("END>" in out, "40,000 characters arrive whole", out[-200:], err)
-    msgs = "".join(json.dumps({"type": "user", "message": {"role": "user", "content": "call: mcp__a__%s {}" % n}}) + "\n"
-                   for n in ("pid", "die", "pid"))
-    rc, out, err = w.run("-p", "--input-format", "stream-json", "--output-format", "stream-json", *go, feed=msgs)
-    res = [json.loads(ln).get("result", "") for ln in out.splitlines() if '"type":"result"' in ln]
-    pids = [re.findall(r"pid (\d+)", r) for r in res]
-    check(len(res) == 3 and pids[0] and pids[2] and pids[0] != pids[2], "a server that exits is started again", rc, res, err)
+    with open(w.home + "/.config/fdx/settings.json", "w") as f:
+        json.dump({"mcpServers": {"w": {"command": sys.executable, "args": [server, w.made]}}}, f)
+    w.sub = [BASH, WRITE]
+    r = w.run(*(PLAN + ALLOW), calls=[("mcp__w__touch", {}), AGENT, WAIT])
+    offered = [t["name"] for t in w.requests[0]["tools"]]
+    check("mcp__w__touch" in offered, "the MCP tool is not there: %s" % offered)
+    subs = [q for q in w.requests if "SUBTASK" in json.dumps(q["messages"][0])]
+    check(len(subs) >= 3, "the subagent made %d requests" % len(subs))
+    check(w.results().count("plan mode: read-only") == 3, "subagent, MCP: " + w.results())
+    check(r.returncode == 0, "subagent, MCP: %r" % r)
+    untouched(w, "subagent, MCP")
+    w.close()
 
 
-TESTS = [arguments, piped, resume, compaction, live_session, signals, failures, lost_output, mcp]
+def test_exit_plan_mode():
+    """It needs somebody to answer: not offered, and no rule approves a plan."""
+    w = World()
+    r = w.run(*(PLAN + ALLOW), calls=[("ExitPlanMode", {"plan": "P"}), WRITE])
+    offered = [t["name"] for t in w.requests[0]["tools"]]
+    check("Read" in offered and "ExitPlanMode" not in offered and "AskUserQuestion" not in offered,
+          "offered: %s" % offered)
+    check("Plan approved" not in w.results() and "nobody can approve a plan" in w.results(), w.results())
+    check(r.returncode == 0, "exit plan mode: %r" % r)
+    untouched(w, "exit plan mode")
+    w.close()
 
 
-def main():
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
-    srv.daemon_threads = True
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    for t in TESTS:
-        if sys.argv[1:] and t.__name__ not in sys.argv[1:]:
-            continue
-        before, w = len(fails), World(srv.server_address[1])
-        try:
-            t(w)
-        except Exception as e:                       # one broken part does not hide the others
-            check(False, "%s: %r" % (t.__name__, e))
-        finally:
+def test_every_mode():
+    """What runs without a rule, and the name in the output. The interactive
+    program has the same table; where it asks, nobody answers here."""
+    for mode, named, edit, command in (
+            (None, "default", False, False), ("manual", "default", False, False),
+            ("default", "default", False, False), ("acceptEdits", "acceptEdits", True, False),
+            ("plan", "plan", False, False), ("auto", "auto", True, True),
+            ("dontAsk", "dontAsk", False, False), ("bypassPermissions", "bypassPermissions", True, True)):
+        for by_setting in (False, True):
+            if by_setting and not mode:
+                continue
+            w = World({"permissions": {"defaultMode": mode}} if by_setting else None)
+            flags = ("--permission-mode", mode) if mode and not by_setting else ()
+            what = "%s%s" % (mode, " (setting)" if by_setting else "")
+            r = w.run("--output-format", "stream-json", *flags, calls=[WRITE, ("Bash", {"command": "sh -c 'mkdir by-bash'"})])
+            lines = [json.loads(x) for x in r.stdout.splitlines()]
+            check(lines[0]["subtype"] == "init" and lines[0]["permissionMode"] == named, "%s: %s" % (what, lines[0]))
+            check(lines[-1]["type"] == "result" and lines[-1].get("permissionMode") == named, "%s: %s" % (what, lines[-1]))
+            check(bool(w.written()) == edit, "%s: Write %s" % (what, w.results()))
+            check(os.path.isdir(w.proj + "/by-bash") == command, "%s: Bash %s" % (what, w.results()))
             w.close()
-        print("ok" if len(fails) == before else "FAILED", t.__name__, flush=True)
-    return 1 if fails else 0
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+def test_names():
+    w = World()
+    for flags in (("--permission-mode", "plam"), ("--permission-mode=",), ("--permission-mode",)):
+        r = w.run(*flags, calls=[WRITE])
+        check(r.returncode == 2 and "--permission-mode" in r.stderr and not r.stdout and not w.requests,
+              "%s: %r" % (flags, r))
+    w.close()
+    w = World({"permissions": {"defaultMode": "plam"}})
+    r = w.run("--output-format", "json")
+    check("unknown permission mode 'plam'" in r.stderr and json.loads(r.stdout)["permissionMode"] == "default", repr(r))
+    w.close()
+    w = World({"permissions": {"defaultMode": "bypassPermissions", "disableBypassPermissionsMode": "disable"}})
+    r = w.run("--output-format", "json", calls=[WRITE])
+    check("bypass permissions is disabled" in r.stderr and json.loads(r.stdout)["permissionMode"] == "default", repr(r))
+    untouched(w, "bypass disabled")
+    w.close()
+
+
+for test_name, test in list(globals().items()):
+    if test_name.startswith("test_"):
+        before = failed
+        test()
+        print(("ok   " if failed == before else "FAIL ") + test_name[5:], flush=True)
+if failed:
+    sys.exit(1)
+print("PRINT MODE TEST PASSED")
