@@ -37,7 +37,7 @@ override CFLAGS += $(SAN)
 CORE = src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/shellwords.c \
        src/input.c src/ux.c src/skills.c src/config.c src/shellstate.c src/events.c src/log.c \
        src/auth.c src/mention.c src/notebook.c \
-       src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/mcp.c src/agent/provider_mock.c \
+       src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/weburl.c src/agent/mcp.c src/agent/provider_mock.c \
        src/agent/provider_registry.c \
        src/agent/provider_http.c \
        src/agent/model_discovery.c \
@@ -201,19 +201,19 @@ ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.
 	src/engine/hooks.c \
 	src/engine/comm.c src/engine/review.c src/engine/integration.c \
 	src/engine/persist.c src/engine/core.c src/engine/orchestrator.c \
-	src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/mcp.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
+	src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/weburl.c src/agent/mcp.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
 	src/agent/prompt_cache.c src/agent/compact.c src/agent/sysprompt.c src/agent/tool_schema.c \
 	src/util.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/shellwords.c src/ux.c \
 	src/input.c src/config.c src/events.c src/log.c src/auth.c src/notebook.c src/ipc/json.c src/skills.c $(STORAGE_SRC)
 
 tests/test_taskboard: tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
-tests/test_workspace: tests/test_workspace.c src/engine/workspace.c src/agent/tools.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c
-	$(CC) $(CFLAGS) -o $@ tests/test_workspace.c src/engine/workspace.c src/agent/tools.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c $(LDLIBS)
-tests/test_toolreg: tests/test_toolreg.c src/engine/toolreg.c src/engine/procmgr.c src/engine/codeintel.c src/agent/tools.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c
-	$(CC) $(CFLAGS) -o $@ tests/test_toolreg.c src/engine/toolreg.c src/engine/procmgr.c src/engine/codeintel.c src/agent/tools.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c $(LDLIBS)
-tests/test_tools_exec: tests/test_tools_exec.c src/agent/tools.c src/util.c src/text.c src/diffutil.c src/ipc/json.c
-	$(CC) $(CFLAGS) -o $@ tests/test_tools_exec.c src/agent/tools.c src/util.c src/text.c src/diffutil.c src/ipc/json.c $(LDLIBS)
+tests/test_workspace: tests/test_workspace.c src/engine/workspace.c src/agent/tools.c src/agent/weburl.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c
+	$(CC) $(CFLAGS) -o $@ tests/test_workspace.c src/engine/workspace.c src/agent/tools.c src/agent/weburl.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c $(LDLIBS)
+tests/test_toolreg: tests/test_toolreg.c src/engine/toolreg.c src/engine/procmgr.c src/engine/codeintel.c src/agent/tools.c src/agent/weburl.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c
+	$(CC) $(CFLAGS) -o $@ tests/test_toolreg.c src/engine/toolreg.c src/engine/procmgr.c src/engine/codeintel.c src/agent/tools.c src/agent/weburl.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c $(LDLIBS)
+tests/test_tools_exec: tests/test_tools_exec.c src/agent/tools.c src/agent/weburl.c src/util.c src/text.c src/diffutil.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_tools_exec.c src/agent/tools.c src/agent/weburl.c src/util.c src/text.c src/diffutil.c src/ipc/json.c $(LDLIBS)
 tests/test_approvals: tests/test_approvals.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_approvals.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_permissions_engine: tests/test_permissions_engine.c $(ENGINE_CORE)
