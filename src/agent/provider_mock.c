@@ -783,7 +783,6 @@ static int mock_run(AgentOps *ops, const char *prompt) {
         if (fname && strchr(fname, '.')) {
             scenario_create(ops, fname, prompt);
         } else {
-            free(fname);
             emit(ops, "Which file should I create? Give it a name with an extension, e.g. 'create notes.md'.");
         }
         free(fname);
