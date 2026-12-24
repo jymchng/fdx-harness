@@ -1,0 +1,26 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.138[0m
+[1m[36m █  ✻   █  [0m[90msession-6555135a ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/tmp/demo/proj[0m
+
+[1m> [0mwrite: kept.txt
+[1m[36m⏺ [39mModified kept.txt[0;2m[32m  ✓[0m
+[2m[90m  ⎿ 1 new[0m
+[2m[90m    … +1 lines (ctrl+o to expand)[0m
+
+[1m[36m● [0mANSWER to Done (no output).
+[2m[90m· Added deny rule Bash(cat *) to local settings[0m
+[2m[90m  (/tmp/demo/proj/.fdx/settings.local.json).[0m
+[1m[31m✗ [0m[31mDid not take the rule: session-5bf208ff. Stop and resume[39m
+[31m  to apply it there.[39m
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────
+[1m[36m>[0;7m[31m ✗ Did not take the rule: session-5bf208ff. Stop and re...[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

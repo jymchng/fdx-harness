@@ -106,16 +106,8 @@ static void approval_show(TuiSession *t, JVal *pl) {
     if (!j_as_bool(j_obj_get(pl, "worker"), 0)) t->status = AG_WAITING;
 }
 
-/* Rebuild the conversation mirror from the session's history snapshot.
- * UI thread only; returns 0 when the snapshot was applied. */
-static int mirror_load_history(TuiSession *t) {
-    if (!t->cl) return -1;
-    int ok = 0;
-    JVal *hist = NULL;
-    if (ipc_client_request(t->cl, "agent.get_history", j_obj(), 3000, &ok, &hist) != 0 || !ok) {
-        j_free(hist);
-        return -1;
-    }
+/* Rebuild the conversation mirror from a history. UI thread only. */
+static void mirror_set_history(TuiSession *t, JVal *hist) {
     conv_free_msgs(&t->conv);
     size_t n = j_arr_len(hist);
     for (size_t i = 0; i < n; i++) {
@@ -142,10 +134,19 @@ static int mirror_load_history(TuiSession *t) {
         } else if (!strcmp(type, "error")) conv_add_error(&t->conv, text);
         else conv_add_system(&t->conv, text);
     }
-    j_free(hist);
     t->mirror_msg_id = -1;
     t->text_open = 0;
-    return 0;
+}
+
+/* The same from the session's snapshot; returns 0 when it was applied. */
+static int mirror_load_history(TuiSession *t) {
+    if (!t->cl) return -1;
+    int ok = 0;
+    JVal *hist = NULL;
+    int rc = ipc_client_request(t->cl, "agent.get_history", j_obj(), 3000, &ok, &hist);
+    if (rc == 0 && ok) mirror_set_history(t, hist);
+    j_free(hist);
+    return rc == 0 && ok ? 0 : -1;
 }
 
 int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
@@ -192,17 +193,21 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
     t->responds = 1;
     t->exited_cleanly = 0;
 
-    /* snapshot: conversation history (PRD 12.3) */
-    int ok = 0;
-    JVal *hist = NULL;
-    mirror_load_history(t);
-
-    /* subscribe to live events (PRD 10, 12.3). The response also carries the
+    /* subscribe to live events (PRD 10, 12.3). The response carries the
+     * conversation up to the first of these events, so that nothing said
+     * while we attach is lost or shown twice. It also carries the
      * session's delta-bridge state: when the session is mid-stream, the
      * snapshot's last agent message IS the message being streamed, so the
      * mirror must adopt its id instead of treating the next live delta as a
      * new message (which would split the text mid-word). */
-    if (ipc_client_request(t->cl, "session.subscribe", j_obj(), 2000, &ok, &hist) == 0) {
+    int ok = 0;
+    JVal *hist = NULL;
+    JVal *want = j_obj();
+    j_obj_set(want, "history", j_bool(1));
+    if (ipc_client_request(t->cl, "session.subscribe", want, 3000, &ok, &hist) == 0) {
+        JVal *past = j_obj_get(hist, "history");
+        if (past) mirror_set_history(t, past);
+        else mirror_load_history(t);         /* a session of an older fdx */
         t->last_seq = j_as_long(j_obj_get(hist, "last_seq"), 0);
         t->mirror_msg_id = (int)j_as_long(j_obj_get(hist, "delta_msg_id"), -1);
         t->text_open = j_as_bool(j_obj_get(hist, "delta_open"), 0);
@@ -297,16 +302,11 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                  * to the same message instead of splitting it */
                 t->text_open = 1;
             }
-            /* append to the streamed agent message — if an activity row
-             * landed after it, walk back instead of corrupting the row */
-            Msg *dst = t->conv.n ? t->conv.msgs[t->conv.n - 1] : NULL;
-            if (!dst || dst->type != MSG_AGENT) {
-                for (size_t i = t->conv.n; i > 0; i--) {
-                    Msg *m = t->conv.msgs[i - 1];
-                    if (m->type == MSG_AGENT) { dst = m; break; }
-                    if (m->type == MSG_USER) break;
-                }
-            }
+            /* append to the streamed agent message: activity rows, notices and
+             * a message the person queued may stand behind it */
+            Msg *dst = NULL;
+            for (size_t i = t->conv.n; i > 0 && !dst; i--)
+                if (t->conv.msgs[i - 1]->type == MSG_AGENT) dst = t->conv.msgs[i - 1];
             if (dst) msg_append(dst, delta, strlen(delta));
             changed = 1;
         } else if (!strcmp(ev, "agent.message.completed")) {
@@ -339,6 +339,10 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             snprintf(t->retry_note, sizeof t->retry_note, "%s",
                      strncmp(op, "retrying ", 9) ? "" : op);
             changed = 1;
+        } else if (!strcmp(ev, "agent.activity") && !*j_as_str(j_obj_get(pl, "description"), "")) {
+            /* Only the operation changed and no activity exists yet: nothing
+             * to mirror. A row made up here ("Working") would belong to no
+             * activity of the session, and nothing would ever finish it. */
         } else if (!strcmp(ev, "agent.activity")) {
             mirror_activity(t,
                             j_as_str(j_obj_get(pl, "description"), ""),
@@ -500,16 +504,34 @@ int tui_set_mode(TuiSession *t, const char *mode) {
     return (rc == 0 && ok) ? 0 : -1;
 }
 
-int tui_add_rule(TuiSession *t, const char *list, const char *rule) {
-    if (!t->cl || !t->attached) return -1;
+static int add_rule(FdxIpcClient *c, const char *list, const char *rule) {
     JVal *pl = j_obj();
     j_obj_set(pl, "list", j_str(list));
     j_obj_set(pl, "rule", j_str(rule));
     int ok = 0;
     JVal *resp = NULL;
-    int rc = ipc_client_request(t->cl, "session.add_rule", pl, 1500, &ok, &resp);
+    int rc = ipc_client_request(c, "session.add_rule", pl, 1500, &ok, &resp);
     j_free(resp);
     return (rc == 0 && ok) ? 0 : -1;
+}
+
+int tui_add_rule(TuiSession *t, const char *socket_path, const char *list, const char *rule) {
+    if (t->cl && t->attached && t->is_controller) return add_rule(t->cl, list, rule);
+    /* Not ours: an administrator may restrict a session that another client
+     * controls. One of fdx 4.0.136 or older takes a rule from its controller
+     * only, which works while nobody has it open. */
+    static const char *const ROLES[] = { "administrator", "controller" };
+    int rc = -1;
+    for (int i = 0; i < 2 && rc != 0; i++) {
+        char err[256];
+        FdxIpcClient *c = ipc_client_new(socket_path, FDX_DEFAULT_MAX_MSG);
+        int said = ipc_client_connect(c, 900) == 0 &&
+                   ipc_client_hello_timeout(c, "fdx", ROLES[i], 1500, NULL, err, sizeof err) == 0;
+        if (said) rc = add_rule(c, list, rule);
+        ipc_client_free(c);
+        if (!said) break;                 /* no answer: not a matter of the role */
+    }
+    return rc;
 }
 
 int tui_set_autocompact(TuiSession *t, int pct) {

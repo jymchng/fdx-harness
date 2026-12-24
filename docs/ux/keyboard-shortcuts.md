@@ -75,7 +75,7 @@ unparseable specs are ignored.
 ## fdx-specific keys (kept intentionally; nothing CC-defined is shadowed
 except Ctrl+G, documented above) `[DEVIATION]`
 
-`Ctrl+G` Agents Hub (multi-session core) · `N`/`D`/`Q` in the hub ·
+`Ctrl+G` Agents Hub (multi-session core) · `Ctrl+N`, `Alt+P/T/D/A/S/J/K` in the hub ·
 `P`/`R`/`S`/`F` in the team panel · `A`/`R` in change review · digits
 `1-3` in permission prompts (reference also numbers options `[DOCS]`).
 

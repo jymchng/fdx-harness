@@ -1,4 +1,6 @@
 
+● Hi — I'm an fdx agent working in this project.
+
   On the simulated backend you can ask me to:
 
   - list the files — inspect the project structure
@@ -11,8 +13,6 @@
 
   Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
 > probe mcp__visual-mcp__tool_0 {"alpha":1}
-⏺ Working  ·
-  ⎿ Probing tool
 ⏺ Denied MCP tool · visual-mcp · tool_0 · {"alpha":1}  ✗
   ⎿ Probing tool
 

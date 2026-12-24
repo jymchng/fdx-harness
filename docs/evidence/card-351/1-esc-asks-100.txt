@@ -1,0 +1,26 @@
+✻ fdx / New Session
+
+
+
+            ╭──────────────────────────────────────────────────────────────────────────╮
+            │ ✻ Welcome to fdx!                                                        │
+            │                                                                          │
+            │ /help commands · /status session                                         │
+            │ cwd: /tmp/demo/proj                                          │
+            │                                                                          │
+            │ Tips for getting started                                                 │
+            │ · Describe the task for the agent                                        │
+            │ · @file mentions a project file                                          │
+            │ · !cmd runs a shell command                                              │
+            │ · esc returns to the Agents Hub                                          │
+            ╰──────────────────────────────────────────────────────────────────────────╯
+
+            ╭──────────────────────────────────────────────────────────────────────────╮
+            │ ❯ a long task                                                            │
+            ╰──────────────────────────────────────────────────────────────────────────╯
+
+
+                                                                       ✓ session-1d6f7109 finished
+                                                                       ✓ session-954bead9 finished
+
+  esc again to clear · ctrl+y brings a cleared text back

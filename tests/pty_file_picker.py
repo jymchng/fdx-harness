@@ -61,7 +61,7 @@ class App:
     def open_session(self):
         assert self.wait(lambda t: "Agents Hub" in t), "hub"
         time.sleep(0.3)
-        self.send("N", 0.5)
+        self.send("\x0e", 0.5)
         self.send("hello\r")
         assert self.wait(lambda t: "Anything else becomes a plan" in t, 25), self.scr.text()
         assert self.wait(lambda t: "esc to interrupt" not in t, 25), "idle"

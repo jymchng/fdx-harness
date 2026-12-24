@@ -1,0 +1,26 @@
+[1m[36m✻ fdx / New Session[0m
+
+
+
+            [36m╭──────────────────────────────────────────────────────────────────────────╮[39m
+            [36m│[39m [1m[36m✻ Welcome to fdx![0m                                                        [36m│[39m
+            [36m│[39m                                                                          [36m│[39m
+            [36m│[39m [90m/help commands · /status session[39m                                         [36m│[39m
+            [36m│[39m [2m[90mcwd: /work/proj[0m                                          [36m│[39m
+            [36m│[39m                                                                          [36m│[39m
+            [36m│[39m [1mTips for getting started[0m                                                 [36m│[39m
+            [36m│[39m [2m[90m· Describe the task for the agent[0m                                        [36m│[39m
+            [36m│[39m [2m[90m· @file mentions a project file[0m                                          [36m│[39m
+            [36m│[39m [2m[90m· !cmd runs a shell command[0m                                              [36m│[39m
+            [36m│[39m [2m[90m· esc returns to the Agents Hub[0m                                          [36m│[39m
+            [36m╰──────────────────────────────────────────────────────────────────────────╯[39m
+
+            [90m╭──────────────────────────────────────────────────────────────────────────╮[39m
+            [90m│[39m [36m❯ [39mhello, what is in this folder?[7m [0m                                        [90m│[39m
+            [90m╰──────────────────────────────────────────────────────────────────────────╯[39m
+
+
+
+
+
+[2m[90m  ↵ create · esc back · ? for shortcuts[0m

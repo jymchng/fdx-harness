@@ -153,10 +153,10 @@ def run():
 
     pump(0.8)
     # Two independent sessions in the hub.
-    send("N", 0.5, "New Session")
+    send("\x0e", 0.5, "New Session")
     send("first session\r", 3.0, "session-")
     send("\x07", 0.6, "Agents")
-    send("N", 0.5, "New Session")
+    send("\x0e", 0.5, "New Session")
     send("second session\r", 3.0, "session-")
 
     # Pin the visible (second) session to a light palette.

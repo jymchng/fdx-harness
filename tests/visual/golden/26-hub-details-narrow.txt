@@ -14,7 +14,7 @@ Details · session-XXXXXXXX                         tab close
   project  /tmp/fdx_vis_TMP
   task     hello
   status   DONE · process READY
-  agents · 1                                         A spawn
+  agents · 1                                     alt+a spawn
 ❯ lead-1          lead      Completed
 
-  ↑↓ session · ? help · j/k agent · x stop · A spawn
+  ↑↓ session · ? help · alt+j/k agent · alt+s stop

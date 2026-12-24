@@ -915,6 +915,8 @@ static int trust_prompt(App *ap) {
     ap->trust_sel = 0;
     ap->trust_parent_found = trust_parent_trusted(ap->root, ap->trust_parent,
                                                   sizeof ap->trust_parent);
+    msleep(300);                    /* a "y" typed ahead is no answer: only keys */
+    term_discard_input();           /* from here on, with the question drawn, are */
     for (;;) {
         ap->dirty = 1;
         ui_render(ap);

@@ -70,9 +70,8 @@ int term_init(void) {
     cfmakeraw(&t);
     tcsetattr(0, TCSANOW, &t);
     raw_on = 1;
-    /* discard anything buffered by the canonical-mode line discipline before
-       raw mode was enabled (e.g. eager keystrokes at startup) */
-    tcflush(0, TCIFLUSH);
+    /* keys typed before this moment stay: they are the start of a prompt.
+     * Only a security question drops them, see term_discard_input(). */
 
     const char *term = getenv("TERM");
     if (!term || !*term || strcmp(term, "dumb") == 0 || getenv("NO_COLOR"))
@@ -511,6 +510,11 @@ static int parse_one(Key *k, int allow_lone_esc) {
     pend_take(i);
     k->code = K_CHAR; k->cp = cp;
     return 1;
+}
+
+void term_discard_input(void) {
+    tcflush(0, TCIFLUSH);
+    sb_clear(&PEND);
 }
 
 int term_read_key(Key *k, int timeout_ms) {
