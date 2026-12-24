@@ -271,6 +271,20 @@ A `Bash(...)` rule is about one command. fdx splits a line at `;`, `&&`, `||`, `
 
 An `allow` rule needs the name of its tool: `*` in the name works only after `mcp__<server>__`. `"disableBypassPermissionsMode": "disable"` under `permissions` turns bypass mode off, also from a project's settings.
 
+Other settings of Claude Code that restrict something. A project's file can add one, never lift yours:
+
+| Setting | Effect in fdx |
+|---|---|
+| `disableAutoMode: "disable"` (also under `permissions`) | no auto mode: not at the start, not with `Shift+Tab`, `/permissions mode` or a permission card |
+| `permissions.denyInsteadOfPrompting` (not from a project) | what would ask is refused and the turn goes on; the model has no `AskUserQuestion` and `ExitPlanMode` |
+| `permissions.blockReadsOutsideWorkingDirectories` | a command that may read outside the project, or that fdx cannot follow, asks in every mode, whatever the rules allow; the file tools never leave the project |
+| `permissions.blockWritesOutsideWorkingDirectories` | the file tools never leave the project; with this they do not change a `settings.json` or `settings.local.json` in `.fdx` or `.claude` either. It does not limit commands |
+| `allowedMcpServers`, `deniedMcpServers` | entries `{"serverName": "x"}` and `{"serverCommand": ["cmd", "arg"]}`; the lists of all files count together, a denied server never starts, and an empty allow list leaves none |
+| `disabledMcpServers` in your own settings | the server stays off, whatever a project's `enabledMcpServers` or `mcpServers` says |
+| `sandbox.enabled` with `sandbox.failIfUnavailable` | fdx has no sandbox, so it does not start |
+
+One that fdx knows and does not follow, such as `sandbox.enabled` alone, `availableModels`, `maxEffortLevel` or `skillOverrides`, is named with its file and what to do instead: when a session opens, in `/doctor`, and on stderr by `fdx -p`.
+
 **Hooks** use the Claude Code `"hooks"` block in the same settings files: matcher groups per lifecycle event (`PreToolUse`, `PostToolUse`, `Stop`, ...), a regex matcher on the tool name, and `command` hooks with an optional `timeout` in seconds. Commands get a JSON payload on stdin and follow the exit-code contract (0 proceed, 2 block with stderr fed back to the model, other non-zero warn). Project and local hooks stay disabled until trusted with `"trustProjectHooks": true` (or `FDX_TRUST_PROJECT_HOOKS=1`); `/hooks` lists what is configured. Full reference: `docs/ux/hooks-reference.md`.
 
 ```json

@@ -441,6 +441,7 @@ typedef struct {
     char *attach_id;                 /* fdx session attach <id> */
 } App;
 
+const char *app_start_refused(const App *ap);   /* why the settings forbid to start, or NULL */
 void app_rules_at_start(App *ap); /* names the permission rules that are not understood */
 int app_simulated(const App *ap); /* the built-in simulator answers, unasked */
 int app_run(App *ap);            /* returns process exit code */

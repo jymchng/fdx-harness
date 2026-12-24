@@ -1001,6 +1001,10 @@ static int tui_main(int argc, char **argv, const char *attach_id,
             fprintf(stderr, "fdx: bypass permissions is disabled by settings; using manual\n");
             pm = UX_MODE_MANUAL;
         }
+        if (pm == UX_MODE_AUTO && ap.cfg.perm_disable_auto) {
+            fprintf(stderr, "fdx: auto mode is disabled by settings; using manual\n");
+            pm = UX_MODE_MANUAL;
+        }
         if (pm >= 0) ap.mode = (UxMode)pm;
         else if (ap.cfg.perm_default_mode[0] && strcmp(ap.cfg.perm_default_mode, "manual"))
             fprintf(stderr, "fdx: unknown permission mode '%s'; using manual\n",
@@ -1079,6 +1083,14 @@ static int tui_main(int argc, char **argv, const char *attach_id,
         if (!trust_ok) {
             ap.trust_declined = 1;
             ap.state = ST_EXIT;
+        }
+    }
+    if (trust_ok) {
+        const char *why = app_start_refused(&ap);
+        if (why) {
+            term_restore();
+            fprintf(stderr, "fdx: %s\n", why);
+            return 1;
         }
     }
     ap.attach_id = attach_id ? xstrdup(attach_id) : NULL;

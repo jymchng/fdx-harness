@@ -358,7 +358,11 @@ Places: Claude Code reads `~/.claude/settings.json`, `.claude/settings.json`,
 | `theme` | partly | own names |
 | `statusLine` | missing | card 378 |
 | `permissions.additionalDirectories` | missing | card 370 |
-| `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories`, `permissions.denyInsteadOfPrompting`, `disableAllHooks`, `disableAutoMode`, `sandbox` with all its keys, `allowedMcpServers`, `deniedMcpServers`, `disabledMcpjsonServers`, `availableModels`, `availableModelsMatch`, `deniedModels`, `enforceAvailableModels`, `skillOverrides`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | partly | see card 388 |
+| `disableAutoMode`, `permissions.denyInsteadOfPrompting`, `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories` | partly | no `/add-dir` or `additionalDirectories` that widens them (card 370); a refusal in place of a question needs an open interface; `tests/test_print_mode.py`, `tests/pty_daily_use.py` |
+| `allowedMcpServers`, `deniedMcpServers` | partly | no variables in `serverCommand`; `serverUrl` matches nothing, as there are no remote servers; `tests/test_mcp.c` |
+| `sandbox` with all its keys, `availableModels`, `availableModelsMatch`, `deniedModels`, `enforceAvailableModels`, `skillOverrides` | missing | named with a warning when set (`UNREAD` in `src/config.c`); `sandbox.failIfUnavailable` stops the start |
+| `disableAllHooks`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | missing | card 362 |
+| `disabledMcpjsonServers` | missing | fdx reads no `.mcp.json`; card 366 |
 | `enableAllProjectMcpServers`, `enabledMcpjsonServers` | missing | card 366 |
 | `effortLevel`, `maxEffortLevel`, `alwaysThinkingEnabled`, `showThinkingSummaries`, `modelSettings` | missing | card 372 |
 | `fallbackModel`, `modelPricing` | missing | card 365 |

@@ -565,9 +565,112 @@ static int env_key_reserved(const char *k) {
     return 0;
 }
 
+/* ---- settings that restrict ---- */
+
+static int is_disable(const JVal *v) {
+    return v && ((v->t == J_STR && !strcmp(v->str, "disable")) || j_as_bool(v, 0));
+}
+
+/* What one file adds. A project file can add a restriction, never lift one. */
+static void settings_apply_restrictions(Config *c, const JVal *o, int source) {
+    int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
+    JVal *perms = j_obj_get(o, "permissions"), *box = j_obj_get(o, "sandbox");
+    c->perm_disable_auto |= is_disable(j_obj_get(o, "disableAutoMode")) ||
+                            is_disable(j_obj_get(perms, "disableAutoMode"));
+    c->perm_block_reads |= j_as_bool(j_obj_get(perms, "blockReadsOutsideWorkingDirectories"), 0);
+    c->perm_block_writes |= j_as_bool(j_obj_get(perms, "blockWritesOutsideWorkingDirectories"), 0);
+    if (!from_project)               /* it would keep the person from answering */
+        c->perm_deny_prompts |= j_as_bool(j_obj_get(perms, "denyInsteadOfPrompting"), 0);
+    int on = j_as_bool(j_obj_get(box, "enabled"), c->sandbox_enabled);
+    int must = j_as_bool(j_obj_get(box, "failIfUnavailable"), c->sandbox_required);
+    c->sandbox_enabled = on || (from_project && c->sandbox_enabled);
+    c->sandbox_required = must || (from_project && c->sandbox_required);
+}
+
+static const char SANDBOX[] = "sandbox.enabled";
+
+/* The others that Claude Code documents. `off` is the value that restricts
+ * nothing ("[]": an empty list; in the other lists it leaves nothing over). */
+static const struct { const char *name, *off, *instead; } UNREAD[] = {
+    { SANDBOX, NULL, "fdx has no sandbox, commands run without one; use deny rules, or run fdx in a container" },
+    { "availableModels", NULL, "every model can be chosen" },
+    { "availableModelsMatch", NULL, "every model can be chosen" },
+    { "enforceAvailableModels", NULL, "every model can be chosen" },
+    { "deniedModels", "[]", "every model can be chosen" },
+    { "maxEffortLevel", "max", "fdx sends no effort level, so the model works at its own default" },
+    { "requiredMinimumVersion", NULL, "fdx has version numbers of its own and does not check them" },
+    { "requiredMaximumVersion", NULL, "fdx has version numbers of its own and does not check them" },
+    { "allowedProviders", NULL, "every provider can be used" },
+    { "enforceAnthropicSignIn", NULL, "every provider and key can be used" },
+    { "forceLoginMethod", NULL, "every provider and key can be used" },
+    { "forceLoginOrgUUID", NULL, "every provider and key can be used" },
+    { "allowManagedPermissionRulesOnly", NULL, "fdx has no managed settings; the rules of every file count" },
+    { "allowManagedHooksOnly", NULL, "fdx has no managed settings; the hooks of every trusted file run" },
+    { "allowManagedMcpServersOnly", NULL, "fdx has no managed settings; allowedMcpServers of every file counts" },
+    { "strictPluginOnlyCustomization", "[]", "skills, hooks and MCP servers of the person and the project still load" },
+    { "disableSideloadFlags", NULL, "no option is refused" },
+    { "skillOverrides", "on", "write disable-model-invocation or user-invocable in the SKILL.md, or a deny rule Skill(name)" },
+    { "crossSessionInbound", "accept", "messages of other sessions are delivered" },
+    { "isolatePeerMachines", NULL, "use an ask rule for RemoteFDXSession" },
+    { "disableAgentView", NULL, "the hub and background sessions stay available" },
+    { "autoMode.soft_deny", "[]", "auto mode of fdx has no classifier; use ask rules, or disableAutoMode" },
+    { "autoMode.hard_deny", "[]", "auto mode of fdx has no classifier; use deny rules, or disableAutoMode" },
+    { "autoMode.classifyAllShell", NULL, "auto mode of fdx has no classifier; use ask rules, or disableAutoMode" },
+};
+
+static int restricts(const JVal *v, const char *off) {
+    if (!v || v->t == J_NULL) return 0;
+    if (v->t == J_BOOL) return j_as_bool(v, 0);
+    if (v->t == J_STR) return v->str[0] && (!off || strcmp(v->str, off));
+    if (v->t == J_ARR) return v->n || !off || strcmp(off, "[]");
+    if (v->t != J_OBJ) return 1;
+    for (size_t i = 0; i < v->n; i++) if (restricts(v->items[i], off)) return 1;
+    return 0;
+}
+
+static void settings_note_unread(Config *c, const JVal *o, const char *path) {
+    if (!o || o->t != J_OBJ) return;
+    for (size_t i = 0; i < sizeof UNREAD / sizeof *UNREAD; i++) {
+        const char *key = UNREAD[i].name, *dot = strchr(key, '.');
+        char first[32];
+        snprintf(first, sizeof first, "%.*s", (int)strcspn(key, "."), key);
+        const JVal *v = j_obj_get(o, first);
+        if (v && dot) v = v->t == J_OBJ ? j_obj_get(v, dot + 1) : NULL;
+        if (!restricts(v, UNREAD[i].off) || c->nunread++ >= FDX_MAX_UNREAD) continue;
+        UnreadSetting *u = &c->unread[c->nunread - 1];
+        u->name = key;
+        u->instead = UNREAD[i].instead;
+        snprintf(u->file, sizeof u->file, "%s", path);
+    }
+}
+
+int config_unread_report(const Config *c, Sb *out) {
+    int n = 0;
+    for (int i = 0; i < c->nunread && i < FDX_MAX_UNREAD; i++) {
+        const UnreadSetting *u = &c->unread[i];
+        if (u->name == SANDBOX && !c->sandbox_enabled) continue;   /* a later file has it off */
+        char *file = path_tilde(u->file);
+        sb_addf(out, "%s (%s): %s\n", u->name, file, u->instead);
+        free(file);
+        n++;
+    }
+    if (c->nunread > FDX_MAX_UNREAD) {
+        sb_addf(out, "%d more\n", c->nunread - FDX_MAX_UNREAD);
+        n += c->nunread - FDX_MAX_UNREAD;
+    }
+    return n;
+}
+
+const char *config_start_refused(const Config *c) {
+    return c->sandbox_enabled && c->sandbox_required
+        ? "the settings demand a sandbox (sandbox.failIfUnavailable) and fdx has none; not started"
+        : NULL;
+}
+
 static void settings_apply_permissions(Config *c, JVal *o, int source) {
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
     JVal *v;
+    settings_apply_restrictions(c, o, source);
     /* Claude Code permission rules. Lists merge across scopes; evaluation
      * (deny -> ask -> allow) lives in permissions.c. */
     JVal *perms = j_obj_get(o, "permissions");
@@ -750,12 +853,16 @@ static void settings_load_file(Config *c, const char *path, int source, HookSour
     /* a reload of the same source replaces its previous hooks */
     hooks_clear_source(&c->hooks, hook_src);
     settings_apply_obj(c, root, source, hook_src);
+    settings_note_unread(c, root, path);
     j_free(root);
 }
 
 void config_load_settings(Config *c, const char *project_root, int project_level) {
     c->project_level = project_level;
     c->project_held = 0;
+    c->perm_disable_auto = c->perm_deny_prompts = c->perm_block_reads = c->perm_block_writes = 0;
+    c->sandbox_enabled = c->sandbox_required = 0;
+    c->nunread = 0;
     char user[1024] = "", proj[1024] = "", local[1024] = "";
     char *home = fs_home_dir();
     snprintf(user, sizeof user, "%s/.config/fdx/settings.json", home);
