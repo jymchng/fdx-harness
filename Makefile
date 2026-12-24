@@ -257,9 +257,10 @@ mock-check:
 	python3 tests/test_mock_api.py
 	python3 tests/test_codex_oauth_e2e.py
 
-# install.sh against a stand-in for the release page: no network
-install-check:
+# install.sh and `fdx update` against a stand-in for the release page: no network
+install-check: $(BIN)
 	sh tests/install_check.sh
+	sh tests/update_check.sh
 
 # documentation counts: suite and visual-screen numbers match the harness
 docs-check:

@@ -1,0 +1,30 @@
+
+$ fdx update --check
+fdx update: v9.0.2 has no file for linux-x64 yet; the newest
+ that has one is v9.0.1
+current: 4.0.138
+available: 9.0.1
+exit 1
+
+$ fdx update --yes
+fdx update: v9.0.2 has no file for linux-x64 yet; the newest
+ that has one is v9.0.1
+Checksum OK
+updated fdx 4.0.138 → 9.0.1 in /data/workspace/wt/tmp-fdx-35
+2/demo/out
+exit 0
+
+(no release has the file)
+
+$ fdx update --yes
+fdx update: no recent release has a file for linux-x64
+exit 1
+
+
+
+
+
+
+
+
+

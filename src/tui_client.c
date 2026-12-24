@@ -28,9 +28,12 @@ TuiSession *tui_new(const char *id, const char *project, const char *task, pid_t
     return t;
 }
 
+static void notices_drop(TuiSession *t);
+
 void tui_free(TuiSession *t) {
     if (!t) return;
     tui_detach(t);
+    notices_drop(t);
     conv_free(&t->conv);
     ed_free(&t->ed);
     free(t->appr_tool);
@@ -108,8 +111,82 @@ static void approval_show(TuiSession *t, JVal *pl) {
     if (!j_as_bool(j_obj_get(pl, "worker"), 0)) t->status = AG_WAITING;
 }
 
+/* ---- the terminal's own notices ----
+ * What a command answers here (/status, /theme, an error) is not in the
+ * session's history. It is taken out before the mirror is replaced and put
+ * back where it was: after the same message of the same prompt. */
+typedef struct TuiNotice {
+    Msg *m;
+    char *prompt;       /* the prompt it stood under, NULL = above the first */
+    size_t same_after;  /* later prompts with the same text */
+    size_t offset;      /* messages of the session between the two */
+} TuiNotice;
+
+static int is_own_notice(const Msg *m) {
+    return (m->type == MSG_SYSTEM || m->type == MSG_ERROR) && !m->mirrored;
+}
+
+static int is_prompt(const Msg *m, const char *text) {
+    return m->type == MSG_USER && !strcmp(m->text ? m->text : "", text);
+}
+
+static void notices_take(TuiSession *t) {
+    Conv *c = &t->conv;
+    const Msg *prompt = NULL;
+    size_t offset = 0, left = 0;
+    for (size_t i = 0; i < c->n; i++) {
+        Msg *m = c->msgs[i];
+        if (!is_own_notice(m)) {
+            if (m->type == MSG_USER) { prompt = m; offset = 0; }
+            else offset++;
+            c->msgs[left++] = m;
+            continue;
+        }
+        t->notices = xrealloc(t->notices, (t->nnotices + 1) * sizeof *t->notices);
+        TuiNotice *k = &t->notices[t->nnotices++];
+        memset(k, 0, sizeof *k);
+        k->m = m;
+        k->offset = offset;
+        if (prompt) {
+            k->prompt = xstrdup(prompt->text ? prompt->text : "");
+            for (size_t j = i + 1; j < c->n; j++)
+                if (is_prompt(c->msgs[j], k->prompt)) k->same_after++;
+        }
+    }
+    c->n = left;
+}
+
+static void notices_drop(TuiSession *t) {
+    for (size_t i = 0; i < t->nnotices; i++) {
+        msg_free(t->notices[i].m);
+        free(t->notices[i].prompt);
+    }
+    free(t->notices);
+    t->notices = NULL;
+    t->nnotices = 0;
+}
+
+static void notices_put_back(TuiSession *t) {
+    Conv *c = &t->conv;
+    for (size_t i = 0; i < t->nnotices; i++) {
+        TuiNotice *k = &t->notices[i];
+        size_t at = 0, skip = k->same_after;
+        if (k->prompt) {
+            for (at = c->n; at > 0; at--)
+                if (is_prompt(c->msgs[at - 1], k->prompt) && skip-- == 0) break;
+            if (at == 0) at = c->n;          /* its prompt is gone: at the end */
+        }
+        for (size_t left = k->offset; at < c->n && c->msgs[at]->type != MSG_USER; at++)
+            if (!is_own_notice(c->msgs[at]) && left-- == 0) break;
+        conv_insert(c, at, k->m);
+        k->m = NULL;
+    }
+    notices_drop(t);
+}
+
 /* Rebuild the conversation mirror from a history. UI thread only. */
 static void mirror_set_history(TuiSession *t, JVal *hist) {
+    notices_take(t);
     conv_free_msgs(&t->conv);
     size_t n = j_arr_len(hist);
     for (size_t i = 0; i < n; i++) {
@@ -135,7 +212,9 @@ static void mirror_set_history(TuiSession *t, JVal *hist) {
             conv_set_activity_expanded(am, j_as_str(j_obj_get(m, "expanded"), ""));
         } else if (!strcmp(type, "error")) conv_add_error(&t->conv, text);
         else conv_add_system(&t->conv, text);
+        t->conv.msgs[t->conv.n - 1]->mirrored = 1;
     }
+    notices_put_back(t);
     t->mirror_msg_id = -1;
     t->text_open = 0;
 }
@@ -158,6 +237,7 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
     t->retry_note[0] = 0;
     /* drop any mirror from a previous attach: a failed snapshot must show an
      * empty conversation, never another session's transcript */
+    notices_take(t);
     conv_free_msgs(&t->conv);
     t->mirror_msg_id = -1;
     t->text_open = 0;
@@ -331,7 +411,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             }
             free(text);
             if (queued) {
-                conv_add_system(&t->conv, "Message queued — the agent reads it after its current step.");
+                conv_add_system(&t->conv, "Message queued — the agent reads it after its current step.")->mirrored = 1;
                 changed = 1;
             }
         } else if (!strcmp(ev, "agent.activity") && !*j_as_str(j_obj_get(pl, "description"), "") &&
@@ -381,7 +461,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                      j_as_str(j_obj_get(pl, "state"), t->state));
             changed = 1;
         } else if (!strcmp(ev, "agent.report")) {       /* of /btw or /subtask */
-            conv_add_system(&t->conv, j_as_str(j_obj_get(pl, "text"), ""));
+            conv_add_system(&t->conv, j_as_str(j_obj_get(pl, "text"), ""))->mirrored = 1;
             changed = 1;
         } else if (!strcmp(ev, "agent.approval_required")) {
             approval_show(t, pl);
@@ -638,6 +718,8 @@ int tui_rewind(TuiSession *t, int to_msg_id, int code, int *nrev) {
     if (nrev) *nrev = (int)j_as_long(j_obj_get(resp, "code_reverted"), 0);
     j_free(resp);
     if (rc != 0 || !ok) return -1;
+    notices_take(t);            /* they belong to what has been taken back */
+    notices_drop(t);
     mirror_load_history(t);
     return 0;
 }
