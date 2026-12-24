@@ -561,7 +561,7 @@ static int mcp_add_tool(McpSet *m, McpServer *s, JVal *t) {
     memset(mt, 0, sizeof *mt);
     snprintf(mt->server, sizeof mt->server, "%s", srv);
     snprintf(mt->remote, sizeof mt->remote, "%s", name);
-    snprintf(mt->full, sizeof mt->full, "%s", full);
+    memcpy(mt->full, full, strlen(full) + 1);      /* its length is checked above */
     mt->description = xstrdup(j_as_str(j_obj_get(t, "description"), ""));
     JVal *schema = j_obj_get(t, "inputSchema");
     if (schema) mt->schema_json = j_dump(schema);

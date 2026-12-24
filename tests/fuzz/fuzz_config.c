@@ -33,7 +33,7 @@ static void fuzz_one(const char *data, size_t n) {
     dup2(null_fd, 2);
     static Config c;
     config_defaults(&c);
-    if (n && data[0] == '{') config_load_settings(&c, NULL);
+    if (n && data[0] == '{') config_load_settings(&c, NULL, PROJECT_TRUSTED);
     else config_load(&c, file);
     dup2(err_fd, 2);
     REQUIRE(strlen(c.default_model) < sizeof c.default_model);
