@@ -19,6 +19,8 @@ jobs:
         run: make docs-check
       - name: unit and integration suites
         run: make test
+      - name: installer
+        run: make install-check
       - name: mock API
         run: make mock-check
       - name: pty smoke
@@ -32,10 +34,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: build
-        run: make -k -j"$(sysctl -n hw.ncpu)"
+        run: make -j"$(sysctl -n hw.ncpu)"
       - name: the binaries start
         run: ./fdx --version
       - name: socket peer check
         run: |
           make tests/test_security
           ./tests/test_security
+      - name: installer
+        run: make install-check
