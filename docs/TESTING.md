@@ -70,6 +70,7 @@ python3 tests/pty_daily_use.py [name…]  # a day of real use: crash, hang, 429,
 python3 tests/hooks_events.py [name…]  # every hook event in the real program: what it is told, what its answer does (part of smoke)
 python3 tests/test_run_options.py [name…]  # system prompt, settings, MCP, tools, --bare and --max-turns of one run (part of smoke)
 python3 tests/test_print_run.py [name…]  # fdx -p from outside: arguments, piped input, resume, signals, failures, lost output, MCP (part of smoke)
+FDX_PROVIDER=… FDX_MODEL=… ANTHROPIC_API_KEY=… python3 tests/real_model.py [name…]  # 30 tasks for fdx -p with a real model; by hand only, never in CI: it costs money
 make mock-check # mock Messages API: SSE, validation, MOCK_FAULT injection
 python3 tests/test_resume_compacted.py [name…]  # compact, resume, and what the next request holds, in both dialects (part of mock-check)
 python3 tests/pty_file_picker.py --bench 50000  # @ picker latency on a big tree

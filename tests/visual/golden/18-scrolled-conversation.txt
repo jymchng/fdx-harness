@@ -1,6 +1,4 @@
 
-  Outline of what I see:
-
   - (no obvious top-level definitions found)
 
   Tell me what to do with it — e.g. 'search usage of it' or 'add a comment to
@@ -17,7 +15,9 @@
 ● Created notes.txt.
 
   Type /diff to review the change, or ask me to edit it further.
-                                                 ↑ 68 lines above · End = latest
+> plan write a demo file
+
+                                                 ↑ 71 lines above · End = latest
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────

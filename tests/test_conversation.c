@@ -726,12 +726,30 @@ int main(void) {
         CHECK(has(st, "H2"));
         CHECK(!has(st, "##"));
         free(st);
-        /* hard breaks start a new line; soft breaks join */
+        /* every line end of the model starts a new line, marked or not */
         char *hb = render_md("one  \ntwo\nthree\\\nfour", 80);
         CHECK(has(hb, "● one\n"));
-        CHECK(has(hb, "  two three\n"));
+        CHECK(has(hb, "  two\n  three\n"));
+        CHECK(!has(hb, "\\"));
         CHECK(has(hb, "  four\n"));
         free(hb);
+        /* emphasis runs over a line end; a long line still wraps */
+        hb = render_md("a **bold\nstill** end\nlast", 80);
+        CHECK(has(hb, "● a bold\n  still end\n  last\n"));
+        free(hb);
+        hb = render_md("one two three four five six seven\nnext", 20);
+        CHECK(has(hb, "● one two three") && !has(hb, "three four five"));
+        CHECK(has(hb, "\n  next\n"));
+        free(hb);
+        /* the text behind a notice belongs to the transcript view */
+        Conv nc; conv_init(&nc);
+        msg_set_detail(conv_add_system(&nc, "Compacted."), "THE-SUMMARY");
+        SegLine **nl;
+        size_t nn = conv_build_lines(&nc, 80, NULL, 0, &nl);
+        CHECK(nn == 1);
+        nn = conv_build_lines(&nc, 80, NULL, 1, &nl);
+        CHECK(nn == 2);
+        conv_free(&nc);
         /* thematic breaks are a short literal rule, like the reference */
         char *hr = render_md("above\n\n---\n\nbelow", 80);
         CHECK(has(hr, "  ---\n"));
