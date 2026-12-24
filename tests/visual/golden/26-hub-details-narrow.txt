@@ -17,4 +17,4 @@ Details · session-XXXXXXXX                         tab close
   agents · 1                                         A spawn
 ❯ lead-1          lead      Completed
 
-  ↑↓ session · ? help · j/k agent · x stop · A spawn
+  ↑↓ session · ? help · alt+j/k agent · alt+s stop

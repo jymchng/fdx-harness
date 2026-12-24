@@ -51,7 +51,7 @@ evidence: unit suites (`make test`, 46 suites), headless PTY smoke
       goldens 05/18; wheel dispatch in `src/app.c`
 - [x] Expansion/collapse — goldens 15/16
 - [x] Agents Hub (lifecycle sections, `Space` reply, `Ctrl+R` rename,
-      `Enter`/`→` attach, `Tab` details, `A` spawn subagent with details
+      `Enter`/`→` attach, `Tab` details, `Alt+A` spawn subagent with details
       open) — goldens 25/26, invariant 27; hub dispatch in `src/app.c`
 - [x] Subagents and background tasks (model-facing) — parallel workers
       with isolated workspaces, `TaskOutput` result collection,

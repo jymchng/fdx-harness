@@ -363,7 +363,7 @@ def render_main():
         goldens["01-initial-screen"] = frame(app)
 
         # 02 empty conversation (new-session form)
-        send(app, "N", 0.6)
+        send(app, "\x0e", 0.6)
         goldens["02-empty-conversation"] = frame(app)
 
         # 30 new-session prompt with typed text (caret follows the text)
@@ -594,7 +594,7 @@ def render_main():
         settle(app)
         goldens["36-hub-reply"] = frame(app)
         send(app, "\x1b", 0.5)                          # cancel the composer
-        send(app, "m", 0.5)                             # hub model picker
+        send(app, "\x1bp", 0.5)                         # hub model picker
         goldens["38-hub-model-picker"] = frame(app)
         send(app, "\x1b", 0.4)                          # close the picker
         send(app, "\x06", 0.5)                          # Ctrl+F filter
@@ -619,7 +619,7 @@ def render_main():
         goldens["40-hub-stop-confirm"] = frame(app)
         send(app, "\x1b", 0.4)                          # cancel the stop
         send(app, "\t", 0.8)                            # Tab details
-        send(app, "j", 0.4)                             # select the first agent
+        send(app, "\x1bj", 0.4)                         # select the first agent
         settle(app)
         goldens["25-hub-details"] = frame(app)
         send(app, "\t", 0.4)                            # close details
@@ -682,7 +682,7 @@ def render_model():
     app = start_app(MAIN_COLS, MAIN_ROWS)
     try:
         time.sleep(0.6)
-        send(app, "N", 0.6)
+        send(app, "\x0e", 0.6)
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 16.0), "greet model run"
         assert wait_idle(app), "idle model run"
@@ -703,7 +703,7 @@ def render_narrow():
     app = start_app(NARROW_COLS, NARROW_ROWS)
     try:
         time.sleep(0.6)
-        send(app, "N", 0.6)
+        send(app, "\x0e", 0.6)
         goldens["31-new-session-narrow"] = frame(app)
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 16.0), "greet narrow"
@@ -726,7 +726,7 @@ def render_markdown():
     app = start_app(MAIN_COLS, MAIN_ROWS)
     try:
         time.sleep(0.6)
-        send(app, "N", 0.6)
+        send(app, "\x0e", 0.6)
         send(app, "markdown demo\r", 0.6)
         assert wait_for(app, "deeper nested", 12.0), "markdown demo"
         assert wait_idle(app), "idle after markdown demo"
@@ -743,7 +743,7 @@ def render_background():
     app = start_app(MAIN_COLS, MAIN_ROWS)
     try:
         time.sleep(0.6)
-        send(app, "N", 0.6)
+        send(app, "\x0e", 0.6)
         send(app, "terminal demo\r", 0.6)
         for step in ("start", "read", "stop"):
             assert wait_for(app, "Do you want to proceed?", 12.0), "approval for " + step
@@ -765,7 +765,7 @@ def render_tasks():
     app = start_app(MAIN_COLS, MAIN_ROWS)
     try:
         time.sleep(0.6)
-        send(app, "N", 0.6)
+        send(app, "\x0e", 0.6)
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 16.0), "greet for tasks"
         assert wait_idle(app), "idle before tasks"
@@ -779,7 +779,7 @@ def render_tasks():
     app = start_app(MAIN_COLS, MAIN_ROWS)
     try:
         time.sleep(0.6)
-        send(app, "N", 0.6)
+        send(app, "\x0e", 0.6)
         send(app, "terminal long\r", 0.6)
         for step in ("first", "second"):
             assert wait_for(app, "Do you want to proceed?", 12.0), "approval for " + step
@@ -824,7 +824,7 @@ def render_tiny():
     app = start_app(TINY_COLS, TINY_ROWS)
     try:
         time.sleep(0.6)
-        send(app, "N", 0.6)
+        send(app, "\x0e", 0.6)
         tiny = app["scr"].text()
         assert "Welcome to fdx!" in tiny, "tiny welcome panel"
         assert "what should the agent do?" in tiny, "tiny placeholder not clipped"
@@ -851,14 +851,16 @@ def render_tiny():
             app, "27-hub-details-tiny",
             ["Details · session-", "agents · 1", "lead-1", "stat "],
             samples=2, gap=0.2)
-        send(app, "A", 0.4)
+        send(app, "\x1ba", 0.4)
         send(app, "summarize the readme", 0.4)
         assert wait_for(app, "New subagent: summarize the readme", 3.0), "spawn bar"
         send(app, "\r", 1.0)
         assert wait_for(app, "agents · 2", 12.0), "spawned agent listed"
-        send(app, "j", 0.4)                             # select the spawned coder
+        send(app, "\x1bj", 0.4)                         # select the spawned coder
         assert wait_for(app, "❯ coder-2", 3.0), "agent row selected"
-        send(app, "x", 0.5)                             # stop the selected agent
+        send(app, "\x1bs", 0.5)                         # stop the selected agent
+        assert wait_for(app, "alt+s to confirm", 3.0), "agent stop asks first"
+        send(app, "\x1bs", 0.5)
         assert wait_for(app, "stopped coder-2", 12.0), "agent stopped"
     finally:
         cleanup(app)
@@ -871,7 +873,7 @@ def render_mcp():
     app = start_app(MAIN_COLS, MAIN_ROWS, mcp=True)
     try:
         time.sleep(0.8)
-        send(app, "N", 0.6)
+        send(app, "\x0e", 0.6)
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 20.0), "greet mcp run"
         assert wait_idle(app), "idle mcp run"
@@ -904,7 +906,7 @@ def render_subagent():
     app = start_app(MAIN_COLS, MAIN_ROWS)
     try:
         time.sleep(0.6)
-        send(app, "N", 0.6)
+        send(app, "\x0e", 0.6)
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 16.0), "greet subagent run"
         assert wait_idle(app), "idle subagent run"
@@ -1015,7 +1017,7 @@ def render_mcp_approval():
     app = start_app(MAIN_COLS, MAIN_ROWS, mcp=True)
     try:
         time.sleep(0.8)
-        send(app, "N", 0.6)
+        send(app, "\x0e", 0.6)
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 20.0), "greet mcp approval run"
         assert wait_idle(app), "idle mcp approval run"

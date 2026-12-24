@@ -210,7 +210,7 @@ class App:
 
     def new_session(self, prompt):
         self.see("Agents Hub")
-        self.keys("N")
+        self.keys("\x0e")
         self.see("what should the agent do?")
         self.say(prompt)
         self.see("session-")

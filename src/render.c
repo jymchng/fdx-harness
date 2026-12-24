@@ -968,22 +968,24 @@ static void draw_help(App *ap, int y0, int rows) {
     };
     /* Every action of the Agents Hub, including the details-pane ones. */
     static const HelpItem HUB_ITEMS[] = {
+        { "any text",    "a task for a new session" },
         { "Up/Down",     "move the session selection" },
         { "Enter/Right", "open the selected session" },
         { "Space",       "reply in place (composer)" },
         { "Tab",         "details pane" },
-        { "J/K",         "select agent (details)" },
-        { "X",           "stop agent (details)" },
-        { "A",           "spawn subagent (details)" },
+        { "Alt+J/K",     "select agent (details)" },
+        { "Alt+S",       "stop agent (details, press twice)" },
+        { "Alt+A",       "spawn subagent (details)" },
         { "Ctrl+F",      "filter by name, task, project, state or section" },
-        { "M",           "model for new sessions from this window" },
+        { "Alt+P",       "model for new sessions from this window" },
         { "Ctrl+S",      "compact / section view" },
         { "Ctrl+R",      "rename the selected session" },
         { "Ctrl+X",      "stop the selected session (press twice)" },
-        { "N",           "new session" },
-        { "D",           "detach (the session keeps running)" },
-        { "Q",           "quit the TUI" },
-        { "Ctrl+G",      "back to the conversation" },
+        { "Ctrl+N",      "new session" },
+        { "Alt+T",       "trusted directories (also /trust)" },
+        { "Alt+D",       "detach (the session keeps running)" },
+        { "Ctrl+C",      "quit the TUI (press twice)" },
+        { "Esc/Ctrl+G",  "back to the conversation" },
         { "?",           "this help" },
     };
     int hub = ap->state == ST_AGENTS_HUB || ap->help_return == ST_AGENTS_HUB;
@@ -1123,7 +1125,7 @@ static void draw_footer(App *ap, int y0) {
             else if (ap->rename_active)
                 hints = "enter save · esc cancel";
             else if (app_session_count(ap) == 0)
-                hints = "N to create · ? help";
+                hints = "type a task to start · ? help";
             else {
                 ux_hub_hints(W, ap->hub_details, hubhints, sizeof hubhints);
                 hints = hubhints;
@@ -1153,7 +1155,8 @@ static void draw_footer(App *ap, int y0) {
         else if (ap->state == ST_TRUST)
             hints = "↑↓ select · enter confirm · esc cancel";
         else if (ap->state == ST_TRUST_MANAGER)
-            hints = "↑↓ select · r revoke · R reset all · g trust current · esc back";
+            hints = ap->trustm_ask ? "ctrl+x to confirm · esc cancel"
+                  : "↑↓ select · r revoke · R reset all · g trust current · esc back";
         else if (ap->state == ST_NEW_AGENT)
             hints = "↵ create · esc back · ? for shortcuts";
         else
@@ -2149,7 +2152,7 @@ static void draw_resume(App *ap, int y0, int rows) {
     if (ap->resume_n == 0) {
         put_text(2, y0, "No saved conversations for this project.", FG_GRAY, AT_DIM, W - 2);
         if (y0 + 1 < ymax)
-            put_text(2, y0 + 1, "Start a new session (N) or open the live hub (tab).",
+            put_text(2, y0 + 1, "Open the hub (tab) and type a task to start one.",
                      FG_GRAY, AT_DIM, W - 2);
     } else if (ap->resume_m == 0) {
         char line[256];
@@ -2302,6 +2305,14 @@ static void draw_hub_header(App *ap, int y, HubRow *row, int sel, int with_desc,
 static void draw_hub(App *ap, int y0, int height) {
     int W = term_w();
     int H = term_h();
+    if (app_simulated(ap) && height > 8) {
+        put_text(2, y0, "No model provider is connected: answers are simulated.",
+                 ux_color(UXC_WARNING), 0, W - 2);
+        put_text(2, y0 + 1, "Connect one: fdx auth set <provider>, then /model here.",
+                 FG_GRAY, 0, W - 2);
+        y0 += 3;
+        height -= 3;
+    }
     int filter_bar = ap->hub_filter_active || ap->hub_filter_ed.buf.len > 0;
     int prompt = ap->hub_reply_active ? 3
                : (ap->rename_active || ap->hub_spawn_active || filter_bar) ? 1 : 0;
@@ -2345,11 +2356,11 @@ static void draw_hub(App *ap, int y0, int height) {
                     put_text(2, y++, hub_section_desc(ranks[i]), FG_GRAY, AT_DIM, W - 2);
                 y++;
             }
-            put_text(2, y, "No live sessions discovered. Press N to create one.",
+            put_text(2, y, "No live sessions discovered. Type a task to start one.",
                      FG_GRAY, AT_DIM, W - 2);
         } else {
             put_text(2, y0, "No live sessions discovered.", FG_GRAY, AT_DIM, W - 2);
-            put_text(2, y0 + 1, "Press N to create one - it runs as an independent process.",
+            put_text(2, y0 + 1, "Type a task to start one - it runs as an independent process.",
                      FG_GRAY, AT_DIM, W - 2);
         }
         if (rows > 4)
@@ -2908,9 +2919,15 @@ static void draw_trust_manager(App *ap, int y0, int rows) {
             y++;
         }
     }
-    if (ap->trustm_reset_ms)
-        put_text(2, y0 + rows - 1, "Press R again to reset every trusted directory.",
-                 ux_color(UXC_ERROR), AT_BOLD, maxw);
+    if (ap->trustm_ask) {
+        char ask[1200];
+        if (ap->trustm_ask == 'R')
+            snprintf(ask, sizeof ask, "Forget every trusted directory? ctrl+x to confirm");
+        else
+            snprintf(ask, sizeof ask, "Stop trusting %s? ctrl+x to confirm",
+                     ap->trust_n ? path_base(ap->trust_v[ap->trustm_sel]) : "");
+        put_text(2, y0 + rows - 1, ask, ux_color(UXC_ERROR), AT_BOLD, maxw);
+    }
 }
 
 void ui_render(App *ap) {

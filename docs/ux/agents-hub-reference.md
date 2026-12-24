@@ -113,7 +113,7 @@ Ctrl+G Agents Hub ← 1 agent
 
 Progressive disclosure is the rule: the row shows identity, status and
 task; `Tab` opens the details pane (project, task, status, agent list) and
-`A` there spawns a subagent. Per-agent activity, progress and output are
+`Alt+A` there spawns a subagent. Per-agent activity, progress and output are
 still not surfaced (see §10).
 
 ## 5. States
@@ -156,26 +156,32 @@ Implemented in the hub (`src/app.c` dispatch, `draw_hub` in `src/render.c`):
   failed or unreachable sessions explain why instead of opening it.
 - `Ctrl+R` - rename the selected session (persisted through session IPC).
 - `Tab` - toggle the details pane (status, project, task, agents).
-- `A` - with details open, open the spawn bar and create a subagent on the
+- Any other text - a task for a new session: the first character opens the
+  prompt, `Enter` starts it. As in Claude Code's agents view, a letter is
+  never a shortcut. `/model`, `/resume`, `/trust`, `/help` and `/exit` run in
+  the hub itself. What is typed while a session starts goes on in its prompt.
+- `Alt+A` - with details open, open the spawn bar and create a subagent on the
   selected session with `agent.create`.
-- `J`/`K` - with details open, move the agent selection in the details list.
-- `X` - with details open, stop the selected agent (`agent.stop`); the row
+- `Alt+J`/`Alt+K` - with details open, move the agent selection in the details list.
+- `Alt+S` twice - with details open, stop the selected agent (`agent.stop`); the row
   shows `Stopped` and the pane refreshes.
 - `Ctrl+S` - toggle the compact hub view: one flat row per session with its
   status and current task inline, instead of lifecycle sections.
 - `Ctrl+F` - filter the hub by session id, task, project, state or lifecycle
   section. The filter stays applied (`Esc` clears it); up/down walk only the
   matches and the selection follows its session when the list reorders.
-- `M` - model for new sessions from this window: a picker over the same
+- `Alt+P` - model for new sessions from this window: a picker over the same
   catalog (context hints, current `✔`) plus `default · Reset to configured
   default`. It changes only what this TUI starts next, never the attached
   session, mirroring Claude's detached agents-view modal.
-- `N` - new session form; `Esc` returns.
+- `Ctrl+N` - empty new session prompt; `Esc` returns.
 - `Ctrl+X` - stop the selected session. The first press arms a confirmation
   (`ctrl+x to confirm`, 4-second timeout, `Esc` cancels); the second stops it
   in the background and leaves the row under `Stopped`.
-- `D` - detach/stop following the selected session (hub action).
-- `Q` - quit the TUI (sessions keep running).
+- `Alt+T` - trusted directories. Taking trust away asks first (`r`, `R`) and
+  needs `Ctrl+X` to confirm.
+- `Alt+D` - detach/stop following the selected session (hub action).
+- `Ctrl+C` twice - quit the TUI (sessions keep running).
 - `Ctrl+G` - conversation <-> hub.
 - Wheel/touch scroll moves the selection (and scrolls the transcript or
   menus outside the hub).
@@ -220,7 +226,7 @@ only.
 | Running / completed / failed | status mapping + golden 03 + invariant 04 + goldens 08/09 |
 | Waiting for approval | golden 10 |
 | Hub details pane | goldens 25 (80×24) / 26 (60×20), invariant 27 (40×16) |
-| Subagent spawn | invariant 27 (`A` → prompt → `agent.create` → `agents · 2`) |
+| Subagent spawn | invariant 27 (`Alt+A` → prompt → `agent.create` → `agents · 2`) |
 | Long names/tasks | ellipsis via display width |
 | Terminal resize | golden 21/22 + live resize |
 | Event-driven updates | PTY smoke and visual invariants |
@@ -232,7 +238,7 @@ only.
   per-agent activity, progress and output are not surfaced.
 - The hub replies in place (`Space`, `Enter` sends, `Esc` cancels) and can
   stop a session (`Ctrl+X`, confirmed); there is no undo, and restarting is
-  from the CLI. The details pane stops individual agents (`X`).
+  from the CLI. The details pane stops individual agents (`Alt+S` twice).
 - The twelve directive states collapse to six IPC statuses; extending the
   status event is a runtime change, not a TUI one.
 - The hub header is fdx's own compact brand rather than Claude's logo

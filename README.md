@@ -172,7 +172,7 @@ fdx 4.0 reimplements the Claude Code interaction model natively. The reference w
 - **Discovery.** Slash-command registry with argument hints, prefix+substring filtering and ghost completion; `@` mentions with fuzzy suggestions over project files/directories, agent roles, skills and MCP resource topics; `?` help overlay; `Ctrl+O` transcript viewer with prompt jumps.
 - **Modes and permissions.** `Shift+Tab` cycles manual → accept edits → plan → bypass permissions, shown as a footer pill. Destructive operations always prompt, regardless of mode. Approval cards are numbered, support a `Tab` comment field and survive disconnects.
 - **Presentation.** State-driven spinner with status verbs, `⏺`/`⎿` tool blocks with `✓`/`✗`, collapse notes (`… +N lines (ctrl+o to expand)`), run grouping (`⏺ X ×N`), six ANSI-16 theme presets, model and theme pickers.
-- **Hub.** Lifecycle sections with descriptive subtitles, urgency ordering, responsive fallback on small terminals, `Space` to reply, `Ctrl+R` to rename, `Enter`/`→` to attach, `Tab` for the details pane (agents, project, status) and `A` there to spawn a subagent.
+- **Hub.** Lifecycle sections with descriptive subtitles, urgency ordering, responsive fallback on small terminals, `Space` to reply, `Ctrl+R` to rename, `Enter`/`→` to attach, `Tab` for the details pane (agents, project, status) and `Alt+A` there to spawn a subagent. Text typed in the hub is a task for a new session; shortcuts are Ctrl and Alt chords.
 
 Reference artifacts live in `research/` (tmux captures at matching sizes, frame sequences, per-key labs and side-by-side comparisons); the specifications, discrepancy report and implementation status are in `docs/ux/`, and Phase 4 scope and roadmap are in `docs/PHASE4.md`.
 
@@ -264,7 +264,7 @@ Tool names accept fdx's own names and the Claude Code aliases: `Bash` (`run`, `t
 
 ### The built-in mock provider
 
-With no provider configured (`provider = "mock"`, the default), fdx uses the rule-based simulated provider (`provider_mock.c`), so the whole pipeline - streaming, tool calls, approvals, change tracking, the Agents Hub - works offline. It really reads, searches, creates and runs things in your project:
+With no provider configured (`provider = "mock"`, the default), fdx says that its answers are simulated and how to connect a provider (not when you chose `mock` yourself), and uses the rule-based simulated provider (`provider_mock.c`), so the whole pipeline - streaming, tool calls, approvals, change tracking, the Agents Hub - works offline. It really reads, searches, creates and runs things in your project:
 
 ```
 list the files                inspect the project structure
@@ -306,7 +306,7 @@ Add an entry to `CATALOG` in `src/agent/provider_registry.c` (provider id, label
 | `PgUp`/`PgDn`/`Home`/`End` | Scroll conversation |
 | `/` `@` `!` `#` `?` | Commands / file mention / shell mode / note / help |
 
-In the hub: `↑↓` navigate, `Enter`/`→` attach, `Space` reply, `Ctrl+R` rename, `Tab` details pane, `A` spawn subagent (details open), `N` new, `D` detach, `Q` quit.
+In the hub: `↑↓` navigate, `Enter`/`→` attach, `Space` reply, `Ctrl+R` rename, `Tab` details pane, `Alt+A` spawn subagent and `Alt+S` twice stop agent (details open), `Ctrl+X` twice stop session, `Alt+P` model, `Alt+T` or `/trust` trusted directories, `Alt+D` detach, `Ctrl+C` twice quit. Anything else you type is a task for a new session (`Ctrl+N` opens the empty prompt); `/model`, `/resume`, `/trust`, `/help` and `/exit` work there too.
 
 Slash commands: `/help /clear /compact /context /model /config /status /theme /permissions /agents /tasks /files /diff /undo /memory /rename /resume /export /doctor /new /exit` (plus the hidden `/heapdump`).
 

@@ -98,6 +98,7 @@ typedef struct Config {
     char update_auto[16];            /* [update] auto: false|true|check */
 
     char default_model[64];
+    int  provider_set;                /* the person chose the provider, "mock" too */
     char provider[FDX_PROVIDER_ID_MAX];
     char provider_base_url[256];
     char dialect[FDX_DIALECT_MAX];     /* explicit wire dialect, "" = auto */

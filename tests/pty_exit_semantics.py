@@ -143,7 +143,7 @@ def hint_from(raw):
 
 def start_session(app):
     assert app.wait_for("Agents Hub") or app.wait_for("No live sessions"), app.screen.text()
-    app.send("N", 1.0)
+    app.send("\x0e", 1.0)
     assert app.wait_for("what should the agent do?", 10), app.screen.text()
     app.send("say hello\r", 1.5)  # create the session and attach to it
     assert app.wait_for("session-", 10), app.screen.text()
@@ -156,7 +156,8 @@ def test_detach_keeps_session():
         start_session(app)
         app.send("\x07", 1.0)  # Ctrl+G -> hub
         assert app.wait_for("Agents Hub", 10), app.screen.text()
-        app.send("q", 0.5)
+        app.send("\x03", 0.2)
+        app.send("\x03", 0.5)
         rc = app.wait_exit()
         assert rc == 0, "detach exit code = %r\n%s" % (rc, app.screen.text())
         hint = hint_from(app.raw.decode("utf-8", "replace"))

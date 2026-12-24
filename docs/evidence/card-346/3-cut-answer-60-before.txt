@@ -1,0 +1,26 @@
+ ▟██████▙  fdx 4.0.129
+ █  ✻   █  session-5ac29ae7 ✓ · stand-in
+ ▜██████▛  /work/proj
+
+> please cut
+
+● The three steps are: one, two and
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

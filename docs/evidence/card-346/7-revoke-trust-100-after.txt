@@ -1,0 +1,26 @@
+✻ fdx                                                                     /work/proj
+
+  Workspace trust
+
+  Current project:
+    /work/proj
+    trusted
+  Trust is per canonical directory. A trusted parent does not trust a nested project.
+
+  Trusted directories:
+  ❯ /work/proj
+
+
+
+
+
+
+
+
+
+
+
+
+  Stop trusting proj? ctrl+x to confirm
+
+  ctrl+x to confirm · esc cancel

@@ -47,6 +47,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 
 ```sh
 make smoke      # PTY-driven UI flow with on-screen assertions, then @ picker, ! shell-mode, exit and theme hot-reload tests
+python3 tests/pty_hub_typing.py [name…]  # typed text is never lost or a shortcut; cut and simulated answers say so (part of smoke)
 python3 tests/pty_daily_use.py [name…]  # a day of real use: crash, hang, 429, resume, late attach, idle stop (part of smoke)
 make mock-check # mock Messages API: SSE, validation, MOCK_FAULT injection
 python3 tests/pty_file_picker.py --bench 50000  # @ picker latency on a big tree

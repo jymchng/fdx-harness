@@ -117,7 +117,10 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         else if (!strcmp(key, "auto_scroll")) c->auto_scroll = bval;
     } else if (!strcmp(section, "agent")) {
         if (!strcmp(key, "default_model")) snprintf(c->default_model, sizeof c->default_model, "%s", val);
-        else if (!strcmp(key, "provider")) snprintf(c->provider, sizeof c->provider, "%s", val);
+        else if (!strcmp(key, "provider")) {
+            snprintf(c->provider, sizeof c->provider, "%s", val);
+            c->provider_set = 1;
+        }
         else if (!strcmp(key, "base_url")) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", val);
         else if (!strcmp(key, "dialect")) config_set_dialect(c, val);
         else if (!strcmp(key, "api_key_env")) snprintf(c->api_key_env, sizeof c->api_key_env, "%s", val);
@@ -250,7 +253,10 @@ static int env_bool(const char *v, int dflt) {
 
 static void apply_env_overrides(Config *c) {
     const char *pe = getenv("FDX_PROVIDER");
-    if (pe && *pe) snprintf(c->provider, sizeof c->provider, "%s", pe);
+    if (pe && *pe) {
+        snprintf(c->provider, sizeof c->provider, "%s", pe);
+        c->provider_set = 1;
+    }
     const char *me = getenv("FDX_MODEL");
     if (me && *me) snprintf(c->default_model, sizeof c->default_model, "%s", me);
     const char *be = getenv("FDX_BASE_URL");
@@ -524,7 +530,10 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     const char *model = j_as_str(j_obj_get(o, "model"), "");
     if (model[0]) snprintf(c->default_model, sizeof c->default_model, "%s", model);
     const char *prov = j_as_str(j_obj_get(o, "provider"), "");
-    if (prov[0]) snprintf(c->provider, sizeof c->provider, "%s", prov);
+    if (prov[0]) {
+        snprintf(c->provider, sizeof c->provider, "%s", prov);
+        c->provider_set = 1;
+    }
     const char *base = j_as_str(j_obj_get(o, "baseUrl"),
                                j_as_str(j_obj_get(o, "base_url"), ""));
     if (base[0]) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", base);
@@ -549,7 +558,10 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
             const char *v = j_as_str(env->items[i], "");
             if (!k || !k[0]) continue;
             setenv(k, v, 1);
-            if (!strcmp(k, "FDX_PROVIDER")) snprintf(c->provider, sizeof c->provider, "%s", v);
+            if (!strcmp(k, "FDX_PROVIDER")) {
+                snprintf(c->provider, sizeof c->provider, "%s", v);
+                c->provider_set = 1;
+            }
             else if (!strcmp(k, "FDX_MODEL")) snprintf(c->default_model, sizeof c->default_model, "%s", v);
             else if (!strcmp(k, "FDX_BASE_URL")) snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", v);
             else if (!strcmp(k, "FDX_DISCOVER_MODELS")) c->discover_models = env_bool(v, c->discover_models);
