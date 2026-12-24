@@ -333,6 +333,37 @@ int main(void) {
     }
     unlink(set); unlink(notes); unlink(mark); unlink(mcpmark);
 
+    /* ---- 3f2. permission rules: an ask rule asks in every mode, and nobody is
+     * there to answer; a project can turn bypass mode off; a rule that is not
+     * understood is named ---- */
+    static const struct { const char *rules, *flags, *said; int made; } RULES[] = {
+        { "", "", NULL, 1 },
+        { "\"ask\":[\"Write\"]", "", NULL, 0 },
+        { "\"ask\":[\"Write\"]", "--allowed-tools Write", NULL, 0 },
+        { "\"disableBypassPermissionsMode\":\"disable\"", "", NULL, 0 },
+        { "\"deny\":[\"Writ\"]", "", "deny rule Writ (project): matches no tool", 1 },
+        { "", "--disallowed-tools 'Bash(command:ls)'", "--disallowed-tools rule Bash(command:ls)", 1 },
+    };
+    for (size_t i = 0; i < sizeof RULES / sizeof RULES[0]; i++) {
+        char *text = xstrdupf("{\"permissions\":{%s}}", RULES[i].rules);
+        CHECK(fs_write_file(set, text, strlen(text)) == 0);
+        free(text);
+        unlink(notes);
+        snprintf(cmd, sizeof cmd, "cd %s && %s %s -p 'create notes.txt' --permission-mode "
+                 "bypassPermissions %s", proj, env, fdx, RULES[i].flags);
+        run_cmd(cmd, out, sizeof out, &rc);
+        char *said = read_file(errfile);
+        if ((access(notes, F_OK) == 0) != RULES[i].made ||
+            !!strstr(said, "not understood") != !!RULES[i].said ||
+            (RULES[i].said && !strstr(said, RULES[i].said))) {
+            fprintf(stderr, "FAIL rules {%s} %s: file %s, stderr %s\n", RULES[i].rules, RULES[i].flags,
+                    access(notes, F_OK) == 0 ? "made" : "not made", said);
+            fails++;
+        }
+        free(said);
+    }
+    unlink(set); unlink(notes);
+
     /* ---- 3g. print-mode session id + resume ---- */
     snprintf(cmd, sizeof cmd,
              "cd %s && %s %s -p hello --session-id deadbeef --output-format json",

@@ -111,7 +111,7 @@ def run():
     cfg.close()
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
-    env = dict(os.environ, TERM="xterm-256color", FDX_CONFIG=cfg.name, FDX_RUNTIME_DIR=rtdir,
+    env = dict(os.environ, TERM="xterm-256color", FDX_PROVIDER="mock", FDX_CONFIG=cfg.name, FDX_RUNTIME_DIR=rtdir,
                FDX_TRUST_FILE=trust_env(proj, rtdir), VISUAL="", EDITOR="",
                FDX_SESSION_BIN=os.path.abspath(BIN + "-session"))
     env.pop("NO_COLOR", None)
@@ -142,7 +142,19 @@ def run():
         pump(wait)
         if needle: wait_for(needle, budget)
 
-    def snap(label):
+    def snap(label, expected=None, seconds=20.0):
+        """The colours at rest: the turn is over and nothing has changed for a
+        second. A notice about another session comes and goes by itself, so
+        where a known picture is expected it may take a while to be there."""
+        end = time.time() + seconds
+        last, since = None, time.time()
+        while time.time() < end:
+            pump(0.2)
+            now = screen.palette_signature()
+            if now != last or "esc to interrupt" in screen.text():
+                last, since = now, time.time()
+            elif time.time() - since >= 1.0 and (expected is None or now == expected):
+                break
         if os.environ.get("FDX_THEME_DEBUG"):
             counts = {}
             for row in screen.colors:
@@ -161,17 +173,13 @@ def run():
 
     # Pin the visible (second) session to a light palette.
     send("/theme session=dark\r", 1.0, "Session theme override")
-    end = time.time() + 20
-    while "esc to interrupt" in screen.text() and time.time() < end:
-        pump(0.2)
-    pump(0.5)
     pinned_before = snap("pinned_before")
     text_before = screen.text()
 
     # Attach the first session and change the global theme.
     send("\x07", 0.6)
     send("\r", 1.2, "first session", 4.0)
-    unpinned_before = snap("pinned_before")
+    unpinned_before = snap("unpinned_before")
     send("/theme light\r", 1.0, "Theme set to")
     unpinned_after = snap("unpinned_after")
     # A second global change must still reach the unpinned session. This is
@@ -182,14 +190,14 @@ def run():
     # Revisit the pinned session: it must not have followed the global change.
     send("\x07", 0.6)
     send("\x1b[B\r", 1.2, "second session", 4.0)
-    pinned_after = snap("pinned_after")
+    pinned_after = snap("pinned_after", pinned_before)
     if pinned_after != pinned_before:
         print("---- pinned before ----\n%s\n---- pinned after ----\n%s" % (text_before, screen.text()))
 
     # Back to the first session: its background state survived.
     send("\x07", 0.6)
     send("\r", 1.2, "first session", 4.0)
-    unpinned_return = snap("unpinned_return")
+    unpinned_return = snap("unpinned_return", unpinned_after_second)
 
     os.write(master, b"\x1b\x1b/exit\r")
     pump(1.0)

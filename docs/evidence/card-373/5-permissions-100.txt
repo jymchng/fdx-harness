@@ -1,0 +1,34 @@
+
+> hello
+
+● Hello, you said 5 chars: hello
+✗ Permission rules that are not understood:
+  deny rule Bsh(rm *) (project): matches no tool; check for typos
+> call: WebFetch {"url":"https://example.com/page","prompt":"read"}
+⏺ Denied Fetch URL · https://example.com/page (permission rule)  ✗
+
+● TOOL SAID: Error: Operation denied by a permission rule.
+· Permission mode set to bypass permissions.
+> call: Bash {"command":"touch notes.txt"}
+⏺ Denied Execute command · touch notes.txt  ✗
+
+● TOOL SAID: Error: Operation denied by the user.
+· Permission mode: bypass permissions (Shift+Tab cycles)
+  Engine: deny → ask → allow, first match wins
+  auto-approve reads: on
+  auto-approve writes: off
+  auto-approve commands: off
+  deny (2)
+  WebFetch(domain:example.com) project
+  Bsh(rm *) project
+  ask (1)
+  Bash(touch *) project
+  allow (0)
+  Not understood:
+  deny rule Bsh(rm *) (project): matches no tool; check for typos
+  Add: /permissions allow|deny|ask [user|project|local] <rule>
+  Prompts offer: 1 Yes · 2 don't ask again · 3 No (esc).
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵⏵ bypass permissions on (shift+tab to cycle)

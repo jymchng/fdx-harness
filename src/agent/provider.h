@@ -56,6 +56,10 @@ typedef struct AgentOps {
        tool() with the name mcp__<server>__<tool> and p=JSON arguments. */
     JVal *(*mcp_tools)(void *ud);
 
+    /* The whole argument object of the call that tool() is asked for, as the
+       model sent it; NULL when there is none. For the permission rules. */
+    const JVal *input;
+
     volatile int *cancel;
     const char *root; /* project root */
 } AgentOps;
