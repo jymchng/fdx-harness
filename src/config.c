@@ -108,6 +108,25 @@ static int provider_slug(const char *in, char *out, size_t n) {
     return 0;
 }
 
+static void rule_refused(Config *c, const char *list, const char *rule, int source, int full) {
+    PermRefused r = { .source = (unsigned char)source, .full = (unsigned char)full };
+    snprintf(r.text, sizeof r.text, "%s", rule);
+    if (strlen(rule) >= sizeof r.text) memcpy(r.text + sizeof r.text - 4, "...", 4);
+    snprintf(r.list, sizeof r.list, "%s", list);
+    for (int i = 0; i < c->nperm_refused && i < FDX_PERM_MAX_REFUSED; i++)
+        if (!strcmp(c->perm_refused[i].text, r.text) && !strcmp(c->perm_refused[i].list, list) &&
+            c->perm_refused[i].source == r.source) return;          /* the file was read again */
+    if (c->nperm_refused < FDX_PERM_MAX_REFUSED) c->perm_refused[c->nperm_refused] = r;
+    c->nperm_refused++;
+}
+
+static void rule_add(Config *c, const char *list, const char *rule, int source) {
+    PermRuleSet *set = !strcmp(list, "deny") ? &c->perm_deny
+                     : !strcmp(list, "ask") ? &c->perm_ask : &c->perm_allow;
+    if (config_perm_add(set, rule, source) != 0)
+        rule_refused(c, list, rule, source, config_perm_valid(rule));
+}
+
 static void apply(Config *c, const char *section, const char *key, const char *val) {
     int bval = strcmp(val, "true") == 0 || strcmp(val, "1") == 0;
     int ival = atoi(val);
@@ -166,9 +185,9 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         else if (!strcmp(key, "network")) c->perm_network = bval;
         else if (!strcmp(key, "default_mode")) snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", val);
         else if (!strcmp(key, "disable_bypass")) c->perm_disable_bypass = bval;
-        else if (!strcmp(key, "allow")) config_perm_add(&c->perm_allow, val, PERM_SRC_CONFIG);
-        else if (!strcmp(key, "deny")) config_perm_add(&c->perm_deny, val, PERM_SRC_CONFIG);
-        else if (!strcmp(key, "ask")) config_perm_add(&c->perm_ask, val, PERM_SRC_CONFIG);
+        else if (!strcmp(key, "allow")) rule_add(c, "allow", val, PERM_SRC_CONFIG);
+        else if (!strcmp(key, "deny")) rule_add(c, "deny", val, PERM_SRC_CONFIG);
+        else if (!strcmp(key, "ask")) rule_add(c, "ask", val, PERM_SRC_CONFIG);
         else if (!strcmp(key, "auto_approve_reads")) c->auto_approve_reads = bval;
         else if (!strcmp(key, "auto_approve_writes")) c->auto_approve_writes = bval;
         else if (!strcmp(key, "auto_approve_commands")) c->auto_approve_commands = bval;
@@ -345,19 +364,12 @@ int config_load(Config *c, const char *explicit_path) {
 
 /* ---- Claude-Code-style JSON settings ---- */
 
-static void settings_apply_rule_list(PermRuleSet *set, JVal *v, int source) {
+static void settings_apply_rule_list(Config *c, const char *list, JVal *v, int source) {
     if (!v) return;
-    if (v->t != J_ARR) {
-        fprintf(stderr, "fdx: ignoring permissions rule list: expected an array of strings\n");
-        return;
-    }
-    for (size_t i = 0; i < v->n; i++) {
-        if (v->items[i]->t != J_STR) {
-            fprintf(stderr, "fdx: ignoring non-string permission rule\n");
-            continue;
-        }
-        config_perm_add(set, v->items[i]->str, source);
-    }
+    if (v->t != J_ARR) { rule_refused(c, list, "(not a list of rules)", source, 0); return; }
+    for (size_t i = 0; i < v->n; i++)
+        if (v->items[i]->t == J_STR) rule_add(c, list, v->items[i]->str, source);
+        else rule_refused(c, list, "(not a text)", source, 0);
 }
 
 static CustomProvider *custom_provider_get(Config *c, const char *id) {
@@ -553,8 +565,58 @@ static int env_key_reserved(const char *k) {
     return 0;
 }
 
+static void settings_apply_permissions(Config *c, JVal *o, int source) {
+    int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
+    JVal *v;
+    /* Claude Code permission rules. Lists merge across scopes; evaluation
+     * (deny -> ask -> allow) lives in permissions.c. */
+    JVal *perms = j_obj_get(o, "permissions");
+    if (perms && perms->t == J_OBJ) {
+        settings_apply_rule_list(c, "deny", j_obj_get(perms, "deny"), source);
+        settings_apply_rule_list(c, "ask", j_obj_get(perms, "ask"), source);
+        JVal *allow = j_obj_get(perms, "allow");
+        if (settings_may(c, source, PROJECT_TRUSTED, allow))
+            settings_apply_rule_list(c, "allow", allow, source);
+        JVal *dmv = j_obj_get(perms, "defaultMode");
+        const char *dm = settings_may(c, source, PROJECT_TRUSTED, dmv) ? j_as_str(dmv, "") : "";
+        int dmi = ux_mode_from_name(dm);
+        if (source == PERM_SRC_PROJECT && (dmi == UX_MODE_AUTO || dmi == UX_MODE_BYPASS)) {
+            c->project_held++;
+            dm = "";
+        }
+        if (dm[0]) {
+            snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", dm);
+            setting_note_source(c, "permissions.defaultMode", source);
+        }
+        if ((v = j_obj_get(perms, "autoApproveReads"))) {
+            c->auto_approve_reads = settings_switch(c, source, v, c->auto_approve_reads);
+            setting_note_source(c, "permissions.autoApproveReads", source);
+        }
+        if ((v = j_obj_get(perms, "autoApproveWrites"))) {
+            c->auto_approve_writes = settings_switch(c, source, v, c->auto_approve_writes);
+            setting_note_source(c, "permissions.autoApproveWrites", source);
+        }
+        if ((v = j_obj_get(perms, "autoApproveCommands"))) {
+            c->auto_approve_commands = settings_switch(c, source, v, c->auto_approve_commands);
+            setting_note_source(c, "permissions.autoApproveCommands", source);
+        }
+        if ((v = j_obj_get(perms, "network"))) {
+            c->perm_network = settings_switch(c, source, v, c->perm_network);
+            setting_note_source(c, "permissions.network", source);
+        }
+        JVal *db = j_obj_get(perms, "disableBypassPermissionsMode");
+        if (db) {
+            int off = (db->t == J_STR && !strcmp(j_as_str(db, ""), "disable")) ||
+                      j_as_bool(db, c->perm_disable_bypass);
+            /* a project file can only add this restriction */
+            c->perm_disable_bypass = off || (from_project && c->perm_disable_bypass);
+        }
+    }
+}
+
 static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_src) {
     if (!o || o->t != J_OBJ) return;
+    if (c->permissions_only) { settings_apply_permissions(c, o, source); return; }
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
     const char *model = j_as_str(j_obj_get(o, "model"), "");
     if (model[0]) snprintf(c->default_model, sizeof c->default_model, "%s", model);
@@ -653,50 +715,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
         setting_note_source(c, "persistShell", source);
     }
 
-    /* Claude Code permission rules. Lists merge across scopes; evaluation
-     * (deny -> ask -> allow) lives in permissions.c. */
-    JVal *perms = j_obj_get(o, "permissions");
-    if (perms && perms->t == J_OBJ) {
-        settings_apply_rule_list(&c->perm_deny,  j_obj_get(perms, "deny"),  source);
-        settings_apply_rule_list(&c->perm_ask,   j_obj_get(perms, "ask"),   source);
-        JVal *allow = j_obj_get(perms, "allow");
-        if (settings_may(c, source, PROJECT_TRUSTED, allow))
-            settings_apply_rule_list(&c->perm_allow, allow, source);
-        JVal *dmv = j_obj_get(perms, "defaultMode");
-        const char *dm = settings_may(c, source, PROJECT_TRUSTED, dmv) ? j_as_str(dmv, "") : "";
-        int dmi = ux_mode_from_name(dm);
-        if (source == PERM_SRC_PROJECT && (dmi == UX_MODE_AUTO || dmi == UX_MODE_BYPASS)) {
-            c->project_held++;
-            dm = "";
-        }
-        if (dm[0]) {
-            snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", dm);
-            setting_note_source(c, "permissions.defaultMode", source);
-        }
-        if ((v = j_obj_get(perms, "autoApproveReads"))) {
-            c->auto_approve_reads = settings_switch(c, source, v, c->auto_approve_reads);
-            setting_note_source(c, "permissions.autoApproveReads", source);
-        }
-        if ((v = j_obj_get(perms, "autoApproveWrites"))) {
-            c->auto_approve_writes = settings_switch(c, source, v, c->auto_approve_writes);
-            setting_note_source(c, "permissions.autoApproveWrites", source);
-        }
-        if ((v = j_obj_get(perms, "autoApproveCommands"))) {
-            c->auto_approve_commands = settings_switch(c, source, v, c->auto_approve_commands);
-            setting_note_source(c, "permissions.autoApproveCommands", source);
-        }
-        if ((v = j_obj_get(perms, "network"))) {
-            c->perm_network = settings_switch(c, source, v, c->perm_network);
-            setting_note_source(c, "permissions.network", source);
-        }
-        JVal *db = j_obj_get(perms, "disableBypassPermissionsMode");
-        if (db) {
-            int off = (db->t == J_STR && !strcmp(j_as_str(db, ""), "disable")) ||
-                      j_as_bool(db, c->perm_disable_bypass);
-            /* a project file can only add this restriction */
-            c->perm_disable_bypass = off || (from_project && c->perm_disable_bypass);
-        }
-    }
+    settings_apply_permissions(c, o, source);
     /* "hooks": Claude Code's matcher-group map keyed by lifecycle event.
      * All documented event names are parsed (so /hooks can show them);
      * fdx dispatches PreToolUse, PostToolUse and Stop. */
@@ -749,6 +768,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     settings_load_file(c, proj, PERM_SRC_PROJECT, HOOK_SRC_PROJECT);
     settings_load_file(c, local, PERM_SRC_LOCAL, HOOK_SRC_LOCAL);
     settings_load_file(c, explicit, PERM_SRC_ENV, HOOK_SRC_EXPLICIT);
+    if (c->permissions_only) return;
     /* environment variables keep their per-key precedence (Claude: a paired
      * env var overrides the settings key) */
     apply_env_overrides(c);
@@ -1604,22 +1624,12 @@ static int rule_canonical(const char *tool, const char *spec, char *out, size_t 
 
 int config_perm_add(PermRuleSet *set, const char *rule, int source) {
     char tool[FDX_PERM_RULE_MAX], spec[FDX_PERM_RULE_MAX];
-    if (!set || config_perm_split(rule, tool, sizeof tool, spec, sizeof spec) != 0) {
-        fprintf(stderr, "fdx: ignoring malformed permission rule '%s'\n",
-                rule ? rule : "");
-        return -1;
-    }
+    if (!set || config_perm_split(rule, tool, sizeof tool, spec, sizeof spec) != 0) return -1;
     char text[FDX_PERM_RULE_MAX];
-    if (rule_canonical(tool, spec, text, sizeof text) != 0) {
-        fprintf(stderr, "fdx: ignoring over-long permission rule '%s'\n", rule);
-        return -1;
-    }
+    if (rule_canonical(tool, spec, text, sizeof text) != 0) return -1;
     for (int i = 0; i < set->n; i++)
         if (!strcmp(set->v[i].text, text)) return 0;
-    if (set->n >= FDX_PERM_MAX_RULES) {
-        fprintf(stderr, "fdx: too many permission rules; ignoring '%s'\n", text);
-        return -1;
-    }
+    if (set->n >= FDX_PERM_MAX_RULES) return -1;
     snprintf(set->v[set->n].text, FDX_PERM_RULE_MAX, "%s", text);
     set->v[set->n].source = (unsigned char)source;
     set->n++;

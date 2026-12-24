@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.139
+ █  ✻   █  session-1622dc0a ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-373/cap60/project
+
+> hello
+
+● Hello, you said 5 chars: hello
+✗ Permission rules that are not understood:
+  deny rule Bsh(rm *) (project): matches no tool; check for
+  typos
+> call: WebFetch
+  {"url":"https://example.com/page","prompt":"read"}
+⏺ Denied Fetch URL · https://example.com/page (permission ru
+
+● TOOL SAID: Error: Operation denied by a permission rule.
+⏺ Denied Fetch URL · https://example.com/page (permission ru
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> ✗ Permission rules that are not understood: deny rule B..
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
