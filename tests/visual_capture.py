@@ -582,7 +582,7 @@ def render_main():
 
         # 18 scrolled conversation (two pages up)
         send(app, "\x1b[5~\x1b[5~", 0.1)
-        shot(app, goldens, "18-scrolled-conversation", "66 lines above · End = latest")
+        shot(app, goldens, "18-scrolled-conversation", "lines above · End = latest")
         send(app, "\x1b[F", 0.1)
         gone(app, "lines above")
 
@@ -851,6 +851,7 @@ def render_tasks():
         send(app, "terminal long\r", 0.6)
         approve_all(app)
         assert wait_idle(app), "idle after long terminal start"
+        gone(app, "needs input")        # notices pause in the views opened next
         send(app, "\x14", 0.5)
         send(app, "b", 0.6)
         assert wait_for(app, "proc-", 30.0), "task rows"

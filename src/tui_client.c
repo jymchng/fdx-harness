@@ -342,6 +342,10 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             snprintf(t->retry_note, sizeof t->retry_note, "%s",
                      strncmp(op, "retrying ", 9) ? "" : op);
             changed = 1;
+        } else if (!strcmp(ev, "agent.activity") && !*j_as_str(j_obj_get(pl, "description"), "")) {
+            /* Only the operation changed and no activity exists yet: nothing
+             * to mirror. A row made up here ("Working") would belong to no
+             * activity of the session, and nothing would ever finish it. */
         } else if (!strcmp(ev, "agent.activity")) {
             mirror_activity(t,
                             j_as_str(j_obj_get(pl, "description"), ""),
