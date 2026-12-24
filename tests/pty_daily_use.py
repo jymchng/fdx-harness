@@ -365,6 +365,32 @@ def test_attach_in_the_middle_of_an_answer(w):
         server.close()
 
 
+def test_notices_stay(w):
+    """What a command answered in the terminal is still there, once and in its
+    place, after a visit to the hub."""
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.gone("esc to interrupt")
+    a.say("/theme session=dark")
+    a.see("Session theme override")
+    a.say("and more")
+    a.see("ANSWER to and more")
+    a.gone("esc to interrupt")
+    a.say("/theme session=light")
+    a.until("two notices", lambda: a.text().count("Session theme override") == 2)
+    wanted = ["ANSWER to hello", "Session theme override", "ANSWER to and more",
+              "Session theme override"]
+    for _ in range(2):
+        a.keys("\x07")
+        a.see("Agents Hub")
+        a.keys("\r")
+        a.gone("Agents Hub")
+        a.see("ANSWER to and more")
+        found = re.findall("|".join(sorted(set(wanted))), a.text())
+        assert found == wanted, "%s\n%s" % (found, a.text())
+
+
 def test_dead_session(w):
     w.env["FDX_AUTO_RESPAWN"] = "0"
     a = w.app()
@@ -486,7 +512,8 @@ def test_side_agents(w):
     a.see("second one, slowly")     # saved although there is a second agent
     a.pump(2)
     assert a.text().count("planner-2 reports:") == 1, a.text()
-    assert "PEAR" not in a.text(), a.text()
+    # on the screen only in the notice, never in what the person said
+    assert a.text().count("PEAR") == 1 and "Goal set: ship the PEAR" in a.text(), a.text()
     a.say("third one")
     a.until("the third request", lambda: "third one" in user_texts(Model.requests[-1])[-1])
     told = user_texts(Model.requests[-1])

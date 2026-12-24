@@ -120,7 +120,7 @@ def run_session(steps, final_wait=1.5):
 
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
-    env = dict(os.environ, TERM="xterm-256color", FDX_CONFIG=cfg.name,
+    env = dict(os.environ, TERM="xterm-256color", FDX_PROVIDER="mock", FDX_CONFIG=cfg.name,
                FDX_RUNTIME_DIR=rtdir, FDX_TRUST_FILE=trust_env(proj, rtdir),
                VISUAL="", EDITOR=edpath,
                FDX_SESSION_BIN=os.environ.get("FDX_SESSION_BIN_OVERRIDE") or os.path.abspath(BIN + "-session"))
