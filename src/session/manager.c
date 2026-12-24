@@ -191,6 +191,22 @@ static void spawn_cleanup(SessionManager *m, pid_t pid, const char *id,
     unlink(lp);
 }
 
+/* The last error of the last start in a session's log, malloc'd; empty without one. */
+static char *last_error(const char *id) {
+    char path[1200], buf[4097], *found = NULL;
+    FILE *f = smgr_log_path(id, path, sizeof path) == SMGR_OK ? fopen(path, "r") : NULL;
+    if (f) {
+        if (fseek(f, -(long)(sizeof buf - 1), SEEK_END) != 0) rewind(f);
+        buf[fread(buf, 1, sizeof buf - 1, f)] = 0;
+        fclose(f);
+        char *from = buf;
+        for (char *p = buf; (p = strstr(p, "fdx-session starting:")) != NULL; ) from = p += 21;
+        for (char *p = from; (p = strstr(p, " ERROR ")) != NULL; ) found = p += 7;
+        if (found) found[strcspn(found, "\n")] = 0;
+    }
+    return xstrdup(found ? found : "");
+}
+
 /* spawn + bounded handshake wait; id provided or generated.
  * The child is fully detached: own session (setsid), stdin/stdout/stderr on
  * /dev/null (the session process re-opens its log), every other inherited fd
@@ -280,10 +296,9 @@ static int spawn_session(SessionManager *m, const char *id, const char *project,
 
     /* parent: bounded startup wait for a real handshake (PRD 21.4) */
     int64_t deadline = now_ms() + timeout_ms;
-    int ready = 0, exited = 0;
+    int ready = 0, exited = 0, status = 0;
     char state[64] = "";
     while (now_ms() < deadline && !(m->stop && *m->stop)) {
-        int status;
         pid_t wr = waitpid(pid, &status, WNOHANG);
         if (wr == pid) { exited = 1; break; }
         if (query_status(sp, state, sizeof state, NULL) == 0) { ready = 1; break; }
@@ -294,7 +309,11 @@ static int spawn_session(SessionManager *m, const char *id, const char *project,
         spawn_cleanup(m, pid, id, sp, exited ? 0 : 1);
         manager_lock_release(&lk);
         if (exited) {
-            log_msg(LOG_ERROR, "spawn: session %s exited during startup", id);
+            char *why = last_error(id);
+            log_msg(LOG_ERROR, "spawn: session %s exited during startup (%s %d)%s%s", id,
+                    WIFSIGNALED(status) ? "signal" : "code",
+                    WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status), *why ? ": " : "", why);
+            free(why);
             return SMGR_ERR_SPAWN;
         }
         log_msg(LOG_ERROR, "spawn: session %s not ready after %d ms; killed", id, timeout_ms);
