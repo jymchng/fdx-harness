@@ -44,7 +44,9 @@ const char *smgr_strerror(int rc) {
         case SMGR_ERR_SOCKET:  return "session socket validation failed";
         case SMGR_ERR_RUNTIME: return "runtime directory unavailable";
         case SMGR_ERR_PROJECT: return "project is not a directory";
-        case SMGR_ERR_NOTFOUND: return "no saved conversation with that id";
+        case SMGR_ERR_NOTFOUND: return "no saved conversation with that id or name";
+        case SMGR_ERR_AMBIGUOUS: return "more than one conversation has the name";
+        case SMGR_ERR_ID_TAKEN: return "another session already uses the id";
         default:              return "unknown error";
     }
 }
@@ -196,7 +198,7 @@ static void spawn_cleanup(SessionManager *m, pid_t pid, const char *id,
 static int spawn_session(SessionManager *m, const char *id, const char *project,
                          const char *task, char *id_out) {
     int timeout_ms = (m->cfg && m->cfg->startup_timeout_seconds > 0
-                      ? m->cfg->startup_timeout_seconds : 10) * 1000;
+                      ? m->cfg->startup_timeout_seconds : 10) * 1000 + m->print_wait_ms;
 
     /* serialize the creation section across threads AND processes; another
      * spawn may hold the lock for up to its own handshake timeout */
@@ -280,7 +282,7 @@ static int spawn_session(SessionManager *m, const char *id, const char *project,
     int64_t deadline = now_ms() + timeout_ms;
     int ready = 0, exited = 0;
     char state[64] = "";
-    while (now_ms() < deadline) {
+    while (now_ms() < deadline && !(m->stop && *m->stop)) {
         int status;
         pid_t wr = waitpid(pid, &status, WNOHANG);
         if (wr == pid) { exited = 1; break; }

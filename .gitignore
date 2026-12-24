@@ -26,3 +26,4 @@ core.*
 # ---- delivery archives ----
 *.zip
 !src/engine/core.c
+crash-fuzz_*

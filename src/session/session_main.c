@@ -93,6 +93,11 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--print")) print_mode = 1;
         else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(); return 0; }
         else if (!strcmp(argv[i], "--version")) { printf("fdx-session " FDX_VERSION "\n"); return 0; }
+        else {
+            fprintf(stderr, "fdx-session: unknown option or missing value '%s'\n", argv[i]);
+            usage();
+            return 2;
+        }
     }
 
     if (!session_id_valid(id) || !project) {
@@ -158,6 +163,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     G_SESS = &sess;
+    sess.print_mode = print_mode;
 
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);

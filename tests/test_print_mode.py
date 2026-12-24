@@ -117,7 +117,7 @@ class World:
         return "\n".join(json.dumps(b.get("content")) for r in self.requests
                          for b in blocks(r["messages"][-1]) if b["type"] == "tool_result")
 
-    def run(self, *flags, calls=()):
+    def run(self, *flags, calls=(), stdin=""):
         self.calls, self.requests = list(calls), []
         env = {"PATH": os.environ["PATH"], "HOME": self.home, "XDG_RUNTIME_DIR": self.top + "/run",
                "FDX_RUNTIME_DIR": self.top + "/run", "FDX_PROVIDER": "anthropic", "FDX_MODEL": "x",
@@ -126,7 +126,7 @@ class World:
         for k in ("ASAN_OPTIONS", "UBSAN_OPTIONS"):
             if k in os.environ:
                 env[k] = os.environ[k]
-        return subprocess.run([FDX, "-p", "go"] + list(flags), cwd=self.proj, env=env, stdin=subprocess.DEVNULL,
+        return subprocess.run([FDX, "-p"] + ([] if stdin else ["go"]) + list(flags), cwd=self.proj, env=env, input=stdin,
                               capture_output=True, text=True, timeout=90)
 
     def written(self):
@@ -251,6 +251,17 @@ def test_every_mode():
             check(bool(w.written()) == edit, "%s: Write %s" % (what, w.results()))
             check(os.path.isdir(w.proj + "/by-bash") == command, "%s: Bash %s" % (what, w.results()))
             w.close()
+
+
+def test_three_turns():
+    """Each turn ends by itself and has its own answer."""
+    w = World()
+    line = json.dumps({"type": "user", "message": {"role": "user", "content": "go"}}) + "\n"
+    r = w.run("--input-format", "stream-json", "--output-format", "stream-json", calls=[EDIT], stdin=line * 3)
+    lines = [json.loads(x) for x in r.stdout.splitlines()]
+    results = [x.get("result") for x in lines if x["type"] == "result"]
+    check(r.returncode == 0 and results == ["done"] * 3 and len(w.requests) == 6, "three turns: %s %r" % (results, r))
+    w.close()
 
 
 def test_names():

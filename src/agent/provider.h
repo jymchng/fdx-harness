@@ -16,6 +16,10 @@
 /* What the model has to know about plan mode: off, or where the plan goes. */
 typedef enum { PLAN_OFF, PLAN_ASK, PLAN_ANSWER, PLAN_REPORT } PlanTold;
 
+/* How the line begins that tells of an automatic compaction: a message of its
+ * own in the conversation, and no part of the answer. */
+#define FDX_COMPACT_NOTE "(Context auto-compacted"
+
 typedef struct AgentOps {
     void *ud; /* engine context */
     void *prov_ctx; /* Provider.ctx of the provider driving this run */

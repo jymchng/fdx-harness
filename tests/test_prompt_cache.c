@@ -185,6 +185,15 @@ static void test_usage_anthropic(void) {
     j_free(b);
 
     CHECK(prompt_cache_usage_anthropic(&u, NULL) == 0);
+
+    /* numbers that no provider means: no overflow, nothing below zero */
+    JVal *c = P("{\"input_tokens\":1e999,\"cache_creation_input_tokens\":-3,"
+                "\"cache_read_input_tokens\":5}");
+    CHECK(prompt_cache_usage_anthropic(&u, c) == 1);
+    CHECK(u.prompt_tokens == 1000000005L);
+    CHECK(u.cached_tokens == 5);
+    CHECK(u.cache_write_tokens == 0);
+    j_free(c);
 }
 
 static void test_usage_openai(void) {

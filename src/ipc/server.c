@@ -11,6 +11,7 @@
 #define _GNU_SOURCE
 #endif
 #include "ipc.h"
+#include "events.h"
 #include "../compat.h"
 #include "../log.h"
 #include "../util.h"
@@ -222,11 +223,9 @@ void ipc_server_poll(IpcServer *s, int timeout_ms) {
 int ipc_server_send(IpcSrvClient *cl, const char *payload, size_t len) {
     if (!cl || cl->closing || cl->dead) return -1;
     if (len > cl->max_msg) return 1;                 /* invalid frame size */
+    /* somebody waits for this answer: it also goes behind a large event */
     size_t queued = cl->out.len - cl->out_sent;
-    /* Backpressure (PRD 10.4): one frame always goes through when the queue
-     * is empty (so legitimate large responses are never lost); once a client
-     * falls behind, further sends are dropped until it catches up. */
-    if (queued > 0 && queued + len > cl->queue_limit) return 1;
+    if (queued > cl->queue_limit + 2 * cl->max_msg) return 1;
     fr_encode(&cl->out, payload, len);
     /* try to flush immediately (non-blocking) */
     size_t pending = cl->out.len - cl->out_sent;
@@ -248,12 +247,18 @@ void ipc_server_close_client(IpcSrvClient *cl) {
 
 size_t ipc_server_client_count(IpcServer *srv) { return srv ? srv->nclients : 0; }
 
-void ipc_server_broadcast(IpcServer *srv, const char *payload, size_t len,
+void ipc_server_broadcast(IpcServer *srv, const char *event, const char *payload, size_t len,
                           IpcClientFilter filter, void *ud2) {
     if (!srv) return;
     for (IpcSrvClient *cl = srv->clients; cl; cl = cl->next) {
         if (cl->closing) continue;
         if (filter && !filter(ud2, cl)) continue;
+        /* Backpressure (PRD 10.4): one event always goes through when the
+         * queue is empty; once a client falls behind, further ones are dropped
+         * until it catches up. */
+        if (event_must_arrive(event)) { ipc_server_send(cl, payload, len); continue; }
+        size_t queued = cl->out.len - cl->out_sent;
+        if (queued > 0 && queued + len > cl->queue_limit) continue;
         ipc_server_send(cl, payload, len);
     }
 }

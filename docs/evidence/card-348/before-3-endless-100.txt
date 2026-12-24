@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0
+ █  ✻   █  session-6cf3f4de ● · stand-in
+ ▜██████▛  /data/workspace/wt/tmp-fdx-348/w/lC5v/proj
+
+> fetch: http://93.184.216.34/moved
+⏺ Fetched http://93.184.216.34/moved  ✓
+
+● The model received: PAGE http://other.example/new-home
+> endless
+⏺ Working  ·
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✶ Musing… (9s)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"                                 ! session-6cf3f4de needs input
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt · 1 background task

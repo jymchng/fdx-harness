@@ -447,6 +447,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             AgentStatus prev = t->status;
             t->retry_note[0] = 0;
             t->status = tui_status_from_str(j_as_str(j_obj_get(pl, "status"), ""));
+            if (!strcmp(ev, "agent.started")) t->turns_begun++;
             if (prev != AG_WORKING && t->status == AG_WORKING) {
                 t->turn_started = now_ms();          /* elapsed timer for the status row */
                 t->turn_output_chars = 0;

@@ -268,7 +268,7 @@ This confirms the stdio framing is **one JSON object per line**, not
   once/session/project/auto or deny with feedback, and a failed call is
   summarized inline. Tool results are flattened with type labels (text,
   resource link, embedded resource, image/audio not rendered, unknown types,
-  structured content) and capped at 16 KiB with a truncation notice.
+  structured content) and capped at 50,000 characters with a truncation notice.
   Tool/resource/prompt discovery is exposed over session IPC (`tool.list`,
   `mcp.resources`, `mcp.prompts`, `mcp.status`) and the `/mcp` report lists
   prompt rows too. `mcp.prompt.get` runs a prompt

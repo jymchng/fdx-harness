@@ -397,3 +397,42 @@ int storage_list_sessions(const char *project_root, StoredSession **out, size_t 
     *n = nv;
     return (int)nv;
 }
+
+int storage_copy_session(const char *project_root, const char *from, const char *to) {
+    static const char *const COPY[] = {
+        "INSERT INTO agents (id, project_path, name, task, status, created_at, updated_at)"
+        " SELECT id, ?2, name, task, status, created_at, updated_at"
+        " FROM agents WHERE project_path = ?1;",
+        "INSERT INTO messages (id, agent_id, project_path, type, content, detail, status, created_at)"
+        " SELECT id, agent_id, ?2, type, content, detail, status, created_at"
+        " FROM messages WHERE project_path = ?1;",
+        "INSERT INTO attachments (id, agent_id, message_id, project_path, content, line_count)"
+        " SELECT id, agent_id, message_id, ?2, content, line_count"
+        " FROM attachments WHERE project_path = ?1;",
+    };
+    char *home = fs_home_dir();
+    char *path = path_join(home, ".local/share/fdx/fdx.db");
+    free(home);
+    sqlite3 *db = NULL;
+    int ok = fs_exists(path) && sqlite3_open(path, &db) == SQLITE_OK;
+    free(path);
+    char *a = xstrdupf("%s::%s", project_root, from);
+    char *b = xstrdupf("%s::%s", project_root, to);
+    if (ok) {
+        sqlite3_busy_timeout(db, 3000);        /* the original may be running */
+        ok = sqlite3_exec(db, "BEGIN IMMEDIATE;", NULL, NULL, NULL) == SQLITE_OK;
+        for (size_t i = 0; ok && i < sizeof COPY / sizeof *COPY; i++) {
+            sqlite3_stmt *st = NULL;
+            ok = sqlite3_prepare_v2(db, COPY[i], -1, &st, NULL) == SQLITE_OK &&
+                 sqlite3_bind_text(st, 1, a, -1, SQLITE_STATIC) == SQLITE_OK &&
+                 sqlite3_bind_text(st, 2, b, -1, SQLITE_STATIC) == SQLITE_OK &&
+                 sqlite3_step(st) == SQLITE_DONE;
+            sqlite3_finalize(st);
+        }
+        if (sqlite3_exec(db, ok ? "COMMIT;" : "ROLLBACK;", NULL, NULL, NULL) != SQLITE_OK) ok = 0;
+    }
+    if (db) sqlite3_close(db);
+    free(a);
+    free(b);
+    return ok ? 0 : -1;
+}

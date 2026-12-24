@@ -194,6 +194,22 @@ int main(void) {
         free(draft);
     }
 
+    /* broken UTF-8 never swallows what follows, nor hides a control character */
+    {
+        static const struct { const char *s; uint32_t cp; size_t adv; } B8[] = {
+            { "\xC2\n", 0xFFFD, 1 }, { "\xE2\x82x", 0xFFFD, 1 }, { "\xC0\x9B", 0xFFFD, 1 },
+            { "\xE0\x80\x9B", 0xFFFD, 1 }, { "\xED\xA0\x80", 0xFFFD, 1 },
+            { "\xF7\xBF\xBF\xBF", 0xFFFD, 1 }, { "\xF0\x9F\x98\x80", 0x1F600, 4 },
+            { "\xC3\xA9", 0xE9, 2 }, { "\xE2\x82\xAC", 0x20AC, 3 },
+        };
+        for (size_t k = 0; k < sizeof B8 / sizeof B8[0]; k++) {
+            size_t at = 0; int w = 0;
+            CHECK(utf8_next(B8[k].s, strlen(B8[k].s), &at, &w) == B8[k].cp);
+            CHECK(at == B8[k].adv);
+        }
+        CHECK(utf8_cp_width(0x9B) == 0);      /* drawn as a space, never sent */
+    }
+
     if (fails == 0) { printf("test_text: OK\n"); return 0; }
     return 1;
 }

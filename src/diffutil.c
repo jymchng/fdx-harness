@@ -10,9 +10,20 @@
 #include <stdio.h>
 
 #define MAX_DIFF_LINES 8000
-#define MAX_TRACE_D    3000
+#define MAX_TRACE_D    3000             /* changed lines the search follows */
+#define MAX_SPLIT_LINES 200000          /* of one side; more is not split up */
 
 typedef struct { int op; int a, b; } DiffOp; /* op: 0 eq, 1 del, 2 ins */
+
+static size_t count_lines(const char *s) {
+    size_t n = 0;
+    if (!s) return 0;
+    for (const char *nl; *s; s = nl + 1) {
+        n++;
+        if (!(nl = strchr(s, '\n'))) break;
+    }
+    return n;
+}
 
 static size_t split_lines(const char *s, char ***out) {
     if (!s || !*s) { *out = NULL; return 0; }
@@ -52,6 +63,25 @@ static DiffOp *myers(char **a, size_t an, char **b, size_t bn, size_t *nops) {
         *nops = an; return ops;
     }
 
+    /* Only what lies between the equal lines at both ends is searched. */
+    size_t pre = 0, post = 0;
+    while (pre < an && pre < bn && !strcmp(a[pre], b[pre])) pre++;
+    while (post < an - pre && post < bn - pre && !strcmp(a[an - 1 - post], b[bn - 1 - post])) post++;
+    if (pre || post) {
+        size_t nmid = 0;
+        DiffOp *mid = myers(a + pre, an - pre - post, b + pre, bn - pre - post, &nmid);
+        if (!mid && an + bn > 2 * (pre + post)) return NULL;
+        DiffOp *all = xmalloc(sizeof(DiffOp) * (pre + nmid + post));
+        size_t n = 0;
+        for (size_t i = 0; i < pre; i++) all[n++] = (DiffOp){ 0, (int)i, (int)i };
+        for (size_t i = 0; i < nmid; i++)
+            all[n++] = (DiffOp){ mid[i].op, mid[i].a + (int)pre, mid[i].b + (int)pre };
+        for (size_t i = post; i > 0; i--) all[n++] = (DiffOp){ 0, (int)(an - i), (int)(bn - i) };
+        free(mid);
+        *nops = n;
+        return all;
+    }
+
     int max = (int)(an + bn);
     if (max > 2 * MAX_TRACE_D) return NULL; /* too large; caller falls back */
     size_t vsz = (size_t)(2 * max + 1);
@@ -62,7 +92,9 @@ static DiffOp *myers(char **a, size_t an, char **b, size_t bn, size_t *nops) {
 
     int offset = max;
     v[offset + 1] = 0;
-    for (int d = 0; d <= max; d++) {
+    int last_d = max < MAX_TRACE_D ? max : MAX_TRACE_D;
+    int d = 0;
+    for (; d <= last_d; d++) {
         for (int k = -d; k <= d; k += 2) {
             int x;
             if (k == -d || (k != d && v[offset + k - 1] < v[offset + k + 1])) x = v[offset + k + 1];
@@ -72,23 +104,28 @@ static DiffOp *myers(char **a, size_t an, char **b, size_t bn, size_t *nops) {
             v[offset + k] = x;
             if (x >= (int)an && y >= (int)bn) { d_final = d; break; }
         }
-        trace[d] = xmalloc(vsz * sizeof(int));
-        memcpy(trace[d], v, vsz * sizeof(int));
+        /* step d only touched the diagonals -d..d */
+        trace[d] = xmalloc((size_t)(2 * d + 1) * sizeof(int));
+        memcpy(trace[d], v + offset - d, (size_t)(2 * d + 1) * sizeof(int));
         if (d_final >= 0) break;
     }
-    if (d_final < 0) { free(v); free(trace); return NULL; }
+    if (d_final < 0) {
+        while (d > 0) free(trace[--d]);
+        free(v); free(trace);
+        return NULL;
+    }
 
     /* backtrack */
     DiffOp *ops = xmalloc(sizeof(DiffOp) * (size_t)(an + bn));
     size_t nops_local = 0;
     int x = (int)an, y = (int)bn;
-    for (int d = d_final; d > 0; d--) {
+    for (d = d_final; d > 0; d--) {
         int *vd = trace[d];
         int k = x - y;
         int prev_k;
-        if (k == -d || (k != d && vd[offset + k - 1] < vd[offset + k + 1])) prev_k = k + 1;
+        if (k == -d || (k != d && vd[d + k - 1] < vd[d + k + 1])) prev_k = k + 1;
         else prev_k = k - 1;
-        int prev_x = vd[offset + prev_k];
+        int prev_x = vd[d + prev_k];
         int prev_y = prev_x - prev_k;
         while (x > prev_x && y > prev_y) {
             ops[nops_local].op = 0; ops[nops_local].a = x - 1; ops[nops_local].b = y - 1;
@@ -134,6 +171,8 @@ static void side_labels(const char *before, const char *after,
 
 char *diff_unified(const char *before, const char *after,
                    const char *apath, const char *bpath) {
+    if (count_lines(before) > MAX_SPLIT_LINES || count_lines(after) > MAX_SPLIT_LINES)
+        return xstrdup("(diff too large to display)\n");
     char **la = NULL, **lb = NULL;
     size_t an = split_lines(before, &la);
     size_t bn = split_lines(after, &lb);
@@ -145,7 +184,7 @@ char *diff_unified(const char *before, const char *after,
 
     size_t nops = 0;
     DiffOp *ops = myers(la, an, lb, bn, &nops);
-    if (!ops) {
+    if (!ops && an + bn <= 2 * MAX_DIFF_LINES) {
         /* fallback: whole-file replacement */
         for (size_t i = 0; i < an; i++) sb_addf(&out, "-%s\n", la[i]);
         for (size_t i = 0; i < bn; i++) sb_addf(&out, "+%s\n", lb[i]);
@@ -153,10 +192,9 @@ char *diff_unified(const char *before, const char *after,
         free(alab); free(blab);
         return out.s;
     }
-    if (an + bn > 2 * MAX_DIFF_LINES) {
+    if (!ops) {
         sb_clear(&out);
         sb_add(&out, "(diff too large to display)\n");
-        free(ops);
         free_lines(la, an); free_lines(lb, bn);
         free(alab); free(blab);
         return out.s;
@@ -215,6 +253,21 @@ char *diff_unified(const char *before, const char *after,
 
 void diff_stats(const char *before, const char *after, int *add, int *del) {
     *add = 0; *del = 0;
+    if (!before) before = "";
+    if (!after) after = "";
+    if (count_lines(before) > MAX_SPLIT_LINES || count_lines(after) > MAX_SPLIT_LINES) {
+        /* count what lies between the equal lines at both ends */
+        const char *a = before, *b = after, *ea = a + strlen(a), *eb = b + strlen(b);
+        for (const char *x = a, *y = b; *x && *x == *y; x++, y++)
+            if (*x == '\n') { a = x + 1; b = y + 1; }
+        for (const char *x = ea, *y = eb; x > a && y > b && x[-1] == y[-1]; ) {
+            x--; y--;
+            if ((x == a || x[-1] == '\n') && (y == b || y[-1] == '\n')) { ea = x; eb = y; }
+        }
+        for (const char *x = a; x < ea; x++) if (*x == '\n' || x + 1 == ea) (*del)++;
+        for (const char *y = b; y < eb; y++) if (*y == '\n' || y + 1 == eb) (*add)++;
+        return;
+    }
     char **la = NULL, **lb = NULL;
     size_t an = split_lines(before, &la);
     size_t bn = split_lines(after, &lb);

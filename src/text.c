@@ -31,7 +31,7 @@ int utf8_cp_ambiguous(uint32_t cp) {
 }
 
 int utf8_cp_width(uint32_t cp) {
-    if (cp < 32 || cp == 127) return 0;
+    if (cp < 32 || (cp >= 127 && cp < 160)) return 0;   /* C1 too: U+009B starts a sequence */
     if (cp >= 0x0300 && cp <= 0x036F) return 0;   /* combining marks */
     if (cp == 0x200D) return 0;                   /* zero-width joiner */
     if (cp >= 0x200B && cp <= 0x200F) return 0;   /* zero-width / bidi marks */
@@ -62,11 +62,19 @@ uint32_t utf8_next(const char *s, size_t len, size_t *i, int *w_out) {
     const unsigned char *p = (const unsigned char *)s + *i;
     unsigned char c = p[0];
     uint32_t cp; size_t adv = 1;
+    size_t left = len - *i;
+#define CONT(k) ((p[k] & 0xC0) == 0x80)
+    /* A broken, overlong or out-of-range form is one U+FFFD for one byte: the
+     * bytes behind it are text of their own, and a control character cannot
+     * hide in a longer spelling. */
     if (c < 0x80) cp = c;
-    else if ((c & 0xE0) == 0xC0 && *i + 1 < len) { cp = ((uint32_t)(c & 0x1F) << 6) | (p[1] & 0x3F); adv = 2; }
-    else if ((c & 0xF0) == 0xE0 && *i + 2 < len) { cp = ((uint32_t)(c & 0x0F) << 12) | ((uint32_t)(p[1] & 0x3F) << 6) | (p[2] & 0x3F); adv = 3; }
-    else if ((c & 0xF8) == 0xF0 && *i + 3 < len) { cp = ((uint32_t)(c & 0x07) << 18) | ((uint32_t)(p[1] & 0x3F) << 12) | ((uint32_t)(p[2] & 0x3F) << 6) | (p[3] & 0x3F); adv = 4; }
-    else { cp = 0xFFFD; adv = 1; }
+    else if ((c & 0xE0) == 0xC0 && left > 1 && CONT(1)) { cp = ((uint32_t)(c & 0x1F) << 6) | (p[1] & 0x3F); adv = 2; }
+    else if ((c & 0xF0) == 0xE0 && left > 2 && CONT(1) && CONT(2)) { cp = ((uint32_t)(c & 0x0F) << 12) | ((uint32_t)(p[1] & 0x3F) << 6) | (p[2] & 0x3F); adv = 3; }
+    else if ((c & 0xF8) == 0xF0 && left > 3 && CONT(1) && CONT(2) && CONT(3)) { cp = ((uint32_t)(c & 0x07) << 18) | ((uint32_t)(p[1] & 0x3F) << 12) | ((uint32_t)(p[2] & 0x3F) << 6) | (p[3] & 0x3F); adv = 4; }
+    else cp = 0xFFFD;
+#undef CONT
+    static const uint32_t least[5] = { 0, 0, 0x80, 0x800, 0x10000 };
+    if (cp < least[adv] || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) { cp = 0xFFFD; adv = 1; }
     *i += adv;
     if (w_out) *w_out = utf8_cp_width(cp);
     return cp;

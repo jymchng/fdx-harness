@@ -10,6 +10,7 @@
 #include "../config.h"
 #include "../storage.h"
 
+#include <signal.h>
 #include <stdio.h>
 
 typedef struct {
@@ -28,6 +29,8 @@ typedef struct {
     size_t n, cap;
     const Config *cfg;
     int print_mode;        /* sessions are for `fdx -p` (see PROJECT_PRINT) */
+    int print_wait_ms;     /* what their MCP servers may need to start, more than the usual */
+    const volatile sig_atomic_t *stop;   /* not 0: give up waiting for a session to start */
 } SessionManager;
 
 /* Result codes for smgr_init()/smgr_create(): 0 = success, < 0 = failure.
@@ -41,6 +44,8 @@ typedef struct {
 #define SMGR_ERR_RUNTIME   -6
 #define SMGR_ERR_PROJECT   -7
 #define SMGR_ERR_NOTFOUND  -8
+#define SMGR_ERR_AMBIGUOUS -9
+#define SMGR_ERR_ID_TAKEN  -10
 
 int  smgr_init(SessionManager *m, const Config *cfg);
 void smgr_free(SessionManager *m);
@@ -64,6 +69,18 @@ int  smgr_list_persisted_ex(SessionManager *m, const char *project,
  * rename a saved conversation's title, or hide/show it in the picker */
 int  smgr_rename_persisted(const char *project, const char *id, const char *title);
 int  smgr_archive_persisted(const char *project, const char *id, int archived);
+/* 1 when the project has a saved conversation with this id */
+int  smgr_has_persisted(const char *project, const char *id);
+/* 8 hex characters or a UUID -> session id. NOTFOUND when text is neither,
+ * ID_TAKEN when its 8 characters belong to a session that is not this UUID. */
+int  smgr_id_from_text(const char *project, const char *text, char *id_out);
+/* remember the UUID a session was started under (no-op for an fdx id) */
+int  smgr_note_uuid(const char *project, const char *id, const char *text);
+/* what --resume takes: an id, a UUID or the exact name of a session */
+int  smgr_find_ref(SessionManager *m, const char *project, const char *ref, char *id_out);
+/* copy a saved conversation to a new id (new_id NULL = a random one); the
+ * original stays as it is */
+int  smgr_fork(const char *project, const char *from, const char *new_id, char *id_out);
 /* attach to a live session or start it again under the same id so its
  * persisted history is restored; never runs a duplicate process */
 int  smgr_resume(SessionManager *m, const char *project, const char *id,

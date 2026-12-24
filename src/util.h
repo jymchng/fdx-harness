@@ -17,6 +17,8 @@ void sb_addn(Sb *b, const char *s, size_t n);
 void sb_add(Sb *b, const char *s);
 void sb_addch(Sb *b, char c);
 void sb_addf(Sb *b, const char *fmt, ...);
+/* `s` as one word for the shell, in single quotes. */
+void sb_add_shell_word(Sb *b, const char *s);
 
 /* ---- allocation ---- */
 void *xmalloc(size_t n);
