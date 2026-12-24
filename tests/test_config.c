@@ -271,7 +271,7 @@ static void test_claude_settings(void) {
         CHECK(!strcmp(c.claude_unused, "~/.claude/settings.json: baseUrl, statusLine\n"
                                        ".claude/settings.json: apiKeyHelper, bad?[2Jkey\n"));
         CHECK(c.nunread == 1 && c.sandbox_enabled);
-        CHECK(c.nefforts == 1 && c.efforts[0].level == EFFORT_LOW);
+        CHECK(c.nefforts == 1 && c.efforts[0].level == 1);
         Sb b; sb_init(&b);
         config_sources_report(&c, "/tmp/fdx_cs_proj", &b);
         CHECK(!strncmp(b.s, "~/.claude/settings.json, .claude/settings.json", 46));
