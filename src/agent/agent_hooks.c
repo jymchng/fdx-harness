@@ -64,6 +64,17 @@ const char *agent_hook_type(const Agent *a) {
     }
 }
 
+static int call_mcp(void *ud, const char *server, const char *tool, const char *args,
+                    volatile int *stop, char **out, char *err, size_t errn) {
+    Engine *e = ((AgentMgr *)ud)->eng;
+    if (!e || !e->mcp_call) { snprintf(err, errn, "there are no MCP servers"); return -1; }
+    char *name = xstrdupf("mcp__%s__%s", server, tool);
+    int rc = e->mcp_call(e->mcp_ud, name, args, stop, out, err, errn);
+    if (rc != 0 && *out && !err[0]) snprintf(err, errn, "%s", *out);
+    free(name);
+    return rc;
+}
+
 int agent_hook_begin(AgentHook *h, AgentMgr *m, Agent *a, HookEvent ev, const char *match) {
     memset(h, 0, sizeof *h);
     if (!m || !m->cfg || !hooks_wanted(&m->cfg->hooks, ev)) return 0;
@@ -92,6 +103,8 @@ int agent_hook_begin(AgentHook *h, AgentMgr *m, Agent *a, HookEvent ev, const ch
     h->call = (HookCall){ .event = ev, .match = h->own[0], .cwd = h->own[1],
                           .project = m->root, .spill_dir = h->own[2],
                           .input = hooks_input(ev, &cm) };
+    h->services = (HookServices){ call_mcp, agent_hook_judge, m };
+    h->call.services = &h->services;
     if (a && a != primary(m)) h->call.alias = agent_role_str(a->role);
     /* these may leave variables for the commands of the session */
     if ((ev == HOOK_SESSION_START || ev == HOOK_FILE_CHANGED) && h->own[2] &&
@@ -221,6 +234,7 @@ void agent_hook_send(AgentHook *h) {
     if (stopping) { agent_hook_end(h); return; }
     AgentHook *copy = xmalloc(sizeof *copy);
     *copy = *h;
+    copy->call.services = &copy->services;
     memset(h, 0, sizeof *h);
     hooks_fire_detached(&copy->m->cfg->hooks, &copy->call, sent_done, copy);
 }

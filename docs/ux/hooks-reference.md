@@ -1,8 +1,8 @@
 # Hooks reference
 
-A hook is a command of yours that runs when something happens in a session. It
-reads one JSON object on stdin and answers with its exit code, or with JSON on
-stdout. The settings, events, inputs and answers are those of Claude Code as its
+A hook is a command of yours that runs when something happens in a session, or an
+HTTP service, an MCP tool or a model that is asked then. It gets one JSON object
+and answers with JSON; a command may also just use its exit code. The settings, events, inputs and answers are those of Claude Code as its
 public documentation describes them, so a settings file written for Claude Code
 works in fdx as it is. What differs is listed at the end.
 
@@ -24,8 +24,8 @@ Source: `src/engine/hooks.c` (parsing, running, reading the answer),
 | `<project>/.fdx/settings.local.json` | `local` | in a trusted project |
 | `$FDX_SETTINGS` | `explicit` | always |
 
-From Claude Code's files fdx takes `hooks`, `disableAllHooks` and
-`trustProjectHooks`; the other keys in them are not read yet. The hooks of all
+From Claude Code's files fdx takes `hooks`, `disableAllHooks`,
+`allowedHttpHookUrls`, `httpHookAllowedEnvVars` and `trustProjectHooks`; the other keys in them are not read yet. The hooks of all
 files are added up. The same handler in two files runs once. A session reads the
 files when it starts.
 
@@ -55,15 +55,48 @@ Something fdx does not know (an event, a field, a handler type) is a warning in
 
 | Field | Meaning |
 | :- | :- |
-| `type` | `command`. `http`, `mcp_tool`, `prompt` and `agent` are recognised and not run yet: `/hooks` says so |
+| `type` | `command`, `http`, `mcp_tool`, `prompt`, `agent` (below) |
 | `command` | run with `/bin/sh -c`; with `args` it is a program and starts without a shell. `${CLAUDE_PROJECT_DIR}` is replaced |
 | `args` | the arguments, each passed as it is |
 | `if` | a permission rule; tool events only. A command that cannot be taken apart runs the hook |
-| `timeout` | seconds. The default is 600; 30 for `UserPromptSubmit`, `PreModelSwitch`, `PostModelSwitch` and `Interrupt`; 1.5 for `SessionEnd` (`CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS`), where a timeout of your own counts up to 60 |
+| `timeout` | seconds. The default is 600; 30 for `prompt`, 60 for `agent`; 30 for `UserPromptSubmit`, `PreModelSwitch`, `PostModelSwitch` and `Interrupt`; 1.5 for `SessionEnd` (`CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS`), where a timeout of your own counts up to 60 |
 | `statusMessage` | shown while the hook of a tool call runs |
-| `async` | do not wait. What it prints reaches the model with the next request |
+| `async` | commands only: do not wait. What it prints reaches the model with the next request |
 | `asyncRewake` | as `async`; exit code 2 starts a turn if the session is idle |
-| `onFailure` | `"block"`: a hook that fails or times out blocks |
+| `onFailure` | `command`, `http`, `mcp_tool`: `"block"` blocks when the hook fails or times out |
+
+### Other types
+
+**`http`** sends the input as a POST request to `url` with the host's `curl`. A 2xx
+answer with a JSON object is read like the output of a command, an empty one means
+"go on". Another status or body and a service that is not there are failures. In
+`headers`, `$NAME` and `${NAME}` are replaced for the variables in `allowedEnvVars`;
+others become empty. `allowedHttpHookUrls` (with `*`) and `httpHookAllowedEnvVars`
+in the settings limit the addresses and the variables; the lists of all files add
+up, those of a project only when it is trusted. Redirects are not followed.
+
+**`mcp_tool`** calls `tool` of the MCP server `server` with `input`; `${path}` in its
+strings is taken from the hook's input (`"${tool_input.file_path}"`). The text of the
+result is read like the output of a command.
+
+**`prompt`** asks a model `prompt`, with the input in the place of `$ARGUMENTS` or
+behind it (`\$` is a plain `$`). **`agent`** asks one that may read, search and run
+what your rules allow without a question, for up to 50 steps. `model` names another
+model of the same provider; without it, it is the model of the session. The answer
+is `{"ok": true}` or `{"ok": false, "reason": "..."}`. A "no":
+
+| Event | Effect |
+| :- | :- |
+| `Stop`, `SubagentStop` | sends the agent back to work, unless the answer has `"impossible": true` |
+| `PreToolUse`, `PostToolUse` | refuses the call, or tells the model, and ends the turn. With `continueOnBlock`, and for `agent`, the turn goes on |
+| `PostToolBatch` | ends the turn |
+| `UserPromptSubmit`, `UserPromptExpansion` | refuses the prompt |
+| `PostToolUseFailure` | the model reads the reason |
+| `PermissionRequest` (`prompt` only) | none: the question stays |
+
+On `PreSkillShellCommand` they cannot run, and block every command they match.
+"Yes" never allows anything: rules and questions stay as they are. On other events
+these two types do not run. At most 12 of them ask at the same time.
 
 **Matchers.** Empty, absent or `*`: everything. Letters, digits, `_`, `-`, spaces,
 `,` and `|` only: a list of whole names (`Edit|Write`). Anything else: a regular
@@ -226,7 +259,9 @@ are listed in `/hooks`, do not run, and the session says so once. This holds for
 ## Known differences from Claude Code
 
 - `fdx -p` does not take the directory for trusted.
-- Handler types other than `command` do not run yet.
+- `prompt` and `agent` hooks use the model of the session when they name none: fdx has
+  no smaller model for work in the background.
+- MCP tools are there for the first `SessionStart`, too.
 - `transcript_path` is empty: fdx has no transcript file in that format.
 - Credentials are not in the environment of a hook.
 - `SessionStart` runs with the first prompt, not when the empty session opens.

@@ -27,6 +27,7 @@
 
 #define FDX_HOOK_MAX          512          /* handlers of all files together */
 #define FDX_HOOK_MAX_WARNINGS 16
+#define FDX_HOOK_MAX_ALLOWED 64
 #define FDX_HOOK_DEFAULT_TIMEOUT 600       /* seconds */
 #define FDX_HOOK_MAX_TIMEOUT  86400
 #define FDX_HOOK_OUTPUT_MAX  (1024 * 1024) /* bytes kept of each stream */
@@ -73,6 +74,13 @@ typedef struct HookHandler {
     char *const *args;              /* exec form, NULL-terminated; NULL = shell form */
     const char *condition;          /* "if": a permission rule, or NULL */
     const char *status_message;     /* or NULL */
+    const char *url;                /* http */
+    char *const *headers;           /* "Name: value", NULL-terminated */
+    char *const *allowed_env;       /* what the header values may name */
+    const char *server, *tool;      /* mcp_tool */
+    const JVal *input;              /* its arguments, or NULL */
+    const char *prompt, *model;     /* prompt and agent; model may be NULL */
+    int continue_on_block;          /* prompt: a "no" does not end the turn */
     const char *not_run;            /* why fdx cannot run this one, or NULL */
     int timeout_seconds;            /* 0 = default of the event */
     int async, async_rewake;        /* async_rewake implies async */
@@ -87,6 +95,10 @@ typedef struct HookSet {
     int trust_project;              /* project/local hooks may run */
     int disabled;                   /* "disableAllHooks" */
     const char *warning[FDX_HOOK_MAX_WARNINGS];
+    /* "allowedHttpHookUrls" and "httpHookAllowedEnvVars" */
+    const char *http_urls[FDX_HOOK_MAX_ALLOWED], *http_env[FDX_HOOK_MAX_ALLOWED];
+    int n_http_urls, n_http_env;
+    int http_urls_limited, http_env_limited;    /* the setting is there */
     size_t nwarnings;
 } HookSet;
 
@@ -99,6 +111,8 @@ void hooks_clear(HookSet *hs);
 /* Parse the "hooks" object of one file and add its handlers. Something fdx
  * does not know becomes a warning; the rest of the file still counts. */
 void hooks_parse(HookSet *hs, const JVal *hooks, HookSource src);
+/* The settings that limit HTTP hooks; the lists of several files add up. */
+void hooks_parse_http_limits(HookSet *hs, const JVal *urls, const JVal *env);
 int hooks_trusted(const HookSet *hs, HookSource src);
 /* Is there a handler for this event that may run? Cheap: ask it before the
  * input is put together. */
@@ -150,6 +164,19 @@ typedef struct HookCommon {
 } HookCommon;
 JVal *hooks_input(HookEvent ev, const HookCommon *cm);
 
+/* What handlers other than commands and HTTP requests need of the session.
+ * Both watch *stop and return soon after it is set. */
+typedef struct HookServices {
+    /* 0 and the text of the tool's result, or -1 and err */
+    int (*mcp)(void *ud, const char *server, const char *tool, const char *args,
+               volatile int *stop, char **out, char *err, size_t errn);
+    /* the answer of a model; `agent`: one that may look at the project. 0, or
+     * -1 and err */
+    int (*judge)(void *ud, int agent, const char *model, const char *prompt, const char *cwd,
+                 volatile int *stop, char **out, char *err, size_t errn);
+    void *ud;
+} HookServices;
+
 typedef struct HookCall {
     HookEvent event;
     const char *match;      /* what the matcher is compared with, or NULL */
@@ -159,6 +186,7 @@ typedef struct HookCall {
     const char *project;    /* $CLAUDE_PROJECT_DIR; NULL: the same as cwd */
     const char *spill_dir;  /* texts over the cap are kept here, or NULL */
     const char *env_file;   /* $CLAUDE_ENV_FILE, or NULL */
+    const HookServices *services;   /* stays the caller's; NULL: there are none */
     volatile int *cancel;   /* becomes non-zero: stop waiting, or NULL */
     /* does a handler's "if" rule cover this call? NULL: no tool event */
     int (*condition)(void *ud, const char *rule);

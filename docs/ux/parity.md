@@ -229,7 +229,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | `ConfigChange`, `CwdChanged`, `Elicitation`, `ElicitationResult`, `MessageDisplay`, `PermissionDenied`, `Setup`, `TaskCompleted`, `TaskCreated`, `TeammateIdle`, `WorktreeCreate`, `WorktreeRemove` | missing | accepted and listed, never happen: the reason is in the reference |
 | Matchers, exit codes, JSON answers, `if`, `async`, `onFailure` | same | `tests/hooks_events.py`, `test_hooks` |
 | Type `command` | same | `test_hooks` |
-| Types `http`, `mcp_tool`, `prompt`, `agent` | missing | accepted and listed, do not run yet |
+| Types `http`, `mcp_tool`, `prompt`, `agent` | partly | without a `model` the last two use the model of the session; `tests/hooks_events.py` |
 | Hooks in skills and subagents | missing | `/skills` names the field of a skill as without effect; card 368 |
 | Hooks of a project only after trust | same | `test_trust` |
 
@@ -355,12 +355,12 @@ only the hooks: **partly**, card 366.
 | `disableSkillShellExecution`, `skillListingBudgetFraction`, `skillListingMaxDescChars` | same | `test_agent_loop` |
 | `permissions.disableBypassPermissionsMode` | partly | see card 373 |
 | `env` | same | `src/config.c:585` |
-| `hooks`, `disableAllHooks` | partly | types other than `command` do not run; also from the settings files of Claude Code (`config_settings_files()` in `src/config.c`) |
+| `hooks`, `disableAllHooks`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | partly | also from the settings files of Claude Code (`config_settings_files()` in `src/config.c`) |
 | `model` | same | `src/config.c:559` |
 | `theme` | partly | own names |
 | `statusLine` | missing | card 378 |
 | `permissions.additionalDirectories` | missing | card 370 |
-| `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories`, `permissions.denyInsteadOfPrompting`, `disableAutoMode`, `sandbox` with all its keys, `allowedMcpServers`, `deniedMcpServers`, `disabledMcpjsonServers`, `availableModels`, `availableModelsMatch`, `deniedModels`, `enforceAvailableModels`, `skillOverrides`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | partly | see card 388 |
+| `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories`, `permissions.denyInsteadOfPrompting`, `disableAutoMode`, `sandbox` with all its keys, `allowedMcpServers`, `deniedMcpServers`, `disabledMcpjsonServers`, `availableModels`, `availableModelsMatch`, `deniedModels`, `enforceAvailableModels`, `skillOverrides` | partly | see card 388 |
 | `enableAllProjectMcpServers`, `enabledMcpjsonServers` | missing | card 366 |
 | `effortLevel`, `maxEffortLevel`, `alwaysThinkingEnabled`, `showThinkingSummaries`, `modelSettings` | missing | card 372 |
 | `fallbackModel`, `modelPricing` | missing | card 365 |
@@ -451,7 +451,6 @@ Each line is one pull request.
 | --- | --- |
 | 373 | Permission rules |
 | 388 | Settings that restrict something |
-| 362 | Hook types other than `command` |
 | 353 | `-p` with MCP, resume and compaction |
 | 363 | `fdx "do this"`, `--model`, `--name`, unknown options |
 | 364 | System prompt, settings and tools from the command line |

@@ -1292,7 +1292,7 @@ static JVal *build_request(HttpCtx *h) {
         j_obj_set(req, "max_completion_tokens", j_num(HTTP_MAX_TOKENS));
     j_obj_set(req, "stream", j_bool(1));
     /* tools and system come first: they are the stable part of the prefix */
-    j_obj_set(req, "tools", prompt_cache_clone(h->tools));
+    if (j_arr_len(h->tools)) j_obj_set(req, "tools", prompt_cache_clone(h->tools));
     if (h->dialect == PROV_DIALECT_ANTHROPIC) {
         j_obj_set(req, "system", j_str(h->system));
         JVal *msgs = prompt_cache_clone(h->msgs);
@@ -1726,7 +1726,7 @@ static void maybe_autocompact(HttpCtx *h, AgentOps *ops) {
  * provider's prompt cache useless. Never called in the middle of a prompt. */
 static void refresh_tools(HttpCtx *h, AgentOps *ops) {
     int anthropic = h->dialect == PROV_DIALECT_ANTHROPIC;
-    JVal *ntools = tool_schema_build_for(anthropic, h->cfg.print_mode);
+    JVal *ntools = tool_schema_build_only(anthropic, h->cfg.print_mode, ops->only_tools);
     JVal *mcp = ops->mcp_tools ? ops->mcp_tools(ops->ud) : NULL;
     if (mcp) tool_schema_add_mcp(ntools, mcp, anthropic);
     j_free(mcp);
@@ -1762,7 +1762,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
     if (!h->msgs) h->msgs = j_arr();
     const char *root = ops->root ? ops->root : ".";
     if (!h->system || strcmp(h->system_root, root) != 0) {
-        char *nsys = sysprompt_build(root);
+        char *nsys = ops->system ? xstrdup(ops->system) : sysprompt_build(root);
         char *nroot = xstrdup(root);
         pthread_mutex_lock(&h->hx);
         free(h->system);

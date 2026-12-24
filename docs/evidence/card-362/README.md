@@ -8,4 +8,4 @@ in `~/.claude/settings.json`. `.ansi` is the same with colours.
 3. `PreToolUse` asks about a command that fdx itself would not ask about.
 4. `Stop` sends the agent back to work once.
 5. A hook that cannot start is told, and the turn goes on.
-6. `/hooks`: what is configured, what fdx does not know, what does not run and why.
+6. `/hooks`: what is configured, of every type, what fdx does not know, what does not run and why.

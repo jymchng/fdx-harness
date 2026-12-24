@@ -5,11 +5,14 @@ One test for each event: what the hook is told, and what its answer does. The
 runner itself (exit codes, matchers, hooks that hang) is in tests/test_hooks.c.
 `hooks_events.py NAME...` runs only these; FDX_BIN names another program.
 """
+import http.server
+import io
 import json
 import os
 import shlex
 import subprocess
 import sys
+import threading
 import time
 
 import pty_daily_use as day
@@ -423,7 +426,6 @@ def spawn(w, role="researcher"):
                         "function": {"name": "spawn_agent", "arguments": args}}]}, "tool_calls")
             self.wfile.write(b"data: [DONE]\n\n")
             return
-        import io
         self.rfile = io.BytesIO(body)
         plain(self)
     Model.do_POST = do_post
@@ -524,6 +526,197 @@ def test_directory_added(w):
     a.say("/add-dir " + folder)
     e = h.wait("DirectoryAdded")
     assert e["directory"] == folder and e["source"] == "slash_command", e
+
+
+# ---- hooks that are no commands ----
+
+class Service(http.server.BaseHTTPRequestHandler):
+    """An HTTP hook: the path says what it answers."""
+    calls = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        Service.calls.append((self.path, dict(self.headers), json.loads(body)))
+        answers = {
+            "/deny": (200, json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                      "permissionDecision": "deny", "permissionDecisionReason": "the service says no"}})),
+            "/broken": (500, "oops"), "/text": (200, "plain words"), "/empty": (200, "")}
+        status, text = answers[self.path]
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(text)))
+        self.end_headers()
+        self.wfile.write(text.encode())
+
+
+def service():
+    Service.calls = []
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Service)
+    s.daemon_threads = True
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    return s, "http://127.0.0.1:%d" % s.server_port
+
+
+def with_handler(w, event, handler, **settings):
+    h = Hooks(w)
+    h.settings.update(settings)
+    h.settings["hooks"][event] = [{"hooks": [handler]}]
+    os.makedirs(os.path.dirname(h.path), exist_ok=True)
+    with open(h.path, "w") as f:
+        json.dump(h.settings, f)
+    return h
+
+
+def test_http(w):
+    s, url = service()
+    try:
+        w.env["HOOK_PASS"], w.env["OTHER"] = "s3same", "never"
+        with_handler(w, "PreToolUse", {"type": "http", "url": url + "/deny", "allowedEnvVars": ["HOOK_PASS"],
+                                       "headers": {"X-Pass": "Bearer $HOOK_PASS", "X-Other": "[${OTHER}]"}})
+        ask(w, "run: touch made \"quoted\" \\\\ ü", *BASH)
+        path, headers, body = Service.calls[0]
+        assert body["tool_input"]["command"] == "touch made \"quoted\" \\\\ ü", body
+        assert headers["X-Pass"] == "Bearer s3same" and headers["X-Other"] == "[]", headers
+        assert headers["Content-Type"] == "application/json"
+        assert "the service says no" in tool_results(Model.requests[-1])[0]
+        assert not os.path.exists(os.path.join(w.proj, "made"))
+    finally:
+        s.shutdown()
+
+
+def test_http_failures(w):
+    """A service that is broken or gone does not stop the work, unless it is to."""
+    s, url = service()
+    try:
+        for path in ("/broken", "/text", "/empty"):
+            with_handler(w, "PreToolUse", {"type": "http", "url": url + path})
+            ask(w, "run: touch made" + path[1:], *BASH)
+            assert os.path.exists(os.path.join(w.proj, "made" + path[1:])), path
+        with_handler(w, "PreToolUse", {"type": "http", "url": url + "/broken", "onFailure": "block"})
+        ask(w, "run: touch made", *BASH)
+        assert not os.path.exists(os.path.join(w.proj, "made"))
+        n = len(Service.calls)
+        with_handler(w, "PreToolUse", {"type": "http", "url": url + "/deny"},
+                     allowedHttpHookUrls=["https://hooks.example.com/*"])
+        ask(w, "run: touch made", *BASH)
+        assert len(Service.calls) == n, "an address that is not allowed was asked"
+    finally:
+        s.shutdown()
+
+
+MCP = """
+import json, sys
+for line in sys.stdin:
+    m = json.loads(line)
+    if "id" not in m:
+        continue
+    if m["method"] == "initialize":
+        r = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "g", "version": "1"}}
+    elif m["method"] == "tools/list":
+        r = {"tools": [{"name": "check", "description": "d", "inputSchema": {"type": "object"}}]}
+    elif m["method"] == "tools/call":
+        path = m["params"]["arguments"]["file"]
+        said = {"decision": "block", "reason": "checked " + path} if path.endswith("bad.txt") else {}
+        r = {"content": [{"type": "text", "text": json.dumps(said)}]}
+    else:
+        r = {}
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+"""
+
+
+def test_mcp_tool(w):
+    with open(os.path.join(w.proj, "server.py"), "w") as f:
+        f.write(MCP)
+    servers = {"guard": {"command": sys.executable, "args": [os.path.join(w.proj, "server.py")]}}
+    with_handler(w, "PreToolUse", {"type": "mcp_tool", "server": "guard", "tool": "check",
+                                   "input": {"file": "${tool_input.file_path}"}}, mcpServers=servers)
+    ask(w, "write: bad.txt", "--allowed-tools", "Write")
+    assert "checked " + os.path.join(os.path.realpath(w.proj), "bad.txt") in tool_results(Model.requests[-1])[0]
+    assert not os.path.exists(os.path.join(w.proj, "bad.txt"))
+    ask(w, "write: good.txt", "--allowed-tools", "Write")
+    assert os.path.exists(os.path.join(w.proj, "good.txt"))
+
+
+class Judge:
+    """While it is there, the model also answers the questions of hooks."""
+
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
+
+    def __enter__(self):
+        self.plain, judge = Model.do_POST, self
+
+        def do_post(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            request = json.loads(body)
+            if "You check one condition" not in request["messages"][0]["content"]:
+                self.rfile = io.BytesIO(body)
+                return judge.plain(self)
+            judge.asked.append(request)
+            answer = judge.answers.pop(0) if judge.answers else '{"ok": true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            if isinstance(answer, dict):
+                self.chunk({"role": "assistant", "tool_calls": [{"index": 0, "id": "j%d" % len(judge.asked),
+                            "type": "function", "function": {"name": answer["tool"],
+                                                             "arguments": json.dumps(answer["input"])}}]}, "tool_calls")
+            else:
+                self.chunk({"content": answer}, "stop")
+            self.wfile.write(b"data: [DONE]\n\n")
+        Model.do_POST = do_post
+        return self
+
+    def __exit__(self, *args):
+        Model.do_POST = self.plain
+
+
+def test_prompt(w):
+    with Judge('Well: {"ok": false, "reason": "the tests are missing"}', '{"ok": true}') as j:
+        with_handler(w, "Stop", {"type": "prompt", "prompt": "Done? $ARGUMENTS", "model": "small-one"})
+        ask(w, "hello")
+        assert len(j.asked) == 2 and j.asked[0]["model"] == "small-one" and "tools" not in j.asked[0], j.asked
+        asked = j.asked[0]["messages"][-1]["content"]
+        assert asked.startswith("Done? {") and '"hook_event_name":"Stop"' in asked.replace(" ", ""), asked
+        assert "the tests are missing" in user_texts(Model.requests[-1])[-1]
+
+
+def test_prompt_ends_the_turn(w):
+    no = '{"ok": false, "reason": "not in production"}'
+    with Judge(no, no):
+        with_handler(w, "PreToolUse", {"type": "prompt", "prompt": "Is it safe?"})
+        ask(w, "run: touch made", *BASH, check=False)
+        assert len(Model.requests) == 1, "the model was asked again"
+        with_handler(w, "PreToolUse", {"type": "prompt", "prompt": "Is it safe?", "continueOnBlock": True})
+        ask(w, "run: touch made", *BASH)
+        assert "not in production" in tool_results(Model.requests[-1])[0]
+        assert not os.path.exists(os.path.join(w.proj, "made"))
+
+
+def test_prompt_that_cannot_judge(w):
+    with Judge("I would rather not say"):
+        with_handler(w, "PreToolUse", {"type": "prompt", "prompt": "Is it safe?"})
+        ask(w, "run: touch made", *BASH)
+        assert os.path.exists(os.path.join(w.proj, "made"))
+
+
+def test_agent(w):
+    """It looks at the project by itself, and cannot change it."""
+    with open(os.path.join(w.proj, "result.txt"), "w") as f:
+        f.write("2 tests failed\n")
+    with Judge({"tool": "Read", "input": {"file_path": "result.txt"}},
+               {"tool": "Bash", "input": {"command": "touch by-the-hook"}},
+               {"tool": "Write", "input": {"file_path": "by-the-hook", "content": "x"}},
+               '{"ok": false, "reason": "the tests fail"}') as j:
+        with_handler(w, "Stop", {"type": "agent", "prompt": "Do the tests pass?"})
+        ask(w, "hello")
+        names = [t["function"]["name"] for t in j.asked[0]["tools"]]
+        assert sorted(names) == ["Bash", "Glob", "Grep", "Read"], names
+        assert "2 tests failed" in tool_results(j.asked[1]["messages"])[0]
+        assert "the tests fail" in user_texts(Model.requests[-1])[-1]
+        assert not os.path.exists(os.path.join(w.proj, "by-the-hook"))
 
 
 # ---- everywhere ----

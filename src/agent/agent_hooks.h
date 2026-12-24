@@ -19,6 +19,7 @@ typedef struct AgentHook {
     Agent *a;
     HookCall call;
     HookOutcome o;
+    HookServices services;
     char *own[4];           /* strings the call points to */
 } AgentHook;
 
@@ -81,6 +82,11 @@ void agent_hooks_tick(AgentMgr *m);
 /* The process of the session begins and ends. */
 void agent_hooks_start(AgentMgr *m);
 void agent_hooks_stop(AgentMgr *m, const char *reason);
+
+/* A model answers a question of a hook; engine.c. As HookServices.judge, with
+ * the AgentMgr as ud. */
+int agent_hook_judge(void *ud, int agent, const char *model, const char *prompt, const char *cwd,
+                     volatile int *stop, char **out, char *err, size_t errn);
 
 /* A prompt that a background hook asked for: only what it has to say. */
 #define AGENT_HOOK_WAKE "\x01" "FDXWAKE" "\x01"

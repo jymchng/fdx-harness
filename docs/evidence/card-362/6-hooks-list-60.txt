@@ -1,8 +1,3 @@
- ▟██████▙  fdx 4.0.142
- █  ✻   █  session-bd838c1b ✓ · standin-1
- ▜██████▛  /data/workspace/wt/tmp-fdx-362/cap/demo
-
-> hello
 
 ● Hello from the stand-in. You said: hello
 · Hooks (settings.json):
@@ -13,16 +8,21 @@
   matcher "Bash" [user]
   command: scripts/guard.sh (if Bash(git push *)) (timeout
   30s)
-  Stop
+  Notification
   matcher "*" [user]
-  prompt: (see the settings file) - not run
+  prompt: Is it done? - not run
+  SubagentStop
+  matcher "*" [user]
+  prompt: Is it done?
+  agent: Do the tests pass?
+  http: http://127.0.0.1:8080/hooks
+  mcp_tool: memory: save
   Warning: user settings: Setup hooks never run: fdx has no
   --init and --maintenance options
   Warning: user settings: unknown hook event "FutureEvent"
   is ignored
-  Warning: user settings: a Stop hook does not run: fdx does
-  not run "prompt" hooks yet
-
+  Warning: user settings: a Notification hook does not run:
+  Notification has no "prompt" hooks
 
 ────────────────────────────────────────────────────────────
 > Try "how does this project work?"

@@ -574,6 +574,10 @@ static void settings_apply_hooks(Config *c, JVal *o, int source, HookSource hook
     JVal *off = j_obj_get(o, "disableAllHooks");
     if (settings_may(c, source, PROJECT_TRUSTED, off))
         c->hooks.disabled = j_as_bool(off, c->hooks.disabled);
+    /* both widen what an earlier file allowed */
+    JVal *urls = j_obj_get(o, "allowedHttpHookUrls"), *env = j_obj_get(o, "httpHookAllowedEnvVars");
+    hooks_parse_http_limits(&c->hooks, settings_may(c, source, PROJECT_TRUSTED, urls) ? urls : NULL,
+                            settings_may(c, source, PROJECT_TRUSTED, env) ? env : NULL);
     JVal *trust = j_obj_get(o, "trustProjectHooks");
     if (settings_may(c, source, PROJECT_TRUSTED, trust)) {
         int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;

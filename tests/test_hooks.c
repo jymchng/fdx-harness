@@ -288,6 +288,106 @@ static void test_answers(void) {
     done();
 }
 
+/* the services of a session, as the handlers that are no commands see them */
+static char asked[4096];
+static const char *answer;
+static int fake_mcp(void *ud, const char *server, const char *tool, const char *args,
+                    volatile int *stop, char **out, char *err, size_t errn) {
+    (void)ud; (void)stop;
+    snprintf(asked, sizeof asked, "%s/%s %s", server, tool, args);
+    if (answer) { *out = xstrdup(answer); return 0; }
+    snprintf(err, errn, "tool error");
+    return -1;
+}
+static int fake_judge(void *ud, int agent, const char *model, const char *prompt, const char *cwd,
+                      volatile int *stop, char **out, char *err, size_t errn) {
+    (void)ud; (void)cwd; (void)err; (void)errn;
+    snprintf(asked, sizeof asked, "%d %s %s", agent, model ? model : "-", prompt);
+    while (!answer && !*stop) msleep(5);
+    if (!answer) return -1;
+    *out = xstrdup(answer);
+    return 0;
+}
+
+static int serve(HookEvent ev, const char *handler, const char *says) {
+    static const HookServices sv = { fake_mcp, fake_judge, NULL };
+    char json[2048];
+    snprintf(json, sizeof json, "{@%s@:[{@hooks@:[%s]}]}", hook_event_name(ev), handler);
+    hooks_init(&hs);
+    load(json, HOOK_SRC_USER);
+    answer = says;
+    asked[0] = 0;
+    HookCall c = { .event = ev, .match = "Write", .cwd = dir, .services = &sv, .input = j_obj() };
+    JVal *in = j_obj();
+    j_obj_set(in, "file_path", j_str("/a \"b\""));
+    j_obj_set(c.input, "tool_input", in);
+    int rc = hooks_fire(&hs, &c, &o);
+    j_free(c.input);
+    return rc;
+}
+
+#define NO "{\"ok\": false, \"reason\": \"not yet\"}"
+static void test_other_types(void) {
+    HookEvent pre = HOOK_PRE_TOOL_USE;
+    const char *mcp = "{@type@:@mcp_tool@,@server@:@s@,@tool@:@t@,@input@:{@f@:[@x ${tool_input.file_path}@,3]}}";
+    CHECK(serve(pre, mcp, "{\"decision\":\"block\",\"reason\":\"found it\"}") == 1 && HAS(o.reason, "found it"));
+    CHECK(!strcmp(asked, "s/t {\"f\":[\"x /a \\\"b\\\"\",3]}"));
+    done();
+    CHECK(serve(pre, mcp, NULL) == 0 && o.failed == 1 && HAS(o.errors, "tool error"));
+    done();
+
+    CHECK(serve(pre, "{@type@:@prompt@,@prompt@:@Costs \\\\$1? $ARGUMENTS!@,@model@:@m@}", NO) == 1);
+    CHECK(!strncmp(asked, "0 m Costs $1? {\"tool_input\":", 28) && HAS(o.reason, "not yet") && o.stop);
+    done();
+    CHECK(serve(pre, "{@type@:@agent@,@prompt@:@Look@}", NO) == 1 && !o.stop && !strncmp(asked, "1 - Look\n\n{", 11));
+    done();
+    /* a yes is no permission */
+    CHECK(serve(pre, "{@type@:@prompt@,@prompt@:@p@}", "{\"ok\":true}") == 0 && o.decision == HOOK_NO_DECISION);
+    done();
+    CHECK(serve(HOOK_STOP, "{@type@:@prompt@,@prompt@:@p@}", NO) == 1 && !o.stop);
+    done();
+    CHECK(serve(HOOK_STOP, "{@type@:@prompt@,@prompt@:@p@}", "{\"ok\":false,\"reason\":\"r\",\"impossible\":true}") == 0);
+    done();
+    CHECK(serve(HOOK_POST_TOOL_USE_FAILURE, "{@type@:@prompt@,@prompt@:@p@}", NO) == 0 && HAS(o.feedback, "not yet"));
+    done();
+    CHECK(serve(HOOK_PERMISSION_REQUEST, "{@type@:@prompt@,@prompt@:@p@}", NO) == 0 && o.decision == HOOK_NO_DECISION);
+    done();
+    CHECK(serve(pre, "{@type@:@prompt@,@prompt@:@p@}", "no idea") == 0 && o.failed == 1 && HAS(o.errors, "no idea"));
+    done();
+    int64_t t0 = now_ms();
+    CHECK(serve(pre, "{@type@:@prompt@,@prompt@:@p@,@timeout@:1}", NULL) == 0 && HAS(o.errors, "timed out"));
+    CHECK(now_ms() - t0 < 4000);
+    done();
+
+    CHECK(serve(HOOK_PRE_SKILL_SHELL_COMMAND, "{@type@:@prompt@,@prompt@:@p@}", "{\"ok\":true}") == 1 && hs.nwarnings == 1);
+    CHECK(HAS(o.reason, "no \"prompt\" hook can decide") && !asked[0]);
+    done();
+
+    /* where a type has no place it is told, and does not run */
+    static const char *const BAD[] = {
+        "{@SessionStart@:[{@hooks@:[{@type@:@http@,@url@:@http://127.0.0.1:1/@}]}]}",
+        "{@Notification@:[{@hooks@:[{@type@:@prompt@,@prompt@:@p@}]}]}",
+        "{@PermissionRequest@:[{@hooks@:[{@type@:@agent@,@prompt@:@p@}]}]}",
+        "{@Stop@:[{@hooks@:[{@type@:@http@,@url@:@file:///etc/passwd@}]}]}",
+        "{@Stop@:[{@hooks@:[{@type@:@http@,@url@:@http://127.0.0.1:1/@,@headers@:{@a b@:@c@}}]}]}", NULL };
+    for (int i = 0; BAD[i]; i++) {
+        hooks_init(&hs);
+        load(BAD[i], HOOK_SRC_USER);
+        CHECK(hs.n == 1 && hs.h[0]->not_run && hs.nwarnings == 1);
+    }
+    hooks_init(&hs);
+    load("{@Stop@:[{@hooks@:[{@type@:@prompt@,@prompt@:@Done?@}]}]}", HOOK_SRC_USER);
+    Sb b; sb_init(&b);
+    hooks_describe(&hs, &b);
+    CHECK(HAS(b.s, " prompt: Done?") && !HAS(b.s, "prompt: prompt"));
+    sb_free(&b);
+    /* nobody there: a failure, not a block */
+    CHECK(serve(pre, "{@type@:@http@,@url@:@http://127.0.0.1:1/@}", NULL) == 0 && o.failed == 1 && HAS(o.errors, "127.0.0.1"));
+    done();
+    CHECK(serve(pre, "{@type@:@http@,@url@:@http://127.0.0.1:1/@,@onFailure@:@block@}", NULL) == 1);
+    done();
+}
+
 static void test_misbehaving(void) {
     /* 1: more input than a pipe holds, and a hook that never reads it */
     char *big = xmalloc(300001);
@@ -525,6 +625,7 @@ int main(void) {
     test_settings();
     test_exit_codes();
     test_answers();
+    test_other_types();
     test_misbehaving();
     test_side_by_side();
     test_fields();

@@ -1,5 +1,4 @@
-[1m[36m ▟██████▙  [39mfdx 4.0.142[0m
-[1m[36m █  ✻   █  [0m[90msession-07dd8503 ✓ · standin-1[39m
+[1m[36m █  ✻   █  [0m[90msession-26bfa75c ✓ · standin-1[39m
 [1m[36m ▜██████▛  [0;2m[90m/data/workspace/wt/tmp-fdx-362/cap/demo[0m
 
 [1m> [0mhello
@@ -12,18 +11,19 @@
 [2m[90m  PreToolUse[0m
 [2m[90m  matcher "Bash" [user][0m
 [2m[90m  command: scripts/guard.sh (if Bash(git push *)) (timeout 30s)[0m
-[2m[90m  Stop[0m
+[2m[90m  Notification[0m
 [2m[90m  matcher "*" [user][0m
-[2m[90m  prompt: (see the settings file) - not run[0m
+[2m[90m  prompt: Is it done? - not run[0m
+[2m[90m  SubagentStop[0m
+[2m[90m  matcher "*" [user][0m
+[2m[90m  prompt: Is it done?[0m
+[2m[90m  agent: Do the tests pass?[0m
+[2m[90m  http: http://127.0.0.1:8080/hooks[0m
+[2m[90m  mcp_tool: memory: save[0m
 [2m[90m  Warning: user settings: Setup hooks never run: fdx has no --init and --maintenance options[0m
 [2m[90m  Warning: user settings: unknown hook event "FutureEvent" is ignored[0m
-[2m[90m  Warning: user settings: a Stop hook does not run: fdx does not run "prompt" hooks yet[0m
+[2m[90m  Warning: user settings: a Notification hook does not run: Notification has no "prompt" hooks[0m
 [2m[90m  [0m
-
-
-
-
-
 [90m────────────────────────────────────────────────────────────────────────────────────────────────────
 [1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
 [90m────────────────────────────────────────────────────────────────────────────────────────────────────

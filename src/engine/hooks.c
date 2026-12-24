@@ -325,6 +325,11 @@ static const char *opt_str(const JVal *o, const char *key) {
     return s[0] ? s : NULL;
 }
 
+static void free_strv(char **v) {
+    for (size_t i = 0; v && v[i]; i++) free(v[i]);
+    free(v);
+}
+
 /* Takes a filled handler and gives back the kept one that is the same. */
 static const HookHandler *keep_handler(HookHandler *h) {
     pthread_mutex_lock(&g_mx);
@@ -339,17 +344,78 @@ static const HookHandler *keep_handler(HookHandler *h) {
     }
     pthread_mutex_unlock(&g_mx);
     if (h) {
-        free((char *)h->matcher); free((char *)h->type); free((char *)h->command);
-        free((char *)h->condition); free((char *)h->status_message);
-        free((char *)h->not_run); free((char *)h->key);
-        for (size_t i = 0; h->args && h->args[i]; i++) free(h->args[i]);
-        free((char **)h->args);
+        const char *const own[] = { h->matcher, h->type, h->command, h->condition, h->status_message,
+                                    h->not_run, h->key, h->url, h->server, h->tool, h->prompt, h->model };
+        for (size_t i = 0; i < sizeof own / sizeof own[0]; i++) free((char *)own[i]);
+        free_strv((char **)h->args);
+        free_strv((char **)h->headers);
+        free_strv((char **)h->allowed_env);
+        j_free((JVal *)h->input);
         free(h);
     }
     return k;
 }
 
 static char *dup_or_null(const char *s) { return s ? xstrdup(s) : NULL; }
+
+static char **dup_list(const JVal *list) {
+    if (!list || list->t != J_ARR) return NULL;
+    size_t n = j_arr_len(list);
+    char **v = xcalloc(n + 1, sizeof *v);
+    for (size_t i = 0; i < n; i++) v[i] = xstrdup(j_as_str(j_arr_get(list, i), ""));
+    return v;
+}
+
+/* {"Name": "value"} -> "Name: value"; NULL when a name is none */
+static char **header_list(const JVal *o) {
+    size_t n = o && o->t == J_OBJ ? o->n : 0;
+    char **v = xcalloc(n + 1, sizeof *v);
+    for (size_t i = 0; i < n; i++) {
+        const char *k = o->keys[i];
+        size_t len = strspn(k, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.");
+        if (!len || k[len]) { free_strv(v); return NULL; }
+        v[i] = xstrdupf("%s: %s", k, j_as_str(o->items[i], ""));
+    }
+    return v;
+}
+
+/* Events on which a model may judge */
+static int event_judged(HookEvent ev, int agent) {
+    switch (ev) {
+        case HOOK_PRE_TOOL_USE: case HOOK_POST_TOOL_USE: case HOOK_POST_TOOL_USE_FAILURE:
+        case HOOK_POST_TOOL_BATCH: case HOOK_STOP: case HOOK_SUBAGENT_STOP:
+        case HOOK_USER_PROMPT_SUBMIT: case HOOK_USER_PROMPT_EXPANSION:
+        case HOOK_PERMISSION_DENIED: case HOOK_TASK_CREATED: case HOOK_TASK_COMPLETED:
+        case HOOK_TEAMMATE_IDLE: return 1;
+        case HOOK_PERMISSION_REQUEST: return !agent;
+        default: return 0;
+    }
+}
+
+/* what a handler of this type cannot do without, or NULL */
+static const char *missing_field(const char *type, const JVal *o) {
+    if (!strcmp(type, "http")) return opt_str(o, "url") ? NULL : "url";
+    if (!strcmp(type, "mcp_tool")) return !opt_str(o, "server") ? "server" : opt_str(o, "tool") ? NULL : "tool";
+    if (!strcmp(type, "command")) return opt_str(o, "command") ? NULL : "command";
+    return opt_str(o, "prompt") ? NULL : "prompt";
+}
+
+static char *why_not_run(HookEvent ev, const HookHandler *h, const JVal *o) {
+    int agent = !strcmp(h->type, "agent");
+    if (!strcmp(h->type, "command"))
+        return !h->args && !strcmp(j_as_str(j_obj_get(o, "shell"), ""), "powershell")
+             ? xstrdup("it asks for PowerShell") : NULL;
+    if (ev == HOOK_SESSION_START && strcmp(h->type, "mcp_tool"))
+        return xstrdupf("SessionStart has no \"%s\" hooks", h->type);
+    if ((agent || !strcmp(h->type, "prompt")) && !event_judged(ev, agent) && ev != HOOK_PRE_SKILL_SHELL_COMMAND)
+        return xstrdupf("%s has no \"%s\" hooks", hook_event_name(ev), h->type);
+    if (!strcmp(h->type, "http")) {
+        if (strncmp(h->url, "http://", 7) && strncmp(h->url, "https://", 8))
+            return xstrdup("its \"url\" does not begin with http:// or https://");
+        if (!h->headers) return xstrdup("a name in its \"headers\" is no header name");
+    }
+    return NULL;
+}
 
 static void parse_handler(HookSet *hs, HookEvent ev, const char *matcher,
                           const JVal *o, HookSource src) {
@@ -373,8 +439,9 @@ static void parse_handler(HookSet *hs, HookEvent ev, const char *matcher,
         if (!one_of(o->keys[i], FIELDS))
             warn(hs, src, xstrdupf("%s: unknown hook field \"%.40s\" is ignored", en, o->keys[i]));
     int is_command = !strcmp(type, "command");
-    if (is_command && !opt_str(o, "command")) {
-        warn(hs, src, xstrdupf("%s: a command hook without \"command\" is ignored", en));
+    const char *missing = missing_field(type, o);
+    if (missing) {
+        warn(hs, src, xstrdupf("%s: a hook of the type \"%s\" without \"%s\" is ignored", en, type, missing));
         return;
     }
     if (hs->n >= FDX_HOOK_MAX) {
@@ -387,17 +454,25 @@ static void parse_handler(HookSet *hs, HookEvent ev, const char *matcher,
     h->matcher = xstrdup(matcher);
     h->type = xstrdup(type);
     h->command = xstrdup(j_as_str(j_obj_get(o, "command"), ""));
-    const JVal *args = j_obj_get(o, "args");
-    if (args && args->t == J_ARR) {
-        size_t n = j_arr_len(args);
-        char **v = xcalloc(n + 1, sizeof *v);
-        for (size_t i = 0; i < n; i++) v[i] = xstrdup(j_as_str(j_arr_get(args, i), ""));
-        h->args = v;
+    h->args = dup_list(j_obj_get(o, "args"));
+    h->url = dup_or_null(opt_str(o, "url"));
+    h->headers = header_list(j_obj_get(o, "headers"));
+    h->allowed_env = dup_list(j_obj_get(o, "allowedEnvVars"));
+    h->server = dup_or_null(opt_str(o, "server"));
+    h->tool = dup_or_null(opt_str(o, "tool"));
+    const JVal *input = j_obj_get(o, "input");
+    if (input && input->t == J_OBJ) {
+        char *d = j_dump(input);
+        h->input = j_parse(d, strlen(d));
+        free(d);
     }
+    h->prompt = dup_or_null(opt_str(o, "prompt"));
+    h->model = dup_or_null(opt_str(o, "model"));
+    h->continue_on_block = j_as_bool(j_obj_get(o, "continueOnBlock"), 0) || !strcmp(type, "agent");
     h->condition = dup_or_null(opt_str(o, "if"));
     h->status_message = dup_or_null(opt_str(o, "statusMessage"));
     h->timeout_seconds = hook_timeout(j_obj_get(o, "timeout"));
-    if (ev != HOOK_INTERRUPT) {
+    if (ev != HOOK_INTERRUPT && is_command) {
         h->async_rewake = j_as_bool(j_obj_get(o, "asyncRewake"), 0);
         h->async = h->async_rewake || j_as_bool(j_obj_get(o, "async"), 0);
     }
@@ -405,13 +480,11 @@ static void parse_handler(HookSet *hs, HookEvent ev, const char *matcher,
     h->block_on_failure = !strcmp(of, "block");
     if (!h->block_on_failure && strcmp(of, "continue"))
         warn(hs, src, xstrdupf("%s: \"onFailure\" is \"continue\" or \"block\", not \"%.40s\"", en, of));
-    const char *shell = j_as_str(j_obj_get(o, "shell"), "bash");
-    if (!is_command)
-        h->not_run = xstrdupf("fdx does not run \"%s\" hooks yet", type);
-    else if (!h->args && !strcmp(shell, "powershell"))
-        h->not_run = xstrdup("it asks for PowerShell");
+    h->not_run = why_not_run(ev, h, o);
     h->key = j_dump(o);
     if (h->not_run) warn(hs, src, xstrdupf("a %s hook does not run: %s", en, h->not_run));
+    if (h->prompt && ev == HOOK_PRE_SKILL_SHELL_COMMAND)
+        warn(hs, src, xstrdupf("a %s hook of type \"%s\" cannot run and blocks every command it matches", en, h->type));
     if (h->condition && !EVENTS[ev].tool)
         warn(hs, src, xstrdupf("a %s hook with \"if\" never runs: only tool events have one", en));
     hs->h[hs->n++] = keep_handler(h);
@@ -456,6 +529,20 @@ void hooks_parse(HookSet *hs, const JVal *hooks, HookSource src) {
         if (n && EVENTS[ev].never)
             warn(hs, src, xstrdupf("%s hooks never run: %s", name, EVENTS[ev].never));
     }
+}
+
+static void add_limits(const char **v, int *n, int *limited, const JVal *list) {
+    if (!list || list->t != J_ARR) return;
+    *limited = 1;
+    for (size_t i = 0; i < j_arr_len(list) && *n < FDX_HOOK_MAX_ALLOWED; i++) {
+        const char *s = j_as_str(j_arr_get(list, i), "");
+        if (s[0]) v[(*n)++] = intern(s);
+    }
+}
+
+void hooks_parse_http_limits(HookSet *hs, const JVal *urls, const JVal *env) {
+    add_limits(hs->http_urls, &hs->n_http_urls, &hs->http_urls_limited, urls);
+    add_limits(hs->http_env, &hs->n_http_env, &hs->http_env_limited, env);
 }
 
 int hooks_trusted(const HookSet *hs, HookSource src) {
@@ -606,6 +693,7 @@ typedef struct {
     int held;               /* something it started still has its stdout */
     char *start_error;      /* it never ran */
     char *out, *err;
+    int judged, ok, impossible;     /* a model's verdict; err has the reason */
 } Ran;
 
 static void ran_free(Ran *r) {
@@ -616,6 +704,7 @@ static void ran_free(Ran *r) {
 /* Hooks that run now, so that the end of the process can end them. */
 #define MAX_RUNNING 1024
 static pid_t g_running[MAX_RUNNING];
+static unsigned g_killed;               /* how often all were ended, under g_mx */
 
 static void note_running(pid_t pid, int on) {
     pthread_mutex_lock(&g_mx);
@@ -626,9 +715,17 @@ static void note_running(pid_t pid, int on) {
 
 void hooks_kill_all(void) {
     pthread_mutex_lock(&g_mx);
+    g_killed++;
     for (int i = 0; i < MAX_RUNNING; i++)
         if (g_running[i] > 0) kill(-g_running[i], SIGKILL);
     pthread_mutex_unlock(&g_mx);
+}
+
+static unsigned times_killed(void) {
+    pthread_mutex_lock(&g_mx);
+    unsigned n = g_killed;
+    pthread_mutex_unlock(&g_mx);
+    return n;
 }
 
 /* Keep credentials out of hook processes: the parent environment minus
@@ -667,11 +764,6 @@ static char **hook_env(const HookCall *call) {
     if (project) env[n++] = xstrdupf("CLAUDE_PROJECT_DIR=%s", project);
     if (call->env_file) env[n++] = xstrdupf("CLAUDE_ENV_FILE=%s", call->env_file);
     return env;
-}
-
-static void free_strv(char **v) {
-    for (size_t i = 0; v && v[i]; i++) free(v[i]);
-    free(v);
 }
 
 /* ${CLAUDE_PROJECT_DIR} in the exec form, where no shell expands it */
@@ -870,6 +962,276 @@ static void run_command(const HookHandler *h, const HookCall *call, const char *
     r->err = eb.s ? eb.s : xstrdup("");
 }
 
+/* ---- HTTP ---- */
+
+/* '*' stands for any text */
+static int wild(const char *p, const char *s) {
+    const char *star = NULL, *back = s;
+    while (*s) {
+        if (*p == '*') { star = p++; back = s; }
+        else if (*p == *s) { p++; s++; }
+        else if (star) { p = star + 1; s = ++back; }
+        else return 0;
+    }
+    while (*p == '*') p++;
+    return !*p;
+}
+
+static int listed(const char *const *v, size_t n, const char *s, int wildcard) {
+    for (size_t i = 0; i < n; i++) if (wildcard ? wild(v[i], s) : !strcmp(v[i], s)) return 1;
+    return 0;
+}
+
+/* $NAME and ${NAME} of a header, when the handler and the settings allow it */
+static char *header_value(const HookSet *hs, const HookHandler *h, const char *s) {
+    size_t nallowed = 0;
+    while (h->allowed_env && h->allowed_env[nallowed]) nallowed++;
+    Sb b; sb_init(&b);
+    while (*s) {
+        const char *name = s[0] == '$' ? s + 1 + (s[1] == '{') : NULL;
+        size_t n = 0;
+        while (name && (name[n] == '_' || isalnum((unsigned char)name[n]))) n++;
+        if (!n || isdigit((unsigned char)name[0]) || (s[1] == '{' && name[n] != '}')) {
+            if (*s != '\r' && *s != '\n') sb_addch(&b, *s);
+            s++;
+            continue;
+        }
+        char *var = xstrndup(name, n);
+        if (listed((const char *const *)h->allowed_env, nallowed, var, 0) &&
+            (!hs->http_env_limited || listed(hs->http_env, (size_t)hs->n_http_env, var, 0))) {
+            const char *v = getenv(var);
+            for (; v && *v; v++) if (*v != '\r' && *v != '\n') sb_addch(&b, *v);
+        }
+        free(var);
+        s = name + n + (s[1] == '{');
+    }
+    return b.s ? b.s : xstrdup("");
+}
+
+/* one line of a curl configuration file */
+static void curl_line(Sb *b, const char *key, const char *value) {
+    sb_addf(b, "%s = \"", key);
+    for (; *value; value++) {
+        if (*value == '"' || *value == '\\') sb_addch(b, '\\');
+        if (*value == '\n') sb_add(b, "\\n");
+        else sb_addch(b, *value);
+    }
+    sb_add(b, "\"\n");
+}
+
+/* POST the input with the host's curl. Address, headers and body go through its
+ * stdin: the arguments of a process are for everybody to read. */
+static void run_http(const HookSet *hs, const HookHandler *h, const HookCall *call,
+                     const char *payload, int64_t timeout_ms, Ran *r) {
+    if (hs->http_urls_limited && !listed(hs->http_urls, (size_t)hs->n_http_urls, h->url, 1)) {
+        r->start_error = xstrdup("\"allowedHttpHookUrls\" does not allow this address");
+        return;
+    }
+    static char *const ARGS[] = { "-q", "-sS", "-K", "-", NULL };
+    HookHandler curl = *h;
+    curl.command = "curl";
+    curl.args = ARGS;
+    Sb b; sb_init(&b);
+    curl_line(&b, "url", h->url);
+    sb_add(&b, "globoff\nproto = \"=http,https\"\n");
+    curl_line(&b, "write-out", "\n%{http_code}");
+    curl_line(&b, "header", "Content-Type: application/json");
+    curl_line(&b, "header", "Expect:");
+    for (size_t i = 0; h->headers[i]; i++) {
+        char *v = header_value(hs, h, h->headers[i]);
+        curl_line(&b, "header", v);
+        free(v);
+    }
+    curl_line(&b, "data-binary", payload);
+    run_command(&curl, call, b.s, timeout_ms, r);
+    sb_free(&b);
+    if (r->start_error || r->timed_out || r->cancelled) return;
+    char *mark = strrchr(r->out, '\n');
+    int status = mark ? atoi(mark + 1) : 0;
+    if (mark) *mark = 0;
+    const char *body = r->out + strspn(r->out, " \t\r\n");
+    if (r->exit_code == 0 && status >= 200 && status < 300 && (!*body || *body == '{')) return;
+    if (r->exit_code == 0) {
+        free(r->err);
+        r->err = status >= 200 && status < 300 ? xstrdupf("HTTP %d with a body that is not JSON", status)
+                                                : xstrdupf("HTTP %d", status);
+    }
+    r->exit_code = 1;           /* 2 has a meaning only for commands */
+    free(r->out);
+    r->out = xstrdup("");
+}
+
+/* ---- MCP tools and models ---- */
+
+/* A call into the session that ends early when *stop is set. It has a thread
+ * of its own so that this one can watch the time. */
+typedef struct {
+    const HookHandler *h;
+    const HookCall *call;
+    char *text;                 /* arguments or prompt */
+    volatile int stop, done;
+    int rc;
+    char *out, err[512];
+} Service;
+
+static void *service_main(void *arg) {
+    Service *s = arg;
+    const HookServices *sv = s->call->services;
+    s->rc = !strcmp(s->h->type, "mcp_tool")
+          ? sv->mcp(sv->ud, s->h->server, s->h->tool, s->text, &s->stop, &s->out, s->err, sizeof s->err)
+          : sv->judge(sv->ud, !strcmp(s->h->type, "agent"), s->h->model, s->text, s->call->cwd,
+                      &s->stop, &s->out, s->err, sizeof s->err);
+    __atomic_store_n(&s->done, 1, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+static void run_service(const HookHandler *h, const HookCall *call, char *text,
+                        int64_t timeout_ms, Ran *r) {
+    Service s = { .h = h, .call = call, .text = text };
+    pthread_t th;
+    if (!call->services) r->start_error = xstrdup("it needs a session");
+    else if (pthread_create(&th, NULL, service_main, &s) != 0) r->start_error = xstrdup("no thread for it");
+    if (r->start_error) return;
+    unsigned killed = times_killed();
+    int64_t deadline = now_ms() + timeout_ms;
+    while (!__atomic_load_n(&s.done, __ATOMIC_ACQUIRE)) {
+        if (!s.stop) {
+            r->timed_out = now_ms() >= deadline;
+            r->cancelled = (call->cancel && *call->cancel) || times_killed() != killed;
+            s.stop = r->timed_out || r->cancelled;
+        }
+        msleep(10);
+    }
+    pthread_join(th, NULL);
+    r->exit_code = s.rc != 0;
+    r->out = s.out ? s.out : xstrdup("");
+    r->err = xstrdup(s.err);
+}
+
+/* "${tool_input.file_path}" in the strings of an MCP tool's arguments */
+static char *from_input(const JVal *input, const char *s) {
+    Sb b; sb_init(&b);
+    sb_add(&b, "");
+    for (const char *at; (at = strstr(s, "${")) && strchr(at, '}'); ) {
+        sb_addn(&b, s, (size_t)(at - s));
+        const char *end = strchr(at, '}');
+        char *path = xstrndup(at + 2, (size_t)(end - at - 2)), *save = NULL;
+        const JVal *v = input;
+        for (char *k = strtok_r(path, ".", &save); k && v; k = strtok_r(NULL, ".", &save))
+            v = v->t == J_OBJ ? j_obj_get(v, k) : v->t == J_ARR ? j_arr_get(v, (size_t)atoi(k)) : NULL;
+        if (v && v->t == J_STR) sb_add(&b, v->str);
+        else if (v) { char *d = j_dump(v); sb_add(&b, d); free(d); }
+        free(path);
+        s = end + 1;
+    }
+    sb_add(&b, s);
+    return b.s;
+}
+
+static JVal *fill_in(const JVal *v, const JVal *input) {
+    if (v->t == J_STR) {
+        char *s = from_input(input, v->str);
+        JVal *o = j_str(s);
+        free(s);
+        return o;
+    }
+    if (v->t == J_OBJ) {
+        JVal *o = j_obj();
+        for (size_t i = 0; i < v->n; i++) j_obj_set(o, v->keys[i], fill_in(v->items[i], input));
+        return o;
+    }
+    if (v->t == J_ARR) {
+        JVal *o = j_arr();
+        for (size_t i = 0; i < v->n; i++) j_arr_add(o, fill_in(v->items[i], input));
+        return o;
+    }
+    char *d = j_dump(v);
+    JVal *o = j_parse(d, strlen(d));
+    free(d);
+    return o;
+}
+
+static void run_mcp(const HookHandler *h, const HookCall *call, const char *payload,
+                    int64_t timeout_ms, Ran *r) {
+    JVal *in = j_parse(payload, strlen(payload)), *args = h->input ? fill_in(h->input, in) : j_obj();
+    char *text = j_dump(args);
+    run_service(h, call, text, timeout_ms, r);
+    free(text);
+    j_free(args);
+    j_free(in);
+}
+
+/* The prompt with the input in the place of $ARGUMENTS, or behind it. A
+ * backslash keeps a dollar sign. */
+static char *judge_prompt(const char *p, const char *payload) {
+    static const char VAR[] = "$ARGUMENTS";
+    Sb b; sb_init(&b);
+    int used = 0;
+    while (*p) {
+        if (p[0] == '\\' && p[1] == '$') { sb_addch(&b, '$'); p += 2; }
+        else if (!strncmp(p, VAR, sizeof VAR - 1)) { sb_add(&b, payload); p += sizeof VAR - 1; used = 1; }
+        else sb_addch(&b, *p++);
+    }
+    if (!used) sb_addf(&b, "\n\n%s", payload);
+    return b.s;
+}
+
+#define MAX_JUDGES 12
+static int g_judges;                    /* under g_mx */
+
+static int judge_slot(int on) {
+    pthread_mutex_lock(&g_mx);
+    int ok = !on || g_judges < MAX_JUDGES;
+    if (ok) g_judges += on ? 1 : -1;
+    pthread_mutex_unlock(&g_mx);
+    return ok;
+}
+
+static void run_judge(const HookHandler *h, const HookCall *call, const char *payload,
+                      int64_t timeout_ms, Ran *r) {
+    if (call->event == HOOK_PRE_SKILL_SHELL_COMMAND) {
+        r->start_error = xstrdupf("no \"%s\" hook can decide about the command of a skill", h->type);
+        return;
+    }
+    int64_t end = now_ms() + timeout_ms;
+    while (!judge_slot(1)) {
+        if (call->cancel && *call->cancel) { r->cancelled = 1; return; }
+        if (now_ms() >= end) { r->timed_out = 1; return; }
+        msleep(20);
+    }
+    char *text = judge_prompt(h->prompt, payload);
+    run_service(h, call, text, end - now_ms(), r);
+    free(text);
+    judge_slot(0);
+    if (r->start_error || r->timed_out || r->cancelled || r->exit_code) return;
+    /* models like to put words or a fence around it */
+    const char *from = strchr(r->out, '{'), *to = strrchr(r->out, '}');
+    JVal *v = from && to > from ? j_parse(from, (size_t)(to - from + 1)) : NULL;
+    const JVal *ok = v && v->t == J_OBJ ? j_obj_get(v, "ok") : NULL;
+    if (ok && ok->t == J_BOOL) {
+        r->judged = 1;
+        r->ok = j_as_bool(ok, 0);
+        r->impossible = j_as_bool(j_obj_get(v, "impossible"), 0);
+        free(r->err);
+        r->err = xstrdup(j_as_str(j_obj_get(v, "reason"), ""));
+    } else {
+        r->exit_code = 1;
+        free(r->err);
+        r->err = xstrdupf("the model did not answer with {\"ok\": ...}: %.200s", r->out);
+    }
+    j_free(v);
+    free(r->out);
+    r->out = xstrdup("");
+}
+
+static void run_handler(const HookSet *hs, const HookHandler *h, const HookCall *call,
+                        const char *payload, int64_t timeout_ms, Ran *r) {
+    if (!strcmp(h->type, "http")) run_http(hs, h, call, payload, timeout_ms, r);
+    else if (!strcmp(h->type, "mcp_tool")) run_mcp(h, call, payload, timeout_ms, r);
+    else if (strcmp(h->type, "command")) run_judge(h, call, payload, timeout_ms, r);
+    else run_command(h, call, payload, timeout_ms, r);
+}
+
 /* ------------------------------------------------------------------ */
 /* reading the answer                                                 */
 /* ------------------------------------------------------------------ */
@@ -984,6 +1346,9 @@ static char *hook_label(const HookCall *call) {
 }
 
 static char *handler_text(const HookHandler *h) {
+    if (h->url) return xstrdup(h->url);
+    if (h->tool) return xstrdupf("%s: %s", h->server, h->tool);
+    if (h->prompt) return xstrdupf("%s: %.80s%s", h->type, h->prompt, strlen(h->prompt) > 80 ? "..." : "");
     Sb b; sb_init(&b);
     sb_add(&b, h->command);
     for (size_t i = 0; h->args && h->args[i]; i++) sb_addf(&b, " %s", h->args[i]);
@@ -1051,9 +1416,22 @@ static void take_specific(HookOutcome *o, const HookCall *call, JVal *s) {
 }
 
 /* What the hook did, put together with what the others did. */
+/* A model said no: {"ok": false, "reason": ...} */
+static void digest_verdict(HookOutcome *o, HookEvent ev, const HookHandler *h, const Ran *r) {
+    const char *why = r->err[0] ? r->err : "a hook that asks a model said no";
+    if (r->ok || ev == HOOK_PERMISSION_REQUEST) return;
+    if ((ev == HOOK_STOP || ev == HOOK_SUBAGENT_STOP) && r->impossible) return;
+    if ((ev == HOOK_PRE_TOOL_USE || ev == HOOK_POST_TOOL_USE) && !h->continue_on_block) {
+        o->stop = 1;
+        append_line(&o->stop_reason, why);
+    }
+    refuse(o, ev, why, NULL);
+}
+
 static void digest(HookOutcome *o, const HookCall *call, const HookHandler *h, Ran *r) {
     HookEvent ev = call->event;
     if (r->cancelled) { o->ran++; return; }
+    if (r->judged) { o->ran++; digest_verdict(o, call->event, h, r); return; }
     char *label = hook_label(call), *cmd = handler_text(h);
     char *err = trimmed(r->err), *bad = NULL;
     /* the path of the new worktree is no JSON, and may look like anything */
@@ -1073,7 +1451,7 @@ static void digest(HookOutcome *o, const HookCall *call, const HookHandler *h, R
 
     if (failed) {
         o->failed++;
-        if ((h->block_on_failure && !lenient) || (r->timed_out && ev == HOOK_PRE_MODEL_SWITCH) ||
+        if ((h->block_on_failure && !lenient) || (h->prompt && ev == HOOK_PRE_SKILL_SHELL_COMMAND) || (r->timed_out && ev == HOOK_PRE_MODEL_SWITCH) ||
             ev == HOOK_WORKTREE_CREATE) {
             char *why = xstrdupf("%s hook error: [%s]: %s%s%s%s", label, cmd, what,
                                  h->block_on_failure ? "; blocking because onFailure is \"block\"" : "",
@@ -1181,6 +1559,8 @@ static int64_t handler_timeout_ms(const HookHandler *h) {
         return own < 60000 ? own : 60000;
     }
     if (own) return own;
+    if (!strcmp(h->type, "prompt")) return 30000;
+    if (!strcmp(h->type, "agent")) return 60000;
     return (int64_t)(EVENTS[h->event].timeout ? EVENTS[h->event].timeout : FDX_HOOK_DEFAULT_TIMEOUT) * 1000;
 }
 
@@ -1264,12 +1644,13 @@ typedef struct {
     const HookCall *call;
     const char *payload;
     int64_t timeout_ms;
+    const HookSet *hs;
     Ran r;
 } Slot;
 
 static void *slot_main(void *arg) {
     Slot *s = arg;
-    run_command(s->h, s->call, s->payload, s->timeout_ms, &s->r);
+    run_handler(s->hs, s->h, s->call, s->payload, s->timeout_ms, &s->r);
     return NULL;
 }
 
@@ -1318,7 +1699,7 @@ int hooks_fire(const HookSet *hs, const HookCall *call, HookOutcome *out) {
     for (size_t i = 0; i < n; i++) {
         if (v[i]->async) { start_async(v[i], call, payload); continue; }
         slot[waits++] = (Slot){ .h = v[i], .call = call, .payload = payload,
-                                .timeout_ms = handler_timeout_ms(v[i]) };
+                                .timeout_ms = handler_timeout_ms(v[i]), .hs = hs };
     }
     size_t started = 0;
     while (started + 1 < waits && pthread_create(&th[started], NULL, slot_main, &slot[started]) == 0)
@@ -1394,7 +1775,8 @@ void hooks_describe(const HookSet *hs, Sb *out) {
                         hook_source_str(h->source), trusted ? "" : " - untrusted, not run");
             last = h;
             char *cmd = handler_text(h);
-            sb_addf(out, "      %s: %s", h->type, *cmd ? cmd : "(see the settings file)");
+            sb_addf(out, "      %s: %s", h->type,
+                    !*cmd ? "(see the settings file)" : h->prompt ? cmd + strlen(h->type) + 2 : cmd);
             free(cmd);
             if (h->condition) sb_addf(out, " (if %s)", h->condition);
             if (h->timeout_seconds > 0) sb_addf(out, " (timeout %ds)", h->timeout_seconds);

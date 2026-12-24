@@ -89,6 +89,12 @@ typedef struct AgentOps {
        model sent it; NULL when there is none. For the permission rules. */
     const JVal *input;
 
+    /* Optional: a side question. `system` stands in for the prompt of a coding
+       agent, only the tools named in `only_tools` (NULL-terminated) are
+       offered. */
+    const char *system;
+    const char *const *only_tools;
+
     volatile int *cancel;
     const char *root; /* project root */
 } AgentOps;
