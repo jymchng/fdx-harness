@@ -1,0 +1,24 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.148[0m
+[1m[36m █  ✻   █  [0m[90msession-a16d900b ✓ · stand-in-1[39m
+[1m[36m ▜██████▛  [0;2m[90m/work[0m
+
+[1m> [0mcall: Agent {"description":"review it","prompt":"look at
+  a.c","subagent_type":"code-reviewer"}
+
+[1m[36m● [0mI look first.
+[1m[36m⏺ [39mSpawning subagent code-reviewer · review it[0;2m[32m  ✓[0m
+[2m[90m  ⎿ not supported, without effect: effort[0m
+
+● answer to <spawned code-reviewer-2 (workspace shared) -
+  running in the background; use wait_agent to collect its
+  result>
+
+
+
+
+[36m  ❯ [90m*[39m [1mcode-reviewer (agen…[0m  Reviews changes for bugs.
+[90m    +[39m .claude/agents/code…  [2m[90mfile[0m
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0m@code-rev[7m [0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab...

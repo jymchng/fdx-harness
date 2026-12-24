@@ -111,6 +111,9 @@ was allowed.
 - **`--max-turns N`** (with `-p`) counts the answers of the model to one message:
   each one with tool calls, and the final text. `--max-turns 1` is enough for an
   answer without tools. At the limit the run ends with exit code 1.
+- **`--agent NAME`** gives the session the prompt, tools and model of an agent;
+  **`--agents JSON`** defines agents for this run, with `-p` also from a file
+  ([Subagents](subagents.md)).
 - **`--fallback-model a,b`** (setting: `fallbackModel`, a list) names up to three
   models. When the model answers with a server error (5xx, after the usual
   retries) or is not there (404), the next one answers instead, for this prompt;

@@ -47,6 +47,9 @@ static inline const char *perm_agent_role(const char *t) {
         if (!strcasecmp(t ? t : "", ROLES[i][0])) return ROLES[i][1];
     return t;
 }
+/* Names, one on a line, that perm_rule_problem() accepts in Agent(NAME) besides
+ * the built-in ones. Set before the rules are checked. */
+void perm_agent_types(const char *names);
 /* 1 when the Cd rules keep /cd from going to `target`. */
 int perm_cd_refused(const Config *cfg, const char *root, const char *target);
 /* 1 when a rule of this list ("deny", "ask", "allow") is not understood; why

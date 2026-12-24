@@ -472,6 +472,8 @@ void app_add_start_dirs(App *ap, TuiSession *t);
 void app_choose_model(Config *c, const char *spec);
 /* /doctor and `fdx doctor`: one finding per line, no newline at the end */
 void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *runtime_dir, int sessions);
+/* The agents of a project's and the person's own files, and what is wrong with them. */
+void app_doctor_agents(Sb *b, const char *project, int level);
 /* the resume picker with a filter already typed */
 void app_open_resume_picker_for(App *ap, const char *name);
 int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt);

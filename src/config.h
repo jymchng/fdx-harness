@@ -208,6 +208,7 @@ typedef struct Config {
 
     /* what the project's own settings files may do (PROJECT_*), and how many
      * of their keys were left out because of it */
+    char agent[257];                 /* "agent": what a session runs as, or "" */
     int project_level;
     int print_mode;                /* the session of an `fdx -p`: nobody to ask. Set before config_load_settings() */
     int skill_shell_off;           /* disableSkillShellExecution */

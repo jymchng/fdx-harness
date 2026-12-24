@@ -42,6 +42,8 @@ int run_options_set(const char *json) {
         n.max_budget = j_as_num(j_obj_get(n.doc, "maxBudgetUsd"), 0);
         n.schema = j_obj_get(n.doc, "jsonSchema");
         n.fallback = j_obj_get(n.doc, "fallbackModel");
+        n.agents = j_obj_get(n.doc, "agents");
+        n.agent = text_of(n.doc, "agent");
         n.no_save = j_as_bool(j_obj_get(n.doc, "noSave"), 0);
     }
     free(G.text);

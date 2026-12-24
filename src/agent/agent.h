@@ -8,6 +8,7 @@
 #include "conversation.h"
 #include "input.h"
 #include "permissions.h"
+#include "agents.h"
 
 typedef enum { AG_IDLE, AG_WORKING, AG_WAITING, AG_DONE, AG_FAILED, AG_STOPPED } AgentStatus;
 
@@ -34,6 +35,10 @@ typedef enum {
 } AgentMode;
 const char *agent_mode_str(AgentMode m);   /* Claude Code name: "plan", ... */
 int agent_mode_from_str(const char *s, AgentMode *out);
+/* The mode of a subagent whose own is `own` (AgentMode, or -1 for none) under
+ * an agent in mode `parent`: only Manual and don't-ask leave it a choice, and
+ * it never gets one that asks nobody. */
+AgentMode agent_mode_under(AgentMode parent, int own);
 
 /* agent roles (Execution Engine PRD 3.2 B) */
 typedef enum {
@@ -114,6 +119,11 @@ typedef struct Agent {
     int parent_id;         /* id of the spawning agent (0 = root) */
     int delegation_depth;  /* 0 = root, 1 = direct subagent, ... */
     AgentMode mode;        /* permission mode (guarded by mx); plan = read-only */
+    int own_mode;          /* permissionMode of its kind, or that of the agent above; -1 none */
+    AgentDef *def;         /* its kind from a file, --agents or built in; NULL = the role alone.
+                            * Set before its thread starts, then only read. */
+    char *model;           /* its own model, or NULL: the session's (like def) */
+    int skills_due;        /* the skills of its kind still have to go into its first prompt */
     /* lifecycle hooks (agent_hooks.h) */
     char prompt_id[48];    /* of the prompt being worked on */
     char *hook_context;    /* what hooks have for the next request (guarded by mx) */
@@ -122,6 +132,9 @@ typedef struct Agent {
                             * person, 2 as a message to the model */
     char *skill_paths;     /* "\nname\n...": skills with paths: that a used file made available */
 } Agent;
+
+/* The name of its kind: "Explore", "code-reviewer", or the role. */
+const char *agent_kind(const Agent *a);
 
 typedef struct AgentMgr {
     Agent **a; size_t n, cap;  /* pointer-stable: agents live on the heap */

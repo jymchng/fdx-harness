@@ -126,6 +126,14 @@ typedef struct AgentOps {
        conversation holds from message `from` on. */
     void (*compacted)(void *ud, const char *summary, int from);
 
+    /* Optional: the kind of agent. Its own system prompt (NULL: fdx's), without
+       the memory files or with them, whether it may use a tool, and the kinds
+       of agents it may start: [{"name", "description"}], owned. */
+    const char *agent_prompt;
+    int no_memory;
+    int (*offered)(void *ud, const char *tool);
+    JVal *(*agent_kinds)(void *ud);
+
     volatile int *cancel;
     const char *root; /* project root */
 } AgentOps;

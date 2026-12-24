@@ -157,6 +157,12 @@ static void test_run_options(void) {
     CHECK(parse("--mcp-config", "a.json", "b.json", "--strict-mcp-config", "hi") == 0);
     CHECK(A.nmcp_config == 2 && A.strict_mcp && same(A.prompt, "hi"));
     CHECK(parse("--mcp-config") == 2);
+    CHECK(parse("--agent", "helper", "hi") == 0 && same(A.agent, "helper") && same(A.prompt, "hi"));
+    CHECK(parse("--agent") == 2);
+    CHECK(parse("--agents", "{\"a\":{\"prompt\":\"p\"}}") == 0 && cli_run_options(&A) == 1);
+    CHECK(parse("--agents", "/no/such") == 0 && cli_run_options(&A) == 1);
+    CHECK(parse("--agents", "{\"a\":{\"description\":\"d\",\"prompt\":\"p\"}}", "--agent", "a") == 0);
+    CHECK(cli_run_options(&A) == 0 && j_obj_get(run_options()->agents, "a") && same(run_options()->agent, "a"));
 
     /* the parts are checked before anything starts */
     CHECK(parse("--settings", "{\"model\":\"m\"}", "--tools", "Bash, Read", "--setting-sources", "user,local",

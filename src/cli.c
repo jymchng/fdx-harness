@@ -8,6 +8,7 @@
 #include "cli.h"
 #include "ux.h"
 #include "runopts.h"
+#include "agents.h"
 #include "agent/json_schema.h"
 
 #include <ctype.h>
@@ -36,7 +37,7 @@ enum {
     O_INPUT_FORMAT, O_MAX_TURNS, O_ALLOWED, O_DISALLOWED, O_VERBOSE, O_ADD_DIR,
     O_SYSTEM, O_SYSTEM_FILE, O_APPEND, O_APPEND_FILE, O_SNAPSHOT, O_SETTINGS, O_SOURCES,
     O_MCP, O_STRICT_MCP, O_TOOLS, O_NO_COMMANDS, O_BARE,
-    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_COUNT
+    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_AGENT, O_AGENTS, O_COUNT
 };
 
 typedef struct {
@@ -81,6 +82,8 @@ static const Option OPTIONS[] = {
     { O_SCHEMA,            "--json-schema",       NULL,                ARG_VALUE,    IN_PRINT },
     { O_PARTIAL,           "--include-partial-messages", NULL,         ARG_NONE,     IN_PRINT },
     { O_NO_SAVE,           "--no-session-persistence", NULL,           ARG_NONE,     IN_PRINT },
+    { O_AGENT,             "--agent",             NULL,                ARG_VALUE,    IN_ALL },
+    { O_AGENTS,            "--agents",            NULL,                ARG_VALUE,    IN_ALL },
     { O_FALLBACK,          "--fallback-model",    NULL,                ARG_VALUE,    IN_ALL },
 };
 #define N_OPTIONS (sizeof OPTIONS / sizeof *OPTIONS)
@@ -96,7 +99,6 @@ static const struct { const char *name; int limits; } NOT_YET[] = {
     { "--append-subagent-system-prompt", 0 },
     { "--append-subagent-system-prompt-file", 0 },
     { "--exclude-dynamic-system-prompt-sections", 0 },
-    { "--agent", 0 }, { "--agents", 0 },
     { "--advisor", 0 }, { "--allow-account-switch", 0 },
     { "--allow-dangerously-skip-permissions", 0 }, { "--autocompact", 0 },
     { "--ax-screen-reader", 0 }, { "--betas", 0 }, { "--bg", 0 }, { "--background", 0 },
@@ -224,6 +226,8 @@ static int set_option(CliArgs *a, const Option *o, const char *v) {
         case O_SCHEMA:           a->json_schema = v; break;
         case O_FALLBACK:         a->fallback = v; break;
         case O_PARTIAL:          a->partial = 1; break;
+        case O_AGENT:            a->agent = v; break;
+        case O_AGENTS:           a->agents = v; break;
         case O_NO_SAVE:          a->no_save = 1; break;
         case O_BUDGET: {
             char *end = NULL;
@@ -486,6 +490,53 @@ static JVal *schema_value(const char *v) {
     return NULL;
 }
 
+/* "Error: ..." and one line for each problem, at most 20. NULL = said why. */
+static JVal *agents_value(const CliArgs *a) {
+    const char *v = a->agents;
+    while (isspace((unsigned char)*v)) v++;
+    JVal *o = j_parse(v, strlen(v));
+    if (!o && *v != '{') {
+        if (!a->print) {
+            fprintf(stderr, "Error: --agents takes a JSON object, or a file path only with --print (-p)\n");
+            return NULL;
+        }
+        char why[200] = "";
+        char *text = fs_exists(a->agents) ? run_read_file(a->agents, 32u << 20, why, sizeof why) : NULL;
+        if (!text) {
+            if (*why) fprintf(stderr, "Error: --agents file %s: %s\n", a->agents, why);
+            else fprintf(stderr, "Error: --agents file not found: %s\n", a->agents);
+            return NULL;
+        }
+        o = j_parse(text, strlen(text));
+        free(text);
+    }
+    if (!o) {
+        fprintf(stderr, "Error: Invalid --agents configuration:\ninvalid JSON: it cannot be read\n");
+        return NULL;
+    }
+    Sb bad, warn;
+    sb_init(&bad);
+    sb_init(&warn);
+    int n = agents_check_json(o, &bad, &warn);
+    if (n) {
+        fprintf(stderr, "Error: Invalid --agents configuration:\n");
+        const char *p = bad.s;
+        for (int i = 0; i < n && i < 20; i++) {
+            int len = (int)strcspn(p, "\n");
+            fprintf(stderr, "%.*s\n", len, p);
+            p += len + 1;
+        }
+        if (n > 20) fprintf(stderr, "…and %d more\n", n - 20);
+        j_free(o);
+        o = NULL;
+    } else if (warn.len) {
+        fprintf(stderr, "fdx: warning: --agents: not supported, without effect:\n%s", warn.s);
+    }
+    sb_free(&bad);
+    sb_free(&warn);
+    return o;
+}
+
 int cli_run_options(const CliArgs *a) {
     JVal *doc = j_obj();
     int rc = prompt_text(doc, "system", "--system-prompt-file", a->system_file, a->system);
@@ -527,6 +578,12 @@ int cli_run_options(const CliArgs *a) {
         for (char *s; (s = next_part(&p)); free(s)) j_arr_add(list, j_str(s));
         j_obj_set(doc, "fallbackModel", list);
     }
+    if (!rc && a->agents) {
+        JVal *o = agents_value(a);
+        if (o) j_obj_set(doc, "agents", o);
+        else rc = 1;
+    }
+    if (a->agent) j_obj_set(doc, "agent", j_str(a->agent));
     if (a->max_budget > 0) j_obj_set(doc, "maxBudgetUsd", j_num(a->max_budget));
     if (a->no_save) j_obj_set(doc, "noSave", j_bool(1));
     if (a->strict_mcp) j_obj_set(doc, "strictMcp", j_bool(1));

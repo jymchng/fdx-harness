@@ -1,0 +1,24 @@
+ ▟██████▙  fdx 4.0.148
+ █  ✻   █  session-a16d900b ✓ · stand-in-1
+ ▜██████▛  /work
+
+> call: Agent {"description":"review it","prompt":"look at
+  a.c","subagent_type":"code-reviewer"}
+
+● I look first.
+⏺ Spawning subagent code-reviewer · review it  ✓
+  ⎿ not supported, without effect: effort
+
+● answer to <spawned code-reviewer-2 (workspace shared) -
+  running in the background; use wait_agent to collect its
+  result>
+
+
+
+
+  ❯ * code-reviewer (agen…  Reviews changes for bugs.
+    + .claude/agents/code…  file
+────────────────────────────────────────────────────────────
+> @code-rev
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab...

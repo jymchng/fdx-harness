@@ -370,6 +370,9 @@ typedef struct Engine {
     const char *start_source;
     int named;                  /* the title is one that somebody chose */
     int print_mode;             /* `fdx -p`: nobody looks at the transcript */
+    char *initial_prompt;       /* of the agent the session runs as: goes in front of the first
+                                 * prompt, taken by the primary agent's thread */
+    char *agent;                /* the name of that agent, kept with the conversation, or NULL */
     int hooks_untrusted_told;   /* the user knows that project hooks stay off */
 
     TaskBoard board;
@@ -446,6 +449,9 @@ int  engine_agent_create(Engine *e, const char *role, const char *task,
  * parent-child link and starts it; returns immediately with the agent name.
  * The child inherits (never exceeds) the parent's capabilities and the
  * delegation depth is bounded by [agents] max_delegation_depth. */
+/* The model that a skill or a kind of agent names, as the provider of the session
+ * knows it (malloc'd), or NULL with why: another provider's cannot answer. */
+char *engine_model_for(const Config *cfg, const char *spec, char *why, size_t whyn);
 int  engine_agent_spawn(Engine *e, Agent *parent, const char *prompt,
                         const char *role, const char *label,
                         char *name_out, size_t n, char *err, size_t errn);
@@ -453,6 +459,8 @@ int  engine_agent_spawn(Engine *e, Agent *parent, const char *prompt,
 int  engine_agent_spawn_item(Engine *e, Agent *parent, const JVal *item,
                              const char *role, const char *label,
                              char *name_out, size_t n, char *err, size_t errn);
+/* `role` is a kind of agent (agents.h), one of the seven roles or "" (coder).
+ * What the kind asks for and does not get is said in agent->def->problems. */
 /* wait for a subagent (name, numeric id, or "all" = the caller's children)
  * and retrieve its status + last result message. timeout_ms 0 = poll only.
  * Returns 0 with *out filled (malloc'd) or -1 on error. */
@@ -482,6 +490,8 @@ void  epersist_save(Engine *e);
 int   epersist_load(Engine *e);
 /* What a fork takes along: the todos, and the permission mode except plan mode. */
 void  epersist_copy_terms(const char *project, const char *from, const char *to);
+/* The agent a saved session ran as (--agent), malloc'd, or NULL. */
+char *epersist_agent(const char *project, const char *id);
 void  epersist_log_event(EPersist *p, long seq, const char *event, const char *json);
 void  epersist_log_tool(EPersist *p, ToolInv *inv);
 long  epersist_last_seq(EPersist *p);

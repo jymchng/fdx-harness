@@ -1,0 +1,24 @@
+ ▟██████▙  fdx 4.0.148
+ █  ✻   █  session-fdbacdcd ✓ · stand-in-1
+ ▜██████▛  /work
+
+⏺ Agent 'code-reviewer': not supported, without effect: effo
+> who are you
+
+● answer to <who are you>
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

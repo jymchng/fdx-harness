@@ -74,6 +74,14 @@ int agent_mode_from_str(const char *s, AgentMode *out) {
     return -1;
 }
 
+AgentMode agent_mode_under(AgentMode parent, int own) {
+    if (own < 0 || (parent != AGM_MANUAL && parent != AGM_DONT_ASK)) return parent;
+    /* fdx has nobody who checks the calls of auto mode */
+    return own == AGM_BYPASS || own == AGM_AUTO ? parent : (AgentMode)own;
+}
+
+const char *agent_kind(const Agent *a) { return a->def ? a->def->name : agent_role_str(a->role); }
+
 void mgr_init(AgentMgr *m, const char *root, const struct Config *cfg) {
     memset(m, 0, sizeof *m);
     m->root = xstrdup(root);
@@ -110,7 +118,7 @@ void mgr_set_mode(AgentMgr *m, AgentMode mode) {
     pthread_mutex_unlock(&m->mode_mx);
     for (size_t i = 0; i < m->n; i++) {
         pthread_mutex_lock(&m->a[i]->mx);
-        m->a[i]->mode = mode;
+        m->a[i]->mode = agent_mode_under(mode, m->a[i]->own_mode);
         pthread_mutex_unlock(&m->a[i]->mx);
     }
 }
@@ -128,6 +136,8 @@ void agent_free(Agent *a) {
     free(a->op);
     free(a->root);
     free(a->skill_paths);
+    free(a->model);
+    agentdef_free(a->def);
     conv_free(&a->conv);
     ed_free(&a->ed);
     for (size_t i = 0; i < a->nch; i++) {
@@ -172,6 +182,7 @@ Agent *mgr_create_idle(AgentMgr *m, const char *task) {
     a->role = ROLE_CODER;
     a->caps = CAP_DEFAULT;
     a->mode = mgr_mode(m);
+    a->own_mode = -1;
     if (m->eng) a->eng = m->eng;
     return a;
 }
