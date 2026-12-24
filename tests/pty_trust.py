@@ -29,7 +29,9 @@ def time_limit(seconds, what=""):
         while frame:
             for value in list(frame.f_locals.values()):
                 for screen in (value, getattr(value, "screen", None), getattr(value, "scr", None)):
-                    if callable(getattr(screen, "text", None)) and hasattr(screen, "feed") and screen not in shown:
+                    if isinstance(screen, type) or screen in shown:
+                        continue
+                    if callable(getattr(screen, "text", None)) and hasattr(screen, "feed"):
                         shown.append(screen)
                         print("---- screen ----\n%s\n----------------" % screen.text())
             frame = frame.f_back
