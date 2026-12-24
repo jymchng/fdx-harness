@@ -226,7 +226,7 @@ static void mirror_set_history(TuiSession *t, JVal *hist) {
             else if (det && *det && !strcmp(dk, "plan")) conv_set_activity_kind(am, ACT_DETAIL_PLAN);
             conv_set_activity_expanded(am, j_as_str(j_obj_get(m, "expanded"), ""));
         } else if (!strcmp(type, "error")) conv_add_error(&t->conv, text);
-        else conv_add_system(&t->conv, text);
+        else msg_set_detail(conv_add_system(&t->conv, text), j_as_str(j_obj_get(m, "detail"), ""));
         t->conv.msgs[t->conv.n - 1]->mirrored = 1;
     }
     notices_put_back(t);
@@ -479,6 +479,11 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             if (t->task[0] == 0) {
                 /* first message becomes the tile task text */
             }
+            const char *notice = j_as_str(j_obj_get(pl, "notice"), "");
+            if (*notice) conv_add_system(&t->conv, notice)->mirrored = 1;
+            else if (t->status == AG_STOPPED && t->asked_stop)      /* of an earlier fdx */
+                conv_add_system(&t->conv, "Interrupted — completed work is kept.");
+            t->asked_stop = 0;
             changed = 1;
         } else if (!strcmp(ev, "session.status")) {
             snprintf(t->state, sizeof t->state, "%s",
@@ -486,6 +491,11 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             changed = 1;
         } else if (!strcmp(ev, "agent.report")) {       /* of /btw or /subtask */
             conv_add_system(&t->conv, j_as_str(j_obj_get(pl, "text"), ""))->mirrored = 1;
+            changed = 1;
+        } else if (!strcmp(ev, "agent.compacted")) {
+            Msg *mark = conv_add_system(&t->conv, j_as_str(j_obj_get(pl, "text"), ""));
+            msg_set_detail(mark, j_as_str(j_obj_get(pl, "detail"), ""));
+            mark->mirrored = 1;
             changed = 1;
         } else if (!strcmp(ev, "agent.approval_required")) {
             approval_show(t, pl);
@@ -593,6 +603,7 @@ int tui_run_skill(TuiSession *t, const char *name, const char *args, char *err, 
 
 int tui_interrupt(TuiSession *t) {
     if (!t->cl || !t->attached) return -1;
+    t->asked_stop = 1;
     int ok = 0;
     JVal *resp = NULL;
     int rc = ipc_client_request(t->cl, "agent.interrupt", j_obj(), 2000, &ok, &resp);

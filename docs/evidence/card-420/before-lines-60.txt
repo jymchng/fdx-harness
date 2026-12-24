@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.146
+ █  ✻   █  session-af4dfcda ✓ · stand-in
+ ▜██████▛  /tmp/demo420/proj
+
+> print a column
+
+● row1 row2 row3 row4 row5 row6 row7 row8
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

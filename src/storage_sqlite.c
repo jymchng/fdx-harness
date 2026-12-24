@@ -104,7 +104,7 @@ void storage_save_agent(Agent *a) {
 static void upsert_message(Agent *a, Msg *m) {
     if (!DB || !a || !m) return;
     char *content = esc(m->type == MSG_ACTIVITY ? m->act.summary : m->text);
-    char *detail = m->type == MSG_ACTIVITY ? esc(m->act.detail) : xstrdup("");
+    char *detail = esc(m->act.detail);
     int status = m->type == MSG_ACTIVITY ? (int)m->act.status : -1;
     char *big = xmalloc(strlen(content) * 2 + strlen(detail) * 2 + 512);
     snprintf(big, strlen(content) * 2 + strlen(detail) * 2 + 1024,
@@ -231,7 +231,7 @@ static int load_cb_msgs(void *ud, int argc, char **argv, char **col) {
             break;
         case MSG_ERROR: m = conv_add_error(&a->conv, content); break;
         case MSG_THINKING: m = conv_add_thinking(&a->conv, content); break;
-        default: m = conv_add_system(&a->conv, content); break;
+        default: m = conv_add_system(&a->conv, content); msg_set_detail(m, detail); break;
     }
     if (m) { m->id = id; m->ts = (time_t)ts; }
     if (a->conv.next_msg_id <= id) a->conv.next_msg_id = id + 1;
@@ -399,7 +399,8 @@ int storage_list_sessions(const char *project_root, StoredSession **out, size_t 
         " GROUP BY project_path;",
         list_msgs_cb, &g, NULL);
     sqlite3_exec(db,
-        "SELECT project_path, content FROM messages WHERE type <> 6 ORDER BY project_path, id;",  /* MSG_THINKING */
+        /* the last thing said; a notice (MSG_SYSTEM) and a thought (MSG_THINKING) are none */
+        "SELECT project_path, content FROM messages WHERE type NOT IN (5, 6) ORDER BY project_path, id;",
         list_preview_cb, &g, NULL);
     sqlite3_close(db);
 

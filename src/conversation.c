@@ -152,6 +152,12 @@ void conv_set_activity_expanded(Msg *m, const char *text) {
     m->dirty = 1;
 }
 
+void msg_set_detail(Msg *m, const char *detail) {
+    free(m->act.detail);
+    m->act.detail = detail && *detail ? xstrdup(detail) : NULL;
+    m->dirty = 1;
+}
+
 void msg_free(Msg *m) {
     if (!m) return;
     free(m->text);
@@ -987,14 +993,22 @@ static int md_push_styled(Md *md, const char *text, const char *mask) {
     return 1;
 }
 
-/* Render one paragraph piece with its inline styling. */
+/* Render a paragraph with its inline styling, which may run over the end of a
+ * line. Every line of the model starts a line of its own. */
 static void md_emit_para(Md *md, const char *text) {
     if (!text || !*text) return;
     Sb mask;                       /* md_inline initializes it (and would
                                     * otherwise leak a pre-allocated buffer) */
     char *clean = md_inline(text, &mask);
-    if (!md_push_styled(md, clean, mask.s ? mask.s : ""))
-        md_wrap_block(md, clean, "  ", "  ", FG_DEFAULT, 0);
+    char *line = clean;
+    while (line) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = 0;
+        const char *attrs = mask.s ? mask.s + (line - clean) : "";
+        if (*line && !md_push_styled(md, line, attrs))
+            md_wrap_block(md, line, "  ", "  ", FG_DEFAULT, 0);
+        line = nl ? nl + 1 : NULL;
+    }
     sb_free(&mask);
     free(clean);
 }
@@ -1003,22 +1017,13 @@ static size_t md_para(Md *md, char **lines, size_t n, size_t i) {
     Sb b; sb_init(&b);
     while (i < n && !md_blank_line(lines[i])) {
         const char *src = md_skip_ws(lines[i]);
-        size_t len = strlen(src), add = len;
-        int hard = 0;
-        if (len && src[len - 1] == '\\') {          /* trailing backslash */
-            hard = 1;
-            add = len - 1;
-        } else if (len >= 2 && src[len - 1] == ' ' && src[len - 2] == ' ') {
-            hard = 1;                                /* two or more spaces */
-            while (add > 0 && src[add - 1] == ' ') add--;
-        }
-        if (b.len) sb_addch(&b, ' ');
-        sb_addn(&b, src, add);
+        size_t len = strlen(src);
+        /* the marks of a hard break; every other line end breaks as well */
+        if (len && src[len - 1] == '\\') len--;
+        else while (len && (src[len - 1] == ' ' || src[len - 1] == '\r')) len--;
+        if (b.len) sb_addch(&b, '\n');
+        sb_addn(&b, src, len);
         i++;
-        if (hard) {                                  /* a real line break */
-            md_emit_para(md, b.s);
-            sb_clear(&b);
-        }
         if (i < n && md_block_start(lines, n, i)) break;
     }
     if (b.len) md_emit_para(md, b.s);
@@ -1478,11 +1483,14 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
             Sb fp, rp;
             sb_init(&fp); sb_init(&rp);
             sb_add(&fp, tsbuf[0] ? tsbuf : "· ");
-            sb_add(&rp, tsbuf);
             for (size_t i = 0; i < strlen(tsbuf); i++) sb_addch(&rp, ' ');
-            sb_add(&rp, "  ");
-            wrap_text(m->text, width, fp.s, FG_GRAY, AT_DIM, rp.s, FG_GRAY, AT_DIM,
+            if (!tsbuf[0]) sb_add(&rp, "  ");
+            /* what a notice stands for (a summary) is for the transcript view */
+            int more = expand_all && m->act.detail && *m->act.detail;
+            char *all = xstrdupf("%s%s%s", m->text, more ? "\n" : "", more ? m->act.detail : "");
+            wrap_text(all, width, fp.s, FG_GRAY, AT_DIM, rp.s, FG_GRAY, AT_DIM,
                       FG_GRAY, AT_DIM, &m->cache);
+            free(all);
             sb_free(&fp); sb_free(&rp);
             break;
         }

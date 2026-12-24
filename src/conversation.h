@@ -115,6 +115,8 @@ void conv_compact(Conv *c, size_t keep);
 /* drop every message from index `keep` on (rewind); no-op when keep >= n */
 void conv_insert(Conv *c, size_t at, Msg *m);   /* takes m over */
 void msg_free(Msg *m);
+/* The long text behind a notice, shown in the transcript view only. */
+void msg_set_detail(Msg *m, const char *detail);
 void conv_truncate(Conv *c, size_t keep);
 void conv_toggle_last_attachment(Conv *c);
 
