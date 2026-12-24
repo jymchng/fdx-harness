@@ -96,6 +96,8 @@ typedef struct Agent {
     int max_turns;         /* --max-turns of the prompt, 0 = none (guarded by mx) */
     int turns;             /* answers of the model to the last prompt */
     int turn_limit;        /* that prompt ended at max_turns */
+    char *summary;         /* what the model knows of the conversation before message */
+    int summary_from;      /* summary_from, after a compaction (or NULL) */
 
     /* ---- execution engine extensions (Phase 3) ---- */
     char *root;            /* workspace root override (NULL = project root) */
@@ -159,6 +161,8 @@ void   agent_resolve_approval_ex(Agent *a, int allow, int always,
 
 /* Both need the agent lock when its thread may be running. */
 void agent_push_queue(Agent *a, const char *msg);
+/* Remember a compaction with the conversation, or forget it (NULL). */
+void agent_set_summary(Agent *a, const char *summary, int from);
 /* Queue a prompt with terms, as JSON: {"skill", "args"[, "frame"]} runs that
  * skill for the user (frame: what to put around its text, \x03 being the
  * text); {"text"[, "allow", "deny", "model"]} is a text with the permission

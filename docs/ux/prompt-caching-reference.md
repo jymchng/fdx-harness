@@ -259,7 +259,11 @@ with the history being summarized and no tools. That request deliberately
 carries no cache breakpoints: it is not part of the conversation's growing
 prefix, and leaving the stored history untouched keeps the next main request
 byte-stable (and therefore cacheable). The history is only replaced after the
-summary comes back successfully. The same payload carries the
+summary comes back successfully. The summary and the message from which on the
+conversation is still told in full are stored with it, in one write, so a
+resumed session starts from there (`sagent_restore_model`) instead of
+compacting everything once more; `/clear`, and a `/rewind` to a message before
+that point, drop them. The same payload carries the
 context-window accounting and the auto-compaction counters described in
 `src/agent/compact.h`.
 

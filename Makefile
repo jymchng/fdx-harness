@@ -262,10 +262,12 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/test_run_options.py
 
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation; and the
-# permission modes of `fdx -p` with a stand-in model
+# permission modes of `fdx -p` and what a resume keeps of a compaction, with a
+# stand-in model
 mock-check: $(BIN) $(BIN_SESSION)
 	python3 tests/test_mock_api.py
 	python3 tests/test_print_mode.py
+	python3 tests/test_resume_compacted.py
 	python3 tests/test_codex_oauth_e2e.py
 
 # install.sh and `fdx update` against a stand-in for the release page: no network
@@ -324,7 +326,7 @@ asan:
 # The same random seed gives the same inputs: FUZZ_SEED=2 tries others.
 FUZZ_SECONDS ?= 20
 FUZZ_SEED    ?= 1
-FUZZ_FMT  = src/ipc/json.c src/util.c src/log.c
+FUZZ_FMT  = src/ipc/json.c src/util.c src/runopts.c src/log.c
 FUZZ_CONF = src/config.c src/engine/hooks.c src/ux.c src/text.c src/permissions.c src/shellwords.c
 FUZZ_HTTP = src/agent/provider_registry.c src/agent/prompt_cache.c src/agent/compact.c \
 	src/agent/sysprompt.c src/agent/tool_schema.c src/auth.c
