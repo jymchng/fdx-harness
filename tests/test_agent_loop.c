@@ -1483,6 +1483,20 @@ static void test_plan_told(int anthropic) {
     }
     mgr_free(&r.mgr);
 
+    /* settings that refuse instead of asking: no plan can be approved */
+    run_init(&r, anthropic);
+    r.cfg.perm_deny_prompts = 1;
+    run_open(&r);
+    mgr_set_mode(&r.mgr, AGM_PLAN);
+    drain_requests();
+    run_prompt(&r, "hello", 1, NULL);
+    JVal *only = check_requests(&r, 1);
+    char *said = j_dump(only);
+    CHECK(strstr(said, "give the plan as your answer") && !strstr(said, "ExitPlanMode"));
+    free(said);
+    j_free(only);
+    mgr_free(&r.mgr);
+
     /* the person changes the mode while the model works */
     run_init(&r, anthropic);
     r.cfg.auto_approve_writes = 0;

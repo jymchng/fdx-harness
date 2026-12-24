@@ -582,7 +582,7 @@ static PlanTold eng_plan(void *ud) {
     EngCtx *c = ud;
     if (!agent_plan_mode(c->a)) return PLAN_OFF;
     if (c->mgr->n && c->a != c->mgr->a[0]) return PLAN_REPORT;     /* a subagent */
-    return c->cfg->print_mode ? PLAN_ANSWER : PLAN_ASK;
+    return c->cfg->print_mode || c->cfg->perm_deny_prompts ? PLAN_ANSWER : PLAN_ASK;
 }
 
 /* Refuse one tool call in plan mode: no prompt, no side effect. */
