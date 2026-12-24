@@ -93,7 +93,9 @@ static void command_end(Rd *r, char sep) {
     ShellLine *l = r->l;
     if (r->redir || r->want_here) { l->opaque = 1; r->redir = r->want_here = 0; }
     if (r->nw || r->nr) {
-        while (r->text.len && isspace((unsigned char)r->text.s[r->text.len - 1]))
+        /* never into the last word: a carriage return is one to the shell */
+        size_t keep = r->nw ? r->w[r->nw - 1].off : 0;
+        while (r->text.len > keep && isspace((unsigned char)r->text.s[r->text.len - 1]))
             text_cut(r, r->text.len - 1);
         if (r->nw && is_keyword(&r->w[0])) l->opaque = 1;
         l->r = xrealloc(l->r, (l->nr + r->nr + 1) * sizeof *l->r);

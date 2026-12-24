@@ -1,6 +1,7 @@
 /* fdx - tests/test_util.c */
 #include "../src/util.h"
 #include "../src/log.h"
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -44,6 +45,24 @@ int main(void) {
         unlink(fifo);
         rmdir(d);
         free(fifo);
+    }
+    {   /* a long path is made as given, not as its first 1023 bytes */
+        char d[] = "/tmp/fdx-test-util-XXXXXX";
+        CHECK(mkdtemp(d) != NULL);
+        char *deep = xstrdup(d);
+        char part[201];
+        memset(part, 'd', 200); part[200] = 0;
+        char *dirs[6];
+        for (int i = 0; i < 6; i++) { dirs[i] = path_join(deep, part); free(deep); deep = xstrdup(dirs[i]); }
+#if PATH_MAX > 1400
+        CHECK(fs_mkdir_p(deep) == 0);
+        CHECK(fs_is_dir(deep));
+#else                           /* macOS: longer than any path can be */
+        CHECK(fs_mkdir_p(deep) == -1);
+#endif
+        for (int i = 5; i >= 0; i--) { rmdir(dirs[i]); free(dirs[i]); }
+        CHECK(rmdir(d) == 0);
+        free(deep);
     }
     /* path normalize */
     char *n = path_normalize("a/./b/../c");

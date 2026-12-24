@@ -1,0 +1,34 @@
+[1m[33m✻ fdx / Permission Required[0m
+ [1mExecute command[0m
+[90m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m echo part-1 && echo part-2 && echo part-3 && echo part-4 && echo part-5 && echo part-6 && echo
+ part-7 && echo part-8 && echo part-9 && echo part-10 && echo part-11 && echo part-12 && echo
+ part-13 && echo part-14 && echo part-15 && echo part-16 && echo part-17 && echo part-18 && echo
+ part-19 && echo part-20 && echo part-21 && echo part-22 && echo part-23 && echo part-24 && echo
+ part-25 && echo part-26 && echo part-27 && echo part-28 && echo part-29 && echo part-30 && echo
+ part-31 && echo part-32 && echo part-33 && echo part-34 && echo part-35 && echo part-36 && echo
+ part-37 && echo part-38 && echo part-39 && echo part-40 && echo part-41 && echo part-42 && echo
+ part-43 && echo part-44 && echo part-45 && echo part-46 && echo part-47 && echo part-48 && echo
+ part-49 && echo part-50 && echo part-51 && echo part-52 && echo part-53 && echo part-54 && echo
+ part-55 && echo part-56 && echo part-57 && echo part-58 && echo part-59 && echo part-60 && echo
+ part-61 && echo part-62 && echo part-63 && echo part-64 && echo part-65 && echo part-66 && echo
+ part-67 && echo part-68 && echo part-69 && echo part-70 && echo part-71 && echo part-72 && echo
+ [1m[33m… 23 more lines not shown here[0m
+[90m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[2m │ The agent wants to run this command in the project directory.[0m
+
+ Do you want to proceed?
+ [1m❯ 1. Yes[0m
+ [90m  2. Yes, and don't ask again (session)[39m
+ [90m  3. Yes, and always allow access to /tmp/fdx/tm-322...[39m
+      [90mfrom this project[39m
+ [90m  4. Yes, and switch to auto mode[39m
+ [90m  5. No, tell fdx what to do differently (esc)[39m
+ [2m[90mTab to add a comment[0m
+
+
+
+                                                                                   [7m[90m notices paused [0m
+                                                                   [7m[31m ! session-28ff85ad needs input [0m
+
+[2m[90m  Esc to cancel · Tab to amend · Enter to confirm[0m

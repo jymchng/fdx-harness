@@ -172,7 +172,8 @@ static const ToolDecl TOOLS[] = {
       "\"required\":[\"action\"]}" },
     { "WebFetch",
       "Fetch a URL over http(s) and return its text. Read-only, but it uses "
-      "the network, so it follows the network permission policy.",
+      "the network, so it follows the network permission policy. A redirect to "
+      "another host is reported, not followed: call again with that URL.",
       "{\"type\":\"object\",\"properties\":{"
       "\"url\":{\"type\":\"string\",\"description\":\"Absolute http(s) URL\"},"
       "\"prompt\":{\"type\":\"string\",\"description\":\"What to look for (the page text is returned as-is)\"}},"
