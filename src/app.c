@@ -601,11 +601,17 @@ static int attach_and_open(App *ap, TuiSession *t) {
     session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
     pthread_mutex_unlock(&ap->smgr_mx);
     if (tui_attach(t, sock, err, sizeof err) != 0) {
-        if (ap->cur) sys_msg_error(ap, err);
+        if (ap->state == ST_CONVERSATION) sys_msg_error(ap, err);
+        else {                        /* there is no conversation on the screen to say it in */
+            snprintf(ap->hub_note, sizeof ap->hub_note, "session-%s did not open: %.120s", t->id, err);
+            ap->hub_note_err = 1;
+            ap->dirty = 1;
+        }
         t->responds = 0;
         return -1;
     }
     ap->cur = t;
+    ap->unopened[0] = 0;
     ap->state = ST_CONVERSATION;
     /* A pinned session keeps its palette; otherwise the global theme wins. */
     (void)ux_theme_apply_name(t->theme[0] ? t->theme : ap->cfg.theme);
@@ -4071,6 +4077,7 @@ void app_do_command(App *ap, const char *line) {
         ap->state = ST_TEAM;
     } else if (!strcmp(cmd, "/new")) {
         ap->state = ST_NEW_AGENT;
+        ap->unopened[0] = 0;
         ed_clear(&ap->new_ed);
     } else if (!strcmp(cmd, "/files")) {
         size_t n = 0;
@@ -5550,6 +5557,55 @@ static void resend_waiting(App *ap, TuiSession *t) {
     ap->resend = NULL;
 }
 
+/* Open the session that was started here. What was typed meanwhile goes on in
+ * there; while it cannot be opened, it stays in the hub's prompt. */
+static int open_started(App *ap, TuiSession *t) {
+    int composing = ap->state == ST_NEW_AGENT && ap->new_ed.buf.len > 0;
+    /* it runs already: on a busy machine the first try can be too early */
+    if (attach_and_open(ap, t) != 0 && attach_and_open(ap, t) != 0) {
+        snprintf(ap->unopened, sizeof ap->unopened, "%s", t->id);
+        t->responds = 1;      /* it works on its task: not to be started again for this;
+                               * the sweeper finds out when it really hangs or ended */
+        toast(ap, UX_TOAST_ERROR, ap->hub_note);
+        return 0;
+    }
+    ap->hub_note[0] = 0;
+    ap->hub_note_err = 0;
+    if (composing && !t->ed.buf.len) {
+        char *typed = xstrdup(ap->new_ed.buf.s);
+        size_t cur = ap->new_ed.cur;
+        ed_set_text(&t->ed, typed);
+        t->ed.cur = cur;
+        ed_clear(&ap->new_ed);
+        free(typed);
+    }
+    return 1;
+}
+
+static void send_waiting(App *ap) {
+    if (ap->send_on_open && !ap->resend) submit_input(ap);
+    ap->send_on_open = 0;
+}
+
+/* Enter in the hub's prompt while the session started last is not open: the
+ * text is for that one. 0 = there is none, or it was asked for in vain and
+ * the next Enter starts another session. */
+static int send_to_unopened(App *ap) {
+    TuiSession *t = ap->unopened[0] ? app_session_by_id(ap, ap->unopened) : NULL;
+    if (!t) { ap->unopened[0] = 0; return 0; }
+    if (!ap->new_ed.buf.len) return 1;
+    ap->send_on_open = 1;
+    if (ap->pending_respawn) return 1;       /* it is started again: then it opens */
+    if (open_started(ap, t)) { send_waiting(ap); return 1; }
+    ap->send_on_open = 0;
+    ap->unopened[0] = 0;
+    char *text = xstrdupf("session-%s does not open. Enter again starts a new session.", t->id);
+    toast(ap, UX_TOAST_ERROR, text);
+    free(text);
+    ap->dirty = 1;
+    return 1;
+}
+
 static void finish_session_create(App *ap) {
     if (!ap->create_done) return;
     pthread_join(ap->create_thread, NULL);
@@ -5560,21 +5616,11 @@ static void finish_session_create(App *ap) {
         app_sync_sessions(ap);
         TuiSession *t = app_session_by_id(ap, ap->create_id);
         if (t) {
-            int composing = ap->state == ST_NEW_AGENT && ap->new_ed.buf.len > 0;
-            int opened = attach_and_open(ap, t) == 0;
-            if (opened && composing && !t->ed.buf.len) {
-                /* typed while the session was starting: it goes on in there */
-                char *typed = xstrdup(ap->new_ed.buf.s);
-                size_t cur = ap->new_ed.cur;
-                ed_set_text(&t->ed, typed);
-                t->ed.cur = cur;
-                ed_clear(&ap->new_ed);
-                free(typed);
-            }
+            int opened = open_started(ap, t);
             if (opened && !was_resume && app_simulated(ap)) sys_msg(ap, SIMULATED_HELP);
             if (opened) app_report_rules(ap, t->project);
-            if (opened && ap->send_on_open && !ap->resend) submit_input(ap);
-            ap->send_on_open = 0;
+            if (opened) send_waiting(ap);
+            else ap->send_on_open = 0;
             if (!was_resume)
                 snprintf(t->task, sizeof t->task, "%.511s",
                          ap->create_task ? ap->create_task : "");
@@ -5659,6 +5705,9 @@ static void finish_session_respawn(App *ap) {
     TuiSession *t = app_session_by_id(ap, ap->respawn_id);
     if (t) respawn_result(&t->respawn, ap->respawn_rc == 0, now_ms());
     app_sync_sessions(ap);
+    if (t && ap->respawn_rc == 0 && !strcmp(t->id, ap->unopened) &&
+        (ap->state == ST_AGENTS_HUB || ap->state == ST_NEW_AGENT) && open_started(ap, t))
+        send_waiting(ap);
     if (t && ap->respawn_rc == 0 && t == ap->cur && t->lost &&
         ap->state == ST_CONVERSATION && attach_and_open(ap, t) == 0) {
         sys_msg(ap, "The session process ended unexpectedly and was started again. "
@@ -7402,7 +7451,7 @@ static void dispatch(App *ap, Key *k) {
                     }
                     break;
                 }
-                case CTRL_KEY('n'): hub_compose(ap); break;
+                case CTRL_KEY('n'): ap->unopened[0] = 0; hub_compose(ap); break;
                 case K_PASTE: hub_compose(ap); compose_paste(ap); break;
                 case K_CHAR:
                     /* Text typed here is a task, as in Claude Code's agents
@@ -8705,6 +8754,7 @@ static void dispatch(App *ap, Key *k) {
                         ap->send_on_open = e->buf.len > 0;
                         break;
                     }
+                    if (send_to_unopened(ap)) break;
                     char *task = ed_submit(e);
                     if (!task) break;
                     if (hub_command(ap, task)) { free(task); break; }

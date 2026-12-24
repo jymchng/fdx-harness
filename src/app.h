@@ -203,6 +203,8 @@ typedef struct {
     StopConfirm hub_agent_ask;       /* stop of one agent in the details pane */
     int64_t hub_quit_ms;             /* first Ctrl+C in the hub */
     int send_on_open;                /* Enter came while the session was starting */
+    char unopened[16];               /* started here, runs, but did not open yet: what is
+                                        typed next is meant for it */
     int hub_compact;                 /* Ctrl+S: flat status rows instead of sections */
     HubRow *hub_rows;                /* sorted, filtered hub rows (headers + sessions) */
     size_t hub_rows_n;
