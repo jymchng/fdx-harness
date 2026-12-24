@@ -58,8 +58,21 @@ static JVal *msg_to_json(Msg *m) {
                        : m->act.status == ACT_FAIL ? "failed" : "pending";
         j_obj_set(o, "status", j_str(st));
     }
+    if (m->type == MSG_SYSTEM && m->act.detail) j_obj_set(o, "detail", j_str(m->act.detail));
     j_obj_set(o, "ts", j_num((double)m->ts));
     return o;
+}
+
+/* A mark in the conversation, saved with it. Notices are for the person: the
+ * model does not get them. */
+void sagent_notice(FdxSession *s, const char *text, const char *detail) {
+    Agent *a = s->agent;
+    pthread_mutex_lock(&a->mx);
+    Msg *m = conv_add_system(&a->conv, text);
+    msg_set_detail(m, detail);
+    pthread_mutex_unlock(&a->mx);
+    storage_save_message(a, m);
+    sagent_flush(s);
 }
 
 char *sagent_history_json(FdxSession *s) {
@@ -513,6 +526,9 @@ void sagent_interrupt(FdxSession *s) {
     Agent *a = s->agent;
     if (!a) return;
     log_msg(LOG_INFO, "interrupt requested");
+    pthread_mutex_lock(&a->mx);
+    if (a->status == AG_WORKING || a->status == AG_WAITING) s->interrupted = 1;
+    pthread_mutex_unlock(&a->mx);
     mgr_cancel(a);
     s->run_queue = 1;         /* what the person queued goes next */
     sess_sync_state(s);
@@ -692,6 +708,11 @@ static void status_changed(FdxSession *s, AgentStatus st) {
         JVal *pl = j_obj();
         j_obj_set(pl, "agent", j_str(a->name));
         j_obj_set(pl, "status", j_str(agent_status_str(st)));
+        if (st == AG_STOPPED && s->interrupted) {
+            sagent_notice(s, FDX_INTERRUPTED_NOTE, NULL);
+            j_obj_set(pl, "notice", j_str(FDX_INTERRUPTED_NOTE));
+        }
+        if (st != AG_WORKING) s->interrupted = 0;
         sess_publish(s, ev, pl);
     }
     if (st != AG_WORKING && st != AG_WAITING && s->run_queue) {

@@ -1,0 +1,36 @@
+✻ fdx / Transcript (ctrl+o to close)        all 26 lines fit
+[18:32] > print a column
+
+● row1
+  row2
+  row3
+  row4
+  row5
+  row6
+  row7
+  row8
+[18:32] > run: exit 3
+[18:32] ⏺ Ran exit 3 · exit 3  ✗
+  ⎿ Error: exit 3
+    … +1 lines (ctrl+o to expand)
+
+● ANSWER to Error: (exit 3)
+[18:32] > count slowly
+
+● part 0 part 1 part 2 part 3 part 4 part 5 part 6 part 7
+[18:32] Interrupted — completed work is kept.
+[18:32] Compacted (ctrl+o to see full summary).
+[18:32]           ANSWER to nd open questions. Reply with
+[18:32]           text only.
+[18:32] > after it
+
+● ANSWER to after it
+
+
+
+
+
+
+                                            notices paused
+
+  ↑↓ scroll · { } prompts · ? help · Q close

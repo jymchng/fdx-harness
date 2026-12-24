@@ -2877,8 +2877,7 @@ static void draw_trust(App *ap, int y0, int rows) {
     int y = y0 + 1;
     put_text(2, y++, "Accessing workspace:", FG_DEFAULT, AT_BOLD, maxw);
     y++;
-    put_text(4, y++, ap->root_label ? ap->root_label : "", ux_color(UXC_ACCENT), 0, maxw);
-    put_text(4, y++, ap->root ? ap->root : "", FG_GRAY, AT_DIM, maxw);
+    put_text(4, y++, ap->root ? ap->root : "", ux_color(UXC_ACCENT), 0, maxw);
     y++;
     put_text(2, y++, "Quick safety check: Is this a project you created or one you trust?",
              FG_DEFAULT, 0, maxw);

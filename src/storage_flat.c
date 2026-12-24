@@ -64,10 +64,11 @@ static void write_agent(FILE *f, Agent *a) {
         Msg *m = a->conv.msgs[i];
         const char *content = m->type == MSG_ACTIVITY ? m->act.summary : m->text;
         if (!content) content = "";
-        fprintf(f, "M %d %d %ld %zu\n", m->id, (int)m->type, (long)m->ts, strlen(content));
+        fprintf(f, "M %d %d %ld %zu %d\n", m->id, (int)m->type, (long)m->ts, strlen(content),
+                m->type == MSG_ACTIVITY ? (int)m->act.status : -1);
         fwrite(content, 1, strlen(content), f);
         fputc('\n', f);
-        if (m->type == MSG_ACTIVITY && m->act.detail) {
+        if (m->act.detail) {
             fprintf(f, "D %zu\n", strlen(m->act.detail));
             fwrite(m->act.detail, 1, strlen(m->act.detail), f);
             fputc('\n', f);
@@ -195,8 +196,9 @@ int storage_load(AgentMgr *m) {
             free(name); free(task);
             cur_msg = NULL;
         } else if (line[0] == 'M' && cur) {
-            int id, type; long ts; size_t len;
-            if (sscanf(line, "M %d %d %ld %zu", &id, &type, &ts, &len) != 4 ||
+            int id, type, status = -1; long ts; size_t len;
+            /* a file of an earlier fdx has no status */
+            if (sscanf(line, "M %d %d %ld %zu %d", &id, &type, &ts, &len, &status) < 4 ||
                 id < 0 || id == INT_MAX) continue;
             char *content = read_payload(f, len);
             fgetc(f);
@@ -204,7 +206,11 @@ int storage_load(AgentMgr *m) {
             switch (type) {
                 case MSG_USER: msg = conv_add_user(&cur->conv, content, NULL, 0); break;
                 case MSG_AGENT: msg = conv_add_agent(&cur->conv); msg_append(msg, content, strlen(content)); break;
-                case MSG_ACTIVITY: msg = conv_add_activity(&cur->conv, content, "", ACT_DONE); break;
+                case MSG_ACTIVITY: 
+                    if (status == ACT_RUNNING) status = ACT_FAIL;     /* it ended with its session */
+                    if (status < ACT_PENDING || status > ACT_FAIL) status = ACT_DONE;
+                    msg = conv_add_activity(&cur->conv, content, "", (ActStatus)status);
+                    break;
                 case MSG_ERROR: msg = conv_add_error(&cur->conv, content); break;
                 default: msg = conv_add_system(&cur->conv, content); break;
             }
@@ -218,11 +224,8 @@ int storage_load(AgentMgr *m) {
             if (sscanf(line, "D %zu", &len) != 1) continue;
             char *detail = read_payload(f, len);
             fgetc(f);
-            /* attach to last activity message */
-            for (size_t i = cur->conv.n; i > 0; i--) {
-                Msg *mm = cur->conv.msgs[i - 1];
-                if (mm->type == MSG_ACTIVITY) { free(mm->act.detail); mm->act.detail = xstrdup(detail); break; }
-            }
+            /* it belongs to the message before it */
+            if (cur->conv.n) msg_set_detail(cur->conv.msgs[cur->conv.n - 1], detail);
             free(detail);
         } else if (line[0] == 'S' && cur) {
             int from; size_t len;
@@ -292,7 +295,7 @@ static int read_session_summary(const char *path, const char *id, StoredSession 
             if (sscanf(line, "M %d %d %ld %zu", &mid, &type, &ts, &len) != 4) continue;
             char *content = read_payload(f, len);
             fgetc(f);
-            if (content[0]) {
+            if (content[0] && type != MSG_SYSTEM) {
                 /* one-line preview of the last message for the picker */
                 size_t w = 0;
                 for (size_t k = 0; content[k] && w < sizeof out->preview - 1; k++) {

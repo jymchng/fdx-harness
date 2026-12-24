@@ -26,6 +26,10 @@ int main(void) {
     Msg *am = conv_add_agent(&a->conv);
     msg_append(am, "I'll add JWT authentication.", strlen("I'll add JWT authentication."));
     Msg *act = conv_add_activity(&a->conv, "Read 2 files · main.c, server.c", NULL, ACT_DONE);
+    Msg *bad_cmd = conv_add_activity(&a->conv, "Ran false · exit 1", "Error: exit 1", ACT_FAIL);
+    Msg *cut_off = conv_add_activity(&a->conv, "Ran sleep 100", "", ACT_RUNNING);
+    Msg *mark = conv_add_system(&a->conv, "Compacted.");
+    msg_set_detail(mark, "the summary,\nit's long");
     a->status = AG_DONE;
     pthread_mutex_unlock(&a->mx);
     (void)um; (void)act;
@@ -40,6 +44,9 @@ int main(void) {
     storage_save_message(a, um);
     storage_save_message(a, am);
     storage_note_activity(a, act);
+    storage_note_activity(a, bad_cmd);
+    storage_note_activity(a, cut_off);
+    storage_save_message(a, mark);
     storage_save_message(a, um2);
     storage_save_attachment(a, um2, at);
     /* a compaction: text that looks like the file's own lines and like SQL */
@@ -63,17 +70,24 @@ int main(void) {
         CHECK(strcmp(b->name, "agent-1") == 0);
         CHECK(b->task && strcmp(b->task, "Implement authentication") == 0);
         CHECK(b->status == AG_DONE);
-        CHECK(b->conv.n == 4);
+        CHECK(b->conv.n == 7);
         CHECK(b->summary && !strcmp(b->summary, "it's done;\nEND\nM 9 0 0 3\nA 1"));
-        CHECK(b->conv.n == 4 && b->summary_from == b->conv.msgs[3]->id);
-        if (b->conv.n == 4) {
+        CHECK(b->conv.n == 7 && b->summary_from == b->conv.msgs[6]->id);
+        if (b->conv.n == 7) {
+            CHECK(b->conv.msgs[2]->act.status == ACT_DONE);
+            CHECK(b->conv.msgs[3]->act.status == ACT_FAIL);
+            CHECK(b->conv.msgs[3]->act.detail && !strcmp(b->conv.msgs[3]->act.detail, "Error: exit 1"));
+            CHECK(b->conv.msgs[4]->act.status == ACT_FAIL);     /* it ended with its session */
+            CHECK(b->conv.msgs[5]->type == MSG_SYSTEM && !strcmp(b->conv.msgs[5]->text, "Compacted."));
+            CHECK(b->conv.msgs[5]->act.detail &&
+                  !strcmp(b->conv.msgs[5]->act.detail, "the summary,\nit's long"));
             CHECK(strcmp(b->conv.msgs[0]->text, "Implement authentication") == 0);
             CHECK(strstr(b->conv.msgs[1]->text, "JWT") != NULL);
             CHECK(b->conv.msgs[2]->type == MSG_ACTIVITY);
             CHECK(strcmp(b->conv.msgs[2]->act.summary, "Read 2 files · main.c, server.c") == 0);
-            CHECK(b->conv.msgs[3]->natt == 1);
-            if (b->conv.msgs[3]->natt == 1) {
-                CHECK(strstr(b->conv.msgs[3]->atts[0]->content, "log line two") != NULL);
+            CHECK(b->conv.msgs[6]->natt == 1);
+            if (b->conv.msgs[6]->natt == 1) {
+                CHECK(strstr(b->conv.msgs[6]->atts[0]->content, "log line two") != NULL);
             }
         }
     }

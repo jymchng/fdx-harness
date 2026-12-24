@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.146
+ █  ✻   █  session-d4c719da ✓ · stand-in
+ ▜██████▛  /tmp/demo420/proj
+
+> print a column
+
+● row1 row2 row3 row4 row5 row6 row7 row8
+> run: exit 3
+⏺ Ran exit 3 · exit 3  ✓
+  ⎿ Error: exit 3
+    … +1 lines (ctrl+o to expand)
+
+● ANSWER to Error: (exit 3)
+> count slowly
+
+● part 0 part 1 part 2 part 3 part 4 part 5 part 6 part 7
+> after it
+
+● ANSWER to after it
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

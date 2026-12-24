@@ -1,0 +1,36 @@
+✻ fdx                                      /tmp/demo420/proj
+
+  Accessing workspace:
+
+    /tmp/demo420/proj
+
+  Quick safety check: Is this a project you created or one
+  fdx can read, edit and execute files in this folder.
+  Trust is remembered for the canonical path above, not fo
+  Trusting a parent or child directory does not trust this
+
+
+  ❯ No, exit
+    Yes, I trust this folder
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · enter confirm · esc cancel

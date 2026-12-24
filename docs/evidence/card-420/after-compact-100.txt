@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.148
+ █  ✻   █  session-b30826f7 ■ · stand-in
+ ▜██████▛  /tmp/demo420/proj
+
+● ANSWER to Error: (exit 3)
+> count slowly
+
+● part 0 part 1 part 2 part 3 part 4 part 5 part 6
+· Interrupted — completed work is kept.
+· Compacted (ctrl+o to see full summary).
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
