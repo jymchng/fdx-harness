@@ -161,7 +161,12 @@ def run():
 
     # Pin the visible (second) session to a light palette.
     send("/theme session=dark\r", 1.0, "Session theme override")
+    end = time.time() + 20
+    while "esc to interrupt" in screen.text() and time.time() < end:
+        pump(0.2)
+    pump(0.5)
     pinned_before = snap("pinned_before")
+    text_before = screen.text()
 
     # Attach the first session and change the global theme.
     send("\x07", 0.6)
@@ -178,6 +183,8 @@ def run():
     send("\x07", 0.6)
     send("\x1b[B\r", 1.2, "second session", 4.0)
     pinned_after = snap("pinned_after")
+    if pinned_after != pinned_before:
+        print("---- pinned before ----\n%s\n---- pinned after ----\n%s" % (text_before, screen.text()))
 
     # Back to the first session: its background state survived.
     send("\x07", 0.6)

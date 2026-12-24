@@ -1,0 +1,54 @@
+name: release-mac
+
+# Adds the Mac files to a release that is already out. release.yml starts it;
+# by hand it adds them to an older release, or tries again after a failure.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: the release, such as v4.0.130
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    # Intel, also for arm64: those runners can take 20 minutes to come, or not
+    # come at all. mac-arm64-check.yml runs the result on one, by hand.
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0   # tags are needed for FDX_VERSION in the binary
+      - name: build and check
+        run: |
+          mkdir files
+          pack() {   # ASSET ARCH
+            make clean >/dev/null
+            make CC="cc -arch $2" -j"$(sysctl -n hw.ncpu)"
+            for f in fdx fdx-session; do
+              [ "$(lipo -archs $f)" = "$2" ] || { echo "$f is not for $2"; exit 1; }
+              # an arm64 Mac kills a program without a valid signature
+              [ "$2" = x86_64 ] || codesign --verify --strict --verbose=2 $f
+            done
+            tar -czf "files/fdx-$1.tar.gz" fdx fdx-session
+          }
+          pack darwin-arm64 arm64
+          pack darwin-x64 x86_64
+          [ "$(./fdx --version)" = "fdx ${TAG#v}" ]
+      # the checksums first: no file is there without its own
+      - name: upload
+        run: |
+          cd files
+          gh release download "$TAG" --pattern SHA256SUMS --output old || : > old
+          { grep -v ' fdx-darwin-' old || true; shasum -a 256 fdx-darwin-*.tar.gz; } > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "$TAG" SHA256SUMS --clobber
+          gh release upload "$TAG" fdx-darwin-*.tar.gz --clobber

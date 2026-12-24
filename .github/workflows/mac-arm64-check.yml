@@ -1,0 +1,33 @@
+name: mac-arm64-check
+
+# By hand: runs the arm64 file of a release on an arm64 Mac. Not for each
+# release or PR: a job that waits for such a runner holds up other Mac jobs.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: the release, such as v4.0.130
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      - name: the installer, the program, and sessions
+        run: |
+          make tests/test_spawn
+          FDX_VERSION="$TAG" FDX_INSTALL_DIR="$PWD" sh install.sh 2>&1 | tee log
+          grep -q "Checksum OK" log
+          lipo -archs fdx-session
+          [ "$(./fdx --version)" = "fdx ${TAG#v}" ]
+          ./tests/test_spawn

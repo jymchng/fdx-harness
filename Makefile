@@ -95,9 +95,12 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_resume tests/test_rewind tests/test_auth tests/test_model_discovery \
 	tests/test_trust tests/test_update
 
+tests: $(TESTS)
+
+# RUN: a command to start each suite with, such as one that limits its time
 test: $(TESTS)
 	@fail=0; for t in $(TESTS); do \
-	  ./$$t || fail=1; \
+	  $(RUN) ./$$t || { echo "FAILED: $$t"; fail=1; }; \
 	done; \
 	pkill -9 -f -- '^[^ ]*fdx-session .*--runtime-dir /tmp/fdx[-_][a-z]' >/dev/null 2>&1 || true; \
 	if [ $$fail = 0 ]; then echo "ALL TESTS PASSED"; else echo "TESTS FAILED"; exit 1; fi
@@ -276,7 +279,7 @@ clean:
 	rm -f $(OBJ) $(DEP) $(SESSION_OBJ) $(BIN) $(BIN_SESSION) $(TESTS)
 	rm -f tests/*.o tests/*.d
 
-.PHONY: all test smoke milestone clean mock-check docs-check install-check asan
+.PHONY: all test tests smoke milestone clean mock-check docs-check install-check asan
 -include $(DEP)
 
 shell-check: ## PTY regression: Ctrl+L during a running ! shell must not crash
