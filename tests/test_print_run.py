@@ -5,7 +5,7 @@ a stand-in model on 127.0.0.1: no network, no key.
 
   python3 tests/test_print_run.py [name...]      FDX=path of another fdx
 """
-import http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
+import fcntl, http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FDX = os.path.abspath(os.environ.get("FDX", os.path.join(ROOT, "fdx")))
@@ -192,6 +192,17 @@ def compaction(w):
     check(any("[fdx compact]" in json.dumps(q["messages"][-1]) for q in seen[n:]), "it was compacted")
 
 
+def still_ending(w):
+    """The session before has taken its socket away and not yet let go of its lock."""
+    rc, out, err = w.run("-p", "one", "--output-format", "json")
+    check(rc == 0, "a session to continue", rc, err)
+    lock = open("%s/rt/locks/%s.lock" % (w.d, json.loads(out)["session_id"]), "a")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    threading.Timer(1, lock.close).start()
+    rc, out, err = w.run("-p", "two", "--continue")
+    check(rc == 0 and "answer to <two>" in out, "the next one waits for it", rc, out, err)
+
+
 def live_session(w):
     rc, out, err = w.run("session", "create", "--project", w.proj, "--json")
     sid = re.search(r'"(?:session_)?id"\s*:\s*"([0-9a-f]+)"', out)
@@ -299,7 +310,7 @@ def mcp(w):
     check(len(res) == 3 and pids[0] and pids[2] and pids[0] != pids[2], "a server that exits is started again", rc, res, err)
 
 
-TESTS = [arguments, piped, resume, compaction, live_session, signals, failures, lost_output, mcp]
+TESTS = [arguments, piped, resume, compaction, still_ending, live_session, signals, failures, lost_output, mcp]
 
 
 def main():
