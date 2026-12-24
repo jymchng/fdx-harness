@@ -201,19 +201,23 @@ External providers run over HTTP through `src/agent/provider_http.c`: it spawns 
 
 **Prompt caching** follows the dialect. Anthropic uses explicit `cache_control: {type: ephemeral}` breakpoints (max 4) on the tools, the system prompt, the last stable turn and the current turn. OpenAI-compatible endpoints cache automatically on a byte-stable prefix, so fdx keeps the prompt prefix stable and relies on the server-side cache.
 
-**JSON settings** are merged in this order (low to high precedence): `~/.config/fdx/settings.json`, `<project>/.fdx/settings.json`, `<project>/.fdx/settings.local.json`, then the file named by `$FDX_SETTINGS`. Recognized keys are `model`, `provider`, `baseUrl` (or `base_url`), `discoverModels` (or `discover_models`, opt-in live `/models` discovery for the picker), `theme`, `themes` and `env`, whose entries are exported into the session like Claude Code's env block. Environment variables keep per-key precedence.
+**JSON settings** are merged in this order (low to high precedence): `~/.claude/settings.json`, `~/.config/fdx/settings.json`, `<project>/.claude/settings.json`, `<project>/.fdx/settings.json`, `<project>/.claude/settings.local.json`, `<project>/.fdx/settings.local.json`, then the file named by `$FDX_SETTINGS`. `/status` and `/doctor` name the ones that were read. Recognized keys are `model`, `provider`, `baseUrl` (or `base_url`), `discoverModels` (or `discover_models`, opt-in live `/models` discovery for the picker), `theme`, `themes` and `env`, whose entries are exported into the session like Claude Code's env block. Environment variables keep per-key precedence.
 
-The two files in `<project>/.fdx` come with the project, so what they may do depends on whether you trust the directory (the question at startup, `fdx trust grant`):
+**A project made for Claude Code works as it is.** From the files in `.claude` fdx takes `permissions`, `hooks` with their switches, `env`, `model` (when the provider is `anthropic`), `theme`, the skill settings and the lists of MCP servers; `/doctor` names the keys that have no effect. Skills and commands are also found in `.claude/skills` and `.claude/commands` of the project and of your home folder, and MCP servers in the project's `.mcp.json`, with `${VAR}` and `${VAR:-default}` in `command`, `args` and `env`. Where both say something in the same place, fdx's own file wins. `$CLAUDE_CONFIG_DIR` stands for `~/.claude`. `~/.claude.json` and credentials are never read.
+
+Each server in `.mcp.json` needs a yes of its own: fdx asks when it starts in the folder, and `fdx mcp reset-project-choices` makes it ask again. Until then the server is off, also for `fdx -p`, which names it on stderr. `"enabledMcpjsonServers": ["name"]` or `"enableAllProjectMcpServers": true` in your own settings is a yes without the question, `"disabledMcpjsonServers"` in any file a no.
+
+The files in `<project>/.fdx` and `<project>/.claude` come with the project, so what they may do depends on whether you trust the directory (the question at startup, `fdx trust grant`):
 
 | | not trusted, a session | not trusted, `fdx -p` | trusted |
 | --- | --- | --- | --- |
 | `deny` and `ask` rules, switches turned off, theme, model | yes | yes | yes |
-| `env`, provider, base URL, key variable, MCP servers | no | yes | yes |
+| `env`, provider, base URL, key variable, MCP servers | no | yes, from `.fdx` | yes |
 | `allow` rules, `autoApprove*`, `network`, `defaultMode`, `trustProjectHooks`, key bindings | no | no, with a warning | yes |
 
 The question says that commands of the project will then run by themselves (hooks, MCP servers, commands in skills), and how many hooks it has, in which files. Trust you gave with an fdx that did not say this does not cover the hooks: fdx asks about them once, and until you say yes there, with `g` in `/trust` or with `fdx trust grant`, they stay off. `fdx -p` says so on stderr and goes on without them.
 
-`<project>/.fdx/settings.json` never starts a session in `auto` or `bypassPermissions` mode. `env` in either file cannot set the variables that decide what fdx trusts or where it finds your own files.
+`<project>/.fdx/settings.json` never starts a session in `auto` or `bypassPermissions` mode. Neither do the two files in `.claude`. `env` in a project's file cannot set the variables that decide what fdx trusts or where it finds your own files.
 
 `themes` adds user palettes to the theme picker (live preview, then persisted like a built-in). In the picker, `n` creates a theme, `c` clones the selected one, `e` edits a custom theme (↑/↓ role, ←/→ or Enter color, `s` save), `r` renames and `d` deletes after confirmation; built-ins stay read-only. Roles are `text`, `dim`, `accent`, `success`, `error`, `warning`, `permission`, `plan` and `mention`; colors are `default`, `gray`, `cyan`, `green`, `red`, `yellow`, `blue`, `magenta` (or 0-7). Missing roles inherit the dark defaults, and an invalid role/color skips that theme.
 

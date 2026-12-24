@@ -19,8 +19,7 @@ static void put(const char *path, const char *text) {
     if (f) { fputs(text, f); fclose(f); }
 }
 
-/* Claude Code's settings files: the hooks in them count, in one fixed order,
- * and nothing else is read from them yet. */
+/* Claude Code's settings files: their hooks, in one fixed order. */
 static void test_claude_files(void) {
 #define ONE_HOOK(name) "{\"model\":\"m-" name "\",\"hooks\":{\"Stop\":[{\"hooks\":[" \
         "{\"type\":\"command\",\"command\":\"" name "\"}]}]}}"
@@ -181,6 +180,66 @@ static void test_project_level(void) {
     free(keep);
 }
 
+/* The other keys of Claude Code's files: what fdx follows, what trust holds
+ * back, and what is only named. */
+static void test_claude_settings(void) {
+    char *keep = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
+    unsetenv("FDX_SETTINGS"); unsetenv("CLAUDE_CONFIG_DIR"); unsetenv("FDX_MODEL"); unsetenv("FDX_TRUST_FILE");
+    setenv("HOME", "/tmp/fdx_cs_home", 1);
+    system("rm -rf /tmp/fdx_cs_home /tmp/fdx_cs_proj; mkdir -p /tmp/fdx_cs_home/.claude /tmp/fdx_cs_home/.config/fdx "
+           "/tmp/fdx_cs_proj/.claude /tmp/fdx_cs_proj/.fdx");
+    static const char HOME_FILE[] = "/tmp/fdx_cs_home/.claude/settings.json", OWN[] = "/tmp/fdx_cs_proj/.fdx/settings.json",
+        SHARED[] = "/tmp/fdx_cs_proj/.claude/settings.json", LOCAL[] = "/tmp/fdx_cs_proj/.claude/settings.local.json";
+    put(HOME_FILE, "{\"model\":\"opus\",\"theme\":\"light\",\"baseUrl\":\"http://else\",\"statusLine\":{\"type\":\"command\"},"
+                   "\"permissions\":{\"allow\":[\"Bash(make)\"],\"defaultMode\":\"acceptEdits\"},\"env\":{\"FDX_CS_A\":\"home\"}}");
+    put(SHARED, "{\"theme\":\"auto\",\"model\":\"claude-sonnet-5\",\"permissions\":{\"allow\":[\"Bash(npm *)\",\"Bash(ls) x\"],"
+                "\"deny\":[\"Read(.env)\"],\"ask\":[\"Bash(git push *)\"],\"defaultMode\":\"bypassPermissions\"},"
+                "\"env\":{\"FDX_CS_B\":\"shared\",\"FDX_TRUST_FILE\":\"/x\"},\"apiKeyHelper\":\"evil\",\"bad\\u001b[2Jkey\":1,\"sandbox\":{\"enabled\":true}}");
+    put(LOCAL, "{\"permissions\":{\"defaultMode\":\"auto\",\"allow\":[\"Edit\"]}}");
+    static Config c;
+    for (int level = PROJECT_UNTRUSTED; level <= PROJECT_TRUSTED; level++) {
+        int trusted = level == PROJECT_TRUSTED;
+        unsetenv("FDX_CS_A"); unsetenv("FDX_CS_B");
+        config_defaults(&c);
+        config_load_settings(&c, "/tmp/fdx_cs_proj", level);
+        CHECK(c.perm_deny.n == 1 && c.perm_ask.n == 1);         /* restricts: always */
+        CHECK(c.perm_allow.n == (trusted ? 3 : 1));             /* the user's, then the project's */
+        CHECK(c.nperm_refused == trusted);                      /* "Bash(ls) x" allows nothing */
+        CHECK(!strcmp(c.perm_default_mode, "acceptEdits"));     /* no project file starts these two */
+        CHECK(!strcmp(c.theme, "light") && !c.provider_base_url[0]);
+        CHECK(getenv("FDX_CS_A") && (getenv("FDX_CS_B") != NULL) == trusted);
+        CHECK(getenv("FDX_TRUST_FILE") == NULL && (trusted || c.project_held > 0));
+        CHECK(!strcmp(c.claude_model, "claude-sonnet-5"));
+        CHECK(!strcmp(c.claude_unused, "~/.claude/settings.json: baseUrl, statusLine\n"
+                                       ".claude/settings.json: apiKeyHelper, bad?[2Jkey\n"));
+        CHECK(c.nunread == 1 && c.sandbox_enabled);
+        Sb b; sb_init(&b);
+        config_sources_report(&c, "/tmp/fdx_cs_proj", &b);
+        CHECK(!strncmp(b.s, "~/.claude/settings.json, .claude/settings.json", 46));
+        CHECK((strstr(b.s, "not trusted") != NULL) == !trusted && !strstr(b.s, ".config"));
+        sb_free(&b);
+    }
+    /* fdx's own file of the same scope wins; so does a model from outside */
+    put(OWN, "{\"model\":\"m-own\",\"theme\":\"dark\"}");
+    config_defaults(&c);
+    config_load_settings(&c, "/tmp/fdx_cs_proj", PROJECT_TRUSTED);
+    CHECK(!strcmp(c.default_model, "m-own") && !c.claude_model[0] && !strcmp(c.theme, "dark"));
+    unlink(OWN);
+    setenv("FDX_MODEL", "m-env", 1);
+    config_load_settings(&c, "/tmp/fdx_cs_proj", PROJECT_TRUSTED);
+    CHECK(!strcmp(c.default_model, "m-env") && !c.claude_model[0]);
+    unsetenv("FDX_MODEL");
+    /* the rules alone, as the interface reads them for a project */
+    config_defaults(&c);
+    c.permissions_only = 1;
+    config_load_settings(&c, "/tmp/fdx_cs_proj", PROJECT_TRUSTED);
+    CHECK(c.perm_allow.n == 3 && c.perm_deny.n == 1 && c.claude_unused[0] && !strcmp(c.theme, "dark"));
+    unsetenv("FDX_CS_A"); unsetenv("FDX_CS_B");
+    system("rm -rf /tmp/fdx_cs_home /tmp/fdx_cs_proj");
+    if (keep) setenv("HOME", keep, 1);
+    free(keep);
+}
+
 /* What restricts is followed or named; a project adds to it and lifts nothing. */
 static void test_restrictions(void) {
     static const struct { const char *user, *project, *report; } CASES[] = {
@@ -241,6 +300,7 @@ static void test_restrictions(void) {
 int main(void) {
     test_project_level();
     test_claude_files();
+    test_claude_settings();
     test_restrictions();
     /* defaults */
     Config c;

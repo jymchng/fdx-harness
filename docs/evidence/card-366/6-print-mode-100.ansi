@@ -1,0 +1,5 @@
+fdx: 2 MCP servers of this project's .mcp.json are not started, nobody said yes (docs, db): start fd
+x here, or name them under "enabledMcpjsonServers" in your own settings
+fdx: warning: this directory has not been trusted, so 1 setting in its own files (allow rules, permi
+ssion mode, hook trust) is not used; see `fdx trust grant`
+Hello from the stand-in. You said: say hello

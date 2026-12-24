@@ -318,7 +318,7 @@ int mcp_config_load(McpSet *m, const char *project_root) {
         if (c->blocked || c->by_user || c->broken || c->rejected) c->disabled = 1;
         c->waiting = c->waiting && !c->disabled;        /* no question about one that is off */
         if (c->waiting) c->disabled = 1;
-        warn_missing(c);
+        if (!c->disabled) warn_missing(c);
     }
     for (int i = 0; i < nfiles; i++) j_free(root[i]);
     return m->n;

@@ -1,0 +1,30 @@
+[1m[36m █  ✻   █  [0m[90msession-957e2eb2 ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/home/user/proj[0m
+
+[1m> [0mbegin
+
+[1m[36m● [0mHello from the stand-in. You said: begin
+[2m[90m· Skills (2):[0m
+[2m[90m  /tidy (project) - Tidies up[0m
+[2m[90m  /team:greet (project) - Say hello to $ARGUMENTS.[0m
+[2m[90m  [0m
+[2m[90m· MCP servers: 2 · 2 tools · 0 resources · 0 prompts[0m
+[2m[90m  [0m
+[2m[90m  docs [project] connected · 2 tools · 0 resources · 0[0m
+[2m[90m  prompts[0m
+[2m[90m  command: ${PYTHON:-python3} docs.py --tools 2[0m
+[2m[90m  tool mcp__docs__tool_0 - test tool 0 env=[0m
+[2m[90m  tool mcp__docs__tool_1 - test tool 1 env=[0m
+[2m[90m  [0m
+[2m[90m  db [project] you said no to it; `fdx mcp[0m
+[2m[90m  reset-project-choices` asks again · 0 tools · 0 resources[0m
+[2m[90m  · 0 prompts[0m
+[2m[90m  command: python3 db.py --url ${DB_URL}[0m
+[2m[90m  [0m
+[2m[90m  /mcp reconnect|disable|enable <server> · disable/enable[0m
+[2m[90m  persist to .fdx/settings.local.json (FDX_MCP_PERSIST=0 =[0m
+[2m[90m  this session only).[0m
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

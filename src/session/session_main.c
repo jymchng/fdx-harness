@@ -13,6 +13,7 @@
 #include "../log.h"
 #include "../trust.h"
 #include "../permissions.h"
+#include "../agent/provider_registry.h"
 #include "../util.h"
 #include "../version.h"
 

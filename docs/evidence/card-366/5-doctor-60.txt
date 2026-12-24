@@ -1,0 +1,30 @@
+
+· MCP servers: 2 · 2 tools · 0 resources · 0 prompts
+
+  docs [project] connected · 2 tools · 0 resources · 0
+  prompts
+  command: ${PYTHON:-python3} docs.py --tools 2
+  tool mcp__docs__tool_0 - test tool 0 env=
+  tool mcp__docs__tool_1 - test tool 1 env=
+
+  db [project] you said no to it; `fdx mcp
+  reset-project-choices` asks again · 0 tools · 0 resources
+  · 0 prompts
+  command: python3 db.py --url ${DB_URL}
+
+  /mcp reconnect|disable|enable <server> · disable/enable
+  persist to .fdx/settings.local.json (FDX_MCP_PERSIST=0 =
+  this session only).
+· ✓ fdx runtime: /home/user/rt
+  ✓ runtime directory present
+  · sessions discovered: 1
+  · model: stand-in (provider: openai)
+  · theme: dark · animation: on
+  · config: (defaults) (none loaded)
+  · settings files: .claude/settings.json
+  · no effect in fdx, from Claude Code's settings:
+  .claude/settings.json: statusLine, enabledPlugins
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

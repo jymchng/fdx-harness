@@ -325,7 +325,7 @@ asan:
 FUZZ_SECONDS ?= 20
 FUZZ_SEED    ?= 1
 FUZZ_FMT  = src/ipc/json.c src/util.c src/log.c
-FUZZ_CONF = src/config.c src/engine/hooks.c src/ux.c src/text.c src/permissions.c src/shellwords.c
+FUZZ_CONF = src/config.c src/trust.c src/engine/hooks.c src/ux.c src/text.c src/permissions.c src/shellwords.c
 FUZZ_HTTP = src/agent/provider_registry.c src/agent/prompt_cache.c src/agent/compact.c \
 	src/agent/sysprompt.c src/agent/tool_schema.c src/auth.c
 FUZZ = json sse ipc mcp config keys shell
@@ -333,7 +333,7 @@ FUZZ = json sse ipc mcp config keys shell
 fuzz_src_json   = $(FUZZ_FMT)
 fuzz_src_sse    = $(FUZZ_FMT) $(FUZZ_HTTP)
 fuzz_src_ipc    = $(FUZZ_FMT) src/ipc/framing.c src/ipc/protocol.c
-fuzz_src_mcp    = $(FUZZ_FMT)
+fuzz_src_mcp    = $(FUZZ_FMT) $(FUZZ_CONF)
 fuzz_src_config = $(FUZZ_FMT) $(FUZZ_CONF)
 fuzz_src_shell  = $(FUZZ_FMT) $(FUZZ_CONF)
 fuzz_src_keys   = src/input.c src/text.c src/util.c

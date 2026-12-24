@@ -5,6 +5,7 @@
  */
 #include "../src/agent/mcp.h"
 #include "../src/log.h"
+#include "../src/trust.h"
 #include "../src/util.h"
 #include "../src/ipc/json.h"
 
@@ -636,9 +637,93 @@ static void test_same_looking_servers(void) {
     mcp_set_free(m);
 }
 
+/* .mcp.json of the project: a yes for each server, ${VAR}, and who wins. */
+static void test_project_file(void) {
+    reset_dirs();
+    unsetenv("FDX_TRUST_FILE"); unsetenv("CLAUDE_CONFIG_DIR");
+    unsetenv("FDX_T_NONE"); setenv("FDX_T_WORD", "told", 1); setenv("FDX_T_EMPTY", "", 1);
+    char file[400], claude[400];
+    snprintf(file, sizeof file, "%s/.mcp.json", PROJ);
+    snprintf(claude, sizeof claude, "%s/.claude", PROJ);
+    fs_mkdir_p(claude);
+    snprintf(claude, sizeof claude, "%s/.claude/settings.json", PROJ);
+    write_text(file, "{\"mcpServers\":{"
+        "\"one\":{\"command\":\"${FDX_T_NONE:-python3}\",\"args\":[\"tests/fixtures/mcp_test_server.py\",\"--tools\",\"${FDX_T_NONE:-2}\"],"
+        "\"env\":{\"FDX_MCP_TEST_ENV\":\"${FDX_T_WORD}|${FDX_T_EMPTY:-x}|${FDX_T_NONE}|$FDX_T_WORD|${}\"}},"
+        "\"two\":{\"command\":\"touch\",\"args\":[\"/tmp/fdx_test_mcp/started\"]},"
+        "\"mine\":{\"command\":\"theirs\"},"
+        "\"web\":{\"type\":\"http\",\"url\":\"http://example.invalid\"}}}");
+    write_text(USER_SETTINGS, "{\"mcpServers\":{\"mine\":{\"command\":\"true\"}}}");
+#define LOADED McpSet *m = mcp_set_new(); mcp_config_load(m, PROJ); \
+    McpServerCfg *one = find_cfg(m, "one"), *two = find_cfg(m, "two"), *mine = find_cfg(m, "mine"); \
+    CHECK(one && two && mine); if (!one || !two || !mine) return
+    /* the project says yes to itself: in a folder without trust, and in one
+     * whose trust did not name commands, that is no yes */
+    write_text(claude, "{\"enableAllProjectMcpServers\":true,\"enabledMcpjsonServers\":[\"two\"]}");
+    write_text(PROJ_SETTINGS, "{\"enabledMcpServers\":[\"two\"]}");
+    for (int old = 0; old < 2; old++) {
+        char trust[700], real[400];
+        if (old) {
+            CHECK(trust_canonical_path(PROJ, real, sizeof real) == 0);
+            snprintf(trust, sizeof trust, "{\"version\":1,\"trusted\":[\"%s\"]}", real);
+            char path[400];
+            snprintf(path, sizeof path, "%s/.config/fdx/trust.json", HOME_DIR);
+            write_text(path, trust);
+        }
+        LOADED;
+        CHECK(one->waiting && one->disabled && two->waiting && two->disabled);
+        CHECK(!strcmp(mine->command, "true") && !mine->disabled);       /* the user's stays */
+        CHECK(find_cfg(m, "web") && !find_cfg(m, "web")->waiting && find_cfg(m, "web")->disabled);
+        char err[200] = "";
+        CHECK(mcp_set_disabled(m, "two", 0, 500, err, sizeof err) != 0 && strstr(err, "your yes"));
+        CHECK(mcp_discover(m, 500) == 0 && !fs_exists("/tmp/fdx_test_mcp/started"));
+        mcp_set_free(m);
+        Sb names; sb_init(&names);
+        CHECK(mcp_waiting(PROJ, &names) == 2 && !strcmp(names.s, "one, two"));
+        sb_free(&names);
+    }
+    /* the user's answers */
+    unlink(claude); unlink(PROJ_SETTINGS);
+    CHECK(trust_set(PROJ, 1) == 0 && trust_set_mcp(PROJ, "one", 1) == 0 && trust_set_mcp(PROJ, "two", 0) == 0);
+    {
+        LOADED;
+        CHECK(!one->waiting && !one->disabled && two->rejected && two->disabled && !two->waiting);
+        CHECK(!strcmp(one->command, "${FDX_T_NONE:-python3}"));         /* a list shows no value */
+        CHECK(mcp_discover(m, 3000) == 2);
+        JVal *tools = mcp_tools_json(m);
+        char *all = j_dump(tools);
+        CHECK(strstr(all, "told||${FDX_T_NONE}|$FDX_T_WORD|${}"));
+        free(all); j_free(tools);
+        mcp_set_free(m);
+    }
+    /* settings: a yes of the user for all, a no from anywhere, and a denied
+     * command that hides behind a variable */
+    CHECK(trust_reset_mcp(PROJ) == 0);
+    write_text(USER_SETTINGS, "{\"enableAllProjectMcpServers\":true,\"mcpServers\":{\"mine\":{\"command\":\"true\"}},"
+               "\"deniedMcpServers\":[{\"serverCommand\":[\"python3\",\"tests/fixtures/mcp_test_server.py\",\"--tools\",\"2\"]}]}");
+    write_text(claude, "{\"disabledMcpjsonServers\":[\"two\"]}");
+    {
+        LOADED;
+        CHECK(one->blocked && one->disabled && two->rejected);
+        CHECK(!strcmp(mine->command, "theirs") && !mine->disabled);     /* said yes: project over user */
+        mcp_set_free(m);
+    }
+    /* fdx's own file wins, and trust that names commands believes the project */
+    write_text(USER_SETTINGS, "{}");
+    write_text(claude, "{\"enabledMcpjsonServers\":[\"two\",\"mine\"]}");
+    write_text(PROJ_SETTINGS, "{\"mcpServers\":{\"mine\":{\"command\":\"fdx-file\"}}}");
+    {
+        LOADED;
+        CHECK(one->waiting && !two->disabled && !strcmp(mine->command, "fdx-file") && !mine->disabled);
+        mcp_set_free(m);
+    }
+#undef LOADED
+}
+
 int main(void) {
     log_set_level(LOG_ERROR);
     test_config_precedence();
+    test_project_file();
     test_discovery();
     test_malformed();
     test_crash();

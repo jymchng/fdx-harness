@@ -813,24 +813,34 @@ static int claude_key_known(const char *key) {
     return 0;
 }
 
+/* A project's file as seen from the project, any other from the home folder. */
+static char *settings_shown(const SettingsFile *file) {
+    if (file->source != PERM_SRC_PROJECT && file->source != PERM_SRC_LOCAL) return path_tilde(file->path);
+    const char *p = strrchr(file->path, '/');
+    while (p > file->path && p[-1] != '/') p--;
+    return xstrdup(p);
+}
+
 static void note_claude_unused(Config *c, const JVal *o, const SettingsFile *file) {
-    size_t at = strlen(c->claude_unused);
+    size_t at = strlen(c->claude_unused), start = at;
     int n = 0;
-    char *name = path_tilde(file->path);
+    char *name = settings_shown(file);
     for (size_t i = 0; i < o->n && at < sizeof c->claude_unused; i++) {
         if (claude_key_known(o->keys[i])) continue;
         at += (size_t)snprintf(c->claude_unused + at, sizeof c->claude_unused - at, "%s%s%.60s",
                                n ? ", " : name, n ? "" : ": ", o->keys[i]);
         n++;
     }
+    for (char *p = c->claude_unused + start; *p; p++)     /* the keys are a stranger's */
+        if ((unsigned char)*p < 32 || *p == 127) *p = '?';
     if (n && at < sizeof c->claude_unused) snprintf(c->claude_unused + at, sizeof c->claude_unused - at, "\n");
     free(name);
 }
 
 static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) {
     int source = file->source, shared = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
-    /* Such a project never got more than hooks from an fdx -p that nobody
-     * trusted it for, so here "env" waits for trust as well. */
+    /* waits for trust in `fdx -p` too, where that of .fdx does not: it can say
+     * what runs and where the key goes */
     JVal *env = j_obj_get(o, "env");
     if (settings_may(c, source, PROJECT_TRUSTED, env)) settings_apply_env(c, env, shared);
     const char *model = j_as_str(j_obj_get(o, "model"), ""), *theme = j_as_str(j_obj_get(o, "theme"), "");
@@ -999,7 +1009,7 @@ void config_sources_report(const Config *c, const char *project_root, Sb *out) {
     int nfiles = config_settings_files(project_root, files), n = 0;
     for (int i = 0; i < nfiles; i++) {
         if (!(c->settings_read & 1u << i)) continue;
-        char *path = path_tilde(files[i].path);
+        char *path = settings_shown(&files[i]);
         int held = (files[i].source == PERM_SRC_PROJECT || files[i].source == PERM_SRC_LOCAL) &&
                    c->project_level != PROJECT_TRUSTED;
         sb_addf(out, "%s%s%s", n++ ? ", " : "", path, held ? " (not trusted: only what restricts)" : "");

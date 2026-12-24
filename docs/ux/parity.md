@@ -265,8 +265,8 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Servers over stdio, called by the model | same | `test_mcp`, goldens 43 to 45 |
 | HTTP, SSE, WebSocket | missing | card 371 |
 | OAuth, `headersHelper` | missing | card 386 |
-| Scopes: local, project (`.mcp.json`), person | partly | only the settings files of fdx (`src/agent/mcp.c:175`); cards 366 and 371 |
-| `${VAR}` in the configuration | missing | card 371 |
+| Scopes: local, project (`.mcp.json`), person | partly | `.mcp.json` and the settings files of fdx; `~/.claude.json` is not read. A server of `.mcp.json` needs a yes in `fdx -p` too, and does not take the place of one of yours before it; `test_mcp`, `pty_daily_use claude_project` |
+| `${VAR}` in the configuration | partly | in `command`, `args`, `env` of `.mcp.json`; `test_mcp` |
 | Enabling and disabling a server | partly | see card 373 |
 | Prompts as commands | same | goldens 61 and 62 |
 | Resources, `@server:resource` | partly | listed (`src/agent/mcp.c:592`), not read; card 371 |
@@ -292,7 +292,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
-| `SKILL.md` and command files | partly | only below `.fdx/` and `~/.config/fdx/` (`src/skills.c`); card 366 |
+| `SKILL.md` and command files | partly | `.claude`, `~/.claude`, `.fdx` and `~/.config/fdx`, commands in subfolders too (`test_skills`); not from the folders above or below the project |
 | The model knows names and descriptions | partly | 1% of the context window, as documented; beyond it the last descriptions go first, not the least used (`test_agent_loop`) |
 | `name`, `description`, `argument-hint`, `arguments`, `user-invocable` | same | `test_skills` |
 | `disable-model-invocation`, `allowed-tools`, `disallowed-tools` | partly | `allowed-tools` of a project's skill needs a trusted directory in `fdx -p` too; a `/name` in the middle of a message does not let the model run a skill that is only for the user |
@@ -312,7 +312,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | --- | --- | --- |
 | `CLAUDE.md` and `AGENTS.md` from the root down to the project | same | `src/agent/sysprompt.c:298` |
 | `CLAUDE.local.md` | partly | only in the project folder (`src/agent/sysprompt.c:303`) |
-| `~/.claude/CLAUDE.md` | missing | `~/.config/fdx/AGENTS.md` or `CLAUDE.md` instead; card 366 |
+| `~/.claude/CLAUDE.md` | missing | `~/.config/fdx/AGENTS.md` or `CLAUDE.md` instead |
 | `CLAUDE.md` in folders below, when files there are read | missing | card 369 |
 | `@path` imports | partly | only at the start of a line, five hops instead of four, also inside code blocks (`src/agent/sysprompt.c:180`); card 369 |
 | `.claude/rules/` with `paths` | missing | card 369 |
@@ -349,11 +349,10 @@ A `#` at the start of a message is fdx's own: a note for the session.
 
 ## Settings
 
-Places: Claude Code reads `~/.claude/settings.json`, `.claude/settings.json`,
-`.claude/settings.local.json` and managed settings. fdx reads
-`~/.config/fdx/config.toml` and `settings.json`, `.fdx/settings.json`,
-`.fdx/settings.local.json` and `$FDX_SETTINGS`, and from the files of Claude Code
-only the hooks: **partly**, card 366.
+Places: fdx reads `~/.claude/settings.json`, `.claude/settings.json` and
+`.claude/settings.local.json`, each just before its own file of the same scope,
+which wins (`config_settings_files()` in `src/config.c`): **partly**, there are no
+managed settings, and `/doctor` names the keys without effect.
 
 | Setting | Status | Difference, and proof |
 | --- | --- | --- |
@@ -362,15 +361,15 @@ only the hooks: **partly**, card 366.
 | `permissions.disableBypassPermissionsMode` | partly | see card 373 |
 | `env` | same | `src/config.c:585` |
 | `hooks`, `disableAllHooks`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | partly | also from the settings files of Claude Code (`config_settings_files()` in `src/config.c`) |
-| `model` | same | `src/config.c:559` |
-| `theme` | partly | own names |
+| `model` | partly | in a file of Claude Code only when the provider is `anthropic`; not `opusplan` or `[1m]` |
+| `theme` | partly | own names; `auto` and `custom:` have no effect |
 | `statusLine` | missing | card 378 |
 | `permissions.additionalDirectories` | missing | card 370 |
 | `disableAutoMode`, `permissions.denyInsteadOfPrompting`, `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories` | partly | no `/add-dir` or `additionalDirectories` that widens them (card 370); a refusal in place of a question needs an open interface; `tests/test_print_mode.py`, `tests/pty_daily_use.py` |
 | `allowedMcpServers`, `deniedMcpServers` | partly | no variables in `serverCommand`; `serverUrl` matches nothing, as there are no remote servers; `tests/test_mcp.c` |
 | `sandbox` with all its keys, `availableModels`, `availableModelsMatch`, `deniedModels`, `enforceAvailableModels`, `skillOverrides` | missing | named with a warning when set (`UNREAD` in `src/config.c`); `sandbox.failIfUnavailable` stops the start |
-| `disabledMcpjsonServers` | missing | fdx reads no `.mcp.json`; card 366 |
-| `enableAllProjectMcpServers`, `enabledMcpjsonServers` | missing | card 366 |
+| `disabledMcpjsonServers` | same | `test_mcp` |
+| `enableAllProjectMcpServers`, `enabledMcpjsonServers` | partly | in a project's file they count once you trust it, in `settings.local.json` too: fdx does not ask git whose that file is; the answers to the question are kept in the trust file; `test_mcp` |
 | `effortLevel`, `maxEffortLevel`, `alwaysThinkingEnabled`, `showThinkingSummaries`, `modelSettings` | missing | card 372 |
 | `fallbackModel`, `modelPricing` | missing | card 365 |
 | `outputStyle` | missing | card 383 |
@@ -424,7 +423,7 @@ is likely to set.
 | `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL` | partly | `FDX_BASE_URL`, `FDX_MODEL`; card 379 |
 | `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` | missing | card 379 |
 | `BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`, `BASH_MAX_OUTPUT_LENGTH`, `CLAUDE_ENV_FILE` | missing | card 376 |
-| `CLAUDE_CONFIG_DIR` | missing | card 366 |
+| `CLAUDE_CONFIG_DIR` | partly | settings, skills and commands; fdx writes nothing there |
 | `CLAUDE_CODE_EFFORT_LEVEL` | missing | card 372 |
 | `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | missing | always 8192 (`src/agent/provider_http.c:55`); card 379 |
 | `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT` | partly | default 30 s with `-p`, 5 s in a session; card 379 |
@@ -463,7 +462,6 @@ Each line is one pull request.
 | 353 | `-p` with MCP, resume and compaction |
 | 364 | System prompt, settings and tools from the command line |
 | 365 | Usage, cost, JSON schema, budget and fallback model for `-p` |
-| 366 | `.claude/`, `~/.claude/` and `.mcp.json` |
 | 368 | Own subagents |
 | 369 | Memory: nested files, rules, auto memory |
 | 370 | More working folders |

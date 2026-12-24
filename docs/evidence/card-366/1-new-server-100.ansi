@@ -1,0 +1,30 @@
+[1m[36m✻ fdx[0m                                                     [90m/home/user/proj
+[39m
+  [1mNew MCP server in .mcp.json:[0m
+
+    [36m/home/user/proj[39m
+    [2m[90m/home/user/proj[0m
+
+  [1mdocs[0m
+  It runs: ${PYTHON:-python3} docs.py --tools 2
+
+  [2m[90mIt comes with the project, runs as you, and its answers go to the model. esc decides later;[0m
+  [2m[90muntil then it does not run.[0m
+
+  [36m❯ [1m[39mNo, do not use it[0m
+  [36m  [39mYes, use this server
+  [36m  [39mYes, and every server in this project's .mcp.json
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m[90m  ↑↓ select · enter confirm · esc cancel[0m

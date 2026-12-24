@@ -24,8 +24,7 @@ Source: `src/engine/hooks.c` (parsing, running, reading the answer),
 | `<project>/.fdx/settings.local.json` | `local` | in a trusted project |
 | `$FDX_SETTINGS` | `explicit` | always |
 
-From Claude Code's files fdx takes `hooks`, `disableAllHooks`,
-`allowedHttpHookUrls`, `httpHookAllowedEnvVars` and `trustProjectHooks`; the other keys in them are not read yet. The hooks of all
+The other keys that fdx takes from Claude Code's files are in the README. The hooks of all
 files are added up. The same handler in two files runs once. A session reads the
 files when it starts.
 

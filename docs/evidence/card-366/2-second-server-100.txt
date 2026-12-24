@@ -1,0 +1,30 @@
+✻ fdx                                                     /home/user/proj
+
+  New MCP server in .mcp.json:
+
+    /home/user/proj
+    /home/user/proj
+
+  db
+  It runs: python3 db.py --url ${DB_URL}
+  It sets: DB_KEY
+
+  It comes with the project, runs as you, and its answers go to the model. esc decides later;
+  until then it does not run.
+
+  ❯ No, do not use it
+    Yes, use this server
+    Yes, and every server in this project's .mcp.json
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · enter confirm · esc cancel
