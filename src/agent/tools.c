@@ -843,8 +843,12 @@ int web_fetch_url_allowed(const char *url) {
     if (!strcmp(low, "localhost") || !strcmp(low, "localhost.localdomain")) return 0;
     unsigned a = 0, b = 0, c = 0, d = 0;
     if (sscanf(low, "%u.%u.%u.%u", &a, &b, &c, &d) == 4 && ipv4_private(a, b)) return 0;
+    /* only the canonical spelling: macOS takes 0177.0.0.1 here as 177.0.0.1,
+     * and curl then connects to 127.0.0.1 */
     struct in_addr in4;
-    if (inet_pton(AF_INET, low, &in4) == 1) return 1;
+    char canon[INET_ADDRSTRLEN];
+    if (inet_pton(AF_INET, low, &in4) == 1 &&
+        inet_ntop(AF_INET, &in4, canon, sizeof canon) && !strcmp(canon, low)) return 1;
     /* numeric shorthand (127.1, 0177.0.0.1, 0x7f000001, 2130706433) is not a
      * public name */
     for (const char *q = low; *q; q++)

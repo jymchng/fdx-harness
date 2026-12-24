@@ -955,7 +955,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             return eng_plan_tool(c, p, out, outlen, fail);
         /* the reference allows inspection commands in plan mode (ls runs,
          * touch is blocked); everything else keeps the read-only gate */
-        plan_read_only = cls == PC_EXEC && perm_command_read_only(p ? p : "");
+        plan_read_only = cls == PC_EXEC &&
+                         (perm_command_read_only(p ? p : "") ||
+                          (!strcmp(name, "run") && perm_reads_unasked(c->cfg, a_root(c), p)));
         int refuse = (cls == PC_WRITE || cls == PC_EXEC) && !plan_read_only;
         if (!refuse && is_mcp_tool(name) && !tool_known_read_only(name))
             refuse = 1;
@@ -1061,6 +1063,8 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                       (plan_read_only && !destructive && !network &&
                        perm_command_inside(p ? p : "", a_root(c))) ||
                       (!destructive && !network && perm_allows(c->cfg, cls));
+        /* a command that only looks at the project is like the read tools */
+        if (!allowed && !strcmp(name, "run") && perm_reads_unasked(c->cfg, a_root(c), p)) allowed = 1;
         if (pd == PERM_ALLOW && !destructive) allowed = 1;
         if (pd == PERM_ASK || guarded) allowed = 0;
         int always_ok = mgr_always_allows(c->mgr, remember_key);

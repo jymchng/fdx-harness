@@ -55,6 +55,7 @@ static int role_allows(ClientRole role, const char *method) {
         "session.rename",
         "session.set_model",
         "session.set_mode",
+        "session.add_rule",
         "session.set_autocompact",
         "session.set_theme",
         "terminal.stop",
@@ -538,6 +539,16 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             JVal *evpl = j_obj();
             j_obj_set(evpl, "mode", j_str(agent_mode_str(mode)));
             sess_publish(s, "session.mode_changed", evpl);
+        }
+    } else if (!strcmp(method, "session.add_rule")) {
+        /* only what restricts: an allow rule stays with the client that asks */
+        const char *list = j_as_str(j_obj_get(pl, "list"), "");
+        const char *rule = j_as_str(j_obj_get(pl, "rule"), "");
+        PermRuleSet *set = !strcmp(list, "deny") ? &s->cfg.perm_deny
+                         : !strcmp(list, "ask") ? &s->cfg.perm_ask : NULL;
+        if (!set || config_perm_add(set, rule, PERM_SRC_RUNTIME) != 0) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "bad_request", "expected a deny or ask rule");
         }
     } else if (!strcmp(method, "session.set_autocompact")) {
         int pct = (int)j_as_long(j_obj_get(pl, "pct"), -1);
