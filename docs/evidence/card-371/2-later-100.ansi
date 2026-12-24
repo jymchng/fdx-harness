@@ -1,12 +1,10 @@
-[1m[36m ▟██████▙  [39mfdx 4.0.146[0m
-[1m[36m █  ✻   █  [0m[90msession-c3905b8c ✓[39m
+[1m[36m ▟██████▙  [39mfdx 4.0.148[0m
+[1m[36m █  ✻   █  [0m[90msession-4f84fe1c ✓[39m
 [1m[36m ▜██████▛  [0;2m[90m/home/me/docs-site[0m
 
 [1m> [0mhello
 
 [1m[36m● [0mHi — I'm an fdx agent working in this project.
-[2m[90m· This project wants to connect to an MCP server: docs at http://127.0.0.1:3000[0m
-[2m[90m  Nothing is sent before you approve it. /mcp shows how.[0m
 [2m[90m· No model provider is connected: the answers here are simulated.[0m
 [2m[90m  To connect one, run `fdx auth set <provider>` in a shell, then choose a model with /model. To keep
   the choice, set "provider" and "model" in ~/.config/fdx/settings.json.[0m
@@ -21,11 +19,13 @@
   - git status / git diff / git log
 
   Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
-
-
-
-
-
+[2m[90m· MCP servers: 1 · 0 tools · 0 resources · 0 prompts[0m
+[2m[90m  [0m
+[2m[90m  docs [project] pending approval · 0 tools · 0 resources · 0 prompts[0m
+[2m[90m  address: http://127.0.0.1:3000/mcp[0m
+[2m[90m  [0m
+[2m[90m  /mcp reconnect|disable|enable <server> · disable/enable persist to .fdx/settings.local.json[0m
+[2m[90m  (FDX_MCP_PERSIST=0 = this session only).[0m
 
 
 [90m────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -8,9 +8,9 @@ colours.
 
 | Screen | What it shows |
 | --- | --- |
-| 1-waits | the session names the server; nothing was sent to it |
-| 2-mcp | `/mcp`: where it is, and how to approve or refuse it |
-| 3-approved | `/mcp approve docs`, then `/mcp`: connected, with its tool |
-| 4-asks | the tool of the server asks like any other |
+| 1-asks | the question at the start names the host, that it is on this machine, and the header; nothing was sent |
+| 2-later | after Esc: `/mcp` says that the approval is pending, and still nothing was sent |
+| 3-approved | the next start, answered with yes, then `/mcp`: connected, with its tool |
+| 4-tool | the tool of the server asks like any other |
 
 The value of the variable is on no screen, and in no file that fdx wrote.
