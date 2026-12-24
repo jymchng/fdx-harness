@@ -74,6 +74,9 @@ static void note_session_toast(App *ap, TuiSession *t) {
     if (!t || t->status == t->seen_status) return;
     AgentStatus before = t->seen_status;
     t->seen_status = t->status;
+    /* answered, whatever came next: a short turn can be over by now */
+    if (before == AG_WAITING && ux_toast_dismiss(&ap->toasts, UX_TOAST_PERMISSION))
+        ap->dirty = 1;
     if (t->status == AG_DONE) {
         /* the open session already shows its own result; a toast is for the
          * sessions the user is not looking at */
@@ -88,8 +91,6 @@ static void note_session_toast(App *ap, TuiSession *t) {
         snprintf(b, sizeof b, "session-%s needs input", t->id);
         ux_toast_push_ex(&ap->toasts, UX_TOAST_PERMISSION, b, t->id, now_ms());
         ap->dirty = 1;
-    } else if (before == AG_WAITING) {
-        if (ux_toast_dismiss(&ap->toasts, UX_TOAST_PERMISSION)) ap->dirty = 1;
     }
 }
 

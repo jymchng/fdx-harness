@@ -72,6 +72,35 @@ char *sagent_history_json(FdxSession *s) {
     return json;
 }
 
+/* The conversation as far as it has been published: the next event continues
+ * exactly here. Text the engine added since then is left out, because it
+ * comes with that event. */
+JVal *sagent_history_so_far(FdxSession *s) {
+    JVal *arr = j_arr();
+    Agent *a = s->agent;
+    if (!a) return arr;
+    pthread_mutex_lock(&a->mx);
+    size_t turn = a->conv.n;                       /* where this turn begins */
+    if (a->status == AG_WORKING || a->status == AG_WAITING)
+        while (turn > 0 && a->conv.msgs[turn - 1]->type != MSG_USER) turn--;
+    size_t last = a->conv.n;                       /* the turn's latest text */
+    while (last > turn && a->conv.msgs[last - 1]->type != MSG_AGENT) last--;
+    for (size_t i = 0; i < a->conv.n; i++) {
+        Msg *m = a->conv.msgs[i];
+        int open = last > turn && i == last - 1;
+        if (open && m->id != s->delta_msg_id) continue;       /* not begun yet */
+        JVal *o = msg_to_json(m);
+        if (open && m->text && strlen(m->text) > s->delta_sent) {
+            char *sent = xstrndup(m->text, s->delta_sent);
+            j_obj_set(o, "text", j_str(sent));
+            free(sent);
+        }
+        j_arr_add(arr, o);
+    }
+    pthread_mutex_unlock(&a->mx);
+    return arr;
+}
+
 JVal *sagent_status_json(FdxSession *s) {
     Agent *a = s->agent;
     JVal *o = j_obj();

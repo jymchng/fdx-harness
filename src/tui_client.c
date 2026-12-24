@@ -104,16 +104,8 @@ static void approval_show(TuiSession *t, JVal *pl) {
     t->status = AG_WAITING;
 }
 
-/* Rebuild the conversation mirror from the session's history snapshot.
- * UI thread only; returns 0 when the snapshot was applied. */
-static int mirror_load_history(TuiSession *t) {
-    if (!t->cl) return -1;
-    int ok = 0;
-    JVal *hist = NULL;
-    if (ipc_client_request(t->cl, "agent.get_history", j_obj(), 3000, &ok, &hist) != 0 || !ok) {
-        j_free(hist);
-        return -1;
-    }
+/* Rebuild the conversation mirror from a history. UI thread only. */
+static void mirror_set_history(TuiSession *t, JVal *hist) {
     conv_free_msgs(&t->conv);
     size_t n = j_arr_len(hist);
     for (size_t i = 0; i < n; i++) {
@@ -140,10 +132,19 @@ static int mirror_load_history(TuiSession *t) {
         } else if (!strcmp(type, "error")) conv_add_error(&t->conv, text);
         else conv_add_system(&t->conv, text);
     }
-    j_free(hist);
     t->mirror_msg_id = -1;
     t->text_open = 0;
-    return 0;
+}
+
+/* The same from the session's snapshot; returns 0 when it was applied. */
+static int mirror_load_history(TuiSession *t) {
+    if (!t->cl) return -1;
+    int ok = 0;
+    JVal *hist = NULL;
+    int rc = ipc_client_request(t->cl, "agent.get_history", j_obj(), 3000, &ok, &hist);
+    if (rc == 0 && ok) mirror_set_history(t, hist);
+    j_free(hist);
+    return rc == 0 && ok ? 0 : -1;
 }
 
 int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
@@ -190,17 +191,21 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
     t->responds = 1;
     t->exited_cleanly = 0;
 
-    /* snapshot: conversation history (PRD 12.3) */
-    int ok = 0;
-    JVal *hist = NULL;
-    mirror_load_history(t);
-
-    /* subscribe to live events (PRD 10, 12.3). The response also carries the
+    /* subscribe to live events (PRD 10, 12.3). The response carries the
+     * conversation up to the first of these events, so that nothing said
+     * while we attach is lost or shown twice. It also carries the
      * session's delta-bridge state: when the session is mid-stream, the
      * snapshot's last agent message IS the message being streamed, so the
      * mirror must adopt its id instead of treating the next live delta as a
      * new message (which would split the text mid-word). */
-    if (ipc_client_request(t->cl, "session.subscribe", j_obj(), 2000, &ok, &hist) == 0) {
+    int ok = 0;
+    JVal *hist = NULL;
+    JVal *want = j_obj();
+    j_obj_set(want, "history", j_bool(1));
+    if (ipc_client_request(t->cl, "session.subscribe", want, 3000, &ok, &hist) == 0) {
+        JVal *past = j_obj_get(hist, "history");
+        if (past) mirror_set_history(t, past);
+        else mirror_load_history(t);         /* a session of an older fdx */
         t->last_seq = j_as_long(j_obj_get(hist, "last_seq"), 0);
         t->mirror_msg_id = (int)j_as_long(j_obj_get(hist, "delta_msg_id"), -1);
         t->text_open = j_as_bool(j_obj_get(hist, "delta_open"), 0);

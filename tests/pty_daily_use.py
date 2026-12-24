@@ -25,6 +25,7 @@ import re
 import select
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -257,6 +258,87 @@ def test_approval_on_attach(w):
     b.keys("\r")
     b.gone(CARD)
     b.see("ANSWER to")
+
+
+def go_between(w, sid, needle, seconds, both=False):
+    """Stand between the clients and a session: a request that contains needle
+    is held back for a while, as on a busy machine; with both, it goes on at
+    once and everything the session says is held back instead."""
+    path = os.path.join(w.rt, "sockets", sid + ".sock")
+    real = path + ".real"
+    os.rename(path, real)
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(path)
+    os.chmod(path, 0o600)
+    server.listen(8)
+    quiet = [0.0]
+
+    def copy(src, dst, from_client):
+        try:
+            while True:
+                data = src.recv(65536)
+                if not data:
+                    break
+                if from_client and needle in data:
+                    quiet[0] = time.time() + seconds
+                if from_client != both:
+                    time.sleep(max(0.0, quiet[0] - time.time()))
+                dst.sendall(data)
+        except OSError:
+            pass
+        for end in (src, dst):
+            try:
+                end.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def serve():
+        while True:
+            try:
+                client, _ = server.accept()
+            except OSError:
+                return
+            up = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            up.connect(real)
+            threading.Thread(target=copy, args=(client, up, True), daemon=True).start()
+            threading.Thread(target=copy, args=(up, client, False), daemon=True).start()
+    threading.Thread(target=serve, daemon=True).start()
+    return server
+
+
+def test_notice_leaves_with_the_question(w):
+    """The turn ends at once after the answer, so that the terminal hears of
+    both together: the notice about the question must go all the same."""
+    a = w.app()
+    sid = a.new_session("run: touch hi")
+    a.see(CARD)
+    a.close()
+    server = go_between(w, sid, b'"agent.approve"', 1.5, both=True)
+    try:
+        b = w.app("session", "attach", sid)
+        b.see(CARD)
+        b.see("needs input")
+        b.keys("\r")
+        b.see("ANSWER to")
+        b.gone("needs input", 5)
+    finally:
+        server.close()
+
+
+def test_attach_in_the_middle_of_an_answer(w):
+    """What the model says while a terminal attaches is neither lost nor
+    shown twice."""
+    a = w.app()
+    sid = a.new_session("count slowly")
+    a.see("part 3 ")
+    server = go_between(w, sid, b'"session.subscribe"', 1.0)
+    try:
+        b = w.app("session", "attach", sid)
+        b.see("part 20 ")
+        seen = [int(n) for n in re.findall(r"part\s+(\d+)\s", b.text())]
+        assert seen[:21] == list(range(21)), "parts on the screen: %s" % seen
+    finally:
+        server.close()
 
 
 def test_dead_session(w):
