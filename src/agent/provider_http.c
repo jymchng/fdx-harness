@@ -60,6 +60,8 @@
 #define HTTP_RETRY_BASE_MS     250
 #define HTTP_RETRY_MAX_MS      30000
 #define HTTP_RETRY_SLICE_MS    50
+#define HTTP_LINE_MAX   (16 * 1024 * 1024)     /* one line of an answer */
+#define HTTP_ANSWER_MAX (64 * 1024 * 1024)     /* all of one answer */
 #define HTTP_SILENCE_SECONDS   "180"    /* no byte for this long = timed out */
 
 #define HTTP_STATUS_MARKER "__FDX_HTTP_STATUS__:"
@@ -211,7 +213,8 @@ static int curl_stream(const char *url, const char *key, int anthropic,
     }
     close(op[1]);
     close(ap[0]);
-    int rc = 0, eof = 0;
+    int rc = 0, eof = 0, too_long = 0;
+    size_t total = 0, seen = 0;          /* seen: searched for a line end */
     Sb in;
     sb_init(&in);
     while (rc == 0 && !eof) {
@@ -224,13 +227,14 @@ static int curl_stream(const char *url, const char *key, int anthropic,
         if (got < 0 && errno == EINTR) continue;
         if (got > 0) sb_addn(&in, chunk, (size_t)got);
         else { eof = 1; if (in.len) sb_addch(&in, '\n'); }
+        if (got > 0) total += (size_t)got;
         size_t start = 0;
         char *nl;
-        while (rc == 0 && start < in.len &&
-               (nl = memchr(in.s + start, '\n', in.len - start)) != NULL) {
+        while (rc == 0 && seen < in.len &&
+               (nl = memchr(in.s + seen, '\n', in.len - seen)) != NULL) {
             char *line = in.s + start;
             size_t n = (size_t)(nl - line);
-            start += n + 1;
+            seen = start += n + 1;
             line[n] = 0;
             while (n > 0 && line[n - 1] == '\r') line[--n] = 0;
             if (strncmp(line, HTTP_STATUS_MARKER, strlen(HTTP_STATUS_MARKER)) == 0) {
@@ -244,13 +248,18 @@ static int curl_stream(const char *url, const char *key, int anthropic,
             in.len -= start;
             in.s[in.len] = 0;
         }
+        seen = in.len;
+        if (rc == 0 && (in.len > HTTP_LINE_MAX || total > HTTP_ANSWER_MAX)) {
+            too_long = 1;
+            rc = -1;
+        }
     }
     sb_free(&in);
     close(op[0]);
     if (rc != 0) kill(pid, SIGTERM);     /* not reaped yet, so still our child */
     int st = 0;
     waitpid(pid, &st, 0);
-    int curl_rc = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+    int curl_rc = too_long ? 63 : WIFEXITED(st) ? WEXITSTATUS(st) : -1;
     if (res) {
         res->curl_rc = curl_rc;
         res->retry_after_ms = header_retry_after(hdr);
@@ -1222,6 +1231,7 @@ static const char *curl_error_text(int rc) {
         case 55: return "failed to send data to the provider";
         case 56: return "connection lost while receiving - retry when the network is back";
         case 60: return "the provider's certificate could not be verified";
+        case 63: return "the answer is larger than fdx accepts and was stopped";
         default: return NULL;
     }
 }
@@ -1444,6 +1454,8 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
                 snprintf(err, sizeof err, "%s", m);
             else if (cr.status >= 400)
                 snprintf(err, sizeof err, "provider error: HTTP %d", cr.status);
+            else if (curl_error_text(cr.curl_rc))
+                snprintf(err, sizeof err, "provider error: %s", curl_error_text(cr.curl_rc));
             else
                 snprintf(err, sizeof err, "provider error");
         } else if (!st.text.s || !st.text.s[0]) {

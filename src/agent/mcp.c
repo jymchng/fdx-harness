@@ -391,6 +391,7 @@ static int mcp_next_line(McpServer *s, char **line, int timeout_ms,
             log_msg(LOG_WARN, "mcp: '%s': message exceeds %d bytes",
                     s->cfg.name, FDX_MCP_MAX_MSG);
             s->alive = 0;
+            s->too_long = 1;
             return -1;
         }
         int64_t left = deadline - now_ms();
@@ -443,6 +444,7 @@ static int mcp_request_cancel(McpServer *s, const char *method, JVal *params,
                               int timeout_ms, volatile int *cancel, JVal **result) {
     if (result) *result = NULL;
     long id = ++s->next_id;
+    s->too_long = 0;
     JVal *req = j_obj();
     j_obj_set(req, "jsonrpc", j_str("2.0"));
     j_obj_set(req, "id", j_num((double)id));
@@ -1027,15 +1029,21 @@ static int mcp_call_locked(McpSet *m, const char *full_name, const char *args_js
     /* mt may be gone once mx is released: a reconnect rebuilds the catalogue */
     pthread_mutex_unlock(&m->mx);
     pthread_mutex_lock(&s->io);
-    int rc = -1;
+    int rc = -1, too_long = 0;
     if (cancel && *cancel) j_free(params);
-    else rc = mcp_request_cancel(s, "tools/call", params, 30000, cancel, &res);
+    else {
+        rc = mcp_request_cancel(s, "tools/call", params, 30000, cancel, &res);
+        too_long = s->too_long;
+    }
     pthread_mutex_unlock(&s->io);
     pthread_mutex_lock(&m->mx);
     if (rc != 0) {
         j_free(res);
         if (err && errn) {
             if (cancel && *cancel) snprintf(err, errn, "cancelled by the user");
+            else if (too_long)
+                snprintf(err, errn, "MCP server '%s' sent a message of more than %d MB "
+                         "and was disconnected", server, FDX_MCP_MAX_MSG / (1024 * 1024));
             else snprintf(err, errn, "MCP server '%s' did not answer", server);
         }
         return -1;

@@ -17,7 +17,7 @@ each "present" mark. Code: `src/agent/tool_schema.c` (declarations),
 | Write | `Write` | present | `tool_write_file` |
 | Glob | `Glob` | present | `tool_glob` |
 | Grep | `Grep` | present (core options) | `tool_grep` |
-| WebFetch | `WebFetch` | present | `tool_web_fetch` (http(s) GET; SSRF/redirect guards, text output, session cache; network policy applies) |
+| WebFetch | `WebFetch` | present | `tool_web_fetch` (http(s) GET of public hosts, see below; text output, session cache; network policy applies) |
 | WebSearch | `WebSearch` | present | `tool_web_search` (endpoint from `FDX_WEB_SEARCH_URL` / `[web] search_url`) |
 | Task / Agent | `Agent`, `TaskOutput` | present | subagent delegation (FDX-ID-5) |
 | TodoWrite | — | missing | design in `docs/ux/fdx-todos-design.md` |
@@ -112,6 +112,17 @@ timeout and empty-result failures are reported with an actionable message.
   follow the network permission policy and deny rules. WebSearch needs an
   endpoint: set `FDX_WEB_SEARCH_URL` or `[web] search_url`; without one it
   returns an actionable error instead of failing silently.
+- **Hosts of WebFetch**: only public ones. The addresses of a name are looked
+  up and checked first, and the request goes to exactly those addresses.
+  - A redirect on the same host (also with or without `www.`, or from http to
+    https) is followed, at most five times, with the same check for each step.
+    A redirect to another host or port is not followed: the model gets the new
+    address and can call WebFetch with it, which passes the permission rules.
+  - A proxy in `http_proxy`, `https_proxy` or `all_proxy` is used, except for
+    the hosts in `no_proxy`. It looks names up itself, so a name that this
+    machine cannot resolve still works; one that resolves to an internal
+    address here is refused. `~/.curlrc` is not read.
+  - One page may have 2 MB and take 25 seconds, redirects included.
 - **TodoWrite**: the data model and TUI panel are designed in
   `docs/ux/fdx-todos-design.md`; it needs a session-owned list plus an
   `agent.todos` bridge event before the tool can have real effect.

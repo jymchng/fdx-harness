@@ -538,6 +538,18 @@ static void test_deaf_server(void) {
     mcp_set_free(m);
 }
 
+/* A message without end is stopped, and the error says so. */
+static void test_endless_message(void) {
+    McpSet *m = one_server();
+    char err[160] = "", *out = NULL;
+    int64_t t0 = now_ms();
+    CHECK(mcp_call_tool(m, "mcp__s__tool_0", "{\"flood\":true}", &out, err, sizeof err) == -1);
+    CHECK(strstr(err, "more than 1 MB") != NULL);
+    CHECK(now_ms() - t0 < 15000);
+    free(out);
+    mcp_set_free(m);
+}
+
 /* What does not fit is left out or disabled, never cut to something else. */
 static void test_too_long(void) {
     reset_dirs();
@@ -593,6 +605,7 @@ int main(void) {
     test_cancel_call();
     test_same_id();
     test_deaf_server();
+    test_endless_message();
     test_too_long();
     test_same_looking_servers();
     test_free_during_call();
