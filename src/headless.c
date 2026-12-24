@@ -117,7 +117,8 @@ static int approval_rule_decision(Run *r) {
     const char *target = t->appr_target ? t->appr_target : "";
 
     /* an explicit deny always wins */
-    if (perm_rules_hit((const char *const *)r->deny, r->ndeny, tool, target)) return 0;
+    if (perm_rules_hit((const char *const *)r->deny, r->ndeny, r->project, tool, target)) return 0;
+    if (perm_writes_protected(tool, target, r->project)) return -1;    /* only bypass mode */
     if (perm_rules_allow((const char *const *)r->allow, r->nallow, r->project, tool, target))
         return 1;
     return -1;   /* no explicit rule: fall back to the permission mode */
@@ -392,7 +393,9 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
                     if (pm == UX_MODE_BYPASS && r->cfg->perm_disable_bypass)
                         pm = UX_MODE_MANUAL;
                     int is_edit = perm_accept_edits(t->appr_tool, t->appr_target, r->project);
-                    int dec = pm >= 0
+                    int guarded = pm != UX_MODE_BYPASS && pm != UX_MODE_DONT_ASK &&
+                                  perm_writes_protected(t->appr_tool, t->appr_target, r->project);
+                    int dec = pm >= 0 && !guarded
                         ? ux_mode_decide((UxMode)pm, is_edit, t->appr_destructive)
                         : UX_DECIDE_ASK;
                     if (dec == UX_DECIDE_APPROVE) {

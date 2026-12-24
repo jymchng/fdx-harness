@@ -716,6 +716,13 @@ static int tool_requires(const char *tool, unsigned *cap, PermClass *cls) {
     return -1;
 }
 
+/* search tools leave out what a rule denies to read */
+struct hide_ctx { const Config *cfg; const char *root; };
+static int hide_denied(void *ud, const char *rel) {
+    struct hide_ctx *h = ud;
+    return perm_read_denied(h->cfg, h->root, rel);
+}
+
 int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
                         const char *p, const char *q, const char *r,
                         char **out, char *err, size_t errn) {
@@ -754,6 +761,13 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
         engine_record_tool(e, a, tool, p ? p : "", TI_DENIED, err);
         return -1;
     }
+    const char *writes_to = !strcmp(tool, "fs.move") || !strcmp(tool, "fs.copy") ? q : p;
+    if (perm_writes_protected(tool, p, engine_agent_root(e, a)) ||
+        perm_writes_protected(tool, writes_to, engine_agent_root(e, a))) {
+        snprintf(err, errn, "writing to this path requires approval");
+        engine_record_tool(e, a, tool, p ? p : "", TI_DENIED, err);
+        return -1;
+    }
     if (pd != PERM_ALLOW && !perm_allows(e->cfg, cls)) {
         snprintf(err, errn, "operation requires approval under the active policy");
         engine_record_tool(e, a, tool, p ? p : "", TI_DENIED, err);
@@ -762,6 +776,8 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
 
     const char *root = engine_agent_root(e, a);
     ToolResult tr;
+    struct hide_ctx hide = { e->cfg, root };
+    tools_set_hidden(e->cfg->perm_deny.n ? hide_denied : NULL, &hide);
     if (!strncmp(tool, "mcp__", 5)) {
         if (!e->mcp_call) tr = tr_err("MCP is not available in this session");
         else {
@@ -845,6 +861,7 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
         else tr = tr_ok(xstrdupf("stopped %s", p ? p : ""));
     }
     else tr = tr_err("tool '%s' is not invokable directly", tool);
+    tools_set_hidden(NULL, NULL);
 
     int status = tr.ok ? TI_OK : TI_FAILED;
     char summary[512];

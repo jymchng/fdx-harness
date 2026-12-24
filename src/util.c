@@ -129,6 +129,20 @@ int fs_write_file(const char *path, const char *data, size_t len) {
     fclose(f);
     return w == len ? 0 : -1;
 }
+void fs_private_state(void) {
+    static const char *const DIRS[] = { ".local/state/fdx", ".local/share/fdx" };
+    char *home = fs_home_dir();
+    for (size_t i = 0; home && *home && i < sizeof DIRS / sizeof DIRS[0]; i++) {
+        char *dir = path_join(home, DIRS[i]);
+        struct stat st;
+        if (fs_mkdir_p(dir) == 0 && stat(dir, &st) == 0 && st.st_uid == getuid() &&
+            (st.st_mode & 077) && chmod(dir, 0700) != 0)
+            fprintf(stderr, "fdx: warning: other users may read %s\n", dir);
+        free(dir);
+    }
+    free(home);
+}
+
 int fs_mkdir_p(const char *path) {
     char *tmp = xstrdup(path);      /* whole: a cut path is another folder */
     size_t l = strlen(tmp);

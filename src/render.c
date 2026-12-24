@@ -2645,17 +2645,11 @@ static void draw_approval(App *ap, int y0, int rows) {
         int sel = ap->appr_sel == i;
         char opt[256];
         if (opts[i] == UX_PERM_YES_PROJECT) {
-            /* the full sentence does not fit at 80 columns: wrap it */
-            char *dir = ellipsize(ap->root && ap->root[0] ? ap->root : "project", 40);
-            snprintf(opt, sizeof opt, "%s %d. Yes, and always allow access to %s",
-                     sel ? "❯" : " ", i + 1, dir);
-            free(dir);
+            int mcp = t && t->appr_tool && !strncmp(t->appr_tool, "mcp__", 5);
+            snprintf(opt, sizeof opt, "%s %d. %s", sel ? "❯" : " ", i + 1,
+                     mcp ? "Yes, and always allow this tool (this project)" : ux_perm_label(opts[i]));
             put_text(1, y, opt, sel ? FG_DEFAULT : FG_GRAY, sel ? AT_BOLD : 0, W - 2);
             y++;
-            if (y < ymax - 2) {
-                put_text(6, y, "from this project", sel ? FG_DEFAULT : FG_GRAY, sel ? AT_BOLD : 0, W - 6);
-                y++;
-            }
             continue;
         }
         snprintf(opt, sizeof opt, "%s %d. %s", sel ? "❯" : " ", i + 1, ux_perm_label(opts[i]));

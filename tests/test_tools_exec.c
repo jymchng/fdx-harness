@@ -211,6 +211,48 @@ static void test_search(void) {
 
 /* A stand-in curl on PATH prints its last argument: the address arrives whole,
  * whatever its length and quotes. The command was once cut at 4 KB. */
+/* An argument of a git tool is a name, not shell text; a link that leads
+ * nowhere is not a way out of the project. */
+static void test_arguments(void) {
+    char mark[256], link[256], outside[256], cmd[1200];
+    snprintf(mark, sizeof mark, "%s/marker", dir);
+    snprintf(link, sizeof link, "%s/dangling", dir);
+    snprintf(outside, sizeof outside, "%s-outside", dir);
+    snprintf(cmd, sizeof cmd, "cd %s && git init -q . && git config user.name t && "
+             "git config user.email t@localhost && echo a > 'a b.txt' && echo c > c.txt", dir);
+    CHECK(system(cmd) == 0);
+    static const char *const SUBS[] = { "add", "commit", "checkout" };
+    static const char *const TRICKS[] = { "x; touch marker", "x$(touch marker)", "x`touch marker`",
+                                          "x\ntouch marker", "x' ; touch marker ; '", "x\\\"; touch marker; \"" };
+    for (size_t i = 0; i < 3; i++)
+        for (size_t k = 0; k < sizeof TRICKS / sizeof TRICKS[0]; k++) {
+            ToolResult t = tool_git_ext(dir, SUBS[i], TRICKS[k]);
+            tr_free(&t);
+            CHECK(access(mark, F_OK) != 0);
+            unlink(mark);
+        }
+    ToolResult t = tool_git_ext(dir, "add", "a b.txt");
+    CHECK(t.ok); tr_free(&t);
+    t = tool_git_ext(dir, "add", "c.txt a*");
+    CHECK(t.ok); tr_free(&t);
+    t = tool_git_ext(dir, "commit", "costs $5 \"today\"");
+    CHECK(t.ok); tr_free(&t);
+    snprintf(cmd, sizeof cmd, "cd %s && git log --format=%%s | grep -qF 'costs $5 \"today\"' && "
+             "test \"$(git ls-files | wc -l)\" -eq 2", dir);
+    CHECK(system(cmd) == 0);
+
+    CHECK(symlink(outside, link) == 0);
+    static const char *const LINKED[] = { "dangling", "dangling/x", "./dangling" };
+    for (size_t i = 0; i < 3; i++) {
+        t = tool_write_file(dir, LINKED[i], "x");
+        CHECK(!t.ok); tr_free(&t);
+        t = tool_create_file(dir, LINKED[i], "x");
+        CHECK(!t.ok); tr_free(&t);
+        CHECK(access(outside, F_OK) != 0);
+        unlink(outside);
+    }
+}
+
 static void test_web_long(void) {
     char bin[] = "/tmp/fdx-test-curl-XXXXXX";
     CHECK(mkdtemp(bin) != NULL);
@@ -377,6 +419,7 @@ int main(void) {
     test_kill();
     test_fds();
     test_search();
+    test_arguments();
     char cmd[300];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
     if (system(cmd) != 0) fails++;
