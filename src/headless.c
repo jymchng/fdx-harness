@@ -396,7 +396,8 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
                     record_denial(r);
                     tui_reject_ex(t, "denied by headless policy");
                 } else {
-                    UxMode pm = r->mode == UX_MODE_BYPASS && t->appr_no_bypass ? UX_MODE_MANUAL : r->mode;
+                    UxMode pm = (r->mode == UX_MODE_BYPASS && t->appr_no_bypass) ||
+                                (r->mode == UX_MODE_AUTO && t->appr_no_auto) ? UX_MODE_MANUAL : r->mode;
                     int is_edit = perm_accept_edits(t->appr_tool, t->appr_target, r->project);
                     int guarded = pm != UX_MODE_BYPASS && pm != UX_MODE_DONT_ASK &&
                                   perm_writes_protected(t->appr_tool, t->appr_target, r->project);
@@ -522,6 +523,10 @@ static UxMode run_mode(const HeadlessOpts *o, const Config *eff) {
         fprintf(stderr, "fdx: warning: bypass permissions is disabled by settings; using manual\n");
         return UX_MODE_MANUAL;
     }
+    if (m == UX_MODE_AUTO && eff->perm_disable_auto) {
+        fprintf(stderr, "fdx: warning: auto mode is disabled by settings; using manual\n");
+        return UX_MODE_MANUAL;
+    }
     return (UxMode)m;
 }
 
@@ -630,7 +635,18 @@ int headless_main(const char *project, const char *prompt_arg,
         Sb bad; sb_init(&bad);
         if (perm_rules_report(&eff, &bad))
             fprintf(stderr, "fdx: warning: permission rules that are not understood:\n%s", bad.s);
+        sb_clear(&bad);
+        if (config_unread_report(&eff, &bad))
+            fprintf(stderr, "fdx: warning: settings that restrict something and have no effect in fdx:\n%s",
+                    bad.s);
         sb_free(&bad);
+        if (config_start_refused(&eff)) {
+            fprintf(stderr, "fdx: %s\n", config_start_refused(&eff));
+            free(prompt);
+            rules_free(r.allow, r.nallow);
+            rules_free(r.deny, r.ndeny);
+            return 1;
+        }
         warn_flag_rules("deny", "--disallowed-tools", r.deny, r.ndeny);
         warn_flag_rules("allow", "--allowed-tools", r.allow, r.nallow);
         if (!eff.provider[0] || !strcmp(eff.provider, "mock"))

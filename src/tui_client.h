@@ -47,6 +47,7 @@ typedef struct TuiSession {
     int appr_destructive;
     int appr_by_rule;          /* an ask rule wants the person's own answer */
     int appr_no_bypass;        /* the session's settings turn bypass mode off */
+    int appr_no_auto;          /* and auto mode */
     int appr_pending;
     char appr_kind[16];        /* "tool" or "plan" */
     char *appr_plan;          /* plan text for plan approvals */

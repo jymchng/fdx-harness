@@ -569,7 +569,7 @@ int ux_perm_options(int exec, UxPermOption *out) {
     out[n++] = UX_PERM_YES_SESSION;
     if (exec) {
         out[n++] = UX_PERM_YES_PROJECT;
-        out[n++] = UX_PERM_YES_AUTO;
+        if (exec == 1) out[n++] = UX_PERM_YES_AUTO;
     }
     out[n++] = UX_PERM_NO;
     return n;
