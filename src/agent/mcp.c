@@ -320,7 +320,9 @@ char *mcp_unasked(const char *project_root, int untrusted) {
         free(name);
     }
     mcp_set_free(m);
-    return b.s;
+    if (b.len) return b.s;
+    sb_free(&b);
+    return NULL;
 }
 
 /* A server whose question was still open may have its answer by now. */
