@@ -633,6 +633,14 @@ static int is_mcp_tool(const char *name) {
     return !strncmp(name, "mcp__", 5) || !strncmp(name, "mcp.", 4);
 }
 
+/* What the model is told of plan mode, before it runs into a refusal. */
+static PlanTold eng_plan(void *ud) {
+    EngCtx *c = ud;
+    if (!agent_plan_mode(c->a)) return PLAN_OFF;
+    if (c->mgr->n && c->a != c->mgr->a[0]) return PLAN_REPORT;     /* a subagent */
+    return c->cfg->print_mode || c->cfg->perm_deny_prompts ? PLAN_ANSWER : PLAN_ASK;
+}
+
 /* Refuse one tool call in plan mode: no prompt, no side effect. */
 static int plan_refuse(EngCtx *c, const char *name, const char *p,
                        const char *title, char **out, size_t *outlen, int *fail) {
@@ -3147,6 +3155,7 @@ static void *engine_main(void *arg) {
     c.ops.after_compact = eng_after_compact;
     c.ops.failed = eng_failed;
     c.ops.skills = eng_skills;
+    c.ops.plan = eng_plan;
     c.ops.cancel = &c.a->cancel;
     c.ops.root = a_root(&c);
 
