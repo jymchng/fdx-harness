@@ -1,0 +1,30 @@
+[1m[36m ▟██████▙  [39mfdx 4.0[0m
+[1m[36m █  ✻   █  [0m[90msession-7742f9fb ✗ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/data/workspace/wt/tmp-fdx-348/w/NM8N/proj[0m
+
+[1m> [0mfetch: http://93.184.216.34/moved
+[1m[36m⏺ [39mFetched http://93.184.216.34/moved[0;2m[32m  ✓[0m
+
+● The model received: Not fetched: http://93.184.216.34/moved redirects to another site:
+  http://other.example/new-home To read that page, call WebFetch again with this address.
+[1m> [0mendless
+[1m[36m⏺ [39mWorking[0;2m[90m  ·[0m
+
+[1m[36m● [0mprovider error: the answer is larger than fdx accepts and was stopped (curl 63)
+
+
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m
