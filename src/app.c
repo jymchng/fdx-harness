@@ -5686,9 +5686,11 @@ static void continue_from_command_line(App *ap) {
         ap->start_fork = 0;
         apply_start_name(ap);
         /* a session that was already running has a model and a mode of its own */
-        if (ap->start_model && tui_set_model(ap->cur, &ap->cfg) != 0) {
-            sys_msg_error(ap, "Could not switch the model of this session: it is busy. "
-                              "The prompt was not sent.");
+        char hook[512] = "";
+        if (ap->start_model && tui_set_model(ap->cur, &ap->cfg, "command", ap->cfg.default_model,
+                                             hook, sizeof hook) != 0) {
+            sys_msg_error(ap, xstrdupf("Could not switch the model of this session: %s. "
+                                       "The prompt was not sent.", hook[0] ? hook : "it is busy"));
             if (ap->start_prompt) ed_set_text(&ap->cur->ed, ap->start_prompt);
         } else {
             int mode = ap->start_mode ? ux_mode_from_name(ap->start_mode) : -1;
