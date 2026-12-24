@@ -1,0 +1,34 @@
+[1m> [0mt it blue
+
+[1m[36m● [0mHello from the stand-in. You said: t it blue
+[2m[90m· Goal set: the tests pass and the docs say so[0m
+[2m[90m  It goes to the agent with every message from here on.[0m
+[1m> [0madd a test
+[1m[36m⏺ [39mWorking[0;2m[90m  ·[0m
+
+● Hello from the stand-in. You said: l the goal is met, and
+  check it before you stop.
+
+  add a test
+[2m[90m· Asked planner-2. Its answer will show here.[0m
+[1m[36m⏺ [39mWorking[0;2m[90m  ·[0m
+[2m[90m· planner-2 reports:[0m
+[2m[90m  Hello from the stand-in. You said: u stop.[0m
+[2m[90m  [0m
+[2m[90m  add a test[0m
+[2m[90m  --- end ---[0m
+[2m[90m  [0m
+[2m[90m  which colour did I ask for?[0m
+[2m[90m· Started coder-3. Its report will show here; /agents has[0m
+[2m[90m  its progress.[0m
+[2m[90m· coder-3 reports:[0m
+[2m[90m  Hello from the stand-in. You said: ore you stop.[0m
+[2m[90m  [0m
+[2m[90m  add a test[0m
+[2m[90m  --- end ---[0m
+[2m[90m  [0m
+[2m[90m  write the change note[0m
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

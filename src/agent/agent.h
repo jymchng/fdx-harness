@@ -108,6 +108,7 @@ typedef struct Agent {
     int parent_id;         /* id of the spawning agent (0 = root) */
     int delegation_depth;  /* 0 = root, 1 = direct subagent, ... */
     AgentMode mode;        /* permission mode (guarded by mx); plan = read-only */
+    int report_due;        /* session thread: its last text goes into the session's conversation */
 } Agent;
 
 typedef struct AgentMgr {

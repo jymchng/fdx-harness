@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.127
+ █  ✻   █  session-83b89116 ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-337/demo
+
+> t it blue
+
+● Hello from the stand-in. You said: t it blue
+· Goal set: the tests pass and the docs say so
+  It goes to the agent with every message from here on.
+> add a test
+⏺ Working  ·
+
+● Hello from the stand-in. You said: l the goal is met, and check it before you stop.
+
+  add a test
+· Asked planner-2. Its answer will show here.
+⏺ Working  ·
+· planner-2 reports:
+  Hello from the stand-in. You said: u stop.
+
+  add a test
+  --- end ---
+
+  which colour did I ask for?
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
