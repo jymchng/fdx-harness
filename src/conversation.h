@@ -46,6 +46,8 @@ typedef struct Msg {
     int cache_cont;               /* cache built as a continued reply block */
     int cache_sep;                /* cache built with a leading blank line */
     int dirty;
+    int mirrored;                 /* terminal: the session has it (or ends it);
+                                     unset on a notice of the terminal itself */
 } Msg;
 
 typedef struct {
@@ -109,6 +111,8 @@ void conv_clear(Conv *c);
 void conv_free_msgs(Conv *c);
 void conv_compact(Conv *c, size_t keep);
 /* drop every message from index `keep` on (rewind); no-op when keep >= n */
+void conv_insert(Conv *c, size_t at, Msg *m);   /* takes m over */
+void msg_free(Msg *m);
 void conv_truncate(Conv *c, size_t keep);
 void conv_toggle_last_attachment(Conv *c);
 

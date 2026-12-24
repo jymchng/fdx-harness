@@ -133,7 +133,7 @@ answered by policy:
 | default | every approval is declined |
 | `--allowed-tools` | matching tool calls are approved |
 | `--disallowed-tools` | matching tool calls are denied (wins over allow) |
-| `--permission-mode bypassPermissions` | approve everything |
+| `--permission-mode bypassPermissions` | approve everything but what an `ask` or `deny` rule covers |
 | `--dangerously-skip-permissions` | alias for `bypassPermissions` |
 | `--permission-mode acceptEdits` | approve file writes/edits, decline the rest |
 | `--permission-mode dontAsk` / `manual` | decline everything (the default) |
@@ -148,7 +148,10 @@ fdx -p "review src/" --allowed-tools "Read,Grep" --disallowed-tools "Bash(rm *)"
 - `Tool` matches the tool name;
 - `Tool(spec)` matches the tool and the target (`spec` supports `*` and `?`
   globs): the command for `Bash`, the path for `Read`/`Write`/`Edit`;
-- `*` matches every tool.
+- `*` matches every tool, in `--disallowed-tools` only: an allow rule names its tool.
+
+A rule that fdx does not understand is named on stderr. An `ask` rule of the
+settings declines the call in every mode, also when `--allowed-tools` names it.
 
 A rule that fdx cannot read, or more than 64 of them, is a usage error: the run
 never starts with fewer rules than were given.

@@ -451,6 +451,7 @@ typedef struct {
     int start_model;                 /* --model was given; cfg already has it */
 } App;
 
+void app_rules_at_start(App *ap); /* names the permission rules that are not understood */
 int app_simulated(const App *ap); /* the built-in simulator answers, unasked */
 int app_run(App *ap);            /* returns process exit code */
 /* What `/model X` and `--model X` mean: resolve spec against the catalog and

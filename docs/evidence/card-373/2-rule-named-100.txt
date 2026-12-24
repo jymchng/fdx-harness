@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.139
+ █  ✻   █  session-ec49c4f2 ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-373/cap100/project
+
+> hello
+
+● Hello, you said 5 chars: hello
+✗ Permission rules that are not understood:
+  deny rule Bsh(rm *) (project): matches no tool; check for typos
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> ✗ Permission rules that are not understood: deny rule Bsh(rm *) (project): matches no tool; che..
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

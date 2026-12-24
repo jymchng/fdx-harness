@@ -247,7 +247,7 @@ The TOML equivalents are `[agent] default_model`, `provider` and `base_url`. Det
 
 ### Permission rules
 
-`permissions.allow`, `permissions.deny` and `permissions.ask` accept string arrays in any of the settings files above (and in `[permissions]` in `config.toml`, one rule per key). Rules use Claude Code's syntax: `Tool` or `Tool(specifier)`, with `*` wildcards and `"*"` for every tool. They are evaluated **deny → ask → allow, first match wins**, before the mode/class policy; a `deny` stops the tool even in bypass mode, `ask` always prompts and `allow` skips the prompt (destructive commands still prompt). With no matching rule the normal mode/class behaviour applies. Malformed rules are reported on stderr and ignored.
+`permissions.allow`, `permissions.deny` and `permissions.ask` accept string arrays in any of the settings files above (and in `[permissions]` in `config.toml`, one rule per key). Rules use Claude Code's syntax: `Tool` or `Tool(specifier)`, with `*` wildcards; in `deny` and `ask`, `"*"` is every tool. They are evaluated **deny → ask → allow, first match wins**, before the mode/class policy; a `deny` stops the tool even in bypass mode, `ask` always prompts (in every mode; `dontAsk` and `fdx -p`, where nobody can answer, decline) and `allow` skips the prompt (destructive commands still prompt). With no matching rule the normal mode/class behaviour applies. A rule that fdx does not understand has no effect and is named with the reason: when a session opens, in `/permissions`, and on stderr by `fdx -p`.
 
 A `Bash(...)` rule is about one command. fdx splits a line at `;`, `&&`, `||`, `|`, `&` and newlines: `allow` needs every command to be covered by a rule or to only inspect files of the project (`head`, `grep`, `git status`, ...), and output redirected into the project's unprotected files. A line it does not follow completely (substitutions, subshells, loops, here-documents) asks. `deny` and `ask` apply when any command in the line matches, nested ones included. Only `Bash`, `Bash(*)` and a rule that is the whole line word for word allow a line without this check. Without any rule, a line that only looks at files of a trusted project (`ls`, `cat a.c | head`, `git status`) runs without a question in every mode; an `ask` rule brings the question back. Details: `docs/ux/permission-dialogs.md`.
 
@@ -260,6 +260,18 @@ A `Bash(...)` rule is about one command. fdx splits a line at `;`, `&&`, `||`, `
   }
 }
 ```
+
+| Rule | Covers |
+|---|---|
+| `WebFetch(domain:example.com)` | pages of exactly this host; `*.example.com` is every subdomain (not the host itself), `*` elsewhere stays between two dots |
+| `WebSearch` | web searches |
+| `mcp__github`, `mcp__github__*` | every tool of one MCP server; `mcp__github__get_*` some of them; `mcp__*` (only `deny` and `ask`) every server |
+| `Agent`, `Agent(researcher)` | starting subagents, or those of one type; Claude Code's names (`Explore`, `Plan`, `general-purpose`) stand for the matching role |
+| `Skill(deploy)`, `Skill(deploy *)` | one skill, without or with arguments; a `deny` or `ask` covers both |
+| `Bash(run_in_background:true)`, `mcp__db__query(env:prod*)` | a call with this value of a parameter; only `deny` and `ask`. The command, path or URL of a tool has its own form above |
+| `Cd(~/work/**)` | where `/cd` may go: `deny` refuses, and with an `allow` rule only allowed folders are left. `//` is an absolute path, `/` or no prefix the project |
+
+An `allow` rule needs the name of its tool: `*` in the name works only after `mcp__<server>__`. `"disableBypassPermissionsMode": "disable"` under `permissions` turns bypass mode off, also from a project's settings.
 
 **Hooks** use the Claude Code `"hooks"` block in the same settings files: matcher groups per lifecycle event (`PreToolUse`, `PostToolUse`, `Stop`, ...), a regex matcher on the tool name, and `command` hooks with an optional `timeout` in seconds. Commands get a JSON payload on stdin and follow the exit-code contract (0 proceed, 2 block with stderr fed back to the model, other non-zero warn). Project and local hooks stay disabled until trusted with `"trustProjectHooks": true` (or `FDX_TRUST_PROJECT_HOOKS=1`); `/hooks` lists what is configured. Full reference: `docs/ux/hooks-reference.md`.
 
@@ -274,7 +286,7 @@ A `Bash(...)` rule is about one command. fdx splits a line at `;`, `&&`, `||`, `
 }
 ```
 
-Tool names accept fdx's own names and the Claude Code aliases: `Bash` (`run`, `terminal.*`, `test.run`, `build.run`, `git.*`), `Read` (`read`, `list`, `search`, `glob`, `grep`, `fs.stat`, `ci.*`), `Edit` (every tool that changes a file; as an `allow` rule not `delete`), `NotebookEdit` (`notebook.edit`), `Write` (`write`, `create`), `Delete` (`delete`), `Task` (`spawn_agent`, `wait_agent`) and `WebFetch` (`web.*`). MCP tools keep their `mcp__server__tool` names, so `mcp__github__get_*` works directly. A `Bash(...)` specifier matches the command line (`git diff:*` is the legacy prefix form); `Read`/`Edit`/`Write` specifiers match the path below the project, however it is written, and the file a link leads to; `deny` and `ask` also match a bare name at any depth, everything in a folder, the results of searches and the files that commands like `cat` name. `/permissions` lists the effective rules with their source and `/permissions allow|deny|ask [user|project|local] <rule>` adds one and persists it to that settings scope. A `deny` or `ask` rule also holds at once in every running session of the project (of every project for `user`), whoever has it open; a session that did not take it is named.
+Tool names accept fdx's own names and the Claude Code aliases: `Bash` (`run`, `terminal.*`, `test.run`, `build.run`, `git.*`), `Read` (`read`, `list`, `search`, `glob`, `grep`, `fs.stat`, `ci.*`), `Edit` (every tool that changes a file; as an `allow` rule not `delete`), `NotebookEdit` (`notebook.edit`), `Write` (`write`, `create`), `Delete` (`delete`), `Task` (`spawn_agent`, `wait_agent`) and `WebFetch` (`web.*`; as an `allow` rule only `web.fetch`). Every other tool has the name the model sees (`Agent`, `WebSearch`, `TodoWrite`, `LS`, ...). MCP tools keep their `mcp__server__tool` names, so `mcp__github__get_*` works directly. A `Bash(...)` specifier matches the command line (`git diff:*` is the legacy prefix form; `ls *` is also the bare `ls`); `Read`/`Edit`/`Write` specifiers match the path below the project, however it is written, and the file a link leads to; `deny` and `ask` also match a bare name at any depth, everything in a folder, the results of searches and the files that commands like `cat` name. `/permissions` lists the effective rules with their source and `/permissions allow|deny|ask [user|project|local] <rule>` adds one and persists it to that settings scope. A `deny` or `ask` rule also holds at once in every running session of the project (of every project for `user`), whoever has it open; a session that did not take it is named.
 
 ### The built-in mock provider
 

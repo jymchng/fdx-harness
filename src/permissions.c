@@ -15,6 +15,9 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <glob.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <unistd.h>
 
 typedef struct { const char *pat; const char *why; } DangerRule;
 static const DangerRule RULES[] = {
@@ -780,12 +783,22 @@ void approval_free(Approval *a) {
  * and the Claude Code aliases (Bash, Read, Edit, Write, Task, WebFetch).
  * Evaluation is deny -> ask -> allow, first match wins. */
 
+static int name_listed(const char *names, const char *name, size_t len) {
+    for (const char *p = names; *p; ) {
+        size_t n = strcspn(p, " ");
+        if (len && n == len && !strncmp(p, name, n)) return 1;
+        p += n;
+        while (*p == ' ') p++;
+    }
+    return 0;
+}
+
 /* Going back to the last `*` is enough, so the time stays bounded by the two
  * lengths: the text is a whole command and can be long. */
-static int glob_match(const char *pat, const char *txt) {
+static int glob_run(const char *pat, const char *txt, int legacy) {
     const char *star = NULL, *mark = NULL;
     for (;;) {
-        if (pat[0] == ':' && pat[1] == '*') {
+        if (legacy && pat[0] == ':' && pat[1] == '*') {
             /* Claude Code's legacy "command:*" form: matches the command and
              * any trailing arguments, but not a longer command word. */
             if (!*txt || isspace((unsigned char)*txt)) return 1;
@@ -804,11 +817,68 @@ static int glob_match(const char *pat, const char *txt) {
     }
 }
 
+static int glob_match(const char *pat, const char *txt) { return glob_run(pat, txt, 1); }
+
 static int glob_match_ci(const char *pat, const char *txt) {
     char *lp = str_lower(pat), *lt = str_lower(txt);
     int r = glob_match(lp, lt);
     free(lp); free(lt);
     return r;
+}
+
+/* A command (or a skill with its arguments): "ls *" is also the bare "ls",
+ * when that is the only `*`. */
+static int command_match(const char *pat, const char *txt) {
+    if (glob_match(pat, txt)) return 1;
+    size_t n = strlen(pat);
+    return n > 2 && !strcmp(pat + n - 2, " *") && strchr(pat, '*') == pat + n - 1 &&
+           strlen(txt) == n - 2 && !strncmp(pat, txt, n - 2);
+}
+
+/* ---- the tools as the model and the documentation name them ----
+ * `field` is what the tool is about and has a rule form of its own; `params`
+ * are its other parameters, which Tool(param:value) can name. A tool that is
+ * offered to the model and missing here fails tests/test_agent_loop. */
+static const struct { const char *tool, *name, *field, *params; } TOOL_NAMES[] = {
+    { "run",            "Bash",            "command",       "description timeout run_in_background" },
+    { "terminal.start", "Bash",            "command",       "description timeout run_in_background" },
+    { "terminal.read",  "BashOutput",      "",              "shell_id filter" },
+    { "terminal.stop",  "KillShell",       "",              "shell_id" },
+    { "read",           "Read",            "file_path",     "offset limit" },
+    { "list",           "LS",              "path",          "" },
+    { "glob",           "Glob",            "path",          "pattern" },
+    { "grep",           "Grep",            "path",          "pattern glob -i -n output_mode head_limit" },
+    { "search",         "Grep",            "path",          "pattern glob -i -n output_mode head_limit" },
+    { "write",          "Write",           "file_path",     "content" },
+    { "edit",           "Edit",            "file_path",     "old_string new_string replace_all" },
+    { "edit_once",      "Edit",            "file_path",     "old_string new_string replace_all" },
+    { "edit_all",       "Edit",            "file_path",     "old_string new_string replace_all" },
+    { "notebook.edit",  "NotebookEdit",    "notebook_path", "cell_id cell_index new_source cell_type edit_mode" },
+    { "web.fetch",      "WebFetch",        "url",           "prompt" },
+    { "web.search",     "WebSearch",       "",              "query" },
+    { "spawn_agent",    "Agent",           "",              "description prompt subagent_type" },
+    { "wait_agent",     "TaskOutput",      "",              "agent task_id block timeout" },
+    { "stop_agent",     "TaskStop",        "",              "agent task_id" },
+    { "Skill",          "Skill",           "",              "skill args" },
+    { "todo.write",     "TodoWrite",       "",              "" },
+    { "AskUserQuestion", "AskUserQuestion", "",             "" },
+    { "ExitPlanMode",   "ExitPlanMode",    "",              "plan" },
+    { "local_fdx_session",  "LocalFDXSession",  "", "action handle project task text allow timeout_ms" },
+    { "remote_fdx_session", "RemoteFDXSession", "", "action socket handle text allow timeout_ms" },
+};
+#define NTOOL_NAMES (sizeof TOOL_NAMES / sizeof TOOL_NAMES[0])
+
+static int tool_index(const char *tool) {
+    for (size_t i = 0; i < NTOOL_NAMES; i++) if (!strcmp(TOOL_NAMES[i].tool, tool)) return (int)i;
+    return -1;
+}
+
+int perm_tool_known(const char *name, const char *param) {
+    for (size_t i = 0; i < NTOOL_NAMES; i++)
+        if (!strcasecmp(TOOL_NAMES[i].name, name))
+            return !param || !strcmp(param, TOOL_NAMES[i].field) ||
+                   name_listed(TOOL_NAMES[i].params, param, strlen(param));
+    return 0;
 }
 
 /* fdx tool -> Claude Code tool family */
@@ -843,6 +913,8 @@ int perm_tool_matches(const char *pattern, const char *tool) {
     if (!pattern || !tool) return 0;
     if (glob_match_ci(pattern, tool)) return 1;
     if (!strcmp(tool, "notebook.edit") && glob_match_ci(pattern, "NotebookEdit")) return 1;
+    int known = tool_index(tool);
+    if (known >= 0 && glob_match_ci(pattern, TOOL_NAMES[known].name)) return 1;
     const char *alias = cc_alias(tool);
     if (alias && glob_match_ci(pattern, alias)) return 1;
     return 0;
@@ -869,10 +941,38 @@ static int is_file_tool(const char *tool) {
     return alias && (is_file_writer(alias) || !strcmp(alias, "Read"));
 }
 
+static int is_mcp(const char *name) { return !strncasecmp(name, "mcp__", 5); }
+
+/* "mcp__server__" and then anything: names one server */
+static int names_mcp_server(const char *pat) {
+    const char *end = is_mcp(pat) ? strstr(pat + 5, "__") : NULL;
+    return end && end > pat + 5 && !memchr(pat, '*', (size_t)(end - pat));
+}
+
+/* A rule about MCP tools: one tool, a pattern, or a whole server. A server's
+ * name can hold "__", which the text alone does not show: a deny or ask rule
+ * then covers every server it may mean, an allow rule none. */
+static int mcp_rule_names(const char *pat, const char *spec, const char *tool, int allow) {
+    char name[FDX_PERM_RULE_MAX];
+    size_t n = 0;
+    for (; pat[n]; n++)
+        name[n] = isalnum((unsigned char)pat[n]) || strchr("_-*", pat[n]) ? pat[n] : '_';
+    name[n] = 0;
+    if (*spec && (allow || strchr(name, '*') || !names_mcp_server(name))) return 0;
+    if (glob_match_ci(allow ? pat : name, tool)) return 1;
+    if (strchr(name, '*') || strncasecmp(name, tool, n) || strncmp(tool + n, "__", 2)) return 0;
+    return !allow || (!strcmp(name, pat) && !strstr(pat + 5, "__") &&
+                      tool[n + 2] != '_' && !strstr(tool + n + 2, "__"));
+}
+
 /* Does the rule name this tool? Its specifier goes to spec. */
-static int rule_for_tool(const char *rule, const char *tool, char *spec, size_t n) {
+static int rule_for_tool(const char *rule, const char *tool, char *spec, size_t n, int allow) {
     char pat[FDX_PERM_RULE_MAX];
     if (!rule || !tool || config_perm_split(rule, pat, sizeof pat, spec, n) != 0) return 0;
+    if (allow && strchr(pat, '*') && !names_mcp_server(pat)) return 0;
+    if (is_mcp(pat)) return mcp_rule_names(pat, spec, tool, allow);
+    /* leave to fetch a page is not leave to search */
+    if (allow && !strcmp(tool, "web.search") && !strcasecmp(pat, "WebFetch")) return 0;
     if (perm_tool_matches(pat, tool)) return 1;
     /* "Edit" rules are about every tool that changes a file */
     const char *alias = cc_alias(tool);
@@ -984,37 +1084,187 @@ static int spec_hits_file(const char *spec, const char *root, const char *path, 
     return hit;
 }
 
+/* ---- WebFetch(domain:...) ---- */
+
+/* An address in numbers has many spellings; curl reads them all. */
+static void host_canonical(char *h, size_t n) {
+    size_t l = strlen(h);
+    if (l > 1 && h[0] == '[' && h[l - 1] == ']') {
+        h[l - 1] = 0;
+        memmove(h, h + 1, l - 1);
+    }
+    for (char *p = h; *p; p++) *p = (char)tolower((unsigned char)*p);
+    for (l = strlen(h); l && h[l - 1] == '.'; ) h[--l] = 0;
+    struct in_addr v4;
+    struct in6_addr v6;
+    if (inet_pton(AF_INET6, h, &v6) == 1) inet_ntop(AF_INET6, &v6, h, (socklen_t)n);
+    else if (*h && strspn(h, "0123456789abcdefx.") == strlen(h) && inet_aton(h, &v4))
+        inet_ntop(AF_INET, &v4, h, (socklen_t)n);
+}
+
+/* The host a URL leads to; -1 when it cannot be told for certain. */
+static int url_host(const char *url, char *host, size_t n) {
+    const char *p = url ? strstr(url, "://") : NULL;
+    if (!p) return -1;
+    p += 3;
+    size_t len = strcspn(p, "/?#");
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)p[i];
+        if (c <= ' ' || c >= 0x7f || strchr("\\%@", c)) return -1;
+    }
+    const char *end = *p == '[' ? memchr(p, ']', len) : NULL;
+    if (*p == '[' && !end) return -1;
+    size_t hl = end ? (size_t)(end - p) + 1 : strcspn(p, ":/?#");
+    if (!hl || hl >= n || n < INET6_ADDRSTRLEN) return -1;
+    memcpy(host, p, hl);
+    host[hl] = 0;
+    host_canonical(host, n);
+    return *host ? 0 : -1;
+}
+
+/* A leading "*." is any subdomain, at any depth; any other `*` stays between
+ * two dots. */
+static int domain_match(const char *pat, const char *host) {
+    if (!strcmp(pat, "*")) return 1;
+    size_t hl = strlen(host);
+    if (!strncmp(pat, "*.", 2)) {
+        for (size_t i = 1; i < hl; i++)
+            if (host[i] == '.' && domain_match(pat + 2, host + i + 1)) return 1;
+        return 0;
+    }
+    for (;;) {
+        size_t pn = strcspn(pat, "."), hn = strcspn(host, ".");
+        char *a = xstrndup(pat, pn), *b = xstrndup(host, hn);
+        int same = hn && glob_run(a, b, 0);
+        free(a); free(b);
+        if (!same) return 0;
+        pat += pn; host += hn;
+        if (!*pat || !*host) return !*pat && !*host;
+        pat++; host++;
+    }
+}
+
+static const char *domain_spec(const char *spec) {
+    if (strncasecmp(spec, "domain", 6)) return NULL;
+    spec += 6 + strspn(spec + 6, " ");
+    return *spec == ':' ? spec + 1 + strspn(spec + 1, " ") : NULL;
+}
+
+/* A URL whose host is not certain counts as every host for deny and ask. */
+static int spec_hits_url(const char *spec, const char *url, int allow) {
+    const char *domain = domain_spec(spec);
+    if (!domain) return glob_match(spec, url);
+    char pat[FDX_PERM_RULE_MAX], host[300];
+    if (url_host(url, host, sizeof host) != 0) return !allow;
+    snprintf(pat, sizeof pat, "%s", domain);
+    host_canonical(pat, sizeof pat);
+    return *pat && domain_match(pat, host);
+}
+
+/* ---- Tool(param:value) ---- */
+
+/* "param : value" -> its two parts, spaces around the colon left out */
+static int param_split(const char *spec, char *name, size_t n, const char **value) {
+    size_t l = strcspn(spec, ":");
+    if (!spec[l]) return -1;
+    *value = spec + l + 1 + strspn(spec + l + 1, " \t");
+    while (*spec == ' ' || *spec == '\t') { spec++; l--; }
+    while (l && (spec[l - 1] == ' ' || spec[l - 1] == '\t')) l--;
+    if (!l || l >= n) return -1;
+    memcpy(name, spec, l);
+    name[l] = 0;
+    return 0;
+}
+
+static int param_value_hits(const char *want, const JVal *v, int mcp) {
+    if (!v || v->t == J_NULL) return 0;
+    if (v->t == J_OBJ || v->t == J_ARR) {
+        if (!mcp || v->t == J_OBJ) return mcp;
+        for (size_t i = 0; i < v->n; i++)
+            if (param_value_hits(want, v->items[i], 1)) return 1;
+        return 0;
+    }
+    char *have = v->t == J_STR ? xstrdup(v->str) : j_dump((JVal *)v);
+    char *a = mcp ? str_lower(want) : xstrdup(want), *b = mcp ? str_lower(have) : xstrdup(have);
+    int hit = glob_run(a, b, 0);
+    free(have); free(a); free(b);
+    return hit;
+}
+
+/* A deny or ask rule about one parameter of the call, as the model sent it. */
+static int spec_hits_param(const char *spec, const char *tool, const JVal *input) {
+    char name[FDX_PERM_RULE_MAX];
+    const char *want;
+    if (!input || input->t != J_OBJ || param_split(spec, name, sizeof name, &want) != 0) return 0;
+    int mcp = is_mcp(tool), known = tool_index(tool);
+    if (known >= 0 && *TOOL_NAMES[known].field && !strcmp(TOOL_NAMES[known].field, name)) return 0;
+    for (size_t i = 0; i < input->n; i++)       /* a name given twice counts twice */
+        if ((mcp ? !strcasecmp(input->keys[i], name) : !strcmp(input->keys[i], name)) &&
+            param_value_hits(want, input->items[i], mcp)) return 1;
+    return 0;
+}
+
+/* Agent(type): the name the model gave, and the role fdx makes of it */
+static int spec_hits_agent(const char *spec, const JVal *input) {
+    if (!input) return 0;
+    const char *given = j_as_str(j_obj_get(input, "subagent_type"),
+                                 j_as_str(j_obj_get(input, "role"), ""));
+    const char *role = perm_agent_role(given);
+    return glob_match_ci(spec, given) || glob_match_ci(spec, role) ||
+           !strcasecmp(perm_agent_role(spec), role);
+}
+
+/* Skill(name), Skill(name *): the name, then the arguments */
+static int spec_hits_skill(const char *spec, const JVal *input, int allow) {
+    const char *name = j_as_str(j_obj_get(input, "skill"), "");
+    const char *args = j_as_str(j_obj_get(input, "args"), "");
+    char *whole = xstrdupf("%s%s%s", name, *args ? " " : "", args);
+    int hit = command_match(spec, whole) || (!allow && command_match(spec, name));
+    free(whole);
+    return hit;
+}
+
 static int rule_matches(const char *rule, const char *root, const char *tool,
-                        const char *arg, int every) {
+                        const char *arg, const JVal *input, int every) {
     char spec[FDX_PERM_RULE_MAX];
-    if (!rule_for_tool(rule, tool, spec, sizeof spec)) return 0;
+    if (!rule_for_tool(rule, tool, spec, sizeof spec, every)) return 0;
     /* leave to edit is not leave to delete */
     if (every && !strncasecmp(rule, "Edit", 4) && !strcmp(cc_alias(tool) ? cc_alias(tool) : "", "Delete"))
         return 0;
     if (spec_is_any(spec)) return 1;
+    if (!every && spec_hits_param(spec, tool, input)) return 1;
+    if (!strcmp(tool, "web.fetch")) return spec_hits_url(spec, arg ? arg : "", every);
+    if (!strcmp(tool, "spawn_agent") && spec_hits_agent(spec, input)) return 1;
+    if (!strcmp(tool, "Skill")) return spec_hits_skill(spec, input, every);
     char *text = is_file_tool(tool) ? file_tool_path(tool, arg) : invocation_text(tool, arg);
+    /* where a search looks: a Glob call has its pattern as the argument */
+    const char *where = every || strcmp(tool, "glob") ? "" : j_as_str(j_obj_get(input, "path"), "");
+    if (*where) { free(text); text = xstrdup(where); }
     int hit = is_file_tool(tool) ? spec_hits_file(spec, root, text, every)
-                                 : glob_match(spec, text);
+                                 : command_match(spec, text);
     free(text);
     return hit;
 }
 
 int perm_rule_matches(const char *rule, const char *tool, const char *arg) {
-    return rule_matches(rule, NULL, tool, arg, 0);
+    return rule_matches(rule, NULL, tool, arg, NULL, 0);
 }
 
 /* One command of a line against a deny or ask rule, in every spelling that
  * runs the same thing: as written, without quotes, behind wrappers. */
 static int spec_hits_command(const char *spec, const ShellCmd *c) {
-    if (glob_match(spec, c->text)) return 1;
+    if (command_match(spec, c->text)) return 1;
     size_t k = shell_skip_wrappers(c, 1);
     for (size_t from = 0;; from = k) {
         char *joined = words_joined(c, from);
-        int hit = glob_match(spec, joined);
+        int hit = command_match(spec, joined);
         free(joined);
         if (hit || from == k || k >= c->nw) return hit;
     }
 }
+
+static int rules_hit_call(const char *const *rules, size_t n, const char *root, const char *tool,
+                          const char *arg, const char *input_json);
 
 /* Read and Edit rules also hold for the files a common command names. */
 static int rules_hit_files(const char *const *rules, size_t n, const char *root, const ShellLine *l) {
@@ -1047,9 +1297,18 @@ static int rules_hit_files(const char *const *rules, size_t n, const char *root,
 
 int perm_rules_hit(const char *const *rules, size_t n, const char *root, const char *tool,
                    const char *arg) {
-    if (!rules || !tool) return 0;
+    return rules_hit_call(rules, n, root, tool, arg, NULL);
+}
+
+static int rules_hit_call(const char *const *rules, size_t n, const char *root, const char *tool,
+                          const char *arg, const char *input_json) {
+    if (!rules || !tool || !n) return 0;
     int hit = 0;
-    for (size_t i = 0; i < n && !hit; i++) hit = rule_matches(rules[i], root, tool, arg, 0);
+    /* some tools get the whole object as their argument */
+    if (!input_json && arg && *arg == '{') input_json = arg;
+    JVal *input = input_json ? j_parse(input_json, strlen(input_json)) : NULL;
+    for (size_t i = 0; i < n && !hit; i++) hit = rule_matches(rules[i], root, tool, arg, input, 0);
+    j_free(input);
     if (hit || !is_command_tool(tool)) return hit;
     char *text = invocation_text(tool, arg);
     ShellLine l;
@@ -1057,7 +1316,7 @@ int perm_rules_hit(const char *const *rules, size_t n, const char *root, const c
     free(text);
     for (size_t i = 0; i < n && !hit; i++) {
         char spec[FDX_PERM_RULE_MAX];
-        if (!rule_for_tool(rules[i], tool, spec, sizeof spec)) continue;
+        if (!rule_for_tool(rules[i], tool, spec, sizeof spec, 0)) continue;
         for (size_t c = 0; c < l.n && !hit; c++) hit = spec_hits_command(spec, &l.c[c]);
     }
     if (!hit) hit = rules_hit_files(rules, n, root, &l);
@@ -1069,15 +1328,18 @@ int perm_rules_allow(const char *const *rules, size_t n, const char *root,
                      const char *tool, const char *arg) {
     if (!rules || !tool) return 0;
     if (!is_command_tool(tool)) {
+        int ok = 0;
+        JVal *input = arg && *arg == '{' ? j_parse(arg, strlen(arg)) : NULL;
         for (size_t i = 0; i < n; i++)
-            if (rule_matches(rules[i], root, tool, arg, 1)) return 1;
-        return 0;
+            if (rule_matches(rules[i], root, tool, arg, input, 1)) { ok = 1; break; }
+        j_free(input);
+        return ok;
     }
     char *text = invocation_text(tool, arg);
     char spec[FDX_PERM_RULE_MAX];
     int whole = 0;
     for (size_t i = 0; i < n && !whole; i++)
-        whole = rule_for_tool(rules[i], tool, spec, sizeof spec) &&
+        whole = rule_for_tool(rules[i], tool, spec, sizeof spec, 1) &&
                 (spec_is_any(spec) || !strcmp(spec, text));
     if (whole) { free(text); return 1; }
 
@@ -1103,9 +1365,9 @@ int perm_rules_allow(const char *const *rules, size_t n, const char *root,
         if ((dir || lost) && !strcmp(cmd->w[k].s, "git")) { ok = 0; break; }
         int hit = 0;
         for (size_t i = 0; i < n && !hit; i++)
-            hit = rule_for_tool(rules[i], tool, spec, sizeof spec) &&
-                  (glob_match(spec, cmd->text) ||
-                   glob_match(spec, cmd->text + cmd->w[k].off));
+            hit = rule_for_tool(rules[i], tool, spec, sizeof spec, 1) &&
+                  (command_match(spec, cmd->text) ||
+                   command_match(spec, cmd->text + cmd->w[k].off));
         if (hit) matched = 1;
         else ok = !lost && command_reads(cmd, k) && moved_inside(cmd, k + 1, root, dir, 0);
     }
@@ -1116,6 +1378,11 @@ int perm_rules_allow(const char *const *rules, size_t n, const char *root,
 
 PermDecision perm_evaluate_in(const Config *cfg, const char *root, const char *tool,
                               const char *arg) {
+    return perm_evaluate_call(cfg, root, tool, arg, NULL);
+}
+
+PermDecision perm_evaluate_call(const Config *cfg, const char *root, const char *tool,
+                                const char *arg, const char *input_json) {
     if (!cfg || !tool) return PERM_NONE;
     const PermRuleSet *sets[] = { &cfg->perm_deny, &cfg->perm_ask, &cfg->perm_allow };
     static const PermDecision result[] = { PERM_DENY, PERM_ASK, PERM_ALLOW };
@@ -1123,7 +1390,7 @@ PermDecision perm_evaluate_in(const Config *cfg, const char *root, const char *t
         const char *rules[FDX_PERM_MAX_RULES];
         size_t n = (size_t)sets[s]->n;
         for (size_t i = 0; i < n; i++) rules[i] = sets[s]->v[i].text;
-        if (s < 2 ? perm_rules_hit(rules, n, root, tool, arg)
+        if (s < 2 ? rules_hit_call(rules, n, root, tool, arg, input_json)
                   : perm_rules_allow(rules, n, root, tool, arg))
             return result[s];
     }
@@ -1213,16 +1480,6 @@ static const struct { const char *cmd, *letters, *names; } PLAIN_OPTIONS[] = {
       "stage staged stat summary tags unified until untracked-files verify word-diff word-regexp" },
 };
 
-static int name_listed(const char *names, const char *name, size_t len) {
-    for (const char *p = names; *p; ) {
-        size_t n = strcspn(p, " ");
-        if (len && n == len && !strncmp(p, name, n)) return 1;
-        p += n;
-        while (*p == ' ') p++;
-    }
-    return 0;
-}
-
 static int options_known(const ShellCmd *c, size_t k) {
     const char *cmd = c->w[k].s, *letters = NULL, *names = NULL;
     for (size_t i = 0; i < sizeof PLAIN_OPTIONS / sizeof PLAIN_OPTIONS[0]; i++)
@@ -1295,7 +1552,7 @@ static int has_read_rules(const Config *cfg) {
     char spec[FDX_PERM_RULE_MAX];
     for (int s = 0; s < 2; s++)
         for (int i = 0; i < sets[s]->n; i++)
-            if (rule_for_tool(sets[s]->v[i].text, "read", spec, sizeof spec)) return 1;
+            if (rule_for_tool(sets[s]->v[i].text, "read", spec, sizeof spec, 0)) return 1;
     return 0;
 }
 
@@ -1371,6 +1628,205 @@ int perm_reads_unasked(const Config *cfg, const char *root, const char *command)
     free(dir);
     shell_line_free(&l);
     return ok;
+}
+
+/* ---- Cd(path): where /cd may go ---- */
+
+/* the whole path, piece by piece: `*` is one piece, `**` any number */
+static int dir_match(const char *pat, const char *path) {
+    while (*pat == '/') pat++;
+    while (*path == '/') path++;
+    if (!*pat) return !*path;
+    size_t pn = strcspn(pat, "/"), n = strcspn(path, "/");
+    if (pn == 2 && !strncmp(pat, "**", 2)) {
+        if (dir_match(pat + 2, path)) return 1;
+        return *path && dir_match(pat, path + n);
+    }
+    if (!*path) return 0;
+    char *a = xstrndup(pat, pn), *b = xstrndup(path, n);
+    int same = glob_run(a, b, 0);
+    free(a); free(b);
+    return same && dir_match(pat + pn, path + n);
+}
+
+static int cd_rule_hits(const char *rule, const char *root, const char *path, int *is_cd) {
+    char pat[FDX_PERM_RULE_MAX], spec[FDX_PERM_RULE_MAX];
+    if (config_perm_split(rule, pat, sizeof pat, spec, sizeof spec) != 0 || strcasecmp(pat, "Cd")) return 0;
+    if (is_cd) *is_cd = 1;
+    if (!*spec) return 1;
+    char *home = fs_home_dir(), *full;
+    if (!strcmp(spec, "~") || !strncmp(spec, "~/", 2)) full = path_join(home, spec[1] ? spec + 2 : "");
+    else if (!strncmp(spec, "//", 2)) full = xstrdup(spec + 1);
+    else full = path_join(root ? root : "", spec + (!strncmp(spec, "./", 2) ? 2 : spec[0] == '/'));
+    int hit = dir_match(full, path);
+    free(full);
+    free(home);
+    return hit;
+}
+
+/* The next spelling of a path: its first symbolic link followed, once. */
+static char *follow_one_link(const char *path) {
+    char *cur = xstrdup(path);
+    for (char *p = cur + 1; ; p++) {
+        if (*p && *p != '/') continue;
+        char keep = *p, to[PATH_MAX];
+        *p = 0;
+        ssize_t n = readlink(cur, to, sizeof to - 1);
+        *p = keep;
+        if (n > 0) {
+            to[n] = 0;
+            char *dir = xstrndup(cur, (size_t)(p - cur));
+            char *slash = strrchr(dir, '/');
+            if (slash) slash[slash == dir] = 0;
+            char *base = to[0] == '/' ? xstrdup(to) : path_join(dir, to);
+            char *all = keep ? path_join(base, p + 1) : xstrdup(base);
+            char *norm = path_normalize(all);
+            free(dir); free(base); free(all); free(cur);
+            return norm;
+        }
+        if (!keep) break;
+    }
+    free(cur);
+    return NULL;
+}
+
+int perm_cd_refused(const Config *cfg, const char *root, const char *target) {
+    char real[PATH_MAX], cwd[PATH_MAX];
+    if (!cfg || !target || !realpath(target, real)) return 0;
+    int refused = 0, listed = 0, allowed = 0;
+    char *whole = target[0] == '/' || !getcwd(cwd, sizeof cwd) ? xstrdup(target) : path_join(cwd, target);
+    char *path = path_normalize(whole);
+    free(whole);
+    for (int hop = 0; path && hop < 41 && !refused; hop++) {
+        for (int i = 0; i < cfg->perm_deny.n && !refused; i++)
+            refused = cd_rule_hits(cfg->perm_deny.v[i].text, root, path, NULL);
+        char *next = follow_one_link(path);
+        free(path);
+        path = next;
+    }
+    free(path);
+    for (int i = 0; i < cfg->perm_deny.n && !refused; i++)
+        refused = cd_rule_hits(cfg->perm_deny.v[i].text, root, real, NULL);
+    for (int i = 0; i < cfg->perm_allow.n && !allowed; i++)
+        allowed = cd_rule_hits(cfg->perm_allow.v[i].text, root, real, &listed);
+    return refused || (listed && !allowed);
+}
+
+/* ---- rules that are not understood ---- */
+
+static int fdx_tool_name(const char *pat) {
+    static const char *const MORE[] = {
+        "create", "delete", "git", "fs.read", "fs.write", "fs.create", "fs.edit", "fs.patch",
+        "fs.move", "fs.copy", "fs.delete", "fs.stat", "fs.list", "fs.search", "fs.diff",
+        "test.run", "test.discover", "build.run", "lint.run", "format.run", "diagnostics.collect",
+        "ci.symbols", "ci.definition", "ci.references", "terminal.write", "terminal.signal",
+        "terminal.list", "terminal.execute", "git.status", "git.diff", "git.log", "git.branch",
+        "git.worktree", "git.add", "git.commit", "git.stash", "git.checkout", "git.reset",
+        "git.push", NULL
+    };
+    for (size_t i = 0; i < NTOOL_NAMES; i++) if (perm_tool_matches(pat, TOOL_NAMES[i].tool)) return 1;
+    for (int i = 0; MORE[i]; i++) if (perm_tool_matches(pat, MORE[i])) return 1;
+    return !strcasecmp(pat, "Cd");
+}
+
+static int agent_type_known(const char *spec) {
+    static const char *const TYPES[] = {
+        "planner", "researcher", "architect", "coder", "tester", "debugger", "reviewer",
+        "integrator", NULL
+    };
+    const char *role = perm_agent_role(spec);
+    for (int i = 0; TYPES[i]; i++) if (glob_match_ci(role, TYPES[i])) return 1;
+    return 0;
+}
+
+static int host_pattern_ok(const char *h) {
+    char copy[FDX_PERM_RULE_MAX];
+    struct in6_addr v6;
+    snprintf(copy, sizeof copy, "%s", h);
+    host_canonical(copy, sizeof copy);
+    return *copy && (inet_pton(AF_INET6, copy, &v6) == 1 || !strpbrk(copy, ":/?#@ \\%"));
+}
+
+int perm_rule_problem(const char *list, const char *rule, char *why, size_t n) {
+    char pat[FDX_PERM_RULE_MAX], spec[FDX_PERM_RULE_MAX], param[FDX_PERM_RULE_MAX] = "";
+    const char *value = "";
+    int allow = list && !strcmp(list, "allow");
+    why[0] = 0;
+    if (config_perm_split(rule, pat, sizeof pat, spec, sizeof spec) != 0) {
+        snprintf(why, n, "write Tool or Tool(specifier), with at most %d characters", FDX_PERM_RULE_MAX - 1);
+        return 1;
+    }
+    int any = spec_is_any(spec);
+    if (*spec) (void)param_split(spec, param, sizeof param, &value);
+    if (allow && strchr(pat, '*') && !names_mcp_server(pat))
+        snprintf(why, n, "an allow rule needs the tool's name, with * only after mcp__<server>__");
+    else if (is_mcp(pat)) {
+        if (*spec && allow) snprintf(why, n, "an allow rule for an MCP tool takes no parentheses");
+        else if (*spec && (strchr(pat, '*') || !names_mcp_server(pat) || (!*param && !strchr(spec, '*'))))
+            snprintf(why, n, "write mcp__<server>__<tool>(parameter:value), for one tool");
+    } else if (!strcasecmp(pat, "Cd")) {
+        if (list && !strcmp(list, "ask")) snprintf(why, n, "Cd works in deny and allow rules");
+    } else if (!fdx_tool_name(pat)) {
+        /* an allow rule for a tool that is not there does no harm */
+        if (!allow) snprintf(why, n, "matches no tool; check for typos");
+    }
+    if (why[0] || any || strchr(pat, '*') || is_mcp(pat) || !strcasecmp(pat, "Cd")) return why[0] != 0;
+
+    int known = -1;
+    for (size_t i = 0; i < NTOOL_NAMES && known < 0; i++)
+        if (!strcasecmp(pat, TOOL_NAMES[i].name) || !strcasecmp(pat, TOOL_NAMES[i].tool)) known = (int)i;
+    if (!strcasecmp(pat, "Task")) known = tool_index("spawn_agent");
+    if (known < 0) return 0;
+    const char *name = TOOL_NAMES[known].name, *tool = TOOL_NAMES[known].tool;
+    int is_param = *param && name_listed(TOOL_NAMES[known].params, param, strlen(param));
+    if (!strcmp(name, "WebFetch")) {
+        const char *domain = domain_spec(spec);
+        if (domain ? !host_pattern_ok(domain) : !is_param && !strstr(spec, "://") && !strchr(spec, '*'))
+            snprintf(why, n, "write WebFetch(domain:<host>), with the host name alone");
+    }
+    if (!why[0] && *param && *TOOL_NAMES[known].field && !strcmp(param, TOOL_NAMES[known].field) &&
+        !(is_command_tool(tool) && !strcmp(value, "*")))
+        snprintf(why, n, "a rule cannot name %s; write %s(%s)", param, name,
+                 !strcmp(name, "WebFetch") ? "domain:<host>" : is_command_tool(tool) ? "<command>" : "<path>");
+    else if (!why[0] && is_param && allow && !(is_command_tool(tool) && !strcmp(value, "*")) &&
+             !is_file_tool(tool) && strcmp(name, "Skill"))
+        snprintf(why, n, "only deny and ask rules can name a parameter");
+    else if (!why[0] && !strcmp(name, "Agent") && !is_param) {
+        if (*param) snprintf(why, n, "the Agent tool of fdx has no parameter '%.60s'", param);
+        else if (!agent_type_known(spec)) snprintf(why, n, "there is no subagent type of this name");
+    } else if (!why[0] && !is_param && !*TOOL_NAMES[known].field && strcmp(name, "Agent") &&
+               strcmp(name, "Skill") && strcmp(name, "WebSearch"))
+        snprintf(why, n, "%s takes no such specifier", name);
+    return why[0] != 0;
+}
+
+int perm_rules_report(const Config *cfg, Sb *out) {
+    const struct { const char *name; const PermRuleSet *set; } lists[] = {
+        { "deny", &cfg->perm_deny }, { "ask", &cfg->perm_ask }, { "allow", &cfg->perm_allow },
+    };
+    char why[200];
+    int found = 0;
+    for (int i = 0; i < cfg->nperm_refused; i++, found++) {
+        if (i >= FDX_PERM_MAX_REFUSED) {
+            sb_addf(out, "%d more permission rules are not used\n", cfg->nperm_refused - i);
+            return found + 1;
+        }
+        const PermRefused *r = &cfg->perm_refused[i];
+        if (r->full) snprintf(why, sizeof why, "not used: more than %d %s rules", FDX_PERM_MAX_RULES, r->list);
+        else snprintf(why, sizeof why, "write Tool or Tool(specifier), with at most %d characters",
+                      FDX_PERM_RULE_MAX - 1);
+        sb_addf(out, "%s rule %s (%s): %s\n", r->list, r->text, config_perm_source_name(r->source),
+                why);
+    }
+    for (int l = 0; l < 3; l++)
+        for (int i = 0; i < lists[l].set->n; i++) {
+            const PermRule *r = &lists[l].set->v[i];
+            if (!perm_rule_problem(lists[l].name, r->text, why, sizeof why)) continue;
+            sb_addf(out, "%s rule %s (%s): %s\n", lists[l].name, r->text,
+                    config_perm_source_name(r->source), why);
+            found++;
+        }
+    return found;
 }
 
 PermDecision perm_evaluate(const Config *cfg, const char *tool, const char *arg) {
