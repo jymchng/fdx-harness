@@ -60,6 +60,11 @@ int perm_accept_edits(const char *tool, const char *target, const char *root);
 int perm_command_read_only(const char *command);
 /* 1 when every path the command names is inside root. */
 int perm_command_inside(const char *command, const char *root);
+/* 1 when the line runs without a question in every mode, as nobody would learn
+ * anything from it: a trusted project, every command in it only looks, at
+ * files of the project that are not protected, with options that are known.
+ * Rules come first: ask for this only after perm_evaluate_in() found none. */
+int perm_reads_unasked(const Config *cfg, const char *root, const char *command);
 /* Risk level recorded with an approval: 0 read-only, 1 write,
  * 2 command/network, 3 destructive. */
 int perm_risk_level(const char *tool, const char *arg, int destructive);

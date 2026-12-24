@@ -171,7 +171,7 @@ def run_session(steps, final_wait=1.5):
         "approval":   "Permission required",
         "created2":   "Created notes.txt",
         "runapproval":"Permission required",
-        "ran":        "Ran `ls src`",
+        "ran":        "Ran `touch src`",
         "longapproval": "Do you want to proceed?",
         "hugeapproval": "Do you want to proceed?",
         "bang":       "\u23bf hi there",
@@ -237,12 +237,12 @@ def main():
         ("read @README.md\r\r", 4.5, "read"),
         ("create notes.txt\r\r", 3.2, "approval"),    # approval screen (over IPC)
         ("\r", 1.6, "created2"),                      # Allow once
-        ("run ls src\r\r", 3.2, "runapproval"),
+        ("run touch src\r\r", 3.2, "runapproval"),
         ("\r", 5.0, "ran"),
         # the approval shows a command to its end, or says how much is missing
-        ("run echo " + "word " * 40 + "last-word\r", 3.2, "longapproval"),
+        ("run touch " + "word " * 40 + "last-word\r", 3.2, "longapproval"),
         ("\x1b", 2.0, "longdenied"),
-        ("run echo " + "w" * 2500 + "\r", 4.0, "hugeapproval"),
+        ("run touch " + "w" * 2500 + "\r", 4.0, "hugeapproval"),
         ("\x1b", 2.0, "hugedenied"),
         ("!echo hi there\r", 1.0, "bang"),            # shell mode: full command line
         ("!echo 'x  y' | tr xy XY; echo oops >&2\r", 1.0, "bangpipe"),
@@ -281,7 +281,7 @@ def main():
     expect("approval", "Permission Required")
     expect("created2", "Created notes.txt")
     expect("runapproval", "Permission Required")
-    expect("ran", "Ran `ls src`")
+    expect("ran", "Ran `touch src`")
     expect("longapproval", "Do you want to proceed?")
     expect("longapproval", "last-word")
     expect("hugeapproval", "Do you want to proceed?")

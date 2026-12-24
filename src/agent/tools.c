@@ -872,10 +872,14 @@ static int web_url_parse(const char *url, WebUrl *u) {
     } else if (*end != ':' && end != rest) return -1;
 
     unsigned char a[16];
+    char canon[INET_ADDRSTRLEN];
     if (v6) {
         if (inet_pton(AF_INET6, u->host, a) != 1) return -1;
         u->literal = 6;
-    } else if (inet_pton(AF_INET, u->host, a) == 1) {
+    } else if (inet_pton(AF_INET, u->host, a) == 1 &&
+               inet_ntop(AF_INET, a, canon, sizeof canon) && !strcmp(canon, u->host)) {
+        /* only the canonical spelling: macOS takes 0177.0.0.1 here as
+         * 177.0.0.1, and curl then connects to 127.0.0.1 */
         u->literal = 4;
     } else {
         /* a last label of digits (or 0x..) is a number to curl, not a name */

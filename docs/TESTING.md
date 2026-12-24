@@ -83,8 +83,8 @@ make fuzz FUZZ_SECONDS=300 FUZZ_SEED=7    # longer, with other inputs
 What reads text from outside has a harness in `tests/fuzz/`: `json` (the JSON
 reader), `sse` (a model's answer in both dialects and its tool calls), `ipc`
 (frames and envelopes), `mcp` (the output of an MCP server), `config`
-(`config.toml` and `settings.json`) and `keys` (terminal bytes, pastes, the
-editor). They need only a C compiler: `tests/fuzz/fuzz.h` changes the files of
+(`config.toml` and `settings.json`), `keys` (terminal bytes, pastes, the
+editor) and `shell` (a command line, and whether it runs without a question). They need only a C compiler: `tests/fuzz/fuzz.h` changes the files of
 `tests/fuzz/seeds/` at random with a fixed random seed. An input that ends the
 program is saved as `crash-fuzz_<name>-<pid>`; run the harness with that file as
 its only argument to see it again, mend the fault, and add the file to the seeds.

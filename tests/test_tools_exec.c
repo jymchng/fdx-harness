@@ -83,7 +83,7 @@ static ToolResult run(const char *cmd, int timeout_s, volatile int *cancel,
 }
 
 static int count_fds(void) {
-    DIR *d = opendir("/proc/self/fd");
+    DIR *d = opendir("/dev/fd");
     if (!d) return -1;
     int n = 0;
     while (readdir(d)) n++;

@@ -100,7 +100,7 @@ What happens to a call that no rule mentions. "runs" is without a question.
 | write or edit a file | asks | runs | refused | runs | declined | runs |
 | write to a protected path (below) | asks | asks | refused | asks | declined | runs |
 | file tool outside the project, or through a link that leads outside | refused | refused | refused | refused | refused | refused |
-| command that only inspects files of the project | asks | asks | runs | runs | declined | runs |
+| command line that only looks at files of a trusted project (below) | runs | runs | runs | runs | runs | runs |
 | `mkdir`, `touch`, `mv`, `cp` on unprotected paths of the project | asks | runs | refused | runs | declined | runs |
 | any other command | asks | asks | refused | runs | declined | runs |
 | network command, `WebFetch`, `WebSearch` | asks | asks | the tools ask, commands are refused | runs | declined | runs |
@@ -120,8 +120,39 @@ What happens to a call that no rule mentions. "runs" is without a question.
   a key exported in the shell is visible to them. Hooks do not get variables
   that look like secrets.
 
-Where this differs from Claude Code's documentation: it runs commands that only
-inspect files without a question in every mode, and also approves `rm`, `rmdir`
+#### Commands that only look
+
+`ls`, `cat`, `grep`, `git status` and the like are treated as the read tools are:
+they run without a question in every mode, also in `fdx -p` and in a pipe or a
+list (`git log --oneline | head`, `cd src && ls`). One function decides
+(`perm_reads_unasked`), and only when all of this holds:
+
+- the directory is trusted (`fdx trust`), and neither `auto_approve_reads = false`
+  nor `mode = "always_ask"` is set;
+- no rule speaks about the line. An `ask` rule brings the question back
+  (`/permissions ask Bash(ls *)`), a `deny` rule stops it;
+- every command in the line is one that only looks, with options fdx knows to be
+  harmless. An option it does not know asks. So does one that writes, starts a
+  program, follows links (`grep -R`, `find -L`) or takes file names from a file;
+- every path is inside the project once links are followed, and not protected.
+  Patterns are expanded first (`cat *.c`), and are not taken at all by commands
+  with an option that writes or runs something (`find`, `sort`, `sed`, `git`);
+- nothing is written: only `/dev/null` and `2>&1` may follow a `>`;
+- fdx can follow the whole line: no variables, substitutions, loops, subshells or
+  here-documents, and at most 10,000 characters;
+- `git` runs in the project's own repository, not after a `cd`;
+- if a `deny` or `ask` rule is about reading files, commands that show files they
+  do not name (`grep -r`, `rg`, `git diff`, `cat *`) ask.
+
+fdx asks where Claude Code's documentation does not: for paths that are protected,
+for variables in general, in a directory that is not trusted, for `git config` and
+`git remote show`, for `diff` on folders, and for a search text that looks like a
+path outside the project (`grep /etc`). `awk` and `jq` ask as well, because their
+programs can read other files or the environment.
+
+#### Differences
+
+Where this differs from Claude Code's documentation: it also approves `rm`, `rmdir`
 and `sed` in accept edits mode; it has a classifier that checks commands in auto
 mode, which fdx does not have (auto mode runs everything that is not destructive);
 its bypass mode asks only for critical removals.

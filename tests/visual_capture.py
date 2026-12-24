@@ -381,6 +381,9 @@ def render_main():
         send(app, "hello\r", 0.5)
         assert wait_for(app, "On the simulated backend", 16.0), "greet response"
         assert wait_for(app, "Ctrl+C interrupts me at any time.", 16.0), "greet complete"
+        # the last line can be on screen before the turn has ended; the next
+        # message would then be queued, which adds a line to later screens
+        assert wait_for(app, "\u2713", 16.0), "greet turn ended"
         settle(app)
         goldens["03-user-message"] = frame(app)
 
@@ -645,7 +648,7 @@ def render_main():
 
         # 10c exec approval: wider option set (project allow + switch to auto)
         send(app, "\x15", 0.3)
-        send(app, "run echo hello\r", 0.6)
+        send(app, "run touch hello\r", 0.6)
         assert wait_for(app, "Execute command", 10.0), "exec approval card"
         settle(app)
         goldens["10c-exec-approval"] = frame(app)
