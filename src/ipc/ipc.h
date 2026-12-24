@@ -71,7 +71,7 @@ IpcServer *ipc_server_new(const char *socket_path, size_t max_msg,
 int   ipc_server_start(IpcServer *srv);
 /* one poll iteration (timeout_ms); drains inbound, flushes outbound */
 void  ipc_server_poll(IpcServer *srv, int timeout_ms);
-/* enqueue frame to client. 0 = queued, 1 = dropped (queue full, backpressure),
+/* enqueue a response. 0 = queued, 1 = dropped (too large, or far behind),
  * -1 = client gone */
 int   ipc_server_send(IpcSrvClient *cl, const char *payload, size_t len);
 void  ipc_server_close_client(IpcSrvClient *cl);

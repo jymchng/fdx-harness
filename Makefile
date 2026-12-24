@@ -258,6 +258,7 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/pty_daily_use.py
 	python3 tests/pty_hub_typing.py
 	python3 tests/pty_command_line.py
+	python3 tests/test_print_run.py
 
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation; and the
 # permission modes of `fdx -p` with a stand-in model

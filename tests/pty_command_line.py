@@ -147,7 +147,7 @@ def test_names(w):
     b.close()
     w.stop_all()
     rc, _, err = w.run("-p", "-r", "the plan", "x")
-    assert rc == 1 and "the plan" in err, (rc, err)
+    assert rc == 2 and "the plan" in err, (rc, err)
     assert w.answer("-r", "second plan", "x")["session_id"] == sid
     # two with one name: -p refuses, the TUI lets the person choose
     w.answer("-n", "second plan", "remember beta")

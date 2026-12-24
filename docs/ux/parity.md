@@ -123,7 +123,7 @@ are set with `fdx auth`.
 | `claude` | partly | `fdx` opens the Agents Hub, not a conversation (golden 01) |
 | `claude "query"` | same | `tests/pty_command_line.py`; an existing folder as argument is the project, `--` in front makes it a prompt |
 | `claude -p "query"`, also from a pipe | same | `test_headless` |
-| `claude -c`, `-c -p` | same | `src/main.c`; with `-p` card 353 walks through it |
+| `claude -c`, `-c -p` | same | `test_print_run.py` |
 | `claude -r ID "query"` | same | id, UUID or exact name, with a prompt; `tests/pty_command_line.py` |
 | `claude update` | same | `fdx update`, `test_update` |
 | `claude install` | not for fdx | the install script does it |
@@ -145,13 +145,13 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 
 | Option | Status | Difference, and proof |
 | --- | --- | --- |
-| `--print`, `-p` | same | `test_headless` |
+| `--print`, `-p` | same | `test_headless`, `test_print_run.py` |
 | `--output-format`, `--input-format` | partly | see [Output of -p](#output-of--p) |
 | `--max-turns` | same | `test_headless` |
 | `--allowedTools`, `--disallowedTools`, `--allowed-tools`, `--disallowed-tools` | partly | see card 373 |
 | `--permission-mode` | same | all six modes and `manual`, also with `fdx -p` (`tests/test_print_mode.py`) |
 | `--dangerously-skip-permissions` | partly | destructive commands still ask; meant so |
-| `--continue`, `--resume` | same | `test_headless`, `tests/pty_command_line.py` |
+| `--continue`, `--resume` | same | `test_print_run.py`, `tests/pty_command_line.py` |
 | `--session-id` | partly | a UUID is accepted, but goes by its first 8 hex digits, which is the id fdx prints; the id of a saved conversation continues it |
 | `--version`, `-v` | same | `test_headless` |
 | `--model`, `--name` | same | `tests/pty_command_line.py`; model aliases such as `opus` are not known |
@@ -189,7 +189,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `stream-json`: `permission_denials`, `uuid`, `duration_ms` | same | `src/headless.c:236` |
 | `stream-json` as input | partly | user messages with text; no images (`src/headless.c:286`) |
 | Slash commands and skills in the prompt | missing | run: `/cost` goes to the model as text |
-| MCP, resume and compaction with `-p` | partly | being walked through in card 353 |
+| MCP, resume and compaction with `-p` | partly | walked through in card 353 (`docs/evidence/card-353`); a resumed conversation forgets that it was compacted, and is found only from its own folder |
 | Time limit | partly | stops after 120 s unless `FDX_PRINT_TIMEOUT_MS` says otherwise (`src/headless.c:76`) |
 
 ## Tools
@@ -270,7 +270,7 @@ Card 362 is changing this part; the state before it:
 | Prompts as commands | same | goldens 61 and 62 |
 | Resources, `@server:resource` | partly | listed (`src/agent/mcp.c:592`), not read; card 371 |
 | Changed tool lists, elicitation, reconnecting by itself | missing | reconnecting by hand with `/mcp`; card 371 |
-| Limits: `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT`, `MAX_MCP_OUTPUT_TOKENS` | partly | one limit, `FDX_MCP_TIMEOUT_MS` (`src/agent/mcp.c:865`); card 379 |
+| Limits: `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT`, `MAX_MCP_OUTPUT_TOKENS` | partly | the first two; a result is cut at 50,000 characters, not saved; card 379 |
 | Tool search | missing | tools over 128 are left out for OpenAI-compatible providers; card 384 |
 | MCP tasks, channels, skills from servers, the program itself as a server | missing | |
 | Connectors of claude.ai | not for fdx | |
@@ -422,7 +422,7 @@ is likely to set.
 | `CLAUDE_CONFIG_DIR` | missing | card 366 |
 | `CLAUDE_CODE_EFFORT_LEVEL` | missing | card 372 |
 | `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | missing | always 8192 (`src/agent/provider_http.c:55`); card 379 |
-| `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT` | partly | `FDX_MCP_TIMEOUT_MS`; card 379 |
+| `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT` | partly | default 30 s with `-p`, 5 s in a session; card 379 |
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `API_TIMEOUT_MS` | missing | card 379 |
 | `ENABLE_TOOL_SEARCH` | missing | card 384 |
 | `NO_COLOR`, `EDITOR`, `VISUAL` | same | `src/app.c:2617` |

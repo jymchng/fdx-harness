@@ -909,13 +909,24 @@ int mcp_persist_disabled(const char *project_root, const char *server, int disab
     return 0;
 }
 
+static int env_ms(const char *name, int otherwise) {
+    const char *v = getenv(name);
+    long n = v && *v ? atol(v) : 0;
+    return n <= 0 ? otherwise : n > 1000000000 ? 1000000000 : (int)n;
+}
+
+int mcp_start_timeout(int otherwise) {
+    return env_ms("FDX_MCP_TIMEOUT_MS", env_ms("MCP_TIMEOUT", otherwise));
+}
+
 int mcp_discover(McpSet *m, int timeout_ms) {
     if (!m) return 0;
-    if (timeout_ms <= 0) {
-        const char *env = getenv("FDX_MCP_TIMEOUT_MS");
-        timeout_ms = env && *env ? atoi(env) : FDX_MCP_DEFAULT_TIMEOUT_MS;
-    }
+    if (timeout_ms <= 0) timeout_ms = mcp_start_timeout(FDX_MCP_DEFAULT_TIMEOUT_MS);
     if (timeout_ms < 100) timeout_ms = 100;
+
+    /* all of them start at once: together they get the time of one */
+    int64_t deadline = now_ms() + timeout_ms;
+    int fresh[FDX_MCP_MAX_SERVERS] = { 0 };
 
     for (int i = 0; i < m->n; i++) {
         McpServer *s = &m->srv[i];
@@ -924,11 +935,15 @@ int mcp_discover(McpSet *m, int timeout_ms) {
             continue;
         }
         if (s->alive) continue;
-        if (mcp_server_start(s) != 0) {
+        fresh[i] = mcp_server_start(s) == 0;
+        if (!fresh[i])
             log_msg(LOG_WARN, "mcp: '%s': could not start %s", s->cfg.name, s->cfg.command);
-            continue;
-        }
-        if (mcp_initialize(s, timeout_ms) != 0) {
+    }
+    for (int i = 0; i < m->n; i++) {
+        McpServer *s = &m->srv[i];
+        if (!fresh[i]) continue;
+        int64_t left = deadline - now_ms();
+        if (mcp_initialize(s, left < 100 ? 100 : (int)left) != 0) {
             mcp_server_stop(s);
             continue;
         }
@@ -1009,7 +1024,7 @@ static int mcp_call_locked(McpSet *m, const char *full_name, const char *args_js
     for (int i = 0; i < m->n && !s; i++)
         for (int k = 0; k < m->srv[i].ntools && !s; k++)
             if (&m->srv[i].tools[k] == mt) s = &m->srv[i];
-    if (!s || !s->alive) {
+    if (!s || (!s->alive && (!m->restart || s->cfg.disabled))) {
         if (err && errn) snprintf(err, errn, "MCP server '%s' is not connected", mt->server);
         return -1;
     }
@@ -1030,9 +1045,16 @@ static int mcp_call_locked(McpSet *m, const char *full_name, const char *args_js
     pthread_mutex_unlock(&m->mx);
     pthread_mutex_lock(&s->io);
     int rc = -1, too_long = 0;
+    if (!s->alive && !(cancel && *cancel)) {
+        log_msg(LOG_WARN, "mcp: '%s' has exited, starting it again", server);
+        mcp_server_stop(s);
+        s->rbuf.len = 0;
+        if (mcp_server_start(s) == 0 &&
+            mcp_initialize(s, mcp_start_timeout(FDX_MCP_PRINT_TIMEOUT_MS)) != 0) mcp_server_stop(s);
+    }
     if (cancel && *cancel) j_free(params);
     else {
-        rc = mcp_request_cancel(s, "tools/call", params, 30000, cancel, &res);
+        rc = mcp_request_cancel(s, "tools/call", params, env_ms("MCP_TOOL_TIMEOUT", 100000000), cancel, &res);
         too_long = s->too_long;
     }
     pthread_mutex_unlock(&s->io);
@@ -1108,7 +1130,7 @@ static int mcp_call_locked(McpSet *m, const char *full_name, const char *args_js
     j_free(res);
     if (text.len == 0) sb_add(&text, is_error ? "MCP tool reported an error" : "MCP tool returned no content");
     if (truncated) {
-        sb_addf(&text, "\n[MCP result truncated at %d KiB]", FDX_MCP_MAX_RESULT / 1024);
+        sb_addf(&text, "\n[MCP result truncated at %d characters]", FDX_MCP_MAX_RESULT);
     }
     if (out) *out = text.s; else sb_free(&text);
     if (is_error) {

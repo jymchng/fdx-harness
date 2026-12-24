@@ -1660,9 +1660,10 @@ static void maybe_autocompact(HttpCtx *h, AgentOps *ops) {
         long a = (long)j_as_long(j_obj_get(stats, "after_tokens"), 0);
         char line[256];
         int n = snprintf(line, sizeof line,
-                         "\n(Context auto-compacted at %d%%: %ld -> %ld tokens.)\n",
+                         "\n" FDX_COMPACT_NOTE " at %d%%: %ld -> %ld tokens.)\n",
                          h->cfg.autocompact_pct, b, a);
         ops->text(ops->ud, line, (size_t)n);
+        if (ops->brk) ops->brk(ops->ud);      /* it is no part of the answer */
         log_msg(LOG_INFO, "context auto-compacted: %ld -> %ld tokens", b, a);
     } else if (j_as_str(j_obj_get(stats, "error"), "")[0]) {
         log_msg(LOG_INFO, "context auto-compaction skipped: %s",

@@ -93,7 +93,9 @@ void ipc_client_free(FdxIpcClient *c) {
 }
 
 static void ev_push(FdxIpcClient *c, const char *name, JVal *payload, long seq, size_t bytes) {
-    if (c->ev_count == FDX_CLIENT_EVENT_RING || c->ev_bytes + bytes > FDX_CLIENT_EVENT_BYTES) {
+    /* the new one is always kept, even when it alone is above the limit */
+    if (c->ev_count == FDX_CLIENT_EVENT_RING ||
+        (c->ev_count && c->ev_bytes + bytes > FDX_CLIENT_EVENT_BYTES)) {
         /* transient events may be dropped under pressure (PRD 10.4); the
          * client tracks the loss so the TUI can resync via snapshots */
         PendEvent *old = &c->events[c->ev_head];

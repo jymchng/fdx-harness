@@ -215,6 +215,27 @@ int main(void) {
         free(evs);
     }
 
+    /* ---- one large request, its event above the client's event limit and the
+     * queue limit, and the answer behind it ---- */
+    for (int round = 0; round < 3; round++) {
+        size_t n = 3u * 1024 * 1024;
+        char *text = xmalloc(n + 1);
+        memset(text, 'y', n);
+        text[n] = 0;
+        JVal *pl = j_obj();
+        j_obj_set(pl, "n", j_str(text));
+        CHECK(ipc_client_request(c, "test.emit", pl, 10000, &ok, &resp) == 0);
+        CHECK(ok);
+        j_free(resp);
+        char *name = NULL;
+        pl = NULL;
+        CHECK(ipc_client_poll_event(c, 2000, &name, &pl, NULL) == 1);
+        CHECK(strlen(j_as_str(j_obj_get(pl, "n"), "")) == n);
+        free(name);
+        j_free(pl);
+        free(text);
+    }
+
     /* ---- second client + broadcast fan-out (PRD 7.3) ---- */
     {
         FdxIpcClient *c2 = ipc_client_new(path, FDX_DEFAULT_MAX_MSG);

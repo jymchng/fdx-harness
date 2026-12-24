@@ -418,7 +418,7 @@ int main(void) {
         RUN("-p more --session-id abcdef01-0000-4000-8000-000000000000");
         RAN(rc == 1);
         RUN("-p more -r 'no such name'");
-        RAN(rc == 1);
+        RAN(rc == 2);
         /* a fork has an id of its own and leaves the original alone */
         RUN("-p forked --output-format json -r abcdef01 --fork-session --session-id f0f0f0f0");
         RAN(rc == 0 && strstr(out, "\"session_id\":\"f0f0f0f0\"") != NULL);
