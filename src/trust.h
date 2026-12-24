@@ -31,6 +31,15 @@ int trust_hooks(const char *project);
 /* Keep that answer. -1 when the directory is not trusted, or on I/O error. */
 int trust_set_hooks(const char *project, int on);
 
+/* The user's answer about one server of the project's .mcp.json ("*": all of
+ * them). It is kept here and not in the project, which could answer itself. */
+enum { TRUST_MCP_NOT_ASKED = 0, TRUST_MCP_NO, TRUST_MCP_YES };
+int trust_mcp(const char *project, const char *server);
+/* Keep it; -1 when the directory is not trusted, or on I/O error. */
+int trust_set_mcp(const char *project, const char *server, int yes);
+/* Forget them all, so that the question comes again. */
+int trust_reset_mcp(const char *project);
+
 /* Owned, sorted list of trusted directories. Free each entry and the array.
  * Returns the number of entries, or -1 on I/O error. */
 int trust_list(char ***out, size_t *n);
