@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.146
+ █  ✻   █  session-65cfc8b9 ✓ · stand-in
+ ▜██████▛  /tmp/demo/proj
+
+> hello
+
+● ANSWER to hello
+· MCP servers: 2 · 3 tools · 0 resources · 0 prompts
+
+  docs [project] connected · 3 tools · 0 resources · 0 prompts
+  command: python3 /src/fdx/tests/fixtures/mcp_test_server.py --touch
+  /tmp/demo/started-docs
+  tool mcp__docs__tool_0 - test tool 0 env=
+  tool mcp__docs__tool_1 - test tool 1 env=
+  tool mcp__docs__tool_2 - test tool 2 env=
+
+  search [project] pending approval · 0 tools · 0 resources · 0 prompts
+  command: python3 /src/fdx/tests/fixtures/mcp_test_server.py --touch
+  /tmp/demo/started-search
+
+  /mcp reconnect|disable|enable <server> · disable/enable persist to .fdx/settings.local.json
+  (FDX_MCP_PERSIST=0 = this session only).
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

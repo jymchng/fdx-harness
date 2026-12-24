@@ -119,6 +119,15 @@ Requires a POSIX system (Linux/macOS), a UTF-8 terminal, a C17 compiler and pthr
   The todo list and the permission mode come back too, except that bypassing
   the permissions has to be asked for again; `fdx -p` sets its own mode. Work,
   an open question or a background command keeps a session alive.
+- **An id works from any folder.** `fdx --resume <id>` and `fdx -p --resume
+  <id>` look in the current folder, in the other git worktrees of its
+  repository and then in every other project. The session goes on in its own
+  folder, with the settings and the trust of that folder. If the folder is
+  gone, the conversation is copied here and fdx says so; `--fork-session`
+  always works here. When no folder, or more than one, has the id, fdx says
+  `No conversation found with session ID: <id>`. Names, `--continue` and the
+  picker stay with the current folder. A build without SQLite finds the
+  conversations that were saved since this came in.
 - **Roles.** Each session serves one controller (send/interrupt/approve),
   any number of observers (read + subscribe), and administrators (lifecycle
   stop, rules that restrict). Peer credentials (SO_PEERCRED) authenticate local clients.
@@ -212,6 +221,7 @@ The two files in `<project>/.fdx` come with the project, so what they may do dep
 | --- | --- | --- | --- |
 | `deny` and `ask` rules, switches turned off, theme, model | yes | yes | yes |
 | `env`, provider, base URL, key variable, MCP servers | no | yes | yes |
+| servers of `<project>/.mcp.json`, see below | no | no, with a warning | yes; a session asks first, `fdx -p` does not |
 | `allow` rules, `autoApprove*`, `network`, `defaultMode`, `trustProjectHooks`, key bindings | no | no, with a warning | yes |
 
 The question says that commands of the project will then run by themselves (hooks, MCP servers, commands in skills), and how many hooks it has, in which files. Trust you gave with an fdx that did not say this does not cover the hooks: fdx asks about them once, and until you say yes there, with `g` in `/trust` or with `fdx trust grant`, they stay off. `fdx -p` cannot ask: it runs them unless you said no, and says so on stderr.
@@ -288,9 +298,17 @@ Other settings of Claude Code that restrict something. A project's file can add 
 | `permissions.blockWritesOutsideWorkingDirectories` | the file tools never leave the project; with this they do not change a `settings.json` or `settings.local.json` in `.fdx` or `.claude` either. It does not limit commands |
 | `allowedMcpServers`, `deniedMcpServers` | entries `{"serverName": "x"}` and `{"serverCommand": ["cmd", "arg"]}`; the lists of all files count together, a denied server never starts, and an empty allow list leaves none |
 | `disabledMcpServers` in your own settings | the server stays off, whatever a project's `enabledMcpServers` or `mcpServers` says |
+| `disabledMcpjsonServers` | these servers of a `.mcp.json` never start; wins over every approval |
 | `sandbox.enabled` with `sandbox.failIfUnavailable` | fdx has no sandbox, so it does not start |
 
 One that fdx knows and does not follow, such as `sandbox.enabled` alone, `availableModels`, `maxEffortLevel` or `skillOverrides`, is named with its file and what to do instead: when a session opens, in `/doctor`, and on stderr by `fdx -p`.
+
+**The project's `.mcp.json`** holds servers that a repository shares, in the form `{"mcpServers": {"name": {"command": "...", "args": [], "env": {}}}}`. An entry of the same name in `.fdx/settings.local.json` or `.fdx/settings.json` replaces it, and it replaces one of your own settings. `${VAR}` and `${VAR:-default}` are filled in from the environment in `command`, `args` and `env`; a variable that is not set and has no default stays as it is written, with a warning in the log.
+
+- In the terminal fdx asks about each new server of the file before it starts, and shows the whole command. You can say yes to the others of the file as well, as they are now. The answer is kept in `~/.config/fdx/mcp-approvals.json` for this folder and this text of the entry: a changed entry asks again. `Esc` leaves the question for the next start. Until then one of your own servers with the same name stays in use, and the server is `pending approval` in `/mcp` and `fdx mcp list`, and `/mcp enable` does not start it.
+- `fdx mcp reset-project-choices` forgets the answers for the current folder.
+- `"enableAllProjectMcpServers": true` or `"enabledMcpjsonServers": ["name"]` in your own settings (`~/.config/fdx/settings.json` or `$FDX_SETTINGS`) approve without a question. In a project's files they have no effect.
+- **`fdx -p` cannot ask, so it starts the servers of `.mcp.json` without your approval,** as Claude Code does, and names on stderr each one that has none. Use it only in folders whose content you trust. What you refused stays closed, also after the entry changed, and so does what `disabledMcpjsonServers` or `deniedMcpServers` names; `allowedMcpServers` holds. In a folder that you have not trusted in fdx it starts none of them.
 
 **Hooks** are Claude Code's: commands that run at 23 events of a session (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `Stop`, `SubagentStop`, `PreCompact`, `FileChanged`, ...), get a JSON object on stdin and answer with an exit code or JSON: refuse, ask, allow, change the input, add context, end the turn. fdx also reads the `hooks` in Claude Code's own files (`~/.claude/settings.json`, `<project>/.claude/settings.json` and `settings.local.json`). No hook gets past a `deny` rule. Hooks of a project run once you trust its directory; `"trustProjectHooks": false` in your own settings keeps them off even then. `/hooks` lists what is configured and what fdx did not understand. A hook is a command, an HTTP service, an MCP tool, a prompt for a model or a small agent. Full reference: `docs/ux/hooks-reference.md`.
 

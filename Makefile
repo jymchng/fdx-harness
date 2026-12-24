@@ -259,6 +259,8 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/hooks_events.py
 	python3 tests/pty_hub_typing.py
 	python3 tests/pty_command_line.py
+	python3 tests/pty_resume_anywhere.py
+	python3 tests/pty_mcp_json.py
 	python3 tests/test_print_run.py
 
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation; and the
