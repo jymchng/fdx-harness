@@ -16,3 +16,7 @@ keeps the colours; paths of the temporary folder are shown as `/work`.
 
 Tests: `tests/pty_hub_typing.py`, `tests/test_provider_retry.c`,
 `tests/test_agent_loop.c`.
+
+`9-notices-stay`: `/theme session=dark` in a session, Ctrl+G to the hub, Enter
+back. The notice "Session theme override set" is still in the conversation;
+before, everything the terminal itself had said was gone after the visit.

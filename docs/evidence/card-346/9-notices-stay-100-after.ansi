@@ -1,0 +1,26 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.139[0m
+[1m[36m █  ✻   █  [0m[90msession-5a9b609e ✓[39m
+[1m[36m ▜██████▛  [0;2m[90m/work/work[0m
+
+[1m> [0mlist the files
+
+[1m[36m● [0mI'll inspect the project structure.
+
+  Here is what the project contains:
+[1m[36m⏺ [39mListed .[0;2m[32m  ✓[0m
+
+[1m[36m● [0mREADME.md
+[2m[90m· Session theme override set to 'dark'.[0m
+[1m[36m● [0m1 top-level entries. Ask me to read a specific file (e.g. @README.md) for details.
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

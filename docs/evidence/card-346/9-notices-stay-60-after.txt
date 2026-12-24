@@ -1,0 +1,26 @@
+ ▟██████▙  fdx 4.0.139
+ █  ✻   █  session-8002741b ✓
+ ▜██████▛  /work/work
+
+> list the files
+
+● I'll inspect the project structure.
+
+  Here is what the project contains:
+⏺ Listed .  ✓
+
+● README.md
+· Session theme override set to 'dark'.
+● 1 top-level entries. Ask me to read a specific file (e.g.
+  @README.md) for details.
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

@@ -147,7 +147,8 @@ void conv_set_activity_expanded(Msg *m, const char *text) {
     m->dirty = 1;
 }
 
-static void msg_free(Msg *m) {
+void msg_free(Msg *m) {
+    if (!m) return;
     free(m->text);
     free(m->act.summary);
     free(m->act.detail);
@@ -183,6 +184,14 @@ void conv_compact(Conv *c, size_t keep) {
     c->n -= drop;
     c->scroll_off = 0;
     c->gen++;   /* the flattened view is stale */
+}
+void conv_insert(Conv *c, size_t at, Msg *m) {
+    conv_alloc_msg(c, m->type);
+    free(c->msgs[--c->n]);                 /* only its place is wanted */
+    if (at > c->n) at = c->n;
+    memmove(c->msgs + at + 1, c->msgs + at, (c->n - at) * sizeof *c->msgs);
+    c->msgs[at] = m;
+    c->n++;
 }
 void conv_truncate(Conv *c, size_t keep) {
     if (keep >= c->n) return;
