@@ -162,7 +162,6 @@ static void session_metadata_fill(FdxSession *s, JVal *o) {
     provider_context_stats(a->prov, ctx);
     const char *model = j_as_str(j_obj_get(ctx, "model"), NULL);
     if (model && model[0]) j_obj_set(o, "model", j_str(model));
-    j_obj_set(o, "effort", j_str(j_as_str(j_obj_get(ctx, "effort"), "")));
     long window = j_as_long(j_obj_get(ctx, "context_window"), 0);
     if (window > 0) {
         j_obj_set(o, "context_window", j_num((double)window));

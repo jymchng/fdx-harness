@@ -277,7 +277,6 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
     const char *hello_model = j_as_str(j_obj_get(hello, "model"), NULL);
     mirror_dirs(t, j_obj_get(hello, "added_dirs"));
     if (hello_model && hello_model[0]) snprintf(t->model, sizeof t->model, "%s", hello_model);
-    snprintf(t->effort, sizeof t->effort, "%s", j_as_str(j_obj_get(hello, "effort"), ""));
     long hello_window = j_as_long(j_obj_get(hello, "context_window"), 0);
     if (hello_window > 0) {
         t->context_window = hello_window;
@@ -904,7 +903,6 @@ int tui_effort(TuiSession *t, const char *level, TuiEffort *out) {
         out->level = effort_parse(j_as_str(j_obj_get(resp, "effort"), ""));
         out->wanted = effort_parse(j_as_str(j_obj_get(resp, "wanted"), ""));
         out->from = (int)j_as_long(j_obj_get(resp, "from"), 0);
-        snprintf(t->effort, sizeof t->effort, "%s", effort_name(out->level));
     }
     j_free(resp);
     return rc == 0 && ok ? 0 : -1;

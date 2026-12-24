@@ -2477,8 +2477,6 @@ void provider_context_stats(Provider *p, JVal *out) {
     j_obj_set(out, "last_dropped", j_num((double)h->last_dropped));
     j_obj_set(out, "last_shortened", j_num((double)h->last_shortened));
     pthread_mutex_unlock(&h->hx);
-    EffortTerms t;
-    j_obj_set(out, "effort", j_str(effort_name(provider_effort(p, &t))));
 }
 
 int provider_effort(Provider *p, EffortTerms *t) {

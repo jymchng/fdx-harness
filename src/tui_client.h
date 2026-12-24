@@ -61,7 +61,6 @@ typedef struct TuiSession {
     int theme_override;       /* this session pinned its own theme */
     int theme_dirty;          /* apply theme[ ] to the TUI on the next pump */
     char model[96];          /* model reported by the session, "" = unknown */
-    char effort[16];         /* effort level of the next message, "" = none is sent */
     long context_tokens;     /* estimated context use, 0 = unknown */
     long context_window;     /* model window, 0 = unknown */
     int context_pct;         /* used percentage, valid with context_known */

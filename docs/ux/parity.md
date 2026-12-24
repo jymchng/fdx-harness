@@ -168,7 +168,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--include-partial-messages` | partly | text, not the input of tools (`test_print_mode.py` partial) |
 | `--include-hook-events`, `--replay-user-messages`, `--forward-subagent-text`, `--prompt-suggestions` | missing | |
 | `--permission-prompt-tool`, `--permission-prompts` | missing | |
-| `--effort` | partly | `ultracode` works as `xhigh`, with a warning; no warning when a cap lowers the level (`test_thinking.py` order_of_levels) |
+| `--effort` | partly | `ultracode` works as `xhigh`, with a warning (`test_thinking.py` order_of_levels) |
 | `--agent`, `--agents` | missing | card 368 |
 | `--fork-session` | same | `tests/pty_command_line.py`; `/fork` and `/branch`: card 377 |
 | `--worktree`, `--tmux` | missing | card 380 |
