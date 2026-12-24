@@ -259,8 +259,9 @@ run, and the session says so once. This holds for `fdx -p`, too.
 Trust that was given before fdx said that it covers hooks does not cover them. In
 such a project with hooks the TUI asks once, about the hooks alone. Your answer is
 kept: "yes" runs them, "no" leaves them off and fdx goes on. `g` in `/trust` and
-`fdx trust grant` turn them on later, for new sessions. `fdx -p` cannot ask: it names
-the number and the files on stderr and goes on without them. With
+`fdx trust grant` turn them on later, for new sessions. `fdx -p` cannot ask: as
+documented for Claude Code it runs them, unless you said no, and names their number and
+files on stderr. With
 `"trustProjectHooks"` in your own settings there is no question.
 
 In `~/.config/fdx/trust.json`, `trusted` lists the directories as before; `hooks` and
@@ -269,7 +270,8 @@ When it changes the file it drops the other two, so the question comes again.
 
 ## Known differences from Claude Code
 
-- `fdx -p` does not take the directory for trusted.
+- `fdx -p` in a directory that you never trusted does not run its hooks. Claude Code
+  runs them.
 - `prompt` and `agent` hooks use the model of the session when they name none: fdx has
   no smaller model for work in the background.
 - MCP tools are there for the first `SessionStart`, too.

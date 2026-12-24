@@ -195,7 +195,7 @@ typedef struct Config {
     /* what the project's own settings files may do (PROJECT_*), and how many
      * of their keys were left out because of it */
     int project_level;
-    int print_mode;                /* the session of an `fdx -p`: nobody to ask */
+    int print_mode;                /* the session of an `fdx -p`: nobody to ask. Set before config_load_settings() */
     int skill_shell_off;           /* disableSkillShellExecution */
     int skill_desc_max;            /* skillListingMaxDescChars, 0 = 1536 */
     double skill_budget;           /* skillListingBudgetFraction, 0 = 0.01 */

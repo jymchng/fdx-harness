@@ -803,13 +803,17 @@ int headless_main(const char *project, const char *prompt_arg,
          * simulator's text for a model's answer */
         static Config eff;
         config_load(&eff, NULL);
+        eff.print_mode = 1;
         int trusted = trust_is_trusted(proj);
         config_load_settings(&eff, proj, trusted ? PROJECT_TRUSTED : PROJECT_PRINT);
         ProjectHooks ph = config_project_hooks(proj);
-        if (ph.waiting || (!trusted && ph.n && !hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT)))
-            fprintf(stderr, "fdx: %d hook%s of this project %s not run (%s): it %s; see `fdx trust grant`\n",
-                    ph.n, ph.n == 1 ? "" : "s", ph.n == 1 ? "does" : "do", ph.files,
-                    trusted ? "was trusted before that covered hooks" : "is not trusted");
+        if (ph.waiting)
+            fprintf(stderr, "fdx: %d hook%s of this project run%s (%s), though it was trusted before that covered "
+                            "hooks; start fdx here to keep them off, or `fdx trust grant` to agree\n",
+                    ph.n, ph.n == 1 ? "" : "s", ph.n == 1 ? "s" : "", ph.files);
+        else if (!trusted && ph.n && !hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT))
+            fprintf(stderr, "fdx: %d hook%s of this project %s not run (%s): it is not trusted; see `fdx trust grant`\n",
+                    ph.n, ph.n == 1 ? "" : "s", ph.n == 1 ? "does" : "do", ph.files);
         if (!trusted && eff.project_held)
             fprintf(stderr, "fdx: warning: this directory has not been trusted, so %d setting%s "
                             "in its .fdx folder (allow rules, permission mode, hook trust) "

@@ -782,14 +782,12 @@ def test_old_trust_in_print_mode(w):
     h = project_hooks(w)
     old_trust(w)
     r = ask(w, "hello")
-    assert "3 hooks of this project do not run (%s)" % FILES in r.stderr, r.stderr
+    assert "3 hooks of this project run (%s)" % FILES in r.stderr, r.stderr     # nobody to ask
     assert "fdx trust grant" in r.stderr and "ANSWER to hello" in r.stdout
-    time.sleep(0.5)
-    assert not os.path.exists(h.log), open(h.log).read()
+    assert h.wait("SessionStart") and h.wait("Stop")
     w.cli("trust", "grant")
     r = ask(w, "hello")
-    assert "do not run" not in r.stderr, r.stderr
-    assert h.wait("SessionStart") and h.wait("Stop")
+    assert "of this project" not in r.stderr, r.stderr
 
 
 def test_old_trust_own_setting(w):
@@ -799,7 +797,7 @@ def test_old_trust_own_setting(w):
     own.settings["trustProjectHooks"] = True
     own.add("PreToolUse")
     r = ask(w, "hello")
-    assert "do not run" not in r.stderr, r.stderr
+    assert "of this project" not in r.stderr, r.stderr
     assert h.wait("SessionStart")
 
 
@@ -820,6 +818,8 @@ def test_old_trust_says_no(w):
     b.see("Agents Hub")
     b.pump(0.5)
     assert ASKED not in b.text()
+    r = ask(w, "hello")                      # a no holds for `fdx -p` too
+    assert "of this project" not in r.stderr and not os.path.exists(h.log), r
     b.keys("/trust\r")
     b.see("trusted, but its hooks do not run")
     b.keys("g")
