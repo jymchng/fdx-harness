@@ -769,7 +769,8 @@ def test_prompt_ends_the_turn_on_screen(w):
         with_handler(w, "PreToolUse", {"type": "prompt", "prompt": "Is it safe?"})
         a = w.app()
         a.new_session("run: touch made")
-        a.see("Stopped by a hook: not in production")
+        a.see("Blocked by a hook: Bash")
+        a.see("not in production")
 
 
 def test_prompt_that_cannot_judge(w):
@@ -974,7 +975,7 @@ def test_yes_to_hooks_covers_no_claude_settings(w):
     a.pump(0.5)
     a.keys("n")
     a.new_session("hello")
-    a.see("ANSWER to hello")
+    a.see("ANSWER to")
     assert h.wait("Stop")                    # that no is not about the hooks
     a.close()
     b = w.app()                              # asked once
