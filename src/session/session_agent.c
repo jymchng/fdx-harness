@@ -58,8 +58,21 @@ static JVal *msg_to_json(Msg *m) {
                        : m->act.status == ACT_FAIL ? "failed" : "pending";
         j_obj_set(o, "status", j_str(st));
     }
+    if (m->type == MSG_SYSTEM && m->act.detail) j_obj_set(o, "detail", j_str(m->act.detail));
     j_obj_set(o, "ts", j_num((double)m->ts));
     return o;
+}
+
+/* A mark in the conversation, saved with it. Notices are for the person: the
+ * model does not get them. */
+void sagent_notice(FdxSession *s, const char *text, const char *detail) {
+    Agent *a = s->agent;
+    pthread_mutex_lock(&a->mx);
+    Msg *m = conv_add_system(&a->conv, text);
+    msg_set_detail(m, detail);
+    pthread_mutex_unlock(&a->mx);
+    storage_save_message(a, m);
+    sagent_flush(s);
 }
 
 char *sagent_history_json(FdxSession *s) {
@@ -151,7 +164,7 @@ int sagent_revert_change(FdxSession *s, int index) {
     Change *ch = &a->changes[index];
     int rc = 0;
     if (!ch->reverted) {
-        char *abs = path_join(s->project, ch->path);
+        char *abs = ch->path[0] == '/' ? xstrdup(ch->path) : path_join(s->project, ch->path);
         if (ch->before) rc = fs_write_file(abs, ch->before, ch->before_len);
         else rc = unlink(abs) == 0 ? 0 : -1;
         free(abs);
@@ -546,6 +559,7 @@ void sagent_interrupt(FdxSession *s) {
     log_msg(LOG_INFO, "interrupt requested");
     pthread_mutex_lock(&a->mx);
     int waits = a->status == AG_WAITING, works = waits || a->status == AG_WORKING;
+    if (works) s->interrupted = 1;
     pthread_mutex_unlock(&a->mx);
     AgentHook h;
     if (works && s->eng && agent_hook_begin(&h, &s->mgr, NULL, HOOK_INTERRUPT, "user")) {
@@ -733,6 +747,18 @@ static void status_changed(FdxSession *s, AgentStatus st) {
         JVal *pl = j_obj();
         j_obj_set(pl, "agent", j_str(a->name));
         j_obj_set(pl, "status", j_str(agent_status_str(st)));
+        if (st == AG_DONE || st == AG_FAILED) {
+            pthread_mutex_lock(&a->mx);
+            j_obj_set(pl, "turns", j_num(a->turns));
+            if (a->turn_limit) j_obj_set(pl, "limit", j_num(a->turn_limit));
+            if (a->turn_limit == LIMIT_TURNS) j_obj_set(pl, "reason", j_str("max_turns"));
+            pthread_mutex_unlock(&a->mx);
+        }
+        if (st == AG_STOPPED && s->interrupted) {
+            sagent_notice(s, FDX_INTERRUPTED_NOTE, NULL);
+            j_obj_set(pl, "notice", j_str(FDX_INTERRUPTED_NOTE));
+        }
+        if (st != AG_WORKING && st != AG_WAITING) s->interrupted = 0;
         sess_publish(s, ev, pl);
     }
     if (st != AG_WORKING && st != AG_WAITING && s->run_queue) {

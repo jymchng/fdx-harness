@@ -94,6 +94,9 @@ typedef struct Agent {
     struct Engine *eng;    /* execution engine backpointer (may be NULL) */
     char **queue; size_t nq, qcap;
     char *last_error;
+    int max_turns;         /* --max-turns of the prompt, 0 = none (guarded by mx) */
+    int turns;             /* answers of the model to the last prompt */
+    int turn_limit;        /* the limit that ended that prompt (TurnLimit) */
     char *summary;         /* what the model knows of the conversation before message */
     int summary_from;      /* summary_from, after a compaction (or NULL) */
 

@@ -11,8 +11,13 @@
 #include "../agent/provider_http.h"
 #include "../storage.h"
 #include "../agent/tools.h"
+#include "../agent/tool_schema.h"
+#include "../agent/prompt_cache.h"
+#include "../agent/usage.h"
+#include "../permissions.h"
 #include "../ipc/events.h"
 #include "../util.h"
+#include "../runopts.h"
 #include "../log.h"
 
 #include <stdlib.h>
@@ -54,10 +59,10 @@ static int role_allows(ClientRole role, const char *method) {
         "agent.revert_change", "agent.rewind", "agent.clear_history", "agent.compact", "session.cancel",
         "session.rename",
         "session.set_model",
-        "session.directory_added",
         "agent.run_skill",
         "session.set_mode",
         "session.add_rule",
+        "session.add_dir", "session.remove_dir",
         "session.set_autocompact",
         "session.set_theme",
         "terminal.stop",
@@ -141,7 +146,16 @@ static AgentMode session_mode(FdxSession *s) {
 /* Model and context accounting for session.status/hello. A session whose
  * provider has no HTTP context stats (mock), or an older build, simply omits
  * the keys: clients must treat a missing field as unknown, never as zero. */
+static JVal *dirs_payload(void) {
+    JVal *arr = j_arr();
+    char *all = workdirs_list(WORKDIR_SESSION | WORKDIR_SETTINGS), *save = NULL;
+    for (char *d = strtok_r(all, "\n", &save); d; d = strtok_r(NULL, "\n", &save)) j_arr_add(arr, j_str(d));
+    free(all);
+    return arr;
+}
+
 static void session_metadata_fill(FdxSession *s, JVal *o) {
+    j_obj_set(o, "added_dirs", dirs_payload());
     Agent *a = s->agent;
     if (!a || !a->prov) return;
     JVal *ctx = j_obj();
@@ -418,8 +432,13 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             int queued = 0;
             /* a goal is the user's: another sender cannot set one */
             const char *goal = from ? NULL : j_as_str(j_obj_get(pl, "goal"), NULL);
-            sagent_send_message(s, text, goal, j_obj_get(pl, "attachments"), from, reply_to,
-                                &queued);
+            /* a message without a limit does not lift that of the running turn */
+            int max_turns = (int)j_as_long(j_obj_get(pl, "max_turns"), 0);
+            if (a) pthread_mutex_lock(&a->mx);
+            if (a && (max_turns > 0 || (a->status != AG_WORKING && a->status != AG_WAITING)))
+                a->max_turns = max_turns > 0 ? max_turns : 0;
+            if (a) pthread_mutex_unlock(&a->mx);
+            sagent_send_message(s, text, goal, j_obj_get(pl, "attachments"), from, reply_to, &queued);
             j_obj_set(resp, "queued", j_bool(queued));
         }
 
@@ -503,11 +522,18 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
 
     } else if (!strcmp(method, "agent.clear_history")) {
         sagent_clear_history(s);
+        run_prompt_renew();
         j_obj_set(resp, "cleared", j_bool(1));
 
     } else if (!strcmp(method, "agent.context_stats")) {
         if (a && a->prov) {
             provider_context_stats(a->prov, resp);
+            JVal *used = provider_usage(a->prov), *structured = provider_structured(a->prov);
+            if (structured) j_obj_set(resp, "structured_output", structured);
+            if (used) {
+                j_obj_set(resp, "usage", used);
+                j_obj_set(resp, "total_usage", usage_total_json());
+            }
             j_obj_set(resp, "available", j_bool(1));
         } else {
             j_obj_set(resp, "available", j_bool(0));
@@ -534,10 +560,15 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                     ok = 0; j_free(resp); resp = NULL;
                     respond_error(cl, rid, "unsupported", "provider keeps no compactable history");
                 } else if (j_as_bool(j_obj_get(resp, "compacted"), 0)) {
-                    agent_set_summary(a, j_as_str(j_obj_get(resp, "summary"), ""),
-                                      (int)j_as_long(j_obj_get(resp, "from_message"), 0));
-                    agent_hooks_post_compact(&s->mgr, NULL, "manual",
-                                             j_as_str(j_obj_get(resp, "summary"), ""));
+                    const char *summary = j_as_str(j_obj_get(resp, "summary"), "");
+                    agent_set_summary(a, summary, (int)j_as_long(j_obj_get(resp, "from_message"), 0));
+                    sagent_notice(s, FDX_COMPACTED_NOTE, summary);
+                    JVal *evpl = j_obj();
+                    j_obj_set(evpl, "text", j_str(FDX_COMPACTED_NOTE));
+                    j_obj_set(evpl, "detail", j_str(summary));
+                    sess_publish(s, "agent.compacted", evpl);
+                    j_obj_set(resp, "noted", j_bool(1));
+                    agent_hooks_post_compact(&s->mgr, NULL, "manual", summary);
                 }
                 free(all);
             }
@@ -604,15 +635,6 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             j_obj_set(evpl, "mode", j_str(agent_mode_str(mode)));
             sess_publish(s, "session.mode_changed", evpl);
         }
-    } else if (!strcmp(method, "session.directory_added")) {
-        /* the client keeps the list; the hooks of it are the session's */
-        const char *dir = j_as_str(j_obj_get(pl, "directory"), "");
-        AgentHook h;
-        if (dir[0] == '/' && agent_hook_begin(&h, &s->mgr, NULL, HOOK_DIRECTORY_ADDED, "slash_command")) {
-            agent_hook_str(&h, "directory", dir);
-            agent_hook_str(&h, "source", "slash_command");
-            agent_hook_send(&h);
-        }
     } else if (!strcmp(method, "session.add_rule")) {
         /* only what restricts: an allow rule stays with the client that asks */
         const char *list = j_as_str(j_obj_get(pl, "list"), "");
@@ -622,6 +644,40 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         if (!set || config_perm_add(set, rule, PERM_SRC_RUNTIME) != 0) {
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "bad_request", "expected a deny or ask rule");
+        }
+    } else if (!strcmp(method, "session.add_dir") || !strcmp(method, "session.remove_dir")) {
+        int add = !strcmp(method, "session.add_dir");
+        const char *path = j_as_str(j_obj_get(pl, "path"), "");
+        char why[400] = "";
+        int did = add ? workdirs_add(s->project, path, WORKDIR_SESSION, why, sizeof why)
+                      : workdirs_remove(path);
+        if (!add && did) snprintf(why, sizeof why, did > 0
+                ? "%.300s stays: it is in permissions.additionalDirectories of the settings"
+                : "%.300s is not an added folder", path);
+        if (did < 0 || (!add && did)) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "bad_request", why);
+        } else {
+            if (did == 0) {
+                if (s->eng) epersist_save(s->eng);
+                AgentHook h;
+                if (j_as_bool(j_obj_get(pl, "command"), 0) &&
+                    agent_hook_begin(&h, &s->mgr, NULL, HOOK_DIRECTORY_ADDED, "slash_command")) {
+                    char *all = workdirs_list(WORKDIR_SESSION);     /* its real path is the last one */
+                    size_t end = strlen(all);
+                    if (end && all[end - 1] == '\n') all[--end] = 0;
+                    char *last = strrchr(all, '\n');
+                    agent_hook_str(&h, "directory", last ? last + 1 : all);
+                    agent_hook_str(&h, "source", "slash_command");
+                    agent_hook_send(&h);
+                    free(all);
+                }
+                JVal *evpl = j_obj();
+                j_obj_set(evpl, "added_dirs", dirs_payload());
+                sess_publish(s, "session.dirs_changed", evpl);
+            }
+            j_obj_set(resp, "added_dirs", dirs_payload());
+            if (did) j_obj_set(resp, "note", j_str(why));
         }
     } else if (!strcmp(method, "session.set_autocompact")) {
         int pct = (int)j_as_long(j_obj_get(pl, "pct"), -1);
@@ -961,6 +1017,16 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         JVal *mcp = mcp_tools_json(s->mcp);
         for (size_t i = 0; i < j_arr_len(mcp); i++)
             j_arr_add(arr, j_str(j_as_str(j_obj_get(j_arr_get(mcp, i), "name"), "")));
+        /* those the model is offered, by the names it knows */
+        JVal *offered = j_arr(), *decl = tool_schema_build_for(1, s->cfg.print_mode || s->cfg.perm_deny_prompts);
+        for (size_t i = 0; i < j_arr_len(mcp); i++)
+            if (perm_evaluate(&s->cfg, j_as_str(j_obj_get(j_arr_get(mcp, i), "name"), ""), "") != PERM_DENY)
+                j_arr_add(decl, prompt_cache_clone(j_arr_get(mcp, i)));
+        tool_schema_add_output(decl, run_options()->schema, 1);
+        for (size_t i = 0; i < j_arr_len(decl); i++)
+            j_arr_add(offered, j_str(j_as_str(j_obj_get(j_arr_get(decl, i), "name"), "")));
+        j_free(decl);
+        j_obj_set(resp, "offered", offered);
         j_obj_set(resp, "tools", arr);
         j_obj_set(resp, "mcp_tools", mcp);
 

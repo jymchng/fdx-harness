@@ -79,6 +79,7 @@ typedef struct FdxSession {
     pthread_mutex_t mx;                /* guards clients + controller lease */
     time_t created_at;
     int max_clients;
+    int interrupted;                   /* the person stopped this turn */
     int run_queue;                     /* after an interrupt: start queued messages */
     int64_t last_attached;             /* now_ms() when somebody was last attached */
     int print_mode;            /* started for one `fdx -p`: ends when that is gone */
@@ -129,6 +130,9 @@ int  sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal
                          const char *from, const char *reply_to, int *queued);
 int  sagent_rename(FdxSession *s, const char *name);
 void sagent_interrupt(FdxSession *s);
+#define FDX_INTERRUPTED_NOTE "Interrupted — completed work is kept."
+#define FDX_COMPACTED_NOTE   "Compacted (ctrl+o to see full summary)."
+void sagent_notice(FdxSession *s, const char *text, const char *detail);
 char *sagent_history_json(FdxSession *s);      /* malloc'd JVal-ready JSON array */
 JVal *sagent_history_so_far(FdxSession *s);    /* only what the events told already */
 JVal *sagent_status_json(FdxSession *s);       /* owned payload */

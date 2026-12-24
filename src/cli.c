@@ -7,8 +7,12 @@
 #endif
 #include "cli.h"
 #include "ux.h"
+#include "runopts.h"
+#include "agent/json_schema.h"
 
 #include <ctype.h>
+#include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,7 +33,10 @@ typedef enum {
 enum {
     O_HELP, O_VERSION, O_PRINT, O_CONTINUE, O_RESUME, O_FORK, O_SESSION_ID,
     O_NAME, O_MODEL, O_PERMISSION_MODE, O_SKIP_PERMISSIONS, O_OUTPUT_FORMAT,
-    O_INPUT_FORMAT, O_MAX_TURNS, O_ALLOWED, O_DISALLOWED, O_VERBOSE, O_COUNT
+    O_INPUT_FORMAT, O_MAX_TURNS, O_ALLOWED, O_DISALLOWED, O_VERBOSE, O_ADD_DIR,
+    O_SYSTEM, O_SYSTEM_FILE, O_APPEND, O_APPEND_FILE, O_SNAPSHOT, O_SETTINGS, O_SOURCES,
+    O_MCP, O_STRICT_MCP, O_TOOLS, O_NO_COMMANDS, O_BARE,
+    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_COUNT
 };
 
 typedef struct {
@@ -57,6 +64,24 @@ static const Option OPTIONS[] = {
     { O_ALLOWED,          "--allowed-tools",    "--allowedTools",    ARG_LIST,     IN_PRINT },
     { O_DISALLOWED,       "--disallowed-tools", "--disallowedTools", ARG_LIST,     IN_PRINT },
     { O_VERBOSE,          "--verbose",          NULL,                ARG_NONE,     IN_ALL },
+    { O_ADD_DIR,          "--add-dir",          NULL,                ARG_LIST,     IN_ALL },
+    { O_SYSTEM,            "--system-prompt",     NULL,                ARG_VALUE,    IN_ALL },
+    { O_SYSTEM_FILE,       "--system-prompt-file", NULL,                ARG_VALUE,    IN_ALL },
+    { O_APPEND,            "--append-system-prompt", NULL,                ARG_VALUE,    IN_ALL },
+    { O_APPEND_FILE,       "--append-system-prompt-file", NULL,                ARG_VALUE,    IN_ALL },
+    { O_SNAPSHOT,          "--system-prompt-snapshot", NULL,                ARG_VALUE,    IN_ALL },
+    { O_SETTINGS,          "--settings",          NULL,                ARG_VALUE,    IN_ALL },
+    { O_SOURCES,           "--setting-sources",   NULL,                ARG_VALUE,    IN_ALL },
+    { O_MCP,               "--mcp-config",        NULL,                ARG_LIST,     IN_ALL },
+    { O_STRICT_MCP,        "--strict-mcp-config", NULL,                ARG_NONE,     IN_ALL },
+    { O_TOOLS,             "--tools",             NULL,                ARG_VALUE,    IN_ALL },
+    { O_NO_COMMANDS,       "--disable-slash-commands", NULL,                ARG_NONE,     IN_ALL },
+    { O_BARE,              "--bare",              NULL,                ARG_NONE,     IN_ALL },
+    { O_BUDGET,            "--max-budget-usd",    NULL,                ARG_VALUE,    IN_PRINT },
+    { O_SCHEMA,            "--json-schema",       NULL,                ARG_VALUE,    IN_PRINT },
+    { O_PARTIAL,           "--include-partial-messages", NULL,         ARG_NONE,     IN_PRINT },
+    { O_NO_SAVE,           "--no-session-persistence", NULL,           ARG_NONE,     IN_PRINT },
+    { O_FALLBACK,          "--fallback-model",    NULL,                ARG_VALUE,    IN_ALL },
 };
 #define N_OPTIONS (sizeof OPTIONS / sizeof *OPTIONS)
 
@@ -64,18 +89,14 @@ static const Option OPTIONS[] = {
  * restrict what a run may do, read or spend: starting without them would do
  * more than the person allowed. */
 static const struct { const char *name; int limits; } NOT_YET[] = {
-    { "--tools", 1 }, { "--max-budget-usd", 1 }, { "--restricted", 1 },
-    { "--safe-mode", 1 }, { "--strict-mcp-config", 1 }, { "--setting-sources", 1 },
+    { "--restricted", 1 },
+    { "--safe-mode", 1 },
     { "--permission-prompts", 1 }, { "--permission-prompt-tool", 1 },
-    { "--disable-slash-commands", 1 }, { "--bare", 1 },
-    { "--no-session-persistence", 1 }, { "--no-chrome", 1 },
-    { "--settings", 1 },          /* may hold deny rules */
-    { "--system-prompt", 0 }, { "--system-prompt-file", 0 },
-    { "--append-system-prompt", 0 }, { "--append-system-prompt-file", 0 },
+    { "--no-chrome", 1 },
     { "--append-subagent-system-prompt", 0 },
     { "--append-subagent-system-prompt-file", 0 },
-    { "--system-prompt-snapshot", 0 }, { "--exclude-dynamic-system-prompt-sections", 0 },
-    { "--mcp-config", 0 }, { "--add-dir", 0 }, { "--agent", 0 }, { "--agents", 0 },
+    { "--exclude-dynamic-system-prompt-sections", 0 },
+    { "--agent", 0 }, { "--agents", 0 },
     { "--advisor", 0 }, { "--allow-account-switch", 0 },
     { "--allow-dangerously-skip-permissions", 0 }, { "--autocompact", 0 },
     { "--ax-screen-reader", 0 }, { "--betas", 0 }, { "--bg", 0 }, { "--background", 0 },
@@ -83,9 +104,9 @@ static const struct { const char *name; int limits; } NOT_YET[] = {
     { "--dangerously-load-development-channels", 0 }, { "--debug", 0 }, { "-d", 0 },
     { "--debug-file", 0 }, { "--desktop", 0 }, { "--effort", 0 },
     { "--enable-auto-mode", 0 }, { "--environment", 0 }, { "--exec", 0 },
-    { "--fallback-model", 0 }, { "--forward-subagent-text", 0 }, { "--from-pr", 0 },
+    { "--forward-subagent-text", 0 }, { "--from-pr", 0 },
     { "--ide", 0 }, { "--init", 0 }, { "--init-only", 0 }, { "--include-hook-events", 0 },
-    { "--include-partial-messages", 0 }, { "--json-schema", 0 }, { "--maintenance", 0 },
+    { "--maintenance", 0 },
     { "--metadata", 0 }, { "--plugin-dir", 0 }, { "--plugin-url", 0 },
     { "--prompt-suggestions", 0 }, { "--ref", 0 }, { "--remote", 0 },
     { "--remote-control", 0 }, { "--rc", 0 },
@@ -141,6 +162,16 @@ static void add_rule(Sb *list, const char *rule) {
     sb_add(list, rule);
 }
 
+static int add_folder(Sb *list, const char *path) {
+    char real[PATH_MAX];
+    if (!realpath(path, real) || !fs_is_dir(real) || strchr(real, '\n')) {
+        fprintf(stderr, "fdx: --add-dir: '%s' is not a directory\n", path);
+        return 2;
+    }
+    sb_addf(list, "%s\n", real);
+    return 0;
+}
+
 /* the forms smgr_id_from_text() knows */
 static int looks_like_id(const char *s) {
     size_t n = strlen(s);
@@ -179,6 +210,44 @@ static int set_option(CliArgs *a, const Option *o, const char *v) {
         case O_ALLOWED:          add_rule(&a->allowed, v); break;
         case O_DISALLOWED:       add_rule(&a->disallowed, v); break;
         case O_VERBOSE:          a->verbose = 1; break;
+        case O_ADD_DIR:          return add_folder(&a->add_dirs, v);
+        case O_SYSTEM:           a->system = v; break;
+        case O_SYSTEM_FILE:      a->system_file = v; break;
+        case O_APPEND:           a->append = v; break;
+        case O_APPEND_FILE:      a->append_file = v; break;
+        case O_SETTINGS:         a->settings = v; break;
+        case O_SOURCES:          a->setting_sources = v; break;
+        case O_STRICT_MCP:       a->strict_mcp = 1; break;
+        case O_TOOLS:            a->tools = v; break;
+        case O_NO_COMMANDS:      a->no_commands = 1; break;
+        case O_BARE:             a->bare = 1; break;
+        case O_SCHEMA:           a->json_schema = v; break;
+        case O_FALLBACK:         a->fallback = v; break;
+        case O_PARTIAL:          a->partial = 1; break;
+        case O_NO_SAVE:          a->no_save = 1; break;
+        case O_BUDGET: {
+            char *end = NULL;
+            a->max_budget = strtod(v, &end);
+            if (*end || !isfinite(a->max_budget) || a->max_budget <= 0) {
+                fprintf(stderr, "fdx: --max-budget-usd needs an amount above 0, not '%s'\n", v);
+                return 2;
+            }
+            break;
+        }
+        case O_MCP:
+            if (a->nmcp_config == CLI_MAX_MCP) {
+                fprintf(stderr, "fdx: --mcp-config takes at most %d values\n", CLI_MAX_MCP);
+                return 2;
+            }
+            a->mcp_config[a->nmcp_config++] = v;
+            break;
+        case O_SNAPSHOT:
+            a->snapshot = !strcmp(v, "on") ? 1 : !strcmp(v, "off") ? -1 : 0;
+            if (!a->snapshot) {
+                fprintf(stderr, "fdx: --system-prompt-snapshot is 'on' or 'off', not '%s'\n", v);
+                return 2;
+            }
+            break;
         case O_PERMISSION_MODE:
             if (ux_mode_from_name(v) < 0) {
                 fprintf(stderr, "fdx: unknown --permission-mode '%s' (expected default, manual, "
@@ -227,6 +296,7 @@ int cli_parse(int argc, char **argv, CliArgs *a) {
     memset(a, 0, sizeof *a);
     sb_init(&a->allowed);
     sb_init(&a->disallowed);
+    sb_init(&a->add_dirs);
     const Option *print_only = NULL;
     int rc = 0;
 
@@ -258,7 +328,8 @@ int cli_parse(int argc, char **argv, CliArgs *a) {
                     v = next;
                     i++;
                 }
-                if (!v || (!*v && o->id != O_MAX_TURNS)) {
+                /* no tool and no settings file are possible choices */
+                if (!v || (!*v && o->id != O_MAX_TURNS && o->id != O_TOOLS && o->id != O_SOURCES)) {
                     fprintf(stderr, "fdx: %s needs a value\n", o->name);
                     rc = 2;
                 }
@@ -269,11 +340,13 @@ int cli_parse(int argc, char **argv, CliArgs *a) {
             case ARG_LIST:
                 if (v) break;
                 if (!next || next[0] == '-') {
-                    fprintf(stderr, "fdx: %s needs at least one rule\n", o->name);
+                    fprintf(stderr, "fdx: %s needs at least one %s\n", o->name,
+                            o->id == O_ADD_DIR ? "folder" : o->id == O_MCP ? "file or JSON" : "rule");
                     rc = 2;
                     break;
                 }
-                for (; i + 2 < argc && argv[i + 2][0] != '-'; i++) set_option(a, o, argv[i + 1]);
+                for (; i + 2 < argc && argv[i + 2][0] != '-' && !rc; i++)
+                    rc = set_option(a, o, argv[i + 1]);
                 v = argv[++i];
                 break;
         }
@@ -299,6 +372,10 @@ int cli_parse(int argc, char **argv, CliArgs *a) {
                         "needs --fork-session\n");
         return 2;
     }
+    if (a->partial && !(a->output_format && !strcmp(a->output_format, "stream-json"))) {
+        fprintf(stderr, "fdx: --include-partial-messages needs --output-format stream-json\n");
+        return 2;
+    }
     if (a->verbose && !(a->print && a->output_format && !strcmp(a->output_format, "stream-json")))
         fprintf(stderr, "fdx: note: --verbose changes nothing here\n");
     return 0;
@@ -307,6 +384,162 @@ int cli_parse(int argc, char **argv, CliArgs *a) {
 void cli_args_free(CliArgs *a) {
     sb_free(&a->allowed);
     sb_free(&a->disallowed);
+    sb_free(&a->add_dirs);
+}
+
+/* ---- the options that a run passes on ---- */
+
+#define TEXT_MAX (8u << 20)       /* a system prompt */
+#define JSON_MAX (2u << 20)       /* as documented for --settings */
+
+static char *text_file(const char *option, const char *path) {
+    char why[200];
+    char *s = run_read_file(path, TEXT_MAX, why, sizeof why);
+    if (!s) fprintf(stderr, "fdx: %s: cannot read '%s': %s\n", option, path, why);
+    return s;
+}
+
+/* A file and a text: the file comes first, then an empty line. */
+static int prompt_text(JVal *doc, const char *key, const char *option, const char *file,
+                       const char *text) {
+    if (!file && !text) return 0;
+    char *f = NULL;
+    if (file && !(f = text_file(option, file))) return 1;
+    char *all = f && text ? xstrdupf("%s\n\n%s", f, text) : xstrdup(f ? f : text);
+    j_obj_set(doc, key, j_str(all));
+    free(all);
+    free(f);
+    return 0;
+}
+
+/* A JSON object, or the path of a file with one. NULL: said why. */
+static JVal *json_value(const char *option, const char *v) {
+    const char *p = v + strspn(v, " \t\r\n");
+    int inline_json = *p == '{' || *p == '[';
+    char why[200], *text = inline_json ? xstrdup(v) : run_read_file(v, JSON_MAX, why, sizeof why);
+    if (!text) {
+        fprintf(stderr, "fdx: %s: cannot read '%s': %s%s\n", option, v, why,
+                !strcmp(option, "--mcp-config") ? " (a prompt goes in front of this option, or after --)" : "");
+        return NULL;
+    }
+    JVal *o = j_parse(text, strlen(text));
+    free(text);
+    if (o && o->t == J_OBJ) return o;
+    fprintf(stderr, "fdx: %s: %s%s%s is not a JSON object\n", option, inline_json ? "the value" : "'",
+            inline_json ? "" : v, inline_json ? "" : "'");
+    j_free(o);
+    return NULL;
+}
+
+/* the parts of a list that commas or blanks separate */
+static char *next_part(const char **p) {
+    *p += strspn(*p, ", \t\n");
+    size_t n = strcspn(*p, ", \t\n");
+    if (!n) return NULL;
+    char *s = xstrndup(*p, n);
+    *p += n;
+    return s;
+}
+
+static int mcp_values(JVal *doc, const CliArgs *a) {
+    JVal *all = j_obj();
+    j_obj_set(doc, "mcp", all);
+    for (int i = 0; i < a->nmcp_config; i++) {
+        JVal *o = json_value("--mcp-config", a->mcp_config[i]);
+        if (!o) return 1;
+        JVal *servers = j_obj_take(o, "mcpServers");
+        j_free(o);
+        if (!servers || servers->t != J_OBJ) {
+            fprintf(stderr, "fdx: --mcp-config: no \"mcpServers\" object in %s\n", a->mcp_config[i]);
+            j_free(servers);
+            return 1;
+        }
+        while (servers->n) {
+            char *name = xstrdup(servers->keys[0]);
+            JVal *s = j_obj_take(servers, name);
+            if (s && s->t == J_OBJ && *j_as_str(j_obj_get(s, "command"), "")) {
+                j_obj_set(all, name, s);
+            } else {
+                fprintf(stderr, "fdx: warning: --mcp-config: server '%s' has no command and is left out "
+                                "(fdx connects to local servers only)\n", name);
+                j_free(s);
+            }
+            free(name);
+        }
+        j_free(servers);
+    }
+    return 0;
+}
+
+/* The schema of --json-schema. NULL: said why. */
+static JVal *schema_value(const char *v) {
+    char why[600] = "";
+    JVal *o = j_parse(v, strlen(v));
+    if (json_schema_valid(o, why, sizeof why) == 0) {
+        /* it becomes the input of a tool, and that is always an object */
+        const char *type = j_as_str(j_obj_get(o, "type"), "");
+        if (!strcmp(type, "object")) return o;
+        snprintf(why, sizeof why, "the top level must have \"type\": \"object\"");
+    }
+    fprintf(stderr, "fdx: --json-schema is not a valid JSON Schema: %s\n", why);
+    j_free(o);
+    return NULL;
+}
+
+int cli_run_options(const CliArgs *a) {
+    JVal *doc = j_obj();
+    int rc = prompt_text(doc, "system", "--system-prompt-file", a->system_file, a->system);
+    if (!rc) rc = prompt_text(doc, "append", "--append-system-prompt-file", a->append_file, a->append);
+    if (!rc && a->settings) {
+        JVal *o = json_value("--settings", a->settings);
+        if (o) j_obj_set(doc, "settings", o);
+        else rc = 1;
+    }
+    if (!rc && a->nmcp_config) rc = mcp_values(doc, a);
+    if (!rc && a->setting_sources) {
+        unsigned bits = 0;
+        const char *p = a->setting_sources;
+        for (char *s; !rc && (s = next_part(&p)); free(s)) {
+            if (!strcmp(s, "user")) bits |= SETTINGS_USER;
+            else if (!strcmp(s, "project")) bits |= SETTINGS_PROJECT;
+            else if (!strcmp(s, "local")) bits |= SETTINGS_LOCAL;
+            else {
+                fprintf(stderr, "fdx: --setting-sources: '%s' is not user, project or local\n", s);
+                rc = 2;
+            }
+        }
+        j_obj_set(doc, "sources", j_num(bits));
+    }
+    if (!rc && a->tools && strcmp(a->tools, "default") != 0) {
+        JVal *list = j_arr();
+        const char *p = a->tools;
+        for (char *s; (s = next_part(&p)); free(s)) j_arr_add(list, j_str(s));
+        j_obj_set(doc, "tools", list);
+    }
+    if (!rc && a->json_schema) {
+        JVal *o = schema_value(a->json_schema);
+        if (o) j_obj_set(doc, "jsonSchema", o);
+        else rc = 2;
+    }
+    if (!rc && a->fallback) {
+        JVal *list = j_arr();
+        const char *p = a->fallback;
+        for (char *s; (s = next_part(&p)); free(s)) j_arr_add(list, j_str(s));
+        j_obj_set(doc, "fallbackModel", list);
+    }
+    if (a->max_budget > 0) j_obj_set(doc, "maxBudgetUsd", j_num(a->max_budget));
+    if (a->no_save) j_obj_set(doc, "noSave", j_bool(1));
+    if (a->strict_mcp) j_obj_set(doc, "strictMcp", j_bool(1));
+    if (a->no_commands) j_obj_set(doc, "noCommands", j_bool(1));
+    if (a->bare) j_obj_set(doc, "bare", j_bool(1));
+    if (a->snapshot) j_obj_set(doc, "promptSnapshot", j_bool(a->snapshot > 0));
+    if (!rc && doc->n) {
+        char *text = j_dump(doc);
+        rc = run_options_set(text) == 0 ? 0 : 1;
+        free(text);
+    }
+    j_free(doc);
+    return rc;
 }
 
 /* ---- commands ---- */

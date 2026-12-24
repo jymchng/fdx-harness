@@ -1,0 +1,30 @@
+[1m[36m✻ fdx[0m                                         [90m/tmp/demo/proj
+[39m
+  [1mNew MCP server in .mcp.json: docs[0m
+  [2m[90m/tmp/demo/proj[0m
+
+  This project wants to run a program on your computer:
+    [36mpython3 /src/fdx/tests/fixtures/mcp_[39m
+    [36mtest_server.py --touch /tmp/demo/started-docs, with TO[39m
+    [36mKEN=${DOCS_TOKEN}[39m
+
+  [2m[90mYour answer holds until this entry changes.[0m
+
+  [36m❯ [1m[39mContinue without this server[0m
+  [36m  [39mUse this server
+  [36m  [39mUse this one and the others in .mcp.json: search
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m[90m  ↑↓ select · enter confirm · esc ask me later[0m

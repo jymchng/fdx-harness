@@ -28,21 +28,16 @@ jobs:
       - name: visual regression
         run: make visual-check
 
-  # The other platforms a release has files for. One Mac job for each PR: Mac
-  # runners are few, and arm64 ones may not come at all, which would make a PR
-  # red for nothing. The Intel one builds for arm64 too, as the release does.
+  # The other Linux a release has files for.
   platforms:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, ubuntu-24.04-arm]
+        os: [ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: build for arm64 Macs
-        if: runner.os == 'macOS'
-        run: make CC="cc -arch arm64" -j"$(getconf _NPROCESSORS_ONLN)" && [ "$(lipo -archs fdx) $(lipo -archs fdx-session)" = "arm64 arm64" ] && codesign --verify --strict fdx fdx-session && make clean
       - name: build
         run: make -j"$(getconf _NPROCESSORS_ONLN)"
       - name: the binaries start
@@ -50,8 +45,8 @@ jobs:
       - name: installer
         run: make install-check
       - name: unit and integration suites
-        # -j only to build: the suites start make themselves, and the one of
-        # macOS stops when it inherits a job server. macOS has no timeout(1).
+        # -j only to build: the suites start make themselves. The alarm stops a
+        # suite that hangs.
         run: |
           make -j"$(getconf _NPROCESSORS_ONLN)" tests
           make test RUN="perl -e 'alarm 180; exec @ARGV'"

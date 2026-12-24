@@ -45,16 +45,15 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 
 ## Platforms
 
-CI runs everything on Linux x64. On Linux arm64 and on macOS (Intel) it runs
-all suites, `make install-check`, `make mock-check` and `make smoke`. The arm64
-build for Macs is compiled and its signature checked there, not run; the
-`mac-arm64-check` workflow, started by hand, does that for a release. Left out:
+CI runs everything on Linux x64. On Linux arm64 it runs all suites,
+`make install-check`, `make mock-check` and `make smoke`; `make visual-check` is
+left out there, because the golden frames are the same on every platform.
 
-| Not run | Where | Reason |
-| --- | --- | --- |
-| `make visual-check` | arm64, macOS | the golden frames are the same on every platform; once is enough |
-| `test_sweep`: listener with a full backlog | macOS | the kernel refuses that `connect()` as if nobody listened |
-| the memory figure of `pty_file_picker.py --bench` | macOS | read from `/proc`; not part of `make smoke` |
+There are no tests on a Mac. After a release is out, `release-mac.yml` builds its
+files for Macs, checks the signature of the arm64 ones and starts the Intel one.
+Nothing more is known of them. Some tests skip on macOS what cannot work there:
+in `test_sweep` the listener with a full backlog, whose `connect()` the kernel
+refuses, and the memory figure of `pty_file_picker.py --bench`, read from `/proc`.
 
 `make tests` only builds the suites. `make test RUN="perl -e 'alarm 180; exec @ARGV'"` stops a suite that hangs.
 
@@ -64,9 +63,13 @@ build for Macs is compiled and its signature checked there, not run; the
 make smoke      # PTY-driven UI flow with on-screen assertions, then @ picker, ! shell-mode, exit and theme hot-reload tests
 python3 tests/pty_hub_typing.py [name…]  # typed text is never lost or a shortcut; cut and simulated answers say so (part of smoke)
 python3 tests/pty_command_line.py [name…]  # fdx "do this", -c/-r with a prompt, names, forks, models; no option is ignored (part of smoke)
+python3 tests/pty_resume_anywhere.py [name…]  # --resume ID from another folder, a worktree, a folder that is gone (part of smoke)
+python3 tests/pty_mcp_json.py [name…]  # the project's .mcp.json: approval, change, refusal, -p, trust (part of smoke)
 python3 tests/pty_daily_use.py [name…]  # a day of real use: crash, hang, 429, resume, late attach, idle stop (part of smoke)
 python3 tests/hooks_events.py [name…]  # every hook event in the real program: what it is told, what its answer does (part of smoke)
+python3 tests/test_run_options.py [name…]  # system prompt, settings, MCP, tools, --bare and --max-turns of one run (part of smoke)
 python3 tests/test_print_run.py [name…]  # fdx -p from outside: arguments, piped input, resume, signals, failures, lost output, MCP (part of smoke)
+FDX_PROVIDER=… FDX_MODEL=… ANTHROPIC_API_KEY=… python3 tests/real_model.py [name…]  # 30 tasks for fdx -p with a real model; by hand only, never in CI: it costs money
 make mock-check # mock Messages API: SSE, validation, MOCK_FAULT injection
 python3 tests/test_resume_compacted.py [name…]  # compact, resume, and what the next request holds, in both dialects (part of mock-check)
 python3 tests/pty_file_picker.py --bench 50000  # @ picker latency on a big tree

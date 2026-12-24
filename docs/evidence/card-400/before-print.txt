@@ -1,0 +1,7 @@
+$ cd /tmp/demo/other; fdx -p --resume 873252d3 'from a script'
+fdx: cannot resume '873252d3': no saved conversation with that id or name
+(exit code 1)
+
+$ fdx -p --resume 0badc0de 'from a script'
+fdx: cannot resume '0badc0de': no saved conversation with that id or name
+(exit code 1)

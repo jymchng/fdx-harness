@@ -37,6 +37,9 @@ char *str_trim(char *s);                   /* in place */
 int  str_ends_with(const char *s, const char *suffix);
 /* malloc'd copy of s[0..n) (stops at NUL) with invalid UTF-8 replaced by U+FFFD */
 char *utf8_sanitize(const char *s, size_t n);
+/* text that somebody else wrote, for a terminal: control and invisible
+ * characters become <XXXX> */
+char *utf8_visible(const char *s);
 
 /* ---- filesystem ---- */
 int  fs_exists(const char *path);
@@ -61,6 +64,33 @@ char *path_normalize(const char *path);    /* lexical, malloc'd */
 int   path_is_within(const char *root, const char *p); /* lexical containment after normalize */
 char *path_tilde(const char *path);        /* abbreviate $HOME to ~ */
 const char *path_base(const char *p);
+/* The file a path leads to: links of the part that exists are followed, what
+ * does not exist yet is kept. NULL when that cannot be said (a link to
+ * nothing). malloc'd. */
+char *path_canonical(const char *abs);
+
+/* ---- folders added to the project (--add-dir, /add-dir, the settings) ----
+ * The file tools and the permission rules take them for a part of the project.
+ * A session process has one list, for all its agents; a client keeps that of
+ * the session it looks at. Entries are real, absolute paths. */
+#define WORKDIRS_MAX 32
+#define WORKDIR_SESSION  1      /* --add-dir and /add-dir: saved with the session */
+#define WORKDIR_SETTINGS 2      /* permissions.additionalDirectories */
+/* path may begin with ~/ or be relative to root. 0 = added, 1 = it was within
+ * reach already, -1 = it cannot be added; err then says why. */
+int   workdirs_add(const char *root, const char *path, int from, char *err, size_t errn);
+/* Take a folder of the session back. 0 = gone, 1 = the settings still have
+ * it, -1 = not in the list. */
+int   workdirs_remove(const char *path);
+void  workdirs_clear(void);
+void  workdirs_set(const char *lines);   /* replace the list, one path a line */
+char *workdirs_list(int from);           /* one path a line, malloc'd, "" when empty */
+unsigned workdirs_version(void);         /* another number after every change */
+/* 1 when this path (a real one) is one of the folders or in one of them. */
+int   workdirs_has(const char *real);
+/* The path below its folder ("." for the folder), and the folder; NULL when it
+ * is in none. Both malloc'd. */
+char *workdirs_relative(const char *abs, char **dir);
 /* Standard base64 (no line breaks); malloc'd NUL-terminated result. */
 char *base64_encode(const unsigned char *data, size_t len);
 

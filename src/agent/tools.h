@@ -15,10 +15,12 @@ ToolResult tr_ok(char *out_owned);          /* takes ownership */
 ToolResult tr_err(const char *fmt, ...);
 void tr_free(ToolResult *t);
 
-/* validates a project-relative path: no absolute paths, no escapes from root,
-   symlink-safe when the target exists. Returns 0 and sets *abs_out (malloc'd)
-   on success. */
+/* A path of the project, relative to root, or one of a folder that was added to
+   it (workdirs_add), absolute or with ../. A link may not lead out of them.
+   Returns 0 and sets *abs_out (malloc'd) on success. */
 int tools_validate_path(const char *root, const char *rel, char **abs_out);
+/* 1 when the path is below root itself, not in an added folder */
+int tools_path_own(const char *root, const char *path);
 /* Files the search tools must pass over on this thread (paths below the root,
  * NULL: none): what a rule denies to read must not show up in a search. */
 void tools_set_hidden(int (*hidden)(void *ud, const char *rel), void *ud);

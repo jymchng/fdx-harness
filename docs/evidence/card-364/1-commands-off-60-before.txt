@@ -1,0 +1,5 @@
+$ fdx --disable-slash-commands --tools Read "hello"
+fdx: --disable-slash-commands is not supported yet. It restr
+icts what a session may do, so fdx does not start without it
+.
+$

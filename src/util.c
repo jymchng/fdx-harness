@@ -4,6 +4,7 @@
 #endif
 #include "util.h"
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -294,6 +295,167 @@ int path_is_within(const char *root, const char *p) {
     free(nr); free(np);
     return ok;
 }
+char *path_canonical(const char *abs) {
+    char real[PATH_MAX];
+    char *full = path_normalize(abs), *tail = xstrdup("");
+    for (;;) {
+        if (realpath(full, real)) {
+            char *out = *tail ? path_join(real, tail) : xstrdup(real);
+            free(full);
+            free(tail);
+            return out;
+        }
+        struct stat st;
+        char *slash = strrchr(full, '/');
+        if (!slash || slash == full || lstat(full, &st) == 0) break;
+        char *more = *tail ? path_join(slash + 1, tail) : xstrdup(slash + 1);
+        free(tail);
+        tail = more;
+        *slash = 0;
+    }
+    free(full);
+    free(tail);
+    return NULL;
+}
+
+/* ---- folders added to the project ---- */
+
+static struct { char *path; int from; } g_dirs[WORKDIRS_MAX];
+static size_t g_ndirs;
+static unsigned g_dirs_version = 1;
+static pthread_mutex_t g_dirs_mx = PTHREAD_MUTEX_INITIALIZER;
+
+static int dir_find(const char *path) {
+    for (size_t i = 0; i < g_ndirs; i++) if (!strcmp(g_dirs[i].path, path)) return (int)i;
+    return -1;
+}
+
+static int dir_put(const char *path, int from) {
+    int at = dir_find(path);
+    if (at >= 0) {
+        if ((g_dirs[at].from & from) == from) return 1;
+        g_dirs[at].from |= from;
+    } else {
+        if (g_ndirs == WORKDIRS_MAX) return -1;
+        g_dirs[g_ndirs].path = xstrdup(path);
+        g_dirs[g_ndirs++].from = from;
+    }
+    g_dirs_version++;
+    return at >= 0;
+}
+
+static void dir_drop(size_t i) {
+    free(g_dirs[i].path);
+    memmove(&g_dirs[i], &g_dirs[i + 1], (--g_ndirs - i) * sizeof g_dirs[0]);
+    g_dirs_version++;
+}
+
+int workdirs_add(const char *root, const char *path, int from, char *err, size_t errn) {
+    char real[PATH_MAX], rootreal[PATH_MAX];
+    if (!path || !*path) { snprintf(err, errn, "no folder given"); return -1; }
+    char *home = !strcmp(path, "~") || !strncmp(path, "~/", 2) ? fs_home_dir() : NULL;
+    char *full = home ? path_join(home, path[1] ? path + 2 : "")
+                      : path[0] == '/' ? xstrdup(path) : path_join(root, path);
+    free(home);
+    /* looking such a path up can already contact the host it names */
+    int net = !strncmp(full, "/net/", 5);
+    char *found = net ? NULL : realpath(full, real);
+    free(full);
+    if (net) { snprintf(err, errn, "%.300s is a network path", path); return -1; }
+    if (!found) { snprintf(err, errn, "%.300s does not exist", path); return -1; }
+    if (!fs_is_dir(real)) { snprintf(err, errn, "%.300s is not a directory", path); return -1; }
+    if (!strcmp(real, "/")) { snprintf(err, errn, "the whole file system cannot be added"); return -1; }
+    for (const char *c = real; *c; c++)
+        if ((unsigned char)*c < 32) { snprintf(err, errn, "a control character in the path"); return -1; }
+    if (root && realpath(root, rootreal) && path_is_within(rootreal, real)) {
+        snprintf(err, errn, "%.300s is in the project already", real);
+        return 1;
+    }
+    pthread_mutex_lock(&g_dirs_mx);
+    int rc = dir_put(real, from);
+    pthread_mutex_unlock(&g_dirs_mx);
+    if (rc == 1) snprintf(err, errn, "%.300s is added already", real);
+    if (rc < 0) snprintf(err, errn, "more than %d folders", WORKDIRS_MAX);
+    return rc;
+}
+
+int workdirs_remove(const char *path) {
+    int rc = -1;
+    pthread_mutex_lock(&g_dirs_mx);
+    int at = dir_find(path);
+    if (at >= 0) {
+        rc = (g_dirs[at].from & WORKDIR_SETTINGS) != 0;
+        if (!rc) dir_drop((size_t)at);
+        else g_dirs[at].from = WORKDIR_SETTINGS;
+    }
+    pthread_mutex_unlock(&g_dirs_mx);
+    return rc;
+}
+
+void workdirs_clear(void) {
+    pthread_mutex_lock(&g_dirs_mx);
+    while (g_ndirs) dir_drop(g_ndirs - 1);
+    pthread_mutex_unlock(&g_dirs_mx);
+}
+
+void workdirs_set(const char *lines) {
+    pthread_mutex_lock(&g_dirs_mx);
+    while (g_ndirs) dir_drop(g_ndirs - 1);
+    for (const char *p = lines ? lines : ""; *p; ) {
+        size_t n = strcspn(p, "\n");
+        char *one = xstrndup(p, n);
+        if (one[0] == '/') dir_put(one, WORKDIR_SESSION);
+        free(one);
+        p += n + (p[n] != 0);
+    }
+    pthread_mutex_unlock(&g_dirs_mx);
+}
+
+char *workdirs_list(int from) {
+    Sb b; sb_init(&b);
+    sb_add(&b, "");
+    pthread_mutex_lock(&g_dirs_mx);
+    for (size_t i = 0; i < g_ndirs; i++)
+        if (g_dirs[i].from & from) sb_addf(&b, "%s\n", g_dirs[i].path);
+    pthread_mutex_unlock(&g_dirs_mx);
+    return b.s ? b.s : xstrdup("");
+}
+
+unsigned workdirs_version(void) {
+    pthread_mutex_lock(&g_dirs_mx);
+    unsigned v = g_dirs_version;
+    pthread_mutex_unlock(&g_dirs_mx);
+    return v;
+}
+
+int workdirs_has(const char *real) {
+    char *rel = workdirs_relative(real, NULL);
+    int in = rel != NULL;
+    free(rel);
+    return in;
+}
+
+char *workdirs_relative(const char *abs, char **dir) {
+    char *out = NULL;
+    size_t best = 0;
+    if (dir) *dir = NULL;
+    if (!abs || abs[0] != '/') return NULL;
+    char *norm = path_normalize(abs);
+    pthread_mutex_lock(&g_dirs_mx);
+    /* of two folders in each other the outer one: what is protected in it
+     * stays protected */
+    for (size_t i = 0; i < g_ndirs; i++) {
+        size_t n = strlen(g_dirs[i].path);
+        if ((best && n >= best) || strncmp(norm, g_dirs[i].path, n) || (norm[n] && norm[n] != '/')) continue;
+        best = n;
+        if (dir) { free(*dir); *dir = xstrdup(g_dirs[i].path); }
+    }
+    pthread_mutex_unlock(&g_dirs_mx);
+    if (best) out = xstrdup(norm[best] ? norm + best + 1 : ".");
+    free(norm);
+    return out;
+}
+
 char *path_tilde(const char *path) {
     char *home = fs_home_dir();
     size_t hl = strlen(home);
@@ -388,6 +550,26 @@ char *utf8_sanitize(const char *s, size_t n) {
         else { sb_add(&out, "\xEF\xBF\xBD"); i++; }
     }
     return out.s;
+}
+
+/* A repository can put anything into this text: nothing of it may act on the
+ * terminal or be left out without a word. */
+char *utf8_visible(const char *in) {
+    char *clean = utf8_sanitize(in, strlen(in));
+    Sb b; sb_init(&b);
+    for (const char *p = clean; p && *p; ) {
+        unsigned char c = (unsigned char)*p;
+        size_t len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        unsigned cp = len == 1 ? c : c & (0x7Fu >> len);
+        for (size_t k = 1; k < len; k++) cp = cp << 6 | ((unsigned char)p[k] & 0x3F);
+        int format = (cp >= 0x200B && cp <= 0x200F) || (cp >= 0x202A && cp <= 0x202E) ||
+                     (cp >= 0x2060 && cp <= 0x206F) || cp == 0xFEFF || cp == 0xAD;
+        if (cp < 0x20 || (cp >= 0x7F && cp < 0xA0) || format) sb_addf(&b, "<%04X>", cp);
+        else sb_addn(&b, p, len);
+        p += len;
+    }
+    free(clean);
+    return b.s ? b.s : xstrdup("");
 }
 
 char *base64_encode(const unsigned char *data, size_t len) {

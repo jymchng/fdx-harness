@@ -46,6 +46,7 @@ typedef struct {
 #define SMGR_ERR_NOTFOUND  -8
 #define SMGR_ERR_AMBIGUOUS -9
 #define SMGR_ERR_ID_TAKEN  -10
+#define SMGR_ERR_OPTIONS   -11
 
 int  smgr_init(SessionManager *m, const Config *cfg);
 void smgr_free(SessionManager *m);
@@ -56,6 +57,9 @@ const char *smgr_strerror(int rc);
  * on success id_out receives the new session id */
 int  smgr_create(SessionManager *m, const char *project, const char *task,
                  char *id_out);
+/* 1 when this fdx was given options (runopts.h) and the live session was not
+ * started with the same: it would do what the options forbid */
+int  smgr_options_differ(const SessionManager *m, const char *id);
 /* start (or adopt, when live) a session under an explicit id */
 int  smgr_start_id(SessionManager *m, const char *project, const char *task,
                    const char *id, char *id_out);
@@ -78,9 +82,19 @@ int  smgr_id_from_text(const char *project, const char *text, char *id_out);
 int  smgr_note_uuid(const char *project, const char *id, const char *text);
 /* what --resume takes: an id, a UUID or the exact name of a session */
 int  smgr_find_ref(SessionManager *m, const char *project, const char *ref, char *id_out);
-/* copy a saved conversation to a new id (new_id NULL = a random one); the
- * original stays as it is. Its mode and todos: epersist_copy_terms() */
-int  smgr_fork(const char *project, const char *from, const char *new_id, char *id_out);
+/* The folder that --resume <ref> belongs to, for a start in project: an id or
+ * a UUID is looked for there, in the other worktrees of its repository and
+ * then in every project of this machine, where it has to be the only one. home
+ * then names a folder that may be gone. A name stays with project.
+ * NOTFOUND when no folder, or more than one, has the id. */
+int  smgr_locate(SessionManager *m, const char *project, const char *ref, char *home, size_t n);
+/* copy a conversation, under its id, from a folder that is gone to project */
+int  smgr_bring(const char *from_project, const char *ref, const char *project);
+/* copy a saved conversation of from_project to a new id in project (new_id
+ * NULL = a random one); the original stays as it is. Its mode and todos:
+ * epersist_copy_terms() */
+int  smgr_fork(const char *from_project, const char *from, const char *project,
+               const char *new_id, char *id_out);
 /* attach to a live session or start it again under the same id so its
  * persisted history is restored; never runs a duplicate process */
 int  smgr_resume(SessionManager *m, const char *project, const char *id,

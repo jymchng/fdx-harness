@@ -17,7 +17,7 @@
 
 static char PATH_[1200] = "";
 static char G_NS[80] = "";
-static int DIRTY = 0;
+static int DIRTY = 0, STOPPED = 0;
 static pthread_mutex_t MX = PTHREAD_MUTEX_INITIALIZER;
 
 static AgentMgr *G_MGR = NULL; /* set by load; used to rewrite the file */
@@ -32,6 +32,7 @@ int storage_open(const char *project_root) {
     return 0;
 }
 void storage_close(void) { storage_flush(); }
+void storage_stop(void) { STOPPED = 1; }
 
 static const char *session_path(void) {
     if (!PATH_[0]) {
@@ -64,10 +65,11 @@ static void write_agent(FILE *f, Agent *a) {
         Msg *m = a->conv.msgs[i];
         const char *content = m->type == MSG_ACTIVITY ? m->act.summary : m->text;
         if (!content) content = "";
-        fprintf(f, "M %d %d %ld %zu\n", m->id, (int)m->type, (long)m->ts, strlen(content));
+        fprintf(f, "M %d %d %ld %zu %d\n", m->id, (int)m->type, (long)m->ts, strlen(content),
+                m->type == MSG_ACTIVITY ? (int)m->act.status : -1);
         fwrite(content, 1, strlen(content), f);
         fputc('\n', f);
-        if (m->type == MSG_ACTIVITY && m->act.detail) {
+        if (m->act.detail) {
             fprintf(f, "D %zu\n", strlen(m->act.detail));
             fwrite(m->act.detail, 1, strlen(m->act.detail), f);
             fputc('\n', f);
@@ -93,7 +95,7 @@ static void rewrite_locked(void) {
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
     FILE *f = fopen(tmp, "wb");
     if (!f) return;
-    fprintf(f, "FDXSESSION1\n");
+    fprintf(f, "FDXSESSION1\nP %zu\n%s\n", strlen(G_MGR->root), G_MGR->root);
     for (size_t i = 0; i < G_MGR->n; i++)
         write_agent(f, G_MGR->a[i]);
     fprintf(f, "END\n");
@@ -104,7 +106,7 @@ static void rewrite_locked(void) {
 
 void storage_flush(void) {
     pthread_mutex_lock(&MX);
-    if (DIRTY) rewrite_locked();
+    if (DIRTY && !STOPPED) rewrite_locked();
     pthread_mutex_unlock(&MX);
 }
 
@@ -157,6 +159,15 @@ static char *read_payload(FILE *f, size_t len) {
     return buf;
 }
 
+/* The folder that the file belongs to, after its line "P <length>" */
+static char *read_project(FILE *f, const char *line) {
+    size_t len = 0;
+    if (sscanf(line, "P %zu", &len) != 1) return xstrdup("");
+    char *root = read_payload(f, len);
+    fgetc(f);
+    return root;
+}
+
 int storage_load(AgentMgr *m) {
     pthread_mutex_lock(&MX);
     G_MGR = m;
@@ -173,7 +184,9 @@ int storage_load(AgentMgr *m) {
     Msg *cur_msg = NULL;
     while (fgets(line, sizeof line, f)) {
         if (strncmp(line, "END", 3) == 0) break;
-        if (line[0] == 'A') {
+        if (line[0] == 'P') {
+            free(read_project(f, line));
+        } else if (line[0] == 'A') {
             int id, status; long created, updated;
             size_t nl, tl;
             if (sscanf(line, "A %d %d %ld %ld %zu %zu", &id, &status, &created, &updated, &nl, &tl) != 6 ||
@@ -195,8 +208,9 @@ int storage_load(AgentMgr *m) {
             free(name); free(task);
             cur_msg = NULL;
         } else if (line[0] == 'M' && cur) {
-            int id, type; long ts; size_t len;
-            if (sscanf(line, "M %d %d %ld %zu", &id, &type, &ts, &len) != 4 ||
+            int id, type, status = -1; long ts; size_t len;
+            /* a file of an earlier fdx has no status */
+            if (sscanf(line, "M %d %d %ld %zu %d", &id, &type, &ts, &len, &status) < 4 ||
                 id < 0 || id == INT_MAX) continue;
             char *content = read_payload(f, len);
             fgetc(f);
@@ -204,7 +218,11 @@ int storage_load(AgentMgr *m) {
             switch (type) {
                 case MSG_USER: msg = conv_add_user(&cur->conv, content, NULL, 0); break;
                 case MSG_AGENT: msg = conv_add_agent(&cur->conv); msg_append(msg, content, strlen(content)); break;
-                case MSG_ACTIVITY: msg = conv_add_activity(&cur->conv, content, "", ACT_DONE); break;
+                case MSG_ACTIVITY: 
+                    if (status == ACT_RUNNING) status = ACT_FAIL;     /* it ended with its session */
+                    if (status < ACT_PENDING || status > ACT_FAIL) status = ACT_DONE;
+                    msg = conv_add_activity(&cur->conv, content, "", (ActStatus)status);
+                    break;
                 case MSG_ERROR: msg = conv_add_error(&cur->conv, content); break;
                 default: msg = conv_add_system(&cur->conv, content); break;
             }
@@ -218,11 +236,8 @@ int storage_load(AgentMgr *m) {
             if (sscanf(line, "D %zu", &len) != 1) continue;
             char *detail = read_payload(f, len);
             fgetc(f);
-            /* attach to last activity message */
-            for (size_t i = cur->conv.n; i > 0; i--) {
-                Msg *mm = cur->conv.msgs[i - 1];
-                if (mm->type == MSG_ACTIVITY) { free(mm->act.detail); mm->act.detail = xstrdup(detail); break; }
-            }
+            /* it belongs to the message before it */
+            if (cur->conv.n) msg_set_detail(cur->conv.msgs[cur->conv.n - 1], detail);
             free(detail);
         } else if (line[0] == 'S' && cur) {
             int from; size_t len;
@@ -256,8 +271,10 @@ static int cmp_stored(const void *a, const void *b) {
     return strcmp(x->id, y->id);
 }
 
-/* parse one session file into a summary; 0 = ok */
-static int read_session_summary(const char *path, const char *id, StoredSession *out) {
+/* parse one session file into a summary; 0 = ok. *project (may be NULL)
+ * receives the folder it names, if it names one. */
+static int read_session_summary(const char *path, const char *id, StoredSession *out,
+                                char **project) {
     FILE *f = fopen(path, "rb");
     if (!f) return -1;
     char hdr[64];
@@ -271,7 +288,11 @@ static int read_session_summary(const char *path, const char *id, StoredSession 
     int first_agent = 1;
     while (fgets(line, sizeof line, f)) {
         if (strncmp(line, "END", 3) == 0) break;
-        if (line[0] == 'A') {
+        if (line[0] == 'P') {
+            char *root = read_project(f, line);
+            if (project && !*project) *project = root;
+            else free(root);
+        } else if (line[0] == 'A') {
             int aid, status; long created, updated;
             size_t nl, tl;
             if (sscanf(line, "A %d %d %ld %ld %zu %zu", &aid, &status,
@@ -292,7 +313,7 @@ static int read_session_summary(const char *path, const char *id, StoredSession 
             if (sscanf(line, "M %d %d %ld %zu", &mid, &type, &ts, &len) != 4) continue;
             char *content = read_payload(f, len);
             fgetc(f);
-            if (content[0]) {
+            if (content[0] && type != MSG_SYSTEM) {
                 /* one-line preview of the last message for the picker */
                 size_t w = 0;
                 for (size_t k = 0; content[k] && w < sizeof out->preview - 1; k++) {
@@ -363,7 +384,7 @@ int storage_list_sessions(const char *project_root, StoredSession **out, size_t 
         char path[1300];
         snprintf(path, sizeof path, "%s/%s", dir, nm);
         StoredSession s;
-        if (read_session_summary(path, id, &s) != 0) continue;
+        if (read_session_summary(path, id, &s, NULL) != 0) continue;
         if (nv == cap) {
             cap = cap ? cap * 2 : 8;
             v = xrealloc(v, cap * sizeof *v);
@@ -377,19 +398,62 @@ int storage_list_sessions(const char *project_root, StoredSession **out, size_t 
     return (int)nv;
 }
 
-int storage_copy_session(const char *project_root, const char *from, const char *to) {
+size_t storage_find_projects(const char *id, char ***out) {
+    *out = NULL;
     char *home = fs_home_dir();
-    unsigned long long h = (unsigned long long)hash_str(project_root);
-    char *src = xstrdupf("%s/.local/share/fdx/sessions/%016llx-%s.fdx", home, h, from);
-    char *dst = xstrdupf("%s/.local/share/fdx/sessions/%016llx-%s.fdx", home, h, to);
+    char *dir = path_join(home, ".local/share/fdx/sessions");
+    free(home);
+    size_t cnt = 0, n = 0;
+    char **names = fs_list_dir(dir, &cnt);
+    for (size_t i = 0; names && i < cnt; i++) {
+        /* <16 hex characters of the project>-<id>.fdx */
+        size_t idl = strlen(id);
+        if (strlen(names[i]) != 17 + idl + 4 || names[i][16] != '-' ||
+            strncmp(names[i] + 17, id, idl) != 0 || strcmp(names[i] + 17 + idl, ".fdx") != 0) continue;
+        char *path = path_join(dir, names[i]), *root = NULL, hash[17];
+        StoredSession s;
+        int ok = read_session_summary(path, id, &s, &root) == 0 && s.msg_count > 0 && root;
+        if (ok) {
+            snprintf(hash, sizeof hash, "%016llx", (unsigned long long)hash_str(root));
+            ok = !strncmp(hash, names[i], 16);
+        }
+        free(path);
+        if (!ok) { free(root); continue; }
+        *out = xrealloc(*out, (n + 1) * sizeof **out);
+        (*out)[n++] = root;
+    }
+    if (names) fs_free_list(names, cnt);
+    free(dir);
+    return n;
+}
+
+int storage_copy_session(const char *project_root, const char *from,
+                         const char *to_root, const char *to) {
+    char *home = fs_home_dir();
+    char *src = xstrdupf("%s/.local/share/fdx/sessions/%016llx-%s.fdx", home,
+                         (unsigned long long)hash_str(project_root), from);
+    char *dst = xstrdupf("%s/.local/share/fdx/sessions/%016llx-%s.fdx", home,
+                         (unsigned long long)hash_str(to_root), to);
     char *tmp = xstrdupf("%s.tmp", dst);
     free(home);
     char *data = NULL;
     size_t len = 0;
     int rc = -1;
     if (fs_read_file(src, &data, &len) == 0) {
-        rc = fs_write_file(tmp, data, len) == 0 && rename(tmp, dst) == 0 ? 0 : -1;
+        /* the first line stays; the folder behind it is another one */
+        const char *body = memchr(data, '\n', len), *stop = data + len;
+        body = body ? body + 1 : stop;
+        Sb b; sb_init(&b);
+        sb_addn(&b, data, (size_t)(body - data));
+        sb_addf(&b, "P %zu\n%s\n", strlen(to_root), to_root);
+        size_t skip = 0;
+        const char *nl = memchr(body, '\n', (size_t)(stop - body));
+        if (nl && sscanf(body, "P %zu", &skip) == 1 && skip < (size_t)(stop - nl) - 1)
+            body = nl + 1 + skip + 1;
+        sb_addn(&b, body, (size_t)(stop - body));
+        rc = fs_write_file(tmp, b.s, b.len) == 0 && rename(tmp, dst) == 0 ? 0 : -1;
         if (rc != 0) remove(tmp);
+        sb_free(&b);
         free(data);
     }
     free(src);

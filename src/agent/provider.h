@@ -13,9 +13,22 @@
 #include "config.h"
 #include "../ipc/json.h"
 
+/* What the model has to know about plan mode: off, or where the plan goes. */
+typedef enum { PLAN_OFF, PLAN_ASK, PLAN_ANSWER, PLAN_REPORT } PlanTold;
+
 /* How the line begins that tells of an automatic compaction: a message of its
  * own in the conversation, and no part of the answer. */
 #define FDX_COMPACT_NOTE "(Context auto-compacted"
+#define FDX_SWITCH_NOTE  "(Switched to "
+
+/* Why a prompt ended before the model was done. */
+typedef enum {
+    LIMIT_NOT = 0,
+    LIMIT_TURNS,         /* --max-turns */
+    LIMIT_BUDGET,        /* --max-budget-usd */
+    LIMIT_PRICE,         /* the same, and the model has no known price */
+    LIMIT_SCHEMA         /* --json-schema: no answer that fits it */
+} TurnLimit;
 
 typedef struct AgentOps {
     void *ud; /* engine context */
@@ -87,6 +100,8 @@ typedef struct AgentOps {
        (0), where NULL says that nothing new became available. `window` is the
        model's context window in tokens. */
     char *(*skills)(void *ud, long window, int start);
+    /* Optional: does the agent only plan right now? Asked like skills(). */
+    PlanTold (*plan)(void *ud);
     const char *model;  /* the model for this prompt, or NULL */
 
     /* The whole argument object of the call that tool() is asked for, as the
@@ -99,6 +114,11 @@ typedef struct AgentOps {
     const char *system;
     const char *const *only_tools;
 
+    /* --max-turns: how many answers of the model this prompt may take, 0 = no
+       such limit. `turns` counts them, turn_limit (TurnLimit) says which limit
+       ended the run. */
+    int max_turns, turns, turn_limit;
+    int subagent;       /* works for another agent: the system prompt is not the person's */
     /* Optional: the id of the conversation message that holds the prompt just
        taken, or of an earlier one when it has none of its own. */
     int (*prompt_msg)(void *ud);

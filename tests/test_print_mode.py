@@ -61,6 +61,8 @@ class World:
         with open(self.home + "/.config/fdx/settings.json", "w") as f:
             json.dump(settings or {}, f)
         self.calls, self.sub, self.requests = [], [], []
+        self.start, self.end = {"input_tokens": 1, "output_tokens": 1}, {"output_tokens": 2}   # usage
+        self.down = {}                      # model -> HTTP status it answers with
         world = self
 
         class Model(http.server.BaseHTTPRequestHandler):
@@ -70,6 +72,13 @@ class World:
             def do_POST(self):
                 d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 world.requests.append(d)
+                if d["model"] in world.down:
+                    out = json.dumps({"type": "error", "error": {"type": "e", "message": "not today"}}).encode()
+                    self.send_response(world.down[d["model"]])
+                    self.send_header("content-length", str(len(out)))
+                    self.end_headers()
+                    self.wfile.write(out)
+                    return
                 self.answer(world.next_call(d["messages"]))
 
             def answer(self, call):
@@ -80,12 +89,12 @@ class World:
                     delta = {"type": "input_json_delta", "partial_json": json.dumps(call[1])}
                 events = [
                     ("message_start", {"message": {"id": "m", "type": "message", "role": "assistant", "model": "x",
-                                                   "content": [], "usage": {"input_tokens": 1, "output_tokens": 1}}}),
+                                                   "content": [], "usage": world.start}}),
                     ("content_block_start", {"index": 0, "content_block": block}),
                     ("content_block_delta", {"index": 0, "delta": delta}),
                     ("content_block_stop", {"index": 0}),
                     ("message_delta", {"delta": {"stop_reason": "tool_use" if call else "end_turn"},
-                                       "usage": {"output_tokens": 2}}),
+                                       "usage": world.end}),
                     ("message_stop", {}),
                 ]
                 out = "".join("event: %s\ndata: %s\n\n" % (k, json.dumps(dict(type=k, **v))) for k, v in events)
@@ -180,7 +189,9 @@ def test_plan_in_a_saved_conversation():
         r = w.run(*(flags + PLAN + ALLOW), calls=[WRITE, BASH])
         check(r.returncode == 0 and w.results().count("plan mode: read-only") == 2, "%s: %s" % (flags, w.results()))
         untouched(w, flags[0])
+        check(json.dumps(w.requests[0]["messages"]).count("Plan mode is on") == 1, flags[0] + ": told once")
     w.run("--continue", *ALLOW, calls=[WRITE])
+    check(json.dumps(w.requests[0]["messages"]).count("Plan mode is off") == 1, "not told that plan mode is over")
     check(w.written() == [w.proj], "plan mode stayed after its run")
     w.close()
 
@@ -189,6 +200,8 @@ def test_plan_reads():
     w = World()
     r = w.run(*PLAN, calls=[("Read", {"file_path": "notes"}), ("Bash", {"command": "cat notes"})])
     check(r.returncode == 0 and w.results().count("THE-NOTES") == 2, "reading in plan mode: " + w.results())
+    told = [json.dumps(q["messages"]).count("Plan mode is on") for q in w.requests]
+    check(told == [1, 1, 1] and "give the plan as your answer" in json.dumps(w.requests[0]), "told: %s" % told)
     w.close()
 
 
@@ -205,6 +218,8 @@ def test_plan_subagent_and_mcp():
     check("mcp__w__touch" in offered, "the MCP tool is not there: %s" % offered)
     subs = [q for q in w.requests if "SUBTASK" in json.dumps(q["messages"][0])]
     check(len(subs) >= 3, "the subagent made %d requests" % len(subs))
+    check("Plan mode is on" in json.dumps(subs[0]) and "You work for another agent" in json.dumps(subs[0]),
+          "the subagent is not told of plan mode")
     check(w.results().count("plan mode: read-only") == 3, "subagent, MCP: " + w.results())
     check(r.returncode == 0, "subagent, MCP: %r" % r)
     untouched(w, "subagent, MCP")
@@ -245,6 +260,63 @@ def test_every_mode():
             check(bool(w.written()) == edit, "%s: Write %s" % (what, w.results()))
             check(os.path.isdir(w.proj + "/by-bash") == command, "%s: Bash %s" % (what, w.results()))
             w.close()
+
+
+def test_added_folder():
+    """--add-dir and the settings: the tools work there, plan mode and deny
+    rules hold there, and the session still has it when it goes on."""
+    w = World({"permissions": {"deny": ["Read(secrets/**)"]}})
+    lib = os.path.realpath(w.top) + "/lib"
+    os.makedirs(lib + "/secrets")
+    for name, text in (("/a", "IN-LIB\n"), ("/secrets/k", "HIDDEN\n")):
+        with open(lib + name, "w") as f:
+            f.write(text)
+    read, new = ("Read", {"file_path": lib + "/a"}), ("Write", {"file_path": lib + "/new", "content": "x"})
+    look = [read, ("Bash", {"command": "cat ../lib/a"}), ("Grep", {"pattern": "IN|HIDDEN", "path": lib}),
+            ("Read", {"file_path": lib + "/secrets/k"}), ("Bash", {"command": "cat %s/secrets/k" % lib})]
+    r = w.run(calls=look)
+    check("IN-LIB" not in w.results(), "read before it was added: " + w.results())
+    r = w.run("--add-dir", "../lib", *PLAN, calls=look + [new])
+    check(r.returncode == 0 and w.results().count("IN-LIB") == 3, "--add-dir: %r %s" % (r, w.results()))
+    check("HIDDEN" not in w.results() and not os.path.exists(lib + "/new"), "--add-dir, rules: " + w.results())
+    check(lib in json.dumps(w.requests[0]["system"]), "the model is not told of the folder")
+    r = w.run("--output-format", "json", "--permission-mode", "acceptEdits", "--add-dir=" + lib, calls=[new])
+    check(os.path.exists(lib + "/new"), "acceptEdits in the folder: " + w.results())
+    sid = json.loads(r.stdout)["session_id"]
+    r = w.run("--resume", sid, calls=[read])
+    check("IN-LIB" in w.results(), "after a restart: " + w.results())
+    w.sub = [read]
+    r = w.run("--resume", sid, "--allowed-tools", "Agent", calls=[AGENT, WAIT])
+    check("IN-LIB" in json.dumps([q["messages"] for q in w.requests]), "subagent: %r" % r)
+    w.sub = [("Write", {"file_path": "own", "content": "x"}), ("Write", {"file_path": lib + "/sub", "content": "x"})]
+    r = w.run("--resume", sid, "--allowed-tools", "Agent", calls=[AGENT, WAIT])
+    check(any("own" in files for _, _, files in os.walk(w.proj)), "subagent, its own workspace: %r" % r)
+    check(not os.path.exists(lib + "/sub"), "a subagent wrote to the added folder and nobody was asked")
+    r = w.run(calls=[read])
+    check("IN-LIB" not in w.results(), "another session has the folder: " + w.results())
+    for flags in (("--add-dir", "../gone"), ("--add-dir",)):
+        r = w.run(*flags)
+        check(r.returncode == 2 and "--add-dir" in r.stderr and not w.requests, "%s: %r" % (flags, r))
+    w.close()
+
+
+def test_added_folder_of_a_project():
+    """The settings of a project add a folder only once it is trusted."""
+    w = World()
+    os.makedirs(w.proj + "/.fdx")
+    os.makedirs(w.top + "/lib")
+    with open(w.top + "/lib/a", "w") as f:
+        f.write("IN-LIB\n")
+    with open(w.proj + "/.fdx/settings.json", "w") as f:
+        json.dump({"permissions": {"additionalDirectories": ["../lib"]}}, f)
+    calls = [("Read", {"file_path": "../lib/a"})]
+    w.run(calls=calls)
+    check("IN-LIB" not in w.results(), "untrusted: " + w.results())
+    env = {"PATH": os.environ["PATH"], "HOME": w.home}
+    subprocess.run([FDX, "trust", "grant", w.proj], cwd=w.proj, env=env, check=True, capture_output=True)
+    w.run(calls=calls)
+    check("IN-LIB" in w.results(), "trusted: " + w.results())
+    w.close()
 
 
 def test_three_turns():
@@ -307,6 +379,201 @@ def test_restrictions():
     w = World({"sandbox": dict(box, failIfUnavailable=True)})
     r = w.run()
     check(r.returncode == 1 and "demand a sandbox" in r.stderr and not w.requests, repr(r))
+    w.close()
+
+
+PRICES = {"modelPricing": {"overrides": {"x": {"input": 10, "output": 100, "cacheRead": 1, "cacheWrite": 20}}}}
+
+
+def used(result):
+    u = result["usage"]
+    return [u.get(k, "none") for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")]
+
+
+def near(a, b):
+    return a is not None and abs(a - b) < 1e-12
+
+
+def test_usage():
+    """What the provider reported, added up; null where nobody knows it, in both formats."""
+    line = json.dumps({"type": "user", "message": {"role": "user", "content": "go"}}) + "\n"
+    for fmt in ("json", "stream-json"):
+        w = World(PRICES)
+        w.start = {"input_tokens": 100, "output_tokens": 1, "cache_read_input_tokens": 40, "cache_creation_input_tokens": 10}
+        w.end = {"output_tokens": 7}
+        r = json.loads(w.run("--output-format", fmt, calls=[EDIT]).stdout.splitlines()[-1])
+        check(used(r) == [200, 14, 80, 20], "%s: %s" % (fmt, r))
+        # 200 * 10 + 14 * 100 + 80 * 1 + 20 * 20 millionths
+        check(near(r["total_cost_usd"], 0.00388) and near(r["modelUsage"]["x"]["costUSD"], 0.00388), "cost: %s" % r)
+        check(r["modelUsage"]["x"]["inputTokens"] == 200 and r["duration_api_ms"] <= r["duration_ms"], "%s" % r)
+        w.close()
+
+        w = World()                                             # a gateway that counts at the end
+        w.start, w.end = {"input_tokens": 0, "output_tokens": 0}, {"input_tokens": 20, "output_tokens": 5}
+        r = json.loads(w.run("--output-format", fmt).stdout.splitlines()[-1])
+        check(used(r) == [20, 5, 0, 0] and r["total_cost_usd"] is None, "gateway, no price: %s" % r)
+        check(r["modelUsage"]["x"]["costUSD"] is None and r["modelUsage"]["x"]["costBasis"] == "unknown", "%s" % r)
+        w.close()
+
+    for start, end in ((None, None), ({}, {}), ({"input_tokens": 0, "output_tokens": 0}, {"output_tokens": 0})):
+        w = World(PRICES)
+        w.start, w.end = start, end
+        r = json.loads(w.run("--output-format", "json").stdout)
+        check(r["result"] == "done" and used(r) == [None] * 4 and r["total_cost_usd"] is None, "not told: %s" % r)
+        w.close()
+
+    w = World(PRICES)                                           # each turn has its own usage, the cost adds up
+    r = w.run("--input-format", "stream-json", "--output-format", "stream-json", stdin=line * 3)
+    results = [x for x in map(json.loads, r.stdout.splitlines()) if x["type"] == "result"]
+    check([used(x)[:2] for x in results] == [[1, 2]] * 3, "turns: %s" % results)
+    check(all(near(x["total_cost_usd"], 0.00021 * (i + 1)) for i, x in enumerate(results)), "turns: %s" % results)
+    w.close()
+
+    w = World(PRICES)                                           # a subagent counts for the cost only
+    r = json.loads(w.run("--output-format", "json", *ALLOW, calls=[AGENT, WAIT]).stdout)
+    subs = [q for q in w.requests if "SUBTASK" in json.dumps(q["messages"][0])]
+    n = len(w.requests)
+    check(subs and used(r)[0] == n - len(subs) and r["modelUsage"]["x"]["inputTokens"] == n, "subagent: %s" % r)
+    w.close()
+
+    w = World()                                                 # a project does not say what its runs cost
+    os.makedirs(w.proj + "/.fdx")
+    with open(w.proj + "/.fdx/settings.json", "w") as f:
+        json.dump(PRICES, f)
+    check(json.loads(w.run("--output-format", "json").stdout)["total_cost_usd"] is None, "prices of a project")
+    w.close()
+
+
+def test_init():
+    """The first line names the model, the tools and the servers of this session."""
+    w = World()
+    server = w.top + "/server.py"
+    with open(server, "w") as f:
+        f.write(MCP)
+    with open(w.home + "/.config/fdx/settings.json", "w") as f:
+        json.dump({"mcpServers": {"w": {"command": sys.executable, "args": [server, w.made]},
+                                  "gone": {"command": w.top + "/none"}}}, f)
+    for flags in ((), ("--disallowed-tools", "mcp__w__touch")):
+        first = json.loads(w.run("--output-format", "stream-json", *flags).stdout.splitlines()[0])
+        offered = [t["name"] for t in w.requests[0]["tools"]]
+        check(first["model"] == "x" and first["tools"] == offered, "%s, offered: %s" % (first, offered))
+        check(("mcp__w__touch" in first["tools"]) == (not flags), "%s: %s" % (flags, first))
+        check({s["name"]: s["status"] for s in first["mcp_servers"]} == {"w": "connected", "gone": "failed"}, "%s" % first)
+    w.close()
+
+
+SCHEMA = json.dumps({"type": "object", "properties": {"n": {"type": "integer", "minimum": 1}}, "required": ["n"],
+                     "additionalProperties": False})
+
+
+def test_schema():
+    """The answer comes through a tool whose input is the schema, and is checked."""
+    w = World()
+    good, bad = ("StructuredOutput", {"n": 3}), ("StructuredOutput", {"n": 0})
+    r = w.run("--output-format", "json", "--json-schema", SCHEMA, calls=[EDIT, bad, good])
+    out = json.loads(r.stdout)
+    tool = [t for t in w.requests[0]["tools"] if t["name"] == "StructuredOutput"]
+    check(r.returncode == 0 and out["structured_output"] == {"n": 3} and out["subtype"] == "success", repr(r))
+    check(tool and tool[0]["input_schema"] == json.loads(SCHEMA) and len(w.requests) == 3, "tool: %s" % tool)
+    check("/n: must be at least 1" in w.results(), "the reason: " + w.results())
+    r = w.run("--json-schema", SCHEMA, "--tools", "", calls=[good])
+    check(r.returncode == 0 and json.loads(r.stdout) == {"n": 3}, "as text: %r" % r)
+    r = w.run("--output-format", "json", "--json-schema", SCHEMA)
+    out = json.loads(r.stdout)
+    check(r.returncode == 1 and out["subtype"] == "error_max_structured_output_retries" and out["is_error"] and
+          "structured_output" not in out and out["errors"] and len(w.requests) == 5, "never given: %r" % r)
+    line = json.dumps({"type": "user", "message": {"role": "user", "content": "go"}}) + "\n"
+    r = w.run("--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", SCHEMA, calls=[good],
+              stdin=line * 2)
+    lines = [json.loads(x) for x in r.stdout.splitlines()]
+    check([x["structured_output"] for x in lines if x["type"] == "result"] == [{"n": 3}] * 2, "two turns: %r" % r)
+    check("StructuredOutput" in lines[0]["tools"], "init: %s" % lines[0])
+    w.calls, w.requests = [], []
+    for wrong in ("{", "[]", "3", '{"type":"object","properties":{"a":{"type":"text"}}}', '{"type":"array"}',
+                  '{"type":"object","properties":{"a":{"$ref":"#/$defs/a"}}}', '{"type":"object","required":"a"}'):
+        r = w.run("--json-schema", wrong)
+        check(r.returncode == 2 and "--json-schema is not a valid JSON Schema: " in r.stderr and not w.requests,
+              "%s: %r" % (wrong, r))
+    w.close()
+
+
+def test_budget():
+    """Each answer costs 0.00021 here. The one that reaches the amount is the last, and its calls are not made."""
+    w = World(PRICES)
+    r = w.run("--output-format", "json", "--max-budget-usd", "0.0004", "--allowed-tools", "Write,Bash,Edit",
+              calls=[("Bash", {"command": "mkdir one"}), WRITE, WRITE])
+    out = json.loads(r.stdout)
+    check(r.returncode == 1 and out["subtype"] == "error_max_budget_usd" and out["is_error"], repr(r))
+    check(near(out["total_cost_usd"], 0.00042) and "--max-budget-usd" in out["errors"][0], "%s" % out)
+    check(os.path.isdir(w.proj + "/one") and not w.written() and len(w.requests) == 2, "calls after the limit")
+    r = w.run("--output-format", "json", "--max-budget-usd", "0.0001")
+    check(r.returncode == 0 and json.loads(r.stdout)["result"] == "done", "a complete answer: %r" % r)
+    w.close()
+    w = World()
+    r = w.run("--output-format", "json", "--max-budget-usd", "5")
+    check(r.returncode == 1 and not w.requests and "modelPricing" in json.loads(r.stdout)["errors"][0], "no price: %r" % r)
+    for wrong in ("0", "-1", "x", "nan", "1x"):
+        r = w.run("--max-budget-usd=" + wrong)
+        check(r.returncode == 2 and "--max-budget-usd" in r.stderr and not w.requests, "%s: %r" % (wrong, r))
+    w.close()
+
+
+def test_fallback():
+    """Another model answers when the first is overloaded or gone, for this prompt only."""
+    line = json.dumps({"type": "user", "message": {"role": "user", "content": "go"}}) + "\n"
+    for status, flags, settings, tried in ((529, ("--fallback-model", "x,z,y"), None, ["x"] * 3 + ["z"] * 3 + ["y"]),
+                                           (404, (), {"fallbackModel": ["y"]}, ["x", "y"]),
+                                           (404, ("--fallback-model", "y"), {"fallbackModel": ["q"]}, ["x", "y"])):
+        w = World(settings)
+        w.down = {"x": status, "z": status}
+        r = w.run("--output-format", "json", *flags)
+        out = json.loads(r.stdout)
+        check(r.returncode == 0 and out["result"] == "done" and "y" in out["modelUsage"], "%d: %r" % (status, r))
+        check([q["model"] for q in w.requests] == tried, "%d: %s" % (status, [q["model"] for q in w.requests]))
+        w.close()
+    w = World()
+    w.down = {"x": 404}
+    w.run("--input-format", "stream-json", "--output-format", "stream-json", "--fallback-model", "y", calls=[EDIT],
+          stdin=line * 2)
+    check([q["model"] for q in w.requests] == ["x", "y", "y"] * 2, "two prompts: %s" % [q["model"] for q in w.requests])
+    w.down = {"x": 401}
+    r = w.run("--output-format", "json", "--fallback-model", "y")
+    check(json.loads(r.stdout)["is_error"] and len(w.requests) == 1, "a wrong key: %r" % r)
+    w.close()
+
+
+def test_partial():
+    w = World()
+    r = w.run("--output-format", "stream-json", "--verbose", "--include-partial-messages", calls=[EDIT])
+    lines = [json.loads(x) for x in r.stdout.splitlines()]
+    events = [x["event"] for x in lines if x["type"] == "stream_event"]
+    check([e["type"] for e in events] == ["message_start", "content_block_start", "content_block_delta",
+                                          "content_block_stop", "message_stop"], "%s" % events)
+    check("".join(e["delta"]["text"] for e in events if "delta" in e) == "done", "%s" % events)
+    check([x["type"] for x in lines][-2:] == ["assistant", "result"], "order: %r" % r)
+    r = w.run("--include-partial-messages")
+    check(r.returncode == 2 and "stream-json" in r.stderr, repr(r))
+    w.close()
+
+
+def test_not_saved():
+    def kept(w, word):
+        found = []
+        for d, _, files in os.walk(w.home):
+            for name in files:
+                with open(os.path.join(d, name), "rb") as f:
+                    if word.encode() in f.read():
+                        found.append(name)
+        return found
+    w = World()
+    r = w.run("--no-session-persistence", "--name", "N-AME", stdin="FIRST-WORD")
+    check(r.returncode == 0 and not kept(w, "FIRST-WORD") and not kept(w, "N-AME"), "%s %r" % (kept(w, "FIRST-WORD"), r))
+    r = w.run("--continue")
+    check(r.returncode == 1 and "no saved conversation" in r.stderr, "it can be resumed: %r" % r)
+    w.run(stdin="SECOND-WORD")
+    r = w.run("--continue", "--no-session-persistence", stdin="THIRD-WORD")
+    check(r.returncode == 0 and "SECOND-WORD" in json.dumps(w.requests[0]), "it reads what was saved: %r" % r)
+    check(kept(w, "SECOND-WORD") and not kept(w, "THIRD-WORD"), "THIRD-WORD in %s" % kept(w, "THIRD-WORD"))
     w.close()
 
 

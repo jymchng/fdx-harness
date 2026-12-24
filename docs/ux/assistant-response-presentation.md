@@ -206,6 +206,8 @@ a heading; `\-` is not a list). Captures:
 ## Line breaks
 
 A line ending in two or more spaces, or in a backslash, is a hard break: the
-paragraph continues on a new indented row instead of joining with a space.
-Every other line end is soft and joins as before. The trailing spaces or
-backslash are removed from the rendered text.
+paragraph continues on a new indented row, and the trailing spaces or
+backslash are removed from the rendered text. Every other line end of the model
+breaks the line as well, so an answer with one item on each line stays readable
+without list marks. Longer lines still wrap, and emphasis may run over the end
+of a line.

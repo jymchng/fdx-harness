@@ -1,6 +1,3 @@
-  - add a comment to @src/main.c — edit a file (with approval)
-  - run make — execute a command (with approval)
-  - git status / git diff / git log
 
   Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
 > probe mcp__visual-mcp__tool_0 {"alpha":1}
@@ -13,11 +10,14 @@
 ⏺ Called {"rich":true}  ✓
   ⎿ Probing tool
 
-● probe mcp__visual-mcp__tool_0: plain text part [image image/png, ~5 bytes -
-  not rendered] [resource link] topic one instabox://topic/one - a topic
-  [resource file:///tmp/embedded.txt] embedded resource text [audio audio/wav,
-  ~3 bytes - not rendered] [unsupported content: mystery] [structured]
-  {"answer":42,"items":["a","b"]}
+● probe mcp__visual-mcp__tool_0: plain text part
+  [image image/png, ~5 bytes - not rendered]
+  [resource link] topic one instabox://topic/one - a topic
+  [resource file:///tmp/embedded.txt]
+  embedded resource text
+  [audio audio/wav, ~3 bytes - not rendered]
+  [unsupported content: mystery]
+  [structured] {"answer":42,"items":["a","b"]}
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────
