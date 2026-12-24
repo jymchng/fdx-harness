@@ -335,6 +335,13 @@ static char *wrap_sender(const char *body, const char *from, const char *reply_t
     return b.s;
 }
 
+/* Publishes a status other than the last one. A new turn is announced as it
+ * begins: the pump looks at the status now and then, so a short turn could
+ * begin and end unseen, and a client could not tell its end from the status
+ * of the turn before. */
+static void status_changed(FdxSession *s, AgentStatus st);
+static void pump_status(FdxSession *s);
+
 /* All agents share one file, so writing it needs all of them to hold still.
  * Another agent's thread may hold its lock for a moment, or wait for the
  * storage: never block on it, try again. */
@@ -422,6 +429,7 @@ int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal 
     if (busy) {
         *queued = 1;
     } else {
+        pump_status(s);                /* the end of the turn before, if still untold */
         engine_start(&s->mgr, a);
     }
     log_msg(LOG_INFO, "user message accepted (queued=%d)", *queued);
@@ -435,6 +443,7 @@ int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal 
     }
     j_obj_set(pl, "queued", j_bool(*queued));
     sess_publish(s, "agent.user_message", pl);
+    if (!busy) status_changed(s, AG_WORKING);
     sess_sync_state(s);
     return 0;
 }
@@ -600,12 +609,14 @@ static void pump_status(FdxSession *s) {
     pthread_mutex_lock(&a->mx);
     AgentStatus st = a->status;
     pthread_mutex_unlock(&a->mx);
+    status_changed(s, st);
+}
 
+static void status_changed(FdxSession *s, AgentStatus st) {
+    Agent *a = s->agent;
     static AgentStatus last = (AgentStatus)-1;
     if (st == last) return;
-    AgentStatus prev = last;
     last = st;
-    (void)prev;
 
     const char *ev = NULL;
     switch (st) {

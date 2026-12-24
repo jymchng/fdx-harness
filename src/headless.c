@@ -383,6 +383,7 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
     TuiSession *t = r->t;
     size_t base = t->conv.n;
     int queued = 0;
+    unsigned begun = t->turns_begun;
     int send_rc = tui_send(t, prompt, NULL, &queued);
 
     int done = 0, failed = 0, interrupted = 0, timed_out = 0, lost = 0;
@@ -425,6 +426,9 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
                     }
                 }
             }
+            /* until ours has begun, an end is that of the turn before: a
+             * resumed session still reports how it was left */
+            if (t->turns_begun == begun && !queued && t->responds) continue;
             if (t->status == AG_DONE) { done = 1; break; }
             if (t->status == AG_FAILED) { failed = 1; break; }
             if (t->status == AG_STOPPED) { interrupted = 1; break; }

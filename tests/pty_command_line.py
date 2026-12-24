@@ -7,8 +7,10 @@ The person, the terminal and the stand-in model come from pty_daily_use.py.
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
+import time
 
 import pty_daily_use as day
 
@@ -114,6 +116,20 @@ def test_continue_and_resume_with_prompt(w):
     c = w.app("--resume=" + first, "and again")
     c.see("ANSWER to and again")
     assert any("once more" in t for t in last_prompts())
+
+
+def test_resume_after_a_crash(w):
+    """The session was killed in the middle of a turn. What it still says about
+    that turn is not the end of the next one."""
+    a = w.app("hang")
+    a.until("the request", lambda: day.Model.requests)
+    sid, pid = list(w.pids().items())[0]
+    a.close()                            # it would start the session again
+    os.kill(pid, signal.SIGKILL)
+    while w.pids():
+        time.sleep(0.05)
+    for i in range(3):
+        assert "ANSWER to go on %d" % i in w.answer("-r", sid, "go on %d" % i)["result"]
 
 
 def test_names(w):

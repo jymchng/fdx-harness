@@ -62,6 +62,7 @@ typedef struct TuiSession {
     long context_window;     /* model window, 0 = unknown */
     int context_pct;         /* used percentage, valid with context_known */
     int context_known;       /* a session reported context metadata */
+    unsigned turns_begun;      /* agent.started events seen */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
     char *goal;                 /* /goal, sent with every message; NULL = none */
     long turn_output_chars;     /* streamed reply characters this turn */
