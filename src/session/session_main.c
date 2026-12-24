@@ -14,6 +14,7 @@
 #include "../log.h"
 #include "../trust.h"
 #include "../permissions.h"
+#include "../agent/provider_registry.h"
 #include "../util.h"
 #include "../version.h"
 
@@ -155,6 +156,8 @@ int main(int argc, char **argv) {
     cfg.print_mode = print_mode;
     config_load_settings(&cfg, rpath, trust_is_trusted(rpath) ? PROJECT_TRUSTED
                                       : print_mode ? PROJECT_PRINT : PROJECT_UNTRUSTED);
+    const char *model = provider_claude_model(cfg.provider, cfg.claude_model);
+    if (model) snprintf(cfg.default_model, sizeof cfg.default_model, "%s", model);
     if (cfg.project_held)
         log_msg(LOG_WARN, "%d project setting(s) not used: the directory is not trusted",
                 cfg.project_held);

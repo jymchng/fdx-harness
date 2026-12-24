@@ -258,7 +258,8 @@ void tool_schema_add_output(JVal *arr, const JVal *schema, int anthropic) {
 
 int tool_schema_known(const char *name) {
     for (size_t i = 0; i < NTOOLS; i++) if (!strcasecmp(TOOLS[i].name, name)) return 1;
-    return 0;
+    /* declared only while an MCP server has resources */
+    return !strcasecmp(name, "ListMcpResourcesTool") || !strcasecmp(name, "ReadMcpResourceTool");
 }
 
 /* Documented limits: Messages API names are up to 128 characters; Chat

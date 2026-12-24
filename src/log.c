@@ -26,7 +26,11 @@ static const char *lv_name(LogLevel lv) {
     return "?";
 }
 
-void log_set_level(LogLevel lv) { G_LEVEL = lv; }
+LogLevel log_set_level(LogLevel lv) {
+    LogLevel was = G_LEVEL;
+    G_LEVEL = lv;
+    return was;
+}
 
 LogLevel log_level_from_str(const char *s) {
     if (!s || !*s) return LOG_INFO;

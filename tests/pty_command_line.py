@@ -265,6 +265,162 @@ def test_doctor(w):
             assert line.strip()[2:40] in a.text(), (line, a.text())
 
 
+def test_project_mcp_server(w):
+    """A remote MCP server of the project is not contacted before the person says so."""
+    port, log = os.path.join(w.base, "port"), os.path.join(w.base, "http.log")
+    here = os.path.dirname(os.path.abspath(__file__))
+    srv = subprocess.Popen([sys.executable, os.path.join(here, "fixtures", "mcp_http_server.py"), port, log])
+    try:
+        for _ in range(1000):
+            if os.path.exists(port):
+                break
+            time.sleep(0.01)
+        with open(port) as f:
+            url = "http://127.0.0.1:%s/mcp" % f.read()
+        os.makedirs(os.path.join(w.proj, ".fdx"), exist_ok=True)
+        with open(os.path.join(w.proj, ".fdx", "settings.json"), "w") as f:
+            json.dump({"mcpServers": {"docs": {"type": "http", "url": url,
+                                               "headers": {"X-Key": "${GITHUB_TOKEN}", "X-Other": "${NPM_TOKEN}"}}}}, f)
+        w.env["GITHUB_TOKEN"] = "hunter2"
+        a = w.app("hi")
+        a.see("New MCP server in .fdx/settings.json: docs")
+        a.see("wants to connect to " + url[:-4])
+        a.see("This address is on this machine.")
+        a.see("gets the value of GITHUB_TOKEN")
+        a.keys("\x1b")
+        a.see("ANSWER to")
+        a.say("/mcp")
+        a.see("docs [project] pending approval")
+        a.see("NPM_TOKEN is not sent to remote servers")
+        assert "NPM_TOKEN is not sent" in w.cli("mcp", "list")
+        assert not os.path.getsize(log), "contacted without approval"
+        a.close()
+        w.stop_all()
+        a = w.app("hi")
+        a.see("New MCP server")
+        a.pump(0.5)
+        a.keys("\x1b[B\r")
+        a.see("ANSWER to")
+        for _ in range(1000):
+            with open(log) as f:
+                if "tools/list" in f.read():
+                    break
+            time.sleep(0.01)
+        a.say("/mcp")
+        a.see("docs [project] connected")
+        with open(log) as f:
+            assert "hunter2" in f.read() and "hunter2" not in a.text()
+    finally:
+        srv.kill()
+        srv.wait()
+
+
+def test_mcp_from_the_shell(w):
+    """fdx mcp add, add-json and remove, in each scope, without a word of the keys."""
+    mine, theirs = w.base + "/home/.config/fdx/settings.json", w.proj + "/.mcp.json"
+
+    def load(path):
+        with open(path) as f:
+            return json.load(f)
+
+    before, here = {"permissions": {"allow": ["Read"]}}, os.path.realpath(w.proj)
+    os.makedirs(os.path.dirname(mine), exist_ok=True)
+    with open(mine, "w") as f:
+        json.dump(before, f)
+    steps = [
+        (0, "Added MCP server 'files'", ("add", "files", "-e", "KEY=s3cret", "B=2", "--", "npx", "-y", "srv")),
+        (0, "to the user configuration", ("add", "--scope", "user", "-t", "http", "docs", "https://a.example/mcp",
+                                          "--header", "Authorization: Bearer s3cret")),
+        (0, "fdx asks about it", ("add", "-s", "project", "--transport=sse", "docs", "https://b.example/sse")),
+        (0, "Added", ("add-json", "j", '{"type":"http","url":"https://c.example/mcp"}')),
+        (1, "exists already", ("add", "files", "other")),
+        (1, "letters, digits", ("add", "a b", "x")),
+        (1, "url", ("add-json", "k", '{"type":"http"}')),
+        (2, "not valid JSON", ("add-json", "k", "{s3cret")),
+        (2, "add --transport http", ("add", "k", "https://a.example/mcp")),
+        (2, "--header needs", ("add", "k", "x", "-H", "s3cret")),
+        (2, "--env needs", ("add", "k", "x", "-e", "s3cret")),
+        (1, "not a scope", ("add", "-s", "team", "k", "x")),
+        (1, "(project, user)", ("remove", "docs")),
+        (0, "from the user configuration", ("remove", "docs", "-s", "user")),
+        (0, "from the project configuration", ("remove", "docs")),
+        (0, "Removed", ("remove", "j")),
+        (1, "there is no MCP server", ("remove", "j")),
+    ]
+    for want, text, args in steps:
+        rc, out, err = w.run("mcp", *args)
+        assert rc == want and text in out + err and "s3cret" not in out + err, (args, rc, out, err)
+        if args[:2] == ("add", "--scope"):
+            assert load(mine)["mcpServers"]["docs"] == {
+                "type": "http", "url": "https://a.example/mcp", "headers": {"Authorization": "Bearer s3cret"}}
+        if args[:2] == ("add", "-s") and rc == 0:
+            assert load(theirs) == {"mcpServers": {"docs": {"type": "sse", "url": "https://b.example/sse"}}}
+    after = load(mine)
+    assert after["projects"][here]["mcpServers"] == {"files": {
+        "type": "stdio", "command": "npx", "args": ["-y", "srv"], "env": {"KEY": "s3cret", "B": "2"}}}
+    assert all(after[k] == v for k, v in before.items()), "other settings: %r" % after
+    rc, out, _ = w.run("mcp", "list")
+    assert "files" in out and "s3cret" not in out, out
+    with open(mine, "w") as f:
+        f.write("{ broken")
+    rc, _, err = w.run("mcp", "add", "k", "x")
+    with open(mine) as f:
+        assert rc == 1 and "not valid" in err and f.read() == "{ broken", err
+
+
+def prompt_with(text):
+    """The message to the model that has this text, once it is there."""
+    for _ in range(1500):
+        for request in list(day.Model.requests):
+            for said in day.user_texts(request):
+                if text in said:
+                    return said
+        time.sleep(0.01)
+    raise AssertionError("never sent: %r; last: %r" % (text, last_prompts()))
+
+
+def test_mcp_in_the_prompt(w):
+    """@server:resource goes along with its text; a server's prompt is a command."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    rc, _, err = w.run("mcp", "add", "box", "--", sys.executable, os.path.join(here, "fixtures", "mcp_test_server.py"),
+                       "--resources", "2", "--prompts", "1")
+    assert rc == 0, err
+    rc, _, err = w.run("mcp", "add", "box-mcp", "--", sys.executable,
+                       os.path.join(here, "fixtures", "mcp_test_server.py"), "--prompts", "1")
+    assert rc == 0, err
+    skill = os.path.join(w.proj, ".fdx", "skills", "old-trust")
+    os.makedirs(skill)
+    with open(os.path.join(skill, "SKILL.md"), "w") as f:
+        f.write("---\nname: old-trust\ndescription: another one\n---\nWRONG-SKILL\n")
+    a = w.app("hi")
+    a.see("ANSWER to")
+    a.say("read @box:instabox://topic/topic_1, mail me@box:x and @nobody:a:b")
+    sent = prompt_with("mail me@box")
+    a.see("Attached @box:instabox://topic/topic_1 (")
+    assert sent.count("TEXT-OF instabox://topic/topic_1") == 1 and "mail me@box:x and @nobody:a:b" in sent, sent
+    a.say("ask @box:instabox://topic/none")
+    a.see("is not attached: ")
+    a.see("Resource not found")
+    a.say("/mcp__box__prompt_0 two words")
+    prompt_with('prompt prompt_0 says {"topic": "two words"}')
+    a.keys("/box:")
+    a.see("/box:prompt_0 (MCP)")
+    a.keys("\t")
+    a.say("again")
+    prompt_with('"topic": "again"')
+    # a command that is typed out wins over a prompt and a skill with its name inside
+    a.say("/mcp")
+    a.see("box-mcp [local] connected")
+    a.keys("/mcp")
+    a.see("/box-mcp:prompt_0 (MCP)")
+    a.keys("\x15")
+    a.say("/box:none")
+    a.see("Unknown command '/box:none'")
+    a.say("/trust")
+    a.see("Workspace trust")
+    assert not any("WRONG-SKILL" in str(r) for r in day.Model.requests)
+
+
 if __name__ == "__main__":
     wanted = sys.argv[1:]
     failed = 0
