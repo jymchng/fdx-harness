@@ -255,7 +255,7 @@ The TOML equivalents are `[agent] default_model`, `provider` and `base_url`. Det
 }
 ```
 
-Tool names accept fdx's own names and the Claude Code aliases: `Bash` (`run`, `terminal.*`, `test.run`, `build.run`, `git.*`), `Read` (`read`, `list`, `search`, `fs.stat`, `ci.*`), `Edit` (`edit`, `fs.patch`), `Write` (`write`, `create`), `Delete` (`delete`), `Task` (`spawn_agent`, `wait_agent`) and `WebFetch` (`web.*`). MCP tools keep their `mcp__server__tool` names, so `mcp__github__get_*` works directly. A `Bash(...)` specifier matches the command line (`git diff:*` is the legacy prefix form); `Read`/`Edit`/`Write` specifiers match the path. `/permissions` lists the effective rules with their source and `/permissions allow|deny|ask [user|project|local] <rule>` adds one and persists it to that settings scope.
+Tool names accept fdx's own names and the Claude Code aliases: `Bash` (`run`, `terminal.*`, `test.run`, `build.run`, `git.*`), `Read` (`read`, `list`, `search`, `fs.stat`, `ci.*`), `Edit` (`edit`, `edit_once`, `edit_all`, `fs.patch`), `Write` (`write`, `create`), `Delete` (`delete`), `Task` (`spawn_agent`, `wait_agent`) and `WebFetch` (`web.*`). MCP tools keep their `mcp__server__tool` names, so `mcp__github__get_*` works directly. A `Bash(...)` specifier matches the command line (`git diff:*` is the legacy prefix form); `Read`/`Edit`/`Write` specifiers match the path. `/permissions` lists the effective rules with their source and `/permissions allow|deny|ask [user|project|local] <rule>` adds one and persists it to that settings scope.
 
 ### The built-in mock provider
 
