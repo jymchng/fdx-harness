@@ -1,0 +1,30 @@
+✻ fdx / Permission Required
+ Execute command
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ echo hi; touch marker.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ The agent wants to run this command in the project directory.
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again (session)
+   3. Yes, and always allow access to /data/workspace/wt/tmp-fdx-339/tmhome...
+      from this project
+   4. Yes, and switch to auto mode
+   5. No, tell fdx what to do differently (esc)
+ Tab to add a comment
+
+
+
+
+
+
+
+
+
+
+
+                                                                                    notices paused
+                                                                    ! session-7da9376a needs input
+
+  Esc to cancel · Tab to amend · Enter to confirm

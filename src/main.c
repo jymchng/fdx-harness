@@ -873,7 +873,7 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     ap.subagent_follow = 1;
     pthread_mutex_init(&ap.smgr_mx, NULL);
     config_load(&ap.cfg, NULL);
-    config_load_settings(&ap.cfg, ap.root ? ap.root : NULL);
+    config_load_settings(&ap.cfg, NULL, PROJECT_UNTRUSTED);   /* the project comes after the trust question */
     snprintf(ap.workspace_id, sizeof ap.workspace_id, "%s", getenv("FDX_WORKSPACE_ID") ? getenv("FDX_WORKSPACE_ID") : "");
     snprintf(ap.board_id, sizeof ap.board_id, "%s", getenv("FDX_BOARD_ID") ? getenv("FDX_BOARD_ID") : "");
     {   /* East Asian Ambiguous width: config wins, else the locale decides */
