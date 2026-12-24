@@ -1,0 +1,479 @@
+# Parity with Claude Code
+
+What Claude Code documents, and what fdx does. This is the one table to keep up
+to date: a change that closes a gap changes its row in the same pull request.
+
+- Checked on 24 December 2026 at commit `36da006`, in the source and with the
+  built `fdx` against a stand-in model. Later work is not in here.
+- Claude Code: its public documentation of the same day
+  (<https://code.claude.com/docs>), nothing else.
+
+| Status | Meaning |
+| --- | --- |
+| same | no difference found to what the documentation says |
+| partly | there, with the difference named |
+| missing | fdx has nothing for it |
+| not for fdx | belongs to Anthropic's own services, to another platform, or is removed in Claude Code |
+
+**Proof.** A file and line, a test (`test_x` is `tests/test_x.c`) or a golden
+screen (`golden 41` is `tests/visual/golden/41-*.txt`). *run* means that the
+built program was started and gave that answer. Everything else was read, not
+run; the tests named here run in CI. For a missing name the proof is that the place where such names are defined
+does not have it: commands `src/ux.c:26-79` and `src/app.c:3586-4430`, options
+`src/main.c`, tools `src/agent/tool_schema.c`, settings `src/config.c`, hook
+events `src/engine/hooks.c`. Card numbers are explained in
+[the list of gaps](#gaps-in-order-of-use).
+
+## Slash commands
+
+| Command | Status | Difference, and proof |
+| --- | --- | --- |
+| `/add-dir` | partly | adds a folder to the `@` picker only, no file access (`src/app.c:4062`); card 370 |
+| `/agents` | partly | opens the Agents Hub; own subagents do not exist yet; card 368 |
+| `/autocompact` | partly | on, off or a percentage; no token count (`src/app.c:4229`, golden 44) |
+| `/background` | partly | goes to the hub, the session keeps running; takes no prompt (`src/app.c:4200`) |
+| `/branch` | missing | run: unknown command; card 377 |
+| `/btw` | partly | a subagent that only reads answers from a copy of the conversation text (`src/app.c:3551`) |
+| `/bug`, `/feedback` | partly | writes a report to a local file, sends nothing (`src/app.c:2765`); meant so |
+| `/cd` | partly | moves the terminal program; the open session keeps its project (`src/app.c:4177`) |
+| `/changelog` | partly | shows the project's `CHANGELOG.md`, not the release notes of fdx (`src/app.c:4202`) |
+| `/clear` | partly | empties this conversation; does not start a new one, takes no name (`src/app.c:3588`) |
+| `/code-review`, `/review` | partly | a prompt about the working tree with a focus text; no effort level, `--fix`, `--comment` or pull request; `/review` is missing (`src/app.c:4057`) |
+| `/color` | partly | alias of `/theme`; documented is the colour of the prompt bar (`src/ux.c`, alias table) |
+| `/compact` | same | with focus text (`src/app.c:3590`) |
+| `/config` | partly | panel and `key=value`; only the settings fdx has (`src/config.c:800`) |
+| `/context` | partly | text with the parts; no grid, no hints, no `all` (`src/app.c:2870`) |
+| `/copy` | partly | Nth reply; no choice between code blocks (`src/app.c:4390`) |
+| `/debug` | partly | prints paths, versions and the log file; does not look for the problem (`src/app.c:2819`) |
+| `/diff` | same | `src/app.c:4033` |
+| `/doctor` | partly | a few facts about runtime and config; no checks of settings, no repairs (`src/app.c:2798`) |
+| `/effort` | missing | run: unknown command; card 372 |
+| `/exit` | partly | leaves the session running, as fdx sessions are processes of their own (`src/app.c:4419`) |
+| `/export` | partly | writes a file, replaces an existing one, no dialog (`src/app.c:3179`) |
+| `/fewer-permission-prompts` | missing | |
+| `/focus` | same | `src/app.c:4049` |
+| `/fork` | missing | run: unknown command; card 377 |
+| `/goal` | partly | the text goes along with every message; the model does not go on by itself until it is met (`src/app.c:4248`) |
+| `/heapdump` | not for fdx | no JavaScript heap; the command says so |
+| `/help` | same | golden 14 |
+| `/hooks` | partly | a list, no menu |
+| `/ide` | missing | |
+| `/import` | missing | |
+| `/init` | partly | writes a starter `AGENTS.md` from a template, without the model (`src/app.c:3458`) |
+| `/insights` | same | HTML report of the sessions on this machine (`src/app.c:4118`) |
+| `/keybindings` | partly | prints the keys; there is no keybindings file; card 387 |
+| `/list-agents` | partly | alias of `/agents` |
+| `/loop` | partly | interval and prompt; not self-paced, no built-in prompt, no `loop.md` (`src/app.c:4265`); card 381 |
+| `/mcp` | partly | list, reconnect, enable, disable; no login (`src/app.c:2953`, goldens 41 and 42); card 386 |
+| `/memory` | partly | lists the files and notes; no editing, no auto memory (`src/app.c:3490`); card 369 |
+| `/model` | partly | picker, also for this session only; no effort slider (goldens 13 and 37) |
+| `/notifications` | same | `src/app.c:4053` |
+| `/output-style` | missing | run: unknown command; card 383 |
+| `/permissions` | partly | shows and adds rules by scope; no dialog (`src/app.c:3355`); also card 373 |
+| `/plan` | missing | run: unknown command; the mode is on Shift+Tab; card 377 |
+| `/plugin`, `/reload-plugins`, `/plugin-authoring` | missing | no plugins in fdx |
+| `/powerup`, `/team-onboarding` | missing | |
+| `/recap` | partly | put together from the conversation, not written by the model (`src/app.c:4355`) |
+| `/reload-skills` | same | `src/app.c:4362` |
+| `/rename` | partly | needs a name, makes none up (`src/app.c:4373`) |
+| `/restart` | missing | after an update; `fdx session restart` exists |
+| `/resume` | partly | picker; takes no id or name (`src/app.c:4386`) |
+| `/rewind` | partly | conversation and files; no "summarize from here"; `/undo` takes back the last file change instead of being its alias (`test_rewind`) |
+| `/run`, `/verify`, `/run-skill-generator` | missing | |
+| `/sandbox` | missing | run: unknown command; card 385 |
+| `/scroll-speed` | missing | |
+| `/security-review` | partly | a prompt about the working tree, not about the branch (`src/app.c:4057`) |
+| `/simplify`, `/batch` | missing | run: unknown command |
+| `/skill-doctor` | missing | |
+| `/skills` | partly | a list; no sorting, no switching off (`src/app.c:4350`); card 367 |
+| `/status` | partly | session, task, state, mode; no version, model or account (`src/app.c:3994`) |
+| `/statusline` | partly | a template with five placeholders (`src/ux.c:638`); card 378 |
+| `/stop` | same | `src/app.c:4421` |
+| `/subtask` | partly | a subagent with the conversation as text, not a real copy of the context (`src/app.c:3551`) |
+| `/tasks` | partly | the board of agents (`src/app.c:4009`); run: `/bashes` is unknown |
+| `/terminal-setup` | partly | explains, changes nothing (`src/app.c:4105`) |
+| `/theme` | partly | own names and palettes; which of the documented ones are missing was not compared |
+| `/tui` | missing | fdx has one renderer |
+| `/update-config` | missing | |
+| `/usage`, `/cost`, `/stats` | partly | only `/cost`: tokens of the last request, no money, no totals (`src/app.c:2844`); card 365 |
+| `/vim` | same | removed in Claude Code, where the setting `editorMode` took its place; kept in fdx |
+| `/workflows`, `/workflow-authoring`, `/deep-research` | missing | run: `/workflows` is unknown; there are no workflows |
+| `/dataviz`, `/claude-api` | missing | reference skills that come with Claude Code |
+| `/ship`, `/steward` | missing | |
+
+Commands of fdx alone: `/files`, `/findings`, `/new`, `/todos`, `/trust`, `/undo`.
+
+Not for fdx: `/access`, `/advisor`, `/artifact-capabilities`,
+`/artifact-diagramming`, `/artifacts`, `/auto-mode-setup`, `/autofix-pr`,
+`/big-bets`, `/buddy`, `/chrome`, `/claude-approvals`, `/claude-in-chrome`,
+`/design`, `/design-sync`, `/desktop`, `/eval-builder`, `/fast`,
+`/install-github-app`, `/install-slack-app`, `/login`, `/logout`, `/mobile`,
+`/motion`, `/passes`, `/privacy-settings`, `/project`, `/radio`,
+`/rate-limit-options`, `/remote-control`, `/remote-env`, `/schedule`,
+`/setup-bedrock`, `/setup-vertex`, `/slides`, `/stickers`, `/tags`,
+`/teleport`, `/ultrareview`, `/upgrade`, `/usage-credits`, `/voice`,
+`/web-setup`, `/whiteboard` (accounts, claude.ai, cloud sessions or Anthropic's
+apps); `/pr-comments`, `/ultraplan` (removed in Claude Code). Keys for providers
+are set with `fdx auth`.
+
+## Command line
+
+| Call | Status | Difference, and proof |
+| --- | --- | --- |
+| `claude` | partly | `fdx` opens the Agents Hub, not a conversation (golden 01) |
+| `claude "query"` | missing | run: "is not a directory"; card 363 |
+| `claude -p "query"`, also from a pipe | same | `test_headless` |
+| `claude -c`, `-c -p` | same | `src/main.c`; with `-p` card 353 walks through it |
+| `claude -r ID "query"` | partly | `-r` with an id of 8 hex digits or the picker; no name, no prompt in the terminal program; card 363 |
+| `claude update` | same | `fdx update`, `test_update` |
+| `claude install` | not for fdx | the install script does it |
+| `claude agents` | partly | prints the list of sessions, with `--json`; the view is `fdx` itself |
+| `claude attach`, `logs`, `stop`, `respawn` | partly | `fdx session attach`, `logs`, `stop`, `restart` |
+| `claude rm`, `claude purge` | missing | |
+| `claude auth login`, `logout`, `status` | partly | `fdx auth set`, `login`, `remove`, `status`, for any provider (`test_auth`) |
+| `claude mcp list`, `get` | same | `src/main.c:45` |
+| `claude mcp add`, `add-json`, `remove` | missing | run: usage, exit code 2; card 371 |
+| `claude mcp login`, `logout` | missing | card 386 |
+| `claude doctor` | missing | run: "is not a directory"; card 363 |
+| `claude import`, `claude plugin` | missing | |
+| `claude daemon ...` | not for fdx | there is no supervisor process; `fdx runtime info` |
+| `claude auto-mode ...`, `gateway`, `remote-control`, `self-hosted-agent-proxy`, `self-hosted-runner`, `setup-token`, `ultrareview` | not for fdx | Anthropic's services |
+
+| Option | Status | Difference, and proof |
+| --- | --- | --- |
+| `--print`, `-p` | same | `test_headless` |
+| `--output-format`, `--input-format` | partly | see [Output of -p](#output-of--p) |
+| `--max-turns` | same | `test_headless` |
+| `--allowedTools`, `--disallowedTools`, `--allowed-tools`, `--disallowed-tools` | partly | see card 373 |
+| `--permission-mode` | same | all six modes and `manual` (`src/ux.c:2177`) |
+| `--dangerously-skip-permissions` | partly | destructive commands still ask; meant so |
+| `--continue`, `--resume` | partly | as above |
+| `--session-id` | partly | 8 hex digits, only with `-p`; run: a UUID is refused, exit code 2 |
+| `--version` | partly | no `-v` |
+| `--model`, `--name`, `--verbose`, `--debug`, `--debug-file` | missing | card 363 |
+| `--add-dir` | missing | card 370 |
+| `--settings`, `--setting-sources`, `--mcp-config`, `--strict-mcp-config` | missing | cards 364 and 371 |
+| `--system-prompt`, `--system-prompt-file`, `--append-system-prompt`, `--append-system-prompt-file`, `--append-subagent-system-prompt`, `--append-subagent-system-prompt-file`, `--exclude-dynamic-system-prompt-sections`, `--system-prompt-snapshot` | missing | card 364 |
+| `--tools`, `--disable-slash-commands`, `--bare`, `--safe-mode`, `--restricted` | missing | card 364 |
+| `--json-schema`, `--max-budget-usd`, `--fallback-model`, `--include-partial-messages`, `--include-hook-events`, `--replay-user-messages`, `--forward-subagent-text`, `--prompt-suggestions`, `--no-session-persistence` | missing | card 365 |
+| `--permission-prompt-tool`, `--permission-prompts` | missing | |
+| `--effort` | missing | card 372 |
+| `--agent`, `--agents` | missing | card 368 |
+| `--fork-session` | missing | card 377 |
+| `--worktree`, `--tmux` | missing | card 380 |
+| `--bg`, `--background`, `--exec` | missing | `fdx session spawn` starts a session in the background |
+| `--allow-dangerously-skip-permissions` | missing | |
+| `--autocompact` | missing | only as `/autocompact` and in the settings |
+| `--ax-screen-reader` | missing | |
+| `--init`, `--init-only`, `--maintenance` | missing | they belong to the Setup hook |
+| `--from-pr`, `--ide`, `--teammate-mode` | missing | |
+| `--plugin-dir`, `--plugin-url` | missing | no plugins |
+| `--betas` | missing | |
+| `--advisor`, `--allow-account-switch`, `--channels`, `--chrome`, `--no-chrome`, `--cloud`, `--correlation-id`, `--dangerously-load-development-channels`, `--desktop`, `--environment`, `--metadata`, `--ref`, `--remote`, `--remote-control`, `--remote-control-session-name-prefix`, `--teleport`, `--enable-auto-mode` | not for fdx | Anthropic's services, or removed |
+
+## Output of -p
+
+| Feature | Status | Difference, and proof |
+| --- | --- | --- |
+| `text` | same | `test_headless` |
+| `json`: `result`, `session_id`, `is_error`, `subtype`, `num_turns` | same | `src/headless.c:219` |
+| `json`: usage and cost | partly | `usage` is always 0; `total_cost_usd` comes only with `stream-json` and is 0 (`src/headless.c:229`); card 365 |
+| `stream-json`: `system`/`init` | partly | model is always "fdx", a fixed list of tools, no MCP servers (`src/headless.c:155`) |
+| `stream-json`: messages with tool calls and results | partly | only the text of the assistant (`src/headless.c:200`) |
+| `stream-json`: `permission_denials`, `uuid`, `duration_ms` | same | `src/headless.c:236` |
+| `stream-json` as input | partly | user messages with text; no images (`src/headless.c:286`) |
+| Slash commands and skills in the prompt | missing | run: `/cost` goes to the model as text |
+| MCP, resume and compaction with `-p` | partly | being walked through in card 353 |
+| Time limit | partly | stops after 120 s unless `FDX_PRINT_TIMEOUT_MS` says otherwise (`src/headless.c:76`) |
+
+## Tools
+
+| Tool | Status | Difference, and proof |
+| --- | --- | --- |
+| `Read` | partly | text only: no images, PDF files or `pages`; at most 256 KB (`src/agent/tools.c:32`); card 375 |
+| `Write`, `Edit` | same | `test_tools_exec` |
+| `NotebookEdit` | same | `test_notebook` |
+| `Bash` | partly | `/bin/sh`, 60 s by default, up to 64 KB of the output go to the model (`src/agent/provider_http.c:59`); a `cd` does not carry over (`src/agent/tools.c:640`); card 376 |
+| `Glob` | partly | knows no `.gitignore`; card 376 |
+| `Grep` | partly | POSIX expressions; no context lines, `multiline`, `type` or `offset`; other default mode; card 376 |
+| `WebFetch` | partly | gives the text of the page as it is, `prompt` is not used |
+| `WebSearch` | partly | needs a search address of your own ([guide](../searxng-user-guide.md)) |
+| `Agent` | partly | seven fixed roles; no `model`, `isolation` or own agents (`test_subagents`); card 368 |
+| `TaskStop` | partly | subagents; a background command has `KillShell` |
+| `SendMessage`, `ListAgents` | partly | `LocalFDXSession` and `RemoteFDXSession` talk to other sessions; nothing for a running subagent |
+| `AskUserQuestion` | same | `src/agent/tool_schema.c` |
+| `ExitPlanMode` | same | golden 32, `test_plan_mode` |
+| `EnterPlanMode` | missing | card 382 |
+| `TodoWrite` | same | `/todos` shows the list |
+| `TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate` | missing | card 382 |
+| `Skill` | partly | the model is not told which skills exist; card 367, and see card 373 |
+| `EnterWorktree`, `ExitWorktree` | missing | card 380 |
+| `CronCreate`, `CronList`, `CronDelete`, `ScheduleWakeup`, `Monitor` | missing | card 381 |
+| `ToolSearch`, `WaitForMcpServers` | missing | card 384 |
+| `ListMcpResourcesTool`, `ReadMcpResourceTool` | missing | card 371 |
+| `LSP`, `Workflow`, `REPL`, `PushNotification` | missing | |
+| `ReportFindings` | missing | fdx keeps findings of its own reviews: `/findings` |
+| `TaskOutput` | same | removed in Claude Code; fdx collects subagents with it |
+| `PowerShell` | not for fdx | Windows |
+| `Artifact`, `CodeHost`, `EndConversation`, `ListConnectors`, `ListPlugins`, `ListSkills`, `McpEvents`, `ReadNotifications`, `RemoteTrigger`, `SearchMcpRegistry`, `SearchPlugins`, `SearchSkills`, `SendFeedback`, `SendUserFile`, `ShareOnboardingGuide`, `SubagentHandback`, `SuggestConnectors`, `SuggestPluginInstall`, `SuggestSkills` | not for fdx | claude.ai, cloud sessions, or removed |
+
+Tools of fdx alone: `LS`, `BashOutput`, `KillShell`, `LocalFDXSession`, `RemoteFDXSession`.
+
+## Hooks
+
+All of it, with the differences: [hooks-reference.md](hooks-reference.md).
+
+| Feature | Status | Difference, and proof |
+| --- | --- | --- |
+| `SessionStart`, `InstructionsLoaded`, `UserPromptSubmit`, `UserPromptExpansion`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Notification`, `SubagentStart`, `SubagentStop`, `Stop`, `StopFailure`, `Interrupt`, `PreCompact`, `PostCompact`, `PreModelSwitch`, `PostModelSwitch`, `FileChanged`, `DirectoryAdded`, `SessionEnd` | partly | some fields are empty or have other values, named in the reference; `tests/hooks_events.py` |
+| `ConfigChange`, `CwdChanged`, `Elicitation`, `ElicitationResult`, `MessageDisplay`, `PermissionDenied`, `PreSkillShellCommand`, `Setup`, `TaskCompleted`, `TaskCreated`, `TeammateIdle`, `WorktreeCreate`, `WorktreeRemove` | missing | accepted and listed, never happen: the reason is in the reference |
+| Matchers, exit codes, JSON answers, `if`, `async`, `onFailure` | same | `tests/hooks_events.py`, `test_hooks` |
+| Type `command` | same | `test_hooks` |
+| Types `http`, `mcp_tool`, `prompt`, `agent` | missing | accepted and listed, do not run yet |
+| Hooks in skills and subagents | missing | cards 367 and 368 |
+| Hooks of a project only after trust | same | `test_trust` |
+
+## Permission modes and rules
+
+| Feature | Status | Difference, and proof |
+| --- | --- | --- |
+| `default`/`manual`, `acceptEdits`, `plan`, `dontAsk` | same | `src/ux.c:2150`, `test_permissions`, `test_plan_mode` |
+| `auto` | partly | fixed rules decide, there is no classifier |
+| `bypassPermissions` | partly | destructive commands still ask; meant so |
+| Order: deny, ask, allow | same | `test_permissions` |
+| `Tool`, `*`, `mcp__server__*` | same | `test_permissions` |
+| `Bash(npm run *)`, `Bash(npm run:*)`, `Bash(* --version)` | same | `test_permissions`; run with the rule functions of the program |
+| `Read(...)`, `Edit(...)` with `//`, `~/`, `/` and `**` | same | `src/permissions.c:899`; run as above |
+| `WebFetch(...)`, `WebSearch`, `mcp__server`, `Agent(...)`, `Skill(...)`, `Cd(...)`, `Tool(param:value)` | partly | see card 373 |
+| Rules by scope: person, project, local, command line | partly | see card 373; no managed scope |
+| "Yes, and don't ask again", a comment with the answer | same | goldens 10 and 10b |
+| Protected paths (`.git`, settings, shell start files) | same | `src/permissions.c:336` |
+| Working folders outside the project | missing | card 370 |
+| Sandbox for commands | missing | card 385 |
+| Trust of a folder | same | goldens 42 and 43, `test_trust` |
+
+## MCP
+
+| Feature | Status | Difference, and proof |
+| --- | --- | --- |
+| Servers over stdio, called by the model | same | `test_mcp`, goldens 43 to 45 |
+| HTTP, SSE, WebSocket | missing | card 371 |
+| OAuth, `headersHelper` | missing | card 386 |
+| Scopes: local, project (`.mcp.json`), person | partly | only the settings files of fdx (`src/agent/mcp.c:175`); cards 366 and 371 |
+| `${VAR}` in the configuration | missing | card 371 |
+| Enabling and disabling a server | partly | see card 373 |
+| Prompts as commands | same | goldens 61 and 62 |
+| Resources, `@server:resource` | partly | listed (`src/agent/mcp.c:592`), not read; card 371 |
+| Changed tool lists, elicitation, reconnecting by itself | missing | reconnecting by hand with `/mcp`; card 371 |
+| Limits: `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT`, `MAX_MCP_OUTPUT_TOKENS` | partly | one limit, `FDX_MCP_TIMEOUT_MS` (`src/agent/mcp.c:865`); card 379 |
+| Tool search | missing | tools over 128 are left out for OpenAI-compatible providers; card 384 |
+| MCP tasks, channels, skills from servers, the program itself as a server | missing | |
+| Connectors of claude.ai | not for fdx | |
+
+## Subagents
+
+| Feature | Status | Difference, and proof |
+| --- | --- | --- |
+| Files in `.claude/agents/`, `~/.claude/agents/`, `--agents` | missing | card 368 |
+| Fields `name`, `description`, `tools`, `disallowedTools`, `model`, `permissionMode`, `maxTurns`, `autoCompactWindow`, `skills`, `mcpServers`, `hooks`, `memory`, `background`, `omitClaudeMd`, `effort`, `isolation`, `color`, `initialPrompt`, `experimental` | missing | card 368 |
+| Built-in agents Explore, Plan, general-purpose | partly | other names: planner, researcher, architect, coder, tester, debugger, reviewer |
+| Running in the background, result later | same | `test_subagents` |
+| Nested subagents | same | golden 46 |
+| Watching, messaging, stopping | same | goldens 47 to 55 |
+| Agent teams | missing | |
+
+## Skills and custom commands
+
+| Feature | Status | Difference, and proof |
+| --- | --- | --- |
+| `SKILL.md` and command files | partly | only below `.fdx/` and `~/.config/fdx/` (`src/skills.c`); card 366 |
+| The model knows names and descriptions | missing | card 367 |
+| `name`, `description`, `argument-hint`, `arguments`, `user-invocable` | same | `test_skills` |
+| `disable-model-invocation`, `allowed-tools`, `disallowed-tools` | partly | see cards 367 and 373 |
+| `when_to_use`, `model`, `effort`, `context`, `agent`, `background`, `hooks`, `paths`, `shell` | missing | card 367 |
+| `metadata`, `license`, `compatibility` | same | information only |
+| `$ARGUMENTS`, `$ARGUMENTS[N]`, `$N`, `$name` | same | `test_skills` |
+| `${CLAUDE_SESSION_ID}`, `${CLAUDE_EFFORT}`, `${CLAUDE_SKILL_DIR}`, `${CLAUDE_PROJECT_DIR}` | missing | card 367 |
+| `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}` | missing | no plugins |
+| `` !`command` `` | missing | card 367 |
+| Skills that come with the program | missing | |
+
+## Memory
+
+| Feature | Status | Difference, and proof |
+| --- | --- | --- |
+| `CLAUDE.md` and `AGENTS.md` from the root down to the project | same | `src/agent/sysprompt.c:298` |
+| `CLAUDE.local.md` | partly | only in the project folder (`src/agent/sysprompt.c:303`) |
+| `~/.claude/CLAUDE.md` | missing | `~/.config/fdx/AGENTS.md` or `CLAUDE.md` instead; card 366 |
+| `CLAUDE.md` in folders below, when files there are read | missing | card 369 |
+| `@path` imports | partly | only at the start of a line, five hops instead of four, also inside code blocks (`src/agent/sysprompt.c:180`); card 369 |
+| `.claude/rules/` with `paths` | missing | card 369 |
+| Auto memory | missing | card 369 |
+| Memory for the whole organization, `claudeMdExcludes` | missing | |
+
+A `#` at the start of a message is fdx's own: a note for the session.
+
+## Keyboard
+
+| Key | Status | Difference, and proof |
+| --- | --- | --- |
+| Ctrl+C, Ctrl+D | partly | interrupt, clear, leave; the last Ctrl+C ends the session, Ctrl+D twice leaves it running (`src/app.c:5236`) |
+| Ctrl+L, Ctrl+O, Ctrl+R, Ctrl+S, Ctrl+Z | same | `src/app.c:5200`, `tests/pty_suspend.py` |
+| Ctrl+G | partly | opens the Agents Hub; the editor is on Ctrl+X Ctrl+E; card 387 makes it the editor |
+| Ctrl+B | partly | goes to the hub; does not send a running command to the background (`src/app.c:5270`); card 387 |
+| Ctrl+T | partly | opens the board of agents; the checklist is `/todos` |
+| Ctrl+V for an image | missing | only the pasted path of an image file becomes a chip (`src/app.c:5344`) |
+| Ctrl+X Ctrl+E | same | `src/app.c`, `ctrl_x_armed` |
+| Ctrl+X Ctrl+K, Ctrl+X Ctrl+S, Ctrl+Enter | missing | card 387 |
+| Esc, Esc Esc | same | `test_rewind` |
+| Shift+Tab | same | manual, accept edits, plan, auto (`src/ux.c:2139`) |
+| Alt+P | same | model picker |
+| Alt+T, Shift+Up, Shift+Down (thinking, effort) | missing | card 372 |
+| Alt+O (fast mode) | not for fdx | |
+| Tab, arrows, Ctrl+P, Ctrl+N | same | `src/app.c:5318` |
+| Ctrl+A, Ctrl+E, Ctrl+K, Ctrl+U, Ctrl+W, Ctrl+Y, Alt+Y, Alt+B, Alt+F, Alt+D, Ctrl+_ | same | `src/app.c:5262`, `test_input` |
+| New line: `\` Enter, Ctrl+J, Alt+Enter, Shift+Enter | same | golden 19 |
+| `/`, `!`, `@`, `:`, `?` at the start | same | goldens 11, 12, 14, 30 |
+| Transcript: `?`, `{`, `}`, `[`, `v`, `q` | same | `src/app.c` |
+| Vim mode | partly | motions, counts, `d`, `c`, `y`, text objects, registers, `.`, visual mode; not compared key by key (`src/input.c:818`, `test_input`) |
+| `keybindings.json` | missing | six actions in `settings.json`; card 387 |
+| Voice | not for fdx | |
+
+## Settings
+
+Places: Claude Code reads `~/.claude/settings.json`, `.claude/settings.json`,
+`.claude/settings.local.json` and managed settings. fdx reads
+`~/.config/fdx/config.toml` and `settings.json`, `.fdx/settings.json`,
+`.fdx/settings.local.json` and `$FDX_SETTINGS`, and from the files of Claude Code
+only the hooks: **partly**, card 366.
+
+| Setting | Status | Difference, and proof |
+| --- | --- | --- |
+| `permissions.allow`, `.ask`, `.deny`, `.defaultMode` | partly | `src/config.c:655`; see card 373 |
+| `permissions.disableBypassPermissionsMode` | partly | see card 373 |
+| `env` | same | `src/config.c:585` |
+| `hooks`, `disableAllHooks` | partly | types other than `command` do not run; also from the settings files of Claude Code (`config_settings_files()` in `src/config.c`) |
+| `model` | same | `src/config.c:559` |
+| `theme` | partly | own names |
+| `statusLine` | missing | card 378 |
+| `permissions.additionalDirectories` | missing | card 370 |
+| `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories`, `permissions.denyInsteadOfPrompting`, `disableAutoMode`, `sandbox` with all its keys, `allowedMcpServers`, `deniedMcpServers`, `disabledMcpjsonServers`, `availableModels`, `availableModelsMatch`, `deniedModels`, `enforceAvailableModels`, `skillOverrides`, `disableSkillShellExecution`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | partly | see card 388 |
+| `enableAllProjectMcpServers`, `enabledMcpjsonServers` | missing | card 366 |
+| `effortLevel`, `maxEffortLevel`, `alwaysThinkingEnabled`, `showThinkingSummaries`, `modelSettings` | missing | card 372 |
+| `fallbackModel`, `modelPricing` | missing | card 365 |
+| `outputStyle` | missing | card 383 |
+| `autoMemoryEnabled`, `autoMemoryDirectory`, `claudeMd`, `claudeMdExcludes` | missing | card 369 |
+| `agent`, `subagentPromptCacheTtl` | missing | card 368 |
+| `worktree`: `worktree.baseRef`, `worktree.symlinkDirectories`, `worktree.sparsePaths`, `worktree.bgIsolation`, `worktree.location` | missing | card 380 |
+| `autoCompactEnabled`, `autoCompactWindow` | partly | `autocompact` in `config.toml`; card 379 |
+| `autoScrollEnabled` | partly | `autoScroll` |
+| `editorMode` | partly | only `/vim`; card 379 |
+| `prefersReducedMotion` | partly | `animation` |
+| `apiKeyHelper`, `attribution` with `.commit`, `.pr` and `.sessionUrl`, `includeCoAuthoredBy`, `language`, `cleanupPeriodDays`, `showTurnDuration`, `spinnerTipsEnabled`, `spinnerTipsOverride`, `spinnerVerbs`, `terminalProgressBarEnabled`, `verbose` | missing | card 379 |
+| `bashOutputMaxChars`, `respectGitignore`, `defaultShell`, `taskOutputMaxChars` | missing | card 376 |
+| `askUserQuestionTimeout`, `autoContinueAtUsageLimit`, `awaySummaryEnabled`, `axScreenReader`, `bashEditDiffEnabled`, `companyAnnouncements`, `copyFullResponse`, `copyOnSelect`, `crossSessionInbound`, `customHeadersHelper`, `defaultToAgentsView`, `dialogExpiry`, `diffTool`, `disableAgentView`, `disableBundledSkills`, `emojiCompletionEnabled`, `externalEditorContext`, `fileCheckpointingEnabled`, `fileSuggestion`, `footerLinksRegexes`, `idleCompaction`, `includeGitInstructions`, `inputNeededNotifEnabled`, `isolatePeerMachines`, `keybindingFlavor`, `leftArrowOpensAgents`, `maxProseWidth`, `modelOverrides`, `modelPicker`, `permissionExplainerEnabled`, `plansDirectory`, `precomputeCompactionEnabled`, `preferredNotifChannel`, `processWrapper`, `promptCacheTtl`, `promptSuggestionEnabled`, `prStatusFooterEnabled`, `prUrlTemplate`, `respondToBashCommands`, `showClearContextOnPlanAccept`, `showNotificationPreviews`, `skillListingBudgetFraction`, `skillListingMaxDescChars`, `skipDangerousModePermissionPrompt`, `spellcheck`, `syntaxHighlightingDisabled`, `teammateDefaultModel`, `teammateMode`, `terminalTitleFromRename`, `timeFormat`, `timeZone`, `tui`, `viewMode`, `vimInsertModeRemaps`, `wheelScrollAccelerationEnabled` | missing | |
+| `autoUpdatesChannel`, `minimumVersion`, `requiredMinimumVersion`, `requiredMaximumVersion` | missing | `[update] auto` in `config.toml` |
+| Workflows: `disableWorkflows`, `enableWorkflows`, `workflowKeywordTriggerEnabled`, `workflowSizeGuideline`, `ultracode` | missing | |
+| Plugins: `enabledPlugins`, `extraKnownMarketplaces`, `pluginConfigs`, `prependPlugins`, `appendPlugins`, `allowedChannelPlugins`, `blockedMarketplaces`, `disableCommandPluginSources`, `pluginSuggestionMarketplaces`, `pluginTrustMessage`, `strictKnownMarketplaces`, `strictPluginOnlyCustomization`, `disableSideloadFlags` | missing | no plugins |
+| Managed settings: `allowManagedPermissionRulesOnly`, `allowManagedHooksOnly`, `allowManagedMcpServersOnly`, `managedMcpServers`, `forceRemoteSettingsRefresh`, `managedSourcesBehavior`, `parentSettingsBehavior`, `policyHelper` | missing | |
+
+Not for fdx, because they belong to Anthropic's services, its apps, other
+providers' sign-in or Windows: `advisorModel`, `autoMode`,
+`useAutoModeDuringPlan`, `skipAutoPermissionPrompt`, `fastMode`,
+`fastModePerSessionOptIn`, `switchModelsOnFlag`, `syncClaudeAiSkills`,
+`syncClaudeAiPlugins`, `channelsEnabled`, `allowAllClaudeAiMcps`,
+`allowClaudeInChromeWithManagedMcp`, `desktopMcpServersListScope`,
+`disableDirectMcpSkills`, `disableClaudeAiConnectors`, `agentPushNotifEnabled`,
+`disableArtifact`, `enableArtifact`, `disableDeepLinkRegistration`,
+`disableDesktopLocalSessions`, `disableRemoteControl`,
+`disableRemotePreviewScripts`, `remote.defaultEnvironmentId`,
+`remoteControlAtStartup`, `sshConfigs`, `sshHostAllowlist`, `sshHostCommands`,
+`allowedAdminConsoleOrgUUIDs`, `allowedProviders`,
+`allowNestedModelAccessUnderForceLogin`, `awsAuthRefresh`,
+`awsCredentialExport`, `enforceAnthropicSignIn`, `forceLoginMethod`,
+`forceLoginGatewayUrl`, `forceLoginOrgUUID`, `gatewayInternalNetworks`,
+`gcpAuthRefresh`, `inferenceIdpOidc`, `otelHeadersHelper`,
+`allowMobileSimulatorToolsOutsideSandbox`, `browserExternalPageTools`,
+`disableBrowserExternalNavigation`, `disableMobileSimulatorTools`,
+`attributionProject`, `attributionProjectPolicy`,
+`desktopSessionCleanupPeriodDays`, `feedbackDrafts`, `feedbackSurveyRate`,
+`skipWebFetchPreflight`, `disableWindowsBashCommandSplit`,
+`wslInheritsWindowsSettings`, `autoConnectIde`, `autoInstallIdeExtension`,
+`claudeInChromeDefaultEnabled`, `voice`, `voiceEnabled`.
+
+## Environment variables
+
+Claude Code documents several hundred; these are the ones a person or a script
+is likely to set.
+
+| Variable | Status | Difference, and proof |
+| --- | --- | --- |
+| `ANTHROPIC_API_KEY` | same | `src/agent/provider_registry.c:12` |
+| `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL` | partly | `FDX_BASE_URL`, `FDX_MODEL`; card 379 |
+| `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` | missing | card 379 |
+| `BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`, `BASH_MAX_OUTPUT_LENGTH`, `CLAUDE_ENV_FILE` | missing | card 376 |
+| `CLAUDE_CONFIG_DIR` | missing | card 366 |
+| `CLAUDE_CODE_EFFORT_LEVEL` | missing | card 372 |
+| `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | missing | always 8192 (`src/agent/provider_http.c:55`); card 379 |
+| `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT` | partly | `FDX_MCP_TIMEOUT_MS`; card 379 |
+| `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `API_TIMEOUT_MS` | missing | card 379 |
+| `ENABLE_TOOL_SEARCH` | missing | card 384 |
+| `NO_COLOR`, `EDITOR`, `VISUAL` | same | `src/app.c:2617` |
+
+## Everything else
+
+| Feature | Status | Difference, and proof |
+| --- | --- | --- |
+| Checkpoints: conversation and files | same | `test_rewind` |
+| Compaction by itself, and by hand | same | golden 44 |
+| Extended thinking, effort | missing | card 372 |
+| Prompt cache | same | `test_prompt_cache` |
+| Output styles | missing | card 383 |
+| Status line from a command | missing | card 378 |
+| Scheduled prompts | partly | `/loop` with an interval; card 381 |
+| Worktrees for sessions | partly | only for fdx's own workers (`src/engine/workspace.c:207`); card 380 |
+| Many sessions at once | same | the Agents Hub, goldens 25, 26 and 35 to 40 |
+| Images in a prompt | partly | by pasting the path of the file, if the provider takes images (`src/app.c:577`); `@picture.png` is not one; card 375 |
+| Messages typed while the model works | partly | read after the current step; no key to send them at once; card 387 |
+| Plugins and marketplaces | missing | |
+| Connection to an editor (IDE) | missing | |
+| OpenTelemetry | missing | |
+| Bedrock, Vertex, Foundry | missing | any Anthropic or OpenAI-compatible address instead |
+
+## Gaps in order of use
+
+Each line is one pull request.
+
+| Card | What |
+| --- | --- |
+| 373 | Permission rules |
+| 388 | Settings that restrict something |
+| 362 | Hook types other than `command` |
+| 353 | `-p` with MCP, resume and compaction |
+| 363 | `fdx "do this"`, `--model`, `--name`, unknown options |
+| 364 | System prompt, settings and tools from the command line |
+| 365 | Usage, cost, JSON schema, budget and fallback model for `-p` |
+| 366 | `.claude/`, `~/.claude/` and `.mcp.json` |
+| 367 | Skills the model knows about, all their fields |
+| 368 | Own subagents |
+| 369 | Memory: nested files, rules, auto memory |
+| 370 | More working folders |
+| 371 | MCP over HTTP, `fdx mcp add` |
+| 372 | Thinking and effort |
+| 375 | `Read` of images, PDF files and notebooks |
+| 376 | `Bash` and `Grep` with the documented parameters and limits |
+| 377 | `/plan`, `/branch`, `/fork` |
+| 378 | Status line from a command |
+| 379 | Settings and variables under their documented names |
+| 380 | Worktrees |
+| 381 | Scheduled prompts and `Monitor` |
+| 382 | Task tools and `EnterPlanMode` |
+| 383 | Output styles |
+| 384 | Tool search |
+| 385 | Sandbox for commands |
+| 386 | MCP login |
+| 387 | Keys as documented, `keybindings.json` |
+
+Without a card so far: plugins, workflows, agent teams, `LSP`, an editor
+connection, managed settings, the skills that come with Claude Code, and the
+rows above that are missing without a number.
