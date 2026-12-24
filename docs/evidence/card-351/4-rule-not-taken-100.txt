@@ -1,0 +1,26 @@
+ ▟██████▙  fdx 4.0.138
+ █  ✻   █  session-f784df27 ✓ · stand-in
+ ▜██████▛  /tmp/demo/proj
+
+> write: kept.txt
+⏺ Modified kept.txt  ✓
+  ⎿ 1 new
+    … +1 lines (ctrl+o to expand)
+
+● ANSWER to Done (no output).
+· Added deny rule Bash(cat *) to local settings
+  (/tmp/demo/proj/.fdx/settings.local.json).
+✗ Did not take the rule: session-1d6f7109. Stop and resume to apply it there.
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this ✗ Did not take the rule: session-1d6f7109. Stop and resume to apply it there.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

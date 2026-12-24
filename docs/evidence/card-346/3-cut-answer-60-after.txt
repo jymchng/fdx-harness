@@ -1,0 +1,26 @@
+ ▟██████▙  fdx 4.0.129
+ █  ✻   █  session-7261ec64 ✓ · stand-in
+ ▜██████▛  /work/proj
+
+> please cut
+
+● The three steps are: one, two and
+
+  (This answer is incomplete: the connection was closed
+  before the model had finished. Send a message to go on.)
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

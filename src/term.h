@@ -52,6 +52,9 @@ enum {
 #define CTRL_KEY(c) (K_CTRL + ((c) - 'a' + 1))
 /* returns 1 when a key is available, 0 on timeout */
 int  term_read_key(Key *k, int timeout_ms);
+/* Forget what was typed so far: for a question whose answer must not come from
+ * keys that were typed before it could be read (workspace trust). */
+void term_discard_input(void);
 /* paste buffer of the last K_PASTE event (valid until the next key read) */
 const char *term_paste(size_t *len);
 

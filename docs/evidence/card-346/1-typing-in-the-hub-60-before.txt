@@ -1,0 +1,26 @@
+✻ fdx                             /work/proj
+
+  Workspace trust
+
+  Current project:
+    /work/proj
+    not trusted
+  Trust is per canonical directory. A trusted parent does
+
+  No directories are trusted.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · r revoke · R reset all · g trust current · ...

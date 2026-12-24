@@ -87,14 +87,14 @@ Implemented in this delivery:
 - width-aware hints (`↑↓ Nav   ↵ Attach   N New   Q Quit` at 60,
   `↑↓   ↵   N   Q` at 40);
 - footer convention `Ctrl+G Agents Hub ← N agents`;
-- details-pane agent selection (`J`/`K`) and stop (`X` → `agent.stop`, the
+- details-pane agent selection (`Alt+J`/`Alt+K`) and stop (`Alt+S` twice → `agent.stop`, the
   row turns `Stopped` and the `agent.list` mirror refreshes);
 - `Ctrl+S` compact view: one flat row per session with `STATUS · task`
   inline, matching Claude's toggled view;
 - inline reply composer (`Space`): targeted at the session it was opened on,
   `Enter` sends through `agent.send_message`, `Esc` cancels, and stopped or
   unreachable sessions explain why it did not open;
-- hub-level model picker (`M`): applies only to new sessions from this window,
+- hub-level model picker (`Alt+P`): applies only to new sessions from this window,
   with the catalog's context hints, a current marker and a
   `default · Reset to configured default` row;
 - hub filter (`Ctrl+F`): case-insensitive match over id, task, project, state

@@ -13,6 +13,8 @@
 #include "../src/log.h"
 
 #include <arpa/inet.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <signal.h>
@@ -433,6 +435,46 @@ static void test_catalog_resolve(void) {
     CHECK(!provider_catalog_match("gw", "default"));
 }
 
+/* Request files of killed sessions go; anything that may be in use, is recent
+ * or is not exactly ours stays. */
+static void test_leftovers(void) {
+    char dir[] = "/tmp/fdx-test-leftXXXXXX", path[6][128];
+    CHECK(mkdtemp(dir) != NULL);
+    static const char *const NAME[6] = {
+        "fdxhttpAbC123", "fdxhdrXyZ789",       /* old, nobody uses them: removed */
+        "fdxhttpNEW456",                       /* recent */
+        "fdxhttpUsed12",                       /* old, a process names it */
+        "fdxhttp-notes", "fdxhttpAbC1234" };   /* not the pattern */
+    struct timespec old[2] = { { time(NULL) - 3 * 86400, 0 }, { time(NULL) - 3 * 86400, 0 } };
+    for (int i = 0; i < 6; i++) {
+        snprintf(path[i], sizeof path[i], "%s/%s", dir, NAME[i]);
+        int fd = open(path[i], O_CREAT | O_WRONLY, 0600);
+        CHECK(fd >= 0);
+        if (i != 2) CHECK(futimens(fd, old) == 0);
+        close(fd);
+    }
+    pid_t pid = fork();
+    if (pid == 0) {
+        execlp("tail", "tail", "-f", path[3], (char *)NULL);
+        _exit(127);
+    }
+    usleep(300 * 1000);
+    char *was = getenv("TMPDIR") ? strdup(getenv("TMPDIR")) : NULL;
+    setenv("TMPDIR", dir, 1);
+    int linux_ = access("/proc/self/cmdline", R_OK) == 0;
+    CHECK(provider_http_clear_leftovers() == (linux_ ? 2 : 3));
+    CHECK(access(path[0], F_OK) != 0 && access(path[1], F_OK) != 0);
+    CHECK(access(path[2], F_OK) == 0);
+    if (linux_) CHECK(access(path[3], F_OK) == 0);
+    CHECK(access(path[4], F_OK) == 0 && access(path[5], F_OK) == 0);
+    kill(pid, SIGKILL);
+    waitpid(pid, NULL, 0);
+    if (was) setenv("TMPDIR", was, 1); else unsetenv("TMPDIR");
+    free(was);
+    for (int i = 0; i < 6; i++) unlink(path[i]);
+    rmdir(dir);
+}
+
 int main(int argc, char **argv) {
     /* requests now start with tools + system: log them in full */
     setenv("MOCK_LOG_MAX", "1000000", 1);
@@ -458,6 +500,7 @@ int main(int argc, char **argv) {
     test_limit_field(argv0);
     test_config_errors(argv0);
     test_network_error_text();
+    test_leftovers();
     test_catalog_resolve();
 
     if (fails) {

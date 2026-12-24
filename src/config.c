@@ -82,12 +82,17 @@ static char *trim_dup(const char *s, size_t n) {
 
 /* A setting that does not fit keeps its former value: a cut address, model or
  * variable name is another address, model or variable. */
-static void set_text(char *dst, size_t n, const char *what, const char *val) {
+static int set_text(char *dst, size_t n, const char *what, const char *val) {
     if (strlen(val) >= n) {
         fprintf(stderr, "fdx: ignoring a %s longer than %zu bytes\n", what, n - 1);
-        return;
+        return 0;
     }
     memmove(dst, val, strlen(val) + 1);
+    return 1;
+}
+
+static void set_provider(Config *c, const char *val) {
+    if (set_text(c->provider, sizeof c->provider, "provider", val)) c->provider_set = 1;
 }
 
 /* A comma-separated list keeps the whole entries that fit. */
@@ -140,7 +145,7 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         else if (!strcmp(key, "auto_scroll")) c->auto_scroll = bval;
     } else if (!strcmp(section, "agent")) {
         if (!strcmp(key, "default_model")) set_text(c->default_model, sizeof c->default_model, "model", val);
-        else if (!strcmp(key, "provider")) set_text(c->provider, sizeof c->provider, "provider", val);
+        else if (!strcmp(key, "provider")) set_provider(c, val);
         else if (!strcmp(key, "base_url")) set_text(c->provider_base_url, sizeof c->provider_base_url, "base url", val);
         else if (!strcmp(key, "dialect")) config_set_dialect(c, val);
         else if (!strcmp(key, "api_key_env")) set_text(c->api_key_env, sizeof c->api_key_env, "API key variable", val);
@@ -273,7 +278,7 @@ static int env_bool(const char *v, int dflt) {
 
 static void apply_env_overrides(Config *c) {
     const char *pe = getenv("FDX_PROVIDER");
-    if (pe && *pe) set_text(c->provider, sizeof c->provider, "provider", pe);
+    if (pe && *pe) set_provider(c, pe);
     const char *me = getenv("FDX_MODEL");
     if (me && *me) set_text(c->default_model, sizeof c->default_model, "model", me);
     const char *be = getenv("FDX_BASE_URL");
@@ -580,7 +585,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     /* where requests and the API key go */
     JVal *to = j_obj_get(o, "provider");
     const char *prov = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
-    if (prov[0]) set_text(c->provider, sizeof c->provider, "provider", prov);
+    if (prov[0]) set_provider(c, prov);
     to = j_obj_get(o, "baseUrl");
     if (!to) to = j_obj_get(o, "base_url");
     const char *base = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
@@ -608,7 +613,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
             if (!k || !k[0]) continue;
             if (from_project && env_key_reserved(k)) { c->project_held++; continue; }
             setenv(k, v, 1);
-            if (!strcmp(k, "FDX_PROVIDER")) set_text(c->provider, sizeof c->provider, "provider", v);
+            if (!strcmp(k, "FDX_PROVIDER")) set_provider(c, v);
             else if (!strcmp(k, "FDX_MODEL")) set_text(c->default_model, sizeof c->default_model, "model", v);
             else if (!strcmp(k, "FDX_BASE_URL")) set_text(c->provider_base_url, sizeof c->provider_base_url, "base url", v);
             else if (!strcmp(k, "FDX_DISCOVER_MODELS")) c->discover_models = env_bool(v, c->discover_models);

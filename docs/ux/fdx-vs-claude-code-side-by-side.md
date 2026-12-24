@@ -227,9 +227,9 @@ not implement it; only tool/activity lines get any structural treatment.
 | Sections | Needs input / Working / Completed, each with a subtitle; shown at normal heights and dropped as height shrinks **[O]** (17/18 series) | Needs input / Working / Ready / Completed / Stopped with subtitles; shown only when sessions exist **[F]** (`hub_section_name`) | Close |
 | Row | `∙ <title> … 0s` with a right-aligned age **[O]** (41) | `❯ ✓ session-<id> … DONE` + task line at column 6 **[F]** (golden 25) | Different |
 | Selection marker | `❯` **[O]** (07/41) | `❯` **[F]** (`draw_hub_row`) | Match |
-| Dispatch input | Rule-framed `❯ describe a task for a new session` + `? for shortcuts` **[O]** (07/17/18) | None on the hub; `N` opens `✻ fdx / New Session` **[F]** (golden 02) | Missing |
-| Actions | Enter open/resume, Space reply, Ctrl+S switch views, Ctrl+F find, Alt+↑/↓ groups, `?` help, Esc quit/return (the header says `esc returns`, the sandbox did not), Ctrl+C twice exits **[O]** (08; lifecycle notes) | Enter/→ attach, Space reply, Ctrl+R rename, Tab details, A spawn, N new, D detach, Q quit, Ctrl+G toggle, `?` shortcuts **[F]** (`agents-hub-reference.md`) | Close |
-| Details | No details pane observed **[U]** | Details pane with project/task/status/agents; Tab toggles; A spawns a subagent **[F]** (goldens 25/26) | UNKNOWN |
+| Dispatch input | Rule-framed `❯ describe a task for a new session` + `? for shortcuts` **[O]** (07/17/18) | No visible field; the first character typed opens `✻ fdx / New Session` with it **[F]** (golden 02) | Close |
+| Actions | Enter open/resume, Space reply, Ctrl+S switch views, Ctrl+F find, Alt+↑/↓ groups, `?` help, Esc quit/return (the header says `esc returns`, the sandbox did not), Ctrl+C twice exits **[O]** (08; lifecycle notes) | Enter/→ attach, Space reply, Ctrl+R rename, Tab details, Alt+A spawn, Ctrl+N new, Alt+D detach, Ctrl+C twice quit, Ctrl+G toggle, `?` shortcuts **[F]** (`agents-hub-reference.md`) | Close |
+| Details | No details pane observed **[U]** | Details pane with project/task/status/agents; Tab toggles; Alt+A spawns a subagent **[F]** (goldens 25/26) | UNKNOWN |
 | Empty state | Sections + subtitles + tagline **[O]** (17) | `No live sessions discovered.` + `Press N…` + detach tip **[F]** (golden 01) | Close |
 | Status vocabulary | Implied by section; elapsed time on the row **[O]** (41) | Explicit READY / RUNNING / WAITING / DONE / FAILED / STOPPED + `dead` **[F]** (`hub_status_str`) | Different |
 | Responsive | Logo dropped at 68 columns; sections 3 → 2 → 0 with height; input kept **[O]** (17/18 series) | Logo ≥60 columns; sections at H≥18; subtitles at H≥22; flat windowed fallback with `↓ N more` **[F]** (`draw_hub`) | Close |
@@ -302,7 +302,10 @@ export stay clean. Add a golden and an invariant.
 (message kind), `src/ux.c` (verb table), `src/render.c`,
 `tests/visual/golden/`, `tests/test_conversation.c`.
 
-### 3. The Agents Hub has no dispatch input
+### 3. The Agents Hub shows no dispatch input
+
+Since card 346 text typed in the hub is a task (it opens the New Session
+prompt with it), so only the visible field is still missing. As first seen:
 
 The hub is the landing screen, but you cannot start a task from it: `N`
 opens a separate page. The reference lets you type a task directly in the

@@ -1,0 +1,26 @@
+ ▟██████▙  fdx 4.0.129
+ █  ✻   █  Agents Hub · 0 sessions
+ ▜██████▛  /work/proj
+  No model provider is connected: answers are simulated.
+  Connect one: fdx auth set <provider>, then /model here.
+
+  Needs input
+  Sessions with a question or a permission request land here
+
+  Working
+  Agents at work, even while you are detached
+
+  Completed
+  Finished sessions wait here for review
+
+  No live sessions discovered. Type a task to start one.
+
+
+
+
+
+
+
+  Sessions keep running after you detach; reattach any time.
+
+  type a task to start · ? help

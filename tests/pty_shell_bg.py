@@ -86,7 +86,7 @@ def main():
     failure = None
     try:
         pump(0.6)                                     # terminal setup
-        send("N", 0.5)                                # hub -> New Session
+        send("\x0e", 0.5)                                # hub -> New Session
         if not wait_for("New Session", 6.0):
             failure = "New Session screen never appeared"
         else:
