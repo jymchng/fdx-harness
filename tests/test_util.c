@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
@@ -31,6 +32,19 @@ int main(void) {
     CHECK(strcmp(b.s, "x") == 0);
     sb_free(&b);
 
+    {   /* what is not a file is an error: a directory once ended the program,
+         * a named pipe waited for a writer */
+        char *text = NULL; size_t n = 7;
+        char d[] = "/tmp/fdx-test-util-XXXXXX";
+        CHECK(mkdtemp(d) != NULL);
+        CHECK(fs_read_file(d, &text, &n) == -1 && text == NULL && n == 0);
+        char *fifo = path_join(d, "pipe");
+        CHECK(mkfifo(fifo, 0600) == 0);
+        CHECK(fs_read_file(fifo, &text, &n) == -1);
+        unlink(fifo);
+        rmdir(d);
+        free(fifo);
+    }
     /* path normalize */
     char *n = path_normalize("a/./b/../c");
     CHECK(strcmp(n, "a/c") == 0);

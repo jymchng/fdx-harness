@@ -61,6 +61,7 @@ jobs:
     needs: patch
     if: needs.patch.outputs.tag != ''
     strategy:
+      fail-fast: false # a platform that does not build must not take the files of the other
       matrix:
         include:
           - os: ubuntu-latest
@@ -80,11 +81,43 @@ jobs:
         run: |
           mkdir -p dist
           tar -czf "dist/fdx-${{ matrix.asset }}.tar.gz" fdx fdx-session
-      - name: checksums
-        if: matrix.asset == 'linux-x64'
-        run: cd dist && sha256sum *.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fdx-${{ matrix.asset }}
+          path: dist/fdx-${{ matrix.asset }}.tar.gz
+      # Linux does not wait for the macOS runner, which can take long to come;
+      # the macOS file goes up in `checksums`, never before its checksum.
       - name: upload to the release
+        if: matrix.asset == 'linux-x64'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.patch.outputs.tag }}
-        run: gh release upload "$TAG" dist/* --clobber
+        run: |
+          cd dist
+          sha256sum fdx-linux-x64.tar.gz > SHA256SUMS
+          gh release upload "$TAG" SHA256SUMS fdx-linux-x64.tar.gz --clobber
+
+  # SHA256SUMS of every file that was built, also when a platform failed
+  checksums:
+    needs: [patch, binaries]
+    if: ${{ !cancelled() && needs.patch.outputs.tag != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fdx-*
+          merge-multiple: true
+          path: files
+      - name: upload SHA256SUMS, then the files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.patch.outputs.tag }}
+        run: |
+          cd files
+          sha256sum *.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "$TAG" SHA256SUMS --clobber
+          gh release upload "$TAG" *.tar.gz --clobber

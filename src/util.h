@@ -61,6 +61,11 @@ char *base64_encode(const unsigned char *data, size_t len);
 /* ---- fuzzy matching ---- */
 int fuzzy_match(const char *pattern, const char *text);  /* 1 = subsequence match */
 
+/* ---- processes ---- */
+/* Path of the running executable, links resolved (Linux: /proc, macOS: dyld).
+ * 0 on success, -1 when the system does not say. */
+int self_exe_path(char *buf, size_t n);
+
 /* ---- misc ---- */
 int64_t now_ms(void);
 void msleep(int ms);

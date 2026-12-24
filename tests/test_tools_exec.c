@@ -209,6 +209,32 @@ static void test_search(void) {
     tr_free(&t);
 }
 
+/* A stand-in curl on PATH prints its last argument: the address arrives whole,
+ * whatever its length and quotes. The command was once cut at 4 KB. */
+static void test_web_long(void) {
+    char bin[] = "/tmp/fdx-test-curl-XXXXXX";
+    CHECK(mkdtemp(bin) != NULL);
+    char *curl = path_join(bin, "curl"), *old = xstrdup(getenv("PATH"));
+    const char *sh = "#!/bin/sh\nfor a; do :; done\nprintf %s \"$a\"\n";
+    CHECK(fs_write_file(curl, sh, strlen(sh)) == 0 && chmod(curl, 0700) == 0);
+    char *path = xstrdupf("%s:%s", bin, old);
+    setenv("PATH", path, 1);
+    for (size_t n = 3900; n < 4100; n += 1 + (n % 7)) {
+        Sb u; sb_init(&u);
+        sb_add(&u, "https://example.com/");
+        while (u.len < n) sb_addch(&u, u.len % 2 ? '\'' : 'a');
+        ToolResult t = tool_web_fetch(u.s);
+        CHECK(t.ok && t.out && !strcmp(t.out, u.s));
+        tr_free(&t);
+        sb_free(&u);
+    }
+    web_fetch_cache_clear();
+    setenv("PATH", old, 1);
+    unlink(curl);
+    rmdir(bin);
+    free(path); free(old); free(curl);
+}
+
 int main(void) {
     {
         /* web.fetch validates before any network use */
@@ -231,6 +257,20 @@ int main(void) {
         CHECK(!web_fetch_url_allowed("http://169.254.169.254/latest/meta-data"));
         CHECK(!web_fetch_url_allowed("http://[::1]/"));
         CHECK(!web_fetch_url_allowed(""));
+        /* the host that is checked is the host curl connects to */
+        CHECK(!web_fetch_url_allowed("http://user@127.0.0.1/"));
+        CHECK(!web_fetch_url_allowed("http://example.com:80@127.0.0.1/"));
+        CHECK(!web_fetch_url_allowed("http://0177.0.0.1/"));
+        CHECK(!web_fetch_url_allowed("http://[::]/"));
+        CHECK(!web_fetch_url_allowed("http://[0:0:0:0:0:0:0:1]/"));
+        CHECK(!web_fetch_url_allowed("http://[::ffff:7f00:1]/"));
+        CHECK(!web_fetch_url_allowed("http://[::ffff:10.0.0.1]/"));
+        CHECK(!web_fetch_url_allowed("http://[64:ff9b::a9fe:a9fe]/"));
+        CHECK(web_fetch_url_allowed("http://[2606:4700::1111]/"));
+        CHECK(web_fetch_url_allowed("http://1.1.1.1/"));
+        CHECK(web_fetch_url_allowed("https://example.com/@user?to=a@b"));
+
+        test_web_long();
 
         /* HTML is reduced to text; plain text is untouched */
         char *txt = web_html_to_text("<html><body><h1>Hi &amp; bye</h1><p>one</p><p>two</p></body></html>");

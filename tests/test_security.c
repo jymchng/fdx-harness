@@ -33,7 +33,20 @@ int main(void) {
         int rc = sock_peer_uid(sv[0], &uid, &gid);
         CHECK(rc == 0);
         CHECK(uid == getuid());
+        CHECK(sock_peer_is(sv[0], getuid()));
+        CHECK(!sock_peer_is(sv[0], getuid() + 1));   /* somebody else */
         close(sv[0]); close(sv[1]);
+
+        /* no answer from the kernel is a no, and leaves the uid alone */
+        int p[2];
+        CHECK(pipe(p) == 0);
+        uid = 12345;
+        CHECK(sock_peer_uid(p[0], &uid, &gid) == -1);
+        CHECK(uid == 12345);
+        CHECK(!sock_peer_is(p[0], getuid()));
+        CHECK(!sock_peer_is(-1, getuid()));
+        CHECK(!sock_peer_is(sv[0], getuid()));       /* closed */
+        close(p[0]); close(p[1]);
     }
 
     /* ---- invalid session ids rejected before any side effects ---- */

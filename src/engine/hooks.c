@@ -8,6 +8,7 @@
 #define _GNU_SOURCE
 #endif
 #include "hooks.h"
+#include "../compat.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -294,8 +295,7 @@ static void write_payload(int fd, const char *s) {
     sigset_t pending;
     sigpending(&pending);
     if (sigismember(&pending, SIGPIPE)) {
-        struct timespec zero = { 0, 0 };
-        sigtimedwait(&set, NULL, &zero);
+        compat_take_pending(&set);
     }
     pthread_sigmask(SIG_SETMASK, &old, NULL);
 }

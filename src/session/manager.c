@@ -117,32 +117,13 @@ int smgr_session_binary(char *buf, size_t n) {
         snprintf(buf, n, "%s", env);
         return 0;
     }
-#if defined(__linux__)
     char self[600];
-    ssize_t r = readlink("/proc/self/exe", self, sizeof self - 1);
-    if (r > 0) {
-        self[r] = 0;
-        char *dir = xstrdup(self);
-        char *base = dir;
-        char *slash = strrchr(dir, '/');
-        if (slash) { *slash = 0; base = slash + 1; }
-        (void)base;
-        snprintf(buf, n, "%s/fdx-session", dir);
-        free(dir);
-        if (fs_exists(buf)) return 0;
-    }
-#elif defined(__APPLE__)
-    char self[600];
-    uint32_t sz = sizeof self;
-    if (_NSGetExecutablePath(self, &sz) == 0) {
-        char *dir = xstrdup(self);
-        char *slash = strrchr(dir, '/');
+    if (self_exe_path(self, sizeof self) == 0) {
+        char *slash = strrchr(self, '/');
         if (slash) *slash = 0;
-        snprintf(buf, n, "%s/fdx-session", dir);
-        free(dir);
+        snprintf(buf, n, "%s/fdx-session", self);
         if (fs_exists(buf)) return 0;
     }
-#endif
     snprintf(buf, n, "fdx-session");   /* fall back to $PATH */
     return 0;
 }

@@ -46,15 +46,29 @@ say "Downloading $asset ..."
 curl -fsSL "$base/$asset" -o "$tmp/$asset" ||
     die "download failed: $base/$asset (is there a release for $os-$arch?)"
 
-if curl -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS" 2>/dev/null; then
-    line=$(grep " $asset\$" "$tmp/SHA256SUMS" || true)
-    if [ -n "$line" ]; then
-        if command -v sha256sum >/dev/null 2>&1; then
-            (cd "$tmp" && printf '%s\n' "$line" | sha256sum -c -) || die "checksum mismatch"
-        elif command -v shasum >/dev/null 2>&1; then
-            (cd "$tmp" && printf '%s\n' "$line" | shasum -a 256 -c -) || die "checksum mismatch"
-        fi
+# A checksum that is wrong stops here. One that cannot be checked is said:
+# the download itself came over https, so the person decides.
+unchecked=""
+if ! curl -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS" 2>/dev/null; then
+    unchecked="this release has no SHA256SUMS, or it could not be downloaded"
+else
+    sum=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1; exit }' "$tmp/SHA256SUMS")
+    if [ -z "$sum" ]; then
+        unchecked="SHA256SUMS has no entry for $asset"
+    elif command -v sha256sum >/dev/null 2>&1; then
+        got=$(sha256sum < "$tmp/$asset")
+    elif command -v shasum >/dev/null 2>&1; then
+        got=$(shasum -a 256 < "$tmp/$asset")
+    else
+        unchecked="neither sha256sum nor shasum is installed"
     fi
+fi
+if [ -n "$unchecked" ]; then
+    printf 'fdx: warning: the download was NOT checked: %s\n' "$unchecked" >&2
+elif [ "${got%% *}" = "$sum" ]; then
+    say "Checksum OK"
+else
+    die "checksum mismatch for $asset: nothing was installed"
 fi
 
 tar -xzf "$tmp/$asset" -C "$tmp"

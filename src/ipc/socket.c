@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #endif
 #include "ipc.h"
+#include "../compat.h"
 #include "../log.h"
 
 #include <stdio.h>
@@ -18,10 +19,6 @@
 #include <sys/un.h>
 #include <sys/file.h>
 #include <poll.h>
-
-#ifdef __linux__
-#include <sys/socket.h>
-#endif
 
 int sock_set_nonblock(int fd, int on) {
     int flags = fcntl(fd, F_GETFL, 0);
@@ -39,20 +36,21 @@ int sock_peer_uid(int fd, uid_t *uid_out, gid_t *gid_out) {
         return 0;
     }
     return -1;
-#elif defined(SO_LOCAL_PEERCRED) || defined(LOCAL_PEERCRED)
-    struct xucred cred;
-    socklen_t len = sizeof cred;
-    if (getsockopt(fd, SOL_SOCKET, LOCAL_PEERCRED, &cred, &len) == 0) {
-        if (uid_out) *uid_out = cred.cr_uid;
-        if (gid_out) *gid_out = cred.cr_groups[0];
-        return 0;
-    }
-    return -1;
+#elif defined(__APPLE__)
+    uid_t uid;
+    gid_t gid;
+    if (getpeereid(fd, &uid, &gid) != 0) return -1;
+    if (uid_out) *uid_out = uid;
+    if (gid_out) *gid_out = gid;
+    return 0;
 #else
-    /* platform without peer credentials: sockets live in a 0700 directory,
-     * so filesystem permissions are the authentication boundary */
-    return -1;
+#error "no way to ask who is on the other end of a socket on this platform"
 #endif
+}
+
+int sock_peer_is(int fd, uid_t want) {
+    uid_t uid;
+    return fd >= 0 && sock_peer_uid(fd, &uid, NULL) == 0 && uid == want;
 }
 
 int sock_unlink_own(const char *path) {
@@ -71,7 +69,7 @@ int sock_unlink_own(const char *path) {
 
 /* is there a live listener behind path? (connect probe, PRD 21.4 + Rule 7) */
 static int socket_has_listener(const char *path) {
-    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    int fd = compat_unix_socket();
     if (fd < 0) return 0;
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof addr);
@@ -86,7 +84,7 @@ static int socket_has_listener(const char *path) {
 
 int sock_create_listen(const char *path, size_t max_msg, char *err, size_t errn) {
     (void)max_msg;
-    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    int fd = compat_unix_socket();
     if (fd < 0) {
         snprintf(err, errn, "socket(): %s", strerror(errno));
         return -1;
@@ -140,7 +138,7 @@ int sock_create_listen(const char *path, size_t max_msg, char *err, size_t errn)
 }
 
 int sock_connect(const char *path, int timeout_ms) {
-    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    int fd = compat_unix_socket();
     if (fd < 0) return -1;
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof addr);
