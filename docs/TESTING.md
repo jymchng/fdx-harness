@@ -55,7 +55,7 @@ build for Macs is only compiled there, not run. Left out:
 | `test_sweep`: listener with a full backlog | macOS | the kernel refuses that `connect()` as if nobody listened |
 | the memory figure of `pty_file_picker.py --bench` | macOS | read from `/proc`; not part of `make smoke` |
 
-`make test RUN="perl -e 'alarm 180; exec @ARGV'"` stops a suite that hangs.
+`make tests` only builds the suites. `make test RUN="perl -e 'alarm 180; exec @ARGV'"` stops a suite that hangs.
 
 ## End-to-end
 

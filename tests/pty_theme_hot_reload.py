@@ -161,6 +161,10 @@ def run():
 
     # Pin the visible (second) session to a light palette.
     send("/theme session=dark\r", 1.0, "Session theme override")
+    end = time.time() + 20
+    while "esc to interrupt" in screen.text() and time.time() < end:
+        pump(0.2)
+    pump(0.5)
     pinned_before = snap("pinned_before")
     text_before = screen.text()
 
