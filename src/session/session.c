@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #endif
 #include "session.h"
+#include "../agent/provider_http.h"
 #include "../storage.h"
 #include "../util.h"
 #include "../log.h"
@@ -311,6 +312,7 @@ int sess_run(FdxSession *s) {
     }
 
     if (restored) sagent_restore_model(s);
+    provider_http_clear_leftovers();
 
     /* ---- MCP servers (stdio discovery + tool calls through the engine) ---- */
     s->mcp = mcp_set_new();

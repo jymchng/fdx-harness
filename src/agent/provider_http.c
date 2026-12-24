@@ -34,6 +34,7 @@
 #include "../log.h"
 
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
 #include <fcntl.h>
@@ -43,6 +44,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -112,10 +117,12 @@ typedef struct {
     long retry_after_ms; /* parsed Retry-After, -1 when absent */
 } CurlResult;
 
-/* Last Retry-After header (seconds) in a curl -D dump, in milliseconds. */
-static long header_retry_after(const char *path) {
-    FILE *fp = fopen(path, "r");
-    if (!fp) return -1;
+/* Last Retry-After header (seconds) in a curl -D dump, in milliseconds.
+ * Takes ownership of fd. */
+static long header_retry_after(int fd) {
+    lseek(fd, 0, SEEK_SET);
+    FILE *fp = fdopen(fd, "r");
+    if (!fp) { close(fd); return -1; }
     char line[512];
     long out = -1;
     while (fgets(line, sizeof line, fp)) {
@@ -133,11 +140,80 @@ static long header_retry_after(const char *path) {
 /* Temp-file template for the request body and response headers. TMPDIR wins
  * (tests point it at their sandbox), then the sandbox's /data/tmp, then the
  * portable /tmp used on CI runners where /data does not exist. */
-static void http_tmp_template(char *out, size_t n, const char *name) {
+static const char *http_tmp_dir(void) {
     const char *dir = getenv("TMPDIR");
     if (!dir || !*dir)
         dir = access("/data/tmp", W_OK) == 0 ? "/data/tmp" : "/tmp";
-    snprintf(out, n, "%s/%sXXXXXX", dir, name);
+    return dir;
+}
+
+/* An open temp file without a name: it holds conversation text, and without a
+ * name it is gone with its last user, also when the session is killed. */
+static int http_tmp_open(const char *name) {
+    char path[512];
+    snprintf(path, sizeof path, "%s/%sXXXXXX", http_tmp_dir(), name);
+    int fd = mkstemp(path);
+    if (fd < 0) return -1;
+    unlink(path);
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    return fd;
+}
+
+/* Does a running process name this file in its arguments? Up to 4.0.130 curl
+ * got its files by name. -1 = cannot tell here (no /proc). */
+static int http_tmp_in_use(const char *path) {
+    DIR *d = opendir("/proc");
+    if (!d) return -1;
+    int seen = 0, used = 0;
+    struct dirent *e;
+    while (!used && (e = readdir(d))) {
+        if (!isdigit((unsigned char)e->d_name[0])) continue;
+        char p[300], args[8192];
+        snprintf(p, sizeof p, "/proc/%s/cmdline", e->d_name);
+        int fd = open(p, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) continue;
+        ssize_t n = read(fd, args, sizeof args - 1);
+        close(fd);
+        seen = 1;
+        if (n <= 0) continue;
+        args[n] = 0;
+        for (const char *a = args; a < args + n && !used; a += strlen(a) + 1)
+            if (strstr(a, path)) used = 1;
+    }
+    closedir(d);
+    return seen ? used : -1;
+}
+
+/* Request files that sessions of earlier versions left when they were killed.
+ * Only this user's own regular files with the exact name pattern, older than
+ * ten minutes (a day where running processes cannot be asked), and only when
+ * no process uses them. */
+int provider_http_clear_leftovers(void) {
+    const char *dir = http_tmp_dir();
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    int gone = 0;
+    time_t now = time(NULL);
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        const char *n = e->d_name;
+        size_t pre = !strncmp(n, "fdxhttp", 7) ? 7 : !strncmp(n, "fdxhdr", 6) ? 6 : 0;
+        if (!pre || strlen(n) != pre + 6) continue;
+        size_t ok = pre;
+        while (isalnum((unsigned char)n[ok])) ok++;
+        if (n[ok]) continue;
+        char path[800];
+        struct stat st;
+        snprintf(path, sizeof path, "%s/%s", dir, n);
+        if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != getuid() ||
+            (st.st_mode & 0777) != 0600 || now - st.st_mtime < 600) continue;
+        int used = http_tmp_in_use(path);
+        if (used > 0 || (used < 0 && now - st.st_mtime < 24 * 3600)) continue;
+        if (unlink(path) == 0) gone++;
+    }
+    closedir(d);
+    if (gone) log_msg(LOG_INFO, "removed %d request file(s) of killed sessions", gone);
+    return gone;
 }
 
 /* Run curl and stream stdout lines to `on_line`. `res` (optional) receives
@@ -149,22 +225,17 @@ static int curl_stream(const char *url, const char *key, int anthropic,
                        const char *payload, int (*on_line)(void *, const char *),
                        void *ud, volatile int *cancel, CurlResult *res) {
     if (res) { res->status = 0; res->curl_rc = 0; res->retry_after_ms = -1; }
-    char tmp[512];
-    http_tmp_template(tmp, sizeof tmp, "fdxhttp");
-    int tfd = mkstemp(tmp);
+    int tfd = http_tmp_open("fdxhttp");
     if (tfd < 0) return -1;
-    if (write(tfd, payload, strlen(payload)) != (ssize_t)strlen(payload)) {
-        close(tfd); unlink(tmp); return -1;
+    if (write(tfd, payload, strlen(payload)) != (ssize_t)strlen(payload) ||
+        lseek(tfd, 0, SEEK_SET) != 0) {
+        close(tfd); return -1;
     }
-    close(tfd);
 
     /* Response headers go to a second temp file so Retry-After is readable
      * without mixing them into the SSE stream. */
-    char hdr[512];
-    http_tmp_template(hdr, sizeof hdr, "fdxhdr");
-    int hfd = mkstemp(hdr);
-    if (hfd < 0) { unlink(tmp); return -1; }
-    close(hfd);
+    int hfd = http_tmp_open("fdxhdr");
+    if (hfd < 0) { close(tfd); return -1; }
 
     /* The credential header goes through curl's stdin ("-H @-"): argv is
      * visible to every local process. It always fits in the pipe buffer. */
@@ -172,28 +243,39 @@ static int curl_stream(const char *url, const char *key, int anthropic,
     snprintf(auth, sizeof auth, anthropic ? "x-api-key: %s\n"
                                           : "authorization: Bearer %s\n", key ? key : "");
     int op[2], ap[2];
-    if (pipe(op) != 0) { unlink(tmp); unlink(hdr); return -1; }
+    if (pipe(op) != 0) { close(tfd); close(hfd); return -1; }
     if (pipe(ap) != 0) {
-        close(op[0]); close(op[1]); unlink(tmp); unlink(hdr);
+        close(op[0]); close(op[1]); close(tfd); close(hfd);
         return -1;
     }
     int auth_ok = write(ap[1], auth, strlen(auth)) == (ssize_t)strlen(auth);
     close(ap[1]);
+    pid_t self = getpid();
+    (void)self;
     pid_t pid = auth_ok ? fork() : -1;
     if (pid < 0) {
-        close(op[0]); close(op[1]); close(ap[0]); unlink(tmp); unlink(hdr);
+        close(op[0]); close(op[1]); close(ap[0]); close(tfd); close(hfd);
         return -1;
     }
     if (pid == 0) {
+#ifdef __linux__
+        /* a killed session takes its request along. Elsewhere curl ends when
+         * it next writes, or after HTTP_SILENCE_SECONDS. */
+        prctl(PR_SET_PDEATHSIG, SIGTERM);
+        if (getppid() != self) _exit(127);
+#endif
         close(op[0]);
+        fcntl(tfd, F_SETFD, 0);
+        fcntl(hfd, F_SETFD, 0);
         dup2(ap[0], 0);
         close(ap[0]);
         dup2(op[1], 1);
         close(op[1]);
         int devnull = open("/dev/null", O_WRONLY);
         if (devnull >= 0) { dup2(devnull, 2); close(devnull); }
-        char dataarg[600];
-        snprintf(dataarg, sizeof dataarg, "@%s", tmp);
+        char dataarg[40], hdr[40];
+        snprintf(dataarg, sizeof dataarg, "@/dev/fd/%d", tfd);
+        snprintf(hdr, sizeof hdr, "/dev/fd/%d", hfd);
         /* -w appends the final status as a marker line after the body; the
          * stream reader strips it before on_line ever sees it. */
         /* bounded silence, not bounded length: a long answer that keeps
@@ -211,6 +293,7 @@ static int curl_stream(const char *url, const char *key, int anthropic,
     }
     close(op[1]);
     close(ap[0]);
+    close(tfd);
     int rc = 0, eof = 0;
     Sb in;
     sb_init(&in);
@@ -251,12 +334,11 @@ static int curl_stream(const char *url, const char *key, int anthropic,
     int st = 0;
     waitpid(pid, &st, 0);
     int curl_rc = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+    long retry_after = header_retry_after(hfd);
     if (res) {
         res->curl_rc = curl_rc;
-        res->retry_after_ms = header_retry_after(hdr);
+        res->retry_after_ms = retry_after;
     }
-    unlink(tmp);
-    unlink(hdr);
     if (rc != 0) return rc;
     return curl_rc;
 }
@@ -342,6 +424,7 @@ typedef struct {
     StreamTool *tools;
     size_t ntool, toolcap;
     char stop[32];
+    int ended;               /* the stream's own end marker arrived */
     int error;
     PromptCacheUsage cache;  /* cache read / write tokens reported */
     int cache_seen;
@@ -414,6 +497,8 @@ static void handle_anthropic_event(Stream *s, JVal *v) {
     } else if (!strcmp(type, "message_delta")) {
         JVal *d = j_obj_get(v, "delta");
         snprintf(s->stop, sizeof s->stop, "%s", jstr(d, "stop_reason", ""));
+    } else if (!strcmp(type, "message_stop")) {
+        s->ended = 1;
     } else if (!strcmp(type, "error")) {
         stream_error(s, j_obj_get(v, "error"));
     }
@@ -462,7 +547,7 @@ static int sse_line(void *ud, const char *line) {
     if (strncmp(line, "data:", 5) != 0) return 0;
     const char *data = line + 5;
     while (*data == ' ') data++;
-    if (!strcmp(data, "[DONE]")) return 0;
+    if (!strcmp(data, "[DONE]")) { s->ended = 1; return 0; }
     JVal *v = j_parse(data, strlen(data));
     if (!v) return 0;
     if (s->h->dialect == PROV_DIALECT_ANTHROPIC)
@@ -1170,6 +1255,7 @@ static void stream_clear_turn(Stream *s) {
     s->body.len = 0;
     if (s->body.s) s->body.s[0] = 0;
     s->error = 0;
+    s->ended = 0;
     s->stop[0] = 0;
     s->cache_seen = 0;
     memset(&s->cache, 0, sizeof s->cache);
@@ -1216,6 +1302,7 @@ static const char *curl_error_text(int rc) {
         case 5:  return "could not resolve the proxy";
         case 6:  return "could not resolve the host - check the network or the base URL";
         case 7:  return "connection refused - the provider may be down, or a firewall or proxy is blocking it";
+        case 18: return "the answer was cut off before it was complete - send a message to go on";
         case 28: return "timed out - the provider did not answer in time";
         case 35: return "TLS handshake failed - check the certificate or proxy";
         case 52: return "the provider closed the connection without a reply";
@@ -1684,11 +1771,16 @@ static int http_run(AgentOps *ops, const char *prompt) {
             return -1;
         }
 
+        /* Neither a finish reason nor an end marker: the server or something
+         * on the way closed the connection in the middle of the answer. */
+        int broken = !s.stop[0] && !s.ended;
+
         /* Commit the turn: the assistant message, then one result per call.
          * There is no early exit between the two. */
         JVal **inputs = xcalloc(s.ntool + 1, sizeof *inputs);
         for (size_t i = 0; i < s.ntool; i++) {
-            const char *raw = has_text(s.tools[i].args.s) ? s.tools[i].args.s : "{}";
+            const char *raw = has_text(s.tools[i].args.s) ? s.tools[i].args.s
+                            : broken ? "" : "{}";   /* cut off before its arguments */
             inputs[i] = j_parse(raw, strlen(raw));
             if (inputs[i] && inputs[i]->t != J_OBJ) {
                 j_free(inputs[i]);
@@ -1730,6 +1822,12 @@ static int http_run(AgentOps *ops, const char *prompt) {
             if (cut_off) {
                 static const char note[] = "\n(The reply was cut off at the output limit.)";
                 ops->text(ops->ud, note, sizeof note - 1);
+            } else if (broken) {
+                static const char note[] = "\n\n(This answer is incomplete: the connection "
+                    "was closed before the model had finished. Send a message to go on.)";
+                ops->text(ops->ud, note, sizeof note - 1);
+                log_msg(LOG_WARN, "provider %s: the stream ended without a finish mark",
+                        h->cfg.provider);
             }
             return 0;
         }
