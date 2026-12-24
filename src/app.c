@@ -2969,8 +2969,26 @@ static void cmd_debug(App *ap) {
     sb_free(&b);
 }
 
-/* /cost: what the session has used. fdx has no price table, so this reports
- * tokens (provider-reported when available) instead of a dollar amount. */
+/* All requests since the session started; what is not known is said, not 0. */
+static void cost_total(Sb *b, const JVal *total) {
+    const JVal *models = j_obj_get(total, "models"), *usd = j_obj_get(total, "total_cost_usd");
+    for (size_t i = 0; models && models->t == J_OBJ && i < models->n; i++) {
+        const JVal *m = models->items[i], *in = j_obj_get(m, "inputTokens"), *cost = j_obj_get(m, "costUSD");
+        sb_addf(b, "  %s  ", models->keys[i]);
+        if (in && in->t == J_NUM)
+            sb_addf(b, "%ld input · %ld output · %ld cache read · %ld cache write", j_as_long(in, 0),
+                    j_as_long(j_obj_get(m, "outputTokens"), 0), j_as_long(j_obj_get(m, "cacheReadInputTokens"), 0),
+                    j_as_long(j_obj_get(m, "cacheCreationInputTokens"), 0));
+        else sb_add(b, "tokens not known");
+        if (cost && cost->t == J_NUM) sb_addf(b, " · $%.4f\n", cost->num);
+        else sb_add(b, " · no price known\n");
+    }
+    if (usd && usd->t == J_NUM) sb_addf(b, "  total cost    $%.4f (estimated)\n", usd->num);
+    else if (total) sb_add(b, "  total cost    not known (modelPricing in your settings sets prices)\n");
+}
+
+/* /cost: tokens as the provider reported them, and the cost where the price
+ * is known (usage.c). */
 static void cmd_cost(App *ap) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
@@ -2984,7 +3002,7 @@ static void cmd_cost(App *ap) {
     long cr = j_as_long(j_obj_get(st, "cache_read_tokens"), 0);
     long cw = j_as_long(j_obj_get(st, "cache_write_tokens"), 0);
     Sb b; sb_init(&b);
-    sb_add(&b, "Usage (no price table is configured)\n");
+    sb_add(&b, "Usage\n");
     sb_addf(&b, "  last request  %ld input tokens%s\n", used,
             real > 0 ? " (provider-reported)" : " (estimated)");
     if (cp || cr || cw)
@@ -2992,6 +3010,7 @@ static void cmd_cost(App *ap) {
     if (window > 0)
         sb_addf(&b, "  context       %ld of %ld tokens (%ld%%)\n", used, window,
                 used * 100 / window);
+    cost_total(&b, j_obj_get(st, "total_usage"));
     j_free(st);
     sys_msg(ap, b.s);
     sb_free(&b);

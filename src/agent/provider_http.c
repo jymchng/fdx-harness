@@ -25,6 +25,7 @@
 #include "provider_http.h"
 #include "provider_registry.h"
 #include "prompt_cache.h"
+#include "usage.h"
 #include "compact.h"
 #include "sysprompt.h"
 #include "tool_schema.h"
@@ -94,6 +95,7 @@ typedef struct {
     pthread_mutex_t hx;
     PromptCacheUsage last_cache;
     long last_input_tokens;  /* real input tokens of the last completed request */
+    UsageSum used;           /* of all requests of this agent */
     long system_tokens;
     long tools_tokens;
     int compactions;
@@ -508,6 +510,7 @@ static void handle_anthropic_event(Stream *s, JVal *v) {
             }
         }
     } else if (!strcmp(type, "message_delta")) {
+        if (prompt_cache_usage_anthropic(&s->cache, j_obj_get(v, "usage"))) s->cache_seen = 1;
         JVal *d = j_obj_get(v, "delta");
         snprintf(s->stop, sizeof s->stop, "%s", jstr(d, "stop_reason", ""));
     } else if (!strcmp(type, "message_stop")) {
@@ -1358,6 +1361,22 @@ static void stream_free(Stream *s) {
     sb_free(&s->body);
 }
 
+/* One attempt, with what it used. */
+static int stream_request(HttpCtx *h, const char *model, const char *payload, Stream *s,
+                          volatile int *cancel, CurlResult *cr) {
+    int64_t from = now_ms();
+    usage_begin(&h->used, &h->cfg, h->url, model);
+    int rc = curl_stream(h->url, h->key, h->dialect == PROV_DIALECT_ANTHROPIC,
+                         payload, sse_line, s, cancel, cr);
+    stream_finish_body(s);
+    int began = s->text.len || s->ntool || s->stop[0];
+    int accepted = !s->error && cr->status >= 200 && cr->status < 300;
+    int stopped = cancel && *cancel;          /* it may have been at work already */
+    usage_end(&h->used, &h->cfg, h->url, model, &s->cache, began || accepted || stopped,
+              (long)(now_ms() - from));
+    return rc;
+}
+
 /* A 400 that names the output-limit field: pick the next spelling for this
  * endpoint. Returns 1 when the request is worth sending again. */
 static int adapt_limit_field(HttpCtx *h, const Stream *s, const CurlResult *cr) {
@@ -1590,9 +1609,7 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
         CurlResult cr = { 0, 0, -1 };
         for (int attempt = 1; attempt <= HTTP_MAX_ATTEMPTS && payload; attempt++) {
             if (mine.cancel && *mine.cancel) break;
-            int rc = curl_stream(h->url, h->key,
-                                 h->dialect == PROV_DIALECT_ANTHROPIC,
-                                 payload, sse_line, &st, mine.cancel, &cr);
+            int rc = stream_request(h, h->cfg.default_model, payload, &st, mine.cancel, &cr);
             if (rc == 0 && (cr.status == 0 || (cr.status >= 200 && cr.status < 300))) {
                 done = 1;
                 break;
@@ -1798,10 +1815,8 @@ static int http_run(AgentOps *ops, const char *prompt) {
             ops->op(ops->ud, h->dialect == PROV_DIALECT_ANTHROPIC
                               ? "Waiting for the model"
                               : "Waiting for the provider");
-            int rc = curl_stream(h->url, h->key,
-                                 h->dialect == PROV_DIALECT_ANTHROPIC,
-                                 payload, sse_line, &s, ops->cancel, &cr);
-            stream_finish_body(&s);
+            int rc = stream_request(h, h->turn_model ? h->turn_model : h->cfg.default_model,
+                                    payload, &s, ops->cancel, &cr);
             if (rc == 0 && (cr.status == 0 ||
                             (cr.status >= 200 && cr.status < 300))) {
                 ok = 1;
@@ -1995,6 +2010,11 @@ void provider_context_stats(Provider *p, JVal *out) {
     j_obj_set(out, "last_dropped", j_num((double)h->last_dropped));
     j_obj_set(out, "last_shortened", j_num((double)h->last_shortened));
     pthread_mutex_unlock(&h->hx);
+}
+
+JVal *provider_usage(Provider *p) {
+    HttpCtx *h = http_ctx(p);
+    return h ? usage_sum_json(&h->used) : NULL;
 }
 
 int provider_compact(Provider *p, const char *focus, JVal *out) {

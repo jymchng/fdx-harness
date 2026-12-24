@@ -741,10 +741,49 @@ static void settings_apply_permissions(Config *c, JVal *o, int source) {
     }
 }
 
+/* 0, or -1 when a rate is missing or no price */
+static int rates_read(const JVal *o, double usd[RATE_COUNT]) {
+    static const char *const NAMES[RATE_COUNT] = { "input", "output", "cacheRead", "cacheWrite5m" };
+    for (int i = 0; i < RATE_COUNT; i++) {
+        const JVal *v = j_obj_get(o, NAMES[i]);
+        if (!v && i == RATE_CACHE_WRITE) v = j_obj_get(o, "cacheWrite");
+        usd[i] = j_as_num(v, -1);
+        if (!(usd[i] >= 0 && usd[i] <= 10000)) return -1;
+    }
+    return 0;
+}
+
+/* "modelPricing": what the person pays, for the cost of a run. A project has
+ * no say in it, its prices could hide what the project spends. */
+static void settings_apply_pricing(Config *c, const JVal *p) {
+    if (!p || p->t != J_OBJ) return;
+    const JVal *v = j_obj_get(p, "multiplier"), *rows = j_obj_get(p, "overrides");
+    double m = j_as_num(v, 0);
+    if (m > 0 && m <= 10) c->rate_multiplier = m;
+    else if (v) fprintf(stderr, "fdx: ignoring modelPricing.multiplier: not a number above 0 and up to 10\n");
+    for (size_t i = 0; rows && rows->t == J_OBJ && i < rows->n; i++) {
+        const JVal *o = rows->items[i], *lp = j_obj_get(o, "longPrompt");
+        ModelRate r = { 0 };
+        int at = 0;
+        r.long_above = j_as_long(j_obj_get(lp, "abovePromptTokens"), 0);
+        while (at < c->nrates && strcmp(c->rates[at].model, rows->keys[i])) at++;
+        if (strlen(rows->keys[i]) >= sizeof r.model || at == FDX_MAX_RATES || rates_read(o, r.usd) ||
+            (lp && (r.long_above <= 0 || rates_read(lp, r.long_usd)))) {
+            fprintf(stderr, "fdx: ignoring the prices of '%s' in modelPricing: a rate is missing or "
+                            "not from 0 to 10000\n", rows->keys[i]);
+            continue;
+        }
+        snprintf(r.model, sizeof r.model, "%s", rows->keys[i]);
+        c->rates[at] = r;
+        if (at == c->nrates) c->nrates++;
+    }
+}
+
 static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_src) {
     if (!o || o->t != J_OBJ) return;
     if (c->permissions_only) { settings_apply_permissions(c, o, source); return; }
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
+    if (!from_project) settings_apply_pricing(c, j_obj_get(o, "modelPricing"));
     const char *model = j_as_str(j_obj_get(o, "model"), "");
     if (model[0]) set_text(c->default_model, sizeof c->default_model, "model", model);
     /* where requests and the API key go */
@@ -880,7 +919,8 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->project_held = 0;
     c->perm_disable_auto = c->perm_deny_prompts = c->perm_block_reads = c->perm_block_writes = 0;
     c->sandbox_enabled = c->sandbox_required = 0;
-    c->nunread = 0;
+    c->nunread = c->nrates = 0;
+    c->rate_multiplier = 0;
     char user[1024] = "", proj[1024] = "", local[1024] = "";
     char *home = fs_home_dir();
     snprintf(user, sizeof user, "%s/.config/fdx/settings.json", home);

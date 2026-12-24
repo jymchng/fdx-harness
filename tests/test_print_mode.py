@@ -61,6 +61,7 @@ class World:
         with open(self.home + "/.config/fdx/settings.json", "w") as f:
             json.dump(settings or {}, f)
         self.calls, self.sub, self.requests = [], [], []
+        self.start, self.end = {"input_tokens": 1, "output_tokens": 1}, {"output_tokens": 2}   # usage
         world = self
 
         class Model(http.server.BaseHTTPRequestHandler):
@@ -80,12 +81,12 @@ class World:
                     delta = {"type": "input_json_delta", "partial_json": json.dumps(call[1])}
                 events = [
                     ("message_start", {"message": {"id": "m", "type": "message", "role": "assistant", "model": "x",
-                                                   "content": [], "usage": {"input_tokens": 1, "output_tokens": 1}}}),
+                                                   "content": [], "usage": world.start}}),
                     ("content_block_start", {"index": 0, "content_block": block}),
                     ("content_block_delta", {"index": 0, "delta": delta}),
                     ("content_block_stop", {"index": 0}),
                     ("message_delta", {"delta": {"stop_reason": "tool_use" if call else "end_turn"},
-                                       "usage": {"output_tokens": 2}}),
+                                       "usage": world.end}),
                     ("message_stop", {}),
                 ]
                 out = "".join("event: %s\ndata: %s\n\n" % (k, json.dumps(dict(type=k, **v))) for k, v in events)
@@ -313,6 +314,86 @@ def test_restrictions():
     w = World({"sandbox": dict(box, failIfUnavailable=True)})
     r = w.run()
     check(r.returncode == 1 and "demand a sandbox" in r.stderr and not w.requests, repr(r))
+    w.close()
+
+
+PRICES = {"modelPricing": {"overrides": {"x": {"input": 10, "output": 100, "cacheRead": 1, "cacheWrite": 20}}}}
+
+
+def used(result):
+    u = result["usage"]
+    return [u[k] for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")]
+
+
+def near(a, b):
+    return a is not None and abs(a - b) < 1e-12
+
+
+def test_usage():
+    """What the provider reported, added up; null where nobody knows it, in both formats."""
+    line = json.dumps({"type": "user", "message": {"role": "user", "content": "go"}}) + "\n"
+    for fmt in ("json", "stream-json"):
+        w = World(PRICES)
+        w.start = {"input_tokens": 100, "output_tokens": 1, "cache_read_input_tokens": 40, "cache_creation_input_tokens": 10}
+        w.end = {"output_tokens": 7}
+        r = json.loads(w.run("--output-format", fmt, calls=[EDIT]).stdout.splitlines()[-1])
+        check(used(r) == [200, 14, 80, 20], "%s: %s" % (fmt, r))
+        # 200 * 10 + 14 * 100 + 80 * 1 + 20 * 20 millionths
+        check(near(r["total_cost_usd"], 0.00388) and near(r["modelUsage"]["x"]["costUSD"], 0.00388), "cost: %s" % r)
+        check(r["modelUsage"]["x"]["inputTokens"] == 200 and r["duration_api_ms"] <= r["duration_ms"], "%s" % r)
+        w.close()
+
+        w = World()                                             # a gateway that counts at the end
+        w.start, w.end = {"input_tokens": 0, "output_tokens": 0}, {"input_tokens": 20, "output_tokens": 5}
+        r = json.loads(w.run("--output-format", fmt).stdout.splitlines()[-1])
+        check(used(r) == [20, 5, 0, 0] and r["total_cost_usd"] is None, "gateway, no price: %s" % r)
+        check(r["modelUsage"]["x"]["costUSD"] is None and r["modelUsage"]["x"]["costBasis"] == "unknown", "%s" % r)
+        w.close()
+
+    for start, end in ((None, None), ({}, {}), ({"input_tokens": 0, "output_tokens": 0}, {"output_tokens": 0})):
+        w = World(PRICES)
+        w.start, w.end = start, end
+        r = json.loads(w.run("--output-format", "json").stdout)
+        check(r["result"] == "done" and used(r) == [None] * 4 and r["total_cost_usd"] is None, "not told: %s" % r)
+        w.close()
+
+    w = World(PRICES)                                           # each turn has its own usage, the cost adds up
+    r = w.run("--input-format", "stream-json", "--output-format", "stream-json", stdin=line * 3)
+    results = [x for x in map(json.loads, r.stdout.splitlines()) if x["type"] == "result"]
+    check([used(x)[:2] for x in results] == [[1, 2]] * 3, "turns: %s" % results)
+    check(all(near(x["total_cost_usd"], 0.00021 * (i + 1)) for i, x in enumerate(results)), "turns: %s" % results)
+    w.close()
+
+    w = World(PRICES)                                           # a subagent counts for the cost only
+    r = json.loads(w.run("--output-format", "json", *ALLOW, calls=[AGENT, WAIT]).stdout)
+    subs = [q for q in w.requests if "SUBTASK" in json.dumps(q["messages"][0])]
+    n = len(w.requests)
+    check(subs and used(r)[0] == n - len(subs) and r["modelUsage"]["x"]["inputTokens"] == n, "subagent: %s" % r)
+    w.close()
+
+    w = World()                                                 # a project does not say what its runs cost
+    os.makedirs(w.proj + "/.fdx")
+    with open(w.proj + "/.fdx/settings.json", "w") as f:
+        json.dump(PRICES, f)
+    check(json.loads(w.run("--output-format", "json").stdout)["total_cost_usd"] is None, "prices of a project")
+    w.close()
+
+
+def test_init():
+    """The first line names the model, the tools and the servers of this session."""
+    w = World()
+    server = w.top + "/server.py"
+    with open(server, "w") as f:
+        f.write(MCP)
+    with open(w.home + "/.config/fdx/settings.json", "w") as f:
+        json.dump({"mcpServers": {"w": {"command": sys.executable, "args": [server, w.made]},
+                                  "gone": {"command": w.top + "/none"}}}, f)
+    for flags in ((), ("--disallowed-tools", "mcp__w__touch")):
+        first = json.loads(w.run("--output-format", "stream-json", *flags).stdout.splitlines()[0])
+        offered = [t["name"] for t in w.requests[0]["tools"]]
+        check(first["model"] == "x" and first["tools"] == offered, "%s, offered: %s" % (first, offered))
+        check(("mcp__w__touch" in first["tools"]) == (not flags), "%s: %s" % (flags, first))
+        check({s["name"]: s["status"] for s in first["mcp_servers"]} == {"w": "connected", "gone": "failed"}, "%s" % first)
     w.close()
 
 

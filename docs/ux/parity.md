@@ -95,7 +95,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/theme` | partly | own names and palettes; which of the documented ones are missing was not compared |
 | `/tui` | missing | fdx has one renderer |
 | `/update-config` | missing | |
-| `/usage`, `/cost`, `/stats` | partly | only `/cost`: tokens of the last request, no money, no totals (`src/app.c:2844`); card 365 |
+| `/usage`, `/cost`, `/stats` | partly | only `/cost`: tokens and cost of the session by model (`cmd_cost` in `src/app.c`) |
 | `/vim` | same | removed in Claude Code, where the setting `editorMode` took its place; kept in fdx |
 | `/workflows`, `/workflow-authoring`, `/deep-research` | missing | run: `/workflows` is unknown; there are no workflows |
 | `/dataviz`, `/claude-api` | missing | reference skills that come with Claude Code |
@@ -183,8 +183,8 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | --- | --- | --- |
 | `text` | same | `test_headless` |
 | `json`: `result`, `session_id`, `is_error`, `subtype`, `num_turns` | same | `src/headless.c:219` |
-| `json`: usage and cost | partly | `usage` is always 0; `total_cost_usd` comes only with `stream-json` and is 0 (`src/headless.c:229`); card 365 |
-| `stream-json`: `system`/`init` | partly | model is always "fdx", a fixed list of tools, no MCP servers (`src/headless.c:155`) |
+| `json`: usage and cost | partly | tokens as reported, cost at list or `modelPricing` prices, `null` when not known; the cost of earlier runs is not carried over by `--resume` (`test_print_mode.py` usage) |
+| `stream-json`: `system`/`init` | partly | real model, tools and MCP servers (`test_print_mode.py` init); no agents, skills, slash commands or plugins |
 | `stream-json`: messages with tool calls and results | partly | only the text of the assistant (`src/headless.c:200`) |
 | `stream-json`: `permission_denials`, `uuid`, `duration_ms` | same | `src/headless.c:236` |
 | `stream-json` as input | partly | user messages with text; no images (`src/headless.c:286`) |
@@ -371,7 +371,8 @@ Places: Claude Code reads `~/.claude/settings.json`, `.claude/settings.json`,
 | `disabledMcpjsonServers` | missing | fdx reads no `.mcp.json`; card 366 |
 | `enableAllProjectMcpServers`, `enabledMcpjsonServers` | missing | card 366 |
 | `effortLevel`, `maxEffortLevel`, `alwaysThinkingEnabled`, `showThinkingSummaries`, `modelSettings` | missing | card 372 |
-| `fallbackModel`, `modelPricing` | missing | card 365 |
+| `fallbackModel` | missing | card 365 |
+| `modelPricing` | partly | read from the settings of the person, fdx has no managed ones (`test_config`, `test_prompt_cache`) |
 | `outputStyle` | missing | card 383 |
 | `autoMemoryEnabled`, `autoMemoryDirectory`, `claudeMd`, `claudeMdExcludes` | missing | card 369 |
 | `agent`, `subagentPromptCacheTtl` | missing | card 368 |

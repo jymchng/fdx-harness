@@ -62,6 +62,7 @@ typedef struct {
     int64_t started;
     unsigned uuid_seq;
     int shared;              /* the session ran before: it is not ours to stop */
+    JVal *used;              /* tokens of the main agent up to the last result, or NULL */
     int out_lost;            /* nobody can read the output any more */
     char session_id[FDX_SESSION_ID_LEN + 1];
     char *allow[HEADLESS_MAX_RULES]; size_t nallow;
@@ -202,21 +203,45 @@ static void uuid_for(Run *r, char *buf, size_t n) {
              (((unsigned long long)now_ms() << 20) ^ seq) & 0xffffffffffffULL);
 }
 
+static const char *model_name(const Run *r) {
+    return r->t && r->t->model[0] ? r->t->model : "mock";     /* the simulator names none */
+}
+
+/* Tools and MCP servers as the session has them now. */
+static void init_tools(Run *r, JVal *o) {
+    JVal *resp = NULL, *servers = j_arr();
+    int ok = 0;
+    if (ipc_client_request(r->t->cl, "tool.list", j_obj(), 3000, &ok, &resp) == 0 && ok) {
+        JVal *offered = j_obj_take(resp, "offered");
+        if (offered) j_obj_set(o, "tools", offered);
+    }
+    j_free(resp);
+    resp = NULL;
+    if (ipc_client_request(r->t->cl, "mcp.status", j_obj(), 3000, &ok, &resp) == 0 && ok)
+        for (size_t i = 0; i < j_arr_len(resp); i++) {
+            JVal *s = j_arr_get(resp, i), *v = j_obj();
+            j_obj_set(v, "name", j_str(j_as_str(j_obj_get(s, "name"), "")));
+            j_obj_set(v, "status", j_str(j_as_bool(j_obj_get(s, "disabled"), 0) ? "disabled"
+                                         : j_as_bool(j_obj_get(s, "initialized"), 0) ? "connected" : "failed"));
+            j_arr_add(servers, v);
+        }
+    j_free(resp);
+    j_obj_set(o, "mcp_servers", servers);
+}
+
 static void emit_init(Run *r) {
+    JVal *stats = tui_context_stats(r->t);
+    r->used = j_obj_take(stats, "usage");
+    j_free(stats);
     if (!r->stream_out) return;
     JVal *o = j_obj();
     j_obj_set(o, "type", j_str("system"));
     j_obj_set(o, "subtype", j_str("init"));
     j_obj_set(o, "session_id", j_str(r->session_id));
     j_obj_set(o, "cwd", j_str(r->project));
-    j_obj_set(o, "model", j_str(r->t && r->t->model[0] ? r->t->model : "fdx"));
+    j_obj_set(o, "model", j_str(model_name(r)));
     j_obj_set(o, "permissionMode", j_str(ux_mode_ipc_name(r->mode)));
-    JVal *tools = j_arr();
-    static const char *names[] = { "Bash", "Read", "Write", "Edit", "Glob",
-                                   "Grep", "LS", "Agent", "TaskOutput", NULL };
-    for (int i = 0; names[i]; i++) j_arr_add(tools, j_str(names[i]));
-    j_obj_set(o, "tools", tools);
-    j_obj_set(o, "mcp_servers", j_arr());
+    init_tools(r, o);
     j_obj_set(o, "apiKeySource", j_str("none"));
     char u[48];
     uuid_for(r, u, sizeof u);
@@ -232,7 +257,7 @@ static void emit_assistant(Run *r, const char *text, int idx) {
     j_obj_set(msg, "id", j_str(mid));
     j_obj_set(msg, "type", j_str("message"));
     j_obj_set(msg, "role", j_str("assistant"));
-    j_obj_set(msg, "model", j_str(r->t && r->t->model[0] ? r->t->model : "fdx"));
+    j_obj_set(msg, "model", j_str(model_name(r)));
     JVal *content = j_arr();
     JVal *block = j_obj();
     j_obj_set(block, "type", j_str("text"));
@@ -240,10 +265,6 @@ static void emit_assistant(Run *r, const char *text, int idx) {
     j_arr_add(content, block);
     j_obj_set(msg, "content", content);
     j_obj_set(msg, "stop_reason", j_str("end_turn"));
-    JVal *usage = j_obj();
-    j_obj_set(usage, "input_tokens", j_num(0));
-    j_obj_set(usage, "output_tokens", j_num(0));
-    j_obj_set(msg, "usage", usage);
 
     JVal *o = j_obj();
     j_obj_set(o, "type", j_str("assistant"));
@@ -254,6 +275,30 @@ static void emit_assistant(Run *r, const char *text, int idx) {
     uuid_for(r, u, sizeof u);
     j_obj_set(o, "uuid", j_str(u));
     out_line(r, o);
+}
+
+/* Tokens of this turn, tokens and cost of the whole session. What nobody
+ * told us is null: a 0 would look like a number. */
+static void add_usage(Run *r, JVal *o) {
+    static const char *const KEYS[] = { "input_tokens", "output_tokens",
+                                        "cache_creation_input_tokens", "cache_read_input_tokens" };
+    JVal *stats = tui_context_stats(r->t), *now = j_obj_take(stats, "usage");
+    JVal *total = j_obj_take(stats, "total_usage"), *usage = j_obj();
+    int known = now && r->used &&
+                j_as_num(j_obj_get(now, "unknown"), 0) == j_as_num(j_obj_get(r->used, "unknown"), 0);
+    for (size_t i = 0; i < sizeof KEYS / sizeof *KEYS; i++) {
+        double n = j_as_num(j_obj_get(now, KEYS[i]), 0) - j_as_num(j_obj_get(r->used, KEYS[i]), 0);
+        j_obj_set(usage, KEYS[i], known && n >= 0 ? j_num(n) : j_null());
+    }
+    if (now) { j_free(r->used); r->used = now; }
+    j_free(stats);
+    JVal *cost = j_obj_take(total, "total_cost_usd"), *ms = j_obj_take(total, "api_ms");
+    JVal *models = j_obj_take(total, "models");
+    j_free(total);
+    j_obj_set(o, "usage", usage);
+    j_obj_set(o, "modelUsage", models ? models : j_obj());
+    j_obj_set(o, "total_cost_usd", cost ? cost : j_null());
+    j_obj_set(o, "duration_api_ms", ms ? ms : j_null());
 }
 
 static void emit_result(Run *r, const char *subtype, const char *text,
@@ -275,30 +320,22 @@ static void emit_result(Run *r, const char *subtype, const char *text,
     j_obj_set(o, "session_id", j_str(r->session_id));
     j_obj_set(o, "is_error", j_bool(is_error));
     j_obj_set(o, "permissionMode", j_str(ux_mode_ipc_name(r->mode)));
-    JVal *usage = j_obj();
-    j_obj_set(usage, "input_tokens", j_num(0));
-    j_obj_set(usage, "output_tokens", j_num(0));
-    j_obj_set(o, "usage", usage);
+    add_usage(r, o);
     j_obj_set(o, "num_turns", j_num(num_turns));
-    if (r->stream_out) {
-        int64_t dur = now_ms() - r->started;
-        j_obj_set(o, "duration_ms", j_num((double)dur));
-        j_obj_set(o, "duration_api_ms", j_num((double)dur));
-        j_obj_set(o, "total_cost_usd", j_num(0));
-        JVal *pd = j_arr();
-        for (size_t i = 0; i < r->ndenial; i++) {
-            JVal *d = j_obj();
-            j_obj_set(d, "tool_name", j_str(r->denials[i].tool));
-            JVal *in = j_obj();
-            j_obj_set(in, "target", j_str(r->denials[i].target));
-            j_obj_set(d, "tool_input", in);
-            j_arr_add(pd, d);
-        }
-        j_obj_set(o, "permission_denials", pd);
-        char u[48];
-        uuid_for(r, u, sizeof u);
-        j_obj_set(o, "uuid", j_str(u));
+    j_obj_set(o, "duration_ms", j_num((double)(now_ms() - r->started)));
+    JVal *pd = j_arr();
+    for (size_t i = 0; i < r->ndenial; i++) {
+        JVal *d = j_obj();
+        j_obj_set(d, "tool_name", j_str(r->denials[i].tool));
+        JVal *in = j_obj();
+        j_obj_set(in, "target", j_str(r->denials[i].target));
+        j_obj_set(d, "tool_input", in);
+        j_arr_add(pd, d);
     }
+    j_obj_set(o, "permission_denials", pd);
+    char u[48];
+    uuid_for(r, u, sizeof u);
+    j_obj_set(o, "uuid", j_str(u));
     out_line(r, o);
 }
 
@@ -910,6 +947,7 @@ int headless_main(const char *project, const char *prompt_arg,
     end_session(&r, &mgr);
     smgr_free(&mgr);
     free(prompt);
+    j_free(r.used);
     rules_free(r.allow, r.nallow);
     rules_free(r.deny, r.ndeny);
     for (size_t i = 0; i < r.ndenial; i++) {

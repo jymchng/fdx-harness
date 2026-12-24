@@ -11,6 +11,10 @@
 #include "../agent/provider_http.h"
 #include "../storage.h"
 #include "../agent/tools.h"
+#include "../agent/tool_schema.h"
+#include "../agent/prompt_cache.h"
+#include "../agent/usage.h"
+#include "../permissions.h"
 #include "../ipc/events.h"
 #include "../util.h"
 #include "../log.h"
@@ -506,6 +510,11 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     } else if (!strcmp(method, "agent.context_stats")) {
         if (a && a->prov) {
             provider_context_stats(a->prov, resp);
+            JVal *used = provider_usage(a->prov);
+            if (used) {
+                j_obj_set(resp, "usage", used);
+                j_obj_set(resp, "total_usage", usage_total_json());
+            }
             j_obj_set(resp, "available", j_bool(1));
         } else {
             j_obj_set(resp, "available", j_bool(0));
@@ -937,6 +946,15 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         JVal *mcp = mcp_tools_json(s->mcp);
         for (size_t i = 0; i < j_arr_len(mcp); i++)
             j_arr_add(arr, j_str(j_as_str(j_obj_get(j_arr_get(mcp, i), "name"), "")));
+        /* those the model is offered, by the names it knows */
+        JVal *offered = j_arr(), *decl = tool_schema_build_for(1, s->cfg.print_mode || s->cfg.perm_deny_prompts);
+        for (size_t i = 0; i < j_arr_len(mcp); i++)
+            if (perm_evaluate(&s->cfg, j_as_str(j_obj_get(j_arr_get(mcp, i), "name"), ""), "") != PERM_DENY)
+                j_arr_add(decl, prompt_cache_clone(j_arr_get(mcp, i)));
+        for (size_t i = 0; i < j_arr_len(decl); i++)
+            j_arr_add(offered, j_str(j_as_str(j_obj_get(j_arr_get(decl, i), "name"), "")));
+        j_free(decl);
+        j_obj_set(resp, "offered", offered);
         j_obj_set(resp, "tools", arr);
         j_obj_set(resp, "mcp_tools", mcp);
 

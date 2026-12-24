@@ -64,11 +64,38 @@ another terminal, is used and not stopped.
 
 ```json
 {"type":"result","subtype":"success","result":"Hi ...","session_id":"795f5e33",
- "is_error":false,"usage":{"input_tokens":0,"output_tokens":0},"num_turns":1}
+ "is_error":false,"permissionMode":"default",
+ "usage":{"input_tokens":812,"output_tokens":96,"cache_creation_input_tokens":0,"cache_read_input_tokens":4096},
+ "modelUsage":{"claude-sonnet-5-6":{"inputTokens":812,"outputTokens":96,"cacheReadInputTokens":4096,
+   "cacheCreationInputTokens":0,"costUSD":0.0029936,"costBasis":"list"}},
+ "total_cost_usd":0.0029936,"num_turns":1,"duration_ms":3120,"duration_api_ms":2875,
+ "permission_denials":[],"uuid":"..."}
 ```
 
-`stream-json` results additionally carry `duration_ms`, `duration_api_ms`,
-`total_cost_usd`, `permission_denials` and `uuid`.
+**Usage and cost.** The tokens are those the provider reported.
+
+- `usage` is the main agent in this turn, `input_tokens` without what came
+  from or went to the cache. Subagents are not in it.
+- `modelUsage`, `total_cost_usd` and `duration_api_ms` count every request of
+  the session up to now, subagents and compaction included. They start at zero
+  when the session process starts: a conversation taken up again with
+  `--continue` or `--resume` does not bring the cost of earlier runs with it.
+- A number that is not known is `null`, never 0: a provider that sends no
+  usage, a request that was stopped or still runs, or a model without a price.
+- The price is Anthropic's list price for requests that go to
+  `api.anthropic.com`. For everything else, and for prices of your own, set
+  `modelPricing` in your settings, in USD per million tokens:
+
+```json
+{"modelPricing": {"overrides": {"my-model":
+  {"input": 2, "output": 10, "cacheRead": 0.2, "cacheWrite5m": 2.5}}}}
+```
+
+`multiplier` (up to 10) scales every cost, and a row can have `longPrompt` with
+`abovePromptTokens` and the same four prices. In Claude Code this key is for
+managed settings only; fdx has none and reads it from your own settings
+(`~/.config/fdx/settings.json`, `$FDX_SETTINGS`), never from a project. The
+cost is an estimate, not a bill.
 
 `subtype` is one of:
 
@@ -86,9 +113,12 @@ Every line is a JSON object. The first is always the init event:
 ```json
 {"type":"system","subtype":"init","session_id":"fa82a237","cwd":"/work/proj",
  "model":"my-model","permissionMode":"dontAsk",
- "tools":["Bash","Read","Write","Edit","Glob","Grep","LS","Agent","TaskOutput"],
- "mcp_servers":[],"apiKeySource":"none","uuid":"6b29e7a3-c0ba-4001-8000-6451b1900001"}
+ "tools":["Bash","Read","Write","mcp__docs__search"],
+ "mcp_servers":[{"name":"docs","status":"connected"}],"apiKeySource":"none","uuid":"6b29e7a3-c0ba-4001-8000-6451b1900001"}
 ```
+
+`tools` lists what the model is offered (shortened here). `status` of a server
+is `connected`, `failed` or `disabled`.
 
 Each completed agent message is one assistant event:
 
@@ -96,7 +126,7 @@ Each completed agent message is one assistant event:
 {"type":"assistant","message":{"id":"msg_fa82a237_1","type":"message",
  "role":"assistant","model":"my-model",
  "content":[{"type":"text","text":"Hi ..."}],
- "stop_reason":"end_turn","usage":{"input_tokens":0,"output_tokens":0}},
+ "stop_reason":"end_turn"},
  "parent_tool_use_id":null,"session_id":"fa82a237","uuid":"..."}
 ```
 
@@ -104,7 +134,8 @@ Then one result event per turn. `uuid` values are opaque, UUID-shaped ids.
 
 Not emitted yet: `stream_event` partial chunks (`--include-partial-messages`),
 hook lifecycle events (`--include-hook-events`), tool-use blocks inside
-assistant messages, and per-message token usage (the counters are 0).
+assistant messages, and per-message token usage (`usage` is in the
+result only).
 
 ## 3. Input formats (`--input-format`)
 

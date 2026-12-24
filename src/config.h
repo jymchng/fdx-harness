@@ -88,6 +88,16 @@ typedef struct UnreadSetting {
     char file[256];
 } UnreadSetting;
 
+/* What a model costs, in USD per million tokens ("modelPricing"). */
+enum { RATE_INPUT, RATE_OUTPUT, RATE_CACHE_READ, RATE_CACHE_WRITE, RATE_COUNT };
+#define FDX_MAX_RATES 32
+typedef struct {
+    char model[128];
+    double usd[RATE_COUNT];
+    long long_above;               /* a longer prompt costs long_usd, 0 = no such price */
+    double long_usd[RATE_COUNT];
+} ModelRate;
+
 typedef struct Config {
     char theme[32];
     char statusline[256];          /* footer template, empty = the mode line */
@@ -198,6 +208,9 @@ typedef struct Config {
     int print_mode;                /* the session of an `fdx -p`: nobody to ask */
     int skill_shell_off;           /* disableSkillShellExecution */
     int skill_desc_max;            /* skillListingMaxDescChars, 0 = 1536 */
+    int nrates;                    /* modelPricing.overrides */
+    ModelRate rates[FDX_MAX_RATES];
+    double rate_multiplier;        /* modelPricing.multiplier, 0 = 1 */
     double skill_budget;           /* skillListingBudgetFraction, 0 = 0.01 */
     int project_held;
 

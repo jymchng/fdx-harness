@@ -21,14 +21,22 @@ static long token_count(const JVal *v) {
     return n < 0 ? 0 : n > 1000000000L ? 1000000000L : n;
 }
 
+static long later(long before, const JVal *usage, const char *key) {
+    long n = token_count(j_obj_get(usage, key));
+    return n > before ? n : before;
+}
+
 int prompt_cache_usage_anthropic(PromptCacheUsage *u, const JVal *usage) {
     if (!u || !usage || usage->t != J_OBJ) return 0;
-    long in = token_count(j_obj_get(usage, "input_tokens"));
-    long wr = token_count(j_obj_get(usage, "cache_creation_input_tokens"));
-    long rd = token_count(j_obj_get(usage, "cache_read_input_tokens"));
+    long in = u->prompt_tokens - u->cached_tokens - u->cache_write_tokens;
+    in = later(in, usage, "input_tokens");
+    long wr = later(u->cache_write_tokens, usage, "cache_creation_input_tokens");
+    long rd = later(u->cached_tokens, usage, "cache_read_input_tokens");
     u->prompt_tokens = in + wr + rd;  /* docs: total = read + creation + input */
     u->cached_tokens = rd;
     u->cache_write_tokens = wr;
+    u->output_tokens = later(u->output_tokens, usage, "output_tokens");
+    u->reported = u->prompt_tokens > 0;
     return (rd || wr) ? 1 : 0;
 }
 
@@ -44,6 +52,8 @@ int prompt_cache_usage_openai(PromptCacheUsage *u, const JVal *usage) {
         wr = token_count(j_obj_get(idet, "cache_write_tokens"));
     }
     u->prompt_tokens = token_count(j_obj_get(usage, "prompt_tokens"));
+    u->output_tokens = token_count(j_obj_get(usage, "completion_tokens"));
+    u->reported = u->prompt_tokens > 0;   /* no request has an empty prompt */
     u->cached_tokens = rd;
     u->cache_write_tokens = wr;
     return (rd || wr) ? 1 : 0;
