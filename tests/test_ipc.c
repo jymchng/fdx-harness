@@ -287,7 +287,7 @@ int main(void) {
         FdxIpcClient *both[] = { slow, c };
         for (int k = 0; k < 2; k++) {
             char order[8] = "";
-            for (int i = 0; i < 40 && strlen(order) < 2; i++) {
+            for (int64_t end = now_ms() + 10000; now_ms() < end && strlen(order) < 2; ) {
                 if (ipc_client_poll_event(both[k], 50, &name, &pl2, &seq) != 1) continue;
                 if (!strcmp(name, "agent.started")) strcat(order, "s");
                 if (!strcmp(name, "agent.completed")) strcat(order, "c");

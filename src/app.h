@@ -451,6 +451,7 @@ typedef struct {
     int start_model;                 /* --model was given; cfg already has it */
 } App;
 
+const char *app_start_refused(const App *ap);   /* why the settings forbid to start, or NULL */
 void app_rules_at_start(App *ap); /* names the permission rules that are not understood */
 int app_simulated(const App *ap); /* the built-in simulator answers, unasked */
 int app_run(App *ap);            /* returns process exit code */
@@ -459,7 +460,7 @@ int app_run(App *ap);            /* returns process exit code */
  * started from here inherit. */
 void app_choose_model(Config *c, const char *spec);
 /* /doctor and `fdx doctor`: one finding per line, no newline at the end */
-void app_doctor_text(Sb *b, const Config *c, const char *runtime_dir, int sessions);
+void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *runtime_dir, int sessions);
 /* the resume picker with a filter already typed */
 void app_open_resume_picker_for(App *ap, const char *name);
 int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt);

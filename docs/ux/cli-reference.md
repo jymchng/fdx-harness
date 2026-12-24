@@ -87,7 +87,8 @@ without them would do more than was allowed.
 ## `fdx doctor`
 
 Prints what `/doctor` shows (runtime folder, sessions, model, theme, settings
-file) without starting a session or asking a model.
+file, settings that restrict something and have no effect in fdx) without starting
+a session or asking a model.
 
 ## Differences from Claude Code
 

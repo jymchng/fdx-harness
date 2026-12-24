@@ -1035,7 +1035,7 @@ static int cmd_doctor(void) {
     }
     Sb b;
     sb_init(&b);
-    app_doctor_text(&b, &cfg, ok ? mgr.rt.base : "", live);
+    app_doctor_text(&b, &cfg, &cfg, ok ? mgr.rt.base : "", live);
     printf("%s\n", b.s);
     sb_free(&b);
     if (ok) smgr_free(&mgr);
@@ -1087,6 +1087,10 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
         int pm = ux_mode_from_name(ap.cfg.perm_default_mode);
         if (pm >= 0 && (UxMode)pm == UX_MODE_BYPASS && ap.cfg.perm_disable_bypass) {
             fprintf(stderr, "fdx: bypass permissions is disabled by settings; using manual\n");
+            pm = UX_MODE_MANUAL;
+        }
+        if (pm == UX_MODE_AUTO && ap.cfg.perm_disable_auto) {
+            fprintf(stderr, "fdx: auto mode is disabled by settings; using manual\n");
             pm = UX_MODE_MANUAL;
         }
         if (pm >= 0) ap.mode = (UxMode)pm;
@@ -1148,6 +1152,14 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
         if (!trust_ok) {
             ap.trust_declined = 1;
             ap.state = ST_EXIT;
+        }
+    }
+    if (trust_ok) {
+        const char *why = app_start_refused(&ap);
+        if (why) {
+            term_restore();
+            fprintf(stderr, "fdx: %s\n", why);
+            return 1;
         }
     }
     ap.attach_id = attach_id ? xstrdup(attach_id) : NULL;

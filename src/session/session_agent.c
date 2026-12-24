@@ -781,6 +781,7 @@ static JVal *approval_payload(const Agent *a, const Approval *req) {
     j_obj_set(pl, "destructive", j_bool(req->destructive));
     if (req->by_rule) j_obj_set(pl, "by_rule", j_bool(1));
     if (a->mgr->cfg && a->mgr->cfg->perm_disable_bypass) j_obj_set(pl, "no_bypass", j_bool(1));
+    if (a->mgr->cfg && a->mgr->cfg->perm_disable_auto) j_obj_set(pl, "no_auto", j_bool(1));
     j_obj_set(pl, "kind", j_str(req->kind[0] ? req->kind : "tool"));
     if (req->plan) j_obj_set(pl, "plan", j_str(req->plan));
     return pl;

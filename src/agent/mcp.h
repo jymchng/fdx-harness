@@ -36,6 +36,8 @@ typedef struct McpServerCfg {
     char *args[FDX_MCP_MAX_ARGS]; int nargs;
     char *env[FDX_MCP_MAX_ARGS];  int nenv;
     int  disabled;
+    int  by_user;                 /* 1: the person disabled it, no project file enables it */
+    int  blocked;                 /* by allowedMcpServers or deniedMcpServers */
 } McpServerCfg;
 
 /* One discovered tool. `full` is the callable fdx name. */
