@@ -32,6 +32,7 @@
 #include "../diffutil.h"
 #include "../ux.h"
 #include "../skills.h"
+#include "../notebook.h"
 #include "prompt_cache.h"
 
 #include <stdlib.h>
@@ -396,6 +397,7 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
         *cls = PC_READ; *verb = "Searched"; *title = "Search files";
     }
     else if (!strcmp(name, "write")) { *cls = PC_WRITE; *verb = "Modified"; *title = "Write file"; }
+    else if (!strcmp(name, "notebook.edit")) { *cls = PC_WRITE; *verb = "Modified"; *title = "Edit notebook"; }
     else if (!strcmp(name, "edit") || !strcmp(name, "edit_once") ||
              !strcmp(name, "edit_all")) { *cls = PC_WRITE; *verb = "Modified"; *title = "Edit file"; }
     else if (!strcmp(name, "create")){ *cls = PC_WRITE; *verb = "Created";  *title = "Create file"; }
@@ -465,7 +467,7 @@ static unsigned cap_for_tool(const char *name) {
     }
     if (!strcmp(name, "write") || !strcmp(name, "create") || !strcmp(name, "edit") ||
         !strcmp(name, "edit_once") || !strcmp(name, "edit_all") ||
-        !strcmp(name, "delete")) return CAP_WRITE;
+        !strcmp(name, "notebook.edit") || !strcmp(name, "delete")) return CAP_WRITE;
     if (!strcmp(name, "test.discover") || !strncmp(name, "ci.", 3)) return CAP_READ;
     if (!strcmp(name, "spawn_agent") || !strcmp(name, "wait_agent") ||
         !strcmp(name, "stop_agent")) return CAP_READ;
@@ -1187,6 +1189,35 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     else if (!strcmp(name, "edit")) tr = tool_edit_file(root, p, q ? q : "", r ? r : "");
     else if (!strcmp(name, "edit_once")) tr = tool_edit_file_once(root, p, q ? q : "", r ? r : "");
     else if (!strcmp(name, "edit_all")) tr = tool_edit_file_all(root, p, q ? q : "", r ? r : "");
+    else if (!strcmp(name, "notebook.edit")) {
+        JVal *args = p ? j_parse(p, strlen(p)) : NULL;
+        if (!args || args->t != J_OBJ) {
+            tr.ok = 0;
+            tr.out = xstrdup("NotebookEdit: arguments must be a JSON object");
+        } else {
+            const char *nbpath = j_as_str(j_obj_get(args, "notebook_path"), "");
+            const char *mode = j_as_str(j_obj_get(args, "edit_mode"), "replace");
+            char *full = NULL;
+            if (tools_validate_path(root, nbpath, &full) != 0 || !full) {
+                tr.ok = 0;
+                tr.out = xstrdup("NotebookEdit: path is outside the project");
+            } else {
+                char err[256] = "";
+                NotebookMode nm = !strcmp(mode, "insert") ? NOTEBOOK_INSERT
+                                 : !strcmp(mode, "delete") ? NOTEBOOK_DELETE : NOTEBOOK_REPLACE;
+                int rc = notebook_edit(full, j_as_str(j_obj_get(args, "cell_id"), ""),
+                                       j_as_long(j_obj_get(args, "cell_index"), -1),
+                                       j_as_str(j_obj_get(args, "new_source"), ""),
+                                       j_as_str(j_obj_get(args, "cell_type"), ""),
+                                       nm, err, sizeof err);
+                tr.ok = rc == 0;
+                tr.out = rc == 0 ? xstrdup("Notebook updated.") : xstrdup(err);
+                free(full);
+            }
+        }
+        j_free(args);
+        tr.code = 0;
+    }
     else if (!strcmp(name, "delete")) tr = tool_delete_file(root, p);
     else if (!strcmp(name, "run")) {
         int tmo = q && *q ? atoi(q) / 1000 : 60;   /* Bash timeout is in ms */
