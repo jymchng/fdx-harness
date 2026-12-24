@@ -276,6 +276,17 @@ int main(void) {
         run_cmd(cmd, out, sizeof out, &rc);
         CHECK((access(notes, F_OK) == 0) == trusted);
         CHECK((access(mark, F_OK) == 0) == trusted);
+        /* a command that only looks needs no rule once the project is trusted,
+         * and a rule against it reaches the session that decides */
+        snprintf(cmd, sizeof cmd, "cd %s && %s %s -p 'run ls -1 | head'", proj, env, fdx);
+        run_cmd(cmd, out, sizeof out, &rc);
+        CHECK((strstr(out, "hello.txt") != NULL) == trusted);
+        snprintf(cmd, sizeof cmd, "cd %s && %s %s -p 'run ls -1 | head' --disallowed-tools 'Bash(head)'",
+                 proj, env, fdx);
+        run_cmd(cmd, out, sizeof out, &rc);
+        CHECK(strstr(out, "hello.txt") == NULL);
+        snprintf(cmd, sizeof cmd, "cd %s && %s %s -p 'create notes.txt'", proj, env, fdx);
+        run_cmd(cmd, out, sizeof out, &rc);          /* its warning is checked below */
         char *said = read_file(errfile);
         CHECK((strstr(said, "has not been trusted") != NULL) == !trusted);
         free(said);

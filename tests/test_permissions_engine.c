@@ -128,6 +128,23 @@ int main(void) {
     snprintf(scoped, sizeof scoped, "mkdir -p %s/other-dir", proj);
     CHECK(perm_evaluate(&cfg, "run", scoped) != PERM_ALLOW);
 
+    /* a command that only looks runs in a trusted project; rules come first */
+    static const struct { const char *cmd; int level, rc; } LOOKS[] = {
+        { "ls | head -1", PROJECT_TRUSTED, 0 }, { "ls | head -1", PROJECT_PRINT, -1 },
+        { "ls | head -1", PROJECT_UNTRUSTED, -1 }, { "pwd > looked.txt", PROJECT_TRUSTED, -1 },
+        { "ls | whoami", PROJECT_TRUSTED, -1 }, { "stat .", PROJECT_TRUSTED, -1 },
+        { "ls; touch looked.txt", PROJECT_TRUSTED, -1 }, { "ls ..", PROJECT_TRUSTED, -1 },
+    };
+    config_perm_add(&cfg.perm_deny, "Bash(stat *)", PERM_SRC_RUNTIME);
+    for (size_t i = 0; i < sizeof LOOKS / sizeof LOOKS[0]; i++) {
+        cfg.project_level = LOOKS[i].level;
+        out = NULL;
+        rc = engine_tool_execute(&e, "lead", "run", LOOKS[i].cmd, NULL, NULL, &out, err, sizeof err);
+        if (rc != LOOKS[i].rc) { fprintf(stderr, "FAIL %s: %d\n", LOOKS[i].cmd, rc); fails++; }
+        free(out);
+    }
+    cfg.project_level = PROJECT_UNTRUSTED;
+
     /* what other programs run is not covered by an allow rule for files */
     config_perm_add(&cfg.perm_allow, "Write", PERM_SRC_RUNTIME);
     cfg.auto_approve_writes = 1;

@@ -648,7 +648,7 @@ def render_main():
 
         # 10c exec approval: wider option set (project allow + switch to auto)
         send(app, "\x15", 0.3)
-        send(app, "run echo hello\r", 0.6)
+        send(app, "run touch hello\r", 0.6)
         assert wait_for(app, "Execute command", 10.0), "exec approval card"
         settle(app)
         goldens["10c-exec-approval"] = frame(app)

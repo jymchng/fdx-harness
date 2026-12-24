@@ -171,7 +171,7 @@ def run_session(steps, final_wait=1.5):
         "approval":   "Permission required",
         "created2":   "Created notes.txt",
         "runapproval":"Permission required",
-        "ran":        "Ran `ls src`",
+        "ran":        "Ran `touch src`",
         "bang":       "\u23bf hi there",
         "bangpipe":   "X  Y",
         "agent2":     "session-",
@@ -234,7 +234,7 @@ def main():
         ("read @README.md\r\r", 4.5, "read"),
         ("create notes.txt\r\r", 3.2, "approval"),    # approval screen (over IPC)
         ("\r", 1.6, "created2"),                      # Allow once
-        ("run ls src\r\r", 3.2, "runapproval"),
+        ("run touch src\r\r", 3.2, "runapproval"),
         ("\r", 5.0, "ran"),
         ("!echo hi there\r", 1.0, "bang"),            # shell mode: full command line
         ("!echo 'x  y' | tr xy XY; echo oops >&2\r", 1.0, "bangpipe"),
@@ -273,7 +273,7 @@ def main():
     expect("approval", "Permission Required")
     expect("created2", "Created notes.txt")
     expect("runapproval", "Permission Required")
-    expect("ran", "Ran `ls src`")
+    expect("ran", "Ran `touch src`")
     expect("bang", "\u23bf hi there")
     expect("bangpipe", "X  Y")                      # quotes and pipe intact
     expect("bangpipe", "oops")                      # stderr is captured
