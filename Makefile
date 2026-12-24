@@ -253,10 +253,12 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/pty_hub_typing.py
 
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation; and the
-# permission modes of `fdx -p` with a stand-in model
+# permission modes of `fdx -p` and what a resume keeps of a compaction, with a
+# stand-in model
 mock-check: $(BIN) $(BIN_SESSION)
 	python3 tests/test_mock_api.py
 	python3 tests/test_print_mode.py
+	python3 tests/test_resume_compacted.py
 	python3 tests/test_codex_oauth_e2e.py
 
 # install.sh and `fdx update` against a stand-in for the release page: no network

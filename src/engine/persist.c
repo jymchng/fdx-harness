@@ -96,6 +96,10 @@ static JVal *engine_state_doc(Engine *e) {
     pthread_mutex_unlock(&e->mx);
     j_obj_set(doc, "paused", j_bool(pause));
     j_obj_set(doc, "agents_spawned", j_num(spawned));
+    j_obj_set(doc, "permission_mode", j_str(agent_mode_str(mgr_mode(e->mgr))));
+    pthread_mutex_lock(&e->todos_mx);
+    if (e->todos_json) j_obj_set(doc, "todos", j_str(e->todos_json));
+    pthread_mutex_unlock(&e->todos_mx);
     j_obj_set(doc, "tasks", tasks_doc(&e->board));
 
     /* agent metadata (name/role/caps/workspace) */
@@ -232,6 +236,19 @@ static int engine_state_apply(Engine *e, JVal *doc) {
     }
     e->pause_new_work = j_as_bool(j_obj_get(doc, "paused"), 0);
     e->agents_spawned = (int)j_as_long(j_obj_get(doc, "agents_spawned"), 0);
+    const char *todos = j_as_str(j_obj_get(doc, "todos"), NULL);
+    if (todos) {
+        pthread_mutex_lock(&e->todos_mx);
+        free(e->todos_json);
+        e->todos_json = xstrdup(todos);
+        pthread_mutex_unlock(&e->todos_mx);
+    }
+    /* The mode the session was in, as Claude Code resumes one; only bypassing
+     * the permissions has to be asked for again. `fdx -p` sets its own. */
+    AgentMode mode;
+    if (agent_mode_from_str(j_as_str(j_obj_get(doc, "permission_mode"), ""), &mode) == 0 &&
+        mode != AGM_BYPASS)
+        mgr_set_mode(e->mgr, mode);
 
     /* agent metadata: recreate non-primary agents */
     JVal *agents = j_obj_get(doc, "agents");

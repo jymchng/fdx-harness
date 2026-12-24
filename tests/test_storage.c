@@ -42,6 +42,9 @@ int main(void) {
     storage_note_activity(a, act);
     storage_save_message(a, um2);
     storage_save_attachment(a, um2, at);
+    /* a compaction: text that looks like the file's own lines and like SQL */
+    CHECK(um2->id > 0);
+    agent_set_summary(a, "it's done;\nEND\nM 9 0 0 3\nA 1", um2->id);
     storage_flush();
     storage_close();
 
@@ -61,6 +64,8 @@ int main(void) {
         CHECK(b->task && strcmp(b->task, "Implement authentication") == 0);
         CHECK(b->status == AG_DONE);
         CHECK(b->conv.n == 4);
+        CHECK(b->summary && !strcmp(b->summary, "it's done;\nEND\nM 9 0 0 3\nA 1"));
+        CHECK(b->conv.n == 4 && b->summary_from == b->conv.msgs[3]->id);
         if (b->conv.n == 4) {
             CHECK(strcmp(b->conv.msgs[0]->text, "Implement authentication") == 0);
             CHECK(strstr(b->conv.msgs[1]->text, "JWT") != NULL);
