@@ -696,6 +696,82 @@ def test_prompt_ends_the_turn(w):
         assert not os.path.exists(os.path.join(w.proj, "made"))
 
 
+def lines(r):
+    return [json.loads(line) for line in r.stdout.splitlines()]
+
+
+def refused_call(out, reason):
+    """The tool call and its result, as documented one message each."""
+    use = [e for e in out if e["type"] == "assistant" and e["message"]["content"][0]["type"] == "tool_use"]
+    got = [e for e in out if e["type"] == "user"]
+    assert len(use) == len(got) == 1, out
+    block, result = use[0]["message"]["content"][0], got[0]["message"]["content"][0]
+    assert block["name"] == "Bash" and block["input"]["command"] == "touch made", block
+    assert result["type"] == "tool_result" and result["tool_use_id"] == block["id"], result
+    assert result["is_error"] is True and reason in result["content"], result
+    assert out.index(use[0]) < out.index(got[0]) < out.index(out[-1])
+    denied = out[-1]["permission_denials"]
+    assert [(d["tool_name"], d["tool_use_id"], d["tool_input"]["command"]) for d in denied] == [
+        ("Bash", block["id"], "touch made")], denied
+
+
+def test_print_mode_tells_why_the_turn_ended(w):
+    """Nobody sees the transcript of `fdx -p`: the reason of the hook must reach the caller."""
+    no = '{"ok": false, "reason": "not in production"}'
+    with Judge(no, no, no):
+        with_handler(w, "PreToolUse", {"type": "prompt", "prompt": "Is it safe?"})
+        r = ask(w, "run: touch made", "--allowedTools", "Bash(touch *)")
+        assert r.stderr.count("Stopped by a hook: not in production") == 1 and not r.stdout.strip(), r
+        r = ask(w, "run: touch made", "--output-format", "json", *BASH)
+        res = json.loads(r.stdout)
+        assert res["subtype"] == "success" and res["is_error"] is False and res["terminal_reason"] == "hook_stopped"
+        assert "not in production" in res["result"] and len(res["permission_denials"]) == 1, res
+        out = lines(ask(w, "run: touch made", "--output-format", "stream-json", *BASH))
+        refused_call(out, "not in production")
+        said = [e for e in out if e.get("subtype") == "informational"]
+        assert len(said) == 1 and "not in production" in said[0]["content"], out
+        assert said[0]["level"] == "warning" and said[0]["prevent_continuation"] is True
+        assert out[-1]["terminal_reason"] == "hook_stopped"
+    assert not os.path.exists(os.path.join(w.proj, "made"))
+
+
+def test_print_mode_tells_of_other_hooks(w):
+    """A refusal that lets the turn go on, by each type; and a stop after the call."""
+    with open(os.path.join(w.proj, "server.py"), "w") as f:
+        f.write(MCP)
+    servers = {"guard": {"command": sys.executable, "args": [os.path.join(w.proj, "server.py")]}}
+    s, url = service()
+    try:
+        for handler, why in (({"type": "command", "command": "echo not today >&2; exit 2"}, "not today"),
+                             ({"type": "http", "url": url + "/deny"}, "the service says no"),
+                             ({"type": "mcp_tool", "server": "guard", "tool": "check",
+                               "input": {"file": "bad.txt"}}, "checked bad.txt"),
+                             ({"type": "agent", "prompt": "Is it safe?"}, "not today")):
+            with Judge('{"ok": false, "reason": "not today"}'):
+                with_handler(w, "PreToolUse", handler, mcpServers=servers)
+                out = lines(ask(w, "run: touch made", "--output-format", "stream-json", *BASH))
+            refused_call(out, why)
+            assert "terminal_reason" not in out[-1] and out[-1]["result"], (handler, out[-1])
+            assert not [e for e in out if e.get("subtype") == "informational"], out
+    finally:
+        s.shutdown()
+    with_handler(w, "PostToolUse", {"type": "command", "command":
+                 "echo '{\"continue\": false, \"stopReason\": \"enough for today\"}'"})
+    out = lines(ask(w, "run: echo one", "--output-format", "stream-json", *BASH))
+    got = [e for e in out if e["type"] == "user"][0]["message"]["content"][0]
+    assert got["is_error"] is False and "one" in got["content"], got
+    assert out[-1]["terminal_reason"] == "hook_stopped" and out[-1]["permission_denials"] == []
+    assert "enough for today" in out[-2]["content"], out[-2]
+
+
+def test_prompt_ends_the_turn_on_screen(w):
+    with Judge('{"ok": false, "reason": "not in production"}'):
+        with_handler(w, "PreToolUse", {"type": "prompt", "prompt": "Is it safe?"})
+        a = w.app()
+        a.new_session("run: touch made")
+        a.see("Stopped by a hook: not in production")
+
+
 def test_prompt_that_cannot_judge(w):
     with Judge("I would rather not say"):
         with_handler(w, "PreToolUse", {"type": "prompt", "prompt": "Is it safe?"})

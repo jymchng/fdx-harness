@@ -93,6 +93,9 @@ is `{"ok": true}` or `{"ok": false, "reason": "..."}`. A "no":
 | `PostToolUseFailure` | the model reads the reason |
 | `PermissionRequest` (`prompt` only) | none: the question stays |
 
+The reason is a line in the transcript. `fdx -p` has it on stderr, and in the events of
+`stream-json` ([headless-sdk-reference.md](headless-sdk-reference.md#stream-json-events)).
+
 On `PreSkillShellCommand` they cannot run, and block every command they match.
 "Yes" never allows anything: rules and questions stay as they are. On other events
 these two types do not run. At most 12 of them ask at the same time.

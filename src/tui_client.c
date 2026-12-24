@@ -37,6 +37,7 @@ void tui_free(TuiSession *t) {
     conv_free(&t->conv);
     ed_free(&t->ed);
     free(t->terminal_sequence);
+    j_free(t->run_calls);
     free(t->appr_tool);
     free(t->appr_title);
     free(t->appr_target);
@@ -488,6 +489,10 @@ int tui_pump(TuiSession *t, int timeout_ms) {
         } else if (!strcmp(ev, "session.mode_changed")) {
             snprintf(t->mode, sizeof t->mode, "%s",
                      j_as_str(j_obj_get(pl, "mode"), "default"));
+            changed = 1;
+        } else if (t->run_calls && (!strcmp(ev, "agent.tool_call") || !strcmp(ev, "agent.hook_stopped"))) {
+            j_arr_add(t->run_calls, pl);
+            pl = NULL;
             changed = 1;
         } else if (!strcmp(ev, "hook.terminal")) {
             /* only while it is news: events are replayed after an attach */

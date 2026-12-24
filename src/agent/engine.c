@@ -80,6 +80,7 @@ typedef struct {
     /* the tool call in progress, for the hooks around it */
     int in_call;                /* before_tool has run for it */
     char call_id[80];
+    int hook_denied;            /* a PreToolUse hook refused this call */
     const char *call_tool;      /* as Claude Code names it */
     JVal *call_in;              /* its arguments as hooks see them */
     HookDecision hook_says;     /* of PreToolUse, or HOOK_ALLOW after PermissionRequest */
@@ -2277,13 +2278,68 @@ static void add_reminder(char **dst, const char *label, const char *text) {
     *dst = all;
 }
 
-/* "continue": false of any hook: the turn ends, the reason stays for later */
-static void hook_stops(EngCtx *c, const HookOutcome *o) {
-    if (!o->stop || c->hook_stop) return;
+/* Nobody looks at the transcript of `fdx -p`: it is told of the calls and of a
+ * hook that ends the turn. */
+static void tell_run(EngCtx *c, const char *event, JVal *pl) {
+    Engine *e = c->mgr->eng;
+    if (e && e->print_mode && is_lead(c)) engev_post(e, event, pl);
+    else j_free(pl);
+}
+
+#define TELL_MAX (64 * 1024)
+static JVal *told_text(const char *s) {
+    size_t n = strlen(s), cut = TELL_MAX;
+    if (n <= cut) return j_str(s);
+    while (cut && ((unsigned char)s[cut] & 0xc0) == 0x80) cut--;
+    char *t = xstrdupf("%.*s\n(truncated: first %zu of %zu bytes shown)", (int)cut, s, cut, n);
+    JVal *v = j_str(t);
+    free(t);
+    return v;
+}
+
+static void tell_call(EngCtx *c, const char *out, int fail) {
+    if (!c->mgr->eng || !c->mgr->eng->print_mode || !is_lead(c)) return;
+    JVal *pl = j_obj(), *in = j_obj();
+    for (size_t i = 0; c->call_in && c->call_in->t == J_OBJ && i < c->call_in->n; i++) {
+        const JVal *v = c->call_in->items[i];
+        char *copy = v->t == J_STR ? NULL : j_dump(v);
+        j_obj_set(in, c->call_in->keys[i], copy ? j_parse(copy, strlen(copy)) : told_text(j_as_str(v, "")));
+        free(copy);
+    }
+    j_obj_set(pl, "id", j_str(c->call_id));
+    j_obj_set(pl, "name", j_str(c->call_tool));
+    j_obj_set(pl, "input", in);
+    j_obj_set(pl, "output", told_text(out ? out : ""));
+    j_obj_set(pl, "is_error", j_bool(fail));
+    j_obj_set(pl, "refused", j_bool(c->hook_denied));
+    int after = 0;                  /* what the model has said before it */
+    eng_lock(c->a);
+    for (size_t i = c->a->conv.n; i > 0 && !after; i--)
+        if (c->a->conv.msgs[i - 1]->type == MSG_AGENT) after = c->a->conv.msgs[i - 1]->id;
+    eng_unlock(c->a);
+    j_obj_set(pl, "after", j_num(after));
+    tell_run(c, "agent.tool_call", pl);
+}
+
+/* A hook ends the turn. The person reads line and why. */
+static void turn_stopped(EngCtx *c, HookEvent ev, const char *line, const char *why) {
     c->hook_stop = 1;
+    agent_hook_note(c->a, line, why, 1);
+    JVal *pl = j_obj();
+    char *all = why && *why ? xstrdupf("%s: %s", line, why) : xstrdup(line);
+    j_obj_set(pl, "event", j_str(hook_event_name(ev)));
+    j_obj_set(pl, "content", told_text(all));
+    if (c->in_call) j_obj_set(pl, "id", j_str(c->call_id));
+    free(all);
+    tell_run(c, "agent.hook_stopped", pl);
+}
+
+/* "continue": false of any hook: the turn ends, the reason stays for later */
+static void hook_stops(EngCtx *c, HookEvent ev, const HookOutcome *o) {
+    if (!o->stop || c->hook_stop) return;
     char *line = xstrdupf("Stopped by a hook%s%s", o->stop_reason ? ": " : "",
                           o->stop_reason ? o->stop_reason : "");
-    agent_hook_note(c->a, line, NULL, 1);
+    turn_stopped(c, ev, line, NULL);
     if (o->stop_reason) agent_hook_context(c->a, "A hook stopped the turn: ", o->stop_reason);
     free(line);
 }
@@ -2321,7 +2377,7 @@ static int call_begin(EngCtx *c, AgentHook *h, HookEvent ev) {
 static void call_reset(EngCtx *c) {
     c->in_call = 0;
     c->hook_says = HOOK_NO_DECISION;
-    c->answered = c->denied = 0;
+    c->answered = c->denied = c->hook_denied = 0;
     free(c->hook_why); c->hook_why = NULL;
     free(c->hook_context); c->hook_context = NULL;
     j_free(c->call_in); c->call_in = NULL;
@@ -2359,8 +2415,9 @@ static int eng_before_tool(void *ud, const char *name, const char *id, JVal **in
     char *label = xstrdupf("PreToolUse:%s hook additional context: ", c->call_tool);
     add_reminder(&c->hook_context, label, o->context);
     free(label);
-    hook_stops(c, o);
+    hook_stops(c, HOOK_PRE_TOOL_USE, o);
     if (blocked) {
+        c->hook_denied = 1;
         const char *why = o->reason && o->reason[0] ? o->reason : "Blocked by a PreToolUse hook.";
         *out = xstrdup(why);
         const char *what = j_as_str(j_obj_get(c->call_in, "command"),
@@ -2436,10 +2493,11 @@ static void eng_after_tool(void *ud, const char *name, const char *id, const JVa
                 agent_hook_note(c->a, line, h.o.feedback, 1);
                 free(line);
             }
-            hook_stops(c, &h.o);
+            hook_stops(c, ev, &h.o);
             agent_hook_end(&h);
         }
     }
+    tell_call(c, *out, fail);
     if (c->hook_context) {
         char *all = xstrdupf("%s\n\n%s", *out ? *out : "", c->hook_context);
         free(*out);
@@ -2467,11 +2525,10 @@ static int eng_after_batch(void *ud, char **context) {
         c->batch = NULL;
         int blocked = agent_hook_fire(&h);
         add_reminder(context, "PostToolBatch hook additional context: ", h.o.context);
-        hook_stops(c, &h.o);
+        hook_stops(c, HOOK_POST_TOOL_BATCH, &h.o);
         if (blocked && !c->hook_stop) {
             const char *why = h.o.reason ? h.o.reason : "";
-            c->hook_stop = 1;
-            agent_hook_note(c->a, "Stopped by a PostToolBatch hook", why, 1);
+            turn_stopped(c, HOOK_POST_TOOL_BATCH, "Stopped by a PostToolBatch hook", why);
             agent_hook_context(c->a, "A PostToolBatch hook stopped the turn: ", why);
         }
         agent_hook_end(&h);
@@ -2560,8 +2617,7 @@ static int permission_hook(EngCtx *c, int destructive, const char *name, const c
     } else if (says == 0) {
         *feedback = o->decision_reason ? xstrdup(o->decision_reason) : NULL;
         if (o->stop && !c->hook_stop) {
-            c->hook_stop = 1;
-            agent_hook_note(c->a, "Stopped by a PermissionRequest hook", o->decision_reason, 1);
+            turn_stopped(c, HOOK_PERMISSION_REQUEST, "Stopped by a PermissionRequest hook", o->decision_reason);
             AgentHook i;
             if (hook_begin(c, &i, HOOK_INTERRUPT, "system")) {
                 agent_hook_str(&i, "source", "system");
@@ -2919,7 +2975,7 @@ static char *stop_hooks(EngCtx *c, int active) {
     free(said);
     int blocked = agent_hook_fire(&h);
     if (h.o.stop) {
-        hook_stops(c, &h.o);
+        hook_stops(c, ev, &h.o);
     } else if (blocked || h.o.context) {
         const char *why = blocked && h.o.reason ? h.o.reason : NULL;
         char *text = why && h.o.context ? xstrdupf("%s\n%s", why, h.o.context)
