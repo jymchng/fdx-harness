@@ -16,6 +16,7 @@
 #include "../diffutil.h"
 #include "../util.h"
 #include "../log.h"
+#include "../ux.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -547,8 +548,8 @@ static void pump_worker_status(FdxSession *s) {
             /* created for the user, not for another agent: nobody else
              * collects what it says */
             for (size_t k = a->conv.n; k > 0 && !report; k--) {
-                const Msg *m = a->conv.msgs[k - 1];
-                if (m->type == MSG_AGENT && m->text && m->text[0]) report = xstrdup(m->text);
+                const Msg *said = a->conv.msgs[k - 1];
+                if (said->type == MSG_AGENT && said->text && said->text[0]) report = xstrdup(said->text);
             }
             if (st == AG_FAILED && a->last_error) { free(report); report = xstrdup(a->last_error); }
             if (a->nch && a->root) workspace = xstrdup(a->root);
