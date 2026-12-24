@@ -321,7 +321,9 @@ def last_user_turn(messages):
                         texts.append(block.get("text") or "")
                     elif block.get("type") == "tool_result":
                         has_tool_result = True
-        return " ".join(texts), has_tool_result
+        # what fdx adds for the model is not what the user asked for
+        text = re.sub(r"<system-reminder>.*?</system-reminder>\s*", "", " ".join(texts), flags=re.S)
+        return text, has_tool_result
     return "", False
 
 

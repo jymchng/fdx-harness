@@ -54,6 +54,7 @@ static int role_allows(ClientRole role, const char *method) {
         "agent.revert_change", "agent.rewind", "agent.clear_history", "agent.compact", "session.cancel",
         "session.rename",
         "session.set_model",
+        "agent.run_skill",
         "session.set_mode",
         "session.add_rule",
         "session.set_autocompact",
@@ -417,6 +418,20 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             /* a goal is the user's: another sender cannot set one */
             const char *goal = from ? NULL : j_as_str(j_obj_get(pl, "goal"), NULL);
             sagent_send_message(s, text, goal, j_obj_get(pl, "attachments"), from, reply_to, &queued);
+            j_obj_set(resp, "queued", j_bool(queued));
+        }
+
+    } else if (!strcmp(method, "agent.run_skill")) {
+        /* what the person typed as /name args; the skill itself is read here */
+        char why[256] = "";
+        int queued = 0;
+        if (sagent_run_skill(s, j_as_str(j_obj_get(pl, "name"), ""), j_as_str(j_obj_get(pl, "args"), ""),
+                             j_as_str(j_obj_get(pl, "goal"), NULL), why, sizeof why, &queued) != 0) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "bad_request", why);
+        } else {
             j_obj_set(resp, "queued", j_bool(queued));
         }
 

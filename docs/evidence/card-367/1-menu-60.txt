@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.143
+ █  ✻   █  session-3aa5ae26 ✓ · stand-in
+ ▜██████▛  /tmp/demo/greeter
+
+> hello
+
+● I read: hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ /debug                  command · Show paths and bui…
+                            d details for a bug report
+    /deploy                 command · Ships the service (p…
+    /code-review [focus]    command · Ask the agent to rev…
+    /exit (quit, detach)    command · Detach from fdx (ses…
+────────────────────────────────────────────────────────────
+> /de
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab...
