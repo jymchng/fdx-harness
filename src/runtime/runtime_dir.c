@@ -107,6 +107,15 @@ static int secure_mkdir_owned(const char *path, int trusted, char *err, size_t e
         strcat(cur, comps[i]);
         struct stat st;
         if (lstat(cur, &st) == 0) {
+#ifdef __APPLE__
+            /* macOS has /tmp and /var as links into /private. Only root can
+             * put a link in "/", so this one level is followed. */
+            if (i == 0 && i < trusted && S_ISLNK(st.st_mode) && st.st_uid == 0 &&
+                stat(cur, &st) != 0) {
+                snprintf(err, errn, "stat %s: %s", cur, strerror(errno));
+                return -1;
+            }
+#endif
             if (S_ISLNK(st.st_mode)) {
                 snprintf(err, errn, "symlink rejected: %s", cur);
                 return -1;

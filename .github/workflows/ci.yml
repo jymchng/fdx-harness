@@ -29,7 +29,11 @@ jobs:
         run: make visual-check
 
   macos:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]   # arm64 and x64
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -37,9 +41,12 @@ jobs:
         run: make -j"$(sysctl -n hw.ncpu)"
       - name: the binaries start
         run: ./fdx --version
-      - name: socket peer check
+      - name: runtime folder, sockets, sessions
         run: |
-          make tests/test_security
-          ./tests/test_security
+          fail=0
+          for t in security runtime_dir registry ipc spawn; do
+            make "tests/test_$t" && "./tests/test_$t" || { echo "FAILED: $t"; fail=1; }
+          done
+          exit $fail
       - name: installer
         run: make install-check
