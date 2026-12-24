@@ -74,26 +74,30 @@ int main(void) {
     }
     storage_close();
 
-    /* --- a damaged file: a length that no file holds, impossible numbers --- */
+    /* --- a damaged file: a length that no file holds, impossible numbers.
+     * Only the flat backend has such a file (*.fdx). --- */
     char dir[] = "/tmp/fdx_test_home/.local/share/fdx/sessions";
     size_t nf = 0;
     char **files = fs_list_dir(dir, &nf);
-    CHECK(files && nf > 0);
     static const char bad[] =
         "FDXSESSION1\nA 2147483647 0 1 1 1 1\nx\ny\n"
         "A 3 77 1 1 4 4\nname\ntask\n"
         "M 1 0 1 18446744073709551615\nhello\n";
+    int flat = 0;
     for (size_t i = 0; files && i < nf; i++) {
+        if (!str_ends_with(files[i], ".fdx")) continue;
         char *path = path_join(dir, files[i]);
         CHECK(fs_write_file(path, bad, sizeof bad - 1) == 0);
         free(path);
+        flat = 1;
     }
     fs_free_list(files, nf);
     AgentMgr m3;
     mgr_init(&m3, "/tmp/fdx_test_project", &cfg);
     storage_open("/tmp/fdx_test_project");
-    CHECK(storage_load(&m3) == 1);
-    if (m3.n == 1) {
+    int n3 = storage_load(&m3);
+    CHECK(n3 == 1);
+    if (flat && n3 == 1) {
         CHECK(m3.a[0]->status == AG_STOPPED && m3.a[0]->conv.n == 1);
         CHECK(m3.next_id == 4);
     }

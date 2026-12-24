@@ -562,6 +562,11 @@ static void test_terminal_keys(void) {
     feed("a", 1);
     CHECK(next_key(&k) == 1 && k.code == K_CHAR && k.cp == 'a');
 
+    /* what is no key does not hold back the keys behind it */
+    feed("\033[M\033[<0;;4M\033[Mab", 16);
+    CHECK(next_key(&k) == 1 && k.code == K_CHAR && k.cp == 'a');
+    CHECK(next_key(&k) == 1 && k.code == K_CHAR && k.cp == 'b');
+
     /* a paste of any length: its end marker can fall between two reads */
     for (size_t n = 495; n < 520; n++) {
         char *p = xmalloc(n + 13);

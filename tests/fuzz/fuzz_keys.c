@@ -50,6 +50,7 @@ static void fuzz_one(const char *data, size_t n) {
             if (e.buf.len > 1 << 16) { ed_free(&e); ed_init(&e); }
         }
     }
+    REQUIRE(term_pending() == 0);             /* no key is left behind */
     if (e.buf.len) {
         size_t a = 0;
         int is_cmd = 0, kind = 0, job = 0;

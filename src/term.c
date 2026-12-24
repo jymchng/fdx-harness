@@ -533,7 +533,12 @@ int term_read_key(Key *k, int timeout_ms) {
     k->code = K_NONE; k->cp = 0;
     int allow_lone = 0, waited = 0;
     for (;;) {
+        size_t had = PEND.len;
         if (parse_one(k, allow_lone)) return 1;
+        if (PEND.len && PEND.len < had) {     /* no key, but more input behind it */
+            allow_lone = waited = 0;
+            continue;
+        }
         if (eof_flag) return 0;
         struct pollfd p = { .fd = 0, .events = POLLIN, .revents = 0 };
         int r = poll(&p, 1, timeout_ms);

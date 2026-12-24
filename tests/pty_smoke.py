@@ -172,6 +172,8 @@ def run_session(steps, final_wait=1.5):
         "created2":   "Created notes.txt",
         "runapproval":"Permission required",
         "ran":        "Ran `ls src`",
+        "longapproval": "Do you want to proceed?",
+        "hugeapproval": "Do you want to proceed?",
         "bang":       "\u23bf hi there",
         "bangpipe":   "X  Y",
         "agent2":     "session-",
@@ -181,6 +183,7 @@ def run_session(steps, final_wait=1.5):
     }
     # generous budgets for steps whose content needs an approval round-trip
     budget = {"created2": 14.0, "ran": 14.0, "runapproval": 10.0,
+              "longapproval": 10.0, "hugeapproval": 10.0,
               "approval": 10.0, "created": 8.0}
     rc = None
     for keys, wait, tag in steps:
@@ -236,6 +239,11 @@ def main():
         ("\r", 1.6, "created2"),                      # Allow once
         ("run ls src\r\r", 3.2, "runapproval"),
         ("\r", 5.0, "ran"),
+        # the approval shows a command to its end, or says how much is missing
+        ("run echo " + "word " * 40 + "last-word\r", 3.2, "longapproval"),
+        ("\x1b", 2.0, "longdenied"),
+        ("run echo " + "w" * 2500 + "\r", 4.0, "hugeapproval"),
+        ("\x1b", 2.0, "hugedenied"),
         ("!echo hi there\r", 1.0, "bang"),            # shell mode: full command line
         ("!echo 'x  y' | tr xy XY; echo oops >&2\r", 1.0, "bangpipe"),
         ("\x07", 0.8, "hub1"),                        # Ctrl+G -> Agents Hub of live sessions
@@ -274,6 +282,10 @@ def main():
     expect("created2", "Created notes.txt")
     expect("runapproval", "Permission Required")
     expect("ran", "Ran `ls src`")
+    expect("longapproval", "Do you want to proceed?")
+    expect("longapproval", "last-word")
+    expect("hugeapproval", "Do you want to proceed?")
+    expect("hugeapproval", "more lines not shown here")
     expect("bang", "\u23bf hi there")
     expect("bangpipe", "X  Y")                      # quotes and pipe intact
     expect("bangpipe", "oops")                      # stderr is captured
