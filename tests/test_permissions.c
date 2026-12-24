@@ -3,6 +3,7 @@
  * deny -> ask -> allow precedence, settings parsing and persistence. */
 #include "../src/config.h"
 #include "../src/permissions.h"
+#include "../src/shellwords.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -306,6 +307,12 @@ static void test_destructive_spellings(void) {
 }
 
 int main(void) {
+    {   /* a word of carriage returns at the end lies inside the text */
+        ShellLine l;
+        shell_split("timeout 5 \r\r\r", &l);
+        CHECK(l.n == 1 && l.c[0].nw == 3 && l.c[0].w[2].off <= strlen(l.c[0].text));
+        shell_line_free(&l);
+    }
     /* ---- rule syntax ---- */
     CHECK(config_perm_valid("Bash"));
     CHECK(config_perm_valid("*"));
