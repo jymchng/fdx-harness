@@ -7,6 +7,7 @@
 #define FDX_APP_H
 
 #include "config.h"
+#include "agent/mcp.h"
 #include "fileindex.h"
 #include "input.h"
 #include "mention.h"
@@ -18,6 +19,10 @@
 #include "session/actions.h"
 #include "tui_client.h"
 #include <pthread.h>
+
+/* The questions of ST_TRUST: the folder, the hooks of a folder that was trusted
+ * before this covered them, one server of its .mcp.json */
+enum { TRUST_ASK_FOLDER = 0, TRUST_ASK_HOOKS, TRUST_ASK_SERVER };
 
 typedef enum {
     ST_CONVERSATION,
@@ -192,7 +197,8 @@ typedef struct {
     int next_att_id;
     int hub_sel;
     int trust_sel;                   /* workspace trust prompt: 0 = exit, 1 = trust */
-    int trust_old;                   /* it asks about the hooks of a project trusted before */
+    int trust_ask;                   /* what it asks about */
+    const McpServerCfg *trust_server;   /* TRUST_ASK_SERVER: which one of .mcp.json */
     ProjectHooks trust_ph;           /* what the question says about them */
     int trust_declined;              /* the user declined the trust prompt */
     int trust_parent_found;          /* an ancestor is trusted (never inherited) */
@@ -462,7 +468,8 @@ int app_run(App *ap);            /* returns process exit code */
  * started from here inherit. */
 void app_choose_model(Config *c, const char *spec);
 /* /doctor and `fdx doctor`: one finding per line, no newline at the end */
-void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *runtime_dir, int sessions);
+void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *project,
+                     const char *runtime_dir, int sessions);
 /* the resume picker with a filter already typed */
 void app_open_resume_picker_for(App *ap, const char *name);
 int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt);

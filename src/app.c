@@ -2921,7 +2921,8 @@ static void cmd_bug(App *ap, const char *desc) {
     sys_msg(ap, "Attach it to an issue at https://github.com/jymchng/fdx-harness/issues");
 }
 
-void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *runtime_dir, int sessions) {
+void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *project,
+                     const char *runtime_dir, int sessions) {
     int have = runtime_dir[0] && fs_is_dir(runtime_dir);
     sb_addf(b, "%s fdx runtime: %s", have ? "✓" : "✗", runtime_dir[0] ? runtime_dir : "(unset)");
     sb_add(b, have ? "\n✓ runtime directory present" : "\n✗ runtime directory missing");
@@ -2934,6 +2935,15 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *ru
     sb_addf(b, "\n· config: %s", fs_exists(path) ? path : "(defaults) (none loaded)");
     free(path);
     free(home);
+    sb_add(b, "\n· settings files: ");
+    config_sources_report(rules, project, b);
+    if (rules->claude_unused[0])
+        sb_addf(b, "\n· no effect in fdx, from Claude Code's settings:\n%.*s",
+                (int)strlen(rules->claude_unused) - 1, rules->claude_unused);
+    Sb servers; sb_init(&servers);
+    if (project && mcp_waiting(project, &servers))
+        sb_addf(b, "\n✗ MCP servers of .mcp.json that wait for your yes (start fdx in the project): %s", servers.s);
+    sb_free(&servers);
     Sb unread; sb_init(&unread);
     if (config_unread_report(rules, &unread))
         sb_addf(b, "\n✗ settings that restrict something and have no effect in fdx:\n%.*s",
@@ -2945,7 +2955,7 @@ static void cmd_doctor(App *ap) {
     Sb b; sb_init(&b);
     Config *c = app_rules_of(ap, ap->cur ? ap->cur->project : ap->root);
     pthread_mutex_lock(&ap->smgr_mx);
-    app_doctor_text(&b, &ap->cfg, c, ap->smgr.rt.base, app_session_count(ap));
+    app_doctor_text(&b, &ap->cfg, c, ap->cur ? ap->cur->project : ap->root, ap->smgr.rt.base, app_session_count(ap));
     pthread_mutex_unlock(&ap->smgr_mx);
     free(c);
     sys_msg(ap, b.s);
@@ -3274,7 +3284,8 @@ static void cmd_mcp(App *ap, const char *arg) {
             int disabled = j_as_bool(j_obj_get(s, "disabled"), 0);
             int alive = j_as_bool(j_obj_get(s, "alive"), 0);
             int init = j_as_bool(j_obj_get(s, "initialized"), 0);
-            const char *state = disabled ? "disabled"
+            const char *why = j_as_str(j_obj_get(s, "why"), "disabled");
+            const char *state = disabled ? why
                               : alive ? (init ? "connected" : "starting")
                               : "disconnected";
             sb_addf(&b, "\n%s [%s] %s · %ld tools · %ld resources · %ld prompts\n", name, scope,
@@ -4136,13 +4147,18 @@ void app_do_command(App *ap, const char *line) {
     } else if (!strcmp(cmd, "/status")) {
         TuiSession *t = ap->cur;
         if (!t) { sys_msg(ap, "No session attached."); return; }
-        char msg[1024];
+        Config *rules = app_rules_of(ap, t->project);
+        Sb files; sb_init(&files);
+        config_sources_report(rules, t->project, &files);
+        free(rules);
+        char msg[2400];
         snprintf(msg, sizeof msg,
-                 "session-%.8s · %s %s\nTask: %.300s\nCurrent: %.200s\nSession state: %.23s\nProject: %.300s\nMode: %s",
+                 "session-%.8s · %s %s\nTask: %.300s\nCurrent: %.200s\nSession state: %.23s\nProject: %.300s\nMode: %s\nSettings files: %s",
                  t->id, agent_status_sym(t->status), agent_status_str(t->status),
                  t->task[0] ? t->task : "(none)",
                  t->op[0] ? t->op : "-",
-                 t->state, t->project, ux_mode_label(ap->mode));
+                 t->state, t->project, ux_mode_label(ap->mode), files.s);
+        sb_free(&files);
         sys_msg(ap, msg);
     } else if (!strcmp(cmd, "/permissions")) cmd_permissions(ap, arg);
     else if (!strcmp(cmd, "/hooks")) cmd_hooks(ap);

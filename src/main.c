@@ -24,9 +24,23 @@
 #include <limits.h>
 #include <signal.h>
 
+static void print_plain(const char *s) {
+    for (; *s; s++) putchar((unsigned char)*s < 0x20 || *s == 0x7f ? '?' : *s);
+}
+
 /* fdx mcp list|get: read the same mcpServers chain as a session, without
  * spawning any servers. Env values are never printed, only their names. */
 static int cmd_mcp(int argc, char **argv) {
+    char cwd[PATH_MAX];
+    if (!getcwd(cwd, sizeof cwd)) snprintf(cwd, sizeof cwd, ".");
+    if (argc == 1 && !strcmp(argv[0], "reset-project-choices")) {
+        if (trust_reset_mcp(cwd) != 0) {
+            fprintf(stderr, "fdx: could not write the trust file\n");
+            return 1;
+        }
+        printf("fdx asks again about the servers in .mcp.json the next time you start it here.\n");
+        return 0;
+    }
     const char *want = NULL;
     int json = 0, bad = 0;
     int get = argc > 0 && !strcmp(argv[0], "get");
@@ -37,11 +51,10 @@ static int cmd_mcp(int argc, char **argv) {
         else bad = 1;
     }
     if (bad || (get && !(want && *want))) {
-        fprintf(stderr, "usage: fdx mcp list [--json] | fdx mcp get <name> [--json]\n");
+        fprintf(stderr, "usage: fdx mcp list [--json] | fdx mcp get <name> [--json]\n"
+                        "       fdx mcp reset-project-choices\n");
         return 2;
     }
-    char cwd[PATH_MAX];
-    if (!getcwd(cwd, sizeof cwd)) snprintf(cwd, sizeof cwd, ".");
     McpSet *set = mcp_set_new();
     mcp_config_load(set, cwd);
 
@@ -67,6 +80,7 @@ static int cmd_mcp(int argc, char **argv) {
             }
             j_obj_set(o, "env_keys", env);
             j_obj_set(o, "disabled", j_bool(cfg->disabled));
+            if (mcp_off_reason(cfg)) j_obj_set(o, "why", j_str(mcp_off_reason(cfg)));
             j_arr_add(arr, o);
         }
         int found = j_arr_len(arr) > 0;
@@ -88,8 +102,12 @@ static int cmd_mcp(int argc, char **argv) {
         size_t used = 0;
         for (int k = 0; k < cfg->nargs && used < sizeof args; k++)
             used += (size_t)snprintf(args + used, sizeof args - used, " %s", cfg->args[k]);
-        printf("%-20s %-8s %s%s%s\n", cfg->name, cfg->scope, cfg->command, args,
-               cfg->disabled ? " (disabled)" : "");
+        const char *why = mcp_off_reason(cfg);
+        char *line = xstrdupf("%-20s %-8s %s%s%s%s%s", cfg->name, cfg->scope, cfg->command, args,
+                              why ? " (" : "", why ? why : "", why ? ")" : "");
+        print_plain(line);          /* a project may have written it */
+        putchar('\n');
+        free(line);
     }
     if (!shown && want) printf("No MCP server named '%s'.\n", want);
     else if (!shown) printf("No MCP servers configured.\n");
@@ -944,20 +962,37 @@ static int cli_main(int argc, char **argv) {
 
 /* ---------- TUI entry ---------- */
 
+static int trust_prompt(App *ap, int ask);
+
+/* The servers of the project's .mcp.json: a question for each new one. */
+static void ask_about_servers(App *ap) {
+    McpSet *set = mcp_set_new();
+    mcp_config_load(set, ap->root);
+    for (int i = 0; i < set->n; i++) {
+        if (!set->srv[i].cfg.waiting || trust_mcp(ap->root, set->srv[i].cfg.name) == TRUST_MCP_YES) continue;
+        ap->trust_server = &set->srv[i].cfg;
+        trust_prompt(ap, TRUST_ASK_SERVER);
+    }
+    ap->trust_server = NULL;
+    mcp_set_free(set);
+}
+
 /* First interactive run in a directory: ask once, remember Yes per directory.
  * Returns 1 when the directory is trusted, 0 when the user declined (No/Esc).
- * Mirrors Claude Code 2.1.336's workspace-trust prompt. With `old` the folder
+ * Mirrors Claude Code 2.1.336's workspace-trust prompt. With TRUST_ASK_HOOKS the folder
  * is trusted, but by an fdx that did not say that this covers hooks: the
  * question is about them alone, and either answer is kept. */
 static int trust_answer(App *ap, int yes) {
-    if (!ap->trust_old) return yes && trust_set(ap->root, 1) == 0;
-    trust_set_hooks(ap->root, yes);
+    if (ap->trust_ask == TRUST_ASK_FOLDER) return yes && trust_set(ap->root, 1) == 0;
+    if (ap->trust_ask == TRUST_ASK_HOOKS) trust_set_hooks(ap->root, yes);
+    else trust_set_mcp(ap->root, yes == 2 ? "*" : ap->trust_server->name, yes);
     return 1;
 }
 
-static int trust_prompt(App *ap, int old) {
+static int trust_prompt(App *ap, int ask) {
+    int choices = ask == TRUST_ASK_SERVER ? 3 : 2;
     ap->state = ST_TRUST;
-    ap->trust_old = old;
+    ap->trust_ask = ask;
     ap->trust_sel = 0;
     ap->trust_parent_found = trust_parent_trusted(ap->root, ap->trust_parent,
                                                   sizeof ap->trust_parent);
@@ -968,17 +1003,21 @@ static int trust_prompt(App *ap, int old) {
         ui_render(ap);
         Key k;
         if (!term_read_key(&k, -1)) {
-            if (term_eof()) return old;
+            if (term_eof()) return ask != TRUST_ASK_FOLDER;
             continue;
         }
         switch (k.code) {
-            case K_UP: case K_DOWN: case K_TAB:
-                ap->trust_sel = !ap->trust_sel;
+            case K_UP:
+                ap->trust_sel = (ap->trust_sel + choices - 1) % choices;
+                break;
+            case K_DOWN: case K_TAB:
+                ap->trust_sel = (ap->trust_sel + 1) % choices;
                 break;
             case K_ESC:
+                if (ask == TRUST_ASK_SERVER) return 1;      /* later: it stays off and is asked about again */
                 return trust_answer(ap, 0);
             case K_ENTER:
-                return trust_answer(ap, ap->trust_sel == 1);
+                return trust_answer(ap, ap->trust_sel);
             case K_CHAR:
                 if (k.cp == 'y' || k.cp == 'Y') return trust_answer(ap, 1);
                 if (k.cp == 'n' || k.cp == 'N') return trust_answer(ap, 0);
@@ -1043,7 +1082,7 @@ static int cmd_doctor(void) {
     }
     Sb b;
     sb_init(&b);
-    app_doctor_text(&b, &cfg, &cfg, ok ? mgr.rt.base : "", live);
+    app_doctor_text(&b, &cfg, &cfg, root, ok ? mgr.rt.base : "", live);
     printf("%s\n", b.s);
     sb_free(&b);
     if (ok) smgr_free(&mgr);
@@ -1073,6 +1112,8 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     config_load(&ap.cfg, NULL);
     fs_private_state();
     config_load_settings(&ap.cfg, NULL, PROJECT_UNTRUSTED);   /* the project comes after the trust question */
+    const char *model = provider_claude_model(ap.cfg.provider, ap.cfg.claude_model);
+    if (model) snprintf(ap.cfg.default_model, sizeof ap.cfg.default_model, "%s", model);
     snprintf(ap.workspace_id, sizeof ap.workspace_id, "%s", getenv("FDX_WORKSPACE_ID") ? getenv("FDX_WORKSPACE_ID") : "");
     snprintf(ap.board_id, sizeof ap.board_id, "%s", getenv("FDX_BOARD_ID") ? getenv("FDX_BOARD_ID") : "");
     {   /* East Asian Ambiguous width: config wins, else the locale decides */
@@ -1156,15 +1197,16 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     int trust_ok = 1;
     char wanted_id[FDX_SESSION_ID_LEN + 1];      /* outlives app_run() */
     ap.trust_ph = config_project_hooks(ap.root);
-    if (ap.trust_ph.waiting) trust_prompt(&ap, 1);
+    if (ap.trust_ph.waiting) trust_prompt(&ap, TRUST_ASK_HOOKS);
     if (!trust_is_trusted(ap.root)) {
-        trust_ok = trust_prompt(&ap, 0);
+        trust_ok = trust_prompt(&ap, TRUST_ASK_FOLDER);
         if (!trust_ok) {
             ap.trust_declined = 1;
             ap.state = ST_EXIT;
         }
     }
     if (trust_ok) {
+        ask_about_servers(&ap);
         const char *why = app_start_refused(&ap);
         if (why) {
             term_restore();

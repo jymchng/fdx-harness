@@ -2892,12 +2892,33 @@ static void draw_trust(App *ap, int y0, int rows) {
     int y = y0 + 1;
     char line[1200];
     const ProjectHooks *ph = &ap->trust_ph;
-    put_text(2, y++, ap->trust_old ? "Hooks of this project:" : "Accessing workspace:", FG_DEFAULT, AT_BOLD, maxw);
+    put_text(2, y++, ap->trust_ask == TRUST_ASK_HOOKS ? "Hooks of this project:" :
+             ap->trust_ask == TRUST_ASK_SERVER ? "New MCP server in .mcp.json:" : "Accessing workspace:", FG_DEFAULT, AT_BOLD, maxw);
     y++;
     put_text(4, y++, ap->root_label ? ap->root_label : "", ux_color(UXC_ACCENT), 0, maxw);
     put_text(4, y++, ap->root ? ap->root : "", FG_GRAY, AT_DIM, maxw);
     y++;
-    if (ap->trust_old) {
+    if (ap->trust_ask == TRUST_ASK_SERVER) {
+        const McpServerCfg *c = ap->trust_server;
+        put_text(2, y++, c->name, FG_DEFAULT, AT_BOLD, maxw);
+        Sb cmd; sb_init(&cmd);
+        sb_addf(&cmd, "It runs: %s", c->command);
+        for (int i = 0; i < c->nargs; i++) sb_addf(&cmd, " %s", c->args[i]);
+        if (c->nenv) sb_add(&cmd, "\nIt sets: ");
+        for (int i = 0; i < c->nenv; i++)       /* names only: a value may be a secret */
+            sb_addf(&cmd, "%s%.*s", i ? ", " : "", (int)strcspn(c->env[i], "="), c->env[i]);
+        int room = rows - 11;                   /* the answers and the warning stay on the screen */
+        for (char *p = cmd.s, *nl; p; p = nl) {
+            if ((nl = strchr(p, '\n'))) *nl++ = 0;
+            size_t fits = (size_t)(room > 1 ? room : 1) * (size_t)maxw / 2;
+            char *part = strlen(p) > fits ? xstrdupf("%.*s... (%zu bytes)", (int)fits, p, strlen(p)) : xstrdup(p);
+            y = put_wrapped(2, y, part, FG_DEFAULT, 0, maxw);
+            free(part);
+        }
+        sb_free(&cmd);
+        y = put_wrapped(2, y + 1, "It comes with the project, runs as you, and its answers go to the model. "
+                        "esc decides later; until then it does not run.", FG_GRAY, AT_DIM, maxw);
+    } else if (ap->trust_ask == TRUST_ASK_HOOKS) {
         y = put_wrapped(2, y, "You trusted this folder with an earlier fdx, which did not say that this covers "
                         "hooks: commands that come with the project and run by themselves while you work.",
                         FG_DEFAULT, 0, maxw);
@@ -2924,10 +2945,16 @@ static void draw_trust(App *ap, int y0, int rows) {
         }
     }
     y++;
-    if (y > y0 + rows - 2) y = y0 + rows - 2;       /* the answers are always there */
-    const char *options[2] = { ap->trust_old ? "No, keep them off" : "No, exit",
-                               ap->trust_old ? "Yes, run these hooks" : "Yes, I trust this folder" };
-    for (int i = 0; i < 2; i++) {
+    static const char *const OPTIONS[][3] = {
+        [TRUST_ASK_FOLDER] = { "No, exit", "Yes, I trust this folder" },
+        [TRUST_ASK_HOOKS] = { "No, keep them off", "Yes, run these hooks" },
+        [TRUST_ASK_SERVER] = { "No, do not use it", "Yes, use this server",
+                               "Yes, and every server in this project's .mcp.json" },
+    };
+    const char *const *options = OPTIONS[ap->trust_ask];
+    int nopt = options[2] ? 3 : 2;
+    if (y > y0 + rows - nopt) y = y0 + rows - nopt;     /* the answers are always there */
+    for (int i = 0; i < nopt; i++) {
         int sel = ap->trust_sel == i;
         put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, maxw);
         put_text(4, y, options[i], FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 2);

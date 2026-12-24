@@ -808,9 +808,16 @@ int headless_main(const char *project, const char *prompt_arg,
             fprintf(stderr, "fdx: %d hook%s of this project %s not run (%s): it %s; see `fdx trust grant`\n",
                     ph.n, ph.n == 1 ? "" : "s", ph.n == 1 ? "does" : "do", ph.files,
                     trusted ? "was trusted before that covered hooks" : "is not trusted");
+        Sb servers; sb_init(&servers);
+        int nwait = mcp_waiting(proj, &servers);
+        if (nwait)
+            fprintf(stderr, "fdx: %d MCP server%s of this project's .mcp.json %s not started, nobody said yes (%s): "
+                            "start fdx here, or name %s under \"enabledMcpjsonServers\" in your own settings\n",
+                    nwait, nwait == 1 ? "" : "s", nwait == 1 ? "is" : "are", servers.s, nwait == 1 ? "it" : "them");
+        sb_free(&servers);
         if (!trusted && eff.project_held)
             fprintf(stderr, "fdx: warning: this directory has not been trusted, so %d setting%s "
-                            "in its .fdx folder (allow rules, permission mode, hook trust) "
+                            "in its own files (allow rules, permission mode, hook trust) "
                             "%s not used; see `fdx trust grant`\n",
                     eff.project_held, eff.project_held == 1 ? "" : "s",
                     eff.project_held == 1 ? "is" : "are");

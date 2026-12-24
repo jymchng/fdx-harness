@@ -130,8 +130,8 @@ tests/test_input: tests/test_input.c src/input.c src/term.c src/text.c src/util.
 	$(CC) $(CFLAGS) -o $@ tests/test_input.c src/input.c src/term.c src/text.c src/util.c $(LDLIBS)
 tests/test_skills: tests/test_skills.c src/skills.c src/ux.c src/text.c src/util.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c src/ux.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
-tests/test_mcp: tests/test_mcp.c src/agent/mcp.c src/util.c src/ipc/json.c src/log.c
-	$(CC) $(CFLAGS) -o $@ tests/test_mcp.c src/agent/mcp.c src/util.c src/ipc/json.c src/log.c $(LDLIBS)
+tests/test_mcp: tests/test_mcp.c src/agent/mcp.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/util.c src/ipc/json.c src/log.c
+	$(CC) $(CFLAGS) -o $@ tests/test_mcp.c src/agent/mcp.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/util.c src/ipc/json.c src/log.c $(LDLIBS)
 tests/test_hooks: tests/test_hooks.c src/engine/hooks.c src/util.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_hooks.c src/engine/hooks.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_provider_retry: tests/test_provider_retry.c src/agent/provider_http.c \

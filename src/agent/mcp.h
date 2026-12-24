@@ -37,6 +37,9 @@ typedef struct McpServerCfg {
     char *env[FDX_MCP_MAX_ARGS];  int nenv;
     int  disabled;
     int  by_user;                 /* 1: the person disabled it, no project file enables it */
+    const char *broken;           /* why its entry cannot be used, or NULL (static) */
+    int  vars;                    /* from .mcp.json: ${VAR} in it is expanded when it starts */
+    int  waiting, rejected;       /* from .mcp.json, and the user has not said yes, or said no */
     int  blocked;                 /* by allowedMcpServers or deniedMcpServers */
 } McpServerCfg;
 
@@ -107,9 +110,15 @@ McpSet *mcp_set_new(void);
 void mcp_set_free(McpSet *m);
 
 /* Loads mcpServers from the settings chain: user, project, project-local,
- * then $FDX_SETTINGS. Later files replace a whole entry of the same name.
+ * then $FDX_SETTINGS; the project's .mcp.json comes before its settings. Later
+ * files replace a whole entry of the same name.
  * Returns the number of configured entries. */
 int mcp_config_load(McpSet *m, const char *project_root);
+/* Why a server does not start, or NULL (static). */
+const char *mcp_off_reason(const McpServerCfg *c);
+/* The servers of the project's .mcp.json that wait for the user's yes: how
+ * many, and their names. Starts nothing. */
+int mcp_waiting(const char *project_root, Sb *names);
 
 /* Spawns enabled servers, initializes them and lists their tools.
  * timeout_ms <= 0 reads $FDX_MCP_TIMEOUT_MS (default 5 s).

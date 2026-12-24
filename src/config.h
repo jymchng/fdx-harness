@@ -172,6 +172,10 @@ typedef struct Config {
     int  perm_block_reads;             /* permissions.blockReadsOutsideWorkingDirectories */
     int  perm_block_writes;            /* permissions.blockWritesOutsideWorkingDirectories */
     int  sandbox_enabled, sandbox_required;   /* sandbox.enabled, sandbox.failIfUnavailable */
+    char claude_model[96];             /* "model" of a settings file of Claude Code, if no later
+                                          one of fdx has it; provider_follow_claude_model() */
+    char claude_unused[800];           /* its keys without effect here, a line for each file */
+    unsigned settings_read;            /* 1 << SettingsFile.index of those that were there */
     int  nunread;                      /* may be more than are kept */
     UnreadSetting unread[FDX_MAX_UNREAD];
     PermRuleSet perm_allow;            /* permissions.allow rules */
@@ -258,7 +262,8 @@ typedef struct {
     char path[1200];
     int source;                 /* PERM_SRC_* of what is in it */
     HookSource scope;
-    int claude;                 /* one of Claude Code's: only its hooks are used so far */
+    int claude;                 /* one of Claude Code's: only the keys both have */
+    int index;
 } SettingsFile;
 /* Fill `out` in that order and return how many there are. Without a project
  * its four files are left out. Says nothing about whether a file exists or
@@ -272,6 +277,9 @@ typedef struct {
     char files[400];            /* ".claude/settings.json, .fdx/settings.json" */
 } ProjectHooks;
 ProjectHooks config_project_hooks(const char *project_root);
+/* The settings files that c was loaded from, lowest precedence first, for
+ * /status and /doctor. */
+void config_sources_report(const Config *c, const char *project_root, Sb *out);
 
 /* ---- /config settings rows (shared by the TUI popup and tests) ---- */
 

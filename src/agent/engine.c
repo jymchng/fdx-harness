@@ -1111,13 +1111,9 @@ static char *skill_model(EngCtx *c, const char *spec, Sb *notes) {
     const char *mine = c->cfg->provider, *slash = strchr(spec, '/');
     const ProviderModel *pm = provider_catalog_find(spec);
     if (pm && !strcmp(pm->provider, mine)) return xstrdup(pm->model);
-    static const char *const ALIASES[] = { "opus", "sonnet", "haiku", "fable", NULL };
-    int alias = 0;
-    for (int i = 0; ALIASES[i]; i++) alias |= !strcasecmp(spec, ALIASES[i]);
-    size_t n = 0;
-    const ProviderModel *all = provider_catalog(&n);
-    for (size_t i = 0; alias && i < n; i++)
-        if (!strcmp(all[i].provider, mine) && strcasestr(all[i].model, spec)) return xstrdup(all[i].model);
+    int alias = provider_model_alias(spec);
+    const char *meant = alias ? provider_alias_model(mine, spec) : NULL;
+    if (meant) return xstrdup(meant);
     if (slash && strlen(mine) == (size_t)(slash - spec) && !strncmp(spec, mine, strlen(mine)))
         return xstrdup(slash + 1);
     char prov[FDX_PROVIDER_ID_MAX] = "";

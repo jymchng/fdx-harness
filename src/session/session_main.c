@@ -140,6 +140,8 @@ int main(int argc, char **argv) {
     config_load_settings(&cfg, rpath, trust_is_trusted(rpath) ? PROJECT_TRUSTED
                                       : print_mode ? PROJECT_PRINT : PROJECT_UNTRUSTED);
     cfg.print_mode = print_mode;
+    const char *model = provider_claude_model(cfg.provider, cfg.claude_model);
+    if (model) snprintf(cfg.default_model, sizeof cfg.default_model, "%s", model);
     if (cfg.project_held)
         log_msg(LOG_WARN, "%d project setting(s) not used: the directory is not trusted",
                 cfg.project_held);
