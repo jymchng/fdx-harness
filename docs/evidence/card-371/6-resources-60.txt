@@ -1,34 +1,34 @@
- ▟██████▙  fdx 4.0.146
- █  ✻   █  session-51d921de ✓ · standin-1
- ▜██████▛  /work/docs-site
-
-> hello
-
-● Hello from the stand-in. You said: hello
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  ❯ ◇ box:instabox://topi…  test topic 0
-    ◇ box:instabox://topi…  test topic 1
-    ◇ box:instabox://topi…  test topic 2
+ ▟██████▙  fdx 4.0.149                                      
+ █  ✻   █  session-cfa4b186 ✓ · standin-1                   
+ ▜██████▛  /work/docs-site     
+                                                            
+> hello                                                     
+                                                            
+● Hello from the stand-in. You said: hello                  
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+  ❯ ◇ box:instabox://topi…  test topic 0                    
+    ◇ box:instabox://topi…  test topic 1                    
+    ◇ box:instabox://topi…  test topic 2                    
 ────────────────────────────────────────────────────────────
-> read @topic
+> read @topic                                               
 ────────────────────────────────────────────────────────────
   ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab...

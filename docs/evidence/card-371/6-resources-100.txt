@@ -1,34 +1,34 @@
- ▟██████▙  fdx 4.0.146
- █  ✻   █  session-db414f33 ✓ · standin-1
- ▜██████▛  /work/docs-site
-
-> hello
-
-● Hello from the stand-in. You said: hello
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  ❯ ◇ box:instabox://topic/topic_0   test topic 0
-    ◇ box:instabox://topic/topic_1   test topic 1
-    ◇ box:instabox://topic/topic_2   test topic 2
+ ▟██████▙  fdx 4.0.149                                                                              
+ █  ✻   █  session-b57b073a ✓ · standin-1                                                           
+ ▜██████▛  /work/docs-site                                            
+                                                                                                    
+> hello                                                                                             
+                                                                                                    
+● Hello from the stand-in. You said: hello                                                          
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+  ❯ ◇ box:instabox://topic/topic_0   test topic 0                                                   
+    ◇ box:instabox://topic/topic_1   test topic 1                                                   
+    ◇ box:instabox://topic/topic_2   test topic 2                                                   
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-> read @topic
+> read @topic                                                                                       
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close
+  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close                  
