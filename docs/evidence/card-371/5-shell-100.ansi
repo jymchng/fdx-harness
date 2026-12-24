@@ -1,0 +1,31 @@
+$ fdx mcp add box -e KEY=k-very-secret -- python3 ~/box.py --resources 3 --prompts 2
+Added MCP server 'box' (command) to the local configuration: ~/.config/fdx/settings.json
+$ fdx mcp add -s project -t http docs https://mcp.example.com/mcp -H 'X-Key: k-very-secret'
+Added MCP server 'docs' (remote) to the project configuration: /work/docs-site/.fdx/settings.json
+A session asks before it connects: /mcp approve docs
+$ fdx mcp add box other
+fdx mcp add: 'box' exists already in the local configuration; remove it first
+$ fdx mcp list
+NAME                 SCOPE    COMMAND
+docs                 project  https://mcp.example.com/mcp (waits for approval: /mcp)
+box                  local    python3 /home/me/box.py --resources 3 --prompts 2
+$ fdx mcp remove docs
+Removed MCP server 'docs' from the project configuration: /work/docs-site/.fdx/settings.json
+$ 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

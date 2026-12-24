@@ -32,6 +32,12 @@ int mcp_http_send(McpHttp *h, const char *json, int aside, int timeout_ms,
 /* The next message, malloc'd without line breaks; -1 when none will come. */
 int mcp_http_next(McpHttp *h, char **msg, int timeout_ms, volatile int *cancel);
 
+/* Opens the stream on which a server speaks by itself, if it has one, without
+ * waiting for it; it is opened again when it ends, twice a minute at most. */
+void mcp_http_listen(McpHttp *h);
+/* A message that is there already, malloc'd; -1 when there is none. */
+int mcp_http_poll(McpHttp *h, char **msg);
+
 /* After initialize: the version that the server chose, sent from then on. */
 void mcp_http_set_version(McpHttp *h, const char *version);
 

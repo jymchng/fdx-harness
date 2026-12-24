@@ -51,6 +51,8 @@ struct McpHttp {
     char **queue; size_t nqueue;   /* messages nobody has taken yet */
     int status, lost;
     int endpoint;                  /* older transport: url is the server's inbox */
+    int deaf;                      /* no stream for what the server says by itself */
+    int64_t listened;              /* when that stream was opened */
     char err[256];
 };
 
@@ -348,7 +350,7 @@ static int pump(McpHttp *h, int timeout_ms) {
         int st = 0;
         while (waitpid(s->pid, &st, 0) < 0 && errno == EINTR) {}
         s->rc = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
-        if (s->body && !s->events && s->in.len && s->status / 100 == 2 && s->rc == 0)
+        if (s != &h->get && s->body && !s->events && s->in.len && s->status / 100 == 2 && s->rc == 0)
             queue_add(h, s->in.s, s->in.len);
         sb_clear(&s->in);
     }
@@ -475,6 +477,12 @@ static int idle_limit(void) {
     return n < 0 || n > 1000000000 ? 1000000000 : (int)n;
 }
 
+static int take(McpHttp *h, char **msg) {
+    *msg = h->queue[0];
+    memmove(h->queue, h->queue + 1, --h->nqueue * sizeof *h->queue);
+    return 0;
+}
+
 int mcp_http_next(McpHttp *h, char **msg, int timeout_ms, volatile int *cancel) {
     int64_t deadline = now_ms() + timeout_ms, quiet = 0;
     int idle = idle_limit();
@@ -497,9 +505,30 @@ int mcp_http_next(McpHttp *h, char **msg, int timeout_ms, volatile int *cancel) 
         }
         if (pump(h, 100) != 0 && h->err[0]) return -1;
     }
-    *msg = h->queue[0];
-    memmove(h->queue, h->queue + 1, --h->nqueue * sizeof *h->queue);
-    return 0;
+    return take(h, msg);
+}
+
+void mcp_http_listen(McpHttp *h) {
+    char kept[sizeof h->err];
+    if (h->sse || h->deaf || (h->get.pid > 0 && !h->get.eof)) return;
+    snprintf(kept, sizeof kept, "%s", h->err);
+    h->listened = now_ms();
+    if (stream_open(h, &h->get, "GET", h->url, NULL, now_ms() + 1000, NULL) != 0) h->deaf = 1;
+    snprintf(h->err, sizeof h->err, "%s", kept);
+}
+
+int mcp_http_poll(McpHttp *h, char **msg) {
+    if (!h->nqueue && (h->get.pid > 0 || h->post.pid > 0 || h->side.pid > 0)) pump(h, 0);
+    if (!h->sse && h->get.pid > 0) {
+        /* 405 is the usual answer of a server that has nothing to tell */
+        if (h->get.body && !(h->get.status == 200 && h->get.events)) {
+            stream_close(&h->get);
+            h->deaf = 1;
+        } else if (h->get.eof && now_ms() - h->listened > 30000) {
+            mcp_http_listen(h);
+        }
+    }
+    return h->nqueue ? take(h, msg) : -1;
 }
 
 void mcp_http_set_version(McpHttp *h, const char *version) {

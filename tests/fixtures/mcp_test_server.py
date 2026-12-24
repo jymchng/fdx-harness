@@ -19,7 +19,10 @@ the answer), env (a variable to report), cancelled (report the ids of the
 requests the client gave up on), sameid (send a request of our own with the id
 of the call, and a line with a NUL byte, before the answer), flood (one line that
 never ends), deaf (answer, then
-read nothing for a while).
+read nothing for a while), grow (one more tool, resource and prompt from now on,
+announced behind the answer).
+
+--ui offers a page for a program that draws it (ui://) as well.
 
 Speaks newline-delimited JSON-RPC 2.0 on stdin/stdout, like the real servers.
 """
@@ -96,6 +99,8 @@ def main():
         "description": "test topic %d" % k,
         "mimeType": "text/plain",
     } for k in range(nres)]
+    if "--ui" in args:
+        resources.append({"uri": "ui://view", "name": "view", "mimeType": "text/html;profile=mcp-app"})
     prompts = []
     for k in range(nprom):
         entry = {"name": "prompt_%d" % k, "description": "test prompt %d" % k}
@@ -182,6 +187,18 @@ def main():
             if start + rpage < len(resources):
                 res["nextCursor"] = str(start + rpage)
             send({"jsonrpc": "2.0", "id": mid, "result": res})
+        elif method == "resources/read":
+            uri = (msg.get("params") or {}).get("uri", "")
+            if uri == "instabox://topic/picture":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"contents": [
+                    {"uri": uri, "mimeType": "image/png", "blob": "aGVsbG8="}]}})
+            elif uri == "instabox://topic/huge":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"contents": [{"uri": uri, "text": "y" * 60000}]}})
+            elif uri in [r["uri"] for r in resources]:
+                send({"jsonrpc": "2.0", "id": mid, "result": {"contents": [
+                    {"uri": uri, "mimeType": "text/plain", "text": "TEXT-OF " + uri}]}})
+            else:
+                send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32002, "message": "Resource not found"}})
         elif method == "tools/call":
             params = msg.get("params") or {}
             name = params.get("name")
@@ -224,6 +241,12 @@ def main():
                 sys.stdout.write("a\0b\n")
                 send({"jsonrpc": "2.0", "id": mid, "method": "roots/list"})
             send({"jsonrpc": "2.0", "id": mid, "result": result})
+            if arguments.get("grow"):
+                tools.append(dict(tools[0], name="grown"))
+                resources.append({"uri": "instabox://topic/grown", "name": "grown"})
+                prompts.append({"name": "grown"})
+                for kind in ("tools", "resources", "prompts"):
+                    send({"jsonrpc": "2.0", "method": "notifications/%s/list_changed" % kind})
             if arguments.get("deaf"):
                 time.sleep(20)
         elif mid is not None:

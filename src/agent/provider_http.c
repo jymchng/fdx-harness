@@ -868,7 +868,8 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
     } else if (!strcasecmp(name, "WebSearch")) {
         rc = ops->tool(ops->ud, "web.search", j_as_str(j_obj_get(in, "query"), ""),
                        NULL, NULL, out, &outlen, fail);
-    } else if (!strncmp(name, "mcp__", 5)) {
+    } else if (!strncmp(name, "mcp__", 5) || !strcmp(name, "ListMcpResourcesTool") ||
+               !strcmp(name, "ReadMcpResourceTool")) {
         char *args = j_dump(in);
         rc = ops->tool(ops->ud, name, args, NULL, NULL, out, &outlen, fail);
         free(args);

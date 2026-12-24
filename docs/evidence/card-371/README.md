@@ -14,3 +14,15 @@ colours.
 | 4-asks | the tool of the server asks like any other |
 
 The value of the variable is on no screen, and in no file that fdx wrote.
+
+A second run: servers managed from the shell, and a stdio server
+(`tests/fixtures/mcp_test_server.py`, named `box`) with resources and prompts.
+The model is a stand-in that repeats the end of what it was sent.
+
+| Screen | What it shows |
+| --- | --- |
+| 5-shell | `fdx mcp add`, `list`, `remove`: the keys typed there are not repeated |
+| 6-resources | `@` offers the resources of the server |
+| 7-attached | the text of the resource went along with the message |
+| 8-prompts | `/` offers the prompts of the server |
+| 9-prompt | `/mcp__box__prompt_0 the harbour`: the prompt is the message |

@@ -38,6 +38,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
+#include <ctype.h>
 #include <sys/wait.h>
 #include <signal.h>
 
@@ -731,6 +732,103 @@ static void cmd_add_dir(App *ap, const char *arg) {
     free(path);
 }
 
+/* @server:uri in a message: the resource goes along like a pasted text. Any
+ * other word with an @ and a colon is left alone. `said` gets a line on each. */
+static void attach_resources(App *ap, TuiSession *t, const char *text, JVal *payload, Sb *said) {
+    JVal *st = NULL;
+    for (const char *p = text; (p = strchr(p, '@')) != NULL; p++) {
+        if (p > text && !isspace((unsigned char)p[-1]) && p[-1] != '(' && p[-1] != '"') continue;
+        size_t sn = strspn(p + 1, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
+        const char *uri = p + 1 + sn + 1;
+        if (!sn || p[1 + sn] != ':') continue;
+        size_t un = strcspn(uri, " \t\r\n\"");
+        while (un && strchr(".,;:!?)", uri[un - 1])) un--;
+        if (!memchr(uri, ':', un)) continue;
+        int ok = 0, known = 0;
+        if (!st && (ipc_client_request(t->cl, "mcp.status", j_obj(), 1500, &ok, &st) != 0 || !ok)) break;
+        for (size_t i = 0; i < j_arr_len(st); i++) {
+            const char *name = j_as_str(j_obj_get(j_arr_get(st, i), "name"), "");
+            size_t k = 0;                        /* other characters are written as _ */
+            while (k < sn && name[k] && (name[k] == p[1 + k] ||
+                   (p[1 + k] == '_' && !isalnum((unsigned char)name[k]) && name[k] != '-'))) k++;
+            if (k == sn && !name[k]) known = 1;
+        }
+        if (!known) continue;
+        char *server = xstrndup(p + 1, sn), *addr = xstrndup(uri, un);
+        char *name = xstrdupf("@%s:%s", server, addr);
+        int have = 0;
+        for (size_t i = 0; i < j_arr_len(payload); i++)
+            if (!strcmp(j_as_str(j_obj_get(j_arr_get(payload, i), "name"), ""), name)) have = 1;
+        JVal *pl = j_obj(), *resp = NULL;
+        j_obj_set(pl, "server", j_str(server));
+        j_obj_set(pl, "uri", j_str(addr));
+        ok = 0;
+        if (have) j_free(pl);
+        else if (ipc_client_request(t->cl, "mcp.resource.read", pl, 10000, &ok, &resp) == 0 && ok) {
+            JVal *o = j_obj();
+            j_obj_set(o, "name", j_str(name));
+            const char *body = j_as_str(j_obj_get(resp, "text"), "");
+            j_obj_set(o, "content", j_str(body));
+            j_arr_add(payload, o);
+            sb_addf(said, "%sAttached %s (%zu bytes)", said->len ? "\n" : "", name, strlen(body));
+        } else {
+            char *why = xstrdupf("%s is not attached: %s", name,
+                                 j_as_str(j_obj_get(resp, "message"), "the server did not answer in time"));
+            sys_msg_error(ap, why);
+            free(why);
+        }
+        j_free(resp);
+        free(server);
+        free(addr);
+        free(name);
+    }
+    j_free(st);
+}
+
+/* `/mcp__server__prompt a b` and `/server:prompt a b`: the server's prompt
+ * becomes the message. 0 = there is no such prompt. */
+static int run_mcp_prompt(App *ap, const char *cmd, const char *arg) {
+    TuiSession *t = ap->cur;
+    int full = !strncmp(cmd, "/mcp__", 6), ok = 0, found = 0;
+    if (!t || !t->cl || (!full && !strchr(cmd, ':'))) return 0;
+    JVal *list = NULL, *resp = NULL;
+    if (ipc_client_request(t->cl, "mcp.prompts", j_obj(), 1500, &ok, &list) != 0 || !ok) { j_free(list); return 0; }
+    for (size_t i = 0; i < j_arr_len(list) && !found; i++) {
+        JVal *pr = j_arr_get(list, i);
+        const char *server = j_as_str(j_obj_get(pr, "server"), ""), *name = j_as_str(j_obj_get(pr, "name"), "");
+        char *word = xstrdupf(full ? "/mcp__%s__%s" : "/%s:%s", server, name);
+        found = !strcmp(word, cmd);
+        free(word);
+        if (!found) continue;
+        /* one word for each argument, the rest of the line for the last */
+        JVal *decl = j_obj_get(pr, "arguments"), *args = j_obj(), *pl = j_obj();
+        const char *p = arg;
+        for (size_t k = 0; k < j_arr_len(decl); k++) {
+            while (*p == ' ') p++;
+            if (!*p) break;
+            size_t n = k + 1 < j_arr_len(decl) ? strcspn(p, " ") : strlen(p);
+            char *v = xstrndup(p, n);
+            j_obj_set(args, j_as_str(j_obj_get(j_arr_get(decl, k), "name"), ""), j_str(v));
+            free(v);
+            p += n;
+        }
+        j_obj_set(pl, "server", j_str(server));
+        j_obj_set(pl, "name", j_str(name));
+        j_obj_set(pl, "arguments", args);
+        ok = 0;
+        if (ipc_client_request(t->cl, "mcp.prompt.get", pl, 10000, &ok, &resp) == 0 && ok)
+            app_send_user_message(ap, t, j_as_str(j_obj_get(resp, "text"), ""), NULL, 0);
+        else {
+            char *said = xstrdupf("%s: %s", cmd, j_as_str(j_obj_get(resp, "message"), "the server did not answer in time"));
+            sys_msg_error(ap, said);
+            free(said);
+        }
+        j_free(resp);
+    }
+    j_free(list);
+    return found;
+}
+
 int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt) {
     if (!t) return -1;
     /* expand pasted-text attachments into the prompt (PRD 14.1) */
@@ -775,14 +873,19 @@ int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment *
         j_obj_set(o, "content", j_str(at->content));
         j_arr_add(payload, o);
     }
+    Sb attached; sb_init(&attached);
+    if (text && strchr(text, '@')) attach_resources(ap, t, text, payload, &attached);
     int queued = 0;
     if (tui_send(t, prompt.s, payload, &queued) != 0) {
         j_free(payload);   /* freed by tui_send on success (consumed) */
         sb_free(&prompt);
+        sb_free(&attached);
         sys_msg_error(ap, "Failed to send: session not attached or not controller.");
         return -1;
     }
     sb_free(&prompt);
+    if (attached.len) conv_add_system(&t->conv, attached.s);
+    sb_free(&attached);
     if (images)
         conv_add_system(&t->conv,
                         "Image input is not supported by the current provider; "
@@ -878,9 +981,23 @@ void app_build_emoji_popup(App *ap) {
 
 void app_build_command_popup(App *ap) {
     size_t n = ux_command_count();
-    char **items = xmalloc((n + 1) * sizeof *items);
-    char **descs = xmalloc((n + 1) * sizeof *descs);
+    JVal *prompts = NULL;
+    int pok = 0;
+    if (ap->cur && ap->cur->cl &&
+        (ipc_client_request(ap->cur->cl, "mcp.prompts", j_obj(), 500, &pok, &prompts) != 0 || !pok)) {
+        j_free(prompts);
+        prompts = NULL;
+    }
+    size_t np = j_arr_len(prompts);
+    char **items = xmalloc((n + np + 1) * sizeof *items);
+    char **descs = xmalloc((n + np + 1) * sizeof *descs);
     size_t k = 0;
+    for (size_t i = 0; i < np; i++) {
+        JVal *pr = j_arr_get(prompts, i);
+        items[k] = xstrdupf("/%s:%s (MCP)", j_as_str(j_obj_get(pr, "server"), ""), j_as_str(j_obj_get(pr, "name"), ""));
+        descs[k++] = xstrdup(j_as_str(j_obj_get(pr, "description"), ""));
+    }
+    j_free(prompts);
     for (size_t i = 0; i < n; i++) {
         const UxCmd *c = ux_command_at(i);
         if (!c || c->hidden) continue;
@@ -996,7 +1113,9 @@ static void mention_extras_build(App *ap, MentionExtra **v, size_t *n, size_t *c
                 const char *desc = j_as_str(j_obj_get(r, "description"), "");
                 const char *name = j_as_str(j_obj_get(r, "name"), "");
                 if (!uri[0]) continue;
-                mention_extra_push(v, n, cap, uri, desc[0] ? desc : name, MENT_TOPIC);
+                char *text = xstrdupf("%s:%s", j_as_str(j_obj_get(r, "server"), ""), uri);
+                mention_extra_push(v, n, cap, text, desc[0] ? desc : name, MENT_TOPIC);
+                free(text);
             }
         }
         j_free(resp);
@@ -4622,7 +4741,7 @@ void app_do_command(App *ap, const char *line) {
         const Skill *sk = cmd[0] == '/' ? skills_find(&ap->skills, cmd + 1) : NULL;
         if (sk) {
             app_run_skill(ap, sk, arg);
-        } else {
+        } else if (!run_mcp_prompt(ap, cmd, arg)) {
             char msg[128];
             snprintf(msg, sizeof msg, "Unknown command '%s' — try /help.", cmd);
             sys_msg_error(ap, msg);

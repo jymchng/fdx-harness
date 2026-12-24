@@ -90,6 +90,7 @@ typedef struct McpServer {
     char err[256];                /* why the last connection or call failed */
     int  too_long;                /* dropped: a message above FDX_MCP_MAX_MSG */
     int  initialized;
+    int  changed;                 /* MCP_TOOLS ..: the server said that this list is another now */
     long next_id;
     int  ntools;
     McpTool tools[FDX_MCP_MAX_TOOLS_PER_SERVER];
@@ -100,6 +101,8 @@ typedef struct McpServer {
     Sb   rbuf;                    /* buffered stdout */
     pthread_mutex_t io;           /* one request at a time on the pipes */
 } McpServer;
+
+enum { MCP_TOOLS = 1, MCP_RESOURCES = 2, MCP_PROMPTS = 4, MCP_ALL = 7 };
 
 typedef struct McpSet {
     int  print_mode;              /* fdx -p: nobody can be asked, or reconnect a server later */
@@ -149,6 +152,13 @@ const McpTool *mcp_find_tool(const McpSet *m, const char *full_name);
 int  mcp_resource_count(const McpSet *m);
 /* [{server, uri, name, description, mime}, ...] (owned array). */
 JVal *mcp_resources_json(McpSet *m);
+/* resources/read as text (malloc'd). The uri need not be in the list.
+ * timeout_ms: 0 for as long as a tool may take. */
+int mcp_read_resource(McpSet *m, const char *server, const char *uri, int timeout_ms,
+                      volatile int *cancel, char **out, char *err, size_t errn);
+/* Asks the servers that announced a changed list for the new one. One that is
+ * busy is left for the next time. */
+void mcp_refresh(McpSet *m, int timeout_ms);
 /* [{server, name, description, arguments}, ...] (owned array). */
 JVal *mcp_prompts_json(McpSet *m);
 /* Run prompts/get and flatten the returned messages into text (malloc'd).
@@ -190,6 +200,15 @@ int mcp_set_disabled(McpSet *m, const char *server, int disabled, int timeout_ms
  * Returns 0 written, 1 skipped (opt-out), -1 error. */
 int mcp_persist_disabled(const char *project_root, const char *server, int disabled,
                          char *err, size_t errn);
+
+/* `fdx mcp add` and `remove`. scope: local, project or user; project: real
+ * path. `path` gets the file. entry is taken. 0 = done, 1 = there is one with
+ * this name already (add) or none (remove), -1 = err says why. */
+int mcp_config_add(const char *scope, const char *project, const char *name, JVal *entry,
+                   char *path, size_t pn, char *err, size_t errn);
+int mcp_config_has(const char *scope, const char *project, const char *name);
+int mcp_config_remove(const char *scope, const char *project, const char *name,
+                      char *path, size_t pn, char *err, size_t errn);
 
 /* Execute a discovered tool with JSON object arguments; *out is malloc'd
  * text. The server must still be connected. */

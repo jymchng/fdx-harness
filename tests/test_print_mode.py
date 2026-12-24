@@ -349,6 +349,23 @@ def test_remote_server():
     w.close()
 
 
+def test_mcp_resources():
+    """The model lists and reads what a server has, without asking; a rule can forbid it."""
+    w = World({"mcpServers": {"box": {"command": sys.executable, "args": [
+        os.path.join(HERE, "fixtures", "mcp_test_server.py"), "--resources", "2"]}}})
+    calls = [("ListMcpResourcesTool", {}), ("ReadMcpResourceTool", {"server": "box", "uri": "instabox://topic/topic_1"})]
+    for mode in ("default", "plan"):
+        w.requests.clear()
+        r = w.run("--permission-mode", mode, calls=calls)
+        names = [t["name"] for t in w.requests[0]["tools"]]
+        check(names.count("ReadMcpResourceTool") == 1 and "TEXT-OF instabox://topic/topic_1" in w.results()
+              and "topic 0" in w.results(), "resources in %s: %r %s" % (mode, r, w.results()))
+    w.requests.clear()
+    w.run("--disallowed-tools", "ReadMcpResourceTool", calls=calls[1:])
+    check("TEXT-OF" not in w.results(), "denied: " + w.results())
+    w.close()
+
+
 def test_three_turns():
     """Each turn ends by itself and has its own answer."""
     w = World()

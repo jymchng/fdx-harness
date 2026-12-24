@@ -131,8 +131,8 @@ are set with `fdx auth`.
 | `claude attach`, `logs`, `stop`, `respawn` | partly | `fdx session attach`, `logs`, `stop`, `restart` |
 | `claude rm`, `claude purge` | missing | |
 | `claude auth login`, `logout`, `status` | partly | `fdx auth set`, `login`, `remove`, `status`, for any provider (`test_auth`) |
-| `claude mcp list`, `get` | same | `src/main.c:45` |
-| `claude mcp add`, `add-json`, `remove` | missing | run: usage, exit code 2; card 371 |
+| `claude mcp list`, `get` | partly | they read the configuration and do not connect; `src/mcp_cli.c` |
+| `claude mcp add`, `add-json`, `remove` | partly | `--scope`, `--transport`, `--env`, `--header`; `project` writes `.fdx/settings.json`, not `.mcp.json` (card 366); no OAuth options (card 386); `mcp_from_the_shell` |
 | `claude mcp login`, `logout` | missing | card 386 |
 | `claude doctor` | partly | `fdx doctor` prints the facts of `/doctor`; no checks of settings, no repairs |
 | `claude import`, `claude plugin` | missing | |
@@ -216,7 +216,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `EnterWorktree`, `ExitWorktree` | missing | card 380 |
 | `CronCreate`, `CronList`, `CronDelete`, `ScheduleWakeup`, `Monitor` | missing | card 381 |
 | `ToolSearch`, `WaitForMcpServers` | missing | card 384 |
-| `ListMcpResourcesTool`, `ReadMcpResourceTool` | missing | card 371 |
+| `ListMcpResourcesTool`, `ReadMcpResourceTool` | partly | text only: an image or other data is named, not shown; `test_mcp_resources` |
 | `LSP`, `Workflow`, `REPL`, `PushNotification` | missing | |
 | `ReportFindings` | missing | fdx keeps findings of its own reviews: `/findings` |
 | `TaskOutput` | same | removed in Claude Code; fdx collects subagents with it |
@@ -262,7 +262,7 @@ Card 362 is changing this part; the state before it:
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
 | Servers over stdio, called by the model | same | `test_mcp`, goldens 43 to 45 |
-| HTTP (`http`, `streamable-http`), SSE | partly | `test_http_transports`, `test_http_failures`, `docs/evidence/card-371`; one call at a time for each server; notifications outside an answer are not read |
+| HTTP (`http`, `streamable-http`), SSE | partly | `test_http_transports`, `test_http_failures`, `docs/evidence/card-371`; one call at a time for each server |
 | WebSocket | missing | named as not supported by `/mcp` and `fdx mcp list` |
 | Approval of a project's servers | partly | remote ones: `/mcp approve` and `test_http_approval`; servers started as a command run once the folder is trusted; card 366 |
 | `-p` loads a project's servers without asking | same | documented (mcp page, "Project scope"): "In `claude -p` runs … Claude Code can't show that prompt: it loads project-scoped servers without asking"; a remote one without an approval is named on stderr; in a folder that is not trusted no variable that looks like a secret is filled in; `test_remote_server` |
@@ -270,10 +270,11 @@ Card 362 is changing this part; the state before it:
 | Scopes: local, project (`.mcp.json`), person | partly | only the settings files of fdx; `local` is `projects["<path>"].mcpServers` in the person's file, `test_own_local_scope`; no `.mcp.json`: card 366 |
 | `${VAR}` in the configuration | same | `test_variables`; the list of names withheld from remote servers is fdx's own, as the documentation gives only examples |
 | Enabling and disabling a server | partly | see card 373 |
-| Prompts as commands | same | goldens 61 and 62 |
-| Resources, `@server:resource` | partly | listed (`test_discovery`), not read; card 371 |
+| Prompts as commands | partly | `/server:prompt (MCP)` in the menu and `/mcp__server__prompt`, `mcp_in_the_prompt`; the last argument takes the rest of the line; with `-p` a prompt is plain text |
+| Resources, `@server:resource` | same | `mcp_in_the_prompt`, `test_read_resource`; plain text with `-p` |
 | Reconnecting by itself | partly | three more tries at the start, and the next call connects anew; no tries in the background (`test_http_session_lost`) |
-| Changed tool lists, elicitation | missing | card 371 |
+| Changed lists of tools, prompts and resources (`list_changed`) | same | fetched before the next request to the model, with `-p` only the tools; `test_changed_lists` |
+| Elicitation | missing | |
 | Limits: `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT`, `MAX_MCP_OUTPUT_TOKENS` | partly | the first two; a result is cut at 50,000 characters, not saved; card 379 |
 | Tool search | missing | tools over 128 are left out for OpenAI-compatible providers; card 384 |
 | MCP tasks, channels, skills from servers, the program itself as a server | missing | |

@@ -328,7 +328,8 @@ void cli_args_free(CliArgs *a) {
 
 /* ---- commands ---- */
 
-/* What each command takes: "--x" is a switch, "--x=" takes a value. From
+/* What each command takes: "--x" is a switch, "--x=" takes a value, "--" ends
+ * the options and everything behind it goes along as it is. From
  * argument `text` on (counted from the command) everything is free text. */
 static const struct {
     const char *command, *action, *options;
@@ -339,6 +340,9 @@ static const struct {
     { "session", "spawn", "--project= --task= --model= --permission-mode= --dangerously-skip-permissions --json", 0 },
     { "session", "logs", "-f --follow -n= --lines=", 0 },
     { "agents", NULL, "--json", 0 },
+    { "mcp", "add", "-s= --scope= -t= --transport= -e= --env= -H= --header= --", 0 },
+    { "mcp", "add-json", "-s= --scope=", 0 },
+    { "mcp", "remove", "-s= --scope=", 0 },
     { "mcp", NULL, "--json", 0 },
     { "auth", "set", "--key=", 0 },
     { "execution", "start", "", 3 },
@@ -404,6 +408,10 @@ int cli_command_args(int *argc, char ***argv, int *help) {
         char *arg = in[i];
         if ((text && i >= text) || arg[0] != '-' || !arg[1]) { v[out++] = arg; continue; }
         if (!strcmp(arg, "--help") || !strcmp(arg, "-h")) { *help = 1; free(v); return 0; }
+        if (!strcmp(arg, "--") && in_list(options, "--", 2)) {     /* a command line of its own */
+            while (i < n) v[out++] = in[i++];
+            break;
+        }
         size_t len = arg[1] == '-' ? strcspn(arg, "=") : strlen(arg);
         int kind = in_list(options, arg, len);
         const char *what = !kind ? "unknown option"

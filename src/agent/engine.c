@@ -393,6 +393,11 @@ static void eng_retry(void *ud, int attempt, int max_attempts, long delay_ms,
 }
 
 /* classify tools (canonical engine names and short provider names) */
+/* what the servers have to read, instead of a call of one of their tools */
+static int is_mcp_reader(const char *name) {
+    return !strcmp(name, "ListMcpResourcesTool") || !strcmp(name, "ReadMcpResourceTool");
+}
+
 static void classify_tool(const char *name, PermClass *cls, const char **verb,
                           const char **title, int *single_line) {
     *single_line = 0;
@@ -439,6 +444,9 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
              !strcmp(name, "lint.run") || !strcmp(name, "format.run") ||
              !strcmp(name, "diagnostics.collect")) {
         *cls = PC_EXEC; *verb = "Ran"; *title = "Validation"; *single_line = 1;
+    }
+    else if (is_mcp_reader(name)) {
+        *cls = PC_READ; *verb = "Read"; *title = name[0] == 'L' ? "MCP resources" : "MCP resource"; *single_line = 1;
     }
     else if (!strncmp(name, "mcp__", 5)) {
         *cls = PC_EXEC; *verb = "Called"; *title = "MCP tool";
@@ -564,7 +572,7 @@ static int tool_known_read_only(const char *name) {
         "git.status", "git.diff", "git.log", "git.branch", "git.worktree",
         "ci.symbols", "ci.definition", "ci.references", "test.discover",
         "spawn_agent", "wait_agent", "terminal.list", "terminal.read",
-        "web.fetch", "web.search",
+        "web.fetch", "web.search", "ListMcpResourcesTool", "ReadMcpResourceTool",
         NULL
     };
     if (!strcmp(name, "git")) return 1;   /* tool_git runs a read subcommand */
@@ -1877,7 +1885,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         tr = tool_git_ext(root, name + 4, p);
     else if (!strncmp(name, "git.", 4))
         tr = tool_git_ext(root, name + 4, p);
-    else if (!strncmp(name, "mcp__", 5)) {
+    else if (!strncmp(name, "mcp__", 5) || is_mcp_reader(name)) {
         Engine *eng = a->mgr ? a->mgr->eng : NULL;
         if (!eng || !eng->mcp_call) tr = tr_err("MCP is not available in this session");
         else {

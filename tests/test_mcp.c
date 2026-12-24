@@ -958,6 +958,78 @@ static void test_own_local_scope(void) {
     mcp_set_free(m);
 }
 
+static int listed(JVal *arr, const char *key, const char *value) {
+    int hits = 0;
+    for (size_t i = 0; i < j_arr_len(arr); i++)
+        hits += !strcmp(j_as_str(j_obj_get(j_arr_get(arr, i), key), ""), value);
+    j_free(arr);
+    return hits;
+}
+
+static void test_read_resource(void) {
+    reset_dirs();
+    write_text(USER_SETTINGS, "{\"mcpServers\":{\"r\":{\"command\":\"python3\",\"args\":"
+               "[\"tests/fixtures/mcp_test_server.py\",\"--resources\",\"2\",\"--ui\"]}}}");
+    McpSet *m = connect_set(0, 8000);
+    /* a page for a program that draws it is not for the model */
+    CHECK(listed(mcp_resources_json(m), "uri", "instabox://topic/topic_1") == 1);
+    CHECK(listed(mcp_resources_json(m), "uri", "ui://view") == 0);
+    static const struct { const char *server, *uri, *want; int rc; } CASES[] = {
+        { "r", "instabox://topic/topic_1", "TEXT-OF instabox://topic/topic_1", 0 },
+        { "r", "instabox://topic/picture", "[image/png, 8 base64 bytes - not rendered]", 0 },
+        { "r", "instabox://topic/none", "Resource not found", -1 },
+        { "r", "", "needs its uri", -1 },
+        { "x", "instabox://topic/topic_1", "unknown MCP server 'x'", -1 },
+    };
+    for (size_t i = 0; i < sizeof CASES / sizeof *CASES; i++) {
+        char err[400] = "", *out = NULL;
+        int rc = mcp_read_resource(m, CASES[i].server, CASES[i].uri, 0, NULL, &out, err, sizeof err);
+        if (rc != CASES[i].rc || !strstr(rc ? err : out, CASES[i].want)) {
+            fprintf(stderr, "resource %zu: %d '%s' '%s'\n", i, rc, out ? out : "", err);
+            fails++;
+        }
+        free(out);
+    }
+    char err[400] = "", *out = NULL;
+    CHECK(mcp_read_resource(m, "r", "instabox://topic/huge", 0, NULL, &out, err, sizeof err) == 0 &&
+          strlen(out) <= FDX_MCP_MAX_RESULT && strstr(out, "[MCP resource truncated"));
+    free(out);
+    mcp_set_free(m);
+}
+
+static void test_changed_lists(void) {
+    for (int http = 0; http < 2; http++) {
+        reset_dirs();
+        if (http) {
+            http_server_start();
+            write_remote(USER_SETTINGS, "http", "/push", "");
+        } else
+            write_text(USER_SETTINGS, "{\"mcpServers\":{\"r\":{\"command\":\"python3\",\"args\":"
+                       "[\"tests/fixtures/mcp_test_server.py\",\"--resources\",\"1\",\"--prompts\",\"1\"]}}}");
+        McpSet *m = connect_set(http, 8000);
+        m->print_mode = 0;
+        const char *more = http ? "mcp__r__more" : "mcp__r__grown";
+        int before = mcp_tool_count(m);
+        char err[400] = "", *out = NULL;
+        CHECK(before > 0 && mcp_call_tool(m, http ? "mcp__r__echo" : "mcp__r__tool_0", "{\"grow\":1}",
+                                          &out, err, sizeof err) == 0);
+        free(out);
+        for (int i = 0; i < 500 && mcp_tool_count(m) == before; i++) {
+            mcp_refresh(m, 5000);
+            msleep(10);
+        }
+        CHECK(mcp_tool_count(m) == before + 1 && listed(mcp_tools_json(m), "name", more) == 1);
+        if (!http) {
+            for (int i = 0; i < 100; i++) { mcp_refresh(m, 5000); msleep(2); }
+            CHECK(listed(mcp_resources_json(m), "name", "grown") == 1);
+            CHECK(listed(mcp_resources_json(m), "name", "topic 0") == 1);
+            CHECK(listed(mcp_prompts_json(m), "name", "grown") == 1);
+        } else CHECK(logged("GET /push") == 1);
+        mcp_set_free(m);
+        if (http) http_server_stop();
+    }
+}
+
 int main(void) {
     log_set_level(LOG_ERROR);
     static const char *const PROXIES[] = { "http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY" };
@@ -987,6 +1059,8 @@ int main(void) {
     test_http_session_lost();
     test_http_failures();
     test_http_approval();
+    test_read_resource();
+    test_changed_lists();
     if (fails == 0) { printf("test_mcp: OK\n"); return 0; }
     fprintf(stderr, "test_mcp: %d failure(s)\n", fails);
     return 1;

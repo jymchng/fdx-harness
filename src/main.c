@@ -6,6 +6,7 @@
 #include "auth.h"
 #include "cli.h"
 #include "engine/engine.h"
+#include "mcp_cli.h"
 #include "headless.h"
 #include "render.h"
 #include "term.h"
@@ -24,91 +25,6 @@
 #include <unistd.h>
 #include <limits.h>
 #include <signal.h>
-
-/* fdx mcp list|get: read the same mcpServers chain as a session, without
- * spawning any servers. Env values are never printed, only their names. */
-static int cmd_mcp(int argc, char **argv) {
-    const char *want = NULL;
-    int json = 0, bad = 0;
-    int get = argc > 0 && !strcmp(argv[0], "get");
-    if (argc > 0 && !get && strcmp(argv[0], "list")) bad = 1;
-    for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--json")) json = 1;
-        else if (get && !want && argv[i][0] != '-') want = argv[i];
-        else bad = 1;
-    }
-    if (bad || (get && !(want && *want))) {
-        fprintf(stderr, "usage: fdx mcp list [--json] | fdx mcp get <name> [--json]\n");
-        return 2;
-    }
-    char cwd[PATH_MAX];
-    if (!getcwd(cwd, sizeof cwd)) snprintf(cwd, sizeof cwd, ".");
-    McpSet *set = mcp_set_new();
-    mcp_config_load(set, cwd);
-
-    if (json) {
-        JVal *arr = j_arr();
-        for (int i = 0; i < set->n; i++) {
-            McpServerCfg *cfg = &set->srv[i].cfg;
-            if (want && strcmp(cfg->name, want)) continue;
-            JVal *o = j_obj();
-            j_obj_set(o, "name", j_str(cfg->name));
-            j_obj_set(o, "scope", j_str(cfg->scope));
-            j_obj_set(o, "type", j_str(cfg->type));
-            if (cfg->url) {
-                char *shown = mcp_cfg_shown(cfg);
-                j_obj_set(o, "url", j_str(shown));
-                free(shown);
-                JVal *hs = j_obj_get(cfg->entry, "headers"), *names = j_arr();
-                for (size_t k = 0; hs && k < hs->n; k++) j_arr_add(names, j_str(hs->keys[k]));
-                j_obj_set(o, "header_keys", names);      /* names only: never values */
-            }
-            if (cfg->problem[0]) j_obj_set(o, "problem", j_str(cfg->problem));
-            if (cfg->pending) j_obj_set(o, "pending", j_bool(1));
-            /* as the file has them: a variable by its name, not by its value */
-            j_obj_set(o, "command", j_str(j_as_str(j_obj_get(cfg->entry, "command"), "")));
-            JVal *args = j_arr(), *have = j_obj_get(cfg->entry, "args");
-            for (size_t k = 0; k < j_arr_len(have); k++)
-                j_arr_add(args, j_str(j_as_str(j_arr_get(have, k), "")));
-            j_obj_set(o, "args", args);
-            JVal *env = j_arr();
-            for (int k = 0; k < cfg->nenv; k++) {
-                char key[128];
-                snprintf(key, sizeof key, "%s", cfg->env[k]);
-                char *eq = strchr(key, '=');
-                if (eq) *eq = 0;
-                j_arr_add(env, j_str(key));      /* names only: never values */
-            }
-            j_obj_set(o, "env_keys", env);
-            j_obj_set(o, "disabled", j_bool(cfg->disabled));
-            j_arr_add(arr, o);
-        }
-        int found = j_arr_len(arr) > 0;
-        char *dump = j_dump(arr);
-        printf("%s\n", dump);
-        free(dump);
-        j_free(arr);
-        mcp_set_free(set);
-        return found || !want ? 0 : 1;
-    }
-
-    int shown = 0;
-    for (int i = 0; i < set->n; i++) {
-        McpServerCfg *cfg = &set->srv[i].cfg;
-        if (want && strcmp(cfg->name, want)) continue;
-        if (shown == 0) printf("%-20s %-8s %s\n", "NAME", "SCOPE", "COMMAND");
-        shown++;
-        char *line = mcp_cfg_shown(cfg);
-        printf("%-20s %-8s %s%s\n", cfg->name, cfg->scope, line,
-               cfg->disabled ? " (disabled)" : cfg->pending ? " (waits for approval: /mcp)" : "");
-        if (cfg->problem[0]) printf("%-20s %-8s %s\n", "", "", cfg->problem);
-        free(line);
-    }
-    if (!shown && want) printf("No MCP server named '%s'.\n", want);
-    else if (!shown) printf("No MCP servers configured.\n");
-    mcp_set_free(set);
-    return shown > 0 || !want ? 0 : 1;
-}
 
 static void usage(void) {
     fprintf(stderr,
@@ -151,6 +67,9 @@ static void usage(void) {
         "  fdx session list [--json]    list discovered sessions\n"
         "  fdx agents [--json]          same listing under the reference's name\n"
         "  fdx mcp list|get [<name>] [--json]\n"
+        "  fdx mcp add [-s local|project|user] [-t stdio|http|sse] [-e K=V] [-H 'N: V']\n"
+        "              <name> <url> | <name> -- <command> [args...]\n"
+        "  fdx mcp add-json <name> '<json>'|-  ·  fdx mcp remove <name> [-s <scope>]\n"
         "                               show the configured MCP servers (starts none)\n"
         "  fdx session create [--project DIR] [--task \"...\"] [--model M]\n"
         "                     [--permission-mode MODE] [--json]\n"
@@ -1424,7 +1343,7 @@ static int run_command(int argc, char **argv) {
         if (argc > 1) { fprintf(stderr, "usage: fdx doctor\n"); return 2; }
         return cmd_doctor();
     }
-    if (!strcmp(cmd, "mcp")) return cmd_mcp(argc - 1, argv + 1);
+    if (!strcmp(cmd, "mcp")) return mcp_cli(argc - 1, argv + 1);
     if (!strcmp(cmd, "auth")) return auth_cli(argc, argv);     /* no session runtime needed */
     if (!strcmp(cmd, "trust")) return trust_cli(argc, argv);
 

@@ -266,6 +266,96 @@ def test_project_mcp_server(w):
         srv.wait()
 
 
+def test_mcp_from_the_shell(w):
+    """fdx mcp add, add-json and remove, in each scope, without a word of the keys."""
+    mine, theirs = w.base + "/home/.config/fdx/settings.json", w.proj + "/.fdx/settings.json"
+
+    def load(path):
+        with open(path) as f:
+            return json.load(f)
+
+    before, here = {"permissions": {"allow": ["Read"]}}, os.path.realpath(w.proj)
+    os.makedirs(os.path.dirname(mine), exist_ok=True)
+    with open(mine, "w") as f:
+        json.dump(before, f)
+    steps = [
+        (0, "Added MCP server 'files'", ("add", "files", "-e", "KEY=s3cret", "B=2", "--", "npx", "-y", "srv")),
+        (0, "to the user configuration", ("add", "--scope", "user", "-t", "http", "docs", "https://a.example/mcp",
+                                          "--header", "Authorization: Bearer s3cret")),
+        (0, "/mcp approve docs", ("add", "-s", "project", "--transport=sse", "docs", "https://b.example/sse")),
+        (0, "Added", ("add-json", "j", '{"type":"http","url":"https://c.example/mcp"}')),
+        (1, "exists already", ("add", "files", "other")),
+        (1, "letters, digits", ("add", "a b", "x")),
+        (1, "url", ("add-json", "k", '{"type":"http"}')),
+        (2, "not valid JSON", ("add-json", "k", "{s3cret")),
+        (2, "add --transport http", ("add", "k", "https://a.example/mcp")),
+        (2, "--header needs", ("add", "k", "x", "-H", "s3cret")),
+        (2, "--env needs", ("add", "k", "x", "-e", "s3cret")),
+        (1, "not a scope", ("add", "-s", "team", "k", "x")),
+        (1, "(project, user)", ("remove", "docs")),
+        (0, "from the user configuration", ("remove", "docs", "-s", "user")),
+        (0, "from the project configuration", ("remove", "docs")),
+        (0, "Removed", ("remove", "j")),
+        (1, "there is no MCP server", ("remove", "j")),
+    ]
+    for want, text, args in steps:
+        rc, out, err = w.run("mcp", *args)
+        assert rc == want and text in out + err and "s3cret" not in out + err, (args, rc, out, err)
+        if args[:2] == ("add", "--scope"):
+            assert load(mine)["mcpServers"]["docs"] == {
+                "type": "http", "url": "https://a.example/mcp", "headers": {"Authorization": "Bearer s3cret"}}
+        if args[:2] == ("add", "-s") and rc == 0:
+            assert load(theirs) == {"mcpServers": {"docs": {"type": "sse", "url": "https://b.example/sse"}}}
+    after = load(mine)
+    assert after["projects"][here]["mcpServers"] == {"files": {
+        "type": "stdio", "command": "npx", "args": ["-y", "srv"], "env": {"KEY": "s3cret", "B": "2"}}}
+    assert all(after[k] == v for k, v in before.items()), "other settings: %r" % after
+    rc, out, _ = w.run("mcp", "list")
+    assert "files" in out and "s3cret" not in out, out
+    with open(mine, "w") as f:
+        f.write("{ broken")
+    rc, _, err = w.run("mcp", "add", "k", "x")
+    with open(mine) as f:
+        assert rc == 1 and "not valid" in err and f.read() == "{ broken", err
+
+
+def prompt_with(text):
+    """The message to the model that has this text, once it is there."""
+    for _ in range(1500):
+        for request in list(day.Model.requests):
+            for said in day.user_texts(request):
+                if text in said:
+                    return said
+        time.sleep(0.01)
+    raise AssertionError("never sent: %r; last: %r" % (text, last_prompts()))
+
+
+def test_mcp_in_the_prompt(w):
+    """@server:resource goes along with its text; a server's prompt is a command."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    rc, _, err = w.run("mcp", "add", "box", "--", sys.executable, os.path.join(here, "fixtures", "mcp_test_server.py"),
+                       "--resources", "2", "--prompts", "1")
+    assert rc == 0, err
+    a = w.app("hi")
+    a.see("ANSWER to hi")
+    a.say("read @box:instabox://topic/topic_1, mail me@box:x and @nobody:a:b")
+    sent = prompt_with("mail me@box")
+    a.see("Attached @box:instabox://topic/topic_1 (")
+    assert sent.count("TEXT-OF instabox://topic/topic_1") == 1 and "mail me@box:x and @nobody:a:b" in sent, sent
+    a.say("ask @box:instabox://topic/none")
+    a.see("is not attached: ")
+    a.see("Resource not found")
+    a.say("/mcp__box__prompt_0 two words")
+    prompt_with('prompt prompt_0 says {"topic": "two words"}')
+    a.keys("/box:")
+    a.see("/box:prompt_0 (MCP)")
+    a.keys("\t")
+    a.say("again")
+    prompt_with('"topic": "again"')
+    a.say("/box:none")
+    a.see("Unknown command '/box:none'")
+
+
 if __name__ == "__main__":
     wanted = sys.argv[1:]
     failed = 0

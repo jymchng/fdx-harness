@@ -15,10 +15,12 @@ without one) and JSON-RPC method.
   /oldaway  the older transport, naming an inbox on another host
   /moved    307 to /mcp        /away   307 to /mcp under another host name
   /key      401                /busy   503 twice, then as /mcp
+  /push     as /mcp, with a stream (GET) on which the server speaks by itself
   /big      an answer that never ends  /hang  no answer
 
 The tool "echo" gives back its arguments; {"forget": 1} makes /mcp forget the
-session afterwards, {"sleep": s} waits first.
+session afterwards, {"sleep": s} waits first, {"grow": 1} adds the tool "more"
+and announces it on the stream of /push.
 """
 import json
 import os
@@ -33,6 +35,7 @@ LOCK = threading.Lock()
 STATE = {"sessions": set(), "n": 0, "busy": 2}
 PONG = threading.Event()
 OLD = queue.Queue()
+TOOLS = [{"name": "echo", "description": "gives back its arguments", "inputSchema": {"type": "object"}}]
 
 
 def answer(msg):
@@ -43,11 +46,13 @@ def answer(msg):
         res = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
                "serverInfo": {"name": "http fixture", "version": "1"}}
     elif m == "tools/list":
-        res = {"tools": [{"name": "echo", "description": "gives back its arguments",
-                          "inputSchema": {"type": "object"}}]}
+        res = {"tools": TOOLS}
     elif m == "tools/call":
         a = msg["params"].get("arguments", {})
         time.sleep(a.get("sleep", 0))
+        if a.get("grow"):
+            TOOLS.append(dict(TOOLS[0], name="more"))
+            OLD.put('{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}')
         res = {"content": [{"type": "text", "text": "echo " + json.dumps(a, sort_keys=True)}]}
     else:
         return {"jsonrpc": "2.0", "id": i, "error": {"code": -32601, "message": "no such method"}}
@@ -90,10 +95,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.note("-")
-        if self.path not in ("/old", "/oldaway"):
+        if self.path not in ("/old", "/oldaway", "/push"):
             return self.reply(405)
         self.stream()
-        self.event("/inbox?s=1" if self.path == "/old" else "http://localhost:%d/inbox" % PORT, "endpoint")
+        if self.path != "/push":
+            self.event("/inbox?s=1" if self.path == "/old" else "http://localhost:%d/inbox" % PORT, "endpoint")
         while True:
             try:
                 self.event(OLD.get(timeout=0.5))
