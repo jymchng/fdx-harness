@@ -1,0 +1,30 @@
+● Hi — I'm an fdx agent working in this project.
+
+  On the simulated backend you can ask me to:
+
+  - list the files — inspect the project structure
+  - read @path/file.c — read and outline a file
+  - search term — find text across the project
+  - create notes.txt — create a file (with approval)
+  - add a comment to @src/main.c — edit a file (with approval)
+  - run make — execute a command (with approval)
+  - git status / git diff / git log
+
+  Anything else be
+> please run mkdir made; touch made/a
+· Message queued — the agent reads it after its current step.
+· Message queued — the agent reads it after its current step.
+● I'll run mkdir made; touch made/a in the project directory. This needs your approval.
+⏺ Working  ·
+  ⎿ Running command
+· Auto-approved by accept edits mode.
+⏺ Ran `mkdir made; touch made/a`  ✓
+  ⎿ Running command
+
+● Command output:
+
+  Anything above is the raw command output. Ask me to run a fix if it failed.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ accept edits on (shift+tab to cycle)

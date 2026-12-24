@@ -233,6 +233,36 @@ int main(void) {
     CHECK(perm_rule_matches("Read(./.env)", "read", "./.env"));
     CHECK(!perm_rule_matches("Read(./.env)", "read", "./src/a.c"));
     CHECK(perm_rule_matches("Bash", "run", "anything at all"));
+
+    /* paths: one file, many spellings */
+    static const struct { const char *rule, *tool, *arg; int deny, allow; } PATHS[] = {
+        { "Read(./.env)", "read", ".env", 1, 1 },
+        { "Read(.env)", "read", "sub/.env", 1, 0 },
+        { "Read(**/.env)", "read", ".env", 1, 1 },
+        { "Read(**/.env)", "read", "a/b/.env", 1, 1 },
+        { "Read(./secrets/**)", "read", "x/../secrets/k", 1, 1 },
+        { "Read(./secrets/**)", "list", "secrets", 0, 0 },
+        { "Read(./secrets)", "read", "secrets/a/k", 1, 0 },
+        { "Read(/src/**)", "read", "src/a.c", 1, 1 },
+        { "Read(./src/**)", "read", "src/../k", 0, 0 },
+        { "Read(./src/**)", "read", "srcs/k", 0, 0 },
+        { "Read(.env)", "read", ".envrc", 0, 0 },
+        { "Read(./src)", "grep", "{\"pattern\":\"x\",\"path\":\"src/\"}", 1, 1 },
+        { "Edit(./src/**)", "edit_once", "src/a.c", 1, 1 },
+        { "Edit(./src/**)", "edit_all", "./src/a.c", 1, 1 },
+        { "Edit(./src/**)", "write", "src/a.c", 1, 1 },
+        { "Edit(./src/**)", "delete", "src/a.c", 1, 0 },
+        { "Edit(./src/**)", "read", "src/a.c", 0, 0 },
+    };
+    for (size_t i = 0; i < sizeof PATHS / sizeof PATHS[0]; i++) {
+        const char *rule[] = { PATHS[i].rule };
+        int d = perm_rules_hit(rule, 1, NULL, PATHS[i].tool, PATHS[i].arg);
+        int a = perm_rules_allow(rule, 1, NULL, PATHS[i].tool, PATHS[i].arg);
+        if (d != PATHS[i].deny || a != PATHS[i].allow) {
+            printf("FAIL %s %s %s: deny %d allow %d\n", rule[0], PATHS[i].tool, PATHS[i].arg, d, a);
+            fails++;
+        }
+    }
     CHECK(perm_rule_matches("*", "write", "x"));
     /* the names the model's Edit call runs under */
     CHECK(perm_rule_matches("Edit(locked/*)", "edit_once", "locked/a"));

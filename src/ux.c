@@ -267,7 +267,7 @@ const char *ux_perm_label(UxPermOption o) {
     switch (o) {
         case UX_PERM_YES:         return "Yes";
         case UX_PERM_YES_SESSION: return "Yes, and don't ask again (session)";
-        case UX_PERM_YES_PROJECT: return "Yes, and always allow access to the project directory from this project";
+        case UX_PERM_YES_PROJECT: return "Yes, and don't ask again (this project)";
         case UX_PERM_YES_AUTO:    return "Yes, and switch to auto mode";
         case UX_PERM_NO:          return "No, tell fdx what to do differently (esc)";
         default:                  return "?";
@@ -2185,7 +2185,7 @@ int ux_mode_from_name(const char *name) {
 }
 
 int ux_mode_decide(UxMode m, int is_edit, int destructive) {
-    if (destructive) return UX_DECIDE_ASK;   /* never auto-approved */
+    if (destructive && m != UX_MODE_DONT_ASK) return UX_DECIDE_ASK;   /* never auto-approved */
     switch (m) {
         case UX_MODE_ACCEPT_EDITS: return is_edit ? UX_DECIDE_APPROVE : UX_DECIDE_ASK;
         case UX_MODE_AUTO:

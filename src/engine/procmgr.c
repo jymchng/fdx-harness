@@ -158,7 +158,8 @@ int pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
     p->exit_code = -1;
     sb_init(&p->out);
     m->n++;
-    log_msg(LOG_INFO, "bg proc %d started (agent %s): %s", p->id, p->agent, cmd);
+    /* not the command: it can hold a password */
+    log_msg(LOG_INFO, "bg proc %d started (agent %s)", p->id, p->agent);
     int id = p->id;
     pthread_mutex_unlock(&m->mx);
     return id;

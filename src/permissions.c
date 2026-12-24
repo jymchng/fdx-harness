@@ -5,6 +5,7 @@
 #include "permissions.h"
 #include "shellwords.h"
 #include "util.h"
+#include "ipc/json.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -631,12 +632,21 @@ static int moved_inside(const ShellCmd *c, size_t k, const char *root, const cha
     return 1;
 }
 
+static int is_file_writer(const char *alias) {
+    return !strcmp(alias, "Edit") || !strcmp(alias, "Write") || !strcmp(alias, "Delete");
+}
+
+int perm_writes_protected(const char *tool, const char *target, const char *root) {
+    const char *alias = cc_alias(tool);
+    return alias && is_file_writer(alias) && perm_path_protected(root, target);
+}
+
 int perm_accept_edits(const char *tool, const char *target, const char *root) {
     if (!tool) return 0;
     const char *alias = cc_alias(tool);
     if (!strcmp(tool, "run")) return perm_is_fs_edit_command(target, root);
-    return !strncmp(tool, "edit_", 5) ||
-           (alias && (!strcmp(alias, "Edit") || !strcmp(alias, "Write") || !strcmp(alias, "Delete")));
+    return alias && is_file_writer(alias) && perm_path_inside(root, target) &&
+           !perm_path_protected(root, target);
 }
 
 int perm_is_fs_edit_command(const char *command, const char *root) {
@@ -815,6 +825,7 @@ static const char *cc_alias(const char *tool) {
         strcmp(tool, "fs.search") && strcmp(tool, "fs.stat") && strcmp(tool, "fs.diff"))
         return "Edit";
     if (!strcmp(tool, "read") || !strcmp(tool, "list") || !strcmp(tool, "search") ||
+        !strcmp(tool, "glob") || !strcmp(tool, "grep") ||
         !strncmp(tool, "fs.", 3) || !strncmp(tool, "ci.", 3) ||
         !strcmp(tool, "test.discover"))
         return "Read";
@@ -848,24 +859,143 @@ static int is_command_tool(const char *tool) {
     return alias && !strcmp(alias, "Bash");
 }
 
+static int is_file_tool(const char *tool) {
+    const char *alias = cc_alias(tool);
+    return alias && (is_file_writer(alias) || !strcmp(alias, "Read"));
+}
+
 /* Does the rule name this tool? Its specifier goes to spec. */
 static int rule_for_tool(const char *rule, const char *tool, char *spec, size_t n) {
     char pat[FDX_PERM_RULE_MAX];
-    return rule && tool && config_perm_split(rule, pat, sizeof pat, spec, n) == 0 &&
-           perm_tool_matches(pat, tool);
+    if (!rule || !tool || config_perm_split(rule, pat, sizeof pat, spec, n) != 0) return 0;
+    if (perm_tool_matches(pat, tool)) return 1;
+    /* "Edit" rules are about every tool that changes a file */
+    const char *alias = cc_alias(tool);
+    return alias && is_file_writer(alias) && !strcasecmp(pat, "Edit");
 }
 
 /* "Bash" and "Bash(*)": the rule covers the tool whatever it is given */
 static int spec_is_any(const char *spec) { return strspn(spec, "*") == strlen(spec); }
 
-int perm_rule_matches(const char *rule, const char *tool, const char *arg) {
+/* The path a file tool is asked about. The search tools take a pattern first:
+ * they look at a folder, and leave out files that may not be read. */
+static char *file_tool_path(const char *tool, const char *arg) {
+    if (!strcmp(tool, "glob") || !strcmp(tool, "grep")) {
+        JVal *o = arg && *arg == '{' ? j_parse(arg, strlen(arg)) : NULL;
+        char *path = xstrdup(o ? j_as_str(j_obj_get(o, "path"), ".") : ".");
+        j_free(o);
+        return path;
+    }
+    if (!strcmp(tool, "search") || !strcmp(tool, "fs.search") || !strncmp(tool, "ci.", 3) ||
+        !strcmp(tool, "test.discover")) return xstrdup(".");
+    return xstrdup(arg && *arg ? arg : ".");
+}
+
+/* One path, relative to root when it is inside, against a specifier. `below`:
+ * a name without a slash counts at any depth, and a folder for what is in it. */
+static int spec_hits_path(const char *spec, const char *root, const char *path, int below) {
+    char *home = NULL;
+    const char *abs = NULL;                  /* the pattern as an absolute path */
+    while (!strncmp(spec, "./", 2)) spec += 2;
+    if (!strncmp(spec, "~/", 2)) abs = home = path_join(fs_home_dir(), spec + 2);
+    else if (!strncmp(spec, "//", 2)) abs = spec + 1;
+    else if (spec[0] == '/') abs = spec;
+    char *full = path[0] == '/' || !root ? xstrdup(path) : path_join(root, path);
+    int hit = 0;
+    for (int round = 0; round < 2 && !hit; round++) {
+        /* first below the project, then as an absolute path */
+        const char *pat = round ? abs : spec[0] == '/' && spec[1] != '/' ? spec + 1 : spec;
+        const char *subject = round ? full : path;
+        if (!pat || (!round && (home || !strncmp(spec, "//", 2)))) continue;
+        int any_depth = !strncmp(pat, "**/", 3);
+        int name_only = below && !strchr(spec, '/');
+        hit = glob_match(pat, subject) || (any_depth && glob_match(pat + 3, subject));
+        size_t len = strlen(subject), pl = strlen(pat);
+        /* "secrets", "secrets/" and "secrets/" + "**" all cover the folder */
+        char *folder = xstrndup(pat, pl && pat[pl - 1] == '/' ? pl - 1 : pl);
+        for (size_t at = 0, from = 0; below && !hit && at <= len; at++) {
+            if (at < len && subject[at] != '/') continue;
+            char *head = xstrndup(subject, at);
+            hit = at && (glob_match(folder, head) ||
+                         (any_depth && glob_match(folder + 3, head)) ||
+                         ((name_only || any_depth) &&
+                          glob_match(any_depth ? folder + 3 : folder, head + from)));
+            free(head);
+            from = at + 1;
+        }
+        free(folder);
+    }
+    free(full);
+    free(home);
+    return hit;
+}
+
+/* The path as it was asked for, and the file it leads to once links are
+ * followed (NULL: the same). Relative to root when inside. */
+static void path_spellings(const char *root, const char *path, char **asked, char **leads) {
+    char *norm = path_normalize(path);
+    char rootreal[PATH_MAX], real[PATH_MAX];
+    *leads = NULL;
+    if (root && *root && norm[0] == '/' && path_is_within(root, norm)) {
+        char *rel = xstrdup(strlen(norm) > strlen(root) ? norm + strlen(root) + 1 : ".");
+        free(norm);
+        norm = rel;
+    }
+    *asked = norm;
+    if (!root || !*root || !realpath(root, rootreal)) return;
+    char *full = path[0] == '/' ? xstrdup(path) : path_join(root, path);
+    char *tail = xstrdup("");
+    for (;;) {
+        if (realpath(full, real)) {
+            char *joined = *tail ? path_join(real, tail) : xstrdup(real);
+            const char *rel = !path_is_within(rootreal, joined) ? joined
+                              : strlen(joined) > strlen(rootreal) ? joined + strlen(rootreal) + 1 : ".";
+            if (strcmp(rel, norm)) *leads = xstrdup(rel);
+            free(joined);
+            break;
+        }
+        char *slash = strrchr(full, '/');
+        if (!slash || slash == full) break;
+        char *more = *tail ? path_join(slash + 1, tail) : xstrdup(slash + 1);
+        free(tail);
+        tail = more;
+        *slash = 0;
+    }
+    free(tail);
+    free(full);
+}
+
+/* every: the asked path and the file behind it must both match (allow);
+ * otherwise either is enough (deny, ask) */
+static int spec_hits_file(const char *spec, const char *root, const char *path, int every) {
+    char *asked, *leads;
+    path_spellings(root, path, &asked, &leads);
+    int hit = glob_match(spec, path) || spec_hits_path(spec, root, asked, !every);
+    /* an allowed "a/" + "**" must not cover a/../b */
+    if (every) hit = spec_hits_path(spec, root, asked, 0);
+    if (leads && hit == every) hit = spec_hits_path(spec, root, leads, !every);
+    free(asked);
+    free(leads);
+    return hit;
+}
+
+static int rule_matches(const char *rule, const char *root, const char *tool,
+                        const char *arg, int every) {
     char spec[FDX_PERM_RULE_MAX];
     if (!rule_for_tool(rule, tool, spec, sizeof spec)) return 0;
+    /* leave to edit is not leave to delete */
+    if (every && !strncasecmp(rule, "Edit", 4) && !strcmp(cc_alias(tool) ? cc_alias(tool) : "", "Delete"))
+        return 0;
     if (spec_is_any(spec)) return 1;
-    char *text = invocation_text(tool, arg);
-    int hit = glob_match(spec, text);
+    char *text = is_file_tool(tool) ? file_tool_path(tool, arg) : invocation_text(tool, arg);
+    int hit = is_file_tool(tool) ? spec_hits_file(spec, root, text, every)
+                                 : glob_match(spec, text);
     free(text);
     return hit;
+}
+
+int perm_rule_matches(const char *rule, const char *tool, const char *arg) {
+    return rule_matches(rule, NULL, tool, arg, 0);
 }
 
 /* One command of a line against a deny or ask rule, in every spelling that
@@ -881,10 +1011,40 @@ static int spec_hits_command(const char *spec, const ShellCmd *c) {
     }
 }
 
-int perm_rules_hit(const char *const *rules, size_t n, const char *tool, const char *arg) {
+/* Read and Edit rules also hold for the files a common command names. */
+static int rules_hit_files(const char *const *rules, size_t n, const char *root, const ShellLine *l) {
+    static const char *const READS[] = {
+        "cat", "head", "tail", "sed", "grep", "egrep", "fgrep", "less", "more", "awk", "cp",
+        "mv", "wc", "sort", "uniq", "cut", "diff", "tac", "nl", "od", "xxd", "strings",
+        "base64", "source", ".", NULL
+    };
+    static const char *const WRITES[] = {
+        "tee", "cp", "mv", "rm", "rmdir", "touch", "mkdir", "sed", "truncate", "ln", "chmod", NULL
+    };
+    for (size_t i = 0; i < l->nr; i++)
+        if (!l->r[i].dyn &&
+            perm_rules_hit(rules, n, root, l->r[i].write ? "write" : "read", l->r[i].s)) return 1;
+    for (size_t c = 0; c < l->n; c++) {
+        const ShellCmd *cmd = &l->c[c];
+        size_t k = shell_skip_wrappers(cmd, 1);
+        if (k >= cmd->nw) continue;
+        const char *slash = strrchr(cmd->w[k].s, '/');
+        const char *name = slash ? slash + 1 : cmd->w[k].s;
+        int reads = word_is(name, READS), writes = word_is(name, WRITES);
+        for (size_t w = k + 1; (reads || writes) && w < cmd->nw; w++) {
+            if (cmd->w[w].dyn || cmd->w[w].s[0] == '-' || !cmd->w[w].s[0]) continue;
+            if ((reads && perm_rules_hit(rules, n, root, "read", cmd->w[w].s)) ||
+                (writes && perm_rules_hit(rules, n, root, "write", cmd->w[w].s))) return 1;
+        }
+    }
+    return 0;
+}
+
+int perm_rules_hit(const char *const *rules, size_t n, const char *root, const char *tool,
+                   const char *arg) {
     if (!rules || !tool) return 0;
     int hit = 0;
-    for (size_t i = 0; i < n && !hit; i++) hit = perm_rule_matches(rules[i], tool, arg);
+    for (size_t i = 0; i < n && !hit; i++) hit = rule_matches(rules[i], root, tool, arg, 0);
     if (hit || !is_command_tool(tool)) return hit;
     char *text = invocation_text(tool, arg);
     ShellLine l;
@@ -895,6 +1055,7 @@ int perm_rules_hit(const char *const *rules, size_t n, const char *tool, const c
         if (!rule_for_tool(rules[i], tool, spec, sizeof spec)) continue;
         for (size_t c = 0; c < l.n && !hit; c++) hit = spec_hits_command(spec, &l.c[c]);
     }
+    if (!hit) hit = rules_hit_files(rules, n, root, &l);
     shell_line_free(&l);
     return hit;
 }
@@ -902,7 +1063,11 @@ int perm_rules_hit(const char *const *rules, size_t n, const char *tool, const c
 int perm_rules_allow(const char *const *rules, size_t n, const char *root,
                      const char *tool, const char *arg) {
     if (!rules || !tool) return 0;
-    if (!is_command_tool(tool)) return perm_rules_hit(rules, n, tool, arg);
+    if (!is_command_tool(tool)) {
+        for (size_t i = 0; i < n; i++)
+            if (rule_matches(rules[i], root, tool, arg, 1)) return 1;
+        return 0;
+    }
     char *text = invocation_text(tool, arg);
     char spec[FDX_PERM_RULE_MAX];
     int whole = 0;
@@ -953,11 +1118,18 @@ PermDecision perm_evaluate_in(const Config *cfg, const char *root, const char *t
         const char *rules[FDX_PERM_MAX_RULES];
         size_t n = (size_t)sets[s]->n;
         for (size_t i = 0; i < n; i++) rules[i] = sets[s]->v[i].text;
-        if (s < 2 ? perm_rules_hit(rules, n, tool, arg)
+        if (s < 2 ? perm_rules_hit(rules, n, root, tool, arg)
                   : perm_rules_allow(rules, n, root, tool, arg))
             return result[s];
     }
     return PERM_NONE;
+}
+
+int perm_read_denied(const Config *cfg, const char *root, const char *path) {
+    const char *rules[FDX_PERM_MAX_RULES];
+    size_t n = cfg ? (size_t)cfg->perm_deny.n : 0;
+    for (size_t i = 0; i < n; i++) rules[i] = cfg->perm_deny.v[i].text;
+    return perm_rules_hit(rules, n, root, "read", path);
 }
 
 PermDecision perm_evaluate(const Config *cfg, const char *tool, const char *arg) {
