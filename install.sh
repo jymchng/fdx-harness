@@ -43,8 +43,17 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM HUP
 
 say "Downloading $asset ..."
-curl -fsSL "$base/$asset" -o "$tmp/$asset" ||
-    die "download failed: $base/$asset (is there a release for $os-$arch?)"
+if ! curl -fsSL "$base/$asset" -o "$tmp/$asset"; then
+    [ "$VERSION" = latest ] || die "download failed: $base/$asset (does $VERSION have a file for $os-$arch?)"
+    # The build for this platform may have failed in the latest release:
+    # take the newest one that has it, and say so.
+    url=$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=50" 2>/dev/null |
+        grep -o "https://github.com/$REPO/releases/download/[^/\"]*/$asset" | head -n 1 || true)
+    [ -n "$url" ] || die "no recent release has a file for $os-$arch, or GitHub cannot be reached. Build it from source: https://github.com/$REPO"
+    base=${url%/*}
+    say "The latest release has no $asset; taking ${base##*/} instead"
+    curl -fsSL "$url" -o "$tmp/$asset" || die "download failed: $url"
+fi
 
 # A checksum that is wrong stops here. One that cannot be checked is said:
 # the download itself came over https, so the person decides.

@@ -45,7 +45,9 @@ jobs:
           echo "tag=$next" >> "$GITHUB_OUTPUT"
           echo "releasing $next"
 
-      - name: tag and publish
+      # A draft: "latest", and so the installer, stays with the release before
+      # until `publish` has put the files there.
+      - name: tag, and draft the release
         if: steps.next.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -55,7 +57,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$TAG" -m "fdx $TAG"
           git push origin "$TAG"
-          gh release create "$TAG" --generate-notes --title "$TAG"
+          gh release create "$TAG" --draft --verify-tag --generate-notes --title "$TAG"
 
   binaries:
     needs: patch
@@ -65,11 +67,13 @@ jobs:
         include:
           - os: ubuntu-latest
             asset: linux-x64
+          - os: ubuntu-24.04-arm
+            asset: linux-arm64
           - os: macos-latest
             asset: darwin-arm64
     runs-on: ${{ matrix.os }}
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -84,20 +88,10 @@ jobs:
         with:
           name: fdx-${{ matrix.asset }}
           path: dist/fdx-${{ matrix.asset }}.tar.gz
-      # Linux does not wait for the macOS runner, which can take long to come;
-      # the macOS file goes up in `checksums`, never before its checksum.
-      - name: upload to the release
-        if: matrix.asset == 'linux-x64'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.patch.outputs.tag }}
-        run: |
-          cd dist
-          sha256sum fdx-linux-x64.tar.gz > SHA256SUMS
-          gh release upload "$TAG" SHA256SUMS fdx-linux-x64.tar.gz --clobber
 
-  # SHA256SUMS of every file that was built, also when a platform failed
-  checksums:
+  # Also when a platform failed: the others keep their files. With no file at
+  # all this job fails and the release stays a draft.
+  publish:
     needs: [patch, binaries]
     if: ${{ !cancelled() && needs.patch.outputs.tag != '' }}
     runs-on: ubuntu-latest
@@ -109,7 +103,7 @@ jobs:
           pattern: fdx-*
           merge-multiple: true
           path: files
-      - name: upload SHA256SUMS, then the files
+      - name: upload the files with their checksums, then publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -118,5 +112,5 @@ jobs:
           cd files
           sha256sum *.tar.gz > SHA256SUMS
           cat SHA256SUMS
-          gh release upload "$TAG" SHA256SUMS --clobber
-          gh release upload "$TAG" *.tar.gz --clobber
+          gh release upload "$TAG" SHA256SUMS *.tar.gz --clobber
+          gh release edit "$TAG" --draft=false --latest
