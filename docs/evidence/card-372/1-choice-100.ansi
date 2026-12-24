@@ -1,5 +1,5 @@
-[1m[36m ▟██████▙  [39mfdx 4.0.148[0m
-[1m[36m █  ✻   █  [0m[90msession-864d9835 ✓ · claude-opus-5-5[39m
+[1m[36m ▟██████▙  [39mfdx 4.0.149[0m
+[1m[36m █  ✻   █  [0m[90msession-1ae9ec7e ✓ · claude-opus-5-5[39m
 [1m[36m ▜██████▛  [0;2m[90m/data/workspace/wt/tmp-fdx-372/c1100/proj[0m
 
 [1m> [0mwhat do the notes say
@@ -18,12 +18,12 @@
 
 
 
-
-[90m    [39mlow                              [2m[90meffort · short tasks, fast and cheap[0m
-[90m    [39mmedium                           [2m[90meffort · a balance of cost and care[0m
+[90m    [39mlow                              [2m[90meffort · fast and cheap[0m
+[90m    [39mmedium                           [2m[90meffort · balanced[0m
 [36m  ❯ [1m[39mhigh[0m                             effort · work that needs care
-[90m    [39mxhigh                            [2m[90meffort · long and hard tasks[0m
-    [2m[90mEffort · now medium · ←/→ choose · enter save · s this session only · esc cancel[0m
+[90m    [39mxhigh                            [2m[90meffort · long, hard tasks[0m
+[90m    [39mmax                              [2m[90meffort · this session only[0m
+    [2m[90mnow medium · enter save · s this session only · esc[0m
 [90m────────────────────────────────────────────────────────────────────────────────────────────────────
 [1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
 [90m────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -1,5 +1,5 @@
- ▟██████▙  fdx 4.0.148
- █  ✻   █  session-864d9835 ✓ · claude-opus-5-5
+ ▟██████▙  fdx 4.0.149
+ █  ✻   █  session-1ae9ec7e ✓ · claude-opus-5-5
  ▜██████▛  /data/workspace/wt/tmp-fdx-372/c1100/proj
 
 > what do the notes say
@@ -18,12 +18,12 @@
 
 
 
-
-    low                              effort · short tasks, fast and cheap
-    medium                           effort · a balance of cost and care
+    low                              effort · fast and cheap
+    medium                           effort · balanced
   ❯ high                             effort · work that needs care
-    xhigh                            effort · long and hard tasks
-    Effort · now medium · ←/→ choose · enter save · s this session only · esc cancel
+    xhigh                            effort · long, hard tasks
+    max                              effort · this session only
+    now medium · enter save · s this session only · esc
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────────────────────────

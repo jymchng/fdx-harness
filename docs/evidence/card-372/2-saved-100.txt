@@ -1,5 +1,5 @@
- ▟██████▙  fdx 4.0.148
- █  ✻   █  session-864d9835 ✓ · claude-opus-5-5
+ ▟██████▙  fdx 4.0.149
+ █  ✻   █  session-1ae9ec7e ✓ · claude-opus-5-5
  ▜██████▛  /data/workspace/wt/tmp-fdx-372/c1100/proj
 
 > what do the notes say
