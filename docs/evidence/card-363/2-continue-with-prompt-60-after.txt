@@ -1,0 +1,22 @@
+ ▟██████▙  fdx 4.0.140
+ █  ✻   █  session-f713146b ✓ · stand-in
+ ▜██████▛  /work/proj
+
+> what is in this folder?
+
+● Hello from the stand-in. You said: what is in this folder?
+> and the tests?
+
+● Hello from the stand-in. You said: and the tests?
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
