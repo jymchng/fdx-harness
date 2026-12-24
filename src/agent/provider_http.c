@@ -29,6 +29,7 @@
 #include "compact.h"
 #include "sysprompt.h"
 #include "tool_schema.h"
+#include "json_schema.h"
 #include "../runopts.h"
 #include "../auth.h"
 #include "../ipc/json.h"
@@ -109,6 +110,7 @@ typedef struct {
     char *skills_told;       /* the list of skills as this history has it, or NULL */
     int plan_told;           /* what this history says of plan mode (PlanTold), -1 = not sure */
     const char *turn_model;  /* the model of the running prompt, or NULL */
+    char *structured;        /* the answer to --json-schema, checked, or NULL */
 } HttpCtx;
 
 /* ---- small helpers ---- */
@@ -1753,6 +1755,7 @@ static void refresh_tools(HttpCtx *h, AgentOps *ops) {
     JVal *ntools = tool_schema_build_for(anthropic, h->cfg.print_mode || h->cfg.perm_deny_prompts);
     JVal *mcp = ops->mcp_tools ? ops->mcp_tools(ops->ud) : NULL;
     if (mcp) tool_schema_add_mcp(ntools, mcp, anthropic);
+    if (!h->subagent) tool_schema_add_output(ntools, run_options()->schema, anthropic);
     j_free(mcp);
     char *now = j_dump(ntools);
     pthread_mutex_lock(&h->hx);
@@ -1786,6 +1789,81 @@ static void refresh_system(HttpCtx *h, const char *root) {
     pthread_mutex_unlock(&h->hx);
 }
 
+/* ---- the limits of a run ---- */
+
+static const char *model_now(const HttpCtx *h) {
+    return h->turn_model ? h->turn_model : h->cfg.default_model;
+}
+
+static int priced(const HttpCtx *h, const char *model) {
+    PromptCacheUsage none = { 0 };
+    double usd;
+    return strcmp(usage_price(&h->cfg, h->url, model, &none, &usd), "unknown") != 0;
+}
+
+/* --max-budget-usd, before a request: LIMIT_NOT when it may be made. Without a
+ * price the amount could not be kept, so nothing is asked at all. */
+static TurnLimit budget_limit(const HttpCtx *h, const char *model) {
+    double cap = run_options()->max_budget;
+    if (cap <= 0) return LIMIT_NOT;
+    if (!priced(h, model)) return LIMIT_PRICE;
+    return usage_spent(cap) ? LIMIT_BUDGET : LIMIT_NOT;
+}
+
+#define SCHEMA_TRIES 5
+
+/* The call that gives the answer to --json-schema. */
+static void take_output(HttpCtx *h, const JVal *in, char **out, int *fail) {
+    char why[600] = "the arguments are not a JSON object";
+    *fail = !in || json_schema_check(run_options()->schema, in, why, sizeof why) != 0;
+    if (*fail) {
+        *out = xstrdupf("This does not fit the schema: %s. Call " STRUCTURED_OUTPUT " again.", why);
+        return;
+    }
+    pthread_mutex_lock(&h->hx);
+    free(h->structured);
+    h->structured = j_dump(in);
+    pthread_mutex_unlock(&h->hx);
+    *out = xstrdup("The answer was taken.");
+}
+
+/* The model stopped without having called it. */
+static void ask_output(HttpCtx *h) {
+    static const char ASK[] = "<system-reminder>The answer has to be given with the tool " STRUCTURED_OUTPUT
+                              ". Call it now.</system-reminder>";
+    pthread_mutex_lock(&h->hx);
+    j_arr_add(h->msgs, user_message_content(ASK, h->dialect == PROV_DIALECT_ANTHROPIC));
+    h->hist_gen++;
+    pthread_mutex_unlock(&h->hx);
+}
+
+/* Overloaded, broken or not there: another model may answer. Not the errors
+ * that would meet it too: the limit of an account, a key, a size, a network. */
+static int model_down(const Stream *s, const CurlResult *cr) {
+    if (s->text.len || s->ntool) return 0;
+    if (cr->curl_rc) return 0;
+    return cr->status >= 500 || cr->status == 404 ||
+           (s->error && strstr(s->errmsg.s ? s->errmsg.s : "", "verloaded"));
+}
+
+/* The next model of the chain, for the rest of this prompt. 0: there is none. */
+static int next_model(HttpCtx *h, AgentOps *ops, int *at, const CurlResult *cr) {
+    while (*at < h->cfg.nfallback) {
+        const char *was = model_now(h), *to = h->cfg.fallback[(*at)++];
+        if (!strcmp(to, "default")) to = h->cfg.default_model;
+        if (!strcmp(to, was) || budget_limit(h, to) != LIMIT_NOT) continue;
+        char *note = xstrdupf("\n" FDX_SWITCH_NOTE "%s: %s is %s.)\n", to, was,
+                              cr->status == 404 ? "not available" : "overloaded or out of order");
+        ops->text(ops->ud, note, strlen(note));
+        if (ops->brk) ops->brk(ops->ud);
+        free(note);
+        log_msg(LOG_WARN, "provider %s: HTTP %d from %s, going on with %s", h->cfg.provider, cr->status, was, to);
+        h->turn_model = to;
+        return 1;
+    }
+    return 0;
+}
+
 static int http_run(AgentOps *ops, const char *prompt) {
     HttpCtx *h = ops->prov_ctx;
     if (!h) return -1;
@@ -1802,6 +1880,13 @@ static int http_run(AgentOps *ops, const char *prompt) {
     if (!h->msgs) h->msgs = j_arr();
     const char *root = ops->root ? ops->root : ".";
     h->subagent = ops->subagent;
+    h->turn_model = ops->model;
+    ops->turn_limit = budget_limit(h, model_now(h));
+    if (ops->turn_limit) return -1;
+    pthread_mutex_lock(&h->hx);
+    free(h->structured);
+    h->structured = NULL;
+    pthread_mutex_unlock(&h->hx);
     refresh_system(h, root);
     refresh_tools(h, ops);
     pthread_mutex_lock(&h->hx);
@@ -1812,15 +1897,18 @@ static int http_run(AgentOps *ops, const char *prompt) {
     refresh_system(h, root);
     tell_skills(h, ops, 1);
     tell_plan(h, ops, 1, 0);
-    h->turn_model = ops->model;
 
+    const JVal *schema = h->subagent ? NULL : run_options()->schema;
+    int fallback = 0, tries = 0;
     int max_steps = h->cfg.max_iterations > 0 ? h->cfg.max_iterations : HTTP_MAX_STEPS;
     for (int step = 0; ops->max_turns || step < max_steps; step++) {
         if (ops->cancel && *ops->cancel) return -1;
         if (ops->max_turns && ops->turns >= ops->max_turns) {
-            ops->turn_limit = 1;
+            ops->turn_limit = LIMIT_TURNS;
             return -1;
         }
+        ops->turn_limit = budget_limit(h, model_now(h));
+        if (ops->turn_limit) return -1;
         JVal *req = build_request(h);
         char *payload = j_dump(req);
         j_free(req);
@@ -1842,8 +1930,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
             ops->op(ops->ud, h->dialect == PROV_DIALECT_ANTHROPIC
                               ? "Waiting for the model"
                               : "Waiting for the provider");
-            int rc = stream_request(h, h->turn_model ? h->turn_model : h->cfg.default_model,
-                                    payload, &s, ops->cancel, &cr);
+            int rc = stream_request(h, model_now(h), payload, &s, ops->cancel, &cr);
             if (rc == 0 && (cr.status == 0 ||
                             (cr.status >= 200 && cr.status < 300))) {
                 ok = 1;
@@ -1881,6 +1968,12 @@ static int http_run(AgentOps *ops, const char *prompt) {
         }
         free(payload);
 
+        if ((!ok || s.error) && !(ops->cancel && *ops->cancel) && model_down(&s, &cr) &&
+            next_model(h, ops, &fallback, &cr)) {
+            stream_free(&s);
+            step--;                 /* the chain is short, this ends */
+            continue;
+        }
         if (!ok) {
             if (!(ops->cancel && *ops->cancel))
                 report_failure(ops, &s, &cr);
@@ -1931,13 +2024,21 @@ static int http_run(AgentOps *ops, const char *prompt) {
         if (am) { j_arr_add(h->msgs, am); h->hist_gen++; }
         pthread_mutex_unlock(&h->hx);
 
-        int interrupted = 0, exited = 0;
+        int interrupted = 0, exited = 0, answered = 0;
+        /* the reply that reached the budget is kept, what it asks for is not done */
+        int spent = s.ntool && budget_limit(h, model_now(h)) != LIMIT_NOT;
         JVal *blocks = j_arr();
         for (size_t i = 0; i < s.ntool; i++) {
             char *out = NULL;
             int fail = 1, leaves = !strcmp(s.tools[i].name, "ExitPlanMode");
             if (!interrupted && ops->cancel && *ops->cancel) interrupted = 1;
-            if (!interrupted) {
+            if (schema && !strcmp(s.tools[i].name, STRUCTURED_OUTPUT)) {
+                take_output(h, inputs[i], &out, &fail);
+                answered |= !fail;
+                tries += fail;
+            } else if (spent && !interrupted) {
+                out = xstrdup("Budget limit reached; not executed.");
+            } else if (!interrupted) {
                 ops->input = inputs[i];
                 if (run_tool(ops, s.tools[i].name, inputs[i], &out, &fail) == -2)
                     interrupted = 1;
@@ -1961,6 +2062,12 @@ static int http_run(AgentOps *ops, const char *prompt) {
         stream_free(&s);
 
         if (interrupted || (ops->cancel && *ops->cancel)) return -1;
+        if (answered) return 0;
+        if (schema && !broken && !cut_off) {
+            tries += !had_tools;
+            if (tries >= SCHEMA_TRIES) { ops->turn_limit = LIMIT_SCHEMA; return -1; }
+            if (!had_tools) { ask_output(h); if (ops->brk) ops->brk(ops->ud); continue; }
+        }
         if (!had_tools) {               /* end_turn / stop */
             if (cut_off) {
                 static const char note[] = "\n(The reply was cut off at the output limit.)";
@@ -2041,6 +2148,15 @@ void provider_context_stats(Provider *p, JVal *out) {
     pthread_mutex_unlock(&h->hx);
 }
 
+JVal *provider_structured(Provider *p) {
+    HttpCtx *h = http_ctx(p);
+    if (!h) return NULL;
+    pthread_mutex_lock(&h->hx);
+    JVal *v = h->structured ? j_parse(h->structured, strlen(h->structured)) : NULL;
+    pthread_mutex_unlock(&h->hx);
+    return v;
+}
+
 JVal *provider_usage(Provider *p) {
     HttpCtx *h = http_ctx(p);
     return h ? usage_sum_json(&h->used) : NULL;
@@ -2097,6 +2213,7 @@ static void http_free(Provider *p) {
         free(h->system);
         free(h->system_root);
         free(h->skills_told);
+        free(h->structured);
         free(h);
     }
     free(p);

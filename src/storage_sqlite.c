@@ -73,6 +73,8 @@ void storage_close(void) {
     pthread_mutex_unlock(&MX);
 }
 
+void storage_stop(void) { storage_close(); }     /* without a database every save does nothing */
+
 void storage_flush(void) { /* SQLite writes immediately; nothing to flush */ }
 
 static AgentStatus normalize_status(int st) {

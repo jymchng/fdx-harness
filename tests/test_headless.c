@@ -429,7 +429,7 @@ int main(void) {
     /* ---- 3g3. no option is ignored ---- */
     {
         static const char *const bad[] = {
-            "-p hello --nonsense", "-p hello --max-budget-usd 1",
+            "-p hello --nonsense", "-p hello --restricted",
             "-p hello --safe-mode",
             "-p hello --disallowed-tools 'Bash(rm'",
             "-p hello --input-format stream-json </dev/null",

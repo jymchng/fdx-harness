@@ -518,7 +518,8 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     } else if (!strcmp(method, "agent.context_stats")) {
         if (a && a->prov) {
             provider_context_stats(a->prov, resp);
-            JVal *used = provider_usage(a->prov);
+            JVal *used = provider_usage(a->prov), *structured = provider_structured(a->prov);
+            if (structured) j_obj_set(resp, "structured_output", structured);
             if (used) {
                 j_obj_set(resp, "usage", used);
                 j_obj_set(resp, "total_usage", usage_total_json());
@@ -959,6 +960,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         for (size_t i = 0; i < j_arr_len(mcp); i++)
             if (perm_evaluate(&s->cfg, j_as_str(j_obj_get(j_arr_get(mcp, i), "name"), ""), "") != PERM_DENY)
                 j_arr_add(decl, prompt_cache_clone(j_arr_get(mcp, i)));
+        tool_schema_add_output(decl, run_options()->schema, 1);
         for (size_t i = 0; i < j_arr_len(decl); i++)
             j_arr_add(offered, j_str(j_as_str(j_obj_get(j_arr_get(decl, i), "name"), "")));
         j_free(decl);

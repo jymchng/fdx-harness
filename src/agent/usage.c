@@ -142,6 +142,18 @@ void usage_end(UsageSum *own, const Config *c, const char *url, const char *mode
     pthread_mutex_unlock(&g_mx);
 }
 
+int usage_spent(double cap) {
+    double usd = 0;
+    int unknown = 0;
+    pthread_mutex_lock(&g_mx);
+    for (int i = 0; i < g_n; i++) {
+        usd += g_use[i].usd;
+        unknown |= g_use[i].sum.unreported > 0 || !strcmp(g_use[i].basis, "unknown");
+    }
+    pthread_mutex_unlock(&g_mx);
+    return unknown || usd >= cap;
+}
+
 static int sum_unknown(const UsageSum *s) { return s->unreported > 0 || s->running > 0; }
 
 static void put(JVal *o, const char *key, long long n) { j_obj_set(o, key, j_num((double)n)); }

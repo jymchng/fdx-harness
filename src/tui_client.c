@@ -449,7 +449,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             t->status = tui_status_from_str(j_as_str(j_obj_get(pl, "status"), ""));
             if (!strcmp(ev, "agent.started")) t->turns_begun++;
             t->turns = (int)j_as_long(j_obj_get(pl, "turns"), 0);
-            t->turn_limit = !strcmp(j_as_str(j_obj_get(pl, "reason"), ""), "max_turns");
+            t->turn_limit = (int)j_as_long(j_obj_get(pl, "limit"), 0);
             if (prev != AG_WORKING && t->status == AG_WORKING) {
                 t->turn_started = now_ms();          /* elapsed timer for the status row */
                 t->turn_output_chars = 0;

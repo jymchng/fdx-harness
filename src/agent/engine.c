@@ -19,6 +19,8 @@
 #endif
 #include "agent.h"
 #include "provider.h"
+#include "usage.h"
+#include "../runopts.h"
 #include "tools.h"
 #include "mcp.h"
 #include "events.h"
@@ -814,6 +816,14 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
     if (!e) {
         *fail = 1;
         *out = xstrdup("subagent tools require the execution engine");
+        *outlen = strlen(*out);
+        record_tool_call(c, name, p ? p : "", TI_FAILED, *out);
+        return 0;
+    }
+
+    if (!strcmp(name, "spawn_agent") && run_options()->max_budget > 0 && usage_spent(run_options()->max_budget)) {
+        *fail = 1;
+        *out = xstrdup("Budget limit reached");
         *outlen = strlen(*out);
         record_tool_call(c, name, p ? p : "", TI_FAILED, *out);
         return 0;
@@ -2293,6 +2303,17 @@ static JVal *eng_mcp_tools(void *ud) {
     return arr;
 }
 
+static char *limit_text(const AgentOps *ops) {
+    switch ((TurnLimit)ops->turn_limit) {
+        case LIMIT_BUDGET: return xstrdup("reached the limit of --max-budget-usd");
+        case LIMIT_PRICE:  return xstrdup("--max-budget-usd cannot be kept: the price of the model is not known "
+                                          "(modelPricing in your settings sets it)");
+        case LIMIT_SCHEMA: return xstrdup("the model gave no answer that fits --json-schema");
+        default:           return xstrdupf("reached the limit of %d turn%s (--max-turns)", ops->max_turns,
+                                           ops->max_turns == 1 ? "" : "s");
+    }
+}
+
 /* ---- thread body ---- */
 typedef struct { AgentMgr *mgr; Agent *a; } EngArg;
 
@@ -2418,8 +2439,7 @@ next_prompt:
         st = AG_FAILED;
         if (!c.a->last_error)
             c.a->last_error = c.ops.turn_limit
-                ? xstrdupf("reached the limit of %d turn%s (--max-turns)", c.ops.max_turns,
-                           c.ops.max_turns == 1 ? "" : "s")
+                ? limit_text(&c.ops)
                 : xstrdup("provider error");
         Msg *m = conv_add_activity(&c.a->conv, "Run failed", c.a->last_error, ACT_FAIL);
         eng_unlock(c.a);

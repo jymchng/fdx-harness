@@ -41,7 +41,7 @@ CORE = src/util.c src/runopts.c src/text.c src/conversation.c src/diffutil.c src
        src/agent/provider_registry.c \
        src/agent/provider_http.c \
        src/agent/model_discovery.c \
-       src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/sysprompt.c src/agent/tool_schema.c \
+       src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/sysprompt.c src/agent/tool_schema.c \
        src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.c \
        src/engine/procmgr.c src/engine/codeintel.c src/engine/approvals.c \
        src/engine/hooks.c \
@@ -136,11 +136,11 @@ tests/test_hooks: tests/test_hooks.c src/engine/hooks.c src/util.c src/ipc/json.
 	$(CC) $(CFLAGS) -o $@ tests/test_hooks.c src/engine/hooks.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_provider_retry: tests/test_provider_retry.c src/agent/provider_http.c \
 		src/agent/provider_registry.c src/agent/prompt_cache.c \
-		src/agent/compact.c src/agent/usage.c src/agent/sysprompt.c src/agent/tool_schema.c \
+		src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/sysprompt.c src/agent/tool_schema.c \
 		src/auth.c src/ipc/json.c src/util.c src/runopts.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_provider_retry.c src/agent/provider_http.c \
 		src/agent/provider_registry.c src/agent/prompt_cache.c \
-		src/agent/compact.c src/agent/usage.c src/agent/sysprompt.c src/agent/tool_schema.c \
+		src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/sysprompt.c src/agent/tool_schema.c \
 		src/auth.c src/ipc/json.c src/util.c src/runopts.c src/log.c $(LDLIBS)
 tests/test_auth: tests/test_auth.c src/auth.c src/agent/provider_registry.c \
 		src/ipc/json.c src/util.c
@@ -202,7 +202,7 @@ ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.
 	src/engine/comm.c src/engine/review.c src/engine/integration.c \
 	src/engine/persist.c src/engine/core.c src/engine/orchestrator.c \
 	src/agent/manager.c src/agent/engine.c src/agent/tools.c src/agent/mcp.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
-	src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/sysprompt.c src/agent/tool_schema.c \
+	src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/sysprompt.c src/agent/tool_schema.c \
 	src/util.c src/runopts.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/shellwords.c src/ux.c \
 	src/input.c src/config.c src/events.c src/log.c src/auth.c src/notebook.c src/ipc/json.c src/skills.c $(STORAGE_SRC)
 
@@ -228,12 +228,12 @@ tests/test_background: tests/test_background.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_background.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_plan_mode: tests/test_plan_mode.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_plan_mode.c $(ENGINE_CORE) $(LDLIBS)
-tests/test_prompt_cache: tests/test_prompt_cache.c src/agent/prompt_cache.c src/agent/usage.c src/ipc/json.c src/util.c src/log.c
-	$(CC) $(CFLAGS) -o $@ tests/test_prompt_cache.c src/agent/prompt_cache.c src/agent/usage.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
+tests/test_prompt_cache: tests/test_prompt_cache.c src/agent/prompt_cache.c src/agent/usage.c src/agent/json_schema.c src/ipc/json.c src/util.c src/log.c
+	$(CC) $(CFLAGS) -o $@ tests/test_prompt_cache.c src/agent/prompt_cache.c src/agent/usage.c src/agent/json_schema.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 tests/test_notebook: tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
-tests/test_cli: tests/test_cli.c src/cli.c src/ux.c src/conversation.c src/text.c src/util.c src/runopts.c src/ipc/json.c
-	$(CC) $(CFLAGS) -o $@ tests/test_cli.c src/cli.c src/ux.c src/conversation.c src/text.c src/util.c src/runopts.c src/ipc/json.c $(LDLIBS)
+tests/test_cli: tests/test_cli.c src/cli.c src/agent/json_schema.c src/ux.c src/conversation.c src/text.c src/util.c src/runopts.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_cli.c src/cli.c src/agent/json_schema.c src/ux.c src/conversation.c src/text.c src/util.c src/runopts.c src/ipc/json.c $(LDLIBS)
 tests/test_trust: tests/test_trust.c src/trust.c src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_trust.c src/trust.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 IPC_NOJSON = src/ipc/framing.c src/ipc/socket.c src/ipc/server.c \
@@ -326,7 +326,7 @@ FUZZ_SECONDS ?= 20
 FUZZ_SEED    ?= 1
 FUZZ_FMT  = src/ipc/json.c src/util.c src/log.c
 FUZZ_CONF = src/config.c src/engine/hooks.c src/ux.c src/text.c src/permissions.c src/shellwords.c
-FUZZ_HTTP = src/agent/provider_registry.c src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c \
+FUZZ_HTTP = src/agent/provider_registry.c src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c \
 	src/agent/sysprompt.c src/agent/tool_schema.c src/auth.c
 FUZZ = json sse ipc mcp config keys shell
 

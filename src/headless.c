@@ -64,7 +64,12 @@ typedef struct {
     unsigned uuid_seq;
     int shared;              /* the session ran before: it is not ours to stop */
     JVal *used;              /* tokens of the main agent up to the last result, or NULL */
-    int limited;             /* the last turn ended at --max-turns */
+    int limited;             /* the last turn ended at a limit that is per prompt */
+    const char *error;       /* why this turn ended, for "errors", or NULL */
+    JVal *structured;        /* the answer to --json-schema of this turn, or NULL */
+    int part;                /* --include-partial-messages: messages of this turn begun, */
+    int part_open;           /* the last of them is not closed */
+    size_t part_len;         /* and how much of it has been given out */
     int out_lost;            /* nobody can read the output any more */
     char session_id[FDX_SESSION_ID_LEN + 1];
     char *allow[HEADLESS_MAX_RULES]; size_t nallow;
@@ -251,6 +256,93 @@ static void emit_init(Run *r) {
     out_line(r, o);
 }
 
+/* One Anthropic stream event. Takes `event`. */
+static void emit_part(Run *r, JVal *event) {
+    JVal *o = j_obj();
+    j_obj_set(o, "type", j_str("stream_event"));
+    j_obj_set(o, "event", event);
+    j_obj_set(o, "parent_tool_use_id", j_null());
+    j_obj_set(o, "session_id", j_str(r->session_id));
+    char u[48];
+    uuid_for(r, u, sizeof u);
+    j_obj_set(o, "uuid", j_str(u));
+    out_line(r, o);
+}
+
+static JVal *part_event(const char *type, int block) {
+    JVal *e = j_obj();
+    j_obj_set(e, "type", j_str(type));
+    if (block) j_obj_set(e, "index", j_num(0));
+    return e;
+}
+
+static void part_close(Run *r) {
+    if (!r->part_open) return;
+    r->part_open = 0;
+    emit_part(r, part_event("content_block_stop", 1));
+    emit_part(r, part_event("message_stop", 0));
+}
+
+/* Gives out what is new of message `idx` (from 1) of this turn. Only whole
+ * characters; `last`: nothing more comes. */
+static void part_text(Run *r, int idx, const char *text, int last) {
+    if (!r->o->partial || !text || idx < r->part) return;
+    if (idx > r->part) {
+        if (!*text) return;
+        part_close(r);
+        r->part = idx;
+        r->part_len = 0;
+        r->part_open = 1;
+        JVal *e = part_event("message_start", 0), *m = j_obj(), *b = j_obj();
+        char mid[64];
+        snprintf(mid, sizeof mid, "msg_%s_%d", r->session_id, idx);
+        j_obj_set(m, "id", j_str(mid));
+        j_obj_set(m, "type", j_str("message"));
+        j_obj_set(m, "role", j_str("assistant"));
+        j_obj_set(m, "model", j_str(model_name(r)));
+        j_obj_set(m, "content", j_arr());
+        j_obj_set(e, "message", m);
+        emit_part(r, e);
+        e = part_event("content_block_start", 1);
+        j_obj_set(b, "type", j_str("text"));
+        j_obj_set(b, "text", j_str(""));
+        j_obj_set(e, "content_block", b);
+        emit_part(r, e);
+    }
+    size_t n = strlen(text);
+    if (!last) {                    /* the rest of a character may be on its way */
+        size_t k = n;
+        while (k && n - k < 3 && ((unsigned char)text[k - 1] & 0xc0) == 0x80) k--;
+        if (k && (unsigned char)text[k - 1] >= 0xc0) n = k - 1;
+    }
+    if (r->part_open && n > r->part_len) {
+        JVal *e = part_event("content_block_delta", 1), *d = j_obj();
+        char *s = xstrndup(text + r->part_len, n - r->part_len);
+        j_obj_set(d, "type", j_str("text_delta"));
+        j_obj_set(d, "text", j_str(s));
+        j_obj_set(e, "delta", d);
+        emit_part(r, e);
+        free(s);
+        r->part_len = n;
+    }
+    if (last) part_close(r);
+}
+
+/* The messages of this turn as far as they have come. */
+static void part_pump(Run *r, size_t base) {
+    if (!r->o->partial) return;
+    int idx = 0;
+    const char *text = NULL;
+    for (size_t i = base; i < r->t->conv.n; i++) {
+        const Msg *m = r->t->conv.msgs[i];
+        if (m->type != MSG_AGENT) continue;
+        if (text && idx >= r->part) part_text(r, idx, text, 1);
+        idx++;
+        text = m->text;
+    }
+    if (text) part_text(r, idx, text, 0);
+}
+
 static void emit_assistant(Run *r, const char *text, int idx) {
     if (!r->stream_out || !text || !*text) return;
     JVal *msg = j_obj();
@@ -323,6 +415,13 @@ static void emit_result(Run *r, const char *subtype, const char *text,
     j_obj_set(o, "is_error", j_bool(is_error));
     j_obj_set(o, "permissionMode", j_str(ux_mode_ipc_name(r->mode)));
     add_usage(r, o);
+    if (r->structured) j_obj_set(o, "structured_output", r->structured);
+    r->structured = NULL;
+    if (r->error) {
+        JVal *errors = j_arr();
+        j_arr_add(errors, j_str(r->error));
+        j_obj_set(o, "errors", errors);
+    }
     j_obj_set(o, "num_turns", j_num(num_turns));
     j_obj_set(o, "duration_ms", j_num((double)(now_ms() - r->started)));
     JVal *pd = j_arr();
@@ -433,6 +532,7 @@ static void add_answer(Sb *sb, const char *text, int *after_tool) {
     const char *p = text ? text : "";
     while (*p == '\n') p++;
     if (!*p || !strncmp(p, FDX_COMPACT_NOTE, sizeof FDX_COMPACT_NOTE - 1)) return;
+    if (!strncmp(p, FDX_SWITCH_NOTE, sizeof FDX_SWITCH_NOTE - 1)) return;
     if (*after_tool) sb_clear(sb);
     *after_tool = 0;
     if (sb->len) sb_add(sb, "\n\n");
@@ -478,7 +578,8 @@ static char *collect_answer(Run *r, size_t base) {
             if (strcmp(type, "agent")) continue;
             const char *text = j_as_str(j_obj_get(m, "text"), "");
             add_answer(&last, text, &after_tool);
-            emit_assistant(r, text, ++idx);
+            part_text(r, ++idx, text, 1);
+            emit_assistant(r, text, idx);
         }
         j_free(hist);
         if (!last.s) sb_add(&last, "");
@@ -493,6 +594,8 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
     size_t base = t->conv.n;
     int queued = 0;
     unsigned begun = t->turns_begun;
+    r->part = r->part_open = 0;
+    r->error = NULL;
     t->status = AG_IDLE;             /* the end of an earlier turn is not the end of this one */
     int send_rc = tui_send(t, prompt, NULL, &queued);
 
@@ -506,6 +609,7 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
         while (now_ms() < deadline) {
             if (g_interrupted) { interrupted = 1; tui_interrupt(t); break; }
             if (tui_pump(t, HEADLESS_PUMP_MS) && !limit) deadline = now_ms() + HEADLESS_SILENCE_MS;
+            part_pump(r, base);
             /* the reader of the pipe has gone */
             if (poll(&out, 1, 0) > 0 && (out.revents & (POLLERR | POLLHUP))) {
                 r->out_lost = 1;
@@ -573,13 +677,37 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
                     : r->out_lost ? "nothing reads the output any more"
                     : interrupted ? "interrupted"
                     : NULL;
-    r->limited = failed && send_rc == 0 && t->turn_limit;
+    TurnLimit hit = failed && send_rc == 0 ? (TurnLimit)t->turn_limit : LIMIT_NOT;
+    r->limited = hit == LIMIT_TURNS || hit == LIMIT_SCHEMA;
     if (t->turns > 0) turn_no = t->turns;       /* as documented: the answers of the model */
-    if (r->limited) {
-        fprintf(stderr, "fdx: reached --max-turns (%d)\n", r->o->max_turns);
-        emit_result(r, "error_max_turns", "", 1, turn_no);
+    if (hit != LIMIT_NOT) {
+        static const char *const SUBTYPE[] = {
+            [LIMIT_TURNS] = "error_max_turns", [LIMIT_BUDGET] = "error_max_budget_usd",
+            [LIMIT_PRICE] = "error_during_execution", [LIMIT_SCHEMA] = "error_max_structured_output_retries",
+        };
+        char text[200];
+        if (hit == LIMIT_TURNS) snprintf(text, sizeof text, "reached --max-turns (%d)", r->o->max_turns);
+        else if (hit == LIMIT_BUDGET) snprintf(text, sizeof text, "reached --max-budget-usd (%g)", run_options()->max_budget);
+        else if (hit == LIMIT_SCHEMA) snprintf(text, sizeof text, "the model gave no answer that fits --json-schema");
+        else snprintf(text, sizeof text, "--max-budget-usd cannot be kept: the price of %s is not known; "
+                      "set it with modelPricing in your settings", model_name(r));
+        fprintf(stderr, "fdx: %s\n", text);
+        r->error = text;
+        emit_result(r, SUBTYPE[hit], "", 1, turn_no);
+        r->error = NULL;
         free(answer);
         return 1;
+    }
+    if (done && run_options()->schema) {
+        JVal *stats = tui_context_stats(t);
+        r->structured = j_obj_take(stats, "structured_output");
+        j_free(stats);
+        /* nobody reads the text beside it, but a script may read the text */
+        if (r->structured && (!*answer || !strcmp(r->o->format, "text"))) {
+            free(answer);
+            answer = j_dump(r->structured);
+        }
+        if (!strcmp(r->o->format, "text")) { j_free(r->structured); r->structured = NULL; }
     }
     if (why) fprintf(stderr, "fdx: %s\n", why);
 
@@ -654,7 +782,7 @@ static int open_session(Run *r, SessionManager *mgr) {
         src = smgr_id_from_text(r->project, o->session_id, want);
         r->shared = src == SMGR_OK && session_lives(mgr, want);
         if (src == SMGR_OK) src = smgr_start_id(mgr, r->project, NULL, want, id);
-        if (src == SMGR_OK) smgr_note_uuid(r->project, id, o->session_id);
+        if (src == SMGR_OK && !run_options()->no_save) smgr_note_uuid(r->project, id, o->session_id);
     } else {
         src = smgr_create(mgr, r->project, NULL, id);
     }
@@ -905,7 +1033,7 @@ int headless_main(const char *project, const char *prompt_arg,
         char sock[700] = "";
         smgr_socket_path(&mgr, r.session_id, sock, sizeof sock);
         if (tui_rename(r.t, sock, opts->name) != 0 ||
-            smgr_rename_persisted(r.project, r.session_id, opts->name) != 0)
+            (!run_options()->no_save && smgr_rename_persisted(r.project, r.session_id, opts->name) != 0))
             fprintf(stderr, "fdx: warning: the session could not be named\n");
     }
 

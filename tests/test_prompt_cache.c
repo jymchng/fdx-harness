@@ -3,6 +3,7 @@
  * usage parsing per dialect and stable-prefix hashing. */
 #include "../src/agent/prompt_cache.h"
 #include "../src/agent/usage.h"
+#include "../src/agent/json_schema.h"
 #include "../src/ipc/json.h"
 
 #include <stdio.h>
@@ -357,10 +358,69 @@ static void test_sums(void) {
     j_free(t);
 }
 
+/* ---- --json-schema ---- */
+
+static int schema_ok(const char *schema) {
+    char why[600];
+    JVal *s = j_parse(schema, strlen(schema));
+    int rc = json_schema_valid(s, why, sizeof why);
+    j_free(s);
+    return rc == 0;
+}
+
+static int value_ok(const char *schema, const char *value) {
+    char why[600];
+    JVal *s = P(schema), *v = P(value);
+    CHECK(schema_ok(schema));
+    int rc = json_schema_check(s, v, why, sizeof why);
+    j_free(s);
+    j_free(v);
+    return rc == 0;
+}
+
+static void test_json_schema(void) {
+    static const struct { const char *schema, *good, *bad; } T[] = {
+        { "{\"type\":\"integer\"}", "3", "3.5" },
+        { "{\"type\":[\"string\",\"null\"]}", "null", "1" },
+        { "{\"enum\":[\"a\",{\"b\":[1]}]}", "{\"b\":[1]}", "{\"b\":[2]}" },
+        { "{\"const\":\"a\"}", "\"a\"", "\"b\"" },
+        { "{\"required\":[\"a\"]}", "{\"a\":null}", "{}" },
+        { "{\"properties\":{\"a\":{\"type\":\"string\"}},\"additionalProperties\":false}", "{\"a\":\"\"}", "{\"b\":1}" },
+        { "{\"additionalProperties\":{\"type\":\"number\"}}", "{\"a\":1}", "{\"a\":\"1\"}" },
+        { "{\"items\":{\"type\":\"string\"},\"minItems\":1,\"maxItems\":2}", "[\"a\"]", "[\"a\",1]" },
+        { "{\"minItems\":1}", "[1]", "[]" },
+        { "{\"uniqueItems\":true}", "[1,2]", "[{\"a\":1},{\"a\":1}]" },
+        { "{\"minLength\":2,\"maxLength\":3}", "\"\xc3\xa9\xc3\xa9\xc3\xa9\"", "\"\xc3\xa9\"" },
+        { "{\"exclusiveMinimum\":0,\"maximum\":5}", "5", "0" },
+        { "{\"multipleOf\":0.1}", "0.3", "0.35" },
+        { "{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"null\"}]}", "null", "1" },
+        { "{\"oneOf\":[{\"minimum\":1},{\"minimum\":5}]}", "2", "6" },
+        { "{\"allOf\":[{\"minimum\":1},{\"maximum\":5}]}", "2", "6" },
+        { "{\"not\":{\"type\":\"string\"}}", "1", "\"a\"" },
+        { "{\"$defs\":{\"n\":{\"properties\":{\"next\":{\"$ref\":\"#/$defs/n\"}},\"required\":[\"v\"]}},\"$ref\":\"#/$defs/n\"}",
+          "{\"v\":1,\"next\":{\"v\":2}}", "{\"v\":1,\"next\":{}}" },
+        /* an annotation; and a schema that never ends fits nothing, also under "not" */
+        { "{\"format\":\"email\",\"type\":\"string\"}", "\"x\"", "1" },
+        { "{\"properties\":{\"a\":{\"not\":{\"$ref\":\"#/properties/a\"}}}}", "{}", "{\"a\":1}" },
+    };
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        if (!value_ok(T[i].schema, T[i].good)) { fails++; fprintf(stderr, "FAIL %s refuses %s\n", T[i].schema, T[i].good); }
+        if (value_ok(T[i].schema, T[i].bad)) { fails++; fprintf(stderr, "FAIL %s takes %s\n", T[i].schema, T[i].bad); }
+    }
+    static const char *const WRONG[] = {
+        "3", "{\"type\":\"text\"}", "{\"type\":[]}", "{\"enum\":[]}", "{\"required\":[1]}", "{\"properties\":[]}",
+        "{\"minItems\":-1}", "{\"minimum\":\"1\"}", "{\"multipleOf\":0}", "{\"anyOf\":[]}", "{\"items\":{\"type\":1}}",
+        "{\"$ref\":\"#/nowhere\"}", "{\"$ref\":\"http://example.com/a\"}", "{\"pattern\":\"a\"}",
+    };
+    for (size_t i = 0; i < sizeof WRONG / sizeof *WRONG; i++)
+        if (schema_ok(WRONG[i])) { fails++; fprintf(stderr, "FAIL %s is a schema\n", WRONG[i]); }
+}
+
 int main(void) {
     test_usage_merge();
     test_prices();
     test_sums();
+    test_json_schema();
     test_breakpoints_tools_system_messages();
     test_breakpoints_single_and_short();
     test_system_string_normalised();

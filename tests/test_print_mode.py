@@ -62,6 +62,7 @@ class World:
             json.dump(settings or {}, f)
         self.calls, self.sub, self.requests = [], [], []
         self.start, self.end = {"input_tokens": 1, "output_tokens": 1}, {"output_tokens": 2}   # usage
+        self.down = {}                      # model -> HTTP status it answers with
         world = self
 
         class Model(http.server.BaseHTTPRequestHandler):
@@ -71,6 +72,13 @@ class World:
             def do_POST(self):
                 d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 world.requests.append(d)
+                if d["model"] in world.down:
+                    out = json.dumps({"type": "error", "error": {"type": "e", "message": "not today"}}).encode()
+                    self.send_response(world.down[d["model"]])
+                    self.send_header("content-length", str(len(out)))
+                    self.end_headers()
+                    self.wfile.write(out)
+                    return
                 self.answer(world.next_call(d["messages"]))
 
             def answer(self, call):
@@ -394,6 +402,121 @@ def test_init():
         check(first["model"] == "x" and first["tools"] == offered, "%s, offered: %s" % (first, offered))
         check(("mcp__w__touch" in first["tools"]) == (not flags), "%s: %s" % (flags, first))
         check({s["name"]: s["status"] for s in first["mcp_servers"]} == {"w": "connected", "gone": "failed"}, "%s" % first)
+    w.close()
+
+
+SCHEMA = json.dumps({"type": "object", "properties": {"n": {"type": "integer", "minimum": 1}}, "required": ["n"],
+                     "additionalProperties": False})
+
+
+def test_schema():
+    """The answer comes through a tool whose input is the schema, and is checked."""
+    w = World()
+    good, bad = ("StructuredOutput", {"n": 3}), ("StructuredOutput", {"n": 0})
+    r = w.run("--output-format", "json", "--json-schema", SCHEMA, calls=[EDIT, bad, good])
+    out = json.loads(r.stdout)
+    tool = [t for t in w.requests[0]["tools"] if t["name"] == "StructuredOutput"]
+    check(r.returncode == 0 and out["structured_output"] == {"n": 3} and out["subtype"] == "success", repr(r))
+    check(tool and tool[0]["input_schema"] == json.loads(SCHEMA) and len(w.requests) == 3, "tool: %s" % tool)
+    check("/n: must be at least 1" in w.results(), "the reason: " + w.results())
+    r = w.run("--json-schema", SCHEMA, "--tools", "", calls=[good])
+    check(r.returncode == 0 and json.loads(r.stdout) == {"n": 3}, "as text: %r" % r)
+    r = w.run("--output-format", "json", "--json-schema", SCHEMA)
+    out = json.loads(r.stdout)
+    check(r.returncode == 1 and out["subtype"] == "error_max_structured_output_retries" and out["is_error"] and
+          "structured_output" not in out and out["errors"] and len(w.requests) == 5, "never given: %r" % r)
+    line = json.dumps({"type": "user", "message": {"role": "user", "content": "go"}}) + "\n"
+    r = w.run("--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", SCHEMA, calls=[good],
+              stdin=line * 2)
+    lines = [json.loads(x) for x in r.stdout.splitlines()]
+    check([x["structured_output"] for x in lines if x["type"] == "result"] == [{"n": 3}] * 2, "two turns: %r" % r)
+    check("StructuredOutput" in lines[0]["tools"], "init: %s" % lines[0])
+    w.calls, w.requests = [], []
+    for wrong in ("{", "[]", "3", '{"type":"object","properties":{"a":{"type":"text"}}}', '{"type":"array"}',
+                  '{"type":"object","properties":{"a":{"$ref":"#/$defs/a"}}}', '{"type":"object","required":"a"}'):
+        r = w.run("--json-schema", wrong)
+        check(r.returncode == 2 and "--json-schema is not a valid JSON Schema: " in r.stderr and not w.requests,
+              "%s: %r" % (wrong, r))
+    w.close()
+
+
+def test_budget():
+    """Each answer costs 0.00021 here. The one that reaches the amount is the last, and its calls are not made."""
+    w = World(PRICES)
+    r = w.run("--output-format", "json", "--max-budget-usd", "0.0004", "--allowed-tools", "Write,Bash,Edit",
+              calls=[("Bash", {"command": "mkdir one"}), WRITE, WRITE])
+    out = json.loads(r.stdout)
+    check(r.returncode == 1 and out["subtype"] == "error_max_budget_usd" and out["is_error"], repr(r))
+    check(near(out["total_cost_usd"], 0.00042) and "--max-budget-usd" in out["errors"][0], "%s" % out)
+    check(os.path.isdir(w.proj + "/one") and not w.written() and len(w.requests) == 2, "calls after the limit")
+    r = w.run("--output-format", "json", "--max-budget-usd", "0.0001")
+    check(r.returncode == 0 and json.loads(r.stdout)["result"] == "done", "a complete answer: %r" % r)
+    w.close()
+    w = World()
+    r = w.run("--output-format", "json", "--max-budget-usd", "5")
+    check(r.returncode == 1 and not w.requests and "modelPricing" in json.loads(r.stdout)["errors"][0], "no price: %r" % r)
+    for wrong in ("0", "-1", "x", "nan", "1x"):
+        r = w.run("--max-budget-usd=" + wrong)
+        check(r.returncode == 2 and "--max-budget-usd" in r.stderr and not w.requests, "%s: %r" % (wrong, r))
+    w.close()
+
+
+def test_fallback():
+    """Another model answers when the first is overloaded or gone, for this prompt only."""
+    line = json.dumps({"type": "user", "message": {"role": "user", "content": "go"}}) + "\n"
+    for status, flags, settings, tried in ((529, ("--fallback-model", "x,z,y"), None, ["x"] * 3 + ["z"] * 3 + ["y"]),
+                                           (404, (), {"fallbackModel": ["y"]}, ["x", "y"]),
+                                           (404, ("--fallback-model", "y"), {"fallbackModel": ["q"]}, ["x", "y"])):
+        w = World(settings)
+        w.down = {"x": status, "z": status}
+        r = w.run("--output-format", "json", *flags)
+        out = json.loads(r.stdout)
+        check(r.returncode == 0 and out["result"] == "done" and "y" in out["modelUsage"], "%d: %r" % (status, r))
+        check([q["model"] for q in w.requests] == tried, "%d: %s" % (status, [q["model"] for q in w.requests]))
+        w.close()
+    w = World()
+    w.down = {"x": 404}
+    w.run("--input-format", "stream-json", "--output-format", "stream-json", "--fallback-model", "y", calls=[EDIT],
+          stdin=line * 2)
+    check([q["model"] for q in w.requests] == ["x", "y", "y"] * 2, "two prompts: %s" % [q["model"] for q in w.requests])
+    w.down = {"x": 401}
+    r = w.run("--output-format", "json", "--fallback-model", "y")
+    check(json.loads(r.stdout)["is_error"] and len(w.requests) == 1, "a wrong key: %r" % r)
+    w.close()
+
+
+def test_partial():
+    w = World()
+    r = w.run("--output-format", "stream-json", "--verbose", "--include-partial-messages", calls=[EDIT])
+    lines = [json.loads(x) for x in r.stdout.splitlines()]
+    events = [x["event"] for x in lines if x["type"] == "stream_event"]
+    check([e["type"] for e in events] == ["message_start", "content_block_start", "content_block_delta",
+                                          "content_block_stop", "message_stop"], "%s" % events)
+    check("".join(e["delta"]["text"] for e in events if "delta" in e) == "done", "%s" % events)
+    check([x["type"] for x in lines][-2:] == ["assistant", "result"], "order: %r" % r)
+    r = w.run("--include-partial-messages")
+    check(r.returncode == 2 and "stream-json" in r.stderr, repr(r))
+    w.close()
+
+
+def test_not_saved():
+    def kept(w, word):
+        found = []
+        for d, _, files in os.walk(w.home):
+            for name in files:
+                with open(os.path.join(d, name), "rb") as f:
+                    if word.encode() in f.read():
+                        found.append(name)
+        return found
+    w = World()
+    r = w.run("--no-session-persistence", "--name", "N-AME", stdin="FIRST-WORD")
+    check(r.returncode == 0 and not kept(w, "FIRST-WORD") and not kept(w, "N-AME"), "%s %r" % (kept(w, "FIRST-WORD"), r))
+    r = w.run("--continue")
+    check(r.returncode == 1 and "no saved conversation" in r.stderr, "it can be resumed: %r" % r)
+    w.run(stdin="SECOND-WORD")
+    r = w.run("--continue", "--no-session-persistence", stdin="THIRD-WORD")
+    check(r.returncode == 0 and "SECOND-WORD" in json.dumps(w.requests[0]), "it reads what was saved: %r" % r)
+    check(kept(w, "SECOND-WORD") and not kept(w, "THIRD-WORD"), "THIRD-WORD in %s" % kept(w, "THIRD-WORD"))
     w.close()
 
 

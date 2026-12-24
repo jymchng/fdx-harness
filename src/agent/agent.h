@@ -95,7 +95,7 @@ typedef struct Agent {
     char *last_error;
     int max_turns;         /* --max-turns of the prompt, 0 = none (guarded by mx) */
     int turns;             /* answers of the model to the last prompt */
-    int turn_limit;        /* that prompt ended at max_turns */
+    int turn_limit;        /* the limit that ended that prompt (TurnLimit) */
 
     /* ---- execution engine extensions (Phase 3) ---- */
     char *root;            /* workspace root override (NULL = project root) */

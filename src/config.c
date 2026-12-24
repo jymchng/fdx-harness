@@ -744,6 +744,18 @@ static void settings_apply_permissions(Config *c, JVal *o, int source) {
     }
 }
 
+/* The last list given is the whole chain: files do not add to each other. */
+static void settings_apply_fallback(Config *c, const JVal *list) {
+    if (!list || list->t != J_ARR) return;
+    c->nfallback = 0;
+    for (size_t i = 0; i < list->n && c->nfallback < FDX_MAX_FALLBACK; i++) {
+        const char *name = j_as_str(list->items[i], "");
+        int seen = !*name || strlen(name) >= sizeof c->fallback[0];
+        for (int k = 0; k < c->nfallback; k++) seen |= !strcmp(c->fallback[k], name);
+        if (!seen) snprintf(c->fallback[c->nfallback++], sizeof c->fallback[0], "%s", name);
+    }
+}
+
 /* 0, or -1 when a rate is missing or no price */
 static int rates_read(const JVal *o, double usd[RATE_COUNT]) {
     static const char *const NAMES[RATE_COUNT] = { "input", "output", "cacheRead", "cacheWrite5m" };
@@ -786,6 +798,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     if (!o || o->t != J_OBJ) return;
     if (c->permissions_only || c->restrict_only) { settings_apply_permissions(c, o, source); return; }
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
+    settings_apply_fallback(c, j_obj_get(o, "fallbackModel"));
     if (!from_project) settings_apply_pricing(c, j_obj_get(o, "modelPricing"));
     const char *model = j_as_str(j_obj_get(o, "model"), "");
     if (model[0]) set_text(c->default_model, sizeof c->default_model, "model", model);
@@ -920,7 +933,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->project_held = 0;
     c->perm_disable_auto = c->perm_deny_prompts = c->perm_block_reads = c->perm_block_writes = 0;
     c->sandbox_enabled = c->sandbox_required = 0;
-    c->nunread = c->nrates = 0;
+    c->nunread = c->nrates = c->nfallback = 0;
     c->rate_multiplier = 0;
     char user[1024] = "", proj[1024] = "", local[1024] = "";
     char *home = fs_home_dir();
@@ -950,6 +963,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     settings_load_file(c, explicit, PERM_SRC_ENV, HOOK_SRC_EXPLICIT);
     settings_apply_obj(c, (JVal *)run->settings, PERM_SRC_FLAG, HOOK_SRC_EXPLICIT);
     settings_note_unread(c, run->settings, "--settings");
+    settings_apply_fallback(c, run->fallback);
     if (run->bare) hooks_init(&c->hooks);
     if (c->permissions_only) return;
     /* environment variables keep their per-key precedence (Claude: a paired

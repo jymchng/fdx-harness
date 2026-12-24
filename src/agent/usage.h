@@ -29,6 +29,10 @@ void usage_begin(UsageSum *own, const Config *c, const char *url, const char *mo
 void usage_end(UsageSum *own, const Config *c, const char *url, const char *model,
                const PromptCacheUsage *u, int answered, long ms);
 
+/* Has this process spent `cap` USD? Also yes when a request was made whose
+ * cost is not known: then nobody can say that it has not. */
+int usage_spent(double cap);
+
 /* {input_tokens, output_tokens, cache_creation_input_tokens,
  *  cache_read_input_tokens, unknown} */
 JVal *usage_sum_json(const UsageSum *s);

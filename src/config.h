@@ -92,6 +92,7 @@ typedef struct UnreadSetting {
 /* What a model costs, in USD per million tokens ("modelPricing"). */
 enum { RATE_INPUT, RATE_OUTPUT, RATE_CACHE_READ, RATE_CACHE_WRITE, RATE_COUNT };
 #define FDX_MAX_RATES 32
+#define FDX_MAX_FALLBACK 3        /* as documented, further ones are ignored */
 typedef struct {
     char model[128];
     double usd[RATE_COUNT];
@@ -210,6 +211,8 @@ typedef struct Config {
     int print_mode;                /* the session of an `fdx -p`: nobody to ask */
     int skill_shell_off;           /* disableSkillShellExecution */
     int skill_desc_max;            /* skillListingMaxDescChars, 0 = 1536 */
+    int nfallback;                 /* fallbackModel / --fallback-model */
+    char fallback[FDX_MAX_FALLBACK][64];   /* "default" is written out */
     int nrates;                    /* modelPricing.overrides */
     ModelRate rates[FDX_MAX_RATES];
     double rate_multiplier;        /* modelPricing.multiplier, 0 = 1 */
