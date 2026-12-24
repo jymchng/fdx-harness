@@ -3123,7 +3123,8 @@ void ui_render(App *ap) {
     }
 
     /* notices live above the input, never on top of it */
-    draw_toasts(ap, H - footer - input_rows - status_rows);
+    ap->toast_y = H - footer - input_rows - rules - status_rows;
+    draw_toasts(ap, ap->toast_y);
     draw_footer(ap, H - footer);
     term_flip();
 }

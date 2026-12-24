@@ -385,6 +385,13 @@ def test_mcp_in_the_prompt(w):
     rc, _, err = w.run("mcp", "add", "box", "--", sys.executable, os.path.join(here, "fixtures", "mcp_test_server.py"),
                        "--resources", "2", "--prompts", "1")
     assert rc == 0, err
+    rc, _, err = w.run("mcp", "add", "box-mcp", "--", sys.executable,
+                       os.path.join(here, "fixtures", "mcp_test_server.py"), "--prompts", "1")
+    assert rc == 0, err
+    skill = os.path.join(w.proj, ".fdx", "skills", "old-trust")
+    os.makedirs(skill)
+    with open(os.path.join(skill, "SKILL.md"), "w") as f:
+        f.write("---\nname: old-trust\ndescription: another one\n---\nWRONG-SKILL\n")
     a = w.app("hi")
     a.see("ANSWER to hi")
     a.say("read @box:instabox://topic/topic_1, mail me@box:x and @nobody:a:b")
@@ -401,8 +408,17 @@ def test_mcp_in_the_prompt(w):
     a.keys("\t")
     a.say("again")
     prompt_with('"topic": "again"')
+    # a command that is typed out wins over a prompt and a skill with its name inside
+    a.say("/mcp")
+    a.see("box-mcp [local] connected")
+    a.keys("/mcp")
+    a.see("/box-mcp:prompt_0 (MCP)")
+    a.keys("\x15")
     a.say("/box:none")
     a.see("Unknown command '/box:none'")
+    a.say("/trust")
+    a.see("Workspace trust")
+    assert not any("WRONG-SKILL" in str(r) for r in day.Model.requests)
 
 
 if __name__ == "__main__":

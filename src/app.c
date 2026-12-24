@@ -7051,7 +7051,7 @@ static void dispatch(App *ap, Key *k) {
         int x = (int)(k->cp & 0xffff), y = (int)(k->cp >> 16);
         ap->mouse_press_x = x;
         ap->mouse_press_y = y;
-        int idx = ux_toast_hit(&ap->toasts, x, y, term_h() - 1, term_w());
+        int idx = ux_toast_hit(&ap->toasts, x, y, ap->toast_y, term_w());
         if (idx < 0) {
             /* popup/menu/picker rows (commands, files, mentions, models) */
             if (ap->popup.kind != POPUP_NONE) {

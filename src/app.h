@@ -255,6 +255,7 @@ typedef struct {
     int conv_hit_y[256];       /* conversation rows -> flattened line index */
     int conv_hit_line[256];
     int conv_hit_n;
+    int toast_y;                     /* the notices are in the rows above this one */
     UxYankRing yank;           /* copied blocks/links, most recent first */
     Sb pane_copy;              /* text of the current pane for Alt+C */
     UxSelection sel;           /* visual selection over sel_text */
