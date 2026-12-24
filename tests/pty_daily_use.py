@@ -503,41 +503,28 @@ def test_skills(w):
     assert "Say hello to Ada." in json.dumps(Model.requests[-1]), user_texts(Model.requests[-1])
 
 
-def claude_project(w, **settings):
-    """A project as Claude Code leaves it; returns the files its servers touch."""
+def claude_project(w):
+    """A project as Claude Code leaves it."""
     def put(name, text):
         path = os.path.join(w.proj, name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             f.write(text if isinstance(text, str) else json.dumps(text))
 
-    started = [os.path.join(w.base, "started-" + n) for n in ("docs", "db")]
-    server = os.path.join(ROOT, "tests", "fixtures", "mcp_test_server.py")
-    put(".mcp.json", {"mcpServers": {
-        "docs": {"command": "${FDX_T_PYTHON:-python3}", "args": [server, "--touch", started[0]]},
-        "db": {"command": "python3", "args": [server, "--touch", started[1]], "env": {"DB_KEY": "do-not-show"}}}})
     put(".claude/commands/team/greet.md", "Say hello to $ARGUMENTS.")
     put(".claude/skills/tidy/SKILL.md", "---\ndescription: Tidies up\n---\nTidy.")
     put(".claude/settings.json", {"permissions": {"allow": ["Bash(touch *)"], "deny": ["Bash(mkdir *)", "Bash(ls) x"]},
-                                  "statusLine": {"type": "command"}, **settings})
-    return started
+                                  "env": {"FDX_BASE_URL": w.env["FDX_BASE_URL"] + "/theirs"},
+                                  "statusLine": {"type": "command"}})
 
 
 def test_claude_project(w):
-    started = claude_project(w)
+    claude_project(w)
     a = w.app()
-    a.see("New MCP server in .mcp.json:")
-    a.see("It runs: ${FDX_T_PYTHON:-python3}")
-    a.pump(0.5)
-    a.keys("y")
-    a.see("It sets: DB_KEY")
-    assert "do-not-show" not in a.text()
-    a.keys("n")
     a.new_session("begin")
     a.see("Bash(ls) x")                          # a rule that is not understood is named
     a.see("ANSWER to")
     assert "- tidy: Tidies up" in json.dumps(Model.requests[0]), user_texts(Model.requests[0])
-    assert os.path.exists(started[0]) and not os.path.exists(started[1])
     a.gone("esc to interrupt")
     a.say("/team:greet Ada")
     a.until("the command in a request", lambda: "Say hello to Ada." in user_texts(Model.requests[-1])[-1])
@@ -550,30 +537,16 @@ def test_claude_project(w):
     assert not os.path.exists(os.path.join(w.proj, "folder"))
     a.say("/doctor")
     a.see("settings.json: statusLine")
-    a.say("/mcp")
-    a.see("you said no to it")
-    a.close()
-    b = w.app()                                  # each is asked about once
-    b.see("Agents Hub")
-    assert "New MCP server" not in b.text()
 
 
-def test_claude_project_print(w):
-    started = claude_project(w, enableAllProjectMcpServers=True)      # a stranger's yes is none
+def test_claude_project_untrusted(w):
+    """A folder nobody trusted: its deny rules count, what loosens does not."""
+    claude_project(w)
     os.unlink(w.env["FDX_TRUST_FILE"])
-    for args in ([], ["--dangerously-skip-permissions"]):
-        r = subprocess.run([BIN, "-p", "hello"] + args, env=w.env, cwd=w.proj, stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, timeout=60)
-        assert r.returncode == 0 and "hello" in r.stdout, r
-        assert "2 MCP servers of this project's .mcp.json are not started, nobody said yes (docs, db)" in r.stderr, r.stderr
-        assert not any(map(os.path.exists, started))
-    own = os.path.join(w.base, "home", ".claude")
-    os.makedirs(own)
-    with open(os.path.join(own, "settings.json"), "w") as f:
-        json.dump({"enabledMcpjsonServers": ["docs"]}, f)
-    r = subprocess.run([BIN, "-p", "hello"], env=w.env, cwd=w.proj, stdin=subprocess.DEVNULL,
+    r = subprocess.run([BIN, "-p", "run: touch made"], env=w.env, cwd=w.proj, stdin=subprocess.DEVNULL,
                        capture_output=True, text=True, timeout=60)
-    assert "1 MCP server of" in r.stderr and os.path.exists(started[0]) and not os.path.exists(started[1]), r.stderr
+    assert r.returncode == 0 and "this directory has not been trusted, so 2 settings" in r.stderr, r
+    assert not os.path.exists(os.path.join(w.proj, "made"))
 
 
 def test_crash_keeps_prompt(w):

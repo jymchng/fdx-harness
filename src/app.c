@@ -2940,10 +2940,6 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
     if (rules->claude_unused[0])
         sb_addf(b, "\n· no effect in fdx, from Claude Code's settings:\n%.*s",
                 (int)strlen(rules->claude_unused) - 1, rules->claude_unused);
-    Sb servers; sb_init(&servers);
-    if (project && mcp_waiting(project, &servers))
-        sb_addf(b, "\n✗ MCP servers of .mcp.json that wait for your yes (start fdx in the project): %s", servers.s);
-    sb_free(&servers);
     Sb unread; sb_init(&unread);
     if (config_unread_report(rules, &unread))
         sb_addf(b, "\n✗ settings that restrict something and have no effect in fdx:\n%.*s",
@@ -3284,8 +3280,9 @@ static void cmd_mcp(App *ap, const char *arg) {
             int disabled = j_as_bool(j_obj_get(s, "disabled"), 0);
             int alive = j_as_bool(j_obj_get(s, "alive"), 0);
             int init = j_as_bool(j_obj_get(s, "initialized"), 0);
-            const char *why = j_as_str(j_obj_get(s, "why"), "disabled");
-            const char *state = disabled ? why
+            const char *state = j_as_bool(j_obj_get(s, "pending"), 0) ? "pending approval"
+                              : j_as_bool(j_obj_get(s, "rejected"), 0) ? "rejected"
+                              : disabled ? "disabled"
                               : alive ? (init ? "connected" : "starting")
                               : "disconnected";
             sb_addf(&b, "\n%s [%s] %s · %ld tools · %ld resources · %ld prompts\n", name, scope,
@@ -5897,7 +5894,7 @@ static void resume_restore(App *ap) {
     StoredSession *s = &ap->resume_v[ap->resume_idx[ap->resume_sel]];
     if (ap->start_fork) {
         char copy[FDX_SESSION_ID_LEN + 1];
-        int rc = smgr_fork(ap->root, s->id, ap->start_id, copy);
+        int rc = smgr_fork(ap->root, s->id, ap->root, ap->start_id, copy);
         if (rc != SMGR_OK) {
             snprintf(ap->resume_note, sizeof ap->resume_note, "%s", smgr_strerror(rc));
             ap->dirty = 1;

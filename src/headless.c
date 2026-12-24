@@ -57,6 +57,7 @@ typedef struct { char *tool; char *target; } Denial;
 typedef struct {
     const HeadlessOpts *o;
     const char *project;
+    const char *from;            /* where the conversation to resume is */
     UxMode mode;            /* the permission mode in force, which the session has too */
     TuiSession *t;
     int stream_out;
@@ -597,7 +598,7 @@ static int open_session(Run *r, SessionManager *mgr) {
     if (o->resume_id || o->continue_latest) {
         char from[FDX_SESSION_ID_LEN + 1] = "";
         if (o->resume_id) {
-            src = smgr_find_ref(mgr, r->project, o->resume_id, from);
+            src = smgr_find_ref(mgr, r->from, o->resume_id, from);
             unknown = src == SMGR_ERR_NOTFOUND;      /* no id, and nobody's name */
         } else {
             StoredSession *v = NULL;
@@ -614,7 +615,7 @@ static int open_session(Run *r, SessionManager *mgr) {
         }
         if (src == SMGR_OK && o->fork) {
             char copy[FDX_SESSION_ID_LEN + 1];
-            src = smgr_fork(r->project, from, o->session_id, copy);
+            src = smgr_fork(r->from, from, r->project, o->session_id, copy);
             if (src == SMGR_OK) epersist_copy_terms(r->project, from, copy);
             memcpy(from, copy, sizeof from);
         }
@@ -794,7 +795,40 @@ int headless_main(const char *project, const char *prompt_arg,
         rules_free(r.deny, r.ndeny);
         return 1;
     }
+    char launch[PATH_MAX], home[PATH_MAX];
+    snprintf(launch, sizeof launch, "%s", proj);
+    snprintf(home, sizeof home, "%s", proj);
+    if (opts->resume_id) {
+        /* an id works from any folder: the settings, the trust and the tools
+         * are then those of the session's own */
+        Config none;
+        SessionManager look;
+        config_load(&none, NULL);
+        int rc = smgr_init(&look, &none);
+        if (rc == SMGR_OK) {
+            rc = smgr_locate(&look, launch, opts->resume_id, home, sizeof home);
+            smgr_free(&look);
+        }
+        if (rc == SMGR_ERR_NOTFOUND) {
+            fprintf(stderr, "No conversation found with session ID: %s\n", opts->resume_id);
+            free(prompt);
+            rules_free(r.allow, r.nallow);
+            rules_free(r.deny, r.ndeny);
+            return 1;
+        }
+        if (opts->fork) {
+            /* the copy works here */
+        } else if (fs_is_dir(home)) {
+            snprintf(proj, sizeof proj, "%s", home);
+            if (strcmp(proj, launch))
+                fprintf(stderr, "fdx: the session works in its own folder, %s\n", proj);
+        } else if (smgr_bring(home, opts->resume_id, launch) == SMGR_OK) {
+            fprintf(stderr, "fdx: the session's folder %s is gone; it goes on in %s\n", home, launch);
+            snprintf(home, sizeof home, "%s", launch);
+        }
+    }
     r.project = proj;
+    r.from = home;
 
     /* ---- runtime + session ---- */
     Config cfg;
@@ -821,19 +855,20 @@ int headless_main(const char *project, const char *prompt_arg,
             fprintf(stderr, "fdx: %d hook%s of this project %s not run (%s): it is not trusted; see `fdx trust grant`\n",
                     ph.n, ph.n == 1 ? "" : "s", ph.n == 1 ? "does" : "do", ph.files);
         sb_free(&has);
-        Sb servers; sb_init(&servers);
-        int nwait = mcp_waiting(proj, &servers);
-        if (nwait)
-            fprintf(stderr, "fdx: %d MCP server%s of this project's .mcp.json %s not started, nobody said yes (%s): "
-                            "start fdx here, or name %s under \"enabledMcpjsonServers\" in your own settings\n",
-                    nwait, nwait == 1 ? "" : "s", nwait == 1 ? "is" : "are", servers.s, nwait == 1 ? "it" : "them");
-        sb_free(&servers);
         if (!trusted && eff.project_held)
             fprintf(stderr, "fdx: warning: this directory has not been trusted, so %d setting%s "
                             "in its own files (allow rules, permission mode, hook trust) "
                             "%s not used; see `fdx trust grant`\n",
                     eff.project_held, eff.project_held == 1 ? "" : "s",
                     eff.project_held == 1 ? "is" : "are");
+        char *unasked = mcp_unasked(proj, !trusted);
+        if (unasked && trusted)
+            fprintf(stderr, "fdx: warning: MCP servers of this project that you have not approved "
+                            "start without a question: %s\n", unasked);
+        else if (unasked)
+            fprintf(stderr, "fdx: warning: not started from .mcp.json: %s (this directory has not "
+                            "been trusted; see `fdx trust grant`)\n", unasked);
+        free(unasked);
         r.mode = run_mode(opts, &eff);
         Sb bad; sb_init(&bad);
         if (perm_rules_report(&eff, &bad))

@@ -14,6 +14,7 @@
 #include "skills.h"
 #include "ux.h"
 #include "agent/agent.h"
+#include "agent/mcp.h"
 #include "agent/provider.h"
 #include "session/manager.h"
 #include "session/actions.h"
@@ -22,11 +23,12 @@
 
 /* The questions of ST_TRUST: the folder, the hooks of a folder that was trusted
  * before this covered them, one server of its .mcp.json */
-enum { TRUST_ASK_FOLDER = 0, TRUST_ASK_HOOKS, TRUST_ASK_SERVER };
+enum { TRUST_ASK_FOLDER = 0, TRUST_ASK_HOOKS };
 
 typedef enum {
     ST_CONVERSATION,
     ST_TRUST,              /* workspace trust prompt (first run in a directory) */
+    ST_MCP_ASK,            /* approve a server of the project's .mcp.json */
     ST_TRUST_MANAGER,      /* trusted directories: revoke/reset (settings view) */
     ST_AGENTS_HUB,
     ST_TEAM,               /* in-session agents panel (PRD 15.1) */
@@ -198,9 +200,11 @@ typedef struct {
     int hub_sel;
     int trust_sel;                   /* workspace trust prompt: 0 = exit, 1 = trust */
     int trust_ask;                   /* what it asks about */
-    const McpServerCfg *trust_server;   /* TRUST_ASK_SERVER: which one of .mcp.json */
     ProjectHooks trust_ph;           /* what the question says about them */
     int trust_declined;              /* the user declined the trust prompt */
+    const McpServerCfg *mcp_ask;     /* the project's server in question */
+    char *mcp_ask_others;            /* names of those that .mcp.json has besides, or NULL */
+    int mcp_ask_sel;                 /* 0 = no, 1 = yes, 2 = yes to those as well */
     int trust_parent_found;          /* an ancestor is trusted (never inherited) */
     char trust_parent[1024];         /* nearest trusted ancestor, for the explanation */
     char **trust_v;                  /* trust manager: trusted directories (owned) */

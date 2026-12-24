@@ -1,13 +1,13 @@
- ▟██████▙  fdx 4.0.145
- █  ✻   █  session-fc3206eb ✓ · stand-in
- ▜██████▛  /home/user/proj
+ ▟██████▙  fdx 4.0.146
+ █  ✻   █  session-462f0a3b ✓ · stand-in
+ ▜██████▛  /tmp/demo/proj
 
-> begin
+> remember alpha
 
-● Hello from the stand-in. You said: begin
-· Skills (2):
-  /tidy (project) - Tidies up
-  /team:greet (project) - Say hello to $ARGUMENTS.
+● ANSWER to remember alpha
+> and then?
+
+● ANSWER to and then?
 
 
 

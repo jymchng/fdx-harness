@@ -31,8 +31,7 @@ static int canonical(const char *project, char *out, size_t n) {
     return 0;
 }
 
-/* The file: {"version":1, "trusted":[...], "hooks":[...], "hooksOff":[...],
- * "mcpServers":{dir:{"yes":[names],"no":[names]}}}.
+/* The file: {"version":1, "trusted":[...], "hooks":[...], "hooksOff":[...]}.
  * An fdx from before trust covered hooks reads "trusted" and nothing else, and
  * drops the other lists when it writes: then the question comes again. What a
  * later fdx adds stays. Returns NULL only when there is no path. */
@@ -161,52 +160,6 @@ int trust_hooks(const char *project) {
     return on;
 }
 
-int trust_mcp(const char *project, const char *server) {
-    char want[PATH_MAX];
-    if (canonical(project, want, sizeof want) != 0) return TRUST_MCP_NOT_ASKED;
-    JVal *root = load();
-    const JVal *said = listed(root, "trusted", want) ? j_obj_get(j_obj_get(root, "mcpServers"), want) : NULL;
-    int a = listed(said, "no", server) ? TRUST_MCP_NO
-          : listed(said, "yes", server) || listed(said, "yes", "*") ? TRUST_MCP_YES : TRUST_MCP_NOT_ASKED;
-    j_free(root);
-    return a;
-}
-
-/* Write what is said about the servers of one directory; NULL forgets it. */
-static int save_mcp(JVal *root, const char *dir, JVal *said) {
-    JVal *all = j_obj_take(root, "mcpServers");
-    if (!all || all->t != J_OBJ) { j_free(all); all = j_obj(); }
-    if (said) j_obj_set(all, dir, said);
-    else j_free(j_obj_take(all, dir));
-    j_obj_set(root, "mcpServers", all);
-    return save(root);
-}
-
-int trust_set_mcp(const char *project, const char *server, int yes) {
-    char want[PATH_MAX];
-    if (canonical(project, want, sizeof want) != 0) return -1;
-    JVal *root = load();
-    int rc = -1;
-    if (listed(root, "trusted", want)) {
-        JVal *said = j_obj_take(j_obj_get(root, "mcpServers"), want);
-        if (!said || said->t != J_OBJ) { j_free(said); said = j_obj(); }
-        put(said, "yes", server, yes);
-        put(said, "no", server, !yes);
-        rc = save_mcp(root, want, said);
-    }
-    j_free(root);
-    return rc;
-}
-
-int trust_reset_mcp(const char *project) {
-    char want[PATH_MAX];
-    if (canonical(project, want, sizeof want) != 0) return -1;
-    JVal *root = load();
-    int rc = root ? save_mcp(root, want, NULL) : -1;
-    j_free(root);
-    return rc;
-}
-
 static int change(const char *project, int trusted, int hooks) {
     char want[PATH_MAX];
     if (canonical(project, want, sizeof want) != 0) return -1;
@@ -216,7 +169,6 @@ static int change(const char *project, int trusted, int hooks) {
     put(root, "trusted", want, trusted);
     put(root, "hooks", want, trusted && hooks);
     put(root, "hooksOff", want, trusted && !hooks);
-    if (!trusted) j_free(j_obj_take(j_obj_get(root, "mcpServers"), want));
     char *after = j_dump(root);
     int rc = strcmp(before, after) ? save(root) : 0;    /* 0: already as wanted */
     free(before);

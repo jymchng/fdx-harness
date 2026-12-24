@@ -124,18 +124,6 @@ int main(void) {
     CHECK(trust_hooks(dirA) == TRUST_HOOKS_NOT_ASKED && trust_is_trusted(dirA) == 0);
     CHECK(trust_set(dirB, 1) == 0 && has(path, "\"later\""));
 
-    /* the servers of .mcp.json: one answer each, for this project alone */
-    CHECK(trust_set(dirA, 0) == 0 && trust_set_mcp(dirA, "db", 1) != 0);
-    CHECK(trust_set(dirA, 1) == 0 && trust_mcp(dirA, "db") == TRUST_MCP_NOT_ASKED);
-    CHECK(trust_set_mcp(dirA, "db", 1) == 0 && trust_set_mcp(dirA, "web", 0) == 0);
-    CHECK(trust_mcp(dirA, "db") == TRUST_MCP_YES && trust_mcp(dirA, "web") == TRUST_MCP_NO);
-    CHECK(trust_mcp(dirA, "new") == TRUST_MCP_NOT_ASKED && trust_mcp(dirB, "db") == TRUST_MCP_NOT_ASKED);
-    CHECK(trust_set_mcp(dirA, "*", 1) == 0);
-    CHECK(trust_mcp(dirA, "new") == TRUST_MCP_YES && trust_mcp(dirA, "web") == TRUST_MCP_NO);
-    CHECK(trust_reset_mcp(dirA) == 0 && trust_mcp(dirA, "db") == TRUST_MCP_NOT_ASKED);
-    CHECK(trust_set_mcp(dirA, "db", 1) == 0 && trust_set(dirA, 0) == 0 && trust_set(dirA, 1) == 0);
-    CHECK(trust_mcp(dirA, "db") == TRUST_MCP_NOT_ASKED);        /* taken back with the trust */
-
     unlink(path);
     rmdir(dirA); rmdir(dirB);
     if (fails) { fprintf(stderr, "%d check(s) failed\n", fails); return 1; }

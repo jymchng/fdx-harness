@@ -1,27 +1,27 @@
-[1m[36m ▟██████▙  [39mfdx 4.0.145[0m
-[1m[36m █  ✻   █  [0m[90msession-fc3206eb ✓ · stand-in[39m
-[1m[36m ▜██████▛  [0;2m[90m/home/user/proj[0m
+[1m[36m ▟██████▙  [39mfdx 4.0.146[0m
+[1m[36m █  ✻   █  [0m[90msession-65cfc8b9 ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/tmp/demo/proj[0m
 
-[1m> [0mbegin
+[1m> [0mhello
 
-[1m[36m● [0mHello from the stand-in. You said: begin
-[2m[90m· Skills (2):[0m
-[2m[90m  /tidy (project) - Tidies up[0m
-[2m[90m  /team:greet (project) - Say hello to $ARGUMENTS.[0m
+[1m[36m● [0mANSWER to hello
+[2m[90m· MCP servers: 2 · 3 tools · 0 resources · 0 prompts[0m
 [2m[90m  [0m
-[2m[90m· MCP servers: 2 · 2 tools · 0 resources · 0 prompts[0m
-[2m[90m  [0m
-[2m[90m  docs [project] connected · 2 tools · 0 resources · 0 prompts[0m
-[2m[90m  command: ${PYTHON:-python3} docs.py --tools 2[0m
+[2m[90m  docs [project] connected · 3 tools · 0 resources · 0 prompts[0m
+[2m[90m  command: python3 /src/fdx/tests/fixtures/mcp_test_server.py --touch[0m
+[2m[90m  /tmp/demo/started-docs[0m
 [2m[90m  tool mcp__docs__tool_0 - test tool 0 env=[0m
 [2m[90m  tool mcp__docs__tool_1 - test tool 1 env=[0m
+[2m[90m  tool mcp__docs__tool_2 - test tool 2 env=[0m
 [2m[90m  [0m
-[2m[90m  db [project] you said no to it; `fdx mcp reset-project-choices` asks again · 0 tools · 0 resources
-  · 0 prompts[0m
-[2m[90m  command: python3 db.py --url ${DB_URL}[0m
+[2m[90m  search [project] pending approval · 0 tools · 0 resources · 0 prompts[0m
+[2m[90m  command: python3 /src/fdx/tests/fixtures/mcp_test_server.py --touch[0m
+[2m[90m  /tmp/demo/started-search[0m
 [2m[90m  [0m
 [2m[90m  /mcp reconnect|disable|enable <server> · disable/enable persist to .fdx/settings.local.json[0m
 [2m[90m  (FDX_MCP_PERSIST=0 = this session only).[0m
+
+
 
 
 [90m────────────────────────────────────────────────────────────────────────────────────────────────────
