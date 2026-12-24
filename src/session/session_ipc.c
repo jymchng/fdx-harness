@@ -560,10 +560,15 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                     ok = 0; j_free(resp); resp = NULL;
                     respond_error(cl, rid, "unsupported", "provider keeps no compactable history");
                 } else if (j_as_bool(j_obj_get(resp, "compacted"), 0)) {
-                    agent_set_summary(a, j_as_str(j_obj_get(resp, "summary"), ""),
-                                      (int)j_as_long(j_obj_get(resp, "from_message"), 0));
-                    agent_hooks_post_compact(&s->mgr, NULL, "manual",
-                                             j_as_str(j_obj_get(resp, "summary"), ""));
+                    const char *summary = j_as_str(j_obj_get(resp, "summary"), "");
+                    agent_set_summary(a, summary, (int)j_as_long(j_obj_get(resp, "from_message"), 0));
+                    sagent_notice(s, FDX_COMPACTED_NOTE, summary);
+                    JVal *evpl = j_obj();
+                    j_obj_set(evpl, "text", j_str(FDX_COMPACTED_NOTE));
+                    j_obj_set(evpl, "detail", j_str(summary));
+                    sess_publish(s, "agent.compacted", evpl);
+                    j_obj_set(resp, "noted", j_bool(1));
+                    agent_hooks_post_compact(&s->mgr, NULL, "manual", summary);
                 }
                 free(all);
             }
