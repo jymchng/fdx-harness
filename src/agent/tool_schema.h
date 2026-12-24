@@ -13,6 +13,10 @@
  * [{type:"function", function:{name, description, parameters}}] (OpenAI). */
 JVal *tool_schema_build(int anthropic);
 
+/* The same for a session of `fdx -p`: without the tools that need a person to
+ * answer (AskUserQuestion, ExitPlanMode). */
+JVal *tool_schema_build_for(int anthropic, int print_mode);
+
 /* Check a model-supplied argument object against the declaration: required
  * arguments must be present and typed values must have the declared type.
  * Returns 0 when valid, -1 with a message for the model otherwise. */

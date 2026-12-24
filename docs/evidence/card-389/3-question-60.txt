@@ -1,0 +1,30 @@
+✻ fdx / Permission Required
+ Question
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Database: Which database should the service use?
+ 1. SQLite - one file, no server
+ 2. PostgreSQL - for many writers
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ answer: █
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                            notices paused
+                            ! session-7b318323 needs input
+
+  type your answer · enter to send · esc to cancel

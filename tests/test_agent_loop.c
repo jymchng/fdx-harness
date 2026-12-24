@@ -1277,6 +1277,122 @@ static void test_edit_rules(int anthropic) {
     free(dir);
 }
 
+/* A valid value for one property of a tool's schema. */
+static JVal *sample(const JVal *spec) {
+    const char *type = j_as_str(j_obj_get(spec, "type"), "");
+    JVal *en = j_obj_get(spec, "enum"), *props = j_obj_get(spec, "properties");
+    if (en) return prompt_cache_clone(j_arr_get(en, 0));
+    if (!strcmp(type, "integer") || !strcmp(type, "number")) return j_num(1);
+    if (!strcmp(type, "boolean")) return j_bool(0);
+    if (!strcmp(type, "string")) return j_str("x");
+    if (!strcmp(type, "array")) {
+        JVal *l = j_arr();
+        j_arr_add(l, sample(j_obj_get(spec, "items")));
+        return l;
+    }
+    JVal *o = j_obj();
+    CHECK(!strcmp(type, "object"));
+    for (size_t i = 0; props && i < props->n; i++)
+        j_obj_set(o, props->keys[i], sample(props->items[i]));
+    return o;
+}
+
+/* Every tool that is offered can be called: each goes through the provider
+ * with arguments made from its own schema, so a new one is tested by itself. */
+static void test_every_tool(int anthropic) {
+    fprintf(stderr, "-- every offered tool, %s\n", anthropic ? "anthropic" : "openai");
+    JVal *decls = tool_schema_build(anthropic), *step = j_arr(), *steps = j_arr();
+    size_t n = j_arr_len(decls);
+    CHECK(n > 15);
+    for (size_t i = 0; i < n; i++) {
+        const JVal *d = j_arr_get(decls, i);
+        if (!anthropic) d = j_obj_get(d, "function");
+        JVal *call = j_arr();
+        j_arr_add(call, j_str(j_as_str(j_obj_get(d, "name"), "")));
+        j_arr_add(call, sample(j_obj_get(d, anthropic ? "input_schema" : "parameters")));
+        j_arr_add(step, call);
+    }
+    j_arr_add(steps, step);
+    char *json = j_dump(steps), *prompt = xstrdupf("MOCK_STEPS=%s", json);
+    Run r;
+    run_init(&r, anthropic);
+    /* nothing leaves this machine */
+    CHECK(config_perm_add(&r.cfg.perm_deny, "WebFetch", PERM_SRC_RUNTIME) == 0);
+    CHECK(config_perm_add(&r.cfg.perm_deny, "WebSearch", PERM_SRC_RUNTIME) == 0);
+    run_open(&r);
+    drain_requests();
+    run_prompt(&r, prompt, 1, NULL);
+    JVal *req = check_requests(&r, 2);
+    char *res = results_of(&r, req);
+    CHECK(count(res, "|0|") + count(res, "|1|") >= (int)n);
+    static const char *const REFUSED[] = { "unsupported tool", "unknown tool", "must be a", "must be an",
+                                           "missing required argument", "unsupported value", NULL };
+    for (int i = 0; REFUSED[i]; i++) {
+        if (strstr(res, REFUSED[i])) fprintf(stderr, "%s", res);
+        CHECK(!strstr(res, REFUSED[i]));
+    }
+    free(res);
+    j_free(req);
+    free(prompt);
+    free(json);
+    j_free(steps);
+    j_free(decls);
+    mgr_free(&r.mgr);
+    del(proj, "x");
+}
+
+/* The tools without a file or a command, asked for by a real provider. */
+static void test_tools_of_the_talk(int anthropic) {
+    fprintf(stderr, "-- skill, todo list, question and plan, %s\n", anthropic ? "anthropic" : "openai");
+    char *dir = path_join(proj, ".fdx/skills/greet");
+    fs_mkdir_p(dir);
+    put(dir, "SKILL.md", "---\ndescription: Greets\n---\nSay hello to $ARGUMENTS.\n");
+    static const char calls[] =
+        "MOCK_STEPS=[[[\"Skill\",{\"skill\":\"greet\",\"args\":\"Ada\"}],"
+        "[\"TodoWrite\",{\"todos\":[{\"content\":\"one\",\"status\":\"pending\",\"activeForm\":\"One\"}]}],"
+        "[\"AskUserQuestion\",{\"questions\":[{\"question\":\"Which?\",\"options\":[{\"label\":\"A\"}]}]}],"
+        "[\"ExitPlanMode\",{\"plan\":\"THE PLAN\"}],"
+        "[\"TodoWrite\",{\"todos\":\"none\"}]]]";
+    Run r;
+    run_init(&r, anthropic);
+    run_open(&r);
+    drain_requests();
+    CHECK(run_prompt(&r, calls, 1, NULL) == 1);              /* the question */
+    JVal *req = check_requests(&r, 2);
+    char *res = results_of(&r, req);
+    CHECK(strstr(res, "|0|Skill: greet\n\nSay hello to Ada.\n") != NULL);
+    CHECK(strstr(res, "|0|Todo list updated (1 item).") != NULL);
+    CHECK(strstr(res, "|0|The user did not answer the question.") != NULL);
+    CHECK(strstr(res, "|1|ExitPlanMode is only available in plan mode") != NULL);
+    CHECK(strstr(res, "|1|TodoWrite: argument 'todos' must be an array") != NULL);
+    free(res);
+    j_free(req);
+
+    mgr_set_mode(&r.mgr, AGM_PLAN);
+    CHECK(run_prompt(&r, "MOCK_STEPS=[[[\"ExitPlanMode\",{\"plan\":\"THE PLAN\"}]]]", 1, NULL) == 1);
+    CHECK(mgr_mode(&r.mgr) != AGM_PLAN);
+    mgr_free(&r.mgr);
+
+    /* a deny rule holds for each of them */
+    run_init(&r, anthropic);
+    static const char *const DENY[] = { "Skill(greet)", "TodoWrite", "AskUserQuestion", "ExitPlanMode" };
+    for (int i = 0; i < 4; i++) CHECK(config_perm_add(&r.cfg.perm_deny, DENY[i], PERM_SRC_RUNTIME) == 0);
+    run_open(&r);
+    mgr_set_mode(&r.mgr, AGM_PLAN);
+    drain_requests();
+    CHECK(run_prompt(&r, calls, 1, NULL) == 0);
+    req = check_requests(&r, 2);
+    res = results_of(&r, req);
+    CHECK(count(res, "|1|Operation denied by a permission rule.") == 4);
+    CHECK(mgr_mode(&r.mgr) == AGM_PLAN);
+    free(res);
+    j_free(req);
+    mgr_free(&r.mgr);
+    del(dir, "SKILL.md");
+    rmdir(dir);
+    free(dir);
+}
+
 /* The simulator asked to create something without a file name freed the word
  * twice (found by the allocator or the sanitizers). */
 static void test_mock_create_without_a_name(void) {
@@ -1518,6 +1634,10 @@ int main(int argc, char **argv) {
         test_switch(0, 1);
         test_session_start_hook(1);
         test_session_start_hook(0);
+        test_every_tool(1);
+        test_every_tool(0);
+        test_tools_of_the_talk(1);
+        test_tools_of_the_talk(0);
     }
     if (server > 0) { kill(server, SIGTERM); waitpid(server, NULL, 0); }
 

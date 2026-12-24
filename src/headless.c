@@ -45,8 +45,8 @@ typedef struct { char *tool; char *target; } Denial;
 
 typedef struct {
     const HeadlessOpts *o;
-    const Config *cfg;
     const char *project;
+    UxMode mode;            /* the permission mode in force, which the session has too */
     TuiSession *t;
     int stream_out;
     int turns;
@@ -168,8 +168,7 @@ static void emit_init(Run *r) {
     j_obj_set(o, "session_id", j_str(r->session_id));
     j_obj_set(o, "cwd", j_str(r->project));
     j_obj_set(o, "model", j_str("fdx"));
-    j_obj_set(o, "permissionMode",
-              j_str(r->o->permission_mode ? r->o->permission_mode : "dontAsk"));
+    j_obj_set(o, "permissionMode", j_str(ux_mode_ipc_name(r->mode)));
     JVal *tools = j_arr();
     static const char *names[] = { "Bash", "Read", "Write", "Edit", "Glob",
                                    "Grep", "LS", "Agent", "TaskOutput", NULL };
@@ -233,6 +232,7 @@ static void emit_result(Run *r, const char *subtype, const char *text,
     j_obj_set(o, "result", j_str(text ? text : ""));
     j_obj_set(o, "session_id", j_str(r->session_id));
     j_obj_set(o, "is_error", j_bool(is_error));
+    j_obj_set(o, "permissionMode", j_str(ux_mode_ipc_name(r->mode)));
     JVal *usage = j_obj();
     j_obj_set(usage, "input_tokens", j_num(0));
     j_obj_set(usage, "output_tokens", j_num(0));
@@ -383,6 +383,7 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
     TuiSession *t = r->t;
     size_t base = t->conv.n;
     int queued = 0;
+    t->status = AG_IDLE;     /* "done" of the turn before is not the end of this one */
     int send_rc = tui_send(t, prompt, NULL, &queued);
 
     int done = 0, failed = 0, interrupted = 0, timed_out = 0, lost = 0;
@@ -398,7 +399,11 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
              * dontAsk declines) */
             if (t->appr_pending) {
                 int rule = approval_rule_decision(r);
-                if (rule == 2) {
+                if (!strcmp(t->appr_kind, "plan")) {
+                    /* no rule and no mode stands in for a person here */
+                    record_denial(r);
+                    tui_reject_ex(t, "nobody can approve a plan in this run; give it as your answer and stop");
+                } else if (rule == 2) {
                     char *why = xstrdupf("this needs the answer of a person, and nobody is here: %s",
                                          t->appr_reason ? t->appr_reason : "");
                     record_denial(r);
@@ -410,17 +415,12 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
                     record_denial(r);
                     tui_reject_ex(t, "denied by headless policy");
                 } else {
-                    const char *mode = r->o->permission_mode;
-                    int pm = ux_mode_from_name(mode && *mode ? mode
-                                                             : r->cfg->perm_default_mode);
-                    if (pm == UX_MODE_BYPASS && (r->cfg->perm_disable_bypass || t->appr_no_bypass))
-                        pm = UX_MODE_MANUAL;
+                    UxMode pm = r->mode == UX_MODE_BYPASS && t->appr_no_bypass ? UX_MODE_MANUAL : r->mode;
                     int is_edit = perm_accept_edits(t->appr_tool, t->appr_target, r->project);
                     int guarded = pm != UX_MODE_BYPASS && pm != UX_MODE_DONT_ASK &&
                                   perm_writes_protected(t->appr_tool, t->appr_target, r->project);
-                    int dec = pm >= 0 && !guarded
-                        ? ux_mode_decide((UxMode)pm, is_edit, t->appr_destructive)
-                        : UX_DECIDE_ASK;
+                    int dec = guarded ? UX_DECIDE_ASK
+                                      : ux_mode_decide(pm, is_edit, t->appr_destructive);
                     if (dec == UX_DECIDE_APPROVE) {
                         tui_approve(t, 0);
                     } else {
@@ -526,13 +526,25 @@ static int open_session(Run *r, SessionManager *mgr) {
         smgr_stop(mgr, id, 5000);
         return 1;
     }
-    /* the session has to know it, too: its hooks are told, and plan mode is
-     * more than what is approved here */
-    const char *mode = r->o->permission_mode && *r->o->permission_mode ? r->o->permission_mode
-                                                                       : r->cfg->perm_default_mode;
-    if (*mode && !(r->cfg->perm_disable_bypass && ux_mode_from_name(mode) == UX_MODE_BYPASS))
-        tui_set_mode(r->t, mode);
     return 0;
+}
+
+/* The permission mode of the run: the option, else the setting. The caller has
+ * checked the option; a setting that names no mode counts as manual, with a
+ * warning, as in the interactive program. */
+static UxMode run_mode(const HeadlessOpts *o, const Config *eff) {
+    int m = ux_mode_from_name(o->permission_mode ? o->permission_mode : eff->perm_default_mode);
+    if (m < 0) {
+        if (eff->perm_default_mode[0])
+            fprintf(stderr, "fdx: warning: unknown permission mode '%s' in the settings; using manual\n",
+                    eff->perm_default_mode);
+        return UX_MODE_MANUAL;
+    }
+    if (m == UX_MODE_BYPASS && eff->perm_disable_bypass) {
+        fprintf(stderr, "fdx: warning: bypass permissions is disabled by settings; using manual\n");
+        return UX_MODE_MANUAL;
+    }
+    return (UxMode)m;
 }
 
 /* ------------------------------------------------------------------ */
@@ -566,6 +578,12 @@ int headless_main(const char *project, const char *prompt_arg,
     }
     if (opts->max_turns < 0) {
         fprintf(stderr, "fdx: --max-turns must be a positive number\n");
+        return 2;
+    }
+
+    if (opts->permission_mode && ux_mode_from_name(opts->permission_mode) < 0) {
+        fprintf(stderr, "fdx: unknown --permission-mode '%s' (expected default, manual, acceptEdits, "
+                        "plan, auto, dontAsk or bypassPermissions)\n", opts->permission_mode);
         return 2;
     }
 
@@ -617,7 +635,6 @@ int headless_main(const char *project, const char *prompt_arg,
     /* ---- runtime + session ---- */
     Config cfg;
     config_load(&cfg, NULL);
-    r.cfg = &cfg;
     {
         /* what the session will resolve; scripts must not mistake the
          * simulator's text for a model's answer */
@@ -636,6 +653,7 @@ int headless_main(const char *project, const char *prompt_arg,
                             "%s not used; see `fdx trust grant`\n",
                     eff.project_held, eff.project_held == 1 ? "" : "s",
                     eff.project_held == 1 ? "is" : "are");
+        r.mode = run_mode(opts, &eff);
         Sb bad; sb_init(&bad);
         if (perm_rules_report(&eff, &bad))
             fprintf(stderr, "fdx: warning: permission rules that are not understood:\n%s", bad.s);
@@ -669,8 +687,12 @@ int headless_main(const char *project, const char *prompt_arg,
      * not allowed before the first prompt */
     for (size_t i = 0; i < r.ndeny && rc == 0; i++)
         if (config_perm_valid(r.deny[i]) && tui_add_rule(r.t, NULL, "deny", r.deny[i]) != 0) rc = 1;
+    /* plan mode is a gate in the session, ahead of every rule */
+    int mode_ok = tui_set_mode(r.t, ux_mode_ipc_name(r.mode)) == 0;
+    if (!mode_ok) rc = 1;
     if (rc != 0) {
-        fprintf(stderr, "fdx: the session did not accept --disallowed-tools\n");
+        fprintf(stderr, "fdx: the session did not accept %s\n",
+                mode_ok ? "--disallowed-tools" : "the permission mode");
         tui_detach(r.t);
         tui_free(r.t);
         smgr_stop(&mgr, r.session_id, 5000);

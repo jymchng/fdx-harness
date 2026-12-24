@@ -111,7 +111,7 @@ static void usage(void) {
         "      --max-turns N                         cap the number of turns\n"
         "      --allowed-tools <tools...>            auto-approve tool rules\n"
         "      --disallowed-tools <tools...>         deny tool rules\n"
-        "      --permission-mode bypassPermissions|acceptEdits|dontAsk\n"
+        "      --permission-mode manual|acceptEdits|plan|auto|dontAsk|bypassPermissions\n"
         "      --session-id <id> | --resume <id> | --continue\n"
         "                                            continue a saved conversation\n"
         "                               (prompt from stdin when omitted or '-')\n"
@@ -1334,6 +1334,8 @@ int main(int argc, char **argv) {
             list_append(deny_buf, sizeof deny_buf, a + 18);
         } else if (!strcmp(a, "--permission-mode") && i + 1 < argc) {
             hopts.permission_mode = argv[++i];
+        } else if (!strcmp(a, "--permission-mode")) {
+            hopts.permission_mode = "";      /* no name: an error, not the default */
         } else if (!strncmp(a, "--permission-mode=", 18)) {
             hopts.permission_mode = a + 18;
         } else if (!strcmp(a, "--dangerously-skip-permissions")) {

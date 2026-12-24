@@ -136,7 +136,15 @@ answered by policy:
 | `--permission-mode bypassPermissions` | approve everything but what an `ask` or `deny` rule covers |
 | `--dangerously-skip-permissions` | alias for `bypassPermissions` |
 | `--permission-mode acceptEdits` | approve file writes/edits, decline the rest |
-| `--permission-mode dontAsk` / `manual` | decline everything (the default) |
+| `--permission-mode auto` | approve everything but what an `ask` or `deny` rule covers, a protected file or a destructive command |
+| `--permission-mode manual` / `dontAsk` | decline everything no rule allows (`manual` is the default) |
+| `--permission-mode plan` | nothing is written, whatever a rule allows: files, commands that are not read-only, MCP tools, subagents. Reading works. The plan is the answer |
+
+Without the option `permissions.defaultMode` counts. A name that is no mode ends
+the run with exit code 2 before anything starts. The session knows the mode
+before the first message, also with `--continue` and `--resume`; the `init` line
+and the `result` object name it as `permissionMode`. The model is not offered
+`AskUserQuestion` and `ExitPlanMode`, which need somebody to answer.
 
 Rules are comma or space separated and use the Claude Code syntax:
 
@@ -275,7 +283,7 @@ from the settings chain only.
 | `--input-format text/stream-json` | same, multi-turn | Match for user text messages |
 | `--max-turns` | same, `error_max_turns` result | Match |
 | `--allowed-tools/--disallowed-tools` | same rule syntax, both name spellings | Adapted (no wildcard MCP server rules beyond glob) |
-| `--permission-mode`, `--dangerously-skip-permissions` | bypassPermissions / acceptEdits / dontAsk | Adapted (subset) |
+| `--permission-mode`, `--dangerously-skip-permissions` | all six modes and `manual` | Same |
 | `--session-id`, `--resume`, `--continue` | same, 8-hex ids | Adapted (ids are not UUIDs) |
 | `--include-partial-messages`, `--include-hook-events`, `--replay-user-messages` | - | Missing |
 | `--json-schema`, `--max-budget-usd` | - | Missing |
