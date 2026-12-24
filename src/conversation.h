@@ -31,6 +31,7 @@ typedef struct {
     size_t bytes;
 } Attachment;
 
+struct Conv;
 typedef struct Msg {
     MsgType type;
     int id;
@@ -48,9 +49,14 @@ typedef struct Msg {
     int dirty;
     int mirrored;                 /* terminal: the session has it (or ends it);
                                      unset on a notice of the terminal itself */
+    struct Conv *conv;            /* where it was added */
+    int unsent;                   /* session: an activity that changed since its last event */
+    unsigned long sent;           /* and a hash of what that said, 0 = none yet */
+    int from_id;                  /* terminal: its id in the session, 0 = not known */
 } Msg;
 
-typedef struct {
+typedef struct Conv {
+    int unsent_from;            /* no activity with a lower id is `unsent`, 0 = none is */
     Msg **msgs; size_t n, cap;  /* pointer-stable: messages live on the heap */
     int next_msg_id;
     int scroll_off; /* lines above viewport bottom; 0 = follow bottom */

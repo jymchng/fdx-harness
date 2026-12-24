@@ -198,7 +198,7 @@ static void test_added_dirs(SessionManager *m, const char *id) {
 /* ---- attaching in the middle of a turn ----
  * The session runs in this thread, so the test decides what the agent does
  * before and after each request of the client that attaches in the other one. */
-static const char TURN[] = "aarpaadmpaaqaaprdmapMaTrdpXadXdpTpMe";
+static const char TURN[] = "aarpaadmpaaqaaprdmapMaTrdpXadXdpBaBOpqodTpMBe";
 static FdxSession S;
 static const char *turn;       /* what the agent does next */
 static atomic_int attached, turn_over, left;
@@ -235,6 +235,24 @@ static void agent_does(int pump) {
             break;
         case 'r': conv_add_activity(&a->conv, text, "", ACT_RUNNING); ev = EV_ACT; break;
         case 'd': conv_set_activity(row, text, "", ACT_DONE); ev = EV_ACT; break;
+        /* rows between two looks: two that are over, a new one while the one
+         * before it ends, and a change of the first of all */
+        case 'B':
+            conv_add_activity(&a->conv, text, "", ACT_FAIL);
+            conv_add_activity(&a->conv, text, "", ACT_DONE);
+            ev = EV_ACT;
+            break;
+        case 'O':
+            conv_set_activity(row, text, "", ACT_DONE);
+            conv_add_activity(&a->conv, text, "", ACT_RUNNING);
+            ev = EV_ACT;
+            break;
+        case 'o':
+            for (size_t i = a->conv.n; i > 0; i--)
+                if (a->conv.msgs[i - 1]->type == MSG_ACTIVITY) row = a->conv.msgs[i - 1];
+            conv_set_activity(row, text, "", ACT_DONE);
+            ev = EV_ACT;
+            break;
         case 'p': {                                      /* a /btw agent ends */
             Agent *side = S.mgr.a[1];
             conv_add_agent(&side->conv);
@@ -300,6 +318,21 @@ static long last_event(const char *name) {
     return at;
 }
 
+/* A look at rows that did not change tells nothing. */
+static void no_row_twice(void) {
+    long before = last_event("agent.activity");
+    Agent *a = S.agent;
+    pthread_mutex_lock(&a->mx);
+    for (size_t i = 0; i < a->conv.n; i++) {
+        Msg *m = a->conv.msgs[i];
+        if (m->type == MSG_ACTIVITY) conv_set_activity(m, NULL, "", m->act.status);
+    }
+    pthread_mutex_unlock(&a->mx);
+    ev_post(EV_ACT, a->id);
+    sagent_pump(&S);
+    CHECK(last_event("agent.activity") == before);
+}
+
 /* The next turn begins and ends before the session looks at the agent again:
  * its end is told all the same. */
 static void turn_between_two_pumps(void) {
@@ -357,6 +390,7 @@ static void test_attach_mid_turn(const Config *cfg) {
         }
         /* who sees the end of the turn has its whole text */
         CHECK(last_event("agent.completed") > last_event("agent.message."));
+        no_row_twice();
         if (k == 0) turn_between_two_pumps();
         if (t->status != AG_DONE) {
             fprintf(stderr, "FAIL attach at %d: status %d\n", k, (int)t->status);
