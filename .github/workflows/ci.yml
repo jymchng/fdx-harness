@@ -52,3 +52,23 @@ jobs:
       - name: pty smoke
         if: ${{ !cancelled() }}
         run: make smoke
+
+  # temporary: does the arm64 build of the Intel runner run on an arm64 Mac?
+  cross:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - run: make CC="cc -arch arm64" -j4 && file fdx fdx-session && codesign -dv fdx && tar -czf x.tar.gz fdx fdx-session
+      - uses: actions/upload-artifact@v4
+        with: { name: cross, path: x.tar.gz }
+  cross-run:
+    needs: cross
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: cross }
+      - run: |
+          make -j4 tests/test_spawn
+          rm -f fdx fdx-session; tar -xzf x.tar.gz; file fdx-session
+          ./fdx --version && ./tests/test_spawn

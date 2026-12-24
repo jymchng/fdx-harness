@@ -70,8 +70,11 @@ jobs:
             asset: linux-x64
           - os: ubuntu-24.04-arm
             asset: linux-arm64
-          - os: macos-latest
+          # Both Mac files come from the Intel runner: an arm64 one can take
+          # 15 minutes to be there, or not come at all, and clang builds both.
+          - os: macos-15-intel
             asset: darwin-arm64
+            cc: cc -arch arm64
           - os: macos-15-intel
             asset: darwin-x64
     runs-on: ${{ matrix.os }}
@@ -82,7 +85,7 @@ jobs:
         with:
           fetch-depth: 0   # tags are needed for FDX_VERSION in the binary
       - name: build
-        run: make -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
+        run: make CC="${{ matrix.cc || 'cc' }}" -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
       - name: package
         run: |
           mkdir -p dist
