@@ -37,7 +37,7 @@ static void write_text(const char *path, const char *text) {
 }
 
 static void reset_dirs(void) {
-    snprintf(ROOT, sizeof ROOT, "/tmp/fdx_test_mcp");
+    snprintf(ROOT, sizeof ROOT, "/tmp/fdx_test_mcp.%d", (int)getpid());
     char cmd[600];
     snprintf(cmd, sizeof cmd, "rm -rf %s", ROOT);
     if (system(cmd) != 0) { /* best effort */ }
@@ -1061,6 +1061,9 @@ int main(void) {
     test_http_approval();
     test_read_resource();
     test_changed_lists();
+    char cmd[600];
+    snprintf(cmd, sizeof cmd, "rm -rf %s", ROOT);
+    if (system(cmd) != 0) { /* best effort */ }
     if (fails == 0) { printf("test_mcp: OK\n"); return 0; }
     fprintf(stderr, "test_mcp: %d failure(s)\n", fails);
     return 1;
