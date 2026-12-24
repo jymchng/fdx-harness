@@ -1,0 +1,30 @@
+✻ fdx                                                     /home/user/proj
+
+  New from this project:
+
+    /home/user/proj
+    /home/user/proj
+
+  You trusted this folder with an earlier fdx, which did not read all that it brings: hooks run by
+  themselves while you work, allow rules and modes save questions, and variables can send requests
+  elsewhere.
+
+  It has 1 hook, 1 allow rule, 1 variable (ANTHROPIC_BASE_URL): .claude/settings.json
+  Until you say yes fdx uses none of it. /trust changes it later.
+
+  ❯ No, keep them off
+    Yes, use them
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · enter confirm · esc cancel

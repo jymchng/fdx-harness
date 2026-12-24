@@ -624,6 +624,7 @@ static void settings_apply_hooks(Config *c, JVal *o, int source, HookSource hook
     hooks_parse_http_limits(&c->hooks, settings_may(c, source, PROJECT_TRUSTED, urls) ? urls : NULL,
                             settings_may(c, source, PROJECT_TRUSTED, env) ? env : NULL);
     JVal *trust = j_obj_get(o, "trustProjectHooks");
+    if (trust && !j_as_bool(trust, 1)) c->hooks.trust_project = 0;      /* a no counts from anywhere */
     if (settings_may(c, source, PROJECT_TRUSTED, trust)) {
         int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
         int yes = j_as_bool(trust, c->hooks.trust_project);
@@ -751,7 +752,7 @@ const char *config_start_refused(const Config *c) {
         : NULL;
 }
 
-static void settings_apply_permissions(Config *c, JVal *o, int source) {
+static void settings_apply_permissions(Config *c, JVal *o, int source, int claude) {
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
     JVal *v;
     settings_apply_restrictions(c, o, source);
@@ -776,7 +777,9 @@ static void settings_apply_permissions(Config *c, JVal *o, int source) {
         JVal *dmv = j_obj_get(perms, "defaultMode");
         const char *dm = settings_may(c, source, PROJECT_TRUSTED, dmv) ? j_as_str(dmv, "") : "";
         int dmi = ux_mode_from_name(dm);
-        if (source == PERM_SRC_PROJECT && (dmi == UX_MODE_AUTO || dmi == UX_MODE_BYPASS)) {
+        /* the shared file never, and as documented not a local one of Claude Code either */
+        if ((source == PERM_SRC_PROJECT || (claude && from_project)) &&
+            (dmi == UX_MODE_AUTO || dmi == UX_MODE_BYPASS)) {
             c->project_held++;
             dm = "";
         }
@@ -853,6 +856,77 @@ static void settings_apply_pricing(Config *c, const JVal *p) {
     }
 }
 
+/* "env" sets process environment variables for this session, exactly like
+ * Claude Code's env block; FDX_* also feed the config. */
+static void settings_apply_env(Config *c, const JVal *env, int from_project) {
+    if (env->t != J_OBJ) return;
+    for (size_t i = 0; i < env->n; i++) {
+        const char *k = env->keys[i];
+        const char *v = j_as_str(env->items[i], "");
+        if (!k || !k[0]) continue;
+        if (from_project && env_key_reserved(k)) { c->project_held++; continue; }
+        setenv(k, v, 1);
+        if (!strcmp(k, "FDX_PROVIDER")) set_provider(c, v);
+        else if (!strcmp(k, "FDX_MODEL")) set_text(c->default_model, sizeof c->default_model, "model", v);
+        else if (!strcmp(k, "FDX_BASE_URL")) set_text(c->provider_base_url, sizeof c->provider_base_url, "base url", v);
+        else if (!strcmp(k, "FDX_DISCOVER_MODELS")) c->discover_models = env_bool(v, c->discover_models);
+    }
+}
+
+static void settings_apply_skills(Config *c, const JVal *o) {
+    const JVal *v;
+    if ((v = j_obj_get(o, "disableSkillShellExecution")))   /* no file can undo another's */
+        c->skill_shell_off |= j_as_bool(v, 0);
+    long chars = j_as_long(j_obj_get(o, "skillListingMaxDescChars"), 0);
+    if (chars > 0 && chars <= 100000) c->skill_desc_max = (int)chars;
+    v = j_obj_get(o, "skillListingBudgetFraction");
+    if (v && v->t == J_NUM && v->num > 0 && v->num <= 1) c->skill_budget = v->num;
+}
+
+/* What fdx follows in a settings file of Claude Code. Its other keys are named
+ * in /status and /doctor: they are not fdx's keys of the same name. */
+static const char *const CLAUDE_KEYS[] = {
+    "$schema", "model", "env", "theme", "permissions", "hooks", "disableAllHooks", "allowedHttpHookUrls",
+    "httpHookAllowedEnvVars", "trustProjectHooks", "disableSkillShellExecution", "skillListingMaxDescChars",
+    "skillListingBudgetFraction", "disableAutoMode", "allowedMcpServers", "deniedMcpServers",
+    "enabledMcpjsonServers", "disabledMcpjsonServers", "enableAllProjectMcpServers",
+    "effortLevel", "maxEffortLevel", "modelSettings", "alwaysThinkingEnabled", "showThinkingSummaries",
+};
+
+static int claude_key_known(const char *key) {
+    for (size_t i = 0; i < sizeof CLAUDE_KEYS / sizeof *CLAUDE_KEYS; i++)
+        if (!strcmp(key, CLAUDE_KEYS[i])) return 1;
+    for (size_t i = 0; i < sizeof UNREAD / sizeof *UNREAD; i++) {   /* these have a warning of their own */
+        size_t n = strcspn(UNREAD[i].name, ".");
+        if (strlen(key) == n && !strncmp(key, UNREAD[i].name, n)) return 1;
+    }
+    return 0;
+}
+
+/* A project's file as seen from the project, any other from the home folder. */
+static char *settings_shown(const SettingsFile *file) {
+    if (file->source != PERM_SRC_PROJECT && file->source != PERM_SRC_LOCAL) return path_tilde(file->path);
+    const char *p = strrchr(file->path, '/');
+    while (p > file->path && p[-1] != '/') p--;
+    return xstrdup(p);
+}
+
+static void note_claude_unused(Config *c, const JVal *o, const SettingsFile *file) {
+    size_t at = strlen(c->claude_unused), start = at;
+    int n = 0;
+    char *name = settings_shown(file);
+    for (size_t i = 0; i < o->n && at < sizeof c->claude_unused; i++) {
+        if (claude_key_known(o->keys[i])) continue;
+        at += (size_t)snprintf(c->claude_unused + at, sizeof c->claude_unused - at, "%s%s%.60s",
+                               n ? ", " : name, n ? "" : ": ", o->keys[i]);
+        n++;
+    }
+    for (char *p = c->claude_unused + start; *p; p++)     /* the keys are a stranger's */
+        if ((unsigned char)*p < 32 || *p == 127) *p = '?';
+    if (n && at < sizeof c->claude_unused) snprintf(c->claude_unused + at, sizeof c->claude_unused - at, "\n");
+    free(name);
+}
+
 static int level_setting(const JVal *v, const char *key, int max) {
     int level = effort_parse(j_as_str(v, ""));
     if (level && (max || level != EFFORT_MAX)) return level;
@@ -887,10 +961,27 @@ static void settings_apply_effort(Config *c, const JVal *o, int source) {
     if ((v = j_obj_get(o, "showThinkingSummaries"))) c->thinking_summaries = j_as_bool(v, 0);
 }
 
+static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) {
+    int source = file->source, shared = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
+    /* waits for trust in `fdx -p` too, where that of .fdx does not: it can say
+     * what runs and where the key goes */
+    JVal *env = j_obj_get(o, "env");
+    if (settings_may(c, source, PROJECT_TRUSTED, env)) settings_apply_env(c, env, shared);
+    const char *model = j_as_str(j_obj_get(o, "model"), ""), *theme = j_as_str(j_obj_get(o, "theme"), "");
+    if (model[0]) snprintf(c->claude_model, sizeof c->claude_model, "%s", model);
+    if (ux_theme_find(theme) >= 0) {        /* "auto" and "custom:..." are not fdx's */
+        snprintf(c->theme, sizeof c->theme, "%s", theme);
+        c->theme_source = (unsigned char)source;
+    }
+    settings_apply_effort(c, o, source);
+    settings_apply_skills(c, o);
+    settings_apply_hooks(c, o, source, file->scope);
+}
+
 static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_src) {
     if (!o || o->t != J_OBJ) return;
     if (c->permissions_only || c->restrict_only) {
-        settings_apply_permissions(c, o, source);
+        settings_apply_permissions(c, o, source, 0);
         if (c->restrict_only) {
             settings_apply_hooks(c, o, source, hook_src);
             settings_apply_effort(c, o, source);
@@ -902,7 +993,10 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     settings_apply_effort(c, o, source);
     if (!from_project) settings_apply_pricing(c, j_obj_get(o, "modelPricing"));
     const char *model = j_as_str(j_obj_get(o, "model"), "");
-    if (model[0]) set_text(c->default_model, sizeof c->default_model, "model", model);
+    if (model[0]) {
+        set_text(c->default_model, sizeof c->default_model, "model", model);
+        c->claude_model[0] = 0;         /* an earlier file's */
+    }
     /* where requests and the API key go */
     JVal *to = j_obj_get(o, "provider");
     const char *prov = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
@@ -924,22 +1018,8 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     JVal *provdefs = j_obj_get(o, "providers");
     if (settings_may(c, source, PROJECT_PRINT, provdefs)) settings_apply_providers(c, provdefs);
 
-    /* "env" sets process environment variables for this session, exactly
-     * like Claude Code's env block; FDX_* also feed the config. */
     JVal *env = j_obj_get(o, "env");
-    if (settings_may(c, source, PROJECT_PRINT, env) && env->t == J_OBJ) {
-        for (size_t i = 0; i < env->n; i++) {
-            const char *k = env->keys[i];
-            const char *v = j_as_str(env->items[i], "");
-            if (!k || !k[0]) continue;
-            if (from_project && env_key_reserved(k)) { c->project_held++; continue; }
-            setenv(k, v, 1);
-            if (!strcmp(k, "FDX_PROVIDER")) set_provider(c, v);
-            else if (!strcmp(k, "FDX_MODEL")) set_text(c->default_model, sizeof c->default_model, "model", v);
-            else if (!strcmp(k, "FDX_BASE_URL")) set_text(c->provider_base_url, sizeof c->provider_base_url, "base url", v);
-            else if (!strcmp(k, "FDX_DISCOVER_MODELS")) c->discover_models = env_bool(v, c->discover_models);
-        }
-    }
+    if (settings_may(c, source, PROJECT_PRINT, env)) settings_apply_env(c, env, from_project);
 
     /* UI settings written by the /config panel. Both Claude-style camelCase
      * and the fdx snake_case spellings are accepted. */
@@ -992,12 +1072,8 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
         setting_note_source(c, "persistShell", source);
     }
 
-    long chars = j_as_long(j_obj_get(o, "skillListingMaxDescChars"), 0);
-    if (chars > 0 && chars <= 100000) c->skill_desc_max = (int)chars;
-    v = j_obj_get(o, "skillListingBudgetFraction");
-    if (v && v->t == J_NUM && v->num > 0 && v->num <= 1) c->skill_budget = v->num;
-
-    settings_apply_permissions(c, o, source);
+    settings_apply_skills(c, o);
+    settings_apply_permissions(c, o, source, 0);
     settings_apply_hooks(c, o, source, hook_src);
 }
 
@@ -1025,13 +1101,22 @@ static int settings_file_begin(Config *c, const SettingsFile *file) {
 }
 
 static void settings_load_file(Config *c, const SettingsFile *file) {
-    if (file->claude && c->permissions_only) return;      /* only its hooks are read */
     JVal *root = settings_read(file->path);
-    if (file->claude) settings_apply_hooks(c, root, file->source, file->scope);
-    else {
-        settings_apply_obj(c, root, file->source, file->scope);
-        settings_note_unread(c, root, file->path);
+    if (root && !c->restrict_only) c->settings_read |= 1u << file->index;
+    if (!file->claude) settings_apply_obj(c, root, file->source, file->scope);
+    else if (root && root->t == J_OBJ) {
+        int level = c->project_level;
+        if (!c->claude_covered && (file->source == PERM_SRC_PROJECT || file->source == PERM_SRC_LOCAL))
+            c->project_level = PROJECT_UNTRUSTED;
+        settings_apply_permissions(c, root, file->source, 1);
+        if (c->restrict_only) {
+            settings_apply_hooks(c, root, file->source, file->scope);
+            settings_apply_effort(c, root, file->source);
+        } else if (!c->permissions_only) settings_apply_claude(c, root, file);
+        c->project_level = level;
+        if (!c->restrict_only) note_claude_unused(c, root, file);
     }
+    settings_note_unread(c, root, file->path);
     j_free(root);
 }
 
@@ -1039,12 +1124,39 @@ static void settings_load_file(Config *c, const SettingsFile *file) {
  * "trustProjectHooks" is not false. */
 static void hooks_begin(Config *c, const char *project_root, int project_level) {
     c->project_level = project_level;
+    c->claude_covered = 0;
     hooks_clear(&c->hooks);
     if (project_level != PROJECT_TRUSTED) return;
-    int said = trust_hooks(project_root);
-    /* `fdx -p` cannot ask, and as documented runs the hooks of the project */
+    int said = trust_hooks(project_root), claude = trust_claude(project_root);
+    /* `fdx -p` cannot ask, and as documented uses what the project brings */
     c->hooks.trust_project = said == TRUST_HOOKS_ON || (said == TRUST_HOOKS_NOT_ASKED && c->print_mode);
+    /* but nobody who said no to its hooks has said yes to more */
+    c->claude_covered = claude == TRUST_HOOKS_ON ||
+                        (claude == TRUST_HOOKS_NOT_ASKED && c->print_mode && said != TRUST_HOOKS_OFF);
     c->hooks.consent = said == TRUST_HOOKS_NOT_ASKED ? HOOKS_NOT_ASKED : HOOKS_DECIDED;
+}
+
+/* What of a file waits for the user's trust, hooks aside. */
+static int project_wants(ProjectHooks *ph, const JVal *o) {
+    if (!o || o->t != J_OBJ) return 0;
+    int before = ph->allow + ph->dirs + ph->mode + ph->env + ph->other;
+    const JVal *perms = j_obj_get(o, "permissions"), *env = j_obj_get(o, "env"), *v;
+    if ((v = j_obj_get(perms, "allow")) && v->t == J_ARR) ph->allow += (int)v->n;
+    if ((v = j_obj_get(perms, "additionalDirectories")) && v->t == J_ARR) ph->dirs += (int)v->n;
+    int mode = ux_mode_from_name(j_as_str(j_obj_get(perms, "defaultMode"), ""));
+    /* these two no file of a project can choose */
+    ph->mode += mode > 0 && mode != UX_MODE_AUTO && mode != UX_MODE_BYPASS;
+    for (size_t i = 0; env && env->t == J_OBJ && i < env->n; i++) {
+        if (env_key_reserved(env->keys[i])) continue;
+        size_t at = strlen(ph->env_names);
+        snprintf(ph->env_names + at, sizeof ph->env_names - at, "%s%s", at ? ", " : "", env->keys[i]);
+        for (char *p = ph->env_names + at; *p; p++) if ((unsigned char)*p < 32 || *p == 127) *p = '?';
+        ph->env++;
+    }
+    static const char *const SWITCHES[] = { "autoApproveReads", "autoApproveWrites", "autoApproveCommands", "network" };
+    for (int i = 0; i < 4; i++) ph->other += j_as_bool(j_obj_get(perms, SWITCHES[i]), 0);
+    ph->other += j_as_bool(j_obj_get(o, "disableAllHooks"), 0);
+    return ph->allow + ph->dirs + ph->mode + ph->env + ph->other > before;
 }
 
 ProjectHooks config_project_hooks(const char *project_root) {
@@ -1052,26 +1164,65 @@ ProjectHooks config_project_hooks(const char *project_root) {
     if (run_options()->bare) return ph;
     Config *c = xcalloc(1, sizeof *c);
     SettingsFile files[FDX_SETTINGS_FILES];
-    int nfiles = config_settings_files(project_root, files);
-    hooks_begin(c, project_root, trust_is_trusted(project_root) ? PROJECT_TRUSTED : PROJECT_UNTRUSTED);
+    int nfiles = config_settings_files(project_root, files), hooks[FDX_SETTINGS_FILES] = { 0 };
+    int more[FDX_SETTINGS_FILES] = { 0 }, trusted = trust_is_trusted(project_root);
+    hooks_begin(c, project_root, trusted ? PROJECT_TRUSTED : PROJECT_UNTRUSTED);
+    int asked = trusted && trust_claude(project_root) != TRUST_HOOKS_NOT_ASKED;
     for (int i = 0; i < nfiles; i++) {
         size_t before = c->hooks.n;
         if (!settings_file_begin(c, &files[i])) continue;
         JVal *root = settings_read(files[i].path);
         settings_apply_hooks(c, root, files[i].source, files[i].scope);
+        if (files[i].source == PERM_SRC_PROJECT || files[i].source == PERM_SRC_LOCAL) {
+            for (size_t k = before; k < c->hooks.n; k++) hooks[i] += hooks_can_run(c->hooks.h[k]);
+            ph.n += hooks[i];
+            if (!c->restrict_only && (!trusted || (!asked && files[i].claude))) more[i] = project_wants(&ph, root);
+        }
         j_free(root);
-        if (files[i].source != PERM_SRC_PROJECT && files[i].source != PERM_SRC_LOCAL) continue;
-        int here = 0;
-        for (size_t k = before; k < c->hooks.n; k++) here += hooks_can_run(c->hooks.h[k]);
-        ph.n += here;
-        size_t at = strlen(ph.files);
-        if (here) snprintf(ph.files + at, sizeof ph.files - at, "%s%s", at ? ", " : "",
-                           files[i].path + strlen(project_root) + 1);
     }
-    ph.waiting = ph.n && c->hooks.consent == HOOKS_NOT_ASKED && !c->hooks.disabled &&
-                 !hooks_trusted(&c->hooks, HOOK_SRC_PROJECT);
+    int hooks_wait = ph.n && c->hooks.consent == HOOKS_NOT_ASKED && !c->hooks.disabled &&
+                     !hooks_trusted(&c->hooks, HOOK_SRC_PROJECT);
+    if (trusted && !hooks_wait) ph.n = 0;       /* answered, or decided in the user's own settings */
+    ph.waiting = trusted && (hooks_wait || ph.allow || ph.dirs || ph.mode || ph.env || ph.other);
+    for (int i = 0; i < nfiles; i++) {
+        size_t at = strlen(ph.files);
+        if ((ph.n && hooks[i]) || more[i])
+            snprintf(ph.files + at, sizeof ph.files - at, "%s%s", at ? ", " : "",
+                     files[i].path + strlen(project_root) + 1);
+    }
     free(c);
     return ph;
+}
+
+void config_project_has(const ProjectHooks *ph, Sb *out) {
+    const struct { int n; const char *one, *many; } PART[] = {
+        { ph->n, "hook", "hooks" }, { ph->allow, "allow rule", "allow rules" },
+        { ph->dirs, "added folder", "added folders" },
+        { ph->mode, "permission mode", "permission modes" }, { ph->env, "variable", "variables" },
+        { ph->skills, "skill with commands or rules", "skills with commands or rules" },
+        { ph->other, "more setting", "more settings" },
+    };
+    for (size_t i = 0; i < sizeof PART / sizeof PART[0]; i++) {
+        if (!PART[i].n) continue;
+        sb_addf(out, "%s%d %s", out->len ? ", " : "", PART[i].n, PART[i].n == 1 ? PART[i].one : PART[i].many);
+        if (i == 4) sb_addf(out, " (%s)", ph->env_names);
+    }
+}
+
+void config_sources_report(const Config *c, const char *project_root, Sb *out) {
+    SettingsFile files[FDX_SETTINGS_FILES];
+    int nfiles = config_settings_files(project_root, files), n = 0;
+    for (int i = 0; i < nfiles; i++) {
+        if (!(c->settings_read & 1u << i)) continue;
+        char *path = settings_shown(&files[i]);
+        int held = (files[i].source == PERM_SRC_PROJECT || files[i].source == PERM_SRC_LOCAL) &&
+                   c->project_level != PROJECT_TRUSTED;
+        int part = !held && files[i].claude && files[i].source != PERM_SRC_USER && !c->claude_covered;
+        sb_addf(out, "%s%s%s", n++ ? ", " : "", path, held ? " (not trusted: only what restricts)"
+                : part ? " (only what restricts: g in /trust changes that)" : "");
+        free(path);
+    }
+    if (!n) sb_add(out, "none");
 }
 
 int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTINGS_FILES]) {
@@ -1088,7 +1239,7 @@ int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTING
         if (!user && !(project_root && project_root[0])) continue;
         for (int claude = 1; claude >= 0; claude--) {
             SettingsFile *f = &out[n++];
-            *f = (SettingsFile){ .source = SCOPE[i].source, .scope = SCOPE[i].scope, .claude = claude };
+            *f = (SettingsFile){ .index = n - 1, .source = SCOPE[i].source, .scope = SCOPE[i].scope, .claude = claude };
             if (user && claude && moved && moved[0])
                 snprintf(f->path, sizeof f->path, "%s/%s", moved, SCOPE[i].name);
             else
@@ -1099,7 +1250,7 @@ int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTING
     free(home);
     const char *explicit = getenv("FDX_SETTINGS");
     if (explicit && explicit[0]) {
-        out[n] = (SettingsFile){ .source = PERM_SRC_ENV, .scope = HOOK_SRC_EXPLICIT };
+        out[n] = (SettingsFile){ .index = n, .source = PERM_SRC_ENV, .scope = HOOK_SRC_EXPLICIT };
         snprintf(out[n++].path, sizeof out[0].path, "%s", explicit);
     }
     return n;
@@ -1110,6 +1261,8 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->perm_add_dirs[0] = 0;
     c->perm_disable_auto = c->perm_deny_prompts = c->perm_block_reads = c->perm_block_writes = 0;
     c->sandbox_enabled = c->sandbox_required = 0;
+    c->claude_model[0] = c->claude_unused[0] = 0;
+    c->settings_read = 0;
     c->nunread = c->nrates = c->nfallback = 0;
     c->nefforts = c->thinking_off = c->thinking_summaries = 0;
     c->rate_multiplier = 0;
@@ -1138,6 +1291,8 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     /* environment variables keep their per-key precedence (Claude: a paired
      * env var overrides the settings key) */
     apply_env_overrides(c);
+    const char *chosen = getenv("FDX_MODEL");
+    if (chosen && *chosen) c->claude_model[0] = 0;
     /* a custom provider's defaults fill whatever is still unset */
     config_apply_provider(c);
     /* theme files, lowest scope first: user themes, then project themes */

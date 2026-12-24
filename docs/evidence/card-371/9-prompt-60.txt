@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.149                                      
+ █  ✻   █  session-cfa4b186 ✓ · standin-1                   
+ ▜██████▛  /work/docs-site     
+                                                            
+> hello                                                     
+                                                            
+● Hello from the stand-in. You said: hello                  
+> read @box:instabox://topic/topic_1                        
+· Attached @box:instabox://topic/topic_1 (32 bytes)         
+● Hello from the stand-in. You said: pic/topic_1 --- TEXT-OF
+  instabox://topic/topic_1 --- end ---                      
+> user: prompt prompt_0 says {"topic": "the harbour"}       
+                                                            
+  assistant: ack                                            
+                                                            
+● Hello from the stand-in. You said: rompt prompt_0 says    
+  {"topic": "the harbour"}                                  
+                                                            
+  assistant: ack                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"                         
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts   

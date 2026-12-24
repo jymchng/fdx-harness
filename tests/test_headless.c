@@ -184,7 +184,9 @@ int main(void) {
         { "mcp get gone --json", 1, "[]", NULL },
         { "mcp get", 2, "", "other" },
         { "mcp list --jsno", 2, "", "other" },
-        { "mcp remove other", 2, "", "other" },
+        { "mcp wipe other", 2, "", "other" },
+        { "mcp remove other", 0, "Removed MCP server 'other' from the user configuration", "s3cret" },
+        { "mcp remove other", 1, "", "Removed" },
     };
     snprintf(cmd, sizeof cmd, "mkdir -p %s/.config/fdx", proj);
     CHECK(system(cmd) == 0);

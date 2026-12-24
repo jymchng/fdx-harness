@@ -526,24 +526,29 @@ static void discover_dir(SkillSet *s, const char *base, SkillSource src) {
     fs_free_list(ents, n);
 }
 
-/* Legacy single-file commands: every markdown file in <base>. The file name
- * is the command name (frontmatter `name:` is ignored, matching Claude
- * Code); the body is a prompt template with $ARGUMENTS / $N substitution. */
-static void discover_commands_dir(SkillSet *s, const char *base, SkillSource src) {
-    if (!base || !*base || !fs_is_dir(base)) return;
+/* Single-file commands: every markdown file in <base>. The file name is the
+ * command name (frontmatter `name:` is ignored, matching Claude Code), after
+ * the folders it is in: frontend/component.md is /frontend:component. The body
+ * is a prompt template with $ARGUMENTS / $N substitution. */
+static void discover_commands_dir(SkillSet *s, const char *base, const char *prefix, SkillSource src) {
+    if (!fs_is_dir(base)) return;
     size_t n = 0;
     char **ents = fs_list_dir(base, &n);
     for (size_t i = 0; i < n; i++) {
         size_t l = strlen(ents[i]);
-        if (l <= 3 || strcmp(ents[i] + l - 3, ".md") != 0) continue;
         char *path = path_join(base, ents[i]);
-        if (fs_exists(path) && !fs_is_dir(path)) {
-            char stem[SKILL_MAX_NAME + 1];
-            size_t k = l - 3;
-            if (k > SKILL_MAX_NAME) k = SKILL_MAX_NAME;
-            memcpy(stem, ents[i], k);
-            stem[k] = 0;
-            load_skill(s, base, path, stem, src);
+        int depth = 0;
+        for (const char *p = prefix; *p; p++) depth += *p == ':';
+        if (l > 1 && ents[i][l - 1] == '/' && ents[i][0] != '.' && depth < 8) {   /* a link may lead back */
+            path[strlen(path) - 1] = 0;
+            char *inner = xstrdupf("%s%.*s:", prefix, (int)l - 1, ents[i]);
+            discover_commands_dir(s, path, inner, src);
+            free(inner);
+        } else if (l > 3 && !strcmp(ents[i] + l - 3, ".md") && fs_exists(path)) {
+            char *name = xstrdupf("%s%.*s", prefix, (int)l - 3, ents[i]);
+            if (strlen(name) > SKILL_MAX_NAME) name[SKILL_MAX_NAME] = 0;
+            load_skill(s, base, path, name, src);
+            free(name);
         }
         free(path);
     }
@@ -565,29 +570,54 @@ void skills_free(SkillSet *s) {
 
 /* Where skills are looked for, in this order; a user's folder is below the home
  * folder, a project's below the project. Of two skills with one name the
- * user's counts, then the one that is found first. */
+ * user's counts, and of two of the same scope fdx's own, then a skill before a
+ * command. $CLAUDE_CONFIG_DIR stands for ~/.claude when it is set. */
 static const struct { SkillSource src; const char *dir; int commands; } PLACES[] = {
     { SKILL_SRC_USER,    ".config/fdx/skills",   0 },
     { SKILL_SRC_USER,    ".config/fdx/commands", 1 },
+    { SKILL_SRC_USER,    ".claude/skills",       0 },
+    { SKILL_SRC_USER,    ".claude/commands",     1 },
     { SKILL_SRC_PROJECT, ".fdx/skills",          0 },
     { SKILL_SRC_PROJECT, ".fdx/commands",        1 },
+    { SKILL_SRC_PROJECT, ".claude/skills",       0 },
+    { SKILL_SRC_PROJECT, ".claude/commands",     1 },
 };
 
 size_t skills_discover(SkillSet *s, const char *project_root) {
     const RunOptions *run = run_options();
     if (!s || run->no_commands || run->bare) return 0;
     char *home = fs_home_dir();
+    const char *moved = getenv("CLAUDE_CONFIG_DIR");
     for (size_t i = 0; i < sizeof PLACES / sizeof PLACES[0]; i++) {
-        const char *base = PLACES[i].src == SKILL_SRC_USER ? home : project_root;
+        const char *base = PLACES[i].src == SKILL_SRC_USER ? home : project_root, *below = PLACES[i].dir;
         if (!base || !*base) continue;
         if (!(run->sources & (PLACES[i].src == SKILL_SRC_USER ? SETTINGS_USER : SETTINGS_PROJECT)))
             continue;
-        char *dir = path_join(base, PLACES[i].dir);
-        (PLACES[i].commands ? discover_commands_dir : discover_dir)(s, dir, PLACES[i].src);
+        if (base == home && moved && *moved && !strncmp(below, ".claude/", 8)) {
+            base = moved;
+            below += 8;
+        }
+        char *dir = path_join(base, below);
+        size_t before = s->n;
+        if (PLACES[i].commands) discover_commands_dir(s, dir, "", PLACES[i].src);
+        else discover_dir(s, dir, PLACES[i].src);
         free(dir);
+        for (size_t k = before; k < s->n; k++)
+            s->v[k].claude = PLACES[i].src == SKILL_SRC_PROJECT && !strncmp(PLACES[i].dir, ".claude/", 8);
     }
     free(home);
     return s->n;
+}
+
+int skills_claude_acting(const char *project_root) {
+    SkillSet s;
+    skills_init(&s);
+    skills_discover(&s, project_root);
+    int n = 0;
+    for (size_t i = 0; i < s.n; i++)
+        n += s.v[i].claude && (s.v[i].allowed.n || (s.v[i].body && strstr(s.v[i].body, "!`")));
+    skills_free(&s);
+    return n;
 }
 
 const Skill *skills_find(const SkillSet *s, const char *name) {
@@ -600,8 +630,8 @@ const Skill *skills_find(const SkillSet *s, const char *name) {
 char *skills_list_text(const SkillSet *s) {
     Sb b; sb_init(&b);
     if (!s || s->n == 0) {
-        sb_add(&b, "No skills found (looked in ~/.config/fdx/skills and "
-                   "<project>/.fdx/skills).");
+        sb_add(&b, "No skills found (looked in ~/.config/fdx/skills, "
+                   "~/.claude/skills, <project>/.fdx/skills and <project>/.claude/skills).");
         return b.s;
     }
     sb_addf(&b, "Skills (%zu):\n", s->n);

@@ -610,7 +610,8 @@ static void test_outside(void) {
     CHECK(!perm_is_settings_file(root, "settings.json") && !perm_is_settings_file(root, ".fdx/skills/a/SKILL.md"));
     /* the person's own files, which an added folder brings into reach */
     CHECK(perm_is_settings_file(root, "/h/.config/fdx/settings.json") && perm_is_settings_file(root, "/h/.config/fdx/config.toml") &&
-          perm_is_settings_file(root, "/h/.config/fdx/trust.json"));
+          perm_is_settings_file(root, "/h/.config/fdx/trust.json") &&
+          perm_is_settings_file(root, "/h/.config/fdx/mcp-approvals.json"));
     CHECK(!perm_is_settings_file(root, "/h/.config/fdx/AGENTS.md") && !perm_is_settings_file(root, "/h/x.config/fdx/settings.json"));
     snprintf(path, sizeof path, "%s/mine.json", root);
     setenv("FDX_SETTINGS", path, 1);
