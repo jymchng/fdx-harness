@@ -15,6 +15,7 @@ terminal or left a process behind:
   stop_stays_stopped  a hub does not restart a session stopped elsewhere
   side_agents         /goal, /btw: the goal and the report survive a crash, once
   subagent_question   a subagent that asks keeps the session, and gets the answer
+  subagent_rules      a deny rule added now holds for the subagent at work and /btw
   idle_with_subagent  a subagent at work keeps the session, its report is saved
   idle_stop           a finished session nobody uses ends by itself, and the
                       TUI says on exit what is still running
@@ -45,7 +46,8 @@ ROWS, COLS = 30, 100
 
 
 class Model(http.server.BaseHTTPRequestHandler):
-    """The last user text picks the answer: `run: CMD` calls bash, `hang` says
+    """The last text picks the answer: `run: CMD` calls bash (`again: CMD` in
+    the output of a command does it once more), `read: FILE` reads, `hang` says
     nothing at all, `busy` gets a 429, `slowly` streams for a while, the rest is echoed."""
     requests = []
     release = threading.Event()
@@ -83,6 +85,16 @@ class Model(http.server.BaseHTTPRequestHandler):
                 args = json.dumps({"command": text.split("run: ", 1)[1].split("\n")[0]})
                 call = {"index": 0, "id": "call_1", "type": "function",
                         "function": {"name": "bash", "arguments": args}}
+                self.chunk({"role": "assistant", "tool_calls": [call]}, "tool_calls")
+            elif last["role"] == "tool" and "again: " in text:
+                args = json.dumps({"command": text.rsplit("again: ", 1)[1].split("\n")[0]})
+                call = {"index": 0, "id": "call_2", "type": "function",
+                        "function": {"name": "bash", "arguments": args}}
+                self.chunk({"role": "assistant", "tool_calls": [call]}, "tool_calls")
+            elif last["role"] == "user" and "read: " in text:
+                args = json.dumps({"file_path": text.rsplit("read: ", 1)[1].split("\n")[0]})
+                call = {"index": 0, "id": "call_3", "type": "function",
+                        "function": {"name": "Read", "arguments": args}}
                 self.chunk({"role": "assistant", "tool_calls": [call]}, "tool_calls")
             elif "slowly" in text:
                 for i in range(100):
@@ -409,6 +421,34 @@ def test_subagent_question(w):
     b.keys("\r")
     b.see("coder-2 reports:")
     assert os.path.exists(made)
+
+
+def test_subagent_rules(w):
+    for name in ("secret.txt", "open.txt"):
+        with open(os.path.join(w.proj, name), "w") as f:
+            f.write("CONTENT-" + name + "\n")
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.gone("esc to interrupt")
+    a.say("/subtask run: sleep 6; echo again: cat open.txt")
+    a.see(CARD)
+    a.keys("\r")
+    a.gone(CARD)
+    a.say("/permissions deny Bash(cat *)")
+    a.see("Added deny rule Bash(cat *)")
+    a.say("/permissions deny Read(./secret.txt)")
+    a.see("Added deny rule Read(./secret.txt)")
+    assert "coder-2 reports:" not in a.text(), "the rules came too late for this test"
+    a.see("coder-2 reports:", 25)
+    a.say("/btw read: secret.txt")
+    a.see("planner-3 reports:")
+    a.say("/btw read: open.txt")
+    a.see("planner-4 reports:")
+    results = [m["content"] for r in Model.requests for m in r if m["role"] == "tool"]
+    assert sum("denied by a permission rule" in r for r in results) == 2, results
+    assert sum("CONTENT-open.txt" in r for r in results) == 1, results
+    assert not any("CONTENT-secret" in r for r in results), results
 
 
 def test_idle_with_subagent(w):
