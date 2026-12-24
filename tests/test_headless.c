@@ -15,6 +15,7 @@
 #include "../src/util.h"
 
 #include <stdio.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -137,6 +138,13 @@ int main(void) {
     char *warn = read_file(errfile);            /* the simulator says so */
     CHECK(strstr(warn, "simulator") != NULL);
     free(warn);
+    /* conversations, prompts and logs are the user's alone */
+    static const char *const STATE[] = { ".local/state/fdx", ".local/share/fdx" };
+    for (int i = 0; i < 2; i++) {
+        struct stat st;
+        snprintf(cmd, sizeof cmd, "%s/%s", proj, STATE[i]);
+        CHECK(stat(cmd, &st) == 0 && (st.st_mode & 077) == 0);
+    }
     /* a configured provider that cannot work fails; no simulated answer */
     snprintf(cmd, sizeof cmd, "cd %s && %s FDX_PROVIDER=gw %s -p hello", proj, env, fdx);
     run_cmd(cmd, out, sizeof out, &rc);

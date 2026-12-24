@@ -130,6 +130,7 @@ int main(int argc, char **argv) {
 
     Config cfg;
     config_load(&cfg, NULL);
+    fs_private_state();
     config_load_settings(&cfg, rpath, trust_is_trusted(rpath) ? PROJECT_TRUSTED
                                       : print_mode ? PROJECT_PRINT : PROJECT_UNTRUSTED);
     if (cfg.project_held)

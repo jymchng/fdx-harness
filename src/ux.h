@@ -120,7 +120,7 @@ void ux_command_clear_dynamic(void);
 typedef enum {
     UX_PERM_YES = 0,
     UX_PERM_YES_SESSION,   /* remember this exact call for the session */
-    UX_PERM_YES_PROJECT,   /* allow access to the project dir from this project */
+    UX_PERM_YES_PROJECT,   /* a rule for this command or tool in the project */
     UX_PERM_YES_AUTO,      /* approve and switch the session to auto mode */
     UX_PERM_NO,
     UX_PERM_OPTION_COUNT
