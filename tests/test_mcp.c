@@ -676,11 +676,11 @@ static void test_mcpjson_approval(void) {
     u->untrusted = 1;
     CHECK(mcp_config_load(u, PROJ) == 0);
     mcp_set_free(u);
-    char *names = mcp_waiting(PROJ, 0);
+    char *names = mcp_unasked(PROJ, 0);
     CHECK(names && !strcmp(names, "s1, s2"));
     free(names);
     answer("s1", 1);
-    names = mcp_waiting(PROJ, 0);
+    names = mcp_unasked(PROJ, 0);
     CHECK(names && !strcmp(names, "s2"));
     free(names);
     STATE("s1", "started");
@@ -695,6 +695,9 @@ static void test_mcpjson_approval(void) {
                   "\"s2\":{\"command\":\"true\",\"env\":{\"A\":\"b\"}}}}");
     STATE("s1", "pending");
     STATE("s2", "pending");
+    names = mcp_unasked(PROJ, 0);               /* fdx -p: s2 was refused, and nobody is there to ask */
+    CHECK(names && !strcmp(names, "s1"));
+    free(names);
     write_mcpjson("{\"mcpServers\":{\"s1\":{\"command\":\"true\"},\"s2\":{\"command\":\"true\"}}}");
     STATE("s1", "started");                     /* back to what was answered */
     write_mcpjson("{\"mcpServers\":{\"s1\":{\"command\":\"true\",\"disabled\":true},\"s2\":{\"command\":\"true\"}}}");
@@ -788,6 +791,33 @@ static void test_mcpjson_running(void) {
     mcp_set_free(m);
 }
 
+/* fdx -p, where nobody can be asked: what has no answer starts */
+static void test_mcpjson_print(void) {
+    reset_dirs();
+    write_mcpjson("{\"mcpServers\":{\"a\":{\"command\":\"json\"},\"b\":{\"command\":\"json\"},"
+                  "\"c\":{\"command\":\"json\"},\"d\":{\"command\":\"json\"},\"e\":{\"command\":\"json\"}}}");
+    answer("b", 0);
+    answer("e", 1);
+    write_text(USER_SETTINGS, "{\"mcpServers\":{\"a\":{\"command\":\"mine\"}},"
+                              "\"deniedMcpServers\":[{\"serverName\":\"d\"}]}");
+    write_text(PROJ_SETTINGS, "{\"disabledMcpjsonServers\":[\"c\"]}");
+    McpSet *m = mcp_set_new();
+    m->print_mode = 1;
+    CHECK(mcp_config_load(m, PROJ) == 5);
+    McpServerCfg *c = find_cfg(m, "a");
+    CHECK(c->unasked && !c->disabled && !c->approved && !strcmp(c->command, "json"));
+    CHECK(find_cfg(m, "b")->disabled && find_cfg(m, "b")->rejected);
+    CHECK(find_cfg(m, "c")->disabled && find_cfg(m, "c")->rejected);
+    CHECK(find_cfg(m, "d")->disabled && find_cfg(m, "d")->blocked);
+    CHECK(!find_cfg(m, "e")->disabled && !find_cfg(m, "e")->unasked);
+    mcp_set_free(m);
+    char *names = mcp_unasked(PROJ, 0);
+    CHECK(names && !strcmp(names, "a"));
+    free(names);
+    write_text(USER_SETTINGS, "{\"allowedMcpServers\":[{\"serverName\":\"e\"}]}");
+    CHECK(!mcp_unasked(PROJ, 0));
+}
+
 /* A remote server needs the yes from .fdx/settings.json as well */
 static void test_remote_approval(void) {
     reset_dirs();
@@ -839,6 +869,7 @@ int main(void) {
     test_mcpjson_settings();
     test_mcpjson_running();
     test_mcpjson_variables();
+    test_mcpjson_print();
     test_remote_approval();
     test_config_precedence();
     test_discovery();

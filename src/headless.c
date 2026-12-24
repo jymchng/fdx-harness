@@ -823,13 +823,14 @@ int headless_main(const char *project, const char *prompt_arg,
                             "%s not used; see `fdx trust grant`\n",
                     eff.project_held, eff.project_held == 1 ? "" : "s",
                     eff.project_held == 1 ? "is" : "are");
-        char *waiting = mcp_waiting(proj, !trusted);
-        if (waiting)
-            fprintf(stderr, "fdx: warning: not started from .mcp.json: %s (%s)\n", waiting, trusted
-                    ? "no approval: start fdx in this folder and answer, or name them in "
-                      "enabledMcpjsonServers of your own settings"
-                    : "this directory has not been trusted; see `fdx trust grant`");
-        free(waiting);
+        char *unasked = mcp_unasked(proj, !trusted);
+        if (unasked && trusted)
+            fprintf(stderr, "fdx: warning: MCP servers of this project that you have not approved "
+                            "start without a question: %s\n", unasked);
+        else if (unasked)
+            fprintf(stderr, "fdx: warning: not started from .mcp.json: %s (this directory has not "
+                            "been trusted; see `fdx trust grant`)\n", unasked);
+        free(unasked);
         r.mode = run_mode(opts, &eff);
         Sb bad; sb_init(&bad);
         if (perm_rules_report(&eff, &bad))

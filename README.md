@@ -221,7 +221,7 @@ The two files in `<project>/.fdx` come with the project, so what they may do dep
 | --- | --- | --- | --- |
 | `deny` and `ask` rules, switches turned off, theme, model | yes | yes | yes |
 | `env`, provider, base URL, key variable, MCP servers | no | yes | yes |
-| servers of `<project>/.mcp.json`, see below | no | no, with a warning | yes, once approved |
+| servers of `<project>/.mcp.json`, see below | no | no, with a warning | yes; a session asks first, `fdx -p` does not |
 | `allow` rules, `autoApprove*`, `network`, `defaultMode`, `trustProjectHooks`, key bindings | no | no, with a warning | yes |
 
 `<project>/.fdx/settings.json` never starts a session in `auto` or `bypassPermissions` mode. `env` in either file cannot set the variables that decide what fdx trusts or where it finds your own files.
@@ -306,7 +306,7 @@ One that fdx knows and does not follow, such as `sandbox.enabled` alone, `availa
 - In the terminal fdx asks about each new server of the file before it starts, and shows the whole command. You can say yes to the others of the file as well, as they are now. The answer is kept in `~/.config/fdx/mcp-approvals.json` for this folder and this text of the entry: a changed entry asks again. `Esc` leaves the question for the next start. Until then one of your own servers with the same name stays in use, and the server is `pending approval` in `/mcp` and `fdx mcp list`, and `/mcp enable` does not start it.
 - `fdx mcp reset-project-choices` forgets the answers for the current folder.
 - `"enableAllProjectMcpServers": true` or `"enabledMcpjsonServers": ["name"]` in your own settings (`~/.config/fdx/settings.json` or `$FDX_SETTINGS`) approve without a question. In a project's files they have no effect.
-- **`fdx -p` cannot ask: it starts only the servers of `.mcp.json` that you approved,** in one of the two ways above, and names the others on stderr. In a folder that you do not trust it starts none of them, whatever the settings say. Claude Code starts them all.
+- **`fdx -p` cannot ask, so it starts the servers of `.mcp.json` without your approval,** as Claude Code does, and names on stderr each one that has none. Use it only in folders whose content you trust. What you refused stays closed, also after the entry changed, and so does what `disabledMcpjsonServers` or `deniedMcpServers` names; `allowedMcpServers` holds. In a folder that you have not trusted in fdx it starts none of them.
 
 **Hooks** use the Claude Code `"hooks"` block in the same settings files: matcher groups per lifecycle event (`PreToolUse`, `PostToolUse`, `Stop`, ...), a regex matcher on the tool name, and `command` hooks with an optional `timeout` in seconds. Commands get a JSON payload on stdin and follow the exit-code contract (0 proceed, 2 block with stderr fed back to the model, other non-zero warn). Project and local hooks stay disabled until trusted with `"trustProjectHooks": true` (or `FDX_TRUST_PROJECT_HOOKS=1`); `/hooks` lists what is configured. Full reference: `docs/ux/hooks-reference.md`.
 

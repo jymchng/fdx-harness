@@ -170,11 +170,13 @@ def test_own_server_stays(w):
 
 
 def test_print(w):
-    """fdx -p asks nobody: without a yes nothing starts, and it says so."""
+    """fdx -p asks nobody: what has no answer starts and is named, a no holds."""
     w.share(one=w.entry("one"), two=w.entry("two"))
     rc, out, err = w.run("-p", "hello")
-    assert rc == 0 and not w.started(), err
-    assert "not started from .mcp.json: one, two (no approval" in err, err
+    assert rc == 0 and w.started("one") and w.started("two"), err
+    assert err.count("without a question: one, two") == 1, err
+    w.forget("one")
+    w.forget("two")
     a = w.app("hello")
     a.see(ASKS + ": one")
     a.keys(DOWN + "\r")
@@ -186,7 +188,7 @@ def test_print(w):
     w.forget()
     rc, out, err = w.run("-p", "hello")
     assert rc == 0 and w.started("one") and not w.started("two"), err
-    assert ".mcp.json" not in err, err
+    assert "without a question" not in err, err
     w.forget()
     w.distrust()
     w.own(enableAllProjectMcpServers=True)

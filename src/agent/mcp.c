@@ -42,7 +42,7 @@ static void cfg_clear(McpServerCfg *c) {
     c->disabled = 0;
     free(c->entry);
     c->entry = NULL;
-    c->shared = c->approved = c->private_ok = c->pending = c->rejected = c->ask = c->off = 0;
+    c->shared = c->approved = c->private_ok = c->pending = c->unasked = c->rejected = c->ask = c->off = 0;
 }
 
 void mcp_sanitize_name(const char *in, char *out, size_t n) {
@@ -211,8 +211,11 @@ int mcp_answer(const char *project_root, const McpServerCfg *c, int *private_ok)
     JVal *all = read_settings(path);
     const JVal *a = j_obj_get(j_obj_get(all, key), c->name);
     int said = MCP_NOT_ASKED;
-    if (*key && a && !strcmp(j_as_str(j_obj_get(a, "entry"), ""), text)) {
-        said = j_as_bool(j_obj_get(a, "approved"), 0) ? MCP_YES : MCP_NO;
+    int yes = j_as_bool(j_obj_get(a, "approved"), 0);
+    if (*key && a && strcmp(j_as_str(j_obj_get(a, "entry"), ""), text)) {
+        if (!yes) said = MCP_WAS_NO;
+    } else if (*key && a) {
+        said = yes ? MCP_YES : MCP_NO;
         if (private_ok) *private_ok = said == MCP_YES && j_as_bool(j_obj_get(a, "private"), 0);
     }
     j_free(all);
@@ -304,14 +307,14 @@ char *mcp_command_text(const McpServerCfg *c, int all) {
     return text;
 }
 
-char *mcp_waiting(const char *project_root, int untrusted) {
+char *mcp_unasked(const char *project_root, int untrusted) {
     Sb b; sb_init(&b);
     McpSet *m = mcp_set_new();
-    m->asking = 1;                       /* also behind one of the person's own */
+    m->print_mode = 1;
     mcp_config_load(m, project_root);
     for (int i = 0; i < m->n; i++) {
         const McpServerCfg *c = &m->srv[i].cfg;
-        if (!c->shared || !(untrusted || c->ask)) continue;
+        if (untrusted ? !c->shared : !c->unasked || c->disabled) continue;
         char *name = utf8_visible(c->name);
         sb_addf(&b, "%s%s", b.len ? ", " : "", name);
         free(name);
@@ -409,7 +412,7 @@ static int verdict(const McpSet *m, const Settings *f, int nf, McpServerCfg *c) 
             j_as_bool(j_obj_get(f[i].root, "enableAllProjectMcpServers"), 0)) yes = 1;
     }
     int said = mcp_answer(m->root, c, &c->private_ok);
-    return said == MCP_NOT_ASKED && yes ? MCP_YES : said;
+    return (said == MCP_NOT_ASKED || said == MCP_WAS_NO) && yes ? MCP_YES : said;
 }
 
 /* The mcpServers of file `at` */
@@ -436,11 +439,13 @@ static void load_servers(McpSet *m, const Settings *f, int nf, int at) {
             fresh.entry = j_dump(v);
             int said = verdict(m, f, nf, &fresh);
             fresh.approved = said == MCP_YES;
-            fresh.rejected = said == MCP_NO;
-            fresh.pending = said == MCP_NOT_ASKED && fresh.command[0];   /* else it cannot run anyway */
+            fresh.rejected = said == MCP_NO || (said == MCP_WAS_NO && m->print_mode);
+            int open = !fresh.approved && !fresh.rejected && fresh.command[0];   /* else it cannot run anyway */
+            fresh.pending = open && !m->print_mode;
+            fresh.unasked = open && m->print_mode;
         }
         McpServerCfg *c = cfg_find(m, name);
-        if (c && fresh.entry && !fresh.approved && !m->asking && !strcmp(c->scope, "user")) {
+        if (c && fresh.entry && !fresh.approved && !fresh.unasked && !m->asking && !strcmp(c->scope, "user")) {
             log_msg(LOG_WARN, "mcp: the project's server '%s' has no yes; your own stays", name);
             cfg_clear(&fresh);
             continue;

@@ -43,7 +43,8 @@ typedef struct McpServerCfg {
                                    * is written (JSON), which is what may be shown; else NULL */
     int  approved;                /* it has the yes */
     int  private_ok;              /* .. which also covers an address in the private network */
-    int  pending;                 /* nobody has said yes or no to it */
+    int  pending;                 /* nobody has said yes or no to it: it does not start */
+    int  unasked;                 /* the same in fdx -p: it does */
     int  rejected;                /* the same, and refused */
     int  ask;                     /* pending, and not hopeless: the question makes sense */
     int  off;                     /* pending, and switched off besides */
@@ -97,6 +98,8 @@ typedef struct McpServer {
 typedef struct McpSet {
     /* set before mcp_config_load(): */
     int  untrusted;               /* the project's folder is not trusted: no .mcp.json */
+    int  print_mode;              /* fdx -p: nobody can be asked, so a server that waits for
+                                   * its yes starts, and is marked as unasked */
     int  asking;                  /* to put the questions: a server that waits for its yes
                                    * is listed even when the person has one of that name */
     char *root;                   /* the project they were loaded for, or NULL */
@@ -131,15 +134,18 @@ int mcp_config_load(McpSet *m, const char *project_root);
  * or sse) of <project>/.fdx. An answer is about one name in one project and
  * about mcp_asked_text(): with another text it is as if never given. Kept in
  * ~/.config/fdx/mcp-approvals.json, out of a repository's reach. */
-enum { MCP_NO = -1, MCP_NOT_ASKED = 0, MCP_YES = 1 };
+enum {
+    MCP_NO = -1, MCP_NOT_ASKED = 0, MCP_YES = 1,
+    MCP_WAS_NO = -2                 /* a no to another text: ask again, and closed in fdx -p */
+};
 int mcp_answer(const char *project_root, const McpServerCfg *c, int *private_ok);
 /* 0 on success */
 int mcp_project_choose(const char *project_root, const McpServerCfg *c, int yes, int private_ok);
 /* Forget the answers of one project. 0 on success. */
 int mcp_project_reset(const char *project_root);
-/* The names of the servers in .mcp.json that fdx -p does not start for want of
- * a yes, or with untrusted all of them: "a, b" for a terminal, malloc'd, or NULL. */
-char *mcp_waiting(const char *project_root, int untrusted);
+/* The names of the project's servers that fdx -p starts without a yes, or with
+ * untrusted those that it does not start: "a, b" for a terminal, malloc'd, or NULL. */
+char *mcp_unasked(const char *project_root, int untrusted);
 /* The command with its arguments, or the address of a remote server, safe to
  * print; malloc'd. An entry that needs a yes is shown as it is written, so that
  * ${TOKEN} stays a name. all: with its variables, or the names of its headers. */
