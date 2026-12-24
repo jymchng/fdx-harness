@@ -180,7 +180,9 @@ def test_plan_in_a_saved_conversation():
         r = w.run(*(flags + PLAN + ALLOW), calls=[WRITE, BASH])
         check(r.returncode == 0 and w.results().count("plan mode: read-only") == 2, "%s: %s" % (flags, w.results()))
         untouched(w, flags[0])
+        check(json.dumps(w.requests[0]["messages"]).count("Plan mode is on") == 1, flags[0] + ": told once")
     w.run("--continue", *ALLOW, calls=[WRITE])
+    check(json.dumps(w.requests[0]["messages"]).count("Plan mode is off") == 1, "not told that plan mode is over")
     check(w.written() == [w.proj], "plan mode stayed after its run")
     w.close()
 
@@ -189,6 +191,8 @@ def test_plan_reads():
     w = World()
     r = w.run(*PLAN, calls=[("Read", {"file_path": "notes"}), ("Bash", {"command": "cat notes"})])
     check(r.returncode == 0 and w.results().count("THE-NOTES") == 2, "reading in plan mode: " + w.results())
+    told = [json.dumps(q["messages"]).count("Plan mode is on") for q in w.requests]
+    check(told == [1, 1, 1] and "give the plan as your answer" in json.dumps(w.requests[0]), "told: %s" % told)
     w.close()
 
 
@@ -205,6 +209,8 @@ def test_plan_subagent_and_mcp():
     check("mcp__w__touch" in offered, "the MCP tool is not there: %s" % offered)
     subs = [q for q in w.requests if "SUBTASK" in json.dumps(q["messages"][0])]
     check(len(subs) >= 3, "the subagent made %d requests" % len(subs))
+    check("Plan mode is on" in json.dumps(subs[0]) and "You work for another agent" in json.dumps(subs[0]),
+          "the subagent is not told of plan mode")
     check(w.results().count("plan mode: read-only") == 3, "subagent, MCP: " + w.results())
     check(r.returncode == 0, "subagent, MCP: %r" % r)
     untouched(w, "subagent, MCP")

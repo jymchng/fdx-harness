@@ -100,6 +100,7 @@ typedef struct {
     unsigned long hist_gen;  /* bumped whenever the history changes */
     int compacting;          /* a /compact summary request is in flight */
     char *skills_told;       /* the list of skills as this history has it, or NULL */
+    int plan_told;           /* what this history says of plan mode (PlanTold), -1 = not sure */
     const char *turn_model;  /* the model of the running prompt, or NULL */
 } HttpCtx;
 
@@ -1051,21 +1052,12 @@ static void take_messages(HttpCtx *h, AgentOps *ops) {
     }
 }
 
-/* Tell the model which skills there are: with the first prompt, and again when
- * the list is another one, always as text behind what was already sent. In the
- * system prompt or the tool declarations a change would cost the provider's
- * prompt cache for the whole conversation. */
-static void tell_skills(HttpCtx *h, AgentOps *ops, int start) {
-    char *now = ops->skills ? ops->skills(ops->ud, h->cfg.context_window, start) : NULL;
-    if (!now || !strcmp(now, h->skills_told ? h->skills_told : "")) { free(now); return; }
-    char *clean = utf8_sanitize(now, strlen(now));
-    char *note = !*now ? xstrdup("<system-reminder>\nThere are no skills any more; the earlier list "
-                                 "is out of date.\n</system-reminder>")
-        : xstrdupf("<system-reminder>\n%s When one fits the task, load it with the Skill tool "
-                   "before you start; only its name and description are here.\n\n%s</system-reminder>",
-                   h->skills_told ? "The skills changed; this list replaces the earlier one."
-                                  : "These skills are available.", clean);
-    free(clean);
+/* Put a note for the model behind what was already sent: in front of the prompt
+ * that starts now, else after the last tool results. In the system prompt or
+ * the tool declarations a change would cost the provider's prompt cache for
+ * the whole conversation. */
+static void add_note(HttpCtx *h, const char *text, int start) {
+    char *note = xstrdupf("<system-reminder>\n%s</system-reminder>", text);
     pthread_mutex_lock(&h->hx);
     JVal *last = h->msgs->n ? h->msgs->items[h->msgs->n - 1] : NULL;
     JVal *content = j_obj_get(last, "content");
@@ -1081,10 +1073,56 @@ static void tell_skills(HttpCtx *h, AgentOps *ops, int start) {
         j_arr_add(h->msgs, message("user", j_str(note)));
     }
     h->hist_gen++;
+    pthread_mutex_unlock(&h->hx);
+    free(note);
+}
+
+/* Tell the model which skills there are: with the first prompt, and again when
+ * the list is another one. */
+static void tell_skills(HttpCtx *h, AgentOps *ops, int start) {
+    char *now = ops->skills ? ops->skills(ops->ud, h->cfg.context_window, start) : NULL;
+    if (!now || !strcmp(now, h->skills_told ? h->skills_told : "")) { free(now); return; }
+    char *clean = utf8_sanitize(now, strlen(now));
+    char *text = !*now ? xstrdup("There are no skills any more; the earlier list is out of date.\n")
+        : xstrdupf("%s When one fits the task, load it with the Skill tool "
+                   "before you start; only its name and description are here.\n\n%s",
+                   h->skills_told ? "The skills changed; this list replaces the earlier one."
+                                  : "These skills are available.", clean);
+    free(clean);
+    add_note(h, text, start);
+    free(text);
+    pthread_mutex_lock(&h->hx);
     free(h->skills_told);
     h->skills_told = now;
     pthread_mutex_unlock(&h->hx);
-    free(note);
+}
+
+/* Tell the model that it is in plan mode, and once when that is over. `exited`:
+ * the result of ExitPlanMode has said so already. */
+static void tell_plan(HttpCtx *h, AgentOps *ops, int start, int exited) {
+    static const char LOOK[] =
+        "Plan mode is on: look, but change nothing. Read and search as much as you need, also with "
+        "commands that only show something. Edits and every other command are refused, so do not try "
+        "them. ";
+    int now = ops->plan ? (int)ops->plan(ops->ud) : PLAN_OFF;
+    if (now == h->plan_told) return;
+    const char *what =
+        now == PLAN_ASK ? "For a task, work out a plan and present it with the ExitPlanMode tool; the work "
+                          "starts when the user approves it. A question you just answer.\n"
+        : now == PLAN_ANSWER ? "Nobody can approve a plan in this run: for a task, give the plan as your "
+                               "answer and stop. A question you just answer.\n"
+        : now == PLAN_REPORT ? "You work for another agent: give what you found, or your plan, as your "
+                               "answer. Do not call ExitPlanMode.\n"
+        : "Plan mode is off now: you may change files and run commands again, as far as the "
+          "permissions allow.\n";
+    if (now != PLAN_OFF || !exited) {
+        char *text = xstrdupf("%s%s", now == PLAN_OFF ? "" : LOOK, what);
+        add_note(h, text, start);
+        free(text);
+    }
+    pthread_mutex_lock(&h->hx);
+    h->plan_told = now;
+    pthread_mutex_unlock(&h->hx);
 }
 
 /* Append one Messages API message to a chat completions history. */
@@ -1234,6 +1272,8 @@ void provider_adopt_history(Provider *to, Provider *from) {
     free(a->skills_told);
     a->skills_told = b->skills_told;
     b->skills_told = NULL;
+    a->plan_told = b->plan_told;
+    b->plan_told = PLAN_OFF;
     pthread_mutex_unlock(&a->hx);
 }
 
@@ -1602,6 +1642,7 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
             h->compactions++;
             free(h->skills_told);      /* it may have been in what is gone */
             h->skills_told = NULL;
+            if (h->plan_told != PLAN_OFF) h->plan_told = -1;     /* the summary may name it */
             h->last_dropped = cut;
             h->last_shortened = 0;
             h->last_input_tokens = 0;  /* stale: the next prompt is smaller */
@@ -1717,6 +1758,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
     pthread_mutex_unlock(&h->hx);
     maybe_autocompact(h, ops);
     tell_skills(h, ops, 1);
+    tell_plan(h, ops, 1, 0);
     h->turn_model = ops->model;
 
     int max_steps = h->cfg.max_iterations > 0 ? h->cfg.max_iterations : HTTP_MAX_STEPS;
@@ -1834,11 +1876,11 @@ static int http_run(AgentOps *ops, const char *prompt) {
         if (am) { j_arr_add(h->msgs, am); h->hist_gen++; }
         pthread_mutex_unlock(&h->hx);
 
-        int interrupted = 0;
+        int interrupted = 0, exited = 0;
         JVal *blocks = j_arr();
         for (size_t i = 0; i < s.ntool; i++) {
             char *out = NULL;
-            int fail = 1;
+            int fail = 1, leaves = !strcmp(s.tools[i].name, "ExitPlanMode");
             if (!interrupted && ops->cancel && *ops->cancel) interrupted = 1;
             if (!interrupted) {
                 ops->input = inputs[i];
@@ -1846,6 +1888,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
                     interrupted = 1;
                 ops->input = NULL;
             }
+            if (leaves && !fail) exited = 1;
             add_result(h, blocks, s.tools[i].id,
                        out ? out : "Cancelled by the user; not executed.", fail);
             free(out);
@@ -1877,6 +1920,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
         }
         take_messages(h, ops);
         tell_skills(h, ops, 0);
+        tell_plan(h, ops, 0, exited);
         ops->brk(ops->ud);
     }
 
@@ -1955,6 +1999,7 @@ int provider_reset(Provider *p) {
     h->hist_gen++;
     free(h->skills_told);
     h->skills_told = NULL;
+    h->plan_told = PLAN_OFF;
     h->compactions = 0;
     h->last_dropped = 0;
     h->last_shortened = 0;
@@ -1967,8 +2012,14 @@ int provider_reset(Provider *p) {
 int provider_restore(Provider *p, JVal *turns) {
     HttpCtx *h = http_ctx(p);
     if (!h || !turns) { j_free(turns); return -1; }
+    /* does what is left speak of plan mode? then a session that is not in it
+     * has to hear that */
+    char *text = j_dump(turns);
+    int unsure = j_arr_len(turns) && (h->plan_told != PLAN_OFF || strcasestr(text, "plan mode"));
+    free(text);
     provider_reset(p);
     pthread_mutex_lock(&h->hx);
+    if (unsure) h->plan_told = -1;
     j_free(h->msgs);
     h->msgs = turns;
     pthread_mutex_unlock(&h->hx);

@@ -138,7 +138,7 @@ answered by policy:
 | `--permission-mode acceptEdits` | approve file writes/edits, decline the rest |
 | `--permission-mode auto` | approve everything but what an `ask` or `deny` rule covers, a protected file or a destructive command |
 | `--permission-mode manual` / `dontAsk` | decline everything no rule allows (`manual` is the default) |
-| `--permission-mode plan` | nothing is written, whatever a rule allows: files, commands that are not read-only, MCP tools, subagents. Reading works. The plan is the answer |
+| `--permission-mode plan` | nothing is written, whatever a rule allows: files, commands that are not read-only, MCP tools, subagents. Reading works. The model is told so with the prompt, and gives the plan as its answer |
 
 Without the option `permissions.defaultMode` counts. A name that is no mode ends
 the run with exit code 2 before anything starts. The session knows the mode

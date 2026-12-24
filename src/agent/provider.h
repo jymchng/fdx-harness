@@ -13,6 +13,9 @@
 #include "config.h"
 #include "../ipc/json.h"
 
+/* What the model has to know about plan mode: off, or where the plan goes. */
+typedef enum { PLAN_OFF, PLAN_ASK, PLAN_ANSWER, PLAN_REPORT } PlanTold;
+
 typedef struct AgentOps {
     void *ud; /* engine context */
     void *prov_ctx; /* Provider.ctx of the provider driving this run */
@@ -61,6 +64,8 @@ typedef struct AgentOps {
        (0), where NULL says that nothing new became available. `window` is the
        model's context window in tokens. */
     char *(*skills)(void *ud, long window, int start);
+    /* Optional: does the agent only plan right now? Asked like skills(). */
+    PlanTold (*plan)(void *ud);
     const char *model;  /* the model for this prompt, or NULL */
 
     /* The whole argument object of the call that tool() is asked for, as the
