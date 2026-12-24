@@ -38,8 +38,12 @@ typedef struct McpServerCfg {
     int  disabled;
     int  by_user;                 /* 1: the person disabled it, no project file enables it */
     int  blocked;                 /* by allowedMcpServers or deniedMcpServers */
-    char *entry;                  /* its text in the project's .mcp.json, NULL from elsewhere */
-    int  pending;                 /* from .mcp.json, and nobody has approved it */
+    int  shared;                  /* from the project's .mcp.json */
+    char *entry;                  /* a server that needs the person's yes: its entry as it
+                                   * is written (JSON), which is what may be shown; else NULL */
+    int  approved;                /* it has the yes */
+    int  private_ok;              /* .. which also covers an address in the private network */
+    int  pending;                 /* nobody has said yes or no to it */
     int  rejected;                /* the same, and refused */
     int  ask;                     /* pending, and not hopeless: the question makes sense */
     int  off;                     /* pending, and switched off besides */
@@ -90,15 +94,11 @@ typedef struct McpServer {
     pthread_mutex_t io;           /* one request at a time on the pipes */
 } McpServer;
 
-/* What becomes of the servers in the project's .mcp.json */
-enum {
-    MCP_JSON_ASK = 0,             /* only those that the person approved */
-    MCP_JSON_ALL,                 /* fdx -p in a trusted directory: all but the rejected */
-    MCP_JSON_NONE,                /* the directory is not trusted */
-};
-
 typedef struct McpSet {
-    int  mcpjson;                 /* MCP_JSON_*; set before mcp_config_load() */
+    /* set before mcp_config_load(): */
+    int  untrusted;               /* the project's folder is not trusted: no .mcp.json */
+    int  asking;                  /* to put the questions: a server that waits for its yes
+                                   * is listed even when the person has one of that name */
     char *root;                   /* the project they were loaded for, or NULL */
     int  restart;                 /* start a server that has exited again at its next call */
     McpServer srv[FDX_MCP_MAX_SERVERS];
@@ -126,16 +126,24 @@ void mcp_set_free(McpSet *m);
  * Returns the number of configured entries. */
 int mcp_config_load(McpSet *m, const char *project_root);
 
-/* The person's answer for one server of <project>/.mcp.json. It holds for this
- * text of the entry only and is kept in ~/.config/fdx/mcp-approvals.json, out
- * of the repository's reach. 0 on success. */
-int mcp_project_choose(const char *project_root, const McpServerCfg *c, int approve);
-/* The command, its arguments and, for .mcp.json, its variables, safe to print.
- * An entry of .mcp.json is shown as it is written, so that ${TOKEN} stays a
- * name. malloc'd. */
-char *mcp_command_text(const McpServerCfg *c);
+/* ---- the person's yes to a server that a project brings ----
+ * Needed by every server of <project>/.mcp.json and by a remote one (type http
+ * or sse) of <project>/.fdx. An answer is about one name in one project and
+ * about mcp_asked_text(): with another text it is as if never given. Kept in
+ * ~/.config/fdx/mcp-approvals.json, out of a repository's reach. */
+enum { MCP_NO = -1, MCP_NOT_ASKED = 0, MCP_YES = 1 };
+int mcp_answer(const char *project_root, const McpServerCfg *c, int *private_ok);
+/* 0 on success */
+int mcp_project_choose(const char *project_root, const McpServerCfg *c, int yes, int private_ok);
 /* Forget the answers of one project. 0 on success. */
 int mcp_project_reset(const char *project_root);
+/* The names of the servers in .mcp.json that fdx -p does not start for want of
+ * a yes, or with untrusted all of them: "a, b" for a terminal, malloc'd, or NULL. */
+char *mcp_waiting(const char *project_root, int untrusted);
+/* The command with its arguments, or the address of a remote server, safe to
+ * print; malloc'd. An entry that needs a yes is shown as it is written, so that
+ * ${TOKEN} stays a name. all: with its variables, or the names of its headers. */
+char *mcp_command_text(const McpServerCfg *c, int all);
 
 /* Spawns enabled servers, initializes them and lists their tools.
  * timeout_ms <= 0 reads $FDX_MCP_TIMEOUT_MS (default 5 s).

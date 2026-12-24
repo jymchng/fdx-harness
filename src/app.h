@@ -195,8 +195,9 @@ typedef struct {
     int hub_sel;
     int trust_sel;                   /* workspace trust prompt: 0 = exit, 1 = trust */
     int trust_declined;              /* the user declined the trust prompt */
-    const McpServerCfg *mcp_ask;     /* the server of .mcp.json in question */
-    int mcp_ask_sel, mcp_ask_more;   /* 1 = use it; how many questions follow */
+    const McpServerCfg *mcp_ask;     /* the project's server in question */
+    char *mcp_ask_others;            /* names of those that .mcp.json has besides, or NULL */
+    int mcp_ask_sel;                 /* 0 = no, 1 = yes, 2 = yes to those as well */
     int trust_parent_found;          /* an ancestor is trusted (never inherited) */
     char trust_parent[1024];         /* nearest trusted ancestor, for the explanation */
     char **trust_v;                  /* trust manager: trusted directories (owned) */

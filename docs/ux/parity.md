@@ -264,7 +264,7 @@ Card 362 is changing this part; the state before it:
 | Servers over stdio, called by the model | same | `test_mcp`, goldens 43 to 45 |
 | HTTP, SSE, WebSocket | missing | card 371 |
 | OAuth, `headersHelper` | missing | card 386 |
-| Scopes: local, project (`.mcp.json`), person | partly | `.mcp.json` with approval; the other two are the settings files of fdx. `fdx -p` starts nothing of it in a folder that is not trusted, where Claude Code does; `tests/pty_mcp_json.py`, `test_mcp`; card 371 |
+| Scopes: local, project (`.mcp.json`), person | partly | `.mcp.json` with approval; the other two are the settings files of fdx. with `-p` a server without your yes is not started and is named on stderr, where Claude Code starts it: decided so; `tests/pty_mcp_json.py`, `test_mcp`; card 371 |
 | `${VAR}` in the configuration | partly | in `.mcp.json` only; `test_mcp` |
 | Enabling and disabling a server | partly | see card 373 |
 | Prompts as commands | same | goldens 61 and 62 |

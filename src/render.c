@@ -2906,18 +2906,21 @@ static void draw_trust(App *ap, int y0, int rows) {
     (void)rows;
 }
 
-/* A server that the project's .mcp.json asks for */
+/* A server that the project brings and that needs the person's yes */
 static void draw_mcp_ask(App *ap, int y0, int rows) {
     const McpServerCfg *c = ap->mcp_ask;
     int maxw = term_w() - 4, y = y0 + 1, end = y0 + rows;
     if (!c || maxw < 4) return;
     char *name = utf8_visible(c->name);
-    char *title = xstrdupf("New MCP server in .mcp.json: %s", name);
+    int program = c->command[0] != 0;            /* else a remote server */
+    char *title = xstrdupf("New MCP server in %s: %s", c->shared ? ".mcp.json" :
+                           strcmp(c->scope, "local") ? ".fdx/settings.json" : ".fdx/settings.local.json", name);
     put_text(2, y++, title, FG_DEFAULT, AT_BOLD, maxw);
     put_text(2, y++, ap->root ? ap->root : "", FG_GRAY, AT_DIM, maxw);
     y++;
-    put_text(2, y++, "This project wants to run a program on your computer:", FG_DEFAULT, 0, maxw);
-    char *text = mcp_command_text(c);
+    put_text(2, y++, program ? "This project wants to run a program on your computer:"
+                             : "This project wants to connect to a server:", FG_DEFAULT, 0, maxw);
+    char *text = mcp_command_text(c, 1);
     size_t at = 0, n = strlen(text);
     int room = end - y - 8;                 /* the choices stay on the screen */
     if (room < 1) room = 1;
@@ -2942,14 +2945,15 @@ static void draw_mcp_ask(App *ap, int y0, int rows) {
     }
     y++;
     put_text(2, y++, "Your answer holds until this entry changes.", FG_GRAY, AT_DIM, maxw);
-    if (ap->mcp_ask_more) put_text(2, y++, "Another server follows.", FG_GRAY, AT_DIM, maxw);
     y++;
-    const char *options[2] = { "Continue without this server", "Use this server" };
-    for (int i = 0; i < 2; i++, y++) {
+    char *all = ap->mcp_ask_others ? xstrdupf("Use this one and the others in .mcp.json: %s", ap->mcp_ask_others) : NULL;
+    const char *options[3] = { "Continue without this server", "Use this server", all };
+    for (int i = 0; i < (all ? 3 : 2); i++, y++) {
         int sel = ap->mcp_ask_sel == i;
         put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, maxw);
         put_text(4, y, options[i], FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 2);
     }
+    free(all);
     free(text);
     free(title);
     free(name);

@@ -646,9 +646,8 @@ static void write_mcpjson(const char *text) {
 }
 
 /* "started", "pending", "rejected" or "off" for the server s1 */
-static const char *state_of(int mode, const char *name) {
+static const char *state_of(const char *name) {
     McpSet *m = mcp_set_new();
-    m->mcpjson = mode;
     mcp_config_load(m, PROJ);
     const McpServerCfg *c = find_cfg(m, name);
     const char *st = !c ? "none" : c->pending ? "pending" : c->rejected ? "rejected"
@@ -657,7 +656,7 @@ static const char *state_of(int mode, const char *name) {
     mcp_set_free(m);
     return st;
 }
-#define STATE(mode, name, want) do { const char *got_ = state_of(mode, name); \
+#define STATE(name, want) do { const char *got_ = state_of(name); \
     if (strcmp(got_, want)) { fprintf(stderr, "FAIL %s:%d: %s is %s, not %s\n", \
         __FILE__, __LINE__, name, got_, want); fails++; } } while (0)
 
@@ -665,35 +664,45 @@ static void answer(const char *name, int yes) {
     McpSet *m = mcp_set_new();
     mcp_config_load(m, PROJ);
     const McpServerCfg *c = find_cfg(m, name);
-    CHECK(c && mcp_project_choose(PROJ, c, yes) == 0);
+    CHECK(c && mcp_project_choose(PROJ, c, yes, 0) == 0);
     mcp_set_free(m);
 }
 
 static void test_mcpjson_approval(void) {
     reset_dirs();
     write_mcpjson("{\"mcpServers\":{\"s1\":{\"command\":\"true\"},\"s2\":{\"command\":\"true\"}}}");
-    STATE(MCP_JSON_ASK, "s1", "pending");
-    STATE(MCP_JSON_ALL, "s1", "started");       /* fdx -p in a trusted folder */
-    STATE(MCP_JSON_NONE, "s1", "none");         /* not trusted */
+    STATE("s1", "pending");
+    McpSet *u = mcp_set_new();                  /* a folder that is not trusted */
+    u->untrusted = 1;
+    CHECK(mcp_config_load(u, PROJ) == 0);
+    mcp_set_free(u);
+    char *names = mcp_waiting(PROJ, 0);
+    CHECK(names && !strcmp(names, "s1, s2"));
+    free(names);
     answer("s1", 1);
-    STATE(MCP_JSON_ASK, "s1", "started");
-    STATE(MCP_JSON_ASK, "s2", "pending");
+    names = mcp_waiting(PROJ, 0);
+    CHECK(names && !strcmp(names, "s2"));
+    free(names);
+    STATE("s1", "started");
+    STATE("s2", "pending");
     answer("s2", 0);
-    STATE(MCP_JSON_ASK, "s2", "rejected");
-    STATE(MCP_JSON_ALL, "s2", "rejected");
+    STATE("s2", "rejected");
 
     /* any change of the entry, and nothing but that, asks again */
     write_mcpjson("{ \"mcpServers\": {\"s2\": {\"command\":\"true\"}, \"s1\": {\"command\" : \"true\"}}}");
-    STATE(MCP_JSON_ASK, "s1", "started");
+    STATE("s1", "started");
     write_mcpjson("{\"mcpServers\":{\"s1\":{\"command\":\"true\",\"args\":[\"x\"]},"
                   "\"s2\":{\"command\":\"true\",\"env\":{\"A\":\"b\"}}}}");
-    STATE(MCP_JSON_ASK, "s1", "pending");
-    STATE(MCP_JSON_ASK, "s2", "pending");
-    STATE(MCP_JSON_ALL, "s2", "rejected");      /* nobody there to ask */
+    STATE("s1", "pending");
+    STATE("s2", "pending");
+    write_mcpjson("{\"mcpServers\":{\"s1\":{\"command\":\"true\"},\"s2\":{\"command\":\"true\"}}}");
+    STATE("s1", "started");                     /* back to what was answered */
+    write_mcpjson("{\"mcpServers\":{\"s1\":{\"command\":\"true\",\"disabled\":true},\"s2\":{\"command\":\"true\"}}}");
+    STATE("s1", "off");                         /* the switch is no other entry */
     write_mcpjson("{\"mcpServers\":{\"s1\":{\"command\":\"true\"},\"s2\":{\"command\":\"true\"}}}");
     CHECK(mcp_project_reset(PROJ) == 0);
-    STATE(MCP_JSON_ASK, "s1", "pending");
-    STATE(MCP_JSON_ASK, "s2", "pending");
+    STATE("s1", "pending");
+    STATE("s2", "pending");
 
     /* the answer belongs to one folder, and the file to the person */
     answer("s1", 1);
@@ -720,29 +729,40 @@ static void test_mcpjson_settings(void) {
         /* a repository cannot approve its own servers */
         write_text(PROJ_SETTINGS, YES[i]);
         write_text(LOCAL_SETTINGS, YES[i]);
-        STATE(MCP_JSON_ASK, "s1", "pending");
+        STATE("s1", "pending");
         write_text(USER_SETTINGS, YES[i]);
-        STATE(MCP_JSON_ASK, "s1", "started");
+        STATE("s1", "started");
         write_text(USER_SETTINGS, "{}");
         write_text(FLAG_SETTINGS, YES[i]);
         setenv("FDX_SETTINGS", FLAG_SETTINGS, 1);
-        STATE(MCP_JSON_ASK, "s1", "started");
+        STATE("s1", "started");
         /* but it can say no, and a no wins */
         write_text(PROJ_SETTINGS, "{\"disabledMcpjsonServers\":[\"s1\"]}");
-        STATE(MCP_JSON_ASK, "s1", "rejected");
-        STATE(MCP_JSON_ALL, "s1", "rejected");
-    }
+        STATE("s1", "rejected");
+        }
     /* the lists are about .mcp.json only, and an entry elsewhere replaces it */
     reset_dirs();
     write_mcpjson("{\"mcpServers\":{\"s1\":{\"command\":\"from-json\"},\"s3\":{\"command\":\"true\"}}}");
     write_text(USER_SETTINGS, "{\"mcpServers\":{\"s1\":{\"command\":\"user\"},\"s2\":{\"command\":\"user\"}},"
                               "\"disabledMcpjsonServers\":[\"s2\"]}");
-    STATE(MCP_JSON_ASK, "s1", "pending");       /* project before user */
-    STATE(MCP_JSON_ASK, "s2", "started");
+    STATE("s1", "started");                     /* without a yes the person's own stays */
+    McpSet *m = mcp_set_new();
+    m->asking = 1;                              /* .. but the question is put */
+    CHECK(mcp_config_load(m, PROJ) == 3);
+    McpServerCfg *c = find_cfg(m, "s1");
+    CHECK(c && c->ask && !strcmp(c->command, "from-json"));
+    CHECK(c && mcp_project_choose(PROJ, c, 1, 0) == 0);
+    mcp_set_free(m);
+    m = mcp_set_new();
+    mcp_config_load(m, PROJ);
+    c = find_cfg(m, "s1");                      /* project before user */
+    CHECK(c && c->approved && !c->private_ok && !strcmp(c->command, "from-json"));
+    mcp_set_free(m);
+    STATE("s2", "started");
     write_text(LOCAL_SETTINGS, "{\"mcpServers\":{\"s1\":{\"command\":\"local\"}},"
                                "\"enabledMcpServers\":[\"s3\"]}");
-    STATE(MCP_JSON_ASK, "s1", "started");       /* local before project */
-    STATE(MCP_JSON_ASK, "s3", "pending");       /* this list approves nothing */
+    STATE("s1", "started");       /* local before project */
+    STATE("s3", "pending");       /* this list approves nothing */
 }
 
 /* What a running session can do about a server that waits */
@@ -765,6 +785,28 @@ static void test_mcpjson_running(void) {
     answer("s1", 1);
     CHECK(mcp_reconnect(m, "s1", 3000, err, sizeof err) >= 0);
     CHECK(fs_exists(mark) && mcp_tool_count(m) == 3);
+    mcp_set_free(m);
+}
+
+/* A remote server needs the yes from .fdx/settings.json as well */
+static void test_remote_approval(void) {
+    reset_dirs();
+    write_text(PROJ_SETTINGS, "{\"mcpServers\":{\"r\":{\"type\":\"http\",\"url\":\"https://${H}/mcp\","
+                              "\"headers\":{\"X-Key\":\"secret\"}},\"local\":{\"command\":\"true\"}}}");
+    McpSet *m = mcp_set_new();
+    CHECK(mcp_config_load(m, PROJ) == 2);
+    CHECK(!find_cfg(m, "local")->entry && !find_cfg(m, "local")->disabled);
+    McpServerCfg *c = find_cfg(m, "r");
+    CHECK(c && c->entry && !c->shared && !c->approved && c->disabled);
+    char *text = mcp_command_text(c, 1);
+    CHECK(!strcmp(text, "https://${H}/mcp, with the headers X-Key"));
+    free(text);
+    int private_ok = 1;
+    CHECK(mcp_answer(PROJ, c, &private_ok) == MCP_NOT_ASKED && !private_ok);
+    CHECK(mcp_project_choose(PROJ, c, 1, 1) == 0);
+    CHECK(mcp_answer(PROJ, c, &private_ok) == MCP_YES && private_ok);
+    CHECK(mcp_project_choose(PROJ, c, 0, 1) == 0);
+    CHECK(mcp_answer(PROJ, c, &private_ok) == MCP_NO && !private_ok);
     mcp_set_free(m);
 }
 
@@ -797,6 +839,7 @@ int main(void) {
     test_mcpjson_settings();
     test_mcpjson_running();
     test_mcpjson_variables();
+    test_remote_approval();
     test_config_precedence();
     test_discovery();
     test_malformed();

@@ -107,7 +107,6 @@ def test_later(w):
     w.share(one=w.entry("one"), two=w.entry("two"))
     a = w.app("hello")
     a.see(ASKS + ": one")
-    a.see("Another server follows")
     a.keys(DOWN + "\r")
     a.see(ASKS + ": two")
     a.pump(0.5)
@@ -144,19 +143,56 @@ def test_changed_entry_asks_again(w):
         b.close()
 
 
-def test_print(w):
-    """fdx -p asks nobody: the folder's trust decides."""
+def test_yes_to_all(w):
+    """... of the file as it is now"""
+    w.share(one=w.entry("one"), two=w.entry("two"), three=w.entry("three"))
+    a = w.app("hello")
+    a.see("the others in .mcp.json: two, three")
+    a.keys(DOWN + DOWN + "\r")
+    a.see("ANSWER to hello")
+    assert w.started("one") and w.started("two") and w.started("three")
+    a.close()
+    w.stop_all()
+    w.share(one=w.entry("one"), two=w.entry("two", "--tools", "1"), three=w.entry("three"))
+    b = w.app("changed")
+    b.see(ASKS + ": two")
+
+
+def test_own_server_stays(w):
+    """A repository does not push out the person's server of the same name."""
+    w.own(mcpServers={"one": w.entry("own")})
     w.share(one=w.entry("one"))
-    rc, out, err = w.run("-p", "hello")
-    assert rc == 0 and w.started(), err
-    w.forget()
-    w.distrust()
+    a = w.app("hello")
+    a.see(ASKS)
+    a.keys("\r")
+    a.see("ANSWER to hello")
+    assert w.started("own") and not w.started("one")
+
+
+def test_print(w):
+    """fdx -p asks nobody: without a yes nothing starts, and it says so."""
+    w.share(one=w.entry("one"), two=w.entry("two"))
     rc, out, err = w.run("-p", "hello")
     assert rc == 0 and not w.started(), err
-    assert ".mcp.json" in err, err
+    assert "not started from .mcp.json: one, two (no approval" in err, err
+    a = w.app("hello")
+    a.see(ASKS + ": one")
+    a.keys(DOWN + "\r")
+    a.see(ASKS + ": two")
+    a.keys("\r")
+    a.see("ANSWER to hello")
+    a.close()
+    w.stop_all()
+    w.forget()
+    rc, out, err = w.run("-p", "hello")
+    assert rc == 0 and w.started("one") and not w.started("two"), err
+    assert ".mcp.json" not in err, err
+    w.forget()
+    w.distrust()
     w.own(enableAllProjectMcpServers=True)
     rc, out, err = w.run("-p", "hello")
     assert rc == 0 and not w.started(), "started in a folder that is not trusted"
+    assert "one, two (this directory has not been trusted" in err, err
 
 
 def test_untrusted_terminal(w):

@@ -62,10 +62,16 @@ static int cmd_mcp(int argc, char **argv) {
             JVal *o = j_obj();
             j_obj_set(o, "name", j_str(cfg->name));
             j_obj_set(o, "scope", j_str(cfg->scope));
-            j_obj_set(o, "command", j_str(cfg->command));
+            /* one that needs a yes as it is written: ${TOKEN} is a name */
+            JVal *entry = cfg->entry ? j_parse(cfg->entry, strlen(cfg->entry)) : NULL;
+            const JVal *written = j_obj_get(entry, "args");
+            j_obj_set(o, "command", j_str(j_as_str(j_obj_get(entry, "command"), cfg->command)));
             JVal *args = j_arr();
-            for (int k = 0; k < cfg->nargs; k++) j_arr_add(args, j_str(cfg->args[k]));
+            for (int k = 0; !entry && k < cfg->nargs; k++) j_arr_add(args, j_str(cfg->args[k]));
+            for (size_t k = 0; k < j_arr_len(written); k++)
+                j_arr_add(args, j_str(j_as_str(j_arr_get(written, k), "")));
             j_obj_set(o, "args", args);
+            j_free(entry);
             JVal *env = j_arr();
             for (int k = 0; k < cfg->nenv; k++) {
                 char key[128];
@@ -95,7 +101,7 @@ static int cmd_mcp(int argc, char **argv) {
         if (want && strcmp(cfg->name, want)) continue;
         if (shown == 0) printf("%-20s %-8s %s\n", "NAME", "SCOPE", "COMMAND");
         shown++;
-        char *name = utf8_visible(cfg->name), *cmd = mcp_command_text(cfg);
+        char *name = utf8_visible(cfg->name), *cmd = mcp_command_text(cfg, 0);
         printf("%-20s %-8s %s%s\n", name, cfg->scope, cmd,
                cfg->pending ? " (pending approval: start fdx here)" : cfg->rejected ? " (rejected)"
                : cfg->disabled ? " (disabled)" : "");
@@ -993,38 +999,50 @@ static int trust_prompt(App *ap) {
     }
 }
 
-/* The servers of the project's .mcp.json that nobody has approved or refused
- * yet, one after the other. Esc leaves the rest open: they do not start, and
- * the next start asks again. */
+/* The servers that this project brings and nobody has said yes or no to, one
+ * after the other. Esc leaves the rest open: they do not start, and the next
+ * start asks again. */
 static void mcp_prompt(App *ap) {
     McpSet *set = mcp_set_new();
+    set->asking = 1;
     mcp_config_load(set, ap->root);
-    int left = 0, failed = 0, stop = 0;
-    for (int i = 0; i < set->n; i++) left += set->srv[i].cfg.ask;
-    if (left) ap->state = ST_MCP_ASK;
+    int failed = 0, stop = 0, all = 0;
     for (int i = 0; i < set->n && !stop; i++) {
         const McpServerCfg *c = &set->srv[i].cfg;
         if (!c->ask) continue;
-        int choice = -1;
+        int choice = all && c->shared ? 1 : -1;
+        Sb others; sb_init(&others);
+        for (int k = i + 1; c->shared && k < set->n; k++)
+            if (set->srv[k].cfg.ask && set->srv[k].cfg.shared)
+                sb_addf(&others, "%s%s", others.len ? ", " : "", set->srv[k].cfg.name);
+        ap->state = ST_MCP_ASK;
         ap->mcp_ask = c;
-        ap->mcp_ask_more = --left;
+        ap->mcp_ask_others = others.len ? utf8_visible(others.s) : NULL;
         ap->mcp_ask_sel = 0;
-        msleep(300);                /* keys typed ahead are no answer, as for trust */
-        term_discard_input();
+        int options = ap->mcp_ask_others ? 3 : 2;
+        if (choice < 0) {
+            msleep(300);            /* keys typed ahead are no answer, as for trust */
+            term_discard_input();
+        }
         while (choice < 0 && !stop) {
             ap->dirty = 1;
             ui_render(ap);
             Key k;
             if (!term_read_key(&k, -1)) { stop = term_eof(); continue; }
-            if (k.code == K_UP || k.code == K_DOWN || k.code == K_TAB) ap->mcp_ask_sel = !ap->mcp_ask_sel;
+            if (k.code == K_UP) ap->mcp_ask_sel = (ap->mcp_ask_sel + options - 1) % options;
+            else if (k.code == K_DOWN || k.code == K_TAB) ap->mcp_ask_sel = (ap->mcp_ask_sel + 1) % options;
             else if (k.code == K_ESC || k.code == CTRL_KEY('c')) stop = 1;
             else if (k.code == K_ENTER) choice = ap->mcp_ask_sel;
         }
-        if (choice >= 0 && mcp_project_choose(ap->root, c, choice > 0) != 0) failed = 1;
+        if (choice == 2) all = 1;   /* as they are now: a later change asks again */
+        if (choice >= 0 && mcp_project_choose(ap->root, c, choice > 0, 0) != 0) failed = 1;
+        free(ap->mcp_ask_others);
+        ap->mcp_ask_others = NULL;
+        sb_free(&others);
     }
     ap->mcp_ask = NULL;
     if (failed) {
-        snprintf(ap->hub_note, sizeof ap->hub_note, "your answer about .mcp.json could not be stored");
+        snprintf(ap->hub_note, sizeof ap->hub_note, "your answer about an MCP server could not be stored");
         ap->hub_note_err = 1;
     }
     mcp_set_free(set);
