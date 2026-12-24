@@ -20,7 +20,13 @@
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; fflush(stderr); } } while (0)
 
-#define PROJ "/tmp/fdx-test-rewind-proj"
+/* sessions keep the resolved path, and macOS has /tmp as a link */
+#ifdef __APPLE__
+#define TMP "/private/tmp"
+#else
+#define TMP "/tmp"
+#endif
+#define PROJ TMP "/fdx-test-rewind-proj"
 #define RTDIR "/tmp/fdx-test-rewind-rt"
 #define HOMEDIR "/tmp/fdx-test-rewind-home"
 
