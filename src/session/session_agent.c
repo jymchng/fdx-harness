@@ -160,6 +160,58 @@ void sagent_save_all(FdxSession *s) {
     pthread_mutex_unlock(&a->mx);
 }
 
+/* longest tool preview repeated to the model for a restored turn, in bytes */
+#define RESTORED_DETAIL_MAX 2000
+
+void sagent_restore_model(FdxSession *s) {
+    Agent *a = s->agent;
+    if (!a || !a->prov || !a->prov->restore) return;
+    JVal *turns = j_arr();
+    Sb cur;
+    sb_init(&cur);
+    const char *role = NULL;              /* role of the text in `cur` */
+    pthread_mutex_lock(&a->mx);
+    for (size_t i = 0; i <= a->conv.n; i++) {
+        const Msg *m = i < a->conv.n ? a->conv.msgs[i] : NULL;
+        const char *want = NULL;
+        if (m && m->type == MSG_USER) want = "user";
+        else if (m && (m->type == MSG_AGENT || m->type == MSG_ACTIVITY)) want = "assistant";
+        if (m && !want) continue;         /* notices and errors are for the person */
+        /* one message for each change of role; empty ones are not allowed */
+        if (cur.len && (!m || !role || strcmp(want, role) != 0)) {
+            char *clean = utf8_sanitize(cur.s, cur.len);
+            JVal *o = j_obj();
+            j_obj_set(o, "role", j_str(role));
+            j_obj_set(o, "content", j_str(clean));
+            j_arr_add(turns, o);
+            free(clean);
+            sb_clear(&cur);
+        }
+        if (!m) break;
+        role = want;
+        const char *text = m->type == MSG_ACTIVITY ? m->act.summary : m->text;
+        if (!text || !*text) continue;
+        if (cur.len) sb_add(&cur, "\n\n");
+        if (m->type == MSG_ACTIVITY) {
+            const char *d = m->act.detail;
+            sb_addf(&cur, "[Tool use, from the saved session] %s", text);
+            if (d && *d) {
+                size_t n = strlen(d);
+                sb_addch(&cur, '\n');
+                sb_addn(&cur, d, n > RESTORED_DETAIL_MAX ? RESTORED_DETAIL_MAX : n);
+                if (n > RESTORED_DETAIL_MAX) sb_add(&cur, "\n[shortened]");
+            }
+        } else {
+            sb_add(&cur, text);
+        }
+    }
+    pthread_mutex_unlock(&a->mx);
+    sb_free(&cur);
+    size_t n = j_arr_len(turns);
+    if (a->prov->restore(a->prov, turns) == 0)
+        log_msg(LOG_INFO, "model history restored: %zu message(s)", n);
+}
+
 int sagent_rewind(FdxSession *s, int to_msg_id, int code, int *nrev) {
     if (nrev) *nrev = 0;
     Agent *a = s->agent;
@@ -183,6 +235,7 @@ int sagent_rewind(FdxSession *s, int to_msg_id, int code, int *nrev) {
     left = a->conv.n;
     if (ck >= 0) s->nckpt = (size_t)ck;   /* this checkpoint and later ones are gone */
     pthread_mutex_unlock(&a->mx);
+    sagent_restore_model(s);              /* the model forgets the turns too */
 
     /* the agent is idle, so no engine turn can add changes while we revert */
     int reverted = 0;
@@ -252,6 +305,14 @@ static char *wrap_sender(const char *body, const char *from, const char *reply_t
     return b.s;
 }
 
+void sagent_flush(FdxSession *s) {
+    Agent *a = s->agent;
+    if (!a || s->mgr.n != 1) return;
+    pthread_mutex_lock(&a->mx);
+    storage_flush();
+    pthread_mutex_unlock(&a->mx);
+}
+
 int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal *attachments,
                         const char *from, const char *reply_to, int *queued) {
     Agent *a = s->agent;
@@ -315,6 +376,7 @@ int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal 
     if (!s->task[0]) snprintf(s->task, sizeof s->task, "%s", text);
     storage_save_agent(a);
     storage_save_message(a, m);
+    sagent_flush(s);          /* a crash during the turn must not lose the prompt */
     free(prompt.s);
     free(display.s);
 
@@ -343,6 +405,7 @@ void sagent_interrupt(FdxSession *s) {
     if (!a) return;
     log_msg(LOG_INFO, "interrupt requested");
     mgr_cancel(a);
+    s->run_queue = 1;         /* what the person queued goes next */
     sess_sync_state(s);
 }
 
@@ -463,6 +526,11 @@ static void pump_activity(FdxSession *s) {
         hash = (hash ^ (unsigned char)*q) * 1099511628211UL;
     for (const char *q = expandedcopy; *q; q++)
         hash = (hash ^ (unsigned char)*q) * 1099511628211UL;
+    /* A retry that waits before anything ran has no row to stand in: only the
+     * operation changes, and the person must see why nothing happens. */
+    if (!summary[0] && !strncmp(opcopy, "retrying ", 9))
+        for (const char *q = opcopy; *q; q++)
+            hash = (hash ^ (unsigned char)*q) * 1099511628211UL;
     if (strcmp(summary, s->last_activity) == 0 && hash == s->last_detail_hash) return;
     int had = s->last_activity[0] != 0;
     snprintf(s->last_activity, sizeof s->last_activity, "%s", summary);
@@ -526,6 +594,16 @@ static void pump_status(FdxSession *s) {
         s->last_activity[0] = 0;
         s->last_detail_hash = 0;
     }
+    if (st != AG_WORKING && st != AG_WAITING && s->run_queue) {
+        s->run_queue = 0;
+        pthread_mutex_lock(&a->mx);
+        int more = a->nq > 0;
+        pthread_mutex_unlock(&a->mx);
+        if (more && !s->shutdown && !s->sig_shutdown) {
+            mgr_reap_finished(&s->mgr);
+            engine_start(&s->mgr, a);
+        }
+    }
     sess_sync_state(s);
 }
 
@@ -584,6 +662,31 @@ void sess_engine_bridge(void *ud, const char *event, JVal *payload) {
     sess_publish((FdxSession *)ud, event, payload);
 }
 
+/* caller holds the agent lock */
+static JVal *approval_payload(const Agent *a, const Approval *req) {
+    JVal *pl = j_obj();
+    j_obj_set(pl, "agent", j_str(a->name));
+    j_obj_set(pl, "tool", j_str(req->tool ? req->tool : ""));
+    j_obj_set(pl, "title", j_str(req->title));
+    j_obj_set(pl, "target", j_str(req->target));
+    j_obj_set(pl, "reason", j_str(req->reason));
+    if (req->preview) j_obj_set(pl, "preview", j_str(req->preview));
+    j_obj_set(pl, "destructive", j_bool(req->destructive));
+    j_obj_set(pl, "kind", j_str(req->kind[0] ? req->kind : "tool"));
+    if (req->plan) j_obj_set(pl, "plan", j_str(req->plan));
+    return pl;
+}
+
+JVal *sagent_pending_approval_json(FdxSession *s) {
+    Agent *a = s->agent;
+    if (!a) return NULL;
+    pthread_mutex_lock(&a->mx);
+    JVal *pl = a->req && a->req->published && !a->req->resolved
+             ? approval_payload(a, a->req) : NULL;
+    pthread_mutex_unlock(&a->mx);
+    return pl;
+}
+
 static void pump_approval(FdxSession *s) {
     /* every agent can wait for approval (PRD 6.4/8.3): publish an event
      * for each unresolved request; the approval center keeps it pending
@@ -595,16 +698,7 @@ static void pump_approval(FdxSession *s) {
         Approval *req = a->req;
         if (req && !req->published) {
             req->published = 1;
-            JVal *pl = j_obj();
-            j_obj_set(pl, "agent", j_str(a->name));
-            j_obj_set(pl, "tool", j_str(req->tool ? req->tool : ""));
-            j_obj_set(pl, "title", j_str(req->title));
-            j_obj_set(pl, "target", j_str(req->target));
-            j_obj_set(pl, "reason", j_str(req->reason));
-            if (req->preview) j_obj_set(pl, "preview", j_str(req->preview));
-            j_obj_set(pl, "destructive", j_bool(req->destructive));
-            j_obj_set(pl, "kind", j_str(req->kind[0] ? req->kind : "tool"));
-            if (req->plan) j_obj_set(pl, "plan", j_str(req->plan));
+            JVal *pl = approval_payload(a, req);
             pthread_mutex_unlock(&a->mx);
             sess_publish(s, "agent.approval_required", pl);
             sess_set_state(s, SS_APPROVAL);

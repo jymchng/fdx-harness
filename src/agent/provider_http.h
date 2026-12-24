@@ -55,4 +55,9 @@ int provider_compact(Provider *p, const char *focus, JVal *out);
 /* Drop the provider history (/clear). Returns 0 on success. */
 int provider_reset(Provider *p);
 
+/* Replace the provider history with `turns` (consumed): plain
+ * {role: "user"|"assistant", content: string} messages, used when a session is
+ * restored or rewound. Returns 0 on success. */
+int provider_restore(Provider *p, JVal *turns);
+
 #endif

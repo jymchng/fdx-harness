@@ -48,7 +48,8 @@ typedef struct {
 typedef struct FdxSession {
     char id[FDX_SESSION_ID_LEN + 1];
     char project[1024];
-    char task[512];
+    char task[512];                    /* label: the first line of the work, may be cut */
+    char *first_prompt;                /* --task in full: what the model gets */
     SessState state;
     FdxRuntimeDir rt;
     char socket_path[600];
@@ -77,6 +78,8 @@ typedef struct FdxSession {
     pthread_mutex_t mx;                /* guards clients + controller lease */
     time_t created_at;
     int max_clients;
+    int run_queue;                     /* after an interrupt: start queued messages */
+    int64_t last_attached;             /* now_ms() when somebody was last attached */
 
     /* rewind checkpoints (this process only; the conversation itself is
      * persisted, so a restarted session can still rewind the conversation) */
@@ -125,6 +128,13 @@ JVal *sagent_changes_json(FdxSession *s, int diff_index); /* owned payload */
 int  sagent_revert_change(FdxSession *s, int index);
 void sagent_clear_history(FdxSession *s);
 void sagent_save_all(FdxSession *s);
+/* Write the conversation to disk now, also in the middle of a turn. */
+void sagent_flush(FdxSession *s);
+/* Give the model the conversation the screen shows (restore, rewind). The
+ * agent must be idle. */
+void sagent_restore_model(FdxSession *s);
+/* The unanswered permission request or question, or NULL; owned payload. */
+JVal *sagent_pending_approval_json(FdxSession *s);
 /* Rewind to the checkpoint opened by user message to_msg_id: drops that
  * message and everything after it, and (code) reverts the file changes made
  * since. *nrev receives the reverted change count. Returns 0 ok,

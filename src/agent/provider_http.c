@@ -37,6 +37,8 @@
 #include <errno.h>
 #include <pthread.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,6 +60,7 @@
 #define HTTP_RETRY_BASE_MS     250
 #define HTTP_RETRY_MAX_MS      30000
 #define HTTP_RETRY_SLICE_MS    50
+#define HTTP_SILENCE_SECONDS   "180"    /* no byte for this long = timed out */
 
 #define HTTP_STATUS_MARKER "__FDX_HTTP_STATUS__:"
 
@@ -138,11 +141,13 @@ static void http_tmp_template(char *out, size_t n, const char *name) {
 }
 
 /* Run curl and stream stdout lines to `on_line`. `res` (optional) receives
- * the HTTP status, curl exit code and Retry-After of this attempt. Returns
- * the curl exit code: 0 means the transport completed. */
+ * the HTTP status, curl exit code and Retry-After of this attempt. `cancel`
+ * (optional) ends the request while the server is silent: a model that hangs
+ * must not make Esc wait for the transport timeout. Returns the curl exit
+ * code: 0 means the transport completed. */
 static int curl_stream(const char *url, const char *key, int anthropic,
                        const char *payload, int (*on_line)(void *, const char *),
-                       void *ud, CurlResult *res) {
+                       void *ud, volatile int *cancel, CurlResult *res) {
     if (res) { res->status = 0; res->curl_rc = 0; res->retry_after_ms = -1; }
     char tmp[512];
     http_tmp_template(tmp, sizeof tmp, "fdxhttp");
@@ -191,7 +196,11 @@ static int curl_stream(const char *url, const char *key, int anthropic,
         snprintf(dataarg, sizeof dataarg, "@%s", tmp);
         /* -w appends the final status as a marker line after the body; the
          * stream reader strips it before on_line ever sees it. */
-        execlp("curl", "curl", "-sS", "-N", "--max-time", "180", "-X", "POST", url,
+        /* bounded silence, not bounded length: a long answer that keeps
+         * streaming must never be cut */
+        execlp("curl", "curl", "-sS", "-N", "--connect-timeout", "30",
+               "--speed-limit", "1", "--speed-time", HTTP_SILENCE_SECONDS,
+               "-X", "POST", url,
                "-H", "content-type: application/json", "-H", "@-",
                "-H", anthropic ? "anthropic-version: 2023-06-01"
                                : "accept: text/event-stream",
@@ -202,23 +211,43 @@ static int curl_stream(const char *url, const char *key, int anthropic,
     }
     close(op[1]);
     close(ap[0]);
-    FILE *fp = fdopen(op[0], "r");
-    int rc = 0;
-    if (fp) {
-        char *line = NULL;
-        size_t cap = 0;
-        ssize_t n;
-        while ((n = getline(&line, &cap, fp)) > 0) {
-            while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
+    int rc = 0, eof = 0;
+    Sb in;
+    sb_init(&in);
+    while (rc == 0 && !eof) {
+        if (cancel && *cancel) { rc = -1; break; }
+        struct pollfd pfd = { op[0], POLLIN, 0 };
+        int pr = poll(&pfd, 1, HTTP_RETRY_SLICE_MS);
+        if (pr == 0 || (pr < 0 && errno == EINTR)) continue;
+        char chunk[8192];
+        ssize_t got = read(op[0], chunk, sizeof chunk);
+        if (got < 0 && errno == EINTR) continue;
+        if (got > 0) sb_addn(&in, chunk, (size_t)got);
+        else { eof = 1; if (in.len) sb_addch(&in, '\n'); }
+        size_t start = 0;
+        char *nl;
+        while (rc == 0 && start < in.len &&
+               (nl = memchr(in.s + start, '\n', in.len - start)) != NULL) {
+            char *line = in.s + start;
+            size_t n = (size_t)(nl - line);
+            start += n + 1;
+            line[n] = 0;
+            while (n > 0 && line[n - 1] == '\r') line[--n] = 0;
             if (strncmp(line, HTTP_STATUS_MARKER, strlen(HTTP_STATUS_MARKER)) == 0) {
                 if (res) res->status = atoi(line + strlen(HTTP_STATUS_MARKER));
                 continue;
             }
-            if (on_line(ud, line) != 0) { rc = -1; break; }
+            if (on_line(ud, line) != 0) rc = -1;
         }
-        free(line);
-        fclose(fp);
+        if (start) {
+            memmove(in.s, in.s + start, in.len - start);
+            in.len -= start;
+            in.s[in.len] = 0;
+        }
     }
+    sb_free(&in);
+    close(op[0]);
+    if (rc != 0) kill(pid, SIGTERM);     /* not reaped yet, so still our child */
     int st = 0;
     waitpid(pid, &st, 0);
     int curl_rc = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
@@ -1220,6 +1249,11 @@ static void report_failure(AgentOps *ops, Stream *s, const CurlResult *cr) {
         msg = fallback;
     }
     ops->text(ops->ud, "\n", 1);
+    if (msg != fallback && cr->status >= 400) {      /* "slow down" says too little */
+        char code[32];
+        int n = snprintf(code, sizeof code, "HTTP %d: ", cr->status);
+        ops->text(ops->ud, code, (size_t)n);
+    }
     ops->text(ops->ud, msg, strlen(msg));
 
     if (cr->status == 401 || cr->status == 403) {
@@ -1389,7 +1423,7 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
             if (mine.cancel && *mine.cancel) break;
             int rc = curl_stream(h->url, h->key,
                                  h->dialect == PROV_DIALECT_ANTHROPIC,
-                                 payload, sse_line, &st, &cr);
+                                 payload, sse_line, &st, mine.cancel, &cr);
             if (rc == 0 && (cr.status == 0 || (cr.status >= 200 && cr.status < 300))) {
                 done = 1;
                 break;
@@ -1588,7 +1622,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
                               : "Waiting for the provider");
             int rc = curl_stream(h->url, h->key,
                                  h->dialect == PROV_DIALECT_ANTHROPIC,
-                                 payload, sse_line, &s, &cr);
+                                 payload, sse_line, &s, ops->cancel, &cr);
             stream_finish_body(&s);
             if (rc == 0 && (cr.status == 0 ||
                             (cr.status >= 200 && cr.status < 300))) {
@@ -1791,6 +1825,17 @@ int provider_reset(Provider *p) {
     return 0;
 }
 
+int provider_restore(Provider *p, JVal *turns) {
+    HttpCtx *h = http_ctx(p);
+    if (!h || !turns) { j_free(turns); return -1; }
+    provider_reset(p);
+    pthread_mutex_lock(&h->hx);
+    j_free(h->msgs);
+    h->msgs = turns;
+    pthread_mutex_unlock(&h->hx);
+    return 0;
+}
+
 static void http_free(Provider *p) {
     HttpCtx *h = p->ctx;
     if (h) {
@@ -1856,6 +1901,7 @@ Provider *provider_http_new(const Config *cfg) {
     p->free = http_free;
     p->set_autocompact = http_set_autocompact;
     p->reset = provider_reset;
+    p->restore = provider_restore;
     p->compact = provider_compact;
     p->usage = provider_context_stats;
     return p;

@@ -1,0 +1,26 @@
+ ▟██████▙  fdx 4.0.126
+ █  ✻   █  session-e5b42c6a ✓ · standin-1
+ ▜██████▛  /work/demo
+
+> the secret word is KIWI
+
+● Hello from the stand-in. You said: the secret word is KIWI
+> what was the word?
+⏺ Working  ·
+
+● Hello from the stand-in. You said: what was the word?
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

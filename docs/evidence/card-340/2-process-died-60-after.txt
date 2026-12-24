@@ -1,0 +1,26 @@
+ ▟██████▙  fdx 4.0.126
+ █  ✻   █  session-e0edd33a ■ · standin-1
+ ▜██████▛  /work/demo
+
+> run: ls
+⏺ Denied Execute command · ls  ✗
+
+● The command said: Error: Operation denied by the user.
+> run: ls
+⏺ Working  ·
+· The session process ended unexpectedly; the conversation
+  is saved. Your next message starts it again.
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

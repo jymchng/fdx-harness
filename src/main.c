@@ -942,6 +942,27 @@ static int trust_prompt(App *ap) {
     }
 }
 
+/* Sessions outlive the TUI on purpose. Say which ones do and how to end them,
+ * so that no process stays behind without the person knowing. */
+static void print_running_sessions(SessionManager *m, const Config *cfg) {
+    char ids[8 * (FDX_SESSION_ID_LEN + 2) + 8] = "";
+    size_t n = 0;
+    smgr_adopt(m);
+    for (size_t i = 0; i < m->n; i++) {
+        if (!m->v[i].responds) continue;
+        if (n++ < 8)
+            snprintf(ids + strlen(ids), sizeof ids - strlen(ids), "%s%s",
+                     n > 1 ? ", " : "", m->v[i].id);
+    }
+    if (!n) return;
+    printf("\n%zu session%s still running in the background:\n  %s%s\n"
+           "  fdx session list · fdx session stop <id>\n", n, n == 1 ? " is" : "s are",
+           ids, n > 8 ? ", …" : "");
+    if (cfg->idle_stop_seconds >= 60)
+        printf("  An idle one stops by itself after %d minutes.\n",
+               cfg->idle_stop_seconds / 60);
+}
+
 static int tui_main(int argc, char **argv, const char *attach_id,
                     const char *resume_id, int resume_picker, int want_continue) {
     if (term_init() != 0) {
@@ -1191,7 +1212,8 @@ static int tui_main(int argc, char **argv, const char *attach_id,
     free(ap.team_export_text);
     free(ap.team_import_diff);
     free(ap.team_import_raw);
-    smgr_free(&ap.smgr);
+    free(ap.create_task);
+    free(ap.resend);
     log_close();
     term_restore();
     if (ap.trust_declined)
@@ -1199,6 +1221,8 @@ static int tui_main(int argc, char **argv, const char *attach_id,
                "Run fdx again and choose Yes, or run it in another folder.\n");
     else if (resume_hint_id[0])
         printf("Resume this session with: fdx --resume %s\n", resume_hint_id);
+    if (!ap.trust_declined) print_running_sessions(&ap.smgr, &ap.cfg);
+    smgr_free(&ap.smgr);
     free(ap.root);
     for (size_t i = 0; i < ap.nextra_dirs; i++) free(ap.extra_dirs[i]);
     for (size_t i = 0; i < ap.nextra_files; i++) free(ap.extra_files[i]);

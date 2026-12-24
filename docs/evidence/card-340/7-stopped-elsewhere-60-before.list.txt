@@ -1,0 +1,5 @@
+ID         STATUS                 PROJECT                    TASK
+0cf0707c   READY                  /data/workspace/wt/tmp-fdx- run: ls
+3d04ea88   READY                  /data/workspace/wt/tmp-fdx- what was the word?
+
+2 sessions

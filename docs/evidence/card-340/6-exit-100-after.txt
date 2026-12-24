@@ -1,0 +1,26 @@
+Resume this session with: fdx --resume 897de75e
+
+2 sessions are still running in the background:
+  a5c0b9cb, 897de75e
+  fdx session list · fdx session stop <id>
+  An idle one stops by itself after 60 minutes.
+$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,26 @@
+ ▟██████▙  fdx 4.0.126
+ █  ✻   █  session-ef476b50 ● · standin-1
+ ▜██████▛  /work/demo
+
+> please hang
+> a message for afterwards
+· Message queued — the agent reads it after its current
+  step.
+· Message queued — the agent reads it after its current
+  step.
+· Interrupted — completed work is kept.
+
+
+
+
+
+
+
+
+
+✶ Noodling… (9s)
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrup...

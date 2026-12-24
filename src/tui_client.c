@@ -69,6 +69,42 @@ void tui_detach(TuiSession *t) {
     t->attached = 0;
 }
 
+static void approval_clear(TuiSession *t) {
+    free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
+    free(t->appr_preview);
+    free(t->appr_plan);
+    free(t->appr_plan_diff);
+    t->appr_plan_diff = NULL;
+    t->plan_diff = 0;
+    t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = t->appr_preview = t->appr_plan = NULL;
+    t->appr_kind[0] = 0;
+    t->appr_pending = 0;
+}
+
+static void approval_show(TuiSession *t, JVal *pl) {
+    free(t->appr_tool);
+    free(t->appr_title); free(t->appr_target); free(t->appr_reason);
+    free(t->appr_preview);
+    free(t->appr_plan);
+    t->appr_tool = xstrdup(j_as_str(j_obj_get(pl, "tool"), ""));
+    t->appr_title = xstrdup(j_as_str(j_obj_get(pl, "title"), ""));
+    t->appr_target = xstrdup(j_as_str(j_obj_get(pl, "target"), ""));
+    t->appr_reason = xstrdup(j_as_str(j_obj_get(pl, "reason"), ""));
+    t->appr_preview = xstrdup(j_as_str(j_obj_get(pl, "preview"), ""));
+    snprintf(t->appr_kind, sizeof t->appr_kind, "%s",
+             j_as_str(j_obj_get(pl, "kind"), "tool"));
+    const char *plan = j_as_str(j_obj_get(pl, "plan"), NULL);
+    if (plan) ux_plan_history_push(&t->plan_hist, plan);
+    const char *current = ux_plan_history_current(&t->plan_hist);
+    t->appr_plan = current ? xstrdup(current) : NULL;
+    free(t->appr_plan_diff);
+    t->appr_plan_diff = NULL;
+    t->plan_diff = 0;
+    t->appr_destructive = j_as_bool(j_obj_get(pl, "destructive"), 0);
+    t->appr_pending = 1;
+    t->status = AG_WAITING;
+}
+
 /* Rebuild the conversation mirror from the session's history snapshot.
  * UI thread only; returns 0 when the snapshot was applied. */
 static int mirror_load_history(TuiSession *t) {
@@ -113,13 +149,16 @@ static int mirror_load_history(TuiSession *t) {
 
 int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
     if (t->cl) { ipc_client_free(t->cl); t->cl = NULL; }
+    approval_clear(t);
+    t->lost = t->lost_told = 0;
+    t->retry_note[0] = 0;
     /* drop any mirror from a previous attach: a failed snapshot must show an
      * empty conversation, never another session's transcript */
     conv_free_msgs(&t->conv);
     t->mirror_msg_id = -1;
     t->text_open = 0;
     t->conv.scroll_off = 0;
-    ed_clear(&t->ed);
+    /* t->ed stays: an unsent draft belongs to the session it was typed in */
     t->cl = ipc_client_new(socket_path, FDX_DEFAULT_MAX_MSG);
     if (ipc_client_connect(t->cl, 2000) != 0) {
         snprintf(err, errn, "could not connect to session %s", t->id);
@@ -149,6 +188,8 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
     }
     j_free(hello);
     t->attached = 1;
+    t->responds = 1;
+    t->exited_cleanly = 0;
 
     /* snapshot: conversation history (PRD 12.3) */
     int ok = 0;
@@ -172,6 +213,9 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
             t->turn_started = now_ms();
             t->turn_output_chars = 0;
         }
+        /* asked before we attached: its event is in the past */
+        JVal *req = j_obj_get(hist, "approval");
+        if (req) approval_show(t, req);
         j_free(hist);
     }
     return 0;
@@ -276,6 +320,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             long mid = j_as_long(j_obj_get(pl, "message_id"), -1);
             const char *delta = j_as_str(j_obj_get(pl, "delta"), "");
             t->turn_output_chars += (long)strlen(delta);
+            t->retry_note[0] = 0;
             if (t->mirror_msg_id != (int)mid) {
                 t->mirror_msg_id = (int)mid;
                 conv_add_agent(&t->conv);
@@ -321,6 +366,13 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                 conv_add_system(&t->conv, "Message queued — the agent reads it after its current step.");
                 changed = 1;
             }
+        } else if (!strcmp(ev, "agent.activity") && !*j_as_str(j_obj_get(pl, "description"), "") &&
+                   (!strncmp(j_as_str(j_obj_get(pl, "operation"), ""), "retrying ", 9) ||
+                    t->retry_note[0])) {
+            const char *op = j_as_str(j_obj_get(pl, "operation"), "");
+            snprintf(t->retry_note, sizeof t->retry_note, "%s",
+                     strncmp(op, "retrying ", 9) ? "" : op);
+            changed = 1;
         } else if (!strcmp(ev, "agent.activity")) {
             mirror_activity(t,
                             j_as_str(j_obj_get(pl, "description"), ""),
@@ -341,6 +393,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                 continue;
             }
             AgentStatus prev = t->status;
+            t->retry_note[0] = 0;
             t->status = tui_status_from_str(j_as_str(j_obj_get(pl, "status"), ""));
             if (prev != AG_WORKING && t->status == AG_WORKING) {
                 t->turn_started = now_ms();          /* elapsed timer for the status row */
@@ -357,27 +410,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                      j_as_str(j_obj_get(pl, "state"), t->state));
             changed = 1;
         } else if (!strcmp(ev, "agent.approval_required")) {
-            free(t->appr_tool);
-            free(t->appr_title); free(t->appr_target); free(t->appr_reason);
-            free(t->appr_preview);
-            free(t->appr_plan);
-            t->appr_tool = xstrdup(j_as_str(j_obj_get(pl, "tool"), ""));
-            t->appr_title = xstrdup(j_as_str(j_obj_get(pl, "title"), ""));
-            t->appr_target = xstrdup(j_as_str(j_obj_get(pl, "target"), ""));
-            t->appr_reason = xstrdup(j_as_str(j_obj_get(pl, "reason"), ""));
-            t->appr_preview = xstrdup(j_as_str(j_obj_get(pl, "preview"), ""));
-            snprintf(t->appr_kind, sizeof t->appr_kind, "%s",
-                     j_as_str(j_obj_get(pl, "kind"), "tool"));
-            const char *plan = j_as_str(j_obj_get(pl, "plan"), NULL);
-            if (plan) ux_plan_history_push(&t->plan_hist, plan);
-            const char *current = ux_plan_history_current(&t->plan_hist);
-            t->appr_plan = current ? xstrdup(current) : NULL;
-            free(t->appr_plan_diff);
-            t->appr_plan_diff = NULL;
-            t->plan_diff = 0;
-            t->appr_destructive = j_as_bool(j_obj_get(pl, "destructive"), 0);
-            t->appr_pending = 1;
-            t->status = AG_WAITING;
+            approval_show(t, pl);
             changed = 1;
         } else if (!strcmp(ev, "session.mode_changed")) {
             snprintf(t->mode, sizeof t->mode, "%s",
@@ -405,6 +438,18 @@ int tui_pump(TuiSession *t, int timeout_ms) {
         if (rc < 0) { t->responds = 0; t->attached = 0; break; }
     }
     if (!t->cl || !ipc_client_is_connected(t->cl)) { t->responds = 0; t->attached = 0; }
+    if (!t->attached) {
+        /* The process is gone: nothing works any more, and nobody can take an
+         * answer to its question. */
+        t->lost = 1;
+        t->is_controller = 0;
+        t->status = AG_STOPPED;
+        t->turn_started = 0;
+        approval_clear(t);
+        Msg *run = mirror_running_activity(t);
+        if (run) conv_set_activity(run, NULL, NULL, ACT_FAIL);
+        changed = 1;
+    }
     return changed;
 }
 
@@ -454,15 +499,7 @@ void tui_approve_ex(TuiSession *t, int always, const char *comment) {
     int ok = 0;
     JVal *resp = NULL;
     if (ipc_client_request(t->cl, "agent.approve", pl, 2000, &ok, &resp) == 0) j_free(resp);
-    free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
-    free(t->appr_preview);
-    free(t->appr_plan);
-    free(t->appr_plan_diff);
-    t->appr_plan_diff = NULL;
-    t->plan_diff = 0;
-    t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = t->appr_preview = t->appr_plan = NULL;
-    t->appr_kind[0] = 0;
-    t->appr_pending = 0;
+    approval_clear(t);
 }
 
 void tui_reject(TuiSession *t) {
@@ -476,15 +513,7 @@ void tui_reject_ex(TuiSession *t, const char *comment) {
     int ok = 0;
     JVal *resp = NULL;
     if (ipc_client_request(t->cl, "agent.reject", pl, 2000, &ok, &resp) == 0) j_free(resp);
-    free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
-    free(t->appr_preview);
-    free(t->appr_plan);
-    free(t->appr_plan_diff);
-    t->appr_plan_diff = NULL;
-    t->plan_diff = 0;
-    t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = t->appr_preview = t->appr_plan = NULL;
-    t->appr_kind[0] = 0;
-    t->appr_pending = 0;
+    approval_clear(t);
 }
 
 /* Set the session-owned permission mode. Returns 0 only when the session

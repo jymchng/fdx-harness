@@ -1,0 +1,26 @@
+ ▟██████▙  fdx 4.0.126
+ █  ✻   █  Agents Hub · 2 sessions · 1 completed
+ ▜██████▛  /work/demo
+  Completed
+  Finished sessions wait here for review
+    ✓ session-3d04ea88  standin-1 · 0% ctx              DONE
+      respawned (1/3)
+
+  Stopped
+  Stopped sessions can be restarted from the CLI
+  ❯ ■ session-0cf0707c  standin-1 · 0% ctx           STOPPED
+      run: ls
+
+
+
+
+
+
+
+
+
+
+
+
+
+  enter attach · space reply · tab details · ? help

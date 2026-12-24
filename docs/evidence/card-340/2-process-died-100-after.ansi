@@ -1,0 +1,26 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.126[0m
+[1m[36m █  ✻   █  [0m[90msession-a5c0b9cb ■ · standin-1[39m
+[1m[36m ▜██████▛  [0;2m[90m/work/demo[0m
+
+[1m> [0mrun: ls
+[1m[31m⏺ Denied Execute command · ls  ✗[0m
+
+[1m[36m● [0mThe command said: Error: Operation denied by the user.
+[1m> [0mrun: ls
+[1m[36m⏺ [39mWorking[0;2m[90m  ·[0m
+[2m[90m· The session process ended unexpectedly; the conversation is saved. Your next message starts it[0m
+[2m[90m  again.[0m
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m
