@@ -1411,12 +1411,12 @@ static void test_skill_rules(int anthropic) {
     run_open(&r);
     drain_requests();
     CHECK(run_prompt(&r, use, 0, NULL) == 2);
-    CHECK(shows(&r, "allowed-tools needs a trusted directory"));
+    CHECK(shows(&r, "allowed-tools needs your trust"));
     drain_requests();
     run_prompt(&r, look, 0, NULL);
     req = check_requests(&r, 2);
     res = results_of(&r, req);
-    CHECK(count(res, "need a trusted directory") == 2);
+    CHECK(count(res, "need your trust") == 2);
     free(res);
     j_free(req);
     f = get("by-skill"); CHECK(!strcmp(f, "<missing>")); free(f);

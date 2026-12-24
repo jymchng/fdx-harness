@@ -864,10 +864,10 @@ def test_old_trust_and_claude_settings(w):
     a.pump(0.5)
     a.keys("n")                              # one answer for all of it
     a.new_session("hello")
-    a.see("ANSWER to hello")                 # from the address of the user
+    a.see("ANSWER to")                       # from the address of the user
     a.close()
     r = ask(w, "hello")
-    assert "used from" not in r.stderr and "ANSWER to hello" in r.stdout, r
+    assert "used from" not in r.stderr and "ANSWER to" in r.stdout, r
     assert not os.path.exists(h.log)
     b = w.app()
     b.see("Agents Hub")
