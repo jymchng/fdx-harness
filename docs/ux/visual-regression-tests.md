@@ -105,6 +105,6 @@ two real fdx streaming-integrity bugs, both fixed in the runtime:
 - Reference-side comparison is asymmetric in this sandbox: the API gate
   blocks authenticated reference screens, so goldens encode fdx behavior
   verified against the documented reference model (see
-  `compatibility-matrix.md` verification column). A credential-gated
+  `parity.md`). A credential-gated
   environment can extend the harness with side-by-side tmux captures
   (scripts included in the delivery).
