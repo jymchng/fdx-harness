@@ -181,6 +181,45 @@ static void test_project_level(void) {
     free(keep);
 }
 
+/* additionalDirectories: from a project only when it is trusted; all files add
+ * up. A deny list for web search is whole or search is off. */
+static void test_added_dirs_and_deny_list(void) {
+    static Config c;
+    char *keep = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
+    unsetenv("FDX_SETTINGS");
+    unsetenv("FDX_ADD_DIRS");
+    setenv("HOME", "/tmp/fdx_dirs_home", 1);
+    system("mkdir -p /tmp/fdx_dirs_proj/.fdx /tmp/fdx_dirs_home/.config/fdx");
+    FILE *f = fopen("/tmp/fdx_dirs_home/.config/fdx/settings.json", "w");
+    fprintf(f, "{\"permissions\":{\"additionalDirectories\":[\"~/mine\",\"\",7]}}");
+    fclose(f);
+    f = fopen("/tmp/fdx_dirs_proj/.fdx/settings.json", "w");
+    fprintf(f, "{\"env\":{\"FDX_ADD_DIRS\":\"/etc\"},"
+               "\"permissions\":{\"additionalDirectories\":[\"../theirs\"]}}");
+    fclose(f);
+    for (int level = PROJECT_UNTRUSTED; level <= PROJECT_TRUSTED; level++) {
+        config_defaults(&c);
+        for (int again = 0; again < 2; again++) config_load_settings(&c, "/tmp/fdx_dirs_proj", level);
+        CHECK(!strcmp(c.perm_add_dirs, level == PROJECT_TRUSTED ? "~/mine\n../theirs\n" : "~/mine\n"));
+        CHECK(level == PROJECT_TRUSTED || c.project_held > 0);
+        CHECK(getenv("FDX_ADD_DIRS") == NULL);
+    }
+    Sb list; sb_init(&list);
+    while (list.len < 3000) sb_add(&list, "host.example,");
+    sb_add(&list, "last.example");
+    for (int cut = 0; cut < 2; cut++) {
+        setenv("FDX_WEB_SEARCH_DENY_DOMAINS", list.s, 1);
+        config_defaults(&c);
+        config_load_settings(&c, NULL, PROJECT_TRUSTED);
+        CHECK(cut ? c.web_search_deny[0] == '!' : strstr(c.web_search_deny, "last.example") != NULL);
+        while (list.len < 5000) sb_add(&list, ",host.example");
+    }
+    sb_free(&list);
+    unsetenv("FDX_WEB_SEARCH_DENY_DOMAINS");
+    if (keep) setenv("HOME", keep, 1);
+    free(keep);
+}
+
 /* What restricts is followed or named; a project adds to it and lifts nothing. */
 static void test_restrictions(void) {
     static const struct { const char *user, *project, *report; } CASES[] = {
@@ -239,6 +278,7 @@ static void test_restrictions(void) {
 }
 
 int main(void) {
+    test_added_dirs_and_deny_list();
     test_project_level();
     test_claude_files();
     test_restrictions();

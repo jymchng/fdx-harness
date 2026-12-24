@@ -168,9 +168,8 @@ typedef struct {
     int config_import_ready;
     char *root;
     char *root_label;    /* tilde-abbreviated */
-    /* /add-dir: extra directories the @ picker offers (files as extras) */
-    char *extra_dirs[8];
-    size_t nextra_dirs;
+    /* files of the folders added to the session, for the @ picker */
+    char *extra_dirs;                 /* the list they were read from (TuiSession.dirs) */
     char **extra_files;
     size_t nextra_files;
     char *hist_path;     /* persistent prompt history for this project dir */
@@ -205,6 +204,8 @@ typedef struct {
     StopConfirm hub_agent_ask;       /* stop of one agent in the details pane */
     int64_t hub_quit_ms;             /* first Ctrl+C in the hub */
     int send_on_open;                /* Enter came while the session was starting */
+    char unopened[16];               /* started here, runs, but did not open yet: what is
+                                        typed next is meant for it */
     int hub_compact;                 /* Ctrl+S: flat status rows instead of sections */
     HubRow *hub_rows;                /* sorted, filtered hub rows (headers + sessions) */
     size_t hub_rows_n;
@@ -457,6 +458,8 @@ const char *app_start_refused(const App *ap);   /* why the settings forbid to st
 void app_rules_at_start(App *ap); /* names the permission rules that are not understood */
 int app_simulated(const App *ap); /* the built-in simulator answers, unasked */
 int app_run(App *ap);            /* returns process exit code */
+/* give a session that was just opened the folders of --add-dir */
+void app_add_start_dirs(App *ap, TuiSession *t);
 /* What `/model X` and `--model X` mean: resolve spec against the catalog and
  * the configured providers, store it in c and in the environment that sessions
  * started from here inherit. */

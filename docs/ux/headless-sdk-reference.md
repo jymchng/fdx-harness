@@ -149,6 +149,7 @@ answered by policy:
 | Setting | Effect |
 | --- | --- |
 | default | every approval is declined |
+| `--add-dir` | more folders the tools may work in, see [permission-dialogs.md](permission-dialogs.md#added-folders) |
 | `--allowed-tools` | matching tool calls are approved |
 | `--disallowed-tools` | matching tool calls are denied (wins over allow) |
 | `--permission-mode bypassPermissions` | approve everything but what an `ask` or `deny` rule covers |
@@ -269,7 +270,7 @@ for await (const line of rl) {
 The IDE surface is the same protocol: an editor extension (VS Code, JetBrains,
 Neovim, ...) spawns fdx in the workspace root, sends the editor selection or
 diagnostics as user messages, renders `assistant` events, and offers
-`--resume` for follow-ups. `--add-dir` and a hosted IDE extension are not
+`--resume` for follow-ups. A hosted IDE extension is not
 shipped (see the parity table); an IDE that exposes tools should do so through
 an MCP server instead (section 9).
 

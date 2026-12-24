@@ -163,7 +163,7 @@ def run_session(steps, final_wait=1.5):
 
     # (tag -> substring that must appear; pump up to +Ns beyond the base wait)
     sync = {
-        "created":    "session-",
+        "created":    "? for shortcuts",     # open, and its turn has ended
         "permplan":    "plan mode on",
         "planblocked": "(plan mode)",
         "permmanual":  "manual mode on",
@@ -334,6 +334,11 @@ def main():
             for tag, _ in snaps:
                 f.write("---- screen at %s ----\n%s\n" % (tag, text_of(tag)))
         print("(snapshots dumped)")
+        # where nobody can look at that file: the first screen that is wrong
+        for tag, _ in snaps:
+            if any("step %r " % tag in f for f in failures):
+                print("---- screen at %s ----\n%s" % (tag, text_of(tag)))
+                break
         sys.exit(1)
     print("SMOKE TEST PASSED")
 

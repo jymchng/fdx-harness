@@ -109,6 +109,15 @@ static void set_list(char *dst, size_t n, const char *what, const char *val) {
     dst[len] = 0;
 }
 
+/* A deny list is never cut: without its end it would let something through. */
+static void set_deny_list(char *dst, size_t n, const char *val) {
+    size_t len = strlen(val);
+    if (len < n) { memmove(dst, val, len + 1); return; }
+    snprintf(dst, n, "!%zu", len);
+    fprintf(stderr, "fdx: the deny list for web search is longer than %zu bytes: "
+                    "web search is off\n", n - 1);
+}
+
 static void config_set_dialect(Config *c, const char *val) {
     if (!val || !*val) return;
     if (!strcasecmp(val, "anthropic")) snprintf(c->dialect, sizeof c->dialect, "anthropic");
@@ -223,7 +232,7 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         else if (!strcmp(key, "search_allow_domains"))
             set_list(c->web_search_allow, sizeof c->web_search_allow, "web search allow list", val);
         else if (!strcmp(key, "search_deny_domains"))
-            set_list(c->web_search_deny, sizeof c->web_search_deny, "web search deny list", val);
+            set_deny_list(c->web_search_deny, sizeof c->web_search_deny, val);
     } else if (!strcmp(section, "sessions")) {
         if (!strcmp(key, "max_sessions")) c->max_sessions = ival > 0 ? ival : 8;
         else if (!strcmp(key, "max_clients_per_session")) c->max_clients_per_session = ival > 0 ? ival : 4;
@@ -312,7 +321,7 @@ static void apply_env_overrides(Config *c) {
     const char *wsa = getenv("FDX_WEB_SEARCH_ALLOW_DOMAINS");
     if (wsa) set_list(c->web_search_allow, sizeof c->web_search_allow, "web search allow list", wsa);
     const char *wsd = getenv("FDX_WEB_SEARCH_DENY_DOMAINS");
-    if (wsd) set_list(c->web_search_deny, sizeof c->web_search_deny, "web search deny list", wsd);
+    if (wsd) set_deny_list(c->web_search_deny, sizeof c->web_search_deny, wsd);
     c->clipboard = env_bool(getenv("FDX_CLIPBOARD"), c->clipboard);
     { const char *tw = getenv("FDX_TAB_WIDTH"); if (tw && *tw) c->tab_width = atoi(tw) > 0 ? atoi(tw) : 4; }
     { const char *aw = getenv("FDX_AMBIGUOUS_WIDTH");
@@ -584,7 +593,7 @@ static int env_key_reserved(const char *k) {
     static const char *const KEYS[] = {
         "HOME", "XDG_RUNTIME_DIR", "CLAUDE_CONFIG_DIR", "FDX_TRUST_FILE", "FDX_TRUST_PROJECT_HOOKS",
         "FDX_PERMISSION_MODE", "FDX_SETTINGS", "FDX_CONFIG", "FDX_AUTH_FILE",
-        "FDX_RUNTIME_DIR", "FDX_SESSION_BIN", "FDX_SSH_BIN", NULL
+        "FDX_RUNTIME_DIR", "FDX_SESSION_BIN", "FDX_SSH_BIN", "FDX_ADD_DIRS", NULL
     };
     for (int i = 0; KEYS[i]; i++) if (!strcmp(k, KEYS[i])) return 1;
     return 0;
@@ -610,6 +619,22 @@ static void settings_apply_hooks(Config *c, JVal *o, int source, HookSource hook
         /* the user's own "no" is not for the project to change */
         c->hooks.trust_project = yes && !(from_project && !c->hooks.trust_project);
         if (c->hooks.consent == HOOKS_NOT_ASKED && !(from_project && yes)) c->hooks.consent = HOOKS_DECIDED;
+    }
+}
+
+/* permissions.additionalDirectories: the lists of all files count. */
+static void settings_apply_dirs(Config *c, JVal *dirs, int source) {
+    if (!settings_may(c, source, PROJECT_TRUSTED, dirs)) return;
+    for (size_t i = 0; i < j_arr_len(dirs); i++) {
+        const char *dir = j_as_str(j_arr_get(dirs, i), "");
+        size_t used = strlen(c->perm_add_dirs), len = strlen(dir);
+        if (!len || strchr(dir, '\n')) continue;
+        if (used + len + 2 > sizeof c->perm_add_dirs) {
+            fprintf(stderr, "fdx: too many additionalDirectories: %s and those behind it "
+                            "are ignored\n", dir);
+            return;
+        }
+        snprintf(c->perm_add_dirs + used, sizeof c->perm_add_dirs - used, "%s\n", dir);
     }
 }
 
@@ -728,6 +753,7 @@ static void settings_apply_permissions(Config *c, JVal *o, int source) {
         JVal *allow = j_obj_get(perms, "allow");
         if (settings_may(c, source, PROJECT_TRUSTED, allow))
             settings_apply_rule_list(c, "allow", allow, source);
+        settings_apply_dirs(c, j_obj_get(perms, "additionalDirectories"), source);
         JVal *dmv = j_obj_get(perms, "defaultMode");
         const char *dm = settings_may(c, source, PROJECT_TRUSTED, dmv) ? j_as_str(dmv, "") : "";
         int dmi = ux_mode_from_name(dm);
@@ -965,6 +991,7 @@ int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTING
 
 void config_load_settings(Config *c, const char *project_root, int project_level) {
     c->project_held = 0;
+    c->perm_add_dirs[0] = 0;
     c->perm_disable_auto = c->perm_deny_prompts = c->perm_block_reads = c->perm_block_writes = 0;
     c->sandbox_enabled = c->sandbox_required = 0;
     c->nunread = 0;

@@ -9,6 +9,7 @@
 #include "ux.h"
 
 #include <ctype.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,7 +30,7 @@ typedef enum {
 enum {
     O_HELP, O_VERSION, O_PRINT, O_CONTINUE, O_RESUME, O_FORK, O_SESSION_ID,
     O_NAME, O_MODEL, O_PERMISSION_MODE, O_SKIP_PERMISSIONS, O_OUTPUT_FORMAT,
-    O_INPUT_FORMAT, O_MAX_TURNS, O_ALLOWED, O_DISALLOWED, O_VERBOSE, O_COUNT
+    O_INPUT_FORMAT, O_MAX_TURNS, O_ALLOWED, O_DISALLOWED, O_VERBOSE, O_ADD_DIR, O_COUNT
 };
 
 typedef struct {
@@ -57,6 +58,7 @@ static const Option OPTIONS[] = {
     { O_ALLOWED,          "--allowed-tools",    "--allowedTools",    ARG_LIST,     IN_PRINT },
     { O_DISALLOWED,       "--disallowed-tools", "--disallowedTools", ARG_LIST,     IN_PRINT },
     { O_VERBOSE,          "--verbose",          NULL,                ARG_NONE,     IN_ALL },
+    { O_ADD_DIR,          "--add-dir",          NULL,                ARG_LIST,     IN_ALL },
 };
 #define N_OPTIONS (sizeof OPTIONS / sizeof *OPTIONS)
 
@@ -75,7 +77,7 @@ static const struct { const char *name; int limits; } NOT_YET[] = {
     { "--append-subagent-system-prompt", 0 },
     { "--append-subagent-system-prompt-file", 0 },
     { "--system-prompt-snapshot", 0 }, { "--exclude-dynamic-system-prompt-sections", 0 },
-    { "--mcp-config", 0 }, { "--add-dir", 0 }, { "--agent", 0 }, { "--agents", 0 },
+    { "--mcp-config", 0 }, { "--agent", 0 }, { "--agents", 0 },
     { "--advisor", 0 }, { "--allow-account-switch", 0 },
     { "--allow-dangerously-skip-permissions", 0 }, { "--autocompact", 0 },
     { "--ax-screen-reader", 0 }, { "--betas", 0 }, { "--bg", 0 }, { "--background", 0 },
@@ -141,6 +143,16 @@ static void add_rule(Sb *list, const char *rule) {
     sb_add(list, rule);
 }
 
+static int add_folder(Sb *list, const char *path) {
+    char real[PATH_MAX];
+    if (!realpath(path, real) || !fs_is_dir(real) || strchr(real, '\n')) {
+        fprintf(stderr, "fdx: --add-dir: '%s' is not a directory\n", path);
+        return 2;
+    }
+    sb_addf(list, "%s\n", real);
+    return 0;
+}
+
 /* the forms smgr_id_from_text() knows */
 static int looks_like_id(const char *s) {
     size_t n = strlen(s);
@@ -179,6 +191,7 @@ static int set_option(CliArgs *a, const Option *o, const char *v) {
         case O_ALLOWED:          add_rule(&a->allowed, v); break;
         case O_DISALLOWED:       add_rule(&a->disallowed, v); break;
         case O_VERBOSE:          a->verbose = 1; break;
+        case O_ADD_DIR:          return add_folder(&a->add_dirs, v);
         case O_PERMISSION_MODE:
             if (ux_mode_from_name(v) < 0) {
                 fprintf(stderr, "fdx: unknown --permission-mode '%s' (expected default, manual, "
@@ -227,6 +240,7 @@ int cli_parse(int argc, char **argv, CliArgs *a) {
     memset(a, 0, sizeof *a);
     sb_init(&a->allowed);
     sb_init(&a->disallowed);
+    sb_init(&a->add_dirs);
     const Option *print_only = NULL;
     int rc = 0;
 
@@ -269,11 +283,13 @@ int cli_parse(int argc, char **argv, CliArgs *a) {
             case ARG_LIST:
                 if (v) break;
                 if (!next || next[0] == '-') {
-                    fprintf(stderr, "fdx: %s needs at least one rule\n", o->name);
+                    fprintf(stderr, "fdx: %s needs at least one %s\n", o->name,
+                            o->id == O_ADD_DIR ? "folder" : "rule");
                     rc = 2;
                     break;
                 }
-                for (; i + 2 < argc && argv[i + 2][0] != '-'; i++) set_option(a, o, argv[i + 1]);
+                for (; i + 2 < argc && argv[i + 2][0] != '-' && !rc; i++)
+                    rc = set_option(a, o, argv[i + 1]);
                 v = argv[++i];
                 break;
         }
@@ -307,6 +323,7 @@ int cli_parse(int argc, char **argv, CliArgs *a) {
 void cli_args_free(CliArgs *a) {
     sb_free(&a->allowed);
     sb_free(&a->disallowed);
+    sb_free(&a->add_dirs);
 }
 
 /* ---- commands ---- */

@@ -118,6 +118,7 @@ static void usage(void) {
         "      --model <model>          model for this run (provider/model works too)\n"
         "  -n, --name <name>            name of the session\n"
         "      --session-id <id>        id to start under: a UUID or 8 hex characters\n"
+        "      --add-dir <folders...>   more folders the tools may work in\n"
         "      --fork-session           with -c or -r: go on in a copy\n"
         "      --permission-mode <mode> manual|acceptEdits|plan|auto|dontAsk|bypassPermissions\n"
         "      --dangerously-skip-permissions\n"
@@ -1209,6 +1210,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
             return 1;
         }
         ap.cur = t;
+        app_add_start_dirs(&ap, t);
         ap.state = ST_CONVERSATION;
     } else if (trust_ok) {
         char found_id[FDX_SESSION_ID_LEN + 1] = "";
@@ -1283,6 +1285,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
                 return 1;
             }
             ap.cur = t;
+            app_add_start_dirs(&ap, t);
             ap.state = ST_CONVERSATION;
         } else if (args->resume) {
             ap.start_resumed = 1;
@@ -1355,7 +1358,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     if (!ap.trust_declined) print_running_sessions(&ap.smgr, &ap.cfg);
     smgr_free(&ap.smgr);
     free(ap.root);
-    for (size_t i = 0; i < ap.nextra_dirs; i++) free(ap.extra_dirs[i]);
+    free(ap.extra_dirs);
     for (size_t i = 0; i < ap.nextra_files; i++) free(ap.extra_files[i]);
     free(ap.extra_files);
     free(ap.root_label);
@@ -1448,6 +1451,8 @@ int main(int argc, char **argv) {
     if (a.version) { printf("fdx " FDX_VERSION "\n"); return 0; }
     /* sessions started from here inherit it */
     if (a.permission_mode) setenv("FDX_PERMISSION_MODE", a.permission_mode, 1);
+    /* the session takes these from it, see tui_add_env_dirs() */
+    if (a.add_dirs.len) setenv("FDX_ADD_DIRS", a.add_dirs.s, 1);
     rc = a.print ? print_main(&a) : tui_main(&a, NULL);
     cli_args_free(&a);
     return rc;

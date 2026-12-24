@@ -236,6 +236,21 @@ static int sess_idle_too_long(FdxSession *s, int64_t now) {
            now - s->last_attached >= (int64_t)s->cfg.idle_stop_seconds * 1000;
 }
 
+static void sess_add_dirs(FdxSession *s, const char *lines, int from) {
+    char err[400];
+    int new = 0;
+    for (const char *p = lines ? lines : ""; *p; ) {
+        size_t n = strcspn(p, "\n");
+        char *one = xstrndup(p, n);
+        int rc = *one ? workdirs_add(s->project, one, from, err, sizeof err) : 1;
+        if (rc < 0) log_msg(LOG_WARN, "folder not added: %s", err);
+        else if (rc == 0) new = 1;
+        free(one);
+        p += n + (p[n] != 0);
+    }
+    if (new && from == WORKDIR_SESSION && s->eng) epersist_save(s->eng);
+}
+
 /* The session of an `fdx -p` that was killed has nobody to stop it. A little
  * later than that, so as not to be in the way of a normal stop. */
 static int sess_print_run_gone(FdxSession *s, int64_t now) {
@@ -253,7 +268,13 @@ int sess_run(FdxSession *s) {
 
     /* session lock: held for the whole process lifetime; proves liveness
      * during discovery (PRD 6.4) */
-    s->lock_fd = session_lock_acquire(&s->rt, s->id);
+    /* The one before under this id takes its socket away first and lets go of
+     * the lock a moment later, which can be long on a busy machine; and a
+     * discovery holds the lock of a stopped session while it looks. */
+    for (int64_t end = now_ms() + 5000;; msleep(20)) {
+        s->lock_fd = session_lock_acquire(&s->rt, s->id);
+        if (s->lock_fd >= 0 || now_ms() >= end) break;
+    }
     if (s->lock_fd < 0) {
         log_msg(LOG_ERROR, "session %s lock unavailable (already running?)", s->id);
         return 2;
@@ -323,6 +344,11 @@ int sess_run(FdxSession *s) {
         if (orch_start(s->eng) != 0)
             log_msg(LOG_ERROR, "orchestrator thread failed to start");
     }
+
+    /* folders added to the project: the saved ones came with the engine's state */
+    sess_add_dirs(s, s->cfg.perm_add_dirs, WORKDIR_SETTINGS);
+    sess_add_dirs(s, getenv("FDX_ADD_DIRS"), WORKDIR_SESSION);
+    unsetenv("FDX_ADD_DIRS");                 /* not for the commands of this session */
 
     if (restored) sagent_restore_model(s);
     if (restored) sagent_mark_published(s);

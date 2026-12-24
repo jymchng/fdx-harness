@@ -120,7 +120,7 @@ typedef struct Config {
     char api_key_env[FDX_KEY_ENV_MAX]; /* explicit API-key env var, "" = auto */
     char web_search_url[512];          /* [web] search_url / FDX_WEB_SEARCH_URL */
     char web_search_allow[512];        /* comma-separated domain allow list */
-    char web_search_deny[512];         /* comma-separated domain deny list */
+    char web_search_deny[4096];        /* the same for deny; "!N": too long, search is off */
     int  nproviders;                  /* custom "providers" definitions */
     CustomProvider providers[FDX_MAX_CUSTOM_PROVIDERS];
     int  discover_models;             /* GET <baseUrl>/models for the /model picker */
@@ -167,6 +167,7 @@ typedef struct Config {
     char perm_default_mode[24];        /* permissions.defaultMode / --permission-mode:
                                           manual|acceptEdits|plan|auto|dontAsk|bypassPermissions */
     int  perm_disable_bypass;          /* permissions.disableBypassPermissionsMode */
+    char perm_add_dirs[4096];          /* permissions.additionalDirectories, one a line */
     int  perm_disable_auto;            /* disableAutoMode, also under permissions */
     int  perm_deny_prompts;            /* permissions.denyInsteadOfPrompting */
     int  perm_block_reads;             /* permissions.blockReadsOutsideWorkingDirectories */

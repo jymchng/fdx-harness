@@ -121,6 +121,14 @@ static void test_refused(void) {
         CHECK(parse(limits[i], "1", "hi") == 2 && strstr(said, "does not start without it"));
         CHECK(parse(with_value, "hi") == 2 && strstr(said, "does not start without it"));
     }
+    CHECK(parse("--add-dir", "/usr", "/usr/../tmp", "--add-dir=/", "--", "hi") == 0);
+    char *real = realpath("/tmp", NULL), want[4200];
+    snprintf(want, sizeof want, "/usr\n%s\n/\n", real);
+    CHECK(same(A.add_dirs.s, want) && same(A.prompt, "hi") && !A.dir);
+    free(real);
+    CHECK(parse("-p", "x", "--add-dir", "/usr", "-c") == 0 && A.want_continue);
+    CHECK(parse("--add-dir") == 2 && strstr(said, "folder"));
+    CHECK(parse("--add-dir", "/no/such", "/usr") == 2 && strstr(said, "'/no/such' is not a directory"));
     CHECK(parse("--append-system-prompt", "x") == 2 && strstr(said, "not supported yet"));
     CHECK(parse("--model") == 2 && strstr(said, "needs a value"));
     CHECK(parse("--model", "--name", "x") == 2);

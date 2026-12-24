@@ -28,7 +28,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 
 | Command | Status | Difference, and proof |
 | --- | --- | --- |
-| `/add-dir` | partly | adds a folder to the `@` picker only, no file access (`src/app.c:4062`); card 370 |
+| `/add-dir` | partly | adds a folder to the session, also `remove <path>`; no panel, no trust question, does not write the settings; `test_added_folder`, `docs/evidence/card-370` |
 | `/agents` | partly | opens the Agents Hub; own subagents do not exist yet; card 368 |
 | `/autocompact` | partly | on, off or a percentage; no token count (`src/app.c:4229`, golden 44) |
 | `/background` | partly | goes to the hub, the session keeps running; takes no prompt (`src/app.c:4200`) |
@@ -157,7 +157,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--model`, `--name` | same | `tests/pty_command_line.py`; model aliases such as `opus` are not known |
 | `--verbose` | partly | accepted; `stream-json` needs no more, elsewhere a note says that it changes nothing |
 | `--debug`, `--debug-file` | missing | |
-| `--add-dir` | missing | card 370 |
+| `--add-dir` | partly | files only: skills, commands and agents of the folder are not loaded; `test_added_folder` |
 | `--settings`, `--setting-sources`, `--mcp-config`, `--strict-mcp-config` | missing | cards 364 and 371 |
 | `--system-prompt`, `--system-prompt-file`, `--append-system-prompt`, `--append-system-prompt-file`, `--append-subagent-system-prompt`, `--append-subagent-system-prompt-file`, `--exclude-dynamic-system-prompt-sections`, `--system-prompt-snapshot` | missing | card 364 |
 | `--tools`, `--disable-slash-commands`, `--bare`, `--safe-mode`, `--restricted` | missing | card 364 |
@@ -254,7 +254,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Rules by scope: person, project, local, command line | partly | see card 373; no managed scope |
 | "Yes, and don't ask again", a comment with the answer | same | goldens 10 and 10b |
 | Protected paths (`.git`, settings, shell start files) | same | `src/permissions.c:336` |
-| Working folders outside the project | missing | card 370 |
+| Working folders outside the project | same | `test_added_folder`, `test_added_folders` |
 | Sandbox for commands | missing | card 385 |
 | Trust of a folder | same | goldens 42 and 43, `test_trust` |
 
@@ -365,8 +365,8 @@ only the hooks: **partly**, card 366.
 | `model` | same | `src/config.c:559` |
 | `theme` | partly | own names |
 | `statusLine` | missing | card 378 |
-| `permissions.additionalDirectories` | missing | card 370 |
-| `disableAutoMode`, `permissions.denyInsteadOfPrompting`, `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories` | partly | no `/add-dir` or `additionalDirectories` that widens them (card 370); a refusal in place of a question needs an open interface; `tests/test_print_mode.py`, `tests/pty_daily_use.py` |
+| `permissions.additionalDirectories` | partly | read when a session starts, not again while it runs; `test_added_folder_of_a_project` |
+| `disableAutoMode`, `permissions.denyInsteadOfPrompting`, `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories` | partly | added folders count as working directories; a refusal in place of a question needs an open interface; `tests/test_print_mode.py`, `tests/pty_daily_use.py` |
 | `allowedMcpServers`, `deniedMcpServers` | partly | no variables in `serverCommand`; `serverUrl` matches nothing, as there are no remote servers; `tests/test_mcp.c` |
 | `sandbox` with all its keys, `availableModels`, `availableModelsMatch`, `deniedModels`, `enforceAvailableModels`, `skillOverrides` | missing | named with a warning when set (`UNREAD` in `src/config.c`); `sandbox.failIfUnavailable` stops the start |
 | `disabledMcpjsonServers` | missing | fdx reads no `.mcp.json`; card 366 |

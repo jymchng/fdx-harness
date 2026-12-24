@@ -997,7 +997,7 @@ static int eng_todo_tool(EngCtx *c, const char *args, char **out, size_t *outlen
 static ToolResult notebook_tool(const char *root, const char *p, const char *args_json) {
     char msg[256], *full = NULL;
     if (tools_validate_path(root, p, &full) != 0 || !full)
-        return tr_err("path is outside the project");
+        return tr_err("invalid path '%s': it is outside the project", p);
     JVal *args = args_json ? j_parse(args_json, strlen(args_json)) : NULL;
     int rc = notebook_edit(full, j_as_str(j_obj_get(args, "cell_id"), NULL),
                            j_as_long(j_obj_get(args, "cell_index"), -1),
@@ -1747,6 +1747,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
          * workspace"; local git ops on its own branch). The primary agent
          * working on the shared project keeps the existing defaults. */
         int in_own_workspace = a->root && a->root[0] && !c->answer;
+        /* a folder added to the project is not its own */
+        int own_file = in_own_workspace && cls == PC_WRITE && tools_path_own(a->root, p) &&
+                       (target == p || tools_path_own(a->root, target));
         /* network access is a sandbox boundary: without an explicit allow
          * rule (or [permissions] network = true) it prompts even when
          * commands are otherwise auto-approved */
@@ -1758,7 +1761,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                            !strcmp(name, "diagnostics.collect") ||
                            !strncmp(name, "git.", 4));
         char *remember_key = perm_remember_key(name, p);
-        int allowed = (in_own_workspace && cls == PC_WRITE && !destructive) ||
+        int allowed = (own_file && !destructive) ||
                       allowlisted ||
                       (plan_read_only && !destructive && !network &&
                        perm_command_inside(p ? p : "", a_root(c))) ||

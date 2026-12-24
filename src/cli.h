@@ -21,6 +21,7 @@ typedef struct {
     const char *output_format, *input_format;
     int max_turns;                /* 0 = no limit */
     Sb allowed, disallowed;       /* comma separated tool rules */
+    Sb add_dirs;                  /* folders of --add-dir, resolved, one a line */
     const char *dir;              /* existing folder given as argument */
     const char *prompt;           /* first message, or NULL */
 } CliArgs;

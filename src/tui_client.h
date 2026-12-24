@@ -56,6 +56,7 @@ typedef struct TuiSession {
     int plan_diff;            /* showing the diff against the previous revision */
     char *appr_plan_diff;     /* rendered diff, owned */
     char mode[24];            /* session-owned permission mode */
+    char *dirs;               /* folders added to the session, one a line; NULL = none */
     char theme[32];           /* session theme from IPC, "" = inherit */
     int theme_override;       /* this session pinned its own theme */
     int theme_dirty;          /* apply theme[ ] to the TUI on the next pump */
@@ -90,6 +91,14 @@ int  tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn);
 /* detach: release lease, disconnect. The session keeps running. */
 void tui_detach(TuiSession *t);
 
+/* Add a folder to the session or take it back. 0 = done, 1 = it was there
+ * already, -1 = no; said is the answer for the person. */
+int  tui_change_dir_list(TuiSession *t, int add, const char *path, char *said, size_t n);
+/* Give the session the folders of --add-dir (FDX_ADD_DIRS), once. */
+int  tui_add_env_dirs(TuiSession *t, char *said, size_t n);
+/* The rules of this process judge the paths of this session from now on. */
+void tui_use_dirs(const TuiSession *t);
+
 /* pump inbound events into the mirror; returns 1 when anything changed */
 int  tui_pump(TuiSession *t, int timeout_ms);
 
@@ -122,7 +131,6 @@ int  tui_rename(TuiSession *t, const char *socket_path, const char *name);
 /* `err`: why a hook of the session refused, else "". */
 int  tui_set_model(TuiSession *t, const Config *c, const char *source, const char *requested,
                    char *err, size_t errn);
-void tui_directory_added(TuiSession *t, const char *dir);
 /* Set the session-owned permission mode; 0 only when the session accepted. */
 int  tui_set_mode(TuiSession *t, const char *mode);
 /* Add a "deny" or "ask" rule to a running session, attached or not, which
