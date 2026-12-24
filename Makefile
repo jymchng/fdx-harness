@@ -95,9 +95,10 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_resume tests/test_rewind tests/test_auth tests/test_model_discovery \
 	tests/test_trust tests/test_update
 
+# RUN: a command to start each suite with, such as one that limits its time
 test: $(TESTS)
 	@fail=0; for t in $(TESTS); do \
-	  ./$$t || fail=1; \
+	  $(RUN) ./$$t || { echo "FAILED: $$t"; fail=1; }; \
 	done; \
 	pkill -9 -x fdx-session >/dev/null 2>&1 || true; \
 	if [ $$fail = 0 ]; then echo "ALL TESTS PASSED"; else echo "TESTS FAILED"; exit 1; fi

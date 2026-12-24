@@ -45,8 +45,10 @@ jobs:
       - name: installer
         run: make install-check
       - name: unit and integration suites
-        run: make -k test
+        run: make test RUN="perl -e 'alarm 180; exec @ARGV'"   # macOS has no timeout(1)
       - name: mock API
+        if: ${{ !cancelled() }}
         run: make mock-check
       - name: pty smoke
+        if: ${{ !cancelled() }}
         run: make smoke
