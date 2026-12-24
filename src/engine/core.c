@@ -404,12 +404,13 @@ int engine_agent_create(Engine *e, const char *role, const char *task,
     pthread_mutex_lock(&e->mx);
     int spawned = e->agents_spawned;
     pthread_mutex_unlock(&e->mx);
-    /* an agent that has ended works on nothing: it does not count */
+    /* an agent that has ended, or was restored, works on nothing: it does not
+     * count */
     int active = 0;
     for (size_t i = 0; i < e->mgr->n; i++) {
         Agent *a = e->mgr->a[i];
         pthread_mutex_lock(&a->mx);
-        if (a->status != AG_DONE && a->status != AG_FAILED && a->status != AG_STOPPED) active++;
+        if (a->status == AG_WORKING || a->status == AG_WAITING || a->nq) active++;
         pthread_mutex_unlock(&a->mx);
     }
     int max = e->cfg->agents_max_concurrent;

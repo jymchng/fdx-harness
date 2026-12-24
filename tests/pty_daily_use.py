@@ -13,6 +13,9 @@ terminal or left a process behind:
   rewind_memory       ... and forgets the turns that were rewound
   crash_keeps_prompt  a crash in the middle of a turn does not lose the prompt
   stop_stays_stopped  a hub does not restart a session stopped elsewhere
+  side_agents         /goal, /btw: the goal and the report survive a crash, once
+  subagent_question   a subagent that asks keeps the session, and gets the answer
+  idle_with_subagent  a subagent at work keeps the session, its report is saved
   idle_stop           a finished session nobody uses ends by itself, and the
                       TUI says on exit what is still running
 """
@@ -69,7 +72,7 @@ class Model(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if "hang" in text:
+        if re.search(r"\bhang\b", text):     # not "change"
             Model.release.wait(60)
             return
         self.send_response(200)
@@ -361,6 +364,72 @@ def test_stop_stays_stopped(w):
         a.pump(1)
         hub.pump(1)
     assert not w.pids(), "a hub started the stopped session again"
+
+
+def test_side_agents(w):
+    a = w.app()
+    sid = a.new_session("first one")
+    a.see("ANSWER to first one")
+    a.gone("esc to interrupt")
+    a.say("/goal ship the PEAR")
+    a.see("Goal set")
+    a.say("/btw which fruit")
+    a.see("planner-2 reports:")
+    a.say("second one, slowly")
+    a.see("part 3")
+    assert "PEAR" in user_texts(Model.requests[-1])[-1]
+    os.kill(w.pids()[sid], signal.SIGKILL)
+    a.see("was started again")
+    a.see("second one, slowly")     # saved although there is a second agent
+    a.pump(2)
+    assert a.text().count("planner-2 reports:") == 1, a.text()
+    assert "PEAR" not in a.text(), a.text()
+    a.say("third one")
+    a.until("the third request", lambda: "third one" in user_texts(Model.requests[-1])[-1])
+    told = user_texts(Model.requests[-1])
+    assert "PEAR" in told[-1] and "PEAR" not in "".join(told[:-1]), told
+    assert "reports:" not in json.dumps(Model.requests[-1])
+
+
+def test_subagent_question(w):
+    w.env["FDX_IDLE_STOP_SECONDS"] = "3"
+    a = w.app()
+    sid = a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.gone("esc to interrupt")
+    made = os.path.join(w.base, "asked.txt")
+    a.say("/subtask run: touch " + made)
+    a.see(CARD)
+    a.close()
+    time.sleep(9)
+    assert w.pids(), "the session ended with a question open"
+    b = w.app("--resume", sid)
+    b.see(CARD)
+    assert not os.path.exists(made)
+    b.keys("\r")
+    b.see("coder-2 reports:")
+    assert os.path.exists(made)
+
+
+def test_idle_with_subagent(w):
+    w.env["FDX_IDLE_STOP_SECONDS"] = "3"
+    a = w.app()
+    sid = a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.gone("esc to interrupt")
+    a.say("/subtask count slowly")
+    a.see("Started coder-2")
+    a.close()
+    time.sleep(9)
+    assert w.pids(), "the session ended while a subagent worked"
+    end = time.time() + 45
+    while w.pids() and time.time() < end:
+        time.sleep(0.2)
+    assert not w.pids(), "the idle session is still there"
+    b = w.app("--resume", sid)
+    b.see("coder-2 reports:")
+    b.pump(2)
+    assert b.text().count("coder-2 reports:") == 1, b.text()
 
 
 def test_idle_stop(w):

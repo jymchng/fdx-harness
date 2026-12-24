@@ -501,7 +501,7 @@ static void hub_spawn_submit(App *ap) {
     pthread_mutex_lock(&ap->smgr_mx);
     session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
     pthread_mutex_unlock(&ap->smgr_mx);
-    if (tui_hub_spawn(t, sock, "coder", NULL, ap->hub_spawn_ed.buf.s,
+    if (tui_hub_spawn(t, sock, "coder", NULL, 0, ap->hub_spawn_ed.buf.s,
                       name, sizeof name, err, sizeof err) == 0) {
         snprintf(ap->hub_note, sizeof ap->hub_note, "spawned %s", name);
         ed_clear(&ap->hub_spawn_ed);
@@ -3500,8 +3500,8 @@ static void app_run_skill(App *ap, const Skill *sk, const char *arg) {
 }
 
 /* /btw and /subtask: hand the text to an agent of its own. Its conversation is
- * empty, so it gets the last exchange of this one with it; its report comes
- * back through tui_side_expect(). A side question may only read. */
+ * empty, so it gets the last exchange of this one with it; the session puts
+ * its report into this conversation. A side question may only read. */
 static void cmd_side_agent(App *ap, const char *arg, int question) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg_error(ap, "No session attached."); return; }
@@ -3512,10 +3512,9 @@ static void cmd_side_agent(App *ap, const char *arg, int question) {
     session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
     pthread_mutex_unlock(&ap->smgr_mx);
     int rc = tui_hub_spawn(t, sock, question ? "planner" : "coder", question ? "read" : NULL,
-                           task, name, sizeof name, err, sizeof err);
+                           1, task, name, sizeof name, err, sizeof err);
     free(task);
     if (rc != 0) { sys_msg_error(ap, err[0] ? err : "Could not start a subagent."); return; }
-    tui_side_expect(t, name);
     sys_msg(ap, xstrdupf(question ? "Asked %s. Its answer will show here."
                                   : "Started %s. Its report will show here; /agents has its progress.",
                          name));

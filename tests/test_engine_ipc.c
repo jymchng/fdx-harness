@@ -106,9 +106,8 @@ static void test_side_agents(SessionManager *m, const char *id) {
     CHECK(tui_attach(t, sock, err, sizeof err) == 0);
     t->status = AG_WORKING;
     for (int i = 0; i < 6; i++) {
-        CHECK(tui_hub_spawn(t, sock, "planner", "read", "hello", name, sizeof name,
+        CHECK(tui_hub_spawn(t, sock, "planner", "read", 1, "hello", name, sizeof name,
                             err, sizeof err) == 0);
-        tui_side_expect(t, name);
         const char *r = side_report(t, name);
         CHECK(r && strstr(r, " reports:\n") && !strstr(r, "(no text)"));
     }
@@ -121,14 +120,40 @@ static void test_side_agents(SessionManager *m, const char *id) {
     CHECK(j_arr_len(caps) == 1 && !strcmp(j_as_str(j_arr_get(caps, 0), ""), "read"));
     j_free(agents);
 
-    /* it cannot write, whatever it is asked */
-    CHECK(tui_hub_spawn(t, sock, "planner", "read", "create side.md", name, sizeof name,
-                        err, sizeof err) == 0);
-    tui_side_expect(t, name);
-    CHECK(side_report(t, name) != NULL);
+    /* it cannot write or run a command, whatever it is asked, and does not
+     * bother anybody with the question */
+    static const char *const TRIES[] = { "create side.md", "run touch side.md" };
     char *f = path_join(PROJ, "side.md");
-    CHECK(!fs_exists(f));
+    for (int i = 0; i < 2; i++) {
+        CHECK(tui_hub_spawn(t, sock, "planner", "read", 1, TRIES[i], name, sizeof name,
+                            err, sizeof err) == 0);
+        CHECK(side_report(t, name) != NULL);
+        CHECK(!t->appr_pending && !fs_exists(f));
+    }
     free(f);
+
+    /* the question of a subagent reaches a client that comes later, and the
+     * answer reaches the subagent */
+    f = path_join(PROJ, "asked.md");
+    CHECK(tui_hub_spawn(t, sock, "planner", NULL, 1, "run touch asked.md && true #", name,
+                        sizeof name, err, sizeof err) == 0);
+    for (int i = 0; i < 100 && !t->appr_pending; i++) tui_pump(t, 100);
+    CHECK(t->appr_pending && t->status == AG_WORKING);
+    tui_detach(t);
+    CHECK(tui_attach(t, sock, err, sizeof err) == 0);
+    CHECK(t->appr_pending);
+    tui_approve(t, 0);
+    CHECK(side_report(t, name) != NULL);
+    CHECK(fs_exists(f));
+    free(f);
+
+    /* reports are part of the saved conversation, once each */
+    tui_detach(t);
+    CHECK(tui_attach(t, sock, err, sizeof err) == 0);
+    int times = 0;
+    for (size_t k = 0; k < t->conv.n; k++)
+        times += t->conv.msgs[k]->text && !strncmp(t->conv.msgs[k]->text, name, strlen(name));
+    CHECK(times == 1);
     tui_free(t);
 }
 

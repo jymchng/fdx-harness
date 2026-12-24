@@ -305,12 +305,21 @@ static char *wrap_sender(const char *body, const char *from, const char *reply_t
     return b.s;
 }
 
+/* All agents share one file, so writing it needs all of them to hold still.
+ * Another agent's thread may hold its lock for a moment, or wait for the
+ * storage: never block on it, try again. */
 void sagent_flush(FdxSession *s) {
-    Agent *a = s->agent;
-    if (!a || s->mgr.n != 1) return;
-    pthread_mutex_lock(&a->mx);
-    storage_flush();
-    pthread_mutex_unlock(&a->mx);
+    if (!s->agent) return;
+    for (int attempt = 0; attempt < 20; attempt++) {
+        if (attempt) msleep(1);
+        if (s->eng && pthread_mutex_trylock(&s->eng->spawn_mx) != 0) continue;   /* the list grows */
+        size_t n = s->mgr.n, held = 0;
+        while (held < n && pthread_mutex_trylock(&s->mgr.a[held]->mx) == 0) held++;
+        if (held == n) storage_flush();
+        for (size_t i = held; i > 0; i--) pthread_mutex_unlock(&s->mgr.a[i - 1]->mx);
+        if (s->eng) pthread_mutex_unlock(&s->eng->spawn_mx);
+        if (held == n) return;
+    }
 }
 
 int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal *attachments,
@@ -607,6 +616,22 @@ static void pump_status(FdxSession *s) {
     sess_sync_state(s);
 }
 
+/* What an agent of /btw or /subtask has to say at its end; caller holds its
+ * lock. */
+static char *side_report(const Agent *a) {
+    const char *text = a->status == AG_FAILED ? a->last_error : NULL;
+    for (size_t k = a->conv.n; k > 0 && !(text && *text); k--) {
+        const Msg *m = a->conv.msgs[k - 1];
+        if (m->type == MSG_AGENT) text = m->text;
+    }
+    Sb b; sb_init(&b);
+    sb_addf(&b, "%s %s:\n%s", a->name,
+            a->status == AG_DONE ? "reports" : a->status == AG_FAILED ? "failed" : "was stopped",
+            text && *text ? text : "(no text)");
+    if (a->nch && a->root) sb_addf(&b, "\nIts changes are in %s", a->root);
+    return b.s;
+}
+
 /* worker agents: emit lifecycle events with agent attribution (PRD 7.5/14.2) */
 static void pump_worker_status(FdxSession *s) {
     static int last_seen[FDX_WORKER_TRACK_MAX];
@@ -621,39 +646,40 @@ static void pump_worker_status(FdxSession *s) {
         pthread_mutex_lock(&a->mx);
         AgentStatus st = a->status;
         int ended = st == AG_DONE || st == AG_FAILED || st == AG_STOPPED;
-        char *report = NULL, *workspace = NULL;
-        if ((int)st != last_seen[i] && ended && !a->parent_id) {
-            /* created for the user, not for another agent: nobody else
-             * collects what it says */
-            for (size_t k = a->conv.n; k > 0 && !report; k--) {
-                const Msg *said = a->conv.msgs[k - 1];
-                if (said->type == MSG_AGENT && said->text && said->text[0]) report = xstrdup(said->text);
-            }
-            if (st == AG_FAILED && a->last_error) { free(report); report = xstrdup(a->last_error); }
-            if (a->nch && a->root) workspace = xstrdup(a->root);
-        }
+        char *report = ended && a->report_due ? side_report(a) : NULL;
+        if (ended) a->report_due = 0;
         pthread_mutex_unlock(&a->mx);
-        if ((int)st == last_seen[i]) continue;
-        last_seen[i] = (int)st;
         const char *ev = NULL;
-        switch (st) {
+        if ((int)st != last_seen[i]) switch (st) {
             case AG_WORKING: ev = "agent.started"; break;
             case AG_DONE:    ev = "agent.completed"; break;
             case AG_FAILED:  ev = "agent.failed"; break;
             case AG_STOPPED: ev = "agent.interrupted"; break;
             default: ev = NULL; break;
         }
+        last_seen[i] = (int)st;
         if (ev) {
             JVal *pl = j_obj();
             j_obj_set(pl, "agent", j_str(a->name));
             j_obj_set(pl, "status", j_str(agent_status_str(st)));
             j_obj_set(pl, "worker", j_bool(1));
-            if (report) j_obj_set(pl, "report", j_str(report));
-            if (workspace) j_obj_set(pl, "workspace", j_str(workspace));
             sess_publish(s, ev, pl);
         }
-        free(report);
-        free(workspace);
+        if (report) {
+            /* in the saved conversation, so it is there after a detach or a
+             * restart; a notice, so the model of the session does not get it */
+            Agent *lead = s->agent;
+            pthread_mutex_lock(&lead->mx);
+            Msg *said = conv_add_system(&lead->conv, report);
+            pthread_mutex_unlock(&lead->mx);
+            storage_save_message(lead, said);
+            sagent_flush(s);
+            JVal *pl = j_obj();
+            j_obj_set(pl, "agent", j_str(a->name));
+            j_obj_set(pl, "text", j_str(report));
+            sess_publish(s, "agent.report", pl);
+            free(report);
+        }
     }
 }
 
@@ -666,6 +692,7 @@ void sess_engine_bridge(void *ud, const char *event, JVal *payload) {
 static JVal *approval_payload(const Agent *a, const Approval *req) {
     JVal *pl = j_obj();
     j_obj_set(pl, "agent", j_str(a->name));
+    if (a != a->mgr->a[0]) j_obj_set(pl, "worker", j_bool(1));
     j_obj_set(pl, "tool", j_str(req->tool ? req->tool : ""));
     j_obj_set(pl, "title", j_str(req->title));
     j_obj_set(pl, "target", j_str(req->target));
@@ -677,32 +704,45 @@ static JVal *approval_payload(const Agent *a, const Approval *req) {
     return pl;
 }
 
+/* The agent whose question the clients show: one at a time, whichever agent
+ * asked it. */
+Agent *sagent_asking(FdxSession *s) {
+    for (size_t i = 0; i < s->mgr.n; i++) {
+        Agent *a = s->mgr.a[i];
+        pthread_mutex_lock(&a->mx);
+        int asks = a->req && a->req->published && !a->req->resolved;
+        pthread_mutex_unlock(&a->mx);
+        if (asks) return a;
+    }
+    return NULL;
+}
+
 JVal *sagent_pending_approval_json(FdxSession *s) {
-    Agent *a = s->agent;
+    Agent *a = sagent_asking(s);
     if (!a) return NULL;
     pthread_mutex_lock(&a->mx);
-    JVal *pl = a->req && a->req->published && !a->req->resolved
-             ? approval_payload(a, a->req) : NULL;
+    JVal *pl = a->req && !a->req->resolved ? approval_payload(a, a->req) : NULL;
     pthread_mutex_unlock(&a->mx);
     return pl;
 }
 
 static void pump_approval(FdxSession *s) {
-    /* every agent can wait for approval (PRD 6.4/8.3): publish an event
-     * for each unresolved request; the approval center keeps it pending
-     * while the TUI is disconnected */
+    /* every agent can wait for approval (PRD 6.4/8.3). A client shows one
+     * question; the next is published when that one is answered. The approval
+     * center keeps them pending while the TUI is disconnected. */
+    if (sagent_asking(s)) return;
     AgentMgr *m = &s->mgr;
     for (size_t i = 0; i < m->n; i++) {
         Agent *a = m->a[i];
         pthread_mutex_lock(&a->mx);
         Approval *req = a->req;
-        if (req && !req->published) {
+        if (req && !req->published && !req->resolved) {
             req->published = 1;
             JVal *pl = approval_payload(a, req);
             pthread_mutex_unlock(&a->mx);
             sess_publish(s, "agent.approval_required", pl);
             sess_set_state(s, SS_APPROVAL);
-            continue;
+            return;
         }
         pthread_mutex_unlock(&a->mx);
     }
@@ -720,7 +760,7 @@ void sagent_pump(FdxSession *s) {
             case EV_MSG:      text_dirty = 1; break;
             case EV_ACT:      pump_activity(s); break;
             case EV_STATUS:   pump_status(s); pump_worker_status(s); break;
-            case EV_APPROVAL: pump_approval(s); break;
+            case EV_APPROVAL: break;          /* looked at below, every time */
             case EV_CHANGES: {
                 Agent *a = s->agent;
                 pthread_mutex_lock(&a->mx);
@@ -735,4 +775,5 @@ void sagent_pump(FdxSession *s) {
         }
     }
     if (text_dirty) pump_deltas(s);   /* one coalesced tail frame per burst */
+    pump_approval(s);
 }

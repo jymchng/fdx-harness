@@ -1212,6 +1212,8 @@ static void test_notebook_tool(int anthropic) {
     fs_mkdir_p(dir);
     put(dir, "a.ipynb", NB);
     put(proj, "b.ipynb", NB);
+    char *link = path_join(proj, "link.ipynb");
+    CHECK(symlink("locked/a.ipynb", link) == 0);
     Run r;
     run_init(&r, anthropic);
     CHECK(config_perm_add(&r.cfg.perm_deny, deny[anthropic], PERM_SRC_RUNTIME) == 0);
@@ -1220,11 +1222,13 @@ static void test_notebook_tool(int anthropic) {
     snprintf(steps, sizeof steps,
              "MOCK_STEPS=[[[\"NotebookEdit\",{\"notebook_path\":\"locked/a.ipynb\",\"cell_id\":\"c1\",\"new_source\":\"x\"}],"
              "[\"NotebookEdit\",{\"notebook_path\":\"%s/b.ipynb\",\"cell_id\":\"c1\",\"new_source\":\"x\"}],"
+             "[\"NotebookEdit\",{\"notebook_path\":\"x/../locked/a.ipynb\",\"cell_id\":\"c1\",\"new_source\":\"x\"}],"
+             "[\"NotebookEdit\",{\"notebook_path\":\"link.ipynb\",\"cell_id\":\"c1\",\"new_source\":\"x\"}],"
              "[\"NotebookEdit\",{\"notebook_path\":\"b.ipynb\",\"cell_id\":\"c9\",\"new_source\":\"y\"}]]]", proj);
     CHECK(run_prompt(&r, steps, 1, NULL) == 0);
     JVal *req = check_requests(&r, 2);
     char *res = results_of(&r, req);
-    CHECK(count(res, "Operation denied by a permission rule.") == 1);
+    CHECK(count(res, "Operation denied by a permission rule.") == 3);
     CHECK(strstr(res, "Replaced the source of cell 0.") != NULL);
     CHECK(strstr(res, "no cell with id 'c9'") != NULL);
     free(res);
@@ -1240,6 +1244,8 @@ static void test_notebook_tool(int anthropic) {
     mgr_free(&r.mgr);
     del(dir, "a.ipynb");
     del(proj, "b.ipynb");
+    unlink(link);
+    free(link);
     free(dir);
 }
 

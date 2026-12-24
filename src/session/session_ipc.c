@@ -442,7 +442,8 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             const char *m = j_as_str(j_obj_get(pl, "mode"), "");
             choice = !strcmp(m, "manual") ? 2 : !strcmp(m, "acceptEdits") ? 1 : 0;
         }
-        agent_resolve_approval_ex(a, allow, always, comment, choice);
+        Agent *asks = sagent_asking(s);
+        agent_resolve_approval_ex(asks ? asks : a, allow, always, comment, choice);
         log_msg(LOG_INFO, "approval %s (always=%d)", allow ? "granted" : "denied", always);
         j_obj_set(resp, "resolved", j_bool(1));
 
@@ -701,6 +702,9 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             resp = NULL;
             respond_error(cl, rid, "create_failed", eerr);
         } else {
+            /* its end is seen by the pump, which runs on this thread */
+            Agent *made = mgr_by_name(&s->mgr, name);
+            if (made) made->report_due = j_as_bool(j_obj_get(pl, "report"), 0);
             j_obj_set(resp, "agent", j_str(name));
         }
 

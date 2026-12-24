@@ -133,6 +133,8 @@ void sagent_flush(FdxSession *s);
 /* Give the model the conversation the screen shows (restore, rewind). The
  * agent must be idle. */
 void sagent_restore_model(FdxSession *s);
+/* The agent, main or subagent, whose published question waits for an answer. */
+Agent *sagent_asking(FdxSession *s);
 /* The unanswered permission request or question, or NULL; owned payload. */
 JVal *sagent_pending_approval_json(FdxSession *s);
 /* Rewind to the checkpoint opened by user message to_msg_id: drops that
