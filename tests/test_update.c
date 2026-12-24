@@ -10,7 +10,11 @@ static const char *RELEASE =
     "{\"tag_name\":\"v4.0.10\",\"assets\":["
     "{\"name\":\"fdx-darwin-arm64.tar.gz\",\"browser_download_url\":\"https://example.test/darwin-arm64\"},"
     "{\"name\":\"fdx-linux-x64.tar.gz\",\"browser_download_url\":\"https://example.test/linux-x64\"},"
-    "{\"name\":\"fdx-linux-arm64.tar.gz\",\"browser_download_url\":\"https://example.test/linux-arm64\"}]}";
+    "{\"name\":\"fdx-linux-arm64.tar.gz\",\"browser_download_url\":\"https://example.test/linux-arm64\"},"
+    "{\"name\":\"SHA256SUMS\",\"browser_download_url\":\"https://example.test/SHA256SUMS\"}]}";
+
+#define FILE_(name, more) "{\"name\":\"" name "\",\"browser_download_url\":\"https://example.test/" name "\"" more "}"
+#define MAC "fdx-darwin-arm64.tar.gz"
 
 int main(void) {
     /* semver ordering and normalization */
@@ -38,6 +42,32 @@ int main(void) {
     CHECK(update_parse_release(RELEASE, "linux", "x64", &rel, err, sizeof err) == 0);
     CHECK(update_parse_release(RELEASE, "windows", "x64", &rel, err, sizeof err) != 0);
     CHECK(update_parse_release("{\"tag_name\":\"bad tag\",\"assets\":[]}", "linux", "x64", &rel, err, sizeof err) != 0);
+
+    CHECK(update_parse_release("[]", "linux", "x64", &rel, err, sizeof err) == -1);
+
+    /* a release without the file, without checksums, or with one of them
+     * still being uploaded: said, and the tag is known all the same */
+    CHECK(update_parse_release("{\"tag_name\":\"v5.0.1\",\"assets\":[]}", "darwin", "arm64", &rel, err, sizeof err) == 1);
+    CHECK(strcmp(rel.version, "5.0.1") == 0 && strstr(err, "v5.0.1") != NULL);
+    CHECK(update_parse_release("{\"tag_name\":\"v5.0.1\",\"assets\":[" FILE_(MAC, "") "]}",
+                               "darwin", "arm64", &rel, err, sizeof err) == 1);
+    CHECK(update_parse_release("{\"tag_name\":\"v5.0.1\",\"assets\":[" FILE_(MAC, ",\"state\":\"starter\"") ","
+                               FILE_("SHA256SUMS", ",\"state\":\"uploaded\"") "]}",
+                               "darwin", "arm64", &rel, err, sizeof err) == 1);
+
+    /* the highest version that has both, whatever the order of the list */
+#define BOTH "\"assets\":[" FILE_(MAC, "") "," FILE_("SHA256SUMS", "") "]}"
+    const char *list =
+        "[{\"tag_name\":\"v4.0.13\",\"draft\":true," BOTH ","
+        "{\"tag_name\":\"v4.0.12\",\"prerelease\":true," BOTH ","
+        "{\"tag_name\":\"v4.0.11\",\"assets\":[" FILE_("SHA256SUMS", "") "]},"
+        "{\"tag_name\":\"v4.0.9\"," BOTH ",7,{\"tag_name\":\"v4.0.10\"," BOTH "]";
+    CHECK(update_pick_release(list, "darwin", "arm64", &rel, err, sizeof err) == 0);
+    CHECK(strcmp(rel.tag, "v4.0.10") == 0);
+    CHECK(update_pick_release(list, "linux", "x64", &rel, err, sizeof err) == 1);
+    CHECK(strstr(err, "linux-x64") != NULL);
+    CHECK(update_pick_release("{}", "linux", "x64", &rel, err, sizeof err) == -1);
+    CHECK(update_pick_release("[{", "linux", "x64", &rel, err, sizeof err) == -1);
 
     /* checksum line lookup */
     const char *sums =
