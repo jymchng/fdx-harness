@@ -10,7 +10,7 @@ without a description.
 | Files | What | Before | After |
 |---|---|---|---|
 | `1-agents-wrong` | `fdx -p --agents` with two mistakes | not supported | each mistake on a line, exit code 1 |
-| `2-own-agent` | the model starts `code-reviewer` | runs as some coder or is refused | it runs, and the field without effect is named |
+| `2-own-agent` | the model starts `code-reviewer` | refused: not one of the seven roles | it runs, and the field without effect is named |
 | `3-board` | Ctrl+T | | its kind, in its colour |
 | `4-picker` | `@code-rev` | | `code-reviewer (agent)` with its description |
 | `5-doctor` | `/doctor` | | the agents, and what is wrong with the files |

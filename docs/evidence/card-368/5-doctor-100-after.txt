@@ -1,3 +1,5 @@
+ ▜██████▛  /work
+
 > call: Agent {"description":"review it","prompt":"look at a.c","subagent_type":"code-reviewer"}
 
 ● I look first.
@@ -6,9 +8,7 @@
 
 ● answer to <spawned code-reviewer-2 (workspace shared) - running in the background; use wait_agent
   to collect its result>
-⏺ Spawning subagent code-reviewer · review it  ✓
-  ⎿ not supported, without effect: effort
-· ✓ fdx runtime: /data/workspace/wt/tmp-fdx-368/w-DPqk/rt
+· ✓ fdx runtime: /run/rt
   ✓ runtime directory present
   · sessions discovered: 1
   · model: stand-in-1 (provider: openai)
@@ -16,8 +16,8 @@
   · config: (defaults) (none loaded)
   · agents: code-reviewer (project)
   ✗ agents:
-  /work/.claude/agents/broken.md: it has no
-  description<000A>code-reviewer: not supported, without effect: effort<000A>
+  /work/.claude/agents/broken.md: it has no description
+  code-reviewer: not supported, without effect: effort
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────────────────────────

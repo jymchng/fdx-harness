@@ -1,5 +1,5 @@
- ▟██████▙  fdx 4.0.148
- █  ✻   █  session-a16d900b ✓ · stand-in-1
+ ▟██████▙  fdx 4.0.151
+ █  ✻   █  session-2d546fa0 ✓ · stand-in-1
  ▜██████▛  /work
 
 > call: Agent {"description":"review it","prompt":"look at

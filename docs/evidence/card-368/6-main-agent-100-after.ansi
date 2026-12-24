@@ -1,12 +1,12 @@
-[1m[36m ▟██████▙  [39mfdx 4.0.148[0m
-[1m[36m █  ✻   █  [0m[90msession-b8fa24c8 ✓ · stand-in-1[39m
+[1m[36m ▟██████▙  [39mfdx 4.0.151[0m
+[1m[36m █  ✻   █  [0m[90msession-9db17eb6 ✓ · stand-in-1[39m
 [1m[36m ▜██████▛  [0;2m[90m/work[0m
 
-[1m[31m⏺ Agent 'code-reviewer': not supported, without effect: effort  ✗[0m
+[1m[36m⏺ [39mRunning as agent code-reviewer[0;2m[32m  ✓[0m
+[2m[90m  ⎿ not supported, without effect: effort[0m
 [1m> [0mwho are you
 
 [1m[36m● [0manswer to <who are you>
-
 
 
 

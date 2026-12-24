@@ -1,12 +1,12 @@
- ▟██████▙  fdx 4.0.148
- █  ✻   █  session-b8fa24c8 ✓ · stand-in-1
+ ▟██████▙  fdx 4.0.151
+ █  ✻   █  session-9db17eb6 ✓ · stand-in-1
  ▜██████▛  /work
 
-⏺ Agent 'code-reviewer': not supported, without effect: effort  ✗
+⏺ Running as agent code-reviewer  ✓
+  ⎿ not supported, without effect: effort
 > who are you
 
 ● answer to <who are you>
-
 
 
 
