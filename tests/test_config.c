@@ -254,6 +254,7 @@ static void test_claude_settings(void) {
         CHECK(ph.waiting && !ph.n && ph.allow == 3);
     }
     unlink(OWN);
+    CHECK(trust_answer("/tmp/fdx_cs_proj", TRUST_CLAUDE, 1) == 0);
     for (int level = PROJECT_UNTRUSTED; level <= PROJECT_TRUSTED; level++) {
         int trusted = level == PROJECT_TRUSTED;
         unsetenv("FDX_CS_A"); unsetenv("FDX_CS_B");
