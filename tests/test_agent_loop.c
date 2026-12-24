@@ -283,7 +283,7 @@ static void test_schema(void) {
         JVal *a = tool_schema_build(anthropic), *b = tool_schema_build(anthropic);
         char *sa = j_dump(a), *sb = j_dump(b);
         CHECK(!strcmp(sa, sb));
-        CHECK(j_arr_len(a) == 20);
+        CHECK(j_arr_len(a) == 21);
         for (size_t i = 0; i < j_arr_len(a); i++) {
             JVal *d = j_arr_get(a, i);
             if (!anthropic) d = j_obj_get(d, "function");
@@ -291,7 +291,8 @@ static void test_schema(void) {
             CHECK(!strcmp(j_as_str(j_obj_get(schema, "type"), ""), "object"));
             CHECK(j_as_str(j_obj_get(d, "description"), "")[0]);
         }
-        CHECK(strstr(sa, "ExitPlanMode") && strstr(sa, "Glob") && strstr(sa, "Grep") && strstr(sa, "AskUserQuestion"));
+        CHECK(strstr(sa, "ExitPlanMode") && strstr(sa, "Glob") && strstr(sa, "Grep") &&
+              strstr(sa, "AskUserQuestion") && strstr(sa, "NotebookEdit"));
         free(sa); free(sb); j_free(a); j_free(b);
     }
     char err[256];
@@ -1200,6 +1201,54 @@ static void test_mcp_tools(int anthropic) {
     free(dir);
 }
 
+/* NotebookEdit is a file edit like the others: the project path (also when the
+ * model sends it absolute) is what rules, /undo and /diff see. */
+static void test_notebook_tool(int anthropic) {
+    static const char NB[] = "{\n \"cells\": [\n  {\n   \"cell_type\": \"raw\",\n   \"id\": \"c1\",\n"
+                             "   \"metadata\": {},\n   \"source\": []\n  }\n ],\n \"metadata\": {},\n"
+                             " \"nbformat\": 4,\n \"nbformat_minor\": 5\n}\n";
+    const char *deny[] = { "Edit(locked/*)", "NotebookEdit(locked/*)" };
+    char *dir = path_join(proj, "locked"), steps[2048];
+    fs_mkdir_p(dir);
+    put(dir, "a.ipynb", NB);
+    put(proj, "b.ipynb", NB);
+    char *link = path_join(proj, "link.ipynb");
+    CHECK(symlink("locked/a.ipynb", link) == 0);
+    Run r;
+    run_init(&r, anthropic);
+    CHECK(config_perm_add(&r.cfg.perm_deny, deny[anthropic], PERM_SRC_RUNTIME) == 0);
+    run_open(&r);
+    drain_requests();
+    snprintf(steps, sizeof steps,
+             "MOCK_STEPS=[[[\"NotebookEdit\",{\"notebook_path\":\"locked/a.ipynb\",\"cell_id\":\"c1\",\"new_source\":\"x\"}],"
+             "[\"NotebookEdit\",{\"notebook_path\":\"%s/b.ipynb\",\"cell_id\":\"c1\",\"new_source\":\"x\"}],"
+             "[\"NotebookEdit\",{\"notebook_path\":\"x/../locked/a.ipynb\",\"cell_id\":\"c1\",\"new_source\":\"x\"}],"
+             "[\"NotebookEdit\",{\"notebook_path\":\"link.ipynb\",\"cell_id\":\"c1\",\"new_source\":\"x\"}],"
+             "[\"NotebookEdit\",{\"notebook_path\":\"b.ipynb\",\"cell_id\":\"c9\",\"new_source\":\"y\"}]]]", proj);
+    CHECK(run_prompt(&r, steps, 1, NULL) == 0);
+    JVal *req = check_requests(&r, 2);
+    char *res = results_of(&r, req);
+    CHECK(count(res, "Operation denied by a permission rule.") == 3);
+    CHECK(strstr(res, "Replaced the source of cell 0.") != NULL);
+    CHECK(strstr(res, "no cell with id 'c9'") != NULL);
+    free(res);
+    j_free(req);
+    char *f = get("locked/a.ipynb");
+    CHECK(!strcmp(f, NB));
+    free(f);
+    f = get("b.ipynb");
+    CHECK(strstr(f, "\"source\": [\n    \"x\"\n   ]") != NULL);
+    free(f);
+    CHECK(r.a->nch == 1 && !strcmp(r.a->changes[0].path, "b.ipynb") &&
+          !strcmp(r.a->changes[0].before, NB));
+    mgr_free(&r.mgr);
+    del(dir, "a.ipynb");
+    del(proj, "b.ipynb");
+    unlink(link);
+    free(link);
+    free(dir);
+}
+
 /* A deny rule for Edit covers the names the model's Edit call runs under. */
 static void test_edit_rules(int anthropic) {
     char *dir = path_join(proj, "locked");
@@ -1259,6 +1308,8 @@ int main(int argc, char **argv) {
     if (port > 0) {
         test_dialect(1);
         test_dialect(0);
+        test_notebook_tool(1);
+        test_notebook_tool(0);
         test_edit_rules(1);
         test_edit_rules(0);
         test_message_between_steps(1);

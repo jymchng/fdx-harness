@@ -272,6 +272,13 @@ static void test_accept_edits(void) {
     CHECK(perm_is_fs_edit_command(q, root));
     CHECK(perm_accept_edits("edit", "a.c", root));
     CHECK(perm_accept_edits("edit_all", "a.c", root));
+    /* a notebook is a file like the others: accepted in the project, never
+     * where other programs look for something to run */
+    CHECK(perm_accept_edits("notebook.edit", "a.ipynb", root));
+    CHECK(!perm_accept_edits("notebook.edit", "../a.ipynb", root));
+    CHECK(!perm_accept_edits("notebook.edit", ".git/a.ipynb", root));
+    CHECK(perm_writes_protected("notebook.edit", "./.git/a.ipynb", root));
+    CHECK(!perm_writes_protected("notebook.edit", "a.ipynb", root));
     CHECK(!perm_accept_edits("mcp__s__write_file", "{}", root));
     CHECK(!perm_accept_edits("web.fetch", "https://example.com", root));
 
@@ -364,6 +371,9 @@ int main(void) {
         { "Edit(./src/**)", "write", "src/a.c", 1, 1 },
         { "Edit(./src/**)", "delete", "src/a.c", 1, 0 },
         { "Edit(./src/**)", "read", "src/a.c", 0, 0 },
+        { "Edit(./src/**)", "notebook.edit", "x/../src/a.ipynb", 1, 1 },
+        { "NotebookEdit(./src/**)", "notebook.edit", "./src/a.ipynb", 1, 1 },
+        { "NotebookEdit(./src/**)", "edit_once", "src/a.ipynb", 0, 0 },
     };
     for (size_t i = 0; i < sizeof PATHS / sizeof PATHS[0]; i++) {
         const char *rule[] = { PATHS[i].rule };

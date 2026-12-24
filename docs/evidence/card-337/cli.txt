@@ -1,0 +1,10 @@
+$ fdx agents --json
+[]
+$ fdx mcp list
+NAME                 SCOPE    COMMAND
+docs                 user     docs-server --stdio
+$ fdx mcp get docs --json
+[{"name":"docs","scope":"user","command":"docs-server","args":["--stdio"],"env_keys":["DOCS_TOKEN"],"disabled":false}]
+$ fdx mcp get gone --json; echo $?
+[]
+1

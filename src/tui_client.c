@@ -40,6 +40,7 @@ void tui_free(TuiSession *t) {
     free(t->appr_preview);
     free(t->appr_plan);
     free(t->appr_plan_diff);
+    free(t->goal);
     ux_plan_history_free(&t->plan_hist);
     for (size_t i = 0; i < t->nch; i++) {
         free(t->changes[i].path);
@@ -101,7 +102,8 @@ static void approval_show(TuiSession *t, JVal *pl) {
     t->plan_diff = 0;
     t->appr_destructive = j_as_bool(j_obj_get(pl, "destructive"), 0);
     t->appr_pending = 1;
-    t->status = AG_WAITING;
+    /* a subagent that asks does not stop the turn shown here */
+    if (!j_as_bool(j_obj_get(pl, "worker"), 0)) t->status = AG_WAITING;
 }
 
 /* Rebuild the conversation mirror from the session's history snapshot.
@@ -348,6 +350,13 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             changed = 1;
         } else if (!strcmp(ev, "agent.started") || !strcmp(ev, "agent.completed") ||
                    !strcmp(ev, "agent.failed") || !strcmp(ev, "agent.interrupted")) {
+            if (j_as_bool(j_obj_get(pl, "worker"), 0)) {
+                /* another agent of the session: its end is not the end of
+                 * the turn shown here */
+                free(ev);
+                j_free(pl);
+                continue;
+            }
             AgentStatus prev = t->status;
             t->retry_note[0] = 0;
             t->status = tui_status_from_str(j_as_str(j_obj_get(pl, "status"), ""));
@@ -364,6 +373,9 @@ int tui_pump(TuiSession *t, int timeout_ms) {
         } else if (!strcmp(ev, "session.status")) {
             snprintf(t->state, sizeof t->state, "%s",
                      j_as_str(j_obj_get(pl, "state"), t->state));
+            changed = 1;
+        } else if (!strcmp(ev, "agent.report")) {       /* of /btw or /subtask */
+            conv_add_system(&t->conv, j_as_str(j_obj_get(pl, "text"), ""));
             changed = 1;
         } else if (!strcmp(ev, "agent.approval_required")) {
             approval_show(t, pl);
@@ -415,6 +427,7 @@ int tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued) {
     if (!t->cl || !t->attached || !t->is_controller) return -1;
     JVal *pl = j_obj();
     j_obj_set(pl, "text", j_str(text));
+    if (t->goal) j_obj_set(pl, "goal", j_str(t->goal));
     if (attachments && j_arr_len(attachments) > 0)
         j_obj_set(pl, "attachments", attachments);   /* consumed */
     int ok = 0;
@@ -900,7 +913,7 @@ static FdxIpcClient *hub_controller_client(TuiSession *t, const char *socket_pat
 /* agent.create needs the controller lease. Use the attached controller when
  * this TUI owns one; otherwise claim it for one request (like tui_rename). */
 int tui_hub_spawn(TuiSession *t, const char *socket_path, const char *role,
-                  const char *task, char *name_out, size_t name_n,
+                  const char *cap, int report, const char *task, char *name_out, size_t name_n,
                   char *err, size_t errn) {
     if (err && errn) err[0] = 0;
     if (name_out && name_n) name_out[0] = 0;
@@ -911,6 +924,12 @@ int tui_hub_spawn(TuiSession *t, const char *socket_path, const char *role,
     JVal *pl = j_obj();
     j_obj_set(pl, "role", j_str(role && *role ? role : "coder"));
     j_obj_set(pl, "task", j_str(task ? task : ""));
+    if (cap) {
+        JVal *caps = j_arr();
+        j_arr_add(caps, j_str(cap));
+        j_obj_set(pl, "capabilities", caps);
+    }
+    if (report) j_obj_set(pl, "report", j_bool(1));
     int ok = 0;
     JVal *resp = NULL;
     int rc = ipc_client_request(c, "agent.create", pl, 4000, &ok, &resp);

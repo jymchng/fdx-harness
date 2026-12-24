@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.127
+ █  ✻   █  Agents Hub · 0 sessions
+ ▜██████▛  /data/workspace/wt/tmp-fdx-337/demo
+  Needs input
+  Sessions with a question or a permission request land here
+
+  Working
+  Agents at work, even while you are detached
+
+  Completed
+  Finished sessions wait here for review
+
+  No live sessions discovered. Press N to create one.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Sessions keep running after you detach; reattach any time.
+
+  N to create · ? help
