@@ -864,12 +864,15 @@ int headless_main(const char *project, const char *prompt_arg,
         if (tui_add_rule(r.t, NULL, "deny", r.deny[i]) != 0)
             refused = "--disallowed-tools";
     /* one that was already running did not start with our model */
-    if (!refused && opts->model && tui_set_model(r.t, opts->model) != 0) refused = "--model";
+    char hook[512] = "";
+    if (!refused && opts->model &&
+        tui_set_model(r.t, opts->model, "command", opts->model->default_model, hook, sizeof hook) != 0)
+        refused = "--model";
     /* plan mode is a gate in the session, ahead of every rule */
     if (!refused && tui_set_mode(r.t, ux_mode_ipc_name(r.mode)) != 0) refused = "the permission mode";
     if (refused) {
         rc = 1;
-        fprintf(stderr, "fdx: the session did not accept %s\n", refused);
+        fprintf(stderr, "fdx: the session did not accept %s%s%s\n", refused, hook[0] ? ": " : "", hook);
         end_session(&r, &mgr);
         smgr_free(&mgr);
         free(prompt);

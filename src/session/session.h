@@ -74,7 +74,6 @@ typedef struct FdxSession {
     SessClient *clients; size_t ncli, ccap;
     int controller_cid;                /* -1 = lease available */
 
-    int print_mode;                    /* started for `fdx -p` */
     volatile int shutdown;             /* graceful shutdown requested */
     volatile sig_atomic_t sig_shutdown;/* set by signal handler */
     pthread_mutex_t mx;                /* guards clients + controller lease */
