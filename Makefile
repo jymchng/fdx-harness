@@ -55,7 +55,7 @@ SESSION_SRC = src/session/session.c src/session/session_ipc.c \
 	      src/session/session_agent.c src/session/session_main.c src/trust.c
 
 # ---- TUI + manager + CLI (PRD 6, 13, 14, 20) ----
-UI_SRC = src/main.c src/app.c src/fileindex.c src/headless.c src/render.c src/term.c src/tui_client.c src/update.c \
+UI_SRC = src/main.c src/cli.c src/app.c src/fileindex.c src/headless.c src/render.c src/term.c src/tui_client.c src/update.c \
 	 src/trust.c src/session/manager.c src/session/persisted.c src/session/sweep.c src/session/respawn.c src/session/actions.c src/session/fdxsession.c
 
 SRC = $(UI_SRC) $(CORE) $(RUNTIME) $(IPC)
@@ -93,7 +93,7 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
 	tests/test_tools_exec tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop \
 	tests/test_resume tests/test_rewind tests/test_auth tests/test_model_discovery \
-	tests/test_notebook tests/test_trust tests/test_update
+	tests/test_notebook tests/test_trust tests/test_update tests/test_cli
 
 tests: $(TESTS)
 
@@ -228,6 +228,8 @@ tests/test_prompt_cache: tests/test_prompt_cache.c src/agent/prompt_cache.c src/
 	$(CC) $(CFLAGS) -o $@ tests/test_prompt_cache.c src/agent/prompt_cache.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 tests/test_notebook: tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
+tests/test_cli: tests/test_cli.c src/cli.c src/ux.c src/conversation.c src/text.c src/util.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_cli.c src/cli.c src/ux.c src/conversation.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_trust: tests/test_trust.c src/trust.c src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_trust.c src/trust.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 IPC_NOJSON = src/ipc/framing.c src/ipc/socket.c src/ipc/server.c \
@@ -251,6 +253,7 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/pty_theme_hot_reload.py
 	python3 tests/pty_daily_use.py
 	python3 tests/pty_hub_typing.py
+	python3 tests/pty_command_line.py
 
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation
 mock-check:

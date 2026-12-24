@@ -186,6 +186,13 @@ void app_open_resume_picker(App *ap) {
     ap->dirty = 1;
 }
 
+void app_open_resume_picker_for(App *ap, const char *name) {
+    app_open_resume_picker(ap);
+    if (!name) return;
+    ed_set_text(&ap->resume_ed, name);
+    resume_filter(ap);
+}
+
 /* ---- rewind menu (/rewind, fast double Esc on empty input) ---- */
 
 void app_open_rewind(App *ap) {
@@ -1739,6 +1746,35 @@ static void app_export_model_env(const Config *c) {
     if (c->api_key_env[0]) setenv("FDX_API_KEY_ENV", c->api_key_env, 1);
 }
 
+static void model_spec_split(const Config *c, const char *spec, char *prov, size_t pn,
+                             const char **model) {
+    const ProviderModel *pm = provider_catalog_find(spec);
+    const char *slash = strchr(spec, '/');
+    *model = spec;
+    snprintf(prov, pn, "%s", c->provider);
+    if (pm) {
+        snprintf(prov, pn, "%s", pm->provider);
+        *model = pm->model;
+    } else if (slash && slash != spec) {
+        /* "vendor/model" is a model id unless the vendor is a provider */
+        char vendor[FDX_PROVIDER_ID_MAX];
+        snprintf(vendor, sizeof vendor, "%.*s", (int)(slash - spec), spec);
+        if (!strcmp(vendor, c->provider) || auth_provider_valid(vendor) ||
+            config_provider_find(c, vendor)) {
+            snprintf(prov, pn, "%s", vendor);
+            *model = slash + 1;
+        }
+    }
+}
+
+void app_choose_model(Config *c, const char *spec) {
+    char prov[FDX_PROVIDER_ID_MAX];
+    const char *model;
+    model_spec_split(c, spec, prov, sizeof prov, &model);
+    resolve_model_config(c, prov, model);
+    app_export_model_env(c);
+}
+
 /* Switch provider/model for this process, for sessions it starts and, when it
  * is idle, for the attached one. `session_only` leaves the process default
  * untouched and only updates the attached session (Claude's `s` in /model). */
@@ -2795,22 +2831,26 @@ static void cmd_bug(App *ap, const char *desc) {
     sys_msg(ap, "Attach it to an issue at https://github.com/jymchng/fdx-harness/issues");
 }
 
+void app_doctor_text(Sb *b, const Config *c, const char *runtime_dir, int sessions) {
+    int have = runtime_dir[0] && fs_is_dir(runtime_dir);
+    sb_addf(b, "%s fdx runtime: %s", have ? "✓" : "✗", runtime_dir[0] ? runtime_dir : "(unset)");
+    sb_add(b, have ? "\n✓ runtime directory present" : "\n✗ runtime directory missing");
+    sb_addf(b, "\n· sessions discovered: %d", sessions);
+    sb_addf(b, "\n· model: %s (provider: %s)", c->default_model, c->provider);
+    sb_addf(b, "\n· theme: %s · animation: %s", ux_theme_name(ux_theme_get()),
+            c->animation ? "on" : "off");
+    char *home = fs_home_dir();
+    char *path = path_join(home, ".config/fdx/config.toml");
+    sb_addf(b, "\n· config: %s", fs_exists(path) ? path : "(defaults) (none loaded)");
+    free(path);
+    free(home);
+}
+
 static void cmd_doctor(App *ap) {
     Sb b; sb_init(&b);
     pthread_mutex_lock(&ap->smgr_mx);
-    const char *rt = ap->smgr.rt.base[0] ? ap->smgr.rt.base : "(unset)";
-    sb_addf(&b, "✓ fdx runtime: %s", rt);
-    sb_add(&b, fs_is_dir(rt) ? "\n✓ runtime directory present"
-                             : "\n✗ runtime directory missing");
-    sb_addf(&b, "\n· sessions discovered: %d", app_session_count(ap));
+    app_doctor_text(&b, &ap->cfg, ap->smgr.rt.base, app_session_count(ap));
     pthread_mutex_unlock(&ap->smgr_mx);
-    sb_addf(&b, "\n· model: %s (provider: %s)", ap->cfg.default_model, ap->cfg.provider);
-    sb_addf(&b, "\n· theme: %s · animation: %s", ux_theme_name(ux_theme_get()),
-            ap->cfg.animation ? "on" : "off");
-    char cfgp[512];
-    snprintf(cfgp, sizeof cfgp, "%s/.config/fdx/config.toml", fs_home_dir());
-    sb_addf(&b, "\n· config: %s %s", fs_exists(cfgp) ? cfgp : "(defaults)",
-            fs_exists(cfgp) ? "" : "(none loaded)");
     sys_msg(ap, b.s);
     sb_free(&b);
 }
@@ -3304,6 +3344,19 @@ static void plan_approval_mode(App *ap, TuiSession *t, int accept_edits) {
     ap->dirty = 1;
 }
 
+/* /rename, the hub and --name: the running session and its saved conversation
+ * get the name, so that --resume <name> finds it. */
+static int rename_session(App *ap, TuiSession *t, const char *name) {
+    char sock[700];
+    pthread_mutex_lock(&ap->smgr_mx);
+    session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    if (tui_rename(t, sock, name) != 0) return -1;
+    snprintf(t->task, sizeof t->task, "%.511s", name);
+    smgr_rename_persisted(t->project, t->id, name);
+    return 0;
+}
+
 /* Every mode-changing path goes through here: the session owns the mode, so
  * a TUI-only change leaves the engine enforcing the old one. Returns 0 when
  * the mode took effect. */
@@ -3613,17 +3666,10 @@ void app_do_command(App *ap, const char *line) {
     else if (!strcmp(cmd, "/mcp")) cmd_mcp(ap, arg);
     else if (!strcmp(cmd, "/model")) {
         if (arg[0]) {
-            const ProviderModel *pm = provider_catalog_find(arg);
-            char prov[FDX_PROVIDER_ID_MAX] = "";
-            const char *slash = strchr(arg, '/');
-            if (slash) snprintf(prov, sizeof prov, "%.*s", (int)(slash - arg), arg);
-            if (pm) app_set_model(ap, pm->provider, pm->model);
-            /* "vendor/model" is a model id unless the vendor is a provider */
-            else if (prov[0] && (!strcmp(prov, ap->cfg.provider) ||
-                                 auth_provider_valid(prov) ||
-                                 config_provider_find(&ap->cfg, prov)))
-                app_set_model(ap, prov, slash + 1);
-            else app_set_model(ap, ap->cfg.provider, arg);
+            char prov[FDX_PROVIDER_ID_MAX];
+            const char *model;
+            model_spec_split(&ap->cfg, arg, prov, sizeof prov, &model);
+            app_set_model(ap, prov, model);
         } else {
             app_build_model_popup(ap);
         }
@@ -4373,12 +4419,7 @@ void app_do_command(App *ap, const char *line) {
     else if (!strcmp(cmd, "/rename")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
         if (!arg[0]) { sys_msg_error(ap, "Usage: /rename <name>"); return; }
-        char sock[700];
-        pthread_mutex_lock(&ap->smgr_mx);
-        session_socket_path(&ap->smgr.rt, ap->cur->id, sock, sizeof sock);
-        pthread_mutex_unlock(&ap->smgr_mx);
-        if (tui_rename(ap->cur, sock, arg) == 0) {
-            snprintf(ap->cur->task, sizeof ap->cur->task, "%.511s", arg);
+        if (rename_session(ap, ap->cur, arg) == 0) {
             sys_msg(ap, xstrdupf("Session renamed to: %.100s", arg));
         } else {
             sys_msg_error(ap, "Could not rename the session.");
@@ -5418,6 +5459,8 @@ static void *create_thread_main(void *arg) {
     int rc;
     if (ap->create_resume_id[0])
         rc = smgr_resume(&ap->smgr, ap->create_project, ap->create_resume_id, id);
+    else if (ap->start_id)
+        rc = smgr_start_id(&ap->smgr, ap->root, ap->create_task, ap->start_id, id);
     else
         rc = smgr_create(&ap->smgr, ap->root,
                          ap->create_task, id);
@@ -5487,12 +5530,76 @@ static void resend_waiting(App *ap, TuiSession *t) {
     ap->resend = NULL;
 }
 
+static void apply_start_name(App *ap) {
+    if (ap->start_name && ap->cur && rename_session(ap, ap->cur, ap->start_name) != 0)
+        sys_msg_error(ap, "Could not name the session.");
+    ap->start_name = NULL;
+}
+
+static int hub_command(App *ap, const char *text);
+
+/* The command line gave a prompt (or an id) for a new session. */
+static void start_from_command_line(App *ap) {
+    if (ap->start_resumed || (!ap->start_prompt && !ap->start_new)) return;
+    char *prompt = ap->start_prompt;
+    ap->start_prompt = NULL;
+    if (prompt && hub_command(ap, prompt)) { free(prompt); return; }
+    if (prompt && ap->hist_path) ed_history_append(ap->hist_path, prompt);
+    if (prompt && ed_send_kind(prompt) != ED_SEND_AGENT) {
+        /* a command needs its session first: it waits in the form */
+        ed_set_text(&ap->new_ed, prompt);
+        ap->state = ST_NEW_AGENT;
+        ap->send_on_open = 1;
+        start_session_create(ap, NULL);
+    } else {
+        start_session_create(ap, prompt);
+    }
+    free(prompt);
+}
+
+/* The same for a resumed session, once it is open: at once, or after a choice
+ * in the picker. */
+static void continue_from_command_line(App *ap) {
+    if (!ap->start_resumed || ap->pending_create) return;
+    if (ap->state == ST_CONVERSATION && ap->cur && ap->cur->attached) {
+        ap->start_resumed = 0;
+        ap->start_fork = 0;
+        apply_start_name(ap);
+        /* a session that was already running has a model and a mode of its own */
+        if (ap->start_model && tui_set_model(ap->cur, &ap->cfg) != 0) {
+            sys_msg_error(ap, "Could not switch the model of this session: it is busy. "
+                              "The prompt was not sent.");
+            if (ap->start_prompt) ed_set_text(&ap->cur->ed, ap->start_prompt);
+        } else {
+            int mode = ap->start_mode ? ux_mode_from_name(ap->start_mode) : -1;
+            int ready = mode < 0 || (UxMode)mode == ap->mode || app_set_mode(ap, (UxMode)mode) == 0;
+            if (ap->start_prompt) {
+                ed_set_text(&ap->cur->ed, ap->start_prompt);
+                if (ready) submit_input(ap);
+            }
+        }
+    } else if (ap->state == ST_AGENTS_HUB || ap->state == ST_NEW_AGENT) {
+        /* left the picker without a choice: keep the prompt as a draft */
+        ap->start_resumed = 0;
+        ap->start_fork = 0;
+        ap->start_name = NULL;
+        ap->start_id = NULL;
+        if (ap->start_prompt && !ap->new_ed.buf.len) ed_set_text(&ap->new_ed, ap->start_prompt);
+    } else {
+        return;
+    }
+    free(ap->start_prompt);
+    ap->start_prompt = NULL;
+    ap->dirty = 1;
+}
+
 static void finish_session_create(App *ap) {
     if (!ap->create_done) return;
     pthread_join(ap->create_thread, NULL);
     ap->create_done = 0;
     ap->pending_create = 0;
     int was_resume = ap->create_resume_id[0] != 0;
+    if (!was_resume) ap->start_id = NULL;
     if (ap->create_id[0]) {
         app_sync_sessions(ap);
         TuiSession *t = app_session_by_id(ap, ap->create_id);
@@ -5514,7 +5621,8 @@ static void finish_session_create(App *ap) {
             if (!was_resume)
                 snprintf(t->task, sizeof t->task, "%.511s",
                          ap->create_task ? ap->create_task : "");
-            else {
+            if (opened && !was_resume) apply_start_name(ap);
+            if (was_resume) {
                 ap->hub_note[0] = 0;
                 resend_waiting(ap, t);
             }
@@ -5664,6 +5772,21 @@ static void maybe_respawn(App *ap) {
 static void resume_restore(App *ap) {
     if (ap->resume_m == 0) return;
     StoredSession *s = &ap->resume_v[ap->resume_idx[ap->resume_sel]];
+    if (ap->start_fork) {
+        char copy[FDX_SESSION_ID_LEN + 1];
+        int rc = smgr_fork(ap->root, s->id, ap->start_id, copy);
+        if (rc != SMGR_OK) {
+            snprintf(ap->resume_note, sizeof ap->resume_note, "%s", smgr_strerror(rc));
+            ap->dirty = 1;
+            return;
+        }
+        ap->start_fork = 0;
+        ap->start_id = NULL;
+        ap->resume_note[0] = 0;
+        start_session_resume(ap, ap->root, copy);
+        ap->dirty = 1;
+        return;
+    }
     TuiSession *t = app_session_by_id(ap, s->id);
     if (t && t->responds) {
         attach_and_open(ap, t);
@@ -7231,14 +7354,7 @@ static void dispatch(App *ap, Key *k) {
                         break;
                     case K_ENTER: {
                         TuiSession *t = app_session_by_id(ap, ap->rename_id);
-                        if (t && ap->rename_ed.buf.len) {
-                            char sock[700];
-                            pthread_mutex_lock(&ap->smgr_mx);
-                            session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
-                            pthread_mutex_unlock(&ap->smgr_mx);
-                            if (tui_rename(t, sock, ap->rename_ed.buf.s) == 0)
-                                snprintf(t->task, sizeof t->task, "%s", ap->rename_ed.buf.s);
-                        }
+                        if (t && ap->rename_ed.buf.len) rename_session(ap, t, ap->rename_ed.buf.s);
                         ap->rename_active = 0;
                         break;
                     }
@@ -8755,10 +8871,12 @@ int app_run(App *ap) {
     agent_notes_load(ap);
     ap->sweeper = sweeper_new(&ap->smgr.rt);
     ap->dirty = 1;
+    if (ap->state == ST_AGENTS_HUB) start_from_command_line(ap);
     while (ap->state != ST_EXIT) {
         /* drain internal events (background creation, shell completion) */
         Ev e;
         shell_jobs_poll(ap);
+        continue_from_command_line(ap);
         while (ev_poll(&e)) {
             if (e.type == EV_SESS_CREATED) finish_session_create(ap);
             if (e.type == EV_SESS_CREATED) finish_session_respawn(ap);

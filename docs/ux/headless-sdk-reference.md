@@ -16,8 +16,8 @@ echo "summarize this repository" | fdx -p
 fdx -p - < prompt.txt
 ```
 
-The prompt is the next argument, or `-`, or stdin when no argument is given
-(and stdin is not a tty). In stream-json input mode stdin is the message
+The prompt is the argument that belongs to no option, or `-`, or stdin when
+there is none (and stdin is not a tty). All options: `cli-reference.md`. In stream-json input mode stdin is the message
 stream (section 3).
 
 ### Exit codes
@@ -26,7 +26,7 @@ stream (section 3).
 | --- | --- |
 | 0 | every turn completed successfully |
 | 1 | execution error: agent failed, timed out, session lost, resume target missing |
-| 2 | usage / bad input: unknown format, empty prompt, invalid session id, `--max-turns` value |
+| 2 | usage / bad input: unknown or unsupported option, unknown format, empty prompt, invalid session id, malformed tool rule, `--max-turns` value |
 | 130 | interrupted with Ctrl+C (the turn is interrupted, then the process exits) |
 
 A session is spawned for the run and stopped when it exits; the conversation
@@ -150,6 +150,9 @@ fdx -p "review src/" --allowed-tools "Read,Grep" --disallowed-tools "Bash(rm *)"
   globs): the command for `Bash`, the path for `Read`/`Write`/`Edit`;
 - `*` matches every tool.
 
+A rule that fdx cannot read, or more than 64 of them, is a usage error: the run
+never starts with fewer rules than were given.
+
 Rules accept both the Claude Code tool name and the internal fdx name, so
 `Write` matches fdx's `create` and `Bash` matches `run`, `test.run`, `git.*`,
 etc. MCP tools are named `mcp__<server>__<tool>`.
@@ -157,19 +160,23 @@ etc. MCP tools are named `mcp__<server>__<tool>`.
 Every declined approval is listed in the `permission_denials` array of
 stream-json results (`{"tool_name":"Write","tool_input":{"target":"..."}}`).
 
-## 6. Sessions: `--session-id`, `--resume`, `--continue`
+## 6. Sessions: `--session-id`, `--resume`, `--continue`, `--fork-session`
 
 | Flag | Behaviour |
 | --- | --- |
-| `--session-id <id>` | run under this id (created if unknown) |
-| `--resume <id>` | reopen a saved (or live) conversation under its id |
+| `--session-id <id>` | run under this id (created if unknown); a UUID or 8 hex characters |
+| `--resume <id or name>` | reopen a saved (or live) conversation under its id |
 | `--continue` | reopen the most recent saved conversation in the project |
-| `--resume` (no id) | same as `--continue` in print mode |
+| `--resume` (no value) | same as `--continue` in print mode |
+| `--fork-session` | with the two above: go on in a copy under a new id |
+| `--name <name>` | name the session |
+| `--model <model>` | the model for this run |
 
 fdx session ids are 8 lowercase hex characters (`session_id` in every output
-event), not UUIDs. `--session-id` wins if several are given. The result's
-`session_id` is what a host passes to `--resume` on the next call, which is
-how a multi-call conversation keeps context.
+event). A UUID is accepted and goes by its first 8 characters. `--session-id`
+together with `--resume` or `--continue` needs `--fork-session` (it used to win
+silently). The result's `session_id` is what a host passes to `--resume` on the
+next call, which is how a multi-call conversation keeps context.
 
 ## 7. SDK surface
 
@@ -259,8 +266,8 @@ scopes user / project / local). Discovered tools are registered as
 
 Server names are sanitized to `[A-Za-z0-9_-]`. See `docs/ux/mcp-reference.md`
 for scopes, precedence, timeouts and the discovery handshake. `--mcp-config`
-and `--strict-mcp-config` flags are not implemented; configuration is read
-from the settings chain only.
+and `--strict-mcp-config` flags are not implemented and end with exit code 2;
+configuration is read from the settings chain only.
 
 ## 10. Parity table
 
@@ -273,9 +280,9 @@ from the settings chain only.
 | `--max-turns` | same, `error_max_turns` result | Match |
 | `--allowed-tools/--disallowed-tools` | same rule syntax, both name spellings | Adapted (no wildcard MCP server rules beyond glob) |
 | `--permission-mode`, `--dangerously-skip-permissions` | bypassPermissions / acceptEdits / dontAsk | Adapted (subset) |
-| `--session-id`, `--resume`, `--continue` | same, 8-hex ids | Adapted (ids are not UUIDs) |
+| `--session-id`, `--resume`, `--continue`, `--fork-session`, `--name`, `--model` | same; UUIDs map to 8-hex ids | Adapted (output shows the 8-hex id) |
 | `--include-partial-messages`, `--include-hook-events`, `--replay-user-messages` | - | Missing |
-| `--json-schema`, `--max-budget-usd` | - | Missing |
+| `--json-schema`, `--max-budget-usd` | refused with exit code 2 | Missing |
 | IDE extension / `--ide` | protocol only | Missing |
 | MCP client config (`mcpServers`) | stdio discovery | Match for discovery; `--mcp-config` missing |
 

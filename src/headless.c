@@ -11,7 +11,9 @@
  *   --max-turns                cap the number of turns
  *   --allowed/--disallowed-tools  answer approval requests by policy
  *   --permission-mode          bypassPermissions / acceptEdits / dontAsk
- *   --session-id/--resume/--continue  continue a saved conversation */
+ *   --session-id/--resume/--continue  continue a saved conversation
+ *   --fork-session             ... in a copy of it
+ *   --name, --model            of the session */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -83,10 +85,11 @@ static long timeout_ms(void) {
 /* ------------------------------------------------------------------ */
 
 /* Split on commas/whitespace, but keep "Name(spec with spaces)" intact. */
-static void rules_parse(const char *list, char **out, size_t *n) {
-    if (!list || !out || !n) return;
+/* 0, or -1 when a rule cannot be kept: running without it is no choice */
+static int rules_parse(const char *option, const char *list, char **out, size_t *n) {
+    if (!list || !out || !n) return 0;
     const char *p = list;
-    while (*p && *n < HEADLESS_MAX_RULES) {
+    while (*p) {
         while (*p == ' ' || *p == '\t' || *p == ',' || *p == '\n') p++;
         if (!*p) break;
         const char *start = p;
@@ -98,8 +101,18 @@ static void rules_parse(const char *list, char **out, size_t *n) {
                      (*p == ',' || *p == ' ' || *p == '\t' || *p == '\n')) break;
             p++;
         }
-        out[(*n)++] = xstrndup(start, (size_t)(p - start));
+        char *rule = xstrndup(start, (size_t)(p - start));
+        if (*n == HEADLESS_MAX_RULES || !config_perm_valid(rule)) {
+            if (*n == HEADLESS_MAX_RULES)
+                fprintf(stderr, "fdx: %s takes at most %d rules\n", option, HEADLESS_MAX_RULES);
+            else
+                fprintf(stderr, "fdx: %s: '%s' is not a tool rule\n", option, rule);
+            free(rule);
+            return -1;
+        }
+        out[(*n)++] = rule;
     }
+    return 0;
 }
 
 static void rules_free(char **v, size_t n) {
@@ -443,33 +456,38 @@ static int open_session(Run *r, SessionManager *mgr) {
     char id[FDX_SESSION_ID_LEN + 1] = "";
     int src;
 
-    if (o->session_id && *o->session_id) {
-        if (!session_id_valid(o->session_id)) {
-            fprintf(stderr, "fdx: invalid --session-id '%s' "
-                            "(expected %d hex characters)\n",
-                    o->session_id, FDX_SESSION_ID_LEN);
-            return 2;
-        }
-        src = smgr_start_id(mgr, r->project, NULL, o->session_id, id);
-    } else if (o->resume_id && *o->resume_id) {
-        if (!session_id_valid(o->resume_id)) {
-            fprintf(stderr, "fdx: invalid --resume id '%s' "
-                            "(expected %d hex characters)\n",
-                    o->resume_id, FDX_SESSION_ID_LEN);
-            return 2;
-        }
-        src = smgr_resume(mgr, r->project, o->resume_id, id);
-    } else if (o->continue_latest) {
-        StoredSession *v = NULL;
-        size_t n = 0;
-        if (smgr_list_persisted(mgr, r->project, &v, &n) < 0 || n == 0) {
+    if (o->resume_id || o->continue_latest) {
+        char from[FDX_SESSION_ID_LEN + 1] = "";
+        if (o->resume_id) {
+            src = smgr_find_ref(mgr, r->project, o->resume_id, from);
+        } else {
+            StoredSession *v = NULL;
+            size_t n = 0;
+            if (smgr_list_persisted(mgr, r->project, &v, &n) < 0 || n == 0) {
+                free(v);
+                fprintf(stderr, "fdx: no saved conversation to continue in %s\n",
+                        r->project);
+                return 1;
+            }
+            snprintf(from, sizeof from, "%.8s", v[0].id);
             free(v);
-            fprintf(stderr, "fdx: no saved conversation to continue in %s\n",
-                    r->project);
+            src = SMGR_OK;
+        }
+        if (src == SMGR_OK && o->fork) {
+            char copy[FDX_SESSION_ID_LEN + 1];
+            src = smgr_fork(r->project, from, o->session_id, copy);
+            memcpy(from, copy, sizeof from);
+        }
+        if (src == SMGR_OK) src = smgr_resume(mgr, r->project, from, id);
+        if (src != SMGR_OK && o->resume_id) {
+            fprintf(stderr, "fdx: cannot resume '%s': %s\n", o->resume_id, smgr_strerror(src));
             return 1;
         }
-        src = smgr_resume(mgr, r->project, v[0].id, id);
-        free(v);
+    } else if (o->session_id) {
+        char want[FDX_SESSION_ID_LEN + 1];
+        src = smgr_id_from_text(r->project, o->session_id, want);
+        if (src == SMGR_OK) src = smgr_start_id(mgr, r->project, NULL, want, id);
+        if (src == SMGR_OK) smgr_note_uuid(r->project, id, o->session_id);
     } else {
         src = smgr_create(mgr, r->project, NULL, id);
     }
@@ -533,8 +551,12 @@ int headless_main(const char *project, const char *prompt_arg,
         return 2;
     }
 
-    rules_parse(opts->allowed_tools, r.allow, &r.nallow);
-    rules_parse(opts->disallowed_tools, r.deny, &r.ndeny);
+    if (rules_parse("--allowed-tools", opts->allowed_tools, r.allow, &r.nallow) != 0 ||
+        rules_parse("--disallowed-tools", opts->disallowed_tools, r.deny, &r.ndeny) != 0) {
+        rules_free(r.allow, r.nallow);
+        rules_free(r.deny, r.ndeny);
+        return 2;
+    }
 
     /* ---- resolve the prompt up front in text mode ---- */
     char *prompt = NULL;
@@ -559,6 +581,12 @@ int headless_main(const char *project, const char *prompt_arg,
             rules_free(r.deny, r.ndeny);
             return 2;
         }
+    } else if (prompt_arg && strcmp(prompt_arg, "-") != 0) {
+        fprintf(stderr, "fdx: --input-format stream-json reads its prompts from stdin; "
+                        "the prompt '%s' would not be sent\n", prompt_arg);
+        rules_free(r.allow, r.nallow);
+        rules_free(r.deny, r.ndeny);
+        return 2;
     } else if (isatty(STDIN_FILENO)) {
         fprintf(stderr, "fdx: --input-format stream-json needs piped stdin\n");
         rules_free(r.allow, r.nallow);
@@ -620,10 +648,20 @@ int headless_main(const char *project, const char *prompt_arg,
 
     /* the session runs some calls without asking us: it must know what is
      * not allowed before the first prompt */
-    for (size_t i = 0; i < r.ndeny && rc == 0; i++)
-        if (config_perm_valid(r.deny[i]) && tui_add_rule(r.t, NULL, "deny", r.deny[i]) != 0) rc = 1;
-    if (rc != 0) {
-        fprintf(stderr, "fdx: the session did not accept --disallowed-tools\n");
+    const char *refused = NULL;
+    for (size_t i = 0; i < r.ndeny && !refused; i++)
+        if (tui_add_rule(r.t, NULL, "deny", r.deny[i]) != 0)
+            refused = "--disallowed-tools";
+    /* one that was already running did not start with our model or mode */
+    if (!refused && opts->model && tui_set_model(r.t, opts->model) != 0) refused = "--model";
+    const char *mode = opts->permission_mode;
+    if (!refused && mode && ux_mode_from_name(mode) != UX_MODE_BYPASS &&
+        ux_mode_from_name(mode) != ux_mode_from_name(r.t->mode) &&
+        tui_set_mode(r.t, ux_mode_ipc_name((UxMode)ux_mode_from_name(mode))) != 0)
+        refused = "--permission-mode";
+    if (refused) {
+        rc = 1;
+        fprintf(stderr, "fdx: the session did not accept %s\n", refused);
         tui_detach(r.t);
         tui_free(r.t);
         smgr_stop(&mgr, r.session_id, 5000);
@@ -632,6 +670,14 @@ int headless_main(const char *project, const char *prompt_arg,
         rules_free(r.allow, r.nallow);
         rules_free(r.deny, r.ndeny);
         return rc;
+    }
+
+    if (opts->name) {
+        char sock[700] = "";
+        smgr_socket_path(&mgr, r.session_id, sock, sizeof sock);
+        if (tui_rename(r.t, sock, opts->name) != 0 ||
+            smgr_rename_persisted(r.project, r.session_id, opts->name) != 0)
+            fprintf(stderr, "fdx: warning: the session could not be named\n");
     }
 
     /* Ctrl+C interrupts the turn instead of killing us mid-cleanup */

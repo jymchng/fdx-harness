@@ -15,7 +15,10 @@ Legend: **match** = same intent and outcome; **gap** = behaviour differs;
 | --- | --- | --- | --- | --- |
 | `fdx` (TUI) | `claude` opens interactive REPL | Opens Agents Hub / conversation | match | `docs/ux/claude-code-first-screen.md` |
 | `--continue` | `-c/--continue` resumes latest | Same | match | `docs/ux/claude-code-session-lifecycle.md` |
-| `--resume [id]` | `-r/--resume` picker or id | Same | match | `docs/ux/claude-code-session-lifecycle.md` |
+| `--resume [id|name]` | `-r/--resume` picker, id or name | Same; UUIDs too | match | `docs/ux/cli-reference.md` |
+| `"prompt"`, `-c "prompt"`, `-r <id> "prompt"` | Starts with that message | Same; an existing folder is the project | adapted | `docs/ux/cli-reference.md` |
+| `--fork-session`, `--session-id`, `--name`, `--model`, `-v` | Same | Same; a UUID maps to an 8-hex id | adapted | `docs/ux/cli-reference.md` |
+| `fdx doctor` | `claude doctor` | The text of `/doctor` | adapted | `docs/ux/cli-reference.md` |
 | `-p/--print [prompt]` | `-p/--print` non-interactive | Same, prompt optional from stdin | match | `docs/ux/headless-sdk-reference.md` |
 | `--output-format text|json|stream-json` | Same three formats | Same | match | `docs/ux/headless-sdk-reference.md` |
 | `--input-format text|stream-json` | Same | Same | match | `docs/ux/headless-sdk-reference.md` |

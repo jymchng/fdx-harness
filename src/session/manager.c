@@ -44,7 +44,9 @@ const char *smgr_strerror(int rc) {
         case SMGR_ERR_SOCKET:  return "session socket validation failed";
         case SMGR_ERR_RUNTIME: return "runtime directory unavailable";
         case SMGR_ERR_PROJECT: return "project is not a directory";
-        case SMGR_ERR_NOTFOUND: return "no saved conversation with that id";
+        case SMGR_ERR_NOTFOUND: return "no saved conversation with that id or name";
+        case SMGR_ERR_AMBIGUOUS: return "more than one conversation has the name";
+        case SMGR_ERR_ID_TAKEN: return "another session already uses the id";
         default:              return "unknown error";
     }
 }
