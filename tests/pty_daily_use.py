@@ -18,6 +18,9 @@ terminal or left a process behind:
   subagent_rules      a deny rule added now holds for the subagent at work and /btw
   rules_everywhere    ... and for every running session of the project, whoever has
                       it open; one that does not answer is named
+  project_rules       an ask rule of the project asks in bypass and auto mode, a
+                      project can turn bypass mode off, and a rule that is not
+                      understood is named
   idle_with_subagent  a subagent at work keeps the session, its report is saved
   idle_stop           a finished session nobody uses ends by itself, and the
                       TUI says on exit what is still running
@@ -599,6 +602,44 @@ def test_rules_everywhere(w):
                   and any("#" + name in t for t in user_texts(Model.requests[-1])))
         said = Model.requests[-1][-1]["content"]
         assert "denied by a permission rule" in said, (name, said)
+
+
+def test_project_rules(w):
+    def settings(**rules):
+        os.makedirs(os.path.join(w.proj, ".fdx"), exist_ok=True)
+        with open(os.path.join(w.proj, ".fdx", "settings.json"), "w") as f:
+            json.dump({"permissions": rules}, f)
+
+    settings(ask=["Bash(touch *)"], deny=["Bsh(ls)"])
+    a = w.app()
+    a.new_session("hello")
+    a.see("deny rule Bsh(ls) (project): matches no tool")
+    a.see("ANSWER to hello")
+    a.gone("esc to interrupt")
+    for mode in ("bypassPermissions", "auto"):
+        a.say("/permissions mode " + mode)
+        a.see("Permission mode set to")
+        a.say("run: mkdir plain-" + mode)
+        a.until("the command", lambda: os.path.isdir(os.path.join(w.proj, "plain-" + mode)))
+        a.gone("esc to interrupt")
+        a.say("run: touch made-" + mode)
+        a.see(CARD)
+        assert not os.path.exists(os.path.join(w.proj, "made-" + mode))
+        a.keys("\r")
+        a.gone(CARD)
+        a.until("the file", lambda: os.path.exists(os.path.join(w.proj, "made-" + mode)))
+        a.gone("esc to interrupt")
+        a.say("/clear")
+    a.close()
+    settings(disableBypassPermissionsMode="disable")
+    b = w.app()
+    b.new_session("hello again")
+    b.see("ANSWER to hello again")
+    b.gone("esc to interrupt")
+    b.say("/permissions mode bypassPermissions")
+    b.see("Bypass permissions is disabled by settings")
+    b.say("run: touch third")
+    b.see(CARD)
 
 
 def test_idle_with_subagent(w):

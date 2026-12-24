@@ -544,6 +544,9 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         if (agent_mode_from_str(name, &mode) != 0) {
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "bad_request", "unknown permission mode");
+        } else if (mode == AGM_BYPASS && s->cfg.perm_disable_bypass) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "denied", "bypass permissions is disabled by settings");
         } else {
             mgr_set_mode(&s->mgr, mode);
             j_obj_set(resp, "mode", j_str(agent_mode_str(mode)));
