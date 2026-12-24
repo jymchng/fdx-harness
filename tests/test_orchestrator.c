@@ -389,6 +389,49 @@ static void test_hook_blocks_tool(void) {
     rmrf(proj);
 }
 
+/* The result of a task names every changed file, however long the names are. */
+static void test_long_result(void) {
+    fprintf(stderr, "== long task result ==\n");
+    const char *proj = "/tmp/fdx-test-long-result";
+    make_project(proj);
+    Config cfg;
+    config_defaults(&cfg);
+    strcpy(cfg.ws_strategy, "none");
+    AgentMgr mgr;
+    mgr_init(&mgr, proj, &cfg);
+    Engine e;
+    char err[256], name[64], path[600];
+    CHECK(engine_init(&e, &mgr, &cfg, "longresult", proj, err, sizeof err) == 0);
+    CHECK(engine_agent_create(&e, "coder", NULL, 0, name, sizeof name, err, sizeof err) == 0);
+    Agent *a = mgr_by_name(&mgr, name);
+    CHECK(a != NULL);
+    if (a) {
+        memset(path, 'd', sizeof path - 1);
+        path[sizeof path - 1] = 0;
+        for (size_t i = 100; i < sizeof path - 1; i += 100) path[i] = '/';
+        pthread_mutex_lock(&a->mx);
+        agent_changes_add(a, path, "a", 1, "b", 1);
+        a->status = AG_DONE;
+        pthread_mutex_unlock(&a->mx);
+        EngineTask *t = tb_add(&e.board, "long names", "", "", 1);
+        char id[24];
+        snprintf(id, sizeof id, "%s", t->id);
+        tb_set_state(&e.board, id, TK_IN_PROGRESS, NULL);
+        t->assignee = a->id;
+        e.mission.deadline_ms = now_ms() + 60000;
+        e.mission.state = MS_EXECUTING;
+        CHECK(orch_start(&e) == 0);
+        for (int i = 0; i < 200 && !board_terminal(&e); i++) msleep(50);
+        orch_stop(&e);
+        t = tb_get(&e.board, id);
+        CHECK(t && t->state == TK_COMPLETED);
+        CHECK(t && t->result && strstr(t->result, path) && str_ends_with(t->result, ")"));
+    }
+    engine_free(&e);
+    mgr_free(&mgr);
+    rmrf(proj);
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     /* keep INFO logs visible; FDX_LOG_LEVEL controls them */
@@ -396,6 +439,7 @@ int main(void) {
     test_conflict();
     test_critical_block();
     test_hook_blocks_tool();
+    test_long_result();
     if (fails == 0) printf("test_orchestrator: ALL PASSED\n");
     else printf("test_orchestrator: %d FAILURES\n", fails);
     return fails ? 1 : 0;

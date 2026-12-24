@@ -10,6 +10,7 @@
 #include <string.h>
 #include <strings.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <pwd.h>
 #include <unistd.h>
@@ -101,13 +102,20 @@ long fs_size(const char *path) { struct stat st; return path && stat(path, &st) 
 
 int fs_read_file(const char *path, char **out, size_t *len) {
     *out = NULL; *len = 0;
-    FILE *f = fopen(path, "rb");
-    if (!f) return -1;
+    /* non-blocking: opening a named pipe would wait for a writer */
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    FILE *f = fd >= 0 ? fdopen(fd, "rb") : NULL;
+    if (!f) { if (fd >= 0) close(fd); return -1; }
+    /* A directory opens as well, and reports the largest possible size. */
+    struct stat st;
+    if (fstat(fileno(f), &st) != 0 || S_ISDIR(st.st_mode)) { fclose(f); return -1; }
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
     fseek(f, 0, SEEK_SET);
     if (sz < 0) { fclose(f); return -1; }
-    char *buf = xmalloc((size_t)sz + 1);
+    /* no xmalloc: one file that does not fit must not end the program */
+    char *buf = malloc((size_t)sz + 1);
+    if (!buf) { fclose(f); return -1; }
     size_t rd = fread(buf, 1, (size_t)sz, f);
     fclose(f);
     buf[rd] = 0;

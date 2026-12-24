@@ -26,6 +26,8 @@
 #include <pthread.h>
 #include <pthread.h>
 #include <regex.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
 
 #define MAX_READ_SIZE   (256 * 1024)
 #define MAX_LIST        1000
@@ -672,16 +674,39 @@ ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
     return t;
 }
 
+/* loopback, private, link-local, CGNAT and "this host" IPv4 networks */
+static int ipv4_private(unsigned a, unsigned b) {
+    return a == 0 || a == 10 || a == 127 || (a == 169 && b == 254) ||
+           (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) ||
+           (a == 100 && b >= 64 && b <= 127);
+}
+
+static int ipv6_public(const char *host) {
+    struct in6_addr in6;
+    if (inet_pton(AF_INET6, host, &in6) != 1) return 0;
+    const unsigned char *x = in6.s6_addr;
+    static const unsigned char zero[10], nat64[12] = { 0x00, 0x64, 0xff, 0x9b };
+    /* ::, ::1 and the forms that carry an IPv4 address in the last 32 bits */
+    if ((!memcmp(x, zero, 10) && ((!x[10] && !x[11]) || (x[10] == 0xff && x[11] == 0xff))) ||
+        !memcmp(x, nat64, 12))
+        return !ipv4_private(x[12], x[13]);
+    return !((x[0] & 0xfe) == 0xfc || (x[0] == 0xfe && (x[1] & 0xc0) == 0x80));
+}
+
 /* Literal-host policy for WebFetch: http(s) only, and no loopback, private,
  * link-local or CGNAT address, so the tool cannot be turned into an SSRF
  * probe. Names are allowed (curl resolves them); numeric spellings that do
- * not parse as a public dotted quad are refused too. */
+ * not parse as a public dotted quad are refused too. The host read here must
+ * be the one curl connects to, so "user@host" and a host that does not fit
+ * are refused. */
 int web_fetch_url_allowed(const char *url) {
     if (!url || !*url) return 0;
     const char *rest;
     if (!strncmp(url, "http://", 7)) rest = url + 7;
     else if (!strncmp(url, "https://", 8)) rest = url + 8;
     else return 0;
+    size_t auth = strcspn(rest, "/?#");
+    if (memchr(rest, '@', auth) || memchr(rest, '\\', auth)) return 0;
     if (*rest == '[') {                       /* IPv6 literal */
         const char *end = strchr(rest, ']');
         if (!end) return 0;
@@ -689,38 +714,26 @@ int web_fetch_url_allowed(const char *url) {
         size_t len = (size_t)(end - rest - 1);
         if (len == 0 || len >= sizeof host) return 0;
         memcpy(host, rest + 1, len); host[len] = 0;
-        if (!strcmp(host, "::1") || !strncmp(host, "fe80", 4) ||
-            !strncmp(host, "fc", 2) || !strncmp(host, "fd", 2) ||
-            !strncmp(host, "::ffff:127.", 11)) return 0;
-        return 1;
+        return ipv6_public(host);
     }
-    char host[256];
-    size_t n = 0;
-    while (rest[n] && rest[n] != '/' && rest[n] != ':' && rest[n] != '?' &&
-           rest[n] != '#' && n + 1 < sizeof host) { host[n] = rest[n]; n++; }
-    host[n] = 0;
-    if (!host[0]) return 0;
     char low[256];
-    size_t i = 0;
-    for (; host[i] && i + 1 < sizeof low; i++)
-        low[i] = (host[i] >= 'A' && host[i] <= 'Z') ? (char)(host[i] + 32) : host[i];
-    low[i] = 0;
-    size_t l = strlen(low);
+    size_t l = strcspn(rest, "/:?#");
+    if (l == 0 || l >= sizeof low) return 0;
+    for (size_t i = 0; i < l; i++)
+        low[i] = (rest[i] >= 'A' && rest[i] <= 'Z') ? (char)(rest[i] + 32) : rest[i];
+    low[l] = 0;
     while (l && low[l - 1] == '.') low[--l] = 0;
     if (!strcmp(low, "localhost") || !strcmp(low, "localhost.localdomain")) return 0;
     unsigned a = 0, b = 0, c = 0, d = 0;
-    if (sscanf(low, "%u.%u.%u.%u", &a, &b, &c, &d) == 4) {
-        if (a == 0 || a == 10 || a == 127 || (a == 169 && b == 254) ||
-            (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) ||
-            (a == 100 && b >= 64 && b <= 127)) return 0;
-        return 1;
-    }
-    /* numeric shorthand (127.1, 0x7f000001, 2130706433) is not a public name */
-    int numeric = 1;
+    if (sscanf(low, "%u.%u.%u.%u", &a, &b, &c, &d) == 4 && ipv4_private(a, b)) return 0;
+    struct in_addr in4;
+    if (inet_pton(AF_INET, low, &in4) == 1) return 1;
+    /* numeric shorthand (127.1, 0177.0.0.1, 0x7f000001, 2130706433) is not a
+     * public name */
     for (const char *q = low; *q; q++)
         if (!((*q >= '0' && *q <= '9') || *q == '.' || *q == 'x' ||
-              (*q >= 'a' && *q <= 'f'))) { numeric = 0; break; }
-    return !numeric;
+              (*q >= 'a' && *q <= 'f'))) return 1;
+    return 0;
 }
 
 /* Reduce an HTML document to readable text; non-HTML is returned unchanged. */
@@ -836,6 +849,16 @@ static void web_cache_put(const char *url, const char *text) {
     pthread_mutex_unlock(&g_web_cache_mx);
 }
 
+/* one shell word in single quotes */
+static void sb_add_shell_word(Sb *b, const char *s) {
+    sb_addch(b, '\'');
+    for (; *s; s++) {
+        if (*s == '\'') sb_add(b, "'\\''");
+        else sb_addch(b, *s);
+    }
+    sb_addch(b, '\'');
+}
+
 /* Read-only http(s) fetch. The URL is shell-quoted and validated; the network
  * policy is enforced by the engine before this runs. */
 ToolResult tool_web_fetch(const char *url) {
@@ -844,23 +867,18 @@ ToolResult tool_web_fetch(const char *url) {
         return tr_err("WebFetch refuses this url (only public http(s) hosts)");
     for (const char *c = url; *c; c++)
         if ((unsigned char)*c < 0x20 || *c == 0x7f) return tr_err("invalid url");
-    Sb q; sb_init(&q);
-    sb_addch(&q, '\'');
-    for (const char *c = url; *c; c++) {
-        if (*c == '\'') sb_add(&q, "'\\''");
-        else sb_addch(&q, *c);
-    }
-    sb_addch(&q, '\'');
     char *cached = web_cache_get(url, 0);
     if (cached) return tr_ok(cached);
-    char cmd[4096];
-    /* http(s) only, including every redirect hop; a bounded redirect chain */
-    snprintf(cmd, sizeof cmd,
-             "curl -fsSL --proto '=http,https' --proto-redir '=http,https' "
-             "--max-redirs 3 --max-time 20 --max-filesize 2000000 -- %s", q.s);
-    sb_free(&q);
+    /* A growing buffer: a cut command would fetch another address. http(s)
+     * only, including every redirect hop; a bounded redirect chain; -g because
+     * curl would expand {a,b} and [1-3] into hosts nobody has checked. */
+    Sb cmd; sb_init(&cmd);
+    sb_add(&cmd, "curl -gfsSL --proto '=http,https' --proto-redir '=http,https' "
+                 "--max-redirs 3 --max-time 20 --max-filesize 2000000 -- ");
+    sb_add_shell_word(&cmd, url);
     int code = 0;
-    ToolResult t = tool_run_command(".", cmd, 25, NULL, &code);
+    ToolResult t = tool_run_command(".", cmd.s, 25, NULL, &code);
+    sb_free(&cmd);
     if (!t.err && t.out) {
         char *text = web_html_to_text(t.out);
         free(t.out);
@@ -1012,27 +1030,21 @@ ToolResult tool_web_search(const char *endpoint, const char *query,
         return tr_err("WebSearch endpoint must be an http(s) URL");
     for (const char *c = endpoint; *c; c++)
         if ((unsigned char)*c < 0x20 || *c == 0x7f) return tr_err("invalid WebSearch endpoint");
-    char key[1024];
-    snprintf(key, sizeof key, "search:%s", query);
+    char *key = xstrdupf("search:%s", query);
     char *cached = web_cache_get(key, WEB_SEARCH_CACHE_TTL_S);
-    if (cached) return tr_ok(cached);
-    Sb pair; sb_init(&pair);
-    sb_addf(&pair, "q=%s", query);
-    Sb quoted; sb_init(&quoted);
-    for (const char *c = pair.s; *c; c++) {
-        if (*c == '\'') sb_add(&quoted, "'\\''");
-        else sb_addch(&quoted, *c);
-    }
-    sb_free(&pair);
-    char cmd[4096];
-    snprintf(cmd, sizeof cmd,
-             "curl -sSL --proto '=http,https' --proto-redir '=http,https' "
-             "--max-redirs 3 --max-time 20 --max-filesize 2000000 --get "
-             "--data-urlencode '%s' -w '\\n__FDX_HTTP__%%{http_code}' -- '%s'",
-             quoted.s, endpoint);
-    sb_free(&quoted);
+    if (cached) { free(key); return tr_ok(cached); }
+    char *pair = xstrdupf("q=%s", query);
+    Sb cmd; sb_init(&cmd);
+    sb_add(&cmd, "curl -sSL --proto '=http,https' --proto-redir '=http,https' "
+                 "--max-redirs 3 --max-time 20 --max-filesize 2000000 --get "
+                 "--data-urlencode ");
+    sb_add_shell_word(&cmd, pair);
+    sb_add(&cmd, " -w '\\n__FDX_HTTP__%{http_code}' -- ");
+    sb_add_shell_word(&cmd, endpoint);
+    free(pair);
     int code = 0;
-    ToolResult t = tool_run_command(".", cmd, 25, NULL, &code);
+    ToolResult t = tool_run_command(".", cmd.s, 25, NULL, &code);
+    sb_free(&cmd);
     int status = 0;
     if (t.out) {
         char *mark = strstr(t.out, "__FDX_HTTP__");
@@ -1046,6 +1058,7 @@ ToolResult tool_web_search(const char *endpoint, const char *query,
     char *why = web_search_error(status, t.err);
     if (why) {
         tr_free(&t);
+        free(key);
         ToolResult e = tr_err("%s", why);
         free(why);
         return e;
@@ -1055,10 +1068,12 @@ ToolResult tool_web_search(const char *endpoint, const char *query,
     tr_free(&t);
     if (!formatted || !formatted[0]) {
         free(formatted);
+        free(key);
         return tr_err("WebSearch returned no results for '%s'", query);
     }
     if (strlen(formatted) > 100000) formatted[100000] = 0;
     if (n > 0) web_cache_put(key, formatted);
+    free(key);
     return tr_ok(formatted);
 }
 
