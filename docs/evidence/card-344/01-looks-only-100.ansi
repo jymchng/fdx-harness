@@ -1,10 +1,10 @@
 [1m[36m ▟██████▙  [39mfdx 4.0.131[0m
-[1m[36m █  ✻   █  [0m[90msession-d3fc426a ✓[39m
+[1m[36m █  ✻   █  [0m[90msession-8004522a ✓[39m
 [1m[36m ▜██████▛  [0;2m[90m~/project[0m
 
 [1m> [0mplease run ls *.c | head -3
 
-[1m[36m● [0mI'll run ls *.c | head -3 in the project directory. This needs your approval.
+[1m[36m● [0mI'll run ls *.c | head -3 in the project directory.
 [1m[36m⏺ [39mRan `ls *.c | head -3`[0;2m[32m  ✓[0m
 [2m[90m  ⎿ Running command[0m
 

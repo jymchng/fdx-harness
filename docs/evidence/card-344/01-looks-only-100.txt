@@ -1,10 +1,10 @@
  ▟██████▙  fdx 4.0.131
- █  ✻   █  session-d3fc426a ✓
+ █  ✻   █  session-8004522a ✓
  ▜██████▛  ~/project
 
 > please run ls *.c | head -3
 
-● I'll run ls *.c | head -3 in the project directory. This needs your approval.
+● I'll run ls *.c | head -3 in the project directory.
 ⏺ Ran `ls *.c | head -3`  ✓
   ⎿ Running command
 
