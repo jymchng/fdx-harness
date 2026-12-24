@@ -1,5 +1,5 @@
 [1m[36m✻ fdx / Transcript (ctrl+o to close)[0m                                                [2m[90mall 25 lines fit
-[0;1m[18:31] > [0mprint a column
+[0;1m[22:27] > [0mprint a column
 
 [1m[36m● [0mrow1
   row2
@@ -9,19 +9,19 @@
   row6
   row7
   row8
-[1m[18:31] > [0mrun: exit 3
-[2m[90m[18:31] [0;1m[31m⏺ Ran exit 3 · exit 3  ✗[0m
+[1m[22:27] > [0mrun: exit 3
+[2m[90m[22:27] [0;1m[31m⏺ Ran exit 3 · exit 3  ✗[0m
 [31m  ⎿ Error: exit 3[39m
 [2m[90m    … +1 lines (ctrl+o to expand)[0m
 
 [1m[36m● [0mANSWER to Error: (exit 3)
-[1m[18:31] > [0mcount slowly
+[1m[22:27] > [0mcount slowly
 
-[1m[36m● [0mpart 0 part 1 part 2 part 3 part 4 part 5 part 6
-[2m[90m[18:31] Interrupted — completed work is kept.[0m
-[2m[90m[18:31] Compacted (ctrl+o to see full summary).[0m
-[2m[90m[18:31]           ANSWER to nd open questions. Reply with text only.[0m
-[1m[18:31] > [0mafter it
+[1m[36m● [0mpart 0 part 1 part 2 part 3 part 4 part 5 part 6 part 7
+[2m[90m[22:27] Interrupted — completed work is kept.[0m
+[2m[90m[22:27] Compacted (ctrl+o to see full summary).[0m
+[2m[90m        ANSWER to nd open questions. Reply with text only.[0m
+[1m[22:27] > [0mafter it
 
 [1m[36m● [0mANSWER to after it
 

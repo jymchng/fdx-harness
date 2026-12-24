@@ -1,5 +1,5 @@
-
-● README.md src/
+● README.md
+  src/
 
   2 top-level entries. Ask me to read a specific file (e.g. @README.md) for
   details.
