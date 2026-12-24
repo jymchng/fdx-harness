@@ -572,6 +572,14 @@ char *utf8_visible(const char *in) {
     return b.s ? b.s : xstrdup("");
 }
 
+const char *image_type_of(const char *head, size_t n) {
+    if (n >= 8 && !memcmp(head, "\x89PNG\r\n\x1a\n", 8)) return "image/png";
+    if (n >= 3 && !memcmp(head, "\xff\xd8\xff", 3)) return "image/jpeg";
+    if (n >= 6 && (!memcmp(head, "GIF87a", 6) || !memcmp(head, "GIF89a", 6))) return "image/gif";
+    if (n >= 12 && !memcmp(head, "RIFF", 4) && !memcmp(head + 8, "WEBP", 4)) return "image/webp";
+    return NULL;
+}
+
 char *base64_encode(const unsigned char *data, size_t len) {
     static const char tbl[] =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

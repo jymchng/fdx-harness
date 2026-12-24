@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 48 suites
+make test          # all 49 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (48 entries).
+The suite list is the `TESTS` variable in the `Makefile` (49 entries).
 
 `make docs-check` verifies that the suite and visual-screen counts quoted in
 the docs match the `Makefile` and `tests/visual_capture.py`.
@@ -35,6 +35,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_security | permission enforcement, path boundaries |
 | test_stress | bounded queues under load |
 | test_tools_exec | command tool: 4 MB throughput, 256 KB cap + truncation line, background children, timeout/cancel, exit codes, fd leaks; search outside the cwd |
+| test_media | what `Read` makes of pictures, PDF files (stand-ins for `pdftoppm` and `pdfinfo`), notebooks and other binary files; which answers of a provider mean that a model takes no pictures |
 | test_hooks | the hook runner: settings, matchers, exit codes, JSON answers, hooks that hang, trust. Each event in the real program: `tests/hooks_events.py` |
 | test_taskboard / test_workspace / test_toolreg / test_approvals / test_orchestrator / test_subagents / test_engine_ipc | execution engine (subagents: spawn/wait, delegation depth, capability inheritance) |
 | test_permissions_engine | allow/ask/deny rules applied to real tool calls through the engine |

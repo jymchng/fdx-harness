@@ -22,6 +22,7 @@
 #include "usage.h"
 #include "../runopts.h"
 #include "tools.h"
+#include "media.h"
 #include "mcp.h"
 #include "events.h"
 #include "config.h"
@@ -42,6 +43,7 @@
 #include "prompt_cache.h"
 #include "provider_registry.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -101,6 +103,7 @@ typedef struct {
     char *model;       /* or NULL: the session's */
     SkillSet skills;   /* as found at the start of the prompt */
     int skills_new;    /* one more is available since the model was told */
+    MediaSlot media;   /* what Read found beside text */
 } EngCtx;
 
 static void eng_lock(Agent *a) { pthread_mutex_lock(&a->mx); }
@@ -1904,7 +1907,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     ToolResult tr = { 0 };
     tools_set_hidden(c->cfg->perm_deny.n || (c->rules && c->rules->deny.n) ? eng_hidden : NULL, c);
     if (!strcmp(name, "list")) tr = tool_list_dir(root, p);
-    else if (!strcmp(name, "read")) tr = tool_read_file(root, p);
+    else if (!strcmp(name, "read")) tr = media_read(root, p, c->ops.input, &c->media, &a->cancel);
     else if (!strcmp(name, "search")) tr = tool_search_content(root, p, NULL);
     else if (!strcmp(name, "git")) tr = tool_git(root, p);
     else if (!strcmp(name, "web.fetch")) tr = tool_web_fetch(p);
@@ -1980,7 +1983,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     else if (!strcmp(name, "fs.create")) tr = tool_create_file(root, p, q ? q : "");
     else if (!strcmp(name, "fs.edit")) tr = tool_edit_file(root, p, q ? q : "", r ? r : "");
     else if (!strcmp(name, "fs.delete")) tr = tool_delete_file(root, p);
-    else if (!strcmp(name, "fs.read")) tr = tool_read_file(root, p);
+    else if (!strcmp(name, "fs.read")) tr = media_read(root, p, c->ops.input, &c->media, &a->cancel);
     else if (!strcmp(name, "fs.list")) tr = tool_list_dir(root, p);
     else if (!strcmp(name, "fs.search")) tr = tool_search_content(root, p, NULL);
     else if (!strcmp(name, "test.run")) tr = tool_test_run(root, &a->cancel, NULL);
@@ -2755,6 +2758,64 @@ static void new_prompt_id(Agent *a) {
     eng_unlock(a);
 }
 
+#define MENTIONS_MAX 20
+
+/* `@picture.png` in a prompt attaches the picture, if the rules let it be read
+ * without a question. Every other mention stays what it is, a path. Takes and
+ * returns an owned text. */
+static char *attach_mentions(EngCtx *c, char *prompt) {
+    Agent *a = c->a;
+    Sb add, seen;
+    sb_init(&add);
+    sb_init(&seen);
+    sb_add(&seen, "\n");
+    int n = 0;
+    for (const char *p = prompt; n < MENTIONS_MAX && (p = strchr(p, '@')); ) {
+        const char *at = p++;
+        if (at > prompt && !isspace((unsigned char)at[-1]) && !strchr("(\"'[,", at[-1])) continue;
+        size_t len;
+        if (*p == '"') len = strcspn(++p, "\"\n");
+        else {
+            len = strcspn(p, " \t\r\n\x01");
+            while (len && strchr(".,;:!?)]'\"", p[len - 1])) len--;
+        }
+        char *name = xstrndup(p, len), *abs = NULL;
+        p += len;
+        if (!*name || tools_validate_path(a_root(c), name, &abs) != 0) { free(name); continue; }
+        char head[16], err[400] = "", *key = xstrdupf("\n%s\n", abs), *b64 = NULL;
+        const char *type = media_peek_image(abs, head, sizeof head);
+        if (type && !strstr(seen.s, key)) {
+            sb_add(&seen, key + 1);
+            n++;
+            size_t rl = strlen(a_root(c));
+            const char *rel = !strncmp(abs, a_root(c), rl) && abs[rl] == '/' ? abs + rl + 1 : abs;
+            PermDecision pd = decide(c, "read", rel, NULL);
+            if (eng_hidden(c, rel) || pd == PERM_DENY) snprintf(err, sizeof err, "a permission rule denies reading it");
+            else if (pd == PERM_ASK) snprintf(err, sizeof err, "a permission rule asks first; open it with Read");
+            else if (!config_supports_images(c->cfg)) snprintf(err, sizeof err, "the model in use takes no pictures");
+            else b64 = media_load_image(abs, &type, err, sizeof err);
+            if (b64) sb_addf(&add, "\n\n%s:\n\x01" "FDXIMG:%s:%s\x01", name, type, b64);
+            else sb_addf(&add, "\n\n[%s is not attached: %s]", name, err);
+            char *line = b64 ? xstrdupf("Attached %s", name) : xstrdupf("Did not attach %s: %s", name, err);
+            eng_lock(a);
+            Msg *m = conv_add_activity(&a->conv, line, NULL, b64 ? ACT_DONE : ACT_FAIL);
+            eng_unlock(a);
+            storage_note_activity(a, m);
+            ev_post(EV_ACT, a->id);
+            free(line);
+        }
+        free(b64); free(key); free(abs); free(name);
+    }
+    sb_free(&seen);
+    if (add.len) {
+        char *all = xstrdupf("%s%s", prompt, add.s);
+        free(prompt);
+        prompt = all;
+    }
+    sb_free(&add);
+    return prompt;
+}
+
 /* A prompt on its way to the model: the hooks may refuse it (NULL) or add to
  * it. Takes and returns an owned text. */
 static char *open_prompt(EngCtx *c, char *prompt, int *blocked) {
@@ -2782,6 +2843,7 @@ static char *open_prompt(EngCtx *c, char *prompt, int *blocked) {
         prompt = NULL;
     } else if (is_lead(c)) {
         new_prompt_id(a);
+        if (!cmd && prompt[0] != AGENT_ITEM) prompt = attach_mentions(c, prompt);
         char *typed = cmd ? xstrdupf("/%s%s%s", cmd, *args ? " " : "", args) : without_images(prompt);
         int quiet = 0;
         AgentHook h;
@@ -3117,7 +3179,7 @@ int agent_hook_judge(void *ud, int agent, const char *model, const char *prompt,
     c.answer = &text;
     c.ops = (AgentOps){ .ud = &c, .prov_ctx = prov->ctx, .text = side_text, .brk = side_brk,
                         .op = side_op, .tool = side_tool, .tool_json = side_tool_json,
-                        .failed = eng_failed, .cancel = stop, .root = a_root(&c), .subagent = 1,
+                        .failed = eng_failed, .media = &c.media, .cancel = stop, .root = a_root(&c), .subagent = 1,
                         .system = agent
                             ? "You check one condition for a hook of a coding agent. You may read files, "
                               "search and run commands to find out. " JUDGE_RULES
@@ -3130,6 +3192,7 @@ int agent_hook_judge(void *ud, int agent, const char *model, const char *prompt,
     free(c.fail_type); free(c.fail_details); free(c.fail_text);
     call_reset(&c);
     bucket_reset(&c);
+    j_free(c.media.blocks);
     agent_free(a);
     free(a);
     free(cfg);
@@ -3170,6 +3233,7 @@ static void *engine_main(void *arg) {
     c.ops.retry = eng_retry;
     c.ops.tool = eng_tool;
     c.ops.tool_json = eng_tool_json;
+    c.ops.media = &c.media;
     c.ops.mcp_tools = eng_mcp_tools;
     c.ops.before_tool = eng_before_tool;
     c.ops.changed_input = eng_changed_input;
@@ -3275,6 +3339,7 @@ next_prompt:
     bucket_flush(&c, (ActStatus)-1);
     turn_reset(&c);
     skills_free(&c.skills);
+    j_free(c.media.blocks);
 
     eng_lock(c.a);
     /* A message queued since the queue was found empty was accepted as "queued"

@@ -288,9 +288,6 @@ static void build_attachment_box(SegLines *sl, int width, Attachment *a) {
         seg_add(&l, size, FG_GRAY, AT_DIM);
         push_line(sl, l);
         memset(&l, 0, sizeof l);
-        seg_add(&l, "  │ image input is not supported by this provider", FG_YELLOW, AT_DIM);
-        push_line(sl, l);
-        memset(&l, 0, sizeof l);
         seg_add(&l, "  └────────────────", FG_GRAY, AT_DIM);
         push_line(sl, l);
         return;

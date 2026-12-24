@@ -21,7 +21,7 @@ minor difference · **Adapted** = fdx-architecture variant ·
 | Ctrl+L | force full redraw | same (`term_clear_screen`) | Exact |
 | Ctrl+O | toggle transcript viewer (tool detail; expands collapsed; timestamps + model per message) | same overlay (scroll, `?`, `{`/`}`, q/Esc/Ctrl+C exit) | Exact |
 | Ctrl+R | reverse search history (browser: Up/Ctrl+R older, Down newer, Ctrl+S scope everywhere/session/project) | inline search: re-filter from newest, Up/Ctrl+R older, Down newer, Enter/Tab use, Esc restore, Ctrl+S cycles the same scope labels | Equivalent |
-| Ctrl+V / Alt+V | paste clipboard image → `[Image #N]` chip | the pasted path of an image file becomes a chip; the clipboard is not read. Alt+V starts a selection | Adapted |
+| Ctrl+V / Alt+V | paste clipboard image → `[Image #N]` chip | the same with `wl-paste`, `xclip` or `osascript`; without them it names the package. Alt+V starts a selection | Equivalent |
 | Ctrl+B | background running tasks (tmux users press twice) | back to the Agents Hub, the session keeps running; does not send a running command to the background | Adapted |
 | Ctrl+T | toggle task checklist in status area | opens the board of agents; the checklist is `/todos` | Adapted |
 | Ctrl+S | stash/restore prompt (incl. mode + pastes) | stash text | Equivalent |

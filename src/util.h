@@ -91,6 +91,9 @@ int   workdirs_has(const char *real);
 /* The path below its folder ("." for the folder), and the folder; NULL when it
  * is in none. Both malloc'd. */
 char *workdirs_relative(const char *abs, char **dir);
+/* Media type of a picture by its first bytes (12 are enough): PNG, JPEG, GIF
+ * or WebP; NULL for anything else, whatever its name says. */
+const char *image_type_of(const char *head, size_t n);
 /* Standard base64 (no line breaks); malloc'd NUL-terminated result. */
 char *base64_encode(const unsigned char *data, size_t len);
 
