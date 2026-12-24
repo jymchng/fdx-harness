@@ -50,6 +50,11 @@ int main(void) {
     CHECK(!perm_rule_matches("Read(./.env)", "read", "./src/a.c"));
     CHECK(perm_rule_matches("Bash", "run", "anything at all"));
     CHECK(perm_rule_matches("*", "write", "x"));
+    /* the names the model's Edit call runs under */
+    CHECK(perm_rule_matches("Edit(locked/*)", "edit_once", "locked/a"));
+    CHECK(perm_rule_matches("Edit(locked/*)", "edit_all", "locked/a"));
+    CHECK(!perm_rule_matches("Edit(locked/*)", "edit_all", "src/a"));
+    CHECK(perm_risk_level("edit_once", "a", 0) == perm_risk_level("edit", "a", 0));
 
     /* ---- precedence: deny -> ask -> allow ---- */
     Config c;
