@@ -1,3 +1,4 @@
-fdx: 3 hooks of this project do not run (.claude/settings.json, .fdx/settings.json): it was trusted
-before that covered hooks; see `fdx trust grant`
-Hello from the stand-in. You said: say hello
+fdx: 3 hooks of this project run (.claude/settings.json, .fdx/settings.json), though it was trusted
+before that covered hooks; start fdx here to keep them off, or `fdx trust grant` to agree
+Hello from the stand-in. You said: ok feedback:
+make: *** No rule to make target 'lint'.  Stop.
