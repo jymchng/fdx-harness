@@ -9,6 +9,7 @@
 #include "term.h"
 #include "trust.h"
 #include "session/manager.h"
+#include "agent/mcp.h"
 #include "session/session.h"
 #include "util.h"
 #include "log.h"
@@ -21,6 +22,80 @@
 #include <unistd.h>
 #include <limits.h>
 #include <signal.h>
+
+/* fdx mcp list|get: read the same mcpServers chain as a session, without
+ * spawning any servers. Env values are never printed, only their names. */
+static int cmd_mcp(int argc, char **argv) {
+    const char *action = argc > 0 ? argv[0] : "list";
+    const char *want = NULL;
+    int json = 0;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--json")) json = 1;
+        else if (!want) want = argv[i];
+    }
+    if (strcmp(action, "list") && strcmp(action, "get")) {
+        fprintf(stderr, "usage: fdx mcp list [--json] | fdx mcp get <name> [--json]\n");
+        return 2;
+    }
+    if (!strcmp(action, "get") && (!want || !*want)) {
+        fprintf(stderr, "usage: fdx mcp get <name> [--json]\n");
+        return 2;
+    }
+    char cwd[PATH_MAX];
+    if (!getcwd(cwd, sizeof cwd)) snprintf(cwd, sizeof cwd, ".");
+    McpSet *set = mcp_set_new();
+    mcp_config_load(set, cwd);
+
+    if (json) {
+        JVal *arr = j_arr();
+        for (int i = 0; i < set->n; i++) {
+            McpServerCfg *cfg = &set->srv[i].cfg;
+            if (want && strcmp(cfg->name, want)) continue;
+            JVal *o = j_obj();
+            j_obj_set(o, "name", j_str(cfg->name));
+            j_obj_set(o, "scope", j_str(cfg->scope));
+            j_obj_set(o, "command", j_str(cfg->command));
+            JVal *args = j_arr();
+            for (int k = 0; k < cfg->nargs; k++) j_arr_add(args, j_str(cfg->args[k]));
+            j_obj_set(o, "args", args);
+            JVal *env = j_arr();
+            for (int k = 0; k < cfg->nenv; k++) {
+                char key[128];
+                snprintf(key, sizeof key, "%s", cfg->env[k]);
+                char *eq = strchr(key, '=');
+                if (eq) *eq = 0;
+                j_arr_add(env, j_str(key));      /* names only: never values */
+            }
+            j_obj_set(o, "env_keys", env);
+            j_obj_set(o, "disabled", j_bool(cfg->disabled));
+            j_arr_add(arr, o);
+        }
+        char *dump = j_dump(arr);
+        printf("%s\n", dump ? dump : "[]");
+        free(dump);
+        j_free(arr);
+        mcp_set_free(set);
+        return 0;
+    }
+
+    int shown = 0;
+    for (int i = 0; i < set->n; i++) {
+        McpServerCfg *cfg = &set->srv[i].cfg;
+        if (want && strcmp(cfg->name, want)) continue;
+        if (shown == 0) printf("%-20s %-8s %s\n", "NAME", "SCOPE", "COMMAND");
+        shown++;
+        char args[768] = "";
+        size_t used = 0;
+        for (int k = 0; k < cfg->nargs && used < sizeof args; k++)
+            used += (size_t)snprintf(args + used, sizeof args - used, " %s", cfg->args[k]);
+        printf("%-20s %-8s %s%s%s\n", cfg->name, cfg->scope, cfg->command, args,
+               cfg->disabled ? " (disabled)" : "");
+    }
+    if (shown == 0)
+        printf(want ? "No MCP server named '%s'.\n" : "No MCP servers configured.\n", want ? want : "");
+    mcp_set_free(set);
+    return shown > 0 || !want ? 0 : 1;
+}
 
 static void usage(void) {
     fprintf(stderr,
@@ -1269,6 +1344,8 @@ int main(int argc, char **argv) {
         if (argc >= 3 && !strcmp(argv[2], "--json")) args[n++] = "--json";
         return cli_main(n, args);
     }
+    if (argc >= 2 && !strcmp(argv[1], "mcp"))
+        return cmd_mcp(argc - 2, argv + 2);
 
     /* credential management needs no session runtime */
     if (argc >= 2 && !strcmp(argv[1], "auth"))
