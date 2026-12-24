@@ -3827,14 +3827,11 @@ void app_do_command(App *ap, const char *line) {
             const char *perr = st ? j_as_str(j_obj_get(st, "error"), "") : "";
             if (st && j_as_bool(j_obj_get(st, "compacted"), 0)) {
                 /* history is now the model summary plus recent turns; the
-                 * full summary stays in the transcript (Ctrl+O) */
-                sys_msg(ap, "Compacted (ctrl+o to see full summary).");
+                 * session sends the mark, with the summary behind it (Ctrl+O) */
                 conv_compact(&ap->cur->conv, 4);
-                Sb s; sb_init(&s);
-                sb_add(&s, "[compaction summary]\n");
-                sb_add(&s, j_as_str(j_obj_get(st, "summary"), ""));
-                conv_add_system(&ap->cur->conv, s.s);
-                sb_free(&s);
+                if (!j_as_bool(j_obj_get(st, "noted"), 0))     /* of an earlier fdx */
+                    msg_set_detail(conv_add_system(&ap->cur->conv, "Compacted (ctrl+o to see full summary)."),
+                                   j_as_str(j_obj_get(st, "summary"), ""));
                 ap->dirty = 1;
             } else {
                 sys_msg_error(ap, perr[0] ? perr
@@ -5481,8 +5478,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 return;
             }
             if (t->status == AG_WORKING || t->status == AG_WAITING) {
-                tui_interrupt(t);
-                sys_msg(ap, "Interrupted — completed work is kept.");
+                tui_interrupt(t);          /* the session puts the mark */
                 ap->esc_arm = 0;
             } else if (e->buf.len && ap->esc_arm && now_ms() - ap->esc_arm_ms < 800) {
                 char *draft = xstrndup(e->buf.s, e->buf.len);
