@@ -198,7 +198,7 @@ static void test_added_dirs(SessionManager *m, const char *id) {
 /* ---- attaching in the middle of a turn ----
  * The session runs in this thread, so the test decides what the agent does
  * before and after each request of the client that attaches in the other one. */
-static const char TURN[] = "aarpaadmpaaqaaprdmapMaTrdpXadXdpBaBOpqodTpMBe";
+static const char TURN[] = "aarpaadmpaaqaaprdmapMaTrdpXadXdpBaBOpqodTpMBE";
 static FdxSession S;
 static const char *turn;       /* what the agent does next */
 static atomic_int attached, turn_over, left;
@@ -263,7 +263,15 @@ static void agent_does(int pump) {
             break;
         }
         case 'q': conv_add_user(&a->conv, "queued", NULL, 0); ev = -1; break;
-        case 'e': a->status = AG_DONE; ev = EV_STATUS; break;
+        /* the end of the turn, while a word about the status is still on its way
+         * from before the last row (after a permission question) */
+        case 'E':
+            conv_add_activity(&a->conv, text, "", ACT_DONE);
+            msg_append(conv_add_agent(&a->conv), "the end ", 8);
+            ev_post(EV_STATUS, a->id);
+            ev = EV_ACT;
+            a->status = AG_DONE;
+            break;
     }
     pthread_mutex_unlock(&a->mx);
     if (ev < 0) {                                        /* as sagent_send_message does */
@@ -318,7 +326,7 @@ static long last_event(const char *name) {
     return at;
 }
 
-/* A look at rows that did not change tells nothing. */
+/* A look at rows that did not change tells nothing, nor does a subagent at work. */
 static void no_row_twice(void) {
     long before = last_event("agent.activity");
     Agent *a = S.agent;
@@ -329,6 +337,7 @@ static void no_row_twice(void) {
     }
     pthread_mutex_unlock(&a->mx);
     ev_post(EV_ACT, a->id);
+    ev_post(EV_ACT, S.mgr.a[1]->id);
     sagent_pump(&S);
     CHECK(last_event("agent.activity") == before);
 }
