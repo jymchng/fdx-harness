@@ -2025,6 +2025,109 @@ static void test_rule_forms(void) {
     mgr_free(&r.mgr);
 }
 
+/* ---- pictures ---- */
+
+#define PNG_HEAD "\x89PNG\r\n\x1a\n"
+static void put_png(const char *name, const char *rest) {
+    char *data = xstrdupf(PNG_HEAD "%s", rest);
+    put(proj, name, data);
+    free(data);
+}
+
+/* Read and "@" give the model the picture itself, in the form of the dialect. */
+static void test_pictures(int anthropic) {
+    fprintf(stderr, "-- pictures, %s\n", anthropic ? "anthropic" : "openai");
+    Run r;
+    run_init(&r, anthropic);
+    config_perm_add(&r.cfg.perm_deny, "Read(secret*)", PERM_SRC_RUNTIME);
+    run_open(&r);
+    drain_requests();
+    put_png("shot.dat", "GOOD");                /* the name does not count */
+    put_png("secret.png", "HIDDEN");
+    put_png("late.png", "LATE");
+    put(proj, "x.bin", "text\n");
+    run_prompt(&r, "MOCK_STEPS=[[[\"Read\",{\"file_path\":\"shot.dat\"}],[\"Read\",{\"file_path\":\"x.bin\"}],"
+                   "[\"Read\",{\"file_path\":\"secret.png\"}]]]", 1, NULL);
+    CHECK(r.a->status == AG_DONE);
+    JVal *req = check_requests(&r, 2);
+    char *all = j_dump(req), *good = base64_encode((const unsigned char *)PNG_HEAD "GOOD", 12);
+    char *hidden = base64_encode((const unsigned char *)PNG_HEAD "HIDDEN", 14);
+    CHECK(count(all, good) == 1);
+    CHECK(strstr(all, "shot.dat (image/png, 12 bytes)"));
+    CHECK(!strstr(all, hidden));
+    JVal *msgs = j_obj_get(req, "messages");
+    size_t n = j_arr_len(msgs);
+    if (anthropic) {
+        JVal *res = j_arr_get(j_obj_get(j_arr_get(msgs, n - 1), "content"), 0);
+        JVal *in = j_obj_get(res, "content");
+        CHECK(!strcmp(j_as_str(j_obj_get(res, "type"), ""), "tool_result"));
+        CHECK(j_arr_len(in) == 2 && !strcmp(j_as_str(j_obj_get(j_arr_get(in, 1), "type"), ""), "image"));
+    } else {                                    /* behind all three results */
+        JVal *m = j_arr_get(msgs, n - 1);
+        CHECK(!strcmp(j_as_str(j_obj_get(m, "role"), ""), "user"));
+        CHECK(!strcmp(j_as_str(j_obj_get(j_arr_get(j_obj_get(m, "content"), 1), "type"), ""), "image_url"));
+        CHECK(!strcmp(j_as_str(j_obj_get(j_arr_get(msgs, n - 2), "role"), ""), "tool"));
+    }
+    free(all);
+    j_free(req);
+
+    run_prompt(&r, "what is in @shot.dat, @x.bin and @secret.png? mail me@shot.dat"
+               "\n\n--- pasted ---\n@late.png\n--- end ---", 1, NULL);
+    CHECK(r.a->status == AG_DONE);
+    req = check_requests(&r, 1);
+    all = j_dump(req);
+    CHECK(count(all, good) == 2 && count(all, "iVBORw0KGgo") + count(all, "iVBORw0KGgp") == 2);
+    CHECK(!strstr(all, hidden) && strstr(all, "secret.png is not attached: a permission rule denies"));
+    free(all); free(good); free(hidden);
+    j_free(req);
+    mgr_free(&r.mgr);
+}
+
+/* A model without eyes, or a picture that is refused: the turn goes on. */
+static void test_picture_refused(int anthropic, const char *model) {
+    fprintf(stderr, "-- picture refused, %s %s\n", anthropic ? "anthropic" : "openai", model);
+    int blind = str_ends_with(model, "-blind");
+    Run r;
+    run_init(&r, anthropic);
+    snprintf(r.cfg.default_model, sizeof r.cfg.default_model, "%s", model);
+    run_open(&r);
+    drain_requests();
+    put_png("a.png", "GOOD");
+    put_png("b.png", "0BAD");                   /* "0BAD" ends in QkFE */
+    run_prompt(&r, "MOCK_STEPS=[[[\"Read\",{\"file_path\":\"a.png\"}]],[[\"Read\",{\"file_path\":\"b.png\"}]]]", 1, NULL);
+    CHECK(r.a->status == AG_DONE);
+    JVal *req[16];
+    size_t n = requests(req, 16);
+    CHECK(n == 4);                              /* three steps, one of them twice */
+    char *all = n ? j_dump(req[n - 1]) : xstrdup("");
+    CHECK(strstr(all, blind ? "cannot take it" : "refused it: messages.2"));
+    CHECK(count(all, "iVBORw0KGgpH") == (blind ? 0 : 1));   /* the good one stays */
+    CHECK(!blind || strstr(all, "b.png is a picture"));     /* it is not even read */
+    free(all);
+    for (size_t i = 0; i < n; i++) j_free(req[i]);
+    mgr_free(&r.mgr);
+}
+
+/* A picture does not count by the length of its base64, and an old one goes. */
+static void test_compact_pictures(void) {
+    char *data = xmalloc(2000001);
+    memset(data, 'A', 2000000);
+    data[2000000] = 0;
+    char *text = xstrdupf("[{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":["
+        "{\"type\":\"text\",\"text\":\"a.png\"},{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"data\":\"%s\"}}]}]},"
+        "{\"role\":\"tool\",\"content\":\"b\"},{\"role\":\"user\",\"content\":[{\"type\":\"image_url\","
+        "\"image_url\":{\"url\":\"data:image/png;base64,%s\"}}]},"
+        "{\"role\":\"tool\",\"content\":\"c\"}]", data, data);
+    JVal *msgs = j_parse(text, strlen(text));
+    long t = compact_estimate_messages(msgs);
+    CHECK(t > 2000 && t < 5000);
+    CHECK(compact_tool_results(msgs, 1, 800) == 2);
+    char *all = j_dump(msgs);
+    CHECK(strlen(all) < 2000 && count(all, "left out to save room") == 2);
+    free(all); free(text); free(data);
+    j_free(msgs);
+}
+
 int main(int argc, char **argv) {
     (void)argc;
     const char *base = getenv("TMPDIR");
@@ -2054,6 +2157,7 @@ int main(int argc, char **argv) {
     test_mcp_schema();
     test_memory();
     test_compact();
+    test_compact_pictures();
     server_start();
     if (port > 0) {
         test_dialect(1);
@@ -2069,6 +2173,12 @@ int main(int argc, char **argv) {
         test_message_at_the_end();
         test_image_blocks(1);
         test_image_blocks(0);
+        test_pictures(1);
+        test_pictures(0);
+        test_picture_refused(1, "mock-blind");
+        test_picture_refused(0, "mock-blind");
+        test_picture_refused(1, "mock-picky");
+        test_picture_refused(0, "mock-picky");
         test_consolidated_reads();
         test_mcp_tools(1);
         test_mcp_tools(0);

@@ -23,13 +23,16 @@ typedef struct {
 
 static const ToolDecl TOOLS[] = {
     { "Read",
-      "Read a text file in the project. Returns the file content without line "
-      "numbers. By default at most 2000 lines are returned; use offset and "
-      "limit to read other parts of a longer file.",
+      "Read a file in the project. A text file comes back with line numbers, by "
+      "default at most 2000 lines; use offset and limit for other parts of a longer "
+      "one. PNG, JPEG, GIF and WebP pictures and PDF files are shown to you; give "
+      "pages for a PDF file of more than 10 pages. A .ipynb notebook comes back as "
+      "its cells with their outputs; offset and limit count cells there.",
       "{\"type\":\"object\",\"properties\":{"
       "\"file_path\":{\"type\":\"string\",\"description\":\"File path, relative to the project directory\"},"
       "\"offset\":{\"type\":\"integer\",\"description\":\"1-based line number to start from\"},"
-      "\"limit\":{\"type\":\"integer\",\"description\":\"Maximum number of lines to return\"}},"
+      "\"limit\":{\"type\":\"integer\",\"description\":\"Maximum number of lines to return\"},"
+      "\"pages\":{\"type\":\"string\",\"description\":\"PDF files only: a page or a range such as 1-5, at most 20 pages\"}},"
       "\"required\":[\"file_path\"]}" },
     { "Write",
       "Create a file, or replace the whole content of an existing file. Missing "

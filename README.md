@@ -391,7 +391,8 @@ Add an entry to `CATALOG` in `src/agent/provider_registry.c` (provider id, label
 | `Alt+B/F/D` | Word left / right / delete |
 | `↑`/`↓` | Move cursor, then input history |
 | `PgUp`/`PgDn`/`Home`/`End` | Scroll conversation |
-| `/` `@` `!` `#` `?` | Commands / file mention / shell mode / note / help |
+| `/` `@` `!` `#` `?` | Commands / file mention (`@picture.png` attaches the picture) / shell mode / note / help |
+| `Ctrl+V` | Paste a picture from the clipboard (needs `wl-clipboard` or `xclip` on Linux) |
 
 In the hub: `↑↓` navigate, `Enter`/`→` attach, `Space` reply, `Ctrl+R` rename, `Tab` details pane, `Alt+A` spawn subagent and `Alt+S` twice stop agent (details open), `Ctrl+X` twice stop session, `Alt+P` model, `Alt+T` or `/trust` trusted directories, `Alt+D` detach, `Ctrl+C` twice quit. Anything else you type is a task for a new session (`Ctrl+N` opens the empty prompt); `/model`, `/resume`, `/trust`, `/help` and `/exit` work there too.
 
