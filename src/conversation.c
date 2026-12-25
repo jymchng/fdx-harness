@@ -1341,6 +1341,7 @@ static char *md_arriving(const char *text) {
     size_t fence_len = 0;
     int whole = len && text[len - 1] == '\n';
     if (whole) free(lines[--n]);                /* the empty one behind it */
+    size_t split = n;
     for (size_t i = 0; i + (whole ? 0 : 1) < n; i++) {
         char ch; size_t fl;
         if (!md_fence(lines[i], &ch, &fl)) continue;
@@ -1406,6 +1407,8 @@ static char *md_arriving(const char *text) {
     for (size_t i = 0; i < n; i++) sb_addf(&out, "%s%s", i ? "\n" : "", lines[i]);
     sb_add(&out, tail);
     if (whole && n) sb_addch(&out, '\n');
+    for (size_t i = 0; i < split; i++) free(lines[i]);
+    free(lines);
     return out.s ? out.s : xstrdup("");
 }
 
