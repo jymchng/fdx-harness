@@ -70,6 +70,15 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - A server's MCP tools after the 64th were dropped without a word. The limit is
   1024 now. (#357)
 
+### Security
+- `deny` and `ask` rules such as `Bash(rm *)` missed the command behind `doas`,
+  `watch`, `ionice`, `flock`, `eval` and `find -exec`, and behind options with a
+  value of their own (`sudo -u bob rm`, `xargs -n 1 rm`, `env -u X rm`). They
+  find it now, also with several in a row.
+- `allow` rules such as `Bash(find *)` and `Bash(watch *)` no longer cover
+  `find` with `-exec`, `-delete` and the like, nor what `watch`, `setsid`,
+  `ionice` and `flock` run. A rule with the whole command does.
+
 ## 4.0.171 - 2026-12-25
 
 ### Added

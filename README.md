@@ -304,6 +304,8 @@ The TOML equivalents are `[agent] default_model`, `provider` and `base_url`. Det
 
 A `Bash(...)` rule is about one command. fdx splits a line at `;`, `&&`, `||`, `|`, `&` and newlines: `allow` needs every command to be covered by a rule or to only inspect files of the project (`head`, `grep`, `git status`, ...), and output redirected into the project's unprotected files. A line it does not follow completely (substitutions, subshells, loops, here-documents) asks. `deny` and `ask` apply when any command in the line matches, nested ones included. Only `Bash`, `Bash(*)` and a rule that is the whole line word for word allow a line without this check. Without any rule, a line that only looks at files of a trusted project (`ls`, `cat a.c | head`, `git status`) runs without a question in every mode; an `ask` rule brings the question back. Details: `docs/ux/permission-dialogs.md`.
 
+`deny` and `ask` also find a command behind a program that runs its arguments: `sudo`, `doas`, `env`, `xargs`, `watch`, `setsid`, `ionice`, `flock`, `exec`, `eval`, `nohup`, `nice`, `timeout`, `stdbuf`, `time`, `command`, `builtin`, `busybox` and `find -exec`, with their options and several in a row. In `allow`, a prefix rule such as `Bash(find *)` or `Bash(watch *)` does not cover `watch`, `setsid`, `ionice`, `flock` or a `find` that runs, deletes or writes something; that takes a rule with the whole command. **A Bash rule is not a wall around a program.** As in Claude Code, `Bash(rm *)` does not stop `/bin/rm x`, `sh -c 'rm x'`, or a runner such as `npx`, `docker exec` or `ssh`, nor what a script or a variable (`$X`) runs. For that, use the sandbox, or let a `PreToolUse` hook look at the whole command.
+
 ```json
 {
   "permissions": {
