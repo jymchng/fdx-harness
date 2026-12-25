@@ -47,6 +47,8 @@ void tui_free(TuiSession *t) {
     free(t->appr_preview);
     free(t->appr_plan);
     free(t->appr_plan_diff);
+    form_free(t->form);
+    free(t->form_text);
     free(t->goal);
     free(t->skill_dirs);
     free(t->dirs);
@@ -83,6 +85,8 @@ void tui_detach(TuiSession *t) {
 static void approval_clear(TuiSession *t) {
     form_free(t->form);
     t->form = NULL;
+    free(t->form_text);
+    t->form_text = NULL;
     free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
     free(t->appr_preview);
     free(t->appr_plan);
@@ -108,10 +112,15 @@ static void approval_show(TuiSession *t, JVal *pl) {
     snprintf(t->appr_kind, sizeof t->appr_kind, "%s",
              j_as_str(j_obj_get(pl, "kind"), "tool"));
     const char *plan = j_as_str(j_obj_get(pl, "plan"), NULL);
-    form_free(t->form);
-    t->form = NULL;
-    if (plan && (!strcmp(t->appr_kind, "form") || !strcmp(t->appr_kind, "link"))) t->form = form_new(plan);
-    else if (plan) ux_plan_history_push(&t->plan_hist, plan);
+    int form = plan && (!strcmp(t->appr_kind, "form") || !strcmp(t->appr_kind, "link"));
+    /* the same question comes twice while a window connects: what is filled in stays */
+    if (!form || !t->form || !t->form_text || strcmp(t->form_text, plan)) {
+        form_free(t->form);
+        free(t->form_text);
+        t->form = form ? form_new(plan) : NULL;
+        t->form_text = form ? xstrdup(plan) : NULL;
+    }
+    if (!form && plan) ux_plan_history_push(&t->plan_hist, plan);
     const char *current = ux_plan_history_current(&t->plan_hist);
     t->appr_plan = current ? xstrdup(current) : NULL;
     free(t->appr_plan_diff);
