@@ -411,6 +411,10 @@ def render_main():
     goldens, invs = {}, {}
     app = start_app(MAIN_COLS, MAIN_ROWS, trusted=False)
     try:
+        # 63 the theme, asked at the very first start
+        shot(app, goldens, "63-first-start-theme", "Let's get started")
+        send(app, "\r", 0.1)
+
         # 42 workspace trust prompt (first run in a directory); accepting it
         # makes the rest of this sweep run in a trusted project.
         shot(app, goldens, "42-workspace-trust", "Enter to confirm · Esc to cancel")
