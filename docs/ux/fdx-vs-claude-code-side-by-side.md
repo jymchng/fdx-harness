@@ -162,7 +162,7 @@ not implement it; only tool/activity lines get any structural treatment.
 | Default | auto in this build **[O]** (24) | manual **[F]** (`UX_MODE_MANUAL`) | Different |
 | Pill set | `⏵⏵ auto mode on`, `⏸ manual mode on`, `⏵⏵ accept edits on`, `⏸ plan mode on` **[O]** (mode captures) | `⏸ manual mode on`, `⏵⏵ accept edits on`, `⏸ plan mode on`, `⏵⏵ auto mode on`, `⏵⏵⏵ bypass permissions on`, `⏵⏵ don't ask mode on` **[F]** (`ux_mode_pill`) | Close |
 | Placement | Footer, pill first, hints after **[O]** (24) | Footer, pill first, hints after **[F]** (`draw_footer`) | Match |
-| Auto mode | Risk classifier that blocks unsafe calls **[O]** (docs + notices) | `auto` mode exists (non-destructive calls run, destructive ones prompt) but there is no classifier **[F]** (`ux_mode_decide`) | Partial |
+| Auto mode | Risk classifier that blocks unsafe calls **[O]** (docs + notices) | another model checks what no rule covers, destructive calls prompt ([auto mode](auto-mode.md)) **[F]** | Same, not the default |
 | Hub pill | Shortened to `⏵⏵ auto mode` **[O]** (41) | Full pill + hub hints **[F]** (golden 25) | Close |
 
 ## 10. Model / theme selectors

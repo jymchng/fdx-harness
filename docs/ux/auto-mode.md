@@ -37,6 +37,8 @@ call is checked, the new mode decides about it.
 After three refusals in a row, or twenty in all, fdx asks you about the call;
 with `fdx -p` there is nobody to ask, so it stays refused.
 
+The hook [`PermissionDenied`](hooks-reference.md) is told of each refusal.
+
 ## What it knows
 
 It gets your messages, your answers to questions, the calls so far and how they
@@ -100,6 +102,6 @@ environment work.
 ## Not done
 
 The review of a subagent's work when it ends; a list of what was refused in
-`/permissions`; the `PermissionDenied` hook; the commands `claude auto-mode` and
+`/permissions`; the commands `claude auto-mode` and
 `/auto-mode-setup`; auto mode for commands in plan mode; the review by
 Anthropic's server.

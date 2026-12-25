@@ -180,7 +180,7 @@ def test_rules(w):
     assert len(Model.checked) == 1 and not os.path.exists(made)
     Model.checked.clear()
     ask(w, "run: rm -r not-there", *AUTO)           # asks a person, as before
-    assert not Model.checked and "denied by the user" in tool_results()[0], tool_results()
+    assert not Model.checked and "without the answer of a person" in tool_results()[0], tool_results()
     ask(w, "write: .git/hooks/x", *AUTO)
     assert not Model.checked and not os.path.exists(os.path.join(w.proj, ".git/hooks/x"))
 
@@ -378,7 +378,8 @@ def test_mcp_resource(w):
 def test_order_of_a_subagent(w):
     """the one who judges sees what a subagent was told, not only the label"""
     settings(w, permissions={"allow": ["Agent"]})
-    ask(w, 'call: Agent {"description": "d", "prompt": "run: sh -c true", "subagent_type": "general-purpose"}', *AUTO)
+    # \u0072 is an r: the stand-in shall not run the command itself
+    ask(w, 'call: Agent {"description": "d", "prompt": "\\u0072un: sh -c true", "subagent_type": "general-purpose"}', *AUTO)
     of = [f for f in map(facts, range(len(Model.checked))) if "subagent_task" in f]
     assert of and of[0]["subagent_task"] == "run: sh -c true", of
 
@@ -393,6 +394,22 @@ def test_message_to_a_subagent(w):
     settings(w, permissions={"allow": ["SendMessage"]})
     ask(w, tell, *AUTO)
     assert len(Model.checked) == 1 and "no subagent 'nobody'" in tool_results()[-1], (Model.checked, tool_results())
+
+
+def test_denied_hook(w):
+    """PermissionDenied hears of a refusal; its retry counts only after a verdict"""
+    seen = os.path.join(w.proj, "denied")
+    code = """cat >> %s; echo '{"hookSpecificOutput": {"hookEventName": "PermissionDenied", "retry": true}}'""" % seen
+    settings(w, hooks={"PermissionDenied": [{"matcher": "Bash", "hooks": [{"type": "command", "command": code}]}]})
+    for verdict, reason, retry in ((BLOCK, "Git history: name the branch.", True),
+                                   ("maybe", "Auto mode could not evaluate this action", False)):
+        open(seen, "w").close()
+        Model.verdicts = [verdict] * 3
+        ask(w, "run: sh -c true", *AUTO)
+        with open(seen) as f:
+            e = json.loads(f.read())
+        assert e["reason"].startswith(reason) and e["tool_input"]["command"] == "sh -c true", e
+        assert ("may try this call again" in tool_results()[-1]) == retry, tool_results()
 
 
 TESTS = {n[5:]: f for n, f in list(globals().items()) if n.startswith("test_") and callable(f)}

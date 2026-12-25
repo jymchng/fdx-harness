@@ -187,11 +187,11 @@ void engine_agent_enter(Agent *a, const char *tree) {
 /* The worktree of an agent whose kind asks for one. The session's id is in
  * its name: the agents of two sessions may have the same names. */
 static int agent_tree(Engine *e, Agent *a, const char *from, char *err, size_t errn) {
-    WtOptions o = { e->cfg->wt_from_head, e->cfg->wt_links };
+    WtOptions o = { .from_head = e->cfg->wt_from_head, .links = e->cfg->wt_links, .lock = 1 };
     Worktree w;
     char name[48];
     snprintf(name, sizeof name, "agent-%s-%d", e->session_id, a->id);
-    if (wt_open(&w, from, name, &o, err, errn) != 0) return -1;
+    if (agent_tree_open(e->mgr, NULL, from, name, &o, &w, err, errn) != 0) return -1;
     free(a->root);
     a->root = xstrdup(w.path);
     if (!wsm_by_agent(&e->wsm, a->name)) wsm_add_tree(&e->wsm, a->name, w.path, w.branch, a->ws_id, sizeof a->ws_id);
@@ -205,7 +205,7 @@ void engine_agent_tree_again(Engine *e, Agent *a) {
     if (!e || !a->def || !a->def->worktree || !a->root || fs_exists(a->root) || wt_place(e->mgr->root, &p) != 0) return;
     /* the same folder: the conversation names it */
     const char *name = path_base(a->root);
-    WtOptions o = { e->cfg->wt_from_head, e->cfg->wt_links };
+    WtOptions o = { .from_head = e->cfg->wt_from_head, .links = e->cfg->wt_links, .lock = 1 };
     if (!wt_ours(p.main, a->root)) return;
     if (wt_open(&w, e->mgr->root, name, &o, err, sizeof err) != 0) log_msg(LOG_WARN, "%s: %s", a->name, err);
 }
@@ -217,7 +217,8 @@ static void agent_trees_end(Engine *e) {
         Worktree w;
         WtWork k;
         char err[400];
-        if (!a->def || !a->def->worktree || !a->root || wt_load(&w, a->root) != 0 || wt_work(&w, &k)) continue;
+        if (!a->def || !a->def->worktree || !a->root || wt_load(&w, a->root) != 0) continue;
+        if (wt_work(&w, &k)) { wt_unlock(&w); continue; }
         if (wt_remove(&w, err, sizeof err) != 0) log_msg(LOG_WARN, "%s: %s", a->name, err);
     }
 }
@@ -524,7 +525,7 @@ static int agent_create(Engine *e, AgentRole r, const AgentDef *def, const char 
     char ws_id[64] = "";
     WtPlace place;
     if (kind != WS_NONE) {
-        if (def && wt_place(from, &place) == 0) {
+        if (def && (wt_place(from, &place) == 0 || agent_hooks_wanted(e->mgr, NULL, HOOK_WORKTREE_CREATE))) {
             if (agent_tree(e, a, from, err, errn) != 0) {   /* it asked for one: not in the project instead */
                 log_msg(LOG_WARN, "no worktree for %s: %s", a->name, err);
                 pthread_mutex_lock(&a->mx);

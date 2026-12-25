@@ -756,3 +756,44 @@ int wt_main_of(const char *path, char *main, size_t n) {
     if (!path || !realpath(path, real) || wt_place(real, &p) != 0 || !p.linked || strcmp(p.top, real)) return 0;
     return snprintf(main, n, "%s", p.main) < (int)n;
 }
+
+static char *hook_note(const char *path) {
+    char *home = fs_home_dir();
+    char *p = home ? xstrdupf("%s/.local/state/fdx/hook-trees/%016llx", home, (unsigned long long)hash_str(path)) : NULL;
+    free(home);
+    return p;
+}
+
+int wt_hook_note(const char *path, const char *main, const char *base) {
+    char *file = strpbrk(path, "\n") || strpbrk(main, "\n") ? NULL : hook_note(path);
+    if (!file) return -1;
+    char *slash = strrchr(file, '/'), *text = xstrdupf("%s\n%s\n%s\n", path, main, base ? base : "");
+    *slash = 0;
+    int rc = fs_mkdir_p(file);
+    *slash = '/';
+    if (rc == 0) rc = fs_write_file(file, text, strlen(text));
+    free(text);
+    free(file);
+    return rc;
+}
+
+int wt_hook_main(const char *path, char *main, size_t n, char *base, size_t basen) {
+    char real[PATH_MAX], *text = NULL, *save = NULL;
+    size_t len = 0;
+    if (!path || !realpath(path, real) || !fs_is_dir(real)) return 0;
+    char *file = hook_note(real);
+    int ok = file && fs_exists(file) && fs_read_file(file, &text, &len) == 0;
+    char *first = ok ? strtok_r(text, "\n", &save) : NULL, *second = first ? strtok_r(NULL, "\n", &save) : NULL;
+    char *third = second ? strtok_r(NULL, "\n", &save) : NULL;
+    ok = second && !strcmp(first, real) && snprintf(main, n, "%s", second) < (int)n;
+    if (ok && base) snprintf(base, basen, "%s", third ? third : "");
+    free(text);
+    free(file);
+    return ok;
+}
+
+void wt_hook_forget(const char *path) {
+    char *file = hook_note(path);
+    if (file) unlink(file);
+    free(file);
+}
