@@ -2266,6 +2266,7 @@ static char *debug_facts(EngCtx *c, char *text, TurnRules *own) {
         char *rule = xstrdupf("Read(/%s)", file);
         config_perm_add(&own->allow, rule, PERM_SRC_RUNTIME);
         free(rule);
+        tools_open_log(file);
     }
     free(more);
     if (!log) {
@@ -5706,7 +5707,9 @@ void agent_restore_model(Agent *a, size_t skip) {
                     !strncmp(m->act.summary, SKILL_ROW, strlen(SKILL_ROW));
         int summed = m && m->type == MSG_SYSTEM && m->act.detail && m->text &&
                      !strcmp(m->text, FDX_SUMMARIZED_NOTE);
-        if (m && (m->type == MSG_USER || skill || summed)) want = "user";
+        int stopped = m && m->type == MSG_SYSTEM && m->text &&
+                      (!strcmp(m->text, FDX_INTERRUPTED_NOTE) || !strcmp(m->text, FDX_INTERRUPTED_OLD));
+        if (m && (m->type == MSG_USER || skill || summed || stopped)) want = "user";
         else if (m && (m->type == MSG_AGENT || m->type == MSG_ACTIVITY)) want = "assistant";
         if (m && a->summary && m->id < a->summary_from) continue;
         if (m && !want) continue;         /* notices and errors are for the person */
@@ -5723,7 +5726,7 @@ void agent_restore_model(Agent *a, size_t skip) {
         }
         if (!m) break;
         role = want;
-        const char *text = skill || summed ? m->act.detail : m->type == MSG_ACTIVITY ? m->act.summary : m->text;
+        const char *text = stopped ? INTERRUPTED_TOLD : skill || summed ? m->act.detail : m->type == MSG_ACTIVITY ? m->act.summary : m->text;
         if (!text || !*text) continue;
         if (cur.len) sb_add(&cur, "\n\n");
         else first = m->id;
