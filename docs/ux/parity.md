@@ -172,8 +172,11 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--json-schema`, `--max-budget-usd` | partly | `test_print_mode.py` schema, budget; no `pattern` and other keywords fdx cannot check; a budget needs a known price |
 | `--fallback-model`, `--no-session-persistence` | same | `test_print_mode.py` fallback, not_saved; the chain does not cover compaction |
 | `--include-partial-messages` | partly | text, not the input of tools (`test_print_mode.py` partial) |
-| `--include-hook-events`, `--replay-user-messages`, `--forward-subagent-text`, `--prompt-suggestions` | missing | |
-| `--permission-prompt-tool`, `--permission-prompts` | missing | |
+| `--include-hook-events` | partly | `test_print_run.py` told; the lines of `SessionStart` come after `system`/`init`, not before |
+| `--replay-user-messages`, `--forward-subagent-text` | same | `test_print_run.py` told |
+| `--prompt-suggestions` | missing | |
+| `--permission-prompt-tool` | same | `test_print_run.py` host |
+| `--permission-prompts` | same | `test_print_run.py` host, `test_cli` |
 | `--effort` | partly | `ultracode` works as `xhigh`, with a warning (`test_thinking.py` order_of_levels) |
 | `--agent`, `--agents` | same | `test_own_agents.py`, `test_agents` |
 | `--fork-session` | same | `tests/pty_command_line.py`, `pty_branch_fork` |
@@ -198,9 +201,10 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `json`: `result`, `session_id`, `is_error`, `subtype`, `num_turns` | same | `emit_result()` in `src/headless.c` |
 | `json`: usage and cost | partly | tokens as reported, cost at list or `modelPricing` prices, `null` when not known; the cost of earlier runs is not carried over by `--resume` (`test_print_mode.py` usage) |
 | `stream-json`: `system`/`init` | partly | real model, tools and MCP servers (`test_print_mode.py` init); no agents, skills, slash commands or plugins |
-| `stream-json`: messages with tool calls and results | same | text, thinking, `tool_use` and `tool_result` blocks (`src/headless.c`, `test_print_mode.py`) |
+| `stream-json`: messages with tool calls and results | same | text, thinking, `tool_use` and `tool_result` blocks as they happen, of subagents too (`src/headless.c`, `test_print_mode.py`, `test_print_run.py` told) |
+| `stream-json`: `system`/`permission_denied` | same | the main agent and subagents (`test_print_run.py` host) |
 | `stream-json`: `permission_denials`, `uuid`, `duration_ms` | same | `emit_result()` in `src/headless.c` |
-| `stream-json` as input | partly | user messages with text; no images (`user_text_from_line()` in `src/headless.c`) |
+| `stream-json` as input | partly | user messages with text and pictures (`test_print_run.py` told); no documents, no control requests |
 | Slash commands and skills in the prompt | missing | run: `/cost` goes to the model as text |
 | MCP, resume and compaction with `-p` | partly | walked through in card 353 (`docs/evidence/card-353`); a resumed conversation forgets that it was compacted |
 | Time limit | same | a turn takes as long as it needs; only one from which nothing at all is heard for 15 minutes ends. `FDX_PRINT_TIMEOUT_MS` sets a limit (`timeout_ms()` in `src/headless.c`) |

@@ -249,6 +249,17 @@ int hooks_wanted_with(const HookSet *hs, HookScope *const scopes[2], HookEvent e
 /* Run every handler that matches, side by side, and wait for them. Returns 1
  * when the event is blocked. Fills *out; never hangs. */
 int hooks_fire(const HookSet *hs, const HookCall *call, HookOutcome *out);
+/* Somebody is told of every handler that runs: what is "started", "progress"
+ * (every second in which a command printed something; the texts are all of it so
+ * far) or "response", then with an outcome: "success", "error" or "cancelled".
+ * id is the same for all of one run; exit_code is -1 where there is none. Called
+ * from any thread; name is like "PreToolUse:Bash". NULL: nobody. */
+typedef struct HookTold {
+    const char *what, *id, *name, *out, *err, *outcome;
+    HookEvent event;
+    int exit_code;
+} HookTold;
+void hooks_tell(void (*fn)(void *ud, const HookTold *t), void *ud);
 /* The status message of the first handler that would run, or NULL. */
 const char *hooks_status_message(const HookSet *hs, const HookCall *call);
 /* The same without waiting, for an event whose answer changes nothing. Takes
