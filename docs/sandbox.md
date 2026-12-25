@@ -81,5 +81,9 @@ example, can be changed inside too. List such files under `filesystem.denyWrite`
 When a program that a hook names has to be replaced, as by `npm install`, run that
 command outside.
 
+**Close folders, not single files.** On Linux a file that is closed by its name can
+be read again when another program replaces it while a command runs. A closed
+folder stays closed.
+
 `/sandbox` writes `.fdx/settings.local.json`, and the running sessions of the
 project follow at once.

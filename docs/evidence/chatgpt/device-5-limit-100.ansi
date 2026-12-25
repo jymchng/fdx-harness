@@ -1,0 +1,36 @@
+
+[38;5;173m ▟██████▙[39m  [1mfdx [0m[90mv4.0.185[39m
+[38;5;173m █  ✻   █[39m  [90mgpt-first · ChatGPT subscription[39m
+[38;5;173m ▜██████▛[39m  [90m/tmp/demo/shop[39m
+
+[90m[48;5;237m❯ [39mwhich word is in note.txt?
+[49m
+● The word in note.txt is [1mplum[0m.
+
+[90m  ⎿  Kept model as codex/default[39m
+
+[90m[48;5;237m❯ [39mgo on
+[49m
+● HTTP 429: The usage limit has been reached. The limit ends at 18:24 (in 2 h 5 min).
+
+[31m● [1m[39mRun failed[0m
+[90m  ⎿  [31mprovider error[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7m [0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[39m

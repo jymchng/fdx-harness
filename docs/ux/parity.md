@@ -80,16 +80,17 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/reload-skills` | same | `app_do_command()` in `src/app.c` |
 | `/rename` | partly | without a name the small fast model makes one from the conversation, but not with `-p`; at most 200 characters, invisible ones become spaces; `test_rename`, `test_print_run.py` commands |
 | `/restart` | missing | after an update; `fdx session restart` exists |
-| `/resume` | partly | picker, or an id or name (`pty_new_conversation`); the mode is the one of the conversation, not of the session you come from; a folder that is not trusted has to be opened from the shell |
+| `/resume` | partly | the picker with all its keys but links of pull requests as a search; conversations of `fdx -p` and `/loop` are listed, too; or an id or name (`pty_new_conversation`, `pty_past_conversations.py`, `docs/evidence/past-conversations`); the mode is the one of the conversation, not of the session you come from; a folder that is not trusted has to be opened from the shell |
 | `/rewind`, `/undo` | partly | the same menu; files can go back only while the session runs, and one changed outside of fdx is left alone (`pty_rewind`, `test_checkpoint`, `docs/evidence/card-425`) |
 | `/run`, `/verify`, `/run-skill-generator` | partly | no `/run-skill-generator` (`src/bundled_skills.c`) |
 | `/sandbox` | partly | one list with the modes, strict mode and the status, no tabs; writes `.fdx/settings.local.json`; `tests/test_sandbox_run.py` |
+| `/login`, `/logout` | partly | the optional OnlyBash account, no login of Anthropic; `test_account_in_session`. Keys for providers: `fdx auth` |
 | `/scroll-speed` | missing | |
 | `/security-review` | same | the branch against the default branch of `origin` (`pty_bundled_skills`, `test_skills`) |
 | `/simplify`, `/batch` | partly | no `/batch` (`src/bundled_skills.c`) |
 | `/skill-doctor` | missing | |
 | `/skills` | partly | Space changes who sees a skill, Esc saves it in `.fdx/settings.local.json`; one list in the order of the folders, no sorting by tokens (`tests/pty_skills.py`) |
-| `/status` | partly | version, session kind, model, provider with its host and where the key comes from, also while the model works; no check of the connection; `test_status` |
+| `/status` | partly | version, account of `/login`, session kind, model, provider with its host and where the key comes from, also while the model works; no check of the connection; `test_status` |
 | `/statusline` | same | the model writes `~/.config/fdx/statusline.sh`; text with `{model}` `{mode}` `{cwd}` `{session}` `{project}` stays a template; `test_status_line` |
 | `/stop` | same | `app_do_command()` in `src/app.c` |
 | `/subtask` | partly | a subagent with the conversation as text, not a real copy of the context (`cmd_side_agent()` in `src/app.c`) |
@@ -110,7 +111,7 @@ Not for fdx: `/access`, `/advisor`, `/artifact-capabilities`,
 `/artifact-diagramming`, `/artifacts`, `/auto-mode-setup`, `/autofix-pr`,
 `/big-bets`, `/buddy`, `/chrome`, `/claude-approvals`, `/claude-in-chrome`,
 `/design`, `/design-sync`, `/desktop`, `/eval-builder`, `/fast`,
-`/install-github-app`, `/install-slack-app`, `/login`, `/logout`, `/mobile`,
+`/install-github-app`, `/install-slack-app`, `/mobile`,
 `/motion`, `/passes`, `/privacy-settings`, `/project`, `/radio`,
 `/rate-limit-options`, `/remote-control`, `/remote-env`, `/schedule`,
 `/setup-bedrock`, `/setup-vertex`, `/slides`, `/stickers`, `/tags`,
@@ -132,8 +133,9 @@ are set with `fdx auth`.
 | `claude install` | not for fdx | the install script does it |
 | `claude agents` | partly | prints the list of sessions, with `--json`; the view is `fdx` itself |
 | `claude attach`, `logs`, `stop`, `respawn` | partly | `fdx session attach`, `logs`, `stop`, `restart` |
-| `claude rm`, `claude purge` | missing | |
-| `claude auth login`, `logout`, `status` | partly | `fdx auth set`, `login`, `remove`, `status`, for any provider (`test_auth`) |
+| `claude rm` | missing | |
+| `claude purge` | partly | `fdx purge`, same options; it keeps a no to a folder, answers about MCP servers and `mcp add -s local`, and what a running session uses; `test_purge` in `pty_past_conversations.py` |
+| `claude auth login`, `logout`, `status` | partly | `fdx auth login`, `logout`, `status`, for any provider, as in OnlyBash (`test_auth`, `test_chatgpt_login.py`) |
 | `claude mcp list`, `get`, `reset-project-choices` | partly | `list` and `get` read the configuration and do not connect; `src/mcp_cli.c`, `tests/pty_mcp_json.py` |
 | `claude mcp add`, `add-json`, `remove` | same | `--scope`, `--transport`, `--env`, `--header`, `--client-id`, `--client-secret`, `--callback-port`; `mcp_from_the_shell`, `mcp_client_id` |
 | `claude mcp login`, `logout` | same | also `--no-browser` and pasting the answer; `mcp_login`, `docs/evidence/card-386` |
@@ -142,7 +144,7 @@ are set with `fdx auth`.
 | `claude plugin` | partly | `install`, `uninstall`, `enable`, `disable`, `update`, `list`, `details`, `validate`, `marketplace` (`test_plugin_store.py`); no `init`, `configure`, `prune`, `eval`, `tag`, `test`, no `npm` source, no `dependencies`, no automatic updates |
 | `claude daemon ...` | not for fdx | there is no supervisor process; `fdx runtime info` |
 | `claude auto-mode ...` | missing | |
-| `gateway`, `remote-control`, `self-hosted-agent-proxy`, `self-hosted-runner`, `setup-token`, `ultrareview` | not for fdx | Anthropic's services |
+| `gateway`, `remote-control`, `self-hosted-agent-proxy`, `self-hosted-runner`, `ultrareview` | not for fdx | Anthropic's services |
 
 An option marked missing, and one that does not exist, ends `fdx` with exit code 2
 before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli`).
@@ -158,7 +160,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--allowedTools`, `--disallowedTools`, `--allowed-tools`, `--disallowed-tools` | same | the rule forms are [below](#permission-modes-and-rules); a rule fdx does not understand is named on stderr; `test_headless` |
 | `--permission-mode` | same | all six modes and `manual`, also with `fdx -p` (`tests/test_print_mode.py`) |
 | `--dangerously-skip-permissions` | partly | destructive commands still ask; meant so |
-| `--continue`, `--resume` | partly | an id is found from any folder; a name only in the current one, not in the other worktrees; no path of a transcript; `tests/pty_resume_anywhere.py`, `test_print_run.py`, `tests/pty_command_line.py` |
+| `--continue`, `--resume` | partly | an id is found from any folder, a name in the worktrees of the repository; the path of a transcript only in a build without SQLite, where a conversation has its own file; `tests/pty_resume_anywhere.py`, `pty_past_conversations.py`, `test_print_run.py`, `tests/pty_command_line.py` |
 | `--session-id` | partly | a UUID is accepted, but goes by its first 8 hex digits, which is the id fdx prints; the id of a saved conversation continues it |
 | `--version`, `-v` | same | `test_headless` |
 | `--model`, `--name` | same | short names as with `/model`; `tests/pty_command_line.py`, `test_model_discovery` |
@@ -502,7 +504,7 @@ is likely to set.
 | `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL` | same | for the provider `anthropic`; `FDX_BASE_URL` and `FDX_MODEL` go first |
 | `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` | same | for the provider `anthropic`; `test_documented_settings.py` |
 | `BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`, `BASH_MAX_OUTPUT_LENGTH`, `CLAUDE_ENV_FILE`, `CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS`, `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` | same | `src/agent/bash.c` |
-| `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` | partly | for Monitors; `fdx -p` does not wait for subagents (`src/headless.c`) |
+| `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` | same | subagents and Monitors; commands of the main agent have their own limit; `test_print_mode.py` waits_for_subagents |
 | `CLAUDE_CONFIG_DIR` | partly | settings, skills and commands; fdx writes nothing there |
 | `CLAUDE_CODE_DISABLE_WEB_FETCH`, `CLAUDE_CODE_WEBFETCH_CACHE_TTL_MS`, `CLAUDE_CODE_WEBFETCH_DEADLINE_MS`, `CLAUDE_CODE_WEBFETCH_SILENCE_MS`, `CLAUDE_CODE_WEB_SEARCH_MODEL`, `CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION`, `CLAUDE_CODE_WEB_SEARCH_REFILLS_PER_HOUR` | same | `test_webtools.py` for the first, the model and the limit |
 | `CLAUDE_CODE_DISABLE_AUTO_MEMORY` | same | `test_automem.c`, `tests/pty_automem.py` off |

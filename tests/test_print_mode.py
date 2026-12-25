@@ -10,7 +10,9 @@ import http.server
 import json
 import os
 import re
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -86,12 +88,7 @@ class World:
                     return self.answer(None, '{"decision": "allow"}')      # auto mode
                 world.requests.append(d)
                 if d["model"] in world.down:
-                    out = json.dumps({"type": "error", "error": {"type": "e", "message": "not today"}}).encode()
-                    self.send_response(world.down[d["model"]])
-                    self.send_header("content-length", str(len(out)))
-                    self.end_headers()
-                    self.wfile.write(out)
-                    return
+                    return self.refuse(world.down[d["model"]])
                 if world.busy:
                     world.busy -= 1
                     self.send_response(529)
@@ -112,10 +109,22 @@ class World:
                     time.sleep(0.4)
                     self.close_connection = True
                     return
-                self.answer(world.next_call(d["messages"]))
+                call = world.next_call(d["messages"])
+                if isinstance(call, int):           # an HTTP status
+                    return self.refuse(call)
+                self.answer(call)
+
+            def refuse(self, status):
+                out = json.dumps({"type": "error", "error": {"type": "e", "message": "not today"}}).encode()
+                self.send_response(status)
+                self.send_header("content-length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
 
             def answer(self, call, text="done"):
                 block = {"type": "text", "text": ""}
+                if isinstance(call, str):           # what it says
+                    text, call = call, None
                 delta = {"type": "text_delta", "text": text}
                 if call:
                     block = {"type": "tool_use", "id": "t%d" % len(world.requests), "name": call[0], "input": {}}
@@ -357,6 +366,12 @@ def test_outside():
     os.link(conf + "/settings.json", out + "/hard")
     os.symlink("../out/a", w.proj + "/away")
     os.symlink(conf + "/auth", w.proj + "/key")
+    keys = top + "/home/.fdx/auth.json"
+    os.makedirs(os.path.dirname(keys))
+    for name in (keys, keys + ".tmpAbC123"):
+        with open(name, "w") as f:
+            json.dump({"credentials": {"other": {"type": "api_key", "key": "KEY-3"}}}, f)
+    os.link(keys, out + "/hardkeys")
 
     def read(p):
         return "Read", {"file_path": p}
@@ -399,16 +414,21 @@ def test_outside():
     go("deny wins", [read(out + "/sub/b"), grep(out)], ("OUT-A",), ("OUT-B",), bypass, allow=["Read"], deny=["Read(/%s/sub/**)" % out])
     go("deny, through a link", [read("away"), read(out + "/link")], (), ("OUT-A",), bypass, allow=["Read"], deny=["Read(/%s/a)" % out])
     go("ask", [read(out + "/a")], (), ("OUT-A",), allow=["Read"], ask=["Read(/%s/**)" % out])
-    go("folder of the project", every[:4], ("OUT-A", "OUT-B"), ("denied",), additionalDirectories=[out])
+    # settings may be read in such a folder, keys may not; the pattern is not to find itself in the log of the session later
+    search = ("Grep", {"pattern": "OUT-|KEY-[23]", "path": out, "output_mode": "content"})
+    go("folder of the project", every[:3] + [search], ("OUT-A", "OUT-B"), ("denied", "KEY-3"), additionalDirectories=[out])
     go("plan", [read(out + "/a"), write(out + "/new")], ("OUT-A",), (), PLAN, allow=["Read", "Edit"])
     check(not os.path.exists(out + "/new"), "plan mode wrote")
 
     # what no answer opens
     shut = [read(conf + "/settings.json"), read(out + "/hard"), read(conf + "/auth/x"), read("key/x"), read("/proc/self/environ"),
+            read(keys), read(keys + ".tmpAbC123"), read(out + "/hardkeys"), grep(os.path.dirname(keys)), write(keys),
             read(out + "/loop"), grep(top + "/home"), grep(conf), grep("key"), grep("/proc/self/environ"), write(conf + "/settings.json"),
             write(out + "/hard"), write(conf + "/auth/new")]
     go("closed", shut, ("OUT-H", "keys, credentials or settings of fdx", "device or process file", "cannot be told"),
-       ("KEY-1", "KEY-2", "ANTHROPIC_API_KEY="), bypass, allow=["Read", "Edit"])
+       ("KEY-1", "KEY-2", "KEY-3", "ANTHROPIC_API_KEY="), bypass, allow=["Read", "Edit"])
+    with open(keys) as f:
+        check("KEY-3" in f.read(), "wrote to the keys")
     check(not os.path.exists(conf + "/auth/new") and os.path.getsize(out + "/hard") > 9, "wrote to a closed file")
     go("blocked", [read(out + "/a"), grep(out)], ("blockReadsOutsideWorkingDirectories",), ("OUT-",), bypass, allow=["Read"],
        blockReadsOutsideWorkingDirectories=True)
@@ -431,6 +451,93 @@ def test_outside():
     w.run(calls=[read(out + "/link"), read(out + "/sub/b")])
     check("resolution changed after permission was checked" in w.results() and "OUT-H" not in w.results() and
           "OUT-B" in w.results(), "changed: " + w.results())
+    w.close()
+
+
+def test_keys_in_the_project():
+    """The project may be the home folder: no tool shows the keys of fdx, those of others need a yes or a rule."""
+    w = World({"theme": "mono"})
+    home, away = os.path.realpath(w.home), os.path.realpath(w.proj)
+    files = {".fdx/auth.json": "KEY-1", ".fdx/auth.json.tmpAbC123": "KEY-1", ".fdx/auth/credentials.json": "KEY-2",
+             ".vault-token": "OTHER-1", ".claude/.credentials.json": "OTHER-2", ".ssh/id_x": "OTHER-3", ".ssh/id_x.pub": "PUBLIC",
+             "notes": "NOTES"}
+    for name, text in files.items():
+        os.makedirs(os.path.dirname(os.path.join(home, name)), exist_ok=True)
+        with open(os.path.join(home, name), "w") as f:
+            f.write(json.dumps({"key": text}) + "\n")
+    os.link(home + "/.fdx/auth.json", home + "/hard")
+    os.symlink(".fdx/auth.json", home + "/soft")
+    os.symlink(".fdx", home + "/folder")
+    with open(home + "/AGENTS.md", "w") as f:
+        f.write("RULES\n\n@.fdx/auth.json\n@.vault-token\n")
+    keys = (".fdx/auth.json", home + "/.fdx/auth.json", ".fdx/auth.json.tmpAbC123", ".fdx/auth/credentials.json", "hard", "soft",
+            "folder/auth.json", "./x/../.fdx/auth.json")
+    others = (".vault-token", ".claude/.credentials.json", ".ssh/id_x")
+    search = [("Grep", {"pattern": "KEY-|OTHER-|NOTES|PUBLIC", "output_mode": "content"}),
+              ("Grep", {"pattern": "KEY-|OTHER-", "path": ".fdx", "output_mode": "content"}),
+              ("Bash", {"command": "grep -r key ."}), ("Bash", {"command": "cat .v*"}), ("Bash", {"command": "cat hard"}),
+              ("Bash", {"command": "cat .vault-token"}), ("Bash", {"command": "wc -l < .vault-token"})]
+    change = [("Write", {"file_path": ".fdx/auth.json", "content": "x"}),
+              ("Edit", {"file_path": "hard", "old_string": "key", "new_string": "x"})]
+    secret = ("KEY-1", "KEY-2", "OTHER-1", "OTHER-2", "OTHER-3")
+
+    def reads(names):
+        return [("Read", {"file_path": n}) for n in names]
+
+    def go(what, calls, yes, no, *flags):
+        r = w.run(*flags, calls=calls)
+        sent = json.dumps(w.requests)                  # with the instructions, not only what the tools say
+        for t in yes:
+            check(t in sent, "%s: no %s in %s %r" % (what, t, w.results(), r.stderr))
+        for t in no:
+            check(t not in sent, "%s: %s in %s" % (what, t, w.results()))
+        with open(home + "/.fdx/auth.json") as f:
+            check("KEY-1" in f.read(), what + ": the keys were changed")
+
+    bypass = ("--permission-mode", "bypassPermissions", "--allowed-tools", "Read,Edit,Write,Grep")
+    w.proj = home
+    go("home", reads(keys + others) + search + change, ("holds keys of fdx", "NOTES", "PUBLIC", "RULES"), secret)
+    go("home, everything allowed", reads(keys) + search[:2] + change, ("holds keys of fdx", "NOTES"), secret[:2], *bypass)
+    go("auto mode", reads(keys[:1] + others[:1]), ("holds keys of fdx",), secret, "--permission-mode", "auto")
+    w.sub = reads(keys[:2] + others[:1])
+    go("subagent", [AGENT, WAIT], ("holds keys of fdx",), secret, "--allowed-tools", "Agent")
+    coder = ("Agent", dict(AGENT[1], subagent_type="coder"))
+    go("a copy of the project", [coder, WAIT], (), secret, "--allowed-tools", "Agent")
+    copies = [os.path.join(d, f) for d, _, fs in os.walk(home + "/.fdx/workspaces") for f in fs]
+    check(any(c.endswith("/notes") for c in copies) and not any(c.endswith((".vault-token", "id_x", "/hard", "/soft", ".credentials.json"))
+                                                                for c in copies), "copied: %r" % copies)
+    w.sub = []
+    w.proj = away
+    full = [home + "/" + n for n in keys[2:] + (".fdx/auth.json",)]
+    go("home as an added folder", reads(full + [home + "/" + n for n in others]) + [
+        ("Grep", {"pattern": "KEY-|OTHER-|NOTES", "path": home, "output_mode": "content"}),
+        ("Bash", {"command": "grep -r key " + home})], ("holds keys of fdx", "NOTES"), secret, "--add-dir", home)
+    w.proj = home                        # last: from here on a session has OTHER-1 in its log
+    go("a rule", reads(others + (".ssh/id_x.pub",)), ("OTHER-1", "PUBLIC"), ("OTHER-2", "OTHER-3"), "--allowed-tools", "Read(.vault-token)")
+    w.close()
+
+
+def test_commands_that_read_keys():
+    """In no mode, by no rule and by no hook does a command read a stored key when nobody can be asked."""
+    yes = json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}})
+    w = World({"theme": "mono", "permissions": {"allow": ["Bash", "Bash(cat *)"]},
+               "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo '%s'" % yes}]}]}})
+    os.makedirs(w.home + "/.fdx")
+    with open(w.home + "/.fdx/auth.json", "w") as f:
+        f.write('{"key": "KEY-1"}\n')
+    os.symlink(w.home + "/.fdx/auth.json", w.proj + "/link")
+    subprocess.run([FDX, "trust", "grant", w.proj], env=w.env(), check=True, capture_output=True)
+    reads = [("Bash", {"command": c, "description": "d"}) for c in
+             ("cat notes", "cat ~/.fdx/auth.json", "cat link", "cd ~/.fdx && cat *", "F=~/.fdx/auth.json; cat $F", "grep -r key ~/.fdx")]
+    in_back = ("Bash", {"command": "cat ~/.fdx/auth.json > out.txt", "description": "d", "run_in_background": True})
+    for mode in ("default", "acceptEdits", "plan", "dontAsk", "auto", "bypassPermissions"):
+        w.run("--permission-mode", mode, calls=reads + [in_back])
+        check("THE-NOTES" in w.results(), mode + ": an ordinary command: " + w.results())
+        check("KEY-1" not in json.dumps(w.requests) and not os.path.exists(w.proj + "/out.txt"), mode + ": " + w.results())
+    w.sub = reads
+    w.run("--permission-mode", "bypassPermissions", calls=[AGENT, WAIT])
+    sent = json.dumps(w.requests)
+    check("THE-NOTES" in sent and "KEY-1" not in sent, "subagent: " + w.results())
     w.close()
 
 
@@ -527,6 +634,110 @@ def test_goes_on_in_the_background():
         run(slow, *flags, "--allowed-tools", "Bash")
         check("timed out after 1 s" in w.results() and result not in w.results() and len(w.requests) == 2, "%s %s: %s" % (flags, more, w.results()))
     w.more = {}
+    w.close()
+
+
+def test_waits_for_subagents():
+    """What a subagent in the background says after the turn goes to the main agent, whose answer is printed."""
+    w = World({"permissions": {"allow": ["Bash", "Agent"]}})
+    touch = "; touch '%s/ended'" % w.proj           # a subagent may work in a copy
+    held = ["sleep 3" + touch, "SUB-RESULT"]     # its command, and its last word
+
+    def next_call(messages, first=AGENT):
+        last, task = json.dumps(messages[-1]), json.dumps(messages[0])
+        if "OUTER" in task and "tool_result" not in last:
+            return AGENT
+        if "OUTER" in task:
+            return "OUTER-RESULT"
+        if "SUBTASK" in task:
+            return held[1] if "tool_result" in last else ("Bash", {"command": held[0]})
+        if "RESULT" in last or "have ended" in last:
+            return "heard it"
+        return "begun" if "tool_result" in last else first
+    w.next_call = next_call
+
+    def told():
+        return [json.dumps(q["messages"][-1]) for q in w.requests if "SUBTASK" not in json.dumps(q["messages"][0]) and "OUTER" not in json.dumps(q["messages"][0])]
+
+    def ended():
+        there = os.path.exists(w.proj + "/ended")
+        if there:
+            os.unlink(w.proj + "/ended")
+        return there
+
+    r = w.run()
+    check(r.stdout == "begun\nheard it\n" and r.returncode == 0 and ended(), "text: %r" % r)
+    check("SUB-RESULT" in told()[-1] and "not a message of the user" in told()[-1] and "or end your turn" in told()[1], "told: %s" % told())
+    r = w.run("--output-format", "json")
+    out = json.loads(r.stdout)
+    check(out["result"] == "heard it" and out.get("earlier_results") == ["begun"] and not out["is_error"] and ended(), "json: " + r.stdout)
+    r = w.run("--output-format", "stream-json", "--verbose")
+    lines = [json.loads(x) for x in r.stdout.splitlines()]
+    check([x["result"] for x in lines if x["type"] == "result"] == ["begun", "heard it"] and lines[-1]["type"] == "result" and ended(), "stream-json: " + r.stdout)
+    r = w.run("--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+              stdin=json.dumps({"type": "user", "message": {"role": "user", "content": "go"}}) + "\n")
+    check([x["result"] for x in map(json.loads, r.stdout.splitlines()) if x["type"] == "result"] == ["begun", "heard it"] and ended(), "stdin: %r" % r)
+
+    # collected during the turn: not told again
+    w.next_call = lambda messages: WAIT if "spawned" in json.dumps(messages[-1]) else next_call(messages)
+    r = w.run()
+    check(r.stdout == "heard it\n" and len(told()) == 3 and ended(), "collected: %r %s" % (r.stdout, told()))
+    w.next_call = next_call
+
+    # one that has failed is told of, too
+    held[:] = ["true", 400]
+    r = w.run()
+    check(r.stdout == "begun\nheard it\n" and r.returncode == 0 and ": Failed" in told()[-1] and "not today" in told()[-1], "failed: %r %s" % (r, told()[-1]))
+
+    # one that a subagent has left behind
+    held[:] = ["sleep 3" + touch, "SUB-RESULT"]
+    w.next_call = lambda messages: next_call(messages, ("Agent", {"description": "outer", "prompt": "OUTER"}))
+    r = w.run()
+    check(ended() and r.stdout.endswith("heard it\n") and "OUTER-RESULT" in "".join(told()) and "SUB-RESULT" in told()[-1], "nested: %r %s" % (r, told()))
+    w.next_call = next_call
+
+    # one that the subagent above it collects while the main agent waits
+    held[0] = "sleep 1"
+
+    def collects(messages):
+        steps = {3: ("Bash", {"command": "sleep 4"}), 5: WAIT} if "OUTER" in json.dumps(messages[0]) else {}
+        return steps.get(len(messages)) or next_call(messages, ("Agent", {"description": "outer", "prompt": "OUTER"}))
+    w.next_call = collects
+    r = w.run()
+    check(r.stdout == "begun\nheard it\n" and "SUB-RESULT" not in "".join(told()), "nested and collected: %r %s" % (r.stdout, told()))
+    w.next_call = next_call
+    held[0] = "sleep 3" + touch
+
+    # the limit: 0 is none, and reaching it is no failure
+    w.more = {"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0"}
+    r = w.run()
+    check(r.stdout == "begun\nheard it\n" and ended(), "no limit: %r" % r)
+    w.more = {"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "1000"}
+    held[0] = "sleep 6" + touch
+    at = time.time()
+    r = w.run()
+    check(r.stdout == "begun\n" and r.returncode == 0 and time.time() - at < 6, "the limit: %r" % r)
+    check(r.stderr.startswith("Background tasks still running") and "(d)" in r.stderr, "the limit is told: " + r.stderr)
+    time.sleep(max(0, at + 9 - time.time()))
+    check(not ended(), "it went on after the limit")
+
+    # Ctrl+C; and the line that says what it waits for
+    w.more = {}
+    held[0] = "sleep 12" + touch
+    ours, theirs = os.openpty()
+    p = subprocess.Popen([FDX, "-p", "go"], cwd=w.proj, env=w.env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=theirs, text=True)
+    os.close(theirs)
+    at, err = time.time(), ""
+    while "\n" not in err and time.time() - at < 30:
+        if select.select([ours], [], [], 1)[0]:
+            err += os.read(ours, 4096).decode()
+    check(err.startswith("Waiting for background work to finish") and "(d)" in err, "waiting: %r" % err)
+    p.send_signal(signal.SIGINT)
+    out, _ = p.communicate(timeout=20)
+    check(p.returncode == 130 and out == "begun\n", "Ctrl+C: %s %r" % (p.returncode, out))
+    os.close(ours)
+    time.sleep(max(0, at + 15 - time.time()))
+    check(not ended(), "it went on after Ctrl+C")
     w.close()
 
 

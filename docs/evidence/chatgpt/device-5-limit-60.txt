@@ -1,0 +1,36 @@
+
+ ▟██████▙  fdx v4.0.185
+ █  ✻   █  gpt-first · ChatGPT subscription
+ ▜██████▛  /tmp/demo/shop
+
+❯ which word is in note.txt?
+
+● The word in note.txt is plum.
+
+  ⎿  Kept model as codex/default
+
+❯ go on
+
+● HTTP 429: The usage limit has been reached. The limit ends
+  at 18:24 (in 2 h 5 min).
+
+● Run failed
+  ⎿  provider error
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

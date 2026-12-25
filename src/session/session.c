@@ -451,7 +451,7 @@ static void sess_spawn_initial_task(FdxSession *s) {
     storage_save_message(s->agent, m);
     sagent_flush(s);
     if (s->eng) autolog_said(s->eng->autolog, sess_by_agent ? SAID_ELSEWHERE : SAID_PERSON, text, NULL);
-    titles_prompt(s, text);
+    sagent_prompted(s, text);
     agent_push_queue(s->agent, text);
     engine_start(&s->mgr, s->agent);
     JVal *pl = j_obj();

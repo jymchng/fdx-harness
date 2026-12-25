@@ -245,16 +245,35 @@ static char *rule_path(const char *rule, const char *tool, const char *root) {
 
 /* ---- credentials ---- */
 
-static void hide_usual(Items *l) {
-    static const char *const AT[] = {
-        ".ssh", ".aws", ".config/gcloud", ".azure", ".okta", ".vault-token", ".terraform.d/credentials.tfrc.json",
-        ".terraformrc", ".gnupg", ".claude/.credentials.json", ".config/fdx/auth", ".config/fdx/auth.json", ".fdx/auth", NULL };
-    char *home = fs_home_dir();
-    for (int i = 0; AT[i]; i++) {
-        char *p = path_join(home, AT[i]);
-        add_real(l, p, AT_HIDE, 1);
+/* fdx's own folder with the keys in auth.json. A file that is closed by name
+ * would be seen again once it is replaced, which every change of a key does, so
+ * the folder is closed and everything else in it opened. */
+static void hide_own(Items *l, const char *home) {
+    char *dir = path_join(home, ".fdx");
+    fs_mkdir_p(dir);                    /* made later, it would be open */
+    add_real(l, dir, AT_HIDE, 1);
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+        if (!strncmp(e->d_name, "auth", 4) || !strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char *p = path_join(dir, e->d_name);
+        add_real(l, p, AT_OPEN, 1);
         free(p);
     }
+    if (d) closedir(d);
+    free(dir);
+}
+
+static void hide_usual(Items *l) {
+    static const char *const KEYS[] = { ".config/fdx/auth", ".config/fdx/auth.json", NULL };
+    char *home = fs_home_dir();
+    for (int k = 0; k < 2; k++)
+        for (const char *const *at = k ? KEYS : PERM_SECRETS; *at; at++) {
+            char *p = path_join(home, *at);
+            add_real(l, p, AT_HIDE, 1);
+            free(p);
+        }
+    hide_own(l, home);
     char store[PATH_MAX];
     if (auth_store_path(store, sizeof store) == 0) add_real(l, store, AT_HIDE, 1);
     /* what of ~/.ssh is no secret */

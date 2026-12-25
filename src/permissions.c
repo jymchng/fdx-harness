@@ -14,6 +14,7 @@
 #include <limits.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <fnmatch.h>
 #include <glob.h>
 #include <pthread.h>
 #include <arpa/inet.h>
@@ -634,7 +635,7 @@ static int moved_inside(const ShellCmd *c, size_t k, const char *root, const cha
         if (!*s) continue;
         if (s[0] == '~') return 0;
         char *full = path_join(dir, s);
-        int ok = perm_path_inside(root, full) &&
+        int ok = perm_path_inside(root, full) && !(write && perm_path_secret(root, full)) &&
                  !(write && (perm_path_protected(root, full) || glob_hides_dotfile(&c->w[k])));
         free(full);
         if (!ok) return 0;
@@ -731,41 +732,36 @@ Approval *approval_new(const char *tool, const char *title, const char *target,
     return a;
 }
 
-/* The approval card shows what will change, not just where: a create/write
- * lists the content, an edit shows the removed and added lines. Bounded so a
- * huge write cannot flood the card or the event stream. */
-#define PREVIEW_MAX_LINES 12
-#define PREVIEW_MAX_BYTES 2048
+/* The first `max` bytes of a text that a question shows. What is left out is
+ * said in the first line: it is read before the answer. */
+char *perm_preview_cut(const char *text, size_t max) {
+    size_t n = strlen(text), keep = max, lines = 0;
+    if (n <= max) return xstrdup(text);
+    while (keep > 0 && ((unsigned char)text[keep] & 0xC0) == 0x80) keep--;
+    for (const char *p = text + keep; *p; p++) lines += *p == '\n' || !p[1];
+    return xstrdupf("NOT SHOWN: the last %zu bytes, %zu line%s. Only the beginning is here.\n%.*s\n", n - keep, lines,
+                    lines == 1 ? "" : "s", (int)keep, text);
+}
 
+/* The approval card shows what will change, not just where: a create/write
+ * lists the content, an edit the removed and added lines. */
 char *perm_approval_preview(const char *old_text, const char *new_text) {
     Sb s; sb_init(&s);
-    int lines = 0, truncated = 0;
     const char *parts[2] = { old_text, new_text };
-    const char markers[2] = { '-', '+' };
-    int first = old_text ? 0 : 1;
-    for (int part = first; part < 2 && !truncated; part++) {
-        const char *text = parts[part];
-        if (!text) continue;
-        const char *at = text;
-        while (*at) {
-            const char *nl = strchr(at, '\n');
-            size_t len = nl ? (size_t)(nl - at) : strlen(at);
-            if (lines >= PREVIEW_MAX_LINES || s.len + len > PREVIEW_MAX_BYTES) {
-                truncated = 1;
-                break;
-            }
-            if (old_text) sb_addf(&s, "%c ", markers[part]);
-            else sb_addf(&s, "%3d ", lines + 1);
+    int line = 0;
+    for (int part = old_text ? 0 : 1; part < 2; part++) {
+        for (const char *at = parts[part] ? parts[part] : ""; *at; ) {
+            size_t len = strcspn(at, "\n");
+            if (old_text) sb_addf(&s, "%c ", part ? '+' : '-');
+            else sb_addf(&s, "%3d ", ++line);
             sb_addn(&s, at, len);
             sb_addch(&s, '\n');
-            lines++;
-            if (!nl) break;
-            at = nl + 1;
+            at += len + (at[len] == '\n');
         }
     }
-    if (truncated) sb_addf(&s, "… preview truncated\n");
-    if (s.len == 0) { sb_free(&s); return NULL; }
-    return s.s;
+    char *shown = s.len ? perm_preview_cut(s.s, PERM_PREVIEW_MAX) : NULL;
+    sb_free(&s);
+    return shown;
 }
 
 Approval *approval_new_plan(const char *plan) {
@@ -1604,7 +1600,7 @@ static int options_known(const ShellCmd *c, size_t k) {
  * or looks like an option. */
 static int operand_plain(const ShellWord *w, const char *root, const char *dir) {
     char *full = w->s[0] == '/' ? xstrdup(w->s) : path_join(dir ? dir : root, w->s);
-    int ok = !perm_path_protected(root, full);
+    int ok = !perm_path_protected(root, full) && !perm_path_secret(root, full);
     if (ok && (w->dyn & SW_GLOB)) {
         Sb pat; sb_init(&pat);
         const char *base = w->s[0] == '/' ? "" : dir ? dir : root;
@@ -1625,7 +1621,7 @@ static int operand_plain(const ShellWord *w, const char *root, const char *dir) 
             if (g.gl_pathc > 5000) ok = 0;
             for (size_t i = 0; i < g.gl_pathc && ok; i++) {
                 const char *m = g.gl_pathv[i];
-                ok = perm_path_inside(root, m) && !perm_path_protected(root, m) &&
+                ok = perm_path_inside(root, m) && !perm_path_protected(root, m) && !perm_path_secret(root, m) &&
                      strlen(m) > from && m[from] != '-';
             }
             globfree(&g);
@@ -1693,7 +1689,11 @@ static int runs_unasked(const Config *cfg, const ShellCmd *c, const char *root, 
             if (folder) return 0;
         }
     }
-    return !(has_read_rules(cfg) && reads_unnamed_files(c, k));
+    if (!reads_unnamed_files(c, k)) return 1;
+    int secrets = perm_secrets_below(root, dir ? dir : root);
+    for (size_t i = k + 1; i < c->nw && !secrets; i++)
+        if (c->w[i].s[0] && c->w[i].s[0] != '-') secrets = perm_secrets_below(dir ? dir : root, c->w[i].s);
+    return !secrets && !has_read_rules(cfg);
 }
 
 static int only_reads(const Config *cfg, const char *root, const char *command, int git) {
@@ -1706,7 +1706,7 @@ static int only_reads(const Config *cfg, const char *root, const char *command, 
     int ok = !l.opaque && l.n && redirections_inside(&l, root, dir != NULL);
     for (size_t i = 0; i < l.nr && ok; i++)
         ok = l.r[i].write ? !strncmp(l.r[i].s, "/dev/", 5)       /* null, stdout, stderr */
-                          : !perm_path_protected(root, l.r[i].s);
+                          : !perm_path_protected(root, l.r[i].s) && !perm_path_secret(root, l.r[i].s);
     for (size_t i = dir ? 1 : 0; i < l.n && ok; i++) {
         const ShellCmd *c = &l.c[i];
         /* a last `cd` moves nothing that follows */
@@ -1793,51 +1793,76 @@ int perm_is_settings_file(const char *root, const char *path) {
     return hit;
 }
 
-typedef struct { char *real; dev_t dev; ino_t ino; int there; } Closed;
-static _Thread_local Closed g_closed[16];
-static _Thread_local size_t g_nclosed;
-static _Thread_local int64_t g_closed_at;
+const char *const PERM_SECRETS[] = {
+    ".ssh", ".aws", ".config/gcloud", ".azure", ".okta", ".vault-token", ".terraform.d/credentials.tfrc.json",
+    ".terraformrc", ".gnupg", ".claude/.credentials.json", NULL };
 
-static void closed_add(const char *path) {
+/* what is in it: settings of fdx, secrets of other programs, keys of fdx */
+enum { HOLDS_SETTINGS, HOLDS_SECRETS, HOLDS_KEYS };
+typedef struct { char *real; dev_t dev; ino_t ino; int there, holds; } Closed;
+/* all of this under g_closed_mx */
+static pthread_mutex_t g_closed_mx = PTHREAD_MUTEX_INITIALIZER;
+static Closed g_closed[32];
+static size_t g_nclosed;
+static int64_t g_closed_at;
+static char *g_closed_home, *g_dir, *g_dir_real;    /* the folder of the file that was asked about last */
+
+static void closed_add(const char *path, int holds) {
     struct stat st;
     if (!path || !*path || g_nclosed == sizeof g_closed / sizeof *g_closed) return;
     Closed *c = &g_closed[g_nclosed++];
-    *c = (Closed){ .real = path_canonical(path) };
+    *c = (Closed){ .real = path_canonical(path), .holds = holds };
     if (stat(path, &st) == 0) { c->dev = st.st_dev; c->ino = st.st_ino; c->there = 1; }
 }
 
 /* A search asks for every file: the list is made anew each second. */
 static void closed_list(void) {
-    static const char *const OWN[] = { ".fdx/auth", ".fdx/auth/credentials.json", ".config/fdx/auth", ".config/fdx/auth.json",
-        ".config/fdx/settings.json", ".config/fdx/settings.local.json", ".config/fdx/config.toml", ".config/fdx/profiles.json",
+    static const char *const KEYS[] = { ".fdx/auth.json", ".fdx/auth", ".fdx/auth/credentials.json", ".config/fdx/auth",
+        ".config/fdx/auth/credentials.json", ".config/fdx/auth.json" };
+    static const char *const OWN[] = { ".config/fdx/settings.json", ".config/fdx/settings.local.json", ".config/fdx/config.toml", ".config/fdx/profiles.json",
         ".config/fdx/shell-profiles.json", ".config/fdx/trust.json", ".config/fdx/mcp-approvals.json" };
     static const char *const NAMED[] = { "FDX_AUTH_FILE", "FDX_SETTINGS", "FDX_CONFIG", "FDX_TRUST_FILE" };
-    if (g_nclosed && now_ms() - g_closed_at < 1000) return;
-    while (g_nclosed) free(g_closed[--g_nclosed].real);
+    _Static_assert(sizeof KEYS / sizeof *KEYS + sizeof OWN / sizeof *OWN + sizeof NAMED / sizeof *NAMED + 10 <= sizeof g_closed / sizeof *g_closed, "one would be open");
     char *home = fs_home_dir();
-    for (size_t i = 0; home && *home && i < sizeof OWN / sizeof *OWN; i++) {
-        char *own = path_join(home, OWN[i]);
-        closed_add(own);
-        free(own);
+    if (g_nclosed && now_ms() - g_closed_at < 1000 && !strcmp(home ? home : "", g_closed_home)) { free(home); return; }
+    while (g_nclosed) free(g_closed[--g_nclosed].real);
+    free(g_dir);
+    free(g_dir_real);
+    g_dir = g_dir_real = NULL;
+    free(g_closed_home);
+    g_closed_home = xstrdup(home ? home : "");
+    size_t keys = sizeof KEYS / sizeof *KEYS, own = keys + sizeof OWN / sizeof *OWN;
+    for (size_t i = 0; home && *home && (i < own || PERM_SECRETS[i - own]); i++) {
+        char *path = path_join(home, i < keys ? KEYS[i] : i < own ? OWN[i - keys] : PERM_SECRETS[i - own]);
+        closed_add(path, i < keys ? HOLDS_KEYS : i < own ? HOLDS_SETTINGS : HOLDS_SECRETS);
+        free(path);
     }
     free(home);
-    for (size_t i = 0; i < sizeof NAMED / sizeof *NAMED; i++) closed_add(getenv(NAMED[i]));
+    for (size_t i = 0; i < sizeof NAMED / sizeof *NAMED; i++) closed_add(getenv(NAMED[i]), i ? HOLDS_SETTINGS : HOLDS_KEYS);
     g_closed_at = now_ms();
 }
 
-/* Is it one of these, or in one? By what the files are and not only by name: a
- * hard link or another spelling is the same file. */
+/* Is it this one, in it, or a copy that is just being written (".tmp...")? */
+static int names_closed(const Closed *c, const char *real) {
+    size_t n = c->real ? strlen(c->real) : 0;
+    return n && (path_is_within(c->real, real) || (!strncmp(real, c->real, n) && !strncmp(real + n, ".tmp", 4)));
+}
+
+/* By what the files are and not only by name: a hard link or another spelling
+ * is the same file. Secrets of other programs are not among these: outside the
+ * project, a rule or a yes opens them. */
 static int leads_into_closed(const char *real) {
     struct stat st;
     closed_list();
     for (size_t i = 0; i < g_nclosed; i++)
-        if (g_closed[i].real && path_is_within(g_closed[i].real, real)) return 1;
+        if (g_closed[i].holds != HOLDS_SECRETS && names_closed(&g_closed[i], real)) return 1;
     char *at = xstrdup(real);
     int hit = 0;
     while (!hit && *at) {
         if (stat(at, &st) == 0)
             for (size_t i = 0; i < g_nclosed; i++)
-                hit |= g_closed[i].there && st.st_dev == g_closed[i].dev && st.st_ino == g_closed[i].ino;
+                hit |= g_closed[i].holds != HOLDS_SECRETS && g_closed[i].there &&
+                       st.st_dev == g_closed[i].dev && st.st_ino == g_closed[i].ino;
         char *slash = strrchr(at, '/');
         if (!slash) break;
         *slash = 0;
@@ -1856,9 +1881,322 @@ int perm_path_closed(const char *root, const char *path, int *device) {
         hit = 1;
         if (device) *device = 1;
     }
-    if (!hit) hit = leads_into_closed(real);
+    if (!hit) {
+        pthread_mutex_lock(&g_closed_mx);
+        hit = leads_into_closed(real);
+        pthread_mutex_unlock(&g_closed_mx);
+    }
     free(real);
     free(full);
+    return hit;
+}
+
+/* The real path of a file. A search asks for one file after the other of the
+ * same folder, whose own path is looked up once. */
+static char *real_of(const char *full) {
+    struct stat st;
+    const char *base = strrchr(full, '/');
+    if (!base || base == full || !base[1] || !strcmp(base, "/.") || !strcmp(base, "/..") ||
+        (lstat(full, &st) == 0 && S_ISLNK(st.st_mode))) return path_canonical(full);
+    size_t n = (size_t)(base - full);
+    if (!g_dir || strlen(g_dir) != n || strncmp(g_dir, full, n)) {
+        free(g_dir);
+        free(g_dir_real);
+        g_dir = xstrndup(full, n);
+        g_dir_real = path_canonical(g_dir);
+    }
+    return g_dir_real ? path_join(g_dir_real, base + 1) : NULL;
+}
+
+int perm_path_secret(const char *root, const char *path) {
+    if (!path || !*path) return 0;
+    pthread_mutex_lock(&g_closed_mx);
+    closed_list();
+    char *full = path[0] == '/' ? xstrdup(path) : path_join(root ? root : ".", path), *real = real_of(full), *top = NULL;
+    struct stat st;
+    int file = stat(full, &st) == 0 && !S_ISDIR(st.st_mode), hit = 0;
+    for (size_t i = 0; real && i < g_nclosed && hit < HOLDS_KEYS; i++) {
+        const Closed *c = &g_closed[i];
+        if (c->holds <= hit) continue;
+        if (!names_closed(c, real) && !(file && c->there && st.st_dev == c->dev && st.st_ino == c->ino)) continue;
+        if (c->holds == HOLDS_SECRETS) {
+            /* what of ~/.ssh is no secret, and a project in such a folder */
+            const char *base = path_base(real);
+            size_t n = strlen(base);
+            if (!strcmp(base, "known_hosts") || !strcmp(base, "allowed_signers") || (n > 4 && !strcmp(base + n - 4, ".pub"))) continue;
+            if (!top) top = path_canonical(root && *root ? root : ".");
+            if (top && c->real && path_is_within(c->real, top)) continue;
+        }
+        hit = c->holds;
+    }
+    pthread_mutex_unlock(&g_closed_mx);
+    free(top);
+    free(real);
+    free(full);
+    return hit;
+}
+
+int perm_secrets_below(const char *root, const char *path) {
+    pthread_mutex_lock(&g_closed_mx);
+    closed_list();
+    char *full = path[0] == '/' ? xstrdup(path) : path_join(root ? root : ".", path), *real = path_canonical(full);
+    int hit = 0;
+    for (size_t i = 0; real && i < g_nclosed && !hit; i++)
+        hit = g_closed[i].holds != HOLDS_SETTINGS && g_closed[i].there && g_closed[i].real && path_is_within(real, g_closed[i].real);
+    pthread_mutex_unlock(&g_closed_mx);
+    free(real);
+    free(full);
+    return hit;
+}
+
+/* ---- commands that read stored keys ---- */
+
+typedef struct { char *path; dev_t dev; ino_t ino; int own; } KeyFile;
+typedef struct {
+    KeyFile f[8]; size_t n;
+    char *home, *dir[8]; size_t ndir;       /* where the line may be: it has a `cd` */
+    const char *line;                       /* without quotes and backslashes */
+} KeyLook;
+
+static const char *const NO_CONTENT[] = {       /* names and sizes at most */
+    "ls", "tree", "stat", "test", "[", "[[", "du", "df", "basename", "dirname", "realpath", "readlink", "echo", "printf",
+    "which", "type", "pwd", "mkdir", "rmdir", "rm", "chmod", "chown", "touch", "true", "false", NULL };
+static const char *const SHELLS[] = { "sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "su", "ssh", NULL };
+
+static void key_files(KeyLook *k) {
+    pthread_mutex_lock(&g_closed_mx);
+    closed_list();
+    k->home = path_canonical(*g_closed_home ? g_closed_home : "/");
+    for (size_t i = 0; i < g_nclosed && k->n < sizeof k->f / sizeof *k->f; i++) {
+        const Closed *c = &g_closed[i];
+        struct stat st;
+        int own = c->holds == HOLDS_KEYS, other = c->holds == HOLDS_SECRETS && c->real && !strcmp(path_base(c->real), ".credentials.json");
+        if ((!own && !other) || !c->real || stat(c->real, &st) != 0 || S_ISDIR(st.st_mode)) continue;
+        k->f[k->n++] = (KeyFile){ xstrdup(c->real), st.st_dev, st.st_ino, own };
+    }
+    pthread_mutex_unlock(&g_closed_mx);
+}
+
+static int is_key_file(const KeyLook *k, const char *path) {
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    for (size_t i = 0; i < k->n; i++) if (k->f[i].dev == st.st_dev && k->f[i].ino == st.st_ino) return 1;
+    return 0;
+}
+
+/* Is the folder of fdx in the text; is the name of a file, too? */
+static int folder_said(const char *text) {
+    return strstr(text, ".fdx") || strstr(text, "config/fdx") || strstr(text, "FDX_AUTH_FILE");
+}
+static int key_said(const KeyLook *k, const char *text) {
+    if (strstr(text, "FDX_AUTH_FILE") || (strstr(text, ".claude") && strstr(text, ".credentials.json"))) return 1;
+    if (!folder_said(text)) return 0;
+    for (size_t i = 0; i < k->n; i++) if (k->f[i].own && strstr(text, path_base(k->f[i].path))) return 1;
+    return 0;
+}
+
+/* One of the files is below the folder, and in no part of it that the command
+ * leaves out (--exclude-dir). */
+static int keys_under(const KeyLook *k, const char *folder, const ShellCmd *c) {
+    char *real = path_canonical(folder);
+    int hit = 0;
+    for (size_t i = 0; real && i < k->n && !hit; i++) {
+        if (!path_is_within(real, k->f[i].path)) continue;
+        hit = 1;
+        for (size_t w = 0; c && w < c->nw && hit; w++) {
+            if (strncmp(c->w[w].s, "--exclude-dir=", 14)) continue;
+            char *rest = xstrdup(k->f[i].path + strlen(real)), *save = NULL;
+            for (char *part = strtok_r(rest, "/", &save); part; part = strtok_r(NULL, "/", &save))
+                if (!fnmatch(c->w[w].s + 14, part, 0)) hit = 0;
+            free(rest);
+        }
+    }
+    free(real);
+    return hit;
+}
+
+/* ~ and $HOME at the start; NULL: something else in it is open. */
+static char *home_path(const KeyLook *k, const char *s) {
+    static const char *const AT[] = { "~", "$HOME", "${HOME}" };
+    const char *home = k->home ? k->home : "";
+    for (size_t i = 0; i < 3; i++) {
+        size_t n = strlen(AT[i]);
+        if (!strncmp(s, AT[i], n) && (!s[n] || s[n] == '/') && !strpbrk(s + n, "$`")) return xstrdupf("%s%s", home, s + n);
+    }
+    return strpbrk(s, "$`") ? NULL : xstrdup(s);
+}
+
+/* May this folder be read as a whole by the command c with the name `cmd`? */
+static int walks(const KeyLook *k, const ShellCmd *c, const char *cmd, int hands_on, int *here) {
+    static const char *const GREPS[] = { "grep", "egrep", "fgrep", "zgrep", NULL }, *const ALL[] = {
+        "mv", "tar", "bsdtar", "zip", "7z", "7za", "rsync", "cpio", "ditto", NULL }, *const FINDS[] = { "find", "fd", "fdfind", NULL };
+    int all = 0, u = 0, runs = 0, named = 0, sought = 0, no = 0, find = word_is(cmd, FINDS);
+    *here = 1;
+    for (size_t i = 1; i < c->nw; i++) {
+        const char *s = c->w[i].s;
+        if (word_is(cmd, GREPS)) all |= has_short(s, 'r') || has_short(s, 'R') || !strcmp(s, "--recursive") ||
+                                        !strcmp(s, "--dereference-recursive") || !strcmp(s, "--directories=recurse") || !strcmp(s, "recurse");
+        else if (!strcmp(cmd, "rg") || !strcmp(cmd, "ag")) {
+            if (s[0] == '-' && s[1] != '-') for (const char *p = s; *p; p++) u += *p == 'u';
+            all |= has_short(s, '.') || !strcmp(s, "--hidden") || !strcmp(s, "--unrestricted") || u > (cmd[0] == 'r');
+        } else if (!strcmp(cmd, "cp") || !strcmp(cmd, "scp")) {
+            all |= has_short(s, 'r') || has_short(s, 'R') || has_short(s, 'a') || !strcmp(s, "--recursive") || !strcmp(s, "--archive");
+            *here = 0;
+        } else if (!strcmp(cmd, "diff")) { all |= has_short(s, 'r') || !strcmp(s, "--recursive"); *here = 0; }
+        else if (!strcmp(cmd, "git")) { all |= !strcmp(s, "--no-index"); *here = 0; }
+        else if (find) {
+            runs |= shell_find_runs(s) || !strcmp(s, "-x") || !strcmp(s, "-X") || !strcmp(s, "--exec") || !strcmp(s, "--exec-batch");
+            no |= !strcmp(s, "!") || !strcmp(s, "-not");
+            if ((strcmp(s, "-name") && strcmp(s, "-iname")) || i + 1 >= c->nw) continue;
+            named = 1;
+            for (size_t f = 0; f < k->n; f++) {
+                char *copy = xstrdup(k->f[f].path), *save = NULL;
+                for (char *part = strtok_r(copy, "/", &save); part; part = strtok_r(NULL, "/", &save))
+                    sought |= !fnmatch(c->w[i + 1].s, part, 0) || !strcasecmp(c->w[i + 1].s, part) || strpbrk(c->w[i + 1].s, "$`") != NULL;
+                free(copy);
+            }
+        }
+    }
+    if (find) return (runs || hands_on) && (no || !named || sought);
+    if (word_is(cmd, ALL)) { *here = 0; return 1; }
+    return all;
+}
+
+/* What one word leads to: 1 a file with keys, or it may be one; *folder is set
+ * for a folder, and `all` says that everything in it is read. */
+static int leads_to_keys(KeyLook *k, const ShellCmd *c, const char *text, int all, int *folder) {
+    char *path = home_path(k, text);
+    if (!path) return folder_said(k->line) || key_said(k, k->line);
+    if (!*path) { free(path); return 0; }
+    int hit = 0, open = strpbrk(path, "*?[{") != NULL;
+    for (size_t d = 0; d < (path[0] == '/' ? 1 : k->ndir) && !hit; d++) {
+        char *full = path[0] == '/' ? xstrdup(path) : path_join(k->dir[d], path);
+        glob_t g;
+        int flags = 0;
+#ifdef GLOB_BRACE
+        flags |= GLOB_BRACE;
+#endif
+        int found = open && glob(full, flags, NULL, &g) == 0;
+        if (open && (strstr(path, "**") || strstr(k->line, "dotglob"))) {      /* at any depth, or hidden names too */
+            char *top = xstrndup(full, strcspn(full, "*?[{"));
+            char *slash = strrchr(top, '/');
+            if (slash) slash[slash == top] = 0;
+            hit = keys_under(k, *top ? top : "/", c);
+            free(top);
+        }
+        for (size_t i = 0; i < (found ? g.gl_pathc : 1) && !hit; i++) {
+            const char *one = found ? g.gl_pathv[i] : full;
+            hit = is_key_file(k, one);
+            if (hit || !fs_is_dir(one)) continue;
+            *folder = 1;
+            char *real = path_canonical(one), *own = path_join(k->home ? k->home : "/", ".fdx");
+            hit = keys_under(k, one, c) && (all || (real && path_is_within(own, real)));
+            free(real);
+            free(own);
+        }
+        if (found) globfree(&g);
+        free(full);
+    }
+    free(path);
+    return hit;
+}
+
+static int word_leads_to_keys(KeyLook *k, const ShellCmd *c, const char *s, int all, int *folder) {
+    if (leads_to_keys(k, c, s, all, folder)) return 1;
+    int none = 0;
+    if (!strncmp(s, "--exclude", 9)) return 0;
+    /* the value of an option: --file=x, if=x, @x, -fx */
+    for (const char *p = s; (p = strpbrk(p, "=@")); ) if (*++p && leads_to_keys(k, c, p, all, &none)) return 1;
+    size_t at = s[0] == '-' ? strcspn(s, "/~.$") : 0;
+    if (at > 1 && s[at] && leads_to_keys(k, c, s + at, all, &none)) return 1;
+    const char *url = strstr(s, "file://");
+    return url && leads_to_keys(k, c, url + 7, all, &none);
+}
+
+static int line_reads_keys(KeyLook *k, const char *line, int depth);
+
+static int command_reads_keys(KeyLook *k, const ShellCmd *c, int names, int hands_on, int depth) {
+    size_t at = shell_skip_wrappers(c, 1);
+    if (at >= c->nw) return 0;
+    ShellCmd own = *c;
+    own.w += at;
+    own.nw -= at;
+    const char *cmd = path_base(own.w[0].s);
+    int folder = 0, here;
+    if (!strcmp(cmd, "cd") || !strcmp(cmd, "pushd")) {
+        for (size_t i = 1; i < own.nw && k->ndir < sizeof k->dir / sizeof *k->dir; i++) {
+            char *to = home_path(k, own.w[i].s), *full = !to ? NULL : to[0] == '/' ? xstrdup(to) : path_join(k->dir[k->ndir - 1], to);
+            if (full && fs_is_dir(full)) k->dir[k->ndir++] = path_canonical(full);
+            free(full);
+            free(to);
+        }
+        return 0;
+    }
+    int quiet = word_is(cmd, NO_CONTENT);
+    if (quiet && !names) return 0;
+    int all = walks(k, &own, cmd, hands_on || names, &here) || (names && !strcmp(cmd, "ls"));
+    int search = !strcmp(cmd, "rg") || !strcmp(cmd, "ag") || (strlen(cmd) >= 4 && !strcmp(cmd + strlen(cmd) - 4, "grep"));
+    int speaks = search || !strcmp(cmd, "git") || !strcmp(cmd, "gh");        /* their words may be about the file */
+    int find = !strcmp(cmd, "find") || !strcmp(cmd, "fd") || !strcmp(cmd, "fdfind");
+    for (size_t i = 1; i < own.nw; i++) {
+        const char *s = own.w[i].s;
+        if (depth < 3 && word_is(cmd, SHELLS) && strpbrk(s, " \t\n;<")) {
+            size_t before = k->ndir;
+            int hit = line_reads_keys(k, s, depth + 1);
+            while (k->ndir > before) free(k->dir[--k->ndir]);
+            if (hit) return 1;
+        }
+        if (!speaks && !find && key_said(k, s)) return 1;
+        if (find && !all) { struct stat st; if (stat(s, &st) == 0 && S_ISDIR(st.st_mode)) folder = 1; continue; }
+        if (word_leads_to_keys(k, &own, s, all, &folder)) return 1;
+    }
+    for (size_t d = 0; all && here && !folder && d < k->ndir; d++) if (keys_under(k, k->dir[d], &own)) return 1;
+    return 0;
+}
+
+static int line_reads_keys(KeyLook *k, const char *line, int depth) {
+    const char *was = k->line;
+    char *plain = xstrdup(line), *to = plain;
+    for (const char *p = line; *p; p++) if (!strchr("\\'\"", *p)) *to++ = *p;
+    *to = 0;
+    k->line = plain;
+    ShellLine l;
+    shell_split(line, &l);
+    shell_expand(&l);
+    /* what one program finds another reads */
+    int names = strstr(plain, "xargs") || strstr(plain, "parallel") || strstr(plain, "mapfile") || strstr(plain, "readarray");
+    for (size_t i = 0; i < l.n; i++) for (size_t w = 0; w < l.c[i].nw && w < 3; w++) names |= !strcmp(l.c[i].w[w].s, "read");
+    int hands_on = strstr(plain, "$(") || strchr(plain, '`') || strstr(plain, "<("), hit = names && folder_said(plain), none = 0;
+    /* a here-document, a loop: not read word by word */
+    if (l.opaque && key_said(k, plain)) {
+        hit = !l.n;
+        for (size_t i = 0; i < l.n && !hit; i++) {
+            size_t at = shell_skip_wrappers(&l.c[i], 1);
+            hit = at < l.c[i].nw && !word_is(path_base(l.c[i].w[at].s), NO_CONTENT) && strcmp(l.c[i].w[at].s, "git");
+        }
+    }
+    for (size_t i = 0; i < l.n && !hit; i++) hit = command_reads_keys(k, &l.c[i], names, hands_on, depth);
+    for (size_t i = 0; i < l.nr && !hit; i++) hit = !l.r[i].write && word_leads_to_keys(k, NULL, l.r[i].s, 0, &none);
+    shell_line_free(&l);
+    free(plain);
+    k->line = was;
+    return hit;
+}
+
+int perm_command_reads_keys(const char *root, const char *command) {
+    if (!command || !*command) return 0;
+    KeyLook k;
+    memset(&k, 0, sizeof k);
+    key_files(&k);
+    int hit = 0;
+    if (k.n) {
+        char *top = path_canonical(root && *root ? root : ".");
+        k.dir[k.ndir++] = top ? top : xstrdup("/");
+        hit = line_reads_keys(&k, command, 0);
+    }
+    while (k.ndir) free(k.dir[--k.ndir]);
+    while (k.n) free(k.f[--k.n].path);
+    free(k.home);
     return hit;
 }
 

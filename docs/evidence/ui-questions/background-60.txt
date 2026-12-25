@@ -1,0 +1,32 @@
+────────────────────────────────────────────────────────────
+ Bash command (in the background)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ set -e
+ if true; then
+     echo   'three   blanks'
+ <0009>echo tab
+ fi
+ printf 'x<202E>y<200B>z<000D>'
+ make step00  # a longer line to see where it breaks: word
+↳word word word word word word word word word word word
+ make step01  # a longer line to see where it breaks: word
+↳word word word word word word word word word word word
+ make step02  # a longer line to see where it breaks: word
+↳word word word word word word word word word word word
+ make step03  # a longer line to see where it breaks: word
+↳word word word word word word word word word word word
+ make step04  # a longer line to see where it breaks: word
+↳word word word word word word word word word word word
+ make step05  # a longer line to see where it breaks: word
+↳word word word word word word word word word word word
+ … 29 more lines not shown here · PgUp/PgDn
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again this session
+   3. Yes, and don't ask again in this project
+   4. Yes, and switch to auto mode
+   5. No
+
+ Esc to cancel · Tab to amend

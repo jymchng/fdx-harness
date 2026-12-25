@@ -45,7 +45,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_taskboard / test_workspace / test_toolreg / test_approvals / test_orchestrator / test_subagents / test_engine_ipc | execution engine (subagents: spawn/wait, delegation depth, capability inheritance) |
 | test_permissions_engine | allow/ask/deny rules applied to real tool calls through the engine |
 | test_provider_retry | provider HTTP retry policy: 429/5xx retry-then-success, exhaustion, fail-fast 401, cancel during backoff, waits and time limits, answers that break off or never come (against the mock Messages API) |
-| test_auth | credential store: roundtrip, 0600/0700 permissions, atomic rewrites, provider validation, masking, remove, env > file precedence, malformed/expired JSON, OAuth exchange stub + token paste, and no secret in any captured CLI output |
+| test_auth | credential store: roundtrip, permissions, atomic rewrites, damaged files, taking over the file of an earlier fdx, the commands, masking, env > file precedence, OAuth exchange stub, and no secret in any captured CLI output |
 | test_memory | which instruction files are loaded, in which order, at the start or with a file that is used, their imports, rules with `paths:`, and what is held back and why |
 | test_automem | auto memory: where the notes are, what is written and refused, the limits, what of Claude Code is read |
 | test_goal | the state of `/goal`: counts, retries, check-ins |
@@ -77,6 +77,7 @@ python3 tests/pty_start.py [name…]       # start in a conversation, API key qu
 python3 tests/pty_command_line.py [name…]  # fdx "do this", -c/-r with a prompt, names, forks, models; no option is ignored (part of smoke)
 python3 tests/test_documented_settings.py [name…]  # keys and variables under Claude Code's names: address, token, headers, apiKeyHelper, proxy, screen, cleanup (part of mock-check)
 python3 tests/test_sandbox_run.py [name…]  # the sandbox in the real program: what runs where, who is asked, /sandbox (part of mock-check)
+python3 tests/pty_past_conversations.py [name…]  # the list of past conversations, names in worktrees, fdx purge (part of smoke)
 python3 tests/pty_resume_anywhere.py [name…]  # --resume ID from another folder, a worktree, a folder that is gone (part of smoke)
 python3 tests/pty_mcp_json.py [name…]  # the project's .mcp.json: approval, change, refusal, -p, trust (part of smoke)
 python3 tests/pty_schedule.py [name…]   # CronCreate, /loop and /tasks in the terminal; one test waits for the next minute, with its windows closed (part of smoke)

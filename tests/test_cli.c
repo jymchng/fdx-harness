@@ -228,7 +228,7 @@ static void test_commands(void) {
     CHECK(command("execution", "status", "deadbeef", "--json") == 2);
     CHECK(command("doctor", "--fix") == 2);
     CHECK(command("trust", "grant", "--all") == 2);
-    CHECK(command("auth", "set", "gw", "--kee=x") == 2 && !strstr(said, "=x"));
+    CHECK(command("mcp", "add", "gw", "--evn=x") == 2 && !strstr(said, "=x"));
     CHECK(command("session", "create", "--task") == 2 && strstr(said, "value is missing"));
     CHECK(command("session", "create", "--json=1") == 2);
     CHECK(command("session", "create", "--task=a b", "--json") == 0 && out_n == 5 &&

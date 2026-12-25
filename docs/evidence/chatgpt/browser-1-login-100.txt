@@ -1,0 +1,11 @@
+Opening your browser to sign in to ChatGPT…
+If it did not open, visit:
+
+  https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann&code_challenge=xmN9y
+IrLkrCqxsTEQwyy7kxbRkMDyFKNyjPMqDed78Q&code_challenge_method=S256&codex_cli_simplified_flow=true&id_
+token_add_organizations=true&redirect_uri=http%3A%2F%2Flocalhost%3A36705%2Fauth%2Fcallback&response_
+type=code&scope=openid%20profile%20email%20offline_access&state=uURDEOpNv91RlCsWho5ulms8
+
+✓ Signed in as person@example.invalid (plus plan).
+Start with: fdx
+$

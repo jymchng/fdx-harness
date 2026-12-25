@@ -1,0 +1,28 @@
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Resume a conversation           3 saved in all worktrees
+
+    session-4c1a5065  /tmp/demo/tree · side
+      Tests for the login form             just now · 2 msgs
+    session-643ff273  /tmp/demo/proj · trunk
+      Old attempt               archived · just now · 2 msgs
+  ❯ session-f3eb49a8  /tmp/demo/proj · trunk
+      Repair the login form                just now · 2 msgs
+
+
+
+
+
+
+
+
+
+
+
+
+  ⎿ ANSWER to e login form forgets the e-mail address.
+
+enter resume · space show · ctrl+r rename · ctrl+e archive
+ctrl+s hide archived · ctrl+a all projects
+ctrl+w this worktree · ctrl+b this branch
+
+  type to search · tab agents view · esc cancel

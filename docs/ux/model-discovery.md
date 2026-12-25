@@ -31,7 +31,7 @@ behave like real environment variables.
   otherwise the catalog default for the provider.
 - Credential: the same resolution as the chat runtime
   (`src/auth.c`: environment variable, then
-  `~/.fdx/auth/credentials.json`). The header follows the dialect:
+  `~/.fdx/auth.json`). The header follows the dialect:
   `x-api-key: <key>` for Anthropic, `authorization: Bearer <key>` otherwise.
   The header is written to curl through stdin, never argv.
 - Transport: the host `curl` binary with `--max-time` (5 seconds by default),

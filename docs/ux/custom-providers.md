@@ -11,7 +11,7 @@ the ones in the catalog.
 
 ## Provider ids
 
-`fdx auth set|login|list|remove` accept any provider id. The id is trimmed,
+`fdx auth login` and `logout` accept any provider id. The id is trimmed,
 lowercased and validated as a slug:
 
 ```
@@ -23,10 +23,10 @@ lowercased and validated as a slug:
 warning, never rejected:
 
 ```
-$ fdx auth set GW
+$ fdx auth login GW
 warning: provider 'gw' is not in the model catalog; storing the credential anyway
-API key: ****
-stored gw API key sk-****abcd
+API key for gw:
+✓ Stored key sk-…abcd for gw in ~/.fdx/auth.json
 ```
 
 ## Settings schema
@@ -61,7 +61,8 @@ dialect = "anthropic"
 api_key_env = "GW_API_KEY"
 ```
 
-- `dialect` is `"anthropic"` or `"openai"` (empty/absent means auto).
+- `dialect` is `"anthropic"`, `"openai"` or `"codex"` (the Responses API as a
+  ChatGPT subscription speaks it); empty/absent means auto.
 - `apiKeyEnv` names the environment variable that holds the key.
 - `providers.<id>` defines a provider once: `baseUrl`, `dialect`,
   `apiKeyEnv` and a `models` list. When `<id>` is the selected provider, its
@@ -92,13 +93,12 @@ the catalog unless `dialect` says otherwise.
 2. The catalog entry's key env (`ANTHROPIC_API_KEY`, `XAI_API_KEY`, ...).
 3. `<PROVIDER>_API_KEY`, uppercased with non-alphanumerics replaced by `_`
    (`gw` -> `GW_API_KEY`, `my-gateway` -> `MY_GATEWAY_API_KEY`).
-4. `~/.fdx/auth/credentials.json[provider]` (`api_key`, else
-   `access_token`).
+4. What `fdx auth login` stored in `~/.fdx/auth.json`.
 
 Empty environment values are skipped. The key is sent as `x-api-key` for the
 Anthropic dialect and `authorization: Bearer` for the OpenAI dialect. It is
-never printed: the prompt and listings show `****` or a masked form such as
-`sk-****abcd`.
+never printed: the prompt shows nothing, and listings show a masked form such as
+`sk-ant-…abcd`.
 
 ## Examples
 
@@ -119,7 +119,7 @@ The gateway exposes `POST <base>/v1/messages` and takes the key in
 
 ```bash
 export GW_API_KEY=...
-fdx auth set gw        # optional: store it instead of the env var
+fdx auth login gw        # optional: store it instead of the env var
 ```
 
 ### OpenAI-compatible gateway

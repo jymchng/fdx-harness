@@ -825,6 +825,18 @@ void engine_terms_save(Engine *e) {
     pthread_mutex_unlock(&p->mx);
 }
 
+/* Bounds the retained stream (PRD 18): the newest ones stay. */
+static void trim_events(EPersist *p, const char *key) {
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(p->db, "DELETE FROM engine_events WHERE session_id=?1 AND seq <="
+                           " (SELECT MAX(seq) FROM engine_events WHERE session_id=?1) - ?2;", -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(st, 1, key, -1, SQLITE_STATIC);
+        sqlite3_bind_int(st, 2, ENGINE_EVENTS_KEEP);
+        if (sqlite3_step(st) != SQLITE_DONE) log_msg(LOG_WARN, "engine db: old events are not removed: %s", sqlite3_errmsg(p->db));
+    }
+    sqlite3_finalize(st);
+}
+
 /* One line about what is back after a long time, or did not come back */
 static char *old_line(Engine *e, const Sb *left) {
     Sb b, back;
@@ -859,6 +871,9 @@ int epersist_load(Engine *e) {
     pthread_mutex_lock(&p->mx);
     char *json = snapshot_read(p, p->session_id, NULL, &old_state);
     char *terms = snapshot_read(p, key, NULL, &old_terms);
+    trim_events(p, p->session_id);
+    snprintf(key, sizeof key, "%s/before", p->session_id);
+    trim_events(p, key);
     pthread_mutex_unlock(&p->mx);
     JVal *v = json ? j_parse(json, strlen(json)) : NULL;
     int restored = v ? engine_state_apply(e, v, old_state ? &left : NULL) : 0;
@@ -893,11 +908,7 @@ void epersist_log_event(EPersist *p, long seq, const char *event, const char *js
         sqlite3_step(st);
         sqlite3_finalize(st);
     }
-    /* bound the retained stream (PRD 18) */
-    sqlite3_exec(p->db,
-        "DELETE FROM engine_events WHERE session_id=?1 AND seq <= "
-        "((SELECT MAX(seq) FROM engine_events WHERE session_id=?1) - 4096);",
-        NULL, NULL, NULL);
+    if (seq % 64 == 0) trim_events(p, p->session_id);
     pthread_mutex_unlock(&p->mx);
 }
 

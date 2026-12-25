@@ -1,0 +1,34 @@
+Successfully logged out from your OnlyBash account.
+You were not signed in on this computer.
+fdx: login takes no name or key. For the key of a model provider: fdx auth login PROVIDER
+
+Usage:
+  fdx login                Sign in to your OnlyBash account with Google or GitHub, in the browser
+      --no-browser         only print the address, for a browser on any computer;
+                           paste the code that its page shows
+  fdx logout               Sign out on this computer
+  fdx setup-token          Make a token for scripts and CI, valid for a year. It is printed once and
+                           not stored; set it as FDX_LOGIN_TOKEN
+
+The account is optional: fdx works the same without it. The login is kept in the file of
+`fdx auth` (mode 0600). For the key of a model provider: fdx auth login PROVIDER
+$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
