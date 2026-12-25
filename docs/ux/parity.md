@@ -352,7 +352,7 @@ A `#` at the start of a message is fdx's own: a note for the session.
 | Ctrl+C, Ctrl+D | partly | interrupt, clear, leave; the last Ctrl+C ends the session, Ctrl+D twice leaves it running (`src/app.c:5236`) |
 | Ctrl+L, Ctrl+O, Ctrl+R, Ctrl+S, Ctrl+Z | same | `src/app.c:5200`, `tests/pty_suspend.py` |
 | Ctrl+G | same | the prompt in the editor, in the hub too; `tests/pty_keys.py` editor |
-| Ctrl+B | same | the running command, or the wait for an agent, goes to the background and the turn goes on; `tests/pty_keys.py` background_command, background_wait. A command that ends there is not announced to the model |
+| Ctrl+B | same | the running command, or the wait for an agent, goes to the background and the turn goes on; `tests/pty_keys.py` background_command, background_wait. The model hears of the end of a command as well, `test_background` |
 | Ctrl+T | same | the task list, up to five of them, `/todos` shows all; the board of agents is `/tasks`; `tests/pty_tasks.py` |
 | Ctrl+V for an image | partly | with `wl-paste`, `xclip` or `osascript`, else it names the package; in a session, not yet in the Agents Hub; `docs/evidence/card-375` (macOS and Wayland not run) |
 | Ctrl+X Ctrl+E | same | `src/keymap.c`, `test_keymap` |

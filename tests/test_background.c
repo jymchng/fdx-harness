@@ -92,6 +92,42 @@ static char *told(ProcMgr *pm, int settled, char **shown) {
     return NULL;
 }
 
+/* The end of a command is told once, to the agent that started it. */
+static void test_end_told(void) {
+    ProcMgr *pm = pm_new();
+    char err[256] = "", *shown = NULL, *none = NULL;
+    int id = pm_start(pm, "/tmp", "echo out; exit 4", "lead", err, sizeof err);
+    int quiet = pm_start(pm, "/tmp", "true", "lead", err, sizeof err);      /* nobody asked for this one */
+    pm_tell_end(pm, id, 1);
+    char *t = told(pm, 1, &shown);
+    CHECK(t && strstr(t, "`echo out; exit 4`: this command has ended with exit code 4. BashOutput shows"));
+    CHECK(shown && !strcmp(shown, "Background command `echo out; exit 4` ended, exit 4"));
+    free(t); free(shown);
+    for (int i = 0; i < 100 && pm_running_count(pm); i++) { pm_pump(pm); msleep(20); }
+    CHECK(quiet > 0 && pm_watch_take(pm, "lead", 0, &none) == NULL);
+    /* its output is closed long before it ends */
+    id = pm_start(pm, "/tmp", "exec >&- 2>&-; sleep 0.5", "lead", err, sizeof err);
+    pm_tell_end(pm, id, 1);
+    t = told(pm, 1, &shown);
+    CHECK(t && strstr(t, "exit code 0. It wrote nothing") && pm_running_count(pm) == 0);
+    free(t); free(shown);
+    /* stopped by the user in /tasks */
+    id = pm_start(pm, "/tmp", "sleep 60", "lead", err, sizeof err);
+    pm_tell_end(pm, id, 1);
+    CHECK(pm_stop(pm, id) == 0 && pm_watch_take(pm, "coder", 0, &none) == NULL);
+    t = pm_watch_take(pm, "lead", 0, &shown);
+    CHECK(t && strstr(t, "the user stopped this command") && strstr(shown, "was stopped"));
+    free(t); free(shown);
+    /* ends that nobody hears of do not take the places away */
+    for (int i = 0; i < 40; i++) {
+        id = pm_start(pm, "/tmp", "true", "gone", err, sizeof err);
+        CHECK(id > 0);
+        pm_tell_end(pm, id, 1);
+        for (int k = 0; k < 100 && pm_running_count(pm); k++) { pm_pump(pm); msleep(5); }
+    }
+    pm_free(pm);
+}
+
 static void test_watch(void) {
     ProcMgr *pm = pm_new();
     char err[256] = "", *shown = NULL;
@@ -333,6 +369,7 @@ static void test_task_view(void) {
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     test_procmgr_lifecycle();
+    test_end_told();
     test_watch();
     test_terminal_tools();
     test_task_view();
