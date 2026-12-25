@@ -45,6 +45,7 @@
 #include "../shellwords.h"
 #include "prompt_cache.h"
 #include "provider_registry.h"
+#include "tasks.h"
 #include "tool_schema.h"
 
 #include <ctype.h>
@@ -523,6 +524,10 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "wait_agent")) { *cls = PC_READ; *verb = "Waited"; *title = "Wait for subagent"; *single_line = 1; }
     else if (!strcmp(name, "stop_agent")) { *cls = PC_READ; *verb = "Stopped"; *title = "Stop subagent"; *single_line = 1; }
     else if (!strcmp(name, "todo.write")) { *cls = PC_READ; *verb = "Updated"; *title = "Todo list"; *single_line = 1; }
+    else if (!strcmp(name, "TaskCreate")) { *cls = PC_READ; *verb = "Created"; *title = "Task"; *single_line = 1; }
+    else if (!strcmp(name, "TaskUpdate")) { *cls = PC_READ; *verb = "Updated"; *title = "Task"; *single_line = 1; }
+    else if (tasks_tool(name)) { *cls = PC_READ; *verb = "Read"; *title = "Tasks"; *single_line = 1; }
+    else if (!strcmp(name, "EnterPlanMode")) { *cls = PC_READ; *verb = "Entered"; *title = "Enter plan mode"; *single_line = 1; }
     else if (!strcmp(name, "AskUserQuestion")) { *cls = PC_READ; *verb = "Asked"; *title = "User question"; *single_line = 1; }
     else if (!strcmp(name, "EnterWorktree")) { *cls = PC_READ; *verb = "Entered"; *title = "Enter worktree"; *single_line = 1; }
     else if (!strcmp(name, "ExitWorktree")) { *cls = PC_READ; *verb = "Left"; *title = "Leave worktree"; *single_line = 1; }
@@ -727,6 +732,16 @@ static int plan_refuse(EngCtx *c, const char *name, const char *p,
     return 0;
 }
 
+/* The session's mode, changed by a tool: kept, and told to every terminal. */
+static void mode_by_tool(AgentMgr *m, AgentMode mode) {
+    mgr_set_mode(m, mode);
+    if (!m->eng) return;
+    engine_terms_save(m->eng);
+    JVal *pl = j_obj();
+    j_obj_set(pl, "mode", j_str(agent_mode_str(mode)));
+    engev_post(m->eng, "session.mode_changed", pl);
+}
+
 /* ExitPlanMode: present the plan through the ordinary approval channel with
  * kind "plan". Approval leaves plan mode (accept edits / manual); rejection
  * keeps planning and hands the user's comment back to the model. */
@@ -788,8 +803,7 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
             eng_unlock(a);
         } else {
             if (a->own_mode == AGM_PLAN) a->own_mode = -1;
-            mgr_set_mode(c->mgr, next);
-            if (c->mgr->eng) engine_terms_save(c->mgr->eng);
+            mode_by_tool(c->mgr, next);
         }
         Sb s; sb_init(&s);
         sb_addf(&s, "Plan approved; proceeding in %s mode.", agent_mode_str(next));
@@ -819,6 +833,43 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
     ev_post(EV_ACT, a->id);
     free(comment);
     free(parsed);
+    return a->cancel ? -2 : 0;
+}
+
+/* EnterPlanMode: the model proposes it, the person decides. */
+static int eng_enter_plan_tool(EngCtx *c, PermDecision pd, char **out, size_t *outlen, int *fail) {
+    Agent *a = c->a;
+    char *feedback = NULL;
+    const char *no = !is_lead(c) ? "Only the main agent of a session can enter plan mode."
+                   : c->cfg->print_mode || c->cfg->perm_deny_prompts ? "Nobody is there to approve a plan. Go on without plan mode."
+                   : agent_plan_mode(a) ? "Plan mode is on already. Present your plan with ExitPlanMode." : NULL;
+    if (no) {
+        *fail = 1;
+        *out = xstrdup(no);
+    } else if (pd != PERM_ALLOW &&
+               !request_approval(c, "EnterPlanMode", "Enter plan mode?", "",
+                                 "The agent wants to look around and write a plan first. It changes no files until you approve "
+                                 "the plan.", NULL, 0, 1, NULL, &feedback)) {
+        *fail = 0;                       /* the question was put; that is what the tool does */
+        *out = xstrdupf("The user does not want plan mode. Go on without it.%s%s", feedback && *feedback ? "\nUser note: " : "",
+                        feedback ? feedback : "");
+    } else {
+        *fail = 0;
+        mode_by_tool(c->mgr, AGM_PLAN);
+        *out = xstrdup("Plan mode is on. Only read now: look at what matters, weigh the ways to do it, and present your plan "
+                       "with ExitPlanMode. Change nothing before it is approved.");
+    }
+    free(feedback);
+    c->ran_from = now_ms();
+    *outlen = strlen(*out);
+    record_tool_call(c, "EnterPlanMode", "", *fail ? TI_FAILED : TI_OK, *out);
+    if (!no) {
+        eng_lock(a);
+        Msg *m = conv_add_activity(&a->conv, a->mode == AGM_PLAN ? "Entered plan mode" : "Plan mode declined", NULL, ACT_DONE);
+        eng_unlock(a);
+        storage_note_activity(a, m);
+        ev_post(EV_ACT, a->id);
+    }
     return a->cancel ? -2 : 0;
 }
 
@@ -1038,6 +1089,70 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
     return 0;
 }
 
+/* The list is another now: kept, and told to those who look at it. Takes dump. */
+static void todos_store(Engine *e, char *dump) {
+    pthread_mutex_lock(&e->todos_mx);
+    free(e->todos_json);
+    e->todos_json = dump;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "todos", j_parse(dump, strlen(dump)));
+    pthread_mutex_unlock(&e->todos_mx);
+    engev_post(e, "todo.updated", pl);
+    engine_terms_save(e);
+}
+
+static JVal *todos_list(Engine *e) {
+    pthread_mutex_lock(&e->todos_mx);
+    JVal *list = e->todos_json ? j_parse(e->todos_json, strlen(e->todos_json)) : NULL;
+    pthread_mutex_unlock(&e->todos_mx);
+    if (list && list->t == J_ARR) return list;
+    j_free(list);
+    return j_arr();
+}
+
+/* A TaskCreated or TaskCompleted hook, which can say no: its reason, or NULL. */
+static char *task_hook(EngCtx *c, HookEvent ev, const JVal *task) {
+    AgentHook h;
+    char *no = NULL;
+    if (!agent_hook_begin(&h, c->mgr, c->a, ev, NULL)) return NULL;
+    agent_hook_str(&h, "task_id", j_as_str(j_obj_get(task, "id"), ""));
+    agent_hook_str(&h, "task_subject", j_as_str(j_obj_get(task, "content"), ""));
+    const char *desc = j_as_str(j_obj_get(task, "description"), "");
+    if (*desc) agent_hook_str(&h, "task_description", desc);
+    if (agent_hook_fire(&h)) no = xstrdup(h.o.reason && *h.o.reason ? h.o.reason : "A hook refused it.");
+    agent_hook_end(&h);
+    return no;
+}
+
+/* TaskCreate, TaskGet, TaskList, TaskUpdate. They run one at a time; nothing is
+ * stored before the hook has agreed. */
+static int eng_task_tool(EngCtx *c, const char *name, const char *args, char **out, size_t *outlen, int *fail) {
+    static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;
+    Engine *e = c->a->mgr->eng;
+    JVal *in = args && *args ? j_parse(args, strlen(args)) : NULL;
+    pthread_mutex_lock(&one);
+    JVal *list = e ? todos_list(e) : j_arr();
+    TaskResult r = tasks_call(list, name, in);
+    char *no = r.created ? task_hook(c, HOOK_TASK_CREATED, r.created) : r.completed ? task_hook(c, HOOK_TASK_COMPLETED, r.completed) : NULL;
+    if (no) {
+        free(r.said);
+        r.said = no;
+        r.failed = 1;
+    } else if (r.changed && e) {
+        char *dump = j_dump(list);
+        if (dump) todos_store(e, dump);
+    }
+    pthread_mutex_unlock(&one);
+    j_free(list);
+    j_free(in);
+    *out = r.said;
+    *outlen = strlen(*out);
+    *fail = r.failed;
+    record_tool_call(c, name, args ? args : "", r.failed ? TI_FAILED : TI_OK, *out);
+    if (r.failed) note_fail(c, name, args);
+    return 0;
+}
+
 /* TodoWrite: keep the model's checklist as validated JSON on the engine.
  * Touches no files: only a permission rule stops it or asks. */
 static int eng_todo_tool(EngCtx *c, const char *args, char **out, size_t *outlen, int *fail) {
@@ -1073,14 +1188,8 @@ static int eng_todo_tool(EngCtx *c, const char *args, char **out, size_t *outlen
     j_free(clean);
     j_free(in);
     Engine *e = c->a->mgr->eng;
-    if (e && dump) {
-        pthread_mutex_lock(&e->todos_mx);
-        free(e->todos_json);
-        e->todos_json = xstrdup(dump);
-        pthread_mutex_unlock(&e->todos_mx);
-        engine_terms_save(e);
-    }
-    free(dump);
+    if (e && dump) todos_store(e, dump);
+    else free(dump);
     *out = xstrdupf("Todo list updated (%d item%s).", count, count == 1 ? "" : "s");
     *outlen = strlen(*out);
     record_tool_call(c, "todo.write", args ? args : "", TI_OK, *out);
@@ -1243,7 +1352,7 @@ static int eng_offered(void *ud, const char *tool) {
     if (!d) return 1;
     if (!is_lead(c)) {
         /* what no subagent gets, also when its kind lists it */
-        if (!strcasecmp(tool, "AskUserQuestion")) return 0;
+        if (!strcasecmp(tool, "AskUserQuestion") || !strcasecmp(tool, "EnterPlanMode")) return 0;
         if (!strcasecmp(tool, "ExitPlanMode") && d->mode != AGM_PLAN) return 0;
         if (!strcasecmp(tool, "Agent") && c->a->delegation_depth >= c->cfg->agents_max_delegation_depth) return 0;
     } else if (!strcmp(tool, STRUCTURED_OUTPUT)) {
@@ -2053,13 +2162,16 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     int todo = !strcmp(name, "todo.write"), skill = !strcmp(name, "Skill");
     int question = !strcmp(name, "AskUserQuestion");
     int plan = !strcmp(name, "ExitPlanMode");   /* outside plan mode it says so */
-    if (todo || skill || question || plan) {
+    int task = tasks_tool(name), enter_plan = !strcmp(name, "EnterPlanMode");
+    if (todo || skill || question || plan || task || enter_plan) {
         if (pd == PERM_DENY) return rule_refused(c, name, title, p, out, outlen, fail);
         char *feedback = NULL;
-        if (pd == PERM_ASK && (todo || skill) && !rule_asks(c, name, title, p, &feedback))
+        if (pd == PERM_ASK && (todo || skill || task) && !rule_asks(c, name, title, p, &feedback))
             return user_refused(c, name, title, p, feedback, out, outlen, fail);
         free(feedback);
         if (todo) return eng_todo_tool(c, p, out, outlen, fail);
+        if (task) return eng_task_tool(c, name, p, out, outlen, fail);
+        if (enter_plan) return eng_enter_plan_tool(c, pd, out, outlen, fail);
         if (skill) return eng_skill_tool(c, p, out, outlen, fail);
         if (question) return eng_question_tool(c, p, out, outlen, fail);
         return eng_plan_tool(c, p, out, outlen, fail);

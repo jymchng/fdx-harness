@@ -193,6 +193,17 @@ static JVal *runtime_rules(const PermRuleSet *set) {
     return arr;
 }
 
+/* The task list, as an array. */
+static JVal *todos_payload(FdxSession *s) {
+    JVal *arr = NULL;
+    if (s->eng) {
+        pthread_mutex_lock(&s->eng->todos_mx);
+        if (s->eng->todos_json) arr = j_parse(s->eng->todos_json, strlen(s->eng->todos_json));
+        pthread_mutex_unlock(&s->eng->todos_mx);
+    }
+    return arr ? arr : j_arr();
+}
+
 static void terms_fill(FdxSession *s, JVal *o) {
     j_obj_set(o, "provider", j_str(s->cfg.provider));
     j_obj_set(o, "model", j_str(s->cfg.default_model));
@@ -400,6 +411,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     JVal *resp = j_obj();
 
     if (!strcmp(method, "system.hello")) {
+        j_obj_set(resp, "todos", todos_payload(s));
         const char *want = j_as_str(j_obj_get(pl, "role"), "observer");
         pthread_mutex_lock(&s->mx);
         if (!strcmp(want, "controller") && s->controller_cid < 0) {
@@ -1353,15 +1365,8 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
 
     } else if (!strcmp(method, "todo.list")) {
         j_free(resp);
-        pthread_mutex_lock(&s->eng->todos_mx);
-        JVal *arr = NULL;
-        if (s->eng->todos_json)
-            arr = j_parse(s->eng->todos_json, strlen(s->eng->todos_json));
-        pthread_mutex_unlock(&s->eng->todos_mx);
-        if (!arr) arr = j_arr();
-        JVal *o = j_obj();
-        j_obj_set(o, "todos", arr);
-        resp = o;
+        resp = j_obj();
+        j_obj_set(resp, "todos", todos_payload(s));
 
     } else if (!strcmp(method, "review.list")) {
         j_free(resp);

@@ -230,6 +230,33 @@ static void draw_welcome(App *ap, int y0, int rows) {
 }
 
 /* working status row: spinner + verb + elapsed + interrupt hint */
+/* The task list under the conversation (Ctrl+T): a line that counts and up to
+ * five tasks. 0 rows when it is closed, empty, or the window is too low. */
+#define TASKS_SHOWN 5
+static int task_rows(App *ap) {
+    size_t n = ap->cur ? j_arr_len(ap->cur->todos) : 0;
+    if (!ap->tasks_open || ap->state != ST_CONVERSATION || !n || term_h() < 16) return 0;
+    return 1 + (int)(n < TASKS_SHOWN ? n : TASKS_SHOWN);
+}
+
+static void draw_task_rows(App *ap, int y) {
+    const JVal *todos = ap->cur->todos;
+    size_t pick[TASKS_SHOWN], n = ux_todo_pick(todos, TASKS_SHOWN, pick), all = j_arr_len(todos), done = 0;
+    for (size_t i = 0; i < all; i++)
+        done += !strcmp(j_as_str(j_obj_get(j_arr_get(todos, i), "status"), ""), "completed");
+    char head[120];
+    snprintf(head, sizeof head, all > n ? "Tasks · %zu of %zu done · /todos shows all · ctrl+t hides"
+                                        : "Tasks · %zu of %zu done · ctrl+t hides", done, all);
+    put_text(2, y++, head, FG_GRAY, AT_DIM, term_w() - 3);
+    for (size_t i = 0; i < n; i++) {
+        const char *status = j_as_str(j_obj_get(j_arr_get(todos, pick[i]), "status"), "");
+        int over = !strcmp(status, "completed"), now = !strcmp(status, "in_progress");
+        char *line = ux_todo_line(todos, pick[i]);
+        put_text(2, y++, line, over ? FG_GRAY : now ? ux_color(UXC_ACCENT) : FG_DEFAULT, over ? AT_DIM : 0, term_w() - 3);
+        free(line);
+    }
+}
+
 static void draw_status_row(App *ap, int y) {
     int W = term_w();
     char line[256];
@@ -952,7 +979,7 @@ static void draw_help(App *ap, int y0, int rows) {
         { "Ctrl+D",          "exit (press twice)" },
         { "Ctrl+O",          "transcript viewer (full detail)" },
         { "Ctrl+R",          "search prompt history" },
-        { "Ctrl+T",          "task board" },
+        { "Ctrl+T",          "show / hide the task list" },
         { "Ctrl+G",          "Agents Hub" },
         { "Ctrl+L",          "redraw screen" },
         { "Ctrl+S",          "stash / restore the prompt" },
@@ -2688,7 +2715,7 @@ static void draw_approval(App *ap, int y0, int rows) {
 
     int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title);
     UxPermOption opts[UX_PERM_OPTION_COUNT];
-    int nopts = ux_perm_options(is_exec && t->appr_no_auto ? 2 : is_exec, opts);
+    int nopts = ux_perm_options(!strcmp(t->appr_tool ? t->appr_tool : "", "EnterPlanMode") ? 3 : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
     for (int i = 0; i < 8; i++) ap->appr_opt_y[i] = -1;
     for (int i = 0; i < nopts && y < ymax - 2; i++) {
         ap->appr_opt_y[i] = y;
@@ -3157,6 +3184,7 @@ void ui_render(App *ap) {
     int footer = 1 + status;
     int input_rows = ui_input_rows(ap);
     int working = session_working(ap) && ap->state == ST_CONVERSATION;
+    int tasks = task_rows(ap);
     int status_rows = working ? 1 : 0;
     int header = (ap->state == ST_CONVERSATION && ap->cur && ap->cur->conv.n > 0)
                  ? 0 : ui_header_rows(ap);
@@ -3186,10 +3214,11 @@ void ui_render(App *ap) {
 
     if (ap->state == ST_CONVERSATION) {
         if (ap->cur && ap->cur->conv.n == 0)
-            draw_welcome(ap, header, conv_rows - status_rows);
+            draw_welcome(ap, header, conv_rows - status_rows - tasks);
         else
-            draw_conversation(ap, header, conv_rows - status_rows);
-        if (working) draw_status_row(ap, header + conv_rows - status_rows);
+            draw_conversation(ap, header, conv_rows - status_rows - tasks);
+        if (working) draw_status_row(ap, header + conv_rows - status_rows - tasks);
+        if (tasks) draw_task_rows(ap, header + conv_rows - tasks);
         /* menu overlays the conversation; the input stays anchored between
          * its two rules (measured: Claude Code never moves the input) */
         draw_popup(ap, header + conv_rows);

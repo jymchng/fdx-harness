@@ -286,7 +286,8 @@ static const struct { const char *model, *name; } TOOLS[] = {
     { "TaskStop", "TaskStop" }, { "Agent", "Agent" }, { "Task", "Agent" }, { "spawn_agent", "Agent" },
     { "TaskOutput", "TaskOutput" }, { "wait_agent", "TaskOutput" }, { "WebFetch", "WebFetch" },
     { "WebSearch", "WebSearch" }, { "Skill", "Skill" }, { "AskUserQuestion", "AskUserQuestion" },
-    { "ExitPlanMode", "ExitPlanMode" },
+    { "ExitPlanMode", "ExitPlanMode" }, { "EnterPlanMode", "EnterPlanMode" }, { "TaskCreate", "TaskCreate" },
+    { "TaskGet", "TaskGet" }, { "TaskList", "TaskList" }, { "TaskUpdate", "TaskUpdate" },
     { "EnterWorktree", "EnterWorktree" }, { "ExitWorktree", "ExitWorktree" }, { NULL, NULL }
 };
 

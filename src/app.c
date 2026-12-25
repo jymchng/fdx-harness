@@ -355,6 +355,20 @@ static TuiSession *hub_selected(App *ap) {
     return row->header ? NULL : row->sess;
 }
 
+/* Is the task list open? Kept over the sessions: a file that is there or not. */
+static void tasks_view(App *ap, int open) {
+    char *home = fs_home_dir(), *dir = path_join(home, ".local/state/fdx"), *path = path_join(dir, "tasks-open");
+    if (open < 0) ap->tasks_open = access(path, F_OK) == 0;
+    else {
+        ap->tasks_open = open;
+        if (!open) unlink(path);
+        else if (fs_mkdir_p(dir) == 0) (void)fs_write_file(path, "", 0);
+    }
+    free(path);
+    free(dir);
+    free(home);
+}
+
 /* Enter the hub on a session when one is visible, never on a section header
  * (headers are selectable, but only after the user moves onto them). */
 static void hub_enter(App *ap) {
@@ -1234,6 +1248,16 @@ static void app_index_files(App *ap) {
     if (ap->files) return;
     snprintf(ap->files_place, sizeof ap->files_place, "%s", app_place(ap));
     ap->files = fileindex_new(ap->files_place, FILEINDEX_MAX_FILES, files_indexed, NULL);
+}
+
+/* The mode changed by a tool of the agent or in another terminal. */
+static void app_follow_mode(App *ap) {
+    TuiSession *t = ap->cur;
+    if (!t || !t->mode_moved) return;
+    t->mode_moved = 0;
+    int mode = ux_mode_from_name(t->mode);
+    if (mode >= 0) ap->mode = (UxMode)mode;
+    ap->dirty = 1;
 }
 
 /* The session went into a worktree or left it: `!` commands and @ go along. */
@@ -6145,14 +6169,10 @@ static void dispatch_conversation(App *ap, Key *k) {
             ap->dirty = 1;
             return;
         case CTRL_KEY('r'): search_start(ap); return;
-        case CTRL_KEY('t'): {
-            j_free(ap->team);
-            ap->team = tui_team_fetch(ap->cur);
-        team_refresh_view(ap);
-            ap->team_sel = 0;
-            ap->state = ST_TEAM;
+        case CTRL_KEY('t'):
+            tasks_view(ap, !ap->tasks_open);
+            ap->dirty = 1;
             return;
-        }
         case CTRL_KEY('l'): term_clear_screen(); return;
         case CTRL_KEY('s'):
             /* stash/restore prompt */
@@ -9487,7 +9507,8 @@ static void dispatch(App *ap, Key *k) {
             int is_question = t && !strcmp(t->appr_kind, "question");
             int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title);
             UxPermOption opts[UX_PERM_OPTION_COUNT];
-            int nopts = is_plan ? 3 : ux_perm_options(is_exec && t->appr_no_auto ? 2 : is_exec, opts);
+            int nopts = is_plan ? 3 : ux_perm_options(t && t->appr_tool && !strcmp(t->appr_tool, "EnterPlanMode") ? 3
+                                                          : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
             /* Tab opens/closes the comment field (Claude Code approval UX) */
             if (ap->appr_comment_open) {
                 switch (k->code) {
@@ -9822,6 +9843,7 @@ TuiSession *sel = NULL;
 }
 
 int app_run(App *ap) {
+    tasks_view(ap, -1);
     app_screen_settings(ap);
     app_cleanup(ap);
     skills_load(ap);
@@ -9834,6 +9856,7 @@ int app_run(App *ap) {
         Ev e;
         shell_jobs_poll(ap);
         app_follow_tree(ap);
+        app_follow_mode(ap);
         continue_from_command_line(ap);
         while (ev_poll(&e)) {
             if (e.type == EV_SESS_CREATED) finish_session_create(ap);

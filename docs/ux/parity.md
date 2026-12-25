@@ -215,9 +215,9 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `SendMessage`, `ListAgents` | partly | `LocalFDXSession` and `RemoteFDXSession` talk to other sessions; nothing for a running subagent |
 | `AskUserQuestion` | same | `test_agent_loop`, [captures](../evidence/card-389/README.md) |
 | `ExitPlanMode` | same | golden 32, `test_plan_mode`, `test_agent_loop` |
-| `EnterPlanMode` | missing | card 382 |
-| `TodoWrite` | same | `/todos` shows the list; `test_agent_loop` |
-| `TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate` | missing | card 382 |
+| `EnterPlanMode` | same | asks you, then plan mode is on; not with `fdx -p` and not for subagents; `tests/pty_tasks.py`, [captures](../evidence/card-382/README.md) |
+| `TodoWrite` | same | with `CLAUDE_CODE_ENABLE_TASKS=0`, in place of the four Task tools and on the same list; `tests/pty_tasks.py` |
+| `TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate` | partly | offered on every model, as in background sessions of Claude Code, so `CLAUDE_CODE_ENABLE_TODO_TOOLS` is not needed; no shared list (`CLAUDE_CODE_TASK_LIST_ID`); `test_tasks`, `tests/pty_tasks.py` |
 | `Skill` | same | the list, the body on use, the rules (`test_agent_loop`, [captures](../evidence/card-367/README.md)) |
 | `EnterWorktree`, `ExitWorktree` | partly | the settings stay those of the folder the session was started in; the conversation stays listed there; only the main conversation has them; `test_print_mode.py` worktree_tools, worktree_rules |
 | `CronCreate`, `CronList`, `CronDelete`, `ScheduleWakeup`, `Monitor` | missing | card 381 |
@@ -237,8 +237,8 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
-| `SessionStart`, `InstructionsLoaded`, `UserPromptSubmit`, `UserPromptExpansion`, `PreSkillShellCommand`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Notification`, `SubagentStart`, `SubagentStop`, `Stop`, `StopFailure`, `Interrupt`, `PreCompact`, `PostCompact`, `PreModelSwitch`, `PostModelSwitch`, `FileChanged`, `DirectoryAdded`, `SessionEnd` | partly | some fields are empty or have other values, named in the reference; `tests/hooks_events.py` |
-| `ConfigChange`, `CwdChanged`, `Elicitation`, `ElicitationResult`, `MessageDisplay`, `PermissionDenied`, `Setup`, `TaskCompleted`, `TaskCreated`, `TeammateIdle`, `WorktreeCreate`, `WorktreeRemove` | missing | accepted and listed, never happen: the reason is in the reference |
+| `SessionStart`, `InstructionsLoaded`, `UserPromptSubmit`, `UserPromptExpansion`, `PreSkillShellCommand`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Notification`, `SubagentStart`, `SubagentStop`, `Stop`, `StopFailure`, `Interrupt`, `PreCompact`, `PostCompact`, `PreModelSwitch`, `PostModelSwitch`, `FileChanged`, `DirectoryAdded`, `TaskCreated`, `TaskCompleted`, `SessionEnd` | partly | some fields are empty or have other values, named in the reference; `tests/hooks_events.py` |
+| `ConfigChange`, `CwdChanged`, `Elicitation`, `ElicitationResult`, `MessageDisplay`, `PermissionDenied`, `Setup`, `TeammateIdle`, `WorktreeCreate`, `WorktreeRemove` | missing | accepted and listed, never happen: the reason is in the reference |
 | Matchers, exit codes, JSON answers, `if`, `async`, `onFailure` | same | `tests/hooks_events.py`, `test_hooks` |
 | Type `command` | same | `test_hooks` |
 | Types `http`, `mcp_tool`, `prompt`, `agent` | partly | without a `model` the last two use the model of the session; `tests/hooks_events.py` |
@@ -347,7 +347,7 @@ A `#` at the start of a message is fdx's own: a note for the session.
 | Ctrl+L, Ctrl+O, Ctrl+R, Ctrl+S, Ctrl+Z | same | `src/app.c:5200`, `tests/pty_suspend.py` |
 | Ctrl+G | partly | opens the Agents Hub; the editor is on Ctrl+X Ctrl+E; card 387 makes it the editor |
 | Ctrl+B | partly | goes to the hub; does not send a running command to the background (`src/app.c:5270`); card 387 |
-| Ctrl+T | partly | opens the board of agents; the checklist is `/todos` |
+| Ctrl+T | same | the task list, up to five of them, `/todos` shows all; the board of agents is `/tasks`; `tests/pty_tasks.py` |
 | Ctrl+V for an image | partly | with `wl-paste`, `xclip` or `osascript`, else it names the package; in a session, not yet in the Agents Hub; `docs/evidence/card-375` (macOS and Wayland not run) |
 | Ctrl+X Ctrl+E | same | `src/app.c`, `ctrl_x_armed` |
 | Ctrl+X Ctrl+K, Ctrl+X Ctrl+S, Ctrl+Enter | missing | card 387 |
@@ -503,7 +503,6 @@ Each line is one pull request.
 | 379 | Settings and variables under their documented names |
 | 380 | Worktrees |
 | 381 | Scheduled prompts and `Monitor` |
-| 382 | Task tools and `EnterPlanMode` |
 | 383 | Output styles |
 | 384 | Tool search |
 | 385 | Sandbox for commands |

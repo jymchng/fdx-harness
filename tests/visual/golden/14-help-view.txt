@@ -7,7 +7,7 @@
   Ctrl+D      exit (press twice)
   Ctrl+O      transcript viewer (full detail)
   Ctrl+R      search prompt history
-  Ctrl+T      task board
+  Ctrl+T      show / hide the task list
   Ctrl+G      Agents Hub
   Ctrl+L      redraw screen
   Ctrl+S      stash / restore the prompt

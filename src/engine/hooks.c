@@ -52,7 +52,6 @@ typedef struct {
     const char *never;      /* why it cannot happen in fdx */
 } EventDef;
 
-#define NO_TASKS "fdx has a todo list, no tasks that are created and completed one by one"
 #define NO_ELICIT "fdx does not support questions from MCP servers (elicitation)"
 static const EventDef EVENTS[HOOK_EVENT_COUNT] = {
     [HOOK_SESSION_START]           = { "SessionStart", TELLS_USER, 1, 0, 1, 0, NULL },
@@ -74,8 +73,8 @@ static const EventDef EVENTS[HOOK_EVENT_COUNT] = {
     [HOOK_NOTIFICATION]            = { "Notification", IGNORED, 1, 0, 0, 0, NULL },
     [HOOK_SUBAGENT_START]          = { "SubagentStart", TELLS_USER, 1, 0, 0, 0, NULL },
     [HOOK_SUBAGENT_STOP]           = { "SubagentStop", BLOCKS, 1, 0, 0, 0, NULL },
-    [HOOK_TASK_CREATED]            = { "TaskCreated", BLOCKS, 0, 0, 0, 0, NO_TASKS },
-    [HOOK_TASK_COMPLETED]          = { "TaskCompleted", BLOCKS, 0, 0, 0, 0, NO_TASKS },
+    [HOOK_TASK_CREATED]            = { "TaskCreated", BLOCKS, 0, 0, 0, 0, NULL },
+    [HOOK_TASK_COMPLETED]          = { "TaskCompleted", BLOCKS, 0, 0, 0, 0, NULL },
     [HOOK_STOP]                    = { "Stop", BLOCKS, 0, 0, 0, 0, NULL },
     [HOOK_STOP_FAILURE]            = { "StopFailure", IGNORED, 1, 0, 0, 0, NULL },
     [HOOK_INTERRUPT]               = { "Interrupt", IGNORED, 1, 0, 0, 30, NULL },

@@ -302,6 +302,7 @@ typedef struct {
     int diff_sel, diff_open, diff_off;
     int diff_ask;                    /* reverting the selected file waits for ctrl+x */
     /* in-session agents panel (PRD 15.1) */
+    int tasks_open;                /* Ctrl+T: the task list under the conversation */
     int team_sel;
     int team_expanded;             /* Enter / Ctrl+O: show the selected agent's details */
     int *team_view; size_t team_view_n;  /* filtered indices into team */
