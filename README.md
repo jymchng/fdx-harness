@@ -380,7 +380,9 @@ Off by default. With `"sandbox": {"enabled": true}` in a settings file, or `/san
 
 A project you trust can set all of this, also switch the sandbox off, as with Claude Code. One you have not trusted can only make it stricter. A command for which the sandbox cannot be made, for example because `.claude` is a link, does not run: fdx says why.
 
-Hooks, MCP servers, the status line, `apiKeyHelper`, the file tools and what you type after `!` run outside. The commands of a skill run inside. A command can still write other files of the project and of `.git`, which you or another program may run later.
+**What runs inside and what does not.** Inside is every command that the model starts, also in a subagent, from a scheduled prompt or `/loop`, with `Monitor`, in the background or moved there with Ctrl+B, and the `!` commands of skills. Outside, as with Claude Code, is what you or the settings set up: hooks (also those for worktrees), MCP servers, the status line, `apiKeyHelper` and `headersHelper`, all of these also when a plugin brings them, what you type after `!`, your editor, and fdx's own steps: the file and web tools, `git` for worktrees and marketplaces, the programs that read PDF files, and your shell's start file, which is read once for aliases.
+
+A command inside can still write files of the project that something outside runs later: a script that a hook, a server or `make` starts. List such files under `filesystem.denyWrite`. The folders of the plugins in use cannot be written.
 
 `/sandbox` writes `.fdx/settings.local.json`, and the running sessions of the project follow at once.
 
