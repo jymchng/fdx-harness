@@ -279,6 +279,7 @@ def test_form(w):
     a = asks(w, {"ask": {"message": "Which one do you want?", "requestedSchema": {"type": "object", "required": ["who"], "properties": {
         "who": {"type": "string", "title": "Your name"}, "count": {"type": "integer", "minimum": 2},
         "color": {"type": "string", "enum": ["red", "green"]}}}}})
+    a.see("fdx / Question")
     a.see("The MCP server one asks")
     a.see("Which one do you want?")
     a.see("Your name *")

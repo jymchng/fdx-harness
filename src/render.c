@@ -157,7 +157,8 @@ static void draw_header(App *ap) {
         snprintf(right, sizeof right, "%d running", running);
         put_right(0, right, FG_GRAY, 0);
     } else if (ap->state == ST_APPROVAL) {
-        snprintf(left, sizeof left, "✻ fdx / Permission Required");
+        snprintf(left, sizeof left, "✻ fdx / %s", app_pending_approval_session(ap) && app_pending_approval_session(ap)->form
+                 ? "Question" : "Permission Required");
         put_text(0, 0, left, ux_color(UXC_WARNING), AT_BOLD, W);
     } else if (ap->state == ST_CHANGE_REVIEW) {
         snprintf(left, sizeof left, "✻ fdx / Changes");
