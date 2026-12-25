@@ -409,6 +409,7 @@ So a command inside cannot write the files of the project that these name, such 
 - **Tool search.** The model gets only the names of the MCP tools and what the servers say about their use; it loads a tool with `ToolSearch` when a task needs it. fdx does this itself, with every provider, and a loaded tool stays loaded through a compaction and `--continue`. `"alwaysLoad": true` in the entry of a server has its tools there from the start, `false` never; a server can ask for it for one tool (`_meta["anthropic/alwaysLoad"]`). `ENABLE_TOOL_SEARCH`: `false` declares every tool from the start, `auto` and `auto:N` only while they take less than 10 or N percent of the context window. A `deny` rule for `ToolSearch` switches it off as well. Descriptions are cut at 4096 characters, those of loaded tools at 16384 (`CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH`). OpenAI-compatible providers take 128 tools: the one loaded first makes room, and a tool that has no room at all is named in the conversation.
 - A remote server connects in the background: one that is away does not hold up the start. It gets three more tries, and later calls connect anew. `MCP_TIMEOUT` (30 s) limits the connection, `MCP_TOOL_TIMEOUT` a call, and a call without a sign of life for five minutes ends (`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`, in ms, 0 for never).
 - Redirects are followed only at the same scheme, host and port.
+- **What you see.** A call shows the server and the tool, several in a row are one line (Ctrl+O shows all), and the model sees pictures that a server returns.
 - **Questions of a server.** A server can ask you something during a call: fdx shows its name and a form with its fields, or a link that opens after your yes. `Decline` says no, Esc cancels. With `-p` nobody can answer, so it is cancelled; the hooks `Elicitation` and `ElicitationResult` can answer.
 - **Long calls.** A call of the main conversation that takes more than two minutes goes on in the background: `/tasks`, then `b`, shows it, and the model gets the result when it is there. `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` sets the time, `0` turns it off. A local server may be silent for 30 minutes. `"timeout"` in the entry of a server (ms, at least 1000) is the most that one of its calls may take.
 
@@ -502,6 +503,8 @@ Add an entry to `CATALOG` in `src/agent/provider_registry.c` (provider id, label
 
 In the hub: `↑↓` navigate, `Enter`/`→` attach, `Space` reply, `Ctrl+R` rename, `Tab` details pane, `Alt+A` spawn subagent and `Alt+S` twice stop agent (details open), `Ctrl+X` twice stop session, `Alt+P` model, `Alt+T` or `/trust` trusted directories, `Alt+D` detach, `Ctrl+C` twice quit. Anything else you type is a task for a new session (`Ctrl+N` opens the empty prompt); `/model`, `/resume`, `/trust`, `/help` and `/exit` work there too.
 
+`~/.claude/keybindings.json` changes keys, also those for selected text, pages, the pickers and `/diff`; `/keybindings` opens it, and [Keyboard shortcuts](docs/ux/keyboard-shortcuts.md) lists the names.
+
 Slash commands: `/help /clear /compact /context /model /config /status /theme /permissions /mcp /plugin /reload-plugins /trust /agents /tasks /files /diff /undo /memory /rename /resume /plan /branch /fork /export /doctor /exit` (plus the hidden `/heapdump`).
 
 `/config` opens a settings panel: `↑/↓` selects a row, `←/→`, `Space` or `Enter` changes it, `/` searches by key, label or value, `?` shows the key legend, `r` resets the row, `R` resets everything and `Esc` closes. Each row shows its value and scope (`default`, `user`, `project`, `project (local)` or `env-managed`). A bottom line tracks pending changes as `before→after`; leaving with changes asks for confirmation (`Enter` leaves, `Esc` keeps editing). Changes apply immediately and persist atomically in `~/.config/fdx/settings.json`, preserving unknown keys. `/config key=value` still works for scripts (`animation`, `timestamps`, `auto_scroll`, `activity`, `auto_approve_reads`, `auto_approve_writes`, `auto_approve_commands`, `network`, `permission_mode`, `theme`, `model`); invalid values are rejected with the allowed choices.
@@ -511,6 +514,10 @@ Slash commands: `/help /clear /compact /context /model /config /status /theme /p
 Named profiles live in `~/.config/fdx/profiles.json` (atomic writes, validated on read): `/config profile=<name>` saves the current settings, `/config profiles` lists them with the active one (or `custom`), `/config profile_apply=<name>` applies one through the import preview/rollback path, and `/config profile_delete=<name>` removes it. Editing settings directly marks the active profile as custom.
 
 Inside the `/config` popup, `p` opens the profile picker: search, active marker, `s` save-as, `Enter`/`a` apply with a before→after preview, `n` rename and `d` delete (confirmed with `Enter`). The command forms above keep working.
+
+**Being told.** `preferredNotifChannel` (or "Local notifications" in `/config`): when a question has waited for six seconds, or an answer for a minute, while you did nothing in fdx, it rings the bell (`terminal_bell`) or sends a desktop notification (`auto`: in iTerm2, Ghostty and Kitty, nothing elsewhere). `notifications_disabled` turns it off.
+
+`/init` lets the model read the project and write `CLAUDE.md`, or improve the one that is there; also `fdx -p /init`.
 
 `/theme` previews the highlighted palette live as you move through the picker: `Enter` keeps it and writes it to the settings file, `Esc` restores the palette you started with. The stored theme is applied on the next start.
 

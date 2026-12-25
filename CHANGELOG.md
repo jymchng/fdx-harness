@@ -53,8 +53,24 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `sandbox.network.allowedDomains` and `deniedDomains`, and a question for every
   other host, which `strictAllowlist` refuses instead. It filters by name and does
   not look into TLS.
+- MCP servers can ask you something during a call, with a form or a link; the hooks
+  `Elicitation` and `ElicitationResult` can answer. Only `http://` and `https://`
+  links are opened.
+- The model sees pictures that MCP servers return.
+- fdx rings the bell or sends a desktop notification when a question or an answer
+  waits for you: `preferredNotifChannel`, or "Local notifications" in `/config`.
+- `keybindings.json` also has the actions for selected text, pages, the pickers and
+  `/diff`.
+- `WaitForMcpServers` lets the model wait for a server that still connects, when
+  tool search is off.
 
 ### Changed
+- An MCP call that takes more than two minutes goes on in the background, and one
+  without a sign of life ends after a limit (5 minutes for remote servers, 30 for
+  local ones). `timeout` in the entry of a server limits each call.
+- MCP calls name their server and tool, and several in a row are one line.
+- `/init` lets the model read the project and write or improve `CLAUDE.md`, also in
+  `fdx -p`. Before, it wrote a template of `AGENTS.md`.
 - `/goal` works on until its condition is met: after each turn another model
   judges by the conversation, and "not yet" starts the next turn with what is
   missing. Also with `fdx -p "/goal ..."`. Before, the text only went along with
