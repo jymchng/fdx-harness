@@ -109,6 +109,14 @@ def test_background_command(w):
     a.keys("b")
     a.see("sleep 7")
     a.until("the command going on to its end", lambda: os.path.exists(made))
+    # its end begins a turn of its own, once
+    a.until("the end at the model", lambda: any("has ended with exit code 0" in t for t in user_texts(day.Model.requests[-1])), 15)
+    seen = len(day.Model.requests)
+    a.keys("\x1b")
+    a.keys("\x1b")
+    a.see("Background command")
+    a.pump(3)
+    assert len(day.Model.requests) == seen, a.text()
 
 
 def test_background_wait(w):

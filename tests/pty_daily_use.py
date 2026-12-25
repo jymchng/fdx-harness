@@ -541,7 +541,9 @@ def test_rewind_memory(w):
     a.keys("\x1b")
     a.see("Rewind")
     a.keys("\r")
-    a.see("Rewound to checkpoint")
+    a.see("1. Restore conversation")
+    a.keys("1")
+    a.see("Restored the conversation")
     a.keys("\x15")                 # the prompt is back in the editor: clear it
     a.gone("BANANA")
     a.say("what is left")

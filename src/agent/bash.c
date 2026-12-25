@@ -224,7 +224,8 @@ ToolResult tool_bash(BashCall *b) {
     if (x.spilled && (!t.ok || x.moved)) unlink(spill);
     if (x.moved) {
         char *all = xstrdupf("The user moved this command to the background. It goes on as proc-%d, without a "
-                             "time limit: read its output with BashOutput, stop it with KillShell. Do not start "
+                             "time limit, and you are told when it ends: do not wait or poll. BashOutput reads its "
+                             "output, KillShell stops it. Do not start "
                              "it again.%s%s", x.moved - 1, t.out && *t.out ? "\nOutput so far:\n" : "", t.out ? t.out : "");
         free(t.out);
         t.out = all;
