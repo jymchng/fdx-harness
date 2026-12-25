@@ -132,8 +132,10 @@ AGENTS_SRC = src/agents.c src/plugins.c src/pluginset.c src/frontmatter.c src/pe
 	src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c
 tests/test_skills: tests/test_skills.c src/skills.c $(AGENTS_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c $(AGENTS_SRC) $(LDLIBS)
-tests/test_mcp: tests/test_mcp.c src/agent/mcp.c src/agent/mcp_http.c src/agent/weburl.c $(AGENTS_SRC) src/log.c
-	$(CC) $(CFLAGS) -o $@ tests/test_mcp.c src/agent/mcp.c src/agent/mcp_http.c src/agent/weburl.c $(AGENTS_SRC) src/log.c $(LDLIBS)
+# what mcp.c needs, here and for its fuzz program
+MCP_NEEDS = src/agent/mcp_http.c src/agent/weburl.c $(AGENTS_SRC) src/log.c
+tests/test_mcp: tests/test_mcp.c src/agent/mcp.c $(MCP_NEEDS)
+	$(CC) $(CFLAGS) -o $@ tests/test_mcp.c src/agent/mcp.c $(MCP_NEEDS) $(LDLIBS)
 tests/test_statusline: tests/test_statusline.c src/statusline.c src/engine/hooks.c src/text.c src/util.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_statusline.c src/statusline.c src/engine/hooks.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_hooks: tests/test_hooks.c src/engine/hooks.c src/util.c src/ipc/json.c
@@ -362,7 +364,7 @@ FUZZ = json sse ipc mcp config keys shell
 fuzz_src_json   = $(FUZZ_FMT)
 fuzz_src_sse    = $(FUZZ_FMT) $(FUZZ_HTTP) $(MEMORY_NEEDS)
 fuzz_src_ipc    = $(FUZZ_FMT) src/ipc/framing.c src/ipc/protocol.c
-fuzz_src_mcp    = $(FUZZ_FMT) $(FUZZ_CONF) src/plugins.c src/pluginset.c src/frontmatter.c src/agent/mcp_http.c src/agent/weburl.c
+fuzz_src_mcp    = $(MCP_NEEDS)
 fuzz_src_config = $(FUZZ_FMT) $(FUZZ_CONF)
 fuzz_src_shell  = $(FUZZ_FMT) $(FUZZ_CONF)
 fuzz_src_keys   = src/input.c src/text.c src/util.c
