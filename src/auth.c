@@ -2359,14 +2359,35 @@ static int mistakes(const char *a, const char *b) {
     return row[n];
 }
 
+/* No option is ignored: 2 after saying which, 0 after the help, else -1. */
+static int refuse_options(int argc, char **argv) {
+    for (int i = 2; i < argc; i++) {
+        if (argv[i][0] != '-') continue;
+        if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { puts(USAGE); return 0; }
+        if (is_key(argv[i] + strspn(argv[i], "-"))) return key_as_name();
+        fprintf(stderr, "fdx: auth %s: unknown option %.80s\n", argv[1], argv[i]);
+        return 2;
+    }
+    return -1;
+}
+
 int auth_cli(int argc, char **argv) {
     static const char *const KNOWN[] = { "help", "list", "login", "logout", "status" };
     const char *action = argc > 1 ? argv[1] : "status";
     if (!strcmp(action, "help") || !strcmp(action, "--help") || !strcmp(action, "-h")) { puts(USAGE); return 0; }
-    if (!strcmp(action, "status") || !strcmp(action, "list")) return cmd_status();
+    if (!strcmp(action, "status") || !strcmp(action, "list")) {
+        int rc = refuse_options(argc, argv);
+        return rc >= 0 ? rc : cmd_status();
+    }
     if (!strcmp(action, "login") || !strcmp(action, "set")) return cmd_login(argc, argv, action[0] == 's');
-    if (!strcmp(action, "logout") || !strcmp(action, "remove") || !strcmp(action, "rm")) return cmd_logout(argc, argv);
-    if (!strcmp(action, "refresh")) return cmd_refresh(argc, argv);
+    if (!strcmp(action, "logout") || !strcmp(action, "remove") || !strcmp(action, "rm")) {
+        int rc = refuse_options(argc, argv);
+        return rc >= 0 ? rc : cmd_logout(argc, argv);
+    }
+    if (!strcmp(action, "refresh")) {
+        int rc = refuse_options(argc, argv);
+        return rc >= 0 ? rc : cmd_refresh(argc, argv);
+    }
     if (is_key(action)) return key_as_name();
     const char *near = NULL;
     for (size_t i = 0; i < sizeof KNOWN / sizeof *KNOWN; i++) if (mistakes(action, KNOWN[i]) <= 2) near = KNOWN[i];
