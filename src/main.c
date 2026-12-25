@@ -90,6 +90,7 @@ static void usage(void) {
         "                               only Bash, Read and Edit. Use it for -p in a\n"
         "                               folder you do not know: -p asks nothing and runs\n"
         "                               its hooks, servers and skill commands\n"
+        "      --init-only              run the Setup and SessionStart hooks, then end\n"
         "  -v, --version                print the version\n"
         "  -h, --help                   print this text\n"
         "  only with -p:\n"
@@ -106,6 +107,7 @@ static void usage(void) {
         "      --permission-prompts host|none\n"
         "                               none: whatever would ask is denied\n"
         "      --no-session-persistence do not save the conversation\n"
+        "      --init, --maintenance    run the Setup hooks before the prompt\n"
         "      --allowed-tools <rules>  auto-approve tool rules\n"
         "      --disallowed-tools <rules>\n"
         "                               deny tool rules\n"
@@ -1178,33 +1180,47 @@ static int start_failed(const char *what, const char *name) {
 
 /* --worktree: make or open it and go there; what follows takes it for the
  * project. 0, or the exit status. */
+static void tree_config(Config *cfg, const char *from, int level) {
+    config_load(cfg, NULL);
+    config_load_settings(cfg, from, level);
+    plugins_hooks(&cfg->hooks, from);
+}
+
 static int worktree_start(CliArgs *a) {
     char cwd[PATH_MAX], made_up[40], err[500];
     const char *name = a->worktree_name, *from = a->dir;
     if (!from) from = getcwd(cwd, sizeof cwd) ? cwd : ".";
     WtPlace p;
-    if (wt_place(from, &p) != 0) {
-        fprintf(stderr, "Can only use --worktree in a git repository\n");
+    int git = wt_place(from, &p) == 0;
+    WtChange change;
+    char pr[40];
+    int is_change = wt_change(name, &change);
+    if (is_change) {
+        snprintf(pr, sizeof pr, "pr-%ld", change.number);
+        name = pr;
+    } else if (name && (*name == '#' || strstr(name, "://"))) {
+        fprintf(stderr, "Error creating worktree: '%.300s' is no pull or merge request: \"#12\" or its address\n", name);
         return 1;
     }
-    if (name && (*name == '#' || strstr(name, "://"))) {
-        fprintf(stderr, "fdx: --worktree from a pull request is not supported yet; nothing was started\n");
-        return 2;
-    }
     int level = project_trust_level(from, a->print);
-    if (!a->print && level != PROJECT_TRUSTED) {
+    if (git && !a->print && level != PROJECT_TRUSTED) {
         fprintf(stderr, "fdx: %s is not trusted yet. Start fdx there once without --worktree and accept the "
                         "question, then try again.\n", p.main);
         return 1;
     }
     static Config cfg;
-    config_load(&cfg, NULL);
-    config_load_settings(&cfg, from, level);
+    tree_config(&cfg, from, level);
+    if (!git && !hooks_wanted(&cfg.hooks, HOOK_WORKTREE_CREATE)) {
+        fprintf(stderr, "Can only use --worktree in a git repository, or with a WorktreeCreate hook for another "
+                        "version control system\n");
+        return 1;
+    }
     wt_careful(level == PROJECT_UNTRUSTED);
-    WtOptions o = { cfg.wt_from_head, cfg.wt_links };
+    WtOptions o = { .from_head = cfg.wt_from_head, .links = cfg.wt_links, .change = is_change ? &change : NULL };
     if (!name) { wt_random_name(made_up, sizeof made_up); name = made_up; }
     Worktree w;
-    if (wt_open(&w, from, name, &o, err, sizeof err) != 0) {
+    int made = wt_name_ok(name) ? agent_hook_tree_make(NULL, NULL, &cfg, from, name, &w, err, sizeof err) : 0;
+    if (made < 0 || (!made && wt_open(&w, from, name, &o, err, sizeof err) != 0)) {
         fprintf(stderr, "Error creating worktree: %s\n", err);
         return 1;
     }
@@ -1251,11 +1267,13 @@ static int worktree_end(App *ap, int started_here, char **said) {
     char what[120], err[400] = "";
     *said = NULL;
     wt_careful(ap->cfg.project_level == PROJECT_UNTRUSTED);
-    if (!at || wt_load(&w, at) != 0 || !wt_ours(w.main, w.path)) return 0;
-    char *back = xstrdupf("fdx --worktree %s%s%s", w.name, id ? " --resume " : "", id ? id : "");
-    for (char *c = back; *c; c++) if (*c == '+') *c = '/';
+    if (!at || (wt_load_hooked(&w, at) != 0 && (wt_load(&w, at) != 0 || !wt_ours(w.main, w.path)))) return 0;
+    char *back = w.hooked ? xstrdupf("cd %s && fdx%s%s", w.path, id ? " --resume " : "", id ? id : "")
+               : xstrdupf("fdx --worktree %s%s%s", w.name, id ? " --resume " : "", id ? id : "");
+    for (char *c = back; *c && !w.hooked; c++) if (*c == '+') *c = '/';
     int busy = t && (!strcmp(t->state, "RUNNING") || !strcmp(t->state, "WAITING") || !strcmp(t->state, "APPROVAL"));
     if (busy || smgr_tree_used(&ap->smgr.rt, w.path, id)) {
+        if (busy && !w.hooked) wt_background(&w);
         *said = xstrdupf("Worktree kept at %s: %s.", w.path, busy ? "the session is still working" : "another session is in it");
         free(back);
         return 0;
@@ -1275,7 +1293,13 @@ static int worktree_end(App *ap, int started_here, char **said) {
             pthread_mutex_unlock(&ap->smgr_mx);
         }
         if (chdir(w.main) != 0) log_msg(LOG_WARN, "cannot go to %s", w.main);
-        go = wt_remove(&w, err, sizeof err) == 0;
+        int by_hook = 0;
+        if (w.hooked) {
+            static Config cfg;          /* the settings of where it was made: here there may be none */
+            tree_config(&cfg, w.main, project_trust_level(w.main, 0));
+            by_hook = agent_hook_tree_remove(NULL, NULL, &cfg, w.main, &w, err, sizeof err);
+        }
+        go = by_hook ? by_hook > 0 : wt_remove(&w, err, sizeof err) == 0;
         *said = go ? xstrdupf("Worktree %s removed (%s).", w.name, what)
                    : xstrdupf("Worktree kept at %s: %s.", w.path, err);
     } else {

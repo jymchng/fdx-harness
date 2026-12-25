@@ -38,7 +38,7 @@ enum {
     O_INPUT_FORMAT, O_MAX_TURNS, O_ALLOWED, O_DISALLOWED, O_VERBOSE, O_ADD_DIR,
     O_SYSTEM, O_SYSTEM_FILE, O_APPEND, O_APPEND_FILE, O_SNAPSHOT, O_SETTINGS, O_SOURCES,
     O_MCP, O_STRICT_MCP, O_TOOLS, O_NO_COMMANDS, O_BARE,
-    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_AGENT, O_AGENTS, O_WORKTREE, O_EFFORT, O_PLUGIN_DIR, O_AUTOCOMPACT, O_PROMPTS, O_PROMPT_TOOL,
+    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_AGENT, O_AGENTS, O_WORKTREE, O_EFFORT, O_PLUGIN_DIR, O_AUTOCOMPACT, O_INIT, O_INIT_ONLY, O_MAINTENANCE, O_PROMPTS, O_PROMPT_TOOL,
     O_COUNT
 };
 
@@ -88,6 +88,9 @@ static const Option OPTIONS[] = {
     { O_PROMPTS,           "--permission-prompts", NULL,               ARG_VALUE,    IN_PRINT },
     { O_PROMPT_TOOL,       "--permission-prompt-tool", NULL,           ARG_VALUE,    IN_PRINT },
     { O_NO_SAVE,           "--no-session-persistence", NULL,           ARG_NONE,     IN_PRINT },
+    { O_INIT,              "--init",              NULL,                ARG_NONE,     IN_PRINT },
+    { O_MAINTENANCE,       "--maintenance",       NULL,                ARG_NONE,     IN_PRINT },
+    { O_INIT_ONLY,         "--init-only",         NULL,                ARG_NONE,     IN_ALL },
     { O_AGENT,             "--agent",             NULL,                ARG_VALUE,    IN_ALL },
     { O_WORKTREE,          "--worktree",          "-w",                ARG_OPTIONAL, IN_ALL },
     { O_AGENTS,            "--agents",            NULL,                ARG_VALUE,    IN_ALL },
@@ -114,8 +117,7 @@ static const struct { const char *name; int limits; } NOT_YET[] = {
     { "--debug-file", 0 }, { "--desktop", 0 },
     { "--enable-auto-mode", 0 }, { "--environment", 0 }, { "--exec", 0 },
     { "--forward-subagent-text", 0 }, { "--from-pr", 0 },
-    { "--ide", 0 }, { "--init", 0 }, { "--init-only", 0 }, { "--include-hook-events", 0 },
-    { "--maintenance", 0 },
+    { "--ide", 0 }, { "--include-hook-events", 0 },
     { "--metadata", 0 }, { "--plugin-url", 0 },
     { "--prompt-suggestions", 0 }, { "--ref", 0 }, { "--remote", 0 },
     { "--remote-control", 0 }, { "--rc", 0 },
@@ -256,6 +258,9 @@ static int set_option(CliArgs *a, const Option *o, const char *v) {
             break;
         case O_AGENTS:           a->agents = v; break;
         case O_NO_SAVE:          a->no_save = 1; break;
+        case O_INIT:             a->setup = "init"; break;
+        case O_MAINTENANCE:      a->setup = "maintenance"; break;
+        case O_INIT_ONLY:        a->init_only = 1; break;
         case O_EFFORT:
             /* ultracode is xhigh with workflows, which fdx does not have */
             a->effort = !strcmp(v, "ultracode") ? "xhigh" : v;
@@ -414,6 +419,15 @@ int cli_parse(int argc, char **argv, CliArgs *a) {
     }
     if (rc) return rc;
 
+    if (a->init_only) {
+        if (a->print || a->prompt || a->resume || a->want_continue) {
+            fprintf(stderr, "fdx: --init-only runs the hooks of a start and ends: it goes with no prompt, -p, --resume or --continue\n");
+            return 2;
+        }
+        a->print = a->no_save = 1;          /* a start with nobody to ask */
+        a->setup = "init";
+        a->prompt = "--init-only";          /* never sent */
+    }
     if (print_only && !a->print) {
         fprintf(stderr, "fdx: %s works only together with -p\n", print_only->name);
         return 2;
@@ -654,6 +668,8 @@ int cli_run_options(const CliArgs *a) {
     if (a->prompt_tool) j_obj_set(doc, "promptTool", j_str(a->prompt_tool));
     if (a->no_prompts) j_obj_set(doc, "noPrompts", j_bool(1));
     if (a->no_save) j_obj_set(doc, "noSave", j_bool(1));
+    if (a->setup) j_obj_set(doc, "setup", j_str(a->setup));
+    if (a->init_only) j_obj_set(doc, "initOnly", j_bool(1));
     if (a->strict_mcp) j_obj_set(doc, "strictMcp", j_bool(1));
     if (a->no_commands) j_obj_set(doc, "noCommands", j_bool(1));
     if (a->bare) j_obj_set(doc, "bare", j_bool(1));

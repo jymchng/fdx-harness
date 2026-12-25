@@ -63,9 +63,10 @@ Print mode in detail: `headless-sdk-reference.md`.
 | `--autocompact <tokens>` | the size of the context at which fdx compacts by itself in this run: `200000`, `500k`, `1M`, from 100k on |
 | `--effort <level>` | how much the model thinks: `low`, `medium`, `high`, `xhigh`, `max` |
 | `--fallback-model <list>` | models to go on with when the model is overloaded or not available |
+| `--init-only` | run the `Setup` and `SessionStart` [hooks](hooks-reference.md#events) and end, without a conversation |
 | `-v`, `--version`; `-h`, `--help` | |
 | `--verbose` | tool calls with all their input and output, as the setting `verbose`; with `-p` accepted, `stream-json` output is complete without it |
-| `--output-format`, `--input-format`, `--max-turns`, `--allowed-tools`, `--disallowed-tools`, `--max-budget-usd`, `--json-schema`, `--include-partial-messages`, `--permission-prompt-tool`, `--permission-prompts`, `--no-session-persistence` | only with `-p` ([print mode](headless-sdk-reference.md)): an error in the TUI, where they would do nothing |
+| `--output-format`, `--input-format`, `--max-turns`, `--allowed-tools`, `--disallowed-tools`, `--max-budget-usd`, `--json-schema`, `--include-partial-messages`, `--permission-prompt-tool`, `--permission-prompts`, `--no-session-persistence`, `--init`, `--maintenance` | only with `-p` ([print mode](headless-sdk-reference.md)): an error in the TUI, where they would do nothing |
 
 `--option value` and `--option=value` are the same.
 

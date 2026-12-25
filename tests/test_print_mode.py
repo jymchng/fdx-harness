@@ -908,7 +908,7 @@ def test_worktree_option():
         r = w.run("--worktree=" + bad)
         check(r.returncode == 1 and "is no name" in r.stderr and not w.requests, repr(r))
     r = w.run("-w", "#12")
-    check(r.returncode == 2 and "not supported yet" in r.stderr, repr(r))
+    check(r.returncode == 1 and "Failed to fetch PR/MR #12" in r.stderr and not w.requests, repr(r))
     w.close()
     w = World()
     r = w.run("-w", "x")
@@ -989,6 +989,98 @@ def test_worktree_rules():
     w = git_world({"permissions": {"blockWritesOutsideWorkingDirectories": True}})
     r = w.run(calls=[("EnterWorktree", {"name": "one"})])
     check(not os.path.exists(w.trees + "one") and "blockWrites" in w.results(), w.results())
+    w.close()
+
+
+def test_worktree_of_a_change():
+    w = git_world()
+    w.git("clone", "-q", "--bare", w.proj, w.top + "/forge.git")
+    w.git("remote", "add", "origin", w.top + "/forge.git")
+    w.git("checkout", "-qb", "topic")
+    w.git("commit", "-q", "--allow-empty", "-m", "FROM-THE-PULL-REQUEST")
+    w.git("push", "-q", "origin", "topic:refs/pull/12/head")
+    w.git("checkout", "-q", "main")
+    for name in ("#12", "https://github.com/a/b/pull/12"):
+        r = w.run("-w", name, *ALLOW, calls=[("Bash", {"command": "pwd; git log -1 --format=%s"})])
+        check(r.returncode == 0 and "worktrees/pr-12" in w.results() and "FROM-THE-PULL-REQUEST" in w.results(), repr(r))
+    w.close()
+
+
+def tree_hooks(w, create, remove=None):
+    """Hooks of the person that make a worktree without git and take it away."""
+    log = w.top + "/tree-hooks"
+    say = "p=$(cat); printf '%%s\\n' \"$p\" >> %s; " % log
+    hooks = {"WorktreeCreate": [{"hooks": [{"type": "command", "command": say + create}]}]}
+    if remove:
+        hooks["WorktreeRemove"] = [{"hooks": [{"type": "command", "command": say + remove}]}]
+    os.makedirs(w.home + "/.claude", exist_ok=True)
+    with open(w.home + "/.claude/settings.json", "w") as f:
+        json.dump({"hooks": hooks}, f)
+    return lambda: [json.loads(x) for x in open(log)] if os.path.exists(log) else []
+
+
+def test_worktree_hook():
+    w = World()                         # no git at all
+    seen = tree_hooks(w, "echo a banner; mkdir -p %s/trees/one && cp notes %s/trees/one && printf '\\033[32m%s/trees/one\\033[0m\\n\\n'"
+                      % (w.top, w.top, w.top))
+    r = w.run("-w", "one", *ALLOW, calls=[("Bash", {"command": "pwd"}), WRITE,
+                                           ("Write", {"file_path": w.proj + "/notes", "content": "gone"})])
+    check(r.returncode == 0 and w.top + "/trees/one" in w.results(), "%r %s" % (r, w.results()))
+    check(os.path.exists(w.top + "/trees/one/made.txt"), w.results())
+    check("in the main checkout" in w.results() and open(w.proj + "/notes").read() == "THE-NOTES\n", w.results())
+    e = seen()[0]
+    check(e["hook_event_name"] == "WorktreeCreate" and e["name"] == "one" and e["cwd"] == w.proj, "%s" % e)
+    tree_hooks(w, "echo no-svn-here >&2; exit 1")
+    r = w.run("-w", "two")
+    check(r.returncode == 1 and "Error creating worktree" in r.stderr and "no-svn-here" in r.stderr and not w.requests, repr(r))
+    tree_hooks(w, "true")
+    r = w.run("-w", "two")
+    check(r.returncode == 1 and "gave no path" in r.stderr and not w.requests, repr(r))
+    w.close()
+
+
+def test_worktree_hook_tools():
+    w = git_world()
+    make = "n=$(printf %%s \"$p\" | sed 's/.*\"name\":\"\\([^\"]*\\)\".*/\\1/'); mkdir -p \"%s/trees/$n\"; echo \"%s/trees/$n\"" % (w.top, w.top)
+    seen = tree_hooks(w, make, "rmdir %s/trees/one" % w.top)
+    r = w.run(*ALLOW, calls=[("EnterWorktree", {"name": "one"}), ("Bash", {"command": "pwd"}), ("ExitWorktree", {"action": "remove"})])
+    check(w.top + "/trees/one" in w.results() and not os.path.exists(w.trees), w.results())
+    check("discard_changes" in w.results() and os.path.isdir(w.top + "/trees/one"), w.results())
+    r = w.run("--continue", *ALLOW, "--allowed-tools", "ExitWorktree",
+              calls=[("Bash", {"command": "pwd"}), ("ExitWorktree", {"action": "remove", "discard_changes": True})])
+    check("trees/one" in w.results() and "is removed" in w.results() and not os.path.exists(w.top + "/trees/one"), w.results())
+    e = seen()[-1]
+    check(e["hook_event_name"] == "WorktreeRemove" and e["worktree_path"] == w.top + "/trees/one", "%s" % e)
+    # an agent with a worktree gets one of the hook, and it stays
+    os.makedirs(w.proj + "/.claude/agents")
+    with open(w.proj + "/.claude/agents/fixer.md", "w") as f:
+        f.write("---\nname: fixer\ndescription: d\nisolation: worktree\n---\nFix.\n")
+    w.sub = []
+    w.run(*ALLOW, calls=[("Agent", {"description": "d", "prompt": "SUBTASK", "subagent_type": "fixer"}),
+                         ("TaskOutput", {"timeout": 20000})])
+    time.sleep(1)
+    check([x[:6] for x in os.listdir(w.top + "/trees")] == ["agent-"], "%s" % os.listdir(w.top + "/trees"))
+    check([e["hook_event_name"] for e in seen()].count("WorktreeRemove") == 1, "%s" % seen())
+    w.close()
+
+
+def test_worktree_shares():
+    """What git ignores is not in a worktree: its agents, skills and commands are those of the main checkout."""
+    w = git_world({"worktree": {"baseRef": "head"}})
+    for name, text in (("agents/helper.md", "---\nname: helper\ndescription: THE-HELPER\n---\nHelp.\n"),
+                       ("commands/tidy.md", "---\ndescription: THE-TIDY\n---\nTidy up.\n"),
+                       ("skills/neat/SKILL.md", "---\nname: neat\ndescription: THE-NEAT\n---\nNeat.\n")):
+        path = w.proj + "/.claude/" + name
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+    w.run("-w", "one", calls=[])
+    sent = json.dumps(w.requests)
+    check(all(x in sent for x in ("THE-HELPER", "THE-TIDY", "THE-NEAT")), sent[-3000:])
+    os.makedirs(w.trees + "one/.claude/agents")         # one of its own: only that counts
+    w.run("-w", "one", calls=[])
+    sent = json.dumps(w.requests)
+    check("THE-HELPER" not in sent and "THE-TIDY" in sent, sent[-3000:])
     w.close()
 
 

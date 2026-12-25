@@ -546,6 +546,142 @@ def test_directory_added(w):
     assert e["directory"] == folder and e["source"] == "slash_command", e
 
 
+# ---- the session's surroundings ----
+
+def test_setup(w):
+    h = Hooks(w)
+    h.add("Setup", {"systemMessage": "never shown", "continue": False}, matcher="init",
+          before="echo 'export FROM_SETUP=ready' >> \"$CLAUDE_ENV_FILE\";")
+    h.add("Setup", matcher="maintenance", code=2, err="no-way")
+    r = ask(w, "run: echo [$FROM_SETUP]", "--init", *BASH)
+    assert [e["trigger"] for e in h.seen("Setup")] == ["init"], h.seen("Setup")
+    assert "[ready]" in tool_results(Model.requests[-1])[0]
+    assert "never shown" not in r.stdout + r.stderr
+    r = ask(w, "hello", "--maintenance")            # exit 2 blocks nothing
+    assert "ANSWER to hello" in r.stdout and h.wait("Setup", 2)["trigger"] == "maintenance"
+    ask(w, "hello")
+    assert len(h.seen("Setup")) == 2
+
+
+def test_init_only(w):
+    h = Hooks(w).add("Setup", matcher="init").specific("SessionStart", {"initialUserMessage": "go"}, matcher="startup")
+    h.add("UserPromptSubmit").add("Stop")
+    r = subprocess.run([day.BIN, "--init-only"], env=w.env, cwd=w.proj, stdin=subprocess.DEVNULL,
+                       capture_output=True, text=True, timeout=60)
+    assert (r.returncode, r.stdout, r.stderr) == (0, "", ""), r
+    assert h.seen("Setup")[0]["trigger"] == "init" and h.seen("SessionStart")[0]["source"] == "startup"
+    assert not h.seen("UserPromptSubmit") and not h.seen("Stop") and not Model.requests
+    r = subprocess.run([day.BIN, "--init"], env=w.env, cwd=w.proj, stdin=subprocess.DEVNULL,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 2 and "only together with -p" in r.stderr, r
+
+
+def test_setup_untrusted(w):
+    h = Hooks(w, os.path.join(w.proj, ".claude", "settings.json")).add("Setup")
+    subprocess.run([day.BIN, "trust", "revoke", w.proj], env=w.env, check=True, capture_output=True)
+    subprocess.run([day.BIN, "--init-only"], env=w.env, cwd=w.proj, stdin=subprocess.DEVNULL,
+                   capture_output=True, text=True, timeout=60)
+    assert not h.seen("Setup")
+
+
+def test_cwd_changed(w):
+    sub = os.path.join(os.path.realpath(w.proj), "sub")
+    os.mkdir(sub)
+    h = Hooks(w).add("CwdChanged", before="echo \"export HERE=in-${PWD##*/}-$(ls \"$CLAUDE_ENV_FILE\" 2>&1 | wc -l)\""
+                                          " >> \"$CLAUDE_ENV_FILE\";")
+    ask(w, "run: cd sub && echo 'again: echo [$HERE]'", *BASH)
+    e = h.wait("CwdChanged")
+    assert (e["old_cwd"], e["new_cwd"], e["cwd"]) == (os.path.dirname(sub), sub, sub), e
+    assert "[in-" in tool_results(Model.requests[-1])[-1], tool_results(Model.requests[-1])
+    assert len(h.seen("CwdChanged")) == 1, "a command that stays is no change"
+
+
+def test_cwd_changed_watches(w):
+    os.mkdir(os.path.join(w.proj, "sub"))
+    path = os.path.join(os.path.realpath(w.proj), "sub", "x.env")
+    h = Hooks(w).specific("CwdChanged", {"watchPaths": [path]}).add("FileChanged", matcher="x.env")
+    a = w.app()
+    a.new_session("run: cd sub")
+    h.wait("CwdChanged")
+    time.sleep(1.2)
+    with open(path, "w") as f:
+        f.write("a=1\n")
+    assert h.wait("FileChanged")["file_path"] == path
+
+
+def test_config_change(w):
+    h = Hooks(w).add("ConfigChange", {"decision": "block", "reason": "never shown"})
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to")
+    time.sleep(2.2)
+    proj = os.path.realpath(w.proj)
+    made = [(".claude/settings.json", "project_settings"), (".claude/settings.local.json", "local_settings"),
+            (".claude/skills/tidy/SKILL.md", "skills"), (".claude/agents/helper.md", "skills")]
+    for i, (name, source) in enumerate(made):
+        path = os.path.join(proj, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("{}")
+        e = h.wait("ConfigChange", i + 1)
+        assert e["source"] == source and os.path.realpath(e["file_path"]) == path, (name, e)
+    h.settings["permissions"] = {"allow": []}
+    h.add("Notification")               # writes the file of the person
+    assert h.wait("ConfigChange", len(made) + 1)["source"] == "user_settings"
+    a.say("/effort high")               # saved by fdx for this session: no change
+    time.sleep(3)
+    a.pump(0.2)
+    assert len(h.seen("ConfigChange")) == len(made) + 1, h.seen("ConfigChange")
+    assert "never shown" not in a.text()
+
+
+def test_message_display(w):
+    h = Hooks(w).add("MessageDisplay", before="case \"$p\" in *row8*) x='{\"hookSpecificOutput\":{\"hookEventName\":"
+                     "\"MessageDisplay\",\"displayContent\":\"the last one\"}}';; esac; printf %s \"$x\";")
+    a = w.app()
+    a.new_session("column")
+    a.see("the last one")
+    seen = h.seen("MessageDisplay")
+    assert "".join(e["delta"] for e in seen) == "\n".join("row%d" % i for i in range(1, 9)), seen
+    assert [e["index"] for e in seen] == list(range(len(seen))) and len({e["message_id"] for e in seen}) == 1, seen
+    assert [e["final"] for e in seen] == [False] * (len(seen) - 1) + [True] and seen[0]["turn_id"], seen
+    assert "row7" in a.text() and "row8" not in a.text()
+    a.gone("esc to interrupt")
+    a.say("hello")
+    a.see("ANSWER to")
+    assert any("row8" in (m.get("content") or "") for m in Model.requests[-1] if m["role"] == "assistant")
+
+
+def test_message_display_fails(w):
+    Hooks(w).add("MessageDisplay", code=1, err="broken")
+    a = w.app()
+    a.new_session("column")
+    a.see("row8")
+    a.gone("esc to interrupt")
+    assert "broken" not in a.text()
+
+
+def test_message_display_print(w):
+    h = Hooks(w).specific("MessageDisplay", {"displayContent": "instead"})
+    r = ask(w, "hello")
+    e, = h.seen("MessageDisplay")
+    assert (e["index"], e["final"], e["delta"]) == (0, True, "ANSWER to hello"), e
+    assert r.stdout == "instead\n", r.stdout
+    assert json.loads(ask(w, "hello", "--output-format", "json").stdout)["result"] == "ANSWER to hello"
+
+
+def test_permission_denied(w):
+    h = Hooks(w).specific("PermissionDenied", {"retry": True}, matcher="Bash")
+    ask(w, "run: rm -rf build", "--permission-mode", "auto")
+    e, = h.seen("PermissionDenied")
+    assert e["tool_name"] == "Bash" and e["tool_input"]["command"] == "rm -rf build", e
+    assert e["reason"] and e["tool_use_id"] and e["permission_mode"] == "auto", e
+    assert "may try this call again" in tool_results(Model.requests[-1])[0]
+    ask(w, "run: rm -rf build", "--permission-mode", "auto", "--disallowed-tools", "Bash")
+    ask(w, "run: rm -rf build", "--permission-mode", "dontAsk")
+    assert len(h.seen("PermissionDenied")) == 1, "a rule and another mode are no auto mode"
+
+
 # ---- hooks that are no commands ----
 
 class Service(http.server.BaseHTTPRequestHandler):
