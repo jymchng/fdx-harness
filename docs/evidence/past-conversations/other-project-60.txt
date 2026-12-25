@@ -4,7 +4,7 @@
  this opens it, and it is sent to the clipboard:
 
  cd '/tmp/demo/it'\''s other' && fdx --resume
- 789ba186
+ 81480a99
 
 
 

@@ -1,9 +1,9 @@
-[1m[36m✻ fdx / Resume a conversation[0m                                                                [90m2 saved
-[36m  ❯ [1m[39msession-de380856[0m  [2m[90mtrunk[0m
-      [90mOld attempt[39m                                                                  [2m[90mjust now · 2 msgs
-[0m[90m    [39msession-0b81e970  [2m[90mtrunk[0m
-      [90mRepair the login form[39m                                                        [2m[90mjust now · 2 msgs
-[0m
+[1m[38;5;173m✻ fdx / Resume a conversation[0m                                                                [90m2 saved
+[38;5;173m  ❯ [1m[39msession-e338f498[0m  [90mtrunk[39m
+      [90mOld attempt[39m                                                                  [90mjust now · 2 msgs
+    [39msession-94eb8b8d  [90mtrunk[39m
+      [90mRepair the login form[39m                                                        [90mjust now · 2 msgs
+[39m
 
 
 
@@ -20,9 +20,9 @@
 
 
 
-[2m[90m  ⎿ ANSWER to try the other library[0m
+[90m  ⎿ ANSWER to try the other library[39m
 
-[2m[90menter resume · space show · ctrl+r rename · ctrl+e archive · ctrl+s archived · ctrl+a all projects[0m
-[2m[90mctrl+w worktrees · ctrl+b this branch[0m
+[90menter resume · space show · ctrl+r rename · ctrl+e archive · ctrl+s archived · ctrl+a all projects[39m
+[90mctrl+w worktrees · ctrl+b this branch[39m
 
-[2m[90m  type to search · tab agents hub · esc cancel[0m
+[90m  type to search · tab agents hub · esc cancel[39m

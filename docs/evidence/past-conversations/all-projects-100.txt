@@ -1,11 +1,11 @@
 ✻ fdx / Resume a conversation                                                4 saved in all projects
-    session-601e1c55  /tmp/demo/it's other
+    session-9cadbb2e  /tmp/demo/it's other
       Release notes                                                                just now · 2 msgs
-    session-168bae64  /tmp/demo/tree · side
+    session-aba4bacb  /tmp/demo/tree · side
       Tests for the login form                                                     just now · 2 msgs
-    session-de380856  /tmp/demo/proj · trunk
+    session-e338f498  /tmp/demo/proj · trunk
       Old attempt                                                       archived · just now · 2 msgs
-  ❯ session-0b81e970  /tmp/demo/proj · trunk
+  ❯ session-94eb8b8d  /tmp/demo/proj · trunk
       Repair the login form                                                        just now · 2 msgs
 
 

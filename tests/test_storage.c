@@ -3,6 +3,7 @@
 #include "../src/events.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 #include <string.h>
 
 static int fails = 0;
@@ -15,6 +16,16 @@ int main(void) {
     /* --- session 1: create agent + messages, flush --- */
     setenv("HOME", "/tmp/fdx_test_home", 1);
     fs_mkdir_p("/tmp/fdx_test_home");
+    /* conversations that a build without SQLite left there */
+    char dir[] = "/tmp/fdx_test_home/.local/share/fdx/sessions";
+    size_t nf = 0;
+    char **files = fs_list_dir(dir, &nf);
+    for (size_t i = 0; files && i < nf; i++) {
+        char *path = path_join(dir, files[i]);
+        if (str_ends_with(files[i], ".fdx")) unlink(path);
+        free(path);
+    }
+    fs_free_list(files, nf);
 
     AgentMgr m1;
     mgr_init(&m1, "/tmp/fdx_test_project", &cfg);
@@ -183,9 +194,7 @@ int main(void) {
 
     /* --- a damaged file: a length that no file holds, impossible numbers.
      * Only the flat backend has such a file (*.fdx). --- */
-    char dir[] = "/tmp/fdx_test_home/.local/share/fdx/sessions";
-    size_t nf = 0;
-    char **files = fs_list_dir(dir, &nf);
+    files = fs_list_dir(dir, &nf);
     static const char bad[] =
         "FDXSESSION1\nA 2147483647 0 1 1 1 1\nx\ny\n"
         "A 3 77 1 1 4 4\nname\ntask\n"
@@ -196,9 +205,7 @@ int main(void) {
         char *path = path_join(dir, files[i]);
         CHECK(fs_write_file(path, bad, sizeof bad - 1) == 0);
         free(path);
-#ifndef FDX_HAVE_SQLITE                 /* there such a file is left from another build */
         flat = 1;
-#endif
     }
     fs_free_list(files, nf);
     AgentMgr m3;

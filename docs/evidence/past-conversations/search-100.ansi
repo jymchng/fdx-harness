@@ -1,7 +1,7 @@
-[1m[36m✻ fdx / Resume a conversation[0m                                                [90m1 saved in all projects
-[36m  ❯ [1m[39msession-601e1c55[0m  [2m[90m/tmp/demo/it's other[0m
-      [90mRelease notes[39m                                                                [2m[90mjust now · 2 msgs
-[0m
+[1m[38;5;173m✻ fdx / Resume a conversation[0m                                                [90m1 saved in all projects
+[38;5;173m  ❯ [1m[39msession-9cadbb2e[0m  [90m/tmp/demo/it's other[39m
+      [90mRelease notes[39m                                                                [90mjust now · 2 msgs
+[39m
 
 
 
@@ -20,9 +20,9 @@
 
 
 
-[2m[90m  ⎿ ANSWER to Draft the release notes.[0m
-[2m[90mSearch: [0mrelease[7m [0m
-[2m[90menter resume · ctrl+r rename · ctrl+e archive · ctrl+s hide archived · ctrl+a this folder[0m
-[2m[90mctrl+w worktrees · ctrl+b this branch · esc end search[0m
+[90m  ⎿ ANSWER to Draft the release notes.[39m
+[90mSearch: [39mrelease[7m [0m
+[90menter resume · ctrl+r rename · ctrl+e archive · ctrl+s hide archived · ctrl+a this folder[39m
+[90mctrl+w worktrees · ctrl+b this branch · esc end search[39m
 
-[2m[90m  type to search · tab agents hub · esc cancel[0m
+[90m  type to search · tab agents hub · esc cancel[39m

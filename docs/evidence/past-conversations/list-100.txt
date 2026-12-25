@@ -1,7 +1,7 @@
 ✻ fdx / Resume a conversation                                                                2 saved
-  ❯ session-de380856  trunk
+  ❯ session-e338f498  trunk
       Old attempt                                                                  just now · 2 msgs
-    session-0b81e970  trunk
+    session-94eb8b8d  trunk
       Repair the login form                                                        just now · 2 msgs
 
 
