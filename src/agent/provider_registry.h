@@ -8,6 +8,8 @@
 #define FDX_PROVIDER_REGISTRY_H
 
 #include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
 
 typedef enum {
     PROV_DIALECT_MOCK = 0,
@@ -43,7 +45,10 @@ const char *provider_alias_model(const char *provider, const char *alias);
 const char *provider_claude_model(const char *provider, const char *spec);
 /* ANTHROPIC_BASE_URL, for that provider only, or NULL: it stands in for the
  * address of the catalog, an address given to fdx itself goes first. */
-const char *provider_env_base(const char *provider);
+static inline const char *provider_env_base(const char *provider) {
+    const char *url = strcmp(provider, "anthropic") ? NULL : getenv("ANTHROPIC_BASE_URL");
+    return url && *url ? url : NULL;
+}
 /* Wire dialect precedence: explicit dialect > catalog entry for the
  * provider/model > default openai. `explicit_dialect` may be NULL or "". */
 ProviderDialect provider_dialect_resolve(const char *provider, const char *model,

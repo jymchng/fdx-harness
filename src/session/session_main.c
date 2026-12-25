@@ -195,6 +195,8 @@ int main(int argc, char **argv) {
     if (cfg.project_held)
         log_msg(LOG_WARN, "%d project setting(s) not used: the directory is not trusted",
                 cfg.project_held);
+    if (cfg.project_denied[0])
+        log_msg(LOG_WARN, "not used from the settings of the project: %s", cfg.project_denied);
     if (log_debug_on()) {
         Sb from;
         sb_init(&from);

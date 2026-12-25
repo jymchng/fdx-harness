@@ -6,14 +6,13 @@
  * stored. Secrets are never printed: every display goes through auth_mask(),
  * and the interactive prompt echoes a fixed `****` placeholder.
  *
- * Runtime precedence is explicit env > catalog env > <PROVIDER>_API_KEY >
- * credentials.json > none, implemented by auth_resolve_key_chain() and used
- * by provider_http_new(). */
+ * Which key a request gets: provider_key(). */
 #ifndef FDX_AUTH_H
 #define FDX_AUTH_H
 
 #include <stddef.h>
 #include <stdio.h>
+#include "config.h"
 #include "ipc/json.h"
 
 #define AUTH_PROVIDER_MAX 64
@@ -65,8 +64,8 @@ void auth_mask(const char *secret, char *out, size_t n);
 /* 1 when expires_at is set, parseable and in the past. */
 int auth_credential_expired(const AuthCredential *c);
 
-/* 1 when the provider exists in the catalog and needs a credential. This is
- * advisory only: any valid provider slug may be configured. */
+/* 1 when it is one of the built-in providers. This is advisory only: any valid
+ * provider slug may be configured. */
 int auth_provider_valid(const char *provider);
 
 /* Trim, lowercase and validate a provider id as [a-z0-9][a-z0-9._-]*.
@@ -74,30 +73,42 @@ int auth_provider_valid(const char *provider);
  * not a slug. */
 int auth_provider_normalize(const char *in, char *out, size_t n);
 
-/* Runtime key resolution: env var (when non-empty) > stored api_key >
- * stored access_token > NULL. Returns a malloc'd string or NULL. */
-char *auth_resolve_key(const char *provider, const char *key_env);
+/* ---- which key a request gets ----
+ * The first of: FDX_API_KEY (for the provider the settings chose, no other),
+ * ANTHROPIC_AUTH_TOKEN (anthropic), "apiKey", "apiKeyHelper", the variables of
+ * "apiKeyEnv" and <PROVIDER>_API_KEY, what `fdx auth login` stored. */
+typedef struct {
+    char *key;                   /* provider_key_free() */
+    char source[160];            /* for the person, never with the key in it */
+    char problem[200];           /* why the helper gave none */
+    int from_helper, token;      /* token: goes as "authorization: Bearer" */
+} ProviderKey;
+int  provider_key(const Config *c, const char *name, ProviderKey *out);      /* 1 = there is one */
+void provider_key_free(ProviderKey *k);
+/* Is there one? No helper is started; that there is a helper counts. */
+int  provider_has_key(const Config *c, const char *name, char *source, size_t n);
+/* It can be used now: an address, and a key where it needs one. */
+int  provider_configured(const Config *c, const char *name);
+/* What it lacks and the command that adds it, malloc'd; NULL = nothing. */
+char *provider_problem(const Config *c, const char *name);
+/* Said once, when the order above takes another key than fdx did before it had
+ * this order; NULL otherwise. */
+char *provider_order_notice(const Config *c);
 
-/* Full key chain: explicit env var > catalog env var > <PROVIDER>_API_KEY
- * (uppercased, non-alphanumerics -> '_') > credentials.json[provider].
- * Empty environment values are skipped. Returns a malloc'd string or NULL. */
-/* What a request says of the person: header lines ("name: value\n"). For the
- * provider "anthropic" also, behind an environment variable that fdx itself was
- * told of: ANTHROPIC_AUTH_TOKEN, then the usual keys, then what `helper`
- * (apiKeyHelper, "" = none) prints; and ANTHROPIC_CUSTOM_HEADERS. */
+/* What a request to c->provider says of the person: header lines
+ * ("name: value\n"): the key, the provider's "headers" and, for anthropic,
+ * ANTHROPIC_CUSTOM_HEADERS. */
 typedef struct {
     char *lines;                 /* auth_headers_free() */
     int has_key, from_helper;
+    int needs_key;               /* the provider wants one */
     int bad;                     /* ANTHROPIC_CUSTOM_HEADERS cannot be sent: problem says why */
     char problem[200];           /* of the helper as well */
+    char source[160];
 } AuthHeaders;
 /* renew: run the helper again, its last answer was refused. */
-void auth_headers(AuthHeaders *out, const char *provider, const char *explicit_env, const char *catalog_env,
-                  const char *helper, int anthropic, int renew);
+void auth_headers(AuthHeaders *out, const Config *c, int anthropic, int renew);
 void auth_headers_free(AuthHeaders *h);
-
-char *auth_resolve_key_chain(const char *provider, const char *explicit_env,
-                             const char *catalog_env);
 
 /* <PROVIDER>_API_KEY, uppercased with non-alphanumerics replaced by '_'. */
 void auth_key_env(const char *provider, char *out, size_t n);

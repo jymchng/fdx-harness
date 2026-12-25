@@ -12,6 +12,7 @@
 #define _GNU_SOURCE
 #endif
 #include "auth.h"
+#include "providers.h"
 #include "agent/provider_registry.h"
 #include "ipc/json.h"
 #include "util.h"
@@ -337,12 +338,8 @@ int auth_list(char ***providers, size_t *n) {
 /* ---- provider catalog ---- */
 
 int auth_provider_valid(const char *provider) {
-    if (!provider || !*provider) return 0;
-    size_t n = 0;
-    const ProviderModel *c = provider_catalog(&n);
-    for (size_t i = 0; i < n; i++)
-        if (c[i].key_env && !strcmp(c[i].provider, provider)) return 1;
-    return 0;
+    const ProviderDef *d = provider_def(NULL, provider);
+    return d && !d->hidden;
 }
 
 int auth_provider_normalize(const char *in, char *out, size_t n) {
@@ -366,10 +363,6 @@ int auth_provider_normalize(const char *in, char *out, size_t n) {
 
 /* ---- runtime resolution ---- */
 
-char *auth_resolve_key(const char *provider, const char *key_env) {
-    return auth_resolve_key_chain(provider, key_env, NULL);
-}
-
 static char *env_nonempty(const char *name) {
     if (!name || !*name) return NULL;
     const char *v = getenv(name);
@@ -385,48 +378,26 @@ void auth_key_env(const char *provider, char *out, size_t n) {
     snprintf(out + k, n - k, "_API_KEY");
 }
 
-static char *key_of_env(const char *provider, const char *explicit_env, const char *catalog_env) {
-    char *key = env_nonempty(explicit_env);
-    if (!key) key = env_nonempty(catalog_env);
-    if (!key && provider && *provider) {
-        /* free-form providers get <PROVIDER>_API_KEY, e.g. gw -> GW_API_KEY */
-        char name[128];
-        auth_key_env(provider, name, sizeof name);
-        if ((!explicit_env || strcmp(name, explicit_env)) &&
-            (!catalog_env || strcmp(name, catalog_env)))
-            key = env_nonempty(name);
-    }
-    return key;
-}
-
-char *auth_resolve_key_chain(const char *provider, const char *explicit_env,
-                             const char *catalog_env) {
-    char *key = key_of_env(provider, explicit_env, catalog_env);
-    if (!key && provider) {
-        AuthCredential c;
-        if (auth_load(provider, &c) == 0) {
-            /* An expired OAuth access token is refreshed before use when a
-             * token endpoint and refresh token are available. A failed
-             * refresh keeps the stored token so the provider's own 401 is
-             * still seen (and the CLI refresh command can report why). */
-            if (c.access_token[0] && c.refresh_token[0] && auth_credential_expired(&c)) {
-                char token_url[512] = "";
-                auth_oauth_endpoints(provider, NULL, 0, token_url, sizeof token_url);
-                if (token_url[0]) {
-                    AuthCredential fresh;
-                    char msg[256];
-                    if (auth_refresh(provider, auth_refresh_curl, &fresh, msg, sizeof msg) == 0) {
-                        if (fresh.access_token[0]) key = xstrdup(fresh.access_token);
-                        else if (fresh.api_key[0]) key = xstrdup(fresh.api_key);
-                        memset(&fresh, 0, sizeof fresh);
-                    }
-                }
-            }
-            if (!key && c.api_key[0]) key = xstrdup(c.api_key);
-            else if (!key && c.access_token[0]) key = xstrdup(c.access_token);
-            memset(&c, 0, sizeof c);
+/* What `fdx auth` keeps for it. */
+static char *stored_key(const char *provider) {
+    char *key = NULL;
+    AuthCredential c;
+    if (auth_load(provider, &c) != 0) return NULL;
+    /* An expired OAuth access token is refreshed before use when a token
+     * endpoint and refresh token are available. A failed refresh keeps the
+     * stored token so the provider's own 401 is still seen. */
+    if (c.access_token[0] && c.refresh_token[0] && auth_credential_expired(&c)) {
+        char token_url[512] = "";
+        auth_oauth_endpoints(provider, NULL, 0, token_url, sizeof token_url);
+        AuthCredential fresh;
+        char msg[256];
+        if (token_url[0] && auth_refresh(provider, auth_refresh_curl, &fresh, msg, sizeof msg) == 0) {
+            key = xstrdup(fresh.access_token[0] ? fresh.access_token : fresh.api_key);
+            memset(&fresh, 0, sizeof fresh);
         }
     }
+    if (!key && (c.api_key[0] || c.access_token[0])) key = xstrdup(c.api_key[0] ? c.api_key : c.access_token);
+    memset(&c, 0, sizeof c);
     return key;
 }
 
@@ -555,27 +526,201 @@ static void add_custom_headers(AuthHeaders *h, Sb *out) {
     }
 }
 
-void auth_headers(AuthHeaders *out, const char *provider, const char *explicit_env, const char *catalog_env,
-                  const char *helper, int anthropic, int renew) {
-    memset(out, 0, sizeof *out);
-    int own = provider && !strcmp(provider, "anthropic"), bearer = !anthropic, both = 0;
-    /* the catalog's own variable is not a choice */
-    char *key = explicit_env && (!catalog_env || strcmp(explicit_env, catalog_env)) ? env_nonempty(explicit_env) : NULL;
-    if (!key && own && (key = env_nonempty("ANTHROPIC_AUTH_TOKEN"))) bearer = 1;
-    if (!key) key = key_of_env(provider, explicit_env, catalog_env);
-    if (!key && own && helper && *helper) {
-        key = helper_key(helper, renew, out->problem, sizeof out->problem);
-        both = out->from_helper = key != NULL;
+/* ---- which key ---- */
+
+/* its variables: the one the settings name for all, those of the provider, and
+ * <PROVIDER>_API_KEY */
+static char *key_of_env(const Config *c, const char *name, const ProviderDef *d, int active, char *from, size_t n) {
+    char own[128];
+    auth_key_env(name, own, sizeof own);
+    const JVal *list = d ? d->api_key_env : NULL;
+    for (size_t i = 0, more = list ? list->n : 0; i < more + 3; i++) {
+        const char *var = !i ? active ? c->api_key_env : NULL : i <= more ? list->items[i - 1]->str
+                        : i == more + 1 ? own : !strcmp(name, "chatgpt") ? "CODEX_API_KEY" : NULL;
+        char *key = env_nonempty(var);
+        if (key) { snprintf(from, n, "$%.140s", var); return key; }
     }
-    if (!key) key = auth_resolve_key_chain(provider, explicit_env, catalog_env);
+    return NULL;
+}
+
+/* The provider that the settings chose, not one a session changed to: what is
+ * said without a provider's name is for it alone. */
+static int is_active(const Config *c, const char *name) {
+    char now[FDX_PROVIDER_ID_MAX];
+    provider_canonical(c, c->active_provider[0] ? c->active_provider : c->provider, now, sizeof now);
+    return !strcmp(now, name);
+}
+
+static const char *helper_of(const Config *c, const char *name, const ProviderDef *d) {
+    if (d && *d->api_key_helper) return d->api_key_helper;
+    return is_active(c, name) && (!c->helper_of_claude || !strcmp(name, "anthropic")) ? c->api_key_helper : "";
+}
+
+enum { HELPER_NOT, HELPER_RUN, HELPER_AGAIN };
+
+/* OnlyBash's order. With HELPER_NOT a helper gives "" and is not started. */
+static char *find_key(const Config *c, const char *provider, int run, ProviderKey *out) {
+    memset(out, 0, sizeof *out);
+    char name[FDX_PROVIDER_ID_MAX];
+    provider_canonical(c, provider, name, sizeof name);
+    const ProviderDef *d = provider_def(c, name);
+    char *key;
+    int active = is_active(c, name);
+    if (active && (key = env_nonempty("FDX_API_KEY"))) {
+        snprintf(out->source, sizeof out->source, "FDX_API_KEY");
+        return key;
+    }
+    if (d && d->auth == PROV_AUTH_NONE) return NULL;
+    if (!strcmp(name, "anthropic") && (key = env_nonempty("ANTHROPIC_AUTH_TOKEN"))) {
+        snprintf(out->source, sizeof out->source, "$ANTHROPIC_AUTH_TOKEN");
+        out->token = 1;
+        return key;
+    }
+    if (d && *d->api_key) {
+        snprintf(out->source, sizeof out->source, "settings providers.%s.apiKey", name);
+        return xstrdup(d->api_key);
+    }
+    const char *helper = helper_of(c, name, d);
+    if (*helper) {
+        key = run == HELPER_NOT ? xstrdup("") : helper_key(helper, run == HELPER_AGAIN, out->problem, sizeof out->problem);
+        if (key) {
+            snprintf(out->source, sizeof out->source, "apiKeyHelper");
+            out->from_helper = 1;
+            return key;
+        }
+    }
+    if ((key = key_of_env(c, name, d, !strcmp(name, c->provider) && c->api_key_env[0], out->source, sizeof out->source))) return key;
+    if ((key = stored_key(name)))
+        snprintf(out->source, sizeof out->source, "auth.json (fdx auth login)");
+    return key;
+}
+
+int provider_key(const Config *c, const char *name, ProviderKey *out) {
+    out->key = NULL;
+    char *key = find_key(c, name, HELPER_RUN, out);
+    out->key = key;
+    return key && *key;
+}
+
+void provider_key_free(ProviderKey *k) {
+    if (k->key) memset(k->key, 0, strlen(k->key));
+    free(k->key);
+    k->key = NULL;
+}
+
+int provider_has_key(const Config *c, const char *name, char *source, size_t n) {
+    ProviderKey k;
+    char *key = find_key(c, name, HELPER_NOT, &k);
+    if (source && n) snprintf(source, n, "%s", key ? k.source : "");
+    int has = key != NULL;
+    free(key);
+    return has;
+}
+
+int provider_configured(const Config *c, const char *name) {
+    const ProviderDef *d = provider_def(c, name);
+    if (!d) return 0;
+    if (d->auth != PROV_AUTH_CHATGPT && strcmp(d->api, "mock") && !*provider_base(c, d)) return 0;
+    if (d->auth != PROV_AUTH_CHATGPT && !provider_key_required(d)) return 1;
+    return provider_has_key(c, d->id, NULL, 0);
+}
+
+char *provider_problem(const Config *c, const char *name) {
+    const ProviderDef *d = provider_def(c, name);
+    if (!d) return xstrdupf("There is no provider \"%.60s\". To see them: fdx config providers", name);
+    if (c->login == LOGIN_NONE && is_active(c, d->id) && c->with_key[0])
+        return xstrdupf("Several providers have a key (%s). Choose one: fdx config set provider %.*s", c->with_key,
+                        (int)strcspn(c->with_key, ","), c->with_key);
+    if (c->login == LOGIN_NONE && is_active(c, d->id))
+        return xstrdup("No model provider is set up. Sign in with ChatGPT: fdx auth login codex · or store an API key: "
+                       "fdx auth login anthropic · or see all providers: fdx config providers");
+    if (provider_configured(c, d->id)) return NULL;
+    if (d->auth == PROV_AUTH_CHATGPT) return xstrdup("ChatGPT is not signed in. Sign in: fdx auth login codex");
+    if (!*provider_base(c, d))
+        return xstrdupf("%s has no address. Set it: fdx config set providers.%s.baseUrl URL", d->id, d->id);
+    const char *var = d->api_key_env && d->api_key_env->n ? d->api_key_env->items[0]->str : NULL;
+    return xstrdupf("%s has no API key. Store one: fdx auth login %s%s%s", d->id, d->id,
+                    var ? " · or set the variable " : "", var ? var : "");
+}
+
+/* What fdx took before it had OnlyBash's order: the variables first, then the
+ * helper, then what is stored. */
+static char *key_of_before(const Config *c, const char *name, char *from, size_t n) {
+    const ProviderDef *d = provider_def(c, name);
+    char *key = key_of_env(c, name, d, 1, from, n);
+    if (!strcmp(name, "anthropic") && !(key && !strcmp(from + 1, c->api_key_env) && strcmp(from, "$ANTHROPIC_API_KEY"))) {
+        char *token = env_nonempty("ANTHROPIC_AUTH_TOKEN");
+        if (token) { free(key); snprintf(from, n, "$ANTHROPIC_AUTH_TOKEN"); return token; }
+    }
+    if (key) return key;
+    if (!strcmp(name, "anthropic") && c->api_key_helper[0]) { snprintf(from, n, "apiKeyHelper"); return xstrdup(""); }
+    if ((key = stored_key(name))) snprintf(from, n, "auth.json (fdx auth login)");
+    return key;
+}
+
+char *provider_order_notice(const Config *c) {
+    char before[160] = "", name[FDX_PROVIDER_ID_MAX];
+    ProviderKey now;
+    provider_canonical(c, c->provider, name, sizeof name);
+    char *key = find_key(c, name, HELPER_NOT, &now), *old = key ? key_of_before(c, name, before, sizeof before) : NULL;
+    int other = key && old && strcmp(now.source, before) && (!*key || strcmp(key, old));
+    if (key) memset(key, 0, strlen(key));
+    if (old) memset(old, 0, strlen(old));
+    free(key);
+    free(old);
+    if (!other) return NULL;
+    char *home = fs_home_dir(), *path = path_join(home, ".fdx/key-order"), *said = NULL, line[400];
+    free(home);
+    size_t n = 0;
+    snprintf(line, sizeof line, "%s: %s, not %s\n", name, now.source, before);
+    int known = fs_exists(path) && fs_read_file(path, &said, &n) == 0 && strstr(said, line);
+    free(said);
+    int fd = known || ensure_parent_dir(path) != 0 ? -1 : open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd >= 0) {
+        if (write(fd, line, strlen(line)) < 0) { }
+        close(fd);
+    }
+    free(path);
+    return known ? NULL : xstrdupf("The key for %s now comes from %s; before, fdx took %s. The order is that of OnlyBash: "
+                                   "FDX_API_KEY, apiKey, apiKeyHelper, apiKeyEnv, fdx auth login.", name, now.source, before);
+}
+
+static void add_header(Sb *b, const char *name, const char *before, const char *value) {
+    sb_addf(b, "%s: %s%.*s\n", name, before, (int)strcspn(value, "\r\n"), value);
+}
+
+void auth_headers(AuthHeaders *out, const Config *c, int anthropic, int renew) {
+    memset(out, 0, sizeof *out);
+    char name[FDX_PROVIDER_ID_MAX];
+    provider_canonical(c, c->provider, name, sizeof name);
+    const ProviderDef *d = provider_def(c, name);
+    ProviderKey k;
+    char *key = find_key(c, name, renew ? HELPER_AGAIN : HELPER_RUN, &k);
+    snprintf(out->problem, sizeof out->problem, "%s", k.problem);
+    snprintf(out->source, sizeof out->source, "%s", k.source);
+    out->from_helper = k.from_helper;
+    out->has_key = key && *key;
+    out->needs_key = !d || provider_key_required(d) || d->auth == PROV_AUTH_CHATGPT;
     Sb b;
     sb_init(&b);
-    if (key && strpbrk(key, "\r\n")) key[strcspn(key, "\r\n")] = 0;
-    if (!bearer || both) sb_addf(&b, "x-api-key: %s\n", key ? key : "");
-    if (bearer || both) sb_addf(&b, "authorization: Bearer %s\n", key ? key : "");
-    if (own) add_custom_headers(out, &b);
-    out->has_key = key && *key;
-    out->lines = b.s;
+    const char *send = key ? key : "";
+    if (!out->needs_key && !*send) { }
+    else if (d && *d->auth_header && !k.token) add_header(&b, d->auth_header, "", send);
+    else {
+        int both = k.from_helper && anthropic && !strcmp(name, "anthropic");       /* as Claude Code does */
+        if (anthropic && !k.token) add_header(&b, "x-api-key", "", send);
+        if (!anthropic || k.token || both) add_header(&b, "authorization", "Bearer ", send);
+    }
+    for (size_t i = 0; d && d->headers && i < d->headers->n; i++)
+        add_header(&b, d->headers->keys[i], "", d->headers->items[i]->str);
+    if (!strcmp(name, "anthropic")) {
+        const char *betas = getenv("ANTHROPIC_BETAS");
+        if (betas && *betas) add_header(&b, "anthropic-beta", "", betas);
+        add_custom_headers(out, &b);
+    }
+    if (!b.s) sb_add(&b, "");
+    out->lines = b.s ? b.s : xstrdup("");
+    if (key) memset(key, 0, strlen(key));
     free(key);
 }
 

@@ -9,6 +9,19 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Changed
+- **Providers are set up as in OnlyBash**: the same built-in ones with the same names,
+  addresses and variables (Mistral, DeepSeek, Groq, OpenRouter, Ollama, LM Studio
+  and others are new), and every field under `"providers"`
+  ([custom-providers.md](docs/ux/custom-providers.md)). `google` is now `gemini`
+  and `codex` is `chatgpt`; the old names still work.
+- **A key is looked for in OnlyBash's order**: `FDX_API_KEY`, `apiKey`,
+  `apiKeyHelper`, `apiKeyEnv`, `fdx auth login`. The helper now goes before the
+  variables. When that gives you another key, fdx says so once.
+- **The files of a project never say where requests go, what they carry or how a
+  key is found**, trusted or not. fdx names what it left out. Put it into
+  `.fdx/settings.local.json`, not committed, or into your own settings.
+- Without a chosen provider: `anthropic` if it has a key, else the only one with a
+  key. With several, fdx asks which.
 - **`fdx` opens a new conversation with its prompt**, no longer the agents view.
   `fdx agents`, `←` on an empty prompt and `/agents` show all sessions.
   `"startView": "agents"` or `FDX_START_VIEW=agents` keeps the old start. A
@@ -84,6 +97,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the last change at once. (#357)
 
 ### Added
+- `fdx config providers`, `add-provider`, `get`, `set`, `unset`, `check` and `path`,
+  as in OnlyBash. Wrong values are refused and nothing is written.
+- `/model` shows what the provider lists, without waiting for it, and without a
+  chosen model the first of that list is used.
 - MCP servers that speak only protocol revision 2026-07-28, which has no
   handshake: tools, questions, prompts, resources and changed lists, over stdio
   and HTTP. fdx asks each server first and uses the handshake with the others;

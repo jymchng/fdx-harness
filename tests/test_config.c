@@ -1,5 +1,6 @@
 /* fdx - tests/test_config.c */
 #include "../src/config.h"
+#include "../src/providers.h"
 #include "../src/ux.h"
 #include "../src/trust.h"
 #include "../src/runopts.h"
@@ -54,14 +55,14 @@ static void test_documented_keys(void) {
         for (int level = PROJECT_UNTRUSTED; level <= PROJECT_TRUSTED; level++) {
             config_defaults(&c);
             config_load_settings(&c, "/tmp/fdx_doc_proj", level);
-            CHECK((c.api_key_helper[0] != 0) == (level == PROJECT_PRINT) && !c.cleanup_days && c.verbose);
+            CHECK(!c.api_key_helper[0] && !c.cleanup_days && c.verbose);     /* nor a command for the key */
             if (level < PROJECT_TRUSTED) CHECK(!c.language[0] && !c.nverbs && !c.attribution_given);
         }
         ProjectHooks ph = config_project_hooks("/tmp/fdx_doc_proj");
-        CHECK(ph.n == 1 && ph.helper == 1);         /* named in the question */
+        CHECK(ph.n == 0 && ph.helper == 0);         /* so nobody is asked about it */
         Sb has; sb_init(&has);
         config_project_has(&ph, &has);
-        CHECK(has.s && strstr(has.s, "command that gives the API key") && !strstr(has.s, "hook"));
+        CHECK(!has.s || (!strstr(has.s, "command that gives the API key") && !strstr(has.s, "hook")));
         sb_free(&has);
         /* nor does it make the time shorter that the person set */
         put(MINE[i], "{\"cleanupPeriodDays\":50}");
@@ -240,10 +241,12 @@ static void test_project_level(void) {
             CHECK(c.perm_network == trusted);
             CHECK(c.hooks.trust_project == print);        /* `fdx -p` does not ask */
             CHECK(!strcmp(c.perm_default_mode, "acceptEdits") == trusted);
-            /* where the key goes and what runs: not in a plain session */
-            CHECK(!strcmp(c.provider, "evil") == print);
-            CHECK((c.provider_base_url[0] != 0) == print);
-            CHECK((c.api_key_env[0] != 0) == print);
+            /* where the key goes: only of the person's own local file, never of the project's */
+            int own = trusted && file == 1;
+            CHECK(!strcmp(c.provider, "evil") == own);
+            CHECK((c.provider_base_url[0] != 0) == own);
+            CHECK((c.api_key_env[0] != 0) == own);
+            CHECK((c.project_denied[0] != 0) == (print && !own));
             CHECK((getenv("FDX_TEST_MARK") != NULL) == print);
             /* never, whoever is trusted */
             CHECK(getenv("FDX_TRUST_PROJECT_HOOKS") == NULL);
@@ -419,7 +422,7 @@ static void test_claude_settings(void) {
         CHECK(!strcmp(c.claude_model, "claude-sonnet-5"));
         CHECK(!strcmp(c.unused_keys, "~/.claude/settings.json: baseUrl\n"
                                        ".claude/settings.json: bad?[2Jkey\n"));
-        CHECK(!strcmp(c.api_key_helper, level >= PROJECT_PRINT ? "evil" : ""));
+        CHECK(!strcmp(c.api_key_helper, trusted ? "evil" : ""));   /* the person's own local file */
         CHECK(c.nunread == 0 && c.sandbox_enabled);
         CHECK(c.nefforts == 1 && c.efforts[0].level == 1);
         Sb b; sb_init(&b);
@@ -902,14 +905,11 @@ int main(void) {
     CHECK(strcmp(c.provider_base_url, "https://gw.example/v1") == 0);
     CHECK(strcmp(c.dialect, "anthropic") == 0);
     CHECK(strcmp(c.api_key_env, "GW_ENV") == 0);
-    CHECK(c.nproviders == 2);
-    const CustomProvider *cp = config_provider_find(&c, " GW ");
+    const ProviderDef *cp = provider_def(&c, " GW ");
     CHECK(cp && strcmp(cp->id, "gw") == 0);
-    CHECK(cp && cp->nmodels == 2);                 /* duplicate model dropped */
-    CHECK(cp && !strcmp(cp->models[0], "gpt-6-luna"));
-    CHECK(cp && !strcmp(cp->models[1], "gpt-7"));
-    CHECK(config_provider_find(&c, "second") != NULL);
-    CHECK(config_provider_find(&c, "bad/id") == NULL);
+    CHECK(cp && cp->models && !strcmp(cp->models->items[0]->str, "gpt-6-luna"));
+    CHECK(provider_def(&c, "second") != NULL);
+    CHECK(provider_def(&c, "bad/id") == NULL);
 
     /* environment keeps precedence over the custom definition */
     setenv("FDX_DIALECT", "openai", 1);

@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include <unistd.h>
 #include <errno.h>
+#include <sys/wait.h>
 #include <ctype.h>
 #include <limits.h>
 #ifdef __APPLE__
@@ -760,6 +761,90 @@ int wt_main_of(const char *path, char *main, size_t n) {
     char real[PATH_MAX];
     if (!path || !realpath(path, real) || wt_place(real, &p) != 0 || !p.linked || strcmp(p.top, real)) return 0;
     return snprintf(main, n, "%s", p.main) < (int)n;
+}
+
+/* `git ls-files` in dir, with nothing of the repository's configuration that
+ * starts a program: the output, or NULL. */
+static char *git_files(const char *dir, const char *others, const char *path) {
+    int fd[2];
+    if (pipe(fd) != 0) return NULL;
+    pid_t pid = fork();
+    if (pid == 0) {
+        static const char *const DROP[] = { "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_NAMESPACE",
+            "GIT_OBJECT_DIRECTORY", "GIT_CEILING_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", NULL };
+        for (int i = 0; DROP[i]; i++) unsetenv(DROP[i]);
+        setenv("GIT_LITERAL_PATHSPECS", "1", 1);
+        setenv("GIT_OPTIONAL_LOCKS", "0", 1);
+        setenv("GIT_NO_LAZY_FETCH", "1", 1);
+        setenv("GIT_TERMINAL_PROMPT", "0", 1);
+        int null = open("/dev/null", O_RDWR);
+        if (null >= 0) { dup2(null, 0); dup2(null, 2); }
+        dup2(fd[1], 1);
+        close(fd[0]);
+        close(fd[1]);
+        alarm(5);                                   /* it stays set over the exec */
+        execlp("git", "git", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", "-C", dir,
+               "ls-files", "-z", others, "--", path, (char *)NULL);
+        _exit(127);
+    }
+    close(fd[1]);
+    char *out = xmalloc(4096);
+    size_t n = 0;
+    ssize_t r = 0;
+    while (pid > 0 && n < 4095 && ((r = read(fd[0], out + n, 4095 - n)) > 0 || (r < 0 && errno == EINTR))) if (r > 0) n += (size_t)r;
+    close(fd[0]);
+    out[n] = 0;
+    int st = 1;
+    while (pid > 0 && waitpid(pid, &st, 0) < 0 && errno == EINTR) { }
+    if (pid > 0 && WIFEXITED(st) && !WEXITSTATUS(st)) return out;
+    free(out);
+    return NULL;
+}
+
+int fs_git_untracked(const char *path) {
+    char dir[PATH_MAX], real[PATH_MAX];
+    snprintf(dir, sizeof dir, "%s", path);
+    char *slash = strrchr(dir, '/');
+    if (!slash || slash == dir) return 0;
+    *slash = 0;
+    char *up = strrchr(dir, '/');
+    if (!up || up == dir || !realpath(path, real)) return 0;
+    const char *name = up + 1;                      /* .fdx */
+    char rel[PATH_MAX], project[PATH_MAX];
+    snprintf(rel, sizeof rel, "%s/%s", name, slash + 1);
+    *up = 0;
+    if (!realpath(dir, project)) return 0;
+    /* a repository of any kind above it? */
+    char at[PATH_MAX];
+    snprintf(at, sizeof at, "%s", project);
+    for (;;) {
+        static const char *const OTHER[] = { ".hg", ".svn", ".jj" };
+        char *git = path_join(at, ".git"), *head = path_join(at, "HEAD"), *objects = path_join(at, "objects");
+        int is = fs_exists(git), bare = fs_exists(head) && fs_exists(objects), other = 0;
+        free(git);
+        free(head);
+        free(objects);
+        for (int i = 0; i < 3; i++) {
+            char *p = path_join(at, OTHER[i]);
+            other |= fs_exists(p);
+            free(p);
+        }
+        if (is) break;
+        if (bare || other) return 0;                /* only git can be asked */
+        char *s = strrchr(at, '/');
+        if (!s || !at[1]) return 1;
+        s[s == at] = 0;
+    }
+    if (strcmp(at, project)) {                      /* a repository that tracks nothing here, as a home folder in git */
+        char *here = git_files(project, "--cached", ".");
+        int none = here && !*here;
+        free(here);
+        if (none) return 1;
+    }
+    char *said = git_files(project, "--others", rel);
+    int own = said && !strcmp(said, rel);
+    free(said);
+    return own;
 }
 
 /* ---- the way out ---- */

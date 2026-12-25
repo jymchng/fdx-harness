@@ -101,24 +101,13 @@ loopback listener, exchanges it with the code verifier and stores the
 credential. The endpoints, client id and flow are configuration, never
 invented by fdx.
 
-## Runtime precedence
+## Which key is used
 
-`provider_http_new()` resolves the credential through
-`auth_resolve_key_chain(provider, explicit_env, catalog_env)`:
-
-1. the env var named by the explicit `apiKeyEnv` (`FDX_API_KEY_ENV`,
-   settings `"apiKeyEnv"`, or `[agent] api_key_env`) when set and non-empty;
-2. the catalog entry's `key_env` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...);
-3. `<PROVIDER>_API_KEY`, uppercased with non-alphanumerics replaced by `_`
-   (`gw` -> `GW_API_KEY`, `my-gateway` -> `MY_GATEWAY_API_KEY`);
-4. `credentials.json` (`api_key`, else `access_token`);
-5. no key: the request is sent without one (local endpoints often need none).
-   If the endpoint answers 401 or 403, the error says how to add a key. A key
-   stored later is used by the next message; no restart is needed.
-
-Empty environment values are skipped, so `GW_API_KEY=""` falls through to the
-store. The provider id used for the store is the configured one (`gw`), never
-a catalog alias.
+`FDX_API_KEY` (active provider only), `apiKey`, `apiKeyHelper`, the variables of
+`apiKeyEnv` and `<PROVIDER>_API_KEY`, then what is stored here:
+[the order in full](custom-providers.md#which-key-is-used). An empty variable is
+no key. Without a key fdx names the command that stores one. A key that is stored
+later is used by the next message; no restart is needed.
 
 ## Masking
 

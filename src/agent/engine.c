@@ -48,6 +48,7 @@
 #include "../bundled_skills.h"
 #include "../notebook.h"
 #include "../auth.h"
+#include "../providers.h"
 #include "../shellwords.h"
 #include "prompt_cache.h"
 #include "provider_registry.h"
@@ -1912,7 +1913,7 @@ char *engine_model_for(const Config *cfg, const char *spec, char *why, size_t wh
         return xstrdup(slash + 1);
     char prov[FDX_PROVIDER_ID_MAX] = "";
     if (slash) snprintf(prov, sizeof prov, "%.*s", (int)(slash - spec), spec);
-    if (!pm && !alias && !(prov[0] && (auth_provider_valid(prov) || config_provider_find(cfg, prov))))
+    if (!pm && !alias && !(prov[0] && provider_def(cfg, prov)))
         return xstrdup(spec);           /* a model fdx does not know, as with /model */
     snprintf(why, whyn, "model: %.80s is not one of %s, the model stays", spec, mine);
     return NULL;

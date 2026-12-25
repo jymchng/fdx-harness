@@ -17,6 +17,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "auth.h"
 #include "agent/sandbox.h"
 #include "agents.h"
 #include "managed.h"
@@ -1615,8 +1616,8 @@ int headless_main(const char *project, const char *prompt_arg,
             runs.n = runs.allow = runs.dirs = runs.mode = runs.other = runs.status = runs.agents = runs.plugins = runs.styles = 0;
             runs.skills = skills_project_acting(proj);
             if (run_options()->safe) runs.skills = 0;
-            if (!hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT)) runs.helper = 0;
-            else runs.n = hooks_off(&eff.hooks, HOOK_SRC_PROJECT) ? ph.helper : ph.n;
+            runs.helper = 0;                /* it waits for a yes to the folder */
+            if (hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT) && !hooks_off(&eff.hooks, HOOK_SRC_PROJECT)) runs.n = ph.n - ph.helper;
             config_project_has(&runs, &has);
             int taken = agents_replacing(proj, level);
             if (taken) sb_addf(&has, "%s%d agent%s in place of your own or a built-in one", has.len ? ", " : "", taken,
@@ -1624,10 +1625,9 @@ int headless_main(const char *project, const char *prompt_arg,
             if (has.len) fprintf(stderr, "fdx: used from this project, though nobody has trusted it: %s; "
                                          "--bare leaves it out\n", has.s);
             sb_clear(&has);
-            if (eff.project_sends[0])
-                fprintf(stderr, "fdx: warning: this project, which nobody has trusted, decides where requests and "
-                                "your key go: %s\n", eff.project_sends);
         }
+        if (eff.project_denied[0])
+            fprintf(stderr, "⚠ settings of this project: not used: %s. " PROJECT_DENIED_WHY "\n", eff.project_denied);
         config_project_has(&ph, &has);
         if (level == PROJECT_PRINT && ph.plugins)
             fprintf(stderr, "fdx: warning: %d plugin%s of this project %s not loaded: it is not trusted; see `fdx trust grant`\n",
@@ -1729,7 +1729,9 @@ int headless_main(const char *project, const char *prompt_arg,
         warn_flag_rules("deny", "--disallowed-tools", r.deny, r.ndeny);
         warn_flag_rules("allow", "--allowed-tools", r.allow, r.nallow);
         if (model.login == LOGIN_NONE && !strcmp(model.provider, "mock")) {
-            fprintf(stderr, "Not logged in: no model provider is connected. Start fdx to sign in, or set ANTHROPIC_API_KEY.\n");
+            char *problem = provider_problem(&model, model.provider);
+            fprintf(stderr, "fdx: %s\n", problem);
+            free(problem);
             free(prompt);
             rules_free(r.allow, r.nallow);
             rules_free(r.deny, r.ndeny);
@@ -1737,6 +1739,9 @@ int headless_main(const char *project, const char *prompt_arg,
         }
         if (!strcmp(model.provider, "mock"))
             fprintf(stderr, "fdx: the built-in simulator answers, not a model.\n");
+        char *order = provider_order_notice(&model);
+        if (order) fprintf(stderr, "fdx: %s\n", order);
+        free(order);
     }
     managed_rules(&r);
     SessionManager mgr;

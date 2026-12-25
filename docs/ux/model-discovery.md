@@ -1,38 +1,26 @@
 # Live model discovery
 
-`/model` normally lists the static catalog in
-[`src/agent/provider_registry.c`](../../src/agent/provider_registry.c). With
-model discovery enabled it also asks the configured provider what it serves:
+`/model` shows the models that fdx knows and, below the one in use, those that
+the provider itself lists. Every built-in provider but Azure is asked, when it has
+a key or needs none. Your own is asked when its entry says
+[`"discoverModels": true`](custom-providers.md); `fdx config add-provider` writes that.
 
-```
-GET <baseUrl>/models
-```
+The question goes out when `/model` opens and beside it: the dialog is there at
+once, and the list joins it when it comes. If it fails, the log of fdx says why.
 
-The static catalog stays the fallback, so discovery can never leave the
-picker empty.
-
-## Configuration
-
-| Source | Key | Notes |
+| Source | Key | |
 |---|---|---|
-| `settings.json` | `"discoverModels": true` | Claude-style settings files (user, project, local, `$FDX_SETTINGS`) |
-| `settings.json` | `"discover_models": true` | accepted alias |
-| environment | `FDX_DISCOVER_MODELS=1` | `1/true/yes/on` enable, `0/false/no/off` disable; wins over files |
-| TOML | `[agent] discover_models = true` | `~/.config/fdx/config.toml` |
-
-The default is **off**. As with the other provider
-keys the environment wins over files, and `FDX_*` entries in a settings `env` block
-behave like real environment variables.
+| `settings.json` | `"discoverModels"` at the top, or `"discover_models"` | `true`: ask the active provider before the dialog is shown, whatever its entry says, and say what went wrong. `false`: ask none |
+| environment | `FDX_DISCOVER_MODELS` | the same, before the files |
+| environment | `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY` | `1` is `true` |
+| TOML | `[agent] discover_models` | |
 
 ## Request
 
-- URL: the effective base URL with any trailing `/` removed, then `/models`.
-  The base URL is `baseUrl` / `FDX_BASE_URL` / `[agent] base_url` when set,
-  otherwise the catalog default for the provider.
-- Credential: the same resolution as the chat runtime
-  (`src/auth.c`: environment variable, then
-  `~/.fdx/auth/credentials.json`). The header follows the dialect:
-  `x-api-key: <key>` for Anthropic, `authorization: Bearer <key>` otherwise.
+- URL: the address of the provider and `/models`; for Anthropic's form
+  `/v1/models?limit=1000`, with the header `anthropic-version`.
+- Credential: the [key of a request](custom-providers.md#which-key-is-used) and the
+  provider's `headers`.
   The header is written to curl through stdin, never argv.
 - Transport: the host `curl` binary with `--max-time` (5 seconds by default),
   no shell. The response body is capped at 1 MiB.
@@ -51,10 +39,12 @@ Three common shapes are accepted:
 ```
 
 Entries that are not objects, or have no non-empty string `id`, are ignored.
-Ids are deduplicated and sorted bytewise. Anything that is not JSON, or has
+Each id is shown once, in the order of the provider. Anything that is not JSON, or has
 none of the shapes above, is malformed.
 
 ## Fallback
+
+With `"discoverModels": true` at the top:
 
 | Outcome | Picker |
 |---|---|
@@ -64,6 +54,9 @@ none of the shapes above, is malformed.
 | malformed body | concise error, static catalog |
 | valid but empty list | concise error, static catalog |
 | no API key | concise error, static catalog (no request is made) |
+
+Without a chosen model fdx sends the first that the provider lists. If there is no
+list then, the prompt fails and says how to choose one.
 
 ## `/model` rows
 
@@ -107,9 +100,9 @@ failures are not cached, so reopening the picker retries.
 
 `tests/test_model_discovery.c` (part of `make test`) covers:
 
-- config parsing: default off, `discoverModels`, the `discover_models`
+- config parsing: default as the provider says, `discoverModels`, the `discover_models`
   alias, and the `FDX_DISCOVER_MODELS` override (true and false);
-- all three response shapes, ignored entries, dedupe and sort;
+- all three response shapes, ignored entries, each id once and the order of the provider;
 - malformed, empty, HTTP-error and timeout fallbacks;
 - `x-api-key` for Anthropic and `authorization: Bearer` for OpenAI-style,
   checked by the mock requiring the header;

@@ -2,6 +2,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "config_cli.h"
 #include "managed.h"
 #include "agents.h"
 #include "app.h"
@@ -148,6 +149,9 @@ static void usage(void) {
         "  fdx auth set|login <provider> store a provider credential (hidden input)\n"
         "  fdx auth list|status         show stored credentials (masked)\n"
         "  fdx auth remove <provider>   delete a stored credential\n"
+        "  fdx config providers         the model providers and what each still needs\n"
+        "  fdx config add-provider <name> --api openai|anthropic --base-url <url> [--use]\n"
+        "  fdx config get|set|unset <key> [value] | check | path   (fdx config help)\n"
         "  fdx trust list|grant|revoke|status [dir]\n"
         "                               show or change per-directory workspace trust;\n"
         "                               after revoke, fdx -p uses nothing of the folder\n"
@@ -1037,21 +1041,30 @@ static int signin_key(App *ap, const char *provider) {
 
 /* Who answers? 0: the person left without an answer. */
 static int sign_in(App *ap) {
-    static const char *const OTHER[] = { "openai", "google", "xai" };
+    static const char *const OTHER[] = { "openai", "gemini", "xai" };
     while (ap->cfg.login == LOGIN_NONE) {
         ap->signin_step = 0;
+        const char *chosen = NULL;
+        char *several = ap->cfg.with_key[0] ? provider_problem(&ap->cfg, ap->cfg.provider) : NULL;
+        snprintf(ap->signin_several, sizeof ap->signin_several, "%s", several ? several : "");
+        free(several);
         if (!start_question(ap, ST_SIGN_IN, 3)) return 0;
-        if (ap->signin_sel == 0) signin_key(ap, "anthropic");
+        if (ap->signin_sel == 0) { if (signin_key(ap, "anthropic")) chosen = "anthropic"; }
         else if (ap->signin_sel == 1) {
             char *args[] = { "auth", "login", "codex", NULL };
             term_suspend();
-            auth_cli(3, args);
+            if (auth_cli(3, args) == 0) chosen = "chatgpt";
             term_resume();
         } else {
             ap->signin_step = 1;
-            if (start_question(ap, ST_SIGN_IN, 3)) signin_key(ap, OTHER[ap->signin_sel]);
+            if (start_question(ap, ST_SIGN_IN, 3) && signin_key(ap, OTHER[ap->signin_sel])) chosen = OTHER[ap->signin_sel];
         }
         config_login(&ap->cfg);
+        if (chosen && ap->cfg.login == LOGIN_NONE) {     /* beside others that have a key: this one, also next time */
+            config_user_set("provider", chosen);
+            snprintf(ap->cfg.provider, sizeof ap->cfg.provider, "%s", chosen);
+            ap->cfg.login = LOGIN_STORED;
+        }
     }
     return 1;
 }
@@ -1836,7 +1849,11 @@ static int run_command(int argc, char **argv) {
     int help = 0;
     int rc = cli_command_args(&argc, &argv, &help);
     if (rc) return rc;
-    if (help) { usage(); return 0; }
+    if (help) {
+        if (!strcmp(argv[0], "config")) config_cli_help(stdout);
+        else usage();
+        return 0;
+    }
     const char *cmd = argv[0];
 
     /* self-update needs no session runtime */
@@ -1870,6 +1887,7 @@ static int run_command(int argc, char **argv) {
     if (!strcmp(cmd, "plugin") || !strcmp(cmd, "plugins")) return plugin_cli(argc - 1, argv + 1);
     if (!strcmp(cmd, "mcp")) return mcp_cli(argc - 1, argv + 1);
     if (!strcmp(cmd, "auth")) return auth_cli(argc, argv);     /* no session runtime needed */
+    if (!strcmp(cmd, "config")) return config_cli(argc, argv);
     if (!strcmp(cmd, "trust")) return trust_cli(argc, argv);
 
     rc = cli_main(argc, argv);

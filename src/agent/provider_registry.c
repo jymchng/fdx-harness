@@ -45,18 +45,18 @@ static const ProviderModel CATALOG[] = {
       131072 },
     { "opencode", "OpenCode", "default",
       "configured default",
-      "OPENCODE_API_KEY", "", PROV_DIALECT_OPENAI,
+      "OPENCODE_API_KEY", "https://opencode.ai/zen/v1", PROV_DIALECT_OPENAI,
       0 },
     { "openai", "OpenAI", "gpt-5",
       "flagship",
       "OPENAI_API_KEY", "https://api.openai.com/v1", PROV_DIALECT_OPENAI,
       128000 },
-    { "google", "Google", "gemini-2.5-pro",
+    { "gemini", "Google", "gemini-2.5-pro",
       "flagship",
-      "GOOGLE_API_KEY",
+      "GEMINI_API_KEY",
       "https://generativelanguage.googleapis.com/v1beta/openai",
       PROV_DIALECT_OPENAI, 1000000 },
-    { "codex", "Codex", "gpt-5-codex",
+    { "chatgpt", "ChatGPT", "gpt-5-codex",
       "Codex subscription/API",
       "CODEX_API_KEY", "https://chatgpt.com/backend-api/codex",
       PROV_DIALECT_OPENAI, 128000 },
@@ -70,6 +70,11 @@ const ProviderModel *provider_catalog(size_t *n) {
     return CATALOG;
 }
 
+/* fdx's names of old for two of them */
+static const char *of_now(const char *provider) {
+    return !provider ? NULL : !strcmp(provider, "google") ? "gemini" : !strcmp(provider, "codex") ? "chatgpt" : provider;
+}
+
 const ProviderModel *provider_catalog_find(const char *spec) {
     if (!spec || !*spec) return NULL;
     size_t n = 0;
@@ -78,11 +83,10 @@ const ProviderModel *provider_catalog_find(const char *spec) {
         if (strcmp(c[i].model, spec) == 0) return &c[i];
     const char *slash = strchr(spec, '/');
     if (slash) {
-        size_t pl = (size_t)(slash - spec);
+        char vendor[64];
+        snprintf(vendor, sizeof vendor, "%.*s", (int)(slash - spec), spec);
         for (size_t i = 0; i < n; i++)
-            if (strlen(c[i].provider) == pl &&
-                strncmp(c[i].provider, spec, pl) == 0 &&
-                strcmp(c[i].model, slash + 1) == 0) return &c[i];
+            if (!strcmp(c[i].provider, of_now(vendor)) && !strcmp(c[i].model, slash + 1)) return &c[i];
     }
     return NULL;
 }
@@ -135,14 +139,10 @@ const char *provider_claude_model(const char *provider, const char *spec) {
            strcmp(spec, "default") ? spec : NULL;
 }
 
-const char *provider_env_base(const char *provider) {
-    const char *url = strcmp(provider, "anthropic") ? NULL : getenv("ANTHROPIC_BASE_URL");
-    return url && *url ? url : NULL;
-}
-
 const ProviderModel *provider_catalog_match(const char *provider, const char *model) {
     size_t n = 0;
     const ProviderModel *c = provider_catalog(&n), *first = NULL;
+    provider = of_now(provider);
     for (size_t i = 0; provider && i < n; i++) {
         if (strcmp(c[i].provider, provider) != 0) continue;
         if (model && !strcmp(c[i].model, model)) return &c[i];

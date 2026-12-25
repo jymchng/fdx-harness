@@ -1,5 +1,6 @@
 /* fdx - usage.c: tokens and cost of the model requests (see usage.h). */
 #include "usage.h"
+#include "../providers.h"
 
 #include <ctype.h>
 #include <pthread.h>
@@ -42,9 +43,27 @@ static int same_model(const char *row, const char *model) {
     return 1;
 }
 
+/* providers.NAME.modelPricing.MODEL: input and output, dollars for a million
+ * tokens; cacheRead costs what input does and cacheWrite 1.25 times that, unless
+ * they are given. 0 = read. */
+static int rate_of(const JVal *row, ModelRate *r) {
+    memset(r, 0, sizeof *r);
+    double in = j_as_num(j_obj_get(row, "input"), -1), out = j_as_num(j_obj_get(row, "output"), -1);
+    if (in < 0 || in > 10000 || out < 0 || out > 10000) return -1;
+    double back = j_as_num(j_obj_get(row, "cacheRead"), in), kept = j_as_num(j_obj_get(row, "cacheWrite"), in * 1.25);
+    r->usd[RATE_INPUT] = in;
+    r->usd[RATE_OUTPUT] = out;
+    r->usd[RATE_CACHE_READ] = back >= 0 ? back : in;
+    r->usd[RATE_CACHE_WRITE] = kept >= 0 ? kept : in * 1.25;
+    return 0;
+}
+
 static const ModelRate *rate_find(const Config *c, const char *url, const char *model,
                                   const char **basis) {
     *basis = "managed";
+    const ProviderDef *d = provider_def(c, c->provider);
+    static _Thread_local ModelRate own;
+    if (d && d->pricing && rate_of(j_obj_get(d->pricing, model), &own) == 0) return &own;
     for (int i = 0; i < c->nrates; i++)
         if (!strcmp(c->rates[i].model, model)) return &c->rates[i];
     const ModelRate *list = NULL;

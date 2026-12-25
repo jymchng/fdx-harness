@@ -44,6 +44,7 @@
 #include "log.h"
 #include "trust.h"
 #include "agent/model_discovery.h"
+#include "providers.h"
 #include "agent/agent_hooks.h"
 #include "agent/bash.h"
 #include "agent/effort.h"
@@ -934,6 +935,14 @@ static void app_report_rules(App *ap, const char *project) {
         sys_msg_error(ap, text);
         free(text);
     }
+    if (c->project_denied[0]) {
+        char *text = xstrdupf("Settings of this project, not used: %s. " PROJECT_DENIED_WHY, c->project_denied);
+        sys_msg_error(ap, text);
+        free(text);
+    }
+    char *order = provider_order_notice(&ap->cfg);
+    if (order) sys_msg(ap, order);
+    free(order);
     const char *notes = managed_settings(0)->notes;
     if (notes) {
         char *text = xstrdupf("About the managed settings of this machine:\n%.*s", (int)strlen(notes) - 1, notes);
@@ -1579,13 +1588,19 @@ static void popup_files_refreshed(App *ap) {
 }
 
 /* `with_default` adds the hub picker's reset row (Claude's detached modal). */
-static void app_build_model_popup_ex(App *ap, int with_default) {
-    /* Live discovery is opt-in. The TUI has no async popup loading, so the
-     * short-timeout request runs before the picker is rendered; anything that
-     * goes wrong is reported and the static catalog is shown instead. */
+static void model_popup_build(App *ap, int with_default) {
+    /* Asked for in the settings, the request runs before the picker is shown and
+     * what goes wrong is said. A provider that has a list by itself is asked
+     * beside it: model_popup_refreshed. */
     char **live = NULL;
     size_t nlive = 0;
-    if (ap->cfg.discover_models) {
+    if (ap->cfg.discover_models < 0) {
+        const ProviderDef *d = provider_def(&ap->cfg, ap->cfg.provider);
+        if (!d || !d->discover) nlive = 0;
+        else if (model_discovery_cached(&ap->cfg, &live, &nlive) != 0 && provider_configured(&ap->cfg, d->id))
+            model_discovery_start(&ap->cfg);
+        ap->models_seen = model_discovery_count();
+    } else if (ap->cfg.discover_models) {
         char err[160];
         if (model_discovery_fetch(&ap->cfg, &live, &nlive, err, sizeof err) != 0) {
             if (ap->cur)
@@ -1605,6 +1620,31 @@ static void app_build_model_popup_ex(App *ap, int with_default) {
         n++;
     }
     popup_set_owned(ap, POPUP_MODEL, items, descs, n);
+}
+
+static void app_build_model_popup_ex(App *ap, int with_default) {
+    ap->models_default = with_default;
+    model_popup_build(ap, with_default);
+}
+
+static void model_popup_effort(App *ap);
+/* The provider's own list came while the picker was open: the row that was
+ * chosen stays chosen. */
+static void model_popup_refreshed(App *ap) {
+    if (ap->popup.kind != POPUP_MODEL || ap->models_seen == model_discovery_count()) return;
+    Popup *p = &ap->popup;
+    char *was = p->n ? xstrdup(p->items[p->sel]) : NULL;
+    size_t start = p->token_start;
+    int hub = ap->hub_model_pick;
+    model_popup_build(ap, ap->models_default);
+    ap->hub_model_pick = hub;
+    p->token_start = start;
+    app_popup_filter(ap);
+    for (size_t i = 0; was && i < p->n; i++)
+        if (!strcmp(p->items[i], was)) { p->sel = (int)i; break; }
+    if (!hub) model_popup_effort(ap);
+    free(was);
+    ap->dirty = 1;
 }
 
 /* Replace [start,cur) in the editor; the shell popup owns this small edit. */
@@ -1679,7 +1719,6 @@ void app_build_shell_popup(App *ap, Editor *e) {
     app_popup_filter(ap);
 }
 
-static void model_popup_effort(App *ap);
 void app_build_model_popup(App *ap) {
     app_build_model_popup_ex(ap, 0);
     model_popup_effort(ap);
@@ -3734,6 +3773,11 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
     if (rules->unused_keys[0])
         sb_addf(b, "\n· no effect in fdx, from the settings files:\n%.*s",
                 (int)strlen(rules->unused_keys) - 1, rules->unused_keys);
+    if (rules->project_denied[0])
+        sb_addf(b, "\n· not used from the project's settings (addresses, keys): %s", rules->project_denied);
+    char *problem = provider_problem(c, c->provider);
+    if (problem) sb_addf(b, "\n✗ provider: %s", problem);
+    free(problem);
     Sb unread; sb_init(&unread);
     if (config_unread_report(rules, &unread))
         sb_addf(b, "\n✗ settings that restrict something and have no effect in fdx:\n%.*s",
@@ -5530,6 +5574,7 @@ void app_do_command(App *ap, const char *line) {
         j_free(mem);
         if (rules->unused_keys[0])
             sb_addf(&files, "\nNo effect in fdx:\n%.*s", (int)strlen(rules->unused_keys) - 1, rules->unused_keys);
+        if (rules->project_denied[0]) sb_addf(&files, "\nNot used from the project's settings: %s", rules->project_denied);
         sb_add(&files, "\nSandbox: ");
         sandbox_report(rules, &files);
         free(rules);
@@ -10689,6 +10734,7 @@ int app_run(App *ap) {
         app_follow_tree(ap);
         app_follow_mode(ap);
         continue_from_command_line(ap);
+        model_popup_refreshed(ap);
         while (ev_poll(&e)) {
             if (e.type == EV_SESS_CREATED) finish_session_create(ap);
             if (e.type == EV_SESS_CREATED) finish_session_respawn(ap);

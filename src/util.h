@@ -165,6 +165,9 @@ int wt_place(const char *path, WtPlace *p);
  * MAIN/.git/worktrees, and what stands there names this folder. So nothing in
  * a downloaded folder alone can make it one. 1 = yes. */
 int wt_main_of(const char *path, char *main, size_t n);
+/* 1: the file did not come with a repository: git lists it as untracked, or
+ * there is no repository around it. 0 also when git cannot say. */
+int fs_git_untracked(const char *path);
 
 /* Worktrees that a WorktreeCreate hook made need not be git's. fdx notes them in
  * the person's state folder: the path, the checkout they were made for, and the

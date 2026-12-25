@@ -770,6 +770,9 @@ static const struct {
     { "plugin", NULL, "--json --strict --keep-data -y --yes -s= --scope=", 0 },
     { "plugins", NULL, "--json --strict --keep-data -y --yes -s= --scope=", 0 },
     { "auth", "set", "--key=", 0 },
+    { "config", "add-provider", "--api= --base-url= --auth= --key-env= --key-helper= --model= --local --use --scope=", 0 },
+    { "config", "set", "--user --project --local", 0 },
+    { "config", "unset", "--user --project --local", 0 },
     { "execution", "start", "", 3 },
     { "agent", "create", "--role= --task= --caps=", 0 },
     { "agent", "message", "", 4 },
@@ -779,7 +782,7 @@ static const struct {
 
 static const char *const COMMAND_WORDS[] = {
     "session", "runtime", "execution", "agent", "task", "approval", "review",
-    "integration", "workspace", "tool", "agents", "mcp", "auth", "trust", "plugin", "plugins",
+    "integration", "workspace", "tool", "agents", "mcp", "auth", "config", "trust", "plugin", "plugins",
     "doctor", "update", NULL
 };
 
